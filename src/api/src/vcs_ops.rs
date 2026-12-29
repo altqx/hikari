@@ -281,13 +281,17 @@ fn validate_git_security(
     repository: Option<&Path>,
     project: Option<&Path>,
 ) -> Result<(), Box<ApiError>> {
-    if caller.reviewed && project.is_none() {
-        return Err(err_with(
-            errors::NOT_GRANTED,
-            "A granted project folder is required for VCS operations.",
-            json!({ "reason": "no_project" }),
-        ));
-    }
+    let confined_to = if caller.reviewed {
+        Some(project.ok_or_else(|| {
+            err_with(
+                errors::NOT_GRANTED,
+                "A granted project folder is required for VCS operations.",
+                json!({ "reason": "no_project" }),
+            )
+        })?)
+    } else {
+        None
+    };
 
     if let Some(repo) = repository {
         let repo_str = repo.to_string_lossy();
@@ -302,14 +306,7 @@ fn validate_git_security(
                 json!({ "reason": "invalid_repository" }),
             ));
         }
-        if caller.reviewed {
-            let proj = project.ok_or_else(|| {
-                err_with(
-                    errors::NOT_GRANTED,
-                    "A granted project folder is required for VCS operations.",
-                    json!({ "reason": "no_project" }),
-                )
-            })?;
+        if let Some(proj) = confined_to {
             let canon_proj = fs::canonicalize(proj).map_err(|_| {
                 err_with(
                     errors::NOT_GRANTED,

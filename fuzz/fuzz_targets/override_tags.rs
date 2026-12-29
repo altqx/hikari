@@ -1,10 +1,8 @@
 #![no_main]
 
-use std::borrow::Cow;
-
 use hikari_override_tags::{
-    Edit, TokenKind, arguments, arguments_bytes, parse_transform, parse_transform_bytes, rewrite,
-    tokenize, tokenize_block, tokenize_block_bytes_into, tokenize_bytes_into,
+    TokenKind, arguments, arguments_bytes, parse_transform, parse_transform_bytes, tokenize,
+    tokenize_block, tokenize_block_bytes_into, tokenize_bytes_into,
 };
 use libfuzzer_sys::fuzz_target;
 
@@ -55,7 +53,6 @@ fuzz_target!(|input: &[u8]| {
     let tokens = tokenize(text);
     assert_eq!(tokens, byte_tokens);
     let mut cursor = 0usize;
-    let mut edits = Vec::new();
     for token in &tokens {
         assert_eq!(token.span.start, cursor);
         assert!(token.span.end >= token.span.start);
@@ -87,13 +84,7 @@ fuzz_target!(|input: &[u8]| {
                 }
                 assert_eq!(inner_cursor, parts.tags.len());
             }
-            edits.push(Edit {
-                span: value_span,
-                replacement: Cow::Borrowed(value),
-            });
         }
     }
     assert_eq!(cursor, text.len());
-    assert_eq!(rewrite(text, &[]).unwrap(), text);
-    assert_eq!(rewrite(text, &edits).unwrap(), text);
 });

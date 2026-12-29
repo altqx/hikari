@@ -23,7 +23,6 @@ pub const LATEST_TIMEOUT_MS: u64 = 15_000;
 pub const SHIM_RESOLVE_TIMEOUT_MS: u32 = 3_000;
 pub const LATEST_MAX_AGE_SECS: i64 = 24 * 60 * 60;
 pub const LATEST_MAX_ANSWER_BYTES: usize = 1 << 20;
-pub const UPDATE_DEFAULT_TIMEOUT_MS: u64 = 30 * 60 * 1000;
 const OUTPUT_TAIL_BYTES: usize = 4096;
 #[cfg(unix)]
 const KILL_GRACE: Duration = Duration::from_secs(5);
@@ -79,7 +78,6 @@ impl Default for AgentInstall {
 pub type FindToolFn = Box<dyn Fn(&str, &[String]) -> String + Send + Sync>;
 
 pub struct AgentHost {
-    pub home: String,
     pub volta_home: String,
     pub windows: bool,
     pub find_tool: Option<FindToolFn>,
@@ -671,12 +669,7 @@ pub fn claude_update_channel(home: &Path) -> String {
     let Ok(bytes) = fs::read(home.join(".claude").join("settings.json")) else {
         return "latest".to_owned();
     };
-    let slice = if bytes.len() > LATEST_MAX_ANSWER_BYTES {
-        &bytes[..LATEST_MAX_ANSWER_BYTES]
-    } else {
-        &bytes
-    };
-    if let Ok(Value::Object(obj)) = serde_json::from_slice::<Value>(slice)
+    if let Ok(Value::Object(obj)) = serde_json::from_slice::<Value>(&bytes)
         && let Some("stable") = obj.get("autoUpdatesChannel").and_then(Value::as_str)
     {
         return "stable".to_owned();
@@ -697,10 +690,6 @@ pub fn find_agent_cli(agent: &str, dirs: &[&str]) -> (String, String) {
 
 pub fn agent_shim_manager(path: &str) -> &'static str {
     detect_shim_manager(path)
-}
-
-pub fn canonical_agent_path(path: &str) -> String {
-    canonical_path(path)
 }
 
 fn spawn_with_retry(cmd: &mut Command) -> std::io::Result<std::process::Child> {
@@ -795,7 +784,6 @@ pub fn probe_agent_cli(
 pub struct AgentCatalog {
     entries: Arc<Mutex<HashMap<String, AgentCatalogEntry>>>,
     generation: Arc<AtomicU64>,
-    refreshing: Arc<AtomicBool>,
 }
 
 impl Default for AgentCatalog {
@@ -809,7 +797,6 @@ impl AgentCatalog {
         Self {
             entries: Arc::new(Mutex::new(HashMap::new())),
             generation: Arc::new(AtomicU64::new(0)),
-            refreshing: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -824,14 +811,6 @@ impl AgentCatalog {
         self.entry(command).map(|e| e.path).unwrap_or_default()
     }
 
-    pub fn real_path(&self, command: &str) -> String {
-        self.entry(command).map(|e| e.real_path).unwrap_or_default()
-    }
-
-    pub fn refreshing(&self) -> bool {
-        self.refreshing.load(AtomicOrdering::Acquire)
-    }
-
     /// Scans `commands` on `dirs` (or PATH when empty) on a worker thread and invokes `on_change` only if entries changed.
     pub fn refresh<F>(
         &self,
@@ -843,10 +822,8 @@ impl AgentCatalog {
         F: FnOnce() + Send + 'static,
     {
         let generation = self.generation.fetch_add(1, AtomicOrdering::AcqRel) + 1;
-        self.refreshing.store(true, AtomicOrdering::Release);
         let entries = Arc::clone(&self.entries);
         let gen_ref = Arc::clone(&self.generation);
-        let refreshing = Arc::clone(&self.refreshing);
         thread::spawn(move || {
             let dir_refs: Vec<&str> = dirs.iter().map(String::as_str).collect();
             let cmd_refs: Vec<&str> = commands.iter().map(String::as_str).collect();
@@ -875,7 +852,6 @@ impl AgentCatalog {
             } else {
                 false
             };
-            refreshing.store(false, AtomicOrdering::Release);
             if changed {
                 on_change();
             }
@@ -893,12 +869,7 @@ fn read_cache_map(path: &Path) -> Map<String, Value> {
     let Ok(bytes) = fs::read(path) else {
         return Map::new();
     };
-    let slice = if bytes.len() > LATEST_MAX_ANSWER_BYTES {
-        &bytes[..LATEST_MAX_ANSWER_BYTES]
-    } else {
-        &bytes
-    };
-    match serde_json::from_slice::<Value>(slice) {
+    match serde_json::from_slice::<Value>(&bytes) {
         Ok(Value::Object(map)) => map,
         _ => Map::new(),
     }
@@ -948,10 +919,6 @@ impl<F: HttpFetcher> AgentLatestVersions<F> {
             sources,
             fetcher,
         }
-    }
-
-    pub fn fetcher(&self) -> &F {
-        &self.fetcher
     }
 
     pub fn url(&self, install: &AgentInstall, channel: &str) -> String {
@@ -1016,33 +983,6 @@ impl<F: HttpFetcher> AgentLatestVersions<F> {
     }
 }
 
-pub struct AgentUpdateHandle {
-    cancel: Arc<AtomicBool>,
-    running: Arc<AtomicBool>,
-    join: Option<thread::JoinHandle<AgentUpdateResult>>,
-}
-
-impl AgentUpdateHandle {
-    pub fn cancel(&self) {
-        self.cancel.store(true, AtomicOrdering::Release);
-    }
-
-    pub fn running(&self) -> bool {
-        self.running.load(AtomicOrdering::Acquire)
-    }
-
-    pub fn wait(mut self) -> AgentUpdateResult {
-        self.join
-            .take()
-            .and_then(|j| j.join().ok())
-            .unwrap_or(AgentUpdateResult {
-                outcome: AgentUpdateOutcome::Failed,
-                version: String::new(),
-                last_line: String::new(),
-            })
-    }
-}
-
 fn last_non_empty_line(bytes: &[u8]) -> String {
     let text = String::from_utf8_lossy(bytes);
     text.lines()
@@ -1075,129 +1015,114 @@ fn end_update(child: &mut Child) {
     let _ = child.wait();
 }
 
-pub fn start_agent_update(
-    install: AgentInstall,
-    cli_path: String,
-    before: String,
+pub fn run_agent_update(
+    install: &AgentInstall,
+    cli_path: &str,
+    before: &str,
     timeout_ms: u64,
-    cancel: Arc<AtomicBool>,
-) -> AgentUpdateHandle {
-    let running = Arc::new(AtomicBool::new(true));
-    let cancel_worker = Arc::clone(&cancel);
-    let running_worker = Arc::clone(&running);
-
-    let join = thread::spawn(move || {
-        let finish = |outcome: AgentUpdateOutcome, version: String, output: &[u8]| {
-            running_worker.store(false, AtomicOrdering::Release);
-            AgentUpdateResult {
-                outcome,
-                version,
-                last_line: last_non_empty_line(output),
+    cancel: &AtomicBool,
+) -> AgentUpdateResult {
+    let finish = |outcome: AgentUpdateOutcome, version: String, output: &[u8]| AgentUpdateResult {
+        outcome,
+        version,
+        last_line: last_non_empty_line(output),
+    };
+    if install.program.is_empty() {
+        return finish(AgentUpdateOutcome::Failed, String::new(), &[]);
+    }
+    let Ok((mut pipe_reader, out_writer)) = std::io::pipe() else {
+        return finish(AgentUpdateOutcome::Failed, String::new(), &[]);
+    };
+    let Ok(err_writer) = out_writer.try_clone() else {
+        return finish(AgentUpdateOutcome::Failed, String::new(), &[]);
+    };
+    let mut cmd = Command::new(&install.program);
+    cmd.args(&install.arguments)
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(out_writer))
+        .stderr(Stdio::from(err_writer));
+    for (k, v) in &install.environment {
+        cmd.env(k, v);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let spawn_res = spawn_with_retry(&mut cmd);
+    drop(cmd);
+    let Ok(mut child) = spawn_res else {
+        return finish(AgentUpdateOutcome::Failed, String::new(), &[]);
+    };
+    let output = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let out_buf = Arc::clone(&output);
+    let reader_thread = thread::spawn(move || {
+        let mut chunk = [0u8; 1024];
+        while let Ok(n) = pipe_reader.read(&mut chunk) {
+            if n == 0 {
+                break;
             }
-        };
-        if install.program.is_empty() {
-            return finish(AgentUpdateOutcome::Failed, String::new(), &[]);
-        }
-        let Ok((mut pipe_reader, out_writer)) = std::io::pipe() else {
-            return finish(AgentUpdateOutcome::Failed, String::new(), &[]);
-        };
-        let Ok(err_writer) = out_writer.try_clone() else {
-            return finish(AgentUpdateOutcome::Failed, String::new(), &[]);
-        };
-        let mut cmd = Command::new(&install.program);
-        cmd.args(&install.arguments)
-            .stdin(Stdio::null())
-            .stdout(Stdio::from(out_writer))
-            .stderr(Stdio::from(err_writer));
-        for (k, v) in &install.environment {
-            cmd.env(k, v);
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            cmd.creation_flags(CREATE_NO_WINDOW);
-        }
-        let spawn_res = spawn_with_retry(&mut cmd);
-        drop(cmd);
-        let Ok(mut child) = spawn_res else {
-            return finish(AgentUpdateOutcome::Failed, String::new(), &[]);
-        };
-        let output = Arc::new(Mutex::new(Vec::<u8>::new()));
-        let out_buf = Arc::clone(&output);
-        let reader_thread = thread::spawn(move || {
-            let mut chunk = [0u8; 1024];
-            while let Ok(n) = pipe_reader.read(&mut chunk) {
-                if n == 0 {
-                    break;
-                }
-                if let Ok(mut guard) = out_buf.lock() {
-                    tail_append(&mut guard, &chunk[..n]);
-                }
+            if let Ok(mut guard) = out_buf.lock() {
+                tail_append(&mut guard, &chunk[..n]);
             }
-        });
-
-        let deadline = Instant::now() + Duration::from_millis(timeout_ms);
-        let mut timed_out = false;
-        let mut cancelled = false;
-        let exit_status = loop {
-            if cancel_worker.load(AtomicOrdering::Acquire) {
-                cancelled = true;
-                end_update(&mut child);
-                break None;
-            }
-            match child.try_wait() {
-                Ok(Some(status)) => break Some(status),
-                Ok(None) => {
-                    if Instant::now() >= deadline {
-                        timed_out = true;
-                        end_update(&mut child);
-                        break None;
-                    }
-                    thread::sleep(Duration::from_millis(10));
-                }
-                Err(_) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    break None;
-                }
-            }
-        };
-
-        if !cancelled && !timed_out {
-            let _ = reader_thread.join();
         }
-        let collected = output.lock().map(|g| g.clone()).unwrap_or_default();
-
-        if cancelled {
-            return finish(AgentUpdateOutcome::Cancelled, String::new(), &collected);
-        }
-        if timed_out {
-            return finish(AgentUpdateOutcome::TimedOut, String::new(), &collected);
-        }
-        let Some(status) = exit_status else {
-            return finish(AgentUpdateOutcome::Failed, String::new(), &collected);
-        };
-        if !status.success() {
-            return finish(AgentUpdateOutcome::Failed, String::new(), &collected);
-        }
-        let version = agent_version(&cli_path, VERSION_TIMEOUT_MS);
-        if version.is_empty() {
-            return finish(AgentUpdateOutcome::Failed, String::new(), &collected);
-        }
-        let outcome = if version == before {
-            AgentUpdateOutcome::Unchanged
-        } else {
-            AgentUpdateOutcome::Updated
-        };
-        finish(outcome, version, &collected)
     });
 
-    AgentUpdateHandle {
-        cancel,
-        running,
-        join: Some(join),
+    let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+    let mut timed_out = false;
+    let mut cancelled = false;
+    let exit_status = loop {
+        if cancel.load(AtomicOrdering::Acquire) {
+            cancelled = true;
+            end_update(&mut child);
+            break None;
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    timed_out = true;
+                    end_update(&mut child);
+                    break None;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+        }
+    };
+
+    if !cancelled && !timed_out {
+        let _ = reader_thread.join();
     }
+    let collected = output.lock().map(|g| g.clone()).unwrap_or_default();
+
+    if cancelled {
+        return finish(AgentUpdateOutcome::Cancelled, String::new(), &collected);
+    }
+    if timed_out {
+        return finish(AgentUpdateOutcome::TimedOut, String::new(), &collected);
+    }
+    let Some(status) = exit_status else {
+        return finish(AgentUpdateOutcome::Failed, String::new(), &collected);
+    };
+    if !status.success() {
+        return finish(AgentUpdateOutcome::Failed, String::new(), &collected);
+    }
+    let version = agent_version(cli_path, VERSION_TIMEOUT_MS);
+    if version.is_empty() {
+        return finish(AgentUpdateOutcome::Failed, String::new(), &collected);
+    }
+    let outcome = if version == before {
+        AgentUpdateOutcome::Unchanged
+    } else {
+        AgentUpdateOutcome::Updated
+    };
+    finish(outcome, version, &collected)
 }
 
 #[cfg(test)]
@@ -1237,7 +1162,6 @@ mod tests {
 
     fn host(dir: &TempDir, windows: bool) -> AgentHost {
         AgentHost {
-            home: "/home/u".to_owned(),
             volta_home: dir.file_path("volta"),
             windows,
             find_tool: Some(Box::new(|name, _| format!("/tools/{name}"))),
@@ -1262,10 +1186,13 @@ mod tests {
         };
         let cancel = Arc::new(AtomicBool::new(false));
         let stop = Arc::clone(&cancel);
-        let update = start_agent_update(install, String::new(), String::new(), 60_000, stop);
+        let update = thread::spawn(move || run_agent_update(&install, "", "", 60_000, &stop));
         fs::read(&updating).unwrap();
         cancel.store(true, AtomicOrdering::Release);
-        assert_eq!(update.wait().outcome, AgentUpdateOutcome::Cancelled);
+        assert_eq!(
+            update.join().unwrap().outcome,
+            AgentUpdateOutcome::Cancelled
+        );
         assert!(restored.exists());
     }
 
@@ -1503,7 +1430,4 @@ mod tests {
         assert_eq!(version_in("codex-cli 0.59.0-alpha.2"), "0.59.0-alpha.2");
         assert_eq!(version_in("command not found"), "");
     }
-
-    #[cfg(unix)]
-    mod shim_tests {}
 }

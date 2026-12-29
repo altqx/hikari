@@ -1,5 +1,3 @@
-#![forbid(unsafe_code)]
-
 use crate::mcp_clients_tests::start_mcp_server;
 use hikari_ai::broker::{AGENT_START, AgentSpec, custom_acp_agent};
 use hikari_ai::cli::find_agent_cli;

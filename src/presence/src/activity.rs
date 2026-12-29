@@ -46,12 +46,6 @@ pub fn activity_key(activity: Activity) -> &'static str {
     }
 }
 
-pub fn activity_from_key(key: &str) -> Option<Activity> {
-    ACTIVITY_ORDER
-        .into_iter()
-        .find(|&activity| activity_key(activity) == key)
-}
-
 /// The words sent to Discord, in the interface language.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PresenceTexts {
@@ -65,7 +59,7 @@ pub struct PresenceTexts {
 }
 
 /// The `privacy.discord*` choices read from settings or staged UI values.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Choices {
     pub mode: bool,
     pub mode_icon: bool,
@@ -82,28 +76,6 @@ pub struct Choices {
     pub link: bool,
     pub link_label: String,
     pub link_url: String,
-}
-
-impl Default for Choices {
-    fn default() -> Self {
-        Self {
-            mode: true,
-            mode_icon: true,
-            file_name: false,
-            project_name: false,
-            activities: Vec::new(),
-            own_text: false,
-            details: String::new(),
-            state: String::new(),
-            plugin: String::new(),
-            time: String::from("started"),
-            idle: String::from("idle"),
-            get_button: true,
-            link: false,
-            link_label: String::new(),
-            link_url: String::new(),
-        }
-    }
 }
 
 impl Choices {
@@ -217,23 +189,6 @@ pub struct Scene {
     pub plugin_text: String,
     pub idle: bool,
     pub since: Option<i64>,
-}
-
-impl Default for Scene {
-    fn default() -> Self {
-        Self {
-            tab_open: false,
-            layout_mode: String::from("Editing"),
-            activity: None,
-            file_name: String::new(),
-            title: String::new(),
-            project_name: String::new(),
-            project: ProjectChoice::default(),
-            plugin_text: String::new(),
-            idle: false,
-            since: None,
-        }
-    }
 }
 
 /// Highest-priority active activity allowed by `choices`.

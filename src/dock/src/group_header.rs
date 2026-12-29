@@ -37,7 +37,6 @@ pub(crate) type MenuRequester =
     Rc<dyn Fn(String, MenuTrigger, Point<Pixels>, Option<Bounds<Pixels>>, &mut Window, &mut App)>;
 pub(crate) type LockedDragHandler = Rc<dyn Fn(&str, &mut App)>;
 
-/// Dragged instead of a panel while the layout is locked; nothing accepts it.
 struct LockedDrag;
 
 fn refuse_drag(
@@ -54,7 +53,6 @@ fn refuse_drag(
     })
 }
 
-/// Floats or docks a panel whose header was double-clicked.
 pub(crate) type FloatToggler = Rc<dyn Fn(String, &mut App)>;
 
 #[derive(Default)]
@@ -64,7 +62,6 @@ pub(crate) struct HeaderState {
     pub(crate) on_locked_drag: RefCell<Option<LockedDragHandler>>,
     pub(crate) descriptors: RefCell<HashMap<String, PanelHeaderDescriptor>>,
     pub(crate) rtl: Cell<bool>,
-    /// Whether the header moves its window, as the only header of a floating window does.
     pub(crate) moves_window: Cell<bool>,
     pub(crate) docks_by_drag: Cell<bool>,
     pub(crate) move_press: MovePress,
@@ -79,7 +76,6 @@ pub(crate) struct HeaderState {
 }
 
 impl HeaderState {
-    /// The panel shown under the header that has focus.
     pub(crate) fn focused_panel(&self, window: &Window, cx: &App) -> Option<String> {
         let owner = self
             .stops
@@ -97,13 +93,10 @@ impl HeaderState {
     }
 }
 
-/// Focus handles of the tabs and `⋯` buttons, kept across frames by the header that owns them.
 #[derive(Default)]
 pub(crate) struct HeaderStops(RefCell<HashMap<(u64, Option<String>), FocusHandle>>);
 
 impl HeaderStops {
-    /// The handle of `panel`'s tab in header `owner`, or of its `⋯` button for `None`.
-    /// Like Qt, a control that has focus stays in the Tab order.
     pub(crate) fn handle(
         &self,
         owner: u64,
@@ -169,7 +162,6 @@ impl HeaderFocus {
     }
 }
 
-/// Whether a focused button or tab takes this key itself, before any shortcut bound to it.
 pub(crate) fn activates_control(event: &KeyDownEvent) -> bool {
     let ks = &event.keystroke;
     !ks.modifiers.modified() && matches!(ks.key.as_str(), "space" | "enter")
@@ -243,15 +235,11 @@ fn header_layout(
         .get(&name)
         .cloned()
         .unwrap_or_default();
-    let suffix_width = state
-        .suffix_widths
-        .borrow()
-        .get(&(node, name.clone()))
-        .copied();
+    let suffix_width = state.suffix_widths.borrow().get(&(node, name)).copied();
     if descriptor.toolbar.is_none()
         && let Some(measured) = suffix_width
     {
-        descriptor.toolbar = Some(ToolbarSpec::new(name, measured));
+        descriptor.toolbar = Some(ToolbarSpec::new(measured));
     }
     let mut layout = compute_group_header_layout(measurements, active_ix, &descriptor, width);
     if state.rtl.get() {
@@ -268,7 +256,6 @@ fn menu_button_bounds(header: Bounds<Pixels>, menu_x: f32) -> Bounds<Pixels> {
     )
 }
 
-/// The parts of a `width` wide header outside every `(start, end)` in `taken`.
 fn free_spans(width: f32, mut taken: Vec<(f32, f32)>) -> Vec<(f32, f32)> {
     taken.push((width, width));
     taken.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -283,10 +270,8 @@ fn free_spans(width: f32, mut taken: Vec<(f32, f32)>) -> Vec<(f32, f32)> {
     spans
 }
 
-/// How far the pointer goes with the button down before the window follows it.
 const MOVE_THRESHOLD: f64 = 4.0;
 
-/// Where the button went down on a strip that moves its window.
 pub(crate) type MovePress = Rc<Cell<Option<Point<Pixels>>>>;
 
 /// A strip of header, from `start` to `end`, that moves the window. When the system does the moving,

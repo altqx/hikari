@@ -15,118 +15,26 @@ pub struct Operation {
     pub eased: bool,
 }
 
-const TWO: &[OperationInput] = &[
-    OperationInput {
-        port: "a",
-        label: "a",
-    },
-    OperationInput {
-        port: "b",
-        label: "b",
-    },
-];
-const ONE: &[OperationInput] = &[OperationInput {
-    port: "a",
-    label: "a",
-}];
-const CLAMP: &[OperationInput] = &[
-    OperationInput {
-        port: "a",
-        label: "value",
-    },
-    OperationInput {
-        port: "b",
-        label: "low",
-    },
-    OperationInput {
-        port: "c",
-        label: "high",
-    },
-];
-const LERP: &[OperationInput] = &[
-    OperationInput {
-        port: "a",
-        label: "a",
-    },
-    OperationInput {
-        port: "b",
-        label: "b",
-    },
-    OperationInput {
-        port: "c",
-        label: "t",
-    },
-];
+const fn input(port: &'static str, label: &'static str) -> OperationInput {
+    OperationInput { port, label }
+}
+
+const TWO: &[OperationInput] = &[input("a", "a"), input("b", "b")];
+const ONE: &[OperationInput] = &[input("a", "a")];
+const CLAMP: &[OperationInput] = &[input("a", "value"), input("b", "low"), input("c", "high")];
+const LERP: &[OperationInput] = &[input("a", "a"), input("b", "b"), input("c", "t")];
 const MAP_RANGE: &[OperationInput] = &[
-    OperationInput {
-        port: "a",
-        label: "value",
-    },
-    OperationInput {
-        port: "b",
-        label: "from low",
-    },
-    OperationInput {
-        port: "c",
-        label: "from high",
-    },
-    OperationInput {
-        port: "d",
-        label: "to low",
-    },
-    OperationInput {
-        port: "e",
-        label: "to high",
-    },
+    input("a", "value"),
+    input("b", "from low"),
+    input("c", "from high"),
+    input("d", "to low"),
+    input("e", "to high"),
 ];
-const SNAP: &[OperationInput] = &[
-    OperationInput {
-        port: "a",
-        label: "value",
-    },
-    OperationInput {
-        port: "b",
-        label: "step",
-    },
-];
-const ATAN2: &[OperationInput] = &[
-    OperationInput {
-        port: "a",
-        label: "y",
-    },
-    OperationInput {
-        port: "b",
-        label: "x",
-    },
-];
-const POINTS: &[OperationInput] = &[
-    OperationInput {
-        port: "p",
-        label: "from",
-    },
-    OperationInput {
-        port: "q",
-        label: "to",
-    },
-];
-const WAVE: &[OperationInput] = &[
-    OperationInput {
-        port: "a",
-        label: "phase",
-    },
-    OperationInput {
-        port: "b",
-        label: "low",
-    },
-    OperationInput {
-        port: "c",
-        label: "high",
-    },
-];
-const EASE: &[OperationInput] = &[OperationInput {
-    port: "a",
-    label: "t",
-}];
+const SNAP: &[OperationInput] = &[input("a", "value"), input("b", "step")];
+const ATAN2: &[OperationInput] = &[input("a", "y"), input("b", "x")];
+const POINTS: &[OperationInput] = &[input("p", "from"), input("q", "to")];
+const WAVE: &[OperationInput] = &[input("a", "phase"), input("b", "low"), input("c", "high")];
+const EASE: &[OperationInput] = &[input("a", "t")];
 
 const fn op(name: &'static str, inputs: &'static [OperationInput], eased: bool) -> Operation {
     Operation {

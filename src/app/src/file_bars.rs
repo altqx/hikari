@@ -38,12 +38,9 @@ const KEEP_MINE: &str = "app.file_bars.keep_mine";
 const REOPEN_ENCODING: &str = "app.file_bars.reopen_encoding";
 const CHOOSE_ENCODING: &str = "app.file_bars.choose_encoding";
 const DISMISS_ENCODING: &str = "app.file_bars.dismiss_encoding";
-const CHANGED_ON_DISK: &str = "documents.changed_on_disk";
 const RELOAD_TITLE: &str = "documents-reload-subtitles";
 const COULD_NOT_RELOAD: &str = "documents-could-not-reload-the-subtitles";
 const ACCEPT_PATIENCE: Duration = Duration::from_secs(5);
-const ACCEPT_FILE_ON_DISK: &str = "documents.accept_file_on_disk";
-const RELOAD_FROM_DISK: &str = "documents.reload_from_disk";
 const MAX_STALE_RETRIES: u8 = 1;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -64,7 +61,6 @@ enum BoundedReadError {
     Unreadable(FileStamp),
 }
 
-/// Result of reloading an open document from disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReloadOutcome {
     Reloaded {
@@ -78,7 +74,6 @@ pub enum ReloadOutcome {
     },
 }
 
-/// Why an explicit disk reload could not proceed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReloadFailure {
     NoWorkspace,
@@ -417,7 +412,6 @@ enum DiskLook {
     Bytes { stamp: FileStamp, bytes: Vec<u8> },
 }
 
-/// Checks whether the active tab's file changed on disk, auto-reloading clean eligible tabs.
 pub fn check_external_change(cx: &mut App) {
     if !cx.has_global::<FileBars>() {
         return;
@@ -1172,7 +1166,6 @@ pub fn differs_on_disk(id: DocumentId, cx: &mut App) -> bool {
     differs
 }
 
-/// Shows the disk-change bar for the tab's file.
 pub fn found_changed(id: DocumentId, cx: &mut App) {
     if cx.has_global::<FileBars>() {
         update_bars(cx, |bars| bars.changed.insert(id));
@@ -1199,14 +1192,11 @@ pub fn saved(id: DocumentId, written_at: Option<SystemTime>, cx: &mut App) {
     crate::lifecycle::hss_bars::refresh_includes_after_save(id, cx);
 }
 
-/// Qt's `changedOnDisk[id]`: another program changed the file since the tab read or saved it.
 pub fn changed_on_disk(id: DocumentId, cx: &App) -> bool {
     cx.try_global::<FileBars>()
         .is_some_and(|bars| bars.changed.contains(&id))
 }
 
-/// Qt's `acceptFileOnDisk` + `endDiskChange`: takes the file as it is now as the tab's baseline,
-/// so the next save writes over it. Returns `false` when the file can't be read.
 pub fn accept_file_on_disk(id: DocumentId, cx: &mut App) -> bool {
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return false;
@@ -1222,13 +1212,6 @@ pub fn accept_file_on_disk(id: DocumentId, cx: &mut App) -> bool {
     true
 }
 
-fn document_arg(args: &Value) -> Result<DocumentId, CommandError> {
-    args["document"]
-        .as_u64()
-        .map(DocumentId)
-        .ok_or_else(|| CommandError::Execution("missing \"document\"".into()))
-}
-
 fn keep_mine(window: Option<&Window>, cx: &mut App) -> Result<Value, CommandError> {
     let Some((id, _)) = target(window, cx) else {
         return Ok(Value::Null);
@@ -1239,7 +1222,6 @@ fn keep_mine(window: Option<&Window>, cx: &mut App) -> Result<Value, CommandErro
     Ok(Value::Null)
 }
 
-/// Qt's `reopenWithEncoding`: read the file again as `encoding`; the tab then saves as UTF-8.
 fn reopen_with_encoding(
     encoding: &str,
     window: Option<&Window>,
@@ -1292,7 +1274,6 @@ fn read_with_encoding(encoding: String, path: PathBuf, before: BeforeReading, cx
     .detach();
 }
 
-/// Qt's `chooseReopenEncoding`: the detected encoding first, then the rest, in a list dialog.
 pub(crate) fn choose_encoding(window: &mut Window, cx: &mut App) {
     let Some((id, _)) = target(Some(window), cx) else {
         return;
@@ -1371,41 +1352,6 @@ pub fn install(cx: &mut App) {
     cx.update_global::<CommandRegistry, _>(|reg, _| {
         reg.register_handler(RELOAD, |_, window, cx| reload(window.as_deref(), cx));
         reg.register_handler(KEEP_MINE, |_, window, cx| keep_mine(window.as_deref(), cx));
-        reg.register_handler(CHANGED_ON_DISK, |args, _, cx| {
-            let id = document_arg(args)?;
-            differs_on_disk(id, cx);
-            Ok(json!({ "changed": changed_on_disk(id, cx) }))
-        });
-        reg.register_handler(ACCEPT_FILE_ON_DISK, |args, _, cx| {
-            Ok(json!({ "ok": accept_file_on_disk(document_arg(args)?, cx) }))
-        });
-        reg.register_handler(RELOAD_FROM_DISK, |args, _, cx| {
-            let id = document_arg(args)?;
-            let force = args["force"].as_bool().unwrap_or(false);
-            let outcome = if force {
-                force_reload_document_from_disk(id, cx)
-            } else {
-                reload_document_from_disk(id, cx)
-            };
-            match outcome {
-                Ok(ReloadOutcome::Reloaded {
-                    document,
-                    revision,
-                    lines,
-                }) => Ok(json!({
-                    "reloaded": true,
-                    "document": document.0,
-                    "revision": revision,
-                    "lines": lines,
-                })),
-                Ok(ReloadOutcome::Unchanged { document, revision }) => Ok(json!({
-                    "reloaded": false,
-                    "document": document.0,
-                    "revision": revision,
-                })),
-                Err(reason) => Err(CommandError::Execution(reason.code().into())),
-            }
-        });
         reg.register_handler(REOPEN_ENCODING, |args, window, cx| {
             let encoding = args["encoding"].as_str().unwrap_or_default().to_owned();
             reopen_with_encoding(&encoding, window.as_deref(), cx)

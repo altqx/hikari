@@ -51,16 +51,6 @@ impl LyricsProblem {
     }
 }
 
-impl Default for LyricsProblem {
-    fn default() -> Self {
-        Self {
-            kind: LyricsProblemKind::NoLyrics,
-            line: 0,
-            excerpt: Vec::new(),
-        }
-    }
-}
-
 /// Supported lyrics file formats.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LyricsFormat {
@@ -357,11 +347,6 @@ pub(crate) fn lyrics_document(mut sheet: LyricSheet) -> ImportedLyrics {
         load: load_ass(&script),
         facts,
     }
-}
-
-/// Returns whether `extension` (lowercase, without dot) is a supported lyrics extension.
-pub fn is_lyrics_extension(extension: &str) -> bool {
-    lyrics_format_of(extension).is_some()
 }
 
 /// Maps a lowercase extension (`"lrc"`, `"ttml"`, `"krc"`, `"qrc"`) to its [`LyricsFormat`].

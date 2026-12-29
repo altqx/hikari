@@ -19,13 +19,9 @@ hikari-ai = { path = "../ai" }
 hikari-api = { path = "../api" }
 hikari-dock.workspace = true
 hikari-document.workspace = true
-hikari-editor-core = { path = "../editor-core" }
 hikari-i18n.workspace = true
-hikari-icon-cache.workspace = true
-hikari-seams.workspace = true
 hikari-settings.workspace = true
 hikari-shell.workspace = true
-hikari-subtitle.workspace = true
 hikari-theme.workspace = true
 hikari-workspace = { path = "../workspace" }
 jiff = "=1.1.1"
@@ -35,7 +31,6 @@ url.workspace = true
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 hikari-ass.workspace = true
-hikari-test-support.workspace = true
 
 [lints]
 workspace = true

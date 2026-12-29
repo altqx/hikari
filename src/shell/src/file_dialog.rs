@@ -35,14 +35,6 @@ pub fn is_video_extension(extension: &str) -> bool {
         .any(|cand| cand.eq_ignore_ascii_case(extension))
 }
 
-pub fn video_file_patterns() -> String {
-    VIDEO_EXTENSIONS
-        .iter()
-        .map(|ext| format!("*.{ext}"))
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
 /// Extension filter presented in a native file dialog.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileFilter {
@@ -329,28 +321,6 @@ impl LastDirMemory {
         self.dirs.insert(role.key().to_owned(), target);
     }
 
-    /// Records the parent directory of a chosen file (or `chosen` itself when `is_directory` is true)
-    /// and persists it into `workspace.pickerFolders` in `settings`.
-    pub fn remember_chosen_in_settings(
-        &mut self,
-        role: FileDialogRole,
-        chosen: &Path,
-        is_directory: bool,
-        settings: &mut FileStore,
-        window: WindowId,
-    ) {
-        self.remember_chosen(role, chosen, is_directory);
-        let Some(dir) = self.directory_for(role) else {
-            return;
-        };
-        let rows = with_picker_folder(
-            settings.list(ids::WORKSPACE_PICKER_FOLDERS, window),
-            role.key(),
-            dir,
-        );
-        let _ = settings.set(ids::WORKSPACE_PICKER_FOLDERS, rows);
-    }
-
     pub fn picker_folder_from_settings(
         store: &FileStore,
         window: WindowId,
@@ -534,7 +504,6 @@ pub struct OpenFileRequest {
     pub prompt_ftl: Cow<'static, str>,
     pub filters: Vec<FileFilter>,
     pub multiple: bool,
-    pub initial_dir: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone)]
@@ -542,7 +511,6 @@ pub struct OpenFolderRequest {
     pub role: FileDialogRole,
     pub prompt_ftl: Cow<'static, str>,
     pub multiple: bool,
-    pub initial_dir: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone)]
@@ -552,7 +520,6 @@ pub struct SaveFileRequest {
     pub filters: Vec<FileFilter>,
     pub suggested_name: Option<String>,
     pub default_extension: Option<String>,
-    pub initial_dir: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -587,7 +554,6 @@ pub fn ensure_default_extension(
     path
 }
 
-/// `path` with the extension of the `chosen` file type, if it still has the one that was offered.
 /// Linux file dialogs leave the name as it is when another type is chosen.
 fn with_chosen_type(path: &Path, offered: Option<&str>, chosen: &FileFilter) -> PathBuf {
     let offered = offered.and_then(|name| Path::new(name).extension());

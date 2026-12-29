@@ -1,9 +1,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle,
-    Focusable, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
-    Render, ScrollStrategy, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, FocusHandle, Focusable,
+    FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render,
+    ScrollStrategy, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
     Subscription, UniformListScrollHandle, Window, accesskit, div, prelude::FluentBuilder as _, px,
     uniform_list,
 };
@@ -33,7 +33,6 @@ use crate::widgets::{
     resolution_note, small_label, tr_arg,
 };
 
-/// Source of the text displayed and resolved in the Font Picker preview.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FontPickerSampleSource {
     SelectedText,
@@ -42,16 +41,6 @@ pub enum FontPickerSampleSource {
     Sample,
 }
 
-/// Events emitted by [`FontPickerState`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum FontPickerEvent {
-    Opened,
-    Accepted,
-    Cancelled,
-    Changed,
-}
-
-/// Controller state for the Font Picker dialog.
 pub struct FontPickerState {
     visible: bool,
     catalogs: Entity<FontCatalogsEntity>,
@@ -80,8 +69,6 @@ pub struct FontPickerState {
     _sub: Subscription,
 }
 
-impl EventEmitter<FontPickerEvent> for FontPickerState {}
-
 impl FontPickerState {
     pub fn new(
         catalogs: Entity<FontCatalogsEntity>,
@@ -105,13 +92,12 @@ impl FontPickerState {
                 } => {
                     if *request_id == this.resolve_request {
                         this.resolution = Some(resolution.clone());
-                        cx.emit(FontPickerEvent::Changed);
                         cx.notify();
                     }
                 }
                 FontCatalogsEvent::CatalogsChanged
                 | FontCatalogsEvent::FacesUpdated
-                | FontCatalogsEvent::PreviewChanged { .. } => {
+                | FontCatalogsEvent::PreviewChanged => {
                     let names = catalogs.read(cx).catalog_names();
                     let choice = moved_choice(this.catalog_choice, &this.chosen_catalog, &names);
                     this.choose_catalog_of(&names, choice);
@@ -150,16 +136,8 @@ impl FontPickerState {
         }
     }
 
-    pub fn is_visible(&self) -> bool {
-        self.visible
-    }
-
     pub fn catalogs(&self) -> &Entity<FontCatalogsEntity> {
         &self.catalogs
-    }
-
-    pub fn title(&self, cx: &App) -> String {
-        self.tr("fonts-choose-font", cx)
     }
 
     pub fn family(&self) -> String {
@@ -186,20 +164,12 @@ impl FontPickerState {
         self.current_values.strike_out
     }
 
-    pub fn sample_source(&self) -> FontPickerSampleSource {
-        self.sample_source
-    }
-
     pub fn sample_source_label(&self, cx: &App) -> String {
         match self.sample_source {
             FontPickerSampleSource::SelectedText => self.tr("fonts-selected-text", cx),
             FontPickerSampleSource::LineText => self.tr("fonts-line-text", cx),
-            FontPickerSampleSource::Sample => self.tr("fonts-style-editor-sample", cx),
+            FontPickerSampleSource::Sample => self.tr("fonts-sample-text", cx),
         }
-    }
-
-    pub fn sample_text(&self) -> &str {
-        &self.sample_text
     }
 
     pub fn resolved_for(&self, cx: &App) -> String {
@@ -208,10 +178,6 @@ impl FontPickerState {
         } else {
             self.catalogs.read(cx).resolved_preview_text()
         }
-    }
-
-    pub fn resolve_request(&self) -> u64 {
-        self.resolve_request
     }
 
     pub fn resolution(&self) -> Option<&PickerResolution> {
@@ -234,22 +200,12 @@ impl FontPickerState {
         self.catalogs.read(cx).catalog_choices(cx)
     }
 
-    pub fn total_fonts(&self, cx: &App) -> usize {
-        self.catalogs.read(cx).all_fonts().len()
-    }
-
-    /// Returns all families in the active catalog & character filter before substring search.
     pub fn listed_families(&self, cx: &App) -> Vec<String> {
         let cats = self.catalogs.read(cx);
         let installed = cats.families_matching_characters(&self.character_filter);
-        cats.catalog_view(
-            self.catalog_choice,
-            &self.character_filter,
-            Some(&installed),
-        )
+        cats.catalog_view(self.catalog_choice, &installed)
     }
 
-    /// Returns families after catalog, character-coverage, and case-insensitive substring filtering.
     pub fn shown_families(&self, cx: &App) -> Vec<String> {
         let listed = self.listed_families(cx);
         let needle = self.search.trim().to_lowercase();
@@ -385,27 +341,23 @@ impl FontPickerState {
 
         let catalogs = self.catalogs.clone();
         self.request_resolution(&catalogs, cx);
-        cx.emit(FontPickerEvent::Opened);
         cx.notify();
         true
     }
 
     pub fn set_search(&mut self, term: impl Into<String>, cx: &mut Context<Self>) {
         self.search = term.into();
-        cx.emit(FontPickerEvent::Changed);
         cx.notify();
     }
 
     pub fn set_character_filter(&mut self, filter: impl Into<String>, cx: &mut Context<Self>) {
         self.character_filter = filter.into();
-        cx.emit(FontPickerEvent::Changed);
         cx.notify();
     }
 
     pub fn choose_catalog(&mut self, choice: usize, cx: &mut Context<Self>) {
         let names = self.catalogs.read(cx).catalog_names();
         self.choose_catalog_of(&names, choice);
-        cx.emit(FontPickerEvent::Changed);
         cx.notify();
     }
 
@@ -454,16 +406,6 @@ impl FontPickerState {
         self.apply_live_draft(cx);
     }
 
-    pub fn add_current_family_to_catalog(&mut self, catalog: &str, cx: &mut Context<Self>) -> bool {
-        let family = self.family();
-        if family.trim().is_empty() {
-            return false;
-        }
-        self.catalogs.update(cx, |cats, cx| {
-            cats.add_font_to_catalog(catalog, &family, cx)
-        })
-    }
-
     pub fn accept(&mut self, cx: &mut Context<Self>) {
         if !self.visible {
             return;
@@ -471,7 +413,6 @@ impl FontPickerState {
         self.visible = false;
         self.target_session = None;
         self.target_line = None;
-        cx.emit(FontPickerEvent::Accepted);
         cx.notify();
     }
 
@@ -496,7 +437,6 @@ impl FontPickerState {
         }
         self.target_line = None;
         self.visible = false;
-        cx.emit(FontPickerEvent::Cancelled);
         cx.notify();
     }
 
@@ -523,7 +463,6 @@ impl FontPickerState {
         session_entity.update(cx, |session, cx| {
             session.edit_draft_text(line_id, updated, cx);
         });
-        cx.emit(FontPickerEvent::Changed);
         cx.notify();
     }
 
@@ -551,7 +490,6 @@ impl FontPickerState {
     }
 }
 
-/// Extracts visible non-drawing preview text for the Font Picker.
 fn extract_sample_text(
     raw: &str,
     sel_start_utf16: usize,
@@ -613,7 +551,6 @@ enum PickerPopup {
     Characters,
 }
 
-/// The Choose font window over [`FontPickerState`].
 pub struct FontPickerView {
     state: Entity<FontPickerState>,
     search: Entity<InputState>,
@@ -697,10 +634,6 @@ impl FontPickerView {
         };
         view.show_family(cx);
         view
-    }
-
-    pub fn state(&self) -> &Entity<FontPickerState> {
-        &self.state
     }
 
     fn family_index(&self, shown: &[String], cx: &App) -> Option<usize> {
@@ -829,7 +762,7 @@ impl FontPickerView {
         let mut menu = popup_frame("font-picker-catalogue-menu", cx).min_w(px(206.0));
         for (index, name) in choices.iter().enumerate() {
             let count = if index < 2 {
-                catalogs.catalog_view(index, "", Some(&installed)).len()
+                catalogs.catalog_view(index, &installed).len()
             } else {
                 catalogs.fonts_in_catalog(name).len()
             };
@@ -1210,11 +1143,7 @@ impl Render for FontPickerView {
                 String::new()
             };
             let choices = st.choices(cx);
-            let source = if st.sample_text().trim().is_empty() {
-                crate::collector_view::tr(cx, "fonts-sample-text")
-            } else {
-                st.sample_source_label(cx)
-            };
+            let source = st.sample_source_label(cx);
             (
                 shown,
                 unlisted,

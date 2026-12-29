@@ -25,7 +25,7 @@ use hikari_shell::controls::{
 use hikari_shell::{
     CommandRegistry, DialogWindowHandle, EmptyStateView, I18nEntity, KeymapChanged, KeymapHandle,
     LocaleChanged, LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, active_theme,
-    colour_to_rgba, panel_padding_px, program_direction,
+    colour_to_rgba, panel_padding_px, panel_window, program_direction,
 };
 use hikari_theme::ThemeMetrics;
 
@@ -54,7 +54,6 @@ enum ManagerView {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Current {
     Macro(String, usize),
-    /// A saved shortcut whose macro isn't loaded.
     Missing(String),
 }
 
@@ -83,7 +82,6 @@ enum Row {
     Missing(MissingMacro),
 }
 
-/// The Automation panel: scripts and their macros, the runs log and recommended scripts.
 pub struct AutomationPanelView {
     runtime: Entity<AutomationRuntime>,
     i18n: Entity<I18nEntity>,
@@ -216,17 +214,10 @@ impl AutomationPanelView {
 
     fn model(&self, cx: &App) -> (AutomationPanelController, Vec<(String, bool)>) {
         let rt = self.runtime.read(cx);
-        let mut enabled = Vec::new();
-        let mut disabled = Vec::new();
-        for path in rt.autoload_paths() {
-            if rt.autoload_enabled(&path, cx) {
-                enabled.push(path);
-            } else {
-                disabled.push(path);
-            }
-        }
+        let mut disabled = rt.autoload_paths();
+        disabled.retain(|path| !rt.autoload_enabled(path, cx));
         let mut controller = AutomationPanelController::new();
-        controller.set_autoload(enabled, disabled);
+        controller.set_autoload(disabled);
         for status in rt.scripts() {
             controller.upsert_status(status);
         }
@@ -284,9 +275,6 @@ impl AutomationPanelView {
             }
             for (script, macros) in members {
                 let ready = script.state == ScriptRowState::Ready;
-                for m in &macros {
-                    let _ = m;
-                }
                 let path = script.path.clone();
                 out.push(Row::Script {
                     script,
@@ -751,7 +739,7 @@ impl AutomationPanelView {
         let hovered = self.hovered.as_ref() == Some(&key);
         let select = colour_to_rgba(roles.select());
         let accent = colour_to_rgba(roles.accent());
-        let shortcut = macro_keys::shortcut_id(path, ordinal);
+        let shortcut = macro_keys::saved_shortcut_id(path, ordinal);
         let label = match macro_keys::keys_of(&shortcut, cx) {
             Some((keys, _)) => format!("{name}, {keys}"),
             None => name.to_owned(),
@@ -1051,7 +1039,6 @@ fn format_text(
     SharedString::from(i18n.read(cx).runtime().format(id, &fluent))
 }
 
-/// The head of a group of rows; pressing it folds the group.
 fn section_row(
     id: impl Into<ElementId>,
     title: SharedString,
@@ -1158,7 +1145,7 @@ impl Render for AutomationPanelView {
                 this.record(&path, ordinal, window, cx);
             });
         }
-        self.shell_window = Self::shell_window(window, cx);
+        self.shell_window = panel_window(window, cx);
         let shell = self.shell_window;
         if let Some(run) = self.runtime.update(cx, |rt, _| rt.take_wanted_run(shell)) {
             self.show_run(run, window, cx);
@@ -1195,7 +1182,6 @@ impl Render for AutomationPanelView {
     }
 }
 
-/// Registers the Automation panel (`hikari.automation`) with the dock.
 pub struct AutomationPanelRegistration;
 
 impl PanelRegistration for AutomationPanelRegistration {

@@ -13,13 +13,13 @@ use gpui::{
 use hikari_audio_core::{
     AudioAdjacent, AudioCommitRequest, AudioDisplayOptions, AudioKaraoke, AudioKaraokeMarks,
     AudioLineSpan, AudioLiveSettings, AudioTiming, AudioTimingOptions, AudioTimingSelection,
-    AudioVideoFrame, AudioView, DisplayAudio, KaraokeCharClass, KaraokeLine, KaraokeMousePort,
-    KaraokeTap, PlayMode, PlayRange, SPECTRUM_BACKGROUND_DEFAULT, SPECTRUM_DOUBLE_LENGTH,
-    SPECTRUM_ECHO_DEFAULT, SPECTRUM_INNER_DEFAULT, STOP_AFTER_END_SAMPLES, SpectrumCurve,
-    TimingKeysEverywhere, audio_cursor, audio_scale_from_slider, commit_audio_times, follow_cursor,
-    karaoke_overlay, karaoke_syllables_played, legacy_add_lead, legacy_inactive_lines,
-    legacy_karaoke_zoom, legacy_key_from_position, legacy_play_range, legacy_play_request,
-    line_selection_with_duration, touches_audio_setting,
+    AudioVideoFrame, AudioView, DisplayAudio, KaraokeCharClass, KaraokeLine, KaraokeTap, PlayMode,
+    PlayRange, SPECTRUM_BACKGROUND_DEFAULT, SPECTRUM_DOUBLE_LENGTH, SPECTRUM_ECHO_DEFAULT,
+    SPECTRUM_INNER_DEFAULT, STOP_AFTER_END_SAMPLES, SpectrumCurve, TimingKeysEverywhere,
+    audio_cursor, audio_scale_from_slider, commit_audio_times, follow_cursor, karaoke_overlay,
+    karaoke_syllables_played, legacy_add_lead, legacy_inactive_lines, legacy_karaoke_zoom,
+    legacy_key_from_position, legacy_play_range, legacy_play_request, line_selection_with_duration,
+    touches_audio_setting,
 };
 use hikari_dock::{BasePanel, Panel, PanelEvent, PanelState};
 use hikari_document::{
@@ -71,8 +71,7 @@ use button_row::{
 use canvas_cache::{
     AudioBackdropView, AudioGridlinesView, BackdropSnapshot, ForegroundOverlayData,
     GridlinesSnapshot, WaveformImageCache, WaveformImageKey, WaveformLayerData,
-    build_karaoke_shapes, compute_video_frame_overlay, paint_foreground_overlay,
-    paint_waveform_layer,
+    compute_video_frame_overlay, paint_foreground_overlay, paint_waveform_layer,
 };
 use scroll_track::{AudioScrollTrackView, ScrollTrackSnapshot};
 use slider_column::{AudioSliderColumnView, SliderColumnSnapshot};
@@ -103,7 +102,6 @@ fn moves_in_panels(ks: &Keystroke) -> bool {
     )
 }
 
-/// Whether other panels leave `ks` to the audio panel's shortcuts.
 pub(crate) fn other_panels_pass(
     ks: &Keystroke,
     typing: bool,
@@ -116,7 +114,6 @@ pub(crate) fn other_panels_pass(
         && (!typing || m.control || m.alt || m.platform)
 }
 
-/// Whether an audio command moves the keyboard focus to the waveform.
 fn takes_focus(action: &str) -> bool {
     !["AUDIO_SCROLL_", "AUDIO_SPEED_", "AUDIO_KARAOKE_"]
         .iter()
@@ -385,7 +382,6 @@ pub struct AudioPanelView {
     last_window: Option<AnyWindowHandle>,
 }
 
-/// Snapshot of the workspace's active document read by the audio display between session events.
 #[derive(Default)]
 struct LiveSession {
     document: Option<DocumentId>,
@@ -396,7 +392,6 @@ struct LiveSession {
     active_id: Option<LineId>,
     active_span: Option<(i32, i32)>,
     active_text: Vec<u8>,
-    /// Whether the active line shows a karaoke block of a `.hss`.
     is_block: bool,
 }
 
@@ -769,16 +764,6 @@ impl AudioPanelView {
         self._settings_sub = Some(sub);
     }
 
-    pub fn sync_from_settings(
-        &mut self,
-        settings: &SettingsEntity,
-        window: WindowId,
-        cx: &mut Context<Self>,
-    ) {
-        let next = AudioLiveSettings::from_hub(settings.hub(), window);
-        self.apply_live_settings(next, false, cx);
-    }
-
     fn drop_gpu_caches(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.waveform_image_cache.clear(window);
         self.spectrum_tiles.drop_all(window);
@@ -878,20 +863,8 @@ impl AudioPanelView {
         self.playback_volume
     }
 
-    pub fn is_linked(&self) -> bool {
-        self.audio_settings.link
-    }
-
-    pub fn visible_panel_controls(&self) -> &[String] {
-        &self.audio_settings.panel_controls
-    }
-
     pub fn karaoke_tap(&self) -> &KaraokeTap {
         &self.karaoke_tap
-    }
-
-    pub fn karaoke_tap_mut(&mut self) -> &mut KaraokeTap {
-        &mut self.karaoke_tap
     }
 
     pub fn selection_start_ms(&self) -> i32 {
@@ -1012,10 +985,6 @@ impl AudioPanelView {
         }
     }
 
-    pub fn is_spectrum_mode(&self) -> bool {
-        self.spectrum_mode
-    }
-
     pub fn set_karaoke_mode(&mut self, enabled: bool, cx: &mut Context<Self>) {
         if self.karaoke_mode == enabled {
             return;
@@ -1037,10 +1006,6 @@ impl AudioPanelView {
         self.set_horizontal_zoom(zoom, 0.5, cx);
         self.make_dialogue_visible(false, false);
         self.find_onsets(cx);
-    }
-
-    pub fn is_karaoke_mode(&self) -> bool {
-        self.karaoke_mode
     }
 
     /// Starts the audio that opens next at `sample`; `keep` holds that place even when the active
@@ -1224,15 +1189,14 @@ impl AudioPanelView {
         self.play_range_by(by, req.start_ms, req.end_ms, cx)
     }
 
-    /// The current syllable's times in karaoke, else the selection's.
     fn times_selection(&mut self, with_neighbours: bool) -> (i32, i32) {
         let (start, end) = (self.selection_start_ms, self.selection_end_ms);
         let count = self.karaoke.count();
         if !self.karaoke_mode || count <= 0 {
             return (start, end);
         }
-        let current = self.karaoke.current().clamp(0, count - 1);
-        self.karaoke.set_current(current);
+        let current = self.karaoke.current.clamp(0, count - 1);
+        self.karaoke.current = current;
         if with_neighbours {
             self.karaoke.visible_times(current, start, end)
         } else {
@@ -1425,10 +1389,6 @@ impl AudioPanelView {
         }
     }
 
-    pub fn commit_current_timing(&mut self, cx: &mut Context<Self>) -> bool {
-        self.commit_timing(false, cx)
-    }
-
     pub fn commit_timing(&mut self, next_line: bool, cx: &mut Context<Self>) -> bool {
         self.commit_changes(
             TimingCommit {
@@ -1465,12 +1425,9 @@ impl AudioPanelView {
             return None;
         }
         let start = self.committed_start(cx);
-        let moved = self.karaoke.move_syllable_end(
-            self.karaoke.current(),
-            delta_ms,
-            shift_following,
-            start,
-        );
+        let moved =
+            self.karaoke
+                .move_syllable_end(self.karaoke.current, delta_ms, shift_following, start);
         if moved {
             self.commit_karaoke(cx);
         }
@@ -1490,7 +1447,6 @@ impl AudioPanelView {
         self.karaoke.text_utf8(start)
     }
 
-    /// Writes the times to the active line's draft, and to the document when `commit.save` is set.
     fn commit_changes(&mut self, commit: TimingCommit, cx: &mut Context<Self>) -> bool {
         if !self.has_audio() {
             return false;
@@ -1534,10 +1490,9 @@ impl AudioPanelView {
             && self.karaoke.readings_apart()
             && written.is_some_and(|written| written != self.live.active_text);
         if shows_other_syllables && outcome.as_ref().is_some_and(|out| out.next.is_none()) {
-            let current = self.karaoke.current();
+            let current = self.karaoke.current;
             self.reload_karaoke_from_active_line();
-            self.karaoke
-                .set_current(current.min(self.karaoke.count() - 1));
+            self.karaoke.current = current.min(self.karaoke.count() - 1);
         }
         if outcome.as_ref().is_some_and(|out| out.next.is_some()) {
             note_line_advanced(cx);
@@ -1561,9 +1516,9 @@ impl AudioPanelView {
         let play = !self.timing_options.dont_play_when_line_changes;
         let mut moved = true;
         if self.karaoke_mode && (delta > 0 || play) {
-            let current = self.karaoke.current() + delta;
+            let current = self.karaoke.current + delta;
             if (0..self.karaoke.count()).contains(&current) {
-                self.karaoke.set_current(current);
+                self.karaoke.current = current;
             } else {
                 moved = self.change_line(delta, cx);
                 let edge = if delta > 0 {
@@ -1571,7 +1526,7 @@ impl AudioPanelView {
                 } else {
                     self.karaoke.count() - 1
                 };
-                self.karaoke.set_current(edge.max(0));
+                self.karaoke.current = edge.max(0);
                 if delta < 0 {
                     self.make_dialogue_visible(false, false);
                 }
@@ -1624,7 +1579,6 @@ impl AudioPanelView {
         true
     }
 
-    /// Drafts the times on the panel, then writes them to the document with auto commit on.
     fn draft_changed_times(&mut self, karaoke: bool, cx: &mut Context<Self>) {
         self.commit_changes(
             TimingCommit {
@@ -1785,7 +1739,6 @@ impl AudioPanelView {
         cx.notify();
     }
 
-    /// Text and span of the active line, from the private test session or the workspace snapshot.
     fn active_line_record(&self) -> Option<(i32, i32, Vec<u8>)> {
         if let Some(session) = self.shared.session.as_ref() {
             let session = session.lock().ok()?;
@@ -1853,7 +1806,7 @@ impl AudioPanelView {
             self.audio_settings.default_duration_ms,
         );
         self.previous_active_index = Some(active_idx);
-        self.karaoke.set_current(0);
+        self.karaoke.current = 0;
         self.selection_start_ms = start_ms;
         self.selection_end_ms = end_ms;
         self.modified = false;
@@ -1873,15 +1826,11 @@ impl AudioPanelView {
         );
     }
 
-    /// The panel's shortcut for `ks`, while audio is open.
     fn key_action(&self, ks: &Keystroke, cx: &App) -> Option<String> {
         if !self.shared.audio.lock().is_ok_and(|audio| audio.is_some()) {
             return None;
         }
-        cx.try_global::<KeymapHandle>()?
-            .0
-            .read(cx)
-            .action_for_window(HotkeyWindow::Audio, ks, true, 0)
+        cx.try_global::<KeymapHandle>()?.0.read(cx).audio_action(ks)
     }
 
     /// The shortcut that `ks`, pressed in another panel, runs here.
@@ -2102,7 +2051,6 @@ impl AudioPanelView {
         }
     }
 
-    /// Covers the part of the waveform whose sound is not read yet.
     fn render_still_loading(
         &self,
         audio: &DisplayAudio,
@@ -2392,9 +2340,9 @@ impl Render for AudioPanelView {
                     .map(|i| apart && self.karaoke.is_highlight(i))
                     .collect(),
                 selected: self.karaoke.selected(),
-                current: self.karaoke.current(),
-                hover: self.karaoke.hover(),
-                character: self.karaoke.character(),
+                current: self.karaoke.current,
+                hover: self.karaoke.hover,
+                character: self.karaoke.character,
                 cur_start_ms: self.selection_start_ms,
                 played,
             };
@@ -2551,13 +2499,15 @@ impl Render for AudioPanelView {
         let karaoke_shapes = if let Some(ref overlay) = karaoke_fn {
             let text_width = audio_text_width_cached(window, Rc::clone(&self.text_cache));
             self.text_width = Some(Rc::clone(&text_width));
-            build_karaoke_shapes(
-                Some(overlay),
+            let mut shapes = Vec::new();
+            overlay(
+                &mut shapes,
                 &self.view,
                 line_start,
                 text_width.as_ref(),
                 &options,
-            )
+            );
+            shapes
         } else {
             if self.text_width.is_none() {
                 self.text_width =
@@ -2896,33 +2846,6 @@ impl AudioPanelView {
         }
     }
 
-    fn button_row_matches(
-        &self,
-        current: &ButtonRowSnapshot,
-        open_menu: Option<AudioMenu>,
-    ) -> bool {
-        current.matches(
-            &self.audio_settings.panel_controls,
-            &self.audio_settings.play_around,
-            self.audio_settings.auto_commit,
-            self.audio_settings.next_line_on_commit,
-            self.karaoke_mode,
-            self.audio_settings.karaoke_split_mode,
-            self.tap_on(),
-            self.spectrum_mode,
-            self.display_options.auto_scroll,
-            self.audio_settings.sync_video,
-            self.audio_settings.spectrum_curve == SpectrumCurve::Speech,
-            self.view.samples_percent().clamp(1, 100),
-            self.audio_settings.effective_volume(),
-            self.audio_settings.speed_percent,
-            &self.output_device_label,
-            open_menu,
-            self.locale_gen,
-            self.keymap_gen,
-        )
-    }
-
     fn build_button_row_snapshot(&self, open_menu: Option<AudioMenu>) -> ButtonRowSnapshot {
         ButtonRowSnapshot {
             panel_controls: self.audio_settings.panel_controls.clone(),
@@ -2962,8 +2885,8 @@ impl AudioPanelView {
         }
 
         let open_menu = self.open_menu_for_chrome(window, cx);
-        if !self.button_row_matches(self.button_row_view.read(cx).snapshot(), open_menu) {
-            let next = self.build_button_row_snapshot(open_menu);
+        let next = self.build_button_row_snapshot(open_menu);
+        if self.button_row_view.read(cx).snapshot() != &next {
             self.button_row_view
                 .update(cx, |view, cx| view.sync(next, cx));
         }
@@ -2991,14 +2914,13 @@ impl AudioPanelView {
         }
 
         let open_menu = self.open_menu_for_chrome(window.into(), cx);
-        if !self.button_row_matches(self.button_row_view.read(cx).snapshot(), open_menu) {
-            let next = self.build_button_row_snapshot(open_menu);
-            if self
+        let next = self.build_button_row_snapshot(open_menu);
+        if self.button_row_view.read(cx).snapshot() != &next
+            && self
                 .button_row_view
                 .update(cx, |view, _| view.replace_snapshot(next))
-            {
-                self.button_row_render_gen = self.button_row_render_gen.wrapping_add(1);
-            }
+        {
+            self.button_row_render_gen = self.button_row_render_gen.wrapping_add(1);
         }
     }
 

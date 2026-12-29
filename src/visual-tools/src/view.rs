@@ -1,5 +1,3 @@
-use hikari_seams::{Point2D, Rect2D, VideoViewport};
-
 const MIN_CONTENT_ZOOM: f64 = 0.125;
 const MAX_CONTENT_ZOOM: f64 = 10.0;
 
@@ -1069,36 +1067,5 @@ impl VideoView {
 
     pub fn to_logical(&self, device: f64) -> f64 {
         device / self.dpr
-    }
-
-    /// Exports the current view state as a [`VideoViewport`] in logical panel coordinates.
-    pub fn to_viewport(&self, frame: Option<i64>, pts_ms: i64, generation: u64) -> VideoViewport {
-        let frame_rect = self.frame_rect();
-        VideoViewport {
-            script_width: f64::from(self.script_width.max(1)),
-            script_height: f64::from(self.script_height.max(1)),
-            video_width: self.width,
-            video_height: self.height,
-            sar_num: 1,
-            sar_den: 1,
-            stage_rect: Rect2D::new(
-                self.to_logical(f64::from(self.window_rect.left)),
-                self.to_logical(f64::from(self.window_rect.top)),
-                self.to_logical(f64::from(self.window_rect.width())),
-                self.to_logical(f64::from(self.window_rect.height())),
-            ),
-            image_rect: Rect2D::new(
-                self.to_logical(frame_rect.left),
-                self.to_logical(frame_rect.top),
-                self.to_logical(frame_rect.width),
-                self.to_logical(frame_rect.height),
-            ),
-            zoom: f64::from(self.zoom_percent()),
-            pan: Point2D::new(self.to_logical(self.pan.x), self.to_logical(self.pan.y)),
-            scale_factor: self.dpr as f32,
-            frame,
-            pts_ms,
-            generation,
-        }
     }
 }

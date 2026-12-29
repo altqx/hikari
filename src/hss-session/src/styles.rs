@@ -47,8 +47,6 @@ fn mostly_same(a: &StyleRecord, b: &StyleRecord) -> bool {
     same.count() * 2 >= a.fields.len()
 }
 
-/// Pairs each new style name with the one it replaced: its Lines moved with it, only its name differs, or it is
-/// much the same style in the same place.
 fn renames(
     document: &[&StyleRecord],
     baseline: &[StyleRecord],
@@ -106,7 +104,6 @@ fn arrange(hss: &mut Draft, document: &[&StyleRecord]) {
     }
 }
 
-/// Writes the styles that differ, and gives the new names of renamed ones with their old ones.
 pub(crate) fn reconcile_styles(
     hss: &mut Draft,
     document: &[&StyleRecord],
@@ -197,7 +194,6 @@ fn same_style(a: &StyleRecord, b: &StyleRecord) -> bool {
             .all(|(i, (a, b))| same_field(i, a, b))
 }
 
-/// The styles `document` shows that `read_back` doesn't show the same way.
 pub(crate) fn lost_styles(
     document: &[&StyleRecord],
     read_back: &[StyleRecord],
@@ -227,7 +223,6 @@ pub(crate) fn lost_styles(
     lost
 }
 
-/// Writes the directions chosen for styles, and gives an included style of another direction a block of its own.
 pub(crate) fn write_directions(
     hss: &mut Draft,
     document: &[&StyleRecord],

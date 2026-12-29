@@ -9,12 +9,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .to_path_buf()
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
 fn bundled_dictionaries_dir() -> Option<PathBuf> {
@@ -117,7 +112,7 @@ fn mixed_lines_mark_only_real_misspellings() {
     };
     let mut checker = SpellChecker::from_folder(dir, Some(hunspell_spelling_loader()));
     assert_eq!(checker.initialize("en_US"), SpellStatus::Ready);
-    let spelling = legacy_spelling_text(false);
+    let spelling = legacy_spelling_text();
     let marked = |checker: &mut SpellChecker, text: &str| -> Vec<String> {
         editor_marks(text, SubtitleFormat::Ass, checker, &spelling, true)
             .marks

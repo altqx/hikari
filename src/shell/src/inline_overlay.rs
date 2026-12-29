@@ -1,8 +1,7 @@
 use gpui::{
-    AnyView, Bounds, Context, EventEmitter, Pixels, Point, Render, SharedString, Size, Window,
-    WindowId, anchored, deferred, div, prelude::*, px,
+    AnyView, Bounds, Context, Pixels, Point, Render, Size, Window, WindowId, anchored, deferred,
+    div, prelude::*, px,
 };
-use hikari_document::LineId;
 
 use crate::controls::{ControlColours, popover_surface, rgba};
 use crate::occlusion::{
@@ -10,63 +9,18 @@ use crate::occlusion::{
     update_global_occlusion,
 };
 
-/// Target anchor for an inline floating overlay (such as InlineAiBar, spell suggestions, or quick fixes).
-#[derive(Debug, Clone, PartialEq)]
-pub enum InlineAnchorTarget {
-    EditBox {
-        line: LineId,
-        byte_offset: usize,
-        rect: Bounds<Pixels>,
-    },
-    GridRow {
-        line: LineId,
-        column: Option<SharedString>,
-        rect: Bounds<Pixels>,
-    },
-    ViewportRect(Bounds<Pixels>),
-}
-
-impl InlineAnchorTarget {
-    pub fn rect(&self) -> Bounds<Pixels> {
-        match self {
-            Self::EditBox { rect, .. } | Self::GridRow { rect, .. } | Self::ViewportRect(rect) => {
-                *rect
-            }
-        }
-    }
-}
-
-/// Preferred side of the anchor rectangle where an inline overlay is placed.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum InlineOverlayPlacement {
-    Below,
-    Above,
-    #[default]
-    Auto,
-}
-
 /// Specification for opening an inline overlay inside [`InlineOverlayHost`].
 pub struct InlineOverlaySpec {
     pub id: String,
-    pub anchor: InlineAnchorTarget,
-    pub placement: InlineOverlayPlacement,
+    pub anchor: Bounds<Pixels>,
     pub preferred_size: Size<Pixels>,
-    pub dismissible_with_escape: bool,
     pub body: AnyView,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum InlineOverlayEvent {
-    Opened(String),
-    AnchorUpdated(String),
-    Closed(String),
 }
 
 /// Computes viewport-clamped bounds for an inline overlay anchored to `anchor_rect`.
 pub fn compute_inline_overlay_bounds(
     anchor_rect: Bounds<Pixels>,
     preferred_size: Size<Pixels>,
-    placement: InlineOverlayPlacement,
     viewport: Size<Pixels>,
 ) -> Bounds<Pixels> {
     let margin = px(4.0);
@@ -83,16 +37,10 @@ pub fn compute_inline_overlay_bounds(
     let fits_below = below_y + height + margin <= viewport.height;
     let fits_above = above_y >= margin;
 
-    let raw_y = match placement {
-        InlineOverlayPlacement::Below => below_y,
-        InlineOverlayPlacement::Above => above_y,
-        InlineOverlayPlacement::Auto => {
-            if fits_below || !fits_above {
-                below_y
-            } else {
-                above_y
-            }
-        }
+    let raw_y = if fits_below || !fits_above {
+        below_y
+    } else {
+        above_y
     };
 
     let max_x = (viewport.width - width - margin).max(margin);
@@ -113,8 +61,6 @@ pub struct InlineOverlayHost {
     occlusion_id: Option<OcclusionId>,
     last_bounds: Option<Bounds<Pixels>>,
 }
-
-impl EventEmitter<InlineOverlayEvent> for InlineOverlayHost {}
 
 impl Default for InlineOverlayHost {
     fn default() -> Self {
@@ -144,81 +90,33 @@ impl InlineOverlayHost {
         self.active.as_ref().map(|spec| spec.id.as_str())
     }
 
-    pub fn active_anchor(&self) -> Option<&InlineAnchorTarget> {
-        self.active.as_ref().map(|spec| &spec.anchor)
-    }
-
-    pub fn active_bounds(&self) -> Option<Bounds<Pixels>> {
-        self.last_bounds
-    }
-
     pub fn open(&mut self, spec: InlineOverlaySpec, cx: &mut Context<Self>) {
-        if let Some(prev) = self.active.take() {
+        if self.active.is_some() {
             release_global_occlusion(&mut self.occlusion_id, cx);
-            cx.emit(InlineOverlayEvent::Closed(prev.id));
         }
-        let id = spec.id.clone();
         let initial_bounds = Bounds {
-            origin: spec.anchor.rect().origin,
+            origin: spec.anchor.origin,
             size: spec.preferred_size,
         };
         self.last_bounds = Some(initial_bounds);
         self.occlusion_id =
             acquire_global_occlusion(self.window_id, OcclusionRegion::Rect(initial_bounds), cx);
         self.active = Some(spec);
-        cx.emit(InlineOverlayEvent::Opened(id));
         cx.notify();
-    }
-
-    pub fn update_anchor(
-        &mut self,
-        id: &str,
-        anchor: InlineAnchorTarget,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(spec) = self.active.as_mut() else {
-            return false;
-        };
-        if spec.id != id {
-            return false;
-        }
-        spec.anchor = anchor;
-        let approx = Bounds {
-            origin: spec.anchor.rect().origin,
-            size: spec.preferred_size,
-        };
-        self.last_bounds = Some(approx);
-        update_global_occlusion(self.occlusion_id, OcclusionRegion::Rect(approx), cx);
-        cx.emit(InlineOverlayEvent::AnchorUpdated(spec.id.clone()));
-        cx.notify();
-        true
     }
 
     pub fn close(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(prev) = self.active.take() else {
+        if self.active.take().is_none() {
             return false;
-        };
+        }
         self.last_bounds = None;
         release_global_occlusion(&mut self.occlusion_id, cx);
-        cx.emit(InlineOverlayEvent::Closed(prev.id));
         cx.notify();
         true
     }
 
     pub fn close_by_id(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
         if self.active_id() == Some(id) {
-            self.close(cx)
-        } else {
-            false
-        }
-    }
-
-    pub fn dismiss_escape(&mut self, cx: &mut Context<Self>) -> bool {
-        if self
-            .active
-            .as_ref()
-            .is_some_and(|spec| spec.dismissible_with_escape)
-        {
             self.close(cx)
         } else {
             false
@@ -236,12 +134,8 @@ impl Render for InlineOverlayHost {
             return div();
         };
 
-        let bounds = compute_inline_overlay_bounds(
-            spec.anchor.rect(),
-            spec.preferred_size,
-            spec.placement,
-            window.viewport_size(),
-        );
+        let bounds =
+            compute_inline_overlay_bounds(spec.anchor, spec.preferred_size, window.viewport_size());
         if self.occlusion_id.is_none() {
             self.occlusion_id =
                 acquire_global_occlusion(Some(win_id), OcclusionRegion::Rect(bounds), cx);

@@ -77,7 +77,6 @@ fn set_setting(id: &str, on: bool, cx: &mut App) {
     }
 }
 
-/// Dockable right-side-bar Plugins extensions view (#1657).
 pub struct PluginsPanelView {
     title: SharedString,
     cached_i18n_gen: u64,
@@ -111,14 +110,6 @@ impl PluginsPanelView {
         }
     }
 
-    pub fn controller(&self) -> &PluginsPanelController {
-        &self.controller
-    }
-
-    pub fn controller_mut(&mut self) -> &mut PluginsPanelController {
-        &mut self.controller
-    }
-
     fn refresh_i18n_if_needed(&mut self, cx: &App) {
         let Some(entity) = &self.i18n else {
             return;
@@ -130,7 +121,6 @@ impl PluginsPanelView {
         }
     }
 
-    /// The Marketplace view, once the app offers a marketplace.
     fn market_view(
         &mut self,
         window: &mut Window,
@@ -309,7 +299,6 @@ impl Render for PluginsPanelView {
     }
 }
 
-/// Lazy `PanelRegistration` placing the Plugins extensions view in the right side bar (#1657).
 pub struct PluginsPanelRegistration;
 
 impl PanelRegistration for PluginsPanelRegistration {
@@ -319,7 +308,6 @@ impl PanelRegistration for PluginsPanelRegistration {
             preferred_placement: DockPlacement::Right,
             minimum_body_hint: size(px(260.0), px(200.0)),
             allowed_in_sidebar: true,
-            show_in_view_menu: true,
             ..PanelDescriptor::new(
                 Cow::Borrowed(PANEL_PLUGINS),
                 Cow::Borrowed("plugins-plugins"),

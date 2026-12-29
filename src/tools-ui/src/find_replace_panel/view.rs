@@ -99,7 +99,6 @@ impl FindReplacePanelView {
         self.opts.scope == FindScope::Folder
     }
 
-    /// The options that differ from the defaults, as the chips below the Find field name them.
     fn non_defaults(&self, cx: &App) -> Vec<SharedString> {
         let opts = &self.opts;
         let mut keys = Vec::new();
@@ -374,7 +373,6 @@ impl FindReplacePanelView {
             )
     }
 
-    /// The width both button groups share in the wide layout, so both fields end together.
     fn buttons_column(&self, window: &mut Window, cx: &mut Context<Self>) -> Pixels {
         let count = self.count_text(cx);
         let labels = if self.opts.replace_shown {

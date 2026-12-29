@@ -6,7 +6,7 @@ use crate::common::{TempDir, TestSigner};
 use hikari_minisign::Refusal;
 use hikari_plugin_protocol::registry::FolderGrantRecord;
 use hikari_plugin_runtime::installer::{
-    Change, InstallRefusalKind, Installer, PluginFolders, keeps_its_key,
+    Change, InstallRefusalKind, InstallReview, Installer, PluginFolders, keeps_its_key,
 };
 use hikari_plugin_runtime::package::{PackageFile, PackageProblemKind};
 use hikari_plugin_runtime::program_clean_up::ProgramCleanUp;
@@ -55,18 +55,18 @@ fn package_bytes(id: &str, version: &str) -> Vec<u8> {
     format!("archive:{id}:{version}").into_bytes()
 }
 
+fn review(inst: &Installer, version: &str, extra: &str) -> InstallReview {
+    let id = "com.example.hello";
+    let files = package_files(id, version, extra);
+    inst.review(&package_bytes(id, version), files, None)
+        .expect("reviews")
+}
+
 #[test]
 fn an_unsigned_package_installs_unverified() {
     let dir = TempDir::new("inst1");
     let inst = make_installer(&dir);
-    let bytes = package_bytes("com.example.hello", "1.0.0");
-    let review = inst
-        .review(
-            &bytes,
-            package_files("com.example.hello", "1.0.0", ""),
-            None,
-        )
-        .expect("reviews");
+    let review = review(&inst, "1.0.0", "");
     assert_eq!(review.change, Change::Install);
     assert!(review.signer.is_none());
     assert!(!review.needs_retrust);
@@ -173,13 +173,7 @@ fn an_update_keeps_data_and_settings_and_clears_the_cache() {
     let dir = TempDir::new("inst3");
     let inst = make_installer(&dir);
     let extra = r#", "contributes": {"settings": [{"id": "limit", "title": "Limit", "type": "integer", "default": 5}]}"#;
-    let r1 = inst
-        .review(
-            &package_bytes("com.example.hello", "1.0.0"),
-            package_files("com.example.hello", "1.0.0", extra),
-            None,
-        )
-        .unwrap();
+    let r1 = review(&inst, "1.0.0", extra);
     inst.install(&r1, false).unwrap();
     inst.set_setting("com.example.hello", "limit", json!(42))
         .unwrap();
@@ -191,13 +185,7 @@ fn an_update_keeps_data_and_settings_and_clears_the_cache() {
     fs::create_dir_all(inst.cache_folder("com.example.hello")).unwrap();
     fs::write(inst.cache_folder("com.example.hello").join("tmp"), b"x").unwrap();
 
-    let r2 = inst
-        .review(
-            &package_bytes("com.example.hello", "1.1.0"),
-            package_files("com.example.hello", "1.1.0", extra),
-            None,
-        )
-        .unwrap();
+    let r2 = review(&inst, "1.1.0", extra);
     assert_eq!(r2.change, Change::Update);
     assert_eq!(r2.installed_version, "1.0.0");
     inst.install(&r2, false).unwrap();
@@ -219,31 +207,13 @@ fn an_update_keeps_data_and_settings_and_clears_the_cache() {
 fn reinstall_and_downgrade_are_named() {
     let dir = TempDir::new("inst4");
     let inst = make_installer(&dir);
-    let r = inst
-        .review(
-            &package_bytes("com.example.hello", "2.0.0"),
-            package_files("com.example.hello", "2.0.0", ""),
-            None,
-        )
-        .unwrap();
+    let r = review(&inst, "2.0.0", "");
     inst.install(&r, false).unwrap();
 
-    let same = inst
-        .review(
-            &package_bytes("com.example.hello", "2.0.0"),
-            package_files("com.example.hello", "2.0.0", ""),
-            None,
-        )
-        .unwrap();
+    let same = review(&inst, "2.0.0", "");
     assert_eq!(same.change, Change::Reinstall);
 
-    let older = inst
-        .review(
-            &package_bytes("com.example.hello", "1.5.0"),
-            package_files("com.example.hello", "1.5.0", ""),
-            None,
-        )
-        .unwrap();
+    let older = review(&inst, "1.5.0", "");
     assert_eq!(older.change, Change::Downgrade);
 }
 
@@ -290,13 +260,7 @@ fn a_bad_manifest_is_refused_before_anything_is_written() {
 fn uninstall_asks_whether_data_goes() {
     let dir = TempDir::new("inst12");
     let inst = make_installer(&dir);
-    let r = inst
-        .review(
-            &package_bytes("com.example.hello", "1.0.0"),
-            package_files("com.example.hello", "1.0.0", ""),
-            None,
-        )
-        .unwrap();
+    let r = review(&inst, "1.0.0", "");
     inst.install(&r, false).unwrap();
     fs::write(inst.data_folder("com.example.hello").join("d.txt"), b"keep").unwrap();
 

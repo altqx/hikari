@@ -17,7 +17,6 @@ use crate::source_control::{Repository, SourceControl, tr};
 
 const BETWEEN_READS: Duration = Duration::from_secs(5 * 60);
 const LEAST_BETWEEN_READS: Duration = Duration::from_secs(60);
-/// How long a site that was asked too much is left alone.
 pub(super) const PAUSE: Duration = Duration::from_secs(15 * 60);
 
 /// The repository at a site that pull requests go to, and the user's account there.
@@ -105,7 +104,6 @@ pub struct Lists {
     pub overview: Option<Rc<Overview>>,
     /// Why the last read failed.
     pub problem: Option<VcsFailure>,
-    /// The last one with its checks and reviews.
     complete: Option<Rc<Overview>>,
     paused_until: Option<Instant>,
     pages: usize,
@@ -149,7 +147,6 @@ pub struct PullRequests {
     accounts: Entity<Accounts>,
     lists: HashMap<PathBuf, Lists>,
     notifies: bool,
-    /// The review thread that a pull request's tab should show next.
     wanted_thread: Option<(PathBuf, u64, String)>,
     _reading_again: Task<()>,
     _subscriptions: [Subscription; 2],
@@ -242,7 +239,6 @@ impl PullRequests {
         self.lists(&self.source_control.read(cx).current(shell)?.root)
     }
 
-    /// What kind of site the current repository of `shell` is at.
     pub(crate) fn site_kind(&self, shell: WindowId, cx: &App) -> Option<HostKind> {
         Some(self.current(shell, cx)?.at.instance.kind)
     }

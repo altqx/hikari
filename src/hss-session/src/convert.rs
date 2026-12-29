@@ -59,10 +59,8 @@ pub enum NotCarried {
     },
 }
 
-/// What the `.ass` held when it was converted, for the saves of the open tab.
 #[derive(Debug)]
 pub(crate) struct Converted {
-    /// What the saves may leave out: all of it is in [`Conversion::not_carried`] or elsewhere in the `.hss`.
     pub agreed: Vec<UnsupportedEdit>,
     pub unreadable: Vec<AttachedFile>,
     pub info: Vec<InfoPair>,
@@ -71,7 +69,6 @@ pub(crate) struct Converted {
 }
 
 impl Converted {
-    /// `styles` without the ones that were hidden by a later one of the same name, and still are.
     pub(crate) fn without_hidden<'a>(&self, styles: Vec<&'a StyleRecord>) -> Vec<&'a StyleRecord> {
         let hidden = hidden_styles(&styles);
         let mut shown = styles;
@@ -129,8 +126,6 @@ fn has_unused_extradata(document: &SubtitleDocument, rows: usize) -> bool {
     rows > entries.len() || entries.iter().any(|entry| !used.contains(&entry.id))
 }
 
-/// The unknown sections with the `[ass]` block's lines for them, or `None` when it can't hold one. Those that go on
-/// with the data of a font or graphic belong to it.
 fn unknown_sections(document: &SubtitleDocument) -> Vec<(String, Option<Vec<String>>)> {
     let parts = document.parts();
     let mut in_attachments = false;
@@ -355,10 +350,6 @@ pub fn convert_ass_document_headless_with_disk(
 ) -> Result<HeadlessConversion, HeadlessConvertError> {
     if let Some(rel) = &options.extract_styles_include {
         validate_include_path(rel)?;
-    }
-    let parts = document.parts();
-    if parts.format != SubtitleFormat::Ass || parts.native.is_some() {
-        return Err(HeadlessConvertError::Convert(ConvertError::NotAss));
     }
 
     let resolved_source = absolute_lexical(source_path);

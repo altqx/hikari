@@ -235,14 +235,12 @@ impl MediaHost for VariableRateMedia {
 
 struct BoxRenderer {
     seen_resolutions: Vec<(u32, u32)>,
-    seen_times: Vec<i64>,
 }
 
 impl BoxRenderer {
     fn new() -> Self {
         Self {
             seen_resolutions: Vec::new(),
-            seen_times: Vec::new(),
         }
     }
 
@@ -314,12 +312,11 @@ impl RenderHost for BoxRenderer {
         &mut self,
         _document: DocumentId,
         subtitle_doc: &SubtitleDocument,
-        time_ms: i64,
+        _time_ms: i64,
         width: u32,
         height: u32,
     ) -> Option<OverlayFrame> {
         self.seen_resolutions.push((width, height));
-        self.seen_times.push(time_ms);
         Some(self.draw_doc(subtitle_doc, width, height))
     }
 }

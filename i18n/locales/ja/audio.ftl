@@ -49,11 +49,7 @@ audio-stop-playback = 再生を停止
 
 audio-play-to-the-end = 最後まで再生
 
-audio-in = イン
-
 audio-add-lead-in-to-the = 現在の行にリードインを追加
-
-audio-out = アウト
 
 audio-add-lead-out-to-the = 現在の行にリードアウトを追加
 
@@ -93,8 +89,6 @@ audio-options-for-applying-changes = 変更適用のオプション
 audio-apply-changes-automatically = 変更を自動的に適用
 
 audio-go-to-the-next-line = 適用後に次の行へ移動
-
-audio-line-e74a3be3 = 行
 
 audio-line-timing = 行タイミング
 

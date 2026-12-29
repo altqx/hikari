@@ -172,40 +172,8 @@ impl RotationZTool {
         }
     }
 
-    pub fn from(&self) -> PointF {
-        self.from.get()
-    }
-
-    pub fn to(&self) -> PointF {
-        self.to.get()
-    }
-
     pub fn org(&self) -> PointF {
         self.org.get()
-    }
-
-    pub const fn lastmove(&self) -> PointF {
-        self.lastmove
-    }
-
-    pub const fn last_angle(&self) -> f32 {
-        self.last_angle
-    }
-
-    pub const fn has_two_points(&self) -> bool {
-        self.has_two_points
-    }
-
-    pub const fn two_points(&self) -> &[PointF; 2] {
-        &self.two_points
-    }
-
-    pub const fn visibility(&self) -> [bool; 2] {
-        self.visibility
-    }
-
-    pub const fn editor_caret(&self) -> (isize, isize) {
-        self.find.selection()
     }
 
     fn take_view(&mut self, view: &VideoView) {
@@ -754,23 +722,13 @@ impl VisualTool for RotationZTool {
                     argb: out.handles.border,
                 });
                 draw_rect(&mut out, self.two_points[1], self.hover[1], 4.0);
-                out.named.push(NamedHandle {
-                    path: vec![self.two_points[1]],
-                    reach: 6.0 * u,
-                    name: 3,
-                    closed: false,
-                    filled: false,
-                });
+                out.named
+                    .push(NamedHandle::open(vec![self.two_points[1]], 6.0 * u, 3));
             }
             if self.visibility[0] {
                 draw_rect(&mut out, self.two_points[0], self.hover[0], 4.0);
-                out.named.push(NamedHandle {
-                    path: vec![self.two_points[0]],
-                    reach: 6.0 * u,
-                    name: 2,
-                    closed: false,
-                    filled: false,
-                });
+                out.named
+                    .push(NamedHandle::open(vec![self.two_points[0]], 6.0 * u, 2));
             }
             return out;
         }
@@ -876,20 +834,16 @@ impl VisualTool for RotationZTool {
                 width: 2.0,
                 argb: border,
             });
-            out.named.push(NamedHandle {
-                path: vec![org, PointF::new(xx1, yy1)],
-                reach: 4.0 * u,
-                name: 1,
-                closed: false,
-                filled: false,
-            });
-            out.named.push(NamedHandle {
-                path: vec![PointF::new(xx2, yy2), PointF::new(xx3, yy3)],
-                reach: 4.0 * u,
-                name: 1,
-                closed: false,
-                filled: false,
-            });
+            out.named.push(NamedHandle::open(
+                vec![org, PointF::new(xx1, yy1)],
+                4.0 * u,
+                1,
+            ));
+            out.named.push(NamedHandle::open(
+                vec![PointF::new(xx2, yy2), PointF::new(xx3, yy3)],
+                4.0 * u,
+                1,
+            ));
         }
         out.lines.push(OverlayLine {
             from: PointF::new(org.x - 10.0 * u, org.y),
@@ -909,13 +863,7 @@ impl VisualTool for RotationZTool {
             width: 2.0,
             argb: border,
         });
-        out.named.push(NamedHandle {
-            path: vec![org],
-            reach: 8.0 * u,
-            name: 0,
-            closed: false,
-            filled: false,
-        });
+        out.named.push(NamedHandle::open(vec![org], 8.0 * u, 0));
         out
     }
 
@@ -936,22 +884,8 @@ impl VisualTool for RotationZTool {
                 unit: "\u{00b0}".to_owned(),
                 ..ToolValue::default()
             },
-            ToolValue {
-                name: "orgx".to_owned(),
-                label: "X".to_owned(),
-                text: getfloat3(o.x),
-                editable: true,
-                group: "Origin".to_owned(),
-                ..ToolValue::default()
-            },
-            ToolValue {
-                name: "orgy".to_owned(),
-                label: "Y".to_owned(),
-                text: getfloat3(o.y),
-                editable: true,
-                group: "Origin".to_owned(),
-                ..ToolValue::default()
-            },
+            ToolValue::number("orgx", "X", getfloat3(o.x), "Origin"),
+            ToolValue::number("orgy", "Y", getfloat3(o.y), "Origin"),
         ]
     }
 
@@ -1156,40 +1090,8 @@ impl RotationXYTool {
         }
     }
 
-    pub fn from(&self) -> PointF {
-        self.from.get()
-    }
-
-    pub fn to(&self) -> PointF {
-        self.to.get()
-    }
-
-    pub const fn firstmove(&self) -> PointF {
-        self.firstmove
-    }
-
-    pub const fn kind(&self) -> i32 {
-        self.kind
-    }
-
-    pub const fn an(&self) -> i32 {
-        self.an
-    }
-
     pub fn org(&self) -> PointF {
         self.org.get()
-    }
-
-    pub const fn angle(&self) -> PointF {
-        self.angle
-    }
-
-    pub const fn old_angle(&self) -> PointF {
-        self.old_angle
-    }
-
-    pub const fn editor_caret(&self) -> (isize, isize) {
-        self.find.selection()
     }
 
     fn take_view(&mut self, view: &VideoView) {
@@ -1703,13 +1605,8 @@ impl VisualTool for RotationXYTool {
             width: 2.0,
             argb: border,
         });
-        out.named.push(NamedHandle {
-            path: vec![org],
-            reach: 8.0 * out.unit,
-            name: 0,
-            closed: false,
-            filled: false,
-        });
+        out.named
+            .push(NamedHandle::open(vec![org], 8.0 * out.unit, 0));
         out
     }
 
@@ -1738,22 +1635,8 @@ impl VisualTool for RotationXYTool {
                 unit: "\u{00b0}".to_owned(),
                 ..ToolValue::default()
             },
-            ToolValue {
-                name: "orgx".to_owned(),
-                label: "X".to_owned(),
-                text: getfloat3(o.x),
-                editable: true,
-                group: "Origin".to_owned(),
-                ..ToolValue::default()
-            },
-            ToolValue {
-                name: "orgy".to_owned(),
-                label: "Y".to_owned(),
-                text: getfloat3(o.y),
-                editable: true,
-                group: "Origin".to_owned(),
-                ..ToolValue::default()
-            },
+            ToolValue::number("orgx", "X", getfloat3(o.x), "Origin"),
+            ToolValue::number("orgy", "Y", getfloat3(o.y), "Origin"),
         ]
     }
 

@@ -202,8 +202,6 @@ search-failed-to-find-match-for = Не удалось сопоставить р�
 
 search-cannot-back-up = Не удалось создать резервную копию { $arg1 }.
 
-search-cannot-open-file = Не удалось открыть файл { $arg1 }.
-
 search-cannot-write-file-it-was = Не удалось записать { $arg1 }; файл оставлен без изменений.
 
 search-file-has-bytes-it-would-lose = Не удалось выполнить замену в { $arg1 }: часть байтов нельзя безопасно декодировать и записать обратно. Файл оставлен без изменений.
@@ -211,5 +209,3 @@ search-file-has-bytes-it-would-lose = Не удалось выполнить з�
 search-file-saved-as-utf-8 = Файл { $arg1 } сохранён в UTF-8, так как его исходная кодировка не поддерживает новый текст.
 
 search-lines-locked = Пропущены строки, принадлежащие блоку караоке в { $arg1 }: { $arg2 }
-
-search-could-not-be-restored-its = Не удалось восстановить { $arg1 }; резервная копия находится в { $arg2 }.

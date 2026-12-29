@@ -4,8 +4,7 @@ use gpui::App;
 use hikari_ai::agent_controller::AgentController;
 use hikari_shell::{
     CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, EDITOR_AI_MENU,
-    GRID_AI_MENU, HotkeyWindow, WorkspaceHandle, ask_question, hotkey_actions, is_ai_command,
-    show_panel,
+    GRID_AI_MENU, HotkeyWindow, WorkspaceHandle, ask_question, show_panel,
 };
 use serde_json::{Value, json};
 
@@ -27,18 +26,6 @@ pub const CMD_KEEP_ALL_AI_CHANGES: &str = "GLOBAL_KEEP_ALL_AI_CHANGES";
 pub const CMD_UNDO_ALL_AI_CHANGES: &str = "GLOBAL_UNDO_ALL_AI_CHANGES";
 
 const PANEL_AGENT: &str = crate::agent_panel::PANEL_AGENT;
-
-pub fn has_ai_token(symbol: &str) -> bool {
-    symbol.split('_').any(|part| part == "AI")
-}
-
-pub fn all_ai_hotkey_symbols() -> Vec<&'static str> {
-    hotkey_actions()
-        .iter()
-        .filter(|action| is_ai_command(action.symbol))
-        .map(|action| action.symbol)
-        .collect()
-}
 
 fn show_ai_panel(panel: &str, cx: &mut App) -> Value {
     show_panel(panel, cx);

@@ -222,8 +222,6 @@ editor-no-unconfirmed-lines-found = Неподтверждённых строк 
 
 editor-no-untranslated-lines-found = Непереведённых строк не найдено
 
-editor-active-line = { $arg1 }, активная строка { $arg2 }
-
 editor-enter-the-text-the-button = Введите текст, который вставляет эта кнопка
 
 editor-enter-the-tag-for-example = Введите тег, например \blur2

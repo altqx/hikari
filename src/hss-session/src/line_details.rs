@@ -15,7 +15,6 @@ impl HssBinding {
     }
 }
 
-/// Writes the details that differ from `shown`, so a blank `speaker:` stays as it was read.
 pub(crate) fn apply_details(block: &mut LineBlock, shown: &LineDetails, wanted: &LineDetails) {
     if wanted.speaker != shown.speaker {
         block.speaker.clone_from(&wanted.speaker);

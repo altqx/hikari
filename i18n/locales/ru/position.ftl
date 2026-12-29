@@ -46,8 +46,6 @@ position-horizontally = По горизонтали
 
 position-vertically = По вертикали
 
-position-active-line = Активная строка
-
 position-video-frame = Кадр видео
 
 position-phantom = Фантом

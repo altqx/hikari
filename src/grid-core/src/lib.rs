@@ -60,11 +60,11 @@ pub use minimap::{
     MinimapBucket, MinimapExternalMarks, MinimapProjection, SourceControlMark, overlapping_rows,
 };
 pub use model::{
-    AddedWordsFn, ComparisonKind, CurrentMisspell, DraftChange, FilterPredicate, FoldState,
-    GeneratedRun, GridColumn, LabelSlot, LineComparison, LineFilterModel, LineTableModel,
-    MarkColour, ReadingLimits, ReviewMark, ReviewState, Rgb, RowKind, RowMark, RowMarkKind,
-    ScriptReadingLimits, SelectionChange, SpellMarksFn, UnplacedRunsFn, UnplacedRunsRule,
-    cps_severity, is_foldable_generated_line, label_slot, line_state, script_reading_limits,
+    AddedWordsFn, ComparisonKind, CurrentMisspell, FilterPredicate, FoldState, GeneratedRun,
+    GridColumn, LabelSlot, LineComparison, LineFilterModel, LineTableModel, MarkColour,
+    ReadingLimits, ReviewMark, ReviewState, Rgb, RowKind, RowMark, RowMarkKind,
+    ScriptReadingLimits, SpellMarksFn, UnplacedRunsFn, UnplacedRunsRule, cps_severity,
+    is_foldable_generated_line, label_slot, line_state, script_reading_limits,
 };
 pub use prefix::{grow_prefix_end, has_bidi_or_rtl, initial_prefix_end, prefix_target_width};
 pub use selection::GridSelection;
@@ -72,11 +72,11 @@ pub use source_rows::{SourceKind, SourceNote, SourceRow, SourceRows, SourceTool,
 pub use split::{
     CursorSplit, FrameAnimations, SplitText, SplitTimes, SplitUnit, TextExtents, TextMeasurePort,
     WordSegments, append_float_text, default_word_segments, float_text, legacy_split_by_char,
-    legacy_split_by_tag_blocks, legacy_split_by_word, legacy_split_by_wrap, line_frames,
-    line_pieces, move_to_pos, split_at_cursor, split_at_video_time, split_by_karaoke,
-    split_by_text, split_every, split_into_frames, split_text_at, tagged_text_width,
+    legacy_split_by_tag_blocks, legacy_split_by_wrap, line_frames, line_pieces, move_to_pos,
+    split_at_cursor, split_at_video_time, split_by_karaoke, split_by_text, split_every,
+    split_into_frames, split_text_at,
 };
-pub use tags::{DisplayRun, GridTagsMode, format_grid_text, map_raw_utf16_span_to_display};
+pub use tags::{GridTagsMode, format_grid_text};
 pub use timebase::LegacyTimebase;
 pub use translation::{
     MovedTags, OriginalColumns, TranslationMove, move_tags_from_original, move_translation,

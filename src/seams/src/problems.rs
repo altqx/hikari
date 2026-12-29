@@ -6,7 +6,6 @@ use hikari_subtitle::LineId;
 
 use crate::editor::EditorField;
 
-/// Severity of a diagnostic marker attached to a subtitle line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ProblemSeverity {
     Hint = 0,
@@ -15,7 +14,6 @@ pub enum ProblemSeverity {
     Error = 3,
 }
 
-/// Aggregate marker counts for status bar and Problems header rendering.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ProblemCounts {
     pub hint: usize,
@@ -30,14 +28,12 @@ impl ProblemCounts {
     }
 }
 
-/// Quick-fix action attached to a diagnostic marker (for example grammar or QC autofix).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProblemFix {
     pub label: String,
     pub replacement: String,
 }
 
-/// Single diagnostic marker emitted by Problems/QC, Grammar, FontCollector, or Template Editor.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProblemMarker {
     pub line: LineId,
@@ -59,11 +55,9 @@ struct LineSpan {
     worst: ProblemSeverity,
 }
 
-/// Revision-stamped diagnostic snapshot indexed for O(1), allocation-free Grid gutter lookups.
 #[derive(Clone, Debug)]
 pub struct ProblemMarkersSnapshot {
     generation: u64,
-    document_revision: u64,
     markers: Vec<ProblemMarker>,
     by_line: HashMap<LineId, LineSpan>,
     counts: ProblemCounts,
@@ -71,22 +65,21 @@ pub struct ProblemMarkersSnapshot {
 
 impl Default for ProblemMarkersSnapshot {
     fn default() -> Self {
-        Self::empty(1, 0)
+        Self::empty(1)
     }
 }
 
 impl ProblemMarkersSnapshot {
-    pub fn empty(generation: u64, document_revision: u64) -> Self {
+    pub fn empty(generation: u64) -> Self {
         Self {
             generation,
-            document_revision,
             markers: Vec::new(),
             by_line: HashMap::new(),
             counts: ProblemCounts::default(),
         }
     }
 
-    pub fn build(generation: u64, document_revision: u64, mut markers: Vec<ProblemMarker>) -> Self {
+    pub fn build(generation: u64, mut markers: Vec<ProblemMarker>) -> Self {
         markers.sort_by(|a, b| {
             a.line
                 .cmp(&b.line)
@@ -122,7 +115,6 @@ impl ProblemMarkersSnapshot {
 
         Self {
             generation,
-            document_revision,
             markers,
             by_line,
             counts,
@@ -131,10 +123,6 @@ impl ProblemMarkersSnapshot {
 
     pub const fn generation(&self) -> u64 {
         self.generation
-    }
-
-    pub const fn document_revision(&self) -> u64 {
-        self.document_revision
     }
 
     pub fn total_count(&self) -> usize {
@@ -167,12 +155,10 @@ impl ProblemMarkersSnapshot {
     }
 }
 
-/// Source-namespaced diagnostic aggregator so Problems (B6b), Grammar/Fonts (B7), and Template Editor (B10) do not clobber each other.
 #[derive(Clone, Debug)]
 pub struct ProblemMarkersStore {
     sources: BTreeMap<Cow<'static, str>, Vec<ProblemMarker>>,
     generation: u64,
-    document_revision: u64,
     snapshot: ProblemMarkersSnapshot,
 }
 
@@ -187,8 +173,7 @@ impl ProblemMarkersStore {
         Self {
             sources: BTreeMap::new(),
             generation: 1,
-            document_revision: 0,
-            snapshot: ProblemMarkersSnapshot::empty(1, 0),
+            snapshot: ProblemMarkersSnapshot::empty(1),
         }
     }
 
@@ -200,35 +185,28 @@ impl ProblemMarkersStore {
         &mut self,
         source: impl Into<Cow<'static, str>>,
         markers: Vec<ProblemMarker>,
-        document_revision: u64,
     ) -> &ProblemMarkersSnapshot {
         self.sources.insert(source.into(), markers);
-        self.rebuild(document_revision)
+        self.rebuild()
     }
 
-    pub fn clear_source(
-        &mut self,
-        source: &str,
-        document_revision: u64,
-    ) -> &ProblemMarkersSnapshot {
+    pub fn clear_source(&mut self, source: &str) -> &ProblemMarkersSnapshot {
         self.sources.remove(source);
-        self.rebuild(document_revision)
+        self.rebuild()
     }
 
-    fn rebuild(&mut self, document_revision: u64) -> &ProblemMarkersSnapshot {
+    fn rebuild(&mut self) -> &ProblemMarkersSnapshot {
         self.generation = self.generation.wrapping_add(1);
-        self.document_revision = document_revision;
         let total: usize = self.sources.values().map(Vec::len).sum();
         let mut combined = Vec::with_capacity(total);
         for items in self.sources.values() {
             combined.extend(items.iter().cloned());
         }
-        self.snapshot = ProblemMarkersSnapshot::build(self.generation, document_revision, combined);
+        self.snapshot = ProblemMarkersSnapshot::build(self.generation, combined);
         &self.snapshot
     }
 }
 
-/// Visual gutter/minimap mark kind published by Source Control (B9) or plugins for Grid (B1).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum RowMarkKind {
     Added,
@@ -271,7 +249,6 @@ struct RowMarkSpan {
     end: usize,
 }
 
-/// Indexed snapshot of gutter/minimap row marks for O(1), allocation-free Grid paint lookups.
 #[derive(Clone, Debug)]
 pub struct RowMarksSnapshot {
     generation: u64,
@@ -339,7 +316,6 @@ impl RowMarksSnapshot {
     }
 }
 
-/// Source-namespaced store of Grid row marks decoupling Source Control (B9) and plugins from Grid (B1).
 #[derive(Clone, Debug)]
 pub struct RowMarksStore {
     sources: BTreeMap<Cow<'static, str>, Vec<RowMark>>,
@@ -389,87 +365,5 @@ impl RowMarksStore {
         }
         self.snapshot = RowMarksSnapshot::build(self.generation, combined);
         &self.snapshot
-    }
-}
-
-/// Read-only subtitle comparison state for a single line in [`ComparisonSnapshot`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LineComparisonMarks {
-    pub matched_row: Option<usize>,
-    pub differences: bool,
-    pub diff_ranges: Vec<Range<usize>>,
-}
-
-impl LineComparisonMarks {
-    pub fn is_mismatch(&self) -> bool {
-        !self.diff_ranges.is_empty()
-    }
-
-    pub const fn is_match(&self) -> bool {
-        !self.differences
-    }
-}
-
-/// Indexed snapshot of subtitle comparison marks for O(1), allocation-free Grid paint lookups.
-#[derive(Clone, Debug)]
-pub struct ComparisonSnapshot {
-    generation: u64,
-    active: bool,
-    entries: Vec<LineComparisonMarks>,
-    by_line: HashMap<LineId, usize>,
-}
-
-impl Default for ComparisonSnapshot {
-    fn default() -> Self {
-        Self::inactive(1)
-    }
-}
-
-impl ComparisonSnapshot {
-    pub fn inactive(generation: u64) -> Self {
-        Self {
-            generation,
-            active: false,
-            entries: Vec::new(),
-            by_line: HashMap::new(),
-        }
-    }
-
-    pub fn build(generation: u64, rows: Vec<(LineId, LineComparisonMarks)>) -> Self {
-        let mut entries = Vec::with_capacity(rows.len());
-        let mut by_line = HashMap::with_capacity(rows.len());
-        for (line, marks) in rows {
-            let idx = entries.len();
-            entries.push(marks);
-            by_line.insert(line, idx);
-        }
-        Self {
-            generation,
-            active: true,
-            entries,
-            by_line,
-        }
-    }
-
-    pub const fn generation(&self) -> u64 {
-        self.generation
-    }
-
-    pub const fn is_active(&self) -> bool {
-        self.active
-    }
-
-    pub fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-
-    #[inline]
-    pub fn for_line(&self, line: LineId) -> Option<&LineComparisonMarks> {
-        let &idx = self.by_line.get(&line)?;
-        self.entries.get(idx)
     }
 }

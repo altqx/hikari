@@ -1,10 +1,11 @@
 use std::path::PathBuf;
 
 use gpui::{App, AppContext as _, AsyncApp};
+use hikari_vcs::hosts::client::RestHostClient;
 use hikari_vcs::hosts::discussion::{Discussion, TextLine, Thread};
 use hikari_vcs::hosts::review::{LineComment, NewReview};
 use hikari_vcs::hosts::shared::Hosts;
-use hikari_vcs::hosts::{CheckItem, GitHostClient, MergeMethod, ReviewEvent};
+use hikari_vcs::hosts::{CheckItem, HttpTransport, MergeMethod, ReviewEvent};
 use hikari_vcs::{GitWork, SettledWork, VcsFailure, VcsProblem};
 use serde_json::{Value, json};
 
@@ -193,7 +194,6 @@ fn number_of(work: &GitWork) -> Option<u64> {
     }
 }
 
-/// Reads what the pull request is now, for the question to the user.
 pub(super) async fn settle_site_work(
     work: &GitWork,
     (at, hosts): (Hosted, Hosts),
@@ -240,7 +240,7 @@ fn require_same_request(work: &GitWork, about: &Discussion) -> Result<(), VcsFai
 fn do_at_site(
     work: &GitWork,
     at: &Hosted,
-    client: &dyn GitHostClient,
+    client: &RestHostClient<impl HttpTransport>,
 ) -> Result<Value, VcsFailure> {
     let repo = &at.repo;
     let about = number_of(work).map(|number| client.discussion(repo, number));
@@ -311,7 +311,6 @@ fn do_at_site(
     Ok(json!({}))
 }
 
-/// Does `work` at the site of the repository at `root`.
 pub(super) async fn do_site_work(
     (work, still_wanted): (GitWork, StillWanted),
     (at, hosts): (Hosted, Hosts),
@@ -356,7 +355,7 @@ mod tests {
     use hikari_vcs::hosts::accounts::TokenGrant;
     use hikari_vcs::hosts::sign_in::{HostSignIn, HostSignIns, Keep};
     use hikari_vcs::hosts::{
-        HostInstance, HttpRequest, HttpResponse, HttpTransport, SignInMethod, parse_remote_url,
+        HostInstance, HttpRequest, HttpResponse, SignInMethod, parse_remote_url,
     };
 
     use super::*;
@@ -374,7 +373,6 @@ mod tests {
                 self.sent.lock().unwrap().push(sent);
                 return Ok(HttpResponse {
                     status: 200,
-                    headers: Vec::new(),
                     body: b"{}".to_vec(),
                 });
             }
@@ -389,7 +387,6 @@ mod tests {
             }}});
             Ok(HttpResponse {
                 status: 200,
-                headers: Vec::new(),
                 body: answer.to_string().into_bytes(),
             })
         }

@@ -3,126 +3,13 @@ use hikari_video::fullscreen::{
     FullscreenBarPosition, FullscreenBarState, FullscreenMode, MonitorRect, fullscreen_bar_mode,
     fullscreen_bar_position, fullscreen_bar_shown, fullscreen_keyframe_ticks,
     fullscreen_line_input, fullscreen_line_text, fullscreen_mode, fullscreen_monitor,
-    fullscreen_monitor_entries, fullscreen_one_row, fullscreen_owned_by_main_window,
     fullscreen_pointer_hidden, fullscreen_progress_bar, fullscreen_progress_text,
     fullscreen_strip_reserved, fullscreen_timecode, next_fullscreen_bar_mode,
 };
 use hikari_video::view_model::{
-    EdgeRect, IntRect, ScrollAction, ScrollOutcome, SourceGeometry, VideoView, ZoomModel,
     aspect_from_slider, aspect_label_number, aspect_slider_value, video_volume_gain,
-    video_volume_key_step, video_volume_wheel_step, wheel_zoom_percent,
+    video_volume_key_step, video_volume_wheel_step,
 };
-use hikari_video_panel_fit::{Bounds, Size, SnapAxis, has_no_bars};
-
-fn fit_16x9() -> VideoView {
-    let mut v = VideoView::new();
-    v.set_zoom_model(ZoomModel::Legacy);
-    v.set_client(640, 400, 40);
-    v.open(SourceGeometry {
-        width: 1280,
-        height: 720,
-        sar_num: 0,
-        sar_den: 1,
-    });
-    v
-}
-
-#[test]
-fn video_zoom_wheel_steps_are_tenths_between_one_and_ten() {
-    assert!((wheel_zoom_percent(1.0, 1) - 1.1).abs() < 1e-6);
-    assert_eq!(wheel_zoom_percent(1.0, -1), 1.0);
-    assert_eq!(wheel_zoom_percent(9.95, 3), 10.0);
-    assert_eq!(wheel_zoom_percent(1.0, 15), 2.5);
-    assert_eq!(
-        wheel_zoom_percent(wheel_zoom_percent(1.0, 1), 1),
-        1.0 + 0.1 + 0.1
-    );
-}
-
-#[test]
-fn video_zoom_wheel_at_a_point_matches_legacy() {
-    let mut v = fit_16x9();
-    v.zoom_at(wheel_zoom_percent(v.zoom_percent(), 15), 200, 120);
-    assert_eq!(v.source_rect(), IntRect::new(144, 96, 656, 384));
-    assert_eq!(
-        v.zoom_rect(),
-        EdgeRect {
-            x: 72.0,
-            y: 48.0,
-            width: 328.0,
-            height: 192.0,
-        }
-    );
-    assert_eq!(v.zoom_percent(), 2.5);
-    assert!(!v.zoom_mode());
-}
-
-#[test]
-fn video_zoom_reset_gives_whole_frame_at_every_size() {
-    for width in (40..=700).step_by(11) {
-        let mut v = VideoView::new();
-        v.set_zoom_model(ZoomModel::Legacy);
-        v.set_client(width, 1000, 40);
-        v.open(SourceGeometry {
-            width: 1280,
-            height: 720,
-            sar_num: 0,
-            sar_den: 1,
-        });
-        v.zoom_at(2.0, width / 2, 10);
-        v.reset_zoom();
-        assert_eq!(v.source_rect(), IntRect::new(0, 0, 1280, 720));
-    }
-}
-
-#[test]
-fn video_zoom_drags_wheel_and_display_scale() {
-    let mut v = fit_16x9();
-    v.toggle_zoom(0);
-    v.zoom_press(320, 180);
-    v.zoom_drag(200, 120);
-    v.toggle_zoom(0);
-    assert_eq!(v.source_rect(), IntRect::new(80, 60, 720, 420));
-
-    let mut w = fit_16x9();
-    w.toggle_zoom(0);
-    w.zoom_wheel(2);
-    assert_eq!(w.zoom_rect().x, 150.0);
-
-    let mut ds = VideoView::new();
-    ds.set_dpr(2.0);
-    ds.set_client(1280, 720, 0);
-    ds.open(SourceGeometry {
-        width: 1280,
-        height: 720,
-        sar_num: 1,
-        sar_den: 1,
-    });
-    assert!((ds.display_scale() - 0.5).abs() < 1e-9);
-}
-
-#[test]
-fn video_zoom_levels() {
-    let mut v = VideoView::new();
-    v.set_dpr(2.0);
-    v.set_client(1280, 720, 0);
-    v.open(SourceGeometry {
-        width: 1280,
-        height: 720,
-        sar_num: 1,
-        sar_den: 1,
-    });
-    v.zoom_to_percent(100.0);
-    assert_eq!(v.readout_percent(), 100);
-    v.zoom_to_device_pixels();
-    assert!((v.content_zoom() - 1.0).abs() < 1e-6);
-    v.zoom_step(1);
-    assert!((v.content_zoom() - 1.125).abs() < 1e-6);
-
-    let mut leg = fit_16x9();
-    leg.zoom_to_percent(200.0);
-    assert_eq!(leg.readout_percent(), 200);
-}
 
 #[test]
 fn video_aspect_and_volume_controls() {
@@ -139,52 +26,6 @@ fn video_aspect_and_volume_controls() {
     assert_eq!(video_volume_wheel_step(-84, -1), Some(-86));
     assert!((video_volume_gain(0) - 1.0).abs() < 1e-9);
     assert!(video_volume_gain(-20) < 1.0);
-}
-
-#[test]
-fn video_panel_fit_wheel_step_and_snap_have_no_bars() {
-    let mut v = VideoView::new();
-    v.open(SourceGeometry {
-        width: 1920,
-        height: 1080,
-        sar_num: 1,
-        sar_den: 1,
-    });
-    let bounds = Bounds {
-        min_width: 200,
-        min_height: 120,
-        max_width: 1600,
-        max_height: 1000,
-    };
-    let snapped = v
-        .snap_panel_stage(
-            Size {
-                width: 800,
-                height: 600,
-            },
-            bounds,
-            SnapAxis::Both,
-        )
-        .expect("snap");
-    assert!(has_no_bars(snapped, f64::from(v.aspect_ratio())));
-
-    let outcome = v.scroll_with_panel_fit(
-        ScrollAction::ResizePanel,
-        0.0,
-        1.0,
-        0.0,
-        0.0,
-        snapped,
-        bounds,
-        SnapAxis::Both,
-    );
-    match outcome {
-        ScrollOutcome::ResizePanel { target_stage } => {
-            assert!(target_stage.width > snapped.width);
-            assert!(has_no_bars(target_stage, f64::from(v.aspect_ratio())));
-        }
-        other => panic!("expected ResizePanel, got {other:?}"),
-    }
 }
 
 #[test]
@@ -212,10 +53,6 @@ fn fullscreen_monitor_and_window_rules() {
     assert_eq!(fullscreen_monitor(0, &mons, prog), 1);
     assert_eq!(fullscreen_monitor(1, &mons, prog), 1);
     assert_eq!(fullscreen_monitor(-1, &mons, prog), 0);
-    assert_eq!(fullscreen_monitor_entries(1), 0);
-    assert_eq!(fullscreen_monitor_entries(2), 2);
-    assert!(fullscreen_owned_by_main_window("xcb"));
-    assert!(!fullscreen_owned_by_main_window("wayland-egl"));
 }
 
 #[test]
@@ -262,7 +99,6 @@ fn fullscreen_bar_progress_and_strip() {
         "Hello \u{21B5} world here"
     );
     assert_eq!(fullscreen_line_text("a\u{2028}b\u{0085}c"), "a b c");
-    assert_eq!(fullscreen_one_row("ep1\nline2\u{2029}end"), "ep1 line2 end");
 
     let huge = "x".repeat(FULLSCREEN_LINE_INPUT_BYTES + 100);
     assert_eq!(
@@ -301,11 +137,6 @@ fn synthetic_video_decoder(spec: &str) -> Box<dyn hikari_video::frame::VideoDeco
 #[test]
 fn video_fullscreen_workflow_cycles_bar_steps_frames_hides_idle_and_switches_monitors() {
     use hikari_video::playback::VideoSession;
-    use hikari_video::presenter::{
-        BackendCaps, PresentOutcome, Presentation, PresentationTransform, PresenterFrame, RectF,
-        VideoPresenter,
-    };
-    use std::sync::Arc;
     use std::time::Duration;
 
     let monitors = [
@@ -328,12 +159,8 @@ fn video_fullscreen_workflow_cycles_bar_steps_frames_hides_idle_and_switches_mon
         width: 1280,
         height: 720,
     };
-    assert_eq!(fullscreen_monitor_entries(1), 0);
-    assert_eq!(fullscreen_monitor_entries(monitors.len() as i32), 2);
     assert_eq!(fullscreen_monitor(0, &monitors, main_window), 0);
     assert_eq!(fullscreen_monitor(1, &monitors, main_window), 1);
-    assert!(fullscreen_owned_by_main_window("xcb"));
-    assert!(!fullscreen_owned_by_main_window("wayland"));
 
     let primary_second = [monitors[1], monitors[0]];
     let main_on_second = MonitorRect {
@@ -349,39 +176,7 @@ fn video_fullscreen_workflow_cycles_bar_steps_frames_hides_idle_and_switches_mon
     let mut video = VideoSession::new(t0);
     let decoder = synthetic_video_decoder("?dummy:24000/1001:48:320:240:32:64:96:");
     video.open_decoder(decoder, t0).expect("open");
-    let first = video.current_presented().expect("first frame");
-    let plane = first.frame.as_cpu_planes().expect("cpu planes").planes[0]
-        .as_ref()
-        .expect("bgra plane");
-    let presented_frame = Arc::new(PresenterFrame::from_bgra(
-        first.frame.width,
-        first.frame.height,
-        plane.stride,
-        (*plane.bytes).clone(),
-    ));
     assert_eq!(video.frame_count(), 48);
-
-    let mut presenter = VideoPresenter::new(640, 360, BackendCaps::default());
-    let docked_res = presenter.present_and_flush(Presentation {
-        generation: 1,
-        frame: Some(presented_frame),
-        overlay: None,
-        transform: PresentationTransform::default(),
-        overlay_bounds_known: false,
-        overlay_bounds: None,
-    });
-    assert_eq!(docked_res.outcome, PresentOutcome::Accepted);
-    let uploads_initial = presenter.upload_stats().frame_uploads;
-    assert_eq!(uploads_initial, 1);
-    assert_eq!(presenter.frame_rect(), RectF::new(80.0, 0.0, 480.0, 360.0));
-
-    let mon0 = monitors[fullscreen_monitor(0, &monitors, main_window) as usize];
-    presenter.resize(mon0.width, mon0.height);
-    assert_eq!(
-        presenter.frame_rect(),
-        RectF::new(240.0, 0.0, 1440.0, 1080.0)
-    );
-    assert_eq!(presenter.upload_stats().frame_uploads, uploads_initial);
 
     let mut bar_mode = fullscreen_bar_mode(0);
     assert_eq!(bar_mode, FullscreenBarMode::Auto);
@@ -440,20 +235,4 @@ fn video_fullscreen_workflow_cycles_bar_steps_frames_hides_idle_and_switches_mon
     };
     assert!(fullscreen_bar_shown(bar_mode, paused_idle));
     assert!(!fullscreen_pointer_hidden(true, paused_idle));
-
-    presenter.resize(640, 360);
-    assert_eq!(presenter.frame_rect(), RectF::new(80.0, 0.0, 480.0, 360.0));
-    assert_eq!(presenter.upload_stats().frame_uploads, uploads_initial);
-
-    let mon1 = monitors[fullscreen_monitor(1, &monitors, main_window) as usize];
-    presenter.resize(mon1.width, mon1.height);
-    assert_eq!(
-        presenter.frame_rect(),
-        RectF::new(320.0, 0.0, 1920.0, 1440.0)
-    );
-    assert_eq!(presenter.upload_stats().frame_uploads, uploads_initial);
-
-    presenter.resize(640, 360);
-    assert_eq!(presenter.frame_rect(), RectF::new(80.0, 0.0, 480.0, 360.0));
-    assert_eq!(presenter.upload_stats().frame_uploads, uploads_initial);
 }

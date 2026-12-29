@@ -1,25 +1,12 @@
 use std::fmt::Write as _;
 
-use hikari_settings::{Hub, Settings, SettingsStorage, WindowId, ids};
 use serde_json::Value;
 
-pub const SIDE_BAR_MINIMUM_WIDTH: i32 = 240;
-pub const SIDE_BAR_START_WIDTH: i32 = 320;
-pub const SIDE_BAR_MAXIMUM_WIDTH: i32 = 2000;
-pub const MIDDLE_WIDTH_BESIDE_BOTH_SIDE_BARS: i32 = 1500;
-pub const BOTH_SIDE_BARS_WINDOW_WIDTH: i32 =
-    2 * SIDE_BAR_START_WIDTH + MIDDLE_WIDTH_BESIDE_BOTH_SIDE_BARS;
-
+const SIDE_BAR_MINIMUM_WIDTH: i32 = 240;
+const SIDE_BAR_START_WIDTH: i32 = 320;
+const SIDE_BAR_MAXIMUM_WIDTH: i32 = 2000;
 const MAX_SIDE_BARS_JSON_BYTES: usize = 256 * 1024;
 const MIDDLE_ONLY: [&str; 4] = ["Grid", "Video", "Audio", "Editor"];
-const AI_PANELS: [&str; 2] = ["Agent", "Review"];
-
-/// Identifies one of a shell window's two side bars (ADR 0032).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum SideBarId {
-    First,
-    Second,
-}
 
 /// State of a single side bar.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,12 +44,6 @@ pub enum AiSideBarEdge {
     End,
 }
 
-/// Context that decides the initial active panel of the tools side bar.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct SideBarStart {
-    pub project: bool,
-}
-
 /// Parses the `workspace.aiSideBarEdge` setting value; unknown values default to `Start`.
 pub fn ai_side_bar_edge(name: &str) -> AiSideBarEdge {
     if name == "end" {
@@ -80,179 +61,8 @@ pub const fn ai_side_bar_edge_name(edge: AiSideBarEdge) -> &'static str {
     }
 }
 
-/// Returns the opposite logical edge.
-pub const fn swapped(edge: AiSideBarEdge) -> AiSideBarEdge {
-    match edge {
-        AiSideBarEdge::Start => AiSideBarEdge::End,
-        AiSideBarEdge::End => AiSideBarEdge::Start,
-    }
-}
-
-/// Returns which side bar sits on the physical left edge for the given edge setting and text direction.
-pub const fn side_bar_on_left(edge: AiSideBarEdge, right_to_left: bool) -> SideBarId {
-    if matches!(edge, AiSideBarEdge::Start) != right_to_left {
-        SideBarId::First
-    } else {
-        SideBarId::Second
-    }
-}
-
-/// Maps a plugin manifest `area` (`"left"` / `"right"`) to a side bar, or `None` if it stays in the middle.
-pub fn plugin_side_bar(area: &str, edge: AiSideBarEdge, right_to_left: bool) -> Option<SideBarId> {
-    let left = side_bar_on_left(edge, right_to_left);
-    match area {
-        "left" => Some(left),
-        "right" => Some(match left {
-            SideBarId::First => SideBarId::Second,
-            SideBarId::Second => SideBarId::First,
-        }),
-        _ => None,
-    }
-}
-
-/// Returns the default side bar assignment for a new window.
-pub fn default_side_bars(start: SideBarStart) -> SideBars {
-    SideBars {
-        first: SideBar {
-            panels: vec!["Agent".into(), "Review".into()],
-            shown: "Agent".into(),
-            width: SIDE_BAR_START_WIDTH,
-            hidden: false,
-        },
-        second: SideBar {
-            panels: vec![
-                "Explorer".into(),
-                "Search".into(),
-                "Timing".into(),
-                "Postprocessor".into(),
-                "History".into(),
-                "Styles".into(),
-                "QcNotes".into(),
-                "Plugins".into(),
-            ],
-            shown: if start.project { "Explorer" } else { "Search" }.into(),
-            width: SIDE_BAR_START_WIDTH,
-            hidden: false,
-        },
-        offered_new_panels: false,
-    }
-}
-
-/// Builds initial side bars from a legacy layout's right-of-grid panels and window width.
-pub fn migrated_side_bars<S: AsRef<str>>(
-    start: SideBarStart,
-    window_width: i32,
-    right_of_grid: &[S],
-) -> SideBars {
-    let mut bars = default_side_bars(start);
-    bars.first.hidden = window_width < BOTH_SIDE_BARS_WINDOW_WIDTH;
-    for panel in right_of_grid {
-        let panel = panel.as_ref();
-        if side_bar_may_hold(panel) && side_of(&bars, panel).is_none() {
-            let target = if is_ai(panel) {
-                &mut bars.first
-            } else {
-                &mut bars.second
-            };
-            target.panels.push(panel.to_string());
-        }
-    }
-    bars
-}
-
-/// Returns whether a panel may be placed in a side bar (excludes empty ids and middle-only panels).
-pub fn side_bar_may_hold(panel: &str) -> bool {
+fn side_bar_may_hold(panel: &str) -> bool {
     !panel.is_empty() && !MIDDLE_ONLY.contains(&panel)
-}
-
-/// Returns which side bar currently holds `panel`, if either.
-pub fn side_of(bars: &SideBars, panel: &str) -> Option<SideBarId> {
-    if holds(&bars.first, panel) {
-        Some(SideBarId::First)
-    } else if holds(&bars.second, panel) {
-        Some(SideBarId::Second)
-    } else {
-        None
-    }
-}
-
-/// Moves `panel` into side bar `to` at `index` (clamped to end), making it shown and unhidden.
-pub fn moved(mut bars: SideBars, panel: &str, to: SideBarId, index: usize) -> SideBars {
-    if !side_bar_may_hold(panel) {
-        return bars;
-    }
-    take(&mut bars.first, panel);
-    take(&mut bars.second, panel);
-    let target = bar_mut(&mut bars, to);
-    let insert_at = index.min(target.panels.len());
-    target.panels.insert(insert_at, panel.to_string());
-    target.shown = panel.to_string();
-    target.hidden = false;
-    bars
-}
-
-/// Removes `panel` from whichever side bar holds it, selecting a neighbour if it was shown.
-pub fn removed(mut bars: SideBars, panel: &str) -> SideBars {
-    take(&mut bars.first, panel);
-    take(&mut bars.second, panel);
-    bars
-}
-
-/// Selects and unhides `panel` in its side bar; unchanged if `panel` is not in a side bar.
-pub fn shown_panel(mut bars: SideBars, panel: &str) -> SideBars {
-    let Some(side) = side_of(&bars, panel) else {
-        return bars;
-    };
-    let target = bar_mut(&mut bars, side);
-    target.shown = panel.to_string();
-    target.hidden = false;
-    bars
-}
-
-/// Handles a side-bar strip icon click: hides if already shown and visible, otherwise shows it.
-pub fn icon_clicked(mut bars: SideBars, panel: &str) -> SideBars {
-    let Some(side) = side_of(&bars, panel) else {
-        return bars;
-    };
-    let target = bar_mut(&mut bars, side);
-    if target.shown == panel && !target.hidden {
-        target.hidden = true;
-        bars
-    } else {
-        shown_panel(bars, panel)
-    }
-}
-
-/// Toggles the hidden state of side bar `id`, keeping its shown panel and width.
-pub fn toggled(mut bars: SideBars, id: SideBarId) -> SideBars {
-    let target = bar_mut(&mut bars, id);
-    target.hidden = !target.hidden;
-    bars
-}
-
-/// Updates side bar `id`'s width, or hides it while preserving its previous width when below minimum.
-pub fn widened(mut bars: SideBars, id: SideBarId, width: i32) -> SideBars {
-    let target = bar_mut(&mut bars, id);
-    if width < SIDE_BAR_MINIMUM_WIDTH {
-        target.hidden = true;
-    } else {
-        target.width = clamped_width(i64::from(width));
-    }
-    bars
-}
-
-/// Filters `bar.panels` to those currently available according to `available`.
-pub fn available_panels(bar: &SideBar, available: impl Fn(&str) -> bool) -> Vec<String> {
-    bar.panels
-        .iter()
-        .filter(|panel| available(panel))
-        .cloned()
-        .collect()
-}
-
-/// Returns whether `bar` should be visible given panel availability (empty bars still show a placeholder).
-pub fn side_bar_shows(bar: &SideBar, available: impl Fn(&str) -> bool) -> bool {
-    !bar.hidden && (bar.panels.is_empty() || bar.panels.iter().any(|panel| available(panel)))
 }
 
 /// Encodes `bars` as compact single-line JSON for session windows and `workspace.sideBars`.
@@ -289,64 +99,8 @@ pub fn parse_side_bars(text: &str) -> Option<SideBars> {
     })
 }
 
-/// Reads and parses `workspace.sideBars` from `settings`, returning `None` when empty or malformed.
-pub fn load_side_bars_from_settings<S: SettingsStorage>(
-    settings: &Settings<S>,
-) -> Option<SideBars> {
-    let raw = settings.text(ids::WORKSPACE_SIDE_BARS);
-    if raw.is_empty() {
-        return None;
-    }
-    parse_side_bars(&raw)
-}
-
-/// Encodes `bars` as compact JSON and stores it in `workspace.sideBars`.
-pub fn save_side_bars_to_settings<S: SettingsStorage>(settings: &mut Settings<S>, bars: &SideBars) {
-    let _ = settings.set(ids::WORKSPACE_SIDE_BARS, side_bars_json(bars));
-}
-
-/// Reads and parses `workspace.sideBars` from `hub` for `window`, returning `None` when empty or malformed.
-pub fn load_side_bars_from_hub(hub: &Hub, window: WindowId) -> Option<SideBars> {
-    let raw = hub.text(ids::WORKSPACE_SIDE_BARS, window);
-    if raw.is_empty() {
-        return None;
-    }
-    parse_side_bars(&raw)
-}
-
-/// Encodes `bars` as compact JSON and stores it in `hub`'s `workspace.sideBars` setting.
-pub fn save_side_bars_to_hub(hub: &mut Hub, bars: &SideBars) {
-    let _ = hub.set(ids::WORKSPACE_SIDE_BARS, side_bars_json(bars));
-}
-
-fn bar_mut(bars: &mut SideBars, id: SideBarId) -> &mut SideBar {
-    match id {
-        SideBarId::First => &mut bars.first,
-        SideBarId::Second => &mut bars.second,
-    }
-}
-
-fn is_ai(panel: &str) -> bool {
-    AI_PANELS.contains(&panel)
-}
-
 fn holds(bar: &SideBar, panel: &str) -> bool {
     bar.panels.iter().any(|p| p == panel)
-}
-
-fn take(bar: &mut SideBar, panel: &str) {
-    let Some(index) = bar.panels.iter().position(|p| p == panel) else {
-        return;
-    };
-    bar.panels.remove(index);
-    if bar.shown != panel {
-        return;
-    }
-    bar.shown = if bar.panels.is_empty() {
-        String::new()
-    } else {
-        bar.panels[index.min(bar.panels.len() - 1)].clone()
-    };
 }
 
 fn clamped_width(width: i64) -> i32 {
@@ -419,18 +173,10 @@ fn settle_shown(bar: &mut SideBar) {
 
 #[cfg(test)]
 mod tests {
-    use hikari_settings::{Defaults, Hub, MemoryStorage, Settings, WindowId, ids};
-
-    use super::{
-        SideBar, SideBars, load_side_bars_from_hub, load_side_bars_from_settings,
-        save_side_bars_to_hub, save_side_bars_to_settings,
-    };
+    use super::{SideBar, SideBars, parse_side_bars, side_bars_json};
 
     #[test]
-    fn side_bars_setting_roundtrips_and_rejects_malformed_json() {
-        let mut settings = Settings::with_defaults(MemoryStorage::default(), Defaults::default());
-        assert_eq!(load_side_bars_from_settings(&settings), None);
-
+    fn side_bars_json_roundtrips_and_malformed_json_is_refused() {
         let bars = SideBars {
             first: SideBar {
                 panels: vec!["Agent".to_owned(), "Review".to_owned()],
@@ -446,18 +192,8 @@ mod tests {
             },
             offered_new_panels: true,
         };
-        save_side_bars_to_settings(&mut settings, &bars);
-        assert_eq!(load_side_bars_from_settings(&settings), Some(bars.clone()));
-
-        settings
-            .set(ids::WORKSPACE_SIDE_BARS, "{broken json")
-            .unwrap();
-        assert_eq!(load_side_bars_from_settings(&settings), None);
-
-        let mut hub = Hub::new(Defaults::default());
-        let w = WindowId(1);
-        hub.open_window(w, None, false);
-        save_side_bars_to_hub(&mut hub, &bars);
-        assert_eq!(load_side_bars_from_hub(&hub, w), Some(bars));
+        assert_eq!(parse_side_bars(&side_bars_json(&bars)), Some(bars));
+        assert_eq!(parse_side_bars("{broken json"), None);
+        assert_eq!(parse_side_bars(""), None);
     }
 }

@@ -47,6 +47,10 @@ fn load_doc(bytes: &[u8]) -> Document<SharedLine> {
     Document::new(load_ass(bytes).document)
 }
 
+fn colour(r: i64, g: i64, b: i64, a: i64) -> Colour {
+    Colour { r, g, b, a }
+}
+
 fn edit_every_line(doc: &mut Document<SharedLine>) {
     doc.update_lines(|line| {
         let mut next = (**line).clone();
@@ -63,33 +67,9 @@ fn ass_layout() {
     );
     assert!(v.complete);
     assert_eq!(v.name, b"Default");
-    assert_eq!(
-        v.primary,
-        Colour {
-            r: 255,
-            g: 255,
-            b: 255,
-            a: 0
-        }
-    );
-    assert_eq!(
-        v.secondary,
-        Colour {
-            r: 255,
-            g: 0,
-            b: 0,
-            a: 0
-        }
-    );
-    assert_eq!(
-        v.back,
-        Colour {
-            r: 0,
-            g: 0,
-            b: 0,
-            a: 0x80
-        }
-    );
+    assert_eq!(v.primary, colour(255, 255, 255, 0));
+    assert_eq!(v.secondary, colour(255, 0, 0, 0));
+    assert_eq!(v.back, colour(0, 0, 0, 0x80));
     assert!(v.bold);
     assert_eq!(v.border_style, 3);
     assert_eq!(v.alignment, b"2");
@@ -103,33 +83,9 @@ fn ssa_v4_capture_input() {
     assert_eq!(styles.len(), 3);
     let d = &styles[0];
     assert!(d.complete);
-    assert_eq!(
-        d.primary,
-        Colour {
-            r: 255,
-            g: 255,
-            b: 255,
-            a: 0
-        }
-    );
-    assert_eq!(
-        d.secondary,
-        Colour {
-            r: 255,
-            g: 255,
-            b: 0,
-            a: 0
-        }
-    );
-    assert_eq!(
-        d.outline,
-        Colour {
-            r: 255,
-            g: 0,
-            b: 0,
-            a: 0
-        }
-    );
+    assert_eq!(d.primary, colour(255, 255, 255, 0));
+    assert_eq!(d.secondary, colour(255, 255, 0, 0));
+    assert_eq!(d.outline, colour(255, 0, 0, 0));
     assert_eq!(d.back, d.outline);
     assert_eq!(d.ssa_tertiary_colour.as_deref(), Some(&b"65280"[..]));
     assert_eq!(d.ssa_alpha_level.as_deref(), Some(&b"0"[..]));
@@ -143,15 +99,7 @@ fn ssa_v4_capture_input() {
     assert_eq!(d.encoding, b"0");
     assert_eq!(styles[1].alignment, b"8");
     assert_eq!(styles[1].border_style, 3);
-    assert_eq!(
-        styles[1].back,
-        Colour {
-            r: 0x80,
-            g: 0,
-            b: 0,
-            a: 0
-        }
-    );
+    assert_eq!(styles[1].back, colour(0x80, 0, 0, 0));
     assert_eq!(styles[2].alignment, b"4");
 }
 
@@ -202,33 +150,9 @@ fn border_styles_keep_their_value() {
 
 #[test]
 fn legacy_colour_parsing() {
-    assert_eq!(
-        parse_colour(b"&H0000FF&"),
-        Colour {
-            r: 255,
-            g: 0,
-            b: 0,
-            a: 0
-        }
-    );
-    assert_eq!(
-        parse_colour(b"&h40ff0000"),
-        Colour {
-            r: 0,
-            g: 0,
-            b: 255,
-            a: 0x40
-        }
-    );
-    assert_eq!(
-        parse_colour(b"#FF8000"),
-        Colour {
-            r: 255,
-            g: 0x80,
-            b: 0,
-            a: 0
-        }
-    );
+    assert_eq!(parse_colour(b"&H0000FF&"), colour(255, 0, 0, 0));
+    assert_eq!(parse_colour(b"&h40ff0000"), colour(0, 0, 255, 0x40));
+    assert_eq!(parse_colour(b"#FF8000"), colour(255, 0x80, 0, 0));
     assert_eq!(parse_colour(b"-"), Colour::default());
 }
 

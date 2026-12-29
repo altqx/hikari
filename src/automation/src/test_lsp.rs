@@ -201,20 +201,15 @@ fn main() {
                 eprintln!("answer {body}");
             }
             "textDocument/didOpen" | "textDocument/didChange" => {
-                let td = params.get("textDocument").unwrap_or(&JsonValue::Null);
-                let uri = td.get("uri").and_then(JsonValue::as_str).unwrap_or("");
-                let version = td.get("version").and_then(JsonValue::as_i64).unwrap_or(0);
+                let td = &params["textDocument"];
+                let uri = td["uri"].as_str().unwrap_or("");
+                let version = td["version"].as_i64().unwrap_or(0);
                 let text = if method == "textDocument/didOpen" {
-                    td.get("text").and_then(JsonValue::as_str).unwrap_or("")
+                    &td["text"]
                 } else {
-                    params
-                        .get("contentChanges")
-                        .and_then(JsonValue::as_array)
-                        .and_then(|a| a.first())
-                        .and_then(|c| c.get("text"))
-                        .and_then(JsonValue::as_str)
-                        .unwrap_or("")
+                    &params["contentChanges"][0]["text"]
                 };
+                let text = text.as_str().unwrap_or("");
                 texts.insert(uri.to_owned(), text.to_owned());
                 let kind = if method == "textDocument/didOpen" {
                     "open"
@@ -240,26 +235,12 @@ fn main() {
                 );
             }
             "textDocument/completion" => {
-                let uri = params
-                    .get("textDocument")
-                    .and_then(|t| t.get("uri"))
-                    .and_then(JsonValue::as_str)
-                    .unwrap_or("");
-                let line = params
-                    .get("position")
-                    .and_then(|p| p.get("line"))
-                    .and_then(JsonValue::as_u64)
-                    .unwrap_or(0) as usize;
-                let character = params
-                    .get("position")
-                    .and_then(|p| p.get("character"))
-                    .and_then(JsonValue::as_u64)
-                    .unwrap_or(0) as usize;
-                let trigger = params
-                    .get("context")
-                    .and_then(|c| c.get("triggerCharacter"))
-                    .and_then(JsonValue::as_str)
-                    .unwrap_or("");
+                let uri = params["textDocument"]["uri"].as_str().unwrap_or("");
+                let position = &params["position"];
+                let line = position["line"].as_u64().unwrap_or(0) as usize;
+                let character = position["character"].as_u64().unwrap_or(0) as usize;
+                let trigger = &params["context"]["triggerCharacter"];
+                let trigger = trigger.as_str().unwrap_or("");
                 eprintln!("complete {uri} {line} {character} '{trigger}'");
                 send_frame(
                     &mut out,
@@ -292,16 +273,9 @@ fn main() {
                 );
             }
             "textDocument/hover" => {
-                let line = params
-                    .get("position")
-                    .and_then(|p| p.get("line"))
-                    .and_then(JsonValue::as_u64)
-                    .unwrap_or(0) as usize;
-                let character = params
-                    .get("position")
-                    .and_then(|p| p.get("character"))
-                    .and_then(JsonValue::as_u64)
-                    .unwrap_or(0) as usize;
+                let position = &params["position"];
+                let line = position["line"].as_u64().unwrap_or(0) as usize;
+                let character = position["character"].as_u64().unwrap_or(0) as usize;
                 send_frame(
                     &mut out,
                     &json!({
@@ -318,17 +292,9 @@ fn main() {
                 );
             }
             "textDocument/codeAction" => {
-                let uri = params
-                    .get("textDocument")
-                    .and_then(|t| t.get("uri"))
-                    .and_then(JsonValue::as_str)
-                    .unwrap_or("");
-                let line = params
-                    .get("range")
-                    .and_then(|r| r.get("start"))
-                    .and_then(|s| s.get("line"))
-                    .and_then(JsonValue::as_u64)
-                    .unwrap_or(0) as usize;
+                let uri = params["textDocument"]["uri"].as_str().unwrap_or("");
+                let start = &params["range"]["start"];
+                let line = start["line"].as_u64().unwrap_or(0) as usize;
                 eprintln!("actions {uri} {line}");
                 let text = texts.get(uri).map(String::as_str).unwrap_or("");
                 send_frame(
@@ -341,11 +307,7 @@ fn main() {
                 );
             }
             "textDocument/didClose" => {
-                let uri = params
-                    .get("textDocument")
-                    .and_then(|t| t.get("uri"))
-                    .and_then(JsonValue::as_str)
-                    .unwrap_or("");
+                let uri = params["textDocument"]["uri"].as_str().unwrap_or("");
                 eprintln!("close {uri}");
             }
             "shutdown" => {

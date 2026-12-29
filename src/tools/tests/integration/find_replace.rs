@@ -37,73 +37,35 @@ struct DocEntry {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Shown {
-    document: DocumentId,
     line: LineId,
-    keep_selection: bool,
     role: i32,
     start: usize,
     end: usize,
 }
 
+#[derive(Default)]
 struct TestHost {
     docs: Vec<DocEntry>,
-    next_id: u64,
     target: usize,
     questions: Vec<FindQuestion>,
     answers: VecDeque<FindAnswer>,
     logs: Vec<String>,
     shown: Vec<Shown>,
-    hidden_ids: BTreeSet<LineId>,
     files: BTreeMap<Vec<u8>, Vec<u16>>,
     listed: Vec<Vec<u8>>,
-    folder_valid: bool,
     backups: Vec<Vec<u8>>,
     writes: Vec<(Vec<u8>, Vec<u16>)>,
-    opened: Vec<Vec<u8>>,
     unwritable: BTreeSet<Vec<u8>>,
     not_copied: BTreeSet<Vec<u8>>,
     damaged_by_rewriting: BTreeSet<Vec<u8>>,
-    hold: bool,
     finished_count: usize,
-    open_answer: Option<DocumentId>,
-    hold_open: bool,
-}
-
-impl Default for TestHost {
-    fn default() -> Self {
-        Self {
-            docs: Vec::new(),
-            next_id: 1,
-            target: 0,
-            questions: Vec::new(),
-            answers: VecDeque::new(),
-            logs: Vec::new(),
-            shown: Vec::new(),
-            hidden_ids: BTreeSet::new(),
-            files: BTreeMap::new(),
-            listed: Vec::new(),
-            folder_valid: true,
-            backups: Vec::new(),
-            writes: Vec::new(),
-            opened: Vec::new(),
-            unwritable: BTreeSet::new(),
-            not_copied: BTreeSet::new(),
-            damaged_by_rewriting: BTreeSet::new(),
-            hold: false,
-            finished_count: 0,
-            open_answer: None,
-            hold_open: false,
-        }
-    }
 }
 
 impl TestHost {
     fn add(&mut self, text: &str, name: &str) -> usize {
-        let id = DocumentId(self.next_id);
-        self.next_id += 1;
         let idx = self.docs.len();
         self.docs.push(DocEntry {
-            id,
+            id: DocumentId(idx as u64 + 1),
             session: DocumentSession::new(load_doc(text), false),
             name: name.as_bytes().to_vec(),
         });
@@ -174,16 +136,9 @@ impl FindReplaceHost for TestHost {
             .map(|d| &mut d.session)
     }
 
-    fn action_line_visible(&self, _id: DocumentId, line: LineId) -> bool {
-        !self.hidden_ids.contains(&line)
-    }
-
     fn ask(&mut self, question: FindQuestion, expects_answer: bool) -> Option<FindAnswer> {
         self.questions.push(question);
         if !expects_answer {
-            return None;
-        }
-        if self.hold {
             return None;
         }
         Some(self.answers.pop_front().unwrap_or(FindAnswer::Ok))
@@ -214,9 +169,7 @@ impl FindReplaceHost for TestHost {
         sel.active = Some(line);
         session.set_selection(sel);
         self.shown.push(Shown {
-            document,
             line,
-            keep_selection,
             role,
             start,
             end,
@@ -234,9 +187,6 @@ impl FindReplaceHost for TestHost {
         _subfolders: bool,
         _hidden: bool,
     ) -> Option<Vec<Vec<u8>>> {
-        if !self.folder_valid {
-            return None;
-        }
         let ext = if filter.len() > 1 {
             &filter[1..]
         } else {
@@ -280,12 +230,8 @@ impl FindReplaceHost for TestHost {
         self.damaged_by_rewriting.contains(path)
     }
 
-    fn open_file(&mut self, path: &[u8]) -> Option<Option<DocumentId>> {
-        self.opened.push(path.to_vec());
-        if self.hold_open {
-            return None;
-        }
-        Some(self.open_answer)
+    fn open_file(&mut self, _path: &[u8]) -> Option<Option<DocumentId>> {
+        Some(None)
     }
 }
 

@@ -62,7 +62,6 @@ pub(super) fn sync_commands(cx: &mut App) {
     }
 }
 
-/// Gives the plugin panels in `catalog` their titles, and tooltips that name their plugins.
 pub(super) fn name_in(catalog: &PanelCatalog, i18n: &Entity<I18nEntity>, cx: &App) {
     for panel in plugin_panels(cx) {
         let mut args = FluentArgs::new();
@@ -163,7 +162,7 @@ mod tests {
                     Some(user_dir_for_test),
                     Some(Arc::new(OsSandbox)),
                 );
-                let services = build_service_registry(&rt, None);
+                let services = build_service_registry(None);
                 install_standard_globals(cx, None, services, rt);
                 let installer = plugin_installer(cx).unwrap();
                 let review = installer.review_dev(&plugin_dir_for_test).unwrap();

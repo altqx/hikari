@@ -112,7 +112,6 @@ fn has_edit_row(option: &ToolOption) -> bool {
     option.list_ends && option.choices.len() > 1
 }
 
-/// A line stands above the row that edits the list.
 fn choice_of_row(option: &ToolOption, row: usize) -> i32 {
     let below_line = has_edit_row(option) && row >= option.choices.len();
     i32::try_from(row - usize::from(below_line)).unwrap_or(-1)
@@ -179,7 +178,6 @@ enum Popup {
     },
 }
 
-/// The option whose choices the window's shared menu shows.
 struct OpenChoice {
     name: String,
     previewed: i32,
@@ -1093,18 +1091,11 @@ impl Render for VisualSubBar {
                 cx,
             );
         }
-        let pointer = family == Family::Crosshair;
-        let batch_tool = !pointer;
-        let segments = if pointer {
-            Vec::new()
-        } else {
-            ordered_segments(&options, &values)
-        };
-        let shown = !pointer && (!segments.is_empty() || batch_tool);
-        if !shown {
+        if family == Family::Crosshair {
             *self.hint.borrow_mut() = SharedString::default();
             return div().id("visual-sub-bar");
         }
+        let segments = ordered_segments(&options, &values);
         let hydra = family == Family::Hydra;
 
         if self.widths.len() != segments.len() {
@@ -1120,12 +1111,7 @@ impl Render for VisualSubBar {
             .collect();
         let available = (f32::from(self.area.get().size.width) - 10.0).max(0.0);
         let picker_w = f32::from(self.picker.get().size.width);
-        let row_room = available
-            - if batch_tool {
-                picker_w + ROW_SPACING
-            } else {
-                0.0
-            };
+        let row_room = available - (picker_w + ROW_SPACING);
         let guide_w = BUTTON + ROW_SPACING;
         let width_of = |k: usize, w: &[f32]| {
             w[..k].iter().sum::<f32>() + k.saturating_sub(1) as f32 * GROUP_SPACING
@@ -1236,80 +1222,78 @@ impl Render for VisualSubBar {
             }
             row = row.child(b);
         }
-        if batch_tool {
-            let pick_tip = match batch_count {
-                0 => translate(cx, "visual-tools-pick-selected-lines-the-tools").to_string(),
-                1 => translate(cx, "visual-tools-pick-selected-lines-1-line").to_string(),
-                n => translate_count(cx, "visual-tools-pick-selected-lines-lines-picked", n),
-            };
-            let mut picker = div()
-                .relative()
-                .flex()
-                .flex_row_for(p.dir)
-                .items_center()
-                .gap(px(ROW_SPACING))
-                .child(bounds_probe(self.picker.clone(), Some(entity)));
-            let mut pick = tool_button(
-                "visual-pick-batch",
-                "pick-lines",
-                BUTTON,
-                batch_count > 0,
-                enabled,
-                window,
-                cx,
-            )
-            .a11y_checkbox(
-                translate(cx, "visual-tools-pick-selected-lines"),
-                batch_count > 0,
-            )
-            .tooltip(tip_builder(pick_tip));
-            if batch_count > 0 {
-                pick = pick.aria_description(match batch_count {
-                    1 => translate(cx, "visual-tools-1-line-picked").to_string(),
-                    n => translate_count(cx, "visual-tools-lines-picked", n),
-                });
-            }
-            if enabled {
-                pick = pick.on_click(cx.listener(|this, _, _, cx| {
-                    this.tools.update(cx, |tools, cx| {
-                        tools.pick_selected(cx);
-                    });
-                }));
-            }
-            picker = picker.child(pick);
-            if hydra {
-                let text = Self::target_text(batch_count, target_count, cx);
-                picker = picker.child(div().ms_for(p.dir, px(4.0)).text_color(p.text).child(text));
-            } else if batch_count > 0 {
-                let text = if batch_count == 1 {
-                    translate(cx, "visual-tools-1-line").to_string()
-                } else {
-                    translate_count(cx, "visual-tools-lines-bd39ba7f", batch_count)
-                };
-                picker = picker.child(div().text_color(p.text).child(text));
-            }
-            if batch_count > 0 {
-                let clear_text = translate(cx, "visual-tools-clear-picked-lines");
-                picker = picker.child(
-                    tool_button(
-                        "visual-clear-batch",
-                        "clear",
-                        BUTTON,
-                        false,
-                        true,
-                        window,
-                        cx,
-                    )
-                    .a11y_button(clear_text.clone())
-                    .tooltip(tip_builder(clear_text))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.tools
-                            .update(cx, |tools, cx| tools.clear_picked_lines(cx));
-                    })),
-                );
-            }
-            row = row.child(picker);
+        let pick_tip = match batch_count {
+            0 => translate(cx, "visual-tools-pick-selected-lines-the-tools").to_string(),
+            1 => translate(cx, "visual-tools-pick-selected-lines-1-line").to_string(),
+            n => translate_count(cx, "visual-tools-pick-selected-lines-lines-picked", n),
+        };
+        let mut picker = div()
+            .relative()
+            .flex()
+            .flex_row_for(p.dir)
+            .items_center()
+            .gap(px(ROW_SPACING))
+            .child(bounds_probe(self.picker.clone(), Some(entity)));
+        let mut pick = tool_button(
+            "visual-pick-batch",
+            "pick-lines",
+            BUTTON,
+            batch_count > 0,
+            enabled,
+            window,
+            cx,
+        )
+        .a11y_checkbox(
+            translate(cx, "visual-tools-pick-selected-lines"),
+            batch_count > 0,
+        )
+        .tooltip(tip_builder(pick_tip));
+        if batch_count > 0 {
+            pick = pick.aria_description(match batch_count {
+                1 => translate(cx, "visual-tools-1-line-picked").to_string(),
+                n => translate_count(cx, "visual-tools-lines-picked", n),
+            });
         }
+        if enabled {
+            pick = pick.on_click(cx.listener(|this, _, _, cx| {
+                this.tools.update(cx, |tools, cx| {
+                    tools.pick_selected(cx);
+                });
+            }));
+        }
+        picker = picker.child(pick);
+        if hydra {
+            let text = Self::target_text(batch_count, target_count, cx);
+            picker = picker.child(div().ms_for(p.dir, px(4.0)).text_color(p.text).child(text));
+        } else if batch_count > 0 {
+            let text = if batch_count == 1 {
+                translate(cx, "visual-tools-1-line").to_string()
+            } else {
+                translate_count(cx, "visual-tools-lines-bd39ba7f", batch_count)
+            };
+            picker = picker.child(div().text_color(p.text).child(text));
+        }
+        if batch_count > 0 {
+            let clear_text = translate(cx, "visual-tools-clear-picked-lines");
+            picker = picker.child(
+                tool_button(
+                    "visual-clear-batch",
+                    "clear",
+                    BUTTON,
+                    false,
+                    true,
+                    window,
+                    cx,
+                )
+                .a11y_button(clear_text.clone())
+                .tooltip(tip_builder(clear_text))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.tools
+                        .update(cx, |tools, cx| tools.clear_picked_lines(cx));
+                })),
+            );
+        }
+        row = row.child(picker);
 
         let mut bar = div()
             .id("visual-sub-bar")

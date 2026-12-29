@@ -1,12 +1,12 @@
 use crate::binding::{HssBinding, IncludeSource, document_info};
 use crate::edit::HssEditError;
-use crate::fs_includes::FsIncludeResolver;
 use crate::includes::ChangedIncludes;
 use crate::info::InfoPair;
 use crate::project::{effective_styles, info_pairs};
 use hikari_document::SubtitleDocument;
 use hikari_hss::{
-    BlockMeta, HssBlock, IncludeError, IncludeResolver, IncludeSpec, parse_hss, srv3_of,
+    BlockMeta, FsIncludeResolver, HssBlock, IncludeError, IncludeResolver, IncludeSpec, parse_hss,
+    srv3_of,
 };
 use hikari_subtitle::{LineId, NativeSource};
 use std::convert::Infallible;
@@ -188,7 +188,6 @@ fn style_options(binding: &HssBinding) -> Vec<InfoPair> {
     only_style_options(info_pairs(&binding.hss, &styles))
 }
 
-/// The styles' YouTube options are properties of the Document.
 fn show_style_options(document: &mut SubtitleDocument, before: &[InfoPair], after: &[InfoPair]) {
     let has = |pairs: &[InfoPair], value: &[u8]| pairs.iter().any(|(_, held)| held == value);
     for (key, value) in only_style_options(document_info(document)) {
@@ -208,7 +207,6 @@ fn show_style_options(document: &mut SubtitleDocument, before: &[InfoPair], afte
     }
 }
 
-/// Whether an included Line that `before` had is gone or changed only because another file is included now.
 pub(crate) fn includes_agree(after: &SubtitleDocument, line: LineId) -> bool {
     let Some(binding) = HssBinding::of(after) else {
         return false;

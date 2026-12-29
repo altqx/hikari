@@ -18,12 +18,6 @@ review-new = ใหม่
 
 review-removed = นำออกแล้ว
 
-review-text =
-    { $count ->
-        [1] { $arg1 }: 1
-       *[other] { $arg1 }: { $count }
-    }
-
 review-changed = เปลี่ยนแปลง, { $arg1 }
 
 review-new-file = ไฟล์ใหม่, { $arg1 }
@@ -189,8 +183,6 @@ review-change-s =
     }
 
 review-go-to-tab = ไปยังแท็บ
-
-review-show-the-review-panel = แสดงแผงตรวจทาน
 
 review-sub-agents = เอเจนต์ย่อย: { $arg1 }
 

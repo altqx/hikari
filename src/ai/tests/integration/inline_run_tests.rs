@@ -1,5 +1,3 @@
-#![forbid(unsafe_code)]
-
 use hikari_ai::ApiCaller;
 use hikari_ai::inline::{Action, Ask, Neighbours, Outcome, Prepared, prepare};
 use hikari_ai::inline_run::*;
@@ -146,7 +144,9 @@ fn inline_run_each_line_is_its_own_request_and_keeps_tags() {
             config: Some(Arc::new(move || {
                 Some(p_cfg.lock().unwrap().config().clone())
             })),
-            line_done: Some(Arc::new(move |r| results_c.lock().unwrap().push(r.clone()))),
+            lines_done: Some(Arc::new(move |b| {
+                results_c.lock().unwrap().extend_from_slice(b)
+            })),
             finished: Some(Arc::new(move |end| {
                 let _ = tx.send(end);
             })),
@@ -226,10 +226,9 @@ fn inline_run_with_no_sidecar_fails_every_line_of_a_large_selection() {
         InlineWiring {
             requests: Some(Arc::new(AiRequests::new(providers, Arc::new(|| None)))),
             config: Some(Arc::new(move || Some(config.clone()))),
-            line_done: Some(Arc::new(move |line| {
-                if line.error.is_some() {
-                    failed_c.lock().unwrap().push(line.key);
-                }
+            lines_done: Some(Arc::new(move |lines| {
+                let failed = lines.iter().filter(|line| line.error.is_some());
+                failed_c.lock().unwrap().extend(failed.map(|line| line.key));
             })),
             finished: Some(Arc::new(move |end| *ended_c.lock().unwrap() = Some(end))),
             ..InlineWiring::default()
@@ -250,7 +249,6 @@ fn translation_pipeline_handles_large_batch_and_dropped_keys() {
             start_ms: (k as i64) * 1000,
             end_ms: (k as i64) * 1000 + 900,
             actor: String::new(),
-            style: "Default".to_owned(),
         })
         .collect();
     let results = Arc::new(Mutex::new(Vec::new()));

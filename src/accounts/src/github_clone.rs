@@ -61,34 +61,12 @@ impl GitHubAppGrant {
         }
     }
 
-    pub fn with_expiry(
-        access_token: String,
-        access_expires_at: u64,
-        refresh_token: String,
-        refresh_expires_at: Option<u64>,
-    ) -> Self {
-        Self {
-            access_token,
-            refresh_token,
-            access_expires_at,
-            refresh_expires_at,
-        }
-    }
-
     pub fn access_token(&self) -> &str {
         &self.access_token
     }
 
     pub fn refresh_token(&self) -> &str {
         &self.refresh_token
-    }
-
-    pub fn access_expires_at(&self) -> u64 {
-        self.access_expires_at
-    }
-
-    pub fn refresh_expires_at(&self) -> Option<u64> {
-        self.refresh_expires_at
     }
 
     /// Whether the `ghu_` token is expired or within the 60-second refresh window.
@@ -190,19 +168,11 @@ impl fmt::Display for CloneUrlError {
 
 impl std::error::Error for CloneUrlError {}
 
-/// Transport classification of a validated clone URL.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CloneUrlKind {
-    Https { is_github_origin: bool },
-    Ssh,
-    ScpGit,
-}
-
 /// Validated repository URL safe to pass after `--` to `git clone`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValidatedCloneUrl {
     url: String,
-    kind: CloneUrlKind,
+    is_github_https: bool,
 }
 
 impl ValidatedCloneUrl {
@@ -210,17 +180,8 @@ impl ValidatedCloneUrl {
         &self.url
     }
 
-    pub fn kind(&self) -> CloneUrlKind {
-        self.kind
-    }
-
     pub fn is_github_https(&self) -> bool {
-        matches!(
-            self.kind,
-            CloneUrlKind::Https {
-                is_github_origin: true
-            }
-        )
+        self.is_github_https
     }
 }
 
@@ -260,11 +221,6 @@ pub fn validate_clone_url(raw: &str) -> Result<ValidatedCloneUrl, CloneUrlError>
 /// Whether `raw` is a validated HTTPS clone URL pointing strictly at `https://github.com`.
 pub fn is_github_https_clone_url(raw: &str) -> bool {
     validate_clone_url(raw).is_ok_and(|url| url.is_github_https())
-}
-
-/// Whether an askpass prompt origin strictly matches `https://github.com` (default HTTPS port).
-pub fn is_github_https_origin(address: &str) -> bool {
-    matches_origin_url(address, GITHUB_CLONE_ORIGIN)
 }
 
 /// Filters repositories by case-insensitive whitespace-separated query tokens against
@@ -329,11 +285,11 @@ fn validate_https_url(trimmed: &str) -> Result<ValidatedCloneUrl, CloneUrlError>
     if !has_non_empty_path(&parsed) {
         return Err(CloneUrlError::InvalidFormat);
     }
-    let is_github_origin =
+    let is_github_https =
         host.eq_ignore_ascii_case(GITHUB_CLONE_HOST) && parsed.port().is_none_or(|p| p == 443);
     Ok(ValidatedCloneUrl {
         url: parsed.into(),
-        kind: CloneUrlKind::Https { is_github_origin },
+        is_github_https,
     })
 }
 
@@ -360,7 +316,7 @@ fn validate_ssh_url(trimmed: &str) -> Result<ValidatedCloneUrl, CloneUrlError> {
     let _ = parsed.set_password(None);
     Ok(ValidatedCloneUrl {
         url: parsed.into(),
-        kind: CloneUrlKind::Ssh,
+        is_github_https: false,
     })
 }
 
@@ -384,7 +340,7 @@ fn validate_scp_git_url(trimmed: &str) -> Result<ValidatedCloneUrl, CloneUrlErro
     }
     Ok(ValidatedCloneUrl {
         url: trimmed.to_owned(),
-        kind: CloneUrlKind::ScpGit,
+        is_github_https: false,
     })
 }
 
@@ -535,10 +491,6 @@ impl GitHubCloneClient {
         })
     }
 
-    pub fn accounts(&self) -> &Arc<AccountClient> {
-        &self.accounts
-    }
-
     /// Starts the RFC 8252 loopback + PKCE S256 installation flow at `/v1/github-app/install/start`.
     pub fn begin_install(&self) -> Result<LoopbackAuthSession, AccountError> {
         LoopbackAuthSession::bind_for_path(self.accounts.base_url(), GITHUB_APP_INSTALL_START_PATH)
@@ -605,14 +557,6 @@ impl GitHubCloneClient {
             .remove_secret(GITHUB_APP_CREDENTIAL_ACCOUNT)
     }
 
-    /// Rotates the stored `ghr_` token via `POST /v1/github-app/refresh` and persists the new grant.
-    pub fn refresh_grant(&self) -> Result<GitHubAppGrant, AccountError> {
-        let current = self.load_grant()?.ok_or_else(|| {
-            AccountError::NotFound("GitHub Clone App is not connected".to_owned())
-        })?;
-        self.refresh_grant_locked(current.access_token())
-    }
-
     /// Returns a fresh `ghu_` token, refreshing via `/v1/github-app/refresh` if expiring soon.
     pub fn fresh_access_token(&self) -> Result<Option<GitHubAccessToken>, AccountError> {
         let Some(grant) = self.load_grant()? else {
@@ -643,7 +587,7 @@ impl GitHubCloneClient {
             })?;
             let batch_len = batch.len();
             for item in batch {
-                if let Some(repo) = to_repository(item, self.is_loopback_api) {
+                if let Some(repo) = to_repository(item) {
                     out.push(repo);
                 }
             }
@@ -691,21 +635,6 @@ impl GitHubCloneClient {
                 public_error: None,
             })
         }
-    }
-
-    /// Lists and filters accessible repositories by `query`.
-    pub fn search_repositories(
-        &self,
-        github_login: &str,
-        query: &str,
-    ) -> Result<GitHubRepoList, AccountError> {
-        let mut list = self.list_repositories(github_login)?;
-        let matched: Vec<GitHubRepository> = filter_repositories(&list.repositories, query)
-            .into_iter()
-            .cloned()
-            .collect();
-        list.repositories = matched;
-        Ok(list)
     }
 
     fn save_grant(&self, grant: &GitHubAppGrant) -> Result<(), AccountError> {
@@ -822,7 +751,7 @@ impl GitHubCloneClient {
                     })?;
                 let count = payload.repositories.len();
                 for item in payload.repositories {
-                    if let Some(repo) = to_repository(item, self.is_loopback_api) {
+                    if let Some(repo) = to_repository(item) {
                         repos.push(repo);
                     }
                 }
@@ -858,21 +787,15 @@ impl GitHubCloneClient {
             other => AccountError::Network(other.to_string()),
         })?;
         let status = resp.status().as_u16();
-        let retry_after = resp
-            .headers()
-            .get("retry-after")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|s| s.trim().parse::<u64>().ok());
         let body = read_bounded(resp, MAX_GITHUB_RESPONSE_BYTES)?;
         match status {
             200..=299 => Ok(body),
             401 => Err(AccountError::Unauthorized),
             403 => Err(AccountError::Forbidden(github_error_message(&body, status))),
             404 => Err(AccountError::NotFound(github_error_message(&body, status))),
-            429 => Err(AccountError::RateLimited {
-                retry_after_secs: retry_after,
-                message: github_error_message(&body, status),
-            }),
+            429 => Err(AccountError::RateLimited(github_error_message(
+                &body, status,
+            ))),
             _ => Err(AccountError::Server {
                 status,
                 message: github_error_message(&body, status),
@@ -974,15 +897,13 @@ fn validate_github_login(login: &str) -> Result<&str, AccountError> {
     Ok(trimmed)
 }
 
-fn to_repository(payload: GitHubRepoPayload, allow_any_https: bool) -> Option<GitHubRepository> {
+fn to_repository(payload: GitHubRepoPayload) -> Option<GitHubRepository> {
     let full_name = payload.full_name.trim().to_owned();
     if full_name.is_empty() {
         return None;
     }
     let validated = validate_clone_url(&payload.clone_url).ok()?;
-    if !validated.is_github_https()
-        && !(allow_any_https && matches!(validated.kind(), CloneUrlKind::Https { .. }))
-    {
+    if !validated.is_github_https() {
         return None;
     }
     Some(GitHubRepository {
@@ -1531,7 +1452,7 @@ mod tests {
             .unwrap();
 
         let refresh_client = Arc::clone(&clone_client);
-        let refresh_handle = thread::spawn(move || refresh_client.refresh_grant());
+        let refresh_handle = thread::spawn(move || refresh_client.fresh_access_token());
         refresh_entered_rx.recv().unwrap();
 
         account_client.sign_out().unwrap();
@@ -1713,10 +1634,8 @@ mod tests {
             assert!(!parsed.is_github_https(), "{non_github}");
         }
         let ssh = validate_clone_url("ssh://git@github.com/octocat/show.git").unwrap();
-        assert_eq!(ssh.kind(), CloneUrlKind::Ssh);
         assert!(!ssh.is_github_https());
         let scp = validate_clone_url("git@github.com:octocat/show.git").unwrap();
-        assert_eq!(scp.kind(), CloneUrlKind::ScpGit);
         assert!(!scp.is_github_https());
 
         let (account_client, _) = signed_in_account_client("https://accounts.hikarisub.org");

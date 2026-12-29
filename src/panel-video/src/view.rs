@@ -32,9 +32,9 @@ use hikari_shell::{
     SHOW_GENERATED_LINES, SettingsChanged, SettingsHandle, ShellPreferences,
     ShowFocusedContextMenu, VideoFullscreenControl, VideoFullscreenRequest, VideoFullscreenState,
     VideoOverlayOutcome, VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind, VideoRequest,
-    VideoToolChrome, VideoToolChromeFactory, VideoWheelEvent, WorkspaceHandle, active_theme,
-    colour_to_rgba, command_window, generated_lines, is_playback_taken, key_dispatch_context,
-    media_session_in, note_manual_user_input, note_window_panel, open_shortcut_gesture,
+    VideoToolChrome, VideoToolChromeFactory, VideoWheelEvent, WorkspaceHandle, colour_to_rgba,
+    command_window, generated_lines, is_playback_taken, key_dispatch_context, media_session_in,
+    note_manual_user_input, note_window_panel, open_shortcut_gesture,
     picture_shows_generated_lines, program_direction, run_timing_key, shared_session,
     shown_session, shows_generated_lines, take_playback, window_or_app_value,
 };
@@ -43,12 +43,8 @@ use hikari_video::fullscreen::{
     fullscreen_bar_mode, fullscreen_bar_position, fullscreen_bar_shown, fullscreen_mode,
     fullscreen_pointer_hidden, fullscreen_strip_reserved, next_fullscreen_bar_mode,
 };
-use hikari_video::properties::{
-    LayoutResMismatch, Resolution, SubtitleDocument, VideoColour, VideoOpenPlan, VideoOpenPolicy,
-    VideoPropertyAction, evaluate_video_open_checks,
-};
+use hikari_video::properties::{LayoutResMismatch, VideoOpenPolicy, VideoPropertyAction};
 use hikari_video::seek::SeekThrottle;
-use hikari_video::selection::{LIBASS_PROVIDER, ordered_providers, resolve_provider};
 use hikari_video::timing::VideoFollow;
 use hikari_video::view_model::{video_volume_gain, video_volume_key_step, video_volume_wheel_step};
 use hikari_video_panel_fit::{Size as FitSize, SnapAxis, has_no_bars};
@@ -59,18 +55,16 @@ use serde_json::json;
 use crate::commands::video_panel_in;
 use crate::context_menu::{
     FULLSCREEN_BAR_MODE, FULLSCREEN_BAR_POSITION, FULLSCREEN_ON_MONITOR, FULLSCREEN_SETTINGS,
-    VideoContextMenuInputs, VideoContextMenuModel, VideoFilterEntry, build_video_context_menu,
-    fullscreen_bar_rows, video_panel_menu,
+    VideoContextMenuInputs, fullscreen_bar_rows, video_panel_menu,
 };
 use crate::fit::{
     VideoResizeSink, VideoResizeSinkHandle, VideoScrollSettings, compute_snapped_panel_size,
     compute_wheel_panel_size,
 };
-use crate::hud::{TransportIconDescriptor, build_transport_icons, format_video_timecode};
+use crate::hud::format_video_timecode;
 use crate::snapshot::{UnsavedSnapshot, VideoSnapshot, VideoSnapshotMode};
 use crate::source::{
-    DummyVideoFrameSource, VideoFrameSource, VideoFrameSourceHandle, VideoMatrixChoice,
-    VideoSourceMeta,
+    DummyVideoFrameSource, VideoFrameSource, VideoFrameSourceHandle, VideoSourceMeta,
 };
 use crate::stage::{FitTrigger, StagePaintInput, StagePaintStats, StageShared, VideoStageElement};
 use crate::transport::{
@@ -181,13 +175,6 @@ impl FullscreenSettings {
     }
 }
 
-/// Active video playback backend (DirectShow was dropped in Q1154; FFMS2 is the sole backend).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum PlaybackPlayerBackend {
-    #[default]
-    Ffms2 = 0,
-}
-
 /// Reads the seven video-open property and warning settings fresh from `settings`.
 pub fn video_open_policy_from_settings(settings: &hikari_shell::SettingsEntity) -> VideoOpenPolicy {
     let win = WindowId(0);
@@ -210,24 +197,6 @@ pub fn video_open_policy_from_settings(settings: &hikari_shell::SettingsEntity) 
     }
 }
 
-/// Resolves `video.playbackPlayer` to FFMS2, logging once if legacy DirectShow (`1`) was set.
-pub fn resolve_playback_player(
-    setting: i64,
-    logged_directshow_fallback: &mut bool,
-) -> (PlaybackPlayerBackend, Option<String>) {
-    if setting == 1 && !*logged_directshow_fallback {
-        *logged_directshow_fallback = true;
-        return (
-            PlaybackPlayerBackend::Ffms2,
-            Some("DirectShow playback backend is unavailable; FFMS2 is used.".to_owned()),
-        );
-    }
-    if setting != 1 {
-        *logged_directshow_fallback = false;
-    }
-    (PlaybackPlayerBackend::Ffms2, None)
-}
-
 const VOLUME_MIN_STEPS: i32 = -86;
 
 fn volume_steps_from_setting(value: i64) -> i32 {
@@ -240,36 +209,6 @@ fn volume_slider_ratio(steps: i32) -> f32 {
 
 fn volume_steps_at_ratio(ratio: f32) -> i32 {
     (ratio.clamp(0.0, 1.0) * -VOLUME_MIN_STEPS as f32).round() as i32 + VOLUME_MIN_STEPS
-}
-
-/// Subtitle renderer names the app found at run time, beside the always-present `libass`.
-#[derive(Clone, Debug, Default)]
-pub struct InstalledSubtitleProviders(pub Vec<String>);
-
-impl gpui::Global for InstalledSubtitleProviders {}
-
-/// Resolves `video.subtitleProvider` against available providers, falling back to `libass` and
-/// logging once per distinct missing provider name.
-pub fn resolve_subtitle_provider(
-    requested: &str,
-    installed: &[String],
-    last_missing_logged: &mut String,
-) -> (String, Option<String>) {
-    let names: Vec<&str> = installed.iter().map(String::as_str).collect();
-    let available = ordered_providers(&names);
-    let chosen = resolve_provider(requested, &available).to_owned();
-    if requested.is_empty() || chosen == requested {
-        last_missing_logged.clear();
-        return (chosen, None);
-    }
-    if requested != last_missing_logged.as_str() {
-        *last_missing_logged = requested.to_owned();
-        let notice = format!(
-            "The subtitle renderer {requested} is not installed; {LIBASS_PROVIDER} is used."
-        );
-        return (chosen, Some(notice));
-    }
-    (chosen, None)
 }
 
 /// Texts of the association offer bar (qt-final `VideoController::setOffer`); an empty label hides
@@ -360,14 +299,12 @@ pub struct VideoPanelView {
     i18n: Entity<I18nEntity>,
     stage: Rc<RefCell<StageShared>>,
     local_source: Option<Arc<dyn VideoFrameSource>>,
-    local_resize_sink: Option<Arc<dyn VideoResizeSink>>,
     reported_min_body_width: Rc<Cell<f32>>,
     association_offer: Option<AssociationOfferPrompt>,
     has_audio_tracks: bool,
     indexing: Option<VideoIndexing>,
     unavailable: Option<&'static str>,
     offer_apply_to_all: bool,
-    local_keymap: Option<Keymap>,
     scroll_settings: VideoScrollSettings,
     fullscreen_settings: FullscreenSettings,
     fullscreen_mode: FullscreenMode,
@@ -377,13 +314,8 @@ pub struct VideoPanelView {
     pause_on_click: bool,
     show_progress_bar: bool,
     stopped: bool,
-    last_video_open_plan: VideoOpenPlan,
-    logged_directshow_fallback: bool,
-    last_missing_subtitle_provider: String,
-    backend_fallback_logs: Vec<String>,
     aspect_choice: AspectChoice,
     fitted_shape: Option<f64>,
-    matrix_choice: VideoMatrixChoice,
     fullscreen: bool,
     playing: bool,
     current_frame: i64,
@@ -416,7 +348,6 @@ pub struct VideoPanelView {
     play_until_ms: Option<i64>,
     loop_span_ms: Option<(i64, i64)>,
     undecodable_video: Option<String>,
-    filters: Vec<VideoFilterEntry>,
     keyframes: Vec<i64>,
     fullscreen_monitor: Option<usize>,
     vsync_driver: Option<gpui::WindowId>,
@@ -622,14 +553,12 @@ impl VideoPanelView {
             i18n,
             stage: Rc::new(RefCell::new(StageShared::default())),
             local_source: None,
-            local_resize_sink: None,
             reported_min_body_width: Rc::default(),
             association_offer: None,
             has_audio_tracks: false,
             indexing: None,
             unavailable: None,
             offer_apply_to_all: false,
-            local_keymap: None,
             scroll_settings,
             fullscreen_settings,
             fullscreen_mode: FullscreenMode::Simple,
@@ -639,13 +568,8 @@ impl VideoPanelView {
             pause_on_click,
             show_progress_bar,
             stopped: false,
-            last_video_open_plan: VideoOpenPlan::default(),
-            logged_directshow_fallback: false,
-            last_missing_subtitle_provider: String::new(),
-            backend_fallback_logs: Vec::new(),
             aspect_choice: AspectChoice::Auto,
             fitted_shape: None,
-            matrix_choice: VideoMatrixChoice::Auto,
             fullscreen: false,
             playing: false,
             current_frame: 0,
@@ -678,7 +602,6 @@ impl VideoPanelView {
             play_until_ms: None,
             loop_span_ms: None,
             undecodable_video: None,
-            filters: Vec::new(),
             keyframes: Vec::new(),
             fullscreen_monitor: None,
             vsync_driver: None,
@@ -708,7 +631,6 @@ impl VideoPanelView {
             });
         }
         self.local_source = None;
-        self.local_resize_sink = None;
     }
 
     fn sync_from_settings(&mut self, settings: &hikari_shell::SettingsEntity, cx: &App) {
@@ -744,11 +666,7 @@ impl VideoPanelView {
         source: Option<Arc<dyn VideoFrameSource>>,
         cx: &mut Context<Self>,
     ) {
-        let opening = source.is_some();
         self.local_source = source;
-        if opening {
-            let _ = self.resolve_active_backends(cx);
-        }
         cx.notify();
     }
 
@@ -763,18 +681,6 @@ impl VideoPanelView {
         let dummy = Arc::new(DummyVideoFrameSource::with_solid_frame(width, height));
         self.set_frame_source(Some(Arc::clone(&dummy) as Arc<dyn VideoFrameSource>), cx);
         dummy
-    }
-
-    /// Replaces the panel-local [`VideoResizeSink`]; pass `None` to fall back to the global
-    /// [`VideoResizeSinkHandle`].
-    pub fn set_resize_sink(
-        &mut self,
-        sink: Option<Arc<dyn VideoResizeSink>>,
-        cx: &mut Context<Self>,
-    ) {
-        self.local_resize_sink = sink;
-        self.reported_min_body_width.set(0.0);
-        cx.notify();
     }
 
     pub fn set_scroll_settings(&mut self, settings: VideoScrollSettings, cx: &mut Context<Self>) {
@@ -803,10 +709,6 @@ impl VideoPanelView {
 
     pub fn aspect_choice(&self) -> AspectChoice {
         self.aspect_choice
-    }
-
-    pub fn matrix_choice(&self) -> VideoMatrixChoice {
-        self.matrix_choice
     }
 
     pub fn is_fullscreen(&self) -> bool {
@@ -867,21 +769,11 @@ impl VideoPanelView {
         !self.fullscreen || self.fullscreen_settings.show_overlays
     }
 
-    pub fn set_fullscreen_bar_awake(&mut self, awake: bool, cx: &mut Context<Self>) {
-        if awake {
-            let changed = !self.fullscreen_bar_awake;
-            self.fullscreen_bar_awake = true;
-            self.restart_fullscreen_idle_timer(cx);
-            if changed {
-                cx.notify();
-            }
-        } else {
-            self.fullscreen_idle_task = None;
-            if self.fullscreen_bar_awake {
-                self.fullscreen_bar_awake = false;
-                cx.notify();
-            }
-        }
+    #[cfg(test)]
+    pub(crate) fn hide_fullscreen_bar(&mut self, cx: &mut Context<Self>) {
+        self.fullscreen_idle_task = None;
+        self.fullscreen_bar_awake = false;
+        cx.notify();
     }
 
     pub fn set_fullscreen_pointer_over_bar(&mut self, over: bool, cx: &mut Context<Self>) {
@@ -894,67 +786,6 @@ impl VideoPanelView {
             self.restart_fullscreen_idle_timer(cx);
         }
         cx.notify();
-    }
-
-    pub fn last_video_open_plan(&self) -> &VideoOpenPlan {
-        &self.last_video_open_plan
-    }
-
-    pub fn backend_fallback_logs(&self) -> &[String] {
-        &self.backend_fallback_logs
-    }
-
-    /// Evaluates the seven video-open property and colour-warning settings fresh from live
-    /// settings for `document` and caches the resulting plan.
-    pub fn evaluate_video_open_for_document(
-        &mut self,
-        document: &SubtitleDocument,
-        video: Resolution,
-        colour: VideoColour,
-        cx: &mut Context<Self>,
-    ) -> VideoOpenPlan {
-        let policy = cx
-            .try_global::<SettingsHandle>()
-            .map(|h| video_open_policy_from_settings(h.0.read(cx)))
-            .unwrap_or_default();
-        let plan = evaluate_video_open_checks(document, video, colour, policy);
-        self.last_video_open_plan = plan.clone();
-        plan
-    }
-
-    /// Reads `video.playbackPlayer` and `video.subtitleProvider` fresh from settings, resolving
-    /// to FFMS2 and `libass` with log-once fallback notices for dropped legacy backends.
-    pub fn resolve_active_backends(
-        &mut self,
-        cx: &mut Context<Self>,
-    ) -> (PlaybackPlayerBackend, String) {
-        let (player_setting, provider_setting) = cx
-            .try_global::<SettingsHandle>()
-            .map(|h| {
-                let s = h.0.read(cx);
-                let win = WindowId(0);
-                (
-                    s.integer(ids::VIDEO_PLAYBACK_PLAYER, win),
-                    s.text(ids::VIDEO_SUBTITLE_PROVIDER, win),
-                )
-            })
-            .unwrap_or_else(|| (0, String::new()));
-        let (backend, player_log) =
-            resolve_playback_player(player_setting, &mut self.logged_directshow_fallback);
-        if let Some(msg) = player_log {
-            self.backend_fallback_logs.push(msg);
-        }
-        let (provider, provider_log) = resolve_subtitle_provider(
-            &provider_setting,
-            &cx.try_global::<InstalledSubtitleProviders>()
-                .map(|p| p.0.clone())
-                .unwrap_or_default(),
-            &mut self.last_missing_subtitle_provider,
-        );
-        if let Some(msg) = provider_log {
-            self.backend_fallback_logs.push(msg);
-        }
-        (backend, provider)
     }
 
     pub fn pause_on_click(&self) -> bool {
@@ -979,35 +810,6 @@ impl VideoPanelView {
             });
         }
         cx.notify();
-    }
-
-    /// Reads `video.alignTolerance` fresh from settings, clamped to `0..=100` (default `20`).
-    pub fn align_tolerance(&self, cx: &App) -> i32 {
-        cx.try_global::<SettingsHandle>().map_or(20, |h| {
-            h.0.read(cx)
-                .integer(ids::VIDEO_ALIGN_TOLERANCE, WindowId(0))
-                .clamp(0, 100) as i32
-        })
-    }
-
-    /// Persists `video.alignTolerance` (clamped to `0..=100`) when the stored value differs.
-    pub fn set_align_tolerance(&self, tolerance: i32, cx: &mut Context<Self>) -> i32 {
-        let clamped = tolerance.clamp(0, 100);
-        if let Some(handle) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone())
-            && handle
-                .read(cx)
-                .integer(ids::VIDEO_ALIGN_TOLERANCE, WindowId(0))
-                != i64::from(clamped)
-        {
-            handle.update(cx, |settings, cx| {
-                let _ = settings.set(
-                    ids::VIDEO_ALIGN_TOLERANCE,
-                    SettingValue::Int(i64::from(clamped)),
-                    cx,
-                );
-            });
-        }
-        clamped
     }
 
     pub fn is_playing(&self) -> bool {
@@ -1059,17 +861,6 @@ impl VideoPanelView {
         format_video_timecode(self.pts_ms)
     }
 
-    pub fn frame_status_text(&self, cx: &App) -> String {
-        let frame_count = self.active_meta(cx).map_or(0, |m| m.frame_count);
-        self.t2(
-            "video-frame-e9268061",
-            &self.current_frame.to_string(),
-            &frame_count.to_string(),
-            cx,
-        )
-        .to_string()
-    }
-
     pub fn render_cost_shown(&self) -> bool {
         self.render_cost_shown
     }
@@ -1088,12 +879,6 @@ impl VideoPanelView {
         visible
     }
 
-    /// Returns the 5 transport button icons tinted with the live theme foreground colour.
-    pub fn transport_icons(&self, cx: &App) -> [TransportIconDescriptor; 5] {
-        let tint = active_theme(cx).roles.text();
-        build_transport_icons(self.playing, tint, self.i18n.read(cx).runtime())
-    }
-
     pub fn set_keyframes(&mut self, mut keyframes: Vec<i64>, cx: &mut Context<Self>) {
         keyframes.sort_unstable();
         keyframes.dedup();
@@ -1101,27 +886,9 @@ impl VideoPanelView {
         cx.notify();
     }
 
-    pub fn set_filters(&mut self, filters: Vec<VideoFilterEntry>, cx: &mut Context<Self>) {
-        self.filters = filters;
-        cx.notify();
-    }
-
-    pub fn open_context_menu(&mut self, cx: &mut Context<Self>) {
-        self.context_menu_open = true;
-        cx.notify();
-    }
-
-    pub fn close_context_menu(&mut self, cx: &mut Context<Self>) {
-        self.context_menu_open = false;
-        cx.notify();
-    }
-
-    /// Builds the structured context menu model reflecting live video/keymap/recent/filter state.
-    pub fn context_menu_model(&self, cx: &App) -> VideoContextMenuModel {
+    fn context_menu_items(&self, at: Point<Pixels>, cx: &App) -> Vec<hikari_shell::MenuItem> {
         let default_km = Keymap::with_defaults();
-        let km_ref = if let Some(local) = self.local_keymap.as_ref() {
-            local
-        } else if let Some(handle) = cx.try_global::<KeymapHandle>() {
+        let km_ref = if let Some(handle) = cx.try_global::<KeymapHandle>() {
             handle.0.read(cx).keymap()
         } else {
             &default_km
@@ -1134,8 +901,7 @@ impl VideoPanelView {
             let shown = files.entries().iter().take(RECENT_FILES_SHOWN);
             shown.cloned().collect()
         };
-        build_video_context_menu(VideoContextMenuInputs {
-            opened: self.context_menu_open,
+        let inputs = VideoContextMenuInputs {
             has_video: self.active_meta(cx).is_some(),
             has_audio_tracks: self.has_audio_tracks,
             has_chapters: media_session_in(self.shell, cx)
@@ -1143,7 +909,6 @@ impl VideoPanelView {
             is_playing: self.playing,
             is_zoomed: self.is_zoomed_or_panned(),
             is_fullscreen: self.fullscreen,
-            render_cost_visible: self.render_cost_shown,
             monitor_count: cx
                 .try_global::<VideoMonitors>()
                 .map_or(1, |m| (m.count)(cx)),
@@ -1154,10 +919,10 @@ impl VideoPanelView {
             ),
             recent_subtitles: &recent(ids::RECENT_SUBTITLES),
             recent_videos: &recent(ids::RECENT_VIDEO),
-            filters: &self.filters,
             keymap: km_ref,
             i18n: self.i18n.read(cx).runtime(),
-        })
+        };
+        video_panel_menu(&inputs, at)
     }
 
     /// Copies a snapshot of the shown frame and returns its size.
@@ -1246,9 +1011,7 @@ impl VideoPanelView {
     }
 
     fn active_resize_sink(&self, cx: &App) -> Option<Arc<dyn VideoResizeSink>> {
-        self.local_resize_sink.clone().or_else(|| {
-            window_or_app_value::<VideoResizeSinkHandle>(self.shell, cx).map(|h| Arc::clone(&h.0))
-        })
+        window_or_app_value::<VideoResizeSinkHandle>(self.shell, cx).map(|h| Arc::clone(&h.0))
     }
 
     fn active_meta(&self, cx: &App) -> Option<VideoSourceMeta> {
@@ -1270,21 +1033,12 @@ impl VideoPanelView {
         }
     }
 
-    /// Overrides the panel keymap used when resolving Video / Global keystrokes; pass `None` to
-    /// follow the live global [`KeymapHandle`].
-    pub fn set_keymap(&mut self, keymap: Option<Keymap>, cx: &mut Context<Self>) {
-        self.local_keymap = keymap;
-        cx.notify();
-    }
-
     /// Formats a video chrome button tooltip with its live shortcut (if any) and the Shift+click
     /// shortcut gesture hint.
     pub fn button_tooltip(&self, base_ftl: &str, action: &str, cx: &App) -> String {
         let i18n = self.i18n.read(cx);
         let base_text = i18n.get(base_ftl);
-        if self.local_keymap.is_none()
-            && let Some(keymap_handle) = cx.try_global::<KeymapHandle>()
-        {
+        if let Some(keymap_handle) = cx.try_global::<KeymapHandle>() {
             return keymap_handle.0.read(cx).tooltip_with_gesture(
                 &base_text,
                 action,
@@ -1292,30 +1046,15 @@ impl VideoPanelView {
                 i18n.runtime(),
             );
         }
-        let hint = i18n.get("hotkeys-shift-click-to-set-a");
-        let display = self
-            .local_keymap
-            .as_ref()
-            .and_then(|km| km.display_shortcut_for(action, Some(HotkeyWindow::Video)));
-        match display {
-            Some(key) if !key.is_empty() => format!("{base_text} ({key})\n{hint}"),
-            _ => format!("{base_text}\n{hint}"),
-        }
+        format!("{base_text}\n{}", i18n.get("hotkeys-shift-click-to-set-a"))
     }
 
     fn shortcut_text(&self, action: &str, cx: &App) -> Option<String> {
-        let window = Some(HotkeyWindow::Video);
-        let keys = match (&self.local_keymap, cx.try_global::<KeymapHandle>()) {
-            (Some(keymap), _) => keymap.display_shortcut_for(action, window),
-            (None, Some(keymap)) => keymap.0.read(cx).display_shortcut_for(action, window),
-            (None, None) => None,
-        };
-        keys.filter(|keys| !keys.is_empty())
-    }
-
-    /// Returns the live tooltip for the Video Stop button (`VIDEO_STOP`).
-    pub fn stop_button_tooltip(&self, cx: &App) -> String {
-        self.button_tooltip("video-stop", "VIDEO_STOP", cx)
+        cx.try_global::<KeymapHandle>()?
+            .0
+            .read(cx)
+            .display_shortcut_for(action, Some(HotkeyWindow::Video))
+            .filter(|keys| !keys.is_empty())
     }
 
     /// Handles a Shift+click shortcut-assignment gesture on a video button, opening the
@@ -1525,17 +1264,6 @@ impl VideoPanelView {
 
     pub fn set_aspect_choice(&mut self, choice: AspectChoice, cx: &mut Context<Self>) {
         self.aspect_choice = choice;
-        if let Some(source) = self.active_source(cx) {
-            source.on_aspect_override_changed(choice.override_ratio());
-        }
-        cx.notify();
-    }
-
-    pub fn set_matrix_choice(&mut self, choice: VideoMatrixChoice, cx: &mut Context<Self>) {
-        self.matrix_choice = choice;
-        if let Some(source) = self.active_source(cx) {
-            source.on_color_matrix_changed(choice);
-        }
         cx.notify();
     }
 
@@ -2086,7 +1814,6 @@ impl VideoPanelView {
         source.is_some_and(|s| s.is_seeking() || s.is_drawing_subtitles())
     }
 
-    /// Collects the picture of a seek or an edit while no playback does, also when the panel is not drawn.
     fn await_picture(&mut self, cx: &mut Context<Self>) {
         if self.picture_wait.is_some() || self.playing || !self.awaits_picture(cx) {
             return;
@@ -2123,7 +1850,6 @@ impl VideoPanelView {
         }));
     }
 
-    /// Frees what playback keeps ready once it has been over for a while.
     fn rest_later(&mut self, cx: &mut Context<Self>) {
         self.rest_wait = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(REST_AFTER).await;
@@ -2269,10 +1995,6 @@ impl VideoPanelView {
         if self.muted { 0.0 } else { self.volume }
     }
 
-    pub fn is_vsync_scheduled(&self) -> bool {
-        self.vsync_driver.is_some()
-    }
-
     /// Runs one vsync poll against the active [`VideoFrameSource`] using
     /// `MediaSessionEntity::position_us(now)` and notifies the view if a new frame is ready.
     pub fn poll_vsync_now(&mut self, cx: &mut Context<Self>) -> bool {
@@ -2404,7 +2126,6 @@ impl VideoPanelView {
     }
 
     pub(crate) fn resize_from_drawn_stage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // The dock only stores the sizes of a border drag when it ends.
         if self.fullscreen || self.is_fullscreen_window(window) || cx.has_active_drag() {
             return;
         }
@@ -2487,16 +2208,6 @@ impl VideoPanelView {
         }
         resize_after_update(sink, Rc::clone(&self.stage), target_panel, window, cx);
         resizes
-    }
-
-    /// Snaps the Video panel to eliminate bars when `#1672` snap is enabled and a video is open.
-    pub fn apply_snap_if_enabled(
-        &mut self,
-        stage_size: FitSize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        self.apply_snap_for_trigger(stage_size, FitTrigger::Explicit, window, cx)
     }
 
     fn apply_snap_for_trigger(
@@ -2849,12 +2560,10 @@ impl VideoPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let model = self.context_menu_model(cx);
-        let items = video_panel_menu(&model, anchor, self.i18n.read(cx).runtime());
+        let items = self.context_menu_items(anchor, cx);
         self.open_menu_rows(anchor, items, window, cx);
     }
 
-    /// Opens the menu of the full screen bar's own settings.
     fn show_fullscreen_bar_menu(
         &mut self,
         anchor: gpui::Point<gpui::Pixels>,
@@ -2972,7 +2681,6 @@ impl VideoPanelView {
         }
     }
 
-    /// The wheel over the controls below the picture, docked or in the full screen strip.
     fn handle_controls_wheel(&mut self, ev: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
         if !self.has_video(cx) {
             return;
@@ -3045,11 +2753,7 @@ impl VideoPanelView {
         let allow_numpad = cx
             .try_global::<ShellPreferences>()
             .is_some_and(|prefs| prefs.allow_numpad_hotkeys);
-        let resolved = if let Some(local) = self.local_keymap.as_ref() {
-            local
-                .resolve_keystroke(HotkeyWindow::Video, &ev.keystroke, typing, allow_numpad)
-                .map(str::to_owned)
-        } else if let Some(keymap_handle) = cx.try_global::<KeymapHandle>() {
+        let resolved = if let Some(keymap_handle) = cx.try_global::<KeymapHandle>() {
             keymap_handle
                 .0
                 .read(cx)
@@ -3158,7 +2862,6 @@ impl BasePanel for VideoPanelView {
             "zoom": self.zoom(),
             "fullscreen": self.fullscreen,
             "fullscreen_mode": self.fullscreen_mode as i64,
-            "matrix": self.matrix_choice.code(),
         }));
         state
     }
@@ -3477,11 +3180,9 @@ impl VideoPanelView {
             keymap_gen: self.keymap_gen,
             palette: palette_key,
         };
-        if self.transport_buttons_view.read(cx).snapshot() != buttons_snap
-            && self
-                .transport_buttons_view
-                .update(cx, |v, _| v.replace_snapshot(buttons_snap))
-        {
+        if self.transport_buttons_view.read(cx).snapshot() != buttons_snap {
+            self.transport_buttons_view
+                .update(cx, |v, _| v.replace_snapshot(buttons_snap));
             self.transport_buttons_render_gen = self.transport_buttons_render_gen.wrapping_add(1);
         }
         let buttons_host = div()
@@ -3505,11 +3206,9 @@ impl VideoPanelView {
             locale_gen: self.locale_gen,
             palette: palette_key,
         };
-        if self.volume_view.read(cx).snapshot() != volume_snap
-            && self
-                .volume_view
-                .update(cx, |v, _| v.replace_snapshot(volume_snap))
-        {
+        if self.volume_view.read(cx).snapshot() != volume_snap {
+            self.volume_view
+                .update(cx, |v, _| v.replace_snapshot(volume_snap));
             self.volume_render_gen = self.volume_render_gen.wrapping_add(1);
         }
         let volume_host = div()
@@ -3652,8 +3351,6 @@ impl VideoPanelView {
         }
     }
 
-    /// The switch between generated and source Lines and the button that compares them while it is
-    /// held, for a document with a block that makes Lines.
     fn generated_lines_buttons(
         &self,
         pal: &TransportPalette,
@@ -4048,7 +3745,6 @@ enum SliderDrag {
     Volume,
 }
 
-/// Lazy [`PanelRegistration`] for the core Video panel (`PANEL_VIDEO`).
 pub struct VideoPanelRegistration;
 
 impl PanelRegistration for VideoPanelRegistration {
@@ -4077,7 +3773,6 @@ impl PanelRegistration for VideoPanelRegistration {
     }
 }
 
-/// Registers [`VideoPanelRegistration`] in [`PanelRegistrationStore`].
 pub fn register_video_panel(cx: &mut App) {
     if cx.has_global::<PanelRegistrationStore>() {
         cx.update_global::<PanelRegistrationStore, _>(|store, _| {
@@ -4097,7 +3792,6 @@ pub fn register_video_panel(cx: &mut App) {
     });
 }
 
-/// Convenience helper returning the Fluent message ID for a [`ScrollAction`] option.
 const TRANSPORT_READOUT_INDEX: usize = 2;
 const OFFER_MIN_TEXT_WIDTH: f32 = 16.0 * 13.0;
 const VISUAL_TOOL_BAR_LINE_HEIGHT: f32 = 32.0;
@@ -4145,9 +3839,10 @@ mod tests {
     use std::time::Instant;
 
     use gpui::{
-        AnyView, App, AppContext as _, Context, EmptyView, Entity, IntoElement, Modifiers,
+        AnyView, App, AppContext as _, Bounds, Context, EmptyView, Entity, IntoElement, Modifiers,
         MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput, Render, ScrollDelta, ScrollEvent,
-        Styled as _, TestAppContext, VisualTestContext, Window, div, point, px,
+        Styled as _, TestAppContext, VisualTestContext, Window, WindowBounds, WindowOptions, div,
+        point, px, size,
     };
     use hikari_settings::{Defaults, SettingValue, WindowId, ids};
     use hikari_shell::{
@@ -4159,7 +3854,10 @@ mod tests {
     use hikari_video_panel_fit::Size as FitSize;
     use hikari_visual_tools::ZoomModel;
 
-    use super::{STEP_PAUSE, VideoPanelView, video_volume_gain};
+    use super::{
+        STEP_PAUSE, VideoPanelView, install_video_fullscreen_opener, video_fullscreen_root,
+        video_volume_gain,
+    };
     use crate::fit::{ResizeContext, VideoResizeSink, install_video_resize_sink};
     use crate::source::{VideoFrameSource, VideoSourceMeta};
 
@@ -4640,6 +4338,22 @@ mod tests {
     #[gpui::test]
     fn fullscreen_settings_apply_live_and_on_entry(cx: &mut TestAppContext) {
         let (settings, view, vcx) = setup_video_panel_window(cx);
+        vcx.update(|_, cx| {
+            install_video_fullscreen_opener(
+                Rc::new(|_, panel, _, cx| {
+                    let screen = Bounds::new(point(px(0.0), px(0.0)), size(px(1920.0), px(1080.0)));
+                    let options = WindowOptions {
+                        window_bounds: Some(WindowBounds::Fullscreen(screen)),
+                        ..Default::default()
+                    };
+                    cx.open_window(options, |window, cx| {
+                        video_fullscreen_root(panel, window, cx)
+                    })
+                    .detach();
+                }),
+                cx,
+            );
+        });
 
         settings.update(vcx, |s, cx| {
             s.set(ids::VIDEO_FULLSCREEN_OPENS_IN, SettingValue::Int(0), cx)
@@ -4649,7 +4363,7 @@ mod tests {
             let _ = v.toggle_render_cost(cx);
             v.toggle_fullscreen(cx);
             v.set_playing(true, None, cx);
-            v.set_fullscreen_bar_awake(false, cx);
+            v.hide_fullscreen_bar(cx);
         });
         vcx.run_until_parked();
 
@@ -4774,14 +4488,6 @@ mod tests {
         });
 
         settings.update(vcx, |s, cx| {
-            s.set(ids::VIDEO_PLAYBACK_PLAYER, SettingValue::Int(1), cx)
-                .unwrap();
-            s.set(
-                ids::VIDEO_SUBTITLE_PROVIDER,
-                SettingValue::Text("vsfiltermod".to_owned()),
-                cx,
-            )
-            .unwrap();
             s.set(
                 ids::VIDEO_DONT_ASK_FOR_BAD_RESOLUTION,
                 SettingValue::Bool(true),
@@ -4808,14 +4514,6 @@ mod tests {
         vcx.run_until_parked();
 
         view.update(vcx, |v, cx| {
-            let (backend1, provider1) = v.resolve_active_backends(cx);
-            let (backend2, provider2) = v.resolve_active_backends(cx);
-            assert_eq!(backend1, super::PlaybackPlayerBackend::Ffms2);
-            assert_eq!(backend2, super::PlaybackPlayerBackend::Ffms2);
-            assert_eq!(provider1, "libass");
-            assert_eq!(provider2, "libass");
-            assert_eq!(v.backend_fallback_logs().len(), 2);
-
             let policy =
                 super::video_open_policy_from_settings(cx.global::<SettingsHandle>().0.read(cx));
             assert!(policy.dont_ask_for_bad_resolution);
@@ -4840,9 +4538,6 @@ mod tests {
 
             assert!(v.progress_bar_visible());
             assert!(!v.render_cost_shown());
-            assert_eq!(v.align_tolerance(cx), 20);
-            assert_eq!(v.set_align_tolerance(140, cx), 100);
-            assert_eq!(v.align_tolerance(cx), 100);
             v.set_progress_bar_visible(false, cx);
             assert!(v.toggle_render_cost(cx));
         });
@@ -4851,25 +4546,18 @@ mod tests {
         settings.read_with(vcx, |s, _| {
             assert!(!s.boolean(ids::VIDEO_PROGRESS_BAR, hikari_settings::WindowId(0)));
             assert!(s.boolean(ids::VIDEO_RENDER_COST, hikari_settings::WindowId(0)));
-            assert_eq!(
-                s.integer(ids::VIDEO_ALIGN_TOLERANCE, hikari_settings::WindowId(0)),
-                100
-            );
         });
         settings.update(vcx, |s, cx| {
             s.set(ids::VIDEO_PROGRESS_BAR, SettingValue::Bool(true), cx)
                 .unwrap();
             s.set(ids::VIDEO_RENDER_COST, SettingValue::Bool(false), cx)
                 .unwrap();
-            s.set(ids::VIDEO_ALIGN_TOLERANCE, SettingValue::Int(12), cx)
-                .unwrap();
         });
         vcx.run_until_parked();
 
-        view.read_with(vcx, |v, cx| {
+        view.read_with(vcx, |v, _| {
             assert!(v.progress_bar_visible());
             assert!(!v.render_cost_shown());
-            assert_eq!(v.align_tolerance(cx), 12);
         });
     }
     #[gpui::test]
@@ -4986,7 +4674,6 @@ mod tests {
     ) {
         use std::sync::atomic::{AtomicUsize, Ordering};
 
-        use gpui::size;
         use hikari_seams::VideoViewport;
 
         use crate::source::DummyVideoFrameSource;

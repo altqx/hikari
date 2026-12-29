@@ -70,10 +70,6 @@ export-is-a-folder = “{ $arg1 }” เป็นโฟลเดอร์
 
 export-enter-a-language-code-such = ป้อนรหัสภาษา เช่น en หรือ pt-BR หรือเว้นว่างไว้
 
-export-enter-a-frame-rate-between = ป้อนอัตราเฟรมระหว่าง 1 ถึง 1000
-
-export-choose-an-encoding-from-the = เลือกการเข้ารหัสจากรายการ
-
 export-the-style-options-can-t = บันทึกตัวเลือกสไตล์ในไฟล์นี้ไม่ได้
 
 export-is-the-open-file = “{ $arg1 }” เปิดอยู่ ใช้ ไฟล์ › บันทึก เพื่อบันทึก หรือเลือกชื่ออื่นเพื่อส่งออก
@@ -85,8 +81,6 @@ export-is-a-link-to-hss = { $arg1 } ลิงก์ไปยังไฟล์ .
 export-only-an-ass-file-can = เฉพาะไฟล์ .hss และ ASS เท่านั้นที่ส่งออกเป็น ASS ได้ ใช้ ไฟล์ › บันทึกเป็น… เพื่อแปลงเอกสารนี้
 
 export-youtube-timed-text-couldn-t = ส่งออกข้อความกำหนดเวลาของ YouTube ไม่ได้: { $arg1 }
-
-export-the-file-couldn-t-be = เขียนไปยัง { $arg1 } ไม่ได้
 
 export-couldn-t-write = เขียน { $arg1 } ไม่ได้: { $arg2 }
 
@@ -328,10 +322,6 @@ export-browse = เลือกดู…
 
 export-files = ไฟล์ { $arg1 } (*.{ $arg2 })
 
-export-plain-text-dac92bc4 = ข้อความธรรมดา
-
-export-all-files = ทุกไฟล์ (*)
-
 export-options = ตัวเลือก
 
 export-versions = รุ่นย่อย
@@ -428,8 +418,6 @@ export-stopped-nothing-was-written = หยุดแล้ว ไม่ได้
 
 export-choose-another-folder = เลือกโฟลเดอร์อื่น…
 
-export-ok = ตกลง
-
 export-choose-a-line-to-select = เลือกบรรทัดเพื่อเน้นในตาราง
 
 export-saved-line-s-lost-something =
@@ -481,8 +469,6 @@ export-isn-t-running-so-it = { $arg1 } ไม่ได้ทำงานอย�
 export-hide = ซ่อน
 
 export-open = เปิด
-
-export-saved-file = บันทึก { $arg1 } แล้ว
 
 export-hss-has-a-problem = ส่งออกล้มเหลว แถวที่ { $row } ของ { $file }: { $why }
 

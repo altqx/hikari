@@ -70,10 +70,6 @@ export-is-a-folder = "{ $arg1 }" là một thư mục.
 
 export-enter-a-language-code-such = Nhập mã ngôn ngữ như en hoặc pt-BR, hoặc để trống.
 
-export-enter-a-frame-rate-between = Nhập tốc độ khung hình trong khoảng từ 1 đến 1000.
-
-export-choose-an-encoding-from-the = Chọn một bảng mã từ danh sách.
-
 export-the-style-options-can-t = Không thể lưu tuỳ chọn kiểu chữ trong tệp này.
 
 export-is-the-open-file = "{ $arg1 }" hiện đang mở. Dùng Tệp › Lưu để lưu, hoặc chọn tên khác để xuất.
@@ -85,8 +81,6 @@ export-is-a-link-to-hss = { $arg1 } trỏ tới tệp .hss nên không thể ghi
 export-only-an-ass-file-can = Chỉ có thể xuất tệp .hss và ASS sang định dạng ASS. Dùng Tệp › Lưu thành… để chuyển đổi tài liệu này.
 
 export-youtube-timed-text-couldn-t = Không thể xuất phụ đề YouTube timed text: { $arg1 }
-
-export-the-file-couldn-t-be = Không thể ghi vào { $arg1 }.
 
 export-couldn-t-write = Không thể ghi { $arg1 }: { $arg2 }
 
@@ -308,10 +302,6 @@ export-browse = Duyệt…
 
 export-files = Tệp { $arg1 } (*.{ $arg2 })
 
-export-plain-text-dac92bc4 = văn bản thuần
-
-export-all-files = Tất cả tệp (*)
-
 export-options = Tuỳ chọn
 
 export-versions = Phiên bản
@@ -400,8 +390,6 @@ export-stopped-nothing-was-written = Đã dừng. Chưa có gì được ghi.
 
 export-choose-another-folder = Chọn thư mục khác…
 
-export-ok = OK
-
 export-choose-a-line-to-select = Chọn một dòng để làm nổi bật trong Bảng phụ đề.
 
 export-saved-line-s-lost-something = Đã lưu. { $count } dòng mất các tính năng mà { $arg1 } không hỗ trợ.
@@ -433,8 +421,6 @@ export-isn-t-running-so-it = { $arg1 } không chạy nên không thể xuất.
 export-hide = Ẩn
 
 export-open = Mở
-
-export-saved-file = Đã lưu { $arg1 }.
 
 export-hss-has-a-problem = Xuất thất bại. Dòng { $row } trong { $file }: { $why }
 

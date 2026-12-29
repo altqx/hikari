@@ -101,43 +101,6 @@ const QUOTE_PAIRS: [(char, char); 7] = [
     ('\'', '\''),
 ];
 
-struct PrefixBloom([u64; 64]);
-
-impl PrefixBloom {
-    fn new() -> Self {
-        Self([0u64; 64])
-    }
-
-    fn from_bytes(bytes: &[u8]) -> Self {
-        let mut bloom = Self::new();
-        bloom.add_bytes(bytes);
-        bloom
-    }
-
-    fn add_bytes(&mut self, bytes: &[u8]) {
-        for w in bytes.windows(4) {
-            let (h1, h2) = hash4(w);
-            self.0[(h1 >> 6) & 63] |= 1u64 << (h1 & 63);
-            self.0[(h2 >> 6) & 63] |= 1u64 << (h2 & 63);
-        }
-    }
-
-    #[inline]
-    fn may_contain(&self, prefix: &[u8]) -> bool {
-        let (h1, h2) = hash4(prefix);
-        (self.0[(h1 >> 6) & 63] & (1u64 << (h1 & 63))) != 0
-            && (self.0[(h2 >> 6) & 63] & (1u64 << (h2 & 63))) != 0
-    }
-}
-
-#[inline]
-fn hash4(w: &[u8]) -> (usize, usize) {
-    let v = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
-    let h1 = (v.wrapping_mul(0x9E37_79B1) >> 20) as usize;
-    let h2 = (v.wrapping_mul(0x85EB_CA6B) >> 20) as usize;
-    (h1, h2)
-}
-
 fn is_known_extension(ext: &str) -> bool {
     if ext.is_empty() || ext.len() > 10 || !ext.is_ascii() {
         return false;
@@ -286,8 +249,7 @@ fn find_case_insensitive(haystack: &str, needle: &str, from: usize) -> Option<Ra
 pub struct CrashScrubber {
     files: HashMap<String, String>,
     names: Option<NamesProvider>,
-    texts: Option<TextsProvider>,
-    texts_key: Option<TextsKeyProvider>,
+    texts: Option<(TextsProvider, TextsKeyProvider)>,
     cached_key: Option<TextsKey>,
     cached_texts: Vec<String>,
     prefix_index: HashMap<[u8; 4], Vec<usize>>,
@@ -302,16 +264,11 @@ impl CrashScrubber {
         self.names = Some(names);
     }
 
-    pub fn set_known_texts(&mut self, texts: TextsProvider, key: Option<TextsKeyProvider>) {
-        self.texts = Some(texts);
-        self.texts_key = key;
+    pub fn set_known_texts(&mut self, texts: TextsProvider, key: TextsKeyProvider) {
+        self.texts = Some((texts, key));
         self.cached_key = None;
         self.cached_texts.clear();
         self.prefix_index.clear();
-    }
-
-    pub fn cached_text_count(&self) -> usize {
-        self.cached_texts.len()
     }
 
     pub fn placeholder(&mut self, file_name: &str) -> String {
@@ -334,7 +291,7 @@ impl CrashScrubber {
     }
 
     fn ensure_keyed_index(&mut self) {
-        let Some(key_fn) = &self.texts_key else {
+        let Some((texts_fn, key_fn)) = &self.texts else {
             return;
         };
         let key = key_fn();
@@ -344,9 +301,6 @@ impl CrashScrubber {
         self.cached_key = Some(key);
         self.cached_texts.clear();
         self.prefix_index.clear();
-        let Some(texts_fn) = &self.texts else {
-            return;
-        };
         let mut texts = texts_fn();
         texts.retain(|t| t.trim().chars().count() >= 4 && t.len() >= 4);
         texts.sort_unstable_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
@@ -362,123 +316,36 @@ impl CrashScrubber {
     }
 
     fn scrub_known_texts(&mut self, mut text: String) -> String {
-        if text.len() < 4 || self.texts.is_none() {
+        if text.len() < 4 {
             return text;
         }
-        if self.texts_key.is_some() {
-            self.ensure_keyed_index();
-            if self.prefix_index.is_empty() {
-                return text;
-            }
-            let mut candidates: Vec<usize> = Vec::new();
-            let bytes = text.as_bytes();
-            for (start, w) in bytes.windows(4).enumerate() {
-                let end = start + 4;
-                let suffix = [w[0], w[1], w[2], w[3]];
-                if let Some(indices) = self.prefix_index.get(&suffix) {
-                    for &idx in indices {
-                        let needle = self.cached_texts[idx].as_bytes();
-                        if end >= needle.len() && &bytes[end - needle.len()..end] == needle {
-                            candidates.push(idx);
-                        }
+        self.ensure_keyed_index();
+        if self.prefix_index.is_empty() {
+            return text;
+        }
+        let mut candidates: Vec<usize> = Vec::new();
+        let bytes = text.as_bytes();
+        for (start, w) in bytes.windows(4).enumerate() {
+            let end = start + 4;
+            let suffix = [w[0], w[1], w[2], w[3]];
+            if let Some(indices) = self.prefix_index.get(&suffix) {
+                for &idx in indices {
+                    let needle = self.cached_texts[idx].as_bytes();
+                    if end >= needle.len() && &bytes[end - needle.len()..end] == needle {
+                        candidates.push(idx);
                     }
                 }
             }
-            if candidates.is_empty() {
-                return text;
-            }
-            candidates.sort_unstable();
-            candidates.dedup();
-            for idx in candidates {
-                let needle = &self.cached_texts[idx];
-                if text.contains(needle) {
-                    text = text.replace(needle, TEXT_PLACEHOLDER);
-                }
-            }
-            return text;
         }
-
-        let Some(texts_fn) = &self.texts else {
-            return text;
-        };
-        let bloom = PrefixBloom::from_bytes(text.as_bytes());
-        let mut matches: Vec<String> = Vec::new();
-        for t in texts_fn() {
-            let bytes = t.as_bytes();
-            let n = bytes.len();
-            if n >= 4
-                && bloom.may_contain(&bytes[n - 4..])
-                && t.trim().chars().count() >= 4
-                && text.contains(&t)
-            {
-                matches.push(t);
-            }
-        }
-        if matches.is_empty() {
-            return text;
-        }
-        matches.sort_unstable_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
-        matches.dedup();
-        for needle in &matches {
+        candidates.sort_unstable();
+        candidates.dedup();
+        for idx in candidates {
+            let needle = &self.cached_texts[idx];
             if text.contains(needle) {
                 text = text.replace(needle, TEXT_PLACEHOLDER);
             }
         }
         text
-    }
-
-    fn scrub_known_texts_batch<const N: usize>(&mut self, inputs: [&str; N]) -> [String; N] {
-        let mut out = inputs.map(str::to_owned);
-        if self.texts.is_none() || out.iter().all(|s| s.len() < 4) {
-            return out;
-        }
-        if self.texts_key.is_some() {
-            for item in &mut out {
-                let owned = std::mem::take(item);
-                *item = self.scrub_known_texts(owned);
-            }
-            return out;
-        }
-        let Some(texts_fn) = &self.texts else {
-            return out;
-        };
-        let mut bloom = PrefixBloom::new();
-        for item in &out {
-            if item.len() >= 4 {
-                bloom.add_bytes(item.as_bytes());
-            }
-        }
-        let mut matches: [Vec<String>; N] = std::array::from_fn(|_| Vec::new());
-        for t in texts_fn() {
-            let bytes = t.as_bytes();
-            let n = bytes.len();
-            if n < 4 || !bloom.may_contain(&bytes[n - 4..]) {
-                continue;
-            }
-            let mut trimmed_ok: Option<bool> = None;
-            for (slot, item) in out.iter().enumerate() {
-                if item.len() >= n && item.contains(&t) {
-                    let ok = *trimmed_ok.get_or_insert_with(|| t.trim().chars().count() >= 4);
-                    if !ok {
-                        break;
-                    }
-                    matches[slot].push(t.clone());
-                }
-            }
-        }
-        for (item, mut found) in out.iter_mut().zip(matches) {
-            if found.is_empty() {
-                continue;
-            }
-            found.sort_unstable_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
-            found.dedup();
-            for needle in &found {
-                if item.contains(needle) {
-                    *item = item.replace(needle, TEXT_PLACEHOLDER);
-                }
-            }
-        }
-        out
     }
 
     fn collect_known_names(&self) -> Vec<String> {
@@ -511,9 +378,9 @@ impl CrashScrubber {
         scrub_quotes(text)
     }
 
-    /// Scrubs several fields together, querying unkeyed text/name providers once for the batch.
+    /// Scrubs several fields together, querying the name provider once for the batch.
     pub fn scrub_batch<const N: usize>(&mut self, inputs: [&str; N]) -> [String; N] {
-        let mut texts = self.scrub_known_texts_batch(inputs);
+        let mut texts = inputs.map(|input| self.scrub_known_texts(input.to_owned()));
         let names = self.collect_known_names();
         for item in &mut texts {
             if item.is_empty() {
@@ -1668,6 +1535,152 @@ mod tests {
                 table.windows(2).all(|w| w[0] < w[1]),
                 "binary-searched table must stay strictly sorted"
             );
+        }
+    }
+
+    #[test]
+    fn scrubs_complete_anime_unicode_and_path_filenames_without_over_redacting_prose() {
+        let cases = [
+            (
+                "แปลงเป็น file2.hss แล้ว: [Alphabet-Works] Kumo desu ga, Nani ka - 01.ass ยังคงอยู่ในโฟลเดอร์",
+                "แปลงเป็น file2.hss แล้ว: file1.ass ยังคงอยู่ในโฟลเดอร์",
+                &["Alphabet-Works", "Kumo", "Nani"][..],
+            ),
+            (
+                "แปลงเป็น [Alphabet-Works] Kumo desu ga, Nani ka - 01.hss แล้ว",
+                "แปลงเป็น file1.hss แล้ว",
+                &["Alphabet-Works", "Kumo", "Nani"][..],
+            ),
+            (
+                "Saved [SubGroup] Made in Abyss (2025) - 01 [1080p].ass",
+                "Saved file1.ass",
+                &["SubGroup", "Made", "Abyss", "1080p"][..],
+            ),
+            (
+                "Could not open [SubGroup] 蜘蛛ですが、なにか？ - 第01話.ass",
+                "Could not open file1.ass",
+                &["SubGroup", "蜘蛛", "第01話"][..],
+            ),
+            (
+                "แปลงเป็น ซับไทย ตอนที่ 01 [Final].hss แล้ว: ซับไทย ตอนที่ 01 [Final].ass ยังคงอยู่ในโฟลเดอร์",
+                "แปลงเป็น file1.hss แล้ว: file2.ass ยังคงอยู่ในโฟลเดอร์",
+                &["ซับไทย", "ตอนที่", "Final"][..],
+            ),
+            (
+                "Saved /home/alice/Projects/[Alphabet-Works] Kumo desu ga, Nani ka - 01.ass",
+                "Saved file1.ass",
+                &["alice", "Projects", "Alphabet-Works", "Kumo"][..],
+            ),
+            (
+                r"Read C:\Users\Alice\Subs\[SubGroup] 蜘蛛ですが - 01 [Final].mkv now",
+                "Read file1.mkv now",
+                &["Alice", "SubGroup", "蜘蛛", "Final"][..],
+            ),
+            (
+                "Renamed Old Show - 01.ass to New Show - 01.hss",
+                "Renamed file1.ass to file2.hss",
+                &["Old Show", "New Show"][..],
+            ),
+            (
+                "The Apothecary Diaries - 01.ass failed to load",
+                "file1.ass failed to load",
+                &["Apothecary", "Diaries"][..],
+            ),
+            (
+                "Fix minor errors was removed. Your rules stay in custom-rules.ini, unused.",
+                "Fix minor errors was removed. Your rules stay in file1.ini, unused.",
+                &["custom-rules"][..],
+            ),
+            (
+                "Error: [Sub] Dr. Stone - 01.ass (missing font)",
+                "Error: file1.ass (missing font)",
+                &["Sub", "Stone"][..],
+            ),
+            (
+                "Saved [SubGroup] Steins;Gate - 01.ass",
+                "Saved file1.ass",
+                &["SubGroup", "Steins", "Gate"][..],
+            ),
+            (
+                "Saved [SubGroup] Girls' Last Tour - 01.ass",
+                "Saved file1.ass",
+                &["SubGroup", "Girls", "Last", "Tour"][..],
+            ),
+            (
+                "Saved file1.secret_show_name.ass",
+                "Saved file1.ass",
+                &["secret_show_name"][..],
+            ),
+            (
+                "05:41:45 Info    Saved foo.ass",
+                "05:41:45 Info    Saved file1.ass",
+                &["foo.ass"][..],
+            ),
+            (
+                "05:41:45 Info    [Alphabet-Works] Kumo desu ga, Nani ka - 01.ass",
+                "05:41:45 Info    file1.ass",
+                &["Alphabet-Works", "Kumo", "Nani"][..],
+            ),
+            (
+                "นำฟีเจอร์ “แก้ไขข้อผิดพลาดเล็กน้อย” ออกแล้ว กฎที่ตั้งไว้ยังอยู่ใน custom-rules.ini โดยไม่ได้ใช้งาน",
+                "นำฟีเจอร์ “\u{2039}text\u{203A}” ออกแล้ว กฎที่ตั้งไว้ยังอยู่ใน file1.ini โดยไม่ได้ใช้งาน",
+                &["custom-rules"][..],
+            ),
+            (
+                "FFMS2 indexed episode.mkv",
+                "FFMS2 indexed file1.mkv",
+                &["episode.mkv"][..],
+            ),
+            (
+                "Converted 12 lines from episode.ass",
+                "Converted 12 lines from file1.ass",
+                &["episode.ass"][..],
+            ),
+            (
+                "Error parsing header of episode.ass",
+                "Error parsing header of file1.ass",
+                &["episode.ass"][..],
+            ),
+            (
+                "file1.ass , \u{3000}foo.ass",
+                "file1.ass , \u{3000}file1.ass",
+                &["foo.ass"][..],
+            ),
+            (
+                "file1.ass ,\u{00A0}bar.ass",
+                "file1.ass ,\u{00A0}file1.ass",
+                &["bar.ass"][..],
+            ),
+        ];
+
+        for (input, expected, forbidden) in cases {
+            let mut scrubber = CrashScrubber::new();
+            let scrubbed = scrubber.scrub(input);
+            assert_eq!(scrubbed, expected, "input={input}");
+            for leak in forbidden {
+                assert!(!scrubbed.contains(leak), "leaked {leak:?} from {input:?}");
+            }
+        }
+
+        let mut repeated_scrubber = CrashScrubber::new();
+        let repeated = format!("file1.{}", "!a.ass".repeat(4000));
+        let scrubbed_repeated = repeated_scrubber.scrub(&repeated);
+        assert!(
+            !scrubbed_repeated.contains("!a.ass"),
+            "repeated bare filenames must be scrubbed in linear time"
+        );
+
+        let untouched_prose = [
+            "Qt 6.11.2 ready",
+            "Converted 12 lines in 0.4s",
+            "แปลงเป็น .hss",
+            "นำฟีเจอร์ แก้ไขข้อผิดพลาดเล็กน้อย ออกแล้ว กฎที่ตั้งไว้ยังอยู่ใน โฟลเดอร์ โดยไม่ได้ใช้งาน",
+            "See https://example.org/docs",
+            "1/2 done",
+        ];
+        for prose in untouched_prose {
+            let mut scrubber = CrashScrubber::new();
+            assert_eq!(scrubber.scrub(prose), prose, "over-redacted prose={prose}");
         }
     }
 }

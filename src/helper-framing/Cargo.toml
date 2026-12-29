@@ -1,6 +1,6 @@
 [package]
 name = "hikari-helper-framing"
-description = "The HKRI frames and newline-delimited streams the app and its helper processes exchange over a pipe"
+description = "The HKRI frames the app and its helper processes exchange over a pipe"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,9 +9,6 @@ publish.workspace = true
 
 [package.metadata.hikari]
 layer = "L0"
-
-[dependencies]
-memchr.workspace = true
 
 [lints]
 workspace = true

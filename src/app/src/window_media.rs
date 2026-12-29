@@ -22,16 +22,13 @@ struct WorkingFor(Option<WindowId>);
 
 impl Global for WorkingFor {}
 
-/// The shell window whose media the running code works on: the one [`for_window`] was called with,
-/// else the active one.
 pub(crate) fn media_window(cx: &App) -> WindowId {
     cx.try_global::<WorkingFor>()
         .and_then(|working| working.0)
         .unwrap_or_else(|| active_shell_window(cx))
 }
 
-/// Runs `work` on `window`'s media, or not at all when the window has closed. Work that is put off
-/// (`defer`, `spawn`, events) needs its own call.
+// MUST KILL: work that `work` puts off (`defer`, `spawn`, events) runs on the active window's media unless it calls this again.
 pub(crate) fn for_window<R>(
     window: WindowId,
     cx: &mut App,
@@ -46,7 +43,6 @@ pub(crate) fn for_window<R>(
     Some(done)
 }
 
-/// Runs `work` on the media of the window that has `document`.
 pub(crate) fn for_document<R>(
     document: DocumentId,
     cx: &mut App,
@@ -95,7 +91,6 @@ pub(crate) fn window_audio_panel(cx: &App) -> Option<Entity<AudioPanelView>> {
         .or_else(|| active_audio_panel(cx).filter(|panel| window_of_panel(panel, cx).is_none()))
 }
 
-/// The main window that shows this media, or any window while there is no dock.
 pub(crate) fn main_window(cx: &App) -> Option<AnyWindowHandle> {
     let Some(id) = main_dock_window(cx) else {
         return cx.active_window().or_else(|| cx.windows().first().copied());
@@ -105,7 +100,6 @@ pub(crate) fn main_window(cx: &App) -> Option<AnyWindowHandle> {
         .find(|window| window.window_id() == id)
 }
 
-/// Follows windows that open, close and become the active one.
 pub(crate) fn install(cx: &mut App) {
     cx.observe_global::<ActiveShellWindow>(|cx| {
         video_wiring::publish_window_video(cx);
@@ -127,7 +121,6 @@ pub(crate) fn install(cx: &mut App) {
     }
 }
 
-/// Gives a new shell window its own media, with nothing loaded.
 pub(crate) fn open_window_media(window: WindowId, cx: &mut App) {
     for_window(window, cx, |cx| {
         if window_state::<AppAudioHandle>(cx).is_none() {

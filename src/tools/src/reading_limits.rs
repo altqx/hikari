@@ -1,6 +1,4 @@
-use hikari_document::{Command, CommandRefusal, DocumentSession, SubtitleDocument};
-use hikari_settings::{Settings, SettingsStorage};
-use std::collections::BTreeSet;
+use hikari_document::SubtitleDocument;
 
 const CPS_WARNING_KEY: &[u8] = b"Hikari CPS Warning";
 const CPS_ERROR_KEY: &[u8] = b"Hikari CPS Error";
@@ -58,25 +56,6 @@ pub struct ScriptInfoWrite {
     pub value: Option<Vec<u8>>,
 }
 
-/// 0 up to the warning level, rising to 1 at the error level.
-pub fn cps_severity(limits: ReadingLimits, cps: i32) -> f64 {
-    let from = limits.cps_warning;
-    let to = from.max(limits.cps_error);
-    if cps <= from {
-        return 0.0;
-    }
-    (f64::from(cps - from + 1) / f64::from(to - from + 1)).min(1.0)
-}
-
-pub fn profile_reading_limits<S: SettingsStorage>(settings: &Settings<S>) -> ReadingLimits {
-    ReadingLimits {
-        cps_warning: settings.integer("grid.cpsWarning").clamp(1, 1000) as i32,
-        cps_error: settings.integer("grid.cpsError").clamp(1, 1000) as i32,
-        line_length: settings.integer("grid.lineLength").clamp(1, 1000) as i32,
-        max_lines: settings.integer("grid.maxLines").clamp(1, 1000) as i32,
-    }
-}
-
 fn positive(text: Option<&[u8]>) -> Option<i32> {
     let text = text?;
     let s = std::str::from_utf8(text).ok()?;
@@ -108,34 +87,4 @@ pub fn reading_limits_info(limits: Option<ReadingLimits>) -> Vec<ScriptInfoWrite
         entry(LINE_LENGTH_KEY, limits.map(|l| l.line_length)),
         entry(MAX_LINES_KEY, limits.map(|l| l.max_lines)),
     ]
-}
-
-pub fn apply_reading_limits(
-    session: &mut DocumentSession,
-    limits: Option<ReadingLimits>,
-) -> Result<(), CommandRefusal> {
-    let mut writes = reading_limits_info(limits);
-    writes.retain(|w| session.document().script_info(&w.key) != w.value.as_deref());
-    if writes.is_empty() {
-        return Ok(());
-    }
-    let command = Command::new(
-        b"Changing the subtitle header".to_vec(),
-        session.revision(),
-        BTreeSet::new(),
-        false,
-        move |doc| {
-            for w in &writes {
-                let ok = match &w.value {
-                    Some(v) => doc.set_script_info(&w.key, v.clone()),
-                    None => doc.remove_script_info(&w.key),
-                };
-                if !ok {
-                    return false;
-                }
-            }
-            true
-        },
-    );
-    session.run(command)
 }

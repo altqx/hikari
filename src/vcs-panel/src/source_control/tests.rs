@@ -339,7 +339,6 @@ impl HttpTransport for SiteOfAna {
         let user = json!({ "id": 17, "login": "ana", "name": "Ana B", "email": null });
         Ok(HttpResponse {
             status: 200,
-            headers: Vec::new(),
             body: user.to_string().into_bytes(),
         })
     }

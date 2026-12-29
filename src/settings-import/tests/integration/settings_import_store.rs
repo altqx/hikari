@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use hikari_settings::migrations::AUDIO_HOTKEYS_SETTING;
-use hikari_settings::{FileStorage, SettingValue, Settings};
+use hikari_settings::{Defaults, FileStore, SettingValue, WindowId};
 use hikari_settings_import::{
     Disposition, ImportStatus, MAX_SOURCE_FILE_BYTES, Plan, PlanOptions, SettingsBackend,
     SettingsImportController, SettingsImportStore, Snapshot, StoreResult, build_plan,
@@ -94,7 +94,7 @@ impl LegacyRoot {
     }
 }
 
-type FileImportStore = SettingsImportStore<Settings<FileStorage>>;
+type FileImportStore = SettingsImportStore<FileStore>;
 
 struct Session {
     store: FileImportStore,
@@ -102,7 +102,7 @@ struct Session {
 
 impl Session {
     fn new(folder: &Path) -> Self {
-        let settings = Settings::new(FileStorage::open(folder));
+        let settings = FileStore::open(folder, Defaults::default());
         let store = SettingsImportStore::new(settings, folder, "default");
         Self { store }
     }
@@ -162,7 +162,7 @@ fn a_root_that_cannot_be_read_leaves_nothing_of_the_previous_one_to_import() {
         .set_len(MAX_SOURCE_FILE_BYTES as u64 + 1)
         .unwrap();
     let store = SettingsImportStore::new(
-        Settings::new(FileStorage::open(folder.path())),
+        FileStore::open(folder.path(), Defaults::default()),
         folder.path(),
         "default",
     );
@@ -205,7 +205,10 @@ fn an_oversized_dictionary_leaves_the_rest_to_import() {
     }
     let mut next = Session::new(folder.path());
     assert!(next.store.recover());
-    assert_eq!(next.store.settings().text("grid.font"), "Arial");
+    assert_eq!(
+        next.store.settings().text("grid.font", WindowId(0)),
+        "Arial"
+    );
     assert_eq!(
         read_file(&folder.join("Dictionary/UserDic.udic")),
         LEGACY_WORDS
@@ -249,7 +252,7 @@ fn a_dictionary_that_could_not_be_written_is_written_at_a_later_start() {
     let mut next = Session::new(folder.path());
     assert!(next.store.recover());
     assert_eq!(read_file(&words), LEGACY_WORDS);
-    assert_eq!(next.store.settings().text("grid.font"), "Mine");
+    assert_eq!(next.store.settings().text("grid.font", WindowId(0)), "Mine");
     assert!(!next.store.pending());
     assert!(!next.store.recover());
 }
@@ -274,9 +277,17 @@ fn no_audio_shortcuts_stay_through_an_import() {
     }
     let mut next = Session::new(folder.path());
     assert!(next.store.recover());
-    assert_eq!(next.store.settings().text("grid.font"), "Arial");
+    assert_eq!(
+        next.store.settings().text("grid.font", WindowId(0)),
+        "Arial"
+    );
     assert!(next.store.settings().is_set(AUDIO_HOTKEYS_SETTING));
-    assert!(next.store.settings().list(AUDIO_HOTKEYS_SETTING).is_empty());
+    assert!(
+        next.store
+            .settings()
+            .list(AUDIO_HOTKEYS_SETTING, WindowId(0))
+            .is_empty()
+    );
 }
 
 #[test]

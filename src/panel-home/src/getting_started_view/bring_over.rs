@@ -9,7 +9,6 @@ use crate::settings_import::{
     ImportReview, importer, interpretation_row, problem_row, status_text,
 };
 
-/// Qt's `SettingsImport` behind Getting started's "Bring over" page.
 pub(super) struct BringOver {
     pub(super) names: Vec<String>,
     pub(super) review: Entity<ImportReview>,
@@ -51,7 +50,6 @@ impl BringOver {
         });
     }
 
-    /// Qt's `importChosenBut`: stages every chosen row except the settings the later pages set.
     pub(super) fn import(&mut self, pages: &BTreeSet<String>, cx: &mut App) -> bool {
         self.review.update(cx, |review, cx| {
             let staged = review.import_but(pages, cx);

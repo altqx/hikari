@@ -280,10 +280,6 @@ visual-tools-this-project = Este projeto
 
 visual-tools-yours-b3df9224 = Seu
 
-visual-tools-copy-to-yours = Copiar para o seu
-
-visual-tools-move-to-yours = Mover para o seu
-
 visual-tools-yours-10a84507 = seu
 
 visual-tools-duplicate = Duplicar
@@ -331,10 +327,6 @@ visual-tools-redo-f18ba330 = Refazer
 
 visual-tools-redo-35cf688a = Refazer "{ $arg1 }"
 
-visual-tools-copy-to-project = Copiar para o projeto
-
-visual-tools-move-to-project = Mover para o projeto
-
 visual-tools-restore-default-shapes-e0f0ed90 = Restaurar formas padrão…
 
 visual-tools-tag = Tag
@@ -351,19 +343,13 @@ visual-tools-shapes = Formas
 
 visual-tools-delete-shape = Excluir forma
 
-visual-tools-preserve-aspect-ratio = Preservar proporção
-
 visual-tools-shape-78dddf14 = Forma
 
 visual-tools-replace = Substituir
 
-visual-tools-copy-video-position = Copiar posição do vídeo
-
 visual-tools-at-the-cursor = No cursor
 
 visual-tools-at-the-start-of-the = No início do texto
-
-visual-tools-clip-rectangle-with-animation = Retângulo de recorte com animação { $arg1 }
 
 visual-tools-set-by-line-number = Definir pelo número da linha
 
@@ -386,8 +372,6 @@ visual-tools-shape-c77811d1 = Forma: { $arg1 }
 visual-tools-visual-tools = Ferramentas visuais
 
 visual-tools-more-tools = Mais ferramentas
-
-visual-tools-not-available-yet = { $arg1 } (ainda não disponível)
 
 visual-tools-pick-selected-lines = Escolher linhas selecionadas
 
@@ -419,28 +403,6 @@ visual-tools-last-change = Última alteração
 visual-tools-close = Fechar
 
 visual-tools-change-a-value-to-redo = Altere um valor para reaplicar no lugar dessa etapa
-
-visual-tools-position-pointer = Ponteiro de posição
-
-visual-tools-text-positioning = Posicionamento de texto
-
-visual-tools-text-moving = Movimento de texto
-
-visual-tools-text-scaling = Escala de texto
-
-visual-tools-text-z-rotation = Rotação Z do texto
-
-visual-tools-text-x-y-rotation = Rotação X / Y do texto
-
-visual-tools-rectangle-clipping = Recorte retangular
-
-visual-tools-vector-clipping = Recorte vetorial
-
-visual-tools-vector-drawing = Desenho vetorial
-
-visual-tools-position-shifter = Deslocamento de posição
-
-visual-tools-hydra = Hydra
 
 # A visual tool's short name in the full-screen tool rail
 visual-tools-pointer = Ponteiro
@@ -743,8 +705,6 @@ visual-tools-after-bottom = Depois-inferior
 visual-tools-after-centre = Depois-centro
 
 visual-tools-after-top = Depois-superior
-
-visual-tools-bad-range = Intervalo inválido
 
 visual-tools-before-bottom = Antes-inferior
 

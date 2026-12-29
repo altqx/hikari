@@ -15,12 +15,6 @@ struct Retry {
     wait: Duration,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SecretChange {
-    pub plugin_id: String,
-    pub setting: String,
-}
-
 /// Hides plugin secrets in text for the Log. A secret stays hidden until the app closes.
 #[derive(Clone, Default)]
 pub struct SecretMask(Arc<RwLock<Vec<String>>>);
@@ -99,8 +93,6 @@ pub struct PluginSecrets {
     /// What the keychain holds, by its account name.
     values: HashMap<String, Option<String>>,
     failed_reads: HashMap<String, Retry>,
-    changes: Vec<SecretChange>,
-    write_failures: Vec<(String, String, String)>,
     mask: SecretMask,
 }
 
@@ -110,26 +102,12 @@ impl PluginSecrets {
             store,
             values: HashMap::new(),
             failed_reads: HashMap::new(),
-            changes: Vec::new(),
-            write_failures: Vec::new(),
             mask: SecretMask::default(),
         }
     }
 
     pub fn mask(&self) -> SecretMask {
         self.mask.clone()
-    }
-
-    pub fn has_keychain(&self) -> bool {
-        !self.store.is_noop()
-    }
-
-    pub fn take_changes(&mut self) -> Vec<SecretChange> {
-        std::mem::take(&mut self.changes)
-    }
-
-    pub fn take_write_failures(&mut self) -> Vec<(String, String, String)> {
-        std::mem::take(&mut self.write_failures)
     }
 
     /// Reads each secret setting declared in `manifest` once from the credential store. A later call
@@ -154,10 +132,6 @@ impl PluginSecrets {
             self.failed_reads.remove(&account);
             if let Some(secret) = &value {
                 self.mask.hide(secret);
-                self.changes.push(SecretChange {
-                    plugin_id: owner.plugin.clone(),
-                    setting: setting.id.clone(),
-                });
             }
             self.values.insert(account, value);
         }
@@ -208,17 +182,8 @@ impl PluginSecrets {
             Some(secret) => self.store.write(CREDENTIAL_SERVICE, &account, secret),
             None => self.store.remove(CREDENTIAL_SERVICE, &account).map(|_| ()),
         };
-        if let Err(err) = write_result {
-            let msg = err.to_string();
-            self.write_failures
-                .push((owner.plugin.clone(), setting.to_owned(), msg.clone()));
-            return Err(msg);
-        }
+        write_result.map_err(|err| err.to_string())?;
         self.values.insert(account, next);
-        self.changes.push(SecretChange {
-            plugin_id: owner.plugin.clone(),
-            setting: setting.to_owned(),
-        });
         Ok(())
     }
 

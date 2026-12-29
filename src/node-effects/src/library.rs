@@ -15,26 +15,6 @@ pub fn project_node_graph_folder(project: &Path) -> PathBuf {
     project.join(".hikari").join(NODE_GRAPH_FOLDER)
 }
 
-/// Validates a plugin-bundled graph file's raw bytes using the same parser as [`NodeGraphLibrary`].
-pub fn plugin_graph_problem(bytes: &[u8]) -> Option<String> {
-    if bytes.len() as u64 > MAX_GRAPH_FILE_BYTES {
-        return Some("isn\u{2019}t a node-effect graph: file exceeds size limit".to_owned());
-    }
-    let text = match std::str::from_utf8(bytes) {
-        Ok(s) => s,
-        Err(_) => {
-            return Some("isn\u{2019}t a node-effect graph: file is not UTF-8".to_owned());
-        }
-    };
-    match parse_graph(text) {
-        Ok(_) => None,
-        Err(problem) => Some(format!(
-            "isn\u{2019}t a node-effect graph: {}",
-            problem.message
-        )),
-    }
-}
-
 /// Where a graph or a template that the user puts in a document comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InsertOrigin {

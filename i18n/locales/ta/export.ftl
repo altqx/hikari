@@ -70,10 +70,6 @@ export-is-a-folder = “{ $arg1 }” ஒரு கோப்புறை.
 
 export-enter-a-language-code-such = en அல்லது pt-BR போன்ற மொழிக் குறியீட்டை உள்ளிடவும், அல்லது காலியாக விடவும்.
 
-export-enter-a-frame-rate-between = 1 முதல் 1000 வரையிலான சட்டக வீதத்தை உள்ளிடவும்.
-
-export-choose-an-encoding-from-the = பட்டியலிலிருந்து ஒரு குறியாக்கத்தைத் தேர்ந்தெடுக்கவும்.
-
 export-the-style-options-can-t = இந்தக் கோப்பில் பாணி விருப்பங்களைச் சேமிக்க முடியாது.
 
 export-is-the-open-file = “{ $arg1 }” தற்போது திறந்துள்ளது. அதைச் சேமிக்க கோப்பு › சேமி என்பதைப் பயன்படுத்தவும், அல்லது ஏற்றுமதி செய்ய வேறு பெயரைத் தேர்ந்தெடுக்கவும்.
@@ -85,8 +81,6 @@ export-is-a-link-to-hss = { $arg1 } ஒரு .hss கோப்புடன் �
 export-only-an-ass-file-can = .hss மற்றும் ASS கோப்புகளை மட்டுமே ASS ஆக ஏற்றுமதி செய்ய முடியும். இந்த ஆவணத்தை மாற்ற கோப்பு › எனச் சேமி… என்பதைப் பயன்படுத்தவும்.
 
 export-youtube-timed-text-couldn-t = YouTube நேரக்குறியிட்ட உரையை ஏற்றுமதி செய்ய முடியவில்லை: { $arg1 }
-
-export-the-file-couldn-t-be = { $arg1 }-இல் எழுத முடியவில்லை.
 
 export-couldn-t-write = { $arg1 }-ஐ எழுத முடியவில்லை: { $arg2 }
 
@@ -328,10 +322,6 @@ export-browse = உலாவு…
 
 export-files = { $arg1 } கோப்புகள் (*.{ $arg2 })
 
-export-plain-text-dac92bc4 = வெற்று உரை
-
-export-all-files = எல்லாக் கோப்புகளும் (*)
-
 export-options = விருப்பங்கள்
 
 export-versions = பதிப்புகள்
@@ -428,8 +418,6 @@ export-stopped-nothing-was-written = நிறுத்தப்பட்டத�
 
 export-choose-another-folder = வேறு கோப்புறையைத் தேர்ந்தெடு…
 
-export-ok = சரி
-
 export-choose-a-line-to-select = கட்டத்தில் முன்னிலைப்படுத்த ஒரு வரியைத் தேர்ந்தெடுக்கவும்.
 
 export-saved-line-s-lost-something =
@@ -481,8 +469,6 @@ export-isn-t-running-so-it = { $arg1 } இயங்கவில்லை, என
 export-hide = மறை
 
 export-open = திற
-
-export-saved-file = { $arg1 } சேமிக்கப்பட்டது.
 
 export-hss-has-a-problem = ஏற்றுமதி தோல்வியடைந்தது. { $file }-இன் வரிசை { $row }: { $why }
 

@@ -1,17 +1,11 @@
 use hikari_ass::load_ass;
+use hikari_document::ChangeState::{self, Modified, Saved, Unchanged};
 use hikari_document::{
-    ACTIVE_LINE_KEY, ChangeState, Command, CommandRefusal, DocumentSession, DocumentStore,
-    DocumentTime, DraftChange, DraftProblem, InvalidCommitPolicy, LineId, LoadCompletion,
-    LoadError, SaveError, SaveRefusal, Selection, SessionEvent, SharedLine, SubtitleDocument,
-    WriteOutcome, load_ass_file_sync,
+    Command, CommandRefusal, DocumentSession, DocumentTime, DraftChange, DraftProblem, LineId,
+    Selection, SharedLine, SubtitleDocument,
 };
 use hikari_subtitle::{Arranged, Line};
-use hikari_task_pool::TaskPool;
 use std::collections::BTreeSet;
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
 
 const THREE_LINES: &[u8] = b"[Script Info]\nTitle: t\n\n[Events]\n\
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
@@ -72,32 +66,6 @@ fn set_text_owned_cmd(
             doc.replace_line(SharedLine::new(line))
         },
     )
-}
-
-static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
-
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(tag: &str) -> Self {
-        let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "hikari-doc-test-{tag}-{}-{seq}",
-            std::process::id()
-        ));
-        fs::create_dir_all(&dir).expect("create temp dir");
-        Self(dir)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
 }
 
 #[test]
@@ -294,11 +262,10 @@ fn undoing_a_removal_again_tells_that_its_line_is_selected() {
     assert!(session.redo());
     assert_eq!(session.selection(), &Selection::default());
 
-    session.drain_events();
+    let before = session.generations();
     assert!(session.undo());
     assert_eq!(session.selection(), &Selection::single(l2));
-    let is_told = |event: &SessionEvent| matches!(event, SessionEvent::SelectionChanged { active, .. } if *active == Some(l2));
-    assert!(session.drain_events().iter().any(is_told));
+    assert!(session.diff_since(before).selection);
 }
 
 #[test]
@@ -464,38 +431,6 @@ fn session_invalid_drafts_are_blocked_by_default() {
 }
 
 #[test]
-fn session_legacy_preference_commits_and_corrects_on_leave() {
-    let (mut session, l1, l2, l3) = session_three();
-    session.set_invalid_commit_policy(InvalidCommitPolicy::Legacy);
-    assert!(session.edit_draft(
-        l1,
-        &DraftChange {
-            end: Some(DocumentTime::from_microseconds(500_000)),
-            margin_right: Some(-5),
-            ..DraftChange::default()
-        }
-    ));
-    assert!(session.commit_draft());
-    assert_eq!(
-        session.document().line(l1).unwrap().end.value,
-        DocumentTime::from_microseconds(500_000)
-    );
-    assert_eq!(session.document().line(l1).unwrap().margin_right.value, 0);
-    assert!(session.edit_draft(
-        l2,
-        &DraftChange {
-            end: Some(DocumentTime::from_microseconds(1_000_000)),
-            ..DraftChange::default()
-        }
-    ));
-    assert!(session.navigate_to(l3));
-    assert_eq!(
-        session.document().line(l2).unwrap().end.value,
-        DocumentTime::from_microseconds(3_000_000)
-    );
-}
-
-#[test]
 fn session_history_lists_steps_with_their_active_line() {
     let (mut session, _, l2, l3) = session_three();
     session.set_selection(Selection::single(l2));
@@ -618,7 +553,7 @@ fn session_commit_to_selected_keeps_others_translations_when_carried() {
         tr.push(b'!');
         after.set_translation(tr);
     };
-    assert!(session.commit_draft_to_selected("Edit Line", false, Some(&mut companion_fn), None));
+    assert!(session.commit_draft_to_selected("Edit Line", Some(&mut companion_fn), None));
     assert_eq!(session.document().line(l1).unwrap().translation(), b"nowy");
     assert_eq!(session.document().line(l3).unwrap().text, b"new");
     assert_eq!(session.document().line(l3).unwrap().translation(), b"!");
@@ -641,7 +576,7 @@ fn session_commit_to_selected_keeps_others_translations_when_carried() {
             ..DraftChange::default()
         }
     ));
-    assert!(session.commit_draft_to_selected("Edit Line", false, None, None));
+    assert!(session.commit_draft_to_selected("Edit Line", None, None));
     assert_eq!(
         session.document().line(l3).unwrap().translation(),
         b"typed2"
@@ -658,7 +593,7 @@ fn session_commit_to_selected_with_one_line_is_an_ordinary_commit() {
             ..DraftChange::default()
         }
     ));
-    assert!(session.commit_draft_to_selected("Edit Line", false, None, None));
+    assert!(session.commit_draft_to_selected("Edit Line", None, None));
     assert!(session.document().line(l2).unwrap().comment);
     assert!(!session.document().line(l1).unwrap().comment);
 }
@@ -677,7 +612,7 @@ fn session_commit_to_selected_writes_the_edited_line_outside_the_selection_too()
         ..DraftChange::default()
     };
     assert!(session.edit_draft(l2, &typed));
-    assert!(session.commit_draft_to_selected("Edit Line", false, None, None));
+    assert!(session.commit_draft_to_selected("Edit Line", None, None));
     for line in [l1, l2, l3] {
         assert_eq!(session.document().line(line).unwrap().text, b"typed");
     }
@@ -703,7 +638,7 @@ fn session_restored_draft_texts_leave_out_what_the_draft_did_not_change_then() {
     assert!(session.edit_draft_text(l1, b"typed".to_vec()));
 
     assert!(session.restore_draft_texts(l1, &with_translation));
-    assert!(session.commit_draft_to_selected("Edit Line", false, None, None));
+    assert!(session.commit_draft_to_selected("Edit Line", None, None));
     let other = session.document().line(l2).unwrap();
     assert_eq!(
         (&other.text, other.translation()),
@@ -728,18 +663,18 @@ fn session_restored_draft_texts_leave_out_what_the_draft_did_not_change_then() {
 fn session_amending_a_step_that_is_no_longer_newest_adds_one() {
     let (mut session, l1, l2, _) = session_three();
     assert!(session.edit_draft_text(l1, b"one!".to_vec()));
-    assert!(session.commit_draft_to_selected("Edit Line", false, None, None));
+    assert!(session.commit_draft_to_selected("Edit Line", None, None));
     let typed = session.content_id();
     assert!(session.run(set_text_cmd(&session, l2, b"two!")).is_ok());
     assert!(session.edit_draft_text(l1, b"one!!".to_vec()));
-    assert!(session.commit_draft_to_selected("Edit Line", false, None, Some(typed)));
+    assert!(session.commit_draft_to_selected("Edit Line", None, Some(typed)));
     assert_eq!(session.history_size(), 4);
 
     assert!(session.undo());
     assert!(session.undo());
     assert_eq!(session.content_id(), typed);
     assert!(session.edit_draft_text(l1, b"one?".to_vec()));
-    assert!(session.commit_draft_to_selected("Edit Line", false, None, Some(typed)));
+    assert!(session.commit_draft_to_selected("Edit Line", None, Some(typed)));
     assert_eq!(session.history_size(), 3);
     assert!(session.undo());
     assert_eq!(text_of(&session, l1), b"one!");
@@ -749,12 +684,12 @@ fn session_amending_a_step_that_is_no_longer_newest_adds_one() {
 fn session_amending_the_saved_step_makes_the_document_dirty() {
     let (mut session, l1, _, _) = session_three();
     assert!(session.edit_draft_text(l1, b"one!".to_vec()));
-    assert!(session.commit_draft_to_selected("Edit Line", false, None, None));
+    assert!(session.commit_draft_to_selected("Edit Line", None, None));
     let snapshot = session.prepare_save().unwrap();
     session.mark_saved(snapshot.content);
     assert!(!session.is_dirty());
     assert!(session.edit_draft_text(l1, b"one!!".to_vec()));
-    assert!(session.commit_draft_to_selected("Edit Line", false, None, Some(snapshot.content)));
+    assert!(session.commit_draft_to_selected("Edit Line", None, Some(snapshot.content)));
     assert_eq!(session.history_size(), 2);
     assert!(session.is_dirty());
     assert!(session.saved_step().is_none());
@@ -869,11 +804,11 @@ fn session_an_amended_step_counts_the_combined_step() {
         extent: Some(l3),
     });
     assert!(session.edit_draft_text(l1, b"o".to_vec()));
-    assert!(session.commit_draft_to_selected("Edit Line", false, None, None));
+    assert!(session.commit_draft_to_selected("Edit Line", None, None));
     session.set_selection(Selection::single(l1));
     assert!(session.edit_draft_text(l1, b"on".to_vec()));
     let prev = session.content_id();
-    assert!(session.commit_draft_to_selected("Edit Line", false, None, Some(prev)));
+    assert!(session.commit_draft_to_selected("Edit Line", None, Some(prev)));
     assert_eq!(session.history_size(), 2);
     assert_eq!(session.step_info(1).unwrap().touched.lines, 2);
 }
@@ -948,34 +883,22 @@ fn changed_lines_loaded_unchanged_and_edit_marks_only_its_line() {
     let ids = [a, b, c];
     assert_eq!(
         change_states(&session, &ids),
-        vec![
-            ChangeState::Unchanged,
-            ChangeState::Unchanged,
-            ChangeState::Unchanged
-        ]
+        [Unchanged, Unchanged, Unchanged]
     );
     edit_line_via_draft(&mut session, b, b"B");
     assert_eq!(
         change_states(&session, &ids),
-        vec![
-            ChangeState::Unchanged,
-            ChangeState::Modified,
-            ChangeState::Unchanged
-        ]
+        [Unchanged, Modified, Unchanged]
     );
     assert!(session.edit_draft_text(a, b"A".to_vec()));
     assert_eq!(
         session.change_state(session.document().line(a).unwrap()),
-        ChangeState::Unchanged
+        Unchanged
     );
     assert!(session.commit_draft());
     assert_eq!(
         change_states(&session, &ids),
-        vec![
-            ChangeState::Modified,
-            ChangeState::Modified,
-            ChangeState::Unchanged
-        ]
+        [Modified, Modified, Unchanged]
     );
 }
 
@@ -988,313 +911,25 @@ fn changed_lines_undo_shows_each_steps_own_copies_and_saved_stay_saved() {
     edit_line_via_draft(&mut session, b, b"B2");
     let snap = session.prepare_save().unwrap();
     session.mark_saved(snap.content);
+    assert_eq!(change_states(&session, &ids), [Saved, Saved, Unchanged]);
+    assert!(session.undo());
+    assert_eq!(change_states(&session, &ids), [Saved, Modified, Unchanged]);
+    assert!(session.undo());
     assert_eq!(
         change_states(&session, &ids),
-        vec![
-            ChangeState::Saved,
-            ChangeState::Saved,
-            ChangeState::Unchanged
-        ]
+        [Unchanged, Modified, Unchanged]
     );
     assert!(session.undo());
     assert_eq!(
         change_states(&session, &ids),
-        vec![
-            ChangeState::Saved,
-            ChangeState::Modified,
-            ChangeState::Unchanged
-        ]
-    );
-    assert!(session.undo());
-    assert_eq!(
-        change_states(&session, &ids),
-        vec![
-            ChangeState::Unchanged,
-            ChangeState::Modified,
-            ChangeState::Unchanged
-        ]
-    );
-    assert!(session.undo());
-    assert_eq!(
-        change_states(&session, &ids),
-        vec![
-            ChangeState::Unchanged,
-            ChangeState::Unchanged,
-            ChangeState::Unchanged
-        ]
+        [Unchanged, Unchanged, Unchanged]
     );
     assert!(session.redo());
     assert!(session.redo());
     assert!(session.redo());
-    assert_eq!(
-        change_states(&session, &ids),
-        vec![
-            ChangeState::Saved,
-            ChangeState::Saved,
-            ChangeState::Unchanged
-        ]
-    );
+    assert_eq!(change_states(&session, &ids), [Saved, Saved, Unchanged]);
     assert!(session.undo());
     let snap2 = session.prepare_save().unwrap();
     session.mark_saved(snap2.content);
-    assert_eq!(
-        change_states(&session, &ids),
-        vec![
-            ChangeState::Saved,
-            ChangeState::Saved,
-            ChangeState::Unchanged
-        ]
-    );
-}
-
-#[test]
-fn files_open_edit_save_reopen() {
-    let dir = TempDir::new("open-save");
-    let path = dir.path().join("a.ass");
-    fs::write(&path, THREE_LINES).unwrap();
-    let mut store = DocumentStore::new();
-    let doc = store
-        .activate(load_ass_file_sync(&path, None).unwrap())
-        .unwrap();
-    let l0 = store
-        .session(doc)
-        .unwrap()
-        .document()
-        .lines()
-        .next()
-        .unwrap()
-        .id;
-    assert!(!store.session(doc).unwrap().is_dirty());
-    assert!(
-        store
-            .session_mut(doc)
-            .unwrap()
-            .edit_draft_text(l0, b"edited".to_vec())
-    );
-    let outcome = store.save_sync(doc, None, None, false).unwrap();
-    assert_eq!(outcome, WriteOutcome::Written);
-    assert!(!store.session(doc).unwrap().is_dirty());
-    assert_eq!(
-        store.last_save(doc).unwrap().outcome,
-        Some(WriteOutcome::Written)
-    );
-    assert!(store.close(doc));
-    let again = store
-        .activate(load_ass_file_sync(&path, None).unwrap())
-        .unwrap();
-    assert_eq!(
-        store
-            .session(again)
-            .unwrap()
-            .document()
-            .lines()
-            .next()
-            .unwrap()
-            .text,
-        b"edited"
-    );
-}
-
-#[test]
-fn files_reload_is_staged_and_rejected_when_stale() {
-    let dir = TempDir::new("reload");
-    let path = dir.path().join("a.ass");
-    fs::write(&path, THREE_LINES).unwrap();
-    let mut store = DocumentStore::new();
-    let doc = store
-        .activate(load_ass_file_sync(&path, None).unwrap())
-        .unwrap();
-    let changed = String::from_utf8(THREE_LINES.to_vec())
-        .unwrap()
-        .replacen(",two", ",TWO", 1);
-    fs::write(&path, changed).unwrap();
-
-    let pool = TaskPool::new(1);
-    let (_h, rx) = store.start_reload(&pool, doc, None).unwrap();
-    let staged = match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
-        LoadCompletion::Loaded(s) => s,
-        other => panic!("expected Loaded, got {other:?}"),
-    };
-    let l0 = store
-        .session(doc)
-        .unwrap()
-        .document()
-        .lines()
-        .next()
-        .unwrap()
-        .id;
-    assert!(
-        store
-            .session_mut(doc)
-            .unwrap()
-            .edit_draft_text(l0, b"newer".to_vec())
-    );
-    assert!(store.session_mut(doc).unwrap().commit_draft());
-    assert_eq!(store.activate(staged), Err(LoadError::StaleTarget));
-    assert_eq!(
-        store
-            .session(doc)
-            .unwrap()
-            .document()
-            .lines()
-            .next()
-            .unwrap()
-            .text,
-        b"newer"
-    );
-
-    let (_h2, rx2) = store.start_reload(&pool, doc, None).unwrap();
-    let fresh = match rx2.recv_timeout(Duration::from_secs(5)).unwrap() {
-        LoadCompletion::Loaded(s) => s,
-        other => panic!("expected Loaded, got {other:?}"),
-    };
-    let generation = store.generation(doc);
-    assert_eq!(store.activate(fresh), Ok(doc));
-    assert_eq!(store.generation(doc), generation + 1);
-    let lines: Vec<_> = store.session(doc).unwrap().document().lines().collect();
-    assert_eq!(lines[1].text, b"TWO");
-    assert!(!store.session(doc).unwrap().is_dirty());
-}
-
-#[test]
-fn files_save_as_moves_the_association_only_after_success() {
-    let dir = TempDir::new("save-as");
-    let path_a = dir.path().join("a.ass");
-    let path_b = dir.path().join("b.ass");
-    fs::write(&path_a, THREE_LINES).unwrap();
-    let mut store = DocumentStore::new();
-    let doc = store
-        .activate(load_ass_file_sync(&path_a, None).unwrap())
-        .unwrap();
-    let pool = TaskPool::new(1);
-
-    let failed_plan = store.prepare_save(doc, Some(path_b.clone()), None).unwrap();
-    let (_p1, rx1) = store.start_save(&pool, failed_plan, false, None).unwrap();
-    let mut comp1 = rx1.recv_timeout(Duration::from_secs(5)).unwrap();
-    comp1.outcome = WriteOutcome::Failed;
-    store.apply_save_completion(comp1);
-    assert_eq!(store.destination(doc), Some(path_a.as_path()));
-
-    let ok_plan = store.prepare_save(doc, Some(path_b.clone()), None).unwrap();
-    let (_p2, rx2) = store.start_save(&pool, ok_plan, false, None).unwrap();
-    assert_eq!(store.destination(doc), Some(path_a.as_path()));
-    let comp2 = rx2.recv_timeout(Duration::from_secs(5)).unwrap();
-    store.apply_save_completion(comp2);
-    assert_eq!(store.destination(doc), Some(path_b.as_path()));
-}
-
-#[test]
-fn files_save_as_onto_another_open_document_is_blocked() {
-    let dir = TempDir::new("save-as-blocked");
-    let path_a = dir.path().join("a.ass");
-    let path_b = dir.path().join("b.ass");
-    fs::write(&path_a, THREE_LINES).unwrap();
-    fs::write(&path_b, THREE_LINES).unwrap();
-    let mut store = DocumentStore::new();
-    let doc_a = store
-        .activate(load_ass_file_sync(&path_a, None).unwrap())
-        .unwrap();
-    let _doc_b = store
-        .activate(load_ass_file_sync(&path_b, None).unwrap())
-        .unwrap();
-    assert_eq!(
-        store.save_sync(doc_a, Some(path_b), None, false),
-        Err(SaveError::Refused(
-            SaveRefusal::DestinationOwnedByOtherDocument
-        ))
-    );
-}
-
-#[test]
-fn files_save_writes_the_active_line_into_the_file_and_the_document() {
-    let dir = TempDir::new("active-line");
-    let path = dir.path().join("a.ass");
-    fs::write(&path, THREE_LINES).unwrap();
-    let mut store = DocumentStore::new();
-    let doc = store
-        .activate(load_ass_file_sync(&path, None).unwrap())
-        .unwrap();
-    let ids: Vec<LineId> = store
-        .session(doc)
-        .unwrap()
-        .document()
-        .lines()
-        .map(|l| l.id)
-        .collect();
-    store
-        .session_mut(doc)
-        .unwrap()
-        .set_selection(Selection::single(ids[1]));
-    let steps = store.session(doc).unwrap().history_size();
-    let rev = store.session(doc).unwrap().revision();
-    let content = store.session(doc).unwrap().content_id();
-
-    let pool = TaskPool::new(1);
-    let failed_plan = store.prepare_save(doc, None, None).unwrap();
-    let (_p, rx) = store.start_save(&pool, failed_plan, false, None).unwrap();
-    assert!(
-        store
-            .session(doc)
-            .unwrap()
-            .document()
-            .script_info(ACTIVE_LINE_KEY)
-            .is_none()
-    );
-    let mut failed_comp = rx.recv_timeout(Duration::from_secs(5)).unwrap();
-    failed_comp.outcome = WriteOutcome::Failed;
-    store.apply_save_completion(failed_comp);
-    fs::write(&path, THREE_LINES).unwrap();
-    assert!(
-        store
-            .session(doc)
-            .unwrap()
-            .document()
-            .script_info(ACTIVE_LINE_KEY)
-            .is_none()
-    );
-
-    assert_eq!(
-        store.save_sync(doc, None, None, false),
-        Ok(WriteOutcome::Written)
-    );
-    let on_disk = fs::read_to_string(&path).unwrap();
-    assert!(on_disk.contains("Active Line: 1\n"));
-    assert_eq!(
-        store
-            .session(doc)
-            .unwrap()
-            .document()
-            .script_info(ACTIVE_LINE_KEY),
-        Some(b"1".as_slice())
-    );
-    assert_eq!(
-        store
-            .session(doc)
-            .unwrap()
-            .document()
-            .project_garbage(ACTIVE_LINE_KEY),
-        Some(b"1".to_vec())
-    );
-    assert_eq!(store.session(doc).unwrap().history_size(), steps);
-    assert_eq!(store.session(doc).unwrap().revision(), rev);
-    assert_eq!(store.session(doc).unwrap().content_id(), content);
-    assert!(!store.session(doc).unwrap().is_dirty());
-
-    store
-        .session_mut(doc)
-        .unwrap()
-        .set_selection(Selection::single(ids[0]));
-    assert_eq!(
-        store.save_sync(doc, None, None, false),
-        Ok(WriteOutcome::Written)
-    );
-    assert_eq!(
-        store
-            .session(doc)
-            .unwrap()
-            .document()
-            .script_info(ACTIVE_LINE_KEY),
-        Some(b"0".as_slice())
-    );
-    assert!(!store.session(doc).unwrap().is_dirty());
+    assert_eq!(change_states(&session, &ids), [Saved, Saved, Unchanged]);
 }

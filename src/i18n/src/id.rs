@@ -1,18 +1,9 @@
-use std::collections::{BTreeMap, BTreeSet};
-
 pub fn context_slug(context: &str) -> String {
     if context == crate::GETTEXT_CONTEXT {
         return "gettext".to_string();
     }
     let stripped = context.strip_prefix("HikariSub.").unwrap_or(context);
     kebab_case(stripped)
-}
-
-pub fn context_file_stem(context: &str) -> String {
-    if context == crate::GETTEXT_CONTEXT {
-        return crate::GETTEXT_DOMAIN.to_string();
-    }
-    context_slug(context)
 }
 
 fn kebab_case(input: &str) -> String {
@@ -190,49 +181,6 @@ pub fn sha256_hex8(context: &str, source: &str, comment: &str) -> String {
     )
 }
 
-pub fn is_valid_fluent_id(id: &str) -> bool {
-    let mut chars = id.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-    first.is_ascii_alphabetic() && chars.all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-}
-
-pub fn assign_ids<'a>(
-    keys: impl IntoIterator<Item = (&'a str, &'a str, &'a str)>,
-) -> BTreeMap<(String, String, String), String> {
-    let unique: BTreeSet<(String, String, String)> = keys
-        .into_iter()
-        .map(|(c, s, d)| (c.to_string(), s.to_string(), d.to_string()))
-        .collect();
-
-    let mut base_counts: BTreeMap<String, usize> = BTreeMap::new();
-    let mut bases: Vec<((String, String, String), String)> = Vec::with_capacity(unique.len());
-    for key in unique {
-        let base = format!("{}-{}", context_slug(&key.0), source_slug(&key.1));
-        *base_counts.entry(base.clone()).or_insert(0) += 1;
-        bases.push((key, base));
-    }
-
-    let mut assigned: BTreeMap<(String, String, String), String> = BTreeMap::new();
-    let mut used_ids: BTreeSet<String> = BTreeSet::new();
-    for (key, base) in bases {
-        let needs_hash = base_counts[&base] > 1 || !key.2.is_empty();
-        let id = if needs_hash {
-            format!("{base}-{}", sha256_hex8(&key.0, &key.1, &key.2))
-        } else {
-            base
-        };
-        assert!(is_valid_fluent_id(&id), "invalid Fluent id: {id}");
-        assert!(
-            used_ids.insert(id.clone()),
-            "hash collision on Fluent id: {id}"
-        );
-        assigned.insert(key, id);
-    }
-    assigned
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -252,51 +200,8 @@ mod tests {
         assert_eq!(context_slug("HikariSub.MainWindow"), "main-window");
         assert_eq!(context_slug("HikariSub.InlineAi"), "inline-ai");
         assert_eq!(context_slug("HikariSub.Automation.Gettext"), "gettext");
-        assert_eq!(
-            context_file_stem("HikariSub.Automation.Gettext"),
-            "automation-gettext"
-        );
         assert_eq!(source_slug("Duplicate %n line(s)"), "duplicate-line-s");
         assert_eq!(source_slug(", "), "text");
         assert_eq!(source_slug("Aspect ratio: %5.3f"), "aspect-ratio");
-    }
-
-    #[test]
-    fn assign_ids_keeps_unique_clean_and_hashes_collisions_and_comments() {
-        let map = assign_ids([
-            ("HikariSub.Editor", "Save", ""),
-            ("HikariSub.Editor", "Save…", ""),
-            ("HikariSub.Editor", "Close", ""),
-            ("HikariSub.Fonts", "Fonts", ""),
-            ("HikariSub.Fonts", "Fonts", "folder"),
-        ]);
-        assert_eq!(
-            map[&(
-                "HikariSub.Editor".to_string(),
-                "Close".to_string(),
-                String::new()
-            )],
-            "editor-close"
-        );
-        let save_a = &map[&(
-            "HikariSub.Editor".to_string(),
-            "Save".to_string(),
-            String::new(),
-        )];
-        let save_b = &map[&(
-            "HikariSub.Editor".to_string(),
-            "Save…".to_string(),
-            String::new(),
-        )];
-        assert!(save_a.starts_with("editor-save-"));
-        assert!(save_b.starts_with("editor-save-"));
-        assert_ne!(save_a, save_b);
-
-        let fonts_comment = &map[&(
-            "HikariSub.Fonts".to_string(),
-            "Fonts".to_string(),
-            "folder".to_string(),
-        )];
-        assert!(fonts_comment.starts_with("fonts-fonts-"));
     }
 }

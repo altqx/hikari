@@ -37,7 +37,6 @@ pub(crate) fn tnum() -> FontFeatures {
     FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
 }
 
-/// The theme colours the node views paint with.
 #[derive(Clone, Copy)]
 pub struct Pal {
     pub theme: ResolvedTheme,
@@ -92,7 +91,6 @@ impl Pal {
         }
     }
 
-    /// The colour of a port of `port_type` (`Theme.ports` in Qt), muted for unknown types.
     pub fn port(&self, port_type: &str) -> Rgba {
         let kind = match port_type {
             "Units" => PortKind::Units,
@@ -141,10 +139,6 @@ pub fn darker(c: Rgba, factor: f32) -> Rgba {
     }
 }
 
-pub fn hsla(c: Rgba) -> Hsla {
-    Hsla::from(c)
-}
-
 /// A themed icon, or an empty box of the same size when the role has no artwork.
 pub fn icon(
     role: &str,
@@ -181,7 +175,6 @@ pub fn bold(text: impl Into<SharedString>, colour: Rgba) -> Div {
     label(text, colour).font_weight(FontWeight::BOLD)
 }
 
-/// qt-final's `IconToolButton`: an icon whose `name` is its tool tip, and what a screen reader says.
 #[allow(clippy::too_many_arguments)]
 pub fn tool_button(
     id: impl Into<ElementId>,
@@ -217,7 +210,6 @@ pub fn quiet_tool_button(
     with_tooltip(button, enabled.then(|| tip.into()))
 }
 
-/// qt-final's flat `IconTextButton`: an icon with its text beside it.
 pub fn icon_text_button(
     id: impl Into<ElementId>,
     icon_role: &str,
@@ -377,7 +369,7 @@ pub fn port_marker(port_type: &str, hollow: bool, pal: &Pal) -> AnyElement {
     let edge = if hollow { colour } else { darker(colour, 1.25) };
     let width = if hollow { 2.0 } else { 1.0 };
     if port_type == "Units" {
-        let (fill, edge) = (hsla(fill), hsla(edge));
+        let (fill, edge) = (Hsla::from(fill), Hsla::from(edge));
         return gpui::canvas(
             |_, _, _| {},
             move |bounds, _, window, _| {
@@ -458,7 +450,6 @@ pub fn primary_button(
         })
 }
 
-/// Shared look of a popup's frame: raised, outlined, rounded.
 pub fn popup_frame(pal: &Pal) -> Div {
     div()
         .bg(pal.raised)
@@ -470,7 +461,6 @@ pub fn popup_frame(pal: &Pal) -> Div {
         .child(hikari_shell::covers_web_views())
 }
 
-/// The node card's rename field, with qt-final's own 2 px focus or problem border.
 pub fn card_rename_field(
     id: impl Into<ElementId>,
     state: &Entity<InputState>,
@@ -509,7 +499,6 @@ pub fn card_rename_field(
         )
 }
 
-/// One row of a [`Menu`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum MenuEntry {
     Item(MenuItem),
@@ -603,7 +592,6 @@ pub struct Menu {
     levels: Vec<Option<usize>>,
 }
 
-/// Records an element's bounds each frame, for a popup placed against it.
 pub fn bounds_probe(slot: std::rc::Rc<std::cell::Cell<gpui::Bounds<Pixels>>>) -> impl IntoElement {
     gpui::canvas(move |b, _, _| slot.set(b), |_, _, _, _| {})
         .absolute()
@@ -896,8 +884,8 @@ pub fn code_spans(text: &str, colour: Rgba, fill: Rgba, cx: &App) -> AnyElement 
         runs.push(gpui::TextRun {
             len: s.len(),
             font: font.clone(),
-            color: hsla(colour),
-            background_color: bg.map(hsla),
+            color: Hsla::from(colour),
+            background_color: bg.map(Hsla::from),
             underline: None,
             strikethrough: None,
         });
@@ -923,7 +911,6 @@ pub fn code_spans(text: &str, colour: Rgba, fill: Rgba, cx: &App) -> AnyElement 
         .into_any_element()
 }
 
-/// A key drawn as a keycap (`Keycap.qml`).
 pub fn keycap(text: &str, pal: &Pal, cx: &App) -> Div {
     let size = f32::from(UiFont::current(cx).role_size(KEYCAP));
     div()
@@ -1149,7 +1136,7 @@ fn menu_lead(
                 pal.control
             });
         if checked {
-            let mark = hsla(if enabled { pal.on_accent } else { pal.disabled });
+            let mark = Hsla::from(if enabled { pal.on_accent } else { pal.disabled });
             check = check.child(
                 gpui::canvas(
                     |_, _, _| {},
@@ -1201,7 +1188,7 @@ fn menu_lead(
 
 /// Fusion's submenu arrow: a filled 3 × 6 triangle, 15 px in from the menu's right edge.
 fn menu_arrow(colour: Rgba, dir: LayoutDirection) -> AnyElement {
-    let colour = hsla(colour);
+    let colour = Hsla::from(colour);
     div()
         .w(px(3.0))
         .h(px(6.0))

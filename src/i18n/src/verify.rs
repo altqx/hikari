@@ -13,9 +13,7 @@ use crate::ftl::PluralRule;
 pub struct VerifyStats {
     pub locale_count: usize,
     pub active_files: usize,
-    pub pending_files: usize,
     pub active_messages: usize,
-    pub pending_messages: usize,
     pub evaluations: usize,
 }
 
@@ -25,8 +23,6 @@ pub struct ParsedFile {
     pub source: String,
     pub message_ids: Vec<String>,
     pub variables: BTreeMap<String, BTreeSet<String>>,
-    pub comments: BTreeMap<String, Vec<String>>,
-    pub untranslated_markers: BTreeSet<String>,
 }
 
 pub fn parse_ftl_file(path: &Path) -> Result<ParsedFile, Vec<String>> {
@@ -40,41 +36,23 @@ pub fn parse_ftl_file(path: &Path) -> Result<ParsedFile, Vec<String>> {
     let mut message_ids = Vec::new();
     let mut seen = BTreeSet::new();
     let mut variables = BTreeMap::new();
-    let mut comments = BTreeMap::new();
-    let mut untranslated_markers = BTreeSet::new();
     let mut errors = Vec::new();
 
     for entry in &ast.body {
-        match entry {
-            Entry::Message(msg) => {
-                let id = msg.id.name.to_string();
-                if !seen.insert(id.clone()) {
-                    errors.push(format!("{}: duplicate message id `{id}`", path.display()));
-                    continue;
-                }
-                let mut vars = BTreeSet::new();
-                if let Some(pat) = &msg.value {
-                    collect_pattern_vars(pat, &mut vars);
-                } else {
-                    errors.push(format!("{}: message `{id}` has no value", path.display()));
-                }
-                if let Some(comment) = &msg.comment {
-                    comments.insert(
-                        id.clone(),
-                        comment.content.iter().map(|s| (*s).to_string()).collect(),
-                    );
-                }
-                variables.insert(id.clone(), vars);
-                message_ids.push(id);
+        if let Entry::Message(msg) = entry {
+            let id = msg.id.name.to_string();
+            if !seen.insert(id.clone()) {
+                errors.push(format!("{}: duplicate message id `{id}`", path.display()));
+                continue;
             }
-            Entry::Comment(comment) => {
-                for line in &comment.content {
-                    if let Some(rest) = line.strip_prefix("untranslated: ") {
-                        untranslated_markers.insert(rest.trim().to_string());
-                    }
-                }
+            let mut vars = BTreeSet::new();
+            if let Some(pat) = &msg.value {
+                collect_pattern_vars(pat, &mut vars);
+            } else {
+                errors.push(format!("{}: message `{id}` has no value", path.display()));
             }
-            _ => {}
+            variables.insert(id.clone(), vars);
+            message_ids.push(id);
         }
     }
 
@@ -87,8 +65,6 @@ pub fn parse_ftl_file(path: &Path) -> Result<ParsedFile, Vec<String>> {
         source,
         message_ids,
         variables,
-        comments,
-        untranslated_markers,
     })
 }
 
@@ -194,13 +170,6 @@ pub fn verify_all_locales(
                 continue;
             }
         };
-        let pending_paths = match list_ftl_files(&locale_dir.join("pending")) {
-            Ok(p) => p,
-            Err(e) => {
-                errors.extend(e);
-                continue;
-            }
-        };
 
         let mut active_files = Vec::new();
         let mut active_vars: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
@@ -223,32 +192,7 @@ pub fn verify_all_locales(
             }
         }
 
-        let mut pending_files = Vec::new();
-        let mut pending_ids = BTreeSet::new();
-        for path in pending_paths {
-            stats.pending_files += 1;
-            match parse_ftl_file(&path) {
-                Ok(parsed) => {
-                    for id in &parsed.message_ids {
-                        if !pending_ids.insert(id.clone()) {
-                            errors.push(format!(
-                                "{locale}: duplicate pending message `{id}` across files"
-                            ));
-                        }
-                        if active_vars.contains_key(id) {
-                            errors.push(format!(
-                                "{locale}: message `{id}` appears in both active and pending"
-                            ));
-                        }
-                    }
-                    pending_files.push(parsed);
-                }
-                Err(e) => errors.extend(e),
-            }
-        }
-
         stats.active_messages += active_vars.len();
-        stats.pending_messages += pending_ids.len();
 
         let bundle = match load_bundle(locale, &active_files) {
             Ok(b) => b,
@@ -292,33 +236,6 @@ pub fn verify_all_locales(
                 }
                 if formatted.is_empty() {
                     errors.push(format!("{locale}: `{id}` formatted to empty string"));
-                }
-            }
-        }
-
-        for pending in &pending_files {
-            if let Ok(p_bundle) = load_bundle(locale, std::slice::from_ref(pending)) {
-                for id in &pending.message_ids {
-                    let vars = &pending.variables[id];
-                    let Some(pat) = p_bundle.get_message(id).and_then(|m| m.value()) else {
-                        continue;
-                    };
-                    let mut args = FluentArgs::new();
-                    for var in vars {
-                        if var == "count" {
-                            args.set("count", 2);
-                        } else {
-                            args.set(var.as_str(), format!("«{var}»"));
-                        }
-                    }
-                    let mut fmt_errors = Vec::new();
-                    let _ = p_bundle.format_pattern(pat, Some(&args), &mut fmt_errors);
-                    stats.evaluations += 1;
-                    if !fmt_errors.is_empty() {
-                        errors.push(format!(
-                            "{locale}: pending format error on `{id}`: {fmt_errors:?}"
-                        ));
-                    }
                 }
             }
         }

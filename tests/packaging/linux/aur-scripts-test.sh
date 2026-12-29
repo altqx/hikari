@@ -5,14 +5,7 @@
 #
 #   tests/packaging/linux/aur-scripts-test.sh
 #
-# Checks: the packages of a stable release and of a prerelease, the pkgver
-# mapping and its vercmp ordering, both rendered packages, the downgrade
-# refusal per package, the newest-release check, the codebase each package
-# follows, and publish-aur.sh's paths: no key, first push, an idempotent
-# second run, dry run, a refused clone.
 # Needs python3, git, and makepkg and vercmp as a non-root user, or docker.
-#
-# This file has the same bytes on the main and legacy branches.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -28,8 +21,6 @@ run_vercmp() {
     if command -v vercmp > /dev/null 2>&1; then vercmp "$1" "$2"; else docker run --rm "$image" vercmp "$1" "$2"; fi
 }
 
-# A stand-in for the release tar.gz: a shell script as the app, so no host
-# library is needed (resolve-deps.sh gives the runtime section only).
 make_tarball() { # <version>
     t=$work/tree-$1/hikarisub-linux-x86_64
     mkdir -p "$t/share/applications"
@@ -44,8 +35,6 @@ make_tarball() { # <version>
     echo "$work/hikarisub-$1-linux-x86_64.tar.gz"
 }
 
-# The fake AUR RPC: $work/rpc/<package> holds the package's "pkgver-pkgrel",
-# no file is a package the AUR does not have. Every query is logged.
 mkdir -p "$work/bin" "$work/rpc"
 cat > "$work/bin/curl" <<EOF
 #!/bin/sh
@@ -62,7 +51,6 @@ chmod 0755 "$work/bin/curl"
 PATH=$work/bin:$PATH
 export PATH
 
-# --- The packages of a release, and pkgver.
 [ "$("$aur/render-pkgbuild.sh" --packages 0.0.2-rc.1)" = hikarisub-beta-bin ] || fail "a prerelease goes to beta only"
 [ "$("$aur/render-pkgbuild.sh" --packages 0.0.2 | tr '\n' ' ')" = "hikarisub-stable-bin hikarisub-beta-bin " ] ||
     fail "a stable release goes to stable and beta"
@@ -86,7 +74,6 @@ for v in $order; do
 done
 pass "vercmp keeps the release order: rc -> stable -> next rc, legacy 0.0.x below Qt 0.1.0 prereleases"
 
-# --- Both packages rendered.
 tar_rc=$(make_tarball 0.0.2-rc.1)
 tar_st=$(make_tarball 0.0.2)
 "$aur/render-pkgbuild.sh" hikarisub-beta-bin 0.0.2-rc.1 "$tar_rc" "$work/out/beta" > /dev/null
@@ -115,7 +102,6 @@ rc=0
 [ $rc = 2 ] || fail "an unknown package name was rendered (exit $rc)"
 pass "hikarisub-stable-bin 0.0.2: channel stable; it refuses a prerelease"
 
-# --- The downgrade refusal reads each package's own AUR version.
 : > "$work/curl.log"
 echo 0.0.2-1 > "$work/rpc/hikarisub-beta-bin"
 rc=0
@@ -140,7 +126,6 @@ rc=0
 rm -f "$work/rpc/"*
 pass "each package is checked against its own AUR version; lower is refused (exit 3), equal or higher is not"
 
-# --- publish-aur.sh.
 "$aur/publish-aur.sh" hikarisub-beta-bin 0.0.2-rc.1 "$work/out/beta" > "$work/nokey.txt" 2>&1 ||
     fail "publish-aur.sh without a key failed"
 grep -q '^::warning::AUR_SSH_PRIVATE_KEY is not set, so hikarisub-beta-bin 0.0.2rc.1-1 was not published' "$work/nokey.txt" &&
@@ -177,7 +162,6 @@ grep -q '^::warning::Could not clone .*register at https://aur.archlinux.org/reg
     fail "refused clone: $(cat "$work/refused.txt")"
 pass "publish-aur.sh: first push creates the package, a re-run commits nothing, --dry-run does not push, a refused clone is a warning"
 
-# --- release-aur.sh: the channel rules end to end, and the newest-release check.
 rm -rf "$remotes"/*.git
 git init -q --bare "$remotes/hikarisub-beta-bin.git"
 git init -q --bare "$remotes/hikarisub-stable-bin.git"
@@ -228,7 +212,6 @@ rc=0
 [ "$(git --git-dir="$remotes/old/hikarisub-beta-bin.git" rev-list --count --all)" = 0 ] || fail "0.0.2-rc.1 reached beta"
 pass "an older tag is refused for a channel with a newer release, even on an empty package (--strict: an error when nothing is left)"
 
-# --- release-aur.sh: each package follows its own codebase (ADR-0021).
 move=$remotes/move
 git init -q --bare "$move/hikarisub-beta-bin.git"
 git init -q --bare "$move/hikarisub-stable-bin.git"

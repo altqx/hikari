@@ -142,28 +142,6 @@ impl PeakPyramid {
         self.samples
     }
 
-    pub fn level0_len(&self) -> usize {
-        self.l0_lo.len()
-    }
-
-    pub fn level1_len(&self) -> usize {
-        self.l1_lo.len()
-    }
-
-    pub fn level2_len(&self) -> usize {
-        self.l2_lo.len()
-    }
-
-    pub fn clear(&mut self) {
-        self.samples = 0;
-        self.l0_lo.clear();
-        self.l0_hi.clear();
-        self.l1_lo.clear();
-        self.l1_hi.clear();
-        self.l2_lo.clear();
-        self.l2_hi.clear();
-    }
-
     pub fn append_mono(&mut self, mut samples: &[i16]) {
         if samples.is_empty() {
             return;
@@ -517,7 +495,7 @@ mod tests {
             ci += 1;
         }
         assert_eq!(p.samples(), total as i64);
-        assert!(p.level2_len() >= 4);
+        assert!(p.l2_lo.len() >= 4);
 
         let queries = [
             (-50, 100),

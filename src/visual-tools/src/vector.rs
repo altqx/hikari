@@ -534,20 +534,6 @@ pub trait VectorCallbacks {
     fn notice(&mut self, notice: ToolNotice);
 }
 
-struct DynCallbacks<'a>(&'a mut dyn VectorCallbacks);
-
-impl VectorCallbacks for DynCallbacks<'_> {
-    fn apply(&mut self, points: &[VectorPoint], commit: bool) {
-        self.0.apply(points, commit);
-    }
-    fn bell(&mut self) {
-        self.0.bell();
-    }
-    fn notice(&mut self, notice: ToolNotice) {
-        self.0.notice(notice);
-    }
-}
-
 #[derive(Clone, Debug)]
 struct Stroke {
     before: Vec<VectorPoint>,
@@ -662,14 +648,6 @@ impl VectorEditor {
 
     pub const fn selecting(&self) -> bool {
         self.draw_selection
-    }
-
-    pub const fn shows_cross(&self) -> bool {
-        self.draw_cross
-    }
-
-    pub const fn shows_tool_lines(&self) -> bool {
-        self.draw_tool_lines
     }
 
     pub const fn selection(&self) -> IntRect {
@@ -982,10 +960,10 @@ impl VectorEditor {
         pos
     }
 
-    pub fn remove_points(
+    pub fn remove_points<C: VectorCallbacks + ?Sized>(
         &mut self,
         selected_point: i32,
-        cb: &mut dyn VectorCallbacks,
+        cb: &mut C,
         from_keyboard: bool,
     ) {
         let mut sels: Vec<usize> = self
@@ -1103,11 +1081,11 @@ impl VectorEditor {
     }
 
     pub fn pointer(&mut self, event: &Pointer, frame: &VectorFrame, cb: &mut dyn VectorCallbacks) {
-        self.pointer_with(event, frame, &mut DynCallbacks(cb));
+        self.pointer_with(event, frame, cb);
     }
 
     #[inline]
-    pub fn pointer_with<C: VectorCallbacks>(
+    pub fn pointer_with<C: VectorCallbacks + ?Sized>(
         &mut self,
         event: &Pointer,
         frame: &VectorFrame,

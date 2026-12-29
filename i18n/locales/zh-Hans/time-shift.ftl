@@ -58,8 +58,6 @@ time-shift-shift = 平移
 
 time-shift-apply = 应用
 
-time-shift-apply-to-line-s = 应用到 { $count } 行
-
 time-shift-shift-line-s = 平移 { $count } 行
 
 time-shift-no-line-changes = 无行变动
@@ -146,15 +144,7 @@ time-shift-after = 之后
 
 time-shift-start-within = 开始时间吸附阈值
 
-time-shift-start-within-before = 开始时间提前吸附阈值
-
-time-shift-start-within-after = 开始时间延后吸附阈值
-
 time-shift-end-within = 结束时间吸附阈值
-
-time-shift-end-within-before = 结束时间提前吸附阈值
-
-time-shift-end-within-after = 结束时间延后吸附阈值
 
 time-shift-needs-keyframes = 需要加载关键帧。
 

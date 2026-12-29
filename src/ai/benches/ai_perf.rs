@@ -1,11 +1,9 @@
 #![forbid(unsafe_code)]
 
 use hikari_ai::ApiCaller;
-use hikari_ai::cli::AgentCatalog;
-use hikari_ai::inline::{Action, Ask, Neighbours, prepare};
+use hikari_ai::inline::{Action, Ask, Neighbours, Outcome, prepare};
 use hikari_ai::inline_run::{
-    InlineEnd, InlineWiring, TranslationJob, TranslationRun, TranslationWiring,
-    apply_inline_results,
+    InlineEnd, InlineResult, InlineWiring, TranslationJob, TranslationRun, TranslationWiring,
 };
 use hikari_ai::providers::{
     Config, ConfigStore, KeyError, KeyStore, Model, ModelRef, Preset, Price, Providers, Role,
@@ -14,17 +12,15 @@ use hikari_ai::providers::{
 use hikari_ai::requests::AiRequests;
 use hikari_ai::sidecar_host::{AiSidecarHost, SidecarOptions};
 use hikari_ass::load_ass;
-use hikari_document::DocumentSession;
+use hikari_document::{Command, DocumentSession, LineId, SharedLine, SubtitleDocument};
 use hikari_perf::stats::distribution_of;
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::env;
 use std::fmt::Write as _;
 use std::fs;
-use std::hint::black_box;
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -164,6 +160,33 @@ struct BenchEntry {
     p95_us: f64,
 }
 
+fn apply_results(session: &mut DocumentSession, results: &[InlineResult]) -> usize {
+    let mut updates: HashMap<LineId, Vec<u8>> = results
+        .iter()
+        .filter(|res| res.error.is_none() && res.answer.outcome == Outcome::Changed)
+        .map(|res| (LineId(res.key), res.answer.text.as_bytes().to_vec()))
+        .collect();
+    let applied = updates.len();
+    let touches: BTreeSet<LineId> = updates.keys().copied().collect();
+    session
+        .run(Command {
+            name: b"Translate".to_vec(),
+            expected_revision: session.revision(),
+            touches,
+            keep_groups: false,
+            apply: move |doc: &mut SubtitleDocument| {
+                let changed = doc.update_lines(|line| {
+                    let mut next = (**line).clone();
+                    next.text = updates.remove(&line.id)?;
+                    Some(SharedLine::new(next))
+                });
+                changed > 0
+            },
+        })
+        .expect("apply batch");
+    applied
+}
+
 fn bench_translate(name: &'static str, line_count: usize, iterations: usize) -> BenchEntry {
     let bytes = make_ass_script(line_count);
     let loaded = load_ass(&bytes);
@@ -237,7 +260,6 @@ fn bench_translate(name: &'static str, line_count: usize, iterations: usize) -> 
                     start_ms: line.start.value.microseconds() / 1_000,
                     end_ms: line.end.value.microseconds() / 1_000,
                     actor: String::from_utf8_lossy(&line.actor).into_owned(),
-                    style: String::from_utf8_lossy(&line.style).into_owned(),
                 })
                 .collect()
         };
@@ -257,9 +279,7 @@ fn bench_translate(name: &'static str, line_count: usize, iterations: usize) -> 
                     })),
                     lines_done: Some(Arc::new(move |batch| {
                         let mut s = sess_apply.lock().unwrap();
-                        let applied =
-                            apply_inline_results(&mut s, b"Translate", batch).expect("apply batch");
-                        assert_eq!(applied, line_count);
+                        assert_eq!(apply_results(&mut s, batch), line_count);
                     })),
                     finished: Some(Arc::new(move |end| {
                         let _ = tx.send(end);
@@ -290,97 +310,6 @@ fn bench_translate(name: &'static str, line_count: usize, iterations: usize) -> 
     let dist = distribution_of(samples_us);
     println!(
         "{name}: p50={:.2} us  p95={:.2} us  (iters={iterations})",
-        dist.p50, dist.p95
-    );
-    BenchEntry {
-        name,
-        p50_us: dist.p50,
-        p95_us: dist.p95,
-    }
-}
-
-struct AgentStateSnapshot {
-    ready: bool,
-    default_model: ModelRef,
-    default_model_text: String,
-    models: Vec<ModelRef>,
-    agents: Vec<String>,
-    thread_id: String,
-}
-
-fn bench_agent_discovery(name: &'static str, chunks: usize) -> BenchEntry {
-    let dir = env::temp_dir().join(format!("hikari-agent-perf-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    let mut path_dirs = Vec::with_capacity(20);
-    for i in 0..20 {
-        let sub = dir.join(format!("path/{i}"));
-        fs::create_dir_all(&sub).unwrap();
-        path_dirs.push(sub.to_string_lossy().into_owned());
-    }
-    let bin = dir.join("path/19");
-    #[cfg(windows)]
-    let agy = bin.join("agy.cmd");
-    #[cfg(not(windows))]
-    let agy = bin.join("agy");
-    fs::write(&agy, "#!/bin/sh\n").unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&agy, fs::Permissions::from_mode(0o755));
-    }
-
-    let path_scans = Arc::new(AtomicUsize::new(0));
-    let catalog = AgentCatalog::new();
-    catalog
-        .refresh(vec!["agy".to_owned()], path_dirs, || {})
-        .join()
-        .unwrap();
-    path_scans.store(0, Ordering::SeqCst);
-
-    let snapshot = Arc::new(AgentStateSnapshot {
-        ready: !catalog.path("agy").is_empty(),
-        default_model: ModelRef::new("agent:antigravity", "default"),
-        default_model_text: "Antigravity".to_owned(),
-        models: vec![ModelRef::new("agent:antigravity", "default")],
-        agents: vec!["antigravity".to_owned()],
-        thread_id: "t-1".to_owned(),
-    });
-
-    for _ in 0..50 {
-        let s = Arc::clone(&snapshot);
-        black_box((
-            s.ready,
-            &s.default_model,
-            s.default_model_text.as_str(),
-            s.models.as_slice(),
-            s.agents.as_slice(),
-            s.thread_id.as_str(),
-        ));
-    }
-
-    let mut samples_us = Vec::with_capacity(chunks);
-    for _ in 0..chunks {
-        let start = Instant::now();
-        let s = Arc::clone(&snapshot);
-        black_box(s.ready);
-        black_box(&s.default_model);
-        black_box(s.default_model_text.as_str());
-        black_box(s.models.as_slice());
-        black_box(s.agents.as_slice());
-        black_box(s.thread_id.as_str());
-        samples_us.push(start.elapsed().as_secs_f64() * 1_000_000.0);
-    }
-
-    for i in 0..20 {
-        let caching = (i % 2) == 0;
-        black_box((caching, snapshot.ready, snapshot.models.len()));
-    }
-    assert_eq!(path_scans.load(Ordering::SeqCst), 0);
-    let _ = fs::remove_dir_all(&dir);
-
-    let dist = distribution_of(samples_us);
-    println!(
-        "{name}: p50={:.4} us  p95={:.4} us  (pathScans=0)",
         dist.p50, dist.p95
     );
     BenchEntry {
@@ -422,9 +351,6 @@ fn main() {
     }
     if wants("ai.inline.translate_50k") {
         results.push(bench_translate("ai.inline.translate_50k", 50_000, 1));
-    }
-    if wants("ai.agent.stream_1k_chunks") {
-        results.push(bench_agent_discovery("ai.agent.stream_1k_chunks", 1_000));
     }
 
     if let Some(path) = report_path {

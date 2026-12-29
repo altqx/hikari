@@ -1,6 +1,6 @@
 use hikari_hotkeys::{
-    changes_repository, hotkey_actions, hotkey_id_of, hotkey_name, hotkey_window_name,
-    hotkey_window_of, is_retired_hotkey,
+    changes_repository, hotkey_actions, hotkey_id_of, hotkey_name, hotkey_window_of,
+    is_retired_hotkey,
 };
 use serde_json::{Map, Value, json};
 
@@ -77,7 +77,9 @@ pub(crate) fn op_commands_list(host: &ApiHost<'_>, params: &Value) -> ApiResult 
         let Some(name) = hotkey_name(action.id).filter(|_| !is_retired_hotkey(action.id)) else {
             continue;
         };
-        let window_name = hotkey_window_name(hotkey_window_of(action.id)).to_ascii_lowercase();
+        let window_name = hotkey_window_of(action.id)
+            .display_name()
+            .to_ascii_lowercase();
         if window.is_some_and(|window| window != window_name) || !matches(action.symbol, name) {
             continue;
         }

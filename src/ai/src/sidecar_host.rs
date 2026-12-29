@@ -7,7 +7,7 @@ use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::ffi::OsString;
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, Weak};
@@ -73,7 +73,6 @@ const API_CALL_METHOD: &str = "_hikari/api.call";
 const CANCEL_REQUEST_METHOD: &str = "$/cancel_request";
 pub const SWARM_EVENT_METHOD: &str = "_hikari/swarm.event";
 pub const SWARM_COMMAND_METHOD: &str = "_hikari/swarm.command";
-pub const SWARM_SNAPSHOT_METHOD: &str = "_hikari/swarm.snapshot";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SidecarState {
@@ -160,7 +159,6 @@ pub struct SidecarOptions {
     pub max_outstanding: usize,
     pub max_outstanding_bytes: usize,
     pub max_message_bytes: usize,
-    pub max_diagnostic_bytes: usize,
     pub crash_limit: usize,
     pub crash_window_ms: u64,
     pub first_backoff_ms: u64,
@@ -182,7 +180,6 @@ impl Default for SidecarOptions {
             max_outstanding: 64,
             max_outstanding_bytes: 16 << 20,
             max_message_bytes: 64 << 20,
-            max_diagnostic_bytes: 64 << 10,
             crash_limit: 3,
             crash_window_ms: 60_000,
             first_backoff_ms: 500,
@@ -412,7 +409,6 @@ struct HostState {
     handlers: HashMap<String, SidecarRequestHandler>,
     incoming: HashMap<String, Arc<SidecarRequest>>,
     crashes: VecDeque<Instant>,
-    diagnostics: Vec<u8>,
     process: Option<ActiveProcess>,
     last_shutdown_killed: bool,
     on_notification: Option<NotificationHandler>,
@@ -648,7 +644,6 @@ impl AiSidecarHost {
                 handlers: HashMap::new(),
                 incoming: HashMap::new(),
                 crashes: VecDeque::new(),
-                diagnostics: Vec::new(),
                 process: None,
                 last_shutdown_killed: false,
                 on_notification: None,
@@ -697,15 +692,6 @@ impl AiSidecarHost {
 
     pub fn outstanding(&self) -> usize {
         self.core.state.lock().expect("host mutex").pending.len()
-    }
-
-    pub fn diagnostics(&self) -> Vec<u8> {
-        self.core
-            .state
-            .lock()
-            .expect("host mutex")
-            .diagnostics
-            .clone()
     }
 
     pub fn process_id(&self) -> Option<u32> {
@@ -1028,7 +1014,6 @@ impl HostCore {
             if st.dropped || st.generation != generation || st.state != SidecarState::Starting {
                 return;
             }
-            st.diagnostics.clear();
             std::mem::take(&mut st.incoming)
         };
         for req in incoming.into_values() {
@@ -1067,7 +1052,7 @@ impl HostCore {
             handle,
             stdin,
             stdout,
-            stderr,
+            mut stderr,
         } = match started {
             Ok(started) => started,
             Err(err) => {
@@ -1079,33 +1064,9 @@ impl HostCore {
         let pid = handle.id();
         let child_arc: ChildSlot = Arc::new(Mutex::new(Some(handle)));
 
-        let stderr_reader = {
-            let mut stderr_pipe = stderr;
-            let weak_err = Arc::downgrade(self);
-            let max_diag = self.options.max_diagnostic_bytes;
-            thread::spawn(move || {
-                let mut buf = [0u8; 4096];
-                loop {
-                    match stderr_pipe.read(&mut buf) {
-                        Ok(0) | Err(_) => break,
-                        Ok(n) => {
-                            let Some(core_err) = weak_err.upgrade() else {
-                                break;
-                            };
-                            let mut st = core_err.state.lock().expect("host mutex");
-                            if st.dropped {
-                                break;
-                            }
-                            st.diagnostics.extend_from_slice(&buf[..n]);
-                            if st.diagnostics.len() > max_diag {
-                                let drain = st.diagnostics.len() - max_diag;
-                                st.diagnostics.drain(..drain);
-                            }
-                        }
-                    }
-                }
-            })
-        };
+        let stderr_reader = thread::spawn(move || {
+            let _ = io::copy(&mut stderr, &mut io::sink());
+        });
 
         let init_msg = {
             let mut st = self.state.lock().expect("host mutex");
@@ -1194,25 +1155,12 @@ impl HostCore {
                 return;
             }
         }
-        self.process_gone(generation);
+        self.lose(generation, "the sidecar exited".to_owned());
     }
 
     fn receive_line(self: &Arc<Self>, generation: u64, line: &[u8]) {
-        let Ok(message) = serde_json::from_slice::<Value>(line) else {
-            self.lose(
-                generation,
-                "the sidecar wrote a line that isn't JSON-RPC".to_owned(),
-            );
-            return;
-        };
-        let Some(obj) = message.as_object() else {
-            self.lose(
-                generation,
-                "the sidecar wrote a line that isn't JSON-RPC".to_owned(),
-            );
-            return;
-        };
-        if obj.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
+        let message: Value = serde_json::from_slice(line).unwrap_or_default();
+        if message.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
             self.lose(
                 generation,
                 "the sidecar wrote a line that isn't JSON-RPC".to_owned(),
@@ -1220,9 +1168,9 @@ impl HostCore {
             return;
         }
 
-        let id = obj.get("id");
-        if let Some(method) = obj.get("method").and_then(Value::as_str) {
-            let params = obj.get("params").cloned().unwrap_or(Value::Null);
+        let id = message.get("id");
+        if let Some(method) = message.get("method").and_then(Value::as_str) {
+            let params = message.get("params").cloned().unwrap_or(Value::Null);
             if let Some(req_id) = id {
                 self.receive_request(generation, req_id.clone(), method, params);
                 return;
@@ -1284,7 +1232,7 @@ impl HostCore {
             );
             return;
         };
-        if obj.get("result").is_none() && obj.get("error").is_none() {
+        if message.get("result").is_none() && message.get("error").is_none() {
             self.lose(
                 generation,
                 "the sidecar wrote a message that is neither request nor response".to_owned(),
@@ -1861,17 +1809,6 @@ impl HostCore {
         for handler in handlers {
             handler();
         }
-    }
-
-    fn process_gone(self: &Arc<Self>, generation: u64) {
-        let is_stopping = {
-            let st = self.state.lock().expect("host mutex");
-            st.generation == generation && st.state == SidecarState::Stopping
-        };
-        if is_stopping {
-            return;
-        }
-        self.lose(generation, "the sidecar exited".to_owned());
     }
 
     fn shutdown(&self) {

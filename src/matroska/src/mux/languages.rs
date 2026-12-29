@@ -156,11 +156,6 @@ pub fn canonical_language_tag(tag: &str) -> Option<String> {
     Some(out.join("-"))
 }
 
-/// Returns whether `tag` is a valid non-empty BCP 47 language tag recognised by MKVToolNix.
-pub fn is_valid_bcp47_language(tag: &str) -> bool {
-    canonical_language_tag(tag).is_some()
-}
-
 /// ISO 639-1 and ISO 639-2 languages recognised by MKVToolNix (plus `cmn` and `yue`).
 pub const LANGUAGES: &[LanguageEntry] = &[
     LanguageEntry {

@@ -1,33 +1,13 @@
 use std::collections::BTreeSet;
-use std::fs;
-use std::path::PathBuf;
 
 use hikari_ass::load_ass;
-use hikari_document::{Command, CommandRefusal, DocumentSession, Selection};
+use hikari_document::{CommandRefusal, DocumentSession, Selection};
 use hikari_seams::{TextExtents, TextMeasurePort, TextMeasureStyle};
-use hikari_subtitle::{Line, LineId, SharedLine};
+use hikari_subtitle::{Line, LineId};
 use hikari_visual_tools::{
-    Family, Gesture, HandleColours, IntRect, LegacyTimebase, PointF, PointerShape, RotationXYTool,
-    RotationZTool, ScaleTool, SourceGeometry, ToolNotice, ToolValue, ValueEdit, VideoView,
-    VisualHost, VisualTool, family_info,
+    Gesture, LegacyTimebase, RotationXYTool, RotationZTool, ScaleTool, SourceGeometry, ToolValue,
+    ValueEdit, VideoView, VisualHost, VisualTool,
 };
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .to_path_buf()
-}
-
-fn load_session(text: &str) -> DocumentSession {
-    DocumentSession::from_loaded(load_ass(text.as_bytes()))
-}
-
-fn ids(s: &DocumentSession) -> Vec<LineId> {
-    s.document().lines().map(|l| l.id).collect()
-}
 
 fn line_of(s: &DocumentSession, id: LineId) -> &Line {
     s.document().line(id).unwrap()
@@ -50,7 +30,7 @@ impl TextMeasurePort for FixedMeasure {
     }
 }
 
-struct TestHost<'a> {
+struct TestHost {
     v: VideoView,
     s: Option<DocumentSession>,
     g: Option<Gesture>,
@@ -58,18 +38,11 @@ struct TestHost<'a> {
     time: i64,
     base: LegacyTimebase,
     fixed_measure: FixedMeasure,
-    measure_port: Option<&'a dyn TextMeasurePort>,
     caret: (usize, usize),
-    logged: Vec<ToolNotice>,
-    history: Vec<String>,
-    sent: Vec<String>,
-    refuse: Option<CommandRefusal>,
     needs_reset: bool,
-    pointer_shape: PointerShape,
-    handle_colours: HandleColours,
 }
 
-impl Default for TestHost<'_> {
+impl Default for TestHost {
     fn default() -> Self {
         Self {
             v: VideoView::default(),
@@ -79,20 +52,13 @@ impl Default for TestHost<'_> {
             time: 0,
             base: LegacyTimebase::default(),
             fixed_measure: FixedMeasure,
-            measure_port: None,
             caret: (0, 0),
-            logged: Vec::new(),
-            history: Vec::new(),
-            sent: Vec::new(),
-            refuse: None,
             needs_reset: false,
-            pointer_shape: PointerShape::Arrow,
-            handle_colours: HandleColours::default(),
         }
     }
 }
 
-impl VisualHost for TestHost<'_> {
+impl VisualHost for TestHost {
     fn view(&self) -> &VideoView {
         &self.v
     }
@@ -135,30 +101,10 @@ impl VisualHost for TestHost<'_> {
 
     fn commit_gesture(&mut self) -> Result<(), CommandRefusal> {
         let g = self.g.take().ok_or(CommandRefusal::Invalid)?;
-        let name = String::from_utf8_lossy(g.history()).into_owned();
-        let action = if name == family_info(Family::Scale).history {
-            "40".to_owned()
-        } else if name == family_info(Family::RotationZ).history {
-            "41".to_owned()
-        } else if name == family_info(Family::RotationXY).history {
-            "42".to_owned()
-        } else {
-            name
-        };
-        let active = self.active_line();
-        let several = !(g.targets().len() == 1 && active == Some(g.targets()[0]));
-        if let Some(r) = self.refuse.take() {
-            return Err(r);
-        }
         let session = self.s.as_mut().ok_or(CommandRefusal::Invalid)?;
         let steps = session.history_size();
         let res = g.commit(session);
         if session.history_size() > steps {
-            if several {
-                self.history.push(format!("dummy {action}"));
-            } else {
-                self.sent.push(action);
-            }
             self.needs_reset = true;
         }
         res
@@ -183,7 +129,7 @@ impl VisualHost for TestHost<'_> {
     }
 
     fn text_measure(&self) -> Option<&dyn TextMeasurePort> {
-        Some(self.measure_port.unwrap_or(&self.fixed_measure))
+        Some(&self.fixed_measure)
     }
 
     fn editor_selection(&self) -> (usize, usize) {
@@ -193,307 +139,22 @@ impl VisualHost for TestHost<'_> {
     fn set_editor_selection(&mut self, from: usize, to: usize) {
         self.caret = (from, to);
     }
-
-    fn log(&mut self, notice: ToolNotice) {
-        self.logged.push(notice);
-    }
-
-    fn handle_colours(&self) -> HandleColours {
-        self.handle_colours
-    }
-
-    fn pointer_shape(&self) -> PointerShape {
-        self.pointer_shape
-    }
-
-    fn set_pointer_shape(&mut self, shape: PointerShape) {
-        self.pointer_shape = shape;
-    }
 }
 
-fn ass_time(ms: i32) -> String {
-    let cs = ms / 10;
-    format!(
-        "{}:{:02}:{:02}.{:02}",
-        cs / 360000,
-        (cs / 6000) % 60,
-        (cs / 100) % 60,
-        cs % 100
-    )
-}
-
-#[derive(Clone, Default)]
-struct CaseStyle {
-    name: String,
-    fontname: String,
-    fontsize: String,
-    scale_x: String,
-    scale_y: String,
-    spacing: String,
-    angle: String,
-    outline: String,
-    shadow: String,
-    alignment: String,
-    margin_l: String,
-    margin_r: String,
-    margin_v: String,
-    bold: bool,
-    italic: bool,
-}
-
-impl CaseStyle {
-    fn line(&self) -> String {
-        format!(
-            "Style: {},{},{},&H00FFFFFF,&H00000000,&H00FF0000,&H00000000,{},{},0,0,{},{},{},{},0,{},{},{},{},{},{},1",
-            self.name,
-            self.fontname,
-            self.fontsize,
-            if self.bold { "-1" } else { "0" },
-            if self.italic { "-1" } else { "0" },
-            self.scale_x,
-            self.scale_y,
-            self.spacing,
-            self.angle,
-            self.outline,
-            self.shadow,
-            self.alignment,
-            self.margin_l,
-            self.margin_r,
-            self.margin_v
-        )
-    }
-}
-
-#[derive(Clone, Default)]
-struct Case {
-    name: String,
-    client_w: i32,
-    client_h: i32,
-    panel: i32,
-    frame: SourceGeometry,
-    view_zoom: Vec<String>,
-    rect: IntRect,
-    zoom_move: PointF,
-    zoom_scale: PointF,
-    script_w: i32,
-    script_h: i32,
-    time: i64,
-    fps: f64,
-    tl: bool,
-    styles: Vec<CaseStyle>,
-    lines: Vec<String>,
-    translations: Vec<String>,
-    active: usize,
-    select: Vec<usize>,
-    caret_from: usize,
-    caret_to: usize,
-    ops: Vec<String>,
-}
-
-fn read_cases_from(rel_path: &str) -> Vec<Case> {
-    let raw = fs::read_to_string(repo_root().join(rel_path)).unwrap();
-    let mut out = Vec::new();
-    let mut c = Case {
-        zoom_scale: PointF::new(1.0, 1.0),
-        ..Case::default()
-    };
-    let mut in_ops = false;
-    for text in raw.lines() {
-        let mut tokens = text.split_whitespace();
-        let Some(key) = tokens.next() else {
-            continue;
-        };
-        if key.starts_with('#') {
-            continue;
-        }
-        if key == "case" {
-            c = Case {
-                name: tokens.next().unwrap_or("").to_owned(),
-                zoom_scale: PointF::new(1.0, 1.0),
-                ..Case::default()
-            };
-            in_ops = false;
-        } else if key == "end" {
-            out.push(c.clone());
-        } else if key == "tool" || in_ops {
-            in_ops = true;
-            c.ops.push(text.to_owned());
-        } else if key == "client" {
-            c.client_w = tokens.next().unwrap().parse().unwrap();
-            c.client_h = tokens.next().unwrap().parse().unwrap();
-            c.panel = tokens.next().unwrap().parse().unwrap();
-        } else if key == "frame" {
-            c.frame.width = tokens.next().unwrap().parse().unwrap();
-            c.frame.height = tokens.next().unwrap().parse().unwrap();
-            c.frame.sar_num = tokens.next().unwrap().parse().unwrap();
-            c.frame.sar_den = tokens.next().unwrap().parse().unwrap();
-        } else if key == "viewzoom" {
-            c.view_zoom.push(text.to_owned());
-        } else if key == "rect" {
-            c.rect.left = tokens.next().unwrap().parse().unwrap();
-            c.rect.top = tokens.next().unwrap().parse().unwrap();
-            c.rect.right = tokens.next().unwrap().parse().unwrap();
-            c.rect.bottom = tokens.next().unwrap().parse().unwrap();
-        } else if key == "zoom" {
-            c.zoom_move.x = tokens.next().unwrap().parse().unwrap();
-            c.zoom_move.y = tokens.next().unwrap().parse().unwrap();
-            c.zoom_scale.x = tokens.next().unwrap().parse().unwrap();
-            c.zoom_scale.y = tokens.next().unwrap().parse().unwrap();
-        } else if key == "script" {
-            c.script_w = tokens.next().unwrap().parse().unwrap();
-            c.script_h = tokens.next().unwrap().parse().unwrap();
-        } else if key == "time" {
-            c.time = tokens.next().unwrap().parse().unwrap();
-        } else if key == "fps" {
-            c.fps = tokens.next().unwrap().parse().unwrap();
-        } else if key == "tlmode" {
-            c.tl = true;
-        } else if key == "style" {
-            c.styles.push(CaseStyle {
-                name: tokens.next().unwrap().to_owned(),
-                fontname: "Garamond".to_owned(),
-                fontsize: tokens.next().unwrap().to_owned(),
-                scale_x: tokens.next().unwrap().to_owned(),
-                scale_y: tokens.next().unwrap().to_owned(),
-                spacing: "0".to_owned(),
-                angle: tokens.next().unwrap().to_owned(),
-                outline: tokens.next().unwrap().to_owned(),
-                shadow: tokens.next().unwrap().to_owned(),
-                alignment: tokens.next().unwrap().to_owned(),
-                margin_l: tokens.next().unwrap().to_owned(),
-                margin_r: tokens.next().unwrap().to_owned(),
-                margin_v: tokens.next().unwrap().to_owned(),
-                bold: false,
-                italic: false,
-            });
-        } else if key == "stylefont" {
-            let bold: i32 = tokens.next().unwrap().parse().unwrap();
-            let italic: i32 = tokens.next().unwrap().parse().unwrap();
-            let spacing = tokens.next().unwrap().to_owned();
-            let mut parts = text.splitn(5, char::is_whitespace);
-            let _ = parts.next();
-            let _ = parts.next();
-            let _ = parts.next();
-            let _ = parts.next();
-            let fontname = parts.next().unwrap_or("").trim().to_owned();
-            let st = c.styles.last_mut().unwrap();
-            st.bold = bold != 0;
-            st.italic = italic != 0;
-            st.spacing = spacing;
-            st.fontname = fontname;
-        } else if key == "line" {
-            let bar = text.find('|').unwrap();
-            let mut hdr = text[..bar].split_whitespace();
-            let _ = hdr.next();
-            let start: i32 = hdr.next().unwrap().parse().unwrap();
-            let end: i32 = hdr.next().unwrap().parse().unwrap();
-            let style = hdr.next().unwrap().to_owned();
-            let ml: i32 = hdr.next().unwrap().parse().unwrap();
-            let mr: i32 = hdr.next().unwrap().parse().unwrap();
-            let mv: i32 = hdr.next().unwrap().parse().unwrap();
-            let comment: i32 = hdr.next().unwrap().parse().unwrap();
-            let after_bar = &text[bar + 1..];
-            let (body, tl_text) = match after_bar.find('|') {
-                Some(bar2) => (&after_bar[..bar2], &after_bar[bar2 + 1..]),
-                None => (after_bar, ""),
-            };
-            c.translations.push(tl_text.to_owned());
-            c.lines.push(format!(
-                "{}0,{},{},{},,{},{},{},,{body}",
-                if comment != 0 {
-                    "Comment: "
-                } else {
-                    "Dialogue: "
-                },
-                ass_time(start),
-                ass_time(end),
-                style,
-                ml,
-                mr,
-                mv
-            ));
-        } else if key == "active" {
-            c.active = tokens.next().unwrap().parse().unwrap();
-        } else if key == "select" {
-            for t in tokens {
-                c.select.push(t.parse().unwrap());
-            }
-        } else if key == "caret" {
-            c.caret_from = tokens.next().unwrap().parse().unwrap();
-            c.caret_to = tokens.next().unwrap().parse().unwrap();
-        }
-    }
-    out
-}
-
-fn read_cases() -> Vec<Case> {
-    read_cases_from("tests/fixtures/legacy-cases/inputs/visual-t3-cases.txt")
-}
-
-fn case_named(name: &str) -> Case {
-    read_cases()
-        .into_iter()
-        .find(|c| c.name == name)
-        .unwrap_or_else(|| panic!("no case {name}"))
-}
-
-fn set_up(host: &mut TestHost<'_>, c: &Case) {
-    host.v.set_client(c.client_w, c.client_h, c.panel);
-    host.v.set_script(c.script_w, c.script_h);
-    host.v.open(c.frame);
-    for op in &c.view_zoom {
-        let mut tokens = op.split_whitespace();
-        let _kind = tokens.next();
-        let percent: f32 = tokens.next().unwrap().parse().unwrap();
-        let x: i32 = tokens.next().unwrap().parse().unwrap();
-        let y: i32 = tokens.next().unwrap().parse().unwrap();
-        host.v.zoom_at(percent, x, y);
-        host.v.refresh_tool_transform();
-    }
-    let mut script = format!(
-        "[Script Info]\nScriptType: v4.00+\nPlayResX: {}\nPlayResY: {}\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
-        c.script_w, c.script_h
+fn set_up(host: &mut TestHost, text: &str) {
+    host.v.set_client(640, 400, 40);
+    host.v.set_script(1920, 1080);
+    host.v.open(SourceGeometry {
+        width: 1280,
+        height: 720,
+        sar_num: 0,
+        sar_den: 1,
+    });
+    let script = format!(
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Garamond,40,&H00FFFFFF,&H00000000,&H00FF0000,&H00000000,0,0,0,0,100,100,0,0,0,2,2,2,20,20,20,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{text}\n"
     );
-    for s in &c.styles {
-        script.push_str(&s.line());
-        script.push('\n');
-    }
-    script.push_str(
-        "\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
-    );
-    for l in &c.lines {
-        script.push_str(l);
-        script.push('\n');
-    }
-    let mut session = load_session(&script);
-    let all = ids(&session);
-    assert_eq!(all.len(), c.lines.len());
-    let rev = session.revision();
-    let tl = c.tl;
-    let translations = c.translations.clone();
-    let touches: BTreeSet<LineId> = all.iter().copied().collect();
-    let all_clone = all.clone();
-    assert!(
-        session
-            .run(Command::new("set up", rev, touches, false, move |d| {
-                if tl {
-                    d.set_script_info(b"TLMode", b"Yes".to_vec());
-                }
-                for (i, id) in all_clone.iter().enumerate() {
-                    let Some(existing) = d.line(*id) else {
-                        return false;
-                    };
-                    let mut updated = (**existing).clone();
-                    updated.set_translation(translations[i].as_bytes().to_vec());
-                    if !d.replace_line(SharedLine::new(updated)) {
-                        return false;
-                    }
-                }
-                true
-            }))
-            .is_ok()
-    );
-    let active = all[c.active];
+    let mut session = DocumentSession::from_loaded(load_ass(script.as_bytes()));
+    let active = session.document().lines().next().unwrap().id;
     session.set_selection(Selection {
         active: Some(active),
         selected: BTreeSet::from([active]),
@@ -501,20 +162,12 @@ fn set_up(host: &mut TestHost<'_>, c: &Case) {
         extent: None,
     });
     host.s = Some(session);
-    host.targets.clear();
-    if c.select.is_empty() {
-        host.targets.push(active);
-    } else {
-        for &i in &c.select {
-            host.targets.push(all[i]);
-        }
-    }
-    host.time = c.time;
-    host.base = LegacyTimebase::new(Vec::new(), c.fps);
-    host.caret = (c.caret_from, c.caret_to);
+    host.targets.push(active);
+    host.time = 1500;
+    host.base = LegacyTimebase::new(Vec::new(), 25.0);
 }
 
-fn flush_host_reset(tool: &mut dyn VisualTool, host: &mut TestHost<'_>) {
+fn flush_host_reset(tool: &mut dyn VisualTool, host: &mut TestHost) {
     if host.needs_reset {
         host.needs_reset = false;
         if !tool.keeps_state_after_commit() {
@@ -523,7 +176,7 @@ fn flush_host_reset(tool: &mut dyn VisualTool, host: &mut TestHost<'_>) {
     }
 }
 
-fn text_of(host: &TestHost<'_>) -> String {
+fn text_of(host: &TestHost) -> String {
     String::from_utf8_lossy(&line_of(host.s.as_ref().unwrap(), host.active_line().unwrap()).text)
         .into_owned()
 }
@@ -537,13 +190,13 @@ fn value_of(tool: &dyn VisualTool, host: &dyn VisualHost, name: &str) -> ToolVal
 
 #[test]
 fn typed_and_scrubbed_values_are_one_step_each() {
-    let escape = |host: &mut TestHost<'_>, tool: &mut dyn VisualTool| {
+    let escape = |host: &mut TestHost, tool: &mut dyn VisualTool| {
         host.cancel_gesture();
         tool.reset(host);
     };
     {
         let mut host = TestHost::default();
-        set_up(&mut host, &case_named("scale-width-left-drag"));
+        set_up(&mut host, "{\\pos(960,540)}Hello");
         let mut tool = ScaleTool::default();
         tool.set_toggled(6, None);
         tool.selected(&mut host);
@@ -586,7 +239,7 @@ fn typed_and_scrubbed_values_are_one_step_each() {
     }
     {
         let mut host = TestHost::default();
-        set_up(&mut host, &case_named("rotz-drag"));
+        set_up(&mut host, "{\\pos(960,540)}Turn");
         let mut tool = RotationZTool::default();
         tool.set_toggled(0, None);
         tool.selected(&mut host);
@@ -619,7 +272,7 @@ fn typed_and_scrubbed_values_are_one_step_each() {
     }
     {
         let mut host = TestHost::default();
-        set_up(&mut host, &case_named("rotxy-left-right-middle"));
+        set_up(&mut host, "{\\pos(960,540)\\frx10}Tilt");
         let mut tool = RotationXYTool::default();
         tool.set_toggled(0, None);
         tool.selected(&mut host);

@@ -34,12 +34,10 @@ use super::tier_chip::TierChip;
 use super::tooltip::with_tooltip;
 use crate::adapters::I18nEntity;
 
-/// The frame's border, which qt-final counts in a field's padding.
 const FRAME_WIDTH: f32 = 1.0;
 const COMBO_TEXT_LEFT: f32 = 11.0;
 const COMBO_TEXT_RIGHT: f32 = 29.0;
 
-/// Where a combo box's chevron goes, 8 px from the end of `face`, both drawn at `zoom`.
 fn combo_chevron(face: Bounds<Pixels>, zoom: f32, dir: LayoutDirection) -> Bounds<Pixels> {
     let size = gpui::size(px(10.0 * zoom), px(5.0 * zoom));
     let inset = px(8.0 * zoom);
@@ -293,14 +291,6 @@ impl TextField {
     pub fn align(mut self, align: FieldAlign) -> Self {
         self.align = align;
         self
-    }
-
-    pub fn centred(self, centred: bool) -> Self {
-        self.align(if centred {
-            FieldAlign::Centre
-        } else {
-            FieldAlign::Natural
-        })
     }
 
     /// Replaces the body font, as Qt's `font:` does (`"monospace"` at 12 px in Export's Save to).
@@ -774,7 +764,6 @@ impl ComboPopup {
     }
 }
 
-/// What the list of [`ComboBox::in_own_window`] shows.
 struct ComboList {
     id: ElementId,
     items: Rc<[SharedString]>,
@@ -1016,7 +1005,6 @@ impl ComboBox {
     }
 }
 
-/// Lets a screen reader open and close a list through `set_open`, given whether it is open.
 fn popup_actions(
     face: Stateful<Div>,
     open: bool,
@@ -1292,7 +1280,6 @@ impl RenderOnce for ComboBox {
     }
 }
 
-/// The faint line Fusion draws just inside the border of a focused combo.
 fn combo_glow(colours: &ControlColours) -> Div {
     div()
         .absolute()
@@ -1495,11 +1482,6 @@ impl EditableComboBox {
     }
 
     /// What each row puts in the box, where that isn't the text the list shows.
-    pub fn values(mut self, values: Vec<SharedString>) -> Self {
-        self.values = Some(values.into());
-        self
-    }
-
     pub fn shared_values(mut self, values: Rc<[SharedString]>) -> Self {
         self.values = Some(values);
         self
@@ -2264,7 +2246,7 @@ impl SpinBox {
         });
         let sub = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
             if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
-                this.commit_text(window, cx);
+                this.commit(window, cx);
             }
         });
         Self {
@@ -2359,13 +2341,8 @@ impl SpinBox {
     }
 
     fn step_typed(&mut self, steps: i64, window: &mut Window, cx: &mut Context<Self>) {
-        self.commit_text(window, cx);
+        self.commit(window, cx);
         self.step_by(steps, window, cx);
-    }
-
-    /// Takes the typed text as the value, as QtQuick's `SpinBox` does when its dialog accepts.
-    pub fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.commit_text(window, cx);
     }
 
     fn format_value(&self, value: i64) -> String {
@@ -2380,13 +2357,11 @@ impl SpinBox {
         parse_value(&self.input.read(cx).value(), self.decimals)
     }
 
-    /// Presses a step arrow: takes the focus, so typing goes to this box, and starts QtQuick's
-    /// auto-repeat, 300 ms before the first repeat and 100 ms between them.
     fn hold(&mut self, arrow: SpinArrow, window: &mut Window, cx: &mut Context<Self>) {
         if self.disabled {
             return;
         }
-        self.commit_text(window, cx);
+        self.commit(window, cx);
         let focus = self.input.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
         let repeat = cx.spawn_in(window, async move |this, cx| {
@@ -2418,7 +2393,7 @@ impl SpinBox {
     }
 
     /// Takes the typed text as the value, as Qt does when editing finishes.
-    pub fn commit_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let unread = if self.format.is_some() { 0 } else { self.value };
         let value = self.parse_text(cx).unwrap_or(unread);
         self.set_value(value, window, cx);
@@ -2566,7 +2541,6 @@ impl Render for SpinBox {
     }
 }
 
-/// qt-final `ComboBox`: only the text line itself grows the 24 px box.
 fn combo_box_height(window: &Window, cx: &App) -> f32 {
     CONTROL_HEIGHT.max(label_height(window, cx))
 }
@@ -2711,7 +2685,7 @@ mod tests {
             };
             div().size_full().child(
                 EditableComboBox::new("languages", &self.0, labels)
-                    .values(["it", "ta"].map(Into::into).to_vec())
+                    .shared_values(["it", "ta"].map(Into::into).into())
                     .searchable(details.into(), search)
                     .normalize(|text| Some(text.to_lowercase())),
             )

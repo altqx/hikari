@@ -138,8 +138,6 @@ spelling-failed-to-initialise-the-spellchecker = スペルチェッカーを初�
 # A dictionary's language and region code, as in English (US).
 spelling-text-57cffe9a = { $arg1 }（{ $arg2 }）
 
-spelling-the-edited-line-cannot-be = 現在の行に編集を適用できませんでした。
-
 spelling-proper-nouns = 固有名詞
 
 spelling-names-of-places-organisations-and = 地名、組織名、製品名の標準的な大文字・小文字表記。

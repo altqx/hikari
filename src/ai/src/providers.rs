@@ -723,10 +723,6 @@ impl<C: ConfigStore, K: KeyStore> Providers<C, K> {
         &self.configs
     }
 
-    pub fn configs_mut(&mut self) -> &mut C {
-        &mut self.configs
-    }
-
     pub fn keys(&self) -> &K {
         &self.keys
     }
@@ -743,33 +739,13 @@ impl<C: ConfigStore, K: KeyStore> Providers<C, K> {
         if provider.needs_key && key.is_empty() {
             return Err(SaveError::Key);
         }
-        self.store(provider, Some(key))
-    }
-
-    pub fn update(&mut self, provider: Provider, key: Option<&str>) -> Result<(), SaveError> {
-        if self.config.provider(&provider.id).is_none() {
-            return Err(SaveError::Config);
-        }
-        if let Some(k) = key
-            && k.is_empty()
-            && provider.needs_key
-        {
-            return Err(SaveError::Key);
-        }
-        self.store(provider, key)
-    }
-
-    fn store(&mut self, provider: Provider, key: Option<&str>) -> Result<(), SaveError> {
-        let new_key = key.filter(|k| !k.is_empty());
-        if let Some(secret) = new_key {
-            self.keys
-                .write(&provider.id, secret)
-                .map_err(save_error_of)?;
+        if !key.is_empty() {
+            self.keys.write(&provider.id, key).map_err(save_error_of)?;
         }
         let provider_id = provider.id.clone();
         let existed = self.config.provider(&provider_id).is_some();
-        let placed = self.place(provider, key);
-        if placed.is_err() && new_key.is_some() && !existed {
+        let placed = self.place(provider, Some(key));
+        if placed.is_err() && !key.is_empty() && !existed {
             let _ = self.keys.remove(&provider_id);
         }
         placed
@@ -815,14 +791,6 @@ impl<C: ConfigStore, K: KeyStore> Providers<C, K> {
         self.key_cache.contains_key(provider_id)
     }
 
-    pub fn remove(&mut self, provider_id: &str) -> Result<(), SaveError> {
-        self.forget(provider_id)?;
-        match self.keys.remove(provider_id) {
-            Ok(()) | Err(KeyError::NotFound) => Ok(()),
-            Err(err) => Err(save_error_of(err)),
-        }
-    }
-
     /// Drops the provider and its roles; the caller removes its key from the key store.
     pub(crate) fn forget(&mut self, provider_id: &str) -> Result<(), SaveError> {
         let mut next = self.config.clone();
@@ -834,17 +802,6 @@ impl<C: ConfigStore, K: KeyStore> Providers<C, K> {
         }
         self.key_cache.remove(provider_id);
         Ok(())
-    }
-
-    pub fn sign_out(&mut self, provider_id: &str) -> Result<(), SaveError> {
-        if self.config.provider(provider_id).is_none() {
-            return Ok(());
-        }
-        match self.keys.remove(provider_id) {
-            Ok(()) | Err(KeyError::NotFound) => {}
-            Err(err) => return Err(save_error_of(err)),
-        }
-        self.mark_signed_out(provider_id)
     }
 
     /// Clears the sign-in mark; the caller has already removed the key from the key store.
@@ -876,22 +833,6 @@ impl<C: ConfigStore, K: KeyStore> Providers<C, K> {
         if next.roles.remove(&role).is_none() {
             return true;
         }
-        self.commit(next)
-    }
-
-    pub fn set_capabilities(
-        &mut self,
-        provider_id: &str,
-        model_id: &str,
-        capabilities: Capabilities,
-    ) -> bool {
-        let mut next = self.config.clone();
-        let Some(provider) = next.providers.iter_mut().find(|p| p.id == provider_id) else {
-            return false;
-        };
-        provider
-            .capability_overrides
-            .insert(model_id.to_owned(), capabilities);
         self.commit(next)
     }
 

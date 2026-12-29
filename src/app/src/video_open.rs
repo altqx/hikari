@@ -39,14 +39,12 @@ use crate::window_media::{
 
 const TRACK_QUESTION: &str = "video-audio-track";
 
-/// The audio an opened video comes with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VideoAudio {
     Own,
     KeepLoaded,
 }
 
-/// Whether the user is opening a video, or its tab is being shown again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum OpenedFor {
     User,
@@ -55,7 +53,6 @@ pub(crate) enum OpenedFor {
 
 struct OpeningVideo {
     stop: Arc<AtomicBool>,
-    /// `None` while its tracks are read and chosen; the old video is shown until then.
     indexing: Option<VideoIndexing>,
     opened_for: OpenedFor,
     record_before: Option<(DocumentId, TabMedia)>,
@@ -76,7 +73,6 @@ struct VideoOpening {
 #[derive(Default)]
 struct FirstVideoFullScreen(bool);
 
-/// The next video shown in `window` goes to full screen with the typesetting tools.
 pub(crate) fn full_screen_on_first_video(window: WindowId, cx: &mut App) {
     set_window_value(window, FirstVideoFullScreen(true), cx);
 }
@@ -106,13 +102,10 @@ pub fn register_video_open_commands(cx: &mut App) {
     });
 }
 
-/// Closes the shown video and opens `path` without blocking the window.
 pub fn open_video(path: PathBuf, cx: &mut App) {
     open_video_then(path, VideoAudio::Own, |_, _| {}, cx);
 }
 
-/// As [`open_video`], then runs `then` once the video is shown. A later open, a cancel or a failure
-/// drops it.
 pub fn open_video_then(
     path: PathBuf,
     audio: VideoAudio,
@@ -163,7 +156,6 @@ fn remembered_video_track(path: &Path, cx: &App) -> Option<i32> {
     media.audio_track.filter(|&track| track >= 0)
 }
 
-/// Opens `path` in place of a video that is already closed.
 pub(crate) fn start_video_open(
     path: PathBuf,
     audio: VideoAudio,
@@ -238,7 +230,6 @@ fn start(
 type Probed = Box<dyn ProbedVideo>;
 type OnShown = Box<dyn FnOnce(VideoSourceMeta, &mut App)>;
 
-/// One open of a video, up to the video being shown.
 struct VideoRequest {
     number: u64,
     window: WindowId,
@@ -258,7 +249,6 @@ impl VideoRequest {
         default_window_state::<VideoOpening>(cx).request == self.number
     }
 
-    /// Asks which audio track the video comes with when the settings don't tell.
     fn choose_track(mut self, probed: Result<Probed, VideoDecodeError>, cx: &mut App) {
         if !self.is_current(cx) {
             return;
@@ -428,7 +418,6 @@ impl VideoRequest {
     }
 }
 
-/// Stops the open that is under way. The old video stays if it is still shown, else none is open.
 pub(crate) fn cancel_video_open(cx: &mut App) -> Option<OpenedFor> {
     let window = media_window(cx);
     let opening = default_window_state::<VideoOpening>(cx);
@@ -445,7 +434,6 @@ pub(crate) fn cancel_video_open(cx: &mut App) -> Option<OpenedFor> {
     Some(stopped.opened_for)
 }
 
-/// Whether a video was asked for and isn't shown yet.
 pub(crate) fn is_opening_video(cx: &App) -> bool {
     window_state::<VideoOpening>(cx).is_some_and(|opening| opening.current.is_some())
 }
@@ -498,7 +486,6 @@ fn show_video_panel(cx: &mut App) {
     });
 }
 
-/// Closes the video that is shown. Its document keeps the record of it.
 pub fn close_shown_video(cx: &mut App) {
     if let Some(live) = live_video(cx) {
         live.close(Instant::now());

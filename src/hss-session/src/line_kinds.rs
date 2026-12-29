@@ -69,7 +69,6 @@ impl<'a> LineKinds<'a> {
 
 const TEMPLATES: &[&str] = &["template", "code", "mixin"];
 
-/// The Styles that templates and graphs in ASS Lines run on.
 struct Templates<'a> {
     every_style: bool,
     styles: HashSet<&'a [u8]>,

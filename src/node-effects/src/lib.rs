@@ -62,18 +62,14 @@ pub use image_source::{
     DecodedImage, FsImageSource, ImageLoadError, ImageSourcePort, MAX_IMAGE_DIMENSION,
     MAX_IMAGE_FILE_BYTES, MAX_IMAGE_PIXELS, decode_image_bytes, format_image_file_hss,
     graph_image_paths, hash_image_bytes, parse_image_file_field, populate_graph_image_hashes,
-    strip_graph_image_hashes, strip_image_file_hash, validate_relative_image_path,
+    strip_image_file_hash, validate_relative_image_path,
 };
-pub use library::{
-    InsertOrigin, NODE_GRAPH_FOLDER, NodeGraphLibrary, plugin_graph_problem,
-    project_node_graph_folder,
-};
+pub use library::{InsertOrigin, NODE_GRAPH_FOLDER, NodeGraphLibrary, project_node_graph_folder};
 pub use presets::{NodeGraphPreset, TypesettingGraph, node_graph_presets, typesetting_graphs};
 pub use tags::{
     MAX_TAG_PRECISION, TagPrecision, TagSpec, TagValueKind, format_tag_alpha, format_tag_colour,
     format_tag_int, format_tag_number, format_tag_value, node_tag_default_value, node_tag_names,
-    node_tag_port_type, node_tag_spec, node_tag_specs, node_tag_value_problem,
-    resolve_tag_decimals, tag_default_decimals,
+    node_tag_port_type, node_tag_spec, node_tag_value_problem, resolve_tag_decimals,
 };
 pub use textures::{
     ImageTraceChannel, ImageTraceConfig, ImageTraceError, ImageTraceLayer, ImageTraceMode,

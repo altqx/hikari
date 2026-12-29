@@ -12,7 +12,8 @@ use hikari_panel_video::{DockVideoResizeSink, install_video_resize_sink};
 use hikari_shell::window_frame::{FrameMode, frame_mode, granted_frame};
 use hikari_shell::{
     ActiveDocumentChanged, CommandRegistry, ForwardedLaunchQueue, ForwardedRequest, I18nHandle,
-    LocaleChanged, WindowRequest, WorkspaceChanged, WorkspaceHandle, is_app_link, shell_window_of,
+    LocaleChanged, WindowRequest, WorkspaceChanged, WorkspaceHandle, is_app_link,
+    shell_window_handle, shell_window_of,
 };
 use hikari_theme::ThemeMetrics;
 use serde_json::Value;
@@ -32,14 +33,12 @@ const APP_ID: &str = "io.github.altqx.HikariSub";
 /// The X11 WM_CLASS class, matching `StartupWMClass` in the desktop file.
 pub(crate) const APP_NAME: &str = "HikariSub";
 
-/// Qt's `SessionWindow` place: the last normal-state geometry and whether the window is maximised.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct WindowPlace {
     pub(crate) geometry: Option<ScreenRect>,
     pub(crate) maximized: bool,
 }
 
-/// Qt's notePlace: the geometry is the last one seen in the normal state.
 fn noted(
     previous: WindowPlace,
     bounds: Bounds<Pixels>,
@@ -74,7 +73,6 @@ fn pixel_bounds(rect: ScreenRect) -> Bounds<Pixels> {
     )
 }
 
-/// The normal-state bounds a saved place opens at. `None` lets the caller centre a default window.
 /// On Wayland only the size comes back, because the compositor places windows.
 fn placed_rect(
     place: &WindowPlace,
@@ -152,9 +150,6 @@ fn expected_margins(frame: FrameMode) -> Margins {
     }
 }
 
-/// Where a window with no saved place opens: Qt's `QPlatformWindow::initialGeometry` centres it if
-/// it is under 8/9 of the screen and puts it in the top left corner otherwise. Here it also shrinks
-/// to a screen it is too big for.
 fn first_rect(screen: ScreenRect, wanted: Size<Pixels>, margins: Margins) -> ScreenRect {
     let room = shrunk(screen, margins);
     let wanted = screen_rect(Bounds::new(point(px(0.0), px(0.0)), wanted));
@@ -172,7 +167,6 @@ fn first_rect(screen: ScreenRect, wanted: Size<Pixels>, margins: Margins) -> Scr
     }
 }
 
-/// The smallest a window at `rect` gets: like Qt's, never larger than its screen has room for.
 fn least_size(rect: ScreenRect, screens: &[ScreenRect], margins: Margins) -> Size<Pixels> {
     let screens = screens.iter().rev();
     match screens.max_by_key(|screen| screen.intersected(rect).area()) {
@@ -181,7 +175,6 @@ fn least_size(rect: ScreenRect, screens: &[ScreenRect], margins: Margins) -> Siz
     }
 }
 
-/// Whether enough of the window's title row is on one screen to drag the window by.
 fn title_row_in_reach(window: ScreenRect, screens: &[ScreenRect]) -> bool {
     const LEAST_WIDTH: i32 = 80;
     let height = ThemeMetrics::TITLE_BAR_HEIGHT as i32;
@@ -204,7 +197,6 @@ pub(crate) fn is_wayland(cx: &App) -> bool {
     }
 }
 
-/// The displays primary first, as Qt's `QGuiApplication::screens()` lists them.
 fn monitors(cx: &App) -> Vec<Rc<dyn PlatformDisplay>> {
     let primary = cx.primary_display().map(|display| display.id());
     let mut displays = cx.displays();
@@ -282,8 +274,6 @@ fn shell_window_options(bounds: WindowBounds, cx: &App) -> WindowOptions {
     }
 }
 
-/// Moves an open shell window to `place`, as Qt's `placeShellWindow` does: out of full screen, the
-/// saved size, the saved position except on Wayland, then maximised if it was.
 pub(crate) fn place_open(window: &mut Window, place: WindowPlace, cx: &mut App) {
     hold_place(window, place, cx);
     let full_screen = window.is_fullscreen();
@@ -461,7 +451,6 @@ fn install(cx: &mut App) {
     }
 }
 
-/// Qt's `keepShellWindowWhole`: brings each window in the normal state whole onto a screen.
 fn keep_windows_whole(cx: &mut App) {
     let screens = screens(cx);
     let Some(&primary) = screens.first() else {
@@ -486,7 +475,6 @@ fn keep_windows_whole(cx: &mut App) {
     }
 }
 
-/// Places an opened window again once the system's frame around it is known.
 fn count_frame(window: &mut Window, cx: &mut App) {
     let margins = frame_margins(window, cx);
     if margins == Margins::default() || window.is_maximized() || window.is_fullscreen() {
@@ -563,7 +551,6 @@ fn close_window(window: Option<&mut Window>, cx: &mut App) {
     }
 }
 
-/// Asks whether the window may close, and saves its panel layout while it is still there.
 fn admit_close(id: WindowId, cx: &mut App) -> bool {
     let admitted = crate::lifecycle::admit_window_close(id, cx);
     if admitted && let Some(shell) = hikari_shell::shell_window_of(id, cx) {
@@ -572,7 +559,6 @@ fn admit_close(id: WindowId, cx: &mut App) -> bool {
     admitted
 }
 
-/// Closes the shell window `shell` once its last tab has moved to another window.
 pub(crate) fn close_emptied(shell: hikari_settings::WindowId, cx: &mut App) {
     if crate::lifecycle::is_close_under_way(cx) {
         crate::lifecycle::after_review(move |cx| close_emptied(shell, cx), cx);
@@ -582,25 +568,19 @@ pub(crate) fn close_emptied(shell: hikari_settings::WindowId, cx: &mut App) {
         .try_global::<WorkspaceHandle>()
         .is_some_and(|ws| ws.0.read(cx).tabs_in(shell).next().is_none());
     if emptied
-        && let Some(handle) = handle_of(shell, cx)
+        && let Some(handle) = shell_window_handle(shell, cx)
         && admit_close(handle.window_id(), cx)
     {
         remove(shell, cx);
     }
 }
 
-/// Closes the shell window `shell` without asking.
 pub(crate) fn remove(shell: hikari_settings::WindowId, cx: &mut App) {
-    if let Some(handle) = handle_of(shell, cx) {
+    if let Some(handle) = shell_window_handle(shell, cx) {
         let _ = handle.update(cx, |_, window, _| window.remove_window());
     }
 }
 
-pub(crate) fn handle_of(shell: hikari_settings::WindowId, cx: &App) -> Option<AnyWindowHandle> {
-    hikari_shell::shell_window_handle(shell, cx)
-}
-
-/// The open shell windows, oldest first.
 pub(crate) fn handles(cx: &App) -> Vec<(hikari_settings::WindowId, AnyWindowHandle)> {
     cx.try_global::<ShellWindows>()
         .map_or_else(Vec::new, |windows| {
@@ -609,14 +589,11 @@ pub(crate) fn handles(cx: &App) -> Vec<(hikari_settings::WindowId, AnyWindowHand
         })
 }
 
-/// The shell window used last, or the newest one.
 pub(crate) fn last_used(cx: &App) -> Option<AnyWindowHandle> {
     cx.try_global::<ShellWindows>()
         .and_then(ShellWindows::active_handle)
 }
 
-/// Opens a full shell window at `place`, or at the size `unplaced` where the system puts it, and
-/// tracks it; `build` creates its root view.
 fn open_at(
     place: WindowPlace,
     unplaced: Size<Pixels>,
@@ -642,7 +619,6 @@ fn show_title(window: &mut Window, cx: &App) {
     window.set_window_title(&title_of(window, cx));
 }
 
-/// The title of the main window `window`, with its own tab and project.
 pub(crate) fn title_of(window: &Window, cx: &App) -> String {
     shell_window_of(window.window_handle().window_id(), cx).map_or_else(
         || APP_NAME.to_owned(),
@@ -731,7 +707,6 @@ fn track(shell: &Entity<ShellWindow>, place: WindowPlace, window: &mut Window, c
     show_title(window, cx);
 }
 
-/// The active window's shell owns the app-wide hosts that act on one window at a time.
 fn adopt_active(shell: &mut ShellWindow, window: &mut Window, cx: &mut App) {
     let id = window.window_handle().window_id();
     with_windows(cx, |windows| windows.last_active = Some(id));
@@ -757,7 +732,6 @@ fn place_of(bounds: WindowBounds) -> WindowPlace {
     }
 }
 
-/// Opens window 0 at `bounds`, or centred at the default size. `build` creates its root view.
 pub(crate) fn open(
     bounds: Option<WindowBounds>,
     cx: &mut App,
@@ -772,7 +746,6 @@ pub(crate) fn open(
     )
 }
 
-/// Opens another full shell window at a saved place, as a restored session does.
 pub(crate) fn open_placed(
     place: WindowPlace,
     cx: &mut App,
@@ -783,7 +756,6 @@ pub(crate) fn open_placed(
     })
 }
 
-/// Opens another shell window of `size`, with the first tab under `pointer` on the screen if given.
 pub(crate) fn open_sized(
     size: Size<Pixels>,
     pointer: Option<Point<Pixels>>,
@@ -817,7 +789,6 @@ pub(crate) fn open_sized(
     })
 }
 
-/// Opens another shell window that takes `request`.
 pub(crate) fn open_for(request: ForwardedRequest, cx: &mut App) {
     open_at(WindowPlace::default(), DEFAULT_SIZE, cx, |window, cx| {
         cx.update_global::<ForwardedLaunchQueue, _>(|queue, _| queue.take_request(request));
@@ -826,19 +797,16 @@ pub(crate) fn open_for(request: ForwardedRequest, cx: &mut App) {
     .detach();
 }
 
-/// Every shell window's place in Qt's `sessionWindows` order: window 0 first, then by opening.
 pub(crate) fn places(cx: &App) -> Vec<WindowPlace> {
     cx.try_global::<ShellWindows>()
         .map(|windows| windows.open.iter().map(|w| w.place).collect())
         .unwrap_or_default()
 }
 
-/// The open shell windows, in the order of [`places`].
 pub(crate) fn shells(cx: &App) -> Vec<hikari_settings::WindowId> {
     handles(cx).into_iter().map(|(shell, _)| shell).collect()
 }
 
-/// Qt's `placeShellWindow` for shell window `k` (0 = the first), if it is open.
 pub(crate) fn place_window(k: usize, place: WindowPlace, cx: &mut App) {
     let handle = cx
         .try_global::<ShellWindows>()
@@ -851,7 +819,6 @@ pub(crate) fn place_window(k: usize, place: WindowPlace, cx: &mut App) {
     }
 }
 
-/// Whether `-n` opens a window up front. With a folder, opening that folder decides instead.
 fn names_only_files(request: &ForwardedRequest) -> bool {
     let mut paths = request
         .files
@@ -861,8 +828,6 @@ fn names_only_files(request: &ForwardedRequest) -> bool {
     paths.peek().is_some() && paths.all(|path| !Path::new(path).is_dir())
 }
 
-/// Routes launches forwarded by a second process: `-n` with files opens them in a new window,
-/// everything else goes to the window used last, which comes to the front.
 pub(crate) fn take_forwarded(requests: Vec<ForwardedRequest>, cx: &mut App) {
     let quitting = is_quitting(cx);
     let mut into_new = false;

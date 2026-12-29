@@ -69,7 +69,7 @@ fn texts_as_the_app_gives_them(files: &[Vec<BenchLine>]) -> Vec<String> {
     out
 }
 
-fn run_scrub_bench(name: &str, keyed: bool) {
+fn run_scrub_bench(name: &str) {
     let files = open_files();
     let mut scrubber = CrashScrubber::new();
     scrubber.set_known_names(Box::new(|| {
@@ -82,7 +82,7 @@ fn run_scrub_bench(name: &str, keyed: bool) {
     let files_for_cb = Arc::clone(&files);
     scrubber.set_known_texts(
         Box::new(move || texts_as_the_app_gives_them(&files_for_cb)),
-        keyed.then(|| Box::new(|| vec![1u64, 1, 0, 2, 1, 0, 3, 1, 0]) as _),
+        Box::new(|| vec![1, 1, 0, 2, 1, 0, 3, 1, 0]),
     );
 
     let mut run_p95_us = Vec::with_capacity(RUNS);
@@ -167,8 +167,7 @@ fn run_menu_i18n_bench() {
 }
 
 fn main() {
-    run_scrub_bench("app.crash_reports.notice_3x10k_lines_keyed", true);
-    run_scrub_bench("app.crash_reports.notice_3x10k_lines_unkeyed", false);
+    run_scrub_bench("app.crash_reports.notice_3x10k_lines_keyed");
     run_keymap_bench();
     run_menu_i18n_bench();
 }

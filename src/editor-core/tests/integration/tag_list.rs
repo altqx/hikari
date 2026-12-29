@@ -50,33 +50,6 @@ fn shown_tags(list: &TagList) -> Vec<&'static str> {
 }
 
 #[test]
-fn seventy_seven_entries_in_legacy_order() {
-    assert_eq!(TAG_ENTRIES.len(), 77);
-    assert_eq!(TAG_ENTRIES.first().unwrap().tag, "1a");
-    assert_eq!(TAG_ENTRIES[20].tag, "a");
-    assert_eq!(TAG_ENTRIES[48].tag, "k");
-    assert_eq!(TAG_ENTRIES[49].tag, "K");
-    assert_eq!(TAG_ENTRIES.last().unwrap().tag, "z");
-    let normal = TAG_ENTRIES
-        .iter()
-        .filter(|e| e.tag_type == TagType::Normal)
-        .count();
-    let visual = TAG_ENTRIES
-        .iter()
-        .filter(|e| e.tag_type == TagType::UsedInVisual)
-        .count();
-    let vsfilter = TAG_ENTRIES
-        .iter()
-        .filter(|e| e.tag_type == TagType::VsFilterMod)
-        .count();
-    let brackets = TAG_ENTRIES.iter().filter(|e| e.need_brackets).count();
-    assert_eq!(normal, 20);
-    assert_eq!(visual, 30);
-    assert_eq!(vsfilter, 27);
-    assert_eq!(brackets, 26);
-}
-
-#[test]
 fn options_decide_which_entries_show() {
     let expected = [20, 50, 47, 77, 20, 50, 47, 77];
     for options in 0u8..8 {

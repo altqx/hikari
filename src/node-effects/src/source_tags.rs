@@ -35,29 +35,6 @@ pub struct SourceTagValues {
     pub has_position: bool,
 }
 
-impl Default for SourceTagValues {
-    fn default() -> Self {
-        Self {
-            position: NodePoint::default(),
-            origin: NodePoint::default(),
-            primary: NodeColour::default(),
-            secondary: NodeColour::default(),
-            outline: NodeColour::default(),
-            back: NodeColour::default(),
-            primary_alpha: 0.0,
-            secondary_alpha: 0.0,
-            outline_alpha: 0.0,
-            back_alpha: 0.0,
-            size: 0.0,
-            scale_x: 100.0,
-            scale_y: 100.0,
-            rotation: 0.0,
-            alignment: 2.0,
-            has_position: false,
-        }
-    }
-}
-
 fn is_karaoke_tag(name: TagName, raw_name: &str) -> bool {
     matches!(
         name,

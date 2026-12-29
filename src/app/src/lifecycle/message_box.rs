@@ -23,14 +23,12 @@ pub(super) enum Severity {
     Error,
 }
 
-/// The button Enter presses.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum DefaultButton {
     Accept,
     Reject,
 }
 
-/// qt-final's `MessageBox.qml` with one or two buttons.
 pub(super) struct Message {
     pub(super) id: &'static str,
     pub(super) severity: Severity,
@@ -71,12 +69,10 @@ fn choose_other(view: &gpui::Entity<MessageView>, cx: &mut App) {
     }
 }
 
-/// Asks over the main window; closing the box answers no.
 pub(super) fn ask(message: Message, answered: Answered, cx: &mut App) {
     open(message, None, answered, cx);
 }
 
-/// As [`ask`], with one more button that runs `then` instead of answering.
 pub(super) fn ask_or(
     message: Message,
     label: SharedString,

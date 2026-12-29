@@ -58,13 +58,6 @@ time-shift-shift = Deslocar
 
 time-shift-apply = Aplicar
 
-time-shift-apply-to-line-s =
-    { $count ->
-        [0] Aplicar a 0 linhas
-        [one] Aplicar a { $count } linha
-       *[other] Aplicar a { $count } linhas
-    }
-
 time-shift-shift-line-s =
     { $count ->
         [0] Deslocar 0 linhas
@@ -196,15 +189,7 @@ time-shift-after = depois
 
 time-shift-start-within = Início dentro de
 
-time-shift-start-within-before = Início dentro de, antes
-
-time-shift-start-within-after = Início dentro de, depois
-
 time-shift-end-within = Fim dentro de
-
-time-shift-end-within-before = Fim dentro de, antes
-
-time-shift-end-within-after = Fim dentro de, depois
 
 time-shift-needs-keyframes = Exige quadros-chave.
 

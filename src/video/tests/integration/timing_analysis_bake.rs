@@ -1073,7 +1073,6 @@ fn synthetic_video_and_timebase(
 #[test]
 fn video_timing_workflow_steps_frames_times_lines_selects_and_undoes() {
     use hikari_video::playback::VideoSession;
-    use hikari_video::sources::resolve_media_associations;
     use hikari_video::timing::zero_it;
 
     let script = concat!(
@@ -1095,16 +1094,6 @@ fn video_timing_workflow_steps_frames_times_lines_selects_and_undoes() {
         "Dialogue: 0,0:00:00.20,0:00:00.30,Default,,0,0,0,,second\r\n",
     );
     let mut session = DocumentSession::from_loaded(load_ass(script.as_bytes()));
-    let assoc = resolve_media_associations(
-        session.document(),
-        "/work/ep1.ass",
-        |p| p == "/work/ep1.mkv",
-        false,
-    );
-    assert_eq!(
-        assoc.video.and_then(|r| r.resolved).as_deref(),
-        Some("/work/ep1.mkv")
-    );
 
     let (decoder, tb) =
         synthetic_video_and_timebase("?dummy:24000/1001:48:320:240:0:0:0:", 24_000.0 / 1001.0);

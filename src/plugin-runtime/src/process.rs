@@ -152,7 +152,7 @@ fn spawn_host(
     );
     let start = ProcessStart {
         program: config.host_binary.clone(),
-        arguments: vec!["--serve".to_owned(), "--bidirectional".to_owned()],
+        arguments: vec!["--serve".to_owned()],
         environment: base_environment(&temp),
         working_directory: Some(config.compiled_dir.clone()),
     };
@@ -420,7 +420,6 @@ enum Unit {
         command: String,
         args: Value,
         via: String,
-        /// An AI tool marked as reading only, which may change nothing while it runs.
         read_tool: bool,
     },
     Event {
@@ -453,7 +452,6 @@ pub fn event_answers_user(name: &str, data: &Value) -> bool {
     )
 }
 
-/// What a service call would change outside the plugin; `None` when it changes nothing.
 fn change_in(request: &ServiceCall) -> Option<&str> {
     match request {
         ServiceCall::ApiCall { operation, .. } | ServiceCall::FilesCall { operation, .. } => {

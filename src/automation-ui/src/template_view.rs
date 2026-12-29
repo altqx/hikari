@@ -40,7 +40,7 @@ use serde_json::{Value, json};
 use crate::template_editor::{
     PANEL_TEMPLATE_EDITOR, TEMPLATE_EDITOR_FOLD_WIDTH, TemplateEditorController, TemplateListRow,
 };
-use crate::template_presets::{EffectParts, TemplateCompletion};
+use crate::template_presets::{EffectParts, TemplateCompletion, has_modifier};
 use crate::template_state::{TemplateEditor, TemplateEditorEvent, TemplateRunProgress};
 
 const SMALLER: TypeRole = TypeRole::pixels_less(1.0, 10.0, FontWeight::NORMAL);
@@ -176,7 +176,6 @@ fn byte_range(text: &str, chars: (usize, usize)) -> Range<usize> {
     byte_at(text, chars.0)..byte_at(text, chars.1)
 }
 
-/// The first line of a Lua message without the chunk names it carries (`[string "…"]:1: `).
 fn without_chunk_names(message: &str) -> String {
     let mut rest = message.lines().next().unwrap_or("");
     let mut out = String::new();
@@ -196,7 +195,6 @@ fn without_chunk_names(message: &str) -> String {
     out + rest
 }
 
-/// `runs` in their theme colours, with a wavy line under `problem`.
 fn text_marks(
     runs: &[SyntaxRun],
     problem: Option<Range<usize>>,
@@ -287,7 +285,6 @@ fn record(anchor: &Anchor) -> impl IntoElement {
     .size_full()
 }
 
-/// A line of text cut off with an ellipsis where its place ends.
 fn line_of(text: impl Into<SharedString>, colour: Colour) -> Div {
     div()
         .min_w_0()
@@ -345,7 +342,6 @@ impl Completion {
     }
 }
 
-/// Everything one frame draws, read from the controller and the document at once.
 struct Shown {
     available: bool,
     editable: bool,
@@ -479,11 +475,9 @@ impl TemplateEditorView {
             cx.subscribe_in(
                 &editor,
                 window,
-                |this, _, event: &TemplateEditorEvent, window, cx| {
-                    if *event == TemplateEditorEvent::Changed {
-                        this.load(window, cx);
-                        cx.notify();
-                    }
+                |this, _, _: &TemplateEditorEvent, window, cx| {
+                    this.load(window, cx);
+                    cx.notify();
                 },
             ),
             cx.subscribe(&effect, |this, state, event: &InputEvent, cx| match event {
@@ -577,7 +571,6 @@ impl TemplateEditorView {
         Some(f(editor.controller(), editor.session(cx)?))
     }
 
-    /// Shows what the controller holds in the fields, keeping the caret where it was.
     fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (effect, layer, text) = self
             .read(cx, |c, s| (c.effect(s), c.layer(s), c.text(s)))
@@ -706,7 +699,6 @@ impl TemplateEditorView {
         true
     }
 
-    /// Whether the selected template can be deleted here. In an `.ass` the Grid does that.
     fn can_delete(&self, cx: &App) -> bool {
         let editor = self.editor.read(cx);
         editor.makes_lines_live()
@@ -822,7 +814,6 @@ impl TemplateEditorView {
         rows
     }
 
-    /// What the template gallery opens with, when it can show this file's karaoke.
     fn gallery_args(&self, cx: &App) -> Option<Value> {
         let commands = cx.try_global::<CommandRegistry>()?;
         let is_live = self.editor.read(cx).makes_lines_live();
@@ -1563,9 +1554,7 @@ impl TemplateEditorView {
             } else {
                 tr(cx, text)
             };
-            let on = self
-                .read(cx, |c, _| c.has_modifier(&shown.effect, word))
-                .unwrap_or(false);
+            let on = has_modifier(&shown.effect, word);
             let keyword = if word == "loop 2" { "loop n" } else { word };
             let view = view.clone();
             let (row, focus) = Self::picker_row(
@@ -1726,10 +1715,6 @@ impl TemplateEditorView {
         .into_any_element()
     }
 
-    fn failing_bounds(&self, range: &Range<usize>, cx: &App) -> Option<Bounds<Pixels>> {
-        self.text.read(cx).range_to_bounds(range)
-    }
-
     // MUST KILL: the band is painted from the last frame's text layout, then again if that moved.
     fn render_failing_lines(
         &self,
@@ -1739,7 +1724,7 @@ impl TemplateEditorView {
     ) -> (AnyElement, AnyElement) {
         let band = rgba(with_opacity(c.danger, 0.18));
         let drawn = Rc::clone(&self.failing_at);
-        drawn.set(self.failing_bounds(&range, cx));
+        drawn.set(self.text.read(cx).range_to_bounds(&range));
         let below = Rc::clone(&drawn);
         let text = self.text.clone();
         let under = canvas(
@@ -2523,7 +2508,6 @@ impl TemplateEditorView {
     }
 }
 
-/// The note under the rows of the New menu.
 struct MenuNote(&'static str);
 
 impl Render for MenuNote {

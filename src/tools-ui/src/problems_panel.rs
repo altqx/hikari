@@ -28,9 +28,7 @@ use hikari_hss_session::{FilePlace, FileProblem, FileProblems, HssBinding};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_line_measures::{MeasureOptions, legacy_cps, measure_line};
 use hikari_node_effects::{bypass_passes, bypassed_nodes, graph_name_of, parse_graph};
-use hikari_seams::{
-    EditorField, ProblemMarker, ProblemSeverity as SeamProblemSeverity, TextOffsetSpace,
-};
+use hikari_seams::{EditorField, ProblemMarker, TextOffsetSpace};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::controls::{
     Button, CheckBox, ControlColours, ScrollBar, Tab, TabBar, ToolButton, label_height, over, rgba,
@@ -79,14 +77,12 @@ use made_problems::include_repairs;
 
 pub const PROBLEMS_PANEL_NAME: &str = "qc_notes";
 const PROBLEMS_DOCK_NAME: &str = "QcNotes";
-pub const QC_NOTES_COMMAND_ID: &str = "GLOBAL_SHOW_QC_NOTES";
 pub const NEXT_QC_NOTE_COMMAND_ID: &str = "GLOBAL_NEXT_QC_NOTE";
 pub const PREVIOUS_QC_NOTE_COMMAND_ID: &str = "GLOBAL_PREVIOUS_QC_NOTE";
 pub const ADD_QC_NOTE_COMMAND_ID: &str = "GLOBAL_ADD_QC_NOTE";
 pub const QUICK_FIX_COMMAND_ID: &str = "GLOBAL_QUICK_FIX";
 /// Shows the Problems page of a `.hss`, or the whole panel for the other formats.
 pub const SHOW_PROBLEMS_COMMAND_ID: &str = "app.hss.show_problems";
-/// Makes a note of a `.hss` out of the active comment Line.
 pub const TURN_INTO_NOTE_COMMAND_ID: &str = "qc_notes.turn_into_note";
 pub const QC_IMPORT_COMMAND_ID: &str = "qc_notes.import";
 pub const QC_IMPORT_CLIPBOARD_COMMAND_ID: &str = "qc_notes.import_clipboard";
@@ -124,11 +120,7 @@ fn fix_menu_row(title: String, source_name: String, fix: usize) -> MenuItem {
 }
 pub const READING_SOURCE: &str = "reading";
 pub const EFFECTS_SOURCE: &str = "effects";
-pub const QC_UNSUPPORTED_REASON: &str =
-    "Only ASS and SSA files can keep QC notes. Save this file as ASS to add notes.";
 
-/// qt-final's `QcNotesController::editable`: the editing document is ASS and is not the
-/// protected reference, so a note can be written into it.
 pub fn add_qc_note_availability(cx: &App) -> CommandAvailability {
     let Some(ws) = cx.try_global::<WorkspaceHandle>() else {
         return CommandAvailability::Disabled(Some("no-open-document"));
@@ -204,7 +196,6 @@ pub(crate) fn qc_delete_all_availability(cx: &App) -> CommandAvailability {
     }
 }
 
-/// Menu rows for the QC notes panel's ⋯ menu.
 pub fn qc_notes_menu_rows() -> Vec<MenuItem> {
     vec![
         MenuItem::command(QC_IMPORT_COMMAND_ID, "qc-notes-import-notes-file-8c5135f4"),
@@ -296,28 +287,6 @@ fn line_problem(line: &Line, severity: ProblemSeverity, code: &str, message: Str
     }
 }
 
-/// Computes reading-limit diagnostics (CPS, line length, line count) for every non-comment line.
-pub fn compute_reading_problems(
-    document: &SubtitleDocument,
-    limits: ReadingLimits,
-    measure: MeasureOptions,
-) -> Vec<Problem> {
-    crate::with_bundled_i18n(|rt| compute_reading_problems_with(document, limits, measure, rt))
-}
-
-/// Computes reading-limit diagnostics localized with `i18n`.
-pub fn compute_reading_problems_with(
-    document: &SubtitleDocument,
-    limits: ReadingLimits,
-    measure: MeasureOptions,
-    i18n: &I18n,
-) -> Vec<Problem> {
-    let lines = document.lines().map(|line| &**line);
-    let mut out = reading_problems_of(lines, document.parts().format, limits, measure, i18n);
-    out.truncate(MOST_PROBLEMS_PER_DOCUMENT);
-    out
-}
-
 fn reading_problems_of<'a>(
     lines: impl Iterator<Item = &'a Line>,
     format: SubtitleFormat,
@@ -400,7 +369,6 @@ struct ReadingSeen {
     problems: Vec<Problem>,
 }
 
-/// Incremental reading-limit problems source synced into [`Problems`].
 #[derive(Default)]
 pub struct ReadingProblemsSource {
     settings: ReadingProblemsSettings,
@@ -429,10 +397,6 @@ impl ReadingProblemsSource {
             entry.read_from = None;
             entry.runs.clear();
         }
-    }
-
-    pub fn sync(&mut self, open: &[(DocumentId, &DocumentSession)], problems: &mut Problems) {
-        crate::with_bundled_i18n(|rt| self.sync_with(open, problems, rt));
     }
 
     pub fn sync_with(
@@ -524,12 +488,6 @@ fn find_json_id_utf16_range(text: &str, path: &str) -> Option<(usize, usize)> {
     Some((utf16_start, utf16_end))
 }
 
-/// Computes `Info` diagnostics for every bypassed node in a `"graph ..."` comment line.
-pub fn compute_graph_line_problems(line: &Line) -> Vec<Problem> {
-    crate::with_bundled_i18n(|rt| compute_graph_line_problems_with(line, rt))
-}
-
-/// Computes bypassed-node diagnostics localized with `i18n`.
 pub fn compute_graph_line_problems_with(line: &Line, i18n: &I18n) -> Vec<Problem> {
     if graph_name_of(line).is_none() {
         return Vec::new();
@@ -590,7 +548,6 @@ struct EffectsSeen {
     problems: Vec<Problem>,
 }
 
-/// Incremental node-effects bypassed-node diagnostic source synced into [`Problems`].
 #[derive(Default)]
 pub struct EffectsProblemsSource {
     seen: BTreeMap<u64, EffectsSeen>,
@@ -606,10 +563,6 @@ impl EffectsProblemsSource {
             entry.read_from = None;
             entry.lines.clear();
         }
-    }
-
-    pub fn sync(&mut self, open: &[(DocumentId, &DocumentSession)], problems: &mut Problems) {
-        crate::with_bundled_i18n(|rt| self.sync_with(open, problems, rt));
     }
 
     pub fn sync_with(
@@ -887,15 +840,15 @@ pub fn severity_from_id(id: &str) -> Option<ProblemSeverity> {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ProblemEntryKind {
     Note,
+    #[default]
     Problem,
     /// A problem in the text of a `.hss` file.
     File,
 }
 
-/// The pages the panel has for a `.hss`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Page {
     Notes,
@@ -913,13 +866,11 @@ impl Page {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ProblemListEntry {
     pub key: String,
-    pub id: String,
     pub kind: ProblemEntryKind,
     pub line_id: Option<LineId>,
-    pub line_index: Option<usize>,
     pub severity: ProblemSeverity,
     pub source: String,
     pub source_name: String,
@@ -967,7 +918,6 @@ pub struct SeverityCountChip {
     pub count: usize,
 }
 
-/// What the list shows was built from this.
 #[derive(PartialEq)]
 struct ListedFrom {
     page: Option<Page>,
@@ -982,7 +932,6 @@ struct ListedFrom {
     severity: Option<ProblemSeverity>,
 }
 
-/// The list's rows and the counts over it, built once per change.
 struct Listed {
     from: ListedFrom,
     entries: Vec<ProblemListEntry>,
@@ -993,7 +942,6 @@ struct Listed {
     problems: usize,
 }
 
-/// Both hold an index into [`Listed::entries`].
 #[derive(Clone, Copy)]
 enum ListedItem {
     Heading(usize),
@@ -1054,7 +1002,6 @@ fn read_notes_file(path: &std::path::Path) -> std::io::Result<Option<Vec<u8>>> {
     Ok(Some(text))
 }
 
-/// The row from 0 of a problem that still matches `document`.
 fn row_of_problem(problem: &Problem, document: &SubtitleDocument) -> Option<usize> {
     let line = document.line(problem.line)?;
     let current = problem.against.is_empty()
@@ -1062,8 +1009,6 @@ fn row_of_problem(problem: &Problem, document: &SubtitleDocument) -> Option<usiz
     current.then(|| document.row(problem.line)).flatten()
 }
 
-/// Unified L3 GPUI Problems & QC Notes panel backed by [`Problems`], [`ReadingProblemsSource`],
-/// [`EffectsProblemsSource`], and [`ProblemsEntity`].
 pub struct ProblemsPanelView {
     focus_handle: FocusHandle,
     list_focus: FocusHandle,
@@ -1100,7 +1045,6 @@ pub struct ProblemsPanelView {
     synced_documents: (Option<DocumentId>, Vec<ReadKey>),
     shown_markers: Vec<ProblemMarker>,
     follow_queued: bool,
-    /// How often the generated Lines of a Document changed or were finished.
     made_changes: u64,
     session_subs: HashMap<DocumentId, Subscription>,
     listed: RefCell<Option<Rc<Listed>>>,
@@ -1241,7 +1185,6 @@ impl ProblemsPanelView {
         });
     }
 
-    /// Keeps the Grid's problem and QC marks current whether or not the panel is shown.
     fn follow_documents(&mut self, cx: &mut Context<Self>) {
         let sessions = self.open_sessions(cx);
         self.session_subs
@@ -1304,40 +1247,6 @@ impl ProblemsPanelView {
         &self.store
     }
 
-    pub fn problems_mut(&mut self) -> &mut Problems {
-        &mut self.store
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn set_problems(
-        &mut self,
-        owner: &str,
-        source: &str,
-        name: &str,
-        document: DocumentId,
-        set: &str,
-        list: Vec<Problem>,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let ok = self.store.set(owner, source, name, document.0, set, list);
-        self.project_active(cx);
-        cx.notify();
-        ok
-    }
-
-    pub fn clear_problems(
-        &mut self,
-        source: &str,
-        document: Option<DocumentId>,
-        set: Option<&str>,
-        cx: &mut Context<Self>,
-    ) -> usize {
-        let removed = self.store.clear(source, document.map(|d| d.0), set);
-        self.project_active(cx);
-        cx.notify();
-        removed
-    }
-
     pub fn sync_sources(&mut self, cx: &mut Context<Self>) {
         self.sync_sources_quietly(cx);
         cx.notify();
@@ -1380,14 +1289,11 @@ impl ProblemsPanelView {
 
     fn project_active(&mut self, cx: &mut App) {
         let painted_elsewhere = external_sources(cx);
-        let (markers, revision) = self
+        let markers = self
             .active_document(cx)
             .map(|(id, session)| {
-                let session = session.read(cx).session();
-                (
-                    problem_markers(&self.store, id, session.document(), &painted_elsewhere),
-                    session.revision(),
-                )
+                let document = session.read(cx).session().document();
+                problem_markers(&self.store, id, document, &painted_elsewhere)
             })
             .unwrap_or_default();
         if markers == self.shown_markers {
@@ -1395,7 +1301,7 @@ impl ProblemsPanelView {
         }
         self.shown_markers.clone_from(&markers);
         self.problems_entity.update(cx, |entity, cx| {
-            entity.replace_source("problems", markers, revision, cx);
+            entity.replace_source("problems", markers, cx);
         });
     }
 
@@ -1410,17 +1316,9 @@ impl ProblemsPanelView {
         self.workspace.read(cx).active_window()
     }
 
-    pub fn severity_filter(&self) -> Option<ProblemSeverity> {
-        self.severity_filter
-    }
-
     pub fn set_severity_filter(&mut self, id: Option<&str>, cx: &mut Context<Self>) {
         self.severity_filter = id.and_then(severity_from_id);
         cx.notify();
-    }
-
-    pub fn source_filter(&self) -> Option<&str> {
-        self.source_filter.as_deref()
     }
 
     pub fn set_source_filter(&mut self, source: Option<&str>, cx: &mut Context<Self>) {
@@ -1430,11 +1328,6 @@ impl ProblemsPanelView {
 
     pub fn qc_sections_visible(&self) -> bool {
         self.source_filter.as_deref().is_none_or(|s| s == QC_SOURCE)
-    }
-
-    pub fn set_chosen_key(&mut self, key: Option<String>, cx: &mut Context<Self>) {
-        self.chosen_key = key;
-        cx.notify();
     }
 
     pub fn chosen_key(&self) -> Option<&str> {
@@ -1578,10 +1471,8 @@ impl ProblemsPanelView {
     fn note_entry(row: QcRow, source_name: &str) -> ProblemListEntry {
         ProblemListEntry {
             key: format!("note:{}", row.index),
-            id: format!("note:{}", row.index),
             kind: ProblemEntryKind::Note,
             line_id: row.line,
-            line_index: row.row.checked_sub(1),
             row: row.row,
             severity: ProblemSeverity::Info,
             source: QC_SOURCE.to_owned(),
@@ -1593,11 +1484,7 @@ impl ProblemsPanelView {
             ms: row.ms,
             time_text: row.time_text,
             done: row.done,
-            fixes: Vec::new(),
-            place: String::new(),
-            file_problem: None,
-            file_note: None,
-            repairs: Vec::new(),
+            ..Default::default()
         }
     }
 
@@ -1617,34 +1504,21 @@ impl ProblemsPanelView {
             Some(place) => place_text(place, around, document, i18n),
             None => i18n.get("qc-notes-whole-file").into_owned(),
         };
-        let key = format!("{FILE_SOURCE}:{index}");
         ProblemListEntry {
-            id: key.clone(),
-            key,
+            key: format!("{FILE_SOURCE}:{index}"),
             kind: ProblemEntryKind::File,
             line_id: nearest.map(|nearest| nearest.line()),
-            line_index: None,
-            row: 0,
             severity: severity_of(found.severity),
             source: FILE_SOURCE.to_owned(),
             source_name: source_name.to_owned(),
             message: sentence(found, found.about.and_then(row), i18n),
-            text: String::new(),
-            section: String::new(),
-            fixes: Vec::new(),
-            note_index: None,
-            ms: 0,
-            time_text: String::new(),
-            done: false,
             place,
             file_problem: Some(index),
-            file_note: None,
             repairs: include_repairs(found),
+            ..Default::default()
         }
     }
 
-    /// qt-final's `ProblemsController::rebuild`: the shown notes and the held problems, ordered by
-    /// row (no line last), notes before problems, then time or column.
     fn list_entries(&self, from: ListedFrom, cx: &App) -> Listed {
         let shows = |source: &str, severity: ProblemSeverity| {
             from.source.as_deref().is_none_or(|s| s == source)
@@ -1739,26 +1613,15 @@ impl ProblemsPanelView {
                     (row + 1, 1, problem.from.unwrap_or(0) as i64),
                     ProblemListEntry {
                         key: held.id.clone(),
-                        id: held.id.clone(),
                         kind: ProblemEntryKind::Problem,
                         line_id: Some(problem.line),
-                        line_index: Some(row),
                         row: row + 1,
                         severity: problem.severity,
                         source: held.source.clone(),
                         source_name: name.to_owned(),
                         message: problem.message.clone(),
-                        text: String::new(),
-                        section: String::new(),
-                        note_index: None,
-                        ms: 0,
-                        time_text: String::new(),
-                        done: false,
-                        place: String::new(),
-                        file_problem: None,
-                        file_note: None,
-                        repairs: Vec::new(),
                         fixes: problem.fixes.iter().map(|f| f.title.clone()).collect(),
+                        ..Default::default()
                     },
                 ));
             });
@@ -2051,12 +1914,6 @@ impl ProblemsPanelView {
             .unwrap_or_else(|| self.line_start(cx).unwrap_or(0).max(0))
     }
 
-    pub fn qc_notes_total(&self, cx: &App) -> usize {
-        self.active_document(cx).map_or(0, |(_, ent)| {
-            document_qc_notes(ent.read(cx).document()).len()
-        })
-    }
-
     fn say(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.qc_message = Some(text.into());
         self.qc_message_task = Some(cx.spawn(async move |this, cx| {
@@ -2071,8 +1928,6 @@ impl ProblemsPanelView {
         cx.notify();
     }
 
-    /// qt-final's `QcNotesController::write`: normalises, sorts by time and stores the notes as
-    /// one undo step, keeping `current` as the note to come back to.
     fn write_qc_notes(
         &mut self,
         notes: Vec<QcNote>,
@@ -2227,7 +2082,6 @@ impl ProblemsPanelView {
         self.write_qc_notes(Vec::new(), "Delete QC notes", None, cx)
     }
 
-    /// qt-final's `QcNotesPanel.deleteAll`: asks first, with Cancel as the default.
     pub(crate) fn delete_all_qc_notes(&mut self, cx: &mut Context<Self>) {
         self.refresh_qc(cx);
         let spec = MessageBoxSpec {
@@ -2334,13 +2188,12 @@ impl ProblemsPanelView {
                 }
             }
             (None, _) => {
-                self.go_to(&entry.id, cx);
+                self.go_to(&entry.key, cx);
             }
         }
         cx.notify();
     }
 
-    /// qt-final's `step`: Previous and Next walk the shown notes from the current one.
     pub fn step_qc_note(&mut self, forward: bool, cx: &mut Context<Self>) -> bool {
         self.refresh_qc(cx);
         let hide_done = self.hide_done(cx);
@@ -2469,7 +2322,6 @@ impl ProblemsPanelView {
         self.qc.sections().into_iter().map(|s| s.name).collect()
     }
 
-    /// qt-final's `QcNotesPanel.startAdding`: opens the add editor at `ms`, or at the add time.
     pub fn start_adding(&mut self, ms: Option<i64>, window: &mut Window, cx: &mut Context<Self>) {
         self.refresh_qc(cx);
         if !self.qc_editable(cx) {
@@ -2596,7 +2448,6 @@ impl ProblemsPanelView {
             .is_some_and(|text| !parse_qc_note_text(text.as_bytes()).is_empty())
     }
 
-    /// qt-final's `QcNotesPanel.importText`: asks Add or Replace when the file already has notes.
     fn import_qc_text(&mut self, text: &[u8], name: &str, cx: &mut Context<Self>) {
         self.refresh_qc(cx);
         let incoming = parse_qc_note_text(text);
@@ -3081,7 +2932,6 @@ impl ProblemsPanelView {
             all.into(),
             self.qc.section.is_empty(),
             c,
-            None,
             cx.listener(|this, _, _, cx| {
                 this.qc.section.clear();
                 this.publish_qc_marks(cx);
@@ -3105,7 +2955,6 @@ impl ProblemsPanelView {
                 format!("{}  {count}", section.name).into(),
                 on,
                 c,
-                None,
                 cx.listener(move |this, _, _, cx| {
                     this.qc.section = if on { String::new() } else { name.clone() };
                     this.publish_qc_marks(cx);
@@ -3400,7 +3249,6 @@ impl ProblemsPanelView {
         }
     }
 
-    /// Tells the list which rows changed, so it stays where it is scrolled to.
     fn follow_list(&mut self, listed: &Rc<Listed>, cx: &App) {
         let editing = self.qc_editing;
         let same = matches!(&self.list_shows, Some((shown, edited))
@@ -3956,8 +3804,6 @@ impl Render for ProblemsPanelView {
     }
 }
 
-/// The one Problems panel, alive from startup so its commands and the Grid's marks don't depend
-/// on the panel being open.
 struct QcNotesPanelHandle(Entity<ProblemsPanelView>);
 
 impl Global for QcNotesPanelHandle {}
@@ -3967,7 +3813,6 @@ pub fn qc_notes_panel(cx: &App) -> Option<Entity<ProblemsPanelView>> {
         .map(|handle| handle.0.clone())
 }
 
-/// The Problems panel, created once the globals it reads are installed.
 pub(crate) fn ensure_qc_notes_panel(cx: &mut App) -> Option<Entity<ProblemsPanelView>> {
     if let Some(panel) = qc_notes_panel(cx) {
         return Some(panel);
@@ -3986,7 +3831,6 @@ pub(crate) fn ensure_qc_notes_panel(cx: &mut App) -> Option<Entity<ProblemsPanel
     Some(panel)
 }
 
-/// Moves to the next or previous shown note, with a notice at the end while the panel is closed.
 pub(crate) fn step_qc_note(forward: bool, cx: &mut App) -> bool {
     let Some(panel) = qc_notes_panel(cx) else {
         return false;
@@ -4007,7 +3851,6 @@ pub(crate) fn step_qc_note(forward: bool, cx: &mut App) -> bool {
     moved
 }
 
-/// Shows the panel, building it on first use, then runs `action` in the window it is in.
 pub(crate) fn in_shown_qc_notes_panel(
     cx: &mut App,
     action: impl FnOnce(&mut ProblemsPanelView, &mut Window, &mut Context<ProblemsPanelView>) + 'static,
@@ -4118,7 +3961,6 @@ impl PanelRegistration for ProblemsPanelRegistration {
             icon: Some("qc-notes".into()),
             preferred_placement: DockPlacement::Right,
             minimum_body_hint: size(px(300.0), px(220.0)),
-            toggle_command: Some(QC_NOTES_COMMAND_ID.into()),
             ..PanelDescriptor::new(PROBLEMS_PANEL_NAME, "qc-notes-problems")
         }
     }
@@ -4133,15 +3975,6 @@ impl PanelRegistration for ProblemsPanelRegistration {
         let entity = ensure_qc_notes_panel(cx)
             .expect("the app installs its workspace, settings, locale and problems before panels");
         DockPanelEntry::new(meta, entity)
-    }
-}
-
-pub const fn seam_severity(severity: ProblemSeverity) -> SeamProblemSeverity {
-    match severity {
-        ProblemSeverity::Error => SeamProblemSeverity::Error,
-        ProblemSeverity::Warning => SeamProblemSeverity::Warning,
-        ProblemSeverity::Info => SeamProblemSeverity::Info,
-        ProblemSeverity::Hint => SeamProblemSeverity::Hint,
     }
 }
 
@@ -4508,13 +4341,18 @@ actor: by hand
         let mut store = Problems::new();
         let mut check = |session: &DocumentSession, settings: &ReadingProblemsSettings| {
             source.set_settings(settings.clone(), &mut store);
-            source.sync(&[(id, session)], &mut store);
             let document = session.document();
-            let fresh = compute_reading_problems(
-                document,
-                reading_limits(document, settings.profile),
-                MeasureOptions::default(),
-            );
+            let mut fresh = crate::with_bundled_i18n(|i18n| {
+                source.sync_with(&[(id, session)], &mut store, i18n);
+                reading_problems_of(
+                    document.lines().map(|line| &**line),
+                    document.parts().format,
+                    reading_limits(document, settings.profile),
+                    MeasureOptions::default(),
+                    i18n,
+                )
+            });
+            fresh.truncate(MOST_PROBLEMS_PER_DOCUMENT);
             let held: Vec<Problem> = store
                 .of(id.0)
                 .into_iter()

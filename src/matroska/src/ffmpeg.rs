@@ -5,6 +5,7 @@ use std::io::{self, Write as _};
 use std::ops::ControlFlow;
 use std::path::{self, Path, PathBuf};
 use std::process::Command;
+use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -272,11 +273,6 @@ pub fn format_ms_timestamp(ms: i64) -> Result<String, FfmpegError> {
     Ok(format!("{hours:02}:{minutes:02}:{seconds:02}.{millis:03}"))
 }
 
-/// Parses one `-progress pipe:1` line into `0..=100` percent for a clip of `duration_ms`.
-pub fn parse_ffmpeg_progress_line(line: &str, duration_ms: i64) -> Option<u8> {
-    parse_ffmpeg_progress_line_with_offset(line, 0, duration_ms)
-}
-
 fn parse_ffmpeg_progress_line_with_offset(
     line: &str,
     start_offset_ms: i64,
@@ -457,161 +453,84 @@ pub fn parse_ffprobe_json(bytes: &[u8]) -> Result<MediaProbe, FfmpegError> {
         code: 0,
         detail: format!("invalid JSON: {e}"),
     })?;
-    let format = root.get("format");
-    let format_name = format
-        .and_then(|f| f.get("format_name"))
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
-    let start_time_ms = format
-        .and_then(|f| f.get("start_time"))
-        .and_then(Value::as_str)
-        .and_then(|s| s.parse::<f64>().ok())
-        .filter(|d| d.is_finite())
-        .map(|s| (s * 1000.0).round() as i64);
-    let duration_ms = format
-        .and_then(|f| f.get("duration"))
-        .and_then(Value::as_str)
-        .and_then(|s| s.parse::<f64>().ok())
-        .filter(|d| d.is_finite() && *d >= 0.0)
-        .map(|s| (s * 1000.0).round() as i64);
-    let size_bytes = format
-        .and_then(|f| f.get("size"))
-        .and_then(Value::as_str)
-        .and_then(|s| s.parse::<u64>().ok());
-    let bit_rate = format
-        .and_then(|f| f.get("bit_rate"))
-        .and_then(Value::as_str)
-        .and_then(|s| s.parse::<u64>().ok());
-    let title = format
-        .and_then(|f| f.get("tags"))
-        .and_then(|t| t.get("title").or_else(|| t.get("TITLE")))
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
+    let format = &root["format"];
 
     let mut streams = Vec::new();
-    for s in root
-        .get("streams")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        let tags = s.get("tags");
-        let disp = s.get("disposition");
-        let fps = s
-            .get("avg_frame_rate")
-            .and_then(Value::as_str)
-            .and_then(parse_fraction)
-            .or_else(|| {
-                s.get("r_frame_rate")
-                    .and_then(Value::as_str)
-                    .and_then(parse_fraction)
-            });
+    for s in root["streams"].as_array().into_iter().flatten() {
         streams.push(ProbedStream {
-            index: s.get("index").and_then(Value::as_u64).unwrap_or(0),
-            codec_type: s
-                .get("codec_type")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned(),
-            codec_name: s
-                .get("codec_name")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned(),
-            language: tags
-                .and_then(|t| t.get("language").or_else(|| t.get("LANGUAGE")))
-                .and_then(Value::as_str)
-                .filter(|v| !v.is_empty())
-                .map(str::to_owned),
-            title: tags
-                .and_then(|t| t.get("title").or_else(|| t.get("TITLE")))
-                .and_then(Value::as_str)
-                .filter(|v| !v.is_empty())
-                .map(str::to_owned),
-            width: s
-                .get("width")
-                .and_then(Value::as_u64)
-                .and_then(|v| u32::try_from(v).ok()),
-            height: s
-                .get("height")
-                .and_then(Value::as_u64)
-                .and_then(|v| u32::try_from(v).ok()),
-            fps,
-            nb_frames: s
-                .get("nb_frames")
-                .and_then(Value::as_str)
-                .and_then(|v| v.parse::<u64>().ok()),
-            sample_rate: s
-                .get("sample_rate")
-                .and_then(Value::as_str)
-                .and_then(|v| v.parse::<u32>().ok()),
-            channels: s
-                .get("channels")
-                .and_then(Value::as_u64)
-                .and_then(|v| u32::try_from(v).ok()),
-            bit_rate: s
-                .get("bit_rate")
-                .and_then(Value::as_str)
-                .and_then(|v| v.parse::<u64>().ok()),
-            default: disp
-                .and_then(|d| d.get("default"))
-                .and_then(Value::as_i64)
-                .unwrap_or(0)
-                != 0,
-            forced: disp
-                .and_then(|d| d.get("forced"))
-                .and_then(Value::as_i64)
-                .unwrap_or(0)
-                != 0,
+            index: s["index"].as_u64().unwrap_or(0),
+            codec_type: text(s, "codec_type").to_owned(),
+            codec_name: text(s, "codec_name").to_owned(),
+            language: tag(s, "language"),
+            title: tag(s, "title"),
+            width: uint(s, "width"),
+            height: uint(s, "height"),
+            fps: parse_fraction(text(s, "avg_frame_rate"))
+                .or_else(|| parse_fraction(text(s, "r_frame_rate"))),
+            nb_frames: parsed(s, "nb_frames"),
+            sample_rate: parsed(s, "sample_rate"),
+            channels: uint(s, "channels"),
+            bit_rate: parsed(s, "bit_rate"),
+            default: flag(&s["disposition"], "default"),
+            forced: flag(&s["disposition"], "forced"),
         });
     }
 
     let mut chapters = Vec::new();
-    for c in root
-        .get("chapters")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        let start_ms = c
-            .get("start_time")
-            .and_then(Value::as_str)
-            .and_then(|s| s.parse::<f64>().ok())
-            .filter(|v| v.is_finite())
-            .map(|s| (s * 1000.0).round() as i64)
-            .unwrap_or(0);
-        let end_ms = c
-            .get("end_time")
-            .and_then(Value::as_str)
-            .and_then(|s| s.parse::<f64>().ok())
-            .filter(|v| v.is_finite())
-            .map(|s| (s * 1000.0).round() as i64)
-            .unwrap_or(start_ms);
+    for c in root["chapters"].as_array().into_iter().flatten() {
+        let start_ms = seconds(c, "start_time").map_or(0, millis);
         chapters.push(ProbedChapter {
-            id: c.get("id").and_then(Value::as_i64).unwrap_or(0),
+            id: c["id"].as_i64().unwrap_or(0),
             start_ms,
-            end_ms,
-            title: c
-                .get("tags")
-                .and_then(|t| t.get("title").or_else(|| t.get("TITLE")))
-                .and_then(Value::as_str)
-                .filter(|v| !v.is_empty())
-                .map(str::to_owned),
+            end_ms: seconds(c, "end_time").map_or(start_ms, millis),
+            title: tag(c, "title"),
         });
     }
 
     Ok(MediaProbe {
-        format_name,
-        start_time_ms,
-        duration_ms,
-        size_bytes,
-        bit_rate,
-        title,
+        format_name: text(format, "format_name").to_owned(),
+        start_time_ms: seconds(format, "start_time").map(millis),
+        duration_ms: seconds(format, "duration")
+            .filter(|duration| *duration >= 0.0)
+            .map(millis),
+        size_bytes: parsed(format, "size"),
+        bit_rate: parsed(format, "bit_rate"),
+        title: tag(format, "title"),
         streams,
         chapters,
     })
+}
+
+fn text<'a>(value: &'a Value, key: &str) -> &'a str {
+    value[key].as_str().unwrap_or_default()
+}
+
+fn parsed<T: FromStr>(value: &Value, key: &str) -> Option<T> {
+    text(value, key).parse().ok()
+}
+
+fn uint(value: &Value, key: &str) -> Option<u32> {
+    u32::try_from(value[key].as_u64()?).ok()
+}
+
+fn flag(value: &Value, key: &str) -> bool {
+    value[key].as_i64().unwrap_or(0) != 0
+}
+
+fn tag(value: &Value, key: &str) -> Option<String> {
+    let tags = &value["tags"];
+    let found = tags
+        .get(key)
+        .or_else(|| tags.get(key.to_ascii_uppercase()))?;
+    found.as_str().filter(|s| !s.is_empty()).map(str::to_owned)
+}
+
+fn seconds(value: &Value, key: &str) -> Option<f64> {
+    parsed(value, key).filter(|seconds: &f64| seconds.is_finite())
+}
+
+fn millis(seconds: f64) -> i64 {
+    (seconds * 1000.0).round() as i64
 }
 
 fn parse_fraction(raw: &str) -> Option<f64> {
@@ -679,13 +598,8 @@ pub fn build_audio_extract_args(
         "-sn".to_owned(),
         "-dn".to_owned(),
     ];
-    if let Some(track) = params.audio_track {
-        args.push("-map".to_owned());
-        args.push(format!("0:a:{track}"));
-    } else {
-        args.push("-map".to_owned());
-        args.push("0:a:0".to_owned());
-    }
+    args.push("-map".to_owned());
+    args.push(format!("0:a:{}", params.audio_track.unwrap_or(0)));
     if let Some(sr) = params.sample_rate {
         args.push("-ar".to_owned());
         args.push(sr.to_string());
@@ -694,36 +608,14 @@ pub fn build_audio_extract_args(
         args.push("-ac".to_owned());
         args.push(ch.to_string());
     }
-    match params.format {
-        AudioClipFormat::Wav => {
-            args.extend([
-                "-c:a".to_owned(),
-                "pcm_s16le".to_owned(),
-                "-f".to_owned(),
-                "wav".to_owned(),
-            ]);
-        }
-        AudioClipFormat::Mp3 => {
-            args.extend([
-                "-c:a".to_owned(),
-                "libmp3lame".to_owned(),
-                "-q:a".to_owned(),
-                "4".to_owned(),
-                "-f".to_owned(),
-                "mp3".to_owned(),
-            ]);
-        }
-        AudioClipFormat::Opus => {
-            args.extend([
-                "-c:a".to_owned(),
-                "libopus".to_owned(),
-                "-b:a".to_owned(),
-                "96k".to_owned(),
-                "-f".to_owned(),
-                "ogg".to_owned(),
-            ]);
-        }
-    }
+    push_flags(
+        &mut args,
+        match params.format {
+            AudioClipFormat::Wav => "-c:a pcm_s16le -f wav",
+            AudioClipFormat::Mp3 => "-c:a libmp3lame -q:a 4 -f mp3",
+            AudioClipFormat::Opus => "-c:a libopus -b:a 96k -f ogg",
+        },
+    );
     args.extend([
         "-progress".to_owned(),
         "pipe:1".to_owned(),
@@ -931,60 +823,25 @@ fn validate_max_height(max_height: Option<u32>) -> Result<Option<u32>, FfmpegErr
 }
 
 fn push_video_codec_args(args: &mut Vec<String>, format: VideoClipFormat, include_audio: bool) {
-    match format {
-        VideoClipFormat::Mp4 => {
-            args.extend([
-                "-c:v".to_owned(),
-                "libx264".to_owned(),
-                "-preset".to_owned(),
-                "veryfast".to_owned(),
-                "-crf".to_owned(),
-                "23".to_owned(),
-                "-pix_fmt".to_owned(),
-                "yuv420p".to_owned(),
-                "-movflags".to_owned(),
-                "+faststart".to_owned(),
-            ]);
-            if include_audio {
-                args.extend([
-                    "-c:a".to_owned(),
-                    "aac".to_owned(),
-                    "-b:a".to_owned(),
-                    "128k".to_owned(),
-                ]);
-            } else {
-                args.push("-an".to_owned());
-            }
-            args.extend(["-f".to_owned(), "mp4".to_owned()]);
-        }
-        VideoClipFormat::Webm => {
-            args.extend([
-                "-c:v".to_owned(),
-                "libvpx-vp9".to_owned(),
-                "-deadline".to_owned(),
-                "realtime".to_owned(),
-                "-cpu-used".to_owned(),
-                "6".to_owned(),
-                "-crf".to_owned(),
-                "32".to_owned(),
-                "-b:v".to_owned(),
-                "0".to_owned(),
-                "-pix_fmt".to_owned(),
-                "yuv420p".to_owned(),
-            ]);
-            if include_audio {
-                args.extend([
-                    "-c:a".to_owned(),
-                    "libopus".to_owned(),
-                    "-b:a".to_owned(),
-                    "96k".to_owned(),
-                ]);
-            } else {
-                args.push("-an".to_owned());
-            }
-            args.extend(["-f".to_owned(), "webm".to_owned()]);
-        }
-    }
+    let (video, audio, container) = match format {
+        VideoClipFormat::Mp4 => (
+            "-c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p -movflags +faststart",
+            "-c:a aac -b:a 128k",
+            "-f mp4",
+        ),
+        VideoClipFormat::Webm => (
+            "-c:v libvpx-vp9 -deadline realtime -cpu-used 6 -crf 32 -b:v 0 -pix_fmt yuv420p",
+            "-c:a libopus -b:a 96k",
+            "-f webm",
+        ),
+    };
+    push_flags(args, video);
+    push_flags(args, if include_audio { audio } else { "-an" });
+    push_flags(args, container);
+}
+
+fn push_flags(args: &mut Vec<String>, flags: &str) {
+    args.extend(flags.split(' ').map(str::to_owned));
 }
 
 fn even_scale_filter(max_height: Option<u32>) -> String {
@@ -1229,9 +1086,10 @@ pub fn burn_clip_piped_bgra(
             Ok(())
         },
         |stream, bytes| {
-            handle_progress_chunk(
+            handle_progress_chunk_with_offset(
                 stream,
                 bytes,
+                0,
                 duration_ms,
                 &mut partial_stdout,
                 &mut stderr_tail,
@@ -1334,25 +1192,6 @@ fn run_ffmpeg_progress_with_offset(
             tool: "ffmpeg".to_owned(),
         }),
     }
-}
-
-fn handle_progress_chunk(
-    stream: ToolStream,
-    bytes: &[u8],
-    duration_ms: i64,
-    partial_stdout: &mut Vec<u8>,
-    stderr_tail: &mut Vec<u8>,
-    on_progress: &mut impl FnMut(u8),
-) {
-    handle_progress_chunk_with_offset(
-        stream,
-        bytes,
-        0,
-        duration_ms,
-        partial_stdout,
-        stderr_tail,
-        on_progress,
-    );
 }
 
 fn handle_progress_chunk_with_offset(
@@ -1533,14 +1372,17 @@ mod tests {
         assert!(reject_leading_dash("name", "clip_01").is_ok());
 
         assert_eq!(
-            parse_ffmpeg_progress_line("out_time_us=5000000", 10_000),
+            parse_ffmpeg_progress_line_with_offset("out_time_us=5000000", 0, 10_000),
             Some(50)
         );
         assert_eq!(
-            parse_ffmpeg_progress_line("progress=end", 10_000),
+            parse_ffmpeg_progress_line_with_offset("progress=end", 0, 10_000),
             Some(100)
         );
-        assert_eq!(parse_ffmpeg_progress_line("fps=24.0", 10_000), None);
+        assert_eq!(
+            parse_ffmpeg_progress_line_with_offset("fps=24.0", 0, 10_000),
+            None
+        );
     }
 
     #[test]

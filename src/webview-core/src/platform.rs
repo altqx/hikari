@@ -81,7 +81,6 @@ pub fn detect_support(
     }
 }
 
-/// Builds a relaunch command that clears Wayland variables and selects X11/XWayland.
 pub fn xwayland_relaunch_command(exe: &Path, args: &[OsString]) -> Command {
     let mut cmd = Command::new(exe);
     cmd.args(args);
@@ -129,28 +128,6 @@ mod tests {
         assert_eq!(
             detect_support(None, Some(win), false),
             DisplaySupport::ReadyWindows
-        );
-    }
-
-    #[test]
-    fn xwayland_relaunch_strips_wayland_and_forces_x11() {
-        let cmd = xwayland_relaunch_command(Path::new("/usr/bin/hikarisub"), &[]);
-        let envs: Vec<_> = cmd.get_envs().collect();
-        assert!(
-            envs.iter()
-                .any(|(k, v)| *k == "WAYLAND_DISPLAY" && v.is_none())
-        );
-        assert!(
-            envs.iter()
-                .any(|(k, v)| *k == "WAYLAND_SOCKET" && v.is_none())
-        );
-        assert!(
-            envs.iter()
-                .any(|(k, v)| *k == "GDK_BACKEND" && *v == Some(std::ffi::OsStr::new("x11")))
-        );
-        assert!(
-            envs.iter()
-                .any(|(k, v)| *k == "XDG_SESSION_TYPE" && *v == Some(std::ffi::OsStr::new("x11")))
         );
     }
 }

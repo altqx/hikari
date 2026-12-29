@@ -60,35 +60,6 @@ pub struct TimecodesError {
     pub line: i32,
 }
 
-/// mkvmerge rules beyond Aegisub 3.5.1.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TimecodesRules {
-    pub timestamp_headers: bool,
-    pub v4: bool,
-    pub round_fractions: bool,
-    pub mkvmerge_lines: bool,
-}
-
-impl Default for TimecodesRules {
-    fn default() -> Self {
-        Self {
-            timestamp_headers: true,
-            v4: true,
-            round_fractions: true,
-            mkvmerge_lines: true,
-        }
-    }
-}
-
-impl TimecodesRules {
-    pub const AEGISUB: Self = Self {
-        timestamp_headers: false,
-        v4: false,
-        round_fractions: false,
-        mkvmerge_lines: false,
-    };
-}
-
 struct Line<'a> {
     text: &'a str,
     number: i32,
@@ -268,14 +239,9 @@ fn whole_f64(s: &str) -> Option<f64> {
     Some(value)
 }
 
-fn header_format(mut header: &str, rules: TimecodesRules) -> Option<TimecodesFormat> {
-    if rules.mkvmerge_lines {
-        header = trimmed(header);
-    }
+fn header_format(header: &str) -> Option<TimecodesFormat> {
+    let header = trimmed(header);
     for word in ["timecode", "timestamp"] {
-        if word == "timestamp" && !rules.timestamp_headers {
-            continue;
-        }
         let Some(rest) = header.strip_prefix("# ") else {
             continue;
         };
@@ -285,7 +251,7 @@ fn header_format(mut header: &str, rules: TimecodesRules) -> Option<TimecodesFor
         match rest {
             " format v1" => return Some(TimecodesFormat::V1),
             " format v2" => return Some(TimecodesFormat::V2),
-            " format v4" if rules.v4 => return Some(TimecodesFormat::V4),
+            " format v4" => return Some(TimecodesFormat::V4),
             _ => {}
         }
     }
@@ -331,58 +297,41 @@ fn from_times(mut out: Timecodes) -> Result<Timecodes, TimecodesError> {
     Ok(out)
 }
 
-fn parse_v2(
-    lines: &[Line<'_>],
-    format: TimecodesFormat,
-    rules: TimecodesRules,
-) -> Result<Timecodes, TimecodesError> {
+fn parse_v2(lines: &[Line<'_>], format: TimecodesFormat) -> Result<Timecodes, TimecodesError> {
     let mut out = Timecodes {
         format,
         ..Timecodes::default()
     };
     for line in lines.iter().skip(1) {
-        let time = if rules.mkvmerge_lines {
-            if skippable(line.text) {
-                continue;
-            }
-            let Some(value) = whole_f64(line.text) else {
-                return Err(TimecodesError {
-                    problem: TimecodesProblem::MalformedLine,
-                    line: line.number,
-                });
-            };
-            if !value.is_finite() {
-                return Err(TimecodesError {
-                    problem: TimecodesProblem::MalformedLine,
-                    line: line.number,
-                });
-            }
-            let ms = if rules.round_fractions {
-                value.round()
-            } else {
-                value.trunc()
-            };
-            if ms.abs() > i32::MAX as f64 {
-                return Err(TimecodesError {
-                    problem: TimecodesProblem::TimeOutOfRange,
-                    line: line.number,
-                });
-            }
-            ms as i64
-        } else {
-            let mut rest = line.text;
-            let Some(value) = leading_i32(&mut rest) else {
-                continue;
-            };
-            i64::from(value)
+        if skippable(line.text) {
+            continue;
+        }
+        let Some(value) = whole_f64(line.text) else {
+            return Err(TimecodesError {
+                problem: TimecodesProblem::MalformedLine,
+                line: line.number,
+            });
         };
+        if !value.is_finite() {
+            return Err(TimecodesError {
+                problem: TimecodesProblem::MalformedLine,
+                line: line.number,
+            });
+        }
+        let ms = value.round();
+        if ms.abs() > i32::MAX as f64 {
+            return Err(TimecodesError {
+                problem: TimecodesProblem::TimeOutOfRange,
+                line: line.number,
+            });
+        }
         if out.starts_ms.len() as i64 >= MAX_TIMECODES {
             return Err(TimecodesError {
                 problem: TimecodesProblem::TooManyTimes,
                 line: line.number,
             });
         }
-        out.starts_ms.push(time);
+        out.starts_ms.push(ms as i64);
     }
     from_times(out)
 }
@@ -394,22 +343,15 @@ struct Range {
     line: i32,
 }
 
-fn range_of(line: &Line<'_>, rules: TimecodesRules) -> Result<Option<Range>, TimecodesError> {
-    if line.text.is_empty()
-        || line.text.starts_with('#')
-        || (rules.mkvmerge_lines && skippable(line.text))
-    {
+fn range_of(line: &Line<'_>) -> Result<Option<Range>, TimecodesError> {
+    if skippable(line.text) {
         return Ok(None);
     }
     let malformed = TimecodesError {
         problem: TimecodesProblem::MalformedLine,
         line: line.number,
     };
-    let mut rest = if rules.mkvmerge_lines {
-        trimmed(line.text)
-    } else {
-        line.text
-    };
+    let mut rest = trimmed(line.text);
     let start = leading_i32(&mut rest).ok_or(malformed)?;
     rest = after_spaces(rest);
     rest = rest.strip_prefix(',').ok_or(malformed)?;
@@ -457,10 +399,7 @@ fn append_v1(times: &mut Vec<i64>, time: f64) -> bool {
     true
 }
 
-fn assumed_fps_text<'a>(line: &Line<'a>, rules: TimecodesRules) -> Option<&'a str> {
-    if !rules.mkvmerge_lines {
-        return Some(trimmed(line.text.get(7..).unwrap_or_default()));
-    }
+fn assumed_fps_text<'a>(line: &Line<'a>) -> Option<&'a str> {
     let t = trimmed(line.text);
     const WORD: &[u8] = b"assume";
     let bytes = t.as_bytes();
@@ -473,11 +412,11 @@ fn assumed_fps_text<'a>(line: &Line<'a>, rules: TimecodesRules) -> Option<&'a st
     Some(trimmed(&t[WORD.len()..]))
 }
 
-fn parse_v1(lines: &[Line<'_>], rules: TimecodesRules) -> Result<Timecodes, TimecodesError> {
+fn parse_v1(lines: &[Line<'_>]) -> Result<Timecodes, TimecodesError> {
     let mut at = 0;
     if lines[0].text.starts_with('#') {
         at = 1;
-        while rules.mkvmerge_lines && at < lines.len() && skippable(lines[at].text) {
+        while at < lines.len() && skippable(lines[at].text) {
             at += 1;
         }
     }
@@ -492,7 +431,7 @@ fn parse_v1(lines: &[Line<'_>], rules: TimecodesRules) -> Result<Timecodes, Time
             number: lines.last().map_or(1, |l| l.number + 1),
         }
     };
-    let Some(fps_text) = assumed_fps_text(&assume, rules) else {
+    let Some(fps_text) = assumed_fps_text(&assume) else {
         return Err(TimecodesError {
             problem: TimecodesProblem::MalformedLine,
             line: assume.number,
@@ -520,7 +459,7 @@ fn parse_v1(lines: &[Line<'_>], rules: TimecodesRules) -> Result<Timecodes, Time
 
     let mut ranges = Vec::new();
     for line in lines.iter().skip(at + 1) {
-        if let Some(range) = range_of(line, rules)? {
+        if let Some(range) = range_of(line)? {
             ranges.push(range);
         }
     }
@@ -573,7 +512,7 @@ fn parse_v1(lines: &[Line<'_>], rules: TimecodesRules) -> Result<Timecodes, Time
     Ok(out)
 }
 
-pub fn parse_timecodes(text: &str, rules: TimecodesRules) -> Result<Timecodes, TimecodesError> {
+pub fn parse_timecodes(text: &str) -> Result<Timecodes, TimecodesError> {
     let lines = lines_of(text);
     let Some(first) = lines.first() else {
         return Err(TimecodesError {
@@ -581,10 +520,10 @@ pub fn parse_timecodes(text: &str, rules: TimecodesRules) -> Result<Timecodes, T
             line: 1,
         });
     };
-    match header_format(first.text, rules) {
-        Some(fmt @ (TimecodesFormat::V2 | TimecodesFormat::V4)) => parse_v2(&lines, fmt, rules),
-        Some(TimecodesFormat::V1) => parse_v1(&lines, rules),
-        None if first.text.starts_with("Assume ") => parse_v1(&lines, rules),
+    match header_format(first.text) {
+        Some(fmt @ (TimecodesFormat::V2 | TimecodesFormat::V4)) => parse_v2(&lines, fmt),
+        Some(TimecodesFormat::V1) => parse_v1(&lines),
+        None if first.text.starts_with("Assume ") => parse_v1(&lines),
         None => Err(TimecodesError {
             problem: TimecodesProblem::UnknownFormat,
             line: 1,

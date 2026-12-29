@@ -111,33 +111,19 @@ enum CardinalRule {
 
 impl CardinalRule {
     fn for_locale(tag: &str) -> Option<Self> {
-        let lang = language_part(tag);
-        if lang.eq_ignore_ascii_case("en") || lang.eq_ignore_ascii_case("ta") {
-            Some(Self::OneOther)
-        } else if lang.eq_ignore_ascii_case("pt") {
-            let is_european = tag
-                .split(['_', '-'])
+        let is_european = || {
+            tag.split(['_', '-'])
                 .skip(1)
-                .any(|sub| sub.eq_ignore_ascii_case("pt"));
-            Some(if is_european {
-                Self::OneOther
-            } else {
-                Self::Portuguese
-            })
-        } else if lang.eq_ignore_ascii_case("pl") {
-            Some(Self::Polish)
-        } else if lang.eq_ignore_ascii_case("ru") {
-            Some(Self::Russian)
-        } else if lang.eq_ignore_ascii_case("ko")
-            || lang.eq_ignore_ascii_case("th")
-            || lang.eq_ignore_ascii_case("zh")
-            || lang.eq_ignore_ascii_case("id")
-            || lang.eq_ignore_ascii_case("vi")
-            || lang.eq_ignore_ascii_case("ja")
-        {
-            Some(Self::OtherOnly)
-        } else {
-            None
+                .any(|sub| sub.eq_ignore_ascii_case("pt"))
+        };
+        match language_part(tag).to_ascii_lowercase().as_str() {
+            "en" | "ta" => Some(Self::OneOther),
+            "pt" if is_european() => Some(Self::OneOther),
+            "pt" => Some(Self::Portuguese),
+            "pl" => Some(Self::Polish),
+            "ru" => Some(Self::Russian),
+            "ko" | "th" | "zh" | "id" | "vi" | "ja" => Some(Self::OtherOnly),
+            _ => None,
         }
     }
 
@@ -377,7 +363,7 @@ impl I18n {
             .iter()
             .position(|slot| slot.tag == resolved)
             .expect("resolved tag is in available");
-        self.ensure_bundle_loaded(idx)?;
+        self.ensure_bundle_loaded_ref(idx)?;
         if self.active != Some(idx) {
             self.active = Some(idx);
             self.refresh_direction();
@@ -545,49 +531,6 @@ impl I18n {
         }
     }
 
-    /// Byte-slice variant of [`Self::gettext`] for FFI callers; invalid UTF-8 returns `""`.
-    pub fn gettext_bytes<'a>(&'a self, source: &'a [u8]) -> Cow<'a, str> {
-        match std::str::from_utf8(source) {
-            Ok(text) => self.gettext(text),
-            Err(_) => Cow::Borrowed(""),
-        }
-    }
-
-    /// Collects distinct non-English translations of `ids` across every available catalog.
-    pub fn translations_of(&self, ids: &[&str]) -> Vec<String> {
-        let mut out = Vec::new();
-        for idx in 0..self.catalogs.locales.len() {
-            let Ok(bundle) = self.ensure_bundle_loaded_ref(idx) else {
-                continue;
-            };
-            for &id in ids {
-                let Some(pat) = bundle.get_message(id).and_then(|m| m.value()) else {
-                    continue;
-                };
-                let text = format_simple(bundle, pat);
-                if text.is_empty() {
-                    continue;
-                }
-                let en_text = self
-                    .catalogs
-                    .en
-                    .get_message(id)
-                    .and_then(|m| m.value())
-                    .map(|p| format_simple(&self.catalogs.en, p));
-                if en_text.as_deref() == Some(text.as_ref()) {
-                    continue;
-                }
-                if !out
-                    .iter()
-                    .any(|existing: &String| existing == text.as_ref())
-                {
-                    out.push(text.into_owned());
-                }
-            }
-        }
-        out
-    }
-
     fn resolve_message<'a>(
         &'a self,
         id: &str,
@@ -623,10 +566,6 @@ impl I18n {
             out,
         );
         true
-    }
-
-    fn ensure_bundle_loaded(&self, idx: usize) -> Result<(), LoadError> {
-        self.ensure_bundle_loaded_ref(idx).map(|_| ())
     }
 
     fn ensure_bundle_loaded_ref(
@@ -781,35 +720,20 @@ pub fn native_name(tag: &str) -> Option<&'static str> {
     if tag.is_empty() {
         return Some("English");
     }
-    let lang = language_part(tag);
-    if lang.eq_ignore_ascii_case("en") {
-        Some("English")
-    } else if lang.eq_ignore_ascii_case("id") {
-        Some("Bahasa Indonesia")
-    } else if lang.eq_ignore_ascii_case("ja") {
-        Some("日本語")
-    } else if lang.eq_ignore_ascii_case("ko") {
-        Some("한국어")
-    } else if lang.eq_ignore_ascii_case("pl") {
-        Some("Polski")
-    } else if lang.eq_ignore_ascii_case("pt") {
-        Some("Português")
-    } else if lang.eq_ignore_ascii_case("ru") {
-        Some("Русский")
-    } else if lang.eq_ignore_ascii_case("ta") {
-        Some("தமிழ்")
-    } else if lang.eq_ignore_ascii_case("th") {
-        Some("ไทย")
-    } else if lang.eq_ignore_ascii_case("vi") {
-        Some("Tiếng Việt")
-    } else if lang.eq_ignore_ascii_case("zh") {
-        if is_traditional_chinese(tag) {
-            Some("繁體中文")
-        } else {
-            Some("简体中文")
-        }
-    } else {
-        None
+    match language_part(tag).to_ascii_lowercase().as_str() {
+        "en" => Some("English"),
+        "id" => Some("Bahasa Indonesia"),
+        "ja" => Some("日本語"),
+        "ko" => Some("한국어"),
+        "pl" => Some("Polski"),
+        "pt" => Some("Português"),
+        "ru" => Some("Русский"),
+        "ta" => Some("தமிழ்"),
+        "th" => Some("ไทย"),
+        "vi" => Some("Tiếng Việt"),
+        "zh" if is_traditional_chinese(tag) => Some("繁體中文"),
+        "zh" => Some("简体中文"),
+        _ => None,
     }
 }
 

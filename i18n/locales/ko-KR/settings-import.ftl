@@ -120,8 +120,6 @@ settings-import-import-setting-s =
 
 settings-import-close = 닫기
 
-settings-import-to-import-of-changes-unchanged = 변경 { $arg2 }건 중 가져올 항목 { $arg1 }건, 변경 없음 { $arg3 }건, 미해결 { $arg4 }건, 제외 { $arg5 }건, 폐지 { $arg6 }건
-
 settings-import-nothing-to-import-was-found = 가져올 항목을 찾지 못했습니다. 다른 폴더를 선택하십시오.
 
 settings-import-holds-no-legacy-settings-no = { $arg1 }에서 이전 버전 설정을 찾지 못했습니다(“Config” 또는 “Dictionary” 폴더 없음).

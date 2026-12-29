@@ -1,8 +1,9 @@
-use super::{AiSettingsController, spawn_background};
+use super::AiSettingsController;
 use crate::broker::{ANTIGRAVITY_SECRET, AntigravitySignIn};
 use crate::features::{ANTIGRAVITY_AGENT_ID, DynKeyStore};
 use crate::providers::{KeyError, KeyStore as _};
 use std::sync::Arc;
+use std::thread;
 use url::Url;
 
 const CANCELLED: &str = "cancelled";
@@ -53,7 +54,7 @@ impl AiSettingsController {
 
     pub fn sign_in_antigravity_in_background(&self) {
         let ctrl = self.clone();
-        spawn_background(move || ctrl.sign_in_antigravity());
+        thread::spawn(move || ctrl.sign_in_antigravity());
     }
 
     pub fn sign_in_antigravity(&self) {
@@ -137,7 +138,7 @@ impl AiSettingsController {
 
     pub fn sign_out_antigravity_in_background(&self) {
         let ctrl = self.clone();
-        spawn_background(move || ctrl.sign_out_antigravity());
+        thread::spawn(move || ctrl.sign_out_antigravity());
     }
 
     pub fn sign_out_antigravity(&self) {

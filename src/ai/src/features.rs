@@ -2,8 +2,7 @@ use crate::broker::{
     ANTIGRAVITY_SECRET, AgentBroker, AgentSpec, AntigravitySignIn, TokenFileLease,
 };
 use crate::cli::{
-    AgentCatalog, AgentCli, AgentInstall, AgentUpdateOutcome, UPDATE_TIMEOUT_MS,
-    canonical_agent_path, start_agent_update,
+    AgentCatalog, AgentCli, AgentInstall, AgentUpdateOutcome, UPDATE_TIMEOUT_MS, run_agent_update,
 };
 use crate::command_line::{joined_command, split_command};
 use crate::http_relay::{HttpRelay, with_registry_targets, with_search_targets};
@@ -23,14 +22,15 @@ use crate::sandbox::{SandboxCoverage, SandboxLauncher};
 use crate::sidecar_host::{AiSidecarHost, WeakSidecarHost};
 use crate::signin::AiSignIn;
 use crate::updater::{AiSidecarUpdater, SidecarDownloadError, SidecarInstall, SidecarRollback};
+use hikari_agent_catalog::canonical_path;
 use hikari_settings::{
     Defaults, SettingValue, SettingsStorage, convert, find_setting, ids as setting_ids,
 };
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
 pub const OPENCODE_AGENT_ID: &str = "opencode";
@@ -204,17 +204,9 @@ pub type AgentOnPathFn = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 pub type FindAgentFn = Arc<dyn Fn(&str) -> (Option<AgentCli>, String) + Send + Sync>;
 pub type AgentInstallFn = Arc<dyn Fn(&AgentCli) -> AgentInstall + Send + Sync>;
 pub type AgentLatestFn = Arc<dyn Fn(&AgentInstall) -> Option<String> + Send + Sync>;
-pub type AgentUpdateFn =
-    Arc<dyn Fn(&AgentInstall, &Path, &str) -> (AgentUpdateOutcome, String, String) + Send + Sync>;
 pub type SandboxCoverageFn = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
 pub type ToolsChannelCheckFn = Arc<dyn Fn() -> String + Send + Sync>;
 pub type ProjectRootsFn = Arc<dyn Fn() -> Vec<PathBuf> + Send + Sync>;
-
-const JOB_NONE: u8 = 0;
-const JOB_CHECK: u8 = 1;
-const JOB_UPDATE: u8 = 2;
-const JOB_DESCRIBE: u8 = 3;
-const JOB_INSTALL: u8 = 4;
 
 /// Kind of background AI sidecar operation currently running.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -225,34 +217,12 @@ pub enum ComponentJob {
     Install,
 }
 
-impl ComponentJob {
-    const fn to_u8(self) -> u8 {
-        match self {
-            Self::Check => JOB_CHECK,
-            Self::Update => JOB_UPDATE,
-            Self::Describe => JOB_DESCRIBE,
-            Self::Install => JOB_INSTALL,
-        }
-    }
-
-    const fn from_u8(value: u8) -> Option<Self> {
-        match value {
-            JOB_CHECK => Some(Self::Check),
-            JOB_UPDATE => Some(Self::Update),
-            JOB_DESCRIBE => Some(Self::Describe),
-            JOB_INSTALL => Some(Self::Install),
-            _ => None,
-        }
-    }
-}
-
 /// Non-blocking progress and recent outcome of background sidecar checks, updates, and installs.
 #[derive(Debug, Default)]
 pub struct ComponentActivity {
     received: AtomicU64,
     total: AtomicU64,
-    busy: AtomicBool,
-    job: AtomicU8,
+    job: Mutex<Option<ComponentJob>>,
     cancel: AtomicBool,
     install_size: AtomicU64,
     last_error: Mutex<Option<SidecarDownloadError>>,
@@ -268,30 +238,22 @@ impl ComponentActivity {
         )
     }
 
-    /// Returns whether a background sidecar job is currently running.
     pub fn is_busy(&self) -> bool {
-        self.busy.load(Ordering::Acquire)
+        self.job().is_some()
     }
 
-    /// Returns the active background job kind, or `None` when idle.
     pub fn job(&self) -> Option<ComponentJob> {
-        if !self.busy.load(Ordering::Acquire) {
-            return None;
-        }
-        ComponentJob::from_u8(self.job.load(Ordering::Acquire))
+        *self.job.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Claims the busy slot for `job` and resets progress and cancellation state.
     pub fn begin(&self, job: ComponentJob) -> bool {
-        if self
-            .busy
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .is_err()
-        {
+        let mut active = self.job.lock().unwrap_or_else(PoisonError::into_inner);
+        if active.is_some() {
             return false;
         }
+        *active = Some(job);
         self.cancel.store(false, Ordering::Release);
-        self.job.store(job.to_u8(), Ordering::Release);
         self.received.store(0, Ordering::Relaxed);
         self.total.store(0, Ordering::Relaxed);
         match job {
@@ -316,18 +278,16 @@ impl ComponentActivity {
         }
     }
 
-    /// Returns whether cancellation has been requested for the active job.
     pub fn cancel_requested(&self) -> bool {
         self.cancel.load(Ordering::Acquire)
     }
 
-    /// Updates the active download byte counts from the transport progress sink.
     pub fn set_progress(&self, received: u64, total: u64) {
         self.received.store(received, Ordering::Relaxed);
         self.total.store(total, Ordering::Relaxed);
     }
 
-    /// Completes the active job, clearing busy, progress, cancel, and job state while recording the outcome.
+    /// Completes the active job, clearing progress, cancel, and job state while recording the outcome.
     pub fn finish<T>(&self, result: &Result<T, SidecarDownloadError>) {
         let job = self.job();
         let cancelled = self.cancel.load(Ordering::Acquire);
@@ -360,11 +320,9 @@ impl ComponentActivity {
         self.received.store(0, Ordering::Relaxed);
         self.total.store(0, Ordering::Relaxed);
         self.cancel.store(false, Ordering::Release);
-        self.job.store(JOB_NONE, Ordering::Release);
-        self.busy.store(false, Ordering::Release);
+        *self.job.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 
-    /// Returns the error from the most recent failed check or update, if any.
     pub fn last_error(&self) -> Option<SidecarDownloadError> {
         *self
             .last_error
@@ -372,13 +330,11 @@ impl ComponentActivity {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Returns the download error id for the most recent failed check or update, if any.
     pub fn last_error_id(&self) -> Option<&'static str> {
         self.last_error()
             .map(crate::settings_controller::download_error_id)
     }
 
-    /// Returns the error from the most recent failed sidecar install, if any.
     pub fn install_error(&self) -> Option<SidecarDownloadError> {
         *self
             .install_error
@@ -386,7 +342,6 @@ impl ComponentActivity {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Returns the download error id for the most recent failed sidecar install, if any.
     pub fn install_error_id(&self) -> Option<&'static str> {
         self.install_error()
             .map(crate::settings_controller::download_error_id)
@@ -397,7 +352,6 @@ impl ComponentActivity {
         self.install_size.load(Ordering::Relaxed)
     }
 
-    /// Records the sidecar install download size in bytes from a describe lookup.
     pub fn set_install_size(&self, bytes: u64) {
         self.install_size.store(bytes, Ordering::Relaxed);
     }
@@ -474,7 +428,6 @@ pub struct AiFeaturePorts {
     pub find_agent: Option<FindAgentFn>,
     pub agent_install: Option<AgentInstallFn>,
     pub agent_latest: Option<AgentLatestFn>,
-    pub agent_update: Option<AgentUpdateFn>,
     pub file_sandbox_missing: Option<SandboxCoverageFn>,
     pub sandbox_launcher: Option<Arc<dyn SandboxLauncher>>,
     pub tools_channel_problem: Option<ToolsChannelCheckFn>,
@@ -583,9 +536,9 @@ fn lost_verdict(
 
 /// Whether `program`, with its links followed, is in one of `folders`.
 pub fn is_inside(program: &str, folders: &[PathBuf]) -> bool {
-    let program = canonical_agent_path(program);
+    let program = canonical_path(program);
     folders.iter().any(|folder| {
-        let folder = canonical_agent_path(&folder.to_string_lossy());
+        let folder = canonical_path(&folder.to_string_lossy());
         !folder.is_empty() && (program == folder || program.starts_with(&format!("{folder}/")))
     })
 }
@@ -609,8 +562,6 @@ struct Live {
     crashes: VecDeque<Instant>,
     last_active: Instant,
     check_timer_active: bool,
-    last_checked: Option<Instant>,
-    poll_needed: bool,
 }
 
 #[derive(Default)]
@@ -620,7 +571,6 @@ struct AgentCache {
     found: HashMap<String, bool>,
     custom: Vec<AcpAgent>,
     acp: Vec<AcpAgent>,
-    refused_in_projects: BTreeSet<String>,
     file_sandbox_problem: Option<String>,
     tools_channel_problem: Option<String>,
 }
@@ -744,7 +694,6 @@ impl AiFeatures {
         &self.state.ports
     }
 
-    /// Returns the shared non-blocking activity state for background sidecar checks and updates.
     pub fn component_activity(&self) -> Arc<ComponentActivity> {
         Arc::clone(&self.state.ports.activity)
     }
@@ -753,64 +702,41 @@ impl AiFeatures {
         &self.state.settings
     }
 
+    fn inner(&self) -> MutexGuard<'_, FeaturesInner> {
+        self.state.inner.lock().expect("features")
+    }
+
+    fn live<T>(&self, read: impl FnOnce(&Live) -> T) -> Option<T> {
+        self.inner().live.as_ref().map(read)
+    }
+
     pub fn on(&self) -> bool {
-        self.state.inner.lock().expect("features").live.is_some()
+        self.inner().live.is_some()
     }
 
     pub fn on_switched(&self, cb: Arc<dyn Fn(bool) + Send + Sync>) {
-        self.state
-            .inner
-            .lock()
-            .expect("features")
-            .on_switched
-            .push(cb);
+        self.inner().on_switched.push(cb);
     }
 
     pub fn on_components_changed(&self, cb: Arc<dyn Fn() + Send + Sync>) {
-        self.state
-            .inner
-            .lock()
-            .expect("features")
-            .on_components_changed
-            .push(cb);
+        self.inner().on_components_changed.push(cb);
     }
 
     pub fn on_rolled_back(&self, cb: RolledBackCb) {
-        self.state
-            .inner
-            .lock()
-            .expect("features")
-            .on_rolled_back
-            .push(cb);
+        self.inner().on_rolled_back.push(cb);
     }
 
     pub fn on_agents_changed(&self, cb: Arc<dyn Fn() + Send + Sync>) {
-        self.state
-            .inner
-            .lock()
-            .expect("features")
-            .on_agents_changed
-            .push(cb);
+        self.inner().on_agents_changed.push(cb);
     }
 
     pub fn on_agent_ending(&self, cb: AgentEndingCb) {
-        self.state
-            .inner
-            .lock()
-            .expect("features")
-            .on_agent_ending
-            .push(cb);
+        self.inner().on_agent_ending.push(cb);
     }
 
     /// Ends the chats and every process of `agent`, as after signing out of it.
     pub fn end_agent(&self, agent: &str) {
-        let cbs = self
-            .state
-            .inner
-            .lock()
-            .expect("features")
-            .on_agent_ending
-            .clone();
+        let cbs = self.inner().on_agent_ending.clone();
         for cb in cbs {
             cb(agent);
         }
@@ -821,15 +747,9 @@ impl AiFeatures {
 
     /// Calls `cb` after a change to the plugins' MCP servers or to the status of any server.
     pub fn on_mcp_servers_changed(&self, cb: Arc<dyn Fn() + Send + Sync>) {
-        self.state
-            .inner
-            .lock()
-            .expect("features")
-            .on_mcp_servers_changed
-            .push(cb);
+        self.inner().on_mcp_servers_changed.push(cb);
     }
 
-    /// Re-evaluates all `ai.*` settings (call after mutating [`Settings`]).
     pub fn sync_setting(&self, id: &str) {
         match id {
             setting_ids::AI_OFF => self.apply(),
@@ -1016,8 +936,6 @@ impl AiFeatures {
                     crashes: VecDeque::new(),
                     last_active: Instant::now(),
                     check_timer_active: has_current,
-                    last_checked: None,
-                    poll_needed: false,
                 });
                 if has_current {
                     inner.check_requested = true;
@@ -1034,76 +952,34 @@ impl AiFeatures {
                 h.shutdown();
             }
         }
-        let cbs = self
-            .state
-            .inner
-            .lock()
-            .expect("features")
-            .on_switched
-            .clone();
+        let cbs = self.inner().on_switched.clone();
         for cb in cbs {
             cb(wanted);
         }
     }
 
     pub fn providers(&self) -> Option<Arc<Mutex<Providers<DynConfigStore, SharedKeyStore>>>> {
-        self.state
-            .inner
-            .lock()
-            .expect("features")
-            .live
-            .as_ref()
-            .map(|l| Arc::clone(&l.providers))
+        self.live(|l| Arc::clone(&l.providers))
     }
 
     pub fn requests(&self) -> Option<Arc<AiRequests<DynConfigStore, SharedKeyStore>>> {
-        self.state
-            .inner
-            .lock()
-            .expect("features")
-            .live
-            .as_ref()
-            .map(|l| Arc::clone(&l.requests))
+        self.live(|l| Arc::clone(&l.requests))
     }
 
     pub fn keys(&self) -> Option<Arc<Mutex<DynKeyStore>>> {
-        self.state
-            .inner
-            .lock()
-            .expect("features")
-            .live
-            .as_ref()
-            .map(|l| Arc::clone(&l.keys))
+        self.live(|l| Arc::clone(&l.keys))
     }
 
     pub fn search_keys(&self) -> Option<Arc<Mutex<SearchKeys<SharedKeyStore>>>> {
-        self.state
-            .inner
-            .lock()
-            .expect("features")
-            .live
-            .as_ref()
-            .map(|l| Arc::clone(&l.search_keys))
+        self.live(|l| Arc::clone(&l.search_keys))
     }
 
     pub fn updater(&self) -> Option<Arc<Mutex<AiSidecarUpdater>>> {
-        self.state
-            .inner
-            .lock()
-            .expect("features")
-            .live
-            .as_ref()
-            .and_then(|l| l.updater.clone())
+        self.live(|l| l.updater.clone()).flatten()
     }
 
     pub fn mcp_clients(&self) -> Option<Arc<McpClients<SharedKeyStore>>> {
-        self.state
-            .inner
-            .lock()
-            .expect("features")
-            .live
-            .as_ref()
-            .map(|l| Arc::clone(&l.mcp))
+        self.live(|l| Arc::clone(&l.mcp))
     }
 
     /// The key store everything uses while AI is on, or a new one while it is off.
@@ -1122,43 +998,16 @@ impl AiFeatures {
     }
 
     pub fn sign_in(&self) -> Option<Arc<AiSignIn<DynKeyStore>>> {
-        self.state
-            .inner
-            .lock()
-            .expect("features")
-            .live
-            .as_ref()
-            .and_then(|l| l.sign_in.clone())
+        self.live(|l| l.sign_in.clone()).flatten()
     }
 
     pub fn agent_broker(&self) -> Option<Arc<AgentBroker>> {
-        self.state
-            .inner
-            .lock()
-            .expect("features")
-            .live
-            .as_ref()
-            .and_then(|l| l.agents.clone())
+        self.live(|l| l.agents.clone()).flatten()
     }
 
     pub fn sidecar(&self) -> Option<WeakSidecarHost> {
-        self.state
-            .inner
-            .lock()
-            .expect("features")
-            .live
-            .as_ref()
-            .and_then(|l| l.host.as_ref().map(AiSidecarHost::weak))
-    }
-
-    pub fn has_sidecar(&self) -> bool {
-        self.state
-            .inner
-            .lock()
-            .expect("features")
-            .live
-            .as_ref()
-            .is_some_and(|l| l.host.is_some())
+        self.live(|l| l.host.as_ref().map(AiSidecarHost::weak))
+            .flatten()
     }
 
     pub fn set_drafting(&self, drafting: bool) {
@@ -1209,12 +1058,7 @@ impl AiFeatures {
     }
 
     pub fn plugin_mcp_servers(&self) -> Vec<McpServerEntry> {
-        self.state
-            .inner
-            .lock()
-            .expect("features")
-            .plugin_mcp_servers
-            .clone()
+        self.inner().plugin_mcp_servers.clone()
     }
 
     pub fn set_plugin_mcp_start(&self, start: PluginStartFn) {
@@ -1249,14 +1093,7 @@ impl AiFeatures {
         let mut out = mcp_servers_from_settings(&settings);
         let chosen = plugin_mcp_choices(&settings.list(setting_ids::AI_MCP_PLUGIN_SERVERS));
         drop(settings);
-        let plugin_servers = self
-            .state
-            .inner
-            .lock()
-            .expect("features")
-            .plugin_mcp_servers
-            .clone();
-        for mut server in plugin_servers {
+        for mut server in self.plugin_mcp_servers() {
             if let Some(choice) = chosen.iter().find(|c| c.id == server.id) {
                 server.trusted = choice.trusted;
                 server.approved = choice.approved.clone();
@@ -1347,27 +1184,6 @@ impl AiFeatures {
         }
         let updater = self.updater()?;
         updater.lock().expect("updater").current()
-    }
-
-    fn running_host_version(&self) -> Option<String> {
-        let inner = self.state.inner.lock().expect("features");
-        let live = inner.live.as_ref()?;
-        let host = live.host.as_ref()?;
-        if !live.host_ready {
-            return None;
-        }
-        let version = host.info().version;
-        (!version.is_empty()).then_some(version)
-    }
-
-    pub fn sidecar_version(&self) -> String {
-        if let Some(version) = self.running_host_version() {
-            return version;
-        }
-        if !self.on() {
-            return String::new();
-        }
-        self.runnable().map(|i| i.version).unwrap_or_default()
     }
 
     /// Reads component metadata without blocking on the updater lock; returns `None` while busy.
@@ -1647,13 +1463,7 @@ impl AiFeatures {
     }
 
     pub fn check_timer_active(&self) -> bool {
-        self.state
-            .inner
-            .lock()
-            .expect("features")
-            .live
-            .as_ref()
-            .is_some_and(|l| l.check_timer_active)
+        self.live(|l| l.check_timer_active).unwrap_or(false)
     }
 
     /// Requests a background sidecar update check and wakes the app's update driver.
@@ -1709,7 +1519,6 @@ impl AiFeatures {
         std::mem::replace(&mut inner.describe_requested, false)
     }
 
-    /// Returns whether a sidecar install is pending or currently running.
     pub fn installing(&self) -> bool {
         self.state.inner.lock().expect("features").install_requested
             || self.state.ports.activity.job() == Some(ComponentJob::Install)
@@ -1726,7 +1535,6 @@ impl AiFeatures {
         self.emit_components_changed();
     }
 
-    /// Looks up the sidecar install download size in bytes from the release channel.
     pub fn describe_component(&self) -> Result<u64, SidecarDownloadError> {
         let Some(updater) = self.updater() else {
             return Err(SidecarDownloadError::NoAsset);
@@ -1766,10 +1574,6 @@ impl AiFeatures {
         self.run_check(self.auto_update())
     }
 
-    pub fn check_now(&self) -> Result<Option<String>, SidecarDownloadError> {
-        self.stage()
-    }
-
     pub fn update_now(&self) -> Result<Option<String>, SidecarDownloadError> {
         self.run_check(true)
     }
@@ -1779,41 +1583,21 @@ impl AiFeatures {
             return Ok(None);
         };
         let result = updater.lock().expect("updater").check(download);
-        let (has_host, has_current, host_ver) = {
-            let mut inner = self.state.inner.lock().expect("features");
+        let (has_host, has_current) = {
+            let mut inner = self.inner();
             let Some(ref mut live) = inner.live else {
                 return result;
             };
-            live.last_checked = Some(Instant::now());
             let cur = updater.lock().expect("updater").current();
             if cur.is_some() {
                 live.check_timer_active = true;
             }
-            (
-                live.host.is_some(),
-                cur.is_some(),
-                live.host_version.clone(),
-            )
+            (live.host.is_some(), cur.is_some())
         };
-        if let Ok(Some(_staged_ver)) = &result {
-            if !has_host && !has_current {
-                updater.lock().expect("updater").switch_to_staged();
-                if let Some(ref mut live) = self.state.inner.lock().expect("features").live {
-                    live.check_timer_active = true;
-                }
-            } else if let Some(ref mut live) = self.state.inner.lock().expect("features").live {
-                live.poll_needed = true;
-            }
-        } else if has_host {
-            let next_ver = updater
-                .lock()
-                .expect("updater")
-                .current()
-                .map(|c| c.version);
-            if next_ver.as_deref() != Some(host_ver.as_str())
-                && let Some(ref mut live) = self.state.inner.lock().expect("features").live
-            {
-                live.poll_needed = true;
+        if matches!(result, Ok(Some(_))) && !has_host && !has_current {
+            updater.lock().expect("updater").switch_to_staged();
+            if let Some(ref mut live) = self.inner().live {
+                live.check_timer_active = true;
             }
         }
         self.emit_components_changed();
@@ -1858,9 +1642,6 @@ impl AiFeatures {
             updater.lock().expect("updater").switch_to_staged();
         }
         self.replace_host();
-        if let Some(ref mut live) = self.state.inner.lock().expect("features").live {
-            live.poll_needed = false;
-        }
         self.emit_components_changed();
         true
     }
@@ -1899,19 +1680,15 @@ impl AiFeatures {
         let Some(updater) = self.updater() else {
             return false;
         };
-        let (can_rollback, to_ver) = {
+        let to_ver = {
             let mut u = updater.lock().expect("updater");
             let matches_current = u.current().is_some_and(|c| c.version == version);
             if !matches_current || u.previous().is_empty() {
                 return false;
             }
             u.reject(version);
-            let to = u.current().map(|c| c.version).unwrap_or_default();
-            (true, to)
+            u.current().map(|c| c.version).unwrap_or_default()
         };
-        if !can_rollback {
-            return false;
-        }
         self.replace_host();
         updater
             .lock()
@@ -1922,13 +1699,7 @@ impl AiFeatures {
                 reason: reason.to_owned(),
                 report_sent: false,
             }));
-        let cbs = self
-            .state
-            .inner
-            .lock()
-            .expect("features")
-            .on_rolled_back
-            .clone();
+        let cbs = self.inner().on_rolled_back.clone();
         for cb in cbs {
             cb(version, reason);
         }
@@ -1953,14 +1724,8 @@ impl AiFeatures {
     }
 
     pub fn agent_sessions(&self, agent: &str) -> usize {
-        self.state
-            .inner
-            .lock()
-            .expect("features")
-            .live
-            .as_ref()
-            .and_then(|l| l.agents.as_ref())
-            .map_or(0, |b| b.running_for(agent))
+        self.live(|l| l.agents.as_ref().map_or(0, |b| b.running_for(agent)))
+            .unwrap_or(0)
     }
 
     pub fn parse_custom_agent_specs(&self) -> Vec<AcpAgent> {
@@ -2001,13 +1766,7 @@ impl AiFeatures {
 
     pub fn custom_agents(&self) -> Vec<AcpAgent> {
         self.ensure_agent_cache();
-        self.state
-            .inner
-            .lock()
-            .expect("features")
-            .cache
-            .custom
-            .clone()
+        self.inner().cache.custom.clone()
     }
 
     /// Adds `agent`, or replaces the one with its id in place.
@@ -2231,7 +1990,6 @@ impl AiFeatures {
     fn rebuild_agent_cache(&self) {
         let custom = self.parse_custom_agent_specs();
         let mut acp = Vec::new();
-        let mut refused_in_projects = BTreeSet::new();
         let mut found = HashMap::new();
 
         if let Some(ref on_path) = self.state.ports.agent_on_path {
@@ -2259,8 +2017,6 @@ impl AiFeatures {
                 }
                 if self.acp_refusal(&agent.program).is_empty() {
                     acp.push(agent);
-                } else {
-                    refused_in_projects.insert(agent.id);
                 }
             }
         }
@@ -2269,7 +2025,6 @@ impl AiFeatures {
         inner.cache.found = found;
         inner.cache.custom = custom;
         inner.cache.acp = acp;
-        inner.cache.refused_in_projects = refused_in_projects;
         inner.cache.valid = true;
     }
 
@@ -2338,41 +2093,22 @@ impl AiFeatures {
         }
     }
 
-    /// Notifies listeners that sidecar component state or update activity changed.
     pub fn emit_components_changed(&self) {
-        let cbs = self
-            .state
-            .inner
-            .lock()
-            .expect("features")
-            .on_components_changed
-            .clone();
+        let cbs = self.inner().on_components_changed.clone();
         for cb in cbs {
             cb();
         }
     }
 
     fn emit_mcp_servers_changed(&self) {
-        let cbs = self
-            .state
-            .inner
-            .lock()
-            .expect("features")
-            .on_mcp_servers_changed
-            .clone();
+        let cbs = self.inner().on_mcp_servers_changed.clone();
         for cb in cbs {
             cb();
         }
     }
 
     fn emit_agents_changed(&self) {
-        let cbs = self
-            .state
-            .inner
-            .lock()
-            .expect("features")
-            .on_agents_changed
-            .clone();
+        let cbs = self.inner().on_agents_changed.clone();
         for cb in cbs {
             cb();
         }
@@ -2562,10 +2298,6 @@ impl AiMcp {
 
     pub fn endpoint(&self) -> McpEndpoint {
         self.state.lock().expect("mcp").endpoint.clone()
-    }
-
-    pub fn program(&self) -> &Path {
-        &self.program
     }
 
     pub fn claude_code_setup(&self) -> String {
@@ -2974,7 +2706,6 @@ impl AiMcpServers {
     }
 }
 
-/// Helper forwarding [`KeyStore`] to a shared `Arc<Mutex<DynKeyStore>>`.
 pub struct SharedKeyStore(pub Arc<Mutex<DynKeyStore>>);
 
 impl KeyStore for SharedKeyStore {
@@ -3016,21 +2747,20 @@ impl ConfigStore for NullConfigStore {
     }
 }
 
-/// Runs an official agent CLI update command and returns `(outcome, version, last_line)`.
+/// Returns `(outcome, version, last_line)`.
 pub fn update_agent_cli(
     install: &AgentInstall,
     current_path: &Path,
     current_version: &str,
-    cancel: &Arc<AtomicBool>,
+    cancel: &AtomicBool,
 ) -> (AgentUpdateOutcome, String, String) {
-    let handle = start_agent_update(
-        install.clone(),
-        current_path.to_string_lossy().into_owned(),
-        current_version.to_owned(),
+    let res = run_agent_update(
+        install,
+        &current_path.to_string_lossy(),
+        current_version,
         UPDATE_TIMEOUT_MS,
-        Arc::clone(cancel),
+        cancel,
     );
-    let res = handle.wait();
     (res.outcome, res.version, res.last_line)
 }
 

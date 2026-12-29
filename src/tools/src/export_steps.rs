@@ -22,7 +22,6 @@ pub const EXPORT_FILTERS_KEY: &[u8] = b"Export Filters";
 const LUA_PREFIX: &str = "lua:";
 const KARAOKE_TEMPLATE_FILTER: &str = "Karaoke template";
 
-/// Value held for one setting key in an [`ExportStep`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum ExportStepValue {
     Bool(bool),
@@ -33,7 +32,6 @@ pub enum ExportStepValue {
 
 pub type ExportStepSettings = BTreeMap<String, ExportStepValue>;
 
-/// One before-export filter step in an [`ExportRecipe`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExportStep {
     pub id: String,
@@ -41,13 +39,11 @@ pub struct ExportStep {
     pub settings: ExportStepSettings,
 }
 
-/// Ordered list of before-export steps and their settings.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ExportRecipe {
     pub steps: Vec<ExportStep>,
 }
 
-/// Descriptor of an export filter provided by a loaded script.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ScriptFilterInfo {
     pub name: String,
@@ -56,7 +52,6 @@ pub struct ScriptFilterInfo {
     pub has_config: bool,
 }
 
-/// Readiness state of an automation script supplying export filters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScriptReadyState {
     Ready,
@@ -64,7 +59,6 @@ pub enum ScriptReadyState {
     Other,
 }
 
-/// Minimal script metadata needed to list available before-export steps without coupling to B10.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExportScriptInfo {
     pub path: String,
@@ -72,7 +66,6 @@ pub struct ExportScriptInfo {
     pub filters: Vec<ScriptFilterInfo>,
 }
 
-/// A before-export step Export As can offer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AvailableStep {
     pub id: String,
@@ -83,7 +76,6 @@ pub struct AvailableStep {
     pub has_config: bool,
 }
 
-/// Result produced by an external Lua/karaoke export filter.
 #[derive(Clone)]
 pub struct ExportFilterOutput {
     pub document: SubtitleDocument,
@@ -91,7 +83,6 @@ pub struct ExportFilterOutput {
     pub warnings: Vec<String>,
 }
 
-/// Failure reported by an [`ExportFilterRunner`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ExportFilterError {
     Busy,
@@ -113,7 +104,7 @@ impl fmt::Display for ExportFilterError {
 
 impl std::error::Error for ExportFilterError {}
 
-/// External Lua/karaoke export-filter runner implemented by L4/B10 and injected into [`run_export_steps`].
+/// External Lua/karaoke export-filter runner injected into [`run_export_steps`].
 pub trait ExportFilterRunner: Send + Sync + 'static {
     /// Whether `script_file` is loaded, trusted, and provides `filter_name`.
     fn is_available(&self, script_file: &str, filter_name: &str) -> bool;
@@ -131,7 +122,6 @@ pub trait ExportFilterRunner: Send + Sync + 'static {
     ) -> Result<ExportFilterOutput, ExportFilterError>;
 }
 
-/// Final state of a single step in [`ExportStepsResult`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExportStepState {
     Done,
@@ -141,7 +131,6 @@ pub enum ExportStepState {
     Stopped,
 }
 
-/// Structured failure cause for a failed [`ExportStepOutcome`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ExportStepProblem {
     #[default]
@@ -153,7 +142,6 @@ pub enum ExportStepProblem {
     Busy,
 }
 
-/// Per-step report returned by [`run_export_steps`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExportStepOutcome {
     pub id: String,
@@ -165,16 +153,13 @@ pub struct ExportStepOutcome {
     pub warnings: Vec<String>,
 }
 
-/// Input and output frame tables for [`transform_frame_rate`].
 pub struct FrameRateChange {
     pub input: AegisubFrameTimes,
     pub output: AegisubFrameTimes,
 }
 
-/// Progress callback invoked before each enabled export step runs.
 pub type StepStartedCallback<'a> = &'a mut dyn FnMut(usize, usize, &str);
 
-/// Context supplied to [`run_export_steps`].
 #[derive(Default)]
 pub struct ExportStepsContext<'a> {
     pub timecodes: Option<AegisubFrameTimes>,
@@ -182,7 +167,6 @@ pub struct ExportStepsContext<'a> {
     pub started: Option<StepStartedCallback<'a>>,
 }
 
-/// Outcome of running every enabled step in an [`ExportRecipe`].
 pub struct ExportStepsResult {
     pub document: SubtitleDocument,
     pub steps: Vec<ExportStepOutcome>,
@@ -190,12 +174,10 @@ pub struct ExportStepsResult {
     pub stopped: bool,
 }
 
-/// Encodes a Lua export filter id as `lua:<script_file>/<filter_name>`.
 pub fn lua_step_id(script_file: &str, filter_name: &str) -> String {
     format!("{LUA_PREFIX}{script_file}/{filter_name}")
 }
 
-/// Splits a `lua:` step id into `(script_file, filter_name)`.
 pub fn lua_step_parts(id: &str) -> Option<(&str, &str)> {
     let rest = id.strip_prefix(LUA_PREFIX)?;
     rest.split_once('/')
@@ -287,12 +269,10 @@ pub fn available_steps(scripts: &[ExportScriptInfo]) -> Vec<AvailableStep> {
     steps
 }
 
-/// Finds an [`AvailableStep`] by id.
 pub fn find_step<'a>(available: &'a [AvailableStep], id: &str) -> Option<&'a AvailableStep> {
     available.iter().find(|step| step.id == id)
 }
 
-/// Default settings map for a built-in step id.
 pub fn default_settings(id: &str) -> ExportStepSettings {
     match id {
         REMOVE_TAGS_STEP => BTreeMap::from([
@@ -312,7 +292,6 @@ pub fn default_settings(id: &str) -> ExportStepSettings {
     }
 }
 
-/// Builds a recipe listing every available step turned off with its default settings.
 pub fn new_step_list(available: &[AvailableStep]) -> ExportRecipe {
     ExportRecipe {
         steps: available

@@ -70,10 +70,6 @@ export-is-a-folder = 「{ $arg1 }」是一個資料夾。
 
 export-enter-a-language-code-such = 請輸入語言代碼（例如 en 或 pt-BR），或留空。
 
-export-enter-a-frame-rate-between = 請輸入介於 1 到 1000 之間的影格率。
-
-export-choose-an-encoding-from-the = 請從清單中選擇編碼。
-
 export-the-style-options-can-t = 無法在此檔案中儲存樣式選項。
 
 export-is-the-open-file = 「{ $arg1 }」目前處於開啟狀態。請使用「檔案 › 儲存」來儲存，或選擇其他檔名匯出。
@@ -85,8 +81,6 @@ export-is-a-link-to-hss = { $arg1 } 連結至 .hss 檔案且無法覆寫，請�
 export-only-an-ass-file-can = 僅 .hss 與 ASS 檔案可匯出為 ASS。請使用「檔案 › 另存新檔…」轉換此文件。
 
 export-youtube-timed-text-couldn-t = 無法匯出 YouTube 字幕（srv3）：{ $arg1 }
-
-export-the-file-couldn-t-be = 無法寫入 { $arg1 }。
 
 export-couldn-t-write = 無法寫入 { $arg1 }：{ $arg2 }
 
@@ -308,10 +302,6 @@ export-browse = 瀏覽…
 
 export-files = { $arg1 } 檔案 (*.{ $arg2 })
 
-export-plain-text-dac92bc4 = 純文字
-
-export-all-files = 所有檔案 (*)
-
 export-options = 選項
 
 export-versions = 版本
@@ -400,8 +390,6 @@ export-stopped-nothing-was-written = 已停止，未寫入任何資料。
 
 export-choose-another-folder = 選擇其他資料夾…
 
-export-ok = 確定
-
 export-choose-a-line-to-select = 選取一列以在字幕清單中標示。
 
 export-saved-line-s-lost-something = 已儲存。有 { $count } 列遺失了 { $arg1 } 不支援的功能。
@@ -433,8 +421,6 @@ export-isn-t-running-so-it = { $arg1 } 目前未執行，無法匯出。
 export-hide = 隱藏
 
 export-open = 開啟
-
-export-saved-file = 已儲存 { $arg1 }。
 
 export-hss-has-a-problem = 匯出失敗。{ $file } 第 { $row } 列：{ $why }
 

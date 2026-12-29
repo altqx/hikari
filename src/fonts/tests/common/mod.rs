@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 
 use hikari_ass::load_ass;
 use hikari_fonts::{
@@ -91,10 +91,6 @@ pub struct FakeFace {
     pub weight: i32,
     pub italic: bool,
     pub path: String,
-    pub glyphs: Vec<char>,
-    pub postscript: String,
-    pub stream: bool,
-    pub reads_file: bool,
 }
 
 impl FakeFace {
@@ -104,19 +100,11 @@ impl FakeFace {
             weight,
             italic,
             path: path.to_owned(),
-            glyphs: Vec::new(),
-            postscript: String::new(),
-            stream: false,
-            reads_file: false,
         }
     }
 
     pub fn postscript_name(&self) -> String {
-        if self.postscript.is_empty() {
-            format!("{}-PS", self.family)
-        } else {
-            self.postscript.clone()
-        }
+        format!("{}-PS", self.family)
     }
 }
 
@@ -124,80 +112,41 @@ impl FakeFace {
 pub struct FakeFonts {
     pub faces: Vec<FakeFace>,
     pub given: Vec<FakeFace>,
-    pub fallback: Option<FakeFace>,
-    pub document: FontCollection,
-    pub reimport_identical: bool,
-    pub document_unreadable: bool,
-    pub collects: AtomicU64,
-    pub reimported: Mutex<Vec<Vec<String>>>,
 }
 
 impl FakeFonts {
     pub fn new() -> Self {
-        Self {
-            reimport_identical: true,
-            ..Self::default()
-        }
+        Self::default()
     }
 
     pub fn font_bytes(path: &str) -> Arc<[u8]> {
         Arc::from(format!("font:{path}").into_bytes())
     }
 
-    fn add_face(
-        c: &mut FontCollection,
-        f: &FakeFace,
-        stage: SelectionStage,
-        code: u32,
-        request: &str,
-        name_match: NameMatch,
-    ) {
+    fn add_requested_face(c: &mut FontCollection, f: &FakeFace, request: &str) {
         let sha = format!("sha-{}", f.path);
-        let resolved_path = if f.stream {
-            String::new()
-        } else {
-            f.path.clone()
-        };
-        let ps = f.postscript_name();
         c.selections.push(ResolvedFace {
-            stage,
+            stage: SelectionStage::Requested,
             requested_family: request.to_owned(),
-            code,
-            path: resolved_path.clone(),
+            path: f.path.clone(),
             sha256: sha.clone(),
-            name_match,
-            postscript_name: ps.clone(),
+            name_match: NameMatch::Family,
+            postscript_name: f.postscript_name(),
             ..ResolvedFace::default()
         });
-        if !c.fonts.iter().any(|x| x.sha256 == sha) {
-            let bytes = if f.reads_file {
-                fs::read(&f.path).map(Arc::from).ok()
-            } else {
-                Some(Self::font_bytes(&f.path))
-            };
-            let name = if f.stream {
-                ps
-            } else {
-                f.path
-                    .rsplit_once('/')
-                    .map_or(f.path.as_str(), |(_, tail)| tail)
-                    .to_owned()
-            };
-            let role = if stage == SelectionStage::Fallback {
-                "fallback".to_owned()
-            } else {
-                format!("requested {request}")
-            };
-            c.fonts.push(CollectedFont {
-                sha256: sha,
-                bytes,
-                name,
-                path: resolved_path,
-                attachment: String::new(),
-                roles: vec![role],
-                faces: vec![0],
-            });
-        }
+        let name = f
+            .path
+            .rsplit_once('/')
+            .map_or(f.path.as_str(), |(_, tail)| tail);
+        c.fonts.push(CollectedFont {
+            sha256: sha,
+            bytes: Some(Self::font_bytes(&f.path)),
+            name: name.to_owned(),
+            path: f.path.clone(),
+            attachment: String::new(),
+            roles: vec![format!("requested {request}")],
+            faces: vec![0],
+        });
     }
 }
 
@@ -226,14 +175,6 @@ impl FontServicePort for FakeFonts {
                 italic: f.italic,
             });
         }
-        if let Some(fb) = &self.fallback {
-            out.push(SystemFace {
-                families: vec![fb.family.clone()],
-                path: fb.path.clone(),
-                weight: 400,
-                ..SystemFace::default()
-            });
-        }
         out
     }
 
@@ -243,7 +184,6 @@ impl FontServicePort for FakeFonts {
         env: &FontServiceEnvironment,
         cancel: Option<&AtomicBool>,
     ) -> Result<FontCollection, FontError> {
-        self.collects.fetch_add(1, Ordering::Relaxed);
         if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
             return Err(FontError::Cancelled);
         }
@@ -281,12 +221,10 @@ impl FontServicePort for FakeFonts {
             }
         }
         if styles.len() != 1 || styles[0].0 != "P" {
-            if self.document_unreadable {
-                return Err(FontError::InvalidInput);
-            }
-            let mut c = self.document.clone();
-            c.frame_hashes = vec!["frame".to_owned()];
-            return Ok(c);
+            return Ok(FontCollection {
+                frame_hashes: vec!["frame".to_owned()],
+                ..FontCollection::default()
+            });
         }
         let family = &styles[0].1;
         let weight = if styles[0].2 { 700 } else { 400 };
@@ -312,55 +250,19 @@ impl FontServicePort for FakeFonts {
             c.missing_families.push(family.clone());
             return Ok(c);
         };
-        Self::add_face(
-            &mut c,
-            best,
-            SelectionStage::Requested,
-            0,
-            family,
-            NameMatch::Family,
-        );
-        if let Some(line) = doc.lines().next() {
-            let text = String::from_utf8_lossy(&line.text);
-            for ch in text.chars() {
-                if best.glyphs.is_empty() || best.glyphs.contains(&ch) {
-                    continue;
-                }
-                if let Some(fb) = &self.fallback
-                    && fb.glyphs.contains(&ch)
-                {
-                    Self::add_face(
-                        &mut c,
-                        fb,
-                        SelectionStage::Fallback,
-                        ch as u32,
-                        family,
-                        NameMatch::None,
-                    );
-                    c.fallback_glyphs.push(ch as u32);
-                } else {
-                    c.missing_glyphs.push(ch as u32);
-                }
-            }
-        }
+        Self::add_requested_face(&mut c, best, family);
         Ok(c)
     }
 
     fn verify_reimport(
         &self,
         _script: &[u8],
-        collection: &FontCollection,
+        _collection: &FontCollection,
         _default_family: &str,
     ) -> Result<ReimportCheck, FontError> {
-        let names: Vec<String> = collection.fonts.iter().map(|f| f.name.clone()).collect();
-        self.reimported.lock().expect("lock").push(names);
         Ok(ReimportCheck {
-            identical: self.reimport_identical,
-            differing_frames: if self.reimport_identical {
-                Vec::new()
-            } else {
-                vec![0]
-            },
+            identical: true,
+            differing_frames: Vec::new(),
         })
     }
 }
@@ -370,9 +272,7 @@ impl FontServicePort for FakeFonts {
 pub struct FontSpec {
     pub family: String,
     pub postscript: String,
-    pub typographic: String,
     pub width: i32,
-    pub chars: Vec<u32>,
     pub weight: u16,
     pub subfamily: String,
 }
@@ -382,9 +282,7 @@ impl FontSpec {
         Self {
             family: family.to_owned(),
             postscript: postscript.to_owned(),
-            typographic: String::new(),
             width,
-            chars: Vec::new(),
             weight: 400,
             subfamily: "Regular".to_owned(),
         }
@@ -468,12 +366,7 @@ fn floor_log2(n: usize) -> usize {
 }
 
 pub fn build_ttf(spec: &FontSpec) -> Vec<u8> {
-    let mut chars = spec.chars.clone();
-    if chars.is_empty() {
-        chars.extend(32u32..127u32);
-    }
-    chars.sort_unstable();
-    chars.dedup();
+    let chars: Vec<u32> = (32..127).collect();
     let width = spec.width;
 
     let mut glyph = Writer::default();
@@ -543,7 +436,7 @@ pub fn build_ttf(spec: &FontSpec) -> Vec<u8> {
         maxp.u16(0);
     }
 
-    let mut names: BTreeMap<u16, String> = BTreeMap::from([
+    let names: BTreeMap<u16, String> = BTreeMap::from([
         (1, spec.family.clone()),
         (2, spec.subfamily.clone()),
         (3, format!("{}-fixture-v1", spec.postscript)),
@@ -556,10 +449,6 @@ pub fn build_ttf(spec: &FontSpec) -> Vec<u8> {
             "https://creativecommons.org/publicdomain/zero/1.0/".to_owned(),
         ),
     ]);
-    if !spec.typographic.is_empty() {
-        names.insert(16, spec.typographic.clone());
-        names.insert(17, spec.subfamily.clone());
-    }
     let mut records = Writer::default();
     let mut strings = Vec::new();
     for (&id, text) in &names {
@@ -760,43 +649,9 @@ pub fn fixture_base_bold_ttf() -> Vec<u8> {
     build_ttf(&FontSpec {
         family: "HikariProbeWeighted".to_owned(),
         postscript: "HikariProbeWeighted-Bold".to_owned(),
-        typographic: String::new(),
         width: 520,
-        chars: Vec::new(),
         weight: 700,
         subfamily: "Bold".to_owned(),
-    })
-}
-
-pub fn fixture_weighted_ttf() -> Vec<u8> {
-    build_ttf(&FontSpec::simple(
-        "HikariProbeWeighted",
-        "HikariProbeWeighted-Regular",
-        400,
-    ))
-}
-
-pub fn fixture_legacy_ttf() -> Vec<u8> {
-    build_ttf(&FontSpec {
-        family: "HikariProbeLegacy".to_owned(),
-        postscript: "HikariProbeLegacyPS".to_owned(),
-        typographic: "HikariProbeModern".to_owned(),
-        width: 450,
-        chars: Vec::new(),
-        weight: 400,
-        subfamily: "Regular".to_owned(),
-    })
-}
-
-pub fn fixture_fallback_ttf() -> Vec<u8> {
-    build_ttf(&FontSpec {
-        family: "HikariProbeFallback".to_owned(),
-        postscript: "HikariProbeFallback-Regular".to_owned(),
-        typographic: String::new(),
-        width: 500,
-        chars: vec![32, 0x301, 0x627, 0x639, 0x4e2d],
-        weight: 400,
-        subfamily: "Regular".to_owned(),
     })
 }
 

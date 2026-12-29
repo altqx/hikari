@@ -1505,7 +1505,7 @@ impl ScriptDialogView {
         };
         self.deleting = Some((name, tier));
         own.question
-            .update(cx, |question, cx| question.ask(spec, None, cx));
+            .update(cx, |question, cx| question.ask(spec, cx));
     }
 
     fn open_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {

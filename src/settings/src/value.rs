@@ -16,17 +16,6 @@ pub enum SettingValue {
     List(Vec<String>),
 }
 
-impl SettingValue {
-    pub fn setting_type(&self) -> SettingType {
-        match self {
-            Self::Bool(_) => SettingType::Bool,
-            Self::Int(_) => SettingType::Int,
-            Self::Text(_) => SettingType::String,
-            Self::List(_) => SettingType::StringList,
-        }
-    }
-}
-
 impl From<bool> for SettingValue {
     fn from(value: bool) -> Self {
         Self::Bool(value)

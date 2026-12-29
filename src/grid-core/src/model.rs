@@ -90,7 +90,6 @@ const AUTO_HIDE_BITS: u32 = GridColumn::Layer.hide_bit()
 
 const HSS_COLUMN_BITS: u32 = GridColumn::Speaker.hide_bit() | GridColumn::Status.hide_bit();
 
-/// Typed row classification shared by `.ass` and `.hss` Grid + minimap (#1667).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum RowKind {
     #[default]
@@ -235,18 +234,6 @@ impl LineComparison {
     pub fn is_match(&self) -> bool {
         !self.differences
     }
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct SelectionChange {
-    pub active_moved: bool,
-    pub changed_runs: Vec<(usize, usize)>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct DraftChange {
-    pub changed_rows: Vec<usize>,
-    pub empty_columns_changed: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -523,7 +510,7 @@ fn swap_tags_str(text: &str, format: SubtitleFormat, swap: &str) -> String {
         }
         return out;
     }
-    let (formatted, _) = format_grid_text(
+    format_grid_text(
         text,
         if swap.is_empty() {
             GridTagsMode::Hide
@@ -531,8 +518,7 @@ fn swap_tags_str(text: &str, format: SubtitleFormat, swap: &str) -> String {
             GridTagsMode::ReplaceWithSymbol
         },
         swap,
-    );
-    formatted
+    )
 }
 
 fn line_state_of(line: &Line, saved: &HashSet<u64>) -> u32 {
@@ -593,7 +579,6 @@ impl SourceUse {
     }
 }
 
-/// Pure-Rust Grid table model with O(1) lazy invalidation and chunk-level incremental document updates.
 pub struct LineTableModel {
     rows: Vec<Row>,
     row_by_id: HashMap<LineId, usize>,
@@ -1701,91 +1686,27 @@ impl LineTableModel {
         self.source_use.notes
     }
 
-    pub fn changed_row_runs(&self, ids: &[LineId]) -> Vec<(usize, usize)> {
-        let mut rows: Vec<usize> = ids.iter().filter_map(|&id| self.row_of(id)).collect();
-        rows.sort_unstable();
-        rows.dedup();
-        let mut runs: Vec<(usize, usize)> = Vec::new();
-        for row in rows {
-            if let Some(last) = runs.last_mut()
-                && row == last.1 + 1
-            {
-                last.1 = row;
-            } else {
-                runs.push((row, row));
-            }
-        }
-        runs
-    }
-
-    pub fn set_selection(
-        &mut self,
-        selection: Selection,
-        anchor: Option<LineId>,
-    ) -> SelectionChange {
-        let active_moved = selection.active != self.selection.active;
-        let changed_runs = if self.selection.selected.len() + selection.selected.len() > 256 {
-            if self.rows.is_empty() {
-                Vec::new()
-            } else {
-                vec![(0, self.rows.len() - 1)]
-            }
-        } else {
-            let mut dirty_ids: Vec<LineId> = Vec::new();
-            if self.selection.active != selection.active {
-                if let Some(id) = self.selection.active {
-                    dirty_ids.push(id);
-                }
-                if let Some(id) = selection.active {
-                    dirty_ids.push(id);
-                }
-            }
-            if self.anchor != anchor {
-                if let Some(id) = self.anchor {
-                    dirty_ids.push(id);
-                }
-                if let Some(id) = anchor {
-                    dirty_ids.push(id);
-                }
-            }
-            for &id in &self.selection.selected {
-                if !selection.selected.contains(&id) {
-                    dirty_ids.push(id);
-                }
-            }
-            for &id in &selection.selected {
-                if !self.selection.selected.contains(&id) {
-                    dirty_ids.push(id);
-                }
-            }
-            self.changed_row_runs(&dirty_ids)
-        };
+    pub fn set_selection(&mut self, selection: Selection, anchor: Option<LineId>) {
         self.selection = selection;
         self.anchor = anchor;
         self.selection_gen += 1;
-        SelectionChange {
-            active_moved,
-            changed_runs,
-        }
     }
 
     /// As [`set_draft`](Self::set_draft), for a Line of a karaoke block of a `.hss`, whose `syllables` are as it is
     /// typed.
-    pub fn set_karaoke_draft(&mut self, draft: Line, syllables: Vec<StripSyllable>) -> DraftChange {
+    pub fn set_karaoke_draft(&mut self, draft: Line, syllables: Vec<StripSyllable>) {
         let rows = self.source_rows.as_ref();
         let mut source = rows.and_then(|rows| rows.get(&draft.id)).cloned();
         if let Some(SourceKind::Karaoke(shown)) = source.as_mut().and_then(|row| row.kind.as_mut())
         {
             *shown = syllables;
         }
-        let change = self.set_draft(Some(draft));
+        self.set_draft(Some(draft));
         self.draft_source = source;
-        change
     }
 
-    pub fn set_draft(&mut self, draft: Option<Line>) -> DraftChange {
+    pub fn set_draft(&mut self, draft: Option<Line>) {
         self.draft_source = None;
-        let prev_empty = self.empty_columns();
         let prev_row = self.draft_row;
         let prev_minimap_state = self
             .draft
@@ -1839,15 +1760,11 @@ impl LineTableModel {
         if !changed_rows.is_empty() {
             self.content_gen += 1;
             self.draft_gen += 1;
-            self.last_updated_rows = changed_rows.clone();
+            self.last_updated_rows = changed_rows;
             if minimap_changed {
                 self.minimap_gen += 1;
                 self.minimap_marks_gen += 1;
             }
-        }
-        DraftChange {
-            changed_rows,
-            empty_columns_changed: self.empty_columns() != prev_empty,
         }
     }
 
@@ -2061,11 +1978,6 @@ impl LineTableModel {
     pub fn is_active(&self, row: usize) -> bool {
         self.shown_row(row)
             .is_some_and(|r| self.selection.active == Some(r.line.id))
-    }
-
-    pub fn is_anchor(&self, row: usize) -> bool {
-        self.shown_row(row)
-            .is_some_and(|r| self.anchor == Some(r.line.id))
     }
 
     pub fn is_untranslated(&self, row: usize) -> bool {
@@ -2432,7 +2344,6 @@ impl LineTableModel {
 
 pub type FilterPredicate = Box<dyn Fn(&Line) -> bool + Send + Sync>;
 
-/// Filtered row projection over [`LineTableModel`], avoiding refilters on marks/selection-only updates.
 pub struct LineFilterModel {
     predicate: Option<FilterPredicate>,
     text: String,

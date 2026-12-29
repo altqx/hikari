@@ -25,7 +25,6 @@ struct ChaptersWiring {
     _media: Subscription,
 }
 
-/// Loads each opened video's chapters into the media timeline and wires Video › Chapters and its commands.
 pub fn install_chapters_wiring(cx: &mut App) {
     if window_state::<ChaptersWiring>(cx).is_some() || window_session(cx).is_none() {
         return;

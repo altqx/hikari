@@ -239,10 +239,6 @@ impl<K: Copy + Eq + Hash> ShapeCache<K> {
         self.entries.is_empty()
     }
 
-    pub fn capacity(&self) -> usize {
-        self.capacity
-    }
-
     pub fn clear(&mut self) {
         self.entries.clear();
         self.index.clear();
@@ -283,12 +279,6 @@ impl<K: Copy + Eq + Hash> ShapeCache<K> {
         self.misses += 1;
         let (shaped, truncated) = shape();
         self.insert_new(key, Arc::new(shaped), truncated)
-    }
-
-    pub fn is_truncated(&self, key: &K) -> Option<bool> {
-        self.index
-            .get(key)
-            .map(|&slot| self.entries[slot].truncated)
     }
 
     #[cfg(test)]
@@ -417,7 +407,7 @@ mod tests {
 
         let first = cache.get_or_shape_for_width(k, short_w - 10.0, || (short_line.clone(), true));
         assert_eq!(f32::from(first.width), short_w);
-        assert_eq!(cache.is_truncated(&k), Some(true));
+        assert_eq!(cache.peek(&k).map(|(_, t)| t), Some(true));
         assert_eq!(cache.len(), 1);
         assert_eq!(cache.misses, 1);
 
@@ -428,13 +418,13 @@ mod tests {
 
         let wider = cache.get_or_shape_for_width(k, short_w, || (mid_line.clone(), true));
         assert_eq!(f32::from(wider.width), mid_w);
-        assert_eq!(cache.is_truncated(&k), Some(true));
+        assert_eq!(cache.peek(&k).map(|(_, t)| t), Some(true));
         assert_eq!(cache.len(), 1);
         assert_eq!(cache.misses, 2);
 
         let full = cache.get_or_shape_for_width(k, mid_w + 20.0, || (full_line.clone(), false));
         assert_eq!(f32::from(full.width), full_w);
-        assert_eq!(cache.is_truncated(&k), Some(false));
+        assert_eq!(cache.peek(&k).map(|(_, t)| t), Some(false));
         assert_eq!(cache.len(), 1);
         assert_eq!(cache.misses, 3);
 
@@ -448,6 +438,6 @@ mod tests {
         cache.get_or_shape_for_width(k2, short_w - 10.0, || (short_line.clone(), true));
         let upgraded = cache.get_or_shape(k2, || full_line.clone());
         assert_eq!(f32::from(upgraded.width), full_w);
-        assert_eq!(cache.is_truncated(&k2), Some(false));
+        assert_eq!(cache.peek(&k2).map(|(_, t)| t), Some(false));
     }
 }

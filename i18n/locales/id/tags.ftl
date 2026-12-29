@@ -1,9 +1,3 @@
-tags-changed-line-s = { $count } baris diubah
-
-tags-no-line-changes-9f5a60aa = Tidak ada perubahan baris.
-
-tags-remove-tags-d6876eb9 = Hapus tag…
-
 tags-remove-tags-a50d96fa = Hapus tag
 
 tags-colour = Warna

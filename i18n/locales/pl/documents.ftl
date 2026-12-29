@@ -122,8 +122,6 @@ documents-could-not-import-line-nothing = Nie udało się zaimportować { $arg1 
 
 documents-could-not-import-nothing-was = Nie udało się zaimportować { $arg1 }: { $arg2 }.
 
-documents-choose-where-to-save-the = Wybierz, gdzie zapisać dokument bez nazwy.
-
 documents-the-file-is-not-text-9da21eb4 = Plik nie jest prawidłowym tekstem w tym kodowaniu. Nic nie zmieniono.
 
 documents-the-frame-rate-in-settings = Liczba klatek na sekundę w Ustawienia › Konwersja jest nieprawidłowa. Popraw ją i zapisz ponownie.
@@ -331,8 +329,6 @@ documents-last-line-lasts-s = Czas ostatniej linijki (s)
 documents-choose-another-file = Wybierz inny plik…
 
 documents-import = Importuj
-
-documents-text = { $arg1 } ({ $arg2 })
 
 documents-could-not-be-saved-4243307c = Nie udało się zapisać { $arg1 }: { $arg2 }
 

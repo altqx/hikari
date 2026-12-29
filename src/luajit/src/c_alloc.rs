@@ -1,11 +1,12 @@
-use std::ffi::{c_char, c_int, c_void};
+use std::ffi::{c_char, c_void};
 use std::ptr;
 
 unsafe extern "C" {
     fn malloc(size: usize) -> *mut c_void;
 }
 
-pub(crate) fn dup_bytes(bytes: &[u8]) -> *mut c_char {
+pub(crate) fn dup_str(text: &str) -> *mut c_char {
+    let bytes = text.as_bytes();
     let Some(size) = bytes.len().checked_add(1) else {
         return ptr::null_mut();
     };
@@ -20,25 +21,6 @@ pub(crate) fn dup_bytes(bytes: &[u8]) -> *mut c_char {
         *raw.add(bytes.len()) = 0;
     }
     raw.cast::<c_char>()
-}
-
-pub(crate) fn dup_str(text: &str) -> *mut c_char {
-    dup_bytes(text.as_bytes())
-}
-
-pub(crate) fn alloc_int_pair(first: c_int, second: c_int) -> *mut c_int {
-    let size = std::mem::size_of::<[c_int; 2]>();
-    // SAFETY: `malloc` returns either null or a writable buffer of `2 * sizeof(c_int)` freed by Lua's `ffi.C.free`.
-    let raw = unsafe { malloc(size) }.cast::<c_int>();
-    if raw.is_null() {
-        return ptr::null_mut();
-    }
-    // SAFETY: `raw` holds two aligned writable `c_int` slots.
-    unsafe {
-        *raw = first;
-        *raw.add(1) = second;
-    }
-    raw
 }
 
 pub(crate) unsafe fn write_err(err_out: *mut *mut c_char, msg: &str) {

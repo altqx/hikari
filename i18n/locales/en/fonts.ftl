@@ -8,8 +8,6 @@ fonts-manage = Manage
 
 fonts-manages-font-catalogues = Manages font catalogues
 
-fonts-filter = Filter
-
 fonts-filters-fonts-to-those-containing = Filters fonts containing these characters
 
 fonts-add-fonts-from-subtitles-970d76e0 = Add fonts from subtitles
@@ -28,15 +26,11 @@ fonts-enter-a-name-for-the = Enter a name for the catalogue.
 
 fonts-already-exists = “{ $arg1 }” already exists.
 
-fonts-rename-font-catalogue = Rename font catalogue
-
 fonts-a-catalogue-named-already-exists = A catalogue named “{ $arg1 }” already exists.
 
 fonts-merge-adds-the-fonts-of = Merge adds the fonts from “{ $arg1 }” to it. Replace deletes the existing “{ $arg2 }” first.
 
 fonts-replace = Replace
-
-fonts-delete-font-catalogue = Delete font catalogue
 
 fonts-delete-the-catalogue = Delete the catalogue “{ $arg1 }”?
 
@@ -128,10 +122,6 @@ fonts-load-from-a-file = Load from a file
 
 fonts-this-project = This project
 
-fonts-copy-to-yours = Copy to yours
-
-fonts-move-to-yours = Move to yours
-
 fonts-hidden-by-the-project-s-bf5db5f2 = { $arg1 }, hidden by the project’s copy
 
 fonts-hidden-by-the-project-s-122192d4 = Overridden by the project’s copy. Copy it to the project to use it here.
@@ -169,10 +159,6 @@ fonts-ok = OK
 fonts-cancel = Cancel
 
 fonts-merge = Merge
-
-fonts-copy-to-project = Copy to project
-
-fonts-move-to-project = Move to project
 
 fonts-choose-font-catalogue-file = Choose font catalogue file
 
@@ -446,8 +432,6 @@ fonts-selected-text = Selected text
 
 fonts-line-text = Line text
 
-fonts-style-editor-sample = Style editor sample
-
 fonts-no-catalogues-yet = No catalogues yet
 
 fonts-new-catalogue-90b076cb = New catalogue…
@@ -471,8 +455,6 @@ fonts-no-font-answers-this-name = No matching font found.
 fonts-all-fonts = All fonts
 
 fonts-without-catalogue = Without catalogue
-
-fonts-autosave = Autosave
 
 fonts-cannot-load-external-font-folder = Couldn’t load external font folder
 
@@ -510,8 +492,6 @@ fonts-characters-were-drawn-by-the = Characters “{ $arg1 }” fell back to fon
 
 fonts-cannot-get-the-contents-of = Couldn’t read font “{ $arg1 }”.
 
-fonts-cannot-open-file = Couldn’t open “{ $arg1 }”.
-
 fonts-cannot-find-font-in-fonts = Couldn’t find font “{ $arg1 }” in the Fonts folder.
 
 fonts-cannot-copy-font = Couldn’t copy font “{ $arg1 }”.
@@ -540,10 +520,6 @@ fonts-no-subtitles-loaded-load-subtitles = No subtitles loaded. Open a subtitle 
 fonts-fonts-67d15136 = Fonts
 
 fonts-the-save-path-is-not = Invalid save path.
-
-fonts-the-zip-file-already-exists = The zip file already exists. Replace it?
-
-fonts-confirmation = Confirmation
 
 fonts-found-font-56a2f6c0 = Found font “{ $arg1 }”
 
@@ -628,18 +604,6 @@ fonts-cannot-retrieve-the-font-file = Couldn’t read font file names and sizes.
 
 fonts-retrieved-sizes-and-names-of = Scanned { $arg1 } fonts in { $arg2 } ms.
 
-fonts-ready-to-attach-to-0c8b5b40 = Ready to attach { $arg1 } to “{ $arg2 }”.
-
-fonts-ready-to-add-to-the = Ready to add { $arg1 } to the archive “{ $arg2 }”.
-
-fonts-ready-to-link-into-fc55a28b = Ready to link { $arg1 } into “{ $arg2 }”.
-
-fonts-ready-to-copy-to-590a50b5 = Ready to copy { $arg1 } to “{ $arg2 }”.
-
-fonts-this-collection-is-incomplete-it-82a528b0 = This collection is incomplete. Confirm to attach it anyway.
-
-fonts-this-collection-is-incomplete-it-4b1c8a9f = This collection is incomplete. Confirm to write it anyway (the output will be labelled incomplete).
-
 fonts-is-already-attached-and-was = Kept existing attachment “{ $arg1 }”.
 
 fonts-already-exists-in-the-folder = Kept existing file “{ $arg1 }”.
@@ -655,10 +619,6 @@ fonts-this-video-is-not-an = This video isn’t an MKV file.
 fonts-cannot-open-mkv-file = Couldn’t open MKV file
 
 fonts-loaded-mkv-file-does-not = The loaded MKV file has no attached fonts.
-
-fonts-font-named = Font named “{ $arg1 }”.
-
-fonts-no-folder = (no folder)
 
 fonts-saved-a-font-named = Saved font “{ $arg1 }”.
 

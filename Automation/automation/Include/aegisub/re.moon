@@ -19,7 +19,7 @@ type   = type
 
 bit = require 'bit'
 ffi = require 'ffi'
-ffi_util = require 'aegisub.ffi'
+require 'aegisub.ffi'
 check = require 'aegisub.argcheck'
 
 ffi.cdef[[
@@ -39,23 +39,15 @@ search_buf_fn = regex.search_buf
 search = (re, str, start) ->
   len = #str
   return unless start <= len
-  if search_buf_fn
-    return unless search_buf_fn(re, str, len, start, search_pair) != 0
-    return search_pair[0], search_pair[1]
-  res = regex.search re, str, len, start
-  return unless res != nil
-  first, last = res[0], res[1]
-  ffi.C.free res
-  first, last
+  return unless search_buf_fn(re, str, len, start, search_pair) != 0
+  search_pair[0], search_pair[1]
 
 out_len = ffi.new 'size_t[1]'
 replace_buf_fn = regex.replace_buf
 replace = (re, replacement, str, max_count) ->
-  if replace_buf_fn
-    ptr = replace_buf_fn re, replacement, str, #str, max_count, out_len
-    return str if ptr == nil
-    return ffi.string ptr, out_len[0]
-  ffi_util.string regex.replace re, replacement, str, #str, max_count
+  ptr = replace_buf_fn re, replacement, str, #str, max_count, out_len
+  return str if ptr == nil
+  ffi.string ptr, out_len[0]
 
 match = (re, str, start) ->
   assert start <= str\len()

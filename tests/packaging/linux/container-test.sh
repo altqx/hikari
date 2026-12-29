@@ -1,27 +1,24 @@
 #!/bin/bash
 # Run as root in a fresh distro container with the packages mounted:
-#   container-test.sh --dist <dir> --version <V> --tests <list> [--expect-version-switch]
-#                     [--old <dir>]
-# <list>: a comma list of appimage, tar, native, webview, upgrade, remove, helper, aur (archlinux only).
+#   container-test.sh --dist <dir> --version <V> --tests <list> [--old <dir>]
+# <list>: a comma list of appimage, tar, native, webview, upgrade, remove, helper.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 src=$(cd "$here/../../.." && pwd)
-dist='' version='' tests='' old='' expect_version=0
+dist='' version='' tests='' old=''
 while [ $# -gt 0 ]; do
     case "$1" in
         --dist) dist=$2; shift 2 ;;
         --version) version=$2; shift 2 ;;
         --tests) tests=$2; shift 2 ;;
         --old) old=$2; shift 2 ;;
-        --expect-version-switch) expect_version=1; shift ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
 done
 [ -n "$dist" ] && [ -n "$version" ] && [ -n "$tests" ] || { echo "usage: see $0" >&2; exit 2; }
 want() { [[ ",$tests," == *",$1,"* ]]; }
 pass() { echo "PASS: $*"; }
-skip() { echo "SKIP: $*"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 . /etc/os-release
@@ -111,15 +108,6 @@ check_home() {
         [ "$(cat "$user_folder/uninstall-keeps-this.txt")" = keep ] || fail "files under \$HOME changed"
 }
 
-kind_name()
-{
-    case $1 in
-        appimage) echo 'appimage|AppImage' ;;
-        arch) echo 'arch|AUR' ;;
-        portable-linux) echo 'portable-linux|portable|Portable' ;;
-        *) echo "$1" ;;
-    esac
-}
 as_tester() { runuser -u tester -- env HOME=$home XDG_RUNTIME_DIR=/tmp/xdg-tester "$@"; }
 mkdir -p /tmp/xdg-tester && chown tester /tmp/xdg-tester && chmod 0700 /tmp/xdg-tester
 # <what> [VAR=value…]: the desktop entry that takes hikarisub:// links and .hss files, as the tester sees it.
@@ -137,14 +125,9 @@ link_handler()
 check_version() # <kind> <command...>
 {
     local kind=$1; shift
-    if [ $expect_version = 0 ]; then
-        skip "--version of $kind (the build has no --version switch yet)"
-        return 0
-    fi
-    # The line is on stdout; Qt and the loader may warn on stderr.
     local out err=/tmp/version-stderr.txt
     out=$(as_tester timeout 20 "$@" --version 2>"$err") || fail "$* --version exited $? : $out $(cat "$err")"
-    [[ $out =~ ^${version//./\\.}\ \(($(kind_name "$kind"))\)$ ]] || fail "$* --version printed '$out' (stderr: $(cat "$err"))"
+    [ "$out" = "$version ($kind)" ] || fail "$* --version printed '$out' (stderr: $(cat "$err"))"
     pass "--version: $out"
 }
 
@@ -413,92 +396,88 @@ fi
 
 if want helper; then
     helper=/opt/hikarisub/libexec/hikarisub-update-helper
-    if grep -q 'not part of this build' "$helper"; then
-        skip "update helper tests (this build packages a placeholder helper)"
-    else
-        [ -n "$old" ] || fail "helper needs --old (the 0.0.9 stand-in it upgrades from)"
-        kind=$family; [ $family = deb ] || kind=rpm
-        ext=rpm; [ "$kind" = deb ] && ext=deb
-        pkg=$(native_file "$dist" "$version")
-        asset=${pkg##*/}
-        stand_in=$(native_file "$old" 0.0.9)
-        uid=$(id -u tester)
-        install -m 0755 "$helper" /usr/local/sbin/hikarisub-update-helper
-        helper=/usr/local/sbin/hikarisub-update-helper
-        native_remove > /dev/null 2>&1 || true
-        native_install "$stand_in"
-        install -m 0755 "$src/tests/packaging/linux/fake-curl.sh" /usr/local/bin/curl
-        releases=/srv/hikarisub-releases
-        rm -rf "$releases"
-        publish() # <version> <digest> <name>
-        {
-            mkdir -p "$releases/v$1"
-            printf '%s  %s\n' "$2" "$3" >> "$releases/v$1/SHA256SUMS"
-        }
-        for f in "$pkg" "$stand_in"; do
-            cp "$f" "/tmp/helper-${f##*/}" && chown tester "/tmp/helper-${f##*/}"
-        done
-        good=/tmp/helper-$asset
-        forged=/tmp/helper-${stand_in##*/}
-        sha=$(sha256sum "$good" | cut -d' ' -f1)
-        publish "$version" "$sha" "$asset"
-        expect_rc() # <rc> <label> <args...>
-        {
-            local want_rc=$1 label=$2; shift 2
-            set +e; env PKEXEC_UID=$uid "$helper" install "$@" > /tmp/helper.log 2>&1; local rc=$?; set -e
-            [ $rc -eq "$want_rc" ] || { cat /tmp/helper.log >&2; fail "helper $label: exit $rc, expected $want_rc"; }
-            pass "helper $label: exit $rc"
-        }
-        expect_rc 2 'a caller-supplied kind and SHA-256' "$kind" "$forged" "$(sha256sum "$forged" | cut -d' ' -f1)" "$version"
-        expect_rc 2 'a caller-supplied SHA-256' "$forged" "$(sha256sum "$forged" | cut -d' ' -f1)" "$version"
-        expect_rc 3 "the caller's own package" "$forged" "$version"
-        # sudo names the asking user in SUDO_UID.
-        set +e; env -u PKEXEC_UID SUDO_UID=$uid "$helper" install "$forged" "$version" > /tmp/helper.log 2>&1
-        rc=$?; set -e
-        [ $rc -eq 3 ] || { cat /tmp/helper.log >&2; fail "helper the caller's own package, through sudo: exit $rc, expected 3"; }
-        pass "helper the caller's own package, through sudo: exit 3"
-        set +e; env -u PKEXEC_UID -u SUDO_UID "$helper" install "$good" "$version" > /tmp/helper.log 2>&1
-        rc=$?; set -e
-        [ $rc -eq 2 ] || { cat /tmp/helper.log >&2; fail "helper with no asking user: exit $rc, expected 2"; }
-        pass "helper with no asking user: exit 2"
-        grep -qx "https://github.com/altqx/hikari/releases/download/v$version/SHA256SUMS" "$releases/requests.log" ||
-            fail "helper: it did not ask GitHub for the SHA256SUMS of v$version"
-        pass "helper: it asked GitHub for the SHA256SUMS of v$version"
-        for bad in '' "v$version" "$version+build.1" 01.2.3 1.2 '1.2.3;id' ../1.2.3; do
-            expect_rc 2 "the bad version '$bad'" "$good" "$bad"
-        done
-        expect_rc 2 'a version not newer than the installed one' "$forged" 0.0.9
-        publish 99.0.0 "$(printf '%064d' 0)" "hikarisub-99.0.0-linux-$deb_arch.deb"
-        publish 99.0.0 "$(printf '%064d' 0)" "hikarisub-99.0.0-linux-$rpm_arch.rpm"
-        expect_rc 3 'a SHA256SUMS whose digest does not match' "$good" 99.0.0
-        publish 98.0.0 "$sha" "hikarisub-98.0.0-windows-x64-setup.exe"
-        expect_rc 3 "a digest listed under another file's name" "$good" 98.0.0
-        publish 97.0.0 "$sha" "hikarisub-97.0.0-linux-$deb_arch.deb"
-        publish 97.0.0 "$sha" "hikarisub-97.0.0-linux-$rpm_arch.rpm"
-        expect_rc 3 'a listed package of another version' "$good" 97.0.0
-        expect_rc 6 'a version with no release' "$good" 96.0.0
-        set +e; env FAKE_CURL_OFFLINE=1 PKEXEC_UID=$uid "$helper" install "$good" "$version" > /tmp/helper.log 2>&1
-        rc=$?; set -e
-        [ $rc -eq 6 ] || { cat /tmp/helper.log >&2; fail "helper GitHub cannot be reached: exit $rc, expected 6"; }
-        pass "helper GitHub cannot be reached: exit 6"
-        cp /tmp/helper-$asset /tmp/helper-root && chown root /tmp/helper-root
-        expect_rc 2 'a file owned by another user' /tmp/helper-root "$version"
-        wrong=''
-        for f in "$old"/hikarisub-wrongname-*."$ext"; do [ -f "$f" ] && wrong=$f; done
-        if [ -n "$wrong" ]; then
-            cp "$wrong" /tmp/helper-wrong && chown tester /tmp/helper-wrong
-            publish 95.0.0 "$(sha256sum /tmp/helper-wrong | cut -d' ' -f1)" "hikarisub-95.0.0-linux-$deb_arch.deb"
-            publish 95.0.0 "$(sha256sum /tmp/helper-wrong | cut -d' ' -f1)" "hikarisub-95.0.0-linux-$rpm_arch.rpm"
-            expect_rc 3 'a listed package that is not hikarisub' /tmp/helper-wrong 95.0.0
-        fi
-        [ "$(installed_version)" = 0.0.9-1 ] || fail "helper: a refused package changed the install ($(installed_version))"
-        expect_rc 0 "the release's own package" "$good" "$version"
-        [ "$(installed_version)" = "$(expected_native_version "$version")" ] ||
-            fail "helper: $version is not installed ($(installed_version))"
-        [ -z "$(ls -A /var/cache/hikarisub-update)" ] || fail "helper: it left files in /var/cache/hikarisub-update"
-        [ "$(stat -c '%U %a' /var/cache/hikarisub-update)" = "root 700" ] || fail "helper: its cache is not root's 0700"
-        rm -f /usr/local/bin/curl /usr/local/sbin/hikarisub-update-helper
+    [ -n "$old" ] || fail "helper needs --old (the 0.0.9 stand-in it upgrades from)"
+    kind=$family; [ $family = deb ] || kind=rpm
+    ext=rpm; [ "$kind" = deb ] && ext=deb
+    pkg=$(native_file "$dist" "$version")
+    asset=${pkg##*/}
+    stand_in=$(native_file "$old" 0.0.9)
+    uid=$(id -u tester)
+    install -m 0755 "$helper" /usr/local/sbin/hikarisub-update-helper
+    helper=/usr/local/sbin/hikarisub-update-helper
+    native_remove > /dev/null 2>&1 || true
+    native_install "$stand_in"
+    install -m 0755 "$src/tests/packaging/linux/fake-curl.sh" /usr/local/bin/curl
+    releases=/srv/hikarisub-releases
+    rm -rf "$releases"
+    publish() # <version> <digest> <name>
+    {
+        mkdir -p "$releases/v$1"
+        printf '%s  %s\n' "$2" "$3" >> "$releases/v$1/SHA256SUMS"
+    }
+    for f in "$pkg" "$stand_in"; do
+        cp "$f" "/tmp/helper-${f##*/}" && chown tester "/tmp/helper-${f##*/}"
+    done
+    good=/tmp/helper-$asset
+    forged=/tmp/helper-${stand_in##*/}
+    sha=$(sha256sum "$good" | cut -d' ' -f1)
+    publish "$version" "$sha" "$asset"
+    expect_rc() # <rc> <label> <args...>
+    {
+        local want_rc=$1 label=$2; shift 2
+        set +e; env PKEXEC_UID=$uid "$helper" install "$@" > /tmp/helper.log 2>&1; local rc=$?; set -e
+        [ $rc -eq "$want_rc" ] || { cat /tmp/helper.log >&2; fail "helper $label: exit $rc, expected $want_rc"; }
+        pass "helper $label: exit $rc"
+    }
+    expect_rc 2 'a caller-supplied kind and SHA-256' "$kind" "$forged" "$(sha256sum "$forged" | cut -d' ' -f1)" "$version"
+    expect_rc 2 'a caller-supplied SHA-256' "$forged" "$(sha256sum "$forged" | cut -d' ' -f1)" "$version"
+    expect_rc 3 "the caller's own package" "$forged" "$version"
+    # sudo names the asking user in SUDO_UID.
+    set +e; env -u PKEXEC_UID SUDO_UID=$uid "$helper" install "$forged" "$version" > /tmp/helper.log 2>&1
+    rc=$?; set -e
+    [ $rc -eq 3 ] || { cat /tmp/helper.log >&2; fail "helper the caller's own package, through sudo: exit $rc, expected 3"; }
+    pass "helper the caller's own package, through sudo: exit 3"
+    set +e; env -u PKEXEC_UID -u SUDO_UID "$helper" install "$good" "$version" > /tmp/helper.log 2>&1
+    rc=$?; set -e
+    [ $rc -eq 2 ] || { cat /tmp/helper.log >&2; fail "helper with no asking user: exit $rc, expected 2"; }
+    pass "helper with no asking user: exit 2"
+    grep -qx "https://github.com/altqx/hikari/releases/download/v$version/SHA256SUMS" "$releases/requests.log" ||
+        fail "helper: it did not ask GitHub for the SHA256SUMS of v$version"
+    pass "helper: it asked GitHub for the SHA256SUMS of v$version"
+    for bad in '' "v$version" "$version+build.1" 01.2.3 1.2 '1.2.3;id' ../1.2.3; do
+        expect_rc 2 "the bad version '$bad'" "$good" "$bad"
+    done
+    expect_rc 2 'a version not newer than the installed one' "$forged" 0.0.9
+    publish 99.0.0 "$(printf '%064d' 0)" "hikarisub-99.0.0-linux-$deb_arch.deb"
+    publish 99.0.0 "$(printf '%064d' 0)" "hikarisub-99.0.0-linux-$rpm_arch.rpm"
+    expect_rc 3 'a SHA256SUMS whose digest does not match' "$good" 99.0.0
+    publish 98.0.0 "$sha" "hikarisub-98.0.0-windows-x64-setup.exe"
+    expect_rc 3 "a digest listed under another file's name" "$good" 98.0.0
+    publish 97.0.0 "$sha" "hikarisub-97.0.0-linux-$deb_arch.deb"
+    publish 97.0.0 "$sha" "hikarisub-97.0.0-linux-$rpm_arch.rpm"
+    expect_rc 3 'a listed package of another version' "$good" 97.0.0
+    expect_rc 6 'a version with no release' "$good" 96.0.0
+    set +e; env FAKE_CURL_OFFLINE=1 PKEXEC_UID=$uid "$helper" install "$good" "$version" > /tmp/helper.log 2>&1
+    rc=$?; set -e
+    [ $rc -eq 6 ] || { cat /tmp/helper.log >&2; fail "helper GitHub cannot be reached: exit $rc, expected 6"; }
+    pass "helper GitHub cannot be reached: exit 6"
+    cp /tmp/helper-$asset /tmp/helper-root && chown root /tmp/helper-root
+    expect_rc 2 'a file owned by another user' /tmp/helper-root "$version"
+    wrong=''
+    for f in "$old"/hikarisub-wrongname-*."$ext"; do [ -f "$f" ] && wrong=$f; done
+    if [ -n "$wrong" ]; then
+        cp "$wrong" /tmp/helper-wrong && chown tester /tmp/helper-wrong
+        publish 95.0.0 "$(sha256sum /tmp/helper-wrong | cut -d' ' -f1)" "hikarisub-95.0.0-linux-$deb_arch.deb"
+        publish 95.0.0 "$(sha256sum /tmp/helper-wrong | cut -d' ' -f1)" "hikarisub-95.0.0-linux-$rpm_arch.rpm"
+        expect_rc 3 'a listed package that is not hikarisub' /tmp/helper-wrong 95.0.0
     fi
+    [ "$(installed_version)" = 0.0.9-1 ] || fail "helper: a refused package changed the install ($(installed_version))"
+    expect_rc 0 "the release's own package" "$good" "$version"
+    [ "$(installed_version)" = "$(expected_native_version "$version")" ] ||
+        fail "helper: $version is not installed ($(installed_version))"
+    [ -z "$(ls -A /var/cache/hikarisub-update)" ] || fail "helper: it left files in /var/cache/hikarisub-update"
+    [ "$(stat -c '%U %a' /var/cache/hikarisub-update)" = "root 700" ] || fail "helper: its cache is not root's 0700"
+    rm -f /usr/local/bin/curl /usr/local/sbin/hikarisub-update-helper
 fi
 
 if want upgrade; then
@@ -544,10 +523,4 @@ if want remove; then
     pass "remove: /opt/hikarisub gone, \$HOME untouched"
 fi
 
-if want aur; then
-    [ $family = arch ] || fail "the AUR test runs on archlinux only"
-    aur_args=(--dist "$dist" --version "$version")
-    [ $expect_version = 0 ] || aur_args+=(--expect-version-switch)
-    "$here/aur-test.sh" "${aur_args[@]}"
-fi
 echo "== all requested tests passed on $PRETTY_NAME"

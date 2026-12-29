@@ -41,20 +41,17 @@ enum Changes {
     #[default]
     Unread,
     Reading,
-    /// The commits aren't here, and Git may not fetch in an untrusted folder.
     Untrusted,
     Failed(SharedString),
     Read(RequestedChanges),
 }
 
-/// The Files section.
 #[derive(Default)]
 pub(super) struct Files {
     changes: Changes,
     picked: Option<usize>,
     picked_path: Option<String>,
     pub view: Option<Entity<ChangesView>>,
-    /// Where the Lines of outdated threads are now, by thread.
     moved: HashMap<String, TextLine>,
     finding: Option<Task<()>>,
     focus: Option<FocusHandle>,
@@ -66,7 +63,6 @@ impl Files {
         matches!(self.changes, Changes::Unread)
     }
 
-    /// Reads the files again when the tab shows next, for other commits.
     pub fn forget(&mut self) {
         self.changes = Changes::Unread;
         self.moved.clear();

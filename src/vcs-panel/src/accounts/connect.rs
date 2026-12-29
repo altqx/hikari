@@ -25,9 +25,7 @@ enum Found {
     NotAsked,
     Asking,
     Site(HostProbeResult),
-    /// Nothing answered as a known kind of site, so the user says what it is.
     Nothing,
-    /// The user changes what is saved.
     Edited,
     Failed(SharedString),
 }
@@ -42,7 +40,6 @@ struct ConnectBody {
     asking: Task<()>,
 }
 
-/// Changes the kind, the API address or the app of a saved site.
 pub(super) fn edit_host(instance: &HostInstance, window: &mut Window, cx: &mut App) {
     let Some(accounts) = accounts(cx) else {
         return;

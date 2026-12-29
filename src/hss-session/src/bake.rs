@@ -71,7 +71,6 @@ impl Baked {
     }
 }
 
-/// The effect or motion block that makes each Line's output: the first effect that names it, else the first motion.
 pub(crate) fn generators(hss: &HssDocument) -> HashMap<&HssId, usize> {
     let mut found = HashMap::new();
     let effects = hss.blocks.iter().enumerate().filter_map(|(at, b)| match b {
@@ -96,7 +95,6 @@ fn remove_blocks(hss: &mut HssDocument, removed: &HashSet<usize>) {
         .retain(|_| at.next().is_none_or(|at| !removed.contains(&at)));
 }
 
-/// The Lines that blocks show in, a karaoke block's main one: the file's own and the included ones.
 #[derive(Default)]
 struct Shown {
     own: HashMap<HssId, LineId>,
@@ -131,7 +129,6 @@ fn ids_of(
     ids.collect()
 }
 
-/// What one bake turns into ordinary Lines.
 #[derive(Default)]
 struct Plan {
     sources: HashSet<HssId>,
@@ -155,7 +152,6 @@ impl<'a> Planner<'a> {
         }
     }
 
-    /// The Lines the effect of `source` works on together, so they are baked together. Motion works on each by itself.
     fn baked_with(&self, source: &'a HssId) -> (Option<usize>, Vec<&'a HssId>) {
         let Some(&at) = self.generators.get(source) else {
             return (None, vec![source]);
@@ -238,12 +234,10 @@ fn baked_line(made: &GeneratedAssLine, source: &Line, direction: TextDirection) 
     in_place_of(line, source)
 }
 
-/// The templates and graphs that may show Lines in place of karaoke.
 #[derive(Default)]
 struct KaraokeMakers<'a> {
     templates: Vec<&'a TemplateBlock>,
     graphs: HashMap<&'a HssId, GraphScope>,
-    /// The graphs by the Effect field of the Lines they make, for Lines read back from a compiled ASS.
     by_effect: HashMap<String, &'a HssId>,
 }
 
@@ -266,8 +260,6 @@ impl<'a> KaraokeMakers<'a> {
         makers
     }
 
-    /// What `karaoke` shows beside its generated Lines: the Lines in the styles that no template and no graph took.
-    /// They come after the first `usize` generated ones, those of the templates.
     fn plain_lines(&self, karaoke: &KaraokeBlock, view: &GeneratedView) -> (usize, Vec<Line>) {
         let shown = view.lines.get(&karaoke.id).map_or(&[][..], Vec::as_slice);
         let made = view.made.get(&karaoke.id);
@@ -302,7 +294,6 @@ impl<'a> KaraokeMakers<'a> {
     }
 }
 
-/// The Lines to put beside a source, with whether a block made each.
 type Beside = Vec<(SharedLine, bool)>;
 
 fn in_place_of(line: Line, source: &Line) -> SharedLine {
@@ -581,7 +572,6 @@ impl HssBinding {
         }
     }
 
-    /// The karaoke block `line` shows, as it is now, in the file itself or an included one.
     fn karaoke_of(&self, line: LineId) -> Option<&KaraokeBlock> {
         let origin = self.origin(line)?;
         if !matches!(origin.kind, OriginKind::Included { .. }) {

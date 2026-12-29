@@ -1,13 +1,10 @@
-//! The readings row and the inline-fx of a `.hss` karaoke block.
-
 use gpui::{
     App, Bounds, Context, Entity, Focusable as _, IntoElement, MouseButton, MouseDownEvent, Pixels,
     SharedString, Subscription, Window, div, point, prelude::*, px, size,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_audio_core::{
-    KARAOKE_ROW_HEIGHT, KaraokeCharClass, KaraokeLine, KaraokeMousePort, READINGS_ROW_HEIGHT,
-    karaoke_rows_height,
+    KARAOKE_ROW_HEIGHT, KaraokeCharClass, KaraokeLine, READINGS_ROW_HEIGHT, karaoke_rows_height,
 };
 use hikari_document::{DocumentTime, LineId};
 use hikari_hss::{KaraokeBlock, KaraokeTag};
@@ -43,7 +40,6 @@ fn fits_in_a_tag(text: &str) -> bool {
     text.chars().count() <= MAX_NAME_CHARS && !text.contains(['{', '}', '\\', '\n', '\r'])
 }
 
-/// The block's syllable that box `at` of the syllable bar shows, and its highlight when the box is one.
 fn place_in(block: &KaraokeBlock, at: i32) -> Option<(usize, Option<usize>)> {
     let lead_in = block.syllables.first().is_some_and(|s| s.offset_cs > 0);
     let mut left = usize::try_from(at)
@@ -89,13 +85,11 @@ fn set_fx_at(block: &mut KaraokeBlock, (first, last): (i32, i32), name: Option<&
 }
 
 impl AudioPanelView {
-    /// The height of the syllable bar and the readings row, in karaoke.
     pub(super) fn karaoke_rows(&self) -> Option<i32> {
         self.karaoke_mode
             .then(|| karaoke_rows_height(self.karaoke.readings_apart()))
     }
 
-    /// The active line's karaoke block with the syllables as the bar shows them.
     fn shown_block(&self, cx: &App) -> Option<(LineId, KaraokeBlock)> {
         let session = shown_session(self.shell, cx)?;
         let line = self.live.active_id?;
@@ -114,7 +108,7 @@ impl AudioPanelView {
             return;
         };
         change(&mut block);
-        let current = self.karaoke.current();
+        let current = self.karaoke.current;
         self.karaoke.split(
             &KaraokeLine {
                 text: block.source_text().encode_utf16().collect(),
@@ -125,13 +119,11 @@ impl AudioPanelView {
             &self.audio_settings.karaoke_split_rules(),
             &KaraokeCharClass::default(),
         );
-        self.karaoke
-            .set_current(current.min(self.karaoke.count() - 1));
+        self.karaoke.current = current.min(self.karaoke.count() - 1);
         self.commit_karaoke(cx);
         cx.notify();
     }
 
-    /// Gives the whole block the other of `\k` and `\kf`: a block has one tag kind.
     pub(super) fn switch_block_tag(&mut self, cx: &mut Context<Self>) {
         self.change_block(cx, |block| {
             block.tag = match block.tag {
@@ -175,7 +167,6 @@ impl AudioPanelView {
         true
     }
 
-    /// Takes the presses on the syllable bar and the readings row that only a `.hss` karaoke block has.
     pub(super) fn press_in_block_rows(
         &mut self,
         event: &MouseDownEvent,
@@ -209,18 +200,18 @@ impl AudioPanelView {
                 true
             }
             MouseButton::Left if in_readings && event.click_count == 2 => {
-                self.karaoke.set_current(syllable);
+                self.karaoke.current = syllable;
                 self.open_syllable_edit(SyllableField::Reading, window, cx);
                 true
             }
             MouseButton::Left if in_readings && !is_on_boundary => {
-                self.karaoke.set_current(syllable);
+                self.karaoke.current = syllable;
                 true
             }
             MouseButton::Right => {
                 let (first, last) = self.karaoke.selected();
                 if !(first..=last).contains(&syllable) {
-                    self.karaoke.set_current(syllable);
+                    self.karaoke.current = syllable;
                 }
                 self.open_syllable_menu(event, window, cx);
                 true
@@ -286,7 +277,6 @@ impl AudioPanelView {
         cx.notify();
     }
 
-    /// Where the readings of the syllables `first..=last` are in the window.
     fn boxes_bounds(&self, (first, last): (i32, i32)) -> Bounds<Pixels> {
         let start_ms = self.selection_start_ms;
         let (from, _) = self.karaoke.syllable_times(first, start_ms);
@@ -303,7 +293,6 @@ impl AudioPanelView {
         }
     }
 
-    /// The panel's own keys are plain letters, which the open field needs.
     pub(super) fn is_typing_in_a_field(&self) -> bool {
         self.syllable_edit.is_some()
     }

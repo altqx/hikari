@@ -25,7 +25,6 @@ pub fn publish(scheme: Option<ThemeType>, cx: &mut App) {
     set_active_theme(id, resolved, cx);
 }
 
-/// Whether the theme on screen is the saved one, not one Getting started previews.
 fn shows_saved_theme(cx: &App) -> bool {
     let Some(settings) = cx.try_global::<SettingsHandle>() else {
         return true;

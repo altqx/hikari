@@ -100,7 +100,6 @@ fn command_items(cx: &App) -> Vec<QuickPickItem> {
     items
 }
 
-/// Asks the scripts which macros can run, as opening the Automation menu does.
 pub(super) fn check_macros(cx: &mut App) {
     if let Some(runtime) = cx.try_global::<AutomationRuntimeHandle>() {
         let runtime = runtime.0.clone();
@@ -108,7 +107,6 @@ pub(super) fn check_macros(cx: &mut App) {
     }
 }
 
-/// The macros' rows, and whether some of them still wait for their check.
 fn macro_items(cx: &App) -> (Vec<QuickPickItem>, bool) {
     let Some(runtime) = cx.try_global::<AutomationRuntimeHandle>() else {
         return (Vec::new(), false);

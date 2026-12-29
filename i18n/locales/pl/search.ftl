@@ -198,8 +198,6 @@ search-failed-to-find-match-for = Nie udało się dopasować wyrażenia regularn
 
 search-cannot-back-up = Nie można utworzyć kopii zapasowej { $arg1 }.
 
-search-cannot-open-file = Nie można otworzyć pliku { $arg1 }.
-
 search-cannot-write-file-it-was = Nie można zapisać { $arg1 }; plik pozostał bez zmian.
 
 search-file-has-bytes-it-would-lose = Nie można wykonać zamiany w { $arg1 }: niektóre bajty nie mogą zostać bezpiecznie odkodowane i zapisane z powrotem. Plik pozostał bez zmian.
@@ -207,5 +205,3 @@ search-file-has-bytes-it-would-lose = Nie można wykonać zamiany w { $arg1 }: n
 search-file-saved-as-utf-8 = Zapisano { $arg1 } jako UTF-8, ponieważ oryginalne kodowanie nie obsługuje nowego tekstu.
 
 search-lines-locked = Pominięto linijki należące do bloku karaoke w { $arg1 }: { $arg2 }
-
-search-could-not-be-restored-its = Nie można przywrócić { $arg1 }; kopia zapasowa znajduje się w { $arg2 }.

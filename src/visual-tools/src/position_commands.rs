@@ -600,42 +600,6 @@ fn lua_round(v: f64) -> f64 {
     (v + 0.5).floor()
 }
 
-pub fn formatted(v: f64) -> Vec<u8> {
-    formatted_2dp(v).into_bytes()
-}
-
-pub fn start_tag(text: &[u8], name: &[u8]) -> Vec<u8> {
-    let Some(close) = start_block_end(text) else {
-        return Vec::new();
-    };
-    find_tag(text, name, 0, close + 1, true)
-        .map(|t| text[t.begin..t.end].to_vec())
-        .unwrap_or_default()
-}
-
-pub fn start_block(text: &[u8]) -> Vec<u8> {
-    start_block_end(text)
-        .map(|close| text[..=close].to_vec())
-        .unwrap_or_default()
-}
-
-pub fn with_start_tag(text: &[u8], name: &[u8], tag: &[u8]) -> Vec<u8> {
-    let mut out = text.to_vec();
-    put_start_tag(&mut out, name, tag);
-    out
-}
-
-pub fn with_start_block(text: &[u8], block: &[u8]) -> Vec<u8> {
-    let rest = match start_block_end(text) {
-        Some(close) => &text[close + 1..],
-        None => text,
-    };
-    let mut out = Vec::with_capacity(block.len() + rest.len());
-    out.extend_from_slice(block);
-    out.extend_from_slice(rest);
-    out
-}
-
 pub fn line_box(line: &Line, g: &Geometry<'_>) -> Option<BoxRect> {
     let size = (g.size)(line)?;
     let a = anchor_of(line, g);

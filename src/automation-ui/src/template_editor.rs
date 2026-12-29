@@ -26,8 +26,8 @@ use crate::runtime::MediaAnswers;
 use crate::template_presets::{
     BUILTIN_PRESETS, EffectParts, LnUse, PluginKaraokePreset, PresetListItem, TEMPLATE_VARIABLES,
     TemplateCompletion, VALUE_SEPARATOR, char_range, compute_completions, effect_in_mode,
-    effect_parts, effect_with_class, effect_with_modifier, has_modifier, list_presets,
-    load_preset_at, lua_message, stock_effect_of, strip_ass_tags_plain,
+    effect_parts, effect_with_class, effect_with_modifier, list_presets, load_preset_at,
+    lua_message, stock_effect_of, strip_ass_tags_plain,
 };
 
 pub const PANEL_TEMPLATE_EDITOR: &str = "hikari.templateEditor";
@@ -103,7 +103,6 @@ pub struct TemplateApplySummary {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TemplateApplyOutcome {
-    pub kind: String,
     pub text: String,
     pub line: Option<LineId>,
     pub run_id: i32,
@@ -117,7 +116,7 @@ struct TemplateStats {
     seconds: f64,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 struct PendingEdit {
     line: LineId,
     text: Option<Vec<u8>>,
@@ -278,6 +277,7 @@ impl DocumentScan {
 
 /// Controller for the Karaoke Template Editor panel: debounced edits, live preview,
 /// unmarked generated-line owner matching, completions, effect picker, mode switching, and presets.
+#[derive(Default)]
 pub struct TemplateEditorController {
     trust: SharedLuaTrust,
     trusted_by_host: Option<bool>,
@@ -334,9 +334,7 @@ pub struct TemplateEditorController {
     outcome: Option<TemplateApplyOutcome>,
     values: BTreeMap<String, String>,
     inbox: Rc<RefCell<Vec<PreviewInboxItem>>>,
-    document_edited_count: u64,
     video_changed_count: u64,
-    document_trusted_count: u64,
     i18n_language: String,
     i18n_pseudo: Pseudo,
 }
@@ -346,65 +344,10 @@ impl TemplateEditorController {
     pub fn new(trust: SharedLuaTrust) -> Self {
         Self {
             trust,
-            trusted_by_host: None,
-            keeps_host_trust: false,
-            makes_lines_live: false,
-            media: MediaAnswers::default(),
-            scan: RefCell::new(None),
-            templater: None,
-            plugin_presets: Vec::new(),
-            editable: false,
-            shown: false,
-            was_available: false,
             preview_on_video: true,
-            seen_document: None,
-            seen_revision: None,
-            seen_active: None,
-            seen_draft: String::new(),
-            apply_revision: 0,
-            current: None,
-            pending: None,
             preview_delay_ms: 150,
             commit_delay_ms: 800,
-            preview_timer_active: false,
-            commit_timer_active: false,
-            preview_timer_starts: 0,
-            commit_timer_starts: 0,
-            source: None,
-            last_source: None,
-            owners: BTreeMap::new(),
-            owners_revision: None,
-            owners_asked: None,
-            preview: None,
-            preview_styles: Vec::new(),
-            own: Vec::new(),
-            preview_kept: false,
-            preview_seconds: 0.0,
-            issues: Vec::new(),
-            run_error: String::new(),
-            stats: BTreeMap::new(),
-            replaced: BTreeMap::new(),
-            matched: BTreeMap::new(),
-            generation: 0,
-            running: false,
-            previewing: false,
-            want_values: false,
-            preview_snapshot: None,
-            preview_seen: None,
-            preview_snapshot_key: String::new(),
-            baselines: BTreeMap::new(),
-            source_unknown: false,
-            applied_elsewhere: BTreeMap::new(),
-            last_apply: None,
-            applying_on: None,
-            outcome: None,
-            values: BTreeMap::new(),
-            inbox: Rc::new(RefCell::new(Vec::new())),
-            document_edited_count: 0,
-            video_changed_count: 0,
-            document_trusted_count: 0,
-            i18n_language: String::new(),
-            i18n_pseudo: Pseudo::None,
+            ..Self::default()
         }
     }
 
@@ -424,11 +367,6 @@ impl TemplateEditorController {
 
     pub fn set_editable(&mut self, editable: bool) {
         self.editable = editable;
-    }
-
-    pub fn set_delays(&mut self, preview_ms: u32, commit_ms: u32) {
-        self.preview_delay_ms = preview_ms;
-        self.commit_delay_ms = commit_ms;
     }
 
     pub fn preview_delay_ms(&self) -> u32 {
@@ -462,16 +400,8 @@ impl TemplateEditorController {
         self.commit_timer_active
     }
 
-    pub fn document_edited_count(&self) -> u64 {
-        self.document_edited_count
-    }
-
     pub fn video_changed_count(&self) -> u64 {
         self.video_changed_count
-    }
-
-    pub fn document_trusted_count(&self) -> u64 {
-        self.document_trusted_count
     }
 
     fn run_document(session: &DocumentSession) -> SubtitleDocument {
@@ -1008,7 +938,6 @@ impl TemplateEditorController {
         }
         self.keep_trust(session);
         self.trust_changed(session);
-        self.document_trusted_count += 1;
     }
 
     /// Starts the preview that waited for trust, wherever the user gave it.
@@ -1122,7 +1051,6 @@ impl TemplateEditorController {
             self.keep_trust(session);
         }
         self.seen_revision = Some(session.revision());
-        self.document_edited_count += 1;
         self.schedule_preview(session);
         true
     }
@@ -1147,12 +1075,9 @@ impl TemplateEditorController {
             let base = session.document().line(cur_id).map(|l| (**l).clone());
             self.pending = Some(PendingEdit {
                 line: cur_id,
-                text: None,
-                effect: None,
-                style: None,
-                layer: None,
                 document: session.serial(),
                 base,
+                ..PendingEdit::default()
             });
         }
         if let Some(ref mut pending) = self.pending {
@@ -1186,13 +1111,8 @@ impl TemplateEditorController {
         if text != self.text(session) {
             self.edit(
                 PendingEdit {
-                    line: LineId(0),
                     text: Some(text.into_bytes()),
-                    effect: None,
-                    style: None,
-                    layer: None,
-                    document: session.serial(),
-                    base: None,
+                    ..PendingEdit::default()
                 },
                 session,
             );
@@ -1204,13 +1124,8 @@ impl TemplateEditorController {
         if effect != self.effect(session) {
             self.edit(
                 PendingEdit {
-                    line: LineId(0),
-                    text: None,
                     effect: Some(effect.into_bytes()),
-                    style: None,
-                    layer: None,
-                    document: session.serial(),
-                    base: None,
+                    ..PendingEdit::default()
                 },
                 session,
             );
@@ -1224,13 +1139,8 @@ impl TemplateEditorController {
         }
         self.edit(
             PendingEdit {
-                line: LineId(0),
-                text: None,
-                effect: None,
                 style: Some(style.into_bytes()),
-                layer: None,
-                document: session.serial(),
-                base: None,
+                ..PendingEdit::default()
             },
             session,
         );
@@ -1243,13 +1153,8 @@ impl TemplateEditorController {
         }
         self.edit(
             PendingEdit {
-                line: LineId(0),
-                text: None,
-                effect: None,
-                style: None,
                 layer: Some(layer),
-                document: session.serial(),
-                base: None,
+                ..PendingEdit::default()
             },
             session,
         );
@@ -1308,7 +1213,6 @@ impl TemplateEditorController {
             self.keep_trust(session);
         }
         self.seen_revision = Some(session.revision());
-        self.document_edited_count += 1;
     }
 
     pub fn flush_commit_timer(&mut self, session: &mut DocumentSession) {
@@ -1441,7 +1345,6 @@ impl TemplateEditorController {
                     .unwrap_or(0)
                     .max(0) as usize;
                 self.outcome = Some(TemplateApplyOutcome {
-                    kind: "problems".to_owned(),
                     text,
                     line: Some(line.id),
                     run_id: 0,
@@ -1500,7 +1403,6 @@ impl TemplateEditorController {
                 i18n.format("template-editor-templates-not-applied", &args)
             });
             self.outcome = Some(TemplateApplyOutcome {
-                kind: "stopped".to_owned(),
                 text: formatted,
                 line: None,
                 run_id,
@@ -1557,7 +1459,6 @@ impl TemplateEditorController {
         }
         let next = rows.get(at + 1).or_else(|| rows.get(at.checked_sub(1)?));
         self.current = next.map(|row| row.id);
-        self.document_edited_count += 1;
         self.refresh(session);
         self.schedule_preview(session);
         true
@@ -1694,7 +1595,6 @@ impl TemplateEditorController {
         }
         self.seen_revision = Some(session.revision());
         self.current = Some(first_added);
-        self.document_edited_count += 1;
         self.schedule_preview(session);
         true
     }
@@ -2492,10 +2392,6 @@ impl TemplateEditorController {
         effect_with_modifier(effect, word, on, self.current_mode(session))
     }
 
-    pub fn has_modifier(&self, effect: &str, word: &str) -> bool {
-        has_modifier(effect, word)
-    }
-
     /// `number` is the one the Grid gives the previewed Line.
     pub fn video_badge_text(&self, number: usize, session: &DocumentSession) -> Option<String> {
         if !self.video_preview(session) {
@@ -2514,10 +2410,6 @@ impl TemplateEditorController {
             args.set("arg2", status);
             i18n.format("template-editor-preview-line", &args)
         }))
-    }
-
-    pub fn preview_folds_at_width(&self, width: f32) -> bool {
-        width <= TEMPLATE_EDITOR_FOLD_WIDTH
     }
 }
 

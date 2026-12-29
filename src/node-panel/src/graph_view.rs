@@ -5,10 +5,10 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Context, CursorStyle, Div, Entity, EventEmitter,
-    FocusHandle, Focusable, Font, FontWeight, KeyDownEvent, KeyUpEvent, Keystroke, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, Rgba, ScrollDelta,
-    ScrollEvent, SharedString, Subscription, Task, TextRun, Window, accesskit, anchored, canvas,
-    deferred, div, fill, point, prelude::*, px, size,
+    FocusHandle, Focusable, Font, FontWeight, Hsla, KeyDownEvent, KeyUpEvent, Keystroke,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, Rgba,
+    ScrollDelta, ScrollEvent, SharedString, Subscription, Task, TextRun, Window, accesskit,
+    anchored, canvas, deferred, div, fill, point, prelude::*, px, size,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_dock::{BasePanel, Panel, PanelEvent};
@@ -38,7 +38,7 @@ use crate::text::{
 };
 use crate::widgets::{
     BorderPx as _, Menu, MenuKey, Pal, alpha, bounds_probe, button, card_rename_field, darker,
-    hsla, icon, icon_menu_button, label, menu_popup, on_press, primary_button, quiet_tool_button,
+    icon, icon_menu_button, label, menu_popup, on_press, primary_button, quiet_tool_button,
     tab_stop, tool_button,
 };
 
@@ -49,7 +49,6 @@ const FRAME_TITLE: &str = "node-effects-frame";
 /// GPUI reports a wheel notch as three lines; Qt counts 120 for it.
 const ROTATION_PER_LINE: f64 = 120.0 / 3.0;
 
-/// A wire being dragged from an output, or picked up from an input.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PendingWire {
     pub from_node: String,
@@ -59,13 +58,6 @@ pub struct PendingWire {
     pub detach_port: String,
     pub world: Pt,
     pub at: Pt,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-struct WireTarget {
-    node: String,
-    port: String,
-    problem: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -107,7 +99,6 @@ enum Gesture {
     Minimap,
 }
 
-/// What a pointer press on the canvas landed on, front to back.
 #[derive(Debug, Clone, PartialEq)]
 enum Hit {
     InsertButton,
@@ -130,7 +121,6 @@ struct Snapshot {
     selection: Vec<String>,
 }
 
-/// The text field that is open over the canvas.
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum CanvasField {
     Node(String),
@@ -146,7 +136,6 @@ const ZOOM_100: &str = "node-graph-zoom";
 const ZOOM_IN: &str = "node-graph-zoom-in";
 const FIT: &str = "node-graph-fit";
 
-/// The Graph panel: the node canvas of Node effects mode (`NodeGraphCanvas.qml`).
 pub struct NodeGraphView {
     effects: Entity<NodeEffects>,
     focus: FocusHandle,
@@ -166,7 +155,7 @@ pub struct NodeGraphView {
     selected_frame: Option<usize>,
     selected_reroute: Option<(String, String, usize)>,
     pending: Option<PendingWire>,
-    target: Option<WireTarget>,
+    target_problem: Option<String>,
     refusal: String,
     refusal_task: Option<Task<()>>,
     gesture: Gesture,
@@ -194,7 +183,6 @@ pub struct NodeGraphView {
     _subscriptions: Vec<Subscription>,
 }
 
-/// The node and the name of an input that is edited on the node's card.
 type CardInputId = (String, String);
 
 impl EventEmitter<PanelEvent> for NodeGraphView {}
@@ -239,7 +227,7 @@ impl NodeGraphView {
             selected_frame: None,
             selected_reroute: None,
             pending: None,
-            target: None,
+            target_problem: None,
             refusal: String::new(),
             refusal_task: None,
             gesture: Gesture::None,
@@ -854,7 +842,7 @@ impl NodeGraphView {
         self.geo().wire_middle(w).map(|m| self.to_screen(m))
     }
 
-    fn open_menu_from_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_menu_from_keys(&mut self, cx: &mut Context<Self>) {
         let (vw, vh) = self.viewport();
         let centre = (vw / 2.0, vh / 2.0);
         if let Some(i) = self.selected_frame
@@ -864,30 +852,19 @@ impl NodeGraphView {
                 f.x * self.zoom + self.pan.0 + 12.0,
                 f.y * self.zoom + self.pan.1 + crate::geometry::FRAME_TITLE_HEIGHT * self.zoom,
             );
-            self.open_menu(MenuContext::Frame(i), at, window, cx);
+            self.open_menu(MenuContext::Frame(i), at, cx);
         } else if let Some(w) = self.selected_wire.clone() {
             let at = self.wire_middle_screen(&w).unwrap_or(centre);
-            self.open_menu(MenuContext::Wire(w), at, window, cx);
+            self.open_menu(MenuContext::Wire(w), at, cx);
         } else if !self.snap.selection.is_empty() {
             let at = self.card_point(&self.snap.selection[0].clone());
-            self.open_menu(
-                MenuContext::Nodes(self.snap.selection.clone()),
-                at,
-                window,
-                cx,
-            );
+            self.open_menu(MenuContext::Nodes(self.snap.selection.clone()), at, cx);
         } else {
-            self.open_menu(MenuContext::Canvas, centre, window, cx);
+            self.open_menu(MenuContext::Canvas, centre, cx);
         }
     }
 
-    pub(crate) fn open_menu(
-        &mut self,
-        ctx: MenuContext,
-        at: Pt,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn open_menu(&mut self, ctx: MenuContext, at: Pt, cx: &mut Context<Self>) {
         self.read_clipboard(cx);
         let entries = graph_menus::entries(&ctx, self, cx);
         self.menu = Some(Menu::new("canvas", entries, self.to_window(at)));
@@ -931,7 +908,6 @@ impl NodeGraphView {
         (hikari_shell::hotkey_window_of(id) == HotkeyWindow::NodeGraph).then(|| action.to_owned())
     }
 
-    /// The registry would update this view again, so its own commands run here.
     fn run_global_key(
         &mut self,
         ks: &Keystroke,
@@ -1105,7 +1081,6 @@ impl NodeGraphView {
             }
             _ => return false,
         }
-        let _ = window;
         cx.notify();
         true
     }
@@ -1201,7 +1176,7 @@ impl NodeGraphView {
         p.world = world;
         p.at = at;
         let p = p.clone();
-        self.target = match hit {
+        self.target_problem = match hit {
             Some((node, port)) if !port.is_empty() => {
                 let problem = if node == p.detach_node && port == p.detach_port {
                     String::new()
@@ -1213,11 +1188,7 @@ impl NodeGraphView {
                         .map(|problem| wire_problem_text(cx, problem))
                         .unwrap_or_default()
                 };
-                Some(WireTarget {
-                    node,
-                    port,
-                    problem,
-                })
+                Some(problem)
             }
             _ => None,
         };
@@ -1228,7 +1199,7 @@ impl NodeGraphView {
         let Some(p) = self.pending.take() else {
             return;
         };
-        self.target = None;
+        self.target_problem = None;
         let hit = self.geo().input_at(self.to_world(at));
         match hit {
             Some((node, port)) if !port.is_empty() => {
@@ -1427,46 +1398,20 @@ impl NodeGraphView {
                     && world.0 <= r.x + r.width + 4.0 / z
                     && world.1 >= r.y + r.height - 8.0 / z
                     && world.1 <= r.y + r.height + 4.0 / z;
-                let edges = if corner {
-                    Some(FrameEdges {
-                        left: false,
-                        right: true,
-                        top: false,
-                        bottom: true,
-                    })
-                } else if inside_y && near(world.0, r.x) {
-                    Some(FrameEdges {
-                        left: true,
-                        right: false,
-                        top: false,
-                        bottom: false,
-                    })
-                } else if inside_y && near(world.0, r.x + r.width) {
-                    Some(FrameEdges {
-                        left: false,
-                        right: true,
-                        top: false,
-                        bottom: false,
-                    })
-                } else if inside_x && near(world.1, r.y) {
-                    Some(FrameEdges {
-                        left: false,
-                        right: false,
-                        top: true,
-                        bottom: false,
-                    })
-                } else if inside_x && near(world.1, r.y + r.height) {
-                    Some(FrameEdges {
-                        left: false,
-                        right: false,
-                        top: false,
-                        bottom: true,
-                    })
-                } else {
-                    None
-                };
-                if let Some(e) = edges {
-                    return Hit::FrameEdge(i, e);
+                let left = !corner && inside_y && near(world.0, r.x);
+                let right = corner || (!left && inside_y && near(world.0, r.x + r.width));
+                let sideways = left || right;
+                let top = !sideways && inside_x && near(world.1, r.y);
+                let bottom =
+                    corner || (!sideways && !top && inside_x && near(world.1, r.y + r.height));
+                if sideways || top || bottom {
+                    let edges = FrameEdges {
+                        left,
+                        right,
+                        top,
+                        bottom,
+                    };
+                    return Hit::FrameEdge(i, edges);
                 }
             }
             if r.contains(world) && world.1 < r.y + crate::geometry::FRAME_TITLE_HEIGHT {
@@ -1512,7 +1457,7 @@ impl NodeGraphView {
         let at = self.local(ev.position);
         self.close_overlays();
         if ev.button == MouseButton::Right {
-            self.right_click(at, window, cx);
+            self.right_click(at, cx);
             return;
         }
         if ev.button == MouseButton::Middle {
@@ -1655,39 +1600,34 @@ impl NodeGraphView {
         };
     }
 
-    fn right_click(&mut self, at: Pt, window: &mut Window, cx: &mut Context<Self>) {
+    fn right_click(&mut self, at: Pt, cx: &mut Context<Self>) {
         match self.hit(at, cx) {
             Hit::Card(id) | Hit::Fold(id) => {
                 if let Some((port, input)) = self.port_row_at(&id, self.to_world(at)) {
-                    self.open_port_menu(&id, &port, input, at, window, cx);
+                    self.open_port_menu(&id, &port, input, at, cx);
                     return;
                 }
                 if !self.snap.selection.contains(&id) {
                     self.select(&id, false, cx);
                 }
-                self.open_menu(
-                    MenuContext::Nodes(self.snap.selection.clone()),
-                    at,
-                    window,
-                    cx,
-                );
+                self.open_menu(MenuContext::Nodes(self.snap.selection.clone()), at, cx);
             }
-            Hit::Input(node, port) => self.open_port_menu(&node, &port, true, at, window, cx),
-            Hit::Output(node, port) => self.open_port_menu(&node, &port, false, at, window, cx),
+            Hit::Input(node, port) => self.open_port_menu(&node, &port, true, at, cx),
+            Hit::Output(node, port) => self.open_port_menu(&node, &port, false, at, cx),
             Hit::Reroute(w, _) => {
                 self.select_wire(Some(w.clone()), cx);
-                self.open_menu(MenuContext::Wire(w), at, window, cx);
+                self.open_menu(MenuContext::Wire(w), at, cx);
             }
             Hit::FrameTitle(i) => {
                 self.select_frame(i, cx);
-                self.open_menu(MenuContext::Frame(i), at, window, cx);
+                self.open_menu(MenuContext::Frame(i), at, cx);
             }
             _ => match self.geo().wire_at(self.to_world(at), "", self.zoom) {
                 Some(w) => {
                     self.select_wire(Some(w.clone()), cx);
-                    self.open_menu(MenuContext::Wire(w), at, window, cx);
+                    self.open_menu(MenuContext::Wire(w), at, cx);
                 }
-                None => self.open_menu(MenuContext::Canvas, at, window, cx),
+                None => self.open_menu(MenuContext::Canvas, at, cx),
             },
         }
     }
@@ -1722,13 +1662,11 @@ impl NodeGraphView {
         port: &CanvasPortItem,
         input: bool,
         at: Pt,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let info = PortInfo {
             node: node.to_owned(),
             name: port.name.clone(),
-            port_type: port.port_type.clone(),
             type_title_id: port.type_title_id,
             input,
             wired: port.wired,
@@ -1741,7 +1679,7 @@ impl NodeGraphView {
             has_field: input && port.has_field,
             shown: input && port.shown,
         };
-        self.open_menu(MenuContext::Port(info), at, window, cx);
+        self.open_menu(MenuContext::Port(info), at, cx);
     }
 
     fn mouse_move(&mut self, position: Point<Pixels>, pressed: bool, cx: &mut Context<Self>) {
@@ -2105,7 +2043,6 @@ impl NodeGraphView {
         self.fields.drop_undrawn(&self.focus, window, cx);
     }
 
-    /// A frame's rename field, or the open popup's search.
     pub(crate) fn typing_field(&self, cx: &mut Context<Self>) -> Option<Div> {
         let field = TextField::new("node-canvas-field", self.typing.as_ref()?);
         let field = match (&self.connect, &self.add) {
@@ -2232,13 +2169,13 @@ impl NodeGraphView {
             }
         } else if ks.key == "escape" && self.pending.is_some() {
             self.pending = None;
-            self.target = None;
+            self.target_problem = None;
             self.gesture = Gesture::None;
         } else if ks.key == "escape" && self.selected_wire.is_some() {
             self.select_wire(None, cx);
         } else if !graph_key && self.run_global_key(ks, false, window, cx) {
         } else if (ks.key == "menu" || (ks.key == "f10" && m.shift)) && !m.control {
-            self.open_menu_from_keys(window, cx);
+            self.open_menu_from_keys(cx);
         } else if !m.control
             && !m.alt
             && self.effects.read(cx).controller().has_graph()
@@ -2838,7 +2775,6 @@ impl NodeGraphView {
     ) -> AnyElement {
         let z = self.zoom;
         let zf = z as f32;
-        let editable = self.editable(cx);
         let trusted = self.effects.read(cx).controller().trusted();
         let not_trusted = tr(cx, "node-effects-not-trusted");
         let bypassed_text: SharedString = tr(cx, "node-effects-bypassed").into();
@@ -3038,8 +2974,8 @@ impl NodeGraphView {
             );
         }
 
-        let message = match &self.target {
-            Some(t) if !t.problem.is_empty() => t.problem.clone(),
+        let message = match &self.target_problem {
+            Some(problem) if !problem.is_empty() => problem.clone(),
             _ => self.refusal.clone(),
         };
         if !message.is_empty() {
@@ -3098,7 +3034,6 @@ impl NodeGraphView {
             stage = stage.child(self.render_minimap(r, pal));
         }
 
-        let _ = editable;
         stage
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::mouse_down))
@@ -3133,12 +3068,12 @@ impl NodeGraphView {
             } else {
                 pal.wire(&w.port_type)
             };
-            out.push((stops, hsla(colour), width));
+            out.push((stops, Hsla::from(colour), width));
         }
         if let Some(p) = &self.pending
             && let Some(n) = geo.node(&p.from_node)
         {
-            let refused = self.target.as_ref().is_some_and(|t| !t.problem.is_empty());
+            let refused = self.target_problem.as_ref().is_some_and(|p| !p.is_empty());
             let colour = if refused {
                 pal.danger
             } else {
@@ -3146,7 +3081,7 @@ impl NodeGraphView {
             };
             out.push((
                 vec![geo.output_point(n, &p.from_port), p.world],
-                hsla(colour),
+                Hsla::from(colour),
                 2.0,
             ));
         }
@@ -3678,8 +3613,8 @@ fn port_dot(
     let bw = if hollow { 2.0 } else { 1.0 } * z;
     let (cx_, cy_) = (centre.0 as f32 * z, centre.1 as f32 * z);
     if units {
-        let fill_c = hsla(alpha(fill_colour, fill_colour.a * opacity));
-        let edge_c = hsla(alpha(border, border.a * opacity));
+        let fill_c = Hsla::from(alpha(fill_colour, fill_colour.a * opacity));
+        let edge_c = Hsla::from(alpha(border, border.a * opacity));
         let half = 5.0 * z * std::f32::consts::SQRT_2 * 0.8;
         return canvas(
             |_, _, _| {},

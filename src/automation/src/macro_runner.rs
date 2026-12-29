@@ -7,10 +7,9 @@ use std::time::{Duration, SystemTime};
 
 use hikari_document::{CommandRefusal, DocumentSession};
 use hikari_lua_protocol::{HostService, HostServiceReply, HostServiceRequest};
-use hikari_seams::{GlyphOutlinePort, GlyphStyle, TextExtents, TextMeasurePort};
+use hikari_seams::{GlyphOutlinePort, GlyphStyle, TextExtents, TextMeasurePort, TextMeasureStyle};
 
-use crate::extents_cache::parse_text_measure_style;
-use crate::macro_transaction::{MacroApplyFailure, apply_macro_result, snapshot_for_macro};
+use crate::macro_transaction::{apply_macro_result, snapshot_for_macro};
 use crate::script_host::{LuaScriptHost, RunOutcome, ScriptHostState, ServiceHandler};
 
 const DEFAULT_LOAD_TIMEOUT: Duration = Duration::from_secs(30);
@@ -48,7 +47,7 @@ pub enum MacroRunError {
     Cancelled,
     TimedOut,
     ScriptError(String),
-    ApplyFailed(MacroApplyFailure),
+    ApplyFailed(CommandRefusal),
 }
 
 impl fmt::Display for MacroRunError {
@@ -378,7 +377,7 @@ pub fn measure_service_handler(
                 let extents = match cached {
                     Some(hit) => hit,
                     None => {
-                        let parsed = parse_text_measure_style(&request.style);
+                        let parsed = TextMeasureStyle::from_ass_style_fields(&request.style);
                         let measured = port.measure(&parsed, text);
                         let mut map = cache.lock().unwrap_or_else(PoisonError::into_inner);
                         if map.len() >= MAX_EXTENTS_CACHE_ENTRIES {
@@ -401,7 +400,7 @@ pub fn measure_service_handler(
                     reply(HostServiceReply::unavailable());
                     return;
                 };
-                let parsed = parse_text_measure_style(&request.style);
+                let parsed = TextMeasureStyle::from_ass_style_fields(&request.style);
                 let mut results: Vec<Option<TextExtents>> = vec![None; request.strings.len()];
                 let mut missing_indices: Vec<usize> = Vec::new();
                 let mut missing_texts: Vec<&str> = Vec::new();

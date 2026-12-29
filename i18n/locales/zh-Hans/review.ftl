@@ -18,8 +18,6 @@ review-new = 新增
 
 review-removed = 已移除
 
-review-text = { $arg1 }：{ $count }
-
 review-changed = 已更改，{ $arg1 }
 
 review-new-file = 新建文件，{ $arg1 }
@@ -141,8 +139,6 @@ review-also-to-review = 其他待审阅项
 review-change-s = { $count } 处修改
 
 review-go-to-tab = 转到标签页
-
-review-show-the-review-panel = 显示审阅面板
 
 review-sub-agents = 子助手：{ $arg1 }
 

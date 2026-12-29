@@ -57,8 +57,8 @@ Both plugins were ported verbatim from `altqx/hikari-official-plugins` (`ass-tag
 | `ass-tags` native unit tests | 8/8 pass | 8/8 pass | All 8 cases from `ass-tags/tests/run.lua` (fade presets, `\fn` style fonts, UTF-16 offsets, hover ranges, karaoke, aliases) |
 | `glossary` native unit tests | 8/8 pass | 8/8 pass | All 8 cases from `glossary/tests/run.lua` (arrows, whole-word, overlap, override/escape breaks, UTF-16 offsets, case preserve, comment skip, cap) |
 | `hikari-plugin-host` unit tests | 5/5 pass | 5/5 pass | `widget-tree` caps/cycles/ids/choice + `i18n` `%1..%n` formatting |
-| `tests/ui/fixtures/plugin-harness/pass.jsonl` | PASS (13/13 steps) | PASS (13/13 steps) | Existing HikariSub fixture (`run`, `answer`, `call`, `complete`, `export`, `event`, `expectDocument` vs `shouted.ass`) |
-| `tests/ui/fixtures/plugin-harness/fail.jsonl` | FAIL caught (4/4) | FAIL caught (4/4) | Existing HikariSub negative fixture (wrong return, wrong count, missing answer, document mismatch) |
+| `pass.jsonl` | PASS (13/13 steps) | PASS (13/13 steps) | Existing HikariSub fixture (`run`, `answer`, `call`, `complete`, `export`, `event`, `expectDocument` vs `shouted.ass`) |
+| `fail.jsonl` | FAIL caught (4/4) | FAIL caught (4/4) | Existing HikariSub negative fixture (wrong return, wrong count, missing answer, document mismatch) |
 | `ass-tags.jsonl` | PASS (5/5 steps) | PASS (5/5 steps) | End-to-end WASM `provide-completion` + `provide-hover` + `styles.list` + `i18n` |
 | `glossary.jsonl` | PASS (4/4 steps) | PASS (4/4 steps) | End-to-end WASM `check` + `problems.set`/`problems.list` + `document.changed` |
 

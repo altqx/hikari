@@ -1,6 +1,6 @@
 [package]
 name = "hikari-matroska"
-description = "Matroska subtitle demuxing, attachment inspection, and timecodes"
+description = "Matroska subtitle demuxing and attachment inspection"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,7 +12,6 @@ layer = "L0"
 
 [dependencies]
 crc32fast = "=1.5.6"
-flate2.workspace = true
 fs4 = "=1.1.1"
 hikari-ass.workspace = true
 hikari-helper-framing.workspace = true

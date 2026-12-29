@@ -58,7 +58,7 @@ mod platform {
 #[cfg(windows)]
 mod platform {
     use super::IntegrityLabel;
-    use crate::sandbox::own_profile_names;
+    use crate::sandbox::OWN_PROFILE_NAMES;
     use std::ffi::OsStr;
     use std::fs;
     use std::os::windows::ffi::OsStrExt;
@@ -158,7 +158,7 @@ mod platform {
         static OWN: OnceLock<Vec<Vec<u8>>> = OnceLock::new();
         OWN.get_or_init(|| {
             let mut sids = Vec::new();
-            for &name in own_profile_names() {
+            for name in OWN_PROFILE_NAMES {
                 let name_w: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
                 let mut derived: PSID = ptr::null_mut();
                 // SAFETY: `name_w` is NUL-terminated UTF-16; `derived` is freed immediately after copying.

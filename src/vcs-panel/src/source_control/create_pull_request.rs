@@ -8,9 +8,7 @@ use hikari_shell::{
     DialogButton, DialogButtonLook, DialogButtonRole, DialogSpec, LogNoticeRequest, LogSeverity,
     command_window, post_notice,
 };
-use hikari_vcs::hosts::{
-    CreatePullRequest, CreatedPullRequest, GitHostClient as _, parse_remote_url,
-};
+use hikari_vcs::hosts::{CreatePullRequest, CreatedPullRequest, parse_remote_url};
 use hikari_vcs::{VcsCommit, VcsFailure, VcsProblem};
 
 use super::actions::Actions;
@@ -32,7 +30,6 @@ const CREATE: Action = Action {
     reaches_server: false,
 };
 
-/// What the user fills in.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Draft {
     title: String,
@@ -202,7 +199,6 @@ fn dialog(
         .initial_focus(fields.read(cx).title.read(cx).focus_handle(cx))
 }
 
-/// What the site has at the base and where the current branch goes.
 struct Plan {
     at: Hosted,
     branch: String,
@@ -252,8 +248,6 @@ impl Actions<'_> {
         can_push && !repo.is_busy() && self.plan(cx).is_some()
     }
 
-    /// Asks for the texts of a pull request of the current branch, pushes the branch if the site
-    /// hasn't got it, and creates the pull request.
     pub fn create_pull_request(&self, window: &Window, cx: &mut App) {
         if !self.can_create_pull_request(cx) {
             return;

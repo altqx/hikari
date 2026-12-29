@@ -259,9 +259,6 @@ pub(crate) fn op_typeset_perspective(
         return Err(no_line(line_id));
     };
     let pts = params["quad"].as_array().cloned().unwrap_or_default();
-    if pts.len() != 4 {
-        return bad_param("/quad", "give four corners");
-    }
     let mut quad: Quad = [PointF::default(); 4];
     for (dst, pt) in quad.iter_mut().zip(pts.iter()) {
         *dst = PointF::new(
@@ -410,7 +407,6 @@ pub(crate) fn op_typeset_drawing(host: &ApiHost<'_>, caller: &Caller, params: &V
         shape,
         position,
         alignment,
-        None,
     );
     Ok(json!({
         "line": line_id.0,
@@ -710,19 +706,12 @@ impl CheckResult {
     }
 }
 
-fn err_of(res: ApiResult) -> Box<ApiError> {
-    match res {
-        Err(e) => e,
-        Ok(_) => Box::new(ApiError::new(errors::UNAVAILABLE, "Unavailable.")),
-    }
-}
-
 fn can_render(host: &ApiHost<'_>) -> Result<(), Box<ApiError>> {
     if !host.media.as_deref().is_some_and(MediaHost::video_open) {
-        return Err(err_of(no_video()));
+        return Err(no_video().unwrap_err());
     }
     if host.render.is_none() {
-        return Err(err_of(cannot_draw()));
+        return Err(cannot_draw().unwrap_err());
     }
     Ok(())
 }
@@ -767,7 +756,7 @@ fn run_check(
     };
     let (vid_w, vid_h, frame) = {
         let Some(media) = host.media.as_deref() else {
-            return Err(err_of(no_video()));
+            return Err(no_video().unwrap_err());
         };
         let (w, h) = media.video_size();
         let frame = frame_of(media, item, Some(&target_line));
@@ -779,10 +768,10 @@ fn run_check(
         f64::from(vid_h) / f64::from(script_h),
     );
     let Some(render) = host.render.as_deref_mut() else {
-        return Err(err_of(cannot_draw()));
+        return Err(cannot_draw().unwrap_err());
     };
     let Some(overlay) = render.render(doc_id, &drawn, frame, vid_w, vid_h) else {
-        return Err(err_of(not_drawn(frame)));
+        return Err(not_drawn(frame).unwrap_err());
     };
     let (ink, error, pass) = if let Some(rect) = ink_bounds(&overlay) {
         let b = Bounds {

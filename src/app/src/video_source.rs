@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::Instant;
 
 use crate::picture_memory::{WindowMemory, lent_upload};
@@ -11,8 +11,8 @@ use gpui::{
 use hikari_audio_core::DisplayAudio;
 use hikari_audio_panel::AudioOutputControl;
 use hikari_panel_video::{
-    SnapshotPicture, SnapshotPixels, VideoFrameSource, VideoMatrixChoice, VideoSnapshot,
-    VideoSnapshotMode, VideoSourceMeta,
+    SnapshotPicture, SnapshotPixels, VideoFrameSource, VideoSnapshot, VideoSnapshotMode,
+    VideoSourceMeta,
 };
 use hikari_seams::{
     MediaIndex, SubtitleDirtyRect, SubtitleRenderConfig, SubtitleRenderCost, SubtitleRenderStatus,
@@ -22,8 +22,8 @@ use hikari_seams::{
 use hikari_telemetry::FrameCounter;
 use hikari_tools::AegisubFrameTimes;
 use hikari_video::frame::{
-    ColorRange, ColorSpace, CpuPlanes, FramePool, FrameStorage, LentMemory, PictureLender,
-    PixelFormat, VideoDecodeError, VideoDecoder, VideoDecoderFactory, VideoFrame,
+    ColorRange, ColorSpace, CpuPlanes, FrameStorage, LentMemory, PictureLender, PixelFormat,
+    VideoDecodeError, VideoDecoder, VideoDecoderFactory, VideoFrame,
 };
 use hikari_video::overlay::{
     FontLease, OverlayFrame, OverlayPixels, OverlaySize, PixelRect, RenderCost, RenderError,
@@ -44,6 +44,10 @@ const MAX_READY_OVERLAYS: usize = 16;
 const MAX_GPUI_POOLED_PLANES: usize = 16;
 const MAX_RETIRING_FRAMES: usize = 6;
 const MAX_PENDING_SUBTITLE_BOUNDS: usize = 8;
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 struct SubtitleSurfaceSlot {
     bytes: Arc<Vec<u8>>,
@@ -85,10 +89,8 @@ struct SubtitlePoolState {
 
 pub(crate) type FrameTimes = Arc<OnceLock<FrameCounter>>;
 
-/// The settings that change how the subtitles are drawn over the video.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SubtitleDrawing {
-    /// Drawn at the size they have on the screen instead of the video's size.
     pub at_screen_size: bool,
     pub count_cost: bool,
 }
@@ -101,7 +103,6 @@ impl SubtitlePoolState {
         }
     }
 
-    /// For the next renderer: the one before it may still be drawing into the pictures here.
     fn settings_only(&self) -> Self {
         Self {
             last_config: self.last_config.clone(),
@@ -366,23 +367,6 @@ impl GpuiPlanePool {
         self.free.push_back(buf);
     }
 
-    fn take_copy(&mut self, src: &[u8]) -> Vec<u8> {
-        self.reclaim_retired();
-        let needed = src.len();
-        let max_cap = needed.saturating_mul(2).max(4096);
-        if let Some(pos) = self
-            .free
-            .iter()
-            .position(|b| b.capacity() >= needed && b.capacity() <= max_cap)
-        {
-            let mut buf = self.free.remove(pos).expect("valid plane pool index");
-            buf.clear();
-            buf.extend_from_slice(src);
-            return buf;
-        }
-        src.to_vec()
-    }
-
     fn clear(&mut self) {
         self.retiring.clear();
         self.free.clear();
@@ -408,7 +392,6 @@ struct SeamSubtitlePort {
     generation: u64,
 }
 
-/// A renderer that draws as the video's own does and shares nothing with it.
 pub(crate) fn separate_renderer(
     factory: &dyn SubtitleRendererFactory,
 ) -> Option<Box<dyn SubtitleRendererPort>> {
@@ -490,17 +473,10 @@ impl SeamSubtitlePort {
             self.renderer
                 .configure(&cfg)
                 .map_err(|_| RenderError::BackendFailure)?;
-            self.pool
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .last_config = Some(cfg);
+            lock(&self.pool).last_config = Some(cfg);
         }
 
-        let (mut buf, buf_prev_dirty) = self
-            .pool
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take_surface(needed);
+        let (mut buf, buf_prev_dirty) = lock(&self.pool).take_surface(needed);
         let mut surface = SubtitleSurface {
             width: w,
             height: h,
@@ -726,16 +702,6 @@ fn color_range_to_gpui(range: ColorRange) -> VideoColorRange {
     }
 }
 
-fn effective_color(
-    cs: ColorSpace,
-    range: ColorRange,
-    override_choice: VideoMatrixChoice,
-) -> (VideoColorMatrix, VideoColorRange) {
-    override_choice
-        .to_gpui()
-        .unwrap_or_else(|| (color_space_to_gpui(cs), color_range_to_gpui(range)))
-}
-
 fn cpu_planes_to_gpui(
     frame: &VideoFrame,
     mut cpu: CpuPlanes,
@@ -825,7 +791,6 @@ fn lent_picture_to_gpui(
     }))
 }
 
-/// The app's renderers draw subtitles as RGBA; the snapshot functions take qt-final's BGRA.
 fn bgra_overlay(overlay: OverlayFrame) -> OverlayFrame {
     let mut pixels = overlay.pixels.as_slice().to_vec();
     for pixel in pixels.as_chunks_mut::<4>().0 {
@@ -894,8 +859,6 @@ impl SubtitleDirtyTracker {
         self.pending.drain(..=pos);
         !self.pending.is_empty()
     }
-
-    fn on_empty(&mut self) {}
 
     fn next_dirty_rect(
         &mut self,
@@ -966,27 +929,6 @@ fn overlay_plane_to_gpui(
         upload: None,
         dirty_rect,
     })
-}
-
-fn overlay_to_gpui(
-    overlay: &OverlayFrame,
-    generation: u64,
-    dirty_rect: Option<[u32; 4]>,
-    pool: &mut GpuiPlanePool,
-) -> Option<Arc<VideoFrameData>> {
-    if overlay.empty || overlay.pixels.is_empty() || overlay.width <= 0 || overlay.height <= 0 {
-        return None;
-    }
-    let w = overlay.width as u32;
-    let h = overlay.height as u32;
-    Some(overlay_plane_to_gpui(
-        w,
-        h,
-        overlay.stride as u32,
-        pool.take_copy(overlay.pixels.as_slice()),
-        generation,
-        dirty_rect,
-    ))
 }
 
 pub const MAX_INTERVAL_SAMPLES: usize = 4096;
@@ -1085,12 +1027,8 @@ struct LiveState {
     path: Option<PathBuf>,
     path_label: String,
     index: Option<MediaIndex>,
-    matrix_override: VideoMatrixChoice,
-    aspect_override: Option<f64>,
     volume: f32,
     seek_throttle: SeekThrottle,
-    frame_pool: FramePool,
-    gpui_pool: GpuiPlanePool,
     shown_pictures: GpuiPlanePool,
     subtitle_pool: Arc<Mutex<SubtitlePoolState>>,
     video_generation: u64,
@@ -1100,7 +1038,6 @@ struct LiveState {
     last_overlay_gen: u64,
     cached_subtitle: Option<Arc<VideoFrameData>>,
     cached_subtitle_bounds: Option<SubtitleDirtyRect>,
-    cached_subtitle_from_pool: bool,
     subtitle_dirty: SubtitleDirtyTracker,
     last_window_id: Option<gpui::WindowId>,
     cached_meta: Option<VideoSourceMeta>,
@@ -1123,12 +1060,8 @@ impl LiveState {
             path: None,
             path_label: String::new(),
             index: None,
-            matrix_override: VideoMatrixChoice::Auto,
-            aspect_override: None,
             volume: 1.0,
             seek_throttle: SeekThrottle::default(),
-            frame_pool: FramePool::default(),
-            gpui_pool: GpuiPlanePool::default(),
             shown_pictures: GpuiPlanePool::default(),
             subtitle_pool: Arc::new(Mutex::new(SubtitlePoolState::new_handoff())),
             video_generation: 0,
@@ -1138,7 +1071,6 @@ impl LiveState {
             last_overlay_gen: 0,
             cached_subtitle: None,
             cached_subtitle_bounds: None,
-            cached_subtitle_from_pool: false,
             subtitle_dirty: SubtitleDirtyTracker::default(),
             last_window_id: None,
             cached_meta: None,
@@ -1217,7 +1149,7 @@ impl LiveState {
                     ColorRange::from_ffms(input.color_range),
                 )
             });
-        effective_color(space, range, self.matrix_override)
+        (color_space_to_gpui(space), color_range_to_gpui(range))
     }
 
     fn refresh_meta(&mut self) {
@@ -1253,12 +1185,7 @@ impl LiveState {
         let frame = &presented.frame;
         let (matrix, range) = self.shown_color(frame.color_space, frame.color_range);
         let generation = self.video_generation.saturating_add(1);
-        let picture = match &frame.storage {
-            FrameStorage::Cpu(_) => taken,
-            FrameStorage::Gpu(lease) => lease.download_cpu_planes(&mut self.frame_pool).ok(),
-            FrameStorage::Lent(_) => None,
-        };
-        let shown = match (&frame.storage, picture) {
+        let shown = match (&frame.storage, taken) {
             (FrameStorage::Lent(memory), _) => {
                 lent_picture_to_gpui(frame, &**memory, generation, matrix, range)
             }
@@ -1270,7 +1197,6 @@ impl LiveState {
         self.retire_picture(previous);
     }
 
-    /// The same picture again, read with the colours that hold now.
     fn recolor_picture(&mut self) {
         let Some(shown) = self.cached_video.take() else {
             return;
@@ -1300,7 +1226,6 @@ impl LiveState {
         self.retire_picture(Some(shown));
     }
 
-    /// Only playing borrows the window's memory: a picture that stays is read back.
     fn keep_picture(&mut self) {
         let Some(upload) = self.cached_video.as_ref().and_then(|v| v.upload.clone()) else {
             return;
@@ -1326,7 +1251,6 @@ impl LiveState {
         self.session.forget_presented_memory();
     }
 
-    /// The decoder fills the memory of pictures that are no longer drawn.
     fn retire_picture(&mut self, picture: Option<Arc<VideoFrameData>>) {
         let cpu_picture = picture.filter(|frame| frame.upload.is_none());
         self.shown_pictures.retire(cpu_picture);
@@ -1340,15 +1264,7 @@ impl LiveState {
 
     fn retire_subtitle(&mut self, frame: Option<Arc<VideoFrameData>>, overlay_generation: u64) {
         let bounds = self.cached_subtitle_bounds.take();
-        let from_pool = std::mem::replace(&mut self.cached_subtitle_from_pool, false);
-        if from_pool {
-            self.subtitle_pool
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .retire(overlay_generation, frame, bounds);
-        } else {
-            self.gpui_pool.retire(frame);
-        }
+        lock(&self.subtitle_pool).retire(overlay_generation, frame, bounds);
     }
 
     fn replace_cached_subtitle_dirty_rect(
@@ -1421,7 +1337,6 @@ impl LiveState {
             }
             self.last_overlay_gen = 0;
             self.retire_subtitle(prev_s, prev_gen);
-            self.subtitle_dirty.on_empty();
             return;
         };
         let presented_gen = presented.generation;
@@ -1445,11 +1360,7 @@ impl LiveState {
                     let had_subtitle = prev_s.is_some();
                     let prev_gen = self.last_overlay_gen;
                     self.retire_subtitle(prev_s, prev_gen);
-                    let ready = self
-                        .subtitle_pool
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .take_ready(overlay.generation);
+                    let ready = lock(&self.subtitle_pool).take_ready(overlay.generation);
                     if let Some(ready) = ready {
                         self.subtitle_generation = self.subtitle_generation.saturating_add(1);
                         let dirty_rect = self.subtitle_dirty.next_dirty_rect(
@@ -1460,7 +1371,6 @@ impl LiveState {
                         );
                         self.last_overlay_gen = overlay.generation;
                         self.cached_subtitle_bounds = Some(ready.drawn_bounds);
-                        self.cached_subtitle_from_pool = true;
                         self.cached_subtitle = Some(overlay_plane_to_gpui(
                             ready.width,
                             ready.height,
@@ -1469,29 +1379,11 @@ impl LiveState {
                             self.subtitle_generation,
                             dirty_rect,
                         ));
-                    } else if !overlay.pixels.is_empty() {
-                        self.subtitle_generation = self.subtitle_generation.saturating_add(1);
-                        let dirty_rect = self.subtitle_dirty.next_dirty_rect(
-                            self.subtitle_generation,
-                            overlay.width as u32,
-                            overlay.height as u32,
-                            overlay.bounds,
-                        );
-                        self.last_overlay_gen = overlay.generation;
-                        self.cached_subtitle_bounds = None;
-                        self.cached_subtitle_from_pool = false;
-                        self.cached_subtitle = overlay_to_gpui(
-                            &overlay,
-                            self.subtitle_generation,
-                            dirty_rect,
-                            &mut self.gpui_pool,
-                        );
                     } else {
                         if had_subtitle {
                             self.subtitle_generation = self.subtitle_generation.saturating_add(1);
                         }
                         self.last_overlay_gen = 0;
-                        self.subtitle_dirty.on_empty();
                     }
                 }
             }
@@ -1502,14 +1394,11 @@ impl LiveState {
                     self.last_overlay_gen = 0;
                     self.retire_subtitle(Some(prev_s), prev_gen);
                 }
-                self.subtitle_dirty.on_empty();
             }
         }
     }
 }
 
-/// L4 adapter bridging `hikari-video`'s `VideoSession` + L1 FFMS2/libass factories to
-/// `hikari-panel-video`'s [`VideoFrameSource`] seam (single boundary for beta.8 `#1763` GPU textures).
 pub struct LiveVideoFrameSource {
     decoder_factory: Arc<dyn VideoDecoderFactory>,
     subtitle_factory: Mutex<Arc<dyn SubtitleRendererFactory>>,
@@ -1531,7 +1420,6 @@ struct VideoAudioOutput {
 const AUDIO_DRIFT_SLEW_US: i64 = 2_000;
 const AUDIO_DRIFT_SNAP_US: i64 = 15_000;
 const AUDIO_MAX_SLEW_STEP_US: i64 = 1_500;
-/// How far the sound may be behind after an interruption before it starts again at the video.
 const AUDIO_CATCH_UP_US: i64 = 500_000;
 
 impl VideoAudioOutput {
@@ -1606,7 +1494,6 @@ impl LiveVideoFrameSource {
         pool.frame_times = frame_times;
     }
 
-    /// Plays the loaded audio through `player` while the video plays.
     pub fn attach_audio_output(
         &self,
         control: Arc<dyn AudioOutputControl>,
@@ -1622,7 +1509,6 @@ impl LiveVideoFrameSource {
         });
     }
 
-    /// Starts the sound of the playing video again, where the video is now.
     pub(crate) fn play_audio_again(&self) {
         let mut output = self.audio_output.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(output) = output.as_mut() {
@@ -1654,7 +1540,6 @@ impl LiveVideoFrameSource {
             .is_some_and(VideoAudioOutput::has_unplayed_audio)
     }
 
-    /// The sound's position in microseconds, and whether the sound was interrupted before it.
     fn audio_master_us(&self) -> Option<(i64, bool)> {
         let mut output = self.audio_output.lock().unwrap_or_else(|e| e.into_inner());
         let output = output.as_mut()?;
@@ -1669,42 +1554,23 @@ impl LiveVideoFrameSource {
         Some((us, std::mem::take(&mut output.interrupted)))
     }
 
-    /// The subtitle renderer the user picked.
     pub fn active_subtitle_factory(&self) -> Arc<dyn SubtitleRendererFactory> {
-        Arc::clone(
-            &self
-                .subtitle_factory
-                .lock()
-                .unwrap_or_else(|e| e.into_inner()),
-        )
+        Arc::clone(&lock(&self.subtitle_factory))
     }
 
     pub fn active_subtitle_provider_name(&self) -> String {
-        self.subtitle_providers
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .active
-            .clone()
+        lock(&self.subtitle_providers).active.clone()
     }
 
-    /// Makes `factory` selectable as the subtitle renderer `name`.
     pub fn add_subtitle_provider(&self, name: &str, factory: Arc<dyn SubtitleRendererFactory>) {
-        let mut providers = self
-            .subtitle_providers
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut providers = lock(&self.subtitle_providers);
         providers.external.retain(|(n, _)| n != name);
         providers.external.push((name.to_owned(), factory));
     }
 
-    /// Switches to the renderer `name`, replaying the open script and fonts into it; unknown
-    /// names fall back to `libass`.
     pub fn select_subtitle_provider(&self, name: &str) -> bool {
         let (uses_libass, factory) = {
-            let mut providers = self
-                .subtitle_providers
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
+            let mut providers = lock(&self.subtitle_providers);
             let (chosen, factory) = providers
                 .external
                 .iter()
@@ -1718,10 +1584,7 @@ impl LiveVideoFrameSource {
             providers.active = chosen;
             (uses_libass, factory)
         };
-        *self
-            .subtitle_factory
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = Arc::clone(&factory);
+        *lock(&self.subtitle_factory) = Arc::clone(&factory);
         let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         s.uses_libass = uses_libass;
         if !s.renderer_attached {
@@ -1740,10 +1603,7 @@ impl LiveVideoFrameSource {
         }
         let counting_changed = s.drawing.count_cost != drawing.count_cost;
         s.drawing = drawing;
-        s.subtitle_pool
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .count_cost = drawing.count_cost;
+        lock(&s.subtitle_pool).count_cost = drawing.count_cost;
         if counting_changed && s.renderer_attached {
             s.attach_renderer(&self.active_subtitle_factory());
         }
@@ -1755,7 +1615,6 @@ impl LiveVideoFrameSource {
         Arc::clone(&self.decoder_factory)
     }
 
-    /// Shows the video `decoder` opened from `path`.
     pub fn show_opened(
         &self,
         path: &Path,
@@ -1805,14 +1664,9 @@ impl LiveVideoFrameSource {
     }
 
     pub fn media_index(&self) -> Option<MediaIndex> {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .index
-            .clone()
+        lock(&self.inner).index.clone()
     }
 
-    /// The legacy timebase, the shown frame's time in ms and that frame, for timing commands.
     pub fn timing_snapshot(&self) -> Option<(LegacyTimebase, i32, i64)> {
         let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         s.session.metadata()?;
@@ -1831,7 +1685,6 @@ impl LiveVideoFrameSource {
         Some(s.session.legacy_timebase_parts())
     }
 
-    /// A line's first frame and the last frame before its end.
     pub fn line_frames(&self, start_ms: i64, end_ms: i64) -> Option<(i64, i64)> {
         let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let last_frame = s.session.frame_count() - 1;
@@ -1919,16 +1772,6 @@ impl LiveVideoFrameSource {
             .snapshot(s.session.is_playing(), s.session.current_frame())
     }
 
-    #[allow(dead_code)]
-    pub fn reset_metrics(&self) {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .metrics
-            .reset();
-    }
-
-    #[allow(dead_code)]
     pub fn set_subtitles(&self, ass_bytes: Vec<u8>) -> Result<u64, String> {
         let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         s.ensure_renderer(&self.active_subtitle_factory());
@@ -1938,7 +1781,6 @@ impl LiveVideoFrameSource {
         prepared
     }
 
-    /// Shows the video in the script's `YCbCr Matrix`.
     pub fn set_document_matrix(&self, matrix: &str) {
         let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if s.session.set_document_matrix(matrix).is_some() {
@@ -1947,13 +1789,11 @@ impl LiveVideoFrameSource {
         }
     }
 
-    /// The colour space and range the video is read with, when they differ from the file's own.
     pub fn input_matrix(&self) -> Option<MatrixInput> {
         let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         s.session.player_colour()
     }
 
-    /// The fonts the subtitles are drawn with besides the installed ones.
     pub fn subtitle_fonts(&self) -> Vec<FontLease> {
         let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         s.session.fonts().to_vec()
@@ -1967,7 +1807,6 @@ impl LiveVideoFrameSource {
         s.sync_cached_frames(false);
     }
 
-    /// The shown frame without subtitles, also while playing.
     pub fn shown_picture(&self) -> Option<VideoSnapshot> {
         let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let index = s.session.shown_frame();
@@ -1983,13 +1822,8 @@ impl LiveVideoFrameSource {
         }))
     }
 
-    #[allow(dead_code)]
     pub fn path(&self) -> Option<PathBuf> {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .path
-            .clone()
+        lock(&self.inner).path.clone()
     }
 
     pub fn close(&self, now: Instant) {
@@ -2002,13 +1836,8 @@ impl LiveVideoFrameSource {
         s.drop_pictures();
         s.cached_subtitle = None;
         s.cached_subtitle_bounds = None;
-        s.cached_subtitle_from_pool = false;
         s.subtitle_dirty.reset();
-        s.gpui_pool.clear();
-        s.subtitle_pool
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear();
+        lock(&s.subtitle_pool).clear();
         s.last_presented_gen = 0;
         s.last_overlay_gen = 0;
         s.last_window_id = None;
@@ -2020,11 +1849,7 @@ impl LiveVideoFrameSource {
 
     #[cfg(test)]
     pub(crate) fn current_frame_index(&self) -> i64 {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .session
-            .current_frame()
+        lock(&self.inner).session.current_frame()
     }
 
     pub(crate) fn subtitle_provider(&self) -> String {
@@ -2033,15 +1858,11 @@ impl LiveVideoFrameSource {
         providers.active.clone()
     }
 
-    /// Returns the subtitle renderer factory matching `name` (`"libass"` or an external provider like `"vsfiltermod"`).
     pub(crate) fn subtitle_factory_for(
         &self,
         name: &str,
     ) -> Option<Arc<dyn SubtitleRendererFactory>> {
-        let providers = self
-            .subtitle_providers
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let providers = lock(&self.subtitle_providers);
         if name.eq_ignore_ascii_case(LIBASS_PROVIDER) {
             return Some(Arc::clone(&providers.libass));
         }
@@ -2053,7 +1874,6 @@ impl LiveVideoFrameSource {
             .map(|(_, factory)| Arc::clone(factory))
     }
 
-    /// The size the subtitles are drawn at, for the video that is open.
     pub(crate) fn overlay_size(&self) -> Option<OverlaySize> {
         let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let meta = s.cached_meta.as_ref()?;
@@ -2063,11 +1883,7 @@ impl LiveVideoFrameSource {
     }
 
     pub(crate) fn is_playing(&self) -> bool {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .session
-            .is_playing()
+        lock(&self.inner).session.is_playing()
     }
 
     #[cfg(test)]
@@ -2082,27 +1898,15 @@ impl LiveVideoFrameSource {
 
 impl VideoFrameSource for LiveVideoFrameSource {
     fn metadata(&self) -> Option<VideoSourceMeta> {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .cached_meta
-            .clone()
+        lock(&self.inner).cached_meta.clone()
     }
 
     fn current_video_frame(&self) -> Option<Arc<VideoFrameData>> {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .cached_video
-            .clone()
+        lock(&self.inner).cached_video.clone()
     }
 
     fn current_subtitle_overlay(&self) -> Option<Arc<VideoFrameData>> {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .cached_subtitle
-            .clone()
+        lock(&self.inner).cached_subtitle.clone()
     }
 
     fn on_subtitle_overlay_painted(&self, generation: u64) {
@@ -2213,11 +2017,7 @@ impl VideoFrameSource for LiveVideoFrameSource {
     }
 
     fn ended(&self) -> bool {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .session
-            .ended()
+        lock(&self.inner).session.ended()
     }
 
     fn failed_frame(&self) -> Option<i64> {
@@ -2281,17 +2081,15 @@ impl VideoFrameSource for LiveVideoFrameSource {
                     .filter(|overlay| !overlay.empty)
                     .and_then(|mut overlay| {
                         if overlay.pixels.is_empty() {
-                            let bytes = subtitle_pool
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner())
+                            let bytes = lock(&subtitle_pool)
                                 .copy_ready_bytes(overlay.generation)
                                 .or_else(|| {
-                                    fallback_overlay
-                                        .as_ref()
-                                        .filter(|(generation, _)| *generation == overlay.generation)
-                                        .and_then(|(_, frame)| frame.planes[0].as_ref())
-                                        .map(|plane| plane.bytes.clone())
-                                })?;
+                                fallback_overlay
+                                    .as_ref()
+                                    .filter(|(generation, _)| *generation == overlay.generation)
+                                    .and_then(|(_, frame)| frame.planes[0].as_ref())
+                                    .map(|plane| plane.bytes.clone())
+                            })?;
                             overlay.pixels = OverlayPixels::from_vec(bytes);
                         }
                         Some(bgra_overlay(overlay))
@@ -2367,10 +2165,7 @@ impl VideoFrameSource for LiveVideoFrameSource {
     }
 
     fn set_play_end_ms(&self, end_ms: Option<i64>) {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .play_end_ms = end_ms;
+        lock(&self.inner).play_end_ms = end_ms;
     }
 
     fn playback_position_us(&self, now: Instant) -> Option<i64> {
@@ -2408,28 +2203,8 @@ impl VideoFrameSource for LiveVideoFrameSource {
             s.volume = volume;
             s.session.is_playing()
         };
-        if playing
-            && let Some(output) = self
-                .audio_output
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .as_ref()
-        {
+        if playing && let Some(output) = lock(&self.audio_output).as_ref() {
             output.control.set_volume(f64::from(volume));
-        }
-    }
-
-    fn on_aspect_override_changed(&self, override_w_over_h: Option<f64>) {
-        let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        s.aspect_override = override_w_over_h;
-    }
-
-    fn on_color_matrix_changed(&self, matrix: VideoMatrixChoice) {
-        let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if s.matrix_override != matrix {
-            s.matrix_override = matrix;
-            s.refresh_meta();
-            s.sync_cached_frames(true);
         }
     }
 
@@ -2458,18 +2233,13 @@ impl VideoFrameSource for LiveVideoFrameSource {
 
 #[cfg(test)]
 mod tests {
-    use std::any::Any;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::Duration;
 
     use gpui::VideoUpload;
-    use hikari_seams::{
-        FontDiagnostic, ServiceError, SubtitleAtlas, SubtitleAtlasStatus, SubtitleRenderCost,
-        Timecodes, VideoMetadata,
-    };
+    use hikari_seams::{ServiceError, SubtitleRenderCost, Timecodes, VideoMetadata};
     use hikari_video::frame::{
-        ChromaLocation, ColorPrimaries, ColorTransfer, GpuFrameLease, GpuSurfaceInfo,
-        GpuTextureKind, Loan, PlaneBuffer,
+        ChromaLocation, ColorPrimaries, ColorTransfer, FramePool, Loan, PlaneBuffer,
     };
     use hikari_video::sources::DummyVideoDecoder;
 
@@ -2479,20 +2249,18 @@ mod tests {
         meta: VideoMetadata,
         timecodes: Timecodes,
         keyframes: Vec<i64>,
-        use_gpu: bool,
         bad_frame: Option<i64>,
         lender: Option<Arc<dyn PictureLender>>,
         decoded: Arc<Mutex<Vec<i64>>>,
     }
 
     impl FakeDecoder {
-        fn new(frame_count: i64, use_gpu: bool) -> Self {
+        fn new(frame_count: i64) -> Self {
             let meta = VideoMetadata {
                 width: 16,
                 height: 8,
                 sar_num: 1,
                 sar_den: 1,
-                aspect_override: None,
                 color_space: ColorSpace::Bt709.to_ffms(),
                 color_range: ColorRange::Limited.to_ffms(),
                 primaries: 1,
@@ -2506,60 +2274,10 @@ mod tests {
                 meta,
                 timecodes,
                 keyframes: vec![0, 10],
-                use_gpu,
                 lender: None,
                 bad_frame: None,
                 decoded: Arc::default(),
             }
-        }
-    }
-
-    #[derive(Debug)]
-    struct FakeGpuLease {
-        info: GpuSurfaceInfo,
-        fill_y: u8,
-    }
-
-    impl GpuFrameLease for FakeGpuLease {
-        fn info(&self) -> GpuSurfaceInfo {
-            self.info
-        }
-
-        fn as_any(&self) -> &(dyn Any + Send + Sync) {
-            self
-        }
-
-        fn download_cpu_planes(&self, pool: &mut FramePool) -> Result<CpuPlanes, VideoDecodeError> {
-            let w = self.info.coded_width;
-            let h = self.info.coded_height;
-            let mut y = pool.take((w * h) as usize);
-            y.fill(self.fill_y);
-            let mut u = pool.take(((w / 2) * (h / 2)) as usize);
-            u.fill(128);
-            let mut v = pool.take(((w / 2) * (h / 2)) as usize);
-            v.fill(128);
-            Ok(CpuPlanes {
-                planes: [
-                    Some(PlaneBuffer {
-                        bytes: Arc::new(y),
-                        stride: w as usize,
-                        width: w,
-                        height: h,
-                    }),
-                    Some(PlaneBuffer {
-                        bytes: Arc::new(u),
-                        stride: (w / 2) as usize,
-                        width: w / 2,
-                        height: h / 2,
-                    }),
-                    Some(PlaneBuffer {
-                        bytes: Arc::new(v),
-                        stride: (w / 2) as usize,
-                        width: w / 2,
-                        height: h / 2,
-                    }),
-                ],
-            })
         }
     }
 
@@ -2595,19 +2313,6 @@ mod tests {
                     plane.expect("three planes").0.fill(fill);
                 }
                 FrameStorage::Lent(Arc::from(memory))
-            } else if self.use_gpu {
-                FrameStorage::Gpu(Arc::new(FakeGpuLease {
-                    info: GpuSurfaceInfo {
-                        kind: GpuTextureKind::DmaBuf,
-                        coded_width: w,
-                        coded_height: h,
-                        crop_origin: (0, 0),
-                        plane_count: 3,
-                        adapter_id: Some(0),
-                        byte_estimate: (w * h * 3 / 2) as usize,
-                    },
-                    fill_y: fill,
-                }))
             } else {
                 let mut y = pool.take((w * h) as usize);
                 y.fill(fill);
@@ -2813,16 +2518,6 @@ mod tests {
                 cost: Some(SubtitleRenderCost::default()),
             })
         }
-
-        fn render_atlas_into(
-            &mut self,
-            _pts_ms: i64,
-            _atlas: &mut SubtitleAtlas,
-        ) -> Result<SubtitleAtlasStatus, ServiceError> {
-            Err(ServiceError::unsupported("unused"))
-        }
-
-        fn font_diagnostics(&self, _out: &mut Vec<FontDiagnostic>) {}
     }
 
     struct FakeSubtitleFactory {
@@ -2849,7 +2544,7 @@ mod tests {
         );
         let t0 = Instant::now();
         source
-            .open_decoder(Box::new(FakeDecoder::new(20, false)), "sample.mkv", t0)
+            .open_decoder(Box::new(FakeDecoder::new(20)), "sample.mkv", t0)
             .expect("open decoder");
 
         let meta = source.metadata().expect("metadata");
@@ -2875,7 +2570,6 @@ mod tests {
             &[0xff, 0x80, 0x20, 0xff]
         );
 
-        // Unchanged subtitle keeps its generation stable across frame 1 (pts 40ms).
         let sub0_gen = sub0.generation;
         source.on_step_frame(1);
         let sub1 = source
@@ -2884,18 +2578,9 @@ mod tests {
         assert_eq!(sub1.generation, sub0_gen);
         assert_eq!(source.current_frame_index(), 1);
 
-        // Empty subtitle at pts >= 200ms (frame 5) returns None so SUBTITLE_SURFACE_ID skips.
         source.seek_at(5, t0 + Duration::from_millis(100));
         assert!(source.current_subtitle_overlay().is_none());
         assert_eq!(source.current_frame_index(), 5);
-
-        // Colour matrix override updates metadata and bumps video generation.
-        let before_gen = source.current_video_frame().expect("v").generation;
-        source.on_color_matrix_changed(VideoMatrixChoice::Pc2020);
-        let after = source.current_video_frame().expect("v after matrix");
-        assert!(after.generation > before_gen);
-        assert_eq!(after.color_matrix, VideoColorMatrix::Bt2020);
-        assert_eq!(after.color_range, VideoColorRange::Full);
     }
 
     #[test]
@@ -2908,11 +2593,7 @@ mod tests {
         };
         let source = LiveVideoFrameSource::new(Arc::new(UnusedDecoderFactory), factory(&libass));
         source
-            .open_decoder(
-                Box::new(FakeDecoder::new(20, false)),
-                "paused.mkv",
-                Instant::now(),
-            )
+            .open_decoder(Box::new(FakeDecoder::new(20)), "paused.mkv", Instant::now())
             .expect("open");
         source.set_subtitles(b"[Events]\n".to_vec()).expect("subs");
         source.add_subtitle_provider("other", factory(&other));
@@ -2942,11 +2623,7 @@ mod tests {
         let source = LiveVideoFrameSource::new(Arc::new(UnusedDecoderFactory), factory(&libass));
         let now = Instant::now();
         source
-            .show_opened(
-                Path::new("paused.mkv"),
-                Box::new(FakeDecoder::new(20, false)),
-                now,
-            )
+            .show_opened(Path::new("paused.mkv"), Box::new(FakeDecoder::new(20)), now)
             .expect("open");
         source.set_subtitles(b"[Events]\n".to_vec()).expect("subs");
         source.add_subtitle_provider("other", factory(&other));
@@ -2985,7 +2662,7 @@ mod tests {
             }),
         );
         let t0 = Instant::now();
-        let decoder = FakeDecoder::new(20, false);
+        let decoder = FakeDecoder::new(20);
         let decoded = Arc::clone(&decoder.decoded);
         source
             .open_decoder(Box::new(decoder), "typed.mkv", t0)
@@ -3050,7 +2727,7 @@ mod tests {
         source.attach_audio_output(Arc::clone(&sound) as _, Arc::clone(&shown));
         let t0 = Instant::now();
         source
-            .open_decoder(Box::new(FakeDecoder::new(100, false)), "unplugged.mkv", t0)
+            .open_decoder(Box::new(FakeDecoder::new(100)), "unplugged.mkv", t0)
             .expect("open");
         source.on_play_pause_requested();
         assert_eq!(*sound.plays.lock().unwrap(), [0]);
@@ -3098,7 +2775,7 @@ mod tests {
         source.attach_audio_output(Arc::clone(&sound) as _, Arc::clone(&shown));
         let t0 = Instant::now();
         source
-            .open_decoder(Box::new(FakeDecoder::new(250, false)), "span.mkv", t0)
+            .open_decoder(Box::new(FakeDecoder::new(250)), "span.mkv", t0)
             .expect("open");
 
         source.seek_at(25, t0);
@@ -3143,7 +2820,7 @@ mod tests {
             }),
         );
         let t0 = Instant::now();
-        let mut decoder = FakeDecoder::new(20, false);
+        let mut decoder = FakeDecoder::new(20);
         decoder.bad_frame = Some(5);
         source
             .open_decoder(Box::new(decoder), "damaged.mkv", t0)
@@ -3178,7 +2855,7 @@ mod tests {
         );
         let t0 = Instant::now();
         source
-            .open_decoder(Box::new(FakeDecoder::new(20, false)), "short.mkv", t0)
+            .open_decoder(Box::new(FakeDecoder::new(20)), "short.mkv", t0)
             .expect("open");
         let at = |ms| t0 + Duration::from_millis(ms);
 
@@ -3230,7 +2907,7 @@ mod tests {
     }
 
     #[test]
-    fn live_source_throttles_seeks_and_downloads_gpu_frame_fallback() {
+    fn live_source_throttles_seeks_and_stop_goes_back_to_the_first_frame() {
         let renders = Arc::new(AtomicUsize::new(0));
         let source = LiveVideoFrameSource::new(
             Arc::new(UnusedDecoderFactory),
@@ -3238,13 +2915,12 @@ mod tests {
         );
         let t0 = Instant::now();
         source
-            .open_decoder(Box::new(FakeDecoder::new(20, true)), "gpu.mkv", t0)
-            .expect("open gpu decoder");
+            .open_decoder(Box::new(FakeDecoder::new(20)), "seek.mkv", t0)
+            .expect("open decoder");
 
-        let v0 = source.current_video_frame().expect("gpu fallback frame");
+        let v0 = source.current_video_frame().expect("first frame");
         assert_eq!(v0.planes[0].as_ref().expect("y").bytes[0], 20);
 
-        // First move seeks immediately; rapid move within 50 ms is deferred until poll_vsync.
         source.seek_at(3, t0);
         assert_eq!(source.current_frame_index(), 3);
         source.seek_at(9, t0 + Duration::from_millis(10));
@@ -3291,7 +2967,7 @@ mod tests {
             Arc::new(FakeSubtitleFactory { renders }),
         );
         source
-            .open_decoder(Box::new(FakeDecoder::new(20, false)), "play.mkv", t0)
+            .open_decoder(Box::new(FakeDecoder::new(20)), "play.mkv", t0)
             .expect("open decoder");
         let _ = source.poll_vsync(t0, 0, true);
         let _ = source.poll_vsync(t0 + Duration::from_millis(45), 0, true);
@@ -3305,27 +2981,7 @@ mod tests {
     }
 
     #[test]
-    fn pools_recycle_video_and_subtitle_buffers_with_size_matching_and_release_on_close() {
-        let mut gpui_pool = GpuiPlanePool::default();
-        let big_rgba = vec![7u8; 256 * 1024];
-        let big_ptr = big_rgba.as_ptr();
-        let uv_small = vec![3u8; 32 * 1024];
-        let uv_ptr = uv_small.as_ptr();
-        gpui_pool.recycle_vec(big_rgba);
-        gpui_pool.recycle_vec(uv_small);
-
-        let uv_out = gpui_pool.take_copy(&vec![9u8; 32 * 1024]);
-        assert_eq!(uv_out.as_ptr(), uv_ptr);
-        assert_eq!(uv_out[0], 9);
-
-        let uv_miss = gpui_pool.take_copy(&vec![5u8; 32 * 1024]);
-        assert_ne!(uv_miss.as_ptr(), big_ptr);
-        assert!(uv_miss.capacity() <= 64 * 1024);
-
-        let rgba_out = gpui_pool.take_copy(&vec![4u8; 256 * 1024]);
-        assert_eq!(rgba_out.as_ptr(), big_ptr);
-        assert_eq!(rgba_out[0], 4);
-
+    fn pools_recycle_video_and_subtitle_buffers_and_release_on_close() {
         let sub_pool_arc = Arc::new(Mutex::new(SubtitlePoolState::default()));
         let mut port = SeamSubtitlePort::new(
             Box::new(FakeSubtitleRenderer {
@@ -3376,7 +3032,7 @@ mod tests {
         );
         let t0 = Instant::now();
         source
-            .open_decoder(Box::new(FakeDecoder::new(24, false)), "recycle.mkv", t0)
+            .open_decoder(Box::new(FakeDecoder::new(24)), "recycle.mkv", t0)
             .expect("open decoder");
         source
             .set_subtitles(b"[Script Info]\n".to_vec())
@@ -3413,8 +3069,6 @@ mod tests {
 
         source.close(t0 + Duration::from_secs(2));
         let guard = source.inner.lock().unwrap_or_else(|e| e.into_inner());
-        assert!(guard.gpui_pool.free.is_empty());
-        assert!(guard.gpui_pool.retiring.is_empty());
         assert!(guard.shown_pictures.retiring.is_empty());
         let sub_pool = guard
             .subtitle_pool
@@ -3434,11 +3088,7 @@ mod tests {
             }),
         );
         source
-            .open_decoder(
-                Box::new(FakeDecoder::new(20, false)),
-                "tabs.mkv",
-                Instant::now(),
-            )
+            .open_decoder(Box::new(FakeDecoder::new(20)), "tabs.mkv", Instant::now())
             .expect("open");
         source.set_subtitles(b"[Events]\n".to_vec()).unwrap();
         assert!(source.current_subtitle_overlay().is_some());
@@ -3465,7 +3115,7 @@ mod tests {
         let luma = |picture: &VideoFrameData| picture.planes[0].as_ref().unwrap().bytes.clone();
         let open = |now| {
             source
-                .open_decoder(Box::new(FakeDecoder::new(240, false)), "windows.mkv", now)
+                .open_decoder(Box::new(FakeDecoder::new(240)), "windows.mkv", now)
                 .expect("open decoder");
         };
 
@@ -3523,7 +3173,7 @@ mod tests {
         let t0 = Instant::now();
         let at = |ms: u64| t0 + Duration::from_millis(ms);
         source
-            .open_decoder(Box::new(FakeDecoder::new(240, false)), "lent.mkv", t0)
+            .open_decoder(Box::new(FakeDecoder::new(240)), "lent.mkv", t0)
             .expect("open decoder");
         let uploads = Arc::new(FakeUploads::default());
         let mut paused_at = 0;
@@ -3609,7 +3259,7 @@ mod tests {
                     renders: Arc::new(AtomicUsize::new(0)),
                 }),
             );
-            let mut decoder = FakeDecoder::new(4, false);
+            let mut decoder = FakeDecoder::new(4);
             decoder.meta.color_space = own;
             decoder.meta.height = height;
             source
@@ -3630,11 +3280,7 @@ mod tests {
             }),
         );
         source
-            .open_decoder(
-                Box::new(FakeDecoder::new(20, false)),
-                "sample.mkv",
-                Instant::now(),
-            )
+            .open_decoder(Box::new(FakeDecoder::new(20)), "sample.mkv", Instant::now())
             .expect("open decoder");
         source.on_seek_requested(5);
         source.on_seek_requested(9);
@@ -3667,7 +3313,7 @@ mod tests {
                     renders: Arc::new(AtomicUsize::new(0)),
                 }),
             );
-            let mut decoder = FakeDecoder::new(4, false);
+            let mut decoder = FakeDecoder::new(4);
             decoder.timecodes = own.clone();
             source
                 .open_decoder(Box::new(decoder), "sample.mkv", Instant::now())
@@ -3712,7 +3358,6 @@ mod tests {
         );
         assert!(!tracker.mark_painted(4));
 
-        tracker.on_empty();
         assert_eq!(
             tracker.next_dirty_rect(5, 200, 120, Some(b2)),
             Some([10, 20, 65, 80])
@@ -3772,7 +3417,6 @@ mod tests {
                     cost: None,
                 })
             }
-            fn font_diagnostics(&self, _out: &mut Vec<FontDiagnostic>) {}
         }
         struct MovingFactory;
         impl SubtitleRendererFactory for MovingFactory {
@@ -3787,7 +3431,7 @@ mod tests {
             LiveVideoFrameSource::new(Arc::new(UnusedDecoderFactory), Arc::new(MovingFactory));
         let t0 = Instant::now();
         source
-            .open_decoder(Box::new(FakeDecoder::new(20, false)), "dirty.mkv", t0)
+            .open_decoder(Box::new(FakeDecoder::new(20)), "dirty.mkv", t0)
             .expect("open");
         source.set_subtitles(b"[Events]\n".to_vec()).expect("subs");
 
@@ -3854,10 +3498,6 @@ mod tests {
         source.seek_at(4, t0 + Duration::from_millis(480));
         let f4_after_window_reset = source.current_subtitle_overlay().expect("f4 after reset");
         assert_eq!(f4_after_window_reset.dirty_rect, Some([8, 1, 6, 5]));
-
-        let guard = source.inner.lock().unwrap_or_else(|e| e.into_inner());
-        assert!(guard.gpui_pool.free.is_empty());
-        assert!(guard.gpui_pool.retiring.is_empty());
     }
 
     #[test]
@@ -3958,7 +3598,6 @@ mod tests {
                     cost: None,
                 })
             }
-            fn font_diagnostics(&self, _out: &mut Vec<FontDiagnostic>) {}
         }
         struct CachingFactory(Arc<AtomicUsize>);
         impl SubtitleRendererFactory for CachingFactory {
@@ -3978,7 +3617,7 @@ mod tests {
         );
         let t0 = Instant::now();
         source
-            .open_decoder(Box::new(FakeDecoder::new(20, false)), "snap.mkv", t0)
+            .open_decoder(Box::new(FakeDecoder::new(20)), "snap.mkv", t0)
             .expect("open");
         source.set_subtitle_drawing(SubtitleDrawing {
             at_screen_size: true,

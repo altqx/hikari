@@ -11,7 +11,6 @@ pub fn set_space_sharing(shares_with: fn(&str) -> &'static [&'static str], cx: &
     cx.set_global(SpaceSharing(shares_with));
 }
 
-/// The split that `panel` leaves and the sizes of the children that stay in it.
 pub(crate) fn sizes_without(
     area: &DockArea,
     panel: PanelId,
@@ -62,8 +61,6 @@ pub(crate) fn sizes_without(
     .map(|(split, sizes)| (split, sizes.into_iter().map(px).collect()))
 }
 
-/// Removes slot `at`. `before` and `after` say whether that neighbour shares the slot's space,
-/// `None` where there is no neighbour.
 fn give_to_neighbours(
     mut sizes: Vec<f32>,
     at: usize,

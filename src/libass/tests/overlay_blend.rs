@@ -1,11 +1,7 @@
 use hikari_libass::blend::{
-    BlendPath, SliceBitmap, blend_ass_bitmap, blend_ass_bitmap_with_path, blend_path,
-    blend_path_available, clear_and_blend_slices, composite_overlay, premultiply_straight_alpha,
+    BlendPath, SliceBitmap, blend_path, blend_path_available, clear_and_blend_slices,
 };
-use hikari_video::overlay::{
-    DrawnBoxes, OverlayFrame, OverlayPixels, PixelOrder, PixelRect, blend_ass_bitmap_plain,
-    composite_overlay_plain, premultiply_straight_alpha_plain,
-};
+use hikari_video::overlay::{DrawnBoxes, PixelOrder, PixelRect, blend_ass_bitmap_plain};
 
 struct XorShift64(u64);
 
@@ -56,28 +52,18 @@ fn every_coverage_and_opacity_matches_the_plain_path() {
                         .map(|i| ((under + (i as u32) * 37) & 0xff) as u8)
                         .collect();
                     let mut ours = plain.clone();
-                    blend_ass_bitmap_with_path(
-                        BlendPath::Plain,
-                        &mut plain,
-                        W * 4,
-                        &cover,
-                        W,
-                        W,
-                        1,
+                    let bitmaps = [SliceBitmap {
+                        dst_x: 0,
+                        dst_y: 0,
+                        width: W,
+                        height: 1,
+                        src: &cover,
+                        src_stride: W,
                         color,
-                        order,
-                    );
-                    blend_ass_bitmap_with_path(
-                        path,
-                        &mut ours,
-                        W * 4,
-                        &cover,
-                        W,
-                        W,
-                        1,
-                        color,
-                        order,
-                    );
+                    }];
+                    for (dst, path) in [(&mut plain, BlendPath::Plain), (&mut ours, path)] {
+                        clear_and_blend_slices(dst, W * 4, W, 1, &[], &bitmaps, order, path);
+                    }
                     assert_eq!(
                         ours,
                         plain,
@@ -135,29 +121,27 @@ fn sample_bitmaps_match_the_plain_path() {
                 if n % 11 == 0 {
                     color |= 0xff;
                 }
-                let at = y * PITCH + x * 4;
-                blend_ass_bitmap_with_path(
-                    BlendPath::Plain,
-                    &mut plain[at..],
-                    PITCH,
-                    &bitmap,
-                    stride,
-                    w,
-                    h,
+                let bitmaps = [SliceBitmap {
+                    dst_x: x,
+                    dst_y: y,
+                    width: w,
+                    height: h,
+                    src: &bitmap,
+                    src_stride: stride,
                     color,
-                    order,
-                );
-                blend_ass_bitmap_with_path(
-                    path,
-                    &mut ours[at..],
-                    PITCH,
-                    &bitmap,
-                    stride,
-                    w,
-                    h,
-                    color,
-                    order,
-                );
+                }];
+                for (dst, path) in [(&mut plain, BlendPath::Plain), (&mut ours, path)] {
+                    clear_and_blend_slices(
+                        dst,
+                        PITCH,
+                        FRAME_W,
+                        FRAME_H,
+                        &[],
+                        &bitmaps,
+                        order,
+                        path,
+                    );
+                }
                 assert_eq!(ours, plain, "{} {order:?} bitmap {n} {w}x{h}", path.name());
             }
         }
@@ -166,125 +150,28 @@ fn sample_bitmaps_match_the_plain_path() {
 
 #[test]
 fn divisions_round_as_legacy() {
-    let cover = [200u8];
+    let bitmap = SliceBitmap {
+        dst_x: 0,
+        dst_y: 0,
+        width: 1,
+        height: 1,
+        src: &[200],
+        src_stride: 1,
+        color: 0xFFFF_FF40,
+    };
     let mut pixel = [0u8; 4];
-    blend_ass_bitmap(
+    clear_and_blend_slices(
         &mut pixel,
         4,
-        &cover,
         1,
         1,
-        1,
-        0xFFFF_FF40,
+        &[],
+        &[bitmap],
         PixelOrder::Bgra,
+        blend_path(),
     );
     assert_eq!(pixel[3], 150);
     assert_eq!(pixel[0], 150);
-}
-
-#[test]
-fn premultiply_matches_the_per_pixel_pass_and_bounds_what_is_drawn() {
-    let mut rng = XorShift64(7);
-    for (w, h, dense) in [
-        (37usize, 9usize, false),
-        (64, 16, false),
-        (1, 1, false),
-        (2, 3, false),
-        (37, 9, true),
-        (131, 5, true),
-    ] {
-        let stride = w * 4;
-        let mut frame = vec![0u8; stride * h];
-        let count = if dense { w * h * 2 } else { (w * h) / 6 + 1 };
-        for n in 0..count {
-            let x = rng.next() as usize % w;
-            let y = rng.next() as usize % h;
-            let off = y * stride + x * 4;
-            frame[off] = rng.byte();
-            frame[off + 1] = rng.byte();
-            frame[off + 2] = rng.byte();
-            frame[off + 3] = if n % 4 == 0 {
-                0
-            } else if n % 5 == 0 {
-                255
-            } else {
-                rng.byte()
-            };
-        }
-        let mut expected = frame.clone();
-        let want = premultiply_straight_alpha_plain(&mut expected, w, h, stride);
-        let got = premultiply_straight_alpha(&mut frame, w, h, stride);
-        assert_eq!(frame, expected, "{w}x{h}");
-        assert_eq!(got, want, "{w}x{h}");
-    }
-    let mut blank = vec![0u8; 8 * 4 * 3];
-    assert_eq!(
-        premultiply_straight_alpha(&mut blank, 8, 3, 32),
-        PixelRect::EMPTY
-    );
-
-    for a in 0u8..=255 {
-        let mut row = vec![0u8; 256 * 4];
-        for c in 0u8..=255 {
-            let off = c as usize * 4;
-            row[off] = c;
-            row[off + 1] = c.wrapping_mul(3);
-            row[off + 2] = 255 - c;
-            row[off + 3] = a;
-        }
-        let mut expected = row.clone();
-        let want = premultiply_straight_alpha_plain(&mut expected, 256, 1, 256 * 4);
-        let got = premultiply_straight_alpha(&mut row, 256, 1, 256 * 4);
-        assert_eq!(
-            row, expected,
-            "exhaustive premultiply mismatch at alpha={a}"
-        );
-        assert_eq!(
-            got, want,
-            "exhaustive premultiply bounds mismatch at alpha={a}"
-        );
-    }
-}
-
-#[test]
-fn composite_overlay_matches_plain_across_sizes_and_bounds() {
-    let mut rng = XorShift64(42);
-    for (w, h, with_bounds) in [(37usize, 11usize, false), (65, 19, true), (131, 7, false)] {
-        let stride = w * 4;
-        let mut over = vec![0u8; stride * h];
-        for y in 0..h {
-            for x in 0..w {
-                if rng.next().is_multiple_of(3) {
-                    continue;
-                }
-                let off = y * stride + x * 4;
-                let a = if rng.next().is_multiple_of(4) {
-                    255
-                } else {
-                    rng.byte()
-                };
-                over[off] = ((rng.byte() as u32 * a as u32 + 127) / 255) as u8;
-                over[off + 1] = ((rng.byte() as u32 * a as u32 + 127) / 255) as u8;
-                over[off + 2] = ((rng.byte() as u32 * a as u32 + 127) / 255) as u8;
-                over[off + 3] = a;
-            }
-        }
-        let bounds = premultiply_straight_alpha_plain(&mut over.clone(), w, h, stride);
-        let frame = OverlayFrame {
-            width: w as i32,
-            height: h as i32,
-            stride,
-            pixels: OverlayPixels::from_vec(over),
-            bounds: with_bounds.then_some(bounds),
-            empty: false,
-            ..OverlayFrame::default()
-        };
-        let mut plain_dst: Vec<u8> = (0..stride * h).map(|_| rng.byte()).collect();
-        let mut simd_dst = plain_dst.clone();
-        composite_overlay_plain(&frame, &mut plain_dst, w, h, stride);
-        composite_overlay(&frame, &mut simd_dst, w, h, stride);
-        assert_eq!(simd_dst, plain_dst, "{w}x{h} with_bounds={with_bounds}");
-    }
 }
 
 #[test]
@@ -381,8 +268,7 @@ fn parallel_band_clear_and_blend_is_byte_identical_and_deterministic() {
 }
 
 #[test]
-fn mixed_height_parallel_band_blend_and_1080p_composite_match_plain() {
-    let mut rng = XorShift64(0x1986_2043_beef);
+fn mixed_height_parallel_band_blend_matches_plain() {
     for iter in 0..16usize {
         let (w, h) = if iter % 2 == 0 {
             (1024usize, 256usize)
@@ -446,32 +332,4 @@ fn mixed_height_parallel_band_blend_and_1080p_composite_match_plain() {
         );
         assert_eq!(actual, expected, "mixed-height iter={iter} {w}x{h}");
     }
-
-    let (w, h) = (1920usize, 1080usize);
-    let stride = w * 4;
-    let mut over = vec![0u8; stride * h];
-    for y in (0..h).step_by(3) {
-        for x in 100..(w - 100) {
-            let off = y * stride + x * 4;
-            let a = if x % 4 == 0 { 255 } else { rng.byte() };
-            over[off] = ((rng.byte() as u32 * a as u32 + 127) / 255) as u8;
-            over[off + 1] = ((rng.byte() as u32 * a as u32 + 127) / 255) as u8;
-            over[off + 2] = ((rng.byte() as u32 * a as u32 + 127) / 255) as u8;
-            over[off + 3] = a;
-        }
-    }
-    let frame = OverlayFrame {
-        width: w as i32,
-        height: h as i32,
-        stride,
-        pixels: OverlayPixels::from_vec(over),
-        bounds: Some(PixelRect::new(100, 0, (w - 200) as i32, h as i32)),
-        empty: false,
-        ..OverlayFrame::default()
-    };
-    let mut plain_dst = vec![0x64u8; stride * h];
-    let mut simd_dst = plain_dst.clone();
-    composite_overlay_plain(&frame, &mut plain_dst, w, h, stride);
-    composite_overlay(&frame, &mut simd_dst, w, h, stride);
-    assert_eq!(simd_dst, plain_dst, "1080p parallel composite");
 }

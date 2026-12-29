@@ -13,34 +13,9 @@ pub const GETTING_STARTED_DUE: &str = "due";
 /// Value stored in `workspace.gettingStarted` once onboarding has been finished or dismissed.
 pub const GETTING_STARTED_DONE: &str = "done";
 
-/// Returns whether `workspace.gettingStarted` is currently marked due in `settings`.
-pub fn is_getting_started_due<S: SettingsStorage>(settings: &Settings<S>) -> bool {
-    settings.text(ids::WORKSPACE_GETTING_STARTED) == GETTING_STARTED_DUE
-}
-
 /// Returns whether `workspace.gettingStarted` is currently marked due in `hub` for `window`.
 pub fn is_getting_started_due_for_window(hub: &Hub, window: WindowId) -> bool {
     hub.text(ids::WORKSPACE_GETTING_STARTED, window) == GETTING_STARTED_DUE
-}
-
-/// Marks `workspace.gettingStarted` as due in `settings`.
-pub fn mark_getting_started_due<S: SettingsStorage>(settings: &mut Settings<S>) {
-    let _ = settings.set(ids::WORKSPACE_GETTING_STARTED, GETTING_STARTED_DUE);
-}
-
-/// Marks `workspace.gettingStarted` as done in `settings`.
-pub fn mark_getting_started_done<S: SettingsStorage>(settings: &mut Settings<S>) {
-    let _ = settings.set(ids::WORKSPACE_GETTING_STARTED, GETTING_STARTED_DONE);
-}
-
-/// Marks `workspace.gettingStarted` as due in `hub`.
-pub fn mark_getting_started_due_in_hub(hub: &mut Hub) {
-    let _ = hub.set(ids::WORKSPACE_GETTING_STARTED, GETTING_STARTED_DUE);
-}
-
-/// Marks `workspace.gettingStarted` as done in `hub`.
-pub fn mark_getting_started_done_in_hub(hub: &mut Hub) {
-    let _ = hub.set(ids::WORKSPACE_GETTING_STARTED, GETTING_STARTED_DONE);
 }
 
 /// Settings presented in the Getting Started wizard, in page order.
@@ -68,11 +43,6 @@ pub const GETTING_STARTED_SETTINGS: &[&str] = &[
     "privacy.usageData",
     "privacy.discordPresence",
 ];
-
-/// Returns the Getting Started setting IDs in page order.
-pub const fn getting_started_settings() -> &'static [&'static str] {
-    GETTING_STARTED_SETTINGS
-}
 
 /// Computes the initial wizard state from `live` settings with `imported` overrides, without mutating `live`.
 pub fn getting_started_state<S: SettingsStorage>(
@@ -143,45 +113,4 @@ pub fn getting_started_page_settings(pages: &OptionsState) -> BTreeSet<String> {
         }
     }
     out
-}
-
-#[cfg(test)]
-mod tests {
-    use hikari_settings::{Defaults, Hub, MemoryStorage, Settings, WindowId, ids};
-
-    use super::{
-        GETTING_STARTED_DONE, GETTING_STARTED_DUE, is_getting_started_due,
-        is_getting_started_due_for_window, mark_getting_started_done,
-        mark_getting_started_done_in_hub, mark_getting_started_due,
-        mark_getting_started_due_in_hub,
-    };
-
-    #[test]
-    fn getting_started_due_state_roundtrips_through_settings_and_hub() {
-        let mut settings = Settings::with_defaults(MemoryStorage::default(), Defaults::default());
-        assert!(!is_getting_started_due(&settings));
-
-        mark_getting_started_due(&mut settings);
-        assert_eq!(
-            settings.text(ids::WORKSPACE_GETTING_STARTED),
-            GETTING_STARTED_DUE
-        );
-        assert!(is_getting_started_due(&settings));
-
-        mark_getting_started_done(&mut settings);
-        assert_eq!(
-            settings.text(ids::WORKSPACE_GETTING_STARTED),
-            GETTING_STARTED_DONE
-        );
-        assert!(!is_getting_started_due(&settings));
-
-        let mut hub = Hub::new(Defaults::default());
-        let w = WindowId(1);
-        hub.open_window(w, None, false);
-        assert!(!is_getting_started_due_for_window(&hub, w));
-        mark_getting_started_due_in_hub(&mut hub);
-        assert!(is_getting_started_due_for_window(&hub, w));
-        mark_getting_started_done_in_hub(&mut hub);
-        assert!(!is_getting_started_due_for_window(&hub, w));
-    }
 }

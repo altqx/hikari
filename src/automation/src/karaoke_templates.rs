@@ -1,5 +1,5 @@
 use crate::template_preview::template_kind_of;
-use hikari_document::{DocumentSession, SubtitleDocument};
+use hikari_document::SubtitleDocument;
 pub use hikari_node_effects::karaoke_layout::number_text;
 use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;
@@ -187,19 +187,6 @@ pub struct Evaluated {
     pub text: String,
 }
 
-impl Evaluated {
-    pub fn text(text: impl Into<String>) -> Self {
-        Self {
-            kind: EvaluatedKind::Text,
-            text: text.into(),
-        }
-    }
-
-    pub fn keep() -> Self {
-        Self::default()
-    }
-}
-
 fn is_space(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
 }
@@ -340,7 +327,7 @@ fn karaok_only(effect: &str, text: &str) -> bool {
         return false;
     }
     let mut rest = mods;
-    while !rest.empty_str() {
+    while !rest.is_empty() {
         let (word, tail) = headtail(rest);
         rest = tail;
         let m = lower(word);
@@ -372,16 +359,6 @@ fn karaok_only(effect: &str, text: &str) -> bool {
         }
     }
     false
-}
-
-trait StrExt {
-    fn empty_str(&self) -> bool;
-}
-
-impl StrExt for str {
-    fn empty_str(&self) -> bool {
-        self.is_empty()
-    }
 }
 
 pub fn mode_of_line(mut value: &str) -> Option<Mode> {
@@ -449,21 +426,6 @@ pub fn decided_mode(document: &SubtitleDocument) -> Option<Mode> {
     } else {
         Some(Mode::Stock)
     }
-}
-
-pub fn document_mode(document: &SubtitleDocument, without_templates: Mode) -> Mode {
-    decided_mode(document).unwrap_or(without_templates)
-}
-
-pub fn session_document_mode(session: &DocumentSession) -> Mode {
-    document_mode(
-        session.document(),
-        if session.is_new_document() {
-            Mode::KaraOK
-        } else {
-            Mode::Stock
-        },
-    )
 }
 
 fn effect_words(effect: &str) -> Vec<&str> {

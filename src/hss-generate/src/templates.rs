@@ -45,8 +45,6 @@ struct Run<'a> {
     karaoke_of_line: Vec<(usize, Option<&'static str>)>,
 }
 
-/// The templates' lines of one karaoke block. They run once, over all the file's karaoke. `None`
-/// when this version lacks a templater that the file asks for.
 pub(crate) fn lines(
     templates: &[&TemplateBlock],
     karaoke: &KaraokeBlock,
@@ -68,7 +66,6 @@ pub(crate) fn lines(
     }
 }
 
-/// Runs the templates over all the karaoke, in one Lua state for each templater.
 fn run_all(
     templates: &[&TemplateBlock],
     karaoke: &[&KaraokeBlock],

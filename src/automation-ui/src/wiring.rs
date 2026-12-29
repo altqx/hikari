@@ -273,12 +273,10 @@ fn shell_window(window: WindowId, cx: &App) -> Option<AnyWindowHandle> {
         .or_else(|| shell_window_handle(next_shell_window(window, cx), cx))
 }
 
-/// The question to the user is on the screen or waits for its turn.
 struct AskingUser;
 
 impl Global for AskingUser {}
 
-/// Asks the question whose turn it is, once no other question is open in its window.
 pub(crate) fn show_question(runtime: &Entity<AutomationRuntime>, cx: &mut App) {
     if cx.has_global::<AskingUser>() {
         return;
@@ -367,7 +365,6 @@ pub(crate) fn runtime(cx: &App) -> Result<Entity<AutomationRuntime>, CommandErro
         .ok_or_else(|| CommandError::Execution("automation runtime is not installed".to_owned()))
 }
 
-/// Lets an API caller run a command only while the script it runs is one the user let in.
 pub(crate) fn script_guard(
     script: impl Fn(&AutomationRuntime) -> Option<String> + Send + Sync + 'static,
 ) -> impl Fn(&App) -> Result<(), String> + Send + Sync + 'static {
@@ -539,7 +536,6 @@ fn pick_script(cx: &mut App) -> Result<(), CommandError> {
         prompt_ftl: Cow::Borrowed("main-window-load-script"),
         filters: lua_filters(),
         multiple: false,
-        initial_dir: None,
     };
     backend.open_files(
         request,
@@ -575,7 +571,7 @@ pub fn macro_command_id(path: &str, ordinal: usize) -> String {
 }
 
 fn shown_keys(path: &str, ordinal: usize, cx: &App) -> String {
-    let keys = macro_keys::keys_of(&macro_keys::shortcut_id(path, ordinal), cx);
+    let keys = macro_keys::keys_of(&macro_keys::saved_shortcut_id(path, ordinal), cx);
     keys.map(|(shown, _)| shown).unwrap_or_default()
 }
 
@@ -587,7 +583,6 @@ fn menu_items(nodes: &[MacroMenuNode], cx: &App) -> Vec<MenuItem> {
                 label,
                 script_path,
                 ordinal,
-                ..
             } => MenuItem::literal(
                 macro_command_id(script_path, *ordinal),
                 label.replace('&', "&&"),

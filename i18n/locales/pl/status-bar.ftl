@@ -11,8 +11,6 @@ status-bar-lines-selected =
 
 status-bar-hidden = (ukryte: { $arg1 })
 
-status-bar-time-elapsed = Upłynęło: { $arg1 }
-
 status-bar-video-zoom = Powiększenie wideo
 
 status-bar-video-duration = Czas trwania wideo

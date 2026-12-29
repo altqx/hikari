@@ -11,9 +11,9 @@ use hikari_shell::controls::{Button, ControlColours, LinkButton, TextArea, rgba}
 use hikari_shell::markdown::{OpenLink, markdown, prepare_markdown};
 use hikari_shell::{LocaleDirectionExt as _, active_theme};
 use hikari_theme::{ThemeMetrics, UiFont};
+use hikari_vcs::hosts::HostKind;
 use hikari_vcs::hosts::discussion::{Discussion, EventKind, Thread, ThreadComment};
 use hikari_vcs::hosts::words::{Said, Suggestion, said, with_links};
-use hikari_vcs::hosts::{GitHostClient as _, HostKind};
 
 use super::review::Draft;
 use super::view::{PullRequestView, text_area};

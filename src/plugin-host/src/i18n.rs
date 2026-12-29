@@ -12,10 +12,6 @@ impl PluginCatalog {
         Ok(Self { entries })
     }
 
-    pub fn from_map(entries: RawCatalog) -> Self {
-        Self { entries }
-    }
-
     pub fn format(&self, key: &str, args: &[String]) -> String {
         let Some(template) = self.entries.get(key) else {
             return key.to_owned();

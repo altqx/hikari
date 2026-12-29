@@ -28,8 +28,6 @@ workspace-px = px
 
 workspace-panel = Bảng điều khiển
 
-workspace-swap-side-bars = Đổi chỗ hai thanh bên
-
 workspace-dock-floating-panels-to-lock = Gắn neo các bảng nổi để khoá bố cục
 
 workspace-lock-layout = Khoá bố cục
@@ -94,21 +92,7 @@ workspace-it-was-written-by-a = tệp được tạo bởi phiên bản mới h�
 
 workspace-its-format-is-not-known = không nhận dạng được định dạng tệp
 
-workspace-it-names-panels-from-a = tệp chứa các bảng từ phiên bản mới hơn
-
-workspace-it-was-made-with = tệp được tạo bằng { $arg1 }
-
-workspace-it-names-an-unknown-panel = tệp chứa bảng không xác định ({ $arg1 })
-
 workspace-it-holds-no-layout = tệp không chứa bố cục nào
-
-workspace-it-holds-no-classic-arrangement = tệp không có bố trí "Classic"
-
-workspace-it-holds-more-windows-or = tệp chứa nhiều cửa sổ hoặc bảng hơn HikariSub hỗ trợ
-
-workspace-it-puts-a-floating-panel = tệp đặt bảng nổi trong cửa sổ không tồn tại
-
-workspace-it-puts-a-panel-in = tệp đặt bảng trong cửa sổ không tồn tại
 
 workspace-the-docking-engine-could-not = trình gắn neo không thể khôi phục bố cục
 

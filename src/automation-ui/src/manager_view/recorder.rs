@@ -21,7 +21,6 @@ struct Pressed {
     keys: SharedString,
 }
 
-/// The macro whose row records a shortcut, qt-final's `recording`.
 pub(super) struct Recording {
     id: String,
     name: String,
@@ -148,8 +147,6 @@ impl AutomationPanelView {
         self.recording.as_ref().is_some_and(|r| r.id == id)
     }
 
-    /// Records a shortcut in the macro's row, showing the row first when a filter or a folded
-    /// section hides it.
     pub(super) fn record(
         &mut self,
         path: &str,
@@ -172,7 +169,7 @@ impl AutomationPanelView {
         self.current = Some(Current::Macro(path.to_owned(), ordinal));
         self.scroll.scroll_to_item(index);
         self.recording = Some(Recording {
-            id: macro_keys::shortcut_id(path, ordinal),
+            id: macro_keys::saved_shortcut_id(path, ordinal),
             name,
             pressed: None,
             refusal: blocked.clone(),
@@ -207,7 +204,6 @@ impl AutomationPanelView {
         window.focus(&self.focus, cx);
     }
 
-    /// Takes a key for the row that records; `false` lets it do what it does elsewhere.
     pub(super) fn record_key(
         &mut self,
         keystroke: &Keystroke,
@@ -375,7 +371,6 @@ impl AutomationPanelView {
         self.stop_recording(window, cx);
     }
 
-    /// The row's shortcut, "Add shortcut" on the current row and its room on others, or the recorder.
     pub(super) fn render_keys(
         &self,
         index: usize,
@@ -384,7 +379,7 @@ impl AutomationPanelView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let id = macro_keys::shortcut_id(path, ordinal);
+        let id = macro_keys::saved_shortcut_id(path, ordinal);
         if self.is_recording(&id) {
             return self.render_recorder(cx);
         }
@@ -500,7 +495,6 @@ impl AutomationPanelView {
         keymap.built_in_holder(accel, self.i18n.read(cx).runtime())
     }
 
-    /// Why the pressed keys can't be used or who has them, under the macro's row.
     pub(super) fn render_keys_note(
         &self,
         id: &str,
@@ -602,7 +596,7 @@ mod tests {
         };
         settle(vcx);
 
-        let macro_id = macro_keys::shortcut_id("/tmp/sample.lua", 0);
+        let macro_id = macro_keys::saved_shortcut_id("/tmp/sample.lua", 0);
         vcx.update(|window, cx| {
             panel.update(cx, |p, cx| {
                 p.recording = Some(Recording {

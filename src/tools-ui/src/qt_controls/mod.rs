@@ -24,25 +24,6 @@ pub fn mono_font_family(cx: &App) -> SharedString {
 
 type ToggleHandler = Box<dyn Fn(bool, &mut Window, &mut App) + 'static>;
 
-pub fn chevron(colour: Hsla, width: f32, height: f32, up: bool) -> impl IntoElement {
-    canvas(
-        |_, _, _| {},
-        move |bounds: Bounds<Pixels>, _, window, _| {
-            let o = bounds.origin;
-            let (top, bottom) = if up { (height, 0.0) } else { (0.0, height) };
-            let mut path = PathBuilder::stroke(px(1.5));
-            path.move_to(point(o.x, o.y + px(top)));
-            path.line_to(point(o.x + px(width / 2.0), o.y + px(bottom)));
-            path.line_to(point(o.x + px(width), o.y + px(top)));
-            if let Ok(path) = path.build() {
-                window.paint_path(path, colour);
-            }
-        },
-    )
-    .w(px(width))
-    .h(px(height))
-}
-
 #[derive(IntoElement)]
 struct ThemedIcon {
     role: &'static str,
@@ -58,7 +39,6 @@ impl RenderOnce for ThemedIcon {
     }
 }
 
-/// qt-final's `Icon`: `ink` with the theme's accent, or all in the disabled colour.
 pub fn icon(role: &'static str, size: f32, ink: Colour) -> AnyElement {
     ThemedIcon { role, size, ink }.into_any_element()
 }

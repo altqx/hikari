@@ -93,7 +93,6 @@ fn with_i18n<R>(cx: &App, f: impl FnOnce(&I18n) -> R) -> R {
 type AfterCallAction = Box<dyn FnOnce(&mut App)>;
 type AfterCallQueue = Rc<RefCell<Vec<AfterCallAction>>>;
 
-/// What an API call works on; held by the call while it runs.
 struct ApiState {
     api: Api,
     skills: Option<SkillTiers>,
@@ -147,7 +146,6 @@ fn is_api_busy(cx: &App) -> bool {
         .is_none_or(|app_api| app_api.state.is_none())
 }
 
-/// The Git that Source control uses, without the trust that it gives folders.
 fn chosen_git(cx: &App) -> GitEngine {
     let source_control = cx.try_global::<SourceControlHandle>();
     source_control.map_or_else(GitEngine::new, |it| it.0.read(cx).untrusted_git())
@@ -241,7 +239,6 @@ fn return_documents(open: OpenDocuments, cx: &mut App) {
     }
 }
 
-/// What only some calls reach.
 #[derive(Default)]
 struct PluginReach<'a> {
     programs: Option<&'a mut dyn ProgramHost>,
@@ -449,7 +446,6 @@ fn with_plugin_reach<R>(
                 .map(|services| services.morph_analyzer().as_ref()),
             vcs: Some(&git),
             git: Some(&mut git_port),
-            ..ApiHost::default()
         };
         let out = f(&mut api, &mut host);
         api.observe(&mut host);
@@ -475,7 +471,6 @@ fn with_plugin_reach<R>(
     out
 }
 
-/// Announces what changed since the last API call, unless a call is running and will do so.
 fn observe_changes(cx: &mut App) {
     if !is_api_busy(cx) {
         with_api_host(cx, |_, _| ());
@@ -542,7 +537,6 @@ type Answer = Box<dyn FnOnce() + Send>;
 
 struct AppAiApiHost {
     sender: async_mpsc::UnboundedSender<Job>,
-    /// Gives submitted calls their results: writing a large one to the sidecar can take a while.
     answers: mpsc::Sender<Answer>,
     ui_thread: ThreadId,
 }
@@ -783,10 +777,8 @@ async fn settle(
     })
 }
 
-/// `typeset.apply` draws each of its up to 100 Lines in a step of its own.
 const MOST_SLOW_STEPS: usize = 128;
 
-/// Runs an operation, first getting what it waits for.
 pub(crate) async fn call_api(
     caller: &Caller,
     operation: &str,
@@ -978,7 +970,6 @@ fn studio(cx: &mut App) -> Option<Rc<Studio>> {
     Some(studio)
 }
 
-/// Reads one frame of `live` off the UI thread, with `script` drawn on it if given.
 pub(crate) fn read_picture(
     live: &Arc<LiveVideoFrameSource>,
     frame: u64,
@@ -1005,12 +996,10 @@ fn close_other_videos(cx: &App) {
     }
 }
 
-/// Opens the open video again for API calls, apart from playback.
 pub(crate) struct ApiVideoDecoders(pub(crate) Arc<dyn VideoDecoderFactory>);
 
 impl Global for ApiVideoDecoders {}
 
-/// Tells the agents about every edit, so that a change proposed for an older text can't be applied.
 pub(crate) fn watch_proposals(agent: AgentController, cx: &mut App) {
     let (sender, mut edits) = async_mpsc::unbounded();
     cx.global_mut::<AppApi>().events.subscribe(

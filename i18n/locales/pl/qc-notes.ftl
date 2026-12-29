@@ -136,8 +136,6 @@ qc-notes-import-notes-file-f0b2023f = Importuj plik notatek
 
 qc-notes-qc-notes-txt = Notatki QC (*.txt)
 
-qc-notes-all-files = Wszystkie pliki (*)
-
 qc-notes-export-qc-notes = Eksportuj notatki QC
 
 qc-notes-exported-note-s =
@@ -259,8 +257,6 @@ qc-notes-line-s-the-limit-is =
     }
 
 qc-notes-reading = Czytelność
-
-qc-notes-menu-item-disabled = { $arg1 } (wył.)
 
 qc-notes-notes-and-problems = Notatki i problemy
 

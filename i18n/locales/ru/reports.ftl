@@ -184,6 +184,4 @@ reports-always-send-crash-reports-is-ed07951a = Включён параметр 
 
 reports-always-send-crash-reports-is-4d175a72 = Включён параметр «Всегда отправлять отчёты о сбоях». Вот что было отправлено.
 
-reports-just-now = только что
-
 reports-crash-monitor-did-not-start = Не удалось запустить монитор сбоев: { $reason }. Если HikariSub завершится аварийно в этом сеансе, отчёт о сбое может не сохраниться.

@@ -16,8 +16,3 @@ pub trait ReferenceComparison {
         self.table(target)?.get(row)?.matched_row
     }
 }
-
-/// Whether "Compare with reference" is enabled: qt-final enables it whenever there is an editing target.
-pub fn can_compare_with_reference(editing_target: Option<DocumentId>) -> bool {
-    editing_target.is_some()
-}

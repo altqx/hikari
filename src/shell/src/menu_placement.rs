@@ -3,12 +3,6 @@ use gpui::{Bounds, Pixels, Point, Size, px};
 /// Minimum pointer movement in logical pixels before a newly shown menu accepts hover.
 pub const MENU_HOVER_MOTION_SLACK_PX: f32 = 2.0;
 
-/// Computes the top-left origin for a menu of `menu_size` placed at `requested`
-/// relative to `anchor` within monitor `available` bounds.
-///
-/// Mirrors `ShellMenus::fitted`: if the menu overflows the bottom edge of `available`,
-/// it flips above `anchor.origin.y` when opened below `anchor`, or ends at `requested.y`
-/// when opened at a free point, and clamps horizontally and vertically inside `available`.
 pub fn fit_menu_origin(
     available: Bounds<Pixels>,
     anchor: Bounds<Pixels>,

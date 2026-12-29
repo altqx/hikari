@@ -1,6 +1,6 @@
 [package]
 name = "hikari-thread-store"
-description = "Off-thread atomic v1 thread storage with append journal, crash recovery and lazy index"
+description = "Off-thread atomic v1 thread storage with a lazy index"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

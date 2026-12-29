@@ -1393,21 +1393,6 @@ pub struct ImageTraceConfig {
     pub drawing_scale: i32,
 }
 
-impl Default for ImageTraceConfig {
-    fn default() -> Self {
-        Self {
-            channel: ImageTraceChannel::Luma,
-            mode: ImageTraceMode::Threshold(0.5),
-            scale_percent: 100.0,
-            cell: 4.0,
-            tolerance: 1.5,
-            blocky: false,
-            invert: false,
-            drawing_scale: 1,
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ImageTraceError {
     TooManySamples,

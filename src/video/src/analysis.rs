@@ -62,10 +62,6 @@ impl PointPath {
         }
     }
 
-    pub fn is_tracked(&self) -> bool {
-        self.track.is_some()
-    }
-
     pub fn at(&self, frame: i64) -> Option<FramePoint> {
         let Some(ref track) = self.track else {
             return Some(self.picked);

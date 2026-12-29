@@ -24,7 +24,6 @@ pub const COMMAND_PANEL_MENU: &str = "PLUGIN_PANEL_MENU";
 pub(crate) enum PanelStatus {
     Missing,
     Off,
-    /// The Project of the panel's window turns the plugin off.
     OffInProject,
     Running,
     Failed(String),
@@ -104,7 +103,6 @@ pub(crate) fn panel_status(plugin: &str, panel: &str, window: WindowId, cx: &App
     }
 }
 
-/// Sends the plugin an event of its panel, with the panel's current `values`.
 pub(crate) fn send_panel_event(dock: &str, mut event: Map<String, Value>, cx: &mut App) {
     let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned() else {
         return;
@@ -175,7 +173,6 @@ fn send_show(dock: &str, cx: &mut App) {
     send_panel_event(dock, event, cx);
 }
 
-/// Tells a plugin that just started which of its panels are open.
 pub(crate) fn announce_shown_panels(plugin: &str, cx: &mut App) {
     let own = dock_id(plugin, "");
     let shown = cx.default_global::<ShownPanels>().clone();

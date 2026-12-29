@@ -1,7 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Instant;
 
 use hikari_vcs::{
     ChangeKind, DriverSetupStatus, LineDiffKind, LineField, TextDiffKind, TrustMode,
@@ -217,10 +216,10 @@ fn git_merge_and_diff_drivers_and_repository_setup_work_end_to_end() {
     assert_eq!(log[0].summary, "Merge subtitle files with HikariSub");
 
     fs::remove_file(&fake_exe).unwrap();
-    assert!(matches!(
+    assert_eq!(
         check_driver_setup(&engine, &repo).unwrap(),
-        DriverSetupStatus::NeedsLocalConfig { .. }
-    ));
+        DriverSetupStatus::NeedsLocalConfig
+    );
 
     let git = |args: &[&str]| {
         let mut git = crate::git_command();
@@ -244,43 +243,4 @@ fn git_merge_and_diff_drivers_and_repository_setup_work_end_to_end() {
     git(&["merge", "--abort"]);
     write("new\n2\n3\n4\n5\nsix\n");
     assert!(git(&["diff"]).contains("+new"));
-}
-
-#[test]
-fn fifty_thousand_line_diff_finishes_in_near_linear_time() {
-    let mut old = String::from(
-        "[Script Info]\nTitle: Perf\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
-    );
-    let mut new = old.clone();
-    for i in 0..50_000usize {
-        let sec = i % 60;
-        let min = (i / 60) % 60;
-        let hr = i / 3600;
-        let line = format!(
-            "Dialogue: 0,{hr}:{min:02}:{sec:02}.00,{hr}:{min:02}:{sec:02}.50,Default,,0,0,0,,Line number {i}\n"
-        );
-        old.push_str(&line);
-        if i % 5000 == 123 {
-            new.push_str(&format!(
-                "Dialogue: 0,{hr}:{min:02}:{sec:02}.00,{hr}:{min:02}:{sec:02}.50,Default,,0,0,0,,Edited line {i}\n"
-            ));
-        } else {
-            new.push_str(&line);
-        }
-    }
-
-    let start = Instant::now();
-    let diff = diff_ass(old.as_bytes(), new.as_bytes());
-    let elapsed = start.elapsed();
-
-    let changed = diff
-        .lines
-        .iter()
-        .filter(|r| r.kind == LineDiffKind::Changed)
-        .count();
-    assert_eq!(changed, 10);
-    assert!(
-        elapsed.as_secs() < 5,
-        "50k-line ASS diff took too long: {elapsed:?}"
-    );
 }

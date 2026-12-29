@@ -27,7 +27,6 @@ const NARROWEST_VIEW: f64 = 0.35;
 const VIEW_MARGIN: f64 = 0.12;
 const NOT_DRAWN: GeneratorFailure = GeneratorFailure::Tool("hss-picture-not-drawn");
 
-/// A whole script and the time its picture plays.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Scene {
     pub(crate) script: Vec<u8>,
@@ -37,7 +36,6 @@ pub(crate) struct Scene {
 
 pub(crate) type MakeScene = Box<dyn FnOnce(&Stop) -> Result<Scene, GeneratorFailure> + Send>;
 
-/// What pictures are drawn on, and with which renderer and fonts.
 pub(crate) struct Stage {
     renderers: Arc<dyn SubtitleRendererFactory>,
     fonts: Vec<FontLease>,
@@ -46,7 +44,6 @@ pub(crate) struct Stage {
 }
 
 impl Stage {
-    /// The frame `window`'s video shows, without subtitles, else a sky as large as the script.
     pub(crate) fn of_window(window: WindowId, script_size: (u32, u32), cx: &App) -> Self {
         let live = window_value::<LiveVideoHandle>(window, cx).map(|live| &live.0);
         let video = live.and_then(|live| live.shown_picture());
@@ -64,7 +61,6 @@ impl Stage {
         }
     }
 
-    /// The height of a picture `width` wide.
     pub(crate) fn height_for(&self, width: u32) -> u32 {
         scaled(self.canvas, width).1
     }
@@ -74,7 +70,6 @@ impl Stage {
 pub(crate) enum LinePicture {
     #[default]
     Waiting,
-    /// One frame, until the moving picture is there.
     Still(Arc<RenderImage>),
     Moving(Arc<RenderImage>),
     Failed(GeneratorFailure),
@@ -92,12 +87,10 @@ impl LinePicture {
 struct Ordered {
     stop: Stop,
     picture: LinePicture,
-    /// Kept beside a moving picture that goes back to it.
     still: Option<Arc<RenderImage>>,
     scene: Option<Arc<Scene>>,
 }
 
-/// Which pictures move. Every moving one takes about 10 MB.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Moves {
     All,
@@ -118,8 +111,6 @@ enum Job {
     Moving(Arc<Scene>),
 }
 
-/// Small moving pictures of Lines on the video, made one at a time in the background: first a still of
-/// each, then they move. All of them show the same part of the frame. Dropping it stops the work.
 pub(crate) struct LinePictures {
     desk: Option<Desk>,
     ordered: BTreeMap<usize, Ordered>,
@@ -128,12 +119,10 @@ pub(crate) struct LinePictures {
 }
 
 impl LinePictures {
-    /// `width` is in device pixels.
     pub(crate) fn new(stage: Stage, width: u32, cx: &mut App) -> Entity<Self> {
         Self::with(stage, width, Moves::All, cx)
     }
 
-    /// As [`Self::new`], for many pictures: only the one that [`Self::move_only`] names moves.
     pub(crate) fn stills(stage: Stage, width: u32, cx: &mut App) -> Entity<Self> {
         Self::with(stage, width, Moves::Only(None), cx)
     }
@@ -156,7 +145,6 @@ impl LinePictures {
         ordered.map_or_else(LinePicture::default, |ordered| ordered.picture.clone())
     }
 
-    /// Whether every picture ordered is drawn, more than one, and each from the same script.
     pub(crate) fn all_alike(&self) -> bool {
         let mut scenes = self.ordered.values().map(|ordered| &ordered.scene);
         let Some(Some(first)) = scenes.next() else {
@@ -165,7 +153,6 @@ impl LinePictures {
         self.ordered.len() > 1 && scenes.all(|scene| scene.as_ref() == Some(first))
     }
 
-    /// Orders the picture `key`, in place of an earlier one with this key.
     pub(crate) fn order(&mut self, key: usize, make: MakeScene, cx: &mut Context<Self>) {
         self.forget(key, cx);
         let stop = Stop::default();
@@ -186,7 +173,6 @@ impl LinePictures {
         self.work(cx);
     }
 
-    /// Lets the picture `key` move and no other, and makes it before those that wait.
     pub(crate) fn move_only(&mut self, key: usize, cx: &mut Context<Self>) {
         if self.moves.takes(key) {
             return;
@@ -219,7 +205,6 @@ impl LinePictures {
         self.work(cx);
     }
 
-    /// Stops the work on `key` and lets its picture go.
     pub(crate) fn forget(&mut self, key: usize, cx: &mut Context<Self>) {
         if let Some(ordered) = self.ordered.remove(&key) {
             ordered.stop.stop();
@@ -316,7 +301,6 @@ enum Done {
     Failed(GeneratorFailure),
 }
 
-/// The part of the frame every picture shows, and the video under it.
 struct View {
     frame: (u32, u32),
     window: SubtitleDirtyRect,
@@ -328,7 +312,6 @@ struct Desk {
     size: (u32, u32),
     renderer: Option<Box<dyn SubtitleRenderer>>,
     view: Option<View>,
-    drawn: Option<Vec<u8>>,
 }
 
 impl Desk {
@@ -338,7 +321,6 @@ impl Desk {
             stage,
             renderer: None,
             view: None,
-            drawn: None,
         }
     }
 
@@ -399,7 +381,6 @@ impl Desk {
     }
 
     fn load(&mut self, scene: &Scene) -> Result<(), GeneratorFailure> {
-        self.drawn = None;
         if self.renderer.is_none() {
             let mut renderer = self.stage.renderers.create().map_err(|_| NOT_DRAWN)?;
             for font in &self.stage.fonts {
@@ -411,7 +392,6 @@ impl Desk {
         renderer.set_script(&scene.script).map_err(|_| NOT_DRAWN)
     }
 
-    /// The first scene decides which part of the frame is worth showing.
     fn find_view(&mut self, scene: &Scene) {
         if self.view.is_some() {
             return;
@@ -481,18 +461,15 @@ impl Desk {
         }
     }
 
-    /// `None` when the renderer can't draw it.
     fn draw(&mut self, time_ms: i64) -> Option<Vec<u8>> {
         let view = self.view.as_ref()?;
         let (frame, window) = (view.frame, view.window);
         let mut drawn = vec![0; window.width as usize * window.height as usize * 4];
-        let pixels = match self.render(time_ms, frame, window, &mut drawn)? {
-            SubtitleRenderStatus::Unchanged => self.drawn.take()?,
-            SubtitleRenderStatus::Empty { .. } => self.backdrop(),
-            SubtitleRenderStatus::Rendered { .. } => self.over_backdrop(&drawn),
-        };
-        self.drawn = Some(pixels.clone());
-        Some(pixels)
+        match self.render(time_ms, frame, window, &mut drawn)? {
+            SubtitleRenderStatus::Unchanged => None,
+            SubtitleRenderStatus::Empty { .. } => Some(self.backdrop()),
+            SubtitleRenderStatus::Rendered { .. } => Some(self.over_backdrop(&drawn)),
+        }
     }
 
     fn over_backdrop(&self, drawn: &[u8]) -> Vec<u8> {
@@ -560,7 +537,6 @@ fn union(a: SubtitleDirtyRect, b: SubtitleDirtyRect) -> SubtitleDirtyRect {
     }
 }
 
-/// A part of the frame in the frame's own shape, all from 0 to 1.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Part {
     left: f64,

@@ -1,4 +1,3 @@
-use std::cell::Cell;
 use std::collections::BTreeSet;
 
 use hikari_ass::load_ass;
@@ -6,14 +5,14 @@ use hikari_document::{Command, CommandRefusal, DocumentSession, Selection};
 use hikari_seams::{TextExtents, TextMeasurePort, TextMeasureStyle};
 use hikari_subtitle::{Line, LineId, SharedLine};
 use hikari_visual_tools::{
-    AllTagsCheck, AllTagsEdition, AllTagsNumber, AllTagsSetting, AllTagsStep, AllTagsTool, Family,
-    Gesture, HandleColours, LegacyTimebase, MoveTool, PointF, Pointer, PointerButton, PointerKind,
-    PointerShape, PositionShifterTool, PositionTool, RotationZTool, SourceGeometry, Tier,
-    ToolNotice, ToolValue, ValueEdit, VideoView, VisualHost, VisualTool,
+    AllTagsCheck, AllTagsEdition, AllTagsNumber, AllTagsSetting, AllTagsStep, AllTagsTool, Gesture,
+    LegacyTimebase, MoveTool, PointF, Pointer, PointerButton, PointerKind, PositionShifterTool,
+    PositionTool, RotationZTool, SourceGeometry, Tier, ToolValue, ValueEdit, VideoView, VisualHost,
+    VisualTool,
     all_tags_paste_mode::*,
     all_tags_set_preview, default_all_tags,
     drawing::drawing_tags,
-    family_info, shift_kind,
+    shift_kind,
     tools::{Key, keys},
     transform::{TagFind, change_clip_rotation_z},
 };
@@ -53,57 +52,35 @@ impl TextMeasurePort for FixedMeasure {
 
 struct TestHost {
     v: VideoView,
-    closed: VideoView,
-    no_video: bool,
     s: Option<Box<DocumentSession>>,
     g: Option<Gesture>,
     targets: Vec<LineId>,
-    hidden: BTreeSet<LineId>,
     time: i64,
     base: LegacyTimebase,
     measure: FixedMeasure,
     caret: (usize, usize),
-    logged: Vec<String>,
-    bells: i32,
     tags: Vec<AllTagsSetting>,
-    history: Vec<String>,
-    sent: Vec<String>,
-    needs_reset: bool,
-    shown_asked: Cell<i32>,
-    pointer_shape: PointerShape,
-    handle_colours: HandleColours,
 }
 
 impl Default for TestHost {
     fn default() -> Self {
         Self {
             v: VideoView::default(),
-            closed: VideoView::default(),
-            no_video: false,
             s: None,
             g: None,
             targets: Vec::new(),
-            hidden: BTreeSet::new(),
             time: 0,
             base: LegacyTimebase::default(),
             measure: FixedMeasure,
             caret: (0, 0),
-            logged: Vec::new(),
-            bells: 0,
             tags: default_all_tags(),
-            history: Vec::new(),
-            sent: Vec::new(),
-            needs_reset: false,
-            shown_asked: Cell::new(0),
-            pointer_shape: PointerShape::Arrow,
-            handle_colours: HandleColours::default(),
         }
     }
 }
 
 impl VisualHost for TestHost {
     fn view(&self) -> &VideoView {
-        if self.no_video { &self.closed } else { &self.v }
+        &self.v
     }
 
     fn session(&self) -> Option<&DocumentSession> {
@@ -144,23 +121,8 @@ impl VisualHost for TestHost {
 
     fn commit_gesture(&mut self) -> Result<(), CommandRefusal> {
         let g = self.g.take().ok_or(CommandRefusal::Invalid)?;
-        let shifter = g.history() == family_info(Family::PositionShifter).history.as_bytes();
-        let active = self.active_line();
-        let several = !(g.targets().len() == 1 && active == Some(g.targets()[0]));
         let session = self.s.as_mut().ok_or(CommandRefusal::Invalid)?;
-        let steps = session.history_size();
-        let res = g.commit(session);
-        if session.history_size() > steps {
-            if shifter {
-                self.history.push("46".to_owned());
-            } else if several {
-                self.history.push("dummy 47".to_owned());
-            } else {
-                self.sent.push("47".to_owned());
-            }
-            self.needs_reset = true;
-        }
-        res
+        g.commit(session)
     }
 
     fn cancel_gesture(&mut self) {
@@ -193,24 +155,6 @@ impl VisualHost for TestHost {
         self.caret = (from, to);
     }
 
-    fn log(&mut self, notice: ToolNotice) {
-        let s = match notice {
-            ToolNotice::BadRange => "Bad range",
-            _ => "",
-        };
-        self.logged.push(s.to_owned());
-    }
-
-    fn bell(&mut self) {
-        self.bells += 1;
-        self.logged.push("bell".to_owned());
-    }
-
-    fn shown_lines(&self) -> Option<Box<dyn Fn(LineId) -> bool + '_>> {
-        self.shown_asked.set(self.shown_asked.get() + 1);
-        Some(Box::new(|id| !self.hidden.contains(&id)))
-    }
-
     fn all_tags_settings(&self) -> Option<&[AllTagsSetting]> {
         Some(&self.tags)
     }
@@ -225,18 +169,6 @@ impl VisualHost for TestHost {
         }
         s.undo()
     }
-
-    fn pointer_shape(&self) -> PointerShape {
-        self.pointer_shape
-    }
-
-    fn set_pointer_shape(&mut self, shape: PointerShape) {
-        self.pointer_shape = shape;
-    }
-
-    fn handle_colours(&self) -> HandleColours {
-        self.handle_colours
-    }
 }
 
 #[derive(Clone, Default)]
@@ -245,7 +177,6 @@ struct Case {
     client_h: i32,
     panel: i32,
     frame: SourceGeometry,
-    view_zoom: Vec<String>,
     script_w: i32,
     script_h: i32,
     time: i64,
@@ -254,26 +185,13 @@ struct Case {
     styles: Vec<String>,
     lines: Vec<String>,
     translations: Vec<String>,
-    hidden: Vec<usize>,
-    active: usize,
     select: Vec<usize>,
-    caret_from: usize,
-    caret_to: usize,
 }
 
 fn set_up(host: &mut TestHost, c: &Case) {
     host.v.set_client(c.client_w, c.client_h, c.panel);
     host.v.set_script(c.script_w, c.script_h);
     host.v.open(c.frame);
-    for op in &c.view_zoom {
-        let mut tokens = op.split_whitespace();
-        let _kind = tokens.next();
-        let percent: f32 = tokens.next().unwrap().parse().unwrap();
-        let x: i32 = tokens.next().unwrap().parse().unwrap();
-        let y: i32 = tokens.next().unwrap().parse().unwrap();
-        host.v.zoom_at(percent, x, y);
-        host.v.refresh_tool_transform();
-    }
     let mut script = format!(
         "[Script Info]\nScriptType: v4.00+\nPlayResX: {}\nPlayResY: {}\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
         c.script_w, c.script_h
@@ -292,10 +210,6 @@ fn set_up(host: &mut TestHost, c: &Case) {
     let mut session = load_session(&script);
     let all = ids(&session);
     assert_eq!(all.len(), c.lines.len());
-    if all.is_empty() {
-        host.s = Some(Box::new(session));
-        return;
-    }
     let rev = session.revision();
     let tl = c.tl;
     let translations = c.translations.clone();
@@ -321,7 +235,7 @@ fn set_up(host: &mut TestHost, c: &Case) {
             }))
             .is_ok()
     );
-    let active = all[c.active];
+    let active = all[0];
     session.set_selection(Selection {
         active: Some(active),
         selected: BTreeSet::from([active]),
@@ -337,13 +251,8 @@ fn set_up(host: &mut TestHost, c: &Case) {
             host.targets.push(all[i]);
         }
     }
-    host.hidden.clear();
-    for &i in &c.hidden {
-        host.hidden.insert(all[i]);
-    }
     host.time = c.time;
     host.base = LegacyTimebase::new(Vec::new(), c.fps);
-    host.caret = (c.caret_from, c.caret_to);
 }
 
 fn departure_case(texts: &[&str]) -> Case {
@@ -606,7 +515,6 @@ fn tag_searches_pass_over_text_that_is_not_ascii() {
         "m 0 0 l 10 0 10 10",
         PointF::new(5.0, 6.0),
         7,
-        None,
     );
     assert!(drawn.text.contains("\\fnฟอนต์ไทย"), "{}", drawn.text);
     assert!(drawn.text.contains("\\pos(5,6)"), "{}", drawn.text);

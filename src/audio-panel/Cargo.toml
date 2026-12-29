@@ -15,7 +15,6 @@ gpui = { workspace = true }
 gpui-component = { workspace = true }
 hikari-a11y = { workspace = true }
 hikari-audio-core = { workspace = true }
-hikari-audio-output = { workspace = true }
 hikari-dock = { workspace = true }
 hikari-hss = { workspace = true }
 hikari-hss-session = { path = "../hss-session" }

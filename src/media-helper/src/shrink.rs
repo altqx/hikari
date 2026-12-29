@@ -1,4 +1,4 @@
-/// A frame box-averaged down for FrameBatch: one luma byte per pixel, or BGRA, top row first.
+/// A frame box-averaged down: one luma byte per pixel, or BGRA, top row first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Shrunk {
     pub width: i32,

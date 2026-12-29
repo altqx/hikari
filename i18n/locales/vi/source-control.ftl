@@ -445,7 +445,6 @@ source-control-left-has-changes = tệp có thay đổi
 source-control-left-has-unsaved-edits = tệp có chỉnh sửa chưa lưu
 source-control-left-failed = không thể thay thế tệp
 
-source-control-accounts = Tài khoản
 source-control-accounts-sites = Máy chủ Git
 source-control-accounts-keywords = GitHub, GitLab, Codeberg, Forgejo, Gitea, đăng nhập, mã thông báo
 source-control-accounts-about = Tài khoản của bạn trên các máy chủ Git, dùng để sao chép, kéo về, đẩy lên và xử lý yêu cầu kéo. Mã thông báo được giữ trong trình quản lý mật khẩu của hệ thống.

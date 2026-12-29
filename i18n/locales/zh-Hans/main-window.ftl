@@ -77,8 +77,6 @@ main-window-recently-opened-videos = 最近打开的视频
 
 main-window-recently-opened-keyframes = 最近打开的关键帧
 
-main-window-open-dummy-video-9e79762c = 打开空白视频
-
 main-window-set-audio-position-to-video = 将音频位置同步到视频时间
 
 main-window-unload-video = 卸载视频
@@ -142,8 +140,6 @@ main-window-find-previous = 查找上一个
 main-window-style-manager = 样式管理器(&M)
 
 main-window-carries-each-selected-line-s = 以相同速度将每个已选行中带时间段的 { $arg1 } 外推至整行时长
-
-main-window-extrapolate-to-the-line = 将 { $arg1 } 外推至整行
 
 main-window-remove-from-the-layout = 从布局中移除
 
@@ -341,10 +337,6 @@ main-window-applies-after-effects-motion-data = 将来自 Mocha 或 Blender 的 
 main-window-apply-motion-data = 应用运动追踪数据…
 
 main-window-applies-power-pin-tracking-data = 将 Power-Pin 追踪数据应用到已选行（每帧一行）
-
-main-window-find-fade-1aa64c93 = 查找淡入淡出
-
-main-window-track-colour-e0d91193 = 追踪颜色
 
 main-window-reload-video = 重新加载视频
 
@@ -576,10 +568,6 @@ main-window-hikarisub-was-not-installed-because = 软件包管理器正忙，未
 
 main-window-the-package-manager-could-not = 软件包管理器无法安装 HikariSub { $arg1 }（错误码 { $arg2 }）。安装包路径：{ $arg3 }。
 
-main-window-installer = 安装程序
-
-main-window-portable = 便携版
-
 main-window-update-downloaded = 更新已下载：{ $arg1 }
 
 main-window-hikarisub-is-ready-to-install = HikariSub { $arg1 } 已准备就绪，可以安装
@@ -619,8 +607,6 @@ main-window-don-t-ask-again = 不再询问
 main-window-details = 详情
 
 main-window-copy-details = 复制详情
-
-main-window-notices = 通知
 
 main-window-dismiss = 忽略
 
@@ -781,8 +767,6 @@ main-window-hotkeys-toml = hotkeys.toml：{ $arg1 }
 main-window-fix-minor-errors-was-removed = “修复小错误”功能已移除。你的规则文件仍保留在 { $arg1 }，但不再使用。
 
 main-window-times-the-active-line-to = 根据所选点保持同色的连续帧范围，为当前行自动设置时间轴
-
-main-window-align-to-video-d03083a1 = 对齐到视频
 
 main-window-project = 项目
 

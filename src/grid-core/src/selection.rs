@@ -3,7 +3,6 @@ use hikari_subtitle::LineId;
 
 use crate::model::{LineFilterModel, LineTableModel};
 
-/// Document-order and displayed-order Grid selection state transitions.
 pub struct GridSelection<'a> {
     document: &'a LineTableModel,
     displayed: &'a LineFilterModel,

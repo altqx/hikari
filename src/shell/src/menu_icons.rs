@@ -400,7 +400,6 @@ const MENU_ICON_ROLES: &[(&str, &str)] = &[
     ("video-audio-track", "video-streams"),
     ("video-chapters", "chapters"),
     ("video-export-frame", "frame-snapshot"),
-    ("video-filters", "video-filters"),
     ("video-zoom-level", "zoom"),
 ];
 

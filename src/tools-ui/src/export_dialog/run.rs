@@ -42,8 +42,7 @@ pub(super) struct RunSignals {
 }
 
 impl RunSignals {
-    /// Whether the run ends here; false once it writes its file.
-    pub fn stop(&self) -> bool {
+    pub fn stop_unless_writing(&self) -> bool {
         self.stop.store(true, Ordering::Release);
         self.leave_preparing(STOPPED)
     }
@@ -76,7 +75,6 @@ pub(super) struct RunningExport {
     pub _progress: Task<()>,
 }
 
-/// Everything an export reads, taken when it starts.
 pub(super) struct ExportJob {
     pub document: SubtitleDocument,
     pub hss: Option<HssExport>,
@@ -114,7 +112,6 @@ pub(super) struct WrittenExport {
     pub document: SubtitleDocument,
     pub result: ExportResult,
     pub steps: Vec<ExportStepOutcome>,
-    /// Whether the open `.hss` can take its generated Lines back from the file.
     pub is_finished_ass: bool,
 }
 

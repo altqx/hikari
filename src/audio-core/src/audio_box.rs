@@ -218,8 +218,6 @@ pub type LogFn = Arc<dyn Fn(&str, LogLevel) + Send + Sync>;
 pub type SettingsFn = Arc<dyn Fn() -> AudioCacheSettings + Send + Sync>;
 pub type ChooserAnswerFn = Box<dyn FnOnce(Option<i32>) + Send>;
 pub type ChooserFn = Arc<dyn Fn(Vec<String>, ChooserAnswerFn) + Send + Sync>;
-pub type DeferStepFn = Box<dyn FnOnce() + Send>;
-pub type DeferFn = Arc<dyn Fn(DeferStepFn) + Send + Sync>;
 
 struct Inner {
     port: Arc<dyn DisplayAudioPort>,
@@ -227,14 +225,11 @@ struct Inner {
     log: Option<LogFn>,
     chooser: Option<ChooserFn>,
     settings: Option<SettingsFn>,
-    defer: Option<DeferFn>,
     state: AudioBoxState,
     path: String,
-    from_video: bool,
     video_new_index: bool,
     index_of_track: Option<(i32, String)>,
     reused: bool,
-    choosing: bool,
     declined: bool,
     error: Option<SourceError>,
     indexing: (i64, i64),
@@ -265,7 +260,6 @@ impl AudioBox {
     pub const RAM_BLOCK_BYTES: i64 = 1 << 22;
     pub const DUMMY_RATE: i32 = 44_100;
     pub const DUMMY_SAMPLES: i64 = 396_900_000;
-    pub const DUMMY_NAME: &'static str = "dummy-audio:silence?sr=44100&bd=16&ch=1&ln=396900000";
 
     pub fn dummy_name(samples: i64) -> String {
         format!(
@@ -314,14 +308,11 @@ impl AudioBox {
                 log: None,
                 chooser: None,
                 settings: None,
-                defer: None,
                 state: AudioBoxState::Closed,
                 path: String::new(),
-                from_video: false,
                 video_new_index: false,
                 index_of_track: None,
                 reused: false,
-                choosing: false,
                 declined: false,
                 error: None,
                 indexing: (0, 0),
@@ -367,10 +358,6 @@ impl AudioBox {
             .settings = settings;
     }
 
-    pub fn set_defer(&self, defer: Option<DeferFn>) {
-        self.inner.lock().unwrap_or_else(|e| e.into_inner()).defer = defer;
-    }
-
     pub fn open(&self, path: &str) {
         self.open_with_index(path, None);
     }
@@ -385,7 +372,6 @@ impl AudioBox {
             s.path = path.to_owned();
             s.error = None;
             s.declined = false;
-            s.from_video = false;
             s.video_new_index = false;
             s.index_of_track = index_of_track;
             if let Some(audio) = Self::dummy_audio(path) {
@@ -425,7 +411,6 @@ impl AudioBox {
             s.path = path.to_owned();
             s.error = None;
             s.declined = false;
-            s.from_video = true;
             s.video_new_index = video_new_index;
             s.index_of_track =
                 (!handoff_index_file.is_empty()).then(|| (track, handoff_index_file.to_owned()));
@@ -438,35 +423,6 @@ impl AudioBox {
             obs();
         }
         open_track(&self.inner, &Arc::downgrade(&self.alive), request, track);
-    }
-
-    pub fn reopen(&self) -> bool {
-        let (path, track, from_video) = {
-            let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            if !matches!(s.state, AudioBoxState::Ready | AudioBoxState::Loading)
-                || Self::is_dummy_name(&s.path)
-            {
-                return false;
-            }
-            (s.path.clone(), s.track, s.from_video)
-        };
-        self.close();
-        let (request, observer) = {
-            let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            s.request += 1;
-            let request = s.request;
-            s.path = path;
-            s.error = None;
-            s.declined = false;
-            s.from_video = from_video;
-            s.state = AudioBoxState::Opening;
-            (request, s.observer.clone())
-        };
-        if let Some(obs) = observer {
-            obs();
-        }
-        open_track(&self.inner, &Arc::downgrade(&self.alive), request, track);
-        true
     }
 
     pub fn close(&self) {
@@ -483,10 +439,8 @@ impl AudioBox {
             s.cache_file.clear();
             s.reused = false;
             s.path.clear();
-            s.from_video = false;
             s.video_new_index = false;
             s.index_of_track = None;
-            s.choosing = false;
             s.indexing = (0, 0);
             s.progress = 0.0;
             s.channels = 0;
@@ -511,32 +465,6 @@ impl AudioBox {
 
     pub fn state(&self) -> AudioBoxState {
         self.inner.lock().unwrap_or_else(|e| e.into_inner()).state
-    }
-
-    pub fn is_open(&self) -> bool {
-        self.state() != AudioBoxState::Closed
-    }
-
-    pub fn path(&self) -> String {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .path
-            .clone()
-    }
-
-    pub fn from_video(&self) -> bool {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .from_video
-    }
-
-    pub fn choosing(&self) -> bool {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .choosing
     }
 
     pub fn declined(&self) -> bool {
@@ -572,10 +500,6 @@ impl AudioBox {
             .clone()
     }
 
-    pub fn shared_audio(&self) -> Option<Arc<DisplayAudio>> {
-        self.audio()
-    }
-
     pub fn track(&self) -> i32 {
         self.inner.lock().unwrap_or_else(|e| e.into_inner()).track
     }
@@ -594,10 +518,6 @@ impl AudioBox {
 
     pub fn cache_reused(&self) -> bool {
         self.inner.lock().unwrap_or_else(|e| e.into_inner()).reused
-    }
-
-    pub fn serial(&self) -> u64 {
-        self.inner.lock().unwrap_or_else(|e| e.into_inner()).request
     }
 }
 
@@ -652,7 +572,6 @@ fn fail(inner: &Arc<Mutex<Inner>>, error: SourceError) {
         s.indexing = (0, 0);
         s.progress = 0.0;
         s.channels = 0;
-        s.choosing = false;
         s.error = Some(error);
     }
     notify(inner);
@@ -726,11 +645,6 @@ fn choose(inner: &Arc<Mutex<Inner>>, alive: &Weak<()>, request: u64, probe: Medi
         open_track(inner, alive, request, choice.row_tracks[0]);
         return;
     };
-    {
-        let mut s = inner.lock().unwrap_or_else(|e| e.into_inner());
-        s.choosing = true;
-    }
-    notify(inner);
     let inner_cb = Arc::clone(inner);
     let alive_cb = alive.clone();
     let tracks = choice.row_tracks;
@@ -739,10 +653,6 @@ fn choose(inner: &Arc<Mutex<Inner>>, alive: &Weak<()>, request: u64, probe: Medi
         Box::new(move |row| {
             if !is_current(&inner_cb, &alive_cb, request) {
                 return;
-            }
-            {
-                let mut s = inner_cb.lock().unwrap_or_else(|e| e.into_inner());
-                s.choosing = false;
             }
             let Some(row) = row else {
                 inner_cb.lock().unwrap_or_else(|e| e.into_inner()).declined = true;
@@ -1016,10 +926,11 @@ fn handle_opened(
 
 fn scan_next(inner: &Arc<Mutex<Inner>>, alive: &Weak<()>, request: u64) {
     while is_current(inner, alive, request) {
-        let (audio, defer) = {
-            let s = inner.lock().unwrap_or_else(|e| e.into_inner());
-            (s.audio.clone(), s.defer.clone())
-        };
+        let audio = inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .audio
+            .clone();
         let Some(audio) = audio else {
             return;
         };
@@ -1027,26 +938,18 @@ fn scan_next(inner: &Arc<Mutex<Inner>>, alive: &Weak<()>, request: u64) {
             mark_ready(inner);
             return;
         }
-        if let Some(defer) = defer {
-            let (inner, alive) = (Arc::clone(inner), alive.clone());
-            defer(Box::new(move || scan_next(&inner, &alive, request)));
-            return;
-        }
     }
 }
 
 fn mark_ready(inner: &Arc<Mutex<Inner>>) {
-    let audio = {
+    {
         let mut s = inner.lock().unwrap_or_else(|e| e.into_inner());
-        let audio = s.audio.clone();
-        if let Some(ref a) = audio {
-            a.finish();
+        if let Some(audio) = &s.audio {
+            audio.finish();
         }
         s.progress = 1.0;
         s.state = AudioBoxState::Ready;
-        audio
-    };
-    let _ = audio;
+    }
     notify(inner);
 }
 
@@ -1244,6 +1147,7 @@ mod tests {
     use crate::display_audio::cache_parts_of;
     use crate::port::{OpenedCallback, ProbedCallback, ProgressCallback, ReadCallback};
 
+    #[derive(Default)]
     struct FakePortState {
         probed_path: String,
         pending_probe: Option<ProbedCallback>,
@@ -1255,23 +1159,6 @@ mod tests {
         reads: VecDeque<(i64, i64, ReadCallback, BlockRead)>,
         block_buffer: Vec<i16>,
         cancels: i32,
-    }
-
-    impl Default for FakePortState {
-        fn default() -> Self {
-            Self {
-                probed_path: String::new(),
-                pending_probe: None,
-                opened_path: String::new(),
-                opened_track: -1,
-                opened_index_file: String::new(),
-                pending_progress: None,
-                pending_open: None,
-                reads: VecDeque::new(),
-                block_buffer: Vec::new(),
-                cancels: 0,
-            }
-        }
     }
 
     struct FakePort {
@@ -1855,34 +1742,24 @@ mod tests {
         f.audio_box.close();
         assert!(file.exists());
 
-        let deferred: Arc<Mutex<Vec<DeferStepFn>>> = Arc::new(Mutex::new(Vec::new()));
-        let d_ref = Arc::clone(&deferred);
-        f.audio_box.set_defer(Some(Arc::new(move |step| {
-            d_ref.lock().unwrap().push(step);
-        })));
         f.audio_box.open("/media/ep.mkv");
         f.source.probed_one_track();
         f.source.opened(1, 400_000, false);
         assert!(f.audio_box.cache_reused());
         assert_eq!(f.audio_box.cache_file(), file);
         assert!(f.source.state.lock().unwrap().reads.is_empty());
-        assert_eq!(f.audio_box.state(), AudioBoxState::Loading);
-        let step = {
-            let mut list = deferred.lock().unwrap();
-            assert_eq!(list.len(), 1);
-            list.remove(0)
-        };
-        step();
         assert_eq!(f.audio_box.state(), AudioBoxState::Ready);
         let audio = f.audio_box.audio().unwrap();
         assert!(audio.has_peaks());
         assert_eq!(at(&audio, 350_000), (350_000 % 30_000) as i16);
-        assert_eq!(audio.peak_range(0, 256).map(|(_, hi)| hi), Some(255));
+        assert_eq!(
+            audio.with_peak_pyramid(|peaks| peaks.range(0, 256).map(|r| r.hi)),
+            Some(Some(255))
+        );
         drop(audio);
         f.audio_box.close();
         assert!(file.exists());
 
-        f.audio_box.set_defer(None);
         f.audio_box.open("/media/ep.mkv");
         f.source.probed_one_track();
         f.source.opened(1, 400_000, true);

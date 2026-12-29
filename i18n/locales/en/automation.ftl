@@ -148,8 +148,6 @@ automation-open-in-panel = Open in panel
 
 automation-its-validation-did-not-let = The script’s validation prevented it from running. Nothing was changed.
 
-automation-progress = Progress
-
 automation-is-read-only-until-the = { $arg1 } is read-only until the macro ends
 
 automation-log = Log
@@ -258,23 +256,15 @@ automation-copy = Copy
 
 automation-copy-the-lines-shown = Copy the lines shown
 
-automation-save-7c2d7de8 = Save…
-
 automation-save-the-lines-shown = Save the lines shown…
 
 automation-no-lines-match = No lines match
 
 automation-nothing-logged-fd0c978b = Nothing logged
 
-automation-min-s = { $arg1 } min { $arg2 } s
-
 automation-save-the-run-s-log = Save the run’s log
 
 automation-log-files-log-txt = Log files (*.log *.txt)
-
-automation-folded = Folded
-
-automation-unfolded = Unfolded
 
 automation-stopped = Stopped
 
@@ -592,8 +582,6 @@ automation-karaoke = Karaoke
 
 automation-fixes-old-kfx-templates-so = Fixes old KFX templates so Aegisub 3.5 runs them too.
 
-automation-text-32671e7a = { $arg1 } · { $arg2 }
-
 automation-install-6948a562 = Install { $arg1 }
 
 automation-uninstall-9ed0f73a = Uninstall { $arg1 }
@@ -639,5 +627,3 @@ automation-reinstall-script-s =
     }
 
 automation-open-backup-folder = Open backup folder
-
-automation-run-the-last-macro-again = Run the last macro again

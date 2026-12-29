@@ -11,7 +11,6 @@ use super::saved::parse_arrangement_text;
 static TICKETS: AtomicU64 = AtomicU64::new(1);
 static NEWEST: Mutex<BTreeMap<PathBuf, u64>> = Mutex::new(BTreeMap::new());
 
-/// One save of a layout file. Saves may run on any thread: an older one never replaces a newer one.
 pub(super) struct LayoutSave {
     path: PathBuf,
     json: String,
@@ -29,7 +28,6 @@ impl LayoutSave {
         }
     }
 
-    /// Keeps the layout that this save replaces at `backup`.
     pub(super) fn backup_to(mut self, backup: PathBuf) -> Self {
         self.backup = Some(backup);
         self

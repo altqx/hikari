@@ -1,7 +1,5 @@
 #![forbid(unsafe_code)]
 
-//! GPUI-free L0 core for full-trust plugin web view panels.
-
 pub mod backend;
 pub mod bridge;
 pub mod controller;
@@ -24,8 +22,7 @@ pub use bridge::{
     theme_push_script,
 };
 pub use controller::{
-    PageQuestion, PanelLifecycleState, SessionEvent, SharedApiBridge, ViewRequest,
-    WebViewPanelSession,
+    PageQuestion, PanelLifecycleState, SessionEvent, ViewRequest, WebViewPanelSession,
 };
 pub use ledger::{LoadedPanelsLedger, MAX_LEDGER_BYTES};
 pub use limits::{LIMITS_MISSING_ERROR, LimitsProof, LimitsToken};
@@ -34,7 +31,7 @@ pub use platform::{
 };
 pub use protocol::{
     AllowedNavigation, FULL_TRUST_REQUIRED_ERROR, MAX_ASSET_BYTES, PLUGIN_SCHEME, ProtocolResponse,
-    allow_new_window, plugin_url, serve_plugin_request, validate_panel_entry,
+    serve_plugin_request, validate_panel_entry,
 };
 pub use text_menu::{PageTextCommand, PageTextMenu, TextMenuCallback};
 pub use warnings::{MAX_WARNINGS_PER_MINUTE, PanelWarningLimiter, WARNING_WINDOW};

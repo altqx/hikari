@@ -22,13 +22,11 @@ struct WaitedFor(Vec<Awaited>);
 
 impl Global for WaitedFor {}
 
-/// The documents the question about closing anyway names.
 #[derive(Default)]
 struct Offered(Vec<DocumentId>);
 
 impl Global for Offered {}
 
-/// Says that a close waits for saves, and after a while offers to close without them.
 pub(super) fn offer_to_close_anyway(awaited: Awaited, cx: &mut App) {
     let text = tr(cx, "documents-closes-after-saving");
     let closing = match &awaited {
@@ -109,7 +107,6 @@ fn ask_to_close_anyway(cx: &mut App) {
     ask(message, Box::new(answered), cx);
 }
 
-/// Offers to give up the save that keeps the Save as with `ticket` waiting, once it has waited for a while.
 pub(crate) fn offer_to_save_elsewhere(document: DocumentId, ticket: SaveTicket, cx: &mut App) {
     cx.spawn(async move |cx| {
         loop {

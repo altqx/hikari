@@ -18,7 +18,6 @@ fn recorded_version(version: &Value) -> String {
     format!("{}.{}.{}", part(16), part(8), part(0))
 }
 
-/// The modules `script` asks DependencyControl for, with the installed version of those found.
 pub(crate) fn script_needs(script: &str, user_folder: &Path, includes: &[PathBuf]) -> Value {
     let wanted = dependency_control_needs(script);
     if wanted.is_empty() {

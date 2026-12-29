@@ -1,5 +1,3 @@
-//! The bar that asks before a `.hss` runs its Lua, and the question in front of an export.
-
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -24,16 +22,12 @@ use super::trust_question::ask_to_trust;
 use crate::document_commands::document_to_save;
 use crate::projects;
 
-/// Allows the Lua of the document as it is now.
 pub(crate) const RUN_TEMPLATES: &str = "app.hss.run_templates";
-/// Asks whether the Lua of the document may run.
 const ASK_ABOUT_LUA: &str = "app.hss.ask_about_lua";
 const TRUST_FOLDER: &str = "app.hss.trust_folder";
 const CLOSE_BAR: &str = "app.hss.close_templates_bar";
-/// Opens the Template editor on `block`, or on the first template of the active karaoke Line.
 pub(crate) const EDIT_TEMPLATE: &str = "app.hss.edit_template";
 
-/// Lines can be there without the Lua: from an earlier run, or from the compiled `.ass`.
 fn misses_lines(id: DocumentId, cx: &App) -> bool {
     generated_lines(id, cx).is_some_and(|view| {
         view.failures().any(|(source, failed)| {
@@ -105,7 +99,6 @@ fn ask_to_trust_folder(id: DocumentId, cx: &mut App) {
     }
 }
 
-/// Asks before `id` is compiled, when some of its Lua may not run yet. `then` hears whether all may.
 pub(crate) fn ask_before_compile(id: DocumentId, then: Answered, cx: &mut App) {
     let Some(waiting) = waiting_hss_lua(id, cx) else {
         then(true, cx);
@@ -326,14 +319,6 @@ mod tests {
             session.update(cx, |session, cx| assert!(session.commit_draft(cx)));
             assert!(waiting_hss_lua(id, cx).is_none(), "the same code");
         });
-    }
-
-    #[test]
-    fn the_button_names_all_that_it_allows() {
-        let label = |templates, graphs| run_label(WaitingLua { templates, graphs });
-        assert_eq!(label(2, 0), "hss-bar-run-templates");
-        assert_eq!(label(0, 1), "hss-bar-run-graphs");
-        assert_eq!(label(2, 1), "hss-bar-run-templates-and-graphs");
     }
 
     #[gpui::test]

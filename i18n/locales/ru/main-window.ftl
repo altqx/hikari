@@ -77,8 +77,6 @@ main-window-recently-opened-videos = Недавние видеофайлы
 
 main-window-recently-opened-keyframes = Недавние ключевые кадры
 
-main-window-open-dummy-video-9e79762c = Открыть фиктивное видео
-
 main-window-set-audio-position-to-video = Установить позицию аудио по времени видео
 
 main-window-unload-video = Выгрузить видео
@@ -142,8 +140,6 @@ main-window-find-previous = Найти ранее
 main-window-style-manager = &Менеджер стилей
 
 main-window-carries-each-selected-line-s = Экстраполирует { $arg1 } каждой выбранной строки на всю её длительность с той же скоростью
-
-main-window-extrapolate-to-the-line = Экстраполировать { $arg1 } на всю строку
 
 main-window-remove-from-the-layout = Убрать из раскладки
 
@@ -347,10 +343,6 @@ main-window-applies-after-effects-motion-data = Применяет данные 
 main-window-apply-motion-data = Применить данные движения…
 
 main-window-applies-power-pin-tracking-data = Применяет данные трекинга Power-Pin к выбранным строкам (по строке на кадр)
-
-main-window-find-fade-1aa64c93 = Поиск плавного появления
-
-main-window-track-colour-e0d91193 = Отслеживание цвета
 
 main-window-reload-video = Перезагрузить видео
 
@@ -580,10 +572,6 @@ main-window-hikarisub-was-not-installed-because = HikariSub { $arg1 } не ус�
 
 main-window-the-package-manager-could-not = Пакетному менеджеру не удалось установить HikariSub { $arg1 } (ошибка { $arg2 }). Файл пакета: { $arg3 }.
 
-main-window-installer = установщик
-
-main-window-portable = портативная версия
-
 main-window-update-downloaded = Обновление загружено: { $arg1 }
 
 main-window-hikarisub-is-ready-to-install = HikariSub { $arg1 } готов к установке
@@ -629,8 +617,6 @@ main-window-don-t-ask-again = Больше не спрашивать
 main-window-details = Подробнее
 
 main-window-copy-details = Копировать подробности
-
-main-window-notices = Уведомления
 
 main-window-dismiss = Закрыть
 
@@ -827,8 +813,6 @@ main-window-hotkeys-toml = hotkeys.toml: { $arg1 }
 main-window-fix-minor-errors-was-removed = Функция «Исправить мелкие ошибки» удалена. Ваши правила остались в { $arg1 } и не используются.
 
 main-window-times-the-active-line-to = Задаёт тайминг активной строки по подряд идущим кадрам, где выбранная точка сохраняет свой цвет
-
-main-window-align-to-video-d03083a1 = Выровнять по видео
 
 main-window-project = Проект
 

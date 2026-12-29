@@ -172,6 +172,4 @@ reports-always-send-crash-reports-is-ed07951a = Tuỳ chọn "Luôn gửi báo c
 
 reports-always-send-crash-reports-is-4d175a72 = Tuỳ chọn "Luôn gửi báo cáo sự cố" đang bật. Đây là nội dung đã được gửi.
 
-reports-just-now = vừa xong
-
 reports-crash-monitor-did-not-start = Không thể khởi động trình giám sát sự cố: { $reason }. Nếu HikariSub gặp sự cố trong phiên này, báo cáo sự cố có thể không được lưu lại.

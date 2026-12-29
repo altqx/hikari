@@ -1,10 +1,8 @@
-use std::cell::Cell;
-
 use crate::tiers::{
     ClashChoice, EditHistory, Renamed, Renames, Tier, TierMark, TieredItem, items_in, mark_hidden,
-    other_tier_clash, same_name_ignoring_case, send_to_other_tier, tier_end,
+    same_name_ignoring_case, send_to_other_tier, tier_end,
 };
-use crate::transform::{atoi, getfloat, to_double};
+use crate::transform::{getfloat, to_double};
 
 pub mod all_tags_kind {
     pub const IS_HEX_ALPHA: i32 = 1;
@@ -94,169 +92,56 @@ fn is_blank(c: char) -> bool {
     c == ' ' || ('\t'..='\r').contains(&c)
 }
 
-fn trim_start(text: &str) -> &str {
-    text.trim_start_matches(is_blank)
-}
-
-fn strtok(text: &str, delimiter: char) -> Vec<&str> {
-    text.split(delimiter).filter(|s| !s.is_empty()).collect()
-}
-
-fn streamed(value: f32) -> String {
-    format!("{:.6}", f64::from(value))
-}
-
-pub fn default_all_tags_text() -> &'static str {
-    concat!(
-        "HYDRA2.0\n",
-        "Tag: blur, blur,       0, 100,  0,  0.5,  1, 0, 1\n",
-        "Tag: border, bord,     0, 50,   0,  1,    1, 0, 0\n",
-        "Tag: blur edge, be,    0, 100,  0,  1,    1, 0, 1\n",
-        "Tag: alpha, alpha,     0, 255,  0,  1,    0, 0, 1\n",
-        "Tag: 1a, 1a,           0, 255,  0,  1,    0, 0, 1\n",
-        "Tag: 3a, 3a,           0, 255,  0,  1,    0, 0, 1\n",
-        "Tag: 4a, 4a,           0, 255,  0,  1,    0, 0, 1\n",
-        "Tag: color1, 1c,       0, 255,  0,  1,    0, 0, 1, 0, 0\n",
-        "Tag: color3, 3c,       0, 255,  0,  1,    0, 0, 1, 0, 0\n",
-        "Tag: color4, 4c,       0, 255,  0,  1,    0, 0, 1, 0, 0\n",
-        "Tag: fading, fad,      0, 2000, 0,  5,    0, 1, 1, 0\n",
-        "Tag: fax, fax,       -10, 10,   0,  0.01, 3, 0, 0\n",
-        "Tag: fay, fay,       -10, 10,   0,  0.01, 3, 0, 0\n",
-        "Tag: font size, fs,   20, 300,  70, 1,    1, 0, 0\n",
-        "Tag: spacing, fsp,  -100, 100,  0,  1,    1, 0, 1\n",
-        "Tag: shadow, shad,     0, 80,   0,  1,    1, 0, 0\n",
-        "Tag: xborder, xbord,   0, 80,   0,  1,    1, 0, 0\n",
-        "Tag: yborder, ybord,   0, 80,   0,  1,    1, 0, 0\n",
-        "Tag: xshadow, xshad, -80, 80,   0,  1,    1, 0, 0\n",
-        "Tag: yshadow, yshad, -80, 80,   0,  1,    1, 0, 0\n",
-        "Tag: position, pos,    0, 100,  0,  0.1,  3, 1, 2, 0\n",
-        "Tag: tanimation, t,    0, 9999, 0,  10,   0, 1, 1, 0\n",
-    )
-}
-
 pub fn default_all_tags() -> Vec<AllTagsSetting> {
-    parse_all_tags(default_all_tags_text(), None)
-}
-
-pub fn parse_all_tags(text: &str, write_defaults: Option<&mut bool>) -> Vec<AllTagsSetting> {
-    let mut settings = text;
-    if let Some(wd) = write_defaults {
-        *wd = false;
-        if !settings.starts_with("HYDRA2.0") {
-            *wd = !settings.is_empty();
-            settings = default_all_tags_text();
-        }
-    } else if !settings.starts_with("HYDRA2.0") {
-        settings = default_all_tags_text();
-    }
-    let mut tags = Vec::new();
-    let lines = strtok(settings, '\n');
-    for line in lines.iter().skip(1) {
-        let Some(rest) = line.strip_prefix("Tag: ") else {
-            continue;
-        };
-        let fields = strtok(rest, ',');
-        let mut f = 0usize;
-        let next_num = |f: &mut usize| -> Option<f32> {
-            let field = fields.get(*f)?;
-            *f += 1;
-            to_double(trim_start(field)).map(|v| v as f32)
-        };
-        let Some(&name) = fields.get(f) else {
-            continue;
-        };
-        f += 1;
-        let Some(&tag) = fields.get(f) else {
-            continue;
-        };
-        f += 1;
-        let Some(range_min) = next_num(&mut f) else {
-            continue;
-        };
-        let Some(range_max) = next_num(&mut f) else {
-            continue;
-        };
-        let Some(v0) = next_num(&mut f) else {
-            continue;
-        };
-        let Some(step) = next_num(&mut f) else {
-            continue;
-        };
-        let Some(&digits_s) = fields.get(f) else {
-            continue;
-        };
-        f += 1;
-        let Some(&mode_s) = fields.get(f) else {
-            continue;
-        };
-        f += 1;
-        let Some(&tag_mode_s) = fields.get(f) else {
-            continue;
-        };
-        f += 1;
-        let mut tmp = AllTagsSetting {
+    [
+        ("blur", "blur", [0.0, 100.0, 0.0, 0.5], 1, 0, 1, 1),
+        ("border", "bord", [0.0, 50.0, 0.0, 1.0], 1, 0, 0, 1),
+        ("blur edge", "be", [0.0, 100.0, 0.0, 1.0], 1, 0, 1, 1),
+        ("alpha", "alpha", [0.0, 255.0, 0.0, 1.0], 0, 0, 1, 1),
+        ("1a", "1a", [0.0, 255.0, 0.0, 1.0], 0, 0, 1, 1),
+        ("3a", "3a", [0.0, 255.0, 0.0, 1.0], 0, 0, 1, 1),
+        ("4a", "4a", [0.0, 255.0, 0.0, 1.0], 0, 0, 1, 1),
+        ("color1", "1c", [0.0, 255.0, 0.0, 1.0], 0, 0, 1, 3),
+        ("color3", "3c", [0.0, 255.0, 0.0, 1.0], 0, 0, 1, 3),
+        ("color4", "4c", [0.0, 255.0, 0.0, 1.0], 0, 0, 1, 3),
+        ("fading", "fad", [0.0, 2000.0, 0.0, 5.0], 0, 1, 1, 2),
+        ("fax", "fax", [-10.0, 10.0, 0.0, 0.01], 3, 0, 0, 1),
+        ("fay", "fay", [-10.0, 10.0, 0.0, 0.01], 3, 0, 0, 1),
+        ("font size", "fs", [20.0, 300.0, 70.0, 1.0], 1, 0, 0, 1),
+        ("spacing", "fsp", [-100.0, 100.0, 0.0, 1.0], 1, 0, 1, 1),
+        ("shadow", "shad", [0.0, 80.0, 0.0, 1.0], 1, 0, 0, 1),
+        ("xborder", "xbord", [0.0, 80.0, 0.0, 1.0], 1, 0, 0, 1),
+        ("yborder", "ybord", [0.0, 80.0, 0.0, 1.0], 1, 0, 0, 1),
+        ("xshadow", "xshad", [-80.0, 80.0, 0.0, 1.0], 1, 0, 0, 1),
+        ("yshadow", "yshad", [-80.0, 80.0, 0.0, 1.0], 1, 0, 0, 1),
+        ("position", "pos", [0.0, 100.0, 0.0, 0.1], 3, 1, 2, 2),
+        ("tanimation", "t", [0.0, 9999.0, 0.0, 10.0], 0, 1, 1, 2),
+    ]
+    .into_iter()
+    .map(
+        |(
+            name,
+            tag,
+            [range_min, range_max, value, step],
+            digits_after_dot,
+            mode,
+            tag_mode,
+            num_of_values,
+        )| AllTagsSetting {
             name: name.to_owned(),
-            tag: trim_start(tag).to_owned(),
+            tag: tag.to_owned(),
             range_min,
             range_max,
             step,
-            values: [v0, 0.0, 0.0, 0.0],
-            digits_after_dot: atoi(trim_start(digits_s)) as u8,
-            mode: atoi(trim_start(mode_s)) as u8,
-            tag_mode: atoi(trim_start(tag_mode_s)),
-            num_of_values: 1,
+            values: [value, 0.0, 0.0, 0.0],
+            mode,
+            digits_after_dot,
+            num_of_values,
+            tag_mode,
             mark: TierMark::default(),
-        };
-        let mut i = 1usize;
-        while f < fields.len() {
-            if let Some(value) = next_num(&mut f)
-                && i < 4
-            {
-                tmp.values[i] = value;
-                tmp.num_of_values = (i + 1) as u8;
-            }
-            i += 1;
-        }
-        tags.push(tmp);
-    }
-    tags
-}
-
-pub fn write_all_tags(tags: &[AllTagsSetting]) -> String {
-    let mut out = String::new();
-    for (i, tag) in tags.iter().enumerate() {
-        out.push_str(if i == 0 { "HYDRA2.0\nTag: " } else { "Tag: " });
-        out.push_str(&tag.name);
-        out.push_str(", ");
-        out.push_str(&tag.tag);
-        out.push_str(", ");
-        out.push_str(&streamed(tag.range_min));
-        out.push_str(", ");
-        out.push_str(&streamed(tag.range_max));
-        out.push_str(", ");
-        out.push_str(&streamed(tag.values[0]));
-        out.push_str(", ");
-        out.push_str(&streamed(tag.step));
-        out.push_str(", ");
-        out.push_str(&tag.digits_after_dot.to_string());
-        out.push_str(", ");
-        out.push_str(&tag.mode.to_string());
-        out.push_str(", ");
-        out.push_str(&tag.tag_mode.to_string());
-        if tag.num_of_values > 1 {
-            for &val in tag
-                .values
-                .iter()
-                .take(usize::from(tag.num_of_values).min(4))
-                .skip(1)
-            {
-                out.push_str(", ");
-                out.push_str(&streamed(val));
-            }
-        }
-        out.push('\n');
-    }
-    out
+        },
+    )
+    .collect()
 }
 
 pub fn all_tags_names(tags: &[AllTagsSetting]) -> Vec<String> {
@@ -281,108 +166,6 @@ pub fn num_ctrl_text(value: f64) -> String {
     }
     s.truncate(s.len() - rmv);
     s
-}
-
-#[derive(Clone, Debug)]
-pub struct NumberField {
-    from: f64,
-    to: f64,
-    int_only: bool,
-    text: String,
-    oldval: String,
-    value: Cell<f64>,
-}
-
-impl NumberField {
-    pub fn new(value: f64, mut range_from: f64, mut range_to: f64, int_only: bool) -> Self {
-        if range_to < range_from {
-            std::mem::swap(&mut range_from, &mut range_to);
-        }
-        let mut nf = Self {
-            from: range_from,
-            to: range_to,
-            int_only,
-            text: String::new(),
-            oldval: String::new(),
-            value: Cell::new(0.0),
-        };
-        nf.set_double(value);
-        nf
-    }
-
-    pub fn text(&self) -> &str {
-        &self.text
-    }
-
-    pub const fn int_only(&self) -> bool {
-        self.int_only
-    }
-
-    pub const fn range_from(&self) -> f64 {
-        self.from
-    }
-
-    pub const fn range_to(&self) -> f64 {
-        self.to
-    }
-
-    pub fn set_double(&mut self, value: f64) {
-        let clamped = value.clamp(self.from, self.to);
-        self.value.set(clamped);
-        self.oldval = num_ctrl_text(clamped);
-        self.text = self.oldval.clone();
-    }
-
-    pub fn set_int(&mut self, value: i32) {
-        let clamped = value.clamp(self.from as i32, self.to as i32);
-        self.value.set(f64::from(clamped));
-        self.oldval = clamped.to_string();
-        self.text = self.oldval.clone();
-    }
-
-    pub fn set_text(&mut self, text: impl Into<String>) {
-        self.text = text.into();
-        let val = self.text.replace(',', ".");
-        let points = val.bytes().filter(|&b| b == b'.').count();
-        if val == "-" || val.is_empty() {
-        } else if val.ends_with('.') || val.starts_with('.') {
-            if points > 1 {
-                self.text = self.oldval.clone();
-            }
-        } else if let Some(parsed) = to_double(&val)
-            && parsed >= self.from
-            && parsed <= self.to
-        {
-            self.value.set(parsed);
-            self.oldval = val;
-        }
-    }
-
-    pub fn get_double(&self) -> f64 {
-        let mut val = self.text.replace(',', ".");
-        if val == "-" {
-            val = self.oldval.clone();
-        }
-        if val.starts_with('.') {
-            val.insert(0, '0');
-        }
-        if val.ends_with('.') {
-            val.push('0');
-        }
-        let mut parsed = self.value.get();
-        if let Some(v) = to_double(&val) {
-            parsed = v;
-        } else if let Some(v) = to_double(&self.oldval) {
-            parsed = v;
-        }
-        parsed = parsed.clamp(self.from, self.to);
-        self.value.set(parsed);
-        parsed
-    }
-
-    pub fn get_int(&self) -> i32 {
-        self.get_double() as i32
-    }
 }
 
 pub fn all_tags_sections(tags: &[AllTagsSetting]) -> Vec<i32> {
@@ -832,15 +615,6 @@ impl AllTagsEdition {
         );
     }
 
-    pub fn tier_clash(&self) -> Option<String> {
-        let at = other_tier_clash(
-            self.tags(),
-            self.selection().max(0) as usize,
-            same_name_ignoring_case,
-        )?;
-        Some(self.tags()[at].name.clone())
-    }
-
     pub fn send_to_other_tier(
         &mut self,
         move_item: bool,
@@ -1018,34 +792,4 @@ impl AllTagsEdition {
     pub fn renamed(&self) -> &[Renamed] {
         self.history.renamed()
     }
-
-    pub const fn revision(&self) -> u64 {
-        self.history.revision()
-    }
-}
-
-pub fn all_tags_change_options() -> &'static [&'static str; 8] {
-    &[
-        "Add",
-        "Insert",
-        "Multiply",
-        "Multiply+",
-        "Gradient text increasing",
-        "Gradient text decreasing",
-        "Gradient line increasing",
-        "Gradient line decreasing",
-    ]
-}
-
-pub fn all_tags_change_options_help() -> &'static str {
-    concat!(
-        "Tag change options:\n",
-        "Set - inserts the tag at the cursor position for one line,\n",
-        "or at the start for multiple lines.\n",
-        "Add - changes all tags by adding the slider value.\n",
-        "Multiply - multiplies the slider value by the selected line number;\n",
-        "the first line is not changed.\n",
-        "Gradient - inserts a tag at each character or in each selected line,\n",
-        "increasing or decreasing the value."
-    )
 }

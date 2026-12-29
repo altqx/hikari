@@ -245,10 +245,6 @@ visual-tools-this-project = โปรเจกต์นี้
 
 visual-tools-yours-b3df9224 = ส่วนตัว
 
-visual-tools-copy-to-yours = คัดลอกไปยังรายการส่วนตัว
-
-visual-tools-move-to-yours = ย้ายไปยังรายการส่วนตัว
-
 visual-tools-yours-10a84507 = ส่วนตัว
 
 visual-tools-duplicate = ทำสำเนา
@@ -296,10 +292,6 @@ visual-tools-redo-f18ba330 = ทำซ้ำ
 
 visual-tools-redo-35cf688a = ทำซ้ำ “{ $arg1 }”
 
-visual-tools-copy-to-project = คัดลอกไปยังโปรเจกต์
-
-visual-tools-move-to-project = ย้ายไปยังโปรเจกต์
-
 visual-tools-restore-default-shapes-e0f0ed90 = คืนค่ารูปร่างเริ่มต้น…
 
 visual-tools-tag = แท็ก
@@ -316,19 +308,13 @@ visual-tools-shapes = รูปร่าง
 
 visual-tools-delete-shape = ลบรูปร่าง
 
-visual-tools-preserve-aspect-ratio = รักษาอัตราส่วน
-
 visual-tools-shape-78dddf14 = รูปร่าง
 
 visual-tools-replace = แทนที่
 
-visual-tools-copy-video-position = คัดลอกตำแหน่งวิดีโอ
-
 visual-tools-at-the-cursor = ที่เคอร์เซอร์
 
 visual-tools-at-the-start-of-the = ที่ต้นข้อความ
-
-visual-tools-clip-rectangle-with-animation = คลิปสี่เหลี่ยมพร้อมแอนิเมชัน { $arg1 }
 
 visual-tools-set-by-line-number = กำหนดค่าตามหมายเลขบรรทัด
 
@@ -351,8 +337,6 @@ visual-tools-shape-c77811d1 = รูปร่าง: { $arg1 }
 visual-tools-visual-tools = เครื่องมือภาพ
 
 visual-tools-more-tools = เครื่องมือเพิ่มเติม
-
-visual-tools-not-available-yet = { $arg1 } (ยังไม่พร้อมใช้งาน)
 
 visual-tools-pick-selected-lines = ตรึงบรรทัดที่เลือก
 
@@ -384,28 +368,6 @@ visual-tools-last-change = การเปลี่ยนแปลงล่า�
 visual-tools-close = ปิด
 
 visual-tools-change-a-value-to-redo = แก้ไขค่าเพื่อทำขั้นตอนนั้นซ้ำแทนที่เดิม
-
-visual-tools-position-pointer = ตัวบ่งชี้ตำแหน่ง
-
-visual-tools-text-positioning = การวางตำแหน่งข้อความ
-
-visual-tools-text-moving = เคลื่อนตำแหน่ง
-
-visual-tools-text-scaling = ปรับขนาด
-
-visual-tools-text-z-rotation = หมุนตามแกน Z
-
-visual-tools-text-x-y-rotation = หมุนตามแกน X / Y
-
-visual-tools-rectangle-clipping = คลิปสี่เหลี่ยม
-
-visual-tools-vector-clipping = คลิปเวกเตอร์
-
-visual-tools-vector-drawing = ภาพวาดเวกเตอร์
-
-visual-tools-position-shifter = เลื่อนตำแหน่ง
-
-visual-tools-hydra = ไฮดรา
 
 # A visual tool's short name in the full-screen tool rail
 visual-tools-pointer = ตัวบ่งชี้ตำแหน่ง
@@ -708,8 +670,6 @@ visual-tools-after-bottom = ถัดไป ด้านล่าง
 visual-tools-after-centre = ถัดไป กึ่งกลาง
 
 visual-tools-after-top = ถัดไป ด้านบน
-
-visual-tools-bad-range = ช่วงค่าไม่ถูกต้อง
 
 visual-tools-before-bottom = ก่อนหน้า ด้านล่าง
 

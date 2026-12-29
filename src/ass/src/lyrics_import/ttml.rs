@@ -453,28 +453,14 @@ impl TtmlReader {
         Ok((begin, end))
     }
 
-    fn end_within(own: Option<i64>, inherited: Option<i64>) -> Option<i64> {
-        match (own, inherited) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (Some(a), None) => Some(a),
-            (None, Some(b)) => Some(b),
-            (None, None) => None,
-        }
-    }
-
     fn within(
         node: &XmlNode,
         own: (Option<i64>, Option<i64>),
         begin: Option<i64>,
         end: Option<i64>,
     ) -> Result<(Option<i64>, Option<i64>), LyricsProblem> {
-        let from = match (own.0, begin) {
-            (Some(a), Some(b)) => Some(a.max(b)),
-            (Some(a), None) => Some(a),
-            (None, Some(b)) => Some(b),
-            (None, None) => None,
-        };
-        let to = Self::end_within(own.1, end);
+        let from = own.0.max(begin);
+        let to = [own.1, end].into_iter().flatten().min();
         if let (Some(f), Some(t)) = (from, to)
             && t < f
         {

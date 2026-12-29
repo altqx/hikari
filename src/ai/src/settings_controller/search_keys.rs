@@ -1,8 +1,9 @@
-use super::{AiSettingsController, REQUEST_WAIT, SearchState, save_error_id, spawn_background};
+use super::{AiSettingsController, REQUEST_WAIT, SearchState, save_error_id};
 use crate::providers::{
     ErrorKind, SaveError, SearchService, error_kind_id, search_service_from_id,
 };
 use std::sync::mpsc;
+use std::thread;
 
 /// The slow rest of a search key action, whose first state already shows.
 #[must_use]
@@ -25,7 +26,7 @@ impl SearchWork {
 
     pub fn in_background(self) {
         if let Some(rest) = self.0 {
-            spawn_background(rest);
+            thread::spawn(rest);
         }
     }
 }

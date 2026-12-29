@@ -32,7 +32,6 @@ pub struct CommandConditions(pub Arc<dyn Fn(&App) -> ConditionFacts + Send + Syn
 
 impl Global for CommandConditions {}
 
-/// A plugin command as the command palette lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PluginPaletteCommand {
     /// The command's id in [`CommandRegistry`].
@@ -45,7 +44,6 @@ pub struct PluginPaletteCommand {
     pub unavailable: Option<String>,
 }
 
-/// A plugin command as the shared API lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PluginApiCommand {
     /// The id in the plugin's manifest.
@@ -55,7 +53,6 @@ pub struct PluginApiCommand {
     pub unavailable: Option<String>,
 }
 
-/// What the conditions of plugin commands see now.
 pub fn command_facts(cx: &App) -> ConditionFacts {
     cx.try_global::<CommandConditions>()
         .map(|conditions| (conditions.0)(cx))
@@ -320,7 +317,6 @@ fn submenus(plugins: &[(String, String, Manifest)]) -> Vec<MenuItem> {
         .collect()
 }
 
-/// Registers the commands of the running plugins, removes stale ones, and updates menus.
 pub(crate) fn refresh_plugin_commands(cx: &mut App) {
     if !cx.has_global::<PluginRuntimeGlobal>() {
         return;

@@ -22,11 +22,9 @@ import videoCutMuxBurn from "../../skills/video-cut-mux-burn/SKILL.md" with { ty
 
 export interface BundledSkill {
     folder: string;
-    /** By path in the folder, SKILL.md among them. */
     files: Readonly<Record<string, string>>;
 }
 
-/** Every file under skills/; a test fails when one is left out. */
 export const kBundledSkills: readonly BundledSkill[] = [
     {
         folder: "bulk-code-edit",

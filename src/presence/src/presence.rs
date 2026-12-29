@@ -8,9 +8,7 @@ use crate::activity::{
     Activity, Choices, PresenceTexts, ProjectChoice, Scene, WORKSPACE_PRESETS, compose,
     shown_activity,
 };
-use crate::ipc::{
-    DEFAULT_HANDSHAKE_TIMEOUT_MS, DiscordIpc, IpcEvent, IpcTransport, default_candidates,
-};
+use crate::ipc::{DiscordIpc, IpcEvent, IpcTransport, default_candidates};
 
 pub const DEFAULT_CLIENT_ID: &str = "1566681222510411967";
 pub const SITE_URL: &str = "https://hikarisub.org";
@@ -19,15 +17,13 @@ const ENABLED_SETTING: &str = "privacy.discordPresence";
 const IDLE_MINUTES_SETTING: &str = "privacy.discordIdleMinutes";
 const IDLE_BACKGROUND_SETTING: &str = "privacy.discordIdleBackground";
 
-/// Configuration for [`DiscordPresence`].
+const RETRY_MS: i64 = 20 * 1000;
+const UPDATE_GAP_MS: i64 = 4 * 1000;
+const MINUTE_MS: i64 = 60 * 1000;
+
 pub struct PresenceConfig {
     pub client_id: String,
     pub candidates: Vec<String>,
-    pub retry_ms: i64,
-    pub update_gap_ms: i64,
-    pub minute_ms: i64,
-    pub handshake_timeout_ms: i64,
-    pub pid: u32,
     pub now_ms: Box<dyn Fn() -> i64>,
 }
 
@@ -36,17 +32,11 @@ impl Default for PresenceConfig {
         Self {
             client_id: DEFAULT_CLIENT_ID.to_owned(),
             candidates: Vec::new(),
-            retry_ms: 20 * 1000,
-            update_gap_ms: 4 * 1000,
-            minute_ms: 60 * 1000,
-            handshake_timeout_ms: DEFAULT_HANDSHAKE_TIMEOUT_MS,
-            pid: std::process::id(),
             now_ms: Box::new(system_now_ms),
         }
     }
 }
 
-/// Active document tab fields shown in Discord presence.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TabState {
     pub open: bool,
@@ -56,7 +46,6 @@ pub struct TabState {
     pub project_name: String,
 }
 
-/// What the active window shows now.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WorkspaceState {
     /// One of [`WORKSPACE_PRESETS`]; anything else counts as Editing.
@@ -120,8 +109,7 @@ impl<T: IpcTransport> DiscordPresence<T> {
         } else {
             config.candidates.clone()
         };
-        let mut ipc = DiscordIpc::new(config.client_id.clone(), candidates, transport);
-        ipc.set_handshake_timeout_ms(config.handshake_timeout_ms);
+        let ipc = DiscordIpc::new(config.client_id.clone(), candidates, transport);
         Self {
             options: PresenceOptions::default(),
             config,
@@ -140,10 +128,6 @@ impl<T: IpcTransport> DiscordPresence<T> {
             idle_at_ms: None,
             last_sent_ms: None,
         }
-    }
-
-    pub fn enabled(&self) -> bool {
-        self.enabled
     }
 
     /// Applies the settings; turning presence on or off connects or clears the status at once.
@@ -336,7 +320,7 @@ impl<T: IpcTransport> DiscordPresence<T> {
             return;
         }
         let minutes = self.options.idle_minutes.clamp(1, 120);
-        self.idle_at_ms = Some(self.now_ms() + minutes * self.config.minute_ms);
+        self.idle_at_ms = Some(self.now_ms() + minutes * MINUTE_MS);
     }
 
     fn start(&mut self) {
@@ -357,7 +341,7 @@ impl<T: IpcTransport> DiscordPresence<T> {
         self.retry_at_ms = None;
         self.update_at_ms = None;
         self.idle_at_ms = None;
-        self.ipc.set_activity(&Map::new(), self.config.pid);
+        self.ipc.set_activity(&Map::new(), std::process::id());
         self.ipc.close();
         self.sent = None;
     }
@@ -366,7 +350,7 @@ impl<T: IpcTransport> DiscordPresence<T> {
         self.update_at_ms = None;
         self.sent = None;
         if self.enabled {
-            self.retry_at_ms = Some(now_ms + self.config.retry_ms);
+            self.retry_at_ms = Some(now_ms + RETRY_MS);
         }
     }
 
@@ -376,7 +360,7 @@ impl<T: IpcTransport> DiscordPresence<T> {
         }
         let now = self.now_ms();
         let wait = match self.last_sent_ms {
-            Some(last) => (self.config.update_gap_ms - (now - last)).max(0),
+            Some(last) => (UPDATE_GAP_MS - (now - last)).max(0),
             None => 0,
         };
         self.update_at_ms = Some(now + wait);
@@ -390,7 +374,7 @@ impl<T: IpcTransport> DiscordPresence<T> {
         if self.sent.as_ref() == Some(&current) {
             return;
         }
-        if self.ipc.set_activity(&current, self.config.pid) {
+        if self.ipc.set_activity(&current, std::process::id()) {
             self.sent = Some(current);
             self.last_sent_ms = Some(now_ms);
         }
@@ -399,7 +383,7 @@ impl<T: IpcTransport> DiscordPresence<T> {
 
 impl<T: IpcTransport> Drop for DiscordPresence<T> {
     fn drop(&mut self) {
-        self.ipc.set_activity(&Map::new(), self.config.pid);
+        self.ipc.set_activity(&Map::new(), std::process::id());
         self.ipc.close();
     }
 }
@@ -459,8 +443,6 @@ mod tests {
             out.extend_from_slice(&reply);
             Ok(ReadStatus::Bytes(reply.len()))
         }
-
-        fn close(&mut self) {}
     }
 
     impl IpcTransport for FakeDiscord {

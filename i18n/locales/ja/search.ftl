@@ -166,8 +166,6 @@ search-failed-to-find-match-for = 正規表現の照合に失敗しました: { 
 
 search-cannot-back-up = { $arg1 } をバックアップできません。
 
-search-cannot-open-file = ファイル { $arg1 } を開けません。
-
 search-cannot-write-file-it-was = { $arg1 } に書き込めません。ファイルは変更されていません。
 
 search-file-has-bytes-it-would-lose = { $arg1 } を置換できません。安全にデコードして書き戻せないバイトが含まれています。ファイルは変更されていません。
@@ -175,5 +173,3 @@ search-file-has-bytes-it-would-lose = { $arg1 } を置換できません。安�
 search-file-saved-as-utf-8 = 元の文字エンコーディングでは新しいテキストを保持できないため、{ $arg1 } を UTF-8 で保存しました。
 
 search-lines-locked = { $arg1 } 内でカラオケブロックが所有する行をスキップしました: { $arg2 }
-
-search-could-not-be-restored-its = { $arg1 } を復元できませんでした。バックアップは { $arg2 } にあります。

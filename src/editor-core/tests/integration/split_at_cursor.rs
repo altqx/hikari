@@ -158,10 +158,6 @@ fn split_at_cursor_matches_grid_core_and_refuses_translation() {
         }
         editor.reload_from_session(&session);
 
-        if case.role == EditorTextRole::Translation {
-            assert!(!editor.can_split_here(case.role, case.caret));
-        }
-
         let ok = editor.split_line_here(&mut session, case.role, case.caret, case.mode);
         assert_eq!(
             editor.problem(),
@@ -174,43 +170,21 @@ fn split_at_cursor_matches_grid_core_and_refuses_translation() {
         match case.expected {
             Some(exp) => {
                 assert!(ok, "case: {}", case.name);
-                assert_eq!(lines.len(), 2, "case: {}", case.name);
-                assert_eq!(
-                    lines[0].text,
-                    exp.first_text.as_bytes(),
-                    "case: {}",
-                    case.name
-                );
-                assert_eq!(
-                    lines[1].text,
-                    exp.second_text.as_bytes(),
-                    "case: {}",
-                    case.name
-                );
-                assert_eq!(
-                    lines[0].start.value.microseconds() / 1000,
-                    exp.first_start_ms,
-                    "case: {}",
-                    case.name
-                );
-                assert_eq!(
-                    lines[0].end.value.microseconds() / 1000,
-                    exp.first_end_ms,
-                    "case: {}",
-                    case.name
-                );
-                assert_eq!(
-                    lines[1].start.value.microseconds() / 1000,
-                    exp.second_start_ms,
-                    "case: {}",
-                    case.name
-                );
-                assert_eq!(
-                    lines[1].end.value.microseconds() / 1000,
-                    exp.second_end_ms,
-                    "case: {}",
-                    case.name
-                );
+                let halves: Vec<_> = lines
+                    .iter()
+                    .map(|line| {
+                        (
+                            std::str::from_utf8(&line.text).unwrap(),
+                            line.start.value.microseconds() / 1000,
+                            line.end.value.microseconds() / 1000,
+                        )
+                    })
+                    .collect();
+                let expected = [
+                    (exp.first_text, exp.first_start_ms, exp.first_end_ms),
+                    (exp.second_text, exp.second_start_ms, exp.second_end_ms),
+                ];
+                assert_eq!(halves, expected, "case: {}", case.name);
                 if matches!(
                     case.mode,
                     SplitTimeMode::Estimate | SplitTimeMode::AtVideoMs(_)

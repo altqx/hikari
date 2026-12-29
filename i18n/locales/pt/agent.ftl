@@ -10,10 +10,6 @@ agent-markdown-md = Markdown (*.md)
 
 agent-the-thread-couldn-t-be = Não foi possível salvar a conversa nesse local.
 
-agent-agent-panel = Painel Agente
-
-agent-new-agent-thread = Nova conversa do agente
-
 agent-manual = Manual
 
 agent-full-access = Acesso total
@@ -230,8 +226,6 @@ agent-install-with-full-trust-title = Instalar com confiança total?
 
 agent-install-this-plugin = Instalar este plugin?
 
-agent-text-87606f5d = { $arg1 } { $arg2 } · { $arg3 }
-
 agent-full-trust-it-may-show = Confiança total: pode exibir seus próprios painéis web dentro do HikariSub.
 
 agent-restricted-it-runs-in-the = Restrito: roda em sandbox.
@@ -397,8 +391,6 @@ agent-more-attached-file-s =
 
 agent-ask-or-type-to-attach = Pergunte, ou digite @ para anexar um arquivo, / para comandos
 
-agent-attach-a-file = Anexar arquivo
-
 agent-delete-thread-039099ac = Excluir conversa…
 
 agent-delete-46175a0d = Excluir "{ $arg1 }"?
@@ -540,10 +532,6 @@ agent-continue = Continuar.
 agent-retry-the-turn = Tentar o turno novamente
 
 agent-show-the-log = Mostrar o registro
-
-agent-claude-code = Claude Code
-
-agent-codex = Codex
 
 agent-it-took-longer-than-30 = Tempo esgotado após 30 segundos.
 
@@ -921,22 +909,6 @@ agent-diff-keep = Manter
 
 agent-diff-undo = Desfazer
 
-agent-visual-review-title = Comparação de quadros
-
-agent-visual-before = Antes
-
-agent-visual-after = Depois
-
-agent-visual-split = Divisão
-
-agent-visual-split-percent = { $percent }%
-
-agent-visual-split-less = Mais estreito
-
-agent-visual-split-more = Mais largo
-
-agent-visual-frame-unavailable = Prévia do quadro indisponível
-
 agent-clip-preview-title = Clipe de prévia com legenda fixa
 
 agent-clip-open = Abrir prévia
@@ -950,8 +922,6 @@ agent-batch-edit-title = Edição em lote por código
 agent-batch-mode-script = Script
 
 agent-batch-mode-hss = Patch HSS
-
-agent-batch-mode-apply = Edição em lote
 
 agent-batch-dry-run = Simulação
 
@@ -1256,8 +1226,6 @@ agent-workflows-new = Novo fluxo
 agent-workflows-slash-run = Executar modelo de fluxo
 
 agent-workflows-slash-manage = Gerenciar modelos de fluxo
-
-agent-workflows-empty-custom = Nenhum modelo de fluxo personalizado salvo ainda.
 
 agent-workflows-scope-builtin = Integrado
 

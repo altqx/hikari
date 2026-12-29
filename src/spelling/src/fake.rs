@@ -1,6 +1,4 @@
 use crate::checker::{SpellingBackend, SpellingBackendLoader};
-use crate::segment::{CaseMapping, SpellingText, WordSegmenter};
-use crate::suggest::suggest_from_words;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
@@ -56,7 +54,14 @@ impl SpellingBackend for FakeSpelling {
     }
 
     fn suggest(&mut self, word: &str) -> Vec<String> {
-        suggest_from_words(word, self.words.iter().map(String::as_str), 2)
+        let mut scored: Vec<_> = self
+            .words
+            .iter()
+            .map(|candidate| (edit_distance(word, candidate), candidate))
+            .filter(|&(distance, _)| distance <= 2)
+            .collect();
+        scored.sort_unstable();
+        scored.into_iter().map(|(_, word)| word.clone()).collect()
     }
 
     fn add(&mut self, word: &str) {
@@ -74,10 +79,16 @@ impl SpellingBackend for FakeSpelling {
     }
 }
 
-/// ASCII word-segmentation + ASCII case-mapping configuration for deterministic tests.
-pub fn ascii_spelling_text() -> SpellingText {
-    SpellingText {
-        segment: WordSegmenter::Ascii,
-        cases: CaseMapping::Ascii,
+fn edit_distance(a: &str, b: &str) -> usize {
+    let mut row: Vec<usize> = (0..=b.chars().count()).collect();
+    for (i, ca) in a.chars().enumerate() {
+        let mut diagonal = row[0];
+        row[0] = i + 1;
+        for (j, cb) in b.chars().enumerate() {
+            let substituted = diagonal + usize::from(ca != cb);
+            diagonal = row[j + 1];
+            row[j + 1] = substituted.min(diagonal + 1).min(row[j] + 1);
+        }
     }
+    row[b.chars().count()]
 }

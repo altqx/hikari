@@ -48,13 +48,11 @@ impl ApprovalPhase {
     }
 }
 
-/// Global handle to [`PluginSyncApprovalController`].
 #[derive(Clone)]
 pub struct PluginSyncApprovalHandle(pub Entity<PluginSyncApprovalController>);
 
 impl Global for PluginSyncApprovalHandle {}
 
-/// Installs [`PluginSyncApprovalController`] as a global for the Plugins panel and sync bridge.
 pub fn install_plugin_sync_approval(
     bridge: Arc<PluginSyncBridge>,
     cx: &mut App,
@@ -64,13 +62,11 @@ pub fn install_plugin_sync_approval(
     controller
 }
 
-/// Returns the global [`PluginSyncApprovalController`] when installed.
 pub fn plugin_sync_approval_controller(cx: &App) -> Option<Entity<PluginSyncApprovalController>> {
     cx.try_global::<PluginSyncApprovalHandle>()
         .map(|h| h.0.clone())
 }
 
-/// Coordinates user trust/permission approval for synced plugins and informational file-plugin rows.
 pub struct PluginSyncApprovalController {
     bridge: Arc<PluginSyncBridge>,
     session_generation: Arc<AtomicU64>,
@@ -105,10 +101,6 @@ impl PluginSyncApprovalController {
             _verify_task: None,
             _skip_task: None,
         }
-    }
-
-    pub fn bridge(&self) -> &Arc<PluginSyncBridge> {
-        &self.bridge
     }
 
     pub fn sync_active(&self) -> bool {
@@ -538,8 +530,6 @@ impl PluginSyncApprovalController {
     }
 }
 
-/// Installs an approved synced plugin and applies its synced `enabled`, `auto_update`, and non-secret
-/// settings inside a single `change_files` turn before `put_back` loads or starts the plugin.
 #[allow(clippy::too_many_arguments)]
 fn install_approved_synced_plugin(
     plugin_id: String,
@@ -678,7 +668,6 @@ fn inspect_pending_in_index(id: &str, index: Option<&MarketIndex>, cx: &App) -> 
     }
 }
 
-/// Renders pending synced plugin approvals and remote file-installed plugins inside Plugins › Installed.
 pub(crate) fn sync_approval_section(_window: &mut Window, cx: &App) -> Option<AnyElement> {
     let handle = plugin_sync_approval_controller(cx)?;
     let ctrl = handle.read(cx);
@@ -951,7 +940,6 @@ pub(crate) fn sync_approval_section(_window: &mut Window, cx: &App) -> Option<An
     Some(container.into_any_element())
 }
 
-/// Informational note shown in plugin details for locally file-installed plugins when sync is active.
 pub(crate) fn local_file_sync_note(plugin: &ManagedPluginSnapshot, cx: &App) -> Option<AnyElement> {
     if plugin.from_marketplace || plugin.is_dev {
         return None;

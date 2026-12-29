@@ -14,7 +14,6 @@ pub fn video_panel_in(window: WindowId, cx: &App) -> Option<Entity<VideoPanelVie
     panel_in(window, cx)
 }
 
-/// The Video panel of the active shell window, if that window has one.
 pub fn active_video_panel(cx: &App) -> Option<Entity<VideoPanelView>> {
     video_panel_in(active_shell_window(cx), cx)
 }
@@ -80,8 +79,6 @@ fn parse_aspect_arg(args: &Value) -> Option<AspectChoice> {
     }
 }
 
-/// Registers built-in Video transport, seek, zoom, aspect, and fullscreen commands in
-/// [`CommandRegistry`].
 pub fn register_video_commands(cx: &mut App) {
     if !cx.has_global::<CommandRegistry>() {
         return;
@@ -447,7 +444,6 @@ const NEEDS_VIDEO: [&str; 16] = [
     "GLOBAL_VIDEO_RENDER_COST",
 ];
 
-/// Whether the active Video panel shows an open video.
 pub fn video_loaded(cx: &App) -> bool {
     active_video_panel(cx).is_some_and(|v| v.read(cx).has_video(cx))
 }

@@ -40,8 +40,6 @@ plugins-the-package-is-signed-by = Пакет подписан ключом, н�
 
 plugins-the-signature-doesn-t-match = Подпись не совпадает с пакетом — возможно, файл был изменён.
 
-plugins-the-signature-s-trusted-comment = Доверенный комментарий подписи был изменён после подписания.
-
 plugins-the-minisig-file-beside-the = Расположенный рядом файл .minisig не является корректной подписью minisign.
 
 plugins-full-trust-it-may-show = Полное доверие: может открывать собственные веб-панели внутри HikariSub.
@@ -84,23 +82,9 @@ plugins-the-package-is-larger-than = Пакет больше 1 MiB; агенты
 
 plugins-hikarisub-can-t-read = HikariSub не удалось прочитать { $arg1 }.
 
-plugins-there-is-no-user-folder = Нет папки пользователя для записи плагина.
-
-plugins-that-is-not-a-plugin = Некорректный идентификатор плагина.
-
-plugins-hikari-plugin-json-isn-t = Файл hikari-plugin.json некорректен: { $arg1 }
-
-plugins-hikarisub-can-t-write = HikariSub не удалось записать { $arg1 }.
-
-plugins-plugins-are-not-available = Плагины недоступны.
-
 plugins-the-package-changed-after-the = Пакет изменился после одобрения; установка отменена.
 
-plugins-the-plugin-changed-while-its = Плагин изменился во время загрузки обновления.
-
 plugins-this-package-is-not-an = Этот пакет — «{ $arg1 }», а не обновление для «{ $arg2 }».
-
-plugins-choose-a-plugin-package-first = Сначала выберите пакет плагина.
 
 plugins-plugins = Плагины
 
@@ -392,8 +376,6 @@ plugins-it-stopped-unexpectedly = Плагин неожиданно остано
 
 plugins-it-was-force-stopped = Плагин был остановлен принудительно.
 
-plugins-can-t-start = Не удалось запустить: { $arg1 }
-
 plugins-its-nodes-can-t-run = Ноды плагина не могут выполняться: { $arg1 }
 
 plugins-node-code-unreadable = нода «{ $arg1 }»: не удалось прочитать { $arg2 }
@@ -407,8 +389,6 @@ plugins-failed = Сбой «{ $arg1 }».
 plugins-its-handler-failed = Сбой обработчика { $arg1 }: { $arg2 }
 
 plugins-the-plugin-stopped-unexpectedly-its = Плагин неожиданно остановился. Он перезапустится при следующей команде.
-
-plugins-force-stopped = Принудительно остановлен.
 
 plugins-the-plugin-isn-t-running = Плагин не запущен.
 
@@ -485,10 +465,6 @@ plugins-choose-folder = Выбрать папку…
 plugins-save-a-file = { $arg1 }: сохранить файл
 
 plugins-choose-a-file = { $arg1 }: выбрать файл
-
-plugins-all-files = Все файлы (*)
-
-plugins-hikarisub-closed-while-its-panel = HikariSub закрылся, пока была открыта панель этого плагина, поэтому его панели останутся закрытыми до нажатия «Загрузить снова».
 
 plugins-its-panel-couldn-t-load = Не удалось загрузить панель «{ $arg1 }»: { $arg2 }
 
@@ -586,8 +562,6 @@ plugins-the-plugin-is-the-program = Этот плагин состоит из п
 
 plugins-offers-mcp-servers-in-settings = Предоставляет MCP-серверы в разделе «Настройки › ИИ» (выключены по умолчанию): { $arg1 }
 
-plugins-text-71d2fba9 = { $arg1 } ({ $arg2 })
-
 plugins-the-plugin-isn-t-on = Плагин выключен.
 
 plugins-colour-theme = Цветовая тема: { $arg1 }
@@ -642,8 +616,6 @@ plugins-unload-85f14665 = Выгрузить…
 
 plugins-its-manifest-now-says-the = Идентификатор в манифесте изменился на «{ $arg1 }». Выгрузите и загрузите папку заново.
 
-plugins-stopped-020af7ed = { $arg1 } остановлен: { $arg2 }
-
 plugins-theme-gone = Тема «{ $theme }» из плагина { $plugin } больше недоступна; выполнено переключение на { $instead }.
 
 plugins-icon-theme-gone = Значки «{ $theme }» из плагина { $plugin } больше недоступны; используются стандартные значки HikariSub.
@@ -656,8 +628,6 @@ plugins-copy-192718eb = Копия «{ $arg1 }»
 
 plugins-can-t-write-the-theme = Не удалось записать плагин темы в { $arg1 }.
 
-plugins-takes-text = «{ $arg1 }» принимает текст
-
 plugins-no-system-keychain-to-keep = Нет системного хранилища ключей для сохранения
 
 plugins-couldn-t-keep-in-the = Не удалось сохранить «{ $arg1 }» в системном хранилище ключей
@@ -668,11 +638,7 @@ plugins-webview-restart-xwayland = Перезапустить через XWaylan
 
 plugins-webview-disabled-almalinux9 = Веб-панели отключены на AlmaLinux 9.
 
-plugins-settings-ellipsis = Настройки…
-
 plugins-built-in-since = Встроен начиная с { $version }
-
-plugins-node-plugin-turned-off = Плагин { $name } ({ $id }) выключен
 
 plugins-made-for-an-older-hikarisub = Создан для более старой версии HikariSub и несовместим с текущей. Установите более новую версию.
 

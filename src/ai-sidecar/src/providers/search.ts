@@ -1,6 +1,5 @@
 import type { Message, ProviderConfig, Request } from "./types";
 
-/** Whether the provider searches the web itself; the others search through the user's search service. */
 export function searchesNatively(config: ProviderConfig): boolean {
     switch (config.preset) {
     case "anthropic":
@@ -20,7 +19,6 @@ export function nativeSearch(config: ProviderConfig, request: Request): boolean 
     return request.webSearch === true && searchesNatively(config);
 }
 
-/** The assistant message as this wire sent it, when the completion kept it. */
 export function providerState(message: Message, wire: ProviderConfig["wire"]): unknown[] | undefined {
     for (const part of message.parts) {
         if (part.type !== "providerState" || part.wire !== wire)

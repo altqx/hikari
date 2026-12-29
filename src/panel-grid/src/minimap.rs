@@ -13,7 +13,6 @@ use crate::geometry::{
     ColumnLayout, MINIMAP_MIN_PANEL_HEIGHT, MINIMAP_MIN_PANEL_WIDTH, MINIMAP_WIDTH, SCROLLBAR_ROOM,
 };
 
-/// Vertical scrollbar presentation mode (#1667, defaults to Minimap).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum ScrollbarMode {
     #[default]
@@ -63,9 +62,6 @@ pub(crate) struct MinimapStrips {
     pub body: Vec<MinimapStrip>,
 }
 
-/// Cached bucket projection for the Grid minimap scrollbar (#1667).
-///
-/// Updates lazily only when model generations or height change, avoiding row-by-row scans during repaint.
 #[derive(Debug, Default)]
 pub struct MinimapState {
     pub mode: ScrollbarMode,
@@ -139,7 +135,6 @@ impl MinimapState {
         self.dragging = dragging;
     }
 
-    /// Refreshes the cached bucket projection only if generations or bucket count changed.
     pub fn ensure_synced(
         &mut self,
         model: &LineTableModel,
@@ -245,7 +240,6 @@ impl MinimapState {
         self.strips_key = Some(key);
     }
 
-    /// Maps a local y coordinate inside the vertical track to the target proxy row and scroll offset.
     pub fn scroll_y_for_track_y(
         y: f32,
         track_top: f32,
@@ -266,7 +260,6 @@ impl MinimapState {
         (Some(row), centered)
     }
 
-    /// Returns the slider thumb rectangle inside the vertical minimap/scrollbar track.
     pub fn slider_bounds(
         track_x: f32,
         track_top: f32,
@@ -287,7 +280,6 @@ impl MinimapState {
         }
     }
 
-    /// Resolves the primary paint colour for a minimap bucket (using solid marks in High Contrast).
     pub fn bucket_colour(bucket: &MinimapBucket, palette: &GridPalette) -> Option<Colour> {
         if bucket.has_active {
             return Some(palette.focus);

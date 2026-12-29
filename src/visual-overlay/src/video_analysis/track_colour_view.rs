@@ -55,7 +55,6 @@ impl Ends {
     }
 }
 
-/// qt-final `TrackColourDialog`: writes the point's colour on every frame as `\t` steps.
 struct TrackColourView {
     parts: SharedParts,
     hex: [Entity<InputState>; 2],

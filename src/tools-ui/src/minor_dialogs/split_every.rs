@@ -112,10 +112,6 @@ impl DialogBody for SplitEveryDialog {
         tr(cx, "grid-split-every")
     }
 
-    fn natural_width(&self) -> f32 {
-        0.0
-    }
-
     fn initial_focus(&self, cx: &App) -> Option<FocusHandle> {
         Some(self.count.read(cx).focus_handle(cx))
     }

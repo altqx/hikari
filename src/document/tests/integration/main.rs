@@ -1,10 +1,9 @@
 mod attachments;
-mod document_files;
 mod goldens;
 mod io;
+mod project_metadata;
 mod recovery_store;
 mod save_queue;
 mod session;
 mod session_history;
 mod text_import;
-mod write_coordinator;

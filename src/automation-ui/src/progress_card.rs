@@ -21,8 +21,6 @@ const LOG_LINES: usize = 6;
 const ICON: f32 = 16.0;
 const TASK_LINES: usize = 3;
 
-/// qt-final's `AutomationProgress`: a small notice for a quick macro, then a card with its
-/// progress, its log, and how it ended.
 pub(crate) struct ProgressCard {
     runtime: Entity<AutomationRuntime>,
     run: i32,

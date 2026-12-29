@@ -91,8 +91,6 @@ qc-notes-import-notes-file-f0b2023f = メモファイルをインポート
 
 qc-notes-qc-notes-txt = QC メモ (*.txt)
 
-qc-notes-all-files = すべてのファイル (*)
-
 qc-notes-export-qc-notes = QC メモを書き出し
 
 qc-notes-exported-note-s = { $count } 件のメモを書き出しました。
@@ -184,8 +182,6 @@ qc-notes-line-has-characters-the-limit = { $arg1 } 行目は { $arg2 } 文字あ
 qc-notes-line-s-the-limit-is = { $count } 行あります（上限: { $arg1 }）。
 
 qc-notes-reading = 可読性
-
-qc-notes-menu-item-disabled = { $arg1 }（オフ）
 
 qc-notes-notes-and-problems = メモと問題
 

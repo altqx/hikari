@@ -49,11 +49,7 @@ audio-stop-playback = 재생 중지
 
 audio-play-to-the-end = 끝까지 재생
 
-audio-in = 도입부
-
 audio-add-lead-in-to-the = 활성 줄에 도입부 추가
-
-audio-out = 종결부
 
 audio-add-lead-out-to-the = 활성 줄에 종결부 추가
 
@@ -93,8 +89,6 @@ audio-options-for-applying-changes = 변경 사항 적용 옵션
 audio-apply-changes-automatically = 변경 사항 자동 적용
 
 audio-go-to-the-next-line = 적용 후 다음 줄로 이동
-
-audio-line-e74a3be3 = 줄
 
 audio-line-timing = 줄 타이밍
 

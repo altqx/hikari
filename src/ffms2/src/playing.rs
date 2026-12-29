@@ -230,11 +230,6 @@ impl PlayingDecoder {
         }
     }
 
-    /// Why this file plays through FFMS2 after a faster decoder was tried.
-    pub fn stopped(&self) -> Option<&Stop> {
-        self.ahead.stopped()
-    }
-
     pub fn video_frame(&self, frame: i64, decoded: Decoded) -> Option<VideoFrame> {
         let metadata = self.exact.metadata();
         let format = kind_to_pixel_format(decoded.picture.format_kind)?;

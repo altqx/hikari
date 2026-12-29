@@ -128,8 +128,6 @@ automation-open-in-panel = 在面板中開啟
 
 automation-its-validation-did-not-let = 指令碼的驗證機制阻止了執行，未做任何變更。
 
-automation-progress = 進度
-
 automation-is-read-only-until-the = 在巨集結束前，{ $arg1 } 為唯讀狀態
 
 automation-log = 記錄
@@ -234,23 +232,15 @@ automation-copy = 複製
 
 automation-copy-the-lines-shown = 複製目前顯示的記錄列
 
-automation-save-7c2d7de8 = 儲存…
-
 automation-save-the-lines-shown = 儲存目前顯示的記錄列…
 
 automation-no-lines-match = 沒有符合的記錄列
 
 automation-nothing-logged-fd0c978b = 無記錄內容
 
-automation-min-s = { $arg1 } 分 { $arg2 } 秒
-
 automation-save-the-run-s-log = 儲存執行記錄
 
 automation-log-files-log-txt = 記錄檔 (*.log *.txt)
-
-automation-folded = 已收合
-
-automation-unfolded = 已展開
 
 automation-stopped = 已停止
 
@@ -548,8 +538,6 @@ automation-karaoke = 卡拉OK
 
 automation-fixes-old-kfx-templates-so = 修正舊版 KFX 範本，讓 Aegisub 3.5 也能正常執行。
 
-automation-text-32671e7a = { $arg1 } · { $arg2 }
-
 automation-install-6948a562 = 安裝 { $arg1 }
 
 automation-uninstall-9ed0f73a = 解除安裝 { $arg1 }
@@ -591,5 +579,3 @@ automation-scripts-you-copied-in-by = 手動複製進來的指令碼不會自動
 automation-reinstall-script-s = 重新安裝 { $count } 個指令碼
 
 automation-open-backup-folder = 開啟備份資料夾
-
-automation-run-the-last-macro-again = 再次執行上一個巨集

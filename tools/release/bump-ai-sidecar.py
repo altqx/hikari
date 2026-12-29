@@ -76,10 +76,6 @@ def main():
     package_file = os.path.join(tree, "src", "ai-sidecar", "package.json")
     package = json.load(open(package_file, encoding="utf-8"))
     dependencies = package["dependencies"]
-    if AGENT_SDK not in dependencies:
-        print(f"::notice::{AGENT_SDK} isn't a dependency yet (AI15), so nothing is bumped.", file=sys.stderr)
-        print("changed=false")
-        return
     now = datetime.datetime.now(datetime.timezone.utc)
     agent = newest_npm(AGENT_SDK, now)
     if not agent or key(agent) <= key(dependencies[AGENT_SDK]):

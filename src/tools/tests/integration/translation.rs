@@ -1,11 +1,9 @@
 use hikari_ass::{SaveOptions, encode_ass, load_ass};
-use hikari_document::{CommandRefusal, DocumentSession, Selection, SubtitleDocument};
+use hikari_document::{CommandRefusal, DocumentSession, SubtitleDocument};
 use hikari_subtitle::{SubtitleFormat, decode_styles};
 use hikari_tools::translation_mode::{
-    OriginalColumns, paste_translation, toggle_unconfirmed, turn_off_translation_mode,
-    turn_on_translation_mode_step,
+    paste_translation, turn_off_translation_mode, turn_on_translation_mode_step,
 };
-use std::collections::BTreeSet;
 
 const K_STYLES: &str = "\
 [V4+ Styles]\n\
@@ -49,18 +47,6 @@ fn saved(doc: &SubtitleDocument) -> String {
 
 fn events_from(file: &str) -> &str {
     &file[file.find("Format: Layer").unwrap()..]
-}
-
-fn select_rows(session: &mut DocumentSession, rows: &[usize]) {
-    let ids: Vec<_> = session.document().lines().map(|l| l.id).collect();
-    let selected: BTreeSet<_> = rows.iter().map(|&r| ids[r]).collect();
-    let active = Some(ids[rows[0]]);
-    session.set_selection(Selection {
-        active,
-        selected,
-        anchor: active,
-        extent: None,
-    });
 }
 
 #[test]
@@ -198,23 +184,6 @@ fn turning_off_and_on_round_trips_the_tl_mode_file() {
     assert!(session.undo());
     assert_eq!(saved(session.document()), pairs);
     assert!(session.document().lines().next().unwrap().unconfirmed);
-
-    select_rows(&mut session, &[1]);
-    toggle_unconfirmed(&mut session).unwrap();
-    let marked = saved(session.document());
-    assert!(
-        marked.contains(
-            "Dialogue: 0,0:00:03.00,0:00:04.00,O,,0,0,0,\\fD,Tower\n\
-             Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,Wieza\n"
-        ),
-        "{marked}"
-    );
-    let reloaded = load(&marked);
-    let lines: Vec<_> = reloaded.lines().collect();
-    assert_eq!(lines.len(), 3);
-    assert!(lines[0].unconfirmed);
-    assert!(lines[1].unconfirmed);
-    assert!(!lines[2].unconfirmed);
 }
 
 #[test]
@@ -234,75 +203,6 @@ fn turned_off_then_on_again_makes_a_new_tl_mode_style() {
          Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,Wieza\n\
          Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,Wall\n"
     );
-}
-
-#[test]
-fn is_its_own_step_not_joined_to_the_next_edit() {
-    let mut session = DocumentSession::new(load(&pairs_script()), false);
-    select_rows(&mut session, &[1]);
-    let id = session.document().lines().nth(1).unwrap().id;
-    let steps = session.history_size();
-    toggle_unconfirmed(&mut session).unwrap();
-    assert!(session.edit_draft_text(id, b"Turret".to_vec()));
-    assert!(session.commit_draft());
-    assert_eq!(session.history_size(), steps + 2);
-    assert_eq!(session.history_steps()[steps].name, b"Mark unconfirmed");
-    assert!(session.undo());
-    assert_eq!(session.document().lines().nth(1).unwrap().text, b"Tower");
-    assert!(session.document().lines().nth(1).unwrap().unconfirmed);
-    assert!(session.undo());
-    assert!(!session.document().lines().nth(1).unwrap().unconfirmed);
-
-    let mut drafted = DocumentSession::new(load(&pairs_script()), false);
-    select_rows(&mut drafted, &[1]);
-    let drafted_id = drafted.document().lines().nth(1).unwrap().id;
-    let before = drafted.history_size();
-    assert!(drafted.edit_draft_text(drafted_id, b"Turret".to_vec()));
-    toggle_unconfirmed(&mut drafted).unwrap();
-    assert_eq!(drafted.history_size(), before + 2);
-    assert_ne!(drafted.history_steps()[before].name, b"Mark unconfirmed");
-    assert_eq!(
-        drafted.history_steps()[before + 1].name,
-        b"Mark unconfirmed"
-    );
-    assert!(drafted.draft_line().is_none());
-    assert!(drafted.undo());
-    assert!(!drafted.document().lines().nth(1).unwrap().unconfirmed);
-    assert_eq!(drafted.document().lines().nth(1).unwrap().text, b"Turret");
-}
-
-#[test]
-fn only_in_translation_mode() {
-    let mut plain = DocumentSession::new(load(&plain_script()), false);
-    select_rows(&mut plain, &[0]);
-    assert_eq!(
-        toggle_unconfirmed(&mut plain).unwrap_err(),
-        CommandRefusal::Invalid
-    );
-    let mut pairs = DocumentSession::new(load(&pairs_script()), false);
-    pairs.set_selection(Selection::default());
-    assert_eq!(
-        toggle_unconfirmed(&mut pairs).unwrap_err(),
-        CommandRefusal::Invalid
-    );
-}
-
-#[test]
-fn undo_without_showtl_follows_the_option() {
-    let mut session = DocumentSession::new(load(&plain_script()), false);
-    let mut columns = OriginalColumns::new();
-    columns.observe(session.document(), true);
-    turn_on_translation_mode_step(&mut session).unwrap();
-    columns.turned_on(session.document(), true);
-    assert!(columns.shown());
-    assert!(session.undo());
-    assert!(!columns.observe(session.document(), true));
-    assert!(session.redo());
-    assert!(columns.observe(session.document(), true));
-    assert!(session.undo());
-    assert!(!columns.observe(session.document(), false));
-    assert!(session.redo());
-    assert!(!columns.observe(session.document(), false));
 }
 
 fn pasted(text: &str, extension: &str) -> Vec<String> {

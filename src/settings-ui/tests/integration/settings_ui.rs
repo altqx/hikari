@@ -280,10 +280,18 @@ fn settings_panel_localizes_page_headers_and_shortcuts_and_mirrors_rtl(cx: &mut 
     });
     let view = view_slot.expect("panel");
     let mut vcx = VisualTestContext::from_window(window.into(), cx);
+    let page_label = |page: &str, cx: &App| {
+        view.read(cx)
+            .sidebar_entries(cx)
+            .into_iter()
+            .find(|entry| entry.id == page)
+            .expect("a page in the sidebar")
+            .label
+    };
 
     vcx.update(|_, cx| {
         assert_eq!(view.read(cx).active_page(), "general");
-        assert_eq!(view.read(cx).active_page_title(cx), "General");
+        assert_eq!(page_label("general", cx), "General");
         let i18n = cx.global::<I18nHandle>().0.clone();
         i18n.update(cx, |entity, cx| entity.set_pseudo(Pseudo::Accents, cx));
     });
@@ -294,10 +302,7 @@ fn settings_panel_localizes_page_headers_and_shortcuts_and_mirrors_rtl(cx: &mut 
         let mut shown: Vec<(String, String)> = Vec::new();
         for page in ["general", "hotkeys"] {
             view.update(cx, |panel, cx| panel.select_page(page, cx));
-            shown.push((
-                format!("settings.page.{page}"),
-                view.read(cx).active_page_title(cx),
-            ));
+            shown.push((format!("settings.page.{page}"), page_label(page, cx)));
         }
         let page = view.update(cx, |panel, cx| panel.shortcuts_page(window, cx));
         page.update(cx, |page, _| {

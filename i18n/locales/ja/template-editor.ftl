@@ -98,21 +98,13 @@ template-editor-code-for-each-furigana-syllable = ふりがな音節ごとのコ
 
 template-editor-from-a-preset-078db356 = プリセットから作成
 
-template-editor-1-line = 1 行
-
 template-editor-lines = { $count } 行
 
 template-editor-loop-the-line = 行をループ再生
 
-template-editor-1-template-line = テンプレート行 1 行
-
 template-editor-template-lines = テンプレート行 { $count } 行
 
-template-editor-1-code-line = コード行 1 行
-
 template-editor-code-lines = コード行 { $count } 行
-
-template-editor-1-karaoke-line = カラオケ行 1 行
 
 template-editor-karaoke-lines = カラオケ行 { $count } 行
 
@@ -131,8 +123,6 @@ template-editor-no-preview-of-line-the = { $arg1 } 行目をプレビューで�
 template-editor-line-changed-since-the-last = 前回の適用後に { $arg1 } 行目が変更されたため、生成行が古くなっています。
 
 template-editor-template-lines-changed-since-the = 前回の適用後にテンプレート行が { $count } 行変更されたため、生成行が古くなっています。
-
-template-editor-apply-to-every-karaoke-line = すべてのカラオケ行に適用
 
 template-editor-apply-to-the-selected-lines = 選択した行に適用
 

@@ -1,8 +1,7 @@
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use hikari_editor_core::{
-    PointerSample, PortalPickResult, SAMPLE_GRID_SIZE, ScreenPoint, ScreenRect,
-    ScreenSamplerBackend, TagColour,
+    PointerSample, PortalPickResult, SAMPLE_GRID_SIZE, ScreenPoint, ScreenSamplerBackend, TagColour,
 };
 
 /// Result delivered asynchronously by a user-initiated xdg-desktop-portal `PickColor` call.
@@ -118,44 +117,6 @@ impl ScreenSamplerBackend for NativeScreenSampler {
         {
             let _ = global;
             empty_patch()
-        }
-    }
-
-    fn available_geometry_at(&self, global: ScreenPoint) -> ScreenRect {
-        #[cfg(target_os = "linux")]
-        {
-            let _ = global;
-            if let Some(conn) = self.x11_connection() {
-                return conn.root_geometry();
-            }
-            ScreenRect::default()
-        }
-        #[cfg(windows)]
-        {
-            win32::available_geometry_at(global)
-        }
-        #[cfg(not(any(target_os = "linux", windows)))]
-        {
-            let _ = global;
-            ScreenRect::default()
-        }
-    }
-
-    fn cursor_position(&self) -> ScreenPoint {
-        #[cfg(target_os = "linux")]
-        {
-            if let Some(conn) = self.x11_connection() {
-                return conn.cursor_position();
-            }
-            ScreenPoint::default()
-        }
-        #[cfg(windows)]
-        {
-            win32::cursor_position()
-        }
-        #[cfg(not(any(target_os = "linux", windows)))]
-        {
-            ScreenPoint::default()
         }
     }
 
@@ -329,13 +290,7 @@ fn extract_channel(pixel: u32, mask: u32) -> u8 {
     let shift = mask.trailing_zeros();
     let max = mask >> shift;
     let value = (pixel & mask) >> shift;
-    if max == 255 {
-        value as u8
-    } else if max == 0 {
-        0
-    } else {
-        ((u64::from(value) * 255 + u64::from(max) / 2) / u64::from(max)) as u8
-    }
+    ((u64::from(value) * 255 + u64::from(max) / 2) / u64::from(max)) as u8
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -409,7 +364,7 @@ mod linux {
 
     use ashpd::desktop::screenshot::ScreenshotProxy;
     use ashpd::desktop::{Color, ResponseError};
-    use hikari_editor_core::{PointerSample, SAMPLE_GRID_SIZE, ScreenPoint, ScreenRect, TagColour};
+    use hikari_editor_core::{PointerSample, SAMPLE_GRID_SIZE, ScreenPoint, TagColour};
     use x11rb::connection::Connection as _;
     use x11rb::protocol::Event;
     use x11rb::protocol::xproto::{
@@ -478,26 +433,6 @@ mod linux {
                 row_alignment: usize::from(scanline_pad) / 8,
                 big_endian: setup.image_byte_order == ImageOrder::MSB_FIRST,
             }
-        }
-
-        pub fn root_geometry(&self) -> ScreenRect {
-            let Some((_, w, h, _)) = self.root() else {
-                return ScreenRect::default();
-            };
-            ScreenRect::new(0, 0, i32::from(w), i32::from(h))
-        }
-
-        pub fn cursor_position(&self) -> ScreenPoint {
-            let Some((root, _, _, _)) = self.root() else {
-                return ScreenPoint::default();
-            };
-            let Ok(cookie) = self.conn.query_pointer(root) else {
-                return ScreenPoint::default();
-            };
-            let Ok(reply) = cookie.reply() else {
-                return ScreenPoint::default();
-            };
-            ScreenPoint::new(i32::from(reply.root_x), i32::from(reply.root_y))
         }
 
         pub fn poll_pointer(&self) -> Vec<PointerSample> {
@@ -643,12 +578,11 @@ mod win32 {
     use std::mem::size_of;
     use std::ptr;
 
-    use hikari_editor_core::{PointerSample, SAMPLE_GRID_SIZE, ScreenPoint, ScreenRect, TagColour};
+    use hikari_editor_core::{PointerSample, SAMPLE_GRID_SIZE, ScreenPoint, TagColour};
     use windows_sys::Win32::Foundation::POINT;
     use windows_sys::Win32::Graphics::Gdi::{
         BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CAPTUREBLT, CreateCompatibleBitmap,
-        CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits,
-        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, ReleaseDC,
+        CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, ReleaseDC,
         SRCCOPY, SelectObject,
     };
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
@@ -660,7 +594,7 @@ mod win32 {
 
     use super::{decode_bgra_patch, empty_patch};
 
-    pub fn cursor_position() -> ScreenPoint {
+    fn cursor_position() -> ScreenPoint {
         let mut pt = POINT { x: 0, y: 0 };
         // SAFETY: `pt` is a valid writable `POINT` on the stack.
         let ok = unsafe { GetCursorPos(&mut pt) };
@@ -700,29 +634,6 @@ mod win32 {
             right: right || right_pressed,
         };
         vec![clicked, now]
-    }
-
-    pub fn available_geometry_at(global: ScreenPoint) -> ScreenRect {
-        let pt = POINT {
-            x: global.x,
-            y: global.y,
-        };
-        // SAFETY: `MonitorFromPoint` takes a value `POINT` and returns a monitor handle or null.
-        let monitor = unsafe { MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST) };
-        if monitor.is_null() {
-            return ScreenRect::default();
-        }
-        let mut info = MONITORINFO {
-            cbSize: size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        // SAFETY: `info.cbSize` is initialized and `info` is valid writable memory.
-        let ok = unsafe { GetMonitorInfoW(monitor, &mut info) };
-        if ok == 0 {
-            return ScreenRect::default();
-        }
-        let r = info.rcWork;
-        ScreenRect::new(r.left, r.top, r.right - r.left, r.bottom - r.top)
     }
 
     pub fn sample_patch(global: ScreenPoint) -> [[TagColour; SAMPLE_GRID_SIZE]; SAMPLE_GRID_SIZE] {

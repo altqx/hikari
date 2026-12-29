@@ -6,8 +6,6 @@ status-bar-lines-selected = Выбрано строк: { $arg1 }
 
 status-bar-hidden = (скрыто: { $arg1 })
 
-status-bar-time-elapsed = Прошло времени: { $arg1 }
-
 status-bar-video-zoom = Масштаб видео
 
 status-bar-video-duration = Длительность видео

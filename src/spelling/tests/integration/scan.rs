@@ -1,8 +1,7 @@
 use hikari_spelling::{
-    CaseMapping, Misspell, SpellMark, SpellMarkKind, WordSegmenter, append_user_word,
-    check_text_and_brackets, find_misspells, is_all_upper_case, legacy_is_number,
-    remove_user_words, replace_misspell, right_case, user_dictionary_entries,
-    user_dictionary_words,
+    Misspell, SpellMark, SpellMarkKind, WordSegmenter, append_user_word, check_text_and_brackets,
+    find_misspells, is_all_upper_case, legacy_is_number, remove_user_words, replace_misspell,
+    right_case, user_dictionary_entries, user_dictionary_words,
 };
 use hikari_subtitle::SubtitleFormat;
 use std::collections::BTreeSet;
@@ -36,35 +35,28 @@ fn ms(word: &str, range: Range<usize>) -> Misspell {
 
 #[test]
 fn marks_misspelled_words_with_inclusive_offsets() {
-    let seg = WordSegmenter::Ascii;
+    let seg = WordSegmenter::Icu;
     let res = check_text_and_brackets(
         "Hello wrold, 42 times",
         SubtitleFormat::Ass,
         &seg,
         Some(dict(&["Hello", "times"])),
-        None,
     );
     assert_eq!(ranges(&res.marks), vec![6..11]);
     assert_eq!(misspells(&res.marks), vec![Some(ms("wrold", 6..11))]);
-    let none = check_text_and_brackets::<fn(&str) -> bool>(
-        "Hello wrold",
-        SubtitleFormat::Ass,
-        &seg,
-        None,
-        None,
-    );
+    let none =
+        check_text_and_brackets::<fn(&str) -> bool>("Hello wrold", SubtitleFormat::Ass, &seg, None);
     assert!(none.is_empty());
 }
 
 #[test]
 fn formats_choose_brackets_and_wrap_marks() {
-    let seg = WordSegmenter::Ascii;
+    let seg = WordSegmenter::Icu;
     let srt = check_text_and_brackets(
         "<i>gud</i> {x}",
         SubtitleFormat::Srt,
         &seg,
         Some(dict(&["good"])),
-        None,
     );
     assert_eq!(
         misspells(&srt.marks),
@@ -76,7 +68,6 @@ fn formats_choose_brackets_and_wrap_marks() {
         SubtitleFormat::TmPlayer,
         &seg,
         Some(dict(&["good"])),
-        None,
     );
     assert_eq!(misspells(&tmp.marks), vec![Some(ms("gud", 5..8))]);
 
@@ -85,21 +76,19 @@ fn formats_choose_brackets_and_wrap_marks() {
         SubtitleFormat::MicroDvd,
         &seg,
         Some(dict(&["good"])),
-        None,
     );
     assert_eq!(misspells(&mdvd.marks), vec![Some(ms("gud", 5..8))]);
 }
 
 #[test]
 fn find_misspells_ignores_case() {
-    let seg = WordSegmenter::Ascii;
+    let seg = WordSegmenter::Icu;
     assert_eq!(
         find_misspells(
             r"Gud gud GUDS {gud} G{\i1}UD",
             "gud",
             SubtitleFormat::Ass,
             &seg,
-            CaseMapping::Ascii,
         ),
         vec![ms("Gud", 0..3), ms("gud", 4..7), ms("GUD", 19..27)]
     );
@@ -138,14 +127,13 @@ fn replace_misspell_keeps_blocks() {
 
 #[test]
 fn right_case_and_all_upper() {
-    let ascii = CaseMapping::Ascii;
-    assert_eq!(right_case("world", "WROLD", ascii), "WORLD");
-    assert_eq!(right_case("world", "Wrold", ascii), "World");
-    assert_eq!(right_case("WoRlD", "wROLD", ascii), "World");
-    assert_eq!(right_case("WORLD", "wrold", ascii), "world");
-    assert!(is_all_upper_case("ABC", ascii));
-    assert!(!is_all_upper_case("ABC1", ascii));
-    assert!(is_all_upper_case("", ascii));
+    assert_eq!(right_case("world", "WROLD"), "WORLD");
+    assert_eq!(right_case("world", "Wrold"), "World");
+    assert_eq!(right_case("WoRlD", "wROLD"), "World");
+    assert_eq!(right_case("WORLD", "wrold"), "world");
+    assert!(is_all_upper_case("ABC"));
+    assert!(!is_all_upper_case("ABC1"));
+    assert!(is_all_upper_case(""));
 }
 
 #[test]

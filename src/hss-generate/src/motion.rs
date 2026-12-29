@@ -38,7 +38,6 @@ fn scale_tags(options: &mut MotionOptions) -> [(&'static str, &mut bool); 3] {
     ]
 }
 
-/// Turns on exactly the `known` names in `list`; a field left out keeps the defaults.
 fn read_names<const N: usize>(
     key: &str,
     list: Option<&[String]>,
@@ -134,7 +133,6 @@ pub(crate) fn frames_of(track: &Track) -> Vec<MotionFrame> {
         .collect()
 }
 
-/// The block that makes the Lines Apply motion data makes of `sources` with `track` and `options`.
 pub(crate) fn motion_block(
     id: HssId,
     sources: Vec<HssId>,
@@ -176,7 +174,6 @@ pub(crate) fn motion_block(
     }
 }
 
-/// Whether the block follows the frames of the open video and not a rate of its own.
 pub(crate) fn takes_video_frame_times(motion: &MotionBlock) -> bool {
     matches!(
         motion.frame_times.as_deref(),
@@ -216,7 +213,6 @@ fn set_name(seed: u64) -> String {
     )
 }
 
-/// Whether the track has a place for every frame of `line`. `None` when only the video could tell.
 pub(crate) fn covers(
     motion: &MotionBlock,
     document: &SubtitleDocument,
@@ -230,7 +226,6 @@ pub(crate) fn covers(
     Some(follow_track(document, line, first, &times, &track, &options, "").is_some())
 }
 
-/// How far the block moves `line` at `ms` of a video with `video` times, in script pixels.
 pub(crate) fn shift(
     motion: &MotionBlock,
     document: &SubtitleDocument,
@@ -252,7 +247,6 @@ fn moved(time: DocumentTime, by: i64) -> DocumentTime {
     DocumentTime::from_microseconds(time.microseconds().saturating_add(by).max(0))
 }
 
-/// The Lines are made at the times of the block's own file, where its frames count, and an include's offset moves them.
 pub(crate) fn lines(
     motion: &MotionBlock,
     source: &HssBlock,

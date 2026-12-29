@@ -6,13 +6,6 @@ inline-ai-fix-spelling = Corrigir ortografia
 
 inline-ai-translate = Traduzir
 
-inline-ai-line-s-25057915 =
-    { $count ->
-        [0] { $arg1 } (0 linhas)
-        [one] { $arg1 } ({ $count } linha)
-       *[other] { $arg1 } ({ $count } linhas)
-    }
-
 inline-ai-synonym = Sinônimo
 
 inline-ai-ai-actions = Ações de IA
@@ -64,8 +57,6 @@ inline-ai-line-s-b7bd305a =
         [one] { $arg1 } { $count } linha
        *[other] { $arg1 } { $count } linhas
     }
-
-inline-ai-close = Fechar
 
 inline-ai-how-to-rewrite-for-example = Como reescrever (ex.: menos formal, menos palavras)
 

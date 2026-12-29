@@ -14,7 +14,6 @@ import math
 import os
 import platform
 import signal
-import stat
 import subprocess
 import sys
 import tempfile
@@ -42,7 +41,12 @@ DEFAULT_WORKLOADS: tuple[str, ...] = (
     "blackbox.undo.step.50k",
 )
 
-ALL_WORKLOADS: tuple[str, ...] = DEFAULT_WORKLOADS
+OPEN_WORKLOAD_LINES: dict[str, int] = {
+    "app.open.1k": 1_000,
+    "app.open.10k": 10_000,
+    "app.open.50k": 50_000,
+    "app.open.200k": 200_000,
+}
 
 MIB = 1024.0 * 1024.0
 
@@ -803,21 +807,11 @@ def run_selected(
             benchmarks.append(
                 run_memory_cycle_gv(app, video, samples_override, timeout_s)
             )
-        elif name == "app.open.1k":
+        elif name in OPEN_WORKLOAD_LINES:
             benchmarks.append(
-                run_open_workload(app, name, 1_000, samples_override or 20, timeout_s)
-            )
-        elif name == "app.open.10k":
-            benchmarks.append(
-                run_open_workload(app, name, 10_000, samples_override or 20, timeout_s)
-            )
-        elif name == "app.open.50k":
-            benchmarks.append(
-                run_open_workload(app, name, 50_000, samples_override or 20, timeout_s)
-            )
-        elif name == "app.open.200k":
-            benchmarks.append(
-                run_open_workload(app, name, 200_000, samples_override or 20, timeout_s)
+                run_open_workload(
+                    app, name, OPEN_WORKLOAD_LINES[name], samples_override or 20, timeout_s
+                )
             )
         elif name == "blackbox.app.save.50k":
             saves = samples_override or 10
@@ -905,134 +899,6 @@ def run_selected(
     }
 
 
-def run_self_test() -> int:
-    stub_source = """#!/usr/bin/env python3
-import json, os, signal, sys, time
-from pathlib import Path
-
-t0 = time.monotonic_ns()
-trace = os.environ.get("HIKARISUB_PERF_TRACE")
-quit_after = os.environ.get("HIKARISUB_PERF_QUIT_AFTER")
-cmd_in = os.environ.get("HIKARISUB_PERF_COMMANDS")
-cmd_out = os.environ.get("HIKARISUB_PERF_COMMAND_OUT")
-idle_ms = 0
-args = sys.argv[1:]
-for i, a in enumerate(args):
-    if a == "--idle-ms" and i + 1 < len(args):
-        idle_ms = int(args[i + 1])
-
-def log(line):
-    if trace:
-        with open(trace, "a", encoding="utf-8") as f:
-            f.write(line + "\\n")
-
-time.sleep(0.005)
-ns = time.monotonic_ns() - t0
-log(f"first_frame {ns} wall={time.time_ns()}")
-log(f"memory.first_frame {ns} rss={180*1024*1024} peak={190*1024*1024} pss={150*1024*1024} anon={120*1024*1024}")
-
-if cmd_in and cmd_out:
-    out_lines = []
-    cur_ns = ns
-    for raw in Path(cmd_in).read_text(encoding="utf-8").splitlines():
-        req = json.loads(raw)
-        cid = req["id"]
-        rargs = req.get("args") or {}
-        settle = int(req.get("settle_frames", 0))
-        cur_ns += 100000
-        log(f"command.{cid}.start {cur_ns}")
-        cur_ns += 250000
-        log(f"command.{cid}.end {cur_ns} ok=1")
-        for _ in range(settle):
-            cur_ns += 1250000
-            log(f"frame {cur_ns}")
-        if cid == "perf.memory_sample":
-            result = {
-                "rss_bytes": 240 * 1024 * 1024,
-                "peak_bytes": 260 * 1024 * 1024,
-                "pss_bytes": 200 * 1024 * 1024,
-                "anon_bytes": 160 * 1024 * 1024,
-            }
-        elif cid == "editor.type" and rargs.get("discard"):
-            result = {"discarded": True}
-        else:
-            result = {}
-        out_lines.append(json.dumps({"id": cid, "ok": True, "result": result, "elapsed_ns": 250000}))
-    Path(cmd_out).write_text("\\n".join(out_lines) + "\\n", encoding="utf-8")
-
-if idle_ms > 0:
-    time.sleep(min(idle_ms / 1000.0, 0.02))
-    ns2 = time.monotonic_ns() - t0
-    log(f"idle {ns2} wall={time.time_ns()}")
-    log(f"memory.idle {ns2} rss={240*1024*1024} peak={250*1024*1024} pss={210*1024*1024} anon={170*1024*1024}")
-    sys.exit(0)
-
-if quit_after == "first_frame" or "--quit-after-first-frame" in args:
-    sys.exit(0)
-
-def on_term(_sig, _frame):
-    sys.exit(0)
-
-signal.signal(signal.SIGTERM, on_term)
-time.sleep(5.0)
-"""
-    with tempfile.TemporaryDirectory(prefix="hikari-blackbox-selftest-") as tmp:
-        root = Path(tmp)
-        stub = root / "hikarisub-stub"
-        stub.write_text(stub_source, encoding="utf-8")
-        stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
-        selected = [
-            "app.startup.new_user_folder",
-            "app.startup.warm",
-            "app.quit.unreachable_runtime",
-            "blackbox.app.quit.clean",
-            "blackbox.memory.first_frame",
-            "blackbox.memory.steady_idle",
-            "app.memory_cycle.G_V",
-            "app.open.1k",
-            "blackbox.app.save.50k",
-            "app.tab_switch.50k",
-            "app.live_edit.keystroke.20k",
-            "blackbox.grid.scroll.50k",
-            "blackbox.undo.step.50k",
-        ]
-        report = run_selected(stub, selected, samples_override=2, timeout_s=10.0)
-        out_file = root / "report.json"
-        out_file.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-        assert len(report["fresh"]) == 3
-        assert len(report["benchmarks"]) == 10
-        by_name = {b["name"]: b for b in report["benchmarks"]}
-        assert abs(by_name["blackbox.memory.first_frame"]["p50"] - 150.0) < 0.01
-        assert abs(by_name["blackbox.memory.steady_idle"]["p50"] - 210.0) < 0.01
-        assert abs(by_name["app.memory_cycle.G_V"]["p50"] - 200.0) < 0.01
-        assert by_name["app.live_edit.keystroke.20k"]["p50"] >= 1.4
-        assert by_name["blackbox.grid.scroll.50k"]["p50"] >= 1.4
-        assert by_name["app.open.1k"]["p50"] >= 1.4
-        gen = Path(__file__).resolve().parents[1] / "rewrite" / "generate_perf.py"
-        if gen.is_file():
-            proc = subprocess.run(
-                [
-                    sys.executable,
-                    "-B",
-                    str(gen),
-                    "--git-ref",
-                    "qt-final",
-                    "--apply-rust",
-                    str(out_file),
-                    "--summary-table",
-                ],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            if proc.returncode != 0:
-                raise RuntimeError(f"generate_perf.py rejected report: {proc.stderr}")
-            for name in selected:
-                assert f"`{name}`" in proc.stdout, f"missing {name} in generate_perf summary"
-    print("OK: blackbox-app.py self-test passed (13 workloads + generate_perf.py roundtrip)")
-    return 0
-
-
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--app", type=Path, help="Path to the hikarisub executable.")
@@ -1062,19 +928,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Optional video fixture path for app.live_edit.keystroke.20k and app.memory_cycle.G_V.",
     )
     parser.add_argument(
-        "--all",
-        action="store_true",
-        help="Run all 16 workloads (same as default when --only is omitted).",
-    )
-    parser.add_argument(
         "--list",
         action="store_true",
         help="Print supported workload names and exit.",
-    )
-    parser.add_argument(
-        "--self-test",
-        action="store_true",
-        help="Run offline self-test with a stub executable and verify generate_perf.py parsing.",
     )
     return parser.parse_args(argv)
 
@@ -1082,13 +938,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     if args.list:
-        for name in ALL_WORKLOADS:
+        for name in DEFAULT_WORKLOADS:
             print(name)
         return 0
-    if args.self_test:
-        return run_self_test()
     if not args.app or not args.out:
-        print("error: --app and --out are required unless --list or --self-test is set", file=sys.stderr)
+        print("error: --app and --out are required unless --list is set", file=sys.stderr)
         return 2
     app = args.app.resolve()
     if not app.is_file():
@@ -1102,8 +956,6 @@ def main(argv: list[str] | None = None) -> int:
             for item in group.split(",")
             if item.strip()
         ]
-    elif args.all:
-        selected = list(ALL_WORKLOADS)
     else:
         selected = list(DEFAULT_WORKLOADS)
 

@@ -1,5 +1,4 @@
-#![forbid(unsafe_code)]
-
+use hikari_ai::ai_review::{ReviewChange, ReviewTarget};
 use hikari_ai::mcp_server::{McpBridgeClient, McpEndpoint, McpServer, new_mcp_token};
 use hikari_ai::review_controller::ReviewController;
 use hikari_ai::sidecar_host::{AiSidecarHost, SidecarOptions};
@@ -10,7 +9,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 const DOC_ID: DocumentId = DocumentId(1);
@@ -250,14 +249,12 @@ impl McpReviewHarness {
         self.review.waiting(DOC_ID, &session)
     }
 
-    fn waiting_change(&self) -> u64 {
-        let session = self.api.session.lock().unwrap_or_else(|e| e.into_inner());
-        self.review
-            .turns(DOC_ID, &session)
-            .first()
-            .and_then(|t| t.changes.first())
-            .map(|c| c.change)
-            .unwrap_or(0)
+    fn only_change(&self) -> ReviewChange {
+        self.review.with_review(|review| {
+            let changes = review.changes(DOC_ID);
+            assert_eq!(changes.len(), 1);
+            changes[0].clone()
+        })
     }
 }
 
@@ -278,68 +275,39 @@ fn a_claude_code_edit_waits_in_the_review_panel_until_kept() {
     assert_eq!(harness.waiting(), 1);
     assert_eq!(harness.last_step_name(), "Claude Code: Tightened");
 
-    let turns = {
-        let session = harness
-            .api
-            .session
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        harness.review.turns(DOC_ID, &session)
-    };
-    assert_eq!(turns.len(), 1);
-    assert_eq!(turns[0].changes.len(), 1);
-    assert_eq!(turns[0].changes[0].caller, "Claude Code");
-    assert_eq!(turns[0].changes[0].name, "Tightened");
-    assert_eq!(turns[0].changes[0].waiting, 1);
+    let change = harness.only_change();
+    assert_eq!(change.caller, "Claude Code");
+    assert_eq!(change.name, "Tightened");
 
     let steps = harness.history_size();
-    let change_id = turns[0].changes[0].change;
+    let target = ReviewTarget {
+        change: Some(change.id),
+        ..ReviewTarget::default()
+    };
     {
         let session = harness
             .api
             .session
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        harness.review.keep(DOC_ID, &session, Some(change_id), None);
+        harness
+            .review
+            .with_review_mut(|review| review.keep(DOC_ID, &session, target));
     }
     assert_eq!(harness.waiting(), 0);
     assert_eq!(harness.history_size(), steps);
     assert_eq!(harness.text_at(0), "changed by Claude Code");
-
-    let after_keep = {
-        let session = harness
-            .api
-            .session
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        harness.review.turns(DOC_ID, &session)
-    };
-    assert_eq!(after_keep[0].changes[0].waiting, 0);
-}
-
-#[test]
-fn the_main_windows_line_editor_tells_the_review_its_line_changed() {
-    let review = ReviewController::new();
-    let notifications = Arc::new(AtomicUsize::new(0));
-    let counter = Arc::clone(&notifications);
-    let subscription = review.subscribe_current_changed(move || {
-        counter.fetch_add(1, Ordering::SeqCst);
-    });
-
-    review.notify_current_changed();
-    assert_eq!(notifications.load(Ordering::SeqCst), 1);
-
-    drop(subscription);
-    review.notify_current_changed();
-    assert_eq!(notifications.load(Ordering::SeqCst), 1);
+    assert_eq!(harness.only_change().id, change.id);
 }
 
 #[test]
 fn undo_in_the_review_panel_puts_the_line_back_as_one_step() {
     let mut harness = McpReviewHarness::new("undo");
     assert!(harness.agent_writes("changed by Claude Code"));
-    let change = harness.waiting_change();
-    assert_ne!(change, 0);
+    let target = ReviewTarget {
+        change: Some(harness.only_change().id),
+        ..ReviewTarget::default()
+    };
     let steps = harness.history_size();
 
     let undone = {
@@ -350,7 +318,7 @@ fn undo_in_the_review_panel_puts_the_line_back_as_one_step() {
             .unwrap_or_else(|e| e.into_inner());
         harness
             .review
-            .undo(DOC_ID, &mut session, Some(change), None, false)
+            .with_review_mut(|review| review.undo(DOC_ID, &mut session, target, false))
             .expect("undo review change")
     };
     assert!(undone);

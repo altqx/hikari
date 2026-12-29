@@ -31,7 +31,6 @@ pub enum SourceError {
     InvalidInput,
     Unsupported,
     Cancelled,
-    Stale,
     Busy,
     HelperLost,
     MissingDependency,
@@ -120,46 +119,6 @@ pub struct BlockRead {
 pub struct DisplayAudioOpened {
     pub info: AudioInfo,
     pub new_index: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct IndexRequest {
-    pub audio_track: i32,
-    pub index_file: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct SourceTimeline {
-    pub track: i32,
-    pub fps_numerator: i64,
-    pub fps_denominator: i64,
-    pub time_base_numerator: i64,
-    pub time_base_denominator: i64,
-    pub pts: Vec<i64>,
-    pub first_audio_track: i32,
-    pub audio_tracks: Vec<i32>,
-    pub keyframes: Vec<i32>,
-    pub new_index: bool,
-    pub handoff_index_file: String,
-    pub width: i32,
-    pub height: i32,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct PcmStream {
-    pub start: i64,
-    pub count: i64,
-    pub sample_rate: i32,
-    pub channels: i32,
-    pub total_frames: i64,
-}
-
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct PcmChunk {
-    pub frame: i64,
-    pub count: i64,
-    pub end: bool,
-    pub samples: Vec<f32>,
 }
 
 pub type ProgressCallback = Box<dyn FnMut(i64, i64) + Send>;

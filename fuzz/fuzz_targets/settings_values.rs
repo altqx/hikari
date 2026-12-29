@@ -1,6 +1,6 @@
 #![no_main]
 
-use hikari_settings::{SettingType, SettingValue, convert, parse_colour, parse_integer};
+use hikari_settings::{SettingType, SettingValue, convert, parse_integer};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|bytes: &[u8]| {
@@ -9,10 +9,6 @@ fuzz_target!(|bytes: &[u8]| {
     };
     if let Some(n) = parse_integer(text) {
         assert_eq!(parse_integer(&n.to_string()), Some(n));
-    }
-    if let Some(argb) = parse_colour(text) {
-        let rgba = format!("#{:06X}{:02X}", argb & 0xFF_FFFF, argb >> 24);
-        assert_eq!(parse_colour(&rgba), Some(argb));
     }
     let single = SettingValue::Text(text.to_owned());
     let list = SettingValue::List(text.split(',').map(str::to_owned).collect());

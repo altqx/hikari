@@ -63,7 +63,6 @@ impl Tone {
     }
 }
 
-/// Body of the "AI components" section on the AI settings page.
 pub struct AiComponentSectionView {
     features: AiFeatures,
     activity: Arc<ComponentActivity>,
@@ -75,7 +74,6 @@ pub struct AiComponentSectionView {
 }
 
 impl AiComponentSectionView {
-    /// Creates the section body and subscribes to sidecar, locale, and settings changes.
     pub fn new(features: AiFeatures, cx: &mut Context<Self>) -> Self {
         let activity = features.component_activity();
         let snapshot = features.component_snapshot().unwrap_or_default();
@@ -148,12 +146,10 @@ impl AiComponentSectionView {
         }
     }
 
-    /// Reports whether the AI components section should be shown.
     pub fn present(&self, _cx: &App) -> bool {
         self.features.on() && self.snapshot.present
     }
 
-    /// Opens the `ai-channel` release notes page in the system browser.
     pub fn open_whats_new(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         cx.open_url(WHATS_NEW_URL);
     }

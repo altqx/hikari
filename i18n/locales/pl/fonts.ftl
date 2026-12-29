@@ -8,8 +8,6 @@ fonts-manage = Zarządzaj
 
 fonts-manages-font-catalogues = Zarządza katalogami czcionek
 
-fonts-filter = Filtruj
-
 fonts-filters-fonts-to-those-containing = Filtruje czcionki zawierające te znaki
 
 fonts-add-fonts-from-subtitles-970d76e0 = Dodaj czcionki z napisów
@@ -28,15 +26,11 @@ fonts-enter-a-name-for-the = Wpisz nazwę katalogu.
 
 fonts-already-exists = „{ $arg1 }” już istnieje.
 
-fonts-rename-font-catalogue = Zmień nazwę katalogu czcionek
-
 fonts-a-catalogue-named-already-exists = Katalog o nazwie „{ $arg1 }” już istnieje.
 
 fonts-merge-adds-the-fonts-of = Scalenie dodaje do niego czcionki z „{ $arg1 }”. Zamiana najpierw usuwa istniejący katalog „{ $arg2 }”.
 
 fonts-replace = Zamień
-
-fonts-delete-font-catalogue = Usuń katalog czcionek
 
 fonts-delete-the-catalogue = Usunąć katalog „{ $arg1 }”?
 
@@ -134,10 +128,6 @@ fonts-load-from-a-file = Wczytaj z pliku
 
 fonts-this-project = Ten projekt
 
-fonts-copy-to-yours = Kopiuj do Twoich
-
-fonts-move-to-yours = Przenieś do Twoich
-
 fonts-hidden-by-the-project-s-bf5db5f2 = { $arg1 }, przysłonięty przez kopię projektu
 
 fonts-hidden-by-the-project-s-122192d4 = Zastąpiony przez kopię projektu. Skopiuj go do projektu, aby użyć go tutaj.
@@ -175,10 +165,6 @@ fonts-ok = OK
 fonts-cancel = Anuluj
 
 fonts-merge = Scal
-
-fonts-copy-to-project = Kopiuj do projektu
-
-fonts-move-to-project = Przenieś do projektu
 
 fonts-choose-font-catalogue-file = Wybierz plik katalogu czcionek
 
@@ -467,8 +453,6 @@ fonts-selected-text = Zaznaczony tekst
 
 fonts-line-text = Tekst linijki
 
-fonts-style-editor-sample = Próbka edytora stylów
-
 fonts-no-catalogues-yet = Brak katalogów
 
 fonts-new-catalogue-90b076cb = Nowy katalog…
@@ -492,8 +476,6 @@ fonts-no-font-answers-this-name = Nie znaleziono pasującej czcionki.
 fonts-all-fonts = Wszystkie czcionki
 
 fonts-without-catalogue = Bez katalogu
-
-fonts-autosave = Autozapis
 
 fonts-cannot-load-external-font-folder = Nie udało się wczytać zewnętrznego folderu czcionek
 
@@ -531,8 +513,6 @@ fonts-characters-were-drawn-by-the = Znaki „{ $arg1 }” użyły czcionki zast
 
 fonts-cannot-get-the-contents-of = Nie udało się odczytać czcionki „{ $arg1 }”.
 
-fonts-cannot-open-file = Nie udało się otworzyć pliku „{ $arg1 }”.
-
 fonts-cannot-find-font-in-fonts = Nie udało się znaleźć czcionki „{ $arg1 }” w folderze Fonts.
 
 fonts-cannot-copy-font = Nie udało się skopiować czcionki „{ $arg1 }”.
@@ -561,10 +541,6 @@ fonts-no-subtitles-loaded-load-subtitles = Brak wczytanych napisów. Otwórz pli
 fonts-fonts-67d15136 = Fonts
 
 fonts-the-save-path-is-not = Nieprawidłowa ścieżka zapisu.
-
-fonts-the-zip-file-already-exists = Plik zip już istnieje. Zastąpić go?
-
-fonts-confirmation = Potwierdzenie
 
 fonts-found-font-56a2f6c0 = Znaleziono czcionkę „{ $arg1 }”
 
@@ -649,18 +625,6 @@ fonts-cannot-retrieve-the-font-file = Nie udało się odczytać nazw i rozmiaró
 
 fonts-retrieved-sizes-and-names-of = Przeskanowano { $arg1 } czcionek w { $arg2 } ms.
 
-fonts-ready-to-attach-to-0c8b5b40 = Gotowe do załączenia { $arg1 } do „{ $arg2 }”.
-
-fonts-ready-to-add-to-the = Gotowe do dodania { $arg1 } do archiwum „{ $arg2 }”.
-
-fonts-ready-to-link-into-fc55a28b = Gotowe do dowiązania { $arg1 } w „{ $arg2 }”.
-
-fonts-ready-to-copy-to-590a50b5 = Gotowe do skopiowania { $arg1 } do „{ $arg2 }”.
-
-fonts-this-collection-is-incomplete-it-82a528b0 = Ta kolekcja jest niekompletna. Potwierdź, aby załączyć ją mimo to.
-
-fonts-this-collection-is-incomplete-it-4b1c8a9f = Ta kolekcja jest niekompletna. Potwierdź, aby zapisać ją mimo to (wynik zostanie oznaczony jako niekompletny).
-
 fonts-is-already-attached-and-was = Zachowano istniejący załącznik „{ $arg1 }”.
 
 fonts-already-exists-in-the-folder = Zachowano istniejący plik „{ $arg1 }”.
@@ -676,10 +640,6 @@ fonts-this-video-is-not-an = To wideo nie jest plikiem MKV.
 fonts-cannot-open-mkv-file = Nie udało się otworzyć pliku MKV
 
 fonts-loaded-mkv-file-does-not = Wczytany plik MKV nie ma załączonych czcionek.
-
-fonts-font-named = Czcionka o nazwie „{ $arg1 }”.
-
-fonts-no-folder = (brak folderu)
 
 fonts-saved-a-font-named = Zapisano czcionkę „{ $arg1 }”.
 

@@ -14,8 +14,6 @@ pub const TOOLTIP_DELAY: Duration = Duration::ZERO;
 const TOOLTIP_GAP: f32 = 3.0;
 const TOOLTIP_MARGIN: f32 = 6.0;
 
-/// Fusion's tool tip: panel colour, 1 px text-coloured border, 6 px padding, 1 px drop shadow,
-/// centred 3 px above the control and flipped below it when there is no room.
 struct ToolTip {
     content: Content,
     anchor: Rc<Cell<Option<Bounds<Pixels>>>>,

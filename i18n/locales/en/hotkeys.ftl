@@ -50,12 +50,6 @@ hotkeys-quick-fix = Quick fix
 
 hotkeys-repeat-last-ai-action = Repeat last AI action
 
-hotkeys-this-shortcut-already-exists-for = This shortcut is already assigned to “{ $arg1 }”.
-
-hotkeys-this-shortcut-already-exists-in-ac18e018 = This shortcut is already assigned to “{ $arg1 }” in other windows.
-
-hotkeys-this-shortcut-already-exists-in-4ef15eff = This shortcut is already assigned to “{ $arg1 }” in another window.
-
 hotkeys-exit = Exit
 
 hotkeys-the-shortcut-of-view-all = Removed shortcut { $arg1 } for “View all”. View arrangements are retired; use the layout switcher instead.
@@ -1083,8 +1077,6 @@ hotkeys-group-visual-tools = Visual tools
 hotkeys-group-vector-clip-tools = Vector clip tools
 
 hotkeys-group-navigation = Navigation
-
-hotkeys-group-macros-and-plugins = Macros and plugins
 
 hotkeys-increase-text-size = Increase text size
 

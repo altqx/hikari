@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
@@ -28,8 +27,6 @@ use crate::{tr_cx, tr_fmt_cx};
 
 const LOCK_TOAST_TTL: Duration = Duration::from_secs(6);
 
-pub type HonyaLockCb = Arc<dyn Fn(&HonyaBibleEntry, &mut App) + Send + Sync>;
-
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum BibleFilter {
     #[default]
@@ -44,7 +41,6 @@ pub struct HonyaBibleDrawerState {
     open: bool,
     user_toggled: bool,
     filter: BibleFilter,
-    lock_cb: Option<HonyaLockCb>,
     project_terms: Vec<HonyaBibleEntry>,
     project_characters: Vec<HonyaCharacterEntry>,
 }
@@ -55,7 +51,6 @@ impl HonyaBibleDrawerState {
             open,
             user_toggled: false,
             filter: BibleFilter::All,
-            lock_cb: None,
             project_terms: Vec::new(),
             project_characters: Vec::new(),
         }
@@ -63,14 +58,6 @@ impl HonyaBibleDrawerState {
 
     pub fn is_open(&self) -> bool {
         self.open
-    }
-
-    pub fn set_open(&mut self, open: bool) {
-        self.open = open;
-    }
-
-    pub fn user_toggled(&self) -> bool {
-        self.user_toggled
     }
 
     pub fn sync_default_open_for_studio(&mut self, is_studio: bool) -> bool {
@@ -103,17 +90,13 @@ impl HonyaBibleDrawerState {
         self.filter = filter;
     }
 
-    pub fn set_lock_callback(&mut self, cb: HonyaLockCb) {
-        self.lock_cb = Some(cb);
-    }
-
     pub fn lock_term(
         &mut self,
         controller: &AgentController,
         swarm_id: &str,
         entry: &HonyaBibleEntry,
         cx: &mut App,
-    ) -> HonyaBibleEntry {
+    ) {
         let mut locked = entry.clone();
         locked.policy = HonyaTermPolicy::Locked;
         locked.conflict = false;
@@ -131,34 +114,14 @@ impl HonyaBibleDrawerState {
                 host.push(ToastLevel::Warning, message, Some(LOCK_TOAST_TTL), cx);
             });
         }
-        if let Some(cb) = &self.lock_cb {
-            cb(&locked, cx);
-        }
-        locked
     }
 
     pub fn merged_entries_cached(
         &self,
         snapshot: &SwarmSnapshot,
     ) -> (Vec<HonyaBibleEntry>, Vec<HonyaCharacterEntry>) {
-        Self::merge_entries(&self.project_terms, &self.project_characters, snapshot)
-    }
-
-    pub fn merged_entries(
-        controller: &AgentController,
-        snapshot: &SwarmSnapshot,
-    ) -> (Vec<HonyaBibleEntry>, Vec<HonyaCharacterEntry>) {
-        let (project_terms, project_chars) = controller.read_project_honya_bible();
-        Self::merge_entries(&project_terms, &project_chars, snapshot)
-    }
-
-    fn merge_entries(
-        project_terms: &[HonyaBibleEntry],
-        project_chars: &[HonyaCharacterEntry],
-        snapshot: &SwarmSnapshot,
-    ) -> (Vec<HonyaBibleEntry>, Vec<HonyaCharacterEntry>) {
         let mut by_term: BTreeMap<String, HonyaBibleEntry> = BTreeMap::new();
-        for entry in project_terms {
+        for entry in &self.project_terms {
             by_term.insert(entry.term.clone(), entry.clone());
         }
         for entry in &snapshot.honya_bible {
@@ -172,7 +135,7 @@ impl HonyaBibleDrawerState {
         });
 
         let mut by_char: BTreeMap<String, HonyaCharacterEntry> = BTreeMap::new();
-        for ch in project_chars {
+        for ch in &self.project_characters {
             by_char.insert(ch.name.clone(), ch.clone());
         }
         for ch in &snapshot.honya_characters {

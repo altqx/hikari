@@ -11,7 +11,6 @@ use hikari_hss::{
 use hikari_subtitle::LineId;
 use std::collections::{HashMap, HashSet};
 
-/// The copies of each original, in the order they were made.
 type Copies = HashMap<HssId, Vec<HssId>>;
 
 fn sources_of(block: &HssBlock) -> &[HssId] {
@@ -26,7 +25,6 @@ fn effect_sources(hss: &HssDocument) -> HashSet<&HssId> {
     hss.blocks.iter().flat_map(sources_of).collect()
 }
 
-/// The sources of each copy of a whole effect: every source was copied as often. Else the copies join the block itself.
 fn whole_copies(effect: &EffectBlock, copies: &Copies) -> Option<Vec<Vec<HssId>>> {
     let made = effect.sources.iter().map(|source| copies.get(source));
     let made: Vec<&Vec<HssId>> = made.collect::<Option<_>>()?;
@@ -45,7 +43,6 @@ fn with_copies(sources: &mut Vec<HssId>, copies: &Copies) {
     }
 }
 
-/// Keeps the blocks that are about Lines right after an edit of them: see [`hikari_subtitle::NativeFormat::follow`].
 pub(crate) fn follow(before: &SubtitleDocument, after: &mut SubtitleDocument) -> bool {
     follow_effects(before, after) && follow_changes(before, after) && join_parts(before, after)
 }

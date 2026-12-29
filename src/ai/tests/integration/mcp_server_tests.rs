@@ -1,8 +1,4 @@
-#![forbid(unsafe_code)]
-
-use hikari_ai::mcp_bridge::{
-    McpBridgeConfig, relay_http_with_config, relay_local, relay_local_with_config,
-};
+use hikari_ai::mcp_bridge::{McpBridgeConfig, relay_http_with_config, relay_local_with_config};
 use hikari_ai::mcp_server::*;
 #[cfg(unix)]
 use hikari_ai::sandbox::{AgentPipe, PipeConnection};
@@ -224,7 +220,8 @@ fn every_message_an_agent_sends_at_once_is_answered() {
     };
     let messages = [list(1), list(2), list(3)].join("\n") + "\n";
     let mut answers = Vec::new();
-    relay_local(&endpoint, Cursor::new(messages), &mut answers).unwrap();
+    let config = McpBridgeConfig::default();
+    relay_local_with_config(&endpoint, &config, Cursor::new(messages), &mut answers).unwrap();
     let answered: BTreeSet<i64> = String::from_utf8(answers)
         .unwrap()
         .lines()
@@ -262,8 +259,6 @@ mod agent_pipe {
     use std::sync::Weak;
     use std::sync::mpsc::{Receiver, Sender, channel};
 
-    /// Stands in for the Windows pipe: hands out the connections of `clients` in turn, each from
-    /// the process id beside it.
     struct SocketPipe {
         clients: Mutex<Option<Receiver<(u32, UnixStream)>>>,
         open: Mutex<Weak<UnixStream>>,

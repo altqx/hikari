@@ -26,6 +26,7 @@ use hikari_visual_tools::{
     SourceGeometry, TextOnPathTool, VideoView, VisualHost, VisualTool,
 };
 
+#[derive(Default)]
 struct Options {
     out: PathBuf,
     reference_hosts: Option<PathBuf>,
@@ -167,43 +168,23 @@ fn text_on_path_document() -> SubtitleDocument {
 }
 
 fn parse_options() -> Result<Options, String> {
-    let mut out = None;
-    let mut reference_hosts = None;
-    let mut only = None;
-    let mut filter = None;
-    let mut quick = false;
-    let mut list = false;
+    let mut opts = Options::default();
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--out" => out = args.next().map(PathBuf::from),
-            "--reference-hosts" => reference_hosts = args.next().map(PathBuf::from),
-            "--only" => only = args.next(),
-            "--filter" => filter = args.next(),
-            "--quick" => quick = true,
-            "--list" => list = true,
+            "--out" => opts.out = args.next().map(PathBuf::from).unwrap_or_default(),
+            "--reference-hosts" => opts.reference_hosts = args.next().map(PathBuf::from),
+            "--only" => opts.only = args.next(),
+            "--filter" => opts.filter = args.next(),
+            "--quick" => opts.quick = true,
+            "--list" => opts.list = true,
             _ => return Err(USAGE.to_owned()),
         }
     }
-    if list {
-        return Ok(Options {
-            out: PathBuf::new(),
-            reference_hosts,
-            only,
-            filter,
-            quick,
-            list,
-        });
+    if opts.out.as_os_str().is_empty() && !opts.list {
+        return Err(USAGE.to_owned());
     }
-    let out = out.ok_or_else(|| USAGE.to_owned())?;
-    Ok(Options {
-        out,
-        reference_hosts,
-        only,
-        filter,
-        quick,
-        list,
-    })
+    Ok(opts)
 }
 
 fn spec_for(name: &str, quick: bool) -> BenchSpec {
@@ -259,7 +240,7 @@ fn make_api_bench_ass(lines: usize) -> Vec<u8> {
     s.into_bytes()
 }
 
-fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
+fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, Box<dyn std::error::Error>> {
     let mut results = Vec::new();
 
     if selected(opts, "core.ass_load.50k_lines") || selected(opts, "core.ass_save.50k_lines") {
@@ -269,8 +250,7 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
                 let loaded = load_ass(&script);
                 assert_eq!(loaded.document.lines().count(), 50_000);
                 loaded
-            })
-            .map_err(|e| e.to_string())?;
+            })?;
             results.push(res);
         }
         if selected(opts, "core.ass_save.50k_lines") {
@@ -280,8 +260,7 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
                 let out = encode_ass(&doc, SaveOptions::default());
                 assert_eq!(out.len(), expected_len);
                 out
-            })
-            .map_err(|e| e.to_string())?;
+            })?;
             results.push(res);
         }
     }
@@ -300,8 +279,7 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
                 assert!(!out.is_empty());
                 out
             },
-        )
-        .map_err(|e| e.to_string())?;
+        )?;
         results.push(res);
     }
 
@@ -322,8 +300,7 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
                 }
                 sum
             },
-        )
-        .map_err(|e| e.to_string())?;
+        )?;
         results.push(res);
     }
 
@@ -367,8 +344,7 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
                     assert_eq!(plan.lines.len(), LINES);
                     plan
                 },
-            )
-            .map_err(|e| e.to_string())?;
+            )?;
             results.push(res);
         }
 
@@ -387,8 +363,7 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
                     assert!(!plan.lines.is_empty());
                     plan
                 },
-            )
-            .map_err(|e| e.to_string())?;
+            )?;
             results.push(res);
         }
     }
@@ -402,8 +377,7 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
                 resize_subtitles(&mut doc, 1.5, 1.5, false, None, Edges::default());
                 doc
             },
-        )
-        .map_err(|e| e.to_string())?;
+        )?;
         results.push(res);
     }
 
@@ -416,17 +390,16 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
                 resize_subtitles(&mut doc, 1.5, 1.5, false, None, Edges::default());
                 doc
             },
-        )
-        .map_err(|e| e.to_string())?;
+        )?;
         results.push(res);
     }
 
     if selected(opts, "application.keyframes.open_50mib_x264_stats") {
         let dir = std::env::temp_dir().join(format!("hikari-perf-kf-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(&dir)?;
         let path = dir.join("x264_2pass.log.stats");
         let stats = x264_stats(50 * 1024 * 1024);
-        std::fs::write(&path, &stats).map_err(|e| e.to_string())?;
+        std::fs::write(&path, &stats)?;
         let res = run_bench(
             &spec_for("application.keyframes.open_50mib_x264_stats", opts.quick),
             || {
@@ -434,8 +407,7 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
                 assert!(!frames.is_empty());
                 frames
             },
-        )
-        .map_err(|e| e.to_string())?;
+        )?;
         let _ = std::fs::remove_dir_all(&dir);
         results.push(res);
     }
@@ -449,8 +421,7 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
                 let out = hikari_base64::encode(&raw);
                 assert_eq!(out.len(), encoded_len);
                 out
-            })
-            .map_err(|e| e.to_string())?;
+            })?;
             results.push(res);
         }
         if selected(opts, "api.base64.decode.4m") {
@@ -460,8 +431,7 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
                 let out = hikari_base64::decode(encoded_bytes).expect("valid base64");
                 assert_eq!(out.len(), raw_len);
                 out
-            })
-            .map_err(|e| e.to_string())?;
+            })?;
             results.push(res);
         }
     }
@@ -507,12 +477,11 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
                 || {
                     select_all = !select_all;
                     let next = if select_all { all.clone() } else { one.clone() };
-                    let changed = model.set_selection(next, one.active);
+                    model.set_selection(next, one.active);
                     shown.sync(&model);
-                    changed.changed_runs.len()
+                    model.selection().selected.len()
                 },
-            )
-            .map_err(|e| e.to_string())?;
+            )?;
             results.push(res);
         }
 
@@ -526,8 +495,7 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
                     shown.sync(&model);
                     model.run_marks_generation()
                 },
-            )
-            .map_err(|e| e.to_string())?;
+            )?;
             results.push(res);
         }
 
@@ -584,8 +552,7 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
                     sh.sync(m);
                     m.row_count()
                 },
-            )
-            .map_err(|e| e.to_string())?;
+            )?;
             results.push(res);
         }
     }
@@ -607,19 +574,16 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
         for i in 0..20 {
             let plugin_dir = dir.join(format!("plugin-{i}"));
             let i18n = plugin_dir.join("i18n");
-            std::fs::create_dir_all(&i18n).map_err(|e| e.to_string())?;
+            std::fs::create_dir_all(&i18n)?;
             std::fs::write(
                 i18n.join("en.json"),
                 r#"{"name": "Bench", "desc": "Benchmark plugin", "cmd": "Run bench"}"#,
-            )
-            .map_err(|e| e.to_string())?;
+            )?;
             std::fs::write(
                 i18n.join("pl.json"),
                 r#"{"name": "Test", "cmd": "Uruchom"}"#,
-            )
-            .map_err(|e| e.to_string())?;
-            std::fs::write(i18n.join("pl_PL.json"), r#"{"desc": "Wtyczka testowa"}"#)
-                .map_err(|e| e.to_string())?;
+            )?;
+            std::fs::write(i18n.join("pl_PL.json"), r#"{"desc": "Wtyczka testowa"}"#)?;
             folders.push(plugin_dir);
         }
         let base = hikari_plugin_protocol::parse_manifest(BENCH_MANIFEST, 1)
@@ -630,8 +594,7 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
                 hikari_plugin_protocol::localize_in(&mut copy, folder, "pl_PL");
                 assert_eq!(copy.name, "Test");
             }
-        })
-        .map_err(|e| e.to_string())?;
+        })?;
         let _ = std::fs::remove_dir_all(&dir);
         results.push(res);
     }
@@ -656,8 +619,7 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
                     assert!(api.granted_path("bench.plugin", &handles[idx]).is_some());
                 }
             },
-        )
-        .map_err(|e| e.to_string())?;
+        )?;
         results.push(res);
     }
 
@@ -695,7 +657,7 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
         let mut tool = TextOnPathTool::new();
         tool.selected(&mut host);
         if !tool.set_option("mode0", 1, &mut host) {
-            return Err("TextOnPathTool failed to enter mode0".to_owned());
+            return Err("TextOnPathTool failed to enter mode0".into());
         }
         let mut ops = 0u64;
         let mut measure_calls = 0u64;
@@ -750,8 +712,7 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
             measure_calls += host.measurer.calls.load(Ordering::Relaxed) - before;
             ops += 1;
             tool.line_count()
-        })
-        .map_err(|e| e.to_string())?;
+        })?;
         res.observations.insert(
             "measureCallsPerOp".to_owned(),
             if ops > 0 {
@@ -770,22 +731,20 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
         let mine = dir.join("mine");
         let project = dir.join("project");
         let skill = project.join(".hikari").join("skills").join("bench-skill");
-        std::fs::create_dir_all(&mine).map_err(|e| e.to_string())?;
-        std::fs::create_dir_all(&skill).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(&mine)?;
+        std::fs::create_dir_all(&skill)?;
         std::fs::write(
             skill.join("SKILL.md"),
             "---\ndescription: Bench skill.\n---\nBody text.\n",
-        )
-        .map_err(|e| e.to_string())?;
+        )?;
         for d in 0..9 {
             let sub = skill.join(format!("d{d}"));
-            std::fs::create_dir_all(&sub).map_err(|e| e.to_string())?;
+            std::fs::create_dir_all(&sub)?;
             for f in 0..10 {
                 std::fs::write(
                     sub.join(format!("f{f}.md")),
                     format!("Reference text {}", d * 10 + f),
-                )
-                .map_err(|e| e.to_string())?;
+                )?;
             }
         }
         let tiers = hikari_api::SkillTiers::new(mine);
@@ -802,8 +761,7 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
                         .expect("reads SKILL.md");
                     assert!(!got.is_empty());
                 }
-            })
-            .map_err(|e| e.to_string())?;
+            })?;
             results.push(res);
         }
         if selected(opts, "api.skills.read.nested_file") {
@@ -814,8 +772,7 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
                         .expect("reads nested skill file");
                     assert!(!got.is_empty());
                 }
-            })
-            .map_err(|e| e.to_string())?;
+            })?;
             results.push(res);
         }
         let _ = std::fs::remove_dir_all(&dir);
@@ -828,15 +785,13 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
         for s in 0..20 {
             let skill = dir.join(format!("skill-{}", 100 + s));
             let refs = skill.join("refs");
-            std::fs::create_dir_all(&refs).map_err(|e| e.to_string())?;
+            std::fs::create_dir_all(&refs)?;
             std::fs::write(
                 skill.join("SKILL.md"),
                 "---\ndescription: Listed skill.\n---\n",
-            )
-            .map_err(|e| e.to_string())?;
+            )?;
             for f in 0..50 {
-                std::fs::write(refs.join(format!("doc-{}.md", 100 + f)), "doc")
-                    .map_err(|e| e.to_string())?;
+                std::fs::write(refs.join(format!("doc-{}.md", 100 + f)), "doc")?;
             }
         }
         let folder = hikari_api::FolderSkills::new(dir.clone(), hikari_api::SkillOrigin::Mine);
@@ -844,8 +799,7 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
             let listed = folder.skills();
             assert_eq!(listed.len(), 20);
             listed
-        })
-        .map_err(|e| e.to_string())?;
+        })?;
         let _ = std::fs::remove_dir_all(&dir);
         results.push(res);
     }
@@ -922,19 +876,20 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
             session,
         };
         let mut api = hikari_api::Api::new();
-        let bytes_seen = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let fields_seen = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         for s in 0..3 {
             let caller = hikari_api::Caller {
                 id: format!("plugin:sub-{s}"),
                 all_documents: true,
                 ..Default::default()
             };
-            let counter = std::sync::Arc::clone(&bytes_seen);
+            let counter = std::sync::Arc::clone(&fields_seen);
             api.subscribe(
                 &caller,
                 ["document.changed".to_owned()],
                 Box::new(move |ev| {
-                    counter.fetch_add(ev.dumped().len(), std::sync::atomic::Ordering::Relaxed);
+                    let fields = ev.data().as_object().map_or(0, |data| data.len());
+                    counter.fetch_add(fields, std::sync::atomic::Ordering::Relaxed);
                 }),
             );
         }
@@ -948,9 +903,8 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
                 };
                 api.document_changed(&mut host, doc_id);
             },
-        )
-        .map_err(|e| e.to_string())?;
-        assert!(bytes_seen.load(std::sync::atomic::Ordering::Relaxed) > 0);
+        )?;
+        assert!(fields_seen.load(std::sync::atomic::Ordering::Relaxed) > 0);
         results.push(res);
     }
 
@@ -985,8 +939,7 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
             tick += 1;
             assert!(doc.replace_line(hikari_subtitle::SharedLine::new(updated)));
             problems.refresh(doc_id.0, &doc)
-        })
-        .map_err(|e| e.to_string())?;
+        })?;
         results.push(res);
     }
 
@@ -1085,8 +1038,7 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
                     assert_eq!(val["problems"].as_array().unwrap().len(), 5_000);
                     val
                 },
-            )
-            .map_err(|e| e.to_string())?;
+            )?;
             results.push(res);
         }
 
@@ -1126,8 +1078,7 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
                     .expect("problems.list");
                 assert_eq!(val["problems"].as_array().unwrap().len(), 10);
                 val
-            })
-            .map_err(|e| e.to_string())?;
+            })?;
             results.push(res);
         }
     }
@@ -1153,13 +1104,12 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
                     .expect("api.version");
                 std::hint::black_box(val);
             }
-        })
-        .map_err(|e| e.to_string())?;
+        })?;
         results.push(res);
     }
 
     if results.is_empty() {
-        return Err("no workloads matched selection".to_owned());
+        return Err("no workloads matched selection".into());
     }
     Ok(results)
 }

@@ -69,10 +69,6 @@ impl AutomationRegistry {
         }
     }
 
-    pub fn remove_script(&mut self, path: &str) {
-        self.scripts.retain(|s| s.path != path);
-    }
-
     pub fn replace(&mut self, scripts: Vec<RegisteredScript>) {
         self.scripts = scripts;
     }

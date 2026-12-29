@@ -25,13 +25,8 @@ pub enum DiffRun {
     Added,
 }
 
-/// The before → now word diff as one string with styled runs: removed words keep their place.
-pub fn word_diff_runs(before: &str, now: &str) -> (String, Vec<(Range<usize>, DiffRun)>) {
-    compute_word_diff_runs(before, now)
-}
-
 fn diff_text(before: &str, now: &str, danger: Colour, success: Colour) -> StyledText {
-    let (text, runs) = word_diff_runs(before, now);
+    let (text, runs) = compute_word_diff_runs(before, now);
     let highlights: Vec<(Range<usize>, HighlightStyle)> = runs
         .into_iter()
         .filter_map(|(range, kind)| match kind {

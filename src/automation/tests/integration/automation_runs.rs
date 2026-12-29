@@ -42,19 +42,12 @@ fn output_continues_the_open_line() {
     runs.set_clock(move || now_c.get());
 
     let id = runs.begin("Macro", "a.lua", "e.ass");
+    runs.append(id, "one", RunLineLevel::Debug(2));
+    now.set(1208);
+    runs.append(id, " two\nthree\n", RunLineLevel::Unlevelled);
+    runs.append(id, "\n", RunLineLevel::Unlevelled);
     let mut lines = AutomationRunLines::new();
     lines.set_run(&runs, id);
-
-    if let Some(delta) = runs.append(id, "one", RunLineLevel::Debug(2)) {
-        lines.on_lines_added(&runs, delta);
-    }
-    now.set(1208);
-    if let Some(delta) = runs.append(id, " two\nthree\n", RunLineLevel::Unlevelled) {
-        lines.on_lines_added(&runs, delta);
-    }
-    if let Some(delta) = runs.append(id, "\n", RunLineLevel::Unlevelled) {
-        lines.on_lines_added(&runs, delta);
-    }
 
     assert_eq!(lines.texts(&runs), vec!["one two", "three", ""]);
     let first = lines.line_at(&runs, 0).unwrap();
@@ -64,6 +57,12 @@ fn output_continues_the_open_line() {
     assert_eq!(AutomationRuns::elapsed_text(second.elapsed_ms), "0:01.208");
     assert_eq!(AutomationRuns::level_name(first.level), "warning");
     assert_eq!(runs.run(id).unwrap().lines.len(), 3);
+    assert_eq!(lines.shown_text(&runs), "[warning] one two\nthree\n\n");
+    lines.set_times(true);
+    assert_eq!(
+        lines.shown_text(&runs),
+        "0:00.000 [warning] one two\n0:01.208 three\n0:01.208 \n"
+    );
 }
 
 #[test]
@@ -71,23 +70,19 @@ fn a_continued_line_follows_the_filter() {
     let mut runs = AutomationRuns::new();
     let id = runs.begin("Macro", "a.lua", "");
     let mut lines = AutomationRunLines::new();
-    lines.set_run(&runs, id);
     lines.set_filter_text(&runs, "needle");
 
-    if let Some(delta) = runs.append(id, "hay ", RunLineLevel::Unlevelled) {
-        lines.on_lines_added(&runs, delta);
-    }
+    assert!(runs.append(id, "hay ", RunLineLevel::Unlevelled));
+    lines.set_run(&runs, id);
     assert_eq!(lines.count(), 0);
 
-    if let Some(delta) = runs.append(id, "needle\n", RunLineLevel::Unlevelled) {
-        lines.on_lines_added(&runs, delta);
-    }
+    assert!(runs.append(id, "needle\n", RunLineLevel::Unlevelled));
+    lines.set_run(&runs, id);
     assert_eq!(lines.texts(&runs), vec!["hay needle"]);
 
     lines.set_filter_text(&runs, "hay");
-    if let Some(delta) = runs.append(id, "more", RunLineLevel::Unlevelled) {
-        lines.on_lines_added(&runs, delta);
-    }
+    assert!(runs.append(id, "more", RunLineLevel::Unlevelled));
+    lines.set_run(&runs, id);
     assert_eq!(lines.texts(&runs), vec!["hay needle"]);
 }
 
@@ -213,15 +208,12 @@ fn the_session_keeps_twenty_runs_and_never_the_running_one() {
     }
     assert_eq!(runs.count(), AutomationRuns::KEPT);
     assert!(runs.run(first).is_some());
-    assert_eq!(runs.take_removed_ids().len(), 4);
     assert_eq!(runs.run_at(0).unwrap().macro_name, "Short");
 
+    let newest = runs.id_at(0);
+    assert_eq!(runs.clear().len(), AutomationRuns::KEPT - 1);
     let mut lines = AutomationRunLines::new();
-    lines.set_run(&runs, runs.id_at(0));
-    let cleared = runs.clear();
-    for id in cleared {
-        lines.on_run_removed(&runs, id);
-    }
+    lines.set_run(&runs, newest);
     assert_eq!(runs.count(), 1);
     assert_eq!(runs.id_at(0), first);
     assert_eq!(lines.count(), 0);

@@ -19,6 +19,7 @@ use std::time::Duration;
 struct PreviewHarness {
     runner: KaraokePreviewRunner,
     asked: Arc<Mutex<Vec<HostService>>>,
+    ready_changes: mpsc::Receiver<()>,
 }
 
 impl PreviewHarness {
@@ -30,8 +31,16 @@ impl PreviewHarness {
             asked_ref.lock().unwrap().push(r.service);
             reply(fake_measure_reply(&r));
         }));
+        let (ready_changed, ready_changes) = mpsc::channel();
+        runner.on_ready_changed(Arc::new(move || {
+            let _ = ready_changed.send(());
+        }));
         runner.set_script(BUILTIN_KARAOKE_TEMPLATER);
-        Self { runner, asked }
+        Self {
+            runner,
+            asked,
+            ready_changes,
+        }
     }
 
     fn preview(&self, doc: &SubtitleDocument, source: LineId) -> Option<PreviewRun> {
@@ -55,7 +64,11 @@ impl PreviewHarness {
                 let _ = tx.send(run);
             }),
         );
-        assert!(self.runner.wait_ready(Duration::from_secs(10)));
+        while !self.runner.ready() {
+            self.ready_changes
+                .recv_timeout(Duration::from_secs(10))
+                .expect("loads");
+        }
         once_started();
         rx.recv_timeout(Duration::from_secs(30)).expect("ends")
     }

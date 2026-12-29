@@ -11,7 +11,6 @@ use super::AiSettingsPageView;
 use super::parts::{form_row, row, tr_arg};
 use crate::tr_cx;
 
-/// A setting the page shows but only the settings file can change.
 pub(super) struct FileSetting {
     setting: &'static str,
     label: &'static str,

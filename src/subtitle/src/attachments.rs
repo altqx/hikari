@@ -475,7 +475,6 @@ pub fn attachment_bytes<L: LineFields + Clone>(
     bytes
 }
 
-/// Whether Windows reads a file name as a device, such as `CON` or `com1.ttf`.
 #[cfg(test)]
 mod tests {
     use super::*;

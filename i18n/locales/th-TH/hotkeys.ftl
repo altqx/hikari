@@ -50,12 +50,6 @@ hotkeys-quick-fix = แก้ไขด่วน
 
 hotkeys-repeat-last-ai-action = เรียกใช้คำสั่ง AI ล่าสุดซ้ำ
 
-hotkeys-this-shortcut-already-exists-for = ปุ่มลัดนี้กำหนดไว้ให้ “{ $arg1 }” อยู่แล้ว
-
-hotkeys-this-shortcut-already-exists-in-ac18e018 = ปุ่มลัดนี้กำหนดไว้ให้ “{ $arg1 }” ในหน้าต่างอื่นอยู่แล้ว
-
-hotkeys-this-shortcut-already-exists-in-4ef15eff = ปุ่มลัดนี้กำหนดไว้ให้ “{ $arg1 }” ในอีกหน้าต่างหนึ่งอยู่แล้ว
-
 hotkeys-exit = ออก
 
 hotkeys-the-shortcut-of-view-all = นำปุ่มลัด { $arg1 } ของ “แสดงทั้งหมด” ออกแล้ว การจัดวางมุมมองถูกยกเลิก ให้ใช้ตัวสลับเค้าโครงแทน
@@ -1102,8 +1096,6 @@ hotkeys-group-visual-tools = เครื่องมือภาพ
 hotkeys-group-vector-clip-tools = เครื่องมือคลิปเวกเตอร์
 
 hotkeys-group-navigation = การนำทาง
-
-hotkeys-group-macros-and-plugins = แมโครและปลั๊กอิน
 
 hotkeys-increase-text-size = เพิ่มขนาดข้อความ
 

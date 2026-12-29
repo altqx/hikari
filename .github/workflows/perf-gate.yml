@@ -1,7 +1,5 @@
 name: perf-gate
 
-# Callgrind instruction counts of the Qt-free Rust crates (benches, Q1040, #1675). The change's own benchmarks run
-# on its parent's crates and then on its crates; a benchmark over +3 % instructions fails the job.
 on:
   pull_request:
     types: [opened, synchronize, reopened]
@@ -197,11 +195,6 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
 
-      - name: Fetch qt-final tag for perf table checks
-        run: |
-          set -euo pipefail
-          git fetch --no-tags --depth=1 origin refs/tags/qt-final:refs/tags/qt-final || true
-
       - name: Restore Cargo registry cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
@@ -212,7 +205,6 @@ jobs:
           key: cargo-v2-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'benches/Cargo.lock', 'plugin-sdk/Cargo.lock') }}
           restore-keys: |
             cargo-v2-${{ runner.os }}-
-            cargo-${{ runner.os }}-
 
       - name: Restore benches target cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -252,9 +244,7 @@ jobs:
           set -euo pipefail
           python3 -B tests/tools/callgrind_summary_tests.py
           python3 -B tests/tools/generate_perf_tests.py
-          if git rev-parse --verify qt-final >/dev/null 2>&1; then
-            python3 -B tools/rewrite/generate_perf.py --git-ref qt-final --check
-          fi
+          python3 -B tools/rewrite/generate_perf.py --check
 
       - name: Wall-clock Rust benches (observe-only vs qt-final)
         run: |
@@ -262,10 +252,8 @@ jobs:
           mkdir -p out/gungraun
           CARGO_TARGET_DIR="$RUNNER_TEMP/target-head" cargo run --manifest-path benches/Cargo.toml \
             --release --locked --bin hikari-perf-rust -- --quick --out out/gungraun/perf-rust.json
-          if git rev-parse --verify qt-final >/dev/null 2>&1; then
-            python3 -B tools/rewrite/generate_perf.py --git-ref qt-final \
-              --apply-rust out/gungraun/perf-rust.json --summary-table | tee -a "$GITHUB_STEP_SUMMARY"
-          fi
+          python3 -B tools/rewrite/generate_perf.py \
+            --apply-rust out/gungraun/perf-rust.json --summary-table | tee -a "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
@@ -301,7 +289,6 @@ jobs:
           key: cargo-v2-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'benches/Cargo.lock', 'plugin-sdk/Cargo.lock') }}
           restore-keys: |
             cargo-v2-${{ runner.os }}-
-            cargo-${{ runner.os }}-
 
       - name: Restore benches target cache
         id: perf-target

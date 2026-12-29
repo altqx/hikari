@@ -125,14 +125,11 @@ pub(crate) enum InputKind {
     Text,
 }
 
-/// What a row draws around its controls.
 pub(crate) struct RowFrame {
     pub(crate) key: String,
     pub(crate) label: SharedString,
     pub(crate) note: SharedString,
-    /// The settings "Changed" and its reset button stand for.
     pub(crate) settings: Vec<String>,
-    /// A check box in the label's place.
     pub(crate) inline: Option<AnyElement>,
     pub(crate) under: Vec<AnyElement>,
 }
@@ -180,7 +177,6 @@ pub(crate) type SaveTyped =
 pub(crate) struct RowInput {
     pub(crate) field: Entity<InputState>,
     shown: Option<String>,
-    /// The text when the field got the focus, for fields where Escape puts it back.
     pub(crate) before: Option<SharedString>,
     pub(crate) save: SaveTyped,
 }
@@ -1182,13 +1178,11 @@ pub(crate) fn sized_input(
         .px(px(FIELD_TEXT_INSET))
 }
 
-/// The line height qt-final's fonts give text of `size`.
 pub(crate) fn line_of(size: f32, cx: &App) -> Pixels {
     let font = UiFont::current(cx);
     px((f32::from(font.line_height) * size / f32::from(font.size)).ceil())
 }
 
-/// The frame of a text field, with its look and its text menu.
 pub(crate) fn input_frame(
     input: &Entity<InputState>,
     disabled: bool,
@@ -1317,7 +1311,6 @@ fn number_of(value: &SettingValue) -> i64 {
     }
 }
 
-/// A number row's value in its setting's own type: text settings such as `convert.resolutionWidth` keep digits.
 fn number_setting_value(setting: &str, n: i64) -> SettingValue {
     match find_setting(setting).map(|definition| definition.setting_type) {
         Some(SettingType::String) => SettingValue::Text(n.to_string()),

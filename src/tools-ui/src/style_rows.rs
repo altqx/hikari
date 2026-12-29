@@ -32,7 +32,6 @@ impl StyleRows {
         &self.list
     }
 
-    /// Scrolls to `row` when the list is drawn next.
     pub fn reveal(&mut self, row: usize) {
         self.reveal = Some(Reveal {
             row,

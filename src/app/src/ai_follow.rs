@@ -19,7 +19,6 @@ use hikari_tools_ui::style_manager_window::focus_open_style_manager;
 
 use crate::{panels, window_media};
 
-/// Connects Follow AI dispatch and manual user-input auto-yield across all panels.
 pub(crate) fn install(agent: AgentController, cx: &mut App) {
     let pause_agent = agent.clone();
     register_manual_user_input_observer(

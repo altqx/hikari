@@ -1,14 +1,3 @@
-tags-changed-line-s =
-    { $count ->
-        [0] ไม่มีบรรทัดที่เปลี่ยน
-        [1] เปลี่ยน 1 บรรทัด
-       *[other] เปลี่ยน { $count } บรรทัด
-    }
-
-tags-no-line-changes-9f5a60aa = ไม่มีบรรทัดที่เปลี่ยน
-
-tags-remove-tags-d6876eb9 = ลบแท็ก…
-
 tags-remove-tags-a50d96fa = ลบแท็ก
 
 tags-colour = สี

@@ -38,20 +38,9 @@ impl TagPrecision {
         }
         Self::Auto
     }
-
-    /// Returns `None` for [`TagPrecision::Auto`] so saved graphs omit default precision.
-    pub fn to_json(self) -> Option<Value> {
-        match self {
-            Self::Auto => None,
-            Self::Fixed(d) => Some(json!(d.min(MAX_TAG_PRECISION).to_string())),
-        }
-    }
 }
 
-/// Default decimal places for an ASS override tag per #1641 (Q1157).
-///
-/// Returns `None` for non-numeric / raw / vector-drawing tags left untouched.
-pub fn tag_default_decimals(tag: &str) -> Option<u8> {
+fn tag_default_decimals(tag: &str) -> Option<u8> {
     match tag {
         "pos" | "org" | "move" | "clip" | "iclip" | "fs" | "fsp" | "pbo" | "fax" | "fay" => Some(3),
         "fscx" | "fscy" | "bord" | "xbord" | "ybord" | "shad" | "xshad" | "yshad" | "blur"
@@ -245,11 +234,6 @@ const TAG_SPECS: [TagSpec; 51] = [
     tag("c", TagValueKind::Colour, "", None, None, 0.0),
     tag("fade", TagValueKind::Fade7, "", None, None, 0.0),
 ];
-
-/// Returns all 51 supported ASS override tag specifications.
-pub fn node_tag_specs() -> &'static [TagSpec] {
-    &TAG_SPECS
-}
 
 /// Looks up one tag specification by name (without leading backslash).
 pub fn node_tag_spec(name: &str) -> Option<&'static TagSpec> {

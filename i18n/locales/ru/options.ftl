@@ -423,8 +423,6 @@ options-open-video-from-the-context = Открывать видео из кон�
 
 options-open-video-at-the-active = Открывать видео на времени активной строки
 
-options-player = Плеер
-
 options-subtitles-on-video = Субтитры на видео
 
 options-preview-subtitles-at = Предпросмотр субтитров в разрешении
@@ -446,8 +444,6 @@ options-decoding = Декодирование
 options-decode-video-with-the-graphics-card = Декодировать видео видеокартой
 
 options-plays-large-videos-more-smoothly-turn = Ускоряет воспроизведение тяжёлого видео. Выключите, если картинка искажается или чёрная. Вступит в силу при следующем открытии видео.
-
-options-applies-when-the-video-opens = Вступит в силу при следующем открытии видео.
 
 options-preferred-audio = Предпочитаемое аудио
 
@@ -875,8 +871,6 @@ options-hikarisub-makes-each-request-over = HikariSub отправляет за�
 
 options-shortcuts-hotkeys-txt = Горячие клавиши (Hotkeys.txt)
 
-options-all-files = Все файлы (*)
-
 options-import-legacy-shortcuts-a251f077 = Импорт горячих клавиш прежней версии
 
 options-vector-clip-smoothing = Сглаживание векторной обрезки
@@ -956,12 +950,6 @@ options-blue = Синий
 options-purple = Фиолетовый
 
 options-pink = Розовый
-
-options-themes = Темы
-
-options-a-built-in-theme-could = Не удалось прочитать встроенную тему, поэтому используется «Тёмная».
-
-options-text-a99d9f30 = { $arg1 } ({ $arg2 })
 
 options-put-dic-and-aff-files = Поместите файлы .dic и .aff в папку «Dictionary»
 
@@ -1381,8 +1369,6 @@ options-on-windows-this-agent-runs = В Windows этот агент работа
 
 options-is-older-than-the-oldest-031309b8 = { $arg1 } старше минимальной версии, поддерживаемой HikariSub ({ $arg2 }). Выполните в терминале:
 
-options-command = Команда
-
 options-arguments = Аргументы
 
 options-id = Идентификатор
@@ -1800,8 +1786,6 @@ options-a-project-can-t-set-0a50e93a = Проект не может задать
 options-project-toml-can-t-be = Не удалось записать project.toml.
 
 options-keep-the-layout-when-splitting = Сохранять расположение при разделении по слогам караоке
-
-options-fit-video-panel-to-video = Подгонять панель видео под размер видео
 
 options-resize-the-video-panel-to-match = Изменять размер панели видео в соответствии с соотношением сторон видео.
 

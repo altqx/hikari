@@ -17,7 +17,6 @@ use crate::window_media::{
     window_video_panel,
 };
 
-/// The active line as the video last followed it.
 #[derive(Default)]
 struct LineFollow {
     document: Option<DocumentId>,
@@ -30,7 +29,6 @@ struct LineChangeOrigin {
     auto_play: bool,
 }
 
-/// Moves the video to the lines the user clicks in the grid.
 pub(crate) fn install_video_follow(cx: &mut App) {
     cx.observe_new(|_: &mut GridView, _, cx| {
         cx.subscribe_self(|_, press: &GridClickEvent, cx| {
@@ -46,7 +44,6 @@ pub(crate) fn install_video_follow(cx: &mut App) {
     .detach();
 }
 
-/// Follows a new active line, or an edit of the one that is active.
 pub(crate) fn follow_line_change(cx: &mut App) {
     let origin = LineChangeOrigin {
         grid_click: false,
@@ -102,7 +99,6 @@ fn grid_pressed(press: GridClickEvent, before: Option<LineId>, cx: &mut App) {
     apply(follow, cx);
 }
 
-/// Returns whether another line has become active.
 fn follow_active_line(origin: LineChangeOrigin, cx: &mut App) -> bool {
     let Some((document, line)) = active_line(cx) else {
         return false;
@@ -239,7 +235,6 @@ fn followed_line(session: &DocumentSession, id: LineId, cx: &App) -> Option<Foll
     })
 }
 
-/// The start of the active line of a document that is saved in a file, when a video is to open there.
 pub(crate) fn line_to_open_video_at(cx: &App) -> Option<i64> {
     if !setting_on(ids::VIDEO_OPEN_AT_ACTIVE_LINE, cx) {
         return None;

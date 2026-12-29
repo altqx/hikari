@@ -58,12 +58,6 @@ time-shift-shift = நகர்த்து
 
 time-shift-apply = பயன்படுத்து
 
-time-shift-apply-to-line-s =
-    { $count ->
-        [one] { $count } வரிக்குப் பயன்படுத்து
-       *[other] { $count } வரிகளுக்குப் பயன்படுத்து
-    }
-
 time-shift-shift-line-s =
     { $count ->
         [one] { $count } வரியை நகர்த்து
@@ -186,15 +180,7 @@ time-shift-after = பின்
 
 time-shift-start-within = தொடக்கம் இதற்குள்
 
-time-shift-start-within-before = தொடக்கம் இதற்குள், முன்
-
-time-shift-start-within-after = தொடக்கம் இதற்குள், பின்
-
 time-shift-end-within = முடிவு இதற்குள்
-
-time-shift-end-within-before = முடிவு இதற்குள், முன்
-
-time-shift-end-within-after = முடிவு இதற்குள், பின்
 
 time-shift-needs-keyframes = கீஃப்ரேம்கள் தேவை.
 

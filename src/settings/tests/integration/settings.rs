@@ -1,11 +1,9 @@
 use hikari_settings::{
-    Defaults, LayeredStorage, MemoryStorage, SETTING_DEFINITIONS, SetError, SettingDefinition,
-    SettingDisposition, SettingType, SettingValue, Settings, SettingsStorage, UNREAD_SETTINGS,
-    find_setting,
+    Defaults, MemoryStorage, SETTING_DEFINITIONS, SetError, SettingDefinition, SettingDisposition,
+    SettingType, SettingValue, Settings, UNREAD_SETTINGS, find_setting,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::Arc;
 
 fn setting(id: &str) -> &'static SettingDefinition {
     find_setting(id).unwrap_or_else(|| panic!("no setting {id}"))
@@ -132,35 +130,4 @@ fn values_are_converted_to_the_settings_type() {
     assert_eq!(settings.text("grid.copyColumns"), "7");
     assert_eq!(settings.list("grid.copyColumns"), vec!["7".to_owned()]);
     assert!(settings.boolean("grid.copyColumns"));
-}
-
-fn project_with(values: &[(&str, SettingValue)]) -> Arc<MemoryStorage> {
-    let mut project = MemoryStorage::default();
-    for (id, value) in values {
-        project.write(setting(id), value.clone());
-    }
-    Arc::new(project)
-}
-
-#[test]
-fn a_project_overrides_the_user_per_key() {
-    let mut settings = Settings::new(LayeredStorage::new(MemoryStorage::default()));
-    settings.set("editor.dictionaryLanguage", "pl").unwrap();
-    settings.set("grammar.language", 1i64).unwrap();
-    assert_eq!(settings.text("editor.dictionaryLanguage"), "pl");
-
-    let project = project_with(&[("editor.dictionaryLanguage", "en_GB".into())]);
-    settings.storage_mut().set_project(project, false);
-    assert_eq!(settings.text("editor.dictionaryLanguage"), "en_GB");
-    assert!(
-        settings
-            .storage()
-            .from_project(setting("editor.dictionaryLanguage"))
-    );
-    assert_eq!(settings.integer("grammar.language"), 1);
-    assert!(!settings.storage().from_project(setting("grammar.language")));
-
-    settings.storage_mut().clear_project();
-    assert_eq!(settings.text("editor.dictionaryLanguage"), "pl");
-    assert!(!settings.storage().trusted());
 }

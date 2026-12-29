@@ -203,7 +203,6 @@ fn set_language(field: &Entity<InputState>, tag: &str, window: &mut Window, cx: 
     });
 }
 
-/// Searchable BCP 47 language picker with ISO 639-1/639-2 validation and recent languages first.
 pub(crate) fn language_box_with_recent(
     id: impl Into<ElementId>,
     field: &Entity<InputState>,
@@ -234,7 +233,6 @@ pub(crate) fn language_box_with_recent(
         })
 }
 
-/// Searchable BCP 47 language picker without extra project-specific recent languages.
 pub(crate) fn language_box(
     id: impl Into<ElementId>,
     field: &Entity<InputState>,

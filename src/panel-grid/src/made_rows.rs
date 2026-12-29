@@ -69,21 +69,17 @@ struct MadeWords {
     spoken: SharedString,
 }
 
-/// The label at the end of a source's Text cell: what was made from it, or why nothing was.
 pub(crate) struct MadeLabel {
     text: Arc<gpui::ShapedLine>,
     width: f32,
-    /// Whether its Lines are folded; `None` when it has no Lines to show.
     folded: Option<bool>,
     failed: bool,
     ink: Colour,
-    /// Whether the picture shows its Lines; `None` without Lines.
     seen: Option<bool>,
     slow: bool,
 }
 
 impl MadeLabel {
-    /// The part of the Text cell it takes.
     pub(crate) fn room(&self) -> f32 {
         self.width + LABEL_GAP
     }
@@ -148,7 +144,6 @@ fn label_bounds(cell: Bounds<Pixels>, width: f32) -> Bounds<Pixels> {
     )
 }
 
-/// What the places of the made Lines were found from.
 struct PlacedFor {
     native: Option<NativeSource>,
     structure: u64,
@@ -157,7 +152,6 @@ struct PlacedFor {
     lines: Arc<GeneratedLines>,
 }
 
-/// The made Lines of the shown Document, which one is current, and their words.
 #[derive(Default)]
 pub(crate) struct MadeRuns {
     view: GeneratedView,
@@ -218,7 +212,6 @@ impl MadeRuns {
         slow.filter(|_| !making)
     }
 
-    /// Whether the user changed this Line after it was made.
     pub(crate) fn is_changed(&self, row: MadeRow) -> bool {
         let info = self.info.get(&row.source);
         let made = info.and_then(|info| self.view.made.get(&info.id));
@@ -231,13 +224,11 @@ impl MadeRuns {
         lines.get(row.index)
     }
 
-    /// Leaves the generated Lines unless their source is `active`.
     pub(crate) fn keep_cursor_for(&mut self, active: Option<LineId>) {
         self.cursor = self.cursor.filter(|row| Some(row.source) == active);
     }
 }
 
-/// How the shown rows are drawn in this frame.
 pub(crate) struct RowLook<'a> {
     pub palette: &'a GridPalette,
     pub number_ink: Colour,
@@ -370,7 +361,6 @@ impl GridView {
         }
     }
 
-    /// Puts the made Lines below their sources again, after the Document or the Lines changed.
     pub(crate) fn place_made_runs(&mut self) {
         let now = PlacedFor {
             native: self
@@ -429,7 +419,6 @@ impl GridView {
         }
     }
 
-    /// True when a source has more or fewer made Lines than before.
     fn count_made_lines(&mut self) -> bool {
         let MadeRuns {
             view, info, runs, ..
@@ -443,7 +432,6 @@ impl GridView {
         changed
     }
 
-    /// A cursor whose generated Line is gone goes to the last one of the same source.
     fn keep_cursor_on_a_row(&mut self) {
         let Some(row) = self.made.cursor else {
             return;
@@ -477,7 +465,6 @@ impl GridView {
         }
     }
 
-    /// The row's own fold, or else that of the Lines made from it.
     pub(crate) fn row_fold_state(&self, row: usize) -> FoldState {
         if self.model.row_kind(row) == RowKind::GroupHeader {
             return if self.model.group_closed(row) {
@@ -502,7 +489,6 @@ impl GridView {
         Some(words.spoken.to_string())
     }
 
-    /// The number screen readers know this row by.
     pub(crate) fn key_at_row(&self, proxy_row: usize) -> Option<u64> {
         match self.made_row_at(proxy_row) {
             Some(made) => Some(made.key()),
@@ -517,7 +503,6 @@ impl GridView {
         }
     }
 
-    /// The Document's row shown at `proxy_row`, or the source of the generated Lines there.
     pub(crate) fn document_row_at_or_above(&self, proxy_row: usize) -> Option<usize> {
         match self.filter.shown_row(proxy_row)? {
             ShownRow::Line(row) => Some(row),
@@ -531,7 +516,6 @@ impl GridView {
             .unwrap_or_default()
     }
 
-    /// All of a generated Line's text, for its tooltip.
     pub(crate) fn made_full_text(&self, row: MadeRow) -> Option<String> {
         let mut text = self.made.line(row)?.text.clone();
         if let Some((end, _)) = text.char_indices().nth(SHAPED_CHARS) {
@@ -541,7 +525,6 @@ impl GridView {
         Some(text)
     }
 
-    /// The current generated Line as a row of the clipboard, the way Bake writes it.
     pub(crate) fn copied_made_row(&self, document: &SubtitleDocument) -> Option<Vec<u8>> {
         let row = self.made.cursor?;
         let mut baked = document.clone();
@@ -550,7 +533,6 @@ impl GridView {
         Some(clipboard_rows(&baked, &[line], false, false))
     }
 
-    /// Makes a generated Line current. Its source becomes the active Line.
     pub(crate) fn choose_made_row(&mut self, row: MadeRow, cx: &mut Context<Self>) {
         self.made.cursor = Some(row);
         let next = hikari_document::Selection::single(row.source);
@@ -572,7 +554,6 @@ impl GridView {
         shown
     }
 
-    /// Where the label of this row is, if `x` is on it.
     pub(crate) fn made_label_at(&self, x: f32, proxy_row: usize) -> Option<Bounds<Pixels>> {
         let label = self.made_label_box(self.line_at_row(proxy_row)?)?;
         (f32::from(label.left())..f32::from(label.right()))
@@ -627,14 +608,12 @@ impl GridView {
         self.filter.made_fold_state(source) != FoldState::NotRunFirst
     }
 
-    /// Which icon of the label is at `x`, counted from its right end.
     fn label_icon_at(&self, source: LineId, x: f32) -> Option<usize> {
         let label = self.made_label_box(source)?;
         let from_right = f32::from(label.right()) - LABEL_PAD - x;
         Some((from_right.max(0.0) / LABEL_ICON_ROOM) as usize)
     }
 
-    /// The source whose slow-to-play warning is at this point.
     pub(crate) fn slow_warning_at(&self, x: f32, proxy_row: usize) -> Option<LineId> {
         let source = self.line_at_row(proxy_row)?;
         self.made_label_at(x, proxy_row)?;
@@ -672,7 +651,6 @@ impl GridView {
         self.after_made_rows_changed(cx);
     }
 
-    /// Left and Right on a source or its generated Lines. True when the key did something.
     pub(crate) fn made_row_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
         let Some(source) = self.model.selection().active else {
             return false;
@@ -884,7 +862,6 @@ impl GridView {
         }
     }
 
-    /// What the menu offers for the current generated Line alone.
     pub(crate) fn made_line_rows(&self, cx: &App) -> Vec<MenuItem> {
         let (Some(row), Some(commands)) = (self.made.cursor, cx.try_global::<CommandRegistry>())
         else {
@@ -915,7 +892,6 @@ impl GridView {
         rows
     }
 
-    /// The tool whose glyph is at this point, beside the number of its source.
     pub(crate) fn source_tool_at(&self, x: f32, proxy_row: usize) -> Option<SourceTool> {
         let column = self.layout.index_of(GridColumn::Number)?;
         let cell: Bounds<Pixels> = self.layout.cell_rect(proxy_row, column);
@@ -928,7 +904,6 @@ impl GridView {
     }
 }
 
-/// Runs `command` once the click has chosen its Line.
 pub(crate) fn run_after_press(
     command: &'static str,
     args: Value,
@@ -944,7 +919,6 @@ fn made_line_args(row: MadeRow) -> Value {
     json!({ "line": row.source.0, "index": row.index })
 }
 
-/// Opens the window that changes the current generated Line of `grid`. `false` when it is on another row.
 pub(crate) fn changes_made_line(
     grid: &Entity<GridView>,
     window: &mut Window,
@@ -960,13 +934,11 @@ pub(crate) fn changes_made_line(
     current.is_some()
 }
 
-/// What to do once a generated Line is an ordinary one.
 pub(crate) enum BakeFor<'a> {
     Command(&'a str),
     Key(&'a Keystroke),
 }
 
-/// Asks to bake when a generated Line is current in `grid`, instead of changing its source.
 pub(crate) fn asks_to_bake(
     grid: &Entity<GridView>,
     after: BakeFor<'_>,
@@ -1005,7 +977,6 @@ pub(crate) const fn tool_icon(tool: SourceTool) -> &'static str {
     }
 }
 
-/// Opens the settings of the tool's block. A `frames` block has none.
 pub(crate) const fn tool_command(tool: SourceTool) -> Option<&'static str> {
     Some(match tool {
         SourceTool::Gradient => "VIDEO_TOOL_GRADIENT",

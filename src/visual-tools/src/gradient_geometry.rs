@@ -23,19 +23,6 @@ pub struct LinearFrame {
     pub length: f64,
 }
 
-impl LinearFrame {
-    pub fn at(&self, p: Point) -> f64 {
-        cross(sub(p, self.start), self.edge) / cross(self.dir, self.edge)
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Band {
-    pub shape: Shape,
-    pub from: f64,
-    pub to: f64,
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MaskFrame {
     pub p1: Point,
@@ -480,29 +467,6 @@ pub fn clip_half_plane(shape: &Shape, a: Point, c: f64) -> Shape {
     out
 }
 
-pub fn clip_convex(subject: &Shape, convex: &[Point]) -> Shape {
-    let hull = without_repeats(convex);
-    if hull.len() < 3 {
-        return Vec::new();
-    }
-    let sign = if contour_signed_area(&hull) >= 0.0 {
-        1.0
-    } else {
-        -1.0
-    };
-    let mut out = subject.clone();
-    for i in 0..hull.len() {
-        if out.is_empty() {
-            break;
-        }
-        let p = hull[i];
-        let q = hull[(i + 1) % hull.len()];
-        let a = mul(left_normal(sub(q, p)), sign);
-        out = clip_half_plane(&out, a, -dot(a, p));
-    }
-    out
-}
-
 pub fn positive_region(raw: &Shape) -> Shape {
     let pieces = split_at_crossings(&segments_of(raw));
     let mut starts: BTreeMap<(i64, i64), Vec<usize>> = BTreeMap::new();
@@ -581,33 +545,6 @@ pub fn inset(shape: &Shape, distance: f64) -> Shape {
         .map(|c| offset_contour(c, distance))
         .collect();
     positive_region(&raw)
-}
-
-pub fn inset_bands(shape: &Shape, step: f64, max_bands: usize) -> Vec<Band> {
-    let mut out = Vec::new();
-    if step <= 0.0 {
-        return out;
-    }
-    let mut outer = inset(shape, 0.0);
-    for k in 0..max_bands {
-        if outer.is_empty() {
-            break;
-        }
-        let from = k as f64 * step;
-        let to = from + step;
-        let inner = inset(shape, to);
-        let mut band_shape = outer;
-        for c in &inner {
-            band_shape.push(reversed_contour(c.clone()));
-        }
-        out.push(Band {
-            shape: band_shape,
-            from,
-            to,
-        });
-        outer = inner;
-    }
-    out
 }
 
 pub fn linear_frame(start: Point, end: Point, skew_degrees: f64) -> Option<LinearFrame> {

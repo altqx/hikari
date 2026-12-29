@@ -127,8 +127,6 @@ qc-notes-import-notes-file-f0b2023f = குறிப்புக் கோப�
 
 qc-notes-qc-notes-txt = QC குறிப்புகள் (*.txt)
 
-qc-notes-all-files = எல்லாக் கோப்புகளும் (*)
-
 qc-notes-export-qc-notes = QC குறிப்புகளை ஏற்றுமதி செய்
 
 qc-notes-exported-note-s =
@@ -244,8 +242,6 @@ qc-notes-line-s-the-limit-is =
     }
 
 qc-notes-reading = வாசிப்பு
-
-qc-notes-menu-item-disabled = { $arg1 } (முடக்கம்)
 
 qc-notes-notes-and-problems = குறிப்புகளும் சிக்கல்களும்
 

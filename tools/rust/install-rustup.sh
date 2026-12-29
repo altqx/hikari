@@ -1,9 +1,6 @@
 #!/bin/sh
 # Installs rustup from the pinned rustup-init when no rustup is on PATH or in $CARGO_HOME/bin, then the toolchain
 # rust-toolchain.toml pins, with its components and targets. Prints the bin folder to put on PATH.
-# An existing rustup is used as it is, so a distro rustup with self-update off works too.
-#
-#   tools/rust/install-rustup.sh
 set -eu
 
 RUSTUP_VERSION=1.29.3

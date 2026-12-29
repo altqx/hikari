@@ -273,10 +273,6 @@ visual-tools-this-project = This project
 
 visual-tools-yours-b3df9224 = Yours
 
-visual-tools-copy-to-yours = Copy to yours
-
-visual-tools-move-to-yours = Move to yours
-
 visual-tools-yours-10a84507 = yours
 
 visual-tools-duplicate = Duplicate
@@ -324,10 +320,6 @@ visual-tools-redo-f18ba330 = Redo
 
 visual-tools-redo-35cf688a = Redo “{ $arg1 }”
 
-visual-tools-copy-to-project = Copy to project
-
-visual-tools-move-to-project = Move to project
-
 visual-tools-restore-default-shapes-e0f0ed90 = Restore default shapes…
 
 visual-tools-tag = Tag
@@ -344,19 +336,13 @@ visual-tools-shapes = Shapes
 
 visual-tools-delete-shape = Delete shape
 
-visual-tools-preserve-aspect-ratio = Preserve aspect ratio
-
 visual-tools-shape-78dddf14 = Shape
 
 visual-tools-replace = Replace
 
-visual-tools-copy-video-position = Copy video position
-
 visual-tools-at-the-cursor = At the cursor
 
 visual-tools-at-the-start-of-the = At the start of the text
-
-visual-tools-clip-rectangle-with-animation = Clip rectangle with { $arg1 } animation
 
 visual-tools-set-by-line-number = Set by line number
 
@@ -379,8 +365,6 @@ visual-tools-shape-c77811d1 = Shape: { $arg1 }
 visual-tools-visual-tools = Visual tools
 
 visual-tools-more-tools = More tools
-
-visual-tools-not-available-yet = { $arg1 } (not available yet)
 
 visual-tools-pick-selected-lines = Pick selected lines
 
@@ -412,28 +396,6 @@ visual-tools-last-change = Last change
 visual-tools-close = Close
 
 visual-tools-change-a-value-to-redo = Edit a value to re-apply in place of that step
-
-visual-tools-position-pointer = Position pointer
-
-visual-tools-text-positioning = Text positioning
-
-visual-tools-text-moving = Text moving
-
-visual-tools-text-scaling = Text scaling
-
-visual-tools-text-z-rotation = Text Z rotation
-
-visual-tools-text-x-y-rotation = Text X / Y rotation
-
-visual-tools-rectangle-clipping = Rectangle clipping
-
-visual-tools-vector-clipping = Vector clipping
-
-visual-tools-vector-drawing = Vector drawing
-
-visual-tools-position-shifter = Position shifter
-
-visual-tools-hydra = Hydra
 
 # A visual tool's short name in the full-screen tool rail
 visual-tools-pointer = Pointer
@@ -736,8 +698,6 @@ visual-tools-after-bottom = After-bottom
 visual-tools-after-centre = After-centre
 
 visual-tools-after-top = After-top
-
-visual-tools-bad-range = Bad range
 
 visual-tools-before-bottom = Before-bottom
 

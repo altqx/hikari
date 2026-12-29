@@ -39,7 +39,6 @@ impl Remembered {
     }
 }
 
-/// The frames a source is measured on.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Busy {
     times_us: Vec<i64>,
@@ -144,7 +143,6 @@ impl Drawing {
         encode_ass(alone.shown(view, source).parts(), self.options)
     }
 
-    /// How long a picture of the source takes, when playback can't keep up with it.
     fn slow_frame_ms(&mut self, script: Vec<u8>, busy: &Busy) -> Result<Option<f64>, Stopped> {
         let key = self.key(Asked::IsItSlow, &script, busy);
         if let Some(known) = self.remembered.get(key) {

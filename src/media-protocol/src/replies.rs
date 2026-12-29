@@ -14,7 +14,7 @@ pub enum Stage {
     Host = 5,
 }
 
-/// The failure of Open, Probe, Index, OpenDisplayAudio and DisplayRead (other than a failed read).
+/// The failure of Probe, Index, OpenDisplayAudio and DisplayRead (other than a failed read).
 pub fn staged(stage: Stage, text: &[u8]) -> Vec<u8> {
     let mut out = Writer::new();
     out.u8(stage as u8).str(text);
@@ -28,106 +28,7 @@ pub fn indexing(done: i64, total: i64) -> Vec<u8> {
     out.into_vec()
 }
 
-/// The Ok terminal of FrameBatch and Attachments.
-pub fn count(count: i32) -> Vec<u8> {
-    let mut out = Writer::new();
-    out.i32(count);
-    out.into_vec()
-}
-
-/// What FFmpeg says about the encoded pixel format; all empty and zero when it doesn't know it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct PixelFormat {
-    pub name: Vec<u8>,
-    pub rgb: bool,
-    pub components: i32,
-    pub chroma_shift_x: i32,
-    pub chroma_shift_y: i32,
-    pub bit_depth: i32,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Opened {
-    pub track: i32,
-    pub fps_num: i64,
-    pub fps_den: i64,
-    pub time_base_num: i64,
-    pub time_base_den: i64,
-    pub pts: Vec<i64>,
-    /// -1 when there is none.
-    pub first_audio_track: i32,
-    pub audio_tracks: Vec<i32>,
-    pub keyframes: Vec<i32>,
-    pub new_index: bool,
-    pub handed_off: bool,
-    pub width: i32,
-    pub height: i32,
-    pub sar_num: i32,
-    pub sar_den: i32,
-    pub color_space: i32,
-    pub color_range: i32,
-    pub primaries: i32,
-    pub transfer: i32,
-    pub pixel_format: PixelFormat,
-}
-
-impl Opened {
-    pub fn encode(&self) -> Vec<u8> {
-        let mut out = Writer::with_capacity(160 + 8 * self.pts.len() + 4 * self.keyframes.len());
-        out.i32(self.track)
-            .i64(self.fps_num)
-            .i64(self.fps_den)
-            .i64(self.time_base_num)
-            .i64(self.time_base_den);
-        i64s(&mut out, &self.pts);
-        out.i32(self.first_audio_track);
-        i32s(&mut out, &self.audio_tracks);
-        i32s(&mut out, &self.keyframes);
-        out.u8(self.new_index.into()).u8(self.handed_off.into());
-        for value in [
-            self.width,
-            self.height,
-            self.sar_num,
-            self.sar_den,
-            self.color_space,
-            self.color_range,
-            self.primaries,
-            self.transfer,
-        ] {
-            out.i32(value);
-        }
-        let format = &self.pixel_format;
-        out.str(&format.name)
-            .u8(format.rgb.into())
-            .i32(format.components)
-            .i32(format.chroma_shift_x)
-            .i32(format.chroma_shift_y)
-            .i32(format.bit_depth);
-        out.into_vec()
-    }
-}
-
-/// Frame's Ok terminal, after the pixels went out in Reply frames.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FrameDone {
-    pub width: i32,
-    pub height: i32,
-    pub stride: i32,
-    pub pts: i64,
-}
-
-impl FrameDone {
-    pub fn encode(&self) -> Vec<u8> {
-        let mut out = Writer::new();
-        out.i32(self.width)
-            .i32(self.height)
-            .i32(self.stride)
-            .i64(self.pts);
-        out.into_vec()
-    }
-}
-
-/// OpenAudio's Ok terminal; OpenDisplayAudio's adds `new_index`.
+/// OpenDisplayAudio's Ok terminal, without the `new_index` flag that follows it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AudioOpened {
     pub track: i32,
@@ -141,20 +42,8 @@ pub struct AudioOpened {
 }
 
 impl AudioOpened {
-    pub fn encode(&self) -> Vec<u8> {
-        let mut out = Writer::new();
-        self.put(&mut out);
-        out.into_vec()
-    }
-
     pub fn encode_display(&self, new_index: bool) -> Vec<u8> {
         let mut out = Writer::new();
-        self.put(&mut out);
-        out.u8(new_index.into());
-        out.into_vec()
-    }
-
-    fn put(&self, out: &mut Writer) {
         out.i32(self.track)
             .i32(self.sample_format)
             .i32(self.sample_rate)
@@ -162,11 +51,13 @@ impl AudioOpened {
             .i32(self.channels)
             .i64(self.channel_layout)
             .i64(self.samples)
-            .i64(self.origin_us);
+            .i64(self.origin_us)
+            .u8(new_index.into());
+        out.into_vec()
     }
 }
 
-/// The Ok terminal of Audio and DisplayRead: the first sample, the count, and their bytes.
+/// The Ok terminal of DisplayRead: the first sample, the count, and their bytes.
 pub fn samples(start: i64, count: i64, bytes: &[u8]) -> Vec<u8> {
     let mut out = Writer::with_capacity(24 + bytes.len());
     out.i64(start).i64(count).bytes(bytes);
@@ -177,43 +68,6 @@ pub fn samples(start: i64, count: i64, bytes: &[u8]) -> Vec<u8> {
 pub fn display_read_failed(text: &[u8], bytes: &[u8]) -> Vec<u8> {
     let mut out = Writer::with_capacity(16 + text.len() + bytes.len());
     out.u8(Stage::Read as u8).str(text).bytes(bytes);
-    out.into_vec()
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Chapter<'a> {
-    pub start_us: i64,
-    pub end_us: i64,
-    pub title: &'a [u8],
-}
-
-pub fn chapters(chapters: &[Chapter<'_>]) -> Vec<u8> {
-    let mut out = Writer::new();
-    out.i32(len(chapters.len()));
-    for chapter in chapters {
-        out.i64(chapter.start_us)
-            .i64(chapter.end_us)
-            .str(chapter.title);
-    }
-    out.into_vec()
-}
-
-/// PcmBegin's Ok terminal: the clamped range and how many output frames it makes.
-pub fn pcm_begun(start: i64, count: i64, total: i64) -> Vec<u8> {
-    let mut out = Writer::new();
-    out.i64(start).i64(count).i64(total);
-    out.into_vec()
-}
-
-/// PcmNext's Ok terminal: interleaved float frames, and whether the session has made all of them.
-pub fn pcm_chunk(frames: i64, end: bool, samples: &[f32]) -> Vec<u8> {
-    let mut out = Writer::with_capacity(17 + 4 * samples.len());
-    out.i64(frames).u8(end.into());
-    let bytes: Vec<u8> = samples
-        .iter()
-        .flat_map(|sample| sample.to_le_bytes())
-        .collect();
-    out.bytes(&bytes);
     out.into_vec()
 }
 
@@ -321,45 +175,8 @@ pub fn subtitle_progress(start_ms: i64, total_ms: i64) -> Vec<u8> {
     out.into_vec()
 }
 
-/// One Attachments Reply.
-pub fn attachment(track: i32, filename: Option<&[u8]>, mimetype: &[u8], data: &[u8]) -> Vec<u8> {
-    let mut out = Writer::with_capacity(32 + mimetype.len() + data.len());
-    out.i32(track)
-        .u8(filename.is_some().into())
-        .str(filename.unwrap_or_default())
-        .str(mimetype)
-        .bytes(data);
-    out.into_vec()
-}
-
-/// One FrameBatch Reply: a shrunk frame.
-pub fn batch_frame(frame: i32, width: i32, height: i32, pixels: &[u8]) -> Vec<u8> {
-    let mut out = Writer::with_capacity(16 + pixels.len());
-    out.i32(frame).i32(width).i32(height).bytes(pixels);
-    out.into_vec()
-}
-
-/// FrameBatchDecoders' Ok terminal.
-pub fn decoders(open: i32) -> Vec<u8> {
-    count(open)
-}
-
 fn len(count: usize) -> i32 {
     i32::try_from(count).unwrap_or(i32::MAX)
-}
-
-fn i32s(out: &mut Writer, values: &[i32]) {
-    out.i32(len(values.len()));
-    for value in values {
-        out.i32(*value);
-    }
-}
-
-fn i64s(out: &mut Writer, values: &[i64]) {
-    out.i32(len(values.len()));
-    for value in values {
-        out.i64(*value);
-    }
 }
 
 #[cfg(test)]
@@ -380,47 +197,7 @@ mod tests {
     const OK: Answer = Answer::Terminal(Outcome::Ok);
 
     #[test]
-    fn open_reads_back_field_for_field() {
-        let opened = Opened {
-            track: 0,
-            fps_num: 24_000,
-            fps_den: 1001,
-            time_base_num: 1,
-            time_base_den: 1000,
-            pts: vec![0, 42],
-            first_audio_track: 1,
-            audio_tracks: vec![1, 2],
-            keyframes: vec![0],
-            new_index: true,
-            handed_off: false,
-            width: 640,
-            height: 360,
-            sar_num: 1,
-            sar_den: 1,
-            color_space: 1,
-            color_range: 1,
-            primaries: 1,
-            transfer: 1,
-            pixel_format: PixelFormat {
-                name: b"yuv420p".to_vec(),
-                rgb: false,
-                components: 3,
-                chroma_shift_x: 1,
-                chroma_shift_y: 1,
-                bit_depth: 8,
-            },
-        };
-        let payload = opened.encode();
-        let read = fields(Command::Open, OK, &payload);
-        assert_eq!(read[5], ("pts", Value::I64s(vec![0, 42])));
-        assert_eq!(read[7], ("audioTracks", Value::I32s(vec![1, 2])));
-        assert_eq!(read[9], ("newIndex", Value::U8(1)));
-        assert_eq!(read[19], ("pixelFormat", Value::Str(b"yuv420p")));
-        assert_eq!(read[24], ("bitDepth", Value::I32(8)));
-    }
-
-    #[test]
-    fn every_other_typed_payload_reads_as_its_layout() {
+    fn every_typed_payload_reads_as_its_layout() {
         use Command as C;
         let progress = Answer::Progress;
         let failed = Answer::Terminal(Outcome::Failed);
@@ -437,23 +214,9 @@ mod tests {
         let mut packets = Packets::default();
         packets.push(1000, 500, b"line");
         let cases: Vec<(Command, Answer, Vec<u8>, usize)> = vec![
-            (C::Open, failed, staged(Stage::Indexing, b"why"), 2),
-            (C::Open, progress, indexing(1, 2), 2),
-            (
-                C::Frame,
-                OK,
-                FrameDone {
-                    width: 2,
-                    height: 1,
-                    stride: 8,
-                    pts: 5,
-                }
-                .encode(),
-                4,
-            ),
-            (C::OpenAudio, OK, audio.encode(), 8),
+            (C::Index, failed, staged(Stage::Indexing, b"why"), 2),
+            (C::Index, progress, indexing(1, 2), 2),
             (C::OpenDisplayAudio, OK, audio.encode_display(true), 9),
-            (C::Audio, OK, samples(0, 1, &[1, 2, 3, 4]), 3),
             (C::DisplayRead, OK, samples(0, 1, &[1, 2]), 3),
             (
                 C::DisplayRead,
@@ -461,18 +224,6 @@ mod tests {
                 display_read_failed(b"why", &[0, 0]),
                 3,
             ),
-            (
-                C::Chapters,
-                OK,
-                chapters(&[Chapter {
-                    start_us: 0,
-                    end_us: 9,
-                    title: b"A",
-                }]),
-                1,
-            ),
-            (C::PcmBegin, OK, pcm_begun(0, 10, 20), 3),
-            (C::PcmNext, OK, pcm_chunk(1, true, &[0.5, -0.5]), 3),
             (
                 C::Probe,
                 OK,
@@ -510,16 +261,6 @@ mod tests {
                 1,
             ),
             (C::Subtitles, OK, packets.encode(b"[Script Info]"), 2),
-            (
-                C::Attachments,
-                Answer::Reply,
-                attachment(3, Some(b"a.ttf"), b"font/ttf", &[9]),
-                5,
-            ),
-            (C::Attachments, OK, count(1), 1),
-            (C::FrameBatch, Answer::Reply, batch_frame(4, 1, 1, &[7]), 4),
-            (C::FrameBatch, OK, count(1), 1),
-            (C::FrameBatchDecoders, OK, decoders(2), 1),
         ];
         for (command, answer, payload, field_count) in cases {
             assert_eq!(
@@ -547,13 +288,6 @@ mod tests {
         };
         assert_eq!(tracks[0][1].value, Value::U8(0));
         assert_eq!(tracks[0][3].value, Value::U8(1));
-    }
-
-    #[test]
-    fn pcm_samples_are_little_endian_floats() {
-        let payload = pcm_chunk(1, false, &[1.0]);
-        let read = fields(Command::PcmNext, OK, &payload);
-        assert_eq!(read[2], ("samples", Value::Bytes(&1.0f32.to_le_bytes())));
     }
 
     #[test]

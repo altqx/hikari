@@ -9,7 +9,6 @@ const MAX_SCAN_DEPTH: usize = 64;
 
 use hikari_document::DEFAULT_ASS_SCRIPT;
 use hikari_hss::{ImportOptions, encode_hss, import_ass};
-use hikari_settings::{Hub, Settings, SettingsStorage, WindowId, ids};
 
 use crate::explorer::{
     DEFAULT_EXCLUDES, ExplorerFilter, FileKind, classify, file_shown, folder_shown, group_by_name,
@@ -17,7 +16,6 @@ use crate::explorer::{
 };
 use crate::project::PROJECT_FOLDER;
 
-/// Row kind shown in the workspace explorer tree.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ExplorerRowKind {
     ProjectSettings,
@@ -47,7 +45,6 @@ impl ExplorerRowKind {
     }
 }
 
-/// One visible row in the flattened workspace explorer tree.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ExplorerRow {
     pub path: PathBuf,
@@ -67,7 +64,6 @@ pub struct ScannedFile {
     pub kind: FileKind,
 }
 
-/// Validation failure for a new or renamed file/folder name.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum NameProblem {
     Empty,
@@ -90,7 +86,6 @@ fn empty_subtitles(path: &Path) -> Option<Cow<'static, [u8]>> {
     Some(encode_hss(&document).into())
 }
 
-/// Failure from an explorer filesystem operation.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ExplorerOpError {
     InvalidName(NameProblem),
@@ -104,7 +99,6 @@ pub enum ExplorerOpError {
     NotFound,
 }
 
-/// Pluggable trash handler used by [`ExplorerModel::move_to_trash`].
 pub type TrashHandler = Arc<dyn Fn(&Path) -> Result<(), ExplorerOpError> + Send + Sync>;
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -379,8 +373,6 @@ pub struct ExplorerModel {
     pending_rescans: BTreeSet<PathBuf>,
     current_path: Option<PathBuf>,
     current_project_settings: bool,
-    filter_changes: usize,
-    row_insertions: usize,
     trash_handler: TrashHandler,
 }
 
@@ -410,15 +402,12 @@ impl ExplorerModel {
             pending_rescans: BTreeSet::new(),
             current_path: None,
             current_project_settings: false,
-            filter_changes: 0,
-            row_insertions: 0,
             trash_handler: Arc::new(|path: &Path| {
                 trash::delete(path).map_err(|_| ExplorerOpError::TrashFailed)
             }),
         }
     }
 
-    /// Replaces the trash handler used by [`Self::move_to_trash`].
     pub fn set_trash_handler(&mut self, handler: TrashHandler) {
         self.trash_handler = handler;
     }
@@ -472,17 +461,6 @@ impl ExplorerModel {
             .map(ToOwned::to_owned)
             .collect();
         self.rebuild();
-        self.filter_changes += 1;
-    }
-
-    /// Applies `explorer.exclude` patterns read fresh from `settings`.
-    pub fn apply_excludes_from_settings<S: SettingsStorage>(&mut self, settings: &Settings<S>) {
-        self.set_excludes(settings.list(ids::EXPLORER_EXCLUDE));
-    }
-
-    /// Applies `explorer.exclude` patterns read fresh from `hub` for `window` (honoring project overrides).
-    pub fn apply_excludes_from_hub(&mut self, hub: &Hub, window: WindowId) {
-        self.set_excludes(hub.list(ids::EXPLORER_EXCLUDE, window));
     }
 
     pub fn all_files(&self) -> bool {
@@ -495,7 +473,6 @@ impl ExplorerModel {
         }
         self.filter.all_files = all;
         self.rebuild();
-        self.filter_changes += 1;
     }
 
     pub fn group_by_name(&self) -> bool {
@@ -508,15 +485,6 @@ impl ExplorerModel {
         }
         self.group_by_name = group;
         self.rebuild();
-        self.filter_changes += 1;
-    }
-
-    pub fn filter_change_count(&self) -> usize {
-        self.filter_changes
-    }
-
-    pub fn row_insertion_count(&self) -> usize {
-        self.row_insertions
     }
 
     pub fn rows(&self) -> &[ExplorerRow] {
@@ -573,7 +541,6 @@ impl ExplorerModel {
         }
     }
 
-    /// Collapses all expanded folders and file groups.
     pub fn collapse_all(&mut self) {
         if self.expanded.is_empty() {
             return;
@@ -766,7 +733,6 @@ impl ExplorerModel {
         }
     }
 
-    /// Moves `path` to the trash and updates the tree rows.
     pub fn move_to_trash(&mut self, path: &Path) -> Result<(), ExplorerOpError> {
         let clean_src = absolute_clean(path);
         (self.trash_handler)(&clean_src)?;
@@ -1108,23 +1074,6 @@ impl ExplorerModel {
 
     fn apply(&mut self, rows: Vec<ExplorerRow>) {
         let previous_current = self.current_row();
-        let old_len = self.rows.len();
-        let same_place = |a: &ExplorerRow, b: &ExplorerRow| a.path == b.path && a.depth == b.depth;
-        let mut head = 0usize;
-        while head < old_len && head < rows.len() && same_place(&self.rows[head], &rows[head]) {
-            head += 1;
-        }
-        let mut tail = 0usize;
-        while tail < old_len - head
-            && tail < rows.len() - head
-            && same_place(&self.rows[old_len - 1 - tail], &rows[rows.len() - 1 - tail])
-        {
-            tail += 1;
-        }
-        let inserted = rows.len() - head - tail;
-        if inserted > 0 {
-            self.row_insertions += 1;
-        }
         self.rows = rows;
         if let Some(cur_path) = &self.current_path
             && self
@@ -1380,60 +1329,7 @@ fn scan_folder(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicU64, Ordering};
-
     use super::*;
-
-    #[test]
-    fn explorer_excludes_apply_from_settings_and_project_overrides() {
-        use hikari_settings::{
-            Defaults, Hub, MemoryStorage, SettingValue, Settings, SettingsStorage, WindowId,
-            find_setting, ids,
-        };
-
-        static EXCLUDE_SEQ: AtomicU64 = AtomicU64::new(0);
-        let root = std::env::temp_dir().join(format!(
-            "hikari-explorer-excludes-test-{}-{}",
-            std::process::id(),
-            EXCLUDE_SEQ.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::write(root.join("ep01.ass"), b"").unwrap();
-        std::fs::write(root.join("ep01.bak.ass"), b"").unwrap();
-        std::fs::write(root.join("ep01.lwi"), b"").unwrap();
-
-        let mut model = ExplorerModel::new();
-        model.set_folder(&root);
-        let mut settings = Settings::with_defaults(MemoryStorage::default(), Defaults::default());
-        settings
-            .set(ids::EXPLORER_EXCLUDE, vec!["*.bak.ass".to_owned()])
-            .unwrap();
-        model.apply_excludes_from_settings(&settings);
-        let visible_names = |m: &ExplorerModel| -> Vec<String> {
-            m.rows().iter().map(|r| r.name.clone()).collect()
-        };
-        assert_eq!(visible_names(&model), vec!["ep01.ass".to_owned()]);
-
-        let mut hub = Hub::new(Defaults::default());
-        let w = WindowId(1);
-        hub.open_window(w, None, false);
-        let def = find_setting(ids::EXPLORER_EXCLUDE).expect("explorer.exclude def");
-        let mut proj = MemoryStorage::default();
-        proj.write(def, SettingValue::List(vec!["ep01.ass".to_owned()]));
-        hub.set_project(w, Some(proj));
-        model.apply_excludes_from_hub(&hub, w);
-        assert_eq!(visible_names(&model), vec!["ep01.bak.ass".to_owned()]);
-
-        hub.set_project(w, None);
-        model.apply_excludes_from_hub(&hub, w);
-        assert_eq!(
-            visible_names(&model),
-            vec!["ep01.ass".to_owned(), "ep01.bak.ass".to_owned()]
-        );
-
-        let _ = std::fs::remove_dir_all(&root);
-    }
 
     #[test]
     fn a_new_hss_file_holds_a_source_file_and_an_ass_file_the_default_script() {

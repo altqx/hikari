@@ -50,12 +50,6 @@ hotkeys-quick-fix = Correção rápida
 
 hotkeys-repeat-last-ai-action = Repetir última ação de IA
 
-hotkeys-this-shortcut-already-exists-for = Este atalho já está atribuído a "{ $arg1 }".
-
-hotkeys-this-shortcut-already-exists-in-ac18e018 = Este atalho já está atribuído a "{ $arg1 }" em outras janelas.
-
-hotkeys-this-shortcut-already-exists-in-4ef15eff = Este atalho já está atribuído a "{ $arg1 }" em outra janela.
-
 hotkeys-exit = Sair
 
 hotkeys-the-shortcut-of-view-all = Atalho { $arg1 } removido para "Exibir tudo". Os modos de visualização foram aposentados; use o seletor de layouts.
@@ -1083,8 +1077,6 @@ hotkeys-group-visual-tools = Ferramentas visuais
 hotkeys-group-vector-clip-tools = Ferramentas de recorte vetorial
 
 hotkeys-group-navigation = Navegação
-
-hotkeys-group-macros-and-plugins = Macros e plugins
 
 hotkeys-increase-text-size = Aumentar tamanho do texto
 

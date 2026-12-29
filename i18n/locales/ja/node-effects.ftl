@@ -83,8 +83,6 @@ node-effects-more-outputs = 他 { $count } 件の出力
 
 node-effects-fewer-outputs = 出力を折りたたむ
 
-node-effects-insert-a-node-here-d7b7673c = ここにノードを挿入
-
 node-effects-this-file-has-no-node = このファイルにはまだノードエフェクトがありません
 
 node-effects-this-graph-can-t-be = このグラフを読み込めません
@@ -385,8 +383,6 @@ node-effects-no-values-this-node-didn = 値なし: このノードは対象の�
 # A node's timing beside "On line 46": "from the last run · 0.3 ms a line"; an Emit says how many lines it wrote
 node-effects-wrote-lines-in-on-the = 前回の実行で { $count } 行を { $arg1 } で出力
 
-node-effects-1-line = 1 行
-
 node-effects-lines = { $count } 行
 
 node-effects-preview-on-the-video = 動画でプレビュー
@@ -413,8 +409,6 @@ node-effects-no-preview-the-graph-has = プレビュー不可: グラフに問�
 node-effects-the-graph-writes-no-lines = このグラフは { $arg1 } 行目に対して何も出力しません。
 
 # Which karaoke lines the graph applies to: "24 karaoke lines, Default" or "24 karaoke lines, all styles"
-node-effects-1-karaoke-line = 1 件のカラオケ行
-
 node-effects-karaoke-lines = { $count } 件のカラオケ行
 
 node-effects-all-styles-3d46a9d8 = すべてのスタイル
@@ -441,8 +435,6 @@ node-effects-choose-all-8a2a5b8c = { $arg1 } をすべて選択
 node-effects-clear = クリア
 
 node-effects-use-the-grid-s-selection = 字幕グリッドの選択を使う
-
-node-effects-1-selected-line = 1 行選択中
 
 node-effects-selected-lines = { $count } 行選択中
 
@@ -499,8 +491,6 @@ node-effects-sources-chosen-line-s = ソース: { $count } 行選択中
 node-effects-the-file-changed-while-applying = 適用中にファイルが変更されました。何も書き込んでいません。
 
 node-effects-apply-again = もう一度適用
-
-node-effects-apply-to-the-chosen-lines = 選択した行に適用
 
 node-effects-dismiss = 閉じる
 

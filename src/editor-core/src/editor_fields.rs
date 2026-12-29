@@ -185,7 +185,6 @@ fn saturate_i32(v: f64) -> i32 {
     }
 }
 
-/// Which of the three time inputs (start, end, duration) is being parsed or edited.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TimeFieldRole {
     Duration = 0,
@@ -193,7 +192,6 @@ pub enum TimeFieldRole {
     End = 2,
 }
 
-/// Formatted text for the editor's start, end, and duration fields.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EditorTimeTexts {
     pub start: String,
@@ -201,7 +199,6 @@ pub struct EditorTimeTexts {
     pub duration: String,
 }
 
-/// Parsed user input from a time field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TypedTime {
     pub ms: i64,
@@ -251,7 +248,6 @@ impl TimeFieldState {
     }
 }
 
-/// Result of a key or paste edit into a time field.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TimeFieldEdit {
     pub state: TimeFieldState,
@@ -269,14 +265,12 @@ pub enum TimeCtrlForm {
     Mpl2 = 4,
 }
 
-/// Format and frame-mode flag for mouse stepping on a time field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TimeFieldMouse {
     pub form: TimeCtrlForm,
     pub frames: bool,
 }
 
-/// Active right-button drag state on a time field.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TimeFieldDrag {
     pub value: i64,
@@ -299,7 +293,6 @@ pub const LAYER_RANGE: NumberFieldRange = NumberFieldRange {
 
 pub const MARGIN_RANGE: NumberFieldRange = NumberFieldRange { from: 0, to: 9999 };
 
-/// Active right-button drag state on a numeric field.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NumberFieldDrag {
     pub value: i64,
@@ -799,7 +792,6 @@ pub fn time_field_step(form: TimeFieldForm, column: usize, text: &[u16]) -> i64 
     }
 }
 
-/// Maps a document's [`SubtitleFormat`] to [`TimeCtrlForm`].
 pub fn time_ctrl_form(format: SubtitleFormat) -> TimeCtrlForm {
     match format {
         SubtitleFormat::Srt => TimeCtrlForm::Srt,

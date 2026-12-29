@@ -86,8 +86,6 @@ styles-the-style-is-gone = 스타일이 더 이상 존재하지 않습니다.
 
 styles-apply-the-changes-to = “{ $arg1 }”에 변경 사항을 적용하시겠습니까?
 
-styles-the-catalogue-is-shown-now = “{ $arg1 }” 목록을 보는 중이며, 변경 사항은 “{ $arg2 }”에 적용됩니다.
-
 styles-discard = 버리기
 
 styles-apply-the-changes-to-the =
@@ -97,8 +95,6 @@ styles-apply-the-changes-to-the =
     }
 
 styles-no-unused-styles = 사용하지 않는 스타일 없음
-
-styles-deleted-1-unused-style = 사용하지 않는 스타일 1개 삭제됨
 
 styles-deleted-unused-styles =
     { $count ->
@@ -200,17 +196,7 @@ styles-filter-styles = 스타일 필터
 
 styles-catalogue = 목록
 
-styles-hidden-by-the-project-s-145959e1 = { $arg1 }, 프로젝트 사본에 가려짐
-
-styles-hidden-by-the-project-s-3d969639 = 프로젝트 사본에 가려짐
-
-styles-this-project = 이 프로젝트
-
 styles-from-plugins = 플러그인 제공
-
-styles-copy-to-project = 프로젝트로 복사
-
-styles-move-to-project = 프로젝트로 이동
 
 styles-hidden-by-the-project-s-3e498633 = 프로젝트 사본에 가려졌습니다. 프로젝트에서 사용하려면 프로젝트로 복사하십시오.
 
@@ -304,13 +290,7 @@ styles-copy-to-catalogue = 목록으로 복사
 
 styles-copy-to-this-file = 이 파일로 복사
 
-styles-yours = 내 목록
-
 styles-new-catalogue = 새 목록
-
-styles-copy-to-yours = 내 목록으로 복사
-
-styles-move-to-yours = 내 목록으로 이동
 
 styles-finding-fonts = 글꼴을 찾는 중
 
@@ -356,10 +336,6 @@ styles-scale-x = 가로 크기
 
 styles-scale-y = 세로 크기
 
-styles-border-width = 테두리 두께
-
-styles-shadow-distance = 그림자 거리
-
 styles-angle-872de9d9 = 각도
 
 styles-spacing-103be71b = 간격
@@ -367,8 +343,6 @@ styles-spacing-103be71b = 간격
 styles-border-type = 테두리 유형
 
 styles-alignment-bf989589 = 정렬
-
-styles-alignment-4bd75245 = 정렬 { $arg1 }
 
 styles-top-left = 왼쪽 상단
 
@@ -405,15 +379,9 @@ styles-text = { $arg1 } ({ $arg2 })
 
 styles-copy-of = { $arg1 }의 사본
 
-styles-the-document-has-no-styles = 문서에 편집할 스타일이 없습니다.
-
-styles-the-catalogue-no-longer-exists = “{ $arg1 }” 목록이 더 이상 존재하지 않습니다.
-
 styles-could-not-save-the-catalogue = “{ $arg1 }” 목록을 저장하지 못했습니다.
 
 styles-could-not-delete-the-catalogue = “{ $arg1 }” 목록을 삭제하지 못했습니다.
-
-styles-the-project-s-copy-hides = 프로젝트 사본에 가려졌습니다. 편집하려면 복사하십시오.
 
 styles-style-named-already-exists = “{ $arg1 }” 스타일이 이미 있습니다.
 
@@ -426,8 +394,6 @@ styles-styles-used-styles-deleted =
     { $arg2 }
 
 styles-line = { $arg1 }번 줄 · { $arg2 }
-
-styles-styles-aae0192b = 스타일
 
 styles-delete-unused-styles = 사용하지 않는 스타일 삭제
 

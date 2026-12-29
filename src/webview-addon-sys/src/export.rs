@@ -343,14 +343,6 @@ unsafe extern "C" fn set_bounds_trampoline(
     })
 }
 
-unsafe extern "C" fn set_visible_trampoline(
-    handle: *mut c_void,
-    visible: u8,
-    err: HikariErrSink,
-) -> u8 {
-    run_handle_op_mut(handle, err, |c| c.handle_mut()?.set_visible(visible != 0))
-}
-
 unsafe extern "C" fn park_offscreen_trampoline(
     handle: *mut c_void,
     rect: HikariRect,
@@ -393,17 +385,6 @@ unsafe extern "C" fn evaluate_script_trampoline(
     run_handle_op_ref(handle, err, |c| {
         let script = decode_utf8(js, "js")?;
         c.handle_ref()?.evaluate_script(&script)
-    })
-}
-
-unsafe extern "C" fn load_url_trampoline(
-    handle: *mut c_void,
-    url: HikariSlice,
-    err: HikariErrSink,
-) -> u8 {
-    run_handle_op_ref(handle, err, |c| {
-        let target = decode_utf8(url, "url")?;
-        c.handle_ref()?.load_url(&target)
     })
 }
 
@@ -490,10 +471,8 @@ pub fn export_backend_v1<B: WebViewBackend + Default + 'static>() -> *const Hika
         create_child: Some(create_child_trampoline::<B>),
         destroy_child: Some(destroy_child_trampoline),
         set_bounds: Some(set_bounds_trampoline),
-        set_visible: Some(set_visible_trampoline),
         park_offscreen: Some(park_offscreen_trampoline),
         evaluate_script: Some(evaluate_script_trampoline),
-        load_url: Some(load_url_trampoline),
         focus: Some(focus_trampoline),
         focus_parent: Some(focus_parent_trampoline),
         capture_snapshot: Some(capture_snapshot_trampoline),

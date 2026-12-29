@@ -65,16 +65,12 @@ matroska-mux-state-done-with-warnings = Gotowe z ostrzeżeniami
 matroska-mux-state-failed = Niepowodzenie
 matroska-mux-state-cancelled = Anulowano
 matroska-mux-chapter-hidden = Ukryty
-matroska-mux-full = Pełne muksowanie
-matroska-mux-none-value = (brak)
 matroska-mux-field-name = Nazwa
 matroska-mux-field-language = Język
-matroska-mux-field-flags = Flagi
 matroska-mux-flag-default = Domyślna
 matroska-mux-flag-forced = Wymuszona
 matroska-mux-flag-commentary = Komentarz
 matroska-mux-select-track = Wybierz ścieżkę, aby edytować jej właściwości
-matroska-mux-attachments-count = Załączniki
 matroska-mux-error-no-video = Brak wideo
 matroska-mux-error-choose-output = Wybierz plik wyjściowy
 matroska-mux-error-output-replaces-input = Plik wyjściowy nie może nadpisać pliku wejściowego.
@@ -320,13 +316,6 @@ matroska-mux-video-summary = { $arg1 } · zachowano wideo { $arg2 }
 
 matroska-mux-video-audio-summary = { $arg1 } · zachowano wideo { $arg2 }, audio { $arg3 } ({ $arg4 })
 
-matroska-mux-subtitles-summary =
-    { $count ->
-        [one] { $count } ścieżka napisów · { $arg1 }
-        [few] { $count } ścieżki napisów · { $arg1 }
-       *[other] { $count } ścieżek napisów · { $arg1 }
-    }
-
 matroska-mux-chapters-from-hss =
     { $count ->
         [one] { $count } rozdział z .hss
@@ -343,15 +332,11 @@ matroska-mux-chapters-from-video =
 
 matroska-mux-no-chapters = Brak rozdziałów
 
-matroska-mux-output-replaces-existing = { $arg1 } · zastępuje istniejący
-
 matroska-mux-output-already-exists = { $arg1 } · już istnieje
 
 matroska-mux-output-new-file = { $arg1 } · nowy plik
 
 matroska-mux-error-hss-forbidden = Nie można bezpośrednio załączyć pliku .hss. Dodaj go jako ścieżkę napisów, aby zmuksować skompilowane ASS.
-
-matroska-mux-no-title = (brak tytułu)
 
 matroska-mux-window-title-of = Muksuj do MKV · { $arg1 }
 matroska-mux-reading = Odczytywanie { $file }…

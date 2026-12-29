@@ -48,11 +48,7 @@ audio-stop-playback = Hentikan pemutaran
 
 audio-play-to-the-end = Putar hingga akhir
 
-audio-in = Awalan
-
 audio-add-lead-in-to-the = Tambahkan awalan ke baris aktif
-
-audio-out = Akhiran
 
 audio-add-lead-out-to-the = Tambahkan akhiran ke baris aktif
 
@@ -91,8 +87,6 @@ audio-options-for-applying-changes = Opsi penerapan perubahan
 audio-apply-changes-automatically = Terapkan perubahan otomatis
 
 audio-go-to-the-next-line = Pindah ke baris berikutnya setelah menerapkan
-
-audio-line-e74a3be3 = Baris
 
 audio-line-timing = Pengaturan waktu baris
 

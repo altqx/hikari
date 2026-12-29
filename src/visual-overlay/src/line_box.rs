@@ -284,8 +284,7 @@ impl LineBox {
     }
 
     fn apply(&mut self, cx: &mut Context<Self>) {
-        self.line
-            .update(cx, |state, session| state.apply_changes(session));
+        self.line.update(cx, |state, session| state.commit(session));
         cx.notify();
     }
 

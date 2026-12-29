@@ -54,7 +54,7 @@ SETTING_OR_PATH_RE = re.compile(r"^[a-z][a-z0-9_]*(\.[a-zA-Z0-9_]+)+$")
 UPPER_CONST_RE = re.compile(r"^[A-Z][A-Z0-9_]{2,}$")
 FILE_EXT_RE = re.compile(r"^\*?(\.[a-zA-Z0-9]{1,8})+$")
 URL_OR_SCHEME_RE = re.compile(r"^[a-z][a-z0-9+.-]*://")
-NON_UI_ATTR_NAMES = {"id", "name", "icon", "command", "command_id", "toggle_command"}
+NON_UI_ATTR_NAMES = {"id", "name", "icon", "command", "command_id"}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -70,10 +70,6 @@ class AllowRow:
     literal: str
     reason: str
     line: int
-
-
-def escape_tsv(text: str) -> str:
-    return text.replace("\\", "\\\\").replace("\n", "\\n").replace("\t", "\\t").replace("\r", "\\r")
 
 
 def unescape_tsv(text: str) -> str:
@@ -190,7 +186,6 @@ def tokenize_rust(source: str) -> list[Token]:
                 else:
                     i += 1
             continue
-        # Byte/C strings (not UTF-8 UI text): skip cleanly.
         if ch in ("b", "c") and i + 1 < n and source[i + 1] == '"':
             i += 2
             while i < n:
@@ -225,7 +220,6 @@ def tokenize_rust(source: str) -> list[Token]:
                     i = end + len(delim)
                 tokens.append(Token("num", "bytes", line))
                 continue
-        # Raw strings r"..." / r#"..."#
         if ch == "r" and i + 1 < n and source[i + 1] in ('"', "#"):
             j = i + 1
             hashes = 0
@@ -247,7 +241,6 @@ def tokenize_rust(source: str) -> list[Token]:
                     i = end + len(delim)
                 tokens.append(Token("str", val, start_line))
                 continue
-        # Normal string literal
         if ch == '"':
             start_line = line
             i += 1
@@ -267,7 +260,6 @@ def tokenize_rust(source: str) -> list[Token]:
                         line += 1
                     i += 1
             continue
-        # Char literal vs lifetime ('a)
         if ch == "'":
             if i + 1 < n and source[i + 1] == "\\":
                 end = source.find("'", i + 2)
@@ -321,7 +313,6 @@ def strip_cfg_test_items(tokens: list[Token]) -> list[Token]:
             and tokens[i + 2].value == "cfg"
             and tokens[i + 3].value == "("
         ):
-            # Find matching ')' for cfg(...)
             j = i + 4
             depth = 1
             cfg_idents: list[str] = []
@@ -333,11 +324,9 @@ def strip_cfg_test_items(tokens: list[Token]) -> list[Token]:
                 elif tokens[j].kind == "ident":
                     cfg_idents.append(tokens[j].value)
                 j += 1
-            # Check for exact #[cfg(test)] (not #[cfg(not(test))])
             is_cfg_test = cfg_idents == ["test"] and j < n and tokens[j].value == "]"
             if is_cfg_test:
                 j += 1
-                # Skip any following attributes on the same item
                 while j + 1 < n and tokens[j].value == "#" and tokens[j + 1].value == "[":
                     j += 2
                     bdepth = 1
@@ -347,7 +336,6 @@ def strip_cfg_test_items(tokens: list[Token]) -> list[Token]:
                         elif tokens[j].value == "]":
                             bdepth -= 1
                         j += 1
-                # Skip the annotated item until ';' or balanced '{ ... }'
                 while j < n:
                     if tokens[j].value == ";":
                         j += 1
@@ -467,7 +455,6 @@ def find_user_visible_literals(tokens: list[Token]) -> list[tuple[int, str, str]
     while i < n:
         t = tokens[i]
 
-        # 1. Method sinks: .child("..."), .title("..."), .tooltip("..."), .placeholder("..."), .label("..."), .a11y_*("...")
         if (
             t.kind == "punct"
             and t.value == "."
@@ -501,7 +488,6 @@ def find_user_visible_literals(tokens: list[Token]) -> list[tuple[int, str, str]
                 if ok and end < n and tokens[end].value in (")", ","):
                     record(tokens[sidx], f".{method}(...)")
 
-        # 2. SharedString::from("...") / SharedString::new_static("...") / SharedString::new("...")
         if (
             t.kind == "ident"
             and t.value == "SharedString"
@@ -516,7 +502,6 @@ def find_user_visible_literals(tokens: list[Token]) -> list[tuple[int, str, str]
             if ok and end < n and tokens[end].value == ")":
                 record(tokens[sidx], f"SharedString::{tokens[i + 2].value}(...)")
 
-        # 2b. EmptyStateView::new("...")
         if (
             t.kind == "ident"
             and t.value == "EmptyStateView"
@@ -530,7 +515,6 @@ def find_user_visible_literals(tokens: list[Token]) -> list[tuple[int, str, str]
             if ok and end < n and tokens[end].value == ")":
                 record(tokens[sidx], "EmptyStateView::new(...)")
 
-        # 3. Struct field initializers: `field: "..."` or `field: format!(...)` or `field: Some(...)`
         if (
             t.kind == "ident"
             and t.value in DISPLAY_FIELDS
@@ -567,7 +551,6 @@ def find_fluent_id_references(tokens: list[Token]) -> list[tuple[int, str]]:
     while i < n:
         t = tokens[i]
 
-        # 1. `*_ftl: "..."` / `*_ftl: Some("...")`
         if (
             t.kind == "ident"
             and t.value.endswith("_ftl")
@@ -590,7 +573,6 @@ def find_fluent_id_references(tokens: list[Token]) -> list[tuple[int, str]]:
                 if ok:
                     refs.append((tokens[val_idx].line, tokens[val_idx].value))
 
-        # 2. i18n.{get,try_get,format,format_into}("...")
         if (
             t.kind == "punct"
             and t.value == "."
@@ -603,10 +585,6 @@ def find_fluent_id_references(tokens: list[Token]) -> list[tuple[int, str]]:
         ):
             refs.append((tokens[i + 3].line, tokens[i + 3].value))
 
-        # 3. Known Fluent-ID constructors:
-        #    MenuItem::label_only("id")
-        #    MenuItem::command(_, "id"), MenuItem::submenu(_, "id", _),
-        #    TopMenu::new(_, "id", _), PanelMeta::new(_, "id"), FileFilter::new("id", _)
         if (
             t.kind == "ident"
             and i + 4 < n
@@ -653,7 +631,6 @@ def _is_element_id_arg(tokens: list[Token], pos: int) -> bool:
 
 
 def _looks_like_i18n_receiver(tokens: list[Token], dot_idx: int) -> bool:
-    # Look back up to 10 tokens (stopping at statement/brace boundaries) for `i18n` or `runtime`
     start = max(0, dot_idx - 10)
     for k in range(dot_idx - 1, start - 1, -1):
         tk = tokens[k]
@@ -749,16 +726,11 @@ def discover_ui_crates(root: Path) -> list[Path]:
     return ui_crates
 
 
-def check_repo(
-    root: Path,
-    allowlist_path: Path | None = None,
-    en_locales_dir: Path | None = None,
-) -> tuple[list[str], dict[str, int]]:
-    allow_path = allowlist_path or (root / ALLOWLIST_REL)
-    en_dir = en_locales_dir or (root / EN_LOCALES_REL)
+def check_repo(root: Path) -> tuple[list[str], dict[str, int]]:
+    en_dir = root / EN_LOCALES_REL
 
     problems: list[str] = []
-    allow_rows, allow_errors = read_allowlist(allow_path)
+    allow_rows, allow_errors = read_allowlist(root / ALLOWLIST_REL)
     problems.extend(allow_errors)
     allow_lookup = {(r.path, r.literal): r for r in allow_rows}
     used_allows: set[tuple[str, str]] = set()
@@ -808,7 +780,7 @@ def check_repo(
     for row in allow_rows:
         if (row.path, row.literal) not in used_allows:
             problems.append(
-                f"{allow_path.relative_to(root) if allow_path.is_relative_to(root) else allow_path}:{row.line}: "
+                f"{ALLOWLIST_REL}:{row.line}: "
                 f"stale allowlist entry ({row.path}, {row.literal!r}) matches no UI literal"
             )
 

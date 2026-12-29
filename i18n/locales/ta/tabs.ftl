@@ -10,14 +10,6 @@ tabs-close-e51898a3 = { $arg1 } ஐ மூடு
 
 tabs-open-new-tab = புதிய தாவலைத் திற
 
-tabs-subtitles = வசன வரிகள்
-
-tabs-video = வீடியோ
-
-tabs-audio = ஆடியோ
-
-tabs-keyframes = கீஃப்ரேம்கள்
-
 tabs-new-tab = புதிய தாவல்
 
 tabs-save = சேமி

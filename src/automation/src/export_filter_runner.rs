@@ -156,7 +156,7 @@ impl AutomationExportFilterRunner {
         let dialog = ask_dialog(host, filter_index, &snapshot, cancel);
         let stopped = matches!(dialog, Err(ExportFilterError::Cancelled));
         if stopped && host.state() == ScriptHostState::Unavailable {
-            host.restart();
+            host.load();
         }
         dialog
     }

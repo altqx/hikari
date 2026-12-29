@@ -363,7 +363,7 @@ Using a map of `<stable_key> -> { value, updated_at, deleted }` across all 7 kin
 | --- | --- | --- | --- |
 | `settings` | `settings.toml` (`hikari-settings`) | Setting ID (e.g. `"appearance.theme"`) | Typed JSON matching `SettingValue` (`bool`, `i64`, `string`, `string[]`). |
 | `shortcuts` | `hotkeys.toml` (`hikari-hotkeys`) | `"<window>:<action>"` or `"automation:<id>"` | `{ "shortcut": "Ctrl+Shift+T", "window": "global", "name"?: "...", "script_sha256"?: "..." }` |
-| `layouts` | `layouts.json` (`hikari-panel-layouts`, Yours tier) | Layout name | Saved `WorkspaceLayout` JSON object (dock split tree + panel visibility). |
+| `layouts` | `layouts.json` (`src/app/src/panels/saved.rs`, Yours tier) | Layout name | Saved `WorkspaceLayout` JSON object (dock split tree + panel visibility). |
 | `snippets_and_nodes` | `snippets.toml` & `node-effects/*.json` (`hikari-node-effects`) | `"snippet:<name>"` or `"node:<name>"` | Snippet definition or `NodeGraph` JSON. **Lua approval flags never sync** (`lua_approved` resets to `false` on receiving machines so the Lua trust bar still triggers). |
 | `presets` | `presets/` (`karaoke`, `templates`, `shift-times`, `postprocessor`, `dialogs`) | `"<category>:<name>"` | Preset body text/JSON (max 256 KB per preset). |
 | `style_catalogues` | `catalogs/*.ass` (`hikari-tools` `StyleCatalogs`, Yours tier) | `"<catalogue_name>"` | `{ "styles": [ <StyleValues JSON>, ... ] }` (user-tier catalogues only; Project-tier `.hikari/catalogs/` and plugin catalogues never sync). |
@@ -412,7 +412,7 @@ Font files (`.ttf`, `.otf`, `.ttc`, `.woff2`) are **never** uploaded. `fonts` co
 `hikari-settings` adds a `pub fn syncable(&self) -> bool` classification on `SettingDefinition` (`src/settings/src/schema.rs`). The following are **unconditionally excluded** from sync on both upload and download (even if present in a tampered remote blob, the client drops them before applying):
 
 1. **All secrets:** OS keychain entries (AI provider API keys, plugin `secret: true` settings, Source Control Host tokens, HikariSub account tokens, GitHub Clone App tokens), `.hikari/credentials.toml`, MCP secret env vars.
-2. **Trust & security boundaries (`GIVEN_HERE_ONLY`):** `trust.folders`, `trust.hssLua`, plugin pinned keys, plugin folder/network/full-trust grants, Lua script approvals.
+2. **Trust & security boundaries:** `trust.folders`, `trust.hssLua`, plugin pinned keys, plugin folder/network/full-trust grants, Lua script approvals.
 3. **Machine-only settings:** Settings marked "this machine only" in schema (`src/settings/src/ids.rs` / `definitions.rs`) — hardware/OS device and rendering picks (`audio.outputHostApi`, `audio.outputDevice`, `audio.outputDeviceName`, `video.hardwareDecoding`, `video.gpuConversion`, `video.subtitleProvider`, `appearance.titleBar`), local filesystem paths (`fonts.externalDirectory`, `fontCollector.directory`, `scm.gitPath`, `mux.mkvToolNixFolder`), `privacy.usageDataId`, `updater.*` machine flags, and `account.sync.*` per-machine toggles.
 4. **Recent files & session/window state:** `state.json`, everything matching `recent.*`, `starPrompt.*`, `REMEMBERED_IDS` (`src/settings/src/files.rs`), open windows/tabs, `recovery/` autosaves, `home.whatsNewClosed`, `home.aiCardClosed`.
 5. **AI data:** All AI settings/providers/models/threads/budgets (no AI sync per #1668).

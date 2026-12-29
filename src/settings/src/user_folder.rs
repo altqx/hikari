@@ -61,13 +61,6 @@ fn is_portable_copy(program_folder: &Path, kind: PackageKind) -> bool {
     kind == PackageKind::Portable && program_folder.join("Automation/automation").exists()
 }
 
-/// Pre-rewrite Qt `QStandardPaths` config and data directories for one-way profile import.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OldQtFolders {
-    pub config: PathBuf,
-    pub data: PathBuf,
-}
-
 /// Where HikariSub keeps user configuration, presets, dictionaries, recovery files and caches.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UserFolder {
@@ -157,29 +150,6 @@ impl UserFolder {
         }
     }
 
-    /// Qt's earlier `AppConfigLocation` and `AppDataLocation` folders (`HikariSub/HikariSub`).
-    pub fn old_qt_folders(env: &UserFolderEnv) -> OldQtFolders {
-        let home = non_empty(&env.home).unwrap_or("");
-        if env.windows {
-            let config = match non_empty(&env.local_app_data) {
-                Some(lad) => join_segments(lad, "HikariSub/HikariSub"),
-                None => join_segments(home, "AppData/Local/HikariSub/HikariSub"),
-            };
-            let data = match non_empty(&env.app_data) {
-                Some(ad) => join_segments(ad, "HikariSub/HikariSub"),
-                None => join_segments(home, "AppData/Roaming/HikariSub/HikariSub"),
-            };
-            return OldQtFolders { config, data };
-        }
-        let config = xdg_dir(&env.xdg_config_home, home, ".config")
-            .join("HikariSub")
-            .join("HikariSub");
-        let data = xdg_dir(&env.xdg_data_home, home, ".local/share")
-            .join("HikariSub")
-            .join("HikariSub");
-        OldQtFolders { config, data }
-    }
-
     pub fn root(&self) -> &Path {
         &self.root
     }
@@ -192,22 +162,6 @@ impl UserFolder {
         self.root.join("settings.toml")
     }
 
-    pub fn hotkeys_file(&self) -> PathBuf {
-        self.root.join("hotkeys.toml")
-    }
-
-    pub fn state_file(&self) -> PathBuf {
-        self.root.join("state.json")
-    }
-
-    pub fn legacy_ini_file(&self) -> PathBuf {
-        self.root.join("hikari.ini")
-    }
-
-    pub fn dictionaries(&self) -> PathBuf {
-        self.root.join("dictionaries")
-    }
-
     pub fn catalogs(&self) -> PathBuf {
         self.root.join("catalogs")
     }
@@ -216,44 +170,8 @@ impl UserFolder {
         self.root.join("presets")
     }
 
-    pub fn recovery(&self) -> PathBuf {
-        self.root.join("recovery")
-    }
-
-    pub fn automation(&self) -> PathBuf {
-        self.root.join("automation")
-    }
-
-    pub fn plugins(&self) -> PathBuf {
-        self.root.join("plugins")
-    }
-
-    pub fn themes(&self) -> PathBuf {
-        self.root.join("themes")
-    }
-
     pub fn projects(&self) -> PathBuf {
         self.root.join("projects")
-    }
-
-    pub fn qt_import_marker(&self) -> PathBuf {
-        self.root.join(".qt-imported")
-    }
-
-    pub fn plugin_data(&self) -> PathBuf {
-        self.root.join("plugin-data")
-    }
-
-    pub fn plugin_programs(&self) -> PathBuf {
-        self.root.join("plugin-programs")
-    }
-
-    pub fn plugin_registry(&self) -> PathBuf {
-        self.root.join("plugins.json")
-    }
-
-    pub fn plugin_cache(&self) -> PathBuf {
-        self.cache.join("plugins")
     }
 
     pub fn web_view_data(&self) -> PathBuf {

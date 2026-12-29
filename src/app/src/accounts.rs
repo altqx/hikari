@@ -23,7 +23,6 @@ use hikari_tools_ui::style_manager_window::{StyleManagerRequest, request_style_m
 
 const ACCOUNTS_URL_ENV: &str = "HIKARI_ACCOUNTS_URL";
 
-/// Installs the HikariSub account controller, non-roaming keychain store, commands, and Settings › Account page.
 pub(crate) fn install(user_folder: Option<&Path>, version: &str, cx: &mut App) {
     let store = Arc::new(LocalAccountStore::new(local_only_key_store()));
     let config = match env::var(ACCOUNTS_URL_ENV)
@@ -114,7 +113,7 @@ pub(crate) fn install(user_folder: Option<&Path>, version: &str, cx: &mut App) {
             PluginsSyncKind::new(root.to_path_buf(), Arc::clone(&plugin_bridge))
                 .with_app_version(version),
         );
-        sync_ctrl.read(cx).register_kind(plugins_kind);
+        sync_ctrl.read(cx).register_kind(plugins_kind, cx);
 
         let approval = install_plugin_sync_approval(plugin_bridge, cx);
         let approval_on_sync = approval.clone();

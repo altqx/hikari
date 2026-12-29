@@ -180,6 +180,4 @@ reports-always-send-crash-reports-is-ed07951a = “செயலிழப்ப�
 
 reports-always-send-crash-reports-is-4d175a72 = “செயலிழப்பு அறிக்கைகளை எப்போதும் அனுப்பு” இயக்கத்தில் உள்ளது. அனுப்பப்பட்டது இதுதான்.
 
-reports-just-now = இப்போதுதான்
-
 reports-crash-monitor-did-not-start = செயலிழப்பு கண்காணிப்பாளரைத் தொடங்க முடியவில்லை: { $reason }. இந்த அமர்வில் HikariSub செயலிழந்தால், செயலிழப்பு அறிக்கை சேமிக்கப்படாமல் போகலாம்.

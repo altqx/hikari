@@ -44,7 +44,6 @@ pub(super) struct ListRow {
     revoked: bool,
     official: bool,
     is_dev: bool,
-    /// The untrusted Project of this window says something about it.
     is_locked: bool,
 }
 
@@ -68,7 +67,6 @@ pub(super) enum Failure {
     Stopped,
 }
 
-/// Why a plugin that should run doesn't. One made for an older or a newer HikariSub never runs, on or off.
 pub(super) fn failure(
     plugin: &ManagedPluginSnapshot,
     runs: bool,
@@ -178,7 +176,6 @@ fn built_in_text(version: &str, i18n: &I18n) -> String {
     i18n.format("plugins-built-in-since", &args)
 }
 
-/// The filter field and the list of the Installed view.
 pub(super) struct InstalledList {
     filter: Entity<InputState>,
     rows: UniformListScrollHandle,

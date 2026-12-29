@@ -78,15 +78,11 @@ styles-the-style-is-gone = このスタイルはすでに存在しません。
 
 styles-apply-the-changes-to = 「{ $arg1 }」への変更を適用しますか？
 
-styles-the-catalogue-is-shown-now = 現在カタログ「{ $arg1 }」を表示中です。変更は「{ $arg2 }」に適用されます。
-
 styles-discard = 破棄
 
 styles-apply-the-changes-to-the = 選択した { $count } 件のスタイルに変更を適用しますか？
 
 styles-no-unused-styles = 未使用のスタイルはありません
-
-styles-deleted-1-unused-style = 未使用のスタイルを 1 件削除しました
 
 styles-deleted-unused-styles = 未使用のスタイルを { $count } 件削除しました
 
@@ -180,17 +176,7 @@ styles-filter-styles = スタイルを絞り込み
 
 styles-catalogue = カタログ
 
-styles-hidden-by-the-project-s-145959e1 = { $arg1 }（プロジェクト側により非表示）
-
-styles-hidden-by-the-project-s-3d969639 = プロジェクト側により非表示
-
-styles-this-project = このプロジェクト
-
 styles-from-plugins = プラグインから
-
-styles-copy-to-project = プロジェクトへコピー
-
-styles-move-to-project = プロジェクトへ移動
 
 styles-hidden-by-the-project-s-3e498633 = プロジェクト側の同名カタログに隠れています。使うにはプロジェクトへコピーしてください。
 
@@ -276,13 +262,7 @@ styles-copy-to-catalogue = カタログへコピー
 
 styles-copy-to-this-file = このファイルへコピー
 
-styles-yours = 個人
-
 styles-new-catalogue = 新規カタログ
-
-styles-copy-to-yours = 個人へコピー
-
-styles-move-to-yours = 個人へ移動
 
 styles-finding-fonts = フォントを検索中
 
@@ -316,10 +296,6 @@ styles-scale-x = 水平拡大縮小
 
 styles-scale-y = 垂直拡大縮小
 
-styles-border-width = 縁取り幅
-
-styles-shadow-distance = 影の距離
-
 styles-angle-872de9d9 = 角度
 
 styles-spacing-103be71b = 文字間隔
@@ -327,8 +303,6 @@ styles-spacing-103be71b = 文字間隔
 styles-border-type = 縁取りの種類
 
 styles-alignment-bf989589 = 配置
-
-styles-alignment-4bd75245 = 配置 { $arg1 }
 
 styles-top-left = 左上
 
@@ -365,15 +339,9 @@ styles-text = { $arg1 }（{ $arg2 }）
 
 styles-copy-of = { $arg1 } のコピー
 
-styles-the-document-has-no-styles = このドキュメントには編集できるスタイルがありません。
-
-styles-the-catalogue-no-longer-exists = カタログ「{ $arg1 }」はすでに存在しません。
-
 styles-could-not-save-the-catalogue = カタログ「{ $arg1 }」を保存できませんでした。
 
 styles-could-not-delete-the-catalogue = カタログ「{ $arg1 }」を削除できませんでした。
-
-styles-the-project-s-copy-hides = プロジェクト側の同名カタログに隠れています。編集するにはコピーしてください。
 
 styles-style-named-already-exists = 「{ $arg1 }」というスタイルはすでに存在します。
 
@@ -386,8 +354,6 @@ styles-styles-used-styles-deleted =
     { $arg2 }
 
 styles-line = { $arg1 } 行目 · { $arg2 }
-
-styles-styles-aae0192b = スタイル
 
 styles-delete-unused-styles = 未使用のスタイルを削除
 

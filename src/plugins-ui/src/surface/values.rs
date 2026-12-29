@@ -34,7 +34,6 @@ pub(crate) fn number_text(value: f64, node: &Value) -> String {
     format!("{value:.*}", decimals.min(20))
 }
 
-/// The number the user typed into a `number` widget, kept inside its limits.
 pub(crate) fn typed_number(typed: &str, node: &Value) -> Option<f64> {
     let value: f64 = typed.trim().replace(',', ".").parse().ok()?;
     value.is_finite().then(|| clamped(value, node))
@@ -56,7 +55,6 @@ pub(crate) fn time_text(ms: f64) -> String {
     )
 }
 
-/// The milliseconds of a typed `h:mm:ss.cc`; the centiseconds may be missing.
 pub(crate) fn typed_time(typed: &str) -> Option<f64> {
     let digits = |s: &str, most: usize| {
         let fits = (1..=most).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit());
@@ -79,7 +77,6 @@ pub(crate) fn typed_time(typed: &str) -> Option<f64> {
         .then_some(((hours * 60.0 + minutes) * 60.0 + seconds) * 1000.0 + cs)
 }
 
-/// An ASS colour, `&H[AA]BBGGRR[&]`; white when `text` is something else.
 pub(crate) fn ass_colour(text: &str) -> TagColour {
     let hex = text.trim_start_matches("&H").trim_end_matches('&');
     let value = u32::from_str_radix(hex, 16).unwrap_or(0x00FF_FFFF);
@@ -103,8 +100,6 @@ pub(crate) fn given_colour(node: &Value) -> String {
     }
 }
 
-/// Keeps what the user entered among the surface's `values`, and says which waiting event of
-/// `surface` the new one replaces.
 pub(crate) fn take_event(
     surface: &str,
     event: &Map<String, Value>,

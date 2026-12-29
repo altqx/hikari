@@ -49,11 +49,7 @@ audio-stop-playback = Zatrzymaj odtwarzanie
 
 audio-play-to-the-end = Odtwarzaj do końca
 
-audio-in = Wejście
-
 audio-add-lead-in-to-the = Dodaj wstęp do aktywnej linijki
-
-audio-out = Wyjście
 
 audio-add-lead-out-to-the = Dodaj zakończenie do aktywnej linijki
 
@@ -93,8 +89,6 @@ audio-options-for-applying-changes = Opcje zatwierdzania zmian
 audio-apply-changes-automatically = Zatwierdzaj zmiany automatycznie
 
 audio-go-to-the-next-line = Przejdź do następnej linijki po zatwierdzeniu
-
-audio-line-e74a3be3 = Linijka
 
 audio-line-timing = Timing linijki
 

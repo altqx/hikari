@@ -794,7 +794,6 @@ impl SubsHandle {
         Ok(())
     }
 
-    /// Says where the Line that was added last was made, and answers the bytes of its text.
     pub(crate) fn set_made_at(&self, line_arg: i64, made_at: MadeAt) -> usize {
         let mut staged = self.staged.borrow_mut();
         let styles = (staged.lists.info.len() + staged.lists.styles.len()) as i64;

@@ -1,8 +1,8 @@
-use hikari_ffms2::yuv_simd::{RawVideoFrame, video_frame_to_bgra, video_frame_to_ycbcr};
+use hikari_ffms2::yuv_simd::{RawVideoFrame, video_frame_to_bgra};
 use hikari_helper_framing::{Decoder, Header, encode, kind};
 use hikari_perf::bench::{BenchSpec, BenchUnit, BenchmarkResult, run_with_setup, write_report};
 use hikari_perf::host;
-use hikari_video::frame::{ColorRange, ColorSpace, IndexedFrame, PixelFormat, YcbcrPlanes};
+use hikari_video::frame::{ColorRange, ColorSpace, IndexedFrame, PixelFormat};
 use std::collections::BTreeMap;
 use std::hint::black_box;
 use std::path::PathBuf;
@@ -157,23 +157,6 @@ fn main() {
         planes: [&y4k, &uv4k, &[]],
         strides: [3840 * 2, 3840 * 2, 0],
     };
-
-    if want("backends.video.p010_4k_to_planes") {
-        let planes = std::cell::RefCell::new(YcbcrPlanes::default());
-        let spec_planes = BenchSpec::standard("backends.video.p010_4k_to_planes", BenchUnit::Us);
-        results.push(
-            run_with_setup(
-                &spec_planes,
-                || {},
-                |()| {
-                    let mut p = planes.borrow_mut();
-                    assert!(video_frame_to_ycbcr(&raw_4k, &mut p));
-                    black_box(p.y[0]);
-                },
-            )
-            .expect("bench p010_4k_to_planes"),
-        );
-    }
 
     if want("backends.video.p010_4k_to_bgra") {
         let bgra = std::cell::RefCell::new(IndexedFrame::default());

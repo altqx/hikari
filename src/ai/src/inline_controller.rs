@@ -10,18 +10,15 @@ use serde_json::json;
 
 use crate::features::{AiFeatures, AiSettingsStore};
 use crate::inline::{
-    Action, Ask, Neighbours, Outcome, Skip, action_from_id, mask, prepare, prepare_synonyms,
-    read_answer, read_synonyms, skip_of, stripped,
+    Action, Ask, Neighbours, Outcome, Skip, action_from_id, prepare, prepare_synonyms,
+    read_synonyms, skip_of, stripped,
 };
 use crate::inline_run::{
     InlineEnd, InlineJob, InlineResult, InlineRun, InlineWiring, TranslationJob,
     TranslationProjectFile, TranslationRun, TranslationWiring, inline_request,
 };
-use crate::providers::{
-    AiError, Config, ErrorKind, ModelRef, Role, StreamEvent, StreamId, cost_of, error_kind_id,
-    price_of,
-};
-use crate::requests::{EventSink, TranslateSink};
+use crate::providers::{ModelRef, Role, StreamEvent, cost_of, error_kind_id, price_of};
+use crate::requests::EventSink;
 
 const PARALLEL_LIMIT: usize = 4;
 const RECENT_KEPT: usize = 5;
@@ -32,8 +29,6 @@ const CONFIRM_DOLLARS_THRESHOLD: f64 = 0.50;
 const ESTIMATE_CHARS_PER_TOKEN: f64 = 4.0;
 const ESTIMATE_PROMPT_OVERHEAD_TOKENS: f64 = 180.0;
 const ESTIMATE_OUTPUT_TOKENS_PER_LINE: f64 = 40.0;
-
-pub const INLINE_CALLER_ID: &str = "inline";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CustomInlineAction {
@@ -53,15 +48,6 @@ fn default_role_str() -> String {
 impl CustomInlineAction {
     pub fn parsed_role(&self) -> Role {
         inline_role_from_id(&self.role).unwrap_or(Role::Chat)
-    }
-
-    pub fn display_label(&self) -> String {
-        let name = self.name.trim();
-        if self.ask && !name.ends_with('…') && !name.ends_with("...") {
-            format!("{name}…")
-        } else {
-            name.to_owned()
-        }
     }
 }
 
@@ -149,108 +135,10 @@ impl InlineNotice {
     pub fn warns(&self) -> bool {
         !self.failed.is_empty() || !self.review.is_empty() || self.end == "noModel"
     }
-
-    pub fn notice_text(&self) -> String {
-        let mut parts: Vec<String> = Vec::new();
-        match self.end.as_str() {
-            "noModel" => {
-                parts.push("No model for this action. Add one in Settings › AI.".to_owned())
-            }
-            "dailyCap" => parts.push("Stopped at today’s cost cap.".to_owned()),
-            "stopped" => parts.push("Stopped.".to_owned()),
-            _ => {}
-        }
-        let tags: Vec<usize> = self
-            .failed
-            .iter()
-            .filter(|f| f.why == "tag")
-            .map(|f| f.row)
-            .collect();
-        let empty: Vec<usize> = self
-            .failed
-            .iter()
-            .filter(|f| f.why == "empty")
-            .map(|f| f.row)
-            .collect();
-        let errors: Vec<&InlineFailure> =
-            self.failed.iter().filter(|f| f.why == "failed").collect();
-        if !tags.is_empty() {
-            parts.push(format!(
-                "Not changed, because the answer dropped a tag: line {}.",
-                join_rows(&tags)
-            ));
-        }
-        if !empty.is_empty() {
-            parts.push(format!(
-                "Not changed, because the answer was empty: line {}.",
-                join_rows(&empty)
-            ));
-        }
-        if !errors.is_empty() {
-            let err_rows: Vec<usize> = errors.iter().map(|f| f.row).collect();
-            let detail = without_stop(&errors[0].detail);
-            parts.push(format!("Line {} failed: {detail}.", join_rows(&err_rows)));
-        }
-        let not_written: Vec<usize> = self
-            .failed
-            .iter()
-            .filter(|f| f.why == "notWritten")
-            .map(|f| f.row)
-            .collect();
-        if !not_written.is_empty() {
-            parts.push(format!(
-                "The answer couldn’t be written: line {}.",
-                join_rows(&not_written)
-            ));
-        }
-        if !self.same.is_empty() {
-            parts.push(format!(
-                "Came back the same: line {}.",
-                join_rows(&self.same)
-            ));
-        }
-        if !self.edited.is_empty() {
-            parts.push(format!(
-                "You edited line {} first, so it was left as it is.",
-                join_rows(&self.edited)
-            ));
-        }
-        if !self.review.is_empty() {
-            if self.unconfirmed {
-                parts.push(format!(
-                    "The reviewer didn’t approve line {}, so it’s marked Unconfirmed.",
-                    join_rows(&self.review)
-                ));
-            } else {
-                parts.push(format!(
-                    "The reviewer didn’t approve line {}. Check it before you use it.",
-                    join_rows(&self.review)
-                ));
-            }
-        }
-        if self.models_wait_for_trust {
-            parts.push(
-                "This project’s translator and reviewer models are used once you trust its folder; your own ran instead."
-                    .to_owned(),
-            );
-        }
-        if self.skipped > 0 {
-            let noun = if self.skipped == 1 { "line" } else { "lines" };
-            parts.push(format!("{} {noun} weren’t sent.", self.skipped));
-        }
-        parts.join(" ")
-    }
 }
 
 pub fn without_stop(detail: &str) -> &str {
     detail.trim_end_matches(|c: char| c.is_whitespace() || matches!(c, '.' | '!' | '?' | '。'))
-}
-
-fn join_rows(rows: &[usize]) -> String {
-    rows.iter()
-        .map(usize::to_string)
-        .collect::<Vec<_>>()
-        .join(", ")
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -274,23 +162,6 @@ pub struct InlineLineEdit {
     pub text: Option<String>,
     pub translation: Option<String>,
     pub unconfirmed: Option<bool>,
-}
-
-pub trait InlineRequestsPort: Send + Sync {
-    fn complete(
-        &self,
-        role: Role,
-        request: serde_json::Value,
-        sink: EventSink,
-        project: &str,
-    ) -> StreamId;
-    fn request_translation(
-        &self,
-        params: serde_json::Value,
-        sink: TranslateSink,
-        project: &str,
-    ) -> StreamId;
-    fn cancel(&self, id: StreamId);
 }
 
 pub trait InlineDocumentHost: Send + Sync {
@@ -327,9 +198,6 @@ pub trait InlineDocumentHost: Send + Sync {
     }
     fn daily_cap(&self) -> f64 {
         0.0
-    }
-    fn requests_override(&self) -> Option<Arc<dyn InlineRequestsPort>> {
-        None
     }
 }
 
@@ -518,320 +386,11 @@ struct WaitingResults {
     project_files: Vec<TranslationProjectFile>,
 }
 
-struct ScriptedState {
-    running: bool,
-    stopping: bool,
-    dropped: HashSet<u64>,
-    streams: Vec<StreamId>,
-    cost: f64,
-    cost_known: bool,
-}
-
-struct ScriptedEngine {
-    port: Arc<dyn InlineRequestsPort>,
-    role: Role,
-    inline_jobs: Vec<InlineJob>,
-    translation_jobs: Vec<TranslationJob>,
-    translating: bool,
-    target_language: String,
-    source_language: String,
-    translator: Option<ModelRef>,
-    reviewer: Option<ModelRef>,
-    project: String,
-    line_done: Option<crate::inline_run::LineDoneFn>,
-    lines_done: Option<crate::inline_run::LinesDoneFn>,
-    progressed: Option<crate::inline_run::ProgressFn>,
-    project_changed: Option<crate::inline_run::ProjectChangedFn>,
-    finished: Option<crate::inline_run::FinishedFn>,
-    state: Mutex<ScriptedState>,
-}
-
-impl ScriptedEngine {
-    fn start(self: &Arc<Self>) {
-        {
-            let mut st = self.state.lock().expect("scripted");
-            st.running = true;
-        }
-        if self.translating {
-            if self.translator.is_none() {
-                self.finish(InlineEnd::NoModel);
-                return;
-            }
-            if self.translation_jobs.is_empty() {
-                self.finish(InlineEnd::Done);
-                return;
-            }
-            let lines_json: Vec<serde_json::Value> = self
-                .translation_jobs
-                .iter()
-                .map(|j| {
-                    let mut obj = json!({
-                        "key": j.key,
-                        "text": mask(&j.prepared.sent).text,
-                        "start": j.start_ms,
-                        "end": j.end_ms,
-                    });
-                    if !j.actor.is_empty() {
-                        obj["speaker"] = json!(j.actor);
-                    }
-                    obj
-                })
-                .collect();
-            let mut params = json!({
-                "language": self.target_language,
-                "lines": lines_json,
-            });
-            if !self.source_language.is_empty() {
-                params["sourceLanguage"] = json!(self.source_language);
-            }
-            if let Some(t) = &self.translator {
-                let r = self.reviewer.as_ref().unwrap_or(t);
-                params["models"] = json!({
-                    "translator": {"providerId": t.provider_id, "model": t.model_id},
-                    "reviewer": {"providerId": r.provider_id, "model": r.model_id},
-                });
-            }
-            let this_prog = Arc::clone(self);
-            let this_done = Arc::clone(self);
-            let sink = TranslateSink {
-                progress: Some(Arc::new(move |val| {
-                    if let (Some(done), Some(total)) = (
-                        val.get("done").and_then(serde_json::Value::as_u64),
-                        val.get("total").and_then(serde_json::Value::as_u64),
-                    ) && let Some(cb) = &this_prog.progressed
-                    {
-                        cb(done as usize, total as usize);
-                    }
-                })),
-                done: Box::new(move |res| {
-                    let dropped = this_done.state.lock().expect("scripted").dropped.clone();
-                    match res {
-                        Err(err) => {
-                            let batch: Vec<InlineResult> = this_done
-                                .translation_jobs
-                                .iter()
-                                .filter(|j| !dropped.contains(&j.key))
-                                .map(|j| InlineResult {
-                                    key: j.key,
-                                    answer: crate::inline::Answer {
-                                        outcome: crate::inline::Outcome::Empty,
-                                        text: String::new(),
-                                    },
-                                    error: Some(err.clone()),
-                                    needs_review: false,
-                                    issues: Vec::new(),
-                                })
-                                .collect();
-                            if let Some(cb) = &this_done.lines_done
-                                && !batch.is_empty()
-                            {
-                                cb(&batch);
-                            }
-                            this_done.finish(InlineEnd::Done);
-                        }
-                        Ok(val) => {
-                            let mut by_key: HashMap<u64, &serde_json::Value> = HashMap::new();
-                            if let Some(arr) =
-                                val.get("lines").and_then(serde_json::Value::as_array)
-                            {
-                                for l in arr {
-                                    if let Some(k) =
-                                        l.get("key").and_then(serde_json::Value::as_u64)
-                                    {
-                                        by_key.insert(k, l);
-                                    }
-                                }
-                            }
-                            let mut batch = Vec::with_capacity(this_done.translation_jobs.len());
-                            for j in &this_done.translation_jobs {
-                                if dropped.contains(&j.key) {
-                                    continue;
-                                }
-                                if let Some(found) = by_key.get(&j.key) {
-                                    let text = found
-                                        .get("text")
-                                        .and_then(serde_json::Value::as_str)
-                                        .unwrap_or("");
-                                    let review = found
-                                        .get("review")
-                                        .and_then(serde_json::Value::as_str)
-                                        .unwrap_or("approved");
-                                    let issues = found
-                                        .get("issues")
-                                        .and_then(serde_json::Value::as_array)
-                                        .map(|a| {
-                                            a.iter()
-                                                .filter_map(serde_json::Value::as_str)
-                                                .map(str::to_owned)
-                                                .collect()
-                                        })
-                                        .unwrap_or_default();
-                                    batch.push(InlineResult {
-                                        key: j.key,
-                                        answer: read_answer(&j.prepared, text),
-                                        error: None,
-                                        needs_review: review != "approved",
-                                        issues,
-                                    });
-                                } else {
-                                    batch.push(InlineResult {
-                                        key: j.key,
-                                        answer: crate::inline::Answer {
-                                            outcome: crate::inline::Outcome::Empty,
-                                            text: String::new(),
-                                        },
-                                        error: Some(AiError::with_detail(
-                                            ErrorKind::Network,
-                                            "the pipeline returned no translation",
-                                        )),
-                                        needs_review: false,
-                                        issues: Vec::new(),
-                                    });
-                                }
-                            }
-                            if let Some(cb) = &this_done.lines_done
-                                && !batch.is_empty()
-                            {
-                                cb(&batch);
-                            }
-                            if let Some(files) =
-                                val.get("files").and_then(serde_json::Value::as_array)
-                            {
-                                let parsed: Vec<TranslationProjectFile> = files
-                                    .iter()
-                                    .filter_map(|f| {
-                                        let name =
-                                            f.get("name").and_then(serde_json::Value::as_str)?;
-                                        let data = f
-                                            .get("data")
-                                            .and_then(serde_json::Value::as_str)
-                                            .unwrap_or("");
-                                        Some(TranslationProjectFile {
-                                            name: name.to_owned(),
-                                            data: data.to_owned(),
-                                        })
-                                    })
-                                    .collect();
-                                if !parsed.is_empty()
-                                    && let Some(cb) = &this_done.project_changed
-                                {
-                                    cb(parsed);
-                                }
-                            }
-                            this_done.finish(InlineEnd::Done);
-                        }
-                    }
-                }),
-            };
-            let id = self.port.request_translation(params, sink, &self.project);
-            self.state.lock().expect("scripted").streams.push(id);
-            return;
-        }
-
-        if self.inline_jobs.is_empty() {
-            self.finish(InlineEnd::Done);
-            return;
-        }
-        let remaining = Arc::new(Mutex::new(self.inline_jobs.len()));
-        for job in &self.inline_jobs {
-            let job_clone = job.clone();
-            let this_cb = Arc::clone(self);
-            let rem = Arc::clone(&remaining);
-            let sink: EventSink = Arc::new(move |ev| {
-                let res = match ev {
-                    StreamEvent::Finished(f) => InlineResult {
-                        key: job_clone.key,
-                        answer: read_answer(&job_clone.prepared, &f.text),
-                        error: None,
-                        needs_review: false,
-                        issues: Vec::new(),
-                    },
-                    StreamEvent::Failed(err) => InlineResult {
-                        key: job_clone.key,
-                        answer: crate::inline::Answer {
-                            outcome: crate::inline::Outcome::Empty,
-                            text: String::new(),
-                        },
-                        error: Some(err),
-                        needs_review: false,
-                        issues: Vec::new(),
-                    },
-                    _ => return,
-                };
-                if let Some(cb) = &this_cb.line_done {
-                    cb(&res);
-                }
-                let done_all = {
-                    let mut r = rem.lock().expect("rem");
-                    *r = r.saturating_sub(1);
-                    *r == 0
-                };
-                if done_all {
-                    this_cb.finish(InlineEnd::Done);
-                }
-            });
-            let id = self.port.complete(
-                self.role,
-                inline_request(&job.prepared),
-                sink,
-                &self.project,
-            );
-            self.state.lock().expect("scripted").streams.push(id);
-        }
-    }
-
-    fn finish(&self, why: InlineEnd) {
-        let should = {
-            let mut st = self.state.lock().expect("scripted");
-            if !st.running {
-                return;
-            }
-            st.running = false;
-            true
-        };
-        if should && let Some(cb) = &self.finished {
-            cb(why);
-        }
-    }
-
-    fn stop(&self) {
-        let streams = {
-            let mut st = self.state.lock().expect("scripted");
-            if !st.running || st.stopping {
-                return;
-            }
-            st.stopping = true;
-            std::mem::take(&mut st.streams)
-        };
-        for id in streams {
-            self.port.cancel(id);
-        }
-        self.finish(InlineEnd::Stopped);
-    }
-
-    fn drop_line(&self, key: u64) {
-        self.state.lock().expect("scripted").dropped.insert(key);
-    }
-
-    fn running(&self) -> bool {
-        self.state.lock().expect("scripted").running
-    }
-
-    fn cost(&self) -> f64 {
-        self.state.lock().expect("scripted").cost
-    }
-
-    fn cost_known(&self) -> bool {
-        self.state.lock().expect("scripted").cost_known
-    }
-}
-
 enum ActiveEngine {
     Inline(Arc<InlineRun<crate::features::DynConfigStore, crate::features::SharedKeyStore>>),
     Translation(
         Arc<TranslationRun<crate::features::DynConfigStore, crate::features::SharedKeyStore>>,
     ),
-    Scripted(Arc<ScriptedEngine>),
 }
 
 impl ActiveEngine {
@@ -839,7 +398,6 @@ impl ActiveEngine {
         match self {
             Self::Inline(r) => Self::Inline(Arc::clone(r)),
             Self::Translation(r) => Self::Translation(Arc::clone(r)),
-            Self::Scripted(r) => Self::Scripted(Arc::clone(r)),
         }
     }
 
@@ -847,7 +405,6 @@ impl ActiveEngine {
         match self {
             Self::Inline(r) => r.start(),
             Self::Translation(r) => r.start(),
-            Self::Scripted(r) => r.start(),
         }
     }
 
@@ -855,7 +412,6 @@ impl ActiveEngine {
         match self {
             Self::Inline(r) => r.stop(),
             Self::Translation(r) => r.stop(),
-            Self::Scripted(r) => r.stop(),
         }
     }
 
@@ -863,7 +419,6 @@ impl ActiveEngine {
         match self {
             Self::Inline(r) => r.drop_line(key),
             Self::Translation(r) => r.drop_line(key),
-            Self::Scripted(r) => r.drop_line(key),
         }
     }
 
@@ -871,7 +426,6 @@ impl ActiveEngine {
         match self {
             Self::Inline(r) => r.running(),
             Self::Translation(r) => r.running(),
-            Self::Scripted(r) => r.running(),
         }
     }
 
@@ -879,7 +433,6 @@ impl ActiveEngine {
         match self {
             Self::Inline(r) => r.cost(),
             Self::Translation(r) => r.cost(),
-            Self::Scripted(r) => r.cost(),
         }
     }
 
@@ -887,7 +440,6 @@ impl ActiveEngine {
         match self {
             Self::Inline(r) => r.cost_known(),
             Self::Translation(r) => r.cost_known(),
-            Self::Scripted(r) => r.cost_known(),
         }
     }
 }
@@ -935,16 +487,12 @@ struct Picked {
 }
 
 type VoidCb = Arc<dyn Fn() + Send + Sync>;
-type FinishedCb = Arc<dyn Fn(&str) + Send + Sync>;
-type CpsCb = Arc<dyn Fn(i32) + Send + Sync>;
 
 #[derive(Default)]
 struct Callbacks {
     on_changed: Vec<VoidCb>,
     on_run_changed: Vec<VoidCb>,
-    on_finished: Vec<FinishedCb>,
     on_synonyms_changed: Vec<VoidCb>,
-    on_max_cps_changed: Vec<CpsCb>,
 }
 
 struct ControllerState {
@@ -956,22 +504,12 @@ struct ControllerState {
     callbacks: Callbacks,
 }
 
+#[derive(Clone)]
 pub struct InlineAiController {
     ai: AiFeatures,
     settings: Arc<Mutex<AiSettingsStore>>,
     host: Arc<dyn InlineDocumentHost>,
     state: Arc<Mutex<ControllerState>>,
-}
-
-impl Clone for InlineAiController {
-    fn clone(&self) -> Self {
-        Self {
-            ai: self.ai.clone(),
-            settings: Arc::clone(&self.settings),
-            host: Arc::clone(&self.host),
-            state: Arc::clone(&self.state),
-        }
-    }
 }
 
 impl InlineAiController {
@@ -1043,15 +581,6 @@ impl InlineAiController {
             .push(cb);
     }
 
-    pub fn on_finished(&self, cb: Arc<dyn Fn(&str) + Send + Sync>) {
-        self.state
-            .lock()
-            .expect("inline state")
-            .callbacks
-            .on_finished
-            .push(cb);
-    }
-
     pub fn on_synonyms_changed(&self, cb: Arc<dyn Fn() + Send + Sync>) {
         self.state
             .lock()
@@ -1059,19 +588,6 @@ impl InlineAiController {
             .callbacks
             .on_synonyms_changed
             .push(cb);
-    }
-
-    pub fn on_max_cps_changed(&self, cb: Arc<dyn Fn(i32) + Send + Sync>) {
-        self.state
-            .lock()
-            .expect("inline state")
-            .callbacks
-            .on_max_cps_changed
-            .push(cb);
-    }
-
-    pub fn notify_providers_changed(&self) {
-        self.emit_changed();
     }
 
     pub fn notify_setting_changed(&self, id: &str) {
@@ -1113,16 +629,6 @@ impl InlineAiController {
     pub fn actions(&self) -> Vec<CustomInlineAction> {
         let settings = self.settings.lock().expect("settings");
         stored_inline_actions(&settings.list(setting_ids::AI_INLINE_ACTIONS))
-    }
-
-    pub fn set_actions(&self, actions: &[CustomInlineAction]) {
-        let rows = inline_action_rows(actions);
-        let _ = self
-            .settings
-            .lock()
-            .expect("settings")
-            .set(setting_ids::AI_INLINE_ACTIONS, SettingValue::List(rows));
-        self.emit_changed();
     }
 
     pub fn translate_to(&self) -> String {
@@ -1286,13 +792,6 @@ impl InlineAiController {
         }
         let span = self.resolve_span(&picked, span_start, span_end, field_text);
         self.launch(ask_in, ask, label, role, picked, span, None)
-    }
-
-    pub fn repeat_last(&self, editor: bool) -> bool {
-        let Some(last) = self.last() else {
-            return false;
-        };
-        self.start(&last, editor, None, None, None)
     }
 
     pub fn stop(&self) {
@@ -1658,15 +1157,9 @@ impl InlineAiController {
         else {
             return false;
         };
-        let requests_override = self.host.requests_override();
-        let requests = if requests_override.is_none() {
-            self.ai.requests()
-        } else {
-            None
-        };
-        if requests_override.is_none() && requests.is_none() {
+        let Some(requests) = self.ai.requests() else {
             return false;
-        }
+        };
         if !self.ready().chat {
             return false;
         }
@@ -1773,16 +1266,7 @@ impl InlineAiController {
                 cb();
             }
         });
-        let stream = if let Some(over) = requests_override {
-            over.complete(Role::Chat, inline_request(&prepared), sink, &project)
-        } else {
-            requests.expect("requests checked").complete(
-                Role::Chat,
-                inline_request(&prepared),
-                sink,
-                &project,
-            )
-        };
+        let stream = requests.complete(Role::Chat, inline_request(&prepared), sink, &project);
         {
             let mut st = self.state.lock().expect("inline state");
             if let Some(syn) = st.synonyms.as_mut()
@@ -1859,12 +1343,10 @@ impl InlineAiController {
             };
             asked.stream
         };
-        if stream != 0 {
-            if let Some(over) = self.host.requests_override() {
-                over.cancel(stream);
-            } else if let Some(requests) = self.ai.requests() {
-                requests.cancel(stream);
-            }
+        if stream != 0
+            && let Some(requests) = self.ai.requests()
+        {
+            requests.cancel(stream);
         }
         self.emit_synonyms_changed();
     }
@@ -1902,17 +1384,7 @@ impl InlineAiController {
 
     fn update_max_cps(&self) {
         let cps = read_max_cps(&self.settings);
-        let cbs = {
-            let mut st = self.state.lock().expect("inline state");
-            if st.max_cps == cps {
-                return;
-            }
-            st.max_cps = cps;
-            st.callbacks.on_max_cps_changed.clone()
-        };
-        for cb in cbs {
-            cb(cps);
-        }
+        self.state.lock().expect("inline state").max_cps = cps;
     }
 
     fn ask_of(&self, ask_in: &InlineAsk) -> Option<(Ask, String, Role)> {
@@ -2120,7 +1592,6 @@ impl InlineAiController {
                     start_ms: line.start.value.microseconds() / 1000,
                     end_ms: line.end.value.microseconds() / 1000,
                     actor: utf8(&line.actor),
-                    style: utf8(&line.style),
                 });
             } else {
                 inline_jobs.push(InlineJob { key, prepared });
@@ -2160,64 +1631,7 @@ impl InlineAiController {
         };
 
         let wiring = self.build_inline_wiring(picked.document);
-        let engine = if let Some(port) = self.host.requests_override() {
-            let (translator, reviewer) = if translating {
-                self.resolve_translation_models(&project_models)
-            } else {
-                (None, None)
-            };
-            let source_language = self.host.source_language(picked.document).trim().to_owned();
-            let weak_state_prog = Arc::downgrade(&self.state);
-            let weak_state_files = Arc::downgrade(&self.state);
-            ActiveEngine::Scripted(Arc::new(ScriptedEngine {
-                port,
-                role,
-                inline_jobs,
-                translation_jobs,
-                translating,
-                target_language: ask.language.clone(),
-                source_language,
-                translator,
-                reviewer,
-                project: wiring.project.clone(),
-                line_done: wiring.line_done,
-                lines_done: wiring.lines_done,
-                progressed: Some(Arc::new(move |done, _total| {
-                    let Some(st_arc) = weak_state_prog.upgrade() else {
-                        return;
-                    };
-                    let cbs = {
-                        let mut st = st_arc.lock().expect("inline state");
-                        let Some(run) = st.run.as_mut() else {
-                            return;
-                        };
-                        run.pipeline_done = done;
-                        st.callbacks.on_run_changed.clone()
-                    };
-                    for cb in cbs {
-                        cb();
-                    }
-                })),
-                project_changed: Some(Arc::new(move |files| {
-                    let Some(st_arc) = weak_state_files.upgrade() else {
-                        return;
-                    };
-                    let mut st = st_arc.lock().expect("inline state");
-                    if let Some(run) = st.run.as_mut() {
-                        replace_by_name(&mut run.project_files, files);
-                    }
-                })),
-                finished: wiring.finished,
-                state: Mutex::new(ScriptedState {
-                    running: false,
-                    stopping: false,
-                    dropped: HashSet::new(),
-                    streams: Vec::new(),
-                    cost: 0.0,
-                    cost_known: true,
-                }),
-            }))
-        } else if translating {
+        let engine = if translating {
             let (translator, reviewer) = self.resolve_translation_models(&project_models);
             let source_language = self.host.source_language(picked.document).trim().to_owned();
             let weak_state_prog = Arc::downgrade(&self.state);
@@ -2341,8 +1755,6 @@ impl InlineAiController {
         let ai_cfg = self.ai.clone();
         let host_spend = Arc::clone(&self.host);
         let host_cap = Arc::clone(&self.host);
-        let weak_one = Arc::downgrade(&self.state);
-        let host_one = Arc::clone(&self.host);
         let weak_batch = Arc::downgrade(&self.state);
         let host_batch = Arc::clone(&self.host);
         let weak_done = Arc::downgrade(&self.state);
@@ -2359,25 +1771,6 @@ impl InlineAiController {
             over_daily_cap: Some(Arc::new(move || {
                 let cap = host_cap.daily_cap();
                 cap > 0.0 && host_cap.spent_today() >= cap
-            })),
-            line_done: Some(Arc::new(move |result| {
-                let Some(st_arc) = weak_one.upgrade() else {
-                    return;
-                };
-                let (edited, cbs) = {
-                    let mut st = st_arc.lock().expect("inline state");
-                    let Some(run) = st.run.as_mut() else {
-                        return;
-                    };
-                    let edited = sync_revision_in_run(run, host_one.as_ref());
-                    let doc = host_one.document(run.document);
-                    apply_result_in_run(run, result, doc.as_ref());
-                    (edited, st.callbacks.on_run_changed.clone())
-                };
-                edited.drop_from_engine();
-                for cb in cbs {
-                    cb();
-                }
             })),
             lines_done: Some(Arc::new(move |results| {
                 let Some(st_arc) = weak_batch.upgrade() else {
@@ -2440,7 +1833,7 @@ impl InlineAiController {
                 if let Some(keys) = auto_keys {
                     let _ = write_keys_in_state(&st_arc, host_done.as_ref(), &keys);
                 }
-                let (run_cbs, fin_cbs) = {
+                let run_cbs = {
                     let mut st = st_arc.lock().expect("inline state");
                     if let Some(run) = st.run.as_mut()
                         && let Some(eng) = &run.engine
@@ -2450,16 +1843,10 @@ impl InlineAiController {
                         run.cost_known = eng.cost_known();
                         run.engine = None;
                     }
-                    (
-                        st.callbacks.on_run_changed.clone(),
-                        st.callbacks.on_finished.clone(),
-                    )
+                    st.callbacks.on_run_changed.clone()
                 };
                 for cb in run_cbs {
                     cb();
-                }
-                for cb in fin_cbs {
-                    cb(end_str);
                 }
             })),
             parallel: PARALLEL_LIMIT,
@@ -2710,10 +2097,6 @@ fn write_keys_in_state(
         }
     }
     ok
-}
-
-pub fn config_snapshot_from(cfg: Option<&Config>) -> Option<Config> {
-    cfg.cloned()
 }
 
 pub fn make_inline_ask(action: impl Into<String>) -> InlineAsk {

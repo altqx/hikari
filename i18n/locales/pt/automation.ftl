@@ -153,8 +153,6 @@ automation-open-in-panel = Abrir no painel
 
 automation-its-validation-did-not-let = A validação do script impediu a execução. Nada foi alterado.
 
-automation-progress = Progresso
-
 automation-is-read-only-until-the = { $arg1 } fica somente leitura até a macro terminar
 
 automation-log = Registro
@@ -264,23 +262,15 @@ automation-copy = Copiar
 
 automation-copy-the-lines-shown = Copiar as linhas exibidas
 
-automation-save-7c2d7de8 = Salvar…
-
 automation-save-the-lines-shown = Salvar as linhas exibidas…
 
 automation-no-lines-match = Nenhuma linha corresponde
 
 automation-nothing-logged-fd0c978b = Nada registrado
 
-automation-min-s = { $arg1 } min { $arg2 } s
-
 automation-save-the-run-s-log = Salvar o registro da execução
 
 automation-log-files-log-txt = Arquivos de registro (*.log *.txt)
-
-automation-folded = Recolhido
-
-automation-unfolded = Expandido
 
 automation-stopped = Interrompido
 
@@ -603,8 +593,6 @@ automation-karaoke = Karaokê
 
 automation-fixes-old-kfx-templates-so = Corrige modelos KFX antigos para funcionarem também no Aegisub 3.5.
 
-automation-text-32671e7a = { $arg1 } · { $arg2 }
-
 automation-install-6948a562 = Instalar { $arg1 }
 
 automation-uninstall-9ed0f73a = Desinstalar { $arg1 }
@@ -651,5 +639,3 @@ automation-reinstall-script-s =
     }
 
 automation-open-backup-folder = Abrir pasta de backup
-
-automation-run-the-last-macro-again = Executar a última macro novamente

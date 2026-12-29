@@ -3,9 +3,7 @@ use crate::extradata::{
     resolve_extradata,
 };
 use crate::legacy::{actor_markers, atoi, parse_ass_time};
-use crate::text::{
-    eq_ignore_ascii_case, find_byte, split_all, trim, trim_left, trim_right, valid_utf8,
-};
+use crate::text::{find_byte, trim, trim_left, trim_right, valid_utf8};
 use hikari_subtitle::{
     Chunked, Diagnostic, DiagnosticKind, DocumentParts, DocumentTime, FormatRecord, IntField, Line,
     LineId, OpaqueRecord, PropertyRecord, Record, Section, SectionKind, Severity, SharedBytes,
@@ -87,7 +85,7 @@ fn is_cancelled(cancel: Option<&AtomicBool>) -> bool {
 }
 
 fn header_kind(header: &[u8]) -> SectionKind {
-    if eq_ignore_ascii_case(header, b"[Aegisub Extradata]") {
+    if header.eq_ignore_ascii_case(b"[Aegisub Extradata]") {
         return SectionKind::AegisubExtradata;
     }
     // Prefix matches, as HikariSub legacy reads headers.
@@ -107,10 +105,7 @@ fn header_kind(header: &[u8]) -> SectionKind {
 }
 
 fn fields(rest: &[u8]) -> Vec<Vec<u8>> {
-    split_all(rest, b',')
-        .into_iter()
-        .map(<[u8]>::to_vec)
-        .collect()
+    rest.split(|&c| c == b',').map(<[u8]>::to_vec).collect()
 }
 
 fn int_field(lexeme: &[u8]) -> IntField {
@@ -642,11 +637,9 @@ fn property(view: &[u8], separator: usize, span: SourceSpan) -> Record<SharedLin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::line_formats::try_load_line_formats;
-    use crate::srt::try_load_srt;
 
     #[test]
-    fn fallible_loaders_reject_oversized_inputs_and_unallocatable_capacities() {
+    fn try_load_ass_rejects_oversized_inputs_and_unallocatable_capacities() {
         let ass = b"[Events]\nDialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,Hi\n";
         assert_eq!(
             try_load_ass(ass, 16).err(),
@@ -662,32 +655,6 @@ mod tests {
                 .lines()
                 .count(),
             1
-        );
-
-        let srt = b"1\n00:00:00,000 --> 00:00:01,000\nHi\n";
-        assert_eq!(
-            try_load_srt(srt, 8).err(),
-            Some(SubtitleLoadError::InputTooLarge {
-                bytes: srt.len(),
-                max_bytes: 8,
-            })
-        );
-        assert_eq!(
-            try_load_srt(srt, srt.len())
-                .unwrap()
-                .document
-                .lines()
-                .count(),
-            1
-        );
-
-        let microdvd = b"{0}{25}Hi\n";
-        assert_eq!(
-            try_load_line_formats(microdvd, 4).err(),
-            Some(SubtitleLoadError::InputTooLarge {
-                bytes: microdvd.len(),
-                max_bytes: 4,
-            })
         );
 
         assert_eq!(

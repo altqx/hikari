@@ -9,10 +9,10 @@ use hikari_hotkeys::{
 };
 use hikari_settings::migrations::{AUDIO_HOTKEYS_SETTING, HOTKEYS_SETTING};
 use hikari_settings::{
-    Defaults, FileStorage, FileStore, MemoryStorage, SETTING_DEFINITIONS, SettingValue, Settings,
+    Defaults, FileStore, MemoryStorage, SETTING_DEFINITIONS, SettingValue, Settings,
     SettingsStorage, WindowId, convert, find_setting, write_file_atomically,
 };
-use serde_json::{Map as JsonMap, Value as JsonValue};
+use serde_json::{Map as JsonMap, Value as JsonValue, json};
 use sha2::{Digest, Sha256};
 
 use crate::decode::{
@@ -29,9 +29,6 @@ pub type SharedMacroProblemFn = Arc<dyn Fn(&str) -> Option<MacroProblem> + Send 
 /// Host callback checking whether a subtitle renderer is installed on this host.
 pub type SharedRendererInstalledFn = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
-/// Test fault-injection hook returning `true` to fail a specific staging step.
-pub type FailAtFn = Box<dyn Fn(Step) -> bool>;
-
 /// Settings storage abstraction used by [`SettingsImportStore`].
 pub trait SettingsBackend {
     fn is_set(&self, id: &str) -> bool;
@@ -41,32 +38,6 @@ pub trait SettingsBackend {
     fn sync(&mut self);
     fn defaults(&self) -> Defaults {
         Defaults::default()
-    }
-}
-
-impl SettingsBackend for Settings<FileStorage> {
-    fn is_set(&self, id: &str) -> bool {
-        Settings::is_set(self, id)
-    }
-
-    fn value(&self, id: &str) -> SettingValue {
-        Settings::value(self, id)
-    }
-
-    fn set(&mut self, id: &str, value: SettingValue) {
-        let _ = Settings::set(self, id, value);
-    }
-
-    fn reset(&mut self, id: &str) {
-        Settings::reset(self, id);
-    }
-
-    fn sync(&mut self) {
-        let _ = self.storage_mut().flush();
-    }
-
-    fn defaults(&self) -> Defaults {
-        Settings::defaults(self)
     }
 }
 
@@ -131,8 +102,6 @@ pub struct Root {
 /// Immutable snapshot of a discovered root's bytes and SHA-256 hashes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Snapshot {
-    pub id: String,
-    pub dir: PathBuf,
     pub root: PathBuf,
     pub sources: Vec<SourceFile>,
     pub theme_files: Vec<String>,
@@ -154,16 +123,6 @@ pub enum StoreResult {
     StaleDestination,
     StagingFailed,
     NothingToRollBack,
-}
-
-/// Staging steps exposed for fault-injection testing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Step {
-    Backup,
-    Profile,
-    Files,
-    Complete,
-    Manifest,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -291,23 +250,12 @@ fn sorted_subdir_names(dir: &Path) -> Vec<String> {
 }
 
 fn to_json(value: &SettingValue) -> JsonValue {
-    let mut obj = JsonMap::new();
     match value {
-        SettingValue::Bool(b) => {
-            obj.insert("bool".to_owned(), JsonValue::Bool(*b));
-        }
-        SettingValue::Int(i) => {
-            obj.insert("int".to_owned(), JsonValue::String(i.to_string()));
-        }
-        SettingValue::Text(s) => {
-            obj.insert("string".to_owned(), JsonValue::String(s.clone()));
-        }
-        SettingValue::List(items) => {
-            let arr = items.iter().cloned().map(JsonValue::String).collect();
-            obj.insert("list".to_owned(), JsonValue::Array(arr));
-        }
+        SettingValue::Bool(b) => json!({ "bool": b }),
+        SettingValue::Int(i) => json!({ "int": i.to_string() }),
+        SettingValue::Text(s) => json!({ "string": s }),
+        SettingValue::List(items) => json!({ "list": items }),
     }
-    JsonValue::Object(obj)
 }
 
 fn from_json(value: &JsonValue) -> SettingValue {
@@ -341,40 +289,18 @@ fn from_json(value: &JsonValue) -> SettingValue {
 }
 
 fn receipt_to_json(receipt: &Receipt) -> JsonValue {
-    let mut obj = JsonMap::new();
-    let sources = receipt
-        .sources
-        .iter()
-        .map(|(path, sha)| {
-            JsonValue::Array(vec![
-                JsonValue::String(path.clone()),
-                JsonValue::String(sha.clone()),
-            ])
-        })
-        .collect();
-    obj.insert("sources".to_owned(), JsonValue::Array(sources));
-    obj.insert(
-        "mappingVersion".to_owned(),
-        JsonValue::Number(receipt.mapping_version.into()),
-    );
-    obj.insert(
-        "destinationProfile".to_owned(),
-        JsonValue::String(receipt.destination_profile.clone()),
-    );
     let mut imported = JsonMap::new();
     for (id, value) in &receipt.imported {
         imported.insert(id.clone(), to_json(value));
     }
-    obj.insert("imported".to_owned(), JsonValue::Object(imported));
-    let kept = receipt
-        .kept
-        .iter()
-        .cloned()
-        .map(JsonValue::String)
-        .collect();
-    obj.insert("kept".to_owned(), JsonValue::Array(kept));
-    obj.insert("root".to_owned(), JsonValue::String(receipt.root.clone()));
-    JsonValue::Object(obj)
+    json!({
+        "sources": receipt.sources,
+        "mappingVersion": receipt.mapping_version,
+        "destinationProfile": receipt.destination_profile,
+        "imported": imported,
+        "kept": receipt.kept,
+        "root": receipt.root,
+    })
 }
 
 fn receipt_from_json(obj: &JsonMap<String, JsonValue>) -> Receipt {
@@ -669,12 +595,10 @@ pub struct SettingsImportStore<B: SettingsBackend> {
     settings: B,
     folder: PathBuf,
     dictionary_folder: Option<PathBuf>,
-    bundled_dictionary_folder: Option<PathBuf>,
     app_dir: Option<PathBuf>,
     profile_name: String,
     pub macro_problem: Option<SharedMacroProblemFn>,
     pub renderer_installed: Option<SharedRendererInstalledFn>,
-    pub fail_at: Option<FailAtFn>,
 }
 
 impl<B: SettingsBackend> SettingsImportStore<B> {
@@ -684,20 +608,18 @@ impl<B: SettingsBackend> SettingsImportStore<B> {
             settings,
             folder: folder.into(),
             dictionary_folder: None,
-            bundled_dictionary_folder: None,
             app_dir: None,
             profile_name: profile_name.into(),
             macro_problem: None,
             renderer_installed: None,
-            fail_at: None,
         }
     }
 
     /// Creates the store of HikariSub's own user folder.
     pub fn for_user_folder(settings: B, user_folder: &Path) -> Self {
         let mut store = Self::new(settings, user_folder, "default");
-        store.set_dictionary_folder(user_folder.join("dictionaries"), None);
-        store.set_app_dir(program_folder());
+        store.dictionary_folder = Some(user_folder.join("dictionaries"));
+        store.app_dir = Some(program_folder()).filter(|dir| !dir.as_os_str().is_empty());
         store
     }
 
@@ -711,19 +633,6 @@ impl<B: SettingsBackend> SettingsImportStore<B> {
 
     pub fn settings_mut(&mut self) -> &mut B {
         &mut self.settings
-    }
-
-    /// Sets custom user and bundled dictionary directories (empty falls back to defaults).
-    pub fn set_dictionary_folder(&mut self, folder: impl Into<PathBuf>, bundled: Option<PathBuf>) {
-        let folder = folder.into();
-        self.dictionary_folder = (!folder.as_os_str().is_empty()).then_some(folder);
-        self.bundled_dictionary_folder = bundled.filter(|p| !p.as_os_str().is_empty());
-    }
-
-    /// Sets the application directory used to locate bundled dictionaries when not overridden.
-    pub fn set_app_dir(&mut self, app_dir: impl Into<PathBuf>) {
-        let dir = app_dir.into();
-        self.app_dir = (!dir.as_os_str().is_empty()).then_some(dir);
     }
 
     /// Directory holding snapshots, staged generations, and manifest metadata.
@@ -871,8 +780,6 @@ impl<B: SettingsBackend> SettingsImportStore<B> {
         let id = sha256_hex(ids.join("\n").as_bytes())[..16].to_owned();
         let dir = self.import_dir().join("snapshots").join(&id);
         let snap = Snapshot {
-            id,
-            dir: dir.clone(),
             root: root.path.clone(),
             sources,
             theme_files: root.themes.clone(),
@@ -889,52 +796,29 @@ impl<B: SettingsBackend> SettingsImportStore<B> {
                 return Err(SnapshotError::Write);
             }
             let decoded = decode_settings_text(&src.bytes, CURRENT_READ_BY, None);
-            let mut f = JsonMap::new();
-            f.insert("path".to_owned(), JsonValue::String(src.path.clone()));
-            f.insert("sha256".to_owned(), JsonValue::String(src.sha256.clone()));
-            f.insert(
-                "size".to_owned(),
-                JsonValue::Number((src.bytes.len() as u64).into()),
-            );
-            f.insert(
-                "encoding".to_owned(),
-                JsonValue::String(if decoded.evidence.decoded {
-                    decoded.evidence.interpretation
-                } else {
-                    "undecided".to_owned()
-                }),
-            );
-            f.insert(
-                "bom".to_owned(),
-                JsonValue::Bool(decoded.evidence.utf8_bom || decoded.evidence.utf16_bom),
-            );
-            if let Some(text) = decoded.text {
-                let first_line = text.split('\n').next().unwrap_or("");
-                f.insert(
-                    "header".to_owned(),
-                    JsonValue::String(first_line.to_owned()),
-                );
+            let encoding = if decoded.evidence.decoded {
+                decoded.evidence.interpretation.as_str()
+            } else {
+                "undecided"
+            };
+            let mut file = json!({
+                "path": src.path,
+                "sha256": src.sha256,
+                "size": src.bytes.len(),
+                "encoding": encoding,
+                "bom": decoded.evidence.utf8_bom || decoded.evidence.utf16_bom,
+            });
+            if let Some(text) = &decoded.text {
+                file["header"] = json!(text.split('\n').next().unwrap_or(""));
             }
-            files.push(JsonValue::Object(f));
+            files.push(file);
         }
-        let mut meta = JsonMap::new();
-        meta.insert(
-            "root".to_owned(),
-            JsonValue::String(path_to_slash_string(&snap.root)),
-        );
-        meta.insert("files".to_owned(), JsonValue::Array(files));
-        meta.insert(
-            "themes".to_owned(),
-            JsonValue::Array(
-                snap.theme_files
-                    .iter()
-                    .cloned()
-                    .map(JsonValue::String)
-                    .collect(),
-            ),
-        );
-        let json_bytes = serde_json::to_vec_pretty(&JsonValue::Object(meta))
-            .map_err(|_| SnapshotError::Write)?;
+        let meta = json!({
+            "root": path_to_slash_string(&snap.root),
+            "files": files,
+            "themes": snap.theme_files,
+        });
+        let json_bytes = serde_json::to_vec_pretty(&meta).map_err(|_| SnapshotError::Write)?;
         if !write_atomic(&dir.join("snapshot.json"), &json_bytes) {
             return Err(SnapshotError::Write);
         }
@@ -1028,11 +912,6 @@ impl<B: SettingsBackend> SettingsImportStore<B> {
         self.read_generation(m.active).and_then(|g| g.receipt)
     }
 
-    /// Currently active generation number, or `0` if none has been activated.
-    pub fn active_generation(&self) -> i32 {
-        self.read_manifest().active
-    }
-
     /// Previous generation number available for rollback, or `0` if none exists.
     pub fn previous_generation(&self) -> i32 {
         self.read_manifest().previous
@@ -1049,19 +928,6 @@ impl<B: SettingsBackend> SettingsImportStore<B> {
     /// Whether a previous generation is available to roll back to.
     pub fn can_roll_back(&self) -> bool {
         self.previous_generation() > 0
-    }
-
-    /// Paths of incomplete generation directories lacking a `complete` marker.
-    pub fn incomplete_staging(&self) -> Vec<PathBuf> {
-        let dir = self.import_dir().join("generations");
-        let mut out = Vec::new();
-        for name in sorted_subdir_names(&dir) {
-            let gen_dir = dir.join(&name);
-            if !is_regular_file(&gen_dir.join("complete")) {
-                out.push(gen_dir);
-            }
-        }
-        out
     }
 
     /// Stages `chosen` rows from `plan` into a new generation and updates the manifest.
@@ -1095,9 +961,6 @@ impl<B: SettingsBackend> SettingsImportStore<B> {
         };
         let active_is_current = active.as_ref().is_some_and(|g| g.profile == current);
         if !active_is_current {
-            if self.should_fail(Step::Backup) {
-                return StoreResult::StagingFailed;
-            }
             let backup = Generation {
                 profile: current.clone(),
                 base: current,
@@ -1234,10 +1097,6 @@ impl<B: SettingsBackend> SettingsImportStore<B> {
         !is_live || left.len() < unwritten.len()
     }
 
-    fn should_fail(&self, step: Step) -> bool {
-        self.fail_at.as_ref().is_some_and(|f| f(step))
-    }
-
     fn destination_of(&self, profile: &Profile) -> Destination {
         let mut dest = Destination {
             values: profile.values.clone(),
@@ -1275,9 +1134,6 @@ impl<B: SettingsBackend> SettingsImportStore<B> {
     }
 
     fn bundled_dictionary_dir(&self) -> Option<PathBuf> {
-        if let Some(dir) = &self.bundled_dictionary_folder {
-            return Some(dir.clone());
-        }
         self.app_dir.as_ref().map(|dir| dir.join("Dictionary"))
     }
 
@@ -1324,24 +1180,13 @@ impl<B: SettingsBackend> SettingsImportStore<B> {
     }
 
     fn write_manifest(&self, manifest: Manifest) -> bool {
-        if self.should_fail(Step::Manifest) {
-            return false;
-        }
-        let mut obj = JsonMap::new();
-        obj.insert(
-            "active".to_owned(),
-            JsonValue::Number(manifest.active.into()),
-        );
-        obj.insert(
-            "previous".to_owned(),
-            JsonValue::Number(manifest.previous.into()),
-        );
-        obj.insert("rollback".to_owned(), JsonValue::Bool(manifest.rollback));
-        obj.insert(
-            "profile".to_owned(),
-            JsonValue::String(self.profile_name.clone()),
-        );
-        let Ok(bytes) = serde_json::to_vec_pretty(&JsonValue::Object(obj)) else {
+        let json = json!({
+            "active": manifest.active,
+            "previous": manifest.previous,
+            "rollback": manifest.rollback,
+            "profile": self.profile_name,
+        });
+        let Ok(bytes) = serde_json::to_vec_pretty(&json) else {
             return false;
         };
         write_atomic(&self.import_dir().join("manifest.json"), &bytes)
@@ -1440,31 +1285,17 @@ impl<B: SettingsBackend> SettingsImportStore<B> {
         let mut obj = JsonMap::new();
         if fs::create_dir_all(&dir).is_err()
             || !write_profile(&dir, &generation.profile, &mut obj, "profile")
+            || !write_profile(&dir, &generation.base, &mut obj, "base")
         {
-            return false;
-        }
-        if self.should_fail(Step::Files) {
-            return false;
-        }
-        if !write_profile(&dir, &generation.base, &mut obj, "base") {
             return false;
         }
         if let Some(receipt) = &generation.receipt {
             obj.insert("receipt".to_owned(), receipt_to_json(receipt));
         }
-        if self.should_fail(Step::Profile) {
-            return false;
-        }
         let Ok(bytes) = serde_json::to_vec_pretty(&JsonValue::Object(obj)) else {
             return false;
         };
-        if !write_atomic(&dir.join("profile.json"), &bytes) {
-            return false;
-        }
-        if self.should_fail(Step::Complete) {
-            return false;
-        }
-        write_atomic(&dir.join("complete"), b"")
+        write_atomic(&dir.join("profile.json"), &bytes) && write_atomic(&dir.join("complete"), b"")
     }
 
     fn materialize_settings(&mut self, profile: &Profile) {

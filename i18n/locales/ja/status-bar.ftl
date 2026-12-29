@@ -6,8 +6,6 @@ status-bar-lines-selected = { $arg1 } 行を選択中
 
 status-bar-hidden = （{ $arg1 } 行非表示）
 
-status-bar-time-elapsed = 経過時間: { $arg1 }
-
 status-bar-video-zoom = 動画ズーム
 
 status-bar-video-duration = 動画の長さ

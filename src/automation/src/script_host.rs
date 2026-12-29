@@ -90,8 +90,6 @@ struct HostState {
     cancel_requested: bool,
     force_stop_offered: bool,
     grace_ms: u64,
-    load_ms: f64,
-    load_started: Option<Instant>,
     dialog_handler: Option<DialogHandler>,
     service_handler: Option<ServiceHandler>,
     listener: Option<EventListener>,
@@ -149,7 +147,6 @@ impl Shared {
             st.force_stop_offered = false;
             st.grace_generation += 1;
             st.pending_services.clear();
-            st.load_started = Some(Instant::now());
             (
                 st.helper_path.clone(),
                 st.protocol_version,
@@ -360,9 +357,6 @@ impl Shared {
                     }
                     st.load_request = 0;
                     st.pending_services.clear();
-                    if let Some(started) = st.load_started.take() {
-                        st.load_ms = started.elapsed().as_secs_f64() * 1000.0;
-                    }
                     if event.outcome == Outcome::Ok
                         && let Some(info) = decode_info(&event.payload)
                     {
@@ -696,8 +690,6 @@ impl LuaScriptHost {
                     cancel_requested: false,
                     force_stop_offered: false,
                     grace_ms: 3000,
-                    load_ms: 0.0,
-                    load_started: None,
                     dialog_handler: None,
                     service_handler: None,
                     listener: None,
@@ -760,10 +752,6 @@ impl LuaScriptHost {
         self.shared.start_helper();
     }
 
-    pub fn restart(&self) {
-        self.shared.start_helper();
-    }
-
     pub fn wait_loaded(&self, timeout: Duration) -> ScriptHostState {
         let deadline = Instant::now() + timeout;
         let mut st = self.shared.lock();
@@ -798,24 +786,6 @@ impl LuaScriptHost {
             st = g;
         }
         st.last_outcome.clone()
-    }
-
-    pub fn wait_checked(&self, timeout: Duration) -> Option<Vec<MacroCheck>> {
-        let deadline = Instant::now() + timeout;
-        let mut st = self.shared.lock();
-        while st.active_check_id != 0 {
-            let now = Instant::now();
-            if now >= deadline {
-                return None;
-            }
-            let (g, _) = self
-                .shared
-                .changed
-                .wait_timeout(st, deadline - now)
-                .unwrap_or_else(PoisonError::into_inner);
-            st = g;
-        }
-        st.last_checks.clone()
     }
 
     pub fn run(&self, macro_index: i32, snapshot: &MacroSnapshot, validate_first: bool) -> bool {
@@ -1092,7 +1062,7 @@ impl LuaScriptHost {
                 let Some(shared) = weak.upgrade() else {
                     return;
                 };
-                let st = shared.lock();
+                let mut st = shared.lock();
                 if st.epoch != epoch
                     || st.grace_generation != grace_gen
                     || st.state != ScriptHostState::Running
@@ -1102,29 +1072,12 @@ impl LuaScriptHost {
                 }
                 let now = Instant::now();
                 if now >= deadline {
-                    break;
+                    st.force_stop_offered = true;
+                    drop(st);
+                    shared.emit(ScriptHostEvent::ForceStopOffered);
+                    return;
                 }
                 let _ = shared.changed.wait_timeout(st, deadline - now);
-            }
-            let Some(shared) = weak.upgrade() else {
-                return;
-            };
-            let should_offer = {
-                let mut st = shared.lock();
-                if st.epoch == epoch
-                    && st.grace_generation == grace_gen
-                    && st.state == ScriptHostState::Running
-                    && st.cancel_requested
-                    && !st.force_stop_offered
-                {
-                    st.force_stop_offered = true;
-                    true
-                } else {
-                    false
-                }
-            };
-            if should_offer {
-                shared.emit(ScriptHostEvent::ForceStopOffered);
             }
         });
     }
@@ -1198,16 +1151,12 @@ impl LuaScriptHost {
         self.shared.lock().active_check_id != 0
     }
 
-    pub fn pending_services(&self) -> usize {
-        self.shared.lock().pending_services.len()
-    }
-
     pub fn diagnostics(&self) -> Vec<u8> {
         self.shared
             .lock()
             .host
             .as_deref()
-            .map(HelperHost::diagnostics)
+            .map(|host| host.diagnostics())
             .unwrap_or_default()
     }
 
@@ -1216,7 +1165,7 @@ impl LuaScriptHost {
             .lock()
             .host
             .as_deref()
-            .map(HelperHost::session)
+            .map(|host| host.session())
             .unwrap_or(0)
     }
 
@@ -1225,12 +1174,8 @@ impl LuaScriptHost {
             .lock()
             .host
             .as_deref()
-            .map(HelperHost::process_id)
+            .map(|host| host.process_id())
             .unwrap_or(0)
-    }
-
-    pub fn load_ms(&self) -> f64 {
-        self.shared.lock().load_ms
     }
 }
 

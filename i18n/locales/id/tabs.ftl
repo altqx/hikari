@@ -10,14 +10,6 @@ tabs-close-e51898a3 = Tutup { $arg1 }
 
 tabs-open-new-tab = Buka tab baru
 
-tabs-subtitles = Subtitel
-
-tabs-video = Video
-
-tabs-audio = Audio
-
-tabs-keyframes = Bingkai kunci
-
 tabs-new-tab = Tab baru
 
 tabs-save = Simpan

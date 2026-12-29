@@ -1,13 +1,11 @@
-use std::sync::Arc;
-
 use hikari_ass::{SaveOptions, encode_ass, load_ass};
 use hikari_document::{DocumentSession, SubtitleDocument};
-use hikari_settings::{LayeredStorage, MemoryStorage, Settings, SettingsStorage, find_setting};
+use hikari_settings::{MemoryStorage, Settings};
 use hikari_subtitle::SubtitleFormat;
 use hikari_tools::reading_limits::{ReadingLimits, reading_limits, script_reading_limits};
 use hikari_tools::script_properties::{
-    ScriptInfoChange, ScriptPropertiesEdits, apply_script_info, apply_script_properties,
-    matrix_names, script_info_on_save, script_properties,
+    ScriptPropertiesEdits, apply_script_properties, matrix_names, script_info_changes,
+    script_properties,
 };
 
 const FULL: &str = "\
@@ -183,28 +181,23 @@ fn layout_resolution_rules() {
 
 #[test]
 fn on_save_lists_enabled_fields_that_differ() {
-    let user = MemoryStorage::default();
-    let mut layered = LayeredStorage::new(user);
-    let mut project = MemoryStorage::default();
-    project.write(
-        find_setting("scriptProperties.translation").expect("setting"),
-        "Team".into(),
-    );
-    layered.set_project(Arc::new(project), false);
-    let mut settings = Settings::new(layered);
+    let mut settings = Settings::new(MemoryStorage::default());
     settings.set("scriptProperties.titleOn", true).expect("set");
     settings.set("scriptProperties.title", "Show").expect("set");
     settings
         .set("scriptProperties.translationOn", true)
         .expect("set");
     settings
-        .set("scriptProperties.translation", "Mine")
+        .set("scriptProperties.translation", "Team")
         .expect("set");
     settings
         .set("scriptProperties.timing", "Off, so not written")
         .expect("set");
 
-    let changes = script_info_on_save(&load(FULL), &settings);
+    let on_save = |document: &SubtitleDocument| {
+        script_info_changes(document, |id| settings.boolean(id), |id| settings.text(id))
+    };
+    let changes = on_save(&load(FULL));
     assert_eq!(changes.len(), 1);
     assert_eq!(changes[0].key, b"Original Translation");
     assert_eq!(changes[0].from, b"");
@@ -213,40 +206,7 @@ fn on_save_lists_enabled_fields_that_differ() {
     let mut srt_parts = load_ass(b"").document;
     srt_parts.format = SubtitleFormat::Srt;
     let srt = SubtitleDocument::new(srt_parts);
-    assert!(script_info_on_save(&srt, &settings).is_empty());
-}
-
-#[test]
-fn on_save_changes_are_one_undo_step() {
-    let mut session = session_from(FULL);
-    let steps = session.history_size();
-    apply_script_info(&mut session, &[]).expect("noop");
-    assert_eq!(session.history_size(), steps);
-
-    apply_script_info(
-        &mut session,
-        &[
-            ScriptInfoChange {
-                key: b"Title".to_vec(),
-                from: b"Show".to_vec(),
-                to: b"Film".to_vec(),
-            },
-            ScriptInfoChange {
-                key: b"Original Timing".to_vec(),
-                from: Vec::new(),
-                to: b"Tim".to_vec(),
-            },
-        ],
-    )
-    .expect("apply");
-    assert_eq!(session.history_size(), steps + 1);
-    assert_eq!(session.document().script_info(b"Title"), Some(&b"Film"[..]));
-    assert_eq!(
-        session.document().script_info(b"Original Timing"),
-        Some(&b"Tim"[..])
-    );
-    assert!(session.undo());
-    assert_eq!(saved(&session), FULL);
+    assert!(on_save(&srt).is_empty());
 }
 
 #[test]

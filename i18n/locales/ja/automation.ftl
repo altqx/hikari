@@ -128,8 +128,6 @@ automation-open-in-panel = パネルで開く
 
 automation-its-validation-did-not-let = スクリプトの検証条件を満たさなかったため実行されませんでした。何も変更されていません。
 
-automation-progress = 進捗
-
 automation-is-read-only-until-the = マクロの実行が終わるまで { $arg1 } は読み取り専用です
 
 automation-log = ログ
@@ -234,23 +232,15 @@ automation-copy = コピー
 
 automation-copy-the-lines-shown = 表示中の行をコピー
 
-automation-save-7c2d7de8 = 保存…
-
 automation-save-the-lines-shown = 表示中の行を保存…
 
 automation-no-lines-match = 一致する行がありません
 
 automation-nothing-logged-fd0c978b = ログはありません
 
-automation-min-s = { $arg1 } 分 { $arg2 } 秒
-
 automation-save-the-run-s-log = 実行ログを保存
 
 automation-log-files-log-txt = ログファイル (*.log *.txt)
-
-automation-folded = 折りたたみ済み
-
-automation-unfolded = 展開済み
 
 automation-stopped = 停止
 
@@ -548,8 +538,6 @@ automation-karaoke = カラオケ
 
 automation-fixes-old-kfx-templates-so = 古い KFX テンプレートを修正し、Aegisub 3.5 でも動くようにします。
 
-automation-text-32671e7a = { $arg1 } · { $arg2 }
-
 automation-install-6948a562 = { $arg1 } をインストール
 
 automation-uninstall-9ed0f73a = { $arg1 } をアンインストール
@@ -591,5 +579,3 @@ automation-scripts-you-copied-in-by = 手動でコピーしたスクリプトは
 automation-reinstall-script-s = { $count } 件のスクリプトを再インストール
 
 automation-open-backup-folder = バックアップフォルダーを開く
-
-automation-run-the-last-macro-again = 前回のマクロを再実行

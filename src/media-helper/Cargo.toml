@@ -1,6 +1,6 @@
 [package]
 name = "hikari-media-helper"
-description = "The media helper's commands over a MediaBackend: sources, FrameBatch, PCM sessions and index files"
+description = "The media helper's commands over a MediaBackend: probing, indexing, display audio and subtitles"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

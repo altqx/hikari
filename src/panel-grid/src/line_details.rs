@@ -34,7 +34,6 @@ pub struct DetailsTicks {
 }
 
 impl DetailsTicks {
-    /// `None` in a format that doesn't keep a Line's details.
     pub(crate) fn of(
         session: &DocumentSession,
         visible: Option<&dyn Fn(LineId) -> bool>,
@@ -66,7 +65,6 @@ fn speaker_of(args: &Value) -> Result<&str, CommandError> {
     speaker.ok_or_else(|| CommandError::InvalidArgs("speaker".into()))
 }
 
-/// The "Line details" rows of the Grid's row menu.
 pub(crate) fn details_menu(i18n: &I18n, ticks: DetailsTicks) -> MenuItem {
     let statuses = STATUS_CHOICES
         .into_iter()
@@ -94,7 +92,6 @@ pub(crate) fn details_menu(i18n: &I18n, ticks: DetailsTicks) -> MenuItem {
     )
 }
 
-/// The "Show only" rows of the Grid's ⋯ menu, for a file that keeps its Lines' details.
 pub(crate) fn show_only_menu(cx: &App) -> Vec<MenuItem> {
     let (Some(grid), Some(session)) = (active_grid(cx), active_session(cx)) else {
         return Vec::new();
@@ -280,12 +277,10 @@ pub(crate) fn remember_show_only(document: DocumentId, shown: &ShowOnly, cx: &mu
     }
 }
 
-/// Whether the Grid's filter shows `line`, apart from the text typed in its field.
 pub(crate) fn filter_of(shown: ShowOnly) -> hikari_grid_core::FilterPredicate {
     Box::new(move |line| line.visibility != LineVisibility::Hidden && shown.lets_through(line))
 }
 
-/// What a chip beside the filter field says, and what is left to show once it is closed.
 pub(crate) struct ShowOnlyChip {
     id: &'static str,
     pub text: SharedString,

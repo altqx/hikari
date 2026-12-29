@@ -115,40 +115,21 @@ fn name_of(change: &FileChange) -> String {
 
 fn describe(change: &FileChange, limits: SummaryLimits) -> Described {
     let name = name_of(change);
+    let told = |text: String| Described {
+        text,
+        is_shortened: false,
+    };
     let (old, new) = match (&change.old, &change.new) {
-        (FileVersion::Missing, FileVersion::Missing) => {
-            return Described {
-                text: String::new(),
-                is_shortened: false,
-            };
-        }
+        (FileVersion::Missing, FileVersion::Missing) => return told(String::new()),
         (FileVersion::Text(old), FileVersion::Text(new)) => (old.as_slice(), new.as_slice()),
         (FileVersion::Missing, FileVersion::Text(new)) => (&[][..], new.as_slice()),
         (FileVersion::Text(old), FileVersion::Missing) => {
             let lines = text_lines(old).len();
-            return Described {
-                text: format!("{name}: deleted, it had {lines} lines\n"),
-                is_shortened: false,
-            };
+            return told(format!("{name}: deleted, it had {lines} lines\n"));
         }
-        (_, FileVersion::Missing) => {
-            return Described {
-                text: format!("{name}: deleted\n"),
-                is_shortened: false,
-            };
-        }
-        (FileVersion::Missing, _) => {
-            return Described {
-                text: format!("{name}: new, not text\n"),
-                is_shortened: false,
-            };
-        }
-        _ => {
-            return Described {
-                text: format!("{name}: changed, not text\n"),
-                is_shortened: false,
-            };
-        }
+        (_, FileVersion::Missing) => return told(format!("{name}: deleted\n")),
+        (FileVersion::Missing, _) => return told(format!("{name}: new, not text\n")),
+        _ => return told(format!("{name}: changed, not text\n")),
     };
     let is_new = change.old == FileVersion::Missing;
     let rows = rows_of(&change.path, old, new, limits.characters_in_value);

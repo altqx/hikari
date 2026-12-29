@@ -2,20 +2,18 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::{Arc, mpsc};
+use std::sync::Arc;
 
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Subscription};
 use hikari_document::document_files::{
     NewFileStyles, ProjectGarbageEdit, active_line_to_save, select_saved_active_line,
 };
 use hikari_document::{
-    ACTIVE_LINE_KEY, BackgroundLoadOptions, Command, CommandRefusal, Companion, ContentId,
-    DocumentId, DocumentParts, DocumentSession, DocumentTime, DraftChange, DraftProblem,
-    HistoryStep, InvalidCommitPolicy, LAYOUT_KEY, Line, LineId, LoadCompletion, LoadError,
-    LoadEvent, LoadHandle, LoadProgress, Loaded, NativeSource, PlaybackCursor, ReloadTarget,
-    SaveCompletion, SaveOptions, SavePlan, SaveRefusal, SaveSnapshot, SaveStatus, Selection,
-    SessionDiff, SessionEvent, SessionGenerations, SharedLine, SharedSessionState, StagedOpen,
-    SubtitleDocument, SubtitleFormat, WakeFn, WriteOutcome, start_background_load_with_options,
+    ACTIVE_LINE_KEY, Command, CommandRefusal, Companion, ContentId, DocumentId, DocumentParts,
+    DocumentSession, DraftChange, DraftProblem, HistoryStep, LAYOUT_KEY, Line, LineId, LoadError,
+    Loaded, NativeSource, ReloadTarget, SaveCompletion, SaveOptions, SavePlan, SaveRefusal,
+    SaveSnapshot, SaveStatus, Selection, SessionDiff, SessionEvent, SessionGenerations, SharedLine,
+    SharedSessionState, StagedOpen, SubtitleDocument, SubtitleFormat, WriteOutcome,
 };
 use hikari_hss_session::new_hss;
 use hikari_i18n::{FluentArgs, I18n, Pseudo, first_start_language, resolve};
@@ -23,7 +21,6 @@ use hikari_settings::{
     AutomationHotkey, Defaults, FileStore, HotkeyOverride, Hub, MemoryStorage, Reloaded,
     SETTING_DEFINITIONS, SetError, SettingValue, SettingsFile, WindowId, find_setting, ids,
 };
-use hikari_task_pool::TaskPool;
 
 use crate::app_log::{LogSeverity, notice as log_notice};
 use crate::i18n_layout::LayoutDirection;
@@ -380,30 +377,6 @@ impl SettingsEntity {
         true
     }
 
-    pub fn remove_hotkey_override(
-        &mut self,
-        window: &str,
-        action: &str,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        match &mut self.backend {
-            SettingsBackend::File(store) => {
-                store.files_mut().remove_hotkey_override(window, action);
-            }
-            SettingsBackend::Memory {
-                hotkey_overrides, ..
-            } => {
-                hotkey_overrides.retain(|ov| !(ov.window == window && ov.action == action));
-            }
-        }
-        cx.emit(SettingsChanged {
-            changed_ids: Vec::new(),
-            full_reload: false,
-        });
-        cx.notify();
-        true
-    }
-
     /// Applies multiple built-in hotkey override updates (`Some(shortcut)` sets, `None` removes) with one [`SettingsChanged`] event.
     pub fn apply_hotkey_overrides(
         &mut self,
@@ -680,7 +653,7 @@ impl I18nEntity {
     }
 }
 
-/// Thin GPUI [`gpui::Entity`] adapter over [`SharedSessionState`] for panels observing selection and playback.
+/// Thin GPUI [`gpui::Entity`] adapter over [`SharedSessionState`] for panels observing the selection.
 pub struct SharedSessionEntity {
     state: SharedSessionState,
     active_document: Option<DocumentId>,
@@ -708,16 +681,6 @@ impl SharedSessionEntity {
         }
     }
 
-    pub fn from_state(state: SharedSessionState) -> Self {
-        Self {
-            state,
-            active_document: None,
-            active_session: None,
-            _workspace_sub: None,
-            _session_sub: None,
-        }
-    }
-
     pub fn state(&self) -> &SharedSessionState {
         &self.state
     }
@@ -738,10 +701,6 @@ impl SharedSessionEntity {
         self.state.active_line()
     }
 
-    pub fn playback(&self) -> PlaybackCursor {
-        self.state.playback()
-    }
-
     pub fn generations(&self) -> SessionGenerations {
         self.state.generations()
     }
@@ -751,7 +710,7 @@ impl SharedSessionEntity {
     }
 
     /// Binds this shared session mirror to `workspace`, automatically tracking active-tab switches
-    /// and forwarding selection/playback mutations from the active [`DocumentSessionEntity`].
+    /// and forwarding selection mutations from the active [`DocumentSessionEntity`].
     pub fn bind_workspace(&mut self, workspace: &Entity<WorkspaceEntity>, cx: &mut Context<Self>) {
         let (doc_id, session) = {
             let ws = workspace.read(cx);
@@ -801,36 +760,28 @@ impl SharedSessionEntity {
             cx.subscribe(
                 entity,
                 |this, session, event: &DocumentSessionChanged, cx| {
-                    if event.diff.selection || event.diff.playback || event.diff.document {
-                        let (sel, pb) = {
-                            let s = session.read(cx);
-                            (s.selection().clone(), s.playback())
-                        };
-                        this.sync_fields(sel, pb, event.diff.document, cx);
+                    if event.diff.selection || event.diff.document {
+                        let selection = session.read(cx).selection().clone();
+                        this.sync_selection(selection, event.diff.document, cx);
                     }
                 },
             )
         });
-        let (selection, playback) = match &session {
-            Some(entity) => {
-                let s = entity.read(cx);
-                (s.selection().clone(), s.playback())
-            }
-            None => (Selection::default(), PlaybackCursor::default()),
-        };
-        self.sync_fields(selection, playback, other_document, cx);
+        let selection = session
+            .as_ref()
+            .map(|entity| entity.read(cx).selection().clone())
+            .unwrap_or_default();
+        self.sync_selection(selection, other_document, cx);
     }
 
-    fn sync_fields(
+    fn sync_selection(
         &mut self,
         selection: Selection,
-        playback: PlaybackCursor,
         document_changed: bool,
         cx: &mut Context<Self>,
     ) {
         let before = self.state.generations();
         self.state.set_selection(selection);
-        self.state.set_playback(playback);
         let diff = SessionDiff {
             document: document_changed,
             ..self.state.diff_since(before)
@@ -850,48 +801,20 @@ impl SharedSessionEntity {
         cx.notify();
         true
     }
-
-    pub fn set_active_line(&mut self, active: Option<LineId>, cx: &mut Context<Self>) -> bool {
-        let before = self.state.generations();
-        if !self.state.set_active_line(active) {
-            return false;
-        }
-        cx.emit(self.state.diff_since(before));
-        cx.notify();
-        true
-    }
-
-    pub fn set_playback(&mut self, cursor: PlaybackCursor, cx: &mut Context<Self>) -> bool {
-        let before = self.state.generations();
-        if !self.state.set_playback(cursor) {
-            return false;
-        }
-        cx.emit(self.state.diff_since(before));
-        cx.notify();
-        true
-    }
 }
 
 #[derive(Debug)]
 pub struct DocumentSessionChanged {
     pub diff: SessionDiff,
     pub events: Vec<SessionEvent>,
-    pub load_progress: Option<LoadProgress>,
-}
-
-struct ActiveLoad {
-    handle: LoadHandle,
-    receiver: mpsc::Receiver<LoadCompletion>,
 }
 
 /// Writes the edits an editor still holds, before history moves, saves, script runs and exports with steps.
 pub type DraftFlushHook = Arc<dyn Fn(&mut DocumentSession, &mut App) + Send + Sync>;
 
-/// Thin GPUI [`gpui::Entity`] adapter over [`DocumentSession`] with lock-free background load bridging.
+/// Thin GPUI [`gpui::Entity`] adapter over [`DocumentSession`].
 pub struct DocumentSessionEntity {
     session: DocumentSession,
-    active_load: Option<ActiveLoad>,
-    last_reported_progress: Option<LoadProgress>,
     before_history_move: Vec<(u64, DraftFlushHook)>,
     next_hook_id: u64,
 }
@@ -902,8 +825,6 @@ impl DocumentSessionEntity {
     pub fn new(session: DocumentSession) -> Self {
         Self {
             session,
-            active_load: None,
-            last_reported_progress: None,
             before_history_move: Vec::new(),
             next_hook_id: 1,
         }
@@ -953,16 +874,8 @@ impl DocumentSessionEntity {
         self.session.parts()
     }
 
-    pub fn shared_state(&self) -> &SharedSessionState {
-        self.session.shared_state()
-    }
-
     pub fn selection(&self) -> &Selection {
         self.session.selection()
-    }
-
-    pub fn playback(&self) -> PlaybackCursor {
-        self.session.playback()
     }
 
     pub fn generations(&self) -> SessionGenerations {
@@ -1009,10 +922,6 @@ impl DocumentSessionEntity {
         self.session.history_steps()
     }
 
-    pub fn active_load_handle(&self) -> Option<LoadHandle> {
-        self.active_load.as_ref().map(|l| l.handle.clone())
-    }
-
     pub fn replace_session(&mut self, mut session: DocumentSession, cx: &mut Context<Self>) {
         session.set_protected(self.session.is_protected());
         self.session = session;
@@ -1022,13 +931,10 @@ impl DocumentSessionEntity {
                 document: true,
                 draft: true,
                 selection: true,
-                playback: true,
                 save: true,
                 history: true,
-                load: false,
             },
             events,
-            load_progress: None,
         });
         cx.notify();
     }
@@ -1040,27 +946,6 @@ impl DocumentSessionEntity {
 
     pub fn navigate_to(&mut self, line: LineId, cx: &mut Context<Self>) -> bool {
         self.mutate(cx, |s| s.navigate_to(line))
-    }
-
-    pub fn set_playback(&mut self, cursor: PlaybackCursor, cx: &mut Context<Self>) -> bool {
-        self.mutate(cx, |s| s.set_playback(cursor))
-    }
-
-    pub fn set_playback_position(
-        &mut self,
-        position: DocumentTime,
-        frame: Option<i64>,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        self.mutate(cx, |s| s.set_playback_position(position, frame))
-    }
-
-    pub fn set_playing(&mut self, playing: bool, cx: &mut Context<Self>) -> bool {
-        self.mutate(cx, |s| s.set_playing(playing))
-    }
-
-    pub fn set_invalid_commit_policy(&mut self, policy: InvalidCommitPolicy) {
-        self.session.set_invalid_commit_policy(policy);
     }
 
     pub fn edit_draft(
@@ -1080,22 +965,16 @@ impl DocumentSessionEntity {
         self.mutate(cx, DocumentSession::commit_draft)
     }
 
-    pub fn commit_draft_as(&mut self, name: impl Into<Vec<u8>>, cx: &mut Context<Self>) -> bool {
-        let name = name.into();
-        self.mutate(cx, |s| s.commit_draft_as(name))
-    }
-
     pub fn commit_draft_to_selected(
         &mut self,
         name: impl Into<Vec<u8>>,
-        leaving: bool,
         companion: Option<Companion<'_>>,
         amending: Option<ContentId>,
         cx: &mut Context<Self>,
     ) -> bool {
         let name = name.into();
         self.mutate(cx, |s| {
-            s.commit_draft_to_selected(name, leaving, companion, amending)
+            s.commit_draft_to_selected(name, companion, amending)
         })
     }
 
@@ -1103,18 +982,6 @@ impl DocumentSessionEntity {
         let before = self.session.generations();
         self.session.discard_draft();
         self.finish_mutation(before, cx);
-    }
-
-    pub fn begin_transaction(&mut self, name: impl Into<Vec<u8>>) -> bool {
-        self.session.begin_transaction(name)
-    }
-
-    pub fn commit_transaction(&mut self, cx: &mut Context<Self>) -> bool {
-        self.mutate(cx, DocumentSession::commit_transaction)
-    }
-
-    pub fn rollback_transaction(&mut self, cx: &mut Context<Self>) -> bool {
-        self.mutate(cx, DocumentSession::rollback_transaction)
     }
 
     pub fn run<F>(
@@ -1193,17 +1060,15 @@ impl DocumentSessionEntity {
     pub(crate) fn apply_save_metadata(
         &mut self,
         completion: &SaveCompletion,
-        status: SaveStatus,
         cx: &mut Context<Self>,
     ) {
         let before = self.session.generations();
         if !completion.outcome.published() {
-            self.session.record_save_status(status);
+            self.session.record_save_ended();
             self.finish_mutation(before, cx);
             return;
         }
         self.session.mark_saved(completion.content);
-        self.session.record_save_status(status);
         if let Some(ref row) = completion.active_line {
             self.session.amend_script_info(ACTIVE_LINE_KEY, row.clone());
             self.session
@@ -1214,104 +1079,6 @@ impl DocumentSessionEntity {
                 .amend_hikari_property(LAYOUT_KEY, layout.clone());
         }
         self.finish_mutation(before, cx);
-    }
-
-    /// Starts a cancellable background load on `pool` with default options, waking the caller via `wake`.
-    pub fn start_load(
-        &mut self,
-        pool: &TaskPool,
-        path: PathBuf,
-        replaces: Option<ReloadTarget>,
-        wake: Option<WakeFn>,
-        cx: &mut Context<Self>,
-    ) -> LoadHandle {
-        self.start_load_with_options(
-            pool,
-            path,
-            replaces,
-            BackgroundLoadOptions::default(),
-            wake,
-            cx,
-        )
-    }
-
-    /// Starts a cancellable background load on `pool` with explicit load limits and format hooks.
-    pub fn start_load_with_options(
-        &mut self,
-        pool: &TaskPool,
-        path: PathBuf,
-        replaces: Option<ReloadTarget>,
-        options: BackgroundLoadOptions,
-        wake: Option<WakeFn>,
-        cx: &mut Context<Self>,
-    ) -> LoadHandle {
-        if let Some(prev) = self.active_load.take() {
-            prev.handle.cancel();
-        }
-        let (handle, receiver) =
-            start_background_load_with_options(pool, path, replaces, options, wake);
-        let progress = handle.progress();
-        self.last_reported_progress = Some(progress);
-        self.active_load = Some(ActiveLoad {
-            handle: handle.clone(),
-            receiver,
-        });
-        cx.emit(DocumentSessionChanged {
-            diff: SessionDiff::default(),
-            events: Vec::new(),
-            load_progress: Some(progress),
-        });
-        cx.notify();
-        handle
-    }
-
-    pub fn cancel_load(&mut self) {
-        if let Some(active) = &self.active_load {
-            active.handle.cancel();
-        }
-    }
-
-    /// Polls in-flight background load progress and terminal completion without blocking.
-    pub fn poll_load(&mut self, cx: &mut Context<Self>) -> Option<LoadCompletion> {
-        let active = self.active_load.as_ref()?;
-        let progress = active.handle.progress();
-        if let Ok(completion) = active.receiver.try_recv() {
-            self.active_load = None;
-            self.last_reported_progress = None;
-            let event = match &completion {
-                LoadCompletion::Loaded(staged) => LoadEvent::Loaded {
-                    path: staged.path.clone(),
-                    lines: staged.loaded.document.lines().count(),
-                    diagnostics: staged.loaded.diagnostics.len(),
-                },
-                LoadCompletion::Cancelled { path } => LoadEvent::Cancelled { path: path.clone() },
-                LoadCompletion::Failed { path, error } => LoadEvent::Failed {
-                    path: path.clone(),
-                    error: error.clone(),
-                },
-            };
-            self.session.record_load_finished(event);
-            let events = self.session.drain_events();
-            cx.emit(DocumentSessionChanged {
-                diff: SessionDiff::default(),
-                events,
-                load_progress: Some(progress),
-            });
-            cx.notify();
-            return Some(completion);
-        }
-        if self.last_reported_progress != Some(progress) {
-            self.last_reported_progress = Some(progress);
-            self.session.record_load_progress(progress);
-            let events = self.session.drain_events();
-            cx.emit(DocumentSessionChanged {
-                diff: SessionDiff::default(),
-                events,
-                load_progress: Some(progress),
-            });
-            cx.notify();
-        }
-        None
     }
 
     /// Runs `f` against the underlying [`DocumentSession`] and emits [`DocumentSessionChanged`]
@@ -1371,11 +1138,7 @@ impl DocumentSessionEntity {
         let diff = self.session.diff_since(before);
         let events = self.session.drain_events();
         if diff.any() || !events.is_empty() {
-            cx.emit(DocumentSessionChanged {
-                diff,
-                events,
-                load_progress: None,
-            });
+            cx.emit(DocumentSessionChanged { diff, events });
             cx.notify();
         }
     }
@@ -2052,11 +1815,10 @@ impl WorkspaceEntity {
         if meta.generation != completion.generation {
             return false;
         }
-        let status = SaveStatus {
+        meta.last_save = Some(SaveStatus {
             permit: completion.permit,
             outcome: Some(completion.outcome),
-        };
-        meta.last_save = Some(status);
+        });
         if completion.outcome.published() {
             if let Some(ref bytes) = completion.written_bytes {
                 meta.known_bytes = Some(bytes.clone());
@@ -2067,7 +1829,7 @@ impl WorkspaceEntity {
         }
         if let Some(entity) = self.sessions.get(&doc_id).cloned() {
             entity.update(cx, |doc, cx| {
-                doc.apply_save_metadata(&completion, status, cx);
+                doc.apply_save_metadata(&completion, cx);
             });
         }
         if completion.outcome.published() {

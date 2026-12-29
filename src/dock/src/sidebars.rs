@@ -9,21 +9,19 @@ use gpui::{
 use gpui_component::dock::PanelHandle;
 use gpui_component::{h_flex, v_flex};
 use hikari_theme::{HikariTheme, IconBridge};
-use serde::{Deserialize, Serialize};
 
 use crate::ShowFocusedContextMenu;
 use crate::chrome::{DockLabels, DockPalette, cached_panel_view, focus_frame, panel_focus_mark};
 use crate::error::DockError;
 use crate::focus::mark_tab_focus;
 use crate::group_header::{HeaderState, activates_control};
-use crate::header::{DOCK_MENU_BUTTON_SIZE, DockToolbarRoom, ToolbarSpec};
+use crate::header::{DOCK_MENU_BUTTON_SIZE, DockToolbarRoom};
 use crate::panel::{DockArea, DockPanelMeta, DockPlacement, PANEL_BODY_MARGIN, PanelCatalog};
 use crate::pointer::pointer_tracker;
 use crate::tooltip::with_dock_tooltip;
 
 pub const SIDEBAR_DEFAULT_WIDTH: f32 = 320.0;
 pub const SIDEBAR_MIN_WIDTH: f32 = 240.0;
-pub const SIDEBAR_MAX_WIDTH: f32 = 2000.0;
 pub const MIDDLE_MIN_WIDTH: f32 = 1500.0;
 pub const BOTH_SIDEBARS_THRESHOLD: f32 = SIDEBAR_DEFAULT_WIDTH * 2.0 + MIDDLE_MIN_WIDTH;
 pub const SIDEBAR_STRIP_HEIGHT: f32 = 30.0;
@@ -32,7 +30,6 @@ pub const SIDEBAR_ICON_GAP: f32 = 4.0;
 pub const SIDEBAR_STRIP_MARGIN: f32 = 4.0;
 const ICON_PITCH: f32 = SIDEBAR_ICON_SIZE + SIDEBAR_ICON_GAP;
 pub const SIDEBAR_TOOLBAR_GAP: f32 = 8.0;
-pub const SIDEBAR_COMPACT_TOOLBAR_MAX: f32 = 32.0;
 const DRAGGED_ICON_OPACITY: f32 = 0.35;
 const DROP_LINE_HEIGHT: f32 = 22.0;
 
@@ -74,25 +71,17 @@ pub struct SideBarStripIconLayout {
     pub width: f32,
 }
 
-/// Resolved single-row geometry for a side-bar strip: panel icons, active panel toolbar slot,
-/// and the trailing options menu button.
+/// Resolved single-row geometry for a side-bar strip: panel icons, the room left for the active
+/// panel's toolbar, and the trailing options menu button.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SideBarStripLayout {
     pub strip_width: f32,
     pub icons: Vec<SideBarStripIconLayout>,
     pub menu_button_x: f32,
-    pub menu_button_width: f32,
     pub menu_button_visible: bool,
     pub toolbar_room: f32,
-    pub toolbar_x: f32,
-    pub toolbar_width: f32,
-    pub toolbar_visible: bool,
-    pub toolbar_folded: bool,
-    pub toolbar_id: Option<SharedString>,
 }
 
-/// The distance from one icon to the next: less than [`ICON_PITCH`] when the icons would reach the
-/// menu button.
 fn icon_pitch(count: usize, strip_width: f32) -> f32 {
     let room = strip_width - DOCK_MENU_BUTTON_SIZE - 3.0 * SIDEBAR_STRIP_MARGIN;
     let gaps = count.saturating_sub(1).max(1) as f32;
@@ -109,10 +98,9 @@ fn icon_width(pitch: f32) -> f32 {
     pitch.min(SIDEBAR_ICON_SIZE)
 }
 
-/// Computes icon, toolbar-slot, and menu-button geometry for a side-bar header strip of `strip_width`.
+/// Computes icon, toolbar-room, and menu-button geometry for a side-bar header strip of `strip_width`.
 pub fn compute_sidebar_strip_layout(
     panel_names: &[String],
-    active_toolbar: Option<&ToolbarSpec>,
     strip_width: f32,
 ) -> SideBarStripLayout {
     let strip_width = strip_width.max(0.0);
@@ -131,54 +119,21 @@ pub fn compute_sidebar_strip_layout(
         .map_or(SIDEBAR_STRIP_MARGIN, |icon| icon.x + icon.width);
 
     let menu_button_visible = !panel_names.is_empty();
-    let menu_button_width = DOCK_MENU_BUTTON_SIZE;
-    let menu_button_x = (strip_width - SIDEBAR_STRIP_MARGIN - menu_button_width).max(0.0);
+    let menu_button_x = (strip_width - SIDEBAR_STRIP_MARGIN - DOCK_MENU_BUTTON_SIZE).max(0.0);
     let toolbar_room =
         (menu_button_x - SIDEBAR_STRIP_MARGIN - icons_right - SIDEBAR_TOOLBAR_GAP).max(0.0);
-
-    let (toolbar_visible, toolbar_folded, toolbar_width, toolbar_id) = match active_toolbar {
-        Some(toolbar) if toolbar_room >= toolbar.implicit_width && toolbar.implicit_width > 0.0 => {
-            (
-                true,
-                false,
-                toolbar.implicit_width,
-                Some(toolbar.id.clone()),
-            )
-        }
-        Some(toolbar) => {
-            if let Some(folded) = toolbar.folded_width {
-                let compact = folded.min(SIDEBAR_COMPACT_TOOLBAR_MAX).min(toolbar_room);
-                if compact >= folded {
-                    (true, true, compact, Some(toolbar.id.clone()))
-                } else {
-                    (false, true, 0.0, None)
-                }
-            } else {
-                (false, false, 0.0, None)
-            }
-        }
-        None => (false, false, 0.0, None),
-    };
-    let toolbar_x = (menu_button_x - SIDEBAR_STRIP_MARGIN - toolbar_width).max(icons_right);
 
     SideBarStripLayout {
         strip_width,
         icons,
         menu_button_x,
-        menu_button_width,
         menu_button_visible,
         toolbar_room,
-        toolbar_x,
-        toolbar_width,
-        toolbar_visible,
-        toolbar_folded,
-        toolbar_id,
     }
 }
 
 /// Which edge of the window a side bar occupies (logical start/end before RTL mirroring).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SideBarEdge {
     Left,
     Right,
@@ -201,7 +156,7 @@ impl SideBarEdge {
 }
 
 /// Per-edge side bar state stored outside `DockAreaState` (ADR 0032).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SideBarSlot {
     pub panels: Vec<String>,
     pub active: Option<String>,
@@ -234,7 +189,6 @@ impl SideBarSlot {
         }
     }
 
-    /// Takes `panel_name` off the strip and shows its neighbour if it was the shown one.
     fn take(&mut self, panel_name: &str) {
         let Some(index) = self.panels.iter().position(|p| p == panel_name) else {
             return;
@@ -259,12 +213,11 @@ impl SideBarSlot {
 }
 
 /// Per-window left and right side bar state, persisted in `workspace.sideBars` and Session `"sideBars"`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SideBarFrameState {
     pub left: SideBarSlot,
     pub right: SideBarSlot,
     pub ai_on_start: bool,
-    #[serde(default)]
     pub rtl: bool,
 }
 
@@ -313,7 +266,6 @@ impl SideBarFrameState {
         }
     }
 
-    /// Swaps contents and widths of the left and right side bars together.
     pub fn swap(&mut self) {
         std::mem::swap(&mut self.left, &mut self.right);
         self.ai_on_start = !self.ai_on_start;
@@ -350,7 +302,6 @@ impl SideBarFrameState {
         }
     }
 
-    /// Minimum width contribution of all currently open side bars.
     pub fn open_min_width(&self) -> f32 {
         let mut total = 0.0;
         if self.left.open {
@@ -417,29 +368,6 @@ impl SideBarFrameState {
         self.effective_width(edge, window_width, middle_min_width)
     }
 
-    /// Serializes the side-bar state to JSON for persistence across restarts.
-    pub fn to_json(&self) -> Result<String, DockError> {
-        serde_json::to_string(self).map_err(|err| DockError::Serialization(err.to_string()))
-    }
-
-    /// Parses and normalizes a persisted side-bar JSON snapshot.
-    pub fn from_json(raw: &str) -> Result<Self, DockError> {
-        let mut parsed: Self =
-            serde_json::from_str(raw).map_err(|err| DockError::Serialization(err.to_string()))?;
-        for slot in [&mut parsed.left, &mut parsed.right] {
-            slot.width = slot.width.clamp(SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH);
-            if slot
-                .active
-                .as_deref()
-                .is_none_or(|name| !slot.panels.iter().any(|p| p == name))
-            {
-                slot.active = slot.panels.first().cloned();
-            }
-        }
-        Ok(parsed)
-    }
-
-    /// Returns whether `panel_name` is currently visible inside an open side bar.
     pub fn is_panel_shown(&self, panel_name: &str) -> bool {
         let Some(edge) = self.contains_panel(panel_name) else {
             return false;
@@ -489,8 +417,6 @@ impl SideBarFrameState {
         slot.open = true;
     }
 
-    /// Where a panel dropped at `at` goes: the side bar whose icon strip is there, and its place
-    /// among the icons.
     pub(crate) fn drop_target(
         &self,
         at: Point<Pixels>,
@@ -630,7 +556,7 @@ impl SideBarFrameState {
         }
 
         let strip_layout =
-            compute_sidebar_strip_layout(&slot.panels, None, rendered_width.max(SIDEBAR_MIN_WIDTH));
+            compute_sidebar_strip_layout(&slot.panels, rendered_width.max(SIDEBAR_MIN_WIDTH));
         let toolbar = slot
             .active
             .as_deref()
@@ -1110,10 +1036,8 @@ impl SideBarFrameState {
     }
 }
 
-/// Dragged from a side bar strip.
 pub(crate) struct SideBarIcon(pub(crate) String);
 
-/// The icon being dragged, and the side bar and place among its icons that it is over.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct IconDrag {
     pub(crate) panel: String,
@@ -1140,7 +1064,7 @@ mod tests {
         for strip_width in [SIDEBAR_MIN_WIDTH, SIDEBAR_DEFAULT_WIDTH, 600.0] {
             for count in 1..=names.len() {
                 let case = format!("{count} icons in {strip_width} px");
-                let layout = compute_sidebar_strip_layout(&names[..count], None, strip_width);
+                let layout = compute_sidebar_strip_layout(&names[..count], strip_width);
                 let icons = &layout.icons;
                 for pair in icons.windows(2) {
                     assert!(pair[0].x + pair[0].width <= pair[1].x + 0.01, "{case}");
@@ -1165,9 +1089,9 @@ mod tests {
                 }
             }
         }
-        let few = compute_sidebar_strip_layout(&names[..7], None, SIDEBAR_DEFAULT_WIDTH);
+        let few = compute_sidebar_strip_layout(&names[..7], SIDEBAR_DEFAULT_WIDTH);
         assert_eq!((few.icons[6].x, few.icons[6].width), (172.0, 24.0));
-        let twelve = compute_sidebar_strip_layout(&names[..12], None, SIDEBAR_DEFAULT_WIDTH);
+        let twelve = compute_sidebar_strip_layout(&names[..12], SIDEBAR_DEFAULT_WIDTH);
         assert_eq!((twelve.icons[11].x, twelve.icons[11].width), (268.0, 24.0));
     }
 

@@ -42,8 +42,6 @@ use crate::timing_postprocessor_panel::settings_window;
 pub const SHIFT_TIMES_PANEL_NAME: &str = "timing";
 pub const SHIFT_TIMES_HOTKEY_COMMAND_ID: &str = "GLOBAL_SHIFT_TIMES";
 pub const TIMING_POSTPROCESSOR_HOTKEY_COMMAND_ID: &str = "GLOBAL_TIMING_POSTPROCESSOR";
-pub const SHOW_SHIFT_TIMES_COMMAND_ID: &str = "GLOBAL_SHOW_SHIFT_TIMES";
-pub const SHOW_TIMING_POSTPROCESSOR_COMMAND_ID: &str = "GLOBAL_SHOW_TIMING_POSTPROCESSOR";
 
 const REFRESH_DELAY: Duration = Duration::from_millis(120);
 const GAP: f32 = 8.0;
@@ -64,7 +62,6 @@ fn first_frame_ms(media: &MediaSessionEntity) -> Option<i64> {
     (end > start).then_some(end - start)
 }
 
-/// Whether [`build_shift_timebase`] gives one, without building its table of every frame.
 pub(crate) fn has_shift_timebase(media: &MediaSessionEntity) -> bool {
     first_frame_ms(media).is_some()
 }
@@ -98,7 +95,6 @@ impl ShiftBy {
     }
 }
 
-/// qt-final's `ShiftTimesPanel`: how to shift the lines, and what that would change.
 pub struct ShiftTimesPanel {
     window: WindowId,
     focus: FocusHandle,
@@ -289,8 +285,6 @@ impl ShiftTimesPanel {
         self.session = session.map(|session| cx.observe(&session, |this, _, cx| this.schedule(cx)));
     }
 
-    /// Works out the changes again once the panel is drawn and no more edits came for a moment,
-    /// so a hidden panel costs nothing.
     fn schedule(&mut self, cx: &mut Context<Self>) {
         self.stale = true;
         self.refreshing = None;
@@ -449,7 +443,6 @@ impl ShiftTimesPanel {
         )
     }
 
-    /// The rows with a label, and the width below which they are cut off.
     fn fields(&self, window: &Window, cx: &mut Context<Self>) -> (f32, impl IntoElement + use<>) {
         const LABELS: [&str; 7] = [
             "time-shift-shift-by",
@@ -823,7 +816,6 @@ impl PanelRegistration for ShiftTimesPanelRegistration {
             icon: Some("shift-times".into()),
             preferred_placement: DockPlacement::Right,
             minimum_body_hint: size(px(280.0), px(160.0)),
-            toggle_command: Some(SHOW_SHIFT_TIMES_COMMAND_ID.into()),
             ..PanelDescriptor::new(SHIFT_TIMES_PANEL_NAME, "time-shift-shift-times")
         }
     }

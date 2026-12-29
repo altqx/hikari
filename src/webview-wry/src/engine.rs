@@ -23,7 +23,6 @@ thread_local! {
     static ENGINE: RefCell<Weak<Engine>> = const { RefCell::new(Weak::new()) };
 }
 
-/// WebView2's browser, shared by every open web view and closed after the last one.
 pub(crate) struct Engine {
     progress: RefCell<Progress>,
 }

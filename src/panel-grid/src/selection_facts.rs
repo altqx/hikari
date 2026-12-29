@@ -39,14 +39,7 @@ impl SelectionFacts {
         shown: ShownLinesVersion,
         work_out: impl FnOnce() -> bool,
     ) -> bool {
-        let version = Some((
-            session.serial(),
-            SessionGenerations {
-                playback: 0,
-                ..session.generations()
-            },
-            shown,
-        ));
+        let version = Some((session.serial(), session.generations(), shown));
         let mut known = self.known.borrow_mut();
         if known.version != version {
             *known = KnownFacts {

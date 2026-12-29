@@ -31,7 +31,6 @@ use crate::qt_page::{
     card_note_block, input_frame, line_of, modified_badge, section_card, sized_input,
 };
 
-/// qt-final ProjectSettingsPages, in the Project tab's sidebar order.
 pub(crate) const PROJECT_PAGE_IDS: [&str; 6] = [
     "lineEditor",
     "spelling",
@@ -121,13 +120,11 @@ pub(crate) struct ProjectSection {
 }
 
 impl ProjectSection {
-    /// Whether it has fields that aren't setting rows.
     pub(crate) fn has_other_fields(&self) -> bool {
         self.items.iter().any(|item| matches!(item, Item::AiKeys))
     }
 }
 
-/// qt-final `elsewhere()` on the Project tab.
 struct Elsewhere {
     ftl: &'static str,
     link: Option<SettingsTab>,
@@ -186,13 +183,11 @@ impl SettingsPanelView {
         self.i18n.read(cx).format(id, &args).into()
     }
 
-    /// The shell window Settings opened from, whose Project the Project tab shows and writes.
     pub(crate) fn set_shell_window(&mut self, window: WindowId, cx: &mut Context<Self>) {
         self.shell_window = window;
         self.sync_project_scope(cx);
     }
 
-    /// Follows the window's Project: the scope tabs show only while one is open.
     pub(crate) fn sync_project_scope(&mut self, cx: &mut Context<Self>) {
         let project = window_project(self.shell_window, cx);
         let none = project.is_none();
@@ -202,7 +197,6 @@ impl SettingsPanelView {
         }
     }
 
-    /// "Project: <name>", the Project scope tab's label.
     pub(crate) fn project_scope_label(&self, cx: &App) -> Option<String> {
         let name = window_project(self.shell_window, cx)?.name;
         let mut args = FluentArgs::new();
@@ -210,7 +204,6 @@ impl SettingsPanelView {
         Some(self.i18n.read(cx).format("project-project-a2805ad3", &args))
     }
 
-    /// The Yours tab's "Set in this project" link on a row the window's project overrides.
     pub(crate) fn yours_elsewhere(
         &self,
         setting: &str,
@@ -437,7 +430,6 @@ impl SettingsPanelView {
         self.search_result().is_none_or(hits)
     }
 
-    /// The sections of `page` the search leaves, each with the rows it leaves.
     fn project_sections(&self, page: &str, cx: &App) -> Option<Vec<ProjectSection>> {
         let mut sections = self.all_project_sections(page, cx)?;
         sections.retain(|section| {
@@ -454,13 +446,11 @@ impl SettingsPanelView {
         Some(sections)
     }
 
-    /// The sections the Project tab shows for `page`, in order.
     pub(crate) fn project_section_keys(&self, page: &str, cx: &App) -> Option<Vec<&'static str>> {
         self.project_sections(page, cx)
             .map(|sections| sections.iter().map(|s| s.key).collect())
     }
 
-    /// qt-final's Project tab: every project page stacked under its heading, in sidebar order.
     pub(crate) fn project_items(
         &mut self,
         window: &mut Window,
@@ -763,14 +753,12 @@ impl SettingsPanelView {
         self.render_row_around(id, body.child(more), window, cx)
     }
 
-    /// Takes `setting` out of the project, so the value of the Yours tab counts again.
     pub(crate) fn use_yours_for(&mut self, setting: &str, cx: &mut Context<Self>) {
         self.show_stored_value(&format!("project:{setting}"));
         let _ = put_project_setting(self.shell_window, setting, None, cx);
         cx.notify();
     }
 
-    /// The project file that sets `setting`, or the nearest folder there is while it is missing.
     pub(crate) fn project_settings_file(&self, setting: Option<&str>, cx: &App) -> Option<PathBuf> {
         let file = ProjectFile::open(&window_project(self.shell_window, cx)?.root);
         let kind = setting
@@ -1006,7 +994,6 @@ impl SettingsPanelView {
     }
 }
 
-/// Registered pages the Project tab lists after its project pages, such as Plugins.
 pub(crate) fn extra_project_pages(cx: &App) -> Vec<SettingsPageId> {
     cx.try_global::<SettingsPageRegistry>()
         .map(|registry| registry.with_project_content(cx))

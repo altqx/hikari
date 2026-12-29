@@ -6,10 +6,10 @@ use hikari_document::Selection;
 use hikari_seams::{AudioMetadata, Timecodes, VideoMetadata};
 use hikari_settings::WindowId;
 use hikari_shell::{
-    CommandAvailability, CommandError, CommandRegistry, InlineOverlayPlacement, LogNoticeRequest,
-    LogPost, LogSeverity, MediaSessionEntity, MediaSessionHandle, MenuItem, Need, WorkspaceEntity,
-    WorkspaceHandle, compute_inline_overlay_bounds, install_shell_globals, register_shell_window,
-    row_state, set_app_log_sink,
+    CommandAvailability, CommandError, CommandRegistry, LogNoticeRequest, LogPost, LogSeverity,
+    MediaSessionEntity, MediaSessionHandle, MenuItem, Need, WorkspaceEntity, WorkspaceHandle,
+    compute_inline_overlay_bounds, install_shell_globals, register_shell_window, row_state,
+    set_app_log_sink,
 };
 use serde_json::Value;
 
@@ -134,12 +134,7 @@ fn inline_overlay_bounds_clamps_and_auto_flips_above() {
         origin: point(px(100.0), px(80.0)),
         size: size(px(200.0), px(24.0)),
     };
-    let placed = compute_inline_overlay_bounds(
-        top_anchor,
-        overlay_size,
-        InlineOverlayPlacement::Auto,
-        viewport,
-    );
+    let placed = compute_inline_overlay_bounds(top_anchor, overlay_size, viewport);
     assert_eq!(placed.origin.x, px(100.0));
     assert_eq!(placed.origin.y, px(108.0));
 
@@ -147,12 +142,7 @@ fn inline_overlay_bounds_clamps_and_auto_flips_above() {
         origin: point(px(650.0), px(540.0)),
         size: size(px(120.0), px(24.0)),
     };
-    let flipped = compute_inline_overlay_bounds(
-        bottom_anchor,
-        overlay_size,
-        InlineOverlayPlacement::Auto,
-        viewport,
-    );
+    let flipped = compute_inline_overlay_bounds(bottom_anchor, overlay_size, viewport);
     assert_eq!(flipped.origin.x, px(496.0));
     assert_eq!(flipped.origin.y, px(416.0));
 }

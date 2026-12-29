@@ -1334,51 +1334,19 @@ const CALCULATE_NOTES: &[OperationNoteEntry] = &[
     },
 ];
 
-/// One text or inline-code run extracted from a backtick-delimited summary.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FormattedSegment {
-    pub text: String,
-    pub is_code: bool,
-}
-
-/// Splits a summary string on paired backticks so UI renders inline code without literal `` ` ``.
-pub fn format_inline_code(summary: &str) -> Vec<FormattedSegment> {
-    let mut out = Vec::new();
+pub(crate) fn plain_without_backticks(summary: &str) -> String {
+    let mut out = String::with_capacity(summary.len());
     let mut rest = summary;
-    while let Some(open) = rest.find('`') {
-        let after = &rest[open + 1..];
-        let Some(close) = after.find('`') else {
+    while let Some((before, after)) = rest.split_once('`') {
+        let Some((code, tail)) = after.split_once('`') else {
             break;
         };
-        if open > 0 {
-            out.push(FormattedSegment {
-                text: rest[..open].to_owned(),
-                is_code: false,
-            });
-        }
-        if close > 0 {
-            out.push(FormattedSegment {
-                text: after[..close].to_owned(),
-                is_code: true,
-            });
-        }
-        rest = &after[close + 1..];
+        out.push_str(before);
+        out.push_str(code);
+        rest = tail;
     }
-    if !rest.is_empty() {
-        out.push(FormattedSegment {
-            text: rest.to_owned(),
-            is_code: false,
-        });
-    }
+    out.push_str(rest);
     out
-}
-
-/// Plain readable summary text with inline-code backticks stripped.
-pub fn plain_without_backticks(summary: &str) -> String {
-    format_inline_code(summary)
-        .into_iter()
-        .map(|s| s.text)
-        .collect()
 }
 
 fn lookup_nodes_ftl<'a>(catalog: &'a I18n, source: &str) -> Option<std::borrow::Cow<'a, str>> {
@@ -1460,7 +1428,6 @@ pub fn calculate_note(op: &str, i18n: Option<&I18n>) -> String {
     String::new()
 }
 
-/// Returns the localized display label for a choice field value (#1621).
 pub fn choice_title(node_type: &str, field: &str, value: &str, i18n: Option<&I18n>) -> String {
     if let Some(spec) = node_spec(node_type)
         && let Some(f) = field_spec(&spec, field)
@@ -1479,7 +1446,6 @@ pub fn choice_title(node_type: &str, field: &str, value: &str, i18n: Option<&I18
     String::new()
 }
 
-/// Returns the localized group heading for a choice field value when grouped (#1621).
 pub fn choice_group_title(
     node_type: &str,
     field: &str,
@@ -1497,7 +1463,6 @@ pub fn choice_group_title(
     }
 }
 
-/// Returns the localized display label for a node field name on canvas cards and inspector rows (#1621).
 pub fn field_display_name(field_name: &str, i18n: Option<&I18n>) -> String {
     let key = format!("nodes-field-{}", field_name.replace('_', "-"));
     let found = match i18n {
@@ -1579,7 +1544,6 @@ fn interface_copy(summary: &str) -> String {
     out
 }
 
-/// Checks that every catalogue node, category, field, choice label, and Calculate op has text.
 pub fn untranslated_catalogue_text(catalogue: &[NodeSpec], i18n: Option<&I18n>) -> Vec<String> {
     let mut missing = Vec::new();
     for spec in catalogue {

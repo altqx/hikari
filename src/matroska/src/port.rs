@@ -41,22 +41,9 @@ pub struct AttachmentMeta {
     pub description: Option<String>,
 }
 
-/// One Matroska attachment payload paired with its metadata.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AttachmentBlob {
     pub meta: AttachmentMeta,
-    pub data: Arc<[u8]>,
-}
-
-/// One Matroska attachment returned by [`MatroskaPort::attachments`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MatroskaAttachment {
-    pub track: i32,
-    pub uid: Option<u64>,
-    pub has_filename: bool,
-    pub filename: Vec<u8>,
-    pub mimetype: Vec<u8>,
-    pub description: Option<String>,
     pub data: Arc<[u8]>,
 }
 
@@ -78,7 +65,6 @@ impl Default for AttachmentReadLimits {
     }
 }
 
-/// Failure kind returned by Matroska readers and loaders.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MatroskaFailure {
     CannotOpen,
@@ -89,7 +75,6 @@ pub enum MatroskaFailure {
     Failed,
 }
 
-/// Structured error returned by [`MatroskaPort`] and [`AttachmentReader`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MatroskaError {
     pub failure: MatroskaFailure,
@@ -105,7 +90,6 @@ impl MatroskaError {
     }
 }
 
-/// Lists and lazily reads Matroska attachments for B7 font loading and B9 mux inspection.
 pub trait AttachmentReader: Send + Sync {
     fn list(&self, path: &Path) -> Result<Vec<AttachmentMeta>, MatroskaError>;
 
@@ -120,7 +104,6 @@ pub trait AttachmentReader: Send + Sync {
 pub type TracksCallback = Box<dyn FnOnce(Result<Vec<MatroskaTrack>, MatroskaError>)>;
 pub type ProgressCallback = Box<dyn FnMut(i64, i64)>;
 pub type SubtitlesCallback = Box<dyn FnOnce(Result<MatroskaSubtitles, MatroskaError>)>;
-pub type AttachmentsCallback = Box<dyn FnOnce(Result<Vec<MatroskaAttachment>, MatroskaError>)>;
 
 /// Async-friendly Matroska source interface; one active request runs at a time.
 pub trait MatroskaPort {
@@ -132,7 +115,6 @@ pub trait MatroskaPort {
         progress: ProgressCallback,
         done: SubtitlesCallback,
     );
-    fn attachments(&self, path: &str, limits: AttachmentReadLimits, done: AttachmentsCallback);
     fn cancel(&self);
 }
 
@@ -189,22 +171,7 @@ pub fn matroska_subtitle_path(mkv_path: &str, format: SubtitleFormat) -> String 
     out
 }
 
-/// True when `video_name` ends with `.mkv` or `.ogm` (ASCII case-insensitive).
 pub fn subtitles_from_mkv_enabled(video_name: &str) -> bool {
     let lower = video_name.to_ascii_lowercase();
     lower.ends_with(".mkv") || lower.ends_with(".ogm")
-}
-
-/// True when `video_path` ends with `.mkv` (ASCII case-insensitive).
-pub fn fonts_from_mkv_enabled(video_path: &str) -> bool {
-    video_path.to_ascii_lowercase().ends_with(".mkv")
-}
-
-/// True when the extension after the last `.` (or whole string without `.`) is `mkv`.
-pub fn is_mkv_extension(video_path: &str) -> bool {
-    let ext = match video_path.rfind('.') {
-        Some(dot) => &video_path[dot + 1..],
-        None => video_path,
-    };
-    ext.eq_ignore_ascii_case("mkv")
 }

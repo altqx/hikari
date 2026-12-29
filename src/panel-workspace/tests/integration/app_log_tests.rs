@@ -33,7 +33,7 @@ fn every_notice_and_toast_is_in_the_one_app_log_once_and_only_notices_pop_toasts
             );
 
             let other_reader = app_log(cx);
-            let mut store = other_reader.lock();
+            let store = other_reader.lock();
             let entries: Vec<_> = store
                 .shown_entries()
                 .iter()
@@ -73,19 +73,6 @@ fn every_notice_and_toast_is_in_the_one_app_log_once_and_only_notices_pop_toasts
                         "third •••".into(),
                         "KEY=•••".into()
                     ),
-                ]
-            );
-            let windows: Vec<_> = store
-                .replay_notices()
-                .into_iter()
-                .map(|n| (n.text, n.window))
-                .collect();
-            assert_eq!(
-                windows,
-                vec![
-                    ("first".into(), 0),
-                    ("second".into(), 2),
-                    ("third •••".into(), 0)
                 ]
             );
             drop(store);

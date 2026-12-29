@@ -108,7 +108,6 @@ impl FindFiles {
     }
 }
 
-/// Leaves the fonts and graphics a file names unread; a save keeps their entries as they are.
 struct IncludesOnly(FsIncludeResolver);
 
 impl IncludeResolver for IncludesOnly {

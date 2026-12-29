@@ -7,7 +7,6 @@ use crate::sfnt::face_at;
 
 const MAX_VARIATION_AXES: usize = 64;
 
-/// One OpenType variation axis declared in a font's `fvar` table.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VariableAxis {
     pub tag: String,
@@ -17,7 +16,6 @@ pub struct VariableAxis {
     pub max: f32,
 }
 
-/// Coarse typographic classification inferred from SFNT tables or family name.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FontCategory {
     Serif,
@@ -53,7 +51,6 @@ impl FontCategory {
     }
 }
 
-/// Inspected traits, variation axes, and script coverage of a single SFNT face.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FaceTraits {
     pub monospace: bool,
@@ -62,7 +59,6 @@ pub struct FaceTraits {
     pub scripts: Vec<&'static str>,
 }
 
-/// Result of checking a set of distinct characters against a face.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CoverageCheck {
     pub covered: Vec<char>,
@@ -166,7 +162,6 @@ pub fn detect_char_script(ch: char) -> Option<&'static str> {
     }
 }
 
-/// Returns the representative sample characters for a canonical or aliased script name.
 pub fn script_sample_chars(script: &str) -> Option<&'static str> {
     let canonical = canonical_script_name(script)?;
     SCRIPT_PROBES
@@ -175,7 +170,6 @@ pub fn script_sample_chars(script: &str) -> Option<&'static str> {
         .map(|&(_, chars)| chars)
 }
 
-/// Returns whether a lowercase file extension is a supported font binary extension.
 pub fn is_font_extension(ext: &str) -> bool {
     matches!(
         ext.to_ascii_lowercase().as_str(),
@@ -386,7 +380,6 @@ fn scripts_for_lookup(lookup: &ParsedGlyphLookup<'_>) -> Vec<&'static str> {
     out
 }
 
-/// Inspects variable axes, monospace/serif/sans classification, and script coverage of an SFNT face.
 pub fn inspect_face_traits(bytes: &[u8], index: u32, family_hint: &str) -> FaceTraits {
     let Some(face) = face_at(bytes, index) else {
         let (monospace, category) = infer_traits_from_name(family_hint);
@@ -469,16 +462,6 @@ pub fn inspect_face_traits(bytes: &[u8], index: u32, family_hint: &str) -> FaceT
     }
 }
 
-/// Returns canonical script names whose representative sample characters are covered by the face.
-pub fn supported_scripts(bytes: &[u8], index: u32) -> Vec<&'static str> {
-    let Some(face) = face_at(bytes, index) else {
-        return Vec::new();
-    };
-    let lookup = ParsedGlyphLookup::new(&face);
-    scripts_for_lookup(&lookup)
-}
-
-/// Checks each character in `chars` against the SFNT face and partitions them into covered vs missing.
 pub fn check_chars_coverage(bytes: &[u8], index: u32, chars: &[char]) -> CoverageCheck {
     let Some(face) = face_at(bytes, index) else {
         return CoverageCheck {

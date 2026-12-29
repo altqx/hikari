@@ -195,7 +195,6 @@ fn worker_matches(filter: Option<&str>, hint_worker: Option<&str>) -> bool {
 pub struct FollowController {
     mode: FollowMode,
     clock: FollowClock,
-    min_interval: Duration,
     last_dispatched_at: Option<Duration>,
     last_dispatched_hint: Option<UiFocusHint>,
     active_hint: Option<UiFocusHint>,
@@ -213,14 +212,9 @@ impl FollowController {
     }
 
     pub fn with_clock(clock: FollowClock) -> Self {
-        Self::with_clock_and_interval(clock, FOLLOW_MIN_INTERVAL)
-    }
-
-    pub fn with_clock_and_interval(clock: FollowClock, min_interval: Duration) -> Self {
         Self {
             mode: FollowMode::Off,
             clock,
-            min_interval,
             last_dispatched_at: None,
             last_dispatched_hint: None,
             active_hint: None,
@@ -234,10 +228,6 @@ impl FollowController {
 
     pub fn mode(&self) -> &FollowMode {
         &self.mode
-    }
-
-    pub fn active_hint(&self) -> Option<&UiFocusHint> {
-        self.active_hint.as_ref()
     }
 
     pub fn toggle(&mut self) -> FollowOutcome {
@@ -356,7 +346,7 @@ impl FollowController {
                 let now = (self.clock)();
                 if self
                     .last_dispatched_at
-                    .is_some_and(|prev| now.saturating_sub(prev) < self.min_interval)
+                    .is_some_and(|prev| now.saturating_sub(prev) < FOLLOW_MIN_INTERVAL)
                 {
                     return FollowOutcome::none();
                 }

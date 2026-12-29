@@ -330,13 +330,3 @@ pub fn raw_offset(p: &Projection, display: usize, after_tags: bool) -> usize {
     }
     best.unwrap_or(0)
 }
-
-/// Maps a raw UTF-8 byte offset to a display UTF-16 offset.
-pub fn display_offset(p: &Projection, raw_byte: usize) -> usize {
-    for s in &p.spans {
-        if raw_byte < s.raw_end || (raw_byte == s.raw_end && s.raw_end == s.raw_start) {
-            return s.display_start;
-        }
-    }
-    p.display_utf16_len()
-}

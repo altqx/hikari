@@ -10,10 +10,6 @@ agent-markdown-md = Markdown（*.md）
 
 agent-the-thread-couldn-t-be = 无法将对话保存到该位置。
 
-agent-agent-panel = 智能体面板
-
-agent-new-agent-thread = 新建智能体对话
-
 agent-manual = 手动
 
 agent-full-access = 完全权限
@@ -220,8 +216,6 @@ agent-install-with-full-trust-title = 以完全信任安装？
 
 agent-install-this-plugin = 安装此插件？
 
-agent-text-87606f5d = { $arg1 } { $arg2 } · { $arg3 }
-
 agent-full-trust-it-may-show = 完全信任：可在 HikariSub 内显示自定义网页面板。
 
 agent-restricted-it-runs-in-the = 受限模式：在沙盒中运行。
@@ -351,8 +345,6 @@ agent-more = +{ $count } 项
 agent-more-attached-file-s = 另有 { $count } 个附加文件
 
 agent-ask-or-type-to-attach = 提问，或输入 @ 附加文件，输入 / 使用命令
-
-agent-attach-a-file = 附加文件
 
 agent-delete-thread-039099ac = 删除对话…
 
@@ -490,10 +482,6 @@ agent-continue = 继续。
 agent-retry-the-turn = 重试本轮
 
 agent-show-the-log = 显示日志
-
-agent-claude-code = Claude Code
-
-agent-codex = Codex
 
 agent-it-took-longer-than-30 = 超过 30 秒无响应，已超时。
 
@@ -841,22 +829,6 @@ agent-diff-keep = 保留
 
 agent-diff-undo = 撤销
 
-agent-visual-review-title = 画面对比
-
-agent-visual-before = 修改前
-
-agent-visual-after = 修改后
-
-agent-visual-split = 分屏
-
-agent-visual-split-percent = { $percent }%
-
-agent-visual-split-less = 调窄
-
-agent-visual-split-more = 调宽
-
-agent-visual-frame-unavailable = 画面预览不可用
-
 agent-clip-preview-title = 压制预览片段
 
 agent-clip-open = 打开预览
@@ -870,8 +842,6 @@ agent-batch-edit-title = 批量代码编辑
 agent-batch-mode-script = 脚本
 
 agent-batch-mode-hss = HSS 补丁
-
-agent-batch-mode-apply = 批量编辑
 
 agent-batch-dry-run = 试运行
 
@@ -1146,8 +1116,6 @@ agent-workflows-new = 新建工作流
 agent-workflows-slash-run = 运行工作流模板
 
 agent-workflows-slash-manage = 管理工作流模板
-
-agent-workflows-empty-custom = 尚未保存自定义工作流模板。
 
 agent-workflows-scope-builtin = 内置
 

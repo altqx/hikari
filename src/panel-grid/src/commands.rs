@@ -89,7 +89,6 @@ fn show_tags_mode(mode: GridTagsMode, cx: &mut App) {
     show_status_message(text, TAGS_MODE_MESSAGE_TIME, cx);
 }
 
-/// Rows the Grid adds to the top of its panel ⋯ menu, in qt-final order (Main.qml `hostedMenus`, `panelOwnItems`).
 fn grid_panel_menu_items(cx: &mut App) -> Vec<MenuItem> {
     let styles = filter_style_choices(cx)
         .into_iter()
@@ -144,7 +143,6 @@ pub fn grid_panel_menu(styles: Vec<MenuItem>, has_styles: bool) -> Vec<MenuItem>
     ]
 }
 
-/// Column show/hide rows shared by the panel ⋯ Columns submenu and the header right-click menu.
 pub fn column_menu_items() -> Vec<MenuItem> {
     let mut columns: Vec<MenuItem> = Vec::new();
     for (id, _, label, _) in COLUMN_TOGGLES {
@@ -697,7 +695,6 @@ fn clipboard_rows(cx: &App) -> CopiedRows {
     }
 }
 
-/// Pastes the Lines and the effects they were copied with as one undo step.
 fn paste_copied(
     session: &mut DocumentSession,
     copied: &CopiedRows,
@@ -756,8 +753,6 @@ fn split_text(kind: SplitText) -> impl Fn(&mut App) -> Result<Value, CommandErro
     }
 }
 
-/// Registers the Grid's `GRID_*`, sort, tag-mode and line commands; they act on the active window's
-/// document and Grid.
 pub fn register_grid_commands(window: WindowId, grid: WeakEntity<GridView>, cx: &mut App) {
     if !cx.has_global::<CommandRegistry>() {
         return;
@@ -884,30 +879,14 @@ pub fn register_grid_commands(window: WindowId, grid: WeakEntity<GridView>, cx: 
                 split_into_frames(s, &tb, animations, visible)
             })
         });
-        register(
-            reg,
-            "GRID_SPLIT_BY_CHARS",
-            Selection,
-            split_text(SplitText::Characters),
-        );
-        register(
-            reg,
-            "GRID_SPLIT_BY_WORDS",
-            Selection,
-            split_text(SplitText::Words),
-        );
-        register(
-            reg,
-            "GRID_SPLIT_BY_WRAPS",
-            Selection,
-            split_text(SplitText::Wraps),
-        );
-        register(
-            reg,
-            "GRID_SPLIT_AT_TAG_BLOCKS",
-            Selection,
-            split_text(SplitText::TagBlocks),
-        );
+        for (id, kind) in [
+            ("GRID_SPLIT_BY_CHARS", SplitText::Characters),
+            ("GRID_SPLIT_BY_WORDS", SplitText::Words),
+            ("GRID_SPLIT_BY_WRAPS", SplitText::Wraps),
+            ("GRID_SPLIT_AT_TAG_BLOCKS", SplitText::TagBlocks),
+        ] {
+            register(reg, id, Selection, split_text(kind));
+        }
         register(reg, "GLOBAL_SPLIT_BY_KARAOKE", Selection, |cx| {
             let mut port = measure(cx);
             let keep_layout = setting_bool(ids::GRID_SPLIT_KARAOKE_KEEP_LAYOUT, cx);

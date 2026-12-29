@@ -289,13 +289,6 @@ impl DialogCard {
         self
     }
 
-    /// qt-final draws its own 32 px title bar only on Windows, KDE and GNOME (`appearance.titleBar`
-    /// "auto"); elsewhere the window manager does and the body starts 24 px from the top.
-    pub fn custom_frame(mut self, custom: bool) -> Self {
-        self.custom_frame = custom;
-        self
-    }
-
     pub fn body(mut self, child: impl IntoElement) -> Self {
         self.body.push(child.into_any_element());
         self
@@ -370,7 +363,6 @@ struct Growth {
 }
 
 impl Growth {
-    /// Drops an axis whose last growth left as much missing: its content follows the window.
     fn worth_asking(&mut self, missing: Size<Pixels>, viewport: Size<Pixels>) -> Size<Pixels> {
         let helps = |missing: Pixels, now: Pixels, asked: &mut Pixels, from: &mut Pixels| {
             let futile = *asked > px(0.0) && now > *from && missing >= *asked;
@@ -401,8 +393,6 @@ impl Growth {
     }
 }
 
-/// How much larger the body must be. A child that keeps the `side` margin at neither edge is placed
-/// on purpose, such as an edge-to-edge line, and needs no width.
 fn missing_room(children: &[Bounds<Pixels>], side: Pixels) -> Option<Size<Pixels>> {
     let (room, body) = children.split_first()?;
     let near = |a: Pixels, b: Pixels| (a - b).abs() < px(1.0);

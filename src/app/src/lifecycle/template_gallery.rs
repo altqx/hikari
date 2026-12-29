@@ -1,6 +1,3 @@
-//! The template gallery: karaoke templates as cards that show the user's own Line, on the card and on the video,
-//! before one is applied.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -60,12 +57,10 @@ const FRAME: f32 = 4.0;
 const LIST_HEIGHT: f32 = 430.0;
 const NOTE_HEIGHT: f32 = 56.0;
 const SCROLL_ROOM: f32 = 14.0;
-/// So that crossing a card on the way to another doesn't change the video.
 const REST: Duration = Duration::from_millis(120);
 
 type Made = Arc<Mutex<Option<GeneratedView>>>;
 
-/// What every card's Lines are made from, for other threads.
 #[derive(Clone)]
 struct Recipe {
     document: SubtitleDocument,
@@ -76,8 +71,6 @@ struct Recipe {
     generators: LineGenerators,
 }
 
-/// `before` with `set` for `style`, and the Lua that may run in it when the user trusts the set. `None` when some of
-/// the file's own Lua still waits for their yes.
 fn given(
     before: &SubtitleDocument,
     style: &str,
@@ -148,7 +141,6 @@ fn why_not_made(failure: CompileFailure) -> GeneratorFailure {
     failure.unwrap_or(GeneratorFailure::NotSupported)
 }
 
-/// The Line of `open` that the gallery shows: `asked`, else the active one, else the file's first karaoke.
 fn karaoke_line(open: &Open, asked: Option<LineId>, cx: &App) -> Option<LineId> {
     let session = open.session.read(cx);
     let document = session.document();
@@ -177,7 +169,6 @@ struct Gallery {
     pictures: Entity<LinePictures>,
     picture_height: f32,
     chosen: usize,
-    /// The card on the video: the one under the pointer, else the chosen one.
     shown: usize,
     hovered: Option<usize>,
     on_video: Option<usize>,
@@ -346,7 +337,6 @@ impl Gallery {
             .update(cx, |pictures, cx| pictures.order(key, make, cx));
     }
 
-    /// The cards' keys as they are drawn, a row at a time.
     fn rows(&self, section: Section) -> Vec<Vec<usize>> {
         let of = self.cards.iter();
         let of = of.filter(|(_, shown)| shown.card.section == section);
@@ -389,7 +379,6 @@ impl Gallery {
         }));
     }
 
-    /// Shows the Line as the shown card makes it. Until that is ready the video keeps what it has.
     fn show_on_video(&mut self, cx: &mut Context<Self>) {
         if self.on_video == Some(self.shown) {
             return;
@@ -410,7 +399,6 @@ impl Gallery {
         try_lines(self.open.id, view, cx);
     }
 
-    /// `made` beside the generated Lines of every other source.
     fn with_others(&self, made: GeneratedView, cx: &App) -> GeneratedView {
         let mut view = generated_lines(self.open.id, cx).unwrap_or_default();
         Arc::make_mut(&mut view.before_own).remove(&self.recipe.source);
@@ -633,7 +621,6 @@ impl Gallery {
         rows.flatten().collect()
     }
 
-    /// The place of the card's row among the list's children, which are section names and rows.
     fn row_in_list(&self, key: usize) -> Option<usize> {
         let mut at = 0;
         for section in Section::ALL {
@@ -992,8 +979,6 @@ fn try_lines(id: DocumentId, view: Option<GeneratedView>, cx: &mut App) {
     cx.refresh_windows();
 }
 
-/// Keeps the tried Lines on the video until the applied templates have made theirs, so that the old ones don't
-/// flash up in between.
 fn keep_until_made(id: DocumentId, cx: &mut App) {
     let store = GeneratedLinesStore::global(cx);
     let kept: Rc<std::cell::RefCell<Option<Subscription>>> = Rc::default();

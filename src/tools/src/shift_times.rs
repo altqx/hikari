@@ -5,7 +5,7 @@ use hikari_document::{Command, CommandRefusal, DocumentSession};
 use hikari_subtitle::{
     DocumentTime, LineId, Record, SectionKind, SharedLine, SubtitleFormat, TimeField,
 };
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 
 pub mod shift_rule {
     pub const LEAD_IN: u32 = 1;
@@ -297,16 +297,11 @@ fn utf16_length(s: &[u8]) -> usize {
 
 enum StyleFilter<'a> {
     None,
-    Small {
+    Listed {
         items: Vec<&'a [u8]>,
         first_byte_lo: u128,
         first_byte_hi: u128,
         has_empty: bool,
-        min_comma_len: usize,
-        wrapped: Vec<u8>,
-    },
-    Set {
-        set: HashSet<&'a [u8]>,
         min_comma_len: usize,
         wrapped: Vec<u8>,
     },
@@ -324,36 +319,27 @@ impl<'a> StyleFilter<'a> {
             .map(|w| w[0].len() + 1 + w[1].len())
             .min()
             .unwrap_or(usize::MAX);
-        if items.len() <= 8 {
-            let mut first_byte_lo = 0_u128;
-            let mut first_byte_hi = 0_u128;
-            let mut has_empty = false;
-            for &item in &items {
-                if let Some(&b) = item.first() {
-                    if b < 128 {
-                        first_byte_lo |= 1_u128 << b;
-                    } else {
-                        first_byte_hi |= 1_u128 << (b - 128);
-                    }
+        let mut first_byte_lo = 0_u128;
+        let mut first_byte_hi = 0_u128;
+        let mut has_empty = false;
+        for &item in &items {
+            if let Some(&b) = item.first() {
+                if b < 128 {
+                    first_byte_lo |= 1_u128 << b;
                 } else {
-                    has_empty = true;
+                    first_byte_hi |= 1_u128 << (b - 128);
                 }
+            } else {
+                has_empty = true;
             }
-            Self::Small {
-                items,
-                first_byte_lo,
-                first_byte_hi,
-                has_empty,
-                min_comma_len,
-                wrapped,
-            }
-        } else {
-            let set = items.into_iter().collect();
-            Self::Set {
-                set,
-                min_comma_len,
-                wrapped,
-            }
+        }
+        Self::Listed {
+            items,
+            first_byte_lo,
+            first_byte_hi,
+            has_empty,
+            min_comma_len,
+            wrapped,
         }
     }
 
@@ -361,7 +347,7 @@ impl<'a> StyleFilter<'a> {
     fn contains(&self, style: &[u8]) -> bool {
         match self {
             Self::None => false,
-            Self::Small {
+            Self::Listed {
                 items,
                 first_byte_lo,
                 first_byte_hi,
@@ -380,18 +366,6 @@ impl<'a> StyleFilter<'a> {
                     None => *has_empty,
                 };
                 if quick_hit && items.contains(&style) {
-                    return true;
-                }
-                style.len() >= *min_comma_len
-                    && style.contains(&b',')
-                    && contains_wrapped(wrapped, style)
-            }
-            Self::Set {
-                set,
-                min_comma_len,
-                wrapped,
-            } => {
-                if set.contains(style) {
                     return true;
                 }
                 style.len() >= *min_comma_len
@@ -1289,25 +1263,6 @@ pub fn shift_times(
     );
     session.run_on_unlocked_keeping_marks(command)?;
     Ok(plan.outcome)
-}
-
-pub fn shift_profile_text(name: &str, s: &ShiftTimesSettings) -> String {
-    let flag = |b: bool| if b { "1" } else { "0" };
-    let styles = String::from_utf8_lossy(&s.styles);
-    // Legacy profiles on disk carry the audio flag under a second "MoveToVideoTime" label.
-    format!(
-        "{name}: Time: {} Forward: {} Frames: {} MoveTagTimes: {} MoveToStartTimes: {} MoveToVideoTime: {} MoveToVideoTime: {} WhichLines: {} StylesText: {styles} WhichTimes: {} EndTimeCorrection: {}",
-        s.time_ms,
-        flag(s.forward),
-        flag(s.by_frames),
-        flag(s.tag_times),
-        flag(s.from_start_time),
-        flag(s.move_to_video_time),
-        flag(s.move_to_audio_time),
-        s.which_lines,
-        s.which_times,
-        s.correct_end_times,
-    )
 }
 
 const SHIFT_PROFILE_VALUES: &str = ": Time: ";

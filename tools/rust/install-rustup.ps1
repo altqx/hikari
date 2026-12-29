@@ -1,8 +1,5 @@
 # Installs rustup from the pinned rustup-init when none is on PATH or in $env:CARGO_HOME\bin, then the toolchain
 # rust-toolchain.toml pins, with its components and targets. Prints the bin folder to put on PATH.
-# An existing rustup is used as it is, so one with self-update off works too.
-#
-#   pwsh tools/rust/install-rustup.ps1
 $ErrorActionPreference = 'Stop'
 
 $RustupVersion = '1.29.3'

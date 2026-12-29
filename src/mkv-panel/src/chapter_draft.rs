@@ -25,7 +25,6 @@ pub struct DraftRow {
     pub hidden: bool,
 }
 
-/// Why a draft can't be saved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DraftFault {
     EndsAtOrBeforeItsStart,

@@ -230,3 +230,37 @@ pub(crate) fn sort_groups(groups: &mut [ThreadGroup]) {
             .then_with(|| a.id.cmp(&b.id))
     });
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(id: &str, file: &str, project: &str) -> ThreadIndexRow {
+        crate::extract_index_row(&serde_json::json!({
+            "id": id, "files": [file], "project": project
+        }))
+        .expect("row")
+    }
+
+    #[test]
+    fn episode_plan_folds_case_and_paths_per_project_and_joins_existing_groups() {
+        let rows = [
+            row("t1", "/shows/frieren/Ep04.ass", "/shows/frieren"),
+            row("t2", "ep04.ass", "/shows/frieren"),
+            row("t3", "ep05.ass", "/shows/frieren"),
+            row("t4", "ep04.ass", "/shows/other"),
+        ];
+        let plan = plan_episode_auto_grouping(&rows, &[], 3000);
+        assert_eq!(plan.created_groups.len(), 1);
+        let group = &plan.created_groups[0];
+        assert_eq!(group.linked_episode.as_deref(), Some("ep04.ass"));
+        assert!(group.auto_tuck);
+        let assigned = |id: &str| (id.to_owned(), group.id.clone());
+        assert_eq!(plan.assignments, [assigned("t1"), assigned("t2")]);
+
+        let late = [row("t5", "EP04.ASS", "/shows/frieren")];
+        let joined = plan_episode_auto_grouping(&late, &plan.created_groups, 3200);
+        assert!(joined.created_groups.is_empty());
+        assert_eq!(joined.assignments, [assigned("t5")]);
+    }
+}

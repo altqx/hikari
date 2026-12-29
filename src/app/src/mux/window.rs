@@ -59,9 +59,9 @@ use super::{
     tools_row,
 };
 use crate::lifecycle::dialog_window::{
-    DialogChrome, DialogSpec, check_box, close_window, dialog_chrome, footer, icon,
-    icon_text_button, open_dialog, palette, plain_button, primary_button, retitle_with_language,
-    row, tr, tr_args, tr_count,
+    DialogChrome, DialogSpec, check_box, dialog_chrome, footer, icon, icon_text_button,
+    open_dialog, palette, plain_button, primary_button, retitle_with_language, row, tr, tr_args,
+    tr_count,
 };
 use crate::line_generators::{MuxedVideo, SavedFileGenerators};
 
@@ -141,7 +141,6 @@ impl Fonts {
     }
 }
 
-/// What a window starts with.
 pub(super) enum Start {
     File {
         picks: Result<Option<Box<FilePicks>>, String>,
@@ -149,7 +148,6 @@ pub(super) enum Start {
         settings: Option<PathBuf>,
         session: Option<WeakEntity<DocumentSessionEntity>>,
     },
-    /// A job taken back from the queue.
     Job {
         plan: Box<MuxPlan>,
         confined_to: Option<PathBuf>,
@@ -189,7 +187,6 @@ pub(super) struct MuxWindow {
     pub(super) tools: Option<MkvToolNixTools>,
     pub(super) reading: Option<PathBuf>,
     read_count: u64,
-    /// Stops making the Lines of the files that are read now.
     making: Option<StopOnDrop>,
     pub(super) video: Option<Video>,
     presets: PresetList,
@@ -206,7 +203,6 @@ pub(super) struct MuxWindow {
     picked_video: Option<PickedVideo>,
     first_video: Option<PathBuf>,
     remembers: bool,
-    /// The plans of the preset the next window starts with, without and with the file's choices.
     without_own: MuxPlan,
     as_kept: MuxPlan,
     template_failure: Option<SharedString>,
@@ -219,13 +215,11 @@ pub(super) struct MuxWindow {
     font_ticks: FontTicks,
     seen_output: RefCell<Option<(PathBuf, Option<PathBuf>)>>,
     pub(super) clicked_fonts: HashSet<FontPlace>,
-    /// The plan of the job the window took back, until its video is read.
     taken: Option<Box<MuxPlan>>,
     ticks_from: Option<Box<MuxPlan>>,
     fonts_shown: bool,
     title: Entity<InputState>,
     output: Entity<InputState>,
-    /// The last text that the app put in the field.
     shown_output: String,
     step: Step,
     pub(super) stage: Stage,
@@ -963,7 +957,6 @@ impl MuxWindow {
         langs
     }
 
-    /// The plan with what the fields hold now.
     pub(super) fn current_plan(&self, cx: &App) -> MuxPlan {
         let text = |field: &Entity<InputState>| field.read(cx).value().trim().to_owned();
         let mut plan = self.plan.clone();
@@ -1264,7 +1257,7 @@ impl MuxWindow {
                 this.stage = Stage::Editing;
                 match added.unwrap_or(Err(MuxError::Crashed)) {
                     Ok(()) => {
-                        close_window(window);
+                        window.remove_window();
                         cx.defer(show_the_queue);
                     }
                     Err(problem) => this.problem = Some(problem),
@@ -1309,7 +1302,7 @@ impl MuxWindow {
 
     pub(super) fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match &mut self.stage {
-            Stage::Editing | Stage::Finished(_) | Stage::EditedInPlace(_) => close_window(window),
+            Stage::Editing | Stage::Finished(_) | Stage::EditedInPlace(_) => window.remove_window(),
             Stage::AskingToReplace { .. }
             | Stage::SavingTemplate(_)
             | Stage::Exporting(_)
@@ -1334,7 +1327,6 @@ impl MuxWindow {
             prompt_ftl: Cow::Borrowed("matroska-mux-choose-video"),
             filters: video_filters(),
             multiple: false,
-            initial_dir: None,
         };
         let shown = self.video.as_ref().map(|video| video.file.as_path());
         let start = shown.and_then(Path::parent);
@@ -1358,7 +1350,6 @@ impl MuxWindow {
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned()),
             default_extension: Some("mkv".to_owned()),
-            initial_dir: None,
         };
         let start = output
             .ancestors()
@@ -1687,7 +1678,6 @@ impl MuxWindow {
             .children(self.fonts_shown.then(|| self.font_rows(cx)))
     }
 
-    /// How the fonts are, and whether that is a warning.
     fn font_summary(&self, cx: &App) -> (SharedString, bool) {
         match &self.fonts {
             Fonts::Checking { .. } => (tr(cx, "matroska-mux-fonts-checking"), false),
@@ -2079,7 +2069,6 @@ impl MuxWindow {
         )
     }
 
-    /// What isn't in the output although the script or the preset has it, and which presets don't work.
     fn notes(&self, window: &Window, cx: &App) -> Vec<Div> {
         let p = palette(cx);
         let mut notes = text::left_out(self.left_out, &self.picks_left_out, cx);
@@ -2153,7 +2142,6 @@ impl MuxWindow {
             .collect()
     }
 
-    /// One line of news over the steps: a problem, a question or how the mux went.
     fn news(&self, window: &Window, cx: &App) -> Option<AnyElement> {
         let p = palette(cx);
         let (role, colour, heading, lines) = match (&self.stage, &self.problem) {
@@ -2344,7 +2332,7 @@ impl MuxWindow {
                 true,
                 cx,
                 |_, w, _| {
-                    close_window(w);
+                    w.remove_window();
                 },
             )
             .into_any_element()

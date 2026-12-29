@@ -84,14 +84,10 @@ fn background_open_defers_toast_and_loads_off_thread() {
     assert_eq!(coord.active_count(), 1);
 
     let early = coord.toast_states(t0 + Duration::from_millis(100));
-    if let Some(state) = early.first() {
-        assert_eq!(state.job, job);
-        assert!(!state.visible);
-    }
+    assert_eq!(early[0].job, job);
+    assert!(!early[0].visible);
     let late = coord.toast_states(t0 + PROGRESS_TOAST_DELAY);
-    if let Some(state) = late.first() {
-        assert!(state.visible);
-    }
+    assert!(late[0].visible);
 
     let completed = wait_for_completions(&mut coord, &wake_rx, 1);
     assert_eq!(completed.len(), 1);
@@ -181,7 +177,6 @@ fn background_open_deduplicates_paths_and_cancels_on_tab_close() {
     let tab_a = DocumentId(42);
     assert!(coord.bind_tab(job_a, tab_a));
     assert_eq!(coord.tab_for_job(job_a), Some(tab_a));
-    assert_eq!(coord.job_for_tab(tab_a), Some(job_a));
     assert!(
         coord
             .toast_states(t0 + PROGRESS_TOAST_DELAY)
@@ -190,7 +185,7 @@ fn background_open_deduplicates_paths_and_cancels_on_tab_close() {
     );
 
     assert_eq!(coord.close_tab(tab_a), Some(job_a));
-    assert_eq!(coord.job_for_tab(tab_a), None);
+    assert_eq!(coord.tab_for_job(job_a), None);
     assert_eq!(coord.job_for_path(&gated_path, None), None);
     assert!(
         coord

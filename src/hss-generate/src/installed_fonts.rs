@@ -38,8 +38,6 @@ impl InstalledFonts {
         missing.clone()
     }
 
-    /// A digest for each of `names` that is an installed family. One that is a font for sure also
-    /// has one when another font stands in for it. `written_in` are the families of the file's text.
     pub(crate) fn digests(
         &self,
         names: &BTreeMap<String, bool>,
@@ -67,7 +65,6 @@ impl InstalledFonts {
             .collect()
     }
 
-    /// Whether `text` is the name of a font, or starts with a family as full names do ("Arial Bold").
     fn is_like_a_font(&self, text: &str) -> bool {
         let names = self.names.get_or_init(|| {
             let installed = self.service.system_faces().into_iter();

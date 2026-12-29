@@ -17,7 +17,6 @@ use crate::seams_adapters::I18nHandle;
 /// Command id of every row [`text_menu_items`] makes; [`text_menu_action`] reads its arguments.
 pub const TEXT_MENU_ROW: &str = "text.menu.action";
 
-/// Standard editing action inside the text field context menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TextMenuAction {
     Undo,
@@ -77,7 +76,6 @@ impl TextMenuAction {
     }
 }
 
-/// One action row of a text field's menu.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextMenuRow {
     pub id: &'static str,
@@ -88,7 +86,6 @@ pub struct TextMenuRow {
     pub enabled: bool,
 }
 
-/// Parameters for building [`build_text_menu_rows`].
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TextMenuCapabilities {
     pub read_only: bool,
@@ -99,7 +96,6 @@ pub struct TextMenuCapabilities {
     pub can_paste: bool,
 }
 
-/// Builds the 7 standard text context menu rows (`textUndo`..`textSelectAll`).
 pub fn build_text_menu_rows(i18n: &I18nEntity, cap: TextMenuCapabilities) -> Vec<TextMenuRow> {
     #[cfg(target_os = "macos")]
     let (undo_k, redo_k, cut_k, copy_k, paste_k, all_k) =

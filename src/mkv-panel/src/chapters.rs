@@ -20,7 +20,6 @@ pub struct ChapterRow {
     pub depth: usize,
 }
 
-/// Why the open file's chapters weren't changed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChaptersNotChanged {
     NotHss,
@@ -35,7 +34,6 @@ pub fn chapter_rows(chapters: &ChapterSet) -> Vec<ChapterRow> {
     default.map_or_else(Vec::new, |at| edition_rows(&chapters.editions[at]))
 }
 
-/// The chapters of every edition.
 pub fn all_chapter_rows(chapters: &ChapterSet) -> Vec<ChapterRow> {
     chapters.editions.iter().flat_map(edition_rows).collect()
 }

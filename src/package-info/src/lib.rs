@@ -38,16 +38,6 @@ pub enum Codebase {
     Current,
 }
 
-impl Codebase {
-    /// Wire token used by `hikarisub-update.json` and `make-payload-nsh.py` (ADR-0021).
-    pub const fn as_wire_token(self) -> &'static str {
-        match self {
-            Self::Legacy => "legacy",
-            Self::Current => "qt",
-        }
-    }
-}
-
 /// How this HikariSub copy was installed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum PackageKind {
@@ -469,8 +459,6 @@ mod tests {
         assert_eq!(parse_codebase("legacy"), Some(Codebase::Legacy));
         assert_eq!(parse_codebase("qt"), Some(Codebase::Current));
         assert_eq!(parse_codebase("Qt"), None);
-        assert_eq!(Codebase::Legacy.as_wire_token(), "legacy");
-        assert_eq!(Codebase::Current.as_wire_token(), "qt");
     }
 
     #[test]

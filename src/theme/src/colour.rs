@@ -59,15 +59,6 @@ impl Colour {
         }
     }
 
-    pub fn to_rgba_f32(self) -> [f32; 4] {
-        [
-            self.r() as f32 / 255.0,
-            self.g() as f32 / 255.0,
-            self.b() as f32 / 255.0,
-            self.a() as f32 / 255.0,
-        ]
-    }
-
     /// Parses `#RRGGBB` or `#RRGGBBAA` (when `allow_alpha` is true).
     pub fn from_hex(text: &str, allow_alpha: bool) -> Option<Self> {
         let hex = text.strip_prefix('#')?;

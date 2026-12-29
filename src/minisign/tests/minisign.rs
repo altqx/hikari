@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use hikari_minisign::{
-    MAX_SIGNATURE_BYTES, PublicKey, Refusal, parse_public_key, refusal_text, sha256_hex, verify,
+    MAX_SIGNATURE_BYTES, PublicKey, Refusal, parse_public_key, sha256_hex, verify,
 };
 use std::fs;
 use std::path::PathBuf;
@@ -179,20 +179,6 @@ fn a_missing_or_malformed_signature_is_refused() {
         verify(&message, &no_trusted_comment, &trusted),
         Err(Refusal::Malformed)
     );
-}
-
-#[test]
-fn every_refusal_has_text() {
-    for refusal in [
-        Refusal::Malformed,
-        Refusal::TooLarge,
-        Refusal::UnknownAlgorithm,
-        Refusal::UntrustedKey,
-        Refusal::BadSignature,
-    ] {
-        assert!(!refusal_text(refusal).is_empty());
-        assert_eq!(refusal.as_str(), refusal_text(refusal));
-    }
 }
 
 #[test]

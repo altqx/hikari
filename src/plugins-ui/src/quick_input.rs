@@ -30,7 +30,6 @@ use crate::files::folder_question_answered;
 use crate::processes::{PluginCall, answer_plugin, deliver_to_plugin, plugin_answers_user};
 use crate::runtime::PluginRuntimeGlobal;
 
-/// The gap between the title bar and the pick, as in qt-final.
 const HANG_GAP: f32 = 8.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,7 +40,6 @@ pub(crate) enum PopupVerb {
     Close,
 }
 
-/// The quick pick or input box service that `operation` names.
 pub(crate) fn popup_operation(operation: &str) -> Option<(PopupKind, PopupVerb)> {
     let (kind, verb) = operation.split_once('.')?;
     let kind = match kind {
@@ -67,7 +65,6 @@ struct PluginPopups {
 
 impl Global for PluginPopups {}
 
-/// What an `update` named, so that the rest keeps what the user did to it.
 #[derive(Clone, Copy, Debug, Default)]
 struct Named {
     value: bool,
@@ -91,7 +88,6 @@ fn with_popups<R>(cx: &App, f: impl FnOnce(&mut PopupController) -> R) -> Option
     Some(rt.with_state_mut(|st, _| f(&mut st.popups)))
 }
 
-/// Serves a quick pick or input box call; `None` when the user's answer comes later.
 pub(crate) fn serve_popup(
     call: &PluginCall,
     kind: PopupKind,
@@ -138,7 +134,6 @@ pub(crate) fn serve_popup(
     Some(ServiceReply::value(&json!({ kind.key(): id })))
 }
 
-/// Tells the plugins what became of their popups.
 fn settle(cx: &mut App) {
     for outcome in with_popups(cx, PopupController::take_outcomes).unwrap_or_default() {
         match outcome {
@@ -160,7 +155,6 @@ fn settle(cx: &mut App) {
     }
 }
 
-/// Closes what `plugin` has open, because it stopped.
 pub(crate) fn forget_popups(plugin: &str, cx: &mut App) {
     let popups = cx.default_global::<PluginPopups>();
     popups.asked.take_if(|(_, call)| call.plugin() == plugin);
@@ -187,12 +181,10 @@ fn active_host(cx: &mut App) -> Option<(AnyWindowHandle, Entity<PluginQuickInput
     Some((*window, host.upgrade()?))
 }
 
-/// The main window that plugins' questions open over.
 pub(crate) fn main_window(cx: &mut App) -> Option<AnyWindowHandle> {
     active_host(cx).map(|(window, _)| window)
 }
 
-/// Asks over the window the user works in; false when there is none.
 pub(crate) fn ask_in_main_window(id: u64, spec: MessageBoxSpec, cx: &mut App) -> bool {
     let Some((_, host)) = active_host(cx) else {
         return false;
@@ -200,13 +192,12 @@ pub(crate) fn ask_in_main_window(id: u64, spec: MessageBoxSpec, cx: &mut App) ->
     host.update(cx, |host, cx| {
         host.asking = Some(id);
         host.question
-            .update(cx, |question, cx| question.ask(spec, None, cx));
+            .update(cx, |question, cx| question.ask(spec, cx));
         cx.notify();
     });
     true
 }
 
-/// Takes the question `id` off the screen unanswered.
 pub(crate) fn withdraw_question(id: u64, cx: &mut App) {
     for (_, host) in hosts(cx) {
         host.update(cx, |host, cx| {
@@ -285,11 +276,7 @@ fn item(plugin: &str, item: &popups::QuickPickItem) -> QuickPickItem {
         label: item.label.clone(),
         description: item.description.clone(),
         detail: item.detail.clone(),
-        icon: if item.icon.is_empty() {
-            String::new()
-        } else {
-            plugin_icon_role(plugin, &item.icon)
-        },
+        icon: plugin_icon_role(plugin, &item.icon),
         picked: item.picked,
         always_show: item.always_show,
         disabled: item.disabled.clone().unwrap_or_default(),
@@ -571,7 +558,6 @@ impl PluginQuickInput {
     }
 }
 
-/// Applies what the user did to the popup `id`, unless another took its place meanwhile.
 fn tell(id: &str, f: impl FnOnce(&mut PopupController), cx: &mut App) {
     with_popups(cx, |popups| {
         if popups.shown().is_some_and(|popup| popup.id == id) {

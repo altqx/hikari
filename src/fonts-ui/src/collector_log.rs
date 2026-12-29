@@ -79,7 +79,6 @@ pub(crate) fn note_text(text: &I18n, note: &Note) -> String {
     }
 }
 
-/// What a row's tooltip says about its family.
 pub(crate) fn family_notes(text: &I18n, block: &Block) -> String {
     let mut lines = Vec::new();
     if !block.styles.is_empty() {
@@ -151,13 +150,10 @@ pub(crate) fn retrieved(text: &I18n, review: &CollectorReview) -> String {
     line(text, "fonts-retrieved-sizes-and-names-of", &[&count, &took]) + "\n"
 }
 
-/// What the subtitle renderer found when it drew the subtitles with these fonts.
-///
-/// `shown_by` is the renderer of the video, when that is another one.
 pub(crate) fn renderer_check(
     text: &I18n,
     review: &CollectorReview,
-    shown_by: Option<&str>,
+    other_video_renderer: Option<&str>,
 ) -> String {
     let mut out = String::new();
     if !review.provider.is_empty() {
@@ -168,11 +164,11 @@ pub(crate) fn renderer_check(
             &provider,
         ));
     }
-    if let Some(shown_by) = shown_by {
+    if let Some(renderer) = other_video_renderer {
         out.push_str(&line(
             text,
             "fonts-the-video-shows-the-subtitles",
-            &[shown_by],
+            &[renderer],
         ));
     }
     for tab in &review.unrendered {
@@ -229,7 +225,6 @@ pub(crate) fn renderer_check(
     out
 }
 
-/// What a run did, counted from its result.
 pub(crate) fn outcome(
     text: &I18n,
     review: &CollectorReview,
@@ -395,7 +390,6 @@ fn clock(elapsed: Duration) -> String {
     )
 }
 
-/// Large files and fonts whose licence restricts embedding, asked about before attaching.
 pub(crate) fn attach_warnings(
     text: &I18n,
     attached_bytes: u64,

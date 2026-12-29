@@ -8,11 +8,10 @@ use hikari_plugin_protocol::manifest::{
 use hikari_plugin_protocol::text::{
     Catalog, catalog_in_files, merge_catalog, missing_text, text_key,
 };
-use serde_json::Value;
 
 use crate::archive::{UnpackLimits, UnpackProblem, UnpackProblemKind, good_package_path};
 use crate::media::{interface_icon_problem, media_problem};
-use crate::qml_imports::{is_qml_source, qml_import_problem};
+use crate::qml_imports::{is_script, script_import_problem};
 use crate::zip::zip_entries;
 
 pub const MANIFEST_NAME: &str = "hikari-plugin.json";
@@ -177,9 +176,9 @@ fn qml_problem(manifest: &Manifest, files: &[PackageFile]) -> Option<PackageProb
         }
     }
     for file in files {
-        if is_qml_source(&file.path) {
+        if is_script(&file.path) {
             let text = String::from_utf8_lossy(&file.data);
-            if let Some(refused) = qml_import_problem(&file.path, &text) {
+            if let Some(refused) = script_import_problem(&file.path, &text) {
                 return Some(PackageProblem::new(
                     PackageProblemKind::QmlImport,
                     &file.path,
@@ -244,62 +243,6 @@ fn check_dictionaries(
     None
 }
 
-fn default_theme_check(bytes: &[u8]) -> Result<ThemeSummary, ThemeCheckError> {
-    let text = std::str::from_utf8(bytes).map_err(|_| ThemeCheckError {
-        path: "/".to_owned(),
-        message: "theme is not UTF-8".to_owned(),
-    })?;
-    let val: Value = serde_json::from_str(text).map_err(|e| ThemeCheckError {
-        path: "/".to_owned(),
-        message: format!("invalid JSON: {e}"),
-    })?;
-    let Some(obj) = val.as_object() else {
-        return Err(ThemeCheckError {
-            path: "/".to_owned(),
-            message: "expected a JSON object".to_owned(),
-        });
-    };
-    let Some(theme_type) = obj.get("type").and_then(Value::as_str) else {
-        return Err(ThemeCheckError {
-            path: "/type".to_owned(),
-            message: "missing theme type".to_owned(),
-        });
-    };
-    if !matches!(
-        theme_type,
-        "light" | "dark" | "highContrastLight" | "highContrastDark"
-    ) {
-        return Err(ThemeCheckError {
-            path: "/type".to_owned(),
-            message: format!("unknown theme type {theme_type}"),
-        });
-    }
-    if !obj.get("roles").is_some_and(Value::is_object)
-        && !obj.get("colours").is_some_and(Value::is_object)
-        && !obj.get("colors").is_some_and(Value::is_object)
-    {
-        return Err(ThemeCheckError {
-            path: "/".to_owned(),
-            message: "missing colour roles".to_owned(),
-        });
-    }
-    let mut accent_titles = Vec::new();
-    if let Some(accents) = obj.get("accents").and_then(Value::as_array) {
-        for accent in accents {
-            let title = accent
-                .get("title")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned();
-            accent_titles.push(title);
-        }
-    }
-    Ok(ThemeSummary {
-        theme_type: theme_type.to_owned(),
-        accent_titles,
-    })
-}
-
 fn check_themes(
     themes: &[ColourTheme],
     checks: &ContentFileChecks,
@@ -314,11 +257,10 @@ fn check_themes(
                 "",
             ));
         };
-        let loaded = match &checks.theme {
-            Some(checker) => checker(&file.data),
-            None => default_theme_check(&file.data),
+        let Some(checker) = &checks.theme else {
+            continue;
         };
-        let summary = match loaded {
+        let summary = match checker(&file.data) {
             Ok(s) => s,
             Err(err) => {
                 let path = if err.path.is_empty() {

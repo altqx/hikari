@@ -1,8 +1,5 @@
 name: perf-heap
 
-# Valgrind DHAT peak heap (AtTGmaxBytes) over the Rust benchmarks (Q1040, #1675, #1920). Each benchmark runs
-# on the parent's crates with this change's benches and then on this change; a peak over 1.10× the parent's
-# (and at least 64 KiB more) fails the job.
 on:
   pull_request:
     types: [opened, synchronize, reopened]
@@ -205,7 +202,6 @@ jobs:
           key: cargo-v2-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'benches/Cargo.lock', 'plugin-sdk/Cargo.lock') }}
           restore-keys: |
             cargo-v2-${{ runner.os }}-
-            cargo-${{ runner.os }}-
 
       - name: Restore benches target cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -287,10 +283,6 @@ jobs:
           mkdir -p out/dhat
           CARGO_TARGET_DIR="$RUNNER_TEMP/target-head" cargo bench --manifest-path benches/Cargo.toml --locked \
             --bench callgrind -- --default-tool=dhat --output-format=json > out/dhat/pr.jsonl
-          bench=$?
-          if [ "$bench" -ne 0 ]; then
-            exit "$bench"
-          fi
           python3 -I tools/perf/dhat-peaks.py out/dhat/pr.jsonl > out/dhat/pr.tsv
           args=(out/dhat/pr.tsv --base-note "$BASE_NOTE")
           [ "$COMPARE" = true ] && args+=(--base out/dhat/base.tsv)

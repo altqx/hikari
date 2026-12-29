@@ -20,7 +20,6 @@ const SKY: [(f32, [u8; 3]); 3] = [
     (1.0, [0xC7, 0xA2, 0x7A]),
 ];
 
-/// The renderers Getting started offers: libass, then VSFilterMod when its library loads.
 pub struct SampleRenderers {
     vsfiltermod: Option<VsFilterModRendererFactory>,
 }
@@ -40,7 +39,6 @@ impl SampleRenderers {
         names
     }
 
-    /// Qt's `Application::sampleFrame`: `text` drawn by each renderer over a sky gradient.
     pub fn frames(&self, text: &str, width: u32, height: u32) -> Vec<Option<Arc<RenderImage>>> {
         let script = script(text, width, height);
         let mut frames = vec![libass_frame(&script, width, height)];
@@ -160,9 +158,8 @@ fn vsfiltermod_frame(
     into_image(bgra, width, height)
 }
 
-/// Qt's `sampleSpellingMarks`: a checker of its own, reloaded when the chosen dictionary changes.
 pub fn sample_spelling(folders: Vec<PathBuf>) -> SampleSpellingMarks {
-    let text = legacy_spelling_text(true);
+    let text = legacy_spelling_text();
     let mut loaded: Option<(String, Option<SpellChecker>)> = None;
     Box::new(move |line, symbol| {
         if loaded.as_ref().is_none_or(|(name, _)| name != symbol) {

@@ -18,9 +18,6 @@ import sys
 
 ELF_MAGIC = b"\x7fELF"
 
-# Qt's OpenSSL backend dlopens libssl: a bundled libcrypto (Kerberos needs it on the floor) needs its own libssl too.
-DLOPEN_COMPANIONS = {"libcrypto.so.3": ("libssl.so.3",)}
-
 
 def is_elf(path):
     try:
@@ -128,11 +125,6 @@ def main():
                 continue
             collected[name] = source
             queue.append(source)
-            # Libraries loaded with dlopen that must match a collected one.
-            for companion in DLOPEN_COMPANIONS.get(name, ()):
-                if companion not in collected and companion in system and not on_host_list(companion):
-                    collected[companion] = system[companion]
-                    queue.append(system[companion])
 
     for name in list(collected):
         if name in host_side:

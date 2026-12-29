@@ -1,6 +1,6 @@
 [package]
 name = "hikari-override-tags"
-description = "Span-based ASS override-tag tokenizer, value helpers and single-pass rewriter"
+description = "Span-based ASS override-tag tokenizer and value helpers"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -11,12 +11,11 @@ use hikari_tools::srv3_options::{
 };
 use hikari_tools::style_manager::{
     CLOUD_STYLE_LIMIT, ClashAction, ClashChoice, ClashChoices, CloudStyleSlot, PluginCatalog,
-    Replace, StyleCatalogs, StyleEdit, StyleList, StyleMove, Tier, clean_document_styles,
-    commit_style, compare_styles, copy_style_changes, count_new_styles_for_transfer, default_style,
-    document_styles, free_style_name, free_style_name_in, move_document_styles, move_styles,
-    names_of, new_style_name, set_document_styles, sort_document_styles, sort_styles,
-    style_clashes, style_field, styles_in_file, transfer_styles, transfer_styles_with_choices,
-    write_catalog,
+    StyleCatalogs, StyleEdit, StyleList, StyleMove, Tier, clean_document_styles, commit_style,
+    compare_styles, copy_style_changes, count_new_styles_for_transfer, default_style,
+    document_styles, free_style_name_in, move_document_styles, move_styles, names_of,
+    new_style_name, set_document_styles, sort_document_styles, sort_styles, style_clashes,
+    style_field, styles_in_file, transfer_styles_with_choices, write_catalog,
 };
 
 const SCRIPT: &str = "\
@@ -60,6 +59,29 @@ fn names(list: &[StyleValues]) -> Vec<Vec<u8>> {
 
 fn vecs(items: &[&str]) -> Vec<Vec<u8>> {
     items.iter().map(|s| s.as_bytes().to_vec()).collect()
+}
+
+fn choice(
+    name: &str,
+    occurrence: usize,
+    action: ClashAction,
+    new_name: &str,
+) -> ((Vec<u8>, usize), ClashChoice) {
+    let new_name = new_name.as_bytes().to_vec();
+    (
+        (name.as_bytes().to_vec(), occurrence),
+        ClashChoice { action, new_name },
+    )
+}
+
+fn edit(row: Option<usize>, name: &str, old_name: &str) -> StyleEdit {
+    StyleEdit {
+        row,
+        style: named_arial(name),
+        old_name: old_name.as_bytes().to_vec(),
+        selected: Vec::new(),
+        fields: 0,
+    }
 }
 
 struct TierDirs {
@@ -116,7 +138,7 @@ fn compare_and_copy_changes() {
 }
 
 #[test]
-fn new_names_transfer_move_and_sort() {
+fn new_names_move_and_sort() {
     let list = vec![
         named_arial("New Style"),
         named_arial("New Style1"),
@@ -124,43 +146,6 @@ fn new_names_transfer_move_and_sort() {
     ];
     assert_eq!(new_style_name(&list, b"New Style"), b"New Style2");
     assert_eq!(new_style_name(&[], b"New Style"), b"New Style");
-
-    let mut into = vec![named_arial("B"), named_arial("C")];
-    let mut asked = Vec::new();
-    let rows = transfer_styles(
-        &mut into,
-        &[named("B", "Times"), named_arial("A"), named("C", "Times")],
-        |n| {
-            asked.push(n.to_vec());
-            if asked.len() == 1 {
-                Replace::Yes
-            } else {
-                Replace::No
-            }
-        },
-        true,
-    );
-    assert_eq!(asked, vecs(&["B", "C"]));
-    assert_eq!(rows, vec![0, 2]);
-    assert_eq!(into[0].fontname, b"Times");
-    assert_eq!(into[1].fontname, b"Arial");
-
-    let mut stop = vec![named_arial("B")];
-    let mut load_list = vec![named_arial("B")];
-    transfer_styles(
-        &mut stop,
-        &[named_arial("B"), named_arial("D")],
-        |_| Replace::Cancel,
-        true,
-    );
-    transfer_styles(
-        &mut load_list,
-        &[named_arial("B"), named_arial("D")],
-        |_| Replace::Cancel,
-        false,
-    );
-    assert_eq!(names(&stop), vecs(&["B"]));
-    assert_eq!(names(&load_list), vecs(&["B", "D"]));
 
     let mut m = vec![
         named_arial("a"),
@@ -207,27 +192,9 @@ fn transfer_with_clash_choices() {
         named_arial("B (2)"),
     ];
     let choices: ClashChoices = BTreeMap::from([
-        (
-            (b"A".to_vec(), 0),
-            ClashChoice {
-                action: ClashAction::Replace,
-                new_name: Vec::new(),
-            },
-        ),
-        (
-            (b"B".to_vec(), 0),
-            ClashChoice {
-                action: ClashAction::Rename,
-                new_name: b"B (2)".to_vec(),
-            },
-        ),
-        (
-            (b"C".to_vec(), 0),
-            ClashChoice {
-                action: ClashAction::Skip,
-                new_name: Vec::new(),
-            },
-        ),
+        choice("A", 0, ClashAction::Replace, ""),
+        choice("B", 0, ClashAction::Rename, "B (2)"),
+        choice("C", 0, ClashAction::Skip, ""),
     ]);
     let rows = transfer_styles_with_choices(
         &mut into,
@@ -255,37 +222,15 @@ fn transfer_with_clash_choices() {
             .is_empty()
     );
     assert_eq!(kept[0].fontname, b"Arial");
-    assert_eq!(
-        free_style_name(&[named_arial("X"), named_arial("X (2)")], b"X"),
-        b"X (3)"
-    );
 
     let mut apart = vec![named_arial("X")];
     let apart_rows = transfer_styles_with_choices(
         &mut apart,
         &[named("X", "One"), named("X", "Two"), named("X", "Three")],
         &BTreeMap::from([
-            (
-                (b"X".to_vec(), 0),
-                ClashChoice {
-                    action: ClashAction::Rename,
-                    new_name: b"Y".to_vec(),
-                },
-            ),
-            (
-                (b"X".to_vec(), 1),
-                ClashChoice {
-                    action: ClashAction::Skip,
-                    new_name: Vec::new(),
-                },
-            ),
-            (
-                (b"X".to_vec(), 2),
-                ClashChoice {
-                    action: ClashAction::Replace,
-                    new_name: Vec::new(),
-                },
-            ),
+            choice("X", 0, ClashAction::Rename, "Y"),
+            choice("X", 1, ClashAction::Skip, ""),
+            choice("X", 2, ClashAction::Replace, ""),
         ]),
     );
     assert_eq!(names(&apart), vecs(&["X", "Y"]));
@@ -297,31 +242,13 @@ fn transfer_with_clash_choices() {
     transfer_styles_with_choices(
         &mut onto,
         &[named("A", "Times"), named_arial("B")],
-        &BTreeMap::from([(
-            (b"A".to_vec(), 0),
-            ClashChoice {
-                action: ClashAction::Rename,
-                new_name: b"B".to_vec(),
-            },
-        )]),
+        &BTreeMap::from([choice("A", 0, ClashAction::Rename, "B")]),
     );
     assert_eq!(names(&onto), vecs(&["A", "B (2)", "B"]));
 
     let pair = BTreeMap::from([
-        (
-            (b"A".to_vec(), 0),
-            ClashChoice {
-                action: ClashAction::Replace,
-                new_name: Vec::new(),
-            },
-        ),
-        (
-            (b"A".to_vec(), 1),
-            ClashChoice {
-                action: ClashAction::Rename,
-                new_name: b"A2".to_vec(),
-            },
-        ),
+        choice("A", 0, ClashAction::Replace, ""),
+        choice("A", 1, ClashAction::Rename, "A2"),
     ]);
     let mut without = vec![named_arial("Z")];
     transfer_styles_with_choices(&mut without, &[named("A", "One"), named("A", "Two")], &pair);
@@ -341,15 +268,7 @@ fn free_names_for_a_hostile_list_are_found() {
     let taken = names_of(&into);
     assert_eq!(free_style_name_in(&taken, b"X"), b"X (3001)");
     let renames: ClashChoices = (0..COUNT)
-        .map(|i| {
-            (
-                (b"X".to_vec(), i),
-                ClashChoice {
-                    action: ClashAction::Rename,
-                    new_name: b"X".to_vec(),
-                },
-            )
-        })
+        .map(|i| choice("X", i, ClashAction::Rename, "X"))
         .collect();
     let rows = transfer_styles_with_choices(&mut into, &styles, &renames);
     assert_eq!(rows.len(), COUNT);
@@ -361,58 +280,16 @@ fn free_names_for_a_hostile_list_are_found() {
 fn commit_refuses_taken_names_and_applies_multi_edit() {
     let mut l = vec![named_arial("A"), named_arial("B"), named_arial("C")];
     assert_eq!(
-        commit_style(
-            &mut l,
-            &StyleEdit {
-                row: None,
-                style: named_arial("B"),
-                old_name: b"B".to_vec(),
-                selected: Vec::new(),
-                fields: 0,
-            }
-        ),
+        commit_style(&mut l, &edit(None, "B", "B")),
         Err(b"B".to_vec())
     );
     assert_eq!(
-        commit_style(
-            &mut l,
-            &StyleEdit {
-                row: Some(0),
-                style: named_arial("B"),
-                old_name: b"A".to_vec(),
-                selected: Vec::new(),
-                fields: 0,
-            }
-        ),
+        commit_style(&mut l, &edit(Some(0), "B", "A")),
         Err(b"B".to_vec())
     );
-    assert_eq!(
-        commit_style(
-            &mut l,
-            &StyleEdit {
-                row: Some(0),
-                style: named_arial("Z"),
-                old_name: b"A".to_vec(),
-                selected: Vec::new(),
-                fields: 0,
-            }
-        ),
-        Ok(0)
-    );
+    assert_eq!(commit_style(&mut l, &edit(Some(0), "Z", "A")), Ok(0));
     assert_eq!(names(&l), vecs(&["Z", "B", "C"]));
-    assert_eq!(
-        commit_style(
-            &mut l,
-            &StyleEdit {
-                row: None,
-                style: named_arial("New"),
-                old_name: b"New".to_vec(),
-                selected: Vec::new(),
-                fields: 0,
-            }
-        ),
-        Ok(3)
-    );
+    assert_eq!(commit_style(&mut l, &edit(None, "New", "New")), Ok(3));
     let mut bold = named_arial("B");
     bold.bold = true;
     bold.fontname = b"Times".to_vec();
@@ -886,26 +763,13 @@ fn cloud_tier_slot_quota_offline_readonly_and_sign_out_fallback() {
     assert!(catalogs.in_cloud());
     assert!(!catalogs.read_only());
     assert_eq!(catalogs.cloud_count(), 1);
-    assert_eq!(catalogs.cloud_remaining(), 1);
     assert!(!catalogs.cloud_at_limit());
     assert_eq!(names(catalogs.styles()), vecs(&["Cloud 0"]));
 
     let into = [named_arial("Cloud 0")];
     let choices = BTreeMap::from([
-        (
-            (b"Cloud 0".to_vec(), 0),
-            ClashChoice {
-                action: ClashAction::Replace,
-                new_name: Vec::new(),
-            },
-        ),
-        (
-            (b"Cloud 1".to_vec(), 1),
-            ClashChoice {
-                action: ClashAction::Rename,
-                new_name: b"Cloud 1 (2)".to_vec(),
-            },
-        ),
+        choice("Cloud 0", 0, ClashAction::Replace, ""),
+        choice("Cloud 1", 1, ClashAction::Rename, "Cloud 1 (2)"),
     ]);
     assert_eq!(
         count_new_styles_for_transfer(
@@ -924,7 +788,6 @@ fn cloud_tier_slot_quota_offline_readonly_and_sign_out_fallback() {
     assert!(catalogs.in_cloud());
     assert!(catalogs.read_only());
     assert!(catalogs.cloud_at_limit());
-    assert_eq!(catalogs.cloud_remaining(), 0);
     assert_eq!(names(catalogs.styles()), vecs(&["Cloud 0", "Cloud 1"]));
 
     catalogs.set_cloud_state(false, false, CLOUD_STYLE_LIMIT, Vec::new());

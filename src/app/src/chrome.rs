@@ -70,7 +70,6 @@ fn open_setting(setting: &str, window: &mut Window, cx: &mut App) {
     }
 }
 
-/// The marketplace notifies its observers after every change to the installed plugins.
 fn sync_home_plugins(home: &Entity<HomePageView>, cx: &mut App) {
     let Some(plugins) = cx.try_global::<PluginRuntimeGlobal>() else {
         return;
@@ -97,7 +96,6 @@ fn sync_home_plugins(home: &Entity<HomePageView>, cx: &mut App) {
     home.update(cx, |home, cx| home.set_plugins(summary, cx));
 }
 
-/// Runs `act` with the chrome of the main window a command from `window` acts on, after the command.
 fn with_chrome(
     window: Option<&Window>,
     cx: &mut App,
@@ -209,7 +207,6 @@ fn getting_started_due(cx: &App) -> bool {
     })
 }
 
-/// Opens Getting started after the first frame when it is due: from the first start until it is answered.
 pub fn open_getting_started_if_due(window: &mut Window, cx: &mut App) {
     if getting_started_due(cx) {
         show_getting_started(true, window, cx);
@@ -320,7 +317,6 @@ fn after_getting_started(outcome: GettingStartedOutcome, window: &mut Window, cx
     }
 }
 
-/// `HIKARI_PSEUDOLOCALE=accents|rtl` from docs/localisation.md.
 fn apply_pseudolocale(cx: &mut App) {
     let pseudo = std::env::var("HIKARI_PSEUDOLOCALE")
         .map(|name| hikari_i18n::Pseudo::from_name(&name))
@@ -347,14 +343,12 @@ const NODE_EFFECTS: &str = "GLOBAL_NODE_EFFECTS";
 const LEFT_SIDE_BAR: &str = "GLOBAL_TOGGLE_LEFT_SIDE_BAR";
 const RIGHT_SIDE_BAR: &str = "GLOBAL_TOGGLE_RIGHT_SIDE_BAR";
 
-/// A title-row control the menu bar's keyboard mode steps through after the menu titles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TitleStop {
     Switcher,
     Tool(&'static str),
 }
 
-/// Qt's `MainTitleBar`, plus the Home page over the dock while no document is open.
 pub struct WindowChrome {
     shell: WindowId,
     dock: Entity<DockWorkspace>,
@@ -376,7 +370,6 @@ pub struct WindowChrome {
     _subscriptions: Vec<Subscription>,
 }
 
-/// What fills the window between its side bars.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Center {
     Documents,
@@ -445,9 +438,8 @@ impl WindowChrome {
                 this.on_home(event, window, cx);
             }),
             cx.subscribe_in(&menu_bar, window, |this, _, event, window, cx| {
-                if let MenuBarEvent::TrailingStopActivated(stop) = event {
-                    this.open_stop(*stop, window, cx);
-                }
+                let MenuBarEvent::TrailingStopActivated(stop) = event;
+                this.open_stop(*stop, window, cx);
             }),
             cx.observe(&menu_bar, |_, _, cx| cx.notify()),
         ];
@@ -586,7 +578,6 @@ impl WindowChrome {
         }
     }
 
-    /// Covers the document panels with Home or the current view tab, or uncovers them.
     fn sync_center(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let center = Center::now(self.shell, cx);
         if self.center == Some(center) {
@@ -962,7 +953,6 @@ fn show_quick_open(
     Ok(())
 }
 
-/// Qt's `MainWindowEdges`: the boundary line and resize band around a custom-framed window.
 pub fn window_edges(window: &Window, cx: &App) -> Option<impl IntoElement> {
     let edges = resize_edges(window, cx)?;
     let line = colour_to_rgba(active_theme(cx).roles.line());
@@ -1285,7 +1275,7 @@ mod tests {
         run_headless_no_gpu(|session| async move {
             session.update(|cx| {
                 let plugins = PluginRuntimeGlobal::new(None);
-                let services = build_service_registry(&plugins, None);
+                let services = build_service_registry(None);
                 install_standard_globals(cx, None, services, plugins);
             });
             let window = session
@@ -1359,7 +1349,7 @@ mod tests {
         run_headless_no_gpu(|session| async move {
             session.update(|cx| {
                 let plugins = PluginRuntimeGlobal::new(None);
-                let services = build_service_registry(&plugins, None);
+                let services = build_service_registry(None);
                 install_standard_globals(cx, None, services, plugins);
             });
             let (first, second) = (WindowId(0), WindowId(1));
@@ -1438,7 +1428,7 @@ mod tests {
         run_headless_no_gpu(|session| async move {
             session.update(|cx| {
                 let plugins = PluginRuntimeGlobal::new(None);
-                let services = build_service_registry(&plugins, None);
+                let services = build_service_registry(None);
                 install_standard_globals(cx, None, services, plugins);
             });
             let workspace = session.update(|cx| cx.global::<WorkspaceHandle>().0.clone());
@@ -1492,7 +1482,7 @@ mod tests {
                 let opened = ws.window_of(tab).expect("open");
                 assert_eq!(ws.documents_in(opened).collect::<Vec<_>>(), [tab]);
                 assert_eq!(ws.documents_in(second).collect::<Vec<_>>(), [other]);
-                assert!(crate::windows::handle_of(opened, cx).is_some());
+                assert!(hikari_shell::shell_window_handle(opened, cx).is_some());
             });
             Ok(())
         })

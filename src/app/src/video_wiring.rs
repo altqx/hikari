@@ -20,8 +20,8 @@ use hikari_fonts_ui::{FontCatalogsEvent, FontCatalogsHandle, OtherVideoRenderer}
 use hikari_hss_session::{HssBinding, ShownScript, with_generated_lines};
 use hikari_panel_grid::grid_action_lines;
 use hikari_panel_video::{
-    AspectChoice, FullscreenLeave, InstalledSubtitleProviders, PANEL_VIDEO, VideoFrameSource,
-    VideoFrameSourceHandle, VideoMonitors, VideoSourceMeta, install_video_frame_source,
+    AspectChoice, FullscreenLeave, PANEL_VIDEO, VideoFrameSource, VideoFrameSourceHandle,
+    VideoMonitors, VideoSourceMeta, install_video_frame_source,
     install_video_fullscreen_leave_handler,
 };
 use hikari_seams::SubtitleRendererFactory;
@@ -65,7 +65,6 @@ use crate::windows::video_fullscreen;
 
 pub const MAX_SUBTITLE_BYTES: u64 = 64 << 20;
 
-/// A shell window's video.
 pub struct LiveVideoHandle(pub Arc<LiveVideoFrameSource>);
 
 struct VideoServices {
@@ -78,7 +77,6 @@ struct VideoServices {
 
 impl Global for VideoServices {}
 
-/// Keeps a window's video up with the edits of the document that window shows.
 struct VideoSubtitleSyncGuard {
     dedupe: Arc<Mutex<SyncDedupe>>,
     shown_edits: Option<Subscription>,
@@ -171,7 +169,6 @@ fn setting(id: &str, cx: &App) -> bool {
         .is_some_and(|settings| settings.0.read(cx).boolean(id, WindowId(0)))
 }
 
-/// The script the video shows: translation pairs as their lines, without the original when it is hidden.
 pub(crate) fn renderer_script<L: LineFields + Clone>(
     document: &DocumentParts<L>,
     cx: &App,
@@ -186,8 +183,6 @@ pub(crate) fn renderer_options(cx: &App) -> SaveOptions {
     }
 }
 
-/// As [`renderer_script`], with the line being typed as it is now and what the open tools and
-/// windows preview for this document.
 pub(crate) fn shown_script(id: DocumentId, session: &DocumentSession, cx: &App) -> Vec<u8> {
     let shows_generated = picture_shows_generated_lines(id, cx);
     let tried = tried_lines(id, cx).filter(|_| shows_generated);
@@ -216,7 +211,6 @@ pub(crate) fn shown_script(id: DocumentId, session: &DocumentSession, cx: &App) 
     script.write(&document, view.as_ref(), &unseen, options)
 }
 
-/// The script last written for each open `.hss`.
 #[derive(Default)]
 struct HssScripts(RefCell<HashMap<DocumentId, ShownScript>>);
 
@@ -280,7 +274,6 @@ fn sync_document(force: bool, cx: &App) {
     }
 }
 
-/// Shows the document as it is now, also when the video has just opened.
 fn sync_edits(cx: &mut App) {
     if live_video(cx).is_none_or(|source| source.metadata().is_none()) {
         return;
@@ -332,8 +325,6 @@ fn follow_document(session: Option<Entity<DocumentSessionEntity>>, cx: &mut App)
     crate::video_follow::follow_line_change(cx);
 }
 
-/// Tells the font catalogues which videos have the fonts of each tab's subtitles: the tab's own, and the one that
-/// they are a track of.
 fn share_tab_videos(cx: &mut App) {
     let catalogs = cx.try_global::<FontCatalogsHandle>().map(|h| h.0.clone());
     let workspace = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone());
@@ -353,7 +344,6 @@ fn share_tab_videos(cx: &mut App) {
     catalogs.update(cx, |catalogs, cx| catalogs.set_videos(videos, shown, cx));
 }
 
-/// Installs the video of the active window, and what every window's video follows.
 pub fn install_video_wiring(
     cx: &mut App,
     decoder_factory: Arc<dyn VideoDecoderFactory>,
@@ -475,7 +465,6 @@ pub(crate) fn add_window_video(cx: &mut App) {
     sync_document(false, cx);
 }
 
-/// Makes the active window's video the one Video panels built for no window show.
 pub(crate) fn publish_window_video(cx: &mut App) {
     let live = window_value::<LiveVideoHandle>(active_shell_window(cx), cx)
         .map(|live| Arc::clone(&live.0));
@@ -498,8 +487,6 @@ struct SubtitleProviders {
 
 impl Global for SubtitleProviders {}
 
-/// Looks for VSFilterMod off the UI thread, offers it beside `libass`, and follows the
-/// `video.subtitleProvider` setting from then on.
 pub fn install_subtitle_providers(cx: &mut App) {
     if cx.has_global::<SubtitleProviders>() {
         return;
@@ -538,9 +525,7 @@ fn offer_subtitle_provider(factory: Arc<dyn SubtitleRendererFactory>, cx: &mut A
             live.add_subtitle_provider(VSFILTERMOD_PROVIDER, Arc::clone(&factory));
         }
     });
-    let installed = vec![VSFILTERMOD_PROVIDER.to_owned()];
-    cx.set_global(SubtitleRenderers(installed.clone()));
-    cx.set_global(InstalledSubtitleProviders(installed));
+    cx.set_global(SubtitleRenderers(vec![VSFILTERMOD_PROVIDER.to_owned()]));
 }
 
 fn apply_subtitle_drawing_settings(cx: &mut App) {
@@ -612,7 +597,6 @@ fn report_renderer_missing(name: String, cx: &mut App) {
     log_line(cx, LogSeverity::Warning, title, text);
 }
 
-/// Shows a notice when the Settings ask for the renderer, and only a Log line otherwise.
 fn report_renderer_not_loaded(reason: &str, cx: &mut App) {
     let wanted = requested_subtitle_provider(cx) == VSFILTERMOD_PROVIDER;
     let name = VSFILTERMOD_PROVIDER.to_owned();
@@ -643,7 +627,6 @@ pub fn ensure_video_panel_visible(dock: &Entity<DockWorkspace>, window: &mut Win
     show_panel_without_focus(dock, PANEL_VIDEO, window, cx);
 }
 
-/// Selects the line at the shown frame after leaving full screen, and shows the editor when asked to.
 pub fn install_fullscreen_leave(cx: &mut App) {
     cx.set_global(VideoMonitors {
         count: video_fullscreen::monitor_count,
@@ -682,7 +665,6 @@ pub fn install_fullscreen_leave(cx: &mut App) {
     );
 }
 
-/// Selects the line shown at the video's time, or the nearest one.
 pub(crate) fn select_line_from_video(cx: &mut App) -> bool {
     let time = window_video_panel(cx).and_then(|panel| panel.read(cx).time_and_length_ms(cx));
     let session = cx
@@ -759,7 +741,6 @@ fn sync_media_timeline(source: &LiveVideoFrameSource, cx: &mut App) {
     }
 }
 
-/// Opens a regular subtitle file (bounded to [`MAX_SUBTITLE_BYTES`]) into `WorkspaceEntity` and pushes ASS bytes to [`LiveVideoHandle`].
 pub fn open_subtitle_file(path: &Path, cx: &mut App) -> Result<usize, String> {
     let bytes = read_bounded_regular_file(path, MAX_SUBTITLE_BYTES)?;
     let loaded = parse_subtitle_file(&bytes, path, &load_options())
@@ -784,7 +765,6 @@ pub fn open_subtitle_file(path: &Path, cx: &mut App) -> Result<usize, String> {
     Ok(line_count)
 }
 
-/// Opens a video before it returns, for scripts that need its properties at once.
 fn open_video_and_wait(path: &Path, cx: &mut App) -> Result<VideoSourceMeta, String> {
     let live = live_video(cx).ok_or_else(|| "LiveVideoHandle is not installed".to_owned())?;
     let path = &media_path(path.to_path_buf());
@@ -800,7 +780,6 @@ fn open_video_and_wait(path: &Path, cx: &mut App) -> Result<VideoSourceMeta, Str
     shown.map_err(|e| format!("failed to open video {}: {e}", path.display()))
 }
 
-/// Keeps `switch` at the setting that turns the graphics card's decoder off.
 pub fn follow_hardware_setting(switch: Arc<AtomicBool>, cx: &mut App) {
     switch.store(setting(ids::VIDEO_HARDWARE_DECODING, cx), Ordering::Relaxed);
     let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) else {
@@ -814,7 +793,6 @@ pub fn follow_hardware_setting(switch: Arc<AtomicBool>, cx: &mut App) {
     .detach();
 }
 
-/// Puts a video that has been opened in the panel, the timeline and Recent videos, and opens its audio.
 pub(crate) fn show_opened_video(
     live: &Arc<LiveVideoFrameSource>,
     path: &Path,
@@ -853,7 +831,6 @@ pub(crate) fn show_opened_video(
     Ok(meta)
 }
 
-/// Registers L4 video commands (`VIDEO_OPEN`, `VIDEO_PLAYBACK_STATS`) in `CommandRegistry`.
 pub fn register_app_video_commands(cx: &mut App) {
     if !cx.has_global::<CommandRegistry>() {
         return;
@@ -933,7 +910,6 @@ fn metrics_to_json(stats: &PlaybackMetricsSnapshot) -> serde_json::Value {
     })
 }
 
-/// Formats and emits `video.playback` metrics at `--idle-ms` completion when frames were presented.
 pub fn emit_video_playback_trace(
     trace_path: &Option<PathBuf>,
     rss_bytes: u64,
@@ -986,9 +962,8 @@ mod tests {
     use hikari_fonts_ui::{FallbackFontService, FontCatalogsEntity};
     use hikari_panel_video::{VideoPanelRegistration, video_panel_in};
     use hikari_seams::{
-        FontDiagnostic, NoopFontResolver, ServiceError, SubtitleAtlas, SubtitleAtlasStatus,
-        SubtitleDirtyRect, SubtitleRenderConfig, SubtitleRenderStatus, SubtitleRenderer,
-        SubtitleSurface,
+        ServiceError, SubtitleDirtyRect, SubtitleRenderConfig, SubtitleRenderStatus,
+        SubtitleRenderer, SubtitleSurface,
     };
     use hikari_settings::Defaults;
     use hikari_shell::{
@@ -1030,14 +1005,6 @@ mod tests {
         ) -> Result<SubtitleRenderStatus, ServiceError> {
             Ok(SubtitleRenderStatus::Empty { cleared_rect: None })
         }
-        fn render_atlas_into(
-            &mut self,
-            _pts_ms: i64,
-            _atlas: &mut SubtitleAtlas,
-        ) -> Result<SubtitleAtlasStatus, ServiceError> {
-            Err(ServiceError::unsupported("unused"))
-        }
-        fn font_diagnostics(&self, _out: &mut Vec<FontDiagnostic>) {}
     }
 
     struct RecordingSubtitleFactory {
@@ -1327,7 +1294,7 @@ mod tests {
             );
             crate::media_tabs::install_media_tabs(cx);
             let catalogs = cx.new(|cx| {
-                let service = Arc::new(FallbackFontService::new(Arc::new(NoopFontResolver)));
+                let service = Arc::new(FallbackFontService);
                 let name = format!("hikari-import-fonts-{}", std::process::id());
                 let folder = std::env::temp_dir().join(name);
                 FontCatalogsEntity::new(folder, service, None, None, None, cx)
@@ -1945,20 +1912,5 @@ mod tests {
 
         cx.update(|cx| hide_from_video(PreviewSource::NodeEffects(WindowId(0)), cx));
         assert_eq!(shown(first, cx), "typed+interpolate+tool");
-    }
-
-    #[test]
-    fn playback_metrics_initial_snapshot_is_empty_and_finite() {
-        let live = LiveVideoFrameSource::new(
-            Arc::new(UnusedDecoderFactory),
-            Arc::new(RecordingSubtitleFactory {
-                scripts: Arc::new(Mutex::new(Vec::new())),
-                created: Arc::new(AtomicUsize::new(0)),
-            }),
-        );
-        let snap = live.metrics_snapshot();
-        assert_eq!(snap.presented_frames, 0);
-        assert_eq!(snap.sample_count, 0);
-        assert!(snap.p50_ms.is_finite() && snap.p95_ms.is_finite() && snap.p99_ms.is_finite());
     }
 }

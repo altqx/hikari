@@ -23,7 +23,6 @@ use super::{not_writable, unreadable};
 const ASS_CODEC: &str = "SubStationAlpha";
 const MATROSKA: &str = "Matroska";
 
-/// An ASS track of the plan and its text, without fonts of its own.
 pub(super) struct Text {
     pub(super) file: PathBuf,
     pub(super) id: u64,
@@ -59,11 +58,8 @@ impl Font {
     }
 }
 
-/// What the font check looks at. Reading it takes as long as reading the whole video, so it is
-/// read once and checked again for each choice of tracks.
 pub(super) struct FontInputs {
     texts: Vec<Text>,
-    /// The fonts in the video, with their places in the plan's source attachments.
     pub(super) in_video: Vec<(usize, Font)>,
     in_script: Vec<Font>,
     in_folders: Vec<FontAttachment>,
@@ -186,7 +182,6 @@ impl FontInputs {
         Ok(())
     }
 
-    /// Everything the renderer may take a font from besides this computer's own.
     fn offered(&self) -> Vec<FontAttachment> {
         let in_video = self.in_video.iter().map(|(_, font)| font);
         in_video
@@ -219,7 +214,6 @@ fn is_font(attachment: &SourceAttachment) -> bool {
         || ending.is_some_and(|e| ENDINGS.iter().any(|known| e.eq_ignore_ascii_case(known)))
 }
 
-/// The fonts that `file` has attached.
 pub(super) fn fonts_in(
     tools: &MkvToolNixTools,
     file: &Path,
@@ -234,7 +228,6 @@ pub(super) fn fonts_in(
     Ok(fonts.collect())
 }
 
-/// The font attachments of a Matroska file, with their places in its list of attachments.
 fn extract_fonts(
     tools: &MkvToolNixTools,
     matroska: &Path,
@@ -274,9 +267,7 @@ fn extract_fonts(
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum FontPlace {
-    /// Its place in the plan's source attachments.
     InVideo(usize),
-    /// A file to attach.
     New(PathBuf),
 }
 
@@ -284,13 +275,11 @@ pub(super) struct MuxFont {
     pub(super) place: FontPlace,
     pub(super) name: String,
     pub(super) used: bool,
-    /// Its licence doesn't let it be embedded.
     pub(super) restricted: bool,
     pub(super) can_be_subset: bool,
 }
 
 impl MuxFont {
-    /// What the video already carries stays when it is used. A restricted font waits for the user.
     fn starts_ticked(&self) -> bool {
         self.used && !(self.restricted && matches!(self.place, FontPlace::New(_)))
     }
@@ -308,9 +297,7 @@ pub(super) struct FontCheck {
     pub(super) fonts: Vec<MuxFont>,
     pub(super) missing: Vec<String>,
     pub(super) substituted: Vec<String>,
-    /// Families and the characters they don't have.
     pub(super) without_characters: Vec<(String, String)>,
-    /// The kept tracks look the same with only the used fonts.
     pub(super) looks_the_same: bool,
     pub(super) diff_items: Vec<FontDiffItem>,
 }
@@ -355,7 +342,6 @@ impl FontCheck {
         fonts.collect()
     }
 
-    /// The ticks that made `plan`, whichever folder its fonts were written to.
     pub(super) fn ticks_in(&self, plan: &MuxPlan) -> FontTicks {
         let attached = |file: &Path| {
             let mut files = plan.attachments.iter().map(|attachment| &attachment.path);
@@ -407,7 +393,6 @@ impl FontCheck {
     }
 }
 
-/// Finds the fonts the kept ASS tracks use, by Collect fonts' rules.
 pub(super) fn check_fonts(
     service: &dyn FontServicePort,
     inputs: &FontInputs,
@@ -491,8 +476,6 @@ pub(super) fn check_fonts(
     )
 }
 
-/// The video's fonts first, then the used ones it lacks, then the script's other fonts.
-/// `drawn_with` are fonts that no style names, but that the renderer drew characters with.
 fn listed(
     inputs: &FontInputs,
     used: &[Font],
@@ -549,7 +532,6 @@ fn written(font: &Font, folder: &Path) -> Result<PathBuf, FontCheckError> {
     Ok(file)
 }
 
-/// What to attach when the check couldn't run: all the subtitles bring, as MKVToolNix would.
 pub(super) fn unchecked(fonts: &[FontAttachment], folder: &Path) -> FontCheck {
     let fonts = fonts.iter().filter_map(|font| {
         let font = font_from(font);
@@ -586,7 +568,6 @@ impl From<FontError> for FontCheckError {
     }
 }
 
-/// Renders the kept ASS tracks again with only the fonts read back from the muxed file (Q944).
 #[derive(Clone)]
 pub(super) struct FontProof {
     pub(super) service: Arc<dyn FontServicePort>,
@@ -596,7 +577,6 @@ pub(super) struct FontProof {
 }
 
 impl FontProof {
-    /// `None` when the check before the mux already said that the tracks will look different.
     pub(super) fn new(
         service: &Arc<dyn FontServicePort>,
         inputs: &Arc<FontInputs>,

@@ -1,6 +1,6 @@
 use crate::tiers::{
     ClashChoice, EditHistory, Renamed, Renames, Tier, TierMark, TieredItem, items_in, mark_hidden,
-    other_tier_clash, same_name_ignoring_case, send_to_other_tier, tier_end,
+    same_name_ignoring_case, send_to_other_tier, tier_end,
 };
 use crate::transform::parse_drawing_tags;
 
@@ -18,7 +18,6 @@ impl ShapePreset {
     pub const BOTH_SCALE_X: i32 = 1;
     pub const ONLY_SCALE_X: i32 = 2;
 
-    pub const CHANGE_POINTS: i32 = 0;
     pub const CHANGE_SCALE: i32 = 1;
 }
 
@@ -148,22 +147,6 @@ pub fn parse_shape_presets(text: &str) -> Vec<ShapePreset> {
         });
     }
     shapes
-}
-
-pub fn write_shape_presets(presets: &[ShapePreset]) -> String {
-    let mut out = String::new();
-    for p in presets {
-        out.push_str("Shape: ");
-        out.push_str(&p.name);
-        out.push_str("; ");
-        out.push_str(&p.shape);
-        out.push_str("; ");
-        out.push_str(&p.mode.to_string());
-        out.push_str("; ");
-        out.push_str(&p.scaling_mode.to_string());
-        out.push('\n');
-    }
-    out
 }
 
 pub fn shape_list_choices(presets: &[ShapePreset]) -> Vec<String> {
@@ -346,12 +329,6 @@ impl ShapesEdition {
             String::new(),
             Vec::new(),
         );
-    }
-
-    pub fn tier_clash(&self) -> Option<String> {
-        let idx = self.selection().max(0) as usize;
-        let at = other_tier_clash(self.presets(), idx, same_name_ignoring_case)?;
-        Some(self.presets()[at].name.clone())
     }
 
     pub fn send_to_other_tier(

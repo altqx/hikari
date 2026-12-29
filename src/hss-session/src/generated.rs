@@ -142,7 +142,6 @@ pub(crate) fn is_generator(block: &HssBlock) -> bool {
     )
 }
 
-/// Adds each of `styles` that `lines` use and `document` doesn't have.
 pub(crate) fn add_used_styles<'a>(
     document: &mut SubtitleDocument,
     styles: &[StyleRecord],
@@ -310,7 +309,6 @@ impl Composer<'_> {
         }
     }
 
-    /// A karaoke Line shows readings, highlights and inline-fx in the app only.
     fn rendered<'r>(&self, record: &'r LineRecord) -> Cow<'r, LineRecord> {
         let text = match record {
             Record::Line(line) => self.binding.rendered_karaoke(line),
@@ -325,8 +323,6 @@ impl Composer<'_> {
         }
     }
 
-    /// `records` with their generated Lines. `before` and `after` are the sources of the records
-    /// around them: a karaoke block shows in several.
     pub fn pieces<'r>(
         &'r self,
         records: &[&'r LineRecord],
@@ -413,7 +409,6 @@ fn line_id(record: &LineRecord) -> LineId {
     }
 }
 
-/// Which side of a source's own Line generated Lines are on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Side {
     Before,
@@ -422,7 +417,6 @@ pub(crate) enum Side {
 
 pub(crate) enum Piece<'a> {
     Own(Cow<'a, LineRecord>),
-    /// With one of the source's own records beside them.
     Made(&'a HssId, Side, &'a [GeneratedAssLine], &'a LineRecord),
 }
 

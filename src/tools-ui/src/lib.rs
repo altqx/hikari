@@ -17,7 +17,6 @@ pub mod problems_panel;
 mod qc_notes_panel;
 pub mod qt_controls;
 pub mod resample_dialog;
-pub mod resample_interpolate;
 mod resolution_change;
 pub mod script_properties_dialog;
 pub mod select_lines_dialog;
@@ -102,16 +101,14 @@ pub(crate) fn refused_edit_key(session: &DocumentSession) -> Option<&'static str
 }
 
 pub use export_dialog::{
-    BASE_DIALOG_HEIGHT_PX, BeforeExportState, EXPORT_COMMAND_ID, EXPORT_ENCODINGS, EXPORT_FORMATS,
-    EncodedBytes, ExportDialogEvent, ExportDialogView, ExportFormatMeta, ExportFrameTimes,
-    ExportLineScope, ExportLossGroup, ExportQuestion, ExportQuestionKind, ExportReport,
-    ExportScripts, ExportVideoFps, FOOTER_BUTTON_GAP_PX, LoadedExportScripts,
-    NOTHING_LOST_BANNER_HEIGHT_PX, PluginExport, PluginExportDone, PluginExportFormat,
-    PluginExported, PluginExports, REPORT_EXTRA_HEIGHT_PX, ScriptSettingsRequest, Srv3ColourSlot,
-    Srv3StyleRowState, Srv3StyleUse, TextEncodingEntry, encode_text_for_export,
-    export_filters_to_save, format_meta, format_meta_by_id, format_takes_encoding,
-    format_uses_frames, is_ttml_format, is_valid_language_tag, loss_description,
-    loss_description_with, loss_kind_label, loss_kind_label_with, open_export_window,
+    BeforeExportState, EXPORT_COMMAND_ID, EXPORT_ENCODINGS, EXPORT_FORMATS, EncodedBytes,
+    ExportDialogView, ExportFormatMeta, ExportFrameTimes, ExportLineScope, ExportLossGroup,
+    ExportQuestion, ExportQuestionKind, ExportReport, ExportScripts, ExportVideoFps,
+    LoadedExportScripts, PluginExport, PluginExportDone, PluginExportFormat, PluginExported,
+    PluginExports, ScriptSettingsRequest, Srv3ColourSlot, Srv3StyleRowState, Srv3StyleUse,
+    TextEncodingEntry, encode_text_for_export, export_filters_to_save, format_meta,
+    format_meta_by_id, format_takes_encoding, format_uses_frames, is_ttml_format,
+    is_valid_language_tag, loss_description_with, loss_kind_label_with, open_export_window,
 };
 pub use external_problems::{
     ExternalProblems, ExternalProblemsChanged, ExternalSet, ExternalSetKey, external_problems,
@@ -121,7 +118,6 @@ pub use file_problems::{diagnostic_text, file_text, generator_text, problem_text
 pub use find_replace_panel::{
     FIND_NEXT_COMMAND_ID, FIND_PANEL_NAME, FIND_PREVIOUS_COMMAND_ID, FIND_REPLACE_COMMAND_ID,
     FindReplacePanelRegistration, FindReplacePanelView, OpenFoundFile, OpenedFound,
-    SEARCH_COMMAND_ID,
 };
 pub use hikari_shell::{ShownLines, shown_lines};
 pub use minor_dialogs::{
@@ -132,40 +128,32 @@ pub use problems_panel::{
     PROBLEMS_PANEL_NAME, ProblemEntryKind, ProblemListEntry, ProblemsPanelRegistration,
     ProblemsPanelView, QC_DELETE_ALL_COMMAND_ID, QC_EXPORT_COMMAND_ID,
     QC_IMPORT_CLIPBOARD_COMMAND_ID, QC_IMPORT_COMMAND_ID, QC_MARK_ALL_NOT_DONE_COMMAND_ID,
-    QC_NOTES_COMMAND_ID, QC_UNSUPPORTED_REASON, READING_SOURCE, ReadingProblemsSettings,
-    ReadingProblemsSource, SHOW_PROBLEMS_COMMAND_ID, SeverityCountChip, SourceCountChip,
-    TURN_INTO_NOTE_COMMAND_ID, apply_problem_fix, compute_graph_line_problems,
-    compute_graph_line_problems_with, compute_reading_problems, compute_reading_problems_with,
-    problem_markers, qc_notes_menu_rows, qc_notes_panel, quick_fixes_at_caret, seam_severity,
-    severity_from_id, severity_id,
+    READING_SOURCE, ReadingProblemsSettings, ReadingProblemsSource, SHOW_PROBLEMS_COMMAND_ID,
+    SeverityCountChip, SourceCountChip, TURN_INTO_NOTE_COMMAND_ID, apply_problem_fix,
+    compute_graph_line_problems_with, problem_markers, qc_notes_menu_rows, qc_notes_panel,
+    quick_fixes_at_caret, severity_from_id, severity_id,
 };
 pub use resample_dialog::{
-    Aspect, RESAMPLE_COMMAND_ID, ResampleDialogEvent, ResampleDialogView, ResampleVideoMatrix,
-    open_resample_window,
+    Aspect, RESAMPLE_COMMAND_ID, ResampleDialogView, ResampleVideoMatrix, open_resample_window,
 };
-pub use resample_interpolate::{ComparisonController, ResolutionMismatchPrompt};
 pub use resolution_change::change_resolution_with_notices;
 pub use script_properties_dialog::{
-    SCRIPT_PROPERTIES_COMMAND_ID, ScriptPropertiesDialogView, ScriptPropertiesEvent,
-    open_script_properties_window, wrap_style_labels,
+    SCRIPT_PROPERTIES_COMMAND_ID, ScriptPropertiesDialogView, open_script_properties_window,
 };
 pub use select_lines_dialog::{
-    SELECT_LINES_COMMAND_ID, SelectLinesDialogEvent, SelectLinesDialogView,
-    open_select_lines_window, select_line_from_video, select_lines_visible_on_video,
+    SELECT_LINES_COMMAND_ID, SelectLinesDialogView, open_select_lines_window,
     select_lines_with_style,
 };
 pub use shared_problems::{SharedProblems, SharedProblemsChanged, shared_problems};
 pub use shift_times_panel::{
-    SHIFT_TIMES_HOTKEY_COMMAND_ID, SHIFT_TIMES_PANEL_NAME, SHOW_SHIFT_TIMES_COMMAND_ID,
-    SHOW_TIMING_POSTPROCESSOR_COMMAND_ID, ShiftTimesPanel, ShiftTimesPanelRegistration,
-    TIMING_POSTPROCESSOR_HOTKEY_COMMAND_ID, run_shift_times,
+    SHIFT_TIMES_HOTKEY_COMMAND_ID, SHIFT_TIMES_PANEL_NAME, ShiftTimesPanel,
+    ShiftTimesPanelRegistration, TIMING_POSTPROCESSOR_HOTKEY_COMMAND_ID, run_shift_times,
 };
 pub use shift_times_state::{apply_timing_layout_preset, set_audio_mark};
 pub use style_list_actions::CLEAN_STYLES_COMMAND_ID;
 pub use style_manager_panel::{
-    BORDER_STYLES, BorderStyleOption, CatalogRowInfo, STYLE_ENCODINGS, STYLE_MANAGER_COMMAND_ID,
-    STYLE_MANAGER_PANEL_NAME, StyleColourPopover, StyleColourSlot, StyleEditorLayoutReport,
-    StyleEditorState, StyleEncodingOption, StyleManagerPanelRegistration, StyleManagerView,
+    CatalogRowInfo, STYLE_MANAGER_COMMAND_ID, STYLE_MANAGER_PANEL_NAME, StyleColourSlot,
+    StyleEditorState, StyleManagerPanelRegistration, StyleManagerView,
 };
 pub use style_manager_window::{CopyTarget, StyleStep};
 pub use styles_panel::StylesPanelView;
@@ -687,9 +675,6 @@ type QcMenuCommand = (
     fn(&App) -> CommandAvailability,
 );
 
-/// Registers all B6a/B6b L3 tool panels (`PanelRegistrationStore`) and global commands
-/// (`CommandRegistry`, including `GLOBAL_SHIFT_TIMES`, `GLOBAL_TIMING_POSTPROCESSOR`, and
-/// `GLOBAL_EXPORT_SUBS_AS`) on `cx`.
 pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
     cx.set_global(style_manager_window::StyleCatalogDir(style_catalog_dir));
     cx.set_global(hikari_shell::NewFileStylesSource(

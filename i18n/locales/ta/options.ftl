@@ -422,8 +422,6 @@ options-open-video-from-the-context = சூழல் மெனுவிலி�
 
 options-open-video-at-the-active = செயலில் உள்ள வரியின் நேரத்தில் வீடியோவைத் திற
 
-options-player = இயக்கி
-
 options-subtitles-on-video = வீடியோவில் வசன வரிகள்
 
 options-preview-subtitles-at = வசன வரிகளை முன்னோட்டமிடும் அளவு
@@ -445,8 +443,6 @@ options-decoding = குறிவிலக்கம்
 options-decode-video-with-the-graphics-card = வரைகலை அட்டை மூலம் வீடியோவைக் குறிவிலக்கு
 
 options-plays-large-videos-more-smoothly-turn = பெரிய வீடியோக்களின் இயக்கத்தை மேம்படுத்தும். படம் தவறாக அல்லது வெறுமையாகத் தெரிந்தால் முடக்கவும். அடுத்த முறை வீடியோ திறக்கும்போது பொருந்தும்.
-
-options-applies-when-the-video-opens = அடுத்த முறை வீடியோ திறக்கும்போது பொருந்தும்.
 
 options-preferred-audio = விருப்பமான ஆடியோ
 
@@ -874,8 +870,6 @@ options-hikarisub-makes-each-request-over = நிறுவும்போது
 
 options-shortcuts-hotkeys-txt = குறுக்குவிசைகள் (Hotkeys.txt)
 
-options-all-files = எல்லாக் கோப்புகளும் (*)
-
 options-import-legacy-shortcuts-a251f077 = பழைய குறுக்குவிசைகளை இறக்குமதி செய்
 
 options-vector-clip-smoothing = திசையன் கிளிப் மென்மையாக்கல்
@@ -947,13 +941,6 @@ options-blue = நீலம்
 options-purple = ஊதா
 
 options-pink = இளஞ்சிவப்பு
-
-options-themes = கருப்பொருள்கள்
-
-options-a-built-in-theme-could = உள்ளமைந்த கருப்பொருளைப் படிக்க முடியவில்லை, எனவே அதற்குப் பதிலாக “இருண்ட” பயன்படுத்தப்படுகிறது.
-
-# A plugin's spelling dictionary: %1 is its title, %2 the plugin's name.
-options-text-a99d9f30 = { $arg1 } ({ $arg2 })
 
 options-put-dic-and-aff-files = .dic மற்றும் .aff கோப்புகளை “Dictionary” கோப்புறையில் வைக்கவும்
 
@@ -1363,8 +1350,6 @@ options-not-offered-hikarisub-can-t = கிடைக்கவில்லை: �
 options-on-windows-this-agent-runs = Windows-இல் இந்த முகவர் குறைக்கப்பட்ட அனுமதிகளுடன் இயங்கும். அது உங்கள் கோப்புகளையும் பிற செயலிகளின் சேமித்த கடவுச்சொற்களையும் படிக்க முடியும், ஆனால் HikariSub-இன் விசைகளைப் படிக்க முடியாது.
 
 options-is-older-than-the-oldest-031309b8 = { $arg1 }, HikariSub ஆதரிக்கும் குறைந்தபட்ச பதிப்பை ({ $arg2 }) விடப் பழையது. இதை முனையத்தில் இயக்கவும்:
-
-options-command = கட்டளை
 
 options-arguments = அளவுருக்கள்
 
@@ -1779,8 +1764,6 @@ options-a-project-can-t-set-0a50e93a = திட்டப்பணியால�
 options-project-toml-can-t-be = project.toml-ஐ எழுத முடியாது.
 
 options-keep-the-layout-when-splitting = கரோக்கி அசைகளால் பிரிக்கும்போது தளவமைப்பை வை
-
-options-fit-video-panel-to-video = வீடியோ பலகத்தை வீடியோவுக்குப் பொருத்து
 
 options-resize-the-video-panel-to-match = வீடியோ தோற்ற விகிதத்துடன் பொருந்த வீடியோ பலகத்தின் அளவை மாற்றும்.
 

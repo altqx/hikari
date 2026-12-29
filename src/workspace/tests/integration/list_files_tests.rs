@@ -1,8 +1,8 @@
-use hikari_settings::{FileProblem, FolderLock, SharedFileStorage, ids};
+use hikari_settings::{Defaults, FileProblem, FileStore, FolderLock, ids};
 use hikari_workspace::list_files::{
     ConvertFn, FONT_CATALOGS_FORMAT, FontCatalogItem, ListFile, ListFormat, ListReport, ListWrite,
-    SHAPES_FORMAT, ShapeListItem, TAGS_FORMAT, TagListItem, default_tag_list_items,
-    font_catalogs_from_toml, font_catalogs_to_toml, list_file_text, read_legacy_font_catalogs,
+    SHAPES_FORMAT, ShapeListItem, TAGS_FORMAT, TagListItem, font_catalogs_from_toml,
+    font_catalogs_to_toml, list_file_text, parse_legacy_tags, read_legacy_font_catalogs,
     read_legacy_shapes, read_legacy_tags, shapes_from_toml, shapes_to_toml, tags_from_toml,
     tags_to_toml,
 };
@@ -452,7 +452,7 @@ fn lists_save_after_the_settings_were_written() {
         let spec = spec_of(kind);
         let dir = TempDir::new("after_settings");
         dir.write(spec.legacy, spec.fixture);
-        let settings = SharedFileStorage::open(&dir.root);
+        let mut settings = FileStore::open(&dir.root, Defaults::default());
         settings.set(ids::VIDEO_VOLUME, 41).expect("setting");
         assert!(settings.flush());
 
@@ -501,7 +501,7 @@ fn list_waiting_for_the_lock_is_read() {
     let dir = TempDir::new("waiting_read");
     let file = open(&dir, &spec, None);
     assert_eq!(
-        file.write(tags_to_toml(&default_tag_list_items())),
+        file.write(tags_to_toml(&parse_legacy_tags(""))),
         ListWrite::Written
     );
     let other = lock_as_the_settings_store(&dir);

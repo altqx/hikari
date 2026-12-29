@@ -70,10 +70,6 @@ export-is-a-folder = 「{ $arg1 }」はフォルダーです。
 
 export-enter-a-language-code-such = en や pt-BR のような言語コードを入力するか、空のままにしてください。
 
-export-enter-a-frame-rate-between = フレームレートは 1 から 1000 の間で入力してください。
-
-export-choose-an-encoding-from-the = 一覧から文字エンコーディングを選択してください。
-
 export-the-style-options-can-t = このファイルにはスタイルオプションを保存できません。
 
 export-is-the-open-file = 「{ $arg1 }」は現在開いています。保存するには「ファイル › 保存」を使うか、書き出し用に別の名前を指定してください。
@@ -85,8 +81,6 @@ export-is-a-link-to-hss = { $arg1 } は .hss ファイルへのリンクのた�
 export-only-an-ass-file-can = ASS として書き出せるのは .hss および ASS ファイルのみです。このドキュメントを変換するには「ファイル › 名前を付けて保存…」を使用してください。
 
 export-youtube-timed-text-couldn-t = YouTube タイムドテキストを書き出せませんでした: { $arg1 }
-
-export-the-file-couldn-t-be = { $arg1 } に書き込めませんでした。
 
 export-couldn-t-write = { $arg1 } に書き込めませんでした: { $arg2 }
 
@@ -308,10 +302,6 @@ export-browse = 参照…
 
 export-files = { $arg1 } ファイル (*.{ $arg2 })
 
-export-plain-text-dac92bc4 = プレーンテキスト
-
-export-all-files = すべてのファイル (*)
-
 export-options = オプション
 
 export-versions = バージョン
@@ -400,8 +390,6 @@ export-stopped-nothing-was-written = 停止しました。何も書き込まれ�
 
 export-choose-another-folder = 別のフォルダーを選択…
 
-export-ok = OK
-
 export-choose-a-line-to-select = 行を選択すると字幕グリッド上で強調表示されます。
 
 export-saved-line-s-lost-something = 保存しました。{ $count } 行で { $arg1 } が非対応の機能が失われました。
@@ -433,8 +421,6 @@ export-isn-t-running-so-it = { $arg1 } は実行中でないため書き出せ�
 export-hide = 隠す
 
 export-open = 開く
-
-export-saved-file = { $arg1 } を保存しました。
 
 export-hss-has-a-problem = 書き出しに失敗しました。{ $file } の { $row } 行目: { $why }
 

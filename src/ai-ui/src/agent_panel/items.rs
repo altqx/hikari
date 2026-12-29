@@ -4,9 +4,8 @@ use gpui::{
     AnyElement, App, ClickEvent, Context, Div, ElementId, FontWeight, KeyDownEvent, SharedString,
     Window, accesskit, div, prelude::*, px,
 };
-use hikari_ai::agent_controller::AgentController;
 use hikari_i18n::FluentArgs;
-use hikari_shell::controls::{Button, ButtonKind, TextField, theme_icon, tinted_icon};
+use hikari_shell::controls::{Button, ButtonKind, theme_icon, tinted_icon};
 use hikari_shell::{
     CommandRegistry, LayoutDirection, LocaleDirectionExt as _, active_theme, colour_to_rgba,
     program_direction,
@@ -14,9 +13,7 @@ use hikari_shell::{
 use hikari_theme::{Colour, ThemeMetrics, TypeRole, UiFont, UiFontStyled};
 use serde_json::Value;
 
-use super::clear;
 use super::component::{ComponentResult, progress_text};
-use super::diff_card::render_word_diff_rows;
 use super::sub_agent::scope_text;
 use super::threads::chip;
 use super::timeline::{TimelineView, card, link_button, money_text, token_text};
@@ -196,17 +193,6 @@ pub(super) fn wrap_label(text: impl Into<SharedString>, ink: Colour) -> Div {
 
 pub(super) fn buttons_row(cx: &App) -> Div {
     flow_row(cx).w_full().flex_wrap().gap(px(6.0))
-}
-
-pub(super) fn diff_rows_view(
-    controller: AgentController,
-    index: usize,
-    rows: &[Value],
-    document: Option<u64>,
-    all: bool,
-    cx: &App,
-) -> Div {
-    render_word_diff_rows(controller, index, rows, document, all, cx)
 }
 
 pub(super) fn code_box_view(lines: &[&str], all: bool, cx: &App) -> Div {
@@ -389,155 +375,6 @@ impl TimelineView {
             self.expanded.insert((index, tag));
         }
         cx.notify();
-    }
-
-    fn answer_button(
-        &self,
-        id: impl Into<ElementId>,
-        label: SharedString,
-        highlighted: bool,
-        ask: u64,
-        answer: &'static str,
-        cx: &mut Context<Self>,
-    ) -> Button {
-        let kind = if highlighted {
-            ButtonKind::Highlighted
-        } else {
-            ButtonKind::Normal
-        };
-        Button::new(id, label).kind(kind).on_click(cx.listener(
-            move |this, _: &ClickEvent, window, cx| {
-                this.controller.answer(ask, answer, "");
-                if this.replying.take().is_some() {
-                    this.focus_composer(window, cx);
-                }
-                cx.notify();
-            },
-        ))
-    }
-
-    fn tell_button(&self, id: &'static str, ask: u64, cx: &mut Context<Self>) -> Button {
-        Button::new(id, tr_cx(cx, "agent-tell-the-agent-instead"))
-            .flat()
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                this.replying = Some(ask);
-                clear(&this.reply, window, cx);
-                this.reply.update(cx, |reply, cx| reply.focus(window, cx));
-                cx.notify();
-            }))
-    }
-
-    fn reply_row(
-        &self,
-        ask: u64,
-        action_label: SharedString,
-        answer: &'static str,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        flow_row(cx)
-            .w_full()
-            .items_center()
-            .gap(px(6.0))
-            .child(
-                div().flex_1().min_w(px(80.0)).child(
-                    TextField::new("agentReplyField", &self.reply)
-                        .aria_label(tr_cx(cx, "agent-what-should-it-do-instead")),
-                ),
-            )
-            .child(
-                Button::new(("agentReplySend", ask as usize), action_label).on_click(cx.listener(
-                    move |this, _: &ClickEvent, window, cx| {
-                        this.send_reply(ask, answer, window, cx);
-                    },
-                )),
-            )
-    }
-
-    pub(super) fn reply_answer_for(&self, ask: u64) -> &'static str {
-        let items = self.items();
-        let kind = items
-            .iter()
-            .find(|item| ask_id(item) == ask)
-            .map(|item| s(item, "kind").to_owned())
-            .unwrap_or_default();
-        match kind.as_str() {
-            "proposal" => "decline",
-            _ => "deny",
-        }
-    }
-
-    fn diff_rows(
-        &self,
-        index: usize,
-        rows: &[Value],
-        document: Option<u64>,
-        all: bool,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        render_word_diff_rows(self.controller.clone(), index, rows, document, all, cx)
-    }
-
-    fn show_all_link(
-        &self,
-        id: impl Into<ElementId>,
-        label: SharedString,
-        index: usize,
-        tag: u32,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        flow_row(cx).child(link_button(id, "chevron-down", label, window, cx).on_click(
-            cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.timeline_unfolds = true;
-                this.expanded.insert((index, tag));
-                cx.notify();
-            }),
-        ))
-    }
-
-    fn code_box(&self, lines: &[&str], all: bool, cx: &App) -> Div {
-        let roles = active_theme(cx).roles;
-        let family = UiFont::mono_family(cx);
-        let shown = if all {
-            lines.len()
-        } else {
-            lines.len().min(CODE_LINES_SHOWN)
-        };
-        let mut column = div().w_full().flex().flex_col();
-        for (n, line) in lines.iter().take(shown).enumerate() {
-            column = column.child(
-                flow_row(cx)
-                    .w_full()
-                    .gap(px(8.0))
-                    .child(
-                        flow_row(cx)
-                            .flex_none()
-                            .w(px(24.0))
-                            .justify_end()
-                            .text_color(colour_to_rgba(roles.muted()))
-                            .child(SharedString::from((n + 1).to_string())),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_ellipsis()
-                            .whitespace_nowrap()
-                            .text_left()
-                            .child(SharedString::from((*line).to_owned())),
-                    ),
-            );
-        }
-        div()
-            .w_full()
-            .p(px(4.0))
-            .rounded(px(ThemeMetrics::RADIUS))
-            .bg(colour_to_rgba(roles.field()))
-            .border_1()
-            .border_color(colour_to_rgba(roles.line()))
-            .font_family(family)
-            .type_role(TypeRole::SMALL, cx)
-            .child(column)
     }
 
     fn search_row(
@@ -1097,238 +934,36 @@ impl TimelineView {
     ) -> AnyElement {
         let roles = active_theme(cx).roles;
         let status = s(item, "status");
-        let open = status == "open";
-        let stale = status == "stale";
         let rows = arr(item, "rows");
-        let ask = ask_id(item);
-        let edge = if stale {
-            roles.warning()
-        } else if open {
-            roles.accent()
-        } else {
-            roles.disabled()
-        };
         let mut spoken = args1(s(item, "name"));
         spoken.set("count", rows.len() as i64);
-        let mut proposal = card(("agentProposal", index), edge, cx)
+        let key = match status {
+            "retried" => "agent-sent-back-to-the-agent",
+            "declined" => "agent-declined-nothing-changed",
+            _ => "agent-not-applied-nothing-changed",
+        };
+        card(("agentProposal", index), roles.disabled(), cx)
             .role(accesskit::Role::Group)
-            .aria_label(tr_fmt_cx(cx, "agent-proposal-lines", &spoken));
-        if !open && !stale {
-            let key = match status {
-                "retried" => "agent-sent-back-to-the-agent",
-                "declined" => "agent-declined-nothing-changed",
-                _ => "agent-not-applied-nothing-changed",
-            };
-            return proposal
-                .child(
-                    flow_row(cx)
-                        .w_full()
-                        .items_start()
-                        .gap(px(6.0))
-                        .child(tinted_icon(
-                            "run-cancelled",
-                            14.0,
-                            roles.muted(),
-                            roles.muted(),
-                            window,
-                            cx,
-                        ))
-                        .child(wrap_label(
-                            tr_fmt_cx(cx, key, &args1(s(item, "name"))),
-                            roles.muted(),
-                        )),
-                )
-                .into_any_element();
-        }
-        let mut title = if item.get("fromChild").is_some() {
-            tr_fmt_cx(
-                cx,
-                "agent-proposes",
-                &args2(s(item, "fromChild"), s(item, "name")),
-            )
-            .to_string()
-        } else {
-            tr_fmt_cx(cx, "agent-proposed", &args1(s(item, "name"))).to_string()
-        };
-        if !s(item, "title").is_empty() {
-            title.push_str(" · ");
-            title.push_str(s(item, "title"));
-        }
-        let chip_view = if stale {
-            chip(tr_cx(cx, "agent-out-of-date"), roles.warning())
-        } else {
-            chip(
-                tr_fmt_cx(cx, "agent-lines", &count(rows.len())),
-                roles.muted(),
-            )
-        };
-        let all = self.expanded_has(index, TAG_ROWS);
-        let document = item.get("document").and_then(Value::as_u64);
-        proposal = proposal
+            .aria_label(tr_fmt_cx(cx, "agent-proposal-lines", &spoken))
             .child(
                 flow_row(cx)
                     .w_full()
-                    .flex_wrap()
-                    .items_center()
+                    .items_start()
                     .gap(px(6.0))
-                    .child(card_title(
-                        if stale { "notice-warning" } else { "edit" },
-                        SharedString::from(title),
+                    .child(tinted_icon(
+                        "run-cancelled",
+                        14.0,
+                        roles.muted(),
+                        roles.muted(),
                         window,
                         cx,
                     ))
-                    .child(chip_view),
+                    .child(wrap_label(
+                        tr_fmt_cx(cx, key, &args1(s(item, "name"))),
+                        roles.muted(),
+                    )),
             )
-            .child(self.diff_rows(index, rows, document, all, cx));
-        if !all && rows.len() > DIFF_ROWS_SHOWN {
-            proposal = proposal.child(self.show_all_link(
-                ("agentProposalAll", index),
-                tr_fmt_cx(cx, "agent-show-all-lines", &count(rows.len())),
-                index,
-                TAG_ROWS,
-                window,
-                cx,
-            ));
-        }
-        proposal = proposal.child(wrap_label(
-            tr_cx(
-                cx,
-                if stale {
-                    "agent-the-subtitles-changed-after-the"
-                } else {
-                    "agent-click-a-row-to-select"
-                },
-            ),
-            if stale {
-                roles.warning()
-            } else {
-                roles.muted()
-            },
-        ));
-        if self.replying == Some(ask) {
-            proposal =
-                proposal.child(self.reply_row(ask, tr_cx(cx, "agent-decline"), "decline", cx));
-        } else {
-            let mut buttons = buttons_row(cx);
-            buttons = buttons.child(if open {
-                self.answer_button(
-                    ("agentProposalApply", index),
-                    tr_cx(cx, "agent-apply"),
-                    true,
-                    ask,
-                    "apply",
-                    cx,
-                )
-            } else {
-                Button::new(("agentProposalApply", index), tr_cx(cx, "agent-apply")).disabled(true)
-            });
-            if stale {
-                buttons = buttons.child(self.answer_button(
-                    ("agentProposalAskAgain", index),
-                    tr_cx(cx, "agent-ask-again"),
-                    true,
-                    ask,
-                    "askAgain",
-                    cx,
-                ));
-            }
-            buttons = buttons.child(self.answer_button(
-                ("agentProposalDecline", index),
-                tr_cx(cx, "agent-decline"),
-                false,
-                ask,
-                "decline",
-                cx,
-            ));
-            if open {
-                buttons = buttons.child(self.tell_button("agentProposalTell", ask, cx));
-            }
-            proposal = proposal.child(buttons);
-        }
-        proposal.into_any_element()
-    }
-
-    fn ask_title(&self, item: &Value, cx: &App) -> String {
-        if item.get("fromChild").is_some() {
-            return tr_fmt_cx(cx, "agent-asks-you", &args1(s(item, "fromChild"))).to_string();
-        }
-        match s(item, "area") {
-            "setting" => self.setting_title(item, cx),
-            "subtitles" => tr_cx(cx, "agent-change-the-subtitles").to_string(),
-            "plugin" => tr_cx(cx, "agent-use-a-plugin").to_string(),
-            "mcp" => tr_fmt_cx(cx, "agent-use", &args1(s(item, "tool"))).to_string(),
-            _ => match git_question(s(item, "operation")) {
-                Some(question) => tr_cx(cx, question).to_string(),
-                None => tr_cx(cx, "agent-allow-this-action").to_string(),
-            },
-        }
-    }
-
-    /// What a Git change is about, each under its name. Long texts scroll.
-    fn about_rows(&self, index: usize, item: &Value, cx: &App) -> Vec<Div> {
-        let roles = active_theme(cx).roles;
-        let rows = arr(item, "about").iter().enumerate();
-        let rows = rows.filter_map(|(row, about)| {
-            let name = about_name(s(about, "what"))?;
-            let text = s(about, "text").to_owned();
-            let box_id = ElementId::Name(format!("agentAbout-{index}-{row}").into());
-            let shown = ScrollBox {
-                id: box_id,
-                max_height: ABOUT_HEIGHT,
-                content: wrap_label(text, roles.text()).into_any_element(),
-            };
-            Some(
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        wrap_label(tr_cx(cx, name), roles.muted()).type_role(TypeRole::SMALL, cx),
-                    )
-                    .child(shown),
-            )
-        });
-        rows.collect()
-    }
-
-    fn setting_label(&self, setting: &str, cx: &App) -> String {
-        setting_label_of(setting, cx)
-    }
-
-    fn setting_title(&self, item: &Value, cx: &App) -> String {
-        let name = self.setting_label(s(item, "setting"), cx);
-        if name.is_empty() {
-            return tr_cx(cx, "agent-change-a-setting").to_string();
-        }
-        match s(item, "value") {
-            "true" => tr_fmt_cx(cx, "agent-turn-on", &args1(name)).to_string(),
-            "false" => tr_fmt_cx(cx, "agent-turn-off", &args1(name)).to_string(),
-            value => tr_fmt_cx(cx, "agent-set-to", &args2(name, value)).to_string(),
-        }
-    }
-
-    fn ask_summary(&self, item: &Value, cx: &App) -> String {
-        let rows = arr(item, "rows");
-        if rows.len() == 1 && s(&rows[0], "change") == "edited" && rows[0].get("after").is_some() {
-            let after = s(&rows[0], "after");
-            return match rows[0].get("row").and_then(Value::as_i64) {
-                Some(row) => tr_fmt_cx(cx, "agent-change-line-to", &args2(row.to_string(), after)),
-                None => tr_fmt_cx(cx, "agent-change-a-line-to", &args1(after)),
-            }
-            .to_string();
-        }
-        if !rows.is_empty() {
-            let mut text = tr_fmt_cx(cx, "agent-change-line-s", &count(rows.len())).to_string();
-            if !s(item, "title").is_empty() {
-                text.push_str(" · ");
-                text.push_str(s(item, "title"));
-            }
-            return text;
-        }
-        if s(item, "area") == "setting" || !arr(item, "about").is_empty() {
-            return String::new();
-        }
-        s(item, "summary").to_owned()
+            .into_any_element()
     }
 
     pub(super) fn render_ask_item(
@@ -1339,11 +974,8 @@ impl TimelineView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let roles = active_theme(cx).roles;
-        let open = s(item, "status") == "open";
         let always = s(item, "type") == "always";
         let from_child = item.get("fromChild").is_some();
-        let rows = arr(item, "rows");
-        let ask = ask_id(item);
         let mut card_view = card(
             ("agentAsk", index),
             if always {
@@ -1382,18 +1014,18 @@ impl TimelineView {
                     } else {
                         "notice-warning"
                     },
-                    SharedString::from(self.ask_title(item, cx)),
+                    SharedString::from(ask_title_of(item, cx)),
                     window,
                     cx,
                 ))
                 .children(chip_view),
         );
-        let summary = self.ask_summary(item, cx);
+        let summary = ask_summary_of(item, cx);
         if !summary.is_empty() {
             card_view = card_view.child(wrap_label(summary, roles.text()));
         }
-        card_view = card_view.children(self.about_rows(index, item, cx));
-        if s(item, "area") == "setting" && self.setting_label(s(item, "setting"), cx).is_empty() {
+        card_view = card_view.children(about_rows_view(index, item, cx));
+        if s(item, "area") == "setting" && setting_label_of(s(item, "setting"), cx).is_empty() {
             card_view = card_view.child(
                 wrap_label(
                     format!("{} → {}", s(item, "setting"), s(item, "value")),
@@ -1402,16 +1034,6 @@ impl TimelineView {
                 .font_family(UiFont::mono_family(cx))
                 .type_role(TypeRole::SMALL, cx),
             );
-        }
-        if open && rows.len() > 1 {
-            let document = item.get("document").and_then(Value::as_u64);
-            card_view = card_view.child(self.diff_rows(index, rows, document, false, cx));
-        }
-        if from_child && open {
-            card_view = card_view.child(wrap_label(
-                tr_cx(cx, "agent-only-you-can-answer-the"),
-                roles.muted(),
-            ));
         }
         let reason = s(item, "reason");
         if !reason.is_empty() {
@@ -1422,113 +1044,18 @@ impl TimelineView {
             };
             card_view = card_view.child(wrap_label(text, roles.text()));
         }
-        if open {
-            let details_open = self.details_expanded(ask);
-            let details = format!("{}\n{}", s(item, "operation"), s(item, "params"));
-            card_view = card_view.child(
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .child(
-                        flow_row(cx).child(
-                            link_button(
-                                ("agentDetailsToggle", index),
-                                if details_open {
-                                    "chevron-down"
-                                } else {
-                                    "chevron-right"
-                                },
-                                tr_cx(cx, "agent-details"),
-                                window,
-                                cx,
-                            )
-                            .on_click(cx.listener(
-                                move |this, _: &ClickEvent, _, cx| {
-                                    this.toggle_details(ask, cx);
-                                },
-                            )),
-                        ),
-                    )
-                    .when(details_open, |d| {
-                        d.child(
-                            div()
-                                .w_full()
-                                .p(px(4.0))
-                                .rounded(px(ThemeMetrics::RADIUS))
-                                .bg(colour_to_rgba(roles.field()))
-                                .border_1()
-                                .border_color(colour_to_rgba(roles.line()))
-                                .font_family(UiFont::mono_family(cx))
-                                .type_role(TypeRole::SMALL, cx)
-                                .text_left()
-                                .child(ScrollBox {
-                                    id: ("agentDetails", index).into(),
-                                    max_height: 12.0 * 16.0,
-                                    content: div()
-                                        .child(SharedString::from(details))
-                                        .into_any_element(),
-                                }),
-                        )
-                    }),
-            );
-            if self.replying == Some(ask) {
-                card_view =
-                    card_view.child(self.reply_row(ask, tr_cx(cx, "agent-deny"), "deny", cx));
-            } else {
-                let mut buttons = buttons_row(cx).child(self.answer_button(
-                    ("agentAllowOnce", index),
-                    tr_cx(
-                        cx,
-                        if s(item, "type") == "judge" {
-                            "agent-allow"
-                        } else {
-                            "agent-allow-once"
-                        },
-                    ),
-                    true,
-                    ask,
-                    "allowOnce",
-                    cx,
-                ));
-                if !always {
-                    buttons = buttons.child(self.answer_button(
-                        ("agentAllowInThread", index),
-                        tr_cx(cx, "agent-allow-in-this-thread"),
-                        false,
-                        ask,
-                        "allowInThread",
-                        cx,
-                    ));
-                }
-                buttons = buttons.child(self.answer_button(
-                    ("agentDeny", index),
-                    tr_cx(cx, "agent-deny"),
-                    false,
-                    ask,
-                    "deny",
-                    cx,
-                ));
-                if !always {
-                    buttons = buttons.child(self.tell_button("agentAskTell", ask, cx));
-                }
-                card_view = card_view.child(buttons);
-            }
-        } else {
-            let key = match (s(item, "status"), s(item, "withdrawnFor")) {
-                ("allowed", _) => "agent-allowed",
-                ("allowedInThread", _) => "agent-allowed-in-this-thread",
-                ("denied", _) => "agent-denied",
-                (_, "agent") => "agent-withdrawn-the-agent-stopped-waiting",
-                (_, "turnEnded") => "agent-withdrawn-the-turn-ended-before",
-                (_, "stopped") => "agent-withdrawn-you-stopped-the-turn",
-                (_, "signedOut") => "agent-withdrawn-you-signed-out-of",
-                (_, "cap" | "dailyCap") => "agent-withdrawn-the-cost-cap-stopped",
-                _ => "agent-no-longer-needed",
-            };
-            card_view = card_view.child(wrap_label(tr_cx(cx, key), roles.muted()));
-        }
+        let key = match (s(item, "status"), s(item, "withdrawnFor")) {
+            ("allowed", _) => "agent-allowed",
+            ("allowedInThread", _) => "agent-allowed-in-this-thread",
+            ("denied", _) => "agent-denied",
+            (_, "agent") => "agent-withdrawn-the-agent-stopped-waiting",
+            (_, "turnEnded") => "agent-withdrawn-the-turn-ended-before",
+            (_, "stopped") => "agent-withdrawn-you-stopped-the-turn",
+            (_, "signedOut") => "agent-withdrawn-you-signed-out-of",
+            (_, "cap" | "dailyCap") => "agent-withdrawn-the-cost-cap-stopped",
+            _ => "agent-no-longer-needed",
+        };
+        card_view = card_view.child(wrap_label(tr_cx(cx, key), roles.muted()));
         card_view.into_any_element()
     }
 
@@ -1541,141 +1068,14 @@ impl TimelineView {
     ) -> AnyElement {
         let roles = active_theme(cx).roles;
         let status = s(item, "status");
-        let open = status == "open";
         let running = status == "running";
-        let ask = ask_id(item);
-        let edge = if open {
-            roles.danger()
-        } else if status == "ran" {
+        let edge = if status == "ran" {
             roles.success()
         } else if running {
             roles.accent()
         } else {
             roles.line()
         };
-        let mut lua = card(("agentScript", index), edge, cx);
-        if open {
-            let title = if item.get("fromChild").is_some() {
-                tr_fmt_cx(
-                    cx,
-                    "agent-asks-to-run-this-lua",
-                    &args1(s(item, "fromChild")),
-                )
-            } else {
-                tr_cx(cx, "agent-run-this-lua-script")
-            };
-            lua = lua.child(
-                flow_row(cx)
-                    .w_full()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(6.0))
-                    .child(card_title("run-script", title, window, cx))
-                    .child(chip(tr_cx(cx, "agent-asks-in-every-mode"), roles.danger())),
-            );
-            let name = if s(item, "macro").is_empty() {
-                s(item, "name").to_owned()
-            } else {
-                tr_fmt_cx(cx, "agent-macro", &args2(s(item, "name"), s(item, "macro"))).to_string()
-            };
-            let on = if s(item, "title").is_empty() {
-                String::new()
-            } else {
-                tr_fmt_cx(cx, "agent-on", &args1(s(item, "title"))).to_string()
-            };
-            let info = [name, on]
-                .into_iter()
-                .filter(|t| !t.is_empty())
-                .collect::<Vec<_>>()
-                .join("   ");
-            lua = lua.child(wrap_label(info, roles.muted()));
-            let script = s(item, "script");
-            let script = script.strip_suffix('\n').unwrap_or(script);
-            let lines: Vec<&str> = script.split('\n').collect();
-            let all = self.expanded_has(index, TAG_LINES);
-            lua = lua.child(self.code_box(&lines, all, cx));
-            if !all && lines.len() > CODE_LINES_SHOWN {
-                lua = lua.child(self.show_all_link(
-                    ("agentScriptShowAll", index),
-                    tr_fmt_cx(cx, "agent-show-all-lines", &count(lines.len())),
-                    index,
-                    TAG_LINES,
-                    window,
-                    cx,
-                ));
-            }
-            for need in arr(item, "needs") {
-                let installed = need.get("installed").is_some();
-                let text = if installed {
-                    [s(need, "module"), s(need, "installed")]
-                        .into_iter()
-                        .filter(|t| !t.is_empty())
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                } else {
-                    tr_fmt_cx(
-                        cx,
-                        "agent-isn-t-installed-so-the",
-                        &args1(s(need, "module")),
-                    )
-                    .to_string()
-                };
-                lua = lua.child(
-                    flow_row(cx)
-                        .w_full()
-                        .items_start()
-                        .gap(px(6.0))
-                        .child(theme_icon(
-                            if installed {
-                                "karaoke-check"
-                            } else {
-                                "notice-warning"
-                            },
-                            14.0,
-                            true,
-                            window,
-                            cx,
-                        ))
-                        .child(wrap_label(
-                            text,
-                            if installed {
-                                roles.success()
-                            } else {
-                                roles.warning()
-                            },
-                        )),
-                );
-            }
-            lua = lua.child(wrap_label(
-                tr_cx(cx, "agent-runs-as-an-automation-macro"),
-                roles.muted(),
-            ));
-            if self.replying == Some(ask) {
-                lua = lua.child(self.reply_row(ask, tr_cx(cx, "agent-don-t-run"), "deny", cx));
-            } else {
-                lua = lua.child(
-                    buttons_row(cx)
-                        .child(self.answer_button(
-                            ("agentScriptRun", index),
-                            tr_cx(cx, "agent-run"),
-                            true,
-                            ask,
-                            "allowOnce",
-                            cx,
-                        ))
-                        .child(self.answer_button(
-                            ("agentScriptDecline", index),
-                            tr_cx(cx, "agent-don-t-run"),
-                            false,
-                            ask,
-                            "deny",
-                            cx,
-                        ))
-                        .child(self.tell_button("agentScriptTell", ask, cx)),
-                );
-            }
-            return lua.into_any_element();
-        }
         let name = s(item, "name");
         let text = match status {
             "running" => tr_fmt_cx(cx, "agent-running-0a7c1c82", &args1(name)),
@@ -1690,82 +1090,62 @@ impl TimelineView {
             _ => tr_cx(cx, "agent-no-longer-needed"),
         };
         let file = s(item, "file").to_owned();
-        lua.child(
-            flow_row(cx)
-                .w_full()
-                .flex_wrap()
-                .items_center()
-                .gap(px(6.0))
-                .child(theme_icon(
-                    if running { "run-busy" } else { "run-script" },
-                    14.0,
-                    true,
-                    window,
-                    cx,
-                ))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(TEXT_BESIDE_BUTTONS))
-                        .text_color(colour_to_rgba(if status == "ran" || running {
-                            roles.text()
-                        } else {
-                            roles.muted()
-                        }))
-                        .child(text),
-                )
-                .when(running, |d| {
-                    d.child(
-                        Button::new(
-                            ("agentScriptForceStop", index),
-                            tr_cx(cx, "agent-force-stop"),
-                        )
-                        .on_click(cx.listener(
-                            |this, _: &ClickEvent, _, _| {
-                                this.controller.force_stop_script();
-                            },
-                        )),
+        card(("agentScript", index), edge, cx)
+            .child(
+                flow_row(cx)
+                    .w_full()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(theme_icon(
+                        if running { "run-busy" } else { "run-script" },
+                        14.0,
+                        true,
+                        window,
+                        cx,
+                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(TEXT_BESIDE_BUTTONS))
+                            .text_color(colour_to_rgba(if status == "ran" || running {
+                                roles.text()
+                            } else {
+                                roles.muted()
+                            }))
+                            .child(text),
                     )
-                })
-                .when(!file.is_empty(), |d| {
-                    d.child(
-                        link_button(
-                            ("agentScriptOpen", index),
-                            "edit",
-                            tr_cx(cx, "agent-open"),
-                            window,
-                            cx,
+                    .when(running, |d| {
+                        d.child(
+                            Button::new(
+                                ("agentScriptForceStop", index),
+                                tr_cx(cx, "agent-force-stop"),
+                            )
+                            .on_click(cx.listener(
+                                |this, _: &ClickEvent, _, _| {
+                                    this.controller.force_stop_script();
+                                },
+                            )),
                         )
-                        .on_click(cx.listener(
-                            move |this, _: &ClickEvent, _, _| {
-                                this.controller.open_script(&file);
-                            },
-                        )),
-                    )
-                }),
-        )
-        .into_any_element()
-    }
-
-    fn install_trust(&self, item: &Value, cx: &App) -> String {
-        let key_id = s(item, "keyId");
-        let pinned = s(item, "pinnedKeyId");
-        if b(item, "needsRetrust") && !key_id.is_empty() {
-            return tr_fmt_cx(
-                cx,
-                "agent-the-signing-key-changed-the",
-                &args2(pinned, key_id),
+                    })
+                    .when(!file.is_empty(), |d| {
+                        d.child(
+                            link_button(
+                                ("agentScriptOpen", index),
+                                "edit",
+                                tr_cx(cx, "agent-open"),
+                                window,
+                                cx,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _: &ClickEvent, _, _| {
+                                    this.controller.open_script(&file);
+                                },
+                            )),
+                        )
+                    }),
             )
-            .to_string();
-        }
-        if b(item, "needsRetrust") {
-            return tr_fmt_cx(cx, "agent-this-package-isn-t-signed", &args1(pinned)).to_string();
-        }
-        if !key_id.is_empty() {
-            return tr_fmt_cx(cx, "agent-unverified-source-signed-by-key", &args1(key_id))
-                .to_string();
-        }
-        tr_cx(cx, "agent-unverified-the-package-isn-t").to_string()
+            .into_any_element()
     }
 
     pub(super) fn render_install_item(
@@ -1777,292 +1157,86 @@ impl TimelineView {
     ) -> AnyElement {
         let roles = active_theme(cx).roles;
         let status = s(item, "status");
-        let open = status == "open";
         let installed = status == "installed";
         let full_trust = s(item, "tier") == "unrestricted";
-        let needs_retrust = b(item, "needsRetrust");
-        let ask = ask_id(item);
-        let edge = if open {
-            roles.danger()
-        } else if installed {
+        let edge = if installed {
             roles.success()
         } else if status == "running" {
             roles.accent()
         } else {
             roles.line()
         };
-        let mut install = card(("agentInstall", index), edge, cx);
         let name = s(item, "name");
         let version = s(item, "version");
-        if !open {
-            let text = match status {
-                "running" => tr_fmt_cx(cx, "agent-installing", &args1(name)),
-                "installed" if full_trust => {
-                    tr_fmt_cx(cx, "agent-installed-full-trust", &args2(name, version))
-                }
-                "installed" => tr_fmt_cx(cx, "agent-installed-restricted", &args2(name, version)),
-                "failed" => tr_fmt_cx(
-                    cx,
-                    "agent-didn-t-install-cb565fb6",
-                    &args2(name, s(item, "result")),
-                ),
-                "declined" if !s(item, "message").is_empty() => tr_fmt_cx(
-                    cx,
-                    "agent-didn-t-install-ba137e4a",
-                    &args2(name, s(item, "message")),
-                ),
-                "declined" => tr_fmt_cx(cx, "agent-didn-t-install-b39abba9", &args1(name)),
-                _ => tr_cx(cx, "agent-no-longer-needed"),
-            };
-            return install
-                .child(
-                    flow_row(cx)
-                        .w_full()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(px(6.0))
-                        .child(theme_icon(
-                            if installed {
-                                "plugin-installed"
-                            } else {
-                                "plugin-install"
-                            },
-                            14.0,
-                            true,
-                            window,
-                            cx,
-                        ))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(px(TEXT_BESIDE_BUTTONS))
-                                .text_color(colour_to_rgba(if installed || status == "running" {
-                                    roles.text()
-                                } else {
-                                    roles.muted()
-                                }))
-                                .child(text),
-                        )
-                        .when(installed, |d| {
-                            d.child(
-                                link_button(
-                                    ("agentInstallOpen", index),
-                                    "plugins",
-                                    tr_cx(cx, "agent-open-in-plugins"),
-                                    window,
-                                    cx,
-                                )
-                                .on_click(|_, window, cx| {
-                                    let _ = CommandRegistry::dispatch_global(
-                                        "panel.show",
-                                        &serde_json::json!({ "name": "Plugins" }),
-                                        Some(window),
-                                        cx,
-                                    );
-                                }),
-                            )
-                        }),
-                )
-                .into_any_element();
-        }
-        install = install
+        let text = match status {
+            "running" => tr_fmt_cx(cx, "agent-installing", &args1(name)),
+            "installed" if full_trust => {
+                tr_fmt_cx(cx, "agent-installed-full-trust", &args2(name, version))
+            }
+            "installed" => tr_fmt_cx(cx, "agent-installed-restricted", &args2(name, version)),
+            "failed" => tr_fmt_cx(
+                cx,
+                "agent-didn-t-install-cb565fb6",
+                &args2(name, s(item, "result")),
+            ),
+            "declined" if !s(item, "message").is_empty() => tr_fmt_cx(
+                cx,
+                "agent-didn-t-install-ba137e4a",
+                &args2(name, s(item, "message")),
+            ),
+            "declined" => tr_fmt_cx(cx, "agent-didn-t-install-b39abba9", &args1(name)),
+            _ => tr_cx(cx, "agent-no-longer-needed"),
+        };
+        card(("agentInstall", index), edge, cx)
             .child(
                 flow_row(cx)
                     .w_full()
                     .flex_wrap()
                     .items_center()
                     .gap(px(6.0))
-                    .child(card_title(
-                        if full_trust {
-                            "plugin-full-access"
+                    .child(theme_icon(
+                        if installed {
+                            "plugin-installed"
                         } else {
                             "plugin-install"
                         },
-                        tr_cx(
-                            cx,
-                            if full_trust {
-                                "agent-install-with-full-trust-title"
-                            } else {
-                                "agent-install-this-plugin"
-                            },
-                        ),
+                        14.0,
+                        true,
                         window,
                         cx,
                     ))
-                    .child(chip(tr_cx(cx, "agent-asks-in-every-mode"), roles.danger())),
-            )
-            .child(wrap_label(
-                format!("{name} {version} · {}", s(item, "plugin")),
-                roles.muted(),
-            ));
-        let notes = [
-            (
-                if full_trust {
-                    "plugin-full-access"
-                } else {
-                    "plugin-sandbox"
-                },
-                full_trust,
-                tr_cx(
-                    cx,
-                    if full_trust {
-                        "agent-full-trust-it-may-show"
-                    } else {
-                        "agent-restricted-it-runs-in-the"
-                    },
-                )
-                .to_string(),
-            ),
-            (
-                "notice-warning",
-                needs_retrust,
-                self.install_trust(item, cx),
-            ),
-        ];
-        for (icon, danger, text) in notes {
-            install = install.child(
-                flow_row(cx)
-                    .w_full()
-                    .items_start()
-                    .gap(px(6.0))
-                    .child(theme_icon(icon, 14.0, true, window, cx))
-                    .child(wrap_label(
-                        text,
-                        if danger {
-                            roles.danger()
-                        } else {
-                            roles.warning()
-                        },
-                    )),
-            );
-        }
-        let permissions = arr(item, "permissions");
-        install = install.child(wrap_label(
-            tr_cx(
-                cx,
-                if permissions.is_empty() {
-                    "agent-it-asks-for-no-permissions"
-                } else {
-                    "agent-it-asks-for-these-permissions"
-                },
-            ),
-            roles.text(),
-        ));
-        for permission in permissions {
-            install = install.child(
-                padded(flow_row(cx), 4.0, 0.0, cx)
-                    .w_full()
-                    .items_start()
-                    .gap(px(6.0))
-                    .child(theme_icon("notice-info", 14.0, true, window, cx))
-                    .child(wrap_label(
-                        permission.as_str().unwrap_or("").to_owned(),
-                        roles.text(),
-                    )),
-            );
-        }
-        let commands: Vec<String> = arr(item, "commands")
-            .iter()
-            .filter_map(Value::as_str)
-            .map(|c| format!("“{c}”"))
-            .collect();
-        if !commands.is_empty() {
-            let key = if commands.len() == 1 {
-                "agent-adds-the-command"
-            } else {
-                "agent-adds-the-commands"
-            };
-            install = install.child(wrap_label(
-                tr_fmt_cx(cx, key, &args1(commands.join(", "))),
-                roles.text(),
-            ));
-        }
-        let files = arr(item, "files");
-        let all = self.expanded_has(index, TAG_FILES);
-        let shown = if all { files.len() } else { files.len().min(1) };
-        let mut main_lines = 0;
-        for (n, file) in files.iter().take(shown).enumerate() {
-            let text = s(file, "text");
-            let text = text.strip_suffix('\n').unwrap_or(text);
-            let lines: Vec<&str> = text.split('\n').collect();
-            if n == 0 {
-                main_lines = lines.len();
-            }
-            install = install.child(
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
                     .child(
                         div()
-                            .font_family(UiFont::mono_family(cx))
-                            .type_role(TypeRole::SMALL, cx)
-                            .text_color(colour_to_rgba(roles.muted()))
-                            .child(SharedString::from(s(file, "path").to_owned())),
+                            .flex_1()
+                            .min_w(px(TEXT_BESIDE_BUTTONS))
+                            .text_color(colour_to_rgba(if installed || status == "running" {
+                                roles.text()
+                            } else {
+                                roles.muted()
+                            }))
+                            .child(text),
                     )
-                    .child(self.code_box(&lines, all, cx)),
-            );
-        }
-        if !all && (files.len() > 1 || main_lines > CODE_LINES_SHOWN) {
-            install = install.child(self.show_all_link(
-                ("agentInstallShowAll", index),
-                tr_fmt_cx(cx, "agent-show-all-files", &count(files.len())),
-                index,
-                TAG_FILES,
-                window,
-                cx,
-            ));
-        }
-        install = install.child(wrap_label(
-            tr_cx(cx, "agent-installs-as-install-from-file"),
-            roles.muted(),
-        ));
-        if self.replying == Some(ask) {
-            install =
-                install.child(self.reply_row(ask, tr_cx(cx, "agent-don-t-install"), "deny", cx));
-        } else {
-            let mut buttons = buttons_row(cx);
-            if full_trust || needs_retrust {
-                let label = tr_cx(
-                    cx,
-                    if needs_retrust {
-                        "agent-trust-and-install"
-                    } else {
-                        "agent-install-with-full-trust"
-                    },
-                );
-                buttons = buttons.child(
-                    Button::new(("agentInstallRisky", index), label)
-                        .danger()
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.controller.answer(ask, "allowOnce", "");
-                            cx.notify();
-                        })),
-                );
-            } else {
-                buttons = buttons.child(self.answer_button(
-                    ("agentInstallAccept", index),
-                    tr_cx(cx, "agent-install"),
-                    true,
-                    ask,
-                    "allowOnce",
-                    cx,
-                ));
-            }
-            buttons = buttons
-                .child(self.answer_button(
-                    ("agentInstallDecline", index),
-                    tr_cx(cx, "agent-don-t-install"),
-                    false,
-                    ask,
-                    "deny",
-                    cx,
-                ))
-                .child(self.tell_button("agentInstallTell", ask, cx));
-            install = install.child(buttons);
-        }
-        install.into_any_element()
+                    .when(installed, |d| {
+                        d.child(
+                            link_button(
+                                ("agentInstallOpen", index),
+                                "plugins",
+                                tr_cx(cx, "agent-open-in-plugins"),
+                                window,
+                                cx,
+                            )
+                            .on_click(|_, window, cx| {
+                                let _ = CommandRegistry::dispatch_global(
+                                    "panel.show",
+                                    &serde_json::json!({ "name": "Plugins" }),
+                                    Some(window),
+                                    cx,
+                                );
+                            }),
+                        )
+                    }),
+            )
+            .into_any_element()
     }
 
     pub(super) fn render_compaction_item(
@@ -2587,55 +1761,26 @@ impl TimelineView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let roles = active_theme(cx).roles;
-        let open = s(item, "status") == "open";
-        let ask = ask_id(item);
         let tokens = token_text(item.get("tokens").and_then(Value::as_i64).unwrap_or(0));
         let text = match item.get("cost").and_then(Value::as_f64) {
             Some(cost) => tr_fmt_cx(cx, "agent-about-tokens", &args2(tokens, money_text(cost))),
             None => tr_fmt_cx(cx, "agent-about-tokens-this-agent-doesn", &args1(tokens)),
         };
         let children = item.get("children").and_then(Value::as_u64).unwrap_or(0) as usize;
-        let mut estimate = card(
-            ("agentEstimate", index),
-            if open { roles.warning() } else { roles.line() },
-            cx,
-        )
-        .child(card_title(
-            "notice-info",
-            tr_fmt_cx(cx, "agent-estimate-for-sub-agent-s", &count(children)),
-            window,
-            cx,
-        ))
-        .child(wrap_label(text, roles.text()));
-        if open {
-            estimate = estimate.child(
-                flow_row(cx)
-                    .gap(px(6.0))
-                    .child(self.answer_button(
-                        ("agentRunEstimate", index),
-                        tr_cx(cx, "agent-run"),
-                        true,
-                        ask,
-                        "allowOnce",
-                        cx,
-                    ))
-                    .child(self.answer_button(
-                        ("agentCancelEstimate", index),
-                        tr_cx(cx, "agent-cancel"),
-                        false,
-                        ask,
-                        "deny",
-                        cx,
-                    )),
-            );
-        } else {
-            let key = match s(item, "status") {
-                "started" => "agent-started",
-                "declined" => "agent-cancelled-no-more-sub-agents",
-                _ => "agent-no-longer-needed",
-            };
-            estimate = estimate.child(wrap_label(tr_cx(cx, key), roles.muted()));
-        }
-        estimate.into_any_element()
+        let key = match s(item, "status") {
+            "started" => "agent-started",
+            "declined" => "agent-cancelled-no-more-sub-agents",
+            _ => "agent-no-longer-needed",
+        };
+        card(("agentEstimate", index), roles.line(), cx)
+            .child(card_title(
+                "notice-info",
+                tr_fmt_cx(cx, "agent-estimate-for-sub-agent-s", &count(children)),
+                window,
+                cx,
+            ))
+            .child(wrap_label(text, roles.text()))
+            .child(wrap_label(tr_cx(cx, key), roles.muted()))
+            .into_any_element()
     }
 }

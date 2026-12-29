@@ -91,8 +91,6 @@ qc-notes-import-notes-file-f0b2023f = Impor berkas catatan
 
 qc-notes-qc-notes-txt = Catatan QC (*.txt)
 
-qc-notes-all-files = Semua berkas (*)
-
 qc-notes-export-qc-notes = Ekspor catatan QC
 
 qc-notes-exported-note-s = { $count } catatan diekspor.
@@ -184,8 +182,6 @@ qc-notes-line-has-characters-the-limit = Baris { $arg1 } memiliki { $arg2 } kara
 qc-notes-line-s-the-limit-is = { $count } baris (batas: { $arg1 }).
 
 qc-notes-reading = Kecepatan baca
-
-qc-notes-menu-item-disabled = { $arg1 } (nonaktif)
 
 qc-notes-notes-and-problems = Catatan dan masalah
 

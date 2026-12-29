@@ -42,30 +42,12 @@ impl SessionTokens {
         }
     }
 
-    pub fn with_expiry(
-        access_token: String,
-        refresh_token: String,
-        access_expires_at: u64,
-        account: AccountProfile,
-    ) -> Self {
-        Self {
-            access_token,
-            refresh_token,
-            access_expires_at,
-            account,
-        }
-    }
-
     pub fn access_token(&self) -> &str {
         &self.access_token
     }
 
     pub fn refresh_token(&self) -> &str {
         &self.refresh_token
-    }
-
-    pub fn access_expires_at(&self) -> u64 {
-        self.access_expires_at
     }
 
     /// Returns whether the access token is expired or within the refresh leeway window.

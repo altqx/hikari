@@ -78,10 +78,6 @@ impl PluginWidgetPanelView {
         this
     }
 
-    pub fn spec(&self) -> &DeclarativePanelState {
-        &self.spec
-    }
-
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let live = cx.try_global::<PluginRuntimeGlobal>().map(|rt| {
             rt.with_state(|st| {
@@ -212,7 +208,6 @@ impl PanelRegistration for PluginWidgetPanelRegistration {
             preferred_placement: panel_placement(self.spec.area),
             minimum_body_hint: size(px(min_w as f32), px(min_h as f32)),
             allowed_in_sidebar: true,
-            show_in_view_menu: true,
             ..PanelDescriptor::new(
                 Cow::Owned(self.spec.dock_id.clone()),
                 Cow::Borrowed("plugins-panel"),

@@ -138,7 +138,6 @@ pub(crate) fn register(cx: &mut App) {
     });
 }
 
-/// Whether the user is asked about the Lua of the active `.hss` first. A yes opens the window.
 fn asks_about_lua(args: &Value, window: Option<&Window>, cx: &mut App) -> bool {
     let shell = command_window(window, cx);
     let workspace = cx.try_global::<WorkspaceHandle>();
@@ -183,8 +182,6 @@ fn picks_of_active_document(shell: WindowId, cx: &App) -> Result<Option<FilePick
     FilePicks::of_document(file, &session, project.as_ref(), cx)
 }
 
-/// A copy of the Document as it was when the window opened, unsaved edits included, or of an
-/// exported file. Its attached fonts are apart: an MKV holds each font once for all its tracks.
 struct Script {
     folder: PathBuf,
     ass: PathBuf,
@@ -221,7 +218,6 @@ impl Script {
         .map_err(not_copied)
     }
 
-    /// Reads a file whose tracks a mux adds to the ones of the video, and the fonts it has.
     fn add(
         &self,
         tools: &MkvToolNixTools,
@@ -284,7 +280,6 @@ impl Script {
         Ok(script)
     }
 
-    /// Writes the script's own chapters for this MKVToolNix. `None` when it has none.
     fn write_chapters(&self, version: MkvToolNixVersion) -> Result<Option<PathBuf>, MuxError> {
         let Some(hss) = self.hss.as_ref().filter(|hss| !hss.chapters.is_empty()) else {
             return Ok(None);
@@ -326,8 +321,6 @@ impl Script {
         })
     }
 
-    /// Refuses an output that is one of the files the user made this from. mkvmerge only sees
-    /// copies of them.
     fn refuse_own_files(&self, plan: &MuxPlan, video: Option<&Video>) -> Result<(), MuxError> {
         plan.refuse_linked_parts()?;
         let mut places = plan.existing_outputs();
@@ -348,7 +341,6 @@ impl Script {
         Ok(())
     }
 
-    /// Where a relative output goes: beside the document, or beside the video of an unsaved one.
     fn output_folder(&self, video: &Path) -> PathBuf {
         let beside = self.document.as_deref().unwrap_or(video);
         beside.parent().map(Path::to_path_buf).unwrap_or_default()
@@ -375,7 +367,6 @@ fn not_copied(error: std::io::Error) -> CommandError {
     CommandError::Execution(format!("could not copy the subtitles: {error}"))
 }
 
-/// Why another file's tracks can't be added.
 enum NotAdded {
     Mux(MuxError),
     Hss(hss::NotCompiled),
@@ -430,7 +421,6 @@ fn stem_of(file: &Path) -> String {
     stem.to_string_lossy().into_owned()
 }
 
-/// Runs work that waits for mkvmerge on its own thread, so it takes no thread from the app's pool.
 fn on_own_thread<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> oneshot::Receiver<T> {
@@ -443,7 +433,6 @@ fn on_own_thread<T: Send + 'static>(
 
 static MUXES: AtomicUsize = AtomicUsize::new(0);
 
-/// A mux that runs for as long as this value lives.
 struct CountedMux;
 
 impl CountedMux {
@@ -463,7 +452,6 @@ pub(crate) fn is_muxing() -> bool {
     MUXES.load(Ordering::Relaxed) > 0
 }
 
-/// The fonts in the folders of `window`'s Project and in the one that Settings names.
 pub(crate) fn fonts_in_folders(window: WindowId, cx: &App) -> Vec<FontAttachment> {
     cx.try_global::<FontCatalogsHandle>()
         .map(|catalogs| catalogs.0.read(cx).font_leases(window, None, cx))
@@ -483,7 +471,6 @@ pub(crate) fn chosen_folder(cx: &App) -> Option<PathBuf> {
     (!folder.is_empty()).then(|| PathBuf::from(folder))
 }
 
-/// The MKVToolNix that the Windows package has beside the program.
 fn bundled_folder() -> Option<PathBuf> {
     let program = env::current_exe().ok().filter(|_| cfg!(windows))?;
     Some(program.parent()?.join("mkvtoolnix"))
@@ -493,13 +480,11 @@ pub(crate) fn find_tools(folder: Option<&Path>) -> Result<MkvToolNixTools, MuxEr
     find_mkvtoolnix(folder, bundled_folder().as_deref())
 }
 
-/// A read video and what the name parts of its output and title stand for.
 struct Video {
     file: PathBuf,
     source: MuxSource,
     tokens: OutputTokens,
     hss_chapters: Option<PathBuf>,
-    /// The other files whose tracks can be muxed, and the fonts that come with each muxed one.
     added: Vec<AddedFile>,
     added_fonts: Vec<(PathBuf, Vec<FontAttachment>)>,
     not_added: Vec<(PathBuf, NotAdded)>,
@@ -526,7 +511,6 @@ impl Video {
         self.added.push(file);
     }
 
-    /// The fonts that come with the subtitles.
     fn fonts_with(&self, script: &Script) -> Vec<FontAttachment> {
         script
             .fonts
@@ -537,7 +521,6 @@ impl Video {
     }
 }
 
-/// Reads the video and those of the `other` files that can be read.
 fn read_video(
     tools: &MkvToolNixTools,
     file: PathBuf,
@@ -549,7 +532,6 @@ fn read_video(
     video_of(tools, file, source, other, script, lines)
 }
 
-/// The video whose `source` was read already, with the `other` files that can be read.
 fn video_of(
     tools: &MkvToolNixTools,
     file: PathBuf,
@@ -597,7 +579,6 @@ fn video_of(
     Ok(video)
 }
 
-/// What an untrusted Project's preset asked for and didn't get.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct LeftOut {
     options: bool,
@@ -607,7 +588,6 @@ struct LeftOut {
 #[derive(Debug, Default)]
 struct Planned {
     plan: MuxPlan,
-    /// The plan without the file's own choices.
     without_own: MuxPlan,
     as_kept: MuxPlan,
     preset_left_out: LeftOut,
@@ -655,7 +635,6 @@ fn plan_for_file(
     })
 }
 
-/// `plan` as the window's fields give it back.
 fn tidied(mut plan: MuxPlan) -> MuxPlan {
     let trim = |text: String| text.trim().to_owned();
     let filled = |text: &String| !text.is_empty();

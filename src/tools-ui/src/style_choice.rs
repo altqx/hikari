@@ -44,7 +44,6 @@ fn picked(
 }
 
 impl StyleManagerView {
-    /// Whether the editor changes several styles at once.
     pub fn edits_several(&self) -> bool {
         let editor = self.editor();
         editor.active && editor.original.is_some() && self.selected_rows(editor.in_store).len() > 1
@@ -89,7 +88,6 @@ impl StyleManagerView {
         self.visible_rows(store, styles.iter().map(|s| s.name.as_slice()), cx)
     }
 
-    /// The `rows` the list shows, else the shown row nearest to the first of them.
     pub(crate) fn shown_of(&self, store: bool, rows: &[usize], cx: &App) -> Vec<usize> {
         let shown = self.shown_rows(store, cx);
         let kept: Vec<usize> = (rows.iter().copied())
@@ -153,7 +151,6 @@ impl StyleManagerView {
             .map_or(0, |styles| differing_fields(&styles, rows))
     }
 
-    /// The same styles stay chosen at their new `rows`, and what was changed stays changed.
     pub(crate) fn follow_rows(
         &mut self,
         store: bool,
@@ -178,7 +175,6 @@ impl StyleManagerView {
         cx.notify();
     }
 
-    /// Opens the chosen styles of the file again if the edited one, or what they share, is new.
     pub(crate) fn reopen_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.opened_as_it_is(false, self.selected_rows(false).first().copied(), cx) {
             self.open_chosen(false, window, cx);
@@ -330,7 +326,6 @@ impl StyleManagerView {
         cx.stop_propagation();
     }
 
-    /// Enter and Down in the filter go to the first style that is shown.
     pub(crate) fn filter_key(
         &mut self,
         event: &KeyDownEvent,
@@ -405,7 +400,6 @@ impl StyleManagerView {
         window.focus(&focus, cx);
     }
 
-    /// Styles the filter hides don't stay chosen, except the edited ones.
     pub(crate) fn drop_hidden(&mut self, cx: &mut Context<Self>) {
         for store in [true, false] {
             let shown = self.shown_rows(store, cx);

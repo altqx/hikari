@@ -1,26 +1,23 @@
 #!/bin/bash
 # Run as root in archlinux:latest:
-#   aur-test.sh --dist <dir> --version <V> [--expect-version-switch] [--published]
+#   aur-test.sh --dist <dir> --version <V>
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 src=$(cd "$here/../../.." && pwd)
-dist='' version='' expect_version=0 published=0
+dist='' version=''
 while [ $# -gt 0 ]; do
     case "$1" in
         --dist) dist=$2; shift 2 ;;
         --version) version=$2; shift 2 ;;
-        --expect-version-switch) expect_version=1; shift ;;
-        --published) published=1; shift ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
 done
 pass() { echo "PASS: $*"; }
-skip() { echo "SKIP: $*"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 tarball=$dist/hikarisub-$version-linux-x86_64.tar.gz
-[ $published = 1 ] || [ -f "$tarball" ] || fail "no $tarball"
+[ -f "$tarball" ] || fail "no $tarball"
 
 pacman -Syu --noconfirm --needed base-devel namcap sudo python xorg-server-xvfb xorg-xauth ttf-dejavu mesa vulkan-icd-loader vulkan-swrast dbus desktop-file-utils appstream xdg-utils \
     > /dev/null
@@ -32,14 +29,8 @@ runuser -u tester -- sh -c 'mkdir -p ~/.local/share && echo keep > ~/.local/shar
 
 work=/home/builder/aur
 rm -rf "$work" && mkdir -p "$work/src" && cp -r "$src/packaging" "$src/tools" "$work/src/"
-if [ $published = 1 ]; then
-    curl -fsSL -o "$work/release.tar.gz" \
-        "https://github.com/altqx/hikari/releases/download/v$version/hikarisub-$version-linux-x86_64.tar.gz"
-    tarball=$work/release.tar.gz
-else
-    cp "$tarball" "$work/"
-    tarball=$work/${tarball##*/}
-fi
+cp "$tarball" "$work/"
+tarball=$work/${tarball##*/}
 chown -R builder "$work"
 
 pkgver=$("$work/src/packaging/linux/aur/render-pkgbuild.sh" --pkgver "$version")
@@ -57,7 +48,7 @@ if runuser -u builder -- "$work/src/packaging/linux/aur/render-pkgbuild.sh" --of
 fi
 pass "render-pkgbuild.sh refuses a prerelease for hikarisub-stable-bin"
 
-[ $published = 1 ] || cp "$tarball" "$work/pkg/hikarisub-$version-linux-x86_64.tar.gz"
+cp "$tarball" "$work/pkg/hikarisub-$version-linux-x86_64.tar.gz"
 chown -R builder "$work"
 (cd "$work/pkg" && runuser -u builder -- makepkg -s --noconfirm > "$work/makepkg.log" 2>&1) ||
     { cat "$work/makepkg.log" >&2; fail "makepkg"; }
@@ -110,14 +101,10 @@ pass "pacman -U: markers arch and beta, no helper or policy, every library resol
 
 home=/home/tester
 as_tester() { runuser -u tester -- env HOME=$home "$@"; }
-if [ $expect_version = 1 ]; then
-    out=$(as_tester timeout 20 /usr/bin/hikarisub --version 2>/tmp/version-stderr.txt) ||
-        fail "--version exited $?: $out $(cat /tmp/version-stderr.txt)"
-    [[ $out =~ ^${version//./\\.}\ \((arch|AUR)\)$ ]] || fail "--version printed '$out' (stderr: $(cat /tmp/version-stderr.txt))"
-    pass "--version: $out"
-else
-    skip "--version (the build has no --version switch yet)"
-fi
+out=$(as_tester timeout 20 /usr/bin/hikarisub --version 2>/tmp/version-stderr.txt) ||
+    fail "--version exited $?: $out $(cat /tmp/version-stderr.txt)"
+[ "$out" = "$version (arch)" ] || fail "--version printed '$out' (stderr: $(cat /tmp/version-stderr.txt))"
+pass "--version: $out"
 as_tester python3 "$src/tests/packaging/check-helpers.py" --dir /opt/hikarisub ||
     fail "aur: helper startup handshake failed"
 pass "aur: helpers completed startup handshakes"

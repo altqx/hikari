@@ -11,7 +11,6 @@ use hikari_subtitle::{Line, LineId, NativeSource};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// The syllable of `karaoke` that `place` is about, counted from 0, or the one its word, reading or character starts in.
 pub(crate) fn syllable_of(karaoke: &KaraokeBlock, place: &ChangePlace) -> Option<usize> {
     let at = place.unit_number()?.checked_sub(1)?;
     let written = syllables(karaoke);
@@ -49,7 +48,6 @@ pub(crate) fn syllable_of(karaoke: &KaraokeBlock, place: &ChangePlace) -> Option
         .filter(|at| *at < karaoke.syllables.len())
 }
 
-/// What the places in a source count: its text and its times.
 pub(crate) enum Counted<'a> {
     Karaoke(&'a KaraokeBlock),
     Line { text: String, times: SourceTimes },
@@ -66,7 +64,6 @@ impl Counted<'_> {
         }
     }
 
-    /// Its units of the kind `word`, in each way that a block may count or show them.
     fn units(&self, word: &str) -> Vec<Vec<String>> {
         let characters = |text: &str| {
             let all = text.chars().map(String::from).collect();
@@ -141,7 +138,6 @@ fn followed(place: &ChangePlace, before: &Counted<'_>, after: &Counted<'_>) -> C
     place
 }
 
-/// Keeps the changes of `source` on their generated Lines when the source was `before` and is `after` now.
 pub(crate) fn follow_source(
     hss: &mut HssDocument,
     source: &HssId,
@@ -211,10 +207,8 @@ fn counted<'a>(binding: &'a HssBinding, line: &Line) -> Counted<'a> {
     }
 }
 
-/// What an edit makes of the changes.
 #[derive(Default)]
 struct Followed {
-    /// `None` for one that goes.
     now: HashMap<HssId, Option<ChangeBlock>>,
     new: Vec<ChangeBlock>,
     left_out: usize,
@@ -228,19 +222,14 @@ struct Follower<'a> {
     now: &'a HssBinding,
     makers: Makers<'a>,
     changes: &'a HashMap<HssId, Vec<&'a ChangeBlock>>,
-    /// Where each change was before the edit.
     places: HashMap<&'a HssId, &'a ChangePlace>,
     joins: HashMap<LineId, LineId>,
-    /// The Lines that this edit changed and kept.
     changed: Vec<LineId>,
     followed: Followed,
 }
 
-/// The blocks that make Lines.
 struct Makers<'a> {
-    /// Templates and graphs, which any source can have.
     shared: HashSet<&'a HssId>,
-    /// Effects and motions before the edit, which only their own sources have.
     of_one: HashSet<&'a HssId>,
     by_source: HashMap<HssId, HssId>,
 }
@@ -265,7 +254,6 @@ impl<'a> Makers<'a> {
         }
     }
 
-    /// The block that makes of `source` what `by` makes of another one, for a change that moves there.
     fn like(&self, by: &HssId, source: &HssId) -> Option<HssId> {
         if self.shared.contains(by) || !self.of_one.contains(by) {
             return Some(by.clone());
@@ -299,7 +287,6 @@ impl Follower<'_> {
         }
     }
 
-    /// `line` was taken apart into itself and `copies`.
     fn split(&mut self, changes: &[&ChangeBlock], line: LineId, copies: &[LineId]) {
         let (Some(was), after) = (self.before.line(line), self.after) else {
             return;
@@ -337,7 +324,6 @@ impl Follower<'_> {
         }
     }
 
-    /// The Line that `line`, which is gone, was joined to. An edit that doesn't say so made it cover the times of both.
     fn joined_to(&self, line: &Line) -> Option<LineId> {
         let covers = |other: &Line| {
             other.start.value <= line.start.value && line.end.value <= other.end.value
@@ -352,7 +338,6 @@ impl Follower<'_> {
         told.or_else(|| self.changed.iter().copied().find(covers_it_now))
     }
 
-    /// Whether `source` has a change of its own at `place`, or got one from another Line that was joined to it.
     fn is_taken(&self, source: &HssId, by: &HssId, place: &ChangePlace) -> bool {
         let is_there = |it: &ChangeBlock| {
             it.source == *source && it.by == *by && it.place.parts == place.parts
@@ -431,7 +416,6 @@ impl Follower<'_> {
     }
 }
 
-/// Keeps the changes of generated Lines right after an edit of the Lines. `false` when the system gives no ids.
 pub(crate) fn follow_changes(before: &SubtitleDocument, after: &mut SubtitleDocument) -> bool {
     let (Some(was), Some(now)) = (HssBinding::of(before), HssBinding::of(after)) else {
         return true;

@@ -94,7 +94,6 @@ export interface PlanUpdatePatch {
     tasks?: SwarmTaskItem[];
 }
 
-/** Monotonic `#seq` shared message board and `plan.json` work-item matrix for one swarm. */
 export class SharedBoard {
     private nextSeq = 1;
     private readonly messages: BoardMessage[] = [];
@@ -159,20 +158,5 @@ export class SharedBoard {
             : this.plan?.tasks.map((t) => ({ ...t })) ?? [];
         this.plan = { goal: { ...goal }, groups, tasks };
         return structuredClone(this.plan);
-    }
-
-    toPlanJson(): string {
-        return JSON.stringify(this.plan ?? { goal: { title: "", line: "" }, groups: [], tasks: [] }, null, 2);
-    }
-
-    loadPlanJson(raw: string): SwarmPlan {
-        const parsed = JSON.parse(raw) as Partial<SwarmPlan>;
-        return this.updatePlan({
-            goal: parsed.goal && typeof parsed.goal.title === "string" && typeof parsed.goal.line === "string"
-                ? parsed.goal
-                : { title: "", line: "" },
-            groups: Array.isArray(parsed.groups) ? parsed.groups : [],
-            tasks: Array.isArray(parsed.tasks) ? parsed.tasks : [],
-        });
     }
 }

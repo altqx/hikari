@@ -180,7 +180,6 @@ impl GitEngine {
         Ok(version)
     }
 
-    /// Where the Git that runs is.
     pub fn git_place(&self) -> Option<GitPlace> {
         let program = self.resolve_program().ok()?;
         let is_bundled = self.bundled.as_ref() == Some(&program);
@@ -628,9 +627,6 @@ impl GitEngine {
             self.limits.list_bytes,
             b"",
         )?;
-        if !out.started || out.timed_out || out.too_large {
-            check_output(&out, repo)?;
-        }
         if out.exit_code == NO_CONFIG_MATCH {
             return Ok(None);
         }
@@ -638,7 +634,6 @@ impl GitEngine {
         Ok(Some(String::from_utf8_lossy(&out.stdout).trim().to_owned()))
     }
 
-    /// Writes a local `.git/config` value (requires `TrustMode::Trusted`).
     pub fn config_set_local(&self, repo: &Path, key: &str, value: &str) -> Result<(), VcsFailure> {
         self.write(repo, &svec(&["config", "--local", key, value]))
     }
@@ -699,7 +694,6 @@ impl GitEngine {
         Ok(list)
     }
 
-    /// Lists stash entries in stack order (`stash@{0}` first).
     pub fn stashes(&self, repo: &Path) -> Result<Vec<StashEntry>, VcsFailure> {
         let args = svec(&["stash", "list", "--format=%H%x00%ct%x00%gs"]);
         let out = self.run_untrusted(repo, &args, self.limits.list_bytes, b"")?;
@@ -720,13 +714,11 @@ impl GitEngine {
         Ok(entries)
     }
 
-    /// Initializes a new repository in `dir` with `default_branch` (requires `TrustMode::Trusted`).
     pub fn init(&self, dir: &Path, default_branch: &str) -> Result<(), VcsFailure> {
         validate_ref_syntax(default_branch)?;
         self.write(dir, &svec(&["init", "-q", "-b", default_branch]))
     }
 
-    /// Stages working-tree files via `git add -- <paths>`.
     pub fn stage_files(&self, repo: &Path, paths: &[&str]) -> Result<(), VcsFailure> {
         if paths.is_empty() {
             return Ok(());
@@ -735,7 +727,6 @@ impl GitEngine {
         self.check_write(&out, repo)
     }
 
-    /// Stages arbitrary blob bytes into the index using `hash-object -w --stdin` + `update-index --cacheinfo`.
     pub fn stage_blob(
         &self,
         repo: &Path,
@@ -779,7 +770,6 @@ impl GitEngine {
         self.check_write(&out, repo)
     }
 
-    /// Discards unstaged modifications for tracked `paths`.
     pub fn discard_files(&self, repo: &Path, paths: &[&str]) -> Result<(), VcsFailure> {
         if paths.is_empty() {
             return Ok(());
@@ -903,7 +893,6 @@ impl GitEngine {
         Ok(count.trim().parse().unwrap_or(0))
     }
 
-    /// Creates a local branch at `start_point` (or `HEAD`).
     pub fn create_branch(
         &self,
         repo: &Path,
@@ -918,7 +907,6 @@ impl GitEngine {
         self.write(repo, &args)
     }
 
-    /// Switches `HEAD` to an existing branch.
     pub fn switch_branch(&self, repo: &Path, name: &str) -> Result<(), VcsFailure> {
         validate_ref_syntax(name)?;
         self.write(repo, &svec(&["switch", "-q", name]))
@@ -954,7 +942,6 @@ impl GitEngine {
         Ok(out.started && out.exit_code == 0)
     }
 
-    /// Deletes a local branch.
     pub fn delete_branch(&self, repo: &Path, name: &str, force: bool) -> Result<(), VcsFailure> {
         validate_ref_syntax(name)?;
         let flag = if force { "-D" } else { "-d" };
@@ -965,7 +952,6 @@ impl GitEngine {
         self.version.is_none_or(|version| version >= STASHES_STAGED)
     }
 
-    /// Pushes working-tree (or staged-only) changes onto the stash stack.
     pub fn stash_push(
         &self,
         repo: &Path,
@@ -1004,13 +990,11 @@ impl GitEngine {
         }
     }
 
-    /// Drops `stash@{index}`.
     pub fn stash_drop(&self, repo: &Path, index: usize) -> Result<(), VcsFailure> {
         let target = format!("stash@{{{index}}}");
         self.write(repo, &svec(&["stash", "drop", &target]))
     }
 
-    /// Renames a local branch.
     pub fn rename_branch(&self, repo: &Path, from: &str, to: &str) -> Result<(), VcsFailure> {
         validate_ref_syntax(from)?;
         validate_ref_syntax(to)?;
@@ -1101,7 +1085,6 @@ impl GitEngine {
         Ok(out.too_large || !out.stdout.is_empty())
     }
 
-    /// Adds a remote.
     pub fn add_remote(&self, repo: &Path, name: &str, url: &str) -> Result<(), VcsFailure> {
         validate_ref_syntax(name)?;
         self.write(repo, &svec(&["remote", "add", "--", name, url]))

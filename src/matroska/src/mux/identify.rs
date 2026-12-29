@@ -9,27 +9,15 @@ pub fn parse_mkvmerge_identify_json(bytes: &[u8]) -> Result<MuxSource, MuxError>
         .as_object()
         .ok_or_else(|| not_an_answer("not a JSON object"))?;
 
-    let file_name = obj
-        .get("file_name")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
+    let file_name = text(Some(&root), "file_name").unwrap_or_default();
     let container = obj.get("container");
-    let container_type = container
-        .and_then(|c| c.get("type"))
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
+    let container_type = text(container, "type").unwrap_or_default();
     let supported = container
         .and_then(|c| c.get("supported"))
         .and_then(Value::as_bool)
         .unwrap_or(false);
     let container_props = container.and_then(|c| c.get("properties"));
-    let title = container_props
-        .and_then(|p| p.get("title"))
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
+    let title = text(container_props, "title");
     let duration_ns = container_props
         .and_then(|p| p.get("duration"))
         .and_then(Value::as_u64);
@@ -49,27 +37,11 @@ pub fn parse_mkvmerge_identify_json(bytes: &[u8]) -> Result<MuxSource, MuxError>
             _ => continue,
         };
         let id = t.get("id").and_then(Value::as_u64).unwrap_or(0);
-        let codec = t
-            .get("codec")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
+        let codec = text(Some(t), "codec").unwrap_or_default();
         let props = t.get("properties");
-        let name = props
-            .and_then(|p| p.get("track_name"))
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned);
-        let language_bcp47 = props
-            .and_then(|p| p.get("language_ietf"))
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned);
-        let language_legacy = props
-            .and_then(|p| p.get("language"))
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned);
+        let name = text(props, "track_name");
+        let language_bcp47 = text(props, "language_ietf");
+        let language_legacy = text(props, "language");
 
         let flags = TrackFlags {
             default: bool_prop(props, "default_track"),
@@ -127,21 +99,9 @@ pub fn parse_mkvmerge_identify_json(bytes: &[u8]) -> Result<MuxSource, MuxError>
         let props = a.get("properties");
         attachments.push(SourceAttachment {
             id: a.get("id").and_then(Value::as_u64).unwrap_or(0),
-            file_name: a
-                .get("file_name")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned(),
-            content_type: a
-                .get("content_type")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned(),
-            description: a
-                .get("description")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned),
+            file_name: text(Some(a), "file_name").unwrap_or_default(),
+            content_type: text(Some(a), "content_type").unwrap_or_default(),
+            description: text(Some(a), "description"),
             size: a.get("size").and_then(Value::as_u64).unwrap_or(0),
             uid: props.and_then(|p| p.get("uid")).and_then(Value::as_u64),
         });
@@ -180,6 +140,11 @@ fn not_an_answer(reason: &str) -> MuxError {
         tool: "mkvmerge".to_owned(),
         said: reason.to_owned(),
     }
+}
+
+fn text(value: Option<&Value>, key: &str) -> Option<String> {
+    let found = value?.get(key)?.as_str()?;
+    (!found.is_empty()).then(|| found.to_owned())
 }
 
 fn bool_prop(props: Option<&Value>, key: &str) -> Option<bool> {

@@ -128,8 +128,6 @@ automation-open-in-panel = 在面板中打开
 
 automation-its-validation-did-not-let = 脚本校验未通过，未能运行。未作任何更改。
 
-automation-progress = 进度
-
 automation-is-read-only-until-the = 宏运行结束前 { $arg1 } 为只读状态
 
 automation-log = 日志
@@ -234,23 +232,15 @@ automation-copy = 复制
 
 automation-copy-the-lines-shown = 复制当前显示的日志行
 
-automation-save-7c2d7de8 = 保存…
-
 automation-save-the-lines-shown = 保存当前显示的日志行…
 
 automation-no-lines-match = 没有匹配的日志行
 
 automation-nothing-logged-fd0c978b = 无日志输出
 
-automation-min-s = { $arg1 } 分 { $arg2 } 秒
-
 automation-save-the-run-s-log = 保存本次运行日志
 
 automation-log-files-log-txt = 日志文件 (*.log *.txt)
-
-automation-folded = 已折叠
-
-automation-unfolded = 已展开
 
 automation-stopped = 已停止
 
@@ -548,8 +538,6 @@ automation-karaoke = 卡拉OK
 
 automation-fixes-old-kfx-templates-so = 修复旧版 KFX 模板，使其在 Aegisub 3.5 中也能正常运行。
 
-automation-text-32671e7a = { $arg1 } · { $arg2 }
-
 automation-install-6948a562 = 安装 { $arg1 }
 
 automation-uninstall-9ed0f73a = 卸载 { $arg1 }
@@ -591,5 +579,3 @@ automation-scripts-you-copied-in-by = 手动复制的脚本不会自动重新安
 automation-reinstall-script-s = 重新安装 { $count } 个脚本
 
 automation-open-backup-folder = 打开备份文件夹
-
-automation-run-the-last-macro-again = 再次运行上一个宏

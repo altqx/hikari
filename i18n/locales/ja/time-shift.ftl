@@ -58,8 +58,6 @@ time-shift-shift = シフト
 
 time-shift-apply = 適用
 
-time-shift-apply-to-line-s = { $count } 行に適用
-
 time-shift-shift-line-s = { $count } 行をシフト
 
 time-shift-no-line-changes = 変更される行はありません
@@ -146,15 +144,7 @@ time-shift-after = 後
 
 time-shift-start-within = 開始の許容範囲
 
-time-shift-start-within-before = 開始の許容範囲（前）
-
-time-shift-start-within-after = 開始の許容範囲（後）
-
 time-shift-end-within = 終了の許容範囲
-
-time-shift-end-within-before = 終了の許容範囲（前）
-
-time-shift-end-within-after = 終了の許容範囲（後）
 
 time-shift-needs-keyframes = キーフレームが必要です。
 

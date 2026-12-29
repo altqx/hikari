@@ -70,10 +70,6 @@ export-is-a-folder = “{ $arg1 }”是一个文件夹。
 
 export-enter-a-language-code-such = 请输入语言代码（例如 en 或 pt-BR），或留空。
 
-export-enter-a-frame-rate-between = 请输入 1 到 1000 之间的帧率。
-
-export-choose-an-encoding-from-the = 请从列表中选择一种编码。
-
 export-the-style-options-can-t = 无法在此文件中保存样式选项。
 
 export-is-the-open-file = “{ $arg1 }”当前已打开。请使用“文件 › 保存”保存，或选择其他文件名导出。
@@ -85,8 +81,6 @@ export-is-a-link-to-hss = { $arg1 } 指向 .hss 文件且无法覆盖，请选�
 export-only-an-ass-file-can = 仅 .hss 和 ASS 文件可导出为 ASS。请使用“文件 › 另存为…”转换此文档。
 
 export-youtube-timed-text-couldn-t = 无法导出 YouTube 定时文本：{ $arg1 }
-
-export-the-file-couldn-t-be = 无法写入 { $arg1 }。
 
 export-couldn-t-write = 无法写入 { $arg1 }：{ $arg2 }
 
@@ -308,10 +302,6 @@ export-browse = 浏览…
 
 export-files = { $arg1 } 文件 (*.{ $arg2 })
 
-export-plain-text-dac92bc4 = 纯文本
-
-export-all-files = 所有文件 (*)
-
 export-options = 选项
 
 export-versions = 版本
@@ -400,8 +390,6 @@ export-stopped-nothing-was-written = 已停止，未写入任何内容。
 
 export-choose-another-folder = 选择其他文件夹…
 
-export-ok = 确定
-
 export-choose-a-line-to-select = 选择一行以在字幕列表中高亮定位。
 
 export-saved-line-s-lost-something = 已保存。有 { $count } 行丢失了 { $arg1 } 不支持的特性。
@@ -433,8 +421,6 @@ export-isn-t-running-so-it = { $arg1 } 未运行，无法导出。
 export-hide = 隐藏
 
 export-open = 打开
-
-export-saved-file = 已保存 { $arg1 }。
 
 export-hss-has-a-problem = 导出失败。{ $file } 第 { $row } 行：{ $why }
 

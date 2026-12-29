@@ -422,8 +422,6 @@ options-open-video-from-the-context = Mở video từ trình đơn ngữ cảnh 
 
 options-open-video-at-the-active = Mở video tại thời điểm của dòng hiện tại
 
-options-player = Trình phát
-
 options-subtitles-on-video = Phụ đề trên video
 
 options-preview-subtitles-at = Xem trước phụ đề ở mức
@@ -445,8 +443,6 @@ options-decoding = Giải mã
 options-decode-video-with-the-graphics-card = Giải mã video bằng card đồ hoạ
 
 options-plays-large-videos-more-smoothly-turn = Giúp phát video nặng mượt mà hơn. Tắt nếu hình ảnh bị sai màu hoặc trống. Có hiệu lực vào lần mở video tiếp theo.
-
-options-applies-when-the-video-opens = Có hiệu lực vào lần mở video tiếp theo.
 
 options-preferred-audio = Âm thanh ưu tiên
 
@@ -868,8 +864,6 @@ options-hikarisub-makes-each-request-over = HikariSub chỉ gửi yêu cầu qua
 
 options-shortcuts-hotkeys-txt = Phím tắt (Hotkeys.txt)
 
-options-all-files = Tất cả tệp (*)
-
 options-import-legacy-shortcuts-a251f077 = Nhập phím tắt phiên bản cũ
 
 options-vector-clip-smoothing = Độ mượt cắt vectơ
@@ -925,12 +919,6 @@ options-blue = Xanh dương
 options-purple = Tím
 
 options-pink = Hồng
-
-options-themes = Giao diện
-
-options-a-built-in-theme-could = Không thể đọc giao diện tích hợp sẵn nên tạm dùng giao diện "Tối".
-
-options-text-a99d9f30 = { $arg1 } ({ $arg2 })
 
 options-put-dic-and-aff-files = Đặt các tệp .dic và .aff vào thư mục "Dictionary"
 
@@ -1319,8 +1307,6 @@ options-not-offered-hikarisub-can-t = Không khả dụng: HikariSub không th�
 options-on-windows-this-agent-runs = Trên Windows, trợ lý này chạy với quyền hạn chế. Nó vẫn đọc được tệp của bạn và mật khẩu đã lưu của ứng dụng khác, nhưng không đọc được khoá của HikariSub.
 
 options-is-older-than-the-oldest-031309b8 = { $arg1 } cũ hơn phiên bản tối thiểu mà HikariSub hỗ trợ ({ $arg2 }). Hãy chạy lệnh này trong dòng lệnh:
-
-options-command = Lệnh
 
 options-arguments = Tham số
 
@@ -1727,8 +1713,6 @@ options-a-project-can-t-set-0a50e93a = Dự án không thể đặt "{ $arg1 }".
 options-project-toml-can-t-be = Không thể ghi project.toml.
 
 options-keep-the-layout-when-splitting = Giữ nguyên bố cục khi tách theo âm tiết karaoke
-
-options-fit-video-panel-to-video = Khớp bảng video theo video
 
 options-resize-the-video-panel-to-match = Tự đổi kích thước bảng video cho khớp tỷ lệ khung hình của video.
 

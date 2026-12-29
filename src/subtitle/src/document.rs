@@ -63,36 +63,6 @@ impl LinePayload for Line {
     }
 }
 
-impl LinePayload for Box<Line> {
-    fn inserted_as(&self, id: LineId, offset: usize) -> Self {
-        Box::new(Line::inserted_as(self, id, offset))
-    }
-
-    fn into_edited(mut self) -> Self {
-        self.edited = true;
-        self
-    }
-
-    fn heap_bytes(&self) -> usize {
-        Line::heap_bytes(self)
-    }
-}
-
-impl LinePayload for Arc<Line> {
-    fn inserted_as(&self, id: LineId, offset: usize) -> Self {
-        Arc::new(Line::inserted_as(self, id, offset))
-    }
-
-    fn into_edited(mut self) -> Self {
-        Arc::make_mut(&mut self).edited = true;
-        self
-    }
-
-    fn heap_bytes(&self) -> usize {
-        Line::heap_bytes(self)
-    }
-}
-
 impl LinePayload for SharedLine {
     fn inserted_as(&self, id: LineId, offset: usize) -> Self {
         SharedLine::new(Line::inserted_as(self, id, offset))
@@ -159,17 +129,11 @@ struct Place {
 
 type Index = FxHashMap<LineId, Place>;
 
-enum NonLineRecords<L: Clone> {
-    Whole(Arc<Section<L>>),
-    Filtered(Vec<(usize, Record<L>)>),
-}
-
 /// The subtitle Document. A clone shares its records and the Line payloads with the original, so an undo step costs
 /// the records it changes, not a copy of the script.
 pub struct Document<L: Clone = Line> {
     parts: DocumentParts<L>,
     index: OnceCell<Arc<Index>>,
-    non_lines: OnceCell<Arc<Vec<NonLineRecords<L>>>>,
     touched: Touched,
 }
 
@@ -178,7 +142,6 @@ impl<L: Clone> Clone for Document<L> {
         Self {
             parts: self.parts.clone(),
             index: self.index.clone(),
-            non_lines: self.non_lines.clone(),
             touched: Touched::default(),
         }
     }
@@ -287,7 +250,6 @@ impl<L: LinePayload> Document<L> {
         Self {
             parts,
             index: OnceCell::new(),
-            non_lines: OnceCell::new(),
             touched: Touched::default(),
         }
     }
@@ -306,12 +268,6 @@ impl<L: LinePayload> Document<L> {
         self.parts.next_line_id = self.parts.next_line_id.max(next);
     }
 
-    /// For builders: a section after the last one.
-    pub fn push_section(&mut self, section: Section<L>) {
-        self.parts.sections.push(section);
-        self.moved();
-    }
-
     /// For builders: a record at the end of the last section, which a preamble starts when there is none.
     pub fn push_record(&mut self, record: Record<L>) {
         if self.parts.sections.is_empty() {
@@ -321,10 +277,6 @@ impl<L: LinePayload> Document<L> {
             section.records.push(record);
         }
         self.moved();
-    }
-
-    pub fn push_extradata(&mut self, entry: crate::records::ExtradataEntry) {
-        self.parts.extradata.push(entry);
     }
 
     pub fn set_format(&mut self, format: SubtitleFormat) {
@@ -478,98 +430,6 @@ impl<L: LinePayload> Document<L> {
 
     fn moved(&mut self) {
         self.index = OnceCell::new();
-        self.non_lines = OnceCell::new();
-    }
-
-    fn headers_changed(&mut self) {
-        self.non_lines = OnceCell::new();
-    }
-
-    fn non_lines(&self) -> &[NonLineRecords<L>] {
-        self.non_lines.get_or_init(|| {
-            let sections = self
-                .parts
-                .sections
-                .iter()
-                .map(|section| {
-                    let mut filtered: Option<Vec<(usize, Record<L>)>> = None;
-                    for (idx, record) in section.records.iter().enumerate() {
-                        match record {
-                            Record::Line(_) => {
-                                if filtered.is_none() {
-                                    let kept = section
-                                        .records
-                                        .iter()
-                                        .take(idx)
-                                        .enumerate()
-                                        .map(|(i, r)| (i, r.clone()))
-                                        .collect();
-                                    filtered = Some(kept);
-                                }
-                            }
-                            other => {
-                                if let Some(kept) = &mut filtered {
-                                    kept.push((idx, other.clone()));
-                                }
-                            }
-                        }
-                    }
-                    match filtered {
-                        Some(kept) => NonLineRecords::Filtered(kept),
-                        None => NonLineRecords::Whole(Arc::clone(section)),
-                    }
-                })
-                .collect();
-            Arc::new(sections)
-        })
-    }
-
-    /// This Document with every Line except `id` removed, sharing non-Line sections and source bytes.
-    pub fn only_line(&self, id: LineId) -> Self {
-        let place = self.position(id);
-        let target = place.and_then(|(s, r)| self.parts.sections[s].records.get(r).cloned());
-        let skeleton = self.non_lines();
-        let sections = self
-            .parts
-            .sections
-            .iter()
-            .zip(skeleton.iter())
-            .enumerate()
-            .map(|(s, (section, non_lines))| match non_lines {
-                NonLineRecords::Whole(whole) => Arc::clone(whole),
-                NonLineRecords::Filtered(items) => {
-                    let records = match (place, &target) {
-                        (Some((ts, tr)), Some(line_record)) if ts == s => {
-                            let at = items.partition_point(|(idx, _)| *idx < tr);
-                            let mut kept = Vec::with_capacity(items.len() + 1);
-                            kept.extend(items[..at].iter().map(|(_, r)| r.clone()));
-                            kept.push(line_record.clone());
-                            kept.extend(items[at..].iter().map(|(_, r)| r.clone()));
-                            Chunked::from(kept)
-                        }
-                        _ => {
-                            Chunked::from(items.iter().map(|(_, r)| r.clone()).collect::<Vec<_>>())
-                        }
-                    };
-                    Arc::new(Section {
-                        kind: section.kind,
-                        header: section.header.clone(),
-                        header_span: section.header_span,
-                        records,
-                    })
-                }
-            })
-            .collect();
-        Self::new(DocumentParts {
-            source: Arc::clone(&self.parts.source),
-            encoding: self.parts.encoding,
-            format: self.parts.format,
-            sections,
-            extradata: self.parts.extradata.clone(),
-            next_line_id: self.parts.next_line_id,
-            frame_rate: self.parts.frame_rate,
-            native: self.parts.native.clone(),
-        })
     }
 
     fn position(&self, id: LineId) -> Option<(usize, usize)> {
@@ -1024,7 +884,6 @@ impl<L: LinePayload> Document<L> {
         if let Some(Record::Property(p)) = self.parts.sections[s].records.get_mut(r) {
             p.value = value;
             p.edited = true;
-            self.headers_changed();
         }
     }
 
@@ -1254,7 +1113,6 @@ impl<L: LinePayload> Document<L> {
                 self.parts.sections[s]
                     .records
                     .set(r, Record::Property(Box::new(property)));
-                self.headers_changed();
             }
             return true;
         }
@@ -1387,7 +1245,6 @@ impl<L: LinePayload> Document<L> {
             style.name = name;
             style.fields = fields;
             style.edited = true;
-            self.headers_changed();
         }
         true
     }
@@ -1596,7 +1453,6 @@ impl<L: LinePayload> Document<L> {
                         sections[i].records.push(record.clone());
                     }
                     self.index = OnceCell::new();
-                    self.non_lines = OnceCell::new();
                 }
             }
             i += 1;

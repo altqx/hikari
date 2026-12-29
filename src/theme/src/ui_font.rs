@@ -41,7 +41,6 @@ impl TypeRole {
     pub const SMALL: Self = Self::new(12.0, FontWeight::NORMAL);
     pub const SMALL_STRONG: Self = Self::new(12.0, FontWeight::SEMIBOLD);
     pub const CAPTION: Self = Self::new(11.0, FontWeight::NORMAL);
-    pub const CAPTION_MEDIUM: Self = Self::new(11.0, FontWeight::MEDIUM);
     pub const TINY: Self = Self::new(10.0, FontWeight::NORMAL);
     pub const NOTE: Self = Self::pixel_factor(0.85, FontWeight::NORMAL);
     /// qt-final `MenuHeading`.

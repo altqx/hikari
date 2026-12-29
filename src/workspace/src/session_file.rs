@@ -123,23 +123,9 @@ fn parse_c_atoi(text: &str) -> i32 {
 
 /// Checks whether a decoded session text contains the clean-close marker right after the header line.
 pub fn session_closed(text: &str) -> bool {
-    let mut normalized = String::with_capacity(text.len());
-    let bytes = text.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'\r' {
-            normalized.push('\n');
-            if i + 1 < bytes.len() && bytes[i + 1] == b'\n' {
-                i += 1;
-            }
-            i += 1;
-        } else {
-            let ch = text[i..].chars().next().unwrap();
-            normalized.push(ch);
-            i += ch.len_utf8();
-        }
-    }
-    normalized.contains("]\n[Close session]\n")
+    text.replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .contains("]\n[Close session]\n")
 }
 
 /// Parses a decoded legacy session text, preserving legacy tokenizer quirks.
@@ -212,34 +198,4 @@ pub fn parse_session(text: &str) -> Option<Session> {
         closed,
         tabs,
     })
-}
-
-/// Serializes a session in the legacy CRLF format (used by session round-trip tests and export).
-pub fn write_legacy_session(version: &str, closed: bool, tabs: &[SessionTab]) -> String {
-    let mut out = format!("[{version}]\r\n");
-    if closed {
-        out.push_str("[Close session]\r\n");
-    }
-    for (i, tab) in tabs.iter().enumerate() {
-        out.push_str(&format!("Tab: {i}\r\n"));
-        if !tab.video.is_empty() {
-            out.push_str(&format!("Video: {}\r\n", tab.video));
-            out.push_str(&format!("Position: {}\r\n", tab.position));
-        }
-        if !tab.subtitles.is_empty() {
-            out.push_str(&format!("Subtitles: {}\r\n", tab.subtitles));
-            out.push_str(&format!("Active: {}\r\n", tab.active));
-            out.push_str(&format!("Scroll: {}\r\n", tab.scroll));
-        }
-        if !tab.audio.is_empty() {
-            out.push_str(&format!("Audio: {}\r\n", tab.audio));
-        }
-        if !tab.keyframes.is_empty() {
-            out.push_str(&format!("Keyframes: {}\r\n", tab.keyframes));
-        }
-        if !tab.layout.is_empty() {
-            out.push_str(&format!("Layout: {}\r\n", tab.layout));
-        }
-    }
-    out
 }

@@ -4,7 +4,6 @@ pub mod catalogs;
 pub mod collector;
 pub mod faces;
 pub mod filter;
-pub mod fixture;
 pub mod inspect;
 pub mod matroska;
 pub mod output;
@@ -20,8 +19,7 @@ mod text_outline;
 
 pub use catalogs::{
     Catalog, CatalogOrder, FontCatalogs, LoadAction, LoadChoice, RenameClash, compare_no_case,
-    decode_catalog_bytes, font_catalogs_autosave_file, read_font_catalog_file, same_no_case,
-    write_font_catalog_file,
+    decode_catalog_bytes, font_catalogs_autosave_file, same_no_case,
 };
 pub use collector::{
     Block, BlockHeader, CollectedFile, CollectorAction, CollectorDocument, CollectorOutput,
@@ -30,30 +28,26 @@ pub use collector::{
     parse_tags, scan, variant_key,
 };
 pub use faces::{
-    CachedTextMeasurePort, FontFacePreview, FontFaces, FontPreviewSource, SfntGlyphOutlinePort,
-    reload_subtitle_fonts, subtitle_fonts_generation,
+    CachedTextMeasurePort, SfntGlyphOutlinePort, reload_subtitle_fonts, subtitle_fonts_generation,
 };
 pub use filter::FontFamilyFilter;
-pub use fixture::{FixturePlacement, owns_placed_fixture, place_fixture_file, remove_fixture_file};
 pub use inspect::{
     CoverageCheck, FaceTraits, FontCategory, SCRIPT_PROBES, VariableAxis, canonical_script_name,
     check_chars_coverage, detect_char_script, infer_traits_from_name, inspect_face_traits,
-    is_font_extension, script_sample_chars, supported_scripts,
+    is_font_extension, script_sample_chars,
 };
 pub use matroska::{
-    MatroskaAttachmentInput, MatroskaFont, MatroskaFontTab, MatroskaFontTabStatus,
-    MatroskaFontsSaved, fonts_from_mkv_enabled, fonts_of_video, is_font_mimetype, is_mkv_extension,
-    matroska_fonts, matroska_fonts_from_attachments, read_matroska_font_tabs, save_matroska_fonts,
-    usable_matroska_fonts,
+    MatroskaFont, MatroskaFontTab, MatroskaFontTabStatus, MatroskaFontsSaved,
+    fonts_from_mkv_enabled, fonts_of_video, is_font_mimetype, is_mkv_extension,
+    read_matroska_font_tabs, save_matroska_fonts, usable_matroska_fonts,
 };
 pub use output::{
     FolderCollectorOutput, INCOMPLETE_LABEL, ZipCollectorOutput, existing_files, is_taken,
 };
 pub use own_fonts::OwnFonts;
 pub use picker::{
-    ExternalFontsLoad, FamilyCheck, FontFamilies, FontListPlatform, PickerResolution,
-    PickerResolutionKind, catalog_choices, catalog_list_partial_index, catalog_view, family_check,
-    filter_characters, font_list_name_index, font_list_partial_index, listed_family,
+    ExternalFontsLoad, FamilyCheck, FontListPlatform, PickerResolution, PickerResolutionKind,
+    catalog_choices, catalog_view, family_check, filter_characters, listed_family,
     load_external_fonts, picker_resolution,
 };
 pub use place::{CollectorPlace, PlaceProblem, archive_path};
@@ -69,7 +63,7 @@ pub use sfnt::{
     measure_face_extents, read_face_names, try_external_faces,
 };
 pub use suggest::{
-    FontMatchKind, FontSuggestion, canonical_equivalents, normalize_family_key, stem_family_tokens,
+    FontMatchKind, FontSuggestion, canonical_equivalents, stem_family_tokens,
     suggest_installed_equivalents,
 };
 pub use text_outline::{FaceBytes, outline_face_text};

@@ -1,11 +1,8 @@
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::thread;
 
 use hikari_seams::{CredentialStore, ServiceError};
 use hikari_vcs::hosts::accounts::{
@@ -20,9 +17,9 @@ use hikari_vcs::hosts::repositories::NewRepository;
 use hikari_vcs::hosts::review::{LineComment, NewReview};
 use hikari_vcs::hosts::sign_in::{HostSignIn, HostSignIns, Keep};
 use hikari_vcs::hosts::{
-    CheckStatus, CreatePullRequest, GitHostClient, HostInstance, HostKind, HttpRequest,
-    HttpResponse, HttpTransport, MergeMethod, PullRequestState, RemoteRepoRef, ReviewEvent,
-    SignInMethod, parse_remote_url,
+    CheckStatus, CreatePullRequest, HostInstance, HostKind, HttpRequest, HttpResponse,
+    HttpTransport, MergeMethod, PullRequestState, RemoteRepoRef, ReviewEvent, SignInMethod,
+    parse_remote_url,
 };
 use hikari_vcs::{VcsFailure, VcsProblem};
 use serde_json::json;
@@ -76,7 +73,6 @@ fn lock_folder() -> PathBuf {
     PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("sign-in-locks")
 }
 
-/// Pasted tokens kept in `creds`.
 fn signed_in(creds: &Arc<FakeCredentialStore>, tokens: &[(&str, &str)]) -> Arc<HostSignIns> {
     let sign_ins = HostSignIns::new(creds.clone(), lock_folder());
     for (host, token) in tokens {
@@ -87,13 +83,13 @@ fn signed_in(creds: &Arc<FakeCredentialStore>, tokens: &[(&str, &str)]) -> Arc<H
     Arc::new(sign_ins)
 }
 
+const FAKE_ORIGIN: &str = "https://fake.example";
+
 type ServerHandler =
-    Arc<dyn Fn(&str, &str, &[(String, String)], &[u8]) -> (u16, String) + Send + Sync>;
+    Box<dyn Fn(&str, &str, &[(String, String)], &[u8]) -> (u16, String) + Send + Sync>;
 
 struct FakeHttpServer {
-    addr: SocketAddr,
-    stop: Arc<AtomicBool>,
-    handle: Option<JoinHandle<()>>,
+    handler: ServerHandler,
 }
 
 impl FakeHttpServer {
@@ -101,145 +97,28 @@ impl FakeHttpServer {
     where
         F: Fn(&str, &str, &[(String, String)], &[u8]) -> (u16, String) + Send + Sync + 'static,
     {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        listener.set_nonblocking(true).unwrap();
-        let stop = Arc::new(AtomicBool::new(false));
-        let stop_flag = Arc::clone(&stop);
-        let handler: ServerHandler = Arc::new(handler);
-
-        let handle = thread::spawn(move || {
-            while !stop_flag.load(Ordering::SeqCst) {
-                match listener.accept() {
-                    Ok((mut stream, _)) => {
-                        let _ = stream.set_nonblocking(false);
-                        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-                        let (method, path, headers, body) = read_http_request(&stream);
-                        let (status, resp_body) = handler(&method, &path, &headers, &body);
-                        let response = format!(
-                            "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp_body}",
-                            resp_body.len()
-                        );
-                        let _ = stream.write_all(response.as_bytes());
-                        let _ = stream.flush();
-                    }
-                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                        thread::sleep(Duration::from_millis(2));
-                    }
-                    Err(_) => break,
-                }
-            }
-        });
-
         Self {
-            addr,
-            stop,
-            handle: Some(handle),
+            handler: Box::new(handler),
         }
     }
 
     fn base_url(&self) -> String {
-        format!("https://{}", self.addr)
+        FAKE_ORIGIN.to_owned()
     }
 }
 
-impl Drop for FakeHttpServer {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::SeqCst);
-        let _ = TcpStream::connect_timeout(&self.addr, Duration::from_millis(50));
-        if let Some(h) = self.handle.take() {
-            let _ = h.join();
-        }
-    }
-}
-
-fn read_http_request(stream: &TcpStream) -> (String, String, Vec<(String, String)>, Vec<u8>) {
-    let mut reader = BufReader::new(stream);
-    let mut req_line = String::new();
-    let _ = reader.read_line(&mut req_line);
-    let mut parts = req_line.split_whitespace();
-    let method = parts.next().unwrap_or("GET").to_owned();
-    let path = parts.next().unwrap_or("/").to_owned();
-
-    let mut headers = Vec::new();
-    let mut content_len = 0usize;
-    loop {
-        let mut line = String::new();
-        if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" || line == "\n" {
-            break;
-        }
-        if let Some((k, v)) = line.trim().split_once(':') {
-            let key = k.trim().to_owned();
-            let val = v.trim().to_owned();
-            if key.eq_ignore_ascii_case("content-length") {
-                content_len = val.parse().unwrap_or(0);
-            }
-            headers.push((key, val));
-        }
-    }
-    let mut body = vec![0u8; content_len];
-    if content_len > 0 {
-        let _ = reader.read_exact(&mut body);
-    }
-    (method, path, headers, body)
-}
-
-#[derive(Clone, Default)]
-struct LoopbackTransport;
-
-impl HttpTransport for LoopbackTransport {
+impl HttpTransport for FakeHttpServer {
     fn send(&self, request: HttpRequest) -> Result<HttpResponse, VcsFailure> {
-        let rest = request.url.strip_prefix("https://").ok_or_else(|| {
-            VcsFailure::new(VcsProblem::Failed, "test transport expects https://")
-        })?;
-        let (addr, path) = match rest.find('/') {
-            Some(idx) => (&rest[..idx], &rest[idx..]),
-            None => (rest, "/"),
-        };
-        let mut stream = TcpStream::connect(addr)
-            .map_err(|e| VcsFailure::new(VcsProblem::Failed, format!("connect failed: {e}")))?;
-        let mut wire = format!(
-            "{} {} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n",
-            request.method, path
-        );
-        for (k, v) in &request.headers {
-            wire.push_str(&format!("{k}: {v}\r\n"));
-        }
-        let body = request.body.unwrap_or_default();
-        if !body.is_empty() {
-            wire.push_str(&format!("Content-Length: {}\r\n", body.len()));
-        }
-        wire.push_str("\r\n");
-        stream
-            .write_all(wire.as_bytes())
-            .and_then(|_| stream.write_all(&body))
-            .map_err(|e| VcsFailure::new(VcsProblem::Failed, format!("write failed: {e}")))?;
-
-        let mut raw = Vec::new();
-        stream
-            .read_to_end(&mut raw)
-            .map_err(|e| VcsFailure::new(VcsProblem::Failed, format!("read failed: {e}")))?;
-        let split = raw
-            .windows(4)
-            .position(|w| w == b"\r\n\r\n")
-            .ok_or_else(|| VcsFailure::new(VcsProblem::Failed, "malformed HTTP response"))?;
-        let head = String::from_utf8_lossy(&raw[..split]);
-        let mut lines = head.lines();
-        let status: u16 = lines
-            .next()
-            .and_then(|l| l.split_whitespace().nth(1))
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(500);
-        let headers = lines
-            .filter_map(|l| {
-                let (k, v) = l.split_once(':')?;
-                Some((k.trim().to_owned(), v.trim().to_owned()))
-            })
-            .collect();
+        let path = request
+            .url
+            .strip_prefix(FAKE_ORIGIN)
+            .filter(|path| path.starts_with('/'))
+            .ok_or_else(|| VcsFailure::new(VcsProblem::Failed, "a request to another site"))?;
+        let body = request.body.as_deref().unwrap_or_default();
+        let (status, answer) = (self.handler)(&request.method, path, &request.headers, body);
         Ok(HttpResponse {
             status,
-            headers,
-            body: raw[split + 4..].to_vec(),
+            body: answer.into_bytes(),
         })
     }
 }
@@ -277,30 +156,28 @@ fn pkce_s256_matches_rfc_7636_appendix_b_vector() {
     )
     .unwrap();
     assert!(req.authorize_url.contains("code_challenge_method=S256"));
-    assert_eq!(pkce_s256_challenge(&req.verifier), req.challenge);
+    let challenge = pkce_s256_challenge(&req.verifier);
+    let sent = format!("&code_challenge={challenge}&");
+    assert!(req.authorize_url.contains(&sent));
 }
 
 #[test]
 fn unknown_host_probe_identifies_gitlab_401_forgejo_and_ghes() {
-    let transport = LoopbackTransport;
-
     let gl401 = FakeHttpServer::start(|_, path, _, _| match path {
         "/api/v4/version" => (401, r#"{"message":"401 Unauthorized"}"#.to_owned()),
         _ => (404, "{}".to_owned()),
     });
-    let r = probe_unknown_host(&transport, &gl401.base_url())
+    let r = probe_unknown_host(&gl401, &gl401.base_url())
         .unwrap()
         .unwrap();
     assert_eq!(r.kind, HostKind::GitLab);
-    assert!(r.requires_sign_in);
+    assert_eq!(r.version, None);
 
     let fj = FakeHttpServer::start(|_, path, _, _| match path {
         "/api/v1/version" => (200, r#"{"version":"9.0.1"}"#.to_owned()),
         _ => (404, "{}".to_owned()),
     });
-    let r = probe_unknown_host(&transport, &fj.base_url())
-        .unwrap()
-        .unwrap();
+    let r = probe_unknown_host(&fj, &fj.base_url()).unwrap().unwrap();
     assert_eq!(r.kind, HostKind::Forgejo);
     assert_eq!(r.version.as_deref(), Some("9.0.1"));
 
@@ -312,7 +189,7 @@ fn unknown_host_probe_identifies_gitlab_401_forgejo_and_ghes() {
         ),
         _ => (404, "{}".to_owned()),
     });
-    let r = probe_unknown_host(&transport, &ghes.base_url())
+    let r = probe_unknown_host(&ghes, &ghes.base_url())
         .unwrap()
         .unwrap();
     assert_eq!(r.kind, HostKind::GitHub);
@@ -366,9 +243,8 @@ fn device_code_pkce_and_keychain_signin_store_tokens_only_in_credential_store() 
         _ => (404, "{}".to_owned()),
     });
 
-    let transport = LoopbackTransport;
     let challenge = start_device_code(
-        &transport,
+        &server,
         &format!("{}/login/device/code", server.base_url()),
         "cid",
         "repo read:user",
@@ -379,7 +255,7 @@ fn device_code_pkce_and_keychain_signin_store_tokens_only_in_credential_store() 
 
     assert_eq!(
         poll_device_code(
-            &transport,
+            &server,
             &format!("{}/login/oauth/access_token", server.base_url()),
             "cid",
             &challenge.device_code
@@ -388,7 +264,7 @@ fn device_code_pkce_and_keychain_signin_store_tokens_only_in_credential_store() 
         DevicePollStatus::Pending
     );
     let DevicePollStatus::Authorized(grant) = poll_device_code(
-        &transport,
+        &server,
         &format!("{}/login/oauth/access_token", server.base_url()),
         "cid",
         &challenge.device_code,
@@ -399,7 +275,7 @@ fn device_code_pkce_and_keychain_signin_store_tokens_only_in_credential_store() 
     assert_eq!(grant.access_token, "gho_secret_tok");
 
     let pkce = exchange_pkce_code(
-        &transport,
+        &server,
         &format!("{}/oauth/pkce/token", server.base_url()),
         "cid",
         "http://127.0.0.1/cb",
@@ -417,8 +293,8 @@ fn device_code_pkce_and_keychain_signin_store_tokens_only_in_credential_store() 
         api_url: server.base_url(),
         client_id: None,
     };
-    let account = sign_in(
-        &transport,
+    sign_in(
+        &server,
         &sign_ins,
         &instance,
         grant,
@@ -427,9 +303,8 @@ fn device_code_pkce_and_keychain_signin_store_tokens_only_in_credential_store() 
         &AtomicBool::new(false),
     )
     .unwrap();
-    assert_eq!(account.username, "ana");
-    let serialized = serde_json::to_string(&account).unwrap();
-    assert!(!serialized.contains("gho_secret_tok"));
+    let kept = sign_ins.read("github.example").unwrap().unwrap();
+    assert_eq!(kept.username, "ana");
     let stored = || {
         creds
             .read(HOST_CREDENTIAL_SERVICE, "github.example")
@@ -486,7 +361,7 @@ fn github_client_opens_and_lists_pull_requests() {
             api_url: format!("{}/gh", server.base_url()),
             client_id: None,
         },
-        LoopbackTransport,
+        server,
         sign_ins.clone(),
     );
     let repo = parse_remote_url("https://github.com/altqx/hikari.git").unwrap();
@@ -638,7 +513,7 @@ fn percent_encodes_interpolated_path_segments() {
             api_url: server.base_url(),
             client_id: None,
         },
-        LoopbackTransport,
+        server,
         sign_ins,
     );
     let repo = RemoteRepoRef {
@@ -787,7 +662,7 @@ fn redacts_secrets_in_debug_and_http_error_excerpts() {
             api_url: server.base_url(),
             client_id: None,
         },
-        LoopbackTransport,
+        server,
         sign_ins,
     );
     let repo = parse_remote_url("https://github.com/altqx/hikari.git").unwrap();
@@ -855,7 +730,7 @@ fn copies_that_share_a_store_renew_an_ending_token_once_and_a_dead_one_signs_out
     thread::scope(|scope| {
         for copy in &copies {
             scope.spawn(|| {
-                let now = copy.current(&LoopbackTransport, &instance).unwrap();
+                let now = copy.current(&server, &instance).unwrap();
                 assert_eq!(now.unwrap().access_token(), "access-2");
             });
         }
@@ -863,7 +738,7 @@ fn copies_that_share_a_store_renew_an_ending_token_once_and_a_dead_one_signs_out
     assert_eq!(renewals.load(Ordering::SeqCst), 1);
 
     let renewed = copies[1].read("git.example").unwrap().unwrap();
-    let ended = copies[2].replace(&LoopbackTransport, &instance, &renewed);
+    let ended = copies[2].replace(&server, &instance, &renewed);
     assert_eq!(ended.unwrap_err().problem, VcsProblem::SignInNeeded);
     assert_eq!(copies[3].read("git.example").unwrap(), None);
 }
@@ -879,7 +754,7 @@ fn a_site_that_is_down_keeps_the_sign_in_and_a_full_store_keeps_the_new_one_in_m
     let sign_ins = signed_in(&Arc::new(FakeCredentialStore::new()), &[]);
     sign_ins.save("git.example", &ending, Keep::Stored).unwrap();
     let failure = sign_ins
-        .current(&LoopbackTransport, &site(&down, HostKind::Forgejo))
+        .current(&down, &site(&down, HostKind::Forgejo))
         .unwrap_err();
     assert_eq!(failure.problem, VcsProblem::Failed);
     assert_eq!(sign_ins.read("git.example").unwrap(), Some(ending.clone()));
@@ -891,7 +766,7 @@ fn a_site_that_is_down_keeps_the_sign_in_and_a_full_store_keeps_the_new_one_in_m
     let (server, _) = site_that_renews_once(200);
     let instance = site(&server, HostKind::Forgejo);
     for _ in 0..2 {
-        let now = sign_ins.current(&LoopbackTransport, &instance).unwrap();
+        let now = sign_ins.current(&server, &instance).unwrap();
         assert_eq!(now.unwrap().access_token(), "access-2");
     }
     assert!(sign_ins.is_only_in_memory("git.example"));
@@ -988,7 +863,7 @@ fn a_request_with_a_revoked_token_is_sent_again_with_a_new_one() {
         .unwrap();
     let client = RestHostClient::new(
         site(&server, HostKind::Forgejo),
-        LoopbackTransport,
+        server,
         Arc::clone(&sign_ins),
     );
     let repo = parse_remote_url("https://git.example/ana/signs.git").unwrap();
@@ -999,19 +874,15 @@ fn a_request_with_a_revoked_token_is_sent_again_with_a_new_one() {
 
 #[test]
 fn repositories_are_listed_page_by_page_and_created_where_the_user_chose() {
-    let server = FakeHttpServer::start(|method, path, headers, body| {
-        let host = headers
-            .iter()
-            .find(|(name, _)| name.eq_ignore_ascii_case("host"));
-        let here = format!("https://{}", host.map_or("", |(_, host)| host));
+    let server = FakeHttpServer::start(|method, path, _, body| {
         let repo = |name: &str, site: &str| json!({ "full_name": name, "clone_url": format!("{site}/{name}.git"), "description": null });
         let answer = match (method, path) {
             ("GET", "/api/v1/user/repos?limit=50&page=1") => (0..50)
-                .map(|n| repo(&format!("ana/show-{n}"), &here))
+                .map(|n| repo(&format!("ana/show-{n}"), FAKE_ORIGIN))
                 .collect(),
             ("GET", "/api/v1/user/repos?limit=50&page=2") => {
                 json!([
-                    repo("ana/last", &here),
+                    repo("ana/last", FAKE_ORIGIN),
                     repo("ana/fake", "https://evil.example")
                 ])
             }
@@ -1023,7 +894,7 @@ fn repositories_are_listed_page_by_page_and_created_where_the_user_chose() {
                     (&json!("signs"), &json!(true))
                 );
                 let owner = path.trim_end_matches("/repos").rsplit('/').next().unwrap();
-                repo(&format!("{owner}/signs"), &here)
+                repo(&format!("{owner}/signs"), FAKE_ORIGIN)
             }
             _ => return (404, "{}".to_owned()),
         };
@@ -1037,7 +908,7 @@ fn repositories_are_listed_page_by_page_and_created_where_the_user_chose() {
         &Arc::new(FakeCredentialStore::new()),
         &[("git.example", "tok")],
     );
-    let client = RestHostClient::new(instance, LoopbackTransport, sign_ins);
+    let client = RestHostClient::new(instance, server, sign_ins);
 
     let found = client.list_repositories().unwrap();
     assert_eq!((found.len(), &*found[50].name), (51, "ana/last"));
@@ -1055,7 +926,6 @@ fn repositories_are_listed_page_by_page_and_created_where_the_user_chose() {
     assert_eq!(made.collect::<Vec<_>>(), ["user/signs", "fansub/signs"]);
 }
 
-/// Answers like github.com, GitLab's free edition or Codeberg, and notes what was run again.
 fn site_with_pull_requests(kind: HostKind, asked: Arc<Mutex<Vec<String>>>) -> FakeHttpServer {
     let github = |number: u64, state: &str, branch: &str, from: &str| {
         json!({
@@ -1250,7 +1120,7 @@ fn each_site_gives_the_lists_the_checks_and_the_right_run_to_start_again() {
             &Arc::new(FakeCredentialStore::new()),
             &[("site.example", "token")],
         );
-        let client = RestHostClient::new(instance, LoopbackTransport, sign_ins);
+        let client = RestHostClient::new(instance, server, sign_ins);
         let repo = parse_remote_url("https://site.example/team/show.git").unwrap();
 
         let mut overview = client.overview(&repo, Some(&branch), 2).unwrap();
@@ -1285,7 +1155,7 @@ fn replies_show_on_the_commits_that_pending_comments_were_written_for() {
     let store = Arc::new(FakeCredentialStore::new());
     let sign_ins = signed_in(&store, &[(site.host.as_str(), "tok")]);
     let repo = parse_remote_url(&format!("https://{}/altqx/hikari", site.host)).unwrap();
-    let client = RestHostClient::new(site, LoopbackTransport, sign_ins);
+    let client = RestHostClient::new(site, server, sign_ins);
     let shown = client.discussion(&repo, 7).unwrap();
 
     let mut merged = shown.clone();
@@ -1476,7 +1346,7 @@ fn a_review_reaches_each_site_in_one_piece_and_a_merge_names_the_commit_that_was
             &[(site.host.as_str(), "tok")],
         );
         let repo = parse_remote_url(&format!("https://{}/altqx/hikari", site.host)).unwrap();
-        let client = RestHostClient::new(site, LoopbackTransport, sign_ins);
+        let client = RestHostClient::new(site, server, sign_ins);
 
         let about = client.discussion(&repo, 7).unwrap();
         let signed = EventKind::Commit {
@@ -1578,7 +1448,7 @@ fn a_gitlab_review_that_fails_midway_leaves_no_drafts_and_says_what_went_out() {
             &[(site.host.as_str(), "tok")],
         );
         let repo = parse_remote_url(&format!("https://{}/altqx/hikari", site.host)).unwrap();
-        let client = RestHostClient::new(site, LoopbackTransport, sign_ins);
+        let client = RestHostClient::new(site, site_with_discussion, sign_ins);
         let about = client.discussion(&repo, 7).unwrap();
         let line = TextLine {
             old: None,

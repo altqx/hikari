@@ -120,9 +120,6 @@ fn evaluate(coefficients: &[f64], x: f64) -> f64 {
 
 fn cross_validated(points: &[(f64, f64)], k: usize, degree: usize) -> f64 {
     let n = points.len();
-    if k == 0 || n == 0 {
-        return f64::INFINITY;
-    }
     let fold = n / k;
     let mut total = 0.0;
     for i in 0..k {
@@ -138,9 +135,6 @@ fn cross_validated(points: &[(f64, f64)], k: usize, degree: usize) -> f64 {
         let Some(fit) = least_squares(&train, degree) else {
             return f64::INFINITY;
         };
-        if test.is_empty() {
-            return f64::INFINITY;
-        }
         let mut squared = 0.0;
         for &(x, y) in &test {
             let diff = y - evaluate(&fit, x);

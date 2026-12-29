@@ -23,7 +23,7 @@ use crate::processes::{
 };
 use crate::quick_input::{ask_in_main_window, withdraw_question};
 use crate::runtime::{PluginRuntimeGlobal, RememberedFolder};
-use crate::wiring::{manager_for, tr};
+use crate::wiring::{installer_for, tr};
 
 const LONGEST_TITLE: usize = 120;
 const LONGEST_FILE_NAME: usize = 255;
@@ -340,8 +340,9 @@ fn find_place(plugin: &str, name: &str, done: PlaceFound, cx: &mut App) {
 }
 
 fn own_folder(plugin: &str, name: &str, cx: &App) -> Result<Place, PluginRpcError> {
-    let manager = cx.try_global::<PluginRuntimeGlobal>().map(manager_for);
-    let installer = manager.as_ref().and_then(|manager| manager.installer());
+    let installer = cx
+        .try_global::<PluginRuntimeGlobal>()
+        .and_then(installer_for);
     let installer = installer.ok_or_else(|| {
         PluginRpcError::refused("unavailable", "the plugin folders are not available here")
     })?;
@@ -440,9 +441,7 @@ fn keep_folder(plugin: &str, id: &str, place: &Place, remember: bool, cx: &mut A
     let rt = cx.try_global::<PluginRuntimeGlobal>().cloned();
     let remembered = remember
         && rt.as_ref().is_some_and(|rt| {
-            let manager = manager_for(rt);
-            let installer = manager.installer();
-            installer.is_some_and(|installer| {
+            installer_for(rt).is_some_and(|installer| {
                 installer
                     .set_grant(plugin, id, Some(record.clone()))
                     .is_ok()
@@ -661,7 +660,6 @@ pub(crate) fn folder_question_answered(id: u64, choice: &str, remember: bool, cx
         role: FileDialogRole::Custom("pluginFolder"),
         prompt_ftl: Cow::Borrowed("plugins-choose-folder"),
         multiple: false,
-        initial_dir: None,
     };
     let done = Box::new(move |outcome, cx: &mut App| {
         let chosen = first_path(outcome).map(|path| Chosen { path, remember });
@@ -723,7 +721,6 @@ fn pick_file(
             filters,
             suggested_name: Some(name).filter(|name| !name.is_empty()),
             default_extension: None,
-            initial_dir: None,
         };
         backend.save_file(request, PathBuf::new(), title.clone(), cx, done);
         return;
@@ -733,7 +730,6 @@ fn pick_file(
         prompt_ftl: Cow::Borrowed("plugins-choose-a-file"),
         filters,
         multiple: false,
-        initial_dir: None,
     };
     backend.open_files(request, PathBuf::new(), title.clone(), cx, done);
 }
@@ -758,9 +754,7 @@ pub fn forget_plugin_folder(plugin: &str, folder: &str, cx: &mut App) -> Result<
     let rt = cx.try_global::<PluginRuntimeGlobal>().cloned();
     let forgotten = rt.map_or(Ok(()), |rt| {
         rt.with_state_mut(|st, _| st.forget_folder(plugin, folder));
-        let manager = manager_for(&rt);
-        let installer = manager.installer();
-        installer.map_or(Ok(()), |installer| {
+        installer_for(&rt).map_or(Ok(()), |installer| {
             installer.set_grant(plugin, folder, None)
         })
     });

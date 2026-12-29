@@ -5,11 +5,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use hikari_fonts::{
-    CatalogOrder, FontCatalogs, LoadAction, LoadChoice, RenameClash, font_catalogs_autosave_file,
-    read_font_catalog_file, write_font_catalog_file,
+    Catalog, CatalogOrder, FontCatalogs, LoadAction, LoadChoice, RenameClash, decode_catalog_bytes,
 };
 
-use common::{TempDir, repo_root};
+use common::repo_root;
 
 fn test_lower() -> Arc<dyn Fn(char) -> char + Send + Sync> {
     Arc::new(|c: char| match c {
@@ -29,6 +28,11 @@ fn fixture(name: &str) -> PathBuf {
     repo_root().join("tests/fixtures/font-catalogs").join(name)
 }
 
+fn catalogs_in(name: &str) -> Vec<Catalog> {
+    let bytes = fs::read(fixture(name)).expect("read fixture");
+    FontCatalogs::parse(&decode_catalog_bytes(&bytes).expect("decode fixture"))
+}
+
 fn fonts_of(c: &FontCatalogs, name: &str) -> Vec<String> {
     c.find(name)
         .map_or_else(|| vec!["<none>".to_owned()], |cat| cat.fonts.clone())
@@ -38,9 +42,8 @@ fn fonts_of(c: &FontCatalogs, name: &str) -> Vec<String> {
 fn a_legacy_file_is_read_and_written_back_unchanged() {
     let path = fixture("FontCatalogs.txt");
     let bytes = fs::read_to_string(&path).expect("read fixture");
-    let text = read_font_catalog_file(&path).expect("decode fixture");
     let mut c = FontCatalogs::with_default_order(test_lower());
-    c.load_text(&text);
+    c.load(&catalogs_in("FontCatalogs.txt"));
     assert_eq!(c.names(), &["Anime", "Napisy", "Ąęść"]);
     assert_eq!(
         fonts_of(&c, "Anime"),
@@ -81,15 +84,11 @@ fn map_order_follows_the_platforms_wide_characters() {
 #[test]
 fn files_are_decoded_as_wx_conv_auto_did() {
     let mut c = FontCatalogs::with_default_order(test_lower());
-    c.load_text(&read_font_catalog_file(&fixture("latin1.txt")).expect("latin1"));
-    c.load_text(&read_font_catalog_file(&fixture("utf16.txt")).expect("utf16"));
+    c.load(&catalogs_in("latin1.txt"));
+    c.load(&catalogs_in("utf16.txt"));
     assert_eq!(fonts_of(&c, "Polski"), vec!["Garamond ó"]);
     assert_eq!(fonts_of(&c, "UTF16"), vec!["MS Gothic"]);
-
-    let dir = TempDir::new("decode");
-    assert!(read_font_catalog_file(&dir.path().join("missing.txt")).is_none());
-    fs::write(dir.path().join("empty.txt"), b"").expect("write empty");
-    assert!(read_font_catalog_file(&dir.path().join("empty.txt")).is_none());
+    assert!(decode_catalog_bytes(b"").is_none());
 }
 
 #[test]
@@ -103,7 +102,7 @@ fn loading_a_file_can_replace_rename_or_skip_each_catalog() {
     assert_eq!(file[1].name, "Zeta");
 
     let mut base = FontCatalogs::with_default_order(test_lower());
-    base.load_text(&read_font_catalog_file(&fixture("FontCatalogs.txt")).expect("fixture"));
+    base.load(&catalogs_in("FontCatalogs.txt"));
 
     let mut merged = base.clone();
     merged.apply(&file, &[]);
@@ -180,23 +179,6 @@ fn loading_a_file_can_replace_rename_or_skip_each_catalog() {
 }
 
 #[test]
-fn files_are_written_where_legacy_wrote_them() {
-    let dir = TempDir::new("write");
-    let nested = dir.path().join("sub").join("FontCatalogs.txt");
-    let mut c = FontCatalogs::with_default_order(test_lower());
-    c.add_catalog("Main");
-    c.add_font("Main", "Arial");
-    let serialized = c.serialize();
-    assert!(write_font_catalog_file(&nested, &serialized));
-    assert_eq!(
-        fs::read_to_string(&nested).expect("read written"),
-        serialized
-    );
-    assert_eq!(font_catalogs_autosave_file(1), "FontCatalogsAutosave1.txt");
-    assert_eq!(font_catalogs_autosave_file(3), "FontCatalogsAutosave3.txt");
-}
-
-#[test]
 fn rename_moves_the_fonts_and_asks_when_the_name_is_taken() {
     let mut c = FontCatalogs::with_default_order(test_lower());
     c.add_catalog("Old");
@@ -244,8 +226,6 @@ fn lookups_and_the_sorted_catalog() {
     c.add_font("Mix", "Żubr");
     c.add_font("Mix", "times");
     c.add_font("Mix", "Arial");
-    assert_eq!(c.catalog_of("Arial"), "Mix");
-    assert_eq!(c.catalog_of("Missing"), "");
     assert!(c.contains("Mix", "Arial"));
     assert!(!c.contains("Mix", "arial"));
     assert_eq!(

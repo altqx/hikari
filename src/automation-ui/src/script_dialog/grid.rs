@@ -23,8 +23,6 @@ pub struct Placement {
     pub fill_height: bool,
 }
 
-/// The columns that widen with the window: those with a growing control of their own, or every
-/// column of a wide growing control that has none.
 fn growing_columns(specs: &[&ControlRowSpec]) -> BTreeSet<i32> {
     let growing = || specs.iter().filter(|spec| is_growing_kind(&spec.kind));
     let mut columns: BTreeSet<i32> = growing()
@@ -154,7 +152,6 @@ impl Axis {
             .collect()
     }
 
-    /// Start and size of every track at `target`.
     fn laid_out(&self, target: f32) -> Vec<(f32, f32)> {
         let mut at = 0.0;
         self.grown(&self.whole(), target)
@@ -177,10 +174,8 @@ fn extent(tracks: &[(f32, f32)], span: &Range<usize>) -> (f32, f32) {
     (first, last + size - first)
 }
 
-/// Rectangles of the cells from the grid's corner, in the order they were added.
 pub type CellRects = Rc<RefCell<Vec<Bounds<Pixels>>>>;
 
-/// Qt's `GridLayout` as qt-final's script dialogs used it.
 pub struct FormGrid {
     cells: Vec<(Placement, AnyElement)>,
     rects: CellRects,

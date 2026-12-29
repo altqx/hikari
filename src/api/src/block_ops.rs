@@ -3,7 +3,7 @@ use std::path::Path;
 
 use hikari_document::{DocumentId, SubtitleDocument};
 use hikari_hss::{
-    CompileError, CompileOptions, GeneratorFailure, HssSeverity, IncludeResolver,
+    CompileError, CompileOptions, GeneratorFailure, HssDiagnostic, HssSeverity, IncludeResolver,
     NoopGeneratorProvider, compile_to_ass, parse_hss,
 };
 use hikari_hss_session::{HssBinding, NameOnDisk, OpenBlock};
@@ -180,42 +180,44 @@ fn severity_str(severity: HssSeverity) -> &'static str {
     }
 }
 
-fn diag_entry(
-    severity: &str,
-    kind: &str,
-    message: String,
-    file: Option<&str>,
-    line: Option<usize>,
-    column: Option<usize>,
-) -> Value {
-    let mut obj = json!({
-        "severity": severity,
-        "kind": kind,
-        "message": message,
-    });
-    if let Some(file) = file.filter(|f| !f.is_empty()) {
-        obj["file"] = json!(file);
-    }
-    if let Some(line) = line.filter(|&l| l > 0) {
-        obj["line"] = json!(line);
-    }
-    if let Some(column) = column.filter(|&c| c > 0) {
-        obj["column"] = json!(column);
-    }
-    obj
+#[derive(Default)]
+struct Diagnostics {
+    entries: Vec<Value>,
+    seen: HashSet<String>,
 }
 
-fn push_unique(out: &mut Vec<Value>, seen: &mut HashSet<String>, entry: Value) {
-    let key = format!(
-        "{}|{}|{}|{}|{}",
-        entry["severity"].as_str().unwrap_or(""),
-        entry["kind"].as_str().unwrap_or(""),
-        entry["line"].as_u64().unwrap_or(0),
-        entry["column"].as_u64().unwrap_or(0),
-        entry["message"].as_str().unwrap_or(""),
-    );
-    if seen.insert(key) {
-        out.push(entry);
+impl Diagnostics {
+    fn add(&mut self, severity: &str, kind: &str, message: String) {
+        self.add_at(severity, kind, message, 0, 0);
+    }
+
+    fn add_source(&mut self, diag: &HssDiagnostic) {
+        self.add_at(
+            severity_str(diag.severity),
+            "source",
+            format!("{:?}", diag.kind),
+            diag.pos.line,
+            diag.pos.column,
+        );
+    }
+
+    fn add_at(&mut self, severity: &str, kind: &str, message: String, line: usize, column: usize) {
+        let key = format!("{severity}|{kind}|{line}|{column}|{message}");
+        if !self.seen.insert(key) {
+            return;
+        }
+        let mut entry = json!({
+            "severity": severity,
+            "kind": kind,
+            "message": message,
+        });
+        if line > 0 {
+            entry["line"] = json!(line);
+        }
+        if column > 0 {
+            entry["column"] = json!(column);
+        }
+        self.entries.push(entry);
     }
 }
 
@@ -225,8 +227,7 @@ fn validate_open_graph_blocks(
     caller: &Caller,
     id: DocumentId,
     open_blocks: &[OpenBlock],
-    out: &mut Vec<Value>,
-    seen: &mut HashSet<String>,
+    diagnostics: &mut Diagnostics,
 ) {
     let path = host.documents.as_deref().and_then(|docs| docs.path(id));
     let folder = path.as_deref().and_then(|p| Path::new(p).parent());
@@ -260,17 +261,10 @@ fn validate_open_graph_blocks(
         let parsed: Value = match serde_json::from_str(body) {
             Ok(v) => v,
             Err(err) => {
-                push_unique(
-                    out,
-                    seen,
-                    diag_entry(
-                        "error",
-                        "graph_problem",
-                        format!("Graph [{block_id}] JSON parse error: {err}"),
-                        None,
-                        None,
-                        None,
-                    ),
+                diagnostics.add(
+                    "error",
+                    "graph_problem",
+                    format!("Graph [{block_id}] JSON parse error: {err}"),
                 );
                 continue;
             }
@@ -287,17 +281,10 @@ fn validate_open_graph_blocks(
             } else {
                 format!("Graph [{block_id}] {}.{}", problem.node, problem.port)
             };
-            push_unique(
-                out,
-                seen,
-                diag_entry(
-                    "error",
-                    "graph_problem",
-                    format!("{location}: {}", problem.message),
-                    None,
-                    None,
-                    None,
-                ),
+            diagnostics.add(
+                "error",
+                "graph_problem",
+                format!("{location}: {}", problem.message),
             );
         }
     }
@@ -329,8 +316,7 @@ pub(crate) fn op_hss_inspect(
         ..SavePlace::default()
     };
 
-    let mut diagnostics = Vec::new();
-    let mut seen = HashSet::new();
+    let mut diagnostics = Diagnostics::default();
 
     let encoded = binding.encode_at(session.document(), place, &|_, _| NameOnDisk::Free);
     let source = match &encoded {
@@ -338,37 +324,19 @@ pub(crate) fn op_hss_inspect(
             if save.bytes.len() <= MAX_HSS_SOURCE_BYTES {
                 Value::String(String::from_utf8_lossy(&save.bytes).into_owned())
             } else {
-                push_unique(
-                    &mut diagnostics,
-                    &mut seen,
-                    diag_entry(
-                        "warning",
-                        "source_truncated",
-                        format!(
-                            "The serialized .hss exceeds {} bytes and was omitted from source.",
-                            MAX_HSS_SOURCE_BYTES
-                        ),
-                        None,
-                        None,
-                        None,
+                diagnostics.add(
+                    "warning",
+                    "source_truncated",
+                    format!(
+                        "The serialized .hss exceeds {} bytes and was omitted from source.",
+                        MAX_HSS_SOURCE_BYTES
                     ),
                 );
                 Value::Null
             }
         }
         Err(refusal) => {
-            push_unique(
-                &mut diagnostics,
-                &mut seen,
-                diag_entry(
-                    "error",
-                    "not_saveable",
-                    format!("{refusal:?}"),
-                    None,
-                    None,
-                    None,
-                ),
-            );
+            diagnostics.add("error", "not_saveable", format!("{refusal:?}"));
             Value::Null
         }
     };
@@ -388,18 +356,7 @@ pub(crate) fn op_hss_inspect(
     if let Ok(save) = &encoded {
         let parsed = parse_hss(&save.bytes);
         for diag in &parsed.diagnostics {
-            push_unique(
-                &mut diagnostics,
-                &mut seen,
-                diag_entry(
-                    severity_str(diag.severity),
-                    "source",
-                    format!("{:?}", diag.kind),
-                    None,
-                    Some(diag.pos.line),
-                    Some(diag.pos.column),
-                ),
-            );
+            diagnostics.add_source(diag);
         }
 
         let root_name = doc_path
@@ -439,55 +396,22 @@ pub(crate) fn op_hss_inspect(
         ) {
             Ok(compiled) => {
                 for diag in &compiled.diagnostics {
-                    push_unique(
-                        &mut diagnostics,
-                        &mut seen,
-                        diag_entry(
-                            severity_str(diag.severity),
-                            "source",
-                            format!("{:?}", diag.kind),
-                            None,
-                            Some(diag.pos.line),
-                            Some(diag.pos.column),
-                        ),
-                    );
+                    diagnostics.add_source(diag);
                 }
             }
             Err(CompileError::CannotCompile(reasons)) => {
                 for reason in reasons {
-                    push_unique(
-                        &mut diagnostics,
-                        &mut seen,
-                        diag_entry(
-                            "error",
-                            "read_only",
-                            format!("{reason:?}"),
-                            None,
-                            None,
-                            None,
-                        ),
-                    );
+                    diagnostics.add("error", "read_only", format!("{reason:?}"));
                 }
             }
             Err(CompileError::Include(err)) => {
-                push_unique(
-                    &mut diagnostics,
-                    &mut seen,
-                    diag_entry("error", "include", format!("{err:?}"), None, None, None),
-                );
+                diagnostics.add("error", "include", format!("{err:?}"));
             }
             Err(CompileError::IncludeResolverRequired) => {
-                push_unique(
-                    &mut diagnostics,
-                    &mut seen,
-                    diag_entry(
-                        "warning",
-                        "includes_not_loaded",
-                        "Includes require a saved .hss path inside a readable folder.".to_owned(),
-                        None,
-                        None,
-                        None,
-                    ),
+                diagnostics.add(
+                    "warning",
+                    "includes_not_loaded",
+                    "Includes require a saved .hss path inside a readable folder.".to_owned(),
                 );
             }
             Err(CompileError::Generator {
@@ -495,32 +419,13 @@ pub(crate) fn op_hss_inspect(
                 ..
             }) => {}
             Err(CompileError::Generator { block, failure, .. }) => {
-                push_unique(
-                    &mut diagnostics,
-                    &mut seen,
-                    diag_entry(
-                        "error",
-                        "generator",
-                        format!("[{block}] {failure:?}"),
-                        None,
-                        None,
-                        None,
-                    ),
-                );
+                diagnostics.add("error", "generator", format!("[{block}] {failure:?}"));
             }
         }
     }
 
     if let Ok(open_blocks) = binding.open_blocks(session.document()) {
-        validate_open_graph_blocks(
-            api,
-            host,
-            caller,
-            id,
-            &open_blocks,
-            &mut diagnostics,
-            &mut seen,
-        );
+        validate_open_graph_blocks(api, host, caller, id, &open_blocks, &mut diagnostics);
     }
 
     Ok(json!({
@@ -529,7 +434,7 @@ pub(crate) fn op_hss_inspect(
         "isHss": true,
         "source": source,
         "blocks": blocks,
-        "diagnostics": diagnostics,
+        "diagnostics": diagnostics.entries,
     }))
 }
 

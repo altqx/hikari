@@ -138,8 +138,6 @@ spelling-failed-to-initialise-the-spellchecker = 철자 검사기를 초기화�
 # A dictionary's language and region code, as in English (US).
 spelling-text-57cffe9a = { $arg1 } ({ $arg2 })
 
-spelling-the-edited-line-cannot-be = 현재 줄에 편집 내용을 적용하지 못했습니다.
-
 spelling-proper-nouns = 고유 명사
 
 spelling-names-of-places-organisations-and = 장소, 단체, 제품 이름은 표준 대소문자 표기를 따릅니다.

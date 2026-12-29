@@ -8,8 +8,6 @@ fonts-manage = Управление
 
 fonts-manages-font-catalogues = Управление каталогами шрифтов
 
-fonts-filter = Фильтр
-
 fonts-filters-fonts-to-those-containing = Оставляет шрифты, содержащие эти символы
 
 fonts-add-fonts-from-subtitles-970d76e0 = Добавить шрифты из субтитров
@@ -28,15 +26,11 @@ fonts-enter-a-name-for-the = Введите имя каталога.
 
 fonts-already-exists = Каталог «{ $arg1 }» уже существует.
 
-fonts-rename-font-catalogue = Переименовать каталог шрифтов
-
 fonts-a-catalogue-named-already-exists = Каталог с именем «{ $arg1 }» уже существует.
 
 fonts-merge-adds-the-fonts-of = Объединение добавит к нему шрифты из «{ $arg1 }». Замена сначала удалит существующий «{ $arg2 }».
 
 fonts-replace = Заменить
-
-fonts-delete-font-catalogue = Удалить каталог шрифтов
 
 fonts-delete-the-catalogue = Удалить каталог «{ $arg1 }»?
 
@@ -140,10 +134,6 @@ fonts-load-from-a-file = Загрузить из файла
 
 fonts-this-project = Этот проект
 
-fonts-copy-to-yours = Копировать в личные
-
-fonts-move-to-yours = Переместить в личные
-
 fonts-hidden-by-the-project-s-bf5db5f2 = { $arg1 }, скрыт копией проекта
 
 fonts-hidden-by-the-project-s-122192d4 = Перекрыт копией проекта. Скопируйте его в проект, чтобы использовать здесь.
@@ -181,10 +171,6 @@ fonts-ok = ОК
 fonts-cancel = Отмена
 
 fonts-merge = Объединить
-
-fonts-copy-to-project = Копировать в проект
-
-fonts-move-to-project = Переместить в проект
 
 fonts-choose-font-catalogue-file = Выберите файл каталога шрифтов
 
@@ -488,8 +474,6 @@ fonts-selected-text = Выделенный текст
 
 fonts-line-text = Текст строки
 
-fonts-style-editor-sample = Образец редактора стилей
-
 fonts-no-catalogues-yet = Каталогов пока нет
 
 fonts-new-catalogue-90b076cb = Новый каталог…
@@ -513,8 +497,6 @@ fonts-no-font-answers-this-name = Подходящий шрифт не найд�
 fonts-all-fonts = Все шрифты
 
 fonts-without-catalogue = Без каталога
-
-fonts-autosave = Автосохранение
 
 fonts-cannot-load-external-font-folder = Не удалось загрузить внешнюю папку шрифтов
 
@@ -552,8 +534,6 @@ fonts-characters-were-drawn-by-the = Символы «{ $arg1 }» отрисов
 
 fonts-cannot-get-the-contents-of = Не удалось прочитать шрифт «{ $arg1 }».
 
-fonts-cannot-open-file = Не удалось открыть «{ $arg1 }».
-
 fonts-cannot-find-font-in-fonts = Не удалось найти шрифт «{ $arg1 }» в папке Fonts.
 
 fonts-cannot-copy-font = Не удалось скопировать шрифт «{ $arg1 }».
@@ -581,10 +561,6 @@ fonts-no-subtitles-loaded-load-subtitles = Субтитры не загруже�
 fonts-fonts-67d15136 = Fonts
 
 fonts-the-save-path-is-not = Недопустимый путь сохранения.
-
-fonts-the-zip-file-already-exists = Архив zip уже существует. Заменить его?
-
-fonts-confirmation = Подтверждение
 
 fonts-found-font-56a2f6c0 = Найден шрифт «{ $arg1 }»
 
@@ -668,18 +644,6 @@ fonts-cannot-retrieve-the-font-file = Не удалось получить им�
 
 fonts-retrieved-sizes-and-names-of = Просканировано шрифтов: { $arg1 } за { $arg2 } мс.
 
-fonts-ready-to-attach-to-0c8b5b40 = Готово к прикреплению { $arg1 } к «{ $arg2 }».
-
-fonts-ready-to-add-to-the = Готово к добавлению { $arg1 } в архив «{ $arg2 }».
-
-fonts-ready-to-link-into-fc55a28b = Готово к созданию ссылок для { $arg1 } в «{ $arg2 }».
-
-fonts-ready-to-copy-to-590a50b5 = Готово к копированию { $arg1 } в «{ $arg2 }».
-
-fonts-this-collection-is-incomplete-it-82a528b0 = Этот сбор неполный. Подтвердите, чтобы прикрепить его всё равно.
-
-fonts-this-collection-is-incomplete-it-4b1c8a9f = Этот сбор неполный. Подтвердите, чтобы записать его всё равно (результат будет помечен как неполный).
-
 fonts-is-already-attached-and-was = Оставлено существующее вложение «{ $arg1 }».
 
 fonts-already-exists-in-the-folder = Оставлен существующий файл «{ $arg1 }».
@@ -695,10 +659,6 @@ fonts-this-video-is-not-an = Это видео не является файло�
 fonts-cannot-open-mkv-file = Не удалось открыть файл MKV
 
 fonts-loaded-mkv-file-does-not = В загруженном файле MKV нет прикреплённых шрифтов.
-
-fonts-font-named = Шрифт «{ $arg1 }».
-
-fonts-no-folder = (без папки)
 
 fonts-saved-a-font-named = Сохранён шрифт «{ $arg1 }».
 

@@ -117,7 +117,6 @@ struct DrawOp {
     dash: Vec<Pixels>,
 }
 
-/// A `canvas` widget's operations, read once for each tree the plugin renders.
 #[derive(Debug, Default)]
 pub(crate) struct Drawing(Vec<DrawOp>);
 

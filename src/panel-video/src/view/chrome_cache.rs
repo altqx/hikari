@@ -54,7 +54,7 @@ impl PaletteKey {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct TransportButtonsSnapshot {
     pub(super) has_video: bool,
     pub(super) playing: bool,
@@ -64,21 +64,6 @@ pub(super) struct TransportButtonsSnapshot {
     pub(super) locale_gen: u64,
     pub(super) keymap_gen: u64,
     pub(super) palette: PaletteKey,
-}
-
-impl Default for TransportButtonsSnapshot {
-    fn default() -> Self {
-        Self {
-            has_video: false,
-            playing: false,
-            can_prev: false,
-            can_next: false,
-            dir: LayoutDirection::Ltr,
-            locale_gen: 0,
-            keymap_gen: 0,
-            palette: PaletteKey::default(),
-        }
-    }
 }
 
 pub(super) struct VideoTransportButtonsView {
@@ -112,12 +97,8 @@ impl VideoTransportButtonsView {
         self.snapshot
     }
 
-    pub(super) fn replace_snapshot(&mut self, next: TransportButtonsSnapshot) -> bool {
-        if self.snapshot == next {
-            return false;
-        }
+    pub(super) fn replace_snapshot(&mut self, next: TransportButtonsSnapshot) {
         self.snapshot = next;
-        true
     }
 
     #[cfg(test)]
@@ -238,7 +219,7 @@ impl Render for VideoTransportButtonsView {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct VolumeControlSnapshot {
     pub(super) has_video: bool,
     pub(super) muted: bool,
@@ -247,20 +228,6 @@ pub(super) struct VolumeControlSnapshot {
     pub(super) dir: LayoutDirection,
     pub(super) locale_gen: u64,
     pub(super) palette: PaletteKey,
-}
-
-impl Default for VolumeControlSnapshot {
-    fn default() -> Self {
-        Self {
-            has_video: false,
-            muted: false,
-            volume_steps: 0,
-            dragging: false,
-            dir: LayoutDirection::Ltr,
-            locale_gen: 0,
-            palette: PaletteKey::default(),
-        }
-    }
 }
 
 pub(super) struct VideoVolumeView {
@@ -300,12 +267,8 @@ impl VideoVolumeView {
         self.snapshot
     }
 
-    pub(super) fn replace_snapshot(&mut self, next: VolumeControlSnapshot) -> bool {
-        if self.snapshot == next {
-            return false;
-        }
+    pub(super) fn replace_snapshot(&mut self, next: VolumeControlSnapshot) {
         self.snapshot = next;
-        true
     }
 
     #[cfg(test)]

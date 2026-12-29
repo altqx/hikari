@@ -28,7 +28,6 @@ unsafe extern "C" {
     fn Hunspell_free_list(handle: *mut Hunhandle, slst: *mut *mut *mut c_char, n: c_int);
 }
 
-/// [`SpellingBackend`] backed directly by Hunspell's C API with a reusable scratch buffer.
 pub struct HunspellBackend {
     handle: *mut Hunhandle,
     encoding: &'static Encoding,
@@ -39,7 +38,6 @@ pub struct HunspellBackend {
 unsafe impl Send for HunspellBackend {}
 
 impl HunspellBackend {
-    /// Opens an `.aff`/`.dic` dictionary pair via `Hunspell_create`.
     pub fn open(aff: &Path, dic: &Path) -> Option<Self> {
         Self::open_timed(aff, dic).map(|(backend, _)| backend)
     }
@@ -134,7 +132,6 @@ impl Drop for HunspellBackend {
     }
 }
 
-/// Returns a [`SpellingBackendLoader`] backed by [`HunspellBackend`].
 pub fn hunspell_spelling_loader() -> SpellingBackendLoader {
     Arc::new(|aff: &Path, dic: &Path| {
         HunspellBackend::open(aff, dic).map(|backend| Box::new(backend) as Box<dyn SpellingBackend>)

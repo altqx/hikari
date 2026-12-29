@@ -16,20 +16,20 @@ const SHOWN_KEY: &str = "starPrompt.shown";
 const SNOOZED_UNTIL_KEY: &str = "starPrompt.snoozedUntil";
 const STARRED_KEY: &str = "starPrompt.starred";
 
-/// Configuration and injectable environment for [`StarPrompt`].
+pub const TICK_MS: i64 = 60 * 1000;
+const MIN_DAYS: i64 = 5;
+const MIN_EDITING_SECONDS: i64 = 3 * 60 * 60;
+const SESSION_WAIT_SECONDS: i64 = 10 * 60;
+const SNOOZE_SECONDS: i64 = 30 * 24 * 60 * 60;
+const MAX_SHOWS: i64 = 2;
+const TYPING_QUIET_MS: i64 = 10 * 1000;
+const SAVE_EVERY_SECONDS: i64 = 10 * 60;
+
 pub struct StarPromptConfig {
     pub now_ms: Box<dyn Fn() -> i64>,
     pub editing: Box<dyn Fn() -> bool>,
     /// The local ISO date of a time in epoch milliseconds.
     pub today: Box<dyn Fn(i64) -> String>,
-    pub tick_ms: i64,
-    pub min_days: i64,
-    pub min_editing_seconds: i64,
-    pub session_wait_seconds: i64,
-    pub snooze_seconds: i64,
-    pub max_shows: i64,
-    pub typing_quiet_ms: i64,
-    pub save_every_seconds: i64,
 }
 
 impl Default for StarPromptConfig {
@@ -38,14 +38,6 @@ impl Default for StarPromptConfig {
             now_ms: Box::new(system_now_ms),
             editing: Box::new(|| true),
             today: Box::new(|ms| format_iso_date(ms / 1000)),
-            tick_ms: 60 * 1000,
-            min_days: 5,
-            min_editing_seconds: 3 * 60 * 60,
-            session_wait_seconds: 10 * 60,
-            snooze_seconds: 30 * 24 * 60 * 60,
-            max_shows: 2,
-            typing_quiet_ms: 10 * 1000,
-            save_every_seconds: 10 * 60,
         }
     }
 }
@@ -91,13 +83,13 @@ impl<S: SettingsStorage> StarPrompt<S> {
 
     pub fn finished(&self) -> bool {
         let s = self.settings.borrow();
-        s.boolean(STARRED_KEY) || s.integer(SHOWN_KEY) >= self.config.max_shows
+        s.boolean(STARRED_KEY) || s.integer(SHOWN_KEY) >= MAX_SHOWS
     }
 
     /// Counts the day and editing time since the last tick; returns `true` when due.
     pub fn tick(&mut self) -> bool {
         let t = (self.config.now_ms)();
-        let ms = (t - self.last_tick_ms).clamp(0, 2 * self.config.tick_ms);
+        let ms = (t - self.last_tick_ms).clamp(0, 2 * TICK_MS);
         self.last_tick_ms = t;
         if self.finished() {
             return false;
@@ -106,7 +98,7 @@ impl<S: SettingsStorage> StarPrompt<S> {
         if ms >= 1000 && (self.config.editing)() {
             self.unsaved_seconds += ms / 1000;
         }
-        if (t - self.last_save_ms) / 1000 >= self.config.save_every_seconds {
+        if (t - self.last_save_ms) / 1000 >= SAVE_EVERY_SECONDS {
             self.save_editing();
         }
         self.waiting(false, false, false)
@@ -125,11 +117,9 @@ impl<S: SettingsStorage> StarPrompt<S> {
         let t = (self.config.now_ms)();
         let typing = self
             .last_key_ms
-            .is_some_and(|key| t - key < self.config.typing_quiet_ms);
+            .is_some_and(|key| t - key < TYPING_QUIET_MS);
         let snoozed_until = self.settings.borrow().integer(SNOOZED_UNTIL_KEY);
-        !typing
-            && (t - self.started_ms) / 1000 >= self.config.session_wait_seconds
-            && t / 1000 >= snoozed_until
+        !typing && (t - self.started_ms) / 1000 >= SESSION_WAIT_SECONDS && t / 1000 >= snoozed_until
     }
 
     /// Returns `true` when the toast may show now, then counts it as shown and snoozed.
@@ -150,7 +140,7 @@ impl<S: SettingsStorage> StarPrompt<S> {
             let _ = s.set(SHOWN_KEY, SettingValue::Int(shown + 1));
             let _ = s.set(
                 SNOOZED_UNTIL_KEY,
-                SettingValue::Int(now_secs + self.config.snooze_seconds),
+                SettingValue::Int(now_secs + SNOOZE_SECONDS),
             );
         }
         analytics.capture("star_prompt_shown", Map::new());
@@ -184,8 +174,8 @@ impl<S: SettingsStorage> StarPrompt<S> {
     }
 
     fn counters_ready(&self) -> bool {
-        self.settings.borrow().integer(DAYS_KEY) >= self.config.min_days
-            && self.editing_seconds() >= self.config.min_editing_seconds
+        self.settings.borrow().integer(DAYS_KEY) >= MIN_DAYS
+            && self.editing_seconds() >= MIN_EDITING_SECONDS
     }
 
     fn count_day(&mut self) {

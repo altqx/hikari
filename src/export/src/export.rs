@@ -975,8 +975,6 @@ pub fn export_document(
         return result;
     }
 
-    let direct_notes =
-        !merges(format, options) && !matches!(format, ExportFormat::Ttml | ExportFormat::Dfxp);
     let mut flats = Vec::with_capacity(document.lines().size_hint().0);
     let mut notes = Vec::new();
     let mut losses: BTreeMap<u64, u32> = BTreeMap::new();
@@ -1003,27 +1001,13 @@ pub fn export_document(
         if flat.rows.is_empty() || (timed && flat.end_us <= flat.start_us) {
             result.empty_skipped += 1;
             if flat.dropped != 0 {
-                if direct_notes {
-                    result.notes.push(ExportLineNote {
-                        line: line.id,
-                        losses: flat.dropped,
-                    });
-                } else {
-                    *losses.entry(line.id.0).or_default() |= flat.dropped;
-                }
+                *losses.entry(line.id.0).or_default() |= flat.dropped;
             }
             continue;
         }
         let l = losses_for(format, options, &flat);
         if l != 0 {
-            if direct_notes {
-                result.notes.push(ExportLineNote {
-                    line: line.id,
-                    losses: l,
-                });
-            } else {
-                *losses.entry(line.id.0).or_default() |= l;
-            }
+            *losses.entry(line.id.0).or_default() |= l;
         }
         if flat.start_us < prev_start_us {
             already_sorted = false;
@@ -1066,7 +1050,7 @@ pub fn export_document(
         ExportFormat::Ass | ExportFormat::Srv3 => {}
     }
     result.bytes = out;
-    if !direct_notes && !losses.is_empty() {
+    if !losses.is_empty() {
         for line in document.lines() {
             if let Some(&l) = losses.get(&line.id.0) {
                 result.notes.push(ExportLineNote {

@@ -426,8 +426,6 @@ options-open-video-from-the-context = เปิดวิดีโอจากเ
 
 options-open-video-at-the-active = เปิดวิดีโอที่เวลาของบรรทัดปัจจุบัน
 
-options-player = เครื่องเล่น
-
 options-subtitles-on-video = คำบรรยายบนวิดีโอ
 
 options-preview-subtitles-at = แสดงตัวอย่างคำบรรยายที่
@@ -449,8 +447,6 @@ options-decoding = การถอดรหัส
 options-decode-video-with-the-graphics-card = ถอดรหัสวิดีโอด้วยการ์ดจอ
 
 options-plays-large-videos-more-smoothly-turn = ช่วยให้เล่นวิดีโอขนาดใหญ่ได้ลื่นไหลขึ้น ปิดหากภาพผิดเพี้ยนหรือว่างเปล่า มีผลเมื่อเปิดวิดีโอครั้งถัดไป
-
-options-applies-when-the-video-opens = มีผลเมื่อเปิดวิดีโอครั้งถัดไป
 
 options-preferred-audio = เสียงที่ต้องการ
 
@@ -877,8 +873,6 @@ options-hikarisub-makes-each-request-over = HikariSub ส่งคำขอผ�
 
 options-shortcuts-hotkeys-txt = ปุ่มลัด (Hotkeys.txt)
 
-options-all-files = ทุกไฟล์ (*)
-
 options-import-legacy-shortcuts-a251f077 = นำเข้าปุ่มลัดจากรุ่นเดิม
 
 options-vector-clip-smoothing = ความเรียบของคลิปเวกเตอร์
@@ -950,13 +944,6 @@ options-blue = น้ำเงิน
 options-purple = ม่วง
 
 options-pink = ชมพู
-
-options-themes = ธีม
-
-options-a-built-in-theme-could = อ่านธีมในตัวไม่ได้ จึงใช้ธีม “มืด” แทน
-
-# A plugin's spelling dictionary: %1 is its title, %2 the plugin's name.
-options-text-a99d9f30 = { $arg1 } ({ $arg2 })
 
 options-put-dic-and-aff-files = วางไฟล์ .dic และ .aff ในโฟลเดอร์ “Dictionary”
 
@@ -1366,8 +1353,6 @@ options-not-offered-hikarisub-can-t = ไม่พร้อมใช้งาน
 options-on-windows-this-agent-runs = บน Windows เอเจนต์นี้ทำงานด้วยสิทธิ์ที่จำกัดลง ยังคงอ่านไฟล์ในเครื่องและรหัสผ่านที่บันทึกไว้ของแอปอื่นได้ แต่เข้าถึงคีย์ของ HikariSub ไม่ได้
 
 options-is-older-than-the-oldest-031309b8 = { $arg1 } เก่ากว่าเวอร์ชันต่ำสุดที่ HikariSub รองรับ ({ $arg2 }) เรียกใช้คำสั่งนี้ในเทอร์มินัล:
-
-options-command = คำสั่ง
 
 options-arguments = อาร์กิวเมนต์
 
@@ -1782,8 +1767,6 @@ options-a-project-can-t-set-0a50e93a = โปรเจกต์ตั้งค�
 options-project-toml-can-t-be = เขียน project.toml ไม่ได้
 
 options-keep-the-layout-when-splitting = คงเค้าโครงเมื่อแบ่งตามพยางค์คาราโอเกะ
-
-options-fit-video-panel-to-video = ปรับแผงวิดีโอให้พอดีกับวิดีโอ
 
 options-resize-the-video-panel-to-match = ปรับขนาดแผงวิดีโอให้ตรงกับอัตราส่วนภาพของวิดีโอ
 

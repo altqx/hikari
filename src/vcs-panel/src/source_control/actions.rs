@@ -14,7 +14,7 @@ use super::app::UnsavedDocument;
 use super::changes::{ShownFile, show_changes};
 use super::clone::clone_repository;
 use super::committer::name_committer;
-use super::flow::{Action, Flow, Stop, Where, ask, say, show_failure};
+use super::flow::{Action, Flow, Stop, Where, ask, local, say, show_failure};
 use super::merge::{open_first_conflict, open_merge};
 use super::questions::{self, LargeFileWays};
 use super::rows::Section;
@@ -25,95 +25,49 @@ use crate::pull_requests::{main_remote, open_pull_request, pull_requests};
 
 const GITIGNORE: &str = ".gitignore";
 
-const STAGE: Action = Action {
-    doing: "source-control-staging",
-    failed: "source-control-stage-failed",
-    reaches_server: false,
-};
-const UNSTAGE: Action = Action {
-    doing: "source-control-unstaging",
-    failed: "source-control-unstage-failed",
-    reaches_server: false,
-};
-const IGNORE: Action = Action {
-    doing: "source-control-staging",
-    failed: "source-control-ignore-failed",
-    reaches_server: false,
-};
-const DISCARD: Action = Action {
-    doing: "source-control-discarding",
-    failed: "source-control-discard-failed",
-    reaches_server: false,
-};
-pub(super) const COMMIT: Action = Action {
-    doing: "source-control-committing",
-    failed: "source-control-commit-failed",
-    reaches_server: false,
-};
-const UNDO_COMMIT: Action = Action {
-    doing: "source-control-undoing-commit",
-    failed: "source-control-undo-commit-failed",
-    reaches_server: false,
-};
-const REBASE: Action = Action {
-    doing: "source-control-rebasing",
-    failed: "source-control-rebase-failed",
-    reaches_server: false,
-};
-const SWITCH: Action = Action {
-    doing: "source-control-switching",
-    failed: "source-control-switch-failed",
-    reaches_server: false,
-};
+const STAGE: Action = local("source-control-staging", "source-control-stage-failed");
+const UNSTAGE: Action = local("source-control-unstaging", "source-control-unstage-failed");
+const IGNORE: Action = local("source-control-staging", "source-control-ignore-failed");
+const DISCARD: Action = local("source-control-discarding", "source-control-discard-failed");
+pub(super) const COMMIT: Action =
+    local("source-control-committing", "source-control-commit-failed");
+const UNDO_COMMIT: Action = local(
+    "source-control-undoing-commit",
+    "source-control-undo-commit-failed",
+);
+const REBASE: Action = local("source-control-rebasing", "source-control-rebase-failed");
+const SWITCH: Action = local("source-control-switching", "source-control-switch-failed");
 const CHECK_OUT: Action = Action {
     reaches_server: true,
     ..SWITCH
 };
-const CREATE_BRANCH: Action = Action {
-    doing: "source-control-switching",
-    failed: "source-control-create-branch-failed",
-    reaches_server: false,
-};
-const RENAME_BRANCH: Action = Action {
-    doing: "source-control-renaming",
-    failed: "source-control-rename-branch-failed",
-    reaches_server: false,
-};
-const DELETE_BRANCH: Action = Action {
-    doing: "source-control-deleting",
-    failed: "source-control-delete-branch-failed",
-    reaches_server: false,
-};
-const MERGE: Action = Action {
-    doing: "source-control-merging",
-    failed: "source-control-merge-failed",
-    reaches_server: false,
-};
-const FINISH_MERGE: Action = Action {
-    doing: "source-control-merging",
-    failed: "source-control-merge-finish-failed",
-    reaches_server: false,
-};
-const ABORT: Action = Action {
-    doing: "source-control-aborting",
-    failed: "source-control-abort-failed",
-    reaches_server: false,
-};
-const STASH: Action = Action {
-    doing: "source-control-stashing",
-    failed: "source-control-stash-failed",
-    reaches_server: false,
-};
-const APPLY_STASH: Action = Action {
-    doing: "source-control-applying-stash",
-    failed: "source-control-apply-stash-failed",
-    reaches_server: false,
-};
-const DROP_STASH: Action = Action {
-    doing: "source-control-deleting",
-    failed: "source-control-drop-stash-failed",
-    reaches_server: false,
-};
+const CREATE_BRANCH: Action = local(
+    "source-control-switching",
+    "source-control-create-branch-failed",
+);
+const RENAME_BRANCH: Action = local(
+    "source-control-renaming",
+    "source-control-rename-branch-failed",
+);
+const DELETE_BRANCH: Action = local(
+    "source-control-deleting",
+    "source-control-delete-branch-failed",
+);
+const MERGE: Action = local("source-control-merging", "source-control-merge-failed");
+const FINISH_MERGE: Action = local(
+    "source-control-merging",
+    "source-control-merge-finish-failed",
+);
+const ABORT: Action = local("source-control-aborting", "source-control-abort-failed");
+const STASH: Action = local("source-control-stashing", "source-control-stash-failed");
+const APPLY_STASH: Action = local(
+    "source-control-applying-stash",
+    "source-control-apply-stash-failed",
+);
+const DROP_STASH: Action = local(
+    "source-control-deleting",
+    "source-control-drop-stash-failed",
+);
 
 fn pick_stashed(
     files: Vec<(String, RequestedFile)>,
@@ -158,7 +112,6 @@ fn pick_stashed(
     }
 }
 
-/// A branch or tag picked in the side bar.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum PickedRef {
     Branch(String),
@@ -182,7 +135,6 @@ impl PickedRef {
     }
 }
 
-/// A changed Line or hunk of a file, picked in the Changes tab.
 #[derive(Clone)]
 pub(super) struct PickedPart {
     pub of: Arc<FileChange>,
@@ -192,7 +144,6 @@ pub(super) struct PickedPart {
 #[derive(Clone)]
 pub(super) enum ChosenPart {
     Line([usize; 1]),
-    /// A Line or another block of an `.hss` file.
     Block(HssDiffRow),
     Hunk([TextHunk; 1]),
 }
@@ -219,7 +170,6 @@ fn borrowed(paths: &[String]) -> Vec<&str> {
     paths.iter().map(String::as_str).collect()
 }
 
-/// Actions on one repository, by default the current one of the shell window `shell`.
 pub(crate) struct Actions<'a> {
     pub(super) source_control: &'a Entity<SourceControl>,
     pub(super) shell: WindowId,
@@ -422,7 +372,6 @@ impl<'a> Actions<'a> {
         Flow::start(self.within(), SWITCH, window, cx, work);
     }
 
-    /// Switches to the pull request's branch, after fetching it.
     pub fn check_out_pull_request(&self, request: RequestedBranch, window: &Window, cx: &mut App) {
         let work = async move |flow: &Flow, cx: &mut AsyncWindowContext| {
             keep_loose_commits(flow, cx).await?;
@@ -434,7 +383,6 @@ impl<'a> Actions<'a> {
         Flow::start(self.within(), CHECK_OUT, window, cx, work);
     }
 
-    /// Opens the tab of the current branch's pull request.
     pub fn open_pull_request(&self, window: &mut Window, cx: &mut App) {
         let found = self.current(cx).and_then(|repo| {
             let lists = pull_requests(cx)?.read(cx).lists(&repo.root)?;
@@ -494,7 +442,6 @@ impl<'a> Actions<'a> {
         .detach();
     }
 
-    /// The current repository's page at the Git site it came from.
     pub(super) fn site_page(&self, cx: &App) -> Option<String> {
         let remote = main_remote(self.current(cx)?.snapshot.as_ref()?)?;
         let hosts = self.source_control.read(cx).hosts()?;
@@ -527,7 +474,6 @@ impl<'a> Actions<'a> {
         Flow::start(self.within(), DISCARD, window, cx, work);
     }
 
-    /// Asks which branch to switch to, or for a new one.
     pub fn pick_branch(&self, window: &Window, cx: &mut App) {
         let Some(snapshot) = self.current(cx).and_then(|repo| repo.snapshot.as_ref()) else {
             return;
@@ -645,7 +591,6 @@ impl<'a> Actions<'a> {
         }
     }
 
-    /// Writes and stages a merged file, unless a tab has unsaved edits of it.
     pub fn finish_merge(
         &self,
         merge: Arc<FileMerge>,
@@ -726,7 +671,6 @@ impl<'a> Actions<'a> {
         Flow::start(self.within(), DROP_STASH, window, cx, work);
     }
 
-    /// Asks about the `.gitignore`, then makes the project folder a repository.
     pub fn start_repository(&self, window: &mut Window, cx: &mut App) {
         let Some(folder) = self
             .source_control
@@ -898,10 +842,8 @@ async fn keep_loose_commits(flow: &Flow, cx: &mut AsyncWindowContext) -> Result<
         .await
 }
 
-/// Which unsaved documents of the repository to ask about.
 enum Unsaved<'a> {
     All,
-    /// All, with a stash as another way.
     AllOrStash,
     In(&'a str),
 }

@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use hikari_os_hooks::{
     HANDOFF_ACK, HANDOFF_MAGIC, RawServerListener, SingleInstance, SingleInstanceLocation,
     SingleInstanceRequest, SingleInstanceRole, WindowRequest, connect_raw_client, encode_commit,
-    encode_options_request, encode_request, launch_files, save_handed_on, take_handed_on,
+    encode_options_request, encode_request, save_handed_on, take_handed_on,
 };
 
 const HELPER_BIN: &str = env!("CARGO_BIN_EXE_hikari-os-hooks-test-helper");
@@ -82,37 +82,19 @@ fn role_code(role: SingleInstanceRole) -> i32 {
     }
 }
 
-fn spawn_child(
-    loc: &SingleInstanceLocation,
-    mode: &str,
-    files: &[String],
-    token: &str,
-    window: WindowRequest,
-    pick_folder: bool,
-) -> Child {
-    let mut cmd = Command::new(HELPER_BIN);
-    cmd.args(files)
-        .env("HIKARI_SINGLE_INSTANCE_CHILD", mode)
-        .env("HIKARI_SINGLE_INSTANCE_SERVER", &loc.server)
-        .env("HIKARI_SINGLE_INSTANCE_LOCK", &loc.lock)
-        .env("HIKARI_SINGLE_INSTANCE_TOKEN", token)
-        .env("HIKARI_SINGLE_INSTANCE_WINDOW", (window as i32).to_string())
-        .env(
-            "HIKARI_SINGLE_INSTANCE_PICK_FOLDER",
-            if pick_folder { "1" } else { "0" },
-        )
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    cmd.spawn().expect("spawn single-instance helper")
-}
-
 fn send_and_accept(
     holder: &SingleInstance,
     loc: &SingleInstanceLocation,
     files: &[String],
     token: &str,
 ) -> (i32, Vec<SingleInstanceRequest>) {
-    let mut child = spawn_child(loc, "send", files, token, WindowRequest::Default, false);
+    let mut child = Command::new(HELPER_BIN)
+        .args(["single-instance-send", &loc.server, &loc.lock, token])
+        .args(files)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn single-instance helper");
     let received = wait_requests(holder, 1);
     let status = child.wait().expect("wait sender");
     (status.code().unwrap_or(-1), received)
@@ -131,24 +113,6 @@ fn wait_requests(holder: &SingleInstance, expected: usize) -> Vec<SingleInstance
     collected
 }
 
-fn file_url(path: &Path) -> String {
-    let raw = path.to_string_lossy().replace('\\', "/");
-    let mut encoded = String::new();
-    for b in raw.as_bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.' | b':' | b'~') {
-            encoded.push(*b as char);
-        } else {
-            use std::fmt::Write;
-            let _ = write!(&mut encoded, "%{b:02X}");
-        }
-    }
-    if encoded.starts_with('/') {
-        format!("file://{encoded}")
-    } else {
-        format!("file:///{encoded}")
-    }
-}
-
 fn wait_disconnected(client: &mut hikari_os_hooks::RawClientStream, timeout: Duration) -> bool {
     let deadline = Instant::now() + timeout;
     let mut buf = [0u8; 16];
@@ -165,47 +129,6 @@ fn wait_disconnected(client: &mut hikari_os_hooks::RawClientStream, timeout: Dur
         }
     }
     false
-}
-
-#[test]
-fn launch_files_keep_files_only() {
-    let dir = TempDir::new("keep-files");
-    let cwd = dir.join("work");
-    let abs = dir.join("abs").join("b.ass");
-    let accented = dir.join("ü").join("é.ass");
-    let args = vec![
-        "a.ass".to_owned(),
-        "--hikari-health=/x".to_owned(),
-        "--hikari-updated-from=0.1.0".to_owned(),
-        "sub/../c d.srt".to_owned(),
-        abs.to_string_lossy().into_owned(),
-        file_url(&accented),
-        String::new(),
-        "字幕.ass".to_owned(),
-    ];
-    let files = launch_files(&args, &cwd);
-    assert_eq!(
-        files,
-        vec![
-            cwd.join("a.ass").to_string_lossy().into_owned(),
-            cwd.join("c d.srt").to_string_lossy().into_owned(),
-            abs.to_string_lossy().into_owned(),
-            accented.to_string_lossy().into_owned(),
-            cwd.join("字幕.ass").to_string_lossy().into_owned(),
-        ]
-    );
-    assert!(launch_files(&["--version".to_owned()], &cwd).is_empty());
-}
-
-#[test]
-fn launch_files_decode_file_urls() {
-    let dir = TempDir::new("decode-urls");
-    let files = launch_files(
-        &["file:///tmp/a%20b/%E5%AD%97%E5%B9%95.ass".to_owned()],
-        dir.path(),
-    );
-    assert_eq!(files.len(), 1);
-    assert!(files[0].ends_with("a b/字幕.ass") || files[0].ends_with(r"a b\字幕.ass"));
 }
 
 #[test]
@@ -458,7 +381,7 @@ fn a_lower_integrity_start_hands_nothing_over() {
             SingleInstanceRole::Primary
         );
         let cmd_line = format!(
-            "\"{}\" single-instance-send \"{}\" \"{}\" \"{}\"",
+            "\"{}\" single-instance-send \"{}\" \"{}\" \"\" \"{}\"",
             HELPER_BIN,
             loc.server,
             loc.lock,

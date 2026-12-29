@@ -28,8 +28,6 @@ workspace-px = px
 
 workspace-panel = பலகம்
 
-workspace-swap-side-bars = பக்கப்பட்டிகளை இடமாற்று
-
 workspace-dock-floating-panels-to-lock = தளவமைப்பைப் பூட்ட மிதக்கும் பலகங்களைப் பொருத்தவும்
 
 workspace-lock-layout = தளவமைப்பைப் பூட்டு
@@ -94,21 +92,7 @@ workspace-it-was-written-by-a = இது புதிய பதிப்பா�
 
 workspace-its-format-is-not-known = இதன் வடிவம் அடையாளம் காணப்படவில்லை
 
-workspace-it-names-panels-from-a = இது புதிய பதிப்பின் பலகங்களைக் குறிப்பிடுகிறது
-
-workspace-it-was-made-with = இது { $arg1 } கொண்டு உருவாக்கப்பட்டது
-
-workspace-it-names-an-unknown-panel = இது தெரியாத பலகத்தைக் குறிப்பிடுகிறது ({ $arg1 })
-
 workspace-it-holds-no-layout = இதில் தளவமைப்பு எதுவும் இல்லை
-
-workspace-it-holds-no-classic-arrangement = இதில் “Classic” அமைப்பு இல்லை
-
-workspace-it-holds-more-windows-or = HikariSub இல் உள்ளதை விட அதிக சாளரங்கள் அல்லது பலகங்கள் இதில் உள்ளன
-
-workspace-it-puts-a-floating-panel = இது மிதக்கும் பலகத்தை இல்லாத சாளரத்தில் வைக்கிறது
-
-workspace-it-puts-a-panel-in = இது பலகத்தை இல்லாத சாளரத்தில் வைக்கிறது
 
 workspace-the-docking-engine-could-not = பொருத்தும் இயந்திரத்தால் இதை மீட்டமைக்க முடியவில்லை
 

@@ -344,10 +344,6 @@ impl ShortcutsPageView {
         &self.items
     }
 
-    pub fn capture_popup(&self) -> &Entity<HotkeyCapturePopup> {
-        &self.capture
-    }
-
     pub fn row_title(&self, row: &ShortcutEditorRow) -> String {
         self.names.shown(row.key, &row.name)
     }
@@ -1100,7 +1096,6 @@ mod tests {
     fn row(id: i32, window: HotkeyWindow) -> ShortcutEditorRow {
         ShortcutEditorRow {
             raw_index: 0,
-            shown_position: 0,
             text: String::new(),
             name: String::new(),
             accel: String::new(),

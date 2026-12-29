@@ -55,7 +55,6 @@ pub fn copy_coordinates_text(view: &VideoView, x: i32, y: i32) -> String {
     format!("{},{}", script.x as i32, script.y as i32)
 }
 
-/// Strips every `\(pos|move)[^\}]+` match matching legacy `CrosshairTool::putPosition`.
 fn strip_pos_move(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = String::with_capacity(text.len());
@@ -92,8 +91,6 @@ fn strip_pos_move(text: &str) -> String {
 pub struct CrosshairTool {
     coeff_x: f32,
     coeff_y: f32,
-    diff_x: i32,
-    diff_y: i32,
     vectors: [PointF; 4],
     cross_rect: IntRect,
     coords: String,
@@ -112,36 +109,10 @@ impl CrosshairTool {
         self.cross && self.on_video
     }
 
-    pub const fn cross_on(&self) -> bool {
-        self.cross
-    }
-
-    pub const fn on_video(&self) -> bool {
-        self.on_video
-    }
-
-    pub fn label(&self) -> &str {
-        &self.coords
-    }
-
-    pub const fn label_rect(&self) -> IntRect {
-        self.cross_rect
-    }
-
-    pub const fn lines(&self) -> &[PointF; 4] {
-        &self.vectors
-    }
-
-    pub const fn coefficients(&self) -> PointF {
-        PointF::new(self.coeff_x, self.coeff_y)
-    }
-
     fn compute_coefficients(&mut self, host: &dyn VisualHost) {
         let coeff = cross_coefficients(host.view());
         self.coeff_x = coeff.x;
         self.coeff_y = coeff.y;
-        self.diff_x = coeff.diff_x;
-        self.diff_y = coeff.diff_y;
     }
 
     fn draw_lines(&mut self, x: i32, y: i32, host: &dyn VisualHost) {

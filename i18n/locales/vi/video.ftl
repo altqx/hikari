@@ -52,8 +52,6 @@ video-pause = Tạm dừng
 
 video-play = Phát
 
-video-play-line = Phát dòng
-
 video-play-the-current-line = Phát dòng hiện tại
 
 video-stop = Dừng
@@ -75,8 +73,6 @@ video-all-files = Tất cả tệp (*)
 video-frame-e9268061 = khung hình { $arg1 } / { $arg2 }
 
 video-video-f9356318 = Video ({ $arg1 })
-
-video-keyframes-file-txt-pass-stats = Tệp khung hình chính (*.txt *.pass *.stats *.log)
 
 video-the-file-could-not-be = không thể đọc tệp
 
@@ -150,8 +146,6 @@ video-zoom-level = Mức thu phóng
 
 video-unload-video = Đóng video
 
-video-filters = Bộ lọc
-
 video-move-video-to-the-selected = Chuyển video tới dòng đã chọn
 
 video-after-moving-play = Sau khi chuyển, tự động phát
@@ -191,8 +185,6 @@ video-press-esc-to-exit-full = Nhấn Esc để thoát toàn màn hình
 video-seek-bar = Thanh tua
 
 video-no-line-at-this-time = Không có dòng nào tại thời điểm này
-
-video-video-time = Thời gian video, { $arg1 }
 
 video-leave-full-screen = Thoát toàn màn hình
 
@@ -258,8 +250,6 @@ video-cancel = Huỷ
 
 video-volume = Âm lượng
 
-video-cannot-change-ycbcr-matrix = Không thể đổi ma trận màu YCbCr
-
 video-invalid-keyframes-format = Định dạng tệp khung hình chính không hợp lệ
 
 video-indexing-error-occurred = Lỗi lập chỉ mục: { $arg1 }
@@ -278,15 +268,9 @@ video-invalid-fps-value = Giá trị FPS không hợp lệ.
 
 video-no-video-open = Chưa mở video
 
-video-opening-dummy-video = Đang mở video giả lập…
-
 video-indexing = Đang lập chỉ mục { $arg1 }…
 
 video-video-unavailable = Video không khả dụng: { $arg1 }
-
-video-frame-of-9ef0ff38 = Khung hình { $arg1 }/{ $arg2 }
-
-video-frame-of-f6f62625 = Khung hình { $arg1 }/{ $arg2 } · { $arg3 }
 
 video-none = Không có
 
@@ -309,10 +293,6 @@ video-frames = { $count } khung hình ({ $arg1 })
 video-unknown = Không rõ
 
 video-rgb-bit = RGB, { $arg1 }-bit
-
-video-greyscale-bit = Thang độ xám, { $arg1 }-bit
-
-video-yuv-bit-18df449a = YUV, { $arg1 }-bit
 
 video-yuv-bit-572a8a9f = YUV { $arg1 }, { $arg2 }-bit
 

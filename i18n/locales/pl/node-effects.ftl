@@ -108,8 +108,6 @@ node-effects-more-outputs =
 
 node-effects-fewer-outputs = Mniej wyjść
 
-node-effects-insert-a-node-here-d7b7673c = Wstaw tu węzeł
-
 node-effects-this-file-has-no-node = Ten plik nie ma jeszcze efektów węzłów
 
 node-effects-this-graph-can-t-be = Nie można odczytać tego grafu
@@ -435,8 +433,6 @@ node-effects-wrote-lines-in-on-the =
        *[other] Zapisano { $count } linijek w { $arg1 } w ostatnim uruchomieniu
     }
 
-node-effects-1-line = 1 linijka
-
 node-effects-lines =
     { $count ->
         [one] { $count } linijka
@@ -468,8 +464,6 @@ node-effects-no-preview-the-graph-has = Brak podglądu: graf ma problemy.
 node-effects-the-graph-writes-no-lines = Ten graf nie tworzy żadnych linijek dla linijki { $arg1 }.
 
 # Which karaoke lines the graph applies to: "24 karaoke lines, Default" or "24 karaoke lines, all styles"
-node-effects-1-karaoke-line = 1 linijka karaoke
-
 node-effects-karaoke-lines =
     { $count ->
         [one] { $count } linijka karaoke
@@ -516,8 +510,6 @@ node-effects-choose-all-8a2a5b8c = Wybierz wszystkie { $arg1 }
 node-effects-clear = Wyczyść
 
 node-effects-use-the-grid-s-selection = Użyj zaznaczenia z listy napisów
-
-node-effects-1-selected-line = 1 zaznaczona linijka
 
 node-effects-selected-lines =
     { $count ->
@@ -594,8 +586,6 @@ node-effects-sources-chosen-line-s =
 node-effects-the-file-changed-while-applying = Plik zmienił się podczas stosowania. Nic nie zostało zapisane.
 
 node-effects-apply-again = Zastosuj ponownie
-
-node-effects-apply-to-the-chosen-lines = Zastosuj do wybranych linijek
 
 node-effects-dismiss = Zamknij
 

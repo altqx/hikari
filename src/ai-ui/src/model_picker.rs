@@ -89,8 +89,6 @@ pub fn model_picker_texts(cx: &App) -> ModelPickerTexts {
     }
 }
 
-/// qt-final's `ModelPicker`: a searchable list of models under its control, or over it when there
-/// is more room there, kept inside the control's panel.
 pub struct ModelPickerView {
     items_for: ModelPickerItems,
     items: Vec<ModelPickerItem>,
@@ -169,13 +167,11 @@ impl ModelPickerView {
         }
     }
 
-    /// Shows that models are loading, under the search field.
     pub fn set_busy(&mut self, busy: bool, cx: &mut Context<Self>) {
         self.busy = busy;
         cx.notify();
     }
 
-    /// Updates the reasoning effort level shown in the picker footer when supported.
     pub fn set_effort(
         &mut self,
         effort: ReasoningEffort,
@@ -573,7 +569,6 @@ impl ModelPickerView {
             .into_any_element()
     }
 
-    /// The left edge, top edge and width, as `ModelPicker.qml` places it.
     fn placed(&self, height: f32, window: &Window) -> (f32, f32, f32) {
         let (control, within) = (self.control, self.within);
         let width = (f32::from(within.size.width) - 16.0).clamp(300.0, 400.0);

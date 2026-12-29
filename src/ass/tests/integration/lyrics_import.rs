@@ -4,7 +4,7 @@ use hikari_ass::Loaded;
 use hikari_ass::lyrics_import::{
     ImportedLyrics, LyricsEncoding, LyricsFormat, LyricsOptions, LyricsProblem, LyricsProblemKind,
     MAX_LYRICS_FILE_SIZE, MAX_TTML_DEPTH, evident_lyrics_encoding, import_lrc, import_lyrics,
-    import_ttml, is_lyrics_extension, lyrics_encrypted, lyrics_format_of, read_lyrics,
+    import_ttml, lyrics_encrypted, lyrics_format_of, read_lyrics,
 };
 use hikari_subtitle::{Document, LineVisibility, SubtitleFormat};
 
@@ -92,14 +92,6 @@ fn problem(kind: Kind, line: usize, excerpt: &str) -> LyricsProblem {
 
 fn read_ok(data: &[u8], format: LyricsFormat, options: LyricsOptions) -> ImportedLyrics {
     read_lyrics(data, format, options).unwrap_or_else(|err| panic!("unexpected error: {err:?}"))
-}
-
-#[test]
-fn extensions() {
-    assert!(is_lyrics_extension("lrc"));
-    assert!(is_lyrics_extension("ttml"));
-    assert!(!is_lyrics_extension("ass"));
-    assert!(!is_lyrics_extension("txt"));
 }
 
 #[test]
@@ -1784,8 +1776,6 @@ fn krc_and_qrc_are_lyrics_extensions() {
     assert_eq!(lyrics_format_of("lrc"), Some(LyricsFormat::Lrc));
     assert_eq!(lyrics_format_of("ttml"), Some(LyricsFormat::Ttml));
     assert_eq!(lyrics_format_of("srt"), None);
-    assert!(is_lyrics_extension("krc"));
-    assert!(is_lyrics_extension("qrc"));
 }
 
 #[test]

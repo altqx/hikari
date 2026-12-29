@@ -51,7 +51,6 @@ const PAIR_KANJI_TEXT: TypeRole = TypeRole::new(14.0, FontWeight::NORMAL);
 const TYPED_READING: TypeRole = TypeRole::new(11.0, FontWeight::BOLD);
 const KEYCAP: TypeRole = TypeRole::pixel_factor(0.8, FontWeight::BOLD);
 
-/// One shell window's timer for every document, which outlives its dialog as in qt-final.
 struct KanjiTimerModel {
     controller: KanjiTimerController,
     _workspace: Option<Subscription>,
@@ -168,9 +167,6 @@ fn saved_options(shell: WindowId, cx: &App) -> KanjiTimerOptions {
 }
 
 pub(super) fn open(shell: WindowId, cx: &mut App) {
-    if kit::raise_if_open(DIALOG_ID, shell, cx) {
-        return;
-    }
     kit::open_dialog(DIALOG_ID, false, shell, cx, move |window, cx| {
         KanjiTimerDialog::new(shell, window, cx)
     });
@@ -265,7 +261,6 @@ impl KanjiTimerDialog {
         cx.notify();
     }
 
-    /// The current group's reading, while its field shows.
     fn reading_in_field(&self, cx: &App) -> Option<String> {
         let controller = &self.model.read(cx).controller;
         if !controller.options().furigana {
@@ -301,7 +296,6 @@ impl KanjiTimerDialog {
         }
     }
 
-    /// Runs a command on the timer after taking a reading still being typed.
     fn act<R>(
         &mut self,
         window: &mut Window,
@@ -723,7 +717,6 @@ impl KanjiTimerDialog {
                 id,
                 Some(tr(cx, text)),
                 on,
-                true,
                 cx.listener(move |this: &mut Self, on: &bool, _, cx| {
                     this.set_option(setting, *on, cx);
                 }),
@@ -1480,7 +1473,6 @@ fn dictionary_note(text: SharedString, small: bool, p: &Palette, window: &Window
         .child(text)
 }
 
-/// Widens the window when a pair appears whose buttons need more room, as Qt's layout does.
 fn grow_window_to_fit(room: Rc<Cell<Pixels>>) -> impl IntoElement {
     canvas(
         move |bounds, window, cx| {
@@ -1647,10 +1639,6 @@ impl Focusable for KanjiTimerDialog {
 impl DialogBody for KanjiTimerDialog {
     fn title(&self, cx: &App) -> SharedString {
         tr(cx, "karaoke-kanji-timer")
-    }
-
-    fn natural_width(&self) -> f32 {
-        0.0
     }
 
     fn resizable(&self) -> bool {

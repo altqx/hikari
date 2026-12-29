@@ -166,8 +166,6 @@ search-failed-to-find-match-for = 無法比對正規運算式：{ $arg1 }
 
 search-cannot-back-up = 無法備份 { $arg1 }。
 
-search-cannot-open-file = 無法開啟檔案 { $arg1 }。
-
 search-cannot-write-file-it-was = 無法寫入 { $arg1 }；檔案維持不變。
 
 search-file-has-bytes-it-would-lose = 無法在 { $arg1 } 中取代：部分位元組無法安全解碼並寫回，檔案維持不變。
@@ -175,5 +173,3 @@ search-file-has-bytes-it-would-lose = 無法在 { $arg1 } 中取代：部分位�
 search-file-saved-as-utf-8 = 已將 { $arg1 } 儲存為 UTF-8，因為原始編碼無法容納新文字。
 
 search-lines-locked = 已略過 { $arg1 } 中屬於卡拉OK 區塊的字幕列：{ $arg2 }
-
-search-could-not-be-restored-its = 無法還原 { $arg1 }；其備份位於 { $arg2 }。

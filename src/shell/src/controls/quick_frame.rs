@@ -43,7 +43,6 @@ struct OpenInputHandle(Option<OpenInput>);
 
 impl Global for OpenInputHandle {}
 
-/// Cancels the quick pick or input box open in this window, as `view` opens in its place.
 pub(super) fn replace_open<V: 'static>(
     view: &Entity<V>,
     field: FocusHandle,
@@ -74,7 +73,6 @@ pub(super) fn forget_open(view: EntityId, cx: &mut App) {
     open.take_if(|open| open.view == view);
 }
 
-/// Whether a quick pick or input box is open in `window`. The keys are for it until it closes.
 pub(crate) fn quick_input_is_open(window: WindowId, cx: &App) -> bool {
     open_input_in(window, cx).is_some()
 }
@@ -84,7 +82,6 @@ fn open_input_in(window: WindowId, cx: &App) -> Option<&OpenInput> {
     open.filter(|open| open.window.window_id() == window)
 }
 
-/// The field of the open quick pick or input box while the keys would go to the panels behind it.
 fn field_without_keys(window: &Window, cx: &App) -> Option<FocusHandle> {
     let id = window.window_handle().window_id();
     let open = open_input_in(id, cx)?;
@@ -94,7 +91,6 @@ fn field_without_keys(window: &Window, cx: &App) -> Option<FocusHandle> {
     (is_behind && !is_covered).then(|| open.field.clone())
 }
 
-/// Takes the focus back from the panels. For each frame that shows an open quick pick or input box.
 pub(super) fn keep_focus(window: &mut Window, cx: &mut App) {
     window.defer(cx, |window, cx| {
         if window.is_window_active()
@@ -105,7 +101,6 @@ pub(super) fn keep_focus(window: &mut Window, cx: &mut App) {
     });
 }
 
-/// Sends a key that would go to the panels behind an open quick pick or input box to its field.
 pub(crate) fn give_key_to_quick_input(ks: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
     if ks.is_modifier_key() {
         return false;

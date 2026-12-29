@@ -50,12 +50,6 @@ hotkeys-quick-fix = 快速修正
 
 hotkeys-repeat-last-ai-action = 重複上次 AI 動作
 
-hotkeys-this-shortcut-already-exists-for = 此快速鍵已指派給「{ $arg1 }」。
-
-hotkeys-this-shortcut-already-exists-in-ac18e018 = 此快速鍵在其他視窗中已指派給「{ $arg1 }」。
-
-hotkeys-this-shortcut-already-exists-in-4ef15eff = 此快速鍵在另一個視窗中已指派給「{ $arg1 }」。
-
 hotkeys-exit = 結束
 
 hotkeys-the-shortcut-of-view-all = 已移除「檢視全部」的快速鍵 { $arg1 }。舊檢視模式已停用，請改用版面配置切換器。
@@ -1083,8 +1077,6 @@ hotkeys-group-visual-tools = 視覺化工具
 hotkeys-group-vector-clip-tools = 向量裁切工具
 
 hotkeys-group-navigation = 導覽
-
-hotkeys-group-macros-and-plugins = 巨集與外掛程式
 
 hotkeys-increase-text-size = 放大文字大小
 

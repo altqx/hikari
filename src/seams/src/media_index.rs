@@ -50,8 +50,4 @@ impl MediaIndex {
     pub fn file(&self) -> &Path {
         &self.file.path
     }
-
-    pub fn is_temporary(&self) -> bool {
-        self.file.is_temporary
-    }
 }

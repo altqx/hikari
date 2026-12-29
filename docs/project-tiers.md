@@ -1,6 +1,6 @@
 # Project tiers
 
-A Project ([ADR 0030](adr/0030-open-a-folder-as-a-project.md)) can keep its own copy of shared things in its `.hikari/` folder, beside the user folder's copy. Each shared thing is a **tier store**, and each store combines its two tiers by one rule. The stores are listed in `tierStores()` (`src/application/tiers.cpp`).
+A Project ([ADR 0030](adr/0030-open-a-folder-as-a-project.md)) can keep its own copy of shared things in its `.hikari/` folder, beside the user folder's copy. Each shared thing is a **tier store**, and each store combines its two tiers by one rule.
 
 ## The three rules
 

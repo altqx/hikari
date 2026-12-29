@@ -172,7 +172,6 @@ fn an_applied_change_waits_per_line_and_undo_restores_the_exact_line() {
     });
     assert_eq!(f.review.changes(DOC).len(), 1);
     assert_eq!(f.review.changes(DOC)[0].name, "Shortened 2 Lines");
-    assert_eq!(f.review.pending_lines(DOC, &f.sessions.session), 2);
 
     let pending = f.review.pending(DOC, &f.sessions.session);
     assert_eq!(pending.len(), 2);
@@ -198,7 +197,7 @@ fn an_applied_change_waits_per_line_and_undo_restores_the_exact_line() {
         b"Undo AI change to Line 2"
     );
     assert_eq!(line(&f.sessions.session, f.l3).text, b"3");
-    assert_eq!(f.review.pending_lines(DOC, &f.sessions.session), 1);
+    assert_eq!(f.review.pending(DOC, &f.sessions.session).len(), 1);
 }
 
 #[test]
@@ -285,7 +284,7 @@ fn a_line_back_from_an_undone_deletion_keeps_its_earlier_changes_in_review() {
         texts(&f.sessions.session),
         [&b"one"[..], b"2", b"three", b"4"]
     );
-    assert_eq!(f.review.pending_lines(DOC, &f.sessions.session), 2);
+    assert_eq!(f.review.pending(DOC, &f.sessions.session).len(), 2);
 
     assert_eq!(f.review.restore(first, &mut f.sessions, false), Ok(1));
     assert_eq!(
@@ -305,7 +304,6 @@ fn style_and_script_info_changes_are_items_too() {
     });
     let pending = f.review.pending(DOC, &f.sessions.session);
     assert_eq!(pending.len(), 2);
-    assert_eq!(f.review.pending_lines(DOC, &f.sessions.session), 0);
     assert_eq!(
         f.review
             .undo(DOC, &mut f.sessions.session, ReviewTarget::default(), false),

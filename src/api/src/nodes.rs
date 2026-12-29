@@ -1,114 +1,55 @@
-use std::sync::{Mutex, OnceLock};
-
 use hikari_node_effects::{
-    GraphProblem, PortSpec, node_catalogue as engine_node_catalogue, node_fields_schema,
-    port_type_name,
+    GraphProblem, NodeSpec, PortSpec, node_catalogue, node_fields_schema, port_type_name,
 };
 use serde_json::{Map, Value, json};
 
 use crate::ordered_json::OrderedJson;
 use crate::registry::ApiResult;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct NodePort {
-    pub name: String,
-    pub port_type: String,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct NodeType {
-    pub id: String,
-    pub category: String,
-    pub summary: String,
-    pub inputs: Vec<NodePort>,
-    pub outputs: Vec<NodePort>,
-    pub params: Value,
-    pub since: i64,
-}
-
-pub struct NodeCatalogue {
-    types: Vec<NodeType>,
-}
-
-impl NodeCatalogue {
-    pub fn add(&mut self, node: NodeType) -> bool {
-        if self.types.iter().any(|known| known.id == node.id) {
-            return false;
-        }
-        self.types.push(node);
-        true
-    }
-
-    pub fn types(&self) -> &[NodeType] {
-        &self.types
-    }
-
-    pub fn to_json(&self, category: Option<&str>) -> Vec<Value> {
-        self.types
-            .iter()
-            .filter(|t| category.is_none_or(|c| t.category == c))
-            .map(node_type_to_json)
-            .collect()
-    }
-
-    pub fn to_ordered_json(&self) -> OrderedJson {
-        OrderedJson::Array(self.types.iter().map(node_type_to_ordered_json).collect())
-    }
-}
-
-fn ports_from_specs(specs: &[PortSpec]) -> Vec<NodePort> {
-    specs
-        .iter()
-        .map(|p| NodePort {
-            name: p.name.clone(),
-            port_type: port_type_name(p.port_type).to_owned(),
-        })
-        .collect()
-}
-
-fn engine_nodes() -> NodeCatalogue {
-    let mut catalogue = NodeCatalogue { types: Vec::new() };
-    for spec in engine_node_catalogue() {
-        catalogue.add(NodeType {
-            id: spec.id.clone(),
-            category: spec.category.clone(),
-            summary: spec.summary.clone(),
-            inputs: ports_from_specs(&spec.inputs),
-            outputs: ports_from_specs(&spec.outputs),
-            params: node_fields_schema(spec),
-            since: i64::from(spec.since),
-        });
-    }
-    catalogue
-}
-
-fn ports_to_json(ports: &[NodePort]) -> Value {
+fn ports_to_json(ports: &[PortSpec]) -> Value {
     Value::Array(
         ports
             .iter()
             .map(|p| {
                 json!({
                     "name": p.name,
-                    "type": p.port_type,
+                    "type": port_type_name(p.port_type),
                 })
             })
             .collect(),
     )
 }
 
-fn node_type_to_json(node: &NodeType) -> Value {
+fn ports_to_ordered_json(ports: &[PortSpec]) -> OrderedJson {
+    OrderedJson::Array(
+        ports
+            .iter()
+            .map(|p| {
+                OrderedJson::Object(vec![
+                    ("name".to_owned(), OrderedJson::String(p.name.clone())),
+                    (
+                        "type".to_owned(),
+                        OrderedJson::String(port_type_name(p.port_type).to_owned()),
+                    ),
+                ])
+            })
+            .collect(),
+    )
+}
+
+fn node_to_json(node: &NodeSpec) -> Value {
     json!({
         "id": node.id,
         "category": node.category,
         "summary": node.summary,
         "inputs": ports_to_json(&node.inputs),
         "outputs": ports_to_json(&node.outputs),
-        "params": node.params,
+        "params": node_fields_schema(node),
         "since": node.since,
     })
 }
 
-fn node_type_to_ordered_json(node: &NodeType) -> OrderedJson {
+fn node_to_ordered_json(node: &NodeSpec) -> OrderedJson {
     OrderedJson::Object(vec![
         ("id".to_owned(), OrderedJson::String(node.id.clone())),
         (
@@ -119,42 +60,18 @@ fn node_type_to_ordered_json(node: &NodeType) -> OrderedJson {
             "summary".to_owned(),
             OrderedJson::String(node.summary.clone()),
         ),
+        ("inputs".to_owned(), ports_to_ordered_json(&node.inputs)),
+        ("outputs".to_owned(), ports_to_ordered_json(&node.outputs)),
         (
-            "inputs".to_owned(),
-            OrderedJson::Array(
-                node.inputs
-                    .iter()
-                    .map(|p| {
-                        OrderedJson::Object(vec![
-                            ("name".to_owned(), OrderedJson::String(p.name.clone())),
-                            ("type".to_owned(), OrderedJson::String(p.port_type.clone())),
-                        ])
-                    })
-                    .collect(),
-            ),
+            "params".to_owned(),
+            OrderedJson::from_value(&node_fields_schema(node)),
         ),
-        (
-            "outputs".to_owned(),
-            OrderedJson::Array(
-                node.outputs
-                    .iter()
-                    .map(|p| {
-                        OrderedJson::Object(vec![
-                            ("name".to_owned(), OrderedJson::String(p.name.clone())),
-                            ("type".to_owned(), OrderedJson::String(p.port_type.clone())),
-                        ])
-                    })
-                    .collect(),
-            ),
-        ),
-        ("params".to_owned(), OrderedJson::from_value(&node.params)),
-        ("since".to_owned(), OrderedJson::Int(node.since)),
+        ("since".to_owned(), OrderedJson::Int(i64::from(node.since))),
     ])
 }
 
-pub fn node_catalogue() -> &'static Mutex<NodeCatalogue> {
-    static CATALOGUE: OnceLock<Mutex<NodeCatalogue>> = OnceLock::new();
-    CATALOGUE.get_or_init(|| Mutex::new(engine_nodes()))
+pub(crate) fn nodes_to_ordered_json() -> OrderedJson {
+    OrderedJson::Array(node_catalogue().iter().map(node_to_ordered_json).collect())
 }
 
 pub(crate) fn problems_json(problems: &[GraphProblem]) -> Value {
@@ -178,10 +95,11 @@ pub(crate) fn problems_json(problems: &[GraphProblem]) -> Value {
 
 pub(crate) fn op_nodes_catalogue(params: &Value) -> ApiResult {
     let category = params.get("category").and_then(Value::as_str);
-    let nodes = node_catalogue()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .to_json(category);
+    let nodes: Vec<Value> = node_catalogue()
+        .iter()
+        .filter(|node| category.is_none_or(|c| node.category == c))
+        .map(node_to_json)
+        .collect();
     Ok(json!({ "nodes": nodes }))
 }
 
@@ -204,7 +122,7 @@ mod tests {
     fn nodes_catalogue_matches_engine_and_includes_textures_image_defaults() {
         let out = op_nodes_catalogue(&json!({})).expect("catalogue");
         let nodes = out["nodes"].as_array().expect("nodes array");
-        let engine = engine_node_catalogue();
+        let engine = node_catalogue();
         assert_eq!(nodes.len(), engine.len());
         let img = nodes
             .iter()

@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 use std::cell::Cell;
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -31,7 +31,7 @@ use crate::dynamic_menu::fill_open_submenus;
 use crate::guide::{GuideSurface, has_guide_page, open_guide};
 use crate::i18n_layout::LocaleDirectionExt as _;
 use crate::key_router::is_user_guide_key;
-use crate::keymap::{Keymap, KeymapHandle, open_shortcut_gesture};
+use crate::keymap::{Keymap, KeymapHandle};
 use crate::menu_bar::{MenuItem, RenderedMenuRow};
 use crate::menu_help::clear_menu_help;
 use crate::menu_hosts::register_context_menu;
@@ -49,7 +49,7 @@ use crate::seams_adapters::{SettingsHandle, ToastHandle};
 use crate::shell_windows::{
     active_shell_window, is_shell_window_open, next_shell_window, shell_window_of,
 };
-use crate::theme_bridge::{active_theme, colour_to_rgba};
+use crate::theme_bridge::active_theme;
 use crate::window_frame::{FrameMode, frame_mode, granted_frame, is_wayland, resize_edges};
 
 pub const MAX_TOASTS: usize = 3;
@@ -57,410 +57,6 @@ pub const MAX_TOASTS: usize = 3;
 pub const TOAST_FADE_AFTER: Duration = Duration::from_millis(5_000);
 const HELD_FADE_CHECK: Duration = Duration::from_millis(500);
 const TOAST_WIDTH: f32 = 360.0;
-pub const MAX_DIALOG_MEMORY: usize = 256;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DialogValueType {
-    None,
-    Text,
-    Integer,
-    Number,
-    Boolean,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum DialogValue {
-    Empty,
-    Text(String),
-    Integer(i32),
-    Number(f64),
-    Boolean(bool),
-}
-
-pub fn dialog_value_type(kind: &str) -> DialogValueType {
-    match kind {
-        "edit" | "textbox" | "dropdown" | "color" | "coloralpha" | "alpha" => DialogValueType::Text,
-        "intedit" => DialogValueType::Integer,
-        "floatedit" => DialogValueType::Number,
-        "checkbox" => DialogValueType::Boolean,
-        _ => DialogValueType::None,
-    }
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct DialogControl {
-    pub kind: String,
-    pub name: String,
-    pub x: i32,
-    pub y: i32,
-    pub width: i32,
-    pub height: i32,
-    pub items: Vec<String>,
-    pub label: String,
-    pub hint: String,
-    pub int_min: i32,
-    pub int_max: i32,
-    pub number_min: f64,
-    pub number_max: f64,
-    pub initial: DialogValue,
-}
-
-impl Default for DialogControl {
-    fn default() -> Self {
-        Self {
-            kind: String::new(),
-            name: String::new(),
-            x: 0,
-            y: 0,
-            width: 1,
-            height: 1,
-            items: Vec::new(),
-            label: String::new(),
-            hint: String::new(),
-            int_min: i32::MIN,
-            int_max: i32::MAX,
-            number_min: f64::NEG_INFINITY,
-            number_max: f64::INFINITY,
-            initial: DialogValue::Empty,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct DialogRequest {
-    pub controls: Vec<DialogControl>,
-    pub buttons: Vec<String>,
-    pub button_ids: Vec<String>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct DialogResult {
-    pub pressed: i32,
-    pub values: Vec<DialogValue>,
-}
-
-pub type NamedDialogValues = BTreeMap<String, DialogValue>;
-
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct LastDialogAnswer {
-    pub initial: NamedDialogValues,
-    pub answer: NamedDialogValues,
-    pub pressed: i32,
-}
-
-pub fn initial_dialog_result(request: &DialogRequest) -> DialogResult {
-    DialogResult {
-        pressed: -1,
-        values: request.controls.iter().map(|c| c.initial.clone()).collect(),
-    }
-}
-
-pub fn same_dialog(a: &DialogRequest, b: &DialogRequest) -> bool {
-    a.controls.len() == b.controls.len()
-        && a.buttons == b.buttons
-        && a.button_ids == b.button_ids
-        && a.controls.iter().zip(&b.controls).all(|(x, y)| {
-            x.kind == y.kind
-                && x.name == y.name
-                && x.x == y.x
-                && x.y == y.y
-                && x.width == y.width
-                && x.height == y.height
-                && x.items == y.items
-                && x.label == y.label
-                && x.hint == y.hint
-        })
-}
-
-pub fn is_question(request: &DialogRequest) -> bool {
-    request
-        .controls
-        .iter()
-        .all(|c| dialog_value_type(&c.kind) == DialogValueType::None)
-}
-
-pub fn cancel_answer(request: &DialogRequest, pressed: i32) -> bool {
-    if pressed < 0 {
-        return true;
-    }
-    if request.buttons.is_empty() {
-        return pressed == 1;
-    }
-    let idx = pressed as usize;
-    request.button_ids.get(idx).is_some_and(|id| id == "cancel")
-}
-
-pub fn accepted_dialog_value(control: &DialogControl, value: &DialogValue) -> Option<DialogValue> {
-    match dialog_value_type(&control.kind) {
-        DialogValueType::None => None,
-        DialogValueType::Text => {
-            let DialogValue::Text(s) = value else {
-                return None;
-            };
-            if control.kind == "dropdown" && !control.items.iter().any(|item| item == s) {
-                return None;
-            }
-            Some(DialogValue::Text(s.clone()))
-        }
-        DialogValueType::Integer => {
-            let raw = match value {
-                DialogValue::Integer(i) => *i,
-                DialogValue::Number(d)
-                    if d.is_finite()
-                        && d.trunc() == *d
-                        && *d >= f64::from(i32::MIN)
-                        && *d <= f64::from(i32::MAX) =>
-                {
-                    *d as i32
-                }
-                _ => return None,
-            };
-            Some(DialogValue::Integer(
-                raw.clamp(control.int_min, control.int_max),
-            ))
-        }
-        DialogValueType::Number => {
-            let raw = match value {
-                DialogValue::Number(d) if d.is_finite() => *d,
-                DialogValue::Integer(i) => f64::from(*i),
-                _ => return None,
-            };
-            Some(DialogValue::Number(
-                raw.clamp(control.number_min, control.number_max),
-            ))
-        }
-        DialogValueType::Boolean => match value {
-            DialogValue::Boolean(b) => Some(DialogValue::Boolean(*b)),
-            _ => None,
-        },
-    }
-}
-
-pub fn replayed_answer(request: &DialogRequest, recorded: &DialogResult) -> DialogResult {
-    let mut out = initial_dialog_result(request);
-    out.pressed = recorded.pressed;
-    for (i, control) in request.controls.iter().enumerate() {
-        if let Some(rec) = recorded.values.get(i)
-            && let Some(accepted) = accepted_dialog_value(control, rec)
-        {
-            out.values[i] = accepted;
-        }
-    }
-    out
-}
-
-pub fn named_dialog_values(request: &DialogRequest, result: &DialogResult) -> NamedDialogValues {
-    let mut out = NamedDialogValues::new();
-    for (i, control) in request.controls.iter().enumerate() {
-        let Some(value) = result.values.get(i) else {
-            continue;
-        };
-        if control.name.is_empty()
-            || dialog_value_type(&control.kind) == DialogValueType::None
-            || matches!(value, DialogValue::Empty)
-        {
-            continue;
-        }
-        out.insert(control.name.clone(), value.clone());
-    }
-    out
-}
-
-pub fn filled_by_name(
-    request: &DialogRequest,
-    mut base: DialogResult,
-    values: &NamedDialogValues,
-) -> DialogResult {
-    base.values
-        .resize(request.controls.len(), DialogValue::Empty);
-    for (i, control) in request.controls.iter().enumerate() {
-        if control.name.is_empty() {
-            continue;
-        }
-        if let Some(val) = values.get(&control.name)
-            && let Some(accepted) = accepted_dialog_value(control, val)
-        {
-            base.values[i] = accepted;
-        }
-    }
-    base
-}
-
-pub fn last_dialog_answer(request: &DialogRequest, answer: &DialogResult) -> LastDialogAnswer {
-    LastDialogAnswer {
-        initial: named_dialog_values(request, &initial_dialog_result(request)),
-        answer: named_dialog_values(request, answer),
-        pressed: answer.pressed,
-    }
-}
-
-/// Prefills only fields whose initial default matches the previous run so script-supplied dynamic defaults aren't clobbered.
-pub fn safe_prefill(request: &DialogRequest, last: &LastDialogAnswer) -> DialogResult {
-    let mut out = initial_dialog_result(request);
-    for (i, control) in request.controls.iter().enumerate() {
-        if control.name.is_empty() {
-            continue;
-        }
-        let Some(prev_init) = last.initial.get(&control.name) else {
-            continue;
-        };
-        if prev_init != &out.values[i] {
-            continue;
-        }
-        if let Some(prev_ans) = last.answer.get(&control.name)
-            && let Some(accepted) = accepted_dialog_value(control, prev_ans)
-        {
-            out.values[i] = accepted;
-        }
-    }
-    out
-}
-
-/// Remembers prior dialog answers keyed by dialog identifier (bounded to [`MAX_DIALOG_MEMORY`]).
-#[derive(Debug)]
-pub struct DialogMemoryStore {
-    answers: HashMap<String, LastDialogAnswer>,
-    order: VecDeque<String>,
-    fill_last_answers: bool,
-}
-
-impl Default for DialogMemoryStore {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl Global for DialogMemoryStore {}
-
-fn dialog_value_from_json(value: &JsonValue) -> DialogValue {
-    match value {
-        JsonValue::Null => DialogValue::Empty,
-        JsonValue::Bool(b) => DialogValue::Boolean(*b),
-        JsonValue::Number(n) => {
-            if let Some(i) = n.as_i64()
-                && let Ok(i32_val) = i32::try_from(i)
-            {
-                DialogValue::Integer(i32_val)
-            } else {
-                DialogValue::Number(n.as_f64().unwrap_or(0.0))
-            }
-        }
-        JsonValue::String(s) => DialogValue::Text(s.clone()),
-        other => DialogValue::Text(other.to_string()),
-    }
-}
-
-fn named_values_from_json(value: Option<&JsonValue>) -> NamedDialogValues {
-    let mut out = NamedDialogValues::new();
-    let Some(JsonValue::Object(map)) = value else {
-        return out;
-    };
-    for (k, v) in map {
-        out.insert(k.clone(), dialog_value_from_json(v));
-    }
-    out
-}
-
-impl DialogMemoryStore {
-    pub fn new() -> Self {
-        Self {
-            answers: HashMap::new(),
-            order: VecDeque::new(),
-            fill_last_answers: true,
-        }
-    }
-
-    pub fn fill_last_answers(&self) -> bool {
-        self.fill_last_answers
-    }
-
-    pub fn set_fill_last_answers(&mut self, enabled: bool) {
-        self.fill_last_answers = enabled;
-    }
-
-    pub fn clear(&mut self) {
-        self.answers.clear();
-        self.order.clear();
-    }
-
-    /// Replaces stored dialog answers from `automation.dialogAnswers` setting rows (`"<key>\t<json>"`).
-    pub fn load_setting_rows(&mut self, rows: &[String]) {
-        self.clear();
-        for row in rows {
-            let Some((key, raw_json)) = row.split_once('\t') else {
-                continue;
-            };
-            if key.is_empty() {
-                continue;
-            }
-            let Ok(JsonValue::Object(obj)) = serde_json::from_str::<JsonValue>(raw_json) else {
-                continue;
-            };
-            let initial = named_values_from_json(obj.get("sent"));
-            let answer = named_values_from_json(obj.get("answered"));
-            let pressed = obj.get("button").and_then(|v| v.as_i64()).unwrap_or(-1) as i32;
-            if self.answers.len() >= MAX_DIALOG_MEMORY {
-                break;
-            }
-            let id = key.to_owned();
-            if self.answers.contains_key(&id) {
-                self.order.retain(|k| k != &id);
-            }
-            self.order.push_back(id.clone());
-            self.answers.insert(
-                id,
-                LastDialogAnswer {
-                    initial,
-                    answer,
-                    pressed,
-                },
-            );
-        }
-    }
-
-    pub fn len(&self) -> usize {
-        self.answers.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.answers.is_empty()
-    }
-
-    pub fn record(
-        &mut self,
-        dialog_id: impl Into<String>,
-        request: &DialogRequest,
-        answer: &DialogResult,
-    ) {
-        if cancel_answer(request, answer.pressed) || is_question(request) {
-            return;
-        }
-        let id = dialog_id.into();
-        if self.answers.contains_key(&id) {
-            self.order.retain(|k| k != &id);
-        } else {
-            while self.answers.len() >= MAX_DIALOG_MEMORY {
-                if let Some(oldest) = self.order.pop_front() {
-                    self.answers.remove(&oldest);
-                } else {
-                    break;
-                }
-            }
-        }
-        self.order.push_back(id.clone());
-        self.answers.insert(id, last_dialog_answer(request, answer));
-    }
-
-    pub fn prefill(&self, dialog_id: &str, request: &DialogRequest) -> DialogResult {
-        if !self.fill_last_answers {
-            return initial_dialog_result(request);
-        }
-        match self.answers.get(dialog_id) {
-            Some(last) => safe_prefill(request, last),
-            None => initial_dialog_result(request),
-        }
-    }
-}
 
 /// Qt's `DialogButtonBox` roles: Primary = Accept, Secondary = Action, Danger = Destructive,
 /// Cancel = Reject. The footer orders buttons by role the way qt-final did on the platform,
@@ -690,12 +286,6 @@ impl DialogSpec {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DialogHostEvent {
-    Opened(String),
-    Closed { id: String, button: Option<String> },
-}
-
 /// How far a dialog blocks other windows, as qt-final's `Window.modality`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Modality {
@@ -816,7 +406,7 @@ enum DialogBody {
 }
 
 /// The DialogWindow properties every kind of dialog has.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 struct DialogFacts {
     dialog_id: String,
     modality: Modality,
@@ -865,14 +455,8 @@ impl OpenDialog {
             DialogBody::Spec { spec, .. } => DialogFacts {
                 dialog_id: spec.id.clone(),
                 modality: Modality::Window,
-                resizable: false,
                 closable: spec.dismissible_with_escape,
-                flush: false,
-                footer_rule: false,
-                footer_margin: None,
-                smallest_width: None,
-                smallest_height: None,
-                shrink: Size::default(),
+                ..DialogFacts::default()
             },
             DialogBody::View { spec, .. } => DialogFacts {
                 dialog_id: spec.dialog_id.clone(),
@@ -1022,14 +606,11 @@ pub struct DialogHost {
     i18n: Entity<I18nEntity>,
     stack: Vec<OpenDialog>,
     next_serial: u64,
-    hidden_questions: BTreeSet<String>,
     window_id: Option<WindowId>,
     opener: Option<AnyWindowHandle>,
     last_card_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     _i18n_sub: Option<Subscription>,
 }
-
-impl EventEmitter<DialogHostEvent> for DialogHost {}
 
 impl DialogHost {
     pub fn new(i18n: Entity<I18nEntity>) -> Self {
@@ -1037,7 +618,6 @@ impl DialogHost {
             i18n,
             stack: Vec::new(),
             next_serial: 0,
-            hidden_questions: BTreeSet::new(),
             window_id: None,
             opener: None,
             last_card_bounds: Rc::new(Cell::new(None)),
@@ -1048,31 +628,6 @@ impl DialogHost {
     /// The natural size of the last dialog opened, which its window takes.
     pub fn last_card_bounds(&self) -> Option<Bounds<Pixels>> {
         self.last_card_bounds.get()
-    }
-
-    pub fn set_hidden_questions(
-        &mut self,
-        ids: impl IntoIterator<Item = String>,
-        cx: &mut Context<Self>,
-    ) {
-        self.hidden_questions = ids.into_iter().filter(|id| !id.is_empty()).collect();
-        cx.notify();
-    }
-
-    pub fn is_question_hidden(&self, id: &str, cx: &gpui::App) -> bool {
-        self.hidden_questions.contains(id)
-            || cx
-                .try_global::<ShellPreferences>()
-                .is_some_and(|prefs| prefs.is_question_hidden(id))
-    }
-
-    /// Opens `spec` unless its ID is hidden by `notices.hiddenQuestions`.
-    pub fn open_question(&mut self, spec: DialogSpec, cx: &mut Context<Self>) -> bool {
-        if self.is_question_hidden(&spec.id, cx) {
-            return false;
-        }
-        self.open(spec, cx);
-        true
     }
 
     pub fn bind_window(&mut self, window_id: WindowId) {
@@ -1123,9 +678,7 @@ impl DialogHost {
             focus: cx.focus_handle(),
             focus_pending: true,
         };
-        let id = dialog.id().to_owned();
         self.stack.push(dialog);
-        cx.emit(DialogHostEvent::Opened(id));
         cx.notify();
         self.next_serial
     }
@@ -1163,26 +716,21 @@ impl DialogHost {
             return false;
         }
         let dialog = self.stack.remove(index);
-        let id = dialog.id().to_owned();
         if let Some(window) = dialog.window {
             let back = self.stack.last().and_then(|d| d.window).or(self.opener);
             close_dialog_window(window, back, &dialog.facts().dialog_id, cx);
         }
-        let button = match (dialog.body, outcome) {
-            (DialogBody::Spec { mut spec, .. }, Outcome::Button(button)) => {
+        match dialog.body {
+            DialogBody::Spec { mut spec, .. } => {
+                let button = match outcome {
+                    Outcome::Button(button) => button,
+                    Outcome::Accept | Outcome::Reject => None,
+                };
                 if let Some(cb) = spec.on_close.take() {
-                    let button = button.clone();
                     cx.defer(move |cx| cb(button.as_deref(), cx));
                 }
-                button
             }
-            (DialogBody::Spec { mut spec, .. }, Outcome::Accept | Outcome::Reject) => {
-                if let Some(cb) = spec.on_close.take() {
-                    cx.defer(move |cx| cb(None, cx));
-                }
-                None
-            }
-            (DialogBody::View { spec, .. }, outcome) => {
+            DialogBody::View { spec, .. } => {
                 let action = match outcome {
                     Outcome::Accept => spec.on_accept,
                     Outcome::Reject | Outcome::Button(None) => spec.on_reject,
@@ -1193,10 +741,8 @@ impl DialogHost {
                         opener.update(cx, |_, window, cx| action(window, cx)).ok();
                     });
                 }
-                None
             }
-        };
-        cx.emit(DialogHostEvent::Closed { id, button });
+        }
         cx.notify();
         true
     }
@@ -1776,16 +1322,9 @@ pub(crate) fn message_window_options(
     cx: &gpui::App,
 ) -> WindowOptions {
     let facts = DialogFacts {
-        dialog_id: String::new(),
         modality: Modality::Window,
-        resizable: false,
         closable: true,
-        flush: false,
-        footer_rule: false,
-        footer_margin: None,
-        smallest_width: None,
-        smallest_height: None,
-        shrink: Size::default(),
+        ..DialogFacts::default()
     };
     dialog_window_options(&place_dialog(&facts, measured, cx), &facts, frame, title)
 }
@@ -1909,177 +1448,6 @@ impl Render for DialogHost {
             }
             _ => layer,
         }
-    }
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum SheetSide {
-    Left,
-    #[default]
-    Right,
-    Bottom,
-}
-
-pub struct SheetSpec {
-    pub id: String,
-    pub title_ftl: Cow<'static, str>,
-    pub side: SheetSide,
-    pub extent: Pixels,
-    pub body: AnyView,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SheetHostEvent {
-    Opened(String),
-    Closed(String),
-}
-
-/// Anchored slide-over sheet host (one active sheet per window).
-pub struct SheetHost {
-    i18n: Entity<I18nEntity>,
-    active: Option<SheetSpec>,
-    window_id: Option<WindowId>,
-    occlusion_id: Option<OcclusionId>,
-    _i18n_sub: Option<Subscription>,
-}
-
-impl EventEmitter<SheetHostEvent> for SheetHost {}
-
-impl SheetHost {
-    pub fn new(i18n: Entity<I18nEntity>) -> Self {
-        Self {
-            i18n,
-            active: None,
-            window_id: None,
-            occlusion_id: None,
-            _i18n_sub: None,
-        }
-    }
-
-    pub fn bind_window(&mut self, window_id: WindowId) {
-        self.window_id = Some(window_id);
-    }
-
-    pub fn is_open(&self) -> bool {
-        self.active.is_some()
-    }
-
-    pub fn active_id(&self) -> Option<&str> {
-        self.active.as_ref().map(|s| s.id.as_str())
-    }
-
-    pub fn open(&mut self, spec: SheetSpec, cx: &mut Context<Self>) {
-        if let Some(prev) = self.active.take() {
-            cx.emit(SheetHostEvent::Closed(prev.id));
-        }
-        let id = spec.id.clone();
-        self.active = Some(spec);
-        if self.occlusion_id.is_none() {
-            self.occlusion_id =
-                acquire_global_occlusion(self.window_id, OcclusionRegion::Window, cx);
-        }
-        cx.emit(SheetHostEvent::Opened(id));
-        cx.notify();
-    }
-
-    pub fn close(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(prev) = self.active.take() else {
-            return false;
-        };
-        release_global_occlusion(&mut self.occlusion_id, cx);
-        cx.emit(SheetHostEvent::Closed(prev.id));
-        cx.notify();
-        true
-    }
-}
-
-impl Render for SheetHost {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let win_id = window.window_handle().window_id();
-        if self.window_id.is_none() {
-            self.window_id = Some(win_id);
-        }
-        let Some(sheet) = &self.active else {
-            return div();
-        };
-        if self.occlusion_id.is_none() {
-            self.occlusion_id = acquire_global_occlusion(Some(win_id), OcclusionRegion::Window, cx);
-        }
-        let theme = active_theme(cx);
-        let roles = theme.roles;
-        let panel_bg = colour_to_rgba(roles.panel());
-        let border = colour_to_rgba(roles.line());
-        let text = colour_to_rgba(roles.text());
-        let backdrop = colour_to_rgba(roles.background().with_alpha(96));
-
-        if self._i18n_sub.is_none() {
-            self._i18n_sub = Some(cx.subscribe(&self.i18n, |_, _, _: &LocaleChanged, cx| {
-                cx.notify();
-            }));
-        }
-        let dir = self.i18n.read(cx).direction();
-        let title: SharedString = SharedString::from(
-            self.i18n
-                .read(cx)
-                .get(sheet.title_ftl.as_ref())
-                .into_owned(),
-        );
-        let close_label =
-            SharedString::from(self.i18n.read(cx).get("main-window-close").into_owned());
-
-        let header = div()
-            .id(SharedString::from(format!(
-                "hikari-sheet-title-{}",
-                sheet.id
-            )))
-            .role(accesskit::Role::TitleBar)
-            .aria_label(title.clone())
-            .h(px(ThemeMetrics::DIALOG_TITLE_BAR_HEIGHT))
-            .pl(px(ThemeMetrics::SPACING[2]))
-            .pr(px(ThemeMetrics::SPACING[0]))
-            .border_b_1()
-            .border_color(border)
-            .flex()
-            .flex_row_for(dir)
-            .items_center()
-            .justify_between()
-            .text_align_for(dir)
-            .text_color(text)
-            .child(title.clone())
-            .child(
-                ToolButton::new("hikari-sheet-close", "window-close", close_label).on_click(
-                    cx.listener(|this, _, _window, cx| {
-                        this.close(cx);
-                    }),
-                ),
-            );
-
-        let mut panel = div()
-            .id(SharedString::from(format!("hikari-sheet-{}", sheet.id)))
-            .a11y_dialog(title, true, false)
-            .bg(panel_bg)
-            .border_color(border)
-            .flex()
-            .flex_col()
-            .child(header)
-            .child(div().flex_1().child(sheet.body.clone()));
-
-        let mut root = div().absolute().inset_0().bg(backdrop).flex();
-        match dir.flip_sheet_side(sheet.side) {
-            SheetSide::Left => {
-                panel = panel.w(sheet.extent).h_full().border_r_1();
-                root = root.flex_row().justify_start();
-            }
-            SheetSide::Right => {
-                panel = panel.w(sheet.extent).h_full().border_l_1();
-                root = root.flex_row().justify_end();
-            }
-            SheetSide::Bottom => {
-                panel = panel.h(sheet.extent).w_full().border_t_1();
-                root = root.flex_col().justify_end();
-            }
-        }
-        root.child(panel)
     }
 }
 
@@ -2310,18 +1678,6 @@ impl ToastHost {
         ttl: Option<Duration>,
         cx: &mut Context<Self>,
     ) -> u64 {
-        self.push_with_action(level, message, ttl, None, None, cx)
-    }
-
-    pub fn push_with_action(
-        &mut self,
-        level: ToastLevel,
-        message: impl Into<SharedString>,
-        ttl: Option<Duration>,
-        action_label_ftl: Option<Cow<'static, str>>,
-        action: Option<ToastAction>,
-        cx: &mut Context<Self>,
-    ) -> u64 {
         self.push_item(
             NewToast {
                 level,
@@ -2331,7 +1687,7 @@ impl ToastHost {
                 persistent: false,
                 ttl,
                 logged: Logged::No,
-                actions: single_button(action_label_ftl, action),
+                actions: Vec::new(),
                 window: None,
             },
             cx,
@@ -2988,21 +2344,6 @@ fn toast_icon(
     bridge.icon_element(role, px(16.0), ink, accent, false, window)
 }
 
-/// Clamps a context menu anchor inside `viewport` so menus never clip off the right or bottom edge.
-pub fn clamp_popup_origin(
-    anchor: Point<Pixels>,
-    popup_size: Size<Pixels>,
-    viewport: Size<Pixels>,
-) -> Point<Pixels> {
-    let margin = px(4.0);
-    let max_x = (viewport.width - popup_size.width - margin).max(margin);
-    let max_y = (viewport.height - popup_size.height - margin).max(margin);
-    Point {
-        x: anchor.x.clamp(margin, max_x),
-        y: anchor.y.clamp(margin, max_y),
-    }
-}
-
 /// Handles a context-menu row itself: `(command_id, args)`. Returns `false` to fall back to the command registry.
 pub type ContextMenuHandler = Rc<dyn Fn(&str, &JsonValue, &mut Window, &mut gpui::App) -> bool>;
 
@@ -3134,16 +2475,6 @@ impl ContextMenuHost {
         self.nav.highlighted(0)
     }
 
-    pub fn open_submenu(&self) -> Option<usize> {
-        self.nav.open_path().first().copied()
-    }
-
-    pub fn submenu_highlighted(&self) -> Option<usize> {
-        (self.nav.depth() > 0)
-            .then(|| self.nav.deepest_highlight())
-            .flatten()
-    }
-
     /// Replaces the open menu's rows and keeps it open; `false` when no menu is open.
     pub fn set_items(&mut self, items: Vec<MenuItem>, cx: &mut Context<Self>) -> bool {
         let Some(active) = self.active.as_mut() else {
@@ -3204,11 +2535,6 @@ impl ContextMenuHost {
         }
     }
 
-    fn with_nav<R>(&mut self, f: impl FnOnce(&[MenuItem], &mut MenuNav) -> R) -> Option<R> {
-        let spec = self.active.as_ref()?;
-        Some(f(&spec.items, &mut self.nav))
-    }
-
     /// Moves keyboard highlight by `delta` (`+1` Down, `-1` Up) in the deepest open level.
     pub fn move_highlight(&mut self, delta: isize, cx: &mut Context<Self>) -> bool {
         let items = self.active.as_ref().map(|s| s.items.clone());
@@ -3232,32 +2558,6 @@ impl ContextMenuHost {
             cx.notify();
         }
         opened
-    }
-
-    /// Closes the deepest open submenu (Left arrow).
-    pub fn close_submenu(&mut self, cx: &mut Context<Self>) -> bool {
-        let closed = self.with_nav(|_, nav| nav.close_submenu()).unwrap_or(false);
-        if closed {
-            cx.notify();
-        }
-        closed
-    }
-
-    /// Activates the highlighted row or opens a highlighted submenu (Return / Space).
-    pub fn activate_highlighted(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(items) = self.active.as_ref().map(|s| s.items.clone()) else {
-            return false;
-        };
-        match self.nav.activate_highlighted(&items, cx) {
-            Some(item) => {
-                self.activate_item(item, Modifiers::default(), window, cx);
-                true
-            }
-            None => {
-                cx.notify();
-                false
-            }
-        }
     }
 
     /// Routes a key press while the menu is open. Returns `true` when consumed.
@@ -3288,27 +2588,6 @@ impl ContextMenuHost {
             | MenuKeyOutcome::PreviousMenu => cx.notify(),
         }
         true
-    }
-
-    pub fn display_shortcut_for_command(&self, command_id: &str, cx: &gpui::App) -> Option<String> {
-        cx.try_global::<KeymapHandle>()
-            .map_or(&self.keymap, |handle| handle.0.read(cx).keymap())
-            .display_shortcut_for(command_id, None)
-    }
-
-    pub fn click_command_item(
-        &mut self,
-        command_id: String,
-        shift_held: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if shift_held {
-            self.close(cx);
-            let _ = open_shortcut_gesture(&command_id, window, cx);
-            return;
-        }
-        self.trigger(command_id, JsonValue::Null, window, cx);
     }
 
     fn activate_item(

@@ -50,12 +50,6 @@ hotkeys-quick-fix = Быстрое исправление
 
 hotkeys-repeat-last-ai-action = Повторить последнее действие ИИ
 
-hotkeys-this-shortcut-already-exists-for = Эта горячая клавиша уже назначена команде «{ $arg1 }».
-
-hotkeys-this-shortcut-already-exists-in-ac18e018 = Эта горячая клавиша уже назначена команде «{ $arg1 }» в других окнах.
-
-hotkeys-this-shortcut-already-exists-in-4ef15eff = Эта горячая клавиша уже назначена команде «{ $arg1 }» в другом окне.
-
 hotkeys-exit = Выход
 
 hotkeys-the-shortcut-of-view-all = Удалена горячая клавиша { $arg1 } для «Показать всё». Режимы отображения устарели — используйте переключатель раскладок.
@@ -1082,8 +1076,6 @@ hotkeys-group-visual-tools = Визуальные инструменты
 hotkeys-group-vector-clip-tools = Инструменты векторной обрезки
 
 hotkeys-group-navigation = Навигация
-
-hotkeys-group-macros-and-plugins = Макросы и плагины
 
 hotkeys-increase-text-size = Увеличить размер текста
 

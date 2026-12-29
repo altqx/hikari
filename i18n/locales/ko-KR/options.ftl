@@ -426,8 +426,6 @@ options-open-video-from-the-context = 컨텍스트 메뉴에서 영상을 전체
 
 options-open-video-at-the-active = 활성 줄의 시간에서 영상 열기
 
-options-player = 플레이어
-
 options-subtitles-on-video = 영상 위 자막
 
 options-preview-subtitles-at = 자막 미리 보기 해상도
@@ -449,8 +447,6 @@ options-decoding = 디코딩
 options-decode-video-with-the-graphics-card = 그래픽 카드로 영상 디코딩
 
 options-plays-large-videos-more-smoothly-turn = 대용량 영상 재생이 더 부드러워집니다. 화면이 이상하거나 비어 보이면 끄십시오. 다음에 영상을 열 때 적용됩니다.
-
-options-applies-when-the-video-opens = 다음에 영상을 열 때 적용됩니다.
 
 options-preferred-audio = 선호하는 소리
 
@@ -877,8 +873,6 @@ options-hikarisub-makes-each-request-over = HikariSub은 설치 시 선언된 �
 
 options-shortcuts-hotkeys-txt = 단축키 (Hotkeys.txt)
 
-options-all-files = 모든 파일 (*)
-
 options-import-legacy-shortcuts-a251f077 = 이전 버전 단축키 가져오기
 
 options-vector-clip-smoothing = 벡터 클립 매끄러움
@@ -950,13 +944,6 @@ options-blue = 파란색
 options-purple = 보라색
 
 options-pink = 분홍색
-
-options-themes = 테마
-
-options-a-built-in-theme-could = 기본 제공 테마를 읽지 못해 대신 “어둡게”를 사용합니다.
-
-# A plugin's spelling dictionary: %1 is its title, %2 the plugin's name.
-options-text-a99d9f30 = { $arg1 } ({ $arg2 })
 
 options-put-dic-and-aff-files = .dic 및 .aff 파일을 “Dictionary” 폴더에 넣으십시오
 
@@ -1366,8 +1353,6 @@ options-not-offered-hikarisub-can-t = 사용 불가: HikariSub이 이 시스템�
 options-on-windows-this-agent-runs = Windows에서는 이 에이전트가 제한된 권한으로 실행됩니다. 사용자 파일과 다른 앱의 저장된 비밀번호는 읽을 수 있지만 HikariSub의 키에는 접근할 수 없습니다.
 
 options-is-older-than-the-oldest-031309b8 = { $arg1 }은(는) HikariSub이 지원하는 최소 버전({ $arg2 })보다 오래되었습니다. 터미널에서 다음을 실행하십시오:
-
-options-command = 명령
 
 options-arguments = 인수
 
@@ -1782,8 +1767,6 @@ options-a-project-can-t-set-0a50e93a = 프로젝트에서는 “{ $arg1 }”(을
 options-project-toml-can-t-be = project.toml에 쓸 수 없습니다.
 
 options-keep-the-layout-when-splitting = 노래방 음절 단위로 분할할 때 레이아웃 유지
-
-options-fit-video-panel-to-video = 영상 패널을 영상에 맞추기
 
 options-resize-the-video-panel-to-match = 영상의 가로 세로 비율에 맞게 영상 패널 크기를 조정합니다.
 

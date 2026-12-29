@@ -52,8 +52,6 @@ video-pause = இடைநிறுத்து
 
 video-play = இயக்கு
 
-video-play-line = வரியை இயக்கு
-
 video-play-the-current-line = தற்போதைய வரியை இயக்கு
 
 video-stop = நிறுத்து
@@ -77,8 +75,6 @@ video-all-files = எல்லா கோப்புகளும் (*)
 video-frame-e9268061 = சட்டகம் { $arg1 } / { $arg2 }
 
 video-video-f9356318 = வீடியோ ({ $arg1 })
-
-video-keyframes-file-txt-pass-stats = கீஃப்ரேம் கோப்பு (*.txt *.pass *.stats *.log)
 
 video-the-file-could-not-be = கோப்பைப் படிக்க முடியவில்லை
 
@@ -155,8 +151,6 @@ video-zoom-level = பெரிதாக்கம்
 
 video-unload-video = வீடியோ ஏற்றம் நீக்கு
 
-video-filters = வடிப்பிகள்
-
 video-move-video-to-the-selected = தேர்ந்தெடுத்த வரிக்கு வீடியோவை நகர்த்து
 
 video-after-moving-play = நகர்த்திய பின் இயக்கு
@@ -200,8 +194,6 @@ video-seek-bar = தேடல் பட்டி
 
 # The full screen strip when no Line is at the current time
 video-no-line-at-this-time = இந்த நேரத்தில் வரி இல்லை
-
-video-video-time = வீடியோ நேரம், { $arg1 }
 
 video-leave-full-screen = முழுத் திரையிலிருந்து வெளியேறு
 
@@ -273,8 +265,6 @@ video-cancel = ரத்துசெய்
 
 video-volume = ஒலியளவு
 
-video-cannot-change-ycbcr-matrix = YCbCr மேட்ரிக்சை மாற்ற முடியாது
-
 video-invalid-keyframes-format = தவறான கீஃப்ரேம் வடிவம்
 
 video-indexing-error-occurred = அட்டவணைப்படுத்தல் பிழை: { $arg1 }
@@ -294,15 +284,9 @@ video-invalid-fps-value = தவறான FPS மதிப்பு.
 
 video-no-video-open = வீடியோ எதுவும் திறக்கப்படவில்லை
 
-video-opening-dummy-video = போலி வீடியோவைத் திறக்கிறது…
-
 video-indexing = { $arg1 } ஐ அட்டவணைப்படுத்துகிறது…
 
 video-video-unavailable = வீடியோ கிடைக்கவில்லை: { $arg1 }
-
-video-frame-of-9ef0ff38 = சட்டகம் { $arg1 } / { $arg2 }
-
-video-frame-of-f6f62625 = சட்டகம் { $arg1 } / { $arg2 } · { $arg3 }
 
 video-none = எதுவுமில்லை
 
@@ -330,10 +314,6 @@ video-frames =
 video-unknown = தெரியவில்லை
 
 video-rgb-bit = RGB, { $arg1 }-பிட்
-
-video-greyscale-bit = சாம்பல் அளவு, { $arg1 }-பிட்
-
-video-yuv-bit-18df449a = YUV, { $arg1 }-பிட்
 
 video-yuv-bit-572a8a9f = YUV { $arg1 }, { $arg2 }-பிட்
 

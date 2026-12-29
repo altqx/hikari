@@ -6,8 +6,7 @@ use hikari_settings::SettingValue;
 use crate::decode::Interpretation;
 use crate::note::RowNote;
 use crate::plan::{
-    Disposition, Plan, PlanOptions, Receipt, RowKind, apply_plan, build_plan, disposition_name,
-    proposed_rows,
+    Plan, PlanOptions, Receipt, RowKind, apply_plan, build_plan, disposition_name, proposed_rows,
 };
 use crate::store::{
     Root, SettingsBackend, SettingsImportStore, Snapshot, SnapshotError, StoreResult,
@@ -53,16 +52,6 @@ pub enum ImportStatus {
     StagingFailed,
     NothingToRollBack,
     RolledBack,
-}
-
-/// Change counters emitted by [`SettingsImportController`] when observable state updates.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct ControllerSignals {
-    pub roots_changed: usize,
-    pub plan_changed: usize,
-    pub chosen_changed: usize,
-    pub status_changed: usize,
-    pub state_changed: usize,
 }
 
 fn value_text(value: Option<&SettingValue>) -> String {
@@ -120,61 +109,6 @@ fn to_native_path_string(path: &Path) -> String {
     }
 }
 
-fn percent_decode(input: &str) -> String {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%'
-            && i + 2 < bytes.len()
-            && let (Some(hi), Some(lo)) = (hex_nibble(bytes[i + 1]), hex_nibble(bytes[i + 2]))
-        {
-            out.push((hi << 4) | lo);
-            i += 3;
-            continue;
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8(out).unwrap_or_else(|_| input.to_owned())
-}
-
-fn hex_nibble(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
-
-fn parse_folder_input(input: &str) -> PathBuf {
-    if let Some(rest) = input.strip_prefix("file://") {
-        let path_part = rest.strip_prefix("localhost").unwrap_or(rest);
-        let decoded = percent_decode(path_part);
-        #[cfg(windows)]
-        {
-            let trimmed = if decoded.starts_with('/')
-                && decoded
-                    .as_bytes()
-                    .get(1)
-                    .is_some_and(u8::is_ascii_alphabetic)
-                && decoded.as_bytes().get(2) == Some(&b':')
-            {
-                &decoded[1..]
-            } else {
-                decoded.as_str()
-            };
-            return PathBuf::from(trimmed);
-        }
-        #[cfg(not(windows))]
-        {
-            return PathBuf::from(decoded);
-        }
-    }
-    PathBuf::from(input)
-}
-
 /// UI-agnostic controller driving root discovery, review selection, activation, and rollback.
 pub struct SettingsImportController<B: SettingsBackend> {
     store: Option<SettingsImportStore<B>>,
@@ -188,7 +122,6 @@ pub struct SettingsImportController<B: SettingsBackend> {
     chosen: BTreeSet<String>,
     interpretation: i32,
     status: ImportStatus,
-    signals: ControllerSignals,
 }
 
 impl<B: SettingsBackend> SettingsImportController<B> {
@@ -206,20 +139,7 @@ impl<B: SettingsBackend> SettingsImportController<B> {
             chosen: BTreeSet::new(),
             interpretation: 0,
             status: ImportStatus::Clear,
-            signals: ControllerSignals::default(),
         }
-    }
-
-    pub fn store(&self) -> Option<&SettingsImportStore<B>> {
-        self.store.as_ref()
-    }
-
-    pub fn store_mut(&mut self) -> Option<&mut SettingsImportStore<B>> {
-        self.store.as_mut()
-    }
-
-    pub fn signals(&self) -> ControllerSignals {
-        self.signals
     }
 
     pub fn roots(&self) -> Vec<RootView> {
@@ -268,42 +188,6 @@ impl<B: SettingsBackend> SettingsImportController<B> {
         &self.chosen
     }
 
-    pub fn plan(&self) -> Option<&Plan> {
-        self.plan.as_ref()
-    }
-
-    pub fn summary(&self) -> String {
-        let Some(plan) = &self.plan else {
-            return String::new();
-        };
-        let mut change = 0usize;
-        let mut missing = 0usize;
-        let mut unchanged = 0usize;
-        let mut unresolved = 0usize;
-        let mut excluded = 0usize;
-        let mut retired = 0usize;
-        for r in &plan.rows {
-            match r.disposition {
-                Disposition::Change => change += 1,
-                Disposition::Missing => missing += 1,
-                Disposition::Unchanged => unchanged += 1,
-                Disposition::Unresolved => unresolved += 1,
-                Disposition::Excluded => excluded += 1,
-                Disposition::Retired => retired += 1,
-                Disposition::Read | Disposition::Superseded => {}
-            }
-        }
-        format!(
-            "{} to import of {} changes, {} unchanged, {} unresolved, {} excluded, {} retired",
-            self.chosen.len(),
-            change + missing,
-            unchanged,
-            unresolved,
-            excluded,
-            retired
-        )
-    }
-
     pub fn ambiguous_encoding(&self) -> bool {
         self.plan.as_ref().is_some_and(|p| p.ambiguous_encoding)
     }
@@ -340,10 +224,6 @@ impl<B: SettingsBackend> SettingsImportController<B> {
             .is_some_and(SettingsImportStore::can_roll_back)
     }
 
-    pub fn default_folders(&self) -> &[PathBuf] {
-        &self.default_folders
-    }
-
     /// Scans `candidates` (or `default_folders` when empty) for legacy/Aegisub roots.
     pub fn discover(&mut self, candidates: &[PathBuf]) {
         let list = if candidates.is_empty() {
@@ -352,26 +232,24 @@ impl<B: SettingsBackend> SettingsImportController<B> {
             candidates
         };
         self.roots = SettingsImportStore::<B>::discover_roots(list);
-        self.signals.roots_changed += 1;
-        self.set_status(if self.roots.is_empty() {
+        self.status = if self.roots.is_empty() {
             ImportStatus::NothingFound
         } else {
             ImportStatus::Clear
-        });
+        };
     }
 
-    /// Adds a filesystem path or `file://` URL to the discovered root list.
+    /// Adds a filesystem path to the discovered root list.
     pub fn add_root(&mut self, folder: &str) -> bool {
-        let path = parse_folder_input(folder);
+        let path = PathBuf::from(folder);
         let Some(root) = SettingsImportStore::<B>::inspect_root(&path) else {
-            self.set_status(ImportStatus::NoSettingsIn(to_native_path_string(&path)));
+            self.status = ImportStatus::NoSettingsIn(to_native_path_string(&path));
             return false;
         };
         if !self.roots.iter().any(|r| r.path == root.path) {
             self.roots.push(root);
-            self.signals.roots_changed += 1;
         }
-        self.set_status(ImportStatus::Clear);
+        self.status = ImportStatus::Clear;
         true
     }
 
@@ -381,7 +259,7 @@ impl<B: SettingsBackend> SettingsImportController<B> {
         let Some(store) = &self.store else {
             return false;
         };
-        let path = parse_folder_input(root_path);
+        let path = PathBuf::from(root_path);
         let read = SettingsImportStore::<B>::inspect_root(&path)
             .ok_or_else(|| ImportStatus::NoSettingsIn(to_native_path_string(&path)))
             .and_then(|root| store.snapshot(&root).map_err(ImportStatus::Unreadable));
@@ -395,7 +273,7 @@ impl<B: SettingsBackend> SettingsImportController<B> {
         };
         self.snapshot = snapshot;
         self.propose();
-        self.set_status(status);
+        self.status = status;
         self.snapshot.is_some()
     }
 
@@ -410,13 +288,10 @@ impl<B: SettingsBackend> SettingsImportController<B> {
         if !row.selectable {
             return;
         }
-        let changed = if chosen {
-            self.chosen.insert(row.id.clone())
+        if chosen {
+            self.chosen.insert(row.id.clone());
         } else {
-            self.chosen.remove(&row.id)
-        };
-        if changed {
-            self.signals.chosen_changed += 1;
+            self.chosen.remove(&row.id);
         }
     }
 
@@ -439,7 +314,6 @@ impl<B: SettingsBackend> SettingsImportController<B> {
                 }
             }
         }
-        self.signals.chosen_changed += 1;
     }
 
     /// Stages the currently chosen rows to take effect on the next start.
@@ -451,26 +325,25 @@ impl<B: SettingsBackend> SettingsImportController<B> {
         let result = store.activate(plan, &self.chosen, snapshot, &self.revision);
         match result {
             StoreResult::Activated => {
-                self.set_status(ImportStatus::Imported);
-                self.signals.state_changed += 1;
+                self.status = ImportStatus::Imported;
                 self.propose();
                 true
             }
             StoreResult::NoChange => {
-                self.set_status(ImportStatus::AlreadyInEffect);
+                self.status = ImportStatus::AlreadyInEffect;
                 true
             }
             StoreResult::StaleSources => {
-                self.set_status(ImportStatus::SourcesChanged);
+                self.status = ImportStatus::SourcesChanged;
                 false
             }
             StoreResult::StaleDestination => {
-                self.set_status(ImportStatus::SettingsChanged);
+                self.status = ImportStatus::SettingsChanged;
                 self.propose();
                 false
             }
             StoreResult::StagingFailed => {
-                self.set_status(ImportStatus::StagingFailed);
+                self.status = ImportStatus::StagingFailed;
                 false
             }
             StoreResult::NothingToRollBack => false,
@@ -503,8 +376,6 @@ impl<B: SettingsBackend> SettingsImportController<B> {
                 }
             }
         }
-        self.signals.plan_changed += 1;
-        self.signals.chosen_changed += 1;
         if self.chosen.is_empty() || self.import_chosen() {
             return true;
         }
@@ -517,7 +388,6 @@ impl<B: SettingsBackend> SettingsImportController<B> {
                 }
             }
         }
-        self.signals.chosen_changed += 1;
         false
     }
 
@@ -546,23 +416,14 @@ impl<B: SettingsBackend> SettingsImportController<B> {
             _ => Some(ImportStatus::NothingToRollBack),
         };
         if let Some(refusal) = refusal {
-            self.set_status(refusal);
+            self.status = refusal;
             return false;
         }
-        self.set_status(ImportStatus::RolledBack);
-        self.signals.state_changed += 1;
+        self.status = ImportStatus::RolledBack;
         if self.snapshot.is_some() {
             self.propose();
         }
         true
-    }
-
-    fn set_status(&mut self, status: ImportStatus) {
-        if self.status == status {
-            return;
-        }
-        self.status = status;
-        self.signals.status_changed += 1;
     }
 
     fn rebuild(&mut self) {
@@ -591,7 +452,5 @@ impl<B: SettingsBackend> SettingsImportController<B> {
         if let Some(plan) = &self.plan {
             self.chosen = proposed_rows(plan);
         }
-        self.signals.plan_changed += 1;
-        self.signals.chosen_changed += 1;
     }
 }

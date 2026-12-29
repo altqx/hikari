@@ -122,8 +122,6 @@ documents-could-not-import-line-nothing = { $arg1 }（{ $arg2 } 行目）をイ�
 
 documents-could-not-import-nothing-was = { $arg1 } をインポートできませんでした: { $arg2 }。
 
-documents-choose-where-to-save-the = 無題ドキュメントの保存先を選んでください。
-
 documents-the-file-is-not-text-9da21eb4 = このファイルは指定のエンコーディングの有効なテキストではありません。何も変更されていません。
 
 documents-the-frame-rate-in-settings = 設定 › 変換 のフレームレートが無効です。修正してからもう一度保存してください。
@@ -301,8 +299,6 @@ documents-last-line-lasts-s = 最後の行の長さ（秒）
 documents-choose-another-file = 別のファイルを選択…
 
 documents-import = インポート
-
-documents-text = { $arg1 }（{ $arg2 }）
 
 documents-could-not-be-saved-4243307c = { $arg1 } を保存できませんでした: { $arg2 }
 

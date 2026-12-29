@@ -1,5 +1,3 @@
-//! The Style editor's fields that only a `.hss` has.
-
 use gpui::{Context, IntoElement, SharedString, Window};
 use hikari_document::{Command, DocumentSession, SubtitleDocument};
 use hikari_hss::TextDirection;
@@ -16,7 +14,6 @@ const DIRECTIONS: [(TextDirection, &str); 3] = [
 ];
 const VERTICAL: &[u8] = b"@";
 
-/// The direction that styles of a file have in common.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SharedDirection {
     One(TextDirection),
@@ -24,7 +21,6 @@ pub(crate) enum SharedDirection {
 }
 
 impl StyleManagerView {
-    /// The direction to show, or `None` when the edited style isn't in a `.hss`.
     pub(crate) fn shown_direction(&self, cx: &gpui::App) -> Option<SharedDirection> {
         if self.editor.in_store {
             return None;
@@ -47,7 +43,6 @@ impl StyleManagerView {
         })
     }
 
-    /// The styles the shown direction is read from: the edited ones, or the one a new style copies.
     fn direction_names(&self, session: &DocumentSession) -> Vec<Vec<u8>> {
         if self.edits_several() {
             let styles = document_styles(session).unwrap_or_default();
@@ -111,7 +106,6 @@ impl StyleManagerView {
     }
 }
 
-/// Gives the styles named `names` the direction `chosen`.
 pub(crate) fn choose_direction(
     session: &mut DocumentSession,
     names: &[Vec<u8>],

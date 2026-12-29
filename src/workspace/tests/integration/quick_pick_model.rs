@@ -116,7 +116,14 @@ fn the_name_ranks_above_the_description_and_rank_breaks_ties() {
     assert_eq!(model.item_at(0).unwrap().id, "new");
     assert_eq!(model.item_at(1).unwrap().id, "old");
     assert_eq!(model.item_at(2).unwrap().id, "zoom");
-    assert_eq!(model.description_markup(2), "<b>Auto</b>mation &gt; Video");
+    assert_eq!(
+        model.rows()[2],
+        QuickPickRow::Item {
+            item_index: 0,
+            label_match: Vec::new(),
+            description_match: vec![0, 1, 2, 3],
+        }
+    );
 }
 
 #[test]

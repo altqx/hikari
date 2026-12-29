@@ -16,10 +16,7 @@ pub enum AccountError {
     PreconditionRequired(String),
     PayloadTooLarge(String),
     CloudStyleLimitReached,
-    RateLimited {
-        retry_after_secs: Option<u64>,
-        message: String,
-    },
+    RateLimited(String),
     BadRequest {
         code: String,
         message: String,
@@ -49,7 +46,7 @@ impl fmt::Display for AccountError {
             Self::PreconditionRequired(msg) => f.write_str(msg),
             Self::PayloadTooLarge(msg) => f.write_str(msg),
             Self::CloudStyleLimitReached => f.write_str("cloud style limit reached (100 of 100)"),
-            Self::RateLimited { message, .. } => f.write_str(message),
+            Self::RateLimited(msg) => f.write_str(msg),
             Self::BadRequest { message, .. } => f.write_str(message),
             Self::Server { status, message } => write!(f, "server error ({status}): {message}"),
             Self::Network(msg) => f.write_str(msg),
@@ -99,12 +96,7 @@ pub fn quote_etag(etag: &str) -> String {
 }
 
 /// Parses an HTTP error status and optional JSON error envelope into [`AccountError`].
-pub fn parse_error_response(
-    status: u16,
-    etag_header: Option<&str>,
-    retry_after_secs: Option<u64>,
-    body: &[u8],
-) -> AccountError {
+pub fn parse_error_response(status: u16, etag_header: Option<&str>, body: &[u8]) -> AccountError {
     let parsed = serde_json::from_slice::<ErrorEnvelope>(body)
         .ok()
         .map(|e| e.error);
@@ -135,10 +127,7 @@ pub fn parse_error_response(
         413 => AccountError::PayloadTooLarge(message),
         422 if code == "cloud_style_limit_reached" => AccountError::CloudStyleLimitReached,
         428 => AccountError::PreconditionRequired(message),
-        429 => AccountError::RateLimited {
-            retry_after_secs,
-            message,
-        },
+        429 => AccountError::RateLimited(message),
         400 | 422 => AccountError::BadRequest { code, message },
         _ => AccountError::Server { status, message },
     }

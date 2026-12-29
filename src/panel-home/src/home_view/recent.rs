@@ -126,7 +126,6 @@ fn is_missing(projects: bool, path: &str, is_remote_drive: fn(char) -> bool) -> 
     is_missing_local_file(path, exists, is_remote_drive)
 }
 
-/// The stored list, with what `known` says about missing paths: no look at the disk.
 fn stored_rows(projects: bool, known: &[RecentRow], cx: &App) -> Vec<RecentRow> {
     let recent = load(projects, cx);
     recent
@@ -186,7 +185,6 @@ fn open(projects: bool, path: &str, window: Option<&mut Window>, cx: &mut App) {
     }
 }
 
-/// The row a Recent context menu was opened on, for the menu's commands.
 #[derive(Default)]
 struct MenuRow(Option<MenuTarget>);
 

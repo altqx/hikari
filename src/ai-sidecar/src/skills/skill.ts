@@ -9,7 +9,6 @@ export function isSkillName(name: string): boolean {
 }
 
 export interface SkillText {
-    /** The frontmatter's top-level scalar keys; nested maps such as `metadata` are left out. */
     fields: Record<string, string>;
     body: string;
 }
@@ -27,16 +26,11 @@ function unquoted(value: string): string {
     return value;
 }
 
-/** `lines` of a `>` block folded into one paragraph per run of lines, or of a `|` block kept as they are. */
 function block(style: string, lines: string[]): string {
     const kept = lines.map((line) => line.trim()).join("\n").trim();
     return style.startsWith("|") ? kept : kept.split(/\n{2,}/).map((paragraph) => paragraph.replaceAll("\n", " ")).join("\n");
 }
 
-/**
- * A SKILL.md split into its YAML frontmatter and body. The frontmatter is read as far as skills use it: `key: value`
- * lines with plain, quoted or block (`>`, `|`) values. Undefined when the file has no frontmatter.
- */
 export function parseSkill(text: string): SkillText | undefined {
     const lines = text.replace(/^﻿/, "").split(/\r?\n/);
     if (lines[0]?.trim() !== "---")
@@ -67,7 +61,6 @@ export interface SkillEntry {
     description: string;
 }
 
-/** The catalogue entry of the skill in `folder`, or why it has none. */
 export function skillEntry(folder: string, text: string): SkillEntry | string {
     const parsed = parseSkill(text);
     if (!parsed)

@@ -64,8 +64,8 @@ pub use selectable_text::{SelectableText, TextSelection, text_index_at};
 pub use style::{
     BODY_TEXT, CONTROL_HEIGHT, ControlColours, ICON, INDICATOR, LABEL_SPACING, POPUP_RADIUS,
     RADIUS, body_text, button_height, darker, focus_outline, label_height, over, paint_check_mark,
-    paint_chevron, paint_fold_arrow, popover_shadow, pressed_button_colour, qt_uniform_cells, rgba,
-    text_width, with_opacity,
+    paint_chevron, paint_fold_arrow, pressed_button_colour, qt_uniform_cells, rgba, text_width,
+    with_opacity,
 };
 pub use surface::{
     DialogCard, FieldError, FooterLayout, FooterRole, GroupBox, footer_order, footer_order_in,

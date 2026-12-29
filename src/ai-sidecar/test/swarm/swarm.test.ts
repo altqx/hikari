@@ -478,12 +478,6 @@ describe("$swarm runtime", () => {
         }) as { ok: boolean; state: string };
         expect(cmdRes).toEqual({ ok: true, state: "stopped" });
 
-        const snapRes = await hostPeer.request(Method.swarmSnapshot, {
-            swarmId: runtime.swarmId,
-        }) as { snapshot: { state: string; title: string } };
-        expect(snapRes.snapshot.state).toBe("stopped");
-        expect(snapRes.snapshot.title).toBe("Ep 04 Swarm");
-
         expect(sent.some((e) => (e.params as SwarmEvent).event === "title_updated")).toBe(true);
         expect(sent.some((e) => (e.params as SwarmEvent).event === "board_posted")).toBe(true);
         expect(sent.some((e) => (e.params as SwarmEvent).event === "state_changed")).toBe(true);
@@ -492,7 +486,7 @@ describe("$swarm runtime", () => {
         expect(sidecar.swarms.forSession("coord-1")).toBe(runtime);
         await hostPeer.request(Method.sessionClose, { sessionId: "coord-1", discard: true });
         expect(sidecar.swarms.forSession("coord-1")).toBeUndefined();
-        expect(sidecar.swarms.listSnapshots()).toEqual([]);
+        expect(sidecar.swarms.get(runtime.swarmId)).toBeUndefined();
     });
 
     test("worker posting while working does not skip unread mentions queued for pendingWake", async () => {

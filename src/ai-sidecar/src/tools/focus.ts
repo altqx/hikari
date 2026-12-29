@@ -1,7 +1,6 @@
 import type { UiFocusHint } from "../protocol";
 import type { OperationName } from "./api.gen";
 
-/** Minimum interval between emitted `_hikari/ui.focus` notifications (4 Hz ceiling). */
 export const kFocusMinIntervalMs = 250;
 
 const kMaxHighlightLines = 32;
@@ -43,6 +42,13 @@ function uniqueInts(values: unknown[]): number[] {
 
 function withWorker<T extends UiFocusHint>(hint: T, worker?: string): T {
     return worker ? { ...hint, worker } : hint;
+}
+
+function highlight(ids: unknown[], label: string, worker?: string, scrollTo?: number): UiFocusHint | undefined {
+    const lineIds = uniqueInts(ids);
+    if (lineIds.length === 0)
+        return undefined;
+    return withWorker({ kind: "highlightLines", lineIds, scrollTo: scrollTo ?? lineIds[0], label }, worker);
 }
 
 function linesFromResult(result: unknown): number[] {
@@ -95,7 +101,6 @@ function firstAuditStyleName(result: unknown): string | undefined {
     return undefined;
 }
 
-/** Derives a typed `UiFocusHint` from a completed HA1 tool call, if that tool targets a UI surface. */
 export function focusHintFromToolCall(
     operation: OperationName,
     params: Record<string, unknown>,
@@ -143,22 +148,15 @@ function hintOnTarget(
         }
         if (frame !== undefined)
             return withWorker({ kind: "seekVideo", timeMs: 0, frame, label: operation }, worker);
-        const line = safeNonNegativeInt(params.line);
-        if (line !== undefined)
-            return withWorker({ kind: "highlightLines", lineIds: [line], scrollTo: line, label: operation }, worker);
-        return undefined;
+        return highlight([params.line], operation, worker);
     }
-    case "lines.get": {
-        const ids = Array.isArray(params.ids) ? uniqueInts(params.ids) : [];
-        if (ids.length > 0)
-            return withWorker({ kind: "highlightLines", lineIds: ids, scrollTo: ids[0], label: operation }, worker);
-        return undefined;
-    }
+    case "lines.get":
+        return highlight(Array.isArray(params.ids) ? params.ids : [], operation, worker);
     case "lines.list":
     case "lines.find": {
-        const ids = linesFromResult(result);
-        if (ids.length > 0)
-            return withWorker({ kind: "highlightLines", lineIds: ids, scrollTo: ids[0], label: operation }, worker);
+        const hint = highlight(linesFromResult(result), operation, worker);
+        if (hint)
+            return hint;
         const styleName = nonEmptyString(params.style);
         if (styleName)
             return withWorker({ kind: "focusStyle", styleName, label: operation }, worker);
@@ -167,16 +165,7 @@ function hintOnTarget(
     case "selection.set": {
         const ids = Array.isArray(params.selected) ? uniqueInts(params.selected) : [];
         const active = safeNonNegativeInt(params.active);
-        const lineIds = ids.length > 0 ? ids : active !== undefined ? [active] : [];
-        if (lineIds.length > 0) {
-            return withWorker({
-                kind: "highlightLines",
-                lineIds,
-                scrollTo: active ?? lineIds[0],
-                label: operation,
-            }, worker);
-        }
-        return undefined;
+        return highlight(ids.length > 0 ? ids : [active], operation, worker, active);
     }
     case "document.apply": {
         if (!Array.isArray(params.edits))
@@ -194,10 +183,10 @@ function hintOnTarget(
             if (!styleName && (edit.op === "set_style" || edit.op === "delete_style"))
                 styleName = nonEmptyString(edit.name);
         }
-        const unique = uniqueInts(lineIds);
         const label = nonEmptyString(params.name) ?? operation;
-        if (unique.length > 0)
-            return withWorker({ kind: "highlightLines", lineIds: unique, scrollTo: unique[0], label }, worker);
+        const hint = highlight(lineIds, label, worker);
+        if (hint)
+            return hint;
         if (styleName)
             return withWorker({ kind: "focusStyle", styleName, label }, worker);
         return undefined;
@@ -207,30 +196,18 @@ function hintOnTarget(
     case "typeset.clip":
     case "typeset.drawing":
     case "karaoke.syllables":
-    case "karaoke.furigana": {
-        const line = safeNonNegativeInt(params.line);
-        if (line !== undefined)
-            return withWorker({ kind: "highlightLines", lineIds: [line], scrollTo: line, label: operation }, worker);
-        return undefined;
-    }
+    case "karaoke.furigana":
+        return highlight([params.line], operation, worker);
     case "typeset.shift":
     case "typeset.hydra":
     case "karaoke.split":
-    case "karaoke.snap": {
-        const lines = Array.isArray(params.lines) ? uniqueInts(params.lines) : [];
-        if (lines.length > 0)
-            return withWorker({ kind: "highlightLines", lineIds: lines, scrollTo: lines[0], label: operation }, worker);
-        return undefined;
-    }
+    case "karaoke.snap":
+        return highlight(Array.isArray(params.lines) ? params.lines : [], operation, worker);
     case "typeset.apply": {
         const lines = Array.isArray(params.lines)
-            ? uniqueInts(params.lines.map((entry) => (isObject(entry) ? entry.line : undefined)))
+            ? params.lines.map((entry) => (isObject(entry) ? entry.line : undefined))
             : [];
-        if (lines.length > 0) {
-            const label = nonEmptyString(params.name) ?? operation;
-            return withWorker({ kind: "highlightLines", lineIds: lines, scrollTo: lines[0], label }, worker);
-        }
-        return undefined;
+        return highlight(lines, nonEmptyString(params.name) ?? operation, worker);
     }
     case "audio.peaks":
     case "karaoke.onsets": {
@@ -255,23 +232,13 @@ function hintOnTarget(
             const endMs = Math.max(startMs, ends[ends.length - 1]!);
             return withWorker({ kind: "focusAudioRange", startMs, endMs, label: operation }, worker);
         }
-        const line = safeNonNegativeInt(params.line);
-        if (line !== undefined)
-            return withWorker({ kind: "highlightLines", lineIds: [line], scrollTo: line, label: operation }, worker);
-        return undefined;
+        return highlight([params.line], operation, worker);
     }
-    case "karaoke.kanji": {
-        const lines = uniqueInts([params.romaji, params.kanji]);
-        if (lines.length > 0)
-            return withWorker({ kind: "highlightLines", lineIds: lines, scrollTo: lines[0], label: operation }, worker);
-        return undefined;
-    }
+    case "karaoke.kanji":
+        return highlight([params.romaji, params.kanji], operation, worker);
     case "karaoke.check": {
         const problems = isObject(result) && Array.isArray(result.problems) ? result.problems : [];
-        const lines = uniqueInts(problems.map((entry) => (isObject(entry) ? entry.line : undefined)));
-        if (lines.length > 0)
-            return withWorker({ kind: "highlightLines", lineIds: lines, scrollTo: lines[0], label: operation }, worker);
-        return undefined;
+        return highlight(problems.map((entry) => (isObject(entry) ? entry.line : undefined)), operation, worker);
     }
     case "effects.graph":
     case "effects.save":
@@ -336,7 +303,6 @@ export function focusHintsEqual(a: UiFocusHint, b: UiFocusHint): boolean {
     }
 }
 
-/** Throttles and deduplicates `UiFocusHint` emissions to at most 4 Hz. */
 export class FocusHintEmitter {
     private lastSentAt?: number;
     private lastHint?: UiFocusHint;
@@ -357,10 +323,5 @@ export class FocusHintEmitter {
         this.lastHint = hint;
         this.emitFn(hint);
         return true;
-    }
-
-    reset(): void {
-        this.lastSentAt = undefined;
-        this.lastHint = undefined;
     }
 }

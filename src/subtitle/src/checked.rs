@@ -1,17 +1,10 @@
 pub use libhss::types::{ArithmeticError, Checked, checked_add, checked_mul, checked_sub};
-use std::cmp::Ordering;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Rounding {
     Floor,
     Ceil,
     NearestTiesAway,
-}
-
-/// Exact ordering of `a * b` against `c * d` using 128-bit arithmetic.
-#[inline]
-pub fn compare_products(a: i64, b: i64, c: i64, d: i64) -> Ordering {
-    (i128::from(a) * i128::from(b)).cmp(&(i128::from(c) * i128::from(d)))
 }
 
 /// Computes `round(a * b / (c * d))` using exact 128-bit intermediate arithmetic.

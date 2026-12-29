@@ -236,7 +236,6 @@ pub fn run_with_setup<S, T>(
     })
 }
 
-/// Builds a `BenchmarkResult` for a memory workload measured directly in MiB.
 pub fn memory_result(
     name: impl Into<String>,
     p50_mib: f64,
@@ -311,7 +310,6 @@ pub fn write_report(
     std::fs::write(path, json + "\n")
 }
 
-/// Returns true if `workload` matches an optional exact `--only` filter.
 pub fn wants_workload(only: Option<&str>, workload: &str) -> bool {
     only.is_none_or(|filter| filter == workload)
 }
@@ -357,19 +355,6 @@ mod tests {
         assert_eq!(calls, 3);
         assert_eq!(result.runs.len(), 1);
         assert_eq!(result.runs[0].samples, 3);
-    }
-
-    #[test]
-    fn only_picks_one_workload_by_name() {
-        assert!(wants_workload(None, "core.ass_load.50k_lines"));
-        assert!(wants_workload(
-            Some("core.ass_load.50k_lines"),
-            "core.ass_load.50k_lines"
-        ));
-        assert!(!wants_workload(
-            Some("core.ass_load.50k_lines"),
-            "core.ass_save.50k_lines"
-        ));
     }
 
     #[test]

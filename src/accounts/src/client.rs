@@ -187,13 +187,6 @@ impl AccountClient {
         })
     }
 
-    pub fn production(
-        app_version: impl Into<String>,
-        store: Arc<LocalAccountStore>,
-    ) -> Result<Self, AccountError> {
-        Self::new(AccountClientConfig::production(app_version), store)
-    }
-
     pub fn base_url(&self) -> &str {
         &self.base_url
     }
@@ -248,7 +241,6 @@ impl AccountClient {
             return Err(parse_error_response(
                 raw.status,
                 raw.etag.as_deref(),
-                raw.retry_after,
                 &raw.body,
             ));
         }
@@ -274,12 +266,6 @@ impl AccountClient {
         Ok(session)
     }
 
-    /// Rotates the stored single-use refresh token via `POST /v1/auth/refresh`.
-    pub fn refresh_session(&self) -> Result<SessionTokens, AccountError> {
-        let current = self.store.load_session()?.ok_or(AccountError::SignedOut)?;
-        self.rotate_token_locked(current.access_token())
-    }
-
     /// Revokes the active session on the server (`POST /v1/auth/sign-out`) and clears local tokens,
     /// keeping a session signed in while the request was pending.
     pub fn sign_out(&self) -> Result<(), AccountError> {
@@ -303,7 +289,6 @@ impl AccountClient {
                         Err(parse_error_response(
                             raw.status,
                             raw.etag.as_deref(),
-                            raw.retry_after,
                             &raw.body,
                         ))
                     }
@@ -404,7 +389,6 @@ impl AccountClient {
             return Err(parse_error_response(
                 raw.status,
                 raw.etag.as_deref(),
-                raw.retry_after,
                 &raw.body,
             ));
         }
@@ -533,7 +517,6 @@ impl AccountClient {
             return Err(parse_error_response(
                 raw.status,
                 raw.etag.as_deref(),
-                raw.retry_after,
                 &raw.body,
             ));
         }
@@ -614,7 +597,6 @@ impl AccountClient {
             return Err(parse_error_response(
                 raw.status,
                 raw.etag.as_deref(),
-                raw.retry_after,
                 &raw.body,
             ));
         }
@@ -691,17 +673,11 @@ impl AccountClient {
             .and_then(|v| v.to_str().ok())
             .filter(|s| !s.is_empty())
             .map(str::to_owned);
-        let retry_after = response
-            .headers()
-            .get("retry-after")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|s| s.trim().parse::<u64>().ok());
         let body = read_bounded_body(response, max_bytes)?;
         Ok(RawResponse {
             status,
             etag,
             version_id,
-            retry_after,
             body,
         })
     }
@@ -711,7 +687,6 @@ struct RawResponse {
     status: u16,
     etag: Option<String>,
     version_id: Option<String>,
-    retry_after: Option<u64>,
     body: Vec<u8>,
 }
 

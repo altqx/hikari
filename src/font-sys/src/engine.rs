@@ -18,10 +18,10 @@ use crate::ass_ffi::{
     ASS_FONT_DIAGNOSTICS_VERSION, ASS_FONT_STAGE_DEFAULT_FAMILY, ASS_FONT_STAGE_DEFAULT_PATH,
     ASS_FONT_STAGE_FALLBACK, ASS_FONT_STAGE_REQUESTED, ASS_FONTPROVIDER_AUTODETECT,
     ASS_FONTPROVIDER_NONE, AssFontDiagnostics, AssFontSelection, AssLibrary, HikariFontMsgCtx,
-    ass_add_font, ass_free_track, ass_library_done, ass_library_init, ass_library_version,
-    ass_read_memory, ass_render_frame, ass_renderer_done, ass_renderer_init,
-    ass_set_font_diagnostics, ass_set_fonts, ass_set_frame_size, hikari_font_render_frame_rgba,
-    hikari_font_set_message_cb, hikari_font_track_event_count, hikari_font_track_event_midpoint,
+    ass_add_font, ass_free_track, ass_library_done, ass_library_init, ass_read_memory,
+    ass_render_frame, ass_renderer_done, ass_renderer_init, ass_set_font_diagnostics,
+    ass_set_fonts, ass_set_frame_size, hikari_font_render_frame_rgba, hikari_font_set_message_cb,
+    hikari_font_track_event_count, hikari_font_track_event_midpoint,
 };
 
 const FRAME_WIDTH: i32 = 640;
@@ -513,17 +513,12 @@ fn add_memory_fonts(
     }
 }
 
-struct Rendering {
-    times: Vec<i64>,
-    hashes: Vec<String>,
-}
-
-fn render_document(
+fn frame_hashes(
     lib: *mut AssLibrary,
     script: &[u8],
     environment: &FontServiceEnvironment,
     cancel: Option<&AtomicBool>,
-) -> Result<Rendering, FontError> {
+) -> Result<Vec<String>, FontError> {
     // SAFETY: `lib` is a valid AssLibrary handle.
     let renderer = unsafe { ass_renderer_init(lib) };
     if renderer.is_null() {
@@ -609,7 +604,7 @@ fn render_document(
         ass_free_track(track);
         ass_renderer_done(renderer);
     }
-    Ok(Rendering { times, hashes })
+    Ok(hashes)
 }
 
 pub fn resolve(
@@ -621,12 +616,9 @@ pub fn resolve(
             return Err(FontError::InvalidInput);
         }
     }
-    // SAFETY: pure version query.
-    let version_hex = format!("0x{:08x}", unsafe { ass_library_version() } as u32);
     let session = DiagSession::new(DiagState {
         report: FontReport {
             generation: environment.generation,
-            libass_version: version_hex,
             provider: if environment.system_fonts {
                 String::new()
             } else {
@@ -747,15 +739,14 @@ pub fn collect(
     })?;
     add_memory_fonts(session.lib, environment, Some(&session));
 
-    let rendering = render_document(session.lib, script, environment, cancel);
+    let hashes = frame_hashes(session.lib, script, environment, cancel);
     let state = session.into_state();
 
-    let rendering = rendering?;
+    let hashes = hashes?;
     let mut collection = state.collection.unwrap_or_default();
     collection.provider = state.report.provider;
     collection.selections = state.report.faces;
-    collection.frame_times_ms = rendering.times;
-    collection.frame_hashes = rendering.hashes;
+    collection.frame_hashes = hashes;
     Ok(collection)
 }
 
@@ -779,11 +770,10 @@ pub fn verify_reimport(
     }
     let silent = SilentAssLib::new()?;
     add_memory_fonts(silent.lib, &clean, None);
-    let rendering = render_document(silent.lib, script, &clean, None)?;
+    let hashes = frame_hashes(silent.lib, script, &clean, None)?;
     drop(silent);
     let mut differing_frames = Vec::new();
-    for (i, (got, want)) in rendering
-        .hashes
+    for (i, (got, want)) in hashes
         .iter()
         .zip(collection.frame_hashes.iter())
         .enumerate()
@@ -792,8 +782,7 @@ pub fn verify_reimport(
             differing_frames.push(i);
         }
     }
-    let identical =
-        differing_frames.is_empty() && rendering.hashes.len() == collection.frame_hashes.len();
+    let identical = differing_frames.is_empty() && hashes.len() == collection.frame_hashes.len();
     Ok(ReimportCheck {
         identical,
         differing_frames,

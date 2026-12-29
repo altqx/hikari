@@ -28,9 +28,9 @@ use image::{Frame, RgbaImage};
 
 use super::crash_window::{attachments_folder, has_reports, peek, set_current_file, with_reports};
 use super::dialog_window::{
-    DialogChrome, DialogSpec, SectionToggle, check_box, close_window, default_button,
-    dialog_chrome, field_box, footer_button_height, grow_window, icon, icon_text_button,
-    main_window, open_dialog, palette, plain_button, row, section_toggle_height, tr, tr_args,
+    DialogChrome, DialogSpec, SectionToggle, check_box, default_button, dialog_chrome, field_box,
+    footer_button_height, grow_window, icon, icon_text_button, main_window, open_dialog, palette,
+    plain_button, row, section_toggle_height, tr, tr_args,
 };
 
 const SCREENSHOT_NAME: &str = "hikarisub-window.png";
@@ -989,7 +989,7 @@ impl Render for ReportIssueWindow {
                             tr(cx, "reports-cancel"),
                             true,
                             cx,
-                            |_, window, _| close_window(window),
+                            |_, window, _| window.remove_window(),
                         )
                         .into_any_element(),
                     ],
@@ -1024,7 +1024,7 @@ impl Render for ReportIssueWindow {
                             "report-issue-done",
                             tr(cx, "reports-done"),
                             &self.done,
-                            |_, window, _| close_window(window),
+                            |_, window, _| window.remove_window(),
                         )
                         .into_any_element(),
                     ],
@@ -1040,12 +1040,12 @@ impl Render for ReportIssueWindow {
             &self.focus,
             window,
             cx,
-            |window, _| close_window(window),
+            |window, _| window.remove_window(),
             move |window, cx| {
                 if let Some(this) = on_enter.upgrade() {
                     this.update(cx, |this, cx| match this.page {
                         Page::Form => this.open_on_github(window, cx),
-                        Page::Finish => close_window(window),
+                        Page::Finish => window.remove_window(),
                     });
                 }
             },

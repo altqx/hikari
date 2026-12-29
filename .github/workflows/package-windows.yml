@@ -202,7 +202,6 @@ jobs:
           restore-keys: |
             cargo-v2-${{ runner.os }}-${{ matrix.arch }}-
             cargo-v2-${{ runner.os }}-
-            cargo-${{ runner.os }}-
 
       - name: Rust toolchain
         run: |
@@ -385,7 +384,6 @@ jobs:
           restore-keys: |
             cargo-v2-${{ runner.os }}-${{ matrix.arch }}-
             cargo-v2-${{ runner.os }}-
-            cargo-${{ runner.os }}-
 
       - name: Rust toolchain
         run: |
@@ -557,7 +555,6 @@ jobs:
           restore-keys: |
             cargo-v2-${{ runner.os }}-${{ matrix.arch }}-
             cargo-v2-${{ runner.os }}-
-            cargo-${{ runner.os }}-
 
       - name: Rust toolchain
         run: |
@@ -774,11 +771,6 @@ jobs:
             --icon assets/windows/HikariLargeIcon.ico --icon-header assets/windows/FileTypeIcons.h \
             --out "dist/HikariSub-$VERSION-windows-${{ matrix.arch }}-setup.exe" --work nsis-work
 
-      - name: Build the elevation rule test
-        if: matrix.arch == 'x64'
-        run: HS_MAKENSIS="nsis-work/nsis-$(sed -n 's/^MAKENSIS_VERSION=//p' packaging/windows/tools.lock)/Bin/makensis" tests/packaging/windows/build-protected-test.sh nsis-work/protected-test.exe
-
-      # 7-Zip can extract NSIS installers.
       - name: Check the installer contents
         run: |
           set -euo pipefail

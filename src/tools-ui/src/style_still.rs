@@ -33,7 +33,6 @@ pub(crate) fn script_info_for_the_picture(document: &SubtitleDocument) -> Script
         .collect()
 }
 
-/// The picture of the video that the style preview is drawn over.
 #[derive(Default)]
 pub(crate) struct PreviewStill {
     shown: Option<(Arc<StillPicture>, i64)>,

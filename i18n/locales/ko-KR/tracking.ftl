@@ -150,8 +150,6 @@ tracking-open-tracking-data = 추적 데이터 열기
 
 tracking-tracking-data-txt = 추적 데이터 (*.txt)
 
-tracking-all-files = 모든 파일 (*)
-
 tracking-apply-motion-data = 모션 데이터 적용
 
 tracking-motion-data = 모션 데이터

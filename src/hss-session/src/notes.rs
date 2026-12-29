@@ -39,7 +39,6 @@ pub enum NoteEditError {
     Ids(IdError),
 }
 
-/// Whether the Document shows `note` as a `Hikari QC` property.
 pub(crate) fn is_property(note: &NoteBlock) -> bool {
     qc_note_value(note).is_some()
 }

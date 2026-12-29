@@ -19,7 +19,6 @@ const MIN_BOX_WIDTH: f32 = 4.0;
 const BOX_MARGIN_Y: f32 = 3.0;
 const MAX_KEPT_ROWS: usize = 512;
 
-/// Offset and width of each syllable's box: its share of the time, but never less than its text needs.
 fn strip_boxes(syllables: &[StripSyllable], text_widths: &[f32], room: f32) -> Vec<(f32, f32)> {
     let least: Vec<f32> = text_widths
         .iter()
@@ -84,7 +83,6 @@ fn strip_boxes(syllables: &[StripSyllable], text_widths: &[f32], room: f32) -> V
         .collect()
 }
 
-/// The shaped syllables of the karaoke rows shown so far.
 #[derive(Default)]
 pub(crate) struct StripCache {
     look: u64,

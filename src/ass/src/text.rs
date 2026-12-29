@@ -27,18 +27,11 @@ pub(crate) fn trim(s: &[u8]) -> &[u8] {
 }
 
 pub(crate) fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    if needle.is_empty() {
-        return Some(0);
-    }
     memchr::memmem::find(haystack, needle)
 }
 
 pub(crate) fn find_byte(haystack: &[u8], byte: u8) -> Option<usize> {
     memchr::memchr(byte, haystack)
-}
-
-pub(crate) fn split_all(s: &[u8], separator: u8) -> Vec<&[u8]> {
-    s.split(|&c| c == separator).collect()
 }
 
 pub(crate) fn remove_all(text: &mut Vec<u8>, marker: &[u8]) -> bool {
@@ -52,10 +45,6 @@ pub(crate) fn remove_all(text: &mut Vec<u8>, marker: &[u8]) -> bool {
 
 pub(crate) fn valid_utf8(bytes: &[u8]) -> bool {
     std::str::from_utf8(bytes).is_ok()
-}
-
-pub(crate) fn eq_ignore_ascii_case(a: &[u8], b: &[u8]) -> bool {
-    a.eq_ignore_ascii_case(b)
 }
 
 // MUST KILL: wx-named helper; to - from + 1 wraps on purpose

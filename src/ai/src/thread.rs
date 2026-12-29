@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct AgentThread {
     pub id: String,
     pub title: String,
@@ -42,42 +42,6 @@ pub struct AgentThread {
     pub preview: String,
     pub swarm_workers: u16,
     pub queued_messages: Vec<QueuedMessage>,
-}
-
-impl Default for AgentThread {
-    fn default() -> Self {
-        Self {
-            id: String::new(),
-            title: String::new(),
-            renamed: false,
-            created: 0,
-            updated: 0,
-            mode: AgentMode::Auto,
-            model: None,
-            history: Vec::new(),
-            items: Vec::new(),
-            files: Vec::new(),
-            cost: 0.0,
-            cost_unknown: false,
-            context_tokens: 0,
-            cap: 0.0,
-            allowed: BTreeSet::new(),
-            project: String::new(),
-            task: None,
-            pinned: false,
-            archived: false,
-            unread: false,
-            group_id: None,
-            kind: ThreadKind::Chat,
-            workflow_mode: WorkflowMode::Edit,
-            reasoning_effort: ReasoningEffort::Medium,
-            parent_id: None,
-            forked_from_turn: None,
-            preview: String::new(),
-            swarm_workers: 0,
-            queued_messages: Vec::new(),
-        }
-    }
 }
 
 impl AgentThread {
@@ -423,11 +387,8 @@ impl ThreadRepository {
     }
 
     pub fn load_thread(&self, id: &str) -> Option<AgentThread> {
-        let loaded = self.store.load_thread(id);
-        if !loaded.found {
-            return None;
-        }
-        let parsed: Value = serde_json::from_slice(&loaded.json_bytes).ok()?;
+        let bytes = self.store.load_thread(id)?;
+        let parsed: Value = serde_json::from_slice(&bytes).ok()?;
         let thread = AgentThread::from_json(&parsed)?;
         (thread.id == id).then_some(thread)
     }
@@ -443,14 +404,7 @@ impl ThreadRepository {
         let Ok(bytes) = serde_json::to_vec(&thread.to_json()) else {
             return false;
         };
-        self.store.save_snapshot(&thread.id, &bytes, true)
-    }
-
-    pub fn append_journal(&self, id: &str, record: &Value) -> bool {
-        let Ok(bytes) = serde_json::to_vec(record) else {
-            return false;
-        };
-        self.store.append_journal(id, &bytes)
+        self.store.save_snapshot(&thread.id, &bytes)
     }
 
     pub fn remove(&self, id: &str) {
@@ -463,45 +417,7 @@ impl ThreadRepository {
     }
 
     pub fn save_groups(&self, groups: &[ThreadGroup]) -> bool {
-        self.store.save_groups(groups, true)
-    }
-
-    pub fn create_group(&self, group: ThreadGroup) -> Option<ThreadGroup> {
-        self.store.create_group(group)
-    }
-
-    pub fn rename_group(&self, group_id: &str, name: &str, now_ms: i64) -> Option<ThreadGroup> {
-        self.store.rename_group(group_id, name, now_ms)
-    }
-
-    pub fn set_group_collapsed(
-        &self,
-        group_id: &str,
-        collapsed: bool,
-        now_ms: i64,
-    ) -> Option<ThreadGroup> {
-        self.store.set_group_collapsed(group_id, collapsed, now_ms)
-    }
-
-    pub fn toggle_group_collapsed(&self, group_id: &str, now_ms: i64) -> Option<bool> {
-        self.store.toggle_group_collapsed(group_id, now_ms)
-    }
-
-    pub fn set_group_auto_tuck(
-        &self,
-        group_id: &str,
-        auto_tuck: bool,
-        now_ms: i64,
-    ) -> Option<ThreadGroup> {
-        self.store.set_group_auto_tuck(group_id, auto_tuck, now_ms)
-    }
-
-    pub fn delete_group(&self, group_id: &str, now_ms: i64) -> bool {
-        self.store.delete_group(group_id, now_ms)
-    }
-
-    pub fn apply_episode_auto_grouping(&self, now_ms: i64) -> EpisodeGroupingPlan {
-        self.store.apply_episode_auto_grouping(now_ms)
+        self.store.save_groups(groups)
     }
 
     pub fn search(&self, query: &str, filter: &ThreadFilter) -> Vec<ThreadSearchHit> {

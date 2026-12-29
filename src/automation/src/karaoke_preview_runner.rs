@@ -5,9 +5,8 @@ use crate::script_host::{
 use crate::template_preview::{PreviewRun, is_preview_service};
 use hikari_lua_protocol::{HostServiceReply, HostServiceRequest, MacroResult, MacroSnapshot};
 use std::path::PathBuf;
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
-use std::time::{Duration, Instant};
 
 const ALL_LINES_MACRO: usize = 0;
 const SELECTED_LINES_MACRO: usize = 1;
@@ -37,7 +36,6 @@ struct RunnerState {
     helper_path: PathBuf,
     shared_include: String,
     script: String,
-    grace_ms: u64,
     services: Option<ServiceHandler>,
     on_ready_changed: Option<ReadyChangedHandler>,
     host: Option<Arc<LuaScriptHost>>,
@@ -64,7 +62,6 @@ impl RunnerState {
 
 struct RunnerShared {
     state: Mutex<RunnerState>,
-    changed: Condvar,
 }
 
 impl RunnerShared {
@@ -74,7 +71,6 @@ impl RunnerShared {
 
     fn emit_ready_changed(&self) {
         let cb = self.lock().on_ready_changed.clone();
-        self.changed.notify_all();
         if let Some(cb) = cb {
             cb();
         }
@@ -144,7 +140,6 @@ impl RunnerShared {
             let lost_host = host.clone().filter(|_| lost);
             (outcome, message, done, host, lost_host)
         };
-        self.changed.notify_all();
 
         if let Some(host) = lost_host {
             let weak = Arc::downgrade(self);
@@ -154,7 +149,7 @@ impl RunnerShared {
                     if let Some(shared) = weak.upgrade() {
                         let same = shared.lock().host_generation == generation;
                         if same {
-                            host.restart();
+                            host.load();
                         }
                     }
                 });
@@ -197,7 +192,6 @@ impl KaraokePreviewRunner {
                     helper_path: helper_path.into(),
                     shared_include: shared_include.into(),
                     script: String::new(),
-                    grace_ms: 3000,
                     services: None,
                     on_ready_changed: None,
                     on_progress: None,
@@ -209,7 +203,6 @@ impl KaraokePreviewRunner {
                     busy: false,
                     stop_requested: false,
                 }),
-                changed: Condvar::new(),
             }),
         }
     }
@@ -229,17 +222,6 @@ impl KaraokePreviewRunner {
     /// Told what the script writes to its log while it runs, in order.
     pub fn on_logged(&self, handler: LogHandler) {
         self.shared.lock().on_logged = Some(handler);
-    }
-
-    pub fn set_grace_period(&self, ms: u64) {
-        let host = {
-            let mut st = self.shared.lock();
-            st.grace_ms = ms;
-            st.host.clone()
-        };
-        if let Some(host) = host {
-            host.set_grace_period(ms);
-        }
     }
 
     pub fn set_script(&self, path: impl Into<String>) {
@@ -265,7 +247,6 @@ impl KaraokePreviewRunner {
                     st.shared_include.clone(),
                     3,
                 ));
-                host.set_grace_period(st.grace_ms);
                 let weak_svc = Arc::downgrade(&self.shared);
                 host.set_service_handler(Some(Arc::new(
                     move |request: HostServiceRequest, reply: ServiceReply| {
@@ -363,10 +344,6 @@ impl KaraokePreviewRunner {
         self.shared.emit_ready_changed();
     }
 
-    pub fn script(&self) -> String {
-        self.shared.lock().script.clone()
-    }
-
     pub fn ready(&self) -> bool {
         let host = self.shared.lock().host.clone();
         let Some(host) = host else {
@@ -376,32 +353,6 @@ impl KaraokePreviewRunner {
             host.state(),
             ScriptHostState::Ready | ScriptHostState::Running
         ) && host.info().macros.len() > SELECTED_LINES_MACRO
-    }
-
-    pub fn wait_ready(&self, timeout: Duration) -> bool {
-        let deadline = Instant::now() + timeout;
-        let mut st = self.shared.lock();
-        loop {
-            if let Some(host) = &st.host
-                && matches!(
-                    host.state(),
-                    ScriptHostState::Ready | ScriptHostState::Running
-                )
-                && host.info().macros.len() > SELECTED_LINES_MACRO
-            {
-                return true;
-            }
-            let now = Instant::now();
-            if now >= deadline {
-                return false;
-            }
-            let (g, _) = self
-                .shared
-                .changed
-                .wait_timeout(st, deadline - now)
-                .unwrap_or_else(PoisonError::into_inner);
-            st = g;
-        }
     }
 
     pub fn run(&self, snapshot: MacroSnapshot, done: PreviewDone) {

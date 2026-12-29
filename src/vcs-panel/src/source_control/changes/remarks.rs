@@ -8,7 +8,6 @@ use hikari_vcs::{distance_to_change, text_line_after};
 use super::load::Loaded;
 use super::rows::Row;
 
-/// A thread or a new comment, and the text line it is about: `None` for the whole file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Remark {
     pub id: SharedString,
@@ -18,14 +17,11 @@ pub(crate) struct Remark {
 type Draw = Rc<dyn Fn(&SharedString, &mut Window, &mut App) -> AnyElement>;
 type Start = Rc<dyn Fn(TextLine, &mut Window, &mut App)>;
 
-/// What a pull request says about the shown file.
 #[derive(Clone)]
 pub(crate) struct Remarks {
     pub all: Vec<Remark>,
-    /// How many text lines away from a change a new comment can be.
     pub reach: usize,
     pub draw: Draw,
-    /// Starts a new comment.
     pub start: Start,
 }
 

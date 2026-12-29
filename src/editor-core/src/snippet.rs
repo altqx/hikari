@@ -320,10 +320,6 @@ impl Walk {
         String::from_utf16_lossy(&self.text)
     }
 
-    pub fn stops(&self) -> &[Stop] {
-        &self.stops
-    }
-
     pub fn current(&self) -> Place {
         self.stops[self.index].places[0]
     }
@@ -496,7 +492,6 @@ pub struct MirroredEdit {
 #[derive(Debug, Clone, Default)]
 pub struct SnippetWalk {
     walk: Option<Walk>,
-    active_changes: u64,
 }
 
 impl SnippetWalk {
@@ -508,35 +503,23 @@ impl SnippetWalk {
         self.walk.is_some()
     }
 
-    pub fn active_changes(&self) -> u64 {
-        self.active_changes
-    }
-
-    fn set(&mut self, walk: Option<Walk>) {
-        let was = self.active();
-        self.walk = walk;
-        if was != self.active() {
-            self.active_changes += 1;
-        }
-    }
-
     /// Starts a walk if `text` at UTF-16 offset `at` matches the expanded `insert` snippet.
     pub fn begin(&mut self, text: &str, at: usize, insert: &str) -> Option<Place> {
         let expansion = expand(insert);
         let text_u16: Vec<u16> = text.encode_utf16().collect();
         let exp_u16: Vec<u16> = expansion.text.encode_utf16().collect();
         if at + exp_u16.len() > text_u16.len() || text_u16[at..at + exp_u16.len()] != exp_u16[..] {
-            self.set(None);
+            self.walk = None;
             return None;
         }
-        self.set(Walk::begin(text, at, &expansion));
+        self.walk = Walk::begin(text, at, &expansion);
         self.walk.as_ref().map(Walk::current)
     }
 
     pub fn next_stop(&mut self) -> Option<Place> {
         let place = self.walk.as_mut()?.next_stop();
         if self.walk.as_ref().is_some_and(Walk::at_last) {
-            self.set(None);
+            self.walk = None;
         }
         Some(place)
     }
@@ -550,7 +533,7 @@ impl SnippetWalk {
         match after {
             WalkAfter::Followed => None,
             WalkAfter::Ended => {
-                self.set(None);
+                self.walk = None;
                 None
             }
             WalkAfter::Mirrored => {
@@ -567,11 +550,11 @@ impl SnippetWalk {
         if let Some(walk) = &self.walk
             && (position_utf16 < 0 || !walk.covers(position_utf16 as usize))
         {
-            self.set(None);
+            self.walk = None;
         }
     }
 
     pub fn end(&mut self) {
-        self.set(None);
+        self.walk = None;
     }
 }

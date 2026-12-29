@@ -50,12 +50,6 @@ hotkeys-quick-fix = クイックフィックス
 
 hotkeys-repeat-last-ai-action = 前回の AI アクションを繰り返す
 
-hotkeys-this-shortcut-already-exists-for = このショートカットはすでに「{ $arg1 }」に割り当てられています。
-
-hotkeys-this-shortcut-already-exists-in-ac18e018 = このショートカットは他のウィンドウで「{ $arg1 }」に割り当てられています。
-
-hotkeys-this-shortcut-already-exists-in-4ef15eff = このショートカットは別のウィンドウで「{ $arg1 }」に割り当てられています。
-
 hotkeys-exit = 終了
 
 hotkeys-the-shortcut-of-view-all = 「すべて表示」のショートカット { $arg1 } を削除しました。表示構成プリセットは廃止されたため、代わりにレイアウト切り替えを使ってください。
@@ -1083,8 +1077,6 @@ hotkeys-group-visual-tools = ビジュアルツール
 hotkeys-group-vector-clip-tools = ベクタークリップツール
 
 hotkeys-group-navigation = ナビゲーション
-
-hotkeys-group-macros-and-plugins = マクロとプラグイン
 
 hotkeys-increase-text-size = 文字サイズを拡大
 

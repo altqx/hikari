@@ -1,11 +1,9 @@
 #![allow(dead_code)]
 
 use hikari_ass::load_ass;
-use hikari_automation::{
-    AegisubFrameTimes, LuaScriptHost, RunOutcome, ScriptHostEvent, ServiceHandler, ServiceReply,
-};
+use hikari_automation::{LuaScriptHost, RunOutcome, ScriptHostEvent, ServiceHandler};
 use hikari_document::{DocumentSession, Selection};
-use hikari_lua_protocol::{HostService, HostServiceReply, HostServiceRequest, MacroSnapshot};
+use hikari_lua_protocol::MacroSnapshot;
 use hikari_subtitle::{Document, LineId};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -99,8 +97,6 @@ pub struct RunRecord {
     pub tasks: Vec<String>,
     pub progress: Vec<f64>,
     pub withdrawn: usize,
-    pub services_withdrawn: usize,
-    pub checks_finished: usize,
     pub unavailable: Option<String>,
 }
 
@@ -132,8 +128,6 @@ impl Harness {
                 ScriptHostEvent::Task(t) => r.tasks.push(t),
                 ScriptHostEvent::Progress(p) => r.progress.push(p),
                 ScriptHostEvent::DialogWithdrawn => r.withdrawn += 1,
-                ScriptHostEvent::ServicesWithdrawn => r.services_withdrawn += 1,
-                ScriptHostEvent::CheckFinished => r.checks_finished += 1,
                 ScriptHostEvent::Unavailable(reason) => r.unavailable = Some(reason),
                 ScriptHostEvent::Finished { outcome, message } => {
                     r.outcome = Some(outcome);
@@ -190,14 +184,6 @@ impl Harness {
         self.host.wait_finished(timeout).is_some()
     }
 
-    pub fn validate_snapshot(&self, name: &str, snapshot: &MacroSnapshot) -> bool {
-        self.reset_record();
-        if !self.host.validate(self.macro_idx(name), snapshot) {
-            return false;
-        }
-        self.host.wait_finished(Duration::from_secs(10)).is_some()
-    }
-
     pub fn outcome(&self) -> Option<RunOutcome> {
         self.rec.lock().unwrap().outcome
     }
@@ -252,171 +238,5 @@ pub fn select_lines(active: LineId, selected: &[LineId]) -> Selection {
         anchor: Some(active),
         extent: selected.last().copied().or(Some(active)),
         selected: selected.iter().copied().collect::<BTreeSet<_>>(),
-    }
-}
-
-pub fn kill_pid(pid: u32) {
-    #[cfg(unix)]
-    {
-        let status = std::process::Command::new("kill")
-            .args(["-9", &pid.to_string()])
-            .status()
-            .expect("kill -9");
-        assert!(status.success(), "kill -9 {pid} failed");
-    }
-    #[cfg(windows)]
-    {
-        let status = std::process::Command::new("taskkill")
-            .args(["/F", "/PID", &pid.to_string()])
-            .status()
-            .expect("taskkill");
-        assert!(status.success(), "taskkill {pid} failed");
-    }
-}
-
-pub struct FakeServicesState {
-    pub requests: Vec<HostServiceRequest>,
-    pub clipboard: String,
-    pub available: bool,
-    pub audio: bool,
-    pub peaks_status: i64,
-    pub resolution: Vec<i64>,
-    pub frame_starts: Vec<i64>,
-    pub pixels: Vec<u8>,
-}
-
-impl Default for FakeServicesState {
-    fn default() -> Self {
-        Self {
-            requests: Vec::new(),
-            clipboard: String::new(),
-            available: true,
-            audio: true,
-            peaks_status: 0,
-            resolution: vec![1920, 1080],
-            frame_starts: (0..100).map(|i| i * 40).collect(),
-            pixels: vec![0, 0, 0, 0, 0x10, 0x20, 0x30, 0x40],
-        }
-    }
-}
-
-impl FakeServicesState {
-    pub fn frame_times(&self) -> AegisubFrameTimes {
-        AegisubFrameTimes::from_frame_starts(self.frame_starts.clone()).expect("frame times")
-    }
-
-    pub fn count(&self, service: HostService) -> usize {
-        self.requests
-            .iter()
-            .filter(|r| r.service == service)
-            .count()
-    }
-}
-
-#[derive(Clone, Default)]
-pub struct FakeServices {
-    pub state: Arc<Mutex<FakeServicesState>>,
-}
-
-impl FakeServices {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn handler(&self) -> ServiceHandler {
-        let state = Arc::clone(&self.state);
-        Arc::new(move |r: HostServiceRequest, reply: ServiceReply| {
-            let mut s = state.lock().unwrap();
-            s.requests.push(r.clone());
-            if !s.available {
-                drop(s);
-                reply(HostServiceReply::unavailable());
-                return;
-            }
-            let mut out = HostServiceReply::ok();
-            match r.service {
-                HostService::FrameTimes => {
-                    let tc = s.frame_times().timecodes();
-                    out.integers.push(tc.numerator);
-                    out.integers.push(tc.last);
-                    out.integers.extend_from_slice(&tc.starts_ms);
-                }
-                HostService::VideoSize => out.integers = vec![640, 360, 16, 9],
-                HostService::Keyframes => out.integers = vec![0, 24, 48],
-                HostService::AudioSelection => out.integers = vec![1000, 2000],
-                HostService::ProjectProperties => {
-                    out.integers = vec![12];
-                    out.strings = vec![
-                        "a.wav".to_owned(),
-                        "v.mkv".to_owned(),
-                        "k.txt".to_owned(),
-                        "t.txt".to_owned(),
-                    ];
-                    out.numbers = vec![1.5];
-                }
-                HostService::FileName => out.strings = vec!["ep1.ass".to_owned()],
-                HostService::DecodePath => {
-                    let tail = r.strings[0].get(6..).unwrap_or("");
-                    out.strings = vec![format!("/home/u/{tail}")];
-                }
-                HostService::Frame => {
-                    out.integers = vec![2, 1];
-                    out.pixels = s.pixels.clone();
-                }
-                HostService::FrameSize => out.integers = vec![2, 1],
-                HostService::FramePixel => {
-                    let at = (r.integers[2] as usize) * 4;
-                    out.integers = vec![
-                        i64::from(s.pixels[at]),
-                        i64::from(s.pixels[at + 1]),
-                        i64::from(s.pixels[at + 2]),
-                    ];
-                }
-                HostService::TextExtents => out.numbers = vec![10.5, 20.0, 4.0, 1.0],
-                HostService::TextExtentsMany => {
-                    for i in 0..r.strings.len() {
-                        out.integers.push(1);
-                        out.numbers
-                            .extend_from_slice(&[10.5 + i as f64, 20.0, 4.0, 1.0]);
-                    }
-                }
-                HostService::ClipboardGet => out.strings = vec![s.clipboard.clone()],
-                HostService::ClipboardSet => {
-                    s.clipboard = r.strings[0].clone();
-                    out.integers = vec![1];
-                }
-                HostService::OpenFiles => {
-                    out.strings = if r.integers[0] != 0 {
-                        vec!["/d/a.txt".to_owned(), "/d/b.txt".to_owned()]
-                    } else {
-                        vec!["/d/a.txt".to_owned()]
-                    };
-                }
-                HostService::SaveFile => out.strings = vec!["/d/out.txt".to_owned()],
-                HostService::EditorCursor => out.integers = vec![7],
-                HostService::EditorSelection => out.integers = vec![7, 3],
-                HostService::EditorModified => out.integers = vec![1],
-                HostService::ScriptResolution => {
-                    if s.resolution.is_empty() {
-                        drop(s);
-                        reply(HostServiceReply::unavailable());
-                        return;
-                    }
-                    out.integers = s.resolution.clone();
-                }
-                HostService::FrequencyPeaks => {
-                    if !s.audio {
-                        drop(s);
-                        reply(HostServiceReply::unavailable());
-                        return;
-                    }
-                    out.integers = vec![s.peaks_status, 10, 20];
-                    out.numbers = vec![5.0, 6.0];
-                }
-                _ => {}
-            }
-            drop(s);
-            reply(out);
-        })
     }
 }

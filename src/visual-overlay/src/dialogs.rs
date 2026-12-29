@@ -4,11 +4,11 @@ use gpui::{App, Entity};
 use hikari_document::DocumentSession;
 use hikari_seams::{FontEnvironment, Timecodes};
 use hikari_settings::WindowId;
-use hikari_shell::{GuideSurface, ServiceRegistryGlobal, guide_url, media_session_in, open_guide};
+use hikari_shell::{ServiceRegistryGlobal, media_session_in};
 use hikari_visual_tools::perspective::{Reader, StyleCache, read_tags};
 use hikari_visual_tools::script_resolution::script_resolution;
 use hikari_visual_tools::{
-    AllTagsEdition, Family, LegacyTimebase, OrgMode, PerspectiveTextMeasure, PowerPinProblem, Tier,
+    AllTagsEdition, Family, LegacyTimebase, OrgMode, PerspectiveTextMeasure, PowerPinProblem,
     TrackedFrames, TrackingOptions, TrackingProblem, apply_tracking, check_tracking,
     derive_power_pin_track, parse_power_pin, tracked_frames,
 };
@@ -19,7 +19,6 @@ use crate::host::{commit_typed_text, editable_session_entity, session_supports_v
 use crate::motion_window::{Kind, Status, general, tr};
 use crate::views::{family_tooltip_ftl, translate, translate_count};
 
-/// Returns the `hikari_shell::GUIDE_LINKS` panel surface ID for `family`.
 pub const fn family_guide_id(family: Family) -> &'static str {
     match family {
         Family::Crosshair => "Video.pointer",
@@ -39,11 +38,9 @@ pub const fn family_guide_id(family: Family) -> &'static str {
     }
 }
 
-/// Interactive state for the "Apply Power-Pin data" perspective tracking dialog.
 #[derive(Clone, Debug)]
 pub struct PerspectiveTrackingDialogState {
     shell: WindowId,
-    pub visible: bool,
     pub data: String,
     pub fit_flat: bool,
     pub move_clips: bool,
@@ -60,7 +57,6 @@ impl PerspectiveTrackingDialogState {
     pub fn new(shell: WindowId) -> Self {
         Self {
             shell,
-            visible: false,
             data: String::new(),
             fit_flat: true,
             move_clips: true,
@@ -123,28 +119,20 @@ fn exact_timebase_from_timecodes(tc: &Timecodes) -> LegacyTimebase {
 }
 
 impl PerspectiveTrackingDialogState {
-    /// Checks whether the perspective tracking action is enabled, returning the localized reason if not.
-    pub fn availability(shell: WindowId, cx: &App) -> Result<TrackedFrames, String> {
+    fn frames_to_track(shell: WindowId, cx: &App) -> Option<TrackedFrames> {
         if !session_supports_visual_tools(shell, cx) {
-            return Err(translate(cx, "main-window-open-a-video-first").to_string());
+            return None;
         }
-        let Some(media) = media_session_in(shell, cx) else {
-            return Err(translate(cx, "main-window-open-a-video-first").to_string());
-        };
-        let media = media.read(cx);
-        let Some(video) = media.timeline().video() else {
-            return Err(translate(cx, "main-window-open-a-video-first").to_string());
-        };
+        let media = media_session_in(shell, cx)?.read(cx);
+        let video = media.timeline().video()?;
         if video.width <= 0 || video.height <= 0 || video.frame_count <= 0 {
-            return Err(translate(cx, "main-window-open-a-video-first").to_string());
+            return None;
         }
         let timebase = exact_timebase_from_timecodes(media.timeline().timecodes());
-        let Some(session_ent) = editable_session_entity(shell, cx) else {
-            return Err(translate(cx, "main-window-open-a-video-first").to_string());
-        };
+        let session_ent = editable_session_entity(shell, cx)?;
         let filter = ShownLines::now(shell, cx);
         let shown = |id| filter.contains(id);
-        Ok(
+        Some(
             tracked_frames(session_ent.read(cx).session(), &timebase, Some(&shown))
                 .unwrap_or_default(),
         )
@@ -153,10 +141,9 @@ impl PerspectiveTrackingDialogState {
     /// Opens the dialog and fills in the Power-Pin data of `clipboard_text` when it has as many
     /// frames as the selected lines.
     pub fn open_with_clipboard_text(&mut self, clipboard_text: Option<&str>, cx: &App) -> bool {
-        let Ok(frames) = Self::availability(self.shell, cx) else {
+        let Some(frames) = Self::frames_to_track(self.shell, cx) else {
             return false;
         };
-        self.visible = true;
         self.frame_count = frames.count;
         self.first_frame = frames.first;
         self.relative_frame = shown_frame_of(self.shell, frames, cx);
@@ -176,7 +163,6 @@ impl PerspectiveTrackingDialogState {
         true
     }
 
-    /// Opens the dialog and auto-fills Power-Pin data from the platform clipboard when valid.
     pub fn open_from_clipboard(&mut self, cx: &App) -> bool {
         let clip_text = cx.read_from_clipboard().and_then(|item| item.text());
         self.open_with_clipboard_text(clip_text.as_deref(), cx)
@@ -185,10 +171,6 @@ impl PerspectiveTrackingDialogState {
     pub fn set_data(&mut self, data: impl Into<String>, cx: &App) {
         self.data = data.into();
         self.revalidate(cx);
-    }
-
-    pub fn close(&mut self) {
-        self.visible = false;
     }
 
     pub fn revalidate(&mut self, cx: &App) {
@@ -363,7 +345,6 @@ impl PerspectiveTrackingDialogState {
             })
         });
         if result.is_ok() {
-            self.visible = false;
             true
         } else {
             let text = translate(cx, "tracking-a-line-can-t-be");
@@ -373,7 +354,6 @@ impl PerspectiveTrackingDialogState {
     }
 }
 
-/// Interactive wrapper around [`AllTagsEdition`] syncing edits back into [`VisualToolsController`].
 pub struct AllTagsEditorState {
     tools: Entity<VisualToolsController>,
     edition: AllTagsEdition,
@@ -404,11 +384,6 @@ impl AllTagsEditorState {
         &mut self.edition
     }
 
-    pub fn add_tag(&mut self, tier: Tier, cx: &mut App) {
-        self.edition.add_tag(tier);
-        self.sync_to_controller(cx);
-    }
-
     pub fn undo(&mut self, cx: &mut App) -> bool {
         let changed = self.edition.undo();
         if changed {
@@ -425,10 +400,6 @@ impl AllTagsEditorState {
         changed
     }
 
-    pub fn can_undo(&self) -> bool {
-        self.edition.can_undo()
-    }
-
     pub fn sync_to_controller(&self, cx: &mut App) {
         let settings = self.edition.usable();
         self.tools.update(cx, |tools, cx| {
@@ -437,19 +408,15 @@ impl AllTagsEditorState {
     }
 }
 
-/// Content model for the inline and full-screen "How this tool works" visual tool guide popover.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VisualToolGuideState {
-    pub family: Family,
     pub title: String,
     pub writes_tags: Option<&'static str>,
     pub writes_note: Option<String>,
     pub bullets: Vec<String>,
-    pub guide_url: String,
 }
 
 impl VisualToolGuideState {
-    /// Builds the localized guide card for `family`, resolving its online documentation link via `hikari-shell`.
     pub fn for_family(family: Family, cx: &App) -> Self {
         let title = translate(cx, family_tooltip_ftl(family)).to_string();
         let writes_tags: Option<&'static str> = match family {
@@ -557,20 +524,13 @@ impl VisualToolGuideState {
             .map(|id| translate(cx, id).to_string())
             .collect();
         let writes_note = writes_note_ftl.map(|id| translate(cx, id).to_string());
-        let url = guide_url(GuideSurface::Panel, family_guide_id(family));
 
         Self {
-            family,
             title,
             writes_tags,
             writes_note,
             bullets,
-            guide_url: url,
         }
-    }
-
-    pub fn open_online_guide(&self, cx: &App) -> String {
-        open_guide(GuideSurface::Panel, family_guide_id(self.family), cx)
     }
 }
 

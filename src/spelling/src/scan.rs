@@ -1,6 +1,7 @@
 use crate::scripts::{Script, script_of};
 use crate::segment::{
-    CaseMapping, SpellingText, WordSegment, WordSegmenter, is_sea_non_letter_mark, is_sea_script,
+    SpellingText, WordSegment, WordSegmenter, is_sea_non_letter_mark, is_sea_script, lower_char,
+    upper_char,
 };
 use hikari_subtitle::SubtitleFormat;
 use std::ops::Range;
@@ -44,14 +45,6 @@ impl SpellMarks {
 
     pub fn len(&self) -> usize {
         self.marks.len()
-    }
-
-    /// Returns the index of the first misspelled-word mark whose outer span contains `byte_offset`.
-    pub fn misspell_at(&self, byte_offset: usize) -> Option<usize> {
-        self.marks.iter().position(|mark| match &mark.kind {
-            SpellMarkKind::Misspell(m) => m.range.contains(&byte_offset),
-            SpellMarkKind::Bracket => false,
-        })
     }
 }
 
@@ -652,14 +645,12 @@ fn emit_chunk_marks<F>(
 /// Checks `text` for misspelled words outside override blocks and drawings, plus bracket errors,
 /// reusing `scratch` and writing marks into `out`.
 ///
-/// When `check` is `None`, only bracket errors are reported. When `replace_tags_len` is `Some(n)`,
-/// each tag block counts as `n` bytes in the returned offsets and in-block bracket checks are skipped.
+/// When `check` is `None`, only bracket errors are reported.
 pub fn check_text_and_brackets_into<F>(
     text: &str,
     format: SubtitleFormat,
     segmenter: &WordSegmenter,
     mut check: Option<F>,
-    replace_tags_len: Option<usize>,
     scratch: &mut SpellScratch,
     out: &mut SpellMarks,
 ) where
@@ -677,8 +668,6 @@ pub fn check_text_and_brackets_into<F>(
     };
 
     let syntax = syntax_of(format);
-    let repltags = replace_tags_len.is_some();
-    let tag_len = replace_tags_len.unwrap_or(0);
     let bytes = text.as_bytes();
 
     let mut block = false;
@@ -689,31 +678,26 @@ pub fn check_text_and_brackets_into<F>(
     let mut last_start_c_bracket: Option<usize> = None;
     let mut last_end_c_bracket: Option<usize> = None;
 
-    // Fast path: track a contiguous slice of `text` until a tag/escape splits it mid-chunk.
     let mut slice_start: Option<usize> = None;
     let mut slice_end: usize = 0;
-    let mut slice_offset_base: usize = 0;
     let mut using_scratch = false;
 
     let flush_chunk = |slice_start: &mut Option<usize>,
                        slice_end: &mut usize,
-                       slice_offset_base: &mut usize,
                        using_scratch: &mut bool,
                        scratch: &mut SpellScratch,
                        check: &mut Option<F>,
                        out: &mut SpellMarks| {
         if *using_scratch {
-            if scratch.text.len() == scratch.offsets.len() {
-                emit_chunk_marks(
-                    &scratch.text,
-                    Some(&scratch.offsets),
-                    0,
-                    segmenter,
-                    check,
-                    &mut scratch.segments,
-                    out,
-                );
-            }
+            emit_chunk_marks(
+                &scratch.text,
+                Some(&scratch.offsets),
+                0,
+                segmenter,
+                check,
+                &mut scratch.segments,
+                out,
+            );
             scratch.text.clear();
             scratch.offsets.clear();
             *using_scratch = false;
@@ -721,7 +705,7 @@ pub fn check_text_and_brackets_into<F>(
             emit_chunk_marks(
                 &text[start..*slice_end],
                 None,
-                *slice_offset_base,
+                start,
                 segmenter,
                 check,
                 &mut scratch.segments,
@@ -734,7 +718,6 @@ pub fn check_text_and_brackets_into<F>(
 
     let spill_to_scratch = |slice_start: &mut Option<usize>,
                             slice_end: &mut usize,
-                            slice_offset_base: usize,
                             using_scratch: &mut bool,
                             scratch: &mut SpellScratch| {
         if *using_scratch {
@@ -745,14 +728,13 @@ pub fn check_text_and_brackets_into<F>(
             let chunk = &text[start..*slice_end];
             scratch.text.push_str(chunk);
             for offset in 0..chunk.len() {
-                scratch.offsets.push(slice_offset_base + offset);
+                scratch.offsets.push(start + offset);
             }
         }
         *slice_start = None;
     };
 
     let mut i = 0;
-    let mut tag_replace_i: usize = 0;
     while i < bytes.len() {
         let ch = text[i..].chars().next().unwrap();
         let ch_len = ch.len_utf8();
@@ -765,7 +747,7 @@ pub fn check_text_and_brackets_into<F>(
                 && bytes[i + 1].is_ascii_digit()
             {
                 drawing = bytes[i + 1] != b'0';
-            } else if !repltags {
+            } else {
                 if ch == syntax.open
                     && let Some(c_start) = last_start_c_bracket
                 {
@@ -806,7 +788,6 @@ pub fn check_text_and_brackets_into<F>(
         }
 
         if let Some(t_start) = last_start_t_bracket
-            && !repltags
             && (ch == syntax.open || ch == syntax.close)
         {
             push_bracket(out, t_start);
@@ -814,16 +795,13 @@ pub fn check_text_and_brackets_into<F>(
         }
 
         if ch == syntax.open {
-            if repltags {
-                tag_replace_i += tag_len;
-            }
             block = true;
             last_start_c_bracket = Some(i);
             i += ch_len;
             continue;
         }
         if ch == syntax.close {
-            if !block && !repltags {
+            if !block {
                 push_bracket(out, i);
             }
             block = false;
@@ -838,13 +816,11 @@ pub fn check_text_and_brackets_into<F>(
                     flush_chunk(
                         &mut slice_start,
                         &mut slice_end,
-                        &mut slice_offset_base,
                         &mut using_scratch,
                         scratch,
                         &mut check,
                         out,
                     );
-                    tag_replace_i += ch_len;
                     i += ch_len;
                     continue;
                 }
@@ -856,7 +832,6 @@ pub fn check_text_and_brackets_into<F>(
                         flush_chunk(
                             &mut slice_start,
                             &mut slice_end,
-                            &mut slice_offset_base,
                             &mut using_scratch,
                             scratch,
                             &mut check,
@@ -867,103 +842,78 @@ pub fn check_text_and_brackets_into<F>(
                             spill_to_scratch(
                                 &mut slice_start,
                                 &mut slice_end,
-                                slice_offset_base,
                                 &mut using_scratch,
                                 scratch,
                             );
                             scratch.text.push_str("  ");
-                            let off0 = if repltags { tag_replace_i } else { i };
-                            let off1 = if repltags {
-                                tag_replace_i + 1
-                            } else {
-                                next_offset
-                            };
-                            scratch.offsets.push(off0);
-                            scratch.offsets.push(off1);
+                            scratch.offsets.push(i);
+                            scratch.offsets.push(next_offset);
                         }
-                    } else {
-                        let off0 = if repltags { tag_replace_i } else { i };
-                        let off1 = if repltags {
-                            tag_replace_i + ch_len
-                        } else {
-                            next_offset
-                        };
-                        if !using_scratch {
-                            if let Some(_start) = slice_start {
-                                if slice_end == i {
-                                    slice_end = next_offset + next_len;
-                                } else {
-                                    spill_to_scratch(
-                                        &mut slice_start,
-                                        &mut slice_end,
-                                        slice_offset_base,
-                                        &mut using_scratch,
-                                        scratch,
-                                    );
-                                    push_checked_char(
-                                        ch,
-                                        off0,
-                                        &mut scratch.text,
-                                        &mut scratch.offsets,
-                                    );
-                                    push_checked_char(
-                                        next,
-                                        off1,
-                                        &mut scratch.text,
-                                        &mut scratch.offsets,
-                                    );
-                                }
-                            } else {
-                                slice_start = Some(i);
+                    } else if !using_scratch {
+                        if let Some(_start) = slice_start {
+                            if slice_end == i {
                                 slice_end = next_offset + next_len;
-                                slice_offset_base = off0;
+                            } else {
+                                spill_to_scratch(
+                                    &mut slice_start,
+                                    &mut slice_end,
+                                    &mut using_scratch,
+                                    scratch,
+                                );
+                                push_checked_char(ch, i, &mut scratch.text, &mut scratch.offsets);
+                                push_checked_char(
+                                    next,
+                                    next_offset,
+                                    &mut scratch.text,
+                                    &mut scratch.offsets,
+                                );
                             }
                         } else {
-                            push_checked_char(ch, off0, &mut scratch.text, &mut scratch.offsets);
-                            push_checked_char(next, off1, &mut scratch.text, &mut scratch.offsets);
+                            slice_start = Some(i);
+                            slice_end = next_offset + next_len;
                         }
+                    } else {
+                        push_checked_char(ch, i, &mut scratch.text, &mut scratch.offsets);
+                        push_checked_char(
+                            next,
+                            next_offset,
+                            &mut scratch.text,
+                            &mut scratch.offsets,
+                        );
                     }
-                    tag_replace_i += ch_len + next_len;
                     i = next_offset + next_len;
                     continue;
                 }
-                // Trailing backslash at end of text.
                 flush_chunk(
                     &mut slice_start,
                     &mut slice_end,
-                    &mut slice_offset_base,
                     &mut using_scratch,
                     scratch,
                     &mut check,
                     out,
                 );
-                tag_replace_i += ch_len + 1;
                 i += ch_len;
                 continue;
             }
 
-            let mapped_offset = if repltags { tag_replace_i } else { i };
             if !using_scratch {
                 if slice_start.is_none() {
                     slice_start = Some(i);
                     slice_end = i + ch_len;
-                    slice_offset_base = mapped_offset;
                 } else if slice_end == i {
                     slice_end = i + ch_len;
                 } else {
                     spill_to_scratch(
                         &mut slice_start,
                         &mut slice_end,
-                        slice_offset_base,
                         &mut using_scratch,
                         scratch,
                     );
-                    push_checked_char(ch, mapped_offset, &mut scratch.text, &mut scratch.offsets);
+                    push_checked_char(ch, i, &mut scratch.text, &mut scratch.offsets);
                 }
             } else {
-                push_checked_char(ch, mapped_offset, &mut scratch.text, &mut scratch.offsets);
+                push_checked_char(ch, i, &mut scratch.text, &mut scratch.offsets);
             }
-            tag_replace_i += ch_len;
         }
 
         i += ch_len;
@@ -972,7 +922,6 @@ pub fn check_text_and_brackets_into<F>(
     flush_chunk(
         &mut slice_start,
         &mut slice_end,
-        &mut slice_offset_base,
         &mut using_scratch,
         scratch,
         &mut check,
@@ -1000,22 +949,13 @@ pub fn check_text_and_brackets<F>(
     format: SubtitleFormat,
     segmenter: &WordSegmenter,
     check: Option<F>,
-    replace_tags_len: Option<usize>,
 ) -> SpellMarks
 where
     F: FnMut(&str) -> bool,
 {
     let mut scratch = SpellScratch::new();
     let mut out = SpellMarks::default();
-    check_text_and_brackets_into(
-        text,
-        format,
-        segmenter,
-        check,
-        replace_tags_len,
-        &mut scratch,
-        &mut out,
-    );
+    check_text_and_brackets_into(text, format, segmenter, check, &mut scratch, &mut out);
     out
 }
 
@@ -1035,9 +975,6 @@ where
     let mut check_buf = String::new();
     let mut offsets = Vec::new();
     collect_text(text, format, &mut check_buf, &mut offsets);
-    if check_buf.len() != offsets.len() {
-        return Vec::new();
-    }
     let mut segments = Vec::new();
     segmenter.segment_into(&check_buf, &mut segments);
     let mut out = Vec::new();
@@ -1050,21 +987,17 @@ where
     out
 }
 
-/// Every letter word outside tags and drawings equal to `find` ignoring case under `cases`.
+/// Every letter word outside tags and drawings equal to `find` ignoring case.
 pub fn find_misspells(
     text: &str,
     find: &str,
     format: SubtitleFormat,
     segmenter: &WordSegmenter,
-    cases: CaseMapping,
 ) -> Vec<Misspell> {
     let mut check_buf = String::new();
     let mut offsets = Vec::new();
     collect_text(text, format, &mut check_buf, &mut offsets);
-    if check_buf.len() != offsets.len() {
-        return Vec::new();
-    }
-    let lower = |s: &str| -> String { s.chars().map(|c| cases.to_lower(c)).collect() };
+    let lower = |s: &str| -> String { s.chars().map(lower_char).collect() };
     if !lower(&check_buf).contains(&lower(find)) {
         return Vec::new();
     }
@@ -1074,7 +1007,7 @@ pub fn find_misspells(
         loop {
             match (ia.next(), ib.next()) {
                 (Some(ca), Some(cb)) => {
-                    if cases.to_lower(ca) != cases.to_lower(cb) {
+                    if lower_char(ca) != lower_char(cb) {
                         return false;
                     }
                 }
@@ -1149,37 +1082,37 @@ pub fn replace_misspell(
 }
 
 /// Formats `replacement` in the capitalization pattern of `misspell`.
-pub fn right_case(replacement: &str, misspell: &str, cases: CaseMapping) -> String {
+pub fn right_case(replacement: &str, misspell: &str) -> String {
     let mut upper_count = 0usize;
     let mut total_count = 0usize;
     for ch in misspell.chars() {
         total_count += 1;
-        if cases.is_upper(ch) {
+        if ch.is_uppercase() {
             upper_count += 1;
         }
     }
     if upper_count == total_count {
-        replacement.chars().map(|c| cases.to_upper(c)).collect()
+        replacement.chars().map(upper_char).collect()
     } else {
         let mut out = String::with_capacity(replacement.len());
         let mut chars = replacement.chars();
         if let Some(first) = chars.next() {
             out.push(if upper_count > 0 {
-                cases.to_upper(first)
+                upper_char(first)
             } else {
-                cases.to_lower(first)
+                lower_char(first)
             });
         }
         for ch in chars {
-            out.push(cases.to_lower(ch));
+            out.push(lower_char(ch));
         }
         out
     }
 }
 
-/// True when every character in `word` is uppercase under `cases` (true for empty).
-pub fn is_all_upper_case(word: &str, cases: CaseMapping) -> bool {
-    word.chars().all(|c| cases.is_upper(c))
+/// True when every character in `word` is uppercase (true for empty).
+pub fn is_all_upper_case(word: &str) -> bool {
+    word.chars().all(char::is_uppercase)
 }
 
 /// True for empty, or an optional `+`/`-` sign followed by ASCII digits only.

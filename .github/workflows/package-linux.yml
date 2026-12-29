@@ -1,7 +1,5 @@
 name: Linux packages
 
-# Builds on the Linux floor (AlmaLinux 9 + gcc-toolset-14, glibc 2.34) for x86_64 and aarch64, makes the tar.gz,
-# AppImage, Flatpak, deb and rpm, and tests them in distro containers and the AUR package; release.yml calls it.
 on:
   push:
     branches: [main]
@@ -37,7 +35,7 @@ on:
         type: string
         default: ''
       release:
-        description: Release mode (no placeholder update helper, no test-feed build)
+        description: Release mode (no test-feed build)
         type: boolean
         default: false
   workflow_call:
@@ -53,7 +51,6 @@ on:
         description: The packaged version
         value: ${{ jobs.version.outputs.version }}
     secrets:
-      # The PostHog project key; release builds only.
       HIKARI_POSTHOG_KEY:
         required: false
 
@@ -142,7 +139,6 @@ jobs:
           restore-keys: |
             cargo-v2-Linux-${{ matrix.arch }}-
             cargo-v2-Linux-
-            cargo-Linux-
 
       - name: Normalize ownership of restored Cargo cache
         run: |
@@ -299,7 +295,6 @@ jobs:
           restore-keys: |
             cargo-v2-Linux-${{ matrix.arch }}-
             cargo-v2-Linux-
-            cargo-Linux-
 
       - name: Normalize ownership of restored Cargo cache
         run: |
@@ -479,7 +474,6 @@ jobs:
           restore-keys: |
             cargo-v2-Linux-${{ matrix.arch }}-
             cargo-v2-Linux-
-            cargo-Linux-
 
       - name: Normalize ownership of restored Cargo cache
         run: |
@@ -679,17 +673,12 @@ jobs:
             --rust-notices out/rust-notices \
             --out out/package-payload
 
-          allow=''
-          if [ "$RELEASE" != 1 ] && [ ! -f packaging/linux/update-helper/hikarisub-update-helper ]; then
-            echo "::warning::packaging/linux/update-helper is missing; test packages carry a placeholder helper"
-            allow=--allow-missing-update-helper
-          fi
           mkdir -p out/dist out/dist-old out/packaging-tools
           packaging/linux/make-packages.sh \
             --arch "$ARCH" \
             --payload out/package-payload --desktop-dir out/package-desktop \
             --version "$VERSION" --out out/dist --tools out/packaging-tools \
-            --stage out/package-stage --symbols-out out/package-stage/symbols $allow
+            --stage out/package-stage --symbols-out out/package-stage/symbols
 
           if [ "$RELEASE" = 1 ] && grep -rlq HIKARISUB_UPDATE_FEED out/package-stage/tree; then
             echo "A release payload contains HIKARISUB_UPDATE_FEED" >&2
@@ -713,7 +702,7 @@ jobs:
             --arch "$ARCH" \
             --payload out/package-payload --desktop-dir out/package-desktop-old \
             --version "$before" --out out/dist-old --tools out/packaging-tools \
-            --stage out/package-stage-old --formats native $allow
+            --stage out/package-stage-old --formats native
           tests/packaging/linux/make-test-packages.sh --arch "$ARCH" --tools out/packaging-tools --out out/dist-old --version "$VERSION"
           out/package-stage/tree/hikarisub --check-libraries
           if [ "$ARCH" = x86_64 ]; then
@@ -1022,7 +1011,7 @@ jobs:
           TESTS: ${{ matrix.tests }}
         run: |
           bash tests/packaging/linux/container-test.sh --dist /tmp/dist --old /tmp/dist-old --version "$VERSION" \
-            --tests "$TESTS" --expect-version-switch
+            --tests "$TESTS"
 
   aur:
     name: AUR hikarisub-beta-bin (archlinux)
@@ -1045,7 +1034,7 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           set -euo pipefail
-          bash tests/packaging/linux/aur-test.sh --dist /tmp/dist --version "$VERSION" --expect-version-switch
+          bash tests/packaging/linux/aur-test.sh --dist /tmp/dist --version "$VERSION"
           mkdir -p /tmp/aur && cp /home/builder/aur/pkg/PKGBUILD /home/builder/aur/pkg/.SRCINFO /tmp/aur/
           [ "$(vercmp 0.0.9 0.1.0)" = -1 ]
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

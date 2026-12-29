@@ -82,27 +82,21 @@ pub(crate) fn icon(
 
 pub(crate) trait DialogBody: DialogContent + Focusable {
     fn title(&self, cx: &App) -> SharedString;
-    fn natural_width(&self) -> f32;
+    fn natural_width(&self) -> f32 {
+        0.0
+    }
     fn resizable(&self) -> bool {
         false
     }
     fn body_width(&self) -> f32 {
-        let width = self.natural_width();
-        if width > 0.0 {
-            (width - 2.0 * BODY_MARGIN).max(0.0)
-        } else {
-            width
-        }
+        self.natural_width() - 2.0 * BODY_MARGIN
     }
-    /// qt-final's `initialFocus`.
     fn initial_focus(&self, _cx: &App) -> Option<FocusHandle> {
         None
     }
-    /// Whether qt-final focuses it again with a bare `forceActiveFocus()`, which draws no ring.
     fn plain_initial_focus(&self) -> bool {
         false
     }
-    /// qt-final's `defaultButton`, while it is enabled.
     fn default_button(&self, _cx: &App) -> Option<FocusHandle> {
         None
     }
@@ -113,7 +107,6 @@ pub(crate) trait DialogBody: DialogContent + Focusable {
     fn admit_close(&self, _cx: &Context<Self>) -> Option<AdmitClose> {
         None
     }
-    /// How far below its natural height a resizable dialog may shrink.
     fn shrink_height(&self) -> f32 {
         0.0
     }
@@ -130,7 +123,7 @@ pub(crate) fn is_open(id: &'static str, shell: WindowId, cx: &App) -> bool {
         .is_some_and(|h| h.is_open(cx))
 }
 
-pub(crate) fn raise_if_open(id: &'static str, shell: WindowId, cx: &mut App) -> bool {
+fn raise_if_open(id: &'static str, shell: WindowId, cx: &mut App) -> bool {
     if !is_open(id, shell, cx) {
         return false;
     }
@@ -242,12 +235,10 @@ pub(crate) fn body_column(cx: &App) -> Div {
         .text_align_for(program_direction(cx))
 }
 
-/// A row that starts on the side a line starts in the program's language.
 pub(crate) fn mirrored_row(cx: &App) -> Div {
     div().flex().flex_row_for(program_direction(cx))
 }
 
-/// A caption and its field, in the order a [`caption_grid`] takes them.
 pub(crate) fn caption_cells(
     caption: impl IntoElement,
     field: impl IntoElement,
@@ -268,7 +259,6 @@ pub(crate) fn caption_grid(cx: &App) -> Div {
         .when(program_direction(cx).is_rtl(), |d| d.justify_end())
 }
 
-/// The scroll bar of a list that fills a positioned frame.
 pub(crate) fn list_bar(id: &'static str, scroll: &ScrollHandle, cx: &App) -> Div {
     div()
         .absolute()
@@ -282,9 +272,8 @@ pub(crate) fn label(text: impl Into<SharedString>) -> Div {
     div().flex_none().child(text.into())
 }
 
-pub(crate) fn menu_heading(text: impl Into<SharedString>, inset: bool, cx: &App) -> Div {
+pub(crate) fn menu_heading(text: impl Into<SharedString>, cx: &App) -> Div {
     div()
-        .when(inset, |d| d.px(px(12.0)))
         .pt(px(4.0))
         .pb(px(2.0))
         .type_role(TypeRole::NOTE_BOLD, cx)
@@ -331,12 +320,10 @@ pub(crate) fn checkbox(
     id: impl Into<ElementId>,
     text: Option<SharedString>,
     checked: bool,
-    enabled: bool,
     on_toggle: impl Fn(&bool, &mut Window, &mut App) + 'static,
 ) -> CheckBox {
     CheckBox::new(id, text.unwrap_or_default())
         .checked(checked)
-        .disabled(!enabled)
         .on_toggle(move |on, window, cx| on_toggle(&on, window, cx))
 }
 

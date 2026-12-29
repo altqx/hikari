@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::accel::{
     accel_of_portable, display_shortcut, parse_legacy_script_hotkeys, qt_keys_of_accel, same_chord,
 };
-use crate::ids::{HotkeyWindow, hotkey_actions, hotkey_name, is_plugin_command, is_retired_hotkey};
+use crate::ids::{HotkeyWindow, hotkey_name, is_plugin_command};
 use crate::list::natural_cmp;
 use crate::map::HotkeyMap;
 
@@ -11,16 +11,6 @@ use crate::map::HotkeyMap;
 pub enum CustomShortcutKind {
     Macro,
     Plugin,
-}
-
-impl CustomShortcutKind {
-    pub fn of_symbol(symbol: &str) -> Self {
-        if is_plugin_command(symbol) {
-            Self::Plugin
-        } else {
-            Self::Macro
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,13 +84,6 @@ pub struct ScriptCommandEntry {
 pub struct TakenDefault {
     pub keys: String,
     pub owner: String,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct CommandsByKind {
-    pub hotkeys: Vec<String>,
-    pub macros: Vec<String>,
-    pub plugin_commands: Vec<String>,
 }
 
 /// What importing the script shortcuts of a legacy `Hotkeys.txt` did.
@@ -177,11 +160,6 @@ impl ScriptShortcutRegistry {
         title
             .or_else(|| self.plugins.get(id).map(|p| &p.title))
             .map(String::as_str)
-    }
-
-    pub fn unregister_macro(&mut self, id: &str) {
-        self.macros.remove(id);
-        self.active.remove(id);
     }
 
     /// Loads saved `automation.hotkeys` entries (including empty-shortcut clear tombstones).
@@ -401,22 +379,6 @@ impl ScriptShortcutRegistry {
 
         out.sort_by(|a, b| natural_cmp(&a.title, &b.title).then_with(|| a.id.cmp(&b.id)));
         out
-    }
-
-    /// Returns built-in hotkeys, registered macros, and registered plugin commands partitioned by kind.
-    pub fn commands_by_kind(&self) -> CommandsByKind {
-        let hotkeys = hotkey_actions()
-            .iter()
-            .filter(|a| !is_retired_hotkey(a.id) && hotkey_name(a.id).is_some())
-            .map(|a| a.symbol.to_owned())
-            .collect();
-        let macros = self.macros.keys().cloned().collect();
-        let plugin_commands = self.plugins.keys().cloned().collect();
-        CommandsByKind {
-            hotkeys,
-            macros,
-            plugin_commands,
-        }
     }
 }
 

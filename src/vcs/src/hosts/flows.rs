@@ -241,7 +241,6 @@ mod tests {
                 answer.ok_or_else(|| VcsFailure::new(VcsProblem::Unreachable, "down"))?;
             Ok(HttpResponse {
                 status,
-                headers: Vec::new(),
                 body: body.to_string().into_bytes(),
             })
         }

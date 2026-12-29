@@ -29,7 +29,6 @@ fn by_name(a: &[u8], b: &[u8]) -> Ordering {
     hikari_text_services::collate(&String::from_utf8_lossy(a), &String::from_utf8_lossy(b))
 }
 
-/// Deletes the file's unused styles and says which, or that there are none.
 fn delete_unused_styles(
     session: &Entity<DocumentSessionEntity>,
     cx: &mut App,
@@ -79,7 +78,6 @@ fn delete_unused_styles(
     Some(result)
 }
 
-/// "Delete unused styles" as a command: through the Style manager while it is open.
 pub(crate) fn run_clean_styles(cx: &mut App) {
     if let Some(window) = open_dialog_of::<StyleManagerView>(STYLE_MANAGER_DIALOG_ID, cx)
         && window

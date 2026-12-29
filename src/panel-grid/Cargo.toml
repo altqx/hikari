@@ -37,7 +37,6 @@ serde_json.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 hikari-ass.workspace = true
 hikari-perf.workspace = true
-hikari-test-support.workspace = true
 
 [[bench]]
 name = "grid_paint_perf"

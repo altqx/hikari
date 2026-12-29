@@ -10,10 +10,6 @@ agent-markdown-md = Markdown (*.md)
 
 agent-the-thread-couldn-t-be = Couldn’t save the thread there.
 
-agent-agent-panel = Agent panel
-
-agent-new-agent-thread = New agent thread
-
 agent-manual = Manual
 
 agent-full-access = Full access
@@ -228,8 +224,6 @@ agent-install-with-full-trust-title = Install with full trust?
 
 agent-install-this-plugin = Install this plugin?
 
-agent-text-87606f5d = { $arg1 } { $arg2 } · { $arg3 }
-
 agent-full-trust-it-may-show = Full trust: can show its own web panels inside HikariSub.
 
 agent-restricted-it-runs-in-the = Restricted: runs in the sandbox.
@@ -388,8 +382,6 @@ agent-more-attached-file-s =
 
 agent-ask-or-type-to-attach = Ask, or type @ to attach a file, / for commands
 
-agent-attach-a-file = Attach a file
-
 agent-delete-thread-039099ac = Delete thread…
 
 agent-delete-46175a0d = Delete “{ $arg1 }”?
@@ -530,10 +522,6 @@ agent-continue = Continue.
 agent-retry-the-turn = Retry the turn
 
 agent-show-the-log = Show the log
-
-agent-claude-code = Claude Code
-
-agent-codex = Codex
 
 agent-it-took-longer-than-30 = Timed out after 30 seconds.
 
@@ -905,22 +893,6 @@ agent-diff-keep = Keep
 
 agent-diff-undo = Undo
 
-agent-visual-review-title = Frame comparison
-
-agent-visual-before = Before
-
-agent-visual-after = After
-
-agent-visual-split = Split
-
-agent-visual-split-percent = { $percent }%
-
-agent-visual-split-less = Narrower
-
-agent-visual-split-more = Wider
-
-agent-visual-frame-unavailable = Frame preview unavailable
-
 agent-clip-preview-title = Burned preview clip
 
 agent-clip-open = Open preview
@@ -934,8 +906,6 @@ agent-batch-edit-title = Batch code edit
 agent-batch-mode-script = Script
 
 agent-batch-mode-hss = HSS patch
-
-agent-batch-mode-apply = Batch edit
 
 agent-batch-dry-run = Dry run
 
@@ -1234,8 +1204,6 @@ agent-workflows-new = New workflow
 agent-workflows-slash-run = Run workflow template
 
 agent-workflows-slash-manage = Manage workflow templates
-
-agent-workflows-empty-custom = No custom workflow templates saved yet.
 
 agent-workflows-scope-builtin = Built-in
 

@@ -36,7 +36,6 @@ import { collectVideoContexts, fulfillVideoReadCall } from "./video_read";
 export type Complete = (params: CompleteParams, signal: AbortSignal, emit: (stream: number, update: Update) => void)
     => Promise<Finished>;
 
-/** Model requests one turn may make before it stops with max_turn_requests. */
 export const kMaxTurnRequests = 64;
 /** Text deltas wait this long so a turn sends at most one chunk per frame. */
 export const kChunkMs = 16;
@@ -124,7 +123,6 @@ interface Turn {
     steers: Steer[];
 }
 
-/** One thread's conversation in the sidecar. Qt owns the thread and its permissions; this runs its turns. */
 export class AgentSession {
     readonly history: Message[];
     private model: SessionModel;
@@ -143,7 +141,6 @@ export class AgentSession {
         definitions: ToolDefinition[];
         toolsChars: number;
         kinds: Map<string, ToolCallKind>;
-        allKindsLoaded: boolean;
     };
     private compactedTo?: number;
     private compacting?: AbortController;
@@ -407,45 +404,24 @@ export class AgentSession {
 
     private toolCache() {
         if (!this.cachedTools) {
-            const listed = this.tools.list();
-            const definitions: ToolDefinition[] = [];
+            const definitions = [...this.tools.list(), kPlanTool, kReadSkillTool].map(definition);
             const kinds = new Map<string, ToolCallKind>();
-            for (const tool of listed) {
-                definitions.push(definition(tool));
-                kinds.set(tool.name, tool.name === "document_apply" ? "edit" : tool.annotations.readOnlyHint ? "read" : "other");
-            }
-            definitions.push(definition(kPlanTool), definition(kReadSkillTool));
+            for (const tool of this.tools.list(true))
+                kinds.set(tool.name, tool.annotations.readOnlyHint ? "read" : "other");
+            kinds.set("document_apply", "edit");
             kinds.set(kPlanTool.name, "read");
             kinds.set(kReadSkillTool.name, "read");
             this.cachedTools = {
                 definitions,
                 toolsChars: prefixChars(undefined, definitions),
                 kinds,
-                allKindsLoaded: false,
             };
         }
         return this.cachedTools;
     }
 
     private kindOf(name: string): ToolCallKind {
-        if (name === "document_apply")
-            return "edit";
-        if (name === kPlanTool.name || name === kReadSkillTool.name)
-            return "read";
-        const cache = this.toolCache();
-        const hit = cache.kinds.get(name);
-        if (hit !== undefined)
-            return hit;
-        if (!cache.allKindsLoaded) {
-            for (const tool of this.tools.list(true))
-                cache.kinds.set(tool.name, tool.name === "document_apply" ? "edit" : tool.annotations.readOnlyHint ? "read" : "other");
-            cache.allKindsLoaded = true;
-        }
-        return cache.kinds.get(name) ?? "other";
-    }
-
-    private definitions(): ToolDefinition[] {
-        return this.toolCache().definitions;
+        return this.toolCache().kinds.get(name) ?? "other";
     }
 
     private chars(messages?: readonly Message[]): number {
@@ -531,7 +507,7 @@ export class AgentSession {
     }
 
     private request(caching: boolean | undefined): CompleteParams {
-        const tools = this.definitions();
+        const tools = this.toolCache().definitions;
         return {
             stream: this.nextStream(),
             providerId: this.model.providerId,
@@ -599,7 +575,6 @@ export function whileTurnRuns(calls: HikariCalls, session: () => Pick<Session, "
 
 export type ExternalAgent = (id: string, params: SessionNewParams, send: (update: SessionUpdate) => void) => Session;
 
-/** The sessions Qt opened, by id. */
 export class AgentSessions {
     private readonly sessions = new Map<string, Session>();
     private readonly opened = new Map<string, SessionNewParams>();
@@ -670,7 +645,6 @@ export class AgentSessions {
         this.opened.delete(sessionId);
     }
 
-    /** What Qt opened the session with. */
     params(sessionId: string): SessionNewParams | undefined {
         return this.opened.get(sessionId);
     }

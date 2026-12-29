@@ -39,7 +39,6 @@ body:
   {\\an5}
 ";
 
-/// One Line for each syllable, as the template makes them now, with the file's changes laid over them.
 fn view(doc: &SubtitleDocument, tags: &str) -> GeneratedView {
     let source = line_of(doc, "r6m2q4za", 0);
     let binding = HssBinding::of(doc).unwrap();
@@ -328,7 +327,6 @@ was-layer: 0
 layer: 3
 ";
 
-/// Each change as its source, its place and its layer.
 fn places(document: &SubtitleDocument) -> Vec<String> {
     let binding = HssBinding::of(document).expect("an .hss");
     let first = document
@@ -446,7 +444,7 @@ fn changes_stay_on_their_lines_through_the_line_editor() {
         ..DraftChange::default()
     };
     session.edit_draft(line, &end);
-    assert!(session.commit_draft_to_selected("End", true, None, None));
+    assert!(session.commit_draft_to_selected("End", None, None));
     let same_moment = ["1 first char 11", "2 first time 2", "3 first"];
     assert_eq!(places(session.document()), same_moment);
     assert!(saved(&session).contains("source-times: 2 9\n"));

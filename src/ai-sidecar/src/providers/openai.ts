@@ -261,8 +261,6 @@ async function uploadOpenAiFile(
     part: AudioPart | VideoPart,
     signal: AbortSignal,
 ): Promise<string> {
-    if (!options.relay || !options.target)
-        throw new ProviderError("rejected", "fileHandle upload requires an active relay target");
     if (!part.fileHandle)
         throw new ProviderError("rejected", "fileHandle is required for streamed file upload");
     const cacheKey = `${options.config.id}\0openai\0${part.fileHandle}`;
@@ -409,7 +407,7 @@ async function responsesInput(
                     content.push({ type: "input_audio", file_id: p.fileId });
                 } else if (p.data) {
                     content.push({ type: "input_audio", audio_url: `data:${p.mimeType};base64,${p.data}` });
-                } else if (p.fileHandle && options.relay && options.target) {
+                } else if (p.fileHandle) {
                     const fileId = await uploadOpenAiFile(options, p, signal);
                     content.push({ type: "input_audio", file_id: fileId });
                 } else {

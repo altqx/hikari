@@ -86,8 +86,6 @@ styles-the-style-is-gone = สไตล์นี้ไม่มีอยู่�
 
 styles-apply-the-changes-to = นำการเปลี่ยนแปลงไปใช้กับ “{ $arg1 }” หรือไม่
 
-styles-the-catalogue-is-shown-now = กำลังดูแคตตาล็อก “{ $arg1 }” การเปลี่ยนแปลงจะใช้กับ “{ $arg2 }”
-
 styles-discard = ทิ้ง
 
 styles-apply-the-changes-to-the =
@@ -97,8 +95,6 @@ styles-apply-the-changes-to-the =
     }
 
 styles-no-unused-styles = ไม่มีสไตล์ที่ไม่ได้ใช้
-
-styles-deleted-1-unused-style = ลบสไตล์ที่ไม่ได้ใช้ 1 รายการแล้ว
 
 styles-deleted-unused-styles =
     { $count ->
@@ -200,17 +196,7 @@ styles-filter-styles = กรองสไตล์
 
 styles-catalogue = แคตตาล็อก
 
-styles-hidden-by-the-project-s-145959e1 = { $arg1 }, ถูกซ่อนโดยสำเนาของโปรเจกต์
-
-styles-hidden-by-the-project-s-3d969639 = ถูกซ่อนโดยสำเนาของโปรเจกต์
-
-styles-this-project = โปรเจกต์นี้
-
 styles-from-plugins = จากปลั๊กอิน
-
-styles-copy-to-project = คัดลอกไปยังโปรเจกต์
-
-styles-move-to-project = ย้ายไปยังโปรเจกต์
 
 styles-hidden-by-the-project-s-3e498633 = ถูกซ่อนโดยสำเนาของโปรเจกต์ คัดลอกไปยังโปรเจกต์เพื่อใช้ที่นั่น
 
@@ -304,13 +290,7 @@ styles-copy-to-catalogue = คัดลอกไปยังแคตตาล�
 
 styles-copy-to-this-file = คัดลอกไปยังไฟล์นี้
 
-styles-yours = ส่วนตัว
-
 styles-new-catalogue = แคตตาล็อกใหม่
-
-styles-copy-to-yours = คัดลอกไปยังรายการส่วนตัว
-
-styles-move-to-yours = ย้ายไปยังรายการส่วนตัว
 
 styles-finding-fonts = กำลังค้นหาแบบอักษร
 
@@ -356,10 +336,6 @@ styles-scale-x = มาตราส่วน X
 
 styles-scale-y = มาตราส่วน Y
 
-styles-border-width = ความหนาขอบ
-
-styles-shadow-distance = ระยะเงา
-
 styles-angle-872de9d9 = มุม
 
 styles-spacing-103be71b = ระยะห่าง
@@ -367,8 +343,6 @@ styles-spacing-103be71b = ระยะห่าง
 styles-border-type = ชนิดขอบ
 
 styles-alignment-bf989589 = การจัดแนว
-
-styles-alignment-4bd75245 = การจัดแนว { $arg1 }
 
 styles-top-left = บนซ้าย
 
@@ -405,15 +379,9 @@ styles-text = { $arg1 } ({ $arg2 })
 
 styles-copy-of = สำเนาของ { $arg1 }
 
-styles-the-document-has-no-styles = เอกสารไม่มีสไตล์ให้แก้ไข
-
-styles-the-catalogue-no-longer-exists = แคตตาล็อก “{ $arg1 }” ไม่มีอยู่แล้ว
-
 styles-could-not-save-the-catalogue = บันทึกแคตตาล็อก “{ $arg1 }” ไม่ได้
 
 styles-could-not-delete-the-catalogue = ลบแคตตาล็อก “{ $arg1 }” ไม่ได้
-
-styles-the-project-s-copy-hides = ถูกซ่อนโดยสำเนาของโปรเจกต์ คัดลอกเพื่อแก้ไข
 
 styles-style-named-already-exists = มีสไตล์ชื่อ “{ $arg1 }” อยู่แล้ว
 
@@ -426,8 +394,6 @@ styles-styles-used-styles-deleted =
     { $arg2 }
 
 styles-line = บรรทัด { $arg1 } · { $arg2 }
-
-styles-styles-aae0192b = สไตล์
 
 styles-delete-unused-styles = ลบสไตล์ที่ไม่ได้ใช้
 

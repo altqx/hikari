@@ -58,8 +58,6 @@ time-shift-shift = เลื่อน
 
 time-shift-apply = นำไปใช้
 
-time-shift-apply-to-line-s = นำไปใช้กับ { $count } บรรทัด
-
 time-shift-shift-line-s = เลื่อน { $count } บรรทัด
 
 time-shift-no-line-changes = ไม่มีบรรทัดที่เปลี่ยน
@@ -146,15 +144,7 @@ time-shift-after = หลัง
 
 time-shift-start-within = เวลาเริ่มภายใน
 
-time-shift-start-within-before = เวลาเริ่มภายใน ก่อน
-
-time-shift-start-within-after = เวลาเริ่มภายใน หลัง
-
 time-shift-end-within = เวลาสิ้นสุดภายใน
-
-time-shift-end-within-before = เวลาสิ้นสุดภายใน ก่อน
-
-time-shift-end-within-after = เวลาสิ้นสุดภายใน หลัง
 
 time-shift-needs-keyframes = ต้องมีคีย์เฟรม
 

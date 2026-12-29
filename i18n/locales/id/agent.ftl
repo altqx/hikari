@@ -10,10 +10,6 @@ agent-markdown-md = Markdown (*.md)
 
 agent-the-thread-couldn-t-be = Tidak dapat menyimpan utas di sana.
 
-agent-agent-panel = Panel agen
-
-agent-new-agent-thread = Utas agen baru
-
 agent-manual = Manual
 
 agent-full-access = Akses penuh
@@ -220,8 +216,6 @@ agent-install-with-full-trust-title = Pasang dengan kepercayaan penuh?
 
 agent-install-this-plugin = Pasang plugin ini?
 
-agent-text-87606f5d = { $arg1 } { $arg2 } · { $arg3 }
-
 agent-full-trust-it-may-show = Kepercayaan penuh: dapat menampilkan panel web sendiri di dalam HikariSub.
 
 agent-restricted-it-runs-in-the = Terbatas: berjalan di dalam sandbox.
@@ -351,8 +345,6 @@ agent-more = +{ $count } lainnya
 agent-more-attached-file-s = { $count } berkas terlampir lainnya
 
 agent-ask-or-type-to-attach = Tanyakan, atau ketik @ untuk melampirkan berkas, / untuk perintah
-
-agent-attach-a-file = Lampirkan berkas
 
 agent-delete-thread-039099ac = Hapus utas…
 
@@ -490,10 +482,6 @@ agent-continue = Lanjutkan.
 agent-retry-the-turn = Ulangi giliran
 
 agent-show-the-log = Tampilkan log
-
-agent-claude-code = Claude Code
-
-agent-codex = Codex
 
 agent-it-took-longer-than-30 = Waktu tunggu habis setelah 30 detik.
 
@@ -841,22 +829,6 @@ agent-diff-keep = Pertahankan
 
 agent-diff-undo = Urungkan
 
-agent-visual-review-title = Perbandingan bingkai
-
-agent-visual-before = Sebelum
-
-agent-visual-after = Sesudah
-
-agent-visual-split = Pisah
-
-agent-visual-split-percent = { $percent }%
-
-agent-visual-split-less = Lebih sempit
-
-agent-visual-split-more = Lebih lebar
-
-agent-visual-frame-unavailable = Pratinjau bingkai tidak tersedia
-
 agent-clip-preview-title = Klip pratinjau hardsub
 
 agent-clip-open = Buka pratinjau
@@ -870,8 +842,6 @@ agent-batch-edit-title = Suntingan kode massal
 agent-batch-mode-script = Skrip
 
 agent-batch-mode-hss = Patch HSS
-
-agent-batch-mode-apply = Suntingan massal
 
 agent-batch-dry-run = Uji coba
 
@@ -1146,8 +1116,6 @@ agent-workflows-new = Alur kerja baru
 agent-workflows-slash-run = Jalankan templat alur kerja
 
 agent-workflows-slash-manage = Kelola templat alur kerja
-
-agent-workflows-empty-custom = Belum ada templat alur kerja kustom yang disimpan.
 
 agent-workflows-scope-builtin = Bawaan
 

@@ -237,7 +237,6 @@ pub(crate) fn digest(bytes: &[u8]) -> Digest {
     sha1_smol::Sha1::from(bytes).digest().bytes()
 }
 
-/// What a save may find in the file it replaces.
 struct Expected {
     document: DocumentId,
     target: SaveTarget,
@@ -270,7 +269,6 @@ struct SavesWritten(HashMap<DocumentId, HashMap<SaveTarget, u64>>);
 
 impl Global for SavesWritten {}
 
-/// How a save differs from an ordinary one.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct SaveLimits {
     /// The file wasn't there when the user agreed, so one that is there now stays.
@@ -283,7 +281,6 @@ pub(crate) struct StartedSave {
     pub(crate) limits: SaveLimits,
     pub(crate) plan: SavePlan,
     pub(crate) target: SaveTarget,
-    /// The file the tab had when the save started.
     pub(crate) tab_file: Option<PathBuf>,
 }
 
@@ -496,10 +493,8 @@ fn completion_of(
         save_as: plan.save_as,
         outcome,
         written_bytes,
-        previous_bytes: None,
         active_line: plan.active_line,
         layout: plan.layout,
-        error: None,
     }
 }
 
@@ -1054,7 +1049,6 @@ pub(crate) mod tests {
         cx.set_global(SaveThreads(Arc::new(move |save| pool.submit(save))));
     }
 
-    /// Keeps the only save thread busy until something is sent.
     pub(crate) fn hold_saves(cx: &App) -> Sender<()> {
         let (start, started) = channel();
         (cx.global::<SaveThreads>().0)(Box::new(move || {
@@ -1320,7 +1314,6 @@ pub(crate) mod tests {
         });
     }
 
-    /// Gives `documents` up and waits for the answers of their autosaves.
     pub(crate) fn give_up_and_wait(documents: &[DocumentId], cx: &mut TestAppContext) {
         cx.update(|cx| give_up(documents, cx));
         cx.run_until_parked();

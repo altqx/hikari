@@ -27,7 +27,6 @@ const AI_VERSION_KEYS: [(&str, &str); 5] = [
     ("ai_google_version", "Google Gen AI"),
 ];
 
-/// System environment facts attached to crash and issue reports.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct System {
     pub version: String,
@@ -142,14 +141,12 @@ impl System {
     }
 }
 
-/// One key-value row in the closed settings summary.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Setting {
     pub id: String,
     pub value: String,
 }
 
-/// Open window summary attached to a crash report.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Window {
     pub tabs: i32,
@@ -175,11 +172,19 @@ pub fn windows_of(values: &[Value]) -> Vec<Window> {
         .collect()
 }
 
-/// Builds the closed-list settings summary for crash and issue reports.
 pub fn settings_summary<S: SettingsStorage>(settings: &Settings<S>) -> Vec<Setting> {
     let number = |id: &str| settings.integer(id).to_string();
-    let language = settings.text("program.language");
-    let renderer = settings.text("video.subtitleProvider");
+    let switch = |id: &str| String::from(on_off(settings.boolean(id)));
+    let plain_or = |id: &str, when_empty: &str| {
+        let value = settings.text(id);
+        if value.is_empty() {
+            when_empty.to_owned()
+        } else {
+            plain_value(&value)
+        }
+    };
+    let theme = plain_value(&settings.text("appearance.theme"));
+    let title_bar = plain_value(&settings.text("appearance.titleBar"));
     let spell = if settings.boolean("editor.spellchecker") {
         format!(
             "on, {}",
@@ -188,68 +193,36 @@ pub fn settings_summary<S: SettingsStorage>(settings: &Settings<S>) -> Vec<Setti
     } else {
         String::from("off")
     };
-    vec![
-        Setting {
-            id: "theme".into(),
-            value: plain_value(&settings.text("appearance.theme")),
-        },
-        Setting {
-            id: "theme follows system".into(),
-            value: on_off(settings.boolean("appearance.followSystem")).into(),
-        },
-        Setting {
-            id: "title bar".into(),
-            value: plain_value(&settings.text("appearance.titleBar")),
-        },
-        Setting {
-            id: "language".into(),
-            value: if language.is_empty() {
-                "system".into()
-            } else {
-                plain_value(&language)
-            },
-        },
-        Setting {
-            id: "subtitle renderer".into(),
-            value: if renderer.is_empty() {
-                "default".into()
-            } else {
-                plain_value(&renderer)
-            },
-        },
-        Setting {
-            id: "video player".into(),
-            value: number("video.playbackPlayer"),
-        },
-        Setting {
-            id: "audio output".into(),
-            value: number("audio.outputHostApi"),
-        },
-        Setting {
-            id: "spellchecker".into(),
-            value: spell,
-        },
-        Setting {
-            id: "grammar check".into(),
-            value: number("grammar.language"),
-        },
-        Setting {
-            id: "autosave".into(),
-            value: format!(
-                "every {} edits, keep {}",
-                number("editor.saveAfterCharacterCount"),
-                number("autosave.maxFiles")
-            ),
-        },
-        Setting {
-            id: "usage data".into(),
-            value: on_off(settings.boolean("privacy.usageData")).into(),
-        },
-        Setting {
-            id: "always send crash reports".into(),
-            value: on_off(settings.boolean("privacy.alwaysSendCrashReports")).into(),
-        },
+    let autosave = format!(
+        "every {} edits, keep {}",
+        number("editor.saveAfterCharacterCount"),
+        number("autosave.maxFiles")
+    );
+    [
+        ("theme", theme),
+        ("theme follows system", switch("appearance.followSystem")),
+        ("title bar", title_bar),
+        ("language", plain_or("program.language", "system")),
+        (
+            "subtitle renderer",
+            plain_or("video.subtitleProvider", "default"),
+        ),
+        ("video player", number("video.playbackPlayer")),
+        ("audio output", number("audio.outputHostApi")),
+        ("spellchecker", spell),
+        ("grammar check", number("grammar.language")),
+        ("autosave", autosave),
+        ("usage data", switch("privacy.usageData")),
+        (
+            "always send crash reports",
+            switch("privacy.alwaysSendCrashReports"),
+        ),
     ]
+    .map(|(id, value)| Setting {
+        id: id.to_owned(),
+        value,
+    })
+    .into()
 }
 
 /// Keeps at most the last [`LOG_LINES`] lines within [`LOG_CHARS`] total chars, cutting each at [`LOG_LINE_CHARS`].
@@ -276,7 +249,6 @@ pub fn bound_log(mut lines: Vec<String>) -> Vec<String> {
     lines.split_off(first)
 }
 
-/// Complete crash, freeze, or issue report payload.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Report {
     pub id: String,
@@ -638,31 +610,16 @@ impl Report {
         if !matches_uuid_lower(id) {
             return None;
         }
+        let flag = |key: &str| json.get(key).and_then(Value::as_bool).unwrap_or(false);
+        let count = |key: &str| json.get(key).and_then(Value::as_i64).unwrap_or(0).max(0) as i32;
         let mut r = Self {
             id: id.to_owned(),
             when_secs: json.get("when").and_then(Value::as_i64),
-            exception_sent: json
-                .get("exceptionSent")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-            exception_held: json
-                .get("exceptionHeld")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-            freezes_skipped: json
-                .get("freezesSkipped")
-                .and_then(Value::as_i64)
-                .unwrap_or(0)
-                .max(0) as i32,
-            longest_skipped_seconds: json
-                .get("longestSkippedSeconds")
-                .and_then(Value::as_i64)
-                .unwrap_or(0)
-                .max(0) as i32,
-            recovered: json
-                .get("recovered")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
+            exception_sent: flag("exceptionSent"),
+            exception_held: flag("exceptionHeld"),
+            freezes_skipped: count("freezesSkipped"),
+            longest_skipped_seconds: count("longestSkippedSeconds"),
+            recovered: flag("recovered"),
             log: bound_log(
                 json.get("log")
                     .and_then(Value::as_array)
@@ -684,22 +641,16 @@ impl Report {
         if let Some(rec) = json.get("record").and_then(Value::as_object)
             && !rec.is_empty()
         {
+            let text = |key: &str| {
+                rec.get(key)
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned()
+            };
             let mut record = CrashRecord {
-                record_type: rec
-                    .get("type")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned(),
-                mechanism: rec
-                    .get("mechanism")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned(),
-                version: rec
-                    .get("version")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned(),
+                record_type: text("type"),
+                mechanism: text("mechanism"),
+                version: text("version"),
                 seconds: rec.get("seconds").and_then(Value::as_u64),
                 ..CrashRecord::default()
             };
@@ -745,7 +696,6 @@ impl Report {
     }
 }
 
-/// Kind of GitHub issue form template.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum IssueKind {
     #[default]
@@ -772,7 +722,6 @@ impl IssueKind {
     }
 }
 
-/// Generated GitHub new-issue URL.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IssueLink {
     pub url: String,

@@ -18,7 +18,6 @@ pub(crate) fn tnum() -> FontFeatures {
     FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
 }
 
-/// Shows at most `max_height` of its content and scrolls to the rest.
 #[derive(IntoElement)]
 pub(crate) struct ScrollBox {
     pub(crate) id: ElementId,
@@ -74,7 +73,6 @@ pub(crate) fn themed_icon(role: &str, size: f32, window: &Window, cx: &App) -> A
     icon(role, size, roles.text(), roles.accent(), window, cx)
 }
 
-/// `ItemDelegate`: a row that Tab reaches and that a click, Space or Enter activates.
 pub(crate) fn item_row(
     id: SharedString,
     name: impl Into<SharedString>,
@@ -101,7 +99,6 @@ pub(crate) fn item_row(
     (row, focus)
 }
 
-/// A `Question` pane: raised fill, warning border, wrapped text over a row of buttons.
 pub(crate) fn question(text: SharedString, actions: Vec<AnyElement>, cx: &App) -> Div {
     let roles = active_theme(cx).roles;
     div()

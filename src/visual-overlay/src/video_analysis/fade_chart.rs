@@ -12,7 +12,6 @@ pub(super) const HEIGHT: f32 = 110.0;
 const SIDE: f32 = 4.0;
 const LABEL_GAP: f32 = 6.0;
 
-/// The distance from the picked colour on each frame, as qt-final's `findFadeChart` draws it.
 pub(super) struct FadeChart {
     pub distances: Vec<Option<f64>>,
     pub tolerance: f64,

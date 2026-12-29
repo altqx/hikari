@@ -1,7 +1,7 @@
 use hikari_automation::{
     AliasProblem, AutomationExportFilterRunner, AutomationManager, AutomationServiceRouter,
-    LoadPermission, RunOutcome, ScriptHostState, content_sha256, export_scripts_info,
-    measure_service_handler,
+    LoadPermission, RunOutcome, ScriptHostEvent, ScriptHostState, content_sha256,
+    export_scripts_info, measure_service_handler,
 };
 use hikari_i18n::I18n;
 use hikari_lua_protocol::{MacroSnapshot, ScriptGuard, ScriptState, ScriptStatus};
@@ -114,6 +114,24 @@ fn wait_settled(manager: &AutomationManager, path: &str) -> bool {
     })
 }
 
+fn drain_logs(manager: &AutomationManager) -> Vec<String> {
+    manager
+        .drain_events()
+        .into_iter()
+        .filter_map(|(_, event)| match event {
+            ScriptHostEvent::Logged { text, .. } => Some(text),
+            _ => None,
+        })
+        .collect()
+}
+
+fn finished_outcome(event: &ScriptHostEvent) -> Option<RunOutcome> {
+    match event {
+        ScriptHostEvent::Finished { outcome, .. } => Some(*outcome),
+        _ => None,
+    }
+}
+
 #[test]
 fn the_builtin_templater_loads_without_a_file() {
     let mut manager = AutomationManager::new(helper_path(), include_dir());
@@ -214,7 +232,7 @@ fn scripts_keep_load_order_and_macros_registration_order() {
     assert_eq!(scripts[1].path, b);
 
     let macros = manager.registry().macros();
-    assert!(macros.len() >= 10);
+    assert!(macros.len() >= 8);
     assert_eq!(macros[0].name, "Dialog");
     assert_eq!(macros[2].name, "Count");
     assert_eq!(macros[2].legacy_alias(), "host-fixture.lua:2");
@@ -232,11 +250,7 @@ fn scripts_keep_load_order_and_macros_registration_order() {
 #[test]
 fn reload_is_visible_and_runs_the_top_level_again() {
     let mut manager = AutomationManager::new(helper_path(), include_dir());
-    let logs = Arc::new(Mutex::new(Vec::<String>::new()));
-    let logs_cb = Arc::clone(&logs);
-    manager.set_log_hook(Arc::new(move |_, text, _| {
-        logs_cb.lock().unwrap().push(text.to_owned());
-    }));
+    let mut logs = Vec::new();
 
     let a = fixture("host-fixture.lua");
     manager.load(&a);
@@ -245,27 +259,24 @@ fn reload_is_visible_and_runs_the_top_level_again() {
 
     assert!(manager.run(&a, COUNT_MACRO, &MacroSnapshot::default(), false));
     assert!(wait_until(Duration::from_secs(10), || {
-        !manager.busy() && !logs.lock().unwrap().is_empty()
+        logs.extend(drain_logs(&manager));
+        !manager.busy() && !logs.is_empty()
     }));
-    assert_eq!(
-        logs.lock().unwrap().first().map(String::as_str),
-        Some("runs=1")
-    );
+    assert_eq!(logs.first().map(String::as_str), Some("runs=1"));
 
     assert!(manager.reload(&a));
     assert_eq!(status_of(&manager, &a).generation, 2);
     assert!(wait_settled(&manager, &a));
     assert_eq!(status_of(&manager, &a).state, ScriptState::Ready);
 
-    logs.lock().unwrap().clear();
+    manager.drain_events();
+    logs.clear();
     assert!(manager.run(&a, COUNT_MACRO, &MacroSnapshot::default(), false));
     assert!(wait_until(Duration::from_secs(10), || {
-        !manager.busy() && !logs.lock().unwrap().is_empty()
+        logs.extend(drain_logs(&manager));
+        !manager.busy() && !logs.is_empty()
     }));
-    assert_eq!(
-        logs.lock().unwrap().first().map(String::as_str),
-        Some("runs=1")
-    );
+    assert_eq!(logs.first().map(String::as_str), Some("runs=1"));
 }
 
 #[test]
@@ -381,7 +392,7 @@ fn one_macro_runs_application_wide() {
 }
 
 #[test]
-fn per_script_process_cost_is_measured() {
+fn every_script_runs_in_its_own_process() {
     let dir = temp_dir("cost");
     let mut manager = AutomationManager::new(helper_path(), include_dir());
     let mut paths = Vec::new();
@@ -399,7 +410,6 @@ fn per_script_process_cost_is_measured() {
         assert_eq!(host.state(), ScriptHostState::Ready);
         let pid = host.process_id();
         assert!(pid > 0);
-        assert!(host.load_ms() >= 0.0);
         pids.insert(pid);
     }
     assert_eq!(pids.len(), paths.len());
@@ -410,21 +420,21 @@ fn per_script_process_cost_is_measured() {
 fn a_cooperative_cancel_needs_no_force_stop() {
     let mut manager = AutomationManager::new(helper_path(), include_dir());
     manager.set_grace_period(300);
-    let outcome = Arc::new(Mutex::new(None::<RunOutcome>));
-    let outcome_cb = Arc::clone(&outcome);
-    manager.set_run_finished_hook(Arc::new(move |_, o, _| {
-        *outcome_cb.lock().unwrap() = Some(o);
-    }));
 
     let a = fixture("host-fixture.lua");
     manager.load(&a);
     assert!(wait_settled(&manager, &a));
     assert!(manager.run(&a, WAIT_FOR_CANCEL, &MacroSnapshot::default(), false));
     manager.cancel();
+    let mut outcome = None;
     assert!(wait_until(Duration::from_secs(10), || {
-        outcome.lock().unwrap().is_some()
+        outcome = manager
+            .drain_events()
+            .iter()
+            .find_map(|(_, event)| finished_outcome(event));
+        outcome.is_some()
     }));
-    assert_eq!(*outcome.lock().unwrap(), Some(RunOutcome::Cancelled));
+    assert_eq!(outcome, Some(RunOutcome::Cancelled));
     assert!(!status_of(&manager, &a).force_stop_offered);
     assert_eq!(status_of(&manager, &a).state, ScriptState::Ready);
 }
@@ -445,11 +455,6 @@ fn lua_gettext_follows_the_language() {
     let active_locale = Arc::new(Mutex::new("pl".to_owned()));
 
     let mut manager = AutomationManager::new(helper_path(), include_dir());
-    let logs: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
-    let logs_cb = Arc::clone(&logs);
-    manager.set_log_hook(Arc::new(move |_path, text, _level| {
-        logs_cb.lock().unwrap().push(text.to_owned());
-    }));
     let locale_cb = Arc::clone(&active_locale);
     manager.set_service_handler(Some(Arc::new(move |req, reply| {
         thread_local! {
@@ -477,10 +482,10 @@ fn lua_gettext_follows_the_language() {
     assert_eq!(loaded_pl.info.name, "Pasek szukania");
     assert_eq!(loaded_pl.info.macros[0].name, "Pasek szukania");
 
-    logs.lock().unwrap().clear();
+    manager.drain_events();
     assert!(manager.run(&script, 0, &MacroSnapshot::default(), false));
     assert!(wait_until(Duration::from_secs(15), || !manager.busy()));
-    let pl_log = logs.lock().unwrap().join("");
+    let pl_log = drain_logs(&manager).join("");
     assert!(
         pl_log.contains("Pasek szukania|Pasek szukania|no such key|%d element|12|"),
         "{pl_log}"
@@ -489,10 +494,10 @@ fn lua_gettext_follows_the_language() {
     assert!(pl_log.ends_with("6|Search0"), "{pl_log}");
 
     *active_locale.lock().unwrap() = "en".to_owned();
-    logs.lock().unwrap().clear();
+    manager.drain_events();
     assert!(manager.run(&script, 0, &MacroSnapshot::default(), false));
     assert!(wait_until(Duration::from_secs(15), || !manager.busy()));
-    let en_log = logs.lock().unwrap().join("");
+    let en_log = drain_logs(&manager).join("");
     assert!(
         en_log.contains("Pasek szukania|Search bar|no such key|%d element|12|"),
         "{en_log}"
@@ -687,7 +692,7 @@ fn automation_workflow_runs_bundled_macro_dialog_cancel_and_helper_loss() {
     };
     use hikari_document::{DocumentSession, Selection, SubtitleDocument};
     use hikari_lua_protocol::{DialogResult, DialogValue};
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeSet, VecDeque};
     use std::sync::mpsc;
 
     struct WorkflowGuard(AutomationManager);
@@ -697,17 +702,55 @@ fn automation_workflow_runs_bundled_macro_dialog_cancel_and_helper_loss() {
         }
     }
 
+    struct RunEvents {
+        woken: mpsc::Receiver<()>,
+        unread: VecDeque<ScriptHostEvent>,
+        logged: String,
+    }
+    impl RunEvents {
+        fn new(manager: &mut AutomationManager) -> Self {
+            let (wake, woken) = mpsc::channel();
+            manager.set_observer(Arc::new(move || {
+                let _ = wake.send(());
+            }));
+            Self {
+                woken,
+                unread: VecDeque::new(),
+                logged: String::new(),
+            }
+        }
+
+        fn wait_for<T>(
+            &mut self,
+            manager: &AutomationManager,
+            pick: impl Fn(&ScriptHostEvent) -> Option<T>,
+        ) -> T {
+            let deadline = Instant::now() + Duration::from_secs(15);
+            loop {
+                self.unread
+                    .extend(manager.drain_events().into_iter().map(|(_, event)| event));
+                while let Some(event) = self.unread.pop_front() {
+                    if let ScriptHostEvent::Logged { text, .. } = &event {
+                        self.logged.push_str(text);
+                    }
+                    if let Some(picked) = pick(&event) {
+                        return picked;
+                    }
+                }
+                self.woken
+                    .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                    .expect("the awaited script event");
+            }
+        }
+    }
+    let progressed =
+        |event: &ScriptHostEvent| matches!(event, ScriptHostEvent::Progress(_)).then_some(());
+
     struct FixedVideoMedia {
         times: AegisubFrameTimes,
     }
 
     impl MacroMediaPort for FixedVideoMedia {
-        fn frame_from_ms(&self, ms: i64) -> Option<i64> {
-            Some(self.times.frame_from_ms(ms))
-        }
-        fn ms_from_frame(&self, frame: i64) -> Option<i64> {
-            Some(self.times.ms_from_frame(frame))
-        }
         fn frame_times(&self) -> Option<AegisubFrameTimes> {
             Some(self.times.clone())
         }
@@ -765,23 +808,7 @@ fn automation_workflow_runs_bundled_macro_dialog_cancel_and_helper_loss() {
     let initial_history = session.history_steps().len();
 
     let mut guard = WorkflowGuard(AutomationManager::new(helper_path(), include_dir()));
-    let (done_tx, done_rx) = mpsc::channel::<(String, RunOutcome, String)>();
-    guard
-        .0
-        .set_run_finished_hook(Arc::new(move |path, outcome, msg| {
-            let _ = done_tx.send((path.to_owned(), outcome, msg.to_owned()));
-        }));
-
-    let (observer_tx, observer_rx) = mpsc::channel::<()>();
-    guard.0.set_observer(Arc::new(move || {
-        let _ = observer_tx.send(());
-    }));
-
-    let logs: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
-    let logs_cb = Arc::clone(&logs);
-    guard.0.set_log_hook(Arc::new(move |_path, text, _level| {
-        logs_cb.lock().unwrap().push(text.to_owned());
-    }));
+    let mut events = RunEvents::new(&mut guard.0);
 
     let (dialog_tx, dialog_rx) = mpsc::channel::<usize>();
     guard.0.set_dialog_handler(Some(Arc::new(move |req, reply| {
@@ -829,10 +856,7 @@ fn automation_workflow_runs_bundled_macro_dialog_cancel_and_helper_loss() {
 
     let snap1 = snapshot_for_macro(&mut session).expect("snapshot 1");
     assert!(guard.0.run(&edgeblur, 0, &snap1, false));
-    let (_, outcome1, _) = done_rx
-        .recv_timeout(Duration::from_secs(15))
-        .expect("edgeblur completion");
-    assert_eq!(outcome1, RunOutcome::Ok);
+    assert_eq!(events.wait_for(&guard.0, finished_outcome), RunOutcome::Ok);
     let res1 = guard
         .0
         .host(&edgeblur)
@@ -849,10 +873,7 @@ fn automation_workflow_runs_bundled_macro_dialog_cancel_and_helper_loss() {
         .recv_timeout(Duration::from_secs(15))
         .expect("dialog request");
     assert_eq!(dialog_controls, 2);
-    let (_, outcome2, _) = done_rx
-        .recv_timeout(Duration::from_secs(15))
-        .expect("dialog macro completion");
-    assert_eq!(outcome2, RunOutcome::Ok);
+    assert_eq!(events.wait_for(&guard.0, finished_outcome), RunOutcome::Ok);
     let res2 = guard
         .0
         .host(&shell_fixture)
@@ -863,46 +884,26 @@ fn automation_workflow_runs_bundled_macro_dialog_cancel_and_helper_loss() {
         .expect("apply dialog macro");
     assert_eq!(first_text(&session), r"P:{\be1}Gate");
     assert_eq!(session.history_steps().len(), initial_history + 2);
-    let log_joined = logs.lock().unwrap().join("");
     assert!(
-        log_joined.contains("frame 24, 320x240, video 320x240"),
-        "expected video service log, got: {log_joined}"
+        events.logged.contains("frame 24, 320x240, video 320x240"),
+        "expected video service log, got: {}",
+        events.logged
     );
 
-    let wait_for_progress = |mgr: &AutomationManager, rx: &mpsc::Receiver<()>| {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        loop {
-            if mgr
-                .drain_events()
-                .iter()
-                .any(|(_, ev)| matches!(ev, hikari_automation::ScriptHostEvent::Progress(_)))
-            {
-                return;
-            }
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            assert!(!remaining.is_zero(), "timed out waiting for macro progress");
-            let _ = rx.recv_timeout(remaining);
-        }
-    };
-
-    let _ = guard.0.drain_events();
-    while observer_rx.try_recv().is_ok() {}
     let snap3 = snapshot_for_macro(&mut session).expect("snapshot 3");
     assert!(guard.0.run(&shell_fixture, 1, &snap3, false));
-    wait_for_progress(&guard.0, &observer_rx);
+    events.wait_for(&guard.0, progressed);
     guard.0.cancel();
-    let (_, outcome3, _) = done_rx
-        .recv_timeout(Duration::from_secs(15))
-        .expect("cancel completion");
-    assert_eq!(outcome3, RunOutcome::Cancelled);
+    assert_eq!(
+        events.wait_for(&guard.0, finished_outcome),
+        RunOutcome::Cancelled
+    );
     assert_eq!(first_text(&session), r"P:{\be1}Gate");
     assert_eq!(session.history_steps().len(), initial_history + 2);
 
-    let _ = guard.0.drain_events();
-    while observer_rx.try_recv().is_ok() {}
     let snap4 = snapshot_for_macro(&mut session).expect("snapshot 4");
     assert!(guard.0.run(&shell_fixture, 1, &snap4, false));
-    wait_for_progress(&guard.0, &observer_rx);
+    events.wait_for(&guard.0, progressed);
     let pid = guard
         .0
         .host(&shell_fixture)
@@ -921,10 +922,10 @@ fn automation_workflow_runs_bundled_macro_dialog_cancel_and_helper_loss() {
         .expect("spawn kill");
     assert!(kill_status.success(), "kill helper pid {pid} failed");
 
-    let (_, outcome4, _) = done_rx
-        .recv_timeout(Duration::from_secs(15))
-        .expect("helper loss completion");
-    assert_eq!(outcome4, RunOutcome::HelperLost);
+    assert_eq!(
+        events.wait_for(&guard.0, finished_outcome),
+        RunOutcome::HelperLost
+    );
     assert_eq!(first_text(&session), r"P:{\be1}Gate");
     assert_eq!(session.history_steps().len(), initial_history + 2);
 }

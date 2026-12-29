@@ -25,20 +25,12 @@ impl LegacyTimebase {
         }
     }
 
-    pub fn cfr(fps: f64) -> Self {
-        Self::new(Vec::new(), fps)
-    }
-
     pub fn empty(&self) -> bool {
         self.timecodes_ms.is_empty() && self.fps <= 0.0
     }
 
     pub fn exact(&self) -> bool {
         !self.timecodes_ms.is_empty()
-    }
-
-    pub fn frame_count(&self) -> i32 {
-        self.timecodes_ms.len() as i32
     }
 
     pub fn frame_duration(&self) -> f32 {
@@ -99,16 +91,6 @@ impl LegacyTimebase {
         }
         let next = if ms < i32::MAX { ms + 1 } else { ms };
         (self.frame_at(next) - 1).max(0)
-    }
-
-    pub fn clamp_frame(&self, frame: i32) -> i32 {
-        if frame < 0 {
-            return 0;
-        }
-        if self.frame_count() > 0 && frame >= self.frame_count() {
-            return self.frame_count() - 1;
-        }
-        frame
     }
 
     pub fn start_time_for(&self, frame: i32) -> i32 {

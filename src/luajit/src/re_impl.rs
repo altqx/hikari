@@ -1,5 +1,5 @@
 #[cfg(feature = "vcpkg")]
-use crate::c_alloc::{alloc_int_pair, dup_bytes, dup_str, write_err};
+use crate::c_alloc::write_err;
 #[cfg(feature = "vcpkg")]
 use std::ffi::{CStr, c_char, c_int};
 #[cfg(feature = "vcpkg")]
@@ -20,25 +20,15 @@ pub mod re_flags {
 
 /// Compiled regular expression handle used by `aegisub.__re_impl`.
 ///
-/// `search` finds the first match at or after byte offset `start`, returning capture byte ranges
-/// where index 0 is the full match.
+/// `search_into` finds the first match at or after byte offset `start`, filling `out` with capture
+/// byte ranges where index 0 is the full match.
 pub trait RegexCompiled: Send + Sync {
-    fn search(&self, subject: &[u8], start: usize) -> Option<Vec<Option<(usize, usize)>>>;
-
     fn search_into(
         &self,
         subject: &[u8],
         start: usize,
         out: &mut Vec<Option<(usize, usize)>>,
-    ) -> bool {
-        out.clear();
-        if let Some(groups) = self.search(subject, start) {
-            out.extend(groups);
-            true
-        } else {
-            false
-        }
-    }
+    ) -> bool;
 }
 
 /// Factory compiling Aegisub `re` patterns with `re_flags::*` bitmasks.
@@ -340,35 +330,6 @@ mod ffi_impl {
         }
     }
 
-    pub(crate) unsafe extern "C" fn regex_search(
-        re: *mut AgiRegex,
-        str_ptr: *const c_char,
-        len: usize,
-        start: usize,
-    ) -> *mut c_int {
-        if re.is_null() || (str_ptr.is_null() && len > 0) || start > len {
-            return ptr::null_mut();
-        }
-        // SAFETY: `re` is live and `str_ptr` points to `len` readable bytes.
-        let (re_ref, subject) = unsafe {
-            (
-                &*re,
-                if len == 0 {
-                    &[][..]
-                } else {
-                    std::slice::from_raw_parts(str_ptr.cast::<u8>(), len)
-                },
-            )
-        };
-        let Some(groups) = re_ref.compiled.search(subject, start) else {
-            return ptr::null_mut();
-        };
-        let Some(Some((first, last))) = groups.first() else {
-            return ptr::null_mut();
-        };
-        alloc_int_pair((*first + 1) as c_int, *last as c_int)
-    }
-
     pub(crate) unsafe extern "C" fn regex_search_buf(
         re: *mut AgiRegex,
         str_ptr: *const c_char,
@@ -428,9 +389,13 @@ mod ffi_impl {
             )
         };
         let start_usize = start as usize;
-        let Some(groups) = re_ref.compiled.search(subject, start_usize) else {
+        let mut groups = Vec::new();
+        if !re_ref
+            .compiled
+            .search_into(subject, start_usize, &mut groups)
+        {
             return ptr::null_mut();
-        };
+        }
         Box::into_raw(Box::new(AgiReMatch {
             groups,
             start: start_usize,
@@ -500,40 +465,6 @@ mod ffi_impl {
         }
         out.extend_from_slice(&subject[copied_until..]);
         true
-    }
-
-    pub(crate) unsafe extern "C" fn regex_replace(
-        re: *mut AgiRegex,
-        replacement: *const c_char,
-        str_ptr: *const c_char,
-        len: usize,
-        max_count: c_int,
-    ) -> *mut c_char {
-        if re.is_null() || replacement.is_null() || (str_ptr.is_null() && len > 0) {
-            return dup_str("");
-        }
-        // SAFETY: `re` is live, `replacement` is NUL-terminated, and `str_ptr` has `len` bytes.
-        let (re_ref, repl, subject) = unsafe {
-            (
-                &*re,
-                CStr::from_ptr(replacement).to_bytes(),
-                if len == 0 {
-                    &[][..]
-                } else {
-                    std::slice::from_raw_parts(str_ptr.cast::<u8>(), len)
-                },
-            )
-        };
-        RE_GROUPS.with(|g_cell| {
-            RE_OUT.with(|o_cell| {
-                let mut groups = g_cell.borrow_mut();
-                let mut out = o_cell.borrow_mut();
-                if !run_replace(re_ref, repl, subject, max_count, &mut groups, &mut out) {
-                    return dup_bytes(subject);
-                }
-                dup_bytes(&out)
-            })
-        })
     }
 
     pub(crate) unsafe extern "C" fn regex_replace_buf(

@@ -1,1 +1,0 @@
-# Popups allowed off the popup kit, one File.qml:id per line.

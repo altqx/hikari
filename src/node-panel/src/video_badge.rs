@@ -21,7 +21,6 @@ const DIM: u32 = 0x0000_0066;
 const BADGE_INSET: f32 = 10.0;
 const TEXT_GAP: f32 = 12.0;
 
-/// Shows Node effects over the Video panel's picture and connects its compare key and command.
 pub fn install_video_node_cover(cx: &mut App) {
     cx.set_global(VideoCoverHandle(Rc::new(NodeCover)));
     if !cx.has_global::<CommandRegistry>() {

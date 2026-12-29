@@ -17,8 +17,8 @@ use hikari_shell::controls::{
     TierTransfer, ToolButton, focus_outline, tab_focused,
 };
 use hikari_shell::{
-    CommandRegistry, DialogButtonRole, DialogContent, DialogSpec, DialogWindowSpec, I18nHandle,
-    LayoutDirection, LocaleDirectionExt as _, Modality, WorkspaceHandle, open_dialog_window,
+    DialogButtonRole, DialogContent, DialogSpec, DialogWindowSpec, I18nHandle, LayoutDirection,
+    LocaleDirectionExt as _, Modality, WorkspaceHandle, open_dialog_window,
 };
 use hikari_theme::ThemeMetrics;
 use hikari_visual_tools::{
@@ -39,8 +39,6 @@ use crate::widgets::{BoundsCell, MenuButton, Palette, icon};
 use crate::window_tools::{
     ToolDialog, dialog_opened, open_dialog, set_view_in, shell_of, view_in, visual_tools,
 };
-
-pub(crate) fn register(_reg: &mut CommandRegistry) {}
 
 pub(crate) fn open_editor(shell: WindowId, cx: &App) -> Option<Entity<AllTagsWindow>> {
     let editor = view_in::<AllTagsWindow>(shell, cx)?;
@@ -74,7 +72,6 @@ pub(crate) fn new_inspector_tags(shell: WindowId, cx: &mut App) -> Entity<AllTag
     cx.new(|cx| AllTagsWindow::new_with_host(state, Host::Inspector, Rc::default(), cx))
 }
 
-/// Opens qt-final's "Edit tags" window for the All tags tool, or raises it when it is open.
 pub fn open_all_tags_editor(window: &mut Window, cx: &mut App) -> bool {
     let Some(shell) = shell_of(window, cx) else {
         return false;
@@ -317,7 +314,6 @@ enum Host {
     Inspector,
 }
 
-/// qt-final `AllTagsEditionDialog`: edits the All tags tool's list of tags, ranges and steps.
 pub struct AllTagsWindow {
     host: Host,
     handle: DialogHandle,
@@ -731,7 +727,6 @@ impl AllTagsWindow {
         }
     }
 
-    /// Ends typing without a question, as when the window closes: a refused text is dropped.
     fn leave(&mut self, cx: &mut Context<Self>) {
         if self
             .typing

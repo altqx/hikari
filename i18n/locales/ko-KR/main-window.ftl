@@ -77,8 +77,6 @@ main-window-recently-opened-videos = 최근에 연 영상
 
 main-window-recently-opened-keyframes = 최근에 연 키 프레임
 
-main-window-open-dummy-video-9e79762c = 더미 영상 열기
-
 main-window-set-audio-position-to-video = 소리 위치를 영상 시간으로 설정
 
 main-window-unload-video = 영상 닫기
@@ -142,8 +140,6 @@ main-window-find-previous = 이전 찾기
 main-window-style-manager = 스타일 관리[&M]
 
 main-window-carries-each-selected-line-s = 선택한 각 줄의 시간 지정 { $arg1 }(을)를 같은 속도로 줄 전체 길이까지 외삽합니다
-
-main-window-extrapolate-to-the-line = 줄 전체로 { $arg1 } 외삽
 
 main-window-remove-from-the-layout = 레이아웃에서 제거
 
@@ -358,10 +354,6 @@ main-window-applies-after-effects-motion-data = Mocha나 Blender의 After Effect
 main-window-apply-motion-data = 모션 데이터 적용…
 
 main-window-applies-power-pin-tracking-data = Power-Pin 추적 데이터를 선택한 줄에 적용합니다(프레임당 한 줄)
-
-main-window-find-fade-1aa64c93 = 페이드 찾기
-
-main-window-track-colour-e0d91193 = 색상 추적
 
 main-window-reload-video = 영상 다시 불러오기
 
@@ -593,10 +585,6 @@ main-window-hikarisub-was-not-installed-because = 패키지 관리자가 사용 
 
 main-window-the-package-manager-could-not = 패키지 관리자가 HikariSub { $arg1 }(을)를 설치하지 못했습니다(오류 { $arg2 }). 패키지 파일: { $arg3 }.
 
-main-window-installer = 설치 프로그램
-
-main-window-portable = 포터블
-
 main-window-update-downloaded = 업데이트 다운로드 완료: { $arg1 }
 
 main-window-hikarisub-is-ready-to-install = HikariSub { $arg1 } 설치 준비 완료
@@ -636,8 +624,6 @@ main-window-don-t-ask-again = 다시 묻지 않음
 main-window-details = 세부 정보
 
 main-window-copy-details = 세부 정보 복사
-
-main-window-notices = 알림
 
 main-window-dismiss = 닫기
 
@@ -798,8 +784,6 @@ main-window-hotkeys-toml = hotkeys.toml: { $arg1 }
 main-window-fix-minor-errors-was-removed = 사소한 오류 수정 기능이 제거되었습니다. 규칙은 { $arg1 }에 그대로 남아 있지만 사용되지 않습니다.
 
 main-window-times-the-active-line-to = 선택한 지점이 색상을 유지하는 연속 프레임에 맞춰 활성 줄의 시간을 정합니다
-
-main-window-align-to-video-d03083a1 = 영상에 맞추기
 
 main-window-project = 프로젝트
 

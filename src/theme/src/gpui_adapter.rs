@@ -1,8 +1,5 @@
 use gpui::{App, Global, Hsla, px};
-use gpui_component::{
-    ColorTokens, RadiusTokens, SemanticThemeTokens, ShadowTokens, SpacingTokens, Theme, ThemeColor,
-    ThemeMode,
-};
+use gpui_component::{Theme, ThemeColor, ThemeMode};
 
 use crate::colour::Colour;
 use crate::icons::IconBridge;
@@ -19,29 +16,12 @@ pub struct HikariTheme {
 impl Global for HikariTheme {}
 
 impl HikariTheme {
-    pub fn global(cx: &App) -> &Self {
-        cx.global::<Self>()
-    }
-
     pub fn try_global(cx: &App) -> Option<&Self> {
         cx.try_global::<Self>()
     }
 }
 
-/// Accessor for the active [`HikariTheme`] on a GPUI [`App`].
-pub trait ActiveHikariTheme {
-    fn hikari_theme(&self) -> &HikariTheme;
-}
-
-impl ActiveHikariTheme for App {
-    #[inline(always)]
-    fn hikari_theme(&self) -> &HikariTheme {
-        HikariTheme::global(self)
-    }
-}
-
-/// Maps a HikariSub [`ThemeType`] onto `gpui-component`'s light/dark [`ThemeMode`].
-pub const fn to_gpui_component_mode(theme_type: ThemeType) -> ThemeMode {
+const fn to_gpui_component_mode(theme_type: ThemeType) -> ThemeMode {
     if theme_type.is_dark() {
         ThemeMode::Dark
     } else {
@@ -65,8 +45,7 @@ fn pressed(base: Colour, resolved: &ResolvedTheme) -> Hsla {
     }
 }
 
-/// Maps a [`ResolvedTheme`] (dark, light, or high contrast) to `gpui-component`'s [`ThemeColor`].
-pub fn to_gpui_component_colors(resolved: &ResolvedTheme) -> ThemeColor {
+fn to_gpui_component_colors(resolved: &ResolvedTheme) -> ThemeColor {
     let roles = &resolved.roles;
     let content = &resolved.content;
     let is_hc = resolved.theme_type.is_high_contrast();
@@ -290,69 +269,6 @@ pub fn to_gpui_component_colors(resolved: &ResolvedTheme) -> ThemeColor {
     c.chart_grid = line.to_hsla();
 
     c
-}
-
-/// Maps a [`ResolvedTheme`] onto `gpui-component`'s [`SemanticThemeTokens`].
-pub fn to_semantic_tokens(resolved: &ResolvedTheme) -> SemanticThemeTokens {
-    let roles = &resolved.roles;
-    let is_hc = resolved.theme_type.is_high_contrast();
-
-    let mut colors = if resolved.theme_type.is_dark() {
-        ColorTokens::dark()
-    } else {
-        ColorTokens::light()
-    };
-    colors.background = roles.background().to_hsla();
-    colors.foreground = roles.text().to_hsla();
-    colors.surface = roles.raised().to_hsla();
-    colors.surface_foreground = roles.text().to_hsla();
-    colors.primary = roles.accent().to_hsla();
-    colors.primary_foreground = roles.on_accent().to_hsla();
-    colors.secondary = roles.panel().to_hsla();
-    colors.secondary_foreground = roles.text().to_hsla();
-    colors.muted = roles.panel().to_hsla();
-    colors.muted_foreground = roles.muted().to_hsla();
-    colors.accent = hovered(roles.panel(), resolved);
-    colors.accent_foreground = if is_hc {
-        Colour::readable_on(roles.select()).to_hsla()
-    } else {
-        roles.text().to_hsla()
-    };
-    colors.destructive = roles.danger().to_hsla();
-    colors.destructive_foreground = Colour::readable_on(roles.danger()).to_hsla();
-    colors.border = roles.line().to_hsla();
-    colors.input = roles.control().to_hsla();
-    colors.ring = roles.focus().to_hsla();
-    colors.selection = roles.select().to_hsla();
-
-    let mut radius = RadiusTokens::default();
-    radius.none = px(0.0);
-    radius.sm = px(ThemeMetrics::RADIUS / 2.0);
-    radius.md = px(ThemeMetrics::RADIUS);
-    radius.lg = px(ThemeMetrics::POPUP_RADIUS);
-    radius.xl = px(ThemeMetrics::RADIUS * 2.0);
-
-    let mut spacing = SpacingTokens::default();
-    spacing.xxs = px(2.0);
-    spacing.xs = px(ThemeMetrics::SPACING[0]);
-    spacing.sm = px(ThemeMetrics::SPACING[1]);
-    spacing.md = px(ThemeMetrics::SPACING[2]);
-    spacing.lg = px(ThemeMetrics::SPACING[3]);
-    spacing.xl = px(ThemeMetrics::SPACING[4]);
-    spacing.xxl = px(32.0);
-
-    let shadow = if is_hc {
-        ShadowTokens::default()
-    } else {
-        ShadowTokens::elevations(Colour::from_rgba(0, 0, 0, 0x2E).to_hsla())
-    };
-
-    let mut tokens = SemanticThemeTokens::default();
-    tokens.colors = colors;
-    tokens.radius = radius;
-    tokens.spacing = spacing;
-    tokens.shadow = shadow;
-    tokens
 }
 
 /// Installs `resolved` as the active [`HikariTheme`] and projects it onto `gpui-component`

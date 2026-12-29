@@ -2,7 +2,6 @@ import type { Server } from "bun";
 
 import { withData } from "../../src/translate/honya";
 
-/** A short episode as Qt sends it: override blocks are ⟦n⟧ markers, the speaker is the Actor. */
 export const kLines = [
     { key: 1, start: 1000, end: 3000, speaker: "ユイ", text: "⟦1⟧おはよう、ソラ。" },
     { key: 2, start: 3200, end: 5000, speaker: "ソラ", text: "今日は魔導院の試験だね。" },
@@ -12,7 +11,6 @@ export const kLines = [
     { key: 6, start: 25000, end: 27000, speaker: "ユイ", text: "⟦1⟧夢じゃないよね？" },
 ];
 
-/** What the mock translator writes for each source, first try and after feedback. */
 export const kFirst: Record<string, string> = {
     "⟦1⟧おはよう、ソラ。": "⟦1⟧Morning, Sora.",
     "今日は魔導院の試験だね。": "Today's the Magic School exam, huh.",
@@ -45,15 +43,9 @@ export interface Call {
     payload: Payload;
 }
 
-/**
- * An OpenAI-compatible server that plays every role from the request's system prompt: the translator breaks the
- * locked term and drops a marker until a Line gets feedback, and the reviewer rejects "Yui-san".
- */
 export class EpisodeProvider {
     readonly calls: Call[] = [];
-    /** Lines the reviewer never approves. */
     stubborn = new Set<number>();
-    /** Lines the translator was given feedback on; it gets them right from then on. */
     private readonly told: number[] = [];
     private readonly server: Server<undefined>;
 

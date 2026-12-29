@@ -1,9 +1,6 @@
 name: AI sidecar
 
-# Builds hikari-ai (ADR 0026, ADR 0031): the runtime for linux-x64, linux-arm64, windows-x64 and windows-arm64 and the
-# bundle all four run, each twice and byte-identical, never with the Claude Agent SDK inside. On main it publishes the
-# next ai-v<protocol>.<n>.0 to the ai-channel release when the sidecar changed since the last ai-v* tag: on a merge, by
-# hand, and from each app release.
+# ADR 0026, ADR 0031
 on:
   push:
     branches: [main]
@@ -153,8 +150,6 @@ jobs:
             out/ai-sidecar/bun-audit.txt
           if-no-files-found: error
 
-  # A job of its own, so the signing key never meets the build: it runs only the pinned minisign and the repository's
-  # scripts, and only its signing step receives the key.
   sign:
     name: Sign the channel manifest
     needs: [version, build]

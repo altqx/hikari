@@ -1,20 +1,18 @@
 use crate::binding::HssBinding;
-use crate::line_kinds::{LineKind, LineKinds};
 use crate::project::{KaraokePart, Origin, OriginKind};
 use crate::reconcile::text;
 use hikari_document::SubtitleDocument;
-use hikari_grid_core::RowKind;
 use hikari_hss::{
     EffectKind, GeneratedAssLine, GraphBlock, GraphScope, HssBlock, HssId, TemplateBlock,
     TemplateClass,
 };
-use hikari_subtitle::{DocumentTime, GroupMarker, Line, LineId, LockReason};
+use hikari_subtitle::{GroupMarker, Line, LineId, LockReason};
 use std::collections::{BTreeMap, HashMap};
 
 /// Generated Lines by the id of their source, as a compile or a read-back gives them.
 pub type GeneratedLines = BTreeMap<HssId, Vec<GeneratedAssLine>>;
 
-/// The kind of a Grid row, as `docs/ux/hss-grid.md` lists them.
+/// The kind of a Document Line's Grid row, as `docs/ux/hss-grid.md` lists them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum HssRowKind {
     Line,
@@ -22,32 +20,7 @@ pub enum HssRowKind {
     KaraokeBlock,
     KaraokePart(KaraokePart),
     GroupHeader,
-    GeneratedRun,
-    GeneratedLine,
     IncludedLine,
-}
-
-/// A [`HssRowKind`] in `hikari-grid-core`'s terms: a karaoke part is a `KaraokeBlock` row with `is_part`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct GridRowKind {
-    pub kind: RowKind,
-    pub is_part: bool,
-}
-
-impl HssRowKind {
-    pub const fn to_grid_row_kind(self) -> GridRowKind {
-        let (kind, is_part) = match self {
-            Self::Line => (RowKind::Dialogue, false),
-            Self::CommentLine => (RowKind::Comment, false),
-            Self::KaraokeBlock => (RowKind::KaraokeBlock, false),
-            Self::KaraokePart(_) => (RowKind::KaraokeBlock, true),
-            Self::GroupHeader => (RowKind::GroupHeader, false),
-            Self::GeneratedRun => (RowKind::FoldedRun, false),
-            Self::GeneratedLine => (RowKind::GeneratedLine, false),
-            Self::IncludedLine => (RowKind::IncludedLine, false),
-        };
-        GridRowKind { kind, is_part }
-    }
 }
 
 /// What makes Lines of a source, for its label.
@@ -60,45 +33,27 @@ pub enum Generator {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct GeneratedRun {
-    pub generators: Vec<Generator>,
-    pub count: usize,
-    pub start: DocumentTime,
-    pub end: DocumentTime,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RowRef {
-    Line(LineId),
-    GeneratedRun { source: LineId },
-    GeneratedLine { source: LineId, index: usize },
-}
-
-#[derive(Debug, Clone, PartialEq)]
 pub struct RowFacts {
-    pub row: RowRef,
+    pub line: LineId,
     pub kind: HssRowKind,
     pub lock: Option<LockReason>,
     /// The included file, as written in `include:` and relative to the open file.
     pub include: Option<String>,
     pub depth: usize,
-    pub run: Option<GeneratedRun>,
 }
 
 impl RowFacts {
     fn line(line: LineId, kind: HssRowKind, lock: Option<LockReason>, depth: usize) -> Self {
         Self {
-            row: RowRef::Line(line),
+            line,
             kind,
             lock,
             include: None,
             depth,
-            run: None,
         }
     }
 }
 
-/// Finds what makes the Lines of a source.
 struct Makers<'a> {
     sources: HashMap<&'a HssId, &'a HssBlock>,
     by_source: HashMap<&'a HssId, Generator>,
@@ -146,7 +101,6 @@ impl<'a> Makers<'a> {
         makers
     }
 
-    /// The effect or motion alone, or else the first template and every graph.
     fn makers_of(&self, source: &HssId, line: &Line) -> Vec<Generator> {
         if let Some(generator) = self.by_source.get(source) {
             return vec![generator.clone()];
@@ -250,101 +204,10 @@ impl HssBinding {
         }
     }
 
-    fn push_run(
-        &self,
-        rows: &mut Vec<RowFacts>,
-        source: &Line,
-        id: &HssId,
-        made: Option<&(&GeneratedLines, Makers<'_>)>,
-        depth: usize,
-    ) {
-        let Some((generated, makers)) = made else {
-            return;
-        };
-        let Some(output) = generated.get(id).filter(|output| !output.is_empty()) else {
-            return;
-        };
-        rows.push(RowFacts {
-            row: RowRef::GeneratedRun { source: source.id },
-            kind: HssRowKind::GeneratedRun,
-            lock: Some(LockReason::Generated),
-            include: None,
-            depth,
-            run: Some(GeneratedRun {
-                generators: makers.makers_of(id, source),
-                count: output.len(),
-                start: output.iter().map(|g| g.start).min().unwrap_or_default(),
-                end: output.iter().map(|g| g.end).max().unwrap_or_default(),
-            }),
-        });
-        rows.extend((0..output.len()).map(|index| RowFacts {
-            row: RowRef::GeneratedLine {
-                source: source.id,
-                index,
-            },
-            kind: HssRowKind::GeneratedLine,
-            lock: Some(LockReason::Generated),
-            include: None,
-            depth: depth + 1,
-            run: None,
-        }));
+    pub fn rows(&self, document: &SubtitleDocument) -> Vec<RowFacts> {
+        document
+            .lines()
+            .map(|line| self.origin_row(line, self.origin(line.id), line.group_depth()))
+            .collect()
     }
-
-    /// The Grid's rows for `document` in order, with each source's `generated` output after it.
-    pub fn rows(
-        &self,
-        document: &SubtitleDocument,
-        generated: Option<&GeneratedLines>,
-    ) -> Vec<RowFacts> {
-        let sources = self.lines_of(generated.into_iter().flat_map(|g| g.keys()).collect());
-        let made = generated.map(|generated| (generated, Makers::of(self)));
-
-        let mut rows = Vec::with_capacity(document.lines().size_hint().0);
-        let mut pending: Option<(&Line, &HssId, usize)> = None;
-        for line in document.lines() {
-            let line: &Line = line;
-            let origin = self.origin(line.id);
-            if let Some((source, id, depth)) = pending
-                && origin.map(|origin| &origin.id) != Some(id)
-            {
-                self.push_run(&mut rows, source, id, made.as_ref(), depth);
-                pending = None;
-            }
-            let depth = line.group_depth();
-            rows.push(self.origin_row(line, origin, depth));
-            if let Some(id) = sources.get(&line.id) {
-                pending = Some((line, id, depth));
-            }
-        }
-        if let Some((source, id, depth)) = pending {
-            self.push_run(&mut rows, source, id, made.as_ref(), depth);
-        }
-        rows
-    }
-}
-
-/// Infers the rows of an `.ass` Document as ASS import reads its Lines; template, code and graph Lines aren't rows.
-pub fn infer_ass_rows(document: &SubtitleDocument) -> Vec<RowFacts> {
-    let kinds = LineKinds::of(document);
-    document
-        .lines()
-        .filter_map(|line| {
-            let depth = line.outer_groups().len() + usize::from(line.group != GroupMarker::None);
-            let (kind, lock, depth) = match kinds.kind(line) {
-                LineKind::Template => return None,
-                LineKind::Group => (HssRowKind::GroupHeader, None, line.outer_groups().len()),
-                LineKind::Generated => (
-                    HssRowKind::GeneratedLine,
-                    Some(LockReason::Generated),
-                    depth,
-                ),
-                LineKind::Karaoke | LineKind::KaraokePart => {
-                    (HssRowKind::KaraokeBlock, None, depth)
-                }
-                LineKind::Comment => (HssRowKind::CommentLine, None, depth),
-                LineKind::Line => (HssRowKind::Line, None, depth),
-            };
-            Some(RowFacts::line(line.id, kind, lock, depth))
-        })
-        .collect()
 }

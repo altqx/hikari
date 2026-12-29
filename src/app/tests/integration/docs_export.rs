@@ -7,18 +7,19 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use hikari_api::{
-    API_VERSION, Api, OrderedJson, api_reference, lua_annotations, node_catalogue,
-    reference_markdown, typescript_types,
+    API_VERSION, Api, OrderedJson, api_reference, lua_annotations, reference_markdown,
+    typescript_types,
 };
 use hikari_hotkeys::{
-    default_hotkeys, hotkey_actions, hotkey_id_of, hotkey_name, hotkey_window_name,
-    hotkey_window_of, is_retired_hotkey, qt_keys_of_accel,
+    default_hotkeys, hotkey_actions, hotkey_id_of, hotkey_name, hotkey_window_of,
+    is_retired_hotkey, qt_keys_of_accel,
 };
+use hikari_node_effects::node_catalogue;
 use hikari_settings::{
     Defaults, Hub, SETTING_DEFINITIONS, SettingValue, WindowId, find_setting,
     options_binding_shown, options_bindings,
 };
-use hikari_shell::{guide_links, guide_surface_name};
+use hikari_shell::{GUIDE_LINKS, guide_surface_name};
 use serde_json::{Value, json};
 
 const ALL_FILES: [&str; 8] = [
@@ -81,80 +82,6 @@ fn setting_value_to_json(val: &SettingValue) -> Value {
             Value::Array(items.iter().cloned().map(Value::String).collect())
         }
     }
-}
-
-fn pretty_ordered(value: &OrderedJson) -> String {
-    fn write_val(value: &OrderedJson, indent: usize, out: &mut String) {
-        use std::fmt::Write as _;
-        match value {
-            OrderedJson::Null => out.push_str("null"),
-            OrderedJson::Bool(true) => out.push_str("true"),
-            OrderedJson::Bool(false) => out.push_str("false"),
-            OrderedJson::Int(n) => {
-                let _ = write!(out, "{n}");
-            }
-            OrderedJson::Float(f) => {
-                if f.fract() == 0.0 && f.abs() < 1e15 {
-                    let _ = write!(out, "{f:.1}");
-                } else {
-                    let _ = write!(out, "{f}");
-                }
-            }
-            OrderedJson::String(s) => {
-                out.push_str(&serde_json::to_string(s).expect("escape"));
-            }
-            OrderedJson::Array(items) => {
-                if items.is_empty() {
-                    out.push_str("[]");
-                    return;
-                }
-                out.push_str("[\n");
-                let next = indent + 2;
-                for (i, item) in items.iter().enumerate() {
-                    if i > 0 {
-                        out.push_str(",\n");
-                    }
-                    for _ in 0..next {
-                        out.push(' ');
-                    }
-                    write_val(item, next, out);
-                }
-                out.push('\n');
-                for _ in 0..indent {
-                    out.push(' ');
-                }
-                out.push(']');
-            }
-            OrderedJson::Object(members) => {
-                if members.is_empty() {
-                    out.push_str("{}");
-                    return;
-                }
-                out.push_str("{\n");
-                let next = indent + 2;
-                for (i, (k, v)) in members.iter().enumerate() {
-                    if i > 0 {
-                        out.push_str(",\n");
-                    }
-                    for _ in 0..next {
-                        out.push(' ');
-                    }
-                    out.push_str(&serde_json::to_string(k).expect("escape"));
-                    out.push_str(": ");
-                    write_val(v, next, out);
-                }
-                out.push('\n');
-                for _ in 0..indent {
-                    out.push(' ');
-                }
-                out.push('}');
-            }
-        }
-    }
-    let mut out = String::new();
-    write_val(value, 0, &mut out);
-    out.push('\n');
-    out
 }
 
 #[test]
@@ -248,28 +175,20 @@ fn export_docs_cli_writes_deterministic_artifacts_headlessly() {
         Some(Api::registry().operations().len())
     );
     let exported_nodes = reference["nodes"].as_array().expect("api.json nodes array");
-    let live_nodes = node_catalogue()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .to_json(None);
+    let live_nodes = node_catalogue();
     assert_eq!(exported_nodes.len(), live_nodes.len());
     let exported_ids: Vec<&str> = exported_nodes
         .iter()
         .map(|n| n["id"].as_str().expect("node id"))
         .collect();
-    let live_ids: Vec<&str> = live_nodes
-        .iter()
-        .map(|n| n["id"].as_str().expect("live node id"))
-        .collect();
+    let live_ids: Vec<&str> = live_nodes.iter().map(|n| n.id.as_str()).collect();
     assert_eq!(exported_ids, live_ids);
     assert!(
         exported_ids.contains(&"textures.image"),
         "exported api.json must include textures.image"
     );
-    assert_eq!(
-        read_bytes(&dir, "api.json"),
-        pretty_ordered(&api_reference()).into_bytes()
-    );
+    let api_json = String::from_utf8(read_bytes(&dir, "api.json")).expect("api.json is UTF-8");
+    assert_eq!(OrderedJson::parse(&api_json), Ok(api_reference()));
     assert_eq!(
         read_bytes(&dir, "api.md"),
         reference_markdown(&api_reference()).into_bytes()
@@ -286,8 +205,8 @@ fn export_docs_cli_writes_deterministic_artifacts_headlessly() {
     let guide = read_json(&dir, "guide-links.json");
     assert_eq!(guide["home"].as_str(), Some("/en/docs"));
     let links = guide["links"].as_array().expect("links");
-    assert_eq!(links.len(), guide_links().len());
-    for (o, link) in links.iter().zip(guide_links().iter()) {
+    assert_eq!(links.len(), GUIDE_LINKS.len());
+    for (o, link) in links.iter().zip(GUIDE_LINKS.iter()) {
         assert_eq!(o["kind"].as_str(), Some(guide_surface_name(link.kind)));
         assert_eq!(o["id"].as_str(), Some(link.id));
         assert_eq!(o["path"].as_str(), Some(link.path));
@@ -334,7 +253,7 @@ fn export_docs_commands_and_menus_match_live_registries() {
         assert_eq!(c["name"].as_str(), Some(name));
         assert_eq!(
             c["context"].as_str(),
-            Some(hotkey_window_name(hotkey_window_of(action.id)))
+            Some(hotkey_window_of(action.id).display_name())
         );
     }
     assert_eq!(by_id.len(), listed);
@@ -346,7 +265,7 @@ fn export_docs_commands_and_menus_match_live_registries() {
         }
         bound += 1;
         let expected = json!({
-            "context": hotkey_window_name(key.window),
+            "context": key.window.display_name(),
             "keys": qt_keys_of_accel(&hotkey.accel),
         });
         let keys = by_id[&key.id]["defaultKeys"]

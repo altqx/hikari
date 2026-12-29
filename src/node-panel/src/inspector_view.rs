@@ -59,22 +59,16 @@ const PIXELS_PER_STEP: f32 = 4.0;
 const REPEAT_DELAY: Duration = Duration::from_millis(300);
 const REPEAT_INTERVAL: Duration = Duration::from_millis(100);
 
-/// Where a typed or scrubbed number goes.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum Slot {
     Whole,
     Index(usize),
 }
 
-/// What a text or number field edits.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum Target {
     Name,
-    Text {
-        field: String,
-        live: bool,
-        mono: bool,
-    },
+    Text(String),
     Colour(String),
     Font(String),
     Style(String),
@@ -124,8 +118,7 @@ struct SliderDrag {
     alpha: bool,
 }
 
-/// The Node panel of Node effects mode: the selected nodes' fields and last-run values
-/// (`NodeInspector.qml`, `NodeFieldEditor.qml`, `NodeTagListEditor.qml`).
+/// The Node panel of Node effects mode: the selected nodes' fields and last-run values.
 pub struct NodeInspectorView {
     effects: Entity<NodeEffects>,
     focus: FocusHandle,
@@ -149,7 +142,6 @@ pub struct NodeInspectorView {
     _subscriptions: Vec<Subscription>,
 }
 
-/// The input that a view on a node's card edits, in place of the selected nodes' fields.
 struct CardInput {
     node: String,
     field: FormFieldRow,
@@ -163,7 +155,6 @@ struct FontBox {
     _events: Subscription,
 }
 
-/// What the colour popover is open for, and the value Cancel puts back.
 struct ColourPick {
     target: Target,
     before: ColourBefore,
@@ -174,7 +165,6 @@ enum ColourBefore {
     Shown(Value),
 }
 
-/// The document, graph and group whose nodes are selected.
 type GraphPlace = (Option<EntityId>, Option<LineId>, Vec<String>);
 
 impl EventEmitter<PanelEvent> for NodeInspectorView {}
@@ -345,7 +335,6 @@ impl NodeInspectorView {
         this
     }
 
-    /// The editor of `field` on `node`'s card, as qt-final's `NodeFieldEditor.onCard`.
     pub(crate) fn on_card(
         node: String,
         field: FormFieldRow,
@@ -371,7 +360,6 @@ impl NodeInspectorView {
         }
     }
 
-    /// Why the value typed on the card was refused.
     pub(crate) fn card_refusal(&self) -> Option<&str> {
         let card = self.card.as_ref()?;
         let refusal = self.refusals.get(&card.field.name)?;
@@ -434,7 +422,6 @@ impl NodeInspectorView {
         cx.notify();
     }
 
-    /// Writes what was typed for the nodes in `before`, which another selection has replaced.
     fn finish_typing_for(&mut self, before: Vec<String>, cx: &mut Context<Self>) {
         let retyped = self.fields.retyped();
         let fonts = self.typed_fonts(cx);
@@ -917,7 +904,6 @@ impl NodeInspectorView {
         }
     }
 
-    /// Ends the typing in a field: text that waited for this is written now.
     fn finish_edit(&mut self, target: &Target, cx: &mut Context<Self>) {
         if let Some(text) = self.fields.take_retyped(target, cx) {
             match target {
@@ -961,7 +947,7 @@ impl NodeInspectorView {
                         self.scrub_edited(target, n, cx);
                     }
                 }
-                Target::Text { .. }
+                Target::Text(_)
                 | Target::Code(_)
                 | Target::ListItem { .. }
                 | Target::TagText { live: true, .. }
@@ -1010,13 +996,9 @@ impl NodeInspectorView {
         }
     }
 
-    /// Text that goes to the graph with each keystroke.
     fn typed(&mut self, target: &Target, text: String, cx: &mut Context<Self>) {
         match target {
-            Target::Text {
-                field, live: true, ..
-            }
-            | Target::Code(field) => {
+            Target::Text(field) | Target::Code(field) => {
                 self.apply(field, Value::String(text), cx);
             }
             Target::ListItem {
@@ -1185,7 +1167,7 @@ impl NodeInspectorView {
             )
             .into_any_element()
     }
-    /// What a screen reader says about `field` after its value.
+
     fn spoken_state(&self, field: &FormFieldRow, cx: &App) -> String {
         let changed = field
             .changed
@@ -1205,7 +1187,7 @@ impl NodeInspectorView {
     }
 
     fn spoken_state_of(&self, target: &Target, cx: &App) -> String {
-        let (Target::Text { field, .. }
+        let (Target::Text(field)
         | Target::Colour(field)
         | Target::Font(field)
         | Target::Style(field)
@@ -1220,7 +1202,6 @@ impl NodeInspectorView {
             .map_or_else(String::new, |row| self.spoken_state(row, cx))
     }
 
-    /// What a screen reader calls the field for `target`.
     fn spoken(&self, target: &Target, cx: &App) -> String {
         let field = |name: &String| self.drawn.iter().find(|f| f.name == *name);
         let title =
@@ -1240,7 +1221,7 @@ impl NodeInspectorView {
         match target {
             Target::Name => tr(cx, "node-effects-name"),
             Target::Code(name) if name == "code" => tr(cx, "node-effects-lua-code"),
-            Target::Text { field: name, .. }
+            Target::Text(name)
             | Target::Colour(name)
             | Target::Font(name)
             | Target::Style(name)
@@ -2232,7 +2213,7 @@ impl NodeInspectorView {
             let pick = cx.listener(move |this, i: &usize, _, cx| this.pick_choice(&field, *i, cx));
             let on_pick = move |i, window: &mut Window, cx: &mut App| pick(&i, window, cx);
             let id = format!("choice-{name}");
-            let segments = segmented && self.segments_fit(f, label_width, trail_width, window, cx);
+            let segments = segmented && self.segments_fit(f, label_width, window, cx);
             let (family, size) = self.value_font(f.mono && !segments, cx);
             let height = self.control_height() / self.zoom();
             let chooser = if segments {
@@ -2270,11 +2251,7 @@ impl NodeInspectorView {
                 .child(chooser)
                 .into_any_element()
         } else if f.kind == "Colour" {
-            let text = if mixed {
-                String::new()
-            } else {
-                text_of(f.value.as_ref())
-            };
+            let text = text_of(f.value.as_ref());
             div()
                 .w_full()
                 .flex()
@@ -2369,11 +2346,7 @@ impl NodeInspectorView {
             )
             .into_any_element()
         } else if f.kind == "Style" {
-            let text = if mixed {
-                String::new()
-            } else {
-                text_of(f.value.as_ref())
-            };
+            let text = text_of(f.value.as_ref());
             self.style_box(
                 format!("style-{name}"),
                 Target::Style(name.clone()),
@@ -2389,11 +2362,7 @@ impl NodeInspectorView {
                 cx,
             )
         } else if f.kind == "Font" {
-            let text = if mixed {
-                String::new()
-            } else {
-                text_of(f.value.as_ref())
-            };
+            let text = text_of(f.value.as_ref());
             self.font_box(
                 Target::Font(name.clone()),
                 &text,
@@ -2404,18 +2373,10 @@ impl NodeInspectorView {
                 cx,
             )
         } else {
-            let text = if mixed {
-                String::new()
-            } else {
-                text_of(f.value.as_ref())
-            };
+            let text = text_of(f.value.as_ref());
             self.text_box(
                 format!("text-{name}"),
-                Target::Text {
-                    field: name.clone(),
-                    live: true,
-                    mono: f.mono,
-                },
+                Target::Text(name.clone()),
                 text,
                 if mixed {
                     mixed_text.clone()
@@ -2439,7 +2400,7 @@ impl NodeInspectorView {
             && f.kind != "TagList"
             && trail_width > 0.0
             && !(segmented
-                && self.segments_fit(f, label_width, trail_width, window, cx)
+                && self.segments_fit(f, label_width, window, cx)
                 && !self.segments_fit_beside_trail(f, label_width, trail_width, window, cx));
         let range_text = f.suffix.clone().unwrap_or_else(|| f.range.clone());
         let shows_range = scrubbed(&f.kind) && !is_wired && !slid(f) && !range_text.is_empty();
@@ -2573,14 +2534,7 @@ impl NodeInspectorView {
         width - label_width - CONTROL_HEIGHT - 16.0
     }
 
-    fn segments_fit(
-        &self,
-        f: &FormFieldRow,
-        label_width: f32,
-        _trail: f32,
-        window: &Window,
-        cx: &App,
-    ) -> bool {
+    fn segments_fit(&self, f: &FormFieldRow, label_width: f32, window: &Window, cx: &App) -> bool {
         self.segments_width(f, window, cx) <= self.choice_room(label_width)
     }
 
@@ -3164,7 +3118,6 @@ fn rand_seed() -> i64 {
     i64::from(nanos.wrapping_mul(2_654_435_761) % 1_000_000)
 }
 
-/// A port's name, with a tool tip when it is wider than `room`.
 fn port_name(
     row: &'static str,
     name: &str,
@@ -3255,7 +3208,6 @@ impl NodeInspectorView {
         )
     }
 
-    /// Follows the pointer outside the view while a value is dragged or a step button is held.
     fn pointer_tracker(cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let view = cx.entity().downgrade();
         canvas(
@@ -3317,7 +3269,7 @@ impl Render for NodeInspectorView {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down));
         let mut root = control_scope(root);
-        if count == 0 {
+        let Some(form) = form.filter(|form| form.count > 0) else {
             let empty = EmptyStateView::new(tr(cx, "node-effects-select-a-node-to-see"))
                 .with_icon("node-editor");
             let about_graph = has_graph.then(|| {
@@ -3356,8 +3308,7 @@ impl Render for NodeInspectorView {
                 .child(div().flex_1().min_h_0().child(empty));
             self.drop_undrawn(window, cx);
             return root.child(col).into_any_element();
-        }
-        let form = form.unwrap_or_else(unreachable_form);
+        };
         let fields = form.fields.clone();
         self.drawn.clone_from(&fields);
         let wired_rows: Vec<WiredInputRow> = if one { form.wired.clone() } else { Vec::new() };
@@ -3590,32 +3541,12 @@ impl Render for NodeInspectorView {
             for w in &wired_rows {
                 let row = FormFieldRow {
                     name: w.name.clone(),
-                    label: None,
                     kind: "Port".into(),
-                    value: None,
-                    mixed: false,
-                    choices: Vec::new(),
-                    choice_items: Vec::new(),
-                    minimum: None,
-                    maximum: None,
-                    range: String::new(),
-                    unit: String::new(),
-                    suffix: None,
-                    mono: false,
-                    code: false,
-                    changed: false,
-                    summary: String::new(),
-                    note: None,
-                    placeholder: None,
-                    problem: None,
                     from: w.from.clone(),
                     from_node: w.from_node.clone(),
                     from_port: w.from_port.clone(),
                     port_type: w.port_type.clone(),
-                    tag_rows: Vec::new(),
-                    styles: Vec::new(),
-                    control: FieldControl::ByKind,
-                    idle: false,
+                    ..FormFieldRow::default()
                 };
                 body = body.child(self.field_editor(
                     &row,
@@ -3870,18 +3801,6 @@ impl Render for NodeInspectorView {
         ));
         root = root.children(self.colours.clone());
         root.child(Self::pointer_tracker(cx)).into_any_element()
-    }
-}
-
-fn unreachable_form() -> FormModel {
-    FormModel {
-        ids: Vec::new(),
-        count: 0,
-        one_type: false,
-        node_type: String::new(),
-        title: String::new(),
-        fields: Vec::new(),
-        wired: Vec::new(),
     }
 }
 

@@ -25,7 +25,6 @@ impl KeyboardMemory {
         self.0.set(Memory::NotOurs);
     }
 
-    /// Takes note of who has the keyboard now, and answers whether it belongs back on the page.
     pub(crate) fn belongs_back_on_page(&self, owner: Owner) -> bool {
         let before = self.0.get();
         self.0.set(match (owner, before) {

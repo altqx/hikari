@@ -4,7 +4,6 @@ use hikari_shell::I18nEntity;
 
 use crate::occurrences::AlsoInRow;
 
-/// One entry of the reference grid's context menu, in qt-final's order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReferenceMenuItem {
     Copy {
@@ -21,7 +20,6 @@ pub enum ReferenceMenuItem {
     NoOccurrences(SharedString),
 }
 
-/// Copy, a separator, then "Also in" with one radio row per occurrence, or "No other occurrences".
 pub fn context_menu(
     rows: &[AlsoInRow],
     i18n: &Entity<I18nEntity>,

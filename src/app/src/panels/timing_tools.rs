@@ -3,7 +3,6 @@ use hikari_dock::{DockArea, DockPlacement, DockWorkspace, InsertTarget, find_pan
 
 use super::{ids, show_panel};
 
-/// qt-final's `timingLayout`: the Timing postprocessor shown, with History beside it.
 pub(super) fn show_timing_tools(dock: &Entity<DockWorkspace>, window: &mut Window, cx: &mut App) {
     let focused = window.focused(cx);
     if !is_floating(dock, ids::POSTPROCESSOR, cx) {
@@ -15,7 +14,6 @@ pub(super) fn show_timing_tools(dock: &Entity<DockWorkspace>, window: &mut Windo
     }
 }
 
-/// qt-final's `showHistory`, which the History command runs.
 pub(super) fn show_history(dock: &Entity<DockWorkspace>, window: &mut Window, cx: &mut App) {
     add_history(dock, window, cx);
     show_panel(dock, ids::HISTORY, window, cx);
@@ -36,7 +34,6 @@ fn is_floating(dock: &Entity<DockWorkspace>, name: &str, cx: &App) -> bool {
     dock.read(cx).floating_host().read(cx).is_floating(name)
 }
 
-/// qt-final's `addHistory`: History beside the Timing postprocessor, unless it has a place already.
 fn add_history(dock: &Entity<DockWorkspace>, window: &mut Window, cx: &mut App) {
     let workspace = dock.read(cx);
     if workspace.is_locked(cx)

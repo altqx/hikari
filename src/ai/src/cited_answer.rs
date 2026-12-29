@@ -42,40 +42,6 @@ pub fn cited_segments(text: &str, citations: &[CitationSpan]) -> Vec<CitedSegmen
     out
 }
 
-pub fn cited_answer_html(
-    text: &str,
-    citations: &[CitationSpan],
-    chip_hex: &str,
-    ink_hex: &str,
-) -> String {
-    let mut html = String::from("<p style=\"white-space:pre-wrap\">");
-    for seg in cited_segments(text, citations) {
-        match seg {
-            CitedSegment::Text(t) => push_html_escaped(&mut html, &t),
-            CitedSegment::Chip { index } => {
-                html.push_str(&format!(
-                    "<a href=\"cite:{index}\" style=\"text-decoration:none;color:{ink_hex}\"><span style=\"background-color:{chip_hex}\">&nbsp;{index}&nbsp;</span></a>"
-                ));
-            }
-        }
-    }
-    html.push_str("</p>");
-    html
-}
-
-fn push_html_escaped(out: &mut String, s: &str) {
-    for c in s.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
-            _ => out.push(c),
-        }
-    }
-}
-
 pub fn site_of(raw_url: &str) -> String {
     let Ok(parsed) = Url::parse(raw_url) else {
         return raw_url.to_owned();

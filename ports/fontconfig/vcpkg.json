@@ -41,27 +41,6 @@
       "dependencies": [
         "libiconv"
       ]
-    },
-    "nls": {
-      "description": "Native languages support",
-      "dependencies": [
-        {
-          "name": "gettext",
-          "host": true,
-          "default-features": false,
-          "features": [
-            "tools"
-          ]
-        },
-        "gettext-libintl"
-      ]
-    },
-    "tools": {
-      "description": "Build tools",
-      "supports": "!emscripten",
-      "dependencies": [
-        "getopt"
-      ]
     }
   }
 }

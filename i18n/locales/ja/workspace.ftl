@@ -28,8 +28,6 @@ workspace-px = px
 
 workspace-panel = パネル
 
-workspace-swap-side-bars = サイドバーを入れ替え
-
 workspace-dock-floating-panels-to-lock = レイアウトをロックするにはフローティングパネルをドッキングしてください
 
 workspace-lock-layout = レイアウトをロック
@@ -94,21 +92,7 @@ workspace-it-was-written-by-a = 新しいバージョンで作成されました
 
 workspace-its-format-is-not-known = 形式を認識できません
 
-workspace-it-names-panels-from-a = 新しいバージョンのパネルが含まれています
-
-workspace-it-was-made-with = { $arg1 } で作成されました
-
-workspace-it-names-an-unknown-panel = 不明なパネル（{ $arg1 }）が含まれています
-
 workspace-it-holds-no-layout = レイアウトが含まれていません
-
-workspace-it-holds-no-classic-arrangement = 「Classic」配置が含まれていません
-
-workspace-it-holds-more-windows-or = HikariSub の上限を超えるウィンドウまたはパネルが含まれています
-
-workspace-it-puts-a-floating-panel = 存在しないウィンドウにフローティングパネルが配置されています
-
-workspace-it-puts-a-panel-in = 存在しないウィンドウにパネルが配置されています
 
 workspace-the-docking-engine-could-not = ドッキングエンジンが復元できませんでした
 

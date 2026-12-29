@@ -66,10 +66,6 @@ static SCALE_OPTIONS: [ScaleOptionDef; 7] = [
     },
 ];
 
-fn clamp_i32(lo: i32, val: i32, hi: i32) -> i32 {
-    val.clamp(lo, hi)
-}
-
 #[derive(Clone, Debug)]
 pub struct ScaleTool {
     toggle: [bool; 7],
@@ -190,42 +186,6 @@ impl ScaleTool {
 
     pub fn from(&self) -> PointF {
         self.from.get()
-    }
-
-    pub fn to(&self) -> PointF {
-        self.to.get()
-    }
-
-    pub const fn scale(&self) -> PointF {
-        self.scale
-    }
-
-    pub const fn arrow_lengths(&self) -> PointF {
-        self.arrow_lengths
-    }
-
-    pub const fn sizing_rectangle(&self) -> &[PointF; 4] {
-        &self.sizing_rectangle
-    }
-
-    pub const fn original_size(&self) -> PointF {
-        self.original_size
-    }
-
-    pub const fn border(&self) -> PointF {
-        self.border
-    }
-
-    pub const fn rectangle_visible(&self) -> bool {
-        self.rectangle_visible
-    }
-
-    pub const fn original_rectangle_visible(&self) -> bool {
-        self.original_rectangle_visible
-    }
-
-    pub const fn editor_caret(&self) -> (isize, isize) {
-        self.find.selection()
     }
 
     fn take_view(&mut self, view: &VideoView) {
@@ -496,7 +456,7 @@ impl ScaleTool {
                         let sx = if !data.finding.is_empty() {
                             ((atof(&data.finding) / 100.0) * f64::from(scalex)) as f32
                         } else if let Some(ref s) = style {
-                            ((style_number(&s.scale_x, 100.0) / 100.0) * f64::from(scalex)) as f32
+                            ((style_number(&s.scale_x) / 100.0) * f64::from(scalex)) as f32
                         } else {
                             scalex
                         };
@@ -521,7 +481,7 @@ impl ScaleTool {
                         let sy = if !data.finding.is_empty() {
                             ((atof(&data.finding) / 100.0) * f64::from(scaley)) as f32
                         } else if let Some(ref s) = style {
-                            ((style_number(&s.scale_y, 100.0) / 100.0) * f64::from(scaley)) as f32
+                            ((style_number(&s.scale_y) / 100.0) * f64::from(scaley)) as f32
                         } else {
                             scalex
                         };
@@ -925,7 +885,7 @@ impl VisualTool for ScaleTool {
                 let video_size = view.video_rect();
                 if self.grabbed < INSIDE {
                     if (self.grabbed & LEFT) != 0 || (self.grabbed & RIGHT) != 0 {
-                        x = clamp_i32(video_size.left, x, video_size.right);
+                        x = x.clamp(video_size.left, video_size.right);
                         let idx = usize::from((self.grabbed & RIGHT) != 0);
                         self.sizing_rectangle[idx + tablediff].x =
                             (((x as f32 + self.diffs.x) / zs.x) + zm.x) * coeff_w;
@@ -945,7 +905,7 @@ impl VisualTool for ScaleTool {
                         }
                     }
                     if (self.grabbed & TOP) != 0 || (self.grabbed & BOTTOM) != 0 {
-                        y = clamp_i32(video_size.top, y, video_size.bottom);
+                        y = y.clamp(video_size.top, video_size.bottom);
                         let idx = usize::from((self.grabbed & BOTTOM) != 0);
                         self.sizing_rectangle[idx + tablediff].y =
                             (((y as f32 + self.diffs.y) / zs.y) + zm.y) * coeff_h;

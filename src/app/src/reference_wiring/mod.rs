@@ -82,7 +82,6 @@ pub(super) fn with_linked_source<R>(cx: &App, f: impl FnOnce(&LinkedSource<'_>) 
     })
 }
 
-/// Ends the reference, as closing its panel does in qt-final.
 pub(crate) fn close_reference(cx: &mut App) {
     if let Some(workspace) = workspace_entity(cx) {
         workspace.update(cx, |workspace, cx| workspace.close_reference(cx));
@@ -93,7 +92,6 @@ fn panel_open(window: WindowId, panel: &str, cx: &App) -> bool {
     crate::panels::dock(window, cx).is_some_and(|dock| dock.read(cx).is_panel_shown(panel, cx))
 }
 
-/// Shows the Reference panel in every window with a grid, or closes it when there is no reference.
 fn sync_reference_dock(has_reference: bool, cx: &mut App) {
     for window in crate::panels::windows(cx) {
         if has_reference && panel_open(window, PANEL_GRID, cx) {
@@ -106,7 +104,6 @@ fn sync_reference_dock(has_reference: bool, cx: &mut App) {
     }
 }
 
-/// Opens the panel but leaves the keyboard where it was, as qt-final does.
 fn show_reference_panel(dock: &Entity<DockWorkspace>, window: &mut Window, cx: &mut App) {
     let focused = window.focused(cx);
     crate::panels::show_panel(dock, PANEL_REFERENCE, window, cx);
@@ -116,7 +113,6 @@ fn show_reference_panel(dock: &Entity<DockWorkspace>, window: &mut Window, cx: &
     }
 }
 
-/// Shows the Reference panel again, or closes it, after another layout was applied.
 pub(crate) fn follow_layout(cx: &mut App) {
     let has_reference =
         workspace_entity(cx).is_some_and(|workspace| workspace.read(cx).reference().is_some());
@@ -149,9 +145,6 @@ pub(super) fn show_reference_row(row: usize, cx: &mut App) {
 }
 
 pub(super) fn follow_and_show(force: bool, cx: &mut App) {
-    if !cx.has_global::<ReferenceState>() {
-        return;
-    }
     let step = cx.update_global::<ReferenceState, _>(|state, cx| {
         with_linked_source(cx, |source| {
             state.navigation.follow_editing_line(source, force)
@@ -163,7 +156,6 @@ pub(super) fn follow_and_show(force: bool, cx: &mut App) {
     publish_navigation(cx);
 }
 
-/// Scrolls the linked reference in the compared grid's window along with it; its selection stays.
 fn scroll_with_compared_grid(cx: &mut App) {
     let (Some(top), Some(state)) = (
         cx.try_global::<GridTopRow>().copied(),
@@ -193,9 +185,7 @@ fn bind_editing_session(session: Option<Entity<DocumentSessionEntity>>, cx: &mut
             }
         })
     });
-    if cx.has_global::<ReferenceState>() {
-        cx.global_mut::<ReferenceState>().editing_session_sub = sub;
-    }
+    cx.global_mut::<ReferenceState>().editing_session_sub = sub;
 }
 
 fn can_show_preview(cx: &App) -> bool {
@@ -213,7 +203,6 @@ fn active_row(session: &DocumentSession) -> Option<usize> {
     session.document().lines().position(|l| l.id == active)
 }
 
-/// The compared Document when `row` has a line there, else the window's first other tab.
 fn preview_document(
     target: DocumentId,
     row: usize,
@@ -250,18 +239,16 @@ fn show_preview(cx: &mut App) -> Result<Value, CommandError> {
     if !ws.update(cx, |w, cx| w.set_tab_reference(reference, cx)) {
         return Ok(json!({ "shown": false }));
     }
-    if cx.has_global::<ReferenceState>() {
-        let step = cx.update_global::<ReferenceState, _>(|state, cx| {
-            state.navigation.link_for_preview();
-            with_linked_source(cx, |source| {
-                state.navigation.follow_editing_line(source, true)
-            })
-        });
-        if let Some(row) = step.show_row {
-            show_reference_row(row, cx);
-        }
-        publish_navigation(cx);
+    let step = cx.update_global::<ReferenceState, _>(|state, cx| {
+        state.navigation.link_for_preview();
+        with_linked_source(cx, |source| {
+            state.navigation.follow_editing_line(source, true)
+        })
+    });
+    if let Some(row) = step.show_row {
+        show_reference_row(row, cx);
     }
+    publish_navigation(cx);
     Ok(json!({
         "shown": true,
         "target": target.0,

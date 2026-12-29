@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use gpui::{App, Bounds, Pixels, Point, Size, point, px, size};
+use gpui::{App, Bounds, Pixels, Size, point, px, size};
 use hikari_grid_core::{FoldState, GridColumn, LineFilterModel, LineTableModel, SourceKind};
 use hikari_theme::UiFont;
 
@@ -27,7 +27,6 @@ pub fn filter_field_width(header_room: f32, beside: f32) -> Option<f32> {
     (left >= FILTER_FIELD_MIN_WIDTH).then(|| left.min(FILTER_FIELD_WIDTH))
 }
 
-/// Pure vertical scroll-to-row geometry matching `LineGridTest::geometryMapsScrollToRows`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GridGeometry {
     pub header_height: f32,
@@ -90,7 +89,6 @@ impl GridGeometry {
     }
 }
 
-/// Default width in logical pixels for each column before user overrides or autofit.
 pub fn default_column_width(col: GridColumn) -> f32 {
     match col {
         GridColumn::Number => 44.0,
@@ -122,7 +120,6 @@ pub(crate) fn text_indent(model: &LineTableModel, row: usize) -> f32 {
     fold + part + GROUP_INDENT * model.group_depth_at(row) as f32
 }
 
-/// Manages visible columns, user/autofit widths, horizontal/vertical scroll offsets, and cell bounds.
 #[derive(Debug, Clone)]
 pub struct ColumnLayout {
     pub geometry: GridGeometry,
@@ -177,7 +174,6 @@ impl ColumnLayout {
         self.qc_gutter_extra + self.marks_gutter_extra + self.karaoke_gutter_extra
     }
 
-    /// From the right edge of the # cell to a source's glyph. The row's state mark is between them.
     pub(crate) fn source_glyph_inset(&self) -> f32 {
         self.marks_gutter_extra + self.karaoke_gutter_extra - 4.0
     }
@@ -286,12 +282,6 @@ impl ColumnLayout {
         self.widths_gen = self.widths_gen.wrapping_add(1);
     }
 
-    pub fn reset_column_width(&mut self, col: GridColumn) {
-        self.saved_widths.remove(&col);
-        self.widths_gen = self.widths_gen.wrapping_add(1);
-    }
-
-    /// Recomputes visible columns, widths, scrollbar visibility, and clamped scroll offsets.
     pub fn recompute(&mut self, model: &LineTableModel, row_count: usize, v_scrollbar_room: f32) {
         self.v_scrollbar_room = v_scrollbar_room;
         self.columns.clear();
@@ -408,7 +398,6 @@ impl ColumnLayout {
         self.content_y = self.content_y.clamp(0.0, self.max_scroll_y(row_count));
     }
 
-    /// Left edge and width of the horizontal scroll bar's handle.
     pub(crate) fn scroll_handle(&self) -> (f32, f32) {
         let track = self.viewport_width();
         let width = (track / self.content_width().max(1.0) * track).clamp(track.min(24.0), track);
@@ -555,7 +544,6 @@ impl ColumnLayout {
         }
     }
 
-    /// Computes content-fitted width for `vis_col` (double-clicking a divider).
     pub fn autofit_column(
         &mut self,
         vis_col: usize,
@@ -599,9 +587,5 @@ impl ColumnLayout {
         };
         self.set_column_width(col, base_width);
         true
-    }
-
-    pub fn cell_origin_point(&self, proxy_row: usize, vis_col: usize) -> Point<Pixels> {
-        self.cell_rect(proxy_row, vis_col).origin
     }
 }

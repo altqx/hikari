@@ -122,8 +122,6 @@ settings-import-import-setting-s =
 
 settings-import-close = Zamknij
 
-settings-import-to-import-of-changes-unchanged = Do zaimportowania: { $arg1 } z { $arg2 } zmian, bez zmian: { $arg3 }, nierozstrzygnięte: { $arg4 }, wykluczone: { $arg5 }, przestarzałe: { $arg6 }
-
 settings-import-nothing-to-import-was-found = Nie znaleziono nic do zaimportowania. Wybierz inny folder.
 
 settings-import-holds-no-legacy-settings-no = Nie znaleziono starszych ustawień w { $arg1 } (brak folderu „Config” lub „Dictionary”).

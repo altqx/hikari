@@ -280,10 +280,6 @@ visual-tools-this-project = Ten projekt
 
 visual-tools-yours-b3df9224 = Twoje
 
-visual-tools-copy-to-yours = Kopiuj do Twoich
-
-visual-tools-move-to-yours = Przenieś do Twoich
-
 visual-tools-yours-10a84507 = własny
 
 visual-tools-duplicate = Duplikuj
@@ -331,10 +327,6 @@ visual-tools-redo-f18ba330 = Ponów
 
 visual-tools-redo-35cf688a = Ponów „{ $arg1 }”
 
-visual-tools-copy-to-project = Kopiuj do projektu
-
-visual-tools-move-to-project = Przenieś do projektu
-
 visual-tools-restore-default-shapes-e0f0ed90 = Przywróć domyślne kształty…
 
 visual-tools-tag = Tag
@@ -351,19 +343,13 @@ visual-tools-shapes = Kształty
 
 visual-tools-delete-shape = Usuń kształt
 
-visual-tools-preserve-aspect-ratio = Zachowaj proporcje obrazu
-
 visual-tools-shape-78dddf14 = Kształt
 
 visual-tools-replace = Zastąp
 
-visual-tools-copy-video-position = Kopiuj pozycję wideo
-
 visual-tools-at-the-cursor = W miejscu kursora
 
 visual-tools-at-the-start-of-the = Na początku tekstu
-
-visual-tools-clip-rectangle-with-animation = Wycinek prostokątny z animacją { $arg1 }
 
 visual-tools-set-by-line-number = Ustaw według numeru linijki
 
@@ -386,8 +372,6 @@ visual-tools-shape-c77811d1 = Kształt: { $arg1 }
 visual-tools-visual-tools = Narzędzia wizualne
 
 visual-tools-more-tools = Więcej narzędzi
-
-visual-tools-not-available-yet = { $arg1 } (jeszcze niedostępne)
 
 visual-tools-pick-selected-lines = Użyj zaznaczonych linijek
 
@@ -419,28 +403,6 @@ visual-tools-last-change = Ostatnia zmiana
 visual-tools-close = Zamknij
 
 visual-tools-change-a-value-to-redo = Zmień wartość, aby zastosować ponownie w miejsce tego kroku
-
-visual-tools-position-pointer = Wskaźnik pozycji
-
-visual-tools-text-positioning = Pozycjonowanie tekstu
-
-visual-tools-text-moving = Ruch tekstu
-
-visual-tools-text-scaling = Skalowanie tekstu
-
-visual-tools-text-z-rotation = Obrót tekstu wokół osi Z
-
-visual-tools-text-x-y-rotation = Obrót tekstu wokół osi X / Y
-
-visual-tools-rectangle-clipping = Wycinek prostokątny
-
-visual-tools-vector-clipping = Wycinek wektorowy
-
-visual-tools-vector-drawing = Rysunek wektorowy
-
-visual-tools-position-shifter = Przesuwanie pozycji
-
-visual-tools-hydra = Hydra
 
 # A visual tool's short name in the full-screen tool rail
 visual-tools-pointer = Wskaźnik
@@ -743,8 +705,6 @@ visual-tools-after-bottom = Za-dół
 visual-tools-after-centre = Za-środek
 
 visual-tools-after-top = Za-góra
-
-visual-tools-bad-range = Nieprawidłowy zakres
 
 visual-tools-before-bottom = Przed-dół
 

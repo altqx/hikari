@@ -1,6 +1,6 @@
 [package]
 name = "hikari-automation"
-description = "L0 automation core: macro transactions, script discovery, hotkeys, dependency control, host-service routing, and karaoke syllables"
+description = "L0 automation core: macro transactions, script discovery, dependency control, host-service routing, and karaoke syllables"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -25,7 +25,6 @@ hikari-lua-protocol.workspace = true
 hikari-node-effects = { path = "../node-effects" }
 hikari-package-info.workspace = true
 hikari-seams.workspace = true
-hikari-settings.workspace = true
 hikari-subtitle.workspace = true
 hikari-tools = { path = "../tools" }
 jiff = "=1.1.1"
@@ -35,6 +34,7 @@ unicode-segmentation.workspace = true
 
 [dev-dependencies]
 hikari-hotkeys.workspace = true
+hikari-settings.workspace = true
 
 [lints]
 workspace = true

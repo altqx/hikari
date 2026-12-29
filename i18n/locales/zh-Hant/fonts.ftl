@@ -8,8 +8,6 @@ fonts-manage = 管理
 
 fonts-manages-font-catalogues = 管理字型目錄
 
-fonts-filter = 篩選
-
 fonts-filters-fonts-to-those-containing = 篩選包含這些字元的字型
 
 fonts-add-fonts-from-subtitles-970d76e0 = 從字幕加入字型
@@ -28,15 +26,11 @@ fonts-enter-a-name-for-the = 請輸入字型目錄名稱。
 
 fonts-already-exists = 「{ $arg1 }」已存在。
 
-fonts-rename-font-catalogue = 重新命名字型目錄
-
 fonts-a-catalogue-named-already-exists = 已有名為「{ $arg1 }」的字型目錄。
 
 fonts-merge-adds-the-fonts-of = 「合併」會將「{ $arg1 }」中的字型加入現有目錄；「覆蓋」會先刪除原本的「{ $arg2 }」。
 
 fonts-replace = 覆蓋
-
-fonts-delete-font-catalogue = 刪除字型目錄
 
 fonts-delete-the-catalogue = 要刪除字型目錄「{ $arg1 }」嗎？
 
@@ -104,10 +98,6 @@ fonts-load-from-a-file = 從檔案載入
 
 fonts-this-project = 目前專案
 
-fonts-copy-to-yours = 複製到個人
-
-fonts-move-to-yours = 移至個人
-
 fonts-hidden-by-the-project-s-bf5db5f2 = { $arg1 }，已被專案版本覆蓋
 
 fonts-hidden-by-the-project-s-122192d4 = 已被專案版本覆蓋。若要在此使用，請複製到專案中。
@@ -145,10 +135,6 @@ fonts-ok = 確定
 fonts-cancel = 取消
 
 fonts-merge = 合併
-
-fonts-copy-to-project = 複製到專案
-
-fonts-move-to-project = 移至專案
 
 fonts-choose-font-catalogue-file = 選擇字型目錄檔案
 
@@ -362,8 +348,6 @@ fonts-selected-text = 選取文字
 
 fonts-line-text = 字幕列文字
 
-fonts-style-editor-sample = 樣式編輯器範例
-
 fonts-no-catalogues-yet = 尚無字型目錄
 
 fonts-new-catalogue-90b076cb = 新增目錄…
@@ -387,8 +371,6 @@ fonts-no-font-answers-this-name = 找不到符合此名稱的字型。
 fonts-all-fonts = 所有字型
 
 fonts-without-catalogue = 未分類
-
-fonts-autosave = 自動儲存
 
 fonts-cannot-load-external-font-folder = 無法載入外部字型資料夾
 
@@ -426,8 +408,6 @@ fonts-characters-were-drawn-by-the = 字元「{ $arg1 }」已回退由字型「{
 
 fonts-cannot-get-the-contents-of = 無法讀取字型「{ $arg1 }」。
 
-fonts-cannot-open-file = 無法開啟「{ $arg1 }」。
-
 fonts-cannot-find-font-in-fonts = 在 Fonts 資料夾中找不到字型「{ $arg1 }」。
 
 fonts-cannot-copy-font = 無法複製字型「{ $arg1 }」。
@@ -456,10 +436,6 @@ fonts-no-subtitles-loaded-load-subtitles = 尚未載入字幕，請先開啟字�
 fonts-fonts-67d15136 = Fonts
 
 fonts-the-save-path-is-not = 儲存路徑無效。
-
-fonts-the-zip-file-already-exists = 此 zip 檔案已存在。要覆蓋嗎？
-
-fonts-confirmation = 確認
 
 fonts-found-font-56a2f6c0 = 找到字型「{ $arg1 }」
 
@@ -544,18 +520,6 @@ fonts-cannot-retrieve-the-font-file = 無法讀取字型檔名與大小，已取
 
 fonts-retrieved-sizes-and-names-of = 已於 { $arg2 } ms 內掃描 { $arg1 } 個字型。
 
-fonts-ready-to-attach-to-0c8b5b40 = 準備將 { $arg1 } 附加至「{ $arg2 }」。
-
-fonts-ready-to-add-to-the = 準備將 { $arg1 } 加入壓縮檔「{ $arg2 }」。
-
-fonts-ready-to-link-into-fc55a28b = 準備將 { $arg1 } 連結至「{ $arg2 }」。
-
-fonts-ready-to-copy-to-590a50b5 = 準備將 { $arg1 } 複製至「{ $arg2 }」。
-
-fonts-this-collection-is-incomplete-it-82a528b0 = 此次收集不完整，請確認是否仍要附加。
-
-fonts-this-collection-is-incomplete-it-4b1c8a9f = 此次收集不完整，請確認是否仍要寫入（輸出將標記為不完整）。
-
 fonts-is-already-attached-and-was = 已保留現有附件「{ $arg1 }」。
 
 fonts-already-exists-in-the-folder = 已保留現有檔案「{ $arg1 }」。
@@ -571,10 +535,6 @@ fonts-this-video-is-not-an = 此影片不是 MKV 檔案。
 fonts-cannot-open-mkv-file = 無法開啟 MKV 檔案
 
 fonts-loaded-mkv-file-does-not = 已載入的 MKV 檔案沒有附加字型。
-
-fonts-font-named = 字型名稱為「{ $arg1 }」。
-
-fonts-no-folder = （無資料夾）
 
 fonts-saved-a-font-named = 已儲存字型「{ $arg1 }」。
 

@@ -439,7 +439,7 @@ fn windows_left_overs_are_named_old() {
     assert_eq!(fs::read(&expected_kept).unwrap(), b"0.8.1");
     assert!(!old_data.exists());
     assert_eq!(
-        fs::read(folder.recovery().join("sessions").join("s.json")).unwrap(),
+        fs::read(folder.root().join("recovery/sessions/s.json")).unwrap(),
         b"session"
     );
     assert_eq!(

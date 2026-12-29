@@ -46,8 +46,6 @@ position-horizontally = Horizontally
 
 position-vertically = Vertically
 
-position-active-line = Active line
-
 position-video-frame = Video frame
 
 position-phantom = Phantom

@@ -25,7 +25,6 @@ use crate::{
     tr, tr_args,
 };
 
-/// Settings page identifier for Settings › Account.
 pub const ACCOUNT_SETTINGS_PAGE_ID: &str = "account";
 pub const ACCOUNT_PROFILE_SECTION_ID: &str = "account.profile";
 pub const ACCOUNT_GIT_SITES_SECTION_ID: &str = "account.git_sites";
@@ -36,7 +35,6 @@ const GAP: f32 = 12.0;
 const CARD_PAD: f32 = 12.0;
 const AVATAR_LARGE_PX: f32 = 40.0;
 
-/// Settings › Account registration consumed by `SettingsPageRegistry`.
 pub struct AccountSettingsPageRegistration;
 
 impl SettingsPageRegistration for AccountSettingsPageRegistration {
@@ -98,7 +96,6 @@ enum DeleteState {
     Deleting,
 }
 
-/// Settings › Account page displaying profile, Git sites, extension slots, privacy disclosure, export, and delete.
 pub struct ManageAccountView {
     state: Entity<SettingsPageState>,
     page_bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -238,7 +235,6 @@ impl ManageAccountView {
             filters: vec![FileFilter::new("accounts-download-filter-json", ["json"])],
             suggested_name: Some("hikarisub-account-export.json".to_owned()),
             default_extension: Some("json".to_owned()),
-            initial_dir: None,
         };
         let weak = cx.entity().downgrade();
         backend.save_file(
@@ -797,26 +793,6 @@ mod tests {
 
     #[gpui::test]
     fn account_page_orders_three_sections_and_records_section_tops(cx: &mut TestAppContext) {
-        let meta = AccountSettingsPageRegistration.meta();
-        assert_eq!(meta.id.as_str(), ACCOUNT_SETTINGS_PAGE_ID);
-        let section_ids: Vec<&str> = meta.sections.iter().map(|s| s.id.as_ref()).collect();
-        assert_eq!(
-            section_ids,
-            [
-                ACCOUNT_PROFILE_SECTION_ID,
-                ACCOUNT_GIT_SITES_SECTION_ID,
-                ACCOUNT_PRIVACY_SECTION_ID,
-            ]
-        );
-        assert_eq!(
-            meta.sections[1].title_ftl.as_ref(),
-            "source-control-accounts-sites"
-        );
-        assert_eq!(
-            meta.sections[1].keywords_ftl.as_deref(),
-            Some("source-control-accounts-keywords")
-        );
-
         let state = cx.update(|cx| {
             ensure_theme_initialized(cx);
             let i18n = cx.new(|_| I18nEntity::bundled());

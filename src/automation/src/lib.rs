@@ -12,8 +12,6 @@ pub mod filter_values;
 pub mod folders;
 pub mod frame_times;
 pub mod frequency_peaks;
-pub mod generated_runs;
-pub mod hotkeys;
 pub mod karaoke_layout;
 pub mod karaoke_presets;
 pub mod karaoke_preview_runner;
@@ -40,8 +38,7 @@ pub mod validation;
 pub use automation_reset::{
     AUTOMATION_RESET_VERSION, AutomationReset, AutomationResetOutcome, BackupScript,
     NATIVE_SCRIPTS, NativeScript, RECOMMENDED_SCRIPT_SPECS, RecommendedScriptSpec, ReinstallPlan,
-    ResetDate, automation_reset_due, native_scripts, recommended_script_specs, reinstall_plan,
-    reset_automation_folder,
+    ResetDate, automation_reset_due, reinstall_plan, reset_automation_folder,
 };
 pub use compile_cache::{CompileCache, CompiledSource};
 pub use decode_path::{AutomationPathContext, decode_automation_path};
@@ -53,10 +50,7 @@ pub use document_scripts::{
 pub use export_filter_runner::{
     AutomationExportFilterRunner, export_scripts_info, settings_dialog,
 };
-pub use extents_cache::{
-    ExtentsCache, ExtentsCacheResult, SeamTextMeasureAdapter, SeamTextMeasurePort, TextExtents,
-    TextMeasurePort, TextMeasureStyle, parse_text_measure_style,
-};
+pub use extents_cache::{ExtentsCache, ExtentsCacheResult, TextExtents, TextMeasurePort};
 pub use folders::{
     AutomationFolders, BehindDrive, automation_folders, choose_autoload_scripts, folder_holding,
     script_in_folder,
@@ -66,11 +60,7 @@ pub use frequency_peaks::{
     AudioPcmSource, FrequencyPeaks, SPECTRUM_DOUBLE_LENGTH, SPECTRUM_LINE_LENGTH, SpectrumLine,
     legacy_fft, legacy_frequency_peaks, legacy_spectrum_line,
 };
-pub use generated_runs::{GeneratedRun, generated_runs, is_foldable_generated_line, is_graph_name};
 pub use hikari_node_effects::InsertOrigin;
-pub use hotkeys::{
-    MacroBinding, alias_of_legacy_name, legacy_name_of, parse_legacy_script_hotkeys, portable_keys,
-};
 pub use karaoke_presets::{KaraokePreset, KaraokePresetLine, read_karaoke_preset};
 pub use karaoke_preview_runner::{
     KaraokePreviewRunner, LogHandler, PreviewDone, ProgressHandler, ReadyChangedHandler,
@@ -99,13 +89,11 @@ pub use macro_runner::{
     AutomationMacroExecutor, MacroRunError, MacroRunSummary, MacroSelector, measure_service_handler,
 };
 pub use macro_transaction::{
-    MacroApplyError, MacroApplyFailure, apply_macro_result, extradata_by_key, line_of_macro,
-    macro_line_of, macro_snapshot_of, mark_generated_lines, mark_generated_lines_with,
-    random_kara_token, snapshot_for_macro,
+    apply_macro_result, extradata_by_key, line_of_macro, macro_line_of, macro_snapshot_of,
+    mark_generated_lines, mark_generated_lines_with, random_kara_token, snapshot_for_macro,
 };
 pub use manager::{
-    AutomationManager, IncludesFor, LogHook, MAX_TRACE_LEVEL, MIN_TRACE_LEVEL, ManagerObserver,
-    RunFinishedHook,
+    AutomationManager, IncludesFor, MAX_TRACE_LEVEL, MIN_TRACE_LEVEL, ManagerObserver,
 };
 pub use project_automation::{
     AutoloadPlan, FolderListing, WindowProject, WindowScripts, include_folders_for, plan_autoload,
@@ -128,18 +116,15 @@ pub use script_host::{
     ScriptHostState, ServiceHandler, ServiceReply,
 };
 pub use script_resolution::{
-    Resolution, SCRIPT_RESOLUTION_STEP, auto_script_resolution,
-    auto_script_resolution_from_settings, lacks_script_resolution, layout_resolution,
-    layout_staged_resolution, legacy_script_resolution, players_script_resolution,
-    script_resolution, set_script_resolution, set_staged_script_info, set_staged_script_resolution,
-    stamp_script_resolution, suggested_script_resolution, written_script_resolution,
+    Resolution, lacks_script_resolution, layout_resolution, layout_staged_resolution,
+    legacy_script_resolution, players_script_resolution, set_staged_script_info,
+    set_staged_script_resolution, suggested_script_resolution, written_script_resolution,
     written_staged_script_resolution,
 };
 pub use services::{
     AutomationServiceRouter, ClipboardPort, EditorPort, FilePickerMode, FilePickerPort,
-    FilePickerRequest, GlyphOutline, GlyphOutlinePort, GlyphStyle, HelperTransport, MacroMediaPort,
-    PeakAudio, PeakWork, ProjectProperties, RouterMemory, ScriptResolutionPort,
-    ScriptResolutionRequest, VideoFrame, VideoSetup, VideoSize,
+    FilePickerRequest, MacroMediaPort, PeakAudio, PeakWork, ProjectProperties, RouterMemory,
+    ScriptResolutionPort, ScriptResolutionRequest, VideoFrame, VideoSetup, VideoSize,
 };
 pub use template_preview::{
     KaraokeTemplaterPort, PreviewRun, TemplateKind, TemplatePreviewWindow, is_generated_line,

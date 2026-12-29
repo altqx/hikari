@@ -4,20 +4,12 @@ use std::sync::LazyLock;
 
 use gpui::{AssetSource, Result, SharedString};
 
-use crate::parse::builtin_json;
-use crate::tokens::BuiltinTheme;
-
 include!(concat!(env!("OUT_DIR"), "/bundled_icons.rs"));
 
-/// Metadata for one icon role from `assets/icons/manifest.json`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct IconMetadata {
-    pub role: String,
-    pub label: String,
-    pub accent: bool,
-    pub mirror: bool,
-    /// The bundled drawing for large sizes, such as `32/styles`, when the role has one.
-    pub size32: Option<String>,
+struct IconMetadata {
+    label: String,
+    mirror: bool,
+    size32: Option<String>,
 }
 
 /// Icons shown at 1.5 times the 16 px grid or more use their 32 px drawing.
@@ -49,7 +41,6 @@ static ICON_MANIFEST: LazyLock<IconManifest> = LazyLock::new(|| {
                 .and_then(|v| v.as_str())
                 .unwrap_or_default()
                 .to_string();
-            let accent = obj.get("accent").and_then(|v| v.as_bool()).unwrap_or(false);
             let mirror = obj.get("mirror").and_then(|v| v.as_bool()).unwrap_or(false);
             let size32 = obj
                 .get("size32")
@@ -60,9 +51,7 @@ static ICON_MANIFEST: LazyLock<IconManifest> = LazyLock::new(|| {
             entries.insert(
                 role.to_string(),
                 IconMetadata {
-                    role: role.to_string(),
                     label,
-                    accent,
                     mirror,
                     size32,
                 },
@@ -79,10 +68,6 @@ impl IconManifest {
 
     pub fn roles(&self) -> &[String] {
         &self.roles
-    }
-
-    pub fn get(&self, role: &str) -> Option<&IconMetadata> {
-        self.entries.get(role)
     }
 
     pub fn exists(&self, role: &str) -> bool {
@@ -115,8 +100,8 @@ pub fn bundled_icon_svg(role: &str) -> Option<&'static [u8]> {
         .map(|idx| BUNDLED_ICONS[idx].1)
 }
 
-/// GPUI [`AssetSource`] serving HikariSub's bundled icons, built-in themes, and
-/// `gpui-component`'s default Lucide icon set.
+/// GPUI [`AssetSource`] serving HikariSub's bundled icons and `gpui-component`'s default Lucide
+/// icon set.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct HikariAssets;
 
@@ -125,20 +110,11 @@ impl AssetSource for HikariAssets {
         if path.is_empty() {
             return Ok(None);
         }
-        if path == "hikari/icons/manifest.json" {
-            return Ok(Some(Cow::Borrowed(BUNDLED_ICON_MANIFEST)));
-        }
         if let Some(role) = path
             .strip_prefix("hikari/icons/")
             .and_then(|rest| rest.strip_suffix(".svg"))
         {
             return Ok(bundled_icon_svg(role).map(Cow::Borrowed));
-        }
-        if let Some(id) = path
-            .strip_prefix("themes/")
-            .and_then(|rest| rest.strip_suffix(".json"))
-        {
-            return Ok(BuiltinTheme::from_id(id).map(|b| Cow::Borrowed(builtin_json(b).as_bytes())));
         }
         if let Ok(Some(bytes)) = gpui_kit_assets::Assets.load(path) {
             return Ok(Some(bytes));
@@ -156,17 +132,8 @@ impl AssetSource for HikariAssets {
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
         let mut results = BTreeSet::new();
 
-        if "hikari/icons/manifest.json".starts_with(path) {
-            results.insert("hikari/icons/manifest.json".to_string());
-        }
         for &(role, _) in BUNDLED_ICONS {
             let full = format!("hikari/icons/{role}.svg");
-            if full.starts_with(path) {
-                results.insert(full);
-            }
-        }
-        for builtin in BuiltinTheme::ALL {
-            let full = format!("themes/{}.json", builtin.id());
             if full.starts_with(path) {
                 results.insert(full);
             }

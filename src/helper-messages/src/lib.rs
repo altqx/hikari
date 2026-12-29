@@ -3,54 +3,6 @@
 //! A payload is a run of fields: `u8`, `i32` and `i64` little-endian, `f64` as the bits of an `i64`, and `str` or
 //! `bytes` as a `u32` length followed by that many bytes. Fields carry no tags; both sides know the order.
 
-pub const U8_LEN: usize = 1;
-pub const I32_LEN: usize = 4;
-pub const I64_LEN: usize = 8;
-pub const F64_LEN: usize = 8;
-const LENGTH_PREFIX: usize = 4;
-
-/// The bytes a `bytes` or `str` field holding `length` bytes takes.
-pub fn bytes_len(length: usize) -> usize {
-    LENGTH_PREFIX.saturating_add(length)
-}
-
-fn put(slot: &mut [u8], field: &[u8]) -> bool {
-    if slot.len() != field.len() {
-        return false;
-    }
-    slot.copy_from_slice(field);
-    true
-}
-
-/// Each `put_*` writes one field into `slot`, which must be exactly the field's size; otherwise it writes nothing and
-/// returns false.
-pub fn put_u8(slot: &mut [u8], value: u8) -> bool {
-    put(slot, &[value])
-}
-
-pub fn put_i32(slot: &mut [u8], value: i32) -> bool {
-    put(slot, &value.to_le_bytes())
-}
-
-pub fn put_i64(slot: &mut [u8], value: i64) -> bool {
-    put(slot, &value.to_le_bytes())
-}
-
-pub fn put_f64(slot: &mut [u8], value: f64) -> bool {
-    put(slot, &value.to_bits().to_le_bytes())
-}
-
-/// The length prefix keeps only the low 32 bits of the length, as `Writer::bytes` does.
-pub fn put_bytes(slot: &mut [u8], value: &[u8]) -> bool {
-    if slot.len() != bytes_len(value.len()) {
-        return false;
-    }
-    let (prefix, rest) = slot.split_at_mut(LENGTH_PREFIX);
-    prefix.copy_from_slice(&(value.len() as u32).to_le_bytes());
-    rest.copy_from_slice(value);
-    true
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Writer {
     out: Vec<u8>,
@@ -364,27 +316,6 @@ mod tests {
             assert_eq!(past.bytes(), b"");
             assert_eq!(past.position(), at);
         }
-    }
-
-    #[test]
-    fn a_slot_takes_exactly_its_field() {
-        let mut slot = [0xaa; 8];
-        assert!(!put_i32(&mut slot, 1));
-        assert_eq!(slot, [0xaa; 8]);
-        assert!(put_i64(&mut slot, -2));
-        assert_eq!(slot, (-2_i64).to_le_bytes());
-        let mut field = vec![0; bytes_len(3)];
-        assert!(!put_bytes(&mut field[..6], b"abc"));
-        assert!(put_bytes(&mut field, b"abc"));
-        let mut writer = Writer::new();
-        writer.bytes(b"abc");
-        assert_eq!(field, writer.into_vec());
-        let mut one = [0];
-        assert!(put_u8(&mut one, 9) && one == [9]);
-        let mut wide = [0; F64_LEN];
-        assert!(put_f64(&mut wide, 0.25));
-        assert_eq!(wide, 0.25_f64.to_bits().to_le_bytes());
-        assert_eq!((U8_LEN, I32_LEN, I64_LEN), (1, 4, 8));
     }
 
     #[test]

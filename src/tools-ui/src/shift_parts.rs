@@ -38,7 +38,6 @@ const GAP: f32 = 8.0;
 
 pub(crate) type BoundsCell = Rc<Cell<Option<Bounds<Pixels>>>>;
 
-/// The tier the list `bucket` was last saved to.
 pub(crate) fn remembered_tier(bucket: &str, cx: &App) -> Tier {
     cx.try_global::<SettingsHandle>()
         .and_then(|settings| {
@@ -86,8 +85,6 @@ struct Naming {
     renaming: Option<String>,
 }
 
-/// qt-final's `ShiftPresetBar`: the tool's preset list, its tier and the menu that saves, renames,
-/// moves and deletes presets.
 pub struct ShiftPresetBar {
     tool: ShiftTool,
     i18n: Entity<I18nEntity>,
@@ -611,8 +608,6 @@ impl Render for ShiftPresetBar {
 type LinesOf = Rc<dyn Fn(&App) -> (i32, String)>;
 type ChooseLines = Rc<dyn Fn(i32, String, &mut App)>;
 
-/// qt-final's `ShiftLines`: which lines a tool works on, and the styles of "Lines in chosen
-/// styles". The values stay with the caller: `chosen` reads them and `choose` writes them.
 pub struct ShiftLines {
     chosen: LinesOf,
     choose: ChooseLines,
@@ -776,7 +771,6 @@ impl Render for ShiftLines {
     }
 }
 
-/// qt-final's `ShiftNeed`: why a control can't work, with a link that runs `command`.
 pub fn shift_need(
     id: &'static str,
     reason: &str,
@@ -818,7 +812,6 @@ pub fn rule_line(cx: &App) -> impl IntoElement + use<> {
     div().w_full().flex_shrink_0().h(px(1.0)).bg(rgba(c.line))
 }
 
-/// The postprocessor's counts, such as "Changes 3 of 9 lines · 2 lead-in".
 fn postprocessor_status(preview: &ShiftPreview, cx: &App) -> SharedString {
     let mut args = FluentArgs::new();
     args.set("arg1", preview.changed as i64);
@@ -871,8 +864,6 @@ fn change_text(before: i32, after: i32) -> String {
     }
 }
 
-/// How wide the words beside a preview row's times may get, for a list `width` wide: the space
-/// after the times, or a line of their own when that is too narrow.
 fn words_width(times: f32, width: f32) -> f32 {
     const LEAST_BESIDE: f32 = 80.0;
     let beside = width - times - 2.0 * GAP - 1.0;
@@ -958,7 +949,6 @@ fn preview_row(
         )
 }
 
-/// How far the lines move, such as "−0:00:02.00" or "+3 frames".
 fn amount_text(amount: i32, by_frames: bool, cx: &App) -> String {
     let sign = if amount < 0 { "−" } else { "+" };
     let size = amount.saturating_abs();
@@ -972,8 +962,6 @@ fn amount_text(amount: i32, by_frames: bool, cx: &App) -> String {
     }
 }
 
-/// qt-final's `ShiftPreview` without its footer, for a pane `width` wide: what a run of `tool`
-/// would change, or why it can't run.
 pub fn shift_preview(
     tool: ShiftTool,
     preview: &Result<ShiftPreview, SharedString>,
@@ -1063,7 +1051,6 @@ pub fn shift_preview(
         .children(more)
 }
 
-/// Keeps `width` at the width of the element this is put in, and draws again when it changes.
 pub fn measure_width<V: 'static>(
     width: &Rc<Cell<f32>>,
     cx: &mut Context<V>,

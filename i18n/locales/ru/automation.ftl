@@ -158,8 +158,6 @@ automation-open-in-panel = Открыть в панели
 
 automation-its-validation-did-not-let = Проверка скрипта не позволила его запустить. Ничего не изменено.
 
-automation-progress = Ход выполнения
-
 automation-is-read-only-until-the = { $arg1 } доступен только для чтения до завершения макроса
 
 automation-log = Журнал
@@ -270,23 +268,15 @@ automation-copy = Копировать
 
 automation-copy-the-lines-shown = Копировать показанные строки
 
-automation-save-7c2d7de8 = Сохранить…
-
 automation-save-the-lines-shown = Сохранить показанные строки…
 
 automation-no-lines-match = Подходящих строк нет
 
 automation-nothing-logged-fd0c978b = Записей нет
 
-automation-min-s = { $arg1 } мин { $arg2 } с
-
 automation-save-the-run-s-log = Сохранить журнал запуска
 
 automation-log-files-log-txt = Файлы журналов (*.log *.txt)
-
-automation-folded = Свёрнуто
-
-automation-unfolded = Развёрнуто
 
 automation-stopped = Остановлено
 
@@ -606,8 +596,6 @@ automation-karaoke = Караоке
 
 automation-fixes-old-kfx-templates-so = Исправляет старые шаблоны KFX для совместимости с Aegisub 3.5.
 
-automation-text-32671e7a = { $arg1 } · { $arg2 }
-
 automation-install-6948a562 = Установить { $arg1 }
 
 automation-uninstall-9ed0f73a = Удалить { $arg1 }
@@ -655,5 +643,3 @@ automation-reinstall-script-s =
     }
 
 automation-open-backup-folder = Открыть папку резервной копии
-
-automation-run-the-last-macro-again = Запустить последний макрос снова

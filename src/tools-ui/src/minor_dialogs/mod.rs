@@ -206,9 +206,6 @@ pub fn register_minor_dialogs(cx: &mut App) {
             ),
         ];
         for (id, (open_path, pick)) in importers {
-            if reg.descriptor(id).is_none() {
-                reg.register(CommandDescriptor::custom(id, HotkeyWindow::Global));
-            }
             reg.register_handler(id, move |args: &Value, window, cx| {
                 let shell = opening_window(window.as_deref(), cx)?;
                 match args.get("file").and_then(Value::as_str) {
@@ -217,12 +214,6 @@ pub fn register_minor_dialogs(cx: &mut App) {
                 }
                 Ok(json!({ "dialog": id }))
             });
-        }
-        if reg.descriptor(SUBS_FROM_MKV_COMMAND_ID).is_none() {
-            reg.register(CommandDescriptor::custom(
-                SUBS_FROM_MKV_COMMAND_ID,
-                HotkeyWindow::Global,
-            ));
         }
         reg.register_handler(SUBS_FROM_MKV_COMMAND_ID, |args: &Value, window, cx| {
             let shell = opening_window(window.as_deref(), cx)?;

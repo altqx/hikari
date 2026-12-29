@@ -15,7 +15,6 @@ pub struct CataloguePage {
 pub struct CatalogueSection {
     pub id: &'static str,
     pub title_ftl: &'static str,
-    pub keywords_ftl: Option<&'static str>,
 }
 
 /// Static metadata for one catalogued setting row.
@@ -154,357 +153,286 @@ pub const CATALOGUE_SECTIONS: &[CatalogueSection] = &[
     CatalogueSection {
         id: "general.language",
         title_ftl: "options-language",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "general.tabs",
         title_ftl: "options-tabs",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "general.saving",
         title_ftl: "options-saving-1f0e8abe",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "general.notices",
         title_ftl: "options-notices",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "general.folders",
         title_ftl: "options-folders",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "general.trustedFolders",
         title_ftl: "options-trusted-folders",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "general.legacy",
         title_ftl: "options-legacy",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "appearance.theme",
         title_ftl: "options-theme",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "appearance.accentColour",
         title_ftl: "options-accent-colour",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "appearance.icons",
         title_ftl: "options-icons",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "appearance.uiColours",
         title_ftl: "options-ui-colours",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "appearance.font",
         title_ftl: "options-font",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "appearance.window",
         title_ftl: "options-window",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "lineEditor.display",
         title_ftl: "options-display",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "lineEditor.editing",
         title_ftl: "options-editing",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "lineEditor.translationMode",
         title_ftl: "options-translation-mode",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "lineEditor.tagButtons",
         title_ftl: "options-tag-buttons",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "editing.cycleValues",
         title_ftl: "options-cycle-values",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "spelling.spelling",
         title_ftl: "options-spelling",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "spelling.grammar",
         title_ftl: "options-grammar",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "spelling.ruleGroups",
         title_ftl: "options-rule-groups",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "grid.activeLine",
         title_ftl: "options-active-line",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "grid.columns",
         title_ftl: "options-columns",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "grid.display",
         title_ftl: "options-display",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "grid.counting",
         title_ftl: "options-counting",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "grid.splitting",
         title_ftl: "options-splitting",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "grid.newLines",
         title_ftl: "options-new-lines",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "video.fullscreen",
         title_ftl: "options-full-screen",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "video.playback",
         title_ftl: "options-playback",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "video.subtitlesOnVideo",
         title_ftl: "options-subtitles-on-video",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "video.decoding",
         title_ftl: "options-decoding",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "video.view",
         title_ftl: "options-view",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "video.visualTools",
         title_ftl: "options-visual-tools",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "video.scriptResolution",
         title_ftl: "options-script-resolution",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "audio.output",
         title_ftl: "options-output",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "audio.playback",
         title_ftl: "options-playback",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "audio.display",
         title_ftl: "options-display",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "audio.snapping",
         title_ftl: "options-snapping",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "audio.karaoke",
         title_ftl: "options-karaoke",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "audio.cache",
         title_ftl: "options-cache",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "conversion.style",
         title_ftl: "options-style",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "conversion.timing",
         title_ftl: "options-timing",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "conversion.ass",
         title_ftl: "options-ass",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "conversion.export",
         title_ftl: "options-export",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "conversion.muxing",
         title_ftl: "options-muxing",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "subtitleProperties.credits",
         title_ftl: "script-properties-credits",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "subtitleProperties.files",
         title_ftl: "options-files-6cd32472",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "automation.debugging",
         title_ftl: "options-debugging",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "automation.scriptDialogs",
         title_ftl: "options-script-dialogs",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "automation.keptAnswersAndPresets",
         title_ftl: "options-kept-answers-and-presets",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "sourceControl.git",
         title_ftl: "source-control-options-git",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "sourceControl.fetching",
         title_ftl: "source-control-options-fetching",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "sourceControl.pullRequests",
         title_ftl: "source-control-pull-requests-title",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "sourceControl.grid",
         title_ftl: "source-control-options-grid",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "ai.aiFeatures",
         title_ftl: "options-ai-features",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "ai.providers",
         title_ftl: "options-providers",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "ai.models",
         title_ftl: "options-models",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "ai.webSearch",
         title_ftl: "options-web-search",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "ai.externalAgents",
         title_ftl: "options-external-agents",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "ai.mcp",
         title_ftl: "options-mcp",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "ai.agent",
         title_ftl: "options-agent",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "ai.skills",
         title_ftl: "options-skills",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "ai.inlineActions",
         title_ftl: "options-inline-actions",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "ai.aiComponents",
         title_ftl: "options-ai-components",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "ai.privacy",
         title_ftl: "options-privacy",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "ai.keys",
         title_ftl: "options-keys",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "updates.checking",
         title_ftl: "options-checking-a0ed4786",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "updates.installing",
         title_ftl: "options-installing",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "updates.plugins",
         title_ftl: "options-plugins-1aed34a5",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "updates.privacy",
         title_ftl: "options-privacy",
-        keywords_ftl: None,
     },
     CatalogueSection {
         id: "updates.discord",
         title_ftl: "options-discord",
-        keywords_ftl: None,
     },
 ];
 
@@ -1844,10 +1772,6 @@ pub fn search_catalogue<'a, S: AsRef<str>>(
                 .map(translate)
                 .unwrap_or(Cow::Borrowed(""));
             let sec_title = translate(section.title_ftl);
-            let sec_kw = section
-                .keywords_ftl
-                .map(translate)
-                .unwrap_or(Cow::Borrowed(""));
             let page_name = translate(page.name_ftl);
             if fields_match(
                 &query.words,
@@ -1856,7 +1780,6 @@ pub fn search_catalogue<'a, S: AsRef<str>>(
                     desc.as_ref(),
                     row.setting,
                     sec_title.as_ref(),
-                    sec_kw.as_ref(),
                     page_name.as_ref(),
                 ],
             ) {
@@ -1877,15 +1800,8 @@ pub fn search_catalogue<'a, S: AsRef<str>>(
                 continue;
             };
             let sec_title = translate(section.title_ftl);
-            let sec_kw = section
-                .keywords_ftl
-                .map(translate)
-                .unwrap_or(Cow::Borrowed(""));
             let page_name = translate(page.name_ftl);
-            if fields_match(
-                &query.words,
-                &[sec_title.as_ref(), sec_kw.as_ref(), page_name.as_ref()],
-            ) {
+            if fields_match(&query.words, &[sec_title.as_ref(), page_name.as_ref()]) {
                 record(None, Some(section.id), page.id);
             }
         }

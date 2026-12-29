@@ -1,5 +1,3 @@
-//! Turns the open `.ass` into a `.hss`.
-
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashSet};
 use std::fs;
@@ -110,7 +108,6 @@ fn ass_source(id: DocumentId, cx: &App) -> Option<AssSource> {
     Some(AssSource::Mkv { suggested, mkv })
 }
 
-/// Whether Save as may name a `.hss` for `id`, which then goes through [`convert`].
 pub(super) fn can_convert(id: DocumentId, cx: &App) -> bool {
     ass_source(id, cx).is_some()
 }
@@ -145,7 +142,6 @@ pub(super) fn convert(id: DocumentId, target: Option<PathBuf>, done: SaveAnswer,
     try_out(id, target, may_replace, done, cx);
 }
 
-/// Asks once a conversion of the text as it is now has been tried, away from the window's thread.
 fn try_out(
     id: DocumentId,
     asked_target: Option<PathBuf>,
@@ -269,11 +265,9 @@ fn is_there(file: &Path, cx: &mut App) -> bool {
     ask_drive(file, is_there, cx).unwrap_or(true)
 }
 
-/// A conversion with the save after it, which writes nothing.
 struct Trial {
     document: SubtitleDocument,
     source: PathBuf,
-    /// Where the paths in the `.hss` start from.
     file: PathBuf,
     edits: Vec<ProjectGarbageEdit>,
 }
@@ -353,7 +347,6 @@ fn makers_to_blocks(document: &mut SubtitleDocument, source: &Path) -> bool {
         > 0
 }
 
-/// The paths that `save` leaves out or that lead nowhere from its folder, each with the text that says so.
 fn left_paths(save: HssSave) -> Vec<(&'static str, String)> {
     let local = save.local_paths.into_iter().map(|local| local.path);
     let unreachable = save.moved.map(|moved| moved.unreachable);
@@ -375,7 +368,6 @@ struct Plan {
     left_paths: Vec<(&'static str, String)>,
     delete: bool,
     commits: bool,
-    /// Where both changes can be committed together.
     repository: Option<PathBuf>,
 }
 
@@ -385,7 +377,6 @@ struct ConvertDialog {
     plan: Shown,
 }
 
-/// What the dialog says about a [`Plan`].
 struct Shown {
     intro: SharedString,
     changes: Vec<SharedString>,
@@ -708,7 +699,6 @@ fn choose_name(mut plan: Plan, done: SaveAnswer, cx: &mut App) {
         )],
         suggested_name: Some(name_of(&plan.target)),
         default_extension: None,
-        initial_dir: None,
     };
     let title = tr(cx, "hss-convert-title");
     backend.save_file(
@@ -725,7 +715,7 @@ fn choose_name(mut plan: Plan, done: SaveAnswer, cx: &mut App) {
                 done(false, cx);
                 return;
             };
-            let target = hss_save_as_path(&chosen).unwrap_or_else(|_| {
+            let target = hss_save_as_path(&chosen).unwrap_or_else(|| {
                 let mut name = chosen.clone().into_os_string();
                 name.push(".");
                 name.push(HSS_EXTENSION);
@@ -856,7 +846,6 @@ enum NotDeleted {
     Failed,
 }
 
-/// Moves the `.ass` to the trash while it still holds what the tab read from it or saved to it.
 fn trash_ass(ass: &Path, known: Option<&[u8]>) -> Result<(), NotDeleted> {
     let held = fs::read(ass).map_err(|_| NotDeleted::Failed)?;
     if known != Some(held.as_slice()) {
@@ -865,7 +854,6 @@ fn trash_ass(ass: &Path, known: Option<&[u8]>) -> Result<(), NotDeleted> {
     trash::delete(ass).map_err(|_| NotDeleted::Failed)
 }
 
-/// The `.ass` that the user wants deleted now that `hss` is written.
 struct OldAss {
     id: DocumentId,
     ass: PathBuf,

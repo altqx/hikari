@@ -16,7 +16,10 @@ fn word_scripts_come_from_the_letters() {
     assert_eq!(word_scripts("こんにちは"), Scripts::from(Script::Kana));
     assert_eq!(word_scripts("世界"), Scripts::from(Script::Han));
     assert_eq!(word_scripts("\u{20000}"), Scripts::from(Script::Han));
-    assert_eq!(word_scripts("Seoul서울"), Script::Latin | Script::Hangul);
+    assert_eq!(
+        word_scripts("Seoul서울"),
+        Scripts::from(Script::Latin).union(Scripts::from(Script::Hangul))
+    );
     assert_eq!(word_scripts("e\u{0301}"), Scripts::from(Script::Latin));
     assert!(word_scripts("123").is_empty());
     assert_eq!(word_scripts("١wrold"), Scripts::from(Script::Latin));

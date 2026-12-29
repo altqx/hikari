@@ -38,20 +38,15 @@ const PREVIEW_DELAY: Duration = Duration::from_millis(150);
 const COMMIT_DELAY: Duration = Duration::from_millis(800);
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 
-/// What the Node effects mode panels and the window around them react to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NodeEffectsEvent {
     /// Node effects mode was entered (`true`) or left (`false`); the layout owner rearranges panels.
     ModeChanged(bool),
     /// The graph, selection, sources or preview changed.
     Changed,
-    /// Pan the Graph canvas so this node is in the middle.
     CentreOn(String),
-    /// Show and focus the Source lines panel.
     SourcesRequested,
-    /// Open the Manage library dialog.
     ManageLibrary,
-    /// Focus the Graph canvas.
     FocusGraph,
 }
 
@@ -157,7 +152,6 @@ impl NodeEffects {
         Self::in_window(shell_window_of(window, cx)?, cx)
     }
 
-    /// The Node effects of the active shell window.
     pub fn active(cx: &App) -> Option<Entity<Self>> {
         Self::in_window(active_shell_window(cx), cx)
     }
@@ -238,7 +232,6 @@ impl NodeEffects {
         this
     }
 
-    /// The Lua of a `.hss` may run here when it may for the Lines the file makes.
     fn follow_hss_lua(&mut self, cx: &mut Context<Self>) {
         if self.read_hss_lua(cx) {
             self.with_document(cx, NodeEffectsController::trust_changed);
@@ -262,7 +255,6 @@ impl NodeEffects {
         workspace.document_of(self.session.as_ref()?)
     }
 
-    /// Lets the Lua that was written here make the file's Lines too.
     fn keep_written_lua(&mut self, cx: &mut Context<Self>) {
         let codes = self.controller.take_written_lua();
         let Some(session) = self.session.clone().filter(|_| !codes.is_empty()) else {
@@ -303,7 +295,6 @@ impl NodeEffects {
         self.media_changed(cx);
     }
 
-    /// The video of this one's window.
     pub(crate) fn media(&self, cx: &App) -> Option<Entity<MediaSessionEntity>> {
         media_session_in(self.window?, cx)
     }
@@ -443,7 +434,6 @@ impl NodeEffects {
         self.session.is_some()
     }
 
-    /// Whether Node effects mode is on.
     pub fn mode_on(&self) -> bool {
         self.mode_on
     }
@@ -457,7 +447,6 @@ impl NodeEffects {
         self.request(NodeEffectsEvent::Changed, cx);
     }
 
-    /// Whether Node effects mode can be entered now: a file is open.
     pub fn can_enter(&self) -> bool {
         self.mode_on || self.session.is_some()
     }
@@ -496,7 +485,6 @@ impl NodeEffects {
         self.set_mode(on, cx);
     }
 
-    /// The preview also runs outside Node effects mode while the Graph panel is on screen.
     pub(crate) fn set_graph_panel_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
         self.graph_panel_shown = shown;
         self.sync_shown(cx);
@@ -631,7 +619,6 @@ impl NodeEffects {
         Some(out)
     }
 
-    /// Lets the document's Lua run, here and in the Template editor.
     pub fn trust_document(&mut self, cx: &mut Context<Self>) {
         self.edit(cx, NodeEffectsController::trust_document);
         lua_trust_given(cx);
@@ -664,7 +651,7 @@ impl NodeEffects {
                 let _ = this.update(cx, |this, cx| this.pick_ended(serial, point, cx));
             });
         });
-        let registry_id = VideoOverlayRegistry::begin_point_pick_global(None, ended, cx)?;
+        let registry_id = VideoOverlayRegistry::begin_point_pick_global(ended, cx)?;
         let escape = cx.intercept_keystrokes(|event, _, cx| {
             if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
                 VideoOverlayRegistry::cancel_point_pick_global(cx);
@@ -715,7 +702,6 @@ impl NodeEffects {
         }
     }
 
-    /// Writes a pending graph edit to the document now.
     pub fn commit(&mut self, cx: &mut Context<Self>) {
         self.commit_task = None;
         if !self.controller.has_pending_edit() {
@@ -920,8 +906,6 @@ fn current_i18n(cx: &App) -> I18n {
     i18n
 }
 
-/// Gives the `GLOBAL_NODE_EFFECTS` command (View › Node effects and its hotkey) its handler,
-/// availability and checked state.
 pub fn register_node_effects_command(cx: &mut App) {
     if !cx.has_global::<CommandRegistry>() {
         return;
@@ -1622,7 +1606,9 @@ mod tests {
         effects.update(cx, |e, cx| e.toggle_pick("spacing", cx));
         assert!(picking(cx));
         cx.update(|cx| {
-            VideoOverlayRegistry::complete_point_pick_global(Point2D::new(320.0, 180.0), cx)
+            cx.update_global::<VideoOverlayRegistry, _>(|registry, cx| {
+                registry.complete_point_pick(Point2D::new(320.0, 180.0), cx)
+            })
         });
         assert!(!picking(cx));
         let graph = effects.read_with(cx, |e, cx| {

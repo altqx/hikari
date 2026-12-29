@@ -8,8 +8,6 @@ fonts-manage = 管理
 
 fonts-manages-font-catalogues = フォントカタログを管理します
 
-fonts-filter = フィルター
-
 fonts-filters-fonts-to-those-containing = これらの文字を含むフォントに絞り込みます
 
 fonts-add-fonts-from-subtitles-970d76e0 = 字幕からフォントを追加
@@ -28,15 +26,11 @@ fonts-enter-a-name-for-the = カタログ名を入力してください。
 
 fonts-already-exists = 「{ $arg1 }」はすでに存在します。
 
-fonts-rename-font-catalogue = フォントカタログ名を変更
-
 fonts-a-catalogue-named-already-exists = 「{ $arg1 }」という名前のカタログはすでに存在します。
 
 fonts-merge-adds-the-fonts-of = 結合すると「{ $arg1 }」のフォントが追加されます。上書きすると既存の「{ $arg2 }」を先に削除します。
 
 fonts-replace = 上書き
-
-fonts-delete-font-catalogue = フォントカタログを削除
 
 fonts-delete-the-catalogue = カタログ「{ $arg1 }」を削除しますか？
 
@@ -104,10 +98,6 @@ fonts-load-from-a-file = ファイルから読み込む
 
 fonts-this-project = このプロジェクト
 
-fonts-copy-to-yours = 個人へコピー
-
-fonts-move-to-yours = 個人へ移動
-
 fonts-hidden-by-the-project-s-bf5db5f2 = { $arg1 }（プロジェクト側の設定で非表示）
 
 fonts-hidden-by-the-project-s-122192d4 = プロジェクト側のカタログで上書きされています。ここで使うにはプロジェクトへコピーしてください。
@@ -145,10 +135,6 @@ fonts-ok = OK
 fonts-cancel = キャンセル
 
 fonts-merge = 結合
-
-fonts-copy-to-project = プロジェクトへコピー
-
-fonts-move-to-project = プロジェクトへ移動
 
 fonts-choose-font-catalogue-file = フォントカタログファイルを選択
 
@@ -362,8 +348,6 @@ fonts-selected-text = 選択中のテキスト
 
 fonts-line-text = 行のテキスト
 
-fonts-style-editor-sample = スタイルエディターのサンプル
-
 fonts-no-catalogues-yet = カタログはまだありません
 
 fonts-new-catalogue-90b076cb = 新しいカタログ…
@@ -387,8 +371,6 @@ fonts-no-font-answers-this-name = 一致するフォントが見つかりませ�
 fonts-all-fonts = すべてのフォント
 
 fonts-without-catalogue = カタログ未分類
-
-fonts-autosave = 自動保存
 
 fonts-cannot-load-external-font-folder = 外部フォントフォルダーを読み込めませんでした
 
@@ -426,8 +408,6 @@ fonts-characters-were-drawn-by-the = 文字「{ $arg1 }」はフォールバッ�
 
 fonts-cannot-get-the-contents-of = フォント「{ $arg1 }」を読み込めませんでした。
 
-fonts-cannot-open-file = 「{ $arg1 }」を開けませんでした。
-
 fonts-cannot-find-font-in-fonts = Fonts フォルダーにフォント「{ $arg1 }」が見つかりませんでした。
 
 fonts-cannot-copy-font = フォント「{ $arg1 }」をコピーできませんでした。
@@ -456,10 +436,6 @@ fonts-no-subtitles-loaded-load-subtitles = 字幕が読み込まれていませ�
 fonts-fonts-67d15136 = Fonts
 
 fonts-the-save-path-is-not = 保存パスが無効です。
-
-fonts-the-zip-file-already-exists = ZIP ファイルはすでに存在します。上書きしますか？
-
-fonts-confirmation = 確認
 
 fonts-found-font-56a2f6c0 = フォント「{ $arg1 }」が見つかりました
 
@@ -544,18 +520,6 @@ fonts-cannot-retrieve-the-font-file = フォントファイル名とサイズを
 
 fonts-retrieved-sizes-and-names-of = { $arg1 } 件のフォントを { $arg2 } ms でスキャンしました。
 
-fonts-ready-to-attach-to-0c8b5b40 = { $arg1 } を「{ $arg2 }」に添付する準備ができました。
-
-fonts-ready-to-add-to-the = { $arg1 } をアーカイブ「{ $arg2 }」に追加する準備ができました。
-
-fonts-ready-to-link-into-fc55a28b = { $arg1 } を「{ $arg2 }」にリンクする準備ができました。
-
-fonts-ready-to-copy-to-590a50b5 = { $arg1 } を「{ $arg2 }」にコピーする準備ができました。
-
-fonts-this-collection-is-incomplete-it-82a528b0 = この収集結果は不完全です。このまま添付するか確認してください。
-
-fonts-this-collection-is-incomplete-it-4b1c8a9f = この収集結果は不完全です。このまま書き出すか確認してください（出力に不完全ラベルが付きます）。
-
 fonts-is-already-attached-and-was = 既存の添付ファイル「{ $arg1 }」を保持しました。
 
 fonts-already-exists-in-the-folder = 既存のファイル「{ $arg1 }」を保持しました。
@@ -571,10 +535,6 @@ fonts-this-video-is-not-an = この動画は MKV ファイルではありませ�
 fonts-cannot-open-mkv-file = MKV ファイルを開けませんでした
 
 fonts-loaded-mkv-file-does-not = 読み込まれている MKV ファイルにはフォントが添付されていません。
-
-fonts-font-named = フォント名「{ $arg1 }」。
-
-fonts-no-folder = （フォルダーなし）
 
 fonts-saved-a-font-named = フォント「{ $arg1 }」を保存しました。
 

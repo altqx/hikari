@@ -44,7 +44,7 @@ pub struct ForkDependencyProbe {
 }
 
 /// Verifies the linked altqx libass fork exposes the version, atlas packing, in-place
-/// event-modification tracking, font diagnostics, and atlas reset extensions HikariSub requires.
+/// event-modification tracking, and atlas reset extensions HikariSub requires.
 pub fn probe_fork_dependency_load() -> Result<ForkDependencyProbe, String> {
     #[cfg(not(feature = "vcpkg"))]
     {
@@ -129,8 +129,6 @@ pub fn probe_fork_dependency_load() -> Result<ForkDependencyProbe, String> {
             ));
         }
 
-        let mut diagnostics = Vec::new();
-        libass.font_diagnostics(&mut diagnostics);
         libass.reset_atlas();
         let mut bands_after_reset = Vec::new();
         libass.atlas_dirty_bands(&mut bands_after_reset);
@@ -144,21 +142,5 @@ pub fn probe_fork_dependency_load() -> Result<ForkDependencyProbe, String> {
             atlas_pages,
             atlas_instances,
         })
-    }
-}
-
-#[cfg(test)]
-mod factory_tests {
-    use super::LibassRendererFactory;
-    use hikari_seams::SubtitleRendererFactory;
-
-    #[test]
-    fn factory_is_never_noop() {
-        let factory = LibassRendererFactory;
-        assert!(!factory.is_noop());
-        #[cfg(feature = "vcpkg")]
-        assert!(factory.create().is_ok());
-        #[cfg(not(feature = "vcpkg"))]
-        assert!(factory.create().is_err_and(|e| e.is_unsupported()));
     }
 }

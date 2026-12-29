@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use hikari_matroska::mux::chapters::{
     ChapterEdition, chapters_every_interval, chapters_from_marked_lines, parse_chapters_ogm,
-    parse_chapters_xml, shift_chapters, snap_chapters_to_frames, write_chapters_xml,
+    parse_chapters_xml, shift_chapters, write_chapters_xml,
 };
 use hikari_matroska::mux::cli::{MuxCli, MuxCliTask};
 use hikari_matroska::mux::identify::parse_mkvmerge_identify_json;
@@ -23,7 +23,6 @@ use hikari_matroska::mux::{
     deterministic_seed, expand_output_pattern, find_mkvtoolnix, font_mime_type, mkvmerge_version,
     parse_mkvmerge_version, read_source, verify_muxed_output,
 };
-use hikari_matroska::timecodes::Timecodes;
 
 struct TempDir {
     path: PathBuf,
@@ -155,7 +154,7 @@ fn identify_parses_mkvtoolnix_54_and_104_schemas_and_versions() {
 }
 
 #[test]
-fn chapters_xml_ogm_marked_lines_interval_and_frame_snapping_round_trip() {
+fn chapters_xml_ogm_marked_lines_interval_and_shift_round_trip() {
     let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
 <Chapters>
   <EditionEntry>
@@ -210,11 +209,6 @@ fn chapters_xml_ogm_marked_lines_interval_and_frame_snapping_round_trip() {
     let mut from_ogm = parse_chapters_ogm(ogm, "en").unwrap();
     assert_eq!(from_ogm.editions[0].atoms.len(), 2);
     assert_eq!(from_ogm.editions[0].atoms[1].displays[0].title, "Part A");
-
-    let tc = Timecodes::from_fps(24000.0 / 1001.0).unwrap();
-    snap_chapters_to_frames(&mut from_ogm, &tc);
-    assert_eq!(from_ogm.editions[0].atoms[0].start_ns, 0);
-    assert_eq!(from_ogm.editions[0].atoms[1].start_ns, 90_048_000_000);
 
     shift_chapters(&mut from_ogm, 1000);
     assert_eq!(from_ogm.editions[0].atoms[0].start_ns, 1_000_000_000);

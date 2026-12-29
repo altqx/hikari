@@ -80,12 +80,7 @@ impl<T: HttpTransport> RestHostClient<T> {
         Ok(format!("{}/{requests}/{number}", self.repo_url(repo)?))
     }
 
-    pub(super) fn send_comment(
-        &self,
-        repo: &RemoteRepoRef,
-        number: u64,
-        body: &str,
-    ) -> Result<(), VcsFailure> {
+    pub fn comment(&self, repo: &RemoteRepoRef, number: u64, body: &str) -> Result<(), VcsFailure> {
         let url = match self.instance().kind {
             HostKind::GitLab => format!("{}/notes", self.request_url(repo, number)?),
             _ => format!("{}/issues/{number}/comments", self.repo_url(repo)?),
@@ -93,7 +88,7 @@ impl<T: HttpTransport> RestHostClient<T> {
         self.post(url, json!({ "body": body })).map(|_| ())
     }
 
-    pub(super) fn send_reply(
+    pub fn reply(
         &self,
         repo: &RemoteRepoRef,
         number: u64,
@@ -126,7 +121,7 @@ impl<T: HttpTransport> RestHostClient<T> {
         answer.map(|_| ())
     }
 
-    pub(super) fn resolve_thread(
+    pub fn set_resolved(
         &self,
         repo: &RemoteRepoRef,
         number: u64,
@@ -150,7 +145,7 @@ impl<T: HttpTransport> RestHostClient<T> {
         self.request_json("PUT", url, Some(body)).map(|_| ())
     }
 
-    pub(super) fn send_review(
+    pub fn submit_review(
         &self,
         repo: &RemoteRepoRef,
         about: &Discussion,
@@ -252,7 +247,7 @@ impl<T: HttpTransport> RestHostClient<T> {
         Ok(None)
     }
 
-    pub(super) fn merge_request(
+    pub fn merge(
         &self,
         repo: &RemoteRepoRef,
         about: &Discussion,

@@ -121,7 +121,7 @@ Sources, read on 2026-11-06: Anthropic's [web search](https://platform.claude.co
 ## Models and roles
 
 - `AiRequests::refreshModels` asks the sidecar for the provider's catalogue and `Providers::setModels` stores it. `AiRequests::probe` lists the catalogue of a provider that isn't stored yet, with the key the user typed, for Test connection in [Settings › AI](ai-settings.md); nothing is saved.
-- `Providers::update` changes an added provider in place, keeping its key unless given a new one, and `Providers::unassign` sends a role back to the chat model. Capabilities (tools, vision) and prices come from the catalogue where it reports them (OpenRouter does). Otherwise the preset's defaults apply: tools and vision for OpenAI and Anthropic, tools, vision and video for Gemini, neither for OpenRouter's unlisted models and custom endpoints. The user's own correction for a model wins over both.
+- `Providers::place` changes an added provider in place, keeping its key unless given a new one, and `Providers::unassign` sends a role back to the chat model. Capabilities (tools, vision) and prices come from the catalogue where it reports them (OpenRouter does). Otherwise the preset's defaults apply: tools and vision for OpenAI and Anthropic, tools, vision and video for Gemini, neither for OpenRouter's unlisted models and custom endpoints. The user's own correction for a model wins over both.
 - The roles are chat, translator, reviewer, vision and judge. A role without its own model uses the chat model. The first catalogue to arrive fills the chat role while it is empty, whether it came with the provider or from a later refresh.
 
 ## Usage and cost

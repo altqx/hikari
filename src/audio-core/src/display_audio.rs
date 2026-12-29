@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -6,75 +6,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::thread::{self, JoinHandle};
 
-use hikari_audio_library::{AcquireKind, AcquireResult, AudioLibrary, LibraryStats};
-use hikari_peak_pyramid::{PeakHeader, PeakPyramid};
+use hikari_peak_pyramid::PeakPyramid;
 use hikari_seams::{AudioPeaksError, AudioPeaksPort};
 
 use crate::pcm::AudioPcmSource;
 
 pub const PEAK_BLOCK: i32 = 256;
-
-#[derive(Debug, Clone)]
-pub struct WaveformPeaks {
-    block: i32,
-    samples: i64,
-    lo: Vec<i16>,
-    hi: Vec<i16>,
-}
-
-impl WaveformPeaks {
-    pub fn new(block_samples: i32) -> Self {
-        Self {
-            block: block_samples.max(1),
-            samples: 0,
-            lo: Vec::new(),
-            hi: Vec::new(),
-        }
-    }
-
-    pub fn append(&mut self, samples: &[i16]) {
-        let block = i64::from(self.block);
-        for &sample in samples {
-            if self.samples % block == 0 {
-                self.lo.push(sample);
-                self.hi.push(sample);
-            } else {
-                if let Some(last) = self.lo.last_mut() {
-                    *last = (*last).min(sample);
-                }
-                if let Some(last) = self.hi.last_mut() {
-                    *last = (*last).max(sample);
-                }
-            }
-            self.samples += 1;
-        }
-    }
-
-    pub fn range(&self, first: i64, count: i64) -> Option<(i16, i16)> {
-        let first = first.max(0);
-        if first >= self.samples || count <= 0 {
-            return None;
-        }
-        let block = i64::from(self.block);
-        let begin = (first / block) as usize;
-        let last_sample = first.saturating_add(count).saturating_sub(1);
-        let end = ((last_sample / block) as usize + 1).min(self.lo.len());
-        if begin >= end {
-            return None;
-        }
-        let lo = *self.lo[begin..end].iter().min()?;
-        let hi = *self.hi[begin..end].iter().max()?;
-        Some((lo, hi))
-    }
-
-    pub fn samples(&self) -> i64 {
-        self.samples
-    }
-
-    pub fn block_samples(&self) -> i32 {
-        self.block
-    }
-}
 
 pub trait AudioStore: Send + Sync {
     fn append(&self, interleaved: &[i16], frames: i64) -> bool;
@@ -399,12 +336,6 @@ pub(crate) fn cache_parts_of(path: &Path) -> Vec<PathBuf> {
 /// Whether a running copy of the app still writes `part`. A crash leaves it unlocked.
 pub(crate) fn is_being_written(part: &Path) -> bool {
     File::open(part).is_ok_and(|file| matches!(file.try_lock(), Err(TryLockError::WouldBlock)))
-}
-
-fn part_path_for(path: &Path) -> PathBuf {
-    let mut os = path.as_os_str().to_os_string();
-    os.push(".part");
-    PathBuf::from(os)
 }
 
 #[cfg(unix)]
@@ -732,39 +663,6 @@ impl DisplayAudio {
         inner.scanned < self.count
     }
 
-    pub fn load_peaks_sidecar(&self, path: &Path, expected: &PeakHeader) -> bool {
-        let Ok(bytes) = fs::read(path) else {
-            return false;
-        };
-        let Some(pyramid) = PeakPyramid::decode(&bytes, expected) else {
-            return false;
-        };
-        if pyramid.samples() != self.count {
-            return false;
-        }
-        let mut inner = self.inner.write().unwrap_or_else(|e| e.into_inner());
-        inner.pyramid = pyramid;
-        inner.scanned = self.count;
-        true
-    }
-
-    pub fn save_peaks_sidecar(&self, path: &Path, header: &PeakHeader) -> bool {
-        let inner = self.inner.read().unwrap_or_else(|e| e.into_inner());
-        if !inner.finished || self.silence {
-            return false;
-        }
-        let Some(bytes) = inner.pyramid.encode(header) else {
-            return false;
-        };
-        let part = part_path_for(path);
-        if fs::write(&part, &bytes).is_ok() {
-            fs::rename(&part, path).is_ok()
-        } else {
-            let _ = fs::remove_file(&part);
-            false
-        }
-    }
-
     pub fn finish(&self) {
         let mut inner = self.inner.write().unwrap_or_else(|e| e.into_inner());
         if let Some(store) = inner.store.as_ref()
@@ -902,18 +800,6 @@ impl DisplayAudio {
         }
     }
 
-    pub fn peak_range(&self, first: i64, count: i64) -> Option<(i16, i16)> {
-        self.pyramid_range(first, count)
-    }
-
-    pub fn pyramid_range(&self, first: i64, count: i64) -> Option<(i16, i16)> {
-        let inner = self.inner.read().unwrap_or_else(|e| e.into_inner());
-        if !inner.finished || self.silence {
-            return None;
-        }
-        inner.pyramid.range(first, count).map(|r| (r.lo, r.hi))
-    }
-
     pub fn with_peak_pyramid<R>(&self, f: impl FnOnce(&PeakPyramid) -> R) -> Option<R> {
         let inner = self.inner.read().unwrap_or_else(|e| e.into_inner());
         if !inner.finished || self.silence {
@@ -994,10 +880,6 @@ pub fn audio_peaks(
                 max_out.push(hi);
             }
         });
-        while min_out.len() < buckets as usize {
-            min_out.push(0);
-            max_out.push(0);
-        }
     } else {
         for i in 0..buckets {
             let from = (count_i128 * i128::from(i) / buckets_wide) as i64;
@@ -1188,98 +1070,6 @@ pub fn legacy_waveform(
     out
 }
 
-pub struct SharedAudioCache {
-    library: Mutex<AudioLibrary>,
-    items: Mutex<HashMap<u64, Arc<DisplayAudio>>>,
-}
-
-impl SharedAudioCache {
-    pub fn new(max_idle_entries: usize, max_idle_ram_bytes: u64) -> Self {
-        Self {
-            library: Mutex::new(AudioLibrary::new(max_idle_entries, max_idle_ram_bytes)),
-            items: Mutex::new(HashMap::new()),
-        }
-    }
-
-    pub fn acquire(
-        &self,
-        path: &str,
-        track: i32,
-        delay_frames: i64,
-        ram: bool,
-        force_fresh: bool,
-    ) -> (AcquireResult, Option<Arc<DisplayAudio>>) {
-        let res = self
-            .library
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .acquire(path, track, delay_frames, ram, force_fresh);
-        if res.evicted_id != 0 {
-            self.items
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&res.evicted_id);
-        }
-        let hit = if res.kind == AcquireKind::Hit {
-            self.items
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .get(&res.entry_id)
-                .cloned()
-        } else {
-            None
-        };
-        (res, hit)
-    }
-
-    pub fn mark_ready(&self, entry_id: u64, audio: Arc<DisplayAudio>, approx_bytes: u64) -> bool {
-        let ok = self
-            .library
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .mark_ready(entry_id, approx_bytes);
-        if ok {
-            self.items
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(entry_id, audio);
-        }
-        ok
-    }
-
-    pub fn mark_failed(&self, entry_id: u64) {
-        self.items
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&entry_id);
-        self.library
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .mark_failed(entry_id);
-    }
-
-    pub fn release(&self, entry_id: u64) {
-        let evicted = self
-            .library
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .release(entry_id);
-        if !evicted.is_empty() {
-            let mut items = self.items.lock().unwrap_or_else(|e| e.into_inner());
-            for id in evicted {
-                items.remove(&id);
-            }
-        }
-    }
-
-    pub fn stats(&self) -> LibraryStats {
-        self.library
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .stats()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::io::Read;
@@ -1291,37 +1081,6 @@ mod tests {
         (0..count)
             .map(|i| if i % 2 != 0 { i as i16 } else { -(i as i16) })
             .collect()
-    }
-
-    #[test]
-    fn waveform_peaks_cover_whole_blocks() {
-        let samples = ramp(1000);
-        let mut peaks = WaveformPeaks::new(100);
-        peaks.append(&samples);
-        assert_eq!(peaks.range(0, 100), Some((-98, 99)));
-        assert_eq!(peaks.range(200, 300), Some((-498, 499)));
-        assert_eq!(peaks.range(150, 100), Some((-298, 299)));
-    }
-
-    #[test]
-    fn waveform_peaks_pieces_partial_blocks_and_the_end() {
-        let samples = ramp(1000);
-        let mut whole = WaveformPeaks::new(100);
-        let mut pieces = WaveformPeaks::new(100);
-        whole.append(&samples);
-        pieces.append(&samples[..37]);
-        pieces.append(&samples[37..537]);
-        pieces.append(&samples[537..]);
-        for start in (0..1000).step_by(100) {
-            assert_eq!(whole.range(start, 100), pieces.range(start, 100));
-        }
-        let short250 = ramp(250);
-        let mut last = WaveformPeaks::new(100);
-        last.append(&short250);
-        assert_eq!(last.range(200, 50).map(|(_, hi)| hi), Some(249));
-        assert_eq!(last.samples(), 250);
-        assert_eq!(last.range(300, 100), None);
-        assert!(last.range(200, 1000).is_some());
     }
 
     #[test]

@@ -12,13 +12,13 @@ use hikari_panel_video::video_panel_in;
 use hikari_settings::WindowId;
 use hikari_shell::WorkspaceHandle;
 use hikari_tools_ui::export_filters_to_save;
-use hikari_video::sources::{KEYFRAMES_FILE_KEY, TIMECODES_FILE_KEY};
-use hikari_workspace::{AUDIO_TRACK_KEY, nearest_project_root};
+use hikari_workspace::{
+    AUDIO_TRACK_KEY, KEYFRAMES_FILE_KEY, TIMECODES_FILE_KEY, nearest_project_root,
+};
 
 use crate::media_tabs::is_dummy_media;
 use crate::tab_media::{MediaFile, tab_media};
 
-/// Installs the save-time source of qt-final's `[Aegisub Project Garbage]` media rows.
 pub fn install_project_garbage(cx: &mut App) {
     let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return;

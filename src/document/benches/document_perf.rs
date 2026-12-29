@@ -2,12 +2,11 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::fs;
 use std::hint::black_box;
 use std::path::PathBuf;
 
 use hikari_ass::{Loaded, SaveOptions, encode_ass, load_ass};
-use hikari_document::{DocumentSession, DocumentStore, LineId, load_ass_file_sync};
+use hikari_document::{DocumentSession, LineId};
 use hikari_perf::bench::{
     BenchSpec, BenchUnit, BenchmarkResult, memory_result, run, run_with_setup, wants_workload,
     write_report,
@@ -62,7 +61,7 @@ fn generate_core_script(lines: usize, tl_mode: bool, font_bytes: usize) -> Vec<u
 fn resident_mib() -> Option<f64> {
     #[cfg(target_os = "linux")]
     {
-        let status = fs::read_to_string("/proc/self/status").ok()?;
+        let status = std::fs::read_to_string("/proc/self/status").ok()?;
         for line in status.lines() {
             if let Some(rest) = line.strip_prefix("VmRSS:") {
                 let kb: f64 = rest.split_whitespace().next()?.parse().ok()?;
@@ -166,7 +165,6 @@ fn main() {
         "core.edit_session.commit.50k",
         "core.edit_session.history.50k",
         "undo.step.50k",
-        "document.save_sync.50k",
     ]
     .iter()
     .any(|w| wants(w));
@@ -191,7 +189,6 @@ fn main() {
         "core.edit_session.commit.50k",
         "core.edit_session.history.50k",
         "undo.step.50k",
-        "document.save_sync.50k",
     ]
     .iter()
     .any(|w| wants(w));
@@ -341,41 +338,6 @@ fn main() {
         .expect("undo.step.50k");
         print_timed(&res);
         results.push(res);
-    }
-
-    if wants("document.save_sync.50k") {
-        let script = script.as_ref().expect("plain script");
-        let scratch = std::env::temp_dir().join(format!("hikari-doc-perf-{}", std::process::id()));
-        let _ = fs::create_dir_all(&scratch);
-        let path = scratch.join("save50k.ass");
-        fs::write(&path, script).expect("write initial bench file");
-        let mut store = DocumentStore::new();
-        let doc_id = store
-            .activate(load_ass_file_sync(&path, None).expect("load bench file"))
-            .expect("activate");
-        let state = RefCell::new((store, 0usize));
-        let spec = BenchSpec::standard("document.save_sync.50k", BenchUnit::Us);
-        let res = run_with_setup(
-            &spec,
-            || {
-                let mut st = state.borrow_mut();
-                let id = ids[st.1 % ids.len()];
-                st.1 += 1;
-                let save_idx = st.1;
-                let s = st.0.session_mut(doc_id).expect("session");
-                assert!(s.edit_draft_text(id, format!("Saved {save_idx}").into_bytes()));
-            },
-            |()| {
-                let mut st = state.borrow_mut();
-                let outcome = st.0.save_sync(doc_id, None, None, false).expect("save");
-                assert!(outcome.published());
-                assert!(!st.0.session(doc_id).expect("session").is_dirty());
-            },
-        )
-        .expect("document.save_sync.50k");
-        print_timed(&res);
-        results.push(res);
-        let _ = fs::remove_dir_all(&scratch);
     }
 
     if let Some(path) = out_path {

@@ -28,9 +28,9 @@ use hikari_shell::{
 use super::import::{counted, nearest_end, nearest_start, video_timeline_in};
 use super::tr;
 use crate::lifecycle::dialog_window::{
-    self, DialogChrome, DialogSpec, check_box, close_window, danger_button, dialog_chrome,
-    field_box, footer, icon_text_button, open_dialog, palette, plain_button, primary_button, row,
-    scroll_list, section_label, tr_args,
+    self, DialogChrome, DialogSpec, check_box, danger_button, dialog_chrome, field_box, footer,
+    icon_text_button, open_dialog, palette, plain_button, primary_button, row, scroll_list,
+    section_label, tr_args,
 };
 use crate::mux::language_box;
 
@@ -206,7 +206,7 @@ impl ChapterEditor {
                     if this.is_open(cx) || this.is_changed(cx) {
                         cx.notify();
                     } else {
-                        close_window(window);
+                        window.remove_window();
                     }
                 },
             )
@@ -335,7 +335,7 @@ impl ChapterEditor {
 
     fn go_on(&mut self, next: Next, window: &mut Window, cx: &mut Context<Self>) {
         match next {
-            Next::Close => close_window(window),
+            Next::Close => window.remove_window(),
             Next::Edit(of, session) => self.show(of, session, window, cx),
         }
     }

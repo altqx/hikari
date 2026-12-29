@@ -65,16 +65,12 @@ matroska-mux-state-done-with-warnings = Готово с предупрежден
 matroska-mux-state-failed = Ошибка
 matroska-mux-state-cancelled = Отменено
 matroska-mux-chapter-hidden = Скрыта
-matroska-mux-full = Полный муксинг
-matroska-mux-none-value = (нет)
 matroska-mux-field-name = Название
 matroska-mux-field-language = Язык
-matroska-mux-field-flags = Флаги
 matroska-mux-flag-default = По умолчанию
 matroska-mux-flag-forced = Форсированная
 matroska-mux-flag-commentary = Комментарий
 matroska-mux-select-track = Выберите дорожку, чтобы изменить её свойства
-matroska-mux-attachments-count = Вложения
 matroska-mux-error-no-video = Нет видео
 matroska-mux-error-choose-output = Выберите выходной файл
 matroska-mux-error-output-replaces-input = Выходной файл не может перезаписать исходный.
@@ -314,14 +310,6 @@ matroska-mux-video-summary = { $arg1 } · видео сохранено: { $arg2
 
 matroska-mux-video-audio-summary = { $arg1 } · видео: { $arg2 }, аудио: { $arg3 } ({ $arg4 })
 
-matroska-mux-subtitles-summary =
-    { $count ->
-        [one] { $count } дорожка субтитров · { $arg1 }
-        [few] { $count } дорожки субтитров · { $arg1 }
-        [many] { $count } дорожек субтитров · { $arg1 }
-       *[other] { $count } дорожки субтитров · { $arg1 }
-    }
-
 matroska-mux-chapters-from-hss =
     { $count ->
         [one] { $count } глава из .hss
@@ -340,15 +328,11 @@ matroska-mux-chapters-from-video =
 
 matroska-mux-no-chapters = Без глав
 
-matroska-mux-output-replaces-existing = { $arg1 } · заменит существующий
-
 matroska-mux-output-already-exists = { $arg1 } · уже существует
 
 matroska-mux-output-new-file = { $arg1 } · новый файл
 
 matroska-mux-error-hss-forbidden = Нельзя прикрепить файл .hss напрямую. Добавьте его как дорожку субтитров, чтобы муксировать скомпилированный ASS.
-
-matroska-mux-no-title = (без названия)
 
 matroska-mux-window-title-of = Собрать MKV · { $arg1 }
 matroska-mux-reading = Чтение { $file }…

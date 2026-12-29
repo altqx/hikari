@@ -53,8 +53,7 @@ foreach ($s in $found) {
     }
 }
 if ($left) {
-    Write-Output ("an elevated setup ends only from an elevated task: winix --config tests/packaging/windows/winix.yaml " +
-        'run inst-admin --env ACTION=end-setups --wait')
+    Write-Output 'an elevated setup ends only from an elevated process: run tools/winix/end-setups.ps1 elevated'
     exit 1
 }
 exit 0

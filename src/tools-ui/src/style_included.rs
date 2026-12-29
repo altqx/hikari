@@ -1,5 +1,3 @@
-//! Editing a style that comes from an included `.hss` file.
-
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -107,7 +105,6 @@ fn refresh_open_includes(workspace: &Entity<WorkspaceEntity>, cx: &mut App) {
 }
 
 impl StyleManagerView {
-    /// The relative path of the included file providing all currently edited style(s), when none are overridden here.
     pub(crate) fn included_style_source(&self, cx: &App) -> Option<String> {
         if self.editor.in_store || self.editor.original.is_none() {
             return None;
@@ -214,7 +211,6 @@ impl StyleManagerView {
             })
     }
 
-    /// `answer` is `"only-here"`, `"in-included"`, or anything else to cancel.
     pub fn answer_included(
         &mut self,
         answer: Option<&str>,

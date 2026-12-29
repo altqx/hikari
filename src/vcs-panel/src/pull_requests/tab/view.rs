@@ -18,7 +18,7 @@ use hikari_shell::{
 use hikari_vcs::hosts::client::RestHostClient;
 use hikari_vcs::hosts::discussion::Discussion;
 use hikari_vcs::hosts::overview::PullRequestRow;
-use hikari_vcs::hosts::{CheckItem, GitHostClient as _, HostKind, HttpTransport, RemoteRepoRef};
+use hikari_vcs::hosts::{CheckItem, HostKind, HttpTransport, RemoteRepoRef};
 use hikari_vcs::{VcsFailure, VcsProblem};
 use serde_json::Value;
 
@@ -50,20 +50,16 @@ impl Section {
     const ALL: [Self; 3] = [Self::Conversation, Self::Files, Self::Checks];
 }
 
-/// A pull request's whole view (docs/ux/source-control.md).
 pub(crate) struct PullRequestView {
     pub(super) pull_requests: Entity<PullRequests>,
     pub(super) source_control: Entity<SourceControl>,
     pub(super) root: PathBuf,
     pub(super) at: Hosted,
-    /// As the lists have it, until the site answered.
     pub(super) request: PullRequestRow,
     /// What the lists said last. The lists and the pull request itself don't tell the same.
     listed: Option<PullRequestRow>,
     pub(super) about: Option<Rc<Discussion>>,
-    /// The pull request with newer commits than the tab shows.
     newer: Option<(Discussion, Vec<CheckItem>)>,
-    /// The user's review is out, and its comments show only with the newest commits.
     pub(super) wants_newest: bool,
     pub(super) checks: Vec<CheckItem>,
     pub(super) opened_in: WindowId,
@@ -73,15 +69,11 @@ pub(crate) struct PullRequestView {
     pub(super) checks_scroll: ScrollHandle,
     pub(super) reply: Entity<TextareaState>,
     pub(super) summary: Entity<TextareaState>,
-    /// The replies being written, by thread.
     pub(super) replies: HashMap<String, Entity<TextareaState>>,
     pub(super) drafts: Vec<Draft>,
     pub(super) next_draft: u64,
-    /// The resolved threads that show whole.
     pub(super) unfolded: HashSet<String>,
-    /// Why the last read failed.
     problem: Option<SharedString>,
-    /// Why the last thing sent failed.
     unsent: Option<SharedString>,
     reading: Option<Task<()>>,
     pub(super) ai_review: Option<Task<()>>,

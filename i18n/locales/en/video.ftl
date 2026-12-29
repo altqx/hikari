@@ -52,8 +52,6 @@ video-pause = Pause
 
 video-play = Play
 
-video-play-line = Play line
-
 video-play-the-current-line = Play the current line
 
 video-stop = Stop
@@ -77,8 +75,6 @@ video-all-files = All files (*)
 video-frame-e9268061 = frame { $arg1 } / { $arg2 }
 
 video-video-f9356318 = Video ({ $arg1 })
-
-video-keyframes-file-txt-pass-stats = Keyframes file (*.txt *.pass *.stats *.log)
 
 video-the-file-could-not-be = the file couldn’t be read
 
@@ -155,8 +151,6 @@ video-zoom-level = Zoom level
 
 video-unload-video = Unload video
 
-video-filters = Filters
-
 video-move-video-to-the-selected = Move video to the selected line
 
 video-after-moving-play = After moving, play
@@ -200,8 +194,6 @@ video-seek-bar = Seek bar
 
 # The full screen strip when no Line is at the current time
 video-no-line-at-this-time = No line at this time
-
-video-video-time = Video time, { $arg1 }
 
 video-leave-full-screen = Leave full screen
 
@@ -273,8 +265,6 @@ video-cancel = Cancel
 
 video-volume = Volume
 
-video-cannot-change-ycbcr-matrix = Can’t change YCbCr matrix
-
 video-invalid-keyframes-format = Invalid keyframes format
 
 video-indexing-error-occurred = Indexing error: { $arg1 }
@@ -294,15 +284,9 @@ video-invalid-fps-value = Invalid FPS value.
 
 video-no-video-open = No video open
 
-video-opening-dummy-video = Opening dummy video…
-
 video-indexing = Indexing { $arg1 }…
 
 video-video-unavailable = Video unavailable: { $arg1 }
-
-video-frame-of-9ef0ff38 = Frame { $arg1 } of { $arg2 }
-
-video-frame-of-f6f62625 = Frame { $arg1 } of { $arg2 } · { $arg3 }
 
 video-none = None
 
@@ -330,10 +314,6 @@ video-frames =
 video-unknown = Unknown
 
 video-rgb-bit = RGB, { $arg1 }-bit
-
-video-greyscale-bit = Greyscale, { $arg1 }-bit
-
-video-yuv-bit-18df449a = YUV, { $arg1 }-bit
 
 video-yuv-bit-572a8a9f = YUV { $arg1 }, { $arg2 }-bit
 

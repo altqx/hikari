@@ -242,10 +242,6 @@ visual-tools-this-project = Dự án này
 
 visual-tools-yours-b3df9224 = Của bạn
 
-visual-tools-copy-to-yours = Sao chép sang mục Của bạn
-
-visual-tools-move-to-yours = Di chuyển sang mục Của bạn
-
 visual-tools-yours-10a84507 = của bạn
 
 visual-tools-duplicate = Nhân bản
@@ -292,10 +288,6 @@ visual-tools-redo-f18ba330 = Làm lại
 
 visual-tools-redo-35cf688a = Làm lại "{ $arg1 }"
 
-visual-tools-copy-to-project = Sao chép sang dự án
-
-visual-tools-move-to-project = Di chuyển sang dự án
-
 visual-tools-restore-default-shapes-e0f0ed90 = Khôi phục hình dạng mặc định…
 
 visual-tools-tag = Thẻ ASS
@@ -312,19 +304,13 @@ visual-tools-shapes = Hình dạng
 
 visual-tools-delete-shape = Xoá hình dạng
 
-visual-tools-preserve-aspect-ratio = Giữ tỷ lệ khung hình
-
 visual-tools-shape-78dddf14 = Hình dạng
 
 visual-tools-replace = Thay thế
 
-visual-tools-copy-video-position = Sao chép vị trí video
-
 visual-tools-at-the-cursor = Tại vị trí con trỏ
 
 visual-tools-at-the-start-of-the = Ở đầu văn bản
-
-visual-tools-clip-rectangle-with-animation = Cắt hình chữ nhật kèm chuyển động { $arg1 }
 
 visual-tools-set-by-line-number = Đặt theo số thứ tự dòng
 
@@ -347,8 +333,6 @@ visual-tools-shape-c77811d1 = Hình dạng: { $arg1 }
 visual-tools-visual-tools = Công cụ trực quan
 
 visual-tools-more-tools = Thêm công cụ
-
-visual-tools-not-available-yet = { $arg1 } (chưa khả dụng)
 
 visual-tools-pick-selected-lines = Chọn các dòng làm mục tiêu
 
@@ -379,28 +363,6 @@ visual-tools-last-change = Thay đổi gần nhất
 visual-tools-close = Đóng
 
 visual-tools-change-a-value-to-redo = Sửa giá trị để áp dụng lại thay cho bước đó
-
-visual-tools-position-pointer = Con trỏ vị trí
-
-visual-tools-text-positioning = Định vị văn bản
-
-visual-tools-text-moving = Di chuyển văn bản
-
-visual-tools-text-scaling = Co giãn văn bản
-
-visual-tools-text-z-rotation = Xoay văn bản trục Z
-
-visual-tools-text-x-y-rotation = Xoay văn bản trục X / Y
-
-visual-tools-rectangle-clipping = Cắt hình chữ nhật
-
-visual-tools-vector-clipping = Cắt vectơ
-
-visual-tools-vector-drawing = Vẽ vectơ
-
-visual-tools-position-shifter = Dịch chuyển vị trí
-
-visual-tools-hydra = Hydra
 
 visual-tools-pointer = Con trỏ
 
@@ -677,8 +639,6 @@ visual-tools-after-bottom = Sau-dưới
 visual-tools-after-centre = Sau-giữa
 
 visual-tools-after-top = Sau-trên
-
-visual-tools-bad-range = Khoảng không hợp lệ
 
 visual-tools-before-bottom = Trước-dưới
 

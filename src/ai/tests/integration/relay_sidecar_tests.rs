@@ -1,5 +1,3 @@
-#![forbid(unsafe_code)]
-
 use hikari_ai::ApiCaller;
 use hikari_ai::http_relay::{HttpRelay, provider_targets};
 use hikari_ai::providers::{

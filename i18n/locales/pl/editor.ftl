@@ -224,8 +224,6 @@ editor-no-unconfirmed-lines-found = Nie znaleziono niepewnych linijek
 
 editor-no-untranslated-lines-found = Nie znaleziono nieprzetłumaczonych linijek
 
-editor-active-line = { $arg1 }, aktywna linijka { $arg2 }
-
 editor-enter-the-text-the-button = Wpisz tekst wstawiany przez przycisk
 
 editor-enter-the-tag-for-example = Wpisz tag, na przykład \blur2

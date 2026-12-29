@@ -8,8 +8,8 @@ use hikari_subtitle::{
 };
 
 use crate::legacy::atoi;
-use crate::reader::{Loaded, SubtitleLoadError, try_reserve_vec};
-use crate::text::{find, find_byte, split_all, trim, trim_right, valid_utf8, wx_sub_string};
+use crate::reader::{Loaded, try_reserve_vec};
+use crate::text::{find, find_byte, trim, trim_right, valid_utf8, wx_sub_string};
 use crate::writer::{ends_with_blank_line, source_newline};
 
 struct PhysicalLine<'a> {
@@ -141,9 +141,9 @@ fn replace_hard_breaks(text: &[u8], nl: &[u8]) -> Vec<u8> {
 
 fn with_unreadable_lines(source: &[u8], text: &[u8], nl: &[u8]) -> Vec<u8> {
     let shown = replace_hard_breaks(text, b"\n");
-    let mut lines: Vec<&[u8]> = split_all(&shown, b'\n');
-    let cue_text = split_all(source, b'\n')
-        .into_iter()
+    let mut lines: Vec<&[u8]> = shown.split(|&c| c == b'\n').collect();
+    let cue_text = source
+        .split(|&c| c == b'\n')
         .map(|line| line.strip_suffix(b"\r").unwrap_or(line))
         .skip_while(|line| !valid_utf8(line) || find(line, b" --> ").is_none())
         .skip(1)
@@ -191,25 +191,9 @@ pub fn srt_time_text(milliseconds: i64) -> Vec<u8> {
     .into_bytes()
 }
 
-/// Fallibly parses an SRT byte buffer up to `max_bytes`, returning a typed error on oversized inputs or OOM.
-pub fn try_load_srt(bytes: &[u8], max_bytes: usize) -> Result<Loaded, SubtitleLoadError> {
-    if bytes.len() > max_bytes {
-        return Err(SubtitleLoadError::InputTooLarge {
-            bytes: bytes.len(),
-            max_bytes,
-        });
-    }
-    let lines = try_reserve_vec(bytes.len() / 64)?;
-    Ok(load_srt_with_lines(bytes, lines))
-}
-
 /// Parses an SRT byte buffer while keeping every input byte in a record span.
 pub fn load_srt(bytes: &[u8]) -> Loaded {
-    let lines = try_reserve_vec(bytes.len() / 64).unwrap_or_default();
-    load_srt_with_lines(bytes, lines)
-}
-
-fn load_srt_with_lines<'a>(bytes: &'a [u8], mut lines: Vec<PhysicalLine<'a>>) -> Loaded {
+    let mut lines: Vec<PhysicalLine<'_>> = try_reserve_vec(bytes.len() / 64).unwrap_or_default();
     let mut diagnostics = Vec::new();
     let (encoding, mut pos) = if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
         (TextEncoding::Utf8WithBom, 3)

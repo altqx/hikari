@@ -29,11 +29,9 @@ pub enum OpenEntryPoint {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct OpenJobId(pub u64);
 
-/// Identifier for a multi-file session restore batch (#1664).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SessionBatchId(pub u64);
 
-/// Progress summary for an in-flight or completed multi-file session restore batch (#1664).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SessionBatchStatus {
     pub batch: SessionBatchId,
@@ -116,7 +114,6 @@ impl BackgroundOpenCoordinator {
         self.load_options = options;
     }
 
-    /// Returns the load options applied to subsequent background opens.
     pub fn load_options(&self) -> &BackgroundLoadOptions {
         &self.load_options
     }
@@ -209,7 +206,6 @@ impl BackgroundOpenCoordinator {
         (batch, job_ids)
     }
 
-    /// Returns the status summary for a session restore batch.
     pub fn batch_status(&self, batch: SessionBatchId) -> Option<SessionBatchStatus> {
         self.batches.get(&batch).copied()
     }
@@ -275,17 +271,8 @@ impl BackgroundOpenCoordinator {
         false
     }
 
-    /// Returns the placeholder tab bound to `job`, if any.
     pub fn tab_for_job(&self, job: OpenJobId) -> Option<DocumentId> {
         self.jobs.get(&job).and_then(|active| active.tab)
-    }
-
-    /// Returns the active job bound to placeholder tab `tab`, if any.
-    pub fn job_for_tab(&self, tab: DocumentId) -> Option<OpenJobId> {
-        self.tab_index
-            .get(&tab)
-            .copied()
-            .filter(|id| self.jobs.contains_key(id))
     }
 
     /// Cancels and detaches the job bound to `tab`, suppressing late completions and freeing its path for immediate reopen.

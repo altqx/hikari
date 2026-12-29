@@ -85,8 +85,8 @@ impl ActiveLine {
 
     pub(crate) fn write(&mut self, role: EditorTextRole, text: &str, cx: &mut App) -> bool {
         self.update(cx, |state, session| match role {
-            EditorTextRole::Original => state.text_edited(session, text, 0),
-            EditorTextRole::Translation => state.translation_edited(session, text, 0),
+            EditorTextRole::Original => state.text_edited(session, text),
+            EditorTextRole::Translation => state.translation_edited(session, text),
         })
         .unwrap_or(false)
     }

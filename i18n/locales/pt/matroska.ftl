@@ -65,16 +65,12 @@ matroska-mux-state-done-with-warnings = Concluído com avisos
 matroska-mux-state-failed = Falhou
 matroska-mux-state-cancelled = Cancelado
 matroska-mux-chapter-hidden = Oculto
-matroska-mux-full = Mux completo
-matroska-mux-none-value = (nenhum)
 matroska-mux-field-name = Nome
 matroska-mux-field-language = Idioma
-matroska-mux-field-flags = Sinalizadores
 matroska-mux-flag-default = Padrão
 matroska-mux-flag-forced = Forçada
 matroska-mux-flag-commentary = Comentário
 matroska-mux-select-track = Selecione uma faixa para editar suas propriedades
-matroska-mux-attachments-count = Anexos
 matroska-mux-error-no-video = Sem vídeo
 matroska-mux-error-choose-output = Escolha um arquivo de saída
 matroska-mux-error-output-replaces-input = O arquivo de saída não pode sobrescrever um arquivo de entrada.
@@ -315,13 +311,6 @@ matroska-mux-video-summary = { $arg1 } · { $arg2 } vídeo mantido
 
 matroska-mux-video-audio-summary = { $arg1 } · { $arg2 } vídeo, { $arg3 } áudio ({ $arg4 }) mantido
 
-matroska-mux-subtitles-summary =
-    { $count ->
-        [0] 0 faixas de legenda · { $arg1 }
-        [one] { $count } faixa de legenda · { $arg1 }
-       *[other] { $count } faixas de legenda · { $arg1 }
-    }
-
 matroska-mux-chapters-from-hss =
     { $count ->
         [0] 0 capítulos do .hss
@@ -338,15 +327,11 @@ matroska-mux-chapters-from-video =
 
 matroska-mux-no-chapters = Sem capítulos
 
-matroska-mux-output-replaces-existing = { $arg1 } · substitui existente
-
 matroska-mux-output-already-exists = { $arg1 } · já existe
 
 matroska-mux-output-new-file = { $arg1 } · novo arquivo
 
 matroska-mux-error-hss-forbidden = Não é possível anexar um arquivo .hss diretamente. Adicione-o como faixa de legenda para fazer mux do ASS compilado.
-
-matroska-mux-no-title = (sem título)
 
 matroska-mux-window-title-of = Mux para MKV · { $arg1 }
 matroska-mux-reading = Lendo { $file }…

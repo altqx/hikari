@@ -63,7 +63,7 @@ The folders are read when a thread starts its first turn, so a new or changed sk
 - A folder that can't be offered stays with a warning and why: a folder name that isn't a skill name, no `SKILL.md`, a `SKILL.md` that isn't UTF-8 text or is over 256 KiB, no frontmatter, a `name` other than the folder's, or no description. A skill past the file limit says how many of its files are offered.
 - **Open folder** makes `ai/skills` when it isn't there and opens it. **Open project folder**, in a Project window, does the same for `.hikari/skills`; only you write there, never the AI. **Read the folders again** refreshes the list, which is read when the page opens.
 
-HikariSub checks the skills itself (`src/api/skill_check.cpp`), with the sidecar's rules; `tests/api/scripts/skill_texts.jsonl` holds the cases both must answer the same way. The built-in skills' names and descriptions come from HikariSub's own copy of `src/ai-sidecar/skills`, compiled in. A released HikariSub refuses a sidecar bundle with files it doesn't know, so the bundle can't carry the list. If a sidecar update adds a built-in skill, Settings lists it after the next HikariSub update; the model always gets the sidecar's set.
+HikariSub checks the skills itself (`src/api/src/skill_check.rs`), with the sidecar's rules; `tests/api/scripts/skill_texts.jsonl` holds the cases both must answer the same way. The built-in skills' names and descriptions come from HikariSub's own copy of `src/ai-sidecar/skills`, compiled in. A released HikariSub refuses a sidecar bundle with files it doesn't know, so the bundle can't carry the list. If a sidecar update adds a built-in skill, Settings lists it after the next HikariSub update; the model always gets the sidecar's set.
 
 ### The built-in skills
 
@@ -110,7 +110,7 @@ A file that isn't listed gives `not_found`, one over 256 KiB `refused` with `too
 | --- | --- |
 | `src/api/skill_operations.cpp` | `skills.list` and `skills.read`. |
 | `src/api/folder_skills.cpp` | `FolderSkills`: the folder walk and its limits. `SkillTiers`: the Project over yours. |
-| `src/api/skill_check.cpp` | The format's rules in C++, for Settings. |
+| `src/api/src/skill_check.rs` | The format's rules in Rust, for Settings. |
 | `src/app/skills_settings.cpp` | Settings › AI › Skills: the groups, Open folder, and the built-in skills compiled in. |
 | `src/ai-sidecar/src/skills/skill.ts` | The frontmatter reader and the format's rules. |
 | `src/ai-sidecar/src/skills/skills.ts` | `Skills`: the catalogue and `read_skill` for one thread, and the MCP form of `read_skill`. |
@@ -121,8 +121,8 @@ A file that isn't listed gives `not_found`, one over 256 KiB `refused` with `too
 
 ## Tests
 
-- `hikari_api_tests` (`tests/api/skill_tests.cpp`, `scripts/skills.jsonl`): listing and reading the fixture skills, the grant, names, hidden files, symbolic links, paths outside the folder, the depth, file and skill limits, the file cap's order, the size limit, and the Project over yours (origins, hiding, a symlinked `.hikari`).
-- `hikari_api_tests` also runs `scripts/skill_texts.jsonl` through the C++ check, and the folder report's reasons.
+- `src/api/tests/api_scripts_tests.rs` (`src/api/tests/scripts/skills.jsonl`): listing and reading the fixture skills, the grant, names, hidden files, symbolic links, paths outside the folder, the depth, file and skill limits, the file cap's order, the size limit, and the Project over yours (origins, hiding, a symlinked `.hikari`).
+- The unit tests in `src/api/src/skill_check.rs` run `tests/api/scripts/skill_texts.jsonl` through the Rust check.
 - `hikari_ui_project_windows_tests`: the Settings groups in a window with and without a Project, the built-in skills matching `src/ai-sidecar/skills`, and Open project folder.
 - `hikari_backends_ai_mcp_tests` and `hikari_ui_ai_features_tests`: an MCP connection reads skills only with the grant, from the active window's Project.
 - `hikari_backends_ai_agent_tests`: a thread keeps the Project it started in, saves it, and lists that Project's skills; a thread without one doesn't.

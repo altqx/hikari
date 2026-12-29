@@ -135,7 +135,6 @@ pub(crate) fn insert_shared_after(
     doc.insert_line_after(after, &SharedLine::new(line))
 }
 
-/// Inserts `line`, a copy or a part of the Line whose id it still has.
 pub(crate) fn insert_copy_before(
     doc: &mut SubtitleDocument,
     before: LineId,
@@ -147,7 +146,6 @@ pub(crate) fn insert_copy_before(
     Some(added)
 }
 
-/// As [`insert_copy_before`], after `after`.
 pub(crate) fn insert_copy_after(
     doc: &mut SubtitleDocument,
     after: LineId,

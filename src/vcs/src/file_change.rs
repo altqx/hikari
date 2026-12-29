@@ -500,22 +500,16 @@ fn lfs_size(pointer: &[u8]) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::guards::{LARGE_FILE_BYTES, is_video_or_audio};
 
     #[test]
-    fn image_files_are_binary_and_subject_to_large_file_limit() {
+    fn image_files_are_binary_and_hss_files_are_text() {
         for ext in ["png", "jpg", "jpeg", "webp", "gif", "bmp"] {
             let path = format!("art/logo.{ext}");
-            assert!(
-                !is_video_or_audio(&path),
-                "{path} should still be stageable"
-            );
             assert_eq!(
                 version_of(&path, b"non-nul-bytes".to_vec()),
                 FileVersion::Binary { size: 13 }
             );
         }
-        assert_eq!(LARGE_FILE_BYTES, 50 << 20);
         assert!(matches!(
             version_of("ep01.hss", b"HikariSub Source 1\n".to_vec()),
             FileVersion::Text(_)

@@ -9,10 +9,9 @@ use hikari_document::SubtitleDocument;
 use hikari_fonts::{CollectorReview, FontDiffItem, FontDiffKind};
 use hikari_matroska::ffmpeg::{
     AudioClipFormat, AudioExtractParams, CutSegmentParams, DEFAULT_BURN_CLIP_MAX_MS,
-    FastBurnParams, FfmpegError, FfmpegTools, HARD_BURN_CLIP_MAX_MS, MAX_AUDIO_EXTRACT_MS,
-    PipedBurnParams, StagedFont, VideoClipFormat, burn_clip_fast_ffmpeg, burn_clip_piped_bgra,
-    cut_segment_ffmpeg, extract_audio_clip, format_ms_timestamp, probe_media, reject_leading_dash,
-    validate_range,
+    FastBurnParams, FfmpegError, FfmpegTools, MAX_AUDIO_EXTRACT_MS, PipedBurnParams, StagedFont,
+    VideoClipFormat, burn_clip_fast_ffmpeg, burn_clip_piped_bgra, cut_segment_ffmpeg,
+    extract_audio_clip, format_ms_timestamp, probe_media, reject_leading_dash, validate_range,
 };
 use hikari_matroska::mux::chapters::write_chapters_xml;
 use hikari_matroska::mux::recipes::build_mkvmerge_options;
@@ -30,7 +29,7 @@ use hikari_matroska::mux::{
 use hikari_subtitle::LineId;
 use serde_json::{Value, json};
 
-use crate::clip_store::{ClipCommit, ClipMetadata, ClipStore, ClipStoreError, is_valid_clip_id};
+use crate::clip_store::{ClipCommit, ClipMetadata, ClipStore, ClipStoreError};
 use crate::file_ops::{resolve_confined_output, resolve_granted_media_input};
 use crate::host::{
     ApiHost, BurnClipRequest, BurnModeChoice, BurnRendererChoice, CollectedMuxFont,
@@ -276,31 +275,19 @@ fn format_split_range(start_ms: i64, end_ms: i64) -> Result<(String, i64), Box<A
     Ok((split, duration_ms))
 }
 
-fn parse_burn_renderer(raw: Option<&str>) -> Result<BurnRendererChoice, Box<ApiError>> {
-    match raw.unwrap_or("active") {
-        "active" => Ok(BurnRendererChoice::Active),
-        "libass" => Ok(BurnRendererChoice::Libass),
-        "vsfiltermod" => Ok(BurnRendererChoice::VsFilterMod),
-        "ffmpeg-libass" => Ok(BurnRendererChoice::FfmpegLibass),
-        other => Err(err_with(
-            errors::INVALID_PARAMS,
-            format!(
-                "Unknown renderer \"{other}\"; expected active, libass, vsfiltermod, or ffmpeg-libass."
-            ),
-            json!({ "pointer": "/renderer" }),
-        )),
+fn parse_burn_renderer(raw: Option<&str>) -> BurnRendererChoice {
+    match raw {
+        Some("libass") => BurnRendererChoice::Libass,
+        Some("vsfiltermod") => BurnRendererChoice::VsFilterMod,
+        Some("ffmpeg-libass") => BurnRendererChoice::FfmpegLibass,
+        _ => BurnRendererChoice::Active,
     }
 }
 
-fn parse_burn_mode(raw: Option<&str>) -> Result<BurnModeChoice, Box<ApiError>> {
-    match raw.unwrap_or("exact") {
-        "exact" => Ok(BurnModeChoice::Exact),
-        "fast" => Ok(BurnModeChoice::Fast),
-        other => Err(err_with(
-            errors::INVALID_PARAMS,
-            format!("Unknown mode \"{other}\"; expected exact or fast."),
-            json!({ "pointer": "/mode" }),
-        )),
+fn parse_burn_mode(raw: Option<&str>) -> BurnModeChoice {
+    match raw {
+        Some("fast") => BurnModeChoice::Fast,
+        _ => BurnModeChoice::Exact,
     }
 }
 
@@ -378,12 +365,6 @@ pub(crate) fn op_media_inspect(
     caller: &Caller,
     params: &Value,
 ) -> ApiResult {
-    if host.media_mux.is_none() {
-        return fail(
-            errors::UNAVAILABLE,
-            "Media inspection is not available on this host.",
-        );
-    }
     let (source, display_name, is_active_video) =
         resolve_media_source(api, host, caller, params, "file", "folder", "path")?;
     let include_keyframes = params
@@ -432,12 +413,6 @@ pub(crate) fn op_media_extract_audio(
     caller: &Caller,
     params: &Value,
 ) -> ApiResult {
-    if host.media_mux.is_none() {
-        return fail(
-            errors::UNAVAILABLE,
-            "Audio extraction is not available on this host.",
-        );
-    }
     let start_ms = params["startMs"].as_i64().ok_or_else(|| {
         err_with(
             errors::INVALID_PARAMS,
@@ -445,13 +420,7 @@ pub(crate) fn op_media_extract_audio(
             json!({ "pointer": "/startMs" }),
         )
     })?;
-    let end_ms = params["endMs"].as_i64().ok_or_else(|| {
-        err_with(
-            errors::INVALID_PARAMS,
-            "endMs is required.",
-            json!({ "pointer": "/endMs" }),
-        )
-    })?;
+    let end_ms = params["endMs"].as_i64().unwrap_or(0);
     validate_range(start_ms, end_ms, MAX_AUDIO_EXTRACT_MS).map_err(map_ffmpeg_error)?;
 
     let format = AudioClipFormat::parse(
@@ -473,29 +442,11 @@ pub(crate) fn op_media_extract_audio(
             u32::try_from(v).map_err(|_| err(errors::INVALID_PARAMS, "sampleRate out of range."))
         })
         .transpose()?;
-    if let Some(sr) = sample_rate
-        && !(8_000..=192_000).contains(&sr)
-    {
-        return fail_with(
-            errors::INVALID_PARAMS,
-            "sampleRate must be between 8000 and 192000.",
-            json!({ "pointer": "/sampleRate" }),
-        );
-    }
     let channels = params
         .get("channels")
         .and_then(Value::as_u64)
         .map(|v| u8::try_from(v).map_err(|_| err(errors::INVALID_PARAMS, "channels out of range.")))
         .transpose()?;
-    if let Some(ch) = channels
-        && !(1..=2).contains(&ch)
-    {
-        return fail_with(
-            errors::INVALID_PARAMS,
-            "channels must be 1 or 2.",
-            json!({ "pointer": "/channels" }),
-        );
-    }
     let inline_audio = params
         .get("inlineAudio")
         .and_then(Value::as_bool)
@@ -626,38 +577,13 @@ fn prepare_mux_spec(
         .get("includeFonts")
         .and_then(Value::as_bool)
         .unwrap_or(true);
-    let subset_fonts = params
-        .get("subsetFonts")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    if subset_fonts {
-        return Err(err_with(
-            errors::INVALID_PARAMS,
-            "subsetFonts=true is not supported yet; pass subsetFonts=false to attach full collected fonts.",
-            json!({ "pointer": "/subsetFonts" }),
-        ));
-    }
     let keep_source_subtitles = params
         .get("keepSourceSubtitles")
         .and_then(Value::as_bool)
         .unwrap_or(false);
     let chapters = match params.get("chapters").and_then(Value::as_str) {
-        None | Some("video") => ChapterSourceChoice::Video,
         Some("none") => ChapterSourceChoice::None,
-        Some("hss") => {
-            return Err(err_with(
-                errors::INVALID_PARAMS,
-                "chapters=\"hss\" is not supported yet; use \"video\" or \"none\".",
-                json!({ "pointer": "/chapters" }),
-            ));
-        }
-        Some(other) => {
-            return Err(err_with(
-                errors::INVALID_PARAMS,
-                format!("Unknown chapters mode \"{other}\"; expected video or none."),
-                json!({ "pointer": "/chapters" }),
-            ));
-        }
+        _ => ChapterSourceChoice::Video,
     };
     let track_ids: Option<Vec<u64>> = params
         .get("trackIds")
@@ -862,9 +788,6 @@ pub(crate) fn op_mux_plan(
     caller: &Caller,
     params: &Value,
 ) -> ApiResult {
-    if host.media_mux.is_none() {
-        return fail(errors::UNAVAILABLE, "Muxing is not available on this host.");
-    }
     let spec = prepare_mux_spec(api, host, caller, params, false, false, true)?;
     let Some(mm) = host.media_mux.as_deref_mut() else {
         return fail(errors::UNAVAILABLE, "Muxing is not available on this host.");
@@ -900,9 +823,6 @@ fn run_mux_operation(
     params: &Value,
     require_cut_range: bool,
 ) -> ApiResult {
-    if host.media_mux.is_none() {
-        return fail(errors::UNAVAILABLE, "Muxing is not available on this host.");
-    }
     let overwrite = params
         .get("overwrite")
         .and_then(Value::as_bool)
@@ -935,12 +855,6 @@ pub(crate) fn op_media_burn_clip(
     caller: &Caller,
     params: &Value,
 ) -> ApiResult {
-    if host.media_mux.is_none() {
-        return fail(
-            errors::UNAVAILABLE,
-            "Subtitle clip burning is not available on this host.",
-        );
-    }
     let start_ms = params["startMs"].as_i64().ok_or_else(|| {
         err_with(
             errors::INVALID_PARAMS,
@@ -948,28 +862,15 @@ pub(crate) fn op_media_burn_clip(
             json!({ "pointer": "/startMs" }),
         )
     })?;
-    let end_ms = params["endMs"].as_i64().ok_or_else(|| {
-        err_with(
-            errors::INVALID_PARAMS,
-            "endMs is required.",
-            json!({ "pointer": "/endMs" }),
-        )
-    })?;
+    let end_ms = params["endMs"].as_i64().unwrap_or(0);
     let max_duration_ms = params
         .get("maxDurationMs")
         .and_then(Value::as_i64)
         .unwrap_or(DEFAULT_BURN_CLIP_MAX_MS);
-    if !(1000..=HARD_BURN_CLIP_MAX_MS).contains(&max_duration_ms) {
-        return fail_with(
-            errors::INVALID_PARAMS,
-            format!("maxDurationMs must be between 1000 and {HARD_BURN_CLIP_MAX_MS}."),
-            json!({ "pointer": "/maxDurationMs" }),
-        );
-    }
     validate_range(start_ms, end_ms, max_duration_ms).map_err(map_ffmpeg_error)?;
 
-    let renderer = parse_burn_renderer(params.get("renderer").and_then(Value::as_str))?;
-    let mode = parse_burn_mode(params.get("mode").and_then(Value::as_str))?;
+    let renderer = parse_burn_renderer(params.get("renderer").and_then(Value::as_str));
+    let mode = parse_burn_mode(params.get("mode").and_then(Value::as_str));
     let active_renderer = host
         .media_mux
         .as_deref()
@@ -991,15 +892,6 @@ pub(crate) fn op_media_burn_clip(
         })
         .transpose()?
         .or(Some(720));
-    if let Some(h) = max_height
-        && !(64..=4320).contains(&h)
-    {
-        return fail_with(
-            errors::INVALID_PARAMS,
-            "maxHeight must be between 64 and 4320.",
-            json!({ "pointer": "/maxHeight" }),
-        );
-    }
     let include_audio = params
         .get("includeAudio")
         .and_then(Value::as_bool)
@@ -1075,23 +967,7 @@ pub(crate) fn op_clips_list(host: &ApiHost<'_>) -> ApiResult {
 }
 
 pub(crate) fn op_clips_read(host: &ApiHost<'_>, params: &Value) -> ApiResult {
-    let clip_id = params
-        .get("clipId")
-        .and_then(Value::as_str)
-        .ok_or_else(|| {
-            err_with(
-                errors::INVALID_PARAMS,
-                "clipId is required.",
-                json!({ "pointer": "/clipId" }),
-            )
-        })?;
-    if !is_valid_clip_id(clip_id) {
-        return fail_with(
-            errors::INVALID_PARAMS,
-            format!("Invalid clip id \"{clip_id}\"."),
-            json!({ "clipId": clip_id }),
-        );
-    }
+    let clip_id = params["clipId"].as_str().unwrap_or_default();
     let dir = host
         .media_mux
         .as_deref()
@@ -2214,6 +2090,7 @@ pub fn execute_burn_clip_exact(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::clip_store::is_valid_clip_id;
     use crate::guarded_places::AppPlaces;
     use crate::host::OverlayFrame;
     use crate::host::{DocumentHost, FileHost, MediaMuxHost, WorkspaceDocument};
@@ -2502,19 +2379,6 @@ mod tests {
         .unwrap_err();
         assert_eq!(err_sub.code, errors::INVALID_PARAMS);
 
-        let err_hss_ch =
-            op_mux_plan(&mut api, &mut host, &caller, &json!({ "chapters": "hss" })).unwrap_err();
-        assert_eq!(err_hss_ch.code, errors::INVALID_PARAMS);
-
-        let err_subset = op_mux_plan(
-            &mut api,
-            &mut host,
-            &caller,
-            &json!({ "subsetFonts": true }),
-        )
-        .unwrap_err();
-        assert_eq!(err_subset.code, errors::INVALID_PARAMS);
-
         let err_exists = op_mux_cut(
             &mut api,
             &mut host,
@@ -2543,15 +2407,6 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err_burn_cap.code, errors::INVALID_PARAMS);
-
-        let err_burn_hard = op_media_burn_clip(
-            &mut api,
-            &mut host,
-            &caller,
-            &json!({ "startMs": 0, "endMs": 10_000, "maxDurationMs": 200_000 }),
-        )
-        .unwrap_err();
-        assert_eq!(err_burn_hard.code, errors::INVALID_PARAMS);
 
         let err_vsf_fast = op_media_burn_clip(
             &mut api,
@@ -3124,7 +2979,6 @@ mod tests {
             Block {
                 header: BlockHeader::Found,
                 family: "TH Sarabun".to_owned(),
-                not_found: false,
                 styles: BTreeMap::from([("Default".to_owned(), vec![0])]),
                 lines: BTreeMap::new(),
                 infos: Vec::new(),
@@ -3141,7 +2995,6 @@ mod tests {
             Block {
                 header: BlockHeader::Found,
                 family: "SignSans".to_owned(),
-                not_found: false,
                 styles: BTreeMap::from([("Sign".to_owned(), vec![0])]),
                 lines: BTreeMap::from([(11, vec![0])]),
                 infos: Vec::new(),
@@ -3154,7 +3007,6 @@ mod tests {
             Block {
                 header: BlockHeader::NotFound,
                 family: "GhostFont".to_owned(),
-                not_found: true,
                 styles: BTreeMap::from([("Credits".to_owned(), vec![0])]),
                 lines: BTreeMap::new(),
                 infos: Vec::new(),

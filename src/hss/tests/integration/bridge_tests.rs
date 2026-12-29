@@ -1,13 +1,12 @@
 use hikari_ass::load_ass;
 use hikari_hss::{
-    CompileOptions, HssBlock, HssDocumentSubtitleExt, HssId, KaraokeSources,
-    KaraokeSourcesSubtitleExt, LineStatus, NoopGeneratorProvider, TemplateBlock,
-    TemplateBlockSubtitleExt, TemplaterKind, ass_event_to_line, compile_to_ass,
-    generated_ass_line_from_line, line_to_ass_event, parse_hss,
+    CompileOptions, HssBlock, HssId, KaraokeSources, KaraokeSourcesSubtitleExt, LineStatus,
+    NoopGeneratorProvider, TemplateBlock, TemplateBlockSubtitleExt, TemplaterKind,
+    ass_event_to_line, compile_to_ass, generated_ass_line_from_line, line_to_ass_event, parse_hss,
 };
 use hikari_subtitle::{
     DocumentTime, Extradata, GroupMarker, IntField, Line, LineDetails, LineFields, LineId,
-    LineVisibility, Record, SourceSpan, SubtitleFormat, TimeField,
+    LineVisibility, SourceSpan, TimeField,
 };
 use std::path::PathBuf;
 
@@ -18,31 +17,12 @@ fn fixture_path(name: &str) -> PathBuf {
 }
 
 #[test]
-fn subtitle_parts_and_ass_compile_bridge_preserve_hss_data() {
-    let bytes = std::fs::read(fixture_path("valid-all-blocks.hss")).unwrap();
-    let doc = parse_hss(&bytes).document;
-    let (parts, id_map) = doc.to_subtitle_parts();
-    assert_eq!(parts.format, SubtitleFormat::Ass);
-    assert_eq!(parts.script_info(b"Title"), Some(b"Episode 4".as_slice()));
-    let styles: Vec<_> = parts
-        .sections
-        .iter()
-        .flat_map(|s| s.records.iter())
-        .filter_map(|r| match r {
-            Record::Style(st) => Some(st.name.as_slice()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(styles, vec![b"Default".as_slice()]);
-    let lines: Vec<_> = parts.lines().collect();
-    assert_eq!(lines.len(), 3);
-    assert_eq!(id_map.len(), 3);
-    assert_eq!(lines[1].actor.as_slice(), b"Hana");
-    assert!(!lines[0].comment);
-    assert!(lines[2].comment);
-    assert_eq!(id_map[0].1.as_str(), "k3m5x2qa");
-
-    let generated = generated_ass_line_from_line(lines[1]);
+fn generated_lines_and_ass_compile_bridge_preserve_hss_data() {
+    let generated = generated_ass_line_from_line(&Line {
+        style: b"Default".into(),
+        actor: b"Hana".to_vec(),
+        ..Line::default()
+    });
     assert_eq!(generated.actor, "Hana");
     assert_eq!(generated.style, "Default");
 

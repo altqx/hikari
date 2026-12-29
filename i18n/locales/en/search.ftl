@@ -192,8 +192,6 @@ search-failed-to-find-match-for = Could not match regular expression: { $arg1 }
 
 search-cannot-back-up = Cannot back up { $arg1 }.
 
-search-cannot-open-file = Cannot open file { $arg1 }.
-
 search-cannot-write-file-it-was = Cannot write { $arg1 }; file left unchanged.
 
 search-file-has-bytes-it-would-lose = Cannot replace in { $arg1 }: some bytes can’t be decoded and written back safely. File left unchanged.
@@ -201,5 +199,3 @@ search-file-has-bytes-it-would-lose = Cannot replace in { $arg1 }: some bytes ca
 search-file-saved-as-utf-8 = Saved { $arg1 } as UTF-8 because its original encoding can’t hold the new text.
 
 search-lines-locked = Skipped lines owned by a karaoke block in { $arg1 }: { $arg2 }
-
-search-could-not-be-restored-its = Could not restore { $arg1 }; its backup is in { $arg2 }.

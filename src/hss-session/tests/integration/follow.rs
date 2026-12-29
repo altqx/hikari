@@ -65,7 +65,6 @@ fn select(session: &mut DocumentSession, ids: &[&str]) -> Vec<LineId> {
     lines
 }
 
-/// Each effect and motion block of the saved file as `kind: texts of its Lines`.
 fn effects(session: &DocumentSession) -> Vec<String> {
     let saved = encode(session.document()).expect("saved").bytes;
     let read = parse_hss(&saved);

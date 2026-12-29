@@ -1001,72 +1001,8 @@ impl AgentPanelView {
         }
         res
     }
-
-    pub fn save_workflow_manager_form(
-        &mut self,
-        cx: &mut Context<Self>,
-    ) -> Result<WorkflowTemplate, String> {
-        let Some((view, handle)) = self.workflow_manager_dialog.as_ref() else {
-            return Err("workflow manager not open".to_owned());
-        };
-        if !handle.is_open(cx) {
-            return Err("workflow manager not open".to_owned());
-        }
-        view.clone().update(cx, |mgr, cx| mgr.save_form(cx))
-    }
-
-    pub fn duplicate_workflow_from_ui(
-        &mut self,
-        source_id: &str,
-        cx: &mut Context<Self>,
-    ) -> Result<WorkflowTemplate, String> {
-        if let Some((view, handle)) = self.workflow_manager_dialog.as_ref()
-            && handle.is_open(cx)
-        {
-            return view
-                .clone()
-                .update(cx, |mgr, cx| mgr.duplicate_workflow(source_id, cx));
-        }
-        let target_scope = self.default_custom_workflow_scope();
-        match self
-            .controller
-            .duplicate_workflow_template(source_id, target_scope)
-        {
-            Ok(copy) => {
-                push_toast("agent-workflows-duplicated-toast", cx);
-                cx.notify();
-                Ok(copy)
-            }
-            Err(err) => Err(err.to_string()),
-        }
-    }
-
-    pub fn delete_workflow_from_ui(
-        &mut self,
-        scope: WorkflowScope,
-        id: &str,
-        cx: &mut Context<Self>,
-    ) -> Result<(), String> {
-        if let Some((view, handle)) = self.workflow_manager_dialog.as_ref()
-            && handle.is_open(cx)
-        {
-            return view
-                .clone()
-                .update(cx, |mgr, cx| mgr.delete_workflow(scope, id, cx));
-        }
-        match self.controller.delete_workflow_template(scope, id) {
-            Ok(()) => {
-                push_toast("agent-workflows-deleted-toast", cx);
-                cx.notify();
-                Ok(())
-            }
-            Err(err) => Err(err.to_string()),
-        }
-    }
 }
 
-/// Renders the one-click studio workflow template launcher shown on the AI Panel empty state.
-/// Reads exclusively from the controller's in-memory cache (zero render-time disk I/O).
 pub(super) fn render_empty_state_workflows(
     panel: gpui::WeakEntity<AgentPanelView>,
     templates: &[WorkflowTemplate],

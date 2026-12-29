@@ -52,7 +52,6 @@ struct CrashUi {
 
 impl Global for CrashUi {}
 
-/// The crash monitor writes the record beside its dump. A dump of an older version has none yet.
 fn adopt_minidumps(crashes: &Path, version: &str) {
     let record = crashes.join(CRASH_RECORD_FILE);
     for dump in hikari_os_hooks::discover_pending_dumps(crashes) {
@@ -156,7 +155,6 @@ pub(super) fn attachments_folder(cx: &App) -> Option<PathBuf> {
         .then(|| cx.global::<CrashUi>().attachments.clone())
 }
 
-/// Runs `f` on the crash-report model, then puts whatever it copied on the clipboard.
 pub(super) fn with_reports<R>(
     cx: &mut App,
     f: impl FnOnce(&mut Reports, &mut dyn TelemetrySink) -> R,
@@ -377,7 +375,6 @@ fn freeze_recovered(record: CrashRecord, cx: &mut App) {
     );
 }
 
-/// Offers the report a crash or freeze left, once the main window shows; Qt's `crashReports.started`.
 pub(crate) fn started(cx: &mut App) {
     let Some(reports) = cx.try_global::<CrashUi>().map(|c| Rc::clone(&c.reports)) else {
         return;

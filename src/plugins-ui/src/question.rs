@@ -32,7 +32,6 @@ fn bullets(heading: String, items: &[String]) -> String {
     out
 }
 
-/// Where a reviewed plugin comes from.
 pub(crate) enum Origin {
     File,
     Folder(PathBuf),
@@ -42,15 +41,11 @@ pub(crate) enum Origin {
     },
 }
 
-/// What the user is asked before a reviewed package or folder is installed.
 pub(crate) struct InstallQuestion<'a> {
     pub review: &'a InstallReview,
-    /// The reviewed manifest in the user's language.
     pub manifest: &'a Manifest,
-    /// The manifest the user said yes to before.
     pub current: Option<&'a Manifest>,
     pub origin: &'a Origin,
-    /// It is the update that waits for the user.
     pub held: bool,
 }
 
@@ -221,7 +216,6 @@ impl InstallQuestion<'_> {
     }
 }
 
-/// Asks whether to uninstall a plugin, and to keep its data when `has_data`.
 pub(crate) fn uninstall_question(name: &str, has_data: bool, i18n: &I18n) -> MessageBoxSpec {
     let choice =
         |id: &str, label: &str, role| MessageChoice::new(id, say(i18n, label, &[]), role, false);
@@ -255,7 +249,6 @@ pub(crate) fn uninstall_question(name: &str, has_data: bool, i18n: &I18n) -> Mes
     }
 }
 
-/// Asks whether to stop running a dev plugin. `overridden` is the installed version that runs again.
 pub(crate) fn unload_question(
     name: &str,
     overridden: Option<&str>,

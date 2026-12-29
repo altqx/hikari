@@ -195,10 +195,6 @@ impl VcpkgPrefix {
         &self.prefix
     }
 
-    pub fn triplet(&self) -> &str {
-        &self.triplet
-    }
-
     pub fn include_dir(&self) -> PathBuf {
         self.prefix.join("include")
     }
@@ -733,7 +729,7 @@ mod tests {
             let resolved =
                 VcpkgPrefix::discover_from(os, arch, env_name, Some(&installed), None, None)
                     .expect("triplet discovery");
-            assert_eq!(resolved.triplet(), expected_triplet);
+            assert_eq!(resolved.triplet, expected_triplet);
             assert_eq!(resolved.prefix(), dir);
         }
 

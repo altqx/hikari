@@ -156,89 +156,86 @@ impl PluginHost for FakePlugins {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn ai_folder_links_count_as_the_file_behind_them() {
     let dir = TempDir::new("ai-link");
     let secret = dir.write(".env", "SECRET=3");
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(&secret, dir.path.join("readme.txt")).unwrap();
-        let mut api = Api::new();
-        let caller = Caller {
-            id: "ai".to_owned(),
-            reviewed: true,
-            project: dir.path.to_string_lossy().into_owned(),
-            ..Default::default()
-        };
-        let mut files = DiskFiles;
-        let mut settings = ExcludeSetting(json!(["drafts/"]));
-        let mut review = NamedInReview::default();
-        let mut host = ApiHost {
-            files: Some(&mut files),
-            settings: Some(&mut settings),
-            review: Some(&mut review),
-            ..Default::default()
-        };
-        dir.write("drafts/ep1.txt", "unfinished");
-        for path in ["readme.txt", "drafts/ep1.txt"] {
-            let err = api
-                .call(
-                    &mut host,
-                    &caller,
-                    "files.read",
-                    &json!({ "folder": "project", "path": path }),
-                )
-                .unwrap_err();
-            assert_eq!(err.code, errors::REFUSED, "{path}");
-            assert_eq!(err.data["reason"], "excluded", "{path}");
-        }
-        let listed = api
+    std::os::unix::fs::symlink(&secret, dir.path.join("readme.txt")).unwrap();
+    let mut api = Api::new();
+    let caller = Caller {
+        id: "ai".to_owned(),
+        reviewed: true,
+        project: dir.path.to_string_lossy().into_owned(),
+        ..Default::default()
+    };
+    let mut files = DiskFiles;
+    let mut settings = ExcludeSetting(json!(["drafts/"]));
+    let mut review = NamedInReview::default();
+    let mut host = ApiHost {
+        files: Some(&mut files),
+        settings: Some(&mut settings),
+        review: Some(&mut review),
+        ..Default::default()
+    };
+    dir.write("drafts/ep1.txt", "unfinished");
+    for path in ["readme.txt", "drafts/ep1.txt"] {
+        let err = api
             .call(
                 &mut host,
                 &caller,
-                "files.list",
-                &json!({ "folder": "project" }),
+                "files.read",
+                &json!({ "folder": "project", "path": path }),
             )
-            .unwrap();
-        assert_eq!(listed["entries"], json!([]));
+            .unwrap_err();
+        assert_eq!(err.code, errors::REFUSED, "{path}");
+        assert_eq!(err.data["reason"], "excluded", "{path}");
+    }
+    let listed = api
+        .call(
+            &mut host,
+            &caller,
+            "files.list",
+            &json!({ "folder": "project" }),
+        )
+        .unwrap();
+    assert_eq!(listed["entries"], json!([]));
 
-        dir.write("top.txt", "unfinished");
-        for (glob, path) in [("/drafts/", "drafts/ep1.txt"), ("**/top.txt", "top.txt")] {
-            let mut settings = ExcludeSetting(json!([glob]));
-            let mut host = ApiHost {
-                files: Some(&mut files),
-                settings: Some(&mut settings),
-                review: Some(&mut review),
-                ..Default::default()
-            };
-            let params = json!({ "folder": "project", "path": path });
-            let read = api.call(&mut host, &caller, "files.read", &params);
-            assert_eq!(read.unwrap_err().data["reason"], "excluded", "{glob}");
-        }
-
-        let mut settings = ExcludeSetting(json!(["drafts/"]));
+    dir.write("top.txt", "unfinished");
+    for (glob, path) in [("/drafts/", "drafts/ep1.txt"), ("**/top.txt", "top.txt")] {
+        let mut settings = ExcludeSetting(json!([glob]));
         let mut host = ApiHost {
             files: Some(&mut files),
             settings: Some(&mut settings),
             review: Some(&mut review),
             ..Default::default()
         };
-        let project = dir.write(".hikari/project.toml", "kept");
-        std::os::unix::fs::symlink(&project, dir.path.join("notes.txt")).unwrap();
-        api.call(
-            &mut host,
-            &caller,
-            "files.write",
-            &json!({ "folder": "project", "path": "notes.txt", "data": "changed" }),
-        )
-        .unwrap();
-        assert_eq!(
-            review.0,
-            [fs::canonicalize(&project).unwrap().to_string_lossy()]
-        );
-        assert_eq!(fs::read_to_string(&project).unwrap(), "kept");
+        let params = json!({ "folder": "project", "path": path });
+        let read = api.call(&mut host, &caller, "files.read", &params);
+        assert_eq!(read.unwrap_err().data["reason"], "excluded", "{glob}");
     }
-    let _ = secret;
+
+    let mut settings = ExcludeSetting(json!(["drafts/"]));
+    let mut host = ApiHost {
+        files: Some(&mut files),
+        settings: Some(&mut settings),
+        review: Some(&mut review),
+        ..Default::default()
+    };
+    let project = dir.write(".hikari/project.toml", "kept");
+    std::os::unix::fs::symlink(&project, dir.path.join("notes.txt")).unwrap();
+    api.call(
+        &mut host,
+        &caller,
+        "files.write",
+        &json!({ "folder": "project", "path": "notes.txt", "data": "changed" }),
+    )
+    .unwrap();
+    assert_eq!(
+        review.0,
+        [fs::canonicalize(&project).unwrap().to_string_lossy()]
+    );
+    assert_eq!(fs::read_to_string(&project).unwrap(), "kept");
 }
 
 #[cfg(unix)]
@@ -441,15 +438,14 @@ fn skills_reads_only_listed_files_and_stops_at_limit() {
     assert!(folder.read("big", "a-notes.md", 100).is_some());
 }
 
+#[cfg(unix)]
 #[test]
 fn skills_symlinks_are_not_followed() {
     let dir = TempDir::new("skills-symlink");
     dir.write("s/SKILL.md", "---\ndescription: ok\n---\n");
     let outside = dir.write("outside.txt", "secret");
-    #[cfg(unix)]
     std::os::unix::fs::symlink(&outside, dir.path.join("s/link.md")).unwrap();
     let folder = FolderSkills::new(dir.path.clone(), SkillOrigin::Mine);
     assert!(!folder.skills()[0].files.iter().any(|f| f == "link.md"));
     assert!(folder.read("s", "link.md", 100).is_none());
-    let _ = outside;
 }

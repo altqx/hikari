@@ -215,10 +215,8 @@ fn save_document_sync(
         save_as: plan.save_as,
         outcome,
         written_bytes: Some(bytes),
-        previous_bytes: None,
         active_line: plan.active_line,
         layout: plan.layout,
-        error: None,
     };
     vcx.update(|_, cx| {
         let ws = cx.global::<WorkspaceHandle>().0.clone();
@@ -275,7 +273,7 @@ fn draft_lines_show_live_in_the_grid(cx: &mut TestAppContext) {
 
     let (text_col, steps, revision) = vcx.update(|_, cx| {
         let grid = grid_panel.read(cx).grid().read(cx);
-        let col = grid.text_column().expect("text column");
+        let col = grid.layout.text_column_index().expect("text column");
         let ws = cx.global::<WorkspaceHandle>().0.read(cx);
         let session = ws.active_session(cx).expect("active session");
         assert_eq!(editor.read(cx).original_input().read(cx).content(), "first");

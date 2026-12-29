@@ -27,7 +27,6 @@ struct Questions {
 
 impl Global for Questions {}
 
-/// qt-final's `TranslationModeQuestion`, below the layout switcher.
 pub(crate) struct TranslationQuestion {
     anchor: Rc<Cell<Bounds<Pixels>>>,
     turn_on: FocusHandle,
@@ -37,8 +36,6 @@ pub(crate) struct TranslationQuestion {
     _workspace: Option<Subscription>,
 }
 
-/// Offers Translation mode for the file `shell` shows, unless it is on already or was declined
-/// before.
 pub(crate) fn ask_translation_mode(shell: WindowId, cx: &mut App) {
     let Some(questions) = cx.try_global::<Questions>() else {
         return;

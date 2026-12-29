@@ -112,7 +112,6 @@ fn tab_mark(focus: &FocusHandle, window: &Window, cx: &App) -> Option<bool> {
 
 pub(crate) type Activate = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// Whether Space is held on the control keyed by `key`; read it before drawing the pressed look.
 pub(crate) fn space_held(key: &ElementId, window: &mut Window, cx: &mut App) -> Entity<bool> {
     window.use_keyed_state(ElementId::from((key.clone(), "space")), cx, |_, _| false)
 }
@@ -145,8 +144,6 @@ fn plain_space(key: &str, modifiers: &gpui::Modifiers) -> bool {
     key == "space" && !modifiers.modified()
 }
 
-/// Qt's `AbstractButton` keys: pressed while Space is held, activated on release, and the
-/// key goes no further, so a panel's Space hotkey never sees it.
 pub(crate) fn space_activates(
     element: Stateful<Div>,
     held: Entity<bool>,
@@ -249,7 +246,6 @@ struct FocusedPushButtons(HashMap<WindowId, WeakFocusHandle>);
 
 impl Global for FocusedPushButtons {}
 
-/// Records `focus` as its window's focused push button when it has focus.
 pub(crate) fn note_push_button(focus: &FocusHandle, window: &Window, cx: &mut App) {
     if focus.is_focused(window) {
         let buttons = &mut cx.default_global::<FocusedPushButtons>().0;

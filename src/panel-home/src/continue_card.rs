@@ -29,8 +29,6 @@ pub enum ContinueAction {
     Always { label: String, command: BarCommand },
 }
 
-/// What qt-final's `HomeContinueCard` shows: a crash or restore offer, the project's last tabs,
-/// or the last session.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HomeContinue {
     pub shows: ContinueShows,

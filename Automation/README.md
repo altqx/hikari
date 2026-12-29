@@ -28,8 +28,8 @@ makes to the ones upstream has too, came from that package; the noteworthy ones:
 - `automation/include/aegisub/lfs.moon` wraps each `err_arg_to_multiple_return`
   implementation individually, because the `pairs` loop upstream uses does not
   survive on LuaJIT.
-- `automation/include/aegisub/re.moon` frees the match result buffer with
-  `ffi.C.free`, and keeps a 64-entry LRU cache of compiled regexes for the
+- `automation/include/aegisub/re.moon` reads matches and replacements from
+  reused buffers, and keeps a 64-entry LRU cache of compiled regexes for the
   module-level convenience wrappers (`re.sub`, `re.find`, `re.match`, etc.).
 - `automation/include/SubInspector/Inspector.moon` is 0.7.2, the last version
   that accepts the bundled 0.5.1 library, plus the `Kerning`, `Language`,
@@ -103,4 +103,6 @@ on Linux.
 ## Refreshing from upstream
 
 Bump a revision, copy the files in, and commit: there is no build-time fetching
-or patching to keep in step.
+or patching to keep in step. Leave out upstream's unit-test suites
+(`test.moon`, `test/`, `Tests.moon`): nothing here loads them, and packages ship
+this whole directory.

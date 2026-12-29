@@ -46,7 +46,6 @@ pub(crate) struct Area {
     pub(crate) typesetting_editor: Option<(f32, f32)>,
 }
 
-/// The Line editor's share of `room`, widened up to half of it for fields that need `wide`.
 pub(crate) fn typesetting_editor_width(room: f32, wide: f32) -> f32 {
     let share = (room * TYPESETTING_EDITOR_SHARE).round();
     share.max(wide.min((room * TYPESETTING_EDITOR_MOST).round()))

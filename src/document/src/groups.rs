@@ -87,20 +87,6 @@ pub fn group_breaks<L: LinePayload + std::ops::Deref<Target = Line>>(
     broken
 }
 
-/// A description's direct members and inner descriptions, in document order.
-pub fn group_members<L: LinePayload + std::ops::Deref<Target = Line>>(
-    document: &Document<L>,
-    description: LineId,
-) -> Vec<LineId> {
-    let mut out = Vec::new();
-    walk_groups(document, |line, enclosing| {
-        if enclosing.last().copied() == Some(Some(description)) {
-            out.push(line.id);
-        }
-    });
-    out
-}
-
 /// Every line inside a description's group at any depth, in document order.
 pub fn group_contents<L: LinePayload + std::ops::Deref<Target = Line>>(
     document: &Document<L>,

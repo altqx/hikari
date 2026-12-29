@@ -27,7 +27,6 @@ fn trusted_engine() -> GitEngine {
     engine
 }
 
-/// `hub.git`, and `mine` with one commit pushed to it.
 fn hub_and_mine(tmp: &TempDir, engine: &GitEngine) -> (PathBuf, PathBuf) {
     let (hub, mine) = (tmp.path.join("hub.git"), tmp.path.join("mine"));
     for folder in [&hub, &mine] {

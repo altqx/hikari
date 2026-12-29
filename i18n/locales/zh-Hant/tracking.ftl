@@ -138,8 +138,6 @@ tracking-open-tracking-data = 開啟追蹤資料
 
 tracking-tracking-data-txt = 追蹤資料 (*.txt)
 
-tracking-all-files = 所有檔案 (*)
-
 tracking-apply-motion-data = 套用動態資料
 
 tracking-motion-data = 動態資料

@@ -40,8 +40,6 @@ plugins-the-package-is-signed-by = 插件包的签名公钥未列在清单中。
 
 plugins-the-signature-doesn-t-match = 签名与插件包不匹配，文件可能已被篡改。
 
-plugins-the-signature-s-trusted-comment = 签名的受信任注释在签名后被修改。
-
 plugins-the-minisig-file-beside-the = 同目录的 .minisig 文件不是有效的 minisign 签名。
 
 plugins-full-trust-it-may-show = 完全信任：可在 HikariSub 内显示自定义网页面板。
@@ -84,23 +82,9 @@ plugins-the-package-is-larger-than = 插件包大于 1 MiB，智能体无法安�
 
 plugins-hikarisub-can-t-read = HikariSub 无法读取 { $arg1 }。
 
-plugins-there-is-no-user-folder = 没有可用于写入插件的用户文件夹。
-
-plugins-that-is-not-a-plugin = 不是有效的插件 ID。
-
-plugins-hikari-plugin-json-isn-t = hikari-plugin.json 无效：{ $arg1 }
-
-plugins-hikarisub-can-t-write = HikariSub 无法写入 { $arg1 }。
-
-plugins-plugins-are-not-available = 插件功能不可用。
-
 plugins-the-package-changed-after-the = 插件包在批准后发生了变化，安装已取消。
 
-plugins-the-plugin-changed-while-its = 下载更新期间插件状态发生了变化。
-
 plugins-this-package-is-not-an = 此插件包是“{ $arg1 }”，不是“{ $arg2 }”的更新。
-
-plugins-choose-a-plugin-package-first = 请先选择一个插件包。
 
 plugins-plugins = 插件
 
@@ -387,8 +371,6 @@ plugins-it-stopped-unexpectedly = 插件意外停止。
 
 plugins-it-was-force-stopped = 插件已被强制停止。
 
-plugins-can-t-start = 无法启动：{ $arg1 }
-
 plugins-its-nodes-can-t-run = 其节点无法运行：{ $arg1 }
 
 # $arg1: a node's id. $arg2: its code file in the plugin's folder. Shown inside "Its nodes can’t run: …".
@@ -404,8 +386,6 @@ plugins-failed = “{ $arg1 }”执行失败。
 plugins-its-handler-failed = 其 { $arg1 } 处理程序失败：{ $arg2 }
 
 plugins-the-plugin-stopped-unexpectedly-its = 插件意外停止，下次执行命令时会自动重启。
-
-plugins-force-stopped = 已强制停止。
 
 plugins-the-plugin-isn-t-running = 插件未在运行。
 
@@ -482,10 +462,6 @@ plugins-choose-folder = 选择文件夹…
 plugins-save-a-file = { $arg1 }：保存文件
 
 plugins-choose-a-file = { $arg1 }：选择文件
-
-plugins-all-files = 所有文件（*）
-
-plugins-hikarisub-closed-while-its-panel = 上次关闭 HikariSub 时其面板正处于打开状态，因此在你选择“重新加载”前，其面板将保持关闭。
 
 plugins-its-panel-couldn-t-load = 面板“{ $arg1 }”无法加载：{ $arg2 }
 
@@ -584,8 +560,6 @@ plugins-the-plugin-is-the-program = 此插件即外部程序 { $arg1 }，不适�
 
 plugins-offers-mcp-servers-in-settings = 在“设置 › AI”中提供 MCP 服务器（默认关闭，需手动启用）：{ $arg1 }
 
-plugins-text-71d2fba9 = { $arg1 }（{ $arg2 }）
-
 plugins-the-plugin-isn-t-on = 插件未启用。
 
 plugins-colour-theme = 配色主题：{ $arg1 }
@@ -641,8 +615,6 @@ plugins-unload-85f14665 = 卸载…
 
 plugins-its-manifest-now-says-the = 清单 ID 已更改为“{ $arg1 }”。请卸载后重新加载该文件夹。
 
-plugins-stopped-020af7ed = { $arg1 } 已停止：{ $arg2 }
-
 plugins-theme-gone = 来自 { $plugin } 的“{ $theme }”已不可用，已切换为 { $instead }。
 
 plugins-icon-theme-gone = 来自 { $plugin } 的图标“{ $theme }”已不可用，已恢复 HikariSub 默认图标。
@@ -656,8 +628,6 @@ plugins-copy-192718eb = { $arg1 } 副本
 
 plugins-can-t-write-the-theme = 无法将主题插件写入 { $arg1 }。
 
-plugins-takes-text = “{ $arg1 }”需要传入文本
-
 plugins-no-system-keychain-to-keep = 没有可用的系统钥匙串来保存它
 
 plugins-couldn-t-keep-in-the = 无法将“{ $arg1 }”保存到系统钥匙串
@@ -668,11 +638,7 @@ plugins-webview-restart-xwayland = 在 XWayland 下重启
 
 plugins-webview-disabled-almalinux9 = AlmaLinux 9 上已禁用网页视图面板。
 
-plugins-settings-ellipsis = 设置…
-
 plugins-built-in-since = 自 { $version } 起内置
-
-plugins-node-plugin-turned-off = 插件 { $name }（{ $id }）已停用
 
 plugins-made-for-an-older-hikarisub = 面向旧版 HikariSub 构建，与当前版本不兼容。请安装更新版本。
 

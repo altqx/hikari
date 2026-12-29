@@ -116,20 +116,8 @@ impl SwarmBoardView {
         self.worker_filter.as_deref()
     }
 
-    pub fn channel_filter(&self) -> Option<&str> {
-        self.channel_filter.as_deref()
-    }
-
-    pub fn steer_target(&self) -> Option<&str> {
-        self.steer_target.as_deref()
-    }
-
     pub fn visible_messages(&self) -> &[BoardMessage] {
         &self.shown_messages
-    }
-
-    pub fn list_item_count(&self) -> usize {
-        self.list.item_count()
     }
 
     pub fn set_worker_filter(&mut self, worker: Option<String>, cx: &mut Context<Self>) {

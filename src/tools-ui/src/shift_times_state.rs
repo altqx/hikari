@@ -35,8 +35,6 @@ impl ShiftSettingsSource for StoredSettings<'_> {
     }
 }
 
-/// One shell window's Shift times and Timing postprocessor values and presets, kept in the
-/// user's settings and the window's Project.
 pub struct ShiftTimesStateEntity {
     window: WindowId,
     settings: Entity<SettingsEntity>,
@@ -49,7 +47,6 @@ struct ShiftTimesStates(HashMap<WindowId, Entity<ShiftTimesStateEntity>>);
 
 impl Global for ShiftTimesStates {}
 
-/// The state `window`'s panels and hotkeys share; `None` before the settings are installed.
 pub fn shift_times_state(window: WindowId, cx: &mut App) -> Option<Entity<ShiftTimesStateEntity>> {
     if let Some(state) = cx
         .try_global::<ShiftTimesStates>()
@@ -113,7 +110,6 @@ impl ShiftTimesStateEntity {
         &self.state
     }
 
-    /// Changes the state and saves it.
     pub fn change<R>(
         &mut self,
         cx: &mut Context<Self>,
@@ -125,7 +121,6 @@ impl ShiftTimesStateEntity {
         result
     }
 
-    /// The values a run of `tool` uses.
     pub fn run_settings(&self, tool: ShiftTool, cx: &App) -> ShiftTimesSettings {
         ShiftTimesSettings {
             time_per_character: self
@@ -182,7 +177,6 @@ pub(crate) struct AudioMarks(HashMap<WindowId, i32>);
 
 impl Global for AudioMarks {}
 
-/// The mark of `window`'s Audio panel in milliseconds.
 pub(crate) fn audio_mark(window: WindowId, cx: &App) -> Option<i32> {
     cx.try_global::<AudioMarks>()?.0.get(&window).copied()
 }
@@ -199,7 +193,6 @@ pub fn set_audio_mark(window: WindowId, mark: Option<i32>, cx: &mut App) {
     };
 }
 
-/// Where a run of Shift times moves the active line to, when it moves to the video or the mark.
 pub fn shift_target(window: WindowId, cx: &mut App) -> Option<i32> {
     let settings = run_settings(ShiftTool::Shift, window, cx);
     with_shift_context(window, cx, |context, _| {
@@ -276,7 +269,6 @@ fn failure_text(failure: ShiftFailure, cx: &App) -> SharedString {
     text(key, cx)
 }
 
-/// What a run of `tool` on the active document would change, or the reason it can't run.
 pub fn preview_shift(
     tool: ShiftTool,
     window: WindowId,
@@ -296,8 +288,6 @@ pub fn preview_shift(
     })
 }
 
-/// Runs `tool` on the active document's shown lines as one undo step, or not at all when no line
-/// would change.
 pub fn run_shift(
     tool: ShiftTool,
     window: WindowId,

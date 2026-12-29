@@ -17,7 +17,6 @@ use hikari_shell::{I18nHandle, LogSeverity, PanelRegistrationStore, log_notice};
 
 use crate::panels::show_panel;
 
-/// Registers the Node effects panels and points the controller at the user's graph library.
 pub(crate) fn install_node_effects(cx: &mut App, user_folder: Option<&Path>) {
     cx.update_global::<PanelRegistrationStore, _>(|panels, _| {
         panels.register(NodeGraphRegistration);
@@ -67,7 +66,6 @@ fn log_blocked_nodes(plugin: &BlockedNodePlugin, cx: &mut App) {
     log_notice(cx, LogSeverity::Error, plugin.plugin_name.clone(), text);
 }
 
-/// The window's side of Node effects mode: the mode bar and the panels it asks for.
 pub(crate) struct NodeModeHost {
     bar: Entity<NodeModeBarView>,
     effects: Entity<NodeEffects>,
@@ -108,7 +106,6 @@ impl NodeModeHost {
         }
     }
 
-    /// The mode bar while Node effects mode is on, for the window to put above the docks.
     pub(crate) fn mode_bar(&self, cx: &App) -> Option<impl IntoElement + use<>> {
         self.effects.read(cx).mode_on().then(|| self.bar.clone())
     }

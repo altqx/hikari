@@ -168,7 +168,6 @@ fn change_from(installed: Option<&InstalledPlugin>, version: &str) -> Change {
 
 static REGISTRY_CHANGES: Mutex<()> = Mutex::new(());
 
-/// Keeps other changes to `plugins.json` out from reading it until the new text is saved.
 fn changing_registry() -> MutexGuard<'static, ()> {
     REGISTRY_CHANGES
         .lock()

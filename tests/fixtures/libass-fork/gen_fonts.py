@@ -6,7 +6,6 @@ usage: gen_fonts.py [output-dir]
 import os
 import sys
 
-from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
 from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.ttLib.tables._c_m_a_p import CmapSubtable
@@ -23,21 +22,13 @@ def rect(pen, x0, y0, x1, y1):
     pen.closePath()
 
 
-def bits_glyph(code, mark=False):
+def bits_glyph(code):
     pen = TTGlyphPen(None)
-    if mark:
-        x, y, s = -ADVANCE + 80, 760, 50
-        rect(pen, x, y, x + 4 * s, y + 12)
-        for i in range(8):
-            if code >> i & 1:
-                cx, cy = x + (i % 4) * s, y + 20 + (i // 4) * s
-                rect(pen, cx, cy, cx + s - 10, cy + s - 10)
-    else:
-        rect(pen, 50, 0, ADVANCE - 50, 60)
-        for i in range(12):
-            if code >> i & 1:
-                cx, cy = 50 + (i % 4) * 150, 100 + (i // 4) * 150
-                rect(pen, cx, cy, cx + 120, cy + 120)
+    rect(pen, 50, 0, ADVANCE - 50, 60)
+    for i in range(12):
+        if code >> i & 1:
+            cx, cy = 50 + (i % 4) * 150, 100 + (i // 4) * 150
+            rect(pen, cx, cy, cx + 120, cy + 120)
     return pen.glyph()
 
 
@@ -45,7 +36,7 @@ def empty_glyph():
     return TTGlyphPen(None).glyph()
 
 
-def build(path, family, glyphs, cmaps, advances, fea=None, os2=None, panose_family=2):
+def build(path, family, glyphs, cmaps, os2=None, panose_family=2):
     order = ['.notdef'] + [g for g in glyphs if g != '.notdef']
     fb = FontBuilder(UPEM, isTTF=True)
     fb.setupGlyphOrder(order)
@@ -54,7 +45,7 @@ def build(path, family, glyphs, cmaps, advances, fea=None, os2=None, panose_fami
     allg = dict(glyphs)
     allg['.notdef'] = empty_glyph()
     fb.setupGlyf(allg)
-    fb.setupHorizontalMetrics({g: (advances.get(g, ADVANCE), 0) for g in order})
+    fb.setupHorizontalMetrics({g: (ADVANCE, 0) for g in order})
     fb.setupHorizontalHeader(ascent=900, descent=-200)
     fb.setupNameTable({
         'familyName': family,
@@ -76,8 +67,6 @@ def build(path, family, glyphs, cmaps, advances, fea=None, os2=None, panose_fami
         st.cmap = mapping
         tables.append(st)
     fb.font['cmap'].tables = tables
-    if fea:
-        addOpenTypeFeaturesFromString(fb.font, fea)
     fb.save(path)
 
 
@@ -90,39 +79,13 @@ def main():
     os.environ.setdefault('SOURCE_DATE_EPOCH', '1767225600')
     out = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.abspath(__file__))
 
-    marks = [0x0300, 0x0301, 0x0302, 0x0303, 0x0308]
-    codes = list(range(0x20, 0x7F)) + [0xA0, 0x0600, 0x06DD] + list(range(0x0660, 0x066A)) + marks
-    glyphs = {gname(c): bits_glyph(c, c in marks) for c in codes}
-    advances = {gname(c): 0 for c in marks}
-    mapping = {c: gname(c) for c in codes}
-    build(os.path.join(out, 'forktest-bits.ttf'), 'ForkTest Bits', glyphs,
-          [(0, 3, 4, mapping), (3, 1, 4, mapping)], advances)
-
-    emoji = [0x1F468, 0x1F469, 0x1F467, 0x1F3FB, 0x1F1EF, 0x1F1F5, 0x1F1FA, 0x1F1F8]
-    glyphs = {gname(c): bits_glyph(c) for c in emoji}
-    glyphs.update({gname(0x200D): empty_glyph(), gname(0xFE0F): empty_glyph(),
-                   'family': bits_glyph(0xFA1), 'flag_JP': bits_glyph(0xF1A),
-                   'flag_US': bits_glyph(0xF5A)})
-    advances = {gname(0x200D): 0, gname(0xFE0F): 0}
-    mapping = {c: gname(c) for c in emoji + [0x200D, 0xFE0F]}
-    fea = """
-languagesystem DFLT dflt;
-feature ccmp {
-    sub u1F468 u200D u1F469 u200D u1F467 by family;
-    sub u1F1EF u1F1F5 by flag_JP;
-    sub u1F1FA u1F1F8 by flag_US;
-} ccmp;
-"""
-    build(os.path.join(out, 'forktest-emoji.ttf'), 'ForkTest Emoji', glyphs,
-          [(0, 4, 12, mapping), (3, 10, 12, mapping)], advances, fea=fea)
-
     for name, family, base, panose in [('symf020', 'ForkTest SymF020', 0xF000, 5),
                                        ('symf120', 'ForkTest SymF120', 0xF100, 5),
                                        ('sym0020', 'ForkTest Sym0020', 0x0000, 5)]:
         glyphs = {'s%02X' % c: bits_glyph(0x800 | c) for c in range(0x20, 0x7F)}
         mapping = {base + c: 's%02X' % c for c in range(0x20, 0x7F)}
         build(os.path.join(out, 'forktest-%s.ttf' % name), family, glyphs,
-              [(3, 0, 4, mapping)], {}, panose_family=panose,
+              [(3, 0, 4, mapping)], panose_family=panose,
               os2={'fsSelection': 0x00, 'ulCodePageRange1': 1 << 31})
 
     pua = {0x0627: 0xF141, 0x0628: 0xF14A, 0x0633: 0xF162, 0x0644: 0xF17C, 0x0645: 0xF17E}
@@ -132,14 +95,14 @@ feature ccmp {
     mapping[0xF120] = 'space'
     # Only (3,1): libass keeps the last successful lookup's charmap and never remaps a (0,3) one.
     build(os.path.join(out, 'forktest-arabic.ttf'), 'ForkTest Arabic', glyphs,
-          [(3, 1, 4, mapping)], {},
+          [(3, 1, 4, mapping)],
           os2={'fsSelection': (178 << 8) | 0x40})
 
     hebrew = [0x20, 0x21, 0x05D0, 0x05D1, 0x05D2]
     glyphs = {gname(c): bits_glyph(c) for c in hebrew}
     mapping = {c: gname(c) for c in hebrew}
     build(os.path.join(out, 'forktest-hebrew.ttf'), 'ForkTest Hebrew', glyphs,
-          [(0, 3, 4, mapping), (3, 1, 4, mapping)], {})
+          [(0, 3, 4, mapping), (3, 1, 4, mapping)])
 
 
 if __name__ == '__main__':

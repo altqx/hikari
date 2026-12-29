@@ -182,52 +182,21 @@ fn translate_ecma_pattern(pattern: &str) -> Result<String, String> {
                         i += 2;
                     }
                 }
-                b'w' => {
-                    if in_class {
-                        out.push_str("A-Za-z0-9_");
-                    } else {
-                        out.push_str("[A-Za-z0-9_]");
-                    }
-                    i += 2;
-                }
-                b'W' => {
-                    if in_class {
-                        out.push_str("\\W");
-                    } else {
-                        out.push_str("[^A-Za-z0-9_]");
-                    }
-                    i += 2;
-                }
-                b'd' => {
-                    if in_class {
-                        out.push_str("0-9");
-                    } else {
-                        out.push_str("[0-9]");
-                    }
-                    i += 2;
-                }
-                b'D' => {
-                    if in_class {
-                        out.push_str("\\D");
-                    } else {
-                        out.push_str("[^0-9]");
-                    }
-                    i += 2;
-                }
-                b's' => {
-                    if in_class {
-                        out.push_str(" \\t\\r\\n\\x0B\\x0C");
-                    } else {
-                        out.push_str("[ \\t\\r\\n\\x0B\\x0C]");
-                    }
-                    i += 2;
-                }
-                b'S' => {
-                    if in_class {
-                        out.push_str("\\S");
-                    } else {
-                        out.push_str("[^ \\t\\r\\n\\x0B\\x0C]");
-                    }
+                b'w' | b'W' | b'd' | b'D' | b's' | b'S' => {
+                    out.push_str(match (next, in_class) {
+                        (b'w', true) => "A-Za-z0-9_",
+                        (b'w', false) => "[A-Za-z0-9_]",
+                        (b'W', true) => "\\W",
+                        (b'W', false) => "[^A-Za-z0-9_]",
+                        (b'd', true) => "0-9",
+                        (b'd', false) => "[0-9]",
+                        (b'D', true) => "\\D",
+                        (b'D', false) => "[^0-9]",
+                        (b's', true) => " \\t\\r\\n\\x0B\\x0C",
+                        (b's', false) => "[ \\t\\r\\n\\x0B\\x0C]",
+                        (_, true) => "\\S",
+                        (_, false) => "[^ \\t\\r\\n\\x0B\\x0C]",
+                    });
                     i += 2;
                 }
                 _ => {

@@ -54,7 +54,7 @@ fn checks_grammar(dock: &DockWorkspace, cx: &App) -> bool {
 mod tests {
     use super::super::PANEL_ORDER;
     use super::*;
-    use hikari_shell::{GuideSurface, guide_links};
+    use hikari_shell::{GUIDE_LINKS, GuideSurface};
 
     #[test]
     fn every_panel_page_of_the_guide_opens_from_its_panel() {
@@ -63,7 +63,7 @@ mod tests {
             .map(|panel| guide_page_id(panel, false))
             .chain([guide_page_id(ids::SPELLCHECKER, true)])
             .collect();
-        let unreachable: Vec<&str> = guide_links()
+        let unreachable: Vec<&str> = GUIDE_LINKS
             .iter()
             .filter(|link| link.kind == GuideSurface::Panel && !link.id.starts_with("Video."))
             .map(|link| link.id)

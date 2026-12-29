@@ -104,7 +104,6 @@ struct SkillGroup {
     rows: Vec<SkillRow>,
 }
 
-/// The skills this window's threads get, and the folders they come from.
 #[derive(Default)]
 pub(super) struct SkillsList {
     mine: Option<PathBuf>,

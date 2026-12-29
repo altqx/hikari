@@ -58,12 +58,6 @@ time-shift-shift = Shift
 
 time-shift-apply = Apply
 
-time-shift-apply-to-line-s =
-    { $count ->
-        [one] Apply to { $count } line
-       *[other] Apply to { $count } lines
-    }
-
 time-shift-shift-line-s =
     { $count ->
         [one] Shift { $count } line
@@ -186,15 +180,7 @@ time-shift-after = after
 
 time-shift-start-within = Start within
 
-time-shift-start-within-before = Start within, before
-
-time-shift-start-within-after = Start within, after
-
 time-shift-end-within = End within
-
-time-shift-end-within-before = End within, before
-
-time-shift-end-within-after = End within, after
 
 time-shift-needs-keyframes = Needs keyframes.
 

@@ -10,14 +10,6 @@ tabs-close-e51898a3 = 關閉 { $arg1 }
 
 tabs-open-new-tab = 開啟新分頁
 
-tabs-subtitles = 字幕
-
-tabs-video = 影片
-
-tabs-audio = 音訊
-
-tabs-keyframes = 關鍵影格
-
 tabs-new-tab = 新分頁
 
 tabs-save = 儲存

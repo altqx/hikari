@@ -23,9 +23,7 @@ use crate::build::{
     format_built_line_with_moves, group_pieces, place_typesetting_line, port_type_to_protocol,
     to_centiseconds_ms,
 };
-use crate::catalogue::{
-    PluginNodesHeld, PortType, field_spec, node_spec, plugin_node, plugin_of_node_type,
-};
+use crate::catalogue::{PluginNodesHeld, PortType, plugin_node, plugin_of_node_type};
 use crate::graph::{
     GraphNode, GraphProblem, GraphTarget, NodeGraph, NodePorts, document_graphs, flatten_graph,
     generated_effect, graph_name_of, is_generated_by, is_graph_name, node_field, node_ports,
@@ -123,7 +121,6 @@ fn number_from(index: i32) -> usize {
     usize::try_from(index).unwrap_or_default()
 }
 
-/// The nodes that add a loop to each element of `emit`, the outer one first.
 fn loop_nodes(c: &Compiled, emit: usize) -> Vec<String> {
     let mut nodes = Vec::new();
     let mut at = emit;
@@ -194,7 +191,6 @@ impl NodeEffectCache {
         self.len() == 0
     }
 
-    /// Past the limit, drops what `run` of the graph `name` didn't use.
     fn drop_unused(&self, name: &str, run: u64) {
         let Ok(mut cached) = self.lines.lock() else {
             return;
@@ -741,12 +737,9 @@ pub(crate) fn compile(flat: NodeGraph, images: ImageLoading<'_>) -> Compiled {
 
         let mut input_index = BTreeMap::new();
         let mut inputs = Vec::with_capacity(ports.inputs.len());
-        let spec = node_spec(&g.node_type);
         for (i, p) in ports.inputs.iter().enumerate() {
             input_index.insert(p.name.clone(), i);
             let field_val = node_field(g, &p.name);
-            let _has_field = spec.as_ref().and_then(|s| field_spec(s, &p.name)).is_some()
-                && !field_val.is_null();
             inputs.push(CInput {
                 node: UNWIRED,
                 port: 0,
@@ -1683,59 +1676,6 @@ struct Evaluator<'a, 'b> {
 }
 
 impl<'a, 'b> Evaluator<'a, 'b> {
-    #[allow(clippy::too_many_arguments)]
-    fn new(
-        c: &'a Compiled,
-        line: &'a LaidLine,
-        name: &'a str,
-        seed: i64,
-        lua: Option<&'a dyn LuaNodeExecutor>,
-        audio: Option<&'a dyn AudioPeaksPort>,
-        glyphs: Option<&'a dyn GlyphOutlinePort>,
-        extents_mutex: &'a Mutex<ExtentsCache<'b>>,
-        play_res_x: f64,
-        play_res_y: f64,
-        x_factor: f64,
-        stop: Option<&'a AtomicBool>,
-        lua_stopped: &'a AtomicBool,
-        initial_problems: Vec<NodeEffectProblem>,
-        trace: Option<&'a mut NodeValueTrace>,
-    ) -> Self {
-        Self {
-            c,
-            line,
-            name,
-            seed,
-            line_seed: None,
-            seed_offset: 0,
-            seed_scope: None,
-            seed_per: String::new(),
-            lua,
-            audio,
-            glyphs,
-            extents_mutex,
-            play_res_x,
-            play_res_y,
-            x_factor,
-            stop,
-            lua_stopped,
-            problems: RunProblems {
-                out: initial_problems,
-                reported: 0,
-                line: line.macro_line.id,
-            },
-            trace,
-            line_memo: vec![None; c.slots],
-            timed: Vec::new(),
-            built: Vec::new(),
-            outlines: BTreeMap::new(),
-            active_piece_move: None,
-            move_lua_paths: BTreeMap::new(),
-            piece_index: 0,
-            traced: BTreeMap::new(),
-        }
-    }
-
     fn seed_ctx(&self) -> SeedContext<'_> {
         SeedContext {
             seed_offset: self.seed_offset,
@@ -2501,7 +2441,6 @@ impl<'a, 'b> Evaluator<'a, 'b> {
         }
     }
 
-    /// The node that made the longest traced drawing of a Line of `size` bytes, if such drawings are most of it.
     fn drawing_maker(&self, e: &Element, memo: &Memo, size: usize) -> Option<usize> {
         let levels = e.loops.iter().filter_map(|l| {
             let is_levels = self.c.nodes[l.node].kind == Kind::TextureLevels;
@@ -3396,30 +3335,11 @@ impl<'a, 'b> Evaluator<'a, 'b> {
                             } else if let Some(a) = row.value.as_array()
                                 && a.len() >= 4
                             {
-                                out.push_str(&format!(
-                                    "\\{}({},{},{},{})",
-                                    row.tag,
-                                    format_tag_value(
-                                        &row.tag,
-                                        a[0].as_f64().unwrap_or(0.0),
-                                        precision
-                                    ),
-                                    format_tag_value(
-                                        &row.tag,
-                                        a[1].as_f64().unwrap_or(0.0),
-                                        precision
-                                    ),
-                                    format_tag_value(
-                                        &row.tag,
-                                        a[2].as_f64().unwrap_or(0.0),
-                                        precision
-                                    ),
-                                    format_tag_value(
-                                        &row.tag,
-                                        a[3].as_f64().unwrap_or(0.0),
-                                        precision
-                                    ),
-                                ));
+                                let sides = [0, 1, 2, 3].map(|i| {
+                                    let side = a[i].as_f64().unwrap_or(0.0);
+                                    format_tag_value(&row.tag, side, precision)
+                                });
+                                out.push_str(&format!("\\{}({})", row.tag, sides.join(",")));
                             }
                         }
                         TagValueKind::Fade7 => {
@@ -4012,8 +3932,7 @@ impl<'a, 'b> Evaluator<'a, 'b> {
                     &tags,
                     &mode,
                     self.line,
-                    None,
-                    Some(self.extents_mutex),
+                    self.extents_mutex,
                     self.play_res_x,
                     self.play_res_y,
                     self.x_factor,
@@ -4533,25 +4452,40 @@ pub fn run_node_effect(
         } else {
             None
         };
-        let mut eval = Evaluator::new(
-            &compiled,
-            &lines[i],
+        let line_seed = options.line_seeds.get(&lines[i].macro_line.id).copied();
+        let mut eval = Evaluator {
+            c: &compiled,
+            line: &lines[i],
             name,
-            graph.seed,
-            options.lua,
-            audio_port,
-            options.glyphs,
-            &extents_mutex,
+            seed: graph.seed,
+            line_seed,
+            seed_offset: 0,
+            seed_scope: None,
+            seed_per: String::new(),
+            lua: options.lua,
+            audio: audio_port,
+            glyphs: options.glyphs,
+            extents_mutex: &extents_mutex,
             play_res_x,
             play_res_y,
             x_factor,
-            stop_flag,
-            &lua_stopped,
-            init_probs,
-            line_trace.as_deref_mut(),
-        );
-        let line_seed = options.line_seeds.get(&lines[i].macro_line.id).copied();
-        eval.line_seed = line_seed;
+            stop: stop_flag,
+            lua_stopped: &lua_stopped,
+            problems: RunProblems {
+                out: init_probs,
+                reported: 0,
+                line: lines[i].macro_line.id,
+            },
+            trace: line_trace.as_deref_mut(),
+            line_memo: vec![None; compiled.slots],
+            timed: Vec::new(),
+            built: Vec::new(),
+            outlines: BTreeMap::new(),
+            active_piece_move: None,
+            move_lua_paths: BTreeMap::new(),
+            piece_index: 0,
+            traced: BTreeMap::new(),
+        };
         let mut generated = Vec::new();
         for k in 0..compiled.emits.len() {
             if lua_stopped.load(Ordering::SeqCst) {

@@ -557,13 +557,6 @@ pub(crate) fn op_video_colours(host: &mut ApiHost<'_>, params: &Value) -> ApiRes
         .and_then(Value::as_u64)
         .unwrap_or_else(|| media.frame_shown());
     let raw_radius = params.get("radius").and_then(Value::as_i64).unwrap_or(0);
-    if raw_radius < 0 {
-        return fail_with(
-            errors::INVALID_PARAMS,
-            "Parameter /radius: must not be negative.",
-            json!({ "pointer": "/radius" }),
-        );
-    }
     let radius = i32::try_from(raw_radius).unwrap_or(i32::MAX);
     let subtitles = params
         .get("subtitles")

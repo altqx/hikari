@@ -4,13 +4,11 @@ use crate::providers::{
     preset_from_id, preset_id, searches_natively, wire_id,
 };
 use crate::signin::{AiSignIn, openable};
-use crate::updater::{AgentCompat as SidecarAgentCompat, SidecarDownloadError, SidecarRollback};
+use crate::updater::{AgentCompat as SidecarAgentCompat, SidecarDownloadError};
 use antigravity::GoogleSignIn;
 use external_agents::{AgentEntry, CustomProgram, new_agent_entries};
-use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
-use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -38,10 +36,6 @@ pub fn gemini_keys_url() -> &'static str {
 
 pub fn open_router_keys_url() -> &'static str {
     "https://openrouter.ai/settings/keys"
-}
-
-pub fn whats_new_url() -> &'static str {
-    "https://github.com/altqx/hikari/releases/tag/ai-channel"
 }
 
 pub fn search_keys_url(service: SearchService) -> &'static str {
@@ -152,20 +146,6 @@ pub struct DownloadState {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ComponentsState {
-    pub installed: bool,
-    pub version: String,
-    pub available: String,
-    pub available_bytes: u64,
-    pub newer_needs_app: bool,
-    pub staged: String,
-    pub state: String,
-    pub error: String,
-    pub auto_update_off_by_policy: bool,
-    pub rollback: Option<SidecarRollback>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SearchState {
     pub service: String,
     pub has_key: bool,
@@ -197,8 +177,6 @@ struct Inner {
     draft_generation: u64,
     draft_installs: bool,
     component_missing: bool,
-    component_state: String,
-    component_error: String,
     codex: CodexState,
     codex_run: u64,
     google: GoogleSignIn,
@@ -232,8 +210,6 @@ impl AiSettingsController {
                 draft_generation: 0,
                 draft_installs: false,
                 component_missing: false,
-                component_state: String::new(),
-                component_error: String::new(),
                 codex: CodexState {
                     browser_available: true,
                     ..CodexState::default()
@@ -475,56 +451,6 @@ impl AiSettingsController {
         }
     }
 
-    pub fn components(&self) -> ComponentsState {
-        let st = self.inner.lock().expect("settings ctrl");
-        let off_policy = self.features.auto_update_off_by_policy();
-        if let Some(ref local) = self.features.ports().local_sidecar {
-            return ComponentsState {
-                installed: true,
-                version: local.version.clone(),
-                auto_update_off_by_policy: off_policy,
-                ..ComponentsState::default()
-            };
-        }
-        let Some(updater) = self.features.updater() else {
-            return ComponentsState {
-                auto_update_off_by_policy: off_policy,
-                ..ComponentsState::default()
-            };
-        };
-        let u = updater.lock().expect("updater");
-        let cur = u.current();
-        let staged = u.staged();
-        ComponentsState {
-            installed: cur.is_some(),
-            version: cur.map(|c| c.version).unwrap_or_default(),
-            available: u.available().to_owned(),
-            available_bytes: u.available_bytes(),
-            newer_needs_app: u.newer_needs_app(),
-            staged: staged.map(|s| s.version).unwrap_or_default(),
-            state: st.component_state.clone(),
-            error: st.component_error.clone(),
-            auto_update_off_by_policy: off_policy,
-            rollback: u.rollback().cloned(),
-        }
-    }
-
-    pub fn check_components(&self) -> Result<Option<String>, String> {
-        self.features.request_check();
-        Ok(None)
-    }
-
-    pub fn update_components(&self) -> Result<Option<String>, String> {
-        self.features.request_update();
-        Ok(None)
-    }
-
-    pub fn dismiss_component_notice(&self) {
-        if let Some(updater) = self.features.updater() {
-            updater.lock().expect("updater").set_rollback(None);
-        }
-    }
-
     pub fn open_sign_in_page(&self) -> Option<Url> {
         let (url, open_cb) = {
             let st = self.inner.lock().expect("settings ctrl");
@@ -559,39 +485,4 @@ impl AiSettingsController {
         }
         self.emit();
     }
-}
-
-/// Runs a sign-in flow asynchronously on a background thread so UI callers never block.
-pub fn spawn_background<F: FnOnce() + Send + 'static>(f: F) -> thread::JoinHandle<()> {
-    thread::spawn(f)
-}
-
-/// Formats a `Value` representation of [`AiSettingsController::providers`] for UI snapshots.
-pub fn providers_json_snapshot(rows: &[ProviderRow]) -> Value {
-    Value::Array(
-        rows.iter()
-            .map(|r| {
-                json!({
-                    "id": r.id,
-                    "preset": r.preset,
-                    "name": r.name,
-                    "baseUrl": r.base_url,
-                    "wire": r.wire,
-                    "needsKey": r.needs_key,
-                    "signedIn": r.signed_in,
-                    "modelCount": r.model_count,
-                    "searchesOnItsOwn": r.searches_on_its_own,
-                    "state": r.status.state,
-                    "error": r.status.error,
-                    "httpStatus": r.status.http_status,
-                    "detail": r.status.detail,
-                })
-            })
-            .collect(),
-    )
-}
-
-/// Convenience helper for converting a filesystem path string for display.
-pub fn normalize_agent_path(path: &Path) -> String {
-    path.to_string_lossy().replace('\\', "/")
 }

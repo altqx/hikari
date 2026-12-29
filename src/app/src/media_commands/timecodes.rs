@@ -12,7 +12,7 @@ use hikari_shell::{
 };
 use hikari_tools::{
     AegisubFrameTimes, Timecodes, TimecodesError, TimecodesFormat, TimecodesProblem,
-    TimecodesRules, parse_timecodes, timecodes_text,
+    parse_timecodes, timecodes_text,
 };
 use hikari_video::sources::is_dummy_video;
 use serde_json::{Value, json};
@@ -114,14 +114,13 @@ fn read_timecodes(path: &Path, cx: &App) -> Result<Timecodes, SharedString> {
         translate_args("video-could-not-open-the-timecodes", &args, cx)
     })?;
     let text = String::from_utf8_lossy(&bytes);
-    parse_timecodes(&text, TimecodesRules::default()).map_err(|err| parse_error_text(err, cx))
+    parse_timecodes(&text).map_err(|err| parse_error_text(err, cx))
 }
 
-/// The frame times that a timecodes file gives a video, if it can be read.
 pub(crate) fn timecodes_of_file(path: &Path, frame_count: i64) -> Option<SeamsTimecodes> {
     let bytes = std::fs::read(path).ok()?;
     let text = String::from_utf8_lossy(&bytes);
-    let codes = parse_timecodes(&text, TimecodesRules::default()).ok()?;
+    let codes = parse_timecodes(&text).ok()?;
     let times = AegisubFrameTimes::from_timecodes(&codes);
     Some(seams_timecodes(&times, frame_count))
 }
@@ -154,7 +153,6 @@ fn refresh_media_views(cx: &mut App) {
     }
 }
 
-/// Tells once when the shown video goes on after its timecodes file ends.
 pub(crate) fn warn_short_timecodes(cx: &mut App) {
     let Some(frame_count) = live_video(cx)
         .and_then(|live| live.metadata())
@@ -188,7 +186,6 @@ fn hold_timecodes(media: &mut TabMedia, file: String, timecodes: &Timecodes) {
     media.mark_dropped(MediaFile::Timecodes, false);
 }
 
-/// Reads the timecodes file `document`'s record names, unless its frame times are already there.
 pub(crate) fn read_tab_timecodes(document: DocumentId, cx: &mut App) {
     let file = tab_media(document, cx)
         .filter(|media| media.frame_times.is_none() && !media.timecodes.is_empty())
@@ -207,7 +204,6 @@ pub(crate) fn read_tab_timecodes(document: DocumentId, cx: &mut App) {
     }
 }
 
-/// Times the shown video by its document's timecodes file, or by its own frame times without one.
 pub(crate) fn show_tab_frame_times(cx: &mut App) {
     let Some(live) = live_video(cx) else {
         return;
@@ -328,7 +324,6 @@ pub(super) fn save_timecodes_command(
             filters: timecodes_filters(),
             suggested_name: None,
             default_extension: None,
-            initial_dir: None,
         },
         start,
         cx,
@@ -386,11 +381,7 @@ mod tests {
 
     #[test]
     fn seams_timecodes_maps_and_extrapolates_aegisub_frame_times() {
-        let parsed = parse_timecodes(
-            "# timecode format v2\n100\n140\n180\n",
-            TimecodesRules::default(),
-        )
-        .expect("v2");
+        let parsed = parse_timecodes("# timecode format v2\n100\n140\n180\n").expect("v2");
         let times = AegisubFrameTimes::from_timecodes(&parsed);
         match seams_timecodes(&times, 5) {
             SeamsTimecodes::Vfr {
@@ -403,11 +394,7 @@ mod tests {
             other => panic!("expected VFR timecodes, got {other:?}"),
         }
 
-        let v1 = parse_timecodes(
-            "# timecode format v1\nAssume 25\n0,1,50\n",
-            TimecodesRules::default(),
-        )
-        .expect("v1");
+        let v1 = parse_timecodes("# timecode format v1\nAssume 25\n0,1,50\n").expect("v1");
         let v1_times = AegisubFrameTimes::from_timecodes(&v1);
         match seams_timecodes(&v1_times, 4) {
             SeamsTimecodes::Vfr {

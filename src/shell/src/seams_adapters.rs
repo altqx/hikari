@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::ops::{Deref, DerefMut};
+use std::ops::Deref;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
@@ -8,10 +8,10 @@ use std::time::Instant;
 use gpui::{Context, Entity, EventEmitter, Global, SharedString};
 use hikari_document::{DocumentId, LineId};
 use hikari_seams::{
-    AudioMetadata, AudioTrackMeta, ChapterMarker, EditorField, EditorFocusChannel,
-    EditorFocusRequest, FontEnvironment, MediaTimeline, PlaybackClock, ProblemCounts,
-    ProblemMarker, ProblemMarkersSnapshot, ProblemMarkersStore, ProblemSeverity, RowMark,
-    RowMarksSnapshot, RowMarksStore, ServiceRegistry, TextOffsetSpace, Timecodes, VideoMetadata,
+    ChapterMarker, EditorField, EditorFocusChannel, EditorFocusRequest, FontEnvironment,
+    MediaTimeline, PlaybackClock, ProblemMarker, ProblemMarkersSnapshot, ProblemMarkersStore,
+    ProblemSeverity, RowMark, RowMarksSnapshot, RowMarksStore, ServiceRegistry, TextOffsetSpace,
+    Timecodes, VideoMetadata,
 };
 use hikari_task_pool::TaskPool;
 
@@ -21,8 +21,7 @@ use crate::occlusion::OverlayOcclusion;
 use crate::overlays::ToastHost;
 use crate::video_preview::{PreviewSource, VideoChange, VideoPreviews};
 
-/// Event emitted by [`MediaSessionEntity`] when clock, timeline, preview, or memory fonts change.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct MediaSessionChanged {
     pub clock_changed: bool,
     /// Anything on the timeline but the shown frame.
@@ -31,8 +30,6 @@ pub struct MediaSessionChanged {
     pub frame_changed: bool,
     pub preview_changed: bool,
     pub fonts_changed: bool,
-    pub clock_generation: u64,
-    pub timeline_generation: u64,
 }
 
 /// What another panel asks of the video. The Video panel carries it out.
@@ -46,7 +43,6 @@ pub enum VideoRequest {
     Pause,
 }
 
-/// Thin GPUI [`Entity`] adapter over `hikari-seams` [`PlaybackClock`] and [`MediaTimeline`].
 pub struct MediaSessionEntity {
     clock: PlaybackClock,
     timeline: MediaTimeline,
@@ -134,12 +130,7 @@ impl MediaSessionEntity {
         }
         cx.emit(MediaSessionChanged {
             clock_changed: true,
-            timeline_changed: false,
-            frame_changed: false,
-            preview_changed: false,
-            fonts_changed: false,
-            clock_generation: after,
-            timeline_generation: self.timeline.generation(),
+            ..Default::default()
         });
         cx.notify();
         true
@@ -157,44 +148,23 @@ impl MediaSessionEntity {
             return false;
         }
         cx.emit(MediaSessionChanged {
-            clock_changed: false,
             timeline_changed: true,
-            frame_changed: false,
-            preview_changed: false,
-            fonts_changed: false,
-            clock_generation: self.clock.generation(),
-            timeline_generation: after,
+            ..Default::default()
         });
         cx.notify();
         true
-    }
-
-    pub fn seek_us(&mut self, pts_us: i64, now: Instant, cx: &mut Context<Self>) -> bool {
-        self.update_clock(|clock| clock.seek_us(pts_us, now), cx)
     }
 
     pub fn seek_ms(&mut self, ms: i64, now: Instant, cx: &mut Context<Self>) -> bool {
         self.update_clock(|clock| clock.seek_ms(ms, now), cx)
     }
 
-    pub fn play_us(&mut self, at_pts_us: i64, now: Instant, cx: &mut Context<Self>) -> bool {
-        self.update_clock(|clock| clock.play_us(at_pts_us, now), cx)
-    }
-
     pub fn play_ms(&mut self, at_ms: i64, now: Instant, cx: &mut Context<Self>) -> bool {
         self.update_clock(|clock| clock.play_ms(at_ms, now), cx)
     }
 
-    pub fn resume(&mut self, now: Instant, cx: &mut Context<Self>) -> bool {
-        self.update_clock(|clock| clock.resume(now), cx)
-    }
-
     pub fn pause(&mut self, now: Instant, cx: &mut Context<Self>) -> bool {
         self.update_clock(|clock| clock.pause(now), cx)
-    }
-
-    pub fn set_rate(&mut self, rate: f64, now: Instant, cx: &mut Context<Self>) -> bool {
-        self.update_clock(|clock| clock.set_rate(rate, now), cx)
     }
 
     /// Whether the video plays one span over and over.
@@ -207,19 +177,6 @@ impl MediaSessionEntity {
             self.video_loops = loops;
             cx.notify();
         }
-    }
-
-    pub fn sync_audio_master_us(
-        &mut self,
-        audio_pts_us: i64,
-        now: Instant,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        self.update_clock(|clock| clock.sync_audio_master_us(audio_pts_us, now), cx)
-    }
-
-    pub fn set_audio_offset_us(&mut self, offset_us: i64, cx: &mut Context<Self>) -> bool {
-        self.update_clock(|clock| clock.set_audio_offset_us(offset_us), cx)
     }
 
     pub fn set_current_frame(&mut self, frame: Option<i64>, cx: &mut Context<Self>) -> bool {
@@ -253,13 +210,8 @@ impl MediaSessionEntity {
 
     fn emit_frame_changed(&self, cx: &mut Context<Self>) {
         cx.emit(MediaSessionChanged {
-            clock_changed: false,
-            timeline_changed: false,
             frame_changed: true,
-            preview_changed: false,
-            fonts_changed: false,
-            clock_generation: self.clock.generation(),
-            timeline_generation: self.timeline.generation(),
+            ..Default::default()
         });
         cx.notify();
     }
@@ -278,37 +230,8 @@ impl MediaSessionEntity {
         )
     }
 
-    pub fn clear_video(&mut self, cx: &mut Context<Self>) -> bool {
-        self.update_timeline(MediaTimeline::clear_video, cx)
-    }
-
-    pub fn set_audio(
-        &mut self,
-        path: Option<PathBuf>,
-        metadata: AudioMetadata,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        self.update_timeline(|timeline| timeline.set_audio(path, metadata), cx)
-    }
-
-    pub fn clear_audio(&mut self, cx: &mut Context<Self>) -> bool {
-        self.update_timeline(MediaTimeline::clear_audio, cx)
-    }
-
-    pub fn set_audio_tracks(
-        &mut self,
-        tracks: Vec<AudioTrackMeta>,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        self.update_timeline(|timeline| timeline.set_audio_tracks(tracks), cx)
-    }
-
     pub fn set_chapters(&mut self, chapters: Vec<ChapterMarker>, cx: &mut Context<Self>) -> bool {
         self.update_timeline(|timeline| timeline.set_chapters(chapters), cx)
-    }
-
-    pub fn set_timecodes(&mut self, timecodes: Timecodes, cx: &mut Context<Self>) -> bool {
-        self.update_timeline(|timeline| timeline.set_timecodes(timecodes), cx)
     }
 
     pub fn set_keyframes(&mut self, keyframes: Vec<i32>, cx: &mut Context<Self>) -> bool {
@@ -325,13 +248,8 @@ impl MediaSessionEntity {
             return;
         }
         cx.emit(MediaSessionChanged {
-            clock_changed: false,
-            timeline_changed: false,
-            frame_changed: false,
             preview_changed: true,
-            fonts_changed: false,
-            clock_generation: self.clock.generation(),
-            timeline_generation: self.timeline.generation(),
+            ..Default::default()
         });
         cx.notify();
     }
@@ -342,20 +260,14 @@ impl MediaSessionEntity {
         }
         self.font_environment = env;
         cx.emit(MediaSessionChanged {
-            clock_changed: false,
-            timeline_changed: false,
-            frame_changed: false,
-            preview_changed: false,
             fonts_changed: true,
-            clock_generation: self.clock.generation(),
-            timeline_generation: self.timeline.generation(),
+            ..Default::default()
         });
         cx.notify();
         true
     }
 }
 
-/// Thin GPUI [`Entity`] adapter over [`EditorFocusChannel`] delivering focus jumps to the edit box.
 pub struct EditorFocusEntity {
     channel: EditorFocusChannel,
 }
@@ -412,26 +324,10 @@ impl EditorFocusEntity {
         }
         cx.notify();
     }
-
-    pub fn latest(&self) -> Option<&EditorFocusRequest> {
-        self.channel.latest()
-    }
-
-    pub fn take_if_newer(&self, last_seen: &mut u64) -> Option<EditorFocusRequest> {
-        self.channel.take_if_newer(last_seen)
-    }
-
-    pub fn clear(&mut self, cx: &mut Context<Self>) {
-        self.channel.clear();
-        cx.notify();
-    }
 }
 
-/// Event emitted by [`ProblemsEntity`] when diagnostic markers or row marks update.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProblemsChanged {
-    pub problems_generation: u64,
-    pub row_marks_generation: u64,
     pub problems_changed: bool,
     pub row_marks_changed: bool,
 }
@@ -443,7 +339,6 @@ pub struct QcMarks {
     pub current: Option<LineId>,
 }
 
-/// Thin GPUI [`Entity`] adapter over [`ProblemMarkersStore`] and [`RowMarksStore`].
 pub struct ProblemsEntity {
     problems: ProblemMarkersStore,
     row_marks: RowMarksStore,
@@ -487,8 +382,6 @@ impl ProblemsEntity {
         }
         self.qc_marks = marks;
         cx.emit(ProblemsChanged {
-            problems_generation: self.problems.snapshot().generation(),
-            row_marks_generation: self.row_marks.snapshot().generation(),
             problems_changed: false,
             row_marks_changed: true,
         });
@@ -506,16 +399,6 @@ impl ProblemsEntity {
     }
 
     #[inline]
-    pub fn counts(&self) -> ProblemCounts {
-        self.problems.snapshot().counts_by_severity()
-    }
-
-    #[inline]
-    pub fn has_marks(&self, line: LineId) -> bool {
-        self.row_marks.snapshot().has_marks(line)
-    }
-
-    #[inline]
     pub fn marks_for_line(&self, line: LineId) -> &[RowMark] {
         self.row_marks.snapshot().for_line(line)
     }
@@ -524,25 +407,19 @@ impl ProblemsEntity {
         &mut self,
         source: impl Into<Cow<'static, str>>,
         markers: Vec<ProblemMarker>,
-        document_revision: u64,
         cx: &mut Context<Self>,
     ) {
-        self.problems
-            .replace_source(source, markers, document_revision);
+        self.problems.replace_source(source, markers);
         cx.emit(ProblemsChanged {
-            problems_generation: self.problems.snapshot().generation(),
-            row_marks_generation: self.row_marks.snapshot().generation(),
             problems_changed: true,
             row_marks_changed: false,
         });
         cx.notify();
     }
 
-    pub fn clear_source(&mut self, source: &str, document_revision: u64, cx: &mut Context<Self>) {
-        self.problems.clear_source(source, document_revision);
+    pub fn clear_source(&mut self, source: &str, cx: &mut Context<Self>) {
+        self.problems.clear_source(source);
         cx.emit(ProblemsChanged {
-            problems_generation: self.problems.snapshot().generation(),
-            row_marks_generation: self.row_marks.snapshot().generation(),
             problems_changed: true,
             row_marks_changed: false,
         });
@@ -557,8 +434,6 @@ impl ProblemsEntity {
     ) {
         self.row_marks.replace_source(source, marks);
         cx.emit(ProblemsChanged {
-            problems_generation: self.problems.snapshot().generation(),
-            row_marks_generation: self.row_marks.snapshot().generation(),
             problems_changed: false,
             row_marks_changed: true,
         });
@@ -576,19 +451,6 @@ impl ProblemsEntity {
         }
         self.row_marks_since = since;
         cx.emit(ProblemsChanged {
-            problems_generation: self.problems.snapshot().generation(),
-            row_marks_generation: self.row_marks.snapshot().generation(),
-            problems_changed: false,
-            row_marks_changed: true,
-        });
-        cx.notify();
-    }
-
-    pub fn clear_row_marks(&mut self, source: &str, cx: &mut Context<Self>) {
-        self.row_marks.clear_source(source);
-        cx.emit(ProblemsChanged {
-            problems_generation: self.problems.snapshot().generation(),
-            row_marks_generation: self.row_marks.snapshot().generation(),
             problems_changed: false,
             row_marks_changed: true,
         });
@@ -596,7 +458,6 @@ impl ProblemsEntity {
     }
 }
 
-/// GPUI [`Global`] wrapper around [`ServiceRegistry`] populated by `hikari-app`.
 #[derive(Clone, Default)]
 pub struct ServiceRegistryGlobal(pub ServiceRegistry);
 
@@ -616,13 +477,6 @@ impl Deref for ServiceRegistryGlobal {
     }
 }
 
-impl DerefMut for ServiceRegistryGlobal {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-
-/// GPUI [`Global`] wrapper for the shared background [`TaskPool`].
 #[derive(Clone)]
 pub struct TaskPoolGlobal(pub Arc<TaskPool>);
 
@@ -637,8 +491,7 @@ impl Deref for TaskPoolGlobal {
 }
 
 macro_rules! global_entity_handle {
-    ($doc:literal, $name:ident, $entity:ty) => {
-        #[doc = $doc]
+    ($name:ident, $entity:ty) => {
         #[derive(Clone)]
         pub struct $name(pub Entity<$entity>);
 
@@ -654,53 +507,13 @@ macro_rules! global_entity_handle {
     };
 }
 
-global_entity_handle!(
-    "Global handle to the application [`SettingsEntity`].",
-    SettingsHandle,
-    SettingsEntity
-);
-global_entity_handle!(
-    "Global handle to the application [`I18nEntity`].",
-    I18nHandle,
-    I18nEntity
-);
-global_entity_handle!(
-    "Global handle to the application [`WorkspaceEntity`].",
-    WorkspaceHandle,
-    WorkspaceEntity
-);
-global_entity_handle!(
-    "Global handle to the application [`SharedSessionEntity`].",
-    SharedSessionHandle,
-    SharedSessionEntity
-);
-global_entity_handle!(
-    "Global handle to the application [`MediaSessionEntity`].",
-    MediaSessionHandle,
-    MediaSessionEntity
-);
-global_entity_handle!(
-    "Global handle to the application [`EditorFocusEntity`].",
-    EditorFocusHandle,
-    EditorFocusEntity
-);
-global_entity_handle!(
-    "Global handle to the application [`ProblemsEntity`].",
-    ProblemsHandle,
-    ProblemsEntity
-);
-global_entity_handle!(
-    "Global handle to the [`ToastHost`] with the notices of every main window.",
-    ToastHandle,
-    ToastHost
-);
-global_entity_handle!(
-    "Global handle to the main window [`InlineOverlayHost`].",
-    InlineOverlayHandle,
-    InlineOverlayHost
-);
-global_entity_handle!(
-    "Global handle to the application [`OverlayOcclusion`] coordinator.",
-    OverlayOcclusionHandle,
-    OverlayOcclusion
-);
+global_entity_handle!(SettingsHandle, SettingsEntity);
+global_entity_handle!(I18nHandle, I18nEntity);
+global_entity_handle!(WorkspaceHandle, WorkspaceEntity);
+global_entity_handle!(SharedSessionHandle, SharedSessionEntity);
+global_entity_handle!(MediaSessionHandle, MediaSessionEntity);
+global_entity_handle!(EditorFocusHandle, EditorFocusEntity);
+global_entity_handle!(ProblemsHandle, ProblemsEntity);
+global_entity_handle!(ToastHandle, ToastHost);
+global_entity_handle!(InlineOverlayHandle, InlineOverlayHost);
+global_entity_handle!(OverlayOcclusionHandle, OverlayOcclusion);

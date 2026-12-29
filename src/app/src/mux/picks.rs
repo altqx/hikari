@@ -25,33 +25,25 @@ pub(super) enum KeptIn {
     },
 }
 
-/// The video that the choices name.
 #[derive(Debug, PartialEq)]
 pub(super) enum PickedVideo {
     Here(PathBuf),
-    /// The choices aren't trusted and it is outside their folder, so nothing looked at it.
     Outside,
     Missing(String),
 }
 
-/// The choices kept for the file that is muxed.
 pub(super) struct FilePicks {
-    /// `None` for a saved file that isn't open.
     pub kept_in: Option<KeptIn>,
     pub own: MuxPicks,
-    /// What the series files that a `.hss` includes choose.
     pub series: MuxPicks,
     pub series_unread: Option<IncludeError>,
     pub imported: MuxPicks,
-    /// The video of a `.hss` header, for a recipe that names no source.
     header_video: Option<String>,
-    /// Set when the file isn't in a trusted project.
     pub confined_to: Option<PathBuf>,
     file: PathBuf,
     pub folder: PathBuf,
 }
 
-/// What a mux starts with, and what the file and its preset gave the window.
 #[derive(Clone, Copy)]
 pub(super) struct Choices<'a> {
     pub plan: &'a MuxPlan,
@@ -78,7 +70,6 @@ fn video_in_header(hss: &HssDocument) -> Option<String> {
 }
 
 impl FilePicks {
-    /// `None` when the choices for `file` have no place, and an error when they can't be read.
     pub(super) fn of_document(
         file: &Path,
         session: &Entity<DocumentSessionEntity>,
@@ -118,7 +109,6 @@ impl FilePicks {
         }))
     }
 
-    /// The choices of a saved `.hss` in `project`.
     pub(super) fn of_saved_hss(file: &Path, hss: &HssDocument, project: &OpenProject) -> Self {
         let (series, series_unread) = match series_picks(hss, file) {
             Ok(series) => (series, None),
@@ -131,7 +121,6 @@ impl FilePicks {
         }
     }
 
-    /// The choices that `project` keeps for a saved file that isn't a `.hss`.
     pub(super) fn of_saved_file(file: &Path, project: &OpenProject) -> Result<Self, String> {
         let name = relative_file_path(&project.root, file).unwrap_or_default();
         let name = name_in_project(&project.root, name);
@@ -192,7 +181,6 @@ impl FilePicks {
         Some(self.look_for(source))
     }
 
-    /// The video of the file's header.
     pub(super) fn header_video(&self) -> Option<PickedVideo> {
         self.header_video.as_deref().map(|name| self.look_for(name))
     }
@@ -209,7 +197,6 @@ impl FilePicks {
         }
     }
 
-    /// The files besides the video that the choices name, except the ones they may not use.
     pub(super) fn other_files(&self) -> OtherFiles {
         let confined_to = self.confined_to.as_deref();
         let all = [
@@ -323,7 +310,6 @@ impl FilePicks {
 }
 
 impl FilePicks {
-    /// Refuses when the file was saved elsewhere, or got other choices, since the window read them.
     fn refuse_changed_meanwhile(&self, cx: &App) -> Result<(), NotRemembered> {
         let kept_in = self.kept_in.as_ref().ok_or(NotRemembered::FileClosed)?;
         let is_same = match kept_in {
@@ -349,7 +335,6 @@ pub(super) fn name_from(folder: &Path, file: &Path) -> Option<String> {
     Some(name).filter(|name| !name.contains('\\'))
 }
 
-/// The key that the Project has for `file` already, however it spells the path.
 fn name_in_project(root: &Path, file: String) -> String {
     let plain = |name: &str| {
         let name = name.replace('\\', "/");

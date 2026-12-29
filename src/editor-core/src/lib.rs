@@ -6,9 +6,6 @@ pub mod editor_fields;
 pub mod editor_font_colour;
 pub mod line_editor_state;
 pub mod lua_pattern;
-pub mod measures {
-    pub use hikari_line_measures::{LineMeasures, MeasureOptions, legacy_cps, measure_line};
-}
 pub mod screen_sampler;
 pub mod snippet;
 pub mod style_values;
@@ -30,7 +27,7 @@ pub use colour::{
     hsl_to_rgb, hsv_to_hsl, hsv_to_rgb, html_to_colour, parse_ass_colour, parse_hex_or_ass_colour,
     rgb_to_hsl, rgb_to_hsv,
 };
-pub use cycle_values::{CycleTagKind, CycleValuesConfig, parse_cycle_values};
+pub use cycle_values::{CycleTagKind, parse_cycle_values};
 pub use editor_fields::{
     EditorTimeTexts, LAYER_RANGE, LegacyTimebase, MARGIN_RANGE, MicroDvdTime, NumberFieldDrag,
     NumberFieldRange, TIME_FIELD_DIGITS, TIME_FIELD_MAX_MS, TimeCtrlForm, TimeFieldDrag,
@@ -55,11 +52,9 @@ pub use line_editor_state::{
 };
 pub use lua_pattern::{LuaMatch, LuaPatternError, LuaReplaced};
 pub use screen_sampler::{
-    PointerButton, PointerButtons, PointerEvent, PointerEventKind, PointerSample, PortalEvent,
-    PortalFailure, PortalPickResult, REGRAB_INTERVAL_MS, REGRAB_MAX_TRIES, SAMPLE_GRID_SIZE,
-    SAMPLE_MAGNIFICATION, ScreenPoint, ScreenRect, ScreenSamplerBackend, ScreenSamplerRoute,
-    ScreenSamplerState, ScreenSamplerUnavailableReason, ScreenSize, move_to_pointer_origin,
-    route_for,
+    PointerButton, PointerEventKind, PointerSample, PortalEvent, PortalFailure, PortalPickResult,
+    REGRAB_MAX_TRIES, SAMPLE_GRID_SIZE, ScreenPoint, ScreenSamplerBackend, ScreenSamplerRoute,
+    ScreenSamplerState, ScreenSamplerUnavailableReason, route_for,
 };
 pub use snippet::{Expansion, MirroredEdit, Place, SnippetWalk, Stop, Walk, WalkAfter};
 pub use style_values::{
@@ -71,15 +66,14 @@ pub use syntax::{
 };
 pub use tag_buttons::{
     MAX_TAG_BUTTONS, TAG_BUTTON_ICON_ROLES, TagButton, TagButtonProblem, TagButtonType,
-    TagButtonsStore, is_known_tag_button_icon, validate_tag_button,
+    is_known_tag_button_icon, validate_tag_button,
 };
 pub use tag_cleanup::{
     BlockScope, CleanupOptions, TAG_FAMILY_COUNT, TagCleanupOptions, TagFamilies, TagFamily,
 };
 pub use tag_commands::{
     EditorText, NonAssFormat, TagEditor, apply_tag_button, find_brackets, insert_tag_button_text,
-    insert_tag_button_text_at, put_in_non_ass, put_in_non_ass_line, put_tag_in_line,
-    toggle_non_ass_tag, toggle_tag,
+    put_in_non_ass, put_in_non_ass_line, put_tag_in_line, toggle_non_ass_tag, toggle_tag,
 };
 pub use tag_list::{
     TAG_ENTRIES, TAG_ENTRY_COUNT, TAG_LIST_MAX_VISIBLE, TagCompletion, TagEntry, TagList,
@@ -95,12 +89,11 @@ pub use tag_transfer::{
     compose_translation, draft_of_original, has_unplaced_runs, keep_held_placements,
     keeps_own_formatting, match_runs, next_unplaced_run, place_run, placement_holds,
     read_original_tags, read_translation, read_translation_in_order, relabel_runs, run_order,
-    run_order_value, run_with_property, saved_run_order, shift_placements, suggest_placements,
+    run_order_value, saved_run_order, shift_placements, suggest_placements,
 };
 pub use text_editor_prefs::{
-    MAX_TEXT_EDITOR_FONT_SIZE, MIN_TEXT_EDITOR_FONT_SIZE, TextEditorPreferences,
-    apply_smart_quotes, normalize_text_editor_font_size, step_text_editor_font_size,
-    text_editor_preferences_from_hub, text_editor_preferences_from_settings,
+    MAX_TEXT_EDITOR_FONT_SIZE, MIN_TEXT_EDITOR_FONT_SIZE, normalize_text_editor_font_size,
+    step_text_editor_font_size,
 };
 pub use text_projection::{
     MapRefusal, PROTECTED_MARKER, Projection, ProjectionSpan, SpanKind, display_offset,

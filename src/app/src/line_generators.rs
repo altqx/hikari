@@ -1,5 +1,3 @@
-//! Makes the Lines of a `.hss`, or finds them in the cache or in its finished `.ass`.
-
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf, absolute};
@@ -50,7 +48,6 @@ pub(crate) fn install_cache(user_cache: &Path, cx: &mut App) {
     cx.set_global(AppCache(Arc::new(cache)));
 }
 
-/// What the Lines of a saved file need on the command line, which has no window.
 pub(crate) fn install_for_command(user_cache: &Path, cx: &mut App) {
     install_cache(user_cache, cx);
     let index_files = Some(index_files_in(user_cache));
@@ -63,15 +60,12 @@ fn app_cache(cx: &App) -> Option<Arc<GeneratedCache>> {
     Some(Arc::clone(&cache.0))
 }
 
-/// What makes the Lines of one `.hss`. Any thread can use it.
 #[derive(Clone, Default)]
 pub(crate) struct LineGenerators {
     pub inputs: Inputs,
     pub finished: Option<Arc<FinishedLines>>,
-    /// The source whose Lines the user changes one by one.
     changed_source: Option<HssId>,
     fonts: Option<Arc<FileFonts>>,
-    /// The video that a saved file names and that can't be read, as it is written there.
     unread_video: Option<String>,
     cache: Option<Arc<GeneratedCache>>,
     leaves_lines_out: bool,
@@ -97,8 +91,6 @@ impl LineGenerators {
         WithGenerators(Arc::new(move |file, export| own.run(file, export)))
     }
 
-    /// The families that the text of the last file, `source` in `file`, is in and no font has, after the video that
-    /// may have them but can't be read.
     pub(crate) fn font_problems(&self, file: &Path, source: &[u8]) -> Vec<Problem> {
         let fonts = self.fonts.as_ref();
         let missing = fonts.map(|fonts| fonts.missing()).unwrap_or_default();
@@ -109,7 +101,6 @@ impl LineGenerators {
         video.into_iter().chain(missing).collect()
     }
 
-    /// `file` is where the `.hss` is saved, or would be.
     pub(crate) fn run<R>(&self, file: &Path, make: impl FnOnce(&dyn GeneratorProvider) -> R) -> R {
         if self.leaves_lines_out {
             return make(&NoLines);
@@ -123,7 +114,6 @@ impl LineGenerators {
         })
     }
 
-    /// As [`Self::run`], as a compile of `file` to ASS.
     pub(crate) fn run_job<R>(
         &self,
         file: &Path,
@@ -179,12 +169,10 @@ impl LineGenerators {
     }
 }
 
-/// What makes the Lines of `.hss` files as they are saved. Any thread can use it.
 #[derive(Clone, Default)]
 pub(crate) struct SavedFileGenerators {
     of_any_file: LineGenerators,
     font_service: Option<Arc<dyn FontServicePort>>,
-    /// The fonts of the folders, which come after a file's own ones.
     fonts: Vec<FontAttachment>,
     trusts_all: bool,
     trusted: TrustedFolders,
@@ -193,14 +181,12 @@ pub(crate) struct SavedFileGenerators {
     videos: Option<VideoReader>,
 }
 
-/// What the tab of a file that is open too gives it.
 #[derive(Clone)]
 struct OpenFile {
     inputs: Inputs,
     video: Option<PathBuf>,
 }
 
-/// The video that a saved file is muxed with.
 #[derive(Clone, Copy)]
 pub(crate) struct MuxedVideo<'a> {
     pub file: &'a Path,
@@ -208,7 +194,6 @@ pub(crate) struct MuxedVideo<'a> {
 }
 
 impl SavedFileGenerators {
-    /// `window` is the one whose settings count.
     pub(crate) fn for_app(window: WindowId, stop: Stop, cx: &App) -> Self {
         let service = cx.try_global::<FontServiceGlobal>();
         let cache = app_cache(cx).filter(|_| may_use_finished_lines_in(window, cx));
@@ -232,12 +217,10 @@ impl SavedFileGenerators {
         }
     }
 
-    /// The command line runs Lua only in a Trusted folder, or when `trusts_all`.
     pub(crate) fn for_command(trusts_all: bool, stop: Stop, cx: &App) -> Self {
         Self::for_command_with_timeout(trusts_all, DEFAULT_LUA_TIMEOUT, stop, cx)
     }
 
-    /// As [`Self::for_command`], enforcing `lua_timeout` on template and node Lua execution.
     pub(crate) fn for_command_with_timeout(
         trusts_all: bool,
         lua_timeout: Duration,
@@ -275,7 +258,6 @@ impl SavedFileGenerators {
         }
     }
 
-    /// Runs no block, for a compile that only has to tell what else a file holds.
     pub(crate) fn without_lines(&self) -> Self {
         let mut without = self.clone();
         without.of_any_file.leaves_lines_out = true;
@@ -296,7 +278,6 @@ impl SavedFileGenerators {
         self.with_own_fonts(file, &source, own, muxed)
     }
 
-    /// As [`Self::of`], with `source`, the bytes of `file`, and the fonts it brings read already.
     pub(crate) fn with_own_fonts(
         &self,
         file: &Path,
@@ -352,7 +333,6 @@ impl SavedFileGenerators {
         generators
     }
 
-    /// From the video that the file names, else from the one it is muxed with.
     fn frame_times_for(
         &self,
         named: Option<&NamedVideo>,
@@ -389,7 +369,6 @@ fn open_files(cx: &App) -> HashMap<PathBuf, OpenFile> {
     open.collect()
 }
 
-/// Makes nothing of every block.
 struct NoLines;
 
 type Made = Result<Option<Vec<GeneratedAssLine>>, CompileError>;

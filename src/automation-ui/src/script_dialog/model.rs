@@ -1,5 +1,4 @@
 use std::cell::RefCell;
-use std::collections::BTreeMap;
 use std::ops::Range;
 
 use gpui::App;
@@ -86,84 +85,6 @@ fn tr_3(id: &str, arg1: &str, arg2: &str, arg3: &str) -> String {
         args.set("arg3", arg3);
         i18n.format(id, &args)
     })
-}
-
-pub fn is_button_id(id: &str) -> bool {
-    matches!(
-        id,
-        "" | "ok" | "yes" | "save" | "apply" | "close" | "no" | "cancel" | "help" | "reset"
-    )
-}
-
-/// Validates Aegisub `button_ids` against `buttons`, matching Aegisub's error message on mismatch.
-pub fn validate_button_ids(request: &DialogRequest) -> Result<(), String> {
-    if request.button_ids.len() > request.buttons.len() {
-        for (i, id) in request.button_ids.iter().enumerate() {
-            if i >= request.buttons.len() && !id.is_empty() {
-                return Err(format!("Invalid button for id {id}"));
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Maps `button_ids` lookup table `{ id => label }` into `request.button_ids`, rejecting unknown labels.
-pub fn apply_button_id_map(
-    request: &mut DialogRequest,
-    id_to_label: &[(String, String)],
-) -> Result<(), String> {
-    request.button_ids = vec![String::new(); request.buttons.len()];
-    for (id, label) in id_to_label {
-        if !is_button_id(id) {
-            continue;
-        }
-        let Some(pos) = request.buttons.iter().position(|b| b == label) else {
-            return Err(format!("Invalid button for id {id}"));
-        };
-        request.button_ids[pos] = id.clone();
-    }
-    Ok(())
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum AegisubButtonReturn {
-    Cancelled,
-    Label(String),
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct AegisubDialogAnswer {
-    pub button: AegisubButtonReturn,
-    pub values: BTreeMap<String, DialogValue>,
-}
-
-/// Converts a `DialogResult` into Aegisub's `aegisub.dialog.display` `(button, results)` contract.
-pub fn aegisub_dialog_answer(
-    request: &DialogRequest,
-    result: &DialogResult,
-) -> AegisubDialogAnswer {
-    let button = if result.pressed < 0 {
-        AegisubButtonReturn::Cancelled
-    } else if request.buttons.is_empty() {
-        if result.pressed == 0 {
-            AegisubButtonReturn::Label(String::new())
-        } else {
-            AegisubButtonReturn::Cancelled
-        }
-    } else {
-        let idx = result.pressed as usize;
-        let is_cancel = request.button_ids.get(idx).is_some_and(|id| id == "cancel");
-        if is_cancel {
-            AegisubButtonReturn::Cancelled
-        } else if let Some(label) = request.buttons.get(idx) {
-            AegisubButtonReturn::Label(label.clone())
-        } else {
-            AegisubButtonReturn::Cancelled
-        }
-    };
-
-    let values = named_dialog_values(request, result);
-    AegisubDialogAnswer { button, values }
 }
 
 pub fn is_colour_kind(kind: &str) -> bool {

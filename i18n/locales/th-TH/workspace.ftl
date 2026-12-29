@@ -28,8 +28,6 @@ workspace-px = px
 
 workspace-panel = แผง
 
-workspace-swap-side-bars = สลับแถบด้านข้าง
-
 workspace-dock-floating-panels-to-lock = ยึดติดแผงลอยเพื่อล็อกเค้าโครง
 
 workspace-lock-layout = ล็อกเค้าโครง
@@ -94,21 +92,7 @@ workspace-it-was-written-by-a = ไฟล์นี้เขียนโดยเ
 
 workspace-its-format-is-not-known = ไม่รู้จักรูปแบบของไฟล์
 
-workspace-it-names-panels-from-a = ไฟล์นี้ระบุแผงจากเวอร์ชันที่ใหม่กว่า
-
-workspace-it-was-made-with = ไฟล์นี้สร้างด้วย { $arg1 }
-
-workspace-it-names-an-unknown-panel = ไฟล์นี้ระบุแผงที่ไม่รู้จัก ({ $arg1 })
-
 workspace-it-holds-no-layout = ไฟล์นี้ไม่มีเค้าโครง
-
-workspace-it-holds-no-classic-arrangement = ไฟล์นี้ไม่มีการจัดวางแบบ “คลาสสิก”
-
-workspace-it-holds-more-windows-or = ไฟล์นี้มีหน้าต่างหรือแผงมากกว่าที่ HikariSub มี
-
-workspace-it-puts-a-floating-panel = ไฟล์นี้วางแผงลอยไว้ในหน้าต่างที่ไม่มีอยู่
-
-workspace-it-puts-a-panel-in = ไฟล์นี้วางแผงไว้ในหน้าต่างที่ไม่มีอยู่
 
 workspace-the-docking-engine-could-not = กลไกการยึดติดแผงคืนค่าเค้าโครงนี้ไม่ได้
 

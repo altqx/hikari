@@ -18,7 +18,6 @@ pub struct PanelPlace {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     column_size: Option<f32>,
     group: Vec<String>,
-    /// The splits around the group, innermost first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     splits: Vec<SplitPlace>,
 }
@@ -51,8 +50,6 @@ impl PanelPlace {
             .or_else(|| edge(&state.bottom_dock, DockPlacement::Bottom))
     }
 
-    /// Adds the panels that already left: `absent` holds their places. Panels that left one after
-    /// another then go back beside each other, in any order.
     pub(crate) fn beside_absent<'a>(
         mut self,
         panel_name: &str,
@@ -186,7 +183,6 @@ impl SplitPlace {
         self.vertical == whole.vertical && names.all(|name| whole.child_with(name).is_some())
     }
 
-    /// The nearest child still docked, and whether the panel goes before it.
     fn neighbour(
         &self,
         tree: &PaneTree,
@@ -198,7 +194,6 @@ impl SplitPlace {
         })
     }
 
-    /// The sizes to set when the split around `panel` holds the same children as before.
     fn sizes_in(
         &self,
         tree: &PaneTree,
@@ -278,7 +273,6 @@ fn find_group(
     }
 }
 
-/// The middle group holding `panel_name`, in the window, once its splits have been laid out.
 pub(crate) fn docked_rect(
     state: &DockAreaState,
     middle: Bounds<Pixels>,
@@ -326,7 +320,6 @@ fn tab_of(tree: &PaneTree, panel: PanelId) -> Option<(NodeId, usize)> {
     Some((node, panels.iter().position(|id| *id == panel)?))
 }
 
-/// The largest node holding only `ids`, else the first group holding one of them.
 fn widest_of(node: &PaneNode, ids: &HashSet<PanelId>) -> Option<NodeId> {
     let held = panels_in(node);
     if held.is_disjoint(ids) {
@@ -340,7 +333,6 @@ fn widest_of(node: &PaneNode, ids: &HashSet<PanelId>) -> Option<NodeId> {
     }
 }
 
-/// The innermost split along `wanted` that holds `panel`.
 fn split_around(node: &PaneNode, panel: PanelId, wanted: Axis) -> Option<&PaneNode> {
     let PaneRef::Split { axis, children, .. } = node.kind() else {
         return None;
@@ -394,7 +386,6 @@ mod tests {
         tree.split(node, id(name).unwrap(), placement, Some(px(100.0)));
     }
 
-    /// Video and Editor over Grid, as groups of one.
     fn editing_tree() -> PaneTree {
         let mut tree = PaneTree::new(RootKind::Split);
         let root = tree.root().id();

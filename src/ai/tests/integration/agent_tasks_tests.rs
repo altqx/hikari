@@ -1,5 +1,3 @@
-#![forbid(unsafe_code)]
-
 use hikari_ai::agent_threads::{
     AgentAnswer, AgentDefaults, AgentRequestsPort, AgentThreads, AgentWiring,
 };

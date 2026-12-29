@@ -50,7 +50,6 @@ fn set<T>(slot: &mut T, value: Option<T>) -> bool {
     }
 }
 
-/// Writes a `[Script Info]` value into its header field; false when no field can hold it.
 fn apply_info(header: &mut HssHeader, key: &str, value: &str) -> bool {
     let owned = || Some(value.to_owned());
     match key {
@@ -170,12 +169,10 @@ pub(crate) fn reconcile_info(hss: &mut Draft, document: &[InfoPair]) {
     }
 }
 
-/// View state, and the stamp of the `.hss` that an `.ass` was made from.
 fn is_unheld_key(key: &str) -> bool {
     is_view_state_key(key) || key.eq_ignore_ascii_case(SOURCE_STAMP_KEY)
 }
 
-/// Every value by key, spelled one way, without view state and without values that are the default.
 fn facts(pairs: &[InfoPair]) -> BTreeMap<String, Vec<String>> {
     let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for (key, value) in pairs {

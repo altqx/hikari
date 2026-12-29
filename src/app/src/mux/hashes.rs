@@ -10,7 +10,6 @@ fn cache_file() -> PathBuf {
     UserFolder::current().cache().join("mux-hashes.json")
 }
 
-/// The hash of the recipe and its inputs. Reading a video takes long, so its hash is cached.
 pub(super) fn input_hash(plan: &MuxPlan, cancel: &AtomicBool) -> Result<String, MuxError> {
     let file = cache_file();
     let mut cache: VideoHashCache = std::fs::read(&file)

@@ -6,8 +6,6 @@ inline-ai-fix-spelling = Perbaiki ejaan
 
 inline-ai-translate = Terjemahkan
 
-inline-ai-line-s-25057915 = { $arg1 } ({ $count } baris)
-
 inline-ai-synonym = Sinonim
 
 inline-ai-ai-actions = Tindakan AI
@@ -49,8 +47,6 @@ inline-ai-translator = Penerjemah
 inline-ai-reviewer = Peninjau
 
 inline-ai-line-s-b7bd305a = { $arg1 } { $count } baris
-
-inline-ai-close = Tutup
 
 inline-ai-how-to-rewrite-for-example = Cara penulisan ulang (mis. lebih santai, lebih ringkas)
 

@@ -2,9 +2,8 @@ use std::collections::{BTreeSet, HashSet};
 use std::rc::Rc;
 
 use gpui::{
-    App, AppContext as _, ClipboardItem, Context, Div, Entity, EventEmitter, FocusHandle,
-    Focusable, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription,
-    Window, div, px, size,
+    App, AppContext as _, ClipboardItem, Context, Div, Entity, FocusHandle, Focusable, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, px, size,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_document::{DocumentId, LineId, Selection};
@@ -15,10 +14,9 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     ChooseStylesEvent, ChooseStylesPopover, CommandError, I18nEntity, I18nHandle, LocaleChanged,
-    LocaleDirectionExt as _, LogNoticeRequest, LogSeverity, MediaSessionEntity,
-    ServiceRegistryGlobal, SettingsEntity, SettingsHandle, ToastHandle, ToastLevel,
-    WorkspaceEntity, WorkspaceHandle, document_settings_window, post_notice, program_direction,
-    set_window_title, shown_lines,
+    LocaleDirectionExt as _, LogNoticeRequest, LogSeverity, ServiceRegistryGlobal, SettingsEntity,
+    SettingsHandle, ToastHandle, ToastLevel, WorkspaceEntity, WorkspaceHandle,
+    document_settings_window, post_notice, program_direction, set_window_title, shown_lines,
 };
 use hikari_subtitle::LineVisibility;
 use hikari_tools::case_fold::unicode_fold;
@@ -72,38 +70,24 @@ struct BeforeStyles {
     field: SelectField,
 }
 
-#[derive(Clone, Debug)]
-pub enum SelectLinesDialogEvent {
-    Ran(SelectLinesResult),
-    Closed,
-}
-
-/// Non-modal L3 GPUI Select Lines dialog wrapping `hikari_tools::select_lines`.
 pub struct SelectLinesDialogView {
     focus_handle: FocusHandle,
-    find_focus_handle: FocusHandle,
     workspace: Entity<WorkspaceEntity>,
     settings: Entity<SettingsEntity>,
 
     visible: bool,
-    non_modal: bool,
     title: String,
     find_text: String,
-    find_focused: bool,
     opts: SelectLinesSettings,
     recent: Vec<String>,
     styles: Entity<ChooseStylesPopover>,
     styles_button: BoundsCell,
     before_styles: Option<BeforeStyles>,
-    last_message: String,
-    last_clipboard: Option<String>,
     all_tabs: bool,
     find_input: Entity<InputState>,
     _i18n_sub: Option<Subscription>,
     _subs: Vec<Subscription>,
 }
-
-impl EventEmitter<SelectLinesDialogEvent> for SelectLinesDialogView {}
 
 impl Focusable for SelectLinesDialogView {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
@@ -167,21 +151,16 @@ impl SelectLinesDialogView {
         ];
         Self {
             focus_handle: cx.focus_handle(),
-            find_focus_handle: cx.focus_handle(),
             workspace,
             settings,
             visible: false,
-            non_modal: true,
             title,
             find_text: String::new(),
-            find_focused: false,
             opts,
             recent,
             styles,
             styles_button: Rc::default(),
             before_styles: None,
-            last_message: String::new(),
-            last_clipboard: None,
             all_tabs: false,
             find_input,
             _i18n_sub,
@@ -255,46 +234,6 @@ impl SelectLinesDialogView {
         });
     }
 
-    pub fn is_visible(&self) -> bool {
-        self.visible
-    }
-
-    pub fn is_non_modal(&self) -> bool {
-        self.non_modal
-    }
-
-    pub fn title(&self) -> &str {
-        &self.title
-    }
-
-    pub fn find_focus_handle(&self) -> &FocusHandle {
-        &self.find_focus_handle
-    }
-
-    pub fn find_text(&self) -> &str {
-        &self.find_text
-    }
-
-    pub fn find_focused(&self) -> bool {
-        self.find_focused
-    }
-
-    pub fn options(&self) -> &SelectLinesSettings {
-        &self.opts
-    }
-
-    pub fn recent(&self) -> &[String] {
-        &self.recent
-    }
-
-    pub fn last_message(&self) -> &str {
-        &self.last_message
-    }
-
-    pub fn last_clipboard(&self) -> Option<&str> {
-        self.last_clipboard.as_deref()
-    }
-
     pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let s = self.settings.read(cx);
         self.opts = select_lines_from_options(s.integer("selectLines.options", WindowId(0)) as i32);
@@ -302,7 +241,6 @@ impl SelectLinesDialogView {
         self.find_text = self.recent.first().cloned().unwrap_or_default();
         self.opts.find = self.find_text.as_bytes().to_vec();
         self.visible = true;
-        self.find_focused = true;
         self.sync_widgets(window, cx);
         cx.notify();
     }
@@ -310,13 +248,6 @@ impl SelectLinesDialogView {
     pub fn close(&mut self, cx: &mut Context<Self>) {
         self.visible = false;
         self.save_settings(cx);
-        cx.emit(SelectLinesDialogEvent::Closed);
-        cx.notify();
-    }
-
-    pub fn click_find_box_arrow_and_type(&mut self, typed: &str, cx: &mut Context<Self>) {
-        self.find_focused = true;
-        self.find_text.push_str(typed);
         cx.notify();
     }
 
@@ -478,138 +409,26 @@ impl SelectLinesDialogView {
                 .into_iter()
                 .map(|b| String::from_utf8_lossy(&b).into_owned())
                 .collect();
-            let recent = self.recent.clone();
-            let _ = self.settings.update(cx, |s, cx| {
-                s.set("selectLines.recentSelections", recent, cx)
-            });
         }
 
         if let Some(clip) = &result.clipboard {
             let text = String::from_utf8_lossy(clip).into_owned();
-            cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-            self.last_clipboard = Some(text);
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
         }
         for notice in crate::with_app_i18n(cx, |rt| expression_notices(&result, rt)) {
             post_notice(cx, notice);
         }
         let message = crate::with_app_i18n(cx, |rt| format_select_result(&opts, &result, rt));
-        self.last_message = message.clone();
         if let Some(toast) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) {
             toast.update(cx, |host, cx| {
                 host.push(ToastLevel::Info, message, None, cx);
             });
         }
-        cx.emit(SelectLinesDialogEvent::Ran(result.clone()));
         cx.notify();
         Some(result)
     }
 }
 
-fn current_video_frame_ms(media: &MediaSessionEntity) -> Option<i64> {
-    let frame = media.current_frame()?;
-    media.timeline().ms_at_frame(frame)
-}
-
-fn visible_dialogue_lines_at_ms(
-    session_entity: &Entity<hikari_shell::DocumentSessionEntity>,
-    ms: i64,
-    hidden_lines: &BTreeSet<LineId>,
-    cx: &App,
-) -> (Vec<LineId>, Option<LineId>) {
-    let doc = session_entity.read(cx).document();
-    let mut visible = Vec::new();
-    let mut nearest: Option<(i64, LineId)> = None;
-    for line in doc.lines() {
-        if line.comment || hidden_lines.contains(&line.id) {
-            continue;
-        }
-        let start_ms = line.start.value.microseconds() / 1000;
-        let end_ms = line.end.value.microseconds() / 1000;
-        if ms >= start_ms && ms < end_ms {
-            visible.push(line.id);
-        }
-        let dist = if ms < start_ms {
-            start_ms - ms
-        } else if ms >= end_ms {
-            ms - end_ms
-        } else {
-            0
-        };
-        if nearest.is_none_or(|(best, _)| dist < best) {
-            nearest = Some((dist, line.id));
-        }
-    }
-    (visible, nearest.map(|(_, id)| id))
-}
-
-/// Selects the single non-comment, non-hidden line visible on the current video frame (or nearest).
-pub fn select_line_from_video(
-    workspace: &Entity<WorkspaceEntity>,
-    media: &Entity<MediaSessionEntity>,
-    hidden_lines: &BTreeSet<LineId>,
-    cx: &mut App,
-) -> bool {
-    let Some(ms) = current_video_frame_ms(media.read(cx)) else {
-        return false;
-    };
-    let Some(session_entity) = workspace.read(cx).active_session_entity() else {
-        return false;
-    };
-    let (visible, nearest) = visible_dialogue_lines_at_ms(&session_entity, ms, hidden_lines, cx);
-    let Some(chosen) = visible.first().copied().or(nearest) else {
-        return false;
-    };
-    session_entity.update(cx, |doc, cx| {
-        doc.set_selection(Selection::single(chosen), cx);
-    });
-    true
-}
-
-/// Selects all non-comment, non-hidden lines visible on the current video frame; clears selection
-/// while keeping the active line when no lines overlap the frame.
-pub fn select_lines_visible_on_video(
-    workspace: &Entity<WorkspaceEntity>,
-    media: &Entity<MediaSessionEntity>,
-    hidden_lines: &BTreeSet<LineId>,
-    cx: &mut App,
-) -> bool {
-    let Some(ms) = current_video_frame_ms(media.read(cx)) else {
-        return false;
-    };
-    let Some(session_entity) = workspace.read(cx).active_session_entity() else {
-        return false;
-    };
-    let (visible, _) = visible_dialogue_lines_at_ms(&session_entity, ms, hidden_lines, cx);
-    session_entity.update(cx, |doc, cx| {
-        let prev_active = doc.selection().active;
-        if visible.is_empty() {
-            doc.set_selection(
-                Selection {
-                    active: prev_active,
-                    selected: BTreeSet::new(),
-                    anchor: prev_active,
-                    extent: None,
-                },
-                cx,
-            );
-        } else {
-            let first = visible[0];
-            let selected: BTreeSet<LineId> = visible.into_iter().collect();
-            doc.set_selection(
-                Selection {
-                    active: Some(first),
-                    selected,
-                    anchor: Some(first),
-                    extent: None,
-                },
-                cx,
-            );
-        }
-    });
-    true
-}
-
-/// The lines the grid doesn't hide; `None`, every line, with "Ignore filtering in some actions".
 fn reachable_lines(document: DocumentId, cx: &App) -> Option<HashSet<LineId>> {
     let window = document_settings_window(document, cx);
     let settings = cx.try_global::<SettingsHandle>()?.0.read(cx);
@@ -663,7 +482,6 @@ pub fn select_lines_with_style(document: DocumentId, style: &[u8], cx: &mut App)
     });
 }
 
-/// What the regular expression engine refused, each problem once.
 fn expression_notices(result: &SelectLinesResult, i18n: &I18n) -> Vec<LogNoticeRequest> {
     let title = i18n.get("select-lines-select-lines");
     let mut notices = Vec::new();

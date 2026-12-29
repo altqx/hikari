@@ -245,10 +245,6 @@ visual-tools-this-project = 이 프로젝트
 
 visual-tools-yours-b3df9224 = 내 항목
 
-visual-tools-copy-to-yours = 내 항목으로 복사
-
-visual-tools-move-to-yours = 내 항목으로 이동
-
 visual-tools-yours-10a84507 = 사용자
 
 visual-tools-duplicate = 복제
@@ -296,10 +292,6 @@ visual-tools-redo-f18ba330 = 다시 실행
 
 visual-tools-redo-35cf688a = “{ $arg1 }” 다시 실행
 
-visual-tools-copy-to-project = 프로젝트로 복사
-
-visual-tools-move-to-project = 프로젝트로 이동
-
 visual-tools-restore-default-shapes-e0f0ed90 = 기본 도형 복원…
 
 visual-tools-tag = 태그
@@ -316,19 +308,13 @@ visual-tools-shapes = 도형
 
 visual-tools-delete-shape = 도형 삭제
 
-visual-tools-preserve-aspect-ratio = 가로 세로 비율 유지
-
 visual-tools-shape-78dddf14 = 도형
 
 visual-tools-replace = 교체
 
-visual-tools-copy-video-position = 영상 위치 복사
-
 visual-tools-at-the-cursor = 커서 위치
 
 visual-tools-at-the-start-of-the = 텍스트 시작 부분
-
-visual-tools-clip-rectangle-with-animation = { $arg1 } 애니메이션이 포함된 사각형 클립
 
 visual-tools-set-by-line-number = 줄 번호로 설정
 
@@ -351,8 +337,6 @@ visual-tools-shape-c77811d1 = 도형: { $arg1 }
 visual-tools-visual-tools = 시각 도구
 
 visual-tools-more-tools = 도구 더 보기
-
-visual-tools-not-available-yet = { $arg1 } (아직 사용할 수 없음)
 
 visual-tools-pick-selected-lines = 선택한 줄 지정
 
@@ -384,28 +368,6 @@ visual-tools-last-change = 마지막 변경
 visual-tools-close = 닫기
 
 visual-tools-change-a-value-to-redo = 값을 편집하면 해당 단계를 대체해 다시 적용합니다
-
-visual-tools-position-pointer = 위치 포인터
-
-visual-tools-text-positioning = 텍스트 위치 지정
-
-visual-tools-text-moving = 텍스트 이동
-
-visual-tools-text-scaling = 텍스트 크기 조정
-
-visual-tools-text-z-rotation = 텍스트 Z 회전
-
-visual-tools-text-x-y-rotation = 텍스트 X / Y 회전
-
-visual-tools-rectangle-clipping = 사각형 클립
-
-visual-tools-vector-clipping = 벡터 클립
-
-visual-tools-vector-drawing = 도형 그리기
-
-visual-tools-position-shifter = 위치 일괄 이동
-
-visual-tools-hydra = 히드라
 
 # A visual tool's short name in the full-screen tool rail
 visual-tools-pointer = 포인터
@@ -708,8 +670,6 @@ visual-tools-after-bottom = 오른쪽 바깥 아래
 visual-tools-after-centre = 오른쪽 바깥 중앙
 
 visual-tools-after-top = 오른쪽 바깥 위
-
-visual-tools-bad-range = 잘못된 범위
 
 visual-tools-before-bottom = 왼쪽 바깥 아래
 

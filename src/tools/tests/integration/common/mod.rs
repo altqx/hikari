@@ -16,10 +16,6 @@ impl TestRegexEngine {
 
 enum CompiledKind {
     Standard(Regex),
-    Lookbehind {
-        full: Regex,
-        prefix: Regex,
-    },
     LookaheadAlt {
         branches: Vec<(Regex, Option<Regex>)>,
     },
@@ -67,17 +63,6 @@ impl RegexEngine for TestRegexEngine {
                 kind: CompiledKind::BacktrackLimit(re),
             }));
         }
-        if let Some(rest) = pattern.strip_prefix("(?<=")
-            && let Some(close) = rest.find(')')
-        {
-            let prefix_pat = &rest[..close];
-            let tail_pat = &rest[close + 1..];
-            let full = build_regex(&format!("({prefix_pat})({tail_pat})"), flags)?;
-            let prefix = build_regex(prefix_pat, flags)?;
-            return Ok(Box::new(TestCompiledRegex {
-                kind: CompiledKind::Lookbehind { full, prefix },
-            }));
-        }
         if pattern.contains("(?=") {
             let mut branches = Vec::new();
             for part in pattern.split('|') {
@@ -122,18 +107,6 @@ impl CompiledRegex for TestCompiledRegex {
                     .captures(slice)
                     .map(|caps| match_from_captures(&caps, start)))
             }
-            CompiledKind::Lookbehind { full, prefix } => {
-                let _ = prefix;
-                let Some(caps) = full.captures(slice) else {
-                    return Ok(None);
-                };
-                let tail = caps.get(2).unwrap();
-                let range = (tail.start() + start)..(tail.end() + start);
-                Ok(Some(RegexMatch {
-                    range: range.clone(),
-                    groups: vec![Some(range)],
-                }))
-            }
             CompiledKind::LookaheadAlt { branches } => {
                 let mut best: Option<Range<usize>> = None;
                 for (head_re, la_re) in branches {
@@ -157,39 +130,5 @@ impl CompiledRegex for TestCompiledRegex {
                 }))
             }
         }
-    }
-
-    fn find_all(&self, text: &str, out: &mut Vec<RegexMatch>) -> Result<(), RegexMatchError> {
-        let mut pos = 0;
-        while pos <= text.len() {
-            let Some(m) = self.find_at(text, pos)? else {
-                break;
-            };
-            let next = if m.range.end > m.range.start {
-                m.range.end
-            } else {
-                match text[m.range.end..].chars().next() {
-                    Some(ch) => m.range.end + ch.len_utf8(),
-                    None => text.len() + 1,
-                }
-            };
-            out.push(m);
-            pos = next;
-        }
-        Ok(())
-    }
-
-    fn replace_all(&self, text: &str, replacement: &str) -> Result<String, RegexMatchError> {
-        let mut matches = Vec::new();
-        self.find_all(text, &mut matches)?;
-        let mut out = String::with_capacity(text.len());
-        let mut last = 0;
-        for m in matches {
-            out.push_str(&text[last..m.range.start]);
-            out.push_str(replacement);
-            last = m.range.end;
-        }
-        out.push_str(&text[last..]);
-        Ok(out)
     }
 }

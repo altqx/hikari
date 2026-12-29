@@ -10,7 +10,6 @@ pub enum DockError {
     NotFloatable(String),
     SidebarDisallowed(String),
     WindowUnavailable(String),
-    InvalidLayout(String),
     Serialization(String),
     Engine(String),
 }
@@ -32,7 +31,6 @@ impl fmt::Display for DockError {
                 write!(f, "panel '{name}' is not allowed in a side bar")
             }
             Self::WindowUnavailable(detail) => write!(f, "window unavailable: {detail}"),
-            Self::InvalidLayout(reason) => write!(f, "invalid layout: {reason}"),
             Self::Serialization(detail) => write!(f, "layout serialization error: {detail}"),
             Self::Engine(detail) => write!(f, "dock engine error: {detail}"),
         }

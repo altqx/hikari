@@ -50,7 +50,7 @@ impl EditorPanel {
         let warning = match role {
             TimeFieldRole::Start => self.state.start_warning(),
             TimeFieldRole::End => self.state.end_warning(),
-            TimeFieldRole::Duration => self.state.duration_warning(),
+            TimeFieldRole::Duration => false,
         };
         let ink = if !enabled {
             roles.disabled()
@@ -667,8 +667,7 @@ impl EditorPanel {
             .gap(px(6.0))
             .child(self.right_drag_listeners(cx));
         for row in 0..=max_row {
-            let mut placed: Vec<_> = layout.placements.iter().filter(|p| p.row == row).collect();
-            placed.sort_by(|a, b| a.x.total_cmp(&b.x));
+            let placed: Vec<_> = layout.placements.iter().filter(|p| p.row == row).collect();
             let sizes: Vec<SlotSize> = placed
                 .iter()
                 .map(|p| self.slot_size(p.slot, wide, window, cx))

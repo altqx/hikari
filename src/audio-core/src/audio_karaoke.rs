@@ -8,7 +8,7 @@ use crate::scene::{
     AudioDisplayOptions, AudioShape, AudioShapeAlign, AudioShapeFont, AudioShapeKind,
     KARAOKE_ROW_HEIGHT, KaraokeOverlayFn, READINGS_ROW_HEIGHT,
 };
-use crate::timing::{KaraokeMousePort, legacy_zero_it};
+use crate::timing::legacy_zero_it;
 use crate::view::AudioView;
 
 pub type KaraokeMeasure<'a> = &'a dyn Fn(&[u16]) -> i32;
@@ -222,7 +222,6 @@ pub struct AudioKaraoke {
     places: Vec<Place>,
     classes: KaraokeCharClass,
     readings_apart: bool,
-    /// Where the selection starts, and the current syllable it reached.
     selection: Option<(i32, i32)>,
     pub current: i32,
     pub hover: i32,
@@ -284,7 +283,6 @@ impl AudioKaraoke {
         i > 0 && hash_in(&self.sung(i)).is_some()
     }
 
-    /// The reading of syllable `i`, when readings are kept apart.
     pub fn reading(&self, i: i32) -> Option<Vec<u16>> {
         if !self.readings_apart {
             return None;
@@ -1141,78 +1139,6 @@ impl AudioKaraoke {
     }
 }
 
-impl KaraokeMousePort for AudioKaraoke {
-    fn count(&self) -> i32 {
-        AudioKaraoke::count(self)
-    }
-
-    fn times(&self) -> &[i32] {
-        AudioKaraoke::times(self)
-    }
-
-    fn times_mut(&mut self) -> &mut [i32] {
-        AudioKaraoke::times_mut(self)
-    }
-
-    fn current(&self) -> i32 {
-        self.current
-    }
-
-    fn set_current(&mut self, current: i32) {
-        self.current = current;
-    }
-
-    fn set_hover(&mut self, hover: i32) {
-        self.hover = hover;
-    }
-
-    fn hover(&self) -> i32 {
-        self.hover
-    }
-
-    fn character(&self) -> i32 {
-        self.character
-    }
-
-    fn set_character(&mut self, character: i32) {
-        self.character = character;
-    }
-
-    fn boundary_at(&self, x: i32, view: &AudioView) -> i32 {
-        AudioKaraoke::boundary_at(self, x, view)
-    }
-
-    fn syllable_at(&self, x: i32, view: &AudioView, start_ms: i32) -> i32 {
-        AudioKaraoke::syllable_at(self, x, view, start_ms)
-    }
-
-    fn syllable_times(&self, syllable: i32, start_ms: i32) -> (i32, i32) {
-        AudioKaraoke::syllable_times(self, syllable, start_ms)
-    }
-
-    fn join(&mut self, boundary: i32) -> bool {
-        AudioKaraoke::join(self, boundary)
-    }
-
-    fn split_point_at(
-        &self,
-        x: i32,
-        view: &AudioView,
-        start_ms: i32,
-        measure: Option<&dyn Fn(&[u16]) -> i32>,
-    ) -> Option<(i32, i32)> {
-        AudioKaraoke::split_point_at(self, x, view, start_ms, measure)
-    }
-
-    fn split_syllable(&mut self, syllable: i32, character: i32, start_ms: i32) -> bool {
-        AudioKaraoke::split_syllable(self, syllable, character, start_ms)
-    }
-
-    fn move_start(&mut self, from_ms: i32, to_ms: i32) {
-        AudioKaraoke::move_start(self, from_ms, to_ms);
-    }
-}
-
 pub fn karaoke_letter_end(text: &[u16], at: usize) -> usize {
     if at < text.len() {
         letter_end(text, at)
@@ -1343,7 +1269,6 @@ pub fn legacy_karaoke_zoom(on: bool, slider: i32, last_horizontal_zoom: &mut i32
 pub struct AudioKaraokeMarks {
     pub times: Vec<i32>,
     pub stripped: Vec<Vec<u16>>,
-    /// The readings row's texts, when it is shown.
     pub readings: Option<Vec<Vec<u16>>>,
     pub highlights: Vec<bool>,
     pub selected: (i32, i32),
@@ -1352,23 +1277,6 @@ pub struct AudioKaraokeMarks {
     pub character: i32,
     pub cur_start_ms: i32,
     pub played: i32,
-}
-
-impl AudioKaraokeMarks {
-    pub fn new() -> Self {
-        Self {
-            times: Vec::new(),
-            stripped: Vec::new(),
-            readings: None,
-            highlights: Vec::new(),
-            selected: (0, 0),
-            current: 0,
-            hover: -1,
-            character: -1,
-            cur_start_ms: 0,
-            played: 0,
-        }
-    }
 }
 
 pub fn karaoke_label_measure(
@@ -1385,7 +1293,6 @@ pub fn karaoke_label_measure(
 
 const HIGHLIGHT_INSET: f32 = 8.0;
 
-/// The height of the syllable bar, with the readings row under it when that is shown.
 pub const fn karaoke_rows_height(with_readings: bool) -> i32 {
     KARAOKE_ROW_HEIGHT
         + if with_readings {
@@ -1713,28 +1620,25 @@ mod tests {
     }
 
     fn departures() -> BTreeMap<(&'static str, &'static str), Departure> {
-        let obj = |v: Value| match v {
-            Value::Object(m) => m,
+        let state = |v: Value| match v {
+            Value::Object(state) => Departure {
+                state,
+                result: None,
+            },
             _ => unreachable!(),
         };
         let mut t = BTreeMap::new();
         t.insert(
             ("k-unclosed-end", "split"),
-            Departure {
-                state: obj(json!({"times": [200, 1000], "text": "{\\k20}ka{\\k80}{0"})),
-                result: None,
-            },
+            state(json!({"times": [200, 1000], "text": "{\\k20}ka{\\k80}{0"})),
         );
         t.insert(
             ("kf-ko-K", "splitsyl 1 1"),
-            Departure {
-                state: obj(json!({
-                    "syls": ["kara", "{}o", "", "{}ke"],
-                    "stripped": ["kara", "o", "", "ke"],
-                    "text": "{\\kf50}kara{\\K25}o{\\k25}{\\k40}ke"
-                })),
-                result: None,
-            },
+            state(json!({
+                "syls": ["kara", "{}o", "", "{}ke"],
+                "stripped": ["kara", "o", "", "ke"],
+                "text": "{\\kf50}kara{\\K25}o{\\k25}{\\k40}ke"
+            })),
         );
         t.insert(
             ("letters-quirk", "letters 0 2"),
@@ -1752,224 +1656,152 @@ mod tests {
         );
         t.insert(
             ("k-with-tags", "split"),
-            Departure {
-                state: obj(
-                    json!({"text": "{\\k20\\fs20}ka{\\fs30\\k30}ra{\\k10}{\\i1}o{\\k40}ke{\\i0}"}),
-                ),
-                result: None,
-            },
+            state(json!({"text": "{\\k20\\fs20}ka{\\fs30\\k30}ra{\\k10}{\\i1}o{\\k40}ke{\\i0}"})),
         );
         t.insert(
             ("k-with-tags", "splitsyl 0 2"),
-            Departure {
-                state: obj(json!({
-                    "times": [240, 600, 1000],
-                    "text": "{\\k24\\fs20}ka{\\k36\\fs30}ra{\\i1}o{\\k40}ke{\\i0}"
-                })),
-                result: None,
-            },
+            state(json!({
+                "times": [240, 600, 1000],
+                "text": "{\\k24\\fs20}ka{\\k36\\fs30}ra{\\i1}o{\\k40}ke{\\i0}"
+            })),
         );
         t.insert(
             ("k-leading-text", "split"),
-            Departure {
-                state: obj(json!({"text": "ab{\\k20}cd{\\k30}ef"})),
-                result: None,
-            },
+            state(json!({"text": "ab{\\k20}cd{\\k30}ef"})),
         );
         t.insert(
             ("k-leading-text", "splitsyl 0 1"),
-            Departure {
-                state: obj(
-                    json!({"times": [550, 700, 1000], "text": "{\\k5}a{\\k15}b{}cd{\\k30}ef"}),
-                ),
-                result: None,
-            },
+            state(json!({"times": [550, 700, 1000], "text": "{\\k5}a{\\k15}b{}cd{\\k30}ef"})),
         );
         t.insert(
             ("k-drawing", "split"),
-            Departure {
-                state: obj(json!({"text": "{\\k20\\p1}m 0 0 l 10 0 10 10{\\p0\\k30}ra"})),
-                result: None,
-            },
+            state(json!({"text": "{\\k20\\p1}m 0 0 l 10 0 10 10{\\p0\\k30}ra"})),
         );
         t.insert(
             ("k-drawing", "splitsyl 0 3"),
-            Departure {
-                state: obj(json!({
-                    "times": [30, 200, 500],
-                    "text": "{\\k3\\p1}m 0{\\k17} 0 l 10 0 10 10{\\p0\\k30}ra"
-                })),
-                result: None,
-            },
+            state(json!({
+                "times": [30, 200, 500],
+                "text": "{\\k3\\p1}m 0{\\k17} 0 l 10 0 10 10{\\p0\\k30}ra"
+            })),
         );
         t.insert(
             ("k-split-end", "splitsyl 0 2"),
-            Departure {
-                state: obj(json!({
-                    "syls": ["{}ka", ""],
-                    "times": [130, 200],
-                    "stripped": ["ka", ""],
-                    "text": "{\\k13}ka{\\k7}"
-                })),
-                result: None,
-            },
+            state(json!({
+                "syls": ["{}ka", ""],
+                "times": [130, 200],
+                "stripped": ["ka", ""],
+                "text": "{\\k13}ka{\\k7}"
+            })),
         );
         t.insert(
             ("k-split-end", "splitsyl 0 0"),
-            Departure {
-                state: obj(json!({
-                    "syls": ["", "{}ka", ""],
-                    "times": [40, 130, 200],
-                    "stripped": ["", "ka", ""],
-                    "text": "{\\k4}{\\k9}ka{\\k7}"
-                })),
-                result: None,
-            },
+            state(json!({
+                "syls": ["", "{}ka", ""],
+                "times": [40, 130, 200],
+                "stripped": ["", "ka", ""],
+                "text": "{\\k4}{\\k9}ka{\\k7}"
+            })),
         );
         t.insert(
             ("auto-kara", "split"),
-            Departure {
-                state: obj(json!({"times": [280, 570, 710, 1000], "text": "{\\k28}ka{\\k29}ra{\\k14}o{\\k29}ke"})),
-                result: None,
-            },
+            state(json!({"times": [280, 570, 710, 1000], "text": "{\\k28}ka{\\k29}ra{\\k14}o{\\k29}ke"})),
         );
         t.insert(
             ("auto-konnichiwa", "split"),
-            Departure {
-                state: obj(json!({
-                    "times": [220, 330, 550, 880, 1110, 1330, 1550, 1770, 2000],
-                    "text": "{\\k22}ko{\\k11}n{\\k22}ni{\\k33}chi{\\k23}wa {\\k22}sa{\\k22}yo{\\k22}na{\\k23}ra"
-                })),
-                result: None,
-            },
+            state(json!({
+                "times": [220, 330, 550, 880, 1110, 1330, 1550, 1770, 2000],
+                "text": "{\\k22}ko{\\k11}n{\\k22}ni{\\k33}chi{\\k23}wa {\\k22}sa{\\k22}yo{\\k22}na{\\k23}ra"
+            })),
         );
         t.insert(
             ("auto-n-everyn-off", "split"),
-            Departure {
-                state: obj(json!({
-                    "times": [360, 540, 1090, 1270, 1630, 2000],
-                    "text": "{\\k36}ka{\\k18}n{\\k55}tan {\\k18}a{\\k36}ni{\\k37}me"
-                })),
-                result: None,
-            },
+            state(json!({
+                "times": [360, 540, 1090, 1270, 1630, 2000],
+                "text": "{\\k36}ka{\\k18}n{\\k55}tan {\\k18}a{\\k36}ni{\\k37}me"
+            })),
         );
         t.insert(
             ("auto-n-everyn-on", "split"),
-            Departure {
-                state: obj(json!({
-                    "times": [540, 1090, 1270, 1630, 2000],
-                    "text": "{\\k54}kan{\\k55}tan {\\k18}a{\\k36}ni{\\k37}me"
-                })),
-                result: None,
-            },
+            state(json!({
+                "times": [540, 1090, 1270, 1630, 2000],
+                "text": "{\\k54}kan{\\k55}tan {\\k18}a{\\k36}ni{\\k37}me"
+            })),
         );
         t.insert(
             ("auto-punct", "split"),
-            Departure {
-                state: obj(json!({
-                    "syls": ["hello, ", "world! ", "\"quoted\" ", "end."],
-                    "tags": ["k", "k", "k", "k"],
-                    "times": [780, 1570, 2520, 3000],
-                    "stripped": ["hello, ", "world! ", "\"quoted\" ", "end."],
-                    "text": "{\\k78}hello, {\\k79}world! {\\k95}\"quoted\" {\\k48}end."
-                })),
-                result: None,
-            },
+            state(json!({
+                "syls": ["hello, ", "world! ", "\"quoted\" ", "end."],
+                "tags": ["k", "k", "k", "k"],
+                "times": [780, 1570, 2520, 3000],
+                "stripped": ["hello, ", "world! ", "\"quoted\" ", "end."],
+                "text": "{\\k78}hello, {\\k79}world! {\\k95}\"quoted\" {\\k48}end."
+            })),
         );
         t.insert(
             ("auto-breaks", "split"),
-            Departure {
-                state: obj(json!({
-                    "syls": ["ka\\N", "ra\\h", "o", "ke\\n", "end"],
-                    "tags": ["k", "k", "k", "k", "k"],
-                    "times": [400, 800, 1000, 1400, 2000],
-                    "stripped": ["ka\\N", "ra\\h", "o", "ke\\n", "end"],
-                    "text": "{\\k40}ka\\N{\\k40}ra\\h{\\k20}o{\\k40}ke\\n{\\k60}end"
-                })),
-                result: None,
-            },
+            state(json!({
+                "syls": ["ka\\N", "ra\\h", "o", "ke\\n", "end"],
+                "tags": ["k", "k", "k", "k", "k"],
+                "times": [400, 800, 1000, 1400, 2000],
+                "stripped": ["ka\\N", "ra\\h", "o", "ke\\n", "end"],
+                "text": "{\\k40}ka\\N{\\k40}ra\\h{\\k20}o{\\k40}ke\\n{\\k60}end"
+            })),
         );
         t.insert(
             ("auto-tags", "split"),
-            Departure {
-                state: obj(json!({
-                    "times": [280, 570, 710, 1000],
-                    "text": "{\\k28\\b1}ka{\\k29\\b0}ra {\\k14\\i1}o{\\k29}ke{\\i0}"
-                })),
-                result: None,
-            },
+            state(json!({
+                "times": [280, 570, 710, 1000],
+                "text": "{\\k28\\b1}ka{\\k29\\b0}ra {\\k14\\i1}o{\\k29}ke{\\i0}"
+            })),
         );
         t.insert(
             ("auto-unclosed", "split"),
-            Departure {
-                state: obj(
-                    json!({"syls": ["ab{c"], "stripped": ["abab{c"], "text": "{\\k100}ab{c"}),
-                ),
-                result: None,
-            },
+            state(json!({"syls": ["ab{c"], "stripped": ["abab{c"], "text": "{\\k100}ab{c"})),
         );
         t.insert(
             ("auto-uppercase", "split"),
-            Departure {
-                state: obj(json!({
-                    "times": [180, 360, 450, 630, 810, 1000],
-                    "text": "{\\k18}KA{\\k18}RA{\\k9}O{\\k18}KE {\\k18}Na{\\k19}ni"
-                })),
-                result: None,
-            },
+            state(json!({
+                "times": [180, 360, 450, 630, 810, 1000],
+                "text": "{\\k18}KA{\\k18}RA{\\k9}O{\\k18}KE {\\k18}Na{\\k19}ni"
+            })),
         );
         t.insert(
             ("manual-spaces", "split"),
-            Departure {
-                state: obj(json!({
-                    "times": [370, 750, 870, 1500],
-                    "text": "{\\k37}one {\\k38}two {\\k12} {\\k63}three"
-                })),
-                result: None,
-            },
+            state(json!({
+                "times": [370, 750, 870, 1500],
+                "text": "{\\k37}one {\\k38}two {\\k12} {\\k63}three"
+            })),
         );
         t.insert(
             ("manual-breaks", "split"),
-            Departure {
-                state: obj(json!({
-                    "times": [400, 800, 1460, 2000],
-                    "text": "{\\k40}one\\N{\\k40}two\\h{\\k66}three\\n{\\k54}four"
-                })),
-                result: None,
-            },
+            state(json!({
+                "times": [400, 800, 1460, 2000],
+                "text": "{\\k40}one\\N{\\k40}two\\h{\\k66}three\\n{\\k54}four"
+            })),
         );
         t.insert(
             ("manual-tags", "split"),
-            Departure {
-                state: obj(json!({
-                    "times": [240, 490, 900],
-                    "text": "{\\k24\\b1}one {\\k25\\i1}two{\\i0} {\\k41}three"
-                })),
-                result: None,
-            },
+            state(json!({
+                "times": [240, 490, 900],
+                "text": "{\\k24\\b1}one {\\k25\\i1}two{\\i0} {\\k41}three"
+            })),
         );
         t.insert(
             ("manual-tags", "splitsyl 1 1"),
-            Departure {
-                state: obj(json!({
-                    "times": [240, 320, 490, 900],
-                    "text": "{\\k24\\b1}one {\\k8\\i1}t{\\k17}wo{\\i0} {\\k41}three"
-                })),
-                result: None,
-            },
+            state(json!({
+                "times": [240, 320, 490, 900],
+                "text": "{\\k24\\b1}one {\\k8\\i1}t{\\k17}wo{\\i0} {\\k41}three"
+            })),
         );
         t.insert(
             ("manual-nonascii", "split"),
-            Departure {
-                state: obj(json!({
-                    "syls": ["żółw ", "é ", "café ", "naïve"],
-                    "tags": ["k", "k", "k", "k"],
-                    "times": [280, 350, 640, 1000],
-                    "stripped": ["żółw ", "é ", "café ", "naïve"],
-                    "text": "{\\k28}żółw {\\k7}é {\\k29}café {\\k36}naïve"
-                })),
-                result: None,
-            },
+            state(json!({
+                "syls": ["żółw ", "é ", "café ", "naïve"],
+                "tags": ["k", "k", "k", "k"],
+                "times": [280, 350, 640, 1000],
+                "stripped": ["żółw ", "é ", "café ", "naïve"],
+                "text": "{\\k28}żółw {\\k7}é {\\k29}café {\\k36}naïve"
+            })),
         );
         t
     }

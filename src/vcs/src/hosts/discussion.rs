@@ -493,11 +493,7 @@ fn in_order(mut events: Vec<Event>) -> Vec<Event> {
 }
 
 impl<T: HttpTransport> RestHostClient<T> {
-    pub(super) fn read_discussion(
-        &self,
-        repo: &RemoteRepoRef,
-        number: u64,
-    ) -> Result<Discussion, VcsFailure> {
+    pub fn discussion(&self, repo: &RemoteRepoRef, number: u64) -> Result<Discussion, VcsFailure> {
         self.repo_url(repo)?;
         let mut about = match self.instance().kind {
             HostKind::GitHub => self.github_discussion(repo, number),

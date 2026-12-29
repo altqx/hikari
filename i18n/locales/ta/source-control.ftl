@@ -496,7 +496,6 @@ source-control-left-has-changes = இதில் மாற்றங்கள்
 source-control-left-has-unsaved-edits = இதில் சேமிக்கப்படாத திருத்தங்கள் உள்ளன
 source-control-left-failed = இதை மாற்ற முடியவில்லை
 
-source-control-accounts = கணக்குகள்
 source-control-accounts-sites = Git தளங்கள்
 source-control-accounts-keywords = GitHub, GitLab, Codeberg, Forgejo, Gitea, உள்நுழைவு, டோக்கன்
 source-control-accounts-about = குளோன் செய்தல், புல், புஷ் மற்றும் புல் கோரிக்கைகளுக்குப் பயன்படும் Git வழங்கிகளில் உள்ள உங்கள் கணக்குகள். டோக்கன்கள் உங்கள் கணினி கடவுச்சொல் சேமிப்பகத்தில் இருக்கும்.

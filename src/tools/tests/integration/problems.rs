@@ -2,11 +2,8 @@ use std::sync::{Arc, Mutex};
 
 use hikari_ass::load_ass;
 use hikari_document::SubtitleDocument;
-use hikari_seams::{ProblemMarkersStore, ProblemSeverity as SeamSeverity};
 use hikari_subtitle::{LineId, SharedLine};
-use hikari_tools::problems::{
-    MOST_PROBLEMS_PER_DOCUMENT, Problem, ProblemField, ProblemSeverity, Problems,
-};
+use hikari_tools::problems::{MOST_PROBLEMS_PER_DOCUMENT, Problem, ProblemField, Problems};
 use hikari_tools::qc_notes::{QcNote, set_document_qc_notes};
 
 const SCRIPT: &str = "\
@@ -316,43 +313,6 @@ fn an_owner_holds_at_most_twenty_thousand_per_document() {
 }
 
 #[test]
-fn for_each_visits_held_problems_in_place_without_copying() {
-    let mut f = Fixture::new();
-    assert!(f.problems.set(
-        "plugin:a",
-        "a",
-        "Source A",
-        1,
-        "s1",
-        vec![on(&f.document, 1, "one"), on(&f.document, 2, "two")],
-    ));
-    assert!(f.problems.set(
-        "plugin:b",
-        "b",
-        "Source B",
-        1,
-        "s2",
-        vec![on(&f.document, 1, "three")],
-    ));
-    let copied = f.problems.of(1);
-    let mut ids = Vec::new();
-    let mut names = Vec::new();
-    f.problems.for_each(1, |held, source_name| {
-        assert!(std::ptr::eq(
-            held,
-            f.problems.find(1, &held.id).expect("find")
-        ));
-        ids.push(held.id.clone());
-        names.push(source_name.to_owned());
-    });
-    assert_eq!(ids.len(), copied.len());
-    for (got, want) in ids.iter().zip(copied.iter()) {
-        assert_eq!(got, &want.id);
-    }
-    assert_eq!(names, vec!["Source A", "Source A", "Source B"]);
-}
-
-#[test]
 fn refresh_does_not_scan_all_lines_when_problems_are_held() {
     let mut script = String::from("[Script Info]\nScriptType: v4.00+\n\n[Events]\n");
     for i in 0..5_000 {
@@ -382,37 +342,4 @@ fn refresh_does_not_scan_all_lines_when_problems_are_held() {
     problems.refresh(1, &document);
     assert!(changes.lock().expect("lock").is_empty());
     assert_eq!(problems.of(1).len(), 1);
-}
-
-#[test]
-fn projects_problems_including_hints_and_qc_into_seams_store() {
-    let mut f = Fixture::new();
-    let mut hint = on(&f.document, 1, "style hint");
-    hint.severity = ProblemSeverity::Hint;
-    hint.from = Some(0);
-    hint.to = Some(5);
-    assert!(
-        f.problems
-            .set("plugin:x", "x", "X", 1, "default", vec![hint])
-    );
-    assert!(set_document_qc_notes(
-        &mut f.document,
-        vec![QcNote {
-            ms: 3_500,
-            section: b"TLC".to_vec(),
-            done: false,
-            text: b"check".to_vec(),
-        }]
-    ));
-    f.problems.refresh(1, &f.document);
-
-    let mut store = ProblemMarkersStore::new();
-    f.problems.project_into(1, &f.document, 7, &mut store);
-    let snap = store.snapshot();
-    assert_eq!(snap.document_revision(), 7);
-    assert_eq!(snap.worst_severity(LineId(1)), Some(SeamSeverity::Hint));
-    assert_eq!(snap.worst_severity(LineId(2)), Some(SeamSeverity::Warning));
-    assert_eq!(snap.counts_by_severity().hint, 1);
-    assert_eq!(snap.counts_by_severity().warning, 1);
-    assert_eq!(snap.for_line(LineId(1))[0].byte_range, Some(0..5));
 }

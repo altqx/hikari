@@ -2,11 +2,10 @@ use hikari_ass::lyrics_import::LyricsProblemKind;
 use hikari_ass::{SaveOptions, encode_ass, load_ass, load_subtitle};
 use hikari_document::document_files::select_saved_active_line;
 use hikari_document::{
-    ACTIVE_LINE_KEY, AutosaveRequest, AutosaveStatus, BackgroundLoadOptions, DocumentSession,
-    DocumentStore, DraftChange, LAYOUT_KEY, LoadCompletion, LoadError, LoadPhase, RecoveryContent,
-    RecoveryStore, SaveError, SaveRefusal, Selection, SubtitleFormat, WriteOutcome, atomic_write,
-    load_ass_file_sync, load_subtitle_file_sync, start_background_autosave, start_background_load,
-    start_background_load_with_options,
+    AutosaveRequest, AutosaveStatus, BackgroundLoadOptions, DocumentSession, DraftChange,
+    LoadCompletion, LoadError, LoadPhase, RecoveryContent, RecoveryStore, Selection,
+    SubtitleFormat, atomic_write, load_subtitle_file_sync, start_background_autosave,
+    start_background_load, start_background_load_with_options,
 };
 use hikari_subtitle::Extradata;
 use hikari_task_pool::TaskPool;
@@ -148,119 +147,6 @@ fn background_load_handles_missing_file_and_cancellation() {
 }
 
 #[test]
-fn document_store_save_save_as_external_change_and_edits_during_write() {
-    let dir = TempDir::new("store");
-    let path_a = dir.path().join("a.ass");
-    let path_b = dir.path().join("b.ass");
-    fs::write(&path_a, generate_ass(3)).unwrap();
-
-    let mut store = DocumentStore::new();
-    store.set_generator_version(Some(b"0.1.0-beta.7".to_vec()));
-    let staged = load_ass_file_sync(&path_a, None).unwrap();
-    let doc_a = store.activate(staged).unwrap();
-    let ids: Vec<_> = store
-        .session(doc_a)
-        .unwrap()
-        .document()
-        .lines()
-        .map(|l| l.id)
-        .collect();
-    store
-        .session_mut(doc_a)
-        .unwrap()
-        .set_selection(Selection::single(ids[1]));
-    store
-        .session_mut(doc_a)
-        .unwrap()
-        .edit_draft_text(ids[1], b"Edited during write test".to_vec());
-
-    let pool = TaskPool::new(2);
-    let plan = store
-        .prepare_save(doc_a, None, Some(b"v1-layout".to_vec()))
-        .unwrap();
-    let (_permit, rx) = store.start_save(&pool, plan, false, None).unwrap();
-
-    let second_plan = store.prepare_save(doc_a, None, None).unwrap();
-    assert_eq!(
-        store.start_save(&pool, second_plan, false, None).err(),
-        Some(SaveRefusal::WriteInProgress)
-    );
-
-    store
-        .session_mut(doc_a)
-        .unwrap()
-        .edit_draft_text(ids[2], b"Newer edit".to_vec());
-    store.session_mut(doc_a).unwrap().commit_draft();
-
-    let completion = rx.recv_timeout(Duration::from_secs(10)).unwrap();
-    assert!(completion.outcome.published());
-    store.apply_save_completion(completion);
-    assert!(store.session(doc_a).unwrap().is_dirty());
-    assert_eq!(
-        store
-            .session(doc_a)
-            .unwrap()
-            .document()
-            .parts()
-            .script_info(ACTIVE_LINE_KEY),
-        Some(b"1".as_slice())
-    );
-    let saved_bytes = fs::read(&path_a).unwrap();
-    let saved_text = String::from_utf8_lossy(&saved_bytes);
-    assert!(saved_text.contains("Active Line: 1"));
-    assert!(saved_text.contains("Layout=v1-layout"));
-    assert!(saved_text.contains("HikariSub v0.1.0-beta.7"));
-
-    fs::write(&path_a, generate_ass(1)).unwrap();
-    assert_eq!(
-        store.save_sync(doc_a, None, None, false),
-        Err(SaveError::Refused(SaveRefusal::ExternalChange))
-    );
-    store.accept_external_change(doc_a).unwrap();
-    assert!(
-        store
-            .save_sync(doc_a, None, None, false)
-            .unwrap()
-            .published()
-    );
-    assert!(!store.session(doc_a).unwrap().is_dirty());
-
-    fs::write(&path_b, generate_ass(2)).unwrap();
-    let doc_b = store
-        .activate(load_ass_file_sync(&path_b, None).unwrap())
-        .unwrap();
-    let plan_collide = store
-        .prepare_save(doc_a, Some(path_b.clone()), None)
-        .unwrap();
-    assert_eq!(
-        store.start_save(&pool, plan_collide, false, None).err(),
-        Some(SaveRefusal::DestinationOwnedByOtherDocument)
-    );
-    assert!(store.close(doc_b));
-    let outcome = store
-        .save_sync(doc_a, Some(path_b.clone()), None, false)
-        .unwrap();
-    assert_eq!(outcome, WriteOutcome::Written);
-    assert_eq!(store.destination(doc_a), Some(path_b.as_path()));
-    assert_eq!(
-        store
-            .session(doc_a)
-            .unwrap()
-            .document()
-            .parts()
-            .sections
-            .iter()
-            .find(|s| s.kind == hikari_subtitle::SectionKind::Hikari)
-            .and_then(|s| s.records.iter().find_map(|r| match r {
-                hikari_subtitle::Record::Property(p) if p.key == LAYOUT_KEY =>
-                    Some(p.value.as_slice()),
-                _ => None,
-            })),
-        Some(b"v1-layout".as_slice())
-    );
-}
-
-#[test]
 fn recovery_store_and_background_autosave_preserve_drafts_and_integrity() {
     let dir = TempDir::new("recovery");
     let store = Arc::new(RecoveryStore::new(
@@ -269,17 +155,9 @@ fn recovery_store_and_background_autosave_preserve_drafts_and_integrity() {
         2,
     ));
 
-    let mut docs = DocumentStore::new();
-    let doc = docs.create_new();
-    let line_id = docs
-        .session(doc)
-        .unwrap()
-        .document()
-        .lines()
-        .next()
-        .unwrap()
-        .id;
-    docs.session_mut(doc).unwrap().edit_draft(
+    let mut session = DocumentSession::new_empty_ass();
+    let line_id = session.document().lines().next().unwrap().id;
+    session.edit_draft(
         line_id,
         &DraftChange {
             text: Some(b"Unsaved draft line".to_vec()),
@@ -299,13 +177,12 @@ fn recovery_store_and_background_autosave_preserve_drafts_and_integrity() {
             ..DraftChange::default()
         },
     );
-    let pending = docs.session(doc).unwrap().draft_change().unwrap().1.clone();
+    let pending = session.draft_change().unwrap().1.clone();
 
-    let session = docs.session(doc).unwrap();
     let version = session.version();
     assert!(
         AutosaveRequest::capture(
-            session,
+            &session,
             "doc-1",
             "Untitled",
             "",
@@ -315,7 +192,7 @@ fn recovery_store_and_background_autosave_preserve_drafts_and_integrity() {
         .is_none()
     );
     let req = AutosaveRequest::capture(
-        session,
+        &session,
         "doc-1",
         "Untitled",
         "",
@@ -426,7 +303,7 @@ fn an_autosave_reads_back_in_its_own_format_with_the_active_line() {
 }
 
 #[test]
-fn background_load_enforces_size_limit_regular_file_and_symlink_policy() {
+fn background_load_enforces_size_limit_and_regular_file_and_follows_symlinks() {
     let dir = TempDir::new("bg-bounds");
     let pool = TaskPool::new(2);
 
@@ -474,21 +351,10 @@ fn background_load_enforces_size_limit_regular_file_and_symlink_policy() {
         let link_path = dir.path().join("linked.ass");
         std::os::unix::fs::symlink(&file_path, &link_path).unwrap();
 
-        let (_h, rx_allow) = start_background_load(&pool, link_path.clone(), None, None);
+        let (_h, rx_allow) = start_background_load(&pool, link_path, None, None);
         match rx_allow.recv_timeout(Duration::from_secs(5)).unwrap() {
             LoadCompletion::Loaded(staged) => assert_eq!(staged.loaded.document.lines().count(), 4),
-            other => panic!("expected regular-file symlink allowed by default, got {other:?}"),
-        }
-
-        let strict = BackgroundLoadOptions {
-            reject_symlinks: true,
-            ..BackgroundLoadOptions::default()
-        };
-        let (_h, rx_deny) =
-            start_background_load_with_options(&pool, link_path, None, strict, None);
-        match rx_deny.recv_timeout(Duration::from_secs(5)).unwrap() {
-            LoadCompletion::Failed { error, .. } => assert_eq!(error, LoadError::AccessDenied),
-            other => panic!("expected AccessDenied when reject_symlinks=true, got {other:?}"),
+            other => panic!("expected regular-file symlink allowed, got {other:?}"),
         }
     }
 }

@@ -1,15 +1,11 @@
 use std::cell::RefCell;
-use std::path::PathBuf;
 use std::rc::Rc;
 
-use hikari_matroska::port::{
-    AttachmentsCallback, ProgressCallback, SubtitlesCallback, TracksCallback,
-};
+use hikari_matroska::port::{ProgressCallback, SubtitlesCallback, TracksCallback};
 use hikari_matroska::{
-    AegisubFrameTimes, AttachmentReadLimits, MatroskaError, MatroskaFailure, MatroskaLoadHooks,
-    MatroskaLoadState, MatroskaLoaded, MatroskaPacket, MatroskaPort, MatroskaSubtitleLoad,
-    MatroskaSubtitles, MatroskaTrack, TimecodesRules, fonts_from_mkv_enabled, is_mkv_extension,
-    matroska_subtitle_path, offered_tracks, parse_timecodes, subtitles_from_mkv_enabled,
+    MatroskaError, MatroskaFailure, MatroskaLoadHooks, MatroskaLoadState, MatroskaLoaded,
+    MatroskaPacket, MatroskaPort, MatroskaSubtitleLoad, MatroskaSubtitles, MatroskaTrack,
+    matroska_subtitle_path, offered_tracks, subtitles_from_mkv_enabled,
 };
 use hikari_subtitle::SubtitleFormat;
 
@@ -45,13 +41,6 @@ impl MatroskaPort for FakePort {
         st.calls.push(format!("subtitles {path} {track}"));
         st.progress = Some(progress);
         st.read = Some(done);
-    }
-
-    fn attachments(&self, path: &str, _limits: AttachmentReadLimits, _done: AttachmentsCallback) {
-        self.state
-            .borrow_mut()
-            .calls
-            .push(format!("attachments {path}"));
     }
 
     fn cancel(&self) {
@@ -203,7 +192,7 @@ fn offered_tracks_and_their_labels() {
 }
 
 #[test]
-fn menu_and_collector_checks() {
+fn subtitles_from_mkv_takes_mkv_and_ogm() {
     assert!(subtitles_from_mkv_enabled("a.mkv"));
     assert!(subtitles_from_mkv_enabled("a.ogm"));
     assert!(subtitles_from_mkv_enabled("a.MKV"));
@@ -211,12 +200,6 @@ fn menu_and_collector_checks() {
     assert!(!subtitles_from_mkv_enabled("a.mkv.mp4"));
     assert!(!subtitles_from_mkv_enabled("a.mp4"));
     assert!(!subtitles_from_mkv_enabled(""));
-    assert!(fonts_from_mkv_enabled("/v/A.MKV"));
-    assert!(!fonts_from_mkv_enabled("/v/a.ogm"));
-    assert!(is_mkv_extension("/v/a.Mkv"));
-    assert!(is_mkv_extension("mkv"));
-    assert!(!is_mkv_extension(""));
-    assert!(!is_mkv_extension("/v/a.mkv.mp4"));
 }
 
 #[test]
@@ -374,32 +357,4 @@ fn no_tracks_and_files_that_cannot_be_opened() {
         ]
     );
     assert!(rec.borrow().loaded.is_none());
-}
-
-fn timecodes_fixture(name: &str) -> String {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/fixtures/timecodes")
-        .join(name);
-    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("failed to read {path:?}: {e}"))
-}
-
-#[test]
-fn frames_start_where_mkvmerge_put_them() {
-    let cases = [
-        ("v1-gaps", 40usize),
-        ("v1-aegisub", 40usize),
-        ("v2-fractions", 8usize),
-        ("v4-unsorted", 8usize),
-    ];
-    for (name, frames) in cases {
-        let muxed_text = timecodes_fixture(&format!("{name}.mkvmerge.txt"));
-        let muxed = parse_timecodes(&muxed_text, TimecodesRules::default()).unwrap();
-        assert!(muxed.starts_ms.len() > frames, "{name}");
-
-        let input_text = timecodes_fixture(&format!("{name}.txt"));
-        let parsed = parse_timecodes(&input_text, TimecodesRules::default()).unwrap();
-        let times = AegisubFrameTimes::from_timecodes(&parsed);
-        let ours: Vec<i64> = (0..frames).map(|f| times.start_of(f as i64)).collect();
-        assert_eq!(ours, muxed.starts_ms[..frames], "mismatch for {name}");
-    }
 }

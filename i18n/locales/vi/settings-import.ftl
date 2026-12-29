@@ -112,8 +112,6 @@ settings-import-import-setting-s = Nhập { $count } cài đặt
 
 settings-import-close = Đóng
 
-settings-import-to-import-of-changes-unchanged = Sẽ nhập { $arg1 } / { $arg2 } thay đổi, { $arg3 } không đổi, { $arg4 } chưa giải quyết, { $arg5 } loại trừ, { $arg6 } không còn dùng
-
 settings-import-nothing-to-import-was-found = Không tìm thấy gì để nhập. Hãy chọn thư mục khác.
 
 settings-import-holds-no-legacy-settings-no = Không tìm thấy cài đặt phiên bản cũ trong { $arg1 } (thiếu thư mục "Config" hoặc "Dictionary").

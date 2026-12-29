@@ -1048,49 +1048,10 @@ mod os_backend {
     }
 }
 
-#[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
-mod os_backend {
-    use super::CredentialError;
-
-    pub fn read_secret(_service: &str, _account: &str) -> Result<String, CredentialError> {
-        Err(CredentialError::Unavailable)
-    }
-
-    pub fn write_secret(
-        _service: &str,
-        _account: &str,
-        _secret: &str,
-    ) -> Result<(), CredentialError> {
-        Err(CredentialError::Unavailable)
-    }
-
-    pub fn remove_secret(_service: &str, _account: &str) -> Result<(), CredentialError> {
-        Err(CredentialError::Unavailable)
-    }
-}
-
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod local_only_tests {
     use super::*;
 
-    #[test]
-    fn local_only_key_store_handles_absent_key_and_never_uses_file_fallback() {
-        let store = local_only_key_store();
-        let account = format!("hikari-local-only-absent-{}", std::process::id());
-        let service = "hikarisub.account.test";
-        match store.read(service, &account) {
-            Ok(val) => assert_eq!(val, None),
-            Err(ServiceError::Unsupported(_)) | Err(ServiceError::Denied(_)) => {}
-            Err(other) => panic!("unexpected local_only_key_store read error: {other}"),
-        }
-        match store.remove(service, &account) {
-            Ok(removed) => assert!(!removed),
-            Err(ServiceError::Unsupported(_)) | Err(ServiceError::Denied(_)) => {}
-            Err(other) => panic!("unexpected local_only_key_store remove error: {other}"),
-        }
-    }
-
-    #[cfg(windows)]
     #[test]
     fn local_only_key_store_writes_cred_persist_local_machine_directly() {
         use std::ptr;

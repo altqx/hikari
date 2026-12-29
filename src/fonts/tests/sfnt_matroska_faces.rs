@@ -1,18 +1,15 @@
 mod common;
 
 use std::collections::{BTreeSet, HashMap};
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::thread;
 
 use hikari_fonts::{
-    CachedTextMeasurePort, CollectorOutput, FontAttachment, FontCollection, FontError, FontFaces,
-    FontPreviewSource, FontReport, FontRequest, FontServiceEnvironment, FontServicePort,
-    MatroskaAttachmentInput, MatroskaFont, MatroskaFontTab, MatroskaFontTabStatus, ReimportCheck,
-    SessionFonts, SystemFace, fonts_from_mkv_enabled, is_font_mimetype, is_mkv_extension,
-    matroska_fonts, memory_fonts, outline_face_text, read_matroska_font_tabs,
+    CachedTextMeasurePort, CollectorOutput, FontAttachment, MatroskaFont, MatroskaFontTab,
+    MatroskaFontTabStatus, SessionFonts, external_faces, fonts_from_mkv_enabled, is_font_mimetype,
+    is_mkv_extension, memory_fonts, outline_face_text, read_matroska_font_tabs,
     reload_subtitle_fonts, save_matroska_fonts, sha256_bytes, usable_matroska_fonts,
 };
 use hikari_matroska::{
@@ -23,23 +20,42 @@ use hikari_seams::{GlyphStyle, MemoryFont, MemoryFontSource, TextMeasurePort, Te
 
 use common::{fixture_base_ttf, fixture_collection_ttc, fixture_refresh_ttf, repo_root};
 
-/// Videos that each hold fonts with the given names and bytes.
-struct Videos(HashMap<PathBuf, Vec<(&'static str, &'static [u8])>>);
+struct Videos(HashMap<PathBuf, Vec<AttachmentBlob>>);
+
+fn attachment(track: i32, filename: Option<&[u8]>, mimetype: &[u8], data: &[u8]) -> AttachmentBlob {
+    AttachmentBlob {
+        meta: AttachmentMeta {
+            track,
+            uid: None,
+            has_filename: filename.is_some(),
+            filename: filename.unwrap_or_default().to_vec(),
+            mimetype: mimetype.to_vec(),
+            size: data.len() as u64,
+            description: None,
+        },
+        data: Arc::from(data),
+    }
+}
+
+fn named_font(name: &str, data: &[u8]) -> AttachmentBlob {
+    attachment(1, Some(name.as_bytes()), b"font/ttf", data)
+}
+
+fn fonts_of_one_video(attachments: Vec<AttachmentBlob>) -> Vec<MatroskaFont> {
+    let path = PathBuf::from("video.mkv");
+    let videos = Videos(HashMap::from([(path.clone(), attachments)]));
+    usable_matroska_fonts(&videos, &path, AttachmentReadLimits::default()).expect("readable")
+}
 
 impl AttachmentReader for Videos {
     fn list(&self, path: &Path) -> Result<Vec<AttachmentMeta>, MatroskaError> {
-        let fonts = self
+        let blobs = self
             .0
             .get(path)
             .ok_or_else(|| MatroskaError::new(MatroskaFailure::CannotOpen, ""))?;
-        let metas = (0..).zip(fonts).map(|(uid, (name, bytes))| AttachmentMeta {
-            track: 1,
+        let metas = (0..).zip(blobs).map(|(uid, blob)| AttachmentMeta {
             uid: Some(uid),
-            has_filename: true,
-            filename: name.as_bytes().to_vec(),
-            mimetype: b"font/ttf".to_vec(),
-            size: bytes.len() as u64,
-            description: None,
+            ..blob.meta.clone()
         });
         Ok(metas.collect())
     }
@@ -50,13 +66,11 @@ impl AttachmentReader for Videos {
         uid: u64,
         limits: AttachmentReadLimits,
     ) -> Result<AttachmentBlob, MatroskaError> {
-        let meta = self.list(path)?.swap_remove(uid as usize);
-        let data = self.0[path][uid as usize].1;
-        if data.len() > limits.max_attachment_bytes {
+        let blob = &self.0[path][uid as usize];
+        if blob.data.len() > limits.max_attachment_bytes {
             return Err(MatroskaError::new(MatroskaFailure::LimitExceeded, ""));
         }
-        let data = data.into();
-        Ok(AttachmentBlob { meta, data })
+        Ok(blob.clone())
     }
 }
 
@@ -67,11 +81,11 @@ fn fonts_of_several_videos_never_share_a_name_and_repeats_are_left_out() {
     let videos = Videos(HashMap::from([
         (
             first.clone(),
-            vec![("a.ttf", &b"one"[..]), ("b.ttf", &b"both"[..])],
+            vec![named_font("a.ttf", b"one"), named_font("b.ttf", b"both")],
         ),
         (
             second.clone(),
-            vec![("A.ttf", &b"two"[..]), ("b.ttf", &b"both"[..])],
+            vec![named_font("A.ttf", b"two"), named_font("b.ttf", b"both")],
         ),
     ]));
     let limits = AttachmentReadLimits::default();
@@ -96,107 +110,45 @@ fn fonts_of_several_videos_never_share_a_name_and_repeats_are_left_out() {
     assert_eq!(usable[0].name, "a.ttf");
 }
 
-struct PureBytesService;
-
-impl FontServicePort for PureBytesService {
-    fn resolve(
-        &self,
-        _environment: &FontServiceEnvironment,
-        _requests: &[FontRequest],
-    ) -> Result<FontReport, FontError> {
-        Err(FontError::RendererUnavailable)
-    }
-
-    fn system_faces(&self) -> Vec<SystemFace> {
-        Vec::new()
-    }
-
-    fn collect(
-        &self,
-        _script: &[u8],
-        _env: &FontServiceEnvironment,
-        _cancel: Option<&AtomicBool>,
-    ) -> Result<FontCollection, FontError> {
-        Err(FontError::RendererUnavailable)
-    }
-
-    fn verify_reimport(
-        &self,
-        _script: &[u8],
-        _collection: &FontCollection,
-        _default_family: &str,
-    ) -> Result<ReimportCheck, FontError> {
-        Err(FontError::RendererUnavailable)
-    }
-}
-
 #[test]
 fn external_fonts_are_listed_from_their_bytes() {
-    let service = PureBytesService;
-    let mut env = FontServiceEnvironment {
-        system_fonts: false,
-        external_fonts: vec![
-            FontAttachment {
-                name: "/refresh/refresh.ttf".to_owned(),
-                bytes: Arc::from(fixture_refresh_ttf()),
-            },
-            FontAttachment {
-                name: "/fixtures/collection.ttc".to_owned(),
-                bytes: Arc::from(fixture_collection_ttc()),
-            },
-        ],
-        ..FontServiceEnvironment::default()
-    };
-    let faces = service.picker_faces(&env);
-    assert_eq!(faces.len(), 3);
-    assert_eq!(faces[0].families[0], "HikariProbeRefresh");
-    assert_eq!(faces[0].external_file, "/refresh/refresh.ttf");
-    assert_eq!(faces[1].families[0], "HikariProbeCollectionA");
-    assert_eq!(faces[2].families[0], "HikariProbeCollectionB");
-    assert_eq!(faces[2].index, 1);
-    assert_eq!(faces[2].external_file, "/fixtures/collection.ttc");
+    let refresh = external_faces(&FontAttachment {
+        name: "/refresh/refresh.ttf".to_owned(),
+        bytes: Arc::from(fixture_refresh_ttf()),
+    });
+    assert_eq!(refresh.len(), 1);
+    assert_eq!(refresh[0].families[0], "HikariProbeRefresh");
+    assert_eq!(refresh[0].external_file, "/refresh/refresh.ttf");
 
-    env.external_fonts = vec![FontAttachment {
+    let collection = external_faces(&FontAttachment {
+        name: "/fixtures/collection.ttc".to_owned(),
+        bytes: Arc::from(fixture_collection_ttc()),
+    });
+    assert_eq!(collection.len(), 2);
+    assert_eq!(collection[0].families[0], "HikariProbeCollectionA");
+    assert_eq!(collection[1].families[0], "HikariProbeCollectionB");
+    assert_eq!(collection[1].index, 1);
+    assert_eq!(collection[1].external_file, "/fixtures/collection.ttc");
+
+    let broken = external_faces(&FontAttachment {
         name: "/x/broken.ttf".to_owned(),
         bytes: Arc::from(vec![1u8; 16]),
-    }];
-    assert!(service.picker_faces(&env).is_empty());
+    });
+    assert!(broken.is_empty());
 }
 
+#[derive(Default)]
 struct MatroskaMemoryOutput {
-    open_ok: bool,
-    fail_folder: bool,
     opens: usize,
     failing: BTreeSet<String>,
     written: Vec<(String, Vec<u8>)>,
     committed: bool,
-    discarded: bool,
-    cancel_after_put: Option<Arc<AtomicBool>>,
-}
-
-impl Default for MatroskaMemoryOutput {
-    fn default() -> Self {
-        Self {
-            open_ok: true,
-            fail_folder: false,
-            opens: 0,
-            failing: BTreeSet::new(),
-            written: Vec::new(),
-            committed: false,
-            discarded: false,
-            cancel_after_put: None,
-        }
-    }
 }
 
 impl CollectorOutput for MatroskaMemoryOutput {
     fn open(&mut self) -> bool {
         self.opens += 1;
-        self.open_ok
-    }
-
-    fn folder_failed(&self) -> bool {
-        self.fail_folder
+        true
     }
 
     fn put(&mut self, name: &str, bytes: &[u8]) -> bool {
@@ -204,9 +156,6 @@ impl CollectorOutput for MatroskaMemoryOutput {
             return false;
         }
         self.written.push((name.to_owned(), bytes.to_vec()));
-        if let Some(flag) = &self.cancel_after_put {
-            flag.store(true, Ordering::Relaxed);
-        }
         true
     }
 
@@ -227,45 +176,35 @@ impl CollectorOutput for MatroskaMemoryOutput {
         true
     }
 
-    fn discard(&mut self) {
-        self.discarded = true;
-    }
+    fn discard(&mut self) {}
 }
 
 #[test]
 fn font_attachments_and_their_names() {
-    let att = |track: i32, has_filename: bool, filename: &[u8], mime: &[u8], data: &[u8]| {
-        MatroskaAttachmentInput {
-            track,
-            has_filename,
-            filename: filename.to_vec(),
-            mimetype: mime.to_vec(),
-            data: Arc::from(data),
-        }
+    let named = |track: i32, filename: &[u8], mimetype: &[u8], data: &[u8]| {
+        attachment(track, Some(filename), mimetype, data)
     };
-    let attachments = vec![
-        att(6, true, b"Fixture Sans.ttf", b"font/ttf", b"a"),
-        att(
+    let fonts = fonts_of_one_video(vec![
+        named(6, b"Fixture Sans.ttf", b"font/ttf", b"a"),
+        named(
             7,
-            true,
             b"dir/sub\\Nested.otf",
             b"application/vnd.ms-opentype",
             b"b",
         ),
-        att(8, true, b"", b"font/otf", b"c"),
-        att(9, true, b"..", b"application/x-truetype-font", b"d"),
-        att(10, true, "Zażółć.ttf".as_bytes(), b"font/ttf", b"e"),
-        att(11, true, b"Caf\xe9.ttf", b"font/ttf", b"f"),
-        att(12, true, b"cover.png", b"image/png", b"g"),
-        att(13, true, b"dup.ttf", b"font/ttf", b"h"),
-        att(14, true, b"dup.ttf", b"application/x-truetype-font", b"i"),
-        att(15, false, b"", b"application/vnd.ms-opentype", b"j"),
-        att(16, true, b"dir/", b"font/ttf", b"k"),
-        att(17, true, b".", b"FONT/TTF", b"l"),
-        att(18, true, b"DUP.ttf", b"font/ttf", b"h"),
-        att(19, true, b"DUP.ttf", b"font/ttf", b"m"),
-    ];
-    let fonts = matroska_fonts(&attachments);
+        named(8, b"", b"font/otf", b"c"),
+        named(9, b"..", b"application/x-truetype-font", b"d"),
+        named(10, "Zażółć.ttf".as_bytes(), b"font/ttf", b"e"),
+        named(11, b"Caf\xe9.ttf", b"font/ttf", b"f"),
+        named(12, b"cover.png", b"image/png", b"g"),
+        named(13, b"dup.ttf", b"font/ttf", b"h"),
+        named(14, b"dup.ttf", b"application/x-truetype-font", b"i"),
+        attachment(15, None, b"application/vnd.ms-opentype", b"j"),
+        named(16, b"dir/", b"font/ttf", b"k"),
+        named(17, b".", b"FONT/TTF", b"l"),
+        named(18, b"DUP.ttf", b"font/ttf", b"h"),
+        named(19, b"DUP.ttf", b"font/ttf", b"m"),
+    ]);
     let names: Vec<&str> = fonts.iter().map(|f| f.name.as_str()).collect();
     let tracks: Vec<i32> = fonts.iter().map(|f| f.track).collect();
     assert_eq!(
@@ -285,7 +224,7 @@ fn font_attachments_and_their_names() {
         ]
     );
     assert_eq!(tracks, vec![6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 19]);
-    assert_eq!(fonts[1].data, attachments[1].data);
+    assert_eq!(&fonts[1].data[..], b"b");
 }
 
 #[test]
@@ -297,24 +236,10 @@ fn mkv_sfnt_and_collection_mimetypes_and_session_fonts_dedup() {
     assert!(is_mkv_extension("movie.mkv"));
 
     let ttf = Arc::<[u8]>::from(fixture_base_ttf());
-    let ttc = Arc::<[u8]>::from(fixture_collection_ttc());
-    let attachments = vec![
-        MatroskaAttachmentInput {
-            track: 1,
-            has_filename: true,
-            filename: b"embedded.ttf".to_vec(),
-            mimetype: b"font/sfnt".to_vec(),
-            data: Arc::clone(&ttf),
-        },
-        MatroskaAttachmentInput {
-            track: 2,
-            has_filename: false,
-            filename: Vec::new(),
-            mimetype: b"font/collection".to_vec(),
-            data: Arc::clone(&ttc),
-        },
-    ];
-    let extracted = matroska_fonts(&attachments);
+    let extracted = fonts_of_one_video(vec![
+        attachment(1, Some(b"embedded.ttf"), b"font/sfnt", &ttf),
+        attachment(2, None, b"font/collection", &fixture_collection_ttc()),
+    ]);
     assert_eq!(extracted.len(), 2);
     assert_eq!(extracted[1].name, "attachment_2.ttc");
 
@@ -435,70 +360,6 @@ fn nothing_to_write_opens_nothing() {
     assert_eq!(output.opens, 0);
     assert!(!output.committed);
     assert!(!saved[0].output_failed);
-}
-
-struct MapPreviewSource {
-    faces: HashMap<String, (Arc<[u8]>, u32)>,
-}
-
-impl FontPreviewSource for MapPreviewSource {
-    fn lookup_face(&self, family: &str) -> Option<(Arc<[u8]>, u32)> {
-        self.faces.get(family).cloned()
-    }
-}
-
-#[test]
-fn each_family_in_its_own_face() {
-    let fixtures = repo_root().join("tests/fixtures/libass-fork");
-    let sym_bytes: Arc<[u8]> =
-        Arc::from(fs::read(fixtures.join("forktest-symf020.ttf")).expect("read sym font"));
-    let arabic_bytes: Arc<[u8]> =
-        Arc::from(fs::read(fixtures.join("forktest-arabic.ttf")).expect("read arabic font"));
-    let base_bytes: Arc<[u8]> = Arc::from(fixture_base_ttf());
-
-    let mut source = MapPreviewSource {
-        faces: HashMap::new(),
-    };
-    source
-        .faces
-        .insert("HikariProbeBase".to_owned(), (base_bytes, 0));
-    source
-        .faces
-        .insert("ForkTestSymF020".to_owned(), (sym_bytes, 0));
-    source
-        .faces
-        .insert("ForkTestArabic".to_owned(), (arabic_bytes, 0));
-
-    let mut faces = FontFaces::new();
-    assert_eq!(faces.lookups(), 0);
-
-    let own = faces.face("HikariProbeBase", &source);
-    assert_eq!(own.family, "HikariProbeBase");
-    assert_eq!(own.sample, "");
-
-    let pictures = faces.face("ForkTestSymF020", &source);
-    assert_eq!(pictures.family, "ForkTestSymF020");
-    assert_eq!(pictures.sample, "AaBbYyZz");
-
-    let neither = faces.face("ForkTestArabic", &source);
-    assert_eq!(neither.family, "");
-    assert_eq!(neither.sample, "");
-
-    let missing = faces.face("External extra.ttf", &source);
-    assert_eq!(missing.family, "");
-    assert_eq!(missing.sample, "");
-
-    assert_eq!(faces.face("", &source).family, "");
-    assert_eq!(faces.lookups(), 5);
-    assert_eq!(faces.face("HikariProbeBase", &source), own);
-    assert_eq!(faces.lookups(), 5);
-
-    let before = faces.revision();
-    faces.forget();
-    assert_eq!(faces.lookups(), 0);
-    assert_eq!(faces.revision(), before + 1);
-    assert_eq!(faces.face("HikariProbeBase", &source), own);
-    assert_eq!(faces.lookups(), 1);
 }
 
 #[test]

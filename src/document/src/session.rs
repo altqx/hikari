@@ -1,17 +1,17 @@
 use crate::document_files::{NewFileStyles, apply_new_file_styles};
 use crate::draft::{
-    DraftChange, DraftProblem, DraftTexts, InvalidCommitPolicy, apply, apply_owned, clamp_margins,
-    merge, problem_of, problem_of_change, same_line_fields, unmark,
+    DraftChange, DraftProblem, DraftTexts, apply, apply_owned, merge, problem_of,
+    problem_of_change, same_line_fields, unmark,
 };
 use crate::groups::{group_breaks, group_owners};
 use crate::state::{
-    AutosaveResult, ChangeState, ContentId, LoadEvent, LoadProgress, PlaybackCursor, SaveStatus,
-    Selection, SessionDiff, SessionEvent, SessionGenerations, SessionSerial, SharedSessionState,
+    ChangeState, ContentId, Selection, SessionDiff, SessionEvent, SessionGenerations,
+    SessionSerial, SharedSessionState,
 };
 use hikari_ass::{Loaded, load_ass};
 use hikari_subtitle::{
-    Document, DocumentParts, DocumentTime, FxHashMap, History, Jump, Line, LineId, LinesTouched,
-    LockReason, LockedLine, NativeSource, STEP_CAPACITY, SharedLine, same_line,
+    Document, DocumentParts, FxHashMap, History, Jump, Line, LineId, LinesTouched, LockReason,
+    LockedLine, NativeSource, SharedLine, same_line,
 };
 use std::collections::{BTreeSet, HashSet, VecDeque};
 use std::sync::Arc;
@@ -75,13 +75,11 @@ pub struct HistoryStep {
     pub touched: LinesTouched,
 }
 
-/// Immutable O(1)-cloned snapshot prepared for background or synchronous saving.
+/// Immutable O(1)-cloned snapshot prepared for saving.
 #[derive(Debug, Clone)]
 pub struct SaveSnapshot {
     pub parts: DocumentParts<SharedLine>,
     pub content: ContentId,
-    pub revision: u64,
-    pub active: Option<LineId>,
 }
 
 /// A declared edit command applied to a working copy of the document.
@@ -135,22 +133,18 @@ pub struct DocumentSession {
     new_document: bool,
     read_only: bool,
     protected: bool,
-    policy: InvalidCommitPolicy,
     draft: Option<Draft>,
     transaction: Option<Transaction>,
     next_change_version: u64,
     prepared_versions: FxHashMap<u64, Vec<u64>>,
     saved_versions: Arc<HashSet<u64>>,
     last_group_break: Vec<LineId>,
-    group_break_count: usize,
     last_locked_lines: Vec<LockedLine>,
     told_locked: Vec<LockedLine>,
     events: VecDeque<SessionEvent>,
 }
 
 impl DocumentSession {
-    pub const HISTORY_CAPACITY: usize = STEP_CAPACITY;
-
     /// Starts a session from `document`, initially marked saved at step 0.
     pub fn new(document: SubtitleDocument, protected_reference: bool) -> Self {
         let history = History::new(document, b"Open".to_vec());
@@ -165,14 +159,12 @@ impl DocumentSession {
             new_document: false,
             read_only: false,
             protected: protected_reference,
-            policy: InvalidCommitPolicy::Block,
             draft: None,
             transaction: None,
             next_change_version: 1,
             prepared_versions: FxHashMap::default(),
             saved_versions: Arc::default(),
             last_group_break: Vec::new(),
-            group_break_count: 0,
             last_locked_lines: Vec::new(),
             told_locked: Vec::new(),
             events: VecDeque::new(),
@@ -232,11 +224,6 @@ impl DocumentSession {
         self.shared.bump_history();
     }
 
-    pub fn with_history_budget(mut self, bytes: usize) -> Self {
-        self.history = self.history.with_budget(bytes);
-        self
-    }
-
     pub fn document(&self) -> &SubtitleDocument {
         self.history.document()
     }
@@ -245,16 +232,8 @@ impl DocumentSession {
         self.document().parts()
     }
 
-    pub fn shared_state(&self) -> &SharedSessionState {
-        &self.shared
-    }
-
     pub fn selection(&self) -> &Selection {
         self.shared.selection()
-    }
-
-    pub fn playback(&self) -> PlaybackCursor {
-        self.shared.playback()
     }
 
     pub fn generations(&self) -> SessionGenerations {
@@ -291,16 +270,8 @@ impl DocumentSession {
         self.history.builds_on(after.0, last.0)
     }
 
-    pub fn saved_content_id(&self) -> Option<ContentId> {
-        self.saved
-    }
-
     pub fn is_new_document(&self) -> bool {
         self.new_document
-    }
-
-    pub fn mark_new_document(&mut self) {
-        self.new_document = true;
     }
 
     pub fn is_dirty(&self) -> bool {
@@ -335,22 +306,11 @@ impl DocumentSession {
         self.protected
     }
 
-    pub fn set_invalid_commit_policy(&mut self, policy: InvalidCommitPolicy) {
-        self.policy = policy;
-    }
-
-    pub fn invalid_commit_policy(&self) -> InvalidCommitPolicy {
-        self.policy
-    }
-
     pub fn set_selection(&mut self, selection: Selection) -> bool {
         if !self.shared.set_selection(selection) {
             return false;
         }
         self.told_locked.clear();
-        let active = self.shared.active_line();
-        let generation = self.shared.generations().selection;
-        self.push_event(SessionEvent::SelectionChanged { active, generation });
         true
     }
 
@@ -359,18 +319,12 @@ impl DocumentSession {
         if let Some(ref draft) = self.draft
             && draft.line != line
         {
-            if self.draft_problem().is_some() && self.policy == InvalidCommitPolicy::Block {
+            if self.draft_problem().is_some() {
                 return false;
             }
-            self.commit_inner(true, b"Edit Line".to_vec(), None);
+            self.commit_draft();
         }
-        if self.shared.set_active_line(Some(line)) {
-            let generation = self.shared.generations().selection;
-            self.push_event(SessionEvent::SelectionChanged {
-                active: Some(line),
-                generation,
-            });
-        }
+        self.shared.set_active_line(Some(line));
         true
     }
 
@@ -387,28 +341,6 @@ impl DocumentSession {
         true
     }
 
-    pub fn set_playback(&mut self, cursor: PlaybackCursor) -> bool {
-        if !self.shared.set_playback(cursor) {
-            return false;
-        }
-        let generation = self.shared.generations().playback;
-        self.push_event(SessionEvent::PlaybackChanged { cursor, generation });
-        true
-    }
-
-    pub fn set_playback_position(&mut self, position: DocumentTime, frame: Option<i64>) -> bool {
-        let mut cursor = self.shared.playback();
-        cursor.position = position;
-        cursor.frame = frame;
-        self.set_playback(cursor)
-    }
-
-    pub fn set_playing(&mut self, playing: bool) -> bool {
-        let mut cursor = self.shared.playback();
-        cursor.playing = playing;
-        self.set_playback(cursor)
-    }
-
     pub fn edit_draft(&mut self, line: LineId, change: &DraftChange) -> bool {
         if self.protected || self.is_read_only() || self.document().line(line).is_none() {
             return false;
@@ -419,10 +351,10 @@ impl DocumentSession {
         if let Some(ref draft) = self.draft
             && draft.line != line
         {
-            if self.draft_problem().is_some() && self.policy == InvalidCommitPolicy::Block {
+            if self.draft_problem().is_some() {
                 return false;
             }
-            self.commit_inner(true, b"Edit Line".to_vec(), None);
+            self.commit_draft();
         }
         let was_dirty = self.is_dirty();
         let draft = self.draft.get_or_insert_with(|| Draft {
@@ -447,10 +379,10 @@ impl DocumentSession {
         if let Some(ref draft) = self.draft
             && draft.line != line
         {
-            if self.draft_problem().is_some() && self.policy == InvalidCommitPolicy::Block {
+            if self.draft_problem().is_some() {
                 return false;
             }
-            self.commit_inner(true, b"Edit Line".to_vec(), None);
+            self.commit_draft();
         }
         let was_dirty = self.is_dirty();
         match self.draft {
@@ -477,20 +409,10 @@ impl DocumentSession {
 
     fn draft_changed(&mut self, line: LineId, was_dirty: bool) {
         self.version += 1;
-        let draft_gen = self.shared.bump_draft();
-        self.push_event(SessionEvent::DraftChanged {
-            line: Some(line),
-            generation: draft_gen,
-        });
-        if self.shared.set_active_line(Some(line)) {
-            let sel_gen = self.shared.generations().selection;
-            self.push_event(SessionEvent::SelectionChanged {
-                active: Some(line),
-                generation: sel_gen,
-            });
-        }
+        self.shared.bump_draft();
+        self.shared.set_active_line(Some(line));
         if !was_dirty {
-            self.notify_save_state(None);
+            self.shared.bump_save();
         }
     }
 
@@ -577,9 +499,7 @@ impl DocumentSession {
         if let Some(ref mut draft) = self.draft {
             merge(&mut draft.own, fields);
             self.version += 1;
-            let generation = self.shared.bump_draft();
-            let line = Some(draft.line);
-            self.push_event(SessionEvent::DraftChanged { line, generation });
+            self.shared.bump_draft();
         }
     }
 
@@ -590,29 +510,24 @@ impl DocumentSession {
         let was_dirty = self.is_dirty();
         self.draft = None;
         self.version += 1;
-        let generation = self.shared.bump_draft();
-        self.push_event(SessionEvent::DraftChanged {
-            line: None,
-            generation,
-        });
+        self.shared.bump_draft();
         if was_dirty != self.is_dirty() {
-            self.notify_save_state(None);
+            self.shared.bump_save();
         }
     }
 
     pub fn commit_draft(&mut self) -> bool {
-        self.commit_inner(false, b"Edit Line".to_vec(), None)
+        self.commit_inner(b"Edit Line".to_vec(), None)
     }
 
     pub fn commit_draft_as(&mut self, name: impl Into<Vec<u8>>) -> bool {
-        self.commit_inner(false, name.into(), None)
+        self.commit_inner(name.into(), None)
     }
 
     /// Commits the pending draft to its own line and every selected line in one step.
     pub fn commit_draft_to_selected(
         &mut self,
         name: impl Into<Vec<u8>>,
-        leaving: bool,
         mut companion: Option<Companion<'_>>,
         amending: Option<ContentId>,
     ) -> bool {
@@ -622,26 +537,19 @@ impl DocumentSession {
         }
         let mut selected = self.edited_together();
         if selected.len() < 2 {
-            return self.commit_inner(leaving, name, amending);
+            return self.commit_inner(name, amending);
         }
-        let Some(mut record) = self.draft_record() else {
+        let Some(record) = self.draft_record() else {
             self.discard_draft();
             return false;
         };
         if problem_of(&record).is_some() {
-            if self.policy == InvalidCommitPolicy::Block {
-                return false;
-            }
-            clamp_margins(&mut record);
+            return false;
         }
         let was_dirty = self.is_dirty();
         let draft = self.draft.take().expect("draft checked above");
         self.version += 1;
-        let draft_gen = self.shared.bump_draft();
-        self.push_event(SessionEvent::DraftChanged {
-            line: None,
-            generation: draft_gen,
-        });
+        self.shared.bump_draft();
 
         selected.insert(draft.line);
         let mut next = self.history.document_to_edit();
@@ -719,13 +627,6 @@ impl DocumentSession {
             {
                 cb(existing, &mut updated);
             }
-            if leaving
-                && !other
-                && self.policy == InvalidCommitPolicy::Legacy
-                && updated.end.value < updated.start.value
-            {
-                updated.end.value = updated.start.value;
-            }
             if same_line_fields(existing, &updated) {
                 continue;
             }
@@ -745,7 +646,7 @@ impl DocumentSession {
         changed = changed && self.follow_native(&mut next);
         if !changed {
             if was_dirty != self.is_dirty() {
-                self.notify_save_state(None);
+                self.shared.bump_save();
             }
             return false;
         }
@@ -856,7 +757,7 @@ impl DocumentSession {
         if let Some(ref draft) = self.draft
             && command.touches.contains(&draft.line)
         {
-            if self.draft_problem().is_some() && self.policy == InvalidCommitPolicy::Block {
+            if self.draft_problem().is_some() {
                 return Err(CommandRefusal::InvalidDraft);
             }
             self.commit_draft();
@@ -879,7 +780,6 @@ impl DocumentSession {
             let broken = group_breaks(self.document(), &working);
             self.last_group_break = broken;
             if !self.last_group_break.is_empty() {
-                self.group_break_count += 1;
                 let owners = group_owners(self.document());
                 let description = self
                     .last_group_break
@@ -1044,10 +944,6 @@ impl DocumentSession {
         &self.last_group_break
     }
 
-    pub fn group_break_count(&self) -> usize {
-        self.group_break_count
-    }
-
     /// Starts a grouped edit transaction; nested calls share the outermost transaction and fold into one undo step.
     pub fn begin_transaction(&mut self, name: impl Into<Vec<u8>>) -> bool {
         if self.protected || self.is_read_only() {
@@ -1058,7 +954,7 @@ impl DocumentSession {
             return true;
         }
         if self.draft.is_some() {
-            if self.draft_problem().is_some() && self.policy == InvalidCommitPolicy::Block {
+            if self.draft_problem().is_some() {
                 return false;
             }
             self.commit_draft();
@@ -1082,7 +978,7 @@ impl DocumentSession {
             return true;
         }
         if self.draft.is_some() {
-            if self.draft_problem().is_some() && self.policy == InvalidCommitPolicy::Block {
+            if self.draft_problem().is_some() {
                 return false;
             }
             self.commit_draft();
@@ -1110,24 +1006,11 @@ impl DocumentSession {
         if moved {
             self.revision += 1;
             self.version += 1;
-            let doc_gen = self.shared.bump_document();
+            self.shared.bump_document();
             self.shared.bump_history();
-            self.push_event(SessionEvent::DocumentChanged {
-                revision: self.revision,
-                content_id: self.content_id(),
-                generation: doc_gen,
-            });
-            self.notify_save_state(None);
+            self.shared.bump_save();
         }
         true
-    }
-
-    pub fn in_transaction(&self) -> bool {
-        self.transaction.is_some()
-    }
-
-    pub fn transaction_depth(&self) -> usize {
-        self.transaction.as_ref().map_or(0, |tx| tx.depth)
     }
 
     pub fn can_undo(&self) -> bool {
@@ -1142,10 +1025,7 @@ impl DocumentSession {
         if self.protected || self.is_read_only() {
             return false;
         }
-        if self.draft.is_some()
-            && self.draft_problem().is_some()
-            && self.policy == InvalidCommitPolicy::Block
-        {
+        if self.draft_problem().is_some() {
             return false;
         }
         self.commit_draft();
@@ -1170,7 +1050,7 @@ impl DocumentSession {
             return false;
         }
         if self.draft.is_some() {
-            if self.draft_problem().is_some() && self.policy == InvalidCommitPolicy::Block {
+            if self.draft_problem().is_some() {
                 return false;
             }
             self.commit_draft();
@@ -1247,9 +1127,7 @@ impl DocumentSession {
 
     /// Commits any pending draft and captures an O(1) `DocumentParts` snapshot for saving.
     pub fn prepare_save(&mut self) -> Result<SaveSnapshot, DraftProblem> {
-        if let Some(problem) = self.draft_problem()
-            && self.policy == InvalidCommitPolicy::Block
-        {
+        if let Some(problem) = self.draft_problem() {
             return Err(problem);
         }
         self.commit_draft();
@@ -1266,8 +1144,6 @@ impl DocumentSession {
         Ok(SaveSnapshot {
             parts: self.document().parts().clone(),
             content,
-            revision: self.revision,
-            active: self.shared.active_line(),
         })
     }
 
@@ -1286,7 +1162,7 @@ impl DocumentSession {
                 .collect();
             self.add_saved_versions(versions);
         }
-        self.notify_save_state(None);
+        self.shared.bump_save();
     }
 
     fn add_saved_versions(&mut self, mut versions: Vec<u64>) {
@@ -1303,7 +1179,7 @@ impl DocumentSession {
 
     pub fn mark_unsaved(&mut self) {
         self.saved = None;
-        self.notify_save_state(None);
+        self.shared.bump_save();
     }
 
     pub fn change_state(&self, line: &Line) -> ChangeState {
@@ -1327,12 +1203,7 @@ impl DocumentSession {
             document.set_native(native.cloned());
         }
         self.version += 1;
-        let doc_gen = self.shared.bump_document();
-        self.push_event(SessionEvent::DocumentChanged {
-            revision: self.revision,
-            content_id: self.content_id(),
-            generation: doc_gen,
-        });
+        self.shared.bump_document();
     }
 
     /// Changes what the file format keeps beside the Document, in every undo step too. `change` gives `None` to keep it.
@@ -1355,12 +1226,7 @@ impl DocumentSession {
         }
         if is_changed {
             self.version += 1;
-            let doc_gen = self.shared.bump_document();
-            self.push_event(SessionEvent::DocumentChanged {
-                revision: self.revision,
-                content_id: self.content_id(),
-                generation: doc_gen,
-            });
+            self.shared.bump_document();
         }
         is_changed
     }
@@ -1373,12 +1239,7 @@ impl DocumentSession {
         });
         self.revision += 1;
         self.version += 1;
-        let doc_gen = self.shared.bump_document();
-        self.push_event(SessionEvent::DocumentChanged {
-            revision: self.revision,
-            content_id: self.content_id(),
-            generation: doc_gen,
-        });
+        self.shared.bump_document();
     }
 
     /// Changes every undo step's Document in place, without adding a step or changing the unsaved mark.
@@ -1418,12 +1279,7 @@ impl DocumentSession {
         }
         self.revision += 1;
         self.version += 1;
-        let doc_gen = self.shared.bump_document();
-        self.push_event(SessionEvent::DocumentChanged {
-            revision: self.revision,
-            content_id: self.content_id(),
-            generation: doc_gen,
-        });
+        self.shared.bump_document();
         true
     }
 
@@ -1431,12 +1287,7 @@ impl DocumentSession {
         let changed = self.history.document_mut().set_script_info(key, value);
         if changed {
             self.version += 1;
-            let doc_gen = self.shared.bump_document();
-            self.push_event(SessionEvent::DocumentChanged {
-                revision: self.revision,
-                content_id: self.content_id(),
-                generation: doc_gen,
-            });
+            self.shared.bump_document();
         }
         changed
     }
@@ -1445,12 +1296,7 @@ impl DocumentSession {
         let changed = self.history.document_mut().set_hikari_property(key, value);
         if changed {
             self.version += 1;
-            let doc_gen = self.shared.bump_document();
-            self.push_event(SessionEvent::DocumentChanged {
-                revision: self.revision,
-                content_id: self.content_id(),
-                generation: doc_gen,
-            });
+            self.shared.bump_document();
         }
         changed
     }
@@ -1459,40 +1305,13 @@ impl DocumentSession {
         let changed = self.history.document_mut().set_project_garbage(key, value);
         if changed {
             self.version += 1;
-            let doc_gen = self.shared.bump_document();
-            self.push_event(SessionEvent::DocumentChanged {
-                revision: self.revision,
-                content_id: self.content_id(),
-                generation: doc_gen,
-            });
+            self.shared.bump_document();
         }
         changed
     }
 
-    /// Records a background load progress snapshot and bumps `generations.load`.
-    pub fn record_load_progress(&mut self, progress: LoadProgress) {
-        let generation = self.shared.bump_load();
-        self.push_event(SessionEvent::LoadProgress {
-            progress,
-            generation,
-        });
-    }
-
-    /// Records a terminal background load event and bumps `generations.load`.
-    pub fn record_load_finished(&mut self, event: LoadEvent) {
-        let generation = self.shared.bump_load();
-        self.push_event(SessionEvent::LoadFinished { event, generation });
-    }
-
-    /// Records a background autosave completion and bumps `generations.save`.
-    pub fn record_autosave_result(&mut self, result: AutosaveResult) {
-        let generation = self.shared.bump_save();
-        self.push_event(SessionEvent::AutosaveCompleted { result, generation });
-    }
-
-    /// Records a save status update and bumps `generations.save`.
-    pub fn record_save_status(&mut self, status: SaveStatus) {
-        self.notify_save_state(Some(status));
+    pub fn record_save_ended(&mut self) {
+        self.shared.bump_save();
     }
 
     /// Drains buffered events emitted since the last drain.
@@ -1506,7 +1325,7 @@ impl DocumentSession {
         version
     }
 
-    fn commit_inner(&mut self, leaving: bool, name: Vec<u8>, amending: Option<ContentId>) -> bool {
+    fn commit_inner(&mut self, name: Vec<u8>, amending: Option<ContentId>) -> bool {
         let Some(ref draft) = self.draft else {
             return false;
         };
@@ -1515,36 +1334,25 @@ impl DocumentSession {
             self.discard_draft();
             return false;
         };
-        let has_problem = problem_of_change(current, &draft.change).is_some();
-        if has_problem && self.policy == InvalidCommitPolicy::Block {
+        if problem_of_change(current, &draft.change).is_some() {
             return false;
         }
         let was_dirty = self.is_dirty();
         let taken = self.draft.take().expect("draft checked above");
         self.version += 1;
-        let draft_gen = self.shared.bump_draft();
-        self.push_event(SessionEvent::DraftChanged {
-            line: None,
-            generation: draft_gen,
-        });
+        self.shared.bump_draft();
 
         let Some(current) = self.document().line(id) else {
             if was_dirty != self.is_dirty() {
-                self.notify_save_state(None);
+                self.shared.bump_save();
             }
             return false;
         };
         let mut record = (**current).clone();
         apply_owned(&mut record, taken.change);
-        if has_problem {
-            clamp_margins(&mut record);
-            if leaving && record.end.value < record.start.value {
-                record.end.value = record.start.value;
-            }
-        }
         if same_line_fields(current, &record) {
             if was_dirty != self.is_dirty() {
-                self.notify_save_state(None);
+                self.shared.bump_save();
             }
             return false;
         }
@@ -1576,15 +1384,10 @@ impl DocumentSession {
             .push(document, name, selection, amending.map(|c| c.0));
         self.revision += 1;
         self.version += 1;
-        let doc_gen = self.shared.bump_document();
+        self.shared.bump_document();
         self.shared.bump_history();
-        self.push_event(SessionEvent::DocumentChanged {
-            revision: self.revision,
-            content_id: self.content_id(),
-            generation: doc_gen,
-        });
         if was_dirty != self.is_dirty() {
-            self.notify_save_state(None);
+            self.shared.bump_save();
         }
     }
 
@@ -1611,32 +1414,17 @@ impl DocumentSession {
                 let was_dirty = self.is_dirty();
                 self.version += 1;
                 self.revision += 1;
-                let doc_gen = self.shared.bump_document();
+                self.shared.bump_document();
                 self.shared.bump_history();
-                self.push_event(SessionEvent::DocumentChanged {
-                    revision: self.revision,
-                    content_id: self.content_id(),
-                    generation: doc_gen,
-                });
                 let selection = Selection::from_step_selection(selection);
                 let shown = self.without_gone_lines(selection);
                 self.set_selection(shown);
                 if was_dirty != self.is_dirty() {
-                    self.notify_save_state(None);
+                    self.shared.bump_save();
                 }
                 true
             }
         }
-    }
-
-    fn notify_save_state(&mut self, status: Option<SaveStatus>) {
-        let generation = self.shared.bump_save();
-        self.push_event(SessionEvent::SaveStateChanged {
-            dirty: self.is_dirty(),
-            saved_content: self.saved,
-            status,
-            generation,
-        });
     }
 
     fn push_event(&mut self, event: SessionEvent) {

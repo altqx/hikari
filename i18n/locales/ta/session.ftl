@@ -104,16 +104,6 @@ session-this-session-opens-files-on = இந்த அமர்வு வேற�
 
 session-names-files-on-opening-it = “{ $arg1 }” { $arg2 } இல் உள்ள கோப்புகளைக் குறிப்பிடுகிறது. அதைத் திறந்தால் அவற்றுடன் இணைக்கப்படும்.
 
-session-subtitles = வசன வரிகள்
-
-session-video = வீடியோ
-
-session-audio = ஆடியோ
-
-session-keyframes = கீஃப்ரேம்கள்
-
-session-timecodes = நேரக்குறியீடுகள்
-
 session-this-tab-s-subtitles-was = இந்தத் தாவலுக்கான வசனக் கோப்பு கிடைக்கவில்லை: { $arg1 }.
 
 session-this-tab-s-video-was = இந்தத் தாவலுக்கான வீடியோ கோப்பு கிடைக்கவில்லை: { $arg1 }.
@@ -127,8 +117,6 @@ session-this-tab-s-timecodes-file = இந்தத் தாவலுக்க�
 session-was-not-found = { $arg1 } கிடைக்கவில்லை.
 
 session-find = “{ $arg1 }” ஐக் கண்டுபிடி
-
-session-subtitles-ass-ssa-srt-sub = வசன வரிகள் (*.ass *.ssa *.srt *.sub *.txt *.mpl)
 
 session-keyframes-file-txt-pass-stats = கீஃப்ரேம் கோப்பு (*.txt *.pass *.stats *.log)
 

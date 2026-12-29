@@ -300,7 +300,6 @@ pub mod drawing_tags {
         pub position: PointF,
         pub scale: PointF,
         pub alignment: i32,
-        pub vector_scale: Option<i32>,
         pub move_vals: [f64; 7],
         pub body: String,
         pub frz: f32,
@@ -323,7 +322,6 @@ pub mod drawing_tags {
                 position: PointF::default(),
                 scale: PointF::new(1.0, 1.0),
                 alignment: 2,
-                vector_scale: None,
                 move_vals: [0.0; 7],
                 body: String::new(),
                 frz: 0.0,
@@ -334,7 +332,6 @@ pub mod drawing_tags {
         }
     }
 
-    /// Matches `\\(pos|move)\(([^\)]+)\)`, returning the inner group 2 slice.
     fn match_pos_or_move(txt: &str) -> Option<&str> {
         let bytes = txt.as_bytes();
         let mut i = 0usize;
@@ -361,7 +358,6 @@ pub mod drawing_tags {
         None
     }
 
-    /// Matches `\\<prefix>([0-9]+)`, returning the digit slice.
     fn match_backslash_digits<'a>(txt: &'a str, prefix: &str) -> Option<&'a str> {
         let bytes = txt.as_bytes();
         let mut i = 0usize;
@@ -418,11 +414,6 @@ pub mod drawing_tags {
         } else {
             out.move_vals[6] = 0.0;
         }
-        if out.move_vals[6] < 4.0 {
-            // MUST KILL: dead stores, move_position replaces these times
-            out.move_vals[4] = f64::from((out.start / 10) * 10);
-            out.move_vals[5] = f64::from((out.start / 10) * 10);
-        }
 
         let fscx = {
             let (f, found) = find_tag_start(txt, TagPattern::NumberTag("fscx"));
@@ -446,7 +437,6 @@ pub mod drawing_tags {
         let mut dscale = 1i32;
         if let Some(digits) = match_backslash_digits(txt, "p") {
             dscale = legacy::atoi(digits);
-            out.vector_scale = Some(dscale);
         }
         if dscale > 1 {
             dscale = legacy::to_int(2.0_f32.exact_powf((dscale as f32) - 1.0));
@@ -468,18 +458,8 @@ pub mod drawing_tags {
         };
 
         let tags = parse_tags(line_text, &["p"], false);
-        if tags.len() >= 2 {
-            for tag in &tags[1..] {
-                if tag.name == "p" {
-                    let vscale = legacy::atoi(&tag.value);
-                    if vscale > 0 {
-                        out.vector_scale = Some(vscale);
-                    }
-                } else if tag.name == "pvector" {
-                    out.body = tag.value.clone();
-                    break;
-                }
-            }
+        if let Some(tag) = tags.iter().skip(1).find(|tag| tag.name == "pvector") {
+            out.body = tag.value.clone();
         }
 
         let (f, found) = find_tag_start(txt, TagPattern::FrzOpt);
@@ -528,18 +508,13 @@ pub mod drawing_tags {
     pub struct PutResult {
         pub text: String,
         pub start: usize,
-        // MUST KILL: `end` is the replaced length, not an end position
-        pub end: i32,
     }
-
-    pub type SetScale<'a> = &'a mut dyn FnMut(&mut String, usize, &mut i32);
 
     pub fn put_drawing(
         mut txt: String,
         clip_body: &str,
         position: PointF,
         alignment: i32,
-        mut set_scale: Option<SetScale<'_>>,
     ) -> PutResult {
         let mut has_p1 = true;
         let (found, isf) = find_tag_start(&txt, TagPattern::DigitsTag("p"));
@@ -632,23 +607,15 @@ pub mod drawing_tags {
         } else if !has_p1 {
             p0 = "{\\p0}";
         }
-        let mut start_of_drawing = position_y.wrapping_add(m_pos as usize);
+        let start = position_y.wrapping_add(m_pos as usize);
         let replace_len = end_drawing.max(0) as usize;
         let replacement: Vec<u16> = format!("{clip_body}{p0}").encode_utf16().collect();
-        let s_clamped = start_of_drawing.min(units.len());
+        let s_clamped = start.min(units.len());
         let e_clamped = (s_clamped + replace_len).min(units.len());
         units.splice(s_clamped..e_clamped, replacement);
-        txt = String::from_utf16_lossy(&units);
-        if let Some(ref mut cb) = set_scale {
-            let mut diff = 0i32;
-            cb(&mut txt, start_of_drawing, &mut diff);
-            start_of_drawing = ((start_of_drawing as isize) + (diff as isize)) as usize;
-            end_drawing += diff;
-        }
         PutResult {
-            text: txt,
-            start: start_of_drawing,
-            end: end_drawing,
+            text: String::from_utf16_lossy(&units),
+            start,
         }
     }
 }
@@ -726,9 +693,7 @@ struct DrawingState {
     x: Cell<f32>,
     y: Cell<f32>,
     frz: f32,
-    org: PointF,
     position_from_org: PointF,
-    vector_scale: i32,
     move_vals: Cell<[f64; 7]>,
     start: i32,
     end: i32,
@@ -763,9 +728,7 @@ impl Default for DrawingState {
             x: Cell::new(0.0),
             y: Cell::new(0.0),
             frz: 0.0,
-            org: PointF::default(),
             position_from_org: PointF::default(),
-            vector_scale: 1,
             move_vals: Cell::new([0.0; 7]),
             start: 0,
             end: 0,
@@ -896,7 +859,7 @@ impl DrawingState {
         }
     }
 
-    fn set_scale_tags(&self, txt: &mut String, _position: usize, diff: &mut i32) {
+    fn set_scale_tags(&self, txt: &mut String) -> isize {
         let old_len = txt.encode_utf16().count();
         if self.current.scaling_mode == ShapePreset::CHANGE_SCALE && self.shape_scale.x > 0.0 {
             let (f, _) = find_tag_start(txt, TagPattern::NumberTag("fscx"));
@@ -914,7 +877,7 @@ impl DrawingState {
                 replace_found(&f, &new_tag, txt);
             }
         }
-        *diff = (txt.encode_utf16().count() as i32) - (old_len as i32);
+        (txt.encode_utf16().count() as isize) - (old_len as isize)
     }
 
     fn apply(&mut self, editor_points: &[VectorPoint], host: &mut dyn VisualHost, commit: bool) {
@@ -940,27 +903,16 @@ impl DrawingState {
                 let Some((_, original, tl)) = current_text(host, id) else {
                     continue;
                 };
-                let next = if has_shape_selection {
-                    let mut cb =
-                        |t: &mut String, p: usize, d: &mut i32| self.set_scale_tags(t, p, d);
-                    drawing_tags::put_drawing(
-                        original.clone(),
-                        &clip_body,
-                        position,
-                        self.alignment,
-                        Some(&mut cb),
-                    )
-                    .text
-                } else {
-                    drawing_tags::put_drawing(
-                        original.clone(),
-                        &clip_body,
-                        position,
-                        self.alignment,
-                        None,
-                    )
-                    .text
-                };
+                let mut next = drawing_tags::put_drawing(
+                    original.clone(),
+                    &clip_body,
+                    position,
+                    self.alignment,
+                )
+                .text;
+                if has_shape_selection {
+                    self.set_scale_tags(&mut next);
+                }
                 stage(host, id, tl, &original, &next);
             }
         } else if !commit
@@ -970,19 +922,12 @@ impl DrawingState {
             let cur_u16_len = current.encode_utf16().count();
             let clip_u16_len = clip_body.encode_utf16().count();
             if !self.placed || self.placed_start > cur_u16_len {
-                let put = if has_shape_selection {
-                    let mut cb =
-                        |t: &mut String, p: usize, d: &mut i32| self.set_scale_tags(t, p, d);
-                    drawing_tags::put_drawing(
-                        current,
-                        &clip_body,
-                        position,
-                        self.alignment,
-                        Some(&mut cb),
-                    )
-                } else {
-                    drawing_tags::put_drawing(current, &clip_body, position, self.alignment, None)
-                };
+                let mut put =
+                    drawing_tags::put_drawing(current, &clip_body, position, self.alignment);
+                if has_shape_selection {
+                    let shift = self.set_scale_tags(&mut put.text);
+                    put.start = put.start.wrapping_add_signed(shift);
+                }
                 current = put.text;
                 self.placed = true;
                 self.placed_start = put.start;
@@ -1305,80 +1250,8 @@ impl DrawingTool {
         self.state.frame(host)
     }
 
-    pub fn position(&self) -> PointF {
-        PointF::new(self.state.x.get(), self.state.y.get())
-    }
-
-    pub const fn scale(&self) -> PointF {
-        self.state.scale
-    }
-
-    pub const fn alignment(&self) -> i32 {
-        self.state.alignment
-    }
-
-    pub const fn frz(&self) -> f32 {
-        self.state.frz
-    }
-
-    pub const fn org(&self) -> PointF {
-        self.state.org
-    }
-
-    pub const fn vector_scale(&self) -> i32 {
-        self.state.vector_scale
-    }
-
-    pub fn move_values(&self) -> [f64; 7] {
-        self.state.move_vals.get()
-    }
-
-    pub const fn shape_selection(&self) -> i32 {
-        self.state.shape_selection
-    }
-
-    pub const fn shape(&self) -> i32 {
-        self.state.shape
-    }
-
-    pub fn shape_points(&self) -> &[VectorPoint] {
-        &self.state.shape_points
-    }
-
-    pub const fn shape_size(&self) -> PointF {
-        self.state.shape_size
-    }
-
-    pub const fn shape_scale(&self) -> PointF {
-        self.state.shape_scale
-    }
-
-    pub const fn rectangle(&self, i: usize) -> PointF {
-        self.state.rect[i]
-    }
-
-    pub const fn rectangle_visible(&self) -> bool {
-        self.state.rect_visible
-    }
-
-    pub const fn shape_grabbed(&self) -> i32 {
-        self.state.shape_grabbed
-    }
-
     pub fn body(&self) -> String {
         self.state.body(&self.editor.points)
-    }
-
-    pub fn preview(&self) -> &[Vec<Point>] {
-        &self.state.preview
-    }
-
-    pub const fn offset_width(&self) -> f64 {
-        self.state.offset
-    }
-
-    pub const fn offset_join(&self) -> JoinType {
-        self.state.join
     }
 
     fn read_active(&mut self, host: &dyn VisualHost) {
@@ -1401,9 +1274,6 @@ impl DrawingTool {
         );
         self.state.scale = line.scale;
         self.state.alignment = line.alignment;
-        if let Some(vs) = line.vector_scale {
-            self.state.vector_scale = vs;
-        }
         self.state.move_vals.set(line.move_vals);
         self.state.start = line.start;
         self.state.end = line.end;
@@ -1412,9 +1282,6 @@ impl DrawingTool {
         self.state.x.set(mx);
         self.state.y.set(my);
         self.state.frz = line.frz;
-        self.state.org = line.org.map_or(PointF::new(mx, my), |o| {
-            PointF::new(o.x / self.state.scale.x, o.y / self.state.scale.y)
-        });
         self.state.position_from_org = line.position_from_org();
         self.editor.points = place_drawing(&line).points;
     }
@@ -1616,8 +1483,7 @@ impl DrawingTool {
             self.state.y.get() * self.state.scale.y,
         );
         let mut after =
-            drawing_tags::put_drawing(text.clone(), &self.body(), pos, self.state.alignment, None)
-                .text;
+            drawing_tags::put_drawing(text.clone(), &self.body(), pos, self.state.alignment).text;
         if drop_clip {
             after = clip::put_vector(after, "", None);
         }

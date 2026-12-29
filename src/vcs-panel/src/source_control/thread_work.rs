@@ -9,7 +9,7 @@ use gpui::{App, AppContext as _, AsyncApp, Entity};
 use hikari_vcs::hosts::discussion::{Discussion, EventKind};
 use hikari_vcs::hosts::overview::{Overview, PullRequestRow, ReviewState};
 use hikari_vcs::hosts::shared::Hosts;
-use hikari_vcs::hosts::{CheckItem, CreatePullRequest, GitHostClient as _, parse_remote_url};
+use hikari_vcs::hosts::{CheckItem, CreatePullRequest, parse_remote_url};
 use hikari_vcs::{
     AskedGit, AskedLine, GitEngine, GitWork, SettledWork, TrustMode, UpstreamDistance, VcsFailure,
     VcsProblem, WorkAround, names_for_ai, target_of_request,
@@ -121,7 +121,6 @@ pub async fn settle_thread_work(
 
 enum DefaultTarget {
     Known(String),
-    /// What to call it while the lists haven't been read.
     Unread(String),
 }
 

@@ -1,28 +1,23 @@
-use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
-    AnyView, App, AppContext as _, BorrowAppContext as _, Bounds, Context, Entity, EventEmitter,
-    FocusHandle, Focusable, Global, IntoElement, ParentElement as _, Pixels, Render, ScrollHandle,
-    SharedString, Styled as _, Subscription, Task, Window, div, px, size,
+    AnyView, App, AppContext as _, BorrowAppContext as _, Context, Entity, FocusHandle, Focusable,
+    IntoElement, ParentElement as _, Render, ScrollHandle, SharedString, Styled as _, Subscription,
+    Task, Window, div,
 };
 use gpui_component::input::InputState;
-use hikari_dock::{
-    BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelInfo, PanelState,
-};
 use hikari_settings::{
     CATALOGUE_PAGES, CATALOGUE_ROWS, CatalogueSearchResult, PluginCatalogueRow, SetError,
-    SettingLink, SettingValue, WindowId, catalogue_description, catalogue_label,
-    catalogue_projectable, ids, options_page_of_id, parse_setting_link, search_catalogue,
+    SettingValue, WindowId, catalogue_description, catalogue_label, catalogue_projectable, ids,
+    options_page_of_id, parse_setting_link, search_catalogue,
 };
 use hikari_shell::keymap_data::HotkeyFilterMode;
 use hikari_shell::{
     AppLinkRouter, CommandRegistry, I18nEntity, KeymapHandle, LocaleDirectionExt as _, MessageHost,
-    PanelDescriptor, PanelRegistration, SectionTops, SettingsChanged, SettingsEntity,
-    SettingsHandle, SettingsPageId, SettingsPageMeta, SettingsPageRegistry, SettingsPageState,
-    SettingsTab,
+    SectionTops, SettingsChanged, SettingsEntity, SettingsHandle, SettingsPageId, SettingsPageMeta,
+    SettingsPageRegistry, SettingsPageState, SettingsTab,
 };
 use serde_json::json;
 
@@ -32,13 +27,9 @@ use crate::landing::{Flash, RowFocus};
 use crate::legacy_section::LegacySettings;
 use crate::project_ai_keys::ProjectKeysPage;
 use crate::shortcuts_page::ShortcutsPageView;
-use crate::sidebar::{
-    SIDEBAR_WIDTH_PX, SidebarEntry, SidebarEntryKind, SidebarRowGeometry, build_sidebar_entries,
-    compute_sidebar_geometry, parent_page_of,
-};
+use crate::sidebar::{SidebarEntry, SidebarEntryKind, build_sidebar_entries, parent_page_of};
 use crate::sync::install_settings_live_sync;
 
-pub const SETTINGS_PANEL_NAME: &str = "settings";
 pub const SETTINGS_COMMAND_ID: &str = "GLOBAL_SETTINGS";
 pub const SETTINGS_LINK_HOST: &str = "settings";
 const LEGACY_ACCOUNTS_PAGE_ID: &str = "accounts";
@@ -68,15 +59,6 @@ const TAG_BUTTON_SLOT_IDS: [&str; 20] = [
     ids::EDITOR_TAG_BUTTON20,
 ];
 
-/// Most recent `hikarisub://settings[...]` link routed through [`AppLinkRouter`].
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct SettingsLinkTarget {
-    pub pending: Option<SettingLink>,
-}
-
-impl Global for SettingsLinkTarget {}
-
-/// One rendered built-in setting row in the Settings content pane.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VisibleSettingRow {
     pub id: String,
@@ -84,8 +66,6 @@ pub struct VisibleSettingRow {
     pub label: String,
     pub description: String,
     pub value: SettingValue,
-    pub is_modified: bool,
-    pub projectable: bool,
 }
 
 fn is_known_settings_page(page_id: &str, cx: &App) -> bool {
@@ -120,8 +100,6 @@ fn has_external_section(section_id: &str, cx: &App) -> bool {
     })
 }
 
-/// Interactive Settings panel with `#1658` fixed-geometry sidebar, search, Yours/Project scope,
-/// external `SettingsPageRegistration` hosting, and `#1698` live `SettingsEntity` bindings.
 pub struct SettingsPanelView {
     pub(crate) focus_handle: FocusHandle,
     pub(crate) tree_scroll: ScrollHandle,
@@ -158,14 +136,9 @@ pub struct SettingsPanelView {
     search_result: Option<CatalogueSearchResult>,
     shortcuts_page: Option<Entity<ShortcutsPageView>>,
     shortcuts_shown: Option<HotkeyFilterMode>,
-    /// The settings that differ from their default, as of this frame.
     pub(crate) modified: BTreeSet<&'static str>,
-    last_row_bounds: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
-    last_label_bounds: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
     _subscriptions: Vec<Subscription>,
 }
-
-impl EventEmitter<PanelEvent> for SettingsPanelView {}
 
 impl Focusable for SettingsPanelView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -276,27 +249,14 @@ impl SettingsPanelView {
             shortcuts_page: None,
             shortcuts_shown: None,
             modified: BTreeSet::new(),
-            last_row_bounds: Rc::new(RefCell::new(HashMap::new())),
-            last_label_bounds: Rc::new(RefCell::new(HashMap::new())),
             _subscriptions: subscriptions,
         };
 
         view.sync_project_scope(cx);
-        let pending = cx
-            .try_global::<SettingsLinkTarget>()
-            .and_then(|target| target.pending.clone());
-        if let Some(link) = pending {
-            view.open_link(&link, cx);
-            if cx.has_global::<SettingsLinkTarget>() {
-                cx.update_global::<SettingsLinkTarget, _>(|target, _| target.pending = None);
-            }
-        }
-        if view.column.wanted_row().is_none() {
-            view.column.go_to(match &view.active_section {
-                Some(section) => Anchor::Section(section.clone()),
-                None => Anchor::Page(view.active_page.clone()),
-            });
-        }
+        view.column.go_to(match &view.active_section {
+            Some(section) => Anchor::Section(section.clone()),
+            None => Anchor::Page(view.active_page.clone()),
+        });
         view
     }
 
@@ -315,24 +275,6 @@ impl SettingsPanelView {
 
     pub fn active_page(&self) -> &str {
         &self.active_page
-    }
-
-    pub fn active_page_title(&self, cx: &App) -> String {
-        let i18n = self.i18n.read(cx);
-        let page_id = self.active_page.as_str();
-        CATALOGUE_PAGES
-            .iter()
-            .find(|p| p.id == page_id)
-            .map(|p| i18n.get(p.name_ftl).into_owned())
-            .or_else(|| {
-                cx.try_global::<SettingsPageRegistry>().and_then(|reg| {
-                    reg.list_live(cx)
-                        .into_iter()
-                        .find(|meta| meta.id.as_str() == page_id)
-                        .map(|meta| i18n.get(meta.title_ftl.as_ref()).into_owned())
-                })
-            })
-            .unwrap_or_else(|| self.active_page.clone())
     }
 
     pub fn active_section(&self) -> Option<&str> {
@@ -511,7 +453,6 @@ impl SettingsPanelView {
         self.settings.update(cx, |entity, cx| entity.reset(id, cx));
     }
 
-    /// Resets every setting belonging to `page_id` alone without touching other pages.
     pub fn reset_page(&mut self, page_id: &str, cx: &mut Context<Self>) {
         let mut to_reset: Vec<&'static str> = CATALOGUE_ROWS
             .iter()
@@ -569,23 +510,10 @@ impl SettingsPanelView {
         });
     }
 
-    /// Returns the active configured Line editor tag button slots (`0..=20`) shown on the Line editor page.
-    pub fn tag_button_slots(&self, cx: &App) -> Vec<String> {
-        let settings = self.settings.read(cx);
-        let count = settings
-            .integer(ids::EDITOR_TAG_BUTTONS, WindowId(0))
-            .clamp(0, TAG_BUTTON_SLOT_IDS.len() as i64) as usize;
-        TAG_BUTTON_SLOT_IDS[..count]
-            .iter()
-            .map(|id| settings.text(id, WindowId(0)))
-            .collect()
-    }
-
     pub fn reset_all(&mut self, cx: &mut Context<Self>) {
         self.settings.update(cx, |entity, cx| entity.reset_all(cx));
     }
 
-    /// Returns the merged ordered sidebar tree entries for the current tab and search state.
     pub fn sidebar_entries(&self, cx: &App) -> Vec<SidebarEntry> {
         let external_pages = self.external_page_metas(cx);
         let tab = self.page_state.read(cx).tab;
@@ -606,47 +534,12 @@ impl SettingsPanelView {
         entries
     }
 
-    /// Computes fixed-height sidebar row geometry (`#1658`) independent of hover or selection.
-    pub fn sidebar_geometry(&self, cx: &App) -> Vec<SidebarRowGeometry> {
-        let entries = self.sidebar_entries(cx);
-        compute_sidebar_geometry(&entries, SIDEBAR_WIDTH_PX)
-    }
-
-    /// Last laid-out GPUI bounds recorded for each sidebar row ID during `render`.
-    pub fn rendered_row_bounds(&self) -> HashMap<String, Bounds<Pixels>> {
-        self.last_row_bounds.borrow().clone()
-    }
-
-    /// Last laid-out GPUI bounds recorded for each sidebar label during `render`.
-    pub fn rendered_label_bounds(&self) -> HashMap<String, Bounds<Pixels>> {
-        self.last_label_bounds.borrow().clone()
-    }
-
-    /// Built-in setting rows visible on the active page (including `#1672` video controls).
-    pub fn visible_rows_for_active_page(&self, cx: &App) -> Vec<VisibleSettingRow> {
-        let section = self.active_section.clone();
-        self.visible_rows_for_page(&self.active_page, cx)
-            .into_iter()
-            .filter(|row| section.as_ref().is_none_or(|s| *s == row.section))
-            .collect()
-    }
-
-    /// Built-in setting rows of `page_id` shown for the current scope and search.
-    pub fn visible_rows_for_page(&self, page_id: &str, cx: &App) -> Vec<VisibleSettingRow> {
-        self.rows_of_page(page_id, &self.modified_now(cx), cx)
-    }
-
     pub(crate) fn modified_now(&self, cx: &App) -> BTreeSet<&'static str> {
         let changed = self.settings.read(cx).modified_setting_ids(WindowId::YOURS);
         changed.into_iter().collect()
     }
 
-    pub(crate) fn rows_of_page(
-        &self,
-        page_id: &str,
-        modified: &BTreeSet<&'static str>,
-        cx: &App,
-    ) -> Vec<VisibleSettingRow> {
+    pub fn rows_of_page(&self, page_id: &str, cx: &App) -> Vec<VisibleSettingRow> {
         let tab = self.page_state.read(cx).tab;
         let i18n = self.i18n.read(cx);
         let tr = |id: &'static str| catalogue_text(i18n.runtime(), id);
@@ -657,8 +550,7 @@ impl SettingsPanelView {
             if parent_page_of(row.section) != page_id {
                 continue;
             }
-            let proj = catalogue_projectable(row.setting);
-            if tab == SettingsTab::Project && !proj {
+            if tab == SettingsTab::Project && !catalogue_projectable(row.setting) {
                 continue;
             }
             if let Some(search) = &self.search_result
@@ -675,8 +567,6 @@ impl SettingsPanelView {
                 label: catalogue_label(row.setting, &tr),
                 description: catalogue_description(row.setting, &tr),
                 value: settings.value(row.setting, WindowId::YOURS),
-                is_modified: modified.contains(row.setting),
-                projectable: proj,
             });
         }
 
@@ -707,11 +597,6 @@ impl SettingsPanelView {
         cx.open_with_system(&file);
     }
 
-    pub fn has_built_external_page(&self, page_id: &str) -> bool {
-        self.external_views
-            .contains_key(&SettingsPageId::new(page_id.to_owned()))
-    }
-
     pub fn shortcuts_page(
         &mut self,
         window: &mut Window,
@@ -728,7 +613,6 @@ impl SettingsPanelView {
         page
     }
 
-    /// Opens the Shortcuts page with only the shortcuts of `mode` listed.
     pub fn show_shortcuts(&mut self, mode: HotkeyFilterMode, cx: &mut Context<Self>) {
         self.set_tab(SettingsTab::Yours, cx);
         self.shortcuts_shown = Some(mode);
@@ -865,31 +749,6 @@ impl SettingsPanelView {
     }
 }
 
-impl BasePanel for SettingsPanelView {
-    fn panel_name(&self) -> &'static str {
-        SETTINGS_PANEL_NAME
-    }
-
-    fn dump(&self, cx: &App) -> PanelState {
-        let mut state = PanelState::new(SETTINGS_PANEL_NAME);
-        state.info = PanelInfo::panel(json!({
-            "active_page": self.active_page,
-            "active_section": self.active_section,
-            "tab": match self.page_state.read(cx).tab {
-                SettingsTab::Yours => "yours",
-                SettingsTab::Project => "project",
-            },
-        }));
-        state
-    }
-}
-
-impl Panel for SettingsPanelView {
-    fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        SharedString::from(self.i18n.read(cx).get("options-settings").into_owned())
-    }
-}
-
 impl Render for SettingsPanelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let dir = self.i18n.read(cx).direction();
@@ -905,40 +764,9 @@ impl Render for SettingsPanelView {
     }
 }
 
-/// Lazy `PanelRegistration` for the Settings panel; builds [`SettingsPanelView`] only on first open.
-pub struct SettingsPanelRegistration;
-
-impl PanelRegistration for SettingsPanelRegistration {
-    fn descriptor(&self) -> PanelDescriptor {
-        PanelDescriptor {
-            icon: Some("settings".into()),
-            preferred_placement: DockPlacement::Right,
-            minimum_body_hint: size(px(640.0), px(420.0)),
-            toggle_command: Some(SETTINGS_COMMAND_ID.into()),
-            show_in_view_menu: false,
-            ..PanelDescriptor::new(SETTINGS_PANEL_NAME, "options-settings")
-        }
-    }
-
-    fn build_entry(
-        &self,
-        i18n: &Entity<I18nEntity>,
-        _window: &mut Window,
-        cx: &mut App,
-    ) -> DockPanelEntry {
-        let settings = cx.global::<SettingsHandle>().0.clone();
-        let meta = self.descriptor().to_dock_meta(i18n.read(cx).runtime());
-        let entity = cx.new(|cx| SettingsPanelView::new(settings, i18n.clone(), cx));
-        DockPanelEntry::new(meta, entity)
-    }
-}
-
 /// Registers startup/live settings sync, the `hikarisub://settings` link handler, and the
 /// `GLOBAL_SETTINGS` command, both of which open the Settings dialog window.
 pub fn register_settings_ui(cx: &mut App) -> Subscription {
-    if !cx.has_global::<SettingsLinkTarget>() {
-        cx.set_global(SettingsLinkTarget::default());
-    }
     let subscription = install_settings_live_sync(cx);
     if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
         hikari_shell::install_settings_file_sync(settings, cx);

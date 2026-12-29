@@ -115,8 +115,6 @@ template-editor-code-for-each-furigana-syllable = Kod dla każdej sylaby furigan
 
 template-editor-from-a-preset-078db356 = Z presetu
 
-template-editor-1-line = 1 linijka
-
 template-editor-lines =
     { $count ->
         [one] { $count } linijka
@@ -127,8 +125,6 @@ template-editor-lines =
 template-editor-loop-the-line = Zapętl linijkę
 
 # The Template editor's counts: "2 template lines · 1 code line · 18 karaoke lines"
-template-editor-1-template-line = 1 linijka szablonu
-
 template-editor-template-lines =
     { $count ->
         [one] { $count } linijka szablonu
@@ -136,16 +132,12 @@ template-editor-template-lines =
        *[other] { $count } linijek szablonu
     }
 
-template-editor-1-code-line = 1 linijka kodu
-
 template-editor-code-lines =
     { $count ->
         [one] { $count } linijka kodu
         [few] { $count } linijki kodu
        *[other] { $count } linijek kodu
     }
-
-template-editor-1-karaoke-line = 1 linijka karaoke
 
 template-editor-karaoke-lines =
     { $count ->
@@ -174,8 +166,6 @@ template-editor-template-lines-changed-since-the =
         [few] { $count } linijki szablonu zmieniły się od ostatniego zastosowania; wygenerowane linijki są nieaktualne.
        *[other] { $count } linijek szablonu zmieniło się od ostatniego zastosowania; wygenerowane linijki są nieaktualne.
     }
-
-template-editor-apply-to-every-karaoke-line = Zastosuj do wszystkich linijek karaoke
 
 template-editor-apply-to-the-selected-lines = Zastosuj do zaznaczonych linijek
 

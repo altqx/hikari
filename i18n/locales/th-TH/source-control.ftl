@@ -449,7 +449,6 @@ source-control-left-has-changes = ไฟล์มีการเปลี่ย�
 source-control-left-has-unsaved-edits = ไฟล์มีการแก้ไขที่ยังไม่ได้บันทึก
 source-control-left-failed = แทนที่ไฟล์ไม่ได้
 
-source-control-accounts = บัญชี
 source-control-accounts-sites = เว็บไซต์ Git
 source-control-accounts-keywords = GitHub, GitLab, Codeberg, Forgejo, Gitea, ลงชื่อเข้าใช้, โทเค็น
 source-control-accounts-about = บัญชีบนโฮสต์ Git ใช้สำหรับโคลน พูล พุช และพูลรีเควสต์ โทเค็นจะเก็บไว้ในที่เก็บรหัสผ่านของระบบ

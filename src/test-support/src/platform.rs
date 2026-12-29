@@ -48,7 +48,6 @@ pub(crate) type RequestFrameCallback = Box<dyn FnMut(RequestFrameOptions)>;
 pub(crate) struct CaptureSlot {
     pub last_frame: RefCell<Option<OffscreenFrame>>,
     pub last_error: RefCell<Option<String>>,
-    pub draw_count: RefCell<usize>,
     pub request_frame: RefCell<Option<RequestFrameCallback>>,
 }
 
@@ -57,7 +56,6 @@ impl CaptureSlot {
         Rc::new(Self {
             last_frame: RefCell::new(None),
             last_error: RefCell::new(None),
-            draw_count: RefCell::new(0),
             request_frame: RefCell::new(None),
         })
     }
@@ -73,28 +71,6 @@ impl CaptureSlot {
             *self.request_frame.borrow_mut() = Some(cb);
         }
     }
-}
-
-#[cfg(target_os = "linux")]
-pub fn render_scene_rgba(scene: &Scene, width: u32, height: u32) -> Result<OffscreenFrame> {
-    let mut renderer = gpui_renderer_wgpu::WgpuHeadlessRenderer::new()?;
-    let size = Size {
-        width: DevicePixels(width as i32),
-        height: DevicePixels(height as i32),
-    };
-    let image = renderer.render_scene_to_image(scene, size)?;
-    Ok(OffscreenFrame {
-        width: image.width(),
-        height: image.height(),
-        rgba: image.into_raw(),
-    })
-}
-
-#[cfg(not(target_os = "linux"))]
-pub fn render_scene_rgba(_scene: &Scene, _width: u32, _height: u32) -> Result<OffscreenFrame> {
-    Err(gpui::private::anyhow::anyhow!(
-        "standalone render_scene_rgba uses WgpuHeadlessRenderer on Linux; use HeadlessApp::capture_frame on this OS"
-    ))
 }
 
 #[cfg(target_os = "linux")]
@@ -316,7 +292,6 @@ impl PlatformWindow for OffscreenWindow {
         self.inner.on_appearance_changed(callback);
     }
     fn draw(&self, scene: &Scene) {
-        *self.capture.draw_count.borrow_mut() += 1;
         let logical = self.content_size();
         let scale = self.scale_factor();
         let device_size = Size {

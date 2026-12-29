@@ -40,8 +40,6 @@ plugins-the-package-is-signed-by = 패키지가 매니페스트에 없는 키로
 
 plugins-the-signature-doesn-t-match = 서명이 패키지와 일치하지 않습니다. 파일이 변조되었을 수 있습니다.
 
-plugins-the-signature-s-trusted-comment = 서명의 신뢰 주석이 서명 이후 수정되었습니다.
-
 plugins-the-minisig-file-beside-the = 옆의 .minisig 파일이 올바른 minisign 서명이 아닙니다.
 
 plugins-full-trust-it-may-show = 전체 신뢰: HikariSub 안에 자체 웹 패널을 표시할 수 있습니다.
@@ -84,23 +82,9 @@ plugins-the-package-is-larger-than = 패키지가 1 MiB를 초과하여 에이�
 
 plugins-hikarisub-can-t-read = HikariSub이 { $arg1 }(을)를 읽지 못했습니다.
 
-plugins-there-is-no-user-folder = 플러그인을 저장할 사용자 폴더가 없습니다.
-
-plugins-that-is-not-a-plugin = 올바른 플러그인 ID가 아닙니다.
-
-plugins-hikari-plugin-json-isn-t = hikari-plugin.json이 올바르지 않습니다: { $arg1 }
-
-plugins-hikarisub-can-t-write = HikariSub이 { $arg1 }에 쓰지 못했습니다.
-
-plugins-plugins-are-not-available = 플러그인을 사용할 수 없습니다.
-
 plugins-the-package-changed-after-the = 승인 이후 패키지가 변경되어 설치가 취소되었습니다.
 
-plugins-the-plugin-changed-while-its = 업데이트를 다운로드하는 동안 플러그인이 변경되었습니다.
-
 plugins-this-package-is-not-an = 이 패키지는 “{ $arg1 }”이며 “{ $arg2 }”의 업데이트가 아닙니다.
-
-plugins-choose-a-plugin-package-first = 먼저 플러그인 패키지를 선택하십시오.
 
 plugins-plugins = 플러그인
 
@@ -391,8 +375,6 @@ plugins-it-stopped-unexpectedly = 예기치 않게 중지되었습니다.
 
 plugins-it-was-force-stopped = 강제 중지되었습니다.
 
-plugins-can-t-start = 시작하지 못했습니다: { $arg1 }
-
 plugins-its-nodes-can-t-run = 이 플러그인의 노드를 실행할 수 없습니다: { $arg1 }
 
 # $arg1: a node's id. $arg2: its code file in the plugin's folder. Shown inside "Its nodes can’t run: …".
@@ -408,8 +390,6 @@ plugins-failed = “{ $arg1 }”(이)가 실패했습니다.
 plugins-its-handler-failed = { $arg1 } 처리기가 실패했습니다: { $arg2 }
 
 plugins-the-plugin-stopped-unexpectedly-its = 플러그인이 예기치 않게 중지되었습니다. 다음 명령 실행 시 다시 시작됩니다.
-
-plugins-force-stopped = 강제 중지되었습니다.
 
 plugins-the-plugin-isn-t-running = 플러그인이 실행 중이 아닙니다.
 
@@ -486,10 +466,6 @@ plugins-choose-folder = 폴더 선택…
 plugins-save-a-file = { $arg1 }: 파일 저장
 
 plugins-choose-a-file = { $arg1 }: 파일 선택
-
-plugins-all-files = 모든 파일 (*)
-
-plugins-hikarisub-closed-while-its-panel = 패널이 열린 채로 HikariSub이 종료되어 다시 불러오기를 선택할 때까지 패널이 닫혀 있습니다.
 
 plugins-its-panel-couldn-t-load = 패널 “{ $arg1 }”(을)를 불러오지 못했습니다: { $arg2 }
 
@@ -588,8 +564,6 @@ plugins-the-plugin-is-the-program = 이 플러그인은 프로그램 { $arg1 }(�
 
 plugins-offers-mcp-servers-in-settings = 설정 › AI에 MCP 서버를 제공하며 켜기 전까지 꺼져 있습니다: { $arg1 }
 
-plugins-text-71d2fba9 = { $arg1 } ({ $arg2 })
-
 plugins-the-plugin-isn-t-on = 플러그인이 꺼져 있습니다.
 
 plugins-colour-theme = 색상 테마: { $arg1 }
@@ -645,8 +619,6 @@ plugins-unload-85f14665 = 불러오기 해제…
 
 plugins-its-manifest-now-says-the = 매니페스트 ID가 “{ $arg1 }”(으)로 변경되었습니다. 폴더를 해제한 뒤 다시 불러오십시오.
 
-plugins-stopped-020af7ed = { $arg1 }(이)가 중지되었습니다: { $arg2 }
-
 plugins-theme-gone = { $plugin }의 “{ $theme }”(을)를 더 이상 사용할 수 없어 { $instead }(으)로 전환했습니다.
 
 plugins-icon-theme-gone = { $plugin }의 아이콘 “{ $theme }”(을)를 더 이상 사용할 수 없어 HikariSub 기본 아이콘을 사용합니다.
@@ -660,8 +632,6 @@ plugins-copy-192718eb = { $arg1 } 사본
 
 plugins-can-t-write-the-theme = 테마 플러그인을 { $arg1 }에 쓰지 못했습니다.
 
-plugins-takes-text = “{ $arg1 }”에는 텍스트가 필요합니다
-
 plugins-no-system-keychain-to-keep = 저장할 시스템 키체인이 없습니다
 
 plugins-couldn-t-keep-in-the = 시스템 키체인에 “{ $arg1 }”(을)를 저장하지 못했습니다
@@ -672,11 +642,7 @@ plugins-webview-restart-xwayland = XWayland로 다시 시작
 
 plugins-webview-disabled-almalinux9 = AlmaLinux 9에서는 웹 뷰 패널이 비활성화되어 있습니다.
 
-plugins-settings-ellipsis = 설정…
-
 plugins-built-in-since = { $version }부터 기본 내장
-
-plugins-node-plugin-turned-off = 플러그인 { $name } ({ $id })(이)가 꺼져 있습니다
 
 plugins-made-for-an-older-hikarisub = 이전 버전의 HikariSub용으로 제작되어 이 버전과 호환되지 않습니다. 새 버전을 설치하십시오.
 

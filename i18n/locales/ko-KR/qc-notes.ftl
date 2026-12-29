@@ -127,8 +127,6 @@ qc-notes-import-notes-file-f0b2023f = 메모 파일 가져오기
 
 qc-notes-qc-notes-txt = QC 메모 (*.txt)
 
-qc-notes-all-files = 모든 파일 (*)
-
 qc-notes-export-qc-notes = QC 메모 내보내기
 
 qc-notes-exported-note-s =
@@ -244,8 +242,6 @@ qc-notes-line-s-the-limit-is =
     }
 
 qc-notes-reading = 읽기
-
-qc-notes-menu-item-disabled = { $arg1 } (꺼짐)
 
 qc-notes-notes-and-problems = 메모 및 문제
 

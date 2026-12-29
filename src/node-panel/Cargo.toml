@@ -33,8 +33,6 @@ smallvec.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
-gpui_platform.workspace = true
-hikari-test-support.workspace = true
 
 [lints]
 workspace = true

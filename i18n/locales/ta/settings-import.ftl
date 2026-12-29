@@ -120,8 +120,6 @@ settings-import-import-setting-s =
 
 settings-import-close = மூடு
 
-settings-import-to-import-of-changes-unchanged = { $arg2 } மாற்றங்களில் { $arg1 } இறக்குமதிக்கு, { $arg3 } மாறாதவை, { $arg4 } தீர்க்கப்படாதவை, { $arg5 } விலக்கப்பட்டவை, { $arg6 } வழக்கொழிந்தவை
-
 settings-import-nothing-to-import-was-found = இறக்குமதி செய்ய எதுவும் கிடைக்கவில்லை. வேறொரு கோப்புறையைத் தேர்வுசெய்யவும்.
 
 settings-import-holds-no-legacy-settings-no = { $arg1 } இல் பழைய அமைப்புகள் எதுவும் இல்லை (“Config” அல்லது “Dictionary” கோப்புறை காணவில்லை).

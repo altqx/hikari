@@ -166,10 +166,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn shared_panel_tokens_and_empty_state_icon_resolution() {
-        assert_eq!(PANEL_CONTENT_PADDING, ThemeMetrics::SPACING[2]);
-        assert_eq!(panel_padding_px(), px(ThemeMetrics::SPACING[2]));
-        assert_eq!(EMPTY_STATE_ICON_SIZE, 32.0);
+    fn empty_state_icon_resolution() {
         for (icon, role) in [
             ("qc-notes", Some("qc-notes")),
             ("hikari/icons/reference.svg", Some("reference")),

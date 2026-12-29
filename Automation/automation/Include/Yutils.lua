@@ -119,8 +119,6 @@ local SUPERSAMPLING = 8	-- Anti-aliasing precision for shape to pixels conversio
 local FONT_PRECISION = 64	-- Font scale for better precision output from native font system
 local LIBASS_FONTHACK = true	-- Scale font data to fontsize? (no effect on windows)
 local LIBPNG_PATH = "libpng"	-- libpng dynamic library location or shortcut (for system library loading function)
---local LIBPNG_PATH = "C:\\Users\\victo\\Desktop\\Kara Effector 3.6\\lpng\\pngrutil.c"
---local LIBPNG_PATH = include( "png" )
 
 -- Load FFI interface
 local ffi = require("ffi")
@@ -533,9 +531,6 @@ local Yutils
 Yutils = {
 	-- Table sublibrary
 	table = {
-		demo = function( s )
-			return utf8_to_utf16( s )
-		end,
 		-- Copies table deep
 		copy = function(t, depth)
 			-- Check argument

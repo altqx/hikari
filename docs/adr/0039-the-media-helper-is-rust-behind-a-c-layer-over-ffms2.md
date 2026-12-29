@@ -17,7 +17,7 @@ On 2026-12-05 altqx decided that the helper messages and the media helper's own 
 
 - **The seam is a trait in a logic crate.** `hikari-media-helper` defines `MediaBackend` and holds:
   - the command handlers;
-  - `Source`, `FrameBatch` and the PCM session;
+  - the open display audio (`Source`, `FrameBatch` and the PCM session went once the app decoded in its own process, [ADR 0040](0040-the-app-is-rust-on-gpui.md));
   - the index-file rules;
   - `shrink_frame`.
 

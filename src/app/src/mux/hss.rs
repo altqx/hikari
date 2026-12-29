@@ -14,7 +14,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::line_generators::LineGenerators;
 
-/// What a `.hss` gives a mux besides its compiled subtitles.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(super) struct FromHss {
     pub chapters: ChapterSet,
@@ -23,27 +22,19 @@ pub(super) struct FromHss {
     pub episode: String,
     pub seed: Option<String>,
     pub included_chapters_left_out: bool,
-    /// The fonts of its text that weren't there to measure it with.
     #[serde(default)]
     pub missing_fonts: Vec<String>,
-    /// Its video, which may have them but can't be read.
     #[serde(default)]
     pub unread_video: Option<String>,
-    /// The files that its header includes, which no output may replace.
     #[serde(default)]
     pub includes: Vec<PathBuf>,
 }
 
-/// Why a `.hss` can't be muxed as it is.
 #[derive(Debug, PartialEq)]
 pub(super) enum NotCompiled {
-    /// The first thing that is wrong in it.
     Refused(Box<Problem>),
-    /// The user or the end of the app stopped it.
     Stopped,
-    /// It opened read-only without an error, as a file from a newer version does.
     ReadOnly,
-    /// Saving it says why.
     NotSaveable,
 }
 
@@ -51,8 +42,6 @@ pub(super) fn is_hss(document: &SubtitleDocument) -> bool {
     HssBinding::of(document).is_some()
 }
 
-/// Compiles an open `.hss` with its unsaved edits. `file` is where it is saved, or would be, and
-/// `generators` what makes its Lines.
 pub(super) fn compile(
     document: &SubtitleDocument,
     file: &Path,
@@ -155,7 +144,6 @@ fn sort_by_start(chapters: &mut [ChapterAtom]) {
     }
 }
 
-/// The chapters of the default edition, nested ones too.
 pub(super) fn chapter_count(chapters: &ChapterSet) -> usize {
     fn count(chapters: &[ChapterAtom]) -> usize {
         let nested = chapters.iter().map(|chapter| count(&chapter.children));

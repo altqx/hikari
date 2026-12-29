@@ -175,7 +175,6 @@ const COMPONENTS: &[(&str, &str, &str)] = &[
         "László Németh and others",
         "MPL 1.1, GPL 2 or LGPL 2.1",
     ),
-    ("SoundTouch", "Olli Parviainen", "LGPL 2.1 or later"),
     ("curl", "Daniel Stenberg and contributors", "curl License"),
     (
         "PCRE2",

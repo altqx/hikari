@@ -7,239 +7,10 @@ use gpui::{
     ParentElement, SharedString, Styled, StyledText, UnderlineStyle, div,
     prelude::FluentBuilder as _, px,
 };
-use hikari_updates::render_markdown;
+use hikari_updates::markdown::{Block, Run, parse_markdown};
 
 use crate::controls::{ControlColours, rgba, tooltip_at_pointer};
 use crate::{LocaleDirectionExt as _, text_direction};
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct Run {
-    text: String,
-    strong: bool,
-    code: bool,
-    link: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Block {
-    Paragraph { runs: Vec<Run>, heading: bool },
-    Pre(String),
-    List(Vec<Vec<Block>>),
-    Quote(Vec<Block>),
-    Table(Vec<Vec<Vec<Run>>>),
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum Token {
-    Open {
-        name: String,
-        href: Option<String>,
-        heading: bool,
-    },
-    Close(String),
-    Text(String),
-}
-
-fn unescape(text: &str) -> String {
-    text.replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&amp;", "&")
-}
-
-fn attribute(tag: &str, name: &str) -> Option<String> {
-    let needle = format!("{name}=\"");
-    let start = tag.find(&needle)? + needle.len();
-    let end = tag[start..].find('"')? + start;
-    Some(unescape(&tag[start..end]))
-}
-
-fn tokenize(html: &str) -> Vec<Token> {
-    let mut tokens = Vec::new();
-    let mut rest = html;
-    while !rest.is_empty() {
-        match rest.find('<') {
-            Some(0) => {
-                let Some(end) = rest.find('>') else {
-                    tokens.push(Token::Text(unescape(rest)));
-                    break;
-                };
-                let inner = &rest[1..end];
-                if let Some(name) = inner.strip_prefix('/') {
-                    tokens.push(Token::Close(name.trim().to_ascii_lowercase()));
-                } else {
-                    let name = inner
-                        .split(|c: char| c.is_whitespace())
-                        .next()
-                        .unwrap_or("")
-                        .to_ascii_lowercase();
-                    let style = attribute(inner, "style").unwrap_or_default();
-                    tokens.push(Token::Open {
-                        href: attribute(inner, "href"),
-                        heading: name == "p" && style.contains("font-weight"),
-                        name,
-                    });
-                }
-                rest = &rest[end + 1..];
-            }
-            Some(at) => {
-                tokens.push(Token::Text(unescape(&rest[..at])));
-                rest = &rest[at..];
-            }
-            None => {
-                tokens.push(Token::Text(unescape(rest)));
-                break;
-            }
-        }
-    }
-    tokens
-}
-
-struct Parser {
-    tokens: Vec<Token>,
-    at: usize,
-}
-
-impl Parser {
-    fn blocks_until(&mut self, close: &str) -> Vec<Block> {
-        let mut blocks = Vec::new();
-        let mut loose: Vec<Run> = Vec::new();
-        while self.at < self.tokens.len() {
-            let token = &self.tokens[self.at];
-            self.at += 1;
-            match token {
-                Token::Close(name) if name == close => break,
-                Token::Open { name, heading, .. } => match name.as_str() {
-                    "p" => {
-                        let heading = *heading;
-                        flush_loose(&mut loose, &mut blocks);
-                        let runs = self.runs_until("p");
-                        if runs.iter().any(|r| !r.text.trim().is_empty()) {
-                            blocks.push(Block::Paragraph { runs, heading });
-                        }
-                    }
-                    "pre" => {
-                        flush_loose(&mut loose, &mut blocks);
-                        let text = self.runs_until("pre").into_iter().map(|r| r.text).collect();
-                        blocks.push(Block::Pre(text));
-                    }
-                    "ul" => {
-                        flush_loose(&mut loose, &mut blocks);
-                        let mut items = Vec::new();
-                        while self.at < self.tokens.len() {
-                            let token = &self.tokens[self.at];
-                            self.at += 1;
-                            match token {
-                                Token::Open { name, .. } if name == "li" => {
-                                    items.push(self.blocks_until("li"));
-                                }
-                                Token::Close(name) if name == "ul" => break,
-                                _ => {}
-                            }
-                        }
-                        blocks.push(Block::List(items));
-                    }
-                    "blockquote" => {
-                        flush_loose(&mut loose, &mut blocks);
-                        blocks.push(Block::Quote(self.blocks_until("blockquote")));
-                    }
-                    "table" => {
-                        flush_loose(&mut loose, &mut blocks);
-                        blocks.push(Block::Table(self.table()));
-                    }
-                    _ => {
-                        self.at -= 1;
-                        loose.extend(self.inline_one());
-                    }
-                },
-                Token::Text(_) | Token::Close(_) => {
-                    self.at -= 1;
-                    loose.extend(self.inline_one());
-                }
-            }
-        }
-        flush_loose(&mut loose, &mut blocks);
-        blocks
-    }
-
-    fn table(&mut self) -> Vec<Vec<Vec<Run>>> {
-        let mut rows = Vec::new();
-        let mut row = Vec::new();
-        while self.at < self.tokens.len() {
-            let token = &self.tokens[self.at];
-            self.at += 1;
-            match token {
-                Token::Open { name, .. } if name == "th" || name == "td" => {
-                    let name = name.clone();
-                    row.push(self.runs_until(&name));
-                }
-                Token::Close(name) if name == "tr" => rows.push(std::mem::take(&mut row)),
-                Token::Close(name) if name == "table" => break,
-                _ => {}
-            }
-        }
-        rows
-    }
-
-    fn inline_one(&mut self) -> Vec<Run> {
-        let token = &self.tokens[self.at];
-        self.at += 1;
-        match token {
-            Token::Text(text) => vec![Run {
-                text: text.clone(),
-                ..Run::default()
-            }],
-            _ => Vec::new(),
-        }
-    }
-
-    fn runs_until(&mut self, close: &str) -> Vec<Run> {
-        let mut runs = Vec::new();
-        let (mut strong, mut code) = (0usize, 0usize);
-        let mut link: Option<String> = None;
-        while self.at < self.tokens.len() {
-            let token = &self.tokens[self.at];
-            self.at += 1;
-            match token {
-                Token::Close(name) if name == close => break,
-                Token::Open { name, href, .. } => match name.as_str() {
-                    "strong" | "b" => strong += 1,
-                    "code" => code += 1,
-                    "a" => link = href.clone(),
-                    "br" => runs.push(Run {
-                        text: "\n".to_owned(),
-                        ..Run::default()
-                    }),
-                    _ => {}
-                },
-                Token::Close(name) => match name.as_str() {
-                    "strong" | "b" => strong = strong.saturating_sub(1),
-                    "code" => code = code.saturating_sub(1),
-                    "a" => link = None,
-                    _ => {}
-                },
-                Token::Text(text) => runs.push(Run {
-                    text: text.clone(),
-                    strong: strong > 0,
-                    code: code > 0,
-                    link: link.clone(),
-                }),
-            }
-        }
-        runs
-    }
-}
-
-fn flush_loose(loose: &mut Vec<Run>, blocks: &mut Vec<Block>) {
-    if loose.iter().any(|r| !r.text.trim().is_empty()) {
-        blocks.push(Block::Paragraph {
-            runs: std::mem::take(loose),
-            heading: false,
-        });
-    }
-    loose.clear();
-}
 
 fn first_text(blocks: &[Block]) -> &str {
     let runs = match blocks.first() {
@@ -247,19 +18,6 @@ fn first_text(blocks: &[Block]) -> &str {
         _ => &[],
     };
     runs.first().map_or("", |run| run.text.as_str())
-}
-
-fn parse(markdown: &str) -> Vec<Block> {
-    let html = render_markdown(markdown, "muted", "link", "code");
-    let body = html
-        .strip_prefix("<html><body>")
-        .and_then(|s| s.strip_suffix("</body></html>"))
-        .unwrap_or(&html);
-    Parser {
-        tokens: tokenize(body),
-        at: 0,
-    }
-    .blocks_until("\u{0}")
 }
 
 const PARSED_TEXTS: usize = 400;
@@ -284,7 +42,7 @@ fn parsed(markdown: &str) -> Arc<[Block]> {
             return Arc::clone(blocks);
         }
     }
-    let blocks: Arc<[Block]> = parse(markdown).into();
+    let blocks: Arc<[Block]> = parse_markdown(markdown).into();
     let mut known = known();
     if known.texts.len() >= PARSED_TEXTS {
         let oldest = known.texts.iter().min_by_key(|(_, (used, _))| *used);
@@ -478,7 +236,7 @@ mod tests {
 
     #[test]
     fn links_lists_and_headings_are_kept() {
-        let blocks = parse(
+        let blocks = parse_markdown(
             "Intro with [What's new](https://hikarisub.org/n) & <b>raw</b>.\n\n\
              ### New features\n\n- **Home page.** Start here.\n- Second `code`\n",
         );

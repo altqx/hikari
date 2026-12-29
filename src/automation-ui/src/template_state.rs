@@ -46,8 +46,6 @@ const STATUS_TIME: Duration = Duration::from_secs(10);
 pub enum TemplateEditorEvent {
     /// The templates, the preview or the last run changed.
     Changed,
-    /// What the preview shows on the video changed.
-    VideoChanged,
 }
 
 /// How far a templater run is.
@@ -66,12 +64,10 @@ pub struct TemplateEditor {
     results: mpsc::UnboundedSender<FromHelper>,
     session: Option<Entity<DocumentSessionEntity>>,
     document: Option<DocumentId>,
-    /// Stands in for `session` while that is a `.hss`.
     hss: Option<HssTemplates>,
     run: Option<ApplyRun>,
     commit_timer: Timer,
     preview_timer: Timer,
-    video_changes: u64,
     on_video: Option<OnVideo>,
     follows_media: bool,
     flush_hook: Option<u64>,
@@ -82,7 +78,6 @@ pub struct TemplateEditor {
     _subscriptions: Vec<Subscription>,
 }
 
-/// A templater run on a document, which is read-only until the run ends.
 struct ApplyRun {
     runner: KaraokePreviewRunner,
     session: WeakEntity<DocumentSessionEntity>,
@@ -92,7 +87,6 @@ struct ApplyRun {
     logged_as: Option<i32>,
 }
 
-/// What the change last put on the video was made from.
 #[derive(PartialEq)]
 struct OnVideo {
     document: SessionSerial,
@@ -311,7 +305,6 @@ impl TemplateEditor {
             run: None,
             commit_timer: Timer::default(),
             preview_timer: Timer::default(),
-            video_changes: 0,
             on_video: None,
             follows_media: false,
             flush_hook: None,
@@ -337,7 +330,6 @@ impl TemplateEditor {
         let presets = presets.map(|preset| PluginKaraokePreset {
             plugin_name: preset.plugin_name,
             file: preset.file,
-            bytes: None,
         });
         self.controller.set_plugin_presets(presets.collect());
         cx.notify();
@@ -397,7 +389,6 @@ impl TemplateEditor {
         }
     }
 
-    /// The reference may be shown in another window than the active one; it can't be edited there.
     fn follow_reference(&mut self, cx: &App) {
         let shown_as_reference = cx
             .try_global::<WorkspaceHandle>()
@@ -423,7 +414,6 @@ impl TemplateEditor {
         }
     }
 
-    /// Takes over what changed in the `.hss` since the last edit.
     fn follow_hss(&mut self, cx: &mut App) {
         let real = self.session.as_ref().map(|s| s.read(cx).session());
         let Some(real) = real.filter(|real| HssBinding::of(real.document()).is_some()) else {
@@ -445,8 +435,6 @@ impl TemplateEditor {
         self.follow_reference(cx);
     }
 
-    /// Writes the edits of the templates into `real`. The user's own code may run when all of the file's could
-    /// before, and none of the file's names becomes a part of it.
     fn write_hss(
         hss: &mut HssTemplates,
         controller: &mut TemplateEditorController,
@@ -508,7 +496,6 @@ impl TemplateEditor {
         line.is_some()
     }
 
-    /// Follows the window's document; a pending edit goes into the old one first.
     fn bind_session(
         &mut self,
         session: Option<Entity<DocumentSessionEntity>>,
@@ -779,7 +766,6 @@ impl TemplateEditor {
         }
     }
 
-    /// Previews again when what a template can ask of the video or audio changed, once playback stops.
     fn follow_media(&mut self, cx: &mut Context<Self>) {
         let Some(window) = self.window.filter(|window| !media_time(*window, cx).1) else {
             return;
@@ -790,7 +776,6 @@ impl TemplateEditor {
         }
     }
 
-    /// Whether the video plays inside the time its preview was made for.
     fn shows_playback(&self, cx: &App) -> bool {
         let shown = self.window.zip(self.on_video.as_ref());
         shown.is_some_and(|(window, shown)| {
@@ -799,7 +784,6 @@ impl TemplateEditor {
         })
     }
 
-    /// Puts the previewed lines on the video, or takes them off it.
     fn push_to_video(&mut self, cx: &mut Context<Self>) {
         let session = self.session.clone();
         let now = self
@@ -865,11 +849,6 @@ impl TemplateEditor {
             |c, session| c.flush_preview_timer(session),
             cx,
         );
-        let video_changes = self.controller.video_changed_count();
-        if video_changes != self.video_changes {
-            self.video_changes = video_changes;
-            cx.emit(TemplateEditorEvent::VideoChanged);
-        }
         self.push_to_video(cx);
         cx.emit(TemplateEditorEvent::Changed);
         cx.notify();
@@ -941,8 +920,6 @@ impl ApplyRun {
         });
     }
 
-    /// Writes what the run made, as one undo step, and gives its report. A document that is still
-    /// trusted stays so. The error is the id of the reason it can't be written.
     fn write(&self, ran: &TemplaterRun, cx: &mut App) -> Result<String, &'static str> {
         let result = ran
             .result
@@ -956,13 +933,11 @@ impl ApplyRun {
                 }
                 let trusted = trust.borrow().trusts(s);
                 apply_macro_result(s, &self.snapshot, result, &ran.macro_name, "").map_err(
-                    |failure| match failure.refusal {
-                        Some(CommandRefusal::StaleRevision) => {
+                    |refusal| match refusal {
+                        CommandRefusal::StaleRevision => {
                             "automation-the-document-changed-while-the"
                         }
-                        Some(CommandRefusal::Protected) => {
-                            "automation-the-protected-reference-can-t"
-                        }
+                        CommandRefusal::Protected => "automation-the-protected-reference-can-t",
                         _ => "automation-the-macro-s-changes-could",
                     },
                 )?;

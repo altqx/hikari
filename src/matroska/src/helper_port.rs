@@ -10,9 +10,8 @@ use hikari_helper_messages::Reader;
 use hikari_media_protocol::{PROTOCOL_VERSION, Request};
 
 use crate::port::{
-    AttachmentReadLimits, AttachmentsCallback, MatroskaAttachment, MatroskaError, MatroskaFailure,
-    MatroskaPacket, MatroskaPort, MatroskaSubtitles, MatroskaTrack, ProgressCallback,
-    SubtitlesCallback, TracksCallback,
+    MatroskaError, MatroskaFailure, MatroskaPacket, MatroskaPort, MatroskaSubtitles, MatroskaTrack,
+    ProgressCallback, SubtitlesCallback, TracksCallback,
 };
 
 struct Mailbox {
@@ -72,13 +71,6 @@ enum OpKind {
         failed: Option<MatroskaError>,
         done: Option<SubtitlesCallback>,
     },
-    Attachments {
-        limits: AttachmentReadLimits,
-        list: Vec<MatroskaAttachment>,
-        total_bytes: usize,
-        failed: Option<MatroskaError>,
-        done: Option<AttachmentsCallback>,
-    },
 }
 
 struct ActiveOp {
@@ -90,10 +82,6 @@ struct ActiveOp {
 enum PendingCall {
     Tracks(TracksCallback, Result<Vec<MatroskaTrack>, MatroskaError>),
     Subtitles(SubtitlesCallback, Result<MatroskaSubtitles, MatroskaError>),
-    Attachments(
-        AttachmentsCallback,
-        Result<Vec<MatroskaAttachment>, MatroskaError>,
-    ),
 }
 
 impl PendingCall {
@@ -101,7 +89,6 @@ impl PendingCall {
         match self {
             Self::Tracks(cb, res) => cb(res),
             Self::Subtitles(cb, res) => cb(res),
-            Self::Attachments(cb, res) => cb(res),
         }
     }
 }
@@ -118,25 +105,14 @@ struct PortState {
 /// [`MatroskaPort`] backed by a persistent `hikari-media-helper` child process over HKRI framing.
 pub struct HelperMatroskaPort {
     program: OsString,
-    args: Vec<OsString>,
-    limits: Limits,
     mailbox: Arc<Mailbox>,
     state: RefCell<PortState>,
 }
 
 impl HelperMatroskaPort {
     pub fn new(program: impl Into<OsString>) -> Self {
-        Self::with_args(program, std::iter::empty::<OsString>())
-    }
-
-    pub fn with_args(
-        program: impl Into<OsString>,
-        args: impl IntoIterator<Item = impl Into<OsString>>,
-    ) -> Self {
         Self {
             program: program.into(),
-            args: args.into_iter().map(Into::into).collect(),
-            limits: Limits::default(),
             mailbox: Arc::new(Mailbox::new()),
             state: RefCell::new(PortState {
                 host: None,
@@ -147,11 +123,6 @@ impl HelperMatroskaPort {
                 ready_hooks: Vec::new(),
             }),
         }
-    }
-
-    pub fn with_limits(mut self, limits: Limits) -> Self {
-        self.limits = limits;
-        self
     }
 
     /// Returns a handle to the current underlying [`HelperHost`], if one has been started.
@@ -215,9 +186,9 @@ impl HelperMatroskaPort {
             let mailbox = Arc::clone(&self.mailbox);
             let host = HelperHost::new(
                 self.program.clone(),
-                self.args.iter().cloned(),
+                std::iter::empty::<OsString>(),
                 PROTOCOL_VERSION,
-                self.limits,
+                Limits::default(),
             )
             .with_lifecycle(move |event| {
                 mailbox.push(Incoming::Lifecycle { host_gen, event });
@@ -227,11 +198,11 @@ impl HelperMatroskaPort {
             state.host = Some(host);
             current
         } else {
-            state.host.as_ref().map_or(State::Idle, HelperHost::state)
+            state.host.as_ref().map_or(State::Idle, |host| host.state())
         }
     }
 
-    fn submit(&self, payload: Vec<u8>, kind: OpKind) {
+    fn submit(&self, payload: Vec<u8>, mut kind: OpKind) {
         let immediate_fail = {
             let mut state = self.state.borrow_mut();
             let token = state.next_token;
@@ -257,7 +228,7 @@ impl HelperMatroskaPort {
                         state.current_token = Some(token);
                         None
                     }
-                    _ => take_done_call(kind, Err(helper_lost())),
+                    _ => take_done_call(&mut kind, helper_lost()),
                 }
             } else if matches!(host_state, State::Starting | State::Idle) {
                 state.ops.insert(
@@ -271,7 +242,7 @@ impl HelperMatroskaPort {
                 state.current_token = Some(token);
                 None
             } else {
-                take_done_call(kind, Err(helper_lost()))
+                take_done_call(&mut kind, helper_lost())
             }
         };
         if let Some(call) = immediate_fail {
@@ -318,8 +289,8 @@ impl HelperMatroskaPort {
                                 if state.current_token == Some(tok) {
                                     state.current_token = None;
                                 }
-                                if let Some(op) = state.ops.remove(&tok)
-                                    && let Some(call) = take_done_call(op.kind, Err(helper_lost()))
+                                if let Some(mut op) = state.ops.remove(&tok)
+                                    && let Some(call) = take_done_call(&mut op.kind, helper_lost())
                                 {
                                     calls.push(call);
                                 }
@@ -338,8 +309,8 @@ impl HelperMatroskaPort {
                         if state.current_token == Some(tok) {
                             state.current_token = None;
                         }
-                        if let Some(op) = state.ops.remove(&tok)
-                            && let Some(call) = take_done_call(op.kind, Err(helper_lost()))
+                        if let Some(mut op) = state.ops.remove(&tok)
+                            && let Some(call) = take_done_call(&mut op.kind, helper_lost())
                         {
                             calls.push(call);
                         }
@@ -367,7 +338,7 @@ impl HelperMatroskaPort {
                     state
                         .ops
                         .remove(&token)
-                        .and_then(|op| take_done_call(op.kind, Err(helper_lost())))
+                        .and_then(|mut op| take_done_call(&mut op.kind, helper_lost()))
                 };
                 if let Some(call) = call {
                     call.run();
@@ -440,45 +411,7 @@ impl HelperMatroskaPort {
                                     }
                                 }
                             }
-                            OpKind::Attachments {
-                                limits,
-                                list,
-                                total_bytes,
-                                failed,
-                                done,
-                            } => {
-                                if failed.is_some() {
-                                    (None, None)
-                                } else {
-                                    match decode_attachment_reply(
-                                        &ev.payload,
-                                        *limits,
-                                        list.len(),
-                                        *total_bytes,
-                                    ) {
-                                        Ok((attachment, next_total)) => {
-                                            *total_bytes = next_total;
-                                            list.push(attachment);
-                                            (None, None)
-                                        }
-                                        Err(err) => {
-                                            let is_limit =
-                                                err.failure == MatroskaFailure::LimitExceeded;
-                                            *failed = Some(err.clone());
-                                            if is_limit {
-                                                let req_id = op.host_request_id;
-                                                let call = done.take().map(|cb| {
-                                                    PendingCall::Attachments(cb, Err(err))
-                                                });
-                                                (req_id, call)
-                                            } else {
-                                                (None, None)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            _ => (None, None),
+                            OpKind::SubtitleTracks { .. } => (None, None),
                         },
                         None => (None, None),
                     };
@@ -554,23 +487,6 @@ impl MatroskaPort for HelperMatroskaPort {
         );
     }
 
-    fn attachments(&self, path: &str, limits: AttachmentReadLimits, done: AttachmentsCallback) {
-        let payload = Request::Attachments {
-            path: path.as_bytes(),
-        }
-        .encode();
-        self.submit(
-            payload,
-            OpKind::Attachments {
-                limits,
-                list: Vec::new(),
-                total_bytes: 0,
-                failed: None,
-                done: Some(done),
-            },
-        );
-    }
-
     fn cancel(&self) {
         let call = {
             let mut state = self.state.borrow_mut();
@@ -585,12 +501,12 @@ impl MatroskaPort for HelperMatroskaPort {
                 state
                     .ops
                     .get_mut(&token)
-                    .and_then(|op| take_done_call_mut(&mut op.kind, Err(cancelled())))
+                    .and_then(|op| take_done_call(&mut op.kind, cancelled()))
             } else {
                 state
                     .ops
                     .remove(&token)
-                    .and_then(|op| take_done_call(op.kind, Err(cancelled())))
+                    .and_then(|mut op| take_done_call(&mut op.kind, cancelled()))
             }
         };
         if let Some(call) = call {
@@ -616,29 +532,12 @@ fn error_of(outcome: Outcome, payload: &[u8]) -> MatroskaError {
     }
 }
 
-fn take_done_call(kind: OpKind, err: Result<(), MatroskaError>) -> Option<PendingCall> {
-    let Err(err) = err else {
-        return None;
-    };
-    match kind {
-        OpKind::SubtitleTracks { done } => done.map(|cb| PendingCall::Tracks(cb, Err(err))),
-        OpKind::Subtitles { done, .. } => done.map(|cb| PendingCall::Subtitles(cb, Err(err))),
-        OpKind::Attachments { done, .. } => done.map(|cb| PendingCall::Attachments(cb, Err(err))),
-    }
-}
-
-fn take_done_call_mut(kind: &mut OpKind, err: Result<(), MatroskaError>) -> Option<PendingCall> {
-    let Err(err) = err else {
-        return None;
-    };
+fn take_done_call(kind: &mut OpKind, err: MatroskaError) -> Option<PendingCall> {
     match kind {
         OpKind::SubtitleTracks { done } => done.take().map(|cb| PendingCall::Tracks(cb, Err(err))),
         OpKind::Subtitles { packets, done, .. } => {
             *packets = Vec::new();
             done.take().map(|cb| PendingCall::Subtitles(cb, Err(err)))
-        }
-        OpKind::Attachments { done, .. } => {
-            done.take().map(|cb| PendingCall::Attachments(cb, Err(err)))
         }
     }
 }
@@ -670,33 +569,6 @@ fn finish_terminal(kind: OpKind, outcome: Outcome, payload: &[u8]) -> Option<Pen
                 cb,
                 decode_subtitles_into(payload, packets, total_bytes, MAX_SUBTITLE_TOTAL_BYTES),
             ))
-        }
-        OpKind::Attachments {
-            list, failed, done, ..
-        } => {
-            let cb = done?;
-            if outcome != Outcome::Ok {
-                return Some(PendingCall::Attachments(
-                    cb,
-                    Err(error_of(outcome, payload)),
-                ));
-            }
-            if let Some(err) = failed {
-                return Some(PendingCall::Attachments(cb, Err(err)));
-            }
-            let mut reader = Reader::new(payload);
-            let count = reader.i32();
-            if !reader.ok() || !reader.at_end() || count != i32::try_from(list.len()).unwrap_or(-1)
-            {
-                return Some(PendingCall::Attachments(
-                    cb,
-                    Err(MatroskaError::new(
-                        MatroskaFailure::Failed,
-                        "malformed reply",
-                    )),
-                ));
-            }
-            Some(PendingCall::Attachments(cb, Ok(list)))
         }
     }
 }
@@ -849,69 +721,13 @@ pub(crate) fn decode_subtitles(payload: &[u8]) -> Result<MatroskaSubtitles, Matr
     decode_subtitles_into(payload, Vec::new(), 0, MAX_SUBTITLE_TOTAL_BYTES)
 }
 
-pub(crate) fn decode_attachment_reply(
-    payload: &[u8],
-    limits: AttachmentReadLimits,
-    current_count: usize,
-    current_total: usize,
-) -> Result<(MatroskaAttachment, usize), MatroskaError> {
-    let mut reader = Reader::new(payload);
-    let track = reader.i32();
-    let has_filename = reader.u8() != 0;
-    let filename = reader.str();
-    let mimetype = reader.str();
-    let data = reader.bytes();
-    if !reader.ok() || !reader.at_end() {
-        return Err(MatroskaError::new(
-            MatroskaFailure::Failed,
-            "malformed reply",
-        ));
-    }
-    if current_count >= limits.max_attachments {
-        return Err(MatroskaError::new(
-            MatroskaFailure::LimitExceeded,
-            "attachment count limit exceeded",
-        ));
-    }
-    if data.len() > limits.max_attachment_bytes {
-        return Err(MatroskaError::new(
-            MatroskaFailure::LimitExceeded,
-            "attachment size limit exceeded",
-        ));
-    }
-    let Some(next_total) = current_total.checked_add(data.len()) else {
-        return Err(MatroskaError::new(
-            MatroskaFailure::LimitExceeded,
-            "total attachment bytes limit exceeded",
-        ));
-    };
-    if next_total > limits.max_total_bytes {
-        return Err(MatroskaError::new(
-            MatroskaFailure::LimitExceeded,
-            "total attachment bytes limit exceeded",
-        ));
-    }
-    Ok((
-        MatroskaAttachment {
-            track,
-            uid: None,
-            has_filename,
-            filename: filename.to_vec(),
-            mimetype: mimetype.to_vec(),
-            description: None,
-            data: Arc::from(data),
-        },
-        next_total,
-    ))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use hikari_media_protocol::replies::{self, Packets, SubtitleTrack};
 
     #[test]
-    fn decode_tracks_subtitles_and_attachments_round_trip() {
+    fn decode_tracks_and_subtitles_round_trip() {
         let raw_tracks = replies::subtitle_tracks(&[
             SubtitleTrack {
                 track: 0,
@@ -939,49 +755,6 @@ mod tests {
         assert_eq!(subs.codec_private, b"[Script Info]\n");
         assert_eq!(subs.packets.len(), 1);
         assert_eq!(subs.packets[0].start, 1234);
-
-        let raw_att = replies::attachment(6, Some(b"Font.ttf"), b"font/ttf", b"TTFDATA");
-        let (att, total) = decode_attachment_reply(&raw_att, AttachmentReadLimits::default(), 0, 0)
-            .expect("valid attachment");
-        assert_eq!(att.track, 6);
-        assert!(att.has_filename);
-        assert_eq!(att.filename, b"Font.ttf");
-        assert_eq!(total, 7);
-    }
-
-    #[test]
-    fn attachment_limits_reject_count_size_and_total_before_copy() {
-        let raw_att = replies::attachment(6, Some(b"Big.ttf"), b"font/ttf", &[1u8; 32]);
-        let small_single = AttachmentReadLimits {
-            max_attachment_bytes: 16,
-            ..AttachmentReadLimits::default()
-        };
-        assert_eq!(
-            decode_attachment_reply(&raw_att, small_single, 0, 0)
-                .unwrap_err()
-                .failure,
-            MatroskaFailure::LimitExceeded
-        );
-        let small_total = AttachmentReadLimits {
-            max_total_bytes: 40,
-            ..AttachmentReadLimits::default()
-        };
-        assert_eq!(
-            decode_attachment_reply(&raw_att, small_total, 0, 16)
-                .unwrap_err()
-                .failure,
-            MatroskaFailure::LimitExceeded
-        );
-        let small_count = AttachmentReadLimits {
-            max_attachments: 1,
-            ..AttachmentReadLimits::default()
-        };
-        assert_eq!(
-            decode_attachment_reply(&raw_att, small_count, 1, 0)
-                .unwrap_err()
-                .failure,
-            MatroskaFailure::LimitExceeded
-        );
     }
 
     #[test]

@@ -7,7 +7,6 @@ fn main() {
 
     let luabins_dir = PathBuf::from("../../Thirdparty/luabins/src");
     let luabins_sources = [
-        "fwrite.c",
         "load.c",
         "luabins.c",
         "luainternals.c",

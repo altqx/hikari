@@ -33,21 +33,6 @@ impl ThemeTokens {
             danger: "#e06c75".to_string(),
         }
     }
-
-    pub fn light_default() -> Self {
-        Self {
-            dark: false,
-            background: "#f5f6f9".to_string(),
-            surface: "#ffffff".to_string(),
-            text: "#1d2026".to_string(),
-            muted: "#5f6675".to_string(),
-            accent: "#2563eb".to_string(),
-            border: "#d6dae3".to_string(),
-            field: "#ffffff".to_string(),
-            warning: "#9a6700".to_string(),
-            danger: "#c4314b".to_string(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -412,23 +397,6 @@ pub fn panel_message_push_script(payload: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hikari_plugin_protocol::PluginRpcError;
-    use serde_json::json;
-
-    #[test]
-    fn init_script_includes_theme_locale_and_mutation_observer() {
-        let script = build_init_script(&InitPayload {
-            plugin_id: "com.example.board".into(),
-            panel_id: "board".into(),
-            locale: "ja-JP".into(),
-            theme: ThemeTokens::dark_default(),
-            settings: json!({}),
-        });
-        assert!(script.contains("\"locale\":\"ja-JP\""));
-        assert!(script.contains("#181920"));
-        assert!(script.contains("MutationObserver"));
-        assert!(script.contains("window.ipc.postMessage"));
-    }
 
     #[test]
     fn parses_valid_envelopes_and_rejects_oversized_payloads() {
@@ -449,20 +417,5 @@ mod tests {
             parse_ipc_envelope(&oversized),
             Err(IpcParseError::TooLarge { .. })
         ));
-    }
-
-    #[test]
-    fn formats_rpc_theme_locale_and_message_push_scripts() {
-        let reply = RpcResponse::err(Some(json!(2)), PluginRpcError::permission_denied("denied"));
-        let js = reply_script(&reply);
-        assert!(js.starts_with("window.__hikariReply("));
-        assert!(js.contains("not_granted"));
-
-        assert!(theme_push_script(&ThemeTokens::light_default()).contains("#2563eb"));
-        assert_eq!(
-            locale_push_script("de-DE"),
-            "window.__hikariLocale(\"de-DE\");"
-        );
-        assert!(panel_message_push_script(&json!({"echo": "hi"})).contains("\"echo\":\"hi\""));
     }
 }

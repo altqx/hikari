@@ -1,18 +1,3 @@
-#[cfg(not(feature = "vcpkg"))]
-#[test]
-fn without_vcpkg_service_reports_unavailable() {
-    use hikari_font_sys::{LibassFontService, is_vcpkg_enabled};
-    use hikari_fonts::{FontError, FontServiceEnvironment, FontServicePort};
-
-    assert!(!is_vcpkg_enabled());
-    let service = LibassFontService::new();
-    assert_eq!(
-        service.resolve(&FontServiceEnvironment::default(), &[]),
-        Err(FontError::RendererUnavailable)
-    );
-    assert!(service.system_faces().is_empty());
-}
-
 #[cfg(feature = "vcpkg")]
 mod vcpkg_tests {
     use std::collections::BTreeMap;
@@ -25,14 +10,14 @@ mod vcpkg_tests {
 
     use flate2::read::DeflateDecoder;
     use hikari_ass::load_ass;
-    use hikari_font_sys::{LibassFontService, is_vcpkg_enabled};
+    use hikari_font_sys::LibassFontService;
     use hikari_fonts::{
         CollectorAction, CollectorDocument, CollectorOutput, FolderCollectorOutput, FontAttachment,
         FontCollection, FontCollector, FontError, FontReport, FontRequest, FontServiceEnvironment,
-        FontServicePort, INCOMPLETE_LABEL, NameMatch, OwnFonts, ResolvedFace, SelectionStage,
-        ZipCollectorOutput, measure_face_extents, sha256_hex,
+        FontServicePort, INCOMPLETE_LABEL, NameMatch, OwnFonts, RequestReport, ResolvedFace,
+        SelectionStage, ZipCollectorOutput, measure_face_extents, sha256_hex,
     };
-    use hikari_seams::{FontQuery, FontResolver, TextMeasurePort, TextMeasureStyle};
+    use hikari_seams::{TextMeasurePort, TextMeasureStyle};
     use hikari_subtitle::{Document, SharedLine};
 
     // Synthetic TrueType/OpenType/TTC/fvar fixture generator (CC0-1.0).
@@ -715,6 +700,20 @@ mod vcpkg_tests {
         &report.faces[report.requests[request].faces[which]]
     }
 
+    fn captured(request: &RequestReport) -> bool {
+        request.requested_family_found
+            && !request.substituted
+            && !request.fallback_used
+            && request.missing_glyphs.is_empty()
+    }
+
+    fn collected_everything(collection: &FontCollection) -> bool {
+        collection.missing_families.is_empty()
+            && collection.substituted_families.is_empty()
+            && collection.missing_glyphs.is_empty()
+            && collection.fallback_glyphs.is_empty()
+    }
+
     fn build_script(styles: &[&str], events: &[&str]) -> Vec<u8> {
         let mut s = String::from(
             "[Script Info]\nScriptType: v4.00+\nPlayResX: 640\nPlayResY: 360\n\n[V4+ Styles]\n\
@@ -801,30 +800,6 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
     }
 
     #[test]
-    fn vcpkg_feature_enabled_and_font_resolver_works() {
-        let _guard = env().fc_lock.lock().expect("lock");
-        assert!(is_vcpkg_enabled());
-        let service = LibassFontService::new();
-        let faces = FontResolver::list_faces(&service);
-        assert!(!faces.is_empty());
-        let query = if cfg!(windows) {
-            FontQuery {
-                family: "Arial".to_owned(),
-                weight: 400,
-                italic: false,
-            }
-        } else {
-            FontQuery {
-                family: "HikariProbeBase".to_owned(),
-                weight: 400,
-                italic: false,
-            }
-        };
-        let resolved = FontResolver::resolve(&service, &query);
-        assert!(resolved.is_some());
-    }
-
-    #[test]
     fn same_named_attachments_are_told_apart_by_their_bytes() {
         let _guard = env().fc_lock.lock().expect("lock");
         let ab = resolve_ok(
@@ -848,7 +823,7 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
         assert_eq!(face_at(&ab, 0, 0).attachment, "collision-a.ttf");
         assert_eq!(face_at(&ba, 0, 0).attachment, "collision-b.ttf");
         assert!(face_at(&ab, 0, 0).embedded);
-        assert!(ab.complete());
+        assert!(ab.requests.iter().all(captured));
     }
 
     #[test]
@@ -892,7 +867,6 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
             assert_eq!(face_at(&r, i, 0).stage, SelectionStage::DefaultFamily);
             assert_eq!(face_at(&r, i, 0).attachment, "fallback.ttf");
         }
-        assert!(!r.complete());
         assert!(
             face_at(&r, 0, 0)
                 .family_names
@@ -974,9 +948,6 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
         assert_eq!(r.requests[1].missing_glyphs, vec![0x1f600]);
         assert_eq!(r.requests[1].faces.len(), 1);
         assert!(!r.requests[2].requested_family_found);
-        assert!(!r.requests[0].captured());
-        assert!(!r.requests[1].captured());
-        assert!(!r.complete());
     }
 
     #[test]
@@ -1085,7 +1056,7 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
         );
         let service = LibassFontService::new();
         let c = service.collect(&script, &fenv, None).expect("collect");
-        assert!(c.complete());
+        assert!(collected_everything(&c));
         assert_eq!(c.frame_hashes.len(), 5);
         let mut names: Vec<&str> = c.fonts.iter().map(|f| f.name.as_str()).collect();
         names.sort_unstable();
@@ -1132,7 +1103,6 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
                 None,
             )
             .expect("collect");
-        assert!(!c.complete());
         assert_eq!(c.missing_families, vec!["NoSuchFamily"]);
         assert!(c.missing_glyphs.contains(&0x1f600));
         let fb = c
@@ -1247,7 +1217,6 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
         let fenv = attachments(&["base.ttf", "fallback.ttf"], "HikariProbeFallback");
         let service = LibassFontService::new();
         let c = service.collect(&script, &fenv, None).expect("collect");
-        assert!(!c.complete());
         assert!(c.missing_glyphs.contains(&0x1f600));
         assert!(c.fonts.iter().any(|f| f.name == "fallback.ttf"));
         assert!(c.fonts.iter().any(|f| f.name == "base.ttf"));
@@ -1268,7 +1237,7 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
             service.refresh();
             let has_it = || {
                 service
-                    .picker_faces(&FontServiceEnvironment::default())
+                    .system_faces()
                     .iter()
                     .any(|f| f.families.iter().any(|n| n == "HikariProbeRefresh"))
             };
@@ -1284,7 +1253,7 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
         }
         #[cfg(windows)]
         {
-            let faces = service.picker_faces(&FontServiceEnvironment::default());
+            let faces = service.system_faces();
             assert!(
                 faces
                     .iter()
@@ -1325,7 +1294,7 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
             bytes: load_bytes(&fixture("collision-b.ttf")),
         }];
         let folder = service.collect(&script, &fenv, None).expect("folder");
-        assert!(folder.complete());
+        assert!(collected_everything(&folder));
         assert_eq!(folder.fonts.len(), 1);
         assert_eq!(
             folder.fonts[0].sha256,
@@ -1346,10 +1315,9 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
     #[cfg(not(windows))]
     mod linux_fontconfig_tests {
         use super::*;
-        use hikari_font_sys::{
-            fontconfig_generic_family_constant, fontconfig_test_generic_rule, fontconfig_version,
-        };
+        use hikari_font_sys::fontconfig_version;
         use hikari_fonts::listed_family;
+        use hikari_seams::{FontQuery, FontResolver};
 
         #[test]
         fn the_pinned_fontconfig_reads_the_private_configuration() {
@@ -1357,32 +1325,6 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
             assert_eq!(fontconfig_version(), 21803);
             let file = std::env::var("FONTCONFIG_FILE").expect("FONTCONFIG_FILE set");
             assert!(file.contains("font-fixtures.conf"));
-        }
-
-        #[test]
-        fn a_hosts_generic_family_rules_apply() {
-            let _guard = env().fc_lock.lock().expect("lock");
-            for generic in [
-                "sans-serif",
-                "serif",
-                "monospace",
-                "emoji",
-                "math",
-                "system-ui",
-            ] {
-                assert!(
-                    fontconfig_generic_family_constant(generic).is_some(),
-                    "missing constant {generic}"
-                );
-            }
-            let rule = "<fontconfig><match target=\"pattern\">\
-<test qual=\"first\" name=\"genericfamily\" compare=\"eq\"><const>monospace</const></test>\
-<edit name=\"family\" mode=\"append\"><string>Probe</string></edit>\
-</match></fontconfig>";
-            assert_eq!(
-                fontconfig_test_generic_rule(rule, "monospace").as_deref(),
-                Some("Probe")
-            );
         }
 
         #[test]
@@ -1399,7 +1341,7 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
             );
             assert_eq!(face_at(&r, 0, 0).sha256, sha256_of(&fixture("base.ttf")));
             assert!(!face_at(&r, 0, 0).embedded);
-            assert!(r.complete());
+            assert!(r.requests.iter().all(captured));
         }
 
         #[test]
@@ -1437,7 +1379,7 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
                 face_at(&r, 0, 1).path,
                 fixture("fallback.ttf").to_string_lossy()
             );
-            assert!(!r.complete());
+            assert!(r.requests[0].fallback_used);
         }
 
         #[test]
@@ -1510,7 +1452,6 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
                 .expect("collect");
             assert_eq!(c.provider, "fontconfig");
             assert_eq!(c.fallback_glyphs, vec![0x4e2d]);
-            assert!(!c.complete());
             let fb = c
                 .fonts
                 .iter()
@@ -1546,7 +1487,6 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
                         .iter()
                         .any(|n| n == "HikariProbeRefresh")
             );
-            assert!(!before.complete());
 
             fs::copy(env().refresh_source.join("refresh.ttf"), &target).expect("copy");
             bump_dir_mtime(&env().refresh_dir);
@@ -1555,7 +1495,7 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
             let _ = fs::remove_file(&target);
             bump_dir_mtime(&env().refresh_dir);
 
-            assert!(after.complete());
+            assert!(collected_everything(&after));
             assert_eq!(after.fonts.len(), 1);
             assert_eq!(after.fonts[0].path, target.to_string_lossy());
             assert_eq!(after.generation, 2);
@@ -1566,7 +1506,7 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
             let _guard = env().fc_lock.lock().expect("lock");
             let service = LibassFontService::new();
             let fenv = FontServiceEnvironment::default();
-            let faces = service.picker_faces(&fenv);
+            let faces = service.system_faces();
             let mut chosen = Vec::new();
             for name in ["base.ttf", "fallback.ttf"] {
                 let want = fixture(name).to_string_lossy().into_owned();
@@ -1608,10 +1548,7 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
             service.refresh();
             let listed = || {
                 let want = installed.to_string_lossy();
-                service
-                    .picker_faces(&FontServiceEnvironment::default())
-                    .iter()
-                    .any(|f| f.path == want)
+                service.system_faces().iter().any(|f| f.path == want)
             };
             assert!(!listed());
             fs::copy(env().refresh_source.join("refresh.ttf"), &installed).expect("copy");
@@ -1776,11 +1713,11 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
                     let fb = face_at(&r, i, 1);
                     assert_eq!(fb.stage, SelectionStage::Fallback);
                     assert!(!fb.sha256.is_empty());
-                    assert!(!request.captured());
+                    assert!(!captured(request));
                 } else if !request.missing_glyphs.is_empty() {
-                    assert!(!request.captured());
+                    assert!(!captured(request));
                 } else {
-                    assert!(request.captured());
+                    assert!(captured(request));
                 }
             }
         }
@@ -1788,7 +1725,7 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
         #[test]
         fn system_and_user_fonts_are_listed_by_their_gdi_family_names() {
             let service = LibassFontService::new();
-            let faces = service.picker_faces(&FontServiceEnvironment::default());
+            let faces = service.system_faces();
             let arial = faces
                 .iter()
                 .find(|f| f.listed_family == "Arial")
@@ -1871,7 +1808,7 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
             ],
         );
         let service = LibassFontService::new();
-        let mut collector = FontCollector::new(&service, None);
+        let collector = FontCollector::new(&service, None);
         let review = collector
             .prepare(
                 &[doc.as_doc()],
@@ -1898,7 +1835,7 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
 
         let archive = env().root.join("zip-reimport/nested/fonts.zip");
         let mut out = ZipCollectorOutput::new(&archive);
-        let result = collector.apply(&review, &mut out, false, None);
+        let result = collector.apply(&review, &mut out, None);
         assert!(result.complete);
         assert!(result.written);
         assert!(!result.labelled);
@@ -1944,7 +1881,7 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
         let bytes = fs::read(&path).expect("read attached fixture");
         let doc = OwnedDoc::new(0, &["A,HikariAttachedTest,0,0"], &["A,Abc"]);
         let service = LibassFontService::new();
-        let mut collector = FontCollector::new(&service, None);
+        let collector = FontCollector::new(&service, None);
         let alone = collector
             .prepare(
                 &[doc.as_doc()],
@@ -1988,7 +1925,7 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
             &["A,Plain", "A,{\\fnHikariProbeBase,Bold}Comma"],
         );
         let service = LibassFontService::new();
-        let mut collector = FontCollector::new(&service, None);
+        let collector = FontCollector::new(&service, None);
         let review = collector
             .prepare(
                 &[doc.as_doc()],
@@ -2014,7 +1951,7 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
             &["W,Regular", "W,{\\b1}Bold", "A,Base"],
         );
         let service = LibassFontService::new();
-        let mut collector = FontCollector::new(&service, None);
+        let collector = FontCollector::new(&service, None);
         let check = collector
             .prepare(
                 &[doc.as_doc()],
@@ -2039,13 +1976,13 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
         let folder = env().root.join("both-meanings");
         let _ = fs::remove_dir_all(&folder);
         let mut out = FolderCollectorOutput::new(&folder);
-        let res = collector.apply(&copy, &mut out, false, None);
+        let res = collector.apply(&copy, &mut out, None);
         assert_eq!(res.found_count, 3);
         assert!(res.complete);
     }
 
     #[test]
-    fn partial_output_only_after_acknowledgment_and_labelled() {
+    fn partial_output_is_labelled() {
         let _guard = env().fc_lock.lock().expect("lock");
         let doc = OwnedDoc::new(
             0,
@@ -2053,7 +1990,7 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
             &["A,With 中", "N,Missing"],
         );
         let service = LibassFontService::new();
-        let mut collector = FontCollector::new(&service, None);
+        let collector = FontCollector::new(&service, None);
         let review = collector
             .prepare(
                 &[doc.as_doc()],
@@ -2068,12 +2005,8 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
         let folder = env().root.join("partial-out");
         let _ = fs::remove_dir_all(&folder);
         let mut out = FolderCollectorOutput::new(&folder);
-        let refused = collector.apply(&review, &mut out, false, None);
-        assert!(refused.refused);
-        assert!(!folder.exists());
-
-        let ack = collector.apply(&review, &mut out, true, None);
-        assert!(ack.labelled);
+        let copied = collector.apply(&review, &mut out, None);
+        assert!(copied.labelled);
         let label = fs::read_to_string(folder.join(INCOMPLETE_LABEL)).expect("label");
         assert!(label.contains("INCOMPLETE"));
         assert!(label.contains("NoSuchFamily"));
@@ -2091,7 +2024,7 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
             )
             .expect("zip prepare");
         let mut zip_out = ZipCollectorOutput::new(&archive);
-        let zipped = collector.apply(&zip_review, &mut zip_out, true, None);
+        let zipped = collector.apply(&zip_review, &mut zip_out, None);
         assert!(zipped.labelled);
         let entries = unzip(&fs::read(&archive).expect("read zip"));
         assert_eq!(entries.len(), 2);
@@ -2109,7 +2042,7 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
             &["W,Regular", "W,{\\b1}Bold", "A,Base"],
         );
         let service = LibassFontService::new();
-        let mut collector = FontCollector::new(&service, None);
+        let collector = FontCollector::new(&service, None);
         let folder_review = collector
             .prepare(
                 &[doc.as_doc()],
@@ -2130,7 +2063,7 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
             inner: &mut real,
             cancel: &cancel,
         };
-        let r = collector.apply(&folder_review, &mut wrapped, false, Some(&cancel));
+        let r = collector.apply(&folder_review, &mut wrapped, Some(&cancel));
         assert!(r.cancelled);
         assert!(!r.complete);
         assert!(r.labelled);
@@ -2159,7 +2092,7 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
             inner: &mut real_zip,
             cancel: &cancel,
         };
-        let rz = collector.apply(&zip_review, &mut wrapped_zip, false, Some(&cancel));
+        let rz = collector.apply(&zip_review, &mut wrapped_zip, Some(&cancel));
         assert!(rz.cancelled);
         assert!(!rz.written);
         assert_eq!(rz.found_count, 1);
@@ -2171,7 +2104,7 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
         let _guard = env().fc_lock.lock().expect("lock");
         let doc = OwnedDoc::new(0, &["A,HikariProbeBase,0,0"], &["A,Plain"]);
         let service = LibassFontService::new();
-        let mut collector = FontCollector::new(&service, None);
+        let collector = FontCollector::new(&service, None);
         let zip_review = collector
             .prepare(
                 &[doc.as_doc()],
@@ -2188,7 +2121,7 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
         fs::write(&archive, b"previous").expect("write previous");
         let cancel = AtomicBool::new(true);
         let mut zip_out = ZipCollectorOutput::new(&archive);
-        let r = collector.apply(&zip_review, &mut zip_out, false, Some(&cancel));
+        let r = collector.apply(&zip_review, &mut zip_out, Some(&cancel));
         assert!(r.cancelled);
         assert!(!r.written);
         assert_eq!(fs::read(&archive).expect("read prev"), b"previous");

@@ -1,7 +1,7 @@
 use crate::callbacks::{AnswerCalls, ServiceCallbacks};
 use crate::i18n::PluginCatalog;
 use crate::wit::hikari::plugin::types::Tier;
-use crate::{HostError, PluginInstance, PluginPermissions, SharedEngine, read_proc_memory_kb};
+use crate::{HostError, PluginInstance, PluginPermissions, SharedEngine};
 use hikari_helper_framing::{Decoder, Header, Outcome, encode, kind};
 use hikari_plugin_protocol::manifest::TrustTier;
 use hikari_plugin_protocol::rpc::PluginRpcError;
@@ -28,8 +28,6 @@ struct IpcCallbacks {
     next_call_id: Arc<AtomicU64>,
     session: u64,
     run: u64,
-    local_settings: HashMap<String, String>,
-    bidirectional: bool,
 }
 
 impl IpcCallbacks {
@@ -61,39 +59,8 @@ impl IpcCallbacks {
     }
 }
 
-impl IpcCallbacks {
-    /// Without a parent that answers, settings stay in this process and what needs no answer passes.
-    fn answer_alone(&mut self, call: &ServiceCall) -> Result<String, PluginRpcError> {
-        match call {
-            ServiceCall::SettingGet { id } => self
-                .local_settings
-                .get(id)
-                .cloned()
-                .ok_or_else(|| PluginRpcError::refused("not_found", "The setting isn’t set.")),
-            ServiceCall::SettingSet { id, value_json } => {
-                self.local_settings.insert(id.clone(), value_json.clone());
-                Ok("{}".to_owned())
-            }
-            ServiceCall::ApiCall { .. }
-            | ServiceCall::DialogAsk { .. }
-            | ServiceCall::QuickPick { .. }
-            | ServiceCall::InputBox { .. }
-            | ServiceCall::FilesCall { .. }
-            | ServiceCall::NetCall { .. }
-            | ServiceCall::JobCancelled { .. } => Err(PluginRpcError::refused(
-                "ipc_error",
-                "host service bridge unavailable",
-            )),
-            _ => Ok("{}".to_owned()),
-        }
-    }
-}
-
 impl AnswerCalls for IpcCallbacks {
     fn answer(&mut self, call: &ServiceCall) -> Result<String, PluginRpcError> {
-        if !self.bidirectional {
-            return self.answer_alone(call);
-        }
         let reply = self
             .roundtrip(call)
             .map_err(|message| PluginRpcError::refused("ipc_error", message))?;
@@ -107,16 +74,6 @@ impl AnswerCalls for IpcCallbacks {
     }
 }
 
-fn parse_settings_map(raw: &str) -> HashMap<String, String> {
-    let mut out = HashMap::new();
-    if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(raw) {
-        for (k, v) in map {
-            out.insert(k, v.to_string());
-        }
-    }
-    out
-}
-
 fn host_error_reply(err: HostError) -> (Outcome, HostReply) {
     match err {
         HostError::Stopped => (Outcome::Cancelled, HostReply::broken_off("stopped")),
@@ -127,16 +84,36 @@ fn host_error_reply(err: HostError) -> (Outcome, HostReply) {
     }
 }
 
-pub fn run_stdio_server(bidirectional: bool) -> Result<(), String> {
+fn on_plugin(
+    plugins: &mut HashMap<String, PluginInstance>,
+    plugin_id: &str,
+    work: impl FnOnce(&mut PluginInstance) -> Result<Value, HostError>,
+) -> (Outcome, HostReply) {
+    let Some(inst) = plugins.get_mut(plugin_id) else {
+        return (
+            Outcome::InvalidInput,
+            HostReply::err(format!("unknown plugin: {plugin_id}")),
+        );
+    };
+    match work(inst) {
+        Ok(result) => (Outcome::Ok, HostReply::ok(result)),
+        Err(e) => host_error_reply(e),
+    }
+}
+
+fn json_or_text(out: String) -> Value {
+    serde_json::from_str(&out).unwrap_or(Value::String(out))
+}
+
+pub fn run_stdio_server() -> Result<(), String> {
     let stdin = Box::new(std::io::stdin());
     let stdout: Box<dyn Write + Send> = Box::new(std::io::stdout());
-    run_server(stdin, stdout, bidirectional)
+    run_server(stdin, stdout)
 }
 
 pub fn run_server(
     mut reader: Box<dyn Read + Send>,
     writer: Box<dyn Write + Send>,
-    bidirectional: bool,
 ) -> Result<(), String> {
     let engine = SharedEngine::new().map_err(|e| e.to_string())?;
     let cancel_engine = engine.clone();
@@ -157,7 +134,6 @@ pub fn run_server(
                     decoder.feed(&buf[..n]);
                     while let Some(frame) = decoder.take_frame() {
                         match frame.header.kind {
-                            kind::CANCEL => cancel_engine.increment_epoch(),
                             kind::TERMINAL => {
                                 if let Ok(reply) =
                                     serde_json::from_slice::<ServiceReply>(decoder.payload(&frame))
@@ -218,24 +194,19 @@ pub fn run_server(
                     .as_deref()
                     .and_then(|d| PluginCatalog::load_for_locale(d, &locale).ok())
                     .unwrap_or_default();
-                let callbacks = Box::new(ServiceCallbacks(IpcCallbacks {
+                let callbacks = ServiceCallbacks(Box::new(IpcCallbacks {
                     stdout: Arc::clone(&stdout),
                     service_rx: Arc::clone(&svc_rx),
                     next_call_id: Arc::clone(&next_call_id),
                     session: header.session,
                     run: header.run,
-                    local_settings: parse_settings_map(&settings_json),
-                    bidirectional,
                 }));
                 match component {
                     Ok(comp) => match engine.instantiate(
                         &comp,
                         cap,
                         catalog,
-                        PluginPermissions {
-                            background,
-                            ..PluginPermissions::default()
-                        },
+                        PluginPermissions { background },
                         callbacks,
                     ) {
                         Ok(mut inst) => {
@@ -276,148 +247,61 @@ pub fn run_server(
                 id,
                 args_json,
                 context_json,
-            }) => match plugins.get_mut(&plugin_id) {
-                Some(inst) => match inst.run_command(
-                    &id,
-                    if args_json.is_empty() {
-                        "{}"
-                    } else {
-                        &args_json
-                    },
-                    if context_json.is_empty() {
-                        "{}"
-                    } else {
-                        &context_json
-                    },
-                ) {
-                    Ok(out) => (
-                        Outcome::Ok,
-                        HostReply::ok(serde_json::from_str(&out).unwrap_or(Value::String(out))),
-                    ),
-                    Err(e) => host_error_reply(e),
-                },
-                None => (
-                    Outcome::InvalidInput,
-                    HostReply::err(format!("unknown plugin: {plugin_id}")),
-                ),
-            },
+            }) => on_plugin(&mut plugins, &plugin_id, |inst| {
+                inst.run_command(&id, &args_json, &context_json)
+                    .map(json_or_text)
+            }),
             Ok(HostRequest::OnEvent {
                 plugin_id,
                 name,
                 data_json,
-            }) => match plugins.get_mut(&plugin_id) {
-                Some(inst) => match inst.on_event(&name, &data_json) {
-                    Ok(()) => (Outcome::Ok, HostReply::ok(json!({}))),
-                    Err(e) => host_error_reply(e),
-                },
-                None => (
-                    Outcome::InvalidInput,
-                    HostReply::err(format!("unknown plugin: {plugin_id}")),
-                ),
-            },
+            }) => on_plugin(&mut plugins, &plugin_id, |inst| {
+                inst.on_event(&name, &data_json).map(|()| json!({}))
+            }),
             Ok(HostRequest::OnTimer {
                 plugin_id,
                 id,
                 last,
-            }) => match plugins.get_mut(&plugin_id) {
-                Some(inst) => match inst.on_timer(id, last) {
-                    Ok(()) => (Outcome::Ok, HostReply::ok(json!({}))),
-                    Err(e) => host_error_reply(e),
-                },
-                None => (
-                    Outcome::InvalidInput,
-                    HostReply::err(format!("unknown plugin: {plugin_id}")),
-                ),
-            },
+            }) => on_plugin(&mut plugins, &plugin_id, |inst| {
+                inst.on_timer(id, last).map(|()| json!({}))
+            }),
             Ok(HostRequest::ProvideCompletion {
                 plugin_id,
                 request_json,
-            }) => match plugins.get_mut(&plugin_id) {
-                Some(inst) => match inst.provide_completion(&request_json) {
-                    Ok(Some(out)) => (
-                        Outcome::Ok,
-                        HostReply::ok(serde_json::from_str(&out).unwrap_or(Value::String(out))),
-                    ),
-                    Ok(None) => (Outcome::Ok, HostReply::ok(Value::Null)),
-                    Err(e) => host_error_reply(e),
-                },
-                None => (
-                    Outcome::InvalidInput,
-                    HostReply::err(format!("unknown plugin: {plugin_id}")),
-                ),
-            },
+            }) => on_plugin(&mut plugins, &plugin_id, |inst| {
+                inst.provide_completion(&request_json)
+                    .map(|out| out.map_or(Value::Null, json_or_text))
+            }),
             Ok(HostRequest::ProvideHover {
                 plugin_id,
                 request_json,
-            }) => match plugins.get_mut(&plugin_id) {
-                Some(inst) => match inst.provide_hover(&request_json) {
-                    Ok(Some(out)) => (
-                        Outcome::Ok,
-                        HostReply::ok(serde_json::from_str(&out).unwrap_or(Value::String(out))),
-                    ),
-                    Ok(None) => (Outcome::Ok, HostReply::ok(Value::Null)),
-                    Err(e) => host_error_reply(e),
-                },
-                None => (
-                    Outcome::InvalidInput,
-                    HostReply::err(format!("unknown plugin: {plugin_id}")),
-                ),
-            },
+            }) => on_plugin(&mut plugins, &plugin_id, |inst| {
+                inst.provide_hover(&request_json)
+                    .map(|out| out.map_or(Value::Null, json_or_text))
+            }),
             Ok(HostRequest::ExportFormat {
                 plugin_id,
                 id,
                 snapshot_json,
                 options_json,
-            }) => match plugins.get_mut(&plugin_id) {
-                Some(inst) => match inst.export_format(&id, &snapshot_json, &options_json) {
-                    Ok(bytes) => (
-                        Outcome::Ok,
-                        HostReply::ok(json!({ "bytes_b64": hikari_base64::encode(&bytes) })),
-                    ),
-                    Err(e) => host_error_reply(e),
-                },
-                None => (
-                    Outcome::InvalidInput,
-                    HostReply::err(format!("unknown plugin: {plugin_id}")),
-                ),
-            },
+            }) => on_plugin(&mut plugins, &plugin_id, |inst| {
+                inst.export_format(&id, &snapshot_json, &options_json)
+                    .map(|bytes| json!({ "bytes_b64": hikari_base64::encode(&bytes) }))
+            }),
             Ok(HostRequest::ImportFormat {
                 plugin_id,
                 id,
                 bytes_b64,
                 filename,
-            }) => match plugins.get_mut(&plugin_id) {
-                Some(inst) => match hikari_base64::decode(bytes_b64.as_bytes()) {
-                    Some(bytes) => match inst.import_format(&id, &bytes, &filename) {
-                        Ok(out) => (
-                            Outcome::Ok,
-                            HostReply::ok(serde_json::from_str(&out).unwrap_or(Value::String(out))),
-                        ),
-                        Err(e) => host_error_reply(e),
-                    },
-                    None => (
-                        Outcome::InvalidInput,
-                        HostReply::err("invalid base64 in import_format"),
-                    ),
-                },
+            }) => match hikari_base64::decode(bytes_b64.as_bytes()) {
+                Some(bytes) => on_plugin(&mut plugins, &plugin_id, |inst| {
+                    inst.import_format(&id, &bytes, &filename).map(json_or_text)
+                }),
                 None => (
                     Outcome::InvalidInput,
-                    HostReply::err(format!("unknown plugin: {plugin_id}")),
+                    HostReply::err("invalid base64 in import_format"),
                 ),
             },
-            Ok(HostRequest::MemoryStats) => {
-                let mem = read_proc_memory_kb();
-                (
-                    Outcome::Ok,
-                    HostReply::ok(json!({
-                        "pss_kb": mem.pss_kb,
-                        "rss_kb": mem.rss_kb,
-                        "private_dirty_kb": mem.private_dirty_kb,
-                        "vm_hwm_kb": mem.vm_hwm_kb,
-                        "loaded_plugins": plugins.len(),
-                    })),
-                )
-            }
             Err(e) => (
                 Outcome::InvalidInput,
                 HostReply::err(format!("bad request json: {e}")),
@@ -446,7 +330,6 @@ fn send_reply(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::HostCallbacks as _;
     use hikari_plugin_protocol::wire::encode_request_frame;
     use std::io::Cursor;
 
@@ -464,14 +347,13 @@ mod tests {
     }
 
     #[test]
-    fn server_handles_memory_stats_unknown_plugin_and_shutdown() {
+    fn server_handles_unknown_plugin_and_shutdown() {
         let mut input = Vec::new();
-        input.extend(encode_request_frame(1, 1, 1, &HostRequest::MemoryStats).unwrap());
         input.extend(
             encode_request_frame(
                 1,
                 1,
-                2,
+                1,
                 &HostRequest::RunCommand {
                     plugin_id: "missing.plugin".into(),
                     id: "greet".into(),
@@ -481,13 +363,12 @@ mod tests {
             )
             .unwrap(),
         );
-        input.extend(encode_request_frame(1, 1, 3, &HostRequest::Shutdown).unwrap());
+        input.extend(encode_request_frame(1, 1, 2, &HostRequest::Shutdown).unwrap());
 
         let out_buf = Arc::new(Mutex::new(Vec::new()));
         run_server(
             Box::new(Cursor::new(input)),
             Box::new(SharedWriter(Arc::clone(&out_buf))),
-            false,
         )
         .unwrap();
 
@@ -497,20 +378,13 @@ mod tests {
 
         let f1 = decoder.take_frame().unwrap();
         assert_eq!(f1.header.request, 1);
-        assert_eq!(f1.header.code, Outcome::Ok as u16);
+        assert_eq!(f1.header.code, Outcome::InvalidInput as u16);
         let r1: HostReply = serde_json::from_slice(decoder.payload(&f1)).unwrap();
-        assert!(r1.ok);
-        assert_eq!(r1.result.unwrap()["loaded_plugins"], 0);
+        assert!(!r1.ok);
 
         let f2 = decoder.take_frame().unwrap();
         assert_eq!(f2.header.request, 2);
-        assert_eq!(f2.header.code, Outcome::InvalidInput as u16);
-        let r2: HostReply = serde_json::from_slice(decoder.payload(&f2)).unwrap();
-        assert!(!r2.ok);
-
-        let f3 = decoder.take_frame().unwrap();
-        assert_eq!(f3.header.request, 3);
-        assert_eq!(f3.header.code, Outcome::Ok as u16);
+        assert_eq!(f2.header.code, Outcome::Ok as u16);
     }
 
     #[test]
@@ -520,15 +394,13 @@ mod tests {
         replies.send((1, ServiceReply::refused(refused))).unwrap();
         replies.send((2, ServiceReply::value(&json!(3)))).unwrap();
         let sent = Arc::new(Mutex::new(Vec::new()));
-        let mut callbacks = ServiceCallbacks(IpcCallbacks {
+        let mut callbacks = ServiceCallbacks(Box::new(IpcCallbacks {
             stdout: Arc::new(Mutex::new(Box::new(SharedWriter(Arc::clone(&sent))))),
             service_rx: Arc::new(Mutex::new(service_rx)),
             next_call_id: Arc::new(AtomicU64::new(1)),
             session: 1,
             run: 1,
-            local_settings: HashMap::from([("size".to_owned(), "1".to_owned())]),
-            bidirectional: true,
-        });
+        }));
         assert_eq!(
             callbacks.setting_set("size", "9"),
             Err("no such setting".to_owned())

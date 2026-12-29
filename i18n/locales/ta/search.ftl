@@ -192,8 +192,6 @@ search-failed-to-find-match-for = வழக்கமான வெளிப்ப
 
 search-cannot-back-up = { $arg1 } ஐக் காப்புப்பிரதி எடுக்க முடியாது.
 
-search-cannot-open-file = { $arg1 } கோப்பைத் திறக்க முடியாது.
-
 search-cannot-write-file-it-was = { $arg1 } ஐ எழுத முடியாது; கோப்பு மாற்றப்படவில்லை.
 
 search-file-has-bytes-it-would-lose = { $arg1 } இல் மாற்ற முடியாது: சில பைட்டுகளைப் பாதுகாப்பாகக் குறிவிலக்கி மீண்டும் எழுத முடியாது. கோப்பு மாற்றப்படவில்லை.
@@ -201,5 +199,3 @@ search-file-has-bytes-it-would-lose = { $arg1 } இல் மாற்ற மு
 search-file-saved-as-utf-8 = அதன் அசல் குறியாக்கம் புதிய உரையைத் தாங்காததால் { $arg1 } UTF-8 ஆகச் சேமிக்கப்பட்டது.
 
 search-lines-locked = { $arg1 } இல் கரோக்கி தொகுதிக்குச் சொந்தமான வரிகள் தவிர்க்கப்பட்டன: { $arg2 }
-
-search-could-not-be-restored-its = { $arg1 } ஐ மீட்டமைக்க முடியவில்லை; அதன் காப்புப்பிரதி { $arg2 } இல் உள்ளது.

@@ -625,10 +625,6 @@ impl TimingAssistantView {
         }
     }
 
-    pub fn snapshot(&self) -> &AssistantSnapshot {
-        &self.snapshot
-    }
-
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         if !self.active {
             return;

@@ -417,8 +417,6 @@ options-open-video-from-the-context = Buka video dari menu konteks dalam layar p
 
 options-open-video-at-the-active = Buka video pada waktu baris aktif
 
-options-player = Pemutar
-
 options-subtitles-on-video = Subtitel di video
 
 options-preview-subtitles-at = Pratinjau subtitel pada
@@ -440,8 +438,6 @@ options-decoding = Dekode
 options-decode-video-with-the-graphics-card = Dekode video dengan kartu grafis
 
 options-plays-large-videos-more-smoothly-turn = Membuat pemutaran video besar lebih mulus. Matikan jika gambar tampak rusak atau kosong. Berlaku saat video dibuka berikutnya.
-
-options-applies-when-the-video-opens = Berlaku saat video dibuka berikutnya.
 
 options-preferred-audio = Audio pilihan
 
@@ -864,8 +860,6 @@ options-hikarisub-makes-each-request-over = HikariSub mengirim permintaan melalu
 
 options-shortcuts-hotkeys-txt = Pintasan (Hotkeys.txt)
 
-options-all-files = Semua berkas (*)
-
 options-import-legacy-shortcuts-a251f077 = Impor pintasan versi lama
 
 options-vector-clip-smoothing = Penghalusan klip vektor
@@ -921,13 +915,6 @@ options-blue = Biru
 options-purple = Ungu
 
 options-pink = Merah muda
-
-options-themes = Tema
-
-options-a-built-in-theme-could = Tidak dapat membaca tema bawaan, sehingga "Gelap" digunakan sebagai gantinya.
-
-# A plugin's spelling dictionary: %1 is its title, %2 the plugin's name.
-options-text-a99d9f30 = { $arg1 } ({ $arg2 })
 
 options-put-dic-and-aff-files = Letakkan berkas .dic dan .aff di folder "Dictionary"
 
@@ -1317,8 +1304,6 @@ options-not-offered-hikarisub-can-t = Tidak tersedia: HikariSub tidak dapat memb
 options-on-windows-this-agent-runs = Di Windows, agen ini berjalan dengan izin terbatas. Agen masih dapat membaca berkas Anda dan kata sandi tersimpan aplikasi lain, tetapi bukan kunci HikariSub.
 
 options-is-older-than-the-oldest-031309b8 = { $arg1 } lebih lama daripada versi minimum yang didukung HikariSub ({ $arg2 }). Jalankan ini di terminal:
-
-options-command = Perintah
 
 options-arguments = Argumen
 
@@ -1725,8 +1710,6 @@ options-a-project-can-t-set-0a50e93a = Proyek tidak dapat mengatur "{ $arg1 }".
 options-project-toml-can-t-be = project.toml tidak dapat ditulis.
 
 options-keep-the-layout-when-splitting = Pertahankan tata letak saat memisahkan berdasarkan suku kata karaoke
-
-options-fit-video-panel-to-video = Paskan panel video ke video
 
 options-resize-the-video-panel-to-match = Ubah ukuran panel video agar sesuai dengan rasio aspek video.
 

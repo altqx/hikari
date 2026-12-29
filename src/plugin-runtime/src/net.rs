@@ -26,7 +26,6 @@ pub fn transfer_timeout_ms(bytes: usize) -> u64 {
 }
 
 const ALLOWED_METHODS: &[&str] = &["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"];
-/// The headers a plugin can't set, besides `proxy-…`.
 const APP_HEADERS: &[&str] = &[
     "host",
     "cookie",
@@ -539,26 +538,12 @@ impl PluginHttpRelay {
         }
     }
 
-    pub fn fetch_with_token(
+    fn fetch_with_token(
         &self,
         allowed_hosts: &[String],
         mut request: HttpRequest,
         cancel_token: Option<&AtomicBool>,
     ) -> Result<HttpResponse, NetError> {
-        let method = request.method.to_ascii_uppercase();
-        if !ALLOWED_METHODS.contains(&method.as_str()) {
-            return Err(NetError::InvalidParams(format!(
-                "unsupported HTTP method {method}"
-            )));
-        }
-        request.method = method;
-        if request.max_response_bytes == 0 || request.max_response_bytes > MAX_BODY_BYTES {
-            request.max_response_bytes = MAX_BODY_BYTES;
-        }
-        if request.timeout_ms == 0 {
-            request.timeout_ms = TIMEOUT_MS;
-        }
-
         validate_target_url(&request.url, allowed_hosts)?;
 
         for _ in 0..=MAX_REDIRECTS {
@@ -603,14 +588,6 @@ impl PluginHttpRelay {
             return Ok(resp);
         }
         Err(NetError::refused("failed", "too many redirects"))
-    }
-
-    pub fn fetch(
-        &self,
-        allowed_hosts: &[String],
-        request: HttpRequest,
-    ) -> Result<HttpResponse, NetError> {
-        self.fetch_with_token(allowed_hosts, request, None)
     }
 
     pub fn fetch_api(
@@ -842,7 +819,9 @@ mod tests {
         req.headers
             .insert("Accept".to_owned(), "application/json".to_owned());
 
-        let resp = relay.fetch(&allowed, req).expect("redirect chain succeeds");
+        let resp = relay
+            .fetch_with_token(&allowed, req, None)
+            .expect("redirect chain succeeds");
         assert_eq!(resp.status, 200);
 
         let seen = transport.seen.lock().unwrap();

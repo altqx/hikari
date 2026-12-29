@@ -31,22 +31,8 @@ else()
 endif()
 
 include(GNUInstallDirs)
-include(CMakePackageConfigHelpers)
-install(TARGETS mecab EXPORT mecabTargets
+install(TARGETS mecab
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
 install(FILES mecab.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
-install(EXPORT mecabTargets NAMESPACE mecab:: DESTINATION share/mecab)
-file(WRITE "${PROJECT_BINARY_DIR}/mecabConfig.cmake.in" [=[
-@PACKAGE_INIT@
-include(CMakeFindDependencyMacro)
-find_dependency(Threads)
-include("${CMAKE_CURRENT_LIST_DIR}/mecabTargets.cmake")
-check_required_components(mecab)
-]=])
-configure_package_config_file("${PROJECT_BINARY_DIR}/mecabConfig.cmake.in" "${PROJECT_BINARY_DIR}/mecabConfig.cmake"
-    INSTALL_DESTINATION share/mecab)
-write_basic_package_version_file("${PROJECT_BINARY_DIR}/mecabConfigVersion.cmake" COMPATIBILITY SameMajorVersion)
-install(FILES "${PROJECT_BINARY_DIR}/mecabConfig.cmake" "${PROJECT_BINARY_DIR}/mecabConfigVersion.cmake"
-    DESTINATION share/mecab)

@@ -4,8 +4,8 @@ use std::time::{Duration, Instant};
 use gpui::{
     App, Bounds, BoxShadow, Context, DispatchPhase, Div, ElementId, FocusHandle, Hsla, IntoElement,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels,
-    Point, RenderOnce, ScrollDelta, ScrollEvent, SharedString, Stateful, Task, Window, accesskit,
-    canvas, div, point, prelude::*, px, relative, size,
+    Point, RenderOnce, ScrollEvent, SharedString, Stateful, Task, Window, accesskit, canvas, div,
+    point, prelude::*, px, relative, size,
 };
 use hikari_theme::Colour;
 
@@ -116,7 +116,6 @@ pub fn accessible_slider(
     })
 }
 
-/// The number a screen reader asks for with `SetValue`.
 pub(super) fn requested_number(data: Option<&accesskit::ActionData>) -> Option<f64> {
     match data? {
         accesskit::ActionData::NumericValue(number) => Some(*number),
@@ -195,7 +194,7 @@ fn slider_palette(enabled: bool, c: &ControlColours) -> SliderPalette {
 }
 
 /// A rounded-pill track filled with accent up to a 14 px circular thumb that scales to 16 px
-/// while pressed. The wheel only moves it when [`Slider::wheel`] is set.
+/// while pressed.
 #[derive(IntoElement)]
 pub struct Slider {
     id: ElementId,
@@ -204,7 +203,6 @@ pub struct Slider {
     max: f64,
     step: f64,
     disabled: bool,
-    wheel: bool,
     vertical: bool,
     focusable: bool,
     label: SharedString,
@@ -221,7 +219,6 @@ impl Slider {
             max,
             step: 0.0,
             disabled: false,
-            wheel: false,
             vertical: false,
             focusable: true,
             label: SharedString::default(),
@@ -249,11 +246,6 @@ impl Slider {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
-        self
-    }
-
-    pub fn wheel(mut self, enabled: bool) -> Self {
-        self.wheel = enabled;
         self
     }
 
@@ -487,8 +479,7 @@ impl RenderOnce for Slider {
                 }
             },
         ));
-        let key_handler = Rc::clone(&handler);
-        root = root.on_key_down(move |event: &KeyDownEvent, window, cx| {
+        root.on_key_down(move |event: &KeyDownEvent, window, cx| {
             let next = match event.keystroke.key.as_str() {
                 "left" if mirrored => value + key_step,
                 "right" if mirrored => value - key_step,
@@ -500,26 +491,9 @@ impl RenderOnce for Slider {
                 "end" => max,
                 _ => return,
             };
-            key_handler(snap(next, min, max, step), window, cx);
+            handler(snap(next, min, max, step), window, cx);
             cx.stop_propagation();
-        });
-        if self.wheel {
-            root = root.on_scroll(move |event: &ScrollEvent, window, cx| {
-                let dy = match event.delta {
-                    ScrollDelta::Lines(lines) => lines.y,
-                    ScrollDelta::Pixels(pixels) => f32::from(pixels.y) / 20.0,
-                };
-                if dy.abs() >= 0.5 {
-                    handler(
-                        snap(value + f64::from(dy.signum()) * key_step, min, max, step),
-                        window,
-                        cx,
-                    );
-                    cx.stop_propagation();
-                }
-            });
-        }
-        root
+        })
     }
 }
 
@@ -698,7 +672,6 @@ impl RenderOnce for BusyIcon {
     }
 }
 
-/// How far an endless animation of `seconds` is, from 0 to 1.
 fn animation_phase(seconds: f32) -> f32 {
     (animation_clock() % seconds) / seconds
 }

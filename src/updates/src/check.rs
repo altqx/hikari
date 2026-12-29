@@ -1,28 +1,21 @@
 use hikari_package_info::{
-    AurChannel, Codebase, PackageKind, SemVer, codebase_of_version, compare_semver,
-    is_newer_version, is_prerelease_tag, parse_codebase, parse_semver,
+    Codebase, PackageKind, SemVer, codebase_of_version, compare_semver, is_newer_version,
+    is_prerelease_tag, parse_codebase, parse_semver,
 };
 use std::collections::BTreeMap;
 
-/// Maximum number of candidate releases inspected in one update check.
 pub const MAX_CANDIDATES: usize = 5;
 
-/// Maximum number of releases shown in What's New; any remaining ones are counted.
 pub const MAX_WHATS_NEW: usize = 10;
 
-/// Filename of the signed update manifest attached to a GitHub release.
 pub const MANIFEST_ASSET: &str = "hikarisub-update.json";
 
-/// Maximum byte size accepted when reading a release manifest.
 pub const MAX_MANIFEST_BYTES: i64 = 64 * 1024;
 
-/// Maximum package download size accepted by the updater (1 GiB).
 pub const MAX_PACKAGE_BYTES: i64 = 1_i64 << 30;
 
-/// Filename of the release SHA-256 sums asset.
 pub const SUMS_NAME: &str = "SHA256SUMS";
 
-/// Maximum byte size accepted when reading `SHA256SUMS`.
 pub const MAX_SUMS_BYTES: usize = 64 * 1024;
 
 /// Exit code for a successful apply hand-off.
@@ -39,10 +32,8 @@ pub const APPLY_NO_SUMS: i32 = 6;
 /// Command-line switch passed to the elevated Windows apply helper.
 pub const APPLY_UPDATE_SWITCH: &str = "--hikari-apply-update";
 
-/// Seconds in one day between automatic update checks.
 pub const UPDATE_DAY_SECS: i64 = 24 * 60 * 60;
 
-/// Seconds in one week for "Remind me in a week".
 pub const UPDATE_WEEK_SECS: i64 = 7 * UPDATE_DAY_SECS;
 
 const PACKAGE_KEYS: &[&str] = &[
@@ -66,24 +57,12 @@ const ALLOWED_DOWNLOAD_HOSTS: &[&str] = &[
     "release-assets.githubusercontent.com",
 ];
 
-/// Window opening preference requested by `-n`/`--new-window` or `-r`/`--reuse-window`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum WindowRequest {
-    #[default]
-    Default,
-    New,
-    Reuse,
-}
-
-/// Asset metadata parsed from a GitHub release listing.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct ReleaseAsset {
     pub name: String,
-    pub size: i64,
     pub digest: String,
 }
 
-/// Release metadata parsed from a GitHub release listing.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct ReleaseEntry {
     pub tag: String,
@@ -96,14 +75,12 @@ pub struct ReleaseEntry {
     pub published: String,
 }
 
-/// Result of selecting What's New releases for display.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct WhatsNewShown {
     pub releases: Vec<ReleaseEntry>,
     pub more: usize,
 }
 
-/// Verified package metadata for one target platform/package kind.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct UpdatePackage {
     pub name: String,
@@ -113,7 +90,6 @@ pub struct UpdatePackage {
     pub min_glibc: String,
 }
 
-/// Packages available for a release, from either a signed manifest or release assets.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReleasePackages {
     pub codebase: Codebase,
@@ -133,7 +109,6 @@ impl Default for ReleasePackages {
     }
 }
 
-/// Raw package fields extracted from a manifest JSON object.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct ManifestPackageFields {
     pub name: Option<String>,
@@ -143,7 +118,6 @@ pub struct ManifestPackageFields {
     pub size: Option<i64>,
 }
 
-/// Raw fields extracted from a manifest JSON document.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct ManifestFields {
     pub schema: Option<i64>,
@@ -154,7 +128,6 @@ pub struct ManifestFields {
     pub packages_is_object: bool,
 }
 
-/// Validation status of a parsed update manifest.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ManifestStatus {
     Valid,
@@ -162,7 +135,6 @@ pub enum ManifestStatus {
     Invalid,
 }
 
-/// Output of [`read_manifest`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ManifestResult {
     pub status: ManifestStatus,
@@ -178,7 +150,6 @@ impl Default for ManifestResult {
     }
 }
 
-/// How the updater offers a release to the user.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum OfferKind {
     Install,
@@ -188,7 +159,6 @@ pub enum OfferKind {
     Aur,
 }
 
-/// Selected offer for a release and package kind.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct UpdateOffer {
     pub kind: OfferKind,
@@ -197,7 +167,6 @@ pub struct UpdateOffer {
     pub requirement_is_os: bool,
 }
 
-/// Result of checking a release version or SHA-256 against `SHA256SUMS`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InstallCheck {
     Ok,
@@ -215,52 +184,10 @@ pub struct ApplyRequest {
     pub relaunch: bool,
 }
 
-/// Parsed arguments for `--test-plugin`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PluginTestArguments {
-    pub folder: String,
-    pub script: String,
-    pub document: String,
-    pub step_timeout_ms: i32,
-    pub json: bool,
-    pub problem: String,
-}
-
-impl Default for PluginTestArguments {
-    fn default() -> Self {
-        Self {
-            folder: String::new(),
-            script: String::new(),
-            document: String::new(),
-            step_timeout_ms: 10_000,
-            json: false,
-            problem: String::new(),
-        }
-    }
-}
-
-/// Parsed application startup switches and remaining positional arguments.
-#[derive(Clone, Debug, PartialEq, Eq, Default)]
-pub struct StartupArguments {
-    pub print_version: bool,
-    pub health_file: String,
-    pub updated_from: String,
-    pub export_docs: Option<String>,
-    pub mcp: bool,
-    pub mcp_channel: String,
-    pub mcp_channel_url: String,
-    pub window: WindowRequest,
-    pub open_folder: bool,
-    pub test_plugin: Option<PluginTestArguments>,
-    pub rest: Vec<String>,
-}
-
-/// Returns whether an automatic check is due at `now`.
 pub const fn automatic_check_due(auto_check: bool, now: i64, next_check: i64) -> bool {
     auto_check && now >= next_check
 }
 
-/// Returns whether `name` is a safe release asset filename.
 pub fn is_valid_asset_name(name: &str) -> bool {
     let bytes = name.as_bytes();
     if bytes.is_empty() || !bytes[0].is_ascii_alphanumeric() {
@@ -320,7 +247,6 @@ pub fn asset_name_for(key: &str, version: &str) -> String {
     }
 }
 
-/// Returns whether `host` is an allowed release asset download host (case-insensitive).
 pub fn is_allowed_download_host(host: &str) -> bool {
     ALLOWED_DOWNLOAD_HOSTS
         .iter()
@@ -340,7 +266,6 @@ fn without_v(tag: &str) -> &str {
         .unwrap_or(tag)
 }
 
-/// Returns whether `release` is a prerelease by flag or by SemVer tag.
 pub fn is_prerelease(release: &ReleaseEntry) -> bool {
     release.prerelease || is_prerelease_tag(&release.tag)
 }
@@ -374,17 +299,6 @@ pub fn update_candidates(
     }
     found.sort_by(|a, b| compare_semver(&b.0, &a.0));
     found.into_iter().map(|(_, r)| r.clone()).collect()
-}
-
-/// Returns the highest update candidate newer than `current`, if any.
-pub fn find_newer_release(
-    releases: &[ReleaseEntry],
-    current: &str,
-    stable_only: bool,
-) -> Option<ReleaseEntry> {
-    update_candidates(releases, current, stable_only)
-        .into_iter()
-        .next()
 }
 
 /// Selects current-codebase releases after `since` up to `installed`, highest-first.
@@ -560,43 +474,16 @@ pub fn read_manifest(fields: &ManifestFields, release: &ReleaseEntry) -> Manifes
     result
 }
 
-/// Builds fallback package metadata from a release's asset digests when no signed manifest is used.
 pub fn fallback_packages(release: &ReleaseEntry) -> ReleasePackages {
-    let version = without_v(&release.tag);
-    let codebase = codebase_of_version(version).unwrap_or(Codebase::Current);
-    let mut out = ReleasePackages {
+    let codebase = codebase_of_version(without_v(&release.tag)).unwrap_or(Codebase::Current);
+    ReleasePackages {
         codebase,
         offer_to: vec![codebase],
         packages: BTreeMap::new(),
         from_manifest: false,
-    };
-    for &key in PACKAGE_KEYS {
-        let expected_name = asset_name_for(key, version);
-        let Some(asset) = asset_named(release, &expected_name) else {
-            continue;
-        };
-        if asset.size <= 0 {
-            continue;
-        }
-        let hash = digest_hash(&asset.digest);
-        if hash.is_empty() {
-            continue;
-        }
-        out.packages.insert(
-            key.to_owned(),
-            UpdatePackage {
-                name: asset.name.clone(),
-                size: asset.size,
-                sha256: hash,
-                min_os: String::new(),
-                min_glibc: String::new(),
-            },
-        );
     }
-    out
 }
 
-/// Returns whether `packages` is offered to `codebase`.
 pub fn offered_to(packages: &ReleasePackages, codebase: Codebase) -> bool {
     packages.offer_to.contains(&codebase)
 }
@@ -619,7 +506,6 @@ pub fn choose_offer(
     )
 }
 
-/// Chooses an update offer for the given CPU architecture (`arm64` vs x64).
 pub fn choose_offer_for_arch(
     kind: PackageKind,
     windows: bool,
@@ -939,98 +825,6 @@ pub fn manual_install_command(helper: &str, file: &str, version: &str) -> String
     )
 }
 
-fn parse_plugin_test_arguments(arguments: &[&str], index: &mut usize) -> PluginTestArguments {
-    let mut out = PluginTestArguments::default();
-    let mut positional: Vec<&str> = Vec::new();
-    while *index + 1 < arguments.len() {
-        *index += 1;
-        let arg = arguments[*index];
-        match arg {
-            "--document" => {
-                if *index + 1 >= arguments.len() {
-                    out.problem = "--document needs a value".to_owned();
-                } else {
-                    *index += 1;
-                    out.document = arguments[*index].to_owned();
-                }
-            }
-            "--timeout" => {
-                if *index + 1 >= arguments.len() {
-                    out.problem = "--timeout needs a value".to_owned();
-                } else {
-                    *index += 1;
-                    let raw = arguments[*index];
-                    match raw.parse::<i32>() {
-                        Ok(ms) if ms > 0 => out.step_timeout_ms = ms,
-                        _ => {
-                            out.problem =
-                                "--timeout needs a number of milliseconds above 0".to_owned();
-                        }
-                    }
-                }
-            }
-            "--json" => out.json = true,
-            other if other.starts_with("--") => {
-                out.problem = format!("unknown option {other}");
-            }
-            other => positional.push(other),
-        }
-    }
-    if positional.len() == 2 {
-        out.folder = positional[0].to_owned();
-        out.script = positional[1].to_owned();
-    } else if out.problem.is_empty() {
-        out.problem = "--test-plugin needs a plugin folder and a tests.jsonl file".to_owned();
-    }
-    out
-}
-
-/// Parses HikariSub's own command-line switches while leaving positional file arguments in `rest`.
-pub fn parse_startup_arguments(arguments: &[&str]) -> StartupArguments {
-    let mut out = StartupArguments::default();
-    let mut i = 0;
-    while i < arguments.len() {
-        let arg = arguments[i];
-        if arg == "--version" {
-            out.print_version = true;
-        } else if arg == "--mcp" {
-            out.mcp = true;
-        } else if arg == "--channel" && i + 1 < arguments.len() {
-            i += 1;
-            out.mcp_channel = arguments[i].to_owned();
-        } else if arg == "--channel-url" && i + 1 < arguments.len() {
-            i += 1;
-            out.mcp_channel_url = arguments[i].to_owned();
-        } else if arg == "--export-docs" {
-            if i + 1 < arguments.len() {
-                i += 1;
-                out.export_docs = Some(arguments[i].to_owned());
-            } else {
-                out.export_docs = Some(String::new());
-            }
-        } else if let Some(dir) = arg.strip_prefix("--export-docs=") {
-            out.export_docs = Some(dir.to_owned());
-        } else if let Some(path) = arg.strip_prefix("--hikari-health=") {
-            out.health_file = path.to_owned();
-        } else if let Some(ver) = arg.strip_prefix("--hikari-updated-from=") {
-            out.updated_from = ver.to_owned();
-        } else if arg == "-n" || arg == "--new-window" {
-            out.window = WindowRequest::New;
-        } else if arg == "-r" || arg == "--reuse-window" {
-            out.window = WindowRequest::Reuse;
-        } else if arg == "--open-folder" {
-            out.open_folder = true;
-        } else if arg == "--test-plugin" {
-            out.test_plugin = Some(parse_plugin_test_arguments(arguments, &mut i));
-        } else {
-            out.rest.push(arg.to_owned());
-        }
-        i += 1;
-    }
-    out
-}
-
-/// Human-readable package kind label shown in the About / version label.
 pub const fn package_kind_label(kind: PackageKind) -> &'static str {
     match kind {
         PackageKind::Portable => "portable",
@@ -1042,9 +836,6 @@ pub const fn package_kind_label(kind: PackageKind) -> &'static str {
         PackageKind::Flatpak => "Flatpak",
     }
 }
-
-/// Re-exports `AurChannel` so callers using `check` have the full package vocabulary.
-pub type UpdateAurChannel = AurChannel;
 
 #[cfg(test)]
 mod tests {
@@ -1124,7 +915,6 @@ mod tests {
             );
             release.assets.push(ReleaseAsset {
                 name: name.clone(),
-                size: 1024,
                 digest: format!("sha256:{sha}"),
             });
         }
@@ -1164,13 +954,6 @@ mod tests {
         assert_eq!(
             linux_arm64_deb.package.name,
             format!("hikarisub-{version}-linux-arm64.deb")
-        );
-
-        let fallback = fallback_packages(&release);
-        assert_eq!(fallback.packages.len(), keys_and_assets.len());
-        assert_eq!(
-            fallback.packages["rpm-linux-arm64"].name,
-            format!("hikarisub-{version}-linux-aarch64.rpm")
         );
     }
 }

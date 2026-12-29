@@ -893,64 +893,40 @@ pub fn try_read_plain_style_table(
             }
 
             let dst = &mut *out_ptr;
-            let mut ok = true;
-            macro_rules! read_s {
-                ($field:ident, $key:expr) => {
-                    if ok {
-                        match raw_str_field(state, tbl, keys, $key, &mut dst.bytes) {
-                            Some(v) => dst.$field = v,
-                            None => ok = false,
-                        }
-                    }
-                };
-            }
-            macro_rules! read_n {
-                ($field:ident, $key:expr) => {
-                    if ok {
-                        match raw_num_field(state, tbl, keys, $key) {
-                            Some(v) => dst.$field = v,
-                            None => ok = false,
-                        }
-                    }
-                };
-            }
-            macro_rules! read_b {
-                ($field:ident, $key:expr) => {
-                    if ok {
-                        match raw_bool_field(state, tbl, keys, $key) {
-                            Some(v) => dst.$field = v,
-                            None => ok = false,
-                        }
-                    }
-                };
-            }
-            read_s!(name, K_NAME);
-            read_s!(fontname, K_FONTNAME);
-            read_n!(fontsize, K_FONTSIZE);
-            read_s!(color1, K_COLOR1);
-            read_s!(color2, K_COLOR2);
-            read_s!(color3, K_COLOR3);
-            read_s!(color4, K_COLOR4);
-            read_b!(bold, K_BOLD);
-            read_b!(italic, K_ITALIC);
-            read_b!(underline, K_UNDERLINE);
-            read_b!(strikeout, K_STRIKEOUT);
-            read_n!(scale_x, K_SCALE_X);
-            read_n!(scale_y, K_SCALE_Y);
-            read_n!(spacing, K_SPACING);
-            read_n!(angle, K_ANGLE);
-            read_n!(borderstyle, K_BORDERSTYLE);
-            read_n!(outline, K_OUTLINE);
-            read_n!(shadow, K_SHADOW);
-            read_n!(align, K_ALIGN);
-            read_n!(margin_l, K_MARGIN_L);
-            read_n!(margin_r, K_MARGIN_R);
-            read_n!(margin_t, K_MARGIN_T);
-            read_n!(margin_b, K_MARGIN_B);
-            read_n!(encoding, K_ENCODING);
+            let num = |key| raw_num_field(state, tbl, keys, key);
+            let flag = |key| raw_bool_field(state, tbl, keys, key);
+            let text = |key, bytes: &mut Vec<u8>| raw_str_field(state, tbl, keys, key, bytes);
+            let mut read = || {
+                dst.name = text(K_NAME, &mut dst.bytes)?;
+                dst.fontname = text(K_FONTNAME, &mut dst.bytes)?;
+                dst.fontsize = num(K_FONTSIZE)?;
+                dst.color1 = text(K_COLOR1, &mut dst.bytes)?;
+                dst.color2 = text(K_COLOR2, &mut dst.bytes)?;
+                dst.color3 = text(K_COLOR3, &mut dst.bytes)?;
+                dst.color4 = text(K_COLOR4, &mut dst.bytes)?;
+                dst.bold = flag(K_BOLD)?;
+                dst.italic = flag(K_ITALIC)?;
+                dst.underline = flag(K_UNDERLINE)?;
+                dst.strikeout = flag(K_STRIKEOUT)?;
+                dst.scale_x = num(K_SCALE_X)?;
+                dst.scale_y = num(K_SCALE_Y)?;
+                dst.spacing = num(K_SPACING)?;
+                dst.angle = num(K_ANGLE)?;
+                dst.borderstyle = num(K_BORDERSTYLE)?;
+                dst.outline = num(K_OUTLINE)?;
+                dst.shadow = num(K_SHADOW)?;
+                dst.align = num(K_ALIGN)?;
+                dst.margin_l = num(K_MARGIN_L)?;
+                dst.margin_r = num(K_MARGIN_R)?;
+                dst.margin_t = num(K_MARGIN_T)?;
+                dst.margin_b = num(K_MARGIN_B)?;
+                dst.encoding = num(K_ENCODING)?;
+                Some(())
+            };
+            let code = if read().is_some() { 1 } else { -1 };
 
             ffi::lua_pop(state, 2);
-            ffi::lua_pushinteger(state, if ok { 1 } else { -1 });
+            ffi::lua_pushinteger(state, code);
         })?;
         Ok(match code {
             1 => Some(true),
@@ -1031,90 +1007,28 @@ pub fn try_read_plain_dialogue_table(
             }
 
             let dst = &mut *out_ptr;
-            let mut ok = true;
-            if let Some(b) = raw_bool_field(state, tbl, keys, K_COMMENT) {
-                dst.comment = b;
-            } else {
-                ok = false;
-            }
-            if ok {
-                if let Some(n) = raw_num_field(state, tbl, keys, K_LAYER) {
-                    dst.layer = n as i32;
-                } else {
-                    ok = false;
-                }
-            }
-            if ok {
-                if let Some(n) = raw_num_field(state, tbl, keys, K_START_TIME) {
-                    dst.start_ms = n as i64;
-                } else {
-                    ok = false;
-                }
-            }
-            if ok {
-                if let Some(n) = raw_num_field(state, tbl, keys, K_END_TIME) {
-                    dst.end_ms = n as i64;
-                } else {
-                    ok = false;
-                }
-            }
-            if ok {
-                if let Some(v) = raw_str_field(state, tbl, keys, K_STYLE, &mut dst.bytes) {
-                    dst.style = v;
-                } else {
-                    ok = false;
-                }
-            }
-            if ok {
-                if let Some(v) = raw_str_field(state, tbl, keys, K_ACTOR, &mut dst.bytes) {
-                    dst.actor = v;
-                } else {
-                    ok = false;
-                }
-            }
-            if ok {
-                if let Some(n) = raw_num_field(state, tbl, keys, K_MARGIN_L) {
-                    dst.margin_l = n as i32;
-                } else {
-                    ok = false;
-                }
-            }
-            if ok {
-                if let Some(n) = raw_num_field(state, tbl, keys, K_MARGIN_R) {
-                    dst.margin_r = n as i32;
-                } else {
-                    ok = false;
-                }
-            }
-            if ok {
-                if let Some(n) = raw_num_field(state, tbl, keys, K_MARGIN_T) {
-                    dst.margin_v = n as i32;
-                } else {
-                    ok = false;
-                }
-            }
-            if ok {
-                if let Some(v) = raw_str_field(state, tbl, keys, K_EFFECT, &mut dst.bytes) {
-                    dst.effect = v;
-                } else {
-                    ok = false;
-                }
-            }
-            if ok {
-                if let Some(v) = raw_str_field(state, tbl, keys, K_TEXT, &mut dst.bytes) {
-                    dst.text = v;
-                } else {
-                    ok = false;
-                }
-            }
-            if ok {
+            let num = |key| raw_num_field(state, tbl, keys, key);
+            let text = |key, bytes: &mut Vec<u8>| raw_str_field(state, tbl, keys, key, bytes);
+            let mut read = || {
+                dst.comment = raw_bool_field(state, tbl, keys, K_COMMENT)?;
+                dst.layer = num(K_LAYER)? as i32;
+                dst.start_ms = num(K_START_TIME)? as i64;
+                dst.end_ms = num(K_END_TIME)? as i64;
+                dst.style = text(K_STYLE, &mut dst.bytes)?;
+                dst.actor = text(K_ACTOR, &mut dst.bytes)?;
+                dst.margin_l = num(K_MARGIN_L)? as i32;
+                dst.margin_r = num(K_MARGIN_R)? as i32;
+                dst.margin_v = num(K_MARGIN_T)? as i32;
+                dst.effect = text(K_EFFECT, &mut dst.bytes)?;
+                dst.text = text(K_TEXT, &mut dst.bytes)?;
                 dst.translation =
-                    raw_str_field(state, tbl, keys, K_TEXT_TRANSLATION, &mut dst.bytes)
-                        .unwrap_or(RawStyleField::Empty);
-            }
+                    text(K_TEXT_TRANSLATION, &mut dst.bytes).unwrap_or(RawStyleField::Empty);
+                Some(())
+            };
+            let read_all = read().is_some();
 
             ffi::lua_pop(state, 2);
-            ffi::lua_pushinteger(state, if ok { 1 } else { 0 });
+            ffi::lua_pushinteger(state, lua_Integer::from(read_all));
         })?;
         Ok(ok == 1)
     }

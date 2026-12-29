@@ -180,6 +180,4 @@ reports-always-send-crash-reports-is-ed07951a = “Always send crash reports” 
 
 reports-always-send-crash-reports-is-4d175a72 = “Always send crash reports” is on. This is what was sent.
 
-reports-just-now = just now
-
 reports-crash-monitor-did-not-start = The crash monitor couldn’t start: { $reason }. If HikariSub crashes during this session, no crash report may be saved.

@@ -103,7 +103,7 @@ fn a_bridge_without_a_channel_says_why_and_fails() {
 #[cfg(windows)]
 #[test]
 fn an_agent_reaches_its_private_pipe_only_with_the_token() {
-    use hikari_ai::mcp_bridge::relay_pipe;
+    use hikari_ai::mcp_bridge::{McpBridgeConfig, relay_pipe_with_config};
     use hikari_os_hooks::{AgentPipe, connect_agent_pipe};
     use std::io::{BufRead, BufReader, Read};
 
@@ -116,9 +116,10 @@ fn an_agent_reaches_its_private_pipe_only_with_the_token() {
 
     let app = connect_agent_pipe(&name).expect("connect to the pipe");
     let mut refused = Vec::new();
-    let _ = relay_pipe(
+    let _ = relay_pipe_with_config(
         Box::new(app),
         "guess",
+        &McpBridgeConfig::default(),
         TWO_REQUESTS.as_bytes(),
         &mut refused,
     );

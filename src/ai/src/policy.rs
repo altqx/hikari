@@ -17,9 +17,10 @@ const JUDGE_SYSTEM: &str = "You check one action that an AI agent in HikariSub, 
 const RUNS_SCRIPT: &str = "It runs an Automation script.";
 const RUNS_TEMPLATES: &str = "It runs the document's karaoke templates, which can hold Lua code.";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum AgentMode {
     Manual,
+    #[default]
     Auto,
     FullAccess,
 }
@@ -75,35 +76,6 @@ pub enum Risk {
 pub struct RiskCheck {
     pub risk: Risk,
     pub reason: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct McpToolHints {
-    pub read_only: bool,
-    pub destructive: bool,
-}
-
-impl Default for McpToolHints {
-    fn default() -> Self {
-        Self {
-            read_only: false,
-            destructive: true,
-        }
-    }
-}
-
-pub fn effective_mcp_hints(listed: McpToolHints, trusted: bool) -> McpToolHints {
-    if !trusted {
-        return McpToolHints::default();
-    }
-    McpToolHints {
-        read_only: listed.read_only,
-        destructive: if listed.read_only {
-            false
-        } else {
-            listed.destructive
-        },
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -388,17 +360,6 @@ where
             Some(p) => !safe_folders.iter().any(|folder| under(p, folder)),
         }
     };
-    let named = |table: &[RiskyName], name: &str| -> RiskCheck {
-        for item in table {
-            if item.name == name {
-                return RiskCheck {
-                    risk: item.risk,
-                    reason: item.reason.to_owned(),
-                };
-            }
-        }
-        RiskCheck::default()
-    };
 
     if matches!(
         operation,
@@ -458,12 +419,16 @@ where
                 reason: RUNS_SCRIPT.to_owned(),
             };
         }
-        let named = named(RISKY_COMMANDS, command);
-        return if named.risk == Risk::None {
-            command_arguments_risk(params, safe_folders, holds_code_or_settings)
-        } else {
-            named
-        };
+        return RISKY_COMMANDS
+            .iter()
+            .find(|item| item.name == command)
+            .map_or_else(
+                || command_arguments_risk(params, safe_folders, holds_code_or_settings),
+                |item| RiskCheck {
+                    risk: item.risk,
+                    reason: item.reason.to_owned(),
+                },
+            );
     }
     let changes_site = operation.starts_with("hosts.") && is_change(operation);
     if changes_site

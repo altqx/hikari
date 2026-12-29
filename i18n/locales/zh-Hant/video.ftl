@@ -52,8 +52,6 @@ video-pause = 暫停
 
 video-play = 播放
 
-video-play-line = 播放字幕列
-
 video-play-the-current-line = 播放目前字幕列
 
 video-stop = 停止
@@ -77,8 +75,6 @@ video-all-files = 所有檔案（*）
 video-frame-e9268061 = 第 { $arg1 } / { $arg2 } 影格
 
 video-video-f9356318 = 影片（{ $arg1 }）
-
-video-keyframes-file-txt-pass-stats = 關鍵影格檔案（*.txt *.pass *.stats *.log）
 
 video-the-file-could-not-be = 無法讀取檔案
 
@@ -155,8 +151,6 @@ video-zoom-level = 縮放比例
 
 video-unload-video = 關閉影片
 
-video-filters = 篩選器
-
 video-move-video-to-the-selected = 將影片跳至所選字幕列
 
 video-after-moving-play = 跳轉後播放
@@ -200,8 +194,6 @@ video-seek-bar = 進度條
 
 # The full screen strip when no Line is at the current time
 video-no-line-at-this-time = 此時間點沒有字幕列
-
-video-video-time = 影片時間，{ $arg1 }
 
 video-leave-full-screen = 離開全螢幕
 
@@ -273,8 +265,6 @@ video-cancel = 取消
 
 video-volume = 音量
 
-video-cannot-change-ycbcr-matrix = 無法變更 YCbCr 色彩矩陣
-
 video-invalid-keyframes-format = 無效的關鍵影格格式
 
 video-indexing-error-occurred = 建立索引時發生錯誤：{ $arg1 }
@@ -294,15 +284,9 @@ video-invalid-fps-value = 無效的 FPS 數值。
 
 video-no-video-open = 尚未開啟影片
 
-video-opening-dummy-video = 正在開啟空白影片…
-
 video-indexing = 正在為 { $arg1 } 建立索引…
 
 video-video-unavailable = 影片無法使用：{ $arg1 }
-
-video-frame-of-9ef0ff38 = 第 { $arg1 }／{ $arg2 } 影格
-
-video-frame-of-f6f62625 = 第 { $arg1 }／{ $arg2 } 影格 · { $arg3 }
 
 video-none = 無
 
@@ -326,10 +310,6 @@ video-frames = { $count } 個影格（{ $arg1 }）
 video-unknown = 未知
 
 video-rgb-bit = RGB，{ $arg1 } 位元
-
-video-greyscale-bit = 灰階，{ $arg1 } 位元
-
-video-yuv-bit-18df449a = YUV，{ $arg1 } 位元
 
 video-yuv-bit-572a8a9f = YUV { $arg1 }，{ $arg2 } 位元
 

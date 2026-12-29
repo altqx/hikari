@@ -19,7 +19,6 @@ use crate::script_dialog::{DialogShownOptions, ScriptDialogController};
 
 const TASK_SCRIPT_NAME: &str = "DependencyControl";
 
-/// An install or uninstall at work, in a Lua helper of its own.
 pub(super) struct ActiveTask {
     host: LuaScriptHost,
     run: i32,
@@ -212,7 +211,6 @@ impl AutomationRuntime {
         cx.notify();
     }
 
-    /// Shows a dialog of a task's script; its answers aren't remembered.
     pub(super) fn present_task_dialog(
         &mut self,
         request: DialogRequest,

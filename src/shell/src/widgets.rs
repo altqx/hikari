@@ -55,11 +55,6 @@ pub(crate) fn icon_shape(role: &str, size: f32, cx: &App) -> Svg {
     }
 }
 
-pub fn normal_icon(role: &str, size: f32, window: &Window, cx: &App) -> Option<Img> {
-    let roles = active_theme(cx).roles;
-    icon(role, size, roles.text(), roles.accent(), window, cx)
-}
-
 struct TextTooltip {
     text: SharedString,
 }

@@ -18,8 +18,6 @@ review-new = Baru
 
 review-removed = Dihapus
 
-review-text = { $arg1 }: { $count }
-
 review-changed = Diubah, { $arg1 }
 
 review-new-file = Berkas baru, { $arg1 }
@@ -141,8 +139,6 @@ review-also-to-review = Juga perlu ditinjau
 review-change-s = { $count } perubahan
 
 review-go-to-tab = Buka tab
-
-review-show-the-review-panel = Tampilkan panel Tinjau
 
 review-sub-agents = Subagen: { $arg1 }
 

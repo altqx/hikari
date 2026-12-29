@@ -45,7 +45,6 @@ pub const EDITION_NAMES_MIN_VERSION: MkvToolNixVersion = MkvToolNixVersion::new(
 /// The first version with `--stop-after-video-ends`.
 pub const STOP_AFTER_VIDEO_MIN_VERSION: MkvToolNixVersion = MkvToolNixVersion::new(76, 0);
 
-/// Parsed MKVToolNix version (`major.minor.patch`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct MkvToolNixVersion {
     pub major: u32,
@@ -93,7 +92,6 @@ pub fn parse_mkvmerge_version(output: &str) -> Option<MkvToolNixVersion> {
     })
 }
 
-/// Resolved paths for MKVToolNix CLI tools (`mkvmerge`, `mkvextract`, `mkvpropedit`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MkvToolNixTools {
     pub mkvmerge: PathBuf,
@@ -103,7 +101,6 @@ pub struct MkvToolNixTools {
     pub bundled: bool,
 }
 
-/// Matroska track media type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TrackType {
@@ -113,7 +110,6 @@ pub enum TrackType {
     Buttons,
 }
 
-/// All eight Matroska track flags supported by MKVToolNix (Q921/Q932).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct TrackFlags {
     pub default: Option<bool>,
@@ -126,7 +122,6 @@ pub struct TrackFlags {
     pub commentary: Option<bool>,
 }
 
-/// One track identified by `mkvmerge -J`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SourceTrack {
     pub id: u64,
@@ -156,7 +151,6 @@ impl SourceTrack {
     }
 }
 
-/// One attachment identified by `mkvmerge -J`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SourceAttachment {
     pub id: u64,
@@ -267,7 +261,6 @@ impl ChapterSourceChoice {
     }
 }
 
-/// Planned track entry inside a [`MuxPlan`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MuxTrackPlan {
@@ -344,7 +337,6 @@ pub struct SourceAttachmentPlan {
     pub keep: bool,
 }
 
-/// Planned attachment to add to the output MKV.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MuxAttachmentPlan {
     pub path: PathBuf,
@@ -418,18 +410,14 @@ impl MuxPlan {
         self.additional_options = cleaned;
     }
 
-    fn split_or_option(&self) -> Option<&str> {
-        self.split_expression()
-    }
-
     /// Whether the output leaves out or divides what the video has.
     pub(crate) fn is_cut(&self) -> bool {
-        self.split_or_option().is_some()
+        self.split_expression().is_some()
     }
 
     /// Whether mkvmerge numbers the files that it makes.
     pub fn has_numbered_parts(&self) -> bool {
-        let split = self.split_or_option();
+        let split = self.split_expression();
         split.is_some_and(|split| !split::makes_one_file(split))
     }
 
@@ -679,7 +667,6 @@ pub fn deterministic_seed(seed_key: &str, episode: &str) -> u64 {
     ])
 }
 
-/// Returns the MIME type for a font attachment, honoring `legacy_font_types` (Q935).
 pub fn font_mime_type(file_name: &str, legacy_font_types: bool) -> &'static str {
     let ext = Path::new(file_name)
         .extension()

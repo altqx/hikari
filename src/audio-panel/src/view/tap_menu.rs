@@ -77,8 +77,6 @@ impl AudioPanelView {
         ]
     }
 
-    /// Runs a row from [`Self::tap_menu_rows`] or [`Self::tap_options_rows`]; `false` when the
-    /// row is not a tap row.
     pub(crate) fn run_tap_menu_row(
         &mut self,
         command: &str,

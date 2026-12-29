@@ -224,8 +224,6 @@ editor-no-unconfirmed-lines-found = 미확인 줄이 없음
 
 editor-no-untranslated-lines-found = 번역되지 않은 줄이 없음
 
-editor-active-line = { $arg1 }, 활성 줄 { $arg2 }
-
 editor-enter-the-text-the-button = 버튼이 삽입할 텍스트를 입력하십시오
 
 editor-enter-the-tag-for-example = 태그를 입력하십시오(예: \blur2)

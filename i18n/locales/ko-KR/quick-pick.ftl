@@ -1,9 +1,5 @@
 quick-pick-quick-open-28fdaa47 = 빠른 열기…
 
-quick-pick-command-palette-48332595 = 명령 팔레트…
-
-quick-pick-clear-command-history = 명령 기록 지우기
-
 quick-pick-no-matches = 일치하는 항목 없음
 
 quick-pick-back = 뒤로

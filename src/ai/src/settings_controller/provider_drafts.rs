@@ -1,6 +1,6 @@
 use super::{
     AiSettingsController, DraftState, Probed, ProviderForm, ProviderStatus, REQUEST_WAIT, fresh_id,
-    same_endpoint, save_error_id, spawn_background,
+    same_endpoint, save_error_id,
 };
 use crate::providers::{
     ErrorKind, KeyError, KeyStore as _, Preset, Provider, SaveError, Wire, error_kind_id,
@@ -8,6 +8,7 @@ use crate::providers::{
 };
 use crate::signin::{SignInFailure, SignInFlow, openable};
 use std::sync::{Arc, mpsc};
+use std::thread;
 use url::Url;
 
 const CANCELLED: &str = "cancelled";
@@ -96,7 +97,7 @@ impl AiSettingsController {
     pub fn test_draft_in_background(&self, form: &ProviderForm) {
         if let Ok(test) = self.start_test(form) {
             let this = self.clone();
-            spawn_background(move || {
+            thread::spawn(move || {
                 this.finish_test(test);
             });
         }
@@ -111,7 +112,7 @@ impl AiSettingsController {
     pub fn save_draft_in_background(&self, form: &ProviderForm) {
         if let Ok(save) = self.start_save(form) {
             let this = self.clone();
-            spawn_background(move || this.save_and_test(save));
+            thread::spawn(move || this.save_and_test(save));
         }
     }
 
@@ -125,7 +126,7 @@ impl AiSettingsController {
     pub fn sign_in_draft_in_background(&self, form: &ProviderForm) {
         if let Some(sign_in) = self.start_sign_in(form) {
             let this = self.clone();
-            spawn_background(move || this.finish_sign_in(sign_in));
+            thread::spawn(move || this.finish_sign_in(sign_in));
         }
     }
 
@@ -145,7 +146,7 @@ impl AiSettingsController {
         self.set_provider_status(provider_id, status("testing", ""));
         let this = self.clone();
         let id = provider_id.to_owned();
-        spawn_background(move || {
+        thread::spawn(move || {
             let result = this.probe_saved(&id);
             this.set_provider_status(&id, result);
         });
@@ -173,7 +174,7 @@ impl AiSettingsController {
     pub fn remove_provider_in_background(&self, provider_id: &str) {
         let this = self.clone();
         let id = provider_id.to_owned();
-        spawn_background(move || {
+        thread::spawn(move || {
             let _ = this.remove_provider(&id);
         });
     }
@@ -188,7 +189,7 @@ impl AiSettingsController {
     pub fn sign_out_provider_in_background(&self, provider_id: &str) {
         let this = self.clone();
         let id = provider_id.to_owned();
-        spawn_background(move || {
+        thread::spawn(move || {
             let _ = this.sign_out_provider(&id);
         });
     }

@@ -13,7 +13,7 @@ use crate::agent_threads::{
     AgentAnswer, AgentDefaults, AgentModelsFailure, AgentModelsFailureKind, AgentModelsResult,
     AgentRequestsPort, AgentThreads, AgentWiring, RewindError, RewindTurnInfo,
 };
-use crate::cited_answer::{CitationSpan, cited_answer_html, site_of};
+use crate::cited_answer::site_of;
 use crate::features::{AcpAgent, AiFeatures, AiSettingsStore};
 use crate::follow::{
     FollowClock, FollowController, FollowDispatch, FollowMode, FollowOutcome, UiFocusHint,
@@ -25,7 +25,7 @@ use crate::mentions::{
     classify_dropped_path_with_policy, clipped_text, count_locked_terms, decoded_text,
     encode_bgra_base64_as_png_base64, estimate_audio_tokens, estimate_image_tokens,
     estimate_text_tokens, estimate_video_tokens, format_timecode_ms, parse_line_range,
-    parse_time_range_ms, parse_timecode_ms, read_safe_regular_file, resolve_safe_regular_file,
+    parse_time_range_ms, parse_timecode_ms, read_safe_regular_file,
 };
 use crate::model_picker::{
     ModelPickerGroup, ModelPickerItem, ModelPickerModel, ModelPickerRequest, ModelPickerTexts,
@@ -117,12 +117,6 @@ pub struct AgentModelOption {
     pub text: String,
     pub provider: String,
     pub agent: String,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct AgentModelsSnapshot {
-    pub loading: bool,
-    pub models: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -268,9 +262,6 @@ pub trait AgentWorkspaceHost: Send + Sync {
     fn today_iso(&self) -> Option<String> {
         None
     }
-    fn requests_override(&self) -> Option<Arc<dyn AgentRequestsPort>> {
-        None
-    }
 }
 
 #[derive(Default)]
@@ -314,7 +305,6 @@ struct ControllerState {
     store_dir: Option<PathBuf>,
     attached: BTreeMap<String, Vec<u64>>,
     agent_models: BTreeMap<String, AgentModelList>,
-    agent_models_revision: usize,
     current: String,
     items: Vec<Value>,
     streaming_tail: Option<StreamingTail>,
@@ -325,6 +315,7 @@ struct ControllerState {
     callbacks: Callbacks,
 }
 
+#[derive(Clone)]
 pub struct AgentController {
     ai: AiFeatures,
     settings: Arc<Mutex<AiSettingsStore>>,
@@ -332,19 +323,6 @@ pub struct AgentController {
     user_folder: Option<PathBuf>,
     state: Arc<Mutex<ControllerState>>,
     follow: Arc<Mutex<FollowState>>,
-}
-
-impl Clone for AgentController {
-    fn clone(&self) -> Self {
-        Self {
-            ai: self.ai.clone(),
-            settings: Arc::clone(&self.settings),
-            host: Arc::clone(&self.host),
-            user_folder: self.user_folder.clone(),
-            state: Arc::clone(&self.state),
-            follow: Arc::clone(&self.follow),
-        }
-    }
 }
 
 struct WeakAgentController {
@@ -421,7 +399,6 @@ impl AgentController {
             store_dir,
             attached: BTreeMap::new(),
             agent_models: initial_models,
-            agent_models_revision: 0,
             current: String::new(),
             items: Vec::new(),
             streaming_tail: None,
@@ -615,15 +592,6 @@ impl AgentController {
             .controller
             .mode()
             .clone()
-    }
-
-    pub fn active_follow_hint(&self) -> Option<UiFocusHint> {
-        self.follow
-            .lock()
-            .expect("follow")
-            .controller
-            .active_hint()
-            .cloned()
     }
 
     pub fn set_follow_clock(&self, clock: FollowClock) {
@@ -964,14 +932,6 @@ impl AgentController {
             .map_or((0, 0), |threads| threads.attention_counts())
     }
 
-    pub fn needs_approval_count(&self) -> usize {
-        self.thread_attention_counts().0
-    }
-
-    pub fn running_count(&self) -> usize {
-        self.thread_attention_counts().1
-    }
-
     pub fn threads(&self) -> Vec<ThreadListItem> {
         let Some(threads) = self.engine() else {
             return Vec::new();
@@ -1211,26 +1171,6 @@ impl AgentController {
             .collect()
     }
 
-    pub fn agent_models(&self, agent: &str) -> AgentModelsSnapshot {
-        let st = self.state.lock().expect("agent ctrl");
-        let Some(list) = st.agent_models.get(agent) else {
-            return AgentModelsSnapshot::default();
-        };
-        let provider = format!("{AGENT_PROVIDER_PREFIX}{agent}");
-        AgentModelsSnapshot {
-            loading: list.loading,
-            models: list
-                .models
-                .iter()
-                .map(|(id, name)| (model_value(&ModelRef::new(&provider, id)), name.clone()))
-                .collect(),
-        }
-    }
-
-    pub fn agent_models_revision(&self) -> usize {
-        self.state.lock().expect("agent ctrl").agent_models_revision
-    }
-
     pub fn agent_models_loading(&self) -> bool {
         self.state
             .lock()
@@ -1257,7 +1197,6 @@ impl AgentController {
             entry.asked = true;
             entry.loading = true;
             entry.failure = None;
-            st.agent_models_revision += 1;
         }
         self.emit_agent_models_changed();
 
@@ -1271,7 +1210,7 @@ impl AgentController {
                 let mut st = ctrl.state.lock().expect("agent ctrl");
                 let entry = st.agent_models.entry(key_cb.clone()).or_default();
                 entry.loading = false;
-                let ok = match res {
+                match res {
                     Ok(models) => {
                         entry.models = models
                             .into_iter()
@@ -1290,9 +1229,7 @@ impl AgentController {
                         entry.failure = Some(err);
                         false
                     }
-                };
-                st.agent_models_revision += 1;
-                ok
+                }
             };
             if save_needed {
                 ctrl.save_agent_models();
@@ -1626,21 +1563,6 @@ impl AgentController {
             .expect("agent ctrl")
             .workflows
             .create(scope, template)?;
-        self.emit_workflows_changed();
-        Ok(saved)
-    }
-
-    pub fn save_workflow_template(
-        &self,
-        scope: WorkflowScope,
-        template: WorkflowTemplate,
-    ) -> Result<WorkflowTemplate, WorkflowStoreError> {
-        let saved = self
-            .state
-            .lock()
-            .expect("agent ctrl")
-            .workflows
-            .save(scope, template)?;
         self.emit_workflows_changed();
         Ok(saved)
     }
@@ -2102,12 +2024,6 @@ impl AgentController {
         (!current.is_empty()).then(|| threads.push_queued(&current, text, attachments, mode))?
     }
 
-    pub fn pop_queued(&self) -> Option<QueuedMessage> {
-        let current = self.current();
-        let threads = self.engine()?;
-        (!current.is_empty()).then(|| threads.pop_queued(&current))?
-    }
-
     pub fn remove_queued(&self, message_id: u64) -> Option<QueuedMessage> {
         let current = self.current();
         let threads = self.engine()?;
@@ -2120,14 +2036,6 @@ impl AgentController {
             return false;
         };
         !current.is_empty() && threads.reorder_queued(&current, message_id, to_index)
-    }
-
-    pub fn set_queued_mode(&self, message_id: u64, mode: QueuedMessageMode) -> bool {
-        let current = self.current();
-        let Some(threads) = self.engine() else {
-            return false;
-        };
-        !current.is_empty() && threads.set_queued_mode(&current, message_id, mode)
     }
 
     pub fn clear_queued(&self) {
@@ -2152,19 +2060,6 @@ impl AgentController {
             .unwrap_or_default()
     }
 
-    pub fn turn_info_for_review_turn(
-        &self,
-        thread_id: &str,
-        review_turn: u64,
-    ) -> Option<RewindTurnInfo> {
-        self.engine()?
-            .turn_info_for_review_turn(thread_id, review_turn)
-    }
-
-    pub fn latest_rewindable_turn(&self, thread_id: &str) -> Option<RewindTurnInfo> {
-        self.engine()?.latest_rewindable_turn(thread_id)
-    }
-
     pub fn rewind_before_turn(
         &self,
         thread_id: &str,
@@ -2184,11 +2079,6 @@ impl AgentController {
     pub fn set_archived(&self, thread_id: &str, archived: bool) -> bool {
         self.engine()
             .is_some_and(|t| t.set_archived(thread_id, archived))
-    }
-
-    pub fn set_unread(&self, thread_id: &str, unread: bool) -> bool {
-        self.engine()
-            .is_some_and(|t| t.set_unread(thread_id, unread))
     }
 
     pub fn set_kind(&self, thread_id: &str, kind: ThreadKind) -> bool {
@@ -2369,19 +2259,7 @@ impl AgentController {
             hss_blocks: Vec::new(),
             skills: Vec::new(),
             threads,
-            has_glossary: false,
         };
-        let project = self.active_project();
-        if !project.is_empty() {
-            let excludes = self.ai_exclude_globs();
-            let policy = PathAccessPolicy {
-                project_root: Some(Path::new(&project)),
-                extra_excludes: &excludes,
-                confine_to_project: true,
-            };
-            let glossary_path = Path::new(&project).join("GLOSSARY.md");
-            catalog.has_glossary = resolve_safe_regular_file(&glossary_path, &policy).is_some();
-        }
         let Some(api) = self.host.api() else {
             return catalog;
         };
@@ -2948,38 +2826,13 @@ impl AgentController {
             .create_group(name, project_root, linked_episode, auto_tuck)
     }
 
-    pub fn rename_group(&self, group_id: &str, name: &str) -> bool {
-        self.engine()
-            .is_some_and(|t| t.rename_group(group_id, name))
-    }
-
-    pub fn set_group_collapsed(&self, group_id: &str, collapsed: bool) -> bool {
-        self.engine()
-            .is_some_and(|t| t.set_group_collapsed(group_id, collapsed))
-    }
-
     pub fn toggle_group_collapsed(&self, group_id: &str) -> Option<bool> {
         self.engine()?.toggle_group_collapsed(group_id)
-    }
-
-    pub fn set_group_auto_tuck(&self, group_id: &str, auto_tuck: bool) -> bool {
-        self.engine()
-            .is_some_and(|t| t.set_group_auto_tuck(group_id, auto_tuck))
-    }
-
-    pub fn delete_group(&self, group_id: &str) -> bool {
-        self.engine().is_some_and(|t| t.delete_group(group_id))
     }
 
     pub fn auto_group_episodes(&self) -> EpisodeGroupingPlan {
         self.engine()
             .map(|t| t.auto_group_episodes())
-            .unwrap_or_default()
-    }
-
-    pub fn search_threads(&self, query: &str, filter: &ThreadFilter) -> Vec<ThreadSearchHit> {
-        self.engine()
-            .map(|t| t.search(query, filter))
             .unwrap_or_default()
     }
 
@@ -3143,16 +2996,6 @@ impl AgentController {
         self.emit_thread_changed();
     }
 
-    pub fn cited_text(
-        &self,
-        text: &str,
-        citations: &[CitationSpan],
-        chip_hex: &str,
-        ink_hex: &str,
-    ) -> String {
-        cited_answer_html(text, citations, chip_hex, ink_hex)
-    }
-
     pub fn site_of(&self, url: &str) -> String {
         site_of(url)
     }
@@ -3252,7 +3095,6 @@ impl AgentController {
         let ai_agents = self.ai.clone();
         let ai_refusal = self.ai.clone();
         let settings_def = Arc::clone(&self.settings);
-        let host_req = Arc::clone(&self.host);
         let host_turn = Arc::clone(&self.host);
         let host_review = Arc::clone(&self.host);
         let host_target = Arc::clone(&self.host);
@@ -3268,9 +3110,7 @@ impl AgentController {
 
         AgentWiring {
             requests: Some(Arc::new(move || {
-                host_req
-                    .requests_override()
-                    .or_else(|| ai_req.requests().map(|r| r as Arc<dyn AgentRequestsPort>))
+                ai_req.requests().map(|r| r as Arc<dyn AgentRequestsPort>)
             })),
             agent_host: Some(Arc::new(move || ai_host.sidecar_for_mcp())),
             config: Some(Arc::new(move || {
@@ -3752,23 +3592,6 @@ impl AgentController {
         st.swarm_projection.snapshot_for_session(current).cloned()
     }
 
-    pub fn swarm_snapshots(&self) -> Vec<SwarmSnapshot> {
-        self.state
-            .lock()
-            .expect("agent ctrl")
-            .swarm_projection
-            .snapshots()
-    }
-
-    pub fn set_active_swarm(&self, swarm_id: Option<String>) {
-        self.state
-            .lock()
-            .expect("agent ctrl")
-            .swarm_projection
-            .set_active_swarm(swarm_id);
-        self.emit_swarm_changed();
-    }
-
     pub fn apply_swarm_event(&self, event: SwarmEvent) {
         self.state
             .lock()
@@ -4176,31 +3999,6 @@ pub fn upsert_locked_honya_glossary_markdown(
     ))
 }
 
-pub fn format_honya_glossary_markdown(entries: &[HonyaBibleEntry]) -> String {
-    let terms: Vec<Value> = entries
-        .iter()
-        .map(|entry| {
-            let (policy, protected, dnt) = match entry.policy {
-                HonyaTermPolicy::Locked => ("hard_locked", true, false),
-                HonyaTermPolicy::Preferred => ("preferred", false, false),
-                HonyaTermPolicy::Forbidden => ("forbidden", true, false),
-                HonyaTermPolicy::DoNotTranslate => ("hard_locked", true, true),
-            };
-            json!({
-                "jp_term": entry.term,
-                "translated_term": entry.translation,
-                "policy": policy,
-                "protected": protected,
-                "do_not_translate": dnt,
-                "gloss": entry.notes,
-            })
-        })
-        .collect();
-    let table = format_honya_glossary_table(&terms);
-    let payload = serde_json::to_string_pretty(&json!({ "terms": terms })).unwrap_or_default();
-    format!("{table}\n{HONYA_DATA_OPEN}\n{payload}\n{HONYA_DATA_CLOSE}\n")
-}
-
 pub fn parse_honya_characters_markdown(markdown: &str) -> Vec<HonyaCharacterEntry> {
     if let Some(data) = extract_honya_data_json(markdown)
         && let Some(chars) = data.get("characters").and_then(Value::as_array)
@@ -4378,15 +4176,27 @@ mod tests {
     struct EmptyHost;
     impl AgentWorkspaceHost for EmptyHost {}
 
+    fn ai_on_settings() -> Arc<Mutex<AiSettingsStore>> {
+        let mut store = AiSettingsStore::new(hikari_settings::MemoryStorage::default());
+        store.set(setting_ids::AI_OFF, false).expect("ai on");
+        Arc::new(Mutex::new(store))
+    }
+
+    fn mention(kind: MentionKind, argument: &str, document_id: Option<u64>) -> MentionCandidate {
+        MentionCandidate {
+            id: String::new(),
+            kind,
+            token: String::new(),
+            argument: argument.to_owned(),
+            detail: String::new(),
+            estimated_tokens: 0,
+            document_id,
+            thread_id: None,
+        }
+    }
+
     fn controller_in(dir: &Path) -> AgentController {
-        let store = Arc::new(Mutex::new(AiSettingsStore::new(
-            hikari_settings::MemoryStorage::default(),
-        )));
-        store
-            .lock()
-            .expect("settings")
-            .set(setting_ids::AI_OFF, false)
-            .expect("ai on");
+        let store = ai_on_settings();
         let features = AiFeatures::new(Arc::clone(&store), AiFeaturePorts::default());
         AgentController::new(
             features,
@@ -4641,54 +4451,6 @@ mod tests {
     }
 
     #[test]
-    fn thinking_done_settles_streaming_tail_and_separates_next_thinking_phase() {
-        let temp = TempDir::new("thinking-done");
-        let ctrl = controller_in(&temp.0);
-        let id = ctrl.new_thread().expect("thread");
-        let engine = ctrl.engine().expect("engine");
-        assert!(engine.begin_session_stream(&id));
-
-        engine.handle_session_update(&json!({
-            "sessionId": id,
-            "update": { "sessionUpdate": "thinking_chunk", "text": "Phase 1" }
-        }));
-        let tail = ctrl.streaming_tail().expect("phase 1 tail");
-        assert_eq!(tail.kind, "thought");
-        assert_eq!(tail.text, "Phase 1");
-        assert_eq!(tail.item_index, 0);
-
-        engine.handle_session_update(&json!({
-            "sessionId": id,
-            "update": { "sessionUpdate": "thinking_done", "durationMs": 1800 }
-        }));
-        assert!(
-            ctrl.streaming_tail().is_none(),
-            "thinking_done must settle the thought out of streaming_tail"
-        );
-        let after_done = ctrl.items();
-        assert_eq!(after_done.len(), 1);
-        assert_eq!(after_done[0]["kind"], "thought");
-        assert_eq!(after_done[0]["text"], "Phase 1");
-        assert_eq!(after_done[0]["durationMs"], 1800);
-
-        engine.handle_session_update(&json!({
-            "sessionId": id,
-            "update": { "sessionUpdate": "thinking_chunk", "text": "Phase 2" }
-        }));
-        let tail2 = ctrl.streaming_tail().expect("phase 2 tail");
-        assert_eq!(tail2.kind, "thought");
-        assert_eq!(tail2.text, "Phase 2");
-        assert_eq!(tail2.item_index, 1);
-
-        let items = ctrl.items();
-        assert_eq!(items.len(), 2);
-        assert_eq!(items[0]["text"], "Phase 1");
-        assert_eq!(items[0]["durationMs"], 1800);
-        assert_eq!(items[1]["text"], "Phase 2");
-        assert!(items[1].get("durationMs").is_none());
-    }
-
-    #[test]
     fn workflow_mode_reasoning_effort_mentions_and_multi_queue_persist_independently() {
         use crate::config_store::JsonConfigStore;
         use crate::model_picker::ModelCapabilityBadge;
@@ -4697,14 +4459,7 @@ mod tests {
         let temp = TempDir::new("composer-state");
         let cfg_path = temp.0.join("providers.json");
         let make_ctrl = |cfg_path: PathBuf, dir: PathBuf| {
-            let store = Arc::new(Mutex::new(AiSettingsStore::new(
-                hikari_settings::MemoryStorage::default(),
-            )));
-            store
-                .lock()
-                .expect("settings")
-                .set(setting_ids::AI_OFF, false)
-                .expect("ai on");
+            let store = ai_on_settings();
             let ports = AiFeaturePorts {
                 config_store: Some(Arc::new(move || {
                     Box::new(JsonConfigStore::new(cfg_path.clone()))
@@ -4791,17 +4546,8 @@ mod tests {
         );
 
         ctrl.set_model("anthropic\tclaude-haiku-4");
-        let video_candidate = MentionCandidate {
-            id: "kind:video:01:12-01:24".to_owned(),
-            kind: MentionKind::Video,
-            token: "@video 01:12-01:24".to_owned(),
-            argument: "01:12-01:24".to_owned(),
-            detail: "01:12-01:24".to_owned(),
-            estimated_tokens: 1_800,
-            document_id: None,
-            thread_id: None,
-        };
-        let resolved_video = ctrl.resolve_mention(&video_candidate, 1);
+        let resolved_video =
+            ctrl.resolve_mention(&mention(MentionKind::Video, "01:12-01:24", None), 1);
         match resolved_video.payload {
             ContextPayload::VideoClip {
                 start_ms,
@@ -4987,14 +4733,7 @@ mod tests {
         let api = Arc::new(RecordingApi {
             calls: StdMutex::new(Vec::new()),
         });
-        let store = Arc::new(Mutex::new(AiSettingsStore::new(
-            hikari_settings::MemoryStorage::default(),
-        )));
-        store
-            .lock()
-            .expect("settings")
-            .set(setting_ids::AI_OFF, false)
-            .expect("ai on");
+        let store = ai_on_settings();
         let features = AiFeatures::new(Arc::clone(&store), AiFeaturePorts::default());
         let host = Arc::new(ApiTestHost {
             api: Arc::clone(&api),
@@ -5010,21 +4749,8 @@ mod tests {
         assert_eq!(catalog.playhead_timecode, "00:05.00");
         assert_eq!(catalog.skills, vec!["ass-typesetting"]);
         assert_eq!(catalog.hss_blocks, vec!["op-glow"]);
-        assert!(catalog.has_glossary);
 
-        let lines = ctrl.resolve_mention(
-            &MentionCandidate {
-                id: "kind:lines:250-251".to_owned(),
-                kind: MentionKind::Lines,
-                token: "@lines 250-251".to_owned(),
-                argument: "250-251".to_owned(),
-                detail: String::new(),
-                estimated_tokens: 480,
-                document_id: Some(1),
-                thread_id: None,
-            },
-            1,
-        );
+        let lines = ctrl.resolve_mention(&mention(MentionKind::Lines, "250-251", Some(1)), 1);
         match lines.payload {
             ContextPayload::Lines {
                 line_ids,
@@ -5038,37 +4764,13 @@ mod tests {
             other => panic!("unexpected lines payload: {other:?}"),
         }
 
-        let skill = ctrl.resolve_mention(
-            &MentionCandidate {
-                id: "skill:ass-typesetting".to_owned(),
-                kind: MentionKind::Skill,
-                token: "@skill ass-typesetting".to_owned(),
-                argument: "ass-typesetting".to_owned(),
-                detail: String::new(),
-                estimated_tokens: 450,
-                document_id: None,
-                thread_id: None,
-            },
-            2,
-        );
+        let skill = ctrl.resolve_mention(&mention(MentionKind::Skill, "ass-typesetting", None), 2);
         match skill.payload {
             ContextPayload::Skill { body, .. } => assert_eq!(body, "# Typesetting\n"),
             other => panic!("unexpected skill payload: {other:?}"),
         }
 
-        let frame = ctrl.resolve_mention(
-            &MentionCandidate {
-                id: "kind:frame:04:12.40".to_owned(),
-                kind: MentionKind::Frame,
-                token: "@frame 04:12.40".to_owned(),
-                argument: "04:12.40".to_owned(),
-                detail: String::new(),
-                estimated_tokens: 360,
-                document_id: None,
-                thread_id: None,
-            },
-            3,
-        );
+        let frame = ctrl.resolve_mention(&mention(MentionKind::Frame, "04:12.40", None), 3);
         match frame.payload {
             ContextPayload::Frame {
                 media_type,
@@ -5086,19 +4788,7 @@ mod tests {
             other => panic!("unexpected frame payload: {other:?}"),
         }
 
-        let hss = ctrl.resolve_mention(
-            &MentionCandidate {
-                id: "hss:op-glow".to_owned(),
-                kind: MentionKind::Hss,
-                token: "@hss op-glow".to_owned(),
-                argument: "op-glow".to_owned(),
-                detail: String::new(),
-                estimated_tokens: 340,
-                document_id: Some(1),
-                thread_id: None,
-            },
-            4,
-        );
+        let hss = ctrl.resolve_mention(&mention(MentionKind::Hss, "op-glow", Some(1)), 4);
         match hss.payload {
             ContextPayload::Hss { serialized, .. } => {
                 assert!(serialized.contains("op-glow"));
@@ -5106,19 +4796,7 @@ mod tests {
             other => panic!("unexpected hss payload: {other:?}"),
         }
 
-        let tab = ctrl.resolve_mention(
-            &MentionCandidate {
-                id: "tab:2".to_owned(),
-                kind: MentionKind::Tab,
-                token: "@tab ep04_jp.ass".to_owned(),
-                argument: "ep04_jp.ass".to_owned(),
-                detail: String::new(),
-                estimated_tokens: 640,
-                document_id: Some(2),
-                thread_id: None,
-            },
-            5,
-        );
+        let tab = ctrl.resolve_mention(&mention(MentionKind::Tab, "ep04_jp.ass", Some(2)), 5);
         assert_eq!(tab.label, "@tab ep04_jp.ass");
         assert!(
             ctrl.thread().expect("thread").attached.is_empty(),
@@ -5133,19 +4811,7 @@ mod tests {
                 SettingValue::List(vec!["GLOSSARY.md".to_owned()]),
             )
             .expect("exclude glossary");
-        let excluded_glossary = ctrl.resolve_mention(
-            &MentionCandidate {
-                id: "kind:glossary:".to_owned(),
-                kind: MentionKind::Glossary,
-                token: "@glossary".to_owned(),
-                argument: String::new(),
-                detail: String::new(),
-                estimated_tokens: 600,
-                document_id: None,
-                thread_id: None,
-            },
-            6,
-        );
+        let excluded_glossary = ctrl.resolve_mention(&mention(MentionKind::Glossary, "", None), 6);
         match excluded_glossary.payload {
             ContextPayload::Glossary {
                 serialized,

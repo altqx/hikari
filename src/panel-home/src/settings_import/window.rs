@@ -160,7 +160,6 @@ impl SettingsImportWindow {
             role: FOLDER_ROLE,
             prompt_ftl: CHOOSE_FOLDER_TITLE.into(),
             multiple: false,
-            initial_dir: Some(folder.clone()),
         };
         let prompt = tr(CHOOSE_FOLDER_TITLE, cx).into();
         let backend = Arc::clone(cx.global::<FileDialogService>().backend());
@@ -248,7 +247,6 @@ impl SettingsImportWindow {
         }
     }
 
-    /// What the step's own button does: Next, Import or Close.
     fn go_on(&mut self, cx: &mut Context<Self>) {
         if !self.can_go_on(cx) {
             return;
@@ -516,7 +514,6 @@ impl SettingsImportWindow {
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.ask_roll_back(cx)))
     }
 
-    /// What the last import is doing, with the way back.
     fn render_last_import(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let importer = self.review.read(cx).importer();
         let (pending, can_roll_back) = (importer.pending(), importer.can_roll_back());

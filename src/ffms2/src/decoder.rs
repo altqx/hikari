@@ -25,14 +25,6 @@ enum OutputMode {
     Bgra(i32, i32),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ShrunkFrame {
-    pub index: i64,
-    pub width: u32,
-    pub height: u32,
-    pub bgra: Vec<u8>,
-}
-
 pub struct Ffms2VideoDecoder {
     video: VideoSource,
     metadata: VideoMetadata,
@@ -109,7 +101,6 @@ impl Ffms2VideoDecoder {
         Self::open_with_index(path_bytes, &index, threads)
     }
 
-    /// Opens `path` using a pre-built or cached FFMS2 `Index`.
     pub fn open_with_index(
         path_bytes: &[u8],
         index: &Index,
@@ -179,7 +170,6 @@ impl Ffms2VideoDecoder {
             height: first.height,
             sar_num: if props.sar_num > 0 { props.sar_num } else { 1 },
             sar_den: if props.sar_den > 0 { props.sar_den } else { 1 },
-            aspect_override: None,
             color_space: first.color_space,
             color_range: first.color_range,
             primaries: first.primaries,
@@ -216,58 +206,6 @@ impl Ffms2VideoDecoder {
         usize::try_from(frame)
             .ok()
             .and_then(|i| self.pts_us.get(i).copied())
-    }
-
-    /// Decodes a range of frames shrunk to `max_edge` in BGRA for analysis/thumbnails.
-    pub fn shrunk_frames(
-        &mut self,
-        first_frame: i64,
-        last_frame: i64,
-        step: i64,
-        max_edge: i32,
-    ) -> Result<Vec<ShrunkFrame>, VideoDecodeError> {
-        let count = self.metadata.frame_count;
-        if count <= 0 || max_edge <= 0 {
-            return Ok(Vec::new());
-        }
-        let start = first_frame.clamp(0, count - 1);
-        let end = last_frame.clamp(start, count - 1);
-        let stride_step = step.max(1);
-
-        let src_w = self.metadata.width.max(1);
-        let src_h = self.metadata.height.max(1);
-        let long_edge = src_w.max(src_h);
-        let (out_w, out_h) = if long_edge <= max_edge {
-            (src_w, src_h)
-        } else {
-            let scale = f64::from(max_edge) / f64::from(long_edge);
-            (
-                ((f64::from(src_w) * scale).round() as i32).max(1),
-                ((f64::from(src_h) * scale).round() as i32).max(1),
-            )
-        };
-
-        self.ensure_bgra_mode(out_w, out_h)?;
-        let mut results = Vec::new();
-        let mut f = start;
-        while f <= end {
-            let view = self.video.frame(f as i32).map_err(media_err)?;
-            let row_bytes = (view.width.max(0) as usize) * 4;
-            let h = view.height.max(0) as usize;
-            let mut packed = vec![0u8; row_bytes * h];
-            for y in 0..h {
-                packed[y * row_bytes..(y + 1) * row_bytes]
-                    .copy_from_slice(&view.pixels[y * view.stride..y * view.stride + row_bytes]);
-            }
-            results.push(ShrunkFrame {
-                index: f,
-                width: view.width as u32,
-                height: view.height as u32,
-                bgra: packed,
-            });
-            f += stride_step;
-        }
-        Ok(results)
     }
 
     fn ensure_planar_mode(&mut self) -> Result<(), VideoDecodeError> {

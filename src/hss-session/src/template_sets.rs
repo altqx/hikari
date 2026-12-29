@@ -31,7 +31,6 @@ fn is_for_all(template: &TemplateBlock) -> bool {
     template.all || template.styles.is_empty()
 }
 
-/// Code that templates of any style can use.
 fn is_shared_code(template: &TemplateBlock) -> bool {
     template.kind == TemplateKind::Code && template.class == TemplateClass::Once
 }
@@ -40,7 +39,6 @@ fn names(template: &TemplateBlock, style: &str) -> bool {
     !is_for_all(template) && template.styles.iter().any(|name| name == style)
 }
 
-/// Whether the file has a template for more than `style`, which may use its code.
 fn has_others(hss: &HssDocument, style: &str) -> bool {
     hss.blocks.iter().any(|block| match block {
         HssBlock::Template(template) => {
@@ -51,7 +49,6 @@ fn has_others(hss: &HssDocument, style: &str) -> bool {
     })
 }
 
-/// What of a file has to go when `style` gets other templates.
 struct GivesWay<'a> {
     style: &'a str,
     has_others: bool,

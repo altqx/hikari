@@ -28,8 +28,6 @@ impl TrustTier {
     }
 }
 
-pub type Tier = TrustTier;
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MinisignPublicKey {
     pub text: String,
@@ -437,11 +435,6 @@ impl MinHikariVersion {
         Self::parse_stable(rest)
     }
 
-    /// Formats back to the manifest requirement form (`>=MAJOR.MINOR.PATCH`).
-    pub fn requirement_string(&self) -> String {
-        format!(">={self}")
-    }
-
     /// Returns `true` when `app_version` satisfies `>= self` under SemVer 2.0.0 ordering.
     pub fn satisfied_by(&self, app_version: &str) -> bool {
         compare_versions(app_version, &self.to_string()) != std::cmp::Ordering::Less
@@ -549,13 +542,6 @@ impl Manifest {
         self.programs.iter().find(|p| p.id == id)
     }
 
-    pub fn web_view_panels(&self, plugin_root: &std::path::Path) -> Vec<WebViewPanelSpec> {
-        self.panels
-            .iter()
-            .filter_map(|p| p.web_view_spec(self, plugin_root.to_path_buf()))
-            .collect()
-    }
-
     /// Resolves a panel's icon with fallback order: `panel.icon` -> `manifest.icon` -> `"plugins"`.
     pub fn panel_icon(&self, panel: &Panel) -> PanelIcon {
         if let Some(own_id) = panel.icon.strip_prefix("own:")
@@ -571,11 +557,6 @@ impl Manifest {
         }
         PanelIcon::Role(DEFAULT_PANEL_ICON.to_owned())
     }
-
-    /// Returns the effective minimum stable HikariSub release required by `api` and `min_hikari`.
-    pub fn required_hikari_version(&self) -> Option<MinHikariVersion> {
-        effective_min_hikari(self.api, self.min_hikari)
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -583,7 +564,6 @@ pub enum ManifestProblemKind {
     NotJson,
     Schema,
     NeedsNewerApi,
-    NeedsNewerHikari,
     DuplicateId,
     DuplicateKey,
     UnknownCommand,
@@ -597,7 +577,6 @@ pub struct ManifestProblem {
     pub at: String,
     pub detail: String,
     pub needed_api: i64,
-    pub needed_hikari: Option<MinHikariVersion>,
 }
 
 impl ManifestProblem {
@@ -607,9 +586,12 @@ impl ManifestProblem {
             at: at.into(),
             detail: detail.into(),
             needed_api: 0,
-            needed_hikari: None,
         }
     }
+}
+
+fn schema_problem(at: impl Into<String>, detail: impl Into<String>) -> ManifestProblem {
+    ManifestProblem::new(ManifestProblemKind::Schema, at, detail)
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -936,8 +918,7 @@ fn unknown_own_icon(contributes: Option<&Value>, m: &Manifest) -> Option<Manifes
                 && let Some(own_id) = icon.strip_prefix("own:")
                 && !m.icons.iter().any(|ic| ic.id == own_id)
             {
-                return Some(ManifestProblem::new(
-                    ManifestProblemKind::Schema,
+                return Some(schema_problem(
                     format!("/contributes/{list_name}/{i}/icon"),
                     "names no icon in contributes.icons",
                 ));
@@ -957,13 +938,7 @@ fn code_without_main(json: &Value, m: &Manifest) -> Option<ManifestProblem> {
     if !m.data_only() {
         return None;
     }
-    let schema = |at: String, detail: &str| {
-        Some(ManifestProblem::new(
-            ManifestProblemKind::Schema,
-            at,
-            detail,
-        ))
-    };
+    let schema = |at: String, detail: &str| Some(schema_problem(at, detail));
     let contributes = json.get("contributes").and_then(Value::as_object);
     let permissions = json.get("permissions").and_then(Value::as_object);
     let program_package = holds(contributes, "programs");
@@ -1075,56 +1050,36 @@ fn bad_default(setting: &Setting, index: usize) -> Option<ManifestProblem> {
 }
 
 pub fn read_permissions(permissions: &Value) -> Permissions {
-    let mut out = Permissions::default();
-    let Some(obj) = permissions.as_object() else {
-        return out;
+    let reason = |key: &str| {
+        permissions
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::to_owned)
     };
-    if let Some(s) = obj.get("documents.all").and_then(Value::as_str) {
-        out.all_documents = Some(s.to_owned());
+    let network = permissions.get("network").unwrap_or(&Value::Null);
+    let files = permissions.get("files").and_then(Value::as_array);
+    Permissions {
+        all_documents: reason("documents.all"),
+        network_hosts: str_list(network.get("hosts")),
+        network_reason: str_field(network, "reason"),
+        files: files
+            .into_iter()
+            .flatten()
+            .filter(|f| f.is_object())
+            .map(|f| FileGrantRequest {
+                id: str_field(f, "id"),
+                title: str_field(f, "title"),
+                writable: f.get("writable").and_then(Value::as_bool).unwrap_or(false),
+                reason: str_field(f, "reason"),
+            })
+            .collect(),
+        vcs_read: reason("vcs.read"),
+        vcs_write: reason("vcs.write"),
+        hosts: reason("hosts"),
+        background: reason("background"),
+        programs: reason("programs"),
+        presence: reason("presence"),
     }
-    if let Some(net) = obj.get("network").and_then(Value::as_object) {
-        if let Some(hosts) = net.get("hosts").and_then(Value::as_array) {
-            for h in hosts {
-                if let Some(s) = h.as_str() {
-                    out.network_hosts.push(s.to_owned());
-                }
-            }
-        }
-        if let Some(r) = net.get("reason").and_then(Value::as_str) {
-            out.network_reason = r.to_owned();
-        }
-    }
-    if let Some(s) = obj.get("vcs.read").and_then(Value::as_str) {
-        out.vcs_read = Some(s.to_owned());
-    }
-    if let Some(s) = obj.get("vcs.write").and_then(Value::as_str) {
-        out.vcs_write = Some(s.to_owned());
-    }
-    if let Some(s) = obj.get("hosts").and_then(Value::as_str) {
-        out.hosts = Some(s.to_owned());
-    }
-    if let Some(s) = obj.get("background").and_then(Value::as_str) {
-        out.background = Some(s.to_owned());
-    }
-    if let Some(s) = obj.get("programs").and_then(Value::as_str) {
-        out.programs = Some(s.to_owned());
-    }
-    if let Some(s) = obj.get("presence").and_then(Value::as_str) {
-        out.presence = Some(s.to_owned());
-    }
-    if let Some(files) = obj.get("files").and_then(Value::as_array) {
-        for f in files {
-            if f.is_object() {
-                out.files.push(FileGrantRequest {
-                    id: str_field(f, "id"),
-                    title: str_field(f, "title"),
-                    writable: f.get("writable").and_then(Value::as_bool).unwrap_or(false),
-                    reason: str_field(f, "reason"),
-                });
-            }
-        }
-    }
-    out
 }
 
 pub fn parse_manifest(text: &str, host_api: i64) -> Result<Manifest, ManifestProblem> {
@@ -1139,7 +1094,6 @@ pub fn parse_manifest(text: &str, host_api: i64) -> Result<Manifest, ManifestPro
             at: "/api".into(),
             detail: format!("needs API {api_num}"),
             needed_api: api_num,
-            needed_hikari: None,
         });
     }
 
@@ -1153,17 +1107,12 @@ pub fn parse_manifest(text: &str, host_api: i64) -> Result<Manifest, ManifestPro
 
     let schema = loaded_schema();
     if let Some(fail) = validate_schema(&schema.root, &json, &schema.defs) {
-        return Err(ManifestProblem::new(
-            ManifestProblemKind::Schema,
-            fail.path,
-            fail.detail,
-        ));
+        return Err(schema_problem(fail.path, fail.detail));
     }
 
     let min_hikari = if let Some(spec) = json.get("hikari").and_then(Value::as_str) {
         let Some(parsed) = MinHikariVersion::parse_requirement(spec) else {
-            return Err(ManifestProblem::new(
-                ManifestProblemKind::Schema,
+            return Err(schema_problem(
                 "/hikari",
                 "must be >=MAJOR.MINOR.PATCH with a stable version only",
             ));
@@ -1214,11 +1163,7 @@ pub fn parse_manifest(text: &str, host_api: i64) -> Result<Manifest, ManifestPro
 
     if let Some(key) = json.get("publicKey").and_then(Value::as_str) {
         let Some(parsed) = MinisignPublicKey::parse(key) else {
-            return Err(ManifestProblem::new(
-                ManifestProblemKind::Schema,
-                "/publicKey",
-                "not a minisign public key",
-            ));
+            return Err(schema_problem("/publicKey", "not a minisign public key"));
         };
         m.public_key = Some(parsed);
     }
@@ -1336,8 +1281,7 @@ pub fn parse_manifest(text: &str, host_api: i64) -> Result<Manifest, ManifestPro
                 let imports = item.get("import").and_then(Value::as_bool).unwrap_or(false);
                 let exports = item.get("export").and_then(Value::as_bool).unwrap_or(false);
                 if !imports && !exports {
-                    return Err(ManifestProblem::new(
-                        ManifestProblemKind::Schema,
+                    return Err(schema_problem(
                         format!("/contributes/formats/{i}"),
                         "a format needs import, export, or both",
                     ));
@@ -1583,8 +1527,7 @@ pub fn parse_manifest(text: &str, host_api: i64) -> Result<Manifest, ManifestPro
 
     for (i, f) in m.permissions.files.iter().enumerate() {
         if matches!(f.id.as_str(), "data" | "cache" | "project") {
-            return Err(ManifestProblem::new(
-                ManifestProblemKind::Schema,
+            return Err(schema_problem(
                 format!("/permissions/files/{i}/id"),
                 format!("\u{201C}{}\u{201D} is a place every plugin has", f.id),
             ));
@@ -1603,8 +1546,7 @@ pub fn parse_manifest(text: &str, host_api: i64) -> Result<Manifest, ManifestPro
     }
     for (i, snippet) in m.snippets.iter().enumerate() {
         if let Some(why) = bad_stops(&snippet.insert) {
-            return Err(ManifestProblem::new(
-                ManifestProblemKind::Schema,
+            return Err(schema_problem(
                 format!("/contributes/snippets/{i}/insert"),
                 why,
             ));
@@ -1612,16 +1554,14 @@ pub fn parse_manifest(text: &str, host_api: i64) -> Result<Manifest, ManifestPro
     }
 
     if !m.programs.is_empty() && m.permissions.programs.is_none() {
-        return Err(ManifestProblem::new(
-            ManifestProblemKind::Schema,
+        return Err(schema_problem(
             "/permissions/programs",
             "contributes.programs needs permissions.programs",
         ));
     }
     for (i, prog) in m.programs.iter().enumerate() {
         if prog.platforms.is_empty() {
-            return Err(ManifestProblem::new(
-                ManifestProblemKind::Schema,
+            return Err(schema_problem(
                 format!("/contributes/programs/{i}"),
                 "needs at least one platform",
             ));
@@ -1631,8 +1571,7 @@ pub fn parse_manifest(text: &str, host_api: i64) -> Result<Manifest, ManifestPro
             if let Some(dl) = &run.download
                 && dl.archive.is_empty() != dl.entry.is_empty()
             {
-                return Err(ManifestProblem::new(
-                    ManifestProblemKind::Schema,
+                return Err(schema_problem(
                     format!("{at}{plat}/download"),
                     "archive and entry come together, or neither",
                 ));
@@ -1640,8 +1579,7 @@ pub fn parse_manifest(text: &str, host_api: i64) -> Result<Manifest, ManifestPro
             for (arg_i, arg) in run.args.iter().enumerate() {
                 for s in &m.settings {
                     if s.secret() && arg.contains(&format!("${{setting:{}}}", s.id)) {
-                        return Err(ManifestProblem::new(
-                            ManifestProblemKind::Schema,
+                        return Err(schema_problem(
                             format!("{at}{plat}/args/{arg_i}"),
                             "a secret setting may be named in env only",
                         ));
@@ -1653,15 +1591,13 @@ pub fn parse_manifest(text: &str, host_api: i64) -> Result<Manifest, ManifestPro
 
     if !m.main_program.is_empty() {
         let Some(prog) = m.program(&m.main_program) else {
-            return Err(ManifestProblem::new(
-                ManifestProblemKind::Schema,
+            return Err(schema_problem(
                 "/main/program",
                 "names no program in contributes.programs",
             ));
         };
         if !prog.api {
-            return Err(ManifestProblem::new(
-                ManifestProblemKind::Schema,
+            return Err(schema_problem(
                 "/main/program",
                 "the main program needs \"api\": true",
             ));
@@ -1671,15 +1607,13 @@ pub fn parse_manifest(text: &str, host_api: i64) -> Result<Manifest, ManifestPro
     for (i, server) in m.mcp_servers.iter().enumerate() {
         let at = format!("/contributes/mcpServers/{i}/program");
         let Some(prog) = m.program(&server.program) else {
-            return Err(ManifestProblem::new(
-                ManifestProblemKind::Schema,
+            return Err(schema_problem(
                 at,
                 "names no program in contributes.programs",
             ));
         };
         if prog.api {
-            return Err(ManifestProblem::new(
-                ManifestProblemKind::Schema,
+            return Err(schema_problem(
                 at,
                 "an MCP server's program can't have \"api\": true",
             ));
@@ -1697,35 +1631,25 @@ pub fn parse_manifest(text: &str, host_api: i64) -> Result<Manifest, ManifestPro
             ));
         }
         if let Some(why) = check_schema(&tool.parameters, &empty_defs) {
-            return Err(ManifestProblem::new(
-                ManifestProblemKind::Schema,
-                format!("{at}/parameters"),
-                why,
-            ));
+            return Err(schema_problem(format!("{at}/parameters"), why));
         }
         if !tool.result.is_null()
             && let Some(why) = check_schema(&tool.result, &empty_defs)
         {
-            return Err(ManifestProblem::new(
-                ManifestProblemKind::Schema,
-                format!("{at}/result"),
-                why,
-            ));
+            return Err(schema_problem(format!("{at}/result"), why));
         }
     }
 
     for (i, server) in m.language_servers.iter().enumerate() {
         let at = format!("/contributes/languageServers/{i}/program");
         let Some(prog) = m.program(&server.program) else {
-            return Err(ManifestProblem::new(
-                ManifestProblemKind::Schema,
+            return Err(schema_problem(
                 at,
                 "names no program in contributes.programs",
             ));
         };
         if prog.api {
-            return Err(ManifestProblem::new(
-                ManifestProblemKind::Schema,
+            return Err(schema_problem(
                 at,
                 "a language server's program can't have \"api\": true",
             ));
@@ -1733,27 +1657,6 @@ pub fn parse_manifest(text: &str, host_api: i64) -> Result<Manifest, ManifestPro
     }
 
     Ok(m)
-}
-
-/// Parses a plugin manifest and refuses it if its `"hikari"` minimum version exceeds `app_version`.
-pub fn parse_manifest_for_app(
-    text: &str,
-    host_api: i64,
-    app_version: &str,
-) -> Result<Manifest, ManifestProblem> {
-    let manifest = parse_manifest(text, host_api)?;
-    if let Some(min_ver) = manifest.min_hikari
-        && !min_ver.satisfied_by(app_version)
-    {
-        return Err(ManifestProblem {
-            kind: ManifestProblemKind::NeedsNewerHikari,
-            at: "/hikari".into(),
-            detail: format!("needs HikariSub {min_ver}"),
-            needed_api: 0,
-            needed_hikari: Some(min_ver),
-        });
-    }
-    Ok(manifest)
 }
 
 pub fn permission_increase(current: &Manifest, next: &Manifest) -> PermissionIncrease {

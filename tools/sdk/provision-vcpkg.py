@@ -38,7 +38,6 @@ EXPECTED_HEADERS = (
     "pcre2.h",
     "clipper2/clipper.h",
     "hunspell/hunspell.h",
-    "soundtouch/SoundTouch.h",
 )
 
 EXPECTED_LIBS: dict[str, dict[str, tuple[str, ...]]] = {
@@ -57,7 +56,6 @@ EXPECTED_LIBS: dict[str, dict[str, tuple[str, ...]]] = {
         "clipper2": ("libClipper2.a",),
         "mecab": ("libmecab.a",),
         "pcre2": ("libpcre2-8.a",),
-        "soundtouch": ("libSoundTouch.a",),
     },
     "windows": {
         "hikari-ffms2": ("hikari-ffms2.lib",),
@@ -73,7 +71,6 @@ EXPECTED_LIBS: dict[str, dict[str, tuple[str, ...]]] = {
         "clipper2": ("Clipper2.lib",),
         "mecab": ("mecab.lib",),
         "pcre2": ("pcre2-8-static.lib", "pcre2-8.lib"),
-        "soundtouch": ("SoundTouch.lib",),
     },
 }
 

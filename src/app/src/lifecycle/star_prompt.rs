@@ -9,6 +9,7 @@ use hikari_shell::{
     MediaSessionHandle, SettingsHandle, ToastButton, ToastHandle, ToastLevel, WorkspaceHandle,
     dialog_host_for, menu_is_open,
 };
+use hikari_telemetry::star_prompt::TICK_MS;
 use hikari_telemetry::{REPOSITORY_URL, StarPrompt, StarPromptConfig};
 
 use super::dialog_window::{self, tr};
@@ -37,7 +38,7 @@ pub(super) fn install(cx: &mut App) {
         }),
         ..StarPromptConfig::default()
     };
-    let tick = Duration::from_millis(config.tick_ms.unsigned_abs());
+    let tick = Duration::from_millis(TICK_MS.unsigned_abs());
     let mut prompt = StarPrompt::new(settings, config);
     if first_run(cx) {
         prompt.quiet_run();

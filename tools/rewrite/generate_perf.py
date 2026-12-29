@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate and check docs/rewrite/perf.md from tests/perf/*_perf.cpp (#1909)."""
+"""Check and refresh docs/rewrite/perf.md (#1909)."""
 from __future__ import annotations
 
 import argparse
@@ -8,12 +8,9 @@ import dataclasses
 import difflib
 import json
 import re
-import subprocess
 import sys
 import tomllib
 from pathlib import Path
-
-QT_BASELINE_REF = "qt-final"
 
 AREA_ORDER = [
     "Startup & Quit",
@@ -28,18 +25,6 @@ AREA_ORDER = [
     "API, AI & Crash Reports",
 ]
 
-MEMORY_WORKLOADS = {
-    "core.edit_session.history.50k",
-    "core.edit_session.history.50k_fonts",
-    "app.memory_cycle.G_V",
-    "blackbox.memory.first_frame",
-    "blackbox.memory.steady_idle",
-}
-
-MEMORY_METRIC_WORKLOADS = MEMORY_WORKLOADS | {
-    "backends.helper_framing.batch_500_mid_frame",
-}
-
 
 @dataclasses.dataclass(frozen=True)
 class PerfRow:
@@ -48,7 +33,6 @@ class PerfRow:
     metric: str
     kind: str
     source: str
-    target: str
 
 
 @dataclasses.dataclass(frozen=True)
@@ -264,13 +248,6 @@ BLACK_BOX_SPECS: tuple[BlackBoxSpec, ...] = (
     ),
 )
 
-_CPP_NOISE_RE = re.compile(
-    r"//[^\n]*"
-    r"|/\*[\s\S]*?\*/"
-    r'|R"([^\s()\\]{0,16})\([\s\S]*?\)\1"'
-    r"|'(?:\\.|[^'\\])*'"
-)
-
 _NUM_UNIT_RE = re.compile(
     r"^\s*(?:≤|<=|<)?\s*([0-9]+(?:\.[0-9]+)?)\s*(ns|µs|us|ms|s|KiB|MiB|GiB|B)\b"
 )
@@ -279,248 +256,35 @@ _BASELINE_START = "<!-- qt-final-baseline:start -->"
 _BASELINE_END = "<!-- qt-final-baseline:end -->"
 
 
-def strip_cpp_comments(src: str) -> str:
-    def _blank(m: re.Match[str]) -> str:
-        s = m.group(0)
-        if s.startswith("'") or s.startswith('R"'):
-            return s
-        return "\n" * s.count("\n") if "\n" in s else " " * len(s)
-
-    return _CPP_NOISE_RE.sub(_blank, src)
-
-
-def read_tree_files(repo_root: Path, git_ref: str | None) -> tuple[dict[str, str], list[str], str]:
-    """Return ({rel_path: content} for tests/perf/*_perf.cpp, spelling dict stems, tests/perf/CMakeLists.txt)."""
-    perf_dir = repo_root / "tests" / "perf"
-    if git_ref is None and not any(perf_dir.glob("*_perf.cpp")):
-        git_ref = QT_BASELINE_REF
-    if git_ref:
-        perf_paths = sorted(
-            p
-            for p in subprocess.check_output(
-                ["git", "-C", str(repo_root), "ls-tree", "-r", "--name-only", git_ref, "--", "tests/perf/"],
-                text=True,
-            ).splitlines()
-            if p.endswith("_perf.cpp")
-        )
-        perf_sources = {
-            p: subprocess.check_output(
-                ["git", "-C", str(repo_root), "show", f"{git_ref}:{p}"], text=True
-            )
-            for p in perf_paths
-        }
-        spelling_paths = subprocess.check_output(
-            ["git", "-C", str(repo_root), "ls-tree", "--name-only", git_ref, "--", "tests/fixtures/spelling/"],
-            text=True,
-        ).splitlines()
-        dict_stems = sorted(Path(p).stem for p in spelling_paths if p.endswith(".dic"))
-        cmake_txt = subprocess.check_output(
-            ["git", "-C", str(repo_root), "show", f"{git_ref}:tests/perf/CMakeLists.txt"], text=True
-        )
-        return perf_sources, dict_stems, cmake_txt
-
-    perf_sources = {
-        p.relative_to(repo_root).as_posix(): p.read_text(encoding="utf-8", errors="replace")
-        for p in sorted(perf_dir.glob("*_perf.cpp"))
-    }
-    spelling_dir = repo_root / "tests" / "fixtures" / "spelling"
-    dict_stems = sorted(p.stem for p in spelling_dir.glob("*.dic")) if spelling_dir.is_dir() else []
-    cmake_path = perf_dir / "CMakeLists.txt"
-    cmake_txt = cmake_path.read_text(encoding="utf-8", errors="replace") if cmake_path.exists() else ""
-    return perf_sources, dict_stems, cmake_txt
-
-
-def parse_cmake_targets(cmake_txt: str) -> tuple[dict[str, str], list[str]]:
-    """Map tests/perf/<file>.cpp -> CMake target name, plus scrub_perf modes."""
-    targets: dict[str, str] = {}
-    for m in re.finditer(r"add_executable\(\s*(\w+)\s+([^\s)]+\.cpp)", cmake_txt):
-        targets[f"tests/perf/{Path(m.group(2)).name}"] = m.group(1)
-    scrub_modes: list[str] = []
-    sm = re.search(r"foreach\(\s*mode\s+([^)]+)\)", cmake_txt)
-    if sm:
-        scrub_modes = sm.group(1).split()
-    return targets, scrub_modes
-
-
-def _line_no(text: str, pos: int) -> int:
-    return text[:pos].count("\n") + 1
-
-
-def _parse_int_list(raw: str) -> list[int]:
-    return [int(tok.replace("'", "")) for tok in re.findall(r"\d[\d']*", raw)]
-
-
-def extract_workloads_from_cpp(
-    rel_path: str, raw_src: str, dict_stems: list[str], scrub_modes: list[str]
-) -> list[tuple[str, int]]:
-    """Extract (workload_name, 1-based line) pairs from one tests/perf/*_perf.cpp file."""
-    src = strip_cpp_comments(raw_src)
-    found: list[tuple[str, int]] = []
-    seen: set[str] = set()
-
-    def add(name: str, line: int) -> None:
-        if name and name not in seen:
-            seen.add(name)
-            found.append((name, line))
-
-    direct_patterns = [
-        re.compile(r'\bperf::run\s*\(\s*\{\s*"([a-z][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9_]+)+)"\s*,'),
-        re.compile(r'\b(?:BenchmarkResult|FreshResult)\s+\w+\s*\{\s*"([a-z][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9_]+)+)"\s*,'),
-        re.compile(r'\.\s*name\s*=\s*"([a-z][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9_]+)+)"\s*;'),
-        re.compile(
-            r'\.\s*name\s*=\s*[^;]*\?\s*"([a-z][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9_]+)+)"\s*:\s*"([a-z][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9_]+)+)"\s*;'
-        ),
-        re.compile(
-            r'\b(?:once|benchTranslate|benchAgentDiscovery|guiBlocked|timeCommits|residentHistory)\s*\(\s*"([a-z][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9_]+)+)"\s*,'
-        ),
-        re.compile(r'\bkeystrokes\s*\([^,]+,\s*"([a-z][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9_]+)+)"\s*,'),
-    ]
-    matches: list[tuple[int, str, int]] = []
-    for pat in direct_patterns:
-        for m in pat.finditer(src):
-            line = _line_no(src, m.start())
-            for g in m.groups():
-                if g:
-                    matches.append((m.start(), g, line))
-
-    for m in re.finditer(r'std::string\("([a-z][a-z0-9_.]+)"\)\s*\+\s*(\w+)\.name', src):
-        prefix = m.group(1)
-        line = _line_no(src, m.start())
-        for sm in re.finditer(r'Size\s*\{\s*"([a-z0-9_.]+)"', src):
-            matches.append((m.start(), prefix + sm.group(1), line))
-
-    for m in re.finditer(r'std::string\("([a-z][a-z0-9_.]+)"\)\s*\+\s*name\b', src):
-        prefix = m.group(1)
-        line = _line_no(src, m.start())
-        for pm in re.finditer(r'std::pair\s*\{\s*"([a-z0-9_]+)"', src):
-            matches.append((m.start(), prefix + pm.group(1), line))
-
-    for m in re.finditer(
-        r'"([a-z][a-z0-9_.]+\.)"\s*\+\s*std::to_string\(\s*lines\s*/\s*1000\s*\)\s*\+\s*"k"', src
-    ):
-        prefix = m.group(1)
-        line = _line_no(src, m.start())
-        lm = re.search(r"for\s*\(\s*const\s+int\s+lines\s*:\s*\{([^}]+)\}\s*\)", src)
-        if lm:
-            for n in _parse_int_list(lm.group(1)):
-                matches.append((m.start(), f"{prefix}{n // 1000}k", line))
-
-    for m in re.finditer(
-        r'"([a-z][a-z0-9_.]+\.)"\s*\+\s*tool\s*\+\s*"\."\s*\+\s*std::to_string\(\s*hz\s*\)\s*\+\s*"hz"', src
-    ):
-        prefix = m.group(1)
-        line = _line_no(src, m.start())
-        tools = re.findall(r'Family::\w+\s*,\s*"([a-z0-9_]+)"', src)
-        rm = re.search(r"kRates\s*\[\s*\]\s*=\s*\{([^\n;]+)\};", src)
-        rates = [int(r.replace("'", "")) for r in re.findall(r"\{\s*(\d[\d']*)\s*,", rm.group(1))] if rm else []
-        for t in tools:
-            for hz in rates:
-                matches.append((m.start(), f"{prefix}{t}.{hz}hz", line))
-
-    for m in re.finditer(r'"([a-z][a-z0-9_.]+\_)"\s*\+\s*std::string\(\s*mode\s*\)', src):
-        prefix = m.group(1)
-        line = _line_no(src, m.start())
-        modes = scrub_modes or re.findall(r'mode\s*!=\s*"([a-z0-9_]+)"', src)
-        for mode in modes:
-            matches.append((m.start(), prefix + mode, line))
-
-    for m in re.finditer(r'"(spelling\.load\.)"\s*\+\s*fs::path\(\s*symbol\s*\)\.string\(\)', src):
-        prefix = m.group(1)
-        line = _line_no(src, m.start())
-        for stem in dict_stems:
-            matches.append((m.start(), prefix + stem, line))
-
-    for m in re.finditer(r'const\s+std::string\s+name\s*=\s*"([a-z][a-z0-9_]*(?:\.[a-z0-9_]+)+)"', src):
-        matches.append((m.start(), m.group(1), _line_no(src, m.start())))
-
-    matches.sort(key=lambda item: (item[0], item[2]))
-    for _, name, line in matches:
-        add(name, line)
-    return found
-
-
-def classify_area(workload: str) -> str:
-    if workload in MEMORY_WORKLOADS:
-        return "Memory (Resident & Cycle)"
-    if workload.startswith(("app.startup.", "app.quit.")):
-        return "Startup & Quit"
-    if workload.startswith(("app.open.", "core.", "application.keyframes.")):
-        return "Open, Save & Core Editing"
-    if workload.startswith(("ui.", "app.editor.", "app.live_edit.", "app.tab_switch.")):
-        return "Grid, Editor, Tabs & Undo"
-    if workload.startswith(("application.shift_times.", "application.resample.")):
-        return "Search, Replace, Timing Tools & Export"
-    if workload.startswith((
-        "subtitles.", "application.video.", "application.overlay.",
-        "backends.video.", "backends.overlay.", "backends.helper_framing.",
-        "backends.media.", "app.overlay_drag.",
-    )):
-        return "Video, Subtitles & Overlays"
-    if workload.startswith(("lualib.", "fx.")):
-        return "Automation, Lua & Karaoke FX"
-    if workload.startswith("spelling."):
-        return "Spelling"
-    return "API, AI & Crash Reports"
-
-
-def infer_metric(workload: str, rel_path: str) -> tuple[str, str]:
-    if workload in MEMORY_METRIC_WORKLOADS:
-        return "memory (MiB)", "memory"
-    if rel_path.endswith(("app_perf.cpp", "shell_perf.cpp", "spelling_perf.cpp", "overlay_zoom_perf.cpp")):
-        if workload == "spelling.cached_line":
-            return "time (p95 µs)", "time"
-        if workload.startswith("app.overlay_drag."):
-            return "time (frame/idle ms)", "time"
-        return "time (p95 ms)", "time"
-    if rel_path.endswith("subtitle_perf.cpp"):
-        return "time (p95 ms)", "time"
-    return "time (p95 µs)", "time"
-
-
-def collect_all(repo_root: Path, git_ref: str | None = None) -> tuple[list[PerfRow], int, int]:
-    perf_sources, dict_stems, cmake_txt = read_tree_files(repo_root, git_ref)
-    targets, scrub_modes = parse_cmake_targets(cmake_txt)
+def load_qt_final_rows(perf_path: Path) -> list[PerfRow]:
+    if not perf_path.exists():
+        return []
+    row_re = re.compile(r"^\|\s*`([^`]+)`\s*\|\s*([^|]*?)\s*\|\s*`(tests/perf/[^`]+)`\s*\|")
     rows: list[PerfRow] = []
-    seen: set[str] = set()
-    cpp_count = 0
+    area = ""
+    for line in perf_path.read_text(encoding="utf-8").splitlines():
+        if line.startswith("## "):
+            area = line[3:].strip()
+        elif area in AREA_ORDER and (m := row_re.match(line)):
+            workload, metric, source = m.groups()
+            kind = "memory" if metric.startswith("memory") else "time"
+            rows.append(PerfRow(area=area, workload=workload, metric=metric, kind=kind, source=source))
+    return rows
 
-    for rel_path, src in sorted(perf_sources.items()):
-        target = targets.get(rel_path, Path(rel_path).stem)
-        for wl, line in extract_workloads_from_cpp(rel_path, src, dict_stems, scrub_modes):
-            if wl in seen:
-                continue
-            seen.add(wl)
-            metric, kind = infer_metric(wl, rel_path)
-            rows.append(
-                PerfRow(
-                    area=classify_area(wl),
-                    workload=wl,
-                    metric=metric,
-                    kind=kind,
-                    source=f"{rel_path}:{line}",
-                    target=target,
-                )
-            )
-            cpp_count += 1
 
-    blackbox_count = 0
-    for spec in BLACK_BOX_SPECS:
-        if spec.workload in seen:
-            continue
-        seen.add(spec.workload)
-        rows.append(
-            PerfRow(
-                area=spec.area,
-                workload=spec.workload,
-                metric=spec.metric,
-                kind=spec.kind,
-                source="black-box (#1909)",
-                target="hikarisub",
-            )
+def collect_all(perf_path: Path) -> tuple[list[PerfRow], int, int]:
+    qt_final = load_qt_final_rows(perf_path)
+    black_box = [
+        PerfRow(
+            area=spec.area,
+            workload=spec.workload,
+            metric=spec.metric,
+            kind=spec.kind,
+            source="black-box (#1909)",
         )
-        blackbox_count += 1
-
-    return rows, cpp_count, blackbox_count
+        for spec in BLACK_BOX_SPECS
+    ]
+    return qt_final + black_box, len(qt_final), len(black_box)
 
 
 def parse_numeric_value(cell: str) -> tuple[float, str] | None:
@@ -684,9 +448,9 @@ def render_markdown(
         "",
         "Release gate for beta.7 (owner 2026-12-11, #1909, tracker #1886): every user-visible operation in the Rust GPUI app must take at most half the time of `qt-final` on the same host (aim: a third), with peak and steady resident memory no higher than `qt-final`, while preserving full parity.",
         "",
-        "Generated by `python3 tools/rewrite/generate_perf.py`, which reads the C++ workloads from the `qt-final` tag. Re-running preserves filled `Qt baseline`, `Rust result`, `Status`, and the `qt-final` build metadata block, and recomputes `Floor` and `Aim` automatically from numeric `Qt baseline` values. Verify zero drift with `--check` and check gate completion with `--gate`.",
+        "Generated by `python3 tools/rewrite/generate_perf.py`, which keeps the workload, metric and source of the `qt-final` rows below as they are. Re-running preserves filled `Qt baseline`, `Rust result`, `Status`, and the `qt-final` build metadata block, and recomputes `Floor` and `Aim` automatically from numeric `Qt baseline` values. Verify zero drift with `--check` and check gate completion with `--gate`.",
         "",
-        f"- **Workloads:** {len(rows)} ({cpp_count} from 20 `tests/perf/*_perf.cpp` suites, {blackbox_count} black-box rows for #1909 operations with no C++ workload).",
+        f"- **Workloads:** {len(rows)} ({cpp_count} from the 20 C++ perf suites of the `qt-final` tag, {blackbox_count} black-box rows for #1909 operations with no C++ workload).",
         "- **Build:** Rust rows are captured from `cargo build --profile dist --bin hikarisub`, the profile packages ship (owner 2026-12-14); Quiet Window 8 and earlier Rust rows used `--release`. `qt-final` baselines are unchanged.",
         "- **Floor / Aim rules:** time rows require `Rust <= 0.50 * Qt` (floor) and aim for `Rust <= 0.333 * Qt` (aim). Memory rows require `Rust <= 1.00 * Qt` (lower where possible).",
         "- **Status vocabulary:** `pass` (or `pass (aim)` / `pass (floor)`), `under floor: <reason>` (fails `--gate` until fixed or reviewed), `exception: <reason> (owner approved ...)` (allowed by `--gate`), `drop: <reason>` (owner-approved retired comparison such as `*_legacy_cpp`), or blank (open, fails `--gate`).",
@@ -881,7 +645,7 @@ def run_gate(perf_path: Path, exc_path: Path | None = None) -> int:
 
 
 def load_rust_results(paths: list[Path]) -> dict[str, tuple[float, str, str]]:
-    """Parse one or more JSON reports from hikari-perf-rust / hikari-perf-app.
+    """Parse one or more JSON reports from hikari-perf-rust or the blackbox scripts.
 
     Returns {workload: (primary_value, unit, formatted_cell)}.
     """
@@ -998,11 +762,6 @@ def main(argv: list[str] | None = None) -> int:
         help="Path to durable owner exception/drop TOML (default: perf-exceptions.toml next to --output).",
     )
     parser.add_argument(
-        "--git-ref",
-        default=None,
-        help="Read tests/perf/*_perf.cpp from this git ref (default: the working tree, or qt-final when it has none).",
-    )
-    parser.add_argument(
         "--apply-rust",
         type=Path,
         action="append",
@@ -1038,12 +797,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.gate:
         return run_gate(perf_path, exc_path)
 
-    try:
-        rows, cpp_count, blackbox_count = collect_all(repo_root, args.git_ref)
-    except subprocess.CalledProcessError:
-        ref = args.git_ref or QT_BASELINE_REF
-        print(f"error: cannot read the C++ workloads from {ref}; fetch that ref first", file=sys.stderr)
-        return 1
+    rows, cpp_count, blackbox_count = collect_all(perf_path)
     existing, baseline_block = load_existing(perf_path)
     known = {r.workload for r in rows}
     exc_statuses, exc_errors = load_perf_exceptions(exc_path, known)
@@ -1126,7 +880,7 @@ def main(argv: list[str] | None = None) -> int:
             if len(diff) > 80:
                 print(f"... ({len(diff) - 80} more diff lines)", file=sys.stderr)
             return 1
-        print(f"OK: {perf_path.relative_to(repo_root)} matches tests/perf/ ({len(rows)} rows: {cpp_count} cpp, {blackbox_count} black-box)")
+        print(f"OK: {perf_path.relative_to(repo_root)} is up to date ({len(rows)} rows: {cpp_count} cpp, {blackbox_count} black-box)")
         return 0
 
     perf_path.parent.mkdir(parents=True, exist_ok=True)

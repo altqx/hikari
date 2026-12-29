@@ -47,50 +47,28 @@ fn output_engine_render_never_allocates() {
     let data: Vec<f32> = (0..(FRAMES * 2 * 3)).map(|i| 1.0 + i as f32).collect();
     engine.write(&data);
     let mut out = vec![0.0f32; FRAMES * 2];
+    let mut render = |stream: f64, output_underflow: bool| {
+        engine.render(
+            &mut out,
+            CallbackTiming {
+                dac_time: stream + 0.05,
+                stream_time: stream,
+                monotonic: stream,
+                output_underflow,
+            },
+        )
+    };
 
     ALLOCS.with(|n| n.set(0));
     COUNTING.with(|c| c.set(true));
 
     for i in 0..6 {
-        let s = 10.0 + (i as f64) * BUFFER;
-        engine.render(
-            &mut out,
-            CallbackTiming {
-                dac_time: s + 0.05,
-                stream_time: s,
-                monotonic: s,
-                output_underflow: false,
-            },
-        );
+        render(10.0 + f64::from(i) * BUFFER, false);
     }
-    engine.render(
-        &mut out,
-        CallbackTiming {
-            dac_time: 10.0 + 6.0 * BUFFER + 0.05,
-            stream_time: 10.0 + 6.0 * BUFFER,
-            monotonic: 10.0 + 6.0 * BUFFER,
-            output_underflow: true,
-        },
-    );
-    engine.render(
-        &mut out,
-        CallbackTiming {
-            dac_time: 15.0 + 7.0 * BUFFER + 0.05,
-            stream_time: 15.0 + 7.0 * BUFFER,
-            monotonic: 15.0 + 7.0 * BUFFER,
-            output_underflow: false,
-        },
-    );
+    render(10.0 + 6.0 * BUFFER, true);
+    render(15.0 + 7.0 * BUFFER, false);
     engine.inject_loss();
-    let continued = engine.render(
-        &mut out,
-        CallbackTiming {
-            dac_time: 15.0 + 8.0 * BUFFER + 0.05,
-            stream_time: 15.0 + 8.0 * BUFFER,
-            monotonic: 15.0 + 8.0 * BUFFER,
-            output_underflow: false,
-        },
-    );
+    let continued = render(15.0 + 8.0 * BUFFER, false);
 
     COUNTING.with(|c| c.set(false));
     let count = ALLOCS.with(Cell::get);

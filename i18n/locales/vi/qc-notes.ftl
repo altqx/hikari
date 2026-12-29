@@ -90,8 +90,6 @@ qc-notes-import-notes-file-f0b2023f = Nhập tệp ghi chú
 
 qc-notes-qc-notes-txt = Ghi chú QC (*.txt)
 
-qc-notes-all-files = Tất cả tệp (*)
-
 qc-notes-export-qc-notes = Xuất ghi chú QC
 
 qc-notes-exported-note-s = Đã xuất { $count } ghi chú.
@@ -183,8 +181,6 @@ qc-notes-line-has-characters-the-limit = Dòng { $arg1 } có { $arg2 } ký tự 
 qc-notes-line-s-the-limit-is = { $count } dòng (giới hạn: { $arg1 }).
 
 qc-notes-reading = Tốc độ đọc
-
-qc-notes-menu-item-disabled = { $arg1 } (tắt)
 
 qc-notes-notes-and-problems = Ghi chú và sự cố
 

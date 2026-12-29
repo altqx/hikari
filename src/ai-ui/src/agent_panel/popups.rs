@@ -86,10 +86,6 @@ pub(super) struct FullAccessDialogView {
 }
 
 impl FullAccessDialogView {
-    pub(super) fn dont_warn(&self) -> bool {
-        self.dont_warn
-    }
-
     pub(super) fn set_dont_warn(&mut self, checked: bool, cx: &mut Context<Self>) {
         self.dont_warn = checked;
         cx.notify();
@@ -181,10 +177,6 @@ pub(super) struct DeleteThreadDialogView {
 }
 
 impl DeleteThreadDialogView {
-    pub(super) fn thread_id(&self) -> &str {
-        &self.thread_id
-    }
-
     pub(super) fn confirm(&mut self, cx: &mut Context<Self>) {
         if self.committed {
             return;

@@ -18,14 +18,12 @@ use crate::panel::EditorPanel;
 const HEADER_TEXT_WIDTH: f32 = 340.0;
 const ROW_PADDING: f32 = 6.0;
 
-/// A grammar finding with the line text it was found in.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GrammarFix {
     pub checked: String,
     pub mark: GrammarMark,
 }
 
-/// The findings of the text being edited, at the bytes of the text its field shows.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ShownGrammar {
     role: EditorTextRole,
@@ -149,7 +147,6 @@ impl EditorPanel {
     }
 }
 
-/// The first row of the text menu on a grammar mark: what is wrong, and the group of its rule.
 struct GrammarHeader {
     message: SharedString,
     group: SharedString,

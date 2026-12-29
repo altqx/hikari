@@ -10,14 +10,6 @@ tabs-close-e51898a3 = Close { $arg1 }
 
 tabs-open-new-tab = Open new tab
 
-tabs-subtitles = Subtitles
-
-tabs-video = Video
-
-tabs-audio = Audio
-
-tabs-keyframes = Keyframes
-
 tabs-new-tab = New tab
 
 tabs-save = Save

@@ -445,7 +445,6 @@ source-control-left-has-changes = 已有未提交的變更
 source-control-left-has-unsaved-edits = 有尚未儲存的編輯
 source-control-left-failed = 無法取代
 
-source-control-accounts = 帳戶
 source-control-accounts-sites = Git 託管平台
 source-control-accounts-keywords = GitHub, GitLab, Codeberg, Forgejo, Gitea, 登入, 權杖
 source-control-accounts-about = 您在各 Git 託管平台的帳戶，用於複製、提取、推送與提取要求。權杖僅保存在系統密碼存放區中。

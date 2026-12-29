@@ -44,7 +44,6 @@ use crate::window_media::{
 const SCRUB_READ_FRAMES: i64 = 512;
 const MAX_PEAK_BUCKETS: usize = 65_536;
 
-/// The audio a shell window has open, and its dock.
 pub struct AppAudioHandle {
     pub shared: AudioPanelShared,
     pub path: Option<PathBuf>,
@@ -56,8 +55,6 @@ pub struct AppAudioHandle {
     dock: Option<(WeakEntity<DockWorkspace>, GpuiWindowId)>,
 }
 
-/// The settings that change the audio itself: its delay in milliseconds, and whether all of it
-/// is kept in memory.
 type ReadOptions = (i32, bool);
 
 impl AppAudioHandle {
@@ -86,14 +83,12 @@ impl AppAudioHandle {
 }
 
 struct AudioServices {
-    /// The active window's audio, for plugins.
     peaks: Arc<SharedAudioPeaks>,
     sources: AudioSources,
 }
 
 impl Global for AudioServices {}
 
-/// qt-final's `Indices` folder, shared by a video and its audio.
 pub fn index_files_in(cache: &Path) -> IndexFileOf {
     let folder = cache.join("Indices");
     Arc::new(move |media, track| {
@@ -101,7 +96,6 @@ pub fn index_files_in(cache: &Path) -> IndexFileOf {
     })
 }
 
-/// Registers [`AUDIO_PANEL_ID`] in `PanelRegistrationStore` and installs [`AppAudioHandle`].
 pub fn install_audio_wiring(cx: &mut App, peaks: Arc<SharedAudioPeaks>, sources: AudioSources) {
     let shared = AudioPanelShared::default();
     if cx.has_global::<PanelRegistrationStore>() {
@@ -136,14 +130,12 @@ pub(crate) fn add_window_audio(shared: AudioPanelShared, cx: &mut App) {
     crate::audio_player::add_window_sound(cx);
 }
 
-/// Makes the active window's audio the one plugins read.
 pub(crate) fn publish_window_audio(cx: &mut App) {
     let audio = loaded_audio(cx);
     publish_peaks(audio, cx);
     crate::audio_player::publish_window_sound(cx);
 }
 
-/// The active window's audio, for the API.
 pub(crate) fn shown_audio_peaks(cx: &App) -> Option<Arc<SharedAudioPeaks>> {
     cx.try_global::<AudioServices>()
         .map(|services| Arc::clone(&services.peaks))
@@ -198,7 +190,6 @@ fn run_in_audio_panel(
     true
 }
 
-/// The Video panel of a shell window, as that window's Audio panel moves and pauses it.
 struct WindowVideo(WindowId);
 
 impl WindowVideo {
@@ -249,7 +240,6 @@ impl AudioPanelVideo for WindowVideo {
     }
 }
 
-/// Keeps the Audio panels' video markers up with the video of their window.
 pub fn follow_shown_video(cx: &mut App) {
     cx.observe_new(|_: &mut VideoPanelView, _, cx| {
         cx.observe_self(mark_shown_video).detach();
@@ -269,7 +259,6 @@ pub fn follow_shown_video(cx: &mut App) {
     .detach();
 }
 
-/// Keeps the Audio panel's frame times and keyframes up with the open video.
 fn follow_window_timeline(cx: &mut App) {
     let window = media_window(cx);
     let Some(media) = window_session(cx) else {
@@ -321,7 +310,6 @@ fn copy_media_timeline(media: &Entity<MediaSessionEntity>, cx: &mut App) {
     }
 }
 
-/// Binds a weak reference to the main window's [`DockWorkspace`] so audio commands can show the panel.
 pub fn bind_audio_dock(dock: &Entity<DockWorkspace>, cx: &mut App) {
     let main_window = dock.read(cx).main_window_id();
     let Some(window) = shell_window_of(main_window, cx) else {
@@ -359,7 +347,6 @@ fn forget_audio_open(cx: &mut App) -> Option<AudioOpen> {
     window_state_mut::<AppAudioHandle>(cx)?.opening.take()
 }
 
-/// Drops an audio open that is still decoding.
 fn cancel_audio_open(cx: &mut App) {
     if forget_audio_open(cx).is_some() {
         dismiss_track_question(cx);
@@ -367,7 +354,6 @@ fn cancel_audio_open(cx: &mut App) {
     }
 }
 
-/// Unloads the open audio from the peaks port, media timeline and Audio panel.
 pub fn close_audio(cx: &mut App) {
     cancel_audio_open(cx);
     let Some(handle) = window_state_mut::<AppAudioHandle>(cx) else {
@@ -393,7 +379,6 @@ pub fn close_audio(cx: &mut App) {
     }
 }
 
-/// Fills `peaks`, the instance in `ServiceRegistry`, from now on.
 pub fn replace_audio_peaks(cx: &mut App, peaks: Arc<SharedAudioPeaks>) {
     if cx.has_global::<AudioServices>() {
         cx.global_mut::<AudioServices>().peaks = peaks;
@@ -439,7 +424,6 @@ fn audio_metadata(audio: &DisplayAudio) -> AudioMetadata {
     }
 }
 
-/// Reads all of `path`, then shows it in the Audio panel.
 pub fn open_audio_file(
     path: &Path,
     window: Option<&mut Window>,
@@ -486,8 +470,6 @@ fn modified(path: &Path) -> Option<SystemTime> {
     fs::metadata(path).and_then(|meta| meta.modified()).ok()
 }
 
-/// The same file as read to its end for another window, unless it or the settings that change it
-/// are different now.
 fn audio_of_another_window(path: &Path, cx: &App) -> Option<(Arc<DisplayAudio>, i32)> {
     let modified = Some(modified(path)?);
     let read_with = Some(read_options(cx));
@@ -501,8 +483,6 @@ fn audio_of_another_window(path: &Path, cx: &App) -> Option<(Arc<DisplayAudio>, 
         .find(|(audio, _)| audio.finished())
 }
 
-/// Closes the open audio and opens `path` in the main window's Audio panel, unless other audio is
-/// opened or closed meanwhile.
 pub(crate) fn open_audio_file_with_track_in_background(
     path: PathBuf,
     track: Option<i32>,
@@ -511,7 +491,6 @@ pub(crate) fn open_audio_file_with_track_in_background(
     decode_with_track_in_background(path, track, |_| {}, cx);
 }
 
-/// Opens the audio of a video. A video without audio leaves none open.
 pub(crate) fn open_audio_of_video(video: &Path, cx: &mut App) {
     let audio = audio_of_video(&video.to_string_lossy());
     let path = PathBuf::from(&audio);
@@ -541,7 +520,6 @@ fn remembered_track(path: &str, track: Option<i32>) -> TrackToOpen {
         .map_or(TrackToOpen::AskIfSeveral, TrackToOpen::Remembered)
 }
 
-/// Reads the open audio's track of `path` again, also when another window has it open.
 pub(crate) fn reload_audio_in_background(path: PathBuf, cx: &mut App) {
     let open = window_state::<AppAudioHandle>(cx);
     let from_video = open.is_some_and(|audio| audio.from_video);
@@ -552,7 +530,6 @@ pub(crate) fn reload_audio_in_background(path: PathBuf, cx: &mut App) {
     read_in_place(path, to_open, from_video, cx);
 }
 
-/// Switches the sound to another audio track of the shown video.
 pub(crate) fn open_audio_track_of_video(video: PathBuf, track: i32, cx: &mut App) {
     let video_str = video.to_string_lossy().into_owned();
     update_shown_media(cx, |media| {
@@ -570,7 +547,6 @@ pub(crate) fn loaded_audio_track(cx: &App) -> Option<i32> {
         .filter(|&track| track >= 0)
 }
 
-/// The audio track of `video` that is open or being read, if the open audio is this video's.
 pub(crate) fn track_of_video_audio(video: &Path, cx: &App) -> Option<i32> {
     let audio = window_state::<AppAudioHandle>(cx)?;
     let is_of_video = match audio.path.as_deref() {
@@ -580,7 +556,6 @@ pub(crate) fn track_of_video_audio(video: &Path, cx: &App) -> Option<i32> {
     audio.track.filter(|_| is_of_video)
 }
 
-/// Reads audio again and keeps the Audio panel where it is.
 fn read_in_place(path: PathBuf, track: TrackToOpen, from_video: bool, cx: &mut App) {
     let place = window_audio_panel(cx).map(|panel| panel.read(cx).view_state().position_sample());
     show_when_read(path, track, None, from_video, |_| {}, cx);
@@ -800,8 +775,6 @@ pub(crate) fn has_audio(cx: &App) -> bool {
     loaded_audio(cx).is_some()
 }
 
-/// Registers L4 audio commands (`audio.open`, `audio.info`, `audio.peaks`, `audio.set_spectrum`,
-/// `audio.scroll_zoom`, `audio.scrub`, `audio.play_line`, `audio.stop`) in `CommandRegistry`.
 pub fn register_app_audio_commands(cx: &mut App) {
     if !cx.has_global::<CommandRegistry>() {
         return;

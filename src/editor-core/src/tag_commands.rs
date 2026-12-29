@@ -770,16 +770,6 @@ pub fn insert_tag_button_text(mut state: EditorText, insert: &[u16]) -> EditorTe
     state
 }
 
-/// Inserts plain text at UTF-16 offset `from` (clamped to length), stepping out of an override block if needed.
-pub fn insert_tag_button_text_at(mut text: Vec<u16>, from: isize, insert: &[u16]) -> Vec<u16> {
-    let mut pos = plain_insert_position(&text, from);
-    if pos >= text.len() as isize {
-        pos = text.len() as isize;
-    }
-    text.splice(pos as usize..pos as usize, insert.iter().copied());
-    text
-}
-
 /// Applies inline formatting markup in SRT or MicroDVD; TMPlayer and MPL2 are unchanged.
 pub fn put_in_non_ass(
     state: EditorText,

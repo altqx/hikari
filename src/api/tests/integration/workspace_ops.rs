@@ -159,23 +159,15 @@ impl DocumentHost for MultiDocHost {
 }
 
 struct MockWorkspace {
-    active: Option<DocumentId>,
     open_ids: Vec<DocumentId>,
-    opened_files: Vec<PathBuf>,
 }
 
 impl WorkspaceHost for MockWorkspace {
     fn activate_document(&mut self, document: DocumentId) -> bool {
-        if self.open_ids.contains(&document) {
-            self.active = Some(document);
-            true
-        } else {
-            false
-        }
+        self.open_ids.contains(&document)
     }
 
     fn open_file(&mut self, path: &Path) -> OpenDocumentOutcome {
-        self.opened_files.push(path.to_path_buf());
         OpenDocumentOutcome::Queued {
             path: path.to_string_lossy().into_owned(),
         }
@@ -572,9 +564,7 @@ fn project_open_document_enforces_confinement_symlink_refusal_and_extension_allo
     let mut docs = MultiDocHost::new();
     let id1 = docs.add_ass("ep01.ass", Some(&ep1), SAMPLE_ASS);
     let mut mock_ws = MockWorkspace {
-        active: Some(id1),
         open_ids: vec![id1],
-        opened_files: Vec::new(),
     };
     let project_host = StaticProjectHost {
         root: ws.project.clone(),

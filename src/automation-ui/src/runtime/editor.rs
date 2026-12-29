@@ -39,7 +39,6 @@ fn script_editor(cx: &App) -> Option<String> {
     (!editor.is_empty()).then(|| editor.to_owned())
 }
 
-/// Opens `path` in the editor that is set, or gives it back when there is none to open it in.
 pub(crate) fn edit_in_set_editor(path: String, cx: &mut App) -> Option<String> {
     match script_editor(cx) {
         Some(editor) => {
@@ -88,7 +87,6 @@ fn choose_editor(path: String, cx: &mut App) {
         prompt_ftl: Cow::Borrowed(EDITOR_PROMPT),
         filters,
         multiple: false,
-        initial_dir: None,
     };
     let prompt = tr(cx, EDITOR_PROMPT).into();
     let chosen = move |outcome, cx: &mut App| {

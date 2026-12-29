@@ -60,7 +60,6 @@ impl LuaPermission {
     }
 }
 
-/// The Lines of `template` as the templater runs them.
 pub(crate) fn lines_to_run(template: &TemplateBlock) -> Vec<Line> {
     let mut lines = template.aegisub_subtitle_lines();
     if template.kind == TemplateKind::Code {
@@ -77,8 +76,6 @@ fn fills_in_names(line: &Line) -> bool {
     has(b"$style") || has(b"$actor")
 }
 
-/// The texts that `$style` and `$actor` stand for. They are filled in before a template's `!code!`
-/// is looked for, so they can be a part of it.
 pub(crate) fn names_of(karaoke: &KaraokeBlock) -> [&str; 4] {
     [
         &karaoke.style,
@@ -115,7 +112,6 @@ fn template_lines<'a>(templates: &[&'a TemplateBlock]) -> Vec<(&'a str, Line)> {
     lines.collect()
 }
 
-/// The names of karaoke that the templates' `lines` can run as a part of their code.
 fn names_in_code<'a>(
     lines: &[(&str, Line)],
     karaoke: &[&'a KaraokeBlock],

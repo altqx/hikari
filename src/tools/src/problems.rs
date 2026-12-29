@@ -1,14 +1,10 @@
-use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use hikari_document::SubtitleDocument;
-use hikari_seams::{
-    EditorField, ProblemFix as SeamProblemFix, ProblemMarker, ProblemMarkersStore,
-    ProblemSeverity as SeamProblemSeverity,
-};
+use hikari_seams::{EditorField, ProblemSeverity as SeamProblemSeverity};
 use hikari_subtitle::{Line, LineId, Record, SectionKind};
 
-use crate::qc_notes::{QcNote, document_qc_notes, qc_note_line};
+use crate::qc_notes::{QcNote, document_qc_notes};
 
 const ID_PREFIX: &str = "p";
 const QC_KEY_PREFIX: &[u8] = b"Hikari QC ";
@@ -124,24 +120,6 @@ fn raw_qc_properties(document: &SubtitleDocument) -> Vec<(Vec<u8>, Vec<u8>)> {
         }
     }
     out
-}
-
-fn utf16_offset_to_utf8(bytes: &[u8], utf16: usize) -> Option<usize> {
-    let text = std::str::from_utf8(bytes).ok()?;
-    let mut units = 0usize;
-    if utf16 == 0 {
-        return Some(0);
-    }
-    for (byte_idx, ch) in text.char_indices() {
-        if units == utf16 {
-            return Some(byte_idx);
-        }
-        units += ch.len_utf16();
-        if units > utf16 {
-            return Some(byte_idx);
-        }
-    }
-    (units == utf16).then_some(text.len())
 }
 
 struct SourceBucket {
@@ -414,88 +392,6 @@ impl Problems {
         self.sources
             .get(source)
             .map_or("", |bucket| bucket.name.as_str())
-    }
-
-    /// Projects active problems and open QC notes for `document_id` into `store`.
-    pub fn project_into(
-        &self,
-        document_id: u64,
-        document: &SubtitleDocument,
-        document_revision: u64,
-        store: &mut ProblemMarkersStore,
-    ) {
-        let mut by_source: BTreeMap<String, Vec<ProblemMarker>> = BTreeMap::new();
-        for (source, bucket) in &self.sources {
-            let Some(sets) = bucket.documents.get(&document_id) else {
-                continue;
-            };
-            let entry = by_source.entry(source.clone()).or_default();
-            for list in sets.values() {
-                for held in list {
-                    let p = &held.problem;
-                    let byte_range = match (p.from, p.to) {
-                        (Some(from), Some(to)) => utf16_offset_to_utf8(&p.against, from)
-                            .zip(utf16_offset_to_utf8(&p.against, to))
-                            .map(|(a, b)| a..b),
-                        _ => None,
-                    };
-                    let fixes = p
-                        .fixes
-                        .iter()
-                        .map(|fix| SeamProblemFix {
-                            label: fix.title.clone(),
-                            replacement: fix
-                                .edits
-                                .first()
-                                .map(|e| e.insert.clone())
-                                .unwrap_or_default(),
-                        })
-                        .collect();
-                    entry.push(ProblemMarker {
-                        line: p.line,
-                        field: p.field.into(),
-                        byte_range,
-                        severity: p.severity.into(),
-                        code: Cow::Owned(p.code.clone()),
-                        message_ftl: Cow::Borrowed("problems-external"),
-                        fallback_text: p.message.clone(),
-                        source_name: None,
-                        fixes,
-                    });
-                }
-            }
-        }
-        for (source, markers) in by_source {
-            store.replace_source(source, markers, document_revision);
-        }
-        let open = self
-            .open_notes
-            .get(&document_id)
-            .cloned()
-            .unwrap_or_else(|| open_notes(document));
-        if open.is_empty() {
-            store.clear_source(QC_SOURCE, document_revision);
-        } else {
-            let lines: Vec<&Line> = document.lines().map(|l| &**l).collect();
-            let markers = open
-                .into_iter()
-                .filter_map(|note| {
-                    let line = qc_note_line(lines.iter().copied(), note.ms)?;
-                    Some(ProblemMarker {
-                        line,
-                        field: EditorField::Text,
-                        byte_range: None,
-                        severity: SeamProblemSeverity::Warning,
-                        code: Cow::Borrowed(QC_SOURCE),
-                        message_ftl: Cow::Borrowed("problems-qc-note"),
-                        fallback_text: String::from_utf8_lossy(&note.text).into_owned(),
-                        source_name: None,
-                        fixes: Vec::new(),
-                    })
-                })
-                .collect();
-            store.replace_source(QC_SOURCE, markers, document_revision);
-        }
     }
 
     fn held_count(&self, owner: &str, document: u64, source: &str, set: &str) -> usize {

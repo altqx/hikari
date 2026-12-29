@@ -54,8 +54,12 @@ mod view_close;
 pub(crate) use ass_conversion::{convert_for_save, video_frame_ms};
 #[cfg(test)]
 pub(crate) use autosave::{autosaved_texts, wait_for_autosaves};
+pub(crate) use autosave::{
+    discard as discard_autosave, document_saved, keep as keep_as_autosave, keeps_earlier_saves,
+    tell_not_kept,
+};
 pub(crate) use crash_window::ai_component_rolled_back;
-pub(crate) use dialog_window::{tr, tr_args};
+pub(crate) use dialog_window::{set_main_window as attach_main_window, tr, tr_args};
 #[cfg(test)]
 pub(crate) use file_menu::answer_review;
 #[cfg(test)]
@@ -67,7 +71,8 @@ pub(crate) use file_menu::{
 use help_dialogs::{AboutDialog, CreditsDialog};
 pub(crate) use open_video_question::ask_open_both;
 pub(crate) use resolution_question::{Answer, Sizes, ask_resolution};
-pub(crate) use saving::{save_active, tab_title};
+pub(crate) use saving::{apply_script_info_on_save as before_save, save_active, tab_title};
+pub(crate) use session::main_window_bounds;
 pub(crate) use still_saving::offer_to_save_elsewhere;
 pub(crate) use trust_question::ask_to_trust;
 #[cfg(windows)]
@@ -123,13 +128,11 @@ fn style_catalog_folder(cx: &App) -> PathBuf {
         )
 }
 
-/// The User folder's personal mux presets.
 pub(crate) fn mux_preset_folder(cx: &App) -> Option<PathBuf> {
     let user_folder = cx.try_global::<Lifecycle>()?.user_folder.as_deref()?;
     Some(user_folder.join("mux-presets"))
 }
 
-/// Whether What's new has release notes to show.
 pub(crate) fn has_release_notes(cx: &App) -> bool {
     updates(cx).is_some_and(|updates| !updates.read(cx).whats_new.releases.is_empty())
 }
@@ -304,7 +307,6 @@ pub(crate) fn quit(cx: &mut App) {
     updates_ui::quit(cx);
 }
 
-/// Installs updates, help commands, the hang watchdog and crash reports, as qt-final's `runWindow` did.
 pub(crate) fn install(config: LifecycleConfig, cx: &mut App) {
     hss::install_lock_notices(cx);
     let watchdog = match (&config.user_folder, config.interactive) {
@@ -357,49 +359,9 @@ pub(crate) fn install(config: LifecycleConfig, cx: &mut App) {
     autosave::install(session_folder, cx);
 }
 
-pub(crate) fn before_save(id: hikari_document::DocumentId, cx: &mut App) {
-    saving::apply_script_info_on_save(id, cx);
-}
-
 #[cfg(test)]
 pub(crate) fn install_autosave(folder: &std::path::Path, cx: &mut App) {
     autosave::install(Some(folder), cx);
-}
-
-pub(crate) async fn keep_as_autosave(
-    id: hikari_document::DocumentId,
-    cx: &mut gpui::AsyncApp,
-) -> Option<u64> {
-    autosave::keep(id, cx).await
-}
-
-pub(crate) fn tell_not_kept(id: hikari_document::DocumentId, cx: &mut App) {
-    autosave::tell_not_kept(id, cx);
-}
-
-pub(crate) fn discard_autosave(id: hikari_document::DocumentId, cx: &mut App) {
-    autosave::discard(id, cx);
-}
-
-pub(crate) fn keeps_earlier_saves(cx: &App) -> bool {
-    autosave::keeps_earlier_saves(cx)
-}
-
-pub(crate) fn document_saved(
-    id: hikari_document::DocumentId,
-    destination: &std::path::Path,
-    previous: Option<Vec<u8>>,
-    cx: &mut App,
-) {
-    autosave::document_saved(id, destination, previous, cx);
-}
-
-pub(crate) fn main_window_bounds(cx: &App) -> Option<gpui::WindowBounds> {
-    session::main_window_bounds(cx)
-}
-
-pub(crate) fn attach_main_window(window: &mut Window, cx: &mut App) {
-    dialog_window::set_main_window(window, cx);
 }
 
 pub(crate) fn first_frame(cx: &mut App) {

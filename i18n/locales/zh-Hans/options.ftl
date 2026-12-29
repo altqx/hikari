@@ -417,8 +417,6 @@ options-open-video-from-the-context = 从右键菜单在全屏模式下打开视
 
 options-open-video-at-the-active = 在当前行时间点打开视频
 
-options-player = 播放器
-
 options-subtitles-on-video = 视频上的字幕
 
 options-preview-subtitles-at = 字幕预览分辨率
@@ -440,8 +438,6 @@ options-decoding = 解码
 options-decode-video-with-the-graphics-card = 使用显卡硬件解码视频
 
 options-plays-large-videos-more-smoothly-turn = 让高码率大视频播放更流畅。若出现画面异常或黑屏请关闭。下次打开视频时生效。
-
-options-applies-when-the-video-opens = 下次打开视频时生效。
 
 options-preferred-audio = 首选音轨
 
@@ -864,8 +860,6 @@ options-hikarisub-makes-each-request-over = HikariSub 仅允许通过 HTTPS 访�
 
 options-shortcuts-hotkeys-txt = 快捷键文件 (Hotkeys.txt)
 
-options-all-files = 所有文件 (*)
-
 options-import-legacy-shortcuts-a251f077 = 导入旧版快捷键
 
 options-vector-clip-smoothing = 矢量裁剪平滑度
@@ -921,13 +915,6 @@ options-blue = 蓝
 options-purple = 紫
 
 options-pink = 粉
-
-options-themes = 主题
-
-options-a-built-in-theme-could = 无法读取内置主题，已改用“深色”主题。
-
-# A plugin's spelling dictionary: %1 is its title, %2 the plugin's name.
-options-text-a99d9f30 = { $arg1 }（{ $arg2 }）
 
 options-put-dic-and-aff-files = 将 .dic 和 .aff 文件放入“Dictionary”文件夹
 
@@ -1317,8 +1304,6 @@ options-not-offered-hikarisub-can-t = 不可用：HikariSub 无法在此系统�
 options-on-windows-this-agent-runs = 在 Windows 上，此助手以受限权限运行。它仍可读取你的文件和部分其他应用的密码，但无法读取 HikariSub 的密钥。
 
 options-is-older-than-the-oldest-031309b8 = { $arg1 } 低于 HikariSub 支持的最低版本（{ $arg2 }）。请在终端中运行：
-
-options-command = 命令
 
 options-arguments = 参数
 
@@ -1725,8 +1710,6 @@ options-a-project-can-t-set-0a50e93a = 项目无法设置“{ $arg1 }”。
 options-project-toml-can-t-be = 无法写入 project.toml。
 
 options-keep-the-layout-when-splitting = 按卡拉OK 音节拆分时保持排版位置
-
-options-fit-video-panel-to-video = 使视频面板适应视频尺寸
 
 options-resize-the-video-panel-to-match = 自动调整视频面板大小以匹配视频宽高比。
 

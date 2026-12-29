@@ -93,8 +93,6 @@ impl FilePickerPort for OpenPickers {
     fn pick(&mut self, _: FilePickerRequest, reply: PickReply) {
         self.0.push(reply);
     }
-
-    fn withdraw(&mut self) {}
 }
 
 #[test]
@@ -346,37 +344,4 @@ fn automation_folders_a_user_script_replaces_the_shipped_one() {
             "C:\\P\\Autoload\\b.lua",
         ]
     );
-}
-
-#[test]
-fn automation_hotkeys_legacy_names_are_registry_aliases() {
-    assert_eq!(
-        alias_of_legacy_name("Script foo.lua-2"),
-        Some("foo.lua:2".into())
-    );
-    assert_eq!(
-        alias_of_legacy_name("Script my-macro.moon-0"),
-        Some("my-macro.moon:0".into())
-    );
-    assert_eq!(alias_of_legacy_name("Script foo.lua"), None);
-    assert_eq!(alias_of_legacy_name("Script foo.lua-x"), None);
-    assert_eq!(alias_of_legacy_name("GLOBAL_SAVE_SUBS G"), None);
-    assert_eq!(legacy_name_of("foo.lua", 2), "Script foo.lua-2");
-}
-
-#[test]
-fn automation_hotkeys_only_script_lines_are_read() {
-    let bindings = parse_legacy_script_hotkeys(
-        "[HikariSub 0.8.0.1200]\r\n\
-         GLOBAL_SAVE_SUBS G=Ctrl-S\r\n\
-         Script blur.lua-0=Ctrl-Shift-B\r\n\
-         Script broken=Ctrl-X\r\n\
-         Script karaoke.moon-3=F9\r\n",
-    );
-    assert_eq!(bindings.len(), 2);
-    assert_eq!(bindings[0].legacy_name, "Script blur.lua-0");
-    assert_eq!(bindings[0].keys, "Ctrl+Shift+B");
-    assert!(bindings[0].macro_name.is_empty());
-    assert_eq!(bindings[1].legacy_name, "Script karaoke.moon-3");
-    assert_eq!(bindings[1].keys, "F9");
 }

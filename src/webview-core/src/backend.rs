@@ -46,7 +46,6 @@ pub struct WebViewSnapshot {
 }
 
 impl WebViewSnapshot {
-    /// Validates snapshot dimensions and byte length against `MAX_SNAPSHOT_DIM` and `MAX_SNAPSHOT_BYTES`.
     pub fn new(width: u32, height: u32, bgra: Vec<u8>) -> Option<Self> {
         if width == 0 || height == 0 || width > MAX_SNAPSHOT_DIM || height > MAX_SNAPSHOT_DIM {
             return None;
@@ -102,14 +101,12 @@ pub type SnapshotDone = Box<dyn FnOnce(Option<WebViewSnapshot>, u64) + Send>;
 /// Live OS child web view instance owned by a panel view on the UI thread.
 pub trait WebViewHandle {
     fn set_bounds(&mut self, rect: LogicalRect) -> Result<(), String>;
-    fn set_visible(&mut self, visible: bool) -> Result<(), String>;
     fn park_offscreen(&mut self, rect: LogicalRect) -> Result<(), String>;
     /// Leaves these places of the page to the window behind it. They start at the page's corner.
     fn cut_out(&mut self, places: &[LogicalRect]) -> Result<(), String>;
     /// The app's display scale. Applies to the page's text now and to its place from then on.
     fn set_scale(&mut self, scale: f32) -> Result<(), String>;
     fn evaluate_script(&self, js: &str) -> Result<(), String>;
-    fn load_url(&self, url: &str) -> Result<(), String>;
     fn focus(&self) -> Result<(), String>;
     fn focus_parent(&self) -> Result<(), String>;
     /// Ends the text menu the page asked for with what the user chose, or `None` when they closed it.
@@ -183,16 +180,13 @@ pub struct FakeWebViewRecord {
     pub initial_url: String,
     pub init_script: String,
     pub bounds_history: Vec<LogicalRect>,
-    pub visible: bool,
     pub parked: bool,
     pub cut_out: Vec<LogicalRect>,
     pub scale: f32,
     pub scripts: Vec<String>,
-    pub loaded_urls: Vec<String>,
     pub focus_calls: u32,
     pub focus_parent_calls: u32,
     pub finished_text_menus: Vec<Option<PageTextCommand>>,
-    pub snapshot_calls: u32,
     pub closed: bool,
 }
 
@@ -201,17 +195,9 @@ pub struct FakeWebViewBackend {
     limits: LimitsProof,
     _proven: Option<LimitsToken>,
     https_scheme: bool,
-    fail_create: Mutex<Option<String>>,
-    next_snapshot: Mutex<Option<WebViewSnapshot>>,
     records: Mutex<Vec<Arc<Mutex<FakeWebViewRecord>>>>,
     ipc_emitters: Mutex<Vec<IpcCallback>>,
     menu_emitters: Mutex<Vec<TextMenuCallback>>,
-}
-
-impl Default for FakeWebViewBackend {
-    fn default() -> Self {
-        Self::new(false)
-    }
 }
 
 impl FakeWebViewBackend {
@@ -227,20 +213,10 @@ impl FakeWebViewBackend {
             limits: LimitsProof::default(),
             _proven: None,
             https_scheme,
-            fail_create: Mutex::default(),
-            next_snapshot: Mutex::default(),
             records: Mutex::default(),
             ipc_emitters: Mutex::default(),
             menu_emitters: Mutex::default(),
         }
-    }
-
-    pub fn set_create_error(&self, err: Option<String>) {
-        *self.fail_create.lock().expect("lock") = err;
-    }
-
-    pub fn set_next_snapshot(&self, snapshot: Option<WebViewSnapshot>) {
-        *self.next_snapshot.lock().expect("lock") = snapshot;
     }
 
     pub fn records(&self) -> Vec<Arc<Mutex<FakeWebViewRecord>>> {
@@ -264,7 +240,6 @@ impl FakeWebViewBackend {
 
 struct FakeWebViewHandle {
     record: Arc<Mutex<FakeWebViewRecord>>,
-    snapshot: Option<WebViewSnapshot>,
 }
 
 impl WebViewHandle for FakeWebViewHandle {
@@ -272,11 +247,6 @@ impl WebViewHandle for FakeWebViewHandle {
         let mut r = self.record.lock().expect("lock");
         r.parked = false;
         r.bounds_history.push(rect);
-        Ok(())
-    }
-
-    fn set_visible(&mut self, visible: bool) -> Result<(), String> {
-        self.record.lock().expect("lock").visible = visible;
         Ok(())
     }
 
@@ -306,15 +276,6 @@ impl WebViewHandle for FakeWebViewHandle {
         Ok(())
     }
 
-    fn load_url(&self, url: &str) -> Result<(), String> {
-        self.record
-            .lock()
-            .expect("lock")
-            .loaded_urls
-            .push(url.to_string());
-        Ok(())
-    }
-
     fn focus(&self) -> Result<(), String> {
         self.record.lock().expect("lock").focus_calls += 1;
         Ok(())
@@ -332,8 +293,7 @@ impl WebViewHandle for FakeWebViewHandle {
     }
 
     fn capture_snapshot(&self, _scale_factor: f32, done: SnapshotDone) {
-        self.record.lock().expect("lock").snapshot_calls += 1;
-        done(self.snapshot.clone(), 50);
+        done(None, 50);
     }
 
     fn close(&mut self) {
@@ -362,14 +322,10 @@ impl WebViewBackend for FakeWebViewBackend {
         config: WebViewCreateConfig,
         callbacks: WebViewCallbacks,
     ) -> Result<Box<dyn WebViewHandle>, String> {
-        if let Some(err) = self.fail_create.lock().expect("lock").clone() {
-            return Err(err);
-        }
         let record = Arc::new(Mutex::new(FakeWebViewRecord {
             initial_url: config.initial_url,
             init_script: config.init_script,
             bounds_history: vec![config.initial_bounds],
-            visible: true,
             ..Default::default()
         }));
         self.records.lock().expect("lock").push(Arc::clone(&record));
@@ -379,8 +335,7 @@ impl WebViewBackend for FakeWebViewBackend {
             .push(callbacks.on_ipc);
         let mut menu_emitters = self.menu_emitters.lock().expect("lock");
         menu_emitters.push(callbacks.on_text_menu);
-        let snapshot = self.next_snapshot.lock().expect("lock").clone();
-        Ok(Box::new(FakeWebViewHandle { record, snapshot }))
+        Ok(Box::new(FakeWebViewHandle { record }))
     }
 
     fn limits_proof(&self) -> &LimitsProof {

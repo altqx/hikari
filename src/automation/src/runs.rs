@@ -1,4 +1,3 @@
-use hikari_settings::{SettingType, SettingValue, Settings, SettingsStorage, convert, ids};
 use std::collections::VecDeque;
 use std::fs;
 use std::io::{self, Write};
@@ -77,15 +76,6 @@ impl RunLineLevel {
             _ => Self::Unlevelled,
         }
     }
-
-    pub fn as_raw(self) -> i32 {
-        match self {
-            Self::Debug(n) => n,
-            Self::Unlevelled => Self::NO_LEVEL,
-            Self::HostError => Self::HOST_ERROR,
-            Self::HostInfo => Self::HOST_INFO,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -120,14 +110,6 @@ pub struct RunCutNotes {
     pub message: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LinesDelta {
-    pub run_id: i32,
-    pub first: usize,
-    pub last: usize,
-    pub changed: Option<usize>,
-}
-
 fn truncate_chars(text: &str, max_chars: usize) -> String {
     text.chars().take(max_chars).collect()
 }
@@ -151,7 +133,6 @@ pub struct AutomationRuns {
     next_id: i32,
     clock: Box<dyn FnMut() -> i64>,
     wall_clock: Box<dyn FnMut() -> RunTimestamp>,
-    removed_ids: Vec<i32>,
     cut_notes: RunCutNotes,
 }
 
@@ -175,7 +156,6 @@ impl AutomationRuns {
             next_id: 1,
             clock: Box::new(move || i64::try_from(made.elapsed().as_millis()).unwrap_or(i64::MAX)),
             wall_clock: Box::new(RunTimestamp::now),
-            removed_ids: Vec::new(),
             cut_notes: RunCutNotes::default(),
         }
     }
@@ -190,10 +170,6 @@ impl AutomationRuns {
 
     pub fn set_cut_notes(&mut self, notes: RunCutNotes) {
         self.cut_notes = notes;
-    }
-
-    pub fn take_removed_ids(&mut self) -> Vec<i32> {
-        std::mem::take(&mut self.removed_ids)
     }
 
     pub fn count(&self) -> usize {
@@ -220,17 +196,12 @@ impl AutomationRuns {
         self.runs.get(row)
     }
 
-    pub fn document_of(&self, id: i32) -> String {
-        self.run(id).map(|r| r.document.clone()).unwrap_or_default()
-    }
-
     pub fn begin(&mut self, macro_name: &str, script: &str, document: &str) -> i32 {
         while self.runs.len() >= Self::KEPT {
             let Some(row) = self.runs.iter().rposition(|r| r.duration_ms.is_some()) else {
                 break;
             };
-            let removed = self.runs.remove(row).unwrap();
-            self.removed_ids.push(removed.id);
+            self.runs.remove(row);
         }
         let id = self.next_id;
         self.next_id += 1;
@@ -256,21 +227,23 @@ impl AutomationRuns {
         id
     }
 
-    pub fn append(&mut self, id: i32, text: &str, level: RunLineLevel) -> Option<LinesDelta> {
+    pub fn append(&mut self, id: i32, text: &str, level: RunLineLevel) -> bool {
         if text.is_empty() {
-            return None;
+            return false;
         }
         let now = (self.clock)();
-        let run = self.runs.iter_mut().find(|run| run.id == id)?;
+        let Some(run) = self.runs.iter_mut().find(|run| run.id == id) else {
+            return false;
+        };
         if run.full {
-            return None;
+            return false;
         }
         let level = match level {
             RunLineLevel::Debug(n) => RunLineLevel::Debug(n.max(0)),
             other => other,
         };
         let at = now - run.started_at_ms;
-        let mut changed = None;
+        let mut continued = false;
         let first = run.lines.len();
         let mut rest = text;
         let mut at_start = true;
@@ -292,7 +265,7 @@ impl AutomationRuns {
             if at_start && run.open && !run.lines.is_empty() {
                 let last_idx = run.lines.len() - 1;
                 run.lines[last_idx].text.push_str(piece);
-                changed = Some(last_idx);
+                continued = true;
             } else {
                 run.lines.push(AutomationRunLine {
                     level,
@@ -318,26 +291,18 @@ impl AutomationRuns {
             });
             run.open = false;
         }
-        if run.lines.len() > first || changed.is_some() {
-            Some(LinesDelta {
-                run_id: id,
-                first,
-                last: run.lines.len().saturating_sub(1),
-                changed,
-            })
-        } else {
-            None
-        }
+        continued || run.lines.len() > first
     }
 
-    pub fn note(&mut self, id: i32, text: &str, kind: RunLineLevel) -> Option<LinesDelta> {
+    pub fn note(&mut self, id: i32, text: &str, kind: RunLineLevel) {
         if text.is_empty() {
-            return None;
+            return;
         }
         let now = (self.clock)();
-        let run = self.runs.iter_mut().find(|run| run.id == id)?;
+        let Some(run) = self.runs.iter_mut().find(|run| run.id == id) else {
+            return;
+        };
         let at = now - run.started_at_ms;
-        let first = run.lines.len();
         let trimmed = text.trim_end_matches('\n');
         let (body, _) = take_chars_prefix(trimmed, Self::MAX_CHARS);
         let mut cut = body.len() < trimmed.len();
@@ -373,12 +338,6 @@ impl AutomationRuns {
             });
         }
         run.open = false;
-        Some(LinesDelta {
-            run_id: id,
-            first,
-            last: run.lines.len().saturating_sub(1),
-            changed: None,
-        })
     }
 
     pub fn set_task(&mut self, id: i32, task: &str) {
@@ -418,7 +377,6 @@ impl AutomationRuns {
             }
             let r = self.runs.remove(i).unwrap();
             removed.push(r.id);
-            self.removed_ids.push(r.id);
         }
         removed
     }
@@ -539,33 +497,6 @@ impl AutomationRunLines {
         self.times
     }
 
-    /// Reads `automation.runLogTimes` from `settings` and updates timestamp display.
-    pub fn sync_from_settings<S: SettingsStorage>(&mut self, settings: &Settings<S>) {
-        self.times = settings.boolean(ids::AUTOMATION_RUN_LOG_TIMES);
-    }
-
-    /// Applies `automation.runLogTimes` when `id` matches; returns `true` when handled.
-    pub fn setting_changed<S: SettingsStorage>(
-        &mut self,
-        id: &str,
-        settings: &Settings<S>,
-    ) -> bool {
-        if id != ids::AUTOMATION_RUN_LOG_TIMES {
-            return false;
-        }
-        self.sync_from_settings(settings);
-        true
-    }
-
-    /// Applies a `SettingValue` delivered by `Hub::bind` for `automation.runLogTimes`.
-    pub fn apply_times_value(&mut self, value: &SettingValue) -> bool {
-        let SettingValue::Bool(on) = convert(value, SettingType::Bool) else {
-            return false;
-        };
-        self.times = on;
-        true
-    }
-
     pub fn count(&self) -> usize {
         self.shown.len()
     }
@@ -595,41 +526,6 @@ impl AutomationRunLines {
                     self.shown.push(idx);
                 }
             }
-        }
-    }
-
-    pub fn on_lines_added(&mut self, runs: &AutomationRuns, delta: LinesDelta) {
-        if delta.run_id != self.run_id {
-            return;
-        }
-        let Some(run) = runs.run(self.run_id) else {
-            return;
-        };
-        if let Some(changed) = delta.changed
-            && let Some(line) = run.lines.get(changed)
-        {
-            let takes = self.accepts(line);
-            if let Some(pos) = self.shown.iter().position(|&idx| idx == changed) {
-                if !takes {
-                    self.shown.remove(pos);
-                }
-            } else if takes {
-                self.shown.push(changed);
-            }
-        }
-        for i in delta.first..=delta.last {
-            if Some(i) != delta.changed
-                && let Some(line) = run.lines.get(i)
-                && self.accepts(line)
-            {
-                self.shown.push(i);
-            }
-        }
-    }
-
-    pub fn on_run_removed(&mut self, runs: &AutomationRuns, removed_id: i32) {
-        if removed_id == self.run_id {
-            self.rebuild(runs);
         }
     }
 
@@ -696,57 +592,5 @@ impl AutomationRunLines {
             })
             .collect();
         format!("{sanitized} {}.log", run.started.file_stamp())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use hikari_settings::{Defaults, Hub, MemoryStorage, WindowId, find_setting};
-    use std::cell::RefCell;
-    use std::rc::Rc;
-
-    #[test]
-    fn run_log_lines_syncs_automation_run_log_times_live_and_formats_output() {
-        let now = Rc::new(std::cell::Cell::new(1000_i64));
-        let now_ref = Rc::clone(&now);
-        let mut runs = AutomationRuns::new();
-        runs.set_clock(move || now_ref.get());
-        let id = runs.begin("Test", "m.lua", "");
-        now.set(2250);
-        runs.append(id, "hello", RunLineLevel::Unlevelled);
-
-        let mut settings = Settings::new(MemoryStorage::default());
-        let mut lines = AutomationRunLines::new();
-        lines.set_run(&runs, id);
-        lines.sync_from_settings(&settings);
-        assert!(!lines.times());
-        assert_eq!(lines.shown_text(&runs), "hello\n");
-
-        settings.set(ids::AUTOMATION_RUN_LOG_TIMES, true).unwrap();
-        assert!(lines.setting_changed(ids::AUTOMATION_RUN_LOG_TIMES, &settings));
-        assert!(lines.times());
-        assert_eq!(
-            lines.shown_text(&runs),
-            format!("{} hello\n", AutomationRuns::elapsed_text(1250))
-        );
-        assert!(!lines.setting_changed(ids::AUTOMATION_TRACE_LEVEL, &settings));
-
-        let lines_rc = Rc::new(RefCell::new(lines));
-        let mut hub = Hub::new(Defaults::default());
-        let w = WindowId(1);
-        hub.open_window(w, None, false);
-        let target = Rc::clone(&lines_rc);
-        hub.bind(
-            find_setting(ids::AUTOMATION_RUN_LOG_TIMES).unwrap(),
-            w,
-            move |val| {
-                target.borrow_mut().apply_times_value(val);
-            },
-        );
-        hub.set(ids::AUTOMATION_RUN_LOG_TIMES, true).unwrap();
-        assert!(lines_rc.borrow().times());
-        hub.reset(ids::AUTOMATION_RUN_LOG_TIMES);
-        assert!(!lines_rc.borrow().times());
     }
 }

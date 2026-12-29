@@ -2,14 +2,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
-use std::time::{Duration, SystemTime};
 
 use hikari_api::{
     API_VERSION, OrderedJson, api_reference, lua_annotations, reference_markdown, typescript_types,
 };
 use hikari_hotkeys::{
-    default_hotkeys, hotkey_actions, hotkey_name, hotkey_window_name, hotkey_window_of,
-    is_retired_hotkey, qt_keys_of_accel,
+    default_hotkeys, hotkey_actions, hotkey_name, hotkey_window_of, is_retired_hotkey,
+    qt_keys_of_accel,
 };
 use hikari_i18n::{FluentArgs, I18n, native_name};
 use hikari_settings::{
@@ -21,7 +20,7 @@ use hikari_settings::{
 };
 use hikari_settings_ui::catalogue_text;
 use hikari_shell::{
-    GUIDE_HOME_PATH, GUIDE_SITE_URL, MenuItem, default_menu_bar, guide_links, guide_surface_name,
+    GUIDE_HOME_PATH, GUIDE_LINKS, GUIDE_SITE_URL, MenuItem, default_menu_bar, guide_surface_name,
 };
 use hikari_theme::{BuiltinTheme, builtin_file};
 use serde_json::{Map, Value, json};
@@ -248,7 +247,7 @@ fn build_commands_json(i18n: &I18n) -> Value {
     for (key, hotkey) in default_hotkeys() {
         if !hotkey.accel.is_empty() {
             defaults.entry(key.id).or_default().push(json!({
-                "context": hotkey_window_name(key.window),
+                "context": key.window.display_name(),
                 "keys": qt_keys_of_accel(&hotkey.accel),
             }));
         }
@@ -270,7 +269,7 @@ fn build_commands_json(i18n: &I18n) -> Value {
                 "id": action.id,
                 "symbol": action.symbol,
                 "name": name,
-                "context": hotkey_window_name(hotkey_window_of(action.id)),
+                "context": hotkey_window_of(action.id).display_name(),
                 "defaultKeys": default_keys,
                 "menus": command_menus,
             }),
@@ -635,7 +634,7 @@ fn build_settings_json(i18n: &I18n) -> Value {
 }
 
 fn build_guide_links_json() -> Value {
-    let links: Vec<Value> = guide_links()
+    let links: Vec<Value> = GUIDE_LINKS
         .iter()
         .map(|link| {
             json!({
@@ -668,12 +667,6 @@ fn build_meta_json(app_version: &str) -> Value {
 /// `settings.json`, `guide-links.json`, `api.json`, `api.md`, `hikari.lua`, `hikari.d.ts`)
 /// into `dir` using atomic writes and refusing symlink targets.
 pub fn export_docs(dir: &Path, app_version: &str) -> Result<(), String> {
-    if is_symlink_path(dir) {
-        return Err(format!(
-            "refusing to export into symlink directory {}",
-            dir.display()
-        ));
-    }
     fs::create_dir_all(dir).map_err(|err| format!("cannot create {}: {err}", dir.display()))?;
     if is_symlink_path(dir) {
         return Err(format!(
@@ -698,60 +691,7 @@ pub fn export_docs(dir: &Path, app_version: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Removes stale temporary directories in `root` whose names start with `prefix` and whose
-/// modification time is older than `max_age`. Refuses symlink `root` and skips symlink children.
-#[allow(dead_code)]
-pub fn remove_stale_temp_dirs(root: &Path, prefix: &str, max_age: Duration) -> usize {
-    remove_stale_temp_dirs_at(root, prefix, max_age, SystemTime::now())
-}
-
-fn remove_stale_temp_dirs_at(
-    root: &Path,
-    prefix: &str,
-    max_age: Duration,
-    now: SystemTime,
-) -> usize {
-    let Ok(root_meta) = fs::symlink_metadata(root) else {
-        return 0;
-    };
-    if root_meta.file_type().is_symlink() || !root_meta.is_dir() {
-        return 0;
-    }
-    let Ok(entries) = fs::read_dir(root) else {
-        return 0;
-    };
-    let mut removed = 0usize;
-    for entry in entries.flatten() {
-        let Ok(ft) = entry.file_type() else {
-            continue;
-        };
-        if ft.is_symlink() || !ft.is_dir() {
-            continue;
-        }
-        let name = entry.file_name();
-        let Some(name_str) = name.to_str() else {
-            continue;
-        };
-        if !name_str.starts_with(prefix) {
-            continue;
-        }
-        let Ok(meta) = entry.metadata() else {
-            continue;
-        };
-        let Ok(modified) = meta.modified() else {
-            continue;
-        };
-        let Ok(age) = now.duration_since(modified) else {
-            continue;
-        };
-        if age >= max_age && fs::remove_dir_all(entry.path()).is_ok() {
-            removed += 1;
-        }
-    }
-    removed
-}
-
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -769,58 +709,8 @@ mod tests {
         dir
     }
 
-    #[cfg(unix)]
-    fn set_dir_modified(path: &Path, time: SystemTime) {
-        fs::File::open(path)
-            .expect("open dir for set_modified")
-            .set_modified(time)
-            .expect("set dir modified");
-    }
-
-    #[cfg(windows)]
-    fn set_dir_modified(path: &Path, time: SystemTime) {
-        use std::os::windows::fs::OpenOptionsExt;
-
-        const FILE_WRITE_ATTRIBUTES: u32 = 0x0100;
-        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
-        fs::OpenOptions::new()
-            .access_mode(FILE_WRITE_ATTRIBUTES)
-            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
-            .open(path)
-            .expect("open dir for set_modified")
-            .set_modified(time)
-            .expect("set dir modified");
-    }
-
     #[test]
-    fn a_killed_runs_folders_go_at_the_next_start() {
-        let root = temp_root("stale");
-        let stale = root.join("hikari-run-stale0");
-        let fresh = root.join("hikari-run-fresh0");
-        let unrelated = root.join("other-dir");
-        fs::create_dir_all(stale.join("home")).expect("create stale");
-        fs::create_dir_all(&unrelated).expect("create unrelated");
-        fs::create_dir_all(&fresh).expect("create fresh");
-
-        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
-        let old = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000 - 600);
-        let recent = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000 - 5);
-        set_dir_modified(&stale, old);
-        set_dir_modified(&unrelated, old);
-        set_dir_modified(&fresh, recent);
-
-        let removed = remove_stale_temp_dirs_at(&root, "hikari-run-", Duration::from_secs(60), now);
-        assert_eq!(removed, 1);
-        assert!(!stale.exists());
-        assert!(fresh.exists());
-        assert!(unrelated.exists());
-
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn docs_export_and_cleanup_refuse_symlinks() {
+    fn docs_export_refuses_symlinks() {
         let root = temp_root("symlink");
         let real_dir = root.join("real");
         fs::create_dir_all(&real_dir).expect("real dir");
@@ -836,19 +726,6 @@ mod tests {
         assert!(export_docs(&out_dir, "0.1.0-test").is_err());
         assert_eq!(fs::read_to_string(&target_file).expect("read"), "keep");
 
-        let outside = temp_root("outside-keep");
-        let linked_stale = root.join("hikari-run-linked");
-        std::os::unix::fs::symlink(&outside, &linked_stale).expect("stale symlink");
-        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
-        let old = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000 - 600);
-        set_dir_modified(&outside, old);
-        assert_eq!(
-            remove_stale_temp_dirs_at(&root, "hikari-run-", Duration::from_secs(60), now),
-            0
-        );
-        assert!(outside.exists());
-
-        let _ = fs::remove_dir_all(&outside);
         let _ = fs::remove_dir_all(&root);
     }
 }

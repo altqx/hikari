@@ -8,8 +8,8 @@ use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_shell::commit_pending_edits;
 
 use super::{
-    BASE_DIALOG_HEIGHT_PX, ExportConsent, ExportDialogEvent, ExportDialogView, ExportLineScope,
-    ExportReport, ExportWriteError, RunsOn, file_names, folder_text, kept_file_text, write_export,
+    ExportConsent, ExportDialogView, ExportLineScope, ExportReport, ExportWriteError, RunsOn,
+    file_names, folder_text, kept_file_text, write_export,
 };
 
 /// A file format that a plugin writes.
@@ -167,15 +167,11 @@ impl ExportDialogView {
         });
         self.report_list.show_from_start();
         self.report = ExportReport {
-            summary: text("export-saved-file", &[("arg1", name_of(&destination))], cx),
             nothing_lost_text: saved,
-            lines_written: exported.lines,
             nothing_lost: true,
             ..ExportReport::default()
         };
         self.reported = true;
-        self.dialog_height_px = BASE_DIALOG_HEIGHT_PX;
-        cx.emit(ExportDialogEvent::Exported(destination));
     }
 
     pub(super) fn show_write_error(

@@ -1,13 +1,3 @@
-tags-changed-line-s =
-    { $count ->
-        [0] 변경된 줄이 없습니다
-       *[other] { $count }줄을 변경했습니다
-    }
-
-tags-no-line-changes-9f5a60aa = 변경되는 줄이 없습니다.
-
-tags-remove-tags-d6876eb9 = 태그 제거…
-
 tags-remove-tags-a50d96fa = 태그 제거
 
 tags-colour = 색상

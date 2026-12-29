@@ -6,8 +6,6 @@ status-bar-lines-selected = 已選取 { $arg1 } 列
 
 status-bar-hidden = （已隱藏 { $arg1 }）
 
-status-bar-time-elapsed = 已耗時：{ $arg1 }
-
 status-bar-video-zoom = 影片縮放
 
 status-bar-video-duration = 影片長度

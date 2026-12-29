@@ -1,16 +1,10 @@
 #![forbid(unsafe_code)]
 
 use std::fs;
-use std::io::{Read, Write};
-use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::thread;
 
-use hikari_os_hooks::{
-    fetch_http_loopback_with_policy, is_protected_from_user, is_release_host_url,
-    stage_private_verified_copy,
-};
+use hikari_os_hooks::{is_protected_from_user, is_release_host_url, stage_private_verified_copy};
 use sha2::{Digest, Sha256};
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
@@ -112,7 +106,7 @@ fn the_users_own_folder_is_changeable() {
 }
 
 #[test]
-fn the_real_fetch_follows_only_allowed_hosts() {
+fn only_release_hosts_over_https_are_allowed() {
     assert!(is_release_host_url(
         "https://github.com/altqx/hikari/releases/download/v0.1.0/SHA256SUMS"
     ));
@@ -128,61 +122,6 @@ fn the_real_fetch_follows_only_allowed_hosts() {
     assert!(!is_release_host_url(
         "http://github.com/altqx/hikari/releases/download/v0.1.0/SHA256SUMS"
     ));
-
-    let target_listener = TcpListener::bind("127.0.0.1:0").expect("bind target");
-    let target_addr = target_listener.local_addr().unwrap();
-    let target_thread = thread::spawn(move || {
-        if let Ok((mut s, _)) = target_listener.accept() {
-            let mut req = [0u8; 512];
-            let _ = s.read(&mut req);
-            let body = b"deadbeef  HikariSub-0.0.1-windows-x64.zip\n";
-            let resp = format!(
-                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                body.len()
-            );
-            let _ = s.write_all(resp.as_bytes());
-            let _ = s.write_all(body);
-        }
-    });
-
-    let redirect_listener = TcpListener::bind("127.0.0.1:0").expect("bind redirect");
-    let redirect_addr = redirect_listener.local_addr().unwrap();
-    let target_url = format!("http://{target_addr}/SHA256SUMS");
-    let loc_copy = target_url.clone();
-    let redirect_thread = thread::spawn(move || {
-        for _ in 0..2 {
-            if let Ok((mut s, _)) = redirect_listener.accept() {
-                let mut req = [0u8; 512];
-                let _ = s.read(&mut req);
-                let resp = format!(
-                    "HTTP/1.1 302 Found\r\nLocation: {loc_copy}\r\nConnection: close\r\n\r\n"
-                );
-                let _ = s.write_all(resp.as_bytes());
-            }
-        }
-    });
-
-    let start_url = format!("http://{redirect_addr}/download/v0.0.1/SHA256SUMS");
-    let both_allowed = fetch_http_loopback_with_policy(
-        &start_url,
-        &|u| u.starts_with(&format!("http://{redirect_addr}/")) || u == target_url,
-        65_536,
-    )
-    .expect("allowed redirect succeeds");
-    assert!(String::from_utf8_lossy(&both_allowed).contains("HikariSub-0.0.1-windows-x64.zip"));
-
-    let blocked = fetch_http_loopback_with_policy(
-        &start_url,
-        &|u| u.starts_with(&format!("http://{redirect_addr}/")),
-        65_536,
-    );
-    assert!(blocked.is_none());
-
-    let denied_all = fetch_http_loopback_with_policy(&start_url, &|_| false, 65_536);
-    assert!(denied_all.is_none());
-
-    let _ = target_thread.join();
-    let _ = redirect_thread.join();
 }
 
 #[test]

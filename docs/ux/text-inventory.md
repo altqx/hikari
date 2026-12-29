@@ -20,7 +20,7 @@ This is every user-visible English string, checked against the [text style guide
 - an ellipsis that is missing because a command opens a dialog;
 - one name per thing.
 
-The naming list below comes from that reading, and from the menu inventory ([context-menus.md](context-menus.md), "Cross-menu inconsistencies").
+The naming list below comes from that reading, and from the menu inventory of [#557](https://github.com/altqx/hikari/issues/557).
 
 ## One thing, several names
 

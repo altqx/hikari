@@ -56,7 +56,6 @@ pub(crate) fn status_text(status: &ImportStatus, cx: &App) -> String {
     tr(id, cx)
 }
 
-/// `gap` is the space between the icon and `text`.
 pub(crate) fn problem_row(
     text: String,
     gap: f32,
@@ -88,7 +87,6 @@ pub(crate) fn problem_row(
         .into_any_element()
 }
 
-/// How files that aren't UTF-8 are read, while the chosen settings have such files.
 pub(crate) fn interpretation_row(review: &Entity<ImportReview>, cx: &App) -> Option<AnyElement> {
     let read = review.read(cx);
     if !read.shows_interpretation() {

@@ -2,8 +2,8 @@ use hikari_ass::{apply_frame_rate, load_ass, load_line_formats};
 use hikari_document::{DocumentSession, LineId, Selection, SubtitleDocument};
 use hikari_subtitle::{FrameRate, Provenance};
 use hikari_tools::{
-    LegacyTimebase, ShiftContext, ShiftFailure, ShiftPreview, ShiftProblem, ShiftTimesSettings,
-    TimingEdge, change_tag_times, nudge_edge_by_ms, plan_shift, shift_times,
+    LegacyTimebase, ShiftContext, ShiftFailure, ShiftOutcome, ShiftPreview, ShiftProblem,
+    ShiftTimesSettings, TimingEdge, change_tag_times, nudge_edge_by_ms, plan_shift, shift_times,
 };
 use std::collections::BTreeSet;
 
@@ -52,6 +52,19 @@ fn select_rows(session: &mut DocumentSession, rows: &[usize], active: usize) {
     });
 }
 
+fn shift(
+    session: &mut DocumentSession,
+    s: &ShiftTimesSettings,
+) -> Result<ShiftOutcome, ShiftFailure> {
+    shift_times(
+        session,
+        s,
+        &ShiftContext::default(),
+        None,
+        b"Shifting times",
+    )
+}
+
 #[test]
 fn all_lines_forward_and_backward_as_one_step() {
     let mut session = load_session(K_LINES);
@@ -60,14 +73,7 @@ fn all_lines_forward_and_backward_as_one_step() {
         ..Default::default()
     };
     let steps = session.history_size();
-    shift_times(
-        &mut session,
-        &s,
-        &ShiftContext::default(),
-        None,
-        b"Shifting times",
-    )
-    .unwrap();
+    shift(&mut session, &s).unwrap();
     assert_eq!(
         times(&session),
         vec![(2500, 3500), (4500, 5500), (6500, 7500)]
@@ -79,14 +85,7 @@ fn all_lines_forward_and_backward_as_one_step() {
     );
     s.forward = false;
     s.time_ms = 4000;
-    shift_times(
-        &mut session,
-        &s,
-        &ShiftContext::default(),
-        None,
-        b"Shifting times",
-    )
-    .unwrap();
+    shift(&mut session, &s).unwrap();
     assert_eq!(times(&session)[0], (0, 0));
     assert!(session.undo());
     assert!(session.undo());
@@ -127,42 +126,21 @@ fn which_lines_and_which_times() {
         which_lines: 1,
         ..Default::default()
     };
-    shift_times(
-        &mut session,
-        &s,
-        &ShiftContext::default(),
-        None,
-        b"Shifting times",
-    )
-    .unwrap();
+    shift(&mut session, &s).unwrap();
     assert_eq!(
         times(&session),
         vec![(1000, 2000), (3100, 4100), (5000, 6000)]
     );
     s.which_lines = 2;
     s.which_times = 1;
-    shift_times(
-        &mut session,
-        &s,
-        &ShiftContext::default(),
-        None,
-        b"Shifting times",
-    )
-    .unwrap();
+    shift(&mut session, &s).unwrap();
     assert_eq!(
         times(&session),
         vec![(1000, 2000), (3200, 4100), (5100, 6000)]
     );
     s.which_lines = 4;
     s.which_times = 2;
-    shift_times(
-        &mut session,
-        &s,
-        &ShiftContext::default(),
-        None,
-        b"Shifting times",
-    )
-    .unwrap();
+    shift(&mut session, &s).unwrap();
     assert_eq!(
         times(&session),
         vec![(1000, 2100), (3200, 4200), (5100, 6000)]
@@ -170,41 +148,20 @@ fn which_lines_and_which_times() {
     s.which_lines = 5;
     s.which_times = 0;
     s.styles = b"Default".to_vec();
-    shift_times(
-        &mut session,
-        &s,
-        &ShiftContext::default(),
-        None,
-        b"Shifting times",
-    )
-    .unwrap();
+    shift(&mut session, &s).unwrap();
     assert_eq!(
         times(&session),
         vec![(1100, 2200), (3200, 4200), (5200, 6100)]
     );
     s.styles.clear();
     assert_eq!(
-        shift_times(
-            &mut session,
-            &s,
-            &ShiftContext::default(),
-            None,
-            b"Shifting times"
-        )
-        .unwrap_err(),
+        shift(&mut session, &s).unwrap_err(),
         ShiftFailure::Problem(ShiftProblem::NoStylesChosen)
     );
     session.set_selection(Selection::default());
     s.which_lines = 1;
     assert_eq!(
-        shift_times(
-            &mut session,
-            &s,
-            &ShiftContext::default(),
-            None,
-            b"Shifting times"
-        )
-        .unwrap_err(),
+        shift(&mut session, &s).unwrap_err(),
         ShiftFailure::Problem(ShiftProblem::NoLinesSelected)
     );
 }
@@ -219,14 +176,7 @@ fn by_frames_on_the_timebase() {
         ..Default::default()
     };
     assert_eq!(
-        shift_times(
-            &mut session,
-            &s,
-            &ShiftContext::default(),
-            None,
-            b"Shifting times"
-        )
-        .unwrap_err(),
+        shift(&mut session, &s).unwrap_err(),
         ShiftFailure::Problem(ShiftProblem::NoExactTimebase)
     );
     let ctx = ShiftContext {
@@ -334,14 +284,7 @@ fn centering_without_a_timebase_is_skipped() {
         center_times: true,
         ..Default::default()
     };
-    let r = shift_times(
-        &mut session,
-        &s,
-        &ShiftContext::default(),
-        None,
-        b"Shifting times",
-    )
-    .unwrap();
+    let r = shift(&mut session, &s).unwrap();
     assert!(r.centering_skipped);
     assert_eq!(times(&session)[0], (1015, 2015));
 }

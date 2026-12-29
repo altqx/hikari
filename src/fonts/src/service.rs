@@ -8,7 +8,6 @@ use crate::sfnt::has_glyph;
 use crate::subset::SubsetNames;
 use crate::text_outline::FaceBytes;
 
-/// Error returned by a [`FontServicePort`] implementation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FontError {
     RendererUnavailable,
@@ -58,7 +57,6 @@ pub struct FontAttachment {
     pub bytes: Arc<[u8]>,
 }
 
-/// Resolution and collection environment supplied to [`FontServicePort`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FontServiceEnvironment {
     pub generation: u64,
@@ -80,7 +78,6 @@ impl Default for FontServiceEnvironment {
     }
 }
 
-/// Single font resolution probe request.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FontRequest {
     pub family: String,
@@ -89,7 +86,6 @@ pub struct FontRequest {
     pub text: String,
 }
 
-/// Face selected by the renderer for a request or script.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ResolvedFace {
     pub stage: SelectionStage,
@@ -113,7 +109,6 @@ pub struct ResolvedFace {
     pub coords: Vec<f64>,
 }
 
-/// Per-request resolution summary inside [`FontReport`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RequestReport {
     pub request: FontRequest,
@@ -124,29 +119,12 @@ pub struct RequestReport {
     pub missing_glyphs: Vec<u32>,
 }
 
-impl RequestReport {
-    pub fn captured(&self) -> bool {
-        self.requested_family_found
-            && !self.substituted
-            && !self.fallback_used
-            && self.missing_glyphs.is_empty()
-    }
-}
-
-/// Complete report returned by [`FontServicePort::resolve`].
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FontReport {
     pub generation: u64,
-    pub libass_version: String,
     pub provider: String,
     pub faces: Vec<ResolvedFace>,
     pub requests: Vec<RequestReport>,
-}
-
-impl FontReport {
-    pub fn complete(&self) -> bool {
-        self.requests.iter().all(RequestReport::captured)
-    }
 }
 
 /// The faces that the renderer falls back to for each of `characters` when it draws `family`.
@@ -224,7 +202,6 @@ pub struct CollectedFont {
     pub faces: Vec<i64>,
 }
 
-/// Renderer-backed collection result for one script.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FontCollection {
     pub generation: u64,
@@ -235,17 +212,7 @@ pub struct FontCollection {
     pub substituted_families: Vec<String>,
     pub missing_glyphs: Vec<u32>,
     pub fallback_glyphs: Vec<u32>,
-    pub frame_times_ms: Vec<i64>,
     pub frame_hashes: Vec<String>,
-}
-
-impl FontCollection {
-    pub fn complete(&self) -> bool {
-        self.missing_families.is_empty()
-            && self.substituted_families.is_empty()
-            && self.missing_glyphs.is_empty()
-            && self.fallback_glyphs.is_empty()
-    }
 }
 
 /// Result of re-rendering a script using only the collected fonts.
@@ -270,18 +237,6 @@ pub trait FontServicePort: Send + Sync {
 
     fn list_system_faces(&self, _progress: Option<FaceListProgress<'_>>) -> Vec<SystemFace> {
         self.system_faces()
-    }
-
-    fn picker_faces(&self, environment: &FontServiceEnvironment) -> Vec<SystemFace> {
-        let mut out = if environment.system_fonts {
-            self.system_faces()
-        } else {
-            Vec::new()
-        };
-        for font in &environment.external_fonts {
-            out.extend(crate::sfnt::external_faces(font));
-        }
-        out
     }
 
     fn faces_cover(

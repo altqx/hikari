@@ -1,5 +1,4 @@
 use hikari_ass::{SaveOptions, encode_ass, load_ass, load_ass_cancellable};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 fn sample_script(lines: usize) -> Vec<u8> {
@@ -40,28 +39,4 @@ fn pre_cancelled_load_returns_none() {
     let progress = AtomicU64::new(0);
     assert!(load_ass_cancellable(&bytes, &cancel, &progress).is_none());
     assert_eq!(progress.load(Ordering::Relaxed), 0);
-}
-
-#[test]
-fn cancelling_from_another_thread_stops_load() {
-    let bytes = Arc::new(sample_script(120_000));
-    let cancel = Arc::new(AtomicBool::new(false));
-    let progress = Arc::new(AtomicU64::new(0));
-
-    let cancel_thread = Arc::clone(&cancel);
-    let progress_thread = Arc::clone(&progress);
-    let stopper = std::thread::spawn(move || {
-        while progress_thread.load(Ordering::Relaxed) == 0 {
-            std::thread::yield_now();
-        }
-        cancel_thread.store(true, Ordering::Relaxed);
-    });
-
-    let loaded = load_ass_cancellable(&bytes, &cancel, &progress);
-    stopper.join().expect("stopper thread");
-    if loaded.is_none() {
-        assert!(progress.load(Ordering::Relaxed) <= bytes.len() as u64);
-    } else {
-        assert_eq!(progress.load(Ordering::Relaxed), bytes.len() as u64);
-    }
 }

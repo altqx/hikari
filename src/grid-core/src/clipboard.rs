@@ -1,11 +1,9 @@
 use std::collections::BTreeSet;
 
-pub use hikari_ass::PasteConversion;
-use hikari_document::{
-    Command, CommandRefusal, DocumentSession, SubtitleDocument, group_depth, group_memberships,
-};
+pub use hikari_ass::{PasteConversion, clipboard_columns, clipboard_rows, parse_clipboard_rows};
+use hikari_document::{Command, CommandRefusal, DocumentSession, group_depth, group_memberships};
 use hikari_override_tags::{TokenKind, tokenize_bytes};
-use hikari_subtitle::{Extradata, GroupMarker, Line, LineId, LineVisibility, SubtitleFormat};
+use hikari_subtitle::{Extradata, GroupMarker, LineId, LineVisibility};
 
 use crate::doc_ext::{edit_line, insert_shared_before, select_all_ids};
 use crate::line_details::{details_to_extradata, take_details};
@@ -268,33 +266,6 @@ fn pasted_tags(text: &[u8], pasted: &[u8], columns: u32, tag_names: &[Vec<u8>]) 
     out
 }
 
-pub fn clipboard_rows(
-    document: &SubtitleDocument,
-    ids: &[LineId],
-    tl_mode: bool,
-    number_srt_cues: bool,
-) -> Vec<u8> {
-    hikari_ass::clipboard_rows(document, ids, tl_mode, number_srt_cues)
-}
-
-pub fn clipboard_columns(
-    document: &SubtitleDocument,
-    ids: &[LineId],
-    columns: u32,
-    tl_mode: bool,
-) -> Vec<u8> {
-    hikari_ass::clipboard_columns(document, ids, columns, tl_mode)
-}
-
-pub fn parse_clipboard_rows(
-    text: &[u8],
-    format: SubtitleFormat,
-    conversion: &PasteConversion,
-    into_translation: bool,
-) -> Vec<Line> {
-    hikari_ass::parse_clipboard_rows(text, format, conversion, into_translation)
-}
-
 fn shown_selected(
     session: &DocumentSession,
     visible: Option<&dyn Fn(LineId) -> bool>,
@@ -395,7 +366,7 @@ pub fn paste_rows(
     let base = pasted.iter().map(group_depth).min().unwrap_or(0);
     let visibility = after.visibility;
     for line in &mut pasted {
-        if !context.empty_or_base(base) {
+        if !context.is_empty() || base != 0 {
             let own = group_memberships(line);
             let mut markers = context.clone();
             if base <= own.len() {
@@ -428,16 +399,6 @@ pub fn paste_rows(
     ))?;
     session.set_selection(select_all_ids(&added));
     Ok(())
-}
-
-trait GroupContextExt {
-    fn empty_or_base(&self, base: usize) -> bool;
-}
-
-impl GroupContextExt for Vec<GroupMarker> {
-    fn empty_or_base(&self, base: usize) -> bool {
-        self.is_empty() && base == 0
-    }
 }
 
 pub fn paste_columns(

@@ -166,8 +166,6 @@ spelling-failed-to-initialise-the-spellchecker = Couldn’t initialise the spell
 # A dictionary's language and region code, as in English (US).
 spelling-text-57cffe9a = { $arg1 } ({ $arg2 })
 
-spelling-the-edited-line-cannot-be = Couldn’t apply the edit to the current line.
-
 spelling-proper-nouns = Proper nouns
 
 spelling-names-of-places-organisations-and = Names of places, organisations and products keep their standard capitalisation.

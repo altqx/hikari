@@ -172,6 +172,4 @@ reports-always-send-crash-reports-is-ed07951a = 已啟用「一律自動傳送�
 
 reports-always-send-crash-reports-is-4d175a72 = 已啟用「一律自動傳送當機報告」，以下為傳送的內容。
 
-reports-just-now = 剛剛
-
 reports-crash-monitor-did-not-start = 無法啟動當機監控程式：{ $reason }。若 HikariSub 在此工作階段發生當機，可能無法儲存當機報告。

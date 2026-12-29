@@ -5,10 +5,8 @@ use hikari_tools::resample::{
     Edges, ResampleOptions, change_resolution, resize_subtitles, script_resolution,
 };
 use hikari_tools::script_resolution::{
-    MacroInfoLine, Resolution, SCRIPT_RESOLUTION_STEP, lacks_script_resolution, layout_resolution,
-    layout_resolution_info, legacy_script_resolution, set_script_resolution,
-    set_staged_script_resolution, stamp_script_resolution, written_script_resolution,
-    written_script_resolution_info,
+    Resolution, lacks_script_resolution, layout_resolution, legacy_script_resolution,
+    stamp_script_resolution, written_script_resolution,
 };
 
 const K_SCRIPT: &str = "\
@@ -299,24 +297,6 @@ fn generated_lines_are_laid_out_where_no_existing_line_moves() {
             height: 360
         }
     );
-    let half = vec![MacroInfoLine {
-        key: String::from("PlayResY"),
-        value: String::from("480"),
-    }];
-    assert_eq!(
-        layout_resolution_info(&half, true, Some(video)),
-        Resolution {
-            width: 640,
-            height: 480
-        }
-    );
-    assert_eq!(
-        layout_resolution_info(&half, false, None),
-        Resolution {
-            width: 853,
-            height: 480
-        }
-    );
 }
 
 #[test]
@@ -422,142 +402,4 @@ fn missing_values_are_found_without_writing() {
         }
     );
     assert!(bare.script_info(b"PlayResX").is_none());
-    let staged = vec![
-        MacroInfoLine {
-            key: String::from("Title"),
-            value: String::from("x"),
-        },
-        MacroInfoLine {
-            key: String::from("PlayResY"),
-            value: String::from("480"),
-        },
-    ];
-    assert_eq!(
-        written_script_resolution_info(&staged),
-        Resolution {
-            width: 0,
-            height: 480
-        }
-    );
-}
-
-#[test]
-fn setting_it_is_one_undoable_step() {
-    let mut session = DocumentSession::new(
-        load(
-            "[Script Info]\nTitle: x\nPlayResY: 480\nScriptType: v4.00+\n\n[Events]\n\
-             Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
-             Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,a\n",
-        ),
-        false,
-    );
-    let before = saved(session.document());
-    let steps = session.history_size();
-    set_script_resolution(
-        &mut session,
-        Resolution {
-            width: 1920,
-            height: 1080,
-        },
-    )
-    .unwrap();
-    assert_eq!(session.history_size(), steps + 1);
-    assert_eq!(
-        session.history_steps().last().unwrap().name,
-        SCRIPT_RESOLUTION_STEP.as_bytes()
-    );
-    let after = saved(session.document());
-    assert!(
-        after.starts_with(
-            "[Script Info]\nTitle: x\nPlayResY: 1080\nScriptType: v4.00+\nPlayResX: 1920\n\n[Events]"
-        ),
-        "{after}"
-    );
-    set_script_resolution(
-        &mut session,
-        Resolution {
-            width: 1920,
-            height: 1080,
-        },
-    )
-    .unwrap();
-    assert_eq!(session.history_size(), steps + 1);
-    assert!(session.undo());
-    assert_eq!(saved(session.document()), before);
-    assert!(
-        set_script_resolution(
-            &mut session,
-            Resolution {
-                width: 0,
-                height: 720
-            }
-        )
-        .is_err()
-    );
-    session.set_read_only(true);
-    assert!(
-        set_script_resolution(
-            &mut session,
-            Resolution {
-                width: 1280,
-                height: 720
-            }
-        )
-        .is_err()
-    );
-    assert_eq!(saved(session.document()), before);
-}
-
-#[test]
-fn staged_script_info_follows_the_document() {
-    let mut info = vec![
-        MacroInfoLine {
-            key: String::from("Title"),
-            value: String::from("x"),
-        },
-        MacroInfoLine {
-            key: String::from("PlayResX"),
-            value: String::from("1"),
-        },
-        MacroInfoLine {
-            key: String::from("PlayResX"),
-            value: String::from("2"),
-        },
-        MacroInfoLine {
-            key: String::from("WrapStyle"),
-            value: String::from("0"),
-        },
-    ];
-    set_staged_script_resolution(
-        &mut info,
-        Resolution {
-            width: 640,
-            height: 360,
-        },
-    );
-    assert_eq!(
-        info,
-        vec![
-            MacroInfoLine {
-                key: String::from("Title"),
-                value: String::from("x")
-            },
-            MacroInfoLine {
-                key: String::from("PlayResX"),
-                value: String::from("1")
-            },
-            MacroInfoLine {
-                key: String::from("PlayResX"),
-                value: String::from("640")
-            },
-            MacroInfoLine {
-                key: String::from("WrapStyle"),
-                value: String::from("0")
-            },
-            MacroInfoLine {
-                key: String::from("PlayResY"),
-                value: String::from("360")
-            },
-        ]
-    );
 }

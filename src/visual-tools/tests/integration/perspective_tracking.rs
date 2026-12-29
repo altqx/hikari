@@ -9,7 +9,7 @@ use hikari_visual_tools::perspective::{
 };
 use hikari_visual_tools::perspective_tracking::{
     PowerPin, PowerPinProblem, TrackingOptions, TrackingProblem, apply_tracking, check_tracking,
-    derive_power_pin_track, parse_power_pin, write_power_pin,
+    derive_power_pin_track, parse_power_pin,
 };
 use hikari_visual_tools::{LegacyTimebase, PointF};
 
@@ -439,10 +439,6 @@ fn perspective_tracking_power_pin_falls_back_to_the_tags_and_refuses_what_it_can
     assert_eq!(p.frames.len(), 5);
     assert!(convex(&p.frames[0]));
     assert_eq!(p.frames[0], *p.frames.last().unwrap());
-    assert_eq!(
-        parsed(&String::from_utf8(write_power_pin(&p)).unwrap()).frames,
-        p.frames
-    );
 
     let mut moving = DocumentSession::new(
         load(&signs(&[

@@ -15,18 +15,14 @@ use hikari_tools::style_manager::{
     ClashChoices, CloudStyleSlot, count_new_styles_for_transfer, transfer_styles_with_choices,
 };
 
-/// Callback invoked whenever the Cloud style count or quota limit changes.
 pub type CloudUsageCallback = Rc<dyn Fn(u32, u32, &mut App)>;
-/// Callback invoked when a Cloud styles network call succeeds (confirming online connectivity).
 pub type CloudOnlineCallback = Rc<dyn Fn(&mut App)>;
 
-/// Global handle to the app-wide [`CloudStylesController`].
 #[derive(Clone)]
 pub struct CloudStylesHandle(pub Entity<CloudStylesController>);
 
 impl Global for CloudStylesHandle {}
 
-/// Synchronous pre-flight validation errors for Cloud style mutations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CloudMutationError {
     SignedOut,
@@ -38,12 +34,10 @@ pub enum CloudMutationError {
     Failed(String),
 }
 
-/// App-wide GPUI controller bridging [`CloudStyleStore`] with Style manager views.
 pub struct CloudStylesController {
     store: Arc<CloudStyleStore>,
     signed_in_account_id: Option<String>,
     offline: bool,
-    loading: bool,
     etag: Option<String>,
     limit: u32,
     styles: Vec<CloudStyle>,
@@ -63,7 +57,6 @@ impl CloudStylesController {
             store,
             signed_in_account_id: None,
             offline: false,
-            loading: false,
             etag: None,
             limit: CLOUD_STYLE_LIMIT,
             styles: Vec::new(),
@@ -92,10 +85,6 @@ impl CloudStylesController {
 
     pub fn is_offline(&self) -> bool {
         self.offline
-    }
-
-    pub fn is_loading(&self) -> bool {
-        self.loading
     }
 
     pub fn limit(&self) -> u32 {
@@ -129,7 +118,6 @@ impl CloudStylesController {
         self.cache_task = None;
         self.refresh_task = None;
         self.offline = false;
-        self.loading = true;
         self.etag = None;
         self.limit = CLOUD_STYLE_LIMIT;
         self.styles.clear();
@@ -171,7 +159,6 @@ impl CloudStylesController {
         self.cache_task = None;
         self.refresh_task = None;
         self.offline = false;
-        self.loading = false;
         self.etag = None;
         self.limit = CLOUD_STYLE_LIMIT;
         self.styles.clear();
@@ -190,7 +177,6 @@ impl CloudStylesController {
         }
     }
 
-    /// Marks the controller offline when the account layer detects network loss.
     pub fn set_offline(&mut self, offline: bool, cx: &mut Context<Self>) {
         if self.offline != offline {
             self.offline = offline;
@@ -198,7 +184,6 @@ impl CloudStylesController {
         }
     }
 
-    /// Performs a conditional `GET /v1/styles` refresh off the UI thread.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         if !self.is_signed_in() {
             return;
@@ -207,7 +192,6 @@ impl CloudStylesController {
         let finished_writes = self.finished_writes;
         let store = Arc::clone(&self.store);
         let etag = self.etag.clone();
-        self.loading = true;
         cx.notify();
         let fetch = cx.background_spawn(async move { store.list(etag.as_deref()) });
         self.refresh_task = Some(cx.spawn(async move |this, cx| {
@@ -216,7 +200,6 @@ impl CloudStylesController {
                 if this.generation != generation || !this.is_signed_in() {
                     return;
                 }
-                this.loading = false;
                 match result {
                     Ok(CloudStylesFetch::NotModified) => {
                         this.offline = false;
@@ -271,7 +254,6 @@ impl CloudStylesController {
         }));
     }
 
-    /// Creates a single Cloud style optimistically and persists it via `PUT /v1/styles/:id`.
     pub fn create_style(
         &mut self,
         style: StyleValues,
@@ -343,7 +325,6 @@ impl CloudStylesController {
         Ok(row)
     }
 
-    /// Updates an existing Cloud style optimistically and persists it via `PUT /v1/styles/:id` with `If-Match`.
     pub fn update_style(
         &mut self,
         id: &str,
@@ -410,7 +391,6 @@ impl CloudStylesController {
         Ok(index)
     }
 
-    /// Deletes one or more Cloud styles by ID via `DELETE /v1/styles/:id` with `If-Match`.
     pub fn delete_styles(
         &mut self,
         ids: &[String],
@@ -486,7 +466,6 @@ impl CloudStylesController {
         Ok(())
     }
 
-    /// Saves a batch of styles into Cloud respecting clash choices and the 100-style account cap.
     pub fn save_batch_with_choices(
         &mut self,
         styles: &[StyleValues],

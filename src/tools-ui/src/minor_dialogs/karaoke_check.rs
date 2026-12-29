@@ -22,9 +22,6 @@ const DIALOG_ID: &str = "karaokeCheck";
 const LIST_HEADERS: usize = 1;
 
 pub(super) fn open(shell: WindowId, cx: &mut App) {
-    if kit::raise_if_open(DIALOG_ID, shell, cx) {
-        return;
-    }
     kit::open_dialog(DIALOG_ID, false, shell, cx, move |_, cx| {
         let mut this = KaraokeCheckDialog {
             shell,

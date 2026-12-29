@@ -28,8 +28,6 @@ workspace-px = px
 
 workspace-panel = Panel
 
-workspace-swap-side-bars = Zamień paski boczne
-
 workspace-dock-floating-panels-to-lock = Zadokuj pływające panele, aby zablokować układ
 
 workspace-lock-layout = Zablokuj układ
@@ -94,21 +92,7 @@ workspace-it-was-written-by-a = został zapisany przez nowszą wersję
 
 workspace-its-format-is-not-known = jego format nie jest rozpoznawany
 
-workspace-it-names-panels-from-a = zawiera panele z nowszej wersji
-
-workspace-it-was-made-with = został utworzony w { $arg1 }
-
-workspace-it-names-an-unknown-panel = zawiera nieznany panel ({ $arg1 })
-
 workspace-it-holds-no-layout = nie zawiera układu
-
-workspace-it-holds-no-classic-arrangement = nie zawiera układu „Classic”
-
-workspace-it-holds-more-windows-or = zawiera więcej okien lub paneli, niż ma HikariSub
-
-workspace-it-puts-a-floating-panel = umieszcza pływający panel w nieistniejącym oknie
-
-workspace-it-puts-a-panel-in = umieszcza panel w nieistniejącym oknie
 
 workspace-the-docking-engine-could-not = mechanizm dokowania nie mógł go przywrócić
 

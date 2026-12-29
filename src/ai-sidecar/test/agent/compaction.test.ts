@@ -24,7 +24,6 @@ type Summary = { text?: string; fail?: ProviderError };
 
 const isSummary = (params: CompleteParams) => params.request.system?.startsWith("You compact") === true;
 
-/** Answers turns from `steps` and summary requests from `summaries`, and reports the input tokens a real model would. */
 class ScriptedModel {
     requests: CompleteParams[] = [];
     summaries: CompleteParams[] = [];
@@ -71,7 +70,6 @@ function harness(steps: Step[], summaries: Summary[] = [], autoCompact = true) {
     const compacted = () => updates.filter((u): u is CompactedUpdate => u.sessionUpdate === "compacted");
     const lastMessages = () => model.requests.at(-1)!.request.messages;
     const history = () => (sessions.get("t1") as unknown as { history: Message[] }).history;
-    /** After one short turn: `big` tokens per later answer or read, as `times` prefixes, and a window that `count` of them fill to `share`. */
     const fill = async (times: number, count: number, share: number) => {
         await prompt("first");
         const big = Math.ceil(times * prefixTokens());

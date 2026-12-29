@@ -1,5 +1,3 @@
-//! QC notes and srv3 options, which the tools keep in `[Script Info]` and `.hss` in blocks and fields.
-
 use crate::binding::UnsupportedEdit;
 use crate::draft::{Draft, DraftBlock};
 use crate::info::{InfoPair, lost_info};
@@ -12,7 +10,6 @@ use hikari_hss::{
 use hikari_subtitle::{DocumentTime, StyleRecord};
 use std::collections::HashMap;
 
-/// The properties the tools read, after `held`, the ones the `[ass]` block already gives.
 pub(crate) fn tool_pairs(
     blocks: &[HssBlock],
     styles: &[StyleBlock],
@@ -39,17 +36,13 @@ pub(crate) fn tool_pairs(
         .collect()
 }
 
-/// The `[Script Info]` of a Document, taken apart into what each part of the file holds.
 pub(crate) struct ToolInfo {
     pub notes: Vec<QcNote>,
-    /// Options by the shown name of the style they are for.
     pub srv3: HashMap<String, String>,
     pub other: Vec<InfoPair>,
 }
 
 impl ToolInfo {
-    /// Options follow a style in `renames`, from its new name to its old one. They go with a style that was
-    /// removed, and stay ordinary properties when no style ever had their name.
     pub(crate) fn of<'a>(
         info: &[InfoPair],
         styles: impl Iterator<Item = &'a StyleRecord>,
@@ -107,10 +100,8 @@ impl ToolInfo {
     }
 }
 
-/// Where a note added since the file was opened stands: its time, and its place among the others at that time.
 pub(crate) type NewNote = (DocumentTime, usize);
 
-/// Changes, adds and removes the QC notes that differ, and leaves the others as they were written.
 pub(crate) fn reconcile_notes(
     hss: &mut Draft,
     mut wanted: Vec<QcNote>,
@@ -156,7 +147,6 @@ pub(crate) fn reconcile_notes(
     Ok(())
 }
 
-/// `note` with the precision its `[Script Info]` value has.
 fn qc_note_shown(note: &NoteBlock) -> Option<QcNote> {
     read_qc_note(&qc_note_value(note)?)
 }
@@ -178,7 +168,6 @@ fn edited(mut note: NoteBlock, wanted: QcNote) -> NoteBlock {
     note
 }
 
-/// Writes the options that differ from what each style shows; one without a style of its own stays unwritten.
 pub(crate) fn reconcile_srv3(hss: &mut Draft, wanted: &HashMap<String, String>) {
     for at in 0..hss.blocks.len() {
         let HssBlock::Style(style) = &*hss.blocks[at] else {

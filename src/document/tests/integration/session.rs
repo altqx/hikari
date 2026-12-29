@@ -1,8 +1,7 @@
 use hikari_ass::{SaveOptions, encode_ass, load_ass};
 use hikari_document::{
     ChangeState, Command, CommandRefusal, DEFAULT_ASS_SCRIPT, DocumentSession, DocumentTime,
-    DraftChange, DraftProblem, InvalidCommitPolicy, LineId, PlaybackCursor, Selection,
-    SessionEvent, SharedLine, group_contents, group_members,
+    DraftChange, DraftProblem, LineId, Selection, SessionEvent, SharedLine, group_contents,
 };
 use hikari_subtitle::GroupMarker;
 use std::collections::BTreeSet;
@@ -51,25 +50,14 @@ fn shared_state_generation_diffs_are_granular_and_ignore_noops() {
     let g1 = session.generations();
     let d1 = session.diff_since(g0);
     assert!(d1.selection);
-    assert!(!d1.document && !d1.draft && !d1.playback && !d1.save && !d1.history && !d1.load);
+    assert!(!d1.document && !d1.draft && !d1.save && !d1.history);
 
     assert!(!session.set_selection(Selection::single(ids[0])));
     assert_eq!(session.generations(), g1);
-
-    let cursor = PlaybackCursor {
-        position: DocumentTime::from_microseconds(1_500_000),
-        frame: Some(36),
-        playing: true,
-    };
-    assert!(session.set_playback(cursor));
-    let d2 = session.diff_since(g1);
-    assert!(d2.playback);
-    assert!(!d2.selection && !d2.document && !d2.draft);
-    assert!(!session.set_playback(cursor));
 }
 
 #[test]
-fn drafts_block_or_clamp_according_to_policy() {
+fn invalid_drafts_block_commit_navigation_and_save() {
     let mut session = DocumentSession::from_loaded(load_ass(sample_script()));
     let ids = line_ids(&session);
 
@@ -89,13 +77,6 @@ fn drafts_block_or_clamp_according_to_policy() {
     assert!(!session.commit_draft());
     assert!(!session.navigate_to(ids[1]));
     assert!(session.prepare_save().is_err());
-
-    session.set_invalid_commit_policy(InvalidCommitPolicy::Legacy);
-    assert!(session.navigate_to(ids[1]));
-    let committed = session.document().line(ids[0]).expect("line 0");
-    assert_eq!(committed.margin_left.value, 9999);
-    assert_eq!(committed.end.value, committed.start.value);
-    assert_eq!(session.selection().active, Some(ids[1]));
 }
 
 #[test]
@@ -123,7 +104,7 @@ fn commit_to_selected_respects_own_fields_carried_translation_and_amending() {
         actor: Some(Vec::new()),
         ..DraftChange::default()
     });
-    assert!(session.commit_draft_to_selected("Batch", false, None, None));
+    assert!(session.commit_draft_to_selected("Batch", None, None));
     assert_eq!(session.document().line(ids[0]).unwrap().text, b"Shared");
     assert_eq!(session.document().line(ids[1]).unwrap().text, b"Shared");
     assert_eq!(session.document().line(ids[0]).unwrap().actor, b"Lead");
@@ -139,7 +120,7 @@ fn commit_to_selected_respects_own_fields_carried_translation_and_amending() {
     assert!(!session.is_dirty());
 
     assert!(session.edit_draft_text(ids[0], b"Amended".to_vec()));
-    assert!(session.commit_draft_to_selected("Ignored", false, None, Some(first_content)));
+    assert!(session.commit_draft_to_selected("Ignored", None, Some(first_content)));
     assert_eq!(session.history_size(), 2);
     assert_eq!(session.step_name(1), Some(b"Batch".as_slice()));
     assert!(session.is_dirty());
@@ -152,18 +133,15 @@ fn transactions_fold_nested_edits_and_rollback_cleanly() {
     session.set_selection(Selection::single(ids[0]));
 
     assert!(session.begin_transaction("Outer"));
-    assert!(session.in_transaction());
-    assert_eq!(session.transaction_depth(), 1);
     assert!(session.edit_draft_text(ids[0], b"First".to_vec()));
     assert!(session.commit_draft());
     assert!(session.begin_transaction("Inner"));
-    assert_eq!(session.transaction_depth(), 2);
     assert!(session.edit_draft_text(ids[1], b"Second".to_vec()));
     assert!(session.commit_draft());
     assert!(session.commit_transaction());
-    assert_eq!(session.transaction_depth(), 1);
+    assert_eq!(session.history_size(), 3);
     assert!(session.commit_transaction());
-    assert!(!session.in_transaction());
+    assert!(!session.commit_transaction());
 
     assert_eq!(session.history_size(), 2);
     assert_eq!(session.step_name(1), Some(b"Outer".as_slice()));
@@ -174,7 +152,7 @@ fn transactions_fold_nested_edits_and_rollback_cleanly() {
     assert!(session.commit_draft());
     assert_eq!(session.document().line(ids[2]).unwrap().text, b"Temporary");
     assert!(session.rollback_transaction());
-    assert!(!session.in_transaction());
+    assert!(!session.rollback_transaction());
     assert_eq!(session.document().line(ids[2]).unwrap().text, b"Line 2");
     assert_eq!(session.history_size(), 2);
     assert!(!session.can_redo());
@@ -212,7 +190,6 @@ fn command_enforces_protection_revision_and_group_integrity() {
         ))
         .expect("creating a valid group succeeds");
 
-    assert_eq!(group_members(session.document(), ids[0]), vec![ids[1]]);
     assert_eq!(group_contents(session.document(), ids[0]), vec![ids[1]]);
 
     let bad = session.run(Command::new(
@@ -224,7 +201,6 @@ fn command_enforces_protection_revision_and_group_integrity() {
     ));
     assert_eq!(bad, Err(CommandRefusal::GroupBreak));
     assert_eq!(session.last_group_break(), &[ids[1]]);
-    assert_eq!(session.group_break_count(), 1);
     assert_eq!(
         session.drain_events().last(),
         Some(&SessionEvent::GroupBreakRefused {
@@ -333,18 +309,23 @@ fn change_state_tracks_unsaved_and_saved_versions_across_undo() {
 
 #[test]
 fn event_buffer_stays_bounded_and_drains_cleanly() {
-    let mut session = DocumentSession::from_loaded(load_ass(sample_script()));
-    let ids = line_ids(&session);
-    for i in 0..400u32 {
-        assert!(session.edit_draft_text(ids[0], format!("Edit {i}").into_bytes()));
-        assert!(session.commit_draft());
-    }
-    let drained = session.drain_events();
-    assert_eq!(drained.len(), 256);
-    assert!(matches!(
-        drained.last(),
-        Some(SessionEvent::DocumentChanged { .. })
+    let mut session = DocumentSession::from_loaded(load_ass(
+        b"[Events]\n\
+        Comment: 0,0:00:00.00,0:00:00.00,Default,[tree_description],0,0,0,,Group\n\
+        Dialogue: 0,0:00:03.00,0:00:04.00,Default,[tree_opened],0,0,0,,Member\n",
     ));
+    let description = line_ids(&session)[0];
+    for _ in 0..400 {
+        let refused = session.run(Command::new(
+            "Remove Description",
+            session.revision(),
+            BTreeSet::from([description]),
+            true,
+            |doc| doc.remove_line(description),
+        ));
+        assert_eq!(refused, Err(CommandRefusal::GroupBreak));
+    }
+    assert_eq!(session.drain_events().len(), 256);
     assert!(session.drain_events().is_empty());
 }
 

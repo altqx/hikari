@@ -94,8 +94,6 @@ node-effects-more-outputs =
 
 node-effects-fewer-outputs = குறைவான வெளியீடுகள்
 
-node-effects-insert-a-node-here-d7b7673c = இங்கே ஒரு கணுவைச் செருகு
-
 node-effects-this-file-has-no-node = இந்தக் கோப்பில் இன்னும் கணு விளைவுகள் இல்லை
 
 node-effects-this-graph-can-t-be = இந்த கிராஃபைப் படிக்க முடியவில்லை
@@ -382,8 +380,6 @@ node-effects-wrote-lines-in-on-the =
        *[other] கடைசி இயக்கத்தில் { $arg1 } இல் { $count } வரிகள் எழுதப்பட்டன
     }
 
-node-effects-1-line = 1 வரி
-
 node-effects-lines =
     { $count ->
         [one] { $count } வரி
@@ -411,8 +407,6 @@ node-effects-nothing-runs-until-you-trust = இந்தக் கோப்ப�
 node-effects-no-preview-the-graph-has = முன்னோட்டம் இல்லை: கிராஃபில் சிக்கல்கள் உள்ளன.
 
 node-effects-the-graph-writes-no-lines = இந்த கிராஃப் வரி { $arg1 } க்கு எந்த வெளியீட்டையும் உருவாக்கவில்லை.
-
-node-effects-1-karaoke-line = 1 கரோக்கி வரி
 
 node-effects-karaoke-lines =
     { $count ->
@@ -453,8 +447,6 @@ node-effects-choose-all-8a2a5b8c = { $arg1 } அனைத்தையும் �
 node-effects-clear = அழி
 
 node-effects-use-the-grid-s-selection = கட்டத்தின் தேர்வைப் பயன்படுத்து
-
-node-effects-1-selected-line = தேர்ந்தெடுத்த 1 வரி
 
 node-effects-selected-lines =
     { $count ->
@@ -525,8 +517,6 @@ node-effects-sources-chosen-line-s =
 node-effects-the-file-changed-while-applying = பயன்படுத்தும்போது கோப்பு மாறியது. எதுவும் எழுதப்படவில்லை.
 
 node-effects-apply-again = மீண்டும் பயன்படுத்து
-
-node-effects-apply-to-the-chosen-lines = தேர்வுசெய்த வரிகளுக்குப் பயன்படுத்து
 
 node-effects-dismiss = நிராகரி
 

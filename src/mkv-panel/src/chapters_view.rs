@@ -499,7 +499,6 @@ fn run(command: &str, window: &mut Window, cx: &mut App) {
     let _ = CommandRegistry::dispatch_global(command, &Value::Null, Some(window), cx);
 }
 
-/// Says why the chapters stay as they were.
 pub fn chapters_not_changed(why: &ChaptersNotChanged, cx: &mut App) {
     let Some(i18n) = cx.try_global::<I18nHandle>().map(|i18n| i18n.0.clone()) else {
         return;
@@ -643,7 +642,6 @@ impl PanelRegistration for ChaptersPanelRegistration {
     fn descriptor(&self) -> PanelDescriptor {
         let mut desc = PanelDescriptor::new(PANEL_CHAPTERS, "matroska-mux-chapters-title");
         desc.icon = Some(Cow::Borrowed("chapters"));
-        desc.toggle_command = Some(Cow::Borrowed("GLOBAL_SHOW_CHAPTERS"));
         desc
     }
 

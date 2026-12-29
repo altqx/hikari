@@ -134,8 +134,6 @@ spelling-failed-to-initialise-the-spellchecker = Tidak dapat menginisialisasi pe
 
 spelling-text-57cffe9a = { $arg1 } ({ $arg2 })
 
-spelling-the-edited-line-cannot-be = Tidak dapat menerapkan suntingan ke baris saat ini.
-
 spelling-proper-nouns = Nama diri
 
 spelling-names-of-places-organisations-and = Nama tempat, organisasi, dan produk mempertahankan kapitalisasi bakunya.

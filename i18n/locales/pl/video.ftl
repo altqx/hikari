@@ -52,8 +52,6 @@ video-pause = Pauza
 
 video-play = Odtwarzaj
 
-video-play-line = Odtwarzaj linijkę
-
 video-play-the-current-line = Odtwarza bieżącą linijkę
 
 video-stop = Zatrzymaj
@@ -77,8 +75,6 @@ video-all-files = Wszystkie pliki (*)
 video-frame-e9268061 = klatka { $arg1 } / { $arg2 }
 
 video-video-f9356318 = Wideo ({ $arg1 })
-
-video-keyframes-file-txt-pass-stats = Plik klatek kluczowych (*.txt *.pass *.stats *.log)
 
 video-the-file-could-not-be = nie udało się odczytać pliku
 
@@ -155,8 +151,6 @@ video-zoom-level = Poziom powiększenia
 
 video-unload-video = Zamknij wideo
 
-video-filters = Filtry
-
 video-move-video-to-the-selected = Przesuń wideo do zaznaczonej linijki
 
 video-after-moving-play = Po przesunięciu odtwórz
@@ -200,8 +194,6 @@ video-seek-bar = Pasek przewijania
 
 # The full screen strip when no Line is at the current time
 video-no-line-at-this-time = Brak linijki w tym czasie
-
-video-video-time = Czas wideo, { $arg1 }
 
 video-leave-full-screen = Wyjdź z pełnego ekranu
 
@@ -273,8 +265,6 @@ video-cancel = Anuluj
 
 video-volume = Głośność
 
-video-cannot-change-ycbcr-matrix = Nie można zmienić macierzy YCbCr
-
 video-invalid-keyframes-format = Nieprawidłowy format klatek kluczowych
 
 video-indexing-error-occurred = Błąd indeksowania: { $arg1 }
@@ -294,15 +284,9 @@ video-invalid-fps-value = Nieprawidłowa wartość FPS.
 
 video-no-video-open = Brak otwartego wideo
 
-video-opening-dummy-video = Otwieranie atrapy wideo…
-
 video-indexing = Indeksowanie { $arg1 }…
 
 video-video-unavailable = Wideo niedostępne: { $arg1 }
-
-video-frame-of-9ef0ff38 = Klatka { $arg1 } z { $arg2 }
-
-video-frame-of-f6f62625 = Klatka { $arg1 } z { $arg2 } · { $arg3 }
 
 video-none = Brak
 
@@ -331,10 +315,6 @@ video-frames =
 video-unknown = Nieznane
 
 video-rgb-bit = RGB, { $arg1 }-bit
-
-video-greyscale-bit = Skala szarości, { $arg1 }-bit
-
-video-yuv-bit-18df449a = YUV, { $arg1 }-bit
 
 video-yuv-bit-572a8a9f = YUV { $arg1 }, { $arg2 }-bit
 

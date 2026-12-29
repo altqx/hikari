@@ -65,16 +65,12 @@ matroska-mux-state-done-with-warnings = 완료(경고 있음)
 matroska-mux-state-failed = 실패
 matroska-mux-state-cancelled = 취소됨
 matroska-mux-chapter-hidden = 숨김
-matroska-mux-full = 전체 먹싱
-matroska-mux-none-value = (없음)
 matroska-mux-field-name = 이름
 matroska-mux-field-language = 언어
-matroska-mux-field-flags = 플래그
 matroska-mux-flag-default = 기본
 matroska-mux-flag-forced = 강제
 matroska-mux-flag-commentary = 코멘터리
 matroska-mux-select-track = 속성을 편집할 트랙을 선택하십시오
-matroska-mux-attachments-count = 첨부 파일
 matroska-mux-error-no-video = 영상 없음
 matroska-mux-error-choose-output = 출력 파일을 선택하십시오
 matroska-mux-error-output-replaces-input = 출력 파일은 입력 파일을 덮어쓸 수 없습니다.
@@ -296,12 +292,6 @@ matroska-mux-video-summary = { $arg1 } · 영상 { $arg2 }개 유지
 
 matroska-mux-video-audio-summary = { $arg1 } · 영상 { $arg2 }개, 소리 { $arg3 }개({ $arg4 }) 유지
 
-matroska-mux-subtitles-summary =
-    { $count ->
-        [0] 자막 트랙 없음 · { $arg1 }
-       *[other] 자막 트랙 { $count }개 · { $arg1 }
-    }
-
 matroska-mux-chapters-from-hss =
     { $count ->
         [0] .hss 챕터 없음
@@ -316,15 +306,11 @@ matroska-mux-chapters-from-video =
 
 matroska-mux-no-chapters = 챕터 없음
 
-matroska-mux-output-replaces-existing = { $arg1 } · 기존 파일 교체
-
 matroska-mux-output-already-exists = { $arg1 } · 이미 존재함
 
 matroska-mux-output-new-file = { $arg1 } · 새 파일
 
 matroska-mux-error-hss-forbidden = .hss 파일은 직접 첨부할 수 없습니다. 컴파일된 ASS를 먹싱하려면 자막 트랙으로 추가하십시오.
-
-matroska-mux-no-title = (제목 없음)
 
 matroska-mux-window-title-of = MKV로 먹싱 · { $arg1 }
 matroska-mux-reading = { $file } 읽는 중…

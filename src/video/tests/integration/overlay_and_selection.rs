@@ -9,113 +9,33 @@ use std::sync::Arc;
 
 #[test]
 fn overlay_size_follows_the_screen_up_to_eight_k() {
-    assert_eq!(
-        overlay_size_for(1920, 1080, None),
-        OverlaySize {
-            width: 1920,
-            height: 1080,
-            video_width: 1920,
-            video_height: 1080,
-            window: PixelRect::EMPTY,
-        }
-    );
-    assert!(!overlay_size_for(1920, 1080, None).scaled());
-    assert_eq!(
-        overlay_size_for(
-            1920,
-            1080,
-            Some(ScreenView {
-                width: 3840,
-                height: 2160,
-                visible: PixelRect::EMPTY,
-            }),
-        ),
-        OverlaySize {
-            width: 3840,
-            height: 2160,
-            video_width: 1920,
-            video_height: 1080,
-            window: PixelRect::EMPTY,
-        }
-    );
-    assert!(
-        overlay_size_for(
-            1920,
-            1080,
-            Some(ScreenView {
-                width: 3840,
-                height: 2160,
-                visible: PixelRect::EMPTY,
-            }),
-        )
-        .scaled()
-    );
-    assert!(
-        !overlay_size_for(
-            1920,
-            1080,
-            Some(ScreenView {
-                width: 1920,
-                height: 1080,
-                visible: PixelRect::EMPTY,
-            }),
-        )
-        .scaled()
-    );
-    assert_eq!(
-        overlay_size_for(
-            1920,
-            1080,
-            Some(ScreenView {
-                width: 15_360,
-                height: 8640,
-                visible: PixelRect::EMPTY,
-            }),
-        ),
-        OverlaySize {
-            width: 7680,
-            height: 4320,
-            video_width: 1920,
-            video_height: 1080,
-            window: PixelRect::EMPTY,
-        }
-    );
-    assert_eq!(
-        overlay_size_for(
-            640,
-            480,
-            Some(ScreenView {
-                width: 10_000,
-                height: 1000,
-                visible: PixelRect::EMPTY,
-            }),
-        ),
-        OverlaySize {
-            width: 7680,
-            height: 768,
-            video_width: 640,
-            video_height: 480,
-            window: PixelRect::EMPTY,
-        }
-    );
-    assert_eq!(
-        overlay_size_for(
-            640,
-            480,
-            Some(ScreenView {
-                width: 0,
-                height: 0,
-                visible: PixelRect::EMPTY,
-            }),
-        ),
-        OverlaySize {
-            width: 640,
-            height: 480,
-            video_width: 640,
-            video_height: 480,
-            window: PixelRect::EMPTY,
-        }
-    );
+    for (video, screen, expected, scaled) in [
+        ((1920, 1080), None, (1920, 1080), false),
+        ((1920, 1080), Some((3840, 2160)), (3840, 2160), true),
+        ((1920, 1080), Some((1920, 1080)), (1920, 1080), false),
+        ((1920, 1080), Some((15_360, 8640)), (7680, 4320), true),
+        ((640, 480), Some((10_000, 1000)), (7680, 768), true),
+        ((640, 480), Some((0, 0)), (640, 480), false),
+    ] {
+        let view = screen.map(|(width, height)| ScreenView {
+            width,
+            height,
+            visible: PixelRect::EMPTY,
+        });
+        let size = overlay_size_for(video.0, video.1, view);
+        assert_eq!(
+            size,
+            OverlaySize {
+                width: expected.0,
+                height: expected.1,
+                video_width: video.0,
+                video_height: video.1,
+                window: PixelRect::EMPTY,
+            },
+            "{video:?} on {screen:?}"
+        );
+        assert_eq!(size.scaled(), scaled, "{video:?} on {screen:?}");
+    }
 }
 
 #[test]
@@ -231,14 +151,6 @@ fn pixels_are_shared_and_compare_by_content() {
     let c = OverlayPixels::from_vec(vec![1, 2, 3, 4]);
     assert_eq!(a, c);
     assert!(!a.same_buffer(&c));
-    let mut d = a.clone();
-    d.resize(6);
-    assert_eq!(d.len(), 6);
-    assert_eq!(d.as_slice()[3], 4);
-    assert_eq!(d.as_slice()[5], 0);
-    assert_eq!(a.len(), 4);
-    d.assign(2, 7);
-    assert_eq!(d, OverlayPixels::from_vec(vec![7, 7]));
     assert!(OverlayPixels::default().is_empty());
     assert!(!OverlayPixels::default().same_buffer(&OverlayPixels::default()));
 }

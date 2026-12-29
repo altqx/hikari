@@ -1,8 +1,6 @@
 use hikari_ass::load_ass;
 use hikari_document::{DocumentSession, Selection, SubtitleDocument};
-use hikari_tools::tag_removal::{
-    TagCleanupOptions, TagFamilies, TagFamily, TagRemovalLines, remove_tags, tag_removal_changes,
-};
+use hikari_tools::tag_removal::{TagRemovalLines, remove_tags_with, tag_removal_changes_with};
 use std::collections::BTreeSet;
 
 const K_EVENTS: &str = "\
@@ -45,18 +43,21 @@ fn texts(session: &DocumentSession) -> Vec<String> {
         .collect()
 }
 
-fn blur_only() -> TagCleanupOptions {
-    TagCleanupOptions {
-        families: TagFamilies::empty().with(TagFamily::Blur),
-        ..TagCleanupOptions::default()
-    }
+fn without_blur(text: &[u8]) -> Vec<u8> {
+    text.strip_prefix(b"{\\blur2}").unwrap_or(text).to_vec()
 }
 
 #[test]
 fn selected_lines_include_comments() {
     let mut session = session_with(K_EVENTS);
     select_rows(&mut session, &[2, 3]);
-    let changes = tag_removal_changes(&session, blur_only(), TagRemovalLines::Selected, None);
+    let changes = tag_removal_changes_with(
+        &session,
+        TagRemovalLines::Selected,
+        false,
+        None,
+        without_blur,
+    );
     assert_eq!(changes.len(), 2);
     assert_eq!(changes[0].row, 2);
     assert_eq!(changes[0].before, b"{\\blur2}B");
@@ -70,7 +71,14 @@ fn the_file_skips_comments_as_clean_tags_does() {
     select_rows(&mut session, &[4]);
     let steps = session.history_size();
     assert_eq!(
-        remove_tags(&mut session, blur_only(), TagRemovalLines::File, None).unwrap(),
+        remove_tags_with(
+            &mut session,
+            TagRemovalLines::File,
+            false,
+            None,
+            without_blur
+        )
+        .unwrap(),
         2
     );
     assert_eq!(texts(&session), vec!["A", "{\\blur2}B", "C", "D"]);
@@ -82,7 +90,16 @@ fn the_file_skips_comments_as_clean_tags_does() {
 fn nothing_to_change_is_refused() {
     let mut session = session_with(K_EVENTS);
     select_rows(&mut session, &[4]);
-    assert!(remove_tags(&mut session, blur_only(), TagRemovalLines::Selected, None).is_err());
+    assert!(
+        remove_tags_with(
+            &mut session,
+            TagRemovalLines::Selected,
+            false,
+            None,
+            without_blur
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -93,15 +110,26 @@ fn deletes_lines_left_empty() {
          Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,\n",
     );
     select_rows(&mut session, &[1, 2, 3]);
-    let mut options = blur_only();
-    options.delete_empty_lines = true;
-    let changes = tag_removal_changes(&session, options, TagRemovalLines::Selected, None);
+    let changes = tag_removal_changes_with(
+        &session,
+        TagRemovalLines::Selected,
+        true,
+        None,
+        without_blur,
+    );
     assert_eq!(changes.len(), 3);
     assert!(changes[0].deleted);
     assert!(!changes[1].deleted);
     assert!(changes[2].deleted);
     assert_eq!(
-        remove_tags(&mut session, options, TagRemovalLines::Selected, None).unwrap(),
+        remove_tags_with(
+            &mut session,
+            TagRemovalLines::Selected,
+            true,
+            None,
+            without_blur
+        )
+        .unwrap(),
         3
     );
     assert_eq!(texts(&session), vec!["B"]);

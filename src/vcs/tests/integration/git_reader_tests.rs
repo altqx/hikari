@@ -133,7 +133,6 @@ impl TempWorkspace {
         self.write(&self.repo().join(".gitattributes"), text.as_bytes());
     }
 
-    /// Takes `v1`'s subtitle out of the object store, as a partial clone leaves it.
     fn lose_old_blob(&self) -> String {
         let oid = String::from_utf8(self.git_ok(&["rev-parse", "v1:season1/a.ass"])).unwrap();
         let oid = oid.trim().to_owned();
@@ -350,7 +349,6 @@ fn without_git_it_says_to_install_it() {
     );
 }
 
-/// Sets a repository up and returns the plain Git command that runs its program.
 type Trap = fn(&TempWorkspace) -> &'static [&'static str];
 
 const TRAPS: &[(&str, Trap)] = &[

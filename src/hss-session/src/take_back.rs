@@ -77,7 +77,6 @@ impl BeforeBlocks {
     }
 }
 
-/// `before`, with what `now` has other than `shown`, the Line as its block showed it at first.
 fn unless_edited(before: &SharedLine, shown: &Line, now: &Line) -> SharedLine {
     if now == shown {
         return before.clone();

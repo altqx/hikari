@@ -20,15 +20,12 @@ use super::plugin_git::{is_git_operation, withdraw_plugin_question};
 use super::ports::DocumentsPort;
 use super::{AppApi, PluginReach, chosen_git, with_api_host, with_plugin_reach};
 
-/// What a plugin's call came to: its answer, or work that takes too long for the window's thread.
 pub(crate) enum PluginAnswer {
     Now(ApiResult),
     Later(Box<dyn FnOnce() -> ApiResult + Send>),
-    /// The call needs slow work of the app: make it again through [`super::call_slowly`].
     Slow(Box<Caller>, Value),
 }
 
-/// The Project of the one call it is made for.
 struct ProjectOfCall(Option<ProjectState>);
 
 impl ProjectHost for ProjectOfCall {
@@ -64,7 +61,6 @@ fn copy_to_read(documents: &dyn DocumentHost) -> DocumentsPort {
     }
 }
 
-/// Git may take its time, so it reads a copy of what is open.
 fn read_git(caller: Caller, operation: String, params: Value, cx: &mut App) -> PluginAnswer {
     let (documents, project) = with_api_host(cx, |_, host| {
         let project = host
@@ -86,7 +82,6 @@ fn read_git(caller: Caller, operation: String, params: Value, cx: &mut App) -> P
     }))
 }
 
-/// Makes an API call for a plugin. `problems` stands in for the app's problems when given.
 pub(crate) fn call_for_plugin(
     caller: Caller,
     programs: &Arc<PluginPrograms>,
@@ -128,8 +123,6 @@ pub(crate) fn call_for_plugin(
     }
 }
 
-/// Calls `callback` for each `event`, until [`forget_caller`]. Fails for an event that the API
-/// doesn't have or that `caller` may not hear.
 pub(crate) fn subscribe_caller(
     caller: &Caller,
     event: &str,
@@ -156,7 +149,6 @@ pub(crate) fn subscribe_caller(
     Ok(())
 }
 
-/// Tells the plugins that may know it that the repository in this folder changed.
 pub(crate) fn tell_repository_changed(event: &str, repository: &Path, cx: &App) {
     let app_api = cx.try_global::<AppApi>();
     if let Some(app_api) = app_api.filter(|it| it.events.has_listener(event)) {
@@ -194,7 +186,6 @@ pub(crate) fn clear_marks_of_caller(caller: &str, document: DocumentId, cx: &mut
     });
 }
 
-/// Folds the steps `caller` left in an open group.
 pub(crate) fn end_open_group(caller: &str, cx: &mut App) {
     let is_open = cx
         .try_global::<AppApi>()
@@ -205,7 +196,6 @@ pub(crate) fn end_open_group(caller: &str, cx: &mut App) {
     }
 }
 
-/// Takes back all a stopped plugin held: its events, file handles, open group, marks and problems.
 pub(crate) fn forget_caller(caller: &str, cx: &mut App) {
     withdraw_plugin_question(caller, cx);
     with_api_host(cx, |api, host| {

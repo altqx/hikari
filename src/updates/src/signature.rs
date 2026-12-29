@@ -1,12 +1,10 @@
 use hikari_minisign::{PublicKey, Refusal, parse_public_key, refusal_text, verify};
 
-/// Filename of the release manifest's minisign signature asset.
 pub const MANIFEST_SIGNATURE_ASSET: &str = "hikarisub-update.json.minisig";
 
 /// Shipped base64 public keys trusted to sign official HikariSub releases.
 pub const RELEASE_KEYS: &[&str] = &["RWSZidnvIHp8qW7ynpUV8iDc/FH3riGpLuA+tz6zSeqwE3Q9Y+jmY5TH"];
 
-/// Reason a release signature was rejected.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SignatureProblem {
     Missing,
@@ -28,7 +26,6 @@ fn problem_of(refusal: Refusal) -> SignatureProblem {
     }
 }
 
-/// Parses and returns all embedded release signing public keys.
 pub fn release_keys() -> Vec<PublicKey> {
     RELEASE_KEYS
         .iter()
@@ -41,7 +38,6 @@ pub fn release_trusted_comment(tag: &str, file: &str) -> String {
     format!("hikarisub {tag} {file}")
 }
 
-/// Returns a short diagnostic string describing a [`SignatureProblem`].
 pub const fn signature_problem_text(problem: SignatureProblem) -> &'static str {
     match problem {
         SignatureProblem::Missing => "the release has no signature",

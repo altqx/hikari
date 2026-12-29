@@ -12,7 +12,6 @@ const kUsage: Usage = { inputTokens: 10, outputTokens: 2, cachedInputTokens: 0, 
 
 class FakeHa1 implements HikariCalls {
     calls: { operation: string; params: unknown }[] = [];
-    /** Holds every call until `release` runs. */
     gate?: Promise<void>;
 
     async call<O extends OperationName>(operation: O, params?: Operations[O]["params"]): Promise<Operations[O]["result"]> {
@@ -27,7 +26,6 @@ class FakeHa1 implements HikariCalls {
 type Step = { text?: string; calls?: [string, unknown][]; reason?: Finished["reason"]; fail?: ProviderError; hang?: boolean;
     state?: ProviderState };
 
-/** A model that answers each request with the next step and keeps every request it got. */
 class ScriptedModel {
     requests: CompleteParams[] = [];
     constructor(private readonly steps: Step[], private readonly repeatLast = false) {}

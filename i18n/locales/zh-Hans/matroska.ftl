@@ -65,16 +65,12 @@ matroska-mux-state-done-with-warnings = 已完成（有警告）
 matroska-mux-state-failed = 失败
 matroska-mux-state-cancelled = 已取消
 matroska-mux-chapter-hidden = 隐藏
-matroska-mux-full = 完整封装
-matroska-mux-none-value = （无）
 matroska-mux-field-name = 名称
 matroska-mux-field-language = 语言
-matroska-mux-field-flags = 标志
 matroska-mux-flag-default = 默认
 matroska-mux-flag-forced = 强制
 matroska-mux-flag-commentary = 评论音轨
 matroska-mux-select-track = 选择一条轨道以编辑其属性
-matroska-mux-attachments-count = 附件
 matroska-mux-error-no-video = 未选择视频
 matroska-mux-error-choose-output = 请选择输出文件
 matroska-mux-error-output-replaces-input = 输出文件不能覆盖输入文件。
@@ -260,23 +256,17 @@ matroska-mux-video-summary = { $arg1 } · 保留 { $arg2 } 条视频轨
 
 matroska-mux-video-audio-summary = { $arg1 } · 保留 { $arg2 } 条视频轨、{ $arg3 } 条音频轨（{ $arg4 }）
 
-matroska-mux-subtitles-summary = { $count } 条字幕轨 · { $arg1 }
-
 matroska-mux-chapters-from-hss = 来自 .hss 的 { $count } 个章节
 
 matroska-mux-chapters-from-video = 来自视频的 { $count } 个章节
 
 matroska-mux-no-chapters = 无章节
 
-matroska-mux-output-replaces-existing = { $arg1 } · 覆盖已有文件
-
 matroska-mux-output-already-exists = { $arg1 } · 已存在
 
 matroska-mux-output-new-file = { $arg1 } · 新文件
 
 matroska-mux-error-hss-forbidden = 不能直接将 .hss 文件作为附件添加。请将其添加为字幕轨以封装编译后的 ASS。
-
-matroska-mux-no-title = （无标题）
 
 matroska-mux-window-title-of = 封装为 MKV · { $arg1 }
 matroska-mux-reading = 正在读取 { $file }…

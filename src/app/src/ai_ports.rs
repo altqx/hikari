@@ -10,7 +10,7 @@ use hikari_ai::sandbox::{Sandbox, SandboxLauncher, SandboxProfile};
 use hikari_ai::sidecar_host::{AiSidecarHost, SidecarOptions};
 use hikari_ai::updater::{SidecarInstall, ai_auto_update_off_by_policy};
 use hikari_ai::{AiApiHost, ApiCaller};
-use hikari_os_hooks::{OsSandbox, OwnProfile, profile_name};
+use hikari_os_hooks::{OsSandbox, SIDECAR_PROFILE_NAME};
 
 const POLICY_FILE: &str = "/etc/hikarisub/policy.json";
 
@@ -26,14 +26,13 @@ fn runs(install: &SidecarInstall) -> bool {
     executable && install.bundle.is_file()
 }
 
-/// The folders qt-final's sidecar may reach, and no network: its requests go through the app's relay.
 fn sidecar_profile(install: &SidecarInstall, work: &Path, vendor: &Path) -> SandboxProfile {
     let folder = |file: &Path| {
         let file = std::path::absolute(file).unwrap_or_else(|_| file.to_path_buf());
         file.parent().map(Path::to_path_buf)
     };
     SandboxProfile {
-        name: profile_name(OwnProfile::Sidecar).to_owned(),
+        name: SIDECAR_PROFILE_NAME.to_owned(),
         read_execute: [&install.runtime, &install.bundle]
             .into_iter()
             .filter_map(|file| folder(file))

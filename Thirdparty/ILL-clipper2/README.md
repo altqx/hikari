@@ -14,6 +14,3 @@ scripts built on them need to load.
   `866e40201476b9af9fec5ce80de16bf0b03eff7a`: the commit ILL's
   `ffi-packages/build.sh` builds against. It reports `CLIPPER2_VERSION` 1.2.2, as
   the `clipper2.dll` ILL users install does, but is 27 commits past that tag.
-
-`src/helpers/lua/CMakeLists.txt` builds it as `libclipper2.so` / `clipper2.dll`
-and stages it as `Include/clipper2/clipper2/`, where requireffi finds it.

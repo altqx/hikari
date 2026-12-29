@@ -182,6 +182,4 @@ reports-always-send-crash-reports-is-ed07951a = Opcja „Zawsze wysyłaj raporty
 
 reports-always-send-crash-reports-is-4d175a72 = Opcja „Zawsze wysyłaj raporty awarii” jest włączona. Oto, co zostało wysłane.
 
-reports-just-now = przed chwilą
-
 reports-crash-monitor-did-not-start = Monitor awarii nie mógł się uruchomić: { $reason }. Jeśli HikariSub ulegnie awarii podczas tej sesji, raport awarii może nie zostać zapisany.

@@ -1,9 +1,3 @@
-tags-changed-line-s = { $count } 行を変更しました
-
-tags-no-line-changes-9f5a60aa = 変更された行はありません。
-
-tags-remove-tags-d6876eb9 = タグを削除…
-
 tags-remove-tags-a50d96fa = タグを削除
 
 tags-colour = 色

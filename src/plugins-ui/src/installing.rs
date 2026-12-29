@@ -19,7 +19,7 @@ use hikari_shell::{
 };
 
 use crate::dev_reload::set_dev_problem;
-use crate::manager::PluginManagerController;
+use crate::manager::installer_in;
 use crate::manifest_text::{package_problem_text, package_read_text, refusal_text, say};
 use crate::market_client::DownloadProblem;
 use crate::marketplace::keep_current;
@@ -64,8 +64,7 @@ pub fn plugin_installer(cx: &App) -> Option<Installer> {
     let user_folder = cx
         .try_global::<PluginRuntimeGlobal>()?
         .with_state(|st| st.user_dir.clone());
-    let mut installer =
-        PluginManagerController::new(user_folder, PLUGIN_API_VERSION).into_installer()?;
+    let mut installer = installer_in(user_folder, PLUGIN_API_VERSION)?;
     installer.set_app_version(env!("CARGO_PKG_VERSION"));
     installer.set_locale(locale(cx));
     if let Some(checks) = cx.try_global::<PluginContentChecks>() {
@@ -127,7 +126,6 @@ pub fn pick_plugin_package(updating: Option<String>, cx: &mut App) -> Result<(),
                 ["hikariplugin"],
             )],
             multiple: false,
-            initial_dir: None,
         },
         PathBuf::new(),
         prompt,
@@ -153,7 +151,6 @@ fn pick_folder(
             role: FileDialogRole::Custom(role),
             prompt_ftl: Cow::Borrowed(prompt),
             multiple: false,
-            initial_dir: None,
         },
         PathBuf::new(),
         title,

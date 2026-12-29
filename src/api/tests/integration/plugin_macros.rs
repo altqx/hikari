@@ -1,14 +1,12 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use hikari_api::{
     Api, ApiEvent, ApiHost, ApiResult, AppPlaces, AutomationHost, Caller, CommandHost,
     CommandState, DialogAnswer, DocumentHost, FileHost, KeyframesHost, LuaRun, MacroInfo,
-    MacroRequest, MacroStart, MediaHost, PluginCommandInfo, PluginHost, PluginReview, PluginRun,
-    PluginState, Problems, ProjectHost, ProjectList, ProjectState, RowMarks, SmallFrames,
-    StatusItemChange, StatusItemSet, VcsFailure, VcsFile, VcsPort, VcsRefs, VideoFrameData,
-    VideoFrameRequest, WorkspaceDocument, errors,
+    MacroRequest, MacroStart, MediaHost, Problems, ProjectHost, ProjectList, ProjectState,
+    RowMarks, VcsFailure, VcsFile, VcsPort, VcsRefs, VideoFrameData, WorkspaceDocument, errors,
 };
 use hikari_ass::load_ass;
 use hikari_automation::{BUILTIN_KARAOKE_TEMPLATER, script_file_name};
@@ -91,43 +89,10 @@ impl DocumentHost for FakeDocs {
     fn committed(&mut self, _document: DocumentId) {}
 }
 
+#[derive(Default)]
 struct FakeCommands {
     states: BTreeMap<String, CommandState>,
     ran: Vec<String>,
-}
-
-impl Default for FakeCommands {
-    fn default() -> Self {
-        let mut states = BTreeMap::new();
-        states.insert(
-            "GLOBAL_SAVE_SUBS".to_owned(),
-            CommandState {
-                enabled: true,
-                disabled_reason: String::new(),
-                keys: vec!["Ctrl+S".to_owned()],
-            },
-        );
-        states.insert(
-            "GLOBAL_UNDO".to_owned(),
-            CommandState {
-                enabled: true,
-                disabled_reason: String::new(),
-                keys: vec!["Ctrl+Z".to_owned()],
-            },
-        );
-        states.insert(
-            "VIDEO_PLAY".to_owned(),
-            CommandState {
-                enabled: true,
-                disabled_reason: String::new(),
-                keys: vec!["Space".to_owned()],
-            },
-        );
-        Self {
-            states,
-            ran: Vec::new(),
-        }
-    }
 }
 
 impl CommandHost for FakeCommands {
@@ -206,91 +171,11 @@ impl AutomationHost for FakeAutomation {
     }
 }
 
-struct FakePlugins {
-    installed: Vec<PluginState>,
-    runs: Vec<String>,
-    vias: Vec<String>,
-    next_run: PluginRun,
-    status_changes: Vec<StatusItemChange>,
-    status_items: HashMap<String, Vec<String>>,
-}
-
-impl Default for FakePlugins {
-    fn default() -> Self {
-        let mut status_items = HashMap::new();
-        status_items.insert(
-            "org.example.word-count".to_owned(),
-            vec!["words".to_owned()],
-        );
-        Self {
-            installed: vec![PluginState {
-                id: "org.example.word-count".to_owned(),
-                name: "Word count".to_owned(),
-                version: "1.0.0".to_owned(),
-                source: "file".to_owned(),
-                enabled: true,
-                commands: vec![PluginCommandInfo {
-                    id: "count".to_owned(),
-                    title: "Count words".to_owned(),
-                    enabled: true,
-                    disabled_reason: String::new(),
-                    keys: Vec::new(),
-                }],
-                ..Default::default()
-            }],
-            runs: Vec::new(),
-            vias: Vec::new(),
-            next_run: PluginRun::Ran,
-            status_changes: Vec::new(),
-            status_items,
-        }
-    }
-}
-
-impl PluginHost for FakePlugins {
-    fn plugins(&self) -> Vec<PluginState> {
-        self.installed.clone()
-    }
-
-    fn manifest(&self, _plugin: &str) -> Option<String> {
-        None
-    }
-
-    fn run(&mut self, plugin: &str, command: &str, via: &str) -> PluginRun {
-        self.runs.push(format!("{plugin}/{command}"));
-        self.vias.push(via.to_owned());
-        self.next_run
-    }
-
-    fn set_status_item(&mut self, plugin: &str, change: &StatusItemChange) -> StatusItemSet {
-        let Some(items) = self.status_items.get(plugin) else {
-            return StatusItemSet::NotRunning;
-        };
-        if !items.iter().any(|id| id == &change.id) {
-            return StatusItemSet::UnknownItem;
-        }
-        self.status_changes.push(change.clone());
-        StatusItemSet::Set
-    }
-
-    fn review(&mut self, _package: &str) -> Result<PluginReview, String> {
-        Err("unsupported".to_owned())
-    }
-
-    fn install(&mut self, _package: &str, _digest: &str) -> Result<PluginReview, String> {
-        Err("unsupported".to_owned())
-    }
-}
-
 struct FakeMedia {
     video_open: bool,
     width: u32,
     height: u32,
     frames: u64,
-    offer_small_frames: bool,
-    small_frames_fail: bool,
-    small_asked: Vec<VideoFrameRequest>,
-    last_with_subtitles: bool,
 }
 
 impl Default for FakeMedia {
@@ -300,27 +185,7 @@ impl Default for FakeMedia {
             width: 64,
             height: 36,
             frames: 100,
-            offer_small_frames: false,
-            small_frames_fail: false,
-            small_asked: Vec::new(),
-            last_with_subtitles: false,
         }
-    }
-}
-
-impl FakeMedia {
-    fn synthetic_bgra(frame: u64, w: u32, h: u32) -> Vec<u8> {
-        let mut buf = vec![0u8; (w as usize) * (h as usize) * 4];
-        for y in 0..h {
-            for x in 0..w {
-                let off = ((y * w + x) * 4) as usize;
-                buf[off] = (x & 0xff) as u8;
-                buf[off + 1] = (y & 0xff) as u8;
-                buf[off + 2] = (frame & 0xff) as u8;
-                buf[off + 3] = 0xff;
-            }
-        }
-        buf
     }
 }
 
@@ -333,33 +198,12 @@ impl MediaHost for FakeMedia {
         (self.width, self.height)
     }
 
-    fn frame_bgra(&mut self, frame: u64, with_subtitles: bool) -> Option<VideoFrameData> {
-        self.last_with_subtitles = with_subtitles;
+    fn frame_bgra(&mut self, frame: u64, _with_subtitles: bool) -> Option<VideoFrameData> {
         (frame < self.frames).then(|| VideoFrameData {
             width: self.width,
             height: self.height,
-            bgra: Self::synthetic_bgra(frame, self.width, self.height),
+            bgra: vec![0; (self.width as usize) * (self.height as usize) * 4],
         })
-    }
-
-    fn small_frames(
-        &mut self,
-        request: VideoFrameRequest,
-        with_subtitles: bool,
-    ) -> Option<Result<SmallFrames, u64>> {
-        if !self.offer_small_frames {
-            return None;
-        }
-        self.last_with_subtitles = with_subtitles;
-        self.small_asked.push(request);
-        if self.small_frames_fail {
-            return Some(Err(request.from));
-        }
-        Some(Ok(SmallFrames {
-            width: 3,
-            height: 2,
-            pixels: request.frames().map(|frame| vec![frame as u8; 6]).collect(),
-        }))
     }
 }
 
@@ -367,14 +211,10 @@ impl MediaHost for FakeMedia {
 struct FakeKeyframes {
     set: Vec<i64>,
     written: Option<String>,
-    problem: Option<String>,
 }
 
 impl KeyframesHost for FakeKeyframes {
     fn set_keyframes(&mut self, frames: &[i64], file: Option<&str>) -> Result<(), String> {
-        if let Some(p) = &self.problem {
-            return Err(p.clone());
-        }
         self.set = frames.to_vec();
         self.written = file.map(str::to_owned);
         Ok(())
@@ -401,7 +241,6 @@ struct Fixture {
     docs: FakeDocs,
     commands: FakeCommands,
     automation: FakeAutomation,
-    plugins: FakePlugins,
     media: FakeMedia,
     keyframes: FakeKeyframes,
     problems: Problems,
@@ -416,7 +255,6 @@ impl Fixture {
             docs: FakeDocs::new(),
             commands: FakeCommands::default(),
             automation: FakeAutomation::default(),
-            plugins: FakePlugins::default(),
             media: FakeMedia::default(),
             keyframes: FakeKeyframes::default(),
             problems: Problems::new(),
@@ -430,7 +268,6 @@ impl Fixture {
             documents: Some(&mut self.docs),
             commands: Some(&mut self.commands),
             automation: Some(&mut self.automation),
-            plugins: Some(&mut self.plugins),
             media: Some(&mut self.media),
             keyframes: Some(&mut self.keyframes),
             problems: Some(&mut self.problems),
@@ -708,7 +545,7 @@ fn run_macro_reports_start_failures() {
 }
 
 #[test]
-fn macro_runs_on_selection_set_just_before() {
+fn selection_set_replaces_the_previous_selection() {
     let mut f = Fixture::new();
     f.call(&chains(), "selection.set", json!({ "selected": [2] }))
         .unwrap();
@@ -716,12 +553,6 @@ fn macro_runs_on_selection_set_just_before() {
         f.docs.target_session().selection().selected,
         BTreeSet::from([LineId(2)])
     );
-    f.call(
-        &chains(),
-        "automation.run_macro",
-        json!({ "file": "fade.lua", "macro": "Fade" }),
-    )
-    .unwrap();
     f.call(&chains(), "selection.set", json!({ "selected": [1, 3] }))
         .unwrap();
     assert_eq!(

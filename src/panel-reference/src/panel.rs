@@ -14,8 +14,6 @@ use serde_json::Value;
 pub const PANEL_REFERENCE: &str = "Reference";
 
 const FOOTER_TEXT_SIZE: f32 = 12.0;
-pub const MIN_BODY_WIDTH: f32 = 240.0;
-pub const MIN_BODY_ROWS: usize = 3;
 
 /// A request from the Reference panel or its header row; the app owns the reference and runs it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -31,7 +29,6 @@ pub enum ReferenceAction {
     ChooseOccurrence(usize),
 }
 
-/// qt-final's ReferenceTray body: the read-only reference grid over its muted footer line.
 pub struct ReferencePanel {
     i18n: Entity<I18nEntity>,
     grid: AnyView,
@@ -60,14 +57,12 @@ pub fn clipboard_action(event: &KeyDownEvent) -> Option<ReferenceAction> {
     }
 }
 
-/// Dock tab title, "Reference · <file>".
 pub fn dock_title(file: &str, i18n: &I18nEntity) -> String {
     let mut args = FluentArgs::new();
     args.set("arg1", file.to_owned());
     i18n.format("reference-reference-d360c10e", &args)
 }
 
-/// Screen reader name of the panel, "Reference (protected, read-only): <file>".
 pub fn pane_name(file: &str, i18n: &I18nEntity) -> String {
     let mut args = FluentArgs::new();
     args.set("arg1", file.to_owned());
@@ -79,7 +74,6 @@ fn opens_menu(event: &KeyDownEvent) -> bool {
     ks.key == "menu" || (ks.key == "f10" && ks.modifiers.shift && !ks.modifiers.control)
 }
 
-/// Runs the Grid shortcut for `event` on the editing target, as qt-final's runGridHotkey does.
 fn run_grid_hotkey(event: &KeyDownEvent, window: &mut Window, cx: &mut App) -> bool {
     let allow_numpad = cx
         .try_global::<ShellPreferences>()

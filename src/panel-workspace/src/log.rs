@@ -1,7 +1,6 @@
-use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, ClipboardItem, Context, Entity, EventEmitter,
@@ -11,7 +10,6 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_dock::{BasePanel, DockPanelEntry, Panel, PanelEvent};
-use hikari_i18n::I18n;
 use hikari_shell::controls::{
     Button, LazyRows, ScrollBar, SelectableText, TextField, TextSelection, ToolButton,
     expect_row_height, reveal_row, tinted_icon,
@@ -26,7 +24,6 @@ use hikari_theme::{Colour, Roles, TypeRole, UiFontStyled};
 
 pub const PANEL_LOG: &str = "Log";
 pub const MAX_LOG_ENTRIES: usize = 10_000;
-pub const MAX_UNSHOWN_NOTICES: usize = 10;
 const ENTRY_HEIGHT: f32 = 22.0;
 
 pub use hikari_shell::LogSeverity;
@@ -41,75 +38,9 @@ pub struct LogEntry {
     pub details: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LogNotice {
-    pub id: i32,
-    pub severity: LogSeverity,
-    pub title: String,
-    pub text: String,
-    pub details: String,
-    pub window: i32,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LogEvent {
-    Added(LogEntry),
-    Noticed(LogNotice),
-    RevealRequested(i32),
-}
-
 pub type LogClock = Arc<dyn Fn() -> String + Send + Sync>;
 pub type LogMask = Arc<dyn Fn(&str) -> String + Send + Sync>;
 
-enum QueuedLogOp {
-    Log {
-        text: String,
-        severity: LogSeverity,
-        title: String,
-    },
-    Notice {
-        severity: LogSeverity,
-        title: String,
-        text: String,
-        details: String,
-        window: i32,
-    },
-}
-
-/// Thread-safe handle for publishing log entries and notices from worker threads.
-#[derive(Clone)]
-pub struct LogSender {
-    tx: mpsc::SyncSender<QueuedLogOp>,
-}
-
-impl LogSender {
-    pub fn log(&self, text: impl Into<String>, severity: LogSeverity, title: impl Into<String>) {
-        let _ = self.tx.try_send(QueuedLogOp::Log {
-            text: text.into(),
-            severity,
-            title: title.into(),
-        });
-    }
-
-    pub fn notice(
-        &self,
-        severity: LogSeverity,
-        title: impl Into<String>,
-        text: impl Into<String>,
-        details: impl Into<String>,
-        window: i32,
-    ) {
-        let _ = self.tx.try_send(QueuedLogOp::Notice {
-            severity,
-            title: title.into(),
-            text: text.into(),
-            details: details.into(),
-            window,
-        });
-    }
-}
-
-/// Ring-buffered application log with severity/text filtering, reveal/mark, and notice replay.
 pub struct LogController {
     entries: VecDeque<LogEntry>,
     first_id: i32,
@@ -117,13 +48,8 @@ pub struct LogController {
     show_severity: [bool; 3],
     filter_text: String,
     marked: i32,
-    unshown: VecDeque<(i32, i32)>,
-    has_notice_listener: bool,
     clock: LogClock,
     mask: LogMask,
-    tx: mpsc::SyncSender<QueuedLogOp>,
-    rx: mpsc::Receiver<QueuedLogOp>,
-    emitted_notices: VecDeque<LogNotice>,
     reveal_count: usize,
 }
 
@@ -135,7 +61,6 @@ impl Default for LogController {
 
 impl LogController {
     pub fn new() -> Self {
-        let (tx, rx) = mpsc::sync_channel(MAX_LOG_ENTRIES);
         Self {
             entries: VecDeque::new(),
             first_id: 1,
@@ -143,20 +68,9 @@ impl LogController {
             show_severity: [true, true, true],
             filter_text: String::new(),
             marked: 0,
-            unshown: VecDeque::new(),
-            has_notice_listener: false,
             clock: Arc::new(|| "00:00:00".to_owned()),
             mask: Arc::new(str::to_owned),
-            tx,
-            rx,
-            emitted_notices: VecDeque::new(),
             reveal_count: 0,
-        }
-    }
-
-    pub fn sender(&self) -> LogSender {
-        LogSender {
-            tx: self.tx.clone(),
         }
     }
 
@@ -167,14 +81,6 @@ impl LogController {
     /// Passes every text through `mask` before it is stored.
     pub fn set_mask(&mut self, mask: LogMask) {
         self.mask = mask;
-    }
-
-    pub fn set_notice_listener_connected(&mut self, connected: bool) {
-        self.has_notice_listener = connected;
-    }
-
-    pub fn notices(&self) -> &VecDeque<LogNotice> {
-        &self.emitted_notices
     }
 
     pub fn reveal_count(&self) -> usize {
@@ -197,14 +103,6 @@ impl LogController {
         self.counts[LogSeverity::Error as usize]
     }
 
-    pub fn show_info(&self) -> bool {
-        self.show_severity[LogSeverity::Info as usize]
-    }
-
-    pub fn set_show_info(&mut self, show: bool) {
-        self.show_severity[LogSeverity::Info as usize] = show;
-    }
-
     pub fn shows_severity(&self, severity: LogSeverity) -> bool {
         self.show_severity[severity as usize]
     }
@@ -219,10 +117,6 @@ impl LogController {
 
     pub fn set_filter_text(&mut self, text: impl Into<String>) {
         self.filter_text = text.into();
-    }
-
-    pub fn last_message(&self) -> &str {
-        self.entries.back().map_or("", |e| e.text.as_str())
     }
 
     pub fn line_of(entry: &LogEntry) -> String {
@@ -245,14 +139,6 @@ impl LogController {
         line
     }
 
-    pub fn history(&self) -> String {
-        let mut out = String::new();
-        for entry in &self.entries {
-            out.push_str(&Self::line_of(entry));
-        }
-        out
-    }
-
     fn entry_matches(&self, entry: &LogEntry, needle_lower: &str) -> bool {
         if !self.show_severity[entry.severity as usize] {
             return false;
@@ -271,11 +157,6 @@ impl LogController {
             .iter()
             .filter(|e| self.entry_matches(e, &needle))
             .collect()
-    }
-
-    /// Returns up to the newest `limit` visible entries in chronological order without scanning the full ring.
-    pub fn shown_row_count(&self) -> usize {
-        self.shown_entries().len()
     }
 
     pub fn row_of(&self, id: i32) -> Option<usize> {
@@ -333,60 +214,14 @@ impl LogController {
         self.entries.back()
     }
 
-    fn record_emitted_notice(&mut self, notice: LogNotice) {
-        if self.emitted_notices.len() >= MAX_LOG_ENTRIES {
-            self.emitted_notices.pop_front();
-        }
-        self.emitted_notices.push_back(notice);
-    }
-
     pub fn notice(
         &mut self,
         severity: LogSeverity,
         title: impl Into<String>,
         text: impl Into<String>,
         details: impl Into<String>,
-        window: i32,
-    ) -> Option<LogNotice> {
-        let id = self.add(severity, title.into(), text.into(), details.into());
-        if !self.has_notice_listener {
-            self.unshown.push_back((id, window));
-            while self.unshown.len() > MAX_UNSHOWN_NOTICES {
-                self.unshown.pop_front();
-            }
-            return None;
-        }
-        let entry = self.find(id)?.clone();
-        let notice = LogNotice {
-            id,
-            severity: entry.severity,
-            title: entry.title,
-            text: entry.text,
-            details: entry.details,
-            window,
-        };
-        self.record_emitted_notice(notice.clone());
-        Some(notice)
-    }
-
-    pub fn replay_notices(&mut self) -> Vec<LogNotice> {
-        let pending: Vec<(i32, i32)> = self.unshown.drain(..).collect();
-        let mut replayed = Vec::new();
-        for (id, window) in pending {
-            if let Some(entry) = self.find(id).cloned() {
-                let notice = LogNotice {
-                    id,
-                    severity: entry.severity,
-                    title: entry.title,
-                    text: entry.text,
-                    details: entry.details,
-                    window,
-                };
-                self.record_emitted_notice(notice.clone());
-                replayed.push(notice);
-            }
-        }
-        replayed
+    ) -> i32 {
+        self.add(severity, title.into(), text.into(), details.into())
     }
 
     pub fn reveal(&mut self, id: i32) {
@@ -399,36 +234,8 @@ impl LogController {
         self.marked = id;
         self.reveal_count += 1;
     }
-
-    /// Drains all entries and notices published from background threads via [`LogSender`].
-    pub fn drain_queued(&mut self) -> usize {
-        let mut drained = 0;
-        while let Ok(op) = self.rx.try_recv() {
-            match op {
-                QueuedLogOp::Log {
-                    text,
-                    severity,
-                    title,
-                } => {
-                    self.log(text, severity, title);
-                }
-                QueuedLogOp::Notice {
-                    severity,
-                    title,
-                    text,
-                    details,
-                    window,
-                } => {
-                    self.notice(severity, title, text, details, window);
-                }
-            }
-            drained += 1;
-        }
-        drained
-    }
 }
 
-/// The application's one Log: every Log panel and the windows model read and write this store.
 #[derive(Clone, Default)]
 pub struct AppLog(Arc<Mutex<LogController>>);
 
@@ -462,7 +269,6 @@ pub fn watch_app_log(cx: &mut App, watcher: impl Fn(&LogEntry, &mut App) + 'stat
     cx.default_global::<LogWatchers>().0.push(Rc::new(watcher));
 }
 
-/// The installed application Log, installing it on first use.
 pub fn app_log(cx: &mut App) -> AppLog {
     if let Some(handle) = cx.try_global::<AppLogHandle>() {
         return handle.0.clone();
@@ -484,18 +290,12 @@ pub fn app_log(cx: &mut App) -> AppLog {
                 sink.lock().log(text, severity, title);
             }
             LogPost::Notice(request) => {
-                let window = request.window.map_or(0, |window| window.0 as i32);
-                let entry = {
-                    let mut log = sink.lock();
-                    log.notice(
-                        request.severity,
-                        request.title.clone(),
-                        request.text.clone(),
-                        request.details.clone(),
-                        window,
-                    );
-                    log.entries.back().map(|entry| entry.id)
-                };
+                let entry = sink.lock().notice(
+                    request.severity,
+                    request.title.clone(),
+                    request.text.clone(),
+                    request.details.clone(),
+                );
                 pop_notice(&request, entry, cx);
             }
         }
@@ -509,7 +309,7 @@ pub fn app_log(cx: &mut App) -> AppLog {
     log
 }
 
-fn pop_notice(request: &LogNoticeRequest, entry: Option<i32>, cx: &mut App) {
+fn pop_notice(request: &LogNoticeRequest, entry: i32, cx: &mut App) {
     let Some(toasts) = cx
         .try_global::<ToastHandle>()
         .map(|handle| handle.0.clone())
@@ -526,7 +326,7 @@ fn pop_notice(request: &LogNoticeRequest, entry: Option<i32>, cx: &mut App) {
     } else {
         (request.title.clone(), request.text.clone())
     };
-    let details = entry.filter(|_| !request.details.is_empty());
+    let details = (!request.details.is_empty()).then_some(entry);
     let actions = request
         .action
         .as_ref()
@@ -580,12 +380,8 @@ struct LogSelection {
     span: TextSelection,
 }
 
-/// GPUI Dock panel rendering the application [`LogController`].
 pub struct LogPanelView {
-    title: SharedString,
-    empty_title: SharedString,
-    cached_i18n_gen: u64,
-    i18n: Option<Entity<I18nEntity>>,
+    i18n: Entity<I18nEntity>,
     log: AppLog,
     focus_handle: FocusHandle,
     filter: Entity<InputState>,
@@ -596,7 +392,7 @@ pub struct LogPanelView {
     current: Option<i32>,
     selection: Option<LogSelection>,
     revealed_count: usize,
-    _i18n_sub: Option<Subscription>,
+    _i18n_sub: Subscription,
     _filter_sub: Subscription,
 }
 
@@ -604,7 +400,7 @@ impl EventEmitter<PanelEvent> for LogPanelView {}
 
 impl LogPanelView {
     pub fn new(
-        i18n: Option<Entity<I18nEntity>>,
+        i18n: Entity<I18nEntity>,
         log: AppLog,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -617,33 +413,8 @@ impl LogPanelView {
                 cx.notify();
             }
         });
-        let (title, empty_title, cached_i18n_gen, i18n_sub) = match &i18n {
-            Some(entity) => {
-                let r = entity.read(cx);
-                let title = SharedString::from(r.get("main-window-log").into_owned());
-                let empty =
-                    SharedString::from(r.get("main-window-nothing-logged-yet").into_owned());
-                let i18n_gen = r.generation();
-                let sub = cx.subscribe(entity, |this, _, _: &LocaleChanged, cx| {
-                    this.refresh_i18n_if_needed(cx);
-                    cx.notify();
-                });
-                (title, empty, i18n_gen, Some(sub))
-            }
-            None => {
-                let fallback = I18n::bundled();
-                (
-                    SharedString::from(fallback.get("main-window-log").into_owned()),
-                    SharedString::from(fallback.get("main-window-nothing-logged-yet").into_owned()),
-                    0,
-                    None,
-                )
-            }
-        };
+        let i18n_sub = cx.subscribe(&i18n, |_this, _i18n, _: &LocaleChanged, cx| cx.notify());
         Self {
-            title,
-            empty_title,
-            cached_i18n_gen,
             i18n,
             log,
             focus_handle: cx.focus_handle(),
@@ -658,39 +429,6 @@ impl LogPanelView {
             _i18n_sub: i18n_sub,
             _filter_sub: filter_sub,
         }
-    }
-
-    pub fn title_text(&self) -> &SharedString {
-        &self.title
-    }
-
-    pub fn empty_title_text(&self) -> &SharedString {
-        &self.empty_title
-    }
-
-    fn refresh_i18n_if_needed(&mut self, cx: &App) {
-        let Some(entity) = &self.i18n else {
-            return;
-        };
-        let r = entity.read(cx);
-        if r.generation() != self.cached_i18n_gen {
-            self.title = SharedString::from(r.get("main-window-log").into_owned());
-            self.empty_title =
-                SharedString::from(r.get("main-window-nothing-logged-yet").into_owned());
-            self.cached_i18n_gen = r.generation();
-        }
-    }
-
-    pub fn controller(&self) -> MutexGuard<'_, LogController> {
-        self.log.lock()
-    }
-
-    pub fn drain_queued(&mut self, cx: &mut Context<Self>) -> usize {
-        let n = self.log.lock().drain_queued();
-        if n > 0 {
-            cx.notify();
-        }
-        n
     }
 }
 
@@ -708,24 +446,17 @@ impl BasePanel for LogPanelView {
 
 impl Panel for LogPanelView {
     fn title(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.refresh_i18n_if_needed(cx);
-        self.title.clone()
+        self.tr("main-window-log", cx)
     }
 }
 
 impl LogPanelView {
     fn tr(&self, id: &str, cx: &App) -> SharedString {
-        match &self.i18n {
-            Some(entity) => SharedString::from(entity.read(cx).get(id).into_owned()),
-            None => SharedString::from(I18n::bundled().get(id).into_owned()),
-        }
+        self.i18n.read(cx).get(id).into_owned().into()
     }
 
     fn layout_direction(&self, cx: &App) -> LayoutDirection {
-        self.i18n
-            .as_ref()
-            .map(|entity| entity.read(cx).direction())
-            .unwrap_or(LayoutDirection::Ltr)
+        self.i18n.read(cx).direction()
     }
 
     fn sync_rows(&mut self) {
@@ -1001,7 +732,6 @@ fn severity_ink(severity: LogSeverity, roles: &Roles) -> (Colour, Colour) {
 
 impl Render for LogPanelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.refresh_i18n_if_needed(cx);
         self.show_filter(window, cx);
         let dir = self.layout_direction(cx);
         let roles = active_theme(cx).roles;
@@ -1082,7 +812,7 @@ impl Render for LogPanelView {
 
         let list = if self.shown_ids.is_empty() {
             let empty = if infos + warnings + errors == 0 {
-                self.empty_title.clone()
+                self.tr("main-window-nothing-logged-yet", cx)
             } else {
                 self.tr("main-window-no-entries-match", cx)
             };
@@ -1124,7 +854,7 @@ impl Render for LogPanelView {
                     .id("log-list")
                     .track_focus(&self.list_focus)
                     .role(accesskit::Role::List)
-                    .aria_label(self.title.clone())
+                    .aria_label(self.tr("main-window-log", cx))
                     .aria_size_of_set(self.shown_ids.len())
                     .child(list)
                     .child(
@@ -1136,14 +866,11 @@ impl Render for LogPanelView {
     }
 }
 
-/// [`PanelRegistration`] factory for the Log panel registered by `hikari-app`.
 pub struct LogPanelRegistration;
 
 impl PanelRegistration for LogPanelRegistration {
     fn descriptor(&self) -> PanelDescriptor {
-        let mut desc = PanelDescriptor::core_panel(PANEL_LOG, "main-window-log");
-        desc.toggle_command = Some(Cow::Borrowed("GLOBAL_SHOW_LOG"));
-        desc
+        PanelDescriptor::core_panel(PANEL_LOG, "main-window-log")
     }
 
     fn build_entry(
@@ -1155,7 +882,7 @@ impl PanelRegistration for LogPanelRegistration {
         let meta = self.descriptor().to_dock_meta(i18n.read(cx).runtime());
         let i18n = i18n.clone();
         let log = app_log(cx);
-        let entity = cx.new(|cx| LogPanelView::new(Some(i18n), log, window, cx));
+        let entity = cx.new(|cx| LogPanelView::new(i18n, log, window, cx));
         DockPanelEntry::new(meta, entity)
     }
 }

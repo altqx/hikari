@@ -166,8 +166,6 @@ search-failed-to-find-match-for = Không khớp được biểu thức chính qu
 
 search-cannot-back-up = Không thể sao lưu { $arg1 }.
 
-search-cannot-open-file = Không thể mở tệp { $arg1 }.
-
 search-cannot-write-file-it-was = Không thể ghi { $arg1 }; tệp vẫn giữ nguyên.
 
 search-file-has-bytes-it-would-lose = Không thể thay thế trong { $arg1 }: một số byte không thể giải mã và ghi lại an toàn. Tệp vẫn giữ nguyên.
@@ -175,5 +173,3 @@ search-file-has-bytes-it-would-lose = Không thể thay thế trong { $arg1 }: m
 search-file-saved-as-utf-8 = Đã lưu { $arg1 } dưới dạng UTF-8 vì bảng mã gốc không thể lưu văn bản mới.
 
 search-lines-locked = Đã bỏ qua các dòng thuộc khối karaoke trong { $arg1 }: { $arg2 }
-
-search-could-not-be-restored-its = Không thể khôi phục { $arg1 }; bản sao lưu nằm tại { $arg2 }.

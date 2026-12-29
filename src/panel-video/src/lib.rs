@@ -1,11 +1,7 @@
 #![forbid(unsafe_code)]
 
-//! L3 GPUI Video panel hosting GPU YUV video + subtitle overlay surfaces, `VideoOverlayRegistry`
-//! visual tools, `#1672` wheel resize & bar-less snap, and transport chrome.
-
 pub mod commands;
 pub mod context_menu;
-pub mod dummy_video_dialog;
 pub mod fit;
 pub mod hud;
 mod panel_menu;
@@ -16,41 +12,25 @@ pub mod transport;
 pub mod view;
 
 pub use commands::{active_video_panel, register_video_commands, video_loaded, video_panel_in};
-pub use context_menu::{
-    RecentMenuFile, VideoContextMenuInputs, VideoContextMenuItem, VideoContextMenuModel,
-    VideoFilterEntry, build_video_context_menu,
-};
-pub use dummy_video_dialog::{
-    DUMMY_FPS_PRESETS, DummyVideoDialogEvent, DummyVideoDialogView, DummyVideoField,
-    VideoDetailsModel, build_dummy_frame_source, format_ass_rgb, parse_duration_ms,
-};
 pub use fit::{
-    CHROME_HEIGHT, CHROME_WIDTH, DockVideoResizeSink, ResizeContext, VideoResizeSink,
-    VideoResizeSinkHandle, VideoScrollSettings, compute_snapped_panel_size,
-    compute_wheel_panel_size, install_video_resize_sink,
+    CHROME_HEIGHT, DockVideoResizeSink, ResizeContext, VideoResizeSink, VideoResizeSinkHandle,
+    VideoScrollSettings, compute_snapped_panel_size, compute_wheel_panel_size,
+    install_video_resize_sink,
 };
-pub use hikari_video::fullscreen::{FullscreenBarMode, FullscreenBarPosition, FullscreenMode};
-pub use hikari_video::properties::{
-    LayoutResMismatch, Resolution, ResolutionMismatchPrompt, VideoColour, VideoOpenAutoAction,
-    VideoOpenPlan, VideoOpenPolicy, VideoOpenPrompt, VideoOpenWarning, VideoPropertyAction,
-    apply_video_open_auto_actions, evaluate_video_open_checks, resolutions_same_shape,
-};
-pub use hud::{TransportIconDescriptor, build_transport_icons, format_video_timecode};
+pub use hud::format_video_timecode;
 pub use snapshot::{
     SnapshotPicture, SnapshotPixels, UnsavedSnapshot, VideoSnapshot, VideoSnapshotMode,
 };
 pub use source::{
     DummyVideoFrameSource, SUBTITLE_SURFACE_ID, VIDEO_SURFACE_ID, VideoFrameSource,
-    VideoFrameSourceHandle, VideoMatrixChoice, VideoSourceMeta, install_video_frame_source,
+    VideoFrameSourceHandle, VideoSourceMeta, install_video_frame_source,
 };
-pub use stage::StagePaintStats;
 pub use view::{
     ANSWER_ASSOCIATION_COMMAND, AspectChoice, AssociationOfferPrompt, CANCEL_VIDEO_OPEN_COMMAND,
-    ChapterMark, FullscreenLeave, FullscreenSettings, InstalledSubtitleProviders,
-    OUTPUT_MENU_COMMAND, PANEL_VIDEO, PlaybackPlayerBackend, ProjectViewState,
-    VideoFullscreenLeaveFn, VideoFullscreenLeaveHandler, VideoFullscreenOpener,
+    ChapterMark, FullscreenLeave, FullscreenSettings, OUTPUT_MENU_COMMAND, PANEL_VIDEO,
+    ProjectViewState, VideoFullscreenLeaveFn, VideoFullscreenLeaveHandler, VideoFullscreenOpener,
     VideoFullscreenOpenerFn, VideoFullscreenRoot, VideoIndexing, VideoMonitors,
     VideoPanelRegistration, VideoPanelView, install_video_fullscreen_leave_handler,
-    install_video_fullscreen_opener, mark_chapters, register_video_panel, resolve_playback_player,
-    resolve_subtitle_provider, video_fullscreen_root, video_open_policy_from_settings,
+    install_video_fullscreen_opener, mark_chapters, register_video_panel, video_fullscreen_root,
+    video_open_policy_from_settings,
 };

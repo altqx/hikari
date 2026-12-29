@@ -122,8 +122,6 @@ documents-could-not-import-line-nothing = Tidak dapat mengimpor { $arg1 } (baris
 
 documents-could-not-import-nothing-was = Tidak dapat mengimpor { $arg1 }: { $arg2 }.
 
-documents-choose-where-to-save-the = Pilih lokasi penyimpanan untuk dokumen tanpa judul.
-
 documents-the-file-is-not-text-9da21eb4 = Berkas bukan teks yang valid untuk pengodean tersebut. Tidak ada yang diubah.
 
 documents-the-frame-rate-in-settings = Laju bingkai di Pengaturan › Konversi tidak valid. Perbaiki lalu simpan lagi.
@@ -301,8 +299,6 @@ documents-last-line-lasts-s = Durasi baris terakhir (dtk)
 documents-choose-another-file = Pilih berkas lain…
 
 documents-import = Impor
-
-documents-text = { $arg1 } ({ $arg2 })
 
 documents-could-not-be-saved-4243307c = Tidak dapat menyimpan { $arg1 }: { $arg2 }
 

@@ -744,40 +744,28 @@ fn is_safe_vcs_ref(r: &str) -> bool {
 }
 
 fn validate_vcs_path(repo: &Path, path: &str, check_symlinks: bool) -> Result<(), VcsFailure> {
-    if path.is_empty()
-        || path.starts_with('-')
-        || path.starts_with('/')
-        || path.ends_with('/')
+    let is_refused_segment = |seg: &str| {
+        matches!(seg, "" | "." | "..")
+            || seg.eq_ignore_ascii_case(".git")
+            || seg.eq_ignore_ascii_case(".hikari")
+    };
+    if path.starts_with('-')
         || path.contains('\\')
-        || path.contains('\0')
         || path.chars().any(char::is_control)
         || (path.len() >= 2
             && path.as_bytes()[0].is_ascii_alphabetic()
             && path.as_bytes()[1] == b':')
+        || path.split('/').any(is_refused_segment)
     {
         return Err(VcsFailure::new(
             VcsProblem::NoFile,
             format!("Refused unsafe repository path “{path}”."),
         ));
     }
-    let segments: Vec<&str> = path.split('/').collect();
-    for seg in &segments {
-        if seg.is_empty()
-            || *seg == "."
-            || *seg == ".."
-            || seg.eq_ignore_ascii_case(".git")
-            || seg.eq_ignore_ascii_case(".hikari")
-        {
-            return Err(VcsFailure::new(
-                VcsProblem::NoFile,
-                format!("Refused unsafe repository path “{path}”."),
-            ));
-        }
-    }
     if check_symlinks {
         let root = std::fs::canonicalize(repo).unwrap_or_else(|_| repo.to_path_buf());
         let mut cursor = root;
-        for seg in segments {
+        for seg in path.split('/') {
             cursor.push(seg);
             match std::fs::symlink_metadata(&cursor) {
                 Ok(meta) if meta.file_type().is_symlink() => {

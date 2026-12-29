@@ -31,7 +31,7 @@ pub(crate) const EMPTY_HSS: &[u8] = b"HikariSub Source 1\n";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DriverSetupStatus {
     NotConfigured,
-    NeedsLocalConfig { current_driver: Option<String> },
+    NeedsLocalConfig,
     Configured,
 }
 
@@ -396,9 +396,7 @@ pub fn check_driver_setup(
     if merge_ok && diff_ok {
         Ok(DriverSetupStatus::Configured)
     } else {
-        Ok(DriverSetupStatus::NeedsLocalConfig {
-            current_driver: merge_driver,
-        })
+        Ok(DriverSetupStatus::NeedsLocalConfig)
     }
 }
 

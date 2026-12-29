@@ -7,7 +7,7 @@ pub mod yutils;
 use hikari_cmath_sys::ExactMaths;
 use std::fmt::Write;
 
-pub use clipper::{CombineOp, JoinType, PureRustClipper, ShapeClipper, combine, offset};
+pub use clipper::{CombineOp, JoinType, combine, offset};
 
 const MAX_CURVE_DEPTH: u32 = 16;
 
@@ -17,27 +17,14 @@ pub struct Point {
     pub y: f64,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct FlatContours {
-    pub points: Vec<Point>,
-    pub lengths: Vec<u32>,
+#[derive(Default)]
+struct FlatContours {
+    points: Vec<Point>,
+    lengths: Vec<u32>,
 }
 
 impl FlatContours {
-    pub fn clear(&mut self) {
-        self.points.clear();
-        self.lengths.clear();
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.lengths.is_empty()
-    }
-
-    pub fn len(&self) -> usize {
-        self.lengths.len()
-    }
-
-    pub fn iter(&self) -> impl Iterator<Item = &[Point]> {
+    fn iter(&self) -> impl Iterator<Item = &[Point]> {
         let mut offset = 0usize;
         self.lengths.iter().map(move |&len| {
             let end = offset.saturating_add(len as usize).min(self.points.len());
@@ -47,19 +34,8 @@ impl FlatContours {
         })
     }
 
-    pub fn to_nested(&self) -> Vec<Vec<Point>> {
+    fn to_nested(&self) -> Vec<Vec<Point>> {
         self.iter().map(|contour| contour.to_vec()).collect()
-    }
-}
-
-#[derive(Debug, Default)]
-pub struct DrawingScratch {
-    spline: Vec<Point>,
-}
-
-impl DrawingScratch {
-    pub fn new() -> Self {
-        Self::default()
     }
 }
 
@@ -233,14 +209,9 @@ pub fn append_number(out: &mut String, value: f64, decimals: i32) {
     }
 }
 
-pub fn read_drawing_flat_into(
-    drawing: &[u8],
-    tolerance: f64,
-    scratch: &mut DrawingScratch,
-    out: &mut FlatContours,
-) {
-    out.clear();
-    scratch.spline.clear();
+pub fn read_drawing(drawing: &[u8], tolerance: f64) -> Vec<Vec<Point>> {
+    let mut out = FlatContours::default();
+    let mut spline = Vec::new();
     let mut contour_start = 0usize;
     let mut cursor = Point::default();
     let mut command = 0u8;
@@ -296,7 +267,7 @@ pub fn read_drawing_flat_into(
             if (command == b's' || command == b'p') && w[0] != b'p' {
                 end_spline(
                     w[0] == b'c',
-                    &mut scratch.spline,
+                    &mut spline,
                     contour_start,
                     &mut out.points,
                     &mut cursor,
@@ -308,8 +279,8 @@ pub fn read_drawing_flat_into(
                 command = 0;
             }
             if command == b's' {
-                scratch.spline.clear();
-                scratch.spline.push(cursor);
+                spline.clear();
+                spline.push(cursor);
             }
             continue;
         }
@@ -326,7 +297,7 @@ pub fn read_drawing_flat_into(
         let p = Point { x, y };
         match command {
             b'm' | b'n' => {
-                finish(&mut contour_start, out);
+                finish(&mut contour_start, &mut out);
                 out.points.push(p);
                 cursor = p;
                 has_move = true;
@@ -352,8 +323,8 @@ pub fn read_drawing_flat_into(
                     pending_len = 0;
                 }
             }
-            b's' | b'p' if has_move && !scratch.spline.is_empty() => {
-                scratch.spline.push(p);
+            b's' | b'p' if has_move && !spline.is_empty() => {
+                spline.push(p);
             }
             _ => {}
         }
@@ -361,44 +332,18 @@ pub fn read_drawing_flat_into(
     if command == b's' || command == b'p' {
         end_spline(
             false,
-            &mut scratch.spline,
+            &mut spline,
             contour_start,
             &mut out.points,
             &mut cursor,
         );
     }
-    finish(&mut contour_start, out);
+    finish(&mut contour_start, &mut out);
+    out.to_nested()
 }
 
-pub fn read_drawing_into(
-    drawing: &[u8],
-    tolerance: f64,
-    scratch: &mut DrawingScratch,
-    flat: &mut FlatContours,
-    out: &mut Vec<Vec<Point>>,
-) {
-    read_drawing_flat_into(drawing, tolerance, scratch, flat);
-    let needed = flat.len();
-    if out.len() < needed {
-        out.resize_with(needed, Vec::new);
-    } else {
-        out.truncate(needed);
-    }
-    for (slot, slice) in out.iter_mut().zip(flat.iter()) {
-        slot.clear();
-        slot.extend_from_slice(slice);
-    }
-}
-
-pub fn read_drawing(drawing: &[u8], tolerance: f64) -> Vec<Vec<Point>> {
-    let mut scratch = DrawingScratch::new();
-    let mut flat = FlatContours::default();
-    read_drawing_flat_into(drawing, tolerance, &mut scratch, &mut flat);
-    flat.to_nested()
-}
-
-pub fn write_drawing_into(contours: &[Vec<Point>], decimals: i32, out: &mut String) {
-    out.clear();
+pub fn write_drawing(contours: &[Vec<Point>], decimals: i32) -> String {
+    let mut out = String::new();
     for contour in contours {
         if contour.len() < 2 {
             continue;
@@ -407,67 +352,18 @@ pub fn write_drawing_into(contours: &[Vec<Point>], decimals: i32, out: &mut Stri
             out.push(' ');
         }
         out.push_str("m ");
-        append_number(out, contour[0].x, decimals);
+        append_number(&mut out, contour[0].x, decimals);
         out.push(' ');
-        append_number(out, contour[0].y, decimals);
+        append_number(&mut out, contour[0].y, decimals);
         out.push_str(" l");
         for point in &contour[1..] {
             out.push(' ');
-            append_number(out, point.x, decimals);
+            append_number(&mut out, point.x, decimals);
             out.push(' ');
-            append_number(out, point.y, decimals);
+            append_number(&mut out, point.y, decimals);
         }
     }
-}
-
-pub fn write_drawing(contours: &[Vec<Point>], decimals: i32) -> String {
-    let mut out = String::new();
-    write_drawing_into(contours, decimals, &mut out);
     out
-}
-
-pub fn write_flat_drawing_into(points: &[Point], lengths: &[u32], decimals: i32, out: &mut String) {
-    out.clear();
-    let mut offset = 0usize;
-    for &len in lengths {
-        let count = len as usize;
-        let end = offset.saturating_add(count).min(points.len());
-        let contour = &points[offset..end];
-        offset = end;
-        if contour.len() < 2 {
-            continue;
-        }
-        if !out.is_empty() {
-            out.push(' ');
-        }
-        out.push_str("m ");
-        append_number(out, contour[0].x, decimals);
-        out.push(' ');
-        append_number(out, contour[0].y, decimals);
-        out.push_str(" l");
-        for point in &contour[1..] {
-            out.push(' ');
-            append_number(out, point.x, decimals);
-            out.push(' ');
-            append_number(out, point.y, decimals);
-        }
-    }
-}
-
-pub fn write_flat_drawing(points: &[Point], lengths: &[u32], decimals: i32) -> String {
-    let mut out = String::new();
-    write_flat_drawing_into(points, lengths, decimals, &mut out);
-    out
-}
-
-pub fn shifted(mut contours: Vec<Vec<Point>>, dx: f64, dy: f64) -> Vec<Vec<Point>> {
-    for contour in &mut contours {
-        for point in contour {
-            point.x += dx;
-            point.y += dy;
-        }
-    }
-    contours
 }
 
 #[cfg(test)]
@@ -498,51 +394,10 @@ mod tests {
     }
 
     #[test]
-    fn handles_multiple_contours_n_move_and_flat_writer() {
+    fn handles_multiple_contours_and_n_move() {
         let multi = read_drawing(b"m 0 0 l 5 5 n 10 10 l 20 20 m 30 30", 0.25);
         assert_eq!(multi.len(), 2);
-        let text = write_drawing(&multi, 2);
-        assert_eq!(text, "m 0 0 l 5 5 m 10 10 l 20 20");
-
-        let flat_points: Vec<Point> = multi.iter().flatten().copied().collect();
-        let lengths: Vec<u32> = multi.iter().map(|c| c.len() as u32).collect();
-        assert_eq!(write_flat_drawing(&flat_points, &lengths, 2), text);
-        assert_eq!(
-            write_flat_drawing(&flat_points, &[1, 999], 2),
-            "m 5 5 l 10 10 20 20"
-        );
-
-        let moved = shifted(
-            vec![vec![Point { x: 1.0, y: 1.0 }, Point { x: 2.0, y: 2.0 }]],
-            1.0,
-            -1.0,
-        );
-        assert_eq!(write_drawing(&moved, 2), "m 2 0 l 3 1");
-    }
-
-    #[test]
-    fn scratch_buffers_reuse_capacity_without_reallocating() {
-        let input = b"m 0 0 b 0 -10 10 -10 10 0 s 20 0 20 20 0 20 c";
-        let mut scratch = DrawingScratch::new();
-        let mut flat = FlatContours::default();
-        let mut text = String::new();
-
-        read_drawing_flat_into(input, 0.25, &mut scratch, &mut flat);
-        write_flat_drawing_into(&flat.points, &flat.lengths, 2, &mut text);
-
-        let points_ptr = flat.points.as_ptr();
-        let lengths_ptr = flat.lengths.as_ptr();
-        let spline_ptr = scratch.spline.as_ptr();
-        let text_ptr = text.as_ptr();
-
-        for _ in 0..10 {
-            read_drawing_flat_into(input, 0.25, &mut scratch, &mut flat);
-            write_flat_drawing_into(&flat.points, &flat.lengths, 2, &mut text);
-            assert_eq!(flat.points.as_ptr(), points_ptr);
-            assert_eq!(flat.lengths.as_ptr(), lengths_ptr);
-            assert_eq!(scratch.spline.as_ptr(), spline_ptr);
-            assert_eq!(text.as_ptr(), text_ptr);
-        }
+        assert_eq!(write_drawing(&multi, 2), "m 0 0 l 5 5 m 10 10 l 20 20");
     }
 
     #[test]

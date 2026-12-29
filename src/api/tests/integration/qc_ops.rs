@@ -13,8 +13,8 @@ use hikari_api::{
 use hikari_ass::load_ass;
 use hikari_document::{DocumentId, DocumentSession, Selection, SubtitleDocument};
 use hikari_seams::{
-    MorphAnalyzer, MorphToken, ServiceError, SpellCheckStatus, SpellChecker as SeamsSpellChecker,
-    SpellMark, SpellMarkKind, SpellWordTier,
+    MorphAnalyzer, MorphToken, SpellCheckStatus, SpellChecker as SeamsSpellChecker, SpellMark,
+    SpellMarkKind, SpellWordTier,
 };
 use hikari_spelling::fake::FakeSpelling;
 use hikari_spelling::{
@@ -189,10 +189,6 @@ impl SeamsSpellChecker for WrappedSpelling {
         self.checker.lock().unwrap().ready()
     }
 
-    fn generation(&self) -> u64 {
-        0
-    }
-
     fn check_word(&self, word: &str) -> bool {
         self.checker.lock().unwrap().check_word(word, true)
     }
@@ -207,7 +203,7 @@ impl SeamsSpellChecker for WrappedSpelling {
     ) -> SpellCheckStatus {
         let mut scratch = SpellScratch::new();
         let mut local = SpellMarks::default();
-        let spelling_text = legacy_spelling_text(true);
+        let spelling_text = legacy_spelling_text();
         let _ = self.checker.lock().unwrap().editor_marks_into(
             text,
             format,
@@ -243,24 +239,12 @@ impl SeamsSpellChecker for WrappedSpelling {
         false
     }
 
-    fn remove_word(&self, _word: &str, _tier: SpellWordTier) -> bool {
-        false
-    }
-
-    fn available_languages(&self) -> Vec<String> {
-        self.checker.lock().unwrap().available_languages()
-    }
-
     fn active_language(&self) -> Option<String> {
         self.checker
             .lock()
             .unwrap()
             .active_language()
             .map(ToOwned::to_owned)
-    }
-
-    fn set_language(&self, _lang: &str) -> Result<(), ServiceError> {
-        Err(ServiceError::new("read-only"))
     }
 }
 
@@ -1409,9 +1393,6 @@ fn confined_path_qc_spelling_romaji_skip_and_grammar_language_awareness() {
         fn ready(&self) -> bool {
             true
         }
-        fn generation(&self) -> u64 {
-            1
-        }
         fn check_word(&self, word: &str) -> bool {
             word != "shite" && word != "คำผิด"
         }
@@ -1451,17 +1432,8 @@ fn confined_path_qc_spelling_romaji_skip_and_grammar_language_awareness() {
         fn add_word(&self, _word: &str, _tier: SpellWordTier) -> bool {
             false
         }
-        fn remove_word(&self, _word: &str, _tier: SpellWordTier) -> bool {
-            false
-        }
-        fn available_languages(&self) -> Vec<String> {
-            vec!["th_TH".to_owned()]
-        }
         fn active_language(&self) -> Option<String> {
             Some("th_TH".to_owned())
-        }
-        fn set_language(&self, _language: &str) -> Result<(), ServiceError> {
-            Ok(())
         }
     }
 

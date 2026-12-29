@@ -197,7 +197,6 @@ fn a_leftover_index_lock_is_named_and_goes_only_while_it_is_the_one_asked_about(
     repo.engine.stage_files(&repo.root, &["a.ass"]).unwrap();
 }
 
-/// The hook runs while our own Git holds the repository.
 #[cfg(unix)]
 #[test]
 fn a_lock_our_own_git_may_hold_is_not_offered_for_removal() {

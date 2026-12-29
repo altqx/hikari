@@ -119,10 +119,6 @@ impl<S: SettingsStorage> Settings<S> {
         &mut self.storage
     }
 
-    pub fn into_storage(self) -> S {
-        self.storage
-    }
-
     pub fn defaults(&self) -> Defaults {
         self.defaults
     }

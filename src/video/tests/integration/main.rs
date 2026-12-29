@@ -1,8 +1,6 @@
 mod decoder_thread;
 mod index_helper;
-mod indexed_source;
 mod overlay_and_selection;
-mod presenter_tests;
 mod properties_and_sources;
 mod timing_analysis_bake;
 mod transport;

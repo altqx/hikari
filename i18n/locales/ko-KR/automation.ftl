@@ -128,8 +128,6 @@ automation-open-in-panel = 패널에서 열기
 
 automation-its-validation-did-not-let = 유효성 검사에서 실행을 허용하지 않아 아무것도 변경되지 않았습니다.
 
-automation-progress = 진행 상황
-
 automation-is-read-only-until-the = 매크로가 끝날 때까지 { $arg1 }(은)는 읽기 전용입니다
 
 automation-log = 로그
@@ -234,23 +232,15 @@ automation-copy = 복사
 
 automation-copy-the-lines-shown = 표시된 줄 복사
 
-automation-save-7c2d7de8 = 저장…
-
 automation-save-the-lines-shown = 표시된 줄 저장…
 
 automation-no-lines-match = 일치하는 줄 없음
 
 automation-nothing-logged-fd0c978b = 기록 없음
 
-automation-min-s = { $arg1 }분 { $arg2 }초
-
 automation-save-the-run-s-log = 실행 로그 저장
 
 automation-log-files-log-txt = 로그 파일 (*.log *.txt)
-
-automation-folded = 접힘
-
-automation-unfolded = 펼침
 
 automation-stopped = 중지됨
 
@@ -548,8 +538,6 @@ automation-karaoke = 노래방
 
 automation-fixes-old-kfx-templates-so = Aegisub 3.5에서도 실행되도록 오래된 KFX 템플릿을 고칩니다.
 
-automation-text-32671e7a = { $arg1 } · { $arg2 }
-
 automation-install-6948a562 = { $arg1 } 설치
 
 automation-uninstall-9ed0f73a = { $arg1 } 설치 제거
@@ -591,5 +579,3 @@ automation-scripts-you-copied-in-by = 직접 복사해 둔 스크립트는 다�
 automation-reinstall-script-s = 스크립트 { $count }개 다시 설치
 
 automation-open-backup-folder = 백업 폴더 열기
-
-automation-run-the-last-macro-again = 마지막 매크로 다시 실행

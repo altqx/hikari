@@ -12,7 +12,6 @@ const MAX_PRESET_FILE_BYTES: u64 = 4 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy)]
 pub struct BuiltinPresetSpec {
-    pub file: &'static str,
     pub title_id: &'static str,
     pub description_id: &'static str,
     pub kara_ok: bool,
@@ -21,140 +20,120 @@ pub struct BuiltinPresetSpec {
 
 pub const BUILTIN_PRESETS: &[BuiltinPresetSpec] = &[
     BuiltinPresetSpec {
-        file: "01-classic-fill.ass",
         title_id: "template-editor-classic-fill",
         description_id: "template-editor-the-karaoke-fills-from-left",
         kara_ok: false,
         bytes: include_bytes!("../../../assets/karaoke-presets/01-classic-fill.ass"),
     },
     BuiltinPresetSpec {
-        file: "02-staggered-fade.ass",
         title_id: "template-editor-staggered-fade",
         description_id: "template-editor-syllables-fade-in-one-after",
         kara_ok: false,
         bytes: include_bytes!("../../../assets/karaoke-presets/02-staggered-fade.ass"),
     },
     BuiltinPresetSpec {
-        file: "03-colour-sweep.ass",
         title_id: "template-editor-colour-sweep",
         description_id: "template-editor-a-second-colour-wipes-across",
         kara_ok: false,
         bytes: include_bytes!("../../../assets/karaoke-presets/03-colour-sweep.ass"),
     },
     BuiltinPresetSpec {
-        file: "04-scale-pop.ass",
         title_id: "template-editor-scale-pop",
         description_id: "template-editor-each-syllable-swells-as-it",
         kara_ok: false,
         bytes: include_bytes!("../../../assets/karaoke-presets/04-scale-pop.ass"),
     },
     BuiltinPresetSpec {
-        file: "05-bounce.ass",
         title_id: "template-editor-bounce",
         description_id: "template-editor-each-syllable-hops-up-and",
         kara_ok: false,
         bytes: include_bytes!("../../../assets/karaoke-presets/05-bounce.ass"),
     },
     BuiltinPresetSpec {
-        file: "06-glow.ass",
         title_id: "template-editor-glow",
         description_id: "template-editor-a-soft-halo-flares-behind",
         kara_ok: false,
         bytes: include_bytes!("../../../assets/karaoke-presets/06-glow.ass"),
     },
     BuiltinPresetSpec {
-        file: "07-sparkles.ass",
         title_id: "template-editor-sparkles",
         description_id: "template-editor-small-sparks-scatter-from-each",
         kara_ok: false,
         bytes: include_bytes!("../../../assets/karaoke-presets/07-sparkles.ass"),
     },
     BuiltinPresetSpec {
-        file: "08-echo.ass",
         title_id: "template-editor-echo",
         description_id: "template-editor-a-copy-of-each-syllable",
         kara_ok: false,
         bytes: include_bytes!("../../../assets/karaoke-presets/08-echo.ass"),
     },
     BuiltinPresetSpec {
-        file: "09-falling-letters.ass",
         title_id: "template-editor-falling-letters",
         description_id: "template-editor-letters-drop-into-place-one",
         kara_ok: false,
         bytes: include_bytes!("../../../assets/karaoke-presets/09-falling-letters.ass"),
     },
     BuiltinPresetSpec {
-        file: "10-palette.ass",
         title_id: "template-editor-colour-per-line",
         description_id: "template-editor-lines-take-turns-through-a",
         kara_ok: false,
         bytes: include_bytes!("../../../assets/karaoke-presets/10-palette.ass"),
     },
     BuiltinPresetSpec {
-        file: "11-word-pop.ass",
         title_id: "template-editor-word-pop",
         description_id: "template-editor-each-word-swells-as-it",
         kara_ok: true,
         bytes: include_bytes!("../../../assets/karaoke-presets/11-word-pop.ass"),
     },
     BuiltinPresetSpec {
-        file: "12-word-wipe.ass",
         title_id: "template-editor-word-wipe",
         description_id: "template-editor-the-line-shows-whole-and",
         kara_ok: true,
         bytes: include_bytes!("../../../assets/karaoke-presets/12-word-wipe.ass"),
     },
     BuiltinPresetSpec {
-        file: "13-letter-cascade.ass",
         title_id: "template-editor-letter-cascade",
         description_id: "template-editor-letters-appear-one-after-another",
         kara_ok: true,
         bytes: include_bytes!("../../../assets/karaoke-presets/13-letter-cascade.ass"),
     },
     BuiltinPresetSpec {
-        file: "14-letter-shimmer.ass",
         title_id: "template-editor-letter-shimmer",
         description_id: "template-editor-each-letter-tilts-and-brightens",
         kara_ok: true,
         bytes: include_bytes!("../../../assets/karaoke-presets/14-letter-shimmer.ass"),
     },
     BuiltinPresetSpec {
-        file: "15-furigana-rise.ass",
         title_id: "template-editor-furigana-rise",
         description_id: "template-editor-furigana-rises-into-place-over",
         kara_ok: true,
         bytes: include_bytes!("../../../assets/karaoke-presets/15-furigana-rise.ass"),
     },
     BuiltinPresetSpec {
-        file: "16-early-lead-in.ass",
         title_id: "template-editor-early-lead-in",
         description_id: "template-editor-each-syllable-lights-up-a",
         kara_ok: true,
         bytes: include_bytes!("../../../assets/karaoke-presets/16-early-lead-in.ass"),
     },
     BuiltinPresetSpec {
-        file: "17-wave-bounce.ass",
         title_id: "template-editor-wave-bounce",
         description_id: "template-editor-each-syllable-bobs-up-and",
         kara_ok: true,
         bytes: include_bytes!("../../../assets/karaoke-presets/17-wave-bounce.ass"),
     },
     BuiltinPresetSpec {
-        file: "18-shape-burst.ass",
         title_id: "template-editor-shape-burst",
         description_id: "template-editor-six-stars-burst-out-of",
         kara_ok: true,
         bytes: include_bytes!("../../../assets/karaoke-presets/18-shape-burst.ass"),
     },
     BuiltinPresetSpec {
-        file: "19-line-gradient.ass",
         title_id: "template-editor-line-gradient",
         description_id: "template-editor-the-line-s-letters-run",
         kara_ok: true,
         bytes: include_bytes!("../../../assets/karaoke-presets/19-line-gradient.ass"),
     },
     BuiltinPresetSpec {
-        file: "20-thai-fade.ass",
         title_id: "template-editor-thai-fade",
         description_id: "template-editor-each-character-cluster-fades-in",
         kara_ok: true,
@@ -166,7 +145,6 @@ pub const BUILTIN_PRESETS: &[BuiltinPresetSpec] = &[
 pub struct PluginKaraokePreset {
     pub plugin_name: String,
     pub file: PathBuf,
-    pub bytes: Option<Vec<u8>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -174,8 +152,6 @@ pub struct PresetListItem {
     pub title: String,
     pub description: String,
     pub kara_ok: bool,
-    pub file: Option<String>,
-    pub plugin: Option<String>,
 }
 
 pub fn load_preset_at(index: usize, plugins: &[PluginKaraokePreset]) -> Option<KaraokePreset> {
@@ -183,24 +159,20 @@ pub fn load_preset_at(index: usize, plugins: &[PluginKaraokePreset]) -> Option<K
         return read_karaoke_preset(spec.bytes);
     }
     let plugin = plugins.get(index.checked_sub(BUILTIN_PRESETS.len())?)?;
-    if let Some(bytes) = &plugin.bytes {
-        read_karaoke_preset(bytes)
-    } else {
-        let meta = fs::symlink_metadata(&plugin.file).ok()?;
-        let ft = meta.file_type();
-        if !ft.is_file() || ft.is_symlink() {
-            return None;
-        }
-        let file = fs::File::open(&plugin.file).ok()?;
-        let mut bytes = Vec::new();
-        file.take(MAX_PRESET_FILE_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .ok()?;
-        if (bytes.len() as u64) > MAX_PRESET_FILE_BYTES {
-            return None;
-        }
-        read_karaoke_preset(&bytes)
+    let meta = fs::symlink_metadata(&plugin.file).ok()?;
+    let ft = meta.file_type();
+    if !ft.is_file() || ft.is_symlink() {
+        return None;
     }
+    let file = fs::File::open(&plugin.file).ok()?;
+    let mut bytes = Vec::new();
+    file.take(MAX_PRESET_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if (bytes.len() as u64) > MAX_PRESET_FILE_BYTES {
+        return None;
+    }
+    read_karaoke_preset(&bytes)
 }
 
 pub fn list_presets(i18n: &I18n, plugins: &[PluginKaraokePreset]) -> Vec<PresetListItem> {
@@ -210,8 +182,6 @@ pub fn list_presets(i18n: &I18n, plugins: &[PluginKaraokePreset]) -> Vec<PresetL
             title: i18n.get(spec.title_id).into_owned(),
             description: i18n.get(spec.description_id).into_owned(),
             kara_ok: spec.kara_ok,
-            file: Some(spec.file.to_owned()),
-            plugin: None,
         });
     }
     for (offset, plugin) in plugins.iter().enumerate() {
@@ -237,8 +207,6 @@ pub fn list_presets(i18n: &I18n, plugins: &[PluginKaraokePreset]) -> Vec<PresetL
                 .map(|p| p.description.clone())
                 .unwrap_or_default(),
             kara_ok: preset.as_ref().is_some_and(|p| p.kara_ok),
-            file: None,
-            plugin: Some(plugin.plugin_name.clone()),
         });
     }
     out
@@ -1467,7 +1435,6 @@ mod tests {
         let plugins = vec![PluginKaraokePreset {
             plugin_name: "p".into(),
             file: oversized,
-            bytes: None,
         }];
         assert!(load_preset_at(BUILTIN_PRESETS.len(), &plugins).is_none());
 
@@ -1480,7 +1447,6 @@ mod tests {
             let link_plugins = vec![PluginKaraokePreset {
                 plugin_name: "p".into(),
                 file: link,
-                bytes: None,
             }];
             assert!(load_preset_at(BUILTIN_PRESETS.len(), &link_plugins).is_none());
         }

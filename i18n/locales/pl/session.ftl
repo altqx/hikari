@@ -105,16 +105,6 @@ session-this-session-opens-files-on = Ta sesja odwołuje się do plików na inny
 
 session-names-files-on-opening-it = „{ $arg1 }” odwołuje się do plików na { $arg2 }. Otwarcie jej spowoduje połączenie z nimi.
 
-session-subtitles = napisy
-
-session-video = wideo
-
-session-audio = audio
-
-session-keyframes = klatki kluczowe
-
-session-timecodes = kody czasowe
-
 session-this-tab-s-subtitles-was = Nie znaleziono pliku napisów dla tej zakładki: { $arg1 }.
 
 session-this-tab-s-video-was = Nie znaleziono pliku wideo dla tej zakładki: { $arg1 }.
@@ -128,8 +118,6 @@ session-this-tab-s-timecodes-file = Nie znaleziono pliku kodów czasowych dla te
 session-was-not-found = Nie znaleziono: { $arg1 }.
 
 session-find = Znajdź „{ $arg1 }”
-
-session-subtitles-ass-ssa-srt-sub = Napisy (*.ass *.ssa *.srt *.sub *.txt *.mpl)
 
 session-keyframes-file-txt-pass-stats = Plik klatek kluczowych (*.txt *.pass *.stats *.log)
 

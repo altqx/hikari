@@ -1,6 +1,6 @@
 [package]
 name = "hikari-plugin-protocol"
-description = "Plugin manifest v1, grants, asset resolver, RPC bridge, flat widget surface, and WIT hikari:plugin@1.0.0"
+description = "Plugin manifest v1, grants, asset resolver, RPC bridge, widget surface, and WIT hikari:plugin@1.0.0"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

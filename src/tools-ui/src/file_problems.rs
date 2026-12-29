@@ -41,7 +41,6 @@ fn said(i18n: &I18n, id: &str, args: Args<'_>) -> String {
     i18n.format(id, &fluent)
 }
 
-/// `row` is that of the Line the problem names, counted from 1.
 pub(crate) fn sentence(problem: &FileProblem, row: Option<usize>, i18n: &I18n) -> String {
     use HssDiagnosticKind::DuplicateGeneratorForLine;
     let (id, args) = match &problem.cause {
@@ -132,7 +131,6 @@ fn source_sentence(kind: &HssDiagnosticKind) -> (&'static str, Args<'_>) {
     }
 }
 
-/// Why a file that a `.hss` names can't be used. `path` is its name there.
 fn file_sentence(path: &str, error: &IncludeError) -> (&'static str, Args<'static>) {
     let one = |name, value: &str| vec![(name, FluentValue::from(value.to_owned()))];
     let named = |id, held: &str| (id, one("file", if held.is_empty() { path } else { held }));
@@ -239,7 +237,6 @@ pub fn read_only_text(reasons: &[ReadOnlyReason], cx: &App) -> SharedString {
     }
 }
 
-/// "Row 214, column 11 · before line 7".
 pub(crate) fn place_text(
     place: &FilePlace,
     nearest: Option<NearestLine>,
@@ -271,7 +268,6 @@ pub(crate) fn place_text(
     text
 }
 
-/// The part of `row` around `marked`, with where the mark is in it.
 fn around_mark(row: &str, marked: Range<usize>) -> (String, Range<usize>) {
     let before = &row[..marked.start];
     let (lead, start) = match before.char_indices().rev().nth(SHOWN_BEFORE_MARK) {
@@ -285,7 +281,6 @@ fn around_mark(row: &str, marked: Range<usize>) -> (String, Range<usize>) {
     (format!("{lead}{shown}"), mark)
 }
 
-/// The rows of the file around `place`, with what is wrong marked.
 pub(crate) fn rows_view(
     problems: &FileProblems,
     place: &FilePlace,
@@ -355,7 +350,6 @@ pub(crate) fn rows_view(
         }))
 }
 
-/// Opens `file` in the system's program for plain text; a `.hss` itself opens in HikariSub.
 pub(crate) fn open_in_text_editor(file: &Path) -> std::io::Result<()> {
     let mut command = text_editor()?;
     command

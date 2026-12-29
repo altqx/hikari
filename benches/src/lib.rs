@@ -2,7 +2,6 @@
 
 use hikari_helper_framing::{Header, encode};
 
-/// The "Mixed" script of `tests/support/perf/generated_scripts.cpp`, byte for byte.
 pub fn mixed_ass(lines: usize) -> Vec<u8> {
     let mut s = String::from(
         "[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\n\n\
@@ -31,7 +30,6 @@ pub fn mixed_ass(lines: usize) -> Vec<u8> {
     s.into_bytes()
 }
 
-/// [`mixed_ass`] with an embedded `[Fonts]` attachment of `font_bytes` raw bytes, matching `core_perf.cpp`.
 pub fn mixed_ass_with_fonts(lines: usize, font_bytes: usize) -> Vec<u8> {
     let mut out = mixed_ass(lines);
     if font_bytes == 0 {
@@ -70,7 +68,6 @@ pub fn mixed_ass_with_fonts(lines: usize, font_bytes: usize) -> Vec<u8> {
     out
 }
 
-/// TLMode ASS script matching `tests/perf/core_perf.cpp`'s `generateScript(lines, {.tlMode = true})`.
 pub fn tlmode_ass(lines: usize) -> Vec<u8> {
     let mut s = String::from(
         "[Script Info]\nScriptType: v4.00+\nTLMode: Yes\nTLMode Style: TLMode Original\n\n\
@@ -123,7 +120,6 @@ fn mixed_text(i: usize) -> String {
     text
 }
 
-/// An Aegisub keyframe file listing every 12th of `frames` frames.
 pub fn aegisub_keyframes(frames: usize) -> Vec<u8> {
     let mut s = String::from("# keyframe format v1\nfps 0\n");
     for frame in (0..frames).step_by(12) {
@@ -132,7 +128,6 @@ pub fn aegisub_keyframes(frames: usize) -> Vec<u8> {
     s.into_bytes()
 }
 
-/// An After Effects 6.0 keyframe file of `frames` frames, laid out as Mocha exports a 1080p track.
 pub fn ae_motion_data(frames: usize) -> Vec<u8> {
     let mut s = String::from(
         "Adobe After Effects 6.0 Keyframe Data\n\n\tUnits Per Second\t23.976\n\tSource Width\t1920\n\
@@ -160,7 +155,6 @@ pub fn ae_motion_data(frames: usize) -> Vec<u8> {
     s.into_bytes()
 }
 
-/// `frames` helper frames back to back, each with a `payload_len`-byte payload.
 pub fn framed_stream(frames: usize, payload_len: usize) -> Vec<u8> {
     let payload: Vec<u8> = (0..payload_len).map(|i| i as u8).collect();
     (0..frames)
@@ -177,7 +171,6 @@ pub fn framed_stream(frames: usize, payload_len: usize) -> Vec<u8> {
         .collect()
 }
 
-/// `lines` styled ASS dialogue texts with override blocks, transforms and inline formatting.
 pub fn tagged_lines(lines: usize) -> Vec<String> {
     (0..lines)
         .map(|i| {
@@ -191,7 +184,6 @@ pub fn tagged_lines(lines: usize) -> Vec<String> {
         .collect()
 }
 
-/// ASS script matching `tests/perf/tools_perf.cpp`'s `generateShiftScript`.
 pub fn shift_times_ass(lines: usize) -> Vec<u8> {
     let mut s = String::with_capacity(lines * 96 + 128);
     s.push_str(
@@ -215,7 +207,6 @@ pub fn shift_times_ass(lines: usize) -> Vec<u8> {
     s.into_bytes()
 }
 
-/// ASS script matching `tests/perf/tools_perf.cpp`'s `generateResampleScript`.
 pub fn resample_ass(lines: usize, tagged: bool) -> Vec<u8> {
     let mut s = String::with_capacity(lines * 112 + 512);
     s.push_str(
@@ -249,25 +240,6 @@ pub fn resample_ass(lines: usize, tagged: bool) -> Vec<u8> {
     s.into_bytes()
 }
 
-/// One `bytes`-byte JSON line followed by `\n`, for chunked line-framing benchmarks.
-pub fn long_json_line(bytes: usize) -> Vec<u8> {
-    let mut out = vec![b'x'; bytes];
-    out.push(b'\n');
-    out
-}
-
-/// `lines` newline-delimited JSON-RPC notifications concatenated into one burst buffer.
-pub fn json_lines_burst(lines: usize) -> Vec<u8> {
-    let line =
-        b"{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"text\":\"ok\"}}\n";
-    let mut out = Vec::with_capacity(lines * line.len());
-    for _ in 0..lines {
-        out.extend_from_slice(line);
-    }
-    out
-}
-
-/// The `core_perf.cpp` script generator (plain or TLMode), byte for byte.
 pub fn core_perf_ass(lines: usize, tl_mode: bool) -> Vec<u8> {
     let mut s = String::from("[Script Info]\nScriptType: v4.00+\n");
     if tl_mode {
@@ -293,7 +265,6 @@ pub fn core_perf_ass(lines: usize, tl_mode: bool) -> Vec<u8> {
     s.into_bytes()
 }
 
-/// Deterministic payload matching `base64_perf.cpp`.
 pub fn base64_payload(size: usize) -> Vec<u8> {
     let mut out = vec![0u8; size];
     let mut s = 0x1704_2026_u32;
@@ -304,7 +275,6 @@ pub fn base64_payload(size: usize) -> Vec<u8> {
     out
 }
 
-/// x264 2-pass stats file of at least `target_bytes`, matching `keyframes_perf.cpp`.
 pub fn x264_stats(target_bytes: usize) -> Vec<u8> {
     let mut text = String::with_capacity(target_bytes + 256);
     text.push_str("#options: 1920x1080 fps=24000/1001 keyint=250 min-keyint=23\n");
@@ -377,24 +347,5 @@ mod tests {
         let lines = tagged_lines(5);
         assert_eq!(lines.len(), 5);
         assert!(!hikari_override_tags::tokenize(&lines[0]).is_empty());
-
-        let long = long_json_line(256);
-        let mut framer = hikari_helper_framing::LineFramer::new(1024);
-        for chunk in long.chunks(64) {
-            framer.feed(chunk);
-            while let Some(item) = framer.take_line() {
-                assert_eq!(framer.line(&item).len(), 256);
-            }
-        }
-        assert!(!framer.exceeded());
-
-        let burst = json_lines_burst(5);
-        framer.reset();
-        framer.feed(&burst);
-        let mut seen = 0;
-        while framer.take_line().is_some() {
-            seen += 1;
-        }
-        assert_eq!(seen, 5);
     }
 }

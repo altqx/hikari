@@ -22,8 +22,7 @@ pub use attachments::{
     encode_ass_attachment, names_windows_device, try_decode_ass_attachment,
 };
 pub use checked::{
-    ArithmeticError, Checked, Rounding, checked_add, checked_mul, checked_sub, compare_products,
-    mul_div,
+    ArithmeticError, Checked, Rounding, checked_add, checked_mul, checked_sub, mul_div,
 };
 pub use chunked::{ChunkSet, Chunked};
 pub use document::{Arranged, Document, LinePayload, PropertySlot, StyleSlot, Touched};
@@ -49,8 +48,7 @@ pub use style::{
     style_tag_value,
 };
 pub use time::{
-    AudioSampleFrame, CompactLexeme, DocumentTime, DocumentTimeConversion, FrameRate, IntField,
-    MICROS_PER_SECOND, MediaTimestamp, Provenance, Rational, TimeDelta, TimeField, TimeRange,
-    VideoFrameIndex, to_document_time,
+    CompactLexeme, DocumentTime, FrameRate, IntField, MICROS_PER_SECOND, Provenance, Rational,
+    TimeField, VideoFrameIndex,
 };
-pub use timeline::{FrameTimeline, TimelineDiagnostic, TimelineDiagnosticKind, frame_offset};
+pub use timeline::{FrameTimeline, frame_offset};

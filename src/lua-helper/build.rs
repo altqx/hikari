@@ -18,7 +18,6 @@ struct SharedLibSpec<'a> {
     link_search: Vec<PathBuf>,
     libs: Vec<LinkLib>,
     hide_visibility_unix: bool,
-    link_with_cpp: bool,
 }
 
 fn find_repo_root(manifest_dir: &Path) -> PathBuf {
@@ -253,8 +252,7 @@ fn build_shared_lib(
         }
         run_tool(cmd, &format!("cl.exe link {}", spec.name));
     } else {
-        let linker = if spec.link_with_cpp { cpp_tool } else { c_tool };
-        let mut cmd = linker.to_command();
+        let mut cmd = cpp_tool.to_command();
         cmd.arg("-shared")
             .arg("-fPIC")
             .arg("-o")
@@ -352,6 +350,17 @@ fn main() {
     let native_root = out_dir.join("automation-native");
     fs::create_dir_all(&native_root).expect("create automation-native");
 
+    let build = |spec: &SharedLibSpec<'_>| {
+        build_shared_lib(
+            spec,
+            &repo_root,
+            &out_dir,
+            &native_root,
+            &prefix,
+            &c_tool,
+            &cpp_tool,
+        )
+    };
     let mut built_files = Vec::new();
 
     let bad_mutex = SharedLibSpec {
@@ -375,17 +384,8 @@ fn main() {
             vec![LinkLib::System("pthread".to_owned())]
         },
         hide_visibility_unix: false,
-        link_with_cpp: true,
     };
-    built_files.push(build_shared_lib(
-        &bad_mutex,
-        &repo_root,
-        &out_dir,
-        &native_root,
-        &prefix,
-        &c_tool,
-        &cpp_tool,
-    ));
+    built_files.push(build(&bad_mutex));
 
     let precise_timer = SharedLibSpec {
         name: "PreciseTimer",
@@ -404,17 +404,8 @@ fn main() {
         link_search: Vec::new(),
         libs: Vec::new(),
         hide_visibility_unix: false,
-        link_with_cpp: true,
     };
-    built_files.push(build_shared_lib(
-        &precise_timer,
-        &repo_root,
-        &out_dir,
-        &native_root,
-        &prefix,
-        &c_tool,
-        &cpp_tool,
-    ));
+    built_files.push(build(&precise_timer));
 
     let curl_probe = prefix
         .probe_pkg_config(&["libcurl"])
@@ -474,17 +465,8 @@ fn main() {
         link_search: dm_search,
         libs: dm_libs,
         hide_visibility_unix: false,
-        link_with_cpp: true,
     };
-    built_files.push(build_shared_lib(
-        &download_manager,
-        &repo_root,
-        &out_dir,
-        &native_root,
-        &prefix,
-        &c_tool,
-        &cpp_tool,
-    ));
+    built_files.push(build(&download_manager));
 
     let clipper2 = SharedLibSpec {
         name: "clipper2",
@@ -497,17 +479,8 @@ fn main() {
         link_search: vec![prefix.lib_dir()],
         libs: vec![LinkLib::Static("Clipper2".to_owned())],
         hide_visibility_unix: true,
-        link_with_cpp: true,
     };
-    built_files.push(build_shared_lib(
-        &clipper2,
-        &repo_root,
-        &out_dir,
-        &native_root,
-        &prefix,
-        &c_tool,
-        &cpp_tool,
-    ));
+    built_files.push(build(&clipper2));
 
     if !prefix.is_msvc() {
         let libass_probe = prefix
@@ -539,17 +512,8 @@ fn main() {
             link_search: si_search,
             libs: si_libs,
             hide_visibility_unix: false,
-            link_with_cpp: true,
         };
-        built_files.push(build_shared_lib(
-            &sub_inspector,
-            &repo_root,
-            &out_dir,
-            &native_root,
-            &prefix,
-            &c_tool,
-            &cpp_tool,
-        ));
+        built_files.push(build(&sub_inspector));
     }
 
     if let Some(profile_dir) = target_profile_dir(&out_dir) {

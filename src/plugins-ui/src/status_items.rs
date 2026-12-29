@@ -31,7 +31,6 @@ pub enum StatusItemOutcome {
     Empty,
 }
 
-/// Status items of the plugins that have loaded.
 #[derive(Default)]
 struct StatusItems(BTreeMap<String, Plugin>);
 
@@ -137,7 +136,6 @@ fn update<R>(cx: &mut App, change: impl FnOnce(&mut StatusItems) -> R) -> R {
     out
 }
 
-/// Shows the items the plugin's manifest declares, once the plugin has loaded.
 pub(crate) fn show_status_items(plugin: &str, cx: &mut App) {
     let declared = cx.try_global::<PluginRuntimeGlobal>().and_then(|rt| {
         rt.with_state(|st| {
@@ -150,7 +148,6 @@ pub(crate) fn show_status_items(plugin: &str, cx: &mut App) {
     }
 }
 
-/// Shows the items again in line with the windows each plugin is on in.
 pub(crate) fn follow_windows(cx: &mut App) {
     update(cx, |_| ());
 }

@@ -32,10 +32,6 @@ function isId(value: unknown): value is Id {
     return typeof value === "string" || (typeof value === "number" && Number.isInteger(value));
 }
 
-/**
- * One end of the JSON-RPC 2.0 link: one message per line, requests both ways. A malformed or oversized line,
- * or a peer that goes over the limits, calls `fail` and the session is over.
- */
 export class Peer {
     private readonly requestHandlers = new Map<string, RequestHandler>();
     private readonly notificationHandlers = new Map<string, NotificationHandler>();
@@ -72,10 +68,6 @@ export class Peer {
         return this.incoming.size;
     }
 
-    get outstandingOutgoing(): number {
-        return this.outgoing.size;
-    }
-
     feed(chunk: Uint8Array): void {
         let start = 0;
         for (let i = 0; i < chunk.length && !this.failed; ++i) {
@@ -96,7 +88,6 @@ export class Peer {
             this.die(`a message is over ${this.limits.maxMessageBytes} bytes`);
     }
 
-    /** Aborting `signal` asks the peer to cancel; the answer still comes, usually as requestCancelled. */
     request(method: string, params?: unknown, signal?: AbortSignal): Promise<unknown> {
         if (signal?.aborted)
             return Promise.reject(new RpcError(ErrorCode.requestCancelled, "cancelled"));
@@ -133,7 +124,6 @@ export class Peer {
         this.send(JSON.stringify({ jsonrpc: "2.0", method, params }) + "\n");
     }
 
-    /** Ends every outstanding request; outgoing ones reject with `error`. */
     close(error: RpcError): void {
         for (const entry of this.incoming.values())
             entry.controller.abort();

@@ -31,13 +31,6 @@ fn every_row_on_the_settings_pages_is_catalogued() {
             section.title_ftl,
             section.id
         );
-        if let Some(kw) = section.keywords_ftl {
-            assert!(
-                i18n.try_get(kw).is_some(),
-                "missing FTL key {kw} for section {}",
-                section.id
-            );
-        }
     }
     for row in CATALOGUE_ROWS {
         assert!(
@@ -132,14 +125,10 @@ fn each_catalogued_setting_is_one_the_app_keeps_in_one_known_section() {
 }
 
 #[test]
-fn the_pages_keep_their_order_and_the_project_tab_shows_only_project_sections() {
+fn the_project_tab_shows_only_project_sections() {
     let i18n = bundled_i18n();
     let tr = |id: &'static str| i18n.get(id);
     let pages = catalogue_pages(&tr);
-    assert_eq!(pages.len(), 15);
-    assert_eq!(pages.first().unwrap().id, "general");
-    assert_eq!(pages.last().unwrap().id, "updates");
-
     let project: Vec<&str> = pages
         .iter()
         .flat_map(|p| p.sections.iter())

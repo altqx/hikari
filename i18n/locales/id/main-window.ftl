@@ -77,8 +77,6 @@ main-window-recently-opened-videos = Video yang baru dibuka
 
 main-window-recently-opened-keyframes = Bingkai kunci yang baru dibuka
 
-main-window-open-dummy-video-9e79762c = Buka video kosong
-
 main-window-set-audio-position-to-video = Atur posisi audio ke waktu video
 
 main-window-unload-video = Lepas video
@@ -142,8 +140,6 @@ main-window-find-previous = Cari sebelumnya
 main-window-style-manager = Pengelola &gaya
 
 main-window-carries-each-selected-line-s = Mengekstrapolasi { $arg1 } berwaktu pada setiap baris terpilih sepanjang durasinya dengan kecepatan yang sama
-
-main-window-extrapolate-to-the-line = Ekstrapolasi { $arg1 } ke seluruh baris
 
 main-window-remove-from-the-layout = Hapus dari tata letak
 
@@ -341,10 +337,6 @@ main-window-applies-after-effects-motion-data = Menerapkan data gerakan After Ef
 main-window-apply-motion-data = Terapkan data gerakan…
 
 main-window-applies-power-pin-tracking-data = Menerapkan data pelacakan Power-Pin ke baris terpilih (satu baris per bingkai)
-
-main-window-find-fade-1aa64c93 = Cari pudar
-
-main-window-track-colour-e0d91193 = Lacak warna
 
 main-window-reload-video = Muat ulang video
 
@@ -576,10 +568,6 @@ main-window-hikarisub-was-not-installed-because = HikariSub { $arg1 } tidak dipa
 
 main-window-the-package-manager-could-not = Pengelola paket tidak dapat memasang HikariSub { $arg1 } (galat { $arg2 }). Berkas paket: { $arg3 }.
 
-main-window-installer = pemasang
-
-main-window-portable = portabel
-
 main-window-update-downloaded = Pembaruan diunduh: { $arg1 }
 
 main-window-hikarisub-is-ready-to-install = HikariSub { $arg1 } siap dipasang
@@ -619,8 +607,6 @@ main-window-don-t-ask-again = Jangan tanya lagi
 main-window-details = Detail
 
 main-window-copy-details = Salin detail
-
-main-window-notices = Pemberitahuan
 
 main-window-dismiss = Tutup
 
@@ -781,8 +767,6 @@ main-window-hotkeys-toml = hotkeys.toml: { $arg1 }
 main-window-fix-minor-errors-was-removed = Fitur Perbaiki galat ringan telah dihapus. Aturan Anda tetap tersimpan di { $arg1 } tanpa digunakan.
 
 main-window-times-the-active-line-to = Mengatur waktu baris aktif ke bingkai berurutan tempat titik terpilih mempertahankan warnanya
-
-main-window-align-to-video-d03083a1 = Sejajarkan dengan video
 
 main-window-project = Proyek
 

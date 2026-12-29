@@ -46,8 +46,6 @@ position-horizontally = Secara horizontal
 
 position-vertically = Secara vertikal
 
-position-active-line = Baris aktif
-
 position-video-frame = Bingkai video
 
 position-phantom = Fantom

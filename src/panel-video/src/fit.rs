@@ -12,9 +12,6 @@ use hikari_visual_tools::{ScrollAction, ZoomModel};
 /// Logical height of the Video panel's seek bar and transport row below the stage.
 pub const CHROME_HEIGHT: i32 = 56;
 
-/// Logical width of the visual tool rail beside the stage.
-pub const CHROME_WIDTH: i32 = 32;
-
 /// Scroll-wheel and bar-less snap settings for the Video panel (`#1672`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VideoScrollSettings {
@@ -154,20 +151,16 @@ pub trait VideoResizeSink: Send + Sync + 'static {
     }
 }
 
-/// GPUI global supplying the active [`VideoResizeSink`].
 pub struct VideoResizeSinkHandle(pub Arc<dyn VideoResizeSink>);
 
 impl Global for VideoResizeSinkHandle {}
 
-/// Installs `sink` as the global [`VideoResizeSinkHandle`].
 pub fn install_video_resize_sink(sink: Arc<dyn VideoResizeSink>, cx: &mut App) {
     cx.set_global(VideoResizeSinkHandle(sink));
 }
 
 const DEFAULT_MAX_PANEL_EXTENT: i32 = 4096;
 
-/// [`VideoResizeSink`] backed by a live [`DockWorkspace`] (handling both docked edge splits via
-/// `resize_dock_clamped` and floating windows via `FloatingHost::set_floating_bounds`).
 pub struct DockVideoResizeSink {
     dock: WeakEntity<DockWorkspace>,
 }
@@ -987,7 +980,7 @@ mod tests {
 
         video.update(vcx, |video, cx| {
             video.enter_fullscreen_in_window(None, cx);
-            video.set_fullscreen_bar_awake(false, cx);
+            video.hide_fullscreen_bar(cx);
         });
         vcx.run_until_parked();
         let fs = video

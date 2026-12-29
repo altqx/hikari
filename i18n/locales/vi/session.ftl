@@ -100,16 +100,6 @@ session-this-session-opens-files-on = Phiên làm việc này tham chiếu tới
 
 session-names-files-on-opening-it = "{ $arg1 }" tham chiếu tới tệp trên { $arg2 }. Mở phiên này sẽ kết nối tới chúng.
 
-session-subtitles = phụ đề
-
-session-video = video
-
-session-audio = âm thanh
-
-session-keyframes = khung hình chính
-
-session-timecodes = mã thời gian
-
 session-this-tab-s-subtitles-was = Không tìm thấy tệp phụ đề cho thẻ này: { $arg1 }.
 
 session-this-tab-s-video-was = Không tìm thấy tệp video cho thẻ này: { $arg1 }.
@@ -123,8 +113,6 @@ session-this-tab-s-timecodes-file = Không tìm thấy tệp mã thời gian cho
 session-was-not-found = Không tìm thấy { $arg1 }.
 
 session-find = Tìm "{ $arg1 }"
-
-session-subtitles-ass-ssa-srt-sub = Phụ đề (*.ass *.ssa *.srt *.sub *.txt *.mpl)
 
 session-keyframes-file-txt-pass-stats = Tệp khung hình chính (*.txt *.pass *.stats *.log)
 

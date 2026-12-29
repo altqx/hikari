@@ -1,8 +1,7 @@
 use hikari_settings::{
-    Defaults, FileStorage, FileStore, HotkeyOverride, QtImportOptions, QtImportOutcome,
-    SETTING_DEFINITIONS, SettingDisposition, SettingValue, SettingsFile, SettingsStorage,
-    UserFolder, UserFolderEnv, WindowId, file_of, find_setting, ids, import_qt_profile,
-    load_project_toml,
+    Defaults, FileStorage, FileStore, HotkeyOverride, OldAppFolders, SETTING_DEFINITIONS,
+    SettingDisposition, SettingValue, SettingsFile, SettingsStorage, UserFolder, UserFolderEnv,
+    WindowId, file_of, find_setting, ids, load_project_toml,
 };
 use std::collections::BTreeSet;
 use std::fs;
@@ -36,10 +35,6 @@ impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.path);
     }
-}
-
-fn fixtures_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/settings/qt-profile")
 }
 
 #[test]
@@ -120,42 +115,32 @@ fn user_folder_follows_xdg_windows_portable_and_override() {
         Path::new("C:/Users/ada/AppData/Local/HikariSub/cache")
     );
 
-    let old_linux_default = UserFolder::old_qt_folders(&UserFolderEnv {
+    let old_linux = OldAppFolders::of(&UserFolderEnv {
         home: Some(String::from("/home/ada")),
         ..Default::default()
     });
     assert_eq!(
-        old_linux_default.config,
-        Path::new("/home/ada/.config/HikariSub/HikariSub")
+        old_linux.config.as_deref(),
+        Some(Path::new("/home/ada/.config/HikariSub/HikariSub"))
     );
     assert_eq!(
-        old_linux_default.data,
-        Path::new("/home/ada/.local/share/HikariSub/HikariSub")
+        old_linux.data.as_deref(),
+        Some(Path::new("/home/ada/.local/share/HikariSub/HikariSub"))
     );
 
-    let old_linux = UserFolder::old_qt_folders(&UserFolderEnv {
+    let old_xdg = OldAppFolders::of(&UserFolderEnv {
         home: Some(String::from("/home/ada")),
         xdg_config_home: Some(String::from("/xdg/cfg")),
         xdg_data_home: Some(String::from("/xdg/data")),
         ..Default::default()
     });
-    assert_eq!(old_linux.config, Path::new("/xdg/cfg/HikariSub/HikariSub"));
-    assert_eq!(old_linux.data, Path::new("/xdg/data/HikariSub/HikariSub"));
-
-    let old_windows = UserFolder::old_qt_folders(&UserFolderEnv {
-        windows: true,
-        home: Some(String::from("C:/Users/ada")),
-        app_data: Some(String::from("C:/Users/ada/AppData/Roaming")),
-        local_app_data: Some(String::from("C:/Users/ada/AppData/Local")),
-        ..Default::default()
-    });
     assert_eq!(
-        old_windows.config,
-        Path::new("C:/Users/ada/AppData/Local/HikariSub/HikariSub")
+        old_xdg.config.as_deref(),
+        Some(Path::new("/xdg/cfg/HikariSub/HikariSub"))
     );
     assert_eq!(
-        old_windows.data,
-        Path::new("C:/Users/ada/AppData/Roaming/HikariSub/HikariSub")
+        old_xdg.data.as_deref(),
+        Some(Path::new("/xdg/data/HikariSub/HikariSub"))
     );
 }
 
@@ -305,19 +290,11 @@ fn project_toml_layers_with_trust_in_file_store() {
 }
 
 #[test]
-fn golden_modern_qt_profile_imports_once_with_migrations() {
-    let tmp = TempDir::new("golden-modern");
-    let target = UserFolder::new(tmp.path().join("user"), tmp.path().join("cache"));
-    let source = fixtures_dir().join("modern");
-    let opts = QtImportOptions::new(source.clone(), target.clone());
-
-    let report = import_qt_profile(&opts);
-    assert_eq!(report.outcome, QtImportOutcome::Imported);
-    assert!(report.problems.is_empty());
-    assert!(!report.converted_ini);
-    assert!(target.qt_import_marker().exists());
-
-    let store = FileStore::open(target.root(), Defaults::default());
+fn golden_modern_qt_profile_opens_with_migrations() {
+    let profile = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/settings/qt-profile/modern");
+    let store = FileStore::read_only(profile, Defaults::default());
+    assert!(store.problems().is_empty());
     let w = WindowId(1);
     assert_eq!(store.text(ids::APPEARANCE_THEME, w), "light");
     assert_eq!(store.list(ids::APPEARANCE_ACCENTS, w), vec!["dark=purple"]);
@@ -355,13 +332,6 @@ fn golden_modern_qt_profile_imports_once_with_migrations() {
         ]
     );
     assert_eq!(store.files().automation_hotkeys().len(), 1);
-    assert!(target.presets().join("layouts.json").exists());
-    assert!(target.dictionaries().join("en_GB.dic").exists());
-
-    assert!(source.join("settings.toml").exists());
-
-    let second = import_qt_profile(&opts);
-    assert_eq!(second.outcome, QtImportOutcome::AlreadyImported);
 }
 
 #[test]

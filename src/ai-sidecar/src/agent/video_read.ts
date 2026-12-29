@@ -16,8 +16,6 @@ export interface VideoReadFulfillOptions {
     imageBudget: ImageBudget;
     contexts?: ReadonlyMap<string, VideoReadContext>;
     signal?: AbortSignal;
-    maxFrames?: number;
-    maxAudioMs?: number;
 }
 
 export function sampleTimestamps(startSeconds: number, endSeconds: number, fps: number, maxFrames: number): number[] {
@@ -85,8 +83,6 @@ export async function fulfillVideoReadCall(
     options: VideoReadFulfillOptions,
 ): Promise<VideoReadCallOutput> {
     const ctx = call.videoId ? options.contexts?.get(call.videoId) : undefined;
-    const maxFrames = options.maxFrames ?? kMaxClientFramesPerCall;
-    const maxAudioMs = options.maxAudioMs ?? kMaxClientAudioMs;
     const startSec = Number.isFinite(call.startSeconds) ? Math.max(0, call.startSeconds) : 0;
     const endSec = Number.isFinite(call.endSeconds) ? Math.max(startSec, call.endSeconds) : startSec;
     const wantsFrames = call.modalities.includes("frames");
@@ -98,7 +94,7 @@ export async function fulfillVideoReadCall(
 
     if (wantsFrames) {
         const fps = call.frames?.fps ?? 1;
-        const timestamps = sampleTimestamps(startSec, endSec, fps, maxFrames);
+        const timestamps = sampleTimestamps(startSec, endSec, fps, kMaxClientFramesPerCall);
         const rawEdge = call.frames?.size
             ? Math.max(call.frames.size.width, call.frames.size.height)
             : 1024;
@@ -132,7 +128,7 @@ export async function fulfillVideoReadCall(
     if (wantsAudio && !options.signal?.aborted) {
         const startMs = Math.round(startSec * 1000);
         const rawEndMs = Math.round(endSec * 1000);
-        const endMs = Math.max(startMs + 25, Math.min(rawEndMs, startMs + maxAudioMs));
+        const endMs = Math.max(startMs + 25, Math.min(rawEndMs, startMs + kMaxClientAudioMs));
         try {
             const audio = await api.call("media.extract_audio", {
                 startMs,

@@ -5,7 +5,6 @@ use hikari_shell::{ProjectChanged, ProjectsHandle, WorkspaceHandle, active_proje
 
 pub(crate) type ProjectFolder = Arc<dyn Fn() -> String + Send + Sync>;
 
-/// The folder of the active window's Project, for outside agents that ask from another thread.
 pub(crate) fn active_project_folder(cx: &mut App) -> ProjectFolder {
     let folder = Arc::new(RwLock::new(read(cx)));
     let update = {

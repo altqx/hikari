@@ -161,7 +161,6 @@ impl RenderOnce for TierSaveButton {
     }
 }
 
-/// The words of a tier menu: its two rows and the name of the button that opens it.
 #[derive(Clone)]
 struct TierTexts {
     project: SharedString,

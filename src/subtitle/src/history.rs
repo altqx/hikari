@@ -481,10 +481,10 @@ mod tests {
 
     #[test]
     fn truncate_to_cursor_drops_redo_steps_and_bytes() {
-        use crate::{DocumentParts, Line, Record, Section, SectionKind};
+        use crate::{DocumentParts, Line, Record, Section, SectionKind, SharedLine};
         use std::sync::Arc;
 
-        let line = Arc::new(Line {
+        let line = SharedLine::new(Line {
             id: LineId(1),
             text: b"a".to_vec(),
             ..Line::default()
@@ -510,7 +510,7 @@ mod tests {
             let mut next = history.document().clone();
             let mut updated = (**next.line(LineId(1)).unwrap()).clone();
             updated.text = text.to_vec();
-            next.replace_line(Arc::new(updated));
+            next.replace_line(SharedLine::new(updated));
             history.push(next, b"Edit".to_vec(), StepSelection::default(), None);
         }
         assert_eq!(history.len(), 3);

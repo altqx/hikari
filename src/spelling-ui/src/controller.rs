@@ -1,6 +1,4 @@
 use std::cell::Cell;
-use std::collections::BTreeMap;
-use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -8,15 +6,14 @@ use std::sync::{Arc, Mutex};
 use futures::StreamExt as _;
 use futures::channel::mpsc::unbounded;
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Subscription, Task};
-use hikari_document::{CommandRefusal, DocumentSession, LineId, SubtitleDocument};
-use hikari_grammar::{byte_to_utf16, display_offset, project};
+use hikari_document::{CommandRefusal, DocumentSession, SubtitleDocument};
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_seams::{
-    ServiceError, SpellCheckStatus as SeamsSpellCheckStatus, SpellChecker as SeamsSpellChecker,
+    SpellCheckStatus as SeamsSpellCheckStatus, SpellChecker as SeamsSpellChecker,
     SpellMark as SeamsSpellMark, SpellMarkKind as SeamsSpellMarkKind,
     SpellWordTier as SeamsSpellWordTier,
 };
-use hikari_settings::{SettingValue, WindowId, ids};
+use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     I18nHandle, LogSeverity, PluginContent, SettingsChanged, SettingsEntity, log_line,
     plugin_content, project_overrides,
@@ -31,7 +28,6 @@ use hikari_task_pool::TaskPool;
 
 pub const SPELL_CHECK_COMMAND_ID: &str = "GLOBAL_OPEN_SPELLCHECKER";
 
-/// Events emitted by [`SpellingServiceEntity`] for live editor, grid, and panel synchronization (`#1793`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SpellingUiEvent {
     SpellingChanged,
@@ -41,31 +37,18 @@ pub enum SpellingUiEvent {
     DictionaryReady,
 }
 
-/// Global handle to the active [`SpellingServiceEntity`].
 #[derive(Clone)]
 pub struct SpellingServiceHandle(pub Entity<SpellingServiceEntity>);
 
 impl Global for SpellingServiceHandle {}
 
-/// Snapshot of the interactive spellchecker walk shown in the Spellchecker dock panel.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SpellingWalkViewState {
-    pub has_document: bool,
     pub spelling_on: bool,
     pub has_dictionary: bool,
     pub dictionary_language: String,
     pub current: Option<FoundMisspell>,
-    pub shown_selection_utf16: Option<Range<usize>>,
     pub line_number: usize,
-    pub total_lines: usize,
-    pub found_so_far: usize,
-    pub lines_checked: usize,
-    pub replaced: usize,
-    pub ignored: usize,
-    pub added: usize,
-    pub restarted: bool,
-    pub unchanged: bool,
-    pub refused: bool,
     pub status_line: String,
     pub empty_heading: String,
     pub empty_detail: String,
@@ -73,14 +56,12 @@ pub struct SpellingWalkViewState {
     pub show_no_dictionary_mark: bool,
 }
 
-/// What a walk step did, for [`SpellingServiceEntity::walk_view_state`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct WalkStep {
     pub restarted: bool,
     pub unchanged: bool,
 }
 
-/// One Spellchecker walk step, as the panel's buttons run them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WalkOp<'a> {
     Start,
@@ -92,7 +73,6 @@ pub enum WalkOp<'a> {
     AddWord(WordTier),
 }
 
-/// Thread-safe bridge exposing [`SharedSpellChecker`] via `hikari_seams::SpellChecker`.
 pub struct SpellingServiceAdapter {
     shared: SharedSpellChecker,
     spelling_text: SpellingText,
@@ -117,16 +97,8 @@ impl SpellingServiceAdapter {
 }
 
 impl SeamsSpellChecker for SpellingServiceAdapter {
-    fn is_noop(&self) -> bool {
-        false
-    }
-
     fn ready(&self) -> bool {
         self.shared.with_lock(|c| c.ready() || !self.has_backend)
-    }
-
-    fn generation(&self) -> u64 {
-        self.shared.generation()
     }
 
     fn check_word(&self, word: &str) -> bool {
@@ -197,27 +169,9 @@ impl SeamsSpellChecker for SpellingServiceAdapter {
         self.shared.with_lock(|c| c.add_word(word, tier))
     }
 
-    fn remove_word(&self, word: &str, _tier: SeamsSpellWordTier) -> bool {
-        self.shared.with_lock(|c| c.remove_words(&[word]))
-    }
-
-    fn available_languages(&self) -> Vec<String> {
-        self.shared.with_lock(|c| c.available_languages())
-    }
-
     fn active_language(&self) -> Option<String> {
         self.shared
             .with_lock(|c| c.active_language().map(ToOwned::to_owned))
-    }
-
-    fn set_language(&self, lang: &str) -> Result<(), ServiceError> {
-        let status = self.shared.with_lock(|c| c.initialize(lang));
-        match status {
-            SpellStatus::Ready => Ok(()),
-            SpellStatus::NoDictionary | SpellStatus::LoadFailed => {
-                Err(ServiceError::new(format!("dictionary unavailable: {lang}")))
-            }
-        }
     }
 }
 
@@ -231,7 +185,6 @@ pub(crate) struct SpellingParts {
     files_ready: Rc<Cell<bool>>,
 }
 
-/// Live GPUI spelling service coordinating `hikari-spelling`, `SettingsEntity` (`#1793`), and `SpellCheckWalk`.
 pub struct SpellingServiceEntity {
     parts: SpellingParts,
     settings: Entity<SettingsEntity>,
@@ -242,7 +195,6 @@ pub struct SpellingServiceEntity {
     enabled_flag: Arc<Mutex<bool>>,
     last_enabled: bool,
     last_language: String,
-    last_double_click: bool,
     opening: Option<Task<()>>,
     project_root: Option<PathBuf>,
     walk: SpellCheckWalk,
@@ -309,14 +261,13 @@ impl SpellingServiceEntity {
             files_ready: _,
         } = parts.clone();
         let has_backend = loader.is_some();
-        let spelling_text = legacy_spelling_text(true);
+        let spelling_text = legacy_spelling_text();
         let mut checker = SpellChecker::new(folders, loader).with_task_pool(Arc::clone(&pool));
-        let (enabled, language, double_click) = {
+        let (enabled, language) = {
             let s = settings.read(cx);
             (
                 s.boolean(ids::EDITOR_SPELLCHECKER, window),
                 s.text(ids::EDITOR_DICTIONARY_LANGUAGE, window),
-                s.boolean(ids::EDITOR_SUGGESTIONS_ON_DOUBLE_CLICK, window),
             )
         };
         checker.set_plugin_dictionaries(plugin_dictionaries(cx));
@@ -350,7 +301,6 @@ impl SpellingServiceEntity {
             enabled_flag,
             last_enabled: enabled,
             last_language: language,
-            last_double_click: double_click,
             opening: None,
             project_root: None,
             walk: SpellCheckWalk::new(spelling_text),
@@ -363,7 +313,6 @@ impl SpellingServiceEntity {
         }
     }
 
-    /// The shell window it checks for.
     pub fn window(&self) -> WindowId {
         self.window
     }
@@ -387,10 +336,6 @@ impl SpellingServiceEntity {
 
     pub fn dictionary_language(&self) -> &str {
         &self.last_language
-    }
-
-    pub fn suggestions_on_double_click(&self) -> bool {
-        self.last_double_click
     }
 
     pub fn has_backend(&self) -> bool {
@@ -424,10 +369,6 @@ impl SpellingServiceEntity {
 
     pub fn added_words(&self) -> Vec<String> {
         self.shared.with_lock(|c| c.added_words())
-    }
-
-    pub fn user_dictionary_path(&self) -> PathBuf {
-        self.shared.with_lock(|c| c.user_dictionary())
     }
 
     pub fn dictionary_folder(&self) -> PathBuf {
@@ -479,17 +420,6 @@ impl SpellingServiceEntity {
         self.project_root.as_deref()
     }
 
-    pub fn set_spelling_on(&mut self, on: bool, cx: &mut Context<Self>) {
-        let settings = self.settings.clone();
-        let _ = settings.update(cx, |s, cx| s.set(ids::EDITOR_SPELLCHECKER, on, cx));
-        if self.last_enabled != on {
-            self.apply_enabled(on, cx);
-        } else if on {
-            cx.emit(SpellingUiEvent::SpellingChanged);
-            cx.notify();
-        }
-    }
-
     /// Sets `editor.dictionaryLanguage` and always restarts spelling even when the same language is chosen again.
     pub fn set_dictionary_language(&mut self, language: &str, cx: &mut Context<Self>) {
         let window = self.window;
@@ -498,24 +428,6 @@ impl SpellingServiceEntity {
             s.text(ids::EDITOR_DICTIONARY_LANGUAGE, window)
         });
         self.restart_dictionary(&chosen, cx);
-    }
-
-    /// Applies a validated batch of settings (`applySettings` path, including `reset_all`).
-    pub fn apply_settings_batch(
-        &mut self,
-        values: &BTreeMap<String, SettingValue>,
-        reset_all: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let settings = self.settings.clone();
-        settings.update(cx, |entity, cx| {
-            if reset_all {
-                entity.reset_all(cx);
-            }
-            for (id, value) in values {
-                let _ = entity.set(id, value.clone(), cx);
-            }
-        });
     }
 
     /// Loads the dictionary, once [`Self::files_ready`] allows it. Until it is there no word counts
@@ -628,25 +540,15 @@ impl SpellingServiceEntity {
             event.full_reload || event.changed_ids.contains(&ids::EDITOR_SPELLCHECKER);
         let touches_lang =
             event.full_reload || event.changed_ids.contains(&ids::EDITOR_DICTIONARY_LANGUAGE);
-        let touches_dbl = event.full_reload
-            || event
-                .changed_ids
-                .contains(&ids::EDITOR_SUGGESTIONS_ON_DOUBLE_CLICK);
 
-        let (enabled, language, double_click) = {
+        let (enabled, language) = {
             let s = settings.read(cx);
             (
                 s.boolean(ids::EDITOR_SPELLCHECKER, self.window),
                 s.text(ids::EDITOR_DICTIONARY_LANGUAGE, self.window),
-                s.boolean(ids::EDITOR_SUGGESTIONS_ON_DOUBLE_CLICK, self.window),
             )
         };
 
-        if touches_dbl && double_click != self.last_double_click {
-            self.last_double_click = double_click;
-            cx.emit(SpellingUiEvent::SpellingChanged);
-            cx.notify();
-        }
         let new_language = touches_lang && language != self.last_language;
         if touches_enabled && enabled != self.last_enabled {
             if new_language {
@@ -687,30 +589,6 @@ impl SpellingServiceEntity {
         removed
     }
 
-    pub fn start_walk(
-        &mut self,
-        doc_id: u64,
-        session: &mut DocumentSession,
-        show_tags: bool,
-        i18n: &I18n,
-        cx: &mut Context<Self>,
-    ) -> SpellingWalkViewState {
-        self.run_walk_op_notifying(doc_id, session, WalkOp::Start, show_tags, i18n, cx)
-            .expect("starting a walk never refuses")
-    }
-
-    pub fn walk_activated(
-        &mut self,
-        doc_id: u64,
-        session: &mut DocumentSession,
-        show_tags: bool,
-        i18n: &I18n,
-        cx: &mut Context<Self>,
-    ) -> SpellingWalkViewState {
-        self.run_walk_op_notifying(doc_id, session, WalkOp::Activated, show_tags, i18n, cx)
-            .expect("activating a walk never refuses")
-    }
-
     /// Commits a pending editor draft if the user typed in the editor, restarting the walk instead of replacing stale text.
     fn commit_editor_typing_if_needed(
         &mut self,
@@ -731,120 +609,6 @@ impl SpellingServiceEntity {
             return true;
         }
         false
-    }
-
-    pub fn walk_replace(
-        &mut self,
-        doc_id: u64,
-        session: &mut DocumentSession,
-        replacement: &str,
-        show_tags: bool,
-        i18n: &I18n,
-        cx: &mut Context<Self>,
-    ) -> Result<SpellingWalkViewState, CommandRefusal> {
-        self.run_walk_op_notifying(
-            doc_id,
-            session,
-            WalkOp::Replace(replacement),
-            show_tags,
-            i18n,
-            cx,
-        )
-    }
-
-    pub fn walk_replace_all(
-        &mut self,
-        doc_id: u64,
-        session: &mut DocumentSession,
-        replacement: &str,
-        show_tags: bool,
-        i18n: &I18n,
-        cx: &mut Context<Self>,
-    ) -> Result<SpellingWalkViewState, CommandRefusal> {
-        self.run_walk_op_notifying(
-            doc_id,
-            session,
-            WalkOp::ReplaceAll(replacement),
-            show_tags,
-            i18n,
-            cx,
-        )
-    }
-
-    pub fn walk_ignore(
-        &mut self,
-        doc_id: u64,
-        session: &mut DocumentSession,
-        show_tags: bool,
-        i18n: &I18n,
-        cx: &mut Context<Self>,
-    ) -> SpellingWalkViewState {
-        self.run_walk_op_notifying(doc_id, session, WalkOp::Ignore, show_tags, i18n, cx)
-            .expect("ignoring never refuses")
-    }
-
-    pub fn walk_ignore_all(
-        &mut self,
-        doc_id: u64,
-        session: &mut DocumentSession,
-        show_tags: bool,
-        i18n: &I18n,
-        cx: &mut Context<Self>,
-    ) -> SpellingWalkViewState {
-        self.run_walk_op_notifying(doc_id, session, WalkOp::IgnoreAll, show_tags, i18n, cx)
-            .expect("ignoring never refuses")
-    }
-
-    pub fn walk_add_word(
-        &mut self,
-        doc_id: u64,
-        session: &mut DocumentSession,
-        tier: WordTier,
-        show_tags: bool,
-        i18n: &I18n,
-        cx: &mut Context<Self>,
-    ) -> (bool, SpellingWalkViewState) {
-        let (step, added) = self.run_walk_op(doc_id, session, WalkOp::AddWord(tier));
-        if added {
-            cx.emit(SpellingUiEvent::SpellingChanged);
-        }
-        cx.notify();
-        let step = step.unwrap_or_default();
-        (
-            added,
-            self.walk_view_state(
-                Some(session),
-                show_tags,
-                step.restarted,
-                step.unchanged,
-                i18n,
-            ),
-        )
-    }
-
-    fn run_walk_op_notifying(
-        &mut self,
-        doc_id: u64,
-        session: &mut DocumentSession,
-        op: WalkOp<'_>,
-        show_tags: bool,
-        i18n: &I18n,
-        cx: &mut Context<Self>,
-    ) -> Result<SpellingWalkViewState, CommandRefusal> {
-        let (step, changed) = self.run_walk_op(doc_id, session, op);
-        if changed {
-            cx.emit(SpellingUiEvent::SpellingChanged);
-        }
-        cx.notify();
-        step.map(|step| {
-            self.walk_view_state(
-                Some(session),
-                show_tags,
-                step.restarted,
-                step.unchanged,
-                i18n,
-            )
-        })
     }
 
     /// Forgets the check, so the next state is that of a panel that has not checked yet.
@@ -971,28 +735,9 @@ impl SpellingServiceEntity {
             .unwrap_or_default()
     }
 
-    pub fn current_walk_mark_for_line(
-        &self,
-        line_id: LineId,
-        session: &DocumentSession,
-    ) -> Option<(usize, usize)> {
-        let current = self.walk.current()?;
-        if current.line != line_id {
-            return None;
-        }
-        let line = session.document().line(line_id)?;
-        let raw = checked_text(session.document(), line);
-        let s = byte_to_utf16(&raw, current.start);
-        let e = byte_to_utf16(&raw, current.end);
-        (e > s).then_some((s, e - 1))
-    }
-
     pub fn walk_view_state(
         &self,
         session: Option<&DocumentSession>,
-        show_tags: bool,
-        restarted: bool,
-        unchanged: bool,
         i18n: &I18n,
     ) -> SpellingWalkViewState {
         let opening = self.is_opening();
@@ -1001,30 +746,19 @@ impl SpellingServiceEntity {
         let refused = walk_started && self.walk.refused();
         let tally = self.walk.tally();
         let current = self.walk.current().cloned();
-        let (total_lines, line_number, lines_checked, shown_selection_utf16) =
-            if let Some(sess) = session {
-                let doc = sess.document();
-                let total = doc.lines().count();
-                let checked = self.walk.lines_checked(doc);
-                let (line_no, sel) = if let Some(cur) = &current {
-                    let row = doc.row(cur.line).unwrap_or(0);
-                    let sel = doc.line(cur.line).map(|line| {
-                        let raw = checked_text(doc, line);
-                        if show_tags || doc.parts().format != SubtitleFormat::Ass {
-                            byte_to_utf16(&raw, cur.start)..byte_to_utf16(&raw, cur.end)
-                        } else {
-                            let proj = project(&raw);
-                            display_offset(&proj, cur.start)..display_offset(&proj, cur.end)
-                        }
-                    });
-                    (row + 1, sel)
-                } else {
-                    (0, None)
-                };
-                (total, line_no, checked, sel)
-            } else {
-                (0, 0, 0, None)
-            };
+        let (total_lines, line_number, lines_checked) = if let Some(sess) = session {
+            let doc = sess.document();
+            let line_number = current
+                .as_ref()
+                .map_or(0, |cur| doc.row(cur.line).unwrap_or(0) + 1);
+            (
+                doc.lines().count(),
+                line_number,
+                self.walk.lines_checked(doc),
+            )
+        } else {
+            (0, 0, 0)
+        };
 
         let status_line = if current.is_some() && total_lines > 0 {
             let mut args = FluentArgs::new();
@@ -1093,22 +827,11 @@ impl SpellingServiceEntity {
             };
 
         SpellingWalkViewState {
-            has_document: session.is_some(),
             spelling_on: self.last_enabled,
             has_dictionary,
             dictionary_language: self.last_language.clone(),
             current,
-            shown_selection_utf16,
             line_number,
-            total_lines,
-            found_so_far: tally.found,
-            lines_checked,
-            replaced: tally.replaced,
-            ignored: tally.ignored,
-            added: tally.added,
-            restarted,
-            unchanged,
-            refused,
             status_line,
             empty_heading,
             empty_detail,

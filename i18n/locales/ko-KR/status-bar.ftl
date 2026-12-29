@@ -6,8 +6,6 @@ status-bar-lines-selected = { $arg1 }줄 선택됨
 
 status-bar-hidden = ({ $arg1 }줄 숨김)
 
-status-bar-time-elapsed = 경과 시간: { $arg1 }
-
 status-bar-video-zoom = 영상 확대/축소
 
 status-bar-video-duration = 영상 길이

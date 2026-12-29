@@ -203,8 +203,6 @@ tracking-open-tracking-data = Otwórz dane śledzenia
 
 tracking-tracking-data-txt = Dane śledzenia (*.txt)
 
-tracking-all-files = Wszystkie pliki (*)
-
 tracking-apply-motion-data = Zastosuj dane ruchu
 
 tracking-motion-data = Dane ruchu

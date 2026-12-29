@@ -146,14 +146,6 @@ impl PartialOrd for HotkeyKey {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HotkeyBinding {
-    pub window: HotkeyWindow,
-    pub action: String,
-    pub legacy_id: Option<i32>,
-    pub accel: String,
-}
-
 pub const fn hotkey_actions() -> &'static [HotkeyActionDef] {
     HOTKEY_ACTIONS
 }
@@ -253,23 +245,6 @@ pub const fn is_retired_hotkey(id: i32) -> bool {
     )
 }
 
-/// Reason a retired hotkey is dropped during import or profile load, if retired.
-pub fn retired_hotkey_reason(id: i32) -> Option<&'static str> {
-    match id {
-        5015 => Some("retired: indexing runs automatically without a separate dialog"),
-        5039 => Some("retired: each macro's shortcut is set in the Automation panel"),
-        5104 => Some("retired: a dummy video brings its own silent audio"),
-        5020 => Some("retired: Save as converts to ASS"),
-        5021..=5024 => Some("retired: Export as writes a copy in that format"),
-        5031..=5035 => {
-            Some("retired: layout presets and saved layouts replace the View arrangements")
-        }
-        5109 => Some("retired: the editor is always shown, layouts replace the editor switch"),
-        5012 => Some("retired: Fix minor errors (experimental) is removed"),
-        _ => None,
-    }
-}
-
 pub const fn hotkey_window_of(id: i32) -> HotkeyWindow {
     if id < VIDEO_PLAY_PAUSE_ID {
         HotkeyWindow::Audio
@@ -286,12 +261,4 @@ pub const fn hotkey_window_of(id: i32) -> HotkeyWindow {
     } else {
         HotkeyWindow::Global
     }
-}
-
-pub const fn hotkey_window_name(window: HotkeyWindow) -> &'static str {
-    window.display_name()
-}
-
-pub const fn hotkey_order(window: HotkeyWindow) -> &'static [i32] {
-    window.order()
 }

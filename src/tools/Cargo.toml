@@ -22,10 +22,8 @@ hikari-subtitle = { workspace = true }
 memchr = { workspace = true }
 
 [dev-dependencies]
-hikari-keyframes = { workspace = true }
 hikari-perf = { workspace = true }
 regex = { workspace = true }
-serde_json = { workspace = true }
 
 [[bench]]
 name = "tools_perf"

@@ -4,7 +4,6 @@ use crate::convert::Converted;
 use crate::draft::{Draft, DraftBlock};
 use crate::file_data::includes_agree;
 use crate::follow::follow;
-use crate::fs_includes::FsIncludeResolver;
 use crate::generated::is_generator;
 use crate::info::{InfoPair, reconcile_info};
 use crate::karaoke::KaraokeEdits;
@@ -24,9 +23,9 @@ use crate::styles::{lost_styles, reconcile_styles, write_directions};
 use crate::tool_info::{NewNote, ToolInfo, reconcile_notes, reconcile_srv3};
 use hikari_document::{Loaded, SubtitleDocument};
 use hikari_hss::{
-    BlockMeta, GroupBlock, HssBlock, HssDiagnostic, HssDocument, HssId, IdError, IncludeError,
-    IncludeLimits, IncludeResolver, ReadOnlyReason, ResolvedDocument, StyleBlock, TextDirection,
-    encode_block, parse_hss, resolve_includes,
+    BlockMeta, FsIncludeResolver, GroupBlock, HssBlock, HssDiagnostic, HssDocument, HssId, IdError,
+    IncludeError, IncludeLimits, IncludeResolver, ReadOnlyReason, ResolvedDocument, StyleBlock,
+    TextDirection, encode_block, parse_hss, resolve_includes,
 };
 use hikari_subtitle::{
     AttachedFile, DocumentParts, GroupMarker, Line, LineId, LockReason, LockedLine, NativeCopy,
@@ -106,17 +105,14 @@ pub struct HssBinding {
     baseline_media: Media,
     attachments: Arc<Attachments>,
     include_problems: Vec<IncludeProblem>,
-    /// Those of the file itself, then those of its included files.
     diagnostics: Vec<HssDiagnostic>,
     own_diagnostics: usize,
     new_ids: Arc<Mutex<NewIds>>,
     folder: Option<PathBuf>,
     converted: Option<Arc<Converted>>,
-    /// The directions chosen since the file was opened, by the shown name of their style.
     pub(crate) directions: HashMap<String, TextDirection>,
 }
 
-/// The ids given to what was added since the file was opened, so every save writes the same ones.
 #[derive(Debug, Default)]
 struct NewIds {
     lines: HashMap<LineId, HssId>,
@@ -426,7 +422,6 @@ impl HssBinding {
         }
     }
 
-    /// For the `.ass` at `file`, as `converted` found it.
     pub(crate) fn converted_from(self, file: &Path, converted: Converted) -> Self {
         Self {
             folder: file.parent().map(Path::to_path_buf),
@@ -456,7 +451,6 @@ impl HssBinding {
         self.converted.as_ref().is_some_and(unreadable)
     }
 
-    /// The script properties and the media as they were when the paths in them started from [`Self::folder`].
     fn as_opened(&self) -> (&[InfoPair], &Media) {
         match &self.converted {
             Some(converted) => (&converted.info, &converted.media),
@@ -512,7 +506,6 @@ impl HssBinding {
         opened.chain(edited.flatten())
     }
 
-    /// The Lines as the file was opened, before edits of karaoke.
     pub(crate) fn opened_origins(&self) -> &HashMap<LineId, Origin> {
         &self.opened_origins
     }
@@ -530,7 +523,6 @@ impl HssBinding {
         &self.include_problems
     }
 
-    /// Itself after a change to its `include:` entries.
     pub(crate) fn with_includes(
         self,
         hss: HssDocument,
@@ -623,7 +615,6 @@ impl HssBinding {
         Ok(id)
     }
 
-    /// As [`id_for`](Self::id_for) for each of `lines`, and `blocks` more ids that nothing in the file has.
     pub(crate) fn ids_for(
         &self,
         lines: &[LineId],
@@ -662,7 +653,6 @@ impl HssBinding {
         self.new_ids.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The Lines the blocks with these ids show in, the first one of each block.
     pub(crate) fn lines_of<'a>(&self, ids: HashSet<&'a HssId>) -> HashMap<LineId, &'a HssId> {
         let mut first: HashMap<&'a HssId, LineId> = HashMap::with_capacity(ids.len());
         if !ids.is_empty() {
@@ -774,7 +764,6 @@ impl HssBinding {
         Ok(id)
     }
 
-    /// The Line added since the file was opened that got `id`.
     pub(crate) fn new_line(&self, id: &HssId) -> Option<LineId> {
         let ids = self.new_ids();
         let mut lines = ids.lines.iter();
@@ -1087,7 +1076,6 @@ impl HssBinding {
     }
 }
 
-/// The changed Lines and styles that don't read back as one block of their own.
 fn unreadable_edits(hss: &Draft, changed: &HashMap<HssId, LineId>) -> Vec<UnsupportedEdit> {
     let reads_back = |block: &HssBlock| {
         let mut file = b"HikariSub Source 1\n\n".to_vec();
@@ -1120,19 +1108,15 @@ fn group_name(line: &Line) -> String {
     text(&line.text).trim().to_owned()
 }
 
-/// The Lines of a Document that don't simply keep the bytes they were read from, in Document order.
 #[derive(Default)]
 struct UnreadLines<'a> {
-    /// With the innermost group each is in.
     own: Vec<(&'a Line, Option<HssId>)>,
     included: Vec<(&'a Line, Option<HssId>)>,
-    /// The new and changed groups, with the Line that names each.
     groups: Vec<(LineId, GroupBlock)>,
     changed: HashMap<HssId, LineId>,
 }
 
 impl UnreadLines<'_> {
-    /// Those that `read` doesn't show the same way, in the same order.
     fn lost(
         &self,
         read: &SubtitleDocument,

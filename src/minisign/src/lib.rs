@@ -20,11 +20,6 @@ pub struct PublicKey {
 }
 
 impl PublicKey {
-    /// Parses a whole `.pub` file or a bare base64 public-key line.
-    pub fn parse(text: &str) -> Option<Self> {
-        parse_public_key(text)
-    }
-
     /// Formats the key ID as 16 upper-case hex digits in minisign display order.
     pub fn id_text(&self) -> String {
         let mut out = String::with_capacity(16);
@@ -70,13 +65,6 @@ pub enum Refusal {
     UnknownAlgorithm,
     UntrustedKey,
     BadSignature,
-}
-
-impl Refusal {
-    /// Short diagnostic description for logs and non-localized errors.
-    pub const fn as_str(self) -> &'static str {
-        refusal_text(self)
-    }
 }
 
 /// Short diagnostic description for a [`Refusal`].

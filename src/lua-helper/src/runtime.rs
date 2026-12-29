@@ -2,7 +2,7 @@ use crate::dialog::{
     ass_color, dialog_of, format_lua_number, is_button_id, push_dialog_values, value_as_string,
 };
 use crate::host_cache::RunCacheState;
-use crate::host_proxy::{HostOp, HostProxy, ProxyClipboard, run_direct_endpoint};
+use crate::host_proxy::{HostProxy, ProxyClipboard, run_direct_endpoint};
 use crate::kara_templater;
 use crate::karaskel_tables::{
     self, REG_HOST_DEBUG_OUT, REG_HOST_PARSE_KARAOKE, REG_HOST_TEXT_EXTENTS,
@@ -17,7 +17,6 @@ use crate::util_impl;
 use hikari_automation::compile_cache::{CompileCache, CompiledSource};
 use hikari_automation::registry::is_builtin_script;
 use hikari_automation::script_approval::{content_sha256, guard_allows, guard_allows_native};
-use hikari_helper_endpoint::{Handler, Request, Responder};
 use hikari_helper_framing::{MAX_PAYLOAD, Outcome};
 use hikari_helper_messages::{Reader, Writer};
 use hikari_lua_protocol::{
@@ -37,35 +36,24 @@ use hikari_luajit::{
     try_read_plain_style_table,
 };
 use hikari_pcre2::{Pcre2ExtraOptions, Pcre2Pattern};
-use hikari_seams::{RegexFlags, RegexSyntax};
+use hikari_seams::RegexFlags;
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::atomic::AtomicU32;
 use std::sync::{Arc, Once};
-use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(5);
 static ZERO_CLOCK: AtomicU32 = AtomicU32::new(0);
 static REGEX_INIT: Once = Once::new();
 
 struct Pcre2Compiled(Pcre2Pattern);
 
 impl RegexCompiled for Pcre2Compiled {
-    fn search(&self, subject: &[u8], start: usize) -> Option<Vec<Option<(usize, usize)>>> {
-        let mut out = Vec::with_capacity(self.0.group_count());
-        if self.0.search_into(subject, start, &mut out).ok()? {
-            Some(out)
-        } else {
-            None
-        }
-    }
-
     fn search_into(
         &self,
         subject: &[u8],
@@ -88,7 +76,6 @@ impl RegexBackend for Pcre2RegexBackend {
         flags: i32,
     ) -> std::result::Result<Box<dyn RegexCompiled>, String> {
         let regex_flags = RegexFlags {
-            syntax: RegexSyntax::Pcre,
             case_insensitive: (flags & re_flags::ICASE) != 0,
             multiline: (flags & re_flags::NO_MOD_M) == 0,
             dot_all: (flags & re_flags::MOD_S) != 0 && (flags & re_flags::NO_MOD_S) == 0,
@@ -113,11 +100,7 @@ pub fn ensure_regex_backend() {
 fn push_raw_field_str(scratch: &RawStyleScratch, field: RawStyleField, out: &mut String) {
     match field {
         RawStyleField::Str { start, len } => {
-            let slice = &scratch.bytes[start..start + len];
-            match std::str::from_utf8(slice) {
-                Ok(s) => out.push_str(s),
-                Err(_) => out.push_str(&String::from_utf8_lossy(slice)),
-            }
+            out.push_str(&String::from_utf8_lossy(&scratch.bytes[start..start + len]));
         }
         RawStyleField::Num(n) => out.push_str(&format_lua_number(n)),
         RawStyleField::Bool(_) | RawStyleField::Empty => {}
@@ -125,25 +108,14 @@ fn push_raw_field_str(scratch: &RawStyleScratch, field: RawStyleField, out: &mut
 }
 
 fn push_raw_color_hex(scratch: &RawStyleScratch, field: RawStyleField, out: &mut String) {
-    let owned;
-    let text: &str = match field {
+    let text = match field {
         RawStyleField::Str { start, len } => {
-            let slice = &scratch.bytes[start..start + len];
-            match std::str::from_utf8(slice) {
-                Ok(s) => s,
-                Err(_) => {
-                    owned = String::from_utf8_lossy(slice).into_owned();
-                    &owned
-                }
-            }
+            String::from_utf8_lossy(&scratch.bytes[start..start + len])
         }
-        RawStyleField::Num(n) => {
-            owned = format_lua_number(n);
-            &owned
-        }
-        RawStyleField::Bool(_) | RawStyleField::Empty => "",
+        RawStyleField::Num(n) => Cow::Owned(format_lua_number(n)),
+        RawStyleField::Bool(_) | RawStyleField::Empty => Cow::Borrowed(""),
     };
-    let c = ass_color(text);
+    let c = ass_color(&text);
     let _ = write!(out, "&H{:02X}{:02X}{:02X}{:02X}", c.a, c.b, c.g, c.r);
 }
 
@@ -389,6 +361,16 @@ impl SharedState {
                 "aegisub.{name}: host service failed"
             ))),
         }
+    }
+
+    fn query(&self, name: &str, service: HostService) -> Result<Option<HostServiceReply>> {
+        self.ask_host(
+            name,
+            HostServiceRequest {
+                service,
+                ..HostServiceRequest::default()
+            },
+        )
     }
 }
 
@@ -716,7 +698,6 @@ pub(crate) fn wrap_plain(lua: &Lua, raw: Function) -> Result<Function> {
     wrapper.call(raw)
 }
 
-/// Reads a file whose code is about to run, refusing content the guard doesn't let in.
 fn read_code(shared: &SharedState, path: &Path) -> Result<Vec<u8>> {
     let name = path.to_string_lossy();
     let bytes = std::fs::read(path).map_err(|_| Error::runtime(format!("cannot read {name}")))?;
@@ -1726,13 +1707,7 @@ fn install_aegisub(lua: &Lua, shared: &SharedState) -> Result<()> {
         aegisub.set(
             "video_size",
             lua.create_function(move |_, ()| {
-                let reply = shared.ask_host(
-                    "video_size",
-                    HostServiceRequest {
-                        service: HostService::VideoSize,
-                        ..HostServiceRequest::default()
-                    },
-                )?;
+                let reply = shared.query("video_size", HostService::VideoSize)?;
                 let Some(reply) = reply else {
                     return Ok(MultiValue::new());
                 };
@@ -1762,13 +1737,7 @@ fn install_aegisub(lua: &Lua, shared: &SharedState) -> Result<()> {
         aegisub.set(
             "keyframes",
             lua.create_function(move |lua, ()| {
-                let reply = shared.ask_host(
-                    "keyframes",
-                    HostServiceRequest {
-                        service: HostService::Keyframes,
-                        ..HostServiceRequest::default()
-                    },
-                )?;
+                let reply = shared.query("keyframes", HostService::Keyframes)?;
                 let Some(reply) = reply else {
                     return Ok(Value::Nil);
                 };
@@ -1812,13 +1781,7 @@ fn install_aegisub(lua: &Lua, shared: &SharedState) -> Result<()> {
         aegisub.set(
             "file_name",
             lua.create_function(move |lua, ()| {
-                let reply = shared.ask_host(
-                    "file_name",
-                    HostServiceRequest {
-                        service: HostService::FileName,
-                        ..HostServiceRequest::default()
-                    },
-                )?;
+                let reply = shared.query("file_name", HostService::FileName)?;
                 let Some(reply) = reply else {
                     return Ok(Value::Nil);
                 };
@@ -1833,13 +1796,7 @@ fn install_aegisub(lua: &Lua, shared: &SharedState) -> Result<()> {
         aegisub.set(
             "project_properties",
             lua.create_function(move |lua, ()| {
-                let reply = shared.ask_host(
-                    "project_properties",
-                    HostServiceRequest {
-                        service: HostService::ProjectProperties,
-                        ..HostServiceRequest::default()
-                    },
-                )?;
+                let reply = shared.query("project_properties", HostService::ProjectProperties)?;
                 let Some(reply) = reply else {
                     return Ok(Value::Nil);
                 };
@@ -1887,13 +1844,7 @@ fn install_aegisub(lua: &Lua, shared: &SharedState) -> Result<()> {
         aegisub.set(
             "get_audio_selection",
             lua.create_function(move |_, ()| {
-                let reply = shared.ask_host(
-                    "get_audio_selection",
-                    HostServiceRequest {
-                        service: HostService::AudioSelection,
-                        ..HostServiceRequest::default()
-                    },
-                )?;
+                let reply = shared.query("get_audio_selection", HostService::AudioSelection)?;
                 let Some(reply) = reply else {
                     return Ok(MultiValue::new());
                 };
@@ -1972,13 +1923,7 @@ fn install_aegisub(lua: &Lua, shared: &SharedState) -> Result<()> {
         gui.set(
             "get_cursor",
             lua.create_function(move |_, ()| {
-                let reply = shared.ask_host(
-                    "gui.get_cursor",
-                    HostServiceRequest {
-                        service: HostService::EditorCursor,
-                        ..HostServiceRequest::default()
-                    },
-                )?;
+                let reply = shared.query("gui.get_cursor", HostService::EditorCursor)?;
                 Ok(reply
                     .map(|r| Value::Number((r.integers.first().copied().unwrap_or(0) + 1) as f64))
                     .unwrap_or(Value::Nil))
@@ -2007,13 +1952,7 @@ fn install_aegisub(lua: &Lua, shared: &SharedState) -> Result<()> {
         gui.set(
             "get_selection",
             lua.create_function(move |_, ()| {
-                let reply = shared.ask_host(
-                    "gui.get_selection",
-                    HostServiceRequest {
-                        service: HostService::EditorSelection,
-                        ..HostServiceRequest::default()
-                    },
-                )?;
+                let reply = shared.query("gui.get_selection", HostService::EditorSelection)?;
                 let Some(reply) = reply else {
                     return Ok(MultiValue::new());
                 };
@@ -2048,13 +1987,7 @@ fn install_aegisub(lua: &Lua, shared: &SharedState) -> Result<()> {
         gui.set(
             "is_modified",
             lua.create_function(move |_, ()| {
-                let reply = shared.ask_host(
-                    "gui.is_modified",
-                    HostServiceRequest {
-                        service: HostService::EditorModified,
-                        ..HostServiceRequest::default()
-                    },
-                )?;
+                let reply = shared.query("gui.is_modified", HostService::EditorModified)?;
                 Ok(reply
                     .map(|r| Value::Boolean(r.integers.first().copied().unwrap_or(0) != 0))
                     .unwrap_or(Value::Nil))
@@ -2271,7 +2204,6 @@ fn check_native(guard: &ScriptGuard, name: &str) -> Result<()> {
     )))
 }
 
-/// Puts the guard in front of what loads code without `include` or `require`'s own file loader.
 fn guard_other_loaders(lua: &Lua, shared: &SharedState, mut guard: ScriptGuard) -> Result<()> {
     let package: Table = lua.globals().get("package")?;
     let system_modules: String = package.get("cpath")?;
@@ -3290,14 +3222,7 @@ fn run_nodes_call(call: &hikari_lua_protocol::NodeCall) -> std::result::Result<V
     lua_nodes::eval_node_call(&lua, call)
 }
 
-struct WorkerRequest {
-    payload: Vec<u8>,
-    ops_tx: Sender<HostOp>,
-    cancelled: Arc<AtomicBool>,
-    clock_ms: Arc<AtomicU32>,
-}
-
-/// Runs the HKRI helper protocol loop directly on the calling thread with zero worker-thread hop overhead.
+/// Runs the HKRI helper protocol loop on the calling thread.
 pub fn run_helper(
     name: &[u8],
     version: u16,
@@ -3308,97 +3233,4 @@ pub fn run_helper(
     run_direct_endpoint(name, version, input, output, |payload, proxy| {
         state.handle_payload(payload, proxy);
     })
-}
-
-/// HKRI helper-endpoint handler executing Lua automation scripts and node batches on a dedicated LuaJIT thread.
-pub struct LuaHelperHandler {
-    req_tx: Option<Sender<WorkerRequest>>,
-    worker: Option<JoinHandle<()>>,
-}
-
-impl Default for LuaHelperHandler {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl LuaHelperHandler {
-    pub fn new() -> Self {
-        let (req_tx, req_rx): (Sender<WorkerRequest>, Receiver<WorkerRequest>) = mpsc::channel();
-        let worker = thread::spawn(move || {
-            let mut state = LuaWorker::new();
-            while let Ok(req) = req_rx.recv() {
-                let proxy = HostProxy::new(req.ops_tx, req.cancelled, req.clock_ms);
-                state.handle_payload(&req.payload, proxy);
-            }
-        });
-        Self {
-            req_tx: Some(req_tx),
-            worker: Some(worker),
-        }
-    }
-}
-
-impl Drop for LuaHelperHandler {
-    fn drop(&mut self) {
-        self.req_tx.take();
-        if let Some(handle) = self.worker.take() {
-            let _ = handle.join();
-        }
-    }
-}
-
-impl Handler for LuaHelperHandler {
-    fn request(&mut self, request: &Request<'_>, responder: &mut Responder<'_>) {
-        let Some(tx) = &self.req_tx else {
-            responder.finish(Outcome::Failed, b"lua worker stopped");
-            return;
-        };
-        let (ops_tx, ops_rx) = mpsc::channel();
-        let cancelled = Arc::new(AtomicBool::new(responder.cancelled()));
-        let started = Instant::now();
-        let clock_ms = Arc::new(AtomicU32::new(0));
-        if tx
-            .send(WorkerRequest {
-                payload: request.payload.to_vec(),
-                ops_tx,
-                cancelled: Arc::clone(&cancelled),
-                clock_ms: Arc::clone(&clock_ms),
-            })
-            .is_err()
-        {
-            responder.finish(Outcome::Failed, b"lua worker stopped");
-            return;
-        }
-        loop {
-            match ops_rx.recv_timeout(CANCEL_POLL_INTERVAL) {
-                Ok(HostOp::Progress(bytes)) => {
-                    clock_ms.store(started.elapsed().as_millis() as u32, Ordering::Release);
-                    responder.progress(&bytes);
-                }
-                Ok(HostOp::ServiceCall { payload, reply }) => {
-                    let result = responder.call(&payload);
-                    clock_ms.store(started.elapsed().as_millis() as u32, Ordering::Release);
-                    if responder.cancelled() {
-                        cancelled.store(true, Ordering::Release);
-                    }
-                    reply.complete(result);
-                }
-                Ok(HostOp::Finish { outcome, payload }) => {
-                    responder.finish(outcome, &payload);
-                    break;
-                }
-                Err(RecvTimeoutError::Timeout) => {
-                    clock_ms.store(started.elapsed().as_millis() as u32, Ordering::Release);
-                    if responder.cancelled() {
-                        cancelled.store(true, Ordering::Release);
-                    }
-                }
-                Err(RecvTimeoutError::Disconnected) => {
-                    responder.finish(Outcome::Failed, b"lua worker disconnected");
-                    break;
-                }
-            }
-        }
-    }
 }

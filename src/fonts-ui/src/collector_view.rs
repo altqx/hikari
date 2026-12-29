@@ -120,10 +120,6 @@ impl FontCollectorView {
         }
     }
 
-    pub fn controller(&self) -> &Entity<FontCollectorEntity> {
-        &self.controller
-    }
-
     fn start(
         &mut self,
         all_tabs: bool,
@@ -1169,7 +1165,6 @@ impl FontCollectorView {
                 filters: vec![FileFilter::new("fonts-archive-files-zip", ["zip"])],
                 suggested_name: name,
                 default_extension: Some("zip".to_owned()),
-                initial_dir: None,
             };
             backend.save_file(request, start, tr(cx, title).into(), cx, done);
         } else {
@@ -1178,7 +1173,6 @@ impl FontCollectorView {
                 role,
                 prompt_ftl: title.into(),
                 multiple: false,
-                initial_dir: None,
             };
             backend.open_folders(request, start, tr(cx, title).into(), cx, done);
         }

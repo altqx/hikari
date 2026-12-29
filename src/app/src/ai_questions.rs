@@ -16,7 +16,6 @@ use crate::api_host::project_list;
 
 const LONGEST_ANSWER_TOKENS: u32 = 16_000;
 
-/// Single questions to the user's chat model, outside the threads.
 #[derive(Clone)]
 struct AiQuestions {
     features: AiFeatures,
@@ -76,7 +75,6 @@ fn kept_by_lists_of_each_project(
     )
 }
 
-/// Takes a question back when nobody waits for its answer any more.
 struct Asked(Option<Box<dyn FnOnce()>>);
 
 impl Drop for Asked {

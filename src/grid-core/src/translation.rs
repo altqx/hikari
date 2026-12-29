@@ -1,8 +1,6 @@
 use std::collections::BTreeSet;
 
-use hikari_document::{
-    Command, CommandRefusal, DocumentSession, InvalidCommitPolicy, Selection, SubtitleDocument,
-};
+use hikari_document::{Command, CommandRefusal, DocumentSession, Selection, SubtitleDocument};
 use hikari_subtitle::{DocumentTime, Line, LineId, Record, SubtitleFormat};
 
 use crate::clipboard::{PasteConversion, parse_clipboard_rows};
@@ -260,9 +258,7 @@ pub fn toggle_unconfirmed(session: &mut DocumentSession) -> Result<(), CommandRe
     if let Some(draft) = session.draft_line()
         && lines.contains(&draft)
     {
-        if session.draft_problem().is_some()
-            && session.invalid_commit_policy() == InvalidCommitPolicy::Block
-        {
+        if session.draft_problem().is_some() {
             return Err(CommandRefusal::InvalidDraft);
         }
         if !session.commit_draft() && session.draft_line().is_some() {

@@ -167,7 +167,6 @@ fn find_view(dock: &Entity<DockWorkspace>, cx: &App) -> Option<Entity<FindReplac
     entry.any_view().downcast::<FindReplacePanelView>().ok()
 }
 
-/// The shell window a command acts on. Commands from a window with no dock are refused.
 fn target(window: Option<&Window>, cx: &mut App) -> Result<WindowId, CommandError> {
     command_window(window, cx)
         .filter(|shell| dock(*shell, cx).is_some())

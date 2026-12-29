@@ -1,4 +1,4 @@
-use super::{AiSettingsController, spawn_background};
+use super::AiSettingsController;
 use crate::broker::ANTIGRAVITY_MINIMUM_VERSION;
 use crate::cli::{
     AgentBadge, AgentCli, AgentCompat, AgentInstall, AgentInstallMethod, AgentUpdateOutcome,
@@ -216,7 +216,7 @@ impl AiSettingsController {
 
     pub fn check_agents_in_background(&self) {
         let ctrl = self.clone();
-        spawn_background(move || ctrl.check_agents());
+        thread::spawn(move || ctrl.check_agents());
     }
 
     fn change_agent<T>(&self, name: &str, change: impl FnOnce(&mut AgentEntry) -> T) -> Option<T> {
@@ -267,7 +267,7 @@ impl AiSettingsController {
 
     pub fn update_agent_in_background(&self, agent: &str) {
         let (ctrl, agent) = (self.clone(), agent.to_owned());
-        spawn_background(move || ctrl.update_agent(&agent));
+        thread::spawn(move || ctrl.update_agent(&agent));
     }
 
     pub fn update_agent(&self, agent: &str) {
@@ -288,10 +288,8 @@ impl AiSettingsController {
             return;
         };
         let path = PathBuf::from(&cli.path);
-        let (outcome, version, last_line) = match &self.features.ports().agent_update {
-            Some(update) => update(&install, &path, &cli.version),
-            None => update_agent_cli(&install, &path, &cli.version, &cancel),
-        };
+        let (outcome, version, last_line) =
+            update_agent_cli(&install, &path, &cli.version, &cancel);
         self.change_agent(agent, |entry| {
             entry.updating = false;
             entry.cancel = None;
@@ -369,7 +367,7 @@ impl AiSettingsController {
 
     fn check_custom_agents_in_background(&self) {
         let ctrl = self.clone();
-        spawn_background(move || ctrl.check_custom_agents());
+        thread::spawn(move || ctrl.check_custom_agents());
     }
 
     /// Saves the user's own agent, as a new one when it has no id.

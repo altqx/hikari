@@ -29,7 +29,6 @@ const PUBLISH: Action = Action {
     reaches_server: false,
 };
 
-/// The repository the user wants.
 #[derive(Debug, Clone)]
 struct Wanted {
     instance: HostInstance,
@@ -43,7 +42,6 @@ struct PublishFields {
     accounts: Entity<Accounts>,
     sites: Vec<HostInstance>,
     site: usize,
-    /// Who can own it at that site; empty until the site answered.
     owners: Vec<Owner>,
     owner: usize,
     asking: Task<()>,
@@ -261,7 +259,6 @@ fn dialog(fields: &Entity<PublishFields>, window: &mut Window, cx: &mut App) -> 
         .initial_focus(fields.read(cx).name.read(cx).focus_handle(cx))
 }
 
-/// Asks for the address of a repository that the user made at the site.
 struct AddressField {
     host: String,
     address: Entity<InputState>,
@@ -328,7 +325,6 @@ impl Actions<'_> {
         self.publish_blocked(cx).is_none()
     }
 
-    /// Why the repository can't be published now, as a Fluent id.
     pub(super) fn publish_blocked(&self, cx: &App) -> Option<&'static str> {
         let Some(repo) = self.current(cx) else {
             return Some("source-control-needs-repository");
@@ -349,7 +345,6 @@ impl Actions<'_> {
         }
     }
 
-    /// Makes a repository at a site and pushes the current branch there.
     pub fn publish(&self, window: &Window, cx: &mut App) {
         if !self.can_publish(cx) {
             return;

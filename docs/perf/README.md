@@ -2,7 +2,7 @@
 
 This folder holds evidence for [H3 #126](https://github.com/altqx/hikari/issues/126) under the [performance contract](../performance.md).
 
-- `hosts/<hostname>.md` and `.json`: a bound host's inventory, written by `tools/perf/host-inventory.sh`. It records CPU, cores and threads, RAM, storage, GPU and driver, displays, OS and kernel, compositor and session, graphics and audio backends and devices, power profile and governor, and the pinned build. It also compares the host with the accepted reference class.
+- `hosts/<hostname>.md` and `.json`: a bound host's inventory, written by `tools/perf/host-inventory.sh`. It records CPU, cores and threads, RAM, storage, GPU and driver, displays, OS and kernel, compositor and session, audio server and devices, power profile and governor, and the pinned build. It also compares the host with the accepted reference class.
 - `observations/<date>/`: one folder per run from `tools/perf/run-observations.sh`. `raw/` holds the harness reports and stdout, the contention samples (load average, CPU pressure, the busiest other processes every ~2 s), and the binary hashes. `summary.md`/`summary.json` come from `tools/perf/summarize-observations.py`.
 
 ## Bound hosts

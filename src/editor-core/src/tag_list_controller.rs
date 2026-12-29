@@ -134,7 +134,6 @@ pub struct TagListController {
     hover_asked: u64,
     hover: Option<ActiveHover>,
     generation: u64,
-    hover_generation: u64,
 }
 
 impl TagListController {
@@ -165,10 +164,6 @@ impl TagListController {
         self.generation
     }
 
-    pub fn hover_generation(&self) -> u64 {
-        self.hover_generation
-    }
-
     pub fn open(&self) -> bool {
         self.completion.open() || !self.provided.is_empty()
     }
@@ -180,10 +175,6 @@ impl TagListController {
 
     pub fn popup_shown(&self) -> bool {
         self.tag_rows() > 0 || !self.provided.is_empty()
-    }
-
-    pub fn max_visible(&self) -> usize {
-        TAG_LIST_MAX_VISIBLE
     }
 
     fn tags_shown(&self) -> bool {
@@ -270,14 +261,6 @@ impl TagListController {
             at - max_vis + 1
         } else {
             tags_scroll
-        }
-    }
-
-    pub fn selected_provider_row(&self) -> Option<&ProviderRow> {
-        if self.provided_selection >= 0 {
-            self.provided.get(self.provided_selection as usize)
-        } else {
-            None
         }
     }
 
@@ -434,17 +417,12 @@ impl TagListController {
             from: h.from,
             to: h.to,
         });
-        self.hover_generation += 1;
         true
     }
 
     pub fn clear_hover(&mut self) {
         self.hover_asked += 1;
-        if self.hover.is_none() {
-            return;
-        }
         self.hover = None;
-        self.hover_generation += 1;
     }
 
     pub fn move_selection(&mut self, delta: isize) -> bool {

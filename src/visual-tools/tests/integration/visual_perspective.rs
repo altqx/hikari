@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 
 use hikari_ass::load_ass;
 use hikari_document::{CommandRefusal, DocumentSession, Selection, SubtitleDocument};
@@ -183,11 +183,6 @@ fn perspective_maths_quads_and_the_plane() {
 struct MeasureRecord {
     last_scale_x: f64,
     last_font: String,
-    last_bold: bool,
-    last_italic: bool,
-    last_spacing: f64,
-    last_text: String,
-    calls: usize,
 }
 
 #[derive(Default)]
@@ -195,31 +190,11 @@ struct FixedMeasure {
     rec: std::sync::Mutex<MeasureRecord>,
 }
 
-impl FixedMeasure {
-    fn snapshot(&self) -> (usize, f64, String, bool, bool, f64, String) {
-        let r = self.rec.lock().unwrap();
-        (
-            r.calls,
-            r.last_scale_x,
-            r.last_font.clone(),
-            r.last_bold,
-            r.last_italic,
-            r.last_spacing,
-            r.last_text.clone(),
-        )
-    }
-}
-
 impl TextMeasurePort for FixedMeasure {
     fn measure(&self, style: &TextMeasureStyle, text: &str) -> Option<TextExtents> {
         let mut r = self.rec.lock().unwrap();
-        r.calls += 1;
         r.last_scale_x = style.scale_x;
         r.last_font = style.font_family.clone();
-        r.last_bold = style.bold;
-        r.last_italic = style.italic;
-        r.last_spacing = style.spacing;
-        r.last_text = text.to_owned();
         let u_len = text.encode_utf16().count();
         Some(TextExtents {
             width: f64::from((u_len as f64 * style.font_size * 0.5) as f32),
@@ -230,22 +205,15 @@ impl TextMeasurePort for FixedMeasure {
     }
 }
 
-fn script_of(texts: &[&str], extra_info: &str, extra_styles: &str, with_default: bool) -> String {
-    let mut s = format!(
-        "[Script Info]\nScriptType: v4.00+\nPlayResX: 640\nPlayResY: 360\n{extra_info}\n\
+fn script_of(texts: &[&str]) -> String {
+    let mut s = String::from(
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: 640\nPlayResY: 360\n\n\
 [V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, \
 OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, \
-BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
-    );
-    if with_default {
-        s.push_str(
-            "Style: Default,Arial,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,\
-100,0,0,1,2,1,2,10,10,10,1\n",
-        );
-    }
-    s.push_str(extra_styles);
-    s.push_str(
-        "\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
+Style: Default,Arial,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,\
+100,0,0,1,2,1,2,10,10,10,1\n\
+\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
     );
     for t in texts {
         if t.starts_with("Dialogue:") || t.starts_with("Comment:") {
@@ -276,33 +244,15 @@ struct Host {
     time: i64,
     measure: FixedMeasure,
     with_measure: bool,
-    changes: usize,
-    script: String,
-    leased: HashSet<String>,
-    uncovered: String,
 }
 
 impl Host {
-    fn new(texts: &[&str]) -> Self {
-        Self::with_extra(texts, "", "", true)
-    }
-
-    fn from_strings(
-        texts: &[String],
-        extra_info: &str,
-        extra_styles: &str,
-        with_default: bool,
-    ) -> Self {
+    fn from_strings(texts: &[String]) -> Self {
         let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
-        Self::with_extra(&refs, extra_info, extra_styles, with_default)
+        Self::new(&refs)
     }
 
-    fn with_extra(
-        texts: &[&str],
-        extra_info: &str,
-        extra_styles: &str,
-        with_default: bool,
-    ) -> Self {
+    fn new(texts: &[&str]) -> Self {
         let mut v = VideoView::default();
         v.set_client(640, 400, 40);
         v.set_script(640, 360);
@@ -313,25 +263,7 @@ impl Host {
             sar_den: 1,
         });
         v.refresh_tool_transform();
-        let mut h = Self {
-            v,
-            s: None,
-            g: None,
-            targets: Vec::new(),
-            time: 1500,
-            measure: FixedMeasure::default(),
-            with_measure: true,
-            changes: 0,
-            script: script_of(texts, extra_info, extra_styles, with_default),
-            leased: HashSet::new(),
-            uncovered: String::new(),
-        };
-        h.reopen();
-        h
-    }
-
-    fn reopen(&mut self) {
-        let doc = SubtitleDocument::new(load_ass(self.script.as_bytes()).document);
+        let doc = SubtitleDocument::new(load_ass(script_of(texts).as_bytes()).document);
         let mut session = DocumentSession::new(doc, false);
         let id = session.document().lines().next().unwrap().id;
         let mut sel = BTreeSet::new();
@@ -342,8 +274,15 @@ impl Host {
             anchor: Some(id),
             extent: None,
         });
-        self.targets = vec![id];
-        self.s = Some(session);
+        Self {
+            v,
+            s: Some(session),
+            g: None,
+            targets: vec![id],
+            time: 1500,
+            measure: FixedMeasure::default(),
+            with_measure: true,
+        }
     }
 
     fn line_record(&self, i: usize) -> Line {
@@ -402,9 +341,7 @@ impl VisualHost for Host {
         (0, 0)
     }
 
-    fn tool_changed(&mut self) {
-        self.changes += 1;
-    }
+    fn tool_changed(&mut self) {}
 
     fn video_time_ms(&self) -> i64 {
         self.time
@@ -417,14 +354,6 @@ impl VisualHost for Host {
     fn text_measure(&self) -> Option<&dyn TextMeasurePort> {
         self.with_measure
             .then_some(&self.measure as &dyn TextMeasurePort)
-    }
-
-    fn font_leased(&self, name: &str) -> bool {
-        self.leased.contains(&name.to_ascii_lowercase())
-    }
-
-    fn falls_back_to_leased(&self, _font: &str, _bold: bool, _italic: bool, text: &str) -> bool {
-        !self.leased.is_empty() && text.chars().any(|c| self.uncovered.contains(c))
     }
 }
 
@@ -466,20 +395,17 @@ fn perspective_tags_reads_the_first_block_and_the_first_position() {
 
 #[test]
 fn perspective_tags_measures_the_text_at_a_scale_of_100() {
-    let mut host = Host::from_strings(
-        &apart(&[
-            "{\\fscx200\\fs20\\fnMono}Hello\\Nab",
-            "{\\p1}m 10 20 l 110 20 110 70 10 70",
-            "{\\p2}m 0 0 l 100 50",
-        ]),
-        "",
-        "",
-        true,
-    );
+    let mut host = Host::from_strings(&apart(&[
+        "{\\fscx200\\fs20\\fnMono}Hello\\Nab",
+        "{\\p1}m 10 20 l 110 20 110 70 10 70",
+        "{\\p2}m 0 0 l 100 50",
+    ]));
     let a = read_line_host(&host, &host.line_record(0)).unwrap();
-    let (_, scale_x, font, _, _, _, _) = host.measure.snapshot();
-    assert_eq!(scale_x, 100.0);
-    assert_eq!(font, "Mono");
+    {
+        let measured = host.measure.rec.lock().unwrap();
+        assert_eq!(measured.last_scale_x, 100.0);
+        assert_eq!(measured.last_font, "Mono");
+    }
     assert_eq!(a.box_rect.width(), 50.0);
     assert_eq!(a.box_rect.height(), 40.0);
     let b = read_line_host(&host, &host.line_record(1)).unwrap();

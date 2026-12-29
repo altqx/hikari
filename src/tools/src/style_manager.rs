@@ -78,15 +78,6 @@ pub mod style_field {
     pub const ENCODING: u32 = 1 << 21;
 }
 
-/// Interactive replacement prompt response used by [`transfer_styles`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Replace {
-    Yes,
-    YesToAll,
-    No,
-    Cancel,
-}
-
 pub type ClashKey = (Vec<u8>, usize);
 pub type ClashChoices = BTreeMap<ClashKey, ClashChoice>;
 
@@ -303,36 +294,6 @@ pub fn new_style_name(styles: &[StyleValues], base: &[u8]) -> Vec<u8> {
     unreachable!()
 }
 
-/// Transfers `styles` into `into`, asking `ask` on name clashes; returns rows added or replaced.
-pub fn transfer_styles(
-    into: &mut StyleList,
-    styles: &[StyleValues],
-    mut ask: impl FnMut(&[u8]) -> Replace,
-    cancel_stops: bool,
-) -> Vec<usize> {
-    let mut rows = Vec::new();
-    let mut prompt: Option<Replace> = None;
-    for style in styles {
-        let Some(found) = first_named(into, &style.name) else {
-            into.push(style.clone());
-            rows.push(into.len() - 1);
-            continue;
-        };
-        if prompt != Some(Replace::YesToAll) && (cancel_stops || prompt != Some(Replace::Cancel)) {
-            let answer = ask(&style.name);
-            prompt = Some(answer);
-            if answer == Replace::Cancel && cancel_stops {
-                break;
-            }
-        }
-        if matches!(prompt, Some(Replace::Yes | Replace::YesToAll)) {
-            into[found] = style.clone();
-            rows.push(found);
-        }
-    }
-    rows
-}
-
 /// Set of style names in `styles`.
 pub fn names_of(styles: &[StyleValues]) -> HashSet<Vec<u8>> {
     let mut out = HashSet::with_capacity(styles.len());
@@ -351,11 +312,6 @@ pub fn free_style_name_in(names: &HashSet<Vec<u8>>, name: &[u8]) -> Vec<u8> {
         }
     }
     unreachable!()
-}
-
-/// First unused `<name> (2)`, `<name> (3)`, ... absent from `styles`.
-pub fn free_style_name(styles: &[StyleValues], name: &[u8]) -> Vec<u8> {
-    free_style_name_in(&names_of(styles), name)
 }
 
 /// Counts how many brand-new styles [`transfer_styles_with_choices`] will append (excluding replacements and skips).
@@ -1109,10 +1065,6 @@ impl StyleCatalogs {
 
     pub fn cloud_at_limit(&self) -> bool {
         self.cloud_styles.len() >= self.cloud_limit
-    }
-
-    pub fn cloud_remaining(&self) -> usize {
-        self.cloud_limit.saturating_sub(self.cloud_styles.len())
     }
 
     pub fn cloud_slots(&self) -> &[CloudStyleSlot] {

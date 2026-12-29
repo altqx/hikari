@@ -291,11 +291,6 @@ pub fn populate_graph_image_hashes(graph: &mut NodeGraph, images: &dyn ImageSour
     });
 }
 
-/// Removes trailing SHA-256 digests from `textures.image` `file` fields for `.ass` storage.
-pub fn strip_graph_image_hashes(graph: &mut NodeGraph) {
-    transform_graph_image_fields(graph, &|raw| strip_image_file_hash(raw).to_owned());
-}
-
 fn transform_graph_image_fields(graph: &mut NodeGraph, f: &dyn Fn(&str) -> String) {
     for node in &mut graph.nodes {
         if node.node_type == "textures.image" {

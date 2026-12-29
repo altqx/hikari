@@ -223,7 +223,6 @@ impl AudioPanelView {
         with_separators([plays, commit, timing, picture, goto, toggles])
     }
 
-    /// Runs a row of [`Self::more_menu_rows`]; `false` when its registered command should run.
     pub(super) fn run_more_menu_row(
         &mut self,
         command: &str,

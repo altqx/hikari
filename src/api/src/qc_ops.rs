@@ -12,13 +12,13 @@ use hikari_hss_session::{HssBinding, LineKind, LineKinds};
 use hikari_line_measures::{MeasureOptions, measure_line};
 use hikari_override_tags::{TagName, TokenKind, tokenize_bytes};
 use hikari_seams::{MorphToken, SpellMark, SpellMarkKind};
-use hikari_spelling::{is_all_upper_case, legacy_case_mapping};
+use hikari_spelling::is_all_upper_case;
 use hikari_subtitle::{GroupMarker, Line, LineId, SubtitleFormat, decode_styles};
 use hikari_tools::problems::ProblemSeverity;
 use hikari_tools::reading_limits::{ReadingLimits, reading_limits};
 use hikari_tools::script_resolution::{Resolution, layout_resolution};
 use hikari_tools::subtitle_comparison::{
-    ComparedDocument, LineComparison, TextUnits, compare_by, compare_subtitles, compare_texts_u32,
+    ComparedDocument, LineComparison, TextUnits, compare_by, compare_elements, compare_subtitles,
 };
 use serde_json::{Map, Value, json};
 
@@ -845,22 +845,10 @@ pub(crate) fn op_qc_audit(
         (Some(doc_id), session.revision(), None, session.document())
     };
     let format = document.parts().format;
-    let include_comments = params
-        .get("includeComments")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let exclude_karaoke = params
-        .get("excludeKaraoke")
-        .and_then(Value::as_bool)
-        .unwrap_or(true);
-    let exclude_drawings = params
-        .get("excludeDrawings")
-        .and_then(Value::as_bool)
-        .unwrap_or(true);
-    let exclude_positioned_signs = params
-        .get("excludePositionedSigns")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let include_comments = params["includeComments"].as_bool().unwrap_or(false);
+    let exclude_karaoke = params["excludeKaraoke"].as_bool().unwrap_or(true);
+    let exclude_drawings = params["excludeDrawings"].as_bool().unwrap_or(true);
+    let exclude_positioned_signs = params["excludePositionedSigns"].as_bool().unwrap_or(false);
     let exclude_styles: HashSet<String> = params
         .get("excludeStyles")
         .and_then(Value::as_array)
@@ -1510,18 +1498,9 @@ pub(crate) fn op_spelling_check(
     let skip_ascii_latin = is_non_latin_script_language(&language);
 
     let format = document.parts().format;
-    let field = params
-        .get("field")
-        .and_then(Value::as_str)
-        .unwrap_or("text");
-    let include_comments = params
-        .get("includeComments")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let ignore_uppercase = params
-        .get("ignoreUppercase")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let field = params["field"].as_str().unwrap_or("text");
+    let include_comments = params["includeComments"].as_bool().unwrap_or(false);
+    let ignore_uppercase = params["ignoreUppercase"].as_bool().unwrap_or(false);
     let max_suggestions = params
         .get("maxSuggestions")
         .and_then(Value::as_u64)
@@ -1599,7 +1578,7 @@ pub(crate) fn op_spelling_check(
         for span in merged {
             let word = &vis_map.visible[span.byte_start..span.byte_end];
             if word.is_empty()
-                || (ignore_uppercase && is_all_upper_case(word, legacy_case_mapping(true)))
+                || (ignore_uppercase && is_all_upper_case(word))
                 || (skip_ascii_latin && is_pure_ascii_latin_token(word))
             {
                 continue;
@@ -1660,24 +1639,15 @@ pub(crate) fn op_grammar_check(
         );
     }
 
-    let field = params
-        .get("field")
-        .and_then(Value::as_str)
-        .unwrap_or("text");
-    let include_comments = params
-        .get("includeComments")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let field = params["field"].as_str().unwrap_or("text");
+    let include_comments = params["includeComments"].as_bool().unwrap_or(false);
     let dialect = params.get("dialect").and_then(Value::as_str);
     let explicit_language = params
         .get("language")
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    let force = params
-        .get("force")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let force = params["force"].as_bool().unwrap_or(false);
     let rule_filter: Option<HashSet<String>> =
         params.get("rules").and_then(Value::as_array).map(|arr| {
             arr.iter()
@@ -1976,7 +1946,7 @@ fn tokenize_visible_text(
             })
             .collect()
     };
-    let runs = suggest_readings(&visible_u16, Some(&reader));
+    let runs = suggest_readings(&visible_u16, &reader);
     let mut furigana_json = Vec::with_capacity(runs.len());
     let mut syllables_json = Vec::new();
 
@@ -1986,9 +1956,9 @@ fn tokenize_visible_text(
     };
     for run in &runs {
         let base_str = String::from_utf16_lossy(&run.base);
-        let reading_str = String::from_utf16_lossy(run.reading());
-        let pieces = morae(run.reading());
-        let run_syls = run_syllables(&run.base, &pieces, 0);
+        let reading_str = String::from_utf16_lossy(&run.suggested);
+        let pieces = morae(&run.suggested);
+        let run_syls = run_syllables(&run.base, &pieces);
         let karaoke_parts: Vec<String> = run_syls
             .iter()
             .map(|s| String::from_utf16_lossy(&syllable_text(s)))
@@ -2019,8 +1989,8 @@ fn tokenize_visible_text(
                 }));
             }
         }
-        let pieces = morae(run.reading());
-        let run_syls = run_syllables(&run.base, &pieces, 0);
+        let pieces = morae(&run.suggested);
+        let run_syls = run_syllables(&run.base, &pieces);
         for syl in run_syls {
             syllables_json.push(json!({
                 "base": String::from_utf16_lossy(&syl.base),
@@ -2090,10 +2060,7 @@ pub(crate) fn op_japanese_tokenize(
             let (doc_id, session) = target(host, caller, params)?;
             let document = session.document();
             let format = document.parts().format;
-            let field = params
-                .get("field")
-                .and_then(Value::as_str)
-                .unwrap_or("text");
+            let field = params["field"].as_str().unwrap_or("text");
             let selected = select_lines(
                 document,
                 params,
@@ -2385,7 +2352,7 @@ fn text_diff_spans(base_text: &str, other_text: &str) -> Value {
     let u2: Vec<u32> = other_text.chars().map(u32::from).collect();
     let mut c1 = LineComparison::default();
     let mut c2 = LineComparison::default();
-    compare_texts_u32(&mut c1, &mut c2, &u1, &u2);
+    compare_elements(&mut c1, &mut c2, &u1, &u2);
     let to_pairs = |marks: &[i32]| -> Vec<Value> {
         if marks.len() <= 2 {
             return Vec::new();
@@ -2776,18 +2743,9 @@ pub(crate) fn op_document_compare(
         }
     };
 
-    let translation_mode = params
-        .get("translationMode")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let ignore_comments = params
-        .get("ignoreComments")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let ignore_tags = params
-        .get("ignoreTagOnly")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let translation_mode = params["translationMode"].as_bool().unwrap_or(false);
+    let ignore_comments = params["ignoreComments"].as_bool().unwrap_or(false);
+    let ignore_tags = params["ignoreTagOnly"].as_bool().unwrap_or(false);
     let offset = params.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
     let limit = params
         .get("limit")

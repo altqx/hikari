@@ -14,7 +14,6 @@ fn workspace(cx: &App) -> Option<&WorkspaceEntity> {
     cx.try_global::<WorkspaceHandle>().map(|ws| ws.0.read(cx))
 }
 
-/// The view tabs of `window`, or of every window.
 pub(super) fn view_tabs(window: Option<WindowId>, cx: &App) -> Vec<ViewTabId> {
     let Some(ws) = workspace(cx) else {
         return Vec::new();
@@ -40,12 +39,9 @@ fn select(view: ViewTabId, cx: &mut App) -> Option<gpui::AnyWindowHandle> {
     let ws = cx.try_global::<WorkspaceHandle>()?.0.clone();
     let window = ws.read(cx).tab_window(view.into())?;
     ws.update(cx, |ws, cx| ws.select_tab(TabId::View(view), cx));
-    crate::windows::handle_of(window, cx)
+    hikari_shell::shell_window_handle(window, cx)
 }
 
-/// Shows each view tab with changes and asks it whether it may close. If all agree, runs `then`;
-/// at the first that doesn't, or while other tabs are still being asked, runs `cancelled`.
-/// Closes nothing itself.
 pub(super) fn ask_views(
     views: Vec<ViewTabId>,
     then: impl FnOnce(&mut App) + 'static,

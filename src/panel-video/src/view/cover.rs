@@ -46,7 +46,6 @@ impl VideoPanelView {
         document.is_some()
     }
 
-    /// Selects the source of the generated text under the pointer.
     pub(super) fn select_generated_line_at(
         &self,
         at: Point2D,

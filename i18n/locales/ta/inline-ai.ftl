@@ -6,12 +6,6 @@ inline-ai-fix-spelling = எழுத்துப்பிழையைத் த
 
 inline-ai-translate = மொழிபெயர்
 
-inline-ai-line-s-25057915 =
-    { $count ->
-        [one] { $arg1 } ({ $count } வரி)
-       *[other] { $arg1 } ({ $count } வரிகள்)
-    }
-
 inline-ai-synonym = ஒத்த சொல்
 
 inline-ai-ai-actions = AI செயல்கள்
@@ -61,8 +55,6 @@ inline-ai-line-s-b7bd305a =
         [one] { $arg1 } { $count } வரி
        *[other] { $arg1 } { $count } வரிகள்
     }
-
-inline-ai-close = மூடு
 
 inline-ai-how-to-rewrite-for-example = எப்படி மாற்றி எழுத வேண்டும் (எ.கா. இயல்பான நடை, குறைந்த சொற்கள்)
 

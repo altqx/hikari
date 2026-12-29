@@ -15,7 +15,6 @@ use super::parts::{form_row, row};
 use crate::settings_bridge::flush_ai_settings_outbound;
 use crate::tr_cx;
 
-/// The open form that adds an agent, or edits the one with this id.
 pub(super) struct AgentEditor {
     id: String,
     name: Entity<InputState>,

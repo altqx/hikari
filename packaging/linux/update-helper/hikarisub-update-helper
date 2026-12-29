@@ -5,7 +5,6 @@
 # https://github.com/altqx/hikari/releases/download/v<version>/SHA256SUMS lists for that release file.
 # Exit codes: 0 ok; 2 bad arguments or not newer; 3 not that release's file; 4 package manager failed;
 # 5 package manager locked for 60 s; 6 SHA256SUMS download failed.
-# Same bytes on the main and legacy branches.
 
 set -u
 umask 077
@@ -17,10 +16,7 @@ export LC_ALL
 MARKER=/opt/hikarisub/package-kind.txt
 CACHE=/var/cache/hikarisub-update
 RELEASES=https://github.com/altqx/hikari/releases/download
-LOCK_WAIT=${HIKARISUB_HELPER_LOCK_WAIT:-60}
-case $LOCK_WAIT in
-	''|*[!0-9]*) LOCK_WAIT=60 ;;
-esac
+LOCK_WAIT=60
 
 fail() {
 	code=$1

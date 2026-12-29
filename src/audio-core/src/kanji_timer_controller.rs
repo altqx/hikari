@@ -207,12 +207,6 @@ pub struct KanjiTimerController {
     dictionary: Option<OwnedReadingAnalyzer>,
 }
 
-impl Default for KanjiTimerController {
-    fn default() -> Self {
-        Self::new(None)
-    }
-}
-
 impl KanjiTimerController {
     pub fn new(dictionary_factory: Option<DictionaryFactory>) -> Self {
         Self {

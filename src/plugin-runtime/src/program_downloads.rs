@@ -25,22 +25,11 @@ static STAGING_SEQ: AtomicU64 = AtomicU64::new(1);
 pub struct PluginProgramDownloads {
     root: PathBuf,
     transport: Arc<dyn HttpTransport>,
-    problems: BTreeMap<String, String>,
-    fetching: BTreeSet<String>,
 }
 
 impl PluginProgramDownloads {
     pub fn new(root: PathBuf, transport: Arc<dyn HttpTransport>) -> Self {
-        Self {
-            root,
-            transport,
-            problems: BTreeMap::new(),
-            fetching: BTreeSet::new(),
-        }
-    }
-
-    pub fn root(&self) -> &Path {
-        &self.root
+        Self { root, transport }
     }
 
     /// The SHA-256 digests of every download `manifest` names, on any platform.
@@ -78,26 +67,15 @@ impl PluginProgramDownloads {
         out
     }
 
-    pub fn fetching(&self, plugin_id: &str) -> bool {
-        self.fetching.contains(plugin_id)
-    }
-
-    pub fn problem(&self, plugin_id: &str) -> Option<&str> {
-        self.problems.get(plugin_id).map(String::as_str)
-    }
-
     /// Downloads and verifies every missing program for `plugin_id` on the current platform.
     pub fn fetch(
-        &mut self,
+        &self,
         plugin_id: &str,
         manifest: &Manifest,
         network_allowed: bool,
     ) -> Result<(), String> {
-        self.problems.remove(plugin_id);
         if !is_safe_plugin_dir_name(plugin_id) {
-            let msg = "invalid plugin id".to_owned();
-            self.problems.insert(plugin_id.to_owned(), msg.clone());
-            return Err(msg);
+            return Err("invalid plugin id".to_owned());
         }
 
         let plat = this_platform();
@@ -114,20 +92,13 @@ impl PluginProgramDownloads {
             return Ok(());
         }
         if !network_allowed {
-            let msg =
+            return Err(
                 "Its programs aren’t downloaded: “Let plugins connect to the internet” is off."
-                    .to_owned();
-            self.problems.insert(plugin_id.to_owned(), msg.clone());
-            return Err(msg);
+                    .to_owned(),
+            );
         }
 
-        self.fetching.insert(plugin_id.to_owned());
-        let result = self.fetch_needed(plugin_id, &needed);
-        self.fetching.remove(plugin_id);
-        if let Err(err) = &result {
-            self.problems.insert(plugin_id.to_owned(), err.clone());
-        }
-        result
+        self.fetch_needed(plugin_id, &needed)
     }
 
     fn fetch_needed(
@@ -451,7 +422,7 @@ mod tests {
             hops: Mutex::new(hops),
             seen: Mutex::new(Vec::new()),
         });
-        let mut downloads = PluginProgramDownloads::new(root.to_path_buf(), transport.clone());
+        let downloads = PluginProgramDownloads::new(root.to_path_buf(), transport.clone());
         let result = downloads.fetch("com.example.tool", manifest, true);
         let seen = transport.seen.lock().unwrap().clone();
         (result, seen)

@@ -1,9 +1,5 @@
 quick-pick-quick-open-28fdaa47 = Mở nhanh…
 
-quick-pick-command-palette-48332595 = Bảng lệnh…
-
-quick-pick-clear-command-history = Xoá lịch sử lệnh
-
 quick-pick-no-matches = Không có kết quả phù hợp
 
 quick-pick-back = Quay lại

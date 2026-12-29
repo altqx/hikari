@@ -607,7 +607,6 @@ impl FontCatalogWindowView {
                 ["toml", "txt"],
             )],
             multiple: false,
-            initial_dir: None,
         };
         let (state, window) = (self.state.clone(), window.window_handle());
         backend.open_files(
@@ -1611,31 +1610,21 @@ impl DialogContent for FontCatalogWindowView {
     fn leading_actions(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let c = ControlColours::active(cx);
         let warning = rgba(c.warning);
-        let autosave = self
-            .state
-            .read(cx)
-            .catalogs()
-            .read(cx)
-            .autosave_state()
-            .clone();
-        let status = (autosave.failed || !autosave.status.is_empty()).then(|| {
+        let catalogs = self.state.read(cx).catalogs().read(cx);
+        let status = catalogs.last_autosave_saved().map(|saved| {
             div()
                 .id("font-catalog-status")
-                .text_color(if autosave.failed {
-                    warning
-                } else {
-                    rgba(c.muted)
-                })
+                .text_color(if saved { rgba(c.muted) } else { warning })
                 .tooltip(text_tooltip(tr(
                     cx,
                     "fonts-catalogues-are-saved-automatically-to",
                 )))
                 .child(tr(
                     cx,
-                    if autosave.failed {
-                        "fonts-not-saved-the-safety-copy"
-                    } else {
+                    if saved {
                         "fonts-saved"
+                    } else {
+                        "fonts-not-saved-the-safety-copy"
                     },
                 ))
         });

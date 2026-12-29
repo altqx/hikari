@@ -627,7 +627,7 @@ impl Render for LyricsImportDialog {
             });
         if let Some((rows, more)) = preview {
             body = body
-                .child(menu_heading(tr(cx, "documents-preview"), false, cx))
+                .child(menu_heading(tr(cx, "documents-preview"), cx))
                 .children(rows)
                 .when(more > 0, |d| {
                     d.child(div().text_color(p.muted).child(tr_args(
@@ -639,11 +639,7 @@ impl Render for LyricsImportDialog {
         }
         if readable {
             body = body
-                .child(menu_heading(
-                    tr(cx, "documents-add-the-lines-to"),
-                    false,
-                    cx,
-                ))
+                .child(menu_heading(tr(cx, "documents-add-the-lines-to"), cx))
                 .child(radio(
                     "lyricsImportIntoOpen",
                     tr(cx, "documents-after-the-last-line-of"),
@@ -684,7 +680,7 @@ impl Render for LyricsImportDialog {
                             )),
                     )
                 })
-                .child(menu_heading(tr(cx, "documents-end-times"), false, cx))
+                .child(menu_heading(tr(cx, "documents-end-times"), cx))
                 .child(radio(
                     "lyricsImportEndAtNext",
                     tr(cx, "documents-each-line-ends-when-the"),

@@ -128,8 +128,6 @@ automation-open-in-panel = Buka di panel
 
 automation-its-validation-did-not-let = Validasi skrip tidak mengizinkannya berjalan. Tidak ada yang diubah.
 
-automation-progress = Kemajuan
-
 automation-is-read-only-until-the = { $arg1 } hanya bisa dibaca sampai makro selesai
 
 automation-log = Log
@@ -234,23 +232,15 @@ automation-copy = Salin
 
 automation-copy-the-lines-shown = Salin baris yang ditampilkan
 
-automation-save-7c2d7de8 = Simpan…
-
 automation-save-the-lines-shown = Simpan baris yang ditampilkan…
 
 automation-no-lines-match = Tidak ada baris yang cocok
 
 automation-nothing-logged-fd0c978b = Tidak ada log
 
-automation-min-s = { $arg1 } mnt { $arg2 } dtk
-
 automation-save-the-run-s-log = Simpan log eksekusi
 
 automation-log-files-log-txt = Berkas log (*.log *.txt)
-
-automation-folded = Terlipat
-
-automation-unfolded = Terbuka
 
 automation-stopped = Dihentikan
 
@@ -548,8 +538,6 @@ automation-karaoke = Karaoke
 
 automation-fixes-old-kfx-templates-so = Memperbaiki templat KFX lama agar Aegisub 3.5 juga dapat menjalankannya.
 
-automation-text-32671e7a = { $arg1 } · { $arg2 }
-
 automation-install-6948a562 = Pasang { $arg1 }
 
 automation-uninstall-9ed0f73a = Copot { $arg1 }
@@ -591,5 +579,3 @@ automation-scripts-you-copied-in-by = Skrip yang disalin manual tidak dipasang u
 automation-reinstall-script-s = Pasang ulang { $count } skrip
 
 automation-open-backup-folder = Buka folder cadangan
-
-automation-run-the-last-macro-again = Jalankan ulang makro terakhir

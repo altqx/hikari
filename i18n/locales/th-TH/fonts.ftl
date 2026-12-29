@@ -8,8 +8,6 @@ fonts-manage = จัดการ
 
 fonts-manages-font-catalogues = จัดการแคตตาล็อกแบบอักษร
 
-fonts-filter = ตัวกรอง
-
 fonts-filters-fonts-to-those-containing = กรองเฉพาะแบบอักษรที่มีอักขระเหล่านี้
 
 fonts-add-fonts-from-subtitles-970d76e0 = เพิ่มแบบอักษรจากคำบรรยาย
@@ -28,15 +26,11 @@ fonts-enter-a-name-for-the = ป้อนชื่อสำหรับแคต
 
 fonts-already-exists = “{ $arg1 }” มีอยู่แล้ว
 
-fonts-rename-font-catalogue = เปลี่ยนชื่อแคตตาล็อกแบบอักษร
-
 fonts-a-catalogue-named-already-exists = มีแคตตาล็อกชื่อ “{ $arg1 }” อยู่แล้ว
 
 fonts-merge-adds-the-fonts-of = “รวม” จะเพิ่มแบบอักษรจาก “{ $arg1 }” เข้าไป ส่วน “แทนที่” จะลบ “{ $arg2 }” เดิมก่อน
 
 fonts-replace = แทนที่
-
-fonts-delete-font-catalogue = ลบแคตตาล็อกแบบอักษร
 
 fonts-delete-the-catalogue = ลบแคตตาล็อก “{ $arg1 }” หรือไม่?
 
@@ -128,10 +122,6 @@ fonts-load-from-a-file = โหลดจากไฟล์
 
 fonts-this-project = โปรเจกต์นี้
 
-fonts-copy-to-yours = คัดลอกไปยังรายการส่วนตัว
-
-fonts-move-to-yours = ย้ายไปยังรายการส่วนตัว
-
 fonts-hidden-by-the-project-s-bf5db5f2 = { $arg1 }, ถูกซ่อนโดยสำเนาของโปรเจกต์
 
 fonts-hidden-by-the-project-s-122192d4 = ถูกแทนที่โดยสำเนาของโปรเจกต์ คัดลอกไปยังโปรเจกต์เพื่อใช้ที่นี่
@@ -169,10 +159,6 @@ fonts-ok = ตกลง
 fonts-cancel = ยกเลิก
 
 fonts-merge = รวม
-
-fonts-copy-to-project = คัดลอกไปยังโปรเจกต์
-
-fonts-move-to-project = ย้ายไปยังโปรเจกต์
 
 fonts-choose-font-catalogue-file = เลือกไฟล์แคตตาล็อกแบบอักษร
 
@@ -446,8 +432,6 @@ fonts-selected-text = ข้อความที่เลือก
 
 fonts-line-text = ข้อความของบรรทัด
 
-fonts-style-editor-sample = ตัวอย่างในตัวแก้ไขสไตล์
-
 fonts-no-catalogues-yet = ยังไม่มีแคตตาล็อก
 
 fonts-new-catalogue-90b076cb = แคตตาล็อกใหม่…
@@ -471,8 +455,6 @@ fonts-no-font-answers-this-name = ไม่พบแบบอักษรที�
 fonts-all-fonts = แบบอักษรทั้งหมด
 
 fonts-without-catalogue = ไม่มีแคตตาล็อก
-
-fonts-autosave = บันทึกอัตโนมัติ
 
 fonts-cannot-load-external-font-folder = โหลดโฟลเดอร์แบบอักษรภายนอกไม่ได้
 
@@ -510,8 +492,6 @@ fonts-characters-were-drawn-by-the = อักขระ “{ $arg1 }” ใช�
 
 fonts-cannot-get-the-contents-of = อ่านแบบอักษร “{ $arg1 }” ไม่ได้
 
-fonts-cannot-open-file = เปิด “{ $arg1 }” ไม่ได้
-
 fonts-cannot-find-font-in-fonts = ไม่พบแบบอักษร “{ $arg1 }” ในโฟลเดอร์ Fonts
 
 fonts-cannot-copy-font = คัดลอกแบบอักษร “{ $arg1 }” ไม่ได้
@@ -540,10 +520,6 @@ fonts-no-subtitles-loaded-load-subtitles = ยังไม่ได้โหล�
 fonts-fonts-67d15136 = Fonts
 
 fonts-the-save-path-is-not = เส้นทางบันทึกไม่ถูกต้อง
-
-fonts-the-zip-file-already-exists = มีไฟล์บีบอัดอยู่แล้ว แทนที่หรือไม่?
-
-fonts-confirmation = การยืนยัน
 
 fonts-found-font-56a2f6c0 = พบแบบอักษร “{ $arg1 }”
 
@@ -628,18 +604,6 @@ fonts-cannot-retrieve-the-font-file = อ่านชื่อและขนา
 
 fonts-retrieved-sizes-and-names-of = สแกนแบบอักษร { $arg1 } รายการใน { $arg2 } มิลลิวินาที
 
-fonts-ready-to-attach-to-0c8b5b40 = พร้อมแนบ { $arg1 } กับ “{ $arg2 }”
-
-fonts-ready-to-add-to-the = พร้อมเพิ่ม { $arg1 } ลงในไฟล์บีบอัด “{ $arg2 }”
-
-fonts-ready-to-link-into-fc55a28b = พร้อมลิงก์ { $arg1 } ไปยัง “{ $arg2 }”
-
-fonts-ready-to-copy-to-590a50b5 = พร้อมคัดลอก { $arg1 } ไปยัง “{ $arg2 }”
-
-fonts-this-collection-is-incomplete-it-82a528b0 = การรวบรวมนี้ไม่ครบ ยืนยันเพื่อแนบต่อไป
-
-fonts-this-collection-is-incomplete-it-4b1c8a9f = การรวบรวมนี้ไม่ครบ ยืนยันเพื่อเขียนต่อไป (ผลลัพธ์จะถูกระบุว่าไม่ครบ)
-
 fonts-is-already-attached-and-was = เก็บไฟล์แนบเดิม “{ $arg1 }” ไว้
 
 fonts-already-exists-in-the-folder = เก็บไฟล์เดิม “{ $arg1 }” ไว้
@@ -655,10 +619,6 @@ fonts-this-video-is-not-an = วิดีโอนี้ไม่ใช่ไฟ
 fonts-cannot-open-mkv-file = เปิดไฟล์ MKV ไม่ได้
 
 fonts-loaded-mkv-file-does-not = ไฟล์ MKV ที่โหลดไม่มีแบบอักษรแนบอยู่
-
-fonts-font-named = แบบอักษรชื่อ “{ $arg1 }”
-
-fonts-no-folder = (ไม่มีโฟลเดอร์)
 
 fonts-saved-a-font-named = บันทึกแบบอักษร “{ $arg1 }” แล้ว
 

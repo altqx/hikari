@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use hikari_settings::{Hub, Settings, SettingsStorage, WindowId, ids};
+use hikari_settings::{Hub, WindowId, ids};
 
 use crate::saved_path::{native_path, same_path};
 
@@ -140,36 +140,10 @@ impl RecentFiles {
         self.opened.retain(|k, _| self.paths.iter().any(|p| p == k));
     }
 
-    /// Loads paths and opened timestamps for `kind` from `settings`, ignoring malformed records.
-    pub fn load_from_settings<S: SettingsStorage>(
-        &mut self,
-        settings: &Settings<S>,
-        kind: RecentKind,
-    ) {
-        self.set(settings.list(kind.paths_setting_id()));
-        self.set_opened_records(&settings.list(kind.opened_setting_id()));
-    }
-
-    /// Persists paths and opened timestamps for `kind` into `settings`.
-    pub fn save_to_settings<S: SettingsStorage>(
-        &self,
-        settings: &mut Settings<S>,
-        kind: RecentKind,
-    ) {
-        let _ = settings.set(kind.paths_setting_id(), self.paths.clone());
-        let _ = settings.set(kind.opened_setting_id(), self.opened_records());
-    }
-
     /// Loads paths and opened timestamps for `kind` from `hub` for `window`, ignoring malformed records.
     pub fn load_from_hub(&mut self, hub: &Hub, window: WindowId, kind: RecentKind) {
         self.set(hub.list(kind.paths_setting_id(), window));
         self.set_opened_records(&hub.list(kind.opened_setting_id(), window));
-    }
-
-    /// Persists paths and opened timestamps for `kind` into `hub`.
-    pub fn save_to_hub(&self, hub: &mut Hub, kind: RecentKind) {
-        let _ = hub.set(kind.paths_setting_id(), self.paths.clone());
-        let _ = hub.set(kind.opened_setting_id(), self.opened_records());
     }
 }
 
@@ -189,7 +163,6 @@ pub fn is_missing_local_file(
     !exists(path)
 }
 
-/// Classification of a file or folder dropped onto or passed to the application.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpenKind {
     Subtitles,
@@ -209,7 +182,6 @@ fn lower_extension(path: &str) -> String {
     ext.to_ascii_lowercase()
 }
 
-/// Classifies `path` as folder, subtitles, script, keyframes, session, video, or refused.
 pub fn open_kind_of(path: &str, single: bool, more_subtitles: &[String]) -> OpenKind {
     if Path::new(path).is_dir() {
         return OpenKind::Folder;
@@ -259,65 +231,7 @@ pub fn open_kind_of(path: &str, single: bool, more_subtitles: &[String]) -> Open
 
 #[cfg(test)]
 mod tests {
-    use hikari_settings::{Defaults, Hub, MemoryStorage, Settings, WindowId, ids};
-
-    use super::{RecentFiles, RecentKind};
-
-    #[test]
-    fn recent_files_roundtrip_subtitles_and_projects_opened_timestamps() {
-        let mut settings = Settings::with_defaults(MemoryStorage::default(), Defaults::default());
-        let mut subs = RecentFiles::new();
-        subs.add("/media/ep01.ass", Some(1_700_000_000_000));
-        subs.add("/media/ep02.ass", Some(1_700_000_060_000));
-        subs.save_to_settings(&mut settings, RecentKind::Subtitles);
-
-        assert_eq!(
-            settings.list(ids::RECENT_SUBTITLES_OPENED),
-            vec![
-                "1700000060000 /media/ep02.ass".to_owned(),
-                "1700000000000 /media/ep01.ass".to_owned(),
-            ]
-        );
-
-        settings
-            .set(
-                ids::RECENT_SUBTITLES_OPENED,
-                vec![
-                    "not-a-timestamp /media/ep02.ass".to_owned(),
-                    "missing-space".to_owned(),
-                    "1700000000000 /media/unlisted.ass".to_owned(),
-                    "1700000000000 /media/ep01.ass".to_owned(),
-                ],
-            )
-            .unwrap();
-        let mut reloaded_subs = RecentFiles::new();
-        reloaded_subs.load_from_settings(&settings, RecentKind::Subtitles);
-        assert_eq!(
-            reloaded_subs.opened("/media/ep01.ass"),
-            Some(1_700_000_000_000)
-        );
-        assert_eq!(reloaded_subs.opened("/media/ep02.ass"), None);
-        assert_eq!(reloaded_subs.opened("/media/unlisted.ass"), None);
-
-        let mut hub = Hub::new(Defaults::default());
-        let w = WindowId(1);
-        hub.open_window(w, None, false);
-        let mut projects = RecentFiles::new();
-        projects.add("/work/show-a", Some(1_710_000_000_000));
-        projects.save_to_hub(&mut hub, RecentKind::Projects);
-        assert_eq!(
-            hub.list(ids::RECENT_PROJECTS_OPENED, w),
-            vec!["1710000000000 /work/show-a".to_owned()]
-        );
-
-        let mut reloaded_projects = RecentFiles::new();
-        reloaded_projects.load_from_hub(&hub, w, RecentKind::Projects);
-        assert_eq!(reloaded_projects.entries(), &["/work/show-a"]);
-        assert_eq!(
-            reloaded_projects.opened("/work/show-a"),
-            Some(1_710_000_000_000)
-        );
-    }
+    use super::RecentFiles;
 
     #[test]
     fn spellings_of_one_windows_path_are_one_entry() {

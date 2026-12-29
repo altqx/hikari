@@ -6,8 +6,6 @@ status-bar-lines-selected = เลือก { $arg1 } บรรทัด
 
 status-bar-hidden = (ซ่อน { $arg1 })
 
-status-bar-time-elapsed = ใช้เวลาไปแล้ว: { $arg1 }
-
 status-bar-video-zoom = ซูมวิดีโอ
 
 status-bar-video-duration = ระยะเวลาวิดีโอ

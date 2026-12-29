@@ -15,7 +15,6 @@ const FC_SLANT_ROMAN: c_int = 0;
 const FC_SLANT_ITALIC: c_int = 100;
 const FC_WEIGHT_REGULAR: c_int = 80;
 const FC_WEIGHT_BOLD: c_int = 200;
-const FC_TRUE: FcBool = 1;
 
 #[repr(C)]
 struct FcPattern {
@@ -47,13 +46,6 @@ struct FcFontSet {
     nfont: c_int,
     sfont: c_int,
     fonts: *mut *mut FcPattern,
-}
-
-#[repr(C)]
-struct FcConstant {
-    name: *const FcChar8,
-    object: *const c_char,
-    value: c_int,
 }
 
 unsafe extern "C" {
@@ -101,14 +93,6 @@ unsafe extern "C" {
     fn FcConfigGetFontDirs(config: *mut FcConfig) -> *mut FcStrList;
     fn FcStrListNext(list: *mut FcStrList) -> *mut FcChar8;
     fn FcStrListDone(list: *mut FcStrList);
-    fn FcNameGetConstantFor(string: *const FcChar8, object: *const c_char) -> *const FcConstant;
-    fn FcConfigCreate() -> *mut FcConfig;
-    fn FcConfigDestroy(config: *mut FcConfig);
-    fn FcConfigParseAndLoadFromMemory(
-        config: *mut FcConfig,
-        buffer: *const FcChar8,
-        complain: FcBool,
-    ) -> FcBool;
     fn FcConfigSubstitute(config: *mut FcConfig, p: *mut FcPattern, kind: c_int) -> FcBool;
 }
 
@@ -343,57 +327,6 @@ pub fn font_directories() -> Vec<String> {
 pub fn version() -> i32 {
     // SAFETY: FcGetVersion has no preconditions.
     unsafe { FcGetVersion() }
-}
-
-pub fn generic_family_constant(name: &str) -> Option<i32> {
-    let cname = CString::new(name).ok()?;
-    // SAFETY: `cname` and `c"genericfamily"` are valid NUL-terminated strings.
-    let ptr = unsafe {
-        FcNameGetConstantFor(cname.as_ptr().cast::<FcChar8>(), c"genericfamily".as_ptr())
-    };
-    if ptr.is_null() {
-        None
-    } else {
-        // SAFETY: fontconfig returns a pointer to a static FcConstant struct.
-        Some(unsafe { (*ptr).value })
-    }
-}
-
-pub fn test_generic_rule(xml: &str, generic_family: &str) -> Option<String> {
-    let constant = generic_family_constant(generic_family)?;
-    let cxml = CString::new(xml).ok()?;
-    // SAFETY: creates an isolated FcConfig for rule evaluation.
-    let config = unsafe { FcConfigCreate() };
-    if config.is_null() {
-        return None;
-    }
-    // SAFETY: `config` and `cxml` are valid pointers.
-    let loaded =
-        unsafe { FcConfigParseAndLoadFromMemory(config, cxml.as_ptr().cast::<FcChar8>(), FC_TRUE) };
-    if loaded == 0 {
-        // SAFETY: `config` was created by FcConfigCreate.
-        unsafe { FcConfigDestroy(config) };
-        return None;
-    }
-    // SAFETY: creates an empty pattern.
-    let pattern = unsafe { FcPatternCreate() };
-    if pattern.is_null() {
-        // SAFETY: `config` was created by FcConfigCreate.
-        unsafe { FcConfigDestroy(config) };
-        return None;
-    }
-    // SAFETY: `pattern` and `config` are valid handles.
-    unsafe {
-        FcPatternAddInteger(pattern, c"genericfamily".as_ptr(), constant);
-        FcConfigSubstitute(config, pattern, FC_MATCH_PATTERN);
-    }
-    let family = pattern_get_string(pattern, c"family", 0);
-    // SAFETY: destroy handles created in this function.
-    unsafe {
-        FcPatternDestroy(pattern);
-        FcConfigDestroy(config);
-    }
-    family
 }
 
 fn best_match(family: &str, bold: bool, italic: bool) -> *mut FcPattern {

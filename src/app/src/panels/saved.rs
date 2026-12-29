@@ -119,7 +119,6 @@ impl Arrangement {
     }
 }
 
-/// The arrangement in `value`, or the text id of why it can't be used.
 pub(crate) fn usable(value: &Value) -> Result<Arrangement, &'static str> {
     if !value.is_object() {
         return Err("workspace-it-is-not-a-layout");
@@ -615,12 +614,10 @@ pub(crate) struct SavedLayoutRow {
     pub(crate) name: String,
     pub(crate) source: LayoutSource,
     pub(crate) hidden: bool,
-    /// The text id of why the layout can't be used.
     pub(crate) problem: Option<&'static str>,
 }
 
 impl SavedLayoutRow {
-    /// Whose list the layout is in, `None` when it comes with a plugin.
     pub(crate) fn tier(&self) -> Option<Tier> {
         match self.source {
             LayoutSource::Tier(tier) => Some(tier),
@@ -730,7 +727,6 @@ impl SavedLayouts {
         }
     }
 
-    /// Takes over what another window wrote to the files.
     pub(crate) fn read_again(&mut self, i18n: &I18n) {
         let mut notices = Vec::new();
         if let Some(path) = &self.mine_path {
@@ -857,15 +853,12 @@ impl SavedLayouts {
         self.edit(tier, |file| file.remove(name))
     }
 
-    /// The name the other tier would offer instead, when it already has a layout called `name`.
     pub(crate) fn clash(&self, name: &str, from: Tier) -> Option<String> {
         self.tier(from)?.index(name)?;
         let target = self.tier(other_tier(from))?;
         target.named(name).map(|taken| target.free_name(taken))
     }
 
-    /// Copies or moves the layout to the other tier, over one of the same name unless `choice`
-    /// says otherwise. Returns the name it got there.
     pub(crate) fn transfer(
         &mut self,
         name: &str,

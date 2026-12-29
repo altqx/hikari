@@ -32,7 +32,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-/// How often all templates of a `.hss` together may run, loops counted.
 const MAX_PASSES: usize = 500_000;
 const MAX_MEMORY: u64 = 4 << 30;
 
@@ -539,36 +538,17 @@ fn syl_variables(v: &mut Variables, line: &Table, syl: &Table, mode: Mode) -> Re
             field_number(syl, "start_time")? + field_number(syl, "duration")? / 2.0,
         )),
     );
-    let sstart = get(v, "sstart");
-    let send = get(v, "send");
-    let sdur = get(v, "sdur");
-    let skdur = get(v, "skdur");
-    let smid = get(v, "smid");
-    put(v, "start", sstart);
-    put(v, "end", send);
-    put(v, "dur", sdur);
-    put(v, "kdur", skdur);
-    put(v, "mid", smid);
     put(v, "si", field_kt_value(syl, "i")?);
-    let si = get(v, "si");
-    put(v, "i", si);
 
     let left = field_number(line, "left")?;
-    put(
-        v,
-        "sleft",
-        Some(KtValue::Number(round(left + field_number(syl, "left")?))),
-    );
-    put(
-        v,
-        "scenter",
-        Some(KtValue::Number(round(left + field_number(syl, "center")?))),
-    );
-    put(
-        v,
-        "sright",
-        Some(KtValue::Number(round(left + field_number(syl, "right")?))),
-    );
+    for (name, field) in [
+        ("sleft", "left"),
+        ("scenter", "center"),
+        ("sright", "right"),
+    ] {
+        let x = round(left + field_number(syl, field)?);
+        put(v, name, Some(KtValue::Number(x)));
+    }
     put(
         v,
         "swidth",
@@ -599,34 +579,23 @@ fn syl_variables(v: &mut Variables, line: &Table, syl: &Table, mode: Mode) -> Re
 
     let halign = field_string(line, "halign")?;
     let valign = field_string(line, "valign")?;
-    if halign == "left" {
-        put(
-            v,
-            "sx",
-            Some(KtValue::Number(round(left + field_number(syl, "left")?))),
-        );
-    } else if halign == "center" {
-        put(
-            v,
-            "sx",
-            Some(KtValue::Number(round(left + field_number(syl, "center")?))),
-        );
-    } else if halign == "right" {
-        put(
-            v,
-            "sx",
-            Some(KtValue::Number(round(left + field_number(syl, "right")?))),
-        );
-    }
-    if valign == "top" {
-        let stop = get(v, "stop");
-        put(v, "sy", stop);
-    } else if valign == "middle" {
-        let smiddle = get(v, "smiddle");
-        put(v, "sy", smiddle);
-    } else if valign == "bottom" {
-        let sbottom = get(v, "sbottom");
-        put(v, "sy", sbottom);
+    let x_source = match halign.as_str() {
+        "left" => Some("sleft"),
+        "center" => Some("scenter"),
+        "right" => Some("sright"),
+        _ => None,
+    };
+    let y_source = match valign.as_str() {
+        "top" => Some("stop"),
+        "middle" => Some("smiddle"),
+        "bottom" => Some("sbottom"),
+        _ => None,
+    };
+    for (source, name) in [(x_source, "sx"), (y_source, "sy")] {
+        if let Some(source) = source {
+            let val = get(v, source);
+            put(v, name, val);
+        }
     }
 
     if mode == Mode::KaraOK {
@@ -634,6 +603,12 @@ fn syl_variables(v: &mut Variables, line: &Table, syl: &Table, mode: Mode) -> Re
         put(v, "slen", field_kt_value(syl, "length")?);
     }
     for (src, dst) in [
+        ("sstart", "start"),
+        ("send", "end"),
+        ("sdur", "dur"),
+        ("skdur", "kdur"),
+        ("smid", "mid"),
+        ("si", "i"),
         ("sleft", "left"),
         ("scenter", "center"),
         ("sright", "right"),
@@ -996,8 +971,6 @@ impl Drop for ExecutionGuard<'_> {
     }
 }
 
-/// Gives each template its own `math.random` on each karaoke Line, so one Line's effect never
-/// depends on another's.
 struct SeededRandom {
     seed: Function,
     blocks: Vec<String>,
@@ -1589,7 +1562,6 @@ impl<'a> Run<'a> {
         Ok(made_at)
     }
 
-    /// The number of the first highlight of `line`'s syllable `syl`, from 0.
     fn highlights_before(&self, line: &Table, syl: i32) -> Result<i32> {
         let kara: Table = line.get("kara")?;
         let mut count = 0;
@@ -2021,108 +1993,42 @@ impl<'a> Run<'a> {
         put(&mut v, "li", field_kt_value(line, "i")?);
         let left = field_number(line, "left")?;
         let width = field_number(line, "width")?;
-        let tenths = |x: f64| (x * 10.0 + 0.5).floor() / 10.0;
-        if kara_ok {
-            put(&mut v, "lleft", Some(KtValue::Number(tenths(left))));
-            put(
-                &mut v,
-                "lcenter",
-                Some(KtValue::Number(
-                    (left * 10.0 + width * 5.0 + 0.5).floor() / 10.0,
-                )),
-            );
-            put(
-                &mut v,
-                "lright",
-                Some(KtValue::Number(
-                    (left * 10.0 + width * 10.0 + 0.5).floor() / 10.0,
-                )),
-            );
-            put(&mut v, "lwidth", Some(KtValue::Number(tenths(width))));
-            put(
-                &mut v,
-                "ltop",
-                Some(KtValue::Number(tenths(field_number(line, "top")?))),
-            );
-            put(
-                &mut v,
-                "lmiddle",
-                Some(KtValue::Number(tenths(field_number(line, "middle")?))),
-            );
-            put(
-                &mut v,
-                "lbottom",
-                Some(KtValue::Number(tenths(field_number(line, "bottom")?))),
-            );
-            put(
-                &mut v,
-                "lheight",
-                Some(KtValue::Number(tenths(field_number(line, "height")?))),
-            );
-            put(
-                &mut v,
-                "lx",
-                Some(KtValue::Number(tenths(field_number(line, "x")?))),
-            );
-            put(
-                &mut v,
-                "ly",
-                Some(KtValue::Number(tenths(field_number(line, "y")?))),
-            );
-            put(&mut v, "llen", field_kt_value(line, "length")?);
+        let round = |x: f64| {
+            if kara_ok {
+                (x * 10.0 + 0.5).floor() / 10.0
+            } else {
+                (x + 0.5).floor()
+            }
+        };
+        let (center, right) = if kara_ok {
+            (
+                (left * 10.0 + width * 5.0 + 0.5).floor() / 10.0,
+                (left * 10.0 + width * 10.0 + 0.5).floor() / 10.0,
+            )
         } else {
-            put(&mut v, "lleft", Some(KtValue::Number((left + 0.5).floor())));
-            put(
-                &mut v,
-                "lcenter",
-                Some(KtValue::Number((left + width / 2.0 + 0.5).floor())),
-            );
-            put(
-                &mut v,
-                "lright",
-                Some(KtValue::Number((left + width + 0.5).floor())),
-            );
-            put(
-                &mut v,
-                "lwidth",
-                Some(KtValue::Number((width + 0.5).floor())),
-            );
-            put(
-                &mut v,
-                "ltop",
-                Some(KtValue::Number((field_number(line, "top")? + 0.5).floor())),
-            );
-            put(
-                &mut v,
-                "lmiddle",
-                Some(KtValue::Number(
-                    (field_number(line, "middle")? + 0.5).floor(),
-                )),
-            );
-            put(
-                &mut v,
-                "lbottom",
-                Some(KtValue::Number(
-                    (field_number(line, "bottom")? + 0.5).floor(),
-                )),
-            );
-            put(
-                &mut v,
-                "lheight",
-                Some(KtValue::Number(
-                    (field_number(line, "height")? + 0.5).floor(),
-                )),
-            );
-            put(
-                &mut v,
-                "lx",
-                Some(KtValue::Number((field_number(line, "x")? + 0.5).floor())),
-            );
-            put(
-                &mut v,
-                "ly",
-                Some(KtValue::Number((field_number(line, "y")? + 0.5).floor())),
-            );
+            (round(left + width / 2.0), round(left + width))
+        };
+        for (name, x) in [
+            ("lleft", round(left)),
+            ("lcenter", center),
+            ("lright", right),
+            ("lwidth", round(width)),
+        ] {
+            put(&mut v, name, Some(KtValue::Number(x)));
+        }
+        for (name, field) in [
+            ("ltop", "top"),
+            ("lmiddle", "middle"),
+            ("lbottom", "bottom"),
+            ("lheight", "height"),
+            ("lx", "x"),
+            ("ly", "y"),
+        ] {
+            let value = round(field_number(line, field)?);
+            put(&mut v, name, Some(KtValue::Number(value)));
+        }
+        if kara_ok {
+            put(&mut v, "llen", field_kt_value(line, "length")?);
         }
 
         let tenv = self.tenv.as_ref().expect("tenv created").clone();
@@ -2319,37 +2225,17 @@ impl<'a> Run<'a> {
 
         type NoNames = fn(&mut Run<'_>, &Table) -> Result<()>;
         if kara_ok {
-            if self.apply_units(line, "furi", &furi_t, &mut v, 1, None::<NoNames>)? {
-                applied = true;
-            }
-            if self.apply_units(line, "fchars", &furichar_t, &mut v, 1, None::<NoNames>)? {
-                applied = true;
-            }
-            if self.apply_units(line, "words", &word_t, &mut v, 1, Some(set_word_self))? {
-                applied = true;
-            }
-            if self.apply_units(line, "kara", &syl_t, &mut v, 1, Some(set_syl_karaok))? {
-                applied = true;
-            }
-            if self.apply_units(line, "chars", &chr_t, &mut v, 1, Some(set_char_of))? {
-                applied = true;
-            }
+            applied |= self.apply_units(line, "furi", &furi_t, &mut v, 1, None::<NoNames>)?;
+            applied |= self.apply_units(line, "fchars", &furichar_t, &mut v, 1, None::<NoNames>)?;
+            applied |= self.apply_units(line, "words", &word_t, &mut v, 1, Some(set_word_self))?;
+            applied |= self.apply_units(line, "kara", &syl_t, &mut v, 1, Some(set_syl_karaok))?;
+            applied |= self.apply_units(line, "chars", &chr_t, &mut v, 1, Some(set_char_of))?;
         } else {
-            if self.apply_units(line, "kara", &syl_t, &mut v, 0, None::<NoNames>)? {
-                applied = true;
-            }
-            if self.apply_units(line, "furi", &furi_t, &mut v, 1, None::<NoNames>)? {
-                applied = true;
-            }
-            if self.apply_units(line, "fchars", &furichar_t, &mut v, 1, None::<NoNames>)? {
-                applied = true;
-            }
-            if self.apply_units(line, "words", &word_t, &mut v, 1, Some(set_word_self))? {
-                applied = true;
-            }
-            if self.apply_units(line, "chars", &chr_t, &mut v, 1, Some(set_char_of))? {
-                applied = true;
-            }
+            applied |= self.apply_units(line, "kara", &syl_t, &mut v, 0, None::<NoNames>)?;
+            applied |= self.apply_units(line, "furi", &furi_t, &mut v, 1, None::<NoNames>)?;
+            applied |= self.apply_units(line, "fchars", &furichar_t, &mut v, 1, None::<NoNames>)?;
+            applied |= self.apply_units(line, "words", &word_t, &mut v, 1, Some(set_word_self))?;
+            applied |= self.apply_units(line, "chars", &chr_t, &mut v, 1, Some(set_char_of))?;
         }
         Ok(applied)
     }

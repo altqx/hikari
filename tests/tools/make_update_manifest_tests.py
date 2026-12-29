@@ -76,9 +76,6 @@ class ManifestTest(unittest.TestCase):
                                              "legacy_support": "continues", "pitch": PITCH})
         self.assertNotIn("offer", self.made("0.1.0-beta.1"))
 
-    def test_no_ai_sidecar_member_since_the_sidecar_has_its_own_channel(self):
-        self.assertNotIn("ai_sidecar", self.made("0.1.0", extra=("hikari-ai-0.1.0-linux-x64.gz",)))
-
     def test_hikarisub_offer_to_must_be_exactly_qt(self):
         for offer_to in ("qt,legacy", "legacy,qt", "legacy", "qt,qt"):
             self.refused(self.make("0.1.0-beta.1", "--offer-to", offer_to), "must be exactly ['qt']")

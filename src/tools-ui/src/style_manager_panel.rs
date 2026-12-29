@@ -1,13 +1,10 @@
 use std::path::PathBuf;
 
 use gpui::{
-    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
-    SharedString, Subscription, Window, px, size,
+    App, AppContext as _, Context, Entity, FocusHandle, Focusable, Subscription, Window, px, size,
 };
 use hikari_accounts::cloud_styles::extra_font_names;
-use hikari_dock::{
-    BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelInfo, PanelState,
-};
+use hikari_dock::{DockPanelEntry, DockPlacement};
 use hikari_document::DocumentId;
 use hikari_hss::TextDirection;
 use hikari_i18n::{FluentArgs, FluentValue};
@@ -28,31 +25,9 @@ use hikari_tools::style_manager::{
 
 use crate::cloud_styles::{CloudMutationError, CloudStylesController, CloudStylesHandle};
 use crate::style_direction::{SharedDirection, choose_direction};
-use serde_json::json;
 
 pub const STYLE_MANAGER_PANEL_NAME: &str = "styles";
 pub const STYLE_MANAGER_COMMAND_ID: &str = "GLOBAL_OPEN_STYLE_MANAGER";
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct BorderStyleOption {
-    pub code: i32,
-    pub ftl_id: &'static str,
-}
-
-pub const BORDER_STYLES: [BorderStyleOption; 3] = [
-    BorderStyleOption {
-        code: 1,
-        ftl_id: "styles-outline",
-    },
-    BorderStyleOption {
-        code: 3,
-        ftl_id: "styles-opaque-box",
-    },
-    BorderStyleOption {
-        code: 4,
-        ftl_id: "styles-opaque-box-per-line-libass",
-    },
-];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StyleEncodingOption {
@@ -155,45 +130,10 @@ pub enum StyleColourSlot {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct StyleColourPopover {
-    pub opened: bool,
-    pub generation: u64,
-    pub slot: StyleColourSlot,
-    pub colour: Colour,
-}
-
-impl Default for StyleColourPopover {
-    fn default() -> Self {
-        Self {
-            opened: false,
-            generation: 0,
-            slot: StyleColourSlot::Primary,
-            colour: Colour {
-                r: 255,
-                g: 255,
-                b: 255,
-                a: 0,
-            },
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CatalogRowInfo {
     pub name: String,
     pub tier: String,
     pub hidden: bool,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct StyleEditorLayoutReport {
-    pub window_width: f32,
-    pub window_height: f32,
-    pub content_width: f32,
-    pub view_width: f32,
-    pub horizontal_scrollbar_visible: bool,
-    pub horizontal_scrollbar_size: f32,
-    pub column_rects: [(f32, f32); 4],
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -205,34 +145,12 @@ pub struct StyleEditorState {
     pub copy_of: Option<Vec<u8>>,
     pub original: Option<StyleValues>,
     pub draft: StyleValues,
-    /// The `style_field` bits that differ between the edited styles.
     pub opened_mixed: u32,
-    /// Those of `opened_mixed` that nobody has changed yet.
     pub mixed: u32,
-    /// The text direction chosen since the editor opened, for a `.hss`.
     pub direction: Option<TextDirection>,
-    pub name_focused: bool,
-    pub colour_popover: StyleColourPopover,
 }
 
 impl StyleEditorState {
-    pub fn border_style_index(&self) -> usize {
-        BORDER_STYLES
-            .iter()
-            .position(|b| b.code == self.draft.border_style)
-            .unwrap_or(0)
-    }
-
-    pub fn border_style_ftl_id(&self) -> &'static str {
-        BORDER_STYLES[self.border_style_index()].ftl_id
-    }
-
-    pub fn set_border_style_index(&mut self, index: usize) {
-        if let Some(opt) = BORDER_STYLES.get(index) {
-            self.draft.border_style = opt.code;
-        }
-    }
-
     pub fn encoding_index(&self) -> usize {
         let code: &[u8] = match self.draft.encoding.as_slice() {
             BIG5_WRITTEN_BY_EARLIER_VERSIONS => b"136",
@@ -242,10 +160,6 @@ impl StyleEditorState {
             .iter()
             .position(|e| e.code.as_bytes() == code)
             .unwrap_or(DEFAULT_ENCODING_INDEX)
-    }
-
-    pub fn encoding_code(&self) -> &'static str {
-        STYLE_ENCODINGS[self.encoding_index()].code
     }
 
     pub fn colour_of(&self, slot: StyleColourSlot) -> Colour {
@@ -267,8 +181,6 @@ impl StyleEditorState {
     }
 }
 
-/// Interactive L3 GPUI Style Manager and Style Editor panel/dialog backed by [`StyleCatalogs`]
-/// and `hikari_tools::style_manager`.
 pub struct StyleManagerView {
     focus_handle: FocusHandle,
     pub(crate) workspace: Entity<WorkspaceEntity>,
@@ -280,7 +192,6 @@ pub struct StyleManagerView {
     pub(crate) store_selected: Vec<usize>,
     pub(crate) editor: StyleEditorState,
     pub(crate) preview_text: String,
-    visible: bool,
     pub(crate) ui: crate::style_manager_window::WindowUi,
     _i18n_sub: Subscription,
     _settings_sub: Subscription,
@@ -290,8 +201,6 @@ pub struct StyleManagerView {
     _projects_sub: Option<Subscription>,
     _cloud_sub: Option<Subscription>,
 }
-
-impl EventEmitter<PanelEvent> for StyleManagerView {}
 
 impl Focusable for StyleManagerView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -378,7 +287,6 @@ impl StyleManagerView {
             store_selected: Vec::new(),
             editor: StyleEditorState::default(),
             preview_text,
-            visible: false,
             ui: Default::default(),
             _i18n_sub,
             _settings_sub,
@@ -500,23 +408,6 @@ impl StyleManagerView {
         }
     }
 
-    pub fn is_visible(&self) -> bool {
-        self.visible
-    }
-
-    pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
-        self.visible = visible;
-        cx.notify();
-    }
-
-    pub fn catalogs(&self) -> &StyleCatalogs {
-        &self.catalogs
-    }
-
-    pub fn catalogs_mut(&mut self) -> &mut StyleCatalogs {
-        &mut self.catalogs
-    }
-
     pub fn preview_text(&self) -> &str {
         &self.preview_text
     }
@@ -536,18 +427,6 @@ impl StyleManagerView {
                 Tier::Mine => "mine",
             }
         }
-    }
-
-    pub fn catalog_read_only(&self) -> bool {
-        self.catalogs.read_only()
-    }
-
-    pub fn catalog_from_plugin(&self) -> bool {
-        self.catalogs.from_plugin()
-    }
-
-    pub fn store_commands_enabled(&self) -> bool {
-        !self.catalogs.read_only()
     }
 
     pub fn catalog_rows(&self) -> Vec<CatalogRowInfo> {
@@ -582,18 +461,6 @@ impl StyleManagerView {
             .collect()
     }
 
-    pub fn document_styles_list(&self, cx: &App) -> Vec<String> {
-        let Some(session_entity) = self.active_session(cx) else {
-            return Vec::new();
-        };
-        document_styles(session_entity.read(cx).session())
-            .unwrap_or_default()
-            .into_iter()
-            .map(|s| String::from_utf8_lossy(&s.name).into_owned())
-            .collect()
-    }
-
-    /// The document whose styles are listed and edited: the active one until an edit binds it.
     pub(crate) fn active_session(&self, cx: &App) -> Option<Entity<DocumentSessionEntity>> {
         let workspace = self.workspace.read(cx);
         match self.document {
@@ -621,31 +488,14 @@ impl StyleManagerView {
         true
     }
 
-    pub fn save_catalog(&mut self, cx: &mut Context<Self>) -> bool {
-        let ok = self.catalogs.save();
-        if ok {
-            self.persist_last_catalog(cx);
-        }
-        cx.notify();
-        ok
-    }
-
-    /// Selects a catalogue inside the Style Manager (updating `styles.lastCatalog` when `persist` is true;
-    /// pass `persist = false` when previewing a conversion-settings catalogue so `styles.lastCatalog` stays untouched).
-    pub fn choose_catalog_in(
-        &mut self,
-        name: &str,
-        tier: &str,
-        persist: bool,
-        cx: &mut Context<Self>,
-    ) -> bool {
+    pub fn choose_catalog_in(&mut self, name: &str, tier: &str, cx: &mut Context<Self>) -> bool {
         let ok = match tier {
             "cloud" => self.catalogs.choose_cloud(),
             "plugin" => self.catalogs.choose_plugin(name.as_bytes()),
             "project" => self.catalogs.choose_in(name.as_bytes(), Tier::Project),
             _ => self.catalogs.choose_in(name.as_bytes(), Tier::Mine),
         };
-        if ok && persist && !matches!(tier, "plugin" | "cloud") {
+        if ok && !matches!(tier, "plugin" | "cloud") {
             self.persist_last_catalog(cx);
         }
         cx.notify();
@@ -704,10 +554,6 @@ impl StyleManagerView {
         cx.notify();
     }
 
-    pub fn store_selected(&self) -> &[usize] {
-        &self.store_selected
-    }
-
     pub(crate) fn set_selected_rows(&mut self, store: bool, rows: Vec<usize>) {
         if store {
             self.store_selected = rows;
@@ -722,33 +568,6 @@ impl StyleManagerView {
 
     pub fn editor_mut(&mut self) -> &mut StyleEditorState {
         &mut self.editor
-    }
-
-    pub fn open_colour_popover(&mut self, slot: StyleColourSlot, cx: &mut Context<Self>) {
-        let next_gen = self.editor.colour_popover.generation + 1;
-        let colour = self.editor.colour_of(slot);
-        self.editor.colour_popover = StyleColourPopover {
-            opened: true,
-            generation: next_gen,
-            slot,
-            colour,
-        };
-        cx.notify();
-    }
-
-    pub fn set_popover_colour(&mut self, colour: Colour, cx: &mut Context<Self>) {
-        if !self.editor.colour_popover.opened {
-            return;
-        }
-        self.editor.colour_popover.colour = colour;
-        self.editor
-            .set_colour(self.editor.colour_popover.slot, colour);
-        cx.notify();
-    }
-
-    pub fn close_colour_popover(&mut self, cx: &mut Context<Self>) {
-        self.editor.colour_popover.opened = false;
-        cx.notify();
     }
 
     pub fn begin_edit(
@@ -791,9 +610,6 @@ impl StyleManagerView {
         self.editor.opened_mixed = 0;
         self.editor.direction = None;
         self.editor.mixed = 0;
-        self.editor.name_focused = true;
-        self.editor.colour_popover.opened = false;
-        self.visible = true;
         cx.notify();
         Some(style)
     }
@@ -819,13 +635,10 @@ impl StyleManagerView {
         self.editor.opened_mixed = 0;
         self.editor.direction = None;
         self.editor.mixed = 0;
-        self.editor.name_focused = true;
-        self.editor.colour_popover.opened = false;
         cx.notify();
         style
     }
 
-    /// Starts a new style from `row`, added only when it is applied.
     pub fn begin_copy(
         &mut self,
         in_store: bool,
@@ -862,16 +675,7 @@ impl StyleManagerView {
         self.editor.opened_mixed = 0;
         self.editor.direction = None;
         self.editor.mixed = 0;
-        self.editor.name_focused = false;
-        self.editor.colour_popover.opened = false;
         cx.notify();
-    }
-
-    pub fn needs_rename_question(&self, values: &StyleValues) -> bool {
-        self.editor
-            .original
-            .as_ref()
-            .is_some_and(|orig| !self.editor.in_store && orig.name != values.name)
     }
 
     pub fn commit_edit(
@@ -1003,20 +807,6 @@ impl StyleManagerView {
         self.editor.draft = values;
         cx.notify();
         Ok(row)
-    }
-
-    pub fn add_to_store(
-        &mut self,
-        rows: &[usize],
-        choices: &ClashChoices,
-        cx: &mut Context<Self>,
-    ) -> Vec<usize> {
-        let Some(session) = self.active_session(cx) else {
-            return Vec::new();
-        };
-        let styles = document_styles(session.read(cx).session()).unwrap_or_default();
-        let picked = rows.iter().filter_map(|&row| styles.get(row).cloned());
-        self.add_styles_to_store(&picked.collect(), choices, cx)
     }
 
     fn commit_cloud_edit(
@@ -1190,78 +980,6 @@ impl StyleManagerView {
             })
         });
         landed
-    }
-}
-
-impl BasePanel for StyleManagerView {
-    fn panel_name(&self) -> &'static str {
-        STYLE_MANAGER_PANEL_NAME
-    }
-
-    fn dump(&self, _: &App) -> PanelState {
-        let mut state = PanelState::new(STYLE_MANAGER_PANEL_NAME);
-        state.info = PanelInfo::panel(json!({
-            "catalog": self.catalog_name(),
-            "tier": self.catalog_tier(),
-            "editing": self.editor.active,
-        }));
-        state
-    }
-}
-
-impl Panel for StyleManagerView {
-    fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        SharedString::from(self.i18n.read(cx).get("search-styles").into_owned())
-    }
-}
-
-impl StyleManagerView {
-    pub fn editor_layout_report(
-        &self,
-        available_width: f32,
-        available_height: f32,
-    ) -> StyleEditorLayoutReport {
-        const PREFERRED_W: f32 = 820.0;
-        const PREFERRED_H: f32 = 640.0;
-        const EDITOR_MIN_CONTENT_W: f32 = 820.0;
-        let window_width = PREFERRED_W.min(available_width);
-        let window_height = PREFERRED_H.min(available_height);
-        let view_width = (window_width - 24.0).max(200.0);
-        let content_width = if available_width >= 853.0 {
-            view_width
-        } else {
-            EDITOR_MIN_CONTENT_W.max(view_width)
-        };
-        let horizontal_scrollbar_visible = content_width > view_width + 0.5;
-        let horizontal_scrollbar_size = if horizontal_scrollbar_visible {
-            (view_width / content_width).clamp(0.05, 0.99)
-        } else {
-            1.0
-        };
-        let gap = 8.0_f32;
-        let col_w = ((content_width - gap * 3.0) / 4.0).max(1.0);
-        let column_rects = [
-            (0.0, col_w),
-            (col_w + gap, col_w * 2.0 + gap),
-            ((col_w + gap) * 2.0, col_w * 3.0 + gap * 2.0),
-            ((col_w + gap) * 3.0, content_width),
-        ];
-        StyleEditorLayoutReport {
-            window_width,
-            window_height,
-            content_width,
-            view_width,
-            horizontal_scrollbar_visible,
-            horizontal_scrollbar_size,
-            column_rects,
-        }
-    }
-
-    pub fn border_style_label(&self, cx: &App) -> String {
-        self.i18n
-            .read(cx)
-            .get(self.editor.border_style_ftl_id())
-            .into_owned()
     }
 }
 

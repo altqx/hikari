@@ -52,8 +52,6 @@ video-pause = 一時停止
 
 video-play = 再生
 
-video-play-line = 行を再生
-
 video-play-the-current-line = 現在の行を再生
 
 video-stop = 停止
@@ -77,8 +75,6 @@ video-all-files = すべてのファイル (*)
 video-frame-e9268061 = フレーム { $arg1 } / { $arg2 }
 
 video-video-f9356318 = 動画（{ $arg1 }）
-
-video-keyframes-file-txt-pass-stats = キーフレームファイル (*.txt *.pass *.stats *.log)
 
 video-the-file-could-not-be = ファイルを読み込めませんでした
 
@@ -155,8 +151,6 @@ video-zoom-level = ズーム倍率
 
 video-unload-video = 動画を閉じる
 
-video-filters = フィルター
-
 video-move-video-to-the-selected = 選択した行へ動画を移動
 
 video-after-moving-play = 移動後に再生
@@ -200,8 +194,6 @@ video-seek-bar = シークバー
 
 # The full screen strip when no Line is at the current time
 video-no-line-at-this-time = この時刻に表示される行はありません
-
-video-video-time = 動画時刻：{ $arg1 }
 
 video-leave-full-screen = フルスクリーンを終了
 
@@ -273,8 +265,6 @@ video-cancel = キャンセル
 
 video-volume = 音量
 
-video-cannot-change-ycbcr-matrix = YCbCr 行列を変更できません
-
 video-invalid-keyframes-format = 無効なキーフレーム形式です
 
 video-indexing-error-occurred = インデックスエラー：{ $arg1 }
@@ -294,15 +284,9 @@ video-invalid-fps-value = 無効な FPS 値です。
 
 video-no-video-open = 動画が開かれていません
 
-video-opening-dummy-video = ダミー動画を開いています…
-
 video-indexing = { $arg1 } をインデックス中…
 
 video-video-unavailable = 動画を利用できません：{ $arg1 }
-
-video-frame-of-9ef0ff38 = フレーム { $arg1 } / { $arg2 }
-
-video-frame-of-f6f62625 = フレーム { $arg1 } / { $arg2 } · { $arg3 }
 
 video-none = なし
 
@@ -326,10 +310,6 @@ video-frames = { $count } フレーム（{ $arg1 }）
 video-unknown = 不明
 
 video-rgb-bit = RGB、{ $arg1 } bit
-
-video-greyscale-bit = グレースケール、{ $arg1 } bit
-
-video-yuv-bit-18df449a = YUV、{ $arg1 } bit
 
 video-yuv-bit-572a8a9f = YUV { $arg1 }、{ $arg2 } bit
 

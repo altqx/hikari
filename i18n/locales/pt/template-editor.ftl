@@ -115,8 +115,6 @@ template-editor-code-for-each-furigana-syllable = Código para cada sílaba de f
 
 template-editor-from-a-preset-078db356 = De uma predefinição
 
-template-editor-1-line = 1 linha
-
 template-editor-lines =
     { $count ->
         [0] 0 linhas
@@ -127,8 +125,6 @@ template-editor-lines =
 template-editor-loop-the-line = Repetir a linha em loop
 
 # The Template editor's counts: "2 template lines · 1 code line · 18 karaoke lines"
-template-editor-1-template-line = 1 linha de modelo
-
 template-editor-template-lines =
     { $count ->
         [0] 0 linhas de modelo
@@ -136,16 +132,12 @@ template-editor-template-lines =
        *[other] { $count } linhas de modelo
     }
 
-template-editor-1-code-line = 1 linha de código
-
 template-editor-code-lines =
     { $count ->
         [0] 0 linhas de código
         [one] { $count } linha de código
        *[other] { $count } linhas de código
     }
-
-template-editor-1-karaoke-line = 1 linha de karaokê
 
 template-editor-karaoke-lines =
     { $count ->
@@ -174,8 +166,6 @@ template-editor-template-lines-changed-since-the =
         [one] { $count } linha de modelo mudou desde a última aplicação; as linhas geradas estão desatualizadas.
        *[other] { $count } linhas de modelo mudaram desde a última aplicação; as linhas geradas estão desatualizadas.
     }
-
-template-editor-apply-to-every-karaoke-line = Aplicar a todas as linhas de karaokê
 
 template-editor-apply-to-the-selected-lines = Aplicar às linhas selecionadas
 

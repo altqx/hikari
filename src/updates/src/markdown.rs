@@ -19,39 +19,26 @@ pub fn is_web_link(url: &str) -> bool {
     !host.is_empty() && !host.chars().any(char::is_whitespace)
 }
 
-/// Renders GitHub-flavoured release notes Markdown into sanitized rich HTML with no raw HTML or `<img>` tags.
-pub fn render_markdown(markdown: &str, muted: &str, link: &str, code: &str) -> String {
-    let defs = collect_reference_definitions(markdown);
-    let blocks = parse_blocks(markdown);
-    let mut body = String::with_capacity(markdown.len() + 64);
-    let ctx = RenderCtx {
-        defs: &defs,
-        muted,
-        link,
-        code,
-    };
-    for block in blocks {
-        render_block(&block, &ctx, &mut body);
-    }
-    format!("<html><body>{body}</body></html>")
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Run {
+    pub text: String,
+    pub strong: bool,
+    pub code: bool,
+    pub link: Option<String>,
 }
 
-struct RenderCtx<'a> {
-    defs: &'a HashMap<String, String>,
-    muted: &'a str,
-    link: &'a str,
-    code: &'a str,
-}
-
-#[derive(Debug)]
-enum Block {
-    Heading(String),
-    Paragraph(String),
-    Plain(String),
-    Code(String),
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Block {
+    Paragraph { runs: Vec<Run>, heading: bool },
+    Pre(String),
     List(Vec<Vec<Block>>),
     Quote(Vec<Block>),
-    Table(Vec<Vec<String>>),
+    Table(Vec<Vec<Vec<Run>>>),
+}
+
+pub fn parse_markdown(markdown: &str) -> Vec<Block> {
+    let defs = collect_reference_definitions(markdown);
+    parse_blocks_depth(markdown, &defs, 0)
 }
 
 fn normalize_ref_label(label: &str) -> String {
@@ -194,20 +181,23 @@ fn list_marker_end(trimmed: &str) -> Option<usize> {
     None
 }
 
-fn parse_blocks(input: &str) -> Vec<Block> {
-    parse_blocks_depth(input, 0)
+fn push_paragraph(blocks: &mut Vec<Block>, runs: Vec<Run>, heading: bool) {
+    if runs.iter().any(|run| !run.text.trim().is_empty()) {
+        blocks.push(Block::Paragraph { runs, heading });
+    }
 }
 
-fn parse_blocks_depth(input: &str, depth: usize) -> Vec<Block> {
+fn parse_blocks_depth(input: &str, defs: &HashMap<String, String>, depth: usize) -> Vec<Block> {
+    let mut blocks = Vec::new();
     if depth >= MAX_MARKDOWN_DEPTH {
-        return if input.trim().is_empty() {
-            Vec::new()
-        } else {
-            vec![Block::Plain(input.to_owned())]
+        let plain = Run {
+            text: input.trim().to_owned(),
+            ..Run::default()
         };
+        push_paragraph(&mut blocks, vec![plain], false);
+        return blocks;
     }
     let lines: Vec<&str> = input.lines().collect();
-    let mut blocks = Vec::new();
     let mut i = 0;
     while i < lines.len() {
         let line = lines[i];
@@ -240,7 +230,7 @@ fn parse_blocks_depth(input: &str, depth: usize) -> Vec<Block> {
             while code.last().is_some_and(|l| l.is_empty()) {
                 code.pop();
             }
-            blocks.push(Block::Code(code.join("\n")));
+            blocks.push(Block::Pre(code.join("\n")));
             continue;
         }
 
@@ -256,11 +246,11 @@ fn parse_blocks_depth(input: &str, depth: usize) -> Vec<Block> {
                 code.push(strip_up_to_spaces(lines[i], indent));
                 i += 1;
             }
-            blocks.push(Block::Code(code.join("\n")));
+            blocks.push(Block::Pre(code.join("\n")));
             continue;
         }
 
-        if let Some(rest) = trimmed.strip_prefix('>') {
+        if trimmed.starts_with('>') {
             let mut quoted = Vec::new();
             while i < lines.len() {
                 let t = lines[i].trim_start_matches(' ');
@@ -271,16 +261,16 @@ fn parse_blocks_depth(input: &str, depth: usize) -> Vec<Block> {
                     break;
                 }
             }
-            let _ = rest;
             blocks.push(Block::Quote(parse_blocks_depth(
                 &quoted.join("\n"),
+                defs,
                 depth + 1,
             )));
             continue;
         }
 
         if let Some(heading) = parse_heading(trimmed) {
-            blocks.push(Block::Heading(heading.to_owned()));
+            push_paragraph(&mut blocks, parse_inline(heading, defs), true);
             i += 1;
             continue;
         }
@@ -319,7 +309,7 @@ fn parse_blocks_depth(input: &str, depth: usize) -> Vec<Block> {
                         break;
                     }
                 }
-                items.push(parse_blocks_depth(&item_lines.join("\n"), depth + 1));
+                items.push(parse_blocks_depth(&item_lines.join("\n"), defs, depth + 1));
                 while i < lines.len() && lines[i].trim().is_empty() {
                     let next_item = lines.get(i + 1).is_some_and(|n| {
                         leading_spaces(n) <= 3
@@ -337,11 +327,16 @@ fn parse_blocks_depth(input: &str, depth: usize) -> Vec<Block> {
         }
 
         if i + 1 < lines.len() && trimmed.contains('|') && is_table_separator(lines[i + 1]) {
-            let mut rows = Vec::new();
-            rows.push(split_table_row(trimmed));
+            let cells = |line: &str| -> Vec<Vec<Run>> {
+                split_table_row(line)
+                    .iter()
+                    .map(|cell| parse_inline(cell, defs))
+                    .collect()
+            };
+            let mut rows = vec![cells(trimmed)];
             i += 2;
             while i < lines.len() && !lines[i].trim().is_empty() && lines[i].contains('|') {
-                rows.push(split_table_row(lines[i].trim()));
+                rows.push(cells(lines[i]));
                 i += 1;
             }
             blocks.push(Block::Table(rows));
@@ -369,7 +364,7 @@ fn parse_blocks_depth(input: &str, depth: usize) -> Vec<Block> {
             para.push(next_trimmed);
             i += 1;
         }
-        blocks.push(Block::Paragraph(para.join("\n")));
+        push_paragraph(&mut blocks, parse_inline(&para.join("\n"), defs), false);
     }
     blocks
 }
@@ -404,93 +399,6 @@ fn split_table_row(line: &str) -> Vec<String> {
     inner.split('|').map(|c| c.trim().to_owned()).collect()
 }
 
-fn render_block(block: &Block, ctx: &RenderCtx<'_>, out: &mut String) {
-    match block {
-        Block::Heading(text) => {
-            let rendered = render_inline(text, ctx, false);
-            if !rendered.trim().is_empty() {
-                out.push_str(&format!(
-                    "<p style=\"color:{};font-weight:600\">{rendered}</p>",
-                    ctx.muted
-                ));
-            }
-        }
-        Block::Paragraph(text) => {
-            let rendered = render_inline(text, ctx, false);
-            if !rendered.trim().is_empty() {
-                out.push_str("<p>");
-                out.push_str(&rendered);
-                out.push_str("</p>");
-            }
-        }
-        Block::Plain(text) => {
-            let trimmed = text.trim();
-            if !trimmed.is_empty() {
-                out.push_str("<p>");
-                push_escaped(trimmed, out);
-                out.push_str("</p>");
-            }
-        }
-        Block::Code(code) => {
-            out.push_str(&format!("<pre style=\"background:{}\"><code>", ctx.code));
-            push_escaped(code, out);
-            out.push_str("</code></pre>");
-        }
-        Block::List(items) => {
-            out.push_str("<ul>");
-            for item in items {
-                out.push_str("<li>");
-                for child in item {
-                    render_block(child, ctx, out);
-                }
-                out.push_str("</li>");
-            }
-            out.push_str("</ul>");
-        }
-        Block::Quote(children) => {
-            out.push_str("<blockquote>");
-            for child in children {
-                render_block(child, ctx, out);
-            }
-            out.push_str("</blockquote>");
-        }
-        Block::Table(rows) => {
-            out.push_str("<table>");
-            for (idx, row) in rows.iter().enumerate() {
-                out.push_str("<tr>");
-                let tag = if idx == 0 { "th" } else { "td" };
-                for cell in row {
-                    out.push('<');
-                    out.push_str(tag);
-                    out.push('>');
-                    out.push_str(&render_inline(cell, ctx, false));
-                    out.push_str("</");
-                    out.push_str(tag);
-                    out.push('>');
-                }
-                out.push_str("</tr>");
-            }
-            out.push_str("</table>");
-        }
-    }
-}
-
-fn push_escaped(text: &str, out: &mut String) {
-    for ch in text.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            _ => out.push(ch),
-        }
-    }
-}
-
-fn push_escaped_attr(text: &str, out: &mut String) {
-    push_escaped(text, out);
-}
-
 fn unescape_md(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = String::with_capacity(text.len());
@@ -508,33 +416,49 @@ fn unescape_md(text: &str) -> String {
     out
 }
 
-fn render_inline(input: &str, ctx: &RenderCtx<'_>, inside_link: bool) -> String {
-    render_inline_depth(input, ctx, inside_link, 0)
+fn push_text(runs: &mut Vec<Run>, style: &Run, text: &str) {
+    match runs.last_mut() {
+        Some(last)
+            if (last.strong, last.code, &last.link) == (style.strong, style.code, &style.link) =>
+        {
+            last.text.push_str(text);
+        }
+        _ => runs.push(Run {
+            text: text.to_owned(),
+            ..style.clone()
+        }),
+    }
 }
 
-fn render_inline_depth(
+fn parse_inline(input: &str, defs: &HashMap<String, String>) -> Vec<Run> {
+    let mut runs = Vec::new();
+    parse_inline_depth(input, defs, &Run::default(), false, 0, &mut runs);
+    runs
+}
+
+fn parse_inline_depth(
     input: &str,
-    ctx: &RenderCtx<'_>,
+    defs: &HashMap<String, String>,
+    style: &Run,
     inside_link: bool,
     depth: usize,
-) -> String {
+    runs: &mut Vec<Run>,
+) {
     if depth >= MAX_MARKDOWN_DEPTH {
-        let mut out = String::with_capacity(input.len());
-        push_escaped(input, &mut out);
-        return out;
+        push_text(runs, style, input);
+        return;
     }
     let bytes = input.as_bytes();
-    let mut out = String::with_capacity(input.len());
     let mut i = 0;
 
     while i < bytes.len() {
         if bytes[i] == b'\\' {
             if i + 1 < bytes.len() && bytes[i + 1].is_ascii_punctuation() {
-                push_escaped(&input[i + 1..i + 2], &mut out);
+                push_text(runs, style, &input[i + 1..i + 2]);
                 i += 2;
                 continue;
             }
-            out.push('\\');
+            push_text(runs, style, "\\");
             i += 1;
             continue;
         }
@@ -553,15 +477,15 @@ fn render_inline_depth(
                 } else {
                     normalized.as_str()
                 };
-                out.push_str(&format!("<code style=\"background:{}\">", ctx.code));
-                push_escaped(stripped, &mut out);
-                out.push_str("</code>");
+                let code = Run {
+                    code: true,
+                    ..style.clone()
+                };
+                push_text(runs, &code, stripped);
                 i += ticks + end_rel + ticks;
                 continue;
             }
-            for _ in 0..ticks {
-                out.push('`');
-            }
+            push_text(runs, style, &input[i..i + ticks]);
             i += ticks;
             continue;
         }
@@ -576,35 +500,29 @@ fn render_inline_depth(
         if bytes[i] == b'&'
             && let Some((ch, len)) = decode_angle_entity(&input[i..])
         {
-            push_escaped(ch, &mut out);
+            push_text(runs, style, ch);
             i += len;
             continue;
         }
 
         if bytes[i] == b'!'
             && bytes.get(i + 1) == Some(&b'[')
-            && let Some((alt, end)) = parse_image(&input[i..], ctx.defs)
+            && let Some((alt, end)) = parse_image(&input[i..], defs)
         {
-            out.push_str(&render_inline_depth(&alt, ctx, inside_link, depth + 1));
+            parse_inline_depth(&alt, defs, style, inside_link, depth + 1, runs);
             i += end;
             continue;
         }
 
         if !inside_link
             && bytes[i] == b'['
-            && let Some((label, href, end)) = parse_link(&input[i..], ctx.defs)
+            && let Some((label, href, end)) = parse_link(&input[i..], defs)
         {
-            let label_html = render_inline_depth(&label, ctx, true, depth + 1);
-            if is_web_link(&href) {
-                out.push_str("<a href=\"");
-                push_escaped_attr(&href, &mut out);
-                out.push_str(&format!(
-                    "\" style=\"color:{};text-decoration:underline\">{label_html}</a>",
-                    ctx.link
-                ));
-            } else {
-                out.push_str(&label_html);
-            }
+            let label_style = Run {
+                link: is_web_link(&href).then_some(href),
+                ..style.clone()
+            };
+            parse_inline_depth(&label, defs, &label_style, true, depth + 1, runs);
             i += end;
             continue;
         }
@@ -621,14 +539,11 @@ fn render_inline_depth(
             let url = &input[i..i + trimmed_len];
             let scheme_end = url.find("://").map(|p| p + 3).unwrap_or(0);
             if url.len() > scheme_end && is_web_link(url) {
-                out.push_str("<a href=\"");
-                push_escaped_attr(url, &mut out);
-                out.push_str(&format!(
-                    "\" style=\"color:{};text-decoration:underline\">",
-                    ctx.link
-                ));
-                push_escaped(url, &mut out);
-                out.push_str("</a>");
+                let link = Run {
+                    link: Some(url.to_owned()),
+                    ..style.clone()
+                };
+                push_text(runs, &link, url);
                 i += trimmed_len;
                 continue;
             }
@@ -641,30 +556,27 @@ fn render_inline_depth(
             if let Some(end_rel) = input[i + 2..].find(delim)
                 && end_rel > 0
             {
-                out.push_str("<strong>");
-                out.push_str(&render_inline_depth(
-                    &input[i + 2..i + 2 + end_rel],
-                    ctx,
-                    inside_link,
-                    depth + 1,
-                ));
-                out.push_str("</strong>");
+                let strong = Run {
+                    strong: true,
+                    ..style.clone()
+                };
+                let inner = &input[i + 2..i + 2 + end_rel];
+                parse_inline_depth(inner, defs, &strong, inside_link, depth + 1, runs);
                 i += end_rel + 4;
                 continue;
             }
         }
 
         if bytes[i] == b'\n' {
-            out.push(' ');
+            push_text(runs, style, " ");
             i += 1;
             continue;
         }
 
         let ch = input[i..].chars().next().unwrap();
-        push_escaped(&input[i..i + ch.len_utf8()], &mut out);
+        push_text(runs, style, &input[i..i + ch.len_utf8()]);
         i += ch.len_utf8();
     }
-    out
 }
 
 fn find_closing_backticks(s: &str, count: usize) -> Option<usize> {
@@ -1033,27 +945,41 @@ fn trim_bare_url(url: &str) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::{render_markdown, split_table_row};
+    use super::{Block, parse_markdown, split_table_row};
+
+    fn text_of(blocks: &[Block]) -> String {
+        let mut out = String::new();
+        for block in blocks {
+            match block {
+                Block::Paragraph { runs, .. } => {
+                    out.extend(runs.iter().map(|run| run.text.as_str()));
+                }
+                Block::Pre(text) => out.push_str(text),
+                Block::List(items) => out.extend(items.iter().map(|item| text_of(item))),
+                Block::Quote(children) => out.push_str(&text_of(children)),
+                Block::Table(rows) => {
+                    let runs = rows.iter().flatten().flatten();
+                    out.extend(runs.map(|run| run.text.as_str()));
+                }
+            }
+        }
+        out
+    }
 
     #[test]
     fn deeply_nested_quotes_and_inline_markup_stay_bounded() {
         let quotes = format!("{}<script>alert(1)</script>", "> ".repeat(200));
-        let rendered_quotes = render_markdown(&quotes, "#888", "#0af", "#222");
-        assert!(!rendered_quotes.contains("<script>"));
-        assert!(rendered_quotes.contains("&lt;script&gt;"));
+        assert!(text_of(&parse_markdown(&quotes)).ends_with("<script>alert(1)</script>"));
 
         let images = format!(
             "{}alt{}",
             "![".repeat(200),
             "](https://example.com/a.png)".repeat(200)
         );
-        let rendered_images = render_markdown(&images, "#888", "#0af", "#222");
-        assert!(rendered_images.contains("alt"));
-        assert!(!rendered_images.contains("<img"));
+        assert!(text_of(&parse_markdown(&images)).contains("alt"));
 
         let bold = format!("{}inner{}", "**".repeat(200), "**".repeat(200));
-        let rendered_bold = render_markdown(&bold, "#888", "#0af", "#222");
-        assert!(rendered_bold.contains("inner"));
+        assert!(text_of(&parse_markdown(&bold)).contains("inner"));
     }
 
     #[test]
@@ -1073,10 +999,10 @@ mod tests {
             "<3 ありがとう",
             "a < b → c",
         ] {
-            let shown = render_markdown(text, "#000", "#000", "#000");
+            let shown = text_of(&parse_markdown(text));
             let rest = text.split('<').next_back().unwrap().trim_end_matches('>');
             assert!(shown.contains(rest), "{text}: {shown}");
         }
-        assert!(!render_markdown("<script>x</script>", "#000", "#000", "#000").contains("script"));
+        assert!(parse_markdown("<script>x</script>").is_empty());
     }
 }

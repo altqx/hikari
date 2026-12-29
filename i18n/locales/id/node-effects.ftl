@@ -83,8 +83,6 @@ node-effects-more-outputs = { $count } keluaran lagi
 
 node-effects-fewer-outputs = Lebih sedikit keluaran
 
-node-effects-insert-a-node-here-d7b7673c = Sisipkan simpul di sini
-
 node-effects-this-file-has-no-node = Berkas ini belum memiliki efek simpul
 
 node-effects-this-graph-can-t-be = Grafik ini tidak dapat dibaca
@@ -385,8 +383,6 @@ node-effects-no-values-this-node-didn = Tidak ada nilai: simpul ini tidak dijala
 # A node's timing beside "On line 46": "from the last run · 0.3 ms a line"; an Emit says how many lines it wrote
 node-effects-wrote-lines-in-on-the = Menulis { $count } baris dalam { $arg1 } pada eksekusi terakhir
 
-node-effects-1-line = 1 baris
-
 node-effects-lines = { $count } baris
 
 node-effects-preview-on-the-video = Pratinjau di video
@@ -413,8 +409,6 @@ node-effects-no-preview-the-graph-has = Tidak ada pratinjau: grafik bermasalah.
 node-effects-the-graph-writes-no-lines = Grafik ini tidak menghasilkan keluaran untuk baris { $arg1 }.
 
 # Which karaoke lines the graph applies to: "24 karaoke lines, Default" or "24 karaoke lines, all styles"
-node-effects-1-karaoke-line = 1 baris karaoke
-
 node-effects-karaoke-lines = { $count } baris karaoke
 
 node-effects-all-styles-3d46a9d8 = semua gaya
@@ -441,8 +435,6 @@ node-effects-choose-all-8a2a5b8c = Pilih semua { $arg1 }
 node-effects-clear = Bersihkan
 
 node-effects-use-the-grid-s-selection = Gunakan pilihan daftar subtitel
-
-node-effects-1-selected-line = 1 baris terpilih
 
 node-effects-selected-lines = { $count } baris terpilih
 
@@ -499,8 +491,6 @@ node-effects-sources-chosen-line-s = Sumber: { $count } baris dipilih
 node-effects-the-file-changed-while-applying = Berkas berubah saat menerapkan. Tidak ada yang ditulis.
 
 node-effects-apply-again = Terapkan lagi
-
-node-effects-apply-to-the-chosen-lines = Terapkan ke baris pilihan
 
 node-effects-dismiss = Tutup
 

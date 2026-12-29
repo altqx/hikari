@@ -190,8 +190,6 @@ fn menu_rows(i18n: &I18nEntity, cx: &App) -> Vec<MenuItem> {
     rows
 }
 
-/// The Original text panel's header buttons, folded into "More options" when `room` is too narrow
-/// for all five.
 #[derive(Clone, Default)]
 pub(crate) struct OriginalTextTools {
     more: Rc<Cell<Bounds<Pixels>>>,

@@ -17,10 +17,8 @@ const DRAG_DISTANCE: f64 = 10.0;
 const LINES_PER_NOTCH: f32 = 3.0;
 const PIXELS_PER_NOTCH: f32 = 15.0;
 
-/// The user changed the field to a text its form holds, or finished with it.
 pub struct TimeFieldChanged;
 
-/// qt-final's `TimeField`: a time whose digits are typed over, or a whole number of frames.
 pub struct TimeField {
     input: Entity<InputState>,
     frames: bool,

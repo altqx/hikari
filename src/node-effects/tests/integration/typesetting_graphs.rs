@@ -319,9 +319,6 @@ fn library_graphs_give_their_goldens() {
             "library graph `{}` produced no lines",
             g.id
         );
-        let mut one_thread = only_line(sign);
-        one_thread.threads = 1;
-        assert_eq!(lines, lines_of(&run_graph(&doc, "lib", one_thread)));
         let mut got = String::new();
         for line in &lines {
             got.push_str(line);

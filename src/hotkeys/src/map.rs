@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use crate::ids::{
     FIRST_SCRIPT_HOTKEY_ID, HotkeyKey, HotkeyWindow, audio_default_hotkeys, hotkey_id_of,
-    hotkey_symbol, is_retired_hotkey, main_default_hotkeys,
+    hotkey_symbol, main_default_hotkeys,
 };
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -55,22 +55,6 @@ pub fn default_hotkey(key: HotkeyKey) -> &'static str {
         }
     }
     ""
-}
-
-/// Removes all retired hotkey bindings from `map` and returns the removed entries.
-pub fn drop_retired_hotkeys(map: &mut HotkeyMap) -> Vec<(HotkeyKey, Hotkey)> {
-    let keys: Vec<HotkeyKey> = map
-        .keys()
-        .copied()
-        .filter(|key| is_retired_hotkey(key.id))
-        .collect();
-    let mut dropped = Vec::with_capacity(keys.len());
-    for key in keys {
-        if let Some(hotkey) = map.remove(&key) {
-            dropped.push((key, hotkey));
-        }
-    }
-    dropped
 }
 
 /// Serializes `map` into legacy `Hotkeys.txt` / `AudioHotkeys.txt` lines (`<SYMBOL or id> <letter>=<accel>`).

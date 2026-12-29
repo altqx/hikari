@@ -152,36 +152,19 @@ pub fn matroska_line(start: i64, duration: i64, line: &[u8], codec: MatroskaCode
         return out;
     }
 
-    let first_comma = block
-        .iter()
-        .position(|&b| b == b',')
-        .map_or(-1isize, |p| p as isize);
-    let after_first = (first_comma + 1) as usize;
-    block = if after_first > block.len() {
-        Vec::new()
-    } else {
-        block[after_first..].to_vec()
-    };
+    let comma_in = |block: &[u8]| block.iter().position(|&b| b == b',');
+    if let Some(comma) = comma_in(&block) {
+        block.drain(..=comma);
+    }
 
-    let second_comma = block
-        .iter()
-        .position(|&b| b == b',')
-        .map_or(-1isize, |p| p as isize);
     let mut layer = 0i64;
-    // MUST KILL: second_comma == -1 (no comma) passes `!= 0`, reading the whole string as both layer and remainder
-    if second_comma != 0 {
-        let left_slice = if second_comma < 0 {
-            block.as_slice()
-        } else {
-            &block[..second_comma as usize]
-        };
-        parse_strtol_prefix(left_slice, &mut layer);
-        let after_second = (second_comma + 1) as usize;
-        block = if after_second > block.len() {
-            Vec::new()
-        } else {
-            block[after_second..].to_vec()
-        };
+    match comma_in(&block) {
+        Some(0) => {}
+        Some(comma) => {
+            parse_strtol_prefix(&block[..comma], &mut layer);
+            block.drain(..=comma);
+        }
+        None => parse_strtol_prefix(&block, &mut layer),
     }
 
     if block.is_empty() {
@@ -211,11 +194,7 @@ struct Colour {
 }
 
 fn parse_i64_exact(s: &[u8], radix: u32) -> Option<i64> {
-    let text = std::str::from_utf8(s).ok()?;
-    if text.is_empty() {
-        return None;
-    }
-    i64::from_str_radix(text, radix).ok()
+    i64::from_str_radix(std::str::from_utf8(s).ok()?, radix).ok()
 }
 
 fn is_decimal_number(s: &[u8]) -> bool {
@@ -281,18 +260,9 @@ fn hex_colour(c: Colour) -> Vec<u8> {
 }
 
 fn split_style_tokens(s: &[u8]) -> Vec<&[u8]> {
-    let mut out = Vec::new();
-    let mut start = 0usize;
-    for i in 0..=s.len() {
-        if i == s.len() || s[i] == b',' {
-            if i == s.len() && start == s.len() && (s.is_empty() || s.last() == Some(&b',')) {
-                break;
-            }
-            out.push(&s[start..i]);
-            start = i + 1;
-        }
-    }
-    out
+    let mut tokens: Vec<&[u8]> = s.split(|&b| b == b',').collect();
+    tokens.pop_if(|last| last.is_empty());
+    tokens
 }
 
 fn normalize_style_line(style_line: &[u8], ssa: bool) -> Vec<u8> {
@@ -505,11 +475,7 @@ fn parse_legacy_dialogue(ldial: &[u8]) -> LegacyDialogue {
     };
 
     if ldial.starts_with(b"Dialogue") || ldial.starts_with(b"Comment") {
-        let tokens: Vec<&[u8]> = if ldial.is_empty() {
-            Vec::new()
-        } else {
-            ldial.split(|&b| b == b',').collect()
-        };
+        let tokens: Vec<&[u8]> = ldial.split(|&b| b == b',').collect();
         if tokens.len() >= 9 {
             line.comment = !tokens[0].starts_with(b"Dialogue");
             let first = tokens[0];
@@ -531,22 +497,11 @@ fn parse_legacy_dialogue(ldial: &[u8]) -> LegacyDialogue {
             line.margin_right.value = legacy::atoi(tokens[6]);
             line.margin_vertical.value = legacy::atoi(tokens[7]);
             line.effect = trim(tokens[8]).to_vec();
-
-            let mut pos = 0usize;
-            let mut found = true;
-            for _ in 0..9 {
-                if let Some(rel) = ldial[pos..].iter().position(|&b| b == b',') {
-                    pos += rel + 1;
-                } else {
-                    found = false;
-                    break;
-                }
-            }
-            line.text = if found {
-                trim(&ldial[pos..]).to_vec()
-            } else {
-                Vec::new()
-            };
+            line.text = ldial
+                .splitn(10, |&b| b == b',')
+                .nth(9)
+                .map(|text| trim(text).to_vec())
+                .unwrap_or_default();
             let raw = format_ass_line(&line);
             return LegacyDialogue {
                 format: SubtitleFormat::Ass,

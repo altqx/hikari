@@ -45,7 +45,6 @@ hikarisub mux --changed [<folder>] [--preset <name>] [--jobs <1-4>] [--force] [-
 hikarisub mux --export-recipe <file.hss|file.ass> [-o <name>] [--video <file>] [--preset <name>] [--force] [--trust]
 hikarisub mux --import-mtxcfg <file.mtxcfg> -o <recipe.mux.hss> [--force]";
 
-/// How a mux ended. The numbers are the exit codes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Ended {
     Done = 0,
@@ -53,7 +52,6 @@ enum Ended {
     Failed = 2,
 }
 
-/// Runs `hikarisub mux` without a window or a display.
 pub(crate) fn run(args: &[String]) -> ExitCode {
     let args = args.to_vec();
     stop_on_signals();
@@ -78,7 +76,6 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
     ExitCode::from(ended.get() as u8)
 }
 
-/// Set when the user or the system ends the command. A mux then removes its unfinished file.
 static STOPPED: LazyLock<Arc<AtomicBool>> = LazyLock::new(Arc::default);
 
 /// The first signal stops the muxes, the second one ends the process at once. A terminal that
@@ -120,7 +117,6 @@ fn ignored_signals(status: &str) -> u64 {
         .unwrap_or_default()
 }
 
-/// Answers a settings file that couldn't be read. It stays as it is.
 pub(crate) fn install(cx: &mut App) -> Option<FileProblem> {
     let defaults = Defaults::for_build(hikari_updates::is_prerelease_tag(&crate::app_version()));
     let store = FileStore::read_only(UserFolder::current().root(), defaults);
@@ -154,8 +150,6 @@ fn fail(file: &Path, why: impl std::fmt::Display) -> Ended {
     Ended::Failed
 }
 
-/// The path as the app would open it: its folder without links and `..`, which could hide that it
-/// isn't in a trusted folder.
 fn full_path(file: &Path) -> PathBuf {
     let file = &absolute(file).unwrap_or_else(|_| file.to_path_buf());
     match (file.parent(), file.file_name()) {
@@ -164,7 +158,6 @@ fn full_path(file: &Path) -> PathBuf {
     }
 }
 
-/// What every mux of this run shares, or how it failed.
 fn batch_for(cli: &MuxCli, root: PathBuf, cx: &App) -> Result<Batch, Ended> {
     let project = OpenProject {
         name: String::new(),
@@ -202,7 +195,6 @@ fn batch_for(cli: &MuxCli, root: PathBuf, cx: &App) -> Result<Batch, Ended> {
     })
 }
 
-/// The fonts in the Project's folders and in the one that Settings names.
 pub(crate) fn fonts_of(project: Option<&Path>, trusted: bool, cx: &App) -> Vec<FontAttachment> {
     let mut folders = Vec::new();
     if let Some(root) = project {
@@ -352,7 +344,6 @@ fn not_written(file: &Path, why: &MuxError, cx: &App) -> Ended {
     fail(file, tr_count(cx, "matroska-mux-cli-exists", count, &args))
 }
 
-/// Says how the mux of `file` ended.
 fn tell(file: &Path, ready: &Ready, outcome: Result<MuxRunOutcome, MuxError>, cx: &App) -> Ended {
     let outcome = match outcome {
         Ok(outcome) => outcome,
@@ -384,7 +375,6 @@ fn tell_left_out(file: &Path, ready: &Ready, cx: &App) -> Ended {
     }
 }
 
-/// Warns when the subtitles may look different. Answers whether it did.
 fn tell_fonts(file: &Path, ready: &Ready, cx: &App) -> bool {
     let Some(fonts) = ready.fonts.as_ref() else {
         return false;

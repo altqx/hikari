@@ -13,7 +13,6 @@ use super::super::text::tr;
 
 const GAP: f32 = 8.0;
 
-/// The names over the three columns: the version both came from, yours and theirs.
 #[derive(Clone)]
 pub(super) struct SideNames(pub [SharedString; 3]);
 

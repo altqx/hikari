@@ -3,10 +3,8 @@ use std::ops::Range;
 
 use hikari_vcs::{AssDiff, LineDiffKind, TextHunk};
 
-/// How many unchanged rows stay around each change.
 const CONTEXT: usize = 3;
 
-/// One line of text on each side. A side is `None` where the other one has a line more.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in super::super) struct TextRow {
     pub old: Option<usize>,
@@ -24,9 +22,7 @@ pub(in super::super) enum Row {
     Style(usize),
     Line(usize),
     Text(TextRow),
-    /// Unchanged rows that open on a click.
     Fold(Range<usize>),
-    /// What is said about the row above, by its place in the shown remarks.
     Remark(usize),
 }
 
@@ -43,7 +39,6 @@ impl Row {
     }
 }
 
-/// The next or previous one of `starts` from `at`, around the ends.
 pub(in super::super) fn step(starts: &[usize], at: Option<usize>, is_next: bool) -> Option<usize> {
     let found = if is_next {
         let later = starts.iter().find(|&&start| Some(start) > at);
@@ -84,7 +79,6 @@ fn fold(kept: &[bool], opened: &BTreeSet<usize>) -> Vec<Run> {
     runs
 }
 
-/// `is_kept` says which unchanged Lines to show too, by their place in [`AssDiff::lines`].
 pub(in super::super) fn line_rows(
     diff: &AssDiff,
     opened: &BTreeSet<usize>,
@@ -120,8 +114,6 @@ pub(in super::super) fn line_rows(
     rows
 }
 
-/// The rows of two texts of `old_len` lines and of whatever the hunks make of them. Side by side,
-/// a hunk's removed and added lines share rows. `is_kept` says which unchanged rows to show too.
 pub(in super::super) fn text_rows(
     hunks: &[TextHunk],
     old_len: usize,

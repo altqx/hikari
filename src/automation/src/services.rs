@@ -61,8 +61,6 @@ pub enum PeakAudio {
 pub type PeakWork = Box<dyn FnOnce() -> FrequencyPeaks + Send>;
 
 pub trait MacroMediaPort {
-    fn frame_from_ms(&self, ms: i64) -> Option<i64>;
-    fn ms_from_frame(&self, frame: i64) -> Option<i64>;
     fn frame_times(&self) -> Option<AegisubFrameTimes>;
     fn video_size(&self) -> Option<VideoSize>;
     fn keyframes(&self) -> Option<Vec<i64>>;
@@ -126,7 +124,6 @@ impl Default for FilePickerRequest {
 
 pub trait FilePickerPort {
     fn pick(&mut self, request: FilePickerRequest, reply: Box<dyn FnOnce(Option<Vec<String>>)>);
-    fn withdraw(&mut self);
 }
 
 pub trait EditorPort {
@@ -148,40 +145,6 @@ pub trait ScriptResolutionPort {
         request: ScriptResolutionRequest,
         reply: Box<dyn FnOnce(Option<Resolution>)>,
     );
-    fn withdraw(&mut self);
-}
-
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct GlyphStyle {
-    pub family: String,
-    pub size: f64,
-    pub scale_x: f64,
-    pub scale_y: f64,
-    pub spacing: f64,
-    pub bold: bool,
-    pub italic: bool,
-    pub underline: bool,
-    pub strike_out: bool,
-}
-
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct GlyphOutline {
-    pub drawing: String,
-    pub width: f64,
-    pub height: f64,
-    pub ascent: f64,
-    pub descent: f64,
-}
-
-pub trait GlyphOutlinePort {
-    fn outline(&mut self, style: &GlyphStyle, text: &str) -> Option<GlyphOutline>;
-}
-
-/// Transport seam for spawning and talking to `hikari-lua-helper` over framed IPC.
-pub trait HelperTransport {
-    fn send_request(&mut self, payload: &[u8]) -> Result<(), String>;
-    fn cancel(&mut self);
-    fn force_stop(&mut self);
 }
 
 const HELD_FRAMES: usize = 2;
@@ -229,7 +192,6 @@ pub struct AutomationServiceRouter<'a> {
     picker: Option<&'a mut dyn FilePickerPort>,
     editor: Option<&'a mut dyn EditorPort>,
     resolution: Option<&'a mut dyn ScriptResolutionPort>,
-    glyphs: Option<&'a mut dyn GlyphOutlinePort>,
     paths: Option<PathContextFn<'a>>,
     translate: Option<TranslateFn<'a>>,
     state: Rc<RefCell<RouterState>>,
@@ -276,7 +238,6 @@ impl<'a> AutomationServiceRouter<'a> {
             picker: None,
             editor: None,
             resolution: None,
-            glyphs: None,
             paths: None,
             translate: None,
             state: Rc::clone(&memory.0),
@@ -305,10 +266,6 @@ impl<'a> AutomationServiceRouter<'a> {
 
     pub fn set_script_resolution(&mut self, port: Option<&'a mut dyn ScriptResolutionPort>) {
         self.resolution = port;
-    }
-
-    pub fn set_glyph_outlines(&mut self, port: Option<&'a mut dyn GlyphOutlinePort>) {
-        self.glyphs = port;
     }
 
     pub fn set_path_context(&mut self, context: impl Fn() -> AutomationPathContext + 'a) {
@@ -469,41 +426,7 @@ impl<'a> AutomationServiceRouter<'a> {
                 }
                 reply(out);
             }
-            HostService::TextOutline => {
-                let Some(glyphs) = self.glyphs.as_deref_mut() else {
-                    reply(HostServiceReply::unavailable());
-                    return;
-                };
-                if request.style.len() < 5 {
-                    reply(HostServiceReply::unavailable());
-                    return;
-                }
-                let parse_f64 =
-                    |i: usize| request.style[i].trim_start().parse::<f64>().unwrap_or(0.0);
-                let style = GlyphStyle {
-                    family: request.style[0].clone(),
-                    size: parse_f64(1),
-                    scale_x: parse_f64(2) * 100.0,
-                    scale_y: parse_f64(3) * 100.0,
-                    spacing: parse_f64(4),
-                    bold: integer(request, 0) != 0,
-                    italic: integer(request, 1) != 0,
-                    underline: integer(request, 2) != 0,
-                    strike_out: integer(request, 3) != 0,
-                };
-                let Some(outline) = glyphs.outline(&style, string(request, 0)) else {
-                    reply(HostServiceReply::unavailable());
-                    return;
-                };
-                let mut out = strings_reply(vec![outline.drawing]);
-                out.numbers = vec![
-                    outline.width,
-                    outline.height,
-                    outline.ascent,
-                    outline.descent,
-                ];
-                reply(out);
-            }
+            HostService::TextOutline => reply(HostServiceReply::unavailable()),
             HostService::ClipboardGet => match self.clipboard.as_deref() {
                 Some(clip) => reply(strings_reply(vec![clip.text()])),
                 None => reply(HostServiceReply::unavailable()),
@@ -744,23 +667,6 @@ impl<'a> AutomationServiceRouter<'a> {
                     reply(Some(arc));
                 }),
             );
-        }
-    }
-
-    pub fn withdraw(&mut self) {
-        let (withdraw_resolution, withdraw_picker) = {
-            let mut guard = self.state.borrow_mut();
-            guard.frames.clear();
-            (
-                guard.open_resolution.take().is_some(),
-                guard.open_picker.take().is_some(),
-            )
-        };
-        if withdraw_resolution && let Some(port) = self.resolution.as_deref_mut() {
-            port.withdraw();
-        }
-        if withdraw_picker && let Some(port) = self.picker.as_deref_mut() {
-            port.withdraw();
         }
     }
 }

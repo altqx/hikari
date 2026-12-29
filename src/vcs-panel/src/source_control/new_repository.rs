@@ -62,7 +62,6 @@ fn require_new_folder(folder: &Path) -> Result<(), VcsFailure> {
     Ok(())
 }
 
-/// `None` when `asked` is about a repository that is there.
 pub(super) fn settle_new_repository(
     asked: &AskedGit,
     cx: &App,
@@ -156,7 +155,6 @@ async fn clone(
     Ok(json!({ "repository": folder.to_string_lossy() }))
 }
 
-/// `None` when `asked` is about a repository that is there.
 pub(super) async fn make_new_repository(
     asked: &AskedGit,
     still_wanted: &StillWanted,

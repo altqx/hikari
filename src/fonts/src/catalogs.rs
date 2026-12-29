@@ -1,16 +1,9 @@
 use std::cmp::Ordering;
-use std::fs;
-use std::path::Path;
 use std::sync::Arc;
-
-use hikari_subtitle::{Document, LineFields, LinePayload, Record, SectionKind};
-
-use crate::collector::parse_tags_named;
 
 /// Character-by-character case lowering callback matching platform/legacy font-name comparison.
 pub type FontNameLower = Arc<dyn Fn(char) -> char + Send + Sync>;
 
-/// Default Unicode single-char lowercasing fallback.
 pub fn default_lower() -> FontNameLower {
     Arc::new(|c: char| c.to_lowercase().next().unwrap_or(c))
 }
@@ -32,14 +25,12 @@ impl Default for CatalogOrder {
     }
 }
 
-/// Single named font catalog and its ordered font family list.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Catalog {
     pub name: String,
     pub fonts: Vec<String>,
 }
 
-/// Per-catalog conflict resolution action when applying a loaded catalog file.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LoadAction {
     #[default]
@@ -49,7 +40,6 @@ pub enum LoadAction {
     Skip,
 }
 
-/// Per-catalog choice passed to [`FontCatalogs::apply`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LoadChoice {
     pub action: LoadAction,
@@ -64,7 +54,6 @@ pub enum RenameClash {
     Merge,
 }
 
-/// Compares two strings case-insensitively using `lower`, matching UTF-16 code unit length/order.
 pub fn compare_no_case(a: &str, b: &str, lower: &dyn Fn(char) -> char) -> Ordering {
     let mut ai = a.chars();
     let mut bi = b.chars();
@@ -84,12 +73,10 @@ pub fn compare_no_case(a: &str, b: &str, lower: &dyn Fn(char) -> char) -> Orderi
     }
 }
 
-/// Returns `true` when `a` and `b` are equal under `lower`.
 pub fn same_no_case(a: &str, b: &str, lower: &dyn Fn(char) -> char) -> bool {
     compare_no_case(a, b, lower) == Ordering::Equal
 }
 
-/// Returns the legacy rotating autosave filename `FontCatalogsAutosave<n>.txt`.
 pub fn font_catalogs_autosave_file(n: i32) -> String {
     format!("FontCatalogsAutosave{n}.txt")
 }
@@ -223,11 +210,6 @@ impl FontCatalogs {
         out
     }
 
-    pub fn load_text(&mut self, text: &str) {
-        let parsed = Self::parse(text);
-        self.load(&parsed);
-    }
-
     pub fn load(&mut self, catalogs: &[Catalog]) {
         for catalog in catalogs {
             self.add_catalog(&catalog.name);
@@ -288,15 +270,6 @@ impl FontCatalogs {
             out.push_str("}\r\n");
         }
         out
-    }
-
-    pub fn catalog_of(&self, font: &str) -> String {
-        for catalog in &self.catalogs {
-            if catalog.fonts.iter().any(|f| f == font) {
-                return catalog.name.clone();
-            }
-        }
-        String::new()
     }
 
     pub fn sorted_fonts(&mut self, catalog: &str) -> Option<&[String]> {
@@ -402,65 +375,6 @@ impl FontCatalogs {
             c.fonts.remove(pos);
         }
     }
-
-    /// Collects style font names and `\fn` override tags from `documents` into `catalog`.
-    pub fn collect<L>(&mut self, catalog: &str, clear: bool, documents: &[&Document<L>]) -> bool
-    where
-        L: LineFields + LinePayload + Clone,
-    {
-        let lower = Arc::clone(&self.lower);
-        let Some(c) = self.find_mut(catalog) else {
-            return false;
-        };
-        if clear {
-            c.fonts.clear();
-        }
-        let mut add = |font_name: String| {
-            if !c
-                .fonts
-                .iter()
-                .any(|existing| same_no_case(existing, &font_name, lower.as_ref()))
-            {
-                c.fonts.push(font_name);
-            }
-        };
-        for doc in documents {
-            for section in &doc.parts().sections {
-                if !matches!(section.kind, SectionKind::Styles | SectionKind::SsaStyles) {
-                    continue;
-                }
-                for record in section.records.iter() {
-                    if let Record::Style(style) = record
-                        && let Some(font_bytes) = style.fields.get(1)
-                    {
-                        let font_name = decode_trimmed_utf8(font_bytes);
-                        add(font_name);
-                    }
-                }
-            }
-            for line in doc.lines() {
-                let view = line.view();
-                if view.comment {
-                    continue;
-                }
-                let raw = if view.translation.is_empty() {
-                    view.text
-                } else {
-                    view.translation
-                };
-                let text = String::from_utf8_lossy(raw);
-                for tag in parse_tags_named(&text, &["p", "fn"]) {
-                    if tag.name == "p" || tag.name == "pvector" {
-                        break;
-                    }
-                    if tag.name == "fn" {
-                        add(tag.value);
-                    }
-                }
-            }
-        }
-        true
-    }
 }
 
 pub(crate) fn decode_trimmed_utf8(bytes: &[u8]) -> String {
@@ -526,22 +440,4 @@ pub fn decode_catalog_bytes(bytes: &[u8]) -> Option<String> {
         }
     };
     if text.is_empty() { None } else { Some(text) }
-}
-
-/// Reads and decodes a `FontCatalogs.txt` file from disk.
-pub fn read_font_catalog_file(path: &Path) -> Option<String> {
-    let bytes = fs::read(path).ok()?;
-    decode_catalog_bytes(&bytes)
-}
-
-/// Writes serialized font catalog bytes to disk, creating parent directories if needed.
-pub fn write_font_catalog_file(path: &Path, bytes: &str) -> bool {
-    if let Some(parent) = path.parent()
-        && !parent.as_os_str().is_empty()
-        && !parent.exists()
-        && fs::create_dir_all(parent).is_err()
-    {
-        return false;
-    }
-    fs::write(path, bytes.as_bytes()).is_ok()
 }

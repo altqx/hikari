@@ -25,16 +25,13 @@ use super::{
 
 const UNUSABLE_SUFFIX: &str = ".tab.unrestored";
 
-/// Each document tab's panel arrangement, except the shown tabs', which are the live ones.
 #[derive(Default)]
 pub(super) struct TabStore {
     stored: HashMap<DocumentId, Value>,
     not_kept: HashMap<DocumentId, Value>,
-    /// Tabs whose file may bring an arrangement once it has loaded.
     loading: HashSet<DocumentId>,
 }
 
-/// The tab one window shows and the arrangement on its way into that window.
 #[derive(Default)]
 pub(super) struct WindowTabs {
     showing: Option<DocumentId>,
@@ -71,7 +68,6 @@ fn preset_only(preset: &str) -> Value {
     json!({ "schema": QT_LAYOUT_SCHEMA, "preset": preset })
 }
 
-/// Starts to keep a layout per tab in `window`. `restoring` is the arrangement it is still loading.
 pub(super) fn open(
     shell: WindowId,
     dock: &Entity<DockWorkspace>,
@@ -157,7 +153,6 @@ fn take_loaded(cx: &mut App) -> Vec<DocumentId> {
     loaded.into_iter().filter(is_open).collect()
 }
 
-/// Puts the live arrangement of each tab that is no longer shown in the store.
 fn leave_tabs(cx: &mut App) {
     let workspace = cx.global::<WorkspaceHandle>().0.clone();
     for window in windows(cx) {
@@ -248,7 +243,6 @@ fn live_arrangement(window: WindowId, cx: &mut App) -> Option<Value> {
     serde_json::to_value(shown_envelope(window, cx)?).ok()
 }
 
-/// Keeps the arrangement of the tab that `window`, which is closing, shows.
 pub(super) fn keep_shown(window: WindowId, cx: &mut App) {
     let showing = panels(window, cx).and_then(|panels| panels.tabs.showing);
     if let Some((document, live)) = showing.zip(live_arrangement(window, cx)) {
@@ -256,7 +250,6 @@ pub(super) fn keep_shown(window: WindowId, cx: &mut App) {
     }
 }
 
-/// Gives the tabs that were to show `refused`, which `window` could not show, what it shows now.
 pub(super) fn replace_refused(window: WindowId, refused: &Value, cx: &mut App) {
     let shown = shown_envelope(window, cx).and_then(|shown| serde_json::to_value(shown).ok());
     let shown = shown.unwrap_or_else(|| preset_only(PRESET_EDITING));
@@ -346,7 +339,6 @@ fn window_of(document: DocumentId, cx: &App) -> Option<WindowId> {
         .window_of(document)
 }
 
-/// The panel arrangement of `document`'s tab, for the session and for tabs that change window.
 pub(crate) fn tab_layout(document: DocumentId, cx: &mut App) -> Option<Value> {
     let tabs = &cx.try_global::<ShellPanels>()?.tabs;
     if let Some(value) = tabs.not_kept.get(&document) {
@@ -358,8 +350,6 @@ pub(crate) fn tab_layout(document: DocumentId, cx: &mut App) -> Option<Value> {
     }
 }
 
-/// Gives `document`'s tab the arrangement `value`, as [`tab_layout`] or qt-final wrote it. One
-/// that can't be used is kept in a file and the tab, called `title` in the notice, shows Editing.
 pub(crate) fn set_tab_layout(
     document: DocumentId,
     value: &Value,
@@ -423,7 +413,6 @@ fn keep_in(folder: &Path, unusable: &[u8]) -> Option<PathBuf> {
     None
 }
 
-/// The value for the file's `Layout` line when "Keep the layout in the file" is on.
 pub(crate) fn layout_for_file(document: DocumentId, cx: &mut App) -> Option<Vec<u8>> {
     let window = document_settings_window(document, cx);
     let settings = cx.try_global::<SettingsHandle>()?.0.read(cx);
@@ -528,7 +517,7 @@ fn moved(value: &Value, by: Point<Pixels>) -> Value {
 #[cfg(test)]
 mod tests {
     use gpui_component::dock::{DockAreaState, PanelInfo, PanelState};
-    use hikari_dock::{FloatingWindowState, SavedWindowBounds};
+    use hikari_dock::{FloatingWindowState, SavedWindowBounds, SavedWindowMode};
 
     use super::super::ids;
     use super::super::saved::Arrangement;
@@ -549,7 +538,8 @@ mod tests {
             ..Default::default()
         };
         let mut envelope = WorkspaceEnvelope::new("Timing", showing(ids::GRID));
-        let bounds = |x, y| SavedWindowBounds::Windowed {
+        let bounds = |x, y| SavedWindowBounds {
+            mode: SavedWindowMode::Windowed,
             x,
             y,
             width: 300.0,

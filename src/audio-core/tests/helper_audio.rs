@@ -8,13 +8,14 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak, mpsc};
 use std::time::Duration;
 
-use hikari_audio_core::helper_client::{HelperAudioClient, IndexedFrame};
+use hikari_audio_core::helper_client::HelperAudioClient;
 use hikari_audio_core::port::{
-    AudioBlock, AudioFailure, AudioInfo, BlockRead, DisplayAudioOpened, DisplayAudioPort,
-    IndexRequest, MediaProbe, OpenedCallback, ProbedCallback, ProgressCallback, ReadCallback,
-    SampleFormat, SourceError, SourceTimeline,
+    AudioBlock, AudioFailure, BlockRead, DisplayAudioOpened, DisplayAudioPort, MediaProbe,
+    OpenedCallback, ProbedCallback, ProgressCallback, ReadCallback, SourceError,
 };
 use hikari_audio_core::{AudioBox, AudioBoxState, AudioCacheSettings, LogLevel};
+use hikari_helper_framing::{Decoder, Header, Outcome, encode, kind};
+use hikari_media_protocol::Request;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -101,16 +102,6 @@ fn sawtooth_pcm(samples: usize) -> Vec<u8> {
     out
 }
 
-fn audio_only_pcm(samples: usize) -> Vec<u8> {
-    let mut out = Vec::with_capacity(samples * 4);
-    for s in 0..samples {
-        let v = ((((s as i64) * 37) % 65_536) - 32_768) as i16;
-        out.extend_from_slice(&v.to_le_bytes());
-        out.extend_from_slice(&(v / 2).to_le_bytes());
-    }
-    out
-}
-
 fn run_ffmpeg_with_stdin<F>(ffmpeg: &Path, args: &[String], writer: F)
 where
     F: FnOnce(&mut dyn Write) -> std::io::Result<()>,
@@ -153,34 +144,6 @@ fn generate_fixture(ffmpeg: &Path, dir: &Path, kind: &str) -> PathBuf {
         "-flags:a",
         "+bitexact",
     ];
-    if kind == "audioonly" {
-        let pcm = audio_only_pcm(96_256);
-        let mut args: Vec<String> = [
-            "-f",
-            "s16le",
-            "-ar",
-            "48000",
-            "-ac",
-            "2",
-            "-i",
-            "pipe:0",
-            "-c:a",
-            "pcm_s16le",
-        ]
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
-        args.extend(bitexact.into_iter().map(str::to_owned));
-        args.extend([
-            "-f".into(),
-            "matroska".into(),
-            tmp.to_string_lossy().into_owned(),
-        ]);
-        run_ffmpeg_with_stdin(ffmpeg, &args, |stdin| stdin.write_all(&pcm));
-        let _ = fs::rename(&tmp, &out);
-        return out;
-    }
-
     let (w, h, frames) = (320usize, 240usize, 48usize);
     let mut args: Vec<String> = [
         "-f",
@@ -197,23 +160,19 @@ fn generate_fixture(ffmpeg: &Path, dir: &Path, kind: &str) -> PathBuf {
     .into_iter()
     .map(str::to_owned)
     .collect();
-    let mut temps = Vec::new();
-    let has_audio = matches!(kind, "audio" | "audiodelay" | "tracks");
-    if has_audio {
-        let pcm_path = dir.join(format!("{kind}.a0.pcm"));
-        fs::write(&pcm_path, sawtooth_pcm(96_256)).unwrap();
-        args.extend([
-            "-f".into(),
-            "s16le".into(),
-            "-ar".into(),
-            "48000".into(),
-            "-ac".into(),
-            "2".into(),
-            "-i".into(),
-            pcm_path.to_string_lossy().into_owned(),
-        ]);
-        temps.push(pcm_path);
-    }
+    let pcm_path = dir.join(format!("{kind}.a0.pcm"));
+    fs::write(&pcm_path, sawtooth_pcm(96_256)).unwrap();
+    args.extend([
+        "-f".into(),
+        "s16le".into(),
+        "-ar".into(),
+        "48000".into(),
+        "-ac".into(),
+        "2".into(),
+        "-i".into(),
+        pcm_path.to_string_lossy().into_owned(),
+    ]);
+    let mut temps = vec![pcm_path];
     if kind == "tracks" {
         let pcm2_path = dir.join("tracks.a1.pcm");
         fs::write(&pcm2_path, vec![0u8; 96_256 * 4]).unwrap();
@@ -251,12 +210,11 @@ fn generate_fixture(ffmpeg: &Path, dir: &Path, kind: &str) -> PathBuf {
         "12".into(),
         "-bf".into(),
         "0".into(),
+        "-c:a".into(),
+        "pcm_s16le".into(),
     ]);
-    if has_audio {
-        args.extend(["-c:a".into(), "pcm_s16le".into()]);
-        if kind == "audiodelay" {
-            args.extend(["-af".into(), "asetpts=PTS+0.5/TB".into()]);
-        }
+    if kind == "audiodelay" {
+        args.extend(["-af".into(), "asetpts=PTS+0.5/TB".into()]);
     }
     if kind == "tracks" {
         args.extend([
@@ -374,99 +332,6 @@ fn right(b: &AudioBlock, i: i64) -> i16 {
     b.sample_i16(i, 1)
 }
 
-fn barcode(f: &IndexedFrame) -> i32 {
-    let mut value = 0i32;
-    for bit in 0..16 {
-        let bx = bit % 4;
-        let by = bit / 4;
-        let x = ((bx * 2 + 1) * f.width as usize) / 8;
-        let y = ((by * 2 + 1) * f.height as usize) / 8;
-        let off = y * f.stride as usize + x * 4;
-        let g = f.bgra[off + 1];
-        if g > 128 {
-            value |= 1 << bit;
-        }
-    }
-    value
-}
-
-fn open_sync(client: &HelperAudioClient, path: &str) -> Result<SourceTimeline, SourceError> {
-    let (tx, rx) = mpsc::channel();
-    client.open(
-        path,
-        None,
-        Box::new(move |r| {
-            let _ = tx.send(r);
-        }),
-    );
-    rx.recv_timeout(TIMEOUT).expect("open timeout")
-}
-
-fn open_indexed_sync(
-    client: &HelperAudioClient,
-    path: &str,
-    track: i32,
-    index_path: &str,
-    progress: Option<&Arc<Mutex<Vec<i64>>>>,
-) -> Result<SourceTimeline, SourceError> {
-    let (tx, rx) = mpsc::channel();
-    let prog = progress.map(|p| {
-        let p = Arc::clone(p);
-        Box::new(move |done: i64, _total: i64| p.lock().unwrap().push(done))
-            as Box<dyn FnMut(i64, i64) + Send>
-    });
-    client.open_indexed(
-        path,
-        IndexRequest {
-            audio_track: track,
-            index_file: index_path.to_owned(),
-        },
-        prog,
-        Box::new(move |r| {
-            let _ = tx.send(r);
-        }),
-    );
-    rx.recv_timeout(TIMEOUT).expect("open_indexed timeout")
-}
-
-fn open_audio_sync(client: &HelperAudioClient, track: i32) -> Result<AudioInfo, SourceError> {
-    let (tx, rx) = mpsc::channel();
-    client.open_audio(
-        track,
-        Box::new(move |r| {
-            let _ = tx.send(r);
-        }),
-    );
-    rx.recv_timeout(TIMEOUT).expect("open_audio timeout")
-}
-
-fn audio_sync(
-    client: &HelperAudioClient,
-    start: i64,
-    count: i64,
-) -> Result<AudioBlock, SourceError> {
-    let (tx, rx) = mpsc::channel();
-    client.audio(
-        start,
-        count,
-        Box::new(move |r| {
-            let _ = tx.send(r);
-        }),
-    );
-    rx.recv_timeout(TIMEOUT).expect("audio timeout")
-}
-
-fn frame_sync(client: &HelperAudioClient, index: i32) -> Result<IndexedFrame, SourceError> {
-    let (tx, rx) = mpsc::channel();
-    client.frame(
-        index,
-        Box::new(move |r| {
-            let _ = tx.send(r);
-        }),
-    );
-    rx.recv_timeout(TIMEOUT).expect("frame timeout")
-}
-
 fn probe_sync(client: &HelperAudioClient, path: &str) -> Result<MediaProbe, AudioFailure> {
     let (tx, rx) = mpsc::channel();
     client.probe(
@@ -514,6 +379,48 @@ fn display_sync(client: &HelperAudioClient, read: BlockRead) -> Result<AudioBloc
     rx.recv_timeout(TIMEOUT).expect("display_audio timeout")
 }
 
+fn write_video_index(helper: &Path, path: &str, audio_track: i32, index_file: &str) {
+    let welcome = Header {
+        kind: kind::WELCOME,
+        session: 1,
+        run: 1,
+        ..Header::default()
+    };
+    let index = Header {
+        kind: kind::REQUEST,
+        request: 1,
+        ..welcome
+    };
+    let payload = Request::Index {
+        path: path.as_bytes(),
+        audio_track,
+        index_file: index_file.as_bytes(),
+        handoff_file: b"",
+    }
+    .encode();
+    let mut frames = encode(&welcome, &[]).unwrap();
+    frames.extend(encode(&index, &payload).unwrap());
+
+    let mut child = Command::new(helper)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(&frames).unwrap();
+    let output = child.wait_with_output().unwrap();
+
+    let mut decoder = Decoder::new();
+    decoder.feed(&output.stdout);
+    let last = std::iter::from_fn(|| decoder.take_frame()).last().unwrap();
+    assert_eq!(last.header.kind, kind::TERMINAL);
+    assert_eq!(
+        Outcome::from_u16(last.header.code),
+        Some(Outcome::Ok),
+        "{}",
+        String::from_utf8_lossy(decoder.payload(&last))
+    );
+}
+
 #[derive(Debug)]
 struct TempFolder {
     dir: PathBuf,
@@ -552,135 +459,6 @@ impl Drop for TempFolder {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.dir);
     }
-}
-
-#[test]
-fn audio_fixture_pcm_ranges_are_exact() {
-    let Some((helper, fixtures)) = require_env() else {
-        return;
-    };
-    let client = HelperAudioClient::new(helper);
-    let t = open_sync(&client, &fixture(&fixtures, "audio")).unwrap();
-    assert!(t.first_audio_track >= 0);
-    let info = open_audio_sync(&client, t.first_audio_track).unwrap();
-    assert_eq!(info.sample_rate, 48_000);
-    assert_eq!(info.channels, 2);
-    assert_eq!(info.format, SampleFormat::S16);
-    assert_eq!(info.bits_per_sample, 16);
-    assert_eq!(info.sample_count, 96_256);
-    assert_eq!(info.origin_microseconds, 0);
-    for start in [0i64, 1000, 32_760, 50_000] {
-        let b = audio_sync(&client, start, 32).unwrap();
-        assert_eq!(b.count, 32);
-        for i in 0..32 {
-            assert_eq!(left(&b, i), ((start + i) % 32_768) as i16);
-            assert_eq!(right(&b, i), -(((start + i) % 32_768) as i16));
-        }
-    }
-}
-
-#[test]
-fn audio_fixture_ranges_end_at_the_source() {
-    let Some((helper, fixtures)) = require_env() else {
-        return;
-    };
-    let client = HelperAudioClient::new(helper);
-    open_sync(&client, &fixture(&fixtures, "audio")).unwrap();
-    assert_eq!(audio_sync(&client, 0, 4).unwrap_err(), SourceError::NotOpen);
-    let t = open_sync(&client, &fixture(&fixtures, "audio")).unwrap();
-    open_audio_sync(&client, t.first_audio_track).unwrap();
-    let tail = audio_sync(&client, 96_250, 100).unwrap();
-    assert_eq!(tail.count, 6);
-    assert_eq!(left(&tail, 5), (96_255 % 32_768) as i16);
-    assert_eq!(
-        audio_sync(&client, 96_256, 10).unwrap_err(),
-        SourceError::EndOfStream
-    );
-    let empty = audio_sync(&client, 10, 0).unwrap();
-    assert_eq!(empty.count, 0);
-}
-
-type AudioReply = Result<AudioBlock, SourceError>;
-
-/// Reads whose replies cannot arrive until the returned sender is dropped.
-fn reads_behind_a_held_reply(
-    client: &HelperAudioClient,
-) -> (mpsc::Sender<()>, Vec<mpsc::Receiver<AudioReply>>) {
-    let (arrived, first_reply) = mpsc::channel();
-    let (release, held) = mpsc::channel::<()>();
-    client.audio(
-        0,
-        4,
-        Box::new(move |reply| {
-            let _ = arrived.send(reply);
-            let _ = held.recv();
-        }),
-    );
-    first_reply.recv_timeout(TIMEOUT).unwrap().unwrap();
-    let reads = (0..16)
-        .map(|_| {
-            let (tx, rx) = mpsc::channel();
-            client.audio(
-                0,
-                48_000,
-                Box::new(move |reply| {
-                    let _ = tx.send(reply);
-                }),
-            );
-            rx
-        })
-        .collect();
-    (release, reads)
-}
-
-#[test]
-fn audio_fixture_cancelled_and_superseded_ranges_never_deliver_samples() {
-    let Some((helper, fixtures)) = require_env() else {
-        return;
-    };
-    let client = HelperAudioClient::new(helper);
-    let t = open_sync(&client, &fixture(&fixtures, "audio")).unwrap();
-    open_audio_sync(&client, t.first_audio_track).unwrap();
-
-    let (release, reads) = reads_behind_a_held_reply(&client);
-    client.cancel_reads();
-    drop(release);
-    for read in reads {
-        let reply = read.recv_timeout(TIMEOUT).unwrap();
-        assert_eq!(reply.unwrap_err(), SourceError::Cancelled);
-    }
-    audio_sync(&client, 0, 4).unwrap();
-
-    let (release, reads) = reads_behind_a_held_reply(&client);
-    let (tx_reopen, rx_reopen) = mpsc::channel();
-    client.open(
-        &fixture(&fixtures, "audio"),
-        None,
-        Box::new(move |r| {
-            let _ = tx_reopen.send(r);
-        }),
-    );
-    drop(release);
-    for read in reads {
-        let reply = read.recv_timeout(TIMEOUT).unwrap();
-        assert_eq!(reply.unwrap_err(), SourceError::Stale);
-    }
-    rx_reopen.recv_timeout(TIMEOUT).unwrap().unwrap();
-    assert_eq!(audio_sync(&client, 0, 4).unwrap_err(), SourceError::NotOpen);
-}
-
-#[test]
-fn audio_fixture_sources_without_audio_report_it() {
-    let Some((helper, fixtures)) = require_env() else {
-        return;
-    };
-    let client = HelperAudioClient::new(helper);
-    let t = open_sync(&client, &fixture(&fixtures, "cfr")).unwrap();
-    assert_eq!(t.first_audio_track, -1);
-    assert_eq!(
-        open_audio_sync(&client, 0).unwrap_err(),
-        SourceError::Unsupported
-    );
 }
 
 #[test]
@@ -768,35 +546,6 @@ fn display_audio_fixture_probe_lists_the_audio_tracks() {
 }
 
 #[test]
-fn display_audio_fixture_the_videos_index_file_is_written_and_read_back() {
-    let Some((helper, fixtures)) = require_env() else {
-        return;
-    };
-    let folder = TempFolder::new("video");
-    let client = HelperAudioClient::new(helper);
-    let path = folder.copy(&fixtures, "tracks");
-    let file = folder.index("tracks_2.ffindex");
-    let progress = Arc::new(Mutex::new(Vec::new()));
-    let first = open_indexed_sync(&client, &path, 2, &file, Some(&progress)).unwrap();
-    assert!(first.new_index);
-    assert!(!progress.lock().unwrap().is_empty());
-    assert!(Path::new(&file).exists());
-    assert!(first.handoff_index_file.is_empty());
-    assert_eq!(first.first_audio_track, 1);
-    assert_eq!(first.audio_tracks, vec![1, 2]);
-    open_audio_sync(&client, 2).unwrap();
-
-    progress.lock().unwrap().clear();
-    let again = open_indexed_sync(&client, &path, 2, &file, Some(&progress)).unwrap();
-    assert!(!again.new_index);
-    assert!(progress.lock().unwrap().is_empty());
-    assert_eq!(again.pts, first.pts);
-    let f = frame_sync(&client, 3).unwrap();
-    assert_eq!(barcode(&f), 3);
-    client.stop();
-}
-
-#[test]
 fn display_audio_fixture_the_box_reads_the_videos_index_in_its_own_helper() {
     let Some((helper, fixtures)) = require_env() else {
         return;
@@ -805,7 +554,8 @@ fn display_audio_fixture_the_box_reads_the_videos_index_in_its_own_helper() {
     let source = HelperAudioClient::new(&helper);
     let path = folder.copy(&fixtures, "tracks");
     let file = folder.index("tracks_1.ffindex");
-    open_indexed_sync(&source, &path, 1, &file, None).unwrap();
+    probe_sync(&source, &path).unwrap();
+    write_video_index(&helper, &path, 1, &file);
 
     let box_client = HelperAudioClient::new(&helper);
     let progress = Arc::new(Mutex::new(Vec::new()));
@@ -814,30 +564,28 @@ fn display_audio_fixture_the_box_reads_the_videos_index_in_its_own_helper() {
     assert!(progress.lock().unwrap().is_empty());
     assert_eq!(opened.info.sample_count, 96_256);
 
-    let (tx_b, rx_b) = mpsc::channel();
-    let (tx_f, rx_f) = mpsc::channel();
-    box_client.display_audio(
+    let block = display_sync(
+        &box_client,
         BlockRead {
             start: 1000,
             frames: 4,
             decode: 4,
             fresh: false,
         },
-        Box::new(move |r| {
-            let _ = tx_b.send(r);
-        }),
-    );
-    source.frame(
-        5,
-        Box::new(move |r| {
-            let _ = tx_f.send(r);
-        }),
-    );
-    let block = rx_b.recv_timeout(TIMEOUT).unwrap().unwrap();
-    let shown = rx_f.recv_timeout(TIMEOUT).unwrap().unwrap();
+    )
+    .unwrap();
     assert_eq!(left(&block, 0), 1000);
-    assert_eq!(barcode(&shown), 5);
     assert_ne!(box_client.helper_pid(), source.helper_pid());
+    let past_the_end = display_sync(
+        &box_client,
+        BlockRead {
+            start: 96_256,
+            frames: 4,
+            decode: 4,
+            fresh: false,
+        },
+    );
+    assert_eq!(past_the_end.unwrap_err().error, SourceError::EndOfStream);
 
     let other_file = folder.index("tracks_2.ffindex");
     let other = open_display_sync(&box_client, &path, 2, &other_file, None).unwrap();

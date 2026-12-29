@@ -58,8 +58,6 @@ time-shift-shift = Dịch chuyển
 
 time-shift-apply = Áp dụng
 
-time-shift-apply-to-line-s = Áp dụng cho { $count } dòng
-
 time-shift-shift-line-s = Dịch chuyển { $count } dòng
 
 time-shift-no-line-changes = Không có dòng nào thay đổi
@@ -146,15 +144,7 @@ time-shift-after = sau
 
 time-shift-start-within = Đầu dòng trong phạm vi
 
-time-shift-start-within-before = Đầu dòng trong phạm vi, trước
-
-time-shift-start-within-after = Đầu dòng trong phạm vi, sau
-
 time-shift-end-within = Cuối dòng trong phạm vi
-
-time-shift-end-within-before = Cuối dòng trong phạm vi, trước
-
-time-shift-end-within-after = Cuối dòng trong phạm vi, sau
 
 time-shift-needs-keyframes = Cần có khung hình chính.
 

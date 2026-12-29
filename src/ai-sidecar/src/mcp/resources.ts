@@ -29,8 +29,6 @@ export interface ResourceContents {
     _meta?: Record<string, unknown>;
 }
 
-export type ClipResolver = (id: string) => Promise<ResourceContents | undefined> | ResourceContents | undefined;
-
 type DocPart = "lines" | "styles" | "info" | "hss" | "blocks" | "diagnostics" | "selection";
 
 const kJson = "application/json";
@@ -38,8 +36,7 @@ const kMarkdown = "text/markdown";
 const kRoot = "hikari://documents";
 const kClipsRoot = "hikari://clips";
 const kPageSize = 5000;
-const kClipIdPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
-const kStrictClipIdPattern = /^[a-z0-9][a-z0-9_-]{7,31}$/;
+const kClipIdPattern = /^[a-z0-9][a-z0-9_-]{7,31}$/;
 
 function sniffClipMimeType(base64Data: string | undefined): string | undefined {
     if (!base64Data)
@@ -199,10 +196,7 @@ function parseOptionalInt(raw: string | null, name: string, min: number): number
 
 /** Open Documents, live workspace state, and authoritative hikari://spec/* reference docs over MCP. */
 export class Resources {
-    constructor(
-        private readonly api: HikariCalls,
-        private readonly clipResolver?: ClipResolver,
-    ) {}
+    constructor(private readonly api: HikariCalls) {}
 
     async list(): Promise<{ resources: Resource[] }> {
         const listed = await this.api.call("documents.list");
@@ -222,15 +216,8 @@ export class Resources {
                     title: `${title}: ${partTitle}`, description, mimeType: kJson });
         }
         resources.push(...kStaticWorkspaceResources);
-        for (const spec of kSpecDocs) {
-            resources.push({
-                uri: spec.uri,
-                name: spec.name,
-                title: spec.title,
-                description: spec.description,
-                mimeType: spec.mimeType,
-            });
-        }
+        for (const { topic, text, ...resource } of kSpecDocs)
+            resources.push(resource);
         try {
             const clips = await this.api.call("clips.list");
             for (const clip of clips?.clips ?? []) {
@@ -301,16 +288,7 @@ export class Resources {
         const clipMatch = /^hikari:\/\/clips\/(.+)$/.exec(uri);
         if (clipMatch) {
             const id = clipMatch[1]!;
-            if (this.clipResolver) {
-                if (!kClipIdPattern.test(id) || id.includes(".."))
-                    throw notFound(uri);
-                const clip = await this.clipResolver(id);
-                if (!clip)
-                    throw notFound(uri);
-                const mimeType = resolveClipMimeType(clip.mimeType, clip.blob);
-                return { contents: [{ ...clip, uri, mimeType }] };
-            }
-            if (!kStrictClipIdPattern.test(id))
+            if (!kClipIdPattern.test(id))
                 throw notFound(uri);
             try {
                 const clip = await this.api.call("clips.read", { clipId: id });
@@ -327,14 +305,10 @@ export class Resources {
             }
         }
 
-        if (uri === "hikari://document/hss")
-            return this.jsonResult(uri, await this.hssInspect(undefined, uri));
         if (uri === "hikari://nodes/catalogue")
             return this.jsonResult(uri, await this.nodesCatalogue());
         if (uri === "hikari://media/active")
             return this.jsonResult(uri, await this.mediaActive());
-        if (uri === "hikari://fonts/active")
-            return this.jsonResult(uri, await this.fontsActive(uri));
         if (uri === "hikari://app/commands")
             return this.jsonResult(uri, await this.api.call("commands.list", {}));
         if (uri === "hikari://app/panels")
@@ -344,16 +318,20 @@ export class Resources {
         const baseUri = queryIdx >= 0 ? uri.slice(0, queryIdx) : uri;
         const queryString = queryIdx >= 0 ? uri.slice(queryIdx + 1) : "";
 
-        const match = /^hikari:\/\/documents(?:\/(\d{1,15})(?:\/(lines|styles|info|hss|blocks|diagnostics|selection))?)?$/.exec(baseUri);
-        if (!match)
-            throw notFound(uri);
-        const document = match[1] === undefined ? undefined : Number(match[1]);
-        const part = match[2] as DocPart | undefined;
-        if (queryIdx >= 0 && part !== "lines")
-            throw notFound(uri);
         try {
-            const value = await this.documentValue(document, part, queryString, uri);
-            return this.jsonResult(uri, value);
+            if (uri === "hikari://document/hss")
+                return this.jsonResult(uri, await this.hssInspect(undefined, uri));
+            if (uri === "hikari://fonts/active")
+                return this.jsonResult(uri, await this.fontsActive());
+
+            const match = /^hikari:\/\/documents(?:\/(\d{1,15})(?:\/(lines|styles|info|hss|blocks|diagnostics|selection))?)?$/.exec(baseUri);
+            if (!match)
+                throw notFound(uri);
+            const document = match[1] === undefined ? undefined : Number(match[1]);
+            const part = match[2] as DocPart | undefined;
+            if (queryIdx >= 0 && part !== "lines")
+                throw notFound(uri);
+            return this.jsonResult(uri, await this.documentValue(document, part, queryString, uri));
         } catch (error) {
             if (isHa1NotFound(error))
                 throw notFound(uri);
@@ -387,54 +365,40 @@ export class Resources {
             if (res !== undefined)
                 return res;
         } catch (error) {
-            if (isHa1NotFound(error))
-                throw notFound(uri);
             if (!isHa1MissingOp(error))
                 throw error;
         }
-        try {
-            const doc = await this.api.call("documents.get", params);
-            if (!isObject(doc))
-                throw notFound(uri);
-            const blocksRes = await this.api.call("blocks.list", params).catch((error) => {
-                if (isHa1NotFound(error))
-                    throw notFound(uri);
-                if (isHa1MissingOp(error))
-                    return { blocks: [] };
-                throw error;
-            });
-            const problemsRes = await this.api.call("problems.list", params).catch((error) => {
-                if (isHa1NotFound(error))
-                    throw notFound(uri);
-                if (isHa1MissingOp(error))
-                    return { problems: [] };
-                throw error;
-            });
-            return {
-                document: doc.document,
-                revision: doc.revision,
-                isHss: doc.format === "hss",
-                source: null,
-                blocks: blocksRes?.blocks ?? [],
-                diagnostics: (problemsRes?.problems ?? []).map((p) => ({
-                    severity: p.severity === "error" ? "error" : "warning",
-                    kind: p.source?.kind ?? "problem",
-                    message: p.message,
-                })),
-            };
-        } catch (error) {
-            if (isHa1NotFound(error))
-                throw notFound(uri);
+        const doc = await this.api.call("documents.get", params);
+        if (!isObject(doc))
+            throw notFound(uri);
+        const blocksRes = await this.api.call("blocks.list", params).catch((error) => {
+            if (isHa1MissingOp(error))
+                return { blocks: [] };
             throw error;
-        }
+        });
+        const problemsRes = await this.api.call("problems.list", params).catch((error) => {
+            if (isHa1MissingOp(error))
+                return { problems: [] };
+            throw error;
+        });
+        return {
+            document: doc.document,
+            revision: doc.revision,
+            isHss: doc.format === "hss",
+            source: null,
+            blocks: blocksRes?.blocks ?? [],
+            diagnostics: (problemsRes?.problems ?? []).map((p) => ({
+                severity: p.severity === "error" ? "error" : "warning",
+                kind: p.source?.kind ?? "problem",
+                message: p.message,
+            })),
+        };
     }
 
-    private async problemsList(document: number, uri: string): Promise<{ revision?: number; problems?: unknown[] }> {
+    private async problemsList(document: number): Promise<{ revision?: number; problems?: unknown[] }> {
         try {
             return await this.api.call("problems.list", { document }) ?? { revision: undefined, problems: [] };
         } catch (error) {
-            if (isHa1NotFound(error))
-                throw notFound(uri);
             if (isHa1MissingOp(error))
                 return { revision: undefined, problems: [] };
             throw error;
@@ -444,7 +408,7 @@ export class Resources {
     private async diagnostics(document: number, uri: string): Promise<unknown> {
         const [hss, problems] = await Promise.all([
             this.hssInspect(document, uri),
-            this.problemsList(document, uri),
+            this.problemsList(document),
         ]);
         const hssObj = isObject(hss) ? hss : undefined;
         return {
@@ -499,39 +463,26 @@ export class Resources {
         };
     }
 
-    private async fontsActive(uri: string): Promise<unknown> {
+    private async fontsActive(): Promise<unknown> {
         try {
             const audit = await this.api.call("fonts.audit", {});
             if (audit !== undefined)
                 return audit;
         } catch (error) {
-            if (isHa1NotFound(error))
-                throw notFound(uri);
             if (!isHa1MissingOp(error))
                 throw error;
         }
-        let doc: Awaited<ReturnType<HikariCalls["call"]>> | undefined;
-        try {
-            doc = await this.api.call("documents.get", {});
-        } catch (error) {
-            if (isHa1NotFound(error))
-                throw notFound(uri);
-            throw error;
-        }
+        const doc = await this.api.call("documents.get", {});
         const document = isObject(doc) && typeof doc.document === "number" ? doc.document : undefined;
         const params = document === undefined ? {} : { document };
         const [stylesRes, linesRes, hssRes] = await Promise.all([
             this.api.call("styles.list", params),
             this.api.call("lines.list", { ...params, limit: kPageSize }).catch((error) => {
-                if (isHa1NotFound(error))
-                    throw notFound(uri);
                 if (isHa1MissingOp(error))
                     return { lines: [] };
                 throw error;
             }),
             this.api.call("hss.inspect", params).catch((error) => {
-                if (isHa1NotFound(error))
-                    throw notFound(uri);
                 if (isHa1MissingOp(error))
                     return undefined;
                 throw error;

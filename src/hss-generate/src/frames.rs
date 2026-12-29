@@ -27,8 +27,6 @@ pub fn frames_animations(items: &[ExtraItem]) -> Result<FrameAnimations, Generat
     animations.ok_or_else(|| GeneratorFailure::Field(ANIMATIONS.to_owned()))
 }
 
-/// The frame times around a Line, as the frame tools take them. `None` when it has too many
-/// frames, or ends later than those tools can count.
 fn timebase(times: &FrameTimes, start_ms: i64, end_ms: i64) -> Option<LegacyTimebase> {
     if i32::try_from(end_ms).is_err() {
         return None;

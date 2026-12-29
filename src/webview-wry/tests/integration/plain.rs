@@ -6,7 +6,6 @@ use raw_window_handle::{RawWindowHandle, WindowHandle};
 use std::borrow::Cow;
 use wry::{WebContext, WebView, WebViewBuilder};
 
-/// Opens a panel's page as wry does by default.
 #[derive(Default)]
 pub struct PlainBackend {
     limits: LimitsProof,
@@ -89,10 +88,6 @@ impl WebViewHandle for PlainView {
         Ok(())
     }
 
-    fn set_visible(&mut self, _visible: bool) -> Result<(), String> {
-        Ok(())
-    }
-
     fn park_offscreen(&mut self, _rect: LogicalRect) -> Result<(), String> {
         Ok(())
     }
@@ -106,10 +101,6 @@ impl WebViewHandle for PlainView {
     }
 
     fn evaluate_script(&self, _js: &str) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn load_url(&self, _url: &str) -> Result<(), String> {
         Ok(())
     }
 

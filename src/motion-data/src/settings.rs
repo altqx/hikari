@@ -1,12 +1,6 @@
-use hikari_document::DocumentSession;
-use hikari_settings::{SetError, Settings, SettingsStorage, ids};
 use serde_json::{Map, Value, json};
 
-use crate::motion_data::{
-    ExtendFailure, FrameTimes, LineVisible, MotionFollow, MotionOptions, SeriesFits,
-    extend_tracked_lines,
-};
-use crate::motion_fit::ExtendAt;
+use crate::motion_data::{MotionFollow, MotionOptions};
 
 const MAX_SETTINGS_JSON_BYTES: usize = 64 * 1024;
 const MIN_EXTEND_FRAMES: i32 = 1;
@@ -33,14 +27,6 @@ impl Default for ExtendTrackingOptions {
 }
 
 impl ExtendTrackingOptions {
-    pub fn extend_at(self) -> ExtendAt {
-        if self.after {
-            ExtendAt::End
-        } else {
-            ExtendAt::Start
-        }
-    }
-
     pub fn from_json(raw: &str) -> Self {
         let mut out = Self::default();
         if raw.is_empty() || raw.len() > MAX_SETTINGS_JSON_BYTES {
@@ -71,41 +57,6 @@ impl ExtendTrackingOptions {
         })
         .to_string()
     }
-
-    pub fn from_settings<S: SettingsStorage>(settings: &Settings<S>) -> Self {
-        Self::from_json(&settings.text(ids::TRACKING_EXTEND_OPTIONS))
-    }
-
-    pub fn save_to_settings<S: SettingsStorage>(
-        self,
-        settings: &mut Settings<S>,
-    ) -> Result<(), SetError> {
-        settings.set(ids::TRACKING_EXTEND_OPTIONS, self.to_json())
-    }
-}
-
-/// Runs [`extend_tracked_lines`] with `options` and persists them to `tracking.extendOptions` on success.
-pub fn extend_tracked_lines_with_settings<S: SettingsStorage>(
-    session: &mut DocumentSession,
-    settings: &mut Settings<S>,
-    times: &FrameTimes,
-    options: ExtendTrackingOptions,
-    visible: LineVisible<'_>,
-) -> Result<SeriesFits, ExtendFailure> {
-    let clamped = ExtendTrackingOptions {
-        frames: options.frames.clamp(MIN_EXTEND_FRAMES, MAX_EXTEND_FRAMES),
-        ..options
-    };
-    let fits = extend_tracked_lines(
-        session,
-        times,
-        clamped.frames,
-        clamped.extend_at(),
-        clamped.origin,
-        visible,
-    )?;
-    let _ = clamped.save_to_settings(settings);
-    Ok(fits)
 }
 
 /// Remembered Apply Motion Data dialog options, persisted in `tracking.motionOptions`.
@@ -232,17 +183,6 @@ impl MotionSettings {
         .to_string()
     }
 
-    pub fn from_settings<S: SettingsStorage>(settings: &Settings<S>) -> Self {
-        Self::from_json(&settings.text(ids::TRACKING_MOTION_OPTIONS))
-    }
-
-    pub fn save_to_settings<S: SettingsStorage>(
-        self,
-        settings: &mut Settings<S>,
-    ) -> Result<(), SetError> {
-        settings.set(ids::TRACKING_MOTION_OPTIONS, self.to_json())
-    }
-
     /// These settings with everything `options` holds.
     pub fn with_motion_options(self, options: &MotionOptions) -> Self {
         let follow = &options.main;
@@ -300,13 +240,11 @@ impl MotionSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hikari_settings::MemoryStorage;
 
     #[test]
-    fn extend_options_roundtrips_through_settings_and_clamps_bounds() {
-        let mut settings = Settings::new(MemoryStorage::default());
+    fn extend_options_roundtrips_through_json_and_clamps_bounds() {
         assert_eq!(
-            ExtendTrackingOptions::from_settings(&settings),
+            ExtendTrackingOptions::from_json(""),
             ExtendTrackingOptions::default()
         );
 
@@ -315,9 +253,7 @@ mod tests {
             after: true,
             origin: false,
         };
-        custom.save_to_settings(&mut settings).unwrap();
-        assert_eq!(ExtendTrackingOptions::from_settings(&settings), custom);
-        assert_eq!(custom.extend_at(), ExtendAt::End);
+        assert_eq!(ExtendTrackingOptions::from_json(&custom.to_json()), custom);
 
         let clamped_low = ExtendTrackingOptions::from_json(r#"{"frames": -5, "origin": false}"#);
         assert_eq!(clamped_low.frames, 1);
@@ -341,12 +277,8 @@ mod tests {
     }
 
     #[test]
-    fn motion_settings_roundtrips_through_settings_and_converts_to_motion_options() {
-        let mut settings = Settings::new(MemoryStorage::default());
-        assert_eq!(
-            MotionSettings::from_settings(&settings),
-            MotionSettings::default()
-        );
+    fn motion_settings_roundtrips_through_json_and_converts_to_motion_options() {
+        assert_eq!(MotionSettings::from_json(""), MotionSettings::default());
 
         let custom = MotionSettings {
             x: false,
@@ -368,8 +300,7 @@ mod tests {
             linear: true,
             extrapolate: true,
         };
-        custom.save_to_settings(&mut settings).unwrap();
-        let loaded = MotionSettings::from_settings(&settings);
+        let loaded = MotionSettings::from_json(&custom.to_json());
         assert_eq!(loaded, custom);
 
         let opts = loaded.to_motion_options(7);

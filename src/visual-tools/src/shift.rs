@@ -367,46 +367,6 @@ impl PositionShifterTool {
         &self.elems
     }
 
-    pub const fn num_elem(&self) -> i32 {
-        self.num_elem
-    }
-
-    pub const fn selected_tags(&self) -> i32 {
-        self.selected_tags
-    }
-
-    pub const fn from(&self) -> PointF {
-        self.from
-    }
-
-    pub fn drawing_pos(&self) -> PointF {
-        self.drawing_pos.get()
-    }
-
-    pub const fn drawing_original_pos(&self) -> PointF {
-        self.drawing_original_pos
-    }
-
-    pub const fn drawing_scale(&self) -> PointF {
-        self.drawing_scale
-    }
-
-    pub const fn scale(&self) -> PointF {
-        self.scale
-    }
-
-    pub const fn before_move(&self) -> PointF {
-        self.before_move
-    }
-
-    pub const fn vector_clip_scale(&self) -> f32 {
-        self.vector_clip_scale
-    }
-
-    pub const fn move_values(&self) -> &[f64; 7] {
-        &self.move_values
-    }
-
     fn take_view(&mut self, view: &VideoView) {
         self.coeff_w = view.coeff_w();
         self.coeff_h = view.coeff_h();

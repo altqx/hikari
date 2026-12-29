@@ -51,12 +51,6 @@ pub enum ChannelAddress {
     Pipe(String),
 }
 
-impl Default for ChannelAddress {
-    fn default() -> Self {
-        Self::Url(String::new())
-    }
-}
-
 impl ChannelAddress {
     pub(crate) const IS_PIPE: bool = cfg!(windows);
 
@@ -99,8 +93,6 @@ pub struct AgentSpec {
     pub allowed_env: BTreeSet<String>,
     /// The agent runs with the user's full rights without one.
     pub sandbox: Option<SandboxProfile>,
-    /// Starts only where the whole of `sandbox` applies, with `environment` as its whole environment.
-    pub confined: bool,
     /// Starts the process in place of `program` and everything above that describes it.
     pub start: Option<ConfinedStart>,
     /// Why the sidecar's arguments are refused.
@@ -114,7 +106,6 @@ pub struct AgentSpec {
     pub channel_guard: Option<ChannelGuard>,
     /// Runs before the process starts, which it doesn't on an error.
     pub before: Option<BeforeHook>,
-    /// Runs after the process ended.
     pub after: Option<AfterHook>,
 }
 
@@ -240,7 +231,6 @@ impl RunningAgent {
     }
 }
 
-/// What one start needs once it has been allowed.
 struct Launch {
     start: Option<ConfinedStart>,
     process: ProcessStart,
@@ -340,7 +330,6 @@ impl AgentBroker {
         *self.shared.notify.lock().expect("agent notify") = Some(notify);
     }
 
-    /// Answers one `_hikari/agent.*` request.
     pub fn call(&self, method: &str, params: &Value, answer: AgentAnswer) {
         self.shared.call(method, params, answer);
     }
@@ -424,7 +413,6 @@ impl Shared {
         }
     }
 
-    /// Checks a start against the agent's spec and opens its tools channel.
     fn admit(&self, params: &Value) -> Result<(Arc<RunningAgent>, Launch), Refusal> {
         let name = params["agent"].as_str().unwrap_or_default();
         let spec = self.specs.lock().expect("agent specs").get(name).cloned();
@@ -439,11 +427,7 @@ impl Shared {
         }
         let sandbox = self.sandbox_for(name, &spec)?;
 
-        let mut environment = if spec.confined {
-            BTreeMap::new()
-        } else {
-            sidecar_environment(&current_environment())
-        };
+        let mut environment = sidecar_environment(&current_environment());
         environment.extend(spec.environment);
         for (variable, value) in params["env"].as_object().into_iter().flatten() {
             if let Some(value) = value.as_str()
@@ -521,25 +505,13 @@ impl Shared {
 
     fn sandbox_for(&self, name: &str, spec: &AgentSpec) -> Result<Option<Sandbox>, Refusal> {
         let Some(profile) = &spec.sandbox else {
-            return if spec.confined {
-                Err(busy(format!(
-                    "{name} may only run in a sandbox and has no profile"
-                )))
-            } else {
-                Ok(None)
-            };
+            return Ok(None);
         };
         let launcher = self
             .launcher
             .as_ref()
             .ok_or_else(|| busy(format!("{name} needs a sandbox and this app has none")))?;
         let coverage = launcher.coverage(profile);
-        if spec.confined && !coverage.complete() {
-            return Err(busy(format!(
-                "the sandbox can't apply here: {}",
-                coverage.missing
-            )));
-        }
         if profile.low_rights_helper.is_some() && !coverage.missing.is_empty() {
             return Err(busy(format!(
                 "the agent can't start at low rights: {}",

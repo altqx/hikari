@@ -8,8 +8,6 @@ fonts-manage = Quản lý
 
 fonts-manages-font-catalogues = Quản lý các danh mục phông chữ
 
-fonts-filter = Lọc
-
 fonts-filters-fonts-to-those-containing = Lọc các phông chữ có chứa những ký tự này
 
 fonts-add-fonts-from-subtitles-970d76e0 = Thêm phông chữ từ phụ đề
@@ -28,15 +26,11 @@ fonts-enter-a-name-for-the = Nhập tên cho danh mục.
 
 fonts-already-exists = "{ $arg1 }" đã tồn tại.
 
-fonts-rename-font-catalogue = Đổi tên danh mục phông chữ
-
 fonts-a-catalogue-named-already-exists = Danh mục tên "{ $arg1 }" đã tồn tại.
 
 fonts-merge-adds-the-fonts-of = Gộp sẽ thêm các phông chữ từ "{ $arg1 }" vào đó. Thay thế sẽ xoá danh mục "{ $arg2 }" hiện có trước.
 
 fonts-replace = Thay thế
-
-fonts-delete-font-catalogue = Xoá danh mục phông chữ
 
 fonts-delete-the-catalogue = Xoá danh mục "{ $arg1 }"?
 
@@ -104,10 +98,6 @@ fonts-load-from-a-file = Tải từ tệp
 
 fonts-this-project = Dự án này
 
-fonts-copy-to-yours = Sao chép vào Của bạn
-
-fonts-move-to-yours = Chuyển sang Của bạn
-
 fonts-hidden-by-the-project-s-bf5db5f2 = { $arg1 }, bị ẩn bởi bản sao của dự án
 
 fonts-hidden-by-the-project-s-122192d4 = Bị ghi đè bởi bản sao của dự án. Sao chép sang dự án để dùng tại đây.
@@ -145,10 +135,6 @@ fonts-ok = OK
 fonts-cancel = Huỷ
 
 fonts-merge = Gộp
-
-fonts-copy-to-project = Sao chép vào dự án
-
-fonts-move-to-project = Chuyển sang dự án
 
 fonts-choose-font-catalogue-file = Chọn tệp danh mục phông chữ
 
@@ -362,8 +348,6 @@ fonts-selected-text = Văn bản đã chọn
 
 fonts-line-text = Văn bản của dòng
 
-fonts-style-editor-sample = Mẫu trình chỉnh sửa kiểu chữ
-
 fonts-no-catalogues-yet = Chưa có danh mục nào
 
 fonts-new-catalogue-90b076cb = Danh mục mới…
@@ -387,8 +371,6 @@ fonts-no-font-answers-this-name = Không tìm thấy phông chữ khớp tên n�
 fonts-all-fonts = Tất cả phông chữ
 
 fonts-without-catalogue = Chưa vào danh mục
-
-fonts-autosave = Tự động lưu
 
 fonts-cannot-load-external-font-folder = Không thể tải thư mục phông chữ bên ngoài
 
@@ -426,8 +408,6 @@ fonts-characters-were-drawn-by-the = Các ký tự "{ $arg1 }" đã dự phòng 
 
 fonts-cannot-get-the-contents-of = Không thể đọc phông chữ "{ $arg1 }".
 
-fonts-cannot-open-file = Không thể mở "{ $arg1 }".
-
 fonts-cannot-find-font-in-fonts = Không tìm thấy phông chữ "{ $arg1 }" trong thư mục Fonts.
 
 fonts-cannot-copy-font = Không thể sao chép phông chữ "{ $arg1 }".
@@ -455,10 +435,6 @@ fonts-no-subtitles-loaded-load-subtitles = Chưa tải phụ đề nào. Hãy m�
 fonts-fonts-67d15136 = Fonts
 
 fonts-the-save-path-is-not = Đường dẫn lưu không hợp lệ.
-
-fonts-the-zip-file-already-exists = Tệp zip đã tồn tại. Thay thế tệp này?
-
-fonts-confirmation = Xác nhận
 
 fonts-found-font-56a2f6c0 = Tìm thấy phông chữ "{ $arg1 }"
 
@@ -542,18 +518,6 @@ fonts-cannot-retrieve-the-font-file = Không thể đọc tên tệp và dung l�
 
 fonts-retrieved-sizes-and-names-of = Đã quét { $arg1 } phông chữ trong { $arg2 } ms.
 
-fonts-ready-to-attach-to-0c8b5b40 = Sẵn sàng đính kèm { $arg1 } vào "{ $arg2 }".
-
-fonts-ready-to-add-to-the = Sẵn sàng thêm { $arg1 } vào tệp nén "{ $arg2 }".
-
-fonts-ready-to-link-into-fc55a28b = Sẵn sàng liên kết { $arg1 } vào "{ $arg2 }".
-
-fonts-ready-to-copy-to-590a50b5 = Sẵn sàng sao chép { $arg1 } vào "{ $arg2 }".
-
-fonts-this-collection-is-incomplete-it-82a528b0 = Bộ thu thập này chưa đầy đủ. Xác nhận nếu vẫn muốn đính kèm.
-
-fonts-this-collection-is-incomplete-it-4b1c8a9f = Bộ thu thập này chưa đầy đủ. Xác nhận nếu vẫn muốn ghi (đầu ra sẽ được gắn nhãn chưa đủ).
-
 fonts-is-already-attached-and-was = Đã giữ tệp đính kèm hiện có "{ $arg1 }".
 
 fonts-already-exists-in-the-folder = Đã giữ tệp hiện có "{ $arg1 }".
@@ -569,10 +533,6 @@ fonts-this-video-is-not-an = Video này không phải tệp MKV.
 fonts-cannot-open-mkv-file = Không thể mở tệp MKV
 
 fonts-loaded-mkv-file-does-not = Tệp MKV đang mở không có phông chữ đính kèm.
-
-fonts-font-named = Phông chữ tên "{ $arg1 }".
-
-fonts-no-folder = (không có thư mục)
 
 fonts-saved-a-font-named = Đã lưu phông chữ "{ $arg1 }".
 

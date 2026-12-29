@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{App, Entity};
-use hikari_document::{Command, CommandRefusal, DocumentSession, InvalidCommitPolicy, Selection};
+use hikari_document::{Command, CommandRefusal, DocumentSession, Selection};
 use hikari_hss_generate::{kept_gradients, motion_shift, set_gradient};
 use hikari_hss_session::HssBinding;
 use hikari_motion_data::FrameTimes;
@@ -73,7 +73,6 @@ pub(crate) struct VisualHostState {
     pub ignore_filtered: bool,
     pub handle_scale: f32,
     pub warnings_off: bool,
-    pub blocked_refusal: Option<CommandRefusal>,
 }
 
 impl VisualHostState {
@@ -107,7 +106,6 @@ impl VisualHostState {
             ignore_filtered: false,
             handle_scale: 1.0,
             warnings_off: false,
-            blocked_refusal: None,
         }
     }
 }
@@ -371,13 +369,10 @@ impl VisualHost for VisualHostBridge<'_> {
         if let Some(draft_line) = session.draft_line()
             && targets.contains(&draft_line)
             && session.draft_problem().is_some()
-            && session.invalid_commit_policy() == InvalidCommitPolicy::Block
         {
-            self.state.blocked_refusal = Some(CommandRefusal::InvalidDraft);
             return Err(CommandRefusal::InvalidDraft);
         }
         let gesture = Gesture::begin(session, targets, history)?;
-        self.state.blocked_refusal = None;
         self.state.gesture = Some(gesture);
         self.state.dirty_preview = true;
         Ok(())
@@ -418,9 +413,7 @@ impl VisualHost for VisualHostBridge<'_> {
             if let Some(draft_line) = s.draft_line()
                 && touches.contains(&draft_line)
             {
-                if s.draft_problem().is_some()
-                    && s.invalid_commit_policy() == InvalidCommitPolicy::Block
-                {
+                if s.draft_problem().is_some() {
                     return Err(CommandRefusal::InvalidDraft);
                 }
                 if !doc_ent.commit_draft(doc_cx) && doc_ent.session().draft_line().is_some() {
@@ -452,12 +445,8 @@ impl VisualHost for VisualHostBridge<'_> {
             }
             res
         });
-        match result {
-            Ok(()) => {
-                self.state.committed_revision =
-                    Some(session_entity.read(self.cx).session().revision());
-            }
-            Err(refusal) => self.state.blocked_refusal = Some(refusal),
+        if result.is_ok() {
+            self.state.committed_revision = Some(session_entity.read(self.cx).session().revision());
         }
         result
     }

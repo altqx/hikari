@@ -182,7 +182,6 @@ fn all_lines(output: &GeneratedOutput) -> impl Iterator<Item = &GeneratedAssLine
     output.lines.values().flatten()
 }
 
-/// Gives the Lines of `output` their places, which an ASS doesn't have. False when they aren't as many.
 fn put_places(output: &mut GeneratedOutput, places: Vec<Option<MadePlace>>) -> bool {
     let is_whole = all_lines(output).count() == places.len();
     let lines = output.lines.values_mut().flatten();
@@ -256,7 +255,6 @@ pub struct CachedGenerators<'a> {
     with_places: Option<HssId>,
 }
 
-/// What the keys of one compile start from.
 struct FileKeys {
     common: Digest32,
     templates: Digest32,
@@ -266,7 +264,6 @@ struct FileKeys {
     changes: HashMap<HssId, Digest32>,
 }
 
-/// The entry of a block that runs once for the whole file.
 #[derive(Default)]
 struct WholeRun {
     output: GeneratedOutput,
@@ -457,7 +454,6 @@ impl<'a> CachedGenerators<'a> {
         })
     }
 
-    /// The key that only this file finds, for Lines that come from beside it and not from a run.
     fn own_key(&self, key: &Digest32) -> Digest32 {
         let file = self.setup.file.as_os_str().as_encoded_bytes();
         Hasher::default()
@@ -571,7 +567,6 @@ impl<'a> CachedGenerators<'a> {
     }
 }
 
-/// The ones of `styles` that `lines` name.
 fn used_styles(lines: &[GeneratedAssLine], mut styles: Vec<StyleRecord>) -> Vec<StyleRecord> {
     styles.retain(|style| {
         let name = String::from_utf8_lossy(&style.name);
@@ -583,7 +578,6 @@ fn used_styles(lines: &[GeneratedAssLine], mut styles: Vec<StyleRecord>) -> Vec<
     styles
 }
 
-/// What a graph can read of a file besides itself.
 fn read_by_graph(graph: &GraphBlock, blocks: &[HssBlock]) -> Digest32 {
     let only_style = parse_graph(&graph.body.join("\n"))
         .ok()
@@ -665,7 +659,6 @@ impl Call<'_> {
         }
     }
 
-    /// The Lines of a compiled ASS are the same only as long as their changes are.
     fn finished_key(&self) -> FinishedKey {
         (self.key, self.changes, self.source.clone())
     }
@@ -673,7 +666,6 @@ impl Call<'_> {
 
 type FinishedKey = (Digest32, Option<Digest32>, HssId);
 
-/// The Lines of a finished ASS, given to the blocks that made them.
 #[derive(Default)]
 struct Binding {
     left: Mutex<GeneratedOutput>,
@@ -720,7 +712,6 @@ impl Binding {
     }
 }
 
-/// The Effect of the Lines that a graph makes.
 fn effect_of(graph: &GraphBlock) -> String {
     format!("fx {}", graph.name.replace(',', ";"))
 }
@@ -821,8 +812,6 @@ pub fn read_back(
     }))
 }
 
-/// `lines` as the cache gives them back, so that a first run and a later one are the same. `None`
-/// when an ASS can't hold them.
 fn as_read_back(
     call: &Call<'_>,
     lines: &[GeneratedAssLine],
@@ -851,7 +840,6 @@ fn loads_lua_files(block: &HssBlock) -> bool {
     matches!(block, HssBlock::Template(template) if template.body.iter().any(loads))
 }
 
-/// The names and contents of the Lua files below `folder`, sorted by name.
 fn lua_files(folder: &Path) -> Vec<Vec<u8>> {
     let mut files = BTreeMap::new();
     let mut folders = vec![(folder.to_path_buf(), 0)];
@@ -877,7 +865,6 @@ fn lua_files(folder: &Path) -> Vec<Vec<u8>> {
         .collect()
 }
 
-/// Every name in the file that can be a font's, and whether it is one for sure.
 fn font_names(file: &GeneratorFile<'_>) -> BTreeMap<String, bool> {
     let mut names: BTreeMap<String, bool> = BTreeMap::new();
     let mut add = |name: &str, is_font: bool| {
@@ -908,7 +895,6 @@ fn font_names(file: &GeneratorFile<'_>) -> BTreeMap<String, bool> {
 
 const STYLE_KEYS: [&str; 3] = ["style: ", "kanji-style: ", "translation-style: "];
 
-/// The fonts of the styles that the file's blocks have.
 fn written_in(file: &GeneratorFile<'_>) -> BTreeSet<String> {
     let texts = file.blocks.iter().map(encode_block);
     let used: BTreeSet<String> = texts

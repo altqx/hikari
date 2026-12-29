@@ -17,7 +17,6 @@ const WHITE: u32 = 0xFFFF_FFFF;
 const BLACK: u32 = 0x0000_00FF;
 const SEEKING_SHADE: u32 = 0x0000_0073;
 
-/// The "Press Esc" hint shown on entering full screen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum FullscreenHint {
     #[default]
@@ -26,7 +25,6 @@ pub(super) enum FullscreenHint {
     Fading,
 }
 
-/// White text with a black edge, for text over the picture.
 fn outlined_text(text: SharedString, cx: &App) -> Div {
     let copy = |(x, y): (f32, f32), colour| {
         div()
@@ -69,7 +67,6 @@ impl VideoPanelView {
             }))
     }
 
-    /// Says that the picture shows source Lines, so nobody takes their effects for lost.
     pub(super) fn render_source_lines_label(&self, cx: &App) -> Option<Div> {
         let document = self.document_with_generated_lines(cx)?;
         if picture_shows_generated_lines(document, cx) {

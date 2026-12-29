@@ -1,8 +1,3 @@
-# KA4 (#279): MeCab, the furigana suggestions' analyser. vcpkg's port at the
-# baseline, owned here (its own CI skips it on every triplet): libmecab only,
-# Ninja instead of MSBuild, the dictionary memory-mapped on Linux, wide paths
-# for every file MSVC opens and a static build without dllimport. MeCab is
-# GPL / LGPL / BSD at the user's choice; HikariSub takes the BSD licence.
 vcpkg_from_github(
     OUT_SOURCE_PATH SOURCE_PATH
     REPO taku910/mecab
@@ -23,7 +18,6 @@ vcpkg_cmake_configure(
         -DCMAKE_CXX_STANDARD=11 # C++17 does not allow 'register'
 )
 vcpkg_cmake_install()
-vcpkg_cmake_config_fixup()
 vcpkg_copy_pdbs()
 
 vcpkg_install_copyright(FILE_LIST "${SOURCE_PATH}/mecab/COPYING" "${SOURCE_PATH}/mecab/BSD")

@@ -1,6 +1,3 @@
-//! The declarations of `media_c.h`. CMake builds `media_c.c` and links it, with FFMS2 and FFmpeg, into the binaries
-//! that call this crate.
-
 use std::ffi::{c_char, c_void};
 use std::mem::{offset_of, size_of};
 

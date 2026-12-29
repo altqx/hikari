@@ -1,5 +1,3 @@
-#![forbid(unsafe_code)]
-
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -41,7 +39,6 @@ struct Bench {
 }
 
 impl Bench {
-    /// The gate admits the thread "yes" only.
     fn new(answer: Value) -> Self {
         let options = SidecarOptions {
             program: PathBuf::from(env!("CARGO_BIN_EXE_fake_ai_sidecar")),

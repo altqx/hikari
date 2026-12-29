@@ -32,8 +32,6 @@ pub struct PanelDescriptor {
     pub closable: bool,
     pub floatable: bool,
     pub allowed_in_sidebar: bool,
-    pub show_in_view_menu: bool,
-    pub toggle_command: Option<Cow<'static, str>>,
 }
 
 impl PanelDescriptor {
@@ -50,8 +48,6 @@ impl PanelDescriptor {
             closable: true,
             floatable: true,
             allowed_in_sidebar: true,
-            show_in_view_menu: true,
-            toggle_command: None,
         }
     }
 
@@ -63,15 +59,6 @@ impl PanelDescriptor {
             allowed_in_sidebar: false,
             preferred_placement: DockPlacement::Center,
             ..Self::new(name, title_ftl)
-        }
-    }
-
-    /// Returns the toggle command ID for this panel's View-menu item.
-    pub fn effective_toggle_command(&self) -> Cow<'static, str> {
-        if let Some(cmd) = &self.toggle_command {
-            cmd.clone()
-        } else {
-            Cow::Owned(format!("PANEL_TOGGLE_{}", self.name.to_ascii_uppercase()))
         }
     }
 
@@ -106,11 +93,6 @@ pub trait PanelRegistration: Send + Sync + 'static {
         window: &mut Window,
         cx: &mut App,
     ) -> DockPanelEntry;
-
-    /// Minimum body size hint used by layout before the body view has been built (Q1043).
-    fn minimum_body_hint(&self) -> Size<Pixels> {
-        self.descriptor().minimum_body_hint
-    }
 }
 
 /// What [`request_panel`] asks a window's dock to do with a registered panel.
@@ -402,10 +384,6 @@ impl PanelRegistrationStore {
         self.entries.get(name).map(|p| p.descriptor())
     }
 
-    pub fn minimum_body_hint(&self, name: &str) -> Option<Size<Pixels>> {
-        self.entries.get(name).map(|p| p.minimum_body_hint())
-    }
-
     pub fn len(&self) -> usize {
         self.entries.len()
     }
@@ -419,42 +397,6 @@ impl PanelRegistrationStore {
             .iter()
             .filter_map(|name| self.entries.get(name).map(|p| p.descriptor()))
             .collect()
-    }
-
-    /// Builds View-menu toggle items for every registered panel with `show_in_view_menu = true`.
-    pub fn view_menu_items(&self) -> Vec<MenuItem> {
-        self.list()
-            .into_iter()
-            .filter(|desc| desc.show_in_view_menu)
-            .map(|desc| MenuItem::command(desc.effective_toggle_command(), desc.title_ftl))
-            .collect()
-    }
-
-    /// Removes and returns a live panel body from `catalog` (used by plugin/webview unload).
-    pub fn remove_from_catalog(
-        &self,
-        catalog: &PanelCatalog,
-        name: &str,
-    ) -> Option<DockPanelEntry> {
-        catalog.remove(name)
-    }
-
-    /// Returns the existing live [`DockPanelEntry`] from `catalog`, or builds and caches it on first open.
-    pub fn ensure_in_catalog(
-        &self,
-        catalog: &PanelCatalog,
-        name: &str,
-        i18n: &Entity<I18nEntity>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Option<DockPanelEntry> {
-        if let Some(existing) = catalog.get(name) {
-            return Some(existing);
-        }
-        let factory = self.entries.get(name)?;
-        let entry = factory.build_entry(i18n, window, cx);
-        catalog.insert(entry.clone());
-        Some(entry)
     }
 
     /// Lets a dock layout build its panels by name, each in the catalog of the window it is for.
@@ -477,16 +419,6 @@ impl PanelRegistrationStore {
                 }
                 view
             });
-        }
-    }
-
-    /// Gives the panels of `catalog` their titles in the current language.
-    pub fn translate_titles(&self, catalog: &PanelCatalog, i18n: &I18n) {
-        for desc in self.list() {
-            catalog.set_title(
-                &desc.name,
-                SharedString::from(i18n.get(&desc.title_ftl).into_owned()),
-            );
         }
     }
 }

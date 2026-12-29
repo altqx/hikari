@@ -3,10 +3,12 @@ use std::time::Duration;
 use gpui::{AnyWindowHandle, App, Bounds, Pixels, Point, Size, Task};
 use hikari_dock::window_under;
 use hikari_settings::WindowId;
-use hikari_shell::{TabId, WorkspaceHandle, is_shell_window_open, shell_window_of};
+use hikari_shell::{
+    TabId, WorkspaceHandle, is_shell_window_open, shell_window_handle, shell_window_of,
+};
 
 use crate::ShellWindow;
-use crate::windows::{close_emptied, handle_of, is_wayland, open_sized};
+use crate::windows::{close_emptied, is_wayland, open_sized};
 
 pub(crate) fn move_tab(tab: TabId, window: WindowId, index: usize, cx: &mut App) {
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|ws| ws.0.clone()) else {
@@ -48,7 +50,7 @@ pub(crate) fn move_to_new_window(
 fn size_of_window_with(tab: TabId, cx: &mut App) -> Option<Size<Pixels>> {
     let ws = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
     let window = ws.tab_window(tab).filter(|_| ws.tabs().contains(&tab))?;
-    let handle = handle_of(window, cx)?;
+    let handle = shell_window_handle(window, cx)?;
     handle.update(cx, |_, window, _| window.bounds().size).ok()
 }
 

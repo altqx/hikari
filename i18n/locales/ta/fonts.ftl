@@ -8,8 +8,6 @@ fonts-manage = நிர்வகி
 
 fonts-manages-font-catalogues = எழுத்துரு பட்டியல்களை நிர்வகிக்கும்
 
-fonts-filter = வடிப்பி
-
 fonts-filters-fonts-to-those-containing = இந்த எழுத்துகளைக் கொண்ட எழுத்துருக்களை வடிகட்டும்
 
 fonts-add-fonts-from-subtitles-970d76e0 = வசன வரிகளிலிருந்து எழுத்துருக்களைச் சேர்
@@ -28,15 +26,11 @@ fonts-enter-a-name-for-the = பட்டியலுக்கு ஒரு ப�
 
 fonts-already-exists = “{ $arg1 }” ஏற்கெனவே உள்ளது.
 
-fonts-rename-font-catalogue = எழுத்துரு பட்டியலை மறுபெயரிடு
-
 fonts-a-catalogue-named-already-exists = “{ $arg1 }” என்ற பெயரில் ஒரு பட்டியல் ஏற்கெனவே உள்ளது.
 
 fonts-merge-adds-the-fonts-of = ஒன்றிணை “{ $arg1 }” இலிருந்து எழுத்துருக்களை இதில் சேர்க்கும். மாற்று ஏற்கெனவே உள்ள “{ $arg2 }” ஐ முதலில் நீக்கும்.
 
 fonts-replace = மாற்று
-
-fonts-delete-font-catalogue = எழுத்துரு பட்டியலை நீக்கு
 
 fonts-delete-the-catalogue = “{ $arg1 }” பட்டியலை நீக்கவா?
 
@@ -128,10 +122,6 @@ fonts-load-from-a-file = கோப்பிலிருந்து ஏற்ற
 
 fonts-this-project = இந்தத் திட்டப்பணி
 
-fonts-copy-to-yours = உங்களுடையவற்றுக்கு நகலெடு
-
-fonts-move-to-yours = உங்களுடையவற்றுக்கு நகர்த்து
-
 fonts-hidden-by-the-project-s-bf5db5f2 = { $arg1 }, திட்டப்பணியின் நகலால் மறைக்கப்பட்டது
 
 fonts-hidden-by-the-project-s-122192d4 = திட்டப்பணியின் நகலால் மேலெழுதப்பட்டது. இங்கே பயன்படுத்த இதைத் திட்டப்பணியில் நகலெடுக்கவும்.
@@ -169,10 +159,6 @@ fonts-ok = சரி
 fonts-cancel = ரத்துசெய்
 
 fonts-merge = ஒன்றிணை
-
-fonts-copy-to-project = திட்டப்பணிக்கு நகலெடு
-
-fonts-move-to-project = திட்டப்பணிக்கு நகர்த்து
 
 fonts-choose-font-catalogue-file = எழுத்துரு பட்டியல் கோப்பைத் தேர்வுசெய்
 
@@ -446,8 +432,6 @@ fonts-selected-text = தேர்ந்தெடுத்த உரை
 
 fonts-line-text = வரி உரை
 
-fonts-style-editor-sample = பாணி திருத்தி மாதிரி
-
 fonts-no-catalogues-yet = இன்னும் பட்டியல்கள் இல்லை
 
 fonts-new-catalogue-90b076cb = புதிய பட்டியல்…
@@ -471,8 +455,6 @@ fonts-no-font-answers-this-name = பொருந்தும் எழுத்
 fonts-all-fonts = அனைத்து எழுத்துருக்களும்
 
 fonts-without-catalogue = பட்டியல் இல்லாமல்
-
-fonts-autosave = தானியங்கு சேமிப்பு
 
 fonts-cannot-load-external-font-folder = வெளிப்புற எழுத்துரு கோப்புறையை ஏற்ற முடியவில்லை
 
@@ -510,8 +492,6 @@ fonts-characters-were-drawn-by-the = “{ $arg1 }” எழுத்துகள
 
 fonts-cannot-get-the-contents-of = “{ $arg1 }” எழுத்துருவைப் படிக்க முடியவில்லை.
 
-fonts-cannot-open-file = “{ $arg1 }” ஐத் திறக்க முடியவில்லை.
-
 fonts-cannot-find-font-in-fonts = Fonts கோப்புறையில் “{ $arg1 }” எழுத்துருவைக் கண்டுபிடிக்க முடியவில்லை.
 
 fonts-cannot-copy-font = “{ $arg1 }” எழுத்துருவை நகலெடுக்க முடியவில்லை.
@@ -539,10 +519,6 @@ fonts-no-subtitles-loaded-load-subtitles = வசன வரிகள் எத�
 fonts-fonts-67d15136 = எழுத்துருக்கள்
 
 fonts-the-save-path-is-not = செல்லுபடியாகாத சேமிப்புப் பாதை.
-
-fonts-the-zip-file-already-exists = zip கோப்பு ஏற்கெனவே உள்ளது. அதை மாற்றவா?
-
-fonts-confirmation = உறுதிப்படுத்தல்
 
 fonts-found-font-56a2f6c0 = “{ $arg1 }” எழுத்துரு கிடைத்தது
 
@@ -626,18 +602,6 @@ fonts-cannot-retrieve-the-font-file = எழுத்துருக் கோ�
 
 fonts-retrieved-sizes-and-names-of = { $arg1 } எழுத்துருக்கள் { $arg2 } ms இல் வருடப்பட்டன.
 
-fonts-ready-to-attach-to-0c8b5b40 = { $arg1 } ஐ “{ $arg2 }” உடன் இணைக்கத் தயார்.
-
-fonts-ready-to-add-to-the = { $arg1 } ஐ “{ $arg2 }” காப்பகத்தில் சேர்க்கத் தயார்.
-
-fonts-ready-to-link-into-fc55a28b = { $arg1 } ஐ “{ $arg2 }” இல் இணைக்கத் தயார்.
-
-fonts-ready-to-copy-to-590a50b5 = { $arg1 } ஐ “{ $arg2 }” க்கு நகலெடுக்கத் தயார்.
-
-fonts-this-collection-is-incomplete-it-82a528b0 = இந்தச் சேகரிப்பு முழுமையடையவில்லை. இருந்தாலும் இணைக்க உறுதிப்படுத்தவும்.
-
-fonts-this-collection-is-incomplete-it-4b1c8a9f = இந்தச் சேகரிப்பு முழுமையடையவில்லை. இருந்தாலும் எழுத உறுதிப்படுத்தவும் (வெளியீடு முழுமையற்றது எனக் குறிக்கப்படும்).
-
 fonts-is-already-attached-and-was = ஏற்கெனவே உள்ள இணைப்பு “{ $arg1 }” வைக்கப்பட்டது.
 
 fonts-already-exists-in-the-folder = ஏற்கெனவே உள்ள கோப்பு “{ $arg1 }” வைக்கப்பட்டது.
@@ -653,10 +617,6 @@ fonts-this-video-is-not-an = இந்த வீடியோ MKV கோப்ப
 fonts-cannot-open-mkv-file = MKV கோப்பைத் திறக்க முடியவில்லை
 
 fonts-loaded-mkv-file-does-not = ஏற்றப்பட்ட MKV கோப்பில் இணைத்த எழுத்துருக்கள் இல்லை.
-
-fonts-font-named = “{ $arg1 }” என்ற பெயருள்ள எழுத்துரு.
-
-fonts-no-folder = (கோப்புறை இல்லை)
 
 fonts-saved-a-font-named = “{ $arg1 }” எழுத்துரு சேமிக்கப்பட்டது.
 

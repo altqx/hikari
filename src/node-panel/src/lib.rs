@@ -1,6 +1,5 @@
 #![forbid(unsafe_code)]
 
-pub mod add_popup;
 pub mod add_popup_view;
 pub mod catalogue_text;
 pub mod controller;
@@ -20,15 +19,9 @@ mod texture_swatch;
 pub mod video_badge;
 pub mod widgets;
 
-pub use add_popup::{
-    ADD_POPUP_VIEWPORT_HEIGHT, AddNodePopupState, AddPopupMode, AddPopupPreview, AddPopupRow,
-    AddPopupRowKind, CATEGORY_CHIPS, DroppedWireOrigin, LibraryDialogRow, NodeLibraryDialogState,
-    SHIFT_ADD_OFFSET,
-};
 pub use catalogue_text::{
-    FormattedSegment, calculate_note, choice_group_title, choice_title, field_display_name,
-    format_inline_code, node_category_title, node_field_summary, node_summary, node_title,
-    plain_without_backticks, untranslated_catalogue_text,
+    calculate_note, choice_group_title, choice_title, field_display_name, node_category_title,
+    node_field_summary, node_summary, node_title, untranslated_catalogue_text,
 };
 pub use controller::{
     ApplyProgress, CanvasCardField, CanvasFrameItem, CanvasNodeItem, CanvasPortItem,
@@ -36,7 +29,7 @@ pub use controller::{
     FieldControl, FormChoiceItem, FormFieldRow, FormModel, FormTagRow, GraphEntry, InspectorModel,
     LastApplySummary, LibraryTier, LuaFactory, NameProblem, NodeEffectsController,
     PluginContentGraph, PluginGraphEntry, PluginGraphGroup, ProblemItem, SnippetItem,
-    SourceLineRow, SourcesFilter, UrlOpener, WireProblem, WiredInputRow, port_type_title_id,
+    SourceLineRow, UrlOpener, WireProblem, WiredInputRow, port_type_title_id,
 };
 pub use field_values::{
     Refusal, TagFieldMeta, field_json, field_refusal, node_name_refusal, range_text, tag_field_meta,

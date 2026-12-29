@@ -1,181 +1,16 @@
-use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
-pub const MIN_PSI_WINDOW_US: u64 = 500_000;
-pub const MAX_PSI_WINDOW_US: u64 = 10_000_000;
+const COOLDOWN: Duration = Duration::from_secs(5);
 
-/// Severity of an OS memory pressure notification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum MemoryPressureLevel {
     Warning,
     Critical,
 }
 
-/// Linux PSI stall scope for `/proc/pressure/memory`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PsiKind {
-    Some,
-    Full,
-}
-
-/// Threshold written to Linux `/proc/pressure/memory` (`<kind> <stall_us> <window_us>`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PsiTrigger {
-    pub kind: PsiKind,
-    pub stall_us: u64,
-    pub window_us: u64,
-}
-
-impl PsiTrigger {
-    pub const fn new(kind: PsiKind, stall_us: u64, window_us: u64) -> Self {
-        Self {
-            kind,
-            stall_us,
-            window_us,
-        }
-    }
-
-    pub fn validate(self) -> Result<Self, MemoryPressureError> {
-        if self.window_us < MIN_PSI_WINDOW_US
-            || self.window_us > MAX_PSI_WINDOW_US
-            || self.stall_us == 0
-            || self.stall_us > self.window_us
-        {
-            return Err(MemoryPressureError::InvalidTrigger);
-        }
-        Ok(self)
-    }
-
-    /// Formats the trigger string expected by Linux's PSI `write(2)` interface, including the NUL terminator.
-    pub fn format_kernel_trigger(self) -> Result<String, MemoryPressureError> {
-        let valid = self.validate()?;
-        let label = match valid.kind {
-            PsiKind::Some => "some",
-            PsiKind::Full => "full",
-        };
-        Ok(format!("{label} {} {}\0", valid.stall_us, valid.window_us))
-    }
-}
-
-/// One parsed `some` or `full` row from `/proc/pressure/memory`.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct PsiMetrics {
-    pub avg10: f64,
-    pub avg60: f64,
-    pub avg300: f64,
-    pub total_us: u64,
-}
-
-/// Parsed snapshot of Linux `/proc/pressure/memory`.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct PsiReading {
-    pub some: PsiMetrics,
-    pub full: Option<PsiMetrics>,
-}
-
-/// Failure modes for memory pressure configuration, parsing, or OS watcher initialization.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MemoryPressureError {
-    InvalidTrigger,
-    MalformedPsi,
     Unavailable,
-}
-
-/// Configuration for [`MemoryPressureWatcher`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MemoryPressureConfig {
-    pub warning_trigger: PsiTrigger,
-    pub critical_trigger: Option<PsiTrigger>,
-    pub cooldown: Duration,
-}
-
-impl Default for MemoryPressureConfig {
-    fn default() -> Self {
-        Self {
-            warning_trigger: PsiTrigger::new(PsiKind::Some, 100_000, 1_000_000),
-            critical_trigger: Some(PsiTrigger::new(PsiKind::Full, 100_000, 1_000_000)),
-            cooldown: Duration::from_secs(5),
-        }
-    }
-}
-
-/// Parses the text of Linux `/proc/pressure/memory`.
-pub fn parse_psi_memory(contents: &str) -> Result<PsiReading, MemoryPressureError> {
-    let mut some = None;
-    let mut full = None;
-    for raw_line in contents.lines() {
-        let line = raw_line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        if let Some(rest) = line.strip_prefix("some ") {
-            some = Some(parse_psi_metrics(rest)?);
-        } else if let Some(rest) = line.strip_prefix("full ") {
-            full = Some(parse_psi_metrics(rest)?);
-        }
-    }
-    Ok(PsiReading {
-        some: some.ok_or(MemoryPressureError::MalformedPsi)?,
-        full,
-    })
-}
-
-fn parse_psi_metrics(fields: &str) -> Result<PsiMetrics, MemoryPressureError> {
-    let mut avg10 = None;
-    let mut avg60 = None;
-    let mut avg300 = None;
-    let mut total_us = None;
-    for token in fields.split_whitespace() {
-        let (key, value) = token
-            .split_once('=')
-            .ok_or(MemoryPressureError::MalformedPsi)?;
-        match key {
-            "avg10" => avg10 = Some(parse_non_negative_f64(value)?),
-            "avg60" => avg60 = Some(parse_non_negative_f64(value)?),
-            "avg300" => avg300 = Some(parse_non_negative_f64(value)?),
-            "total" => {
-                total_us = Some(
-                    value
-                        .parse::<u64>()
-                        .map_err(|_| MemoryPressureError::MalformedPsi)?,
-                );
-            }
-            _ => {}
-        }
-    }
-    Ok(PsiMetrics {
-        avg10: avg10.ok_or(MemoryPressureError::MalformedPsi)?,
-        avg60: avg60.ok_or(MemoryPressureError::MalformedPsi)?,
-        avg300: avg300.ok_or(MemoryPressureError::MalformedPsi)?,
-        total_us: total_us.ok_or(MemoryPressureError::MalformedPsi)?,
-    })
-}
-
-fn parse_non_negative_f64(value: &str) -> Result<f64, MemoryPressureError> {
-    let parsed = value
-        .parse::<f64>()
-        .map_err(|_| MemoryPressureError::MalformedPsi)?;
-    if !parsed.is_finite() || parsed < 0.0 {
-        return Err(MemoryPressureError::MalformedPsi);
-    }
-    Ok(parsed)
-}
-
-/// Classifies a [`PsiReading`] against `avg10` stall percentage thresholds.
-pub fn classify_psi_reading(
-    reading: &PsiReading,
-    warning_some_avg10: f64,
-    critical_full_avg10: f64,
-) -> Option<MemoryPressureLevel> {
-    if let Some(full) = reading.full
-        && full.avg10 >= critical_full_avg10
-    {
-        return Some(MemoryPressureLevel::Critical);
-    }
-    if reading.some.avg10 >= warning_some_avg10 {
-        return Some(MemoryPressureLevel::Warning);
-    }
-    None
 }
 
 type PressureCallback = Box<dyn FnMut(MemoryPressureLevel) + Send + 'static>;
@@ -187,41 +22,22 @@ pub struct MemoryPressureWatcher {
 
 impl MemoryPressureWatcher {
     /// Starts watching OS memory pressure, returning a graceful no-op watcher when unsupported.
-    pub fn start(
-        config: MemoryPressureConfig,
-        on_pressure: impl FnMut(MemoryPressureLevel) + Send + 'static,
-    ) -> Self {
-        Self::try_start(config, on_pressure).unwrap_or_else(|_| Self::inactive())
+    pub fn start(on_pressure: impl FnMut(MemoryPressureLevel) + Send + 'static) -> Self {
+        Self::try_start(on_pressure).unwrap_or_else(|_| Self::inactive())
     }
 
-    /// Starts watching OS memory pressure, failing if the trigger config is invalid or the OS lacks support.
+    /// Starts watching OS memory pressure, failing if the OS lacks support.
     pub fn try_start(
-        config: MemoryPressureConfig,
         on_pressure: impl FnMut(MemoryPressureLevel) + Send + 'static,
     ) -> Result<Self, MemoryPressureError> {
-        config.warning_trigger.validate()?;
-        if let Some(critical) = config.critical_trigger {
-            critical.validate()?;
-        }
-        let inner = sys::PlatformWatcher::start(config, Box::new(on_pressure))?;
+        let inner = sys::PlatformWatcher::start(Box::new(on_pressure))?;
         Ok(Self { inner: Some(inner) })
     }
 
-    /// Starts watching OS memory pressure and delivers events over a channel.
-    pub fn channel(config: MemoryPressureConfig) -> (Self, Receiver<MemoryPressureLevel>) {
-        let (tx, rx) = mpsc::channel();
-        let watcher = Self::start(config, move |level| {
-            let _ = tx.send(level);
-        });
-        (watcher, rx)
-    }
-
-    /// Returns an inactive no-op watcher handle.
     pub fn inactive() -> Self {
         Self { inner: None }
     }
 
-    /// Whether the underlying OS pressure listener is currently active.
     pub fn is_active(&self) -> bool {
         self.inner.is_some()
     }
@@ -242,13 +58,15 @@ impl Drop for MemoryPressureWatcher {
 
 #[cfg(target_os = "linux")]
 mod sys {
-    use super::{MemoryPressureConfig, MemoryPressureError, MemoryPressureLevel, PressureCallback};
+    use super::{COOLDOWN, MemoryPressureError, MemoryPressureLevel, PressureCallback};
     use std::ffi::CString;
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
     use std::thread::{self, JoinHandle};
     use std::time::{Duration, Instant};
 
     const PSI_MEMORY_PATH: &str = "/proc/pressure/memory";
+    const WARNING_TRIGGER: &str = "some 100000 1000000\0";
+    const CRITICAL_TRIGGER: &str = "full 100000 1000000\0";
     const TOKEN_STOP: u64 = 0;
     const TOKEN_WARNING: u64 = 1;
     const TOKEN_CRITICAL: u64 = 2;
@@ -259,28 +77,17 @@ mod sys {
     }
 
     impl PlatformWatcher {
-        pub(super) fn start(
-            config: MemoryPressureConfig,
-            on_pressure: PressureCallback,
-        ) -> Result<Self, MemoryPressureError> {
-            Self::start_at_path(PSI_MEMORY_PATH, config, on_pressure)
+        pub(super) fn start(on_pressure: PressureCallback) -> Result<Self, MemoryPressureError> {
+            Self::start_at_path(PSI_MEMORY_PATH, on_pressure)
         }
 
-        pub(super) fn start_at_path(
+        fn start_at_path(
             path: &str,
-            config: MemoryPressureConfig,
             on_pressure: PressureCallback,
         ) -> Result<Self, MemoryPressureError> {
-            let warn_trigger = config.warning_trigger.format_kernel_trigger()?;
-            let warn_fd = open_and_register_psi(path, &warn_trigger)?;
-            let crit_fd = match config.critical_trigger {
-                Some(trigger) => {
-                    let text = trigger.format_kernel_trigger()?;
-                    open_and_register_psi(path, &text).ok()
-                }
-                None => None,
-            };
-            Self::start_with_fds(warn_fd, crit_fd, config.cooldown, on_pressure)
+            let warn_fd = open_and_register_psi(path, WARNING_TRIGGER)?;
+            let crit_fd = open_and_register_psi(path, CRITICAL_TRIGGER).ok();
+            Self::start_with_fds(warn_fd, crit_fd, COOLDOWN, on_pressure)
         }
 
         fn start_with_fds(
@@ -469,7 +276,6 @@ mod sys {
     pub(super) fn try_open_missing_path() -> Result<PlatformWatcher, MemoryPressureError> {
         PlatformWatcher::start_at_path(
             "/proc/pressure/nonexistent_hikari_psi_test",
-            MemoryPressureConfig::default(),
             Box::new(|_| {}),
         )
     }
@@ -499,7 +305,7 @@ mod sys {
 
 #[cfg(windows)]
 mod sys {
-    use super::{MemoryPressureConfig, MemoryPressureError, MemoryPressureLevel, PressureCallback};
+    use super::{COOLDOWN, MemoryPressureError, MemoryPressureLevel, PressureCallback};
     use std::ptr;
     use std::thread::{self, JoinHandle};
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
@@ -538,7 +344,6 @@ mod sys {
 
     impl PlatformWatcher {
         pub(super) fn start(
-            config: MemoryPressureConfig,
             mut on_pressure: PressureCallback,
         ) -> Result<Self, MemoryPressureError> {
             // SAFETY: `CreateMemoryResourceNotification` takes a valid notification enum value.
@@ -556,7 +361,7 @@ mod sys {
             }
             let stop_guard = OwnedHandle(stop_raw);
             let stop_for_thread = stop_raw as usize;
-            let cooldown_ms = config.cooldown.as_millis().min((u32::MAX - 1) as u128) as u32;
+            let cooldown_ms = COOLDOWN.as_millis() as u32;
 
             let thread = thread::Builder::new()
                 .name("hikari-mem-pressure".to_owned())
@@ -579,13 +384,10 @@ mod sys {
                             if ok != 0 && is_low != 0 {
                                 on_pressure(MemoryPressureLevel::Warning);
                             }
-                            if cooldown_ms > 0 {
-                                // SAFETY: `handles[0]` is the valid manual-reset stop event.
-                                let stop_wait =
-                                    unsafe { WaitForSingleObject(handles[0], cooldown_ms) };
-                                if stop_wait == WAIT_OBJECT_0 {
-                                    break;
-                                }
+                            // SAFETY: `handles[0]` is the valid manual-reset stop event.
+                            let stop_wait = unsafe { WaitForSingleObject(handles[0], cooldown_ms) };
+                            if stop_wait == WAIT_OBJECT_0 {
+                                break;
                             }
                         } else {
                             break;
@@ -623,10 +425,10 @@ mod sys {
 
 #[cfg(target_os = "macos")]
 mod sys {
-    use super::{MemoryPressureConfig, MemoryPressureError, MemoryPressureLevel, PressureCallback};
+    use super::{COOLDOWN, MemoryPressureError, MemoryPressureLevel, PressureCallback};
     use std::ffi::c_void;
     use std::sync::{Arc, Condvar, Mutex};
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     const DISPATCH_MEMORYPRESSURE_WARN: usize = 0x02;
     const DISPATCH_MEMORYPRESSURE_CRITICAL: usize = 0x04;
@@ -665,7 +467,6 @@ mod sys {
 
     struct CallbackContext {
         source: DispatchSourceT,
-        cooldown: Duration,
         last_fired: Mutex<Option<Instant>>,
         callback: Mutex<PressureCallback>,
         cancelled: (Mutex<bool>, Condvar),
@@ -690,7 +491,7 @@ mod sys {
         };
         let now = Instant::now();
         let mut last = ctx.last_fired.lock().unwrap_or_else(|e| e.into_inner());
-        let cooled = last.is_none_or(|prev| now.saturating_duration_since(prev) >= ctx.cooldown);
+        let cooled = last.is_none_or(|prev| now.saturating_duration_since(prev) >= COOLDOWN);
         if !cooled && level != MemoryPressureLevel::Critical {
             return;
         }
@@ -720,10 +521,7 @@ mod sys {
     unsafe impl Send for PlatformWatcher {}
 
     impl PlatformWatcher {
-        pub(super) fn start(
-            config: MemoryPressureConfig,
-            on_pressure: PressureCallback,
-        ) -> Result<Self, MemoryPressureError> {
+        pub(super) fn start(on_pressure: PressureCallback) -> Result<Self, MemoryPressureError> {
             // SAFETY: libdispatch global default queue is always available on macOS.
             let queue = unsafe { dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0) };
             // SAFETY: `_dispatch_source_type_memorypressure` is the system memory pressure source type.
@@ -740,7 +538,6 @@ mod sys {
             }
             let ctx = Arc::new(CallbackContext {
                 source,
-                cooldown: config.cooldown,
                 last_fired: Mutex::new(None),
                 callback: Mutex::new(on_pressure),
                 cancelled: (Mutex::new(false), Condvar::new()),
@@ -790,112 +587,16 @@ mod sys {
     }
 }
 
-#[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
-mod sys {
-    use super::{MemoryPressureConfig, MemoryPressureError, PressureCallback};
-
-    pub(super) struct PlatformWatcher;
-
-    impl PlatformWatcher {
-        pub(super) fn start(
-            _config: MemoryPressureConfig,
-            _on_pressure: PressureCallback,
-        ) -> Result<Self, MemoryPressureError> {
-            Err(MemoryPressureError::Unavailable)
-        }
-
-        pub(super) fn stop(&mut self) {}
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn psi_trigger_validation_and_formatting_enforces_kernel_bounds() {
-        let valid = PsiTrigger::new(PsiKind::Some, 100_000, 1_000_000);
-        assert_eq!(
-            valid.format_kernel_trigger(),
-            Ok("some 100000 1000000\0".to_owned())
-        );
-
-        let full = PsiTrigger::new(PsiKind::Full, 500_000, 10_000_000);
-        assert_eq!(
-            full.format_kernel_trigger(),
-            Ok("full 500000 10000000\0".to_owned())
-        );
-
-        for invalid in [
-            PsiTrigger::new(PsiKind::Some, 0, 1_000_000),
-            PsiTrigger::new(PsiKind::Some, 1_000_001, 1_000_000),
-            PsiTrigger::new(PsiKind::Some, 100_000, 499_999),
-            PsiTrigger::new(PsiKind::Full, 100_000, 10_000_001),
-        ] {
-            assert_eq!(
-                invalid.format_kernel_trigger(),
-                Err(MemoryPressureError::InvalidTrigger)
-            );
-        }
-    }
-
-    #[test]
-    fn psi_parser_and_classifier_handle_valid_and_malformed_inputs() {
-        let sample = "\
-some avg10=12.50 avg60=3.25 avg300=1.00 total=6686353599
-full avg10=2.05 avg60=1.00 avg300=0.50 total=4328418056
-";
-        let reading = parse_psi_memory(sample).unwrap();
-        assert_eq!(reading.some.avg10, 12.5);
-        assert_eq!(reading.some.avg60, 3.25);
-        assert_eq!(reading.some.avg300, 1.0);
-        assert_eq!(reading.some.total_us, 6_686_353_599);
-        assert_eq!(reading.full.unwrap().avg10, 2.05);
-
-        assert_eq!(classify_psi_reading(&reading, 20.0, 5.0), None);
-        assert_eq!(
-            classify_psi_reading(&reading, 10.0, 5.0),
-            Some(MemoryPressureLevel::Warning)
-        );
-        assert_eq!(
-            classify_psi_reading(&reading, 10.0, 2.0),
-            Some(MemoryPressureLevel::Critical)
-        );
-
-        let some_only = "some avg10=0.00 avg60=0.00 avg300=0.00 total=0\n";
-        let parsed = parse_psi_memory(some_only).unwrap();
-        assert_eq!(parsed.full, None);
-        assert_eq!(classify_psi_reading(&parsed, 1.0, 1.0), None);
-
-        for malformed in [
-            "",
-            "full avg10=1.0 avg60=1.0 avg300=1.0 total=0\n",
-            "some avg10=-1.0 avg60=0.0 avg300=0.0 total=0\n",
-            "some avg10=NaN avg60=0.0 avg300=0.0 total=0\n",
-            "some avg10=1.0 avg60=0.0 total=0\n",
-            "some garbage",
-        ] {
-            assert_eq!(
-                parse_psi_memory(malformed),
-                Err(MemoryPressureError::MalformedPsi)
-            );
-        }
-    }
-
-    #[test]
-    fn watcher_validates_config_falls_back_cleanly_and_shuts_down_without_hanging() {
-        let bad = MemoryPressureConfig {
-            warning_trigger: PsiTrigger::new(PsiKind::Some, 0, 1_000_000),
-            ..MemoryPressureConfig::default()
-        };
-        assert_eq!(
-            MemoryPressureWatcher::try_start(bad, |_| {}).err(),
-            Some(MemoryPressureError::InvalidTrigger)
-        );
-        assert!(!MemoryPressureWatcher::start(bad, |_| {}).is_active());
-
+    fn watcher_falls_back_cleanly_and_shuts_down_without_hanging() {
         #[cfg(target_os = "linux")]
         {
+            use std::sync::mpsc;
+
             assert_eq!(
                 sys::try_open_missing_path().err(),
                 Some(MemoryPressureError::Unavailable)
@@ -913,7 +614,7 @@ full avg10=2.05 avg60=1.00 avg300=0.50 total=4328418056
             drop(watcher);
         }
 
-        let (mut watcher, _rx) = MemoryPressureWatcher::channel(MemoryPressureConfig::default());
+        let mut watcher = MemoryPressureWatcher::start(|_| {});
         watcher.stop();
         assert!(!watcher.is_active());
         watcher.stop();

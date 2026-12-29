@@ -178,7 +178,7 @@ pub struct Animation {
     pub data: AnimationData,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum AnimationData {
     Colour {
         kind: AnimationKind,
@@ -210,48 +210,12 @@ pub enum AnimationData {
 
 impl Clone for Animation {
     fn clone(&self) -> Self {
-        let data = match &self.data {
-            AnimationData::Colour {
-                kind,
-                start_color,
-                end_color,
-                shadow_type,
-            } => AnimationData::Colour {
-                kind: *kind,
-                start_color: *start_color,
-                end_color: *end_color,
-                shadow_type: *shadow_type,
-            },
-            AnimationData::Fade {
-                start_alpha,
-                end_alpha,
-            } => AnimationData::Fade {
-                start_alpha: *start_alpha,
-                end_alpha: *end_alpha,
-            },
-            AnimationData::Move {
-                start_position,
-                end_position,
-            } => AnimationData::Move {
-                start_position: *start_position,
-                end_position: *end_position,
-            },
-            AnimationData::Scale {
-                start_scale,
-                end_scale,
-            } => AnimationData::Scale {
-                start_scale: *start_scale,
-                end_scale: *end_scale,
-            },
-            AnimationData::Shake { radius, .. } => AnimationData::Shake {
-                radius: *radius,
-                random: NetRandom::new(total_milliseconds(self.start_time - TIME_BASE)),
-            },
-            AnimationData::GlitchingChar { ranges, .. } => AnimationData::GlitchingChar {
-                ranges: ranges.clone(),
-                random: NetRandom::new(total_milliseconds(self.start_time - TIME_BASE)),
-            },
-        };
+        let mut data = self.data.clone();
+        if let AnimationData::Shake { random, .. } | AnimationData::GlitchingChar { random, .. } =
+            &mut data
+        {
+            *random = NetRandom::new(total_milliseconds(self.start_time - TIME_BASE));
+        }
         Self {
             start_time: self.start_time,
             end_time: self.end_time,

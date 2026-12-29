@@ -3,15 +3,14 @@ use hikari_settings::migrations::{
     fold_into, grid_tags_mode_of_hide_tags,
 };
 use hikari_settings::{
-    LayeredStorage, MemoryStorage, SETTING_DEFINITIONS, SettingDefinition, SettingDisposition,
-    SettingType, SettingValue, Settings, SettingsStorage, convert, find_legacy_setting,
-    find_setting, parse_colour,
+    Defaults, Hub, MemoryStorage, SETTING_DEFINITIONS, SettingDefinition, SettingDisposition,
+    SettingType, SettingValue, Settings, SettingsStorage, WindowId, convert, find_legacy_setting,
+    find_setting,
 };
 use std::cell::RefCell;
 use std::fmt::Write;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
 
 fn golden(name: &str) -> String {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -123,16 +122,6 @@ fn every_conversion_matches_the_cxx() {
         checked += 1;
     }
     assert!(checked > 100, "only {checked} conversions");
-}
-
-#[test]
-fn every_colour_matches_the_cxx() {
-    let frozen = golden("colours.tsv");
-    for row in rows(&frozen) {
-        let input = unescaped_items(row[0]).join(",");
-        let now = parse_colour(&input).map_or("none".to_owned(), |c| c.to_string());
-        assert_eq!(now, row[1], "{input:?}");
-    }
 }
 
 #[test]
@@ -345,6 +334,7 @@ fn encoded_or_none(value: Option<SettingValue>) -> String {
 
 #[test]
 fn every_layering_matches_the_cxx() {
+    let window = WindowId(1);
     let mut now = String::from(
         "id\tprojectable\twidens\ttrusted\tuser\tproject\thasProject\tread\tfromProject\twaitsForTrust\tvalue\n",
     );
@@ -364,12 +354,13 @@ fn every_layering_matches_the_cxx() {
                         if project {
                             project_storage.write(d, sample(d, 2));
                         }
-                        let mut layered = LayeredStorage::new(user_storage);
+                        let mut hub = Hub::new(Defaults::default());
+                        hub.reload(user_storage);
                         if has_project {
-                            layered.set_project(Arc::new(project_storage), trusted);
+                            hub.open_window(window, Some(project_storage), trusted);
                         }
-                        let settings = Settings::new(layered);
-                        let layered = settings.storage();
+                        let stored = hub.from_project(d.id, window) || hub.user().read(d).is_some();
+                        let value = hub.value(d, window);
                         writeln!(
                             now,
                             "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
@@ -380,10 +371,10 @@ fn every_layering_matches_the_cxx() {
                             flag(user),
                             flag(project),
                             flag(has_project),
-                            encoded_or_none(layered.read(d)),
-                            flag(layered.from_project(d)),
-                            flag(layered.waits_for_trust(d)),
-                            encoded(&settings.value(d.id))
+                            encoded_or_none(stored.then(|| value.clone())),
+                            flag(hub.from_project(d.id, window)),
+                            flag(hub.waits_for_trust(d.id, window)),
+                            encoded(&value)
                         )
                         .unwrap();
                     }

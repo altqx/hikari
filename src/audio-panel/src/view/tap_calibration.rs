@@ -6,9 +6,7 @@ use gpui::{
     TitlebarOptions, WeakEntity, Window, WindowBounds, WindowKind, WindowOptions, accesskit,
     canvas, div, fill, point, prelude::*, px, size,
 };
-use hikari_audio_core::{
-    CALIBRATION_BEATS, CALIBRATION_PRACTICE, TapCalibrationController, calibration_beeps,
-};
+use hikari_audio_core::{CALIBRATION_BEATS, CALIBRATION_PRACTICE, calibration_beeps};
 use hikari_i18n::FluentArgs;
 use hikari_settings::{SettingValue, ids};
 use hikari_shell::controls::{Button, FooterRole, SpinBox, SpinBoxEvent, footer_order};
@@ -152,14 +150,6 @@ fn render_keycap_sentence(
 }
 
 impl AudioPanelView {
-    pub fn calibrating(&self) -> bool {
-        self.tap.calibration.calibrating()
-    }
-
-    pub fn calibration(&self) -> &TapCalibrationController {
-        &self.tap.calibration
-    }
-
     fn calibration_playback(&self, cx: &App) -> (f64, bool) {
         let Some(play) = self.tap.calibration_play else {
             return (0.0, false);
@@ -189,7 +179,7 @@ impl AudioPanelView {
         }
         self.tap.calibration_play = None;
         self.tap.calibration_tick = None;
-        self.tap.calibration.start(self.tap_latency_ms());
+        self.tap.calibration.start();
         let play = player.play_clip(calibration_beeps(), self.playback_volume);
         self.tap.calibration_play = Some(play);
         self.tap.calibration_tick = Some(cx.spawn(async move |this, cx| {

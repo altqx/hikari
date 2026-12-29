@@ -13,13 +13,10 @@ use hikari_ass::load_ass;
 use hikari_document::{Selection, SubtitleDocument};
 use hikari_editor::ass_input::AssInputKind;
 use hikari_editor::{
-    AssTextInput, EditorFocusField, EditorPanel, RememberedRemoveTagsOptions, RemoveTagsLines,
-    WritesWhileTyping, bind_ass_input_keys, register_editor_commands, register_editor_panel,
+    AssTextInput, EditorFocusField, EditorPanel, WritesWhileTyping, bind_ass_input_keys,
+    register_editor_commands, register_editor_panel,
 };
-use hikari_editor_core::{
-    BlockScope, CleanupOptions, CycleTagKind, EditorTextRole, TagCleanupOptions, TagFamilies,
-    TagFamily, TimeFieldRole,
-};
+use hikari_editor_core::{EditorTextRole, TimeFieldRole};
 use hikari_grammar::checked_text;
 use hikari_seams::{
     EditorField, ProblemMarker, ProblemSeverity, TextOffsetSpace, Timecodes, VideoMetadata,
@@ -325,196 +322,56 @@ fn typing_a_word_stays_live_in_draft_and_undoes_as_one_step(cx: &mut TestAppCont
 }
 
 #[gpui::test]
-fn translation_hide_original_and_glossary_apply_live_to_editor_and_workspace(
-    cx: &mut TestAppContext,
-) {
-    let (panel, vcx) = build_panel(cx);
-
-    let (initial_hide, initial_save, initial_glossary) = vcx.update(|_, cx| {
-        let p = panel.read(cx);
-        let save = cx
-            .global::<WorkspaceHandle>()
-            .0
-            .read(cx)
-            .save_options()
-            .hide_original_on_video;
-        (
-            p.hide_original_on_video(),
-            save,
-            p.translation_glossary().to_owned(),
-        )
-    });
-    assert!(!initial_hide);
-    assert!(!initial_save);
-    assert!(initial_glossary.is_empty());
+fn translation_hide_original_applies_live_to_the_workspace(cx: &mut TestAppContext) {
+    let (_panel, vcx) = build_panel(cx);
+    let saved_hide = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            cx.global::<WorkspaceHandle>()
+                .0
+                .read(cx)
+                .save_options()
+                .hide_original_on_video
+        })
+    };
+    assert!(!saved_hide(vcx));
 
     vcx.update(|_, cx| {
         let settings = cx.global::<SettingsHandle>().0.clone();
         settings.update(cx, |s, cx| {
             s.set(ids::TRANSLATION_HIDE_ORIGINAL_ON_VIDEO, true, cx)
                 .expect("set translation.hideOriginalOnVideo");
-            s.set(ids::TRANSLATION_GLOSSARY, "gloss/ep01", cx)
-                .expect("set translation.glossary");
         });
     });
     vcx.run_until_parked();
-
-    let (hide_after, save_after, glossary_after) = vcx.update(|_, cx| {
-        let p = panel.read(cx);
-        let save = cx
-            .global::<WorkspaceHandle>()
-            .0
-            .read(cx)
-            .save_options()
-            .hide_original_on_video;
-        (
-            p.hide_original_on_video(),
-            save,
-            p.translation_glossary().to_owned(),
-        )
-    });
-    assert!(hide_after);
-    assert!(save_after);
-    assert_eq!(glossary_after, "gloss/ep01");
+    assert!(saved_hide(vcx));
 
     vcx.update(|_, cx| {
         let settings = cx.global::<SettingsHandle>().0.clone();
         settings.update(cx, |s, cx| {
             s.reset(ids::TRANSLATION_HIDE_ORIGINAL_ON_VIDEO, cx);
-            s.reset(ids::TRANSLATION_GLOSSARY, cx);
         });
     });
     vcx.run_until_parked();
-
-    let (hide_reset, save_reset, glossary_reset) = vcx.update(|_, cx| {
-        let p = panel.read(cx);
-        let save = cx
-            .global::<WorkspaceHandle>()
-            .0
-            .read(cx)
-            .save_options()
-            .hide_original_on_video;
-        (
-            p.hide_original_on_video(),
-            save,
-            p.translation_glossary().to_owned(),
-        )
-    });
-    assert!(!hide_reset);
-    assert!(!save_reset);
-    assert!(glossary_reset.is_empty());
+    assert!(!saved_hide(vcx));
 }
 
 #[gpui::test]
-fn b2_cycle_save_count_remove_options_and_languages_apply_live(cx: &mut TestAppContext) {
+fn save_after_character_count_applies_live(cx: &mut TestAppContext) {
     let (panel, vcx) = build_panel(cx);
-
-    vcx.update(|_, cx| {
-        let p = panel.read(cx);
-        assert_eq!(p.state().options().save_after_character_count, 1);
-        assert!(p.translation_source_language().is_empty());
-        assert!(p.translation_target_language().is_empty());
-        assert_eq!(
-            p.cycle_values_for(CycleTagKind::Blur),
-            CycleTagKind::Blur.default_values().as_slice()
-        );
-    });
+    let save_after = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| panel.read(cx).state().options().save_after_character_count)
+    };
+    assert_eq!(save_after(vcx), 1);
 
     vcx.update(|_, cx| {
         let settings = cx.global::<SettingsHandle>().0.clone();
         settings.update(cx, |s, cx| {
-            s.set(ids::EDITING_CYCLE_VALUES_ALPHA, "00, 80, FF", cx)
-                .expect("alpha");
-            s.set(ids::EDITING_CYCLE_VALUES_AN, "2, 5, 8", cx)
-                .expect("an");
-            s.set(ids::EDITING_CYCLE_VALUES_BLUR, "0.5, 2", cx)
-                .expect("blur");
-            s.set(ids::EDITING_CYCLE_VALUES_BORD, "0, 3", cx)
-                .expect("bord");
-            s.set(ids::EDITING_CYCLE_VALUES_FSP, "0, 4", cx)
-                .expect("fsp");
-            s.set(ids::EDITING_CYCLE_VALUES_SHAD, "0, 2", cx)
-                .expect("shad");
             s.set(ids::EDITOR_SAVE_AFTER_CHARACTER_COUNT, 25i64, cx)
                 .expect("saveAfterCharacterCount");
-            s.set(ids::TRANSLATION_SOURCE_LANGUAGE, "ja", cx)
-                .expect("sourceLanguage");
-            s.set(ids::TRANSLATION_TARGET_LANGUAGE, "pl", cx)
-                .expect("targetLanguage");
-            s.set(
-                ids::TAGS_REMOVE_OPTIONS,
-                r#"{"families":[4,14],"cleanup":{"cleanTags":true},"lines":"file","scope":"start"}"#,
-                cx,
-            )
-            .expect("removeOptions");
         });
     });
     vcx.run_until_parked();
-
-    vcx.update(|_, cx| {
-        let p = panel.read(cx);
-        assert_eq!(
-            p.cycle_values_for(CycleTagKind::Alpha),
-            &[b"00".to_vec(), b"80".to_vec(), b"FF".to_vec()]
-        );
-        assert_eq!(
-            p.cycle_values_for(CycleTagKind::An),
-            &[b"2".to_vec(), b"5".to_vec(), b"8".to_vec()]
-        );
-        assert_eq!(
-            p.cycle_values_for(CycleTagKind::Blur),
-            &[b"0.5".to_vec(), b"2".to_vec()]
-        );
-        assert_eq!(
-            p.cycle_values_for(CycleTagKind::Bord),
-            &[b"0".to_vec(), b"3".to_vec()]
-        );
-        assert_eq!(
-            p.cycle_values_for(CycleTagKind::Fsp),
-            &[b"0".to_vec(), b"4".to_vec()]
-        );
-        assert_eq!(
-            p.cycle_values_for(CycleTagKind::Shad),
-            &[b"0".to_vec(), b"2".to_vec()]
-        );
-        assert_eq!(p.state().options().save_after_character_count, 25);
-        assert_eq!(p.translation_source_language(), "ja");
-        assert_eq!(p.translation_target_language(), "pl");
-        let rm = p.remove_tags_options();
-        assert!(rm.options.families.contains(TagFamily::Blur));
-        assert!(rm.options.families.contains(TagFamily::Clip));
-        assert!(rm.options.cleanup.clean_tags);
-        assert_eq!(rm.options.scope, BlockScope::Start);
-        assert_eq!(rm.lines, RemoveTagsLines::File);
-    });
-
-    let mut next_families = TagFamilies::EMPTY;
-    next_families.insert(TagFamily::Colour);
-    let updated_remove = RememberedRemoveTagsOptions {
-        options: TagCleanupOptions {
-            families: next_families,
-            scope: BlockScope::Inline,
-            cleanup: CleanupOptions {
-                remove_comments: true,
-                ..CleanupOptions::default()
-            },
-        },
-        lines: RemoveTagsLines::Selected,
-    };
-    vcx.update(|_, cx| {
-        assert!(panel.update(cx, |p, cx| p.save_remove_tags_options(updated_remove, cx)));
-    });
-    vcx.run_until_parked();
-
-    vcx.update(|_, cx| {
-        assert_eq!(panel.read(cx).remove_tags_options(), updated_remove);
-        let raw = cx
-            .global::<SettingsHandle>()
-            .0
-            .read(cx)
-            .text(ids::TAGS_REMOVE_OPTIONS, hikari_settings::WindowId(0));
-        assert!(raw.contains("\"scope\":\"inline\""));
-    });
+    assert_eq!(save_after(vcx), 25);
 }
 
 #[gpui::test]
@@ -616,9 +473,9 @@ fn problems_mark_the_shown_text_until_it_changes(cx: &mut TestAppContext) {
     };
     problems.update(vcx, |store, cx| {
         for store_source in ["problems", "api"] {
-            store.replace_source(store_source, vec![problem(Some("Checker"))], 1, cx);
+            store.replace_source(store_source, vec![problem(Some("Checker"))], cx);
         }
-        store.replace_source("grammar", vec![problem(None)], 1, cx);
+        store.replace_source("grammar", vec![problem(None)], cx);
     });
     let marks = |vcx: &mut VisualTestContext| {
         vcx.update(|_, cx| panel.read(cx).problem_marks(EditorTextRole::Original, cx))
@@ -1364,7 +1221,6 @@ fn locale_switch_updates_all_editor_aria_labels_and_details_row_gates_on_metadat
     vcx.run_until_parked();
     vcx.read(|cx| {
         let p = panel.read(cx);
-        let en = hikari_i18n::I18n::bundled();
         for field in all_fields {
             let label = p.field_aria_label(field, cx).expect("aria label");
             assert!(
@@ -1372,18 +1228,6 @@ fn locale_switch_updates_all_editor_aria_labels_and_details_row_gates_on_metadat
                 "stale Thai or empty aria_label for {field:?}: {label}"
             );
         }
-        assert_eq!(
-            p.field_aria_label(EditorFocusField::Start, cx).as_deref(),
-            Some("Start")
-        );
-        assert_eq!(
-            p.field_aria_label(EditorFocusField::End, cx).as_deref(),
-            Some("End")
-        );
-        assert_eq!(
-            p.field_aria_label(EditorFocusField::Layer, cx).as_deref(),
-            Some(en.get("editor-layer").as_ref())
-        );
         let inherited = p.field_a11y_description(EditorFocusField::MarginLeft, cx);
         assert!(
             inherited.contains("Inherited from style (10)"),

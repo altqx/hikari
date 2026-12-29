@@ -32,8 +32,5 @@ windows = { workspace = true, features = ["Win32_Foundation", "Win32_Globalizati
 hikari-plugin-protocol.workspace = true
 serde_json.workspace = true
 
-[target.'cfg(target_os = "windows")'.dev-dependencies]
-windows = { workspace = true, features = ["Win32_UI_WindowsAndMessaging"] }
-
 [lints]
 workspace = true

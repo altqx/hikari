@@ -74,8 +74,6 @@ node-effects-more-outputs = Thêm { $count } đầu ra
 
 node-effects-fewer-outputs = Thu gọn đầu ra
 
-node-effects-insert-a-node-here-d7b7673c = Chèn nút vào đây
-
 node-effects-this-file-has-no-node = Tệp này chưa có hiệu ứng nút nào
 
 node-effects-this-graph-can-t-be = Không thể đọc đồ thị này
@@ -342,8 +340,6 @@ node-effects-no-values-this-node-didn = Không có giá trị: nút này đã kh
 
 node-effects-wrote-lines-in-on-the = Đã ghi { $count } dòng trong { $arg1 } ở lượt chạy gần nhất
 
-node-effects-1-line = 1 dòng
-
 node-effects-lines = { $count } dòng
 
 node-effects-preview-on-the-video = Xem trước trên video
@@ -368,8 +364,6 @@ node-effects-no-preview-the-graph-has = Không có bản xem trước: đồ th�
 
 node-effects-the-graph-writes-no-lines = Đồ thị này không tạo đầu ra cho dòng { $arg1 }.
 
-node-effects-1-karaoke-line = 1 dòng karaoke
-
 node-effects-karaoke-lines = { $count } dòng karaoke
 
 node-effects-all-styles-3d46a9d8 = mọi kiểu chữ
@@ -393,8 +387,6 @@ node-effects-choose-all-8a2a5b8c = Chọn tất cả { $arg1 }
 node-effects-clear = Xoá chọn
 
 node-effects-use-the-grid-s-selection = Dùng vùng chọn của bảng phụ đề
-
-node-effects-1-selected-line = 1 dòng đang chọn
 
 node-effects-selected-lines = { $count } dòng đang chọn
 
@@ -449,8 +441,6 @@ node-effects-sources-chosen-line-s = Nguồn: { $count } dòng đã chọn
 node-effects-the-file-changed-while-applying = Tệp đã thay đổi trong lúc áp dụng. Không có gì được ghi.
 
 node-effects-apply-again = Áp dụng lại
-
-node-effects-apply-to-the-chosen-lines = Áp dụng cho các dòng đã chọn
 
 node-effects-dismiss = Đóng
 

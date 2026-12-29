@@ -285,15 +285,6 @@ fn advance_turn(
     }
 }
 
-fn scripted_reply(replies_path: &str, prompt: &str) -> Option<Value> {
-    if replies_path.is_empty() {
-        return None;
-    }
-    let text = fs::read_to_string(replies_path).ok()?;
-    let val = serde_json::from_str::<Value>(&text).ok()?;
-    val.get(prompt).cloned()
-}
-
 /// Reports its arguments and three variables, then echoes each line; a message whose params hold
 /// `emit` prints that instead.
 fn run_as_agent(args: &[String]) {
@@ -338,18 +329,14 @@ fn main() {
     }
 
     let mut mode = "ok".to_owned();
-    let mut protocol_version: i64 = 1;
     let mut required_api: i64 = 1;
     let mut build_id = String::new();
-    let mut replies_path = String::new();
     let mut i = 0;
     while i + 1 < args.len() {
         match args[i].as_str() {
             "--mode" => mode = args[i + 1].clone(),
-            "--protocol" => protocol_version = args[i + 1].parse().unwrap_or(1),
             "--required-api" => required_api = args[i + 1].parse().unwrap_or(1),
             "--build-id" => build_id = args[i + 1].clone(),
-            "--replies" => replies_path = args[i + 1].clone(),
             _ => {}
         }
         i += 2;
@@ -610,11 +597,7 @@ fn main() {
                     cancelled: false,
                     calling: false,
                 };
-                let script = if text.starts_with('{') {
-                    serde_json::from_str::<Value>(&text).ok()
-                } else {
-                    scripted_reply(&replies_path, &text)
-                };
+                let script = serde_json::from_str::<Value>(&text).ok();
                 if let Some(s) = script.as_ref().filter(|v| v.is_object()) {
                     if let Some(marker) = s.get("crashUnless").and_then(Value::as_str) {
                         if !std::path::Path::new(marker).exists() {
@@ -660,15 +643,6 @@ fn main() {
                         }),
                     );
                 }
-                if let Some(updates) = script
-                    .as_ref()
-                    .and_then(|s| s.get("updates"))
-                    .and_then(Value::as_array)
-                {
-                    for update in updates {
-                        send_session_update(&mut out, &session, update.clone());
-                    }
-                }
                 turns.insert(session.clone(), turn);
                 advance_turn(
                     &mut out,
@@ -678,45 +652,23 @@ fn main() {
                     &session,
                 );
             }
-            "_hikari/session.steer" => {
-                let session = params
-                    .get("sessionId")
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                let taken = turns
-                    .get(session)
-                    .is_some_and(|t| !t.cancelled && (t.calling || t.next < t.calls.len()));
-                respond(&mut out, req_id, json!({ "taken": taken }));
-            }
             "_hikari/session.compact" => {
                 let session = params
                     .get("sessionId")
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .to_owned();
-                let entry = compactions.entry(session.clone()).or_default();
+                let entry = compactions.entry(session).or_default();
                 let answer = if entry.is_empty() {
                     json!({ "result": { "compacted": false } })
                 } else {
                     entry.remove(0)
                 };
-                if let Some(updates) = answer.get("updates").and_then(Value::as_array) {
-                    for update in updates {
-                        send_session_update(&mut out, &session, update.clone());
-                    }
-                }
-                if let Some(err) = answer.get("error") {
-                    send(
-                        &mut out,
-                        &json!({ "jsonrpc": "2.0", "id": req_id, "error": err }),
-                    );
-                } else {
-                    respond(
-                        &mut out,
-                        req_id,
-                        answer.get("result").cloned().unwrap_or(Value::Null),
-                    );
-                }
+                respond(
+                    &mut out,
+                    req_id,
+                    answer.get("result").cloned().unwrap_or(Value::Null),
+                );
             }
             "_hikari/session.models" => {
                 let session = params
@@ -746,16 +698,6 @@ fn main() {
             }
             "initialize" => {
                 init_params = params;
-                if mode == "hang-init" {
-                    continue;
-                }
-                if mode == "crash-init" {
-                    let _ = writeln!(io::stderr(), "fake sidecar: crashing during initialize");
-                    std::process::exit(3);
-                }
-                if mode == "slow-init" {
-                    thread::sleep(Duration::from_millis(80));
-                }
                 let mut versions = Map::new();
                 versions.insert("runtime".to_owned(), json!("fake-rust"));
                 if !build_id.is_empty() {
@@ -765,7 +707,7 @@ fn main() {
                     &mut out,
                     req_id,
                     json!({
-                        "protocolVersion": protocol_version,
+                        "protocolVersion": 1,
                         "requiredApiVersion": required_api,
                         "version": "1.2.3-fake",
                         "versions": Value::Object(versions),
@@ -804,10 +746,6 @@ fn main() {
                     }),
                 );
             }
-            "garbage" => {
-                let _ = out.write_all(b"this is not json\n");
-                let _ = out.flush();
-            }
             "crash" => {
                 let msg = params
                     .as_str()
@@ -817,13 +755,6 @@ fn main() {
             }
             "hang" => {
                 hanging.push(req_id.clone());
-            }
-            "stderr" => {
-                if let Some(s) = params.as_str() {
-                    let _ = write!(io::stderr(), "{s}");
-                    let _ = io::stderr().flush();
-                }
-                respond(&mut out, req_id, Value::Null);
             }
             "spawn" => {
                 let pid = spawn_sleeper(&self_exe);
@@ -956,18 +887,6 @@ fn main() {
                     hanging.push(req_id.clone());
                     continue;
                 }
-                if model == "fail-401" {
-                    respond_error(
-                        &mut out,
-                        req_id,
-                        -32010,
-                        "bad key",
-                        Some(
-                            json!({ "kind": "unauthorized", "httpStatus": 401, "detail": "bad key" }),
-                        ),
-                    );
-                    continue;
-                }
                 if model == "relay-echo" {
                     let base_url = providers_set
                         .get("providers")
@@ -1001,8 +920,21 @@ fn main() {
                     );
                     continue;
                 }
-                if model == "inline-upper" {
-                    let text = extract_user_text(&req_obj).to_uppercase();
+                if model == "inline-upper" || model == "inline-fail-second" {
+                    let text = extract_user_text(&req_obj);
+                    if model == "inline-fail-second" && text.contains("FAIL") {
+                        respond_error(
+                            &mut out,
+                            req_id,
+                            -32010,
+                            "rate limited",
+                            Some(
+                                json!({ "kind": "rateLimited", "httpStatus": 429, "detail": "rate limited" }),
+                            ),
+                        );
+                        continue;
+                    }
+                    let text = text.to_uppercase();
                     respond(
                         &mut out,
                         req_id,
@@ -1015,113 +947,13 @@ fn main() {
                     );
                     continue;
                 }
-                if model == "inline-drop-tag" {
+                if model == "approve" {
                     respond(
                         &mut out,
                         req_id,
                         json!({
                             "reason": "end",
-                            "text": "PLAIN TEXT WITHOUT TAGS",
-                            "toolCalls": [],
-                            "usage": { "inputTokens": 10, "outputTokens": 5 }
-                        }),
-                    );
-                    continue;
-                }
-                if model == "inline-fail-second" {
-                    let text = extract_user_text(&req_obj);
-                    if text.contains("FAIL") {
-                        respond_error(
-                            &mut out,
-                            req_id,
-                            -32010,
-                            "rate limited",
-                            Some(
-                                json!({ "kind": "rateLimited", "httpStatus": 429, "detail": "rate limited" }),
-                            ),
-                        );
-                    } else {
-                        respond(
-                            &mut out,
-                            req_id,
-                            json!({
-                                "reason": "end",
-                                "text": text.to_uppercase(),
-                                "toolCalls": [],
-                                "usage": { "inputTokens": 10, "outputTokens": 5 }
-                            }),
-                        );
-                    }
-                    continue;
-                }
-                if model == "cited-web" {
-                    respond(
-                        &mut out,
-                        req_id,
-                        json!({
-                            "reason": "end",
-                            "text": "Answer [1].",
-                            "toolCalls": [],
-                            "citations": [{
-                                "index": 1,
-                                "url": "https://example.com/1",
-                                "title": "Example",
-                                "quote": "Answer",
-                                "start": 0,
-                                "end": 6
-                            }],
-                            "searchSuggestions": "<div class=\"chip\">next</div>"
-                        }),
-                    );
-                    continue;
-                }
-                if model == "cited-thai-emoji" {
-                    let cited = |idx: i32, span: Option<(i32, i32)>| {
-                        let mut c = Map::new();
-                        c.insert("index".to_owned(), json!(idx));
-                        c.insert(
-                            "url".to_owned(),
-                            json!(format!("https://example.com/{idx}")),
-                        );
-                        c.insert("title".to_owned(), json!(format!("T{idx}")));
-                        c.insert("quote".to_owned(), json!(""));
-                        if let Some((s, e)) = span {
-                            c.insert("start".to_owned(), json!(s));
-                            c.insert("end".to_owned(), json!(e));
-                        }
-                        Value::Object(c)
-                    };
-                    respond(
-                        &mut out,
-                        req_id,
-                        json!({
-                            "reason": "end",
-                            "text": "ร้องโดย Aimer 🎤 [1] กับ LiSA [2].",
-                            "toolCalls": [],
-                            "citations": [
-                                cited(1, Some((8, 16))),
-                                cited(2, Some((25, 29))),
-                                cited(3, Some((30, 99))),
-                                cited(4, Some((15, 16))),
-                                cited(5, Some((4, 2))),
-                                cited(6, None),
-                            ]
-                        }),
-                    );
-                    continue;
-                }
-                if model == "approve" || model == "escalate" {
-                    let text = if model == "approve" {
-                        r#"Sure. {"decision": "approve"}"#
-                    } else {
-                        r#"{"decision": "escalate", "reason": "The user didn't ask for that."}"#
-                    };
-                    respond(
-                        &mut out,
-                        req_id,
-                        json!({
-                            "reason": "end",
-                            "text": text,
+                            "text": r#"Sure. {"decision": "approve"}"#,
                             "toolCalls": [],
                             "usage": { "inputTokens": 1_000_000, "outputTokens": 0 }
                         }),
@@ -1181,16 +1013,6 @@ fn main() {
                     continue;
                 }
                 let stream = params.get("stream").cloned().unwrap_or(json!(0));
-                let translator_model = params
-                    .get("models")
-                    .and_then(|m| m.get("translator"))
-                    .and_then(|t| t.get("model"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                if translator_model == "hang" {
-                    hanging.push(req_id.clone());
-                    continue;
-                }
                 let lines = params
                     .get("lines")
                     .and_then(Value::as_array)

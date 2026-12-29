@@ -698,72 +698,36 @@ Dialogue: 0,0:00:04.00,0:00:06.00,Sign,,0,0,0,,Sign line
 #[test]
 fn headless_convert_rejects_non_ass_and_non_utf8_inputs() {
     let srt = b"1\n00:00:01,000 --> 00:00:02,000\nHello from SRT\n";
-    assert_eq!(
-        convert_ass_bytes_headless(
-            srt,
-            Path::new("ep01.srt"),
-            Path::new("ep01.hss"),
-            &HeadlessConvertOptions::default(),
-        )
-        .unwrap_err(),
-        HeadlessConvertError::Convert(ConvertError::NotAss)
-    );
-
     let binary = b"\x00\x01\x02\x03random binary payload";
-    assert_eq!(
-        convert_ass_bytes_headless(
-            binary,
-            Path::new("blob.bin"),
-            Path::new("blob.hss"),
-            &HeadlessConvertOptions::default(),
-        )
-        .unwrap_err(),
-        HeadlessConvertError::Convert(ConvertError::NotAss)
-    );
 
     let sample = "[Script Info]\nScriptType: v4.00+\n[Events]\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hi\n";
     let mut utf16_le = vec![0xFF, 0xFE];
     for unit in sample.encode_utf16() {
         utf16_le.extend_from_slice(&unit.to_le_bytes());
     }
-    assert_eq!(
-        convert_ass_bytes_headless(
-            &utf16_le,
-            Path::new("utf16.ass"),
-            Path::new("utf16.hss"),
-            &HeadlessConvertOptions::default(),
-        )
-        .unwrap_err(),
-        HeadlessConvertError::UnsupportedEncoding
-    );
-
     let mut utf16_be = vec![0xFE, 0xFF];
     for unit in sample.encode_utf16() {
         utf16_be.extend_from_slice(&unit.to_be_bytes());
     }
-    assert_eq!(
-        convert_ass_bytes_headless(
-            &utf16_be,
-            Path::new("utf16be.ass"),
-            Path::new("utf16be.hss"),
-            &HeadlessConvertOptions::default(),
-        )
-        .unwrap_err(),
-        HeadlessConvertError::UnsupportedEncoding
-    );
-
     let mut invalid_utf8 = b"[Script Info]\nScriptType: v4.00+\n[Events]\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,".to_vec();
     invalid_utf8.extend_from_slice(&[0x82, 0xA0, b'\n']);
-    assert_eq!(
-        convert_ass_bytes_headless(
-            &invalid_utf8,
-            Path::new("sjis.ass"),
-            Path::new("sjis.hss"),
-            &HeadlessConvertOptions::default(),
-        )
-        .unwrap_err(),
-        HeadlessConvertError::InvalidUtf8
-    );
+
+    let not_ass = HeadlessConvertError::Convert(ConvertError::NotAss);
+    let unsupported = HeadlessConvertError::UnsupportedEncoding;
+    let cases: [(&str, &[u8], HeadlessConvertError); 5] = [
+        ("ep01.srt", srt, not_ass.clone()),
+        ("blob.bin", binary, not_ass),
+        ("utf16.ass", &utf16_le, unsupported.clone()),
+        ("utf16be.ass", &utf16_be, unsupported),
+        ("sjis.ass", &invalid_utf8, HeadlessConvertError::InvalidUtf8),
+    ];
+    for (name, bytes, expected) in cases {
+        let source = Path::new(name);
+        let target = source.with_extension("hss");
+        let options = HeadlessConvertOptions::default();
+        let error = convert_ass_bytes_headless(bytes, source, &target, &options).unwrap_err();
+        assert_eq!(error, expected, "{name}");
+    }
 }
 
 #[test]

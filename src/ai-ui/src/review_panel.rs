@@ -19,7 +19,6 @@ use hikari_shell::{
 };
 use hikari_theme::{Colour, ThemeMetrics, UiFontStyled as _};
 
-use crate::commands::CMD_SHOW_AI_REVIEW;
 use crate::direction::{flow_row, padded};
 use crate::review::{
     AiReviewHub, FileDiffLineKind, KeptFile, PANEL_REVIEW, ReviewChangeRow, ReviewElsewhereRow,
@@ -51,7 +50,6 @@ impl PanelRegistration for ReviewPanelRegistration {
         desc.closable = true;
         desc.floatable = true;
         desc.allowed_in_sidebar = true;
-        desc.toggle_command = Some(Cow::Borrowed(CMD_SHOW_AI_REVIEW));
         desc
     }
 
@@ -90,7 +88,6 @@ const TURN_GAP: f32 = 4.0;
 const TURN_TOP: f32 = 6.0;
 const BLOCK_GAP: f32 = 2.0;
 
-/// What the panel shows, read again only when the review, the target tab or a title changes.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Shown {
     title: String,
@@ -98,7 +95,6 @@ struct Shown {
     rows: ReviewRows,
 }
 
-/// One row of the panel's list, as indices into [`ReviewRows::turns`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PanelRow {
     Turn(usize),
@@ -108,7 +104,6 @@ enum PanelRow {
     UndoAllQuestion,
 }
 
-/// What a [`PanelRow`] stands for, whatever rows come and go around it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RowKey {
     Turn(u64),
@@ -182,10 +177,6 @@ impl Panel for ReviewPanelView {
     }
 }
 
-fn review_hub(cx: &App) -> Option<Entity<AiReviewHub>> {
-    AiReviewHub::global(cx)
-}
-
 impl ReviewPanelView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut subs = Vec::new();
@@ -197,7 +188,7 @@ impl ReviewPanelView {
             }));
         }
         let mut confirming = None;
-        if let Some(hub) = review_hub(cx) {
+        if let Some(hub) = AiReviewHub::global(cx) {
             subs.push(cx.subscribe(&hub, |this, _, _: &ReviewHubChanged, cx| this.follow(cx)));
             subs.push(cx.subscribe(&hub, |this, hub, ask: &ReviewHubAsk, cx| {
                 if let ReviewHubAsk::All(edited) = *ask {
@@ -231,7 +222,7 @@ impl ReviewPanelView {
     }
 
     fn follow(&mut self, cx: &mut Context<Self>) {
-        let hub = review_hub(cx).filter(|hub| hub.read(cx).on());
+        let hub = AiReviewHub::global(cx).filter(|hub| hub.read(cx).on());
         let shown = hub.map(|hub| {
             let hub = hub.read(cx);
             Shown {
@@ -250,7 +241,6 @@ impl ReviewPanelView {
         self.shown.as_ref().map_or(&[], |shown| &shown.rows.turns)
     }
 
-    /// Makes `change`, then lists the rows anew with the row at the top staying there.
     fn change_rows(&mut self, change: impl FnOnce(&mut Self)) {
         let top = self.list.logical_scroll_top();
         let row_at_top = self.list_rows.get(top.item_ix);
@@ -283,7 +273,7 @@ impl ReviewPanelView {
     }
 
     fn undo(&mut self, change: Option<u64>, item: Option<usize>, cx: &mut Context<Self>) {
-        let Some(hub) = review_hub(cx) else {
+        let Some(hub) = AiReviewHub::global(cx) else {
             return;
         };
         let edited = hub.read(cx).edited_since(change, item, cx);
@@ -304,7 +294,7 @@ impl ReviewPanelView {
             return;
         };
         self.confirm(None, cx);
-        if let Some(hub) = review_hub(cx) {
+        if let Some(hub) = AiReviewHub::global(cx) {
             hub.update(cx, |h, cx| h.undo(target.change, target.item, true, cx));
         }
     }
@@ -315,7 +305,7 @@ impl ReviewPanelView {
     }
 
     fn keep(&mut self, change: Option<u64>, item: Option<usize>, cx: &mut Context<Self>) {
-        let Some(hub) = review_hub(cx) else {
+        let Some(hub) = AiReviewHub::global(cx) else {
             return;
         };
         if !hub.update(cx, |h, cx| h.keep(change, item, cx)) {
@@ -329,14 +319,14 @@ impl ReviewPanelView {
             self.open_diff = None;
         } else {
             self.open_file = Some(file);
-            self.open_diff = review_hub(cx).and_then(|h| h.read(cx).file_diff(file));
+            self.open_diff = AiReviewHub::global(cx).and_then(|h| h.read(cx).file_diff(file));
         }
         cx.notify();
     }
 
     fn keep_file(&mut self, file: u64, force: bool, cx: &mut Context<Self>) {
         self.keeping_file = None;
-        let Some(hub) = review_hub(cx) else {
+        let Some(hub) = AiReviewHub::global(cx) else {
             return;
         };
         match hub.update(cx, |h, cx| h.keep_file(file, force, cx)) {
@@ -423,7 +413,7 @@ impl ReviewPanelView {
             .gap(px(8.0))
             .py(px(2.0))
             .on_click(cx.listener(move |_, _, _, cx| {
-                if let Some(hub) = review_hub(cx) {
+                if let Some(hub) = AiReviewHub::global(cx) {
                     hub.update(cx, |h, cx| h.show(change, Some(item_id), cx));
                 }
             }))
@@ -474,7 +464,7 @@ impl ReviewPanelView {
         let leave = Button::new("reviewLeaveMyEdits", tr_cx(cx, "review-leave-my-edits"))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.confirm(None, cx);
-                if let Some(hub) = review_hub(cx) {
+                if let Some(hub) = AiReviewHub::global(cx) {
                     hub.update(cx, |h, cx| h.undo(None, None, false, cx));
                 }
             }))
@@ -612,7 +602,7 @@ impl ReviewPanelView {
             .child(self.row_buttons(
                 &format!("file-{file_id}"),
                 move |_, cx| {
-                    if let Some(hub) = review_hub(cx) {
+                    if let Some(hub) = AiReviewHub::global(cx) {
                         hub.update(cx, |h, cx| h.undo_file(file_id, cx));
                     }
                 },
@@ -940,7 +930,7 @@ fn elsewhere_row(row: &ReviewElsewhereRow, cx: &App) -> Div {
             )
             .icon("tab-switch")
             .on_click(move |_, _, cx| {
-                if let Some(hub) = review_hub(cx) {
+                if let Some(hub) = AiReviewHub::global(cx) {
                     hub.update(cx, |h, cx| h.go_to_tab(document, cx));
                 }
             }),

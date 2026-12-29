@@ -23,12 +23,10 @@ use hikari_ai::signin::{CodexLease, codex_auth_path};
 use hikari_os_hooks::{OsSandbox, is_for_user_alone, keep_for_user_alone};
 use hikari_shell::{ProjectChanged, ProjectsEntity, ProjectsHandle};
 
-/// Where the Codex that HikariSub runs keeps its sign-in and settings, apart from the user's own.
 pub(crate) fn codex_home(user_folder: &Path) -> PathBuf {
     user_folder.join("ai/agents/codex/home")
 }
 
-/// Lends the Codex sign-in into its folder, after taking back what a crash left there.
 pub(crate) struct CodexSignIn {
     home: PathBuf,
     leftover: Once,
@@ -46,7 +44,6 @@ fn is_private(folder: &Path) -> bool {
     is_for_user_alone(folder) || keep_for_user_alone(folder)
 }
 
-/// The folders open as Projects. A program inside one is never an agent.
 #[derive(Clone, Default)]
 pub(crate) struct ProjectFolders(Arc<Mutex<Vec<PathBuf>>>);
 
@@ -65,7 +62,6 @@ impl ProjectFolders {
         (!program.is_empty() && !is_inside(&program, &self.all())).then(|| program.into())
     }
 
-    /// Keeps the agents in step with the open Projects. Call it before anything can start an agent.
     pub(crate) fn follow(&self, features: &AiFeatures, cx: &mut App) {
         let projects = cx.global::<ProjectsHandle>().0.clone();
         self.read_from(&projects, cx);
@@ -80,7 +76,6 @@ impl ProjectFolders {
     }
 }
 
-/// Lends sign-ins only while the app runs: takes back what a crash left, and ends the agents on quit.
 pub(crate) fn lend_while_running(features: &AiFeatures, codex: Option<Arc<CodexSignIn>>, cx: &App) {
     if let Some(codex) = codex.filter(|codex| codex_auth_path(&codex.home).exists()) {
         let keys = features.key_store();
@@ -154,7 +149,6 @@ fn this_machine(home: &Path) -> AgentHost {
         .ok()
         .filter(|folder| !folder.is_empty());
     AgentHost {
-        home: home.to_string_lossy().into_owned(),
         volta_home: volta.unwrap_or_else(|| home.join(".volta").to_string_lossy().into_owned()),
         windows: cfg!(windows),
         find_tool: Some(Box::new(|tool, folders| {
@@ -168,7 +162,6 @@ fn this_machine(home: &Path) -> AgentHost {
     }
 }
 
-/// Finds the installed agents and says how each one runs, always through the sandbox launcher.
 pub(crate) fn agent_ports(
     user_folder: Option<&Path>,
     projects: &ProjectFolders,

@@ -13,19 +13,6 @@ pub struct Resolution {
     pub height: i32,
 }
 
-/// One `[Script Info]` key/value pair used for snapshot-based layout.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct MacroInfoLine {
-    pub key: String,
-    pub value: String,
-}
-
-/// One `[V4+ Styles]` row used for snapshot-based layout.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct MacroStyleLine {
-    pub fields: Vec<String>,
-}
-
 /// One dialogue line normalized for layout and effect evaluation.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MacroDialogueLine {
@@ -180,11 +167,6 @@ impl<'a> ExtentsCache<'a> {
 
     pub fn measured(&self) -> usize {
         self.measured_count
-    }
-
-    pub fn clear(&mut self) {
-        self.cache.clear();
-        self.measured_count = 0;
     }
 }
 
@@ -511,19 +493,6 @@ pub fn written_script_resolution_doc(document: &SubtitleDocument) -> Resolution 
     }
 }
 
-/// Written `PlayResX`/`PlayResY` in a snapshot info list.
-pub fn written_script_resolution_info(info: &[MacroInfoLine]) -> Resolution {
-    let mut r = Resolution::default();
-    for entry in info {
-        if entry.key == "PlayResX" {
-            r.width = parse_prefix_i32(&entry.value);
-        } else if entry.key == "PlayResY" {
-            r.height = parse_prefix_i32(&entry.value);
-        }
-    }
-    r
-}
-
 pub fn lacks_script_resolution(written: Resolution) -> bool {
     written.width < 1 || written.height < 1
 }
@@ -660,64 +629,6 @@ impl<'a, 'b> Layout<'a, 'b> {
         this
     }
 
-    pub fn from_snapshot(
-        info: &[MacroInfoLine],
-        styles: &[MacroStyleLine],
-        extents: &'a mut ExtentsCache<'b>,
-        video: Option<Resolution>,
-    ) -> Self {
-        let raw_styles = styles
-            .iter()
-            .map(|st| {
-                let name = st
-                    .fields
-                    .first()
-                    .map(|f| f.trim().to_owned())
-                    .unwrap_or_default();
-                (name, st.fields.clone())
-            })
-            .collect();
-        let mut this = Self {
-            extents,
-            styles: BTreeMap::new(),
-            added_styles: BTreeMap::new(),
-            first_style_name: None,
-            added_count: 0,
-            res_x: 0.0,
-            res_y: 0.0,
-            x_factor: 1.0,
-        };
-        this.add_styles(raw_styles, written_script_resolution_info(info), video);
-        this
-    }
-
-    pub fn from_explicit(
-        styles: Vec<(String, Vec<String>)>,
-        res_x: f64,
-        res_y: f64,
-        x_factor: f64,
-        extents: &'a mut ExtentsCache<'b>,
-    ) -> Self {
-        let mut this = Self {
-            extents,
-            styles: BTreeMap::new(),
-            added_styles: BTreeMap::new(),
-            first_style_name: None,
-            added_count: 0,
-            res_x,
-            res_y,
-            x_factor,
-        };
-        for (name, fields) in styles {
-            if this.first_style_name.is_none() {
-                this.first_style_name = Some(name.clone());
-            }
-            let info = style_of(name.clone(), fields);
-            this.styles.insert(name, info);
-        }
-        this
-    }
-
     fn add_styles(
         &mut self,
         styles: Vec<(String, Vec<String>)>,
@@ -764,11 +675,6 @@ impl<'a, 'b> Layout<'a, 'b> {
 
     pub fn furigana_styles_added(&self) -> usize {
         self.added_count
-    }
-
-    pub fn without_added_styles(&mut self) {
-        self.added_styles.clear();
-        self.added_count = 0;
     }
 
     pub fn style(&self, name: &str) -> Option<&StyleInfo> {

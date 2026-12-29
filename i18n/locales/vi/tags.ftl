@@ -1,9 +1,3 @@
-tags-changed-line-s = Đã thay đổi { $count } dòng
-
-tags-no-line-changes-9f5a60aa = Không có dòng nào thay đổi.
-
-tags-remove-tags-d6876eb9 = Xoá thẻ ASS…
-
 tags-remove-tags-a50d96fa = Xoá thẻ ASS
 
 tags-colour = Màu sắc

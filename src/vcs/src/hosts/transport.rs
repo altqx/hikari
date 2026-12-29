@@ -61,11 +61,6 @@ impl HttpTransport for HttpsTransport {
         let response = response.map_err(|e| explain(&e))?;
 
         let status = response.status().as_u16();
-        let headers = response
-            .headers()
-            .iter()
-            .filter_map(|(name, value)| Some((name.to_string(), value.to_str().ok()?.to_owned())))
-            .collect();
         let mut body = Vec::new();
         let mut reader = response.into_body().into_reader().take(LONGEST_ANSWER + 1);
         reader
@@ -77,11 +72,7 @@ impl HttpTransport for HttpsTransport {
                 "The site's answer is too large.",
             ));
         }
-        Ok(HttpResponse {
-            status,
-            headers,
-            body,
-        })
+        Ok(HttpResponse { status, body })
     }
 }
 

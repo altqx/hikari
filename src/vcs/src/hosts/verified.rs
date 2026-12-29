@@ -190,7 +190,6 @@ mod tests {
     fn json_response(status: u16, body: Value) -> HttpResponse {
         HttpResponse {
             status,
-            headers: Vec::new(),
             body: body.to_string().into_bytes(),
         }
     }

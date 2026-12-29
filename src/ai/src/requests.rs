@@ -210,14 +210,13 @@ pub fn request_error(failure: &SidecarFailure) -> AiError {
 
 struct PendingCompletion {
     sink: EventSink,
-    host: Option<WeakSidecarHost>,
+    host: WeakSidecarHost,
     request_id: u64,
-    sent: bool,
 }
 
 struct PendingTranslation {
-    sink: Option<TranslateSink>,
-    host: Option<WeakSidecarHost>,
+    sink: TranslateSink,
+    host: WeakSidecarHost,
     request_id: u64,
 }
 
@@ -430,9 +429,8 @@ impl<C: ConfigStore + Send + 'static, K: KeyStore + Send + 'static> AiRequests<C
                 id,
                 PendingCompletion {
                     sink,
-                    host: Some(host.clone()),
+                    host: host.clone(),
                     request_id: 0,
-                    sent: true,
                 },
             );
         }
@@ -523,8 +521,8 @@ impl<C: ConfigStore + Send + 'static, K: KeyStore + Send + 'static> AiRequests<C
             st.translations.insert(
                 id,
                 PendingTranslation {
-                    sink: Some(sink),
-                    host: Some(host.clone()),
+                    sink,
+                    host: host.clone(),
                     request_id: 0,
                 },
             );
@@ -536,7 +534,7 @@ impl<C: ConfigStore + Send + 'static, K: KeyStore + Send + 'static> AiRequests<C
                 if let Some(core) = weak.upgrade() {
                     let done = {
                         let mut st = core.state.lock().expect("requests mutex");
-                        st.translations.remove(&id).and_then(|t| t.sink)
+                        st.translations.remove(&id).map(|t| t.sink)
                     };
                     if let Some(s) = done {
                         match res {
@@ -557,26 +555,17 @@ impl<C: ConfigStore + Send + 'static, K: KeyStore + Send + 'static> AiRequests<C
     }
 
     pub fn cancel(&self, id: StreamId) {
-        let cancel_target = {
+        let (host, request_id) = {
             let st = self.core.state.lock().expect("requests mutex");
             if let Some(t) = st.translations.get(&id) {
-                t.host.clone().map(|h| (h, t.request_id, true))
+                (t.host.clone(), t.request_id)
             } else if let Some(p) = st.pending.get(&id) {
-                if p.sent {
-                    p.host.clone().map(|h| (h, p.request_id, true))
-                } else {
-                    None
-                }
+                (p.host.clone(), p.request_id)
             } else {
                 return;
             }
         };
-        if let Some((host, req_id, _)) = cancel_target {
-            host.cancel(req_id);
-        } else {
-            self.core
-                .end_completion(id, StreamEvent::Failed(AiError::new(ErrorKind::Cancelled)));
-        }
+        host.cancel(request_id);
     }
 
     pub fn refresh_models(
@@ -895,8 +884,7 @@ impl<C: ConfigStore + Send + 'static, K: KeyStore + Send + 'static> RequestsCore
                 .expect("requests mutex")
                 .translations
                 .get(&stream)
-                .and_then(|t| t.sink.as_ref())
-                .and_then(|s| s.progress.clone());
+                .and_then(|t| t.sink.progress.clone());
             if let Some(cb) = cb {
                 cb(params);
             }

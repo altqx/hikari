@@ -1,8 +1,8 @@
-use hikari_hotkeys::{HOTKEY_ALIASES, is_retired_hotkey};
+use hikari_hotkeys::is_retired_hotkey;
 
 /// Pre-0.9 legacy `Config.txt` option rename and optional inline-list delimiter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ConfigAlias {
+pub(crate) struct ConfigAlias {
     pub from: &'static str,
     pub to: &'static str,
     pub delimiter: &'static str,
@@ -10,29 +10,9 @@ pub struct ConfigAlias {
 
 /// Legacy name rename pair.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct NameAlias {
+pub(crate) struct NameAlias {
     pub from: &'static str,
     pub to: &'static str,
-}
-
-/// Returns all pre-0.9 `Config.txt` option renames from `ConfigConverter`.
-pub fn config_aliases() -> &'static [ConfigAlias] {
-    CONFIG_ALIASES
-}
-
-/// Returns all legacy theme colour key renames (theme files only).
-pub fn colour_aliases() -> &'static [NameAlias] {
-    COLOUR_ALIASES
-}
-
-/// Returns all pre-0.9 legacy hotkey name renames (delegated to `hikari-hotkeys`).
-pub fn hotkey_aliases() -> &'static [(&'static str, &'static str)] {
-    HOTKEY_ALIASES
-}
-
-/// Returns every legacy theme colour key excluded from settings import.
-pub fn theme_colour_keys() -> &'static [&'static str] {
-    THEME_COLOUR_KEYS
 }
 
 /// Returns the legacy main config keys to which HikariSub legacy assigned defaults.
@@ -60,11 +40,6 @@ pub fn retired_option_reason(legacy_key: &str) -> Option<&'static str> {
     }
 }
 
-/// Returns `true` when hotkey command `id` is retired (delegated to `hikari-hotkeys`).
-pub const fn is_retired_action(id: i32) -> bool {
-    is_retired_hotkey(id)
-}
-
 /// Returns the Fluent id of the retirement notice for hotkey command `id`, or `None` when not
 /// retired.
 pub fn retired_action_reason(id: i32) -> Option<&'static str> {
@@ -86,7 +61,7 @@ pub(crate) fn config_alias_of(name: &str) -> Option<&'static ConfigAlias> {
 }
 
 pub(crate) fn is_colour_key(key: &str) -> bool {
-    THEME_COLOUR_KEYS.contains(&key)
+    UNALIASED_COLOUR_KEYS.contains(&key)
         || COLOUR_ALIASES
             .iter()
             .any(|alias| alias.from == key || alias.to == key)
@@ -581,146 +556,13 @@ const COLOUR_ALIASES: &[NameAlias] = &[
     name_alias("StylePreviewColor2", "STYLE_PREVIEW_COLOR2"),
 ];
 
-const THEME_COLOUR_KEYS: &[&str] = &[
-    "WINDOW_BACKGROUND",
-    "WINDOW_BACKGROUND_INACTIVE",
-    "WINDOW_TEXT",
-    "WINDOW_TEXT_INACTIVE",
-    "WINDOW_BORDER",
-    "WINDOW_BORDER_INACTIVE",
-    "WINDOW_BORDER_BACKGROUND",
-    "WINDOW_BORDER_BACKGROUND_INACTIVE",
-    "WINDOW_HEADER_TEXT",
-    "WINDOW_HEADER_TEXT_INACTIVE",
-    "WINDOW_HOVER_HEADER_ELEMENT",
-    "WINDOW_PUSHED_HEADER_ELEMENT",
-    "WINDOW_HOVER_CLOSE_BUTTON",
-    "WINDOW_PUSHED_CLOSE_BUTTON",
-    "WINDOW_WARNING_ELEMENTS",
-    "GRID_TEXT",
-    "GRID_BACKGROUND",
-    "GRID_DIALOGUE",
-    "GRID_COMMENT",
-    "GRID_SELECTION",
-    "GRID_LINE_VISIBLE_ON_VIDEO",
-    "GRID_COLLISIONS",
-    "GRID_LINES",
-    "GRID_ACTIVE_LINE",
-    "GRID_HEADER",
-    "GRID_HEADER_TEXT",
-    "GRID_LABEL_NORMAL",
-    "GRID_LABEL_MODIFIED",
-    "GRID_LABEL_SAVED",
-    "GRID_LABEL_DOUBTFUL",
-    "GRID_SPELLCHECKER",
-    "GRID_COMPARISON_OUTLINE",
-    "GRID_COMPARISON_BACKGROUND_NOT_MATCH",
-    "GRID_COMPARISON_BACKGROUND_MATCH",
-    "GRID_COMPARISON_COMMENT_BACKGROUND_NOT_MATCH",
-    "GRID_COMPARISON_COMMENT_BACKGROUND_MATCH",
-    "EDITOR_TEXT",
-    "EDITOR_TAG_NAMES",
-    "EDITOR_TAG_VALUES",
-    "EDITOR_CURLY_BRACES",
-    "EDITOR_TAG_OPERATORS",
+const UNALIASED_COLOUR_KEYS: &[&str] = &[
     "EDITOR_SPLIT_LINES_AND_DRAWINGS",
-    "EDITOR_TEMPLATE_VARIABLES",
-    "EDITOR_TEMPLATE_CODE_MARKS",
-    "EDITOR_TEMPLATE_FUNCTIONS",
-    "EDITOR_TEMPLATE_KEYWORDS",
-    "EDITOR_TEMPLATE_STRINGS",
-    "EDITOR_PHRASE_SEARCH",
-    "EDITOR_BRACES_BACKGROUND",
-    "EDITOR_BACKGROUND",
-    "EDITOR_SELECTION",
-    "EDITOR_SELECTION_NO_FOCUS",
-    "EDITOR_BORDER",
-    "EDITOR_BORDER_ON_FOCUS",
-    "EDITOR_SPELLCHECKER",
-    "AUDIO_BACKGROUND",
-    "AUDIO_LINE_BOUNDARY_START",
-    "AUDIO_LINE_BOUNDARY_END",
-    "AUDIO_LINE_BOUNDARY_MARK",
-    "AUDIO_LINE_BOUNDARY_INACTIVE_LINE",
-    "AUDIO_PLAY_CURSOR",
-    "AUDIO_SECONDS_BOUNDARIES",
-    "AUDIO_KEYFRAMES",
-    "AUDIO_SYLLABLE_BOUNDARIES",
-    "AUDIO_SYLLABLE_TEXT",
-    "AUDIO_SELECTION_BACKGROUND",
-    "AUDIO_SELECTION_BACKGROUND_MODIFIED",
-    "AUDIO_INACTIVE_LINES_BACKGROUND",
-    "AUDIO_WAVEFORM",
-    "AUDIO_WAVEFORM_INACTIVE",
-    "AUDIO_WAVEFORM_MODIFIED",
-    "AUDIO_WAVEFORM_SELECTED",
-    "AUDIO_SPECTRUM_BACKGROUND",
-    "AUDIO_SPECTRUM_ECHO",
-    "AUDIO_SPECTRUM_INNER",
-    "TEXT_FIELD_BACKGROUND",
-    "TEXT_FIELD_BORDER",
-    "TEXT_FIELD_BORDER_ON_FOCUS",
-    "TEXT_FIELD_SELECTION",
-    "TEXT_FIELD_SELECTION_NO_FOCUS",
-    "BUTTON_BACKGROUND",
-    "BUTTON_BACKGROUND_HOVER",
-    "BUTTON_BACKGROUND_PUSHED",
-    "BUTTON_BACKGROUND_ON_FOCUS",
-    "BUTTON_BORDER",
-    "BUTTON_BORDER_HOVER",
-    "BUTTON_BORDER_PUSHED",
-    "BUTTON_BORDER_ON_FOCUS",
-    "BUTTON_BORDER_INACTIVE",
-    "TOGGLE_BUTTON_BACKGROUND_TOGGLED",
-    "TOGGLE_BUTTON_BORDER_TOGGLED",
-    "SCROLLBAR_BACKGROUND",
-    "SCROLLBAR_THUMB",
-    "SCROLLBAR_THUMB_HOVER",
-    "SCROLLBAR_THUMB_PUSHED",
-    "STATICBOX_BORDER",
-    "STATICLIST_BORDER",
-    "STATICLIST_BACKGROUND",
-    "STATICLIST_SELECTION",
-    "STATICLIST_BACKGROUND_HEADLINE",
-    "STATICLIST_TEXT_HEADLINE",
-    "STATUSBAR_BORDER",
-    "MENUBAR_BACKGROUND1",
-    "MENUBAR_BACKGROUND2",
-    "MENUBAR_BORDER_SELECTION",
-    "MENUBAR_BACKGROUND_HOVER",
-    "MENUBAR_BACKGROUND_SELECTION",
-    "MENUBAR_BACKGROUND",
-    "MENU_BORDER_SELECTION",
-    "MENU_BACKGROUND_SELECTION",
-    "TABSBAR_BACKGROUND1",
-    "TABSBAR_BACKGROUND2",
-    "TABS_BORDER_ACTIVE",
-    "TABS_BORDER_INACTIVE",
-    "TABS_BACKGROUND_ACTIVE",
-    "TABS_BACKGROUND_INACTIVE",
-    "TABS_BACKGROUND_INACTIVE_HOVER",
-    "TABS_BACKGROUND_SECOND_WINDOW",
-    "TABS_TEXT_ACTIVE",
-    "TABS_TEXT_INACTIVE",
-    "TABS_CLOSE_HOVER",
-    "TABSBAR_ARROW",
-    "TABSBAR_ARROW_BACKGROUND",
-    "TABSBAR_ARROW_BACKGROUND_HOVER",
-    "SLIDER_PATH_BACKGROUND",
-    "SLIDER_PATH_BORDER",
-    "SLIDER_BORDER",
-    "SLIDER_BORDER_HOVER",
-    "SLIDER_BORDER_PUSHED",
-    "SLIDER_BACKGROUND",
-    "SLIDER_BACKGROUND_HOVER",
-    "SLIDER_BACKGROUND_PUSHED",
     "WINDOW_RESIZER_DOTS",
     "FIND_RESULT_FILENAME_FOREGROUND",
     "FIND_RESULT_FILENAME_BACKGROUND",
     "FIND_RESULT_FOUND_PHRASE_FOREGROUND",
     "FIND_RESULT_FOUND_PHRASE_BACKGROUND",
-    "STYLE_PREVIEW_COLOR1",
-    "STYLE_PREVIEW_COLOR2",
 ];
 
 const MAIN_DEFAULT_KEYS: &[&str] = &[

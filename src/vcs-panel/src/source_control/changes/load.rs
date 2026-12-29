@@ -8,14 +8,12 @@ use hikari_vcs::{
 
 use super::super::service::Repository;
 
-/// A file's two sides to compare.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ShownFile {
     pub root: PathBuf,
     pub path: String,
     pub old_path: Option<String>,
     pub compared: Compared,
-    /// The commit is a stash.
     pub is_stashed: bool,
 }
 
@@ -44,12 +42,10 @@ impl LineChanges {
 
 pub(super) struct Loaded {
     pub change: Arc<FileChange>,
-    /// `None` for a file that only shows as text.
     pub lines: Option<LineChanges>,
     pub hunks: Vec<TextHunk>,
     pub old_text: Vec<String>,
     pub new_text: Vec<String>,
-    /// Where the Lines are on each side, when comments can go on them.
     pub places: Option<[LinePlaces; 2]>,
 }
 

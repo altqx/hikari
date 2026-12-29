@@ -8,7 +8,7 @@
 
 ## Executive Summary
 
-HikariSub already ships an impressive AI foundation on `main`: a Rust/GPUI `AgentPanelView` (`src/ai-ui`), a dedicated `ReviewPanelView` and inline `ReviewStripView`, a crash-safe JSONL-journaled `ThreadStore` (`src/thread-store`), a Bun/TypeScript sidecar speaking an ACP-shaped JSON-RPC protocol (`src/ai-sidecar`), external harness hosting (Claude Code, Codex, ACP), web search with citation hover cards, and depth-1 sub-agent delegation (`src/ai/src/tasks.rs`).
+HikariSub already ships an impressive AI foundation on `main`: a Rust/GPUI `AgentPanelView` (`src/ai-ui`), a dedicated `ReviewPanelView` and inline `ReviewStripView`, a crash-safe `ThreadStore` (`src/thread-store`), a Bun/TypeScript sidecar speaking an ACP-shaped JSON-RPC protocol (`src/ai-sidecar`), external harness hosting (Claude Code, Codex, ACP), web search with citation hover cards, and depth-1 sub-agent delegation (`src/ai/src/tasks.rs`).
 
 Yet the **user-facing AI Panel and Threads surface leaves most of HikariSub's domain power hidden or cramped**:
 
@@ -31,7 +31,7 @@ Yet the **user-facing AI Panel and Threads surface leaves most of HikariSub's do
 |---|---|---|
 | **Agent Panel** | [`src/ai-ui/src/agent_panel.rs`](../../src/ai-ui/src/agent_panel.rs) (1,260 LOC), [`threads.rs`](../../src/ai-ui/src/agent_panel/threads.rs), [`timeline.rs`](../../src/ai-ui/src/agent_panel/timeline.rs), [`items.rs`](../../src/ai-ui/src/agent_panel/items.rs) (2,293 LOC), [`menus.rs`](../../src/ai-ui/src/agent_panel/menus.rs), [`popups.rs`](../../src/ai-ui/src/agent_panel/popups.rs), [`answer.rs`](../../src/ai-ui/src/agent_panel/answer.rs), [`sub_agent.rs`](../../src/ai-ui/src/agent_panel/sub_agent.rs), [`controller_events.rs`](../../src/ai-ui/src/agent_panel/controller_events.rs), [`component.rs`](../../src/ai-ui/src/agent_panel/component.rs) | Dock panel `Agent` (`DockPlacement::Right`, min `300x240`, sidebar-capable, floatable). Renders header, either threads list or timeline, compact offer, single queued strip, token/cost meter, and composer box with model/mode popups. |
 | **Model Picker & Review UI** | [`src/ai-ui/src/model_picker.rs`](../../src/ai-ui/src/model_picker.rs), [`review_panel.rs`](../../src/ai-ui/src/review_panel.rs), [`review_strip.rs`](../../src/ai-ui/src/review_strip.rs), [`restore_dialog.rs`](../../src/ai-ui/src/restore_dialog.rs), [`translation_run.rs`](../../src/ai-ui/src/translation_run.rs) | Searchable QuickPick model selector; virtualized `ReviewPanelView` (`ListState`) for pending subtitle/file edits; word-level `ReviewStripView` above line editor; modal `RestoreCheckpointView`; minimal Honya inline progress strip. |
-| **Thread Persistence** | [`src/thread-store/src/lib.rs`](../../src/thread-store/src/lib.rs) (957 LOC), [`src/ai/src/thread.rs`](../../src/ai/src/thread.rs) (382 LOC) | Background-worker store in `<user_dir>/ai/threads/`: `<id>.json` atomic snapshots, `<id>.journal.jsonl` crash-safe WAL, `index.json` (version 1) mtime/size-validated index, and 31-day `spend.json`. |
+| **Thread Persistence** | [`src/thread-store/src/lib.rs`](../../src/thread-store/src/lib.rs) (957 LOC), [`src/ai/src/thread.rs`](../../src/ai/src/thread.rs) (382 LOC) | Background-worker store in `<user_dir>/ai/threads/`: `<id>.json` atomic snapshots, `index.json` (version 1) mtime/size-validated index, and 31-day `spend.json`. |
 | **Agent Controller & Orchestration** | [`src/ai/src/agent_controller.rs`](../../src/ai/src/agent_controller.rs) (1,972 LOC), [`agent_threads.rs`](../../src/ai/src/agent_threads.rs) (4,981 LOC), [`tasks.rs`](../../src/ai/src/tasks.rs) (569 LOC), [`providers.rs`](../../src/ai/src/providers.rs), [`model_picker.rs`](../../src/ai/src/model_picker.rs) | Owns thread lifecycle, permissions (`Manual`/`Auto`/`Full`), cost caps, write-scoped depth-1 sub-agents (`MAX_RUNNING_CHILDREN = 4`), single-string message queue, and `select_line` via HA1. |
 | **Sidecar Protocol & Loop** | [`src/ai-sidecar/src/protocol.ts`](../../src/ai-sidecar/src/protocol.ts) (489 LOC), [`src/ai-sidecar/src/agent/session.ts`](../../src/ai-sidecar/src/agent/session.ts) (594 LOC), [`src/ai-sidecar/src/providers/types.ts`](../../src/ai-sidecar/src/providers/types.ts) (216 LOC) | JSON-RPC over stdio (`kProtocolVersion = 1`, 64 max outstanding); 16 ms text chunking; 2-stage compaction; `SessionUpdate` union; `TranslateParams`/`TranslateProgressParams` for Honya. |
 | **Dock & Theme Shell** | [`src/dock/src/chrome.rs`](../../src/dock/src/chrome.rs), [`sidebars.rs`](../../src/dock/src/sidebars.rs), [`workspace.rs`](../../src/dock/src/workspace.rs), [`src/theme/src/tokens.rs`](../../src/theme/src/tokens.rs), [`docs/ux/visual-language.md`](../ux/visual-language.md) | `cached_panel_view` wraps every docked/sidebar panel (`chrome.rs:342-383`); sidebars span `240..2000 px` (`sidebars.rs:24-26`); `DockWorkspace::center_overlay` (`workspace.rs:144-150`) can cover center docks between sidebars; Quiet tokens define 18 roles across 4 themes. |
@@ -256,7 +256,7 @@ Compute a `PanelDensity` enum from the panel's measured width (`anchors.panel.ge
 
 ### 4.1 Schema Evolution (`src/thread-store/src/lib.rs` & `src/ai/src/thread.rs`)
 
-Preserve **100% backward compatibility** with existing `version: 1` thread snapshots (`<id>.json`) and `.journal.jsonl` files (`thread-store/src/lib.rs:200-346`) via `#[serde(default)]` defaults while advancing newly written indices and snapshots to `version: 2`.
+Preserve **100% backward compatibility** with existing `version: 1` thread snapshots (`<id>.json`) via `#[serde(default)]` defaults while advancing newly written indices and snapshots to `version: 2`.
 
 ```rust
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -354,7 +354,7 @@ Inspired by T3 Code Sidebar V2 and VS Code Agent Sessions:
 
 Replacing the current in-memory `title`/`files` substring scan (`agent_panel.rs:371-386`):
 - Maintain a compact **inverted token index** (`fts.json` or binary posting list `fts.idx`) owned exclusively by `ThreadStore`'s existing background worker thread (`src/thread-store/src/lib.rs:413-485`)—zero SQLite dependency needed, passing `cargo-deny` cleanly.
-- On `SaveSnapshot` or `AppendJournal`, extract normalized lowercase tokens (Unicode-aware, supporting CJK/Thai/Japanese bigrams for subtitle dialogue and glossary terms!) from `title`, `files`, user/assistant message text, tool names, script names, and Honya glossary terms.
+- On `SaveSnapshot`, extract normalized lowercase tokens (Unicode-aware, supporting CJK/Thai/Japanese bigrams for subtitle dialogue and glossary terms!) from `title`, `files`, user/assistant message text, tool names, script names, and Honya glossary terms.
 - Expose `ThreadStore::search(&self, query: &str, filter: ThreadFilter) -> Vec<ThreadSearchHit>` returning matching thread IDs ranked by `(title_match > recent_match > body_match)` plus a matching snippet (`matched_excerpt`, `turn_index`) so clicking a search hit jumps directly to the matching turn in the timeline!
 
 ### 4.4 Forking from Any Turn & Rewind / Checkpoint Restore
@@ -638,12 +638,12 @@ Card 1 (Thread Store v2 + FTS + Fork)
 - **Crate Scope:** `src/thread-store/`, `src/ai/src/thread.rs`, `src/ai/src/agent_threads.rs`, `src/ai/src/agent_controller.rs`
 - **Dependencies:** None (foundation PR).
 - **Deliverables:**
-  - Upgrade `ThreadIndexRow` to v2 (`kind`, `workflow_mode`, `pinned`, `archived`, `unread`, `group_id`, `parent_id`, `forked_from_turn`, `turn_count`, `preview`, `swarm_workers`) with seamless v1 snapshot/journal read compatibility.
+  - Upgrade `ThreadIndexRow` to v2 (`kind`, `workflow_mode`, `pinned`, `archived`, `unread`, `group_id`, `parent_id`, `forked_from_turn`, `turn_count`, `preview`, `swarm_workers`) with seamless v1 snapshot read compatibility.
   - Add `groups.json` persistence (`ThreadGroup`) with auto-episode grouping and auto-tuck-when-settled helpers.
   - Add background-worker inverted-token full-text search index (`fts.idx` / CJK+Unicode tokenizer) with ranked `ThreadStore::search(query, filter) -> Vec<ThreadSearchHit>` including matched snippet and turn index.
   - Implement `AgentThreads::fork_from_turn(id, turn)` (cloning history + items up to turn `N` with fresh `cacheKey` and lineage) and multi-item `Vec<QueuedMessage>` queue replacing single-string `queued`.
 - **Acceptance Criteria:**
-  - Existing v1 thread files and truncated `.journal.jsonl` files recover identically without migration loss.
+  - Existing v1 thread files load identically without migration loss.
   - Full-text search matches body text, Japanese/CJK dialogue terms, file names, and titles in `< 10 ms` across 500 synthetic threads without blocking the caller thread.
   - Forking at turn `N` preserves original thread verbatim, creates a distinct `cacheKey`, and truncates history/items cleanly at turn `N`.
   - `cargo nextest run -p hikari-thread-store -p hikari-ai` green; `audit_low_value_tests.py --threshold 50` clean.

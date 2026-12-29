@@ -5,9 +5,7 @@ mod common;
 use std::collections::BTreeSet;
 
 use hikari_ass::load_ass;
-use hikari_document::{
-    CommandRefusal, DocumentSession, Selection, SubtitleDocument, group_members, group_owners,
-};
+use hikari_document::{CommandRefusal, DocumentSession, Selection, SubtitleDocument, group_owners};
 use hikari_grid_core::{
     InsertWhere, SortKey, copy_group, delete_lines, duplicate_lines, insert_line, make_groups,
     remove_group, rename_group, select_group, sort_lines, swap_lines, toggle_group,
@@ -67,7 +65,6 @@ fn owners_follow_the_description() {
     assert_eq!(owners.get(&m1), Some(&Some(g)));
     assert_eq!(owners.get(&m2), Some(&Some(g)));
     assert!(!owners.contains_key(&a));
-    assert_eq!(group_members(session.document(), g), vec![m1, m2]);
 }
 
 #[test]

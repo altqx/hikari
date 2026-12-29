@@ -38,7 +38,6 @@ impl LimitsProof {
     }
 }
 
-/// Local listeners that a web view with its limits applied can't reach.
 pub(crate) struct LimitsCheck {
     requests: TcpListener,
     datagrams: UdpSocket,

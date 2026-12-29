@@ -109,7 +109,6 @@ fn accel_of(text: &str) -> f64 {
     }
 }
 
-/// qt-final's `DoubleValidator { bottom: 0.01; top: 10 }`.
 fn accel_input(text: &str) -> FieldInput {
     let whole = text.split('.').next().unwrap_or_default();
     let written = text.chars().all(|c| c.is_ascii_digit() || c == '.');

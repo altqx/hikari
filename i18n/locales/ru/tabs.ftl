@@ -10,14 +10,6 @@ tabs-close-e51898a3 = Закрыть { $arg1 }
 
 tabs-open-new-tab = Открыть новую вкладку
 
-tabs-subtitles = Субтитры
-
-tabs-video = Видео
-
-tabs-audio = Аудио
-
-tabs-keyframes = Ключевые кадры
-
 tabs-new-tab = Новая вкладка
 
 tabs-save = Сохранить

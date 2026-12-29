@@ -1,13 +1,12 @@
 use hikari_subtitle::{
-    DocumentParts, Extradata, FormatRecord, IntField, Line, LineDetails, LineId, LineView,
-    OpaqueRecord, Record, Section, SectionKind, Sections, SourceSpan, SubtitleFormat, TimeField,
+    Extradata, IntField, Line, LineDetails, LineId, LineView, OpaqueRecord, Record, Section,
+    TimeField,
 };
 use libhss::ass::{AssEvent, AssEventView};
 use libhss::{
-    GeneratedAssLine, HssBlock, HssDocument, HssId, KaraokeBlock, KaraokeSources, LineBlock,
-    TemplateBlock, TemplaterKind,
+    GeneratedAssLine, HssDocument, HssId, KaraokeBlock, KaraokeSources, LineBlock, TemplateBlock,
+    TemplaterKind,
 };
-use std::sync::Arc;
 
 pub fn ass_event_to_line(event: &AssEvent, line_id: LineId) -> Line {
     let mut line = Line {
@@ -176,7 +175,6 @@ impl LineBlockSubtitleExt for LineBlock {
 
 pub trait HssDocumentSubtitleExt {
     fn script_info_records(&self) -> Vec<Record<Line>>;
-    fn to_subtitle_parts(&self) -> (DocumentParts<Line>, Vec<(LineId, HssId)>);
 }
 
 impl HssDocumentSubtitleExt for HssDocument {
@@ -185,99 +183,6 @@ impl HssDocumentSubtitleExt for HssDocument {
             .into_iter()
             .map(|p| Record::Property(Box::new(p)))
             .collect()
-    }
-
-    fn to_subtitle_parts(&self) -> (DocumentParts<Line>, Vec<(LineId, HssId)>) {
-        let mut sections_vec = Vec::with_capacity(3);
-        let info_records = self.script_info_records();
-        sections_vec.push(Section {
-            kind: SectionKind::ScriptInfo,
-            header: b"[Script Info]".to_vec(),
-            header_span: None,
-            records: info_records.into_iter().collect(),
-        });
-
-        let mut style_records = vec![Record::Format(Box::new(FormatRecord {
-            fields: [
-                "Name",
-                "Fontname",
-                "Fontsize",
-                "PrimaryColour",
-                "SecondaryColour",
-                "OutlineColour",
-                "BackColour",
-                "Bold",
-                "Italic",
-                "Underline",
-                "StrikeOut",
-                "ScaleX",
-                "ScaleY",
-                "Spacing",
-                "Angle",
-                "BorderStyle",
-                "Outline",
-                "Shadow",
-                "Alignment",
-                "MarginL",
-                "MarginR",
-                "MarginV",
-                "Encoding",
-            ]
-            .into_iter()
-            .map(|f| f.as_bytes().to_vec())
-            .collect(),
-            span: SourceSpan::default(),
-        }))];
-        for block in &self.blocks {
-            if let HssBlock::Style(s) = block {
-                style_records.push(Record::Style(Box::new(s.to_ass_style_record())));
-            }
-        }
-        sections_vec.push(Section {
-            kind: SectionKind::Styles,
-            header: b"[V4+ Styles]".to_vec(),
-            header_span: None,
-            records: style_records.into_iter().collect(),
-        });
-
-        let mut event_records = vec![Record::Format(Box::new(FormatRecord {
-            fields: [
-                "Layer", "Start", "End", "Style", "Name", "MarginL", "MarginR", "MarginV",
-                "Effect", "Text",
-            ]
-            .into_iter()
-            .map(|f| f.as_bytes().to_vec())
-            .collect(),
-            span: SourceSpan::default(),
-        }))];
-        let mut line_ids = Vec::new();
-        let mut next_id: u64 = 1;
-        for block in &self.blocks {
-            if let HssBlock::Line(line) = block {
-                let lid = LineId(next_id);
-                next_id += 1;
-                line_ids.push((lid, line.id.clone()));
-                event_records.push(Record::Line(line.to_subtitle_line(lid)));
-            }
-        }
-        sections_vec.push(Section {
-            kind: SectionKind::Events,
-            header: b"[Events]".to_vec(),
-            header_span: None,
-            records: event_records.into_iter().collect(),
-        });
-
-        let parts = DocumentParts {
-            source: Arc::clone(&self.source),
-            encoding: self.encoding,
-            format: SubtitleFormat::Ass,
-            sections: Sections::from(sections_vec),
-            extradata: Vec::new(),
-            next_line_id: next_id,
-            frame_rate: None,
-            native: None,
-        };
-        (parts, line_ids)
     }
 }
 

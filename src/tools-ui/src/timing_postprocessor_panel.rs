@@ -29,7 +29,7 @@ use crate::shift_parts::{
     ShiftLines, ShiftPresetBar, count_text, measure_width, rule_line, shift_need, shift_preview,
     text, text_with,
 };
-use crate::shift_times_panel::{SHOW_TIMING_POSTPROCESSOR_COMMAND_ID, focus_grid};
+use crate::shift_times_panel::focus_grid;
 use crate::shift_times_state::{
     ShiftTimesStateEntity, has_exact_timebase, has_keyframes, preview_shift, run_shift,
     shift_times_state,
@@ -93,22 +93,22 @@ const MS_FIELDS: [MsField; 9] = [
     ),
     ms_field!(
         Rule::SnapToKeyframes,
-        "time-shift-start-within-before",
+        "time-shift-start-within",
         keyframe_before_start
     ),
     ms_field!(
         Rule::SnapToKeyframes,
-        "time-shift-start-within-after",
+        "time-shift-start-within",
         keyframe_after_start
     ),
     ms_field!(
         Rule::SnapToKeyframes,
-        "time-shift-end-within-before",
+        "time-shift-end-within",
         keyframe_before_end
     ),
     ms_field!(
         Rule::SnapToKeyframes,
-        "time-shift-end-within-after",
+        "time-shift-end-within",
         keyframe_after_end
     ),
 ];
@@ -384,10 +384,6 @@ impl TimingPostprocessorPanel {
 
     pub fn is_assistant_open(&self) -> bool {
         self.page == Page::Assistant
-    }
-
-    pub fn assistant(&self) -> &Entity<TimingAssistantView> {
-        &self.assistant
     }
 
     fn back_to_rules(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -885,7 +881,6 @@ impl PanelRegistration for TimingPostprocessorPanelRegistration {
             icon: Some("timing-postprocessor".into()),
             preferred_placement: DockPlacement::Right,
             minimum_body_hint: size(px(280.0), px(160.0)),
-            toggle_command: Some(SHOW_TIMING_POSTPROCESSOR_COMMAND_ID.into()),
             ..PanelDescriptor::new(
                 TIMING_POSTPROCESSOR_PANEL_NAME,
                 "time-shift-timing-postprocessor",

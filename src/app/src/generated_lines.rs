@@ -42,7 +42,6 @@ const BEFORE_MAKING_SHOWS: Duration = Duration::from_millis(300);
 const BEFORE_TOAST: Duration = Duration::from_millis(700);
 const BETWEEN_PICTURES: Duration = Duration::from_millis(250);
 
-/// The media that a document was last shown with.
 #[derive(Clone, Default)]
 struct SeenMedia {
     timeline: Option<u64>,
@@ -51,7 +50,6 @@ struct SeenMedia {
     sound: Option<String>,
 }
 
-/// What a run has made so far.
 type SoFar = Arc<Mutex<Option<LiveLines>>>;
 
 struct Run {
@@ -254,7 +252,6 @@ fn take_new_fonts(id: DocumentId, cx: &mut App) -> bool {
     true
 }
 
-/// The fonts that the blocks of the document measure text with.
 pub(crate) fn fonts(document: DocumentId, cx: &App) -> Option<Arc<FileFonts>> {
     cx.try_global::<Runs>()?.fonts.get(&document).cloned()
 }
@@ -281,7 +278,6 @@ fn follow_lua(cx: &mut App) {
     }
 }
 
-/// What the document's blocks need besides the document.
 pub(crate) fn inputs(document: DocumentId, cx: &App) -> Inputs {
     let media = cx
         .try_global::<Runs>()
@@ -313,7 +309,6 @@ pub(crate) fn inputs(document: DocumentId, cx: &App) -> Inputs {
     }
 }
 
-/// What the app gives every file's blocks.
 pub(crate) fn services(cx: &App) -> Services {
     let Some(ServiceRegistryGlobal(services)) = cx.try_global() else {
         return Services::default();

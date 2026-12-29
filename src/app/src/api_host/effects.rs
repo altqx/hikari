@@ -9,7 +9,6 @@ use hikari_visual_tools::PerspectiveTextMeasure;
 
 type FillInQuestion = dyn Fn(&str, bool, bool, &str) -> bool;
 
-/// Node effects and text measuring over the app's services.
 pub(super) struct EffectsPort {
     pub(super) services: Option<ServiceRegistry>,
     audio: Option<Arc<SharedAudioPeaks>>,

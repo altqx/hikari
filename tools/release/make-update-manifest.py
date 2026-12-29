@@ -18,7 +18,6 @@ import os
 import re
 import subprocess
 import sys
-import tempfile
 from datetime import datetime, timezone
 
 REPO_DEFAULT = "altqx/hikari"
@@ -258,23 +257,17 @@ def main():
     if len(text.encode()) > MAX_MANIFEST:
         fail("the manifest is over 64 KiB")
     output = args.output or os.path.join(args.dir, MANIFEST)
-    if os.path.basename(output) != MANIFEST:
-        output_dir = tempfile.mkdtemp()
-        upload_path = os.path.join(output_dir, MANIFEST)
-    else:
-        upload_path = output
+    if args.upload and os.path.basename(output) != MANIFEST:
+        fail(f"--upload needs an --output named {MANIFEST}")
     with open(output, "w", encoding="utf-8") as file:
         file.write(text)
-    if upload_path != output:
-        with open(upload_path, "w", encoding="utf-8") as file:
-            file.write(text)
     print(text, end="")
 
     if args.upload:
-        gh("release", "upload", args.tag, upload_path, "--repo", args.repo, "--clobber")
+        gh("release", "upload", args.tag, output, "--repo", args.repo, "--clobber")
         uploaded = json.loads(gh("release", "view", args.tag, "--repo", args.repo, "--json", "assets"))
         found = [asset for asset in uploaded["assets"] if asset["name"] == MANIFEST]
-        if not found or (found[0].get("digest") or "").lower() != f"sha256:{sha256_of(upload_path)}":
+        if not found or (found[0].get("digest") or "").lower() != f"sha256:{sha256_of(output)}":
             fail("the uploaded manifest does not read back as written")
 
 

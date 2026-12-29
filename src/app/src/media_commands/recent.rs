@@ -41,7 +41,6 @@ pub(super) fn fill_recent_menus(cx: &mut App) {
     }
 }
 
-/// The remembered files of `setting` that still exist; the others are forgotten.
 fn present_files(setting: &str, cx: &mut App) -> Vec<String> {
     let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) else {
         return Vec::new();

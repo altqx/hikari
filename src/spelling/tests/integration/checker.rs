@@ -1,20 +1,18 @@
 use hikari_ass::{SaveOptions, encode_ass, load_ass};
 use hikari_document::{DocumentSession, Selection};
-use hikari_spelling::fake::{FakeSpelling, FakeSpellingLog, ascii_spelling_text};
+use hikari_spelling::fake::{FakeSpelling, FakeSpellingLog};
 use hikari_spelling::{
-    PluginDictionary, SharedSpellChecker, SpellCheckStatus, SpellCheckWalk, SpellChecker,
-    SpellMarkKind, SpellMarks, SpellScratch, SpellStatus, SpellingText, WalkOptions, WalkResult,
-    WordTier, append_to_project_words, append_to_word_list, available_dictionaries, editor_marks,
-    legacy_spelling_text, line_words, merge_dictionary_folder, read_user_dictionary,
-    read_word_list, user_dictionary_entries,
+    PluginDictionary, SpellCheckStatus, SpellCheckWalk, SpellChecker, SpellMarkKind, SpellMarks,
+    SpellScratch, SpellStatus, SpellingText, WalkOptions, WalkResult, WordTier,
+    append_to_project_words, available_dictionaries, editor_marks, legacy_spelling_text,
+    line_words, merge_dictionary_folder, read_user_dictionary, user_dictionary_entries,
 };
 use hikari_subtitle::{LineId, SubtitleFormat};
-use hikari_task_pool::TaskPool;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Mutex};
 
 const HEADER: &str =
     "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n";
@@ -88,7 +86,7 @@ impl Fixture {
             dir,
             log,
             checker,
-            text: ascii_spelling_text(),
+            text: legacy_spelling_text(),
         }
     }
 }
@@ -228,8 +226,15 @@ fn an_unreadable_word_list_is_not_replaced() {
     assert!(fs::read(&file).is_err());
 
     assert!(!f.checker.add_user_word("wrold"));
-    assert!(!append_to_word_list(&file, "wrold"));
     assert!(fs::symlink_metadata(&file).unwrap().is_symlink());
+
+    let folder = f.dir.path.join(".hikari");
+    std::os::unix::fs::symlink(&folder, &folder).unwrap();
+    assert!(!append_to_project_words(
+        &folder.join("dictionary.txt"),
+        "wrold"
+    ));
+    assert!(fs::symlink_metadata(&folder).unwrap().is_symlink());
 }
 
 #[test]
@@ -280,21 +285,6 @@ fn merging_an_old_dictionary_folder_keeps_every_word_and_file() {
         assert!(old.exists());
         assert_eq!(words(&current).len(), 4);
     }
-}
-
-#[test]
-fn a_project_word_list_is_made_on_the_first_add() {
-    let f = Fixture::new("proj-first");
-    let list = f
-        .dir
-        .path
-        .join("fresh")
-        .join(".hikari")
-        .join("dictionary.txt");
-    assert!(read_word_list(&list).is_empty());
-    assert!(append_to_word_list(&list, "Gdańsk"));
-    assert_eq!(read_bytes(&list), b"Gda\xC5\x84sk\n");
-    assert_eq!(read_word_list(&list), vec!["Gdańsk"]);
 }
 
 #[cfg(unix)]
@@ -629,13 +619,7 @@ fn walk_finds_ignores_and_skips() {
 #[test]
 fn enabling_spell_checker_after_starting_disabled_shows_marks_immediately_issue_1793() {
     let mut f = Fixture::new("issue-1793");
-    let invalidations = Arc::new(Mutex::new(Vec::<u64>::new()));
-    let inv_cb = Arc::clone(&invalidations);
-    f.checker.set_invalidated_handler(move |generation| {
-        inv_cb.lock().unwrap().push(generation);
-    });
 
-    // Window starts with Check spelling off (never initialized yet).
     f.checker.set_enabled(false);
     let mut scratch = SpellScratch::new();
     let mut marks = SpellMarks::default();
@@ -669,7 +653,6 @@ fn enabling_spell_checker_after_starting_disabled_shows_marks_immediately_issue_
     assert_eq!(marks.marks.len(), 1);
     assert_eq!(marks.marks[0].range, 6..11);
 
-    // Toggling off clears marks immediately and bumps generation again.
     let gen_on = f.checker.generation();
     f.checker.set_enabled(false);
     assert!(f.checker.generation() > gen_on);
@@ -682,7 +665,6 @@ fn enabling_spell_checker_after_starting_disabled_shows_marks_immediately_issue_
         &mut marks,
     );
     assert!(marks.is_empty());
-    assert!(invalidations.lock().unwrap().len() >= 3);
 }
 
 #[test]
@@ -722,32 +704,6 @@ fn words_are_pending_while_a_dictionary_opens_and_a_change_meanwhile_is_not_lost
 }
 
 #[test]
-fn shared_spell_checker_computes_suggestions_off_ui_thread() {
-    let mut f = Fixture::new("shared-suggest");
-    assert_eq!(f.checker.initialize("en_US"), SpellStatus::Ready);
-    let pool = Arc::new(TaskPool::new(1));
-    let shared = SharedSpellChecker::new(f.checker, Arc::clone(&pool));
-    let caller_thread = std::thread::current().id();
-    let result = Arc::new((Mutex::new(None), Condvar::new()));
-    let result_cb = Arc::clone(&result);
-    shared.suggest_async("wrold".into(), Vec::new(), move |suggestions| {
-        assert_ne!(std::thread::current().id(), caller_thread);
-        let (lock, cv) = &*result_cb;
-        *lock.lock().unwrap() = Some(suggestions);
-        cv.notify_all();
-    });
-    let (lock, cv) = &*result;
-    let mut guard = lock.lock().unwrap();
-    while guard.is_none() {
-        guard = cv.wait(guard).unwrap();
-    }
-    assert_eq!(
-        guard.as_ref().unwrap().first().map(String::as_str),
-        Some("world")
-    );
-}
-
-#[test]
 fn thai_spaceless_lines_work_through_checker_and_walk() {
     let dir = TempDir::new("thai-e2e");
     write_file(&dir.path.join("th_TH.aff"), b"SET UTF-8\n");
@@ -758,7 +714,7 @@ fn thai_spaceless_lines_work_through_checker_and_walk() {
     );
     let mut checker = SpellChecker::from_folder(dir.path.clone(), Some(FakeSpelling::loader(None)));
     assert_eq!(checker.initialize("th_TH"), SpellStatus::Ready);
-    let spelling = legacy_spelling_text(false);
+    let spelling = legacy_spelling_text();
 
     let marked = |checker: &mut SpellChecker, text: &str| -> Vec<String> {
         editor_marks(text, SubtitleFormat::Ass, checker, &spelling, true)

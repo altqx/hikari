@@ -104,16 +104,6 @@ session-this-session-opens-files-on = เซสชันนี้อ้างอ
 
 session-names-files-on-opening-it = “{ $arg1 }” อ้างอิงไฟล์บน { $arg2 } การเปิดเซสชันนี้จะเชื่อมต่อกับไฟล์เหล่านั้น
 
-session-subtitles = คำบรรยาย
-
-session-video = วิดีโอ
-
-session-audio = เสียง
-
-session-keyframes = คีย์เฟรม
-
-session-timecodes = ไทม์โค้ด
-
 session-this-tab-s-subtitles-was = ไม่พบไฟล์คำบรรยายของแท็บนี้: { $arg1 }
 
 session-this-tab-s-video-was = ไม่พบไฟล์วิดีโอของแท็บนี้: { $arg1 }
@@ -127,8 +117,6 @@ session-this-tab-s-timecodes-file = ไม่พบไฟล์ไทม์โ�
 session-was-not-found = ไม่พบ { $arg1 }
 
 session-find = ค้นหา “{ $arg1 }”
-
-session-subtitles-ass-ssa-srt-sub = คำบรรยาย (*.ass *.ssa *.srt *.sub *.txt *.mpl)
 
 session-keyframes-file-txt-pass-stats = ไฟล์คีย์เฟรม (*.txt *.pass *.stats *.log)
 

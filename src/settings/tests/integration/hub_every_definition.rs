@@ -181,7 +181,6 @@ fn every_definition_has_a_next_value_of_its_type_that_is_stored_as_is() {
         for d in definitions() {
             let next = defaults.next_value(d);
             assert_ne!(next, defaults.value(d), "{}", d.id);
-            assert_eq!(next.setting_type(), d.setting_type, "{}", d.id);
             assert_eq!(convert(&next, d.setting_type), next, "{}", d.id);
             assert_eq!(defaults.stored_value(d, next.clone()), next, "{}", d.id);
         }

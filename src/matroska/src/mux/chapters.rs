@@ -4,7 +4,6 @@ use quick_xml::{Reader, Writer};
 use serde::{Deserialize, Serialize};
 
 use crate::mux::{EDITION_NAMES_MIN_VERSION, MkvToolNixVersion, MuxError};
-use crate::timecodes::Timecodes;
 
 /// One localized display name on a Matroska chapter atom.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -544,32 +543,6 @@ pub fn chapters_every_interval(
             atoms,
             ..ChapterEdition::default()
         }],
-    }
-}
-
-/// Snaps every chapter start/end timestamp to its frame start using mkvmerge's millisecond-rounded timecodes (Q933).
-pub fn snap_chapters_to_frames(chapters: &mut ChapterSet, timecodes: &Timecodes) {
-    if timecodes.numerator <= 0 {
-        return;
-    }
-    for ed in &mut chapters.editions {
-        for atom in &mut ed.atoms {
-            snap_atom(atom, timecodes);
-        }
-    }
-}
-
-fn snap_atom(atom: &mut ChapterAtom, timecodes: &Timecodes) {
-    let start_ms = ((atom.start_ns + 500_000) / 1_000_000) as i64;
-    let snapped_ms = timecodes.snap_ms_to_frame_start(start_ms);
-    atom.start_ns = (snapped_ms.max(0) as u64) * 1_000_000;
-    if let Some(end_ns) = atom.end_ns {
-        let end_ms = ((end_ns + 500_000) / 1_000_000) as i64;
-        let snapped_end = timecodes.snap_ms_to_frame_start(end_ms);
-        atom.end_ns = Some((snapped_end.max(0) as u64) * 1_000_000);
-    }
-    for child in &mut atom.children {
-        snap_atom(child, timecodes);
     }
 }
 

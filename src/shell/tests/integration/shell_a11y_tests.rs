@@ -13,8 +13,8 @@ use hikari_shell::controls::{ComboBox, Slider, SpinBox};
 use hikari_shell::{
     CommandAvailability, CommandRegistry, ContextMenuHost, ContextMenuSpec, DialogButton,
     DialogButtonRole, DialogHost, DialogSpec, I18nEntity, Keymap, MenuBarHost, MenuBarModel,
-    MenuItem, SheetHost, SheetSide, SheetSpec, StatusAlignment, StatusBarHost, ToastHost,
-    ToastLevel, TopMenu, colour_to_rgba, ensure_theme_initialized, set_active_theme,
+    MenuItem, StatusAlignment, StatusBarHost, ToastHost, ToastLevel, TopMenu, colour_to_rgba,
+    ensure_theme_initialized, set_active_theme,
 };
 use hikari_theme::{BuiltinTheme, ThemePicks, builtin_resolved};
 
@@ -36,7 +36,6 @@ struct ShellA11yRoot {
     menu_bar: Entity<MenuBarHost>,
     status_bar: Entity<StatusBarHost>,
     dialogs: Entity<DialogHost>,
-    sheets: Entity<SheetHost>,
     toasts: Entity<ToastHost>,
     context_menu: Entity<ContextMenuHost>,
 }
@@ -50,18 +49,9 @@ impl Render for ShellA11yRoot {
             .child(self.menu_bar.clone())
             .child(div().flex_1())
             .child(self.status_bar.clone())
-            .child(self.sheets.clone())
             .child(self.dialogs.clone())
             .child(self.toasts.clone())
             .child(self.context_menu.clone())
-    }
-}
-
-struct EmptyBody;
-
-impl Render for EmptyBody {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
     }
 }
 
@@ -110,11 +100,6 @@ fn build_root(
             host.bind_window(win_id);
             host
         });
-        let sheets = cx.new(|_| {
-            let mut host = SheetHost::new(i18n_for_view.clone());
-            host.bind_window(win_id);
-            host
-        });
         let toasts = cx.new(|_| ToastHost::new(i18n_for_view.clone()));
         let context_menu = cx.new(|_| {
             let mut host = ContextMenuHost::new(i18n_for_view.clone(), keymap);
@@ -125,7 +110,6 @@ fn build_root(
             menu_bar,
             status_bar,
             dialogs,
-            sheets,
             toasts,
             context_menu,
         }
@@ -138,12 +122,11 @@ fn menu_bar_overlays_toasts_and_status_bar_expose_a11y_roles(cx: &mut TestAppCon
     let (root, _i18n, vcx) = build_root(cx);
     activate_a11y(vcx);
 
-    let (menu_bar, status_bar, dialogs, sheets, toasts) = root.read_with(vcx, |r, _| {
+    let (menu_bar, status_bar, dialogs, toasts) = root.read_with(vcx, |r, _| {
         (
             r.menu_bar.clone(),
             r.status_bar.clone(),
             r.dialogs.clone(),
-            r.sheets.clone(),
             r.toasts.clone(),
         )
     });
@@ -151,7 +134,6 @@ fn menu_bar_overlays_toasts_and_status_bar_expose_a11y_roles(cx: &mut TestAppCon
     menu_bar.update(vcx, |bar, cx| bar.open_menu(0, cx));
     status_bar.update(vcx, |bar, cx| {
         bar.set_segment("selection", "3 selected", None, StatusAlignment::Left, cx);
-        bar.start_progress("Indexing video", Some(0.5), Some(Arc::new(|| {})), cx);
     });
     toasts.update(vcx, |host, cx| {
         host.push(
@@ -161,19 +143,6 @@ fn menu_bar_overlays_toasts_and_status_bar_expose_a11y_roles(cx: &mut TestAppCon
             cx,
         );
         host.push(ToastLevel::Error, "Audio decode failed", None, cx);
-    });
-    let sheet_body = vcx.new(|_| EmptyBody);
-    sheets.update(vcx, |host, cx| {
-        host.open(
-            SheetSpec {
-                id: String::from("styles"),
-                title_ftl: "Styles".into(),
-                side: SheetSide::Right,
-                extent: px(320.0),
-                body: sheet_body.into(),
-            },
-            cx,
-        );
     });
     dialogs.update(vcx, |host, cx| {
         host.open(
@@ -200,22 +169,16 @@ fn menu_bar_overlays_toasts_and_status_bar_expose_a11y_roles(cx: &mut TestAppCon
     let file_menu = tree
         .find_by_role_and_name("MenuItem", "File")
         .expect("File top menu");
-    assert_eq!(file_menu.data().expanded, Some(true));
+    assert_eq!(file_menu.data().aria.expanded, Some(true));
     assert!(tree.has_node("Menu", "File"));
     assert!(tree.has_node("MenuItem", "Open…"));
     assert!(tree.has_node("MenuItem", "Save"));
 
     assert!(tree.has_node("Status", "Status bar"));
     assert!(tree.has_node("Label", "3 selected"));
-    let progress = tree
-        .find_by_role_and_name("ProgressIndicator", "Indexing video")
-        .expect("status progress");
-    assert_eq!(progress.data().numeric_value, Some(0.5));
-    assert!(tree.has_node("Button", "Stop"));
 
     assert!(tree.has_node("Status", "Saved episode.ass"));
     assert!(tree.has_node("Alert", "Audio decode failed"));
-    assert!(tree.has_node("Dialog", "Styles"));
     assert!(!tree.has_node("AlertDialog", "Delete style"));
 
     let dialog_window = dialogs
@@ -472,7 +435,7 @@ fn disabled_menu_rows_use_the_disabled_colour_in_every_builtin_theme(cx: &mut Te
             .find_by_role_and_name("MenuItem", "Reset zoom and pan")
             .expect("disabled submenu item in a11y tree");
         assert!(
-            sub_node.data().keyboard_shortcut.is_some(),
+            sub_node.data().aria.keyboard_shortcut.is_some(),
             "{builtin:?}: disabled submenu item must keep its shortcut metadata"
         );
     }
@@ -524,9 +487,9 @@ fn screen_readers_can_change_spin_boxes_combo_boxes_and_sliders(cx: &mut TestApp
         .expect("spin box");
     assert_eq!(
         (
-            spin.data().numeric_value,
-            spin.data().max_numeric_value,
-            spin.data().numeric_value_step,
+            spin.data().aria.numeric_value,
+            spin.data().aria.max_numeric_value,
+            spin.data().aria.numeric_value_step,
         ),
         (Some(2.5), Some(10.0), Some(0.01))
     );

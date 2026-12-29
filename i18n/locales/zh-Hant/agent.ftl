@@ -10,10 +10,6 @@ agent-markdown-md = Markdown（*.md）
 
 agent-the-thread-couldn-t-be = 無法將對話串儲存至該位置。
 
-agent-agent-panel = 代理程式面板
-
-agent-new-agent-thread = 新建代理程式對話串
-
 agent-manual = 手動
 
 agent-full-access = 完全存取
@@ -220,8 +216,6 @@ agent-install-with-full-trust-title = 要以完全信任模式安裝嗎？
 
 agent-install-this-plugin = 要安裝此外掛程式嗎？
 
-agent-text-87606f5d = { $arg1 } { $arg2 } · { $arg3 }
-
 agent-full-trust-it-may-show = 完全信任：可在 HikariSub 內部顯示自訂網頁面板。
 
 agent-restricted-it-runs-in-the = 受限模式：在沙箱中執行。
@@ -351,8 +345,6 @@ agent-more = +{ $count } 項
 agent-more-attached-file-s = 另有 { $count } 個附加檔案
 
 agent-ask-or-type-to-attach = 輸入問題，輸入 @ 附加檔案，或輸入 / 使用命令
-
-agent-attach-a-file = 附加檔案
 
 agent-delete-thread-039099ac = 刪除對話串…
 
@@ -490,10 +482,6 @@ agent-continue = 繼續。
 agent-retry-the-turn = 重試此回合
 
 agent-show-the-log = 顯示記錄
-
-agent-claude-code = Claude Code
-
-agent-codex = Codex
 
 agent-it-took-longer-than-30 = 超過 30 秒未回應，已逾時。
 
@@ -841,22 +829,6 @@ agent-diff-keep = 保留
 
 agent-diff-undo = 復原
 
-agent-visual-review-title = 影格比對
-
-agent-visual-before = 修改前
-
-agent-visual-after = 修改後
-
-agent-visual-split = 分割線
-
-agent-visual-split-percent = { $percent }%
-
-agent-visual-split-less = 調窄
-
-agent-visual-split-more = 調寬
-
-agent-visual-frame-unavailable = 無法顯示影格預覽
-
 agent-clip-preview-title = 內嵌字幕預覽片段
 
 agent-clip-open = 開啟預覽
@@ -870,8 +842,6 @@ agent-batch-edit-title = 批次程式碼編輯
 agent-batch-mode-script = 指令碼
 
 agent-batch-mode-hss = HSS 修補檔
-
-agent-batch-mode-apply = 批次編輯
 
 agent-batch-dry-run = 模擬執行
 
@@ -1146,8 +1116,6 @@ agent-workflows-new = 新增工作流程
 agent-workflows-slash-run = 執行工作流程範本
 
 agent-workflows-slash-manage = 管理工作流程範本
-
-agent-workflows-empty-custom = 尚未儲存自訂工作流程範本。
 
 agent-workflows-scope-builtin = 內建
 

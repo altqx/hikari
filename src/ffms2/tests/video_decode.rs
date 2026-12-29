@@ -1,3 +1,7 @@
+#[path = "../../media-protocol/tests/media_fixtures/mod.rs"]
+#[allow(dead_code)]
+mod media_fixtures;
+
 use hikari_ffms2::{Ffms2DecoderFactory, Ffms2VideoDecoder};
 use hikari_video::frame::{FramePool, VideoDecoder, VideoDecoderFactory, VideoFrame};
 use hikari_video::playback::{SessionState, VideoSession};
@@ -30,24 +34,6 @@ fn luma_barcode(frame: &VideoFrame) -> i32 {
             let x = (2 * bx + 1) * width / 8;
             let y = (2 * by + 1) * height / 8;
             let luma = y_plane.bytes[y * y_plane.stride + x];
-            if luma > 128 {
-                value |= 1 << (by * 4 + bx);
-            }
-        }
-    }
-    value
-}
-
-fn bgra_barcode(pixels: &[u8], width: usize, height: usize) -> i32 {
-    let stride = width * 4;
-    let mut value = 0i32;
-    for by in 0..4usize {
-        for bx in 0..4usize {
-            let x = (2 * bx + 1) * width / 8;
-            let y = (2 * by + 1) * height / 8;
-            let at = y * stride + x * 4;
-            let luma =
-                (i32::from(pixels[at]) + i32::from(pixels[at + 1]) + i32::from(pixels[at + 2])) / 3;
             if luma > 128 {
                 value |= 1 << (by * 4 + bx);
             }
@@ -96,24 +82,6 @@ fn webm_video_frames_keyframes_and_seeks_are_exact() {
         let frame = vfr.decode_frame(index, &mut pool).expect("vfr frame");
         assert_eq!(luma_barcode(&frame), index as i32, "vfr barcode {index}");
         pool.recycle_frame(frame);
-    }
-}
-
-#[test]
-fn shrunk_frames_match_dimensions_and_stride() {
-    let path = webm_fixture("vp9-opus.webm");
-    let mut dec = Ffms2VideoDecoder::open(&path, 1).expect("open vp9-opus.webm");
-    let shrunk = dec.shrunk_frames(0, 10, 2, 64).expect("shrunk");
-    assert_eq!(shrunk.len(), 6);
-    for (idx, sf) in shrunk.iter().enumerate() {
-        let expected_frame = (idx * 2) as i64;
-        assert_eq!(sf.index, expected_frame);
-        assert!(sf.width.max(sf.height) <= 64);
-        assert_eq!(sf.bgra.len(), (sf.width * sf.height * 4) as usize);
-        assert_eq!(
-            bgra_barcode(&sf.bgra, sf.width as usize, sf.height as usize),
-            expected_frame as i32
-        );
     }
 }
 
@@ -198,18 +166,12 @@ fn general_player_ffms2_playback_contract() {
         assert_eq!(meta.frame_count, 48, "{name}");
 
         let mut session = VideoSession::new(t0);
-        session.set_audio_track(audio_tracks.first().copied());
-        assert_eq!(session.audio_track(), Some(audio_tracks[0]));
         session.open_decoder(Box::new(dec), t0).expect("open");
 
-        let seek_gen_old = session.seek_generation();
         session.seek_frame(24, t0).expect("seek 24");
         let delivered = session.current_presented().expect("frame 24");
         assert_eq!(delivered.frame.index, 24);
         assert_eq!(luma_barcode(&delivered.frame), 24);
-
-        let stale_frame = delivered.frame.clone();
-        assert!(!session.accept_paused_result(seek_gen_old, stale_frame, None));
 
         assert!(session.play(t0));
         let d = session
@@ -222,6 +184,56 @@ fn general_player_ffms2_playback_contract() {
             d.target_frame as i32
         );
     }
+}
+
+fn limited_range_colour_error(
+    bgra: &[u8],
+    (width, height, stride): (u32, u32, usize),
+    kr: f64,
+    kb: f64,
+) -> i32 {
+    const PATCHES: [[i32; 3]; 4] = [[180, 60, 200], [81, 90, 240], [145, 54, 34], [41, 240, 110]];
+    let (width, height) = (width as usize, height as usize);
+    let mut worst = 0;
+    for (quarter, [luma, cb, cr]) in PATCHES.into_iter().enumerate() {
+        let y = f64::from(luma - 16) / 219.0;
+        let r = y + 2.0 * (1.0 - kr) * f64::from(cr - 128) / 224.0;
+        let b = y + 2.0 * (1.0 - kb) * f64::from(cb - 128) / 224.0;
+        let g = (y - kr * r - kb * b) / (1.0 - kr - kb);
+        let column = (1 + 2 * (quarter % 2)) * width / 4;
+        let row = (1 + 2 * (quarter / 2)) * height / 4;
+        let at = row * stride + column * 4;
+        for (&got, want) in bgra[at..at + 3].iter().zip([b, g, r]) {
+            let want = (want.clamp(0.0, 1.0) * 255.0).round() as i32;
+            worst = worst.max((i32::from(got) - want).abs());
+        }
+    }
+    worst
+}
+
+#[test]
+fn input_matrix_converts_the_frames_decoded_in_this_process() {
+    const BT601: (f64, f64) = (0.299, 0.114);
+    const BT709: (f64, f64) = (0.2126, 0.0722);
+    let folder = std::env::temp_dir().join(format!("hikari-input-matrix-{}", std::process::id()));
+    fs::create_dir_all(&folder).expect("folder");
+    let name = "color709.mkv";
+    let video = folder.join(name);
+    let ffmpeg = media_fixtures::ffmpeg_binary().expect("ffmpeg binary");
+    media_fixtures::ffmpeg::generate_ffmpeg_fixture(&ffmpeg, name, &video, &folder);
+
+    let mut decoder = Ffms2VideoDecoder::open(&video, 1).expect("open");
+    for (input, (kr, kb)) in [(None, BT709), (Some(5), BT601), (Some(1), BT709)] {
+        if let Some(color_space) = input {
+            decoder.set_input_matrix(color_space, 1).expect("matrix");
+        }
+        let mut bgra = Vec::new();
+        let layout = decoder.decode_bgra(5, &mut bgra).expect("frame");
+        let error = limited_range_colour_error(&bgra, layout, kr, kb);
+        assert!(error <= 3, "{input:?}: {error}");
+    }
+    drop(decoder);
+    fs::remove_dir_all(&folder).expect("clean up");
 }
 
 #[test]
@@ -318,7 +330,6 @@ mod playing {
         repo_root().join("tests/fixtures/playback").join(name)
     }
 
-    /// The device named by `HIKARI_TEST_PLAYBACK=hardware`, else FFmpeg's own decoders.
     fn devices() -> Vec<Device> {
         match std::env::var("HIKARI_TEST_PLAYBACK").as_deref() {
             Ok("hardware") => hardware_devices(),
@@ -343,7 +354,6 @@ mod playing {
         }
     }
 
-    /// Lends for every third picture, after one refusal and one request to wait.
     #[derive(Default)]
     struct HeapLender(AtomicUsize);
 
@@ -406,7 +416,6 @@ mod playing {
         }
     }
 
-    /// The luma, blue and red samples, whatever the memory layout.
     fn samples(frame: &VideoFrame) -> [Vec<u16>; 3] {
         let (wide, shift, interleaved) = match frame.format {
             PixelFormat::Yuv420p8 => (false, 0, false),

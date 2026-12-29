@@ -1,6 +1,6 @@
+use hikari_audio_core::{ReadingWord, suggest_readings};
 use hikari_mecab::MecabAnalyzer;
 use hikari_seams::{MorphAnalyzer, MorphToken};
-use hikari_text_services::suggest_readings;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -22,9 +22,25 @@ fn unidic() -> Arc<MecabAnalyzer> {
 
 fn suggested(text: &str) -> String {
     let analyzer = unidic();
-    suggest_readings(text, analyzer.as_ref())
+    let utf16 = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+    let analyze = |piece: &[u16]| {
+        words(&analyzer, &String::from_utf16_lossy(piece))
+            .into_iter()
+            .map(|word| ReadingWord {
+                surface: utf16(&word.surface),
+                reading: utf16(&word.reading),
+            })
+            .collect::<Vec<_>>()
+    };
+    suggest_readings(&utf16(text), &analyze)
         .into_iter()
-        .map(|run| format!("{}|{}", run.base, run.reading()))
+        .map(|run| {
+            format!(
+                "{}|{}",
+                String::from_utf16_lossy(&run.base),
+                String::from_utf16_lossy(&run.suggested)
+            )
+        })
         .collect::<Vec<_>>()
         .join(" ")
 }

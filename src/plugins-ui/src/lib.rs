@@ -2,7 +2,7 @@
 
 pub mod commands;
 pub mod controller;
-pub mod coordination;
+mod coordination;
 mod dev_reload;
 mod dialogs;
 pub mod events;
@@ -73,8 +73,7 @@ pub use program_control::{
 pub use quick_input::PluginQuickInput;
 pub use runtime::{
     DeclarativePanelState, ManagedPluginSnapshot, PluginRuntimeGlobal, PluginRuntimeState,
-    RememberedFolder, RetiredBuiltInPlugin, StatusItemState, WindowProject,
-    resolved_panel_icon_role,
+    RememberedFolder, RetiredBuiltInPlugin, WindowProject, resolved_panel_icon_role,
 };
 pub use settings_page::{
     PLUGINS_SETTINGS_PAGE_ID, PLUGINS_SETTINGS_PAGE_ORDER, PluginSecretsGlobal,

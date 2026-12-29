@@ -10,10 +10,6 @@ agent-markdown-md = Markdown (*.md)
 
 agent-the-thread-couldn-t-be = 해당 위치에 스레드를 저장하지 못했습니다.
 
-agent-agent-panel = 에이전트 패널
-
-agent-new-agent-thread = 새 에이전트 스레드
-
 agent-manual = 수동
 
 agent-full-access = 전체 권한
@@ -228,8 +224,6 @@ agent-install-with-full-trust-title = 전체 신뢰로 설치하시겠습니까?
 
 agent-install-this-plugin = 이 플러그인을 설치하시겠습니까?
 
-agent-text-87606f5d = { $arg1 } { $arg2 } · { $arg3 }
-
 agent-full-trust-it-may-show = 전체 신뢰: HikariSub 내부에 자체 웹 패널을 표시할 수 있습니다.
 
 agent-restricted-it-runs-in-the = 제한됨: 샌드박스에서 실행됩니다.
@@ -387,8 +381,6 @@ agent-more-attached-file-s =
     }
 
 agent-ask-or-type-to-attach = 질문하거나 @로 파일 첨부, /로 명령 입력
-
-agent-attach-a-file = 파일 첨부
 
 agent-delete-thread-039099ac = 스레드 삭제…
 
@@ -587,10 +579,6 @@ agent-continue = 계속하십시오.
 agent-retry-the-turn = 턴 다시 시도
 
 agent-show-the-log = 로그 보기
-
-agent-claude-code = Claude Code
-
-agent-codex = Codex
 
 agent-it-took-longer-than-30 = 30초 후 시간이 초과되었습니다.
 
@@ -962,22 +950,6 @@ agent-diff-keep = 유지
 
 agent-diff-undo = 실행 취소
 
-agent-visual-review-title = 프레임 비교
-
-agent-visual-before = 이전
-
-agent-visual-after = 이후
-
-agent-visual-split = 분할
-
-agent-visual-split-percent = { $percent }%
-
-agent-visual-split-less = 더 좁게
-
-agent-visual-split-more = 더 넓게
-
-agent-visual-frame-unavailable = 프레임 미리 보기를 사용할 수 없습니다
-
 agent-clip-preview-title = 자막 합성 미리 보기 클립
 
 agent-clip-open = 미리 보기 열기
@@ -991,8 +963,6 @@ agent-batch-edit-title = 일괄 코드 편집
 agent-batch-mode-script = 스크립트
 
 agent-batch-mode-hss = HSS 패치
-
-agent-batch-mode-apply = 일괄 편집
 
 agent-batch-dry-run = 모의 실행
 
@@ -1291,8 +1261,6 @@ agent-workflows-new = 새 워크플로
 agent-workflows-slash-run = 워크플로 템플릿 실행
 
 agent-workflows-slash-manage = 워크플로 템플릿 관리
-
-agent-workflows-empty-custom = 저장된 사용자 지정 워크플로 템플릿이 아직 없습니다.
 
 agent-workflows-scope-builtin = 기본 제공
 

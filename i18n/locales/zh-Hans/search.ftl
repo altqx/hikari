@@ -166,8 +166,6 @@ search-failed-to-find-match-for = 无法匹配正则表达式：{ $arg1 }
 
 search-cannot-back-up = 无法备份 { $arg1 }。
 
-search-cannot-open-file = 无法打开文件 { $arg1 }。
-
 search-cannot-write-file-it-was = 无法写入 { $arg1 }，文件未改动。
 
 search-file-has-bytes-it-would-lose = 无法替换 { $arg1 } 中的内容：部分字节无法安全解码并写回，文件未改动。
@@ -175,5 +173,3 @@ search-file-has-bytes-it-would-lose = 无法替换 { $arg1 } 中的内容：部�
 search-file-saved-as-utf-8 = 由于原编码无法容纳新文本，已将 { $arg1 } 保存为 UTF-8。
 
 search-lines-locked = 已跳过 { $arg1 } 中属于卡拉OK 块的行：{ $arg2 }
-
-search-could-not-be-restored-its = 无法恢复 { $arg1 }，其备份位于 { $arg2 }。

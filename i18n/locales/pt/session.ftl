@@ -105,16 +105,6 @@ session-this-session-opens-files-on = Esta sessão referencia arquivos em outro 
 
 session-names-files-on-opening-it = "{ $arg1 }" referencia arquivos em { $arg2 }. Abri-la fará conexão com eles.
 
-session-subtitles = legendas
-
-session-video = vídeo
-
-session-audio = áudio
-
-session-keyframes = quadros-chave
-
-session-timecodes = timecodes
-
 session-this-tab-s-subtitles-was = Arquivo de legendas não encontrado para esta aba: { $arg1 }.
 
 session-this-tab-s-video-was = Arquivo de vídeo não encontrado para esta aba: { $arg1 }.
@@ -128,8 +118,6 @@ session-this-tab-s-timecodes-file = Arquivo de timecodes não encontrado para es
 session-was-not-found = { $arg1 } não foi encontrado.
 
 session-find = Localizar "{ $arg1 }"
-
-session-subtitles-ass-ssa-srt-sub = Legendas (*.ass *.ssa *.srt *.sub *.txt *.mpl)
 
 session-keyframes-file-txt-pass-stats = Arquivo de quadros-chave (*.txt *.pass *.stats *.log)
 

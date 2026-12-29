@@ -137,16 +137,6 @@ impl LegacyTimebase {
         (self.frame_at(next) - 1).max(0)
     }
 
-    pub fn clamp_frame(&self, frame: i32) -> i32 {
-        if frame < 0 {
-            return 0;
-        }
-        if self.frame_count() > 0 && frame >= self.frame_count() {
-            return self.frame_count() - 1;
-        }
-        frame
-    }
-
     pub fn start_time_for(&self, frame: i32) -> i32 {
         if frame <= 0 {
             return 0;

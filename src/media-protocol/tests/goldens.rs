@@ -25,13 +25,8 @@ const PROGRESS: u16 = 12;
 const TERMINAL: u16 = 14;
 const SESSION: u64 = 1;
 
-const INLINE_ITEMS: usize = 8;
 const INLINE_BYTES: usize = 64;
 const INLINE_TEXT: usize = 256;
-const PCM_CHUNKS: usize = 8;
-const BATCH_IDLE_MS: i32 = 60_000;
-const FFMS_CS_BT709: i32 = 1;
-const FFMS_CR_MPEG: i32 = 1;
 
 struct Helper {
     child: Child,
@@ -92,7 +87,6 @@ impl Helper {
         }
     }
 
-    /// Sends one request and returns every frame of its answer, the terminal last.
     fn ask(&mut self, payload: &[u8]) -> Vec<(Answer, Vec<u8>)> {
         self.request += 1;
         self.send(REQUEST, self.request, payload);
@@ -123,7 +117,6 @@ impl Drop for Helper {
     }
 }
 
-/// One fixture's session: what was asked and what came back, as golden text.
 struct Session<'a> {
     helper: Helper,
     text: String,
@@ -136,7 +129,6 @@ impl<'a> Session<'a> {
         self.ask_raw(&request.encode(), line)
     }
 
-    /// Sends any payload; an unknown command's answer reads as a text.
     fn ask_raw(&mut self, payload: &[u8], line: String) -> Vec<(Answer, Vec<u8>)> {
         let answer = self.helper.ask(payload);
         let command = payload.first().copied().and_then(Command::from_u8);
@@ -201,12 +193,6 @@ impl<'a> Session<'a> {
                     let _ = write!(out, "\"{}\"", self.scrub(bytes));
                 }
                 Value::Str(bytes) | Value::Bytes(bytes) => out.push_str(&self.bytes_text(bytes)),
-                Value::I32s(items) => {
-                    out.push_str(&list(items, |item| item.to_le_bytes().to_vec()))
-                }
-                Value::I64s(items) => {
-                    out.push_str(&list(items, |item| item.to_le_bytes().to_vec()))
-                }
                 Value::Records(records) => {
                     let _ = write!(out, "[{}]", records.len());
                     for record in records {
@@ -265,18 +251,6 @@ fn blob(bytes: &[u8]) -> String {
     format!("<{} {}>", bytes.len(), hex(fnv1a(bytes)))
 }
 
-fn list<T: ToString>(items: &[T], bytes: impl Fn(&T) -> Vec<u8>) -> String {
-    if items.len() <= INLINE_ITEMS {
-        let items: Vec<String> = items.iter().map(ToString::to_string).collect();
-        return format!("[{}]", items.join(", "));
-    }
-    let mut digest = Fnv1a::new();
-    for item in items {
-        digest.update(&bytes(item));
-    }
-    format!("[{} items {}]", items.len(), hex(digest.value()))
-}
-
 fn field<'a>(fields: &'a [Field<'a>], name: &str) -> &'a Value<'a> {
     &fields
         .iter()
@@ -294,7 +268,6 @@ fn int(value: &Value) -> i64 {
     }
 }
 
-/// The terminal's fields when it is Ok.
 fn ok(command: Command, answer: &[(Answer, Vec<u8>)]) -> Option<Vec<Field<'_>>> {
     let (kind, payload) = answer.last()?;
     if *kind != Answer::Terminal(Outcome::Ok) {
@@ -312,12 +285,11 @@ fn records<'a>(fields: &'a [Field<'a>], name: &str) -> &'a [Vec<Field<'a>>] {
 
 fn exercise(session: &mut Session, path: &[u8], scratch: &Path, with_index_file: bool) {
     let probe = session.ask(Request::Probe { path });
-    let probed_audio = ok(Command::Probe, &probe).and_then(|fields| {
+    let audio_track = ok(Command::Probe, &probe).and_then(|fields| {
         records(&fields, "tracks")
             .first()
-            .map(|track| int(field(track, "track")))
+            .map(|track| int(field(track, "track")) as i32)
     });
-    session.ask(Request::Chapters { path });
     let tracks = session.ask(Request::SubtitleTracks { path });
     let subtitle_tracks: Vec<i32> = ok(Command::SubtitleTracks, &tracks)
         .map(|fields| {
@@ -327,78 +299,14 @@ fn exercise(session: &mut Session, path: &[u8], scratch: &Path, with_index_file:
                 .collect()
         })
         .unwrap_or_default();
-    session.ask(Request::Attachments { path });
-    session.ask(Request::Frame { index: 0 });
-
-    let open = session.ask(open_request(path, b""));
-    let opened = ok(Command::Open, &open);
-    let mut display_track = probed_audio;
-    if let Some(fields) = opened {
-        let frames = match field(&fields, "pts") {
-            Value::I64s(pts) => pts.len() as i32,
-            other => panic!("{other:?}"),
-        };
-        let color = (
-            int(field(&fields, "colorSpace")) as i32,
-            int(field(&fields, "colorRange")) as i32,
-        );
-        let first_audio = int(field(&fields, "firstAudioTrack")) as i32;
-        for index in [0, frames / 2, frames - 1, frames, -1] {
-            session.ask(Request::Frame { index });
-        }
-        session.ask(Request::InputMatrix {
-            color_space: FFMS_CS_BT709,
-            color_range: FFMS_CR_MPEG,
-        });
-        session.ask(Request::Frame { index: 0 });
-        session.ask(Request::InputMatrix {
-            color_space: color.0,
-            color_range: color.1,
-        });
-        session.ask(Request::FrameBatch {
-            from: 0,
-            to: frames - 1,
-            stride: (frames / 4).max(1),
-            max_edge: 160,
-            luma: false,
-            decoders: 1,
-            idle_ms: BATCH_IDLE_MS,
-        });
-        session.ask(Request::FrameBatch {
-            from: 0,
-            to: (frames - 1).min(3),
-            stride: 1,
-            max_edge: 96,
-            luma: true,
-            decoders: 1,
-            idle_ms: BATCH_IDLE_MS,
-        });
-        session.ask(Request::FrameBatchDecoders);
-        session.ask(Request::FrameBatch {
-            from: frames,
-            to: frames,
-            stride: 1,
-            max_edge: 96,
-            luma: false,
-            decoders: 1,
-            idle_ms: BATCH_IDLE_MS,
-        });
-        if first_audio >= 0 {
-            display_track = Some(i64::from(first_audio));
-            exercise_audio(session, first_audio);
-        }
-    }
-    if let Some(track) = display_track {
-        exercise_display(session, path, track as i32);
+    if let Some(track) = audio_track {
+        exercise_display(session, path, track);
     }
     for track in subtitle_tracks {
         session.ask(Request::Subtitles { path, track });
     }
     session.ask(Request::Subtitles { path, track: 0 });
     session.ask(Request::Close);
-    session.ask(Request::Frame { index: 0 });
-    session.ask(Request::Audio { start: 0, count: 1 });
-    session.ask(Request::PcmNext { max_frames: 1 });
     session.ask(Request::DisplayRead {
         start: 0,
         frames: 1,
@@ -413,54 +321,22 @@ fn exercise(session: &mut Session, path: &[u8], scratch: &Path, with_index_file:
             .expect("a UTF-8 scratch path")
             .as_bytes()
             .to_vec();
-        session.ask(open_request(path, &index));
-        session.ask(Request::Close);
-        session.ask(open_request(path, &index));
-        session.ask(Request::Close);
+        session.ask(index_request(path, audio_track, &index));
+        session.ask(index_request(path, audio_track, &index));
     }
 }
 
-fn open_request<'a>(path: &'a [u8], index_file: &'a [u8]) -> Request<'a> {
-    Request::Open {
+fn index_request<'a>(
+    path: &'a [u8],
+    audio_track: Option<i32>,
+    index_file: &'a [u8],
+) -> Request<'a> {
+    Request::Index {
         path,
-        audio_track: -2,
+        audio_track: audio_track.unwrap_or(-1),
         index_file,
         handoff_file: b"",
-        decode_threads: 1,
-        batch_threads: 1,
     }
-}
-
-fn exercise_audio(session: &mut Session, track: i32) {
-    let opened = session.ask(Request::OpenAudio { track });
-    let Some(samples) =
-        ok(Command::OpenAudio, &opened).map(|fields| int(field(&fields, "sampleCount")))
-    else {
-        return;
-    };
-    for (start, count) in [(0, 1024), (samples - 512, 1024), (samples, 1)] {
-        session.ask(Request::Audio { start, count });
-    }
-    let begun = session.ask(Request::PcmBegin {
-        start: 0,
-        count: samples.min(48_000),
-        out_rate: 48_000,
-        out_channels: 2,
-    });
-    if ok(Command::PcmBegin, &begun).is_some() {
-        for _ in 0..PCM_CHUNKS {
-            let next = session.ask(Request::PcmNext { max_frames: 16_384 });
-            if ok(Command::PcmNext, &next).is_none_or(|fields| int(field(&fields, "end")) != 0) {
-                break;
-            }
-        }
-    }
-    session.ask(Request::PcmBegin {
-        start: samples,
-        count: 1,
-        out_rate: 48_000,
-        out_channels: 2,
-    });
 }
 
 fn exercise_display(session: &mut Session, path: &[u8], track: i32) {
@@ -489,24 +365,14 @@ fn exercise_display(session: &mut Session, path: &[u8], track: i32) {
 }
 
 fn exercise_protocol(session: &mut Session, missing: &[u8]) {
-    for payload in [&[][..], &[10], &[200], &[Command::Open as u8, 5, 0]] {
+    for payload in [&[][..], &[10], &[200], &[Command::Index as u8, 5, 0]] {
         let bytes: Vec<String> = payload.iter().map(|byte| format!("{byte:02x}")).collect();
         session.ask_raw(payload, format!("raw [{}]", bytes.join(" ")));
     }
-    session.ask(Request::Open {
-        path: missing,
-        audio_track: -1,
-        index_file: b"",
-        handoff_file: b"",
-        decode_threads: 0,
-        batch_threads: 1,
-    });
-    session.ask(open_request(missing, b""));
     for request in [
+        index_request(missing, None, b""),
         Request::Probe { path: b"" },
         Request::Probe { path: missing },
-        Request::Chapters { path: b"" },
-        Request::Chapters { path: missing },
         Request::SubtitleTracks { path: b"" },
         Request::SubtitleTracks { path: missing },
         Request::Subtitles {
@@ -517,36 +383,11 @@ fn exercise_protocol(session: &mut Session, missing: &[u8]) {
             path: missing,
             track: 0,
         },
-        Request::Attachments { path: b"" },
         Request::OpenDisplayAudio {
             path: b"",
             track: 0,
             index_file: b"",
         },
-        Request::Frame { index: 0 },
-        Request::InputMatrix {
-            color_space: 1,
-            color_range: 1,
-        },
-        Request::FrameBatch {
-            from: 0,
-            to: 0,
-            stride: 1,
-            max_edge: 96,
-            luma: false,
-            decoders: 1,
-            idle_ms: BATCH_IDLE_MS,
-        },
-        Request::FrameBatchDecoders,
-        Request::OpenAudio { track: 0 },
-        Request::Audio { start: 0, count: 1 },
-        Request::PcmBegin {
-            start: 0,
-            count: 1,
-            out_rate: 48_000,
-            out_channels: 2,
-        },
-        Request::PcmNext { max_frames: 1 },
         Request::DisplayRead {
             start: 0,
             frames: 1,

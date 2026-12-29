@@ -398,7 +398,6 @@ function parseList<T>(value: unknown, label: string, parse: (item: unknown) => T
     return value.map((item) => parse(item));
 }
 
-/** Sidecar-native coordinator & worker tools for `$swarm` orchestration. */
 export class SwarmTools implements ToolSource {
     readonly group = "swarm";
     readonly description = "Swarm orchestration: shared #seq board, specialist workers, live model switching, and plan matrix.";

@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -30,12 +30,12 @@ use hikari_shell::{
     show_dialog, window_project,
 };
 use hikari_theme::{TypeRole, UiFontStyled};
-use hikari_workspace::explorer::{FileKind, classify, opens_as_media};
+use hikari_workspace::PROJECT_FOLDER;
+use hikari_workspace::explorer::{FileKind, classify};
 use hikari_workspace::explorer_model::{
     EntryTransfer, ExplorerModel, ExplorerOpError, ExplorerRow, ExplorerRowKind, NameProblem,
-    ScannedFile, TrashHandler,
+    ScannedFile,
 };
-use hikari_workspace::{PROJECT_FOLDER, Workspace};
 use serde_json::json;
 
 use crate::folder_watch::{FolderChange, FolderWatch};
@@ -44,9 +44,7 @@ use crate::text_file::{TextFileError, canonical_tab_path, is_known_binary_file};
 use crate::text_file_tab::{format_text_file_error, open_text_file_or_notify};
 
 pub const EXPLORER_PANEL_NAME: &str = "Explorer";
-pub const EXPLORER_TOGGLE_COMMAND: &str = "GLOBAL_SHOW_EXPLORER";
 pub const EXPLORER_MIN_WIDTH_PX: f32 = 180.0;
-pub const EXPLORER_DEFAULT_WIDTH_PX: f32 = 240.0;
 
 const RESCAN_DELAY: Duration = Duration::from_millis(100);
 const GIT_STATUS_DEBOUNCE: Duration = Duration::from_millis(150);
@@ -57,13 +55,11 @@ const TRASH_FTL: &str = "explorer-move-to-the-trash-9ea9d5cf";
 const TOOLBAR_GAP: f32 = 2.0;
 const TOOLBAR_WIDTH: f32 = 4.0 * CONTROL_HEIGHT + 3.0 * TOOLBAR_GAP;
 
-/// Returns the static Fluent-keyed dock descriptor for the workspace Explorer panel.
 pub fn explorer_panel_descriptor() -> PanelDescriptor {
     PanelDescriptor {
         icon: Some("explorer".into()),
         preferred_placement: DockPlacement::Left,
         minimum_body_hint: size(px(EXPLORER_MIN_WIDTH_PX), px(160.0)),
-        toggle_command: Some(EXPLORER_TOGGLE_COMMAND.into()),
         ..PanelDescriptor::new(EXPLORER_PANEL_NAME, "explorer-explorer")
     }
 }
@@ -81,39 +77,12 @@ pub fn to_native_path(path: &Path) -> String {
     }
 }
 
-/// Parses keyframe frame numbers from a `# keyframe format v1` text file.
-pub fn parse_keyframes_v1(text: &str) -> Vec<i32> {
-    let mut frames = Vec::new();
-    for line in text.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with("fps") {
-            continue;
-        }
-        if let Ok(frame) = trimmed.parse::<i32>() {
-            frames.push(frame);
-        }
-    }
-    frames
-}
-
-/// Focus target inside the workspace window for keyboard routing tests.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum ExplorerFocusTarget {
-    #[default]
-    Grid,
-    Video,
-    ExplorerList,
-    ExplorerInlineField,
-}
-
-/// Keyboard input handled by [`ExplorerPanelController::handle_key`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ExplorerKey {
     Left,
     Right,
     Up,
     Down,
-    Enter,
     F2,
     Delete,
     Cut,
@@ -121,7 +90,6 @@ pub enum ExplorerKey {
     Paste,
 }
 
-/// Internal Explorer clipboard entry for Cut/Copy/Paste file operations.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ExplorerClipboard {
     Cut(PathBuf),
@@ -141,29 +109,19 @@ struct TransferRequest {
     kind: TransferKind,
 }
 
-/// Outcome returned when activating or opening a row in the explorer.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ExplorerOpenOutcome {
     None,
-    ToggledFolder,
-    OpenedSubtitle(DocumentId),
-    OpenedVideo(PathBuf),
-    LoadedKeyframes(Vec<i32>),
-    OpenedAudio(PathBuf),
-    OpenedProjectSettings,
-    OpenedText(PathBuf),
+    OpenedSubtitle,
     OpenedOther(PathBuf),
 }
 
-/// One row in an Explorer context or panel options menu.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ExplorerMenuItem {
     pub id: String,
     pub label: String,
     pub separator: bool,
     pub enabled: bool,
-    pub checkable: bool,
-    pub checked: bool,
 }
 
 impl ExplorerMenuItem {
@@ -173,19 +131,6 @@ impl ExplorerMenuItem {
             label,
             separator: false,
             enabled,
-            checkable: false,
-            checked: false,
-        }
-    }
-
-    fn toggle(id: &str, label: String, checked: bool) -> Self {
-        Self {
-            id: id.to_owned(),
-            label,
-            separator: false,
-            enabled: true,
-            checkable: true,
-            checked,
         }
     }
 
@@ -195,30 +140,8 @@ impl ExplorerMenuItem {
             label: String::new(),
             separator: true,
             enabled: false,
-            checkable: false,
-            checked: false,
         }
     }
-}
-
-/// Metadata tracked for each open tab in the Explorer controller.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ExplorerTabRecord {
-    pub id: DocumentId,
-    pub path: Option<PathBuf>,
-    pub title: String,
-    pub untouched_untitled: bool,
-}
-
-/// Video + audio state attached to the active tab for Explorer media-routing checks.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct ExplorerVideoState {
-    pub has_video: bool,
-    pub video_path: Option<PathBuf>,
-    pub frame: i32,
-    pub keyframes: Vec<i32>,
-    pub audio_ready: bool,
-    pub audio_path: Option<PathBuf>,
 }
 
 /// Active inline rename, new-file, or new-folder edit inside the Explorer panel.
@@ -246,7 +169,6 @@ pub struct ExplorerInlineEdit {
     pub problem: Option<String>,
 }
 
-/// Pending confirmation prompt before moving an item to the trash.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ExplorerTrashPrompt {
     pub path: PathBuf,
@@ -315,27 +237,15 @@ fn clean_compare_path(path: &Path) -> PathBuf {
     out
 }
 
-/// Controller coordinating the L0 [`ExplorerModel`], dock state, tabs, media routing,
-/// inline rename/new-file fields, menus, and settings persistence.
+/// Controller coordinating the L0 [`ExplorerModel`], inline rename/new-file fields, menus, and
+/// settings persistence.
 pub struct ExplorerPanelController {
     model: ExplorerModel,
-    workspace: Workspace,
-    tabs: BTreeMap<DocumentId, ExplorerTabRecord>,
     settings: Settings<MemoryStorage>,
     i18n: I18n,
-    dock_open: bool,
-    dock_width: f32,
-    window_width: f32,
-    home_visible: bool,
-    focus: ExplorerFocusTarget,
     inline_edit: Option<ExplorerInlineEdit>,
     trash_prompt: Option<ExplorerTrashPrompt>,
     problem: Option<String>,
-    video: ExplorerVideoState,
-    settings_dialog_open: bool,
-    settings_project_tab: bool,
-    revealed_paths: Vec<String>,
-    clipboard_text: Option<String>,
     clipboard: Option<ExplorerClipboard>,
 }
 
@@ -346,29 +256,13 @@ impl ExplorerPanelController {
         model.set_group_by_name(settings.boolean(ids::EXPLORER_GROUP_BY_NAME));
         Self {
             model,
-            workspace: Workspace::new(),
-            tabs: BTreeMap::new(),
             settings,
             i18n,
-            dock_open: false,
-            dock_width: EXPLORER_DEFAULT_WIDTH_PX,
-            window_width: 1200.0,
-            home_visible: true,
-            focus: ExplorerFocusTarget::Grid,
             inline_edit: None,
             trash_prompt: None,
             problem: None,
-            video: ExplorerVideoState::default(),
-            settings_dialog_open: false,
-            settings_project_tab: false,
-            revealed_paths: Vec::new(),
-            clipboard_text: None,
             clipboard: None,
         }
-    }
-
-    pub fn set_trash_handler(&mut self, handler: TrashHandler) {
-        self.model.set_trash_handler(handler);
     }
 
     pub fn model(&self) -> &ExplorerModel {
@@ -379,60 +273,12 @@ impl ExplorerPanelController {
         &mut self.model
     }
 
-    pub fn settings(&self) -> &Settings<MemoryStorage> {
-        &self.settings
-    }
-
-    pub fn settings_mut(&mut self) -> &mut Settings<MemoryStorage> {
-        &mut self.settings
-    }
-
     pub fn i18n(&self) -> &I18n {
         &self.i18n
     }
 
     pub fn set_language(&mut self, tag: &str) {
         self.i18n.set_language(tag);
-    }
-
-    pub fn dock_open(&self) -> bool {
-        self.dock_open
-    }
-
-    pub fn dock_width(&self) -> f32 {
-        self.dock_width
-    }
-
-    pub fn set_window_width(&mut self, width: f32) {
-        self.window_width = width.max(EXPLORER_MIN_WIDTH_PX * 2.0);
-    }
-
-    pub fn explorer_bounds(&self) -> Option<(f32, f32)> {
-        self.dock_open.then_some((0.0, self.dock_width))
-    }
-
-    pub fn grid_left(&self) -> f32 {
-        if self.dock_open { self.dock_width } else { 0.0 }
-    }
-
-    pub fn home_visible(&self) -> bool {
-        self.home_visible
-    }
-
-    pub fn home_left(&self) -> f32 {
-        if self.dock_open { self.dock_width } else { 0.0 }
-    }
-
-    pub fn is_empty_state(&self) -> bool {
-        self.dock_open && self.model.folder().as_os_str().is_empty()
-    }
-
-    pub fn focus(&self) -> ExplorerFocusTarget {
-        self.focus
-    }
-
-    pub fn set_focus(&mut self, focus: ExplorerFocusTarget) {
-        self.focus = focus;
     }
 
     pub fn inline_edit(&self) -> Option<&ExplorerInlineEdit> {
@@ -451,45 +297,11 @@ impl ExplorerPanelController {
         self.trash_prompt.as_ref()
     }
 
-    pub fn video(&self) -> &ExplorerVideoState {
-        &self.video
-    }
-
-    pub fn settings_dialog_open(&self) -> bool {
-        self.settings_dialog_open
-    }
-
-    pub fn settings_project_tab(&self) -> bool {
-        self.settings_project_tab
-    }
-
-    pub fn close_settings_dialog(&mut self) {
-        self.settings_dialog_open = false;
-        self.settings_project_tab = false;
-    }
-
-    pub fn revealed_paths(&self) -> &[String] {
-        &self.revealed_paths
-    }
-
-    pub fn clipboard_text(&self) -> Option<&str> {
-        self.clipboard_text.as_deref()
-    }
-
     pub fn clipboard(&self) -> Option<&ExplorerClipboard> {
         self.clipboard.as_ref()
     }
 
-    /// Triggers `GLOBAL_SHOW_EXPLORER`, opening the Explorer dock on the left.
-    pub fn show_explorer(&mut self) {
-        self.dock_open = true;
-    }
-
-    pub fn close_dock(&mut self) {
-        self.dock_open = false;
-    }
-
-    /// Opens `folder` as the active project, applying project excludes and opening the Explorer dock.
+    /// Opens `folder` as the active project, applying project excludes.
     pub fn open_project(&mut self, folder: &Path) -> bool {
         if !folder.is_dir() {
             return false;
@@ -503,18 +315,16 @@ impl ExplorerPanelController {
             .set_group_by_name(self.settings.boolean(ids::EXPLORER_GROUP_BY_NAME));
         self.problem = None;
         self.model.set_folder(folder);
-        self.dock_open = true;
         true
     }
 
-    /// Closes the current project, clearing Explorer rows and closing the dock.
+    /// Closes the current project, clearing Explorer rows.
     pub fn close_project(&mut self) {
         self.inline_edit = None;
         self.trash_prompt = None;
         self.problem = None;
         self.clipboard = None;
         self.model.clear_folder();
-        self.dock_open = false;
     }
 
     /// Refreshes loaded folders from disk so added or removed files are reflected.
@@ -540,7 +350,6 @@ impl ExplorerPanelController {
         self.model.set_group_by_name(group_by_name);
     }
 
-    /// Returns visible row index matching a relative file or folder name.
     pub fn row_by_name(&self, name: &str) -> Option<usize> {
         self.model.rows().iter().position(|row| row.name == name)
     }
@@ -549,183 +358,9 @@ impl ExplorerPanelController {
         self.model.row_at(row)
     }
 
-    /// Clicks a visible row, selecting it and focusing the explorer list.
     pub fn click_row(&mut self, row: usize) {
         if row < self.model.count() {
             self.model.set_current_row(Some(row));
-            self.focus = ExplorerFocusTarget::ExplorerList;
-        }
-    }
-
-    /// Creates a new untouched untitled tab in the workspace.
-    pub fn add_untitled_page(&mut self) -> DocumentId {
-        let title = self.i18n.get("documents-untitled").into_owned();
-        let id = self.workspace.add(title.clone());
-        let _ = self.workspace.set_editing_target(id);
-        self.tabs.insert(
-            id,
-            ExplorerTabRecord {
-                id,
-                path: None,
-                title,
-                untouched_untitled: true,
-            },
-        );
-        self.home_visible = false;
-        id
-    }
-
-    pub fn target_untitled(&self) -> bool {
-        self.workspace
-            .editing_target()
-            .and_then(|id| self.tabs.get(&id))
-            .is_some_and(|tab| tab.untouched_untitled)
-    }
-
-    pub fn tab_titles(&self) -> Vec<String> {
-        self.workspace
-            .tabs_in(0)
-            .into_iter()
-            .filter_map(|id| self.tabs.get(&id).map(|t| t.title.clone()))
-            .collect()
-    }
-
-    pub fn current_tab_title(&self) -> Option<&str> {
-        self.workspace
-            .editing_target()
-            .and_then(|id| self.tabs.get(&id))
-            .map(|t| t.title.as_str())
-    }
-
-    pub fn tab_of_file(&self, path: &Path) -> Option<DocumentId> {
-        let wanted = clean_compare_path(path);
-        self.workspace.tabs_in(0).into_iter().find(|id| {
-            self.tabs
-                .get(id)
-                .and_then(|t| t.path.as_deref())
-                .is_some_and(|p| clean_compare_path(p) == wanted)
-        })
-    }
-
-    /// Opens `path` in a tab: activates existing tab, replaces an untouched untitled tab, or creates a new tab.
-    pub fn open_in_tab(&mut self, path: &Path) -> ExplorerOpenOutcome {
-        let clean = clean_compare_path(path);
-        if let Some(existing) = self.tab_of_file(&clean) {
-            let _ = self.workspace.set_editing_target(existing);
-            self.home_visible = false;
-            return ExplorerOpenOutcome::OpenedSubtitle(existing);
-        }
-        let title = clean
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        if let Some(target_id) = self.workspace.editing_target()
-            && self
-                .tabs
-                .get(&target_id)
-                .is_some_and(|tab| tab.untouched_untitled)
-        {
-            if let Some(tab) = self.tabs.get_mut(&target_id) {
-                tab.path = Some(clean);
-                tab.title = title.clone();
-                tab.untouched_untitled = false;
-            }
-            self.workspace.set_title(target_id, title);
-            self.home_visible = false;
-            return ExplorerOpenOutcome::OpenedSubtitle(target_id);
-        }
-        let id = self.workspace.add(title.clone());
-        let _ = self.workspace.set_editing_target(id);
-        self.tabs.insert(
-            id,
-            ExplorerTabRecord {
-                id,
-                path: Some(clean),
-                title,
-                untouched_untitled: false,
-            },
-        );
-        self.home_visible = false;
-        ExplorerOpenOutcome::OpenedSubtitle(id)
-    }
-
-    /// Replaces the current tab with `path` (or loads media onto the current tab for media files).
-    pub fn open_in_this_tab(&mut self, path: &Path) -> ExplorerOpenOutcome {
-        let name = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or_default();
-        let kind = classify(name);
-        if opens_as_media(kind) {
-            return self.open_media(path, kind);
-        }
-        let clean = clean_compare_path(path);
-        let title = clean
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        if let Some(target_id) = self.workspace.editing_target() {
-            if let Some(tab) = self.tabs.get_mut(&target_id) {
-                tab.path = Some(clean);
-                tab.title = title.clone();
-                tab.untouched_untitled = false;
-            }
-            self.workspace.set_title(target_id, title);
-            self.home_visible = false;
-            ExplorerOpenOutcome::OpenedSubtitle(target_id)
-        } else {
-            self.open_in_tab(&clean)
-        }
-    }
-
-    fn open_media(&mut self, path: &Path, kind: FileKind) -> ExplorerOpenOutcome {
-        let clean = clean_compare_path(path);
-        match kind {
-            FileKind::Video => {
-                self.video.has_video = true;
-                self.video.video_path = Some(clean.clone());
-                self.video.frame = 0;
-                ExplorerOpenOutcome::OpenedVideo(clean)
-            }
-            FileKind::Keyframes => {
-                let text = read_bounded_string(&clean, MAX_EXPLORER_TEXT_BYTES).unwrap_or_default();
-                let frames = parse_keyframes_v1(&text);
-                self.video.keyframes = frames.clone();
-                ExplorerOpenOutcome::LoadedKeyframes(frames)
-            }
-            FileKind::Audio => {
-                self.video.audio_ready = true;
-                self.video.audio_path = Some(clean.clone());
-                ExplorerOpenOutcome::OpenedAudio(clean)
-            }
-            _ => ExplorerOpenOutcome::OpenedOther(clean),
-        }
-    }
-
-    /// Double-clicks or activates `row`.
-    pub fn activate_row(&mut self, row: usize) -> ExplorerOpenOutcome {
-        let Some(entry) = self.model.row_at(row).cloned() else {
-            return ExplorerOpenOutcome::None;
-        };
-        self.model.set_current_row(Some(row));
-        match entry.kind {
-            ExplorerRowKind::ProjectSettings => {
-                self.settings_dialog_open = true;
-                self.settings_project_tab = true;
-                ExplorerOpenOutcome::OpenedProjectSettings
-            }
-            ExplorerRowKind::Folder => {
-                self.model.toggle(row);
-                ExplorerOpenOutcome::ToggledFolder
-            }
-            ExplorerRowKind::Subtitles => self.open_in_tab(&entry.path),
-            ExplorerRowKind::Video => self.open_media(&entry.path, FileKind::Video),
-            ExplorerRowKind::Audio => self.open_media(&entry.path, FileKind::Audio),
-            ExplorerRowKind::Keyframes => self.open_media(&entry.path, FileKind::Keyframes),
-            ExplorerRowKind::Timecodes => self.open_media(&entry.path, FileKind::Timecodes),
-            ExplorerRowKind::Fonts | ExplorerRowKind::Chapters | ExplorerRowKind::Other => {
-                ExplorerOpenOutcome::OpenedOther(entry.path)
-            }
         }
     }
 
@@ -1031,84 +666,55 @@ impl ExplorerPanelController {
                 has_project,
             ),
             ExplorerMenuItem::separator(),
-            ExplorerMenuItem::toggle(
+            ExplorerMenuItem::action(
                 "panelOptions_explorerGroupByName",
                 self.i18n.get("explorer-group-by-name").into_owned(),
-                self.model.group_by_name(),
+                true,
             ),
-            ExplorerMenuItem::toggle(
+            ExplorerMenuItem::action(
                 "panelOptions_explorerAllFiles",
                 self.i18n.get("explorer-show-all-files").into_owned(),
-                self.model.all_files(),
+                true,
             ),
         ]
     }
 
-    /// Executes a row context-menu action on `row`.
-    pub fn trigger_row_menu_action(&mut self, row: usize, action_id: &str) -> ExplorerOpenOutcome {
-        let Some(entry) = self.model.row_at(row).cloned() else {
-            return ExplorerOpenOutcome::None;
-        };
+    pub fn trigger_row_menu_action(&mut self, row: usize, action_id: &str) {
+        if row >= self.model.count() {
+            return;
+        }
         match action_id {
-            "explorerMenuOpen" => self.activate_row(row),
-            "explorerMenuOpenNewTab" => self.open_in_tab(&entry.path),
-            "explorerMenuOpenHere" => self.open_in_this_tab(&entry.path),
-            "explorerMenuOpenAsText" => {
-                ExplorerOpenOutcome::OpenedText(clean_compare_path(&entry.path))
-            }
-            "explorerMenuShowInFolder" => {
-                self.revealed_paths.push(to_native_path(&entry.path));
-                ExplorerOpenOutcome::None
-            }
-            "explorerMenuCopyPath" => {
-                self.clipboard_text = Some(to_native_path(&entry.path));
-                ExplorerOpenOutcome::None
-            }
-            "explorerMenuCopyRelativePath" => {
-                let _ = self.copy_relative_path(row);
-                ExplorerOpenOutcome::None
-            }
             "explorerMenuNewFile" => {
                 self.begin_new_file(Some(row));
-                ExplorerOpenOutcome::None
             }
             "explorerMenuNewFolder" => {
                 self.begin_new_folder(Some(row));
-                ExplorerOpenOutcome::None
             }
             "explorerMenuNewSubtitleFile" => {
                 self.begin_new_subtitle_file(Some(row));
-                ExplorerOpenOutcome::None
             }
             "explorerMenuCut" => {
                 self.cut_row(row);
-                ExplorerOpenOutcome::None
             }
             "explorerMenuCopy" => {
                 self.copy_row(row);
-                ExplorerOpenOutcome::None
             }
             "explorerMenuPaste" => {
                 let _ = self.paste_into(Some(row));
-                ExplorerOpenOutcome::None
             }
             "explorerMenuDuplicate" => {
                 let _ = self.duplicate_row(row);
-                ExplorerOpenOutcome::None
             }
             "explorerMenuRename" => {
                 self.begin_rename(row);
-                ExplorerOpenOutcome::None
             }
             "explorerMenuTrash" => {
                 self.request_trash(row);
-                ExplorerOpenOutcome::None
             }
-            _ => ExplorerOpenOutcome::None,
+            _ => {}
         }
     }
 
-    /// Executes a root / empty-space context-menu action.
     pub fn trigger_root_menu_action(&mut self, action_id: &str) {
         if self.model.folder().as_os_str().is_empty() {
             return;
@@ -1128,15 +734,10 @@ impl ExplorerPanelController {
             }
             "explorerMenuRefresh" => self.model.refresh(),
             "explorerMenuCollapseAll" => self.collapse_all(),
-            "explorerMenuShowInFolder" => {
-                self.revealed_paths
-                    .push(to_native_path(self.model.folder()));
-            }
             _ => {}
         }
     }
 
-    /// Executes a panel options menu action or header toggle.
     pub fn trigger_panel_menu_action(&mut self, action_id: &str) {
         match action_id {
             "panelOptions_explorerNewFile" => {
@@ -1277,23 +878,19 @@ impl ExplorerPanelController {
         self.finish_transfer(request, done)
     }
 
-    pub fn copy_relative_path(&mut self, row: usize) -> Option<String> {
+    pub fn copy_relative_path(&self, row: usize) -> Option<String> {
         let entry = self.model.row_at(row)?;
         let root = self.model.folder();
         let rel = entry.path.strip_prefix(root).unwrap_or(&entry.path);
-        let text = to_native_path(rel);
-        self.clipboard_text = Some(text.clone());
-        Some(text)
+        Some(to_native_path(rel))
     }
 
-    /// Toggles the user's `explorer.allFiles` setting and updates the model.
     pub fn toggle_all_files(&mut self) {
         let next = !self.model.all_files();
         self.model.set_all_files(next);
         let _ = self.settings.set(ids::EXPLORER_ALL_FILES, next);
     }
 
-    /// Toggles the user's `explorer.groupByName` setting and updates the model.
     pub fn toggle_group_by_name(&mut self) {
         let next = !self.model.group_by_name();
         self.model.set_group_by_name(next);
@@ -1320,7 +917,6 @@ impl ExplorerPanelController {
             stem,
             problem: None,
         });
-        self.focus = ExplorerFocusTarget::ExplorerInlineField;
         true
     }
 
@@ -1340,7 +936,6 @@ impl ExplorerPanelController {
             text: String::new(),
             problem: None,
         });
-        self.focus = ExplorerFocusTarget::ExplorerInlineField;
         true
     }
 
@@ -1357,7 +952,6 @@ impl ExplorerPanelController {
             text: String::new(),
             problem: None,
         });
-        self.focus = ExplorerFocusTarget::ExplorerInlineField;
         true
     }
 
@@ -1380,11 +974,9 @@ impl ExplorerPanelController {
             text,
             problem: None,
         });
-        self.focus = ExplorerFocusTarget::ExplorerInlineField;
         true
     }
 
-    /// Opens the trash confirmation prompt for `row`.
     pub fn request_trash(&mut self, row: usize) -> bool {
         let Some(entry) = self.model.row_at(row).cloned() else {
             return false;
@@ -1438,48 +1030,25 @@ impl ExplorerPanelController {
 
     pub fn cancel_inline_edit(&mut self) {
         self.inline_edit = None;
-        self.focus = ExplorerFocusTarget::ExplorerList;
     }
 
-    /// Dispatches a keyboard event according to the active focus target.
-    pub fn handle_key(&mut self, key: ExplorerKey) -> ExplorerOpenOutcome {
-        match self.focus {
-            ExplorerFocusTarget::Video => {
-                if self.video.has_video {
-                    match key {
-                        ExplorerKey::Right => self.video.frame += 1,
-                        ExplorerKey::Left => self.video.frame = (self.video.frame - 1).max(0),
-                        _ => {}
-                    }
-                }
-                ExplorerOpenOutcome::None
-            }
-            ExplorerFocusTarget::ExplorerList => self.handle_list_key(key),
-            ExplorerFocusTarget::Grid | ExplorerFocusTarget::ExplorerInlineField => {
-                ExplorerOpenOutcome::None
-            }
-        }
-    }
-
-    fn handle_list_key(&mut self, key: ExplorerKey) -> ExplorerOpenOutcome {
+    fn handle_list_key(&mut self, key: ExplorerKey) {
         let count = self.model.count();
         if count == 0 {
             if key == ExplorerKey::Paste {
                 let _ = self.paste_into(None);
             }
-            return ExplorerOpenOutcome::None;
+            return;
         }
         let current = self.model.current_row().unwrap_or(0);
         match key {
             ExplorerKey::Down => {
                 let next = (current + 1).min(count - 1);
                 self.model.set_current_row(Some(next));
-                ExplorerOpenOutcome::None
             }
             ExplorerKey::Up => {
                 let prev = current.saturating_sub(1);
                 self.model.set_current_row(Some(prev));
-                ExplorerOpenOutcome::None
             }
             ExplorerKey::Right => {
                 if let Some(entry) = self.model.row_at(current).cloned()
@@ -1493,7 +1062,6 @@ impl ExplorerPanelController {
                         self.model.set_current_row(Some(current + 1));
                     }
                 }
-                ExplorerOpenOutcome::None
             }
             ExplorerKey::Left => {
                 if let Some(entry) = self.model.row_at(current).cloned() {
@@ -1510,28 +1078,21 @@ impl ExplorerPanelController {
                         }
                     }
                 }
-                ExplorerOpenOutcome::None
             }
-            ExplorerKey::Enter => self.activate_row(current),
             ExplorerKey::F2 => {
                 self.begin_rename(current);
-                ExplorerOpenOutcome::None
             }
             ExplorerKey::Delete => {
                 self.request_trash(current);
-                ExplorerOpenOutcome::None
             }
             ExplorerKey::Cut => {
                 self.cut_row(current);
-                ExplorerOpenOutcome::None
             }
             ExplorerKey::Copy => {
                 self.copy_row(current);
-                ExplorerOpenOutcome::None
             }
             ExplorerKey::Paste => {
                 let _ = self.paste_into(Some(current));
-                ExplorerOpenOutcome::None
             }
         }
     }
@@ -1576,7 +1137,6 @@ impl ExplorerPanelController {
             ExplorerInlineEditKind::Rename { target } => {
                 if self.model.rename(&target, &name).is_ok() {
                     self.inline_edit = None;
-                    self.focus = ExplorerFocusTarget::ExplorerList;
                 } else {
                     let mut args = FluentArgs::new();
                     args.set("arg1", name.as_str());
@@ -1599,9 +1159,8 @@ impl ExplorerPanelController {
                 match created {
                     Ok(created) => {
                         self.inline_edit = None;
-                        self.focus = ExplorerFocusTarget::ExplorerList;
                         if subtitle_only || classify(&name) == FileKind::Subtitles {
-                            self.open_in_tab(&created)
+                            ExplorerOpenOutcome::OpenedSubtitle
                         } else {
                             ExplorerOpenOutcome::OpenedOther(created)
                         }
@@ -1621,7 +1180,6 @@ impl ExplorerPanelController {
                 match self.model.create_folder(&folder, &name) {
                     Ok(_) => {
                         self.inline_edit = None;
-                        self.focus = ExplorerFocusTarget::ExplorerList;
                         ExplorerOpenOutcome::None
                     }
                     Err(_) => {
@@ -1961,10 +1519,6 @@ impl ExplorerPanelView {
         &self.controller
     }
 
-    pub fn controller_mut(&mut self) -> &mut ExplorerPanelController {
-        &mut self.controller
-    }
-
     pub fn has_project(&self) -> bool {
         !self.controller.model().folder().as_os_str().is_empty()
     }
@@ -2275,7 +1829,7 @@ impl ExplorerPanelView {
         window.focus(&self.focus_handle, cx);
         self.schedule_git_status_refresh(false, cx);
         match outcome {
-            ExplorerOpenOutcome::OpenedSubtitle(_) => {
+            ExplorerOpenOutcome::OpenedSubtitle => {
                 if let Some(path) = self
                     .controller
                     .model()
@@ -2313,12 +1867,11 @@ impl ExplorerPanelView {
                 _ => None,
             };
             if let Some(k) = clip_key {
-                self.controller.set_focus(ExplorerFocusTarget::ExplorerList);
                 if k == ExplorerKey::Paste {
                     let row = self.controller.model().current_row().unwrap_or(0);
                     self.paste(Some(row), cx);
                 } else {
-                    let _ = self.controller.handle_key(k);
+                    self.controller.handle_list_key(k);
                 }
                 cx.stop_propagation();
                 cx.notify();
@@ -2359,8 +1912,7 @@ impl ExplorerPanelView {
             _ => None,
         };
         if let Some(k) = key {
-            self.controller.set_focus(ExplorerFocusTarget::ExplorerList);
-            let _ = self.controller.handle_key(k);
+            self.controller.handle_list_key(k);
             self.open_name_field(window, cx);
             self.ask_about_trash(window, cx);
             cx.stop_propagation();
@@ -2711,7 +2263,6 @@ impl ExplorerPanelView {
                 let trash = button == Some("trash");
                 let _ = explorer.update(cx, |view, cx| {
                     let _ = view.controller.answer_trash_prompt(trash);
-                    view.controller.set_focus(ExplorerFocusTarget::ExplorerList);
                     if trash {
                         view.schedule_git_status_refresh(false, cx);
                     }
@@ -3375,9 +2926,7 @@ mod tests {
 
     #[test]
     fn controller_clipboard_inline_edits_and_context_menu_workflows() {
-        use super::{
-            ExplorerClipboard, ExplorerFocusTarget, ExplorerKey, ExplorerOpenOutcome, row_icon,
-        };
+        use super::{ExplorerClipboard, ExplorerKey, ExplorerOpenOutcome, row_icon};
         use hikari_workspace::explorer_model::ExplorerOpError;
 
         let dir = std::env::temp_dir().join(format!(
@@ -3395,7 +2944,6 @@ mod tests {
             I18n::bundled(),
         );
         assert!(controller.open_project(&dir));
-        controller.set_focus(ExplorerFocusTarget::ExplorerList);
 
         assert!(controller.begin_new_folder(None));
         controller.set_inline_text("scripts".to_owned());
@@ -3413,20 +2961,14 @@ mod tests {
 
         let ep01_row = controller.row_by_name("ep01.ass").unwrap();
         controller.click_row(ep01_row);
-        assert_eq!(
-            controller.handle_key(ExplorerKey::Copy),
-            ExplorerOpenOutcome::None
-        );
+        controller.handle_list_key(ExplorerKey::Copy);
         assert_eq!(
             controller.clipboard(),
             Some(&ExplorerClipboard::Copy(dir.join("ep01.ass")))
         );
         let scripts_row = controller.row_by_name("scripts").unwrap();
         controller.click_row(scripts_row);
-        assert_eq!(
-            controller.handle_key(ExplorerKey::Paste),
-            ExplorerOpenOutcome::None
-        );
+        controller.handle_list_key(ExplorerKey::Paste);
         assert!(dir.join("scripts/ep01.ass").is_file());
 
         let copied_row = controller
@@ -3449,10 +2991,10 @@ mod tests {
             .row_of(&dir.join("scripts/ep01 copy.ass"))
             .unwrap();
         controller.click_row(dup_row);
-        controller.handle_key(ExplorerKey::Cut);
+        controller.handle_list_key(ExplorerKey::Cut);
         let gitignore_row = controller.row_by_name(".gitignore").unwrap();
         controller.click_row(gitignore_row);
-        controller.handle_key(ExplorerKey::Paste);
+        controller.handle_list_key(ExplorerKey::Paste);
         assert!(dir.join("ep01 copy.ass").is_file());
         assert!(!dir.join("scripts/ep01 copy.ass").exists());
         assert!(controller.clipboard().is_none());
@@ -3506,22 +3048,6 @@ mod tests {
         assert!(!menu_ids(&controller, "font.otf").contains(&"explorerMenuOpenAsText".to_owned()));
         assert!(
             !menu_ids(&controller, "poster.png").contains(&"explorerMenuOpenAsText".to_owned())
-        );
-
-        let hss_row = controller.row_by_name("ep01.hss").unwrap();
-        assert_eq!(
-            controller.trigger_row_menu_action(hss_row, "explorerMenuOpenAsText"),
-            ExplorerOpenOutcome::OpenedText(dir.join("ep01.hss"))
-        );
-        let gitignore_row = controller.row_by_name(".gitignore").unwrap();
-        assert_eq!(
-            controller.activate_row(gitignore_row),
-            ExplorerOpenOutcome::OpenedOther(dir.join(".gitignore"))
-        );
-        let mkv_row = controller.row_by_name("ep01.mkv").unwrap();
-        assert_eq!(
-            controller.activate_row(mkv_row),
-            ExplorerOpenOutcome::OpenedVideo(dir.join("ep01.mkv"))
         );
 
         let _ = fs::remove_dir_all(&dir);

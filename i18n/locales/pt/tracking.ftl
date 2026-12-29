@@ -204,8 +204,6 @@ tracking-open-tracking-data = Abrir dados de rastreamento
 
 tracking-tracking-data-txt = Dados de rastreamento (*.txt)
 
-tracking-all-files = Todos os arquivos (*)
-
 tracking-apply-motion-data = Aplicar dados de movimento
 
 tracking-motion-data = Dados de movimento

@@ -24,58 +24,18 @@ pub struct Profile {
     pub low_rights_helper: Option<PathBuf>,
 }
 
-/// Fixed sandbox profiles owned by HikariSub itself.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum OwnProfile {
-    Sidecar,
-    Codex,
-    Claude,
-    Acp,
-    OpenCode,
-    Antigravity,
-    LuaNodes,
-}
+pub const SIDECAR_PROFILE_NAME: &str = "HikariSub.AI.Sidecar";
+pub const LUA_NODES_PROFILE_NAME: &str = "HikariSub.Lua.Nodes";
 
-impl OwnProfile {
-    pub const COUNT: usize = 7;
-    pub const ALL: [OwnProfile; Self::COUNT] = [
-        Self::Sidecar,
-        Self::Codex,
-        Self::Claude,
-        Self::Acp,
-        Self::OpenCode,
-        Self::Antigravity,
-        Self::LuaNodes,
-    ];
-}
-
-const OWN_PROFILE_NAMES: [&str; OwnProfile::COUNT] = [
-    "HikariSub.AI.Sidecar",
+pub const OWN_PROFILE_NAMES: [&str; 7] = [
+    SIDECAR_PROFILE_NAME,
     "HikariSub.AI.Codex",
     "HikariSub.AI.Claude",
     "HikariSub.AI.Acp",
     "HikariSub.AI.OpenCode",
     "HikariSub.AI.Antigravity",
-    "HikariSub.Lua.Nodes",
+    LUA_NODES_PROFILE_NAME,
 ];
-
-/// Returns the fixed AppContainer / sandbox profile name for `profile`.
-pub const fn profile_name(profile: OwnProfile) -> &'static str {
-    match profile {
-        OwnProfile::Sidecar => OWN_PROFILE_NAMES[0],
-        OwnProfile::Codex => OWN_PROFILE_NAMES[1],
-        OwnProfile::Claude => OWN_PROFILE_NAMES[2],
-        OwnProfile::Acp => OWN_PROFILE_NAMES[3],
-        OwnProfile::OpenCode => OWN_PROFILE_NAMES[4],
-        OwnProfile::Antigravity => OWN_PROFILE_NAMES[5],
-        OwnProfile::LuaNodes => OWN_PROFILE_NAMES[6],
-    }
-}
-
-/// Returns all fixed profile names owned by HikariSub.
-pub const fn own_profile_names() -> &'static [&'static str] {
-    &OWN_PROFILE_NAMES
-}
 
 /// What the current machine enforces for a sandbox profile.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -91,14 +51,6 @@ impl Coverage {
     }
 }
 
-/// Captured exit status and streams from a sandboxed child process.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SandboxOutput {
-    pub exit_code: i32,
-    pub stdout: Vec<u8>,
-    pub stderr: Vec<u8>,
-}
-
 /// Queries what this machine can enforce for `network` without starting a child process.
 pub fn system_coverage(network: Network) -> Coverage {
     platform::system_coverage(network)
@@ -107,29 +59,6 @@ pub fn system_coverage(network: Network) -> Coverage {
 /// Runs the Windows low-rights confinement helper (`hikarisub-confine`), returning its exit code.
 pub fn run_confine_helper() -> i32 {
     platform::run_confine_helper()
-}
-
-/// Handle to a child process started by [`Launcher`].
-pub struct SandboxChild {
-    inner: platform::ChildInner,
-}
-
-impl SandboxChild {
-    pub fn id(&self) -> u32 {
-        self.inner.id()
-    }
-
-    pub fn wait(&mut self) -> io::Result<i32> {
-        self.inner.wait()
-    }
-
-    pub fn wait_timeout(&mut self, timeout: Duration) -> io::Result<Option<i32>> {
-        self.inner.wait_timeout(timeout)
-    }
-
-    pub fn wait_with_output(self, timeout: Duration) -> io::Result<SandboxOutput> {
-        self.inner.wait_with_output(timeout)
-    }
 }
 
 /// The whole environment and the folder a [`Launcher::start_piped`] child gets.
@@ -141,7 +70,7 @@ pub struct ChildSetup {
 
 /// A child started by [`Launcher::start_piped`], with the parent's ends of its standard streams.
 pub struct PipedChild {
-    child: SandboxChild,
+    child: platform::ChildInner,
     launcher: Launcher,
     pub stdin: Option<File>,
     pub stdout: Option<File>,
@@ -167,19 +96,19 @@ impl PipedChild {
 
     /// Ends the child and every process it started, and reaps the child.
     pub fn kill_tree(&mut self) {
-        self.child.inner.kill_group();
+        self.child.kill_group();
         self.launcher.kill_tree();
         let _ = self.child.wait();
     }
 }
 
-/// Starts child processes confined to an optional [`Profile`].
+/// Starts child processes confined to a [`Profile`].
 pub struct Launcher {
     inner: platform::LauncherInner,
 }
 
 impl Launcher {
-    pub fn new(profile: Option<Profile>) -> Self {
+    pub fn new(profile: Profile) -> Self {
         Self {
             inner: platform::LauncherInner::new(profile),
         }
@@ -197,12 +126,6 @@ impl Launcher {
         self.inner.runs(pid)
     }
 
-    pub fn spawn(&mut self, program: &Path, args: &[OsString]) -> io::Result<SandboxChild> {
-        self.inner
-            .spawn(program, args)
-            .map(|inner| SandboxChild { inner })
-    }
-
     /// Starts `program` in a session of its own with piped standard streams and exactly `setup`'s environment.
     pub fn start_piped(
         mut self,
@@ -210,9 +133,9 @@ impl Launcher {
         args: &[OsString],
         setup: &ChildSetup,
     ) -> io::Result<PipedChild> {
-        let (inner, [stdin, stdout, stderr]) = self.inner.start_piped(program, args, setup)?;
+        let (child, [stdin, stdout, stderr]) = self.inner.start_piped(program, args, setup)?;
         Ok(PipedChild {
-            child: SandboxChild { inner },
+            child,
             launcher: self,
             stdin: Some(stdin),
             stdout: Some(stdout),
@@ -225,11 +148,8 @@ impl Launcher {
     }
 }
 
-#[cfg(unix)]
-pub use platform::ShortBusSocket;
-
 #[cfg(windows)]
-pub use platform::{grant_allow_ace_for_sid, has_allow_ace_for_sid, set_protected_dacl};
+pub use platform::{has_allow_ace_for_sid, set_protected_dacl};
 
 /// Safe probe entry point used by `hikari-os-hooks-test-helper sandbox-probe`.
 pub mod probe {
@@ -383,81 +303,19 @@ pub mod probe {
 
 #[cfg(unix)]
 mod platform {
-    use super::{ChildSetup, Coverage, Network, Profile, SandboxOutput};
+    use super::{ChildSetup, Coverage, Network, Profile};
     use std::ffi::{CString, OsString};
     use std::fs::{self, File};
-    use std::io::{self, Read};
+    use std::io;
     use std::os::fd::OwnedFd;
     use std::os::unix::ffi::OsStrExt;
-    use std::os::unix::fs::DirBuilderExt;
     use std::os::unix::net::UnixStream;
     use std::os::unix::process::CommandExt;
     use std::path::{Path, PathBuf};
     use std::process::{Child, Command, Stdio};
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicU64, Ordering};
     use std::thread;
     use std::time::{Duration, Instant};
-
-    /// Manages a Unix domain socket path, falling back to a `0o700` temp dir when `preferred` exceeds `sun_path`.
-    pub struct ShortBusSocket {
-        path: PathBuf,
-        fallback_dir: Option<PathBuf>,
-    }
-
-    impl ShortBusSocket {
-        pub fn new(preferred: &Path) -> io::Result<Self> {
-            if Self::fits_unix_path(preferred) {
-                return Ok(Self {
-                    path: preferred.to_path_buf(),
-                    fallback_dir: None,
-                });
-            }
-            static COUNTER: AtomicU64 = AtomicU64::new(0);
-            let pid = std::process::id();
-            for _ in 0..64 {
-                let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-                let dir = PathBuf::from(format!("/tmp/hk-sb-{pid}-{n}"));
-                let mut builder = fs::DirBuilder::new();
-                builder.mode(0o700);
-                match builder.create(&dir) {
-                    Ok(()) => {
-                        let path = dir.join("b");
-                        return Ok(Self {
-                            path,
-                            fallback_dir: Some(dir),
-                        });
-                    }
-                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-                    Err(e) => return Err(e),
-                }
-            }
-            Err(io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                "failed to allocate short socket fallback directory",
-            ))
-        }
-
-        pub fn fits_unix_path(candidate: &Path) -> bool {
-            // SAFETY: Zeroed sockaddr_un is only inspected for the compile-time length of sun_path.
-            let dummy: libc::sockaddr_un = unsafe { std::mem::zeroed() };
-            let max_len = dummy.sun_path.len().saturating_sub(1);
-            candidate.as_os_str().as_bytes().len() <= max_len
-        }
-
-        pub fn path(&self) -> &Path {
-            &self.path
-        }
-    }
-
-    impl Drop for ShortBusSocket {
-        fn drop(&mut self) {
-            let _ = fs::remove_file(&self.path);
-            if let Some(dir) = &self.fallback_dir {
-                let _ = fs::remove_dir_all(dir);
-            }
-        }
-    }
 
     pub fn probe_unix(path: &str) -> (bool, i64) {
         match UnixStream::connect(path) {
@@ -504,45 +362,6 @@ mod platform {
                 }
                 thread::sleep(Duration::from_millis(10));
             }
-        }
-
-        pub fn wait_with_output(mut self, timeout: Duration) -> io::Result<SandboxOutput> {
-            let mut stdout_pipe = self.child.stdout.take();
-            let mut stderr_pipe = self.child.stderr.take();
-            let out_t = thread::spawn(move || {
-                let mut buf = Vec::new();
-                if let Some(ref mut p) = stdout_pipe {
-                    let _ = p.read_to_end(&mut buf);
-                }
-                buf
-            });
-            let err_t = thread::spawn(move || {
-                let mut buf = Vec::new();
-                if let Some(ref mut p) = stderr_pipe {
-                    let _ = p.read_to_end(&mut buf);
-                }
-                buf
-            });
-            let exit_code = match self.wait_timeout(timeout)? {
-                Some(code) => code,
-                None => {
-                    let _ = self.child.kill();
-                    let _ = self.child.wait();
-                    let _ = out_t.join();
-                    let _ = err_t.join();
-                    return Err(io::Error::new(
-                        io::ErrorKind::TimedOut,
-                        "sandboxed child timed out",
-                    ));
-                }
-            };
-            let stdout = out_t.join().unwrap_or_default();
-            let stderr = err_t.join().unwrap_or_default();
-            Ok(SandboxOutput {
-                exit_code,
-                stdout,
-                stderr,
-            })
         }
     }
 
@@ -868,23 +687,8 @@ mod platform {
         any(target_arch = "x86_64", target_arch = "aarch64")
     )))]
     mod seccomp {
-        use super::Network;
-
-        #[repr(C)]
-        #[derive(Clone, Copy)]
-        pub struct SockFilter {
-            pub code: u16,
-            pub jt: u8,
-            pub jf: u8,
-            pub k: u32,
-        }
-
         pub fn available() -> bool {
             false
-        }
-
-        pub fn filter_for(_network: Network) -> Vec<SockFilter> {
-            Vec::new()
         }
     }
 
@@ -965,7 +769,6 @@ mod platform {
     }
 
     struct PreExecPlan {
-        enabled: bool,
         #[cfg(target_os = "linux")]
         abi: i32,
         #[cfg(target_os = "linux")]
@@ -985,31 +788,7 @@ mod platform {
     }
 
     impl LauncherInner {
-        pub fn new(profile: Option<Profile>) -> Self {
-            let Some(profile) = profile else {
-                return Self {
-                    coverage: Coverage {
-                        files: false,
-                        network: false,
-                        missing: "started without a sandbox".to_owned(),
-                    },
-                    plan: Arc::new(PreExecPlan {
-                        enabled: false,
-                        #[cfg(target_os = "linux")]
-                        abi: 0,
-                        #[cfg(target_os = "linux")]
-                        network: Network::None,
-                        #[cfg(target_os = "linux")]
-                        rules: Vec::new(),
-                        #[cfg(all(
-                            target_os = "linux",
-                            any(target_arch = "x86_64", target_arch = "aarch64")
-                        ))]
-                        filter: Vec::new(),
-                    }),
-                };
-            };
-
+        pub fn new(profile: Profile) -> Self {
             #[cfg(target_os = "linux")]
             let abi = ll::abi();
             #[cfg(not(target_os = "linux"))]
@@ -1067,7 +846,6 @@ mod platform {
             Self {
                 coverage,
                 plan: Arc::new(PreExecPlan {
-                    enabled: true,
                     #[cfg(target_os = "linux")]
                     abi,
                     #[cfg(target_os = "linux")]
@@ -1093,17 +871,6 @@ mod platform {
 
         pub fn runs(&self, _pid: u32) -> bool {
             false
-        }
-
-        pub fn spawn(&mut self, program: &Path, args: &[OsString]) -> io::Result<ChildInner> {
-            let mut cmd = Command::new(program);
-            cmd.args(args)
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped());
-            self.confine(&mut cmd);
-            let child = cmd.spawn()?;
-            Ok(ChildInner { child })
         }
 
         pub fn start_piped(
@@ -1146,11 +913,9 @@ mod platform {
         #[cfg(target_os = "linux")]
         fn confine(&self, cmd: &mut Command) {
             let plan = Arc::clone(&self.plan);
-            if plan.enabled {
-                // SAFETY: Closure performs only async-signal-safe syscalls on pre-allocated buffers.
-                unsafe {
-                    cmd.pre_exec(move || enter_linux_sandbox(&plan));
-                }
+            // SAFETY: Closure performs only async-signal-safe syscalls on pre-allocated buffers.
+            unsafe {
+                cmd.pre_exec(move || enter_linux_sandbox(&plan));
             }
         }
 
@@ -1271,7 +1036,7 @@ mod platform {
 
 #[cfg(windows)]
 mod platform {
-    use super::{ChildSetup, Coverage, Network, Profile, SandboxOutput};
+    use super::{ChildSetup, Coverage, Network, Profile};
     use crate::user_alone::{IntegrityLabel, current_user_sid_string, set_integrity_label};
     use std::collections::BTreeMap;
     use std::ffi::{OsStr, OsString, c_void};
@@ -1283,7 +1048,6 @@ mod platform {
     use std::ptr;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::{Mutex, OnceLock};
-    use std::thread::{self, JoinHandle};
     use std::time::Duration;
     use windows_sys::Win32::Foundation::{
         CloseHandle, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_BAD_ARGUMENTS,
@@ -1318,7 +1082,7 @@ mod platform {
         WinLocalSystemSid, WinLowLabelSid,
     };
     use windows_sys::Win32::Storage::FileSystem::{
-        FILE_ALL_ACCESS, FILE_GENERIC_EXECUTE, FILE_GENERIC_READ, FILE_GENERIC_WRITE, ReadFile,
+        FILE_ALL_ACCESS, FILE_GENERIC_EXECUTE, FILE_GENERIC_READ, FILE_GENERIC_WRITE,
     };
     use windows_sys::Win32::System::Console::{
         GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetConsoleCtrlHandler,
@@ -1443,7 +1207,6 @@ mod platform {
 
     struct ProcThreadAttrList {
         buf: Vec<u8>,
-        initialized: bool,
     }
 
     impl ProcThreadAttrList {
@@ -1463,10 +1226,7 @@ mod platform {
             if ok == 0 {
                 return Err(io::Error::last_os_error());
             }
-            Ok(Self {
-                buf,
-                initialized: true,
-            })
+            Ok(Self { buf })
         }
 
         fn as_mut_ptr(&mut self) -> LPPROC_THREAD_ATTRIBUTE_LIST {
@@ -1476,10 +1236,8 @@ mod platform {
 
     impl Drop for ProcThreadAttrList {
         fn drop(&mut self) {
-            if self.initialized {
-                // SAFETY: Deleting attribute list before freeing its backing buffer `self.buf`.
-                unsafe { DeleteProcThreadAttributeList(self.as_mut_ptr()) };
-            }
+            // SAFETY: Deleting attribute list before freeing its backing buffer `self.buf`.
+            unsafe { DeleteProcThreadAttributeList(self.as_mut_ptr()) };
         }
     }
 
@@ -1960,31 +1718,6 @@ mod platform {
         Ok((read_owned, write_owned))
     }
 
-    fn drain_pipe(handle: OwnedHandle) -> JoinHandle<Vec<u8>> {
-        thread::spawn(move || {
-            let mut out = Vec::new();
-            let mut chunk = [0u8; 4096];
-            loop {
-                let mut read = 0u32;
-                // SAFETY: Reading from valid owned pipe handle into `chunk`.
-                let ok = unsafe {
-                    ReadFile(
-                        handle.raw(),
-                        chunk.as_mut_ptr(),
-                        chunk.len() as u32,
-                        &mut read,
-                        ptr::null_mut(),
-                    )
-                };
-                if ok == 0 || read == 0 {
-                    break;
-                }
-                out.extend_from_slice(&chunk[..read as usize]);
-            }
-            out
-        })
-    }
-
     /// `NAME=value` entries sorted by name without case, as CreateProcessW wants them.
     fn environment_block(environment: &BTreeMap<String, String>) -> Vec<u16> {
         let mut entries: Vec<(&String, &String)> = environment.iter().collect();
@@ -2004,8 +1737,6 @@ mod platform {
     pub struct ChildInner {
         process: OwnedHandle,
         pid: u32,
-        stdout_reader: Option<JoinHandle<Vec<u8>>>,
-        stderr_reader: Option<JoinHandle<Vec<u8>>>,
     }
 
     impl ChildInner {
@@ -2046,30 +1777,6 @@ mod platform {
             }
             Ok(Some(code as i32))
         }
-
-        pub fn wait_with_output(mut self, timeout: Duration) -> io::Result<SandboxOutput> {
-            let Some(exit_code) = self.wait_timeout(timeout)? else {
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "sandboxed child timed out",
-                ));
-            };
-            let stdout = self
-                .stdout_reader
-                .take()
-                .and_then(|t| t.join().ok())
-                .unwrap_or_default();
-            let stderr = self
-                .stderr_reader
-                .take()
-                .and_then(|t| t.join().ok())
-                .unwrap_or_default();
-            Ok(SandboxOutput {
-                exit_code,
-                stdout,
-                stderr,
-            })
-        }
     }
 
     pub fn system_coverage(_network: Network) -> Coverage {
@@ -2093,23 +1800,18 @@ mod platform {
     }
 
     impl LauncherInner {
-        pub fn new(profile: Option<Profile>) -> Self {
+        pub fn new(profile: Profile) -> Self {
             let mut this = Self {
                 coverage: Coverage::default(),
                 container: None,
                 container_sid_text: None,
-                network: Network::None,
+                network: profile.network,
                 low_rights_helper: None,
                 writable: Vec::new(),
                 desktop: None,
                 desktop_name: None,
                 jobs: Vec::new(),
             };
-            let Some(profile) = profile else {
-                this.coverage.missing = "started without a sandbox".to_owned();
-                return this;
-            };
-            this.network = profile.network;
             if let Some(helper) = profile.low_rights_helper.as_ref() {
                 this.start_low_rights(&profile, helper);
                 return this;
@@ -2226,19 +1928,6 @@ mod platform {
             })
         }
 
-        pub fn spawn(&mut self, program: &Path, args: &[OsString]) -> io::Result<ChildInner> {
-            let (out_read, out_write) = create_inheritable_pipe(ChildEnd::Write)?;
-            let (err_read, err_write) = create_inheritable_pipe(ChildEnd::Write)?;
-            let (process, pid) =
-                self.create_process(program, args, None, out_write, err_write, None)?;
-            Ok(ChildInner {
-                process,
-                pid,
-                stdout_reader: Some(drain_pipe(out_read)),
-                stderr_reader: Some(drain_pipe(err_read)),
-            })
-        }
-
         pub fn start_piped(
             &mut self,
             program: &Path,
@@ -2248,21 +1937,10 @@ mod platform {
             let (in_read, in_write) = create_inheritable_pipe(ChildEnd::Read)?;
             let (out_read, out_write) = create_inheritable_pipe(ChildEnd::Write)?;
             let (err_read, err_write) = create_inheritable_pipe(ChildEnd::Write)?;
-            let (process, pid) = self.create_process(
-                program,
-                args,
-                Some(in_read),
-                out_write,
-                err_write,
-                Some(setup),
-            )?;
+            let (process, pid) =
+                self.create_process(program, args, in_read, out_write, err_write, setup)?;
             Ok((
-                ChildInner {
-                    process,
-                    pid,
-                    stdout_reader: None,
-                    stderr_reader: None,
-                },
+                ChildInner { process, pid },
                 [
                     in_write.into_file(),
                     out_read.into_file(),
@@ -2275,10 +1953,10 @@ mod platform {
             &mut self,
             program: &Path,
             args: &[OsString],
-            in_read: Option<OwnedHandle>,
+            in_read: OwnedHandle,
             out_write: OwnedHandle,
             err_write: OwnedHandle,
-            setup: Option<&ChildSetup>,
+            setup: &ChildSetup,
         ) -> io::Result<(OwnedHandle, u32)> {
             let job = agent_job(self.low_rights_helper.is_some());
             let job_raw: HANDLE = job.as_ref().map_or(ptr::null_mut(), OwnedHandle::raw);
@@ -2313,62 +1991,19 @@ mod platform {
                 false
             };
 
-            let inherited: Vec<HANDLE> = in_read
-                .iter()
-                .chain([&out_write, &err_write])
-                .map(OwnedHandle::raw)
-                .collect();
+            let inherited = [in_read.raw(), out_write.raw(), err_write.raw()];
             let attr_count = u32::from(has_container) + u32::from(!job_raw.is_null()) + 1;
 
-            let mut attr_list = if attr_count > 0 {
-                Some(ProcThreadAttrList::new(attr_count)?)
-            } else {
-                None
-            };
-
-            if let Some(list) = attr_list.as_mut() {
-                if has_container {
-                    // SAFETY: `security`, `cap_entry`, and `internet_sid` stay alive past CreateProcessW.
-                    if unsafe {
-                        UpdateProcThreadAttribute(
-                            list.as_mut_ptr(),
-                            0,
-                            PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES as usize,
-                            (&raw const security).cast(),
-                            std::mem::size_of::<SECURITY_CAPABILITIES>(),
-                            ptr::null_mut(),
-                            ptr::null(),
-                        )
-                    } == 0
-                    {
-                        return Err(io::Error::last_os_error());
-                    }
-                }
-                if !job_raw.is_null() {
-                    // SAFETY: `job_raw` stays alive past CreateProcessW.
-                    if unsafe {
-                        UpdateProcThreadAttribute(
-                            list.as_mut_ptr(),
-                            0,
-                            PROC_THREAD_ATTRIBUTE_JOB_LIST as usize,
-                            (&raw const job_raw).cast(),
-                            std::mem::size_of::<HANDLE>(),
-                            ptr::null_mut(),
-                            ptr::null(),
-                        )
-                    } == 0
-                    {
-                        return Err(io::Error::last_os_error());
-                    }
-                }
-                // SAFETY: `inherited` stays alive past CreateProcessW.
+            let mut attr_list = ProcThreadAttrList::new(attr_count)?;
+            if has_container {
+                // SAFETY: `security`, `cap_entry`, and `internet_sid` stay alive past CreateProcessW.
                 if unsafe {
                     UpdateProcThreadAttribute(
-                        list.as_mut_ptr(),
+                        attr_list.as_mut_ptr(),
                         0,
-                        PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
-                        inherited.as_ptr().cast(),
-                        std::mem::size_of_val(inherited.as_slice()),
+                        PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES as usize,
+                        (&raw const security).cast(),
+                        std::mem::size_of::<SECURITY_CAPABILITIES>(),
                         ptr::null_mut(),
                         ptr::null(),
                     )
@@ -2376,6 +2011,38 @@ mod platform {
                 {
                     return Err(io::Error::last_os_error());
                 }
+            }
+            if !job_raw.is_null() {
+                // SAFETY: `job_raw` stays alive past CreateProcessW.
+                if unsafe {
+                    UpdateProcThreadAttribute(
+                        attr_list.as_mut_ptr(),
+                        0,
+                        PROC_THREAD_ATTRIBUTE_JOB_LIST as usize,
+                        (&raw const job_raw).cast(),
+                        std::mem::size_of::<HANDLE>(),
+                        ptr::null_mut(),
+                        ptr::null(),
+                    )
+                } == 0
+                {
+                    return Err(io::Error::last_os_error());
+                }
+            }
+            // SAFETY: `inherited` stays alive past CreateProcessW.
+            if unsafe {
+                UpdateProcThreadAttribute(
+                    attr_list.as_mut_ptr(),
+                    0,
+                    PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
+                    inherited.as_ptr().cast(),
+                    std::mem::size_of_val(&inherited),
+                    ptr::null_mut(),
+                    ptr::null(),
+                )
+            } == 0
+            {
+                return Err(io::Error::last_os_error());
             }
 
             let mut cmd_line = if let Some(helper) = &self.low_rights_helper {
@@ -2393,31 +2060,20 @@ mod platform {
             let mut startup = STARTUPINFOEXW::default();
             startup.StartupInfo.cb = std::mem::size_of::<STARTUPINFOEXW>() as u32;
             startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-            startup.StartupInfo.hStdInput = in_read
-                .as_ref()
-                .map_or(INVALID_HANDLE_VALUE, OwnedHandle::raw);
+            startup.StartupInfo.hStdInput = in_read.raw();
             startup.StartupInfo.hStdOutput = out_write.raw();
             startup.StartupInfo.hStdError = err_write.raw();
             if let Some(desk_name) = self.desktop_name.as_mut() {
                 startup.StartupInfo.lpDesktop = desk_name.as_mut_ptr();
             }
-            if let Some(list) = attr_list.as_mut() {
-                startup.lpAttributeList = list.as_mut_ptr();
-            }
+            startup.lpAttributeList = attr_list.as_mut_ptr();
 
             let mut pi = PROCESS_INFORMATION::default();
-            let mut flags = if attr_list.is_some() {
-                EXTENDED_STARTUPINFO_PRESENT
-            } else {
-                0
-            };
-            let environment = setup.map(|s| environment_block(&s.environment));
+            let environment = environment_block(&setup.environment);
             let folder = setup
-                .and_then(|s| s.working_directory.as_ref())
+                .working_directory
+                .as_ref()
                 .map(|dir| wide_str(&native_path_string(dir)));
-            if setup.is_some() {
-                flags |= CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW;
-            }
             // SAFETY: All pointers in `startup`, `attr_list`, `environment` and `folder` remain live across CreateProcessW.
             let ok = unsafe {
                 CreateProcessW(
@@ -2426,10 +2082,8 @@ mod platform {
                     ptr::null(),
                     ptr::null(),
                     1,
-                    flags,
-                    environment
-                        .as_ref()
-                        .map_or(ptr::null(), |block| block.as_ptr().cast()),
+                    EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW,
+                    environment.as_ptr().cast(),
                     folder.as_ref().map_or(ptr::null(), |dir| dir.as_ptr()),
                     &raw const startup.StartupInfo,
                     &mut pi,
@@ -2949,67 +2603,6 @@ mod platform {
                 ptr::null_mut(),
                 ptr::null_mut(),
                 acl,
-                ptr::null(),
-            ) == ERROR_SUCCESS
-        }
-    }
-
-    /// Grants an inheritable allow ACE for `sid_text` on `path`.
-    pub fn grant_allow_ace_for_sid(path: &Path, sid_text: &str, access: u32) -> bool {
-        let sid_w = wide_str(sid_text);
-        let mut sid: PSID = ptr::null_mut();
-        // SAFETY: Valid NUL-terminated SID string; `sid` freed via LocalFreeGuard.
-        if unsafe { ConvertStringSidToSidW(sid_w.as_ptr(), &mut sid) } == 0 || sid.is_null() {
-            return false;
-        }
-        let _sid_guard = LocalFreeGuard(sid);
-        let path_w = wide_os(Path::new(&native_path_string(path)).as_os_str());
-        let mut current: *mut ACL = ptr::null_mut();
-        let mut sd: PSECURITY_DESCRIPTOR = ptr::null_mut();
-        // SAFETY: Reading current DACL of `path_w`; `sd` freed via LocalFreeGuard.
-        if unsafe {
-            GetNamedSecurityInfoW(
-                path_w.as_ptr(),
-                SE_FILE_OBJECT,
-                DACL_SECURITY_INFORMATION,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                &mut current,
-                ptr::null_mut(),
-                &mut sd,
-            )
-        } != ERROR_SUCCESS
-        {
-            return false;
-        }
-        let _sd_guard = LocalFreeGuard(sd);
-        let entry = EXPLICIT_ACCESS_W {
-            grfAccessPermissions: access,
-            grfAccessMode: GRANT_ACCESS,
-            grfInheritance: SUB_CONTAINERS_AND_OBJECTS_INHERIT,
-            Trustee: TRUSTEE_W {
-                pMultipleTrustee: ptr::null_mut(),
-                MultipleTrusteeOperation: 0,
-                TrusteeForm: TRUSTEE_IS_SID,
-                TrusteeType: TRUSTEE_IS_WELL_KNOWN_GROUP,
-                ptstrName: sid.cast(),
-            },
-        };
-        let mut updated: *mut ACL = ptr::null_mut();
-        // SAFETY: `entry` and `current` remain valid during SetEntriesInAclW; `updated` freed via LocalFreeGuard.
-        if unsafe { SetEntriesInAclW(1, &entry, current, &mut updated) } != ERROR_SUCCESS {
-            return false;
-        }
-        let _acl_guard = LocalFreeGuard(updated.cast());
-        // SAFETY: Writing updated DACL to `path_w`.
-        unsafe {
-            SetNamedSecurityInfoW(
-                path_w.as_ptr().cast_mut(),
-                SE_FILE_OBJECT,
-                DACL_SECURITY_INFORMATION,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                updated,
                 ptr::null(),
             ) == ERROR_SUCCESS
         }

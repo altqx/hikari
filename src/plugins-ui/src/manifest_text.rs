@@ -182,7 +182,6 @@ pub(crate) fn permission_lines(
     lines
 }
 
-/// What the plugin adds to HikariSub.
 pub(crate) fn contribution_lines(manifest: &Manifest, i18n: &I18n) -> Vec<String> {
     let command_title = |id: &str| {
         let command = manifest.commands.iter().find(|c| c.id == id);
@@ -242,11 +241,6 @@ fn manifest_problem_text(problem: &ManifestProblem, i18n: &I18n) -> String {
                 &PLUGIN_API_VERSION.to_string(),
             ],
         ),
-        ManifestProblemKind::NeedsNewerHikari => {
-            let needed = problem.needed_hikari.map(|v| v.to_string());
-            let needed = needed.unwrap_or_default();
-            say(i18n, "plugins-it-needs-hikarisub-or-later", &[&needed])
-        }
         ManifestProblemKind::UnknownCommand => {
             say(i18n, "plugins-hikari-plugin-json-names-the", &[detail, at])
         }
@@ -316,7 +310,6 @@ pub(crate) fn package_problem_text(problem: &PackageProblem, i18n: &I18n) -> Str
     }
 }
 
-/// Why a package can't be installed.
 pub fn refusal_text(refusal: &InstallRefusal, i18n: &I18n) -> String {
     match refusal.kind {
         InstallRefusalKind::Package => match &refusal.package {
@@ -349,7 +342,6 @@ pub fn refusal_text(refusal: &InstallRefusal, i18n: &I18n) -> String {
     }
 }
 
-/// Why a package file can't be read.
 pub fn package_read_text(file: &Path, error: &PackageReadError, i18n: &I18n) -> String {
     match error {
         PackageReadError::Unreadable => say(

@@ -6,9 +6,7 @@ use gpui::{App, BorrowAppContext as _, Entity, Global, Subscription, Window};
 use hikari_document::DocumentId;
 use hikari_grid_core::LineComparison as GridLineComparison;
 use hikari_panel_grid::set_grid_comparison;
-use hikari_panel_reference::{
-    COMPARE_WITH_REFERENCE_COMMAND_ID, ReferenceComparison, can_compare_with_reference,
-};
+use hikari_panel_reference::{COMPARE_WITH_REFERENCE_COMMAND_ID, ReferenceComparison};
 use hikari_settings::{SettingValue, WindowId};
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, DocumentSessionChanged,
@@ -29,12 +27,10 @@ const COMPARE_WITH_TAB: &str = "comparison.compare_with_tab";
 const TURN_OFF: &str = "comparison.turn_off";
 const TOGGLE_BIT: &str = "comparison.toggle_bit";
 const TOGGLE_STYLE: &str = "comparison.toggle_style";
-const MENU_STATE: &str = "comparison.menu_state";
 const TYPE: &str = "comparison.type";
 const STYLES: &str = "comparison.styles";
 const MAIN: WindowId = WindowId(0);
 
-/// qt-final `Application::m_comparison`: one compared pair of open Documents and its row tables.
 #[derive(Default)]
 struct Comparison {
     model: SubtitleComparison,
@@ -128,7 +124,6 @@ fn watch(ids: [DocumentId; 2], cx: &mut App) {
     cx.update_global::<Comparison, _>(|c, _| c.watched = watched);
 }
 
-/// qt-final `comparePair`.
 fn compare_pair(first: DocumentId, second: DocumentId, cx: &mut App) -> bool {
     if first == second {
         return false;
@@ -147,7 +142,6 @@ fn compare_pair(first: DocumentId, second: DocumentId, cx: &mut App) -> bool {
     true
 }
 
-/// qt-final `refreshComparison`: compares the pair again after either Document changed or was reloaded.
 fn refresh(cx: &mut App) {
     let model = &cx.global::<Comparison>().model;
     let (Some(first), Some(second)) = (model.first(), model.second()) else {
@@ -175,7 +169,6 @@ fn turn_off(cx: &mut App) {
     publish(cx);
 }
 
-/// Keeps the comparison when `new` takes `old`'s tab, with `new` in `old`'s place in the pair.
 fn on_replaced(old: DocumentId, new: DocumentId, cx: &mut App) {
     let pair = cx.update_global::<Comparison, _>(|c, _| {
         c.replaced = Some(old);
@@ -239,13 +232,11 @@ impl ReferenceComparison for Comparison {
     }
 }
 
-/// The comparison the Reference panel's linked navigation reads (`LinkedSource::comparison`).
 pub(crate) fn reference_comparison(cx: &App) -> Option<&dyn ReferenceComparison> {
     cx.try_global::<Comparison>()
         .map(|c| c as &dyn ReferenceComparison)
 }
 
-/// qt-final `compareWithFileOnDisk`: reopens the editing target's file as the reference, then compares with it.
 fn compare_with_file_on_disk(cx: &mut App) -> bool {
     let (Some(ws), Some(target)) = (workspace(cx), editing_target(cx)) else {
         return false;
@@ -294,29 +285,6 @@ struct ComparisonMenuState {
     style_items: Vec<(String, bool)>,
 }
 
-impl ComparisonMenuState {
-    fn into_json(self) -> Value {
-        let style_items: Vec<Value> = self
-            .style_items
-            .into_iter()
-            .map(|(name, checked)| json!({ "name": name, "checked": checked }))
-            .collect();
-        json!({
-            "enabled": self.enabled,
-            "canCompare": self.can_compare,
-            "active": self.active,
-            "times": self.times,
-            "visible": self.visible,
-            "selections": self.selections,
-            "selectionsEnabled": self.selections_enabled,
-            "styles": self.styles,
-            "chosenStyles": self.chosen_styles,
-            "styleItems": style_items,
-        })
-    }
-}
-
-/// qt-final `openComparisonMenu`: the tab menu's Subtitle comparison submenu for tab `index`.
 fn menu_state(index: Option<usize>, cx: &mut App) -> ComparisonMenuState {
     let tabs = tabs(cx);
     let target = editing_target(cx);
@@ -369,8 +337,6 @@ fn menu_state(index: Option<usize>, cx: &mut App) -> ComparisonMenuState {
     }
 }
 
-/// qt-final `SubtitleComparisonMenu`: the "Subtitle comparison" row of `document`'s tab menu.
-/// The toggles rebuild that menu, so they carry its `first_visible` tab along.
 pub(crate) fn comparison_submenu(
     document: DocumentId,
     first_visible: Option<TabId>,
@@ -449,7 +415,6 @@ pub(crate) fn comparison_submenu(
         .submenu_enabled(state.enabled)
 }
 
-/// Checkable rows keep the tab menu open, so it takes new rows once the toggle has run.
 fn refresh_tab_menu(args: &Value, window: Option<&mut Window>, cx: &mut App) {
     let (Some(tab), Some(window)) = (tab_from(args), window) else {
         return;
@@ -510,7 +475,7 @@ fn register_commands(cx: &mut App) {
             Ok(json!({ "compared": compare_with_reference(cx) }))
         });
         reg.set_availability(COMPARE_WITH_REFERENCE_COMMAND_ID, |cx| {
-            if can_compare_with_reference(editing_target(cx)) {
+            if editing_target(cx).is_some() {
                 CommandAvailability::Enabled
             } else {
                 CommandAvailability::Disabled(None)
@@ -527,9 +492,6 @@ fn register_commands(cx: &mut App) {
             turn_off(cx);
             Ok(Value::Null)
         });
-        reg.register_handler(MENU_STATE, |args, _, cx| {
-            Ok(menu_state(index_arg(args), cx).into_json())
-        });
         reg.register_handler(TOGGLE_BIT, |args, window, cx| {
             let bit = args.get("bit").and_then(Value::as_i64).unwrap_or(0) as i32;
             let by = toggle_bit(bit, cx);
@@ -545,7 +507,6 @@ fn register_commands(cx: &mut App) {
     });
 }
 
-/// Installs the comparison state, its commands, and the Document close rule (closing any Document turns it off, replacing one doesn't).
 pub(crate) fn install(cx: &mut App) {
     cx.set_global(Comparison::default());
     register_commands(cx);

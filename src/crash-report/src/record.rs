@@ -5,10 +5,6 @@ use std::path::Path;
 use hikari_settings::write_file_atomically;
 
 pub const CRASH_FORMAT_HEADER: &str = "hikari-crash 1";
-pub const CRASH_FREEZE_TYPE: &str = "freeze";
-pub const CRASH_SLOW_START_TYPE: &str = "slow-start";
-pub const CRASH_RUST_PANIC_TYPE: &str = "rust-panic";
-pub const MAX_CRASH_FRAMES: usize = 64;
 
 pub const FREEZE_TYPE: &str = "APP_HANG";
 pub const FREEZE_RENDER_THREAD_TYPE: &str = "APP_HANG_RENDER_THREAD";
@@ -74,14 +70,11 @@ pub struct CrashRecord {
 
 impl CrashRecord {
     pub fn is_slow_start(&self) -> bool {
-        self.record_type == CRASH_SLOW_START_TYPE || self.record_type == SLOW_START_TYPE
+        self.record_type == SLOW_START_TYPE
     }
 
     pub fn is_freeze(&self) -> bool {
-        self.mechanism == "watchdog"
-            || self.record_type == CRASH_FREEZE_TYPE
-            || self.record_type == FREEZE_TYPE
-            || self.is_slow_start()
+        self.mechanism == "watchdog" || self.record_type == FREEZE_TYPE || self.is_slow_start()
     }
 }
 
@@ -210,16 +203,6 @@ pub fn format_crash_record(record: &CrashRecord) -> String {
     out
 }
 
-/// Parses a `hikari-crash 1` record (accepting both legacy shell and strict `qt-final` forms).
-pub fn parse_crash_record(text: &str) -> Option<CrashRecord> {
-    parse_record_inner(text, false)
-}
-
-/// Strictly validates a `hikari-crash 1` record per `qt-final`'s closed schema.
-pub fn parse_strict_crash_record(text: &str) -> Option<CrashRecord> {
-    parse_record_inner(text, true)
-}
-
 /// Reads and strictly validates a crash/freeze record file (rejecting symlinks and oversized files).
 pub fn read_crash_record(path: &Path) -> Option<CrashRecord> {
     let meta = fs::symlink_metadata(path).ok()?;
@@ -245,18 +228,13 @@ pub fn write_crash_record(path: &Path, record: &CrashRecord) -> bool {
     write_file_atomically(path, text.as_bytes(), None).is_ok()
 }
 
-fn parse_record_inner(text: &str, strict: bool) -> Option<CrashRecord> {
+pub fn parse_strict_crash_record(text: &str) -> Option<CrashRecord> {
     let mut lines = text.lines();
     if lines.next()?.trim_end_matches('\r') != CRASH_FORMAT_HEADER {
         return None;
     }
     let mut rec = CrashRecord::default();
     let mut has_freeze_field = false;
-    let max_frames = if strict {
-        STRICT_MAX_FRAMES
-    } else {
-        MAX_CRASH_FRAMES
-    };
     for raw in lines {
         let line = raw.trim_end_matches('\r');
         if line.is_empty() {
@@ -265,19 +243,19 @@ fn parse_record_inner(text: &str, strict: bool) -> Option<CrashRecord> {
         let (key, val) = line.split_once(' ')?;
         match key {
             "version" => {
-                if strict && !matches_version(val) {
+                if !matches_version(val) {
                     return None;
                 }
                 rec.version = val.to_owned();
             }
             "type" => {
-                if strict && !matches_record_type(val) {
+                if !matches_record_type(val) {
                     return None;
                 }
                 rec.record_type = val.to_owned();
             }
             "mechanism" => {
-                if strict && !matches!(val, "signal" | "seh" | "watchdog" | "panic") {
+                if !matches!(val, "signal" | "seh" | "watchdog" | "panic") {
                     return None;
                 }
                 rec.mechanism = val.to_owned();
@@ -288,7 +266,7 @@ fn parse_record_inner(text: &str, strict: bool) -> Option<CrashRecord> {
                     return None;
                 }
                 let secs: u64 = val.parse().ok()?;
-                if strict && secs > 1_000_000_000 {
+                if secs > 1_000_000_000 {
                     return None;
                 }
                 rec.seconds = Some(secs);
@@ -306,14 +284,14 @@ fn parse_record_inner(text: &str, strict: bool) -> Option<CrashRecord> {
                     return None;
                 }
                 let v: i64 = val.parse().ok()?;
-                if strict && !(0..=1_000_000_000).contains(&v) {
+                if !(0..=1_000_000_000).contains(&v) {
                     return None;
                 }
                 rec.cpu_ms = Some(v);
             }
             "load" => {
                 has_freeze_field = true;
-                if strict && !matches_load(val) {
+                if !matches_load(val) {
                     return None;
                 }
                 let v: f64 = val.parse().ok()?;
@@ -328,7 +306,7 @@ fn parse_record_inner(text: &str, strict: bool) -> Option<CrashRecord> {
                     return None;
                 }
                 let v: i64 = val.parse().ok()?;
-                if strict && !(0..=1_000_000_000).contains(&v) {
+                if !(0..=1_000_000_000).contains(&v) {
                     return None;
                 }
                 rec.memory_stall_ms = Some(v);
@@ -339,15 +317,14 @@ fn parse_record_inner(text: &str, strict: bool) -> Option<CrashRecord> {
                     return None;
                 }
                 let v: i32 = val.parse().ok()?;
-                if strict && !(0..=100).contains(&v) {
+                if !(0..=100).contains(&v) {
                     return None;
                 }
                 rec.memory_load = Some(v);
             }
             "diagnosis" => {
                 has_freeze_field = true;
-                if strict && !matches!(val, DIAGNOSIS_BUSY | DIAGNOSIS_STARVED | DIAGNOSIS_BLOCKED)
-                {
+                if !matches!(val, DIAGNOSIS_BUSY | DIAGNOSIS_STARVED | DIAGNOSIS_BLOCKED) {
                     return None;
                 }
                 rec.diagnosis = Some(val.to_owned());
@@ -362,18 +339,14 @@ fn parse_record_inner(text: &str, strict: bool) -> Option<CrashRecord> {
                 }
                 let module = parts[0];
                 let offset_str = parts[1];
-                if strict && (!matches_module(module) || !matches_hex_addr(offset_str)) {
+                if !matches_module(module) || !matches_hex_addr(offset_str) {
                     return None;
                 }
                 let offset = u64::from_str_radix(offset_str.strip_prefix("0x")?, 16).ok()?;
                 let (base, debug_id) = if parts.len() == 4 {
                     let base_str = parts[2];
                     let id_str = parts[3];
-                    if strict
-                        && (module == "other"
-                            || !matches_hex_addr(base_str)
-                            || !is_debug_id(id_str))
-                    {
+                    if module == "other" || !matches_hex_addr(base_str) || !is_debug_id(id_str) {
                         return None;
                     }
                     let b = u64::from_str_radix(base_str.strip_prefix("0x")?, 16).ok()?;
@@ -392,7 +365,7 @@ fn parse_record_inner(text: &str, strict: bool) -> Option<CrashRecord> {
                 } else {
                     &mut rec.render_frames
                 };
-                if target.len() >= max_frames {
+                if target.len() >= STRICT_MAX_FRAMES {
                     return None;
                 }
                 target.push(frame);
@@ -405,29 +378,19 @@ fn parse_record_inner(text: &str, strict: bool) -> Option<CrashRecord> {
     }
     let is_watchdog = rec.mechanism == "watchdog";
     let is_panic_mech = rec.mechanism == "panic";
-    if strict {
-        let is_freeze_type = matches!(rec.record_type.as_str(), FREEZE_TYPE | SLOW_START_TYPE);
-        let is_panic_type = rec.record_type == RUST_PANIC_TYPE;
-        if is_watchdog != is_freeze_type {
-            return None;
-        }
-        if is_panic_mech != is_panic_type {
-            return None;
-        }
-        if !is_watchdog && has_freeze_field {
-            return None;
-        }
-        if rec.record_type == SLOW_START_TYPE && !rec.startup {
-            return None;
-        }
-    } else {
-        let is_panic_type = matches!(
-            rec.record_type.as_str(),
-            CRASH_RUST_PANIC_TYPE | RUST_PANIC_TYPE
-        );
-        if is_panic_mech != is_panic_type || (rec.is_slow_start() && !rec.startup) {
-            return None;
-        }
+    let is_freeze_type = matches!(rec.record_type.as_str(), FREEZE_TYPE | SLOW_START_TYPE);
+    let is_panic_type = rec.record_type == RUST_PANIC_TYPE;
+    if is_watchdog != is_freeze_type {
+        return None;
+    }
+    if is_panic_mech != is_panic_type {
+        return None;
+    }
+    if !is_watchdog && has_freeze_field {
+        return None;
+    }
+    if rec.record_type == SLOW_START_TYPE && !rec.startup {
+        return None;
     }
     Some(rec)
 }

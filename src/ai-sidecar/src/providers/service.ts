@@ -53,7 +53,6 @@ function watched(fetchFn: typeof fetch, touch: () => void): typeof fetch {
     return wrapped as typeof fetch;
 }
 
-/** Wraps a Relay so every upload/poll request and streamed chunk refreshes the idle timer. */
 function watchedRelay(relay: Relay, touch: () => void): Relay {
     return {
         async send(request, signal) {
@@ -74,11 +73,8 @@ function watchedRelay(relay: Relay, touch: () => void): Relay {
 export interface ServiceOptions {
     relay: Relay;
     idleTimeoutMs?: number;
-    /** Milliseconds, for explicit cache expiry. */
     now?: () => number;
-    /** Injectable sleep for deterministic polling (e.g. Gemini File API). */
     sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
-    /** Byte threshold above which media uses File API upload instead of inlineData. */
     inlineMediaLimitBytes?: number;
 }
 
@@ -100,10 +96,6 @@ function cacheContents(providerId: string, request: Request): string {
         request.webSearch === true]);
 }
 
-/**
- * The providers Qt configured, keyless: every request leaves through Qt's relay, which adds the key. One that hears
- * nothing for the idle timeout fails.
- */
 export class ProviderService {
     private providers = new Map<string, ProviderConfig>();
     private search: SearchService | undefined;
@@ -139,7 +131,6 @@ export class ProviderService {
         return null;
     }
 
-    /** The service that searches for providers without their own search, while web search is on. */
     get searchService(): SearchService | undefined {
         return this.search;
     }

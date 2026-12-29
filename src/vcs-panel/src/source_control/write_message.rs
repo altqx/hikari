@@ -78,7 +78,6 @@ impl Actions<'_> {
             && self.source_control.read(cx).app().can_ask_ai(cx)
     }
 
-    /// Lets the AI write the commit message into its box, or stops it.
     pub fn write_message(&self, window: &Window, cx: &mut App) {
         if !self.can_write_message(cx) {
             return;

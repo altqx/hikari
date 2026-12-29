@@ -51,18 +51,12 @@ pub fn is_srv3_built_in_style(style: &[u8]) -> bool {
 
 /// Default SRV3 options for `style` (the built-in shadow set, or a soft shadow otherwise).
 pub fn srv3_default_options(style: &[u8]) -> Srv3StyleOptions {
-    for &(name, shadows) in &BUILT_INS {
-        if name == style {
-            return Srv3StyleOptions {
-                style: style.to_vec(),
-                shadows,
-                ..Srv3StyleOptions::default()
-            };
-        }
-    }
     Srv3StyleOptions {
         style: style.to_vec(),
-        shadows: SRV3_SOFT_SHADOW,
+        shadows: BUILT_INS
+            .iter()
+            .find(|(name, _)| *name == style)
+            .map_or(SRV3_SOFT_SHADOW, |&(_, shadows)| shadows),
         ..Srv3StyleOptions::default()
     }
 }
@@ -111,38 +105,25 @@ fn parse_shadow_field(mut field: &[u8]) -> Option<u8> {
     Some(shadows)
 }
 
-fn parse_value(mut value: &[u8]) -> Option<Srv3StyleOptions> {
-    let mut fields: [&[u8]; 6] = [&[]; 6];
-    for (i, slot) in fields.iter_mut().enumerate() {
-        let comma = value.iter().position(|&b| b == b',');
-        if comma.is_none() != (i + 1 == 6) {
-            return None;
-        }
-        match comma {
-            Some(pos) => {
-                *slot = &value[..pos];
-                value = &value[pos + 1..];
-            }
-            None => {
-                *slot = value;
-                value = &[];
-            }
-        }
-    }
-    let shadows = parse_shadow_field(fields[1])?;
-    let karaoke = match fields[2] {
+fn parse_value(value: &[u8]) -> Option<Srv3StyleOptions> {
+    let fields: Vec<&[u8]> = value.split(|&b| b == b',').collect();
+    let [style, shadows, karaoke, text, outline, shadow] = fields[..] else {
+        return None;
+    };
+    let shadows = parse_shadow_field(shadows)?;
+    let karaoke = match karaoke {
         b"karaoke" => true,
         b"-" => false,
         _ => return None,
     };
-    let text = parse_colour_field(fields[3])?;
-    let outline = parse_colour_field(fields[4])?;
-    let shadow = parse_colour_field(fields[5])?;
-    if fields[0].is_empty() {
+    let text = parse_colour_field(text)?;
+    let outline = parse_colour_field(outline)?;
+    let shadow = parse_colour_field(shadow)?;
+    if style.is_empty() {
         return None;
     }
     Some(Srv3StyleOptions {
-        style: fields[0].to_vec(),
+        style: style.to_vec(),
         shadows,
         karaoke,
         current_word_text: text,

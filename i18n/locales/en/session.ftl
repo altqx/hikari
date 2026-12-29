@@ -104,16 +104,6 @@ session-this-session-opens-files-on = This session references files on another c
 
 session-names-files-on-opening-it = “{ $arg1 }” references files on { $arg2 }. Opening it will connect to them.
 
-session-subtitles = subtitles
-
-session-video = video
-
-session-audio = audio
-
-session-keyframes = keyframes
-
-session-timecodes = timecodes
-
 session-this-tab-s-subtitles-was = Subtitles file not found for this tab: { $arg1 }.
 
 session-this-tab-s-video-was = Video file not found for this tab: { $arg1 }.
@@ -127,8 +117,6 @@ session-this-tab-s-timecodes-file = Timecodes file not found for this tab: { $ar
 session-was-not-found = { $arg1 } was not found.
 
 session-find = Find “{ $arg1 }”
-
-session-subtitles-ass-ssa-srt-sub = Subtitles (*.ass *.ssa *.srt *.sub *.txt *.mpl)
 
 session-keyframes-file-txt-pass-stats = Keyframes file (*.txt *.pass *.stats *.log)
 

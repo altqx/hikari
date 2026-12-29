@@ -216,7 +216,6 @@ pub struct MentionCatalog {
     pub hss_blocks: Vec<String>,
     pub skills: Vec<String>,
     pub threads: Vec<MentionThreadEntry>,
-    pub has_glossary: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1185,10 +1184,6 @@ pub fn attachment_from_clipboard_image(
     })
 }
 
-pub fn classify_dropped_path(id: u64, path: &Path) -> Option<ContextAttachment> {
-    classify_dropped_path_with_policy(id, path, &PathAccessPolicy::default())
-}
-
 pub fn classify_dropped_path_with_policy(
     id: u64,
     path: &Path,
@@ -1497,7 +1492,6 @@ mod tests {
                 title: "Ep 04 Timing".to_owned(),
                 preview: "snapped keyframes".to_owned(),
             }],
-            has_glossary: true,
         };
 
         let all = mention_suggestions(&parse_mention_trigger("@", 1).unwrap(), &catalog);
@@ -1603,7 +1597,8 @@ mod tests {
         let _ = fs::create_dir_all(&dir);
         let hss_path = dir.join("neon.hss");
         fs::write(&hss_path, "node glow { blur: 2.0 }").expect("write hss");
-        let hss = classify_dropped_path(10, &hss_path).expect("hss chip");
+        let policy = PathAccessPolicy::default();
+        let hss = classify_dropped_path_with_policy(10, &hss_path, &policy).expect("hss chip");
         assert_eq!(hss.kind, MentionKind::Hss);
         assert_eq!(hss.label, "@hss neon.hss");
 
@@ -1639,7 +1634,7 @@ mod tests {
         ] {
             let path = dir.join(name);
             fs::write(&path, bytes).expect("write subtitle");
-            let chip = classify_dropped_path(11, &path).expect(name);
+            let chip = classify_dropped_path_with_policy(11, &path, &policy).expect(name);
             let ContextPayload::Lines {
                 serialized,
                 range: got,

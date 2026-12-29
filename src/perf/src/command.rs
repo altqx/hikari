@@ -30,11 +30,6 @@ impl CommandRequest {
         self.args = args;
         self
     }
-
-    pub fn with_settle_frames(mut self, frames: u32) -> Self {
-        self.settle_frames = frames;
-        self
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

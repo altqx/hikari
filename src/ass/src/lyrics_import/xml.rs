@@ -1392,21 +1392,16 @@ impl XmlReader {
                     (self.pos, self.line) = start;
                     return Err(self.broken());
                 };
-                if open.is_empty() {
+                let Some(parent) = open.last_mut() else {
                     (self.pos, self.line) = start;
                     return Err(self.broken());
-                }
+                };
                 if !self.take_node() {
                     return Err(self.too_large());
                 }
                 let text = self.s[self.pos..end].to_string();
                 let id = self.alloc_id();
-                if let Some(parent) = open.last_mut() {
-                    parent.children.push(XmlNode::new_text(id, text, line));
-                } else {
-                    (self.pos, self.line) = start;
-                    return Err(self.broken());
-                }
+                parent.children.push(XmlNode::new_text(id, text, line));
                 self.advance(end + 3 - self.pos);
             } else if self.at("<") {
                 let start = (self.pos, self.line);
@@ -1659,20 +1654,15 @@ impl XmlReader {
                         return Err(self.broken());
                     }
                 };
-                if open.is_empty() {
+                let Some(parent) = open.last_mut() else {
                     (self.pos, self.line) = start;
                     return Err(self.broken());
-                }
+                };
                 if !self.take_node() {
                     return Err(self.too_large());
                 }
                 let id = self.alloc_id();
-                if let Some(parent) = open.last_mut() {
-                    parent.children.push(XmlNode::new_text(id, text, line));
-                } else {
-                    (self.pos, self.line) = start;
-                    return Err(self.broken());
-                }
+                parent.children.push(XmlNode::new_text(id, text, line));
                 self.advance(raw.len());
             }
         }

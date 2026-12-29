@@ -45,27 +45,21 @@ impl ScriptColour {
     }
 }
 
+fn hex_bytes(hex: &str) -> Option<[u8; 4]> {
+    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    u32::from_str_radix(hex, 16).ok().map(u32::to_be_bytes)
+}
+
 /// Parses Aegisub legacy `#RRGGBB` or `#TTRRGGBB` (where `TT` is ASS transparency `255 - alpha`).
 pub fn parse_legacy_colour(legacy: &str) -> ScriptColour {
     let hex = legacy.strip_prefix('#').unwrap_or(legacy);
-    if hex.len() == 8
-        && let Ok(v) = u32::from_str_radix(hex, 16)
-    {
-        let tt = ((v >> 24) & 0xff) as u8;
-        let r = ((v >> 16) & 0xff) as u8;
-        let g = ((v >> 8) & 0xff) as u8;
-        let b = (v & 0xff) as u8;
-        return ScriptColour::from_rgb_ass_transparency(r, g, b, tt);
+    match (hex.len(), hex_bytes(hex)) {
+        (8, Some([tt, r, g, b])) => ScriptColour::from_rgb_ass_transparency(r, g, b, tt),
+        (6, Some([_, r, g, b])) => ScriptColour::rgb(r, g, b),
+        _ => ScriptColour::default(),
     }
-    if hex.len() == 6
-        && let Ok(v) = u32::from_str_radix(hex, 16)
-    {
-        let r = ((v >> 16) & 0xff) as u8;
-        let g = ((v >> 8) & 0xff) as u8;
-        let b = (v & 0xff) as u8;
-        return ScriptColour::rgb(r, g, b);
-    }
-    ScriptColour::default()
 }
 
 /// Formats as Aegisub legacy `#RRGGBB`, or `#TTRRGGBB` when `with_alpha` and transparent.
@@ -97,59 +91,26 @@ pub fn format_colour_field(c: ScriptColour, with_alpha: bool) -> String {
 /// A colour without a transparency byte is opaque.
 pub fn parse_colour_input(input: &str, with_alpha: bool) -> Option<ScriptColour> {
     let trimmed = input.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-
     if let Some(rest) = trimmed
         .strip_prefix("&H")
         .or_else(|| trimmed.strip_prefix("&h"))
     {
         let hex = rest.strip_suffix('&').unwrap_or(rest);
-        if hex.len() == 6
-            && hex.bytes().all(|b| b.is_ascii_hexdigit())
-            && let Ok(v) = u32::from_str_radix(hex, 16)
-        {
-            let b = ((v >> 16) & 0xff) as u8;
-            let g = ((v >> 8) & 0xff) as u8;
-            let r = (v & 0xff) as u8;
-            return Some(ScriptColour::rgb(r, g, b));
-        }
-        if with_alpha
-            && hex.len() == 8
-            && hex.bytes().all(|b| b.is_ascii_hexdigit())
-            && let Ok(v) = u32::from_str_radix(hex, 16)
-        {
-            let tt = ((v >> 24) & 0xff) as u8;
-            let b = ((v >> 16) & 0xff) as u8;
-            let g = ((v >> 8) & 0xff) as u8;
-            let r = (v & 0xff) as u8;
-            return Some(ScriptColour::from_rgb_ass_transparency(r, g, b, tt));
-        }
-        return None;
+        return match (hex.len(), hex_bytes(hex)?) {
+            (6, [_, b, g, r]) => Some(ScriptColour::rgb(r, g, b)),
+            (8, [tt, b, g, r]) if with_alpha => {
+                Some(ScriptColour::from_rgb_ass_transparency(r, g, b, tt))
+            }
+            _ => None,
+        };
     }
 
     let hex = trimmed.strip_prefix('#').unwrap_or(trimmed);
-    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return None;
+    match (hex.len(), hex_bytes(hex)?) {
+        (6, [_, r, g, b]) => Some(ScriptColour::rgb(r, g, b)),
+        (8, [r, g, b, tt]) if with_alpha => {
+            Some(ScriptColour::from_rgb_ass_transparency(r, g, b, tt))
+        }
+        _ => None,
     }
-    if hex.len() == 6
-        && let Ok(v) = u32::from_str_radix(hex, 16)
-    {
-        let r = ((v >> 16) & 0xff) as u8;
-        let g = ((v >> 8) & 0xff) as u8;
-        let b = (v & 0xff) as u8;
-        return Some(ScriptColour::rgb(r, g, b));
-    }
-    if with_alpha
-        && hex.len() == 8
-        && let Ok(v) = u32::from_str_radix(hex, 16)
-    {
-        let r = ((v >> 24) & 0xff) as u8;
-        let g = ((v >> 16) & 0xff) as u8;
-        let b = ((v >> 8) & 0xff) as u8;
-        let tt = (v & 0xff) as u8;
-        return Some(ScriptColour::from_rgb_ass_transparency(r, g, b, tt));
-    }
-    None
 }

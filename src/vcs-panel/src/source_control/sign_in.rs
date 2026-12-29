@@ -14,7 +14,6 @@ use hikari_vcs::{AskpassBridge, GitEngine, SignInPrompt, VcsFailure, VcsProblem}
 use super::flow::{Stop, ask, say};
 use super::questions::{self, SIGN_IN_DIALOG};
 
-/// A prompt that Git or SSH waits on. Dropping `answer` refuses it.
 pub(super) struct Asked {
     prompt: SignInPrompt,
     answer: blocking::Sender<String>,
@@ -22,15 +21,10 @@ pub(super) struct Asked {
 
 pub(super) type PromptSender = mpsc::UnboundedSender<Asked>;
 
-/// Who answers the sign-in prompts of one Git job.
 pub(super) struct Answers {
-    /// The program that Git starts for a prompt. Without it, prompts fail.
     pub helper: Option<PathBuf>,
-    /// The user's accounts, and the addresses that the job goes to.
     pub accounts: Option<(Hosts, Vec<String>)>,
-    /// Optional read-only GitHub Clone App responder, scoped strictly to interactive `https://github.com` clones.
     pub github_clone: Option<GitHubCloneAskpass>,
-    /// Where the rest goes. `None` refuses it.
     pub user: Option<PromptSender>,
 }
 

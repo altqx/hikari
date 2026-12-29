@@ -21,7 +21,6 @@ use hikari_shell::{
 use hikari_theme::ThemeMetrics;
 use serde_json::Value;
 
-/// One tab as the title-bar tab strip shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DocumentTab {
     pub id: TabId,
@@ -36,11 +35,9 @@ pub struct DocumentTab {
     pub loading: bool,
 }
 
-/// The AI changes waiting for review in one document.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TabReview {
     pub waiting: usize,
-    /// How many of them each sub-agent made.
     pub by_child: Vec<(String, usize)>,
 }
 
@@ -111,8 +108,6 @@ fn dropped_place(widths: &[f32], x: f32) -> usize {
     passed.count()
 }
 
-/// Qt's `DocumentTabBar`: the open tabs in the title row, with the current tab's accent line,
-/// modified mark, AI-review badge, close button and the new-tab button. Hidden while Home shows.
 pub struct DocumentTabBar {
     window: WindowId,
     scroll: ScrollHandle,
@@ -238,7 +233,6 @@ impl DocumentTabBar {
         }
     }
 
-    /// Where `tab` was last drawn in the window.
     pub fn tab_bounds(&self, tab: TabId) -> Option<Bounds<Pixels>> {
         let index = self.drawn.iter().position(|&drawn| drawn == tab)?;
         let mut bounds = self.scroll.bounds_for_item(index)?;
@@ -254,7 +248,6 @@ impl DocumentTabBar {
         }
     }
 
-    /// The drawn tabs' widths in order, and how far `x` is from the start of the first one.
     fn drawn_row(&self, x: Pixels, rtl: bool) -> Option<(Vec<f32>, f32)> {
         let scrolled = self.scroll.offset().x;
         let first = self.scroll.bounds_for_item(0)?;
@@ -382,7 +375,6 @@ impl DocumentTabBar {
         cx.stop_propagation();
     }
 
-    /// Keeps one focus handle per open tab; focus on a tab that closed goes to the current one.
     fn sync_focus(&mut self, tabs: &[DocumentTab], window: &mut Window, cx: &mut Context<Self>) {
         let mut lost_focus = false;
         self.focus.retain(|id, focus| {
@@ -774,7 +766,6 @@ impl DocumentTabBar {
     }
 }
 
-/// A press on a tab neither takes the keyboard focus nor starts moving the window.
 fn keep_focus_and_window(_: &MouseDownEvent, window: &mut Window, cx: &mut App) {
     window.prevent_default();
     cx.stop_propagation();

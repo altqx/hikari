@@ -27,86 +27,66 @@ vcpkg = [
 
 [[bin]]
 name = "hikari-lua-helper"
-path = "src/main.rs"
 required-features = ["vcpkg"]
 
 [[test]]
 name = "automation_manager"
-path = "tests/automation_manager.rs"
 required-features = ["vcpkg"]
 
 [[test]]
 name = "lua_nodes"
-path = "tests/lua_nodes.rs"
 required-features = ["vcpkg"]
 
 [[test]]
 name = "lua_helper"
-path = "tests/lua_helper.rs"
 required-features = ["vcpkg"]
 
 [[test]]
 name = "lua_helper_features"
-path = "tests/lua_helper_features.rs"
 required-features = ["vcpkg"]
 
 [[test]]
 name = "lua_helper_requireffi"
-path = "tests/lua_helper_requireffi.rs"
 required-features = ["vcpkg"]
 
 [[test]]
 name = "thirdparty_corpus"
-path = "tests/thirdparty_corpus.rs"
 required-features = ["vcpkg"]
 
 [[test]]
 name = "cleantags"
-path = "tests/cleantags.rs"
 required-features = ["vcpkg"]
 
 [[test]]
 name = "yutils_route"
-path = "tests/yutils_route.rs"
 required-features = ["vcpkg"]
 
 [[test]]
 name = "bundled_macros"
-path = "tests/bundled_macros.rs"
 required-features = ["vcpkg"]
 
 [[test]]
-name = "thirdparty_messages"
-path = "tests/thirdparty_messages.rs"
-
-[[test]]
 name = "karaoke_preview_runner"
-path = "tests/karaoke_preview_runner.rs"
 required-features = ["vcpkg"]
 
 [[test]]
 name = "karaoke_templater"
-path = "tests/karaoke_templater.rs"
 required-features = ["vcpkg"]
 
 [[test]]
 name = "karaoke_presets"
-path = "tests/karaoke_presets.rs"
 required-features = ["vcpkg"]
 
 [[test]]
 name = "lua_nodes_graph"
-path = "tests/lua_nodes_graph.rs"
 required-features = ["vcpkg"]
 
 [[test]]
 name = "aegisub_motion"
-path = "tests/aegisub_motion.rs"
 required-features = ["vcpkg"]
 
 [[example]]
 name = "lualib_perf"
-path = "examples/lualib_perf.rs"
 required-features = ["vcpkg"]
 
 [build-dependencies]
@@ -128,7 +108,6 @@ hikari-shape = { workspace = true, optional = true }
 hikari-ass.workspace = true
 hikari-document.workspace = true
 hikari-editor-core = { path = "../editor-core" }
-hikari-helper-host.workspace = true
 hikari-hss.workspace = true
 hikari-hss-generate = { path = "../hss-generate" }
 hikari-i18n.workspace = true

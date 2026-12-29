@@ -35,7 +35,6 @@ pub enum TagListPopupEvent {
     OptionsAt { row: usize, position: Point<Pixels> },
 }
 
-/// Returns the localized description for a built-in ASS override tag.
 pub fn tag_description(i18n: &I18nEntity, tag: &str) -> String {
     match tag {
         "1a" => i18n
@@ -180,7 +179,6 @@ pub fn selected_announcement(list: &TagListController, i18n: &I18nEntity) -> Str
     i18n.format("tag-list-of", &args)
 }
 
-/// The tag list as it stands, ready to draw.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TagListView {
     /// Each row's text and, for a plugin's row, its detail.
@@ -234,7 +232,6 @@ struct TagColumn {
     width: f32,
 }
 
-/// The tag list below the line editor's caret.
 pub struct TagListPopup {
     i18n: Entity<I18nEntity>,
     view: TagListView,

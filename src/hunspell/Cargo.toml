@@ -15,17 +15,14 @@ vcpkg = []
 
 [[test]]
 name = "hunspell"
-path = "tests/hunspell.rs"
 required-features = ["vcpkg"]
 
 [[test]]
 name = "bundled_dictionaries"
-path = "tests/bundled_dictionaries.rs"
 required-features = ["vcpkg"]
 
 [[bench]]
 name = "spelling_perf"
-path = "benches/spelling_perf.rs"
 harness = false
 required-features = ["vcpkg"]
 

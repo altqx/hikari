@@ -335,7 +335,6 @@ impl RemoveTagsDialog {
                 ("removeTagsFamily", i),
                 Some(tr(cx, name_id)),
                 on,
-                true,
                 cx.listener(move |this, checked: &bool, _, cx| {
                     if *checked {
                         this.families.insert(i);
@@ -390,7 +389,6 @@ impl RemoveTagsDialog {
                 ElementId::from((ElementId::from("removeTagsCleanup"), key)),
                 Some(tr(cx, name_id)),
                 on,
-                true,
                 cx.listener(move |this, checked: &bool, _, cx| {
                     if *checked {
                         this.cleanup.insert(key);

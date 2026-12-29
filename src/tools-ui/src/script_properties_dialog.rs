@@ -1,7 +1,6 @@
 use gpui::{
-    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
-    ParentElement as _, Render, ScrollHandle, SharedString, Styled as _, Subscription, Window, div,
-    px, size,
+    App, AppContext as _, Context, Entity, FocusHandle, Focusable, IntoElement, ParentElement as _,
+    Render, ScrollHandle, SharedString, Styled as _, Subscription, Window, div, px, size,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_document::DocumentId;
@@ -34,8 +33,7 @@ fn t(key: &str, cx: &App) -> String {
     with_app_i18n(cx, |i| i.get(key).into_owned())
 }
 
-/// Returns the four localized ASS `WrapStyle` labels (`0..=3`) using `script-properties.ftl`.
-pub fn wrap_style_labels(i18n: &I18n) -> [String; 4] {
+fn wrap_style_labels(i18n: &I18n) -> [String; 4] {
     let mut one_args = FluentArgs::new();
     one_args.set("arg1", FluentValue::from("\\N"));
     let mut two_args = FluentArgs::new();
@@ -49,12 +47,6 @@ pub fn wrap_style_labels(i18n: &I18n) -> [String; 4] {
         i18n.get("script-properties-3-auto-bottom-line-wider")
             .into_owned(),
     ]
-}
-
-#[derive(Clone, Debug)]
-pub enum ScriptPropertiesEvent {
-    Accepted,
-    Rejected,
 }
 
 #[derive(Clone, Copy)]
@@ -94,8 +86,6 @@ struct Widgets {
     numbers: [Entity<SpinBox>; 8],
 }
 
-/// Script Properties dialog matching qt-final `ScriptPropertiesDialog.qml`: tracks per-field edits,
-/// per-file reading limits, the collapsible More section, and closes when the tab changes.
 pub struct ScriptPropertiesDialogView {
     focus_handle: FocusHandle,
     workspace: Entity<WorkspaceEntity>,
@@ -118,8 +108,6 @@ pub struct ScriptPropertiesDialogView {
     loading: bool,
     _subscriptions: Vec<Subscription>,
 }
-
-impl EventEmitter<ScriptPropertiesEvent> for ScriptPropertiesDialogView {}
 
 impl Focusable for ScriptPropertiesDialogView {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
@@ -151,7 +139,6 @@ impl ScriptPropertiesDialogView {
                     if this.visible && this.document_id != event.current {
                         this.visible = false;
                         this.document_id = None;
-                        cx.emit(ScriptPropertiesEvent::Rejected);
                         cx.notify();
                     }
                 }),
@@ -299,52 +286,8 @@ impl ScriptPropertiesDialogView {
         form.is_none_or(|form| form.read(cx).can_save(cx))
     }
 
-    pub fn wrap_style_label(&self, index: usize, cx: &App) -> Option<String> {
-        let labels = cx
-            .try_global::<I18nHandle>()
-            .map(|h| wrap_style_labels(h.0.read(cx).runtime()))
-            .unwrap_or_else(|| wrap_style_labels(&I18n::bundled()));
-        labels.get(index).cloned()
-    }
-
     pub fn is_visible(&self) -> bool {
         self.visible
-    }
-
-    pub fn values(&self) -> &ScriptProperties {
-        &self.values
-    }
-
-    pub fn edits(&self) -> ScriptPropertiesEdits {
-        self.edits
-    }
-
-    pub fn use_my_limits(&self) -> bool {
-        self.use_my_limits
-    }
-
-    pub fn limits_enabled(&self) -> bool {
-        !self.use_my_limits
-    }
-
-    pub fn limits_draft(&self) -> ReadingLimits {
-        self.limits_draft
-    }
-
-    pub fn more_expanded(&self) -> bool {
-        self.more_expanded
-    }
-
-    pub fn title_text(&self) -> String {
-        String::from_utf8_lossy(&self.values.title).into_owned()
-    }
-
-    pub fn synch_point_text(&self) -> String {
-        String::from_utf8_lossy(&self.values.synch_point).into_owned()
-    }
-
-    pub fn update_details_text(&self) -> String {
-        String::from_utf8_lossy(&self.values.update_details).into_owned()
     }
 
     fn profile_limits(&self, cx: &App) -> ReadingLimits {
@@ -513,48 +456,12 @@ impl ScriptPropertiesDialogView {
         self.set_text(Text::Title, title.as_bytes().to_vec(), cx);
     }
 
-    pub fn set_translator(&mut self, translator: &str, cx: &mut Context<Self>) {
-        self.set_text(Text::Translator, translator.as_bytes().to_vec(), cx);
-    }
-
-    pub fn set_synch_point(&mut self, synch_point: &str, cx: &mut Context<Self>) {
-        self.set_text(Text::SynchPoint, synch_point.as_bytes().to_vec(), cx);
-    }
-
-    pub fn set_update_details(&mut self, details: &str, cx: &mut Context<Self>) {
-        self.set_text(Text::UpdateDetails, details.as_bytes().to_vec(), cx);
-    }
-
-    pub fn set_play_res_x(&mut self, width: i32, cx: &mut Context<Self>) {
-        self.set_number(Number::PlayResX, width, cx);
-    }
-
-    pub fn set_play_res_y(&mut self, height: i32, cx: &mut Context<Self>) {
-        self.set_number(Number::PlayResY, height, cx);
-    }
-
     pub fn toggle_use_my_limits(&mut self, cx: &mut Context<Self>) {
         self.use_my_limits = !self.use_my_limits;
         self.values.reading_limits = (!self.use_my_limits).then_some(self.limits_draft);
         self.edits.reading_limits = true;
         self.sync_enabled(cx);
         cx.notify();
-    }
-
-    pub fn set_cps_warning(&mut self, value: i32, cx: &mut Context<Self>) {
-        self.set_number(Number::CpsWarning, value, cx);
-    }
-
-    pub fn set_cps_error(&mut self, value: i32, cx: &mut Context<Self>) {
-        self.set_number(Number::CpsError, value, cx);
-    }
-
-    pub fn set_line_length(&mut self, value: i32, cx: &mut Context<Self>) {
-        self.set_number(Number::LineLength, value, cx);
-    }
-
-    pub fn set_max_lines(&mut self, value: i32, cx: &mut Context<Self>) {
-        self.set_number(Number::MaxLines, value, cx);
     }
 
     fn use_video_size(&mut self, layout: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -653,12 +560,10 @@ impl ScriptPropertiesDialogView {
             return false;
         }
         self.visible = false;
-        cx.emit(ScriptPropertiesEvent::Accepted);
         cx.notify();
         true
     }
 
-    /// The window stays open while the document refuses the changes.
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.accept(cx);
         if !self.visible {
@@ -668,7 +573,6 @@ impl ScriptPropertiesDialogView {
 
     pub fn reject(&mut self, cx: &mut Context<Self>) {
         self.visible = false;
-        cx.emit(ScriptPropertiesEvent::Rejected);
         cx.notify();
     }
 
@@ -782,6 +686,15 @@ impl ScriptPropertiesDialogView {
     }
 }
 
+const CREDIT_ROWS: [(&str, &str); 6] = [
+    ("propTitle", "script-properties-title"),
+    ("propAuthor", "script-properties-author"),
+    ("propTranslator", "script-properties-translator"),
+    ("propProofreading", "script-properties-proofreading"),
+    ("propTimer", "script-properties-timer"),
+    ("propEditing", "script-properties-editing"),
+];
+
 impl Render for ScriptPropertiesDialogView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.visible {
@@ -805,42 +718,12 @@ impl Render for ScriptPropertiesDialogView {
         };
         let credits = FormSection::new("propCreditsHeader", t("script-properties-credits", cx))
             .unruled()
-            .child(text_row(
-                "propTitle",
-                "script-properties-title",
-                &texts[0],
-                cx,
-            ))
-            .child(text_row(
-                "propAuthor",
-                "script-properties-author",
-                &texts[1],
-                cx,
-            ))
-            .child(text_row(
-                "propTranslator",
-                "script-properties-translator",
-                &texts[2],
-                cx,
-            ))
-            .child(text_row(
-                "propProofreading",
-                "script-properties-proofreading",
-                &texts[3],
-                cx,
-            ))
-            .child(text_row(
-                "propTimer",
-                "script-properties-timer",
-                &texts[4],
-                cx,
-            ))
-            .child(text_row(
-                "propEditing",
-                "script-properties-editing",
-                &texts[5],
-                cx,
-            ))
+            .children(
+                CREDIT_ROWS
+                    .into_iter()
+                    .zip(&texts)
+                    .map(|((id, key), input)| text_row(id, key, input, cx)),
+            )
             .render(cx);
         let more = FormSection::new("propMoreHeader", t("script-properties-more", cx))
             .expanded(self.more_expanded)

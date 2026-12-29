@@ -23,7 +23,6 @@ hikari-plugin-host-sys.workspace = true
 hikari-plugin-protocol.workspace = true
 hikari-plugin-runtime = { path = "../plugin-runtime" }
 hikari-vcs = { path = "../vcs" }
-serde.workspace = true
 serde_json.workspace = true
 wasmtime.workspace = true
 wasmtime-wasi.workspace = true

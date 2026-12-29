@@ -153,7 +153,7 @@ Each thing has one name everywhere: menu bar, context menus, ⋯ menus, the pane
   - The source is renamed in place in each catalogue. Running `hikari_lupdate` afterwards must find no new source and change no catalogue.
 - **Translator comments** (`//:`, `//~`) stay with their strings. If a rename makes a comment wrong, update the comment.
 - **The site:** each area PR lists the labels it changed that the site's guides quote, under "Site:" in its report.
-- **Tests** that look for a string by its text change with it. `tests/ui/menu_bar.txt` is regenerated, not edited by hand.
+- **Tests** that look for a string by its text change with it.
 
 ## The guard
 

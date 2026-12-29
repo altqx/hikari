@@ -27,16 +27,16 @@ use hikari_shell::controls::{
     ScrollBar, TextField, ToolButton, local_today,
 };
 use hikari_shell::{
-    CalendarDate, CommandError, CommandRegistry, DialogContent, DialogWindowSpec, I18nHandle,
-    LocaleChanged, LogNoticeRequest, LogSeverity, SettingsChanged, SettingsHandle, ToastHandle,
-    ToastLevel, WorkspaceChanged, WorkspaceHandle, commit_pending_edits, dialog_text_size,
-    post_notice, show_status_message,
+    CalendarDate, CommandRegistry, DialogContent, DialogWindowSpec, I18nHandle, LocaleChanged,
+    LogNoticeRequest, LogSeverity, SettingsChanged, SettingsHandle, ToastHandle, ToastLevel,
+    WorkspaceChanged, WorkspaceHandle, commit_pending_edits, dialog_text_size, post_notice,
+    show_status_message,
 };
 use hikari_subtitle::{FrameRate, LineFields as _, Provenance};
 use hikari_task_pool::TaskPool;
 use hikari_theme::UiFont;
 use hikari_workspace::list_legacy_autosaves;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::dialog_window::{
     accept, body_text, close, default_button, field_box, footer, hosted_view, open_hosted, palette,
@@ -55,7 +55,6 @@ const STATUS_TIME: Duration = Duration::from_secs(5);
 const PATIENCE: Duration = Duration::from_secs(5);
 const LOOK_AGAIN: Duration = Duration::from_millis(50);
 
-/// Qt's `m_recovery` / `m_earlierSaves` pair plus the per-document autosave timers.
 struct Autosave {
     root: PathBuf,
     dir: PathBuf,
@@ -77,7 +76,6 @@ enum KeptAtQuit {
     Only(HashSet<DocumentId>),
 }
 
-/// The version of a document that was autosaved last, or is being.
 #[derive(Clone, Copy)]
 struct Latest {
     version: u64,
@@ -90,7 +88,6 @@ enum Change {
 }
 
 impl Change {
-    /// Whether it failed, or `None` when it isn't over after `patience`.
     fn has_failed(&self, patience: Duration) -> Option<bool> {
         match self {
             Self::Write(write) => match write.recv_timeout(patience) {
@@ -114,7 +111,6 @@ impl Change {
 }
 
 impl Autosave {
-    /// Qt's `finishWrites`.
     fn finish_changes(&mut self) {
         let deadline = Instant::now() + PATIENCE;
         let changing: Vec<DocumentId> = self.changing.keys().copied().collect();
@@ -123,7 +119,6 @@ impl Autosave {
         }
     }
 
-    /// Takes note of how the change under way ended; false when it isn't over after `patience`.
     fn settle(&mut self, id: DocumentId, patience: Duration) -> bool {
         let Some(change) = self.changing.get(&id) else {
             return true;
@@ -138,7 +133,6 @@ impl Autosave {
         true
     }
 
-    /// The version of `id` that is kept, or about to be.
     fn kept_version(&self, id: DocumentId) -> Option<u64> {
         let latest = self.written.get(&id).filter(|latest| !latest.failed);
         latest.map(|latest| latest.version)
@@ -181,7 +175,6 @@ fn lock_session(dir: &Path, session: &str) -> Option<(File, PathBuf)> {
     Some((file, path))
 }
 
-/// Qt's `sessionEnded`: a session whose lock nobody holds any more.
 fn session_ended(dir: &Path, session: &str) -> bool {
     let path = dir.join("sessions").join(format!("{session}.lock"));
     let Ok(file) = File::open(&path) else {
@@ -278,8 +271,6 @@ fn key(session: &str, id: DocumentId) -> String {
     format!("{session}-{}", id.0)
 }
 
-/// Qt's `scheduleAutosave`: a dirty document is written once `autosave.intervalSeconds` after
-/// its first unsaved change, then again after the next change.
 fn tick(cx: &mut App) {
     if !cx.has_global::<Autosave>() {
         return;
@@ -323,8 +314,7 @@ fn tick(cx: &mut App) {
     }
 }
 
-/// Autosaves `id` now and gives the version that was kept, or `None` when it couldn't be in time.
-pub(super) async fn keep(id: DocumentId, cx: &mut AsyncApp) -> Option<u64> {
+pub(crate) async fn keep(id: DocumentId, cx: &mut AsyncApp) -> Option<u64> {
     let mut tried = false;
     let mut waited = Duration::ZERO;
     while waited < PATIENCE {
@@ -337,7 +327,6 @@ pub(super) async fn keep(id: DocumentId, cx: &mut AsyncApp) -> Option<u64> {
     None
 }
 
-/// `None` while an autosave is under way.
 fn try_to_keep(id: DocumentId, tried: &mut bool, cx: &mut App) -> Option<Option<u64>> {
     if !cx.has_global::<Autosave>() {
         return Some(None);
@@ -360,8 +349,7 @@ fn try_to_keep(id: DocumentId, tried: &mut bool, cx: &mut App) -> Option<Option<
     (!started).then_some(None)
 }
 
-/// Says that `id` stays open because its text couldn't be kept.
-pub(super) fn tell_not_kept(id: DocumentId, cx: &mut App) {
+pub(crate) fn tell_not_kept(id: DocumentId, cx: &mut App) {
     let file = [("file", super::saving::tab_title(id, cx))];
     let text = tr_args(cx, "documents-not-closed-because-not-autosaved", &file);
     let title = tr(cx, "documents-save-b54d7141");
@@ -430,8 +418,6 @@ fn earlier_save_key(destination: &str) -> String {
     digest[..16].to_owned()
 }
 
-/// Where a file goes that is replaced without the user having asked for it: one copy at least, whatever
-/// `autosave.savedCopies` says.
 pub(super) fn replaced_files(cx: &App) -> Option<RecoveryStore> {
     let state = cx.try_global::<Autosave>()?;
     let copies = setting(ids::AUTOSAVE_SAVED_COPIES, cx).clamp(1, 100) as usize;
@@ -464,8 +450,6 @@ pub(super) fn keep_replaced_file(
     store.write(&earlier_save_key(&original), &content)
 }
 
-/// Qt's save completion: keep the replaced file as an earlier save, and drop the
-/// document's autosaves once it is clean.
 pub(crate) fn document_saved(
     id: DocumentId,
     destination: &Path,
@@ -491,7 +475,7 @@ pub(crate) fn document_saved(
     }
 }
 
-pub(super) fn discard(id: DocumentId, cx: &mut App) {
+pub(crate) fn discard(id: DocumentId, cx: &mut App) {
     if !cx.has_global::<Autosave>() {
         return;
     }
@@ -589,7 +573,6 @@ fn quit(cx: &mut App) {
     });
 }
 
-/// Qt's `recoveryBundles`: autosaves left by sessions that have ended.
 pub(crate) fn leftovers(cx: &App) -> Vec<RecoveryEntry> {
     let Some(state) = cx.try_global::<Autosave>() else {
         return Vec::new();
@@ -604,8 +587,6 @@ fn now_ms() -> i64 {
         .map_or(0, |d| d.as_millis() as i64)
 }
 
-/// Qt's `openRecovered`: the copy opens as a new unsaved tab named `title`, its uncommitted
-/// edit restored.
 fn open_recovered(kind: Kind, content: &RecoveryContent, title: String, cx: &mut App) -> bool {
     let Some(loaded) = super::hss::load_recovered(content) else {
         return false;
@@ -686,8 +667,6 @@ fn rows(entries: Vec<RecoveryEntry>, store: &RecoveryStore, kind: Kind) -> Vec<R
         .collect()
 }
 
-/// Qt's `legacyAutosaves` folder: `Subs` in the imported settings root, else in the first
-/// Aegisub or older HikariSub folder that has one.
 fn legacy_folder(root: &Path) -> Option<PathBuf> {
     type Store = SettingsImportStore<Settings<MemoryStorage>>;
     let store = Store::new(Settings::new(MemoryStorage::default()), root, "default");
@@ -720,7 +699,6 @@ fn modified_ms(path: &Path) -> i64 {
         .map_or(0, |d| d.as_millis() as i64)
 }
 
-/// The legacy rows, or the notice Qt logged when the folder had none.
 fn legacy_rows(root: &Path, cx: &App) -> (Vec<Row>, Option<SharedString>) {
     let Some(folder) = legacy_folder(root) else {
         return (Vec::new(), None);
@@ -783,7 +761,6 @@ fn notify_open_autosave(notice: Option<SharedString>, cx: &mut App) {
     }
 }
 
-/// Qt's `openLegacyAutosave`: the file opens as a new unsaved "name (recovered)" tab.
 fn open_legacy(file: &Path, cx: &mut App) -> bool {
     let opened = std::fs::read(file).is_ok_and(|bytes| open_legacy_bytes(file, bytes, cx));
     if !opened {
@@ -832,7 +809,6 @@ fn local_day(ms: i64) -> i64 {
     days_from_civil(t.year, t.month, t.day)
 }
 
-/// Qt's `whenText`: "Today <short time>", "Yesterday <short time>", else the short date.
 fn when_text(ms: i64, now: i64, cx: &App) -> SharedString {
     let t = local(ms);
     match local_day(now) - local_day(ms) {
@@ -1471,33 +1447,6 @@ fn register(cx: &mut App) {
         reg.register_handler("GLOBAL_DELETE_TEMPORARY_FILES", |_, _, cx| {
             AutosavesWindow::open(true, cx);
             Ok(json!({ "opened": DIALOG, "deleting": true }))
-        });
-        reg.register_handler("app.autosaves", |_, _, cx| {
-            let rows: Vec<Value> = all_rows(cx)
-                .0
-                .into_iter()
-                .map(|r| {
-                    json!({
-                        "kind": if r.kind == Kind::Bundle { "bundle" } else { "save" },
-                        "key": r.key,
-                        "name": r.name,
-                        "path": r.path,
-                        "written_ms": r.when_ms,
-                        "generations": r.versions.iter().map(|v| v.0).collect::<Vec<_>>(),
-                    })
-                })
-                .collect();
-            Ok(json!({ "rows": rows }))
-        });
-        reg.register_handler("app.autosaves.now", |_, _, cx| {
-            let target = cx
-                .try_global::<WorkspaceHandle>()
-                .and_then(|h| h.0.read(cx).active_document())
-                .ok_or_else(|| CommandError::Execution("no document".into()))?;
-            if cx.has_global::<Autosave>() {
-                write_autosave(target, cx);
-            }
-            Ok(json!({ "document": target.0 }))
         });
     });
 }

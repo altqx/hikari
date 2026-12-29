@@ -282,7 +282,7 @@ fn served_by_hikari(meta: &Value) -> bool {
 
 /// Where an ACP agent finds Hikari's tools: the channel itself when the agent takes HTTP MCP
 /// servers, otherwise `bridge --mcp` over stdio. The bridge reads the token from its environment.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct AcpChannel {
     pub address: ChannelAddress,
     pub token: String,

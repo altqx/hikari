@@ -14,7 +14,6 @@ use hikari_shell::{
     DocumentSessionEntity, HotkeyWindow, ProblemsHandle, WorkspaceHandle,
 };
 use hikari_vcs::VcsProblem;
-use hikari_vcs::hosts::GitHostClient as _;
 use hikari_vcs::hosts::discussion::{Discussion, Thread};
 use hikari_vcs::hosts::overview::PullRequestRow;
 use serde_json::Value;
@@ -24,7 +23,6 @@ use super::tab::open_pull_request;
 use crate::accounts::accounts;
 use crate::source_control::{SourceControl, in_window};
 
-/// The source of these marks among all marks of the Grid.
 const THREAD_MARKS_SOURCE: &str = "vcs.review";
 const OPEN_THREAD: &str = "source_control.open_review_thread";
 const AFTER_AN_EDIT: Duration = Duration::from_millis(300);
@@ -36,7 +34,6 @@ struct ThreadMarksHandle(Entity<ThreadMarks>);
 
 impl Global for ThreadMarksHandle {}
 
-/// The current branch's pull request, as it was read for `row`.
 struct Reviewed {
     root: PathBuf,
     row: PullRequestRow,
@@ -50,8 +47,6 @@ impl Reviewed {
     }
 }
 
-/// Marks the Lines of the active document that open review threads are about, while the pull
-/// request's branch is checked out.
 struct ThreadMarks {
     pull_requests: Entity<PullRequests>,
     source_control: Entity<SourceControl>,

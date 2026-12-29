@@ -65,16 +65,12 @@ matroska-mux-state-done-with-warnings = Selesai dengan peringatan
 matroska-mux-state-failed = Gagal
 matroska-mux-state-cancelled = Dibatalkan
 matroska-mux-chapter-hidden = Tersembunyi
-matroska-mux-full = Mux penuh
-matroska-mux-none-value = (tidak ada)
 matroska-mux-field-name = Nama
 matroska-mux-field-language = Bahasa
-matroska-mux-field-flags = Penanda
 matroska-mux-flag-default = Bawaan
 matroska-mux-flag-forced = Wajib
 matroska-mux-flag-commentary = Komentar
 matroska-mux-select-track = Pilih trek untuk menyunting propertinya
-matroska-mux-attachments-count = Lampiran
 matroska-mux-error-no-video = Tidak ada video
 matroska-mux-error-choose-output = Pilih berkas keluaran
 matroska-mux-error-output-replaces-input = Berkas keluaran tidak boleh menimpa berkas masukan.
@@ -264,23 +260,17 @@ matroska-mux-video-summary = { $arg1 } · { $arg2 } video dipertahankan
 
 matroska-mux-video-audio-summary = { $arg1 } · { $arg2 } video, { $arg3 } audio ({ $arg4 }) dipertahankan
 
-matroska-mux-subtitles-summary = { $count } trek subtitel · { $arg1 }
-
 matroska-mux-chapters-from-hss = { $count } bab dari .hss
 
 matroska-mux-chapters-from-video = { $count } bab dari video
 
 matroska-mux-no-chapters = Tanpa bab
 
-matroska-mux-output-replaces-existing = { $arg1 } · menimpa yang ada
-
 matroska-mux-output-already-exists = { $arg1 } · sudah ada
 
 matroska-mux-output-new-file = { $arg1 } · berkas baru
 
 matroska-mux-error-hss-forbidden = Tidak dapat melampirkan berkas .hss secara langsung. Tambahkan sebagai trek subtitel untuk melakukan mux pada hasil kompilasi ASS-nya.
-
-matroska-mux-no-title = (tanpa judul)
 
 matroska-mux-window-title-of = Mux ke MKV · { $arg1 }
 matroska-mux-reading = Membaca { $file }…

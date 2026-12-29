@@ -1,5 +1,3 @@
-#![forbid(unsafe_code)]
-
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use hikari_ai::features::{
@@ -820,7 +818,6 @@ fn first_provider_downloads_component_once_size_shown() {
     let tested = e.ctrl.test_draft(&gemini_form("sk-gem"));
     assert_eq!(tested.state, "ok");
     assert!(!e.ctrl.download().needed);
-    assert!(e.ctrl.components().installed);
 }
 
 fn open_router_form(name: &str) -> ProviderForm {

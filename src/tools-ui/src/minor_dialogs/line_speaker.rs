@@ -63,10 +63,6 @@ impl DialogBody for LineSpeakerDialog {
         tr(cx, "grid-speaker")
     }
 
-    fn natural_width(&self) -> f32 {
-        0.0
-    }
-
     fn initial_focus(&self, cx: &App) -> Option<FocusHandle> {
         Some(self.name.read(cx).focus_handle(cx))
     }

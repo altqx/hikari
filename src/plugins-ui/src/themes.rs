@@ -24,7 +24,6 @@ const MAX_ICON_BYTES: u64 = 64 * 1024;
 const MAX_ICON_THEME_BYTES: u64 = 4 * 1024 * 1024;
 const BUILT_IN_ICONS: &str = "hikarisub";
 
-/// Why themes couldn't be loaded, as the Log already says.
 #[derive(Default)]
 struct LoggedProblems(Vec<String>);
 
@@ -62,7 +61,6 @@ fn colour_theme(
     })
 }
 
-/// Reads the icons of the roles HikariSub has, and leaves out the rest and those a package may not hold.
 fn icon_theme(plugin: &ManagedPluginSnapshot, theme: &IconTheme) -> PluginIconTheme {
     let folder = theme.folder.trim_end_matches('/');
     let mut room = MAX_ICON_THEME_BYTES;
@@ -87,8 +85,6 @@ fn icon_theme(plugin: &ManagedPluginSnapshot, theme: &IconTheme) -> PluginIconTh
     }
 }
 
-/// Makes the themes of the plugins that are on choosable, and every other plugin theme go. A theme
-/// in use that goes gives way to a built-in one, and a notice says so.
 pub(crate) fn sync_plugin_themes(rt: &PluginRuntimeGlobal, cx: &mut App) {
     let plugins: Vec<ManagedPluginSnapshot> = rt.with_state(|st| {
         let with_themes = st.plugins.values().filter(|plugin| {
@@ -161,7 +157,6 @@ fn log_problems(problems: Vec<String>, cx: &mut App) {
     cx.set_global(LoggedProblems(problems));
 }
 
-/// Puts a built-in theme wherever the settings name the colour theme `id`.
 fn fall_back_from(id: &str, name: &ThemeName, kind: ThemeType, cx: &mut App) {
     let ThemeName::Plugin { title, plugin } = name else {
         return;
@@ -223,7 +218,6 @@ fn sync_icon_themes(
     }
 }
 
-/// Writes the given value to each setting that names the theme `id`; `false` if none does.
 fn replace_setting(
     id: &str,
     places: impl IntoIterator<Item = (&'static str, &'static str)>,

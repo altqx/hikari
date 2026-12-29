@@ -1,9 +1,4 @@
-//! What any helper endpoint does, checked on the media helper named by `HIKARI_MEDIA_HELPER`: Hello, Welcome or
-//! Refuse, one request at a time, Cancel, the frame limit, Events, stale sessions and the end of stdin. CTest runs it
-//! on the C++ helper and on the Rust one.
-//!
-//! Needs `HIKARI_MEDIA_HELPER` and `HIKARI_MEDIA_FIXTURES`; without them the test passes unless
-//! `HIKARI_REQUIRE_MEDIA_GOLDENS=1`.
+//! Needs `HIKARI_MEDIA_HELPER`; without it the test passes unless `HIKARI_REQUIRE_MEDIA_GOLDENS=1`.
 
 mod media_fixtures;
 
@@ -80,7 +75,6 @@ impl Helper {
         }
     }
 
-    /// Every frame up to and including request's terminal; frames of other requests fail the test.
     fn answer(&mut self, request: u64) -> Vec<Sent> {
         let mut frames = Vec::new();
         loop {
@@ -273,15 +267,13 @@ fn a_helper_endpoint_behaves_as_the_protocol_says() {
         "another session's request is skipped"
     );
 
-    let open = Request::Open {
+    let index = Request::Index {
         path: &setup.audio,
         audio_track: -1,
         index_file: b"",
         handoff_file: b"",
-        decode_threads: 1,
-        batch_threads: 1,
     };
-    helper.write(&[request(6, &open), frame(kind::CANCEL, SESSION, 6, &[])].concat());
+    helper.write(&[request(6, &index), frame(kind::CANCEL, SESSION, 6, &[])].concat());
     let cancelled = helper.answer(6);
     assert_eq!(
         terminal(&cancelled).0,

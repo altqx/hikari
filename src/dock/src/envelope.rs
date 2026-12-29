@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use gpui::{Axis, Bounds, Pixels, Point, Size, WindowBounds, point, px, size};
+use gpui::{Axis, Bounds, Pixels, Point, WindowBounds, point, px, size};
 use gpui_component::dock::{DockAreaState, DockPlacement, DockState, PanelInfo, PanelState};
 use serde::{Deserialize, Serialize};
 
@@ -15,104 +15,59 @@ pub const DEFAULT_MAX_PANELS: usize = 64;
 const MIN_WINDOW_WIDTH: f32 = 240.0;
 const MIN_WINDOW_HEIGHT: f32 = 100.0;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SavedWindowMode {
+    Windowed,
+    Maximized,
+    Fullscreen,
+}
+
 /// Serializable window geometry preserving restore size across windowed, maximized, and fullscreen states.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "mode", rename_all = "snake_case")]
-pub enum SavedWindowBounds {
-    Windowed {
-        x: f32,
-        y: f32,
-        width: f32,
-        height: f32,
-    },
-    Maximized {
-        x: f32,
-        y: f32,
-        width: f32,
-        height: f32,
-    },
-    Fullscreen {
-        x: f32,
-        y: f32,
-        width: f32,
-        height: f32,
-    },
+pub struct SavedWindowBounds {
+    pub mode: SavedWindowMode,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
 }
 
 impl SavedWindowBounds {
     pub fn from_gpui(bounds: WindowBounds) -> Self {
-        let unpack = |b: Bounds<Pixels>| {
-            (
-                f32::from(b.origin.x),
-                f32::from(b.origin.y),
-                f32::from(b.size.width),
-                f32::from(b.size.height),
-            )
+        let (mode, frame) = match bounds {
+            WindowBounds::Windowed(frame) => (SavedWindowMode::Windowed, frame),
+            WindowBounds::Maximized(frame) => (SavedWindowMode::Maximized, frame),
+            WindowBounds::Fullscreen(frame) => (SavedWindowMode::Fullscreen, frame),
         };
-        match bounds {
-            WindowBounds::Windowed(b) => {
-                let (x, y, width, height) = unpack(b);
-                Self::Windowed {
-                    x,
-                    y,
-                    width,
-                    height,
-                }
-            }
-            WindowBounds::Maximized(b) => {
-                let (x, y, width, height) = unpack(b);
-                Self::Maximized {
-                    x,
-                    y,
-                    width,
-                    height,
-                }
-            }
-            WindowBounds::Fullscreen(b) => {
-                let (x, y, width, height) = unpack(b);
-                Self::Fullscreen {
-                    x,
-                    y,
-                    width,
-                    height,
-                }
-            }
+        Self {
+            mode,
+            x: frame.origin.x.into(),
+            y: frame.origin.y.into(),
+            width: frame.size.width.into(),
+            height: frame.size.height.into(),
         }
     }
 
     pub fn to_gpui(&self) -> WindowBounds {
-        let pack = |x: f32, y: f32, w: f32, h: f32| Bounds {
-            origin: Point { x: px(x), y: px(y) },
-            size: Size {
-                width: px(w.max(MIN_WINDOW_WIDTH)),
-                height: px(h.max(MIN_WINDOW_HEIGHT)),
-            },
+        let frame = Bounds {
+            origin: point(px(self.x), px(self.y)),
+            size: size(
+                px(self.width.max(MIN_WINDOW_WIDTH)),
+                px(self.height.max(MIN_WINDOW_HEIGHT)),
+            ),
         };
-        match *self {
-            Self::Windowed {
-                x,
-                y,
-                width,
-                height,
-            } => WindowBounds::Windowed(pack(x, y, width, height)),
-            Self::Maximized {
-                x,
-                y,
-                width,
-                height,
-            } => WindowBounds::Maximized(pack(x, y, width, height)),
-            Self::Fullscreen {
-                x,
-                y,
-                width,
-                height,
-            } => WindowBounds::Fullscreen(pack(x, y, width, height)),
+        match self.mode {
+            SavedWindowMode::Windowed => WindowBounds::Windowed(frame),
+            SavedWindowMode::Maximized => WindowBounds::Maximized(frame),
+            SavedWindowMode::Fullscreen => WindowBounds::Fullscreen(frame),
         }
     }
 
     pub fn default_floating(offset_index: usize) -> Self {
         let offset = (offset_index as f32) * 32.0;
-        Self::Windowed {
+        Self {
+            mode: SavedWindowMode::Windowed,
             x: 160.0 + offset,
             y: 120.0 + offset,
             width: 480.0,
@@ -126,48 +81,16 @@ impl SavedWindowBounds {
     }
 
     pub fn rect(&self) -> (f32, f32, f32, f32) {
-        match *self {
-            Self::Windowed {
-                x,
-                y,
-                width,
-                height,
-            }
-            | Self::Maximized {
-                x,
-                y,
-                width,
-                height,
-            }
-            | Self::Fullscreen {
-                x,
-                y,
-                width,
-                height,
-            } => (x, y, width, height),
-        }
+        (self.x, self.y, self.width, self.height)
     }
 
     fn with_rect(&self, x: f32, y: f32, width: f32, height: f32) -> Self {
-        match *self {
-            Self::Windowed { .. } => Self::Windowed {
-                x,
-                y,
-                width,
-                height,
-            },
-            Self::Maximized { .. } => Self::Maximized {
-                x,
-                y,
-                width,
-                height,
-            },
-            Self::Fullscreen { .. } => Self::Fullscreen {
-                x,
-                y,
-                width,
-                height,
-            },
+        Self {
+            mode: self.mode,
+            x,
+            y,
+            width,
+            height,
         }
     }
 
@@ -207,17 +130,6 @@ impl SavedWindowBounds {
         self.with_rect(
             x - f32::from(main_origin.x),
             y - f32::from(main_origin.y),
-            w,
-            h,
-        )
-    }
-
-    /// Resolves a main-window-relative offset back into screen coordinates.
-    pub fn resolve_from(&self, main_origin: Point<Pixels>) -> Self {
-        let (x, y, w, h) = self.rect();
-        self.with_rect(
-            x + f32::from(main_origin.x),
-            y + f32::from(main_origin.y),
             w,
             h,
         )
@@ -367,10 +279,6 @@ impl WorkspaceEnvelope {
         serde_json::to_string_pretty(self).map_err(|err| DockError::Serialization(err.to_string()))
     }
 
-    pub fn to_compact_json(&self) -> Result<String, DockError> {
-        serde_json::to_string(self).map_err(|err| DockError::Serialization(err.to_string()))
-    }
-
     /// Returns a copy with floating window bounds expressed relative to `main_origin` (WS2 file form).
     pub fn for_file(&self, main_origin: Point<Pixels>) -> Self {
         let mut copy = self.clone();
@@ -391,41 +299,6 @@ impl WorkspaceEnvelope {
         }
         for bounds in copy.float_bounds.values_mut() {
             *bounds = bounds.relative_to(main_origin);
-        }
-        copy
-    }
-
-    /// Resolves a file-form envelope's floating bounds against `main_origin` and clamps them to `available`.
-    pub fn resolve_from_file(
-        &self,
-        main_origin: Point<Pixels>,
-        available: Option<Bounds<Pixels>>,
-    ) -> Self {
-        let mut copy = self.clone();
-        let resolve = |bounds: &SavedWindowBounds| {
-            let resolved = bounds.resolve_from(main_origin);
-            match available {
-                Some(area) => resolved.clamp_to_bounds(area),
-                None => resolved,
-            }
-        };
-        for fp in &mut copy.floating {
-            if let Some(bounds) = &fp.bounds {
-                fp.bounds = Some(resolve(bounds));
-            }
-        }
-        for fw in &mut copy.floating_windows {
-            if let Some(bounds) = &fw.bounds {
-                fw.bounds = Some(resolve(bounds));
-            }
-            for fp in &mut fw.panels {
-                if let Some(bounds) = &fp.bounds {
-                    fp.bounds = Some(resolve(bounds));
-                }
-            }
-        }
-        for bounds in copy.float_bounds.values_mut() {
-            *bounds = resolve(bounds);
         }
         copy
     }
@@ -626,12 +499,6 @@ impl WorkspaceEnvelope {
             });
         }
     }
-
-    pub fn structural_eq(&self, other: &Self) -> bool {
-        self.locked == other.locked
-            && self.dock == other.dock
-            && self.resolved_floating_windows() == other.resolved_floating_windows()
-    }
 }
 
 fn without_panels(state: &PanelState, gone: &[String]) -> Option<PanelState> {
@@ -694,16 +561,6 @@ fn collect_and_check_panels(
     Ok(())
 }
 
-/// Counts non-empty leaf panels inside a [`PanelState`] tree.
-pub fn count_leaf_panels(state: &PanelState) -> usize {
-    match state.info {
-        PanelInfo::Panel(_) => usize::from(!state.panel_name.is_empty()),
-        PanelInfo::Stack { .. } | PanelInfo::Tabs { .. } => {
-            state.children.iter().map(count_leaf_panels).sum()
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -751,7 +608,8 @@ mod tests {
             right_dock: None,
             bottom_dock: None,
         };
-        let float_bounds = SavedWindowBounds::Windowed {
+        let float_bounds = SavedWindowBounds {
+            mode: SavedWindowMode::Windowed,
             x: 120.0,
             y: 80.0,
             width: 800.0,
@@ -813,14 +671,15 @@ mod tests {
         let file_form = env.for_file(point(px(20.0), px(30.0)));
         assert_eq!(
             file_form.floating_windows[0].bounds,
-            Some(SavedWindowBounds::Windowed {
+            Some(SavedWindowBounds {
+                mode: SavedWindowMode::Windowed,
                 x: 100.0,
                 y: 50.0,
                 width: 800.0,
                 height: 400.0,
             })
         );
-        let resolved = file_form.resolve_from_file(point(px(20.0), px(30.0)), None);
+        let resolved = file_form.for_file(point(px(-20.0), px(-30.0)));
         assert_eq!(resolved.floating_windows[0].bounds, Some(float_bounds));
 
         let legacy = serde_json::json!({

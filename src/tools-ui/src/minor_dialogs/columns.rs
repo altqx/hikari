@@ -21,7 +21,6 @@ use super::{active_session, with_active_session};
 const DIALOG_ID: &str = "columns";
 const MAX_TEXT_WIDTH: f32 = 352.0;
 
-/// A column of qt-final's `GridLayout`, whose filling columns grow in proportion to their own width.
 fn grid_column(natural_width: f32) -> Div {
     div()
         .flex_basis(px(0.0))
@@ -248,7 +247,6 @@ impl ColumnsWindow {
             ("column", index),
             Some(tr(cx, ftl)),
             self.chosen & bit != 0,
-            true,
             cx.listener(move |this, on: &bool, _, cx| {
                 if *on {
                     this.chosen |= bit;
@@ -308,10 +306,6 @@ impl DialogBody for ColumnsWindow {
                 "grid-copy-columns"
             },
         )
-    }
-
-    fn natural_width(&self) -> f32 {
-        0.0
     }
 
     fn default_button(&self, _cx: &App) -> Option<FocusHandle> {
@@ -427,8 +421,7 @@ impl Render for ColumnsWindow {
                 .child(div().max_w(px(MAX_TEXT_WIDTH)).child(self.intro(cx)))
                 .child(plain_frame)
                 .when_some(tags_frame, |d, tags| {
-                    d.child(menu_heading(tr(cx, "grid-tags"), false, cx))
-                        .child(tags)
+                    d.child(menu_heading(tr(cx, "grid-tags"), cx)).child(tags)
                 })
                 .child(
                     mirrored_row(cx)

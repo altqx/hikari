@@ -303,7 +303,6 @@ impl LineRare {
     }
 }
 
-/// The Rust Line payload. Its fields and their meaning are those of the C++ `core::LineRecord`.
 #[derive(Debug, Clone, Default)]
 pub struct Line {
     pub id: LineId,
@@ -365,11 +364,6 @@ impl Line {
     #[inline]
     fn rare_or_empty(&self) -> &LineRare {
         self.rare.as_deref().unwrap_or(&EMPTY_RARE)
-    }
-
-    #[inline]
-    pub fn has_rare(&self) -> bool {
-        self.rare.is_some()
     }
 
     #[inline]
@@ -577,12 +571,6 @@ impl Line {
     }
 
     #[inline]
-    pub fn with_translation(mut self, translation: Vec<u8>) -> Self {
-        self.set_translation(translation);
-        self
-    }
-
-    #[inline]
     pub fn with_generated_from(mut self, id: LineId) -> Self {
         self.set_generated_from(id);
         self
@@ -607,7 +595,7 @@ impl Line {
         self
     }
 
-    /// As the C++ `setGroupMarkers`: the innermost membership becomes `group`, the rest `outer_groups`.
+    /// The last, innermost membership becomes `group`, the rest `outer_groups`.
     pub fn set_group_markers(&mut self, mut memberships: Vec<GroupMarker>, description: bool) {
         let was_grouped = self.group != GroupMarker::None;
         let closed = memberships.contains(&GroupMarker::Closed);
@@ -677,7 +665,6 @@ pub struct LineView<'a> {
     pub details: &'a LineDetails,
 }
 
-/// Read access to a Line payload, so one writer serves the Rust [`Line`] and the C++ `LineRecord`.
 pub trait LineFields {
     fn view(&self) -> LineView<'_>;
     /// The enclosing groups' markers, outermost first.
@@ -774,70 +761,6 @@ impl LineFields for Line {
         self.extra()
             .iter()
             .map(|e| (e.key.as_slice(), e.value.as_slice()))
-    }
-}
-
-impl LineFields for Box<Line> {
-    #[inline]
-    fn view(&self) -> LineView<'_> {
-        Line::view(self)
-    }
-
-    #[inline]
-    fn id(&self) -> LineId {
-        self.id
-    }
-
-    #[inline]
-    fn span(&self) -> SourceSpan {
-        self.span
-    }
-
-    #[inline]
-    fn is_plain(&self) -> bool {
-        Line::is_plain(self)
-    }
-
-    #[inline]
-    fn outer_groups(&self) -> impl Iterator<Item = GroupMarker> {
-        <Line as LineFields>::outer_groups(self)
-    }
-
-    #[inline]
-    fn extra(&self) -> impl Iterator<Item = (&[u8], &[u8])> {
-        <Line as LineFields>::extra(self)
-    }
-}
-
-impl LineFields for Arc<Line> {
-    #[inline]
-    fn view(&self) -> LineView<'_> {
-        Line::view(self)
-    }
-
-    #[inline]
-    fn id(&self) -> LineId {
-        self.id
-    }
-
-    #[inline]
-    fn span(&self) -> SourceSpan {
-        self.span
-    }
-
-    #[inline]
-    fn is_plain(&self) -> bool {
-        Line::is_plain(self)
-    }
-
-    #[inline]
-    fn outer_groups(&self) -> impl Iterator<Item = GroupMarker> {
-        <Line as LineFields>::outer_groups(self)
-    }
-
-    #[inline]
-    fn extra(&self) -> impl Iterator<Item = (&[u8], &[u8])> {
-        <Line as LineFields>::extra(self)
     }
 }
 
@@ -1044,19 +967,19 @@ mod tests {
         a.clear_translation();
         a.set_start_frame(None);
         a.set_cue_number(None);
-        assert!(!a.has_rare());
+        assert!(a.rare().is_none());
         assert_eq!(a, b);
 
         a.edit_translation(|t| {
             let _ = t.len();
         });
-        assert!(!a.has_rare());
+        assert!(a.rare().is_none());
         a.edit_translation(|t| t.extend_from_slice(b"temp"));
-        assert!(a.has_rare());
+        assert!(a.rare().is_some());
         assert_eq!(a.take_translation(), b"temp");
-        assert!(!a.has_rare());
+        assert!(a.rare().is_none());
         assert!(a.take_translation().is_empty());
-        assert!(!a.has_rare());
+        assert!(a.rare().is_none());
 
         a.edit_extra(|extra| {
             extra.push(Extradata {
@@ -1064,13 +987,13 @@ mod tests {
                 value: b"v".to_vec(),
             });
         });
-        assert!(a.has_rare());
+        assert!(a.rare().is_some());
         a.edit_extra(Vec::clear);
-        assert!(!a.has_rare());
+        assert!(a.rare().is_none());
 
         let mut uncompacted = Line::default();
         let _ = uncompacted.rare_mut();
-        assert!(uncompacted.has_rare());
+        assert!(uncompacted.rare().is_some());
         assert_eq!(uncompacted, b);
         assert!(uncompacted.is_plain());
     }

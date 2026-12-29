@@ -456,12 +456,12 @@ pub(crate) fn op_karaoke_furigana(
         );
     };
     let text = without_blocks(&to_u16(&line.text));
-    let runs: Vec<Value> = suggest_readings(&text, Some(analyzer))
+    let runs: Vec<Value> = suggest_readings(&text, analyzer)
         .into_iter()
         .map(|run| {
             json!({
                 "base": from_u16(&run.base),
-                "reading": from_u16(run.reading()),
+                "reading": from_u16(&run.suggested),
             })
         })
         .collect();

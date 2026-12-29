@@ -15,14 +15,13 @@ vcpkg = []
 
 [[test]]
 name = "mecab_readings"
-path = "tests/mecab_readings.rs"
 required-features = ["vcpkg"]
 
 [dependencies]
 hikari-seams.workspace = true
 
 [dev-dependencies]
-hikari-text-services.workspace = true
+hikari-audio-core.workspace = true
 
 [build-dependencies]
 cc.workspace = true

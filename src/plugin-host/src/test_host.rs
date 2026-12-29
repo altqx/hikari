@@ -57,7 +57,6 @@ fn answered(result: ApiResult) -> Answer {
     result.map_err(|err| err.to_rpc_error())
 }
 
-/// Something the plugin has to handle between two steps.
 #[derive(Clone, Debug, PartialEq)]
 pub enum News {
     Event { name: String, data: Value },
@@ -277,7 +276,6 @@ impl TestHost {
         Value::Object(locked(&self.settings).clone()).to_string()
     }
 
-    /// Queues the user's answer to the next prompt.
     pub fn answer_next(&mut self, answer: Value) {
         self.answers.push_back(answer);
     }
@@ -422,7 +420,6 @@ impl TestHost {
         }
     }
 
-    /// Queues an answer to a prompt, which its plugin hears without subscribing.
     fn tell_answer(&self, event: &str, data: Value) {
         locked(&self.waiting).push_back(Waiting::Event(event.to_owned(), data));
     }
@@ -451,7 +448,6 @@ impl TestHost {
         result
     }
 
-    /// Calls a Hikari API operation as the plugin, without the services only plugins have.
     fn call(&mut self, operation: &str, params: &Value) -> ApiResult {
         let programs = Arc::clone(&self.programs);
         let mut port = ProgramsPort::new(&programs);
@@ -581,7 +577,6 @@ impl TestHost {
         Ok(json!({}))
     }
 
-    /// Fills in a dialog from the script and returns its values and the pressed button.
     fn fill_dialog(
         &mut self,
         id: &str,
@@ -718,7 +713,6 @@ impl TestHost {
         self.popups.accept_picks(&picked);
     }
 
-    /// Queues what the plugin hears about its popups; returns the answer to the popup `asked`.
     fn settle_popups(&mut self, asked: Option<&str>) -> Option<Value> {
         let mut answer = None;
         for outcome in self.popups.take_outcomes() {
@@ -909,7 +903,7 @@ fn start_programs(
     settings: &Arc<Mutex<Map<String, Value>>>,
     waiting: &Arc<Mutex<VecDeque<Waiting>>>,
 ) -> Result<PluginPrograms, String> {
-    let mut downloads =
+    let downloads =
         PluginProgramDownloads::new(programs_root(root), Arc::new(UreqTransport::new()));
     if !manifest.programs.is_empty() {
         downloads

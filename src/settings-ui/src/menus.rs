@@ -23,7 +23,6 @@ const RESET_PAGE: &str = "settings-reset-page";
 const ADD_TOKEN: &str = "settings-add-token";
 const MODIFIED: &str = "@modified";
 
-/// Where a menu button was drawn, so its menu opens below it.
 #[derive(Clone, Default)]
 pub(crate) struct ButtonBounds(Rc<Cell<Option<Bounds<Pixels>>>>);
 
@@ -49,7 +48,6 @@ fn origin() -> Point<Pixels> {
     point(px(0.0), px(0.0))
 }
 
-/// The search text after a filter such as `@modified` lost its last character: without the filter.
 pub(crate) fn without_broken_filter(before: &str, after: &str) -> Option<String> {
     let at = before
         .char_indices()
@@ -83,7 +81,6 @@ impl SettingsPanelView {
             .enabled(true)
     }
 
-    /// The row's ⋯ button, drawn while the row is in use.
     pub(crate) fn row_menu_button(
         &mut self,
         setting: &str,

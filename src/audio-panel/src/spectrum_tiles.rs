@@ -31,12 +31,6 @@ pub struct SpectrumTileCache {
     computed_count: usize,
 }
 
-impl Default for SpectrumTileCache {
-    fn default() -> Self {
-        Self::new(MAX_CACHED_TILES)
-    }
-}
-
 impl SpectrumTileCache {
     pub fn new(max_tiles: usize) -> Self {
         Self {

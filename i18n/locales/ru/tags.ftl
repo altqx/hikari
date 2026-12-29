@@ -1,15 +1,3 @@
-tags-changed-line-s =
-    { $count ->
-        [one] Изменена { $count } строка
-        [few] Изменены { $count } строки
-        [many] Изменено { $count } строк
-       *[other] Изменено { $count } строки
-    }
-
-tags-no-line-changes-9f5a60aa = Изменений в строках нет.
-
-tags-remove-tags-d6876eb9 = Удалить теги…
-
 tags-remove-tags-a50d96fa = Удалить теги
 
 tags-colour = Цвет

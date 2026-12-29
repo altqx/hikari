@@ -36,7 +36,6 @@ pub fn same_wire(a: &CanvasWireItem, b: &CanvasWireItem) -> bool {
         && a.from_port == b.from_port
 }
 
-/// A reroute point being dragged, in world coordinates.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RerouteDrag {
     pub to_node: String,
@@ -46,7 +45,6 @@ pub struct RerouteDrag {
     pub y: f64,
 }
 
-/// A frame being dragged by its title, carrying the nodes inside it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FrameDrag {
     pub index: usize,
@@ -55,7 +53,6 @@ pub struct FrameDrag {
     pub ids: Vec<String>,
 }
 
-/// Which edges of a frame a resize handle moves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FrameEdges {
     pub left: bool,
@@ -87,7 +84,6 @@ pub fn reshaped(base: Rect, edge: FrameEdges, dx: f64, dy: f64) -> Rect {
     }
 }
 
-/// One cubic segment of a wire, bent like the Qt canvas draws it.
 pub fn wire_point(a: Pt, b: Pt, t: f64) -> Pt {
     let dx = 30f64.max((b.0 - a.0).abs() / 2.0);
     let u = 1.0 - t;
@@ -104,14 +100,12 @@ pub fn wire_controls(a: Pt, b: Pt) -> (Pt, Pt) {
     ((a.0 + dx, a.1), (b.0 - dx, b.1))
 }
 
-/// Where a pointer hit a wire: the wire and the segment between two of its stops.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WireHit {
     pub wire: CanvasWireItem,
     pub segment: usize,
 }
 
-/// Card and wire geometry of one canvas frame, with in-flight drags applied.
 pub struct Geometry<'a> {
     pub nodes: &'a [CanvasNodeItem],
     pub wires: &'a [CanvasWireItem],
@@ -344,7 +338,6 @@ impl Geometry<'_> {
         self.wire_hit(world, except, None, zoom).map(|h| h.wire)
     }
 
-    /// The on-screen length of a wire at `zoom`.
     pub fn wire_length(&self, w: &CanvasWireItem, zoom: f64) -> f64 {
         let Some(stops) = self.wire_stops(w) else {
             return 0.0;
@@ -361,7 +354,6 @@ impl Geometry<'_> {
         length * zoom
     }
 
-    /// The middle of a wire in world coordinates.
     pub fn wire_middle(&self, w: &CanvasWireItem) -> Option<Pt> {
         let stops = self.wire_stops(w)?;
         let s = (stops.len() - 1) / 2;
@@ -401,7 +393,6 @@ impl Geometry<'_> {
         None
     }
 
-    /// Ids of the nodes a box between `a` and `b` touches.
     pub fn touched(&self, a: Pt, b: Pt) -> Vec<String> {
         let (left, right) = (a.0.min(b.0), a.0.max(b.0));
         let (top, bottom) = (a.1.min(b.1), a.1.max(b.1));
@@ -447,17 +438,8 @@ impl Geometry<'_> {
             height: bottom - top,
         })
     }
-
-    /// The topmost card under `world`.
-    pub fn card_at(&self, world: Pt) -> Option<&CanvasNodeItem> {
-        self.paint_order()
-            .into_iter()
-            .rev()
-            .find(|n| self.card_rect(n).contains(world))
-    }
 }
 
-/// The zoom and pan that fit `bounds` in a viewport, as Fit and Frame selection do.
 pub fn fit(bounds: Option<Rect>, viewport: (f64, f64)) -> (f64, f64, f64) {
     let Some(b) = bounds.filter(|_| viewport.0 > 0.0) else {
         return (1.0, 40.0, 40.0);

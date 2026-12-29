@@ -242,10 +242,6 @@ visual-tools-this-project = Proyek ini
 
 visual-tools-yours-b3df9224 = Pribadi
 
-visual-tools-copy-to-yours = Salin ke pribadi
-
-visual-tools-move-to-yours = Pindahkan ke pribadi
-
 visual-tools-yours-10a84507 = pribadi
 
 visual-tools-duplicate = Duplikat
@@ -292,10 +288,6 @@ visual-tools-redo-f18ba330 = Ulangi
 
 visual-tools-redo-35cf688a = Ulangi "{ $arg1 }"
 
-visual-tools-copy-to-project = Salin ke proyek
-
-visual-tools-move-to-project = Pindahkan ke proyek
-
 visual-tools-restore-default-shapes-e0f0ed90 = Pulihkan bentuk bawaan…
 
 visual-tools-tag = Tag
@@ -312,19 +304,13 @@ visual-tools-shapes = Bentuk
 
 visual-tools-delete-shape = Hapus bentuk
 
-visual-tools-preserve-aspect-ratio = Pertahankan rasio aspek
-
 visual-tools-shape-78dddf14 = Bentuk
 
 visual-tools-replace = Ganti
 
-visual-tools-copy-video-position = Salin posisi video
-
 visual-tools-at-the-cursor = Di kursor
 
 visual-tools-at-the-start-of-the = Di awal teks
-
-visual-tools-clip-rectangle-with-animation = Klip persegi panjang dengan animasi { $arg1 }
 
 visual-tools-set-by-line-number = Atur menurut nomor baris
 
@@ -347,8 +333,6 @@ visual-tools-shape-c77811d1 = Bentuk: { $arg1 }
 visual-tools-visual-tools = Alat visual
 
 visual-tools-more-tools = Alat lainnya
-
-visual-tools-not-available-yet = { $arg1 } (belum tersedia)
 
 visual-tools-pick-selected-lines = Pilih baris terpilih
 
@@ -379,28 +363,6 @@ visual-tools-last-change = Perubahan terakhir
 visual-tools-close = Tutup
 
 visual-tools-change-a-value-to-redo = Ubah nilai untuk menerapkan ulang sebagai pengganti langkah tersebut
-
-visual-tools-position-pointer = Penunjuk posisi
-
-visual-tools-text-positioning = Pemosisian teks
-
-visual-tools-text-moving = Pemindahan teks
-
-visual-tools-text-scaling = Penskalaan teks
-
-visual-tools-text-z-rotation = Rotasi Z teks
-
-visual-tools-text-x-y-rotation = Rotasi X / Y teks
-
-visual-tools-rectangle-clipping = Klip persegi panjang
-
-visual-tools-vector-clipping = Klip vektor
-
-visual-tools-vector-drawing = Gambar vektor
-
-visual-tools-position-shifter = Penggeser posisi
-
-visual-tools-hydra = Hydra
 
 visual-tools-pointer = Penunjuk
 
@@ -677,8 +639,6 @@ visual-tools-after-bottom = Setelah-bawah
 visual-tools-after-centre = Setelah-tengah
 
 visual-tools-after-top = Setelah-atas
-
-visual-tools-bad-range = Rentang tidak valid
 
 visual-tools-before-bottom = Sebelum-bawah
 

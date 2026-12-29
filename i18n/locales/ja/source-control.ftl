@@ -445,7 +445,6 @@ source-control-left-has-changes = 変更あり
 source-control-left-has-unsaved-edits = 未保存の編集あり
 source-control-left-failed = 置き換え失敗
 
-source-control-accounts = アカウント
 source-control-accounts-sites = Git ホスト
 source-control-accounts-keywords = GitHub, GitLab, Codeberg, Forgejo, Gitea, サインイン, トークン
 source-control-accounts-about = クローン、プル、プッシュ、プルリクエストに使う Git ホストのアカウントです。トークンはシステムのパスワードストアに保存されます。

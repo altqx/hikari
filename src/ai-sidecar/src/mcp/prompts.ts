@@ -154,16 +154,7 @@ const kDefaultPrompts: readonly PromptDefinition[] = [
 
 /** Curated MCP prompt templates offered via `prompts/list` and `prompts/get`. */
 export class Prompts {
-    private readonly byName = new Map<string, PromptDefinition>();
-
-    constructor(extra: readonly PromptDefinition[] = []) {
-        for (const prompt of [...kDefaultPrompts, ...extra])
-            this.byName.set(prompt.name, prompt);
-    }
-
-    register(prompt: PromptDefinition): void {
-        this.byName.set(prompt.name, prompt);
-    }
+    private readonly byName = new Map(kDefaultPrompts.map((prompt) => [prompt.name, prompt]));
 
     list(): { prompts: PromptSummary[] } {
         return {

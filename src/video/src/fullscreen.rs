@@ -38,14 +38,6 @@ pub fn fullscreen_monitor(monitor: i32, monitors: &[MonitorRect], program: Monit
     0
 }
 
-pub fn fullscreen_owned_by_main_window(platform_name: &str) -> bool {
-    !platform_name.starts_with("wayland")
-}
-
-pub const fn fullscreen_monitor_entries(monitors: i32) -> i32 {
-    if monitors > 1 { monitors } else { 0 }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FullscreenBarMode {
     Auto = 0,
@@ -231,21 +223,6 @@ pub fn fullscreen_line_text(text: &str) -> String {
         line_break = false;
         out.push(ch);
         utf16_units += need;
-    }
-    out
-}
-
-pub fn fullscreen_one_row(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for ch in text.chars() {
-        if matches!(
-            ch,
-            '\r' | '\n' | '\x0B' | '\x0C' | '\u{0085}' | '\u{2028}' | '\u{2029}'
-        ) {
-            out.push(' ');
-        } else {
-            out.push(ch);
-        }
     }
     out
 }

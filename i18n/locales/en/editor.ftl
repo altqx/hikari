@@ -224,8 +224,6 @@ editor-no-unconfirmed-lines-found = No unconfirmed lines found
 
 editor-no-untranslated-lines-found = No untranslated lines found
 
-editor-active-line = { $arg1 }, active line { $arg2 }
-
 editor-enter-the-text-the-button = Enter the text this button inserts
 
 editor-enter-the-tag-for-example = Enter the tag, for example \blur2

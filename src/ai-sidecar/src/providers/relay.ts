@@ -4,7 +4,6 @@ import { type Peer, RpcError } from "../rpc";
 import { errorDetail, kindOfStatus, ProviderError } from "./errors";
 import type { ErrorData } from "./types";
 
-/** What an SDK gets for a key; Qt puts the key there, or drops the header for a provider that needs none. */
 export const kKeyPlaceholder = "hikari-key";
 
 export interface RelayRequest {
@@ -26,17 +25,12 @@ export interface RelayResponse {
     body: ReadableStream<Uint8Array>;
 }
 
-/** Sends a request out through Qt: the sidecar has no network of its own. */
 export interface Relay {
     send(request: RelayRequest, signal: AbortSignal): Promise<RelayResponse>;
 }
 
 const kNoBody = new Set([101, 103, 204, 205, 304]);
 
-/**
- * The SDKs' fetch: every request goes through `relay` to `target`. A response that isn't 2xx fails with the
- * provider's own message.
- */
 export function relayFetch(relay: Relay, target: RelayTarget): typeof fetch {
     const relayed = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
         let method: string;
@@ -106,7 +100,6 @@ interface Stream {
     data(bytes: Uint8Array): void;
 }
 
-/** The relay over the link to Qt: `_hikari/http.request`, answered by streamed notifications. */
 export class LinkRelay implements Relay {
     private nextStream = 1;
     private readonly streams = new Map<number, Stream>();

@@ -1,5 +1,3 @@
-//! What the template gallery offers: where each card's templates come from, and whose Lua they hold.
-
 use std::fs;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -47,20 +45,16 @@ pub(super) struct Card {
     pub(super) title: SharedString,
     pub(super) description: SharedString,
     pub(super) set: TemplateSet,
-    /// The Line has these templates now.
     pub(super) is_in_use: bool,
-    /// Its Lua may run: it holds none, HikariSub ships it, or the user said yes to it.
     pub(super) is_trusted: bool,
     pub(super) file: Option<PathBuf>,
 }
 
-/// The Lua of a set by itself, whatever karaoke it runs on.
 pub(super) fn code_of(set: &TemplateSet, style: &str) -> Option<LuaCodeId> {
     let templates = set.templates_for(style);
     templates_code(&templates.iter().collect::<Vec<_>>(), &[])
 }
 
-/// The Lua of a set in no style, as its own file is remembered with.
 fn saved_code(set: &TemplateSet) -> Option<LuaCodeId> {
     code_of(set, "")
 }
@@ -70,7 +64,6 @@ struct ShippedText {
     description: SharedString,
 }
 
-/// Everything the cards are made from, for another thread.
 pub(super) struct CardSources {
     document: SubtitleDocument,
     style: String,
@@ -88,7 +81,6 @@ pub(super) fn saved_folder(cx: &App) -> Option<PathBuf> {
 }
 
 impl CardSources {
-    /// `is_file_trusted` tells whether all of the document's Lua may run.
     pub(super) fn of(
         document: &SubtitleDocument,
         style: &str,
@@ -113,7 +105,6 @@ impl CardSources {
                 .map(|preset| PluginKaraokePreset {
                     plugin_name: preset.plugin_name,
                     file: preset.file,
-                    bytes: None,
                 })
                 .collect(),
             saved: saved_folder(cx),
@@ -121,7 +112,6 @@ impl CardSources {
         }
     }
 
-    /// Reads files, so not for the UI thread. The cards still need [`trust_remembered`].
     pub(super) fn cards(self) -> Vec<Card> {
         let mut cards = Vec::new();
         for (style, description) in &self.from_style {
@@ -170,7 +160,6 @@ impl CardSources {
     }
 }
 
-/// Trusts the user's saved templates whose Lua they said yes to.
 pub(super) fn trust_remembered(cards: &mut [Card], cx: &App) {
     for card in cards {
         if let (Some(file), Some(code)) = (&card.file, saved_code(&card.set)) {
@@ -237,7 +226,6 @@ fn saved_cards(folder: &Path) -> Vec<Card> {
     cards
 }
 
-/// Saves `set` as one of the user's own. Gives its card, and the Lua the user says yes to with it.
 pub(super) fn save(
     folder: &Path,
     title: &str,

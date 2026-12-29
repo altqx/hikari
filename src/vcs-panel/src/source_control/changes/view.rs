@@ -36,8 +36,6 @@ const GAP: f32 = 8.0;
 pub(crate) const NEXT_CHANGE: &str = "source_control.next_change";
 pub(crate) const PREVIOUS_CHANGE: &str = "source_control.previous_change";
 
-/// Compares two sides of a file. A window has one such tab for all files it shows, and a pull
-/// request's tab has one of its own.
 pub(crate) struct ChangesView {
     source_control: Entity<SourceControl>,
     opened_in: WindowId,
@@ -45,14 +43,12 @@ pub(crate) struct ChangesView {
     loaded: Option<Result<Loaded, SharedString>>,
     shows_text: bool,
     is_side_by_side: bool,
-    /// The folds that are open, by the first row they hid.
     unfolded: BTreeSet<usize>,
     rows: Vec<Row>,
     columns: Vec<Column>,
     remarks: Option<Remarks>,
     wanted_remark: Option<SharedString>,
     selected: Option<usize>,
-    /// The Line to select once the file is loaded.
     wanted_line: Option<usize>,
     list: ListState,
     focus: FocusHandle,
@@ -60,7 +56,6 @@ pub(crate) struct ChangesView {
     _checked: Subscription,
 }
 
-/// Shows `file` in the window's Changes tab.
 pub(in super::super) fn show_changes(
     source_control: &Entity<SourceControl>,
     file: ShownFile,
@@ -70,7 +65,6 @@ pub(in super::super) fn show_changes(
     show_changes_at(source_control, file, None, window, cx);
 }
 
-/// As [`show_changes`], and selects the Line at this row of the newer side.
 pub(in super::super) fn show_changes_at(
     source_control: &Entity<SourceControl>,
     file: ShownFile,
@@ -137,7 +131,6 @@ impl ChangesView {
         self.update_rows(cx);
     }
 
-    /// Scrolls to a remark, as soon as it shows.
     pub fn show_remark(&mut self, id: SharedString, cx: &mut Context<Self>) {
         self.wanted_remark = Some(id);
         self.go_to_wanted_remark();

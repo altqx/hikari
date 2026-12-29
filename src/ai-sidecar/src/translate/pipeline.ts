@@ -4,7 +4,6 @@ import { auditLine, type Finding } from "./audit";
 import { normalized, ProjectReference, type GlossaryTerm, type Character, type ProjectFileName } from "./honya";
 import { byId, coherenceSystem, jsonOf, prepassSystem, reviewerSystem, strings, translatorSystem } from "./prompts";
 
-/** One Line as Qt sends it: its text with the override blocks as markers. */
 export interface TranslateLine {
     key: number;
     text: string;
@@ -21,9 +20,7 @@ export interface TranslateOptions {
     sourceLanguage?: string;
     models: Record<PipelineRole, SessionModel>;
     lines: TranslateLine[];
-    /** Already translated Lines before the run, for continuity. */
     before?: string[];
-    /** Reviewer rejections retried before a chunk's best attempt is kept as needing review. */
     retries?: number;
     caching?: boolean;
     cacheKey?: string;
@@ -34,7 +31,6 @@ export interface TranslatedLine {
     key: number;
     text: string;
     review: "approved" | "needsReview";
-    /** What the last review or audit found, for a Line that needs review. */
     issues: string[];
 }
 
@@ -48,7 +44,6 @@ export interface PipelineHooks {
 
 export interface PipelineResult {
     lines: TranslatedLine[];
-    /** The project files the run's approved discoveries change. */
     files: { name: ProjectFileName; data: string }[];
 }
 
@@ -61,12 +56,10 @@ const kMaxCharacters = 40;
 const kCoherenceTokens = 8000;
 const kPrepassSampleTokens = 3000;
 
-/** A rough count that errs high for scripts with no spaces, so chunks stay under the cap. */
 export function tokensOf(text: string): number {
     return Math.ceil(text.length / 2) + 4;
 }
 
-/** Lines in order, packed to the budget, never splitting a Line; a long gap past half the budget starts a new chunk. */
 export function chunked(lines: TranslateLine[], budget = kChunkTokens): TranslateLine[][] {
     const chunks: TranslateLine[][] = [];
     let current: TranslateLine[] = [];
@@ -93,7 +86,6 @@ function mentions(text: string, name: string | undefined | null): boolean {
     return n.length > 0 && normalized(text).includes(n);
 }
 
-/** Only the terms and characters the chunk mentions, as Honya scopes each chunk's reference. */
 function scoped(reference: ProjectReference, chunk: TranslateLine[]) {
     const text = chunk.map((l) => l.text).join("\n");
     const speakers = chunk.map((l) => l.speaker ?? "").join("\n");

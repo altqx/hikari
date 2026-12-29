@@ -18,12 +18,6 @@ review-new = 새로 추가됨
 
 review-removed = 제거됨
 
-review-text =
-    { $count ->
-        [0] { $arg1 }: 0
-       *[other] { $arg1 }: { $count }
-    }
-
 review-changed = 변경됨, { $arg1 }
 
 review-new-file = 새 파일, { $arg1 }
@@ -189,8 +183,6 @@ review-change-s =
     }
 
 review-go-to-tab = 탭으로 이동
-
-review-show-the-review-panel = 검토 패널 표시
 
 review-sub-agents = 하위 에이전트: { $arg1 }
 

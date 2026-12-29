@@ -1,6 +1,6 @@
 [package]
 name = "hikari-perf"
-description = "The performance harness: traces, nearest-rank statistics, the fresh-process runner and reports"
+description = "The performance harness: in-process benchmarks, nearest-rank statistics, app commands and reports"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,10 +9,6 @@ publish.workspace = true
 
 [package.metadata.hikari]
 layer = "L0"
-
-[[bin]]
-name = "hikari-perf-app"
-path = "src/app.rs"
 
 [dependencies]
 serde.workspace = true

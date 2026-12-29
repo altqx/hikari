@@ -19,8 +19,8 @@ export interface Client {
 export interface ClientOptions {
     config: ProviderConfig;
     fetch: typeof fetch;
-    relay?: Relay;
-    target?: RelayTarget;
+    relay: Relay;
+    target: RelayTarget;
     now?: () => number;
     sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
     inlineMediaLimitBytes?: number;

@@ -1,5 +1,3 @@
-//! Checks of the owner types against FFMS2 on the test fixtures.
-
 use crate::media::{
     AudioProperties, AudioSource, Delay, Index, Indexer, Resampler, TrackText, VideoSource,
     chapters, pixel_format, subtitles,

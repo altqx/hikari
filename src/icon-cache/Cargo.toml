@@ -1,6 +1,6 @@
 [package]
 name = "hikari-icon-cache"
-description = "SVG icon tinting, resvg rasterisation, and bounded byte-budget LRU cache"
+description = "SVG icon tinting and resvg rasterisation"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

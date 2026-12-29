@@ -77,8 +77,6 @@ main-window-recently-opened-videos = Vídeos abertos recentemente
 
 main-window-recently-opened-keyframes = Quadros-chave abertos recentemente
 
-main-window-open-dummy-video-9e79762c = Abrir vídeo fictício
-
 main-window-set-audio-position-to-video = Definir posição do áudio para o tempo do vídeo
 
 main-window-unload-video = Descarregar vídeo
@@ -142,8 +140,6 @@ main-window-find-previous = Localizar anterior
 main-window-style-manager = &Gerenciador de estilos
 
 main-window-carries-each-selected-line-s = Extrapola o { $arg1 } temporizado de cada linha selecionada por toda a duração na mesma velocidade
-
-main-window-extrapolate-to-the-line = Extrapolar { $arg1 } para a linha
 
 main-window-remove-from-the-layout = Remover do layout
 
@@ -346,10 +342,6 @@ main-window-applies-after-effects-motion-data = Aplica dados de movimento do Aft
 main-window-apply-motion-data = Aplicar dados de movimento…
 
 main-window-applies-power-pin-tracking-data = Aplica dados de rastreamento Power-Pin às linhas selecionadas (uma linha por quadro)
-
-main-window-find-fade-1aa64c93 = Encontrar esmaecimento
-
-main-window-track-colour-e0d91193 = Rastrear cor
 
 main-window-reload-video = Recarregar vídeo
 
@@ -581,10 +573,6 @@ main-window-hikarisub-was-not-installed-because = O HikariSub { $arg1 } não foi
 
 main-window-the-package-manager-could-not = O gerenciador de pacotes não conseguiu instalar o HikariSub { $arg1 } (erro { $arg2 }). Arquivo do pacote: { $arg3 }.
 
-main-window-installer = instalador
-
-main-window-portable = portátil
-
 main-window-update-downloaded = Atualização baixada: { $arg1 }
 
 main-window-hikarisub-is-ready-to-install = O HikariSub { $arg1 } está pronto para instalar
@@ -629,8 +617,6 @@ main-window-don-t-ask-again = Não perguntar novamente
 main-window-details = Detalhes
 
 main-window-copy-details = Copiar detalhes
-
-main-window-notices = Avisos
 
 main-window-dismiss = Fechar
 
@@ -821,8 +807,6 @@ main-window-hotkeys-toml = hotkeys.toml: { $arg1 }
 main-window-fix-minor-errors-was-removed = "Corrigir erros menores" foi removido. Suas regras permanecem em { $arg1 }, sem uso.
 
 main-window-times-the-active-line-to = Temporiza a linha ativa para os quadros consecutivos em que um ponto escolhido mantém sua cor
-
-main-window-align-to-video-d03083a1 = Alinhar ao vídeo
 
 main-window-project = Projeto
 

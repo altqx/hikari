@@ -3,13 +3,11 @@ use std::sync::LazyLock;
 
 use gpui::{App, SharedString};
 use hikari_i18n::FluentArgs;
-use hikari_shell::{HotkeyWindow, I18nHandle, Keymap};
+use hikari_shell::I18nHandle;
 use hikari_visual_tools::{
-    Family, GradientRefusal, LineWarning, ToolNotice, ToolOption, ToolOptionKind, ToolValue,
-    family_info, rail_order,
+    Family, GradientRefusal, LineWarning, ToolNotice, ToolOption, rail_order,
 };
 
-/// Returns the Fluent message ID for a visual tool family's short rail label.
 pub const fn family_short_ftl(family: Family) -> &'static str {
     match family {
         Family::Crosshair => "visual-tools-pointer",
@@ -29,7 +27,6 @@ pub const fn family_short_ftl(family: Family) -> &'static str {
     }
 }
 
-/// Returns the Fluent message ID for a visual tool family's tooltip title.
 pub const fn family_tooltip_ftl(family: Family) -> &'static str {
     match family {
         Family::Crosshair => "hotkeys-position-pointer",
@@ -49,7 +46,6 @@ pub const fn family_tooltip_ftl(family: Family) -> &'static str {
     }
 }
 
-/// Returns the Fluent message ID for a visual tool family's one-line usage hint.
 pub const fn family_hint_ftl(family: Family) -> &'static str {
     match family {
         Family::Crosshair => "visual-tools-point-at-the-picture-to",
@@ -69,7 +65,6 @@ pub const fn family_hint_ftl(family: Family) -> &'static str {
     }
 }
 
-/// Translates a Fluent message ID using the global [`I18nHandle`] when installed.
 pub fn translate(cx: &App, ftl_id: &'static str) -> SharedString {
     if let Some(i18n) = cx.try_global::<I18nHandle>() {
         SharedString::from(i18n.0.read(cx).get(ftl_id).into_owned())
@@ -98,16 +93,6 @@ fn translate_texts(cx: &App, ftl_id: &'static str, texts: &[(&'static str, &str)
         args.set(name, text);
     }
     i18n.0.read(cx).format(ftl_id, &args)
-}
-
-/// Formats the rail tooltip for `family`, appending the active video-scope hotkey when bound.
-pub fn family_tooltip(family: Family, keymap: &Keymap, cx: &App) -> String {
-    let name = translate(cx, family_tooltip_ftl(family));
-    let symbol = family_info(family).hotkey;
-    match keymap.shortcut_for(symbol, Some(HotkeyWindow::Video)) {
-        Some(accel) if !accel.is_empty() => format!("{name} ({accel})"),
-        _ => name.to_string(),
-    }
 }
 
 /// Translates a semantic option `tooltip_key` from `hikari-visual-tools` via `hikari-i18n`.
@@ -162,7 +147,6 @@ fn tool_text(english: &str, cx: &App) -> String {
     translated.unwrap_or_else(|| english.to_owned())
 }
 
-/// Translates an inspector group name via `hikari-i18n`.
 pub fn group_label_text(group: &str, cx: &App) -> String {
     tool_text(group, cx)
 }
@@ -208,7 +192,6 @@ pub fn family_hint(family: Family, options: &[ToolOption], cx: &App) -> String {
     }
 }
 
-/// Translates a [`LineWarning`] into localized user text, returning `None` for [`LineWarning::None`].
 pub fn warning_text(warning: LineWarning, cx: &App) -> Option<String> {
     match warning {
         LineWarning::None => None,
@@ -221,7 +204,6 @@ pub fn warning_text(warning: LineWarning, cx: &App) -> Option<String> {
     }
 }
 
-/// Translates a [`ToolNotice`] into localized user text.
 pub fn notice_text(notice: &ToolNotice, cx: &App) -> String {
     match notice {
         ToolNotice::MoveNeedsLaterFrame => {
@@ -246,7 +228,6 @@ pub fn notice_text(notice: &ToolNotice, cx: &App) -> String {
             "visual-tools-cannot-assign-style-to-tag",
             &[("tag", tag.as_str()), ("value", value.as_str())],
         ),
-        ToolNotice::BadRange => translate(cx, "visual-tools-bad-range").to_string(),
         ToolNotice::GradientProblem(p) => {
             translate(cx, hikari_visual_tools::gradient_problem_id(*p)).to_string()
         }
@@ -264,32 +245,9 @@ pub fn notice_text(notice: &ToolNotice, cx: &App) -> String {
     }
 }
 
-/// Localized badge text describing how many lines are picked (`0` = active line).
-pub fn batch_target_text(count: usize, cx: &App) -> String {
-    match count {
-        0 => translate(cx, "visual-tools-changes-the-active-line").to_string(),
-        1 => translate(cx, "visual-tools-1-line").to_string(),
-        n => translate_count(cx, "visual-tools-lines-bd39ba7f", n),
-    }
-}
-
-/// Localized tooltip for the batch-pick toggle button.
-pub fn batch_pick_tooltip(count: usize, cx: &App) -> String {
-    match count {
-        0 => translate(cx, "visual-tools-pick-selected-lines-the-tools").to_string(),
-        1 => translate(cx, "visual-tools-pick-selected-lines-1-line").to_string(),
-        n => translate_count(cx, "visual-tools-pick-selected-lines-lines-picked", n),
-    }
-}
-
 /// Computed docked rail geometry deciding which tools appear inline and which fold under "More tools".
 #[derive(Clone, Debug, PartialEq)]
 pub struct VisualToolRailLayout {
-    pub rail_width: f32,
-    pub rail_height: f32,
-    pub button_size: f32,
-    pub spacing: f32,
-    pub overflows: bool,
     pub more_visible: bool,
     pub visible_families: Vec<Family>,
     pub folded_families: Vec<Family>,
@@ -311,11 +269,6 @@ impl VisualToolRailLayout {
 
         if inner + 0.5 >= full_need {
             return Self {
-                rail_width: Self::RAIL_WIDTH,
-                rail_height: available_height,
-                button_size: Self::BUTTON_SIZE,
-                spacing: Self::SPACING,
-                overflows: false,
                 more_visible: false,
                 visible_families: order.to_vec(),
                 folded_families: Vec::new(),
@@ -337,222 +290,9 @@ impl VisualToolRailLayout {
             .collect();
 
         Self {
-            rail_width: Self::RAIL_WIDTH,
-            rail_height: available_height,
-            button_size: Self::BUTTON_SIZE,
-            spacing: Self::SPACING,
-            overflows: true,
             more_visible: true,
             visible_families: visible,
             folded_families: folded,
         }
-    }
-
-    /// Returns true if every visible button and the overflow trigger fit strictly inside `rail_height`.
-    pub fn all_buttons_fit(&self) -> bool {
-        let count = self.visible_families.len() + usize::from(self.more_visible);
-        if count == 0 {
-            return true;
-        }
-        let used = 2.0 * Self::PADDING
-            + count as f32 * self.button_size
-            + (count - 1) as f32 * self.spacing;
-        used <= self.rail_height + 0.5
-    }
-}
-
-/// One grouped segment of options or values inside the single-line visual inspector bar.
-#[derive(Clone, Debug, PartialEq)]
-pub struct InspectorSegment {
-    pub group: String,
-    pub label: String,
-    pub option_names: Vec<String>,
-    pub value_names: Vec<String>,
-    pub width: f32,
-}
-
-/// Single-line inspector bar layout with deterministic overflow into the "More options" popover.
-#[derive(Clone, Debug, PartialEq)]
-pub struct VisualInspectorLayout {
-    pub line_height: f32,
-    pub bar_visible: bool,
-    pub pointer_readout_visible: bool,
-    pub groups_room: f32,
-    pub fit_count: usize,
-    pub visible_segments: Vec<InspectorSegment>,
-    pub folded_segments: Vec<InspectorSegment>,
-    pub more_visible: bool,
-    pub guide_in_row: bool,
-    pub more_guide_visible: bool,
-}
-
-impl VisualInspectorLayout {
-    pub const LINE_HEIGHT: f32 = 28.0;
-    const MORE_WIDTH: f32 = 28.0;
-    const GUIDE_WIDTH: f32 = 28.0;
-    const SEGMENT_GAP: f32 = 8.0;
-    const PADDING: f32 = 8.0;
-
-    fn estimate_option_width(opt: &ToolOption) -> f32 {
-        match opt.kind {
-            ToolOptionKind::Toggle | ToolOptionKind::Switch => 26.0,
-            ToolOptionKind::Action => 68.0,
-            ToolOptionKind::Choice => {
-                let text_len = opt
-                    .choices
-                    .get(opt.index.max(0) as usize)
-                    .map(|s| s.chars().count())
-                    .unwrap_or(6);
-                (text_len as f32 * 7.0 + 28.0).clamp(64.0, 150.0)
-            }
-        }
-    }
-
-    fn estimate_value_width(val: &ToolValue) -> f32 {
-        let label_w = val.label.chars().count() as f32 * 7.0;
-        let text_w = (val.text.chars().count().max(4) as f32) * 7.0 + 18.0;
-        label_w + text_w + 10.0
-    }
-
-    /// Builds ordered segments from a tool's options and values, then packs as many as fit on one line.
-    pub fn compute(
-        family: Family,
-        options: &[ToolOption],
-        values: &[ToolValue],
-        available_width: f32,
-        cx: &App,
-    ) -> Self {
-        if family == Family::Crosshair {
-            return Self {
-                line_height: Self::LINE_HEIGHT,
-                bar_visible: false,
-                pointer_readout_visible: true,
-                groups_room: 0.0,
-                fit_count: 0,
-                visible_segments: Vec::new(),
-                folded_segments: Vec::new(),
-                more_visible: false,
-                guide_in_row: false,
-                more_guide_visible: false,
-            };
-        }
-
-        let mut segments: Vec<InspectorSegment> = Vec::new();
-        let push_option = |segments: &mut Vec<InspectorSegment>, opt: &ToolOption| {
-            let w = Self::estimate_option_width(opt);
-            if let Some(last) = segments.last_mut()
-                && last.group == opt.group
-                && last.value_names.is_empty()
-            {
-                last.option_names.push(opt.name.clone());
-                last.width += w + 4.0;
-            } else {
-                let label = group_label_text(&opt.group, cx);
-                let label_w = if label.is_empty() {
-                    0.0
-                } else {
-                    label.chars().count() as f32 * 6.5 + 8.0
-                };
-                segments.push(InspectorSegment {
-                    group: opt.group.clone(),
-                    label,
-                    option_names: vec![opt.name.clone()],
-                    value_names: Vec::new(),
-                    width: label_w + w,
-                });
-            }
-        };
-
-        for opt in options.iter().filter(|o| !o.after_values) {
-            push_option(&mut segments, opt);
-        }
-        for val in values {
-            let w = Self::estimate_value_width(val);
-            if let Some(last) = segments.last_mut()
-                && last.group == val.group
-                && last.option_names.is_empty()
-            {
-                last.value_names.push(val.name.clone());
-                last.width += w + 4.0;
-            } else {
-                let label = group_label_text(&val.group, cx);
-                let label_w = if label.is_empty() {
-                    0.0
-                } else {
-                    label.chars().count() as f32 * 6.5 + 8.0
-                };
-                segments.push(InspectorSegment {
-                    group: val.group.clone(),
-                    label,
-                    option_names: Vec::new(),
-                    value_names: vec![val.name.clone()],
-                    width: label_w + w,
-                });
-            }
-        }
-        for opt in options.iter().filter(|o| o.after_values) {
-            push_option(&mut segments, opt);
-        }
-
-        let inner = (available_width - 2.0 * Self::PADDING).max(0.0);
-        let total_segments_w: f32 = segments.iter().map(|s| s.width).sum::<f32>()
-            + segments.len().saturating_sub(1) as f32 * Self::SEGMENT_GAP;
-
-        if total_segments_w + Self::GUIDE_WIDTH + Self::SEGMENT_GAP <= inner + 0.5 {
-            let fit_count = segments.len();
-            return Self {
-                line_height: Self::LINE_HEIGHT,
-                bar_visible: true,
-                pointer_readout_visible: false,
-                groups_room: (inner - Self::GUIDE_WIDTH - Self::SEGMENT_GAP).max(0.0),
-                fit_count,
-                visible_segments: segments,
-                folded_segments: Vec::new(),
-                more_visible: false,
-                guide_in_row: true,
-                more_guide_visible: false,
-            };
-        }
-
-        let groups_room = (inner - Self::MORE_WIDTH - Self::SEGMENT_GAP).max(0.0);
-        let mut used = 0.0f32;
-        let mut fit_count = 0usize;
-        for seg in &segments {
-            let add = if fit_count == 0 {
-                seg.width
-            } else {
-                Self::SEGMENT_GAP + seg.width
-            };
-            if used + add <= groups_room + 0.5 {
-                used += add;
-                fit_count += 1;
-            } else {
-                break;
-            }
-        }
-
-        let folded_segments = segments.split_off(fit_count);
-        Self {
-            line_height: Self::LINE_HEIGHT,
-            bar_visible: true,
-            pointer_readout_visible: false,
-            groups_room,
-            fit_count,
-            visible_segments: segments,
-            folded_segments,
-            more_visible: true,
-            guide_in_row: false,
-            more_guide_visible: true,
-        }
-    }
-
-    /// Returns true if all visible segments fit within `groups_room` on a single horizontal line.
-    pub fn fits_one_line(&self) -> bool {
-        if self.visible_segments.is_empty() {
-            return true;
-        }
-        let used: f32 = self.visible_segments.iter().map(|s| s.width).sum::<f32>()
-            + self.visible_segments.len().saturating_sub(1) as f32 * Self::SEGMENT_GAP;
-        used <= self.groups_room + 0.5
     }
 }

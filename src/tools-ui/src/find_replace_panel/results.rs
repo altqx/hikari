@@ -47,7 +47,6 @@ fn count_text(i18n: &I18n, key: &str, count: usize) -> String {
     i18n.format(key, &args)
 }
 
-/// "5 matches in 3 lines", or "in 2 files" when the matches are in files.
 fn summary(results: &[FindResult], i18n: &I18n) -> String {
     let mut groups = 0;
     let mut lines = HashSet::new();
@@ -73,7 +72,6 @@ fn summary(results: &[FindResult], i18n: &I18n) -> String {
     i18n.format(key, &args)
 }
 
-/// The text before the match, the match and the text after it.
 fn split_at_match(result: &FindResult) -> [String; 3] {
     let length = result.text.len();
     let start = result.start.min(length);
@@ -99,7 +97,6 @@ impl FindReplacePanelView {
             .count()
     }
 
-    /// How many files the results are in, or `None` when they are in open documents.
     pub(super) fn files_in_results(&self) -> Option<usize> {
         let results = self.engine.results();
         let in_files = results

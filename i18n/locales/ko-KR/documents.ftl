@@ -122,8 +122,6 @@ documents-could-not-import-line-nothing = { $arg1 }({ $arg2 }번 줄)을(를) �
 
 documents-could-not-import-nothing-was = { $arg1 }(을)를 가져오지 못했습니다: { $arg2 }.
 
-documents-choose-where-to-save-the = 새 자막을 저장할 위치를 선택하십시오.
-
 documents-the-file-is-not-text-9da21eb4 = 선택한 인코딩으로는 올바른 텍스트 파일이 아닙니다. 아무것도 변경되지 않았습니다.
 
 documents-the-frame-rate-in-settings = 설정 › 변환의 프레임 속도가 올바르지 않습니다. 수정한 뒤 다시 저장하십시오.
@@ -326,8 +324,6 @@ documents-last-line-lasts-s = 마지막 줄 길이 (초)
 documents-choose-another-file = 다른 파일 선택…
 
 documents-import = 가져오기
-
-documents-text = { $arg1 } ({ $arg2 })
 
 documents-could-not-be-saved-4243307c = { $arg1 }(을)를 저장하지 못했습니다: { $arg2 }
 

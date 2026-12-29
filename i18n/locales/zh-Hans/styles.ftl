@@ -78,15 +78,11 @@ styles-the-style-is-gone = 该样式已不存在。
 
 styles-apply-the-changes-to = 将更改应用到“{ $arg1 }”？
 
-styles-the-catalogue-is-shown-now = 当前查看的是样式库“{ $arg1 }”；更改将应用到“{ $arg2 }”。
-
 styles-discard = 放弃
 
 styles-apply-the-changes-to-the = 将更改应用到已选的 { $count } 个样式？
 
 styles-no-unused-styles = 没有未使用的样式
-
-styles-deleted-1-unused-style = 已删除 1 个未使用的样式
 
 styles-deleted-unused-styles = 已删除 { $count } 个未使用的样式
 
@@ -180,17 +176,7 @@ styles-filter-styles = 筛选样式
 
 styles-catalogue = 样式库
 
-styles-hidden-by-the-project-s-145959e1 = { $arg1 }，已被项目副本覆盖隐藏
-
-styles-hidden-by-the-project-s-3d969639 = 已被项目副本覆盖隐藏
-
-styles-this-project = 当前项目
-
 styles-from-plugins = 来自插件
-
-styles-copy-to-project = 复制到项目
-
-styles-move-to-project = 移动到项目
 
 styles-hidden-by-the-project-s-3e498633 = 已被项目副本覆盖隐藏。复制到项目中即可在项目内使用。
 
@@ -276,13 +262,7 @@ styles-copy-to-catalogue = 复制到样式库
 
 styles-copy-to-this-file = 复制到此文件
 
-styles-yours = 个人
-
 styles-new-catalogue = 新建样式库
-
-styles-copy-to-yours = 复制到个人
-
-styles-move-to-yours = 移动到个人
 
 styles-finding-fonts = 正在查找字体
 
@@ -316,10 +296,6 @@ styles-scale-x = X 轴缩放
 
 styles-scale-y = Y 轴缩放
 
-styles-border-width = 边框宽度
-
-styles-shadow-distance = 阴影距离
-
 styles-angle-872de9d9 = 角度
 
 styles-spacing-103be71b = 字间距
@@ -327,8 +303,6 @@ styles-spacing-103be71b = 字间距
 styles-border-type = 边框类型
 
 styles-alignment-bf989589 = 对齐
-
-styles-alignment-4bd75245 = 对齐 { $arg1 }
 
 styles-top-left = 左上
 
@@ -365,15 +339,9 @@ styles-text = { $arg1 }（{ $arg2 }）
 
 styles-copy-of = { $arg1 } 的副本
 
-styles-the-document-has-no-styles = 当前文档没有可编辑的样式。
-
-styles-the-catalogue-no-longer-exists = 样式库“{ $arg1 }”已不存在。
-
 styles-could-not-save-the-catalogue = 无法保存样式库“{ $arg1 }”。
 
 styles-could-not-delete-the-catalogue = 无法删除样式库“{ $arg1 }”。
-
-styles-the-project-s-copy-hides = 已被项目副本覆盖隐藏。复制后即可编辑。
 
 styles-style-named-already-exists = 名为“{ $arg1 }”的样式已存在。
 
@@ -386,8 +354,6 @@ styles-styles-used-styles-deleted =
     { $arg2 }
 
 styles-line = 第 { $arg1 } 行 · { $arg2 }
-
-styles-styles-aae0192b = 样式
 
 styles-delete-unused-styles = 删除未使用的样式
 

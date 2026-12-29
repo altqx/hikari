@@ -182,6 +182,4 @@ reports-always-send-crash-reports-is-ed07951a = "Sempre enviar relatórios de fa
 
 reports-always-send-crash-reports-is-4d175a72 = "Sempre enviar relatórios de falha" está ativado. Isto é o que foi enviado.
 
-reports-just-now = agora mesmo
-
 reports-crash-monitor-did-not-start = Não foi possível iniciar o monitor de falhas: { $reason }. Se o HikariSub falhar durante esta sessão, nenhum relatório de falha poderá ser salvo.

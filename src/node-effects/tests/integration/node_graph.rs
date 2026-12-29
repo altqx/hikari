@@ -7,7 +7,7 @@ use hikari_node_effects::{
     GraphFrame, GraphLineRef, GraphNode, GraphProblem, NODE_GRAPH_FOLDER, NodeGraph,
     NodeGraphLibrary, PortType, field_spec, graph_json, graph_line, graph_name_of, graph_text,
     is_graph_name, line_ref, node_catalogue, node_fields_schema, node_graph_presets, parse_graph,
-    plugin_graph_problem, project_node_graph_folder, resolve_line_refs, validate_graph,
+    project_node_graph_folder, resolve_line_refs, validate_graph,
 };
 use hikari_subtitle::{DocumentTime, Line, LineId};
 
@@ -370,16 +370,6 @@ fn renames_and_moves_graphs_between_tiers() {
     assert!(!yours.move_to("bounce", &project, false));
     assert!(yours.contains("bounce"));
     let _ = fs::remove_dir_all(&root);
-}
-
-#[test]
-fn a_plugins_graph_file_reads_as_the_library_reads_one() {
-    let valid = graph_json(&graph_of(preset_json("01-classic-fill.ass"))).to_string();
-    assert_eq!(plugin_graph_problem(valid.as_bytes()), None);
-    assert_eq!(
-        plugin_graph_problem(b"[]").as_deref(),
-        Some("isn\u{2019}t a node-effect graph: the graph is not a JSON object")
-    );
 }
 
 #[test]

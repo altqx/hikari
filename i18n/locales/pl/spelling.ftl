@@ -173,8 +173,6 @@ spelling-failed-to-initialise-the-spellchecker = Nie udało się zainicjować sp
 # A dictionary's language and region code, as in English (US).
 spelling-text-57cffe9a = { $arg1 } ({ $arg2 })
 
-spelling-the-edited-line-cannot-be = Nie udało się zastosować zmiany w bieżącej linijce.
-
 spelling-proper-nouns = Nazwy własne
 
 spelling-names-of-places-organisations-and = Nazwy miejsc, organizacji i produktów zachowują standardową wielkość liter.

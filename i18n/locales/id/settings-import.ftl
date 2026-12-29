@@ -112,8 +112,6 @@ settings-import-import-setting-s = Impor { $count } pengaturan
 
 settings-import-close = Tutup
 
-settings-import-to-import-of-changes-unchanged = { $arg1 } akan diimpor dari { $arg2 } perubahan, { $arg3 } tidak berubah, { $arg4 } belum terpecahkan, { $arg5 } dikecualikan, { $arg6 } dihentikan
-
 settings-import-nothing-to-import-was-found = Tidak ditemukan pengaturan untuk diimpor. Pilih folder lain.
 
 settings-import-holds-no-legacy-settings-no = Tidak ditemukan pengaturan versi lama di { $arg1 } (folder "Config" atau "Dictionary" tidak ada).

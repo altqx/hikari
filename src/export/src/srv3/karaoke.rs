@@ -657,23 +657,11 @@ pub fn animator_expand(doc: &AssDocument, original: Line) -> ConvResult<Vec<Line
             .unwrap_or_else(|| last_unpushed.clone().unwrap());
         let start_frame = i64::from(start_time_to_frame(range.start));
         let end_frame = i64::from(end_time_to_frame(range.end));
-        let span = end_frame
-            .checked_add(1)
-            .and_then(|v| v.checked_sub(start_frame))
-            .ok_or_else(|| "Animation frame range overflow.".to_string())?;
-        let sub_step = span % STEP;
-        let last_iteration = end_frame
-            .checked_add(1)
-            .and_then(|v| v.checked_sub(sub_step))
-            .and_then(|v| v.checked_sub(STEP))
-            .ok_or_else(|| "Animation frame range overflow.".to_string())?;
+        let sub_step = (end_frame + 1 - start_frame) % STEP;
+        let last_iteration = end_frame + 1 - sub_step - STEP;
         if last_iteration >= start_frame {
-            let steps = (last_iteration - start_frame) / STEP;
-            let frames_to_emit = usize::try_from(steps)
-                .ok()
-                .and_then(|n| n.checked_add(1))
-                .ok_or_else(|| "Animation exceeds maximum frame count.".to_string())?;
-            if out.len().saturating_add(frames_to_emit) > MAX_ANIMATION_FRAMES {
+            let frames_to_emit = ((last_iteration - start_frame) / STEP) as usize + 1;
+            if out.len() + frames_to_emit > MAX_ANIMATION_FRAMES {
                 return Err("Animation exceeds maximum frame count.".to_string());
             }
         }
@@ -686,19 +674,10 @@ pub fn animator_expand(doc: &AssDocument, original: Line) -> ConvResult<Vec<Line
             .unwrap_or_else(|| doc.default_position(base.anchor_point));
         let mut frame = start_frame;
         while frame <= last_iteration {
-            if out.len() >= MAX_ANIMATION_FRAMES {
-                return Err("Animation exceeds maximum frame count.".to_string());
-            }
-            let frame_i32 =
-                i32::try_from(frame).map_err(|_| "Animation frame range overflow.".to_string())?;
-            let end_step_i32 = frame
-                .checked_add(STEP - 1)
-                .and_then(|v| i32::try_from(v).ok())
-                .ok_or_else(|| "Animation frame range overflow.".to_string())?;
             let mut next_frame = frame_line.clone();
-            next_frame.start = frame_to_start_time(frame_i32);
+            next_frame.start = frame_to_start_time(frame as i32);
             next_frame.end = if frame < last_iteration {
-                frame_to_end_time(end_step_i32)
+                frame_to_end_time((frame + STEP - 1) as i32)
             } else {
                 range.end
             };
@@ -731,9 +710,7 @@ pub fn animator_expand(doc: &AssDocument, original: Line) -> ConvResult<Vec<Line
             frame_line = next_frame.clone();
             out.push(next_frame);
             last_unpushed = None;
-            frame = frame
-                .checked_add(STEP)
-                .ok_or_else(|| "Animation frame range overflow.".to_string())?;
+            frame += STEP;
         }
 
         let inter_start = range.end;

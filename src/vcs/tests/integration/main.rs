@@ -20,7 +20,6 @@ use std::{io::Write as _, process::Stdio};
 
 use hikari_vcs::{GitEngine, find_git_executable};
 
-/// Git that reads no settings of the user or the system.
 pub(crate) fn engine() -> GitEngine {
     let mut engine = GitEngine::new();
     let nowhere = Path::new(env!("CARGO_TARGET_TMPDIR")).join("no-git-settings");

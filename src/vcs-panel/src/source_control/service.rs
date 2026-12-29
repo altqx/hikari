@@ -58,7 +58,6 @@ pub struct RunningJob {
     pub doing: &'static str,
     pub progress: Option<GitProgress>,
     started: Option<Instant>,
-    /// The open documents whose files the job removed.
     removed: Arc<Mutex<Vec<DocumentId>>>,
 }
 
@@ -73,13 +72,9 @@ pub struct Repository {
     pub is_unwatched: bool,
     /// The commit message being written.
     pub message: String,
-    /// The AI at work on the message.
     writing_message: Option<Task<()>>,
-    /// Something is under way that no other change may cross, such as a commit or a switch.
     pub(super) busy: Arc<AtomicBool>,
-    /// Where it was just published to, which the snapshot may not show yet.
     published_to: Option<String>,
-    /// The branch and texts of a pull request whose push met a conflict.
     pub(super) unsent_request: Option<(String, Draft)>,
     jobs: Vec<RunningJob>,
     session: RepoSession,
@@ -114,15 +109,14 @@ impl Repository {
 
     /// The current branch, unless HEAD is detached.
     pub fn branch(&self) -> Option<&str> {
-        let head = self.snapshot.as_ref()?.status.branch.head.as_deref();
-        head.filter(|head| *head != "(detached)")
+        self.snapshot.as_ref()?.status.branch.head.as_deref()
     }
 
     /// The branch, or the short commit of a detached HEAD.
     pub fn head(&self) -> Option<String> {
         let branch = &self.snapshot.as_ref()?.status.branch;
         match (&branch.head, &branch.oid) {
-            (Some(head), _) if head != "(detached)" => Some(head.clone()),
+            (Some(head), _) => Some(head.clone()),
             (_, Some(commit)) => Some(commit.chars().take(7).collect()),
             _ => None,
         }
@@ -165,28 +159,21 @@ pub struct SourceControl {
     git_place: Option<GitPlace>,
     repositories: Vec<Repository>,
     places: BTreeMap<WindowId, Place>,
-    /// `None` while a folder is being looked up.
     folders: HashMap<PathBuf, Option<KnownFolder>>,
-    /// Wide repositories the user chose to open.
     chosen: HashSet<PathBuf>,
-    /// The commit messages of repositories that aren't open.
     drafts: HashMap<PathBuf, String>,
     is_used: bool,
     finders: Vec<oneshot::Sender<()>>,
-    /// Watches folders without a repository, which `git init` could make one.
     waiting: BTreeMap<PathBuf, Task<()>>,
     _check: Task<()>,
     hosts: Option<Hosts>,
     github_clone: Option<Arc<GitHubCloneClient>>,
     github_account_login: Option<String>,
-    /// The sites where the user answers Git instead of signing in, until HikariSub closes.
     password_sites: HashSet<String>,
-    /// `None` while the user fetches by hand.
     fetching: Option<Task<()>>,
     last_fetch: Option<Instant>,
 }
 
-/// The repository at this path was read again, so its files may have changed.
 pub(super) struct RepositoryChecked(pub PathBuf);
 
 impl EventEmitter<RepositoryChecked> for SourceControl {}
@@ -292,7 +279,6 @@ impl SourceControl {
         Some(&found.folder)
     }
 
-    /// `path`, a real path, as the Project of `window` names it.
     pub(super) fn in_project(&self, window: WindowId, path: &Path) -> Option<PathBuf> {
         let place = self.places.get(&window)?;
         let inside = path.strip_prefix(&place.found.as_ref()?.folder).ok()?;
@@ -625,13 +611,13 @@ impl SourceControl {
             return;
         };
         let Some(project) = place.project.clone().filter(|_| is_ready) else {
-            place.search = Task::ready(());
+            place.search = None;
             place.found = None;
             self.open_and_close_repositories(cx);
             return;
         };
         let searched = cx.background_spawn(async move { Found::read(&engine, &project) });
-        place.search = cx.spawn(async move |this, cx| {
+        place.search = Some(cx.spawn(async move |this, cx| {
             let found = searched.await;
             let _ = this.update(cx, |this, cx| {
                 if let Some(place) = this.places.get_mut(&window) {
@@ -639,7 +625,7 @@ impl SourceControl {
                 }
                 this.open_and_close_repositories(cx);
             });
-        });
+        }));
     }
 
     pub(super) fn is_used(&self) -> bool {
@@ -653,7 +639,6 @@ impl SourceControl {
         }
     }
 
-    /// Resolves once the repositories of all open files and folders are open.
     pub(super) fn find_repositories(&mut self, cx: &mut Context<Self>) -> oneshot::Receiver<()> {
         self.begin_use(cx);
         let (found, finder) = oneshot::channel();

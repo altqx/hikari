@@ -18,10 +18,11 @@ use serde_json::Value;
 
 use super::AgentPanelView;
 use super::clear;
+use super::diff_card::render_word_diff_rows;
 use super::items::{
     CODE_LINES_SHOWN, DIFF_ROWS_SHOWN, TAG_FILES, TAG_LINES, TAG_ROWS, about_rows_view, args1,
     args2, arr, ask_id, ask_summary_of, ask_title_of, b, buttons_row, card_title, code_box_view,
-    count, diff_rows_view, install_trust_of, s, setting_label_of, wrap_label,
+    count, install_trust_of, s, setting_label_of, wrap_label,
 };
 use super::threads::chip;
 use super::timeline::{card, link_button, money_text, str_of, token_text};
@@ -149,10 +150,6 @@ impl ActionDockView {
         self.pending.len()
     }
 
-    pub fn pending_entries(&self) -> &[PendingActionEntry] {
-        &self.pending
-    }
-
     pub fn active_page(&self) -> usize {
         self.active_page
     }
@@ -258,8 +255,6 @@ impl ActionDockView {
         }
     }
 
-    /// Synchronizes pending items from `controller`. Returns `true` if visibility
-    /// or height changed so the host panel can update its layout.
     pub(super) fn sync_from_controller(&mut self, cx: &mut Context<Self>) -> bool {
         let items = self.controller.items();
         let next = collect_pending_actions(&items);
@@ -519,7 +514,7 @@ impl ActionDockView {
                     ))
                     .child(chip_view),
             )
-            .child(diff_rows_view(
+            .child(render_word_diff_rows(
                 self.controller.clone(),
                 index,
                 rows,
@@ -670,7 +665,7 @@ impl ActionDockView {
         }
         if rows.len() > 1 {
             let document = item.get("document").and_then(Value::as_u64);
-            card_view = card_view.child(diff_rows_view(
+            card_view = card_view.child(render_word_diff_rows(
                 self.controller.clone(),
                 index,
                 rows,

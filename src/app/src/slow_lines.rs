@@ -141,7 +141,6 @@ fn show(document: DocumentId, slow: Vec<(HssId, SlowSource)>, cx: &mut App) {
     SlowLinesStore::global(cx).update(cx, |store, cx| store.set(document, slow, cx));
 }
 
-/// What one search needs of the document and its video, as they are now.
 struct Job {
     document: SubtitleDocument,
     revision: u64,
@@ -197,7 +196,6 @@ fn next(document: DocumentId, revision: u64, stop: &Stop, cx: &mut App) -> Next 
     job().map_or(Next::Nothing, |job| Next::Now(Box::new(job)))
 }
 
-/// Measures the document's sources, once its Lines are made and while the video stands still.
 fn search(document: DocumentId, revision: u64, cx: &mut App) {
     end_search(document, cx);
     let stop = Stop::default();
@@ -320,7 +318,6 @@ async fn look_at(
     Ok(())
 }
 
-/// The changes to each block that can make Lines of `source`.
 fn quicker_changes(document: &SubtitleDocument, source: &HssId) -> Vec<(QuickerChange, HssBlock)> {
     let Some(binding) = HssBinding::of(document) else {
         return Vec::new();

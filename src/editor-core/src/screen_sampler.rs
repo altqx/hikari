@@ -1,8 +1,6 @@
 use crate::colour::TagColour;
 
 pub const SAMPLE_GRID_SIZE: usize = 7;
-pub const SAMPLE_MAGNIFICATION: usize = 8;
-pub const REGRAB_INTERVAL_MS: u64 = 50;
 pub const REGRAB_MAX_TRIES: u32 = 40;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -14,44 +12,6 @@ pub struct ScreenPoint {
 impl ScreenPoint {
     pub const fn new(x: i32, y: i32) -> Self {
         Self { x, y }
-    }
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub struct ScreenSize {
-    pub width: i32,
-    pub height: i32,
-}
-
-impl ScreenSize {
-    pub const fn new(width: i32, height: i32) -> Self {
-        Self { width, height }
-    }
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub struct ScreenRect {
-    pub x: i32,
-    pub y: i32,
-    pub width: i32,
-    pub height: i32,
-}
-
-impl ScreenRect {
-    pub const fn new(x: i32, y: i32, width: i32, height: i32) -> Self {
-        Self {
-            x,
-            y,
-            width,
-            height,
-        }
-    }
-
-    pub const fn contains(self, point: ScreenPoint) -> bool {
-        point.x >= self.x
-            && point.x < self.x + self.width
-            && point.y >= self.y
-            && point.y < self.y + self.height
     }
 }
 
@@ -100,25 +60,6 @@ pub fn route_for(
     ScreenSamplerRoute::Unavailable(ScreenSamplerUnavailableReason::NoPortalInWaylandSession)
 }
 
-/// Computes the legacy magnifier window top-left position clamped inside `available`.
-pub fn move_to_pointer_origin(
-    available: ScreenRect,
-    frame_size: ScreenSize,
-    pointer: ScreenPoint,
-) -> ScreenPoint {
-    let nx = (pointer.x - frame_size.width / 2)
-        .min(available.x + available.width - frame_size.width)
-        .max(available.x);
-    let mut ny = pointer.y + 15;
-    if ny + frame_size.height > available.y + available.height {
-        ny = ny - frame_size.height - 30;
-        if ny < available.y {
-            ny = available.y + available.height - frame_size.height;
-        }
-    }
-    ScreenPoint::new(nx, ny)
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PointerEventKind {
     Move,
@@ -136,16 +77,6 @@ pub enum PointerButton {
     Other(u32),
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub struct PointerButtons(pub u32);
-
-impl PointerButtons {
-    pub const NONE: Self = Self(0);
-    pub const LEFT: Self = Self(1);
-    pub const RIGHT: Self = Self(2);
-    pub const MIDDLE: Self = Self(4);
-}
-
 /// The pointer as read from the system, for platforms where a grab reports no events.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PointerSample {
@@ -155,13 +86,6 @@ pub struct PointerSample {
 }
 
 impl PointerSample {
-    pub fn buttons(self) -> PointerButtons {
-        let held = |down, bit: PointerButtons| if down { bit.0 } else { 0 };
-        PointerButtons(
-            held(self.left, PointerButtons::LEFT) | held(self.right, PointerButtons::RIGHT),
-        )
-    }
-
     pub fn changes_since(self, before: Self) -> Vec<(PointerEventKind, PointerButton)> {
         let mut changes = Vec::new();
         if self.position != before.position {
@@ -179,15 +103,6 @@ impl PointerSample {
         }
         changes
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PointerEvent {
-    pub kind: PointerEventKind,
-    pub global: ScreenPoint,
-    pub button: PointerButton,
-    pub buttons: PointerButtons,
-    pub inside: bool,
 }
 
 /// Failure reported by [`ScreenSamplerState::pick_from_portal`] or portal completion.
@@ -228,8 +143,6 @@ pub trait ScreenSamplerBackend {
         &self,
         global: ScreenPoint,
     ) -> [[TagColour; SAMPLE_GRID_SIZE]; SAMPLE_GRID_SIZE];
-    fn available_geometry_at(&self, global: ScreenPoint) -> ScreenRect;
-    fn cursor_position(&self) -> ScreenPoint;
     fn set_pointer_grab(&mut self, grab: bool) -> bool;
     fn start_portal_pick(&mut self) -> Result<(), String>;
     fn poll_portal_pick(&mut self) -> Option<PortalPickResult> {
@@ -246,15 +159,10 @@ pub trait ScreenSamplerBackend {
 #[derive(Debug, Clone, Default)]
 pub struct ScreenSamplerState {
     route: Option<ScreenSamplerRoute>,
-    route_generation: u64,
     tracking: bool,
-    window_exposed: bool,
-    window_geometry: ScreenRect,
-    pass_inside: bool,
     holds_pointer: bool,
     regrabbing: bool,
     regrab_tries: u32,
-    dropper_cursor: bool,
     portal_busy: bool,
 }
 
@@ -281,11 +189,6 @@ impl ScreenSamplerState {
 
     pub fn set_route(&mut self, route: ScreenSamplerRoute) {
         self.route = Some(route);
-        self.route_generation += 1;
-    }
-
-    pub fn route_generation(&self) -> u64 {
-        self.route_generation
     }
 
     pub fn available(&mut self, backend: &dyn ScreenSamplerBackend) -> bool {
@@ -301,18 +204,6 @@ impl ScreenSamplerState {
 
     pub fn tracking(&self) -> bool {
         self.tracking
-    }
-
-    pub fn holds_pointer(&self) -> bool {
-        self.holds_pointer
-    }
-
-    pub fn regrabbing(&self) -> bool {
-        self.regrabbing
-    }
-
-    pub fn dropper_cursor(&self) -> bool {
-        self.dropper_cursor
     }
 
     pub fn portal_busy(&self) -> bool {
@@ -406,25 +297,13 @@ impl ScreenSamplerState {
         on_event(PortalEvent::BusyChanged(false));
     }
 
-    pub fn start_tracking(
-        &mut self,
-        backend: &mut dyn ScreenSamplerBackend,
-        window_geometry: ScreenRect,
-        exposed: bool,
-        pass_inside: bool,
-    ) -> bool {
+    pub fn start_tracking(&mut self, backend: &mut dyn ScreenSamplerBackend) {
         self.stop_tracking(backend);
         self.tracking = true;
-        self.window_geometry = window_geometry;
-        self.window_exposed = exposed;
-        self.pass_inside = pass_inside;
         self.holds_pointer = false;
         self.regrabbing = false;
         self.regrab_tries = 0;
-        self.take_pointer(backend, false);
-        let cursor = backend.cursor_position();
-        self.dropper_cursor = !pass_inside || !window_geometry.contains(cursor);
-        true
+        self.take_pointer(backend);
     }
 
     pub fn stop_tracking(&mut self, backend: &mut dyn ScreenSamplerBackend) {
@@ -435,90 +314,22 @@ impl ScreenSamplerState {
         backend.set_pointer_grab(false);
         self.holds_pointer = false;
         self.tracking = false;
-        self.dropper_cursor = false;
     }
-
-    pub fn on_window_exposed(
-        &mut self,
-        backend: &mut dyn ScreenSamplerBackend,
-        geometry: ScreenRect,
-    ) {
-        self.window_geometry = geometry;
-        self.window_exposed = true;
-        if self.tracking {
-            self.take_pointer(backend, true);
-        }
-    }
-
-    pub fn on_window_activated(&mut self, backend: &mut dyn ScreenSamplerBackend) {
-        if self.tracking {
-            self.take_pointer(backend, true);
-        }
-    }
-
-    pub fn on_window_leave(&mut self, backend: &mut dyn ScreenSamplerBackend) {
-        if !self.tracking {
-            return;
-        }
-        if !self.window_geometry.contains(backend.cursor_position()) {
-            self.take_pointer(backend, true);
-        }
-    }
-
-    pub fn on_window_enter(&mut self) {}
 
     /// Advances the pointer regrab retry loop; stops retrying after [`REGRAB_MAX_TRIES`].
     pub fn on_regrab_tick(&mut self, backend: &mut dyn ScreenSamplerBackend) {
         if !self.regrabbing {
             return;
         }
-        if !self.tracking || !self.window_exposed {
-            self.regrabbing = false;
-            return;
-        }
         self.regrab_tries += 1;
-        self.take_pointer(backend, false);
+        self.take_pointer(backend);
         if self.regrab_tries >= REGRAB_MAX_TRIES {
             self.regrabbing = false;
         }
     }
 
-    /// Processes a pointer event while tracking; returns `(Option<PointerEvent>, consumed)`.
-    pub fn on_pointer_event(
-        &mut self,
-        kind: PointerEventKind,
-        local: ScreenPoint,
-        button: PointerButton,
-        buttons: PointerButtons,
-    ) -> (Option<PointerEvent>, bool) {
-        if !self.tracking {
-            return (None, false);
-        }
-        let local_rect = ScreenRect::new(
-            0,
-            0,
-            self.window_geometry.width,
-            self.window_geometry.height,
-        );
-        let inside = local_rect.contains(local);
-        let global = ScreenPoint::new(
-            self.window_geometry.x + local.x,
-            self.window_geometry.y + local.y,
-        );
-        self.dropper_cursor = !self.pass_inside || !inside;
-        let event = PointerEvent {
-            kind,
-            global,
-            button,
-            buttons,
-            inside,
-        };
-        let consumed = !(self.pass_inside && inside);
-        (Some(event), consumed)
-    }
-
-    fn take_pointer(&mut self, backend: &mut dyn ScreenSamplerBackend, again: bool) {
-        if !self.tracking || !self.window_exposed || (self.holds_pointer && !again) {
+    fn take_pointer(&mut self, backend: &mut dyn ScreenSamplerBackend) {
+        if !self.tracking || self.holds_pointer {
             return;
         }
         self.holds_pointer = backend.set_pointer_grab(true);

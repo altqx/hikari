@@ -52,8 +52,6 @@ video-pause = Pausar
 
 video-play = Reproduzir
 
-video-play-line = Reproduzir linha
-
 video-play-the-current-line = Reproduzir a linha atual
 
 video-stop = Parar
@@ -77,8 +75,6 @@ video-all-files = Todos os arquivos (*)
 video-frame-e9268061 = quadro { $arg1 } / { $arg2 }
 
 video-video-f9356318 = Vídeo ({ $arg1 })
-
-video-keyframes-file-txt-pass-stats = Arquivo de quadros-chave (*.txt *.pass *.stats *.log)
 
 video-the-file-could-not-be = não foi possível ler o arquivo
 
@@ -155,8 +151,6 @@ video-zoom-level = Nível de zoom
 
 video-unload-video = Fechar vídeo
 
-video-filters = Filtros
-
 video-move-video-to-the-selected = Mover vídeo para a linha selecionada
 
 video-after-moving-play = Após mover, reproduzir
@@ -200,8 +194,6 @@ video-seek-bar = Barra de busca
 
 # The full screen strip when no Line is at the current time
 video-no-line-at-this-time = Nenhuma linha neste instante
-
-video-video-time = Tempo do vídeo, { $arg1 }
 
 video-leave-full-screen = Sair da tela cheia
 
@@ -273,8 +265,6 @@ video-cancel = Cancelar
 
 video-volume = Volume
 
-video-cannot-change-ycbcr-matrix = Não é possível alterar a matriz YCbCr
-
 video-invalid-keyframes-format = Formato inválido de quadros-chave
 
 video-indexing-error-occurred = Erro de indexação: { $arg1 }
@@ -294,15 +284,9 @@ video-invalid-fps-value = Valor de FPS inválido.
 
 video-no-video-open = Nenhum vídeo aberto
 
-video-opening-dummy-video = Abrindo vídeo fictício…
-
 video-indexing = Indexando { $arg1 }…
 
 video-video-unavailable = Vídeo indisponível: { $arg1 }
-
-video-frame-of-9ef0ff38 = Quadro { $arg1 } de { $arg2 }
-
-video-frame-of-f6f62625 = Quadro { $arg1 } de { $arg2 } · { $arg3 }
 
 video-none = Nenhum
 
@@ -331,10 +315,6 @@ video-frames =
 video-unknown = Desconhecido
 
 video-rgb-bit = RGB, { $arg1 } bits
-
-video-greyscale-bit = Tons de cinza, { $arg1 } bits
-
-video-yuv-bit-18df449a = YUV, { $arg1 } bits
 
 video-yuv-bit-572a8a9f = YUV { $arg1 }, { $arg2 } bits
 

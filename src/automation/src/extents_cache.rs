@@ -1,4 +1,4 @@
-pub use hikari_seams::{TextExtents, TextMeasurePort as SeamTextMeasurePort, TextMeasureStyle};
+pub use hikari_seams::TextExtents;
 use std::collections::{HashMap, HashSet};
 
 /// Text measurement keyed by raw positional ASS v4+ style fields (Name first), as `aegisub.text_extents` passes them.
@@ -7,40 +7,6 @@ pub trait TextMeasurePort {
 
     fn measure_many(&mut self, style: &[String], texts: &[String]) -> Vec<Option<TextExtents>> {
         texts.iter().map(|text| self.measure(style, text)).collect()
-    }
-}
-
-/// Parses positional ASS v4+ style fields (Name, Fontname, Fontsize, ..., Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, ..., Encoding) into a `hikari_seams::TextMeasureStyle`.
-pub fn parse_text_measure_style(fields: &[String]) -> TextMeasureStyle {
-    TextMeasureStyle::from_ass_style_fields(fields)
-}
-
-/// Adapts a workspace `hikari_seams::TextMeasurePort` (L0 seam implemented by B7) to ASS-style-field measurement.
-pub struct SeamTextMeasureAdapter<'a, P: SeamTextMeasurePort + ?Sized> {
-    port: &'a P,
-    scratch: Vec<Option<TextExtents>>,
-}
-
-impl<'a, P: SeamTextMeasurePort + ?Sized> SeamTextMeasureAdapter<'a, P> {
-    pub fn new(port: &'a P) -> Self {
-        Self {
-            port,
-            scratch: Vec::new(),
-        }
-    }
-}
-
-impl<P: SeamTextMeasurePort + ?Sized> TextMeasurePort for SeamTextMeasureAdapter<'_, P> {
-    fn measure(&mut self, style: &[String], text: &str) -> Option<TextExtents> {
-        let parsed = parse_text_measure_style(style);
-        self.port.measure(&parsed, text)
-    }
-
-    fn measure_many(&mut self, style: &[String], texts: &[String]) -> Vec<Option<TextExtents>> {
-        let parsed = parse_text_measure_style(style);
-        let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
-        self.port.measure_many(&parsed, &refs, &mut self.scratch);
-        self.scratch.clone()
     }
 }
 
@@ -124,71 +90,5 @@ impl<'a, M: TextMeasurePort + ?Sized> ExtentsCache<'a, M> {
             });
         }
         out
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    struct StubSeamPort;
-
-    impl SeamTextMeasurePort for StubSeamPort {
-        fn measure(&self, style: &TextMeasureStyle, text: &str) -> Option<TextExtents> {
-            Some(TextExtents {
-                width: text.len() as f64 * style.font_size,
-                height: style.font_size,
-                descent: 2.0,
-                ext_lead: 1.0,
-            })
-        }
-    }
-
-    #[test]
-    fn seam_adapter_parses_ass_style_fields_and_batches() {
-        let fields: Vec<String> = [
-            "Default",
-            "Noto Sans",
-            "24",
-            "",
-            "",
-            "",
-            "",
-            "-1",
-            "1",
-            "0",
-            "0",
-            "110",
-            "95",
-            "1.5",
-            "0",
-            "1",
-            "2",
-            "2",
-            "2",
-            "10",
-            "10",
-            "10",
-            "128",
-        ]
-        .into_iter()
-        .map(ToOwned::to_owned)
-        .collect();
-        let parsed = parse_text_measure_style(&fields);
-        assert_eq!(parsed.font_family, "Noto Sans");
-        assert_eq!(parsed.font_size, 24.0);
-        assert!(parsed.bold);
-        assert!(parsed.italic);
-        assert!(!parsed.underline);
-        assert_eq!(parsed.scale_x, 110.0);
-        assert_eq!(parsed.scale_y, 95.0);
-        assert_eq!(parsed.spacing, 1.5);
-        assert_eq!(parsed.encoding, 128);
-
-        let seam = StubSeamPort;
-        let mut adapter = SeamTextMeasureAdapter::new(&seam);
-        let many = adapter.measure_many(&fields, &["hi".into(), "world".into()]);
-        assert_eq!(many[0].unwrap().width, 48.0);
-        assert_eq!(many[1].unwrap().width, 120.0);
     }
 }

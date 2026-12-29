@@ -1,23 +1,4 @@
-use std::sync::Arc;
-
-use crate::display_audio::DisplayAudio;
 use crate::view::AudioView;
-
-pub trait AudioPlayerPort {
-    fn play(&mut self, start: i64, count: i64);
-    fn stop(&mut self);
-    fn playing(&self) -> bool;
-    fn position(&self) -> i64;
-    fn start_position(&self) -> i64;
-    fn end_position(&self) -> i64;
-    fn set_end_position(&mut self, end: i64);
-    fn set_volume(&mut self, volume: f64);
-    fn set_speed(&mut self, _speed: f64) {}
-    fn play_clip(&mut self, _clip: Arc<DisplayAudio>) -> bool {
-        false
-    }
-    fn close(&mut self) {}
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayMode {
@@ -117,147 +98,8 @@ pub fn legacy_play_range(
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Redraw {
-    None,
-    Cursor,
-    Image,
-}
-
 pub const STOP_AFTER_END_SAMPLES: i64 = 8192;
-
-pub struct AudioPlayback<P: AudioPlayerPort> {
-    player: P,
-    to_end: bool,
-    last_position_ms: i32,
-    last_end_ms: i32,
-    timer: bool,
-    paint: bool,
-    x: f32,
-}
-
-impl<P: AudioPlayerPort> AudioPlayback<P> {
-    pub const EDGE: i32 = 50;
-
-    pub fn new(player: P) -> Self {
-        Self {
-            player,
-            to_end: false,
-            last_position_ms: 0,
-            last_end_ms: 5000,
-            timer: false,
-            paint: false,
-            x: -1.0,
-        }
-    }
-
-    pub fn player(&self) -> &P {
-        &self.player
-    }
-
-    pub fn player_mut(&mut self) -> &mut P {
-        &mut self.player
-    }
-
-    pub fn play(
-        &mut self,
-        sample_rate: i32,
-        sample_count: i64,
-        start_ms: i32,
-        end_ms: i32,
-    ) -> PlayRange {
-        self.to_end = end_ms < 0;
-        self.last_end_ms = end_ms;
-        let range = legacy_play_range(sample_rate, sample_count, start_ms, end_ms);
-        self.player.play(range.start, range.count);
-        self.timer = true;
-        range
-    }
-
-    pub fn stop(&mut self, sample_rate: i32, sample_count: i64) -> Option<PlayRange> {
-        if !self.player.playing() {
-            return Some(self.play(
-                sample_rate,
-                sample_count,
-                self.last_position_ms,
-                self.last_end_ms,
-            ));
-        }
-        self.last_position_ms = if sample_rate > 0 {
-            (self.player.position() * 1000 / i64::from(sample_rate)) as i32
-        } else {
-            0
-        };
-        self.player.stop();
-        self.timer = false;
-        self.paint = false;
-        None
-    }
-
-    pub fn playing(&self) -> bool {
-        self.player.playing()
-    }
-
-    pub fn playing_to_end(&self) -> bool {
-        self.to_end
-    }
-
-    pub fn last_position_ms(&self) -> i32 {
-        self.last_position_ms
-    }
-
-    pub fn last_end_ms(&self) -> i32 {
-        self.last_end_ms
-    }
-
-    pub fn timer_running(&self) -> bool {
-        self.timer
-    }
-
-    pub fn cursor_painted(&self) -> bool {
-        self.paint
-    }
-
-    pub fn cursor_x(&self) -> f32 {
-        self.x
-    }
-
-    pub fn hide_cursor(&mut self) {
-        self.paint = false;
-    }
-
-    pub fn tick(&mut self, view: &mut AudioView, scrollbar_thickness: i32, follow: bool) -> Redraw {
-        if !self.timer {
-            return Redraw::None;
-        }
-        self.x = -1.0;
-        if !self.player.playing() {
-            self.paint = false;
-            return Redraw::None;
-        }
-        self.paint = true;
-        let position = self.player.position();
-        if position > self.player.start_position() && position < self.player.end_position() {
-            let pos_x = view.x_at_sample(position) as i32;
-            if follow && (pos_x < Self::EDGE || pos_x > view.width() - Self::EDGE) {
-                let go_to = (position - i64::from(Self::EDGE) * i64::from(view.samples())).max(0);
-                view.update_position(go_to, true, scrollbar_thickness);
-                return Redraw::Image;
-            }
-            self.x = view.x_at_sample(position);
-            if !(self.x >= 0.0 && self.x < view.width() as f32) {
-                self.paint = false;
-            }
-            return Redraw::Cursor;
-        }
-        self.paint = false;
-        if position > self.player.end_position() + STOP_AFTER_END_SAMPLES {
-            self.player.stop();
-            self.timer = false;
-        }
-        Redraw::Cursor
-    }
-}
+const EDGE: i32 = 50;
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct FollowedCursor {
@@ -274,11 +116,10 @@ pub fn follow_cursor(
     if !view.has_source() || view.samples() <= 0 {
         return out;
     }
-    let edge = AudioPlayback::<DummyPlayer>::EDGE;
     let at = view.x_at_sample(sample);
-    if at < edge as f32 || at > (view.width() - edge) as f32 {
+    if at < EDGE as f32 || at > (view.width() - EDGE) as f32 {
         let before = view.position();
-        let target = (sample - i64::from(edge) * i64::from(view.samples())).max(0);
+        let target = (sample - i64::from(EDGE) * i64::from(view.samples())).max(0);
         view.update_position(target, true, scrollbar_thickness);
         out.moved = view.position() != before;
     }
@@ -289,95 +130,11 @@ pub fn follow_cursor(
     out
 }
 
-struct DummyPlayer;
-impl AudioPlayerPort for DummyPlayer {
-    fn play(&mut self, _: i64, _: i64) {}
-    fn stop(&mut self) {}
-    fn playing(&self) -> bool {
-        false
-    }
-    fn position(&self) -> i64 {
-        0
-    }
-    fn start_position(&self) -> i64 {
-        0
-    }
-    fn end_position(&self) -> i64 {
-        0
-    }
-    fn set_end_position(&mut self, _: i64) {}
-    fn set_volume(&mut self, _: f64) {}
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::display_audio::DisplayAudio;
     use crate::pcm::{apply_legacy_volume, playback_volume_from_slider};
-
-    #[derive(Default)]
-    struct FakePlayer {
-        plays: Vec<PlayRange>,
-        on: bool,
-        pos: i64,
-        start: i64,
-        end: i64,
-        stops: i32,
-        volume: f64,
-    }
-
-    impl AudioPlayerPort for FakePlayer {
-        fn play(&mut self, s: i64, count: i64) {
-            self.plays.push(PlayRange { start: s, count });
-            self.on = true;
-            self.start = s;
-            self.pos = s;
-            self.end = s + count;
-        }
-        fn stop(&mut self) {
-            self.on = false;
-            self.stops += 1;
-        }
-        fn playing(&self) -> bool {
-            self.on
-        }
-        fn position(&self) -> i64 {
-            if self.on { self.pos } else { 0 }
-        }
-        fn start_position(&self) -> i64 {
-            self.start
-        }
-        fn end_position(&self) -> i64 {
-            self.end
-        }
-        fn set_end_position(&mut self, e: i64) {
-            self.end = e;
-        }
-        fn set_volume(&mut self, v: f64) {
-            self.volume = v;
-        }
-    }
-
-    const RATE: i32 = 44_100;
-    const COUNT: i64 = 441_000;
-
-    fn play_mode(
-        mode: PlayMode,
-        start: i32,
-        end: i32,
-        mark: Option<i32>,
-        mark_play: i32,
-    ) -> PlayRange {
-        let mut playback = AudioPlayback::new(FakePlayer::default());
-        let Some(req) = legacy_play_request(mode, start, end, mark, mark_play) else {
-            return PlayRange {
-                start: -1,
-                count: -1,
-            };
-        };
-        playback.play(RATE, COUNT, req.start_ms, req.end_ms);
-        assert_eq!(playback.player().plays.len(), 1);
-        playback.player().plays[0]
-    }
 
     fn minute_view() -> AudioView {
         let mut view = AudioView::new();
@@ -501,73 +258,6 @@ mod tests {
                 start_ms: 1000,
                 end_ms: -1
             })
-        );
-    }
-
-    #[test]
-    fn range_handed_to_the_player_per_mode() {
-        assert_eq!(
-            play_mode(PlayMode::Selection, 1234, 5678, None, 1000),
-            PlayRange {
-                start: 54_419,
-                count: 250_399 - 54_419
-            }
-        );
-        assert_eq!(
-            play_mode(PlayMode::Line, 1234, 5678, None, 1000),
-            PlayRange {
-                start: 54_419,
-                count: 250_399 - 54_419
-            }
-        );
-        assert_eq!(
-            play_mode(PlayMode::Before500, 1234, 5678, None, 1000),
-            PlayRange {
-                start: 32_369,
-                count: 54_419 - 32_369
-            }
-        );
-        assert_eq!(
-            play_mode(PlayMode::After500, 1234, 5678, None, 1000),
-            PlayRange {
-                start: 250_399,
-                count: 272_449 - 250_399
-            }
-        );
-        assert_eq!(
-            play_mode(PlayMode::First500, 1234, 5678, None, 1000),
-            PlayRange {
-                start: 54_419,
-                count: 76_469 - 54_419
-            }
-        );
-        assert_eq!(
-            play_mode(PlayMode::Last500, 1234, 5678, None, 1000),
-            PlayRange {
-                start: 228_349,
-                count: 250_399 - 228_349
-            }
-        );
-        assert_eq!(
-            play_mode(PlayMode::BeforeMark, 1234, 5678, Some(3000), 1000),
-            PlayRange {
-                start: 88_200,
-                count: 44_100
-            }
-        );
-        assert_eq!(
-            play_mode(PlayMode::AfterMark, 1234, 5678, Some(3000), 1000),
-            PlayRange {
-                start: 132_300,
-                count: 44_100
-            }
-        );
-        assert_eq!(
-            play_mode(PlayMode::ToEnd, 1234, 5678, None, 1000),
-            PlayRange {
-                start: 54_419,
-                count: COUNT - 1 - 54_419
-            }
         );
     }
 

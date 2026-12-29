@@ -522,187 +522,9 @@ pub struct EventSpec {
 pub struct Registry {
     defs: Map<String, Value>,
     operations: Vec<OperationSpec>,
+    operation_index: HashMap<String, usize>,
     events: Vec<EventSpec>,
     event_index: HashMap<String, usize>,
-}
-
-#[inline]
-fn find_builtin_index(name: &str) -> Option<usize> {
-    match name {
-        "documents.list" => Some(0),
-        "documents.get" => Some(1),
-        "lines.list" => Some(2),
-        "lines.get" => Some(3),
-        "lines.find" => Some(4),
-        "styles.list" => Some(5),
-        "info.list" => Some(6),
-        "selection.get" => Some(7),
-        "api.version" => Some(8),
-        "commands.list" => Some(9),
-        "panels.list" => Some(10),
-        "settings.list" => Some(11),
-        "settings.get" => Some(12),
-        "commands.run" => Some(13),
-        "panels.open" => Some(14),
-        "panels.close" => Some(15),
-        "panels.focus" => Some(16),
-        "settings.open" => Some(17),
-        "settings.set" => Some(18),
-        "document.apply" => Some(19),
-        "selection.set" => Some(20),
-        "document.group_begin" => Some(21),
-        "document.group_end" => Some(22),
-        "video.info" => Some(23),
-        "video.frame_at_time" => Some(24),
-        "video.time_of_frame" => Some(25),
-        "video.frame" => Some(26),
-        "video.ink_bounds" => Some(27),
-        "video.colours" => Some(28),
-        "video.keyframes" => Some(29),
-        "video.frames" => Some(30),
-        "video.set_keyframes" => Some(31),
-        "audio.info" => Some(32),
-        "audio.peaks" => Some(33),
-        "files.list" => Some(34),
-        "files.read" => Some(35),
-        "files.write" => Some(36),
-        "skills.list" => Some(37),
-        "skills.read" => Some(38),
-        "automation.macros" => Some(39),
-        "automation.run_macro" => Some(40),
-        "automation.run" => Some(41),
-        "translation.project" => Some(42),
-        "translation.project_write" => Some(43),
-        "nodes.catalogue" => Some(44),
-        "nodes.validate" => Some(45),
-        "effects.graphs" => Some(46),
-        "effects.graph" => Some(47),
-        "effects.edit" => Some(48),
-        "effects.preview" => Some(49),
-        "effects.save" => Some(50),
-        "effects.apply" => Some(51),
-        "plugins.list" => Some(52),
-        "plugins.manifest" => Some(53),
-        "plugins.scaffold" => Some(54),
-        "plugins.review" => Some(55),
-        "plugins.install" => Some(56),
-        "plugins.run" => Some(57),
-        "status_items.set" => Some(58),
-        "formats.list" => Some(59),
-        "typeset.perspective" => Some(60),
-        "typeset.clip" => Some(61),
-        "typeset.drawing" => Some(62),
-        "typeset.shift" => Some(63),
-        "typeset.hydra" => Some(64),
-        "typeset.check" => Some(65),
-        "typeset.apply" => Some(66),
-        "project.info" => Some(67),
-        "vcs.refs" => Some(68),
-        "vcs.show" => Some(69),
-        "presence.set_text" => Some(70),
-        "karaoke.syllables" => Some(71),
-        "karaoke.split" => Some(72),
-        "karaoke.time" => Some(73),
-        "karaoke.onsets" => Some(74),
-        "karaoke.snap" => Some(75),
-        "karaoke.kanji" => Some(76),
-        "karaoke.furigana" => Some(77),
-        "karaoke.check" => Some(78),
-        "karaoke.template_preview" => Some(79),
-        "karaoke.apply_template" => Some(80),
-        "karaoke.align" => Some(81),
-        "marks.set" => Some(82),
-        "marks.clear" => Some(83),
-        "marks.list" => Some(84),
-        "problems.list" => Some(85),
-        "problems.set" => Some(86),
-        "problems.clear" => Some(87),
-        "problems.fix" => Some(88),
-        "programs.run" => Some(89),
-        "programs.start" => Some(90),
-        "programs.send" => Some(91),
-        "programs.stop" => Some(92),
-        "vcs.status" => Some(93),
-        "vcs.diff" => Some(94),
-        "vcs.log" => Some(95),
-        "vcs.line_history" => Some(96),
-        "vcs.stage" => Some(97),
-        "vcs.unstage" => Some(98),
-        "vcs.discard" => Some(99),
-        "vcs.commit" => Some(100),
-        "vcs.branch_create" => Some(101),
-        "vcs.switch" => Some(102),
-        "vcs.stash_push" => Some(103),
-        "vcs.stash_apply" => Some(104),
-        "vcs.fetch" => Some(105),
-        "vcs.pull" => Some(106),
-        "vcs.push" => Some(107),
-        "hosts.pull_requests" => Some(108),
-        "hosts.pull_request" => Some(109),
-        "hosts.pull_request_create" => Some(110),
-        "vcs.repositories" => Some(111),
-        "vcs.stashes" => Some(112),
-        "vcs.remotes" => Some(113),
-        "vcs.branch_delete" => Some(114),
-        "vcs.stash_drop" => Some(115),
-        "vcs.init" => Some(116),
-        "vcs.clone" => Some(117),
-        "vcs.merge_resolve" => Some(118),
-        "hosts.instances" => Some(119),
-        "hosts.comment" => Some(120),
-        "hosts.review_submit" => Some(121),
-        "hosts.thread_resolve" => Some(122),
-        "hosts.merge" => Some(123),
-        "hosts.checks" => Some(124),
-        "hosts.checks_rerun" => Some(125),
-        "blocks.list" => Some(126),
-        "generated.bake" => Some(127),
-        "generated.remove" => Some(128),
-        "generated.reroll" => Some(129),
-        "generated.update_rules" => Some(130),
-        "fonts.list" => Some(131),
-        "fonts.audit" => Some(132),
-        "fonts.check_coverage" => Some(133),
-        "fonts.search" => Some(134),
-        "fonts.collect" => Some(135),
-        "fonts.attach" => Some(136),
-        "hss.inspect" => Some(137),
-        "media.active" => Some(138),
-        "hss.check" => Some(139),
-        "hss.patch" => Some(140),
-        "media.inspect" => Some(141),
-        "media.extract_audio" => Some(142),
-        "mux.plan" => Some(143),
-        "mux.cut" => Some(144),
-        "mux.run" => Some(145),
-        "media.burn_clip" => Some(146),
-        "clips.list" => Some(147),
-        "clips.read" => Some(148),
-        "audio.silence_segments" => Some(149),
-        "timing.snap_to_keyframes" => Some(150),
-        "timing.fix_overlaps" => Some(151),
-        "timing.apply_lead" => Some(152),
-        "align.run" => Some(153),
-        "qc.audit" => Some(154),
-        "spelling.check" => Some(155),
-        "grammar.check" => Some(156),
-        "japanese.tokenize" => Some(157),
-        "document.compare" => Some(158),
-        "visual.sample_frame_color" => Some(159),
-        "visual.measure_text_bbox" => Some(160),
-        "visual.solve_perspective" => Some(161),
-        "motion.inspect" => Some(162),
-        "motion.apply_tracking" => Some(163),
-        "node.trace_image" => Some(164),
-        "project.status" => Some(165),
-        "project.list_files" => Some(166),
-        "project.open_document" => Some(167),
-        "document.resample" => Some(168),
-        "document.export" => Some(169),
-        "hss.convert" => Some(170),
-        "document.reload" => Some(171),
-        _ => None,
-    }
 }
 
 impl Registry {
@@ -721,6 +543,7 @@ impl Registry {
             .unwrap_or_default();
 
         let mut operations = Vec::new();
+        let mut operation_index = HashMap::new();
         if let Some(ops) = root.get("operations").and_then(Value::as_array) {
             for op in ops {
                 let name = op["name"].as_str().unwrap_or("").to_owned();
@@ -736,6 +559,7 @@ impl Registry {
                 let result = op["result"].clone();
                 let fast_empty_params = accepts_empty_object(&params);
                 let kind = OpKind::from_name(&name);
+                operation_index.insert(name.clone(), operations.len());
                 operations.push(OperationSpec {
                     name,
                     access,
@@ -772,6 +596,7 @@ impl Registry {
         Self {
             defs,
             operations,
+            operation_index,
             events,
             event_index,
         }
@@ -791,7 +616,7 @@ impl Registry {
 
     #[inline]
     pub fn find(&self, name: &str) -> Option<&OperationSpec> {
-        find_builtin_index(name).and_then(|i| self.operations.get(i))
+        self.operation_index.get(name).map(|&i| &self.operations[i])
     }
 
     /// Fails with what is wrong with the parameters of a call.
@@ -961,20 +786,6 @@ impl Api {
 
     pub fn event_bus(&self) -> EventBus {
         self.events.clone()
-    }
-
-    /// Creates a handle sharing the write-serialization lock and event bus for re-entrant calls.
-    pub fn share_write_and_events(&self) -> Self {
-        Self {
-            registry: self.registry,
-            grants: HashMap::new(),
-            next_grant: 1,
-            groups: UndoGroups::new(),
-            seen: Seen::default(),
-            events: self.events.clone(),
-            writing: Arc::clone(&self.writing),
-            writing_caller: None,
-        }
     }
 
     #[inline]
@@ -1406,52 +1217,6 @@ impl Api {
             }),
         );
         self.events.emit(&event, editing_target.map(|d| d.0));
-    }
-
-    pub fn program_output(
-        &mut self,
-        caller_id: &str,
-        process: &str,
-        stream: &str,
-        data: &str,
-        encoding: &str,
-    ) {
-        if !self.events.has_listener("program.output") {
-            return;
-        }
-        let event = ApiEvent::new(
-            "program.output",
-            None,
-            serde_json::json!({
-                "process": process,
-                "stream": stream,
-                "data": data,
-                "encoding": encoding,
-            }),
-        );
-        self.events.emit_for_caller(caller_id, &event);
-    }
-
-    pub fn program_exited(
-        &mut self,
-        caller_id: &str,
-        process: &str,
-        exit_code: i32,
-        stopped: bool,
-    ) {
-        if !self.events.has_listener("program.exited") {
-            return;
-        }
-        let event = ApiEvent::new(
-            "program.exited",
-            None,
-            serde_json::json!({
-                "process": process,
-                "exitCode": exit_code,
-                "stopped": stopped,
-            }),
-        );
-        self.events.emit_for_caller(caller_id, &event);
     }
 }
 

@@ -40,8 +40,6 @@ plugins-the-package-is-signed-by = O pacote foi assinado por uma chave que não 
 
 plugins-the-signature-doesn-t-match = A assinatura não corresponde ao pacote; ele pode ter sido adulterado.
 
-plugins-the-signature-s-trusted-comment = O comentário confiável da assinatura foi alterado após a assinatura.
-
 plugins-the-minisig-file-beside-the = O arquivo .minisig ao lado não é uma assinatura minisign válida.
 
 plugins-full-trust-it-may-show = Confiança total: pode exibir seus próprios painéis web dentro do HikariSub.
@@ -84,23 +82,9 @@ plugins-the-package-is-larger-than = O pacote excede 1 MiB; agentes não podem i
 
 plugins-hikarisub-can-t-read = O HikariSub não consegue ler { $arg1 }.
 
-plugins-there-is-no-user-folder = Não há pasta do usuário para gravar o plugin.
-
-plugins-that-is-not-a-plugin = ID de plugin inválido.
-
-plugins-hikari-plugin-json-isn-t = hikari-plugin.json inválido: { $arg1 }
-
-plugins-hikarisub-can-t-write = O HikariSub não consegue gravar { $arg1 }.
-
-plugins-plugins-are-not-available = Plugins não estão disponíveis.
-
 plugins-the-package-changed-after-the = O pacote mudou após a aprovação; instalação cancelada.
 
-plugins-the-plugin-changed-while-its = O plugin mudou enquanto a atualização era baixada.
-
 plugins-this-package-is-not-an = Este pacote é "{ $arg1 }", não uma atualização de "{ $arg2 }".
-
-plugins-choose-a-plugin-package-first = Escolha um pacote de plugin primeiro.
 
 plugins-plugins = Plugins
 
@@ -392,8 +376,6 @@ plugins-it-stopped-unexpectedly = Ele parou inesperadamente.
 
 plugins-it-was-force-stopped = Ele foi encerrado à força.
 
-plugins-can-t-start = Não é possível iniciar: { $arg1 }
-
 plugins-its-nodes-can-t-run = Os nós dele não podem ser executados: { $arg1 }
 
 # $arg1: a node's id. $arg2: its code file in the plugin's folder. Shown inside "Its nodes can’t run: …".
@@ -409,8 +391,6 @@ plugins-failed = "{ $arg1 }" falhou.
 plugins-its-handler-failed = O manipulador { $arg1 } falhou: { $arg2 }
 
 plugins-the-plugin-stopped-unexpectedly-its = O plugin parou inesperadamente. Ele será reiniciado no próximo comando.
-
-plugins-force-stopped = Encerrado à força.
 
 plugins-the-plugin-isn-t-running = O plugin não está em execução.
 
@@ -487,10 +467,6 @@ plugins-choose-folder = Escolher pasta…
 plugins-save-a-file = { $arg1 }: salvar um arquivo
 
 plugins-choose-a-file = { $arg1 }: escolher um arquivo
-
-plugins-all-files = Todos os arquivos (*)
-
-plugins-hikarisub-closed-while-its-panel = O HikariSub foi fechado enquanto o painel dele estava aberto, então os painéis dele ficam fechados até você escolher Carregar novamente.
 
 plugins-its-panel-couldn-t-load = Não foi possível carregar o painel "{ $arg1 }": { $arg2 }
 
@@ -589,8 +565,6 @@ plugins-the-plugin-is-the-program = O plugin usa o programa { $arg1 }, que não 
 
 plugins-offers-mcp-servers-in-settings = Oferece servidores MCP em Configurações › IA, desativados até você ativá-los: { $arg1 }
 
-plugins-text-71d2fba9 = { $arg1 } ({ $arg2 })
-
 plugins-the-plugin-isn-t-on = O plugin não está ativado.
 
 plugins-colour-theme = Tema de cores: { $arg1 }
@@ -646,8 +620,6 @@ plugins-unload-85f14665 = Remover…
 
 plugins-its-manifest-now-says-the = O id do manifesto mudou para "{ $arg1 }". Remova e recarregue a pasta.
 
-plugins-stopped-020af7ed = { $arg1 } parou: { $arg2 }
-
 plugins-theme-gone = "{ $theme }" de { $plugin } não está mais disponível; alternado para { $instead }.
 
 plugins-icon-theme-gone = Os ícones "{ $theme }" de { $plugin } não estão mais disponíveis; usando os ícones padrão do HikariSub.
@@ -661,8 +633,6 @@ plugins-copy-192718eb = Cópia de { $arg1 }
 
 plugins-can-t-write-the-theme = Não é possível gravar o plugin de tema em { $arg1 }.
 
-plugins-takes-text = "{ $arg1 }" recebe texto
-
 plugins-no-system-keychain-to-keep = Nenhum chaveiro do sistema disponível para salvar
 
 plugins-couldn-t-keep-in-the = Não foi possível salvar "{ $arg1 }" no chaveiro do sistema
@@ -673,11 +643,7 @@ plugins-webview-restart-xwayland = Reiniciar no XWayland
 
 plugins-webview-disabled-almalinux9 = Painéis de visualização web estão desativados no AlmaLinux 9.
 
-plugins-settings-ellipsis = Configurações…
-
 plugins-built-in-since = Integrado desde { $version }
-
-plugins-node-plugin-turned-off = O plugin { $name } ({ $id }) está desativado
 
 plugins-made-for-an-older-hikarisub = Feito para uma versão anterior do HikariSub e incompatível com esta versão. Instale uma versão mais recente.
 

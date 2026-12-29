@@ -19,11 +19,9 @@ pub struct SplitGroup {
 struct Part {
     header: LineId,
     level: usize,
-    /// The header with all that is in it.
     rows: Range<usize>,
 }
 
-/// The parts of each group that has more than one, in Document order.
 fn split_parts(document: &SubtitleDocument) -> Vec<Vec<Part>> {
     let Some(binding) = HssBinding::of(document) else {
         return Vec::new();
@@ -144,8 +142,6 @@ pub fn move_together(
     }))
 }
 
-/// Gives a group one header again where an edit brought its parts together or left one of them empty, as reading the
-/// saved file would.
 pub(crate) fn join_parts(before: &SubtitleDocument, after: &mut SubtitleDocument) -> bool {
     let depth = |document: &SubtitleDocument, line| document.line(line).map(|it| it.group_depth());
     let may_join = after.reordered()
@@ -167,7 +163,6 @@ pub(crate) fn join_parts(before: &SubtitleDocument, after: &mut SubtitleDocument
     }
 }
 
-/// The part to keep and the one whose header goes.
 fn joining(parts: &[Part]) -> Option<(&Part, &Part)> {
     parts.windows(2).find_map(|pair| {
         let [first, next] = pair else {

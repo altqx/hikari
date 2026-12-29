@@ -20,10 +20,8 @@ use hikari_i18n::{FluentArgs, I18n};
 use hikari_theme::{Colour, HikariTheme, ThemeMetrics};
 
 use crate::group_header::{HeaderState, header_tabs, render_group_header};
-use crate::header::DOCK_HEADER_HEIGHT;
 use crate::panel::{PANEL_BODY_MARGIN, PanelCatalog};
 use crate::pointer::pointer_tracker;
-use crate::sidebars::SIDEBAR_STRIP_HEIGHT;
 
 /// Resolved Quiet visual tokens used by HikariSub's docking chrome, floating headers, and side bars.
 #[derive(Clone, Copy, Debug)]
@@ -42,8 +40,6 @@ pub struct DockPalette {
     pub focus: Hsla,
     pub drop_fill: Hsla,
     pub separator_thickness: Pixels,
-    pub header_height: Pixels,
-    pub sidebar_strip_height: Pixels,
     pub radius: Pixels,
 }
 
@@ -68,8 +64,6 @@ impl DockPalette {
                 focus: roles.focus().to_hsla(),
                 drop_fill: accent.with_alpha(0x4D).to_hsla(),
                 separator_thickness: px(1.0),
-                header_height: px(DOCK_HEADER_HEIGHT),
-                sidebar_strip_height: px(SIDEBAR_STRIP_HEIGHT),
                 radius: px(ThemeMetrics::RADIUS),
             };
         }
@@ -91,8 +85,6 @@ impl DockPalette {
             focus: theme.ring,
             drop_fill: accent_colour.with_alpha(0x4D).to_hsla(),
             separator_thickness: px(1.0),
-            header_height: px(DOCK_HEADER_HEIGHT),
-            sidebar_strip_height: px(SIDEBAR_STRIP_HEIGHT),
             radius: px(ThemeMetrics::RADIUS),
         }
     }
@@ -458,8 +450,8 @@ pub fn create_dock_area(
     version: Option<usize>,
     window: &mut Window,
     cx: &mut App,
-) -> (Entity<DockArea>, Rc<DockSkin>) {
-    let (area, skin, _) = create_dock_area_accessible(
+) -> Entity<DockArea> {
+    let (area, _) = create_dock_area_accessible(
         id,
         version,
         PanelCatalog::new(),
@@ -467,7 +459,7 @@ pub fn create_dock_area(
         window,
         cx,
     );
-    (area, skin)
+    area
 }
 
 pub(crate) fn create_dock_area_accessible(
@@ -477,7 +469,7 @@ pub(crate) fn create_dock_area_accessible(
     labels: DockLabels,
     window: &mut Window,
     cx: &mut App,
-) -> (Entity<DockArea>, Rc<DockSkin>, Rc<DockA11yShared>) {
+) -> (Entity<DockArea>, Rc<DockA11yShared>) {
     let a11y = Rc::new(DockA11yShared::new(catalog, labels));
     let mut skin_slot = None;
     let a11y_for_renderer = a11y.clone();
@@ -493,7 +485,7 @@ pub(crate) fn create_dock_area_accessible(
     let skin = skin_slot.expect("DockSkin::new ran inside constructor");
     skin.set_toggle_button_visible(true, cx);
     skin.set_split_divider_line_visible(true, cx);
-    (area, skin, a11y)
+    (area, a11y)
 }
 
 #[cfg(test)]
@@ -623,7 +615,7 @@ mod tests {
             catalog.insert(right_entry.clone());
             catalog.insert(collapsed_entry.clone());
 
-            let (area, _, _) = create_dock_area_accessible(
+            let (area, _) = create_dock_area_accessible(
                 "dock-cache-test",
                 None,
                 catalog,

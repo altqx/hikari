@@ -15,7 +15,6 @@ vcpkg = ["dep:mlua", "dep:mlua-sys", "dep:hikari-cmath-sys", "hikari-cmath-sys/v
 
 [[test]]
 name = "luajit_runtime"
-path = "tests/luajit_runtime.rs"
 required-features = ["vcpkg"]
 
 [dependencies]

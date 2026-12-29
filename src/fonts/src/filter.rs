@@ -5,24 +5,11 @@ pub struct FontFamilyFilter {
     folded: Vec<String>,
     text: String,
     matches: Vec<String>,
-    reset_count: u64,
-}
-
-fn fold_case(s: &str) -> String {
-    s.to_lowercase()
 }
 
 impl FontFamilyFilter {
     pub fn new() -> Self {
         Self::default()
-    }
-
-    pub fn families(&self) -> &[String] {
-        &self.families
-    }
-
-    pub fn text(&self) -> &str {
-        &self.text
     }
 
     pub fn matches(&self) -> &[String] {
@@ -41,39 +28,32 @@ impl FontFamilyFilter {
         self.matches.get(index).map(String::as_str)
     }
 
-    /// Number of times `matches` actually changed and required a list reset.
-    pub fn reset_count(&self) -> u64 {
-        self.reset_count
-    }
-
-    /// Replaces the unfiltered family list and returns `true` if `matches` changed.
-    pub fn set_families(&mut self, families: Vec<String>) -> bool {
+    pub fn set_families(&mut self, families: Vec<String>) {
         if self.families == families {
-            return false;
+            return;
         }
-        self.folded = families.iter().map(|f| fold_case(f)).collect();
+        self.folded = families.iter().map(|f| f.to_lowercase()).collect();
         self.families = families;
-        self.refilter()
+        self.refilter();
     }
 
-    /// Updates the filter term and returns `true` if `matches` changed.
-    pub fn set_text(&mut self, text: impl Into<String>) -> bool {
+    pub fn set_text(&mut self, text: impl Into<String>) {
         let next = text.into();
         if self.text == next {
-            return false;
+            return;
         }
         self.text = next;
-        self.refilter()
+        self.refilter();
     }
 
     /// Returns the index of `family` in the currently shown matches, ignoring surrounding spaces and case.
     pub fn row(&self, family: &str) -> Option<usize> {
-        let target = fold_case(family.trim());
-        self.matches.iter().position(|m| fold_case(m) == target)
+        let target = family.trim().to_lowercase();
+        self.matches.iter().position(|m| m.to_lowercase() == target)
     }
 
-    fn refilter(&mut self) -> bool {
-        let term = fold_case(self.text.trim());
+    fn refilter(&mut self) {
+        let term = self.text.trim().to_lowercase();
         let mut exact = Vec::new();
         let mut prefix = Vec::new();
         let mut inside = Vec::new();
@@ -88,15 +68,8 @@ impl FontFamilyFilter {
                 inside.push(family.clone());
             }
         }
-        let mut next = Vec::with_capacity(exact.len() + prefix.len() + inside.len());
-        next.extend(exact);
-        next.extend(prefix);
-        next.extend(inside);
-        if next == self.matches {
-            return false;
-        }
-        self.matches = next;
-        self.reset_count += 1;
-        true
+        exact.append(&mut prefix);
+        exact.append(&mut inside);
+        self.matches = exact;
     }
 }

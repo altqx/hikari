@@ -1,20 +1,16 @@
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use hikari_ai::ApiCaller;
 use hikari_ai::agent_controller::{AgentController, AgentWorkspaceHost, model_value};
-use hikari_ai::cited_answer::{CitationSpan, cited_answer_html, site_of};
 use hikari_ai::features::{AiFeaturePorts, AiFeatures, AiSettingsStore};
 use hikari_ai::inline_controller::{
-    CustomInlineAction, InlineAiController, InlineDocumentHost, InlineFailure, InlineLineEdit,
-    InlineNotice, InlineRequestsPort, make_custom_ask, make_rewrite_ask, word_to_replace,
+    CustomInlineAction, InlineAiController, InlineDocumentHost, InlineLineEdit, inline_action_rows,
+    make_custom_ask, make_rewrite_ask, stored_inline_actions, without_stop, word_to_replace,
 };
 use hikari_ai::providers::{
-    AiError, Config, ConfigStore, ErrorKind, Finished, KeyError, KeyStore, Model, ModelRef, Preset,
-    Role, StreamEvent, StreamId, preset_provider,
+    Config, ConfigStore, KeyError, KeyStore, Model, ModelRef, Preset, Role, preset_provider,
 };
-use hikari_ai::requests::{EventSink, TranslateSink};
 use hikari_ai::sidecar_host::{AiSidecarHost, SidecarOptions};
 use hikari_ai::updater::SidecarInstall;
 use hikari_ass::load_ass;
@@ -69,7 +65,6 @@ struct FakeInlineHost {
     applied_turns: Mutex<Vec<(String, String, Vec<InlineLineEdit>)>>,
     spent: Mutex<f64>,
     daily_cap: Mutex<f64>,
-    requests: Option<Arc<dyn InlineRequestsPort>>,
 }
 
 impl FakeInlineHost {
@@ -98,7 +93,6 @@ impl FakeInlineHost {
             applied_turns: Mutex::new(Vec::new()),
             spent: Mutex::new(0.0),
             daily_cap: Mutex::new(0.0),
-            requests: None,
         }
     }
 
@@ -115,31 +109,6 @@ impl FakeInlineHost {
         let text = |line: &SharedLine| String::from_utf8(line.text.clone()).unwrap();
         doc.lines().map(text).collect()
     }
-}
-
-#[derive(Default)]
-struct FailsTheFirstRequest {
-    asked: AtomicUsize,
-}
-
-impl InlineRequestsPort for FailsTheFirstRequest {
-    fn complete(&self, _: Role, _: serde_json::Value, sink: EventSink, _: &str) -> StreamId {
-        let asked = self.asked.fetch_add(1, Ordering::SeqCst);
-        sink(match asked {
-            0 => StreamEvent::Failed(AiError::new(ErrorKind::Network)),
-            n => StreamEvent::Finished(Finished {
-                text: format!("answer {n}"),
-                ..Finished::default()
-            }),
-        });
-        asked as StreamId
-    }
-
-    fn request_translation(&self, _: serde_json::Value, _: TranslateSink, _: &str) -> StreamId {
-        unreachable!("no translation is asked for")
-    }
-
-    fn cancel(&self, _: StreamId) {}
 }
 
 impl InlineDocumentHost for FakeInlineHost {
@@ -196,10 +165,6 @@ impl InlineDocumentHost for FakeInlineHost {
         true
     }
 
-    fn requests_override(&self) -> Option<Arc<dyn InlineRequestsPort>> {
-        self.requests.clone()
-    }
-
     fn spend(&self, dollars: f64) {
         *self.spent.lock().unwrap() += dollars;
     }
@@ -254,10 +219,7 @@ impl AgentWorkspaceHost for FakeAgentHost {
     }
 }
 
-fn new_ai_features(
-    with_model: bool,
-    with_claude: bool,
-) -> (AiFeatures, Arc<Mutex<AiSettingsStore>>) {
+fn new_ai_features(with_claude: bool) -> (AiFeatures, Arc<Mutex<AiSettingsStore>>) {
     let settings = Arc::new(Mutex::new(AiSettingsStore::new(MemoryStorage::default())));
     settings
         .lock()
@@ -266,17 +228,15 @@ fn new_ai_features(
         .unwrap();
 
     let mut cfg = Config::default();
-    if with_model {
-        let mut p = preset_provider(Preset::OpenAI, "openai", "OpenAI");
-        p.models = vec![Model {
-            id: "gpt-4o".to_owned(),
-            name: "GPT-4o".to_owned(),
-            ..Model::default()
-        }];
-        cfg.providers.push(p);
-        cfg.roles
-            .insert(Role::Chat, ModelRef::new("openai", "gpt-4o"));
-    }
+    let mut p = preset_provider(Preset::OpenAI, "openai", "OpenAI");
+    p.models = vec![Model {
+        id: "gpt-4o".to_owned(),
+        name: "GPT-4o".to_owned(),
+        ..Model::default()
+    }];
+    cfg.providers.push(p);
+    cfg.roles
+        .insert(Role::Chat, ModelRef::new("openai", "gpt-4o"));
 
     let cfg_cell = Arc::new(Mutex::new(cfg));
     let ports = AiFeaturePorts {
@@ -294,19 +254,12 @@ fn new_ai_features(
 }
 
 #[test]
-fn inline_controller_custom_actions_and_agent_cli_readiness() {
-    let (ai, settings) = new_ai_features(false, true);
-    let host = Arc::new(FakeInlineHost::new(&[("Hello world", 0, 2000)]));
-    let ctrl = InlineAiController::new(ai, Arc::clone(&settings), host);
-
-    assert!(ctrl.on());
-    assert!(!ctrl.ready().any);
-
-    ctrl.set_actions(&[
+fn custom_inline_actions_survive_their_setting_rows() {
+    let actions = [
         CustomInlineAction {
             name: "Make it formal".to_owned(),
             instruction: "Formal register".to_owned(),
-            role: "chat".to_owned(),
+            role: "reviewer".to_owned(),
             ask: false,
         },
         CustomInlineAction {
@@ -315,16 +268,16 @@ fn inline_controller_custom_actions_and_agent_cli_readiness() {
             role: "chat".to_owned(),
             ask: true,
         },
-    ]);
-    let loaded = ctrl.actions();
-    assert_eq!(loaded.len(), 2);
-    assert_eq!(loaded[0].display_label(), "Make it formal");
-    assert_eq!(loaded[1].display_label(), "Explain the idiom…");
+    ];
+    assert_eq!(
+        stored_inline_actions(&inline_action_rows(&actions)),
+        actions
+    );
 }
 
 #[test]
 fn inline_controller_shorten_respects_cps_warning_and_word_to_replace() {
-    let (ai, settings) = new_ai_features(true, false);
+    let (ai, settings) = new_ai_features(false);
     settings
         .lock()
         .unwrap()
@@ -363,50 +316,51 @@ fn inline_notice_trims_trailing_stop_before_next_sentence() {
         "the provider refused the key! ",
         "the provider refused the key?",
     ] {
-        let notice = InlineNotice {
-            end: "done".to_owned(),
-            failed: vec![InlineFailure {
-                row: 3,
-                why: "failed".to_owned(),
-                detail: detail.to_owned(),
-            }],
-            models_wait_for_trust: true,
-            ..InlineNotice::default()
-        };
-        assert_eq!(
-            notice.notice_text(),
-            "Line 3 failed: the provider refused the key. This project’s translator and reviewer models are used once you trust its folder; your own ran instead."
-        );
+        assert_eq!(without_stop(detail), "the provider refused the key");
     }
 }
 
 #[test]
 fn retry_in_manual_mode_keeps_the_results_that_wait() {
-    let (ai, settings) = new_ai_features(true, false);
+    let (ai, settings) = ai_with_a_fake_model("inline-fail-second");
     settings
         .lock()
         .unwrap()
         .set(setting_ids::AI_AGENT_MODE, "manual")
         .unwrap();
-    let host = Arc::new(FakeInlineHost {
-        requests: Some(Arc::new(FailsTheFirstRequest::default())),
-        ..FakeInlineHost::new(&[("one", 0, 2000), ("two", 2000, 4000), ("three", 4000, 6000)])
-    });
+    let host = Arc::new(FakeInlineHost::new(&[
+        ("FAIL one", 0, 2000),
+        ("two", 2000, 4000),
+        ("three", 4000, 6000),
+    ]));
     let inline_host: Arc<dyn InlineDocumentHost> = Arc::<FakeInlineHost>::clone(&host);
-    let ctrl = InlineAiController::new(ai, settings, inline_host);
-    let rows = || -> Vec<usize> { ctrl.results().iter().map(|row| row.row).collect() };
+    let ctrl = InlineAiController::new(ai.clone(), settings, inline_host);
+    let (tx, rx) = std::sync::mpsc::channel();
+    ctrl.on_run_changed(Arc::new(move || {
+        let _ = tx.send(());
+    }));
+    let rows_once_ended = || -> Vec<usize> {
+        while ctrl.progress().end.is_empty() {
+            rx.recv_timeout(std::time::Duration::from_secs(10))
+                .expect("the run must end");
+        }
+        ctrl.results().iter().map(|row| row.row).collect()
+    };
 
     assert!(ctrl.start(&make_rewrite_ask("tighter"), false, None, None, None));
-    assert_eq!(rows(), [2, 3]);
+    assert_eq!(rows_once_ended(), [2, 3]);
+    let working = ModelRef::new("openai", "inline-upper");
+    let providers = ai.providers().unwrap();
+    assert!(providers.lock().unwrap().assign(Role::Chat, working));
     assert!(ctrl.retry());
-    assert_eq!(rows(), [1, 2, 3]);
+    assert_eq!(rows_once_ended(), [1, 2, 3]);
 
     let keys: Vec<u64> = ctrl.results().iter().map(|row| row.key).collect();
     assert!(ctrl.apply(&keys));
-    assert_eq!(host.texts(), ["answer 3", "answer 1", "answer 2"]);
+    assert_eq!(host.texts(), ["FAIL ONE", "TWO", "THREE"]);
 }
 
-fn ai_with_a_model_that_never_answers() -> (AiFeatures, Arc<Mutex<AiSettingsStore>>) {
+fn ai_with_a_fake_model(model: &str) -> (AiFeatures, Arc<Mutex<AiSettingsStore>>) {
     let settings = Arc::new(Mutex::new(AiSettingsStore::new(MemoryStorage::default())));
     settings
         .lock()
@@ -416,14 +370,13 @@ fn ai_with_a_model_that_never_answers() -> (AiFeatures, Arc<Mutex<AiSettingsStor
     let fake = std::path::PathBuf::from(env!("CARGO_BIN_EXE_fake_ai_sidecar"));
     let mut provider = preset_provider(Preset::OpenAI, "openai", "OpenAI");
     provider.models = vec![Model {
-        id: "hang".to_owned(),
-        name: "hang".to_owned(),
+        id: model.to_owned(),
+        name: model.to_owned(),
         ..Model::default()
     }];
     let mut cfg = Config::default();
     cfg.providers.push(provider);
-    cfg.roles
-        .insert(Role::Chat, ModelRef::new("openai", "hang"));
+    cfg.roles.insert(Role::Chat, ModelRef::new("openai", model));
     let runtime = fake.clone();
     let ports = AiFeaturePorts {
         config_store: Some(Arc::new(move || {
@@ -462,7 +415,7 @@ fn ai_with_a_model_that_never_answers() -> (AiFeatures, Arc<Mutex<AiSettingsStor
 
 #[test]
 fn editing_the_last_waiting_line_ends_the_inline_run() {
-    let (ai, settings) = ai_with_a_model_that_never_answers();
+    let (ai, settings) = ai_with_a_fake_model("hang");
     let host = Arc::new(FakeInlineHost::new(&[("Hello there", 0, 2000)]));
     let inline_host: Arc<dyn InlineDocumentHost> = Arc::<FakeInlineHost>::clone(&host);
     let ctrl = InlineAiController::new(ai, settings, inline_host);
@@ -485,8 +438,8 @@ fn editing_the_last_waiting_line_ends_the_inline_run() {
 }
 
 #[test]
-fn agent_controller_threads_models_links_and_cited_answer() {
-    let (ai, settings) = new_ai_features(true, true);
+fn agent_controller_threads_models_and_links() {
+    let (ai, settings) = new_ai_features(true);
     let host = Arc::new(FakeAgentHost::new(Some("/tmp/proj-a")));
     let ctrl = AgentController::new(
         ai,
@@ -520,24 +473,6 @@ fn agent_controller_threads_models_links_and_cited_answer() {
     assert!(!ctrl.open_link("https://user:pass@example.com"));
     assert_eq!(host.opened_urls.lock().unwrap().len(), 1);
 
-    let html = cited_answer_html(
-        "Hello world",
-        &[CitationSpan {
-            start: 0,
-            end: 5,
-            index: 1,
-        }],
-        "#eef",
-        "#112",
-    );
-    assert!(html.contains("cite:1"));
-    assert_eq!(site_of("https://www.google.com/search?q=1"), "google.com");
-
-    let switched_count = Arc::new(AtomicUsize::new(0));
-    let sc = Arc::clone(&switched_count);
-    ctrl.on_switched(Arc::new(move || {
-        sc.fetch_add(1, Ordering::SeqCst);
-    }));
     ctrl.shutdown();
 }
 
@@ -551,7 +486,7 @@ fn agent_thread_exports_qt_final_markdown() {
         r#"{"version":1,"id":"tmd","title":"Fix the karaoke — ep01","renamed":true,"created":1000,"updated":2000,"mode":"auto","history":[],"items":[{"kind":"user","text":"Retime line 2"},{"kind":"text","text":"Done.\nSee the guide.","citations":[{"index":1,"title":"Timing guide","url":"https://example.com/timing"},{"index":2,"title":"ASS spec","url":"https://example.com/ass"}]},{"kind":"change","name":"Shift times","title":"Line 2"},{"kind":"tool","name":"ignored"},{"kind":"text","text":"Anything else?"}],"files":[],"cost":0,"costUnknown":false,"contextTokens":0,"cap":2.0,"allowed":[],"project":""}"#,
     )
     .unwrap();
-    let (ai, settings) = new_ai_features(true, true);
+    let (ai, settings) = new_ai_features(true);
     let ctrl = AgentController::new(
         ai,
         settings,

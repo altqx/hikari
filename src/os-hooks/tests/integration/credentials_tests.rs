@@ -5,8 +5,6 @@ use std::sync::{Arc, Mutex};
 
 #[cfg(target_os = "linux")]
 use hikari_os_hooks::OsCredentialStore;
-#[cfg(windows)]
-use hikari_os_hooks::channel_problem;
 use hikari_os_hooks::{
     APP_KEY_SERVICE, CredentialError, FileKeyStore, MovingKeyStore, is_for_user_alone,
 };
@@ -498,17 +496,5 @@ fn file_key_store_low_rights_agents_cannot_read_or_list_keys() {
         run_low(&format!("dir /B \"{}\"", folder.display())),
         0,
         "low-integrity process must not list secrets folder"
-    );
-}
-
-#[cfg(windows)]
-#[test]
-fn private_pipe_without_low_rights_helper_no_channel_offered() {
-    let dir = TempDir::new("missing-helper");
-    let missing = dir.path().join("hikarisub-confine.exe");
-    let why = channel_problem(&missing);
-    assert!(
-        why.contains("low-rights helper is missing"),
-        "unexpected message: {why}"
     );
 }

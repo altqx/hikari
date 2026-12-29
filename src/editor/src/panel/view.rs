@@ -34,7 +34,6 @@ use crate::fields::{
     DraggedField, EditorFocusField, INSPECTOR_CHROME_X, InspectorHeights, InspectorSlot,
     InspectorStep, alignment_icon_role,
 };
-use crate::tag_buttons::visual_button_indices;
 use crate::tag_popup::LINES_PER_NOTCH;
 
 pub(super) const COLUMN_MARGIN_X: f32 = PANEL_CONTENT_PADDING;

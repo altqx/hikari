@@ -1,5 +1,3 @@
-//! What a `.hss` that isn't open takes from the video that its header names.
-
 use std::path::{Path, PathBuf, absolute};
 use std::sync::Arc;
 
@@ -27,7 +25,6 @@ pub(crate) struct ReadVideo {
 }
 
 pub(crate) struct NamedVideo {
-    /// As it is written in the file.
     pub name: String,
     place: Option<PathBuf>,
     timecodes: Option<PathBuf>,
@@ -62,7 +59,6 @@ impl NamedVideo {
         })
     }
 
-    /// The fonts attached to the video. `None` when it can't be read.
     pub(crate) fn fonts(&self) -> Option<Vec<FontAttachment>> {
         fonts_of_video(self.place.as_deref()?)
     }
@@ -78,7 +74,6 @@ impl VideoReader {
         Some(Self(Arc::clone(&videos.0)))
     }
 
-    /// `timecodes` is a file that replaces the video's own times.
     pub(crate) fn read(
         &self,
         video: &Path,

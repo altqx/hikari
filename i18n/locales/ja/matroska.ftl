@@ -65,16 +65,12 @@ matroska-mux-state-done-with-warnings = 完了（警告あり）
 matroska-mux-state-failed = 失敗
 matroska-mux-state-cancelled = キャンセル済み
 matroska-mux-chapter-hidden = 非表示
-matroska-mux-full = フル Mux
-matroska-mux-none-value = （なし）
 matroska-mux-field-name = 名前
 matroska-mux-field-language = 言語
-matroska-mux-field-flags = フラグ
 matroska-mux-flag-default = 既定
 matroska-mux-flag-forced = 強制
 matroska-mux-flag-commentary = コメンタリー
 matroska-mux-select-track = プロパティを編集するトラックを選択してください
-matroska-mux-attachments-count = 添付ファイル
 matroska-mux-error-no-video = 動画がありません
 matroska-mux-error-choose-output = 出力ファイルを選択してください
 matroska-mux-error-output-replaces-input = 出力ファイルに入力ファイルを上書きすることはできません。
@@ -264,23 +260,17 @@ matroska-mux-video-summary = { $arg1 } · 動画 { $arg2 } 本を保持
 
 matroska-mux-video-audio-summary = { $arg1 } · 動画 { $arg2 } 本、音声 { $arg3 } 本（{ $arg4 }）を保持
 
-matroska-mux-subtitles-summary = 字幕トラック { $count } 本 · { $arg1 }
-
 matroska-mux-chapters-from-hss = .hss から { $count } 件のチャプター
 
 matroska-mux-chapters-from-video = 動画から { $count } 件のチャプター
 
 matroska-mux-no-chapters = チャプターなし
 
-matroska-mux-output-replaces-existing = { $arg1 } · 既存ファイルを上書き
-
 matroska-mux-output-already-exists = { $arg1 } · 既に存在
 
 matroska-mux-output-new-file = { $arg1 } · 新規ファイル
 
 matroska-mux-error-hss-forbidden = .hss ファイルは直接添付できません。コンパイル済みの ASS を Mux するには字幕トラックとして追加してください。
-
-matroska-mux-no-title = （タイトルなし）
 
 matroska-mux-window-title-of = MKV に Mux · { $arg1 }
 matroska-mux-reading = { $file } を読み込み中…

@@ -3,14 +3,11 @@ use hikari_document::DocumentSession;
 use hikari_video::properties::{
     LayoutQuestion, LayoutResMismatch, LegacyColourMatrix, MatrixConversion, MatrixInput,
     MatrixQuestion, Resolution, RgbaColour, VideoColour, aspect_ratio_changed,
-    check_layout_resolution, check_matrix, colour_matrix_name, convert_colours, convert_matrix,
-    ffms_colour, hdr_or_wide_gamut, names_convertible_matrix, recommended_matrix,
-    set_layout_resolution, set_matrix, untagged_matrix,
+    check_layout_resolution, check_matrix, colour_matrix_name, convert_matrix, ffms_colour,
+    hdr_or_wide_gamut, names_convertible_matrix, recommended_matrix, set_layout_resolution,
+    set_matrix, untagged_matrix,
 };
-use hikari_video::sources::{
-    DUMMY_VIDEO_FRAME_LIMIT, parse_dummy_video, project_value, resolve_media_associations,
-    saved_view,
-};
+use hikari_video::sources::{DUMMY_VIDEO_FRAME_LIMIT, parse_dummy_video};
 use hikari_video::view_model::next_snapshot_path;
 
 fn session_from_ass(script: &str) -> DocumentSession {
@@ -78,7 +75,6 @@ fn video_matrix_open_applies_the_document_matrix() {
         720,
         "TV.601",
     );
-    assert!(!m.source_tagged());
     assert_eq!(m.source(), "TV.709");
     assert_eq!(m.applied(), "TV.601");
     assert_eq!(
@@ -100,13 +96,10 @@ fn video_matrix_changes_follow_legacy_state() {
         1080,
         "TV.709",
     );
-    assert!(m.source_tagged());
     assert_eq!(m.set("TV.709"), None);
-    let ch = m.set("TV.601").expect("change to 601");
-    assert_eq!(ch.input.color_space, ffms_colour::BT470BG);
+    let input = m.set("TV.601").expect("change to 601");
+    assert_eq!(input.color_space, ffms_colour::BT470BG);
     assert_eq!(m.applied(), "TV.601");
-    m.revert(&ch);
-    assert_eq!(m.applied(), "TV.709");
 }
 
 #[test]
@@ -165,10 +158,6 @@ fn matrix_conversion_converts_styles_and_tags_in_one_step() {
         b"{\\c&H8040C0&\\t(0,100,\\3c&H10A020&)}Hello"
     );
     assert_eq!(lines[1].text, b"{\\c&H8040C0&}Keep");
-
-    let mut doc = session.document().clone();
-    let rev = MatrixConversion::between("TV.709", "TV.601").expect("rev");
-    convert_colours(&mut doc, &rev);
 }
 
 #[test]
@@ -261,54 +250,5 @@ fn video_properties_checks_and_commands() {
         )
         .question,
         LayoutQuestion::Mismatch
-    );
-}
-
-#[test]
-fn media_associations_and_saved_view() {
-    let script = concat!(
-        "[Script Info]\nScriptType: v4.00+\nVideo File: old.mkv\nAudio File: audio.flac\n\n",
-        "[Aegisub Project Garbage]\nVideo File: ep01.mkv\nActive Line: 4\nScroll Position: 12\nVideo Position: 99\nVideo AR Mode: 2\n",
-    );
-    let session = DocumentSession::from_loaded(load_ass(script.as_bytes()));
-    let doc = session.document();
-    assert_eq!(
-        project_value(doc, b"Video File").as_deref(),
-        Some("ep01.mkv")
-    );
-    assert_eq!(
-        project_value(doc, b"Audio File").as_deref(),
-        Some("audio.flac")
-    );
-
-    let view = saved_view(doc);
-    assert_eq!(view.active_line, Some(4));
-    assert_eq!(view.scroll, Some(12));
-    assert_eq!(view.video_frame, Some(99));
-    assert!((view.aspect.expect("aspect") - 16.0 / 9.0).abs() < 1e-9);
-
-    let assoc =
-        resolve_media_associations(doc, "/shows/ep01.ass", |p| p == "/shows/ep01.mkv", false);
-    assert!(assoc.offers_anything());
-    assert_eq!(
-        assoc.video.as_ref().and_then(|v| v.resolved.as_deref()),
-        Some("/shows/ep01.mkv")
-    );
-    assert_eq!(
-        assoc.audio.as_ref().and_then(|a| a.resolved.as_deref()),
-        None
-    );
-
-    let win_script = "[Aegisub Project Garbage]\nVideo File: D:\\Videos\\clip.mkv\n";
-    let win_session = DocumentSession::from_loaded(load_ass(win_script.as_bytes()));
-    let win_assoc = resolve_media_associations(
-        win_session.document(),
-        r"C:\Subs\a.ass",
-        |p| p == r"D:\Videos\clip.mkv",
-        true,
-    );
-    assert_eq!(
-        win_assoc.video.as_ref().and_then(|v| v.resolved.as_deref()),
-        Some(r"D:\Videos\clip.mkv")
     );
 }

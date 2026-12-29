@@ -140,7 +140,6 @@ impl VisualToolRail {
     }
 }
 
-/// Makes a button of the rail a Tab stop that a click leaves unfocused.
 fn rail_stop(
     id: ElementId,
     button: Stateful<Div>,

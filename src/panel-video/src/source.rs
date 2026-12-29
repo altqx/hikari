@@ -17,68 +17,6 @@ pub const VIDEO_SURFACE_ID: VideoSurfaceId = VideoSurfaceId(1);
 /// Persistent GPU surface slot for the premultiplied RGBA subtitle overlay.
 pub const SUBTITLE_SURFACE_ID: VideoSurfaceId = VideoSurfaceId(2);
 
-/// Colour matrix override options selectable from the Video panel chrome.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum VideoMatrixChoice {
-    #[default]
-    Auto,
-    Tv601,
-    Pc601,
-    Tv709,
-    Pc709,
-    Tv2020,
-    Pc2020,
-}
-
-impl VideoMatrixChoice {
-    pub const ALL: [Self; 7] = [
-        Self::Auto,
-        Self::Tv601,
-        Self::Pc601,
-        Self::Tv709,
-        Self::Pc709,
-        Self::Tv2020,
-        Self::Pc2020,
-    ];
-
-    pub const fn code(self) -> &'static str {
-        match self {
-            Self::Auto => "Auto",
-            Self::Tv601 => "TV.601",
-            Self::Pc601 => "PC.601",
-            Self::Tv709 => "TV.709",
-            Self::Pc709 => "PC.709",
-            Self::Tv2020 => "TV.2020",
-            Self::Pc2020 => "PC.2020",
-        }
-    }
-
-    pub const fn to_gpui(self) -> Option<(VideoColorMatrix, VideoColorRange)> {
-        match self {
-            Self::Auto => None,
-            Self::Tv601 => Some((VideoColorMatrix::Bt601, VideoColorRange::Limited)),
-            Self::Pc601 => Some((VideoColorMatrix::Bt601, VideoColorRange::Full)),
-            Self::Tv709 => Some((VideoColorMatrix::Bt709, VideoColorRange::Limited)),
-            Self::Pc709 => Some((VideoColorMatrix::Bt709, VideoColorRange::Full)),
-            Self::Tv2020 => Some((VideoColorMatrix::Bt2020, VideoColorRange::Limited)),
-            Self::Pc2020 => Some((VideoColorMatrix::Bt2020, VideoColorRange::Full)),
-        }
-    }
-
-    pub const fn next(self) -> Self {
-        match self {
-            Self::Auto => Self::Tv601,
-            Self::Tv601 => Self::Pc601,
-            Self::Pc601 => Self::Tv709,
-            Self::Tv709 => Self::Pc709,
-            Self::Pc709 => Self::Tv2020,
-            Self::Tv2020 => Self::Pc2020,
-            Self::Pc2020 => Self::Auto,
-        }
-    }
-}
-
-/// Decoded video stream metadata exposed to the Video panel.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VideoSourceMeta {
     pub width: i32,
@@ -242,19 +180,13 @@ pub trait VideoFrameSource: Send + Sync + 'static {
 
     fn on_volume_changed(&self, _volume: f32) {}
 
-    fn on_aspect_override_changed(&self, _override_w_over_h: Option<f64>) {}
-
-    fn on_color_matrix_changed(&self, _matrix: VideoMatrixChoice) {}
-
     fn on_viewport_changed(&self, _viewport: &VideoViewport) {}
 }
 
-/// GPUI global supplying the active [`VideoFrameSource`] to [`crate::VideoPanelView`].
 pub struct VideoFrameSourceHandle(pub Arc<dyn VideoFrameSource>);
 
 impl Global for VideoFrameSourceHandle {}
 
-/// Installs `source` as the global [`VideoFrameSourceHandle`].
 pub fn install_video_frame_source(source: Arc<dyn VideoFrameSource>, cx: &mut App) {
     cx.set_global(VideoFrameSourceHandle(source));
 }
@@ -266,16 +198,6 @@ struct DummyState {
     subtitle_frame: Option<Arc<VideoFrameData>>,
     generation: u64,
     subtitle_generation: u64,
-    vsync_polls: usize,
-    vsync_ready: bool,
-    seeks: Vec<i64>,
-    steps: Vec<i64>,
-    play_pause_clicks: usize,
-    stop_clicks: usize,
-    last_volume: Option<f32>,
-    last_aspect_override: Option<Option<f64>>,
-    last_matrix: Option<VideoMatrixChoice>,
-    last_viewport: Option<VideoViewport>,
 }
 
 /// Deterministic in-memory [`VideoFrameSource`] for headless GPUI tests and `overlay_drag` benches.
@@ -292,12 +214,6 @@ impl DummyVideoFrameSource {
     pub fn with_solid_frame(width: i32, height: i32) -> Self {
         let source = Self::default();
         source.set_solid_video(VideoSourceMeta::dummy(width, height), 64, 128, 128);
-        source
-    }
-
-    pub fn with_meta(meta: VideoSourceMeta) -> Self {
-        let source = Self::default();
-        source.set_solid_video(meta, 64, 128, 128);
         source
     }
 
@@ -335,21 +251,6 @@ impl DummyVideoFrameSource {
         s.video_frame = Some(frame);
     }
 
-    /// Replaces the stored metadata and GPU video frame directly.
-    pub fn set_video_frame(&self, meta: VideoSourceMeta, frame: Arc<VideoFrameData>) {
-        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        s.generation = s.generation.saturating_add(1).max(frame.generation);
-        s.meta = Some(meta);
-        s.video_frame = Some(frame);
-    }
-
-    pub fn clear_video(&self) {
-        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        s.meta = None;
-        s.video_frame = None;
-        s.subtitle_frame = None;
-    }
-
     pub fn set_subtitle_overlay(&self, width: u32, height: u32, dirty_rect: Option<[u32; 4]>) {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         s.subtitle_generation = s.subtitle_generation.saturating_add(1);
@@ -381,83 +282,6 @@ impl DummyVideoFrameSource {
             dirty_rect,
         }));
     }
-
-    pub fn clear_subtitle_overlay(&self) {
-        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        s.subtitle_frame = None;
-    }
-
-    pub fn set_vsync_ready(&self, ready: bool) {
-        self.state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .vsync_ready = ready;
-    }
-
-    pub fn vsync_polls(&self) -> usize {
-        self.state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .vsync_polls
-    }
-
-    pub fn seeks(&self) -> Vec<i64> {
-        self.state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .seeks
-            .clone()
-    }
-
-    pub fn steps(&self) -> Vec<i64> {
-        self.state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .steps
-            .clone()
-    }
-
-    pub fn play_pause_clicks(&self) -> usize {
-        self.state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .play_pause_clicks
-    }
-
-    pub fn stop_clicks(&self) -> usize {
-        self.state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .stop_clicks
-    }
-
-    pub fn last_volume(&self) -> Option<f32> {
-        self.state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .last_volume
-    }
-
-    pub fn last_aspect_override(&self) -> Option<Option<f64>> {
-        self.state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .last_aspect_override
-    }
-
-    pub fn last_matrix(&self) -> Option<VideoMatrixChoice> {
-        self.state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .last_matrix
-    }
-
-    pub fn last_viewport(&self) -> Option<VideoViewport> {
-        self.state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .last_viewport
-    }
 }
 
 impl VideoFrameSource for DummyVideoFrameSource {
@@ -483,71 +307,5 @@ impl VideoFrameSource for DummyVideoFrameSource {
             .unwrap_or_else(|e| e.into_inner())
             .subtitle_frame
             .clone()
-    }
-
-    fn poll_vsync(&self, _now: Instant, _pts_us: i64, _playing: bool) -> bool {
-        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        s.vsync_polls += 1;
-        let ready = s.vsync_ready;
-        s.vsync_ready = false;
-        ready
-    }
-
-    fn on_seek_requested(&self, frame: i64) {
-        self.state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .seeks
-            .push(frame);
-    }
-
-    fn on_play_pause_requested(&self) {
-        self.state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .play_pause_clicks += 1;
-    }
-
-    fn on_stop_requested(&self) {
-        self.state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .stop_clicks += 1;
-    }
-
-    fn on_step_frame(&self, delta: i64) {
-        self.state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .steps
-            .push(delta);
-    }
-
-    fn on_volume_changed(&self, volume: f32) {
-        self.state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .last_volume = Some(volume);
-    }
-
-    fn on_aspect_override_changed(&self, override_w_over_h: Option<f64>) {
-        self.state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .last_aspect_override = Some(override_w_over_h);
-    }
-
-    fn on_color_matrix_changed(&self, matrix: VideoMatrixChoice) {
-        self.state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .last_matrix = Some(matrix);
-    }
-
-    fn on_viewport_changed(&self, viewport: &VideoViewport) {
-        self.state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .last_viewport = Some(*viewport);
     }
 }

@@ -158,121 +158,89 @@ fn replacement(current: &[u8], given: &str, storable: fn(&str) -> String) -> Opt
     (current != stored).then_some(stored)
 }
 
+fn set_bool(field: &mut bool, given: &Value) -> bool {
+    match given.as_bool() {
+        Some(b) if *field != b => {
+            *field = b;
+            true
+        }
+        _ => false,
+    }
+}
+
+fn set_int(field: &mut IntField, given: &Value) -> bool {
+    match given.as_i64() {
+        Some(n) if field.value != n || field.lexeme.is_empty() => {
+            *field = int_field(n);
+            true
+        }
+        _ => false,
+    }
+}
+
+fn set_time(field: &mut TimeField, given: &Value) -> bool {
+    match given.as_i64() {
+        Some(ms)
+            if field.value != DocumentTime::from_microseconds(ms * 1000)
+                || field.lexeme.is_empty() =>
+        {
+            *field = time_field(ms);
+            true
+        }
+        _ => false,
+    }
+}
+
+fn set_bytes(field: &mut Vec<u8>, given: &Value, storable: fn(&str) -> String) -> bool {
+    match given.as_str().and_then(|s| replacement(field, s, storable)) {
+        Some(stored) => {
+            *field = stored;
+            true
+        }
+        None => false,
+    }
+}
+
 fn apply_line_fields(line: &mut Line, obj: &Value) -> bool {
     let Some(fields) = obj.get("fields").unwrap_or(obj).as_object() else {
         return false;
     };
     let mut changed = false;
     for (k, v) in fields {
-        match k.as_str() {
-            "comment" => {
-                if let Some(b) = v.as_bool()
-                    && line.comment != b
-                {
-                    line.comment = b;
-                    changed = true;
-                }
-            }
-            "unconfirmed" => {
-                if let Some(b) = v.as_bool()
-                    && line.unconfirmed != b
-                {
-                    line.unconfirmed = b;
-                    changed = true;
-                }
-            }
-            "layer" => {
-                if let Some(n) = v.as_i64()
-                    && (line.layer.value != n || line.layer.lexeme.is_empty())
-                {
-                    line.layer = int_field(n);
-                    changed = true;
-                }
-            }
-            "marginL" => {
-                if let Some(n) = v.as_i64()
-                    && (line.margin_left.value != n || line.margin_left.lexeme.is_empty())
-                {
-                    line.margin_left = int_field(n);
-                    changed = true;
-                }
-            }
-            "marginR" => {
-                if let Some(n) = v.as_i64()
-                    && (line.margin_right.value != n || line.margin_right.lexeme.is_empty())
-                {
-                    line.margin_right = int_field(n);
-                    changed = true;
-                }
-            }
-            "marginV" => {
-                if let Some(n) = v.as_i64()
-                    && (line.margin_vertical.value != n || line.margin_vertical.lexeme.is_empty())
-                {
-                    line.margin_vertical = int_field(n);
-                    changed = true;
-                }
-            }
-            "start" => {
-                if let Some(ms) = v.as_i64() {
-                    let target = DocumentTime::from_microseconds(ms * 1000);
-                    if line.start.value != target || line.start.lexeme.is_empty() {
-                        line.start = time_field(ms);
-                        changed = true;
-                    }
-                }
-            }
-            "end" => {
-                if let Some(ms) = v.as_i64() {
-                    let target = DocumentTime::from_microseconds(ms * 1000);
-                    if line.end.value != target || line.end.lexeme.is_empty() {
-                        line.end = time_field(ms);
-                        changed = true;
-                    }
-                }
-            }
+        changed |= match k.as_str() {
+            "comment" => set_bool(&mut line.comment, v),
+            "unconfirmed" => set_bool(&mut line.unconfirmed, v),
+            "layer" => set_int(&mut line.layer, v),
+            "marginL" => set_int(&mut line.margin_left, v),
+            "marginR" => set_int(&mut line.margin_right, v),
+            "marginV" => set_int(&mut line.margin_vertical, v),
+            "start" => set_time(&mut line.start, v),
+            "end" => set_time(&mut line.end, v),
             "style" => {
                 if let Some(s) = v.as_str()
                     && let Some(stored) = replacement(line.style.as_slice(), s, column_text)
                 {
                     line.style = stored.into();
-                    changed = true;
+                    true
+                } else {
+                    false
                 }
             }
-            "actor" => {
-                if let Some(s) = v.as_str()
-                    && let Some(stored) = replacement(&line.actor, s, column_text)
-                {
-                    line.actor = stored;
-                    changed = true;
-                }
-            }
-            "effect" => {
-                if let Some(s) = v.as_str()
-                    && let Some(stored) = replacement(&line.effect, s, column_text)
-                {
-                    line.effect = stored;
-                    changed = true;
-                }
-            }
-            "text" => {
-                if let Some(s) = v.as_str()
-                    && let Some(stored) = replacement(&line.text, s, event_text)
-                {
-                    line.text = stored;
-                    changed = true;
-                }
-            }
+            "actor" => set_bytes(&mut line.actor, v, column_text),
+            "effect" => set_bytes(&mut line.effect, v, column_text),
+            "text" => set_bytes(&mut line.text, v, event_text),
             "translation" => {
                 if let Some(s) = v.as_str()
                     && let Some(stored) = replacement(line.translation(), s, event_text)
                 {
                     line.set_translation(stored);
-                    changed = true;
+                    true
+                } else {
+                    false
                 }
             }
-            _ => {}
-        }
+            _ => false,
+        };
     }
     if changed {
         line.unparsed = false;
@@ -297,26 +265,10 @@ fn apply_style_fields(style: &mut StyleValues, fields: &Value) {
             }
             "outlineColour" => style.outline = parse_colour(v.as_str().unwrap_or("").as_bytes()),
             "backColour" => style.back = parse_colour(v.as_str().unwrap_or("").as_bytes()),
-            "bold" => {
-                if let Some(b) = v.as_bool() {
-                    style.bold = b;
-                }
-            }
-            "italic" => {
-                if let Some(b) = v.as_bool() {
-                    style.italic = b;
-                }
-            }
-            "underline" => {
-                if let Some(b) = v.as_bool() {
-                    style.underline = b;
-                }
-            }
-            "strikeOut" => {
-                if let Some(b) = v.as_bool() {
-                    style.strike_out = b;
-                }
-            }
+            "bold" => style.bold = v.as_bool().unwrap_or(style.bold),
+            "italic" => style.italic = v.as_bool().unwrap_or(style.italic),
+            "underline" => style.underline = v.as_bool().unwrap_or(style.underline),
+            "strikeOut" => style.strike_out = v.as_bool().unwrap_or(style.strike_out),
             "scaleX" => style.scale_x = bytes(),
             "scaleY" => style.scale_y = bytes(),
             "spacing" => style.spacing = bytes(),

@@ -12,7 +12,6 @@ layer = "L3"
 
 [dependencies]
 gpui.workspace = true
-gpui-component.workspace = true
 hikari-a11y.workspace = true
 hikari-document.workspace = true
 hikari-grid-core.workspace = true

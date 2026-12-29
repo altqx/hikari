@@ -324,22 +324,13 @@ pub fn is_digit(c: u16) -> bool {
     (b'0' as u16..=b'9' as u16).contains(&c)
 }
 
-fn trim_number_white(mut s: &[u16]) -> &[u16] {
-    while let Some(&first) = s.first() {
-        if is_number_white(first) {
-            s = &s[1..];
-        } else {
-            break;
-        }
+fn trim_number_white(s: &[u16]) -> &[u16] {
+    let start = s.iter().position(|&c| !is_number_white(c));
+    let last = s.iter().rposition(|&c| !is_number_white(c) && c != 0);
+    match (start, last) {
+        (Some(start), Some(last)) => &s[start..=last],
+        _ => &[],
     }
-    while let Some(&last) = s.last() {
-        if is_number_white(last) || last == 0 {
-            s = &s[..s.len() - 1];
-        } else {
-            break;
-        }
-    }
-    s
 }
 
 fn equals_ignore_case_ascii(s: &[u16], ascii: &[u8]) -> bool {
@@ -541,22 +532,13 @@ pub fn is_white_space(c: u16) -> bool {
         || c == 0x3000
 }
 
-pub fn trim(mut s: &[u16]) -> &[u16] {
-    while let Some(&first) = s.first() {
-        if is_white_space(first) {
-            s = &s[1..];
-        } else {
-            break;
-        }
+pub fn trim(s: &[u16]) -> &[u16] {
+    let start = s.iter().position(|&c| !is_white_space(c));
+    let last = s.iter().rposition(|&c| !is_white_space(c));
+    match (start, last) {
+        (Some(start), Some(last)) => &s[start..=last],
+        _ => &[],
     }
-    while let Some(&last) = s.last() {
-        if is_white_space(last) {
-            s = &s[..s.len() - 1];
-        } else {
-            break;
-        }
-    }
-    s
 }
 
 pub fn find_subslice(haystack: &[u16], needle: &[u16], from: usize) -> Option<usize> {

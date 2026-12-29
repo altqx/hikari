@@ -58,7 +58,6 @@ source: bbbbbbbb
 source: cccccccc
 ";
 
-/// Makes two Lines, unless the source says it fails.
 #[derive(Default)]
 struct Two(Mutex<Vec<String>>);
 
@@ -301,7 +300,6 @@ body:
 source: aaaaaaaa
 ";
 
-/// Its templates end only after an effect did.
 struct SlowTemplates {
     effect_is_made: Sender<()>,
     effects: Mutex<Receiver<()>>,

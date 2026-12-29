@@ -1,24 +1,21 @@
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use hikari_ass::load_ass;
 use hikari_document::SubtitleDocument;
 use hikari_node_effects::karaoke_layout::{
-    CharSplit, ExtentsCache, Layout, LineOptions, MacroDialogueLine, MacroInfoLine, MacroStyleLine,
-    number_text, parse_karaoke_syllables, written_script_resolution_info,
+    CharSplit, ExtentsCache, Layout, LineOptions, MacroDialogueLine, number_text,
+    parse_karaoke_syllables, written_script_resolution_doc,
 };
 use hikari_seams::{TextExtents, TextMeasurePort, TextMeasureStyle};
-use hikari_subtitle::{Record, SectionKind};
 
 struct CodePointMeasure {
     calls: AtomicUsize,
-    fail: AtomicBool,
 }
 
 impl CodePointMeasure {
     fn new() -> Self {
         Self {
             calls: AtomicUsize::new(0),
-            fail: AtomicBool::new(false),
         }
     }
 
@@ -30,9 +27,6 @@ impl CodePointMeasure {
 impl TextMeasurePort for CodePointMeasure {
     fn measure(&self, style: &TextMeasureStyle, text: &str) -> Option<TextExtents> {
         self.calls.fetch_add(1, Ordering::Relaxed);
-        if self.fail.load(Ordering::Relaxed) {
-            return None;
-        }
         let points = text.chars().count() as f64;
         Some(TextExtents {
             width: 10.0 * points,
@@ -134,11 +128,9 @@ fn oversized_script_numbers_clamp() {
         let syls = parse_karaoke_syllables(&format!("{{\\k{written}}}a{{\\k20}}b"), 0, 1000);
         assert_eq!(syls[1].duration, i32::MAX);
         assert_eq!((syls[2].start, syls[2].end), (i32::MAX, i32::MAX));
-        let info = [MacroInfoLine {
-            key: "PlayResX".to_owned(),
-            value: written.to_owned(),
-        }];
-        assert_eq!(written_script_resolution_info(&info).width, i32::MAX);
+        let script = SCRIPT.replace("PlayResX: 640", &format!("PlayResX: {written}"));
+        let doc = SubtitleDocument::new(load_ass(script.as_bytes()).document);
+        assert_eq!(written_script_resolution_doc(&doc).width, i32::MAX);
     }
 }
 
@@ -155,82 +147,6 @@ fn number_text_takes_the_exponent_after_rounding() {
     ] {
         assert_eq!(number_text(value), text);
     }
-}
-
-#[test]
-fn the_macro_snapshot_lays_out_as_the_document_does() {
-    let doc = sample_doc();
-    let mut info = Vec::new();
-    let mut styles = Vec::new();
-    for section in &doc.parts().sections {
-        match section.kind {
-            SectionKind::ScriptInfo => {
-                for rec in section.records.iter() {
-                    if let Record::Property(p) = rec {
-                        info.push(MacroInfoLine {
-                            key: String::from_utf8_lossy(&p.key).into_owned(),
-                            value: String::from_utf8_lossy(&p.value).into_owned(),
-                        });
-                    }
-                }
-            }
-            SectionKind::Styles => {
-                for rec in section.records.iter() {
-                    if let Record::Style(s) = rec {
-                        styles.push(MacroStyleLine {
-                            fields: s
-                                .fields
-                                .iter()
-                                .map(|f| String::from_utf8_lossy(f).into_owned())
-                                .collect(),
-                        });
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    let line0 = MacroDialogueLine::from_doc_line(doc.lines().next().unwrap());
-
-    let port_a = CodePointMeasure::new();
-    let mut extents_a = ExtentsCache::new(&port_a);
-    let mut layout_a = Layout::from_document(&doc, &mut extents_a, None);
-    let mut problems_a = Vec::new();
-    let a = layout_a.line(
-        &line0,
-        10.0,
-        LineOptions {
-            chars: true,
-            ..LineOptions::default()
-        },
-        &mut problems_a,
-    );
-
-    let port_b = CodePointMeasure::new();
-    let mut extents_b = ExtentsCache::new(&port_b);
-    let mut layout_b = Layout::from_snapshot(&info, &styles, &mut extents_b, None);
-    let mut problems_b = Vec::new();
-    let b = layout_b.line(
-        &line0,
-        10.0,
-        LineOptions {
-            chars: true,
-            ..LineOptions::default()
-        },
-        &mut problems_b,
-    );
-
-    assert_eq!(a.signature, b.signature);
-    assert_eq!(a.line.left, b.line.left);
-    assert_eq!(a.syls[3].center, b.syls[3].center);
-    assert_eq!(
-        layout_b.furigana_styles_added(),
-        layout_a.furigana_styles_added()
-    );
-    assert_eq!(
-        layout_b.added_style("Default-furigana"),
-        layout_a.added_style("Default-furigana")
-    );
 }
 
 #[test]

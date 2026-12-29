@@ -6,12 +6,6 @@ inline-ai-fix-spelling = 철자 수정
 
 inline-ai-translate = 번역
 
-inline-ai-line-s-25057915 =
-    { $count ->
-        [0] { $arg1 } (0줄)
-       *[other] { $arg1 } ({ $count }줄)
-    }
-
 inline-ai-synonym = 동의어
 
 inline-ai-ai-actions = AI 작업
@@ -61,8 +55,6 @@ inline-ai-line-s-b7bd305a =
         [0] { $arg1 } 0줄
        *[other] { $arg1 } { $count }줄
     }
-
-inline-ai-close = 닫기
 
 inline-ai-how-to-rewrite-for-example = 다시 쓸 방향 (예: 덜 격식 있게, 더 짧게)
 

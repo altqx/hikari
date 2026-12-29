@@ -10,14 +10,6 @@ tabs-close-e51898a3 = Zamknij { $arg1 }
 
 tabs-open-new-tab = Otwórz nową zakładkę
 
-tabs-subtitles = Napisy
-
-tabs-video = Wideo
-
-tabs-audio = Audio
-
-tabs-keyframes = Klatki kluczowe
-
 tabs-new-tab = Nowa zakładka
 
 tabs-save = Zapisz

@@ -8,10 +8,8 @@ use crate::style_manager_panel::StyleManagerView;
 use crate::style_manager_window::text;
 use crate::style_still::{ScriptInfo, script_info_for_the_picture};
 
-/// The active Line's row and style, and what of the script info changes the preview.
 pub(crate) type SeenBesideStyles = (Option<(usize, Vec<u8>)>, Option<ScriptInfo>);
 
-/// A style told apart from others of the same name by its place among them.
 struct StyleKey<'a> {
     name: &'a [u8],
     copy: usize,
@@ -58,8 +56,6 @@ impl StyleManagerView {
         });
     }
 
-    /// Also after each change made here: only the changes of others are followed. Returns whether
-    /// anything but the styles themselves is shown differently now.
     pub(crate) fn see_document(&mut self, cx: &Context<Self>) -> bool {
         let session = self.active_session(cx);
         let session = session.as_ref().map(|session| session.read(cx).session());
@@ -118,7 +114,6 @@ impl StyleManagerView {
         self.set_selected_rows(true, in_catalogue);
     }
 
-    /// Applies everything but a refused new name, and says so.
     pub(crate) fn apply_without_renaming(
         &mut self,
         refusal: &str,

@@ -115,10 +115,8 @@ pub struct QuickActionContext {
     pub document_id: Option<DocumentId>,
     pub selected_line_ids: Vec<LineId>,
     pub selected_lines_preview: Vec<(LineId, String)>,
-    pub active_line_id: Option<LineId>,
     pub playhead_ms: Option<i64>,
     pub anchor: Bounds<Pixels>,
-    pub from_editor: bool,
 }
 
 /// Host installed by `hikari-ai-ui` so Grid and Editor can open the contextual AI quick-action

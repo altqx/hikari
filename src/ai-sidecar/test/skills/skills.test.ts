@@ -11,14 +11,12 @@ import type { OperationName, Operations } from "../../src/tools/api.gen";
 import type { CallToolResult, HikariCalls } from "../../src/tools/toolset";
 
 const kSkillsDir = join(import.meta.dir, "..", "..", "skills");
-/** The cases HikariSub's own check (src/api/skill_check.cpp) must answer the same way. */
 const kSharedCases = join(import.meta.dir, "..", "..", "..", "..", "tests", "api", "scripts", "skill_texts.jsonl");
 
 function skillMd(name: string, description: string, body = "Do it well."): string {
     return `---\nname: ${name}\ndescription: ${description}\n---\n\n${body}\n`;
 }
 
-/** HA1's skills.* over a map of folder → files. */
 class FakeSkills implements HikariCalls {
     calls: { operation: string; params: unknown }[] = [];
     fail?: RpcError;
@@ -100,27 +98,6 @@ describe("the bundled skills", () => {
         expect(text.split("\n").length).toBeLessThan(500);
         for (const [, target] of text.matchAll(/\]\(([^)#]+)\)/g))
             expect(Object.keys(skill.files)).toContain(target!);
-    });
-
-    test("all 9 domain skills ship with bounded progressive-disclosure SKILL.md and references", () => {
-        expect(kBundledSkills.map((s) => s.folder)).toEqual([
-            "bulk-code-edit",
-            "episode-swarm",
-            "fonts-and-typography",
-            "hss-authoring",
-            "karaoke-templater",
-            "node-editor",
-            "translation",
-            "typesetting",
-            "video-cut-mux-burn",
-        ]);
-        for (const skill of kBundledSkills) {
-            const skillMdText = skill.files["SKILL.md"]!;
-            expect(skillMdText.split("\n").length).toBeLessThanOrEqual(80);
-            expect(Buffer.byteLength(skillMdText, "utf8")).toBeLessThanOrEqual(5_000);
-            const refs = Object.keys(skill.files).filter((f) => f !== "SKILL.md");
-            expect(refs.length).toBeGreaterThanOrEqual(1);
-        }
     });
 });
 

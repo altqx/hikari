@@ -1,4 +1,4 @@
-use hikari_settings::{Hub, Settings, SettingsStorage, WindowId, ids};
+use hikari_settings::{Hub, WindowId, ids};
 
 use crate::karaoke_split::{Hyphenation, KaraokeSplitRules};
 use crate::karaoke_tap::KaraokeTapMode;
@@ -85,7 +85,6 @@ pub const fn spectrum_curve_from_setting(value: i64) -> SpectrumCurve {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AudioLiveSettings {
     pub auto_commit: bool,
-    pub auto_focus: bool,
     pub auto_scroll: bool,
     pub default_duration_ms: i32,
     pub dont_play_when_line_changes: bool,
@@ -94,7 +93,6 @@ pub struct AudioLiveSettings {
     pub draw_selection_background: bool,
     pub draw_time_cursor: bool,
     pub draw_video_position: bool,
-    pub grab_times_on_select: bool,
     pub horizontal_zoom: i32,
     pub inactive_lines_display_mode: i32,
     pub karaoke: bool,
@@ -133,7 +131,6 @@ impl Default for AudioLiveSettings {
     fn default() -> Self {
         Self {
             auto_commit: true,
-            auto_focus: true,
             auto_scroll: true,
             default_duration_ms: 5000,
             dont_play_when_line_changes: false,
@@ -142,7 +139,6 @@ impl Default for AudioLiveSettings {
             draw_selection_background: true,
             draw_time_cursor: true,
             draw_video_position: true,
-            grab_times_on_select: true,
             horizontal_zoom: 50,
             inactive_lines_display_mode: 1,
             karaoke: false,
@@ -181,33 +177,11 @@ impl Default for AudioLiveSettings {
 
 impl AudioLiveSettings {
     pub fn from_hub(hub: &Hub, window: WindowId) -> Self {
-        Self::from_lookup(
-            |id| hub.boolean(id, window),
-            |id| hub.integer(id, window),
-            |id| hub.text(id, window),
-            |id| hub.list(id, window),
-        )
-    }
-
-    pub fn from_settings<S: SettingsStorage>(settings: &Settings<S>) -> Self {
-        Self::from_lookup(
-            |id| settings.boolean(id),
-            |id| settings.integer(id),
-            |id| settings.text(id),
-            |id| settings.list(id),
-        )
-    }
-
-    fn from_lookup(
-        get_bool: impl Fn(&str) -> bool,
-        get_int: impl Fn(&str) -> i64,
-        get_text: impl Fn(&str) -> String,
-        get_list: impl Fn(&str) -> Vec<String>,
-    ) -> Self {
-        let play_around_raw = get_text(ids::AUDIO_PLAY_AROUND);
+        let get_bool = |id| hub.boolean(id, window);
+        let get_int = |id| hub.integer(id, window);
+        let play_around_raw = hub.text(ids::AUDIO_PLAY_AROUND, window);
         Self {
             auto_commit: get_bool(ids::AUDIO_AUTO_COMMIT),
-            auto_focus: get_bool(ids::AUDIO_AUTO_FOCUS),
             auto_scroll: get_bool(ids::AUDIO_AUTO_SCROLL),
             default_duration_ms: get_int(ids::AUDIO_DEFAULT_DURATION).clamp(100, 60_000) as i32,
             dont_play_when_line_changes: get_bool(ids::AUDIO_DONT_PLAY_WHEN_LINE_CHANGES),
@@ -216,7 +190,6 @@ impl AudioLiveSettings {
             draw_selection_background: get_bool(ids::AUDIO_DRAW_SELECTION_BACKGROUND),
             draw_time_cursor: get_bool(ids::AUDIO_DRAW_TIME_CURSOR),
             draw_video_position: get_bool(ids::AUDIO_DRAW_VIDEO_POSITION),
-            grab_times_on_select: get_bool(ids::AUDIO_GRAB_TIMES_ON_SELECT),
             horizontal_zoom: get_int(ids::AUDIO_HORIZONTAL_ZOOM).clamp(0, 100) as i32,
             inactive_lines_display_mode: get_int(ids::AUDIO_INACTIVE_LINES_DISPLAY_MODE).clamp(0, 2)
                 as i32,
@@ -237,7 +210,7 @@ impl AudioLiveSettings {
             merge_every_n_with_syllable: get_bool(ids::AUDIO_MERGE_EVERY_NWITH_SYLLABLE),
             next_line_on_commit: get_bool(ids::AUDIO_NEXT_LINE_ON_COMMIT),
             onset_snap: get_bool(ids::AUDIO_ONSET_SNAP),
-            panel_controls: normalize_panel_controls(get_list(ids::AUDIO_PANEL_CONTROLS)),
+            panel_controls: normalize_panel_controls(hub.list(ids::AUDIO_PANEL_CONTROLS, window)),
             play_around: normalize_play_around_action(&play_around_raw).to_owned(),
             snap_to_keyframes: get_bool(ids::AUDIO_SNAP_TO_KEYFRAMES),
             snap_to_other_lines: get_bool(ids::AUDIO_SNAP_TO_OTHER_LINES),
@@ -301,9 +274,6 @@ impl AudioLiveSettings {
         options.draw_keyframes = self.draw_keyframes;
         options.draw_time_cursor = self.draw_time_cursor;
         options.auto_scroll = self.auto_scroll;
-        options.grab_times_on_select = self.grab_times_on_select;
-        options.horizontal_zoom = self.horizontal_zoom;
-        options.vertical_zoom = self.vertical_zoom;
     }
 
     pub fn apply_to_timing_options(&self, options: &mut AudioTimingOptions) {
@@ -332,7 +302,7 @@ pub fn touches_audio_setting(changed_ids: &[&'static str], full_reload: bool) ->
 
 #[cfg(test)]
 mod tests {
-    use hikari_settings::{Defaults, Hub, MemoryStorage, SettingValue, Settings, WindowId, ids};
+    use hikari_settings::{Defaults, SettingValue};
 
     use super::*;
 
@@ -343,85 +313,59 @@ mod tests {
         let initial = AudioLiveSettings::from_hub(&hub, win);
         assert_eq!(initial, AudioLiveSettings::default());
 
-        hub.set(ids::AUDIO_AUTO_FOCUS, SettingValue::Bool(false))
-            .unwrap();
-        hub.set(ids::AUDIO_DEFAULT_DURATION, SettingValue::Int(12_500))
-            .unwrap();
-        hub.set(
-            ids::AUDIO_DONT_PLAY_WHEN_LINE_CHANGES,
-            SettingValue::Bool(true),
-        )
-        .unwrap();
-        hub.set(ids::AUDIO_DRAW_KEYFRAMES, SettingValue::Bool(false))
-            .unwrap();
-        hub.set(ids::AUDIO_DRAW_SECONDARY_LINES, SettingValue::Bool(false))
-            .unwrap();
-        hub.set(
-            ids::AUDIO_DRAW_SELECTION_BACKGROUND,
-            SettingValue::Bool(false),
-        )
-        .unwrap();
-        hub.set(ids::AUDIO_DRAW_TIME_CURSOR, SettingValue::Bool(false))
-            .unwrap();
-        hub.set(ids::AUDIO_DRAW_VIDEO_POSITION, SettingValue::Bool(false))
-            .unwrap();
-        hub.set(ids::AUDIO_INACTIVE_LINES_DISPLAY_MODE, SettingValue::Int(9))
-            .unwrap();
-        hub.set(ids::AUDIO_KARAOKE_KF_THRESHOLD, SettingValue::Int(250))
-            .unwrap();
-        hub.set(ids::AUDIO_KARAOKE_MOVE_ON_CLICK, SettingValue::Bool(true))
-            .unwrap();
-        hub.set(ids::AUDIO_LEAD_IN_VALUE, SettingValue::Int(450))
-            .unwrap();
-        hub.set(ids::AUDIO_LEAD_OUT_VALUE, SettingValue::Int(650))
-            .unwrap();
-        hub.set(ids::AUDIO_LINE_BOUNDARIES_THICKNESS, SettingValue::Int(99))
-            .unwrap();
-        hub.set(ids::AUDIO_LOCK_SCROLL_ON_CURSOR, SettingValue::Bool(false))
-            .unwrap();
-        hub.set(ids::AUDIO_MARK_PLAY_TIME, SettingValue::Int(200))
-            .unwrap();
-        hub.set(ids::AUDIO_SNAP_TO_KEYFRAMES, SettingValue::Bool(true))
-            .unwrap();
-        hub.set(ids::AUDIO_SNAP_TO_OTHER_LINES, SettingValue::Bool(true))
-            .unwrap();
-        hub.set(ids::AUDIO_SPECTRUM_CURVE, SettingValue::Int(2))
-            .unwrap();
-        hub.set(ids::AUDIO_TIMING_KEYS_EVERYWHERE, SettingValue::Int(2))
-            .unwrap();
-        hub.set(ids::AUDIO_SPEED_PERCENT, SettingValue::Int(150))
-            .unwrap();
-        hub.set(ids::AUDIO_WHEEL_DEFAULT_TO_ZOOM, SettingValue::Bool(true))
-            .unwrap();
-        hub.set(ids::AUDIO_VERTICAL_ZOOM, SettingValue::Int(72))
-            .unwrap();
-        hub.set(ids::AUDIO_VOLUME, SettingValue::Int(200)).unwrap();
-        hub.set(ids::AUDIO_LINK, SettingValue::Bool(true)).unwrap();
-        hub.set(ids::AUDIO_SYNC_VIDEO, SettingValue::Bool(false))
-            .unwrap();
-        hub.set(ids::AUDIO_TAP_HOLD, SettingValue::Bool(false))
-            .unwrap();
-        hub.set(ids::AUDIO_ONSET_SNAP, SettingValue::Bool(true))
-            .unwrap();
-        hub.set(
-            ids::AUDIO_PLAY_AROUND,
-            SettingValue::Text("AUDIO_PLAY_AFTER_MARK".to_owned()),
-        )
-        .unwrap();
-        hub.set(
-            ids::AUDIO_PANEL_CONTROLS,
-            SettingValue::List(vec![
-                "playAround".to_owned(),
-                "  ".to_owned(),
-                "playAround".to_owned(),
-                "syncVideo".to_owned(),
-                "bad control!".to_owned(),
-            ]),
-        )
-        .unwrap();
+        for (id, value) in [
+            (ids::AUDIO_DEFAULT_DURATION, SettingValue::Int(12_500)),
+            (
+                ids::AUDIO_DONT_PLAY_WHEN_LINE_CHANGES,
+                SettingValue::Bool(true),
+            ),
+            (ids::AUDIO_DRAW_KEYFRAMES, SettingValue::Bool(false)),
+            (ids::AUDIO_DRAW_SECONDARY_LINES, SettingValue::Bool(false)),
+            (
+                ids::AUDIO_DRAW_SELECTION_BACKGROUND,
+                SettingValue::Bool(false),
+            ),
+            (ids::AUDIO_DRAW_TIME_CURSOR, SettingValue::Bool(false)),
+            (ids::AUDIO_DRAW_VIDEO_POSITION, SettingValue::Bool(false)),
+            (ids::AUDIO_INACTIVE_LINES_DISPLAY_MODE, SettingValue::Int(9)),
+            (ids::AUDIO_KARAOKE_KF_THRESHOLD, SettingValue::Int(250)),
+            (ids::AUDIO_KARAOKE_MOVE_ON_CLICK, SettingValue::Bool(true)),
+            (ids::AUDIO_LEAD_IN_VALUE, SettingValue::Int(450)),
+            (ids::AUDIO_LEAD_OUT_VALUE, SettingValue::Int(650)),
+            (ids::AUDIO_LINE_BOUNDARIES_THICKNESS, SettingValue::Int(99)),
+            (ids::AUDIO_LOCK_SCROLL_ON_CURSOR, SettingValue::Bool(false)),
+            (ids::AUDIO_MARK_PLAY_TIME, SettingValue::Int(200)),
+            (ids::AUDIO_SNAP_TO_KEYFRAMES, SettingValue::Bool(true)),
+            (ids::AUDIO_SNAP_TO_OTHER_LINES, SettingValue::Bool(true)),
+            (ids::AUDIO_SPECTRUM_CURVE, SettingValue::Int(2)),
+            (ids::AUDIO_TIMING_KEYS_EVERYWHERE, SettingValue::Int(2)),
+            (ids::AUDIO_SPEED_PERCENT, SettingValue::Int(150)),
+            (ids::AUDIO_WHEEL_DEFAULT_TO_ZOOM, SettingValue::Bool(true)),
+            (ids::AUDIO_VERTICAL_ZOOM, SettingValue::Int(72)),
+            (ids::AUDIO_VOLUME, SettingValue::Int(200)),
+            (ids::AUDIO_LINK, SettingValue::Bool(true)),
+            (ids::AUDIO_SYNC_VIDEO, SettingValue::Bool(false)),
+            (ids::AUDIO_TAP_HOLD, SettingValue::Bool(false)),
+            (ids::AUDIO_ONSET_SNAP, SettingValue::Bool(true)),
+            (
+                ids::AUDIO_PLAY_AROUND,
+                SettingValue::Text("AUDIO_PLAY_AFTER_MARK".to_owned()),
+            ),
+            (
+                ids::AUDIO_PANEL_CONTROLS,
+                SettingValue::List(vec![
+                    "playAround".to_owned(),
+                    "  ".to_owned(),
+                    "playAround".to_owned(),
+                    "syncVideo".to_owned(),
+                    "bad control!".to_owned(),
+                ]),
+            ),
+        ] {
+            hub.set(id, value).unwrap();
+        }
 
         let updated = AudioLiveSettings::from_hub(&hub, win);
-        assert!(!updated.auto_focus);
         assert_eq!(updated.default_duration_ms, 12_500);
         assert!(updated.dont_play_when_line_changes);
         assert_eq!(updated.inactive_lines_display_mode, 2);
@@ -479,15 +423,14 @@ mod tests {
         assert_eq!(timing.lead_out, 650);
         assert!(timing.dont_play_when_line_changes);
 
-        let mut raw = Settings::new(MemoryStorage::default());
-        raw.set(ids::AUDIO_SPECTRUM_CURVE, SettingValue::Int(1))
+        hub.set(ids::AUDIO_SPECTRUM_CURVE, SettingValue::Int(1))
             .unwrap();
-        raw.set(ids::AUDIO_TIMING_KEYS_EVERYWHERE, SettingValue::Int(0))
+        hub.set(ids::AUDIO_TIMING_KEYS_EVERYWHERE, SettingValue::Int(0))
             .unwrap();
-        let from_raw = AudioLiveSettings::from_settings(&raw);
-        assert_eq!(from_raw.spectrum_curve, SpectrumCurve::Speech);
-        assert_eq!(from_raw.timing_keys_everywhere, TimingKeysEverywhere::Never);
-        assert!(!from_raw.timing_keys_everywhere.allows_other_panels(true));
+        let changed = AudioLiveSettings::from_hub(&hub, win);
+        assert_eq!(changed.spectrum_curve, SpectrumCurve::Speech);
+        assert_eq!(changed.timing_keys_everywhere, TimingKeysEverywhere::Never);
+        assert!(!changed.timing_keys_everywhere.allows_other_panels(true));
         assert!(
             TimingKeysEverywhere::InTimingLayout.allows_other_panels(true)
                 && !TimingKeysEverywhere::InTimingLayout.allows_other_panels(false)

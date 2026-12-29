@@ -129,31 +129,11 @@ fn print_and_scroll_direction_ids(
     hor: HorizontalTextDirection,
     ver: VerticalTextType,
 ) -> (i32, i32) {
+    let rtl = hor == HorizontalTextDirection::RightToLeft;
     match ver {
-        VerticalTextType::Positioned => (
-            2,
-            if hor == HorizontalTextDirection::RightToLeft {
-                0
-            } else {
-                1
-            },
-        ),
-        VerticalTextType::Rotated => (
-            3,
-            if hor == HorizontalTextDirection::LeftToRight {
-                0
-            } else {
-                1
-            },
-        ),
-        VerticalTextType::None => (
-            if hor == HorizontalTextDirection::LeftToRight {
-                0
-            } else {
-                1
-            },
-            0,
-        ),
+        VerticalTextType::Positioned => (2, i32::from(!rtl)),
+        VerticalTextType::Rotated => (3, i32::from(rtl)),
+        VerticalTextType::None => (i32::from(rtl), 0),
     }
 }
 
@@ -188,15 +168,10 @@ fn is_right_to_left(c: u16) -> bool {
     (0x600..0x6FF).contains(&c) || (0x590..0x5FF).contains(&c)
 }
 
-struct OpenElem {
-    name: U16,
-    has_content: bool,
-}
-
 struct XmlOut {
     out: U16,
     open: bool,
-    elements: Vec<OpenElem>,
+    elements: Vec<U16>,
 }
 
 impl XmlOut {
@@ -212,9 +187,6 @@ impl XmlOut {
         if self.open {
             self.out.push(b'>' as u16);
             self.open = false;
-        }
-        if let Some(last) = self.elements.last_mut() {
-            last.has_content = true;
         }
     }
 
@@ -247,40 +219,24 @@ impl XmlOut {
         self.out.push(b'<' as u16);
         self.out.extend_from_slice(&name_u16);
         self.open = true;
-        self.elements.push(OpenElem {
-            name: name_u16,
-            has_content: false,
-        });
+        self.elements.push(name_u16);
     }
 
-    fn attribute(&mut self, name: &str, value: &[u16]) -> ConvResult<()> {
+    fn attribute(&mut self, name: &str, value: &[u16]) {
         self.out.push(b' ' as u16);
         self.out.extend(name.bytes().map(u16::from));
         self.out.push(b'=' as u16);
         self.out.push(b'"' as u16);
-        for &c in value {
-            Self::check(c, &[], 0)?;
-            match c {
-                x if x == b'&' as u16 => self.out.extend(ascii_u16("&amp;")),
-                x if x == b'<' as u16 => self.out.extend(ascii_u16("&lt;")),
-                x if x == b'>' as u16 => self.out.extend(ascii_u16("&gt;")),
-                x if x == b'"' as u16 => self.out.extend(ascii_u16("&quot;")),
-                x if x == b'\t' as u16 => self.out.extend(ascii_u16("&#x9;")),
-                x if x == b'\n' as u16 => self.out.extend(ascii_u16("&#xA;")),
-                x if x == b'\r' as u16 => self.out.extend(ascii_u16("&#xD;")),
-                _ => self.out.push(c),
-            }
-        }
+        self.out.extend_from_slice(value);
         self.out.push(b'"' as u16);
-        Ok(())
     }
 
-    fn attribute_ascii(&mut self, name: &str, value: &str) -> ConvResult<()> {
-        self.attribute(name, &ascii_u16(value))
+    fn attribute_ascii(&mut self, name: &str, value: &str) {
+        self.attribute(name, &ascii_u16(value));
     }
 
-    fn attribute_int(&mut self, name: &str, value: i64) -> ConvResult<()> {
-        self.attribute(name, &decimal_string(value))
+    fn attribute_int(&mut self, name: &str, value: i64) {
+        self.attribute(name, &decimal_string(value));
     }
 
     fn text(&mut self, value: &[u16]) -> ConvResult<()> {
@@ -307,15 +263,14 @@ impl XmlOut {
     }
 
     fn end(&mut self) {
-        let elem = self.elements.pop().unwrap();
-        if self.open && !elem.has_content {
+        let name = self.elements.pop().unwrap();
+        if self.open {
             self.out.extend(ascii_u16(" />"));
             self.open = false;
         } else {
-            self.close_start();
             self.out.push(b'<' as u16);
             self.out.push(b'/' as u16);
-            self.out.extend_from_slice(&elem.name);
+            self.out.extend_from_slice(&name);
             self.out.push(b'>' as u16);
         }
     }
@@ -405,8 +360,8 @@ impl YttDocument {
 
         let mut xml = XmlOut::new();
         xml.start("timedtext");
-        xml.attribute_ascii("format", "3")?;
-        self.write_head(&mut xml)?;
+        xml.attribute_ascii("format", "3");
+        self.write_head(&mut xml);
         self.write_body(&mut xml)?;
         xml.end();
         Ok(xml.out)
@@ -447,9 +402,6 @@ impl YttDocument {
     ) {
         let mut line = sources[0].clone();
         for &src in &sources[1..] {
-            if src.sections.is_empty() {
-                continue;
-            }
             let first = line.sections.len();
             line.sections.extend(src.sections.iter().cloned());
             let mut prefixed = CRLF.to_vec();
@@ -512,27 +464,14 @@ impl YttDocument {
                 );
             }
             let overlap_end = first.end.min(second.end);
-            if is_bottom_aligned(first.anchor_point)
+            let sources = if is_bottom_aligned(first.anchor_point)
                 ^ (self.merge_type == LineMergeType::MoveExisting)
             {
-                Self::insert_concatenated(
-                    &mut lines,
-                    i,
-                    second.start,
-                    overlap_end,
-                    false,
-                    &[&second, &first],
-                );
+                [&second, &first]
             } else {
-                Self::insert_concatenated(
-                    &mut lines,
-                    i,
-                    second.start,
-                    overlap_end,
-                    false,
-                    &[&first, &second],
-                );
-            }
+                [&first, &second]
+            };
+            Self::insert_concatenated(&mut lines, i, second.start, overlap_end, false, &sources);
             if first.end < second.end {
                 Self::insert_concatenated(&mut lines, i, first.end, second.end, true, &[&second]);
             } else if second.end < first.end {
@@ -566,7 +505,7 @@ impl YttDocument {
             Self::prevent_shadow_clipping(&mut self.lines[i]);
             Self::harden_spaces(&mut self.lines[i]);
             Self::limit_colors(&mut self.lines[i])?;
-            i += self.expand_line_for_multi_shadows(i)? - 1;
+            i += self.expand_line_for_multi_shadows(i) - 1;
             i += self.expand_line_for_dark_text(i)? - 1;
             i += 1;
         }
@@ -691,10 +630,7 @@ impl YttDocument {
         Ok(())
     }
 
-    fn expand_line_for_multi_shadows(&mut self, index: usize) -> ConvResult<usize> {
-        if self.lines[index].sections.is_empty() {
-            return Err("Sequence contains no elements".to_string());
-        }
+    fn expand_line_for_multi_shadows(&mut self, index: usize) -> usize {
         let max_shadows = self.lines[index]
             .sections
             .iter()
@@ -702,7 +638,7 @@ impl YttDocument {
             .max()
             .unwrap_or(0);
         if max_shadows <= 1 {
-            return Ok(1);
+            return 1;
         }
         const ORDER: [ShadowType; 4] = [
             ShadowType::SoftShadow,
@@ -737,7 +673,7 @@ impl YttDocument {
             }
             self.lines.insert(index + layer, shadow_line);
         }
-        Ok(max_shadows)
+        max_shadows
     }
 
     fn expand_line_for_dark_text(&mut self, index: usize) -> ConvResult<usize> {
@@ -848,9 +784,6 @@ impl YttDocument {
                 starts_with_linguistic(&next_sec.text, &CRLF)
             };
             if at_end {
-                if next > sections.len() {
-                    return Err("Index must be within the bounds of the List.".to_string());
-                }
                 sections.insert(
                     next,
                     Self::padding_section(&section, &PADDING_SPACE, section.start_offset),
@@ -930,20 +863,13 @@ impl YttDocument {
         }
     }
 
-    fn write_window_position(
-        xml: &mut XmlOut,
-        id: usize,
-        anchor: AnchorPoint,
-        ah: i32,
-        av: i32,
-    ) -> ConvResult<()> {
+    fn write_window_position(xml: &mut XmlOut, id: usize, anchor: AnchorPoint, ah: i32, av: i32) {
         xml.start("wp");
-        xml.attribute_int("id", id as i64)?;
-        xml.attribute_int("ap", anchor as i64)?;
-        xml.attribute_int("ah", ah as i64)?;
-        xml.attribute_int("av", av as i64)?;
+        xml.attribute_int("id", id as i64);
+        xml.attribute_int("ap", anchor as i64);
+        xml.attribute_int("ah", ah as i64);
+        xml.attribute_int("av", av as i64);
         xml.end();
-        Ok(())
     }
 
     fn write_window_style(
@@ -952,83 +878,76 @@ impl YttDocument {
         ju: i32,
         hor: HorizontalTextDirection,
         ver: VerticalTextType,
-    ) -> ConvResult<()> {
+    ) {
         xml.start("ws");
-        xml.attribute_int("id", id as i64)?;
-        xml.attribute_int("ju", ju as i64)?;
+        xml.attribute_int("id", id as i64);
+        xml.attribute_int("ju", ju as i64);
         let (pd, sd) = print_and_scroll_direction_ids(hor, ver);
-        xml.attribute_int("pd", pd as i64)?;
-        xml.attribute_int("sd", sd as i64)?;
-        xml.attribute_ascii("wfo", "0")?;
+        xml.attribute_int("pd", pd as i64);
+        xml.attribute_int("sd", sd as i64);
+        xml.attribute_ascii("wfo", "0");
         xml.end();
-        Ok(())
     }
 
-    fn write_pen(xml: &mut XmlOut, id: usize, format: &Section) -> ConvResult<()> {
+    fn write_pen(xml: &mut XmlOut, id: usize, format: &Section) {
         xml.start("pen");
-        xml.attribute_int("id", id as i64)?;
+        xml.attribute_int("id", id as i64);
         let fs = font_style_id(format.font.as_deref());
         if fs != 0 {
-            xml.attribute_int("fs", fs as i64)?;
+            xml.attribute_int("fs", fs as i64);
         }
-        xml.attribute_int("sz", youtube_font_scale(format.scale) as i64)?;
+        xml.attribute_int("sz", youtube_font_scale(format.scale) as i64);
         if format.offset != OffsetType::Regular {
-            xml.attribute_int("of", offset_type_id(format.offset) as i64)?;
+            xml.attribute_int("of", offset_type_id(format.offset) as i64);
         }
         if format.bold {
-            xml.attribute_ascii("b", "1")?;
+            xml.attribute_ascii("b", "1");
         }
         if format.italic {
-            xml.attribute_ascii("i", "1")?;
+            xml.attribute_ascii("i", "1");
         }
         if format.underline {
-            xml.attribute_ascii("u", "1")?;
+            xml.attribute_ascii("u", "1");
         }
         let fc = if format.fore_color.is_empty() {
             Color::from_argb_u32(0xFF00_0000)
         } else {
             format.fore_color
         };
-        xml.attribute("fc", &to_html(fc))?;
-        xml.attribute_int("fo", format.fore_color.a() as i64)?;
+        xml.attribute("fc", &to_html(fc));
+        xml.attribute_int("fo", format.fore_color.a() as i64);
         if format.back_color.a() > 0 {
-            xml.attribute("bc", &to_html(format.back_color))?;
+            xml.attribute("bc", &to_html(format.back_color));
         }
-        xml.attribute_int("bo", format.back_color.a() as i64)?;
+        xml.attribute_int("bo", format.back_color.a() as i64);
         if !format.shadow_colors.is_empty() {
-            if format.shadow_colors.len() > 1 {
-                return Err(
-                    "YTT lines must be reduced to one shadow color before saving".to_string(),
-                );
-            }
             let (shadow_type, colour) = format.shadow_colors.entries()[0];
             if colour.a() > 0 {
-                xml.attribute_int("et", edge_type_id(shadow_type) as i64)?;
+                xml.attribute_int("et", edge_type_id(shadow_type) as i64);
                 if (colour.to_argb() & 0x00FF_FFFF) != 0x0022_2222
                     || colour.a() != format.fore_color.a()
                 {
-                    xml.attribute("ec", &to_html(colour))?;
+                    xml.attribute("ec", &to_html(colour));
                 }
             }
         }
         if format.ruby_part != RubyPart::None {
-            xml.attribute_int("rb", ruby_part_id(format.ruby_part) as i64)?;
+            xml.attribute_int("rb", ruby_part_id(format.ruby_part) as i64);
         }
         if format.packed {
-            xml.attribute_ascii("hg", "1")?;
+            xml.attribute_ascii("hg", "1");
         }
         xml.end();
-        Ok(())
     }
 
-    fn write_head(&self, xml: &mut XmlOut) -> ConvResult<()> {
+    fn write_head(&self, xml: &mut XmlOut) {
         xml.start("head");
         let mut dummy = Line::new(TIME_BASE, TIME_BASE);
         dummy.position = Some(PointF::default());
         let (dah, dav) = self.youtube_position(&dummy);
-        Self::write_window_position(xml, 0, dummy.anchor_point, dah, dav)?;
+        Self::write_window_position(xml, 0, dummy.anchor_point, dah, dav);
         for (i, &(anchor, (ah, av))) in self.positions.iter().enumerate() {
-            Self::write_window_position(xml, i + 1, anchor, ah, av)?;
+            Self::write_window_position(xml, i + 1, anchor, ah, av);
         }
         Self::write_window_style(
             xml,
@@ -1036,16 +955,15 @@ impl YttDocument {
             justification_id(AnchorPoint::BottomCenter),
             HorizontalTextDirection::LeftToRight,
             VerticalTextType::None,
-        )?;
+        );
         for (i, &(ju, hor, ver)) in self.window_styles.iter().enumerate() {
-            Self::write_window_style(xml, i + 1, ju, hor, ver)?;
+            Self::write_window_style(xml, i + 1, ju, hor, ver);
         }
-        Self::write_pen(xml, 0, &Section::default())?;
+        Self::write_pen(xml, 0, &Section::default());
         for (i, pen) in self.pens.iter().enumerate() {
-            Self::write_pen(xml, i + 1, pen)?;
+            Self::write_pen(xml, i + 1, pen);
         }
         xml.end();
-        Ok(())
     }
 
     fn write_body(&self, xml: &mut XmlOut) -> ConvResult<()> {
@@ -1058,9 +976,6 @@ impl YttDocument {
     }
 
     fn write_line(&self, xml: &mut XmlOut, line: &Line) -> ConvResult<()> {
-        if line.sections.is_empty() {
-            return Ok(());
-        }
         let mut start_ms = total_milliseconds(line.start - TIME_BASE);
         let mut duration_ms = total_milliseconds(line.end - line.start);
         if start_ms <= 0 {
@@ -1071,13 +986,13 @@ impl YttDocument {
             return Ok(());
         }
         xml.start("p");
-        xml.attribute_int("t", start_ms as i64)?;
-        xml.attribute_int("d", duration_ms as i64)?;
+        xml.attribute_int("t", start_ms as i64);
+        xml.attribute_int("d", duration_ms as i64);
         if line.sections.len() == 1 {
-            xml.attribute_int("p", self.pen_id(&line.sections[0]) as i64)?;
+            xml.attribute_int("p", self.pen_id(&line.sections[0]) as i64);
         }
-        xml.attribute_int("wp", self.position_id(line) as i64)?;
-        xml.attribute_int("ws", self.window_style_id(line) as i64)?;
+        xml.attribute_int("wp", self.position_id(line) as i64);
+        xml.attribute_int("ws", self.window_style_id(line) as i64);
         if line.sections.len() == 1 {
             xml.text(&line.sections[0].text)?;
         } else {
@@ -1088,9 +1003,9 @@ impl YttDocument {
             };
             for (i, s) in line.sections.iter().enumerate() {
                 xml.start("s");
-                xml.attribute_int("p", self.pen_id(s) as i64)?;
+                xml.attribute_int("p", self.pen_id(s) as i64);
                 if s.start_offset > 0 {
-                    xml.attribute_int("t", total_milliseconds(s.start_offset) as i64)?;
+                    xml.attribute_int("t", total_milliseconds(s.start_offset) as i64);
                 }
                 xml.text(&s.text)?;
                 xml.end();

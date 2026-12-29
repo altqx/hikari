@@ -1,15 +1,14 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, Div, Element, ElementId, Entity, FocusHandle, GlobalElementId,
-    InspectorElementId, InteractiveElement, IntoElement, LayoutId, ParentElement, Pixels, Position,
-    RenderOnce, Stateful, StatefulInteractiveElement, Style, Window, accesskit, div, px,
+    App, Bounds, Div, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId,
+    ParentElement, Pixels, Position, Stateful, StatefulInteractiveElement, Style, Window,
+    accesskit, px,
 };
 use hikari_a11y_core::{
-    A11yColumnKey, A11yLineKey, CellKey, DEFAULT_CELL_CACHE_CAPACITY, FoldState,
-    GridAnnouncementTracker, TableFrameSnapshot, VirtualTableCache, VirtualTableSource,
+    A11yColumnKey, A11yLineKey, CellKey, FoldState, MAX_FRAME_CELLS, TableFrameSnapshot,
+    VirtualTableSource, sync_frame,
 };
 
 /// Accessibility action routed from an assistive technology client back to a virtual table.
@@ -31,68 +30,6 @@ pub enum TableA11yAction {
         line: A11yLineKey,
         expanded: bool,
     },
-    ScrollToNormalizedY(f64),
-}
-
-/// Persistent per-table accessibility bridge state held by a virtual table view (e.g. the Grid).
-///
-/// Allocates nothing until accessibility becomes active on the window.
-pub struct VirtualTableA11yState {
-    cache: VirtualTableCache,
-    announcements: GridAnnouncementTracker,
-    active_cell: Option<CellKey>,
-    active_node_id: Option<accesskit::NodeId>,
-    emitted_node_ids: HashMap<CellKey, accesskit::NodeId>,
-}
-
-impl Default for VirtualTableA11yState {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl VirtualTableA11yState {
-    pub fn new() -> Self {
-        Self::with_capacity(DEFAULT_CELL_CACHE_CAPACITY)
-    }
-
-    pub fn with_capacity(capacity: usize) -> Self {
-        Self {
-            cache: VirtualTableCache::new(capacity),
-            announcements: GridAnnouncementTracker::new(),
-            active_cell: None,
-            active_node_id: None,
-            emitted_node_ids: HashMap::new(),
-        }
-    }
-
-    pub fn cache(&self) -> &VirtualTableCache {
-        &self.cache
-    }
-
-    pub fn cache_mut(&mut self) -> &mut VirtualTableCache {
-        &mut self.cache
-    }
-
-    pub fn announcements_mut(&mut self) -> &mut GridAnnouncementTracker {
-        &mut self.announcements
-    }
-
-    pub fn active_cell_key(&self) -> Option<CellKey> {
-        self.active_cell
-    }
-
-    pub fn active_node_id(&self) -> Option<accesskit::NodeId> {
-        self.active_node_id
-    }
-
-    pub fn node_id_for(&self, key: CellKey) -> Option<accesskit::NodeId> {
-        self.emitted_node_ids.get(&key).copied()
-    }
-
-    pub fn last_emitted_cell_count(&self) -> usize {
-        self.emitted_node_ids.len()
-    }
 }
 
 struct EmittedCellBinding {
@@ -102,18 +39,10 @@ struct EmittedCellBinding {
     node_id: accesskit::NodeId,
 }
 
-#[derive(Default)]
-struct EmittedFrameBindings {
-    active_cell: Option<CellKey>,
-    active_node_id: Option<accesskit::NodeId>,
-    cells: Vec<EmittedCellBinding>,
-}
-
 type TableActionHandler = Rc<dyn Fn(TableA11yAction, &mut Window, &mut App)>;
 
 struct TableActionBinder {
-    state: Entity<VirtualTableA11yState>,
-    bindings: Rc<RefCell<EmittedFrameBindings>>,
+    bindings: Rc<RefCell<Vec<EmittedCellBinding>>>,
     on_action: TableActionHandler,
 }
 
@@ -164,19 +93,9 @@ impl Element for TableActionBinder {
         _: &mut Self::RequestLayoutState,
         _: &mut Self::PrepaintState,
         window: &mut Window,
-        cx: &mut App,
+        _: &mut App,
     ) {
-        let emitted = self.bindings.borrow();
-        self.state.update(cx, |state, _| {
-            state.active_cell = emitted.active_cell;
-            state.active_node_id = emitted.active_node_id;
-            state.emitted_node_ids.clear();
-            for cell in &emitted.cells {
-                state.emitted_node_ids.insert(cell.key, cell.node_id);
-            }
-        });
-
-        for cell in &emitted.cells {
+        for cell in self.bindings.borrow().iter() {
             let key = cell.key;
             let on_focus = self.on_action.clone();
             window.on_a11y_action(cell.node_id, accesskit::Action::Focus, move |_, w, cx| {
@@ -267,8 +186,6 @@ impl Element for TableActionBinder {
 pub fn attach_virtual_table_a11y<S, F, A>(
     element: Stateful<Div>,
     window: &Window,
-    cx: &mut App,
-    state: Entity<VirtualTableA11yState>,
     build_source: F,
     on_action: A,
 ) -> Stateful<Div>
@@ -281,10 +198,9 @@ where
         return element;
     }
 
-    let source = build_source();
-    let snapshot = state.update(cx, |state, _| state.cache.sync_frame(&source));
+    let snapshot = sync_frame(&build_source(), MAX_FRAME_CELLS);
     let scale = f64::from(window.scale_factor());
-    let bindings = Rc::new(RefCell::new(EmittedFrameBindings::default()));
+    let bindings = Rc::new(RefCell::new(Vec::new()));
     let bindings_for_synth = bindings.clone();
     let on_action: TableActionHandler = Rc::new(on_action);
 
@@ -301,7 +217,6 @@ where
             emit_table_snapshot(&snapshot, scale, builder, &bindings_for_synth);
         })
         .child(TableActionBinder {
-            state,
             bindings,
             on_action,
         })
@@ -311,7 +226,7 @@ fn emit_table_snapshot(
     snapshot: &TableFrameSnapshot,
     scale: f64,
     builder: &mut gpui::A11ySubtreeBuilder,
-    out_bindings: &RefCell<EmittedFrameBindings>,
+    out_bindings: &RefCell<Vec<EmittedCellBinding>>,
 ) {
     builder.parent_node().set_multiselectable();
 
@@ -326,11 +241,10 @@ fn emit_table_snapshot(
         builder.push_child(id, node);
     }
 
+    let mut active_node_id = None;
     let mut emitted = out_bindings.borrow_mut();
-    emitted.active_cell = snapshot.active_cell;
-    emitted.active_node_id = None;
-    emitted.cells.clear();
-    emitted.cells.reserve(snapshot.cells.len());
+    emitted.clear();
+    emitted.reserve(snapshot.cells.len());
 
     for cell in &snapshot.cells {
         let id =
@@ -366,9 +280,9 @@ fn emit_table_snapshot(
         }
         if builder.push_child(id, node) {
             if snapshot.active_cell == Some(cell.key) {
-                emitted.active_node_id = Some(id);
+                active_node_id = Some(id);
             }
-            emitted.cells.push(EmittedCellBinding {
+            emitted.push(EmittedCellBinding {
                 key: cell.key,
                 selected: cell.selected,
                 fold: cell.fold,
@@ -377,7 +291,7 @@ fn emit_table_snapshot(
         }
     }
 
-    if let Some(active_id) = emitted.active_node_id {
+    if let Some(active_id) = active_node_id {
         builder.parent_node().set_active_descendant(active_id);
     }
 }
@@ -388,73 +302,5 @@ fn physical_rect([x, y, w, h]: [f64; 4], scale: f64) -> accesskit::Rect {
         y0: y * scale,
         x1: (x + w) * scale,
         y1: (y + h) * scale,
-    }
-}
-
-/// Focus-tracked container element that exposes a virtual table to assistive technology
-/// when accessibility is active and renders with zero a11y overhead when inactive.
-#[derive(IntoElement)]
-pub struct VirtualTableA11yElement<S, F, A>
-where
-    S: VirtualTableSource + 'static,
-    F: FnOnce() -> S + 'static,
-    A: Fn(TableA11yAction, &mut Window, &mut App) + 'static,
-{
-    id: ElementId,
-    focus_handle: FocusHandle,
-    state: Entity<VirtualTableA11yState>,
-    build_source: F,
-    on_action: A,
-    child: Option<AnyElement>,
-}
-
-impl<S, F, A> VirtualTableA11yElement<S, F, A>
-where
-    S: VirtualTableSource + 'static,
-    F: FnOnce() -> S + 'static,
-    A: Fn(TableA11yAction, &mut Window, &mut App) + 'static,
-{
-    pub fn new(
-        id: impl Into<ElementId>,
-        focus_handle: FocusHandle,
-        state: Entity<VirtualTableA11yState>,
-        build_source: F,
-        on_action: A,
-    ) -> Self {
-        Self {
-            id: id.into(),
-            focus_handle,
-            state,
-            build_source,
-            on_action,
-            child: None,
-        }
-    }
-
-    pub fn child(mut self, child: impl IntoElement) -> Self {
-        self.child = Some(child.into_any_element());
-        self
-    }
-}
-
-impl<S, F, A> RenderOnce for VirtualTableA11yElement<S, F, A>
-where
-    S: VirtualTableSource + 'static,
-    F: FnOnce() -> S + 'static,
-    A: Fn(TableA11yAction, &mut Window, &mut App) + 'static,
-{
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let mut container = div().id(self.id).track_focus(&self.focus_handle);
-        if let Some(child) = self.child {
-            container = container.child(child);
-        }
-        attach_virtual_table_a11y(
-            container,
-            window,
-            cx,
-            self.state,
-            self.build_source,
-            self.on_action,
-        )
     }
 }

@@ -33,19 +33,16 @@ actions!(
 );
 
 pub use chrome::{DockLabels, DockPalette, create_dock_area, is_plugin_panel};
-pub use drag::{
-    FLOATING_RESIZE_GRIPS, FloatingResizeGrip, FloatingWindowMenuAction, ScaleSizeGuard,
-};
+pub use drag::FloatingWindowMenuAction;
 pub use envelope::{
     DEFAULT_MAX_PANELS, ENVELOPE_SCHEMA_VERSION, FloatingPanelState, FloatingWindowState,
-    RestoreOutcome, SavedWindowBounds, WorkspaceEnvelope, count_leaf_panels,
+    RestoreOutcome, SavedWindowBounds, SavedWindowMode, WorkspaceEnvelope,
 };
 pub use error::DockError;
 pub use floating::{
-    FLOATING_SHADOW_PX, FLOATING_TITLE_GAP_PX, FloatingChromeState, FloatingEntry, FloatingHost,
-    FloatingKeyHandler, FloatingOverlay, FloatingWindowConfig, FloatingWindowRecord, SystemFrame,
-    clamp_window_to_available, frame_size, opened_on_screen, resize_frame, resize_on_screen,
-    server_side_frame,
+    FLOATING_TITLE_GAP_PX, FloatingEntry, FloatingHost, FloatingKeyHandler, FloatingOverlay,
+    FloatingWindowConfig, FloatingWindowRecord, frame_size, opened_on_screen, resize_frame,
+    resize_on_screen,
 };
 pub use focus::{
     ESCAPE_KEEPS_FOCUS_PANELS, cycle_panels_in, focus_is_in_dock, focused_panel_in,
@@ -53,8 +50,7 @@ pub use focus::{
 };
 pub use freed_space::set_space_sharing;
 pub use geometry::{
-    ResizeEdges, ScreenRect, groups_by_nearness, mostly_on_screens, resized_from,
-    whole_on_screen_at, whole_on_screens,
+    ScreenRect, groups_by_nearness, mostly_on_screens, whole_on_screen_at, whole_on_screens,
 };
 pub use header::{
     ComputedTab, DOCK_CUTOFF_TAB_WIDTH, DOCK_HEADER_HEIGHT, DOCK_MENU_BUTTON_SIZE, DOCK_MENU_INSET,
@@ -65,21 +61,20 @@ pub use header::{
 };
 pub use panel::{
     BasePanel, BasePanelView, DockArea, DockAreaState, DockEvent, DockLayout, DockPanelEntry,
-    DockPanelMeta, DockPlacement, DockSkin, DockState, InsertTarget, NodeId, PANEL_BODY_MARGIN,
-    PaneTree, Panel, PanelBuildContext, PanelCatalog, PanelEvent, PanelId, PanelInfo,
-    PanelRegistry, PanelState, PanelView, RootKind, TabGroup, dock_panel_right_of,
-    find_panel_placement, panel_handle, register_catalog_panels, register_panel,
-    register_window_catalog, unregister_window_catalog, window_catalog,
+    DockPanelMeta, DockPlacement, DockState, InsertTarget, NodeId, PANEL_BODY_MARGIN, PaneTree,
+    Panel, PanelBuildContext, PanelCatalog, PanelEvent, PanelId, PanelInfo, PanelRegistry,
+    PanelState, PanelView, RootKind, TabGroup, find_panel_placement, panel_handle,
+    register_catalog_panels, register_panel, register_window_catalog, unregister_window_catalog,
+    window_catalog,
 };
 pub use panel_drag::{FrontWindowFinder, set_front_window_finder, window_under};
 pub use place::PanelPlace;
 pub use room::{PanelRoom, Reach, shown_sizes};
 pub use sidebars::{
-    BOTH_SIDEBARS_THRESHOLD, MIDDLE_MIN_WIDTH, SIDEBAR_COMPACT_TOOLBAR_MAX, SIDEBAR_DEFAULT_WIDTH,
-    SIDEBAR_ICON_GAP, SIDEBAR_ICON_SIZE, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH,
-    SIDEBAR_STRIP_HEIGHT, SIDEBAR_STRIP_MARGIN, SIDEBAR_TOOLBAR_GAP, SideBarEdge,
-    SideBarFrameState, SideBarSlot, SideBarStripIconLayout, SideBarStripLayout, both_side_bars_fit,
-    compute_sidebar_strip_layout,
+    BOTH_SIDEBARS_THRESHOLD, MIDDLE_MIN_WIDTH, SIDEBAR_DEFAULT_WIDTH, SIDEBAR_ICON_GAP,
+    SIDEBAR_ICON_SIZE, SIDEBAR_MIN_WIDTH, SIDEBAR_STRIP_HEIGHT, SIDEBAR_STRIP_MARGIN,
+    SIDEBAR_TOOLBAR_GAP, SideBarEdge, SideBarFrameState, SideBarSlot, SideBarStripIconLayout,
+    SideBarStripLayout, both_side_bars_fit, compute_sidebar_strip_layout,
 };
 pub use tooltip::set_dock_tooltip;
 pub use workspace::{CenterOverlay, DockWorkspace, DockWorkspaceEvent, layout_least};

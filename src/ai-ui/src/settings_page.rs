@@ -3,7 +3,7 @@ use std::cell::Cell;
 use std::path::PathBuf;
 use std::pin::pin;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures::channel::mpsc;
@@ -14,10 +14,8 @@ use gpui::{
     IntoElement, ParentElement as _, Pixels, Render, SharedString, Styled as _, Subscription, Task,
     WeakEntity, Window, canvas, div, px,
 };
-use hikari_ai::features::{AiFeatures, AiMcp, AiMcpServers, AiSettingsStore, McpServerRow};
-use hikari_ai::settings_controller::{
-    AgentRow, AiSettingsController, ComponentsState, ProviderRow,
-};
+use hikari_ai::features::{AiFeatures, AiMcp, AiMcpServers, McpServerRow};
+use hikari_ai::settings_controller::{AgentRow, AiSettingsController};
 use hikari_settings::{SettingValue, WindowId, ids as setting_ids};
 use hikari_shell::controls::{CheckBox, ControlColours, LinkButton, rgba};
 use hikari_shell::{
@@ -80,7 +78,6 @@ pub const AI_SETTINGS_PAGE_ORDER: u16 = 1300;
 pub struct AiSettingsPageRegistration {
     features: AiFeatures,
     controller: AiSettingsController,
-    settings: Arc<Mutex<AiSettingsStore>>,
     mcp_servers: Arc<AiMcpServers>,
     mcp: Option<Arc<AiMcp>>,
     skills_folder: Option<PathBuf>,
@@ -90,14 +87,12 @@ impl AiSettingsPageRegistration {
     pub fn new(
         controller: AiSettingsController,
         features: AiFeatures,
-        settings: Arc<Mutex<AiSettingsStore>>,
         mcp_servers: Arc<AiMcpServers>,
         mcp: Option<Arc<AiMcp>>,
     ) -> Self {
         Self {
             controller,
             features,
-            settings,
             mcp_servers,
             mcp,
             skills_folder: None,
@@ -111,6 +106,21 @@ impl AiSettingsPageRegistration {
     }
 }
 
+fn section_ftl(
+    title_ftl: &'static str,
+    id: &'static str,
+    setting_ids: &[&'static str],
+) -> SettingsSectionMeta {
+    SettingsSectionMeta {
+        id: Cow::Borrowed(id),
+        title_ftl: Cow::Borrowed(title_ftl),
+        literal_title: None,
+        keywords_ftl: None,
+        project: false,
+        setting_ids: setting_ids.iter().copied().map(Cow::Borrowed).collect(),
+    }
+}
+
 impl SettingsPageRegistration for AiSettingsPageRegistration {
     fn meta(&self) -> SettingsPageMeta {
         SettingsPageMeta {
@@ -120,119 +130,72 @@ impl SettingsPageRegistration for AiSettingsPageRegistration {
             order: AI_SETTINGS_PAGE_ORDER,
             supports_project_tab: true,
             sections: vec![
-                SettingsSectionMeta {
-                    id: Cow::Borrowed("ai.aiFeatures"),
-                    title_ftl: Cow::Borrowed("options-ai-features"),
-                    literal_title: None,
-                    keywords_ftl: None,
-                    project: false,
-                    setting_ids: vec![Cow::Borrowed(setting_ids::AI_OFF)],
-                },
-                SettingsSectionMeta {
-                    id: Cow::Borrowed("ai.providers"),
-                    title_ftl: Cow::Borrowed("options-providers"),
-                    literal_title: None,
-                    keywords_ftl: None,
-                    project: false,
-                    setting_ids: Vec::new(),
-                },
-                SettingsSectionMeta {
-                    id: Cow::Borrowed("ai.models"),
-                    title_ftl: Cow::Borrowed("options-models"),
-                    literal_title: None,
-                    keywords_ftl: None,
-                    project: false,
-                    setting_ids: vec![
-                        Cow::Borrowed(setting_ids::TRANSLATION_TRANSLATOR),
-                        Cow::Borrowed(setting_ids::TRANSLATION_REVIEWER),
+                section_ftl(
+                    "options-ai-features",
+                    "ai.aiFeatures",
+                    &[setting_ids::AI_OFF],
+                ),
+                section_ftl("options-providers", "ai.providers", &[]),
+                section_ftl(
+                    "options-models",
+                    "ai.models",
+                    &[
+                        setting_ids::TRANSLATION_TRANSLATOR,
+                        setting_ids::TRANSLATION_REVIEWER,
                     ],
-                },
-                SettingsSectionMeta {
-                    id: Cow::Borrowed("ai.webSearch"),
-                    title_ftl: Cow::Borrowed("options-web-search"),
-                    literal_title: None,
-                    keywords_ftl: None,
-                    project: false,
-                    setting_ids: vec![
-                        Cow::Borrowed(setting_ids::AI_WEB_SEARCH),
-                        Cow::Borrowed(setting_ids::AI_SEARCH_SERVICE),
+                ),
+                section_ftl(
+                    "options-web-search",
+                    "ai.webSearch",
+                    &[setting_ids::AI_WEB_SEARCH, setting_ids::AI_SEARCH_SERVICE],
+                ),
+                section_ftl(
+                    "options-external-agents",
+                    "ai.externalAgents",
+                    &[setting_ids::AI_AGENTS_CUSTOM],
+                ),
+                section_ftl(
+                    "options-mcp",
+                    "ai.mcp",
+                    &[
+                        setting_ids::AI_MCP_SERVER,
+                        setting_ids::AI_MCP_HTTP,
+                        setting_ids::AI_MCP_SKILLS,
+                        setting_ids::AI_MCP_SERVERS,
+                        setting_ids::AI_MCP_PLUGIN_SERVERS,
                     ],
-                },
-                SettingsSectionMeta {
-                    id: Cow::Borrowed("ai.externalAgents"),
-                    title_ftl: Cow::Borrowed("options-external-agents"),
-                    literal_title: None,
-                    keywords_ftl: None,
-                    project: false,
-                    setting_ids: vec![Cow::Borrowed(setting_ids::AI_AGENTS_CUSTOM)],
-                },
-                SettingsSectionMeta {
-                    id: Cow::Borrowed("ai.mcp"),
-                    title_ftl: Cow::Borrowed("options-mcp"),
-                    literal_title: None,
-                    keywords_ftl: None,
-                    project: false,
-                    setting_ids: vec![
-                        Cow::Borrowed(setting_ids::AI_MCP_SERVER),
-                        Cow::Borrowed(setting_ids::AI_MCP_HTTP),
-                        Cow::Borrowed(setting_ids::AI_MCP_SKILLS),
-                        Cow::Borrowed(setting_ids::AI_MCP_SERVERS),
-                        Cow::Borrowed(setting_ids::AI_MCP_PLUGIN_SERVERS),
+                ),
+                section_ftl(
+                    "options-agent",
+                    "ai.agent",
+                    &[
+                        setting_ids::AI_AGENT_MODE,
+                        setting_ids::AI_AGENT_THREAD_CAP_CENTS,
+                        setting_ids::AI_AGENT_DAILY_CAP_CENTS,
+                        setting_ids::AI_AGENT_COST_METER,
+                        setting_ids::AI_AGENT_AUTO_COMPACT,
                     ],
-                },
-                SettingsSectionMeta {
-                    id: Cow::Borrowed("ai.agent"),
-                    title_ftl: Cow::Borrowed("options-agent"),
-                    literal_title: None,
-                    keywords_ftl: None,
-                    project: false,
-                    setting_ids: vec![
-                        Cow::Borrowed(setting_ids::AI_AGENT_MODE),
-                        Cow::Borrowed(setting_ids::AI_AGENT_THREAD_CAP_CENTS),
-                        Cow::Borrowed(setting_ids::AI_AGENT_DAILY_CAP_CENTS),
-                        Cow::Borrowed(setting_ids::AI_AGENT_COST_METER),
-                        Cow::Borrowed(setting_ids::AI_AGENT_AUTO_COMPACT),
+                ),
+                section_ftl("options-skills", "ai.skills", &[]),
+                section_ftl(
+                    "options-inline-actions",
+                    "ai.inlineActions",
+                    &[
+                        setting_ids::AI_INLINE_ACTIONS,
+                        setting_ids::AI_INLINE_TRANSLATE_TO,
+                        setting_ids::AI_INLINE_CONTEXT_LINES,
                     ],
-                },
-                SettingsSectionMeta {
-                    id: Cow::Borrowed("ai.skills"),
-                    title_ftl: Cow::Borrowed("options-skills"),
-                    literal_title: None,
-                    keywords_ftl: None,
-                    project: false,
-                    setting_ids: Vec::new(),
-                },
-                SettingsSectionMeta {
-                    id: Cow::Borrowed("ai.inlineActions"),
-                    title_ftl: Cow::Borrowed("options-inline-actions"),
-                    literal_title: None,
-                    keywords_ftl: None,
-                    project: false,
-                    setting_ids: vec![
-                        Cow::Borrowed(setting_ids::AI_INLINE_ACTIONS),
-                        Cow::Borrowed(setting_ids::AI_INLINE_TRANSLATE_TO),
-                        Cow::Borrowed(setting_ids::AI_INLINE_CONTEXT_LINES),
-                    ],
-                },
-                SettingsSectionMeta {
-                    id: Cow::Borrowed("ai.aiComponents"),
-                    title_ftl: Cow::Borrowed("options-ai-components"),
-                    literal_title: None,
-                    keywords_ftl: None,
-                    project: false,
-                    setting_ids: vec![Cow::Borrowed(setting_ids::AI_AUTO_UPDATE)],
-                },
-                SettingsSectionMeta {
-                    id: Cow::Borrowed("ai.privacy"),
-                    title_ftl: Cow::Borrowed("options-privacy"),
-                    literal_title: None,
-                    keywords_ftl: None,
-                    project: false,
-                    setting_ids: vec![
-                        Cow::Borrowed(setting_ids::AI_PROMPT_CACHING),
-                        Cow::Borrowed(setting_ids::AI_EXCLUDE),
-                    ],
-                },
+                ),
+                section_ftl(
+                    "options-ai-components",
+                    "ai.aiComponents",
+                    &[setting_ids::AI_AUTO_UPDATE],
+                ),
+                section_ftl(
+                    "options-privacy",
+                    "ai.privacy",
+                    &[setting_ids::AI_PROMPT_CACHING, setting_ids::AI_EXCLUDE],
+                ),
             ],
         }
     }
@@ -245,21 +208,13 @@ impl SettingsPageRegistration for AiSettingsPageRegistration {
     ) -> AnyView {
         let controller = self.controller.clone();
         open_urls_from(&controller, cx);
-        let settings = Arc::clone(&self.settings);
         let mcp_servers = Arc::clone(&self.mcp_servers);
         let mcp = self.mcp.clone();
         let features = self.features.clone();
         let skills_folder = self.skills_folder.clone();
         cx.new(|cx| {
-            let mut page = AiSettingsPageView::new(
-                state,
-                features,
-                settings,
-                controller,
-                mcp_servers,
-                mcp,
-                cx,
-            );
+            let mut page =
+                AiSettingsPageView::new(state, features, controller, mcp_servers, mcp, cx);
             page.set_skills_folder(skills_folder, cx);
             page
         })
@@ -283,7 +238,6 @@ fn open_urls_from(controller: &AiSettingsController, cx: &mut App) {
 pub struct AiSettingsPageView {
     state: Entity<SettingsPageState>,
     features: AiFeatures,
-    settings: Arc<Mutex<AiSettingsStore>>,
     controller: AiSettingsController,
     mcp_servers: Arc<AiMcpServers>,
     mcp: Option<Arc<AiMcp>>,
@@ -319,7 +273,6 @@ impl AiSettingsPageView {
     pub fn new(
         state: Entity<SettingsPageState>,
         features: AiFeatures,
-        settings: Arc<Mutex<AiSettingsStore>>,
         controller: AiSettingsController,
         mcp_servers: Arc<AiMcpServers>,
         mcp: Option<Arc<AiMcp>>,
@@ -380,7 +333,6 @@ impl AiSettingsPageView {
             components,
             messages: cx.new(|cx| MessageHost::new(i18n, cx)),
             features,
-            settings,
             controller,
             mcp_servers,
             mcp,
@@ -427,29 +379,18 @@ impl AiSettingsPageView {
     }
 
     fn put(&mut self, setting: &str, value: impl Into<SettingValue>, cx: &mut Context<Self>) {
-        if let Some(settings_entity) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
-            settings_entity.update(cx, |s, cx| {
-                let _ = s.set(setting, value, cx);
-            });
-        } else {
-            let _ = self
-                .settings
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .set(setting, value);
-            self.features.sync_setting(setting);
-        }
+        let settings = cx.global::<SettingsHandle>().0.clone();
+        settings.update(cx, |s, cx| {
+            let _ = s.set(setting, value, cx);
+        });
         cx.notify();
     }
 
     fn stored(&self, setting: &str, cx: &App) -> SettingValue {
-        match cx.try_global::<SettingsHandle>() {
-            Some(settings) => settings.0.read(cx).value(setting, WindowId::YOURS),
-            None => {
-                let settings = self.settings.lock().unwrap_or_else(|e| e.into_inner());
-                settings.value(setting)
-            }
-        }
+        cx.global::<SettingsHandle>()
+            .0
+            .read(cx)
+            .value(setting, WindowId::YOURS)
     }
 
     fn ask_first(
@@ -481,7 +422,6 @@ impl AiSettingsPageView {
         self.ask(spec, act, cx);
     }
 
-    /// Asks, and acts when the choice is `yes`.
     fn ask(&mut self, spec: MessageBoxSpec, act: impl FnOnce() + 'static, cx: &mut Context<Self>) {
         self.messages.update(cx, |messages, cx| {
             messages.ask(
@@ -497,17 +437,6 @@ impl AiSettingsPageView {
         cx.notify();
     }
 
-    pub fn controller(&self) -> &AiSettingsController {
-        &self.controller
-    }
-
-    pub fn providers(&self) -> Vec<ProviderRow> {
-        if !self.ai_on() {
-            return Vec::new();
-        }
-        self.controller.providers()
-    }
-
     pub fn agents(&self) -> Vec<AgentRow> {
         if !self.ai_on() {
             return Vec::new();
@@ -520,20 +449,6 @@ impl AiSettingsPageView {
             return Vec::new();
         }
         self.mcp_servers.servers()
-    }
-
-    pub fn components(&self) -> ComponentsState {
-        self.controller.components()
-    }
-
-    pub fn update_components(&mut self, cx: &mut Context<Self>) -> Result<Option<String>, String> {
-        let res = self.controller.update_components();
-        cx.notify();
-        res
-    }
-
-    pub fn mcp(&self) -> Option<&Arc<AiMcp>> {
-        self.mcp.as_ref()
     }
 }
 

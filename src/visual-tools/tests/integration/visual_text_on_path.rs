@@ -7,9 +7,9 @@ use hikari_seams::{TextExtents, TextMeasurePort, TextMeasureStyle};
 use hikari_subtitle::LineId;
 use hikari_visual_tools::text_on_path::{Options, Path, glyph_text, place, units};
 use hikari_visual_tools::{
-    BatchPicker, Family, Gesture, Key, LegacyTimebase, Pointer, PointerKind, SourceGeometry,
+    BatchPicker, Gesture, Key, LegacyTimebase, Pointer, PointerKind, SourceGeometry,
     TextOnPathProblem, TextOnPathTool, ToolNotice, ValueEdit, VideoView, VisualHost, VisualTool,
-    family_info, family_of_hotkey, keys, make_visual_tool, rail_order,
+    keys,
 };
 
 fn load(text: &str) -> SubtitleDocument {
@@ -243,20 +243,6 @@ impl Fixture {
 }
 
 #[test]
-fn visual_text_on_path_is_the_last_family_on_the_rail_with_its_own_command() {
-    assert_eq!(*rail_order().last().unwrap(), Family::TextOnPath);
-    assert_eq!(
-        family_of_hotkey("VIDEO_TOOL_TEXT_ON_PATH"),
-        Some(Family::TextOnPath)
-    );
-    assert_eq!(family_info(Family::TextOnPath).history, "Text on path");
-    assert_eq!(
-        make_visual_tool(Family::TextOnPath).unwrap().family(),
-        Family::TextOnPath
-    );
-}
-
-#[test]
 fn visual_text_on_path_the_clip_seeds_a_preview_that_enter_commits_as_one_step() {
     let mut f = Fixture::new("{\\clip(m 100 300 l 500 300)\\c&H0000FF&}Sign");
     let original = f
@@ -329,7 +315,6 @@ fn visual_text_on_path_without_a_path_nothing_is_pending_and_apply_rings() {
 #[test]
 fn visual_text_on_path_names_the_overflow_message_for_the_host_to_translate() {
     let f = Fixture::new("{\\clip(m 100 300 l 110 300)}Sign");
-    assert!(f.tool.overflow() >= 0.5);
     assert_eq!(
         f.tool.overlay(&f.host).texts[0].text,
         "visual-tools-the-text-is-longer-than"

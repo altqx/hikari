@@ -1,5 +1,3 @@
-//! The bar over a `.hss` that can't be edited or misses an included file, and the ways out of it.
-
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -41,7 +39,6 @@ const REMOVE_INCLUDE: &str = "app.hss.remove_include";
 const MOVE_TOGETHER: &str = "app.hss.move_together";
 const CLOSE_INCLUDE: &str = "app.hss.close_include_bar";
 
-/// The included files whose bar the user closed, by the path in the file.
 #[derive(Default)]
 struct ClosedIncludeBars(HashMap<DocumentId, HashSet<String>>);
 
@@ -72,7 +69,6 @@ fn title_of(id: DocumentId, cx: &App) -> String {
     }
 }
 
-/// Whether `id` is a `.hss` that no save can write again.
 pub(super) fn is_read_only_hss(id: DocumentId, cx: &App) -> bool {
     binding(id, cx).is_some_and(|hss| !hss.read_only().is_empty())
 }
@@ -144,7 +140,6 @@ fn read_only_bar(id: DocumentId, cx: &App) -> Option<InlineBarSpec> {
     })
 }
 
-/// The first included file that couldn't be used and whose bar the user didn't close.
 fn include_problem(id: DocumentId, cx: &App) -> Option<&IncludeProblem> {
     let closed = cx.try_global::<ClosedIncludeBars>();
     let closed = closed.and_then(|closed| closed.0.get(&id));
@@ -200,7 +195,6 @@ fn bars(window: WindowId, cx: &App) -> Vec<InlineBarSpec> {
     bar.into_iter().collect()
 }
 
-/// `file` as an `include:` in a `.hss` in `folder` names it. `None` when no relative path leads there.
 fn include_path(folder: &Path, file: &Path) -> Option<String> {
     let (folder, file) = (fs::canonicalize(folder).ok()?, fs::canonicalize(file).ok()?);
     let shared = folder.components().zip(file.components());
@@ -230,7 +224,6 @@ fn find_include(id: DocumentId, include: String, cx: &mut App) {
             [HSS_EXTENSION],
         )],
         multiple: false,
-        initial_dir: None,
     };
     let title = tr(cx, "hss-bar-find-file");
     let chosen = move |outcome, cx: &mut App| {
@@ -243,7 +236,6 @@ fn find_include(id: DocumentId, include: String, cx: &mut App) {
     backend.open_files(request, folder, title, cx, Box::new(chosen));
 }
 
-/// Makes the entry `include` of `id` name `file`, or takes it out, in one undo step.
 fn change_include(id: DocumentId, include: String, file: Option<PathBuf>, cx: &mut App) {
     let workspace = cx.global::<WorkspaceHandle>().0.read(cx);
     let (Some(hss), Some(session)) = (
@@ -306,7 +298,6 @@ fn change_include(id: DocumentId, include: String, file: Option<PathBuf>, cx: &m
     .detach();
 }
 
-/// Reads the included files of `id` in the background and updates the open tab when their contents or problems differ.
 pub(crate) fn check_changed_includes(id: DocumentId, cx: &mut App) {
     let Some((hss, document, expected)) = cx.try_global::<WorkspaceHandle>().and_then(|ws| {
         let ws = ws.0.read(cx);
@@ -360,7 +351,6 @@ pub(crate) fn check_changed_includes(id: DocumentId, cx: &mut App) {
     .detach();
 }
 
-/// Refreshes any other open `.hss` tab whose included files may have been written by saving `saved`.
 pub(crate) fn refresh_includes_after_save(saved: DocumentId, cx: &mut App) {
     let Some(open) = cx
         .try_global::<WorkspaceHandle>()
@@ -443,7 +433,6 @@ fn tell_not_changed(id: DocumentId, why: &NotChanged, cx: &mut App) {
     post_notice(cx, notice);
 }
 
-/// Writes the file as it was read to a place the user chooses. The tab stays as it is.
 pub(super) fn save_copy(id: DocumentId, done: SaveAnswer, cx: &mut App) {
     let picked = move |copy: Option<PathBuf>, cx: &mut App| match copy {
         Some(copy) => write_copy(id, copy, done, cx),

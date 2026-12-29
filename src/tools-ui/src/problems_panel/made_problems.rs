@@ -1,5 +1,3 @@
-//! The blocks of a `.hss` that make no Lines, and what the panel offers for a problem of the file.
-
 use hikari_hss::{
     BlockMeta, ChangeBlock, ChangePlace, EffectKind, HssBlock, HssDiagnosticKind, HssId,
     encode_block,
@@ -63,31 +61,18 @@ fn line_entry(
     source_name: &str,
 ) -> ProblemListEntry {
     ProblemListEntry {
-        id: key.clone(),
         key,
         kind: ProblemEntryKind::File,
         line_id: line.into(),
-        line_index: None,
-        row: 0,
         severity: ProblemSeverity::Warning,
         source: FILE_SOURCE.to_owned(),
         source_name: source_name.to_owned(),
         message,
-        text: String::new(),
-        section: String::new(),
-        fixes: Vec::new(),
-        note_index: None,
-        ms: 0,
-        time_text: String::new(),
-        done: false,
         place,
-        file_problem: None,
-        file_note: None,
-        repairs: Vec::new(),
+        ..Default::default()
     }
 }
 
-/// One row for each group that isn't in one piece, on the header of its second part.
 pub(super) fn split_entries(
     document: &SubtitleDocument,
     source_name: &str,
@@ -182,12 +167,10 @@ pub(super) fn lost_change_entries(
     lost.into_iter().map(entry).collect()
 }
 
-/// What the keys of a block's rows start with.
 pub(super) fn keys_of(block: &str) -> String {
     format!("{FILE_SOURCE}:made:{block}:")
 }
 
-/// One row for each failure of a block, on the first Line it is about.
 pub(super) fn entries(
     id: DocumentId,
     document: &SubtitleDocument,

@@ -222,8 +222,6 @@ editor-no-unconfirmed-lines-found = 未確認の行は見つかりませんで�
 
 editor-no-untranslated-lines-found = 未翻訳の行は見つかりませんでした
 
-editor-active-line = { $arg1 }、現在の行 { $arg2 }
-
 editor-enter-the-text-the-button = このボタンで挿入するテキストを入力してください
 
 editor-enter-the-tag-for-example = タグを入力してください（例: \blur2）

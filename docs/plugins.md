@@ -1042,7 +1042,7 @@ fn import_format(id: &str, bytes: Vec<u8>, filename: &str) -> Result<Value, Stri
 - **Output.** One line for each failed step: `<tests.jsonl>:<line>: <step>: <why>`, with what came back and what was expected. `--json` prints one JSON report instead: `{ok, plugin, granted, steps, failed: [{line, step, message}]}`, or `{ok: false, error}` when the tests couldn't run.
 - **Timeouts.** Each step gets `--timeout` milliseconds, 10000 by default. A step that takes longer fails, and the plugin is force-stopped; the next step starts it again.
 
-Each line of the script is one step. `expect` matches as the API scripts in `tests/api/scripts/` do: an object by the keys it names, an array item by item, anything else by equality. Paths are relative to the script.
+Each line of the script is one step. `expect` matches as the API scripts in `src/api/tests/scripts/` do: an object by the keys it names, an array item by item, anything else by equality. Paths are relative to the script.
 
 | Step | What it does |
 | --- | --- |

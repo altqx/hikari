@@ -245,10 +245,6 @@ visual-tools-this-project = 此專案
 
 visual-tools-yours-b3df9224 = 個人
 
-visual-tools-copy-to-yours = 複製至個人
-
-visual-tools-move-to-yours = 移至個人
-
 visual-tools-yours-10a84507 = 個人
 
 visual-tools-duplicate = 建立副本
@@ -296,10 +292,6 @@ visual-tools-redo-f18ba330 = 重做
 
 visual-tools-redo-35cf688a = 重做「{ $arg1 }」
 
-visual-tools-copy-to-project = 複製至專案
-
-visual-tools-move-to-project = 移至專案
-
 visual-tools-restore-default-shapes-e0f0ed90 = 還原預設形狀…
 
 visual-tools-tag = 標籤
@@ -316,19 +308,13 @@ visual-tools-shapes = 形狀
 
 visual-tools-delete-shape = 刪除形狀
 
-visual-tools-preserve-aspect-ratio = 維持長寬比
-
 visual-tools-shape-78dddf14 = 形狀
 
 visual-tools-replace = 取代
 
-visual-tools-copy-video-position = 複製影片位置
-
 visual-tools-at-the-cursor = 於游標處
 
 visual-tools-at-the-start-of-the = 於文字開頭
-
-visual-tools-clip-rectangle-with-animation = 含 { $arg1 } 動畫的矩形裁切
 
 visual-tools-set-by-line-number = 依列號設定
 
@@ -351,8 +337,6 @@ visual-tools-shape-c77811d1 = 形狀：{ $arg1 }
 visual-tools-visual-tools = 視覺化工具
 
 visual-tools-more-tools = 更多工具
-
-visual-tools-not-available-yet = { $arg1 }（尚未開放）
 
 visual-tools-pick-selected-lines = 挑選選取列
 
@@ -384,28 +368,6 @@ visual-tools-last-change = 上次變更
 visual-tools-close = 關閉
 
 visual-tools-change-a-value-to-redo = 修改數值以取代該步驟並重新套用
-
-visual-tools-position-pointer = 位置指標
-
-visual-tools-text-positioning = 文字定位
-
-visual-tools-text-moving = 文字移動
-
-visual-tools-text-scaling = 文字縮放
-
-visual-tools-text-z-rotation = 文字 Z 軸旋轉
-
-visual-tools-text-x-y-rotation = 文字 X / Y 軸旋轉
-
-visual-tools-rectangle-clipping = 矩形裁切
-
-visual-tools-vector-clipping = 向量裁切
-
-visual-tools-vector-drawing = 向量繪圖
-
-visual-tools-position-shifter = 批次位移
-
-visual-tools-hydra = Hydra
 
 # A visual tool's short name in the full-screen tool rail
 visual-tools-pointer = 指標
@@ -708,8 +670,6 @@ visual-tools-after-bottom = 結尾下方
 visual-tools-after-centre = 結尾置中
 
 visual-tools-after-top = 結尾上方
-
-visual-tools-bad-range = 範圍無效
 
 visual-tools-before-bottom = 開頭下方
 

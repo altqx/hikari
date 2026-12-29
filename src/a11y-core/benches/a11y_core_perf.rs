@@ -4,7 +4,8 @@ use std::hint::black_box;
 use std::time::Instant;
 
 use hikari_a11y_core::{
-    A11yColumnKey, A11yLineKey, FoldState, ViewportWindow, VirtualTableCache, VirtualTableSource,
+    A11yColumnKey, A11yLineKey, FoldState, MAX_FRAME_CELLS, ViewportWindow, VirtualTableSource,
+    sync_frame,
 };
 use hikari_perf::stats::distribution_of;
 
@@ -59,11 +60,6 @@ impl VirtualTableSource for BenchGrid {
         (visible_row < TOTAL_ROWS).then_some(A11yLineKey((visible_row + 1) as u64))
     }
 
-    fn row_of_line(&self, line: A11yLineKey) -> Option<usize> {
-        let idx = line.0.checked_sub(1)? as usize;
-        (idx < TOTAL_ROWS).then_some(idx)
-    }
-
     fn cell_text(&self, visible_row: usize, visible_col: usize) -> String {
         match visible_col {
             0 => (visible_row + 1).to_string(),
@@ -85,14 +81,6 @@ impl VirtualTableSource for BenchGrid {
 
     fn is_row_selected(&self, visible_row: usize) -> bool {
         visible_row == self.active_row
-    }
-
-    fn hidden_selected_count(&self) -> usize {
-        0
-    }
-
-    fn shown_selected_count(&self) -> usize {
-        1
     }
 
     fn active_cell(&self) -> Option<(usize, usize)> {
@@ -135,30 +123,20 @@ fn bench(name: &str, mut f: impl FnMut(usize)) {
 }
 
 fn main() {
-    let mut warm_cache = VirtualTableCache::default();
     let static_grid = BenchGrid {
         first_row: 50_000,
         active_row: 50_005,
     };
-    bench("sync_frame_100k_warm", |_| {
-        black_box(warm_cache.sync_frame(&static_grid));
+    bench("sync_frame_100k_static", |_| {
+        black_box(sync_frame(&static_grid, MAX_FRAME_CELLS));
     });
 
-    let mut scroll_cache = VirtualTableCache::default();
-    bench("sync_frame_100k_cold_scroll", |i| {
+    bench("sync_frame_100k_scroll", |i| {
         let first_row = (i * VISIBLE_ROWS) % (TOTAL_ROWS - VISIBLE_ROWS);
         let grid = BenchGrid {
             first_row,
             active_row: first_row + 3,
         };
-        black_box(scroll_cache.sync_frame(&grid));
-    });
-
-    let mut inactive_cache = VirtualTableCache::default();
-    bench("sync_frame_inactive_fast_path", |_| {
-        black_box(inactive_cache.sync_frame_if_active(false, || BenchGrid {
-            first_row: 0,
-            active_row: 0,
-        }));
+        black_box(sync_frame(&grid, MAX_FRAME_CELLS));
     });
 }

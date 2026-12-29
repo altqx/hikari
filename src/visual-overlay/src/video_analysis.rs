@@ -186,8 +186,6 @@ fn key_rgba(c: KeyColour) -> Rgba {
 
 type SharedDecoder = Arc<Mutex<Box<dyn VideoDecoder>>>;
 
-/// qt-final `VideoAnalysisController`: reads a picked point on every frame of the lines and turns
-/// its colours into the lines' new texts.
 struct VideoAnalysis {
     shell: WindowId,
     mode: Mode,

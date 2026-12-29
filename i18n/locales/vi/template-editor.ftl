@@ -98,21 +98,13 @@ template-editor-code-for-each-furigana-syllable = Mã cho từng âm tiết furi
 
 template-editor-from-a-preset-078db356 = Từ cấu hình sẵn
 
-template-editor-1-line = 1 dòng
-
 template-editor-lines = { $count } dòng
 
 template-editor-loop-the-line = Lặp lại dòng
 
-template-editor-1-template-line = 1 dòng mẫu
-
 template-editor-template-lines = { $count } dòng mẫu
 
-template-editor-1-code-line = 1 dòng mã
-
 template-editor-code-lines = { $count } dòng mã
-
-template-editor-1-karaoke-line = 1 dòng karaoke
 
 template-editor-karaoke-lines = { $count } dòng karaoke
 
@@ -131,8 +123,6 @@ template-editor-no-preview-of-line-the = Không thể xem trước dòng { $arg1
 template-editor-line-changed-since-the-last = Dòng { $arg1 } đã đổi sau lần Áp dụng gần nhất; các dòng tạo tự động đã cũ.
 
 template-editor-template-lines-changed-since-the = { $count } dòng mẫu đã đổi sau lần Áp dụng gần nhất; các dòng tạo tự động đã cũ.
-
-template-editor-apply-to-every-karaoke-line = Áp dụng cho mọi dòng karaoke
 
 template-editor-apply-to-the-selected-lines = Áp dụng cho các dòng đã chọn
 

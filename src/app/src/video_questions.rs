@@ -7,7 +7,7 @@ use hikari_panel_video::{VideoSnapshotMode, video_open_policy_from_settings, vid
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
     MessageBoxOutcome, MessageBoxSpec, MessageChoice, MessageChoiceRole, NoticeSeverity,
-    SettingsHandle, WorkspaceHandle, active_shell_window, ask_question,
+    SettingsHandle, WorkspaceHandle, active_shell_window, ask_question, shell_window_handle,
 };
 use hikari_subtitle::SubtitleFormat;
 use hikari_tools::resample::{ResampleOptions, ResolutionChoice, script_resolution};
@@ -15,8 +15,8 @@ use hikari_tools::script_resolution::Resolution as ScriptResolution;
 use hikari_tools_ui::change_resolution_with_notices;
 use hikari_video::properties::{
     LayoutResMismatch, Resolution, VideoColour, VideoOpenAutoAction, VideoOpenPlan,
-    VideoOpenPolicy, VideoOpenPrompt, VideoOpenWarning, VideoPropertyAction,
-    apply_video_open_auto_actions, evaluate_video_open_checks, recommended_matrix,
+    VideoOpenPrompt, VideoOpenWarning, VideoPropertyAction, apply_video_open_auto_actions,
+    evaluate_video_open_checks, recommended_matrix,
 };
 use hikari_video::sources::is_dummy_video;
 
@@ -26,7 +26,6 @@ use crate::video_wiring::LiveVideoHandle;
 use crate::window_media::{
     default_window_state, for_window, media_window, window_state, window_video_panel,
 };
-use crate::windows::handle_of;
 
 struct Question {
     spec: MessageBoxSpec,
@@ -38,8 +37,6 @@ struct Question {
 #[derive(Default)]
 struct UncheckedVideo(bool);
 
-/// Checks the video that just opened, or puts that off until its window is the active one and its
-/// subtitles have loaded.
 pub(crate) fn check_opened_video(cx: &mut App) {
     default_window_state::<UncheckedVideo>(cx).0 = true;
     check_waiting_video(cx);
@@ -62,7 +59,6 @@ fn shows_loading_tab(window: WindowId, cx: &App) -> bool {
     })
 }
 
-/// qt-final's `checkShownVideo`: fixes what the settings say to fix and asks about the rest.
 fn compare_with_subtitles(cx: &mut App) {
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return;
@@ -83,14 +79,10 @@ fn compare_with_subtitles(cx: &mut App) {
         else {
             return;
         };
-        let checks = VideoOpenPolicy {
-            dont_ask_for_bad_resolution: true,
-            ..policy
-        };
         let plan = if is_dummy(&video) {
             VideoOpenPlan::default()
         } else {
-            evaluate_video_open_checks(session.document(), size, colour, checks)
+            evaluate_video_open_checks(session.document(), size, colour, policy)
         };
         let asks_size = !policy.dont_ask_for_bad_resolution
             && ws.destination(document).is_some()
@@ -153,7 +145,7 @@ impl Shown {
 fn ask_all(questions: Vec<Question>, shown: &Shown, cx: &mut App) {
     let over = video_panel_in(shown.window, cx)
         .and_then(|panel| panel.read(cx).fullscreen_window())
-        .or_else(|| handle_of(shown.window, cx));
+        .or_else(|| shell_window_handle(shown.window, cx));
     for question in questions {
         let shown = shown.clone();
         let Question {
@@ -189,7 +181,6 @@ fn tools_size(size: Resolution) -> ScriptResolution {
     }
 }
 
-/// qt-final's `matchVideoResolution`: one undo step, nothing if the script's size changed meanwhile.
 fn fit_to_video(document: DocumentId, sizes: Sizes, answer: &Answer, cx: &mut App) {
     let video = sizes.video;
     if answer.choice == ResolutionChoice::Keep {
@@ -241,7 +232,6 @@ fn shown_video(cx: &App) -> Option<(PathBuf, Resolution, VideoColour)> {
     Some((path, size, colour))
 }
 
-/// The YCbCr matrix that suits the shown video's colours.
 pub(crate) fn shown_video_matrix(cx: &App) -> Option<String> {
     let (_, size, colour) = shown_video(cx)?;
     Some(recommended_matrix(colour, size.width, size.height))
@@ -278,7 +268,7 @@ fn remember(setting: &str, value: SettingValue, cx: &mut App) {
 
 fn questions(plan: VideoOpenPlan, cx: &App) -> Vec<Question> {
     let warnings = plan.warnings.into_iter().map(|w| warning(w, cx));
-    let prompts = plan.prompts.into_iter().filter_map(|p| prompt(p, cx));
+    let prompts = plan.prompts.into_iter().map(|p| prompt(p, cx));
     warnings.chain(prompts).collect()
 }
 
@@ -311,13 +301,12 @@ fn warning(warning: VideoOpenWarning, cx: &App) -> Question {
     }
 }
 
-fn prompt(prompt: VideoOpenPrompt, cx: &App) -> Option<Question> {
+fn prompt(prompt: VideoOpenPrompt, cx: &App) -> Question {
     const SET: i64 = VideoPropertyAction::Set as i64;
     const OTHER: i64 = VideoPropertyAction::SetToPlayResOrConvert as i64;
     let mut left = SettingValue::Int(VideoPropertyAction::Ignore as i64);
     let mut leave_is_default = false;
     let (title, text, detail, leave, actions, setting) = match prompt {
-        VideoOpenPrompt::ResolutionMismatch(_) => return None,
         VideoOpenPrompt::MissingMatrix { recommended } => (
             "main-window-set-the-ycbcr-matrix",
             translate("main-window-the-subtitles-have-no-ycbcr", cx),
@@ -460,12 +449,12 @@ fn prompt(prompt: VideoOpenPrompt, cx: &App) -> Option<Question> {
         .into_iter()
         .map(|(id, _, action, value)| (id, action, value))
         .collect();
-    Some(Question {
+    Question {
         spec,
         actions,
         setting,
         left,
-    })
+    }
 }
 
 fn message(title: &str, text: SharedString, detail: SharedString, cx: &App) -> MessageBoxSpec {

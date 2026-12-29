@@ -8,11 +8,6 @@ typedef struct hikari_pcre2_code hikari_pcre2_code_t;
 typedef struct hikari_pcre2_match_data hikari_pcre2_match_data_t;
 
 enum {
-    HIKARI_PCRE2_SYNTAX_PCRE = 0,
-    HIKARI_PCRE2_SYNTAX_ECMASCRIPT = 1,
-};
-
-enum {
     HIKARI_PCRE2_FLAG_CASELESS = 1u << 0,
     HIKARI_PCRE2_FLAG_MULTILINE = 1u << 1,
     HIKARI_PCRE2_FLAG_DOTALL = 1u << 2,
@@ -23,9 +18,6 @@ enum {
 
 enum {
     HIKARI_PCRE2_MATCH_ANCHORED_WHOLE = 1 << 0,
-    HIKARI_PCRE2_MATCH_NOTBOL = 1 << 1,
-    HIKARI_PCRE2_MATCH_NOTEOL = 1 << 2,
-    HIKARI_PCRE2_MATCH_NOTEMPTY = 1 << 3,
 };
 
 enum {
@@ -37,7 +29,6 @@ enum {
 
 hikari_pcre2_code_t *hikari_pcre2_compile(const uint8_t *pattern,
                                           size_t pattern_len,
-                                          int syntax,
                                           uint32_t flags,
                                           char *err_buf,
                                           size_t err_cap,
@@ -58,13 +49,5 @@ int hikari_pcre2_match_with_data(const hikari_pcre2_code_t *code,
                                  int match_flags,
                                  size_t *out_pairs,
                                  size_t out_group_cap);
-
-int hikari_pcre2_match(const hikari_pcre2_code_t *code,
-                       const uint8_t *subject,
-                       size_t subject_len,
-                       size_t start_offset,
-                       int match_flags,
-                       size_t *out_pairs,
-                       size_t out_group_cap);
 
 #endif

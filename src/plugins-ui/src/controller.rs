@@ -15,14 +15,12 @@ pub enum SelectedPluginTarget {
     RetiredBuiltIn(String),
 }
 
-/// What the details pane of the Plugins panel shows.
 #[derive(Clone, Debug)]
 pub enum ChosenPlugin {
     Installed(Box<ManagedPluginSnapshot>),
     BuiltIn(RetiredBuiltInPlugin),
 }
 
-/// Pure UI controller for the dockable right-side-bar Plugins extensions view (#1657).
 #[derive(Clone, Debug, Default)]
 pub struct PluginsPanelController {
     pub tab: PluginsTab,

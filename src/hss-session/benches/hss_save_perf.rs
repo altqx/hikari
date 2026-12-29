@@ -79,7 +79,6 @@ fn generated(document: &SubtitleDocument) -> GeneratedView {
     }
 }
 
-/// From a changed Line in the middle of the file to the script the renderer gets.
 fn time_script(name: &str, document: &SubtitleDocument, view: Option<&GeneratedView>) {
     let options = SaveOptions {
         renderer: true,

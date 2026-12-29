@@ -4,7 +4,7 @@ use std::io::Read;
 use std::path::Path;
 
 use hikari_automation::{
-    BackupScript, RecommendedScriptSpec, recommended_script_specs, script_file_name,
+    BackupScript, RECOMMENDED_SCRIPT_SPECS, RecommendedScriptSpec, script_file_name,
 };
 
 const MAX_DEPCTRL_CONFIG_BYTES: u64 = 4 * 1024 * 1024;
@@ -96,7 +96,6 @@ pub(crate) fn is_file_of(script: &RecommendedScriptSpec, path: &str) -> bool {
     }
 }
 
-/// A script that DependencyControl installs from its author's feed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PackageScript {
     pub(crate) namespace: String,
@@ -138,8 +137,6 @@ impl From<BackupScript> for PackageScript {
     }
 }
 
-/// The recommended scripts and those to reinstall from a backup: which are installed, and the
-/// installs and uninstalls still to run.
 #[derive(Debug, Default)]
 pub struct ScriptPackages {
     records: BTreeSet<String>,
@@ -156,13 +153,12 @@ impl ScriptPackages {
         if let Some(script) = backup.find(|script| script.namespace == namespace) {
             return Some(script.clone());
         }
-        let mut recommended = recommended_script_specs().iter();
+        let mut recommended = RECOMMENDED_SCRIPT_SPECS.iter();
         recommended
             .find(|script| script.namespace == namespace)
             .map(PackageScript::from)
     }
 
-    /// Queues the scripts of a backup, from the feeds it names.
     pub fn reinstall(&mut self, scripts: Vec<BackupScript>) {
         self.backup = scripts.into_iter().map(PackageScript::from).collect();
         let names: Vec<_> = self.backup.iter().map(|s| s.namespace.clone()).collect();
@@ -171,7 +167,6 @@ impl ScriptPackages {
         }
     }
 
-    /// Takes DependencyControl's records and the scripts in the autoload folders.
     pub fn set_found(&mut self, records: Vec<String>, files: Vec<String>) {
         self.records = records.into_iter().collect();
         self.files = files;
@@ -208,14 +203,12 @@ impl ScriptPackages {
         self.failures.get(namespace)
     }
 
-    /// Queues an install, unless the script is there or on its way.
     pub fn install(&mut self, namespace: &str) -> bool {
         self.add(namespace, PackageJobKind::Install, |state| {
             matches!(state, PackageState::Install | PackageState::Failed)
         })
     }
 
-    /// Queues the uninstall of a script that DependencyControl installed.
     pub fn uninstall(&mut self, namespace: &str) -> bool {
         self.add(namespace, PackageJobKind::Uninstall, |state| {
             state == PackageState::Installed
@@ -239,7 +232,6 @@ impl ScriptPackages {
         true
     }
 
-    /// Takes the next job off the queue; it is at work until [`Self::ended`].
     pub fn start_next(&mut self) -> Option<PackageJob> {
         if self.current.is_none() {
             self.current = self.queue.pop_front();

@@ -28,16 +28,6 @@ pub enum Action {
     Custom,
 }
 
-pub fn action_id(action: Action) -> &'static str {
-    match action {
-        Action::Rewrite => "rewrite",
-        Action::Shorten => "shorten",
-        Action::Spelling => "spelling",
-        Action::Translate => "translate",
-        Action::Custom => "custom",
-    }
-}
-
 pub fn action_from_id(id: &str) -> Option<Action> {
     match id {
         "rewrite" => Some(Action::Rewrite),
@@ -716,20 +706,6 @@ mod tests {
         let a = read_answer(&p, "their");
         assert_eq!(a.outcome, Outcome::Changed);
         assert_eq!(a.text, r"{\i1}Hello{\i0} their, friend");
-    }
-
-    #[test]
-    fn ai_inline_action_ids_round_trip() {
-        for action in [
-            Action::Rewrite,
-            Action::Shorten,
-            Action::Spelling,
-            Action::Translate,
-            Action::Custom,
-        ] {
-            assert_eq!(action_from_id(action_id(action)), Some(action));
-        }
-        assert_eq!(action_from_id("timing"), None);
     }
 
     #[test]

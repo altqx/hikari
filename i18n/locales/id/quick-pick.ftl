@@ -1,9 +1,5 @@
 quick-pick-quick-open-28fdaa47 = Buka cepat…
 
-quick-pick-command-palette-48332595 = Palet perintah…
-
-quick-pick-clear-command-history = Hapus riwayat perintah
-
 quick-pick-no-matches = Tidak ada yang cocok
 
 quick-pick-back = Kembali

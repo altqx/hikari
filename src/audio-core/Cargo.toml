@@ -12,7 +12,6 @@ layer = "L0"
 
 [dependencies]
 hikari-ass = { workspace = true }
-hikari-audio-library = { workspace = true }
 hikari-audio-output = { workspace = true }
 hikari-document = { workspace = true }
 hikari-helper-framing = { workspace = true }
@@ -22,15 +21,12 @@ hikari-peak-pyramid = { workspace = true }
 hikari-seams = { workspace = true }
 hikari-settings = { workspace = true }
 hikari-subtitle = { workspace = true }
-hikari-task-pool = { workspace = true }
 realfft = { workspace = true }
-rustfft = { workspace = true }
 unicode-properties = { workspace = true }
 unicode-segmentation = { workspace = true }
 
 [dev-dependencies]
 hikari-hss-session = { path = "../hss-session" }
-hikari-perf = { workspace = true }
 serde_json = { workspace = true }
 
 [lints]

@@ -166,8 +166,6 @@ spelling-failed-to-initialise-the-spellchecker = எழுத்துப்ப�
 # A dictionary's language and region code, as in English (US).
 spelling-text-57cffe9a = { $arg1 } ({ $arg2 })
 
-spelling-the-edited-line-cannot-be = தற்போதைய வரியில் திருத்தத்தைப் பயன்படுத்த முடியவில்லை.
-
 spelling-proper-nouns = சிறப்புப் பெயர்கள்
 
 spelling-names-of-places-organisations-and = இடங்கள், நிறுவனங்கள், தயாரிப்புகளின் பெயர்கள் அவற்றின் வழக்கமான பெரிய எழுத்து அமைப்பைப் பெறும்.

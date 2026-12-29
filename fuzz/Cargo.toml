@@ -11,7 +11,6 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "=0.4.13"
 hikari-ass = { path = "../src/ass" }
-hikari-audio-library = { path = "../src/audio-library" }
 hikari-base64 = { path = "../src/base64" }
 hikari-helper-framing = { path = "../src/helper-framing" }
 hikari-helper-messages = { path = "../src/helper-messages" }
@@ -26,7 +25,7 @@ hikari-override-tags = { path = "../src/override-tags" }
 hikari-peak-pyramid = { path = "../src/peak-pyramid" }
 hikari-settings = { path = "../src/settings" }
 hikari-shape = { path = "../src/shape" }
-hikari-thread-store = { path = "../src/thread-store" }
+hikari-tools = { path = "../src/tools" }
 hikari-vcs = { path = "../src/vcs" }
 
 [workspace]
@@ -47,13 +46,6 @@ doc = false
 bench = false
 
 [[bin]]
-name = "audio_library"
-path = "fuzz_targets/audio_library.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
 name = "settings_values"
 path = "fuzz_targets/settings_values.rs"
 test = false
@@ -63,13 +55,6 @@ bench = false
 [[bin]]
 name = "helper_framing"
 path = "fuzz_targets/helper_framing.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "line_framer"
-path = "fuzz_targets/line_framer.rs"
 test = false
 doc = false
 bench = false
@@ -126,13 +111,6 @@ bench = false
 [[bin]]
 name = "peak_pyramid"
 path = "fuzz_targets/peak_pyramid.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "thread_store_recovery"
-path = "fuzz_targets/thread_store_recovery.rs"
 test = false
 doc = false
 bench = false
