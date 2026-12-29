@@ -227,4 +227,20 @@ describe("a sub-agent's stale write", () => {
         await expect(calls.call("document.apply", apply([1]))).rejects.toBe(kStale);
         expect(h.calls).toHaveLength(2);
     });
+
+    test("a swarm lease retries when only fields it doesn't hold changed, and never when its own did", async () => {
+        const lease = { kind: "lineField" as const, document: 1, lineRange: [1, 4] as [number, number], fields: ["text" as const] };
+        const read = { revision: 3, lines: [{ id: 1, row: 1, text: "a", style: "Default" }] };
+        const now = (line: object) => ({ revision: 9, lines: [{ id: 1, row: 1, text: "a", style: "Default", ...line }] });
+
+        const restyled = ha1({ "lines.list": [read], "document.apply": [kStale, { revision: 10 }], "lines.get": [now({ style: "Alt" })] });
+        const c1 = retryingStaleInScope(restyled.api, lease);
+        await c1.call("lines.list", { document: 1 });
+        expect(await c1.call("document.apply", apply([1]))).toMatchObject({ revision: 10 });
+
+        const reworded = ha1({ "lines.list": [read], "document.apply": [kStale], "lines.get": [now({ text: "b" })] });
+        const c2 = retryingStaleInScope(reworded.api, lease);
+        await c2.call("lines.list", { document: 1 });
+        await expect(c2.call("document.apply", apply([1]))).rejects.toBe(kStale);
+    });
 });

@@ -14,7 +14,7 @@ export {
     type EpisodeWorkGroupId,
 } from "./episode";
 export { SwarmManager, SwarmRuntime } from "./runtime";
-export { SwarmTools, kSwarmTools } from "./tools";
+export { SwarmTools, kSwarmTools, type SwarmUse } from "./tools";
 export type {
     LineFieldName,
     SwarmClock,
@@ -25,3 +25,4 @@ export type {
     WorkerTurnContext,
     WorkerTurnResult,
 } from "./types";
+export { appWorkerTurns } from "./worker_turns";

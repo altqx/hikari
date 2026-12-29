@@ -1,9 +1,19 @@
 use crate::policy::{AgentMode, agent_mode_rank, asks_permission, string_at};
-use hikari_document::DocumentId;
+use crate::swarm::SwarmScope;
+use hikari_document::{DocumentId, LineId};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 pub const MAX_RUNNING_CHILDREN: usize = 4;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SwarmLease {
+    pub swarm_id: String,
+    pub worker: String,
+    pub scope: SwarmScope,
+    pub owned: BTreeSet<(DocumentId, LineId)>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskScope {
@@ -51,6 +61,7 @@ pub struct AgentTask {
     pub summary: String,
     pub target: String,
     pub scope: Option<TaskScope>,
+    pub swarm: Option<SwarmLease>,
 }
 
 #[derive(Debug, Clone)]
@@ -270,7 +281,32 @@ pub fn task_from_json(json: &Value) -> Option<AgentTask> {
         summary: string_at(json, "summary").to_owned(),
         target: string_at(json, "target").to_owned(),
         scope: None,
+        swarm: None,
     })
+}
+
+pub fn worker_system(task: &AgentTask, lease: &SwarmLease) -> String {
+    let mut text = format!(
+        "You are the worker \"{}\" in a swarm that another agent coordinates; the user didn't write the messages you get.",
+        lease.worker
+    );
+    if !task.role.is_empty() {
+        let _ = write!(text, " Act as its {}.", task.role);
+    }
+    match lease.scope {
+        SwarmScope::ReadOnly => text.push_str(" You only read: HikariSub refuses every write."),
+        _ => {
+            let _ = write!(
+                text,
+                " Change only {}: HikariSub refuses any other write.",
+                lease.scope.label()
+            );
+        }
+    }
+    text.push_str(
+        " Each message holds the new posts on the swarm's board. Do your part, then end your turn with a short report of what you changed and what is still open; it is posted to the board for you. A post that mentions a member, such as @coordinator, wakes them, so mention someone only when you need them. You sleep until someone mentions you: don't wait or poll.",
+    );
+    text
 }
 
 pub fn child_system(task: &AgentTask, document_title: &str) -> String {

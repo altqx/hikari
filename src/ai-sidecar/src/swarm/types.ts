@@ -227,8 +227,23 @@ export function defaultSwarmClock(): SwarmClock {
     };
 }
 
+export interface QueuedWorker {
+    worker: string;
+    prompt: string;
+    model: SessionModel;
+    scope: SwarmScope;
+}
+
 export interface WorkerTurnContext {
     readonly swarmId: string;
+    readonly sessionId: string;
+    /** Hands over what the worker hasn't been told yet; empty when it only has to carry on. */
+    readonly takePrompt: () => string;
+    /** Takes the prompt back, for a turn that never started. */
+    readonly returnPrompt: () => void;
+    /** The workers that wait for a free slot. */
+    readonly queued: () => QueuedWorker[];
+    readonly fork?: string;
     readonly worker: WorkerSnapshot;
     readonly unreadMessages: readonly BoardMessage[];
     readonly history: Message[];
@@ -243,6 +258,9 @@ export interface WorkerTurnResult {
     postTo?: string[];
     currentTask?: string;
     appendedHistory?: Message[];
+    /** The worker was stopped; `all` also stops the swarm. */
+    stopped?: { all: boolean; reason: string };
+    failure?: string;
 }
 
 export type WorkerTurnRunner = (ctx: WorkerTurnContext) => Promise<WorkerTurnResult>;

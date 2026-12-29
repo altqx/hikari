@@ -317,3 +317,195 @@ fn children_cost_counts_in_parents_meter_and_cap_and_crash_interrupts_them() {
     assert_eq!(h.notice(&other), "lost");
     assert!(!h.threads.running(&h.kids(&other)[0].id));
 }
+
+fn worker_turn(worker: &str, prompt: &Value, lines: &[i64]) -> Value {
+    json!({
+        "method": "_hikari/swarm.turn",
+        "params": {
+            "swarmId": "s1",
+            "worker": worker,
+            "role": "Translator",
+            "prompt": prompt.to_string(),
+            "model": { "providerId": "or2", "model": "m2" },
+            "mode": "fullAccess",
+            "scope": { "kind": "lineField", "document": 1, "lines": lines, "fields": ["text"] },
+        }
+    })
+}
+
+#[test]
+fn a_worker_edits_only_its_lease_and_its_next_turn_goes_on_in_the_same_thread() {
+    let h = task_harness("swarm-lease");
+    let parent = h.with_mode(AgentMode::FullAccess);
+    let r = h.revision();
+    let untouched = h.line_text(3);
+    let first = json!({
+        "calls": [set_line(r, 1, "Hi", "Mine"), set_line(r + 1, 3, "Hey", "Not mine")],
+        "say": "Did 1.",
+        "usage": { "inputTokens": 1_000_000, "outputTokens": 0 },
+    });
+    let second = json!({ "calls": [], "say": "Again." });
+    h.threads.send(
+        &parent,
+        script(
+            vec![
+                worker_turn("tl", &first, &[1]),
+                worker_turn("tl", &second, &[1]),
+            ],
+            Value::Null,
+        ),
+    );
+    assert!(wait_for(
+        || h.items(&parent, "tool").len() == 2 || h.kids(&parent).len() == 1
+    ));
+    assert!(h.idle(&parent));
+
+    let kids = h.kids(&parent);
+    assert_eq!(kids.len(), 1);
+    let answers: Vec<Value> = (0..2)
+        .map(|i| serde_json::from_str(&h.tool_output(&parent, i)).unwrap())
+        .collect();
+    assert_eq!(answers[0]["text"], "Did 1.");
+    assert_eq!(answers[0]["usage"]["inputTokens"], 1_000_000);
+    assert_eq!(answers[0]["costUsd"], 1.0);
+    assert_eq!(answers[1]["text"], "Again.");
+    assert_eq!(answers[1]["costUsd"], 0.0);
+    assert_eq!(answers[1]["childSessionId"], json!(kids[0].id));
+    assert_eq!(h.line_text(1), "Hi");
+    assert_eq!(h.line_text(3), untouched);
+}
+
+#[test]
+fn a_worker_cannot_overlap_a_running_lease_or_outrank_its_coordinator() {
+    let h = task_harness("swarm-limits");
+    let parent = h.with_mode(AgentMode::Manual);
+    h.threads.send(
+        &parent,
+        script(
+            vec![
+                delegate(hang_script(), scope_of(&[1]), json!({})),
+                worker_turn("overlaps", &json!("Hi"), &[1, 2]),
+                worker_turn("outranks", &json!("Hi"), &[3]),
+            ],
+            Value::Null,
+        ),
+    );
+    assert!(wait_for(|| h.kids(&parent).len() == 2));
+    assert!(h.idle(&parent));
+    assert!(h.tool_output(&parent, 1).contains("overlaps"));
+    let worker = h.kids(&parent).remove(1);
+    assert_eq!(worker.title, "outranks");
+    assert_eq!(worker.mode, AgentMode::Manual);
+}
+
+#[test]
+fn stopping_the_coordinator_stops_its_running_worker() {
+    let h = task_harness("swarm-stop");
+    let parent = h.with_mode(AgentMode::FullAccess);
+    h.threads.send(
+        &parent,
+        script(vec![worker_turn("tl", &hang_script(), &[1])], Value::Null),
+    );
+    assert!(wait_for(|| {
+        h.kids(&parent)
+            .first()
+            .is_some_and(|kid| h.threads.running(&kid.id))
+    }));
+    h.threads.stop(&parent);
+    assert!(h.idle(&parent));
+    let kid = h.kids(&parent).remove(0);
+    assert!(h.idle(&kid.id));
+    let task = h.threads.thread(&kid.id).unwrap().task.unwrap();
+    assert_eq!(task.status, TaskStatus::Stopped);
+    assert_eq!(task.stopped_for, "parent");
+}
+
+#[test]
+fn stopping_the_only_worker_on_the_estimate_card_withdraws_the_card() {
+    let h = task_harness("swarm-estimate");
+    let parent = h.with_mode(AgentMode::FullAccess);
+    let mut third = worker_turn("third", &json!("Hi"), &[3]);
+    third["params"]["queued"] = json!([{
+        "worker": "fourth",
+        "prompt": "Hi",
+        "model": { "providerId": "or2", "model": "m2" },
+        "scope": { "kind": "readOnly" },
+    }]);
+    h.threads.send(
+        &parent,
+        script(
+            vec![
+                worker_turn("first", &json!("Hi"), &[1]),
+                worker_turn("second", &json!("Hi"), &[2]),
+                third,
+            ],
+            Value::Null,
+        ),
+    );
+    assert!(wait_for(|| !h.items(&parent, "estimate").is_empty()));
+    assert_eq!(h.items(&parent, "estimate")[0]["children"], 4);
+
+    let stopper = json!({
+        "method": "_hikari/swarm.turn_stop",
+        "params": { "sessionId": parent, "swarmId": "s1", "worker": "third" }
+    });
+    let other = h.with_mode(AgentMode::FullAccess);
+    h.threads.send(&other, script(vec![stopper], Value::Null));
+    assert!(h.idle(&parent));
+    assert_eq!(h.items(&parent, "estimate")[0]["status"], "withdrawn");
+    assert_eq!(h.kids(&parent).len(), 2);
+}
+
+#[test]
+fn an_approved_card_covers_its_queued_workers_in_later_coordinator_turns() {
+    let h = task_harness("swarm-approved");
+    let parent = h.with_mode(AgentMode::FullAccess);
+    let listed = |worker: &str| {
+        json!({
+            "worker": worker,
+            "prompt": "Hi",
+            "model": { "providerId": "or2", "model": "m2" },
+            "scope": { "kind": "readOnly" },
+        })
+    };
+    let mut third = worker_turn("w3", &json!("Hi"), &[3]);
+    third["params"]["queued"] = json!([listed("w4"), listed("w5"), listed("w6")]);
+    let mut first_turn = vec![
+        worker_turn("w1", &json!("Hi"), &[1]),
+        worker_turn("w2", &json!("Hi"), &[2]),
+    ];
+    first_turn.push(third);
+    h.threads.send(&parent, script(first_turn, Value::Null));
+    assert!(wait_for(|| !h.items(&parent, "estimate").is_empty()));
+    let card = &h.items(&parent, "estimate")[0];
+    assert_eq!(card["children"], 6);
+    h.threads
+        .answer(card["ask"].as_u64().unwrap(), AgentAnswer::AllowOnce, "");
+    assert!(h.idle(&parent));
+
+    let later = ["w4", "w5", "w6"].map(|name| worker_turn(name, &json!("Hi"), &[1]));
+    h.threads.send(&parent, script(later.to_vec(), Value::Null));
+    assert!(wait_for(|| h.kids(&parent).len() == 6));
+    assert!(h.idle(&parent));
+    assert_eq!(h.items(&parent, "estimate").len(), 1);
+}
+
+#[test]
+fn a_swarm_report_reaches_the_coordinator_as_a_turn_of_its_own() {
+    let h = task_harness("swarm-report");
+    let parent = h.with_mode(AgentMode::FullAccess);
+    let report = json!({
+        "method": "_hikari/swarm.report",
+        "params": { "text": "#4 tl: Line 9 needs a decision." }
+    });
+    h.threads.send(&parent, script(vec![report], Value::Null));
+    assert!(wait_for(|| {
+        h.received_as("session/prompt").len() == 2 && !h.threads.running(&parent)
+    }));
+    let woken = h.received_as("session/prompt").remove(1);
+    assert!(
+        woken
+            .to_string()
+            .contains("#4 tl: Line 9 needs a decision.")
+    );
+}

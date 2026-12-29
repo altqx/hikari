@@ -855,6 +855,13 @@ impl AgentController {
                     }
                 }));
 
+                let ctrl_lost = self.downgrade();
+                threads.on_swarms_lost(Arc::new(move || {
+                    if let Some(c) = ctrl_lost.upgrade() {
+                        c.forget_swarms();
+                    }
+                }));
+
                 latest = threads.threads().first().map(|t| t.id.clone());
                 st.threads = Some(threads);
             }
@@ -1863,9 +1870,7 @@ impl AgentController {
 
     pub fn stop_children(&self) {
         if let Some((threads, current)) = self.current_thread() {
-            for child in threads.children(&current) {
-                threads.stop(&child.id);
-            }
+            threads.stop_children(&current);
         }
     }
 
@@ -3368,6 +3373,17 @@ impl AgentController {
             .expect("agent ctrl")
             .swarm_projection
             .apply_event(event);
+        self.emit_swarm_changed();
+    }
+
+    fn forget_swarms(&self) {
+        {
+            let mut st = self.state.lock().expect("agent ctrl");
+            if st.swarm_projection.is_empty() {
+                return;
+            }
+            st.swarm_projection.clear();
+        }
         self.emit_swarm_changed();
     }
 

@@ -472,6 +472,10 @@ impl SwarmProjection {
         self.active_swarm = None;
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.swarms.is_empty()
+    }
+
     pub fn snapshot(&self, swarm_id: &str) -> Option<&SwarmSnapshot> {
         self.swarms.get(swarm_id)
     }
