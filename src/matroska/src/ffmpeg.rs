@@ -1227,12 +1227,13 @@ impl TempDir {
         for _ in 0..1000 {
             let seq = NEXT.fetch_add(1, Ordering::Relaxed);
             let path = env::temp_dir().join(format!("{prefix}-{}-{seq}", std::process::id()));
-            let mut builder = fs::DirBuilder::new();
+            let builder = fs::DirBuilder::new();
             #[cfg(unix)]
-            {
-                use std::os::unix::fs::DirBuilderExt;
-                builder.mode(0o700);
-            }
+            let builder = {
+                let mut private = builder;
+                std::os::unix::fs::DirBuilderExt::mode(&mut private, 0o700);
+                private
+            };
             match builder.create(&path) {
                 Ok(()) => return Ok(Self { path }),
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
