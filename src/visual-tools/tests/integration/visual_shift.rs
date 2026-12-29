@@ -7,9 +7,10 @@ use hikari_seams::{TextExtents, TextMeasurePort, TextMeasureStyle};
 use hikari_subtitle::{Line, LineId, SharedLine};
 use hikari_visual_tools::{
     AllTagsCheck, AllTagsEdition, AllTagsNumber, AllTagsSetting, AllTagsStep, AllTagsTool, Family,
-    Gesture, HandleColours, LegacyTimebase, Pointer, PointerButton, PointerKind, PointerShape,
-    SourceGeometry, Tier, ToolNotice, ToolValue, ValueEdit, VideoView, VisualHost, VisualTool,
-    all_tags_paste_mode::*, all_tags_set_preview, default_all_tags, family_info,
+    Gesture, HandleColours, LegacyTimebase, PointF, Pointer, PointerButton, PointerKind,
+    PointerShape, PositionShifterTool, SourceGeometry, Tier, ToolNotice, ToolValue, ValueEdit,
+    VideoView, VisualHost, VisualTool, all_tags_paste_mode::*, all_tags_set_preview,
+    default_all_tags, drawing::drawing_tags, family_info, shift_kind,
 };
 
 fn load_session(text: &str) -> DocumentSession {
@@ -567,4 +568,41 @@ fn a_drag_on_one_line_writes_its_last_value_once() {
             "mode {mode}"
         );
     }
+}
+
+#[test]
+fn tag_searches_pass_over_text_that_is_not_ascii() {
+    let mut host = TestHost::default();
+    set_up(
+        &mut host,
+        &hydra_case(
+            &["สวัสดี{\\pos(960,540)\\org(960,540)}ชาวโลก 🎉{\\fnฟอนต์}日本語"],
+            false,
+        ),
+    );
+    let mut shifter = PositionShifterTool::new();
+    shifter.set_toggled(shift_kind::POSITION | shift_kind::ORIGIN, None);
+    shifter.selected(&mut host);
+    shifter.reset(&mut host);
+    let mut at = |kind, x, button, left| {
+        shifter.pointer(&pointer_at(kind, x, 180, button, left), &mut host);
+    };
+    at(PointerKind::Press, 320, PointerButton::Left, true);
+    at(PointerKind::Move, 330, PointerButton::None, true);
+    at(PointerKind::Release, 330, PointerButton::Left, false);
+    let line = ids(host.s.as_ref().unwrap())[0];
+    assert_eq!(
+        text_of(host.s.as_ref().unwrap(), line),
+        "สวัสดี{\\pos(990,540)\\org(990,540)}ชาวโลก 🎉{\\fnฟอนต์}日本語"
+    );
+
+    let drawn = drawing_tags::put_drawing(
+        "{\\fnฟอนต์ไทย}สวัสดี".to_owned(),
+        "m 0 0 l 10 0 10 10",
+        PointF::new(5.0, 6.0),
+        7,
+        None,
+    );
+    assert!(drawn.text.contains("\\fnฟอนต์ไทย"), "{}", drawn.text);
+    assert!(drawn.text.contains("\\pos(5,6)"), "{}", drawn.text);
 }

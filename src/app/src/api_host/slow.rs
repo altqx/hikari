@@ -9,11 +9,11 @@ use futures::channel::oneshot;
 use hikari_ai::StillWaiting;
 use hikari_api::{
     AlignRequest, AlignResult, AlignedWord, ApiError, ApiResult, AskedGit, BurnClipRequest,
-    BurnModeChoice, ClipStore, ExtractAudioRequest, GrammarFinding, HssTemplateEvalOutcome,
-    HssTemplatePreviewOutcome, LuaRun, LuaScript, LuaStart, MacroRequest, MacroStart,
-    MediaInspectRequest, MuxJobSpec, OverlayFrame, PixelRect, ReloadDocumentOutcome, SmallFrames,
-    TemplatePreviewOutcome, VcsFailure, VideoFrameData, VideoFrameRequest, composite_overlay,
-    errors as api_errors,
+    BurnModeChoice, ClipStore, CollectedMuxFonts, ExtractAudioRequest, GrammarFinding,
+    HssTemplateEvalOutcome, HssTemplatePreviewOutcome, LuaRun, LuaScript, LuaStart, MacroRequest,
+    MacroStart, MediaInspectRequest, MuxJobSpec, OverlayFrame, PixelRect, ReloadDocumentOutcome,
+    SmallFrames, TemplatePreviewOutcome, VcsFailure, VideoFrameData, VideoFrameRequest,
+    composite_overlay, errors as api_errors,
     media_mux_ops::{
         check_mux_output_conflict, execute_burn_clip_exact, execute_burn_clip_fast,
         execute_extract_audio, execute_media_inspect, execute_mux_plan, execute_mux_run,
@@ -41,6 +41,7 @@ use hikari_video::properties::MatrixInput;
 use hikari_video::sources::{DummyVideoDecoder, is_dummy_video};
 use serde_json::Value;
 
+use super::media::MuxFontWork;
 use crate::line_generators::LineGenerators;
 
 /// The renderer the video's subtitles are drawn with, and its fonts besides the installed ones.
@@ -158,6 +159,7 @@ pub(super) enum Wanted {
         request: Box<ExtractAudioRequest>,
         clips_dir: PathBuf,
     },
+    MuxFonts(Box<MuxFontWork>),
     MuxPlan(Box<MuxJobSpec>),
     MuxRun(Box<MuxJobSpec>),
     BurnClip {
@@ -240,6 +242,7 @@ impl Wanted {
             | (Self::Git(_), Self::Git(_))
             | (Self::MediaInspect { .. }, Self::MediaInspect { .. })
             | (Self::ExtractAudio { .. }, Self::ExtractAudio { .. })
+            | (Self::MuxFonts(_), Self::MuxFonts(_))
             | (Self::MuxPlan(_), Self::MuxPlan(_))
             | (Self::MuxRun(_), Self::MuxRun(_))
             | (Self::BurnClip { .. }, Self::BurnClip { .. }) => true,
@@ -268,6 +271,7 @@ pub(super) enum Done {
     Macro(Result<LuaRun, MacroStart>),
     Script(Result<LuaRun, LuaStart>),
     Git(Result<Value, VcsFailure>),
+    MuxFonts(CollectedMuxFonts),
     MediaMux(ApiResult),
     Grammar(Result<Vec<Vec<GrammarFinding>>, String>),
     ReloadDocument(ReloadDocumentOutcome),
@@ -447,6 +451,13 @@ impl Studio {
                         ))),
                     };
                     Done::MediaMux(res)
+                });
+            }
+            Wanted::MuxFonts(work) => {
+                let quitting = Arc::clone(&self.quitting);
+                let waiting = Arc::clone(waiting);
+                self.spawn_cancellable(reply, quitting, waiting, move |cancel| {
+                    Done::MuxFonts(work.collect(&cancel))
                 });
             }
             Wanted::MuxPlan(spec) => {

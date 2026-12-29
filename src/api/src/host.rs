@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use hikari_ass::{SaveOptions, encode_ass};
 use hikari_document::{ContentId, DocumentId, DocumentSession, Selection, SubtitleDocument};
 use hikari_fonts::{FontAttachment, FontServicePort};
 use hikari_grammar::GrammarFinding;
@@ -764,6 +765,8 @@ pub struct CollectedMuxFont {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CollectedMuxFonts {
+    /// The ASS script the fonts were collected for.
+    pub script: Vec<u8>,
     pub fonts: Vec<CollectedMuxFont>,
     pub missing: Vec<String>,
     pub warnings: Vec<String>,
@@ -857,13 +860,17 @@ pub trait MediaMuxHost {
     fn ffmpeg(&self) -> Result<FfmpegTools, String> {
         find_ffmpeg(None, None).map_err(|e| e.to_string())
     }
+    /// `None` while off-UI-thread work still runs; the host invokes the call again once done.
     fn collect_fonts(
         &mut self,
         _document: DocumentId,
-        _subtitle_doc: &SubtitleDocument,
+        subtitle_doc: &SubtitleDocument,
         _source_video: Option<&Path>,
-    ) -> CollectedMuxFonts {
-        CollectedMuxFonts::default()
+    ) -> Option<CollectedMuxFonts> {
+        Some(CollectedMuxFonts {
+            script: encode_ass(subtitle_doc.parts(), SaveOptions::default()),
+            ..CollectedMuxFonts::default()
+        })
     }
     /// `None` while off-UI-thread work still runs; the host invokes the call again once done.
     fn inspect_media(&mut self, _request: MediaInspectRequest) -> Option<ApiResult> {

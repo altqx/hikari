@@ -278,7 +278,7 @@ fn match_anchored(pattern: TagPattern<'_>, ftag: &str) -> Option<String> {
             let bytes = ftag.as_bytes();
             let mut i = 0usize;
             while i + 5 <= bytes.len() {
-                if ftag[i..].starts_with("move(") {
+                if bytes[i..].starts_with(b"move(") {
                     let start = i + 5;
                     let mut p = start;
                     while p < bytes.len()

@@ -2,6 +2,7 @@ use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use gpui::App;
 use hikari_api::{
@@ -541,75 +542,34 @@ impl RenderHost for RenderPort<'_> {
     }
 }
 
-pub(super) struct MediaMuxPort<'a> {
-    pub(super) video: Option<OpenVideo>,
-    pub(super) clips_dir: Option<PathBuf>,
-    pub(super) font_service: Option<Arc<dyn FontServicePort>>,
-    pub(super) slow: &'a RefCell<SlowWork>,
+/// The fonts a script burnt or muxed by an API call uses, still to be collected.
+#[derive(Clone)]
+pub(super) struct MuxFontWork {
+    pub(super) service: Arc<dyn FontServicePort>,
+    pub(super) document: SubtitleDocument,
+    pub(super) offered: Vec<FontAttachment>,
 }
 
-impl MediaMuxHost for MediaMuxPort<'_> {
-    fn active_video_path(&self) -> Option<PathBuf> {
-        self.video.as_ref().map(|v| v.path().to_path_buf())
-    }
-
-    fn active_renderer_name(&self) -> Option<String> {
-        self.video.as_ref().map(OpenVideo::subtitle_provider)
-    }
-
-    fn clips_dir(&self) -> Option<PathBuf> {
-        self.clips_dir.clone()
-    }
-
-    fn collect_fonts(
-        &mut self,
-        _document: DocumentId,
-        subtitle_doc: &SubtitleDocument,
-        _source_video: Option<&Path>,
-    ) -> CollectedMuxFonts {
-        let offered: Vec<FontAttachment> = self
-            .video
-            .as_ref()
-            .map(|v| {
-                v.live
-                    .subtitle_fonts()
-                    .into_iter()
-                    .map(|lease| FontAttachment {
-                        name: lease.family,
-                        bytes: lease.bytes,
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        let Some(service) = self.font_service.as_deref() else {
-            return CollectedMuxFonts {
-                fonts: offered
-                    .into_iter()
-                    .map(|a| CollectedMuxFont {
-                        name: a.name,
-                        path: None,
-                        bytes: Some(a.bytes.to_vec()),
-                    })
-                    .collect(),
-                missing: Vec::new(),
-                warnings: Vec::new(),
-            };
-        };
-        let script = encode_ass(subtitle_doc.parts(), SaveOptions::default());
+impl MuxFontWork {
+    pub(super) fn collect(self, cancel: &AtomicBool) -> CollectedMuxFonts {
+        let script = encode_ass(self.document.parts(), SaveOptions::default());
         let doc = CollectorDocument {
             tab: 0,
             ass: true,
-            script,
-            document: Some(subtitle_doc),
+            script: script.clone(),
+            document: Some(&self.document),
         };
-        let Ok(review) = FontCollector::new(service, None).prepare(
+        let Ok(review) = FontCollector::new(self.service.as_ref(), None).prepare(
             &[doc],
             CollectorAction::Attach,
-            None,
-            offered,
+            Some(cancel),
+            self.offered,
             None,
         ) else {
-            return CollectedMuxFonts::default();
+            return CollectedMuxFonts {
+                script,
+                ..CollectedMuxFonts::default()
+            };
         };
         let mut missing_seen = BTreeSet::new();
         let missing: Vec<String> = review
@@ -635,9 +595,80 @@ impl MediaMuxHost for MediaMuxPort<'_> {
             })
             .collect();
         CollectedMuxFonts {
+            script,
             fonts,
             missing,
             warnings,
+        }
+    }
+}
+
+pub(super) struct MediaMuxPort<'a> {
+    pub(super) video: Option<OpenVideo>,
+    pub(super) clips_dir: Option<PathBuf>,
+    pub(super) font_service: Option<Arc<dyn FontServicePort>>,
+    pub(super) slow: &'a RefCell<SlowWork>,
+}
+
+impl MediaMuxHost for MediaMuxPort<'_> {
+    fn active_video_path(&self) -> Option<PathBuf> {
+        self.video.as_ref().map(|v| v.path().to_path_buf())
+    }
+
+    fn active_renderer_name(&self) -> Option<String> {
+        self.video.as_ref().map(OpenVideo::subtitle_provider)
+    }
+
+    fn clips_dir(&self) -> Option<PathBuf> {
+        self.clips_dir.clone()
+    }
+
+    fn collect_fonts(
+        &mut self,
+        _document: DocumentId,
+        subtitle_doc: &SubtitleDocument,
+        _source_video: Option<&Path>,
+    ) -> Option<CollectedMuxFonts> {
+        let offered: Vec<FontAttachment> = self
+            .video
+            .as_ref()
+            .map(|v| {
+                v.live
+                    .subtitle_fonts()
+                    .into_iter()
+                    .map(|lease| FontAttachment {
+                        name: lease.family,
+                        bytes: lease.bytes,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let Some(service) = self.font_service.clone() else {
+            return Some(CollectedMuxFonts {
+                script: encode_ass(subtitle_doc.parts(), SaveOptions::default()),
+                fonts: offered
+                    .into_iter()
+                    .map(|a| CollectedMuxFont {
+                        name: a.name,
+                        path: None,
+                        bytes: Some(a.bytes.to_vec()),
+                    })
+                    .collect(),
+                ..CollectedMuxFonts::default()
+            });
+        };
+        let work = MuxFontWork {
+            service,
+            document: subtitle_doc.clone(),
+            offered,
+        };
+        match self
+            .slow
+            .borrow_mut()
+            .ask(Wanted::MuxFonts(Box::new(work)))?
+        {
+            Done::MuxFonts(collected) => Some(collected),
+            _ => None,
         }
     }
 
@@ -794,7 +825,83 @@ fn sample_frame_grid(
 
 #[cfg(test)]
 mod tests {
-    use super::sample_frame_grid;
+    use std::cell::RefCell;
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
+
+    use hikari_api::MediaMuxHost as _;
+    use hikari_ass::load_ass;
+    use hikari_document::{DocumentId, SubtitleDocument};
+    use hikari_fonts::{
+        FontCollection, FontError, FontReport, FontRequest, FontServiceEnvironment,
+        FontServicePort, ReimportCheck, SystemFace,
+    };
+
+    use super::super::slow::{Done, SlowWork, Wanted};
+    use super::{MediaMuxPort, sample_frame_grid};
+
+    struct NoFonts;
+
+    impl FontServicePort for NoFonts {
+        fn resolve(
+            &self,
+            _: &FontServiceEnvironment,
+            _: &[FontRequest],
+        ) -> Result<FontReport, FontError> {
+            Err(FontError::RendererUnavailable)
+        }
+
+        fn system_faces(&self) -> Vec<SystemFace> {
+            Vec::new()
+        }
+
+        fn collect(
+            &self,
+            _: &[u8],
+            _: &FontServiceEnvironment,
+            _: Option<&AtomicBool>,
+        ) -> Result<FontCollection, FontError> {
+            Err(FontError::RendererUnavailable)
+        }
+
+        fn verify_reimport(
+            &self,
+            _: &[u8],
+            _: &FontCollection,
+            _: &str,
+        ) -> Result<ReimportCheck, FontError> {
+            Err(FontError::RendererUnavailable)
+        }
+    }
+
+    #[test]
+    fn fonts_are_slow_work_and_keep_the_script_they_were_collected_for() {
+        let script = |text: &str| {
+            let ass = format!(
+                "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{text}\n"
+            );
+            SubtitleDocument::new(load_ass(ass.as_bytes()).document)
+        };
+        let slow = RefCell::new(SlowWork::default());
+        let mut port = MediaMuxPort {
+            video: None,
+            clips_dir: None,
+            font_service: Some(Arc::new(NoFonts)),
+            slow: &slow,
+        };
+        let id = DocumentId(1);
+        assert!(port.collect_fonts(id, &script("before"), None).is_none());
+        let Some(Wanted::MuxFonts(work)) = slow.borrow_mut().take_missing() else {
+            panic!("collecting fonts must be left to the studio");
+        };
+        let collected = work.clone().collect(&AtomicBool::new(false));
+        slow.borrow_mut()
+            .give(Wanted::MuxFonts(work), Done::MuxFonts(collected));
+
+        let edited = port.collect_fonts(id, &script("edited"), None).unwrap();
+        let burnt = String::from_utf8(edited.script).unwrap();
+        assert!(burnt.contains(",,before"), "{burnt}");
+    }
 
     #[test]
     fn sample_frame_grid_handles_vfr_still_cards_and_mid_frame_starts() {

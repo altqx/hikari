@@ -692,12 +692,16 @@ fn prepare_mux_spec(
     let mut warnings = Vec::new();
 
     if let Some((doc_id, subtitle_doc)) = doc_choice {
-        subtitle_ass = Some(encode_ass(subtitle_doc.parts(), SaveOptions::default()));
         if include_fonts && let Some(mm) = host.media_mux.as_deref_mut() {
-            let collected = mm.collect_fonts(doc_id, &subtitle_doc, Some(&video_path));
+            let collected = mm
+                .collect_fonts(doc_id, &subtitle_doc, Some(&video_path))
+                .ok_or_else(waiting_for_fonts)?;
+            subtitle_ass = Some(collected.script);
             missing_fonts = collected.missing;
             warnings.extend(collected.warnings);
             fonts = collected.fonts;
+        } else {
+            subtitle_ass = Some(encode_ass(subtitle_doc.parts(), SaveOptions::default()));
         }
     }
 
@@ -921,6 +925,10 @@ fn run_mux_operation(
     }
 }
 
+fn waiting_for_fonts() -> Box<ApiError> {
+    err(errors::BUSY, "Waiting for the fonts.")
+}
+
 pub(crate) fn op_media_burn_clip(
     api: &mut Api,
     host: &mut ApiHost<'_>,
@@ -1019,7 +1027,6 @@ pub(crate) fn op_media_burn_clip(
         }
         (id, doc)
     };
-    let ass_bytes = encode_ass(subtitle_doc.parts(), SaveOptions::default());
 
     let Some(mm) = host.media_mux.as_deref_mut() else {
         return fail(
@@ -1027,15 +1034,15 @@ pub(crate) fn op_media_burn_clip(
             "Subtitle clip burning is not available on this host.",
         );
     };
-    let fonts = mm
+    let collected = mm
         .collect_fonts(doc_id, &subtitle_doc, Some(&video_path))
-        .fonts;
+        .ok_or_else(waiting_for_fonts)?;
 
     let request = BurnClipRequest {
         video_path,
         document: Some(doc_id),
-        ass_bytes,
-        fonts,
+        ass_bytes: collected.script,
+        fonts: collected.fonts,
         start_ms,
         end_ms,
         max_duration_ms,
@@ -2302,14 +2309,15 @@ mod tests {
         fn collect_fonts(
             &mut self,
             _document: DocumentId,
-            _subtitle_doc: &SubtitleDocument,
+            subtitle_doc: &SubtitleDocument,
             _source_video: Option<&Path>,
-        ) -> crate::host::CollectedMuxFonts {
-            crate::host::CollectedMuxFonts {
+        ) -> Option<crate::host::CollectedMuxFonts> {
+            Some(crate::host::CollectedMuxFonts {
+                script: encode_ass(subtitle_doc.parts(), SaveOptions::default()),
                 fonts: self.fonts.clone(),
                 missing: Vec::new(),
                 warnings: Vec::new(),
-            }
+            })
         }
         fn inspect_media(&mut self, request: MediaInspectRequest) -> Option<ApiResult> {
             let mkv = self.mkvtoolnix().ok();
