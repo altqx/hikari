@@ -23,14 +23,6 @@ const REWIND: &str = "/rewind";
 const CLEAR_QUEUE: &str = "/clear-queue";
 const DEFAULT_MODE: &str = "default";
 
-const WORKFLOW_MODES: [WorkflowMode; 5] = [
-    WorkflowMode::Ask,
-    WorkflowMode::Edit,
-    WorkflowMode::Plan,
-    WorkflowMode::Honya,
-    WorkflowMode::Swarm,
-];
-
 const MODES: [(&str, &str, &str); 3] = [
     (
         "manual",
@@ -78,7 +70,9 @@ pub(super) fn slash_command(text: &str) -> Option<SlashCommand<'_>> {
                 && rest.starts_with(' ')
             {
                 let arg = rest.trim();
-                return Some(SlashCommand::Workflow(WorkflowMode::from_str_opt(arg)));
+                return Some(SlashCommand::Workflow(
+                    WorkflowMode::from_str_opt(arg).filter(|mode| mode.is_offered()),
+                ));
             }
             let rest = text.strip_prefix(COMPACT)?;
             (rest.is_empty() || rest.starts_with(' ')).then(|| SlashCommand::Compact(rest.trim()))
@@ -290,7 +284,7 @@ impl AgentPanelView {
 
     pub(super) fn open_workflow_mode_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let current = self.current_workflow_mode();
-        let rows: Vec<MenuItem> = WORKFLOW_MODES
+        let rows: Vec<MenuItem> = WorkflowMode::OFFERED
             .into_iter()
             .map(|mode| {
                 MenuItem::literal(mode.as_str(), tr_cx(cx, workflow_mode_name_id(mode)))
@@ -494,6 +488,10 @@ mod tests {
         assert_eq!(
             slash_command("/workflow honya"),
             Some(SlashCommand::Workflow(Some(WorkflowMode::Honya)))
+        );
+        assert_eq!(
+            slash_command("/workflow swarm"),
+            Some(SlashCommand::Workflow(None))
         );
         assert_eq!(slash_command("/fork"), Some(SlashCommand::Fork));
         assert_eq!(

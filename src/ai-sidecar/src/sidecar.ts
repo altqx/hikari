@@ -20,7 +20,7 @@ import type { SearchService, UpdateParams } from "./providers/types";
 import { Peer, RpcError } from "./rpc";
 import type { OperationName, Operations } from "./tools/api.gen";
 import { kReadSkillTool, Skills } from "./skills/skills";
-import { SwarmManager, SwarmTools, type SwarmCommand, type SwarmRuntime } from "./swarm";
+import { SwarmManager, SwarmTools, type SwarmCommand, type SwarmRuntime, type WorkerTurnRunner } from "./swarm";
 import { Catalogue, kCatalogue, type Reference } from "./tools/catalogue";
 import { FocusHintEmitter } from "./tools/focus";
 import { ToolSet, type HikariCalls, type ToolSource } from "./tools/toolset";
@@ -153,6 +153,7 @@ export interface AgentOptions {
     /** Where fetched agent SDKs are unpacked. */
     vendor?: string;
     claudeSdk?: () => Promise<ClaudeAgentSdk>;
+    runWorkerTurn?: WorkerTurnRunner;
 }
 
 export class Sidecar {
@@ -189,6 +190,7 @@ export class Sidecar {
         this.swarms = new SwarmManager({
             onEvent: (event) => peer.notify(Method.swarmEvent, event),
             cancelMcpTasks: () => this.cancelAllMcpTasks(),
+            runWorkerTurn: agents.runWorkerTurn,
         });
         this.mcp = new McpServer((connection, client) => new HikariApi(peer, () => ({ connection, client: client() })),
             info, () => this.catalogue, () => [this.pluginTools.readOnlySource()], undefined,
@@ -422,7 +424,9 @@ export class Sidecar {
             return [];
         return [
             new TaskTools(sessionId, (method, p) => this.peer.request(method, p)),
-            new SwarmTools(() => this.swarmForSession(sessionId, params), "coordinator", false),
+            ...(this.swarms.canRunWorkers
+                ? [new SwarmTools(() => this.swarmForSession(sessionId, params), "coordinator", false)]
+                : []),
         ];
     }
 

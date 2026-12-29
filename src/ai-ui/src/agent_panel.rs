@@ -1346,13 +1346,7 @@ impl AgentPanelView {
     }
 
     pub fn cycle_workflow_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let next = match self.current_workflow_mode() {
-            WorkflowMode::Ask => WorkflowMode::Edit,
-            WorkflowMode::Edit => WorkflowMode::Plan,
-            WorkflowMode::Plan => WorkflowMode::Honya,
-            WorkflowMode::Honya => WorkflowMode::Swarm,
-            WorkflowMode::Swarm => WorkflowMode::Ask,
-        };
+        let next = self.current_workflow_mode().next_offered();
         self.choose_workflow_mode(next, window, cx);
     }
 
@@ -5291,7 +5285,7 @@ mod tests {
         cx: &mut TestAppContext,
     ) {
         use hikari_ai::mentions::{ContextPayload, MentionKind};
-        use hikari_ai::workflows::{BUILTIN_FULL_EPISODE_SWARM_ID, WorkflowScope};
+        use hikari_ai::workflows::{BUILTIN_QC_CPS_OVERLAPS_ID, WorkflowScope, WorkflowTemplate};
 
         cx.update(|cx| {
             hikari_dock::init(cx);
@@ -5337,7 +5331,7 @@ mod tests {
         };
         settle(vcx);
 
-        assert_eq!(controller.workflow_templates().len(), 5);
+        assert_eq!(controller.workflow_templates().len(), 4);
 
         let preserved_att = ContextAttachment {
             id: 1,
@@ -5368,16 +5362,29 @@ mod tests {
             });
         });
 
+        let saved = controller
+            .create_workflow_template(
+                WorkflowScope::User,
+                WorkflowTemplate {
+                    id: "saved-swarm".to_owned(),
+                    name: "Saved swarm".to_owned(),
+                    description: String::new(),
+                    workflow_mode: WorkflowMode::Swarm,
+                    preferred_model: None,
+                    skill_refs: vec!["episode-swarm".to_owned()],
+                    prompt_template: "Translate the episode.".to_owned(),
+                    swarm_preset: Some("episode-swarm".to_owned()),
+                    built_in: false,
+                    scope: WorkflowScope::User,
+                },
+            )
+            .expect("user workflow");
         let active = controller.new_thread().expect("thread");
         let engine = controller.engine().expect("engine");
         assert!(engine.begin_session_stream(&active));
         let launched = vcx.update(|window, cx| {
             panel.update(cx, |panel, cx| {
-                panel.run_slash_command(
-                    &format!("/run {BUILTIN_FULL_EPISODE_SWARM_ID}"),
-                    window,
-                    cx,
-                )
+                panel.run_slash_command(&format!("/run {}", saved.id), window, cx)
             })
         });
         assert!(launched);
@@ -5402,9 +5409,7 @@ mod tests {
             queued[0]
                 .attachments
                 .iter()
-                .any(|a| a.kind == "skill" && a.label.contains("episode-swarm")),
-            "episode-swarm workflow must attach episode-swarm skill: {:?}",
-            queued[0].attachments
+                .any(|a| a.kind == "skill" && a.label.contains("episode-swarm"))
         );
 
         let opened = vcx.update(|window, cx| {
@@ -5500,13 +5505,13 @@ mod tests {
                     panel
                         .delete_workflow_from_ui(
                             WorkflowScope::BuiltIn,
-                            BUILTIN_FULL_EPISODE_SWARM_ID,
+                            BUILTIN_QC_CPS_OVERLAPS_ID,
                             cx,
                         )
                         .is_err()
                 );
                 panel
-                    .duplicate_workflow_from_ui(BUILTIN_FULL_EPISODE_SWARM_ID, cx)
+                    .duplicate_workflow_from_ui(BUILTIN_QC_CPS_OVERLAPS_ID, cx)
                     .expect("duplicate built-in")
             })
         });
@@ -5585,7 +5590,7 @@ mod tests {
             AgentController::new(off_features, off_store, Arc::new(TestHost::new(None)), None);
         assert!(
             off_ctrl
-                .launch_workflow_template(BUILTIN_FULL_EPISODE_SWARM_ID, Vec::new(), false)
+                .launch_workflow_template(BUILTIN_QC_CPS_OVERLAPS_ID, Vec::new(), false)
                 .is_err(),
             "launch_workflow_template must return Err when engine is unavailable"
         );

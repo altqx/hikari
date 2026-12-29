@@ -73,6 +73,20 @@ pub enum WorkflowMode {
 }
 
 impl WorkflowMode {
+    pub const OFFERED: [Self; 4] = [Self::Ask, Self::Edit, Self::Plan, Self::Honya];
+
+    pub fn is_offered(self) -> bool {
+        Self::OFFERED.contains(&self)
+    }
+
+    pub fn next_offered(self) -> Self {
+        let next = Self::OFFERED
+            .iter()
+            .position(|&mode| mode == self)
+            .map_or(0, |at| (at + 1) % Self::OFFERED.len());
+        Self::OFFERED[next]
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Ask => "ask",

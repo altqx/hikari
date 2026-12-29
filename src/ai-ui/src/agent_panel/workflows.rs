@@ -35,13 +35,6 @@ const WORKFLOW_DIALOG_DEFAULT_WIDTH: f32 = 540.0;
 const WORKFLOW_DIALOG_DEFAULT_BODY_HEIGHT: f32 = 440.0;
 const WORKFLOW_DIALOG_MIN_WIDTH: f32 = 460.0;
 const WORKFLOW_DIALOG_MIN_HEIGHT: f32 = 400.0;
-const WORKFLOW_MODES: [WorkflowMode; 5] = [
-    WorkflowMode::Ask,
-    WorkflowMode::Edit,
-    WorkflowMode::Plan,
-    WorkflowMode::Honya,
-    WorkflowMode::Swarm,
-];
 
 pub fn builtin_template_title_id(id: &str) -> Option<&'static str> {
     match id {
@@ -539,15 +532,18 @@ impl Render for WorkflowManagerDialogView {
             } else {
                 tr_cx(cx, "agent-workflows-editor-create-title")
             };
-            let mode_buttons = WORKFLOW_MODES.into_iter().enumerate().map(|(idx, mode)| {
-                let selected = self.mode == mode;
-                let btn = Button::new(("wfMode", idx), tr_cx(cx, workflow_mode_name_id(mode)));
-                let btn = if selected { btn.primary() } else { btn.flat() };
-                btn.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.mode = mode;
-                    cx.notify();
-                }))
-            });
+            let mode_buttons = WorkflowMode::OFFERED
+                .into_iter()
+                .enumerate()
+                .map(|(idx, mode)| {
+                    let selected = self.mode == mode;
+                    let btn = Button::new(("wfMode", idx), tr_cx(cx, workflow_mode_name_id(mode)));
+                    let btn = if selected { btn.primary() } else { btn.flat() };
+                    btn.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.mode = mode;
+                        cx.notify();
+                    }))
+                });
 
             let scope_row = flow_row(cx)
                 .items_center()
@@ -626,12 +622,14 @@ impl Render for WorkflowManagerDialogView {
                         .height(28.0)
                         .aria_label(tr_cx(cx, "agent-workflows-field-skills")),
                 )
-                .child(field_label("agent-workflows-field-swarm"))
-                .child(
-                    TextField::new("wfSwarmField", &inputs.swarm_input)
-                        .height(28.0)
-                        .aria_label(tr_cx(cx, "agent-workflows-field-swarm")),
-                )
+                .when(WorkflowMode::Swarm.is_offered(), |form| {
+                    form.child(field_label("agent-workflows-field-swarm"))
+                        .child(
+                            TextField::new("wfSwarmField", &inputs.swarm_input)
+                                .height(28.0)
+                                .aria_label(tr_cx(cx, "agent-workflows-field-swarm")),
+                        )
+                })
                 .child(field_label("agent-workflows-field-prompt"))
                 .child(
                     div()

@@ -7,10 +7,10 @@ description: Full-episode $swarm for Honya localization, TLC, typesetting, karao
 
 Run a multi-stage, `$swarm`-structured episode production using disjoint `SwarmScope` leases, zero-cost sleeping workers, `#seq` `@mention` handoffs, and atomic `AiReview` undo. Read [specialist roles & model pinning](references/roles.md), [Honya bible & audit protocol](references/honya-protocol.md), and [workflow stages, QA clips & monitor](references/workflow-and-qa.md) as each stage activates.
 
-## Built-in Agent vs External MCP Clients
+## With or Without Swarm Tools
 
-- **Built-in HikariSub Agent (`$swarm`):** Has access to coordinator tools (`swarm_title`, `swarm_plan_update`), scoped worker leases (`HonyaFilesScope`, `LineFieldScope`, `SignBlockScope`, `MuxOutputScope`), and `#channel` `@mention` handoffs described below.
-- **External MCP Clients (Claude Desktop, Codex, Cursor, etc.):** Do **not** expose `swarm_*` coordinator tools or lease primitives; do not try to call `swarm_title` or `swarm_plan_update`. Instead, run the same staged pipeline directly using standard MCP tools and resources:
+- **When `swarm_*` tools are listed (`$swarm`):** Use the coordinator tools (`swarm_title`, `swarm_plan_update`), scoped worker leases (`HonyaFilesScope`, `LineFieldScope`, `SignBlockScope`, `MuxOutputScope`), and `#channel` `@mention` handoffs described below.
+- **When they aren't listed (external MCP clients, and the built-in agent for now):** There are no workers or lease primitives; do not try to call `swarm_title` or `swarm_plan_update`. Instead, run the same staged pipeline directly using standard MCP tools and resources:
   - Inspect: `hikari://media/active`, `hikari://documents/{id}/info`, `hikari://documents/{id}/diagnostics`, `hikari://fonts/active`, `project_status`, `lines_list`, `blocks_list`.
   - Edit & validate: `document_apply` / `document_script` (for dialogue/timing), `hss_check` / `hss_patch` / `hss_convert` (for `.hss`), `document_reload` (clean reload after external disk edits).
   - QA & preview: `qc_audit`, `spelling_check`, `grammar_check`, `fonts_audit`, `fonts_search`, `typeset_check`, `karaoke_check`, `video_frame`, `media_burn_clip`, `mux_plan`, plus read-only `dryRun: true` previews on `document_export`, `document_resample`, `fonts_collect`, and `timing_*`.
