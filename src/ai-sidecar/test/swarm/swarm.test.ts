@@ -254,7 +254,8 @@ describe("$swarm runtime", () => {
             wake: false,
         });
         expect(sharded.map((w) => w.name)).toEqual(["qc-1", "qc-2"]);
-        expect(swarm.workerHistory("qc-1")).toHaveLength(1);
+        expect(swarm.workerHistory("qc-1")).toHaveLength(2);
+        expect(JSON.stringify(swarm.workerHistory("qc-1")[1])).toContain("Verify segments");
 
         swarm.addWorkers({
             name: "tl-a",
@@ -432,7 +433,7 @@ describe("$swarm runtime", () => {
             coordinatorModel: { providerId: "anthropic", model: "claude-sonnet-4-6" },
             coordinatorMode: "auto",
         });
-        const tools = new SwarmTools(() => runtime, "coordinator", true);
+        const tools = new SwarmTools(() => runtime, "coordinator", () => true);
 
         const titleRes = await tools.call("swarm_title", {
             title: "Ep 04 Swarm",
@@ -604,7 +605,7 @@ describe("$swarm runtime", () => {
         swarm.addWorkers({ name: "w-busy", brief: "Busy worker", mode: "auto" });
         await workerStarted.promise;
 
-        const idleTools = new SwarmTools(() => swarm, "w-idle", true);
+        const idleTools = new SwarmTools(() => swarm, "w-idle", () => true);
         expect((await idleTools.call("swarm_title", { title: "Hijack" })).isError).toBe(true);
         expect((await idleTools.call("swarm_post", { from: "coordinator", body: "spoof" })).isError).toBe(true);
         expect((await idleTools.call("swarm_kill", { worker: "w-busy" })).isError).toBe(true);
@@ -614,19 +615,10 @@ describe("$swarm runtime", () => {
         })).isError).toBe(true);
         expect((await idleTools.call("swarm_add", {
             name: "helper",
-            brief: "escalate",
-            mode: "auto",
-            wake: false,
-        })).isError).toBe(true);
-
-        const helperRes = await idleTools.call("swarm_add", {
-            name: "helper",
-            brief: "manual helper",
+            brief: "Write outside my lease",
             mode: "manual",
             wake: false,
-        });
-        expect(helperRes.isError).toBeUndefined();
-        expect((await idleTools.call("swarm_kill", { worker: "helper" })).isError).toBeUndefined();
+        })).isError).toBe(true);
 
         const beforeModel = swarm.snapshot().workers.find((w) => w.name === "w-idle")!.model;
         expect(() => swarm.switchModel({
@@ -686,7 +678,7 @@ describe("$swarm runtime", () => {
                 return { replyText: ctx.worker.name === "w1" ? "@all echo attempt @04:12.400 user@example.com" : "ok" };
             },
         });
-        const tools = new SwarmTools(() => swarm, "coordinator", true);
+        const tools = new SwarmTools(() => swarm, "coordinator", () => true);
 
         expect((await tools.call("swarm_add", {
             name: "bad-range",

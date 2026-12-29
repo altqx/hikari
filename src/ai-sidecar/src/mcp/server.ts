@@ -336,6 +336,12 @@ export class McpServer {
         }
     }
 
+    /** Tells every client to list the tools again. */
+    toolsChanged(): void {
+        for (const state of this.connections.values())
+            this.emit(state, { jsonrpc: "2.0", method: "notifications/tools/list_changed" });
+    }
+
     /** Forgets a connection that closed and cancels its running session tasks. */
     closed(connection: string): void {
         const state = this.connections.get(connection);

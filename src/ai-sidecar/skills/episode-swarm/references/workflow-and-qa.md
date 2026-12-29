@@ -23,11 +23,11 @@ Keep task statuses accurate (`pending` -> `in_progress` -> `done` / `blocked` / 
 
 ### Stage 1 — Glossary Bible Lock (`glossary-bible`)
 1. Spawn `glossary-bible` with `HonyaFilesScope` and wait for its `#bible` lock summary.
-2. Verify `SwarmSnapshot.honya.conflictCount === 0` before waking translators.
+2. Wake translators once that summary reports no open conflict.
 
 ### Stage 2 — Concurrent Translation, Typesetting & Karaoke
 1. Spawn `honya-translator-1..N` with disjoint `LineFieldScope`s and `typesetter-1..N` (plus optional `karaoke-kfx`) with disjoint `SignBlockScope`s.
-2. Concurrent writes from disjoint scopes automatically rebase through Rust `SwarmMerger` into separate per-worker `AiReview` changes (preserving per-worker Keep/Undo and full checkpoint restore).
+2. Workers with disjoint scopes write at the same time. A write that hits a newer revision runs once more when the worker's own fields of those Lines still read as before; otherwise the worker reads the Lines again. Each worker's edits stay a review change of their own, with their own Keep and Undo.
 3. Any cross-scope write attempt is rejected immediately by `SwarmScope` enforcement; never widen a worker's lease to work around a conflict — route the request via `@mention` to the owning worker instead.
 
 ### Stage 3 — TLC & Visual Burned-Clip QA
@@ -41,7 +41,7 @@ Keep task statuses accurate (`pending` -> `in_progress` -> `done` / `blocked` / 
 3. If the user or `qc-verifier` requests a fix (`SetQaStatus::fix_requested` or `@typesetter-1` on `#qa`), ONLY the owning worker wakes, commits a minimal fix, and posts an updated artifact for approval.
 
 ### Stage 4 — Font Audit & MKV Mux
-1. Confirm via `swarm_status`: (a) all `qaTimeline` entries are `approved`, (b) `honya.auditClean === true` and `honya.conflictCount === 0`, and (c) `problems_list` has zero blocking errors.
+1. Confirm via `swarm_status`: (a) all `qaTimeline` entries are `approved`, (b) `@qc-verifier` posted that the controlled-term audit is clean, and (c) `problems_list` has zero blocking errors.
 2. If a standalone workspace font directory is requested, `@coordinator` runs `fonts_collect` (respecting `fsType` flags). Wake `muxer` (`MuxOutputScope`) to run read-only `fonts_audit`, `fonts_check_coverage`, and `mux_plan` (plus `mux_cut` / `mux_run` on granted outputs once user-approved).
 3. Update all `plan.json` groups to `done`, summarize per-worker `AiReview` counts and mux verification on `#general`, and conclude with `[done]`.
 

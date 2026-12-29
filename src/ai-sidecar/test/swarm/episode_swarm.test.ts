@@ -665,7 +665,7 @@ describe("episode-swarm end-to-end", () => {
         const snap = runtime.snapshot();
         expect(snap.honyaBible).toHaveLength(snap.honya!.glossaryTerms);
 
-        const tools = new SwarmTools(() => runtime, "coordinator", true);
+        const tools = new SwarmTools(() => runtime, "coordinator", () => true);
         const statusRes = await tools.call("swarm_status", {});
         expect(statusRes.isError).toBeUndefined();
         expect(statusRes.structuredContent?.honya).toEqual(projected.snapshot);

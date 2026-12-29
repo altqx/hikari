@@ -29,7 +29,7 @@ The messages follow the [Agent Client Protocol](https://agentclientprotocol.com)
 | Method | Direction | Params | Result |
 | --- | --- | --- | --- |
 | `session/new` | Qt → sidecar | `{sessionId, model: {providerId, model}, system?, history?, cacheKey?, caching?, maxOutputTokens?, webSearch?, contextTokens?, autoCompact?, delegate?, task?}` | `{sessionId}` |
-| `session/prompt` | Qt → sidecar | `{sessionId, prompt: [Part], model?, caching?, webSearch?, contextTokens?, autoCompact?}` | `{stopReason}`: `end_turn`, `max_tokens`, `max_turn_requests`, `refusal`, `cancelled` or `compaction_failed` |
+| `session/prompt` | Qt → sidecar | `{sessionId, prompt: [Part], model?, caching?, webSearch?, contextTokens?, autoCompact?, automatic?}`: `automatic` when the app wrote the prompt from results | `{stopReason}`: `end_turn`, `max_tokens`, `max_turn_requests`, `refusal`, `cancelled` or `compaction_failed` |
 | `_hikari/session.compact` | Qt → sidecar | `{sessionId, instruction?, apply?}` | `{compacted, summary?}` |
 | `session/cancel` | Qt → sidecar | `{sessionId}` (a notification) | none |
 | `_hikari/session.steer` | Qt → sidecar | `{sessionId, prompt: [Part]}` | `{taken}` |
@@ -40,6 +40,10 @@ The messages follow the [Agent Client Protocol](https://agentclientprotocol.com)
 | `_hikari/task.status` | sidecar → Qt | `{sessionId, taskId}` | a task state |
 | `_hikari/task.wait` | sidecar → Qt | `{sessionId, taskId, timeoutMs}` | a task state |
 | `_hikari/task.cancel` | sidecar → Qt | `{sessionId, taskId}` | a task state |
+| `_hikari/swarm.turn` | sidecar → Qt | `{sessionId, swarmId, worker, role, prompt, model, mode, scope, queued, fork?}` | `{childSessionId, status, stoppedFor, text, detail, usage, costUsd}`, once the worker's turn ends |
+| `_hikari/swarm.turn_stop` | sidecar → Qt | `{sessionId, swarmId, worker}` | `null` |
+| `_hikari/swarm.queued` | sidecar → Qt | `{sessionId, swarmId, queued}`: workers that wait for a free slot, for an open estimate card | `null` |
+| `_hikari/swarm.report` | sidecar → Qt | `{sessionId, text}` | `null` |
 
 - Qt names the session: the thread's id. `session/new` again replaces the session, which is how a thread reopens after a restart or a crash, with its saved `history`.
 - The system prompt is Qt's `system` followed by the [skills catalogue](ai-skills.md#progressive-disclosure), which the first turn looks up and the thread keeps.
@@ -81,6 +85,16 @@ AI22 ([#730](https://github.com/altqx/hikari/issues/730)): a thread hands parts 
 - **Questions.** A child's open asks, proposals and scripts show in the parent's timeline as well, named after the child. Only the user answers them; the parent model never sees them. The judge of a child's call sees the root thread's user messages and the child's brief, marked as the agent's words, never a file or a tool's output.
 - **Cost.** A child's cost, judge included, counts in its parent's meter and toward the parent's cap and the daily cap. Going over stops the parent and its children.
 - **Review.** A child's changes are review turns of their own whose `parent` is the parent's turn; the Review panel shows them under the parent's turn, each as its own change set with Undo and Keep. Undo and History name the child: "<child title>: <change name>".
+
+## Swarms
+
+In the swarm workflow mode a thread is the coordinator of workers that share a board. The sidecar keeps the roster, the board, the plan and the budget (`src/ai-sidecar/src/swarm/`); the app runs every worker.
+
+- **A worker** is a sub-agent thread of the coordinator that keeps its conversation from turn to turn. `_hikari/swarm.turn` starts its next turn with the board posts it hasn't seen, and answers when the turn ends; the sidecar posts the turn's text to the board. `fork` starts a new worker from the coordinator's conversation or another worker's, but not on an external agent.
+- **The lease.** The session's `task: {parent, taskId, swarm: {swarmId, worker, scope}}` takes the place of a sub-agent's `scope`. A `lineField` lease covers chosen fields of chosen Lines, `signBlock` sign Lines in a Document, `honyaFiles` files of a project folder, `muxOutput` output files in the project folder, and `readOnly` nothing. Every other write is refused; on existing Lines a `signBlock` worker changes only those it inserted itself. Leases of running workers and scopes of running sub-agents can't overlap.
+- **Limits.** Only the coordinator adds workers. The estimate card counts the workers that wait for a free slot, too. The sub-agents' refusals, estimate card and caps hold for workers too. 4 workers run at a time, apart from the 4 sub-agents. A worker's mode is never broader than the coordinator's. A cap, a cancelled estimate or Stop on the coordinator's turn stops the swarm. It goes on, with the same workers, when the coordinator or the user posts to them again; after an emergency stop, only once the user has written.
+- **Waking the coordinator.** When a post mentions `@coordinator`, or every worker waits, `_hikari/swarm.report` gives the coordinator the posts it hasn't read as its next turn. Workers' mentions wake each other at most 40 times until the coordinator or the user posts.
+- **Ends.** A swarm lives as long as the sidecar. When the sidecar is lost, its workers' turns end `interrupted`, the swarm is gone, and the workers' edits stay in the review.
 
 ## Compaction
 

@@ -32,7 +32,7 @@ Use `swarm_model` to switch any `waiting` or `stopped` worker (or `<name>` shard
     "allowedPaths": ["PROJECT.md", "GLOSSARY.md", "CHARACTERS.md", "STYLE.md"]
   }
   ```
-- **Brief:** Read existing Honya files via `translation_project`, scan the episode script for recurring names, factions, places, titles, honorifics, and sign proper nouns. Lock authoritative entries (`hard_locked`, `forbidden`, `do_not_translate`), resolve any terminology conflicts, write updates via Honya's controlled-term-preserving serializer (`translation.project_write` / `ProjectReference`), sync `HonyaLiveSnapshot`, and post a concise lock summary on `#bible` mentioning `@coordinator` and active translators/typesetters.
+- **Brief:** Read existing Honya files via `translation_project`, scan the episode script for recurring names, factions, places, titles, honorifics, and sign proper nouns. Lock authoritative entries (`hard_locked`, `forbidden`, `do_not_translate`), resolve any terminology conflicts, write updates with `files_write`, keeping each file's `<!-- honya:data ... honya:data -->` block valid, and post a concise lock summary on `#bible`, with any conflict still open, mentioning `@coordinator` and active translators/typesetters.
 
 ### 2. `honya-translator-1..N` (Sharded by Act / Scene)
 - **Channels:** `["#general", "#translation", "#bible"]`
@@ -95,7 +95,7 @@ Use `swarm_model` to switch any `waiting` or `stopped` worker (or `<name>` shard
 ### 6. `qc-verifier` (Read-Only Visual & Technical QA)
 - **Channels:** `["#general", "#qa", "#typesetting", "#translation"]`
 - **Scope:** `{ "kind": "readOnly" }`
-- **Brief:** Never mutate documents. Run `problems_list`, `typeset_check`, `karaoke_check`, `fonts_audit`, and inspect rendered output with `video_frame` and `media_burn_clip` (using active `libass` or `vsfiltermod` renderer). On `gpt-6.3-astra` or Gemini 2.5/3.x/4.x, watch burned clips directly with audio; on image-only models (Claude), inspect the automatic timestamped PNG filmstrip + `audio_peaks`. Post every inspected visual item on its own line (`Screenshot: hikari://clips/... | @MM:SS.mmm L<id> ...` or `Clip: hikari://clips/... | @MM:SS.mmm L<id> ...`). For any defect, `@mention` only the exact owning worker (`@typesetter-1`, `@tlc-editor`, `@karaoke-kfx`) with frame/timestamp, line ID, and concrete fix note; once clean, post `QC PASS` mentioning `@coordinator`.
+- **Brief:** Never mutate documents. Check every controlled term in the Honya files against the translated Lines, run `problems_list`, `typeset_check`, `karaoke_check`, `fonts_audit`, and inspect rendered output with `video_frame` and `media_burn_clip` (using active `libass` or `vsfiltermod` renderer). On `gpt-6.3-astra` or Gemini 2.5/3.x/4.x, watch burned clips directly with audio; on image-only models (Claude), inspect the automatic timestamped PNG filmstrip + `audio_peaks`. Post every inspected visual item on its own line (`Screenshot: hikari://clips/... | @MM:SS.mmm L<id> ...` or `Clip: hikari://clips/... | @MM:SS.mmm L<id> ...`). For any defect, `@mention` only the exact owning worker (`@typesetter-1`, `@tlc-editor`, `@karaoke-kfx`) with frame/timestamp, line ID, and concrete fix note; once clean, post `QC PASS` mentioning `@coordinator`.
 
 ### 7. `muxer` (Release Preparation)
 - **Channels:** `["#general", "#mux", "#qa"]`
@@ -106,7 +106,7 @@ Use `swarm_model` to switch any `waiting` or `stopped` worker (or `<name>` shard
     "outputPaths": ["out/episode-04.mkv"]
   }
   ```
-- **Brief:** Wait until `@coordinator` confirms QC approval and clean Honya audit (check `swarm_status` `honya.auditClean === true`). Run read-only `fonts_audit`, `fonts_check_coverage`, and `mux_plan` (verifying tracks, BCP 47 languages, chapters, and zero missing glyphs). `MuxOutputScope` permits only `mux.run`, `mux.cut`, and `media.burn_video` on granted outputs — escalate to `@coordinator` if standalone workspace `fonts_collect` is needed before muxing. Never overwrite source video or subtitle files. Run `mux_cut` for preview cuts or `mux_run` once approved, verify the resulting MKV via `media_inspect`, and report completion to `@coordinator`.
+- **Brief:** Wait until `@coordinator` confirms QC approval and a clean controlled-term audit. Run read-only `fonts_audit`, `fonts_check_coverage`, and `mux_plan` (verifying tracks, BCP 47 languages, chapters, and zero missing glyphs). `MuxOutputScope` permits only `mux.run` and `mux.cut` into those paths of the project folder, without `split` — escalate to `@coordinator` if standalone workspace `fonts_collect` is needed before muxing. Never overwrite source video or subtitle files. Run `mux_cut` for preview cuts or `mux_run` once approved, verify the resulting MKV via `media_inspect`, and report completion to `@coordinator`.
 
 ### 8. `monitor` (Optional Read-Only Stall Breaker)
 - **Channels:** `["#general", "#bible", "#translation", "#typesetting", "#qa", "#mux"]`

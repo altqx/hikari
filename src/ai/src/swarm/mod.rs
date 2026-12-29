@@ -22,6 +22,44 @@ mod tests {
     use std::collections::BTreeSet;
 
     #[test]
+    fn a_sign_worker_changes_only_lines_it_inserted_whatever_operation_it_uses() {
+        let document = DocumentId(1);
+        let lease = SwarmScope::SignBlock(SignBlockScope {
+            document: 1,
+            may_insert: true,
+            may_edit_own_lines: true,
+            blocks: BTreeSet::new(),
+            allowed_styles: BTreeSet::new(),
+            time_range: None,
+        });
+        let owned = BTreeSet::from([(document, hikari_document::LineId(7))]);
+        let is_allowed = |operation: &str, params: &serde_json::Value| {
+            let (target, owned) = (Some(document), Some(&owned));
+            check_operation_in_scope_with_owned(&lease, operation, params, target, &[], owned)
+                .is_ok()
+        };
+        for (operation, own, foreign) in [
+            (
+                "typeset.apply",
+                json!({ "lines": [{ "line": 7 }] }),
+                json!({ "lines": [{ "line": 7 }, { "line": 8 }] }),
+            ),
+            (
+                "effects.apply",
+                json!({ "line": 7, "sources": [7] }),
+                json!({ "line": 7 }),
+            ),
+            ("effects.save", json!({ "graph": {} }), json!({ "line": 8 })),
+            ("karaoke.apply_template", json!({ "lines": [7] }), json!({})),
+        ] {
+            assert!(is_allowed(operation, &own), "{operation}");
+            assert!(!is_allowed(operation, &foreign), "{operation}");
+        }
+        let whole_text = json!({ "edits": [{ "op": "replace_text", "old": "a", "new": "b" }] });
+        assert!(!is_allowed("hss.patch", &whole_text));
+    }
+
+    #[test]
     fn swarm_scope_overlap_mode_ceiling_and_operation_checks() {
         let translator = SwarmScope::LineField(LineFieldScope {
             document: 1,
@@ -821,7 +859,10 @@ mod tests {
             ("fonts.audit", json!({})),
             ("fonts.check_coverage", json!({})),
             ("mux.plan", json!({})),
-            ("mux.run", json!({ "output": "out/ep04.mkv" })),
+            (
+                "mux.run",
+                json!({ "folder": "project", "path": "out/ep04.mkv" }),
+            ),
         ] {
             assert!(
                 check_operation_in_scope(&mux_lease, allowed.0, &allowed.1, Some(doc_id), &[])
@@ -844,7 +885,7 @@ mod tests {
             check_operation_in_scope(
                 &mux_lease,
                 "mux.run",
-                &json!({ "output": "out/other.mkv" }),
+                &json!({ "folder": "project", "path": "out/other.mkv" }),
                 Some(doc_id),
                 &[],
             )
