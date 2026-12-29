@@ -627,14 +627,10 @@ pub fn row_state(item: &MenuItem, cx: &App) -> MenuRowState {
                 reason_ftl: None,
             }
         }
-        MenuItem::LabelOnly { .. } => MenuRowState {
-            visible: true,
-            enabled: false,
-            selectable: false,
-            check: MenuCheck::None,
-            reason_ftl: None,
-        },
-        MenuItem::Heading { .. } | MenuItem::Separator | MenuItem::View(_) => MenuRowState {
+        MenuItem::LabelOnly { .. }
+        | MenuItem::Heading { .. }
+        | MenuItem::Separator
+        | MenuItem::View(_) => MenuRowState {
             visible: true,
             enabled: false,
             selectable: false,
@@ -1471,20 +1467,21 @@ fn indicator(state: &MenuRowState, lit: bool, painter: &RowPainter<'_>) -> AnyEl
     let accent = painter.colour(|r| r.accent());
     let on_accent = painter.colour(|r| r.on_accent());
     let disabled = painter.colour(|r| r.disabled());
+    let checked = state.check.state() == Some(true);
+    let on = checked && state.enabled;
+    let border = if !state.enabled {
+        disabled
+    } else if lit {
+        on_accent
+    } else if on {
+        accent
+    } else {
+        painter.colour(|r| r.control())
+    };
+    let mark = if state.enabled { on_accent } else { disabled };
     match state.check {
         MenuCheck::None => slot.into_any_element(),
-        MenuCheck::Check(checked) => {
-            let on = checked && state.enabled;
-            let border = if !state.enabled {
-                disabled
-            } else if lit {
-                on_accent
-            } else if on {
-                accent
-            } else {
-                painter.colour(|r| r.control())
-            };
-            let mark = if state.enabled { on_accent } else { disabled };
+        MenuCheck::Check(_) => {
             let mut boxed = slot
                 .relative()
                 .rounded(px(RADIUS))
@@ -1511,18 +1508,7 @@ fn indicator(state: &MenuRowState, lit: bool, painter: &RowPainter<'_>) -> AnyEl
             }
             boxed.into_any_element()
         }
-        MenuCheck::Radio(checked) => {
-            let on = checked && state.enabled;
-            let border = if !state.enabled {
-                disabled
-            } else if lit {
-                on_accent
-            } else if on {
-                accent
-            } else {
-                painter.colour(|r| r.control())
-            };
-            let dot = if !state.enabled { disabled } else { on_accent };
+        MenuCheck::Radio(_) => {
             let mut ring = slot
                 .rounded_full()
                 .border_1()
@@ -1536,7 +1522,7 @@ fn indicator(state: &MenuRowState, lit: bool, painter: &RowPainter<'_>) -> AnyEl
                 ring = ring.bg(painter.colour(|r| r.field()));
             }
             if checked {
-                ring = ring.child(div().size(px(6.0)).rounded_full().bg(dot));
+                ring = ring.child(div().size(px(6.0)).rounded_full().bg(mark));
             }
             ring.into_any_element()
         }

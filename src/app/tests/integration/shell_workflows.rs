@@ -1,29 +1,25 @@
 #![forbid(unsafe_code)]
 
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::Path;
 
 use gpui::{
     App, AppContext as _, ClipboardItem, Context, Entity, EntityInputHandler as _, Focusable as _,
     IntoElement, ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext,
     Window, div,
 };
-use hikari_document::{DocumentId, Selection, load_ass_file_sync};
-use hikari_editor::{EditorPanel, bind_ass_input_keys, register_editor_panel};
+use hikari_document::{DocumentId, Selection};
+use hikari_editor::EditorPanel;
 use hikari_grid_core::{PasteConversion, column, paste_columns};
 use hikari_panel_grid::GridPanelView;
 use hikari_panel_workspace::HistoryPanelView;
-use hikari_seams::ServiceRegistry;
-use hikari_settings::{Defaults, WindowId};
+use hikari_settings::WindowId;
 use hikari_shell::{
-    EditorFocusEntity, EditorFocusHandle, I18nEntity, I18nHandle, InlineOverlayHandle,
-    InlineOverlayHost, MediaSessionEntity, MediaSessionHandle, ProblemsEntity, ProblemsHandle,
-    ServiceRegistryGlobal, SettingsEntity, SettingsHandle, SharedSessionEntity,
-    SharedSessionHandle, SourceGeometry, StatusBarHost, StatusBarInputs, WorkspaceEntity,
-    WorkspaceHandle, install_shell_globals, install_status_bar, status_bar::source_aspect,
+    AspectPair, I18nHandle, StatusBarHost, StatusBarInputs, WorkspaceHandle, install_status_bar,
     status_bar_in,
 };
+
+use crate::editor_interaction::{TempDirGuard, install_app_globals, open_on_first_line};
 
 const HISTORY_ASS: &str = "\
 [Events]
@@ -56,35 +52,6 @@ Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,b
 Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,c
 ";
 
-static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
-
-struct TempDirGuard(PathBuf);
-
-impl TempDirGuard {
-    fn new(tag: &str) -> Self {
-        let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "hikari-shell-workflows-{}-{}-{}",
-            std::process::id(),
-            tag,
-            seq
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("create temp dir");
-        Self(dir)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempDirGuard {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
 struct ShellWorkflowHost {
     grid_panel: Entity<GridPanelView>,
     editor: Entity<EditorPanel>,
@@ -106,34 +73,8 @@ impl Render for ShellWorkflowHost {
 }
 
 fn install_workflow_globals(cx: &mut App) {
-    install_shell_globals(cx);
-    bind_ass_input_keys(cx);
-    register_editor_panel(cx);
-    cx.set_global(ServiceRegistryGlobal::new(ServiceRegistry::new()));
-    let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
-    cx.set_global(SettingsHandle(settings.clone()));
-    let i18n = cx.new(|cx| {
-        let mut entity = I18nEntity::bundled();
-        entity.bind_settings(&settings, WindowId(0), cx);
-        entity
-    });
-    cx.set_global(I18nHandle(i18n.clone()));
-    let workspace = cx.new(|_| WorkspaceEntity::new());
-    cx.set_global(WorkspaceHandle(workspace.clone()));
-    let shared = cx.new(|cx| {
-        let mut entity = SharedSessionEntity::new();
-        entity.bind_workspace(&workspace, cx);
-        entity
-    });
-    cx.set_global(SharedSessionHandle(shared));
-    let media = cx.new(|_| MediaSessionEntity::new());
-    cx.set_global(MediaSessionHandle(media));
-    let focus = cx.new(|_| EditorFocusEntity::new());
-    cx.set_global(EditorFocusHandle(focus));
-    let problems = cx.new(|_| ProblemsEntity::new());
-    cx.set_global(ProblemsHandle(problems));
-    let overlay = cx.new(|_| InlineOverlayHost::new());
-    cx.set_global(InlineOverlayHandle(overlay));
+    install_app_globals(cx);
+    let i18n = cx.global::<I18nHandle>().0.clone();
     let status_bar = cx.new(|_| StatusBarHost::new(i18n));
     install_status_bar(WindowId(0), status_bar, cx);
 }
@@ -149,28 +90,9 @@ struct MountedWorkflow<'a> {
 }
 
 fn mount_workflow_window<'a>(cx: &'a mut TestAppContext, path: &Path) -> MountedWorkflow<'a> {
-    let mut doc_id = DocumentId(0);
-    cx.update(|cx| {
+    let doc_id = cx.update(|cx| {
         install_workflow_globals(cx);
-        let staged = load_ass_file_sync(path, None).expect("stage fixture file");
-        let ws = cx.global::<WorkspaceHandle>().0.clone();
-        doc_id = ws.update(cx, |w, cx| {
-            w.activate_staged(staged, cx).expect("activate staged")
-        });
-        if let Some(session) = ws.read(cx).session_entity(doc_id) {
-            let first_id = session
-                .read(cx)
-                .session()
-                .document()
-                .lines()
-                .next()
-                .map(|line| line.id);
-            if let Some(id) = first_id {
-                session.update(cx, |s, cx| {
-                    s.set_selection(Selection::single(id), cx);
-                });
-            }
-        }
+        open_on_first_line(path, None, cx)
     });
     cx.run_until_parked();
 
@@ -415,12 +337,10 @@ fn status_workflow_warns_when_video_and_script_resolutions_differ(cx: &mut TestA
         zoom_fit: false,
         duration_ms: 1960,
         fps: 23.976,
-        aspect: source_aspect(SourceGeometry {
-            width: 320,
-            height: 240,
-            sar_num: 1,
-            sar_den: 1,
-        }),
+        aspect: AspectPair {
+            width: 4,
+            height: 3,
+        },
         video_path: dir.path().join(&video_file).to_string_lossy().into_owned(),
     };
     vcx.update(|_, cx| {

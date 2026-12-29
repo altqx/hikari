@@ -7,25 +7,25 @@ use gpui::{
     Render, Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::input::InputState;
+use hikari_ass::ass_time_text;
 use hikari_document::{DocumentSession, Selection};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    CommandAvailability, CommandRegistry, DocumentSessionEntity, EmptyStateView, I18nEntity,
-    LocaleChanged, LocaleDirectionExt as _, MediaSessionChanged, MediaSessionHandle,
-    OWN_ALT_LETTERS_CONTEXT, SettingsChanged, SettingsHandle, ToastHandle, ToastLevel,
-    WorkspaceHandle, active_theme, colour_to_rgba,
+    CommandAvailability, CommandRegistry, EmptyStateView, I18nEntity, LocaleChanged,
+    LocaleDirectionExt as _, MediaSessionChanged, MediaSessionHandle, OWN_ALT_LETTERS_CONTEXT,
+    SettingsChanged, SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle,
+    active_session_entity, active_theme, colour_to_rgba,
     controls::{BODY_TEXT, Button, ButtonKind, TextField},
     program_direction,
 };
 use hikari_subtitle::SharedLine;
 use hikari_theme::{TypeRole, UiFont, UiFontStyled as _};
 use hikari_tools::shift_times::ShiftTimesSettings;
-use hikari_tools::timebase::LegacyTimebase;
 use hikari_tools::{
-    TimingEdge, TimingReason, TimingSuggestion, TimingToward, accept_timing, change_lead,
-    extend_neighbour, nudge_edge_by_frames, nudge_edge_by_ms, postprocessor_filter_ids,
-    snap_to_adjacent_keyframe, snap_to_scene, suggest_timing,
+    LegacyTimebase, ShiftTimesState, ShiftTool, TimingEdge, TimingReason, TimingSuggestion,
+    TimingToward, accept_timing, change_lead, extend_neighbour, nudge_edge_by_frames,
+    nudge_edge_by_ms, snap_to_adjacent_keyframe, snap_to_scene, suggest_timing,
 };
 use serde_json::json;
 
@@ -36,7 +36,6 @@ pub const TIMING_ASSISTANT_COMMAND_ID: &str = "GLOBAL_TIMING_ASSISTANT";
 pub const TIMING_ASSISTANT_ACCEPT_COMMAND_ID: &str = "GLOBAL_TIMING_ASSISTANT_ACCEPT";
 
 const STRIP_MARGIN_MS: i32 = 1500;
-const RULE_BITS: i64 = 15;
 const LEGACY_PANEL_BIT: i32 = 16;
 const NUDGE_STEP_MS: i32 = 10;
 const NARROW_WIDTH_PX: f32 = 560.0;
@@ -58,29 +57,18 @@ pub(crate) fn text_width(window: &Window, text: &str, mono: bool, cx: &App) -> g
 
 /// Postprocessor rules and line filter the assistant applies, read from the settings.
 pub fn postprocessor_run_settings(cx: &App) -> ShiftTimesSettings {
-    let mut s = ShiftTimesSettings::default();
-    let Some(store) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) else {
-        s.postprocessor = LEGACY_PANEL_BIT;
-        return s;
+    let Some(settings) = cx.try_global::<SettingsHandle>() else {
+        return ShiftTimesSettings {
+            postprocessor: LEGACY_PANEL_BIT,
+            ..ShiftTimesSettings::default()
+        };
     };
-    let store = store.read(cx);
-    let int = |id: &str| store.integer(id, WindowId(0)) as i32;
-    s.postprocessor =
-        ((store.integer("postprocessor.on", WindowId(0)) & RULE_BITS) as i32) | LEGACY_PANEL_BIT;
-    s.lead_in = int("postprocessor.leadIn");
-    s.lead_out = int("postprocessor.leadOut");
-    s.threshold_start = int("postprocessor.thresholdStart");
-    s.threshold_end = int("postprocessor.thresholdEnd");
-    s.max_overlap = int("postprocessor.maxOverlap");
-    s.keyframe_before_start = int("postprocessor.keyframeBeforeStart");
-    s.keyframe_after_start = int("postprocessor.keyframeAfterStart");
-    s.keyframe_before_end = int("postprocessor.keyframeBeforeEnd");
-    s.keyframe_after_end = int("postprocessor.keyframeAfterEnd");
-    let (lines_id, styles_id) = postprocessor_filter_ids(&StoredSettings(store));
-    s.which_lines = int(lines_id);
-    s.styles = store.text(styles_id, WindowId(0)).into_bytes();
-    s.time_per_character = int("convert.timePerCharacter");
-    s
+    let settings = settings.0.read(cx);
+    let time_per_character = settings.integer(ids::CONVERT_TIME_PER_CHARACTER, WindowId(0));
+    ShiftTimesSettings {
+        time_per_character: time_per_character as i32,
+        ..ShiftTimesState::load(&StoredSettings(settings)).run_settings(ShiftTool::Postprocessor)
+    }
 }
 
 fn style_chosen(settings: &ShiftTimesSettings, line: &SharedLine) -> bool {
@@ -99,7 +87,7 @@ fn is_assistant_setting(id: &str) -> bool {
         || [
             ids::SHIFT_TIMES_WHICH_LINES,
             ids::SHIFT_TIMES_STYLES,
-            "convert.timePerCharacter",
+            ids::CONVERT_TIME_PER_CHARACTER,
         ]
         .contains(&id)
 }
@@ -119,13 +107,6 @@ pub fn video_timing(cx: &App) -> Option<VideoTiming> {
         keyframes: media.timeline().keyframes().to_vec(),
         frame: media.current_frame().unwrap_or(0) as i32,
     })
-}
-
-fn active_session(cx: &App) -> Option<Entity<DocumentSessionEntity>> {
-    cx.try_global::<WorkspaceHandle>()?
-        .0
-        .read(cx)
-        .active_session_entity()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -203,7 +184,7 @@ pub fn assistant_snapshot(
 }
 
 fn current_snapshot(timing: Option<&VideoTiming>, cx: &App) -> AssistantSnapshot {
-    let (Some(session), Some(timing)) = (active_session(cx), timing) else {
+    let (Some(session), Some(timing)) = (active_session_entity(cx), timing) else {
         return AssistantSnapshot::NoLine;
     };
     let settings = postprocessor_run_settings(cx);
@@ -226,7 +207,7 @@ fn next_line_after_active(
 }
 
 pub fn skip_timing_suggestion(cx: &mut App) -> bool {
-    let Some(entity) = active_session(cx) else {
+    let Some(entity) = active_session_entity(cx) else {
         return false;
     };
     let settings = postprocessor_run_settings(cx);
@@ -238,7 +219,7 @@ pub fn skip_timing_suggestion(cx: &mut App) -> bool {
 
 /// Applies the suggestion for the active line (with optional overridden times) and steps to the next line.
 pub fn accept_timing_suggestion(start_ms: Option<i32>, end_ms: Option<i32>, cx: &mut App) -> bool {
-    let (Some(entity), Some(timing)) = (active_session(cx), video_timing(cx)) else {
+    let (Some(entity), Some(timing)) = (active_session_entity(cx), video_timing(cx)) else {
         return false;
     };
     let settings = postprocessor_run_settings(cx);
@@ -280,7 +261,7 @@ pub enum TimingHelper {
     Extend(TimingToward),
 }
 
-pub const TIMING_HELPER_COMMANDS: [(&str, TimingHelper); 15] = [
+pub const TIMING_HELPER_COMMANDS: [(&str, TimingHelper); 17] = [
     ("GLOBAL_SNAP_TO_SCENE", TimingHelper::SnapToScene),
     (
         "GLOBAL_SNAP_START_TO_PREVIOUS_KEYFRAME",
@@ -338,9 +319,6 @@ pub const TIMING_HELPER_COMMANDS: [(&str, TimingHelper); 15] = [
         "GLOBAL_END_EARLIER_SHIFT_FOLLOWING",
         TimingHelper::Nudge(TimingEdge::End, -1, true),
     ),
-];
-
-pub const EXTEND_COMMANDS: [(&str, TimingHelper); 2] = [
     (
         "GLOBAL_EXTEND_PREVIOUS_TO_START",
         TimingHelper::Extend(TimingToward::Previous),
@@ -362,7 +340,7 @@ impl Global for SyllableEnd {}
 
 /// Runs one Timing-menu helper on the active document; `false` means no line changed.
 pub fn run_timing_helper(helper: TimingHelper, cx: &mut App) -> bool {
-    let Some(entity) = active_session(cx) else {
+    let Some(entity) = active_session_entity(cx) else {
         return false;
     };
     if let TimingHelper::Nudge(TimingEdge::End, steps, follow) = helper
@@ -423,7 +401,7 @@ fn report_helper(changed: bool, cx: &mut App) -> serde_json::Value {
 }
 
 fn has_editing_target(cx: &App) -> bool {
-    active_session(cx).is_some()
+    active_session_entity(cx).is_some()
 }
 
 fn needs_video_and_target(cx: &App) -> CommandAvailability {
@@ -454,19 +432,12 @@ pub fn register_timing_helper_commands(reg: &mut CommandRegistry) {
             let changed = run_timing_helper(helper, cx);
             Ok(report_helper(changed, cx))
         });
-        let video_only = !matches!(helper, TimingHelper::Nudge(..));
+        let video_only = !matches!(helper, TimingHelper::Nudge(..) | TimingHelper::Extend(..));
         if video_only {
             reg.set_availability(id, needs_video_and_target);
         } else {
             reg.set_availability(id, needs_target);
         }
-    }
-    for (id, helper) in EXTEND_COMMANDS {
-        reg.register_handler(id, move |_args, _window, cx| {
-            let changed = run_timing_helper(helper, cx);
-            Ok(report_helper(changed, cx))
-        });
-        reg.set_availability(id, needs_target);
     }
     reg.register_handler(TIMING_ASSISTANT_ACCEPT_COMMAND_ID, |_args, _window, cx| {
         let changed = accept_timing_suggestion(None, None, cx);
@@ -477,12 +448,7 @@ pub fn register_timing_helper_commands(reg: &mut CommandRegistry) {
 }
 
 pub fn time_text(ms: i32) -> String {
-    let ms = ms.max(0);
-    let cs = (ms / 10) % 100;
-    let s = (ms / 1000) % 60;
-    let m = (ms / 60_000) % 60;
-    let h = ms / 3_600_000;
-    format!("{h}:{m:02}:{s:02}.{cs:02}")
+    ass_time_text(i64::from(ms.max(0)))
 }
 
 pub fn parse_time(text: &str) -> Option<i32> {
@@ -629,7 +595,7 @@ impl TimingAssistantView {
         if !self.active {
             return;
         }
-        let session = active_session(cx);
+        let session = active_session_entity(cx);
         let watched = self.session_sub.as_ref().map(|(id, _)| *id);
         if session.as_ref().map(Entity::entity_id) != watched {
             self.session_sub = session.map(|entity| {

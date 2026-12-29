@@ -1,38 +1,7 @@
-use hikari_settings::{
-    ParseFailure, SettingType, SettingValue, check_file_version, convert, line_column_at,
-};
+use hikari_settings::SettingValue;
+use hikari_settings::files::{parse_toml_document, toml_from_setting};
 use std::collections::BTreeSet;
 use std::ops::Range;
-
-pub fn parse_toml_file(text: &str, supported: i64) -> Result<toml::Table, ParseFailure> {
-    let mut table: toml::Table = text.parse().map_err(|err: toml::de::Error| {
-        let (line, column) = err
-            .span()
-            .map(|span| line_column_at(text, span.start))
-            .unwrap_or((0, 0));
-        ParseFailure {
-            line,
-            column,
-            message: err.message().to_owned(),
-        }
-    })?;
-    let version = match table.get("version") {
-        Some(toml::Value::Integer(v)) => Some(*v),
-        Some(_) => {
-            return Err(ParseFailure {
-                line: 0,
-                column: 0,
-                message: String::from("Its version is not a whole number."),
-            });
-        }
-        None => None,
-    };
-    if let Some(failure) = check_file_version(version, supported) {
-        return Err(failure);
-    }
-    table.remove("version");
-    Ok(table)
-}
 
 pub fn format_basic_string(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
@@ -186,76 +155,6 @@ pub fn format_toml_file(table: &toml::Table, version: i64) -> String {
     out
 }
 
-pub fn toml_value_to_json(value: &toml::Value) -> serde_json::Value {
-    match value {
-        toml::Value::Boolean(b) => serde_json::Value::Bool(*b),
-        toml::Value::Integer(i) => serde_json::Value::Number((*i).into()),
-        toml::Value::Float(f) => serde_json::Number::from_f64(*f)
-            .map(serde_json::Value::Number)
-            .unwrap_or(serde_json::Value::Null),
-        toml::Value::String(s) => serde_json::Value::String(s.clone()),
-        toml::Value::Datetime(dt) => serde_json::Value::String(dt.to_string()),
-        toml::Value::Array(items) => {
-            serde_json::Value::Array(items.iter().map(toml_value_to_json).collect())
-        }
-        toml::Value::Table(table) => {
-            let mut map = serde_json::Map::new();
-            for (k, v) in table {
-                map.insert(k.clone(), toml_value_to_json(v));
-            }
-            serde_json::Value::Object(map)
-        }
-    }
-}
-
-pub fn id_segments(id: &str) -> Vec<&str> {
-    id.split('.').collect()
-}
-
-pub fn from_toml(node: &toml::Value) -> Option<SettingValue> {
-    match node {
-        toml::Value::Boolean(v) => Some(SettingValue::Bool(*v)),
-        toml::Value::Integer(v) => Some(SettingValue::Int(*v)),
-        toml::Value::Float(v) => Some(SettingValue::Int(v.round() as i64)),
-        toml::Value::String(v) => Some(SettingValue::Text(v.clone())),
-        toml::Value::Array(items) => {
-            let mut out = Vec::with_capacity(items.len());
-            for entry in items {
-                if let Some(s) = entry.as_str() {
-                    out.push(s.to_owned());
-                } else if let Some(val) = from_toml(entry)
-                    && !matches!(val, SettingValue::List(_))
-                    && let SettingValue::Text(text) = convert(&val, SettingType::String)
-                {
-                    out.push(text);
-                }
-            }
-            Some(SettingValue::List(out))
-        }
-        toml::Value::Datetime(_) | toml::Value::Table(_) => None,
-    }
-}
-
-pub fn toml_from_setting(value: &SettingValue) -> toml::Value {
-    match value {
-        SettingValue::Bool(v) => toml::Value::Boolean(*v),
-        SettingValue::Int(v) => toml::Value::Integer(*v),
-        SettingValue::Text(v) => toml::Value::String(v.clone()),
-        SettingValue::List(items) => {
-            toml::Value::Array(items.iter().cloned().map(toml::Value::String).collect())
-        }
-    }
-}
-
-pub fn toml_parent<'a>(root: &'a toml::Table, id: &str) -> Option<&'a toml::Table> {
-    let parts = id_segments(id);
-    let mut table = root;
-    for part in &parts[..parts.len().saturating_sub(1)] {
-        table = table.get(*part)?.as_table()?;
-    }
-    Some(table)
-}
-
 fn table_at_mut<'a>(root: &'a mut toml::Table, parts: &[&str]) -> Option<&'a mut toml::Table> {
     let mut table = root;
     for part in parts {
@@ -271,12 +170,6 @@ fn set_toml_at(root: &mut toml::Table, parts: &[&str], value: &toml::Value) -> O
     let (leaf, parents) = parts.split_last()?;
     table_at_mut(root, parents)?.insert((*leaf).to_owned(), value.clone());
     Some(())
-}
-
-pub fn toml_node<'a>(root: &'a toml::Table, id: &str) -> Option<&'a toml::Value> {
-    let parts = id_segments(id);
-    let parent = toml_parent(root, id)?;
-    parent.get(*parts.last()?)
 }
 
 fn erase_toml_parts(table: &mut toml::Table, parts: &[&str]) -> bool {
@@ -562,7 +455,7 @@ fn patch_line(text: &str, path: &[String], value: Option<&toml::Value>) -> Optio
 }
 
 pub(crate) fn path_of(id: &str) -> Vec<String> {
-    id_segments(id).into_iter().map(str::to_owned).collect()
+    id.split('.').map(str::to_owned).collect()
 }
 
 /// Returns `text` with the dotted `id` set to `value`, or removed when `None`; every other byte
@@ -694,7 +587,7 @@ pub fn edit_toml_file(
     if let Some(patched) = patch_toml_path(text, path, value) {
         return Some(patched);
     }
-    let mut table = parse_toml_file(text, version).ok()?;
+    let mut table = parse_toml_document(text, version).ok()?;
     let parts: Vec<&str> = path.iter().map(String::as_str).collect();
     match value {
         Some(value) => set_toml_at(&mut table, &parts, value)?,

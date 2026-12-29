@@ -124,15 +124,14 @@ fn fill_color(buf: &mut [u8], w: usize, h: usize) {
     }
 }
 
-fn fill_keypoint(buf: &mut [u8], w: usize, h: usize, index: usize) {
+fn fill_box(buf: &mut [u8], w: usize, h: usize, luma: u8) {
     let y_len = w * h;
     let uv_len = (w / 2) * (h / 2);
-    let shown = (10..=21).contains(&index);
     for y in 0..h {
-        let in_y = shown && (64..176).contains(&y);
+        let in_y = (64..176).contains(&y);
         for x in 0..w {
             buf[y * w + x] = if in_y && (96..224).contains(&x) {
-                235
+                luma
             } else {
                 16
             };
@@ -141,9 +140,12 @@ fn fill_keypoint(buf: &mut [u8], w: usize, h: usize, index: usize) {
     buf[y_len..y_len + 2 * uv_len].fill(128);
 }
 
+fn fill_keypoint(buf: &mut [u8], w: usize, h: usize, index: usize) {
+    let shown = (10..=21).contains(&index);
+    fill_box(buf, w, h, if shown { 235 } else { 16 });
+}
+
 fn fill_fade(buf: &mut [u8], w: usize, h: usize, index: usize) {
-    let y_len = w * h;
-    let uv_len = (w / 2) * (h / 2);
     let i = index as i32;
     let shown = if i < 9 {
         ((i - 4 + 1) as f64 / (9 - 4 + 1) as f64).max(0.0)
@@ -152,18 +154,7 @@ fn fill_fade(buf: &mut [u8], w: usize, h: usize, index: usize) {
     } else {
         1.0
     };
-    let box_val = (16.0 + (shown * 180.0).round()) as u8;
-    for y in 0..h {
-        let in_y = (64..176).contains(&y);
-        for x in 0..w {
-            buf[y * w + x] = if in_y && (96..224).contains(&x) {
-                box_val
-            } else {
-                16
-            };
-        }
-    }
-    buf[y_len..y_len + 2 * uv_len].fill(128);
+    fill_box(buf, w, h, (16.0 + (shown * 180.0).round()) as u8);
 }
 
 fn fill_sweep(buf: &mut [u8], w: usize, h: usize, index: usize) {

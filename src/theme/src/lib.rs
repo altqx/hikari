@@ -5,6 +5,7 @@ pub mod colour;
 pub mod colour_themes;
 pub mod gpui_adapter;
 pub mod icons;
+pub mod lru;
 pub mod parse;
 pub mod system_scheme;
 pub mod tokens;
@@ -24,7 +25,7 @@ pub use parse::{
     check_contrast, complete, default_accent, load, parse, picks_from_settings, resolve,
     user_colours_from_setting_list, with_setting_entry, without_user_colours, write,
 };
-pub use system_scheme::{SystemColorScheme, read_cached_scheme, write_cached_scheme};
+pub use system_scheme::{SystemColorScheme, read_cached_scheme};
 pub use tokens::{
     AccentChoice, AudioColours, BuiltinTheme, ContentColours, GRID_LABEL_NAMES, GridColours,
     PORT_KIND_COUNT, PORT_KIND_NAMES, PortKind, ROLE_COUNT, ROLE_NAMES, ResolvedTheme, Roles,

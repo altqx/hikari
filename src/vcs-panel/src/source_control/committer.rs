@@ -6,11 +6,11 @@ use gpui::{
     IntoElement, ParentElement as _, Render, Styled as _, Window, div, px,
 };
 use gpui_component::input::{InputEvent, InputState};
-use hikari_shell::{DialogButton, DialogButtonLook, DialogButtonRole, DialogSpec};
+use hikari_shell::DialogSpec;
 use hikari_vcs::{Committer, GitEngine};
 
 use super::flow::{Flow, Stop, ask};
-use super::questions::{Accepted, FIELD_WIDTH, GO, accept_on_enter, button, labelled};
+use super::questions::{Accepted, FIELD_WIDTH, form, labelled};
 use super::text::tr;
 
 pub(super) const COMMITTER_DIALOG: &str = "sourceControlCommitter";
@@ -116,23 +116,11 @@ fn who_is_committing(
         }
         CommitterFields { name, email }
     });
-    accept_on_enter(&body, COMMITTER_DIALOG, window, cx);
-    let first = body.read(cx).name.read(cx).focus_handle(cx);
-    let state = body.clone();
     let spec = DialogSpec::new(COMMITTER_DIALOG, "source-control-committer-title")
         .message(tr(cx, "source-control-committer-about"))
-        .body(body.clone())
-        .buttons(vec![
-            button(GO, "source-control-committer-go", DialogButtonRole::Primary),
-            DialogButton::cancel(),
-        ])
-        .button_state(move |id, cx| {
-            (id == GO).then(|| DialogButtonLook {
-                label: None,
-                enabled: state.read(cx).committer(cx).is_complete(),
-            })
-        })
-        .default_button(GO)
-        .initial_focus(first);
+        .initial_focus(body.read(cx).name.read(cx).focus_handle(cx));
+    let accept = "source-control-committer-go";
+    let can_accept = |fields: &CommitterFields, cx: &App| fields.committer(cx).is_complete();
+    let spec = form(spec, &body, accept, can_accept, window, cx);
     (spec, body)
 }

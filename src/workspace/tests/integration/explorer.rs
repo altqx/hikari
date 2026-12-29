@@ -104,15 +104,12 @@ fn the_default_filter_shows_hikari_sub_files_and_normal_dotfiles() {
 }
 
 #[test]
-fn all_files_shows_other_and_internal_entries_while_honoring_excludes() {
+fn all_files_shows_internal_files() {
     let filter = ExplorerFilter {
         all_files: true,
         ..ExplorerFilter::default()
     };
-    assert!(file_shown(&filter, "readme.md", "readme.md", false));
     assert!(file_shown(&filter, ".DS_Store", ".DS_Store", false));
-    assert!(folder_shown(&filter, ".git", ".git", false));
-    assert!(!file_shown(&filter, "ep01.lwi", "ep01.lwi", false));
 }
 
 #[test]

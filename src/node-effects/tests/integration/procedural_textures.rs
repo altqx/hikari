@@ -3,14 +3,14 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::PathBuf;
 
-use hikari_ass::{ass_line_text, load_ass};
+use crate::support::{comment_line, fixture_with, graph_line_of, graph_of, lines_of};
+use hikari_ass::load_ass;
 use hikari_document::SubtitleDocument;
 use hikari_node_effects::{
     NodeEffectOptions, NodeEffectProblem, NodeEffectRun, NodeValueTrace, document_graphs,
     graph_text, node_graph_presets, parse_graph, run_document_graph, validate_graph,
 };
 use hikari_seams::{TextExtents, TextMeasurePort, TextMeasureStyle};
-use hikari_subtitle::LineFields;
 
 struct FixedMeasure;
 
@@ -33,30 +33,14 @@ fn repo() -> PathBuf {
 }
 
 fn document_with(graph_json: &str) -> SubtitleDocument {
-    let graph = parse_graph(graph_json).unwrap_or_else(|e| panic!("{}: {}", e.node, e.message));
-    let mut text =
-        fs::read_to_string(repo().join("tests/backends/karaoke-presets/fixture.ass")).unwrap();
-    let at = text.find("Dialogue: ").unwrap();
-    text.insert_str(
-        at,
-        &format!(
-            "Comment: 0,0:00:00.00,0:00:00.00,Romaji,,0,0,0,graph g,{}\n",
-            graph_text(&graph)
-        ),
-    );
-    SubtitleDocument::new(load_ass(text.as_bytes()).document)
+    fixture_with(&comment_line("graph g", &graph_text(&graph_of(graph_json))))
 }
 
 fn run(graph_json: &str, threads: usize) -> NodeEffectRun {
     let doc = document_with(graph_json);
-    let line = document_graphs(&doc)
-        .into_iter()
-        .find(|g| g.name == "g")
-        .unwrap()
-        .line;
     run_document_graph(
         &doc,
-        line,
+        graph_line_of(&doc, "g"),
         NodeEffectOptions {
             measure: Some(&MEASURE),
             threads,
@@ -64,17 +48,6 @@ fn run(graph_json: &str, threads: usize) -> NodeEffectRun {
         },
     )
     .unwrap()
-}
-
-fn lines_of(run: &NodeEffectRun) -> Vec<String> {
-    run.lines
-        .iter()
-        .map(|line| {
-            let mut out = Vec::new();
-            ass_line_text(line, &line.view(), b"", &mut out);
-            String::from_utf8(out).unwrap()
-        })
-        .collect()
 }
 
 fn texture_graph(source: &str, levels_fields: &str) -> String {
@@ -492,11 +465,7 @@ fn run_with_images(
     trace: Option<&mut NodeValueTrace>,
 ) -> NodeEffectRun {
     let doc = document_with(graph_json);
-    let line = document_graphs(&doc)
-        .into_iter()
-        .find(|g| g.name == "g")
-        .unwrap()
-        .line;
+    let line = graph_line_of(&doc, "g");
     run_document_graph(
         &doc,
         line,

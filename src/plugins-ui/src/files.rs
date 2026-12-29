@@ -2,7 +2,6 @@ use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
 
 use gpui::{App, AppContext as _, Global, SharedString};
 use hikari_plugin_protocol::grants::{folder_entries, path_inside};
@@ -12,18 +11,18 @@ use hikari_plugin_protocol::rpc::PluginRpcError;
 use hikari_plugin_protocol::wire::ServiceReply;
 use hikari_settings::WindowId;
 use hikari_shell::{
-    FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter, MessageBoxSpec,
-    MessageChoice, MessageChoiceRole, OpenFileRequest, OpenFolderRequest, SaveFileRequest,
-    all_files_filter,
+    FileDialogRole, FileFilter, MessageBoxSpec, MessageChoice, MessageChoiceRole, OpenFileRequest,
+    OpenFolderRequest, SaveFileRequest, all_files_filter, file_name,
 };
 use serde_json::{Value, json};
 
+use crate::installing::{file_dialogs, picked};
 use crate::processes::{
     PluginCall, answer_plugin, is_waiting, tell_plugins_changed, window_of_work,
 };
 use crate::quick_input::{ask_in_main_window, withdraw_question};
 use crate::runtime::{PluginRuntimeGlobal, RememberedFolder};
-use crate::wiring::{installer_for, tr};
+use crate::wiring::{installer_for, plugin_name, tr};
 
 const LONGEST_TITLE: usize = 120;
 const LONGEST_FILE_NAME: usize = 255;
@@ -273,11 +272,6 @@ fn pick(call: PluginCall, question: Question, cx: &mut App) {
         answer(&call, picked, cx);
     };
     ask(&plugin, question, Box::new(done), cx);
-}
-
-fn file_name(path: &Path) -> String {
-    let name = path.file_name().unwrap_or(path.as_os_str());
-    name.to_string_lossy().into_owned()
 }
 
 fn access(cx: &App) -> Result<Rc<dyn PluginFileAccess>, PluginRpcError> {
@@ -602,13 +596,6 @@ fn show(id: u64, cx: &mut App) {
     }
 }
 
-fn plugin_name(plugin: &str, cx: &App) -> String {
-    let known = cx
-        .try_global::<PluginRuntimeGlobal>()
-        .and_then(|rt| rt.with_state(|st| st.plugins.get(plugin).map(|known| known.name.clone())));
-    known.unwrap_or_else(|| plugin.to_owned())
-}
-
 fn folder_question(plugin: &str, request: &FileGrantRequest, cx: &App) -> MessageBoxSpec {
     let question = if request.writable {
         "plugins-asks-for-a-folder-to-308d051e"
@@ -652,7 +639,7 @@ pub(crate) fn folder_question_answered(id: u64, choice: &str, remember: bool, cx
     if choice != CHOOSE_FOLDER {
         return settle(id, None, cx);
     }
-    let Some(backend) = file_dialogs(cx) else {
+    let Ok(backend) = file_dialogs(cx) else {
         return settle(id, None, cx);
     };
     let title = named_title(&plugin_name(&plugin, cx), &request.title);
@@ -662,22 +649,10 @@ pub(crate) fn folder_question_answered(id: u64, choice: &str, remember: bool, cx
         multiple: false,
     };
     let done = Box::new(move |outcome, cx: &mut App| {
-        let chosen = first_path(outcome).map(|path| Chosen { path, remember });
+        let chosen = picked(outcome).map(|path| Chosen { path, remember });
         settle(id, chosen, cx);
     });
     backend.open_folders(folders, PathBuf::new(), title.into(), cx, done);
-}
-
-fn file_dialogs(cx: &App) -> Option<Arc<dyn hikari_shell::FileDialogBackend>> {
-    let service = cx.try_global::<FileDialogService>()?;
-    Some(Arc::clone(service.backend()))
-}
-
-fn first_path(outcome: FileDialogOutcome) -> Option<PathBuf> {
-    match outcome {
-        FileDialogOutcome::Selected(paths) => paths.into_iter().next(),
-        FileDialogOutcome::Cancelled | FileDialogOutcome::Error(_) => None,
-    }
 }
 
 fn named_title(plugin: &str, title: &str) -> String {
@@ -702,13 +677,13 @@ fn pick_file(
     mut filters: Vec<FileFilter>,
     cx: &mut App,
 ) {
-    let Some(backend) = file_dialogs(cx) else {
+    let Ok(backend) = file_dialogs(cx) else {
         return settle(id, None, cx);
     };
     filters.push(all_files_filter());
     let role = FileDialogRole::Custom("pluginFile");
     let done = Box::new(move |outcome, cx: &mut App| {
-        let chosen = first_path(outcome).map(|path| Chosen {
+        let chosen = picked(outcome).map(|path| Chosen {
             path,
             remember: false,
         });

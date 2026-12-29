@@ -10,9 +10,10 @@ use hikari_a11y::ControlA11yExt as _;
 use hikari_i18n::FluentArgs;
 use hikari_shell::controls::{ScrollBar, mark_focused_as_tab, push_button_focused};
 use hikari_shell::{
-    DIALOG_MARGIN_PX, FramedView, FramedWindowSpec, IntMargins, IntRect, IntSize,
-    LocaleDirectionExt as _, LogSeverity, UiFontStyled as _, active_theme, centred_dialog_rect,
-    colour_to_rgba, dialog_top_margin, log_notice, new_dialog_size, open_framed_window,
+    CommandError, DIALOG_MARGIN_PX, FramedView, FramedWindowSpec, IntMargins, IntRect, IntSize,
+    LocaleDirectionExt as _, LogSeverity, SettingsEntity, SettingsHandle, UiFontStyled as _,
+    WorkspaceEntity, WorkspaceHandle, active_theme, centred_dialog_rect, colour_to_rgba,
+    dialog_top_margin, int_rect, log_notice, new_dialog_size, open_framed_window,
     program_direction, title_bar_height,
 };
 
@@ -23,6 +24,20 @@ pub const BODY_SPACING: f32 = 12.0;
 pub const FOOTER_SPACING: f32 = 8.0;
 // MUST KILL: GPUI rounds x.5 px edges down and QtQuick rounds them up; this nudge, a share of the window height because GPUI rounds offsets given in px, turns x.5 into "up".
 const HALF_PIXELS_ROUND_UP: f32 = 0.000_02;
+
+pub(crate) fn workspace_and_settings(
+    cx: &App,
+) -> Result<(Entity<WorkspaceEntity>, Entity<SettingsEntity>), CommandError> {
+    let workspace = cx
+        .try_global::<WorkspaceHandle>()
+        .map(|h| h.0.clone())
+        .ok_or_else(|| CommandError::Execution("workspace unavailable".into()))?;
+    let settings = cx
+        .try_global::<SettingsHandle>()
+        .map(|h| h.0.clone())
+        .ok_or_else(|| CommandError::Execution("settings unavailable".into()))?;
+    Ok((workspace, settings))
+}
 
 #[derive(Default)]
 struct OpenDialogs(HashMap<&'static str, AnyWindowHandle>);
@@ -99,15 +114,6 @@ pub struct DialogWindowSpec {
     /// qt-final `open()` refocuses it with a bare `forceActiveFocus()` after `DialogWindow.qml`'s
     /// Tab-reason focus.
     pub plain_initial_focus: bool,
-}
-
-fn int_rect(bounds: Bounds<Pixels>) -> IntRect {
-    IntRect::new(
-        f32::from(bounds.origin.x).round() as i32,
-        f32::from(bounds.origin.y).round() as i32,
-        f32::from(bounds.size.width).round() as i32,
-        f32::from(bounds.size.height).round() as i32,
-    )
 }
 
 pub fn is_dialog_open(id: &str, cx: &App) -> bool {

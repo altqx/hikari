@@ -1,55 +1,14 @@
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-
 use hikari_ass::load_ass;
 use hikari_subtitle::Document;
 use hikari_vcs::{AskedLine, GitWork, HistoryEnd, LineChange, LineField, LineHistory, WorkAround};
 
-struct TestRepo(PathBuf);
+use crate::guards_tests::Repo;
 
-impl TestRepo {
-    fn new() -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        let name = format!("line-history-{}-{id}", std::process::id());
-        let repo = Self(Path::new(env!("CARGO_TARGET_TMPDIR")).join(name));
-        fs::create_dir_all(&repo.0).unwrap();
-        repo.git(&["init", "-q", "-b", "main"]);
-        repo
-    }
-
-    fn git(&self, args: &[&str]) {
-        let settings = [
-            "user.name=Ana",
-            "user.email=ana@example.com",
-            "commit.gpgSign=false",
-            "core.autocrlf=false",
-        ];
-        let mut command = crate::git_command();
-        for setting in settings {
-            command.args(["-c", setting]);
-        }
-        let out = command.args(args).current_dir(&self.0).output().unwrap();
-        assert!(out.status.success(), "{args:?}: {out:?}");
-    }
-
-    fn commit(&self, path: &str, contents: &str, summary: &str) {
-        fs::write(self.0.join(path), contents).unwrap();
-        self.git(&["add", "-A"]);
-        self.git(&["commit", "-q", "-m", summary]);
-    }
-
+impl Repo {
     fn history(&self, path: &str, shown: &str, line: usize) -> LineHistory {
         let engine = crate::engine();
-        let history = engine.line_history(&self.0, path, shown.as_bytes(), line, 20);
+        let history = engine.line_history(&self.root, path, shown.as_bytes(), line, 20);
         history.unwrap()
-    }
-}
-
-impl Drop for TestRepo {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 
@@ -72,17 +31,17 @@ fn summaries(history: &LineHistory) -> Vec<&str> {
 
 #[test]
 fn a_line_is_followed_through_merged_branches_moves_and_renames() {
-    let repo = TestRepo::new();
-    repo.commit("draft.ass", &episode(&["d", "e", "f"]), "Create");
+    let repo = Repo::new();
+    repo.commit_file("draft.ass", &episode(&["d", "e", "f"]), "Create");
     repo.git(&["switch", "-q", "-c", "side"]);
-    repo.commit("draft.ass", &episode(&["d2", "e", "f"]), "Edit d");
-    repo.commit("notes.txt", "x", "Something else");
+    repo.commit_file("draft.ass", &episode(&["d2", "e", "f"]), "Edit d");
+    repo.commit_file("notes.txt", "x", "Something else");
     repo.git(&["switch", "-q", "main"]);
-    repo.commit("draft.ass", &episode(&["d", "e", "f2"]), "Edit f");
+    repo.commit_file("draft.ass", &episode(&["d", "e", "f2"]), "Edit f");
     repo.git(&["merge", "-q", "-m", "Merge side", "side"]);
     repo.git(&["mv", "draft.ass", "[v2] ep01.ass"]);
     let moved = episode(&["a", "d2", "e", "f2"]);
-    repo.commit("[v2] ep01.ass", &moved, "Rename and add a");
+    repo.commit_file("[v2] ep01.ass", &moved, "Rename and add a");
 
     let shown = moved.replace("e\n", "e, not committed\n");
     let of = |line| repo.history("[v2] ep01.ass", &shown, line);
@@ -105,7 +64,7 @@ fn a_line_is_followed_through_merged_branches_moves_and_renames() {
 
     let open = Document::new(load_ass(shown.as_bytes()).document);
     let of_open = crate::engine()
-        .line_history_of_document(&repo.0, "[v2] ep01.ass", &open, 1, 20)
+        .line_history_of_document(&repo.root, "[v2] ep01.ass", &open, 1, 20)
         .unwrap();
     assert_eq!(of_open, d);
 
@@ -120,7 +79,7 @@ fn a_line_is_followed_through_merged_branches_moves_and_renames() {
         trash: &|_| Ok(()),
     };
     let told = GitWork::LineHistory { limit: None }
-        .run(&crate::engine(), &repo.0, around)
+        .run(&crate::engine(), &repo.root, around)
         .unwrap();
     assert_eq!(told["end"], "kept_from_ai");
     assert!(!told.to_string().contains("draft"));
@@ -128,15 +87,15 @@ fn a_line_is_followed_through_merged_branches_moves_and_renames() {
 
 #[test]
 fn the_history_a_thread_reads_ends_where_the_file_had_a_name_kept_from_ai() {
-    let repo = TestRepo::new();
-    repo.commit("open.ass", &episode(&["d", "e", "f"]), "Create");
+    let repo = Repo::new();
+    repo.commit_file("open.ass", &episode(&["d", "e", "f"]), "Create");
     repo.git(&["mv", "open.ass", "kept.ass"]);
-    repo.commit("kept.ass", &episode(&["d", "e", "f"]), "Move away");
+    repo.commit_file("kept.ass", &episode(&["d", "e", "f"]), "Move away");
     let before_move = episode(&["d", "e unseen", "f"]);
-    repo.commit("kept.ass", &before_move, "Edit e");
+    repo.commit_file("kept.ass", &before_move, "Edit e");
     repo.git(&["mv", "kept.ass", "ep01.ass"]);
     let shown = episode(&["d", "e seen", "f"]);
-    repo.commit("ep01.ass", &shown, "Move back and edit e");
+    repo.commit_file("ep01.ass", &shown, "Move back and edit e");
 
     let told_of = |line| {
         let around = WorkAround {
@@ -149,7 +108,7 @@ fn the_history_a_thread_reads_ends_where_the_file_had_a_name_kept_from_ai() {
             trash: &|_| Ok(()),
         };
         let asked = GitWork::LineHistory { limit: None };
-        asked.run(&crate::engine(), &repo.0, around).unwrap()
+        asked.run(&crate::engine(), &repo.root, around).unwrap()
     };
     let told = told_of(1);
     let entries = told["entries"].as_array().unwrap();
@@ -162,11 +121,11 @@ fn the_history_a_thread_reads_ends_where_the_file_had_a_name_kept_from_ai() {
 
 #[test]
 fn a_line_added_to_an_empty_committed_file_is_not_committed_yet() {
-    let repo = TestRepo::new();
-    repo.commit("ep01.ass", "", "Create");
+    let repo = Repo::new();
+    repo.commit_file("ep01.ass", "", "Create");
     let open = Document::new(load_ass(episode(&["a"]).as_bytes()).document);
     let history = crate::engine()
-        .line_history_of_document(&repo.0, "ep01.ass", &open, 0, 20)
+        .line_history_of_document(&repo.root, "ep01.ass", &open, 0, 20)
         .unwrap();
     assert!(history.uncommitted);
     assert_eq!(history.entries, []);
@@ -175,9 +134,9 @@ fn a_line_added_to_an_empty_committed_file_is_not_committed_yet() {
 
 #[test]
 fn a_line_is_followed_by_id_in_hss_and_through_its_conversion() {
-    let repo = TestRepo::new();
-    repo.commit("ep01.ass", &episode(&["d", "e"]), "Create");
-    repo.commit("ep01.ass", &episode(&["d", "e2"]), "Edit e");
+    let repo = Repo::new();
+    repo.commit_file("ep01.ass", &episode(&["d", "e"]), "Create");
+    repo.commit_file("ep01.ass", &episode(&["d", "e2"]), "Edit e");
     let line = |id: &str, second: u32, text: &str| {
         format!("@{id} {second} {second}.5\nstyle: Default\n> {text}\n\n")
     };
@@ -187,14 +146,14 @@ fn a_line_is_followed_by_id_in_hss_and_through_its_conversion() {
         line("aaaaaaaa", 0, "d"),
         line("bbbbbbbb", 1, "e2")
     );
-    fs::remove_file(repo.0.join("ep01.ass")).unwrap();
-    repo.commit("ep01.hss", &converted, "Convert");
+    repo.git(&["rm", "-q", "ep01.ass"]);
+    repo.commit_file("ep01.hss", &converted, "Convert");
     let edited = format!(
         "{header}{}{}",
         line("bbbbbbbb", 7, "all new"),
         line("aaaaaaaa", 0, "d")
     );
-    repo.commit("ep01.hss", &edited, "Rewrite and move e");
+    repo.commit_file("ep01.hss", &edited, "Rewrite and move e");
 
     let history = repo.history("ep01.hss", &edited, 0);
     assert!(!history.uncommitted);
@@ -214,13 +173,13 @@ fn a_line_is_followed_by_id_in_hss_and_through_its_conversion() {
 
 #[test]
 fn a_shallow_clone_blames_no_commit_for_what_it_cant_know() {
-    let repo = TestRepo::new();
-    repo.commit("ep01.ass", &episode(&["d", "e"]), "Create");
+    let repo = Repo::new();
+    repo.commit_file("ep01.ass", &episode(&["d", "e"]), "Create");
     let edited = episode(&["d", "e2"]);
-    repo.commit("ep01.ass", &edited, "Edit e");
-    repo.commit("notes.txt", "x", "Something else");
-    let clone = TestRepo::new();
-    let source = format!("file://{}", repo.0.to_string_lossy().replace('\\', "/"));
+    repo.commit_file("ep01.ass", &edited, "Edit e");
+    repo.commit_file("notes.txt", "x", "Something else");
+    let clone = Repo::new();
+    let source = format!("file://{}", repo.root.to_string_lossy().replace('\\', "/"));
     clone.git(&["fetch", "-q", "--depth=1", &source, "main"]);
     clone.git(&["reset", "-q", "--hard", "FETCH_HEAD"]);
 

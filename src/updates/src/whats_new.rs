@@ -3,12 +3,11 @@ use crate::check::{
     whats_new_shown, whats_new_since,
 };
 use crate::checker::{UpdateChecker, UpdateFeed};
-use crate::installer::UpdateEnvironment;
+use crate::installer::{UpdateEnvironment, write_atomic_bytes};
 use hikari_package_info::PackageKind;
 use serde::{Deserialize, Serialize};
-use std::fs::{self, File};
-use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::fs;
+use std::path::PathBuf;
 
 pub const MAX_WHATS_NEW_CACHE_BYTES: usize = 4 * 1024 * 1024;
 
@@ -388,24 +387,6 @@ impl WhatsNew {
             let _ = fs::remove_file(path);
             return;
         }
-        write_cache_atomic(path, &content);
-    }
-}
-
-fn write_cache_atomic(path: &Path, bytes: &[u8]) {
-    if let Some(parent) = path.parent()
-        && fs::create_dir_all(parent).is_err()
-    {
-        return;
-    }
-    let tmp = path.with_extension("tmp");
-    if let Ok(mut file) = File::create(&tmp)
-        && file.write_all(bytes).is_ok()
-        && file.sync_all().is_ok()
-    {
-        drop(file);
-        let _ = fs::rename(&tmp, path);
-    } else {
-        let _ = fs::remove_file(&tmp);
+        let _ = write_atomic_bytes(path, &content);
     }
 }

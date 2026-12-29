@@ -2,8 +2,9 @@ use hikari_seams::{TextMeasurePort, TextMeasureStyle};
 use hikari_subtitle::{DocumentTime, Line, LineId};
 
 use crate::clip::read_vector;
+use crate::drawing::active_record;
 use crate::format::parse_c_double;
-use crate::style::StyleValues;
+use crate::style::{StyleValues, text_measure_style};
 use crate::text_on_path::{
     self, Align, Layout, Options, Path, Point, Unit, glyph_text, place, slide_steps,
 };
@@ -48,17 +49,6 @@ fn format_number(value: f64) -> String {
         s.truncate(stripped.len());
     }
     s
-}
-
-fn target_line(host: &dyn VisualHost) -> Option<Line> {
-    let session = host.session()?;
-    let active = host.active_line()?;
-    if let Some(draft) = session.draft_record()
-        && draft.id == active
-    {
-        return Some(draft);
-    }
-    session.document().line(active).map(|l| (**l).clone())
 }
 
 fn same_path_geometry(a: &[VectorPoint], b: &[VectorPoint]) -> bool {
@@ -141,7 +131,7 @@ fn apply_measure_tags(
 
 fn tagged_text_width(measure: &dyn TextMeasurePort, style: &StyleValues, raw: &str) -> f64 {
     const NAMES: [&str; 7] = ["fscx", "fscy", "fsp", "fs", "fn", "b", "i"];
-    let mut cur = style.to_text_measure_style();
+    let mut cur = text_measure_style(style);
     let tags = transform::parse_drawing_tags(raw, &NAMES, true);
     let mut width = 0.0_f32;
     let mut start = 0;
@@ -246,16 +236,8 @@ impl TextOnPathTool {
         let (cw, ch) = v.coeff_wh();
         VectorFrame {
             unit: v.device_pixel_ratio() as f32 * host.handle_scale(),
-            coeff_w: if self.divisor == 1.0 {
-                cw
-            } else {
-                (f64::from(cw) * self.divisor) as f32
-            },
-            coeff_h: if self.divisor == 1.0 {
-                ch
-            } else {
-                (f64::from(ch) * self.divisor) as f32
-            },
+            coeff_w: (f64::from(cw) * self.divisor) as f32,
+            coeff_h: (f64::from(ch) * self.divisor) as f32,
             zoom_move: v.zoom_move(),
             zoom_scale: v.zoom_scale(),
             video_rect: v.video_rect(),
@@ -268,7 +250,7 @@ impl TextOnPathTool {
         self.copies.clear();
         self.overflow = 0.0;
         self.problem = None;
-        let Some(line) = target_line(host) else {
+        let Some(line) = active_record(host) else {
             self.target = None;
             return;
         };
@@ -448,7 +430,7 @@ impl VisualTool for TextOnPathTool {
         self.editor.end_drag();
         self.editor.points.clear();
         self.divisor = 1.0;
-        if let Some(line) = target_line(host) {
+        if let Some(line) = active_record(host) {
             let text = String::from_utf8_lossy(&line.text);
             let read = read_vector(&text);
             self.divisor = f64::from(read.divisor);
@@ -479,53 +461,6 @@ impl VisualTool for TextOnPathTool {
             self.editor.wheel(event.wheel_steps);
             host.tool_changed();
             return;
-        }
-        if event.kind == PointerKind::Move && !self.editor.stroking() {
-            if !event.left_down && !self.editor.selecting() {
-                let v = host.view();
-                let (cw, ch) = v.coeff_wh();
-                let frame = VectorFrame {
-                    unit: v.device_pixel_ratio() as f32 * host.handle_scale(),
-                    coeff_w: if self.divisor == 1.0 {
-                        cw
-                    } else {
-                        (f64::from(cw) * self.divisor) as f32
-                    },
-                    coeff_h: if self.divisor == 1.0 {
-                        ch
-                    } else {
-                        (f64::from(ch) * self.divisor) as f32
-                    },
-                    zoom_move: v.zoom_move(),
-                    zoom_scale: v.zoom_scale(),
-                    ..VectorFrame::default()
-                };
-                self.editor.hover_move(event.x, event.y, &frame);
-                host.tool_changed();
-                return;
-            }
-            if event.left_down && self.editor.selecting() && self.editor.grabbed() == -1 {
-                let v = host.view();
-                let (cw, ch) = v.coeff_wh();
-                let frame = VectorFrame {
-                    coeff_w: if self.divisor == 1.0 {
-                        cw
-                    } else {
-                        (f64::from(cw) * self.divisor) as f32
-                    },
-                    coeff_h: if self.divisor == 1.0 {
-                        ch
-                    } else {
-                        (f64::from(ch) * self.divisor) as f32
-                    },
-                    zoom_move: v.zoom_move(),
-                    zoom_scale: v.zoom_scale(),
-                    ..VectorFrame::default()
-                };
-                self.editor.update_selection_drag(event.x, event.y, &frame);
-                host.tool_changed();
-                return;
-            }
         }
         let may_change_geometry = !(event.kind == PointerKind::Move
             && ((!event.left_down && !self.editor.stroking()) || self.editor.selecting()));

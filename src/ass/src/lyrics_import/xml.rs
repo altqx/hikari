@@ -642,13 +642,10 @@ impl XmlReader {
         if n < rest.len() && rest.as_bytes()[n] == b'>' {
             n += 1;
         }
-        while n > 0 && !rest.is_char_boundary(n) {
-            n -= 1;
-        }
         LyricsProblem::new(
             LyricsProblemKind::NotWellFormed,
             self.line,
-            trim_right(&rest.as_bytes()[..n]),
+            trim_right(&rest.as_bytes()[..rest.floor_char_boundary(n)]),
         )
     }
 

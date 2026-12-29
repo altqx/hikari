@@ -1,5 +1,7 @@
+mod common;
 mod karaoke_support;
 
+use common::{ONLY_THE_NODE_ENVIRONMENT, node_helper_options};
 use hikari_automation::{LuaNodeHelper, LuaNodeHelperOptions};
 use hikari_document::SubtitleDocument;
 use hikari_lua_protocol::{NodeCall, NodeFailure, NodeRows};
@@ -8,25 +10,11 @@ use hikari_node_effects::{
     NodeEffectOptions, NodeEffectRun, NodeSpec, PluginNode, PortSpec, PortType, document_graphs,
     graph_text, parse_graph, plugin_node_type, run_document_graph, set_plugin_nodes,
 };
-use hikari_os_hooks::lua_node_sandbox;
 use hikari_seams::{LuaNodeExecutor, TextExtents, TextMeasurePort, TextMeasureStyle};
-use karaoke_support::{helper_path, load_ass_text, preset_fixtures_dir};
+use karaoke_support::{load_ass_text, preset_fixtures_dir};
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::Duration;
-
-const ONLY_THE_NODE_ENVIRONMENT: &str = "io == nil and os == nil and require == nil and load == nil and loadstring == nil and \
-     dofile == nil and loadfile == nil and debug == nil and ffi == nil and jit == nil and aegisub == nil and \
-     getfenv == nil and setfenv == nil and collectgarbage == nil and package == nil and coroutine == nil and \
-     math.random == nil and math.randomseed == nil and string.dump == nil and getmetatable('') == false and \
-     leftover == nil and string.upper ~= nil and _G.i == i and bit.band(6, 3) == 2 and table.concat({'a', 'b'}) == 'ab' and \
-     ('x'):rep(2) == 'xx' and math.floor(2.5) == 2 and type(pairs) == 'function'";
-
-fn options() -> LuaNodeHelperOptions {
-    let helper = helper_path();
-    let sandbox = lua_node_sandbox(&helper);
-    LuaNodeHelperOptions::new(helper, sandbox)
-}
 
 struct FlatMeasure;
 
@@ -117,7 +105,7 @@ fn layers(run: &NodeEffectRun) -> Vec<i32> {
 fn a_graph_sends_one_batch_per_line_with_all_its_rows() {
     let doc = document_with_graph(&lua_graph("out = i"));
     let port = BatchCountingPort {
-        helper: LuaNodeHelper::new(options()),
+        helper: LuaNodeHelper::new(node_helper_options()),
         batches: Mutex::new(Vec::new()),
     };
     let run = run_graph(&doc, &port, true);
@@ -134,7 +122,7 @@ fn a_stuck_line_stops_the_whole_graph_run() {
     let doc = document_with_graph(&lua_graph("while true do end"));
     let helper = LuaNodeHelper::new(LuaNodeHelperOptions {
         time_limit: Duration::from_millis(300),
-        ..options()
+        ..node_helper_options()
     });
     let run = run_graph(&doc, &helper, true);
     assert!(!run.ran);
@@ -178,7 +166,7 @@ fn a_plugin_node_runs_its_own_code_in_the_same_sandbox_without_the_documents_tru
   "wires": [{"from": "info.i", "to": "check.i"}, {"from": "syl.units", "to": "layer.units"},
             {"from": "check.out", "to": "layer.layer"}]}"#,
     );
-    let helper = LuaNodeHelper::new(options());
+    let helper = LuaNodeHelper::new(node_helper_options());
     let run = run_graph(&doc, &helper, false);
     assert!(run.ran);
     assert!(run.problems.is_empty(), "{:?}", run.problems);
@@ -203,7 +191,7 @@ fn move_path_expression_runs_end_to_end_in_the_sandboxed_helper() {
         )
     };
 
-    let helper = LuaNodeHelper::new(options());
+    let helper = LuaNodeHelper::new(node_helper_options());
 
     let good_doc = document_with_graph(&move_graph(
         "u.x + t * 100 + (index - 1) * 5, u.y + math.sin(t * math.pi) * 20",

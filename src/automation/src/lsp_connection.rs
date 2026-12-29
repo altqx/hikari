@@ -637,45 +637,27 @@ mod tests {
     }
 
     #[test]
-    fn oversized_content_length_fails_without_allocating_frame() {
-        let input = b"Content-Length: 999999999999\r\n\r\n{}".to_vec();
-        let (crashed, why) = run_reader_with(input, 1024).expect("should fail");
-        assert!(crashed);
-        assert!(why.contains("larger than 1024"), "got: {why}");
-    }
-
-    #[test]
-    fn oversized_header_without_terminator_fails() {
-        let input = vec![b'A'; MAX_HEADER_BYTES + 64];
-        let (crashed, why) = run_reader_with(input, 1024).expect("should fail");
-        assert!(crashed);
-        assert!(why.contains("header without an end"), "got: {why}");
-    }
-
-    #[test]
-    fn oversized_header_with_late_terminator_fails() {
-        let mut input = vec![b'A'; MAX_HEADER_BYTES + 16];
-        input.extend_from_slice(b"\r\n\r\n{}");
-        let (crashed, why) = run_reader_with(input, 1024).expect("should fail");
-        assert!(crashed);
-        assert!(why.contains("header without an end"), "got: {why}");
-    }
-
-    #[test]
-    fn missing_content_length_fails() {
-        let input = b"X-Other: 1\r\n\r\n{}".to_vec();
-        let (crashed, why) = run_reader_with(input, 1024).expect("should fail");
-        assert!(crashed);
-        assert!(why.contains("without a length"), "got: {why}");
-    }
-
-    #[test]
-    fn non_object_json_frame_fails() {
-        for printed_first in ["", "[INFO] サーバー起動\n", "Starting serve…\n"] {
-            let input = format!("{printed_first}Content-Length: 2\r\n\r\n[]").into_bytes();
-            let (crashed, why) = run_reader_with(input, 1024).expect("should fail");
-            assert!(crashed);
-            assert!(why.contains("JSON object"), "got: {why}");
+    fn malformed_frames_end_the_connection() {
+        let endless = "A".repeat(MAX_HEADER_BYTES + 64);
+        let late_end = format!("{endless}\r\n\r\n{{}}");
+        let list = "Content-Length: 2\r\n\r\n[]";
+        let cases = [
+            (
+                "Content-Length: 999999999999\r\n\r\n{}".to_owned(),
+                "larger than 1024",
+            ),
+            (endless, "header without an end"),
+            (late_end, "header without an end"),
+            ("X-Other: 1\r\n\r\n{}".to_owned(), "without a length"),
+            (list.to_owned(), "JSON object"),
+            (format!("[INFO] サーバー起動\n{list}"), "JSON object"),
+            (format!("Starting serve…\n{list}"), "JSON object"),
+        ];
+        for (input, expected) in cases {
+            let start: String = input.chars().take(40).collect();
+            let (crashed, why) = run_reader_with(input.into_bytes(), 1024).expect(&start);
+            assert!(crashed, "{start}");
+            assert!(why.contains(expected), "{start}: got: {why}");
         }
     }
 }

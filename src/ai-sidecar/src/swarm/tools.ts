@@ -1,39 +1,19 @@
 import type { AgentModeId, SessionModel } from "../protocol";
+import { isObject } from "../rpc";
 import type { Tool } from "../tools/catalogue";
-import type { CallToolResult, ToolSource } from "../tools/toolset";
+import { failure as fail, text as ok, type CallToolResult, type ToolSource } from "../tools/toolset";
 import type { PlanUpdatePatch } from "./board";
 import type { AddWorkerSpec, SwarmRuntime } from "./runtime";
-import type {
-    LineFieldName,
-    SwarmGoal,
-    SwarmGroup,
-    SwarmScope,
-    SwarmTaskItem,
-    SwarmTaskStatus,
+import {
+    kLineFields,
+    kTaskStatuses,
+    type LineFieldName,
+    type SwarmGoal,
+    type SwarmGroup,
+    type SwarmScope,
+    type SwarmTaskItem,
+    type SwarmTaskStatus,
 } from "./types";
-
-const kLineFields: readonly LineFieldName[] = [
-    "text",
-    "translation",
-    "style",
-    "start",
-    "end",
-    "tags",
-    "layer",
-    "actor",
-    "effect",
-    "comment",
-    "margins",
-    "unconfirmed",
-];
-
-const kTaskStatuses: readonly SwarmTaskStatus[] = [
-    "pending",
-    "in_progress",
-    "done",
-    "blocked",
-    "failed",
-];
 
 const kModes: readonly AgentModeId[] = ["manual", "auto", "full"];
 
@@ -79,6 +59,16 @@ const kScopeSchema = {
     additionalProperties: false,
 };
 
+const kGoalSchema = {
+    type: "object",
+    properties: {
+        title: { type: "string", minLength: 1 },
+        line: { type: "string" },
+    },
+    required: ["title", "line"],
+    additionalProperties: false,
+};
+
 function tool(
     name: string,
     description: string,
@@ -101,15 +91,7 @@ export const kSwarmTools: Tool[] = [
         "Names the active swarm and optionally sets its headline goal.",
         {
             title: { type: "string", minLength: 1, maxLength: 120 },
-            goal: {
-                type: "object",
-                properties: {
-                    title: { type: "string", minLength: 1 },
-                    line: { type: "string" },
-                },
-                required: ["title", "line"],
-                additionalProperties: false,
-            },
+            goal: kGoalSchema,
         },
         ["title"],
         { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
@@ -182,15 +164,7 @@ export const kSwarmTools: Tool[] = [
         "swarm_plan_update",
         "Updates the swarm's plan.json work-item matrix (goal, outcome groups, and tasks with status and owner).",
         {
-            goal: {
-                type: "object",
-                properties: {
-                    title: { type: "string", minLength: 1 },
-                    line: { type: "string" },
-                },
-                required: ["title", "line"],
-                additionalProperties: false,
-            },
+            goal: kGoalSchema,
             groups: {
                 type: "array",
                 items: {
@@ -226,21 +200,6 @@ export const kSwarmTools: Tool[] = [
         { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
     ),
 ];
-
-function isObject(value: unknown): value is Record<string, unknown> {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function ok(value: Record<string, unknown>): CallToolResult {
-    return {
-        content: [{ type: "text", text: JSON.stringify(value) }],
-        structuredContent: value,
-    };
-}
-
-function fail(message: string): CallToolResult {
-    return { content: [{ type: "text", text: message }], isError: true };
-}
 
 function parseModel(value: unknown): SessionModel {
     if (!isObject(value) || typeof value.providerId !== "string" || typeof value.model !== "string"

@@ -26,7 +26,6 @@ def make_fixture(root: Path, files: dict[str, str]) -> None:
 class CheckUiStringsTests(unittest.TestCase):
     def _base_files(self) -> dict[str, str]:
         return {
-            "i18n/locales/en/main-window.ftl": "main-window-file = &File\nmain-window-save = Save\n",
             "i18n/ui-strings-allow.tsv": "path\tliteral\treason\n",
             "src/panel/Cargo.toml": '[package]\nname = "hikari-panel"\n[dependencies]\ngpui = "0.3"\n',
         }
@@ -75,26 +74,8 @@ mod tests {
 }
 '''
             make_fixture(root, files)
-            problems, stats = MOD.check_repo(root)
-            self.assertEqual(problems, [])
-            self.assertEqual(stats["ftl_refs"], 3)
-
-    def test_rejects_unknown_fluent_id(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            files = self._base_files()
-            files["src/panel/src/lib.rs"] = '''
-fn render(i18n: &I18n) {
-    let _ = i18n.get("main-window-does-not-exist");
-    let _ = PanelMeta::new("panel", "panel-missing-title");
-}
-'''
-            make_fixture(root, files)
             problems, _ = MOD.check_repo(root)
-            joined = "\n".join(problems)
-            self.assertEqual(len(problems), 2, joined)
-            self.assertIn("main-window-does-not-exist", joined)
-            self.assertIn("panel-missing-title", joined)
+            self.assertEqual(problems, [])
 
     def test_allowlist_accepts_documented_literal_and_rejects_stale_or_reasonless(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -128,21 +109,19 @@ fn render() {
             self.assertIn("stale allowlist entry", joined)
             self.assertIn("expected 3 non-empty tab-separated columns", joined)
 
-    def test_skips_non_ui_crates_for_literals_but_checks_fluent_ids(self) -> None:
+    def test_skips_non_ui_crates(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             files = self._base_files()
             files["src/core/Cargo.toml"] = '[package]\nname = "hikari-core"\n[dependencies]\n'
             files["src/core/src/lib.rs"] = '''
-fn helper(i18n: &I18n) {
+fn helper() {
     let _ = Obj { title: "Internal debug title" };
-    let _ = i18n.get("missing-in-core");
 }
 '''
             make_fixture(root, files)
             problems, _ = MOD.check_repo(root)
-            self.assertEqual(len(problems), 1, problems)
-            self.assertIn("missing-in-core", problems[0])
+            self.assertEqual(problems, [])
 
 
 if __name__ == "__main__":

@@ -713,28 +713,17 @@ pub fn library_entries(c: &NodeEffectsController, inserting: bool, cx: &App) -> 
 }
 
 pub fn pick_graph_source(effects: &Entity<NodeEffects>, id: &str, cx: &mut App) {
-    let preset = id
-        .strip_prefix("preset:")
-        .and_then(|i| i.parse::<usize>().ok())
-        .map(|i| {
-            let title = NodeEffectsController::presets()
-                .into_iter()
-                .find(|(idx, _, _)| *idx == i)
-                .map(|(_, title_id, _)| tr(cx, title_id))
-                .unwrap_or_default();
-            (i, title)
-        });
-    let typeset = id
-        .strip_prefix("typeset:")
-        .and_then(|i| i.parse::<usize>().ok())
-        .map(|i| {
-            let title = NodeEffectsController::typesetting_presets()
-                .into_iter()
-                .find(|(idx, _, _)| *idx == i)
-                .map(|(_, title_id, _)| tr(cx, title_id))
-                .unwrap_or_default();
-            (i, title)
-        });
+    let titled = |prefix: &str, rows: fn() -> Vec<(usize, &'static str, &'static str)>| {
+        let i = id.strip_prefix(prefix)?.parse::<usize>().ok()?;
+        let title = rows()
+            .into_iter()
+            .find(|(idx, _, _)| *idx == i)
+            .map(|(_, title_id, _)| tr(cx, title_id))
+            .unwrap_or_default();
+        Some((i, title))
+    };
+    let preset = titled("preset:", NodeEffectsController::presets);
+    let typeset = titled("typeset:", NodeEffectsController::typesetting_presets);
     let id = id.to_owned();
     effects.update(cx, |e, cx| {
         if id == "manage" {

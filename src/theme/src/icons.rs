@@ -13,6 +13,7 @@ use smallvec::SmallVec;
 
 use crate::assets::{IconManifest, bundled_icon_svg};
 use crate::colour::Colour;
+use crate::lru::LruCache;
 use crate::tokens::ResolvedTheme;
 
 const OWN_PREFIX: &str = "own:";
@@ -184,21 +185,13 @@ impl RenderKeyRef for BorrowedRenderKey<'_> {
     }
 }
 
-struct Entry {
-    key: OwnedRenderKey,
+struct CachedImage {
     image: Arc<RenderImage>,
     byte_len: usize,
-    prev: Option<usize>,
-    next: Option<usize>,
 }
 
-#[derive(Default)]
 struct RenderLru {
-    map: HashMap<OwnedRenderKey, usize>,
-    slots: Vec<Option<Entry>>,
-    free: Vec<usize>,
-    head: Option<usize>,
-    tail: Option<usize>,
+    images: LruCache<OwnedRenderKey, CachedImage>,
     bytes: usize,
     hits: u64,
     misses: u64,
@@ -207,58 +200,15 @@ struct RenderLru {
 }
 
 impl RenderLru {
-    fn detach(&mut self, idx: usize) {
-        let (prev, next) = {
-            let e = self.slots[idx].as_ref().expect("live slot");
-            (e.prev, e.next)
-        };
-        match prev {
-            Some(p) => self.slots[p].as_mut().expect("prev slot").next = next,
-            None => self.head = next,
+    fn new() -> Self {
+        Self {
+            images: LruCache::new(usize::MAX),
+            bytes: 0,
+            hits: 0,
+            misses: 0,
+            renders: 0,
+            evictions: 0,
         }
-        match next {
-            Some(n) => self.slots[n].as_mut().expect("next slot").prev = prev,
-            None => self.tail = prev,
-        }
-        let e = self.slots[idx].as_mut().expect("live slot");
-        e.prev = None;
-        e.next = None;
-    }
-
-    fn push_front(&mut self, idx: usize) {
-        let old_head = self.head;
-        {
-            let e = self.slots[idx].as_mut().expect("live slot");
-            e.prev = None;
-            e.next = old_head;
-        }
-        if let Some(h) = old_head {
-            self.slots[h].as_mut().expect("head slot").prev = Some(idx);
-        } else {
-            self.tail = Some(idx);
-        }
-        self.head = Some(idx);
-    }
-
-    fn touch(&mut self, idx: usize) {
-        if self.head == Some(idx) {
-            return;
-        }
-        self.detach(idx);
-        self.push_front(idx);
-    }
-
-    fn evict_tail(&mut self) -> bool {
-        let Some(idx) = self.tail else {
-            return false;
-        };
-        self.detach(idx);
-        let entry = self.slots[idx].take().expect("tail slot");
-        self.map.remove(&entry.key);
-        self.bytes -= entry.byte_len;
-        self.free.push(idx);
-        self.evictions += 1;
-        true
     }
 
     fn lookup(
@@ -273,12 +223,9 @@ impl RenderLru {
             params,
         };
         let key_ref: &dyn RenderKeyRef = &lookup;
-        if let Some(&idx) = self.map.get(key_ref) {
-            self.touch(idx);
+        if let Some(cached) = self.images.get(key_ref) {
             self.hits += 1;
-            return Some(Arc::clone(
-                &self.slots[idx].as_ref().expect("live slot").image,
-            ));
+            return Some(Arc::clone(&cached.image));
         }
         self.misses += 1;
         None
@@ -294,45 +241,21 @@ impl RenderLru {
         if byte_len > max_bytes {
             return;
         }
-        if let Some(&idx) = self.map.get(&key) {
-            let entry = self.slots[idx].as_mut().expect("live slot");
-            let old_len = entry.byte_len;
-            entry.image = image;
-            entry.byte_len = byte_len;
-            self.bytes = self.bytes - old_len + byte_len;
-            self.touch(idx);
-        } else {
-            let entry = Entry {
-                key: key.clone(),
-                image,
-                byte_len,
-                prev: None,
-                next: None,
-            };
-            let idx = if let Some(slot) = self.free.pop() {
-                self.slots[slot] = Some(entry);
-                slot
-            } else {
-                self.slots.push(Some(entry));
-                self.slots.len() - 1
-            };
-            self.map.insert(key, idx);
-            self.bytes += byte_len;
-            self.push_front(idx);
+        if let Some(replaced) = self.images.get(&key) {
+            self.bytes -= replaced.byte_len;
         }
-        while self.bytes > max_bytes {
-            if !self.evict_tail() {
-                break;
-            }
+        self.images.insert(key, CachedImage { image, byte_len });
+        self.bytes += byte_len;
+        while self.bytes > max_bytes
+            && let Some(evicted) = self.images.pop_oldest()
+        {
+            self.bytes -= evicted.byte_len;
+            self.evictions += 1;
         }
     }
 
     fn clear(&mut self) {
-        self.map.clear();
-        self.slots.clear();
-        self.free.clear();
-        self.head = None;
-        self.tail = None;
+        self.images.clear();
         self.bytes = 0;
     }
 }
@@ -351,7 +274,7 @@ impl Global for IconBridge {}
 impl IconBridge {
     pub fn new(max_bytes: usize) -> Self {
         Self {
-            cache: Mutex::new(RenderLru::default()),
+            cache: Mutex::new(RenderLru::new()),
             plugins: RwLock::new(PluginIconState::default()),
             generation: AtomicU64::new(0),
             max_bytes,
@@ -390,7 +313,7 @@ impl IconBridge {
             misses: state.misses,
             renders: state.renders,
             evictions: state.evictions,
-            entries: state.map.len(),
+            entries: state.images.len(),
             bytes: state.bytes,
         }
     }

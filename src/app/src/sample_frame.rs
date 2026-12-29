@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::RenderImage;
+use hikari_audio_panel::spectrum_tiles::bgra_to_render_image;
 use hikari_hunspell::hunspell_spelling_loader;
 use hikari_panel_home::SampleSpellingMarks;
 use hikari_seams::{SubtitleRenderConfig, SubtitleRenderer, SubtitleSurface};
@@ -11,8 +12,6 @@ use hikari_spelling::{
 use hikari_subtitle::SubtitleFormat;
 use hikari_video::overlay::{RenderSnapshot, composite_overlay_plain};
 use hikari_vsfiltermod::VsFilterModRendererFactory;
-use image::{Frame, RgbaImage};
-use smallvec::smallvec;
 
 const SKY: [(f32, [u8; 3]); 3] = [
     (0.0, [0x41, 0x56, 0x6B]),
@@ -89,11 +88,6 @@ fn script(text: &str, width: u32, height: u32) -> String {
     )
 }
 
-fn into_image(bgra: Vec<u8>, width: u32, height: u32) -> Option<Arc<RenderImage>> {
-    let image = RgbaImage::from_raw(width, height, bgra)?;
-    Some(Arc::new(RenderImage::new(smallvec![Frame::new(image)])))
-}
-
 fn libass_frame(script: &str, width: u32, height: u32) -> Option<Arc<RenderImage>> {
     let (w, h) = (width as usize, height as usize);
     let mut bgra = sky_bgra(width, height);
@@ -110,7 +104,7 @@ fn libass_frame(script: &str, width: u32, height: u32) -> Option<Arc<RenderImage
             composite_overlay_plain(&frame, &mut bgra, w, h, w * 4);
         }
     }
-    into_image(bgra, width, height)
+    bgra_to_render_image(bgra, width, height)
 }
 
 fn vsfiltermod_frame(
@@ -155,7 +149,7 @@ fn vsfiltermod_frame(
             }
         }
     }
-    into_image(bgra, width, height)
+    bgra_to_render_image(bgra, width, height)
 }
 
 pub fn sample_spelling(folders: Vec<PathBuf>) -> SampleSpellingMarks {

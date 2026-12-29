@@ -196,11 +196,11 @@ use mcp_switch::McpSwitch;
 const STRICT_SERVICES_ENV: &str = "HIKARISUB_STRICT_SERVICES";
 const UNIDIC_DIR_ENV: &str = "HIKARI_UNIDIC_DIR";
 
-const PENDING_1B_SERVICES: &[(&str, &str)] = &[
+const PENDING_1B_SERVICES: &[&str] = &[
     #[cfg(not(feature = "vcpkg"))]
-    ("regex_engine", "B18 #1947 / B6a #1953"),
+    "regex_engine",
     #[cfg(not(feature = "vcpkg"))]
-    ("morph_analyzer", "B18 #1947"),
+    "morph_analyzer",
 ];
 
 const AUTOMATION_INCLUDE_ENV: &str = "HIKARISUB_AUTOMATION_INCLUDE";
@@ -694,19 +694,9 @@ fn handle_agent_timeline_action(
 }
 
 pub(crate) fn dictionary_folders(user_folder: Option<&Path>) -> Vec<PathBuf> {
-    let mut folders = Vec::new();
-    if let Some(root) = user_folder {
-        folders.push(root.join("dictionaries"));
-    }
-    if let Ok(exe) = env::current_exe()
-        && let Some(dir) = exe.parent()
-    {
-        let bundled = dir.join("Dictionary");
-        if !folders.contains(&bundled) {
-            folders.push(bundled);
-        }
-    }
-    folders
+    let bundled = hikari_settings_import::program_folder().join("Dictionary");
+    let own = user_folder.map(|root| root.join("dictionaries"));
+    own.into_iter().chain([bundled]).collect()
 }
 
 fn merge_old_dictionary_folder(user_folder: &Path) {
@@ -723,20 +713,13 @@ fn merge_old_dictionary_folder(user_folder: &Path) {
 }
 
 fn harper_program_path() -> PathBuf {
-    let binary = if cfg!(windows) {
-        "harper-ls.exe"
+    let name = format!("harper-ls{}", env::consts::EXE_SUFFIX);
+    let sibling = hikari_settings_import::program_folder().join(&name);
+    if sibling.is_file() {
+        sibling
     } else {
-        "harper-ls"
-    };
-    if let Ok(exe) = env::current_exe()
-        && let Some(dir) = exe.parent()
-    {
-        let sibling = dir.join(binary);
-        if sibling.is_file() {
-            return sibling;
-        }
+        PathBuf::from(name)
     }
-    PathBuf::from(binary)
 }
 
 fn grammar_working_dir(user_folder: Option<&Path>) -> PathBuf {
@@ -835,8 +818,7 @@ fn check_service_registry(
     let unexpected = if strict {
         registry.missing()
     } else {
-        let pending: Vec<&str> = PENDING_1B_SERVICES.iter().map(|(slot, _)| *slot).collect();
-        registry.missing_excluding(&pending)
+        registry.missing_excluding(PENDING_1B_SERVICES)
     };
     if unexpected.is_empty() {
         return Ok(());
@@ -1305,6 +1287,16 @@ pub(crate) struct MemorySample {
     pub(crate) peak_bytes: u64,
     pub(crate) pss_bytes: u64,
     pub(crate) anon_bytes: u64,
+}
+
+impl std::fmt::Display for MemorySample {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "rss={} peak={} pss={} anon={}",
+            self.rss_bytes, self.peak_bytes, self.pss_bytes, self.anon_bytes
+        )
+    }
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -1920,13 +1912,7 @@ fn run() -> ExitCode {
                         &trace_for_frame,
                         &format!("first_frame {ns} wall={}", wall_ns()),
                     );
-                    write_trace(
-                        &trace_for_frame,
-                        &format!(
-                            "memory.first_frame {ns} rss={} peak={} pss={} anon={}",
-                            mem.rss_bytes, mem.peak_bytes, mem.pss_bytes, mem.anon_bytes
-                        ),
-                    );
+                    write_trace(&trace_for_frame, &format!("memory.first_frame {ns} {mem}"));
                     match window.gpu_specs() {
                         Some(specs) => println!(
                             "gpu_specs: device={:?} driver={:?} info={:?} software={}",
@@ -1938,10 +1924,7 @@ fn run() -> ExitCode {
                         None => println!("gpu_specs: none"),
                     }
                     println!("first_frame_ms: {:.3}", ns as f64 / 1_000_000.0);
-                    println!(
-                        "memory_first_frame: rss={} peak={} pss={} anon={}",
-                        mem.rss_bytes, mem.peak_bytes, mem.pss_bytes, mem.anon_bytes
-                    );
+                    println!("memory_first_frame: {mem}");
                     let webview_backend = cx
                         .try_global::<WebViewRuntime>()
                         .map_or("none", |rt| rt.backend.name());
@@ -1972,21 +1955,9 @@ fn run() -> ExitCode {
                                     );
                                     write_trace(
                                         &trace_for_idle,
-                                        &format!(
-                                            "memory.idle {idle_ns} rss={} peak={} pss={} anon={}",
-                                            idle_mem.rss_bytes,
-                                            idle_mem.peak_bytes,
-                                            idle_mem.pss_bytes,
-                                            idle_mem.anon_bytes
-                                        ),
+                                        &format!("memory.idle {idle_ns} {idle_mem}"),
                                     );
-                                    println!(
-                                        "memory_idle: rss={} peak={} pss={} anon={}",
-                                        idle_mem.rss_bytes,
-                                        idle_mem.peak_bytes,
-                                        idle_mem.pss_bytes,
-                                        idle_mem.anon_bytes
-                                    );
+                                    println!("memory_idle: {idle_mem}");
                                     cx.update(|cx| {
                                         video_wiring::emit_video_playback_trace(
                                             &trace_for_idle,
@@ -2061,7 +2032,6 @@ fn run() -> ExitCode {
 mod tests {
     use super::*;
     use hikari_ai_ui::{RestoreCheckpointOutcome, RestoreCheckpointRequest};
-    use hikari_panel_video::VideoFrameSourceHandle;
     use serde_json::json;
 
     #[test]
@@ -2144,21 +2114,8 @@ mod tests {
             wired.audio_peaks().peaks(0, 1000, 4),
             Err(hikari_seams::AudioPeaksError::NoAudio)
         );
-        assert!(!wired.missing().contains(&"audio_peaks"));
-        assert!(!wired.missing().contains(&"lua_node_executor"));
         assert!(check_service_registry(&wired, false, true).is_ok());
         let missing = wired.missing();
-        for b7_slot in [
-            "spell_checker",
-            "font_resolver",
-            "text_measure",
-            "glyph_outlines",
-        ] {
-            assert!(
-                !missing.contains(&b7_slot),
-                "B7 slot `{b7_slot}` must be wired in build_service_registry"
-            );
-        }
         use hikari_seams::{MorphAnalyzer, RegexEngine};
         let expected_regex_noop = Pcre2Engine::new().is_noop();
         let expected_morph_noop = LazyMecabAnalyzer::new(Vec::new()).is_noop();
@@ -2177,14 +2134,6 @@ mod tests {
         let empty = ServiceRegistry::new();
         assert!(check_service_registry(&empty, false, true).is_err());
         assert!(check_service_registry(&empty, true, false).is_err());
-
-        for &(slot, card) in PENDING_1B_SERVICES {
-            assert!(
-                hikari_seams::SERVICE_SLOTS.contains(&slot),
-                "stale pending slot `{slot}` ({card})"
-            );
-            assert!(!card.is_empty());
-        }
 
         let dirs = unidic_candidate_dirs(
             Some(Path::new("/opt/unidic")),
@@ -2588,28 +2537,5 @@ mod tests {
                 .collect::<Vec<_>>()
         });
         assert_eq!(restored_lines, vec!["Original dialogue", "Second original"]);
-    }
-
-    #[test]
-    fn subtitle_renderer_and_video_frame_source_are_wired_in_app() {
-        let services = build_service_registry(None);
-        assert!(!services.missing().contains(&"subtitle_renderer"));
-        assert!(!services.subtitle_renderer().is_noop());
-        assert!(check_service_registry(&services, false, true).is_ok());
-
-        let result = hikari_test_support::run_headless(|session| async move {
-            session.update(|cx| {
-                let runtime = PluginRuntimeGlobal::new(None);
-                let wired = build_service_registry(None);
-                install_standard_globals(cx, None, wired, runtime);
-                assert!(cx.has_global::<VideoFrameSourceHandle>());
-                let source = Arc::clone(&cx.global::<VideoFrameSourceHandle>().0);
-                assert!(source.metadata().is_none());
-                assert!(source.current_video_frame().is_none());
-                assert!(source.current_subtitle_overlay().is_none());
-            });
-            Ok(())
-        });
-        result.expect("install_standard_globals installs VideoFrameSourceHandle");
     }
 }

@@ -32,26 +32,16 @@ pub enum TableMode {
     ReturnEmptyAll,
 }
 
-fn is_ascii_space(b: u8) -> bool {
-    matches!(b, b' ' | b'\t' | b'\n' | 0x0B | 0x0C | b'\r')
+fn is_c_space(c: char) -> bool {
+    matches!(c, ' ' | '\t'..='\r')
 }
 
 pub(crate) fn trim_left(s: &str) -> &str {
-    let bytes = s.as_bytes();
-    let mut start = 0;
-    while start < bytes.len() && is_ascii_space(bytes[start]) {
-        start += 1;
-    }
-    &s[start..]
+    s.trim_start_matches(is_c_space)
 }
 
 pub(crate) fn trim_right(s: &str) -> &str {
-    let bytes = s.as_bytes();
-    let mut end = bytes.len();
-    while end > 0 && is_ascii_space(bytes[end - 1]) {
-        end -= 1;
-    }
-    &s[..end]
+    s.trim_end_matches(is_c_space)
 }
 
 pub(crate) fn trim_ascii(s: &str) -> &str {
@@ -59,17 +49,11 @@ pub(crate) fn trim_ascii(s: &str) -> &str {
 }
 
 pub(crate) fn before_first(s: &str, ch: char) -> &str {
-    match s.find(ch) {
-        Some(idx) => &s[..idx],
-        None => s,
-    }
+    s.split_once(ch).map_or(s, |(before, _)| before)
 }
 
 pub(crate) fn after_first(s: &str, ch: char) -> &str {
-    match s.find(ch) {
-        Some(idx) => &s[idx + ch.len_utf8()..],
-        None => "",
-    }
+    s.split_once(ch).map_or("", |(_, after)| after)
 }
 
 fn char_mid(s: &str, first: usize, count: Option<usize>) -> &str {

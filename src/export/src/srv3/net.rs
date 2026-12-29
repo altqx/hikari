@@ -92,17 +92,7 @@ pub fn brighten(color: Color) -> ConvResult<Color> {
 }
 
 pub fn to_html(color: Color) -> U16 {
-    if color.is_empty() {
-        return Vec::new();
-    }
-    const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    let mut out = Vec::with_capacity(7);
-    out.push(b'#' as u16);
-    let rgb = color.to_argb() & 0x00FF_FFFF;
-    for shift in [20u32, 16, 12, 8, 4, 0] {
-        out.push(HEX[((rgb >> shift) & 0xF) as usize] as u16);
-    }
-    out
+    ascii_u16(&format!("#{:06X}", color.to_argb() & 0x00FF_FFFF))
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -333,23 +323,6 @@ fn trim_number_white(s: &[u16]) -> &[u16] {
     }
 }
 
-fn equals_ignore_case_ascii(s: &[u16], ascii: &[u8]) -> bool {
-    if s.len() != ascii.len() {
-        return false;
-    }
-    for (&c, &a) in s.iter().zip(ascii.iter()) {
-        let lower = if (b'A' as u16..=b'Z' as u16).contains(&c) {
-            c - b'A' as u16 + b'a' as u16
-        } else {
-            c
-        };
-        if lower != a as u16 {
-            return false;
-        }
-    }
-    true
-}
-
 fn is_ignorable(c: u16) -> bool {
     c <= 0x08
         || (0x0E..=0x1F).contains(&c)
@@ -452,18 +425,14 @@ pub fn parse_float(s: &[u16], any: bool) -> Option<f32> {
         i += 1;
     }
     if !digits {
-        if equals_ignore_case_ascii(whole, b"infinity")
-            || equals_ignore_case_ascii(whole, b"+infinity")
-        {
+        let whole = to_lower_invariant(whole);
+        if eq_ascii(&whole, "infinity") || eq_ascii(&whole, "+infinity") {
             return Some(f32::INFINITY);
         }
-        if equals_ignore_case_ascii(whole, b"-infinity") {
+        if eq_ascii(&whole, "-infinity") {
             return Some(f32::NEG_INFINITY);
         }
-        if equals_ignore_case_ascii(whole, b"nan")
-            || equals_ignore_case_ascii(whole, b"-nan")
-            || equals_ignore_case_ascii(whole, b"+nan")
-        {
+        if eq_ascii(&whole, "nan") || eq_ascii(&whole, "-nan") || eq_ascii(&whole, "+nan") {
             return Some(f32::NAN);
         }
         return None;
@@ -648,71 +617,12 @@ pub fn eq_ascii(s: &[u16], ascii: &str) -> bool {
     s.len() == ascii.len() && s.iter().zip(ascii.bytes()).all(|(&c, b)| c == u16::from(b))
 }
 
-pub fn append_utf8_to_u16(out: &mut U16, bytes: &[u8]) {
-    let mut i = 0usize;
-    while i < bytes.len() {
-        let b0 = bytes[i];
-        if b0 < 0x80 {
-            out.push(u16::from(b0));
-            i += 1;
-            continue;
-        }
-        let (need, lo, hi, mut c) = match b0 {
-            0xC2..=0xDF => (1usize, 0x80u8, 0xBFu8, u32::from(b0 & 0x1F)),
-            0xE0..=0xEF => (
-                2,
-                if b0 == 0xE0 { 0xA0 } else { 0x80 },
-                if b0 == 0xED { 0x9F } else { 0xBF },
-                u32::from(b0 & 0x0F),
-            ),
-            0xF0..=0xF4 => (
-                3,
-                if b0 == 0xF0 { 0x90 } else { 0x80 },
-                if b0 == 0xF4 { 0x8F } else { 0xBF },
-                u32::from(b0 & 0x07),
-            ),
-            _ => (0, 0x80, 0xBF, 0),
-        };
-        let mut k = 1usize;
-        while k <= need && i + k < bytes.len() {
-            let b = bytes[i + k];
-            let (min_b, max_b) = if k == 1 { (lo, hi) } else { (0x80, 0xBF) };
-            if b < min_b || b > max_b {
-                break;
-            }
-            c = (c << 6) | u32::from(b & 0x3F);
-            k += 1;
-        }
-        if need == 0 || k <= need {
-            out.push(0xFFFD);
-            i += if need == 0 { 1 } else { k };
-            continue;
-        }
-        if c < 0x10000 {
-            out.push(c as u16);
-        } else {
-            let adj = c - 0x10000;
-            out.push((0xD800 + (adj >> 10)) as u16);
-            out.push((0xDC00 + (adj & 0x3FF)) as u16);
-        }
-        i += need + 1;
-    }
-}
-
 pub fn utf8_to_u16(bytes: &[u8]) -> U16 {
-    let mut out = Vec::with_capacity(bytes.len());
-    append_utf8_to_u16(&mut out, bytes);
-    out
+    String::from_utf8_lossy(bytes).encode_utf16().collect()
 }
 
 pub fn u16_to_utf8(units: &[u16]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(units.len());
-    let mut buf = [0u8; 4];
-    for decoded in char::decode_utf16(units.iter().copied()) {
-        let ch = decoded.unwrap_or('\u{FFFD}');
-        out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
-    }
-    out
+    String::from_utf16_lossy(units).into_bytes()
 }
 
 fn append_utf16_bytes(out: &mut U16, bytes: &[u8], big_endian: bool) {
@@ -725,25 +635,7 @@ fn append_utf16_bytes(out: &mut U16, bytes: &[u8], big_endian: bool) {
         };
         units.push(unit);
     }
-    let mut i = 0usize;
-    while i < units.len() {
-        let c = units[i];
-        if (0xD800..=0xDBFF).contains(&c)
-            && i + 1 < units.len()
-            && (0xDC00..=0xDFFF).contains(&units[i + 1])
-        {
-            out.push(c);
-            out.push(units[i + 1]);
-            i += 2;
-        } else {
-            out.push(if (0xD800..=0xDFFF).contains(&c) {
-                0xFFFD
-            } else {
-                c
-            });
-            i += 1;
-        }
-    }
+    out.extend(String::from_utf16_lossy(&units).encode_utf16());
     if !bytes.len().is_multiple_of(2) {
         out.push(0xFFFD);
     }
@@ -756,15 +648,8 @@ fn append_utf32_bytes(out: &mut U16, bytes: &[u8], big_endian: bool) {
         } else {
             u32::from_le_bytes(*quad)
         };
-        if c > 0x10_FFFF || (0xD800..=0xDFFF).contains(&c) {
-            out.push(0xFFFD);
-        } else if c < 0x10000 {
-            out.push(c as u16);
-        } else {
-            let adj = c - 0x10000;
-            out.push((0xD800 + (adj >> 10)) as u16);
-            out.push((0xDC00 + (adj & 0x3FF)) as u16);
-        }
+        let ch = char::from_u32(c).unwrap_or(char::REPLACEMENT_CHARACTER);
+        out.extend_from_slice(ch.encode_utf16(&mut [0; 2]));
     }
     if !bytes.len().is_multiple_of(4) {
         out.push(0xFFFD);
@@ -780,11 +665,11 @@ pub fn decode_text_bytes(bytes: &[u8]) -> U16 {
     } else if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
         append_utf16_bytes(&mut out, rest, false);
     } else if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
-        append_utf8_to_u16(&mut out, rest);
+        out = utf8_to_u16(rest);
     } else if let Some(rest) = bytes.strip_prefix(&[0x00, 0x00, 0xFE, 0xFF]) {
         append_utf32_bytes(&mut out, rest, true);
     } else {
-        append_utf8_to_u16(&mut out, bytes);
+        out = utf8_to_u16(bytes);
     }
     out
 }

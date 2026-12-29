@@ -16,17 +16,17 @@ GETTEXT_FILE = "automation-gettext.ftl"
 MESSAGE_RE = re.compile(r"^(-?[A-Za-z][A-Za-z0-9_-]*)\s*=", re.M)
 LIT = r'"((?:[^"\\]|\\.)*)"'
 WRAP = r"(?:[\w:]+(?:::<[^>]*>)?\(\s*)?"
+FIRST_ARG = r"\(\s*"
+SECOND_ARG = r"\([^,;]*,\s*"
+GET_RE = re.compile(r"\.(?:get|try_get|format|format_into)" + FIRST_ARG + LIT)
+I18N_RECEIVER_RE = re.compile(r"\b(?:i18n|I18n|I18nEntity|runtime)\b[^;{},=]*$")
 POSITION_RES = [
-    re.compile(r"\.(?:get|try_get|format|format_into)\(\s*" + LIT),
+    GET_RE,
     re.compile(r"\b\w*ftl\w*\s*:\s*" + WRAP + LIT),
-    re.compile(r"\b\w*ftl\w*\(\s*" + LIT),
-    re.compile(r"\bMenuItem::(?:command|toggle|action)\(\s*" + LIT + r"\s*,\s*" + LIT),
-    re.compile(r"\bMenuItem::submenu\(\s*" + LIT + r"\s*,\s*" + LIT),
-    re.compile(r"\bMenuItem::label_only\(\s*" + LIT),
-    re.compile(r"\bPanelDescriptor::\w+\(\s*" + LIT + r"\s*,\s*" + LIT),
+    re.compile(r"\b\w*ftl\w*" + FIRST_ARG + LIT),
+    re.compile(r"\b(?:MenuItem::label_only|FileFilter::new)" + FIRST_ARG + LIT),
+    re.compile(r"\b(?:MenuItem::(?:command|toggle|action|submenu)|TopMenu::new|PanelDescriptor::\w+)" + SECOND_ARG + LIT),
 ]
-LAST_GROUP_ONLY = {3, 4, 6}
-KEBAB_RE = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$")
 NOT_FLUENT = {
     "problems-external": "ProblemMarker.fallback_text carries the linter's own message",
     "problems-qc-note": "ProblemMarker.fallback_text carries the note text",
@@ -71,31 +71,31 @@ def line_of(text: str, offset: int) -> int:
     return text.count("\n", 0, offset) + 1
 
 
+def is_i18n_receiver(text: str, dot: int) -> bool:
+    return I18N_RECEIVER_RE.search(text, max(0, dot - 120), dot) is not None
+
+
 def scan(root: Path):
     en_ids = load_ids(root / EN_DIR)
-    prefixes = stems(root / EN_DIR)
+    prefixes = tuple(stems(root / EN_DIR))
     missing: dict[str, list[str]] = defaultdict(list)
     raw: dict[str, list[str]] = defaultdict(list)
     refs = 0
     for path, rel in rust_files(root):
         text = production_source(path)
-        for index, pattern in enumerate(POSITION_RES):
+        for pattern in POSITION_RES:
             for match in pattern.finditer(text):
-                groups = match.groups()
-                values = groups[-1:] if index in LAST_GROUP_ONLY else groups
-                for value in values:
-                    where = f"{rel}:{line_of(text, match.start())}"
-                    if index == 0 and not value.startswith(tuple(prefixes)):
-                        continue
-                    if "{" in value:
-                        continue
-                    refs += 1
-                    if value in en_ids or value in NOT_FLUENT:
-                        continue
-                    if value.startswith(tuple(prefixes)):
-                        missing[value].append(where)
-                    elif KEBAB_RE.match(value) and index != 0:
-                        raw[value].append(where)
+                value = match[1]
+                has_prefix = value.startswith(prefixes)
+                if pattern is GET_RE and not has_prefix and not is_i18n_receiver(text, match.start()):
+                    continue
+                if not value or "{" in value:
+                    continue
+                refs += 1
+                if value in en_ids or value in NOT_FLUENT:
+                    continue
+                where = f"{rel}:{line_of(text, match.start())}"
+                (missing if has_prefix else raw)[value].append(where)
     return refs, missing, raw
 
 

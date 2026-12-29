@@ -1,7 +1,5 @@
 use gpui::{App, ClickEvent, Context, Focusable as _, KeyDownEvent, Window};
-use hikari_tools::style_manager::{
-    StyleMove, copy_style_changes, differing_fields, document_styles,
-};
+use hikari_tools::style_manager::{StyleMove, copy_style_changes, differing_fields};
 
 use crate::style_manager_panel::StyleManagerView;
 use crate::style_manager_window::StyleStep;
@@ -81,10 +79,7 @@ impl StyleManagerView {
             let names = self.catalogs.styles().iter().map(|s| s.name.as_slice());
             return self.visible_rows(store, names, cx);
         }
-        let styles = self
-            .active_session(cx)
-            .and_then(|session| document_styles(session.read(cx).session()))
-            .unwrap_or_default();
+        let styles = self.file_styles(cx);
         self.visible_rows(store, styles.iter().map(|s| s.name.as_slice()), cx)
     }
 
@@ -146,9 +141,7 @@ impl StyleManagerView {
         if store {
             return differing_fields(self.catalogs.styles(), rows);
         }
-        self.active_session(cx)
-            .and_then(|session| document_styles(session.read(cx).session()))
-            .map_or(0, |styles| differing_fields(&styles, rows))
+        differing_fields(&self.file_styles(cx), rows)
     }
 
     pub(crate) fn follow_rows(

@@ -1,7 +1,7 @@
 use crate::retime::{Retime, ms_of, retime, zero_it};
 use crate::shift_times::ShiftTimesSettings;
-use crate::timebase::LegacyTimebase;
 use hikari_document::{CommandRefusal, DocumentSession, SubtitleDocument};
+use hikari_seams::LegacyTimebase;
 use hikari_subtitle::{LineId, SharedLine};
 use std::collections::BTreeMap;
 

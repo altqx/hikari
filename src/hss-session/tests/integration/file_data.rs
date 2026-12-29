@@ -1,4 +1,4 @@
-use crate::{MemoryIncludes, encode, line_of, open};
+use crate::{MemoryIncludes, encode, line_of, open, saved};
 use hikari_document::{Command, DocumentSession, SubtitleDocument};
 use hikari_hss::{IncludeSpec, NoteKind, TextDirection, parse_hss};
 use hikari_hss_session::{
@@ -61,11 +61,6 @@ fn run(session: &mut DocumentSession, edit: impl FnOnce(&mut SubtitleDocument) -
     let revision = session.revision();
     let command = Command::new(b"Edit".to_vec(), revision, BTreeSet::new(), false, edit);
     session.run(command).expect("the edit runs");
-}
-
-fn saved(session: &DocumentSession) -> String {
-    let save = encode(session.document()).expect("the file can be saved");
-    String::from_utf8(save.bytes).unwrap()
 }
 
 fn texts(document: &SubtitleDocument) -> Vec<String> {

@@ -177,7 +177,7 @@ impl RowMarks {
         file.is_some()
     }
 
-    pub(super) fn active_session(cx: &App) -> Option<(DocumentId, Entity<DocumentSessionEntity>)> {
+    pub(crate) fn active_session(cx: &App) -> Option<(DocumentId, Entity<DocumentSessionEntity>)> {
         let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
         let document = workspace.active_document()?;
         Some((document, workspace.session_entity(document)?))

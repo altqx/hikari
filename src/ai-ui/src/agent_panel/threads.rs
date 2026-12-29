@@ -1,7 +1,6 @@
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use futures::channel::oneshot;
 use gpui::{
@@ -26,6 +25,7 @@ use jiff::tz::TimeZone;
 
 use super::AgentPanelView;
 use crate::direction::flow_row;
+use crate::settings_page::now_ms;
 use crate::widgets::hairline;
 use crate::{tr_cx, tr_fmt_cx};
 
@@ -79,13 +79,6 @@ fn local_date(ms: i64, zone: &TimeZone) -> Date {
         .unwrap_or(Timestamp::UNIX_EPOCH)
         .to_zoned_datetime(zone.clone())
         .date()
-}
-
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
 }
 
 pub(super) fn kind_label_id(kind: ThreadKind) -> &'static str {

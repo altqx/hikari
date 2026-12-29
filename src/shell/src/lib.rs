@@ -71,11 +71,13 @@ pub mod pointer_focus;
 pub mod popup_kit;
 pub mod popup_window;
 pub mod preferences;
+mod program_text;
 pub mod projects;
 mod questions;
 pub mod quick_input;
 pub mod run_card;
 pub mod save_request;
+mod save_tiers;
 pub mod seams_adapters;
 pub mod search_hits;
 pub mod settings_file_sync;
@@ -125,7 +127,7 @@ pub use command_needs::{Need, needs_met};
 pub use commands::{
     AvailabilityProbe, CheckedProbe, CommandAvailability, CommandCaller, CommandDescriptor,
     CommandError, CommandHandler, CommandId, CommandObserver, CommandRegistry, CommandVia,
-    KeyDispatchContext, MenuRowExtras, note_command_use, on_command_use,
+    KeyDispatchContext, MenuRowExtras, dispatch_or_log, note_command_use, on_command_use,
 };
 pub use current_misspell::{CurrentMisspell, CurrentMisspellGlobal, set_current_misspell};
 pub use dialog_frame::{
@@ -148,10 +150,10 @@ pub use file_dialog::{
     AUDIO_EXTENSIONS, FileDialogBackend, FileDialogCallback, FileDialogOutcome, FileDialogRole,
     FileDialogService, FileFilter, GpuiFileDialogBackend, LastDirMemory, OpenFileRequest,
     OpenFolderRequest, SaveFileRequest, SaveTargetCallback, VIDEO_EXTENSIONS, all_files_filter,
-    audio_filters, confirm_completed_name, ensure_default_extension, filter_matching_paths,
-    is_video_extension, keyframes_filters, lyrics_filters, path_to_file_url, picker_folder,
+    audio_filters, confirm_completed_name, ensure_default_extension, file_name,
+    filter_matching_paths, is_video_extension, keyframes_filters, lyrics_filters,
     picker_start_folder, remember_picker_folder, session_load_filters, session_save_filters,
-    subtitles_filters, text_filters, timecodes_filters, video_filters, with_picker_folder,
+    subtitles_filters, text_filters, timecodes_filters, video_filters,
 };
 pub use file_drop::{accept_file_drops, file_drop_area};
 pub use font_catalog_bar::{
@@ -244,7 +246,7 @@ pub use menu_bar::{
     MenuOpenHook, MenuOpenHooks, MenuRowColours, MenuView, ParsedLabel, RenderedMenuRow, TopMenu,
     menu_row_colours, parse_mnemonic,
 };
-pub use menu_data::{LAYOUT_PRESETS, default_menu_bar};
+pub use menu_data::{LAYOUT_PRESETS, default_menu_bar, video_zoom_levels};
 pub use menu_help::{menu_help_text, show_menu_help};
 pub use menu_hosts::{
     MenuHosts, ShowFocusedContextMenu, command_dialog_host, context_menu_for, dialog_host_for,
@@ -262,7 +264,7 @@ pub use overlays::{
     DialogAction, DialogButton, DialogButtonLook, DialogButtonRole, DialogButtonState,
     DialogCallback, DialogContent, DialogHost, DialogSpec, DialogWindowHandle, DialogWindowSpec,
     LoggedToast, MAX_TOASTS, Modality, ToastAction, ToastButton, ToastHost, ToastHostEvent,
-    ToastItem, ToastLevel, is_modal_dialog_open, open_dialog_window,
+    ToastItem, ToastLevel, int_rect, is_modal_dialog_open, open_dialog_window,
 };
 pub use panel::{
     DockPanelEntry, DockPanelMeta, DockPlacement, LayoutKind, LayoutStatus, PanelAction,
@@ -289,14 +291,14 @@ pub use pointer_focus::{
 pub use popup_kit::{
     CalendarDate, MESSAGE_BOX_DETAILS_MAX_HEIGHT_PX, MessageBoxEvent, MessageBoxOutcome,
     MessageBoxSpec, MessageBoxView, MessageChoice, MessageChoiceRole, MessageHost,
-    MessageHostCallback, NoticeSeverity, ask_message, days_in_month, is_leap_year,
-    is_question_open,
+    MessageHostCallback, NoticeSeverity, ask_message, is_question_open,
 };
 pub use popup_window::{
     PopupHold, PopupSide, PopupWindowSpec, close_on_focus_loss, hold_popups_open,
     open_popup_window, popup_window_bounds, resize_popup_window,
 };
 pub use preferences::{DEFAULT_TAB_TEXT_MAX_CHARS, ShellPreferences, effective_tab_text_max_chars};
+pub use program_text::{tr, tr_args, with_i18n};
 pub use projects::{
     OpenProject, ProjectChanged, ProjectValueSource, ProjectValues, ProjectWriteError,
     ProjectsEntity, ProjectsHandle, active_project, active_settings_window, document_project,
@@ -312,11 +314,13 @@ pub use quick_input::{
 };
 pub use run_card::{BackgroundRun, RunCard, run_line};
 pub use save_request::{SaveAnswer, SaveDocument, save_document_then, set_save_document};
+pub use save_tiers::{remember_tier, remembered_tier};
 pub use seams_adapters::{
     EditorFocusEntity, EditorFocusHandle, I18nHandle, InlineOverlayHandle, MediaSessionChanged,
     MediaSessionEntity, MediaSessionHandle, OverlayOcclusionHandle, ProblemsChanged,
     ProblemsEntity, ProblemsHandle, QcMarks, ServiceRegistryGlobal, SettingsHandle,
     SharedSessionHandle, TapTimingOn, TaskPoolGlobal, ToastHandle, VideoRequest, WorkspaceHandle,
+    active_document_id, active_session_entity, post_toast, set_setting,
 };
 pub use search_hits::{SearchHits, SearchHitsGlobal, set_search_hits};
 pub use settings_file_sync::install_settings_file_sync;
@@ -329,8 +333,8 @@ pub use settings_page::{
 pub use shell_windows::{
     ActiveShellWindow, active_shell_window, adopt_window, command_window, is_shell_window_open,
     media_session_in, media_sessions, next_shell_window, note_window_panel, open_shell_windows,
-    other_shell_windows, panel_in, panel_window, register_shell_window, shared_session,
-    shell_window_handle, shell_window_of, window_of_panel,
+    other_shell_windows, panel_in, panel_window, register_shell_window, require_command_window,
+    shared_session, shell_window_handle, shell_window_of, window_of_panel,
 };
 pub use shown_lines::{ShownLines, shown_lines, shown_lines_changed};
 pub use slow_lines::{
@@ -341,17 +345,16 @@ pub use slow_lines::{
 pub use status_actions::StatusAction;
 pub use status_bar::{
     AspectPair, PluginStatusItem, PluginStatusTone, STATUS_BAR_FIELD_COUNT, STATUS_BAR_TOGGLE_ITEM,
-    SourceGeometry, StatusAlignment, StatusBarController, StatusBarField, StatusBarFields,
-    StatusBarHost, StatusBarInputs, StatusSegment, StopPlugin, WorkingPlugin,
-    format_selection_status, hide_status_items, install_status_bar, set_plugin_status_items,
-    set_review_waiting, set_status_text, set_status_text_in, set_working_plugins,
-    show_status_message, show_status_message_in, source_aspect, status_bar_in, status_bars,
-    toggle_status_bar_item_visibility,
+    StatusAlignment, StatusBarController, StatusBarField, StatusBarFields, StatusBarHost,
+    StatusBarInputs, StatusSegment, StopPlugin, WorkingPlugin, format_selection_status,
+    hide_status_items, install_status_bar, set_plugin_status_items, set_review_waiting,
+    set_status_text, set_status_text_in, set_working_plugins, show_status_message,
+    show_status_message_in, status_bar_in, status_bars, toggle_status_bar_item_visibility,
 };
 pub use text_menu::{
     TEXT_MENU_ROW, TextMenu, TextMenuAction, TextMenuCapabilities, TextMenuInput, TextMenuRow,
-    build_text_menu_rows, clipboard_has_text, text_menu_action, text_menu_items, text_menu_spec,
-    with_text_menu,
+    build_text_menu_rows, change_case_submenu, clipboard_has_text, line_breaks_submenu,
+    text_menu_action, text_menu_items, text_menu_spec, with_text_menu,
 };
 pub use theme_bridge::{
     active_theme, builtin_theme_title, colour_to_rgba, ensure_theme_initialized, set_active_theme,
@@ -381,8 +384,8 @@ pub use video_preview::{
 };
 pub use widgets::{
     BODY_TEXT_SIZE, InlineBarParts, InlineBarSeverity, OnBarClose, PushButtonKind, ToolButtonState,
-    dialog_text_size, icon_tool_button, inline_bar, text_tooltip, tool_button_frame,
-    type_role_size,
+    dialog_text_size, icon_tool_button, inline_bar, measured, record_bounds, text_tooltip,
+    tool_button_frame, type_role_size,
 };
 pub use window_frame::{
     Desktop, DesktopEnvironment, FrameMode, classify_desktop, current_desktop, frame_mode,

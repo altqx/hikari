@@ -424,21 +424,9 @@ mod playing {
             PixelFormat::P010 => (true, 6, true),
             other => panic!("unexpected layout {other:?}"),
         };
-        let memory = |plane: usize| match &frame.storage {
-            FrameStorage::Lent(lent) => {
-                let picture: &HeapPicture = lent.as_any().downcast_ref().expect("our memory");
-                let (bytes, stride) = &picture.0[plane];
-                (&bytes[..], *stride)
-            }
-            _ => {
-                let cpu = frame.as_cpu_planes().expect("cpu planes");
-                let plane = cpu.planes[plane].as_ref().expect("plane");
-                (&plane.bytes[..], plane.stride)
-            }
-        };
         let (width, height) = (frame.width as usize, frame.height as usize);
         let read = |plane: usize, row: usize, rows: usize| -> Vec<u16> {
-            let (bytes, stride) = memory(plane);
+            let (bytes, stride) = plane_slice(frame, plane);
             let row_bytes = row * if wide { 2 } else { 1 };
             (0..rows)
                 .flat_map(|y| {
@@ -560,29 +548,16 @@ mod playing {
             let mut frame_sq = 0u64;
             let mut count = 0u64;
             for (a_row, e_row) in actual.zip(expected) {
-                if step == 1 {
-                    assert_eq!(a_row.len(), e_row.len());
-                    for (&a, &b) in a_row.iter().zip(e_row) {
-                        let d = a.abs_diff(b);
-                        self.max_abs_diff = self.max_abs_diff.max(u16::from(d));
-                        self.sum_abs_diff += u64::from(d);
-                        let sq = u64::from(d) * u64::from(d);
-                        self.sum_sq_diff += sq;
-                        frame_sq += sq;
-                    }
-                    count += a_row.len() as u64;
-                } else {
-                    assert_eq!(a_row.len(), e_row.len() * step);
-                    for (&a, &b) in a_row.iter().skip(offset).step_by(step).zip(e_row) {
-                        let d = a.abs_diff(b);
-                        self.max_abs_diff = self.max_abs_diff.max(u16::from(d));
-                        self.sum_abs_diff += u64::from(d);
-                        let sq = u64::from(d) * u64::from(d);
-                        self.sum_sq_diff += sq;
-                        frame_sq += sq;
-                    }
-                    count += e_row.len() as u64;
+                assert_eq!(a_row.len(), e_row.len() * step);
+                for (&a, &b) in a_row.iter().skip(offset).step_by(step).zip(e_row) {
+                    let d = a.abs_diff(b);
+                    self.max_abs_diff = self.max_abs_diff.max(u16::from(d));
+                    self.sum_abs_diff += u64::from(d);
+                    let sq = u64::from(d) * u64::from(d);
+                    self.sum_sq_diff += sq;
+                    frame_sq += sq;
                 }
+                count += e_row.len() as u64;
             }
             self.samples += count;
             let psnr = if frame_sq == 0 {
@@ -1059,23 +1034,6 @@ mod playing {
         }
     }
 
-    struct HungDriver(mpsc::Receiver<()>);
-
-    impl PictureSource for HungDriver {
-        fn seek(&mut self, _pts: i64) -> Result<(), MediaError> {
-            Ok(())
-        }
-
-        fn next_picture(&mut self) -> Result<Option<Picture>, MediaError> {
-            let _ = self.0.recv();
-            Ok(None)
-        }
-
-        fn copy_picture(&mut self, _planes: &mut [(&mut [u8], usize)]) -> Result<(), MediaError> {
-            Ok(())
-        }
-    }
-
     #[test]
     fn a_driver_that_never_answers_is_given_up() {
         let (_release, hung) = mpsc::channel();
@@ -1086,7 +1044,7 @@ mod playing {
             catch_up: Duration::from_secs(60),
         };
         let mut ahead = DecodeAhead::start(Arc::new(stamps), (320, 180), limits, None, move || {
-            Ok(HungDriver(hung))
+            Ok(DriverOutcome::Hang(hung))
         });
         let answer = ahead.take_waiting(0, |bytes| vec![0; bytes]);
         assert!(
@@ -1316,7 +1274,7 @@ mod playing {
                 (16, 16),
                 limits,
                 None,
-                move || Ok(HungDriver(rx)),
+                move || Ok(DriverOutcome::Hang(rx)),
             ))
         };
 

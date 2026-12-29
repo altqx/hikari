@@ -1,16 +1,17 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::ops::Range;
 use std::sync::Arc;
 
+use hikari_ass::clipboard_rows::{Dialogue, get_raw, set_raw, to_line};
 use hikari_document::{Command, DocumentId, DocumentSession, SubtitleDocument};
 use hikari_seams::{CompiledRegex, RegexEngine, RegexMatchError};
-use hikari_subtitle::{Line, LineId, LineVisibility, LockReason, Record, SectionKind, SharedLine};
+use hikari_subtitle::{
+    GroupMarker, Line, LineId, LineVisibility, LockReason, Record, SectionKind, SharedLine,
+    SubtitleFormat,
+};
 
 use crate::case_fold::fold_char;
-use crate::raw_dialogue::{
-    COLUMN_ACTOR, COLUMN_EFFECT, COLUMN_STYLE, COLUMN_TEXT, RawDialogueFields, raw_dialogue_fields,
-    raw_dialogue_with_field,
-};
 use crate::select_lines::add_recent_selection;
 use crate::wx_regex::{
     compile_wx_regex, utf8_to_utf16_units, utf16_units_to_utf8, wx_replacement_for,
@@ -325,30 +326,43 @@ pub trait FindReplaceHost {
     fn recent_added(&mut self, _settings: &FindReplaceSettings) {}
     fn show_line(
         &mut self,
-        document: DocumentId,
-        line: LineId,
-        keep_selection: bool,
-        role: i32,
-        start: usize,
-        end: usize,
-    );
+        _document: DocumentId,
+        _line: LineId,
+        _keep_selection: bool,
+        _role: i32,
+        _start: usize,
+        _end: usize,
+    ) {
+    }
     fn changed(&mut self, _document: DocumentId) {}
     fn finished(&mut self) {}
 
     fn list_files(
         &mut self,
-        folder: &[u8],
-        filter: &[u8],
-        subfolders: bool,
-        hidden: bool,
-    ) -> Option<Vec<Vec<u8>>>;
-    fn read_file(&mut self, path: &[u8]) -> Option<Vec<u16>>;
-    fn file_exists(&mut self, path: &[u8]) -> bool;
-    fn backup_file(&mut self, path: &[u8]) -> bool;
-    fn write_file(&mut self, path: &[u8], text: &[u16]) -> FileWrite;
+        _folder: &[u8],
+        _filter: &[u8],
+        _subfolders: bool,
+        _hidden: bool,
+    ) -> Option<Vec<Vec<u8>>> {
+        None
+    }
+    fn read_file(&mut self, _path: &[u8]) -> Option<Vec<u16>> {
+        None
+    }
+    fn file_exists(&mut self, _path: &[u8]) -> bool {
+        false
+    }
+    fn backup_file(&mut self, _path: &[u8]) -> bool {
+        false
+    }
+    fn write_file(&mut self, _path: &[u8], _text: &[u16]) -> FileWrite {
+        FileWrite::Failed
+    }
 
     /// Whether `path` holds bytes that reading it as text and writing it back would change.
-    fn rewriting_damages(&mut self, path: &[u8]) -> bool;
+    fn rewriting_damages(&mut self, _path: &[u8]) -> bool {
+        false
+    }
 
     /// The Document a tab would show for `path`, a file whose text isn't its Lines' text.
     fn read_native(&mut self, _path: &[u8]) -> Option<DocumentSession> {
@@ -360,7 +374,9 @@ pub trait FindReplaceHost {
 
     /// Opens `path` as a tab. Returning `Some(id)` completes synchronously; returning `None`
     /// leaves [`FindReplace::busy`] true until [`FindReplace::complete_open_file`] is called.
-    fn open_file(&mut self, path: &[u8]) -> Option<Option<DocumentId>>;
+    fn open_file(&mut self, _path: &[u8]) -> Option<Option<DocumentId>> {
+        None
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -519,32 +535,66 @@ const NATIVE: &str = "hss";
 const FIELD_ARROW: &[u8] = b"  ->  ";
 
 fn extension_lower(path: &[u8]) -> String {
-    let s = String::from_utf8_lossy(path);
-    let ext = match s.rfind('.') {
-        Some(dot) => &s[dot + 1..],
-        None => &s,
-    };
-    ext.chars()
-        .map(|c| {
-            if c.is_ascii_uppercase() {
-                c.to_ascii_lowercase()
-            } else {
-                c
-            }
-        })
-        .collect()
+    String::from_utf8_lossy(path)
+        .rsplit('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase()
 }
 
-fn column_of(field: FindField) -> u32 {
-    match field {
-        FindField::Style => COLUMN_STYLE,
-        FindField::Actor => COLUMN_ACTOR,
-        FindField::Effect => COLUMN_EFFECT,
-        FindField::Text => COLUMN_TEXT,
+fn stacked_actor_markers(mut raw: &[u8], line: &mut Line) -> Vec<u8> {
+    if let Some(rest) = raw.strip_prefix(b"[bookmark]") {
+        line.bookmark = true;
+        raw = rest;
     }
+    if let Some(rest) = raw.strip_prefix(b"[hidden]") {
+        line.visibility = LineVisibility::Hidden;
+        raw = rest;
+    } else if let Some(rest) = raw.strip_prefix(b"[visible]") {
+        line.visibility = LineVisibility::VisibleBlock;
+        raw = rest;
+    }
+    let mut outer_groups = Vec::new();
+    loop {
+        let (marker, rest) = if let Some(rest) = raw.strip_prefix(b"[tree_description]") {
+            (GroupMarker::Description, rest)
+        } else if let Some(rest) = raw.strip_prefix(b"[tree_opened]") {
+            (GroupMarker::Opened, rest)
+        } else if let Some(rest) = raw.strip_prefix(b"[tree_closed]") {
+            (GroupMarker::Closed, rest)
+        } else {
+            break;
+        };
+        raw = rest;
+        if line.group != GroupMarker::None {
+            outer_groups.push(line.group);
+        }
+        line.group = marker;
+    }
+    line.set_outer_groups(outer_groups);
+    raw.to_vec()
 }
 
-fn raw_element(dial: &RawDialogueFields, field: FindField) -> Vec<u16> {
+fn raw_dialogue(raw: &[u8]) -> Dialogue {
+    set_raw(raw, stacked_actor_markers)
+}
+
+fn raw_dialogue_with_field(raw: &[u8], field: FindField, value: Vec<u8>) -> Vec<u8> {
+    let mut dialogue = raw_dialogue(raw);
+    match field {
+        FindField::Style => dialogue.style = value,
+        FindField::Actor => dialogue.actor = value,
+        FindField::Effect => dialogue.effect = value,
+        FindField::Text => dialogue.text = value,
+    }
+    if dialogue.non_dialogue {
+        return [&dialogue.text[..], b"\r\n"].concat();
+    }
+    let line = to_line(&dialogue, SubtitleFormat::Ass);
+    get_raw(dialogue, &line, false)
+}
+
+fn raw_element(dial: &Dialogue, field: FindField) -> Vec<u16> {
     match field {
         FindField::Style => to_u16(&dial.style),
         FindField::Actor => to_u16(&dial.actor),
@@ -683,17 +733,23 @@ struct FilePiece {
 }
 
 impl FilePiece {
-    fn searched_text(
-        &self,
-        dialogue: &RawDialogueFields,
-        field: FindField,
-        kind: FileKind,
-    ) -> Vec<u16> {
+    fn searched_text(&self, dialogue: &Dialogue, field: FindField, kind: FileKind) -> Vec<u16> {
         let text = raw_element(dialogue, field);
         if kind == FileKind::KeepsItsBytes && !self.token.ends_with(&text) {
             return self.token.clone();
         }
         text
+    }
+
+    fn push_unchanged(&self, out: &mut Vec<u16>, kind: FileKind) {
+        if kind == FileKind::Srt {
+            out.extend_from_slice(&self.token);
+            out.extend_from_slice(&self.line_end);
+            out.extend_from_slice(&[b'\r' as u16, b'\n' as u16]);
+        } else {
+            out.extend_from_slice(&self.raw);
+            out.extend_from_slice(&self.line_end);
+        }
     }
 
     fn with_text_in_place(&self, searched: &[u16], value: &[u16]) -> Vec<u16> {
@@ -799,7 +855,7 @@ fn file_pieces(text: &[u16], kind: FileKind) -> Vec<FilePiece> {
 fn changed_piece(
     piece: &FilePiece,
     kind: FileKind,
-    column: u32,
+    field: FindField,
     searched: &[u16],
     value: &[u16],
 ) -> Vec<u16> {
@@ -835,16 +891,49 @@ fn changed_piece(
                     rest.extend_from_slice(&crlf);
                 }
             }
-            let replaced = raw_dialogue_with_field(&to_u8(&rest), column, &to_u8(value));
+            let replaced = raw_dialogue_with_field(&to_u8(&rest), field, to_u8(value));
             kept.extend_from_slice(&to_u16(&replaced));
             return kept;
         }
     }
     to_u16(&raw_dialogue_with_field(
         &to_u8(&piece.token),
-        column,
-        &to_u8(value),
+        field,
+        to_u8(value),
     ))
+}
+
+fn push_cue_number(out: &mut Vec<u16>, row: usize) {
+    out.extend(format!("{}\r\n", row + 1).encode_utf16());
+}
+
+fn push_header(results: &mut Vec<FindResult>, is_first: &mut bool, header: &[u8]) {
+    if std::mem::take(is_first) {
+        results.push(FindResult {
+            header: true,
+            text: to_u16(header),
+            ..FindResult::default()
+        });
+    }
+}
+
+fn push_hits(results: &mut Vec<FindResult>, hit: FindResult, spans: impl Iterator<Item = Span>) {
+    let mut spans = spans.peekable();
+    while let Some(Span { position, length }) = spans.next() {
+        if spans.peek().is_none() {
+            results.push(FindResult {
+                start: position,
+                length,
+                ..hit
+            });
+            return;
+        }
+        results.push(FindResult {
+            start: position,
+            length,
+            ..hit.clone()
+        });
+    }
 }
 
 fn ass_events_start(text: &[u16]) -> Option<usize> {
@@ -1178,6 +1267,20 @@ impl FindReplace {
 
     fn tell(&self, host: &mut dyn FindReplaceHost, question: FindQuestion) {
         let _ = host.ask(question, false);
+    }
+
+    fn tell_replaced(&self, host: &mut dyn FindReplaceHost, total: usize) {
+        self.tell(
+            host,
+            FindQuestion {
+                kind: FindQuestionKind::Message,
+                text: format!("Replaced {total} times.").into_bytes(),
+                argument: total.to_string().into_bytes(),
+                title: b"Find and Replace".to_vec(),
+                info: FindQuestionInfo::Replaced,
+                ..FindQuestion::default()
+            },
+        );
     }
 
     fn compile(&mut self, host: &mut dyn FindReplaceHost, pattern: &[u16]) -> bool {
@@ -1524,10 +1627,7 @@ impl FindReplace {
                     lines == FindLines::All,
                     lines == FindLines::Selected,
                 );
-                self.show_results();
-                let w = self.window.clone();
-                self.add_recent(host, &w);
-                host.finished();
+                self.finish_find_all(host);
             }
             StylesContinuation::FindInAllOpened => {
                 let w = self.window.clone();
@@ -1546,10 +1646,7 @@ impl FindReplace {
                         );
                     }
                 }
-                self.show_results();
-                let w = self.window.clone();
-                self.add_recent(host, &w);
-                host.finished();
+                self.finish_find_all(host);
             }
             StylesContinuation::ReplaceAll { document } => {
                 if cancelled || host.session(document).is_none() {
@@ -1563,21 +1660,7 @@ impl FindReplace {
                     lines == FindLines::All,
                     lines == FindLines::Selected,
                 );
-                let num = total.to_string().into_bytes();
-                let mut msg = b"Replaced ".to_vec();
-                msg.extend_from_slice(&num);
-                msg.extend_from_slice(b" times.");
-                self.tell(
-                    host,
-                    FindQuestion {
-                        kind: FindQuestionKind::Message,
-                        text: msg,
-                        argument: num,
-                        title: b"Find and Replace".to_vec(),
-                        info: FindQuestionInfo::Replaced,
-                        ..FindQuestion::default()
-                    },
-                );
+                self.tell_replaced(host, total);
                 let w = self.window.clone();
                 self.add_recent(host, &w);
                 host.finished();
@@ -1605,21 +1688,7 @@ impl FindReplace {
                         lines == FindLines::Selected,
                     );
                 }
-                let num = total.to_string().into_bytes();
-                let mut msg = b"Replaced ".to_vec();
-                msg.extend_from_slice(&num);
-                msg.extend_from_slice(b" times.");
-                self.tell(
-                    host,
-                    FindQuestion {
-                        kind: FindQuestionKind::Message,
-                        text: msg,
-                        argument: num,
-                        title: b"Find and Replace".to_vec(),
-                        info: FindQuestionInfo::Replaced,
-                        ..FindQuestion::default()
-                    },
-                );
+                self.tell_replaced(host, total);
                 let w = self.window.clone();
                 self.add_recent(host, &w);
                 host.finished();
@@ -2124,6 +2193,13 @@ impl FindReplace {
         self.replace_checked_enabled = true;
     }
 
+    fn finish_find_all(&mut self, host: &mut dyn FindReplaceHost) {
+        self.show_results();
+        let w = self.window.clone();
+        self.add_recent(host, &w);
+        host.finished();
+    }
+
     fn show_results(&mut self) {
         self.results_field = self.field;
         self.results_reg_ex = self.reg_ex;
@@ -2156,15 +2232,7 @@ impl FindReplace {
         header: &[u8],
         tl: bool,
     ) {
-        let lfind = if !self.reg_ex {
-            if self.match_case {
-                self.find_string.clone()
-            } else {
-                fold_case_utf16(&self.find_string)
-            }
-        } else {
-            Vec::new()
-        };
+        let lfind = self.folded(&self.find_string).into_owned();
         let mut logs = Vec::new();
         self.find_in_line_with_logs(
             &mut logs,
@@ -2198,12 +2266,7 @@ impl FindReplace {
         tl: bool,
     ) {
         let mut tab_text_position = 0_usize;
-        let ltext = if !self.reg_ex && !self.match_case {
-            Some(fold_case_utf16(text))
-        } else {
-            None
-        };
-        let search_text: &[u16] = ltext.as_deref().unwrap_or(text);
+        let search_text = self.folded(text);
         loop {
             let (found_position, found_length) = if !(self.start_line || self.end_line)
                 && (self.find_string.is_empty() || text.is_empty())
@@ -2230,7 +2293,7 @@ impl FindReplace {
                         None
                     }
                 } else {
-                    find_u16(search_text, lfind, tab_text_position)
+                    find_u16(&search_text, lfind, tab_text_position)
                 };
                 let Some(pos) = pos else {
                     break;
@@ -2241,14 +2304,7 @@ impl FindReplace {
             if self.only_option && !self.keep_finding(text, found_position) {
                 break;
             }
-            if *is_first {
-                self.results.push(FindResult {
-                    header: true,
-                    text: to_u16(header),
-                    ..FindResult::default()
-                });
-                *is_first = false;
-            }
+            push_header(&mut self.results, is_first, header);
             let mut r = FindResult {
                 start: found_position,
                 length: found_length,
@@ -2304,15 +2360,7 @@ impl FindReplace {
         selected_only: bool,
     ) {
         let header = host.tab_name(document).unwrap_or_default();
-        let lfind = if !self.reg_ex {
-            if self.match_case {
-                self.find_string.clone()
-            } else {
-                fold_case_utf16(&self.find_string)
-            }
-        } else {
-            Vec::new()
-        };
+        let lfind = self.folded(&self.find_string).into_owned();
         let exact_finder = if !self.reg_ex
             && self.match_case
             && !self.find_string.is_empty()
@@ -2366,105 +2414,46 @@ impl FindReplace {
                 {
                     continue;
                 }
+                let hit_in = |text: Vec<u16>| FindResult {
+                    document: Some(document),
+                    key_line: row,
+                    id_line: pos_id + 1,
+                    text,
+                    ..FindResult::default()
+                };
 
                 if let Some(ref finder) = exact_finder
                     && let Some(raw) = self.raw_field_bytes(line, tl)
                 {
-                    let Some(mut found_pos) = finder.find(raw) else {
+                    let Some(first) = finder.find(raw) else {
                         continue;
                     };
                     if !self.only_option && !tl && self.field == FindField::Text && raw.is_ascii() {
-                        let text_u16 = to_u16(raw);
-                        if is_first {
-                            self.results.push(FindResult {
-                                header: true,
-                                text: to_u16(&header),
-                                ..FindResult::default()
-                            });
-                            is_first = false;
-                        }
-                        let needle_len = finder.needle().len();
-                        loop {
-                            let next_from = found_pos + needle_len;
-                            let next_match = if next_from < raw.len() {
-                                finder.find(&raw[next_from..]).map(|rel| next_from + rel)
-                            } else {
-                                None
-                            };
-                            if let Some(next) = next_match {
-                                self.results.push(FindResult {
-                                    start: found_pos,
-                                    length: needle_len,
-                                    document: Some(document),
-                                    key_line: row,
-                                    id_line: pos_id + 1,
-                                    text: text_u16.clone(),
-                                    ..FindResult::default()
-                                });
-                                found_pos = next;
-                            } else {
-                                self.results.push(FindResult {
-                                    start: found_pos,
-                                    length: needle_len,
-                                    document: Some(document),
-                                    key_line: row,
-                                    id_line: pos_id + 1,
-                                    text: text_u16,
-                                    ..FindResult::default()
-                                });
-                                break;
-                            }
-                        }
+                        let length = finder.needle().len();
+                        let hits = std::iter::successors(Some(first), |at| {
+                            let from = at + length;
+                            finder.find(&raw[from..]).map(|rel| from + rel)
+                        })
+                        .map(|position| Span { position, length });
+                        push_header(&mut self.results, &mut is_first, &header);
+                        push_hits(&mut self.results, hit_in(to_u16(raw)), hits);
                         continue;
                     }
                 } else if let Some(ref needle) = ascii_ci_needle
                     && let Some(raw) = self.raw_field_bytes(line, tl)
                     && raw.is_ascii()
                 {
-                    let Some(mut found_pos) = find_bytes_ascii_ci(raw, needle, 0) else {
+                    let Some(first) = find_bytes_ascii_ci(raw, needle, 0) else {
                         continue;
                     };
                     if !self.only_option && !tl && self.field == FindField::Text {
-                        let text_u16 = to_u16(raw);
-                        if is_first {
-                            self.results.push(FindResult {
-                                header: true,
-                                text: to_u16(&header),
-                                ..FindResult::default()
-                            });
-                            is_first = false;
-                        }
-                        loop {
-                            let next_from = found_pos + needle.len();
-                            let next_match = if next_from < raw.len() {
-                                find_bytes_ascii_ci(raw, needle, next_from)
-                            } else {
-                                None
-                            };
-                            if let Some(next) = next_match {
-                                self.results.push(FindResult {
-                                    start: found_pos,
-                                    length: needle.len(),
-                                    document: Some(document),
-                                    key_line: row,
-                                    id_line: pos_id + 1,
-                                    text: text_u16.clone(),
-                                    ..FindResult::default()
-                                });
-                                found_pos = next;
-                            } else {
-                                self.results.push(FindResult {
-                                    start: found_pos,
-                                    length: needle.len(),
-                                    document: Some(document),
-                                    key_line: row,
-                                    id_line: pos_id + 1,
-                                    text: text_u16,
-                                    ..FindResult::default()
-                                });
-                                break;
-                            }
-                        }
+                        let length = needle.len();
+                        let hits = std::iter::successors(Some(first), |at| {
+                            find_bytes_ascii_ci(raw, needle, at + length)
+                        })
+                        .map(|position| Span { position, length });
+                        push_header(&mut self.results, &mut is_first, &header);
+                        push_hits(&mut self.results, hit_in(to_u16(raw)), hits);
                         continue;
                     }
                 } else if self.reg_ex
@@ -2485,72 +2474,42 @@ impl FindReplace {
                         Ok(Some(first_match))
                             if !self.only_option && !tl && self.field == FindField::Text =>
                         {
-                            let text_u16: Vec<u16> = s.encode_utf16().collect();
-                            if is_first {
-                                self.results.push(FindResult {
-                                    header: true,
-                                    text: to_u16(&header),
-                                    ..FindResult::default()
-                                });
-                                is_first = false;
-                            }
-                            let mut byte_start = first_match.range.start;
-                            let mut byte_end = first_match.range.end;
-                            loop {
-                                let start_u16 = utf8_to_utf16_units(s, byte_start);
-                                let end_u16 = utf8_to_utf16_units(s, byte_end);
-                                let next_hit = if self.start_line {
-                                    None
-                                } else {
-                                    let matched_nothing = byte_end == byte_start;
-                                    let next_byte = if matched_nothing {
-                                        let next = s[byte_start..].chars().next();
-                                        byte_start + next.map_or(1, char::len_utf8)
-                                    } else {
-                                        byte_end
-                                    };
-                                    if next_byte > s.len()
-                                        || (!matched_nothing && next_byte == s.len())
-                                    {
-                                        None
-                                    } else {
-                                        match re.find_at(s, next_byte) {
-                                            Ok(Some(m)) => Some((m.range.start, m.range.end)),
-                                            Ok(None) => None,
-                                            Err(err) => {
-                                                if !self.quiet {
-                                                    error_logs.push(match_error_log(&err));
-                                                }
-                                                None
-                                            }
-                                        }
-                                    }
-                                };
-                                if let Some((ns, ne)) = next_hit {
-                                    self.results.push(FindResult {
-                                        start: start_u16,
-                                        length: end_u16.saturating_sub(start_u16),
-                                        document: Some(document),
-                                        key_line: row,
-                                        id_line: pos_id + 1,
-                                        text: text_u16.clone(),
-                                        ..FindResult::default()
-                                    });
-                                    byte_start = ns;
-                                    byte_end = ne;
-                                } else {
-                                    self.results.push(FindResult {
-                                        start: start_u16,
-                                        length: end_u16.saturating_sub(start_u16),
-                                        document: Some(document),
-                                        key_line: row,
-                                        id_line: pos_id + 1,
-                                        text: text_u16,
-                                        ..FindResult::default()
-                                    });
-                                    break;
+                            let next_hit = |found: &Range<usize>| {
+                                if self.start_line {
+                                    return None;
                                 }
-                            }
+                                let next_byte = if found.is_empty() {
+                                    let next = s[found.start..].chars().next();
+                                    found.start + next.map_or(1, char::len_utf8)
+                                } else {
+                                    found.end
+                                };
+                                if next_byte > s.len()
+                                    || (!found.is_empty() && next_byte == s.len())
+                                {
+                                    return None;
+                                }
+                                match re.find_at(s, next_byte) {
+                                    Ok(found) => found.map(|found| found.range),
+                                    Err(err) => {
+                                        if !self.quiet {
+                                            error_logs.push(match_error_log(&err));
+                                        }
+                                        None
+                                    }
+                                }
+                            };
+                            let hits = std::iter::successors(Some(first_match.range), next_hit)
+                                .map(|found| {
+                                    let position = utf8_to_utf16_units(s, found.start);
+                                    let end = utf8_to_utf16_units(s, found.end);
+                                    Span {
+                                        position,
+                                        length: end.saturating_sub(position),
+                                    }
+                                });
+                            push_header(&mut self.results, &mut is_first, &header);
+                            push_hits(&mut self.results, hit_in(s.encode_utf16().collect()), hits);
                             continue;
                         }
                         Ok(Some(_)) => {}
@@ -2642,16 +2601,8 @@ impl FindReplace {
             return self.replace_regex_in_line(host, text);
         }
         if self.start_line || self.end_line {
-            let ltext = if self.match_case {
-                text.clone()
-            } else {
-                fold_case_utf16(text)
-            };
-            let lfind = if self.match_case {
-                self.find_string.clone()
-            } else {
-                fold_case_utf16(&self.find_string)
-            };
+            let ltext = self.folded(text).into_owned();
+            let lfind = self.folded(&self.find_string);
             let starts_tag_block = ltext.starts_with(&[b'{' as u16]);
             let ends_tag_block = ltext.ends_with(&[b'}' as u16]);
             if self.start_line
@@ -2681,16 +2632,8 @@ impl FindReplace {
         }
 
         let mut linereps = 0_usize;
-        let lfind = if self.match_case {
-            self.find_string.clone()
-        } else {
-            fold_case_utf16(&self.find_string)
-        };
-        let ltext = if self.match_case {
-            text.clone()
-        } else {
-            fold_case_utf16(text)
-        };
+        let lfind = self.folded(&self.find_string);
+        let ltext = self.folded(text).into_owned();
         let mut newpos = 0_usize;
         let flen = lfind.len();
         let mut reps_diff = 0_isize;
@@ -3150,21 +3093,7 @@ impl FindReplace {
             replacements += self.find_replace_in_file(host, path, find);
         }
         if !find && replacements > 0 {
-            let num = replacements.to_string().into_bytes();
-            let mut msg = b"Replaced ".to_vec();
-            msg.extend_from_slice(&num);
-            msg.extend_from_slice(b" times.");
-            self.tell(
-                host,
-                FindQuestion {
-                    kind: FindQuestionKind::Message,
-                    text: msg,
-                    argument: num,
-                    title: b"Find and Replace".to_vec(),
-                    info: FindQuestionInfo::Replaced,
-                    ..FindQuestion::default()
-                },
-            );
+            self.tell_replaced(host, replacements);
         } else if find {
             self.show_results();
         }
@@ -3199,7 +3128,6 @@ impl FindReplace {
         let is_ass = kind == FileKind::Ass;
         let mut tl_mode_style = Vec::new();
         let mut has_tl_mode = false;
-        let crlf = [b'\r' as u16, b'\n' as u16];
         if is_ass {
             let tl_key = to_u16(b"TLMode Style:");
             if let Some(tl) = find_u16(&subs_text, &tl_key, 0) {
@@ -3218,7 +3146,6 @@ impl FindReplace {
         }
         let mut is_first = true;
         let mut file_replacements = 0_usize;
-        let column = column_of(self.field);
         for piece in file_pieces(&subs_text, kind) {
             if piece.blank {
                 if !find {
@@ -3226,7 +3153,7 @@ impl FindReplace {
                 }
                 continue;
             }
-            let dial = raw_dialogue_fields(&to_u8(&piece.token));
+            let dial = raw_dialogue(&to_u8(&piece.token));
             let searched = piece.searched_text(&dial, self.field, kind);
             let mut dialtxt = searched.clone();
             let style_u16 = to_u16(&dial.style);
@@ -3268,21 +3195,15 @@ impl FindReplace {
             } else {
                 let reps = self.replace_in_line(host, &mut dialtxt);
                 if is_srt {
-                    replaced_text
-                        .extend_from_slice(&to_u16((tab_line_position + 1).to_string().as_bytes()));
-                    replaced_text.extend_from_slice(&crlf);
+                    push_cue_number(&mut replaced_text, tab_line_position);
                 }
                 if reps > 0 {
                     replaced_text.extend_from_slice(&changed_piece(
-                        &piece, kind, column, &searched, &dialtxt,
+                        &piece, kind, self.field, &searched, &dialtxt,
                     ));
                     file_replacements += reps;
                 } else {
-                    replaced_text.extend_from_slice(if is_srt { &piece.token } else { &piece.raw });
-                    replaced_text.extend_from_slice(&piece.line_end);
-                    if is_srt {
-                        replaced_text.extend_from_slice(&crlf);
-                    }
+                    piece.push_unchanged(&mut replaced_text, kind);
                 }
             }
             if !is_ass || !has_tl_mode || style_u16 != tl_mode_style {
@@ -3544,45 +3465,30 @@ impl FindReplace {
             replaced_text = crlf_u16(&subs_text[..events]);
             subs_text = subs_text[events..].to_vec();
         }
-        let crlf = [b'\r' as u16, b'\n' as u16];
         let mut num_of_result = 0_usize;
         let mut num_of_changes = 0_usize;
         let mut line_num = 0_usize;
-        let column = column_of(self.field);
         for piece in file_pieces(&subs_text, kind) {
             if piece.blank {
                 replaced_text.extend_from_slice(&piece.line_end);
                 continue;
             }
+            if is_srt {
+                push_cue_number(&mut replaced_text, line_num);
+            }
             if num_of_result >= results.len() || results[num_of_result].key_line != line_num {
-                if is_srt {
-                    replaced_text.extend_from_slice(&to_u16((line_num + 1).to_string().as_bytes()));
-                    replaced_text.extend_from_slice(&crlf);
-                }
-                replaced_text.extend_from_slice(if is_srt { &piece.token } else { &piece.raw });
-                replaced_text.extend_from_slice(&piece.line_end);
-                if is_srt {
-                    replaced_text.extend_from_slice(&crlf);
-                }
+                piece.push_unchanged(&mut replaced_text, kind);
                 line_num += 1;
                 continue;
             }
-            let dial = raw_dialogue_fields(&to_u8(&piece.token));
+            let dial = raw_dialogue(&to_u8(&piece.token));
             let searched = piece.searched_text(&dial, self.field, kind);
             let mut dialtxt = searched.clone();
             let mut replacement_diff = 0_isize;
             let seek = &results[num_of_result];
             if !self.still_in_line(seek, &dialtxt) {
                 log_line_edited(host, seek.id_line);
-                if is_srt {
-                    replaced_text.extend_from_slice(&to_u16((line_num + 1).to_string().as_bytes()));
-                    replaced_text.extend_from_slice(&crlf);
-                }
-                replaced_text.extend_from_slice(if is_srt { &piece.token } else { &piece.raw });
-                replaced_text.extend_from_slice(&piece.line_end);
-                if is_srt {
-                    replaced_text.extend_from_slice(&crlf);
-                }
+                piece.push_unchanged(&mut replaced_text, kind);
                 while num_of_result < results.len() && results[num_of_result].key_line == line_num {
                     num_of_result += 1;
                 }
@@ -3595,12 +3501,9 @@ impl FindReplace {
                     self.replace_checked_line(host, &mut dialtxt, cur, &mut replacement_diff);
                 num_of_result += 1;
             }
-            if is_srt {
-                replaced_text.extend_from_slice(&to_u16((line_num + 1).to_string().as_bytes()));
-                replaced_text.extend_from_slice(&crlf);
-            }
-            replaced_text
-                .extend_from_slice(&changed_piece(&piece, kind, column, &searched, &dialtxt));
+            replaced_text.extend_from_slice(&changed_piece(
+                &piece, kind, self.field, &searched, &dialtxt,
+            ));
             line_num += 1;
         }
         if num_of_changes == 0 {
@@ -3851,12 +3754,11 @@ mod fast_path_tests {
     use hikari_seams::{
         CompiledRegex, RegexCompileError, RegexEngine, RegexFlags, RegexMatch, RegexMatchError,
     };
-    use hikari_subtitle::LineId;
     use regex::RegexBuilder;
 
     use super::{
-        FileWrite, FindAnswer, FindField, FindInText, FindMatchAt, FindQuestion, FindReplace,
-        FindReplaceHost, FindReplaceSettings, fold_case_utf16,
+        FindAnswer, FindField, FindInText, FindMatchAt, FindQuestion, FindReplace, FindReplaceHost,
+        FindReplaceSettings, fold_case_utf16,
     };
 
     struct MiniRegex;
@@ -3932,28 +3834,6 @@ mod fast_path_tests {
         }
         fn ask(&mut self, _q: FindQuestion, expects_answer: bool) -> Option<FindAnswer> {
             expects_answer.then_some(FindAnswer::Ok)
-        }
-        fn show_line(&mut self, _: DocumentId, _: LineId, _: bool, _: i32, _: usize, _: usize) {}
-        fn list_files(&mut self, _: &[u8], _: &[u8], _: bool, _: bool) -> Option<Vec<Vec<u8>>> {
-            None
-        }
-        fn read_file(&mut self, _: &[u8]) -> Option<Vec<u16>> {
-            None
-        }
-        fn file_exists(&mut self, _: &[u8]) -> bool {
-            false
-        }
-        fn backup_file(&mut self, _: &[u8]) -> bool {
-            false
-        }
-        fn write_file(&mut self, _: &[u8], _: &[u16]) -> FileWrite {
-            FileWrite::Failed
-        }
-        fn rewriting_damages(&mut self, _: &[u8]) -> bool {
-            false
-        }
-        fn open_file(&mut self, _: &[u8]) -> Option<Option<DocumentId>> {
-            None
         }
     }
 

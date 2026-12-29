@@ -27,21 +27,5 @@
 	POSSIBILITY OF SUCH DAMAGE.
 	]]
 
-	util = require 'aegisub.util'
+	include("utils-auto4.lua")
 	require 'effector-auto4-lazy' ()
-	
-	table.copy = util.copy
-	copy_line = util.copy
-	table.copy_deep = util.deep_copy
-	ass_color = util.ass_color
-	ass_alpha = util.ass_alpha
-	ass_style_color = util.ass_style_color
-	extract_color = util.extract_color
-	alpha_from_style = util.alpha_from_style
-	color_from_style = util.color_from_style
-	HSV_to_RGB = util.HSV_to_RGB
-	HSL_to_RGB = util.HSL_to_RGB
-	clamp = util.clamp
-	string.headtail = util.headtail
-	string.trim = util.trim
-	string.words = util.words

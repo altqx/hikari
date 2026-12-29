@@ -7,6 +7,7 @@ use gpui::{
     ImageSource, IntoElement, Pixels, Point, Render, RenderImage, Rgba, SharedString, Stateful,
     Subscription, Window, canvas, div, img, point, prelude::*, px,
 };
+pub(crate) use hikari_shell::i18n_layout::column;
 use hikari_shell::{
     ContextMenuEvent, ContextMenuSpec, LayoutDirection, LocaleDirectionExt as _, active_theme,
     colour_to_rgba, context_menu_for, program_direction, show_context_menu, type_role_size,
@@ -62,15 +63,6 @@ impl Palette {
 
 pub(crate) fn row(gap: f32, dir: LayoutDirection) -> Div {
     div().flex().flex_row_for(dir).items_center().gap(px(gap))
-}
-
-/// Children keep their own width and stand where a line starts.
-pub(crate) fn column(gap: f32, dir: LayoutDirection) -> Div {
-    let column = div().flex().flex_col().gap(px(gap)).text_align_for(dir);
-    match dir {
-        LayoutDirection::Ltr => column.items_start(),
-        LayoutDirection::Rtl => column.items_end(),
-    }
 }
 
 pub(crate) struct Tip {

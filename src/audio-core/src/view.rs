@@ -1,3 +1,5 @@
+use crate::timing::legacy_key_from_position_or_none;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Scrollbar {
     pub position: i32,
@@ -350,35 +352,20 @@ pub fn legacy_key_from_position(lines: &[AudioLineSpan], position: i32, delta: i
     if position > count {
         return 0;
     }
-    let mut visible_lines = 0;
+    if delta == 0 || (delta < 0 && position <= 0) {
+        return position;
+    }
+    let found = legacy_key_from_position_or_none(lines, position, delta);
+    if found >= 0 {
+        return found;
+    }
     if delta > 0 {
-        for i in (position + 1).max(0)..count {
-            if lines[i as usize].visible {
-                visible_lines += 1;
-            }
-            if delta == visible_lines {
-                return i;
-            }
-        }
         return legacy_key_from_position(lines, count, -1);
     }
-    if delta < 0 && position > 0 {
-        for i in (0..position.min(count)).rev() {
-            if lines[i as usize].visible {
-                visible_lines -= 1;
-            }
-            if delta == visible_lines {
-                return i;
-            }
-        }
-        for (i, line) in lines.iter().enumerate() {
-            if line.visible {
-                return i as i32;
-            }
-        }
-        return -1;
-    }
-    position
+    lines
+        .iter()
+        .position(|line| line.visible)
+        .map_or(-1, |i| i as i32)
 }
 
 pub fn legacy_inactive_lines(mode: i32, lines: &[AudioLineSpan], active: i32) -> Vec<(i32, i32)> {
@@ -429,17 +416,18 @@ pub fn line_selection_with_duration(
 }
 
 #[cfg(test)]
+pub(crate) fn minute_view(scrollbar_thickness: i32) -> AudioView {
+    let mut view = AudioView::new();
+    view.set_samples_percent(50, false, 0.5, scrollbar_thickness);
+    view.set_source(48_000, 48_000 * 60);
+    view.resize(1000, 150, 22, 16);
+    view
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::pcm::audio_scale_from_slider;
-
-    fn minute_view() -> AudioView {
-        let mut view = AudioView::new();
-        view.set_samples_percent(50, false, 0.5, 0);
-        view.set_source(48_000, 48_000 * 60);
-        view.resize(1000, 150, 22, 16);
-        view
-    }
 
     #[test]
     fn samples_per_column_at_known_zooms() {
@@ -460,7 +448,7 @@ mod tests {
 
     #[test]
     fn time_and_column_conversions() {
-        let view = minute_view();
+        let view = minute_view(0);
         assert_eq!(view.width(), 1000);
         assert_eq!(view.height(), 128);
         assert_eq!(view.samples(), 1440);
@@ -472,7 +460,7 @@ mod tests {
 
     #[test]
     fn follows_the_active_line() {
-        let mut view = minute_view();
+        let mut view = minute_view(0);
         view.make_visible(30_000, 32_000, false, false, 16);
         assert_eq!(view.position(), 950);
         assert_eq!(view.position_sample(), 950 * 1440);
@@ -521,7 +509,7 @@ mod tests {
 
     #[test]
     fn keeps_following_the_height_after_a_square_canvas() {
-        let mut view = minute_view();
+        let mut view = minute_view(0);
         view.resize(400, 422, 22, 16);
         view.resize(400, 300, 22, 16);
         assert_eq!(view.height(), 278);
@@ -542,7 +530,7 @@ mod tests {
 
     #[test]
     fn centres_on_a_time() {
-        let mut view = minute_view();
+        let mut view = minute_view(0);
         view.centre_on(30_000, 16);
         assert!((view.x_at_ms(30_000) - view.width() as f32 / 2.0).abs() <= 1.0);
         view.centre_on(100, 16);

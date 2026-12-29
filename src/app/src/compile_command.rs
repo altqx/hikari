@@ -296,16 +296,40 @@ struct CompiledOk {
 }
 
 enum CompileError {
-    OverItsSource,
-    OutputNamedHss,
-    NotWritten,
     Problems {
         problems: Vec<Problem>,
         source: Vec<u8>,
     },
+    File(FileError),
+}
+
+enum FileError {
+    OverItsSource,
+    OutputNamedHss,
+    NotWritten,
     ReadOnly(Vec<ReadOnlyReason>),
     ExportRefused(String),
     Unreadable,
+}
+
+impl From<FileError> for CompileError {
+    fn from(error: FileError) -> Self {
+        Self::File(error)
+    }
+}
+
+impl FileError {
+    fn text(&self, cx: &App) -> String {
+        let key = match self {
+            Self::OverItsSource => "hss-compile-over-its-source",
+            Self::OutputNamedHss => "export-is-named-hss",
+            Self::NotWritten => "hss-compile-not-written",
+            Self::ReadOnly(reasons) => return read_only_text(reasons, cx).to_string(),
+            Self::ExportRefused(reason) => return refusal_text(reason, cx),
+            Self::Unreadable => "hss-problem-unreadable",
+        };
+        tr(cx, key).to_string()
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -443,7 +467,7 @@ impl Wanted {
     fn execute(&self, cx: &App) -> Result<CompiledOk, CompileError> {
         let output = SaveTarget::of(&self.output);
         if output == SaveTarget::of(&self.input) {
-            return Err(CompileError::OverItsSource);
+            return Err(FileError::OverItsSource.into());
         }
         let is_hss = |file: &Path| {
             let ending = file.extension();
@@ -451,7 +475,7 @@ impl Wanted {
         };
         let real = fs::canonicalize(&self.output);
         if is_hss(&self.output) || real.is_ok_and(|file| is_hss(&file)) {
-            return Err(CompileError::OutputNamedHss);
+            return Err(FileError::OutputNamedHss.into());
         }
 
         let target = match self.format {
@@ -495,17 +519,16 @@ impl Wanted {
                     source: source.clone(),
                 }
             }
-            CompileFailure::Refused { reasons, .. } => CompileError::ReadOnly(reasons),
-            CompileFailure::ExportRefused(reason) => CompileError::ExportRefused(reason),
+            CompileFailure::Refused { reasons, .. } => FileError::ReadOnly(reasons).into(),
+            CompileFailure::ExportRefused(reason) => FileError::ExportRefused(reason).into(),
             CompileFailure::Unreadable(_)
             | CompileFailure::NotHss
-            | CompileFailure::NotSaveable(_) => CompileError::Unreadable,
+            | CompileFailure::NotSaveable(_) => FileError::Unreadable.into(),
         })?;
         if (compiled.parts.iter()).any(|part| SaveTarget::of(part) == output) {
-            return Err(CompileError::OverItsSource);
+            return Err(FileError::OverItsSource.into());
         }
-        self.replace(&compiled.bytes)
-            .ok_or(CompileError::NotWritten)?;
+        self.replace(&compiled.bytes).ok_or(FileError::NotWritten)?;
         let mut warnings = compiled.warnings;
         warnings.extend(font_problems);
         warnings.extend(generators.font_problems(&self.input, &source));
@@ -524,59 +547,46 @@ impl Wanted {
     }
 
     fn format_error_messages(&self, error: &CompileError, english: bool, cx: &App) -> Vec<String> {
-        let of_file = |file: &Path, why: String| vec![format!("{}: {why}", file.display())];
         match error {
-            CompileError::OverItsSource => of_file(
-                &self.output,
-                if english {
-                    "Output path matches a source file of this .hss; nothing written. Choose another name."
-                        .to_owned()
-                } else {
-                    tr(cx, "hss-compile-over-its-source").to_string()
-                },
-            ),
-            CompileError::OutputNamedHss => of_file(
-                &self.output,
-                if english {
-                    "Exported files can't use the .hss extension. Choose another name.".to_owned()
-                } else {
-                    tr(cx, "export-is-named-hss").to_string()
-                },
-            ),
-            CompileError::NotWritten => of_file(
-                &self.output,
-                if english {
-                    "Couldn't write file. Any existing file is unchanged.".to_owned()
-                } else {
-                    tr(cx, "hss-compile-not-written").to_string()
-                },
-            ),
             CompileError::Problems { problems, source } => {
                 self.format_problem_messages(problems, source, english, cx)
             }
-            CompileError::ReadOnly(reasons) => of_file(
-                &self.input,
-                if english {
-                    english_read_only(&self.input, reasons)
-                } else {
-                    read_only_text(reasons, cx).to_string()
-                },
+            CompileError::File(error) => {
+                let (file, _, in_english) = self.describe_file_error(error);
+                let why = if english { in_english } else { error.text(cx) };
+                vec![format!("{}: {why}", file.display())]
+            }
+        }
+    }
+
+    fn describe_file_error(&self, error: &FileError) -> (&Path, &'static str, String) {
+        match error {
+            FileError::OverItsSource => (
+                &self.output,
+                "output_overwrites_source",
+                "Output path matches a source file of this .hss; nothing written. Choose another name."
+                    .to_owned(),
             ),
-            CompileError::ExportRefused(reason) => of_file(
-                &self.input,
-                if english {
-                    reason.clone()
-                } else {
-                    refusal_text(reason, cx)
-                },
+            FileError::OutputNamedHss => (
+                &self.output,
+                "output_named_hss",
+                "Exported files can't use the .hss extension. Choose another name.".to_owned(),
             ),
-            CompileError::Unreadable => of_file(
+            FileError::NotWritten => (
+                &self.output,
+                "write_failed",
+                "Couldn't write file. Any existing file is unchanged.".to_owned(),
+            ),
+            FileError::ReadOnly(reasons) => (
                 &self.input,
-                if english {
-                    "This file can't be read.".to_owned()
-                } else {
-                    tr(cx, "hss-problem-unreadable").to_string()
-                },
+                "cannot_compile",
+                english_read_only(&self.input, reasons),
+            ),
+            FileError::ExportRefused(reason) => (&self.input, "export_refused", reason.clone()),
+            FileError::Unreadable => (
+                &self.input,
+                "unreadable",
+                "This file can't be read.".to_owned(),
             ),
         }
     }
@@ -637,35 +647,7 @@ impl Wanted {
     }
 
     fn error_diagnostics_json(&self, error: &CompileError) -> Vec<DiagnosticJson> {
-        let single = |file: &Path, code: &'static str, message: String| {
-            vec![DiagnosticJson {
-                file: file.display().to_string(),
-                line: None,
-                column: None,
-                severity: "error",
-                code,
-                message,
-                excerpt: None,
-                hint: None,
-            }]
-        };
         match error {
-            CompileError::OverItsSource => single(
-                &self.output,
-                "output_overwrites_source",
-                "Output path matches a source file of this .hss; nothing written. Choose another name."
-                    .to_owned(),
-            ),
-            CompileError::OutputNamedHss => single(
-                &self.output,
-                "output_named_hss",
-                "Exported files can't use the .hss extension. Choose another name.".to_owned(),
-            ),
-            CompileError::NotWritten => single(
-                &self.output,
-                "write_failed",
-                "Couldn't write file. Any existing file is unchanged.".to_owned(),
-            ),
             CompileError::Problems { problems, source } => {
                 let extra_sources = load_extra_sources(problems, &[], &self.input);
                 let root_ctx = SyntaxHintContext::new(source);
@@ -679,19 +661,19 @@ impl Wanted {
                     })
                     .collect()
             }
-            CompileError::ReadOnly(reasons) => single(
-                &self.input,
-                "cannot_compile",
-                english_read_only(&self.input, reasons),
-            ),
-            CompileError::ExportRefused(reason) => {
-                single(&self.input, "export_refused", reason.clone())
+            CompileError::File(error) => {
+                let (file, code, message) = self.describe_file_error(error);
+                vec![DiagnosticJson {
+                    file: file.display().to_string(),
+                    line: None,
+                    column: None,
+                    severity: "error",
+                    code,
+                    message,
+                    excerpt: None,
+                    hint: None,
+                }]
             }
-            CompileError::Unreadable => single(
-                &self.input,
-                "unreadable",
-                "This file can't be read.".to_owned(),
-            ),
         }
     }
 

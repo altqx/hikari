@@ -96,10 +96,10 @@ impl Drop for DeleteTokenResponse {
 }
 
 #[derive(Serialize)]
-struct ExchangeRequest<'a> {
-    code: &'a str,
-    code_verifier: &'a str,
-    redirect_port: u16,
+pub(crate) struct ExchangeRequest<'a> {
+    pub(crate) code: &'a str,
+    pub(crate) code_verifier: &'a str,
+    pub(crate) redirect_port: u16,
 }
 
 #[derive(Deserialize)]
@@ -111,8 +111,8 @@ struct ExchangeResponse {
 }
 
 #[derive(Serialize)]
-struct RefreshRequest<'a> {
-    refresh_token: &'a str,
+pub(crate) struct RefreshRequest<'a> {
+    pub(crate) refresh_token: &'a str,
 }
 
 #[derive(Deserialize)]
@@ -230,20 +230,15 @@ impl AccountClient {
         })
         .map_err(|e| AccountError::InvalidResponse(e.to_string()))?;
 
-        let raw = self.send_raw(
-            "POST",
-            "/v1/auth/exchange",
-            &[("Content-Type", "application/json; charset=utf-8")],
-            Some(body),
-            MAX_JSON_RESPONSE_BYTES,
-        )?;
-        if !(200..300).contains(&raw.status) {
-            return Err(parse_error_response(
-                raw.status,
-                raw.etag.as_deref(),
-                &raw.body,
-            ));
-        }
+        let raw = self
+            .send_raw(
+                "POST",
+                "/v1/auth/exchange",
+                &[("Content-Type", "application/json; charset=utf-8")],
+                Some(body),
+                MAX_JSON_RESPONSE_BYTES,
+            )?
+            .into_success()?;
         let resp: ExchangeResponse = serde_json::from_slice(&raw.body)
             .map_err(|e| AccountError::InvalidResponse(format!("invalid exchange JSON: {e}")))?;
         let session = SessionTokens::new(
@@ -282,17 +277,8 @@ impl AccountClient {
                     None,
                     MAX_JSON_RESPONSE_BYTES,
                 )
-                .and_then(|raw| {
-                    if (200..300).contains(&raw.status) {
-                        Ok(())
-                    } else {
-                        Err(parse_error_response(
-                            raw.status,
-                            raw.etag.as_deref(),
-                            &raw.body,
-                        ))
-                    }
-                }),
+                .and_then(RawResponse::into_success)
+                .map(|_| ()),
             None => Ok(()),
         };
         let local_result = {
@@ -385,19 +371,7 @@ impl AccountClient {
         if raw.status == 304 {
             return Ok(ConditionalGet::NotModified);
         }
-        if !(200..300).contains(&raw.status) {
-            return Err(parse_error_response(
-                raw.status,
-                raw.etag.as_deref(),
-                &raw.body,
-            ));
-        }
-        Ok(ConditionalGet::Ok(HttpResource {
-            status: raw.status,
-            etag: raw.etag,
-            version_id: raw.version_id,
-            body: raw.body,
-        }))
+        raw.into_success().map(ConditionalGet::Ok)
     }
 
     /// Authenticated `PUT` enforcing `If-Match` or `If-None-Match: *` optimistic concurrency.
@@ -512,20 +486,8 @@ impl AccountClient {
         body: Option<&[u8]>,
         max_bytes: u64,
     ) -> Result<HttpResource, AccountError> {
-        let raw = self.execute_authed_raw(method, path, headers, body, max_bytes)?;
-        if !(200..300).contains(&raw.status) {
-            return Err(parse_error_response(
-                raw.status,
-                raw.etag.as_deref(),
-                &raw.body,
-            ));
-        }
-        Ok(HttpResource {
-            status: raw.status,
-            etag: raw.etag,
-            version_id: raw.version_id,
-            body: raw.body,
-        })
+        self.execute_authed_raw(method, path, headers, body, max_bytes)?
+            .into_success()
     }
 
     fn execute_authed_raw(
@@ -593,14 +555,7 @@ impl AccountClient {
             let _ = self.store.clear_session();
             return Err(AccountError::Unauthorized);
         }
-        if !(200..300).contains(&raw.status) {
-            return Err(parse_error_response(
-                raw.status,
-                raw.etag.as_deref(),
-                &raw.body,
-            ));
-        }
-        let resp: RefreshResponse = serde_json::from_slice(&raw.body)
+        let resp: RefreshResponse = serde_json::from_slice(&raw.into_success()?.body)
             .map_err(|e| AccountError::InvalidResponse(format!("invalid refresh JSON: {e}")))?;
         let next =
             latest.with_rotated_tokens(resp.access_token, resp.refresh_token, resp.expires_in);
@@ -690,7 +645,25 @@ struct RawResponse {
     body: Vec<u8>,
 }
 
-fn read_bounded_body(
+impl RawResponse {
+    fn into_success(self) -> Result<HttpResource, AccountError> {
+        if !(200..300).contains(&self.status) {
+            return Err(parse_error_response(
+                self.status,
+                self.etag.as_deref(),
+                &self.body,
+            ));
+        }
+        Ok(HttpResource {
+            status: self.status,
+            etag: self.etag,
+            version_id: self.version_id,
+            body: self.body,
+        })
+    }
+}
+
+pub(crate) fn read_bounded_body(
     response: ureq::http::Response<ureq::Body>,
     max_bytes: u64,
 ) -> Result<Vec<u8>, AccountError> {
@@ -709,13 +682,13 @@ fn read_bounded_body(
     Ok(body)
 }
 
-fn map_ureq_error(err: &ureq::Error) -> AccountError {
+pub(crate) fn map_ureq_error(err: &ureq::Error) -> AccountError {
     match err {
         ureq::Error::Timeout(_) => AccountError::Timeout,
         other => AccountError::Network(other.to_string()),
     }
 }
 
-fn is_loopback_host(host: Option<&str>) -> bool {
+pub(crate) fn is_loopback_host(host: Option<&str>) -> bool {
     matches!(host, Some("127.0.0.1" | "localhost" | "[::1]" | "::1"))
 }

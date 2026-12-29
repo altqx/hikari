@@ -56,7 +56,7 @@ pub(crate) use ass_conversion::{convert_for_save, video_frame_ms};
 pub(crate) use autosave::{autosaved_texts, wait_for_autosaves};
 pub(crate) use autosave::{
     discard as discard_autosave, document_saved, keep as keep_as_autosave, keeps_earlier_saves,
-    tell_not_kept,
+    setting as setting_number, tell_not_kept,
 };
 pub(crate) use crash_window::ai_component_rolled_back;
 pub(crate) use dialog_window::{set_main_window as attach_main_window, tr, tr_args};

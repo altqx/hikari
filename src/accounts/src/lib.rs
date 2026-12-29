@@ -8,10 +8,11 @@ pub mod github_clone;
 pub mod state;
 pub mod store;
 pub mod sync;
+#[cfg(test)]
+mod test_support;
 
 pub use auth::{
-    AuthCallback, DEFAULT_LOOPBACK_TIMEOUT, LoopbackAuthSession, PkceChallenge, constant_time_eq,
-    s256_challenge,
+    AuthCallback, DEFAULT_LOOPBACK_TIMEOUT, LoopbackAuthSession, PkceChallenge, s256_challenge,
 };
 pub use client::{
     AccountClient, AccountClientConfig, ConditionalGet, DEFAULT_ACCOUNTS_BASE_URL,
@@ -29,160 +30,18 @@ pub use store::{
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
-    use std::io::{Read as _, Write as _};
+    use std::io::Write as _;
     use std::net::{TcpListener, TcpStream};
     use std::sync::atomic::Ordering;
     use std::sync::{Arc, Mutex};
     use std::thread;
     use std::time::Duration;
 
-    use hikari_seams::{CredentialStore, ServiceError};
     use serde_json::{Value, json};
     use url::Url;
 
+    use super::test_support::{LoopbackServer, MemoryKeyring, read_request, send_loopback_http};
     use super::*;
-
-    #[derive(Default)]
-    struct LocalKeyring {
-        entries: Mutex<HashMap<(String, String), String>>,
-    }
-
-    impl CredentialStore for LocalKeyring {
-        fn read(&self, service: &str, account: &str) -> Result<Option<String>, ServiceError> {
-            Ok(self
-                .entries
-                .lock()
-                .unwrap()
-                .get(&(service.to_owned(), account.to_owned()))
-                .cloned())
-        }
-
-        fn write(&self, service: &str, account: &str, secret: &str) -> Result<(), ServiceError> {
-            self.entries
-                .lock()
-                .unwrap()
-                .insert((service.to_owned(), account.to_owned()), secret.to_owned());
-            Ok(())
-        }
-
-        fn remove(&self, service: &str, account: &str) -> Result<bool, ServiceError> {
-            Ok(self
-                .entries
-                .lock()
-                .unwrap()
-                .remove(&(service.to_owned(), account.to_owned()))
-                .is_some())
-        }
-    }
-
-    struct CapturedRequest {
-        method: String,
-        path: String,
-        headers: HashMap<String, String>,
-        body: Vec<u8>,
-    }
-
-    struct LoopbackServer {
-        base_url: String,
-        handle: Option<thread::JoinHandle<()>>,
-    }
-
-    impl LoopbackServer {
-        fn spawn(
-            expected_requests: usize,
-            handler: impl Fn(CapturedRequest) -> (u16, Vec<(&'static str, String)>, Vec<u8>)
-            + Send
-            + 'static,
-        ) -> Self {
-            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-            let addr = listener.local_addr().unwrap();
-            let handle = thread::spawn(move || {
-                for _ in 0..expected_requests {
-                    let (mut stream, _) = listener.accept().unwrap();
-                    let req = read_request(&mut stream);
-                    let (status, resp_headers, body) = handler(req);
-                    let mut out = format!(
-                        "HTTP/1.1 {status} OK\r\nContent-Length: {}\r\nConnection: close\r\n",
-                        body.len()
-                    );
-                    for (k, v) in resp_headers {
-                        out.push_str(&format!("{k}: {v}\r\n"));
-                    }
-                    out.push_str("\r\n");
-                    stream.write_all(out.as_bytes()).unwrap();
-                    stream.write_all(&body).unwrap();
-                    stream.flush().unwrap();
-                }
-            });
-            Self {
-                base_url: format!("http://{addr}"),
-                handle: Some(handle),
-            }
-        }
-
-        fn finish(mut self) {
-            if let Some(handle) = self.handle.take() {
-                handle.join().unwrap();
-            }
-        }
-    }
-
-    fn read_request(stream: &mut TcpStream) -> CapturedRequest {
-        let mut buf = Vec::new();
-        let mut tmp = [0u8; 1024];
-        let head_end = loop {
-            let n = stream.read(&mut tmp).unwrap();
-            assert!(n > 0);
-            buf.extend_from_slice(&tmp[..n]);
-            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                break pos + 4;
-            }
-        };
-        let mut parsed_headers = [httparse::EMPTY_HEADER; 32];
-        let mut req = httparse::Request::new(&mut parsed_headers);
-        assert!(matches!(
-            req.parse(&buf[..head_end]).unwrap(),
-            httparse::Status::Complete(_)
-        ));
-        let method = req.method.unwrap().to_owned();
-        let path = req.path.unwrap().to_owned();
-        let mut headers = HashMap::new();
-        for h in req.headers.iter() {
-            headers.insert(
-                h.name.to_ascii_lowercase(),
-                String::from_utf8_lossy(h.value).into_owned(),
-            );
-        }
-        let content_len = headers
-            .get("content-length")
-            .and_then(|v| v.parse::<usize>().ok())
-            .unwrap_or(0);
-        let mut body = buf[head_end..].to_vec();
-        while body.len() < content_len {
-            let n = stream.read(&mut tmp).unwrap();
-            assert!(n > 0);
-            body.extend_from_slice(&tmp[..n]);
-        }
-        body.truncate(content_len);
-        CapturedRequest {
-            method,
-            path,
-            headers,
-            body,
-        }
-    }
-
-    fn send_loopback_http(port: u16, path_and_query: &str) -> String {
-        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
-        let req = format!(
-            "GET {path_and_query} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
-        );
-        stream.write_all(req.as_bytes()).unwrap();
-        stream.flush().unwrap();
-        let mut resp = String::new();
-        stream.read_to_string(&mut resp).unwrap();
-        resp
-    }
 
     #[test]
     fn loopback_pkce_oauth_exchange_verifies_state_s256_and_closes_listener() {
@@ -250,7 +109,7 @@ mod tests {
         assert!(browser_resp.contains(&format!("Location: {expected_redirect}")));
         assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
 
-        let store = Arc::new(LocalAccountStore::new(Arc::new(LocalKeyring::default())));
+        let store = Arc::new(LocalAccountStore::new(Arc::new(MemoryKeyring::default())));
         let client = AccountClient::new(
             AccountClientConfig::with_base_url(&server.base_url, "0.1.0"),
             Arc::clone(&store),
@@ -300,7 +159,7 @@ mod tests {
             });
             (200, vec![], serde_json::to_vec(&body).unwrap())
         });
-        let store = Arc::new(LocalAccountStore::new(Arc::new(LocalKeyring::default())));
+        let store = Arc::new(LocalAccountStore::new(Arc::new(MemoryKeyring::default())));
         let client = Arc::new(
             AccountClient::new(
                 AccountClientConfig::with_base_url(&server.base_url, "0.1.0"),
@@ -472,7 +331,7 @@ mod tests {
             }
         });
 
-        let store = Arc::new(LocalAccountStore::new(Arc::new(LocalKeyring::default())));
+        let store = Arc::new(LocalAccountStore::new(Arc::new(MemoryKeyring::default())));
         let profile = AccountProfile {
             id: "acc-1".to_owned(),
             github_login: "octocat".to_owned(),
@@ -578,7 +437,7 @@ mod tests {
             refresh_stream.flush().unwrap();
         });
 
-        let store = Arc::new(LocalAccountStore::new(Arc::new(LocalKeyring::default())));
+        let store = Arc::new(LocalAccountStore::new(Arc::new(MemoryKeyring::default())));
         let profile = AccountProfile {
             id: "acc-race".to_owned(),
             github_login: "octocat".to_owned(),
@@ -665,7 +524,7 @@ mod tests {
             sign_out_stream.flush().unwrap();
         });
 
-        let store = Arc::new(LocalAccountStore::new(Arc::new(LocalKeyring::default())));
+        let store = Arc::new(LocalAccountStore::new(Arc::new(MemoryKeyring::default())));
         store
             .save_session(&SessionTokens::new(
                 "hka_old".to_owned(),

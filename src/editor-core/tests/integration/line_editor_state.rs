@@ -6,11 +6,10 @@ use hikari_document::{
     Command, DocumentSession, DraftChange, DraftProblem, LineId, Selection, SubtitleDocument,
 };
 use hikari_editor_core::{
-    EditorProblem, EditorTextRole, LineEditorState, MapRefusal, MarginSlot, StyleColour,
-    TYPING_BURST_GAP_MS, TagButtonType, TagColour, TimeFieldRole, parse_style_colour, to_utf8,
-    to_utf16,
+    EditorProblem, EditorTextRole, LineEditorState, MapRefusal, MarginSlot, TYPING_BURST_GAP_MS,
+    TagButtonType, TagColour, TimeFieldRole, to_utf8, to_utf16,
 };
-use hikari_subtitle::LineVisibility;
+use hikari_subtitle::{Colour, LineVisibility, parse_colour};
 
 fn sample_session() -> DocumentSession {
     let script = concat!(
@@ -193,27 +192,13 @@ fn a_layer_past_the_limit_shows_the_limit_and_stays_in_the_file() {
 
 #[test]
 fn hidden_tags_insertion_at_tag_boundary_does_not_underflow() {
-    let script = concat!(
-        "[Script Info]\n",
-        "ScriptType: v4.00+\n",
-        "TLMode: Yes\n",
-        "TLMode Style: O\n\n",
-        "[V4+ Styles]\n",
-        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
-        "Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n",
-        "Style: O,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\n",
-        "[Events]\n",
-        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
-        "Dialogue: 0,0:00:01.00,0:00:02.00,O,,0,0,0,,{\\i1}Wall {\\b1}high\n",
-        "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\i1}a{\\u1}b{\\u0}c\n",
+    let (mut session, _) = session_with_lines(
+        "TLMode: Yes\nTLMode Style: Original\n",
+        &[
+            "0,0:00:01.00,0:00:02.00,Original,,0,0,0,,{\\i1}Wall {\\b1}high",
+            "0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\i1}a{\\u1}b{\\u0}c",
+        ],
     );
-    let mut session = DocumentSession::new(
-        SubtitleDocument::new(load_ass(script.as_bytes()).document),
-        false,
-    );
-    let first = session.document().lines().next().unwrap().id;
-    session.set_selection(Selection::single(first));
-
     let mut editor = LineEditorState::new();
     editor.reload_from_session(&session);
     editor.set_show_tags(false, &session);
@@ -245,7 +230,7 @@ fn time_difference_replaces_the_selection_with_ms_from_start_or_end() {
     assert_eq!(editor.text(), "417{\\i1}417{\\i0} world");
 }
 
-fn session_with_lines(header: &str, lines: &[&str]) -> (DocumentSession, Vec<LineId>) {
+pub(super) fn session_with_lines(header: &str, lines: &[&str]) -> (DocumentSession, Vec<LineId>) {
     let mut script = format!(
         "[Script Info]\nScriptType: v4.00+\n{header}\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
     );
@@ -502,12 +487,12 @@ fn cancelling_a_colour_for_several_lines_keeps_the_typed_draft() {
 
 #[test]
 fn a_damaged_style_colour_decodes_its_readable_channels() {
-    let rgba = |r, g, b, a| StyleColour { r, g, b, a };
+    let rgba = |r, g, b, a| Colour { r, g, b, a };
     for (text, colour) in [
         ("&H0\u{e9}123456", rgba(0x45, 0x23, 0, 0)),
         ("&HF\u{ff26}FFFFFF", rgba(0xFF, 0xFF, 0, 0)),
         ("&H80563412", rgba(0x12, 0x34, 0x56, 0x80)),
     ] {
-        assert_eq!(parse_style_colour(text), colour, "{text}");
+        assert_eq!(parse_colour(text.as_bytes()), colour, "{text}");
     }
 }

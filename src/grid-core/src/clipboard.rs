@@ -1,6 +1,8 @@
 use std::collections::BTreeSet;
 
+pub use hikari_ass::clipboard_rows::column;
 pub use hikari_ass::{PasteConversion, clipboard_columns, clipboard_rows, parse_clipboard_rows};
+use hikari_ass::{inline_encode, try_inline_decode};
 use hikari_document::{Command, CommandRefusal, DocumentSession, group_depth, group_memberships};
 use hikari_override_tags::{TokenKind, tokenize_bytes};
 use hikari_subtitle::{Extradata, GroupMarker, LineId, LineVisibility};
@@ -8,72 +10,12 @@ use hikari_subtitle::{Extradata, GroupMarker, LineId, LineVisibility};
 use crate::doc_ext::{edit_line, insert_shared_before, select_all_ids};
 use crate::line_details::{details_to_extradata, take_details};
 
-pub mod column {
-    pub const LAYER: u32 = 1;
-    pub const START: u32 = 2;
-    pub const END: u32 = 4;
-    pub const STYLE: u32 = 8;
-    pub const ACTOR: u32 = 16;
-    pub const MARGIN_LEFT: u32 = 32;
-    pub const MARGIN_RIGHT: u32 = 64;
-    pub const MARGIN_VERTICAL: u32 = 128;
-    pub const EFFECT: u32 = 256;
-    pub const TEXT: u32 = 1024;
-    pub const TRANSLATION: u32 = 2048;
-    pub const TEXT_WITHOUT_TAGS: u32 = TRANSLATION;
-    pub const START_BLOCK: u32 = 4096;
-    pub const CLIP: u32 = 8192;
-    pub const NAMED_TAGS: u32 = 16384;
-    pub const TAGS: u32 = START_BLOCK | CLIP | NAMED_TAGS;
-}
-
 pub fn translation_mode(session: &DocumentSession) -> bool {
     session.document().script_info(b"TLMode") == Some(b"Yes")
 }
 
-fn escaped_extradata(c: u8) -> bool {
-    c <= 0x1f || matches!(c, b'#' | b',' | b':' | b'|')
-}
-
-fn inline_encode(input: &[u8]) -> Vec<u8> {
-    const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    let mut out = Vec::with_capacity(input.len());
-    for &c in input {
-        if escaped_extradata(c) {
-            out.extend_from_slice(&[b'#', HEX[usize::from(c >> 4)], HEX[usize::from(c & 0xf)]]);
-        } else {
-            out.push(c);
-        }
-    }
-    out
-}
-
-fn hex_digit(c: u8) -> Option<u8> {
-    match c {
-        b'0'..=b'9' => Some(c - b'0'),
-        b'a'..=b'f' => Some(c - b'a' + 10),
-        b'A'..=b'F' => Some(c - b'A' + 10),
-        _ => None,
-    }
-}
-
 fn inline_decode(input: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(input.len());
-    let mut i = 0usize;
-    while i < input.len() {
-        if input[i] != b'#' || i + 2 >= input.len() {
-            out.push(input[i]);
-            i += 1;
-            continue;
-        }
-        out.push(match (hex_digit(input[i + 1]), hex_digit(input[i + 2])) {
-            (None, _) => 0,
-            (Some(high), None) => high,
-            (Some(high), Some(low)) => high * 16 + low,
-        });
-        i += 3;
-    }
-    out
+    try_inline_decode(input, usize::MAX).unwrap_or_default()
 }
 
 pub fn extradata_clipboard(rows: &[Vec<Extradata>]) -> Vec<u8> {
@@ -279,12 +221,7 @@ fn shown_selected(
 }
 
 pub fn copy_rows(session: &DocumentSession) -> Vec<u8> {
-    let ids: Vec<LineId> = session
-        .document()
-        .lines()
-        .filter(|l| session.selection().selected.contains(&l.id))
-        .map(|l| l.id)
-        .collect();
+    let ids = shown_selected(session, None);
     clipboard_rows(session.document(), &ids, translation_mode(session), true)
 }
 
@@ -307,12 +244,7 @@ pub fn copy_rows_extradata(session: &DocumentSession) -> Vec<u8> {
 }
 
 pub fn copy_columns(session: &DocumentSession, columns: u32, tag_names: &[Vec<u8>]) -> Vec<u8> {
-    let ids: Vec<LineId> = session
-        .document()
-        .lines()
-        .filter(|l| session.selection().selected.contains(&l.id))
-        .map(|l| l.id)
-        .collect();
+    let ids = shown_selected(session, None);
     let tl = translation_mode(session);
     if !copies_tags(columns) {
         return clipboard_columns(session.document(), &ids, columns & !column::TAGS, tl);

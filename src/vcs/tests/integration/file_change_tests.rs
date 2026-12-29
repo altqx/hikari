@@ -7,6 +7,8 @@ use hikari_vcs::{
     VcsProblem, diff_ass, diff_text,
 };
 
+use crate::git_engine_tests::configure_repo_identity;
+
 const EPISODE: &str = "\u{FEFF}[Script Info]\r\n; a comment\r\nTitle: One\r\n\r\n\
 [Aegisub Project Garbage]\r\nScroll Position: 3\r\n\r\n\
 [Events]\r\n\
@@ -31,16 +33,8 @@ impl TestRepo {
         let mut engine = crate::engine();
         engine.set_trust(TrustMode::Trusted);
         engine.init(&folder, "main").unwrap();
-        let repo = Self { folder, engine };
-        for (key, value) in [
-            ("user.name", "Ana"),
-            ("user.email", "ana@example.com"),
-            ("commit.gpgSign", "false"),
-            ("core.autocrlf", "false"),
-        ] {
-            repo.git(&["config", key, value]);
-        }
-        repo
+        configure_repo_identity(&folder);
+        Self { folder, engine }
     }
 
     fn git(&self, args: &[&str]) -> Vec<u8> {

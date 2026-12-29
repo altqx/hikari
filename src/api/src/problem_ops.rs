@@ -73,7 +73,7 @@ fn text_of(object: &Value, key: &str) -> String {
     object[key].as_str().unwrap_or_default().to_owned()
 }
 
-fn utf16(bytes: &[u8]) -> Vec<u16> {
+pub(crate) fn utf16(bytes: &[u8]) -> Vec<u16> {
     String::from_utf8_lossy(bytes).encode_utf16().collect()
 }
 

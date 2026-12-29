@@ -8,13 +8,11 @@ use gpui::{
     Render, ScrollHandle, SharedString, Window, div, prelude::*, px, size,
 };
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent};
-use hikari_i18n::I18n;
+use hikari_i18n::{I18n, with_bundled};
 use hikari_plugin_protocol::DEFAULT_PANEL_ICON;
-use hikari_settings::SettingValue;
 use hikari_shell::{
     CommandRegistry, I18nEntity, LocaleDirectionExt as _, PanelDescriptor, PanelRegistration,
-    SettingsHandle, active_theme, colour_to_rgba, panel_padding_px, panel_window,
-    program_direction,
+    active_theme, colour_to_rgba, panel_padding_px, panel_window, program_direction,
 };
 use hikari_theme::{IconBridge, ThemeMetrics};
 use serde_json::{Value, json};
@@ -38,10 +36,6 @@ use project_rows::{ProjectNeeds, project_rows};
 
 pub const PANEL_PLUGINS: &str = "Plugins";
 
-thread_local! {
-    static BUNDLED_I18N: I18n = I18n::bundled();
-}
-
 fn open_setting(link: &str, window: &mut Window, cx: &mut App) {
     let link = json!({ "link": link });
     let _ = CommandRegistry::dispatch_global("GLOBAL_SETTINGS", &link, Some(window), cx);
@@ -54,7 +48,7 @@ fn run_command(command: &str, window: &mut Window, cx: &mut App) {
 fn with_i18n<R>(i18n: &Option<Entity<I18nEntity>>, cx: &App, f: impl FnOnce(&I18n) -> R) -> R {
     match i18n {
         Some(entity) => f(entity.read(cx).runtime()),
-        None => BUNDLED_I18N.with(f),
+        None => with_bundled(f),
     }
 }
 
@@ -67,14 +61,6 @@ fn set_enabled(plugin: &str, enabled: bool, cx: &mut App) {
         tell("plugins-plugin-not-changed", err, cx);
     }
     cx.refresh_windows();
-}
-
-fn set_setting(id: &str, on: bool, cx: &mut App) {
-    if let Some(settings) = cx.try_global::<SettingsHandle>().map(|s| s.0.clone()) {
-        let _ = settings.update(cx, |settings, cx| {
-            settings.set(id, SettingValue::Bool(on), cx)
-        });
-    }
 }
 
 pub struct PluginsPanelView {

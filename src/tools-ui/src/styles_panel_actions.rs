@@ -4,7 +4,7 @@ use gpui::{
 use hikari_dock::DockToolbarRoom;
 use hikari_shell::controls::ToolButton;
 use hikari_shell::{
-    ContextMenuSpec, LineStep, LiteralMenuItem, MenuItem, active_theme, colour_to_rgba,
+    ContextMenuSpec, LineStep, LiteralMenuItem, MenuItem, active_theme, colour_to_rgba, measured,
     select_only, show_context_menu,
 };
 use hikari_subtitle::LineId;
@@ -225,22 +225,14 @@ impl StylesPanelView {
         let room = cx.try_global::<DockToolbarRoom>();
         if room.is_some_and(|room| room.0 + 0.5 < TOOLS_WIDTH) {
             let bounds = self.more_bounds.clone();
-            let measured = self.more_bounds.clone();
-            return div()
-                .child(
-                    ToolButton::new("stylesMore", "menu-more", self.t("styles-more-options", cx))
-                        .side(TOOL_SIDE)
-                        .no_focus()
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.open_more_menu(bounds.get(), window, cx);
-                        })),
-                )
-                .on_children_prepainted(move |children, _, _| {
-                    if let Some(first) = children.first() {
-                        measured.set(*first);
-                    }
-                })
-                .into_any_element();
+            let button =
+                ToolButton::new("stylesMore", "menu-more", self.t("styles-more-options", cx))
+                    .side(TOOL_SIDE)
+                    .no_focus()
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_more_menu(bounds.get(), window, cx);
+                    }));
+            return measured(&self.more_bounds, div().child(button)).into_any_element();
         }
         let line = colour_to_rgba(active_theme(cx).roles.line());
         let separator = || {

@@ -9,6 +9,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::ptr::NonNull;
 use std::sync::{Mutex, Once};
 
+pub use hikari_media_helper::backend::{CannotOpen, SubtitlePacket, TrackText};
+
 pub(crate) const ERROR_LEN: usize = 1024;
 const TEXT_GUESS: usize = 256;
 
@@ -29,6 +31,14 @@ impl MediaError {
 
     fn mismatch(text: &str) -> MediaError {
         MediaError(text.as_bytes().to_vec())
+    }
+}
+
+pub(crate) fn checked(status: i32, error: &[c_char; ERROR_LEN]) -> Result<(), MediaError> {
+    if status == 0 {
+        Ok(())
+    } else {
+        Err(MediaError::from_buffer(error))
     }
 }
 
@@ -126,15 +136,6 @@ fn copied_text(mut read: impl FnMut(&mut [u8]) -> i64) -> Option<Vec<u8>> {
         buffer.truncate(len);
     }
     Some(buffer)
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TrackText {
-    Name = 0,
-    Language = 1,
-    Codec = 2,
-    SubtitleFormat = 3,
-    SubtitleExtradata = 4,
 }
 
 pub struct AttachmentView<'a> {
@@ -318,11 +319,7 @@ impl Index {
                 ERROR_LEN,
             )
         };
-        if result == 0 {
-            Ok(())
-        } else {
-            Err(MediaError::from_buffer(&error))
-        }
+        checked(result, &error)
     }
 
     pub fn write(&self, path: &[u8]) -> Result<(), MediaError> {
@@ -337,11 +334,7 @@ impl Index {
                 ERROR_LEN,
             )
         };
-        if result == 0 {
-            Ok(())
-        } else {
-            Err(MediaError::from_buffer(&error))
-        }
+        checked(result, &error)
     }
 
     pub fn track_count(&self) -> i32 {
@@ -470,9 +463,7 @@ impl VideoSource {
                 ERROR_LEN,
             )
         };
-        if failed != 0 {
-            return Err(MediaError::from_buffer(&error));
-        }
+        checked(failed, &error)?;
         let stride = usize::try_from(out.stride).unwrap_or(0);
         let height = usize::try_from(out.height).unwrap_or(0);
         // SAFETY: FFMS2's frame holds stride * height bytes in its first plane until the next call on this source,
@@ -506,11 +497,7 @@ impl VideoSource {
                 ERROR_LEN,
             )
         };
-        if failed == 0 {
-            Ok(())
-        } else {
-            Err(MediaError::from_buffer(&error))
-        }
+        checked(failed, &error)
     }
 
     pub fn output_planar(&mut self, width: i32, height: i32) -> Result<(), MediaError> {
@@ -525,11 +512,7 @@ impl VideoSource {
                 ERROR_LEN,
             )
         };
-        if failed == 0 {
-            Ok(())
-        } else {
-            Err(MediaError::from_buffer(&error))
-        }
+        checked(failed, &error)
     }
 
     pub fn reset_output_format(&mut self) {
@@ -551,9 +534,7 @@ impl VideoSource {
                 ERROR_LEN,
             )
         };
-        if failed != 0 {
-            return Err(MediaError::from_buffer(&error));
-        }
+        checked(failed, &error)?;
         let h = usize::try_from(out.height).unwrap_or(0);
         let cw = usize::try_from(out.width)
             .unwrap_or(0)
@@ -608,11 +589,7 @@ impl VideoSource {
                 ERROR_LEN,
             )
         };
-        if failed == 0 {
-            Ok(())
-        } else {
-            Err(MediaError::from_buffer(&error))
-        }
+        checked(failed, &error)
     }
 }
 
@@ -736,9 +713,7 @@ impl AudioSource {
                 ERROR_LEN,
             )
         };
-        if failed != 0 {
-            return Err(MediaError::from_buffer(&error));
-        }
+        checked(failed, &error)?;
         self.frame_bytes = if stereo { 4 } else { 2 };
         Ok(layout)
     }
@@ -765,11 +740,7 @@ impl AudioSource {
                 ERROR_LEN,
             )
         };
-        if failed == 0 {
-            Ok(())
-        } else {
-            Err(MediaError::from_buffer(&error))
-        }
+        checked(failed, &error)
     }
 }
 
@@ -858,10 +829,6 @@ impl Drop for Resampler {
     }
 }
 
-/// libavformat couldn't open the file, or it has no such stream.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CannotOpen;
-
 /// Calls `each` with every chapter's start and end in microseconds and its title; false stops.
 pub fn chapters<F: FnMut(i64, i64, &[u8]) -> bool>(path: &[u8], each: F) -> Result<(), CannotOpen> {
     init();
@@ -891,15 +858,6 @@ unsafe extern "C" fn chapter_relay<F: FnMut(i64, i64, &[u8]) -> bool>(
     // SAFETY: C passes the title's bytes, valid until this callback returns.
     let title = unsafe { bytes(title, title_len) };
     relay.call(|each| each(start_us, end_us, title))
-}
-
-/// One subtitle packet: start and duration in milliseconds, the track's total (`i64::MIN` when unknown), and the
-/// packet's bytes up to its first NUL.
-pub struct SubtitlePacket<'a> {
-    pub start_ms: i64,
-    pub duration_ms: i64,
-    pub total_ms: i64,
-    pub line: &'a [u8],
 }
 
 /// Calls `each` with every packet of `track` from the file's start; false stops.

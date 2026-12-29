@@ -24,9 +24,10 @@ use hikari_ass::load_ass;
 use hikari_document::SubtitleDocument;
 use hikari_export::{ExportFormat, ExportLineNote, ExportOptions, TextLayout, export_document};
 use hikari_hss::{
-    CompileOptions, CompiledAss, GeneratorFailure, GeneratorProvider, HssBlock, HssDiagnostic,
-    HssDiagnosticKind, HssDocument, HssSeverity, IncludeError, IncludeResolver, LiveBlocks,
-    NoopGeneratorProvider, StyleBlock, TextDirection, compile_to_ass, parse_hss, source_folder,
+    CompileError, CompileOptions, CompiledAss, GeneratorFailure, GeneratorProvider, HssBlock,
+    HssDiagnostic, HssDiagnosticKind, HssDocument, HssSeverity, IncludeError, IncludeResolver,
+    LiveBlocks, NoopGeneratorProvider, StyleBlock, TextDirection, compile_to_ass, parse_hss,
+    source_folder,
 };
 use hikari_hss_generate::{CacheSetup, FinishedLines, read_back};
 use hikari_hss_session::{AddedFile, FsIncludeResolver, HssBinding, HssSave, NameOnDisk};
@@ -102,19 +103,7 @@ pub fn compile_source_with_resolver(
     no_sdh: bool,
     app_version: &str,
 ) -> Result<ConfinedCompiled, CompileFailure> {
-    let parsed = parse_hss(source);
-    let problems: Vec<Problem> = parsed
-        .diagnostics
-        .into_iter()
-        .filter(|d| d.severity == HssSeverity::Error)
-        .map(|d| Problem::in_file(file, source, d))
-        .collect();
-    if !problems.is_empty() || parsed.document.is_read_only() {
-        return Err(CompileFailure::Refused {
-            problems,
-            reasons: parsed.document.read_only,
-        });
-    }
+    let (document, _) = parse_source(file, source)?;
     let source_dir = source_folder(file, output);
     let options = CompileOptions {
         forced_only,
@@ -127,7 +116,7 @@ pub fn compile_source_with_resolver(
         source_folder: &source_dir,
         ..CompileOptions::default()
     };
-    let ass = compile_to_ass(&parsed.document, resolver, &NoopGeneratorProvider, &options)
+    let ass = compile_to_ass(&document, resolver, &NoopGeneratorProvider, &options)
         .map_err(|error| Problem::of_compile_error(file, source, error, &[], None))
         .map_err(|problem| CompileFailure::Refused {
             problems: vec![problem],
@@ -136,7 +125,7 @@ pub fn compile_source_with_resolver(
     let layouts = text_layouts(&ass.styles);
     Ok(ConfinedCompiled {
         ass,
-        language: parsed.document.header.language,
+        language: document.header.language,
         text_layouts: layouts,
     })
 }
@@ -356,7 +345,7 @@ fn compile_ass(
 }
 
 fn parse_source(
-    job: &CompileJob<'_>,
+    file: &Path,
     source: &[u8],
 ) -> Result<(HssDocument, Vec<HssDiagnostic>), CompileFailure> {
     let parsed = parse_hss(source);
@@ -369,13 +358,27 @@ fn parse_source(
         return Err(CompileFailure::Refused {
             problems: errors
                 .into_iter()
-                .map(|d| Problem::in_file(job.file, source, d))
+                .map(|d| Problem::in_file(file, source, d))
                 .collect(),
             reasons,
         });
     }
     warnings.retain(is_compiler_warning);
     Ok((parsed.document, warnings))
+}
+
+fn refused_by_compiler(
+    job: &CompileJob<'_>,
+    source: &[u8],
+    files: &SourceFiles<'_>,
+    error: CompileError,
+) -> CompileFailure {
+    let loaded = files.loaded();
+    let problem = Problem::of_compile_error(job.file, source, error, &loaded, Some(files));
+    CompileFailure::Refused {
+        problems: vec![problem],
+        reasons: Vec::new(),
+    }
 }
 
 fn compile_options<'a>(job: &CompileJob<'a>) -> CompileOptions<'a> {
@@ -406,7 +409,7 @@ fn compile_what_runs(
     source: &[u8],
     files: &SourceFiles<'_>,
 ) -> Result<Made, CompileFailure> {
-    let (document, warnings) = parse_source(job, source)?;
+    let (document, warnings) = parse_source(job.file, source)?;
     let options = compile_options(job);
     let refused = |problems| CompileFailure::Refused {
         problems,
@@ -428,11 +431,7 @@ fn compile_what_runs(
         ..options
     };
     let mut ass = compile_to_ass(&document, Some(files), job.generators, &options)
-        .map_err(|error| {
-            let loaded = files.loaded();
-            Problem::of_compile_error(job.file, source, error, &loaded, Some(files))
-        })
-        .map_err(|problem| refused(vec![problem]))?;
+        .map_err(|error| refused_by_compiler(job, source, files, error))?;
     let mut warnings: Vec<Problem> = warnings
         .into_iter()
         .chain(std::mem::take(&mut ass.diagnostics))

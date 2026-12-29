@@ -121,7 +121,7 @@ A file that isn't listed gives `not_found`, one over 256 KiB `refused` with `too
 
 ## Tests
 
-- `src/api/tests/api_scripts_tests.rs` (`src/api/tests/scripts/skills.jsonl`): listing and reading the fixture skills, the grant, names, hidden files, symbolic links, paths outside the folder, the depth, file and skill limits, the file cap's order, the size limit, and the Project over yours (origins, hiding, a symlinked `.hikari`).
+- `src/api/tests/integration/api_scripts.rs` (`src/api/tests/scripts/skills.jsonl`): listing and reading the fixture skills, the grant, names, hidden files, symbolic links, paths outside the folder, the depth, file and skill limits, the file cap's order, the size limit, and the Project over yours (origins, hiding, a symlinked `.hikari`).
 - The unit tests in `src/api/src/skill_check.rs` run `tests/api/scripts/skill_texts.jsonl` through the Rust check.
 - `hikari_ui_project_windows_tests`: the Settings groups in a window with and without a Project, the built-in skills matching `src/ai-sidecar/skills`, and Open project folder.
 - `hikari_backends_ai_mcp_tests` and `hikari_ui_ai_features_tests`: an MCP connection reads skills only with the grant, from the active window's Project.

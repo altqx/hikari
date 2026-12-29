@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+use hikari_ass::ass_time_text;
+
 use crate::view::AudioView;
 
 pub const KARAOKE_ROW_HEIGHT: i32 = 26;
@@ -243,19 +245,6 @@ pub fn legacy_dashes(from: f32, to: f32, dash: i32) -> Vec<(f32, f32)> {
     out
 }
 
-pub fn legacy_ass_time(mut ms: i32) -> String {
-    if ms < 0 {
-        ms = 0;
-    }
-    format!(
-        "{}:{:02}:{:02}.{:02}",
-        ms / 3_600_000,
-        (ms / 60_000) % 60,
-        (ms / 1000) % 60,
-        (ms / 10) % 100
-    )
-}
-
 pub fn audio_cursor(
     view: &AudioView,
     x: f32,
@@ -272,7 +261,7 @@ pub fn audio_cursor(
         let top = karaoke_rows.map_or(5.0, |height| (height + 2) as f32);
         let left = ((x - 150.0) as i64) as f32;
         out.push(text_shape(
-            legacy_ass_time(ms),
+            ass_time_text(i64::from(ms.max(0))),
             left,
             top,
             left + 300.0,
@@ -289,14 +278,7 @@ pub fn audio_cursor(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn minute_view() -> AudioView {
-        let mut view = AudioView::new();
-        view.set_samples_percent(50, false, 0.5, 0);
-        view.set_source(48_000, 48_000 * 60);
-        view.resize(1000, 150, 22, 16);
-        view
-    }
+    use crate::view::minute_view;
 
     #[test]
     fn legacy_dashes_match() {
@@ -309,7 +291,7 @@ mod tests {
 
     #[test]
     fn cursor_line_and_time() {
-        let view = minute_view();
+        let view = minute_view(0);
         let o = AudioDisplayOptions::default();
         let cursor = audio_cursor(&view, 100.0, false, &o, None);
         assert_eq!(cursor.len(), 2);
@@ -320,12 +302,6 @@ mod tests {
         assert_eq!(cursor[1].x2, 250.0);
         assert_eq!(cursor[1].y1, 5.0);
         assert_eq!(audio_cursor(&view, 100.0, true, &o, None).len(), 1);
-    }
-
-    #[test]
-    fn legacy_ass_time_formats() {
-        assert_eq!(legacy_ass_time(3_723_456), "1:02:03.45");
-        assert_eq!(legacy_ass_time(-5), "0:00:00.00");
     }
 
     #[test]

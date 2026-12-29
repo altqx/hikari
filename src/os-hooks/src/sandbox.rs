@@ -5,24 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// Network access granted to a confined child process.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum Network {
-    #[default]
-    None,
-    Any,
-}
-
-/// Paths and network policy a confined process may reach.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Profile {
-    pub name: String,
-    pub read_execute: Vec<PathBuf>,
-    pub read: Vec<PathBuf>,
-    pub read_write: Vec<PathBuf>,
-    pub network: Network,
-    pub low_rights_helper: Option<PathBuf>,
-}
+use hikari_seams::{SandboxCoverage, SandboxProfile};
 
 pub const SIDECAR_PROFILE_NAME: &str = "HikariSub.AI.Sidecar";
 pub const LUA_NODES_PROFILE_NAME: &str = "HikariSub.Lua.Nodes";
@@ -37,22 +20,8 @@ pub const OWN_PROFILE_NAMES: [&str; 7] = [
     LUA_NODES_PROFILE_NAME,
 ];
 
-/// What the current machine enforces for a sandbox profile.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Coverage {
-    pub files: bool,
-    pub network: bool,
-    pub missing: String,
-}
-
-impl Coverage {
-    pub fn complete(&self) -> bool {
-        self.files && self.network
-    }
-}
-
 /// Queries what this machine can enforce for `network` without starting a child process.
-pub fn system_coverage(network: Network) -> Coverage {
+pub fn system_coverage(network: bool) -> SandboxCoverage {
     platform::system_coverage(network)
 }
 
@@ -102,19 +71,19 @@ impl PipedChild {
     }
 }
 
-/// Starts child processes confined to a [`Profile`].
+/// Starts child processes confined to a [`SandboxProfile`].
 pub struct Launcher {
     inner: platform::LauncherInner,
 }
 
 impl Launcher {
-    pub fn new(profile: Profile) -> Self {
+    pub fn new(profile: SandboxProfile) -> Self {
         Self {
             inner: platform::LauncherInner::new(profile),
         }
     }
 
-    pub fn coverage(&self) -> &Coverage {
+    pub fn coverage(&self) -> &SandboxCoverage {
         self.inner.coverage()
     }
 
@@ -303,7 +272,8 @@ pub mod probe {
 
 #[cfg(unix)]
 mod platform {
-    use super::{ChildSetup, Coverage, Network, Profile};
+    use super::ChildSetup;
+    use hikari_seams::{SandboxCoverage, SandboxProfile};
     use std::ffi::{CString, OsString};
     use std::fs::{self, File};
     use std::io;
@@ -503,8 +473,6 @@ mod platform {
         any(target_arch = "x86_64", target_arch = "aarch64")
     ))]
     mod seccomp {
-        use super::Network;
-
         pub const SECCOMP_SET_MODE_FILTER: libc::c_ulong = 1;
         #[cfg(target_arch = "x86_64")]
         const NATIVE_AUDIT_ARCH: u32 = 0xC000_003E;
@@ -628,7 +596,7 @@ mod platform {
             unsafe { libc::prctl(libc::PR_GET_SECCOMP, 0, 0, 0, 0) >= 0 }
         }
 
-        pub fn filter_for(network: Network) -> Vec<SockFilter> {
+        pub fn filter_for(network: bool) -> Vec<SockFilter> {
             let mut f = FilterBuilder::new();
             f.arch();
             for nr in [
@@ -661,13 +629,14 @@ mod platform {
             ] {
                 f.deny(nr, libc::EPERM);
             }
-            match network {
-                Network::None => f.deny(libc::SYS_socket, libc::EACCES),
-                Network::Any => f.socket_families(&[
+            if network {
+                f.socket_families(&[
                     libc::AF_INET as u32,
                     libc::AF_INET6 as u32,
                     libc::AF_NETLINK as u32,
-                ]),
+                ]);
+            } else {
+                f.deny(libc::SYS_socket, libc::EACCES);
             }
             let ns_flags = (libc::CLONE_NEWUSER
                 | libc::CLONE_NEWNS
@@ -739,7 +708,7 @@ mod platform {
         | ll::REFER
         | ll::TRUNCATE;
 
-    fn coverage_of(abi: i32, seccomp_ok: bool) -> Coverage {
+    fn coverage_of(abi: i32, seccomp_ok: bool) -> SandboxCoverage {
         let files = abi >= 1;
         let mut missing = Vec::new();
         if !files {
@@ -748,14 +717,14 @@ mod platform {
         if !seccomp_ok {
             missing.push("seccomp isn't available, so the network isn't confined");
         }
-        Coverage {
+        SandboxCoverage {
             files,
             network: seccomp_ok,
             missing: missing.join("; "),
         }
     }
 
-    pub fn system_coverage(_network: Network) -> Coverage {
+    pub fn system_coverage(_network: bool) -> SandboxCoverage {
         #[cfg(target_os = "linux")]
         let abi = ll::abi();
         #[cfg(not(target_os = "linux"))]
@@ -772,7 +741,7 @@ mod platform {
         #[cfg(target_os = "linux")]
         abi: i32,
         #[cfg(target_os = "linux")]
-        network: Network,
+        network: bool,
         #[cfg(target_os = "linux")]
         rules: Vec<PathRule>,
         #[cfg(all(
@@ -783,12 +752,12 @@ mod platform {
     }
 
     pub struct LauncherInner {
-        coverage: Coverage,
+        coverage: SandboxCoverage,
         plan: Arc<PreExecPlan>,
     }
 
     impl LauncherInner {
-        pub fn new(profile: Profile) -> Self {
+        pub fn new(profile: SandboxProfile) -> Self {
             #[cfg(target_os = "linux")]
             let abi = ll::abi();
             #[cfg(not(target_os = "linux"))]
@@ -861,7 +830,7 @@ mod platform {
             }
         }
 
-        pub fn coverage(&self) -> &Coverage {
+        pub fn coverage(&self) -> &SandboxCoverage {
             &self.coverage
         }
 
@@ -934,10 +903,10 @@ mod platform {
         if plan.abi >= 1 {
             let attr = ll::RulesetAttr {
                 handled_access_fs: ll::handled_fs(plan.abi),
-                handled_access_net: if plan.network == Network::None {
-                    ll::handled_net(plan.abi)
-                } else {
+                handled_access_net: if plan.network {
                     0
+                } else {
+                    ll::handled_net(plan.abi)
                 },
                 scoped: if plan.abi >= 6 {
                     ll::SCOPE_ABSTRACT_UNIX | ll::SCOPE_SIGNAL
@@ -1036,8 +1005,13 @@ mod platform {
 
 #[cfg(windows)]
 mod platform {
-    use super::{ChildSetup, Coverage, Network, Profile};
-    use crate::user_alone::{IntegrityLabel, current_user_sid_string, set_integrity_label};
+    use super::ChildSetup;
+    use crate::user_alone::{
+        IntegrityLabel, LocalFreeGuard, current_user_sid_string, read_dacl, set_integrity_label,
+        sid_string,
+    };
+    use crate::wide::wide;
+    use hikari_seams::{SandboxCoverage, SandboxProfile};
     use std::collections::BTreeMap;
     use std::ffi::{OsStr, OsString, c_void};
     use std::fs::{self, File};
@@ -1052,14 +1026,13 @@ mod platform {
     use windows_sys::Win32::Foundation::{
         CloseHandle, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_BAD_ARGUMENTS,
         ERROR_ILLEGAL_DLL_RELOCATION, ERROR_SUCCESS, GENERIC_ALL, GENERIC_EXECUTE, GENERIC_READ,
-        GENERIC_WRITE, GetLastError, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, LocalFree,
+        GENERIC_WRITE, GetLastError, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE,
         SetHandleInformation, SetLastError, WAIT_ABANDONED, WAIT_OBJECT_0, WAIT_TIMEOUT,
     };
     use windows_sys::Win32::Security::Authorization::{
-        ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
-        ConvertStringSidToSidW, EXPLICIT_ACCESS_W, GRANT_ACCESS, GetNamedSecurityInfoW,
-        SDDL_REVISION_1, SE_FILE_OBJECT, SetEntriesInAclW, SetNamedSecurityInfoW, TRUSTEE_IS_SID,
-        TRUSTEE_IS_WELL_KNOWN_GROUP, TRUSTEE_W,
+        ConvertStringSecurityDescriptorToSecurityDescriptorW, ConvertStringSidToSidW,
+        EXPLICIT_ACCESS_W, GRANT_ACCESS, SDDL_REVISION_1, SE_FILE_OBJECT, SetEntriesInAclW,
+        SetNamedSecurityInfoW, TRUSTEE_IS_SID, TRUSTEE_IS_WELL_KNOWN_GROUP, TRUSTEE_W,
     };
     use windows_sys::Win32::Security::Isolation::{
         CreateAppContainerProfile, DeriveAppContainerSidFromAppContainerName,
@@ -1191,17 +1164,6 @@ mod platform {
         }
     }
 
-    struct LocalFreeGuard(*mut c_void);
-
-    impl Drop for LocalFreeGuard {
-        fn drop(&mut self) {
-            if !self.0.is_null() {
-                // SAFETY: `self.0` was allocated by a Win32 API documented to use LocalFree.
-                unsafe { LocalFree(self.0) };
-            }
-        }
-    }
-
     const NOT_RELOCATABLE: &str =
         "Windows can’t start this program in a sandbox, because its file has no relocation table";
 
@@ -1239,14 +1201,6 @@ mod platform {
             // SAFETY: Deleting attribute list before freeing its backing buffer `self.buf`.
             unsafe { DeleteProcThreadAttributeList(self.as_mut_ptr()) };
         }
-    }
-
-    fn wide_str(s: &str) -> Vec<u16> {
-        s.encode_utf16().chain(std::iter::once(0)).collect()
-    }
-
-    fn wide_os(s: &OsStr) -> Vec<u16> {
-        s.encode_wide().chain(std::iter::once(0)).collect()
     }
 
     fn native_path_string(path: &Path) -> String {
@@ -1301,7 +1255,7 @@ mod platform {
     }
 
     fn app_container_sid(name: &str) -> Result<OwnedAppContainerSid, i32> {
-        let mutex_name = wide_str(&format!("Local\\{name}.profile"));
+        let mutex_name = wide(format!("Local\\{name}.profile"));
         // SAFETY: Valid NUL-terminated mutex name.
         let mutex = OwnedHandle::new(unsafe { CreateMutexW(ptr::null(), 0, mutex_name.as_ptr()) });
         let locked = mutex.as_ref().is_some_and(|m| {
@@ -1310,7 +1264,7 @@ mod platform {
             waited == WAIT_OBJECT_0 || waited == WAIT_ABANDONED
         });
 
-        let name_w = wide_str(name);
+        let name_w = wide(name);
         let mut sid: PSID = ptr::null_mut();
         // SAFETY: `name_w` is NUL-terminated UTF-16; `sid` is wrapped in OwnedAppContainerSid on success.
         let mut hr = unsafe {
@@ -1354,18 +1308,9 @@ mod platform {
         if acl.is_null() {
             return true;
         }
-        let mut any_package = [0u8; SECURITY_MAX_SID_SIZE as usize];
-        let mut size = any_package.len() as u32;
-        let have_any_package = any_package_counts
-            // SAFETY: `any_package` has SECURITY_MAX_SID_SIZE bytes.
-            && unsafe {
-                CreateWellKnownSid(
-                    WinBuiltinAnyPackageSid,
-                    ptr::null_mut(),
-                    any_package.as_mut_ptr().cast(),
-                    &mut size,
-                ) != 0
-            };
+        let mut any_package = any_package_counts
+            .then(|| well_known_sid(WinBuiltinAnyPackageSid))
+            .flatten();
         let mut granted = 0u32;
         let mut denied = 0u32;
         // SAFETY: `acl` is a valid ACL returned by GetNamedSecurityInfoW.
@@ -1391,7 +1336,9 @@ mod platform {
             // SAFETY: `ace_sid`, `sid`, and `any_package` are valid SIDs.
             let matches = unsafe {
                 EqualSid(ace_sid, sid) != 0
-                    || (have_any_package && EqualSid(ace_sid, any_package.as_mut_ptr().cast()) != 0)
+                    || any_package
+                        .as_mut()
+                        .is_some_and(|any| EqualSid(ace_sid, any.as_mut_ptr().cast()) != 0)
             };
             if !matches {
                 continue;
@@ -1414,48 +1361,21 @@ mod platform {
     }
 
     fn grant_acl(container: PSID, g: &Grant) -> u32 {
-        let mut any_package = [0u8; SECURITY_MAX_SID_SIZE as usize];
-        let mut any_package_size = any_package.len() as u32;
+        let mut any_package = None;
         if g.any_package {
-            // SAFETY: `any_package` has SECURITY_MAX_SID_SIZE bytes.
-            let ok = unsafe {
-                CreateWellKnownSid(
-                    WinBuiltinAnyPackageSid,
-                    ptr::null_mut(),
-                    any_package.as_mut_ptr().cast(),
-                    &mut any_package_size,
-                )
-            };
-            if ok == 0 {
+            any_package = well_known_sid(WinBuiltinAnyPackageSid);
+            if any_package.is_none() {
                 // SAFETY: Calling GetLastError after failed CreateWellKnownSid.
                 return unsafe { GetLastError() };
             }
         }
-        let sid: PSID = if g.any_package {
-            any_package.as_mut_ptr().cast()
-        } else {
-            container
+        let sid: PSID = any_package
+            .as_mut()
+            .map_or(container, |sid| sid.as_mut_ptr().cast());
+        let (current, _current_guard) = match read_dacl(&g.path) {
+            Ok(read) => read,
+            Err(error) => return error,
         };
-        let path_w = wide_str(&g.path);
-        let mut current: *mut ACL = ptr::null_mut();
-        let mut sd: PSECURITY_DESCRIPTOR = ptr::null_mut();
-        // SAFETY: Querying DACL of `path_w`; `sd` is freed via LocalFreeGuard.
-        let read = unsafe {
-            GetNamedSecurityInfoW(
-                path_w.as_ptr(),
-                SE_FILE_OBJECT,
-                DACL_SECURITY_INFORMATION,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                &mut current,
-                ptr::null_mut(),
-                &mut sd,
-            )
-        };
-        if read != ERROR_SUCCESS {
-            return read;
-        }
-        let _sd_guard = LocalFreeGuard(sd);
         let mapped = file_access(g.access);
         let writes = (g.access & (GENERIC_ALL | GENERIC_WRITE)) != 0;
         if covered(current, sid, mapped, !writes) {
@@ -1484,6 +1404,7 @@ mod platform {
         if status != ERROR_SUCCESS {
             return status;
         }
+        let path_w = wide(&g.path);
         // SAFETY: Applying updated DACL to `path_w`.
         unsafe {
             SetNamedSecurityInfoW(
@@ -1538,7 +1459,7 @@ mod platform {
         let seq = MADE.fetch_add(1, Ordering::Relaxed) + 1;
         let base_name = format!("HikariSub.Agents.{pid}.{seq}");
         let user = current_user_sid_string()?;
-        let sddl = wide_str(&format!("D:P(A;;GA;;;{user})S:(ML;;NW;;;LW)"));
+        let sddl = wide(format!("D:P(A;;GA;;;{user})S:(ML;;NW;;;LW)"));
         let mut sd: PSECURITY_DESCRIPTOR = ptr::null_mut();
         // SAFETY: Valid NUL-terminated SDDL string; `sd` freed via LocalFreeGuard.
         let ok = unsafe {
@@ -1558,7 +1479,7 @@ mod platform {
             lpSecurityDescriptor: sd,
             bInheritHandle: 0,
         };
-        let name_w = wide_str(&base_name);
+        let name_w = wide(&base_name);
         // SAFETY: `name_w` and `attrs` are valid for CreateDesktopW.
         let desktop = unsafe {
             CreateDesktopW(
@@ -1593,7 +1514,7 @@ mod platform {
                 .position(|&c| c == 0)
                 .unwrap_or(station.len());
             let st = String::from_utf16_lossy(&station[..len]);
-            wide_str(&format!("{st}\\{base_name}"))
+            wide(format!("{st}\\{base_name}"))
         } else {
             name_w
         };
@@ -1779,8 +1700,8 @@ mod platform {
         }
     }
 
-    pub fn system_coverage(_network: Network) -> Coverage {
-        Coverage {
+    pub fn system_coverage(_network: bool) -> SandboxCoverage {
+        SandboxCoverage {
             files: true,
             network: true,
             missing: String::new(),
@@ -1788,10 +1709,10 @@ mod platform {
     }
 
     pub struct LauncherInner {
-        coverage: Coverage,
+        coverage: SandboxCoverage,
         container: Option<OwnedAppContainerSid>,
         container_sid_text: Option<String>,
-        network: Network,
+        network: bool,
         low_rights_helper: Option<PathBuf>,
         writable: Vec<String>,
         desktop: Option<OwnedDesktop>,
@@ -1800,9 +1721,9 @@ mod platform {
     }
 
     impl LauncherInner {
-        pub fn new(profile: Profile) -> Self {
+        pub fn new(profile: SandboxProfile) -> Self {
             let mut this = Self {
-                coverage: Coverage::default(),
+                coverage: SandboxCoverage::default(),
                 container: None,
                 container_sid_text: None,
                 network: profile.network,
@@ -1824,22 +1745,7 @@ mod platform {
                     return this;
                 }
             };
-            let mut text_ptr: *mut u16 = ptr::null_mut();
-            // SAFETY: `sid` is a valid AppContainer SID; `text_ptr` is freed via LocalFreeGuard.
-            if unsafe { ConvertSidToStringSidW(sid.raw(), &mut text_ptr) } != 0
-                && !text_ptr.is_null()
-            {
-                let _guard = LocalFreeGuard(text_ptr.cast());
-                // SAFETY: `text_ptr` is NUL-terminated UTF-16 returned by ConvertSidToStringSidW.
-                let s = unsafe {
-                    let mut len = 0usize;
-                    while *text_ptr.add(len) != 0 {
-                        len += 1;
-                    }
-                    String::from_utf16_lossy(std::slice::from_raw_parts(text_ptr, len))
-                };
-                this.container_sid_text = Some(s);
-            }
+            this.container_sid_text = sid_string(sid.raw());
 
             let mut grants = Vec::new();
             collect_grants(
@@ -1868,7 +1774,7 @@ mod platform {
             this
         }
 
-        fn start_low_rights(&mut self, profile: &Profile, helper: &Path) {
+        fn start_low_rights(&mut self, profile: &SandboxProfile, helper: &Path) {
             let native_helper = native_path_string(helper);
             self.low_rights_helper = Some(PathBuf::from(&native_helper));
             if !Path::new(&native_helper).is_file() {
@@ -1906,7 +1812,7 @@ mod platform {
             }
         }
 
-        pub fn coverage(&self) -> &Coverage {
+        pub fn coverage(&self) -> &SandboxCoverage {
             &self.coverage
         }
 
@@ -1961,7 +1867,10 @@ mod platform {
             let job = agent_job(self.low_rights_helper.is_some());
             let job_raw: HANDLE = job.as_ref().map_or(ptr::null_mut(), OwnedHandle::raw);
 
-            let mut internet_sid = [0u8; SECURITY_MAX_SID_SIZE as usize];
+            let mut internet_sid = self
+                .network
+                .then(|| well_known_sid(WinCapabilityInternetClientSid))
+                .flatten();
             let mut cap_entry = SID_AND_ATTRIBUTES {
                 Sid: ptr::null_mut(),
                 Attributes: 0,
@@ -1969,22 +1878,11 @@ mod platform {
             let mut security = SECURITY_CAPABILITIES::default();
             let has_container = if let Some(container) = &self.container {
                 security.AppContainerSid = container.raw();
-                if self.network == Network::Any {
-                    let mut size = internet_sid.len() as u32;
-                    // SAFETY: `internet_sid` has SECURITY_MAX_SID_SIZE bytes.
-                    if unsafe {
-                        CreateWellKnownSid(
-                            WinCapabilityInternetClientSid,
-                            ptr::null_mut(),
-                            internet_sid.as_mut_ptr().cast(),
-                            &mut size,
-                        ) != 0
-                    } {
-                        cap_entry.Sid = internet_sid.as_mut_ptr().cast();
-                        cap_entry.Attributes = SE_GROUP_ENABLED as u32;
-                        security.Capabilities = &mut cap_entry;
-                        security.CapabilityCount = 1;
-                    }
+                if let Some(sid) = internet_sid.as_mut() {
+                    cap_entry.Sid = sid.as_mut_ptr().cast();
+                    cap_entry.Attributes = SE_GROUP_ENABLED as u32;
+                    security.Capabilities = &mut cap_entry;
+                    security.CapabilityCount = 1;
                 }
                 true
             } else {
@@ -2073,7 +1971,7 @@ mod platform {
             let folder = setup
                 .working_directory
                 .as_ref()
-                .map(|dir| wide_str(&native_path_string(dir)));
+                .map(|dir| wide(native_path_string(dir)));
             // SAFETY: All pointers in `startup`, `attr_list`, `environment` and `folder` remain live across CreateProcessW.
             let ok = unsafe {
                 CreateProcessW(
@@ -2517,34 +2415,20 @@ mod platform {
 
     /// Returns whether `path`'s DACL contains an allow ACE matching `sid_text`.
     pub fn has_allow_ace_for_sid(path: &Path, sid_text: &str) -> bool {
-        let sid_w = wide_str(sid_text);
+        let sid_w = wide(sid_text);
         let mut sid: PSID = ptr::null_mut();
         // SAFETY: Valid NUL-terminated SID string; `sid` is freed via LocalFreeGuard.
         if unsafe { ConvertStringSidToSidW(sid_w.as_ptr(), &mut sid) } == 0 || sid.is_null() {
             return false;
         }
         let _sid_guard = LocalFreeGuard(sid);
-        let path_w = wide_os(Path::new(&native_path_string(path)).as_os_str());
-        let mut acl: *mut ACL = ptr::null_mut();
-        let mut sd: PSECURITY_DESCRIPTOR = ptr::null_mut();
-        // SAFETY: Querying DACL of `path_w`; `sd` freed via LocalFreeGuard.
-        let status = unsafe {
-            GetNamedSecurityInfoW(
-                path_w.as_ptr(),
-                SE_FILE_OBJECT,
-                DACL_SECURITY_INFORMATION,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                &mut acl,
-                ptr::null_mut(),
-                &mut sd,
-            )
+        let Ok((acl, _acl_guard)) = read_dacl(native_path_string(path)) else {
+            return false;
         };
-        if status != ERROR_SUCCESS || acl.is_null() {
+        if acl.is_null() {
             return false;
         }
-        let _sd_guard = LocalFreeGuard(sd);
-        // SAFETY: `acl` is a valid ACL inside `sd`.
+        // SAFETY: `acl` is valid while `_acl_guard` lives.
         let count = unsafe { (*acl).AceCount };
         for i in 0..count {
             let mut ace: *mut c_void = ptr::null_mut();
@@ -2570,7 +2454,7 @@ mod platform {
 
     /// Replaces `path`'s DACL with a protected DACL parsed from `sddl`.
     pub fn set_protected_dacl(path: &Path, sddl: &str) -> bool {
-        let sddl_w = wide_str(sddl);
+        let sddl_w = wide(sddl);
         let mut sd: PSECURITY_DESCRIPTOR = ptr::null_mut();
         // SAFETY: Valid NUL-terminated SDDL string; `sd` freed via LocalFreeGuard.
         if unsafe {
@@ -2593,7 +2477,7 @@ mod platform {
         if unsafe { GetSecurityDescriptorDacl(sd, &mut present, &mut acl, &mut defaulted) } == 0 {
             return false;
         }
-        let path_w = wide_os(Path::new(&native_path_string(path)).as_os_str());
+        let path_w = wide(native_path_string(path));
         // SAFETY: Applying protected DACL to `path_w` while `sd` stays alive.
         unsafe {
             SetNamedSecurityInfoW(

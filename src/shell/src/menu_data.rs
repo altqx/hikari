@@ -745,6 +745,22 @@ pub fn default_menu_bar() -> MenuBarModel {
     ])
 }
 
+pub fn video_zoom_levels() -> Vec<MenuItem> {
+    vec![
+        MenuItem::command("GLOBAL_VIDEO_ZOOM_FIT", "main-window-fit-to-panel"),
+        MenuItem::command("GLOBAL_VIDEO_ZOOM_50", "video-50"),
+        MenuItem::command("GLOBAL_VIDEO_ZOOM_100", "video-100"),
+        MenuItem::command("GLOBAL_VIDEO_ZOOM_200", "video-200"),
+        MenuItem::command(
+            "GLOBAL_VIDEO_ZOOM_DEVICE_PIXELS",
+            "main-window-1-1-device-pixels",
+        ),
+        MenuItem::Separator,
+        MenuItem::command("GLOBAL_VIDEO_ZOOM_IN", "main-window-zoom-in"),
+        MenuItem::command("GLOBAL_VIDEO_ZOOM_OUT", "main-window-zoom-out"),
+    ]
+}
+
 /// The layout presets in menu order: Qt preset name, command id, label.
 pub const LAYOUT_PRESETS: [(&str, &str, &str); 5] = [
     ("Editing", "VIEW_LAYOUT_EDITING", "workspace-editing"),

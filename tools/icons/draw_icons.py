@@ -783,7 +783,6 @@ TRASH_CUT = (stroke("M1.5 3.5h9M4.5 3.5V2h3v1.5") + stroke("M2.5 4.5l.75 9a1 1 0
              + stroke("M5 6.5v5M7 6.5v3"))
 SESSION_CUT = (stroke("M5.5 6.5v-4h9v5") + stroke("M8.5 13.5h-6a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v1")
                + stroke("M1.5 8.5h11"))
-LAYOUT_CUT = (stroke("M8.5 13.5h-6a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1h11a1 1 0 0 1 1 1v5") + stroke("M1.5 6h13M6 6v7.5"))
 BOOK = "M3.5 13V3a1.5 1.5 0 0 1 1.5-1.5h7.5v10H5a1.5 1.5 0 0 0 0 3h7.5"
 TREE_ROWS = stroke("M1.5 3.5h8M7 8h7.5M7 12.5h7.5")
 TREE_LINKS = stroke("M3.5 5.5v7h2M3.5 8h2")
@@ -1217,10 +1216,8 @@ icon("shape-subtract", "Subtract", [VISUAL],
      + stroke(SQUARE_A) + stroke(SQUARE_B))
 icon("shape-intersect", "Intersect", [VISUAL],
      accent(frect(5.5, 5.5, 5, 5)) + stroke(SQUARE_A) + stroke(SQUARE_B))
-EXCLUDE_A = "M2.5 1.5h7a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1z"
-EXCLUDE_B = "M6.5 5.5h7a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1z"
 icon("shape-exclude", "Exclude", [VISUAL],
-     accent(fill(EXCLUDE_A + EXCLUDE_B, "evenodd")) + stroke(EXCLUDE_A) + stroke(EXCLUDE_B))
+     accent(fill(SQUARE_A + SQUARE_B, "evenodd")) + stroke(SQUARE_A) + stroke(SQUARE_B))
 icon("shape-offset", "Offset", [VISUAL],
      stroke("M6.5 6.5h2.5l1 1.5-1 1.5H6.5L5.5 8z") + accent(stroke("M5 2.5h5a1.5 1.5 0 0 1 1.25.75l2.75 3.75a1.5 1.5 0 0 1 0 1.75"
                                                         "l-2.75 4.25a1.5 1.5 0 0 1-1.25.5H5a1.5 1.5 0 0 1-1.25-.75L2 9"

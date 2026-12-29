@@ -1,4 +1,4 @@
-use crate::checked::{ArithmeticError, Checked, checked_mul, checked_sub};
+use crate::checked::{ArithmeticError, Checked, Rounding, checked_mul, checked_sub, mul_div};
 pub use libhss::types::{DocumentTime, MICROS_PER_SECOND};
 
 /// Zero-based video frame index.
@@ -22,7 +22,7 @@ impl VideoFrameIndex {
     }
 }
 
-const fn gcd_u64(mut a: u64, mut b: u64) -> u64 {
+pub const fn gcd_u64(mut a: u64, mut b: u64) -> u64 {
     while b != 0 {
         let r = a % b;
         a = b;
@@ -39,14 +39,6 @@ pub struct Rational {
 }
 
 impl Rational {
-    #[inline]
-    pub const fn integer(value: i64) -> Self {
-        Self {
-            numerator: value,
-            denominator: 1,
-        }
-    }
-
     pub const fn make(mut numerator: i64, mut denominator: i64) -> Checked<Self> {
         if denominator == 0 {
             return Err(ArithmeticError::DivisionByZero);
@@ -448,4 +440,48 @@ impl FrameRate {
         };
         Rational::make(top, self.numerator)
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MicroDvdTime {
+    pub frame: i64,
+    pub ms: i64,
+}
+
+pub fn micro_dvd_frame_time(frame: i64, rate: Option<FrameRate>) -> Option<DocumentTime> {
+    let rate = rate?;
+    if rate.numerator <= 0 || rate.denominator <= 0 {
+        return None;
+    }
+    let frame_den = i128::from(frame).checked_mul(i128::from(rate.denominator))?;
+    let us_num = frame_den.checked_mul(1_000_000)?;
+    let den = i128::from(rate.numerator);
+    let doubled = us_num.checked_mul(2)?;
+    let us = if doubled >= 0 {
+        doubled.checked_add(den)? / (den * 2)
+    } else {
+        doubled.checked_sub(den)? / (den * 2)
+    };
+    Some(DocumentTime::from_microseconds(i64::try_from(us).ok()?))
+}
+
+pub fn micro_dvd_field_time(ms: i64, rate: Option<FrameRate>) -> Option<MicroDvdTime> {
+    let rate = rate?;
+    if rate.numerator <= 0 || rate.denominator <= 0 {
+        return None;
+    }
+    let ms = ms.max(0);
+    let frame = mul_div(
+        ms.checked_mul(1000)?,
+        rate.numerator,
+        rate.denominator,
+        1_000_000,
+        Rounding::Ceil,
+    )
+    .ok()?;
+    let time = micro_dvd_frame_time(frame, Some(rate))?;
+    Some(MicroDvdTime {
+        frame,
+        ms: time.microseconds() / 1000,
+    })
 }

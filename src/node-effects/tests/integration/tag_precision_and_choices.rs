@@ -13,6 +13,14 @@ use hikari_seams::NodeColour;
 use hikari_seams::{TextExtents, TextMeasurePort, TextMeasureStyle};
 use serde_json::json;
 
+const ONE_SYLLABLE_LINE: &str = "[Script Info]\nScriptType: v4.00+\nPlayResX: 1280\nPlayResY: 720\n\n\
+        [V4+ Styles]\n\
+        Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
+        Style: Default,Arial,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\n\
+        [Events]\n\
+        Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+        Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\k50}hi\n";
+
 struct FixedMeasure;
 
 impl TextMeasurePort for FixedMeasure {
@@ -224,14 +232,7 @@ fn every_choice_field_has_complete_ftl_metadata_and_grouping() {
 
 #[test]
 fn utf8_tag_and_colour_inputs_never_panic() {
-    let ass = "[Script Info]\nScriptType: v4.00+\nPlayResX: 1280\nPlayResY: 720\n\n\
-        [V4+ Styles]\n\
-        Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
-        Style: Default,Arial,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\n\
-        [Events]\n\
-        Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
-        Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\k50}hi\n";
-    let doc = SubtitleDocument::new(load_ass(ass.as_bytes()).document);
+    let doc = SubtitleDocument::new(load_ass(ONE_SYLLABLE_LINE.as_bytes()).document);
     let measure = FixedMeasure;
 
     let raw_utf8_move = parse_graph(
@@ -294,14 +295,7 @@ fn utf8_tag_and_colour_inputs_never_panic() {
 
 #[test]
 fn expansion_nodes_enforce_element_cap_without_oom() {
-    let ass = "[Script Info]\nScriptType: v4.00+\nPlayResX: 1280\nPlayResY: 720\n\n\
-        [V4+ Styles]\n\
-        Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
-        Style: Default,Arial,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\n\
-        [Events]\n\
-        Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
-        Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\k50}hi\n";
-    let doc = SubtitleDocument::new(load_ass(ass.as_bytes()).document);
+    let doc = SubtitleDocument::new(load_ass(ONE_SYLLABLE_LINE.as_bytes()).document);
     let measure = FixedMeasure;
 
     let cases: &[(&str, &str)] = &[

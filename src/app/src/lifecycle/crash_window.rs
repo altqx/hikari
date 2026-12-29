@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::unbounded;
@@ -22,7 +22,7 @@ use hikari_settings::WindowId;
 use hikari_shell::controls::{Button, body_text, focus_as_tab};
 use hikari_shell::{
     CommandRegistry, I18nHandle, LocaleChanged, LocaleDirectionExt as _, SettingsHandle,
-    ToastButton, ToastHandle, ToastLevel, ask_before_close, dialog_text_size, framed_dialog_size,
+    ToastButton, ToastLevel, ask_before_close, dialog_text_size, framed_dialog_size, post_toast,
 };
 use serde_json::Value;
 
@@ -32,6 +32,7 @@ use super::dialog_window::{
     retitle_with_language, row, tr, tr_args, tr_count,
 };
 use super::local_time::{local, short_date, short_time};
+use super::recent::now_ms;
 use super::telemetry::{self, EntitySettings};
 use crate::crash_test;
 
@@ -182,21 +183,6 @@ pub(crate) fn telemetry_active_changed(active: bool, cx: &mut App) {
     }
 }
 
-fn notice(
-    level: ToastLevel,
-    title: SharedString,
-    text: SharedString,
-    actions: Vec<ToastButton>,
-    cx: &mut App,
-) {
-    let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) else {
-        return;
-    };
-    toasts.update(cx, |host, cx| {
-        host.push_notice_with_actions(level, title, text, actions, cx);
-    });
-}
-
 fn open_crash_report_settings(cx: &mut App) {
     hikari_settings_ui::open_settings_page("updates", false, cx);
 }
@@ -222,7 +208,7 @@ fn report_finished(ok: bool, cx: &mut App) {
                 tr(cx, "reports-hikarisub-closed-unexpectedly-a-crash")
             };
             let kind = done.kind.clone();
-            notice(
+            post_toast(
                 ToastLevel::Info,
                 title,
                 tr(cx, "reports-always-send-crash-reports-is-ed07951a"),
@@ -252,7 +238,7 @@ fn report_finished(ok: bool, cx: &mut App) {
                 })
                 .into_iter()
                 .collect();
-            notice(
+            post_toast(
                 ToastLevel::Warning,
                 tr(cx, "reports-send-report"),
                 failed,
@@ -263,7 +249,7 @@ fn report_finished(ok: bool, cx: &mut App) {
         return;
     }
     if ok {
-        notice(
+        post_toast(
             ToastLevel::Info,
             tr(cx, "reports-crash-report-sent-thank-you"),
             SharedString::default(),
@@ -297,7 +283,7 @@ fn report_finished(ok: bool, cx: &mut App) {
             ]
         })
         .unwrap_or_default();
-    notice(
+    post_toast(
         ToastLevel::Warning,
         tr(cx, "reports-send-report"),
         failed,
@@ -361,7 +347,7 @@ fn freeze_recovered(record: CrashRecord, cx: &mut App) {
         i64::from(seconds),
         &[],
     );
-    notice(
+    post_toast(
         ToastLevel::Warning,
         title,
         tr(cx, "reports-it-works-again-send-a"),
@@ -413,9 +399,7 @@ fn when_text(when_secs: Option<i64>, cx: &App) -> String {
         return String::new();
     };
     const DAY_SECS: i64 = 24 * 60 * 60;
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs() as i64);
+    let now = now_ms() / 1_000;
     let day = |secs: i64| {
         let time = local(secs * 1_000);
         (time.year, time.month, time.day)
@@ -984,7 +968,7 @@ fn open_issue(source: &'static str, note: &str, cx: &mut App) -> bool {
     match with_reports(cx, |reports, _| reports.open_on_github(source, note)).flatten() {
         Some(r) if r.opened => {
             if !r.complete {
-                notice(
+                post_toast(
                     ToastLevel::Info,
                     tr(cx, "reports-open-github-issue"),
                     tr(cx, "reports-the-report-is-too-long-238713f8"),
@@ -995,7 +979,7 @@ fn open_issue(source: &'static str, note: &str, cx: &mut App) -> bool {
             true
         }
         _ => {
-            notice(
+            post_toast(
                 ToastLevel::Warning,
                 tr(cx, "reports-open-github-issue"),
                 tr(cx, "reports-the-browser-did-not-open"),

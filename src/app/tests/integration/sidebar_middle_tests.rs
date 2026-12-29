@@ -7,16 +7,12 @@ use hikari_dock::{
     SideBarFrameState,
 };
 use hikari_document::{Selection, SubtitleDocument};
-use hikari_editor::{EditorPanel, bind_ass_input_keys, register_editor_panel};
+use hikari_editor::EditorPanel;
 use hikari_panel_grid::GridView;
-use hikari_settings::Defaults;
-use hikari_shell::{
-    EditorFocusEntity, EditorFocusHandle, I18nEntity, I18nHandle, InlineOverlayHandle,
-    InlineOverlayHost, MediaSessionEntity, MediaSessionHandle, SettingsEntity, SettingsHandle,
-    SharedSessionEntity, SharedSessionHandle, WorkspaceEntity, WorkspaceHandle,
-    install_shell_globals,
-};
+use hikari_shell::{I18nHandle, WorkspaceHandle};
 use hikari_theme::{BuiltinTheme, ThemePicks};
+
+use crate::editor_interaction::install_app_globals;
 
 const SAMPLE_SCRIPT: &str = "\
 [Script Info]
@@ -35,29 +31,8 @@ Dialogue: 0,0:00:03.50,0:00:05.50,Default,,0,0,0,,Second subtitle line
 ";
 
 fn install_app_test_globals(cx: &mut App) {
-    install_shell_globals(cx);
+    install_app_globals(cx);
     hikari_theme::init(BuiltinTheme::Dark, &ThemePicks::default(), cx);
-    bind_ass_input_keys(cx);
-    register_editor_panel(cx);
-
-    let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
-    cx.set_global(SettingsHandle(settings));
-    let i18n = cx.new(|_| I18nEntity::bundled());
-    cx.set_global(I18nHandle(i18n));
-    let workspace = cx.new(|_| WorkspaceEntity::new());
-    cx.set_global(WorkspaceHandle(workspace.clone()));
-    let shared = cx.new(|cx| {
-        let mut s = SharedSessionEntity::new();
-        s.bind_workspace(&workspace, cx);
-        s
-    });
-    cx.set_global(SharedSessionHandle(shared));
-    let media = cx.new(|_| MediaSessionEntity::new());
-    cx.set_global(MediaSessionHandle(media));
-    let focus = cx.new(|_| EditorFocusEntity::new());
-    cx.set_global(EditorFocusHandle(focus));
-    let overlay = cx.new(|_| InlineOverlayHost::new());
-    cx.set_global(InlineOverlayHandle(overlay));
 }
 
 #[gpui::test]

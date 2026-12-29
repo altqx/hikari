@@ -1,26 +1,19 @@
-use std::cell::Cell;
+use hikari_subtitle::Line;
 
-use hikari_subtitle::{Line, LineId};
-
-use crate::script::{end_ms, start_ms};
+use crate::line_edit::{LineEdit, LineEditTool};
+use crate::script::start_ms;
 use crate::tools::{
-    Family, Key, NamedHandle, Overlay, OverlayLine, Pointer, PointerKind, PointerShape, ToolNotice,
-    ToolOption, ToolValue, ValueEdit, VisualHost, VisualTool, edge_pointer_shape, family_info,
-    nudge_direction, parse_value, unit_of,
+    BOTTOM, Family, INSIDE, Key, LEFT, NamedHandle, OUTSIDE, Overlay, OverlayLine, Pointer,
+    PointerKind, PointerShape, RIGHT, TOP, ToolNotice, ToolOption, ToolValue, ValueEdit,
+    VisualHost, VisualTool, edge_pointer_shape, hit_corners, nudge_direction, parse_value,
+    set_toggles_from_bits, sort_corners, toggles_to_bits, unit_of,
 };
 use crate::transform::{
-    Context, FindData, TagFind, TagPattern, atof, calc_move_pos, change_clip_scale,
-    edits_translation, getfloat3, line_position, line_style, line_text, mouse, move_text,
-    posn_scale, several_lines, style_number, text_size, utf16_to_byte_index,
+    Context, FindData, TagPattern, atof, calc_move_pos, change_clip_scale, getfloat3,
+    line_position, line_style, mouse, move_text, posn_scale, style_number, text_size,
+    utf16_to_byte_index,
 };
 use crate::view::{PointF, VideoView};
-
-const LEFT: i32 = 1;
-const RIGHT: i32 = 2;
-const TOP: i32 = 4;
-const BOTTOM: i32 = 8;
-const INSIDE: i32 = 16;
-const OUTSIDE: i32 = 32;
 
 struct ScaleOptionDef {
     name: &'static str,
@@ -73,18 +66,7 @@ pub struct ScaleTool {
     coeff_h: f32,
     view_zoom_move: PointF,
     view_zoom_scale: PointF,
-    from: Cell<PointF>,
-    to: Cell<PointF>,
-    move_values: Cell<[f64; 7]>,
-    oldtime: Cell<i32>,
-    start: i32,
-    end: i32,
-    replace_tags_in_cursor_position: bool,
-    current_line_text: String,
-    find: TagFind,
-    editor_text: String,
-    editor_is_translation: bool,
-    editing: Option<LineId>,
+    edit: LineEdit,
     kind: i32,
     grabbed: i32,
     an: i32,
@@ -119,18 +101,7 @@ impl Default for ScaleTool {
             coeff_h: 1.0,
             view_zoom_move: PointF::new(0.0, 0.0),
             view_zoom_scale: PointF::new(1.0, 1.0),
-            from: Cell::new(PointF::default()),
-            to: Cell::new(PointF::default()),
-            move_values: Cell::new([0.0; 7]),
-            oldtime: Cell::new(0),
-            start: 0,
-            end: 0,
-            replace_tags_in_cursor_position: true,
-            current_line_text: String::new(),
-            find: TagFind::default(),
-            editor_text: String::new(),
-            editor_is_translation: false,
-            editing: None,
+            edit: LineEdit::default(),
             kind: 0,
             grabbed: -1,
             an: 2,
@@ -165,19 +136,11 @@ impl ScaleTool {
     }
 
     pub fn toggled(&self) -> i32 {
-        let mut result = 0;
-        for (i, &on) in self.toggle.iter().enumerate() {
-            if on {
-                result |= 1 << i;
-            }
-        }
-        result
+        toggles_to_bits(&self.toggle)
     }
 
     pub fn set_toggled(&mut self, bits: i32, host: Option<&mut dyn VisualHost>) {
-        for (i, slot) in self.toggle.iter_mut().enumerate() {
-            *slot = (bits & (1 << i)) != 0;
-        }
+        set_toggles_from_bits(&mut self.toggle, bits);
         if let Some(h) = host {
             let tv = self.toggled();
             self.change_tool(tv, false, h);
@@ -185,7 +148,7 @@ impl ScaleTool {
     }
 
     pub fn from(&self) -> PointF {
-        self.from.get()
+        self.edit.from.get()
     }
 
     fn take_view(&mut self, view: &VideoView) {
@@ -205,7 +168,7 @@ impl ScaleTool {
         let old_change_all = self.change_all_tags;
         self.change_all_tags = (tool & 32) != 0;
         self.preserve_proportions = (tool & 64) != 0;
-        self.replace_tags_in_cursor_position = !self.change_all_tags;
+        self.edit.replace_tags_in_cursor_position = !self.change_all_tags;
 
         if old_change_all != self.change_all_tags && !block_set_cur_visual {
             self.set_cur_visual(host);
@@ -243,11 +206,11 @@ impl ScaleTool {
         {
             let ctx = Context::from_host(host, true);
             let view = host.view();
-            let mut mv = self.move_values.get();
+            let mut mv = self.edit.move_values.get();
             let mut linepos = posn_scale(
                 &ctx,
-                &mut self.find,
-                !self.replace_tags_in_cursor_position,
+                &mut self.edit.find,
+                !self.edit.replace_tags_in_cursor_position,
                 Some(&mut self.scale),
                 Some(&mut self.an),
                 Some(&mut mv),
@@ -255,9 +218,9 @@ impl ScaleTool {
             self.original_scale = self.scale;
             self.last_scale = self.scale;
             if mv[6] > 3.0 {
-                linepos = calc_move_pos(&ctx, &mut mv, self.start, self.end);
+                linepos = calc_move_pos(&ctx, &mut mv, self.edit.start, self.edit.end);
             }
-            self.move_values.set(mv);
+            self.edit.move_values.set(mv);
             let coeff_w = view.coeff_w();
             let coeff_h = view.coeff_h();
             let zm = view.zoom_move();
@@ -281,8 +244,8 @@ impl ScaleTool {
                 from.x + self.scale.x * self.arrow_lengths.x,
                 from.y + self.scale.y * self.arrow_lengths.y,
             );
-            self.from.set(from);
-            self.to.set(to);
+            self.edit.from.set(from);
+            self.edit.to.set(to);
             if self.has_scale_to_rectangle
                 && let Some(ref active) = ctx.active
             {
@@ -296,109 +259,11 @@ impl ScaleTool {
             host.log(n);
         }
     }
+}
 
-    fn begin_edit(&mut self, host: &mut dyn VisualHost) -> bool {
-        if host.gesture().is_some() {
-            return true;
-        }
-        let targets = host.batch_targets();
-        if targets.is_empty() {
-            return false;
-        }
-        if host
-            .begin_gesture(
-                targets.clone(),
-                family_info(Family::Scale).history.to_owned(),
-            )
-            .is_err()
-        {
-            return false;
-        }
-        let several = several_lines(&targets, host.active_line());
-        self.find.set_several_lines(several);
-        self.editing = None;
-        if !several {
-            let ctx = Context::from_host(host, true);
-            self.editing = Some(targets[0]);
-            self.editor_text = ctx.editor_text;
-            self.editor_is_translation = ctx.editor_is_translation;
-            let (sel_from, sel_to) = host.editor_selection();
-            self.find.set_selection(sel_from as isize, sel_to as isize);
-        }
-        true
-    }
-
-    fn finish_edit(&mut self, host: &mut dyn VisualHost) -> bool {
-        if let Some(g) = host.gesture()
-            && !g.changes_any_line()
-        {
-            host.cancel_gesture();
-        }
-        let committed = host.gesture().is_none() || host.commit_gesture().is_ok();
-        self.editing = None;
-        if !committed {
-            self.reset(host);
-        }
-        committed
-    }
-
-    fn set_visual(&mut self, dummy: bool, host: &mut dyn VisualHost) {
-        if host.gesture().is_none() {
-            return;
-        }
-        if self.editing.is_none() {
-            let mut updates = Vec::new();
-            let mut notices = Vec::new();
-            {
-                let ctx = Context::from_host(host, true);
-                let g = host.gesture().unwrap();
-                let targets = g.targets().to_vec();
-                let mut log = |n: ToolNotice| notices.push(n);
-                for id in targets {
-                    let Some(line) = g.before(id) else {
-                        continue;
-                    };
-                    let mut txt = line_text(ctx.document, line);
-                    self.change_visual_line(&mut txt, line, &ctx, &mut log);
-                    let tl = edits_translation(ctx.document, line);
-                    updates.push((id, txt.into_bytes(), tl));
-                }
-            }
-            for n in notices {
-                host.log(n);
-            }
-            if let Some(g) = host.gesture_mut() {
-                for (id, bytes, tl) in updates {
-                    g.stage(id, bytes, tl);
-                }
-            }
-            if !dummy {
-                let _ = self.finish_edit(host);
-            }
-        } else if dummy {
-            let mut txt = if self.replace_tags_in_cursor_position {
-                self.editor_text.clone()
-            } else {
-                self.current_line_text.clone()
-            };
-            let pos = self.change_visual_editor(&mut txt);
-            self.editor_text = txt.clone();
-            self.find.set_selection(pos.0, pos.0);
-            let editing_id = self.editing.unwrap();
-            let tl = self.editor_is_translation;
-            if let Some(g) = host.gesture_mut() {
-                g.stage(editing_id, txt.into_bytes(), tl);
-            }
-        } else {
-            let written = self.editor_text.clone();
-            let (sel_from, sel_to) = self.find.selection();
-            if self.finish_edit(host) {
-                self.current_line_text = written;
-                self.find.set_selection(sel_from, sel_to);
-                host.set_editor_selection(sel_from.max(0) as usize, sel_to.max(0) as usize);
-            }
-        }
-        host.tool_changed();
+impl LineEditTool for ScaleTool {
+    fn line_edit(&mut self) -> &mut LineEdit {
+        &mut self.edit
     }
 
     fn change_visual_line(
@@ -421,14 +286,14 @@ impl ScaleTool {
             let mut pos = lp.pos;
             let zm = self.view_zoom_move;
             let zs = self.view_zoom_scale;
-            let from = self.from.get();
+            let from = self.edit.from.get();
             let active_line_pos = PointF::new(
                 ((from.x / zs.x) + zm.x) * self.coeff_w,
                 ((from.y / zs.y) + zm.y) * self.coeff_h,
             );
             pos.x = active_line_pos.x + ((pos.x - active_line_pos.x) * scalex);
             pos.y = active_line_pos.y + ((pos.y - active_line_pos.y) * scaley);
-            let mv = self.move_values.get();
+            let mv = self.edit.move_values.get();
             let mut posstr = if mv[6] > 2.0
                 && let Some(ref active) = ctx.active
             {
@@ -442,13 +307,13 @@ impl ScaleTool {
             let at = utf16_to_byte_index(text, lp.text_x.max(0) as usize);
             let end = utf16_to_byte_index(text, (lp.text_x + lp.text_y).max(0) as usize);
             text.replace_range(at..end, &posstr);
-            change_clip_scale(&mut self.find, text, active_line_pos, scalex, scaley);
+            change_clip_scale(&mut self.edit.find, text, active_line_pos, scalex, scaley);
             self.kind = 2;
         }
         let style = self.change_all_tags.then(|| line_style(ctx, &dial.style));
         if self.kind != 1 {
             if self.change_all_tags {
-                self.find.replace_all(
+                self.edit.find.replace_all(
                     TagPattern::NumberTag("fscx"),
                     "fscx",
                     text,
@@ -466,13 +331,15 @@ impl ScaleTool {
                 );
             } else {
                 let tag = format!("\\fscx{}", getfloat3(self.scale.x * 100.0));
-                self.find.find_tag(TagPattern::NumberTag("fscx"), text, 1);
-                self.find.replace(&tag, text);
+                self.edit
+                    .find
+                    .find_tag(TagPattern::NumberTag("fscx"), text, 1);
+                self.edit.find.replace(&tag, text);
             }
         }
         if self.kind != 0 {
             if self.change_all_tags {
-                self.find.replace_all(
+                self.edit.find.replace_all(
                     TagPattern::NumberTag("fscy"),
                     "fscy",
                     text,
@@ -491,8 +358,10 @@ impl ScaleTool {
                 );
             } else {
                 let tag = format!("\\fscy{}", getfloat3(self.scale.y * 100.0));
-                self.find.find_tag(TagPattern::NumberTag("fscy"), text, 1);
-                self.find.replace(&tag, text);
+                self.edit
+                    .find
+                    .find_tag(TagPattern::NumberTag("fscy"), text, 1);
+                self.edit.find.replace(&tag, text);
             }
         }
     }
@@ -502,7 +371,7 @@ impl ScaleTool {
             if self.change_all_tags {
                 let ratio_x = self.scale.x / self.last_scale.x;
                 let cur_x = self.scale.x;
-                self.find.replace_all(
+                self.edit.find.replace_all(
                     TagPattern::NumberTag("fscx"),
                     "fscx",
                     text,
@@ -518,15 +387,17 @@ impl ScaleTool {
                 );
             } else {
                 let tag = format!("\\fscx{}", getfloat3(self.scale.x * 100.0));
-                self.find.find_tag(TagPattern::NumberTag("fscx"), text, 0);
-                self.find.replace(&tag, text);
+                self.edit
+                    .find
+                    .find_tag(TagPattern::NumberTag("fscx"), text, 0);
+                self.edit.find.replace(&tag, text);
             }
         }
         if self.kind != 0 {
             if self.change_all_tags {
                 let ratio_y = self.scale.y / self.last_scale.y;
                 let cur_y = self.scale.y;
-                self.find.replace_all(
+                self.edit.find.replace_all(
                     TagPattern::NumberTag("fscy"),
                     "fscy",
                     text,
@@ -542,98 +413,39 @@ impl ScaleTool {
                 );
             } else {
                 let tag = format!("\\fscy{}", getfloat3(self.scale.y * 100.0));
-                self.find.find_tag(TagPattern::NumberTag("fscy"), text, 0);
-                self.find.replace(&tag, text);
+                self.edit
+                    .find
+                    .find_tag(TagPattern::NumberTag("fscy"), text, 0);
+                self.edit.find.replace(&tag, text);
             }
         }
-        self.find.position_in_text()
+        self.edit.find.position_in_text()
     }
+}
 
+impl ScaleTool {
     fn hit_test(&mut self, pos: PointF, original_rect: bool, diff: bool, unit: f32) -> i32 {
-        // MUST KILL: the vertical inside test reads the x corners
-        let mut result_x = 0;
-        let mut result_y = 0;
-        let mut result_inside = 0;
-        let mut oldpointx = 0;
-        let mut oldpointy = 0;
-        let tablediff = if original_rect { 2 } else { 0 };
-        for i in 0..2 {
-            let corner = self.sizing_rectangle[i + tablediff];
-            let pointx =
-                ((corner.x / self.coeff_w) - self.view_zoom_move.x) * self.view_zoom_scale.x;
-            let pointy =
-                ((corner.y / self.coeff_h) - self.view_zoom_move.y) * self.view_zoom_scale.y;
-            if (pos.x - pointx).abs() < 5.0 * unit {
-                if diff {
-                    self.diffs.x = pointx - pos.x;
-                }
-                result_x |= (i as i32) + 1;
-            }
-            if (pos.y - pointy).abs() < 5.0 * unit {
-                if diff {
-                    self.diffs.y = pointy - pos.y;
-                }
-                result_y |= ((i as i32) + 1) * 4;
-            }
-            if i == 1 {
-                result_inside |= if result_x != 0
-                    || (oldpointx as f32 <= pointx && oldpointx as f32 <= pos.x && pointx >= pos.x)
-                    || (oldpointx as f32 >= pointx && oldpointx as f32 >= pos.x && pointx <= pos.x)
-                {
-                    INSIDE
-                } else {
-                    OUTSIDE
-                };
-                result_inside |= if result_y != 0
-                    || (oldpointx as f32 <= pointx && oldpointy as f32 <= pos.y && pointy >= pos.y)
-                    || (oldpointx as f32 >= pointx && oldpointy as f32 >= pos.y && pointy <= pos.y)
-                {
-                    INSIDE
-                } else {
-                    OUTSIDE
-                };
-            } else {
-                oldpointx = pointx as i32;
-                oldpointy = pointy as i32;
-            }
-        }
-        let mut result_final = if (result_inside & OUTSIDE) != 0 {
-            OUTSIDE
+        let [sized_a, sized_b, original_a, original_b] = self.sizing_rectangle;
+        let corners = if original_rect {
+            [original_a, original_b]
         } else {
-            INSIDE
-        };
-        if result_final == INSIDE {
-            result_final |= result_x;
-            result_final |= result_y;
-            if result_final > INSIDE {
-                result_final ^= INSIDE;
-            }
+            [sized_a, sized_b]
         }
-        result_final
+        .map(|corner| {
+            PointF::new(
+                ((corner.x / self.coeff_w) - self.view_zoom_move.x) * self.view_zoom_scale.x,
+                ((corner.y / self.coeff_h) - self.view_zoom_move.y) * self.view_zoom_scale.y,
+            )
+        });
+        let diffs = diff.then_some(&mut self.diffs);
+        hit_corners(corners, pos, 5.0 * unit, diffs)
     }
 
     fn sort_points(&mut self) {
-        if self.sizing_rectangle[1].y < self.sizing_rectangle[0].y {
-            let tmp = self.sizing_rectangle[0].y;
-            self.sizing_rectangle[0].y = self.sizing_rectangle[1].y;
-            self.sizing_rectangle[1].y = tmp;
-        }
-        if self.sizing_rectangle[1].x < self.sizing_rectangle[0].x {
-            let tmp = self.sizing_rectangle[0].x;
-            self.sizing_rectangle[0].x = self.sizing_rectangle[1].x;
-            self.sizing_rectangle[1].x = tmp;
-        }
+        let (sized, original) = self.sizing_rectangle.split_at_mut(2);
+        sort_corners(sized);
         if self.original_rectangle_visible {
-            if self.sizing_rectangle[3].y < self.sizing_rectangle[2].y {
-                let tmp = self.sizing_rectangle[2].y;
-                self.sizing_rectangle[2].y = self.sizing_rectangle[3].y;
-                self.sizing_rectangle[3].y = tmp;
-            }
-            if self.sizing_rectangle[3].x < self.sizing_rectangle[2].x {
-                let tmp = self.sizing_rectangle[2].x;
-                self.sizing_rectangle[2].x = self.sizing_rectangle[3].x;
-                self.sizing_rectangle[3].x = tmp;
-            }
+            sort_corners(original);
         }
     }
 
@@ -680,7 +492,7 @@ impl ScaleTool {
     fn set_second_rect_scale(&mut self, view: &VideoView) {
         let zm = view.zoom_move();
         let zs = view.zoom_scale();
-        let from = self.from.get();
+        let from = self.edit.from.get();
         let active_line_pos = PointF::new(
             ((from.x / zs.x) + zm.x) * view.coeff_w(),
             ((from.y / zs.y) + zm.y) * view.coeff_h(),
@@ -734,18 +546,7 @@ impl VisualTool for ScaleTool {
     fn reset(&mut self, host: &mut dyn VisualHost) {
         let view = host.view().clone();
         self.take_view(&view);
-        {
-            let ctx = Context::from_host(host, true);
-            if let Some(ref active) = ctx.active {
-                self.start = start_ms(active);
-                self.end = end_ms(active);
-            }
-            self.current_line_text = ctx.editor_text;
-        }
-        self.find
-            .set_several_lines(several_lines(&host.batch_targets(), host.active_line()));
-        let (sel_from, sel_to) = host.editor_selection();
-        self.find.set_selection(sel_from as isize, sel_to as isize);
+        self.edit.reload(host);
         let tv = self.toggled();
         self.change_tool(tv, true, host);
         self.set_cur_visual(host);
@@ -954,8 +755,8 @@ impl VisualTool for ScaleTool {
             }
             self.was_used_shift = false;
         }
-        let from = self.from.get();
-        let mut to = self.to.get();
+        let from = self.edit.from.get();
+        let mut to = self.edit.to.get();
         if !e.holding {
             let fx = x as f32;
             let fy = y as f32;
@@ -1061,7 +862,7 @@ impl VisualTool for ScaleTool {
                     to.y = y as f32 + self.diffs.y;
                 }
             }
-            self.to.set(to);
+            self.edit.to.set(to);
             self.scale.x = ((to.x - from.x) / self.arrow_lengths.x).abs();
             self.scale.y = ((to.y - from.y) / self.arrow_lengths.y).abs();
             self.set_visual(true, host);
@@ -1091,8 +892,8 @@ impl VisualTool for ScaleTool {
             direction_x /= 10.0;
             direction_y /= 10.0;
         }
-        let from = self.from.get();
-        let mut to = self.to.get();
+        let from = self.edit.from.get();
+        let mut to = self.edit.to.get();
         to.x += direction_x;
         to.y += direction_y;
         if self.change_all_tags && self.preserve_proportions {
@@ -1117,7 +918,7 @@ impl VisualTool for ScaleTool {
             self.scale.x = ((to.x - from.x) / self.arrow_lengths.x).abs();
             self.scale.y = ((to.y - from.y) / self.arrow_lengths.y).abs();
         }
-        self.to.set(to);
+        self.edit.to.set(to);
         let view = host.view().clone();
         self.take_view(&view);
         self.set_visual(true, host);
@@ -1173,25 +974,16 @@ impl VisualTool for ScaleTool {
             out.named = named;
             return out;
         }
-        let time = host.video_time_ms() as i32;
-        let mut mv = self.move_values.get();
-        if time != self.oldtime.get() && mv[6] > 3.0 {
-            let ctx = Context::from_host(host, true);
-            let mut f = calc_move_pos(&ctx, &mut mv, self.start, self.end);
-            self.move_values.set(mv);
-            let zm = view.zoom_move();
-            let zs = view.zoom_scale();
-            f.x = ((f.x / view.coeff_w()) - zm.x) * zs.x;
-            f.y = ((f.y / view.coeff_h()) - zm.y) * zs.y;
-            self.from.set(f);
-            self.to.set(PointF::new(
+        if let Some(position) = self.edit.moved_position(host) {
+            let f = view.script_to_view(position);
+            self.edit.from.set(f);
+            self.edit.to.set(PointF::new(
                 f.x + self.scale.x * self.arrow_lengths.x,
                 f.y + self.scale.y * self.arrow_lengths.y,
             ));
         }
-        self.oldtime.set(time);
-        let from = self.from.get();
-        let to = self.to.get();
+        let from = self.edit.from.get();
+        let to = self.edit.to.get();
         let mut v4 = [
             from,
             PointF::new(to.x, from.y),
@@ -1330,8 +1122,8 @@ impl VisualTool for ScaleTool {
             1
         };
         self.scale = next;
-        let from = self.from.get();
-        self.to.set(PointF::new(
+        let from = self.edit.from.get();
+        self.edit.to.set(PointF::new(
             from.x + self.scale.x * self.arrow_lengths.x,
             from.y + self.scale.y * self.arrow_lengths.y,
         ));

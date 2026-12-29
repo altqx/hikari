@@ -199,14 +199,6 @@ fn tokenize_family(name: &str) -> Vec<String> {
     out
 }
 
-fn compact_key(tokens: &[String]) -> String {
-    let mut out = String::new();
-    for tok in tokens {
-        out.push_str(tok);
-    }
-    out
-}
-
 /// Extracts core family stem tokens with legacy prefixes (`TH `) and edition suffixes removed.
 pub fn stem_family_tokens(name: &str) -> Vec<String> {
     let mut tokens = tokenize_family(name);
@@ -244,7 +236,7 @@ pub fn canonical_equivalents(name: &str) -> &'static [&'static str] {
             return targets;
         }
     }
-    let compact = compact_key(&tokens);
+    let compact = tokens.concat();
     for &(alias, targets) in CANONICAL_ALIASES {
         if eq_ignoring_spaces(alias, &compact) {
             return targets;
@@ -294,7 +286,7 @@ fn score_candidate(
         return None;
     }
     let cand_key = cand_tokens.join(" ");
-    let cand_compact = compact_key(&cand_tokens);
+    let cand_compact = cand_tokens.concat();
 
     for (target_key, target_compact, rank) in req_canonical {
         if cand_key == *target_key || cand_compact == *target_compact {
@@ -305,7 +297,7 @@ fn score_candidate(
     let cand_canonical = canonical_equivalents(cand_family);
     for (rank, &target) in cand_canonical.iter().enumerate() {
         let t_tokens = tokenize_family(target);
-        if t_tokens.join(" ") == req_key || compact_key(&t_tokens) == req_compact {
+        if t_tokens.join(" ") == req_key || t_tokens.concat() == req_compact {
             return Some((FontMatchKind::CanonicalAlias, 950 - (rank as i32 * 10)));
         }
     }
@@ -316,7 +308,7 @@ fn score_candidate(
 
     let cand_stem = stem_family_tokens(cand_family);
     if !req_stem.is_empty() && !cand_stem.is_empty() {
-        if cand_stem == req_stem || compact_key(&cand_stem) == compact_key(req_stem) {
+        if cand_stem == req_stem || cand_stem.concat() == req_stem.concat() {
             return Some((FontMatchKind::StemExact, 800));
         }
 
@@ -389,14 +381,14 @@ pub fn suggest_installed_equivalents(
         return Vec::new();
     }
     let req_key = req_tokens.join(" ");
-    let req_compact = compact_key(&req_tokens);
+    let req_compact = req_tokens.concat();
     let req_stem = stem_family_tokens(requested);
     let req_canonical: Vec<(String, String, usize)> = canonical_equivalents(requested)
         .iter()
         .enumerate()
         .map(|(rank, &name)| {
             let toks = tokenize_family(name);
-            (toks.join(" "), compact_key(&toks), rank)
+            (toks.join(" "), toks.concat(), rank)
         })
         .collect();
 

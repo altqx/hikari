@@ -5,7 +5,7 @@ use std::iter::successors;
 use hikari_audio_core::{
     ReadingWord, hiragana, morae, run_syllables, suggest_readings, syllable_text,
 };
-use hikari_document::{DocumentId, SubtitleDocument};
+use hikari_document::SubtitleDocument;
 use hikari_fonts::detect_char_script;
 use hikari_grammar::{SpanKind, checked_text, project, raw_range, utf16_to_byte};
 use hikari_hss_session::{HssBinding, LineKind, LineKinds};
@@ -22,10 +22,13 @@ use hikari_tools::subtitle_comparison::{
 };
 use serde_json::{Map, Value, json};
 
-use crate::file_ops::load_confined_subtitle_document;
+use crate::file_ops::{DocumentToRead, document_to_read, load_confined_subtitle_document};
 use crate::host::{ApiHost, GrammarHostError, SpellingHostError};
 use crate::operations::{can_see_document, target};
-use crate::registry::{Api, ApiError, ApiResult, Caller, err, err_with, errors, fail_with};
+use crate::registry::{
+    Api, ApiError, ApiResult, Caller, bad_param, err, err_with, errors, fail_with,
+};
+use crate::timing_ops::ms_of;
 
 const DEFAULT_QC_LINE_LIMIT: usize = 5000;
 const MAX_QC_LINE_LIMIT: usize = 5000;
@@ -119,30 +122,11 @@ fn parse_severity(raw: &str) -> Option<ProblemSeverity> {
     }
 }
 
-fn ms_of(line_time: &hikari_subtitle::TimeField) -> i64 {
-    line_time.value.microseconds() / 1000
-}
-
-fn bad_param(pointer: &str, why: &str) -> Box<ApiError> {
-    err_with(
-        errors::INVALID_PARAMS,
-        format!("Parameter {pointer}: {why}."),
-        json!({ "pointer": pointer }),
-    )
-}
-
 fn format_name(document: &SubtitleDocument) -> &'static str {
     if HssBinding::of(document).is_some() {
         return "hss";
     }
-    match document.parts().format {
-        SubtitleFormat::Ass => "ass",
-        SubtitleFormat::Srt => "srt",
-        SubtitleFormat::TmPlayer => "tmplayer",
-        SubtitleFormat::MicroDvd => "microdvd",
-        SubtitleFormat::Mpl2 => "mpl2",
-        SubtitleFormat::PlainText => "text",
-    }
+    crate::document_ops::format_name(document.parts().format)
 }
 
 fn select_lines<'a>(
@@ -797,53 +781,19 @@ fn is_predominantly_non_latin(text: &str) -> bool {
     non_latin > 0 && non_latin >= latin
 }
 
-fn check_path_vs_document_params(
-    params: &Value,
-) -> Result<Option<(String, Option<String>)>, Box<ApiError>> {
-    let has_doc = params.get("document").is_some();
-    let path_param = params.get("path").and_then(Value::as_str);
-    let folder_param = params.get("folder").and_then(Value::as_str);
-    if has_doc && path_param.is_some() {
-        return Err(bad_param("", "provide either document or path, not both"));
-    }
-    if folder_param.is_some() && path_param.is_none() {
-        return Err(bad_param("/folder", "folder is only used with path"));
-    }
-    Ok(path_param.map(|p| (p.to_owned(), folder_param.map(str::to_owned))))
-}
-
 pub(crate) fn op_qc_audit(
     api: &Api,
     host: &ApiHost<'_>,
     caller: &Caller,
     params: &Value,
 ) -> ApiResult {
-    let owned_doc: Option<SubtitleDocument>;
-    let (doc_id, revision, display_path, document): (
-        Option<DocumentId>,
-        u64,
-        Option<String>,
-        &SubtitleDocument,
-    ) = if let Some((raw_path, folder)) = check_path_vs_document_params(params)? {
-        let (loaded, file) = load_confined_subtitle_document(
-            api,
-            host,
-            caller,
-            &raw_path,
-            folder.as_deref(),
-            "/path",
-        )?;
-        owned_doc = Some(loaded);
-        (
-            None,
-            0,
-            Some(file.display_path),
-            owned_doc.as_ref().expect("just set"),
-        )
-    } else {
-        let (doc_id, session) = target(host, caller, params)?;
-        (Some(doc_id), session.revision(), None, session.document())
-    };
+    let DocumentToRead {
+        id: doc_id,
+        revision,
+        display_path,
+        document,
+    } = document_to_read(api, host, caller, params)?;
+    let document = &*document;
     let format = document.parts().format;
     let include_comments = params["includeComments"].as_bool().unwrap_or(false);
     let exclude_karaoke = params["excludeKaraoke"].as_bool().unwrap_or(true);
@@ -1424,32 +1374,13 @@ pub(crate) fn op_spelling_check(
             json!({ "reason": "no_spelling_host" }),
         );
     };
-    let owned_doc: Option<SubtitleDocument>;
-    let (doc_id, revision, display_path, document): (
-        Option<DocumentId>,
-        u64,
-        Option<String>,
-        &SubtitleDocument,
-    ) = if let Some((raw_path, folder)) = check_path_vs_document_params(params)? {
-        let (loaded, file) = load_confined_subtitle_document(
-            api,
-            host,
-            caller,
-            &raw_path,
-            folder.as_deref(),
-            "/path",
-        )?;
-        owned_doc = Some(loaded);
-        (
-            None,
-            0,
-            Some(file.display_path),
-            owned_doc.as_ref().expect("just set"),
-        )
-    } else {
-        let (doc_id, session) = target(host, caller, params)?;
-        (Some(doc_id), session.revision(), None, session.document())
-    };
+    let DocumentToRead {
+        id: doc_id,
+        revision,
+        display_path,
+        document,
+    } = document_to_read(api, host, caller, params)?;
+    let document = &*document;
     let requested_lang = params.get("language").and_then(Value::as_str);
     let available = spelling_host.available_languages();
     let checker = match spelling_host.checker_for(requested_lang) {
@@ -1662,34 +1593,14 @@ pub(crate) fn op_grammar_check(
             (n as usize).clamp(1, MAX_FINDING_LIMIT)
         });
 
-    let path_spec = check_path_vs_document_params(params)?;
     let (doc_id, revision, display_path, doc_lang, prepared, skipped_non_english) = {
-        let owned_doc: Option<SubtitleDocument>;
-        let (doc_id, revision, display_path, document): (
-            Option<DocumentId>,
-            u64,
-            Option<String>,
-            &SubtitleDocument,
-        ) = if let Some((raw_path, folder)) = path_spec {
-            let (loaded, file) = load_confined_subtitle_document(
-                api,
-                host,
-                caller,
-                &raw_path,
-                folder.as_deref(),
-                "/path",
-            )?;
-            owned_doc = Some(loaded);
-            (
-                None,
-                0,
-                Some(file.display_path),
-                owned_doc.as_ref().expect("just set"),
-            )
-        } else {
-            let (doc_id, session) = target(host, caller, params)?;
-            (Some(doc_id), session.revision(), None, session.document())
-        };
+        let DocumentToRead {
+            id: doc_id,
+            revision,
+            display_path,
+            document,
+        } = document_to_read(api, host, caller, params)?;
+        let document = &*document;
         let format = document.parts().format;
         let selected = select_lines(
             document,
@@ -1884,6 +1795,21 @@ fn is_all_kana(text: &str) -> bool {
         })
 }
 
+fn push_plain_morae(units: &[u16], syllables: &mut Vec<Value>) {
+    for mora in morae(units) {
+        let text = String::from_utf16_lossy(&mora);
+        if text.trim().is_empty() {
+            continue;
+        }
+        let reading = katakana_to_hiragana_str(&text);
+        syllables.push(json!({
+            "base": text,
+            "reading": reading,
+            "karaoke": text,
+        }));
+    }
+}
+
 fn tokenize_visible_text(
     morph: &dyn hikari_seams::MorphAnalyzer,
     visible: &str,
@@ -1975,19 +1901,7 @@ fn tokenize_visible_text(
     let mut cursor_u16 = 0usize;
     for run in &runs {
         if run.begin > cursor_u16 {
-            let plain = &visible_u16[cursor_u16..run.begin];
-            for mora in morae(plain) {
-                let text = String::from_utf16_lossy(&mora);
-                if text.trim().is_empty() {
-                    continue;
-                }
-                let reading = katakana_to_hiragana_str(&text);
-                syllables_json.push(json!({
-                    "base": text,
-                    "reading": reading,
-                    "karaoke": text,
-                }));
-            }
+            push_plain_morae(&visible_u16[cursor_u16..run.begin], &mut syllables_json);
         }
         let pieces = morae(&run.suggested);
         let run_syls = run_syllables(&run.base, &pieces);
@@ -2001,19 +1915,7 @@ fn tokenize_visible_text(
         cursor_u16 = run.end;
     }
     if cursor_u16 < visible_u16.len() {
-        let tail = &visible_u16[cursor_u16..];
-        for mora in morae(tail) {
-            let text = String::from_utf16_lossy(&mora);
-            if text.trim().is_empty() {
-                continue;
-            }
-            let reading = katakana_to_hiragana_str(&text);
-            syllables_json.push(json!({
-                "base": text,
-                "reading": reading,
-                "karaoke": text,
-            }));
-        }
+        push_plain_morae(&visible_u16[cursor_u16..], &mut syllables_json);
     }
 
     (tokens_json, furigana_json, syllables_json)
@@ -2453,14 +2355,19 @@ fn field_deltas(
     (deltas, text_diff)
 }
 
-fn build_compare_changes_aligned(
-    base_doc: &SubtitleDocument,
-    other_doc: &SubtitleDocument,
+enum ComparedRow<'a> {
+    Paired((usize, &'a Line), (usize, &'a Line)),
+    Removed((usize, &'a Line)),
+    Added((usize, &'a Line)),
+}
+
+fn aligned_rows<'a>(
+    base_doc: &'a SubtitleDocument,
+    other_doc: &'a SubtitleDocument,
     flags: i32,
     translation_mode: bool,
     ignore_comments: bool,
-    ignore_tags: bool,
-) -> (usize, usize, usize, usize, Vec<Value>) {
+) -> Vec<ComparedRow<'a>> {
     let first = ComparedDocument {
         document: base_doc,
         selected: BTreeSet::new(),
@@ -2474,17 +2381,11 @@ fn build_compare_changes_aligned(
     let cmp = compare_subtitles(&first, &second, flags, &[], TextUnits::CodePoints);
     let base_lines: Vec<&Line> = base_doc.lines().map(|l| &**l).collect();
     let other_lines: Vec<&Line> = other_doc.lines().map(|l| &**l).collect();
-    let base_fmt = base_doc.parts().format;
-    let other_fmt = other_doc.parts().format;
 
-    let mut unchanged = 0usize;
-    let mut added = 0usize;
-    let mut removed = 0usize;
-    let mut modified = 0usize;
-    let mut changes = Vec::new();
+    let mut rows = Vec::new();
     let mut matched_other = HashSet::new();
 
-    for (i, line1) in base_lines.iter().enumerate() {
+    for (i, &line1) in base_lines.iter().enumerate() {
         if is_synthetic_group_line(line1) || (ignore_comments && line1.comment) {
             continue;
         }
@@ -2492,69 +2393,31 @@ fn build_compare_changes_aligned(
             && !is_synthetic_group_line(other_lines[j])
         {
             matched_other.insert(j);
-            let line2 = other_lines[j];
-            let (deltas, text_diff) = field_deltas(
-                line1,
-                line2,
-                base_fmt,
-                other_fmt,
-                translation_mode,
-                ignore_tags,
-            );
-            if deltas.is_empty() {
-                unchanged += 1;
-            } else {
-                modified += 1;
-                let mut item = json!({
-                    "kind": "modified",
-                    "baseLineId": line1.id.0,
-                    "baseIndex": i as u64,
-                    "otherLineId": line2.id.0,
-                    "otherIndex": j as u64,
-                    "fields": deltas,
-                });
-                if let Some(td) = text_diff {
-                    item["textDiff"] = td;
-                }
-                changes.push(item);
-            }
+            rows.push(ComparedRow::Paired((i, line1), (j, other_lines[j])));
         } else {
-            removed += 1;
-            changes.push(json!({
-                "kind": "removed",
-                "baseLineId": line1.id.0,
-                "baseIndex": i as u64,
-                "line": line_snapshot(line1),
-            }));
+            rows.push(ComparedRow::Removed((i, line1)));
         }
     }
 
-    for (j, line2) in other_lines.iter().enumerate() {
+    for (j, &line2) in other_lines.iter().enumerate() {
         if is_synthetic_group_line(line2)
             || (ignore_comments && line2.comment)
             || matched_other.contains(&j)
         {
             continue;
         }
-        added += 1;
-        changes.push(json!({
-            "kind": "added",
-            "otherLineId": line2.id.0,
-            "otherIndex": j as u64,
-            "line": line_snapshot(line2),
-        }));
+        rows.push(ComparedRow::Added((j, line2)));
     }
 
-    (unchanged, added, removed, modified, changes)
+    rows
 }
 
-fn build_compare_changes_myers(
-    base_doc: &SubtitleDocument,
-    other_doc: &SubtitleDocument,
-    translation_mode: bool,
+fn myers_rows<'a>(
+    base_doc: &'a SubtitleDocument,
+    other_doc: &'a SubtitleDocument,
     ignore_comments: bool,
     ignore_tags: bool,
-) -> (usize, usize, usize, usize, Vec<Value>) {
+) -> (usize, Vec<ComparedRow<'a>>) {
     let base_fmt = base_doc.parts().format;
     let other_fmt = other_doc.parts().format;
     let base_rows: Vec<(usize, &Line)> = base_doc
@@ -2580,17 +2443,14 @@ fn build_compare_changes_myers(
         .collect();
 
     let ops = myers_diff(&base_keys, &other_keys);
-    let mut unchanged = 0usize;
-    let mut added = 0usize;
-    let mut removed = 0usize;
-    let mut modified = 0usize;
-    let mut changes = Vec::new();
+    let mut equal = 0usize;
+    let mut rows = Vec::new();
 
     let mut idx = 0usize;
     while idx < ops.len() {
         match ops[idx] {
             DiffOp::Equal(_, _) => {
-                unchanged += 1;
+                equal += 1;
                 idx += 1;
             }
             DiffOp::Delete(_) | DiffOp::Insert(_) => {
@@ -2605,59 +2465,83 @@ fn build_compare_changes_myers(
                     idx += 1;
                 }
                 let paired = dels.len().min(ins.len());
-                for p in 0..paired {
-                    let (b_idx, line1) = base_rows[dels[p]];
-                    let (o_idx, line2) = other_rows[ins[p]];
-                    let (deltas, text_diff) = field_deltas(
-                        line1,
-                        line2,
-                        base_fmt,
-                        other_fmt,
-                        translation_mode,
-                        ignore_tags,
-                    );
-                    if deltas.is_empty() {
-                        unchanged += 1;
-                    } else {
-                        modified += 1;
-                        let mut item = json!({
-                            "kind": "modified",
-                            "baseLineId": line1.id.0,
-                            "baseIndex": b_idx as u64,
-                            "otherLineId": line2.id.0,
-                            "otherIndex": o_idx as u64,
-                            "fields": deltas,
-                        });
-                        if let Some(td) = text_diff {
-                            item["textDiff"] = td;
-                        }
-                        changes.push(item);
-                    }
+                for (&d, &a) in dels.iter().zip(&ins) {
+                    rows.push(ComparedRow::Paired(base_rows[d], other_rows[a]));
                 }
                 for &d in &dels[paired..] {
-                    let (b_idx, line1) = base_rows[d];
-                    removed += 1;
-                    changes.push(json!({
-                        "kind": "removed",
-                        "baseLineId": line1.id.0,
-                        "baseIndex": b_idx as u64,
-                        "line": line_snapshot(line1),
-                    }));
+                    rows.push(ComparedRow::Removed(base_rows[d]));
                 }
                 for &a in &ins[paired..] {
-                    let (o_idx, line2) = other_rows[a];
-                    added += 1;
-                    changes.push(json!({
-                        "kind": "added",
-                        "otherLineId": line2.id.0,
-                        "otherIndex": o_idx as u64,
-                        "line": line_snapshot(line2),
-                    }));
+                    rows.push(ComparedRow::Added(other_rows[a]));
                 }
             }
         }
     }
 
+    (equal, rows)
+}
+
+fn build_compare_changes(
+    rows: Vec<ComparedRow<'_>>,
+    base_fmt: SubtitleFormat,
+    other_fmt: SubtitleFormat,
+    translation_mode: bool,
+    ignore_tags: bool,
+) -> (usize, usize, usize, usize, Vec<Value>) {
+    let mut unchanged = 0usize;
+    let mut added = 0usize;
+    let mut removed = 0usize;
+    let mut modified = 0usize;
+    let mut changes = Vec::new();
+    for row in rows {
+        match row {
+            ComparedRow::Paired((i, line1), (j, line2)) => {
+                let (deltas, text_diff) = field_deltas(
+                    line1,
+                    line2,
+                    base_fmt,
+                    other_fmt,
+                    translation_mode,
+                    ignore_tags,
+                );
+                if deltas.is_empty() {
+                    unchanged += 1;
+                    continue;
+                }
+                modified += 1;
+                let mut item = json!({
+                    "kind": "modified",
+                    "baseLineId": line1.id.0,
+                    "baseIndex": i as u64,
+                    "otherLineId": line2.id.0,
+                    "otherIndex": j as u64,
+                    "fields": deltas,
+                });
+                if let Some(td) = text_diff {
+                    item["textDiff"] = td;
+                }
+                changes.push(item);
+            }
+            ComparedRow::Removed((i, line1)) => {
+                removed += 1;
+                changes.push(json!({
+                    "kind": "removed",
+                    "baseLineId": line1.id.0,
+                    "baseIndex": i as u64,
+                    "line": line_snapshot(line1),
+                }));
+            }
+            ComparedRow::Added((j, line2)) => {
+                added += 1;
+                changes.push(json!({
+                    "kind": "added",
+                    "otherLineId": line2.id.0,
+                    "otherIndex": j as u64,
+                    "line": line_snapshot(line2),
+                }));
+            }
+        }
+    }
     (unchanged, added, removed, modified, changes)
 }
 
@@ -2766,24 +2650,26 @@ pub(crate) fn op_document_compare(
         }
     }
 
-    let (unchanged, added, removed, modified, all_changes) = if align_flags != 0 {
-        build_compare_changes_aligned(
+    let (equal, rows) = if align_flags != 0 {
+        let rows = aligned_rows(
             base_doc,
             other_doc,
             align_flags,
             translation_mode,
             ignore_comments,
-            ignore_tags,
-        )
+        );
+        (0, rows)
     } else {
-        build_compare_changes_myers(
-            base_doc,
-            other_doc,
-            translation_mode,
-            ignore_comments,
-            ignore_tags,
-        )
+        myers_rows(base_doc, other_doc, ignore_comments, ignore_tags)
     };
+    let (unchanged, added, removed, modified, all_changes) = build_compare_changes(
+        rows,
+        base_doc.parts().format,
+        other_doc.parts().format,
+        translation_mode,
+        ignore_tags,
+    );
+    let unchanged = equal + unchanged;
 
     let total_changes = all_changes.len();
     let truncated = offset.saturating_add(limit) < total_changes;

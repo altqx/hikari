@@ -10,13 +10,14 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
 import os
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 from typing import Any
+
+from blackbox_common import percentile, print_results, write_report
 
 BENCH_TOUCH_ALL_LUA = """\
 script_name = "Bench Touch All"
@@ -75,14 +76,6 @@ def build_mixed_ass(line_count: int) -> str:
             f"{eh}:{em:02d}:{es:02d}.{ec:02d},Default,,0,0,0,,{prefix}Line {i}\n"
         )
     return "".join(parts)
-
-
-def percentile(values: list[float], pct: float) -> float:
-    if not values:
-        raise ValueError("no samples")
-    ordered = sorted(values)
-    idx = max(0, min(len(ordered) - 1, math.ceil(pct / 100.0 * len(ordered)) - 1))
-    return ordered[idx]
 
 
 def build_command_lines(command_id: str, args: dict[str, Any], total_runs: int) -> str:
@@ -240,11 +233,6 @@ def run_karaoke_workload(
     )
 
 
-def write_report(path: Path, results: list[dict[str, Any]]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"benchmarks": results}, indent=2) + "\n", encoding="utf-8")
-
-
 def self_test() -> None:
     ass = build_mixed_ass(12)
     assert ass.count("Dialogue:") == 12
@@ -337,11 +325,7 @@ def main() -> int:
 
     if args.out:
         write_report(args.out, results)
-    for item in results:
-        print(
-            f"{item['name']}: p95 {item['p95']:.2f} ms "
-            f"(p50 {item['p50']:.2f} ms, runs={item['runs']})"
-        )
+    print_results(results)
     return 0
 
 

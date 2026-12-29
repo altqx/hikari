@@ -23,7 +23,7 @@ use hikari_shell::{
     CommandError, CommandRegistry, FileDialogOutcome, FileDialogRole, FileDialogService,
     FileFilter, I18nHandle, LogSeverity, OpenFileRequest, SettingsHandle, TaskPoolGlobal,
     ToastHandle, WorkspaceChanged, WorkspaceHandle, command_window, is_shell_window_open,
-    log_notice, picker_start_folder, subtitles_filters,
+    log_notice, picker_start_folder, subtitles_filters, tr, with_i18n,
 };
 use hikari_task_pool::TaskPool;
 use hikari_text_encoding::{detect_lyrics_encoding, lyrics_utf8};
@@ -593,18 +593,11 @@ fn load_error_message(path: &std::path::Path, error: &LoadError, cx: &App) -> St
         let name = path.file_name().unwrap_or(path.as_os_str());
         return lyrics_problem_text(&name.to_string_lossy(), problem, cx);
     }
-    match cx.try_global::<I18nHandle>() {
-        Some(h) => format_load_error_message(h.0.read(cx).runtime(), path, error),
-        None => format_load_error_message(&I18n::bundled(), path, error),
-    }
+    with_i18n(cx, |i18n| format_load_error_message(i18n, path, error))
 }
 
 fn report_failed_open(message: String, cx: &mut App) {
-    let id = "video-open-subtitles-32f2f043";
-    let title = match cx.try_global::<I18nHandle>() {
-        Some(h) => h.0.read(cx).get(id).into_owned(),
-        None => I18n::bundled().get(id).into_owned(),
-    };
+    let title = tr(cx, "video-open-subtitles-32f2f043");
     log_notice(cx, LogSeverity::Error, title, message);
 }
 
@@ -1158,10 +1151,10 @@ pub(crate) mod tests {
 
     static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
-    struct TempDir(PathBuf);
+    pub(crate) struct TempDir(PathBuf);
 
     impl TempDir {
-        fn new(prefix: &str) -> Self {
+        pub(crate) fn new(prefix: &str) -> Self {
             let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
             let dir = std::env::temp_dir().join(format!(
                 "hikari-app-bgopen-{prefix}-{}-{seq}",
@@ -1171,7 +1164,7 @@ pub(crate) mod tests {
             Self(dir)
         }
 
-        fn path(&self) -> &Path {
+        pub(crate) fn path(&self) -> &Path {
             &self.0
         }
     }

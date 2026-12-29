@@ -4,32 +4,33 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use hikari_document::{
-    AttachmentFile, AttachmentWarning, Command, CommandRefusal, DocumentId, SubtitleDocument,
+    AttachmentFile, AttachmentWarning, Command, DocumentId, SubtitleDocument,
     attachment_warnings_for_files, can_attach, safe_attachment_name,
 };
 use hikari_fonts::{
     CoverageCheck, FaceTraits, FontAttachment, FontCategory, FontServiceEnvironment,
     FontServicePort, MAX_FONT_FILE_BYTES, SystemFace, canonical_script_name, check_chars_coverage,
-    detect_char_script, font_names, has_glyph, infer_traits_from_name, inspect_face_traits,
-    is_font_extension, listed_family, read_font_file, script_sample_chars, sha256_hex,
-    suggest_installed_equivalents, try_external_faces,
+    detect_char_script, font_names, infer_traits_from_name, inspect_face_traits, is_font_extension,
+    listed_family, read_font_file, script_sample_chars, sha256_hex, suggest_installed_equivalents,
+    try_external_faces,
 };
 use hikari_subtitle::{
     AttachmentKind, SubtitleFormat, attachment_bytes, attachment_name, attachments, decode_styles,
 };
 use hikari_workspace::project_file::ProjectFile;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
+use crate::effects_ops::{check_writable, refusal_error};
 use crate::file_ops::{
-    KeptInFolder, check_write_place, granted_folder, load_confined_subtitle_document,
+    DocumentToRead, KeptInFolder, check_write_place, document_to_read, granted_folder,
     project_folder,
 };
 use crate::folder::{path_inside, weakly_canonical};
 use crate::host::{ApiHost, FontHost, StagedFile};
 use crate::operations::{resolve_document, target};
 use crate::registry::{
-    Api, ApiError, ApiResult, Caller, GrantedFolder, PROJECT_FOLDER_HANDLE, err, err_with, errors,
-    fail, fail_with,
+    Api, ApiError, ApiResult, Caller, GrantedFolder, PROJECT_FOLDER_HANDLE, bad_param, err,
+    err_with, errors, fail, fail_with,
 };
 
 const DEFAULT_LIST_LIMIT: usize = 200;
@@ -102,14 +103,6 @@ struct FontInventory {
     service_env: FontServiceEnvironment,
 }
 
-fn bad_param(pointer: &str, why: &str) -> Box<ApiError> {
-    err_with(
-        errors::INVALID_PARAMS,
-        format!("Parameter {pointer}: {why}."),
-        json!({ "pointer": pointer }),
-    )
-}
-
 fn normalize_family(name: &str) -> String {
     name.trim().trim_start_matches('@').to_ascii_lowercase()
 }
@@ -131,26 +124,21 @@ fn path_has_font_extension(path: &Path) -> bool {
 }
 
 fn legacy_atoi(s: &str) -> i32 {
-    let trimmed = s.trim_start();
-    let mut chars = trimmed.chars().peekable();
-    let mut sign = 1i64;
-    if let Some(&c) = chars.peek() {
-        if c == '-' {
-            sign = -1;
-            chars.next();
-        } else if c == '+' {
-            chars.next();
-        }
-    }
-    let mut val = 0i64;
-    for c in chars {
-        if let Some(d) = c.to_digit(10) {
-            val = val.saturating_mul(10).saturating_add(d as i64);
-        } else {
-            break;
-        }
-    }
-    (sign * val) as i32
+    hikari_ass::legacy::atoi(s.as_bytes()) as i32
+}
+
+fn strings<'a>(params: &'a Value, key: &str) -> Option<impl Iterator<Item = &'a str>> {
+    let items = params.get(key).and_then(Value::as_array)?;
+    Some(items.iter().filter_map(Value::as_str))
+}
+
+fn family_names(params: &Value) -> Option<Vec<String>> {
+    let names = strings(params, "families")?.map(str::trim);
+    Some(names.filter(|s| !s.is_empty()).map(str::to_owned).collect())
+}
+
+fn file_names(params: &Value, key: &str) -> Vec<String> {
+    strings(params, key).map_or_else(Vec::new, |names| names.map(str::to_owned).collect())
 }
 
 fn parse_sources(params: &Value) -> Result<Option<HashSet<FontTier>>, Box<ApiError>> {
@@ -161,13 +149,13 @@ fn parse_sources(params: &Value) -> Result<Option<HashSet<FontTier>>, Box<ApiErr
     for (idx, item) in arr.iter().enumerate() {
         let Some(raw) = item.as_str() else {
             return Err(bad_param(
-                &format!("/sources/{idx}"),
+                format!("/sources/{idx}"),
                 "expected a source tier string",
             ));
         };
         let Some(tier) = FontTier::parse(raw) else {
             return Err(bad_param(
-                &format!("/sources/{idx}"),
+                format!("/sources/{idx}"),
                 "expected one of system, project, attached",
             ));
         };
@@ -335,6 +323,36 @@ fn dedup_blank_variable_faces(entries: &mut Vec<FontEntry>) {
     });
 }
 
+fn push_faces(
+    entries: &mut Vec<FontEntry>,
+    tier: FontTier,
+    font: &FontAttachment,
+    display_file: &str,
+    source_path: Option<&Path>,
+) {
+    for face in try_external_faces(font).unwrap_or_default() {
+        let family = listed_family(&face).to_owned();
+        if family.is_empty() {
+            continue;
+        }
+        entries.push(FontEntry {
+            tier,
+            family,
+            families: face.families,
+            style: face.style,
+            postscript_name: face.postscript_name,
+            weight: face.weight,
+            width: face.width,
+            italic: face.italic,
+            face_index: face.index.max(0) as u32,
+            display_file: display_file.to_owned(),
+            source_path: source_path.map(Path::to_path_buf),
+            bytes: Some(Arc::clone(&font.bytes)),
+            system_face: None,
+        });
+    }
+}
+
 fn build_inventory(
     host: &ApiHost<'_>,
     caller: &Caller,
@@ -359,30 +377,14 @@ fn build_inventory(
                     name: rec.name.clone(),
                     bytes: Arc::clone(&rec.bytes),
                 };
-                env_attachments.push(attachment.clone());
-                if let Ok(faces) = try_external_faces(&attachment) {
-                    for face in faces {
-                        let family = listed_family(&face).to_owned();
-                        if family.is_empty() {
-                            continue;
-                        }
-                        entries.push(FontEntry {
-                            tier: FontTier::Attached,
-                            family,
-                            families: face.families,
-                            style: face.style,
-                            postscript_name: face.postscript_name,
-                            weight: face.weight,
-                            width: face.width,
-                            italic: face.italic,
-                            face_index: face.index.max(0) as u32,
-                            display_file: rec.name.clone(),
-                            source_path: None,
-                            bytes: Some(Arc::clone(&rec.bytes)),
-                            system_face: None,
-                        });
-                    }
-                }
+                push_faces(
+                    &mut entries,
+                    FontTier::Attached,
+                    &attachment,
+                    &rec.name,
+                    None,
+                );
+                env_attachments.push(attachment);
             }
         }
     }
@@ -450,34 +452,15 @@ fn build_inventory(
                     if !seen_hashes.insert(hash) {
                         continue;
                     }
-                    let attachment = FontAttachment {
-                        name: rel.clone(),
-                        bytes: Arc::clone(&bytes),
-                    };
-                    env_external.push(attachment.clone());
-                    if let Ok(faces) = try_external_faces(&attachment) {
-                        for face in faces {
-                            let family = listed_family(&face).to_owned();
-                            if family.is_empty() {
-                                continue;
-                            }
-                            entries.push(FontEntry {
-                                tier: FontTier::Project,
-                                family,
-                                families: face.families,
-                                style: face.style,
-                                postscript_name: face.postscript_name,
-                                weight: face.weight,
-                                width: face.width,
-                                italic: face.italic,
-                                face_index: face.index.max(0) as u32,
-                                display_file: rel.clone(),
-                                source_path: Some(path.clone()),
-                                bytes: Some(Arc::clone(&bytes)),
-                                system_face: None,
-                            });
-                        }
-                    }
+                    let attachment = FontAttachment { name: rel, bytes };
+                    push_faces(
+                        &mut entries,
+                        FontTier::Project,
+                        &attachment,
+                        &attachment.name,
+                        Some(&path),
+                    );
+                    env_external.push(attachment);
                 }
             }
 
@@ -497,30 +480,8 @@ fn build_inventory(
                     if !seen_hashes.insert(hash) {
                         continue;
                     }
-                    env_external.push(ext.clone());
-                    if let Ok(faces) = try_external_faces(&ext) {
-                        for face in faces {
-                            let family = listed_family(&face).to_owned();
-                            if family.is_empty() {
-                                continue;
-                            }
-                            entries.push(FontEntry {
-                                tier: FontTier::Project,
-                                family,
-                                families: face.families,
-                                style: face.style,
-                                postscript_name: face.postscript_name,
-                                weight: face.weight,
-                                width: face.width,
-                                italic: face.italic,
-                                face_index: face.index.max(0) as u32,
-                                display_file: display.clone(),
-                                source_path: None,
-                                bytes: Some(Arc::clone(&ext.bytes)),
-                                system_face: None,
-                            });
-                        }
-                    }
+                    push_faces(&mut entries, FontTier::Project, &ext, &display, None);
+                    env_external.push(ext);
                 }
             }
         }
@@ -679,17 +640,7 @@ fn entry_has_glyph(
     env: &FontServiceEnvironment,
     cache: &mut HashMap<PathBuf, Option<Arc<[u8]>>>,
 ) -> bool {
-    if let Some(bytes) = load_entry_bytes(entry, cache) {
-        return has_glyph(&bytes, entry.face_index, ch);
-    }
-    if let (Some(svc), Some(sf)) = (service, &entry.system_face) {
-        return svc
-            .faces_cover(std::slice::from_ref(sf), env, &[ch])
-            .first()
-            .copied()
-            .unwrap_or(false);
-    }
-    false
+    entry_covers_chars(entry, &[ch], service, env, cache).covers_all()
 }
 
 fn face_to_json(entry: &FontEntry, traits: &FaceTraits) -> Value {
@@ -739,14 +690,14 @@ fn parse_scripts_param(params: &Value) -> Result<Vec<&'static str>, Box<ApiError
     for (idx, item) in arr.iter().enumerate() {
         let Some(raw) = item.as_str() else {
             return Err(bad_param(
-                &format!("/scripts/{idx}"),
+                format!("/scripts/{idx}"),
                 "expected a script name string",
             ));
         };
         let Some(canonical) = canonical_script_name(raw) else {
             return Err(bad_param(
-                &format!("/scripts/{idx}"),
-                &format!("unknown script \"{raw}\""),
+                format!("/scripts/{idx}"),
+                format!("unknown script \"{raw}\""),
             ));
         };
         if !out.contains(&canonical) {
@@ -1400,23 +1351,7 @@ fn suggest_for_script_mismatch(
         if norm == mismatched_norm {
             continue;
         }
-        if let Some(ref bytes) = cand.preferred.bytes {
-            if !check_chars_coverage(bytes, cand.preferred.face_index, missing_script_chars)
-                .covers_all()
-            {
-                continue;
-            }
-            let covers_all_used =
-                check_chars_coverage(bytes, cand.preferred.face_index, all_used_chars).covers_all();
-            let category_match = mismatched_category != FontCategory::Unknown
-                && entry_category_without_disk(cand.preferred, cache) == mismatched_category;
-            ranked.push((
-                covers_all_used,
-                category_match,
-                cand.best_tier,
-                cand.display_name.clone(),
-            ));
-        } else if let Some(ref sf) = cand.preferred.system_face {
+        if let Some(ref sf) = cand.preferred.system_face {
             sys_cands.push(cand);
             sys_faces.push(sf.clone());
         } else {
@@ -1500,43 +1435,13 @@ pub(crate) fn op_fonts_audit(
     caller: &Caller,
     params: &Value,
 ) -> ApiResult {
-    let has_doc = params.get("document").is_some();
-    let path_param = params.get("path").and_then(Value::as_str);
-    let folder_param = params.get("folder").and_then(Value::as_str);
-    if has_doc && path_param.is_some() {
-        return fail_with(
-            errors::INVALID_PARAMS,
-            "Provide either document or path, not both.",
-            json!({ "pointer": "" }),
-        );
-    }
-    if folder_param.is_some() && path_param.is_none() {
-        return fail_with(
-            errors::INVALID_PARAMS,
-            "Parameter /folder: folder is only used with path.",
-            json!({ "pointer": "/folder" }),
-        );
-    }
-    let owned_doc: Option<SubtitleDocument>;
-    let (doc_id, revision, display_path, document): (
-        Option<DocumentId>,
-        u64,
-        Option<String>,
-        &SubtitleDocument,
-    ) = if let Some(raw_path) = path_param {
-        let (loaded, file) =
-            load_confined_subtitle_document(api, host, caller, raw_path, folder_param, "/path")?;
-        owned_doc = Some(loaded);
-        (
-            None,
-            0,
-            Some(file.display_path),
-            owned_doc.as_ref().expect("just set"),
-        )
-    } else {
-        let (id, session) = target(host, caller, params)?;
-        (Some(id), session.revision(), None, session.document())
-    };
+    let DocumentToRead {
+        id: doc_id,
+        revision,
+        display_path,
+        document,
+    } = document_to_read(api, host, caller, params)?;
+    let document = &*document;
     let include_unused_styles = params
         .get("includeUnusedStyles")
         .and_then(Value::as_bool)
@@ -1802,17 +1707,7 @@ pub(crate) fn op_fonts_check_coverage(
             "No font service or Document is available.",
         );
     }
-    let families: Vec<String> = params
-        .get("families")
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(Value::as_str)
-                .map(|s| s.trim().to_owned())
-                .filter(|s| !s.is_empty())
-                .collect()
-        })
-        .unwrap_or_default();
+    let families = family_names(params).unwrap_or_default();
     if families.is_empty() {
         return Err(bad_param("/families", "provide at least one font family"));
     }
@@ -2363,14 +2258,7 @@ pub(crate) fn op_fonts_collect(
         None => default_collect_directory(host, caller, &folder)?,
     };
 
-    let explicit_families: Option<Vec<String>> =
-        params.get("families").and_then(Value::as_array).map(|arr| {
-            arr.iter()
-                .filter_map(Value::as_str)
-                .map(|s| s.trim().to_owned())
-                .filter(|s| !s.is_empty())
-                .collect()
-        });
+    let explicit_families = family_names(params);
 
     struct PlannedWrite {
         family: String,
@@ -2545,37 +2433,9 @@ pub(crate) fn op_fonts_attach(
     caller: &Caller,
     params: &Value,
 ) -> ApiResult {
-    let families_param: Vec<String> = params
-        .get("families")
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(Value::as_str)
-                .map(|s| s.trim().to_owned())
-                .filter(|s| !s.is_empty())
-                .collect()
-        })
-        .unwrap_or_default();
-    let files_param: Vec<String> = params
-        .get("files")
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default();
-    let remove_param: Vec<String> = params
-        .get("remove")
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default();
+    let families_param = family_names(params).unwrap_or_default();
+    let files_param = file_names(params, "files");
+    let remove_param = file_names(params, "remove");
     let attach_used = params
         .get("attachUsed")
         .and_then(Value::as_bool)
@@ -2610,20 +2470,9 @@ pub(crate) fn op_fonts_attach(
         ));
     }
 
+    check_writable(host, caller, params)?;
     let (id, current_revision, doc_snapshot) = {
         let (id, session) = target(host, caller, params)?;
-        if session.is_read_only() {
-            return fail(
-                errors::READ_ONLY,
-                "The Document is read-only and cannot modify font attachments.",
-            );
-        }
-        if session.is_protected() {
-            return fail(
-                errors::PROTECTED,
-                "The comparison reference cannot be changed.",
-            );
-        }
         if session.parts().format != SubtitleFormat::Ass || !can_attach(session) {
             return fail_with(
                 errors::REFUSED,
@@ -2884,23 +2733,6 @@ pub(crate) fn op_fonts_attach(
                 "warnings": warnings,
             }))
         }
-        Err(CommandRefusal::StaleRevision) => fail_with(
-            errors::STALE_REVISION,
-            "The Document changed since that revision; read it again.",
-            json!({ "current": session.revision() }),
-        ),
-        Err(CommandRefusal::ReadOnly) => fail(
-            errors::READ_ONLY,
-            "The Document is read-only and cannot modify font attachments.",
-        ),
-        Err(CommandRefusal::Protected) => fail(
-            errors::PROTECTED,
-            "The comparison reference cannot be changed.",
-        ),
-        Err(_) => fail_with(
-            errors::REFUSED,
-            "Could not update font attachments on this Document.",
-            Map::new().into(),
-        ),
+        Err(refusal) => refusal_error(refusal, session),
     }
 }

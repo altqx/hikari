@@ -4,13 +4,14 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, FontWeight,
     Global, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render,
-    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-    WeakEntity, Window, accesskit, div, prelude::FluentBuilder as _, px,
+    ScrollHandle, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
+    accesskit, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::{Sizable as _, Size};
 use hikari_fonts::{CollectorAction, archive_path};
 use hikari_i18n::FluentArgs;
+pub(crate) use hikari_shell::tr_args;
 use hikari_shell::{
     AppDialog, BackgroundRun, ContextMenuSpec, DialogContent, DialogWindowSpec, FileDialogCallback,
     FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter, I18nEntity, I18nHandle,
@@ -21,7 +22,7 @@ use hikari_shell::{
         icon_element, rgba,
     },
     dialog_body, dialog_window_handle, program_direction, run_line, show_context_menu,
-    show_dialog_window, with_text_menu,
+    show_dialog_window, text_tooltip, with_i18n, with_text_menu,
 };
 use hikari_theme::{Colour, ThemeMetrics, TypeRole, UiFontStyled as _};
 
@@ -46,31 +47,15 @@ const SEGMENT_ACTIONS: [CollectorAction; 5] = [
 ];
 
 pub(crate) fn tr(cx: &App, id: &str) -> String {
-    cx.try_global::<I18nHandle>()
-        .map(|h| h.0.read(cx).get(id).into_owned())
-        .unwrap_or_else(|| id.to_owned())
+    with_i18n(cx, |i18n| i18n.get(id).into_owned())
 }
 
 fn tr_format(cx: &App, id: &str, args: &FluentArgs) -> String {
-    cx.try_global::<I18nHandle>()
-        .map(|h| h.0.read(cx).runtime().format(id, args))
-        .unwrap_or_else(|| id.to_owned())
+    with_i18n(cx, |i18n| i18n.format(id, args))
 }
 
 pub(crate) fn tr_count(cx: &App, id: &str, count: usize) -> String {
-    let mut args = FluentArgs::new();
-    args.set("count", count as i64);
-    tr_format(cx, id, &args)
-}
-
-pub(crate) fn tr_args(cx: &App, id: &str, pairs: &[(&str, String)]) -> String {
-    let mut args = FluentArgs::new();
-    for (k, v) in pairs {
-        args.set(*k, v.clone());
-    }
-    cx.try_global::<I18nHandle>()
-        .map(|h| h.0.read(cx).runtime().format(id, &args))
-        .unwrap_or_else(|| id.to_owned())
+    tr_args(cx, id, &[("count", count as i64)])
 }
 
 /// The Collect fonts window.
@@ -1215,11 +1200,4 @@ pub fn open_font_collector(cx: &mut App) {
         move |window, cx| cx.new(|cx| FontCollectorView::new(controller.clone(), window, cx)),
         cx,
     );
-}
-
-pub(crate) fn text_tooltip(
-    text: impl Into<SharedString>,
-) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static {
-    let text: SharedString = text.into();
-    move |window, cx| gpui_component::tooltip::Tooltip::new(text.clone()).build(window, cx)
 }

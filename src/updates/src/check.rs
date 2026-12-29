@@ -802,17 +802,7 @@ fn shell_quote(text: &str) -> String {
     if !text.is_empty() && text.bytes().all(shell_safe) {
         return text.to_owned();
     }
-    let mut quoted = String::with_capacity(text.len() + 2);
-    quoted.push('\'');
-    for ch in text.chars() {
-        if ch == '\'' {
-            quoted.push_str("'\\''");
-        } else {
-            quoted.push(ch);
-        }
-    }
-    quoted.push('\'');
-    quoted
+    format!("'{}'", text.replace('\'', "'\\''"))
 }
 
 /// Formats the shell-quoted `sudo` command for installing a `.deb`/`.rpm` without `pkexec`.

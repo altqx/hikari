@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use hikari_document::{Command, CommandRefusal, DocumentSession, SubtitleDocument};
 use hikari_subtitle::{Line, LineId, LineVisibility};
 
-use crate::doc_ext::{edit_line_kept, edit_line_versioned, style_names};
+use crate::doc_ext::{edit_line, edit_line_versioned, style_names};
 
 pub mod filter_by {
     pub const STYLES: u32 = 1;
@@ -62,7 +62,7 @@ fn apply_visibility(
             for &(id, vis) in &changes {
                 let ok = match version {
                     Some(v) => edit_line_versioned(doc, id, v, |line| line.visibility = vis),
-                    None => edit_line_kept(doc, id, |line| line.visibility = vis),
+                    None => edit_line(doc, id, |line| line.visibility = vis),
                 };
                 if !ok {
                     return false;
@@ -298,29 +298,4 @@ pub fn is_filtered(document: &SubtitleDocument) -> bool {
     document
         .lines()
         .any(|l| l.visibility != LineVisibility::Visible && !l.is_in_closed_group())
-}
-
-pub fn hidden_block_after(document: &SubtitleDocument, row: isize) -> HiddenBlockKind {
-    let lines: Vec<&Line> = document.lines().map(|l| &**l).collect();
-    let size = lines.len();
-    if row >= size as isize {
-        return HiddenBlockKind::None;
-    }
-    let first = (row + 1).max(0) as usize;
-    let Some(next) = (first..size).find(|&i| !is_closed_group_hidden(lines[i])) else {
-        return HiddenBlockKind::None;
-    };
-    match lines[next].visibility {
-        LineVisibility::VisibleBlock => {
-            let prev_is_block =
-                row >= 0 && lines[row as usize].visibility == LineVisibility::VisibleBlock;
-            if prev_is_block {
-                HiddenBlockKind::None
-            } else {
-                HiddenBlockKind::Revealed
-            }
-        }
-        LineVisibility::Hidden => HiddenBlockKind::Hidden,
-        LineVisibility::Visible => HiddenBlockKind::None,
-    }
 }

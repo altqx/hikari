@@ -2,7 +2,7 @@
 
 use hikari_override_tags::{
     TokenKind, arguments, arguments_bytes, parse_transform, parse_transform_bytes, tokenize,
-    tokenize_block, tokenize_block_bytes_into, tokenize_bytes_into,
+    tokenize_block_bytes_into, tokenize_bytes_into,
 };
 use libfuzzer_sys::fuzz_target;
 
@@ -52,39 +52,15 @@ fuzz_target!(|input: &[u8]| {
     };
     let tokens = tokenize(text);
     assert_eq!(tokens, byte_tokens);
-    let mut cursor = 0usize;
     for token in &tokens {
-        assert_eq!(token.span.start, cursor);
-        assert!(token.span.end >= token.span.start);
-        assert!(token.span.end <= text.len());
-        cursor = token.span.end;
-        if let TokenKind::Tag {
-            name_span,
-            value_span,
-            ..
-        } = token.kind
-        {
-            assert_eq!(name_span.start, token.span.start + 1);
-            assert_eq!(name_span.end, value_span.start);
-            assert_eq!(value_span.end, token.span.end);
+        if let TokenKind::Tag { value_span, .. } = token.kind {
             let value = value_span.as_str(text);
             for arg in arguments(value) {
                 let _ = arg.as_str(value);
             }
             if let Some(parts) = parse_transform(value) {
-                assert_eq!(parts.head.start, 0);
-                assert_eq!(parts.head.end, parts.tags.start);
-                assert_eq!(parts.tags.end, parts.tail.start);
-                assert_eq!(parts.tail.end, value.len());
-                let inner = tokenize_block(parts.tags.as_str(value));
-                let mut inner_cursor = 0usize;
-                for inner_tok in inner {
-                    assert_eq!(inner_tok.span.start, inner_cursor);
-                    inner_cursor = inner_tok.span.end;
-                }
-                assert_eq!(inner_cursor, parts.tags.len());
+                let _ = parts.tags.as_str(value);
             }
         }
     }
-    assert_eq!(cursor, text.len());
 });

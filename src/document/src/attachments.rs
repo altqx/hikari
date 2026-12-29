@@ -1,3 +1,4 @@
+use crate::atomic::atomic_write;
 use crate::session::{Command, DocumentSession, SubtitleDocument};
 use hikari_subtitle::{
     AttachmentKind, SubtitleFormat, attachment_bytes, attachment_name, attachments,
@@ -7,7 +8,6 @@ use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Single-file attachment size threshold above which callers warn before embedding (10 MiB).
 pub const LARGE_ATTACHMENT_BYTES: u64 = 10 * 1024 * 1024;
@@ -17,10 +17,6 @@ pub const LARGE_TOTAL_BYTES: u64 = 50 * 1024 * 1024;
 
 /// Maximum bytes read from a single attachment file on disk.
 pub const MAX_ATTACHMENT_BYTES: u64 = 128 * 1024 * 1024;
-
-const MAX_TEMP_ATTEMPTS: u32 = 32;
-
-static EXTRACT_TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
 /// In-memory file payload ready to be attached to an ASS document.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -341,49 +337,6 @@ pub fn attachment_file_path(
     Some(folder.join(basename))
 }
 
-fn extract_temp_path(target: &Path) -> PathBuf {
-    let seq = EXTRACT_TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let pid = std::process::id();
-    target.with_file_name(format!(".hikari-extract-{pid}-{seq}"))
-}
-
-fn create_extract_temp(target: &Path) -> Option<(PathBuf, File)> {
-    for _ in 0..MAX_TEMP_ATTEMPTS {
-        let candidate = extract_temp_path(target);
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&candidate)
-        {
-            Ok(file) => return Some((candidate, file)),
-            Err(err) if err.kind() == ErrorKind::AlreadyExists => continue,
-            Err(_) => return None,
-        }
-    }
-    None
-}
-
-fn replace_regular_file(temp: &Path, target: &Path) -> Result<(), std::io::Error> {
-    match fs::rename(temp, target) {
-        Ok(()) => Ok(()),
-        #[cfg(windows)]
-        Err(_) => {
-            if let Ok(meta) = fs::symlink_metadata(target) {
-                if meta.file_type().is_symlink() || meta.is_dir() {
-                    return Err(std::io::Error::new(
-                        ErrorKind::PermissionDenied,
-                        "refusing to overwrite non-regular file",
-                    ));
-                }
-                fs::remove_file(target)?;
-            }
-            fs::rename(temp, target)
-        }
-        #[cfg(not(windows))]
-        Err(err) => Err(err),
-    }
-}
-
 fn write_new_file(target: &Path, bytes: &[u8]) -> ExtractOutcome {
     let mut file = match OpenOptions::new().write(true).create_new(true).open(target) {
         Ok(file) => file,
@@ -400,16 +353,10 @@ fn write_new_file(target: &Path, bytes: &[u8]) -> ExtractOutcome {
 }
 
 fn write_over_file(target: &Path, bytes: &[u8]) -> ExtractOutcome {
-    let Some((temp, mut file)) = create_extract_temp(target) else {
-        return ExtractOutcome::Failed;
-    };
-    let written = file.write_all(bytes).and_then(|()| file.sync_all());
-    drop(file);
-    if written.is_err() || replace_regular_file(&temp, target).is_err() {
-        let _ = fs::remove_file(&temp);
-        return ExtractOutcome::Failed;
+    match atomic_write(target, bytes, None) {
+        Ok(outcome) if outcome.published() => ExtractOutcome::Written,
+        _ => ExtractOutcome::Failed,
     }
-    ExtractOutcome::Written
 }
 
 /// Writes the attachment at `row` to `target`. An existing file is kept and reported as

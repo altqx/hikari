@@ -1,10 +1,11 @@
+use crate::support::MemKeys;
 use hikari_ai::broker::{AGENT_OUTPUT, AGENT_START, AgentBroker};
 use hikari_ai::http_relay::{HTTP_DATA, HttpRelay, RelayExchange, RelayTargets};
 use hikari_ai::mcp_clients::*;
-use hikari_ai::providers::{AiError, ErrorKind, KeyError, KeyStore};
+use hikari_ai::providers::{AiError, ErrorKind, KeyStore};
 use hikari_ai::sandbox::{ProcessStart, start_unconfined};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::mpsc::{Receiver, channel};
@@ -13,22 +14,6 @@ use std::thread;
 use std::time::Duration;
 
 const PATIENCE: Duration = Duration::from_secs(20);
-
-#[derive(Default)]
-struct MemKeys(HashMap<String, String>);
-impl KeyStore for MemKeys {
-    fn read(&mut self, id: &str) -> Result<String, KeyError> {
-        self.0.get(id).cloned().ok_or(KeyError::NotFound)
-    }
-    fn write(&mut self, id: &str, key: &str) -> Result<(), KeyError> {
-        self.0.insert(id.to_owned(), key.to_owned());
-        Ok(())
-    }
-    fn remove(&mut self, id: &str) -> Result<(), KeyError> {
-        self.0.remove(id);
-        Ok(())
-    }
-}
 
 fn fake_bin() -> String {
     env!("CARGO_BIN_EXE_fake_ai_sidecar").to_owned()

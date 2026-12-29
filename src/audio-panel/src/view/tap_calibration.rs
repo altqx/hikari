@@ -7,14 +7,13 @@ use gpui::{
     canvas, div, fill, point, prelude::*, px, size,
 };
 use hikari_audio_core::{CALIBRATION_BEATS, CALIBRATION_PRACTICE, calibration_beeps};
-use hikari_i18n::FluentArgs;
 use hikari_settings::{SettingValue, ids};
-use hikari_shell::controls::{Button, FooterRole, SpinBox, SpinBoxEvent, footer_order};
-use hikari_shell::{I18nEntity, LocaleChanged, SettingsHandle, take_playback};
+use hikari_shell::controls::{Button, FooterRole, SpinBox, SpinBoxEvent, add_circle, footer_order};
+use hikari_shell::{I18nEntity, LocaleChanged, take_playback};
 use hikari_theme::{TypeRole, UiFont, UiFontStyled};
 
-use super::AudioPanelView;
 use super::tap::{TapPalette, TapState, render_keycap};
+use super::{AudioPanelView, tr_i18n as tr, tr1_i18n as tr1, tr2_i18n as tr2};
 
 const MIN_TAP_LATENCY_MS: i32 = -200;
 const MAX_TAP_LATENCY_MS: i32 = 500;
@@ -30,35 +29,7 @@ const PLOT_LEFT: f32 = 10.0;
 const PLOT_WIDTH: f32 = 300.0;
 const PLOT_MAX_MS: f64 = 200.0;
 const PLOT_TICKS: [i32; 5] = [0, 50, 100, 150, 200];
-const CIRCLE_KAPPA: f32 = 0.552_284_8;
 const KEYCAP_SENTINEL: &str = "\u{001f}";
-
-fn tr(i18n: &Entity<I18nEntity>, id: &str, cx: &App) -> SharedString {
-    SharedString::from(i18n.read(cx).get(id).into_owned())
-}
-
-fn tr1(i18n: &Entity<I18nEntity>, id: &str, arg1: &str, cx: &App) -> SharedString {
-    let mut args = FluentArgs::new();
-    args.set("arg1", arg1);
-    let mut out = String::new();
-    if i18n.read(cx).format_into(id, &args, &mut out) {
-        SharedString::from(out)
-    } else {
-        tr(i18n, id, cx)
-    }
-}
-
-fn tr2(i18n: &Entity<I18nEntity>, id: &str, arg1: &str, arg2: &str, cx: &App) -> SharedString {
-    let mut args = FluentArgs::new();
-    args.set("arg1", arg1);
-    args.set("arg2", arg2);
-    let mut out = String::new();
-    if i18n.read(cx).format_into(id, &args, &mut out) {
-        SharedString::from(out)
-    } else {
-        tr(i18n, id, cx)
-    }
-}
 
 fn ms_formatter(i18n: &Entity<I18nEntity>, cx: &App) -> impl Fn(&str) -> String + 'static {
     let formatted = tr1(i18n, "audio-ms", KEYCAP_SENTINEL, cx);
@@ -67,32 +38,6 @@ fn ms_formatter(i18n: &Entity<I18nEntity>, cx: &App) -> impl Fn(&str) -> String 
         .map(|(before, after)| (before.to_owned(), after.to_owned()))
         .unwrap_or_else(|| (String::new(), " ms".to_owned()));
     move |number| format!("{prefix}{number}{suffix}")
-}
-
-fn add_circle(builder: &mut PathBuilder, cx: f32, cy: f32, r: f32) {
-    let k = r * CIRCLE_KAPPA;
-    builder.move_to(point(px(cx + r), px(cy)));
-    builder.cubic_bezier_to(
-        point(px(cx), px(cy + r)),
-        point(px(cx + r), px(cy + k)),
-        point(px(cx + k), px(cy + r)),
-    );
-    builder.cubic_bezier_to(
-        point(px(cx - r), px(cy)),
-        point(px(cx - k), px(cy + r)),
-        point(px(cx - r), px(cy + k)),
-    );
-    builder.cubic_bezier_to(
-        point(px(cx), px(cy - r)),
-        point(px(cx - r), px(cy - k)),
-        point(px(cx - k), px(cy - r)),
-    );
-    builder.cubic_bezier_to(
-        point(px(cx + r), px(cy)),
-        point(px(cx + k), px(cy - r)),
-        point(px(cx + r), px(cy - k)),
-    );
-    builder.close();
 }
 
 fn paint_dashed_circle(window: &mut Window, cx: f32, cy: f32, r: f32, line: f32, ink: Rgba) {
@@ -243,15 +188,11 @@ impl AudioPanelView {
     pub fn set_tap_latency(&mut self, ms: i32, cx: &mut Context<Self>) {
         let clamped = ms.clamp(MIN_TAP_LATENCY_MS, MAX_TAP_LATENCY_MS);
         self.audio_settings.tap_latency_ms = clamped;
-        if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
-            settings.update(cx, |settings, cx| {
-                let _ = settings.set(
-                    ids::AUDIO_TAP_LATENCY,
-                    SettingValue::Int(i64::from(clamped)),
-                    cx,
-                );
-            });
-        }
+        self.store_setting(
+            ids::AUDIO_TAP_LATENCY,
+            SettingValue::Int(i64::from(clamped)),
+            cx,
+        );
         cx.notify();
     }
 

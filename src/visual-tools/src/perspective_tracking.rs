@@ -22,22 +22,22 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-use hikari_cmath_sys::ExactMaths;
 use std::collections::{BTreeMap, BTreeSet};
 
 use hikari_document::{Command, CommandRefusal, DocumentSession, Selection, SubtitleDocument};
+use hikari_seams::LegacyTimebase;
 use hikari_subtitle::{DocumentTime, Line, LineId, LineVisibility, SharedLine};
 
 use crate::frame_bake::{BakeFrame, bake_animations};
 use crate::perspective::{
-    LineState, OrgMode, PLANE_KEY, Quad, Reader, StyleCache, TextMeasure, Transform,
+    LineState, OrgMode, PLANE_KEY, Quad, Reader, StyleCache, TextMeasure, Transform, anchor_shift,
     extradata_value, from_uv, plane_value, quad_to_transform, read_line, screen_z, text_to_quad,
     to_uv, with_extradata, write_transform_line,
 };
-use crate::script::{edits_translation, zeroit};
+use crate::printf;
+use crate::script::{edits_translation, end_ms, start_ms, zeroit};
 use crate::script_resolution::{Resolution, script_resolution, stamp_script_resolution};
 use crate::style::{StyleValues, decode_styles};
-use crate::timebase::LegacyTimebase;
 use crate::transform::{TagFind, map_clip};
 use crate::view::PointF;
 
@@ -114,21 +114,9 @@ pub struct TrackingCheck {
 }
 
 fn words(line: &[u8]) -> Vec<&[u8]> {
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < line.len() {
-        while i < line.len() && matches!(line[i], b' ' | b'\t' | b'\r') {
-            i += 1;
-        }
-        let start = i;
-        while i < line.len() && !matches!(line[i], b' ' | b'\t' | b'\r') {
-            i += 1;
-        }
-        if i > start {
-            out.push(&line[start..i]);
-        }
-    }
-    out
+    line.split(|&c| matches!(c, b' ' | b'\t' | b'\r'))
+        .filter(|word| !word.is_empty())
+        .collect()
 }
 
 fn number(text: &[u8]) -> Option<f64> {
@@ -140,23 +128,12 @@ fn number(text: &[u8]) -> Option<f64> {
     v.is_finite().then_some(v)
 }
 
-fn joined(parts: &[&[u8]]) -> Vec<u8> {
-    let mut out = Vec::new();
-    for (i, part) in parts.iter().enumerate() {
-        if i > 0 {
-            out.push(b' ');
-        }
-        out.extend_from_slice(part);
-    }
-    out
-}
-
 fn corner(lines: &[&[u8]], marker: &[u8]) -> Option<Vec<PointF>> {
     let mut header = b"Effects CC Power Pin #1 CC Power Pin-".to_vec();
     header.extend_from_slice(marker);
     let mut at = None;
     for (i, line) in lines.iter().enumerate() {
-        if joined(&words(line)) == header {
+        if words(line).join(&b' ') == header {
             if at.is_some() {
                 return None;
             }
@@ -186,15 +163,11 @@ fn setting(lines: &[&[u8]], name: &[u8]) -> Option<f64> {
         if parts.len() < 2 {
             continue;
         }
-        if joined(&parts[..parts.len() - 1]) == name {
+        if parts[..parts.len() - 1].join(&b' ') == name {
             return number(parts[parts.len() - 1]);
         }
     }
     None
-}
-
-fn ms_of(t: DocumentTime) -> i32 {
-    (t.microseconds() / 1000) as i32
 }
 
 fn shown_selected<'a>(s: &'a DocumentSession, visible: Option<LineVisible<'_>>) -> Vec<&'a Line> {
@@ -221,15 +194,24 @@ fn layout_res_y(d: &SubtitleDocument) -> i32 {
     crate::transform::atoi(&s)
 }
 
-fn alignment_shift(an: i32) -> PointF {
-    PointF::new(
-        ((an - 1) % 3) as f32 / 2.0,
-        1.0 - ((an - 1) / 3) as f32 / 2.0,
-    )
+fn screen_distance(d: &SubtitleDocument, script_height: i32, video_height: i32) -> f64 {
+    let layout_height = [layout_res_y(d), video_height]
+        .into_iter()
+        .find(|&height| height > 0)
+        .unwrap_or(script_height);
+    screen_z(script_height, layout_height)
+}
+
+fn set_edited_text(d: &SubtitleDocument, line: &mut Line, text: Vec<u8>) {
+    if edits_translation(Some(d), line) {
+        line.set_translation(text);
+    } else {
+        line.text = text;
+    }
 }
 
 fn rect_at(plane: &Quad, uv_pos: PointF, an: i32, size: PointF) -> Quad {
-    let shift = alignment_shift(an);
+    let shift = anchor_shift(an);
     let mut out = [
         PointF::new(0.0, 0.0),
         PointF::new(1.0, 0.0),
@@ -268,7 +250,7 @@ fn fit_to_plane(line: &LineState, plane: &Quad, mode: OrgMode, z: f64) -> Option
         t.an,
         PointF::new((t.fscx / unit.fscx) as f32, (t.fscy / unit.fscy) as f32),
     );
-    let shift = alignment_shift(t.an);
+    let shift = anchor_shift(t.an);
     let w = line.box_rect.width() as f32;
     let h = line.box_rect.height() as f32;
     let left = t.pos.x - shift.x * w;
@@ -303,8 +285,8 @@ fn line_frames(
     resolution: Resolution,
 ) -> Vec<Line> {
     const US_PER_MS: i64 = 1000;
-    let start_ms = ms_of(line.start.value);
-    let end_ms = ms_of(line.end.value);
+    let start_ms = start_ms(line);
+    let end_ms = end_ms(line);
     let style = style_for(styles, &line.style);
     let mut out = Vec::new();
     let first = timebase.frame_at(start_ms);
@@ -336,20 +318,10 @@ fn line_frames(
 }
 
 pub fn parse_power_pin(text: &[u8]) -> Option<PowerPin> {
-    let mut lines: Vec<&[u8]> = Vec::new();
-    let mut start = 0;
-    while start <= text.len() {
-        let end = text[start..]
-            .iter()
-            .position(|&b| b == b'\n')
-            .map_or(text.len(), |rel| start + rel);
-        let mut line = &text[start..end];
-        if let Some(stripped) = line.strip_suffix(b"\r") {
-            line = stripped;
-        }
-        lines.push(line);
-        start = end + 1;
-    }
+    let lines: Vec<&[u8]> = text
+        .split(|&b| b == b'\n')
+        .map(|line| line.strip_suffix(b"\r").unwrap_or(line))
+        .collect();
     let tl = corner(&lines, b"0002")?;
     let tr = corner(&lines, b"0003")?;
     let br = corner(&lines, b"0005")?;
@@ -411,42 +383,9 @@ fn plane_corners(value: &[u8]) -> Option<Corners> {
     Some(out)
 }
 
-fn format_g6(v: f64) -> String {
-    if v == 0.0 {
-        return "0".to_owned();
-    }
-    let abs = v.abs();
-    let exp = abs.exact_log10().floor() as i32;
-    if !(-4..6).contains(&exp) {
-        let mantissa = v / 10_f64.powi(exp);
-        let mut m = format!("{mantissa:.5}");
-        if m.contains('.') {
-            while m.ends_with('0') {
-                m.pop();
-            }
-            if m.ends_with('.') {
-                m.pop();
-            }
-        }
-        format!("{m}e{exp:+03}")
-    } else {
-        let dec = (5 - exp).max(0) as usize;
-        let mut s = format!("{v:.dec$}");
-        if s.contains('.') {
-            while s.ends_with('0') {
-                s.pop();
-            }
-            if s.ends_with('.') {
-                s.pop();
-            }
-        }
-        s
-    }
-}
-
 fn power_pin_text(frames: &[Corners], fps: f64, width: i32, height: i32) -> Vec<u8> {
     let mut out = String::from("Adobe After Effects 6.0 Keyframe Data\n\n");
-    out.push_str(&format!("\tUnits Per Second\t{}\n", format_g6(fps)));
+    out.push_str(&format!("\tUnits Per Second\t{}\n", printf::general(fps)));
     out.push_str(&format!(
         "\tSource Width\t{width}\n\tSource Height\t{height}\n\tSource Pixel Aspect Ratio\t1\n\tComp Pixel Aspect Ratio\t1\n\n"
     ));
@@ -482,17 +421,7 @@ pub fn derive_power_pin_track(
     }
     let doc = session.document();
     let res = script_resolution(doc);
-    let layout = layout_res_y(doc);
-    let z = screen_z(
-        res.height,
-        if layout > 0 {
-            layout
-        } else if video_height > 0 {
-            video_height
-        } else {
-            res.height
-        },
-    );
+    let z = screen_distance(doc, res.height, video_height);
     let reader = Reader {
         document: Some(doc),
         width: res.width,
@@ -528,8 +457,8 @@ pub fn derive_power_pin_track(
                 },
                 Ok,
             )?;
-        let first = timebase.frame_at(ms_of(l.start.value));
-        let end = timebase.frame_at(ms_of(l.end.value));
+        let first = timebase.frame_at(start_ms(l));
+        let end = timebase.frame_at(end_ms(l));
         for f in first..end {
             if quads.contains_key(&f) {
                 return Err(PowerPinFailure {
@@ -579,8 +508,8 @@ pub fn tracked_frames(
     let mut end = 0;
     let mut any = false;
     for l in lines {
-        let a = timebase.frame_at(ms_of(l.start.value));
-        let b = timebase.frame_at(ms_of(l.end.value));
+        let a = timebase.frame_at(start_ms(l));
+        let b = timebase.frame_at(end_ms(l));
         first = if any { first.min(a) } else { a };
         end = if any { end.max(b) } else { b };
         any = true;
@@ -618,8 +547,8 @@ pub fn check_tracking(
     let mut any_at = false;
     let mut missing: Option<LineId> = None;
     for l in shown_selected(session, visible) {
-        let a = timebase.frame_at(ms_of(l.start.value));
-        let b = timebase.frame_at(ms_of(l.end.value));
+        let a = timebase.frame_at(start_ms(l));
+        let b = timebase.frame_at(end_ms(l));
         for f in a..b {
             if !covered.insert(f) {
                 overlap = true;
@@ -687,17 +616,7 @@ pub fn apply_tracking(
                 *p = PointF::new(p.x * sx, p.y * sy);
             }
         }
-        let layout = layout_res_y(doc);
-        let z = screen_z(
-            res.height,
-            if layout > 0 {
-                layout
-            } else if options.video_height > 0 {
-                options.video_height
-            } else {
-                res.height
-            },
-        );
+        let z = screen_distance(doc, res.height, options.video_height);
         let rel_frame = options.relative_frame.clamp(1, check.frames.count);
         let at = check.frames.first + rel_frame - 1;
         let plane = quads[(rel_frame - 1) as usize];
@@ -719,8 +638,8 @@ pub fn apply_tracking(
         let mut plans: Vec<Plan> = Vec::with_capacity(lines.len());
         let mut all_at_rel = true;
         for &l in &lines {
-            let first = timebase.frame_at(ms_of(l.start.value));
-            let b = timebase.frame_at(ms_of(l.end.value));
+            let first = timebase.frame_at(start_ms(l));
+            let b = timebase.frame_at(end_ms(l));
             all_at_rel = all_at_rel && first <= at && at < b;
             let mut frame = first;
             let parts = line_frames(l, timebase, &style_values, res)
@@ -764,11 +683,7 @@ pub fn apply_tracking(
                 let fit = fit_to_plane(&state, &plane, options.org_mode, z)
                     .ok_or(CommandRefusal::Invalid)?;
                 let text = write_transform_line(&reader, &mut styles, rel_line, &fit).into_bytes();
-                if edits_translation(Some(doc), rel_line) {
-                    rel_line.set_translation(text);
-                } else {
-                    rel_line.text = text;
-                }
+                set_edited_text(doc, rel_line, text);
                 state = read_line(&reader, rel_line, &mut styles).ok_or(CommandRefusal::Invalid)?;
             }
             rel_quads.push(text_to_quad(&state.transform, &state.box_rect, z));
@@ -803,12 +718,7 @@ pub fn apply_tracking(
                         from_uv(&frame_quad, to_uv(&plane, p))
                     });
                 }
-                let bytes = text.into_bytes();
-                if edits_translation(Some(doc), &part.line) {
-                    part.line.set_translation(bytes);
-                } else {
-                    part.line.text = bytes;
-                }
+                set_edited_text(doc, &mut part.line, text.into_bytes());
                 let next_extra = with_extradata(
                     part.line.extra().to_vec(),
                     PLANE_KEY,

@@ -22,8 +22,8 @@ use hikari_shell::controls::{
     Button, CheckBox, ControlColours, FieldError, ProgressBar, ScrollBar, TextField, rgba,
 };
 use hikari_shell::{
-    DialogButton, DialogButtonLook, DialogButtonRole, DialogSpec, LocaleDirectionExt as _,
-    PickRequest, QuickPickItem, active_theme, colour_to_rgba, pick_from, show_dialog,
+    DialogButton, DialogSpec, LocaleDirectionExt as _, PickRequest, QuickPickItem, active_theme,
+    colour_to_rgba, pick_from, show_dialog,
 };
 use hikari_theme::ThemeMetrics;
 use hikari_vcs::hosts::HostInstance;
@@ -33,7 +33,7 @@ use hikari_vcs::{GitProgress, VcsProblem, clone_folder_name, is_folder_name};
 use super::app::SourceControlApp;
 use super::flow::{Stop, ask, show_failure};
 use super::panel::direction;
-use super::questions::{Accepted, FIELD_WIDTH, GO, accept_on_enter, button, labelled};
+use super::questions::{Accepted, FIELD_WIDTH, form, labelled};
 use super::service::{CloneRequest, SourceControl};
 use super::sign_in::{answer_prompts, close_dialog, press_in_dialog};
 use super::text::{tr, tr_name};
@@ -332,6 +332,7 @@ impl CloneFields {
                     Ok(found) => {
                         this.found = found;
                         cx.defer_in(window, |_, window, cx| {
+                            let window = window.window_handle().window_id();
                             press_in_dialog(CLONE_DIALOG, Some(FROM_SITE), window, cx);
                         });
                     }
@@ -789,23 +790,11 @@ fn clone_dialog(
     cx: &mut App,
 ) -> (DialogSpec, Entity<CloneFields>) {
     let body = cx.new(|cx| CloneFields::new(source_control, app, start, window, cx));
-    accept_on_enter(&body, CLONE_DIALOG, window, cx);
-    let first = body.read(cx).address.read(cx).focus_handle(cx);
-    let state = body.clone();
     let spec = DialogSpec::new(CLONE_DIALOG, "source-control-clone-title")
-        .body(body.clone())
-        .buttons(vec![
-            button(GO, "source-control-clone-now", DialogButtonRole::Primary),
-            DialogButton::cancel(),
-        ])
-        .button_state(move |id, cx| {
-            (id == GO).then(|| DialogButtonLook {
-                label: None,
-                enabled: state.read(cx).wanted(cx).is_some(),
-            })
-        })
-        .default_button(GO)
-        .initial_focus(first);
+        .initial_focus(body.read(cx).address.read(cx).focus_handle(cx));
+    let accept = "source-control-clone-now";
+    let can_accept = |fields: &CloneFields, cx: &App| fields.wanted(cx).is_some();
+    let spec = form(spec, &body, accept, can_accept, window, cx);
     (spec, body)
 }
 

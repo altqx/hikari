@@ -8,7 +8,7 @@ use gpui::{
 use hikari_i18n::FluentArgs;
 use hikari_shell::controls::ToolButton;
 use hikari_shell::{
-    ContextMenuSpec, LiteralMenuItem, LocaleDirectionExt as _, MenuItem, SettingsTab,
+    ContextMenuSpec, LiteralMenuItem, LocaleDirectionExt as _, MenuItem, SettingsTab, measured,
     program_direction, show_context_menu,
 };
 
@@ -28,11 +28,7 @@ pub(crate) struct ButtonBounds(Rc<Cell<Option<Bounds<Pixels>>>>);
 
 impl ButtonBounds {
     pub(crate) fn around(&self, button: ToolButton) -> gpui::Div {
-        let bounds = self.0.clone();
-        div()
-            .flex_shrink_0()
-            .on_children_prepainted(move |children, _, _| bounds.set(children.first().copied()))
-            .child(button)
+        measured(&self.0, div().flex_shrink_0().child(button))
     }
 
     fn open(&self, spec: ContextMenuSpec, window: &mut Window, cx: &mut App) {

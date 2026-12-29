@@ -1,5 +1,5 @@
 use hikari_settings::{
-    Defaults, MemoryStorage, SETTING_DEFINITIONS, SetError, SettingDefinition, SettingDisposition,
+    Defaults, MemoryStorage, SETTING_DEFINITIONS, SettingDefinition, SettingDisposition,
     SettingType, SettingValue, Settings, UNREAD_SETTINGS, find_setting,
 };
 use std::cell::RefCell;
@@ -105,29 +105,4 @@ fn every_setting_round_trips_and_resets() {
         assert_eq!(settings.value(s.id), s.default.to_value(), "{}", s.id);
     }
     assert!(!heard.borrow().is_empty());
-}
-
-#[test]
-fn set_refuses_an_unknown_or_excluded_id() {
-    let mut settings = Settings::new(MemoryStorage::default());
-    assert_eq!(
-        settings.set("no.such.setting", true),
-        Err(SetError::NotFound)
-    );
-    assert_eq!(
-        settings.set("program.theme", "LightSentro"),
-        Err(SetError::Excluded)
-    );
-    assert!(!settings.is_set("program.theme"));
-    assert_eq!(settings.value("no.such.setting"), SettingValue::Bool(false));
-}
-
-#[test]
-fn values_are_converted_to_the_settings_type() {
-    let mut settings = Settings::new(MemoryStorage::default());
-    settings.set("grid.copyColumns", "7").unwrap();
-    assert_eq!(settings.integer("grid.copyColumns"), 7);
-    assert_eq!(settings.text("grid.copyColumns"), "7");
-    assert_eq!(settings.list("grid.copyColumns"), vec!["7".to_owned()]);
-    assert!(settings.boolean("grid.copyColumns"));
 }

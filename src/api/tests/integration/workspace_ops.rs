@@ -1,20 +1,18 @@
-use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use hikari_api::{
-    AiReviewHost, Api, ApiHost, AskedGit, AudioInfo, Caller, DocumentHost, FileHost, FontHost,
-    GitHost, MediaHost, OpenDocumentOutcome, ProjectHost, ProjectList, ProjectState, SettingInfo,
-    SettingRefusal, SettingsHost, StagedFile, TranslationHost, VcsFailure, VideoFrameData,
-    WorkspaceDocument, WorkspaceHost, asked_git, errors,
+    AiReviewHost, Api, ApiHost, AskedGit, AudioInfo, Caller, DocumentHost, FontHost, GitHost,
+    MediaHost, OpenDocumentOutcome, ProjectList, TranslationHost, VcsFailure, VideoFrameData,
+    WorkspaceHost, asked_git, errors,
 };
-use hikari_ass::load_ass;
-use hikari_document::{ContentId, DocumentId, DocumentSession, Selection, SubtitleDocument};
+use hikari_document::{DocumentId, DocumentSession, SubtitleDocument};
 use hikari_hss_session::open_hss_file;
 use hikari_tools::resample::script_resolution;
 use hikari_vcs::{GitEngine, GitWork, TrustMode, WorkAround};
 use serde_json::{Value, json};
+
+use crate::support::{DiskFiles, ExcludeSetting, RecordingReview, TempDir, TestDocs, TestProject};
 
 const SAMPLE_ASS: &str = "\
 [Script Info]
@@ -37,125 +35,36 @@ Dialogue: 0,0:00:07.00,0:00:09.00,Default,,0,0,0,,{\\i1}Second line{\\i0}
 ";
 
 struct TempWorkspace {
-    root: PathBuf,
+    _dir: TempDir,
     project: PathBuf,
     outside: PathBuf,
 }
 
 impl TempWorkspace {
     fn new(tag: &str) -> Self {
-        static COUNTER: AtomicU64 = AtomicU64::new(0);
-        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let root = std::env::temp_dir().join(format!(
-            "hikari-workspace-ops-{tag}-{}-{n}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&root);
-        let project = root.join("project");
-        let outside = root.join("outside");
-        fs::create_dir_all(&project).unwrap();
-        fs::create_dir_all(&outside).unwrap();
-        let root = fs::canonicalize(&root).unwrap();
-        let project = fs::canonicalize(&project).unwrap();
-        let outside = fs::canonicalize(&outside).unwrap();
+        let dir = TempDir::new(tag);
+        let made = |name: &str| {
+            let folder = dir.path.join(name);
+            fs::create_dir(&folder).unwrap();
+            fs::canonicalize(&folder).unwrap()
+        };
         Self {
-            root,
-            project,
-            outside,
+            project: made("project"),
+            outside: made("outside"),
+            _dir: dir,
         }
     }
 }
 
-impl Drop for TempWorkspace {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
-    }
-}
-
-struct MultiDocHost {
-    docs: Vec<WorkspaceDocument>,
-    sessions: HashMap<DocumentId, DocumentSession>,
-    active: Option<DocumentId>,
-    reference: Option<DocumentId>,
-    next_id: u64,
-}
-
-impl MultiDocHost {
-    fn new() -> Self {
-        Self {
-            docs: Vec::new(),
-            sessions: HashMap::new(),
-            active: None,
-            reference: None,
-            next_id: 1,
-        }
-    }
-
-    fn add_ass(&mut self, title: &str, path: Option<&Path>, text: &str) -> DocumentId {
-        let id = DocumentId(self.next_id);
-        self.next_id += 1;
-        let loaded = load_ass(text.as_bytes());
-        let session = DocumentSession::new(SubtitleDocument::new(loaded.document), false);
-        self.docs.push(WorkspaceDocument {
-            id,
-            title: title.to_owned(),
-            path: path.map(|p| p.to_string_lossy().into_owned()),
-            plugin_format: None,
-        });
-        self.sessions.insert(id, session);
-        if self.active.is_none() {
-            self.active = Some(id);
-        }
-        id
-    }
-
-    fn add_hss(&mut self, title: &str, path: &Path, project: &Path, text: &str) -> DocumentId {
-        let id = DocumentId(self.next_id);
-        self.next_id += 1;
-        let loaded = open_hss_file(text.as_bytes(), path, Some(project));
-        let session = DocumentSession::new(SubtitleDocument::new(loaded.document), false);
-        self.docs.push(WorkspaceDocument {
-            id,
-            title: title.to_owned(),
-            path: Some(path.to_string_lossy().into_owned()),
-            plugin_format: None,
-        });
-        self.sessions.insert(id, session);
-        if self.active.is_none() {
-            self.active = Some(id);
-        }
-        id
-    }
-}
-
-impl DocumentHost for MultiDocHost {
-    fn documents(&self) -> Vec<WorkspaceDocument> {
-        self.docs.clone()
-    }
-
-    fn editing_target(&self) -> Option<DocumentId> {
-        self.active
-    }
-
-    fn reference(&self) -> Option<DocumentId> {
-        self.reference
-    }
-
-    fn session(&self, document: DocumentId) -> Option<&DocumentSession> {
-        self.sessions.get(&document)
-    }
-
-    fn session_mut(&mut self, document: DocumentId) -> Option<&mut DocumentSession> {
-        self.sessions.get_mut(&document)
-    }
-
-    fn select(&mut self, document: DocumentId, selection: Selection) -> bool {
-        self.sessions
-            .get_mut(&document)
-            .is_some_and(|s| s.set_selection(selection))
-    }
-
-    fn committed(&mut self, _document: DocumentId) {}
+fn add_hss(
+    docs: &mut TestDocs,
+    title: &str,
+    path: &Path,
+    project: &Path,
+    text: &str,
+) -> DocumentId {
+    let loaded = open_hss_file(text.as_bytes(), path, Some(project));
+    docs.add(title, Some(path), DocumentSession::from_loaded(loaded))
 }
 
 struct MockWorkspace {
@@ -172,58 +81,6 @@ impl WorkspaceHost for MockWorkspace {
             path: path.to_string_lossy().into_owned(),
         }
     }
-}
-
-struct StaticProjectHost {
-    root: PathBuf,
-    globs: Vec<String>,
-}
-
-impl ProjectHost for StaticProjectHost {
-    fn project(&self) -> Option<ProjectState> {
-        Some(ProjectState {
-            name: "test-show".to_owned(),
-            root: self.root.to_string_lossy().into_owned(),
-            trusted: true,
-        })
-    }
-
-    fn project_of(&self, _document: DocumentId) -> Option<ProjectState> {
-        self.project()
-    }
-
-    fn kept_from_ai(&self, _folder: &Path) -> ProjectList {
-        ProjectList::Globs(self.globs.clone())
-    }
-
-    fn unreadable_settings(&self, _settings_file: &Path) -> String {
-        "unreadable settings".to_owned()
-    }
-}
-
-struct StaticExcludeSettings {
-    patterns: Vec<String>,
-}
-
-impl SettingsHost for StaticExcludeSettings {
-    fn list(&self) -> Vec<SettingInfo> {
-        vec![SettingInfo {
-            key: "ai.exclude".to_owned(),
-            value: Value::Array(
-                self.patterns
-                    .iter()
-                    .map(|p| Value::String(p.clone()))
-                    .collect(),
-            ),
-            ..SettingInfo::default()
-        }]
-    }
-
-    fn set(&mut self, _key: &str, _value: &Value) -> Result<(), SettingRefusal> {
-        Err(SettingRefusal::Refused)
-    }
-
-    fn open(&mut self, _setting: &str, _project: bool) {}
 }
 
 struct FakeMedia {
@@ -286,54 +143,6 @@ impl TranslationHost for StaticTranslationFolder {
     }
 }
 
-struct DiskFileHost;
-
-impl FileHost for DiskFileHost {
-    fn read(&self, path: &str, at_most: usize) -> Option<Vec<u8>> {
-        let bytes = fs::read(path).ok()?;
-        Some(bytes.into_iter().take(at_most).collect())
-    }
-
-    fn write(&mut self, path: &str, bytes: &[u8]) -> bool {
-        fs::write(path, bytes).is_ok()
-    }
-
-    fn app_places(&self) -> hikari_api::AppPlaces {
-        hikari_api::AppPlaces::default()
-    }
-}
-
-#[derive(Default)]
-struct RecordingReview {
-    staged: HashMap<String, Vec<u8>>,
-    edits: Vec<(DocumentId, String, String)>,
-}
-
-impl AiReviewHost for RecordingReview {
-    fn stage_file(&mut self, file: StagedFile<'_>) {
-        self.staged
-            .insert(file.path.to_owned(), file.after.to_vec());
-    }
-
-    fn staged(&self, path: &str) -> Option<Vec<u8>> {
-        self.staged.get(path).cloned()
-    }
-
-    fn record_document_edit(
-        &mut self,
-        document: DocumentId,
-        caller_id: &str,
-        _caller_label: &str,
-        name: &str,
-        _before: &SubtitleDocument,
-        _previous: ContentId,
-        _session: &DocumentSession,
-    ) {
-        self.edits
-            .push((document, caller_id.to_owned(), name.to_owned()));
-    }
-}
-
 fn ai_caller(project: &Path) -> Caller {
     Caller {
         id: "ai:thread-1".to_owned(),
@@ -368,14 +177,14 @@ fn project_status_confines_project_and_reports_tabs_media_and_fonts() {
     fs::write(&secret, SAMPLE_ASS).unwrap();
     fs::write(&video, b"mkv").unwrap();
 
-    let mut docs = MultiDocHost::new();
+    let mut docs = TestDocs::default();
     let id1 = docs.add_ass("ep01.ass", Some(&ep1), SAMPLE_ASS);
     let id2 = docs.add_ass("ep02.ass", Some(&ep2), SAMPLE_ASS);
     let _id3 = docs.add_ass("private.ass", Some(&secret), SAMPLE_ASS);
 
-    let project_host = StaticProjectHost {
+    let project_host = TestProject {
         root: ws.project.clone(),
-        globs: vec![],
+        kept: ProjectList::Globs(Vec::new()),
     };
     let mut media = FakeMedia { video_path: video };
     let fonts = StaticFonts {
@@ -428,9 +237,9 @@ fn a_project_file_that_translation_cannot_read_is_never_replaced() {
     fs::write(&glossary, shift_jis).unwrap();
     fs::write(&characters, "# Characters\n").unwrap();
 
-    let mut docs = MultiDocHost::new();
+    let mut docs = TestDocs::default();
     docs.add_ass("ep01.ass", None, SAMPLE_ASS);
-    let mut files = DiskFileHost;
+    let mut files = DiskFiles::default();
     let folder = StaticTranslationFolder(ws.project.clone());
     let mut host = ApiHost {
         documents: Some(&mut docs),
@@ -473,11 +282,11 @@ fn project_list_files_enforces_confinement_ai_exclude_and_symlink_filtering() {
         std::os::unix::fs::symlink(&ws.outside, ws.project.join("out_dir")).unwrap();
     }
 
-    let project_host = StaticProjectHost {
+    let project_host = TestProject {
         root: ws.project.clone(),
-        globs: vec!["private/".to_owned()],
+        kept: ProjectList::Globs(vec!["private/".to_owned()]),
     };
-    let mut settings = StaticExcludeSettings { patterns: vec![] };
+    let mut settings = ExcludeSetting(json!([]));
     let mut api = Api::new();
     let caller = ai_caller(&ws.project);
     let mut host = ApiHost {
@@ -561,14 +370,14 @@ fn project_open_document_enforces_confinement_symlink_refusal_and_extension_allo
         std::os::unix::fs::symlink(&ep2, ws.project.join("link_in.hss")).unwrap();
     }
 
-    let mut docs = MultiDocHost::new();
+    let mut docs = TestDocs::default();
     let id1 = docs.add_ass("ep01.ass", Some(&ep1), SAMPLE_ASS);
     let mut mock_ws = MockWorkspace {
         open_ids: vec![id1],
     };
-    let project_host = StaticProjectHost {
+    let project_host = TestProject {
         root: ws.project.clone(),
-        globs: vec!["secret.ass".to_owned()],
+        kept: ProjectList::Globs(vec!["secret.ass".to_owned()]),
     };
     let mut api = Api::new();
     let caller = ai_caller(&ws.project);
@@ -638,7 +447,7 @@ fn document_resample_dry_run_apply_atomic_undo_and_ai_review() {
     let ws = TempWorkspace::new("resample");
     let ep1 = ws.project.join("ep01.ass");
     fs::write(&ep1, SAMPLE_ASS).unwrap();
-    let mut docs = MultiDocHost::new();
+    let mut docs = TestDocs::default();
     let id = docs.add_ass("ep01.ass", Some(&ep1), SAMPLE_ASS);
     let original_res = script_resolution(docs.session(id).unwrap().document());
     assert_eq!((original_res.width, original_res.height), (1280, 720));
@@ -653,26 +462,21 @@ fn document_resample_dry_run_apply_atomic_undo_and_ai_review() {
     let mut review = RecordingReview::default();
     let mut api = Api::new();
     let caller = ai_caller(&ws.project);
-
-    let preview = {
+    let mut resample = |docs: &mut TestDocs, review: &mut RecordingReview, params: Value| {
         let mut host = ApiHost {
-            documents: Some(&mut docs),
-            review: Some(&mut review),
+            documents: Some(docs),
+            review: Some(review),
             ..ApiHost::default()
         };
-        api.call(
-            &mut host,
-            &caller,
-            "document.resample",
-            &json!({
-                "width": 1920,
-                "height": 1080,
-                "matrix": "TV.709",
-                "dryRun": true
-            }),
-        )
-        .expect("dryRun resample succeeds")
+        api.call(&mut host, &caller, "document.resample", &params)
     };
+
+    let preview = resample(
+        &mut docs,
+        &mut review,
+        json!({ "width": 1920, "height": 1080, "matrix": "TV.709", "dryRun": true }),
+    )
+    .expect("dryRun resample succeeds");
     assert_eq!(preview["dryRun"], true);
     assert_eq!(preview["applied"], false);
     assert_eq!(preview["from"]["width"], 1280);
@@ -685,25 +489,12 @@ fn document_resample_dry_run_apply_atomic_undo_and_ai_review() {
     );
     assert!(review.edits.is_empty());
 
-    let applied = {
-        let mut host = ApiHost {
-            documents: Some(&mut docs),
-            review: Some(&mut review),
-            ..ApiHost::default()
-        };
-        api.call(
-            &mut host,
-            &caller,
-            "document.resample",
-            &json!({
-                "width": 1920,
-                "height": 1080,
-                "matrix": "TV.709",
-                "name": "Upscale to 1080p"
-            }),
-        )
-        .expect("apply resample succeeds")
-    };
+    let applied = resample(
+        &mut docs,
+        &mut review,
+        json!({ "width": 1920, "height": 1080, "matrix": "TV.709", "name": "Upscale to 1080p" }),
+    )
+    .expect("apply resample succeeds");
     assert_eq!(applied["applied"], true);
     assert_eq!(review.edits.len(), 1);
     assert_eq!(review.edits[0].2, "Upscale to 1080p");
@@ -733,43 +524,27 @@ fn document_resample_dry_run_apply_atomic_undo_and_ai_review() {
     let undone_texts: Vec<Vec<u8>> = session.document().lines().map(|l| l.text.clone()).collect();
     assert_eq!(undone_texts, original_texts);
 
-    let no_matrix = {
-        let mut host = ApiHost {
-            documents: Some(&mut docs),
-            review: Some(&mut review),
-            ..ApiHost::default()
-        };
-        api.call(
-            &mut host,
-            &caller,
-            "document.resample",
-            &json!({
-                "width": 1920,
-                "height": 1080,
-                "resample": false,
-                "matrix": "TV.709",
-                "dryRun": true
-            }),
-        )
-        .expect("resample=false preview succeeds")
-    };
+    let no_matrix = resample(
+        &mut docs,
+        &mut review,
+        json!({
+            "width": 1920,
+            "height": 1080,
+            "resample": false,
+            "matrix": "TV.709",
+            "dryRun": true
+        }),
+    )
+    .expect("resample=false preview succeeds");
     assert_eq!(no_matrix["to"]["matrix"], "TV.601");
 
     docs.reference = Some(id);
-    let ref_err = {
-        let mut host = ApiHost {
-            documents: Some(&mut docs),
-            review: Some(&mut review),
-            ..ApiHost::default()
-        };
-        api.call(
-            &mut host,
-            &caller,
-            "document.resample",
-            &json!({ "width": 1920, "height": 1080 }),
-        )
-        .unwrap_err()
-    };
+    let ref_err = resample(
+        &mut docs,
+        &mut review,
+        json!({ "width": 1920, "height": 1080 }),
+    )
+    .unwrap_err();
     assert_eq!(ref_err.code, errors::PROTECTED);
 }
 
@@ -779,12 +554,12 @@ fn document_export_roundtrips_formats_filters_overwrite_and_confined_hss_include
     let ep_ass = ws.project.join("ep01.ass");
     fs::write(&ep_ass, SAMPLE_ASS).unwrap();
 
-    let mut docs = MultiDocHost::new();
+    let mut docs = TestDocs::default();
     let ass_id = docs.add_ass("ep01.ass", Some(&ep_ass), SAMPLE_ASS);
-    let mut files = DiskFileHost;
-    let project_host = StaticProjectHost {
+    let mut files = DiskFiles::default();
+    let project_host = TestProject {
         root: ws.project.clone(),
-        globs: vec!["secret.hss".to_owned()],
+        kept: ProjectList::Globs(vec!["secret.hss".to_owned()]),
     };
     let mut api = Api::new();
     let direct = unreviewed_caller();
@@ -945,8 +720,8 @@ style: Default
     fs::write(&hss_good_path, hss_good).unwrap();
     fs::write(&hss_evil_path, hss_evil).unwrap();
 
-    let good_hss_id = docs.add_hss("ep.hss", &hss_good_path, &ws.project, hss_good);
-    let evil_hss_id = docs.add_hss("evil.hss", &hss_evil_path, &ws.project, hss_evil);
+    let good_hss_id = add_hss(&mut docs, "ep.hss", &hss_good_path, &ws.project, hss_good);
+    let evil_hss_id = add_hss(&mut docs, "evil.hss", &hss_evil_path, &ws.project, hss_evil);
     let second_hss_line_id = docs
         .session(good_hss_id)
         .unwrap()
@@ -1162,16 +937,16 @@ fn vcs_security_boundary_and_semantic_ass_diff_stage_commit() {
     #[cfg(unix)]
     std::os::unix::fs::symlink(ws.outside.join("x.ass"), ws.project.join("bad_link.ass")).unwrap();
 
-    let mut docs = MultiDocHost::new();
+    let mut docs = TestDocs::default();
     docs.add_ass(
         "outside.ass",
         Some(&ws.outside.join("outside.ass")),
         SAMPLE_ASS,
     );
 
-    let project_host = StaticProjectHost {
+    let project_host = TestProject {
         root: ws.project.clone(),
-        globs: vec!["private/".to_owned()],
+        kept: ProjectList::Globs(vec!["private/".to_owned()]),
     };
     let mut git_host = RealGitHost {
         repo: ws.project.clone(),
@@ -1398,11 +1173,11 @@ fn document_reload_export_ttml_and_formats_list_include_hss() {
     let ws = TempWorkspace::new("reload-ttml");
     let ass_path = ws.project.join("ep01.ass");
     fs::write(&ass_path, SAMPLE_ASS).unwrap();
-    let mut docs = MultiDocHost::new();
+    let mut docs = TestDocs::default();
     let id = docs.add_ass("ep01.ass", Some(&ass_path), SAMPLE_ASS);
-    let project_host = StaticProjectHost {
+    let project_host = TestProject {
         root: ws.project.clone(),
-        globs: Vec::new(),
+        kept: ProjectList::Globs(Vec::new()),
     };
     let mut api = Api::new();
     let folder_handle = api.grant_folder("test:direct", &ws.project.to_string_lossy(), true);

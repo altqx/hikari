@@ -12,7 +12,7 @@ use super::net::{
     decode_text_bytes, eq_ascii, is_dark, parse_hex, parse_int, replace_all, u16_to_utf8,
 };
 use super::xml::{self, Node, NodeKind};
-use super::ytt::{font_name, real_font_scale, same_format};
+use super::ytt::{font_name, merge_identically_formatted_sections, real_font_scale};
 
 const VIDEO: VideoSize = VideoSize {
     width: 1280,
@@ -374,7 +374,7 @@ impl YttReader {
         }
 
         for line in &mut lines {
-            Self::merge_identically_formatted_sections(line);
+            merge_identically_formatted_sections(line);
         }
         Ok(lines)
     }
@@ -452,21 +452,6 @@ impl YttReader {
         undo_workarounds(&mut line);
         line
     }
-
-    fn merge_identically_formatted_sections(line: &mut Line) {
-        let sections = &mut line.sections;
-        let mut i = 0usize;
-        while i + 1 < sections.len() {
-            if same_format(&sections[i], &sections[i + 1], false)
-                && sections[i].start_offset == sections[i + 1].start_offset
-            {
-                let next_text = sections.remove(i + 1).text;
-                sections[i].text.extend_from_slice(&next_text);
-            } else {
-                i += 1;
-            }
-        }
-    }
 }
 
 fn give_durations(line: &mut Line) {
@@ -534,29 +519,8 @@ fn net_float(value: f32) -> U16 {
     ascii_u16(&out)
 }
 
-fn hex(mut value: u32, width: usize) -> U16 {
-    const DIGITS: &[u8; 16] = b"0123456789ABCDEF";
-    let mut out = Vec::new();
-    loop {
-        out.insert(0, DIGITS[(value & 0xF) as usize] as u16);
-        value >>= 4;
-        if value == 0 {
-            break;
-        }
-    }
-    while out.len() < width {
-        out.insert(0, b'0' as u16);
-    }
-    out
-}
-
 fn colour_argument(c: Color) -> U16 {
-    let mut out = ascii_u16("&H");
-    out.extend(hex(c.b() as u32, 2));
-    out.extend(hex(c.g() as u32, 2));
-    out.extend(hex(c.r() as u32, 2));
-    out.push(b'&' as u16);
-    out
+    ascii_u16(&format!("&H{:02X}{:02X}{:02X}&", c.b(), c.g(), c.r()))
 }
 
 fn bool_argument(b: bool) -> U16 {
@@ -653,29 +617,14 @@ fn vertical_text_type_id(hor: HorizontalTextDirection, ver: VerticalTextType) ->
     }
 }
 
-fn two_digits(v: Ticks) -> U16 {
-    let mut out = if v < 10 {
-        vec![b'0' as u16]
-    } else {
-        Vec::new()
-    };
-    out.extend(decimal_string(v));
-    out
-}
-
 fn timestamp(time: Ticks) -> U16 {
     let hours = ((time as f64) / (TICKS_PER_HOUR as f64)) as i32;
     let minutes = time.div_euclid(60 * TICKS_PER_SECOND).rem_euclid(60);
     let seconds = time.div_euclid(TICKS_PER_SECOND).rem_euclid(60);
     let centiseconds = time.div_euclid(10 * TICKS_PER_MS).rem_euclid(100);
-    let mut out = decimal_string(hours as i64);
-    out.push(b':' as u16);
-    out.extend(two_digits(minutes));
-    out.push(b':' as u16);
-    out.extend(two_digits(seconds));
-    out.push(b'.' as u16);
-    out.extend(two_digits(centiseconds));
-    out
+    ascii_u16(&format!(
+        "{hours}:{minutes:02}:{seconds:02}.{centiseconds:02}"
+    ))
 }
 
 struct AssWriter<'a> {
@@ -722,22 +671,19 @@ impl<'a> AssWriter<'a> {
         self.write_line_ascii("ScriptType: v4.00+");
         self.write_line_ascii("WrapStyle: 0");
         self.write_line_ascii("ScaledBorderAndShadow: yes");
-        let mut rx = ascii_u16("PlayResX: ");
-        rx.extend(decimal_string(VIDEO.width as i64));
-        self.write_line(&rx);
-        let mut ry = ascii_u16("PlayResY: ");
-        ry.extend(decimal_string(VIDEO.height as i64));
-        self.write_line(&ry);
+        self.write_line_ascii(&format!("PlayResX: {}", VIDEO.width));
+        self.write_line_ascii(&format!("PlayResY: {}", VIDEO.height));
         self.write_line_ascii("");
     }
 
     fn style_colour(c: Color) -> U16 {
-        let mut out = ascii_u16("&H");
-        out.extend(hex((255 - c.a()) as u32, 2));
-        out.extend(hex(c.b() as u32, 2));
-        out.extend(hex(c.g() as u32, 2));
-        out.extend(hex(c.r() as u32, 2));
-        out
+        ascii_u16(&format!(
+            "&H{:02X}{:02X}{:02X}{:02X}",
+            255 - c.a(),
+            c.b(),
+            c.g(),
+            c.r()
+        ))
     }
 
     fn write_styles(&mut self) {
@@ -932,10 +878,7 @@ impl<'a> AssWriter<'a> {
             content.tag(colour_tag, &[colour_argument(next)]);
         }
         if prev.a() != next.a() {
-            let mut a = ascii_u16("&H");
-            a.extend(hex((255 - next.a()) as u32, 0));
-            a.push(b'&' as u16);
-            content.tag(alpha_tag, &[a]);
+            content.tag(alpha_tag, &[ascii_u16(&format!("&H{:X}&", 255 - next.a()))]);
         }
     }
 

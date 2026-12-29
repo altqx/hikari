@@ -30,7 +30,7 @@ use hikari_shell::{
     CommandRegistry, DialogAction, DialogContent, DialogWindowHandle, DialogWindowSpec, I18nHandle,
     LayoutDirection, LocaleDirectionExt as _, Modality, SettingsHandle, active_theme,
     builtin_theme_title, colour_to_rgba, dialog_text_size, open_dialog_window, set_active_theme,
-    text_direction, text_tooltip, theme_pair_setting,
+    set_setting, text_direction, text_tooltip, theme_pair_setting,
 };
 use hikari_theme::{
     BuiltinTheme, ColourTheme, HikariTheme, IconBridge, ResolvedTheme, ThemeMetrics, ThemeName,
@@ -47,21 +47,7 @@ use hikari_shell::controls::{
     focus_outline, footer_order, pressable, tab_focused,
 };
 
-use crate::home_view::direction;
-
-fn margin_start<E: gpui::Styled>(e: E, amount: f32, cx: &App) -> E {
-    match direction(cx) {
-        LayoutDirection::Ltr => e.ml(px(amount)),
-        LayoutDirection::Rtl => e.mr(px(amount)),
-    }
-}
-
-fn padding_start<E: gpui::Styled>(e: E, amount: f32, cx: &App) -> E {
-    match direction(cx) {
-        LayoutDirection::Ltr => e.pl(px(amount)),
-        LayoutDirection::Rtl => e.pr(px(amount)),
-    }
-}
+use crate::home_view::{direction, tr, tr_with};
 
 const BODY_WIDTH: f32 = 860.0;
 const BODY_HEIGHT: f32 = 535.0;
@@ -297,14 +283,6 @@ pub struct GettingStartedView {
     user_folder: PathBuf,
     finished: Option<GettingStartedOutcome>,
     due: bool,
-}
-
-fn tr(id: &str, cx: &App) -> String {
-    cx.global::<I18nHandle>().0.read(cx).get(id).into_owned()
-}
-
-fn tr_with(id: &str, args: &FluentArgs<'_>, cx: &App) -> String {
-    cx.global::<I18nHandle>().0.read(cx).format(id, args)
 }
 
 fn theme_name(theme: &ColourTheme, cx: &App) -> String {
@@ -574,12 +552,13 @@ impl GettingStartedView {
         }
     }
 
-    fn end_preview(&self, cx: &mut App) {
+    fn end_preview_and_mark_done(&self, cx: &mut App) {
         if let Some((id, resolved)) = self.start_theme.clone() {
             set_active_theme(id, resolved, cx);
         }
         preview_icons(None, cx);
         preview_language(&self.start_language, cx);
+        set_setting(ids::WORKSPACE_GETTING_STARTED, GETTING_STARTED_DONE, cx);
     }
 
     fn fill_from_import(&mut self, cx: &mut Context<Self>) {
@@ -658,12 +637,7 @@ impl GettingStartedView {
             setting_shown,
             pages_changed,
         });
-        self.end_preview(cx);
-        if let Some(settings) = cx.try_global::<SettingsHandle>().map(|s| s.0.clone()) {
-            settings.update(cx, |s, cx| {
-                let _ = s.set(ids::WORKSPACE_GETTING_STARTED, GETTING_STARTED_DONE, cx);
-            });
-        }
+        self.end_preview_and_mark_done(cx);
         if let Some(dialog) = &self.dialog {
             dialog.accept(cx);
         }
@@ -679,12 +653,7 @@ impl GettingStartedView {
         if let Some(finished) = self.finished.take() {
             return finished;
         }
-        self.end_preview(cx);
-        if let Some(settings) = cx.try_global::<SettingsHandle>().map(|s| s.0.clone()) {
-            settings.update(cx, |s, cx| {
-                let _ = s.set(ids::WORKSPACE_GETTING_STARTED, GETTING_STARTED_DONE, cx);
-            });
-        }
+        self.end_preview_and_mark_done(cx);
         GettingStartedOutcome::Skipped { due: self.due }
     }
 
@@ -1431,7 +1400,7 @@ impl GettingStartedView {
                         .child(tr("getting-started-accent-colour", cx)),
                 )
                 .children(swatches)
-                .child(muted_text(chosen_title, 12.0, cx).map(|d| margin_start(d, 8.0, cx)))
+                .child(muted_text(chosen_title, 12.0, cx).ms_for(direction(cx), px(8.0)))
                 .into_any_element(),
         )
     }
@@ -1493,7 +1462,7 @@ impl GettingStartedView {
                     12.0,
                     cx,
                 )
-                .map(|d| margin_start(d, 8.0, cx)),
+                .ms_for(direction(cx), px(8.0)),
             )
             .into_any_element()
     }
@@ -2047,7 +2016,7 @@ impl GettingStartedView {
                 .flex_col()
                 .gap(px(2.0))
                 .child(this.render_check(id, setting, label, this.flag(setting) == Some(true), cx))
-                .child(muted_text(hint, 12.0, cx).map(|d| margin_start(d, 28.0, cx)))
+                .child(muted_text(hint, 12.0, cx).ms_for(direction(cx), px(28.0)))
         };
         vec![
             div()
@@ -2102,7 +2071,7 @@ impl GettingStartedView {
                 div()
                     .flex()
                     .flex_row_for(direction(cx))
-                    .map(|d| margin_start(d, 24.0, cx))
+                    .ms_for(direction(cx), px(24.0))
                     .child(self.render_link(
                         "what-is-sent",
                         "help",
@@ -2249,7 +2218,7 @@ impl GettingStartedView {
             .items_center()
             .gap(px(12.0))
             .h(px(30.0))
-            .map(|d| padding_start(d, 8.0, cx))
+            .ps_for(direction(cx), px(8.0))
             .tooltip(text_tooltip(tr(
                 "getting-started-everything-of-yours-is-in",
                 cx,

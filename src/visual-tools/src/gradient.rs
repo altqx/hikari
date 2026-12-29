@@ -111,13 +111,13 @@ pub enum Problem {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct TextPiece {
+pub struct TextPiece {
     pub block: bool,
     pub text: String,
     pub tags: Vec<String>,
 }
 
-fn split_tags(block: &str) -> Vec<String> {
+pub fn split_tags(block: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut depth = 0i32;
     for ch in block.chars() {
@@ -137,7 +137,7 @@ fn split_tags(block: &str) -> Vec<String> {
     out
 }
 
-pub(crate) fn parse_text_pieces(text: &str) -> Vec<TextPiece> {
+pub fn parse_text_pieces(text: &str) -> Vec<TextPiece> {
     let mut out: Vec<TextPiece> = Vec::new();
     let mut i = 0;
     while i < text.len() {
@@ -175,7 +175,7 @@ pub(crate) fn parse_text_pieces(text: &str) -> Vec<TextPiece> {
     out
 }
 
-pub(crate) fn render_text_pieces(pieces: &[TextPiece]) -> String {
+pub fn render_text_pieces(pieces: &[TextPiece]) -> String {
     let mut out = String::new();
     for p in pieces {
         if !p.block {
@@ -620,16 +620,10 @@ fn shapes_for(
 }
 
 fn values_text(spec: &Spec, t: f64) -> String {
-    let mut out = String::new();
-    for stop in &spec.tags {
-        if let Some(s) = lerp::tag_spec(&stop.key) {
-            out.push_str(&lerp::format(
-                s,
-                lerp::lerp(s, stop.from, stop.to, t, spec.blend),
-            ));
-        }
-    }
-    out
+    formatted_tags(spec, t)
+        .into_iter()
+        .map(|(_, tag)| tag)
+        .collect()
 }
 
 fn with_tags(pieces: Vec<TextPiece>, tags: &[(String, String)], clip: &str) -> String {
@@ -1103,16 +1097,7 @@ pub fn mask_text(spec: &Spec, line: &LineIn) -> Result<String, Problem> {
     if drawing.is_empty() {
         return Err(Problem::NoLength);
     }
-    let pieces = parse_text_pieces(&line.text);
-    let mut first = if pieces.first().is_some_and(|p| p.block) {
-        pieces[0].clone()
-    } else {
-        TextPiece {
-            block: true,
-            text: String::new(),
-            tags: Vec::new(),
-        }
-    };
+    let mut first = with_first_block(parse_text_pieces(&line.text)).swap_remove(0);
     const DROPPED: &[&str] = &[
         "xbord", "ybord", "xshad", "yshad", "fax", "fay", "frx", "fry", "pos", "move", "an",
         "fscx", "fscy", "bord", "shad", "p",

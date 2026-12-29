@@ -13,7 +13,7 @@ use hikari_api::{
     HssTemplateEvalOutcome, HssTemplatePreviewOutcome, LuaRun, LuaScript, LuaStart, MacroRequest,
     MacroStart, MediaInspectRequest, MediaStreamInfo, MuxJobSpec, OverlayFrame, PixelRect,
     ReloadDocumentOutcome, SmallFrames, TemplatePreviewOutcome, VcsFailure, VideoFrameData,
-    VideoFrameRequest, composite_overlay, errors as api_errors,
+    VideoFrameRequest, composite_overlay, errors as api_errors, fail,
     media_mux_ops::{
         check_mux_output_conflict, execute_burn_clip_exact, execute_burn_clip_fast,
         execute_extract_audio, execute_media_inspect, execute_mux_plan, execute_mux_run,
@@ -31,11 +31,11 @@ use hikari_matroska::ffmpeg::{FfmpegError, find_ffmpeg};
 use hikari_matroska::mux::find_mkvtoolnix;
 use hikari_media_helper::shrink::shrink_frame;
 use hikari_seams::{
-    SubtitleRenderConfig, SubtitleRenderStatus, SubtitleRenderer, SubtitleRendererFactory,
-    SubtitleSurface,
+    ServiceError, SubtitleRenderConfig, SubtitleRenderStatus, SubtitleRenderer,
+    SubtitleRendererFactory, SubtitleSurface,
 };
 use hikari_spelling_ui::GrammarBackend;
-use hikari_video::frame::{VideoDecodeError, VideoDecoder, VideoDecoderFactory};
+use hikari_video::frame::{VideoDecodeError, VideoDecoder, VideoDecoderFactory, packed_bgra};
 use hikari_video::overlay::FontLease;
 use hikari_video::properties::MatrixInput;
 use hikari_video::sources::{DummyVideoDecoder, is_dummy_video};
@@ -174,10 +174,6 @@ pub(super) enum Wanted {
         document: DocumentId,
         force: bool,
     },
-    HssTemplateEval {
-        key: HssEvalKey,
-        payload: Option<Box<HssTemplateEvalItem>>,
-    },
     HssTemplateEvalBatch {
         keys: Vec<HssEvalKey>,
         payload: Option<Vec<Option<HssTemplateEvalItem>>>,
@@ -220,9 +216,6 @@ impl Wanted {
                     force: fb,
                 },
             ) => da == db && fa == fb,
-            (Self::HssTemplateEval { key: ka, .. }, Self::HssTemplateEval { key: kb, .. }) => {
-                ka == kb
-            }
             (
                 Self::HssTemplateEvalBatch { keys: ka, .. },
                 Self::HssTemplateEvalBatch { keys: kb, .. },
@@ -250,7 +243,6 @@ impl Wanted {
 
     fn strip_payload(&mut self) {
         match self {
-            Self::HssTemplateEval { payload, .. } => *payload = None,
             Self::HssTemplateEvalBatch { payload, .. } => *payload = None,
             Self::HssKaraokePreview { payload, .. } => *payload = None,
             _ => {}
@@ -273,7 +265,6 @@ pub(super) enum Done {
     MediaMux(ApiResult),
     Grammar(Result<Vec<Vec<GrammarFinding>>, String>),
     ReloadDocument(ReloadDocumentOutcome),
-    HssTemplateEval(HssTemplateEvalOutcome),
     HssTemplateEvalBatch(Vec<HssTemplateEvalOutcome>),
     HssKaraokePreview(HssTemplatePreviewOutcome),
     KaraokeTemplatePreview(TemplatePreviewOutcome),
@@ -481,21 +472,16 @@ impl Studio {
                 aligners.extend(started);
             }
             Wanted::VideoStreams(path) => {
-                let quitting = Arc::clone(&self.quitting);
-                let waiting = Arc::clone(waiting);
                 let found = Arc::clone(&self.streams);
                 self.spawn_cancellable_with_timeout(
                     reply,
-                    quitting,
                     waiting,
                     Some(STREAMS_TIMEOUT),
                     move |cancel| Done::VideoStreams(streams_of(path, &cancel, &found)),
                 );
             }
             Wanted::MediaInspect { request, keyframes } => {
-                let quitting = Arc::clone(&self.quitting);
-                let waiting = Arc::clone(waiting);
-                self.spawn_cancellable(reply, quitting, waiting, move |cancel| {
+                self.spawn_cancellable(reply, waiting, move |cancel| {
                     let mkv = find_mkvtoolnix(None, None).ok();
                     let ff = find_ffmpeg(None, None).ok();
                     Done::MediaMux(execute_media_inspect(
@@ -508,47 +494,33 @@ impl Studio {
                 });
             }
             Wanted::ExtractAudio { request, clips_dir } => {
-                let quitting = Arc::clone(&self.quitting);
-                let waiting = Arc::clone(waiting);
-                self.spawn_cancellable(reply, quitting, waiting, move |cancel| {
+                self.spawn_cancellable(reply, waiting, move |cancel| {
                     let res = match find_ffmpeg(None, None) {
                         Ok(ff) => {
                             let store = ClipStore::new(clips_dir);
                             execute_extract_audio(&request, &store, &ff, Some(&cancel), |_| {})
                         }
-                        Err(e) => Err(Box::new(ApiError::new(
-                            api_errors::UNAVAILABLE,
-                            e.to_string(),
-                        ))),
+                        Err(e) => fail(api_errors::UNAVAILABLE, e.to_string()),
                     };
                     Done::MediaMux(res)
                 });
             }
             Wanted::MuxFonts(work) => {
-                let quitting = Arc::clone(&self.quitting);
-                let waiting = Arc::clone(waiting);
-                self.spawn_cancellable(reply, quitting, waiting, move |cancel| {
+                self.spawn_cancellable(reply, waiting, move |cancel| {
                     Done::MuxFonts(work.collect(&cancel))
                 });
             }
             Wanted::MuxPlan(spec) => {
-                let quitting = Arc::clone(&self.quitting);
-                let waiting = Arc::clone(waiting);
-                self.spawn_cancellable(reply, quitting, waiting, move |cancel| {
+                self.spawn_cancellable(reply, waiting, move |cancel| {
                     let res = match find_mkvtoolnix(None, None) {
                         Ok(tools) => execute_mux_plan(&spec, &tools, Some(&cancel)),
-                        Err(e) => Err(Box::new(ApiError::new(
-                            api_errors::UNAVAILABLE,
-                            format!("{e:?}"),
-                        ))),
+                        Err(e) => fail(api_errors::UNAVAILABLE, format!("{e:?}")),
                     };
                     Done::MediaMux(res)
                 });
             }
             Wanted::MuxRun(spec) => {
-                let quitting = Arc::clone(&self.quitting);
-                let waiting = Arc::clone(waiting);
-                self.spawn_cancellable(reply, quitting, waiting, move |cancel| {
+                self.spawn_cancellable(reply, waiting, move |cancel| {
                     let res = match check_mux_output_conflict(&spec) {
                         Err(e) => Err(e),
                         Ok(()) => match find_mkvtoolnix(None, None) {
@@ -556,10 +528,7 @@ impl Studio {
                                 let ff = find_ffmpeg(None, None).ok();
                                 execute_mux_run(&spec, &tools, ff.as_ref(), Some(&cancel), |_| {})
                             }
-                            Err(e) => Err(Box::new(ApiError::new(
-                                api_errors::UNAVAILABLE,
-                                format!("{e:?}"),
-                            ))),
+                            Err(e) => fail(api_errors::UNAVAILABLE, format!("{e:?}")),
                         },
                     };
                     Done::MediaMux(res)
@@ -572,10 +541,8 @@ impl Studio {
                 mode,
                 exact,
             } => {
-                let quitting = Arc::clone(&self.quitting);
-                let waiting = Arc::clone(waiting);
                 let decoders = Arc::clone(&self.decoders);
-                self.spawn_cancellable(reply, quitting, waiting, move |cancel| {
+                self.spawn_cancellable(reply, waiting, move |cancel| {
                     let res = run_burn_clip_job(
                         &request,
                         clips_dir,
@@ -588,37 +555,11 @@ impl Studio {
                     Done::MediaMux(res)
                 });
             }
-            Wanted::HssTemplateEval { payload, .. } => {
-                let quitting = Arc::clone(&self.quitting);
-                let waiting = Arc::clone(waiting);
-                self.spawn_cancellable_with_timeout(
-                    reply,
-                    quitting,
-                    waiting,
-                    Some(DEFAULT_LUA_TIMEOUT),
-                    move |cancel| {
-                        let Some(mut item) = payload else {
-                            return Done::HssTemplateEval(HssTemplateEvalOutcome::Untrusted);
-                        };
-                        item.generators.inputs.stop = Stop::from(cancel);
-                        item.generators.inputs.lua_timeout = Some(DEFAULT_LUA_TIMEOUT);
-                        Done::HssTemplateEval(run_hss_template_eval(
-                            &item.source,
-                            &item.file_path,
-                            &item.includes,
-                            &item.generators,
-                        ))
-                    },
-                );
-            }
             Wanted::HssTemplateEvalBatch { keys, payload } => {
-                let quitting = Arc::clone(&self.quitting);
-                let waiting = Arc::clone(waiting);
                 let batch_timeout =
                     Duration::from_secs((keys.len().min(6) as u64).saturating_mul(10).max(10));
                 self.spawn_cancellable_with_timeout(
                     reply,
-                    quitting,
                     waiting,
                     Some(batch_timeout),
                     move |cancel| {
@@ -632,22 +573,10 @@ impl Studio {
                         let mut outcomes = Vec::with_capacity(items.len());
                         for item in items {
                             if cancel.load(Ordering::SeqCst) {
-                                outcomes.push(HssTemplateEvalOutcome::Evaluated {
-                                    compiled_lines: 0,
-                                    diagnostics: vec![CheckDiagnostic {
-                                        line: 1,
-                                        column: 1,
-                                        severity: CheckSeverity::Error,
-                                        code: "template_timeout".to_owned(),
-                                        message: format!(
-                                            "{:?}",
-                                            hikari_hss::GeneratorFailure::Stopped
-                                        ),
-                                        excerpt: None,
-                                    }],
-                                    not_run_blocks: Vec::new(),
-                                    valid: false,
-                                });
+                                outcomes.push(failed_eval(
+                                    "template_timeout",
+                                    format!("{:?}", hikari_hss::GeneratorFailure::Stopped),
+                                ));
                                 continue;
                             }
                             let Some(mut item) = item else {
@@ -668,11 +597,8 @@ impl Studio {
                 );
             }
             Wanted::HssKaraokePreview { payload, .. } => {
-                let quitting = Arc::clone(&self.quitting);
-                let waiting = Arc::clone(waiting);
                 self.spawn_cancellable_with_timeout(
                     reply,
-                    quitting,
                     waiting,
                     Some(DEFAULT_LUA_TIMEOUT),
                     move |cancel| {
@@ -705,21 +631,21 @@ impl Studio {
     fn spawn_cancellable(
         &self,
         reply: Reply,
-        quitting: Arc<AtomicBool>,
-        waiting: StillWaiting,
+        waiting: &StillWaiting,
         work: impl FnOnce(Arc<AtomicBool>) -> Done + Send + 'static,
     ) {
-        self.spawn_cancellable_with_timeout(reply, quitting, waiting, None, work);
+        self.spawn_cancellable_with_timeout(reply, waiting, None, work);
     }
 
     fn spawn_cancellable_with_timeout(
         &self,
         reply: Reply,
-        quitting: Arc<AtomicBool>,
-        waiting: StillWaiting,
+        waiting: &StillWaiting,
         timeout: Option<Duration>,
         work: impl FnOnce(Arc<AtomicBool>) -> Done + Send + 'static,
     ) {
+        let quitting = Arc::clone(&self.quitting);
+        let waiting = Arc::clone(waiting);
         let deadline = timeout.map(|d| Instant::now() + d);
         let started = run_apart(reply, move || {
             let cancel = Arc::new(AtomicBool::new(false));
@@ -879,7 +805,7 @@ impl Desk {
                 titles,
                 width,
                 height,
-            } => Done::Overlay(self.overlay(titles, 0, *width, *height)),
+            } => Done::Overlay(self.overlay(titles, 0, *width, *height).ok()),
         }
     }
 
@@ -895,9 +821,9 @@ impl Desk {
         let (width, height, stride) = decoder
             .decode_bgra(i64::try_from(frame).ok()?, &mut rows)
             .ok()?;
-        let mut bgra = packed(rows, width, height, stride)?;
+        let mut bgra = packed_bgra(rows, width, height, stride)?;
         if let Some(titles) = titles {
-            let overlay = self.overlay(titles, nth, width, height)?;
+            let overlay = self.overlay(titles, nth, width, height).ok()?;
             composite_overlay(&overlay, &mut bgra, width, height);
         }
         Some(VideoFrameData {
@@ -969,13 +895,7 @@ impl Desk {
         Ok(out)
     }
 
-    fn overlay(
-        &mut self,
-        titles: &Titles,
-        nth: usize,
-        width: u32,
-        height: u32,
-    ) -> Option<OverlayFrame> {
+    fn prepare(&mut self, titles: &Titles) -> Result<&mut PreparedTitles, ServiceError> {
         let prepared = match self.titles.take() {
             Some(prepared) if prepared.script == titles.script && prepared.look == titles.look => {
                 prepared
@@ -984,14 +904,14 @@ impl Desk {
                 let mut renderer = match earlier {
                     Some(earlier) if earlier.look == titles.look => earlier.renderer,
                     _ => {
-                        let mut renderer = titles.look.renderers.create().ok()?;
+                        let mut renderer = titles.look.renderers.create()?;
                         for font in &titles.look.fonts {
                             renderer.add_memory_font(&font.family, &font.bytes);
                         }
                         renderer
                     }
                 };
-                renderer.set_script(&titles.script).ok()?;
+                renderer.set_script(&titles.script)?;
                 PreparedTitles {
                     script: Arc::clone(&titles.script),
                     look: titles.look.clone(),
@@ -1000,31 +920,44 @@ impl Desk {
                 }
             }
         };
-        let prepared = self.titles.insert(prepared);
+        Ok(self.titles.insert(prepared))
+    }
+
+    fn overlay(
+        &mut self,
+        titles: &Titles,
+        nth: usize,
+        width: u32,
+        height: u32,
+    ) -> Result<OverlayFrame, ServiceError> {
+        let prepared = self.prepare(titles)?;
         let renderer = &mut prepared.renderer;
-        renderer
-            .configure(&SubtitleRenderConfig {
-                frame_width: width,
-                frame_height: height,
-                storage_width: width,
-                storage_height: height,
-                ..SubtitleRenderConfig::default()
-            })
-            .ok()?;
-        let stride = usize::try_from(width).ok()?.checked_mul(4)?;
-        let mut pixels = vec![0; stride.checked_mul(usize::try_from(height).ok()?)?];
-        let status = renderer
-            .render_into(
-                *titles.times_ms.get(nth)?,
-                None,
-                &mut SubtitleSurface {
-                    width,
-                    height,
-                    stride_bytes: stride,
-                    rgba8_premul: &mut pixels,
-                },
-            )
-            .ok()?;
+        renderer.configure(&SubtitleRenderConfig {
+            frame_width: width,
+            frame_height: height,
+            storage_width: width,
+            storage_height: height,
+            ..SubtitleRenderConfig::default()
+        })?;
+        let Some(&time_ms) = titles.times_ms.get(nth) else {
+            return Err(ServiceError::new("The subtitles have no time to draw at."));
+        };
+        let stride = (width as usize).checked_mul(4);
+        let size = stride.and_then(|stride| stride.checked_mul(height as usize));
+        let (Some(stride), Some(size)) = (stride, size) else {
+            return Err(ServiceError::new("The picture is too large."));
+        };
+        let mut pixels = vec![0; size];
+        let status = renderer.render_into(
+            time_ms,
+            None,
+            &mut SubtitleSurface {
+                width,
+                height,
+                stride_bytes: stride,
+                rgba8_premul: &mut pixels,
+            },
+        )?;
         let bounds = match status {
             SubtitleRenderStatus::Rendered { drawn_bounds, .. } => Some(drawn_bounds),
             SubtitleRenderStatus::Empty { .. } => None,
@@ -1032,7 +965,7 @@ impl Desk {
                 let same_size =
                     |drawn: &&OverlayFrame| drawn.width == width && drawn.height == height;
                 if let Some(drawn) = prepared.drawn.as_ref().filter(same_size) {
-                    return Some(drawn.clone());
+                    return Ok(drawn.clone());
                 }
                 None
             }
@@ -1055,27 +988,8 @@ impl Desk {
             }),
         };
         prepared.drawn = Some(overlay.clone());
-        Some(overlay)
+        Ok(overlay)
     }
-}
-
-fn packed(mut rows: Vec<u8>, width: u32, height: u32, stride: usize) -> Option<Vec<u8>> {
-    let row = usize::try_from(width).ok()?.checked_mul(4)?;
-    let height = usize::try_from(height).ok()?;
-    let total = row.checked_mul(height)?;
-    if stride == row {
-        if rows.len() < total {
-            return None;
-        }
-        rows.truncate(total);
-        return Some(rows);
-    }
-    let mut out = Vec::with_capacity(total);
-    for y in 0..height {
-        let start = y.checked_mul(stride)?;
-        out.extend_from_slice(rows.get(start..start.checked_add(row)?)?);
-    }
-    Some(out)
 }
 
 fn run_burn_clip_job(
@@ -1087,57 +1001,43 @@ fn run_burn_clip_job(
     decoders: Arc<dyn VideoDecoderFactory>,
     cancel: &AtomicBool,
 ) -> ApiResult {
-    let ff = find_ffmpeg(None, None)
-        .map_err(|e| Box::new(ApiError::new(api_errors::UNAVAILABLE, e.to_string())))?;
+    let unavailable = |why: String| Box::new(ApiError::new(api_errors::UNAVAILABLE, why));
+    let ff = find_ffmpeg(None, None).map_err(|e| unavailable(e.to_string()))?;
     let store = ClipStore::new(clips_dir);
     if mode == BurnModeChoice::Fast {
         return execute_burn_clip_fast(request, &store, &ff, Some(cancel), |_| {});
     }
     let exact = exact.ok_or_else(|| {
-        Box::new(ApiError::new(
-            api_errors::UNAVAILABLE,
-            "Exact-parity burn requires an active video decoder.",
-        ))
+        unavailable("Exact-parity burn requires an active video decoder.".to_owned())
     })?;
-    let spec = exact.video.path.to_string_lossy();
-    let mut decoder: Box<dyn VideoDecoder> = if is_dummy_video(&spec) {
-        Box::new(
-            DummyVideoDecoder::from_spec(&spec)
-                .map_err(|e| Box::new(ApiError::new(api_errors::UNAVAILABLE, format!("{e:?}"))))?,
-        )
-    } else {
-        decoders
-            .open(&exact.video.path)
-            .map_err(|e| Box::new(ApiError::new(api_errors::UNAVAILABLE, format!("{e:?}"))))?
+    let mut desk = Desk {
+        decoders,
+        video: None,
+        titles: None,
     };
+    let mut decoder = desk
+        .open(&exact.video.path)
+        .map_err(|e| unavailable(format!("{e:?}")))?;
     if let Some(matrix) = exact.video.matrix {
         let _ = decoder.set_input_matrix(matrix.color_space, matrix.color_range);
     }
-    let mut renderer = exact
-        .look
-        .renderers
-        .create()
-        .map_err(|e| Box::new(ApiError::new(api_errors::UNAVAILABLE, e.to_string())))?;
-    for font in &exact.look.fonts {
-        renderer.add_memory_font(&font.family, &font.bytes);
-    }
-    for font in &request.fonts {
-        if let Some(bytes) = &font.bytes {
-            let shared: Arc<[u8]> = Arc::from(bytes.as_slice());
-            renderer.add_memory_font(&font.name, &shared);
-        }
-    }
-    renderer
-        .set_script(&request.ass_bytes)
-        .map_err(|e| Box::new(ApiError::new(api_errors::UNAVAILABLE, e.to_string())))?;
+    let (frames, times_ms): (Vec<u64>, Vec<i64>) = exact.frames.into_iter().unzip();
+    let mut look = exact.look;
+    look.fonts.extend(request.fonts.iter().filter_map(|font| {
+        Some(FontLease {
+            family: font.name.clone(),
+            bytes: Arc::from(font.bytes.as_deref()?),
+        })
+    }));
+    let titles = Titles {
+        script: Arc::from(request.ass_bytes.as_slice()),
+        times_ms,
+        look,
+    };
+    desk.prepare(&titles)
+        .map_err(|e| unavailable(e.to_string()))?;
 
-    let frames = exact.frames;
-    let width = exact.width;
-    let height = exact.height;
-    let stride = (width as usize) * 4;
     let mut rows = Vec::new();
-    let mut overlay_pixels = vec![0u8; stride * (height as usize)];
-    let mut last_overlay: Option<OverlayFrame> = None;
     let mut cached_source: Option<(u64, u32, u32, Vec<u8>)> = None;
 
     execute_burn_clip_exact(
@@ -1145,12 +1045,12 @@ fn run_burn_clip_job(
         &store,
         &ff,
         renderer_name,
-        width,
-        height,
+        exact.width,
+        exact.height,
         exact.fps_num,
         exact.fps_den,
         move |idx, out_buf| {
-            let Some(&(frame_no, pts_ms)) = frames.get(idx) else {
+            let Some(&frame_no) = frames.get(idx) else {
                 return Ok(false);
             };
             let (fw, fh, mut bgra) = match &cached_source {
@@ -1164,8 +1064,8 @@ fn run_burn_clip_job(
                         .map_err(|e| {
                             FfmpegError::InvalidInput(format!("Video decode failed: {e:?}"))
                         })?;
-                    let decoded =
-                        packed(std::mem::take(&mut rows), dw, dh, dstride).ok_or_else(|| {
+                    let decoded = packed_bgra(std::mem::take(&mut rows), dw, dh, dstride)
+                        .ok_or_else(|| {
                             FfmpegError::InvalidInput("Decoded frame buffer malformed.".to_owned())
                         })?;
                     cached_source = Some((frame_no, dw, dh, decoded.clone()));
@@ -1173,76 +1073,44 @@ fn run_burn_clip_job(
                 }
             };
 
-            renderer
-                .configure(&SubtitleRenderConfig {
-                    frame_width: fw,
-                    frame_height: fh,
-                    storage_width: fw,
-                    storage_height: fh,
-                    ..SubtitleRenderConfig::default()
-                })
+            let overlay = desk
+                .overlay(&titles, idx, fw, fh)
                 .map_err(|e| FfmpegError::InvalidInput(e.to_string()))?;
-            let f_stride = (fw as usize) * 4;
-            let needed = f_stride * (fh as usize);
-            if overlay_pixels.len() != needed {
-                overlay_pixels.resize(needed, 0);
-            } else {
-                overlay_pixels.fill(0);
-            }
-            let status = renderer
-                .render_into(
-                    pts_ms,
-                    None,
-                    &mut SubtitleSurface {
-                        width: fw,
-                        height: fh,
-                        stride_bytes: f_stride,
-                        rgba8_premul: &mut overlay_pixels,
-                    },
-                )
-                .map_err(|e| FfmpegError::InvalidInput(e.to_string()))?;
-            let overlay = match status {
-                SubtitleRenderStatus::Rendered { drawn_bounds, .. }
-                    if drawn_bounds.width > 0 && drawn_bounds.height > 0 =>
-                {
-                    let mut bgra_overlay = overlay_pixels.clone();
-                    for pixel in bgra_overlay.as_chunks_mut::<4>().0 {
-                        pixel.swap(0, 2);
-                    }
-                    let frame = OverlayFrame {
-                        width: fw,
-                        height: fh,
-                        stride: f_stride,
-                        pixels: bgra_overlay,
-                        empty: false,
-                        bounds: Some(PixelRect {
-                            x: drawn_bounds.x as i32,
-                            y: drawn_bounds.y as i32,
-                            width: drawn_bounds.width as i32,
-                            height: drawn_bounds.height as i32,
-                        }),
-                    };
-                    last_overlay = Some(frame.clone());
-                    Some(frame)
-                }
-                SubtitleRenderStatus::Unchanged => last_overlay
-                    .as_ref()
-                    .filter(|o| o.width == fw && o.height == fh)
-                    .cloned(),
-                _ => {
-                    last_overlay = None;
-                    None
-                }
-            };
-            if let Some(overlay) = overlay {
-                composite_overlay(&overlay, &mut bgra, fw, fh);
-            }
+            composite_overlay(&overlay, &mut bgra, fw, fh);
             out_buf.extend_from_slice(&bgra);
             Ok(true)
         },
         Some(cancel),
         |_| {},
     )
+}
+
+fn compile_options(file_path: &Path) -> CompileOptions<'_> {
+    let root_path = file_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("untitled.hss");
+    CompileOptions {
+        app_version: env!("CARGO_PKG_VERSION"),
+        root_path,
+        ..CompileOptions::default()
+    }
+}
+
+fn failed_eval(code: &str, message: String) -> HssTemplateEvalOutcome {
+    HssTemplateEvalOutcome::Evaluated {
+        compiled_lines: 0,
+        diagnostics: vec![CheckDiagnostic {
+            line: 1,
+            column: 1,
+            severity: CheckSeverity::Error,
+            code: code.to_owned(),
+            message,
+            excerpt: None,
+        }],
+        not_run_blocks: Vec::new(),
+        valid: false,
+    }
 }
 
 fn run_hss_template_eval(
@@ -1252,15 +1120,7 @@ fn run_hss_template_eval(
     generators: &LineGenerators,
 ) -> HssTemplateEvalOutcome {
     let parsed = parse_hss(source);
-    let root_path = file_path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("untitled.hss");
-    let options = CompileOptions {
-        app_version: env!("CARGO_PKG_VERSION"),
-        root_path,
-        ..CompileOptions::default()
-    };
+    let options = compile_options(file_path);
     generators.run(file_path, |provider| {
         match compile_to_ass(&parsed.document, Some(includes), provider, &options) {
             Ok(compiled) => {
@@ -1300,19 +1160,7 @@ fn run_hss_template_eval(
                 failure: hikari_hss::GeneratorFailure::LuaNotAllowed,
                 ..
             }) => HssTemplateEvalOutcome::Untrusted,
-            Err(err) => HssTemplateEvalOutcome::Evaluated {
-                compiled_lines: 0,
-                diagnostics: vec![CheckDiagnostic {
-                    line: 1,
-                    column: 1,
-                    severity: CheckSeverity::Error,
-                    code: "generator_error".to_owned(),
-                    message: format!("{err:?}"),
-                    excerpt: None,
-                }],
-                not_run_blocks: Vec::new(),
-                valid: false,
-            },
+            Err(err) => failed_eval("generator_error", format!("{err:?}")),
         }
     })
 }
@@ -1325,15 +1173,7 @@ fn run_hss_karaoke_preview(
     block_id: Option<&HssId>,
 ) -> HssTemplatePreviewOutcome {
     let parsed = parse_hss(source);
-    let root_path = file_path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("untitled.hss");
-    let options = CompileOptions {
-        app_version: env!("CARGO_PKG_VERSION"),
-        root_path,
-        ..CompileOptions::default()
-    };
+    let options = compile_options(file_path);
     generators.run(file_path, |provider| {
         match compile_to_ass(&parsed.document, Some(includes), provider, &options) {
             Ok(compiled) => {
@@ -1378,14 +1218,5 @@ mod tests {
         assert!(matches!(slow.ask(wanted(500)), Some(Done::Align(_))));
         assert!(slow.take_missing().is_none());
         assert_eq!([7, 8].map(|now| slow.frame_shown(|| now)), [7, 7]);
-    }
-
-    #[test]
-    fn packed_truncates_slack_bytes_when_stride_matches_row() {
-        let mut raw = vec![0xAAu8; 4 * 2 * 4 + 16];
-        raw[0] = 0x11;
-        let out = packed(raw, 4, 2, 16).unwrap();
-        assert_eq!(out.len(), 32);
-        assert_eq!(out[0], 0x11);
     }
 }

@@ -15,7 +15,6 @@ use gpui::{
 };
 use hikari_a11y::ControlA11yExt as _;
 use hikari_accounts::cloud_styles::{extra_font_names, extract_font_names};
-use hikari_hss_session::HssBinding;
 use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::font_scan::{FontScan, FontScanHandle};
@@ -26,8 +25,8 @@ use hikari_shell::{
     ActiveDocumentChanged, ColourPickerOptions, ColourPopover, ColourPopoverEvent, CommandError,
     ContextMenuHost, DialogButton, DialogButtonRole, DialogHost, DialogSpec, Keymap, KeymapHandle,
     LayoutDirection, LocaleChanged, LocaleDirectionExt as _, NoticeSeverity, SettingsHandle,
-    TagColour, ToastHandle, ToastLevel, TypeRole, UiFont, WorkspaceHandle, active_theme,
-    colour_to_rgba, document_settings_window, program_direction, set_window_title,
+    TagColour, ToastHandle, ToastLevel, TypeRole, UiFont, active_theme, colour_to_rgba,
+    document_settings_window, measured, program_direction, set_window_title,
 };
 use hikari_subtitle::{Colour as StyleColour, StyleValues};
 use hikari_theme::{Colour, Roles};
@@ -36,7 +35,9 @@ use hikari_tools::style_manager::{
     set_document_styles, style_field,
 };
 
-use crate::dialog_window::{DialogLayout, DialogWindowSpec, open_dialog_of, open_dialog_window};
+use crate::dialog_window::{
+    DialogLayout, DialogWindowSpec, open_dialog_of, open_dialog_window, workspace_and_settings,
+};
 use crate::qt_controls::{RADIUS, icon, role_px, text_width_at};
 pub use crate::style_catalogue_actions::CopyTarget;
 use crate::style_catalogue_actions::{CatalogueUi, ListsKey};
@@ -45,7 +46,7 @@ use crate::style_following::SeenBesideStyles;
 use crate::style_included::{AfterIncludedEdit, PendingIncludedEdit};
 use crate::style_manager_panel::{STYLE_ENCODINGS, StyleColourSlot, StyleManagerView};
 use crate::style_row::{
-    RowData, RowMarks, StyleRowOptions, included_file_label, missing_extra_font, missing_font,
+    RowData, RowMarks, StyleRowOptions, document_rows, missing_extra_font, missing_font,
     missing_font_text, rgb, style_row,
 };
 use crate::style_rows::StyleRows;
@@ -234,6 +235,19 @@ fn hex(colour: StyleColour) -> String {
 
 pub(crate) fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
+}
+
+pub(crate) fn push_notice(
+    level: ToastLevel,
+    title: impl Into<SharedString>,
+    detail: impl Into<SharedString>,
+    cx: &mut App,
+) {
+    if let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) {
+        toasts.update(cx, |host, cx| {
+            host.push_notice(level, title, detail, cx);
+        });
+    }
 }
 
 pub(crate) struct Widgets {
@@ -640,34 +654,7 @@ impl StyleManagerView {
     }
 
     pub(crate) fn document_rows(&self, cx: &mut App) -> Option<Vec<RowData>> {
-        let session = self.active_session(cx)?;
-        let (styles, included_files) = {
-            let session = session.read(cx).session();
-            let styles = document_styles(session)?;
-            let mut included_files = std::collections::HashMap::new();
-            if let Some(binding) = HssBinding::of(session.document()) {
-                for style in &styles {
-                    if let Some(file) = binding.included_style_file(session.document(), &style.name)
-                    {
-                        included_files.insert(style.name.clone(), included_file_label(file));
-                    }
-                }
-            }
-            (styles, included_files)
-        };
-        Some(
-            styles
-                .into_iter()
-                .map(|style| RowData {
-                    lines: Some(self.ui.style_use.lines(&style.name)),
-                    missing: missing_font(&style, cx),
-                    missing_extra_font: None,
-                    cloud_fonts: Vec::new(),
-                    included_from: included_files.get(&style.name).cloned(),
-                    style,
-                })
-                .collect(),
-        )
+        document_rows(&self.active_session(cx)?, &self.ui.style_use, cx)
     }
 
     fn store_rows(&self, cx: &mut App) -> Vec<RowData> {
@@ -913,11 +900,7 @@ impl StyleManagerView {
             &[("arg1", FluentValue::from(self.edited_name()))],
             cx,
         );
-        if let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) {
-            toasts.update(cx, |host, cx| {
-                host.push_notice(ToastLevel::Warning, title, reason, cx);
-            });
-        }
+        push_notice(ToastLevel::Warning, title, reason, cx);
     }
 
     fn unsaved_question(
@@ -934,18 +917,17 @@ impl StyleManagerView {
             self.tf("styles-apply-the-changes-to", &[("arg1", name)], cx)
         }
         .to_string();
-        let button = |id: &'static str, label: &'static str, role| DialogButton {
-            id: id.into(),
-            label_ftl: label.into(),
-            role,
-        };
         let mut buttons = vec![
-            button("discard", "styles-discard", DialogButtonRole::Danger),
-            button("apply", "styles-apply", DialogButtonRole::Primary),
+            DialogButton::new("discard", "styles-discard", DialogButtonRole::Danger),
+            DialogButton::new("apply", "styles-apply", DialogButtonRole::Primary),
         ];
         let follows = *step == StyleStep::FollowDocument;
         if !follows {
-            buttons.push(button("cancel", "styles-cancel", DialogButtonRole::Cancel));
+            buttons.push(DialogButton::new(
+                "cancel",
+                "styles-cancel",
+                DialogButtonRole::Cancel,
+            ));
         }
         let view = cx.entity().downgrade();
         let host = window.window_handle();
@@ -1130,11 +1112,7 @@ impl StyleManagerView {
     }
 
     pub fn delete_selected(&mut self, store: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let mut rows = if store {
-            self.store_selected.clone()
-        } else {
-            self.doc_selected.clone()
-        };
+        let mut rows = self.selected_rows(store).to_vec();
         if rows.is_empty() {
             return;
         }
@@ -1150,13 +1128,9 @@ impl StyleManagerView {
                     .collect();
                 if let Some(cloud) = self.cloud_controller(cx) {
                     if let Err(err) = cloud.update(cx, |c, cx| c.delete_styles(&ids, cx)) {
-                        let title = self.t("styles-cloud-delete-failed", cx).to_string();
+                        let title = self.t("styles-cloud-delete-failed", cx);
                         let detail = self.format_cloud_error(err, cx);
-                        if let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) {
-                            toasts.update(cx, |host, cx| {
-                                host.push_notice(ToastLevel::Warning, title, detail, cx);
-                            });
-                        }
+                        push_notice(ToastLevel::Warning, title, detail, cx);
                         return;
                     }
                     self.sync_cloud_catalog(cloud, cx);
@@ -1300,17 +1274,6 @@ fn several_colours_hatch(paper: Colour, ink: Colour) -> impl IntoElement {
     .inset_0()
 }
 
-pub(crate) fn measured(bounds: &Rc<Cell<Bounds<Pixels>>>, child: AnyElement) -> gpui::Div {
-    let bounds = bounds.clone();
-    div()
-        .child(child)
-        .on_children_prepainted(move |children, _, _| {
-            if let Some(first) = children.first() {
-                bounds.set(*first);
-            }
-        })
-}
-
 fn separator(roles: &Roles) -> AnyElement {
     div()
         .w(px(1.0))
@@ -1324,30 +1287,12 @@ impl StyleManagerView {
     fn list_tools(&self, store: bool, enabled: bool, cx: &mut Context<Self>) -> AnyElement {
         let dir = program_direction(cx);
         let roles = active_theme(cx).roles;
-        let selected = if store {
-            !self.store_selected.is_empty()
-        } else {
-            !self.doc_selected.is_empty()
-        };
+        let selected = !self.selected_rows(store).is_empty();
         let in_cloud = store && self.catalogs.in_cloud();
         let cloud_at_limit = in_cloud && self.catalogs.cloud_at_limit();
         let can_add = enabled && !cloud_at_limit;
-        let limit_tip = cloud_at_limit.then(|| {
-            self.tf(
-                "styles-cloud-limit-reached",
-                &[
-                    (
-                        "count",
-                        FluentValue::from(self.catalogs.cloud_count() as i64),
-                    ),
-                    (
-                        "limit",
-                        FluentValue::from(self.catalogs.cloud_limit() as i64),
-                    ),
-                ],
-                cx,
-            )
-        });
+        let limit_tip =
+            cloud_at_limit.then(|| self.cloud_quota_text("styles-cloud-limit-reached", cx));
         let prefix = if store { "store" } else { "ass" };
         let id = |name: &str| SharedString::from(format!("{prefix}{name}"));
         let weak = cx.entity().downgrade();
@@ -1427,7 +1372,7 @@ impl StyleManagerView {
             .child(separator(&roles))
             .child(measured(
                 &self.ui.catalogue.load_buttons[usize::from(store)],
-                tool_button(
+                div().child(tool_button(
                     id("Load"),
                     "import",
                     limit_tip
@@ -1439,12 +1384,12 @@ impl StyleManagerView {
                     act(|this, store, window, cx| {
                         this.leave_for(StyleStep::LoadFromFile { store }, window, cx);
                     }),
-                ),
+                )),
             ))
             .child(div().flex_1())
             .child(measured(
                 self.more_button_bounds(store),
-                tool_button(
+                div().child(tool_button(
                     id("More"),
                     "panel-menu",
                     self.t("styles-more-options", cx).into(),
@@ -1452,7 +1397,7 @@ impl StyleManagerView {
                     false,
                     &roles,
                     act(|this, store, window, cx| this.open_more_menu(store, window, cx)),
-                ),
+                )),
             ))
             .into_any_element()
     }
@@ -1698,20 +1643,7 @@ impl StyleManagerView {
         let store_selected = !self.store_selected.is_empty();
         let (to_store_label, to_store_tip, to_store_enabled) = if in_cloud {
             let tip = if cloud_at_limit {
-                self.tf(
-                    "styles-cloud-limit-reached",
-                    &[
-                        (
-                            "count",
-                            FluentValue::from(self.catalogs.cloud_count() as i64),
-                        ),
-                        (
-                            "limit",
-                            FluentValue::from(self.catalogs.cloud_limit() as i64),
-                        ),
-                    ],
-                    cx,
-                )
+                self.cloud_quota_text("styles-cloud-limit-reached", cx)
             } else {
                 self.t("styles-cloud-save-selected-to-cloud", cx)
             };
@@ -1735,20 +1667,7 @@ impl StyleManagerView {
             let limit_reached = self.catalogs.cloud_at_limit();
             let can_save = has_selection && !self.catalogs.cloud_offline() && !limit_reached;
             let tip = if limit_reached {
-                self.tf(
-                    "styles-cloud-limit-reached",
-                    &[
-                        (
-                            "count",
-                            FluentValue::from(self.catalogs.cloud_count() as i64),
-                        ),
-                        (
-                            "limit",
-                            FluentValue::from(self.catalogs.cloud_limit() as i64),
-                        ),
-                    ],
-                    cx,
-                )
+                self.cloud_quota_text("styles-cloud-limit-reached", cx)
             } else if from_store {
                 self.t("styles-cloud-save-catalogue-to-cloud", cx)
             } else {
@@ -2154,7 +2073,7 @@ impl StyleManagerView {
                 field.set_placeholder("", window, cx);
             });
         }
-        self.editor.set_colour(slot, colour);
+        *colour_of(&mut self.editor.draft, slot) = colour;
         self.edited(colour_field_of(slot), cx);
     }
 
@@ -3088,13 +3007,9 @@ impl StyleManagerView {
                 if self.catalogs.cloud_enabled() {
                     self.leave_for(StyleStep::ChooseCloud, window, cx);
                 } else {
-                    if let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) {
-                        let title = self.t("styles-cloud", cx).to_string();
-                        let detail = self.t("styles-cloud-sign-in-hint", cx).to_string();
-                        toasts.update(cx, |host, cx| {
-                            host.push_notice(ToastLevel::Info, title, detail, cx);
-                        });
-                    }
+                    let title = self.t("styles-cloud", cx);
+                    let detail = self.t("styles-cloud-sign-in-hint", cx);
+                    push_notice(ToastLevel::Info, title, detail, cx);
                     let row = self.active_line_style_row(cx).unwrap_or(0);
                     self.leave_for(StyleStep::choose(rows == 0, row), window, cx);
                 }
@@ -3140,14 +3055,7 @@ fn open_style_manager_with(
     opener: Option<&mut Window>,
     cx: &mut App,
 ) -> Result<(), CommandError> {
-    let workspace = cx
-        .try_global::<WorkspaceHandle>()
-        .map(|h| h.0.clone())
-        .ok_or_else(|| CommandError::Execution("workspace unavailable".into()))?;
-    let settings = cx
-        .try_global::<SettingsHandle>()
-        .map(|h| h.0.clone())
-        .ok_or_else(|| CommandError::Execution("settings unavailable".into()))?;
+    let (workspace, settings) = workspace_and_settings(cx)?;
     let i18n = cx
         .try_global::<hikari_shell::I18nHandle>()
         .map(|h| h.0.clone())

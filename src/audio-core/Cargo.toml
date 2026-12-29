@@ -21,6 +21,7 @@ hikari-peak-pyramid = { workspace = true }
 hikari-seams = { workspace = true }
 hikari-settings = { workspace = true }
 hikari-subtitle = { workspace = true }
+hikari-tool-process = { workspace = true }
 realfft = { workspace = true }
 unicode-properties = { workspace = true }
 unicode-segmentation = { workspace = true }

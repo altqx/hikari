@@ -42,7 +42,10 @@ use hikari_shell::{
 use hikari_theme::ThemeRole;
 
 use crate::buttons;
-use crate::paint::{AudioTextCache, TextWidth, apply_theme_audio_colours, audio_text_width_cached};
+use crate::paint::{
+    AudioTextCache, TextWidth, apply_theme_audio_colours, audio_text_width_cached,
+    canonical_scale_bits,
+};
 use crate::spectrum_tiles::{
     MAX_CACHED_TILES, SPECTRUM_TILE_WIDTH, SpectrumTileCache, SpectrumTileKey,
 };
@@ -66,7 +69,7 @@ pub use level_menus::output_devices_changed;
 
 use button_row::{
     AudioButtonRowView, ButtonRowSnapshot, OutputDeviceLabel, PLAY_AROUNDS, RowFold, SLIDERS,
-    SplitFaceBounds,
+    SplitFaceBounds, play_around_choice,
 };
 use canvas_cache::{
     AudioBackdropView, AudioGridlinesView, BackdropSnapshot, ForegroundOverlayData,
@@ -75,7 +78,7 @@ use canvas_cache::{
 };
 use scroll_track::{AudioScrollTrackView, ScrollTrackSnapshot};
 use slider_column::{AudioSliderColumnView, SliderColumnSnapshot};
-use waveform_cache::{WaveformCache, canonical_scale_bits};
+use waveform_cache::WaveformCache;
 
 const TIMELINE_HEIGHT: i32 = 22;
 const SCROLLBAR_THICKNESS: i32 = 12;
@@ -560,16 +563,7 @@ impl AudioPanelView {
             set_active_audio_panel(&entity, cx);
         }
         let _release_sub = cx.on_release(move |this, cx| {
-            let pending = std::mem::take(&mut this.pending_level_stores);
-            if !pending.is_empty()
-                && let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone())
-            {
-                settings.update(cx, |settings, cx| {
-                    for (id, value) in pending {
-                        let _ = settings.set(id, SettingValue::Int(i64::from(value)), cx);
-                    }
-                });
-            }
+            this.flush_pending_level_stores(cx);
             let images: Vec<_> = this
                 .waveform_image_cache
                 .take_images()
@@ -1230,13 +1224,7 @@ impl AudioPanelView {
             return false;
         }
         self.pause_video(cx);
-        let audio = self
-            .shared
-            .audio
-            .lock()
-            .ok()
-            .and_then(|guard| guard.clone());
-        let Some(audio) = audio else {
+        let Some(audio) = self.open_audio() else {
             return false;
         };
         self.plays_to_end = end_ms < 0;
@@ -2215,12 +2203,7 @@ impl Render for AudioPanelView {
             self.make_dialogue_visible(false, false);
         }
 
-        let audio = self
-            .shared
-            .audio
-            .lock()
-            .ok()
-            .and_then(|guard| guard.clone());
+        let audio = self.open_audio();
 
         self.follow_output(cx);
         self.tap_frame(window, cx);
@@ -3054,15 +3037,11 @@ impl AudioPanelView {
     }
 
     fn choose_play_around(&mut self, symbol: &str, cx: &mut Context<Self>) {
-        if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
-            settings.update(cx, |settings, cx| {
-                let _ = settings.set(
-                    ids::AUDIO_PLAY_AROUND,
-                    SettingValue::Text(symbol.to_owned()),
-                    cx,
-                );
-            });
-        }
+        self.store_setting(
+            ids::AUDIO_PLAY_AROUND,
+            SettingValue::Text(symbol.to_owned()),
+            cx,
+        );
         self.audio_settings.play_around = symbol.to_owned();
         let _ = self.dispatch_audio_action(symbol, cx);
         cx.notify();
@@ -3077,7 +3056,7 @@ impl AudioPanelView {
             AudioMenu::Zoom => self.zoom_menu_rows(cx),
             AudioMenu::Output => self.output_menu_rows(true, cx),
             AudioMenu::PlayAround => {
-                let chosen = self.play_around_choice().symbol;
+                let chosen = play_around_choice(&self.audio_settings.play_around).symbol;
                 let mut items = Vec::with_capacity(PLAY_AROUNDS.len() + 1);
                 for (idx, play) in PLAY_AROUNDS.iter().enumerate() {
                     if idx == PLAY_AROUND_MARKS_FROM {
@@ -3221,12 +3200,8 @@ impl AudioPanelView {
         }
     }
 
-    fn set_bool_setting(&self, id: &'static str, value: bool, cx: &mut Context<Self>) {
-        if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
-            settings.update(cx, |settings, cx| {
-                let _ = settings.set(id, SettingValue::Bool(value), cx);
-            });
-        }
+    fn set_bool_setting(&mut self, id: &'static str, value: bool, cx: &mut Context<Self>) {
+        self.store_setting(id, SettingValue::Bool(value), cx);
     }
 }
 
@@ -3238,6 +3213,7 @@ mod tests {
     use hikari_test_support::{run_headless_no_gpu, viewport};
 
     use super::*;
+    use crate::test_audio::{decoded_audio, sine};
 
     struct Filter(HashSet<LineId>);
 
@@ -3365,26 +3341,9 @@ mod tests {
     fn audio_panel_caches_waveform_text_and_static_chrome_across_scrub_and_invalidates_cleanly(
         cx: &mut gpui::TestAppContext,
     ) {
-        use hikari_audio_core::{legacy_waveform, ram_audio_store};
+        use hikari_audio_core::legacy_waveform;
 
-        fn tone(freq: f64) -> Arc<DisplayAudio> {
-            let rate = 48_000;
-            let count = i64::from(rate) * 30;
-            let audio = Arc::new(DisplayAudio::new(rate, count, Some(ram_audio_store(1))));
-            let mut chunk = vec![0i16; 4096];
-            let mut written = 0i64;
-            while written < count {
-                let n = (count - written).min(chunk.len() as i64) as usize;
-                for (i, sample) in chunk.iter_mut().take(n).enumerate() {
-                    let t = (written + i as i64) as f64 / f64::from(rate);
-                    *sample = ((2.0 * std::f64::consts::PI * freq * t).sin() * 20_000.0) as i16;
-                }
-                audio.append_frames(&chunk[..n], n as i64, 1);
-                written += n as i64;
-            }
-            audio.finish();
-            audio
-        }
+        let tone = |freq| decoded_audio(48_000, 30, sine(48_000, freq, 20_000.0));
 
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         struct Counters {
@@ -3686,7 +3645,6 @@ mod tests {
         cx: &mut gpui::TestAppContext,
     ) {
         use gpui::px;
-        use hikari_audio_core::{DisplayAudio, ram_audio_store};
         use hikari_settings::Defaults;
 
         let settings = cx.update(|cx| {
@@ -3696,20 +3654,8 @@ mod tests {
             s
         });
 
-        let rate = 48_000i32;
-        let total = i64::from(rate) * 10;
-        let audio = Arc::new(DisplayAudio::new(rate, total, Some(ram_audio_store(1))));
-        let buf = vec![8_000i16; 4096];
-        let mut written = 0i64;
-        while written < total {
-            let n = (total - written).min(buf.len() as i64) as usize;
-            audio.append_frames(&buf[..n], n as i64, 1);
-            written += n as i64;
-        }
-        audio.finish();
-
         let shared = AudioPanelShared {
-            audio: Arc::new(Mutex::new(Some(audio))),
+            audio: Arc::new(Mutex::new(Some(decoded_audio(48_000, 10, |_| 8_000)))),
             ..AudioPanelShared::default()
         };
         let (panel, vcx) = cx.add_window_view(|_, cx| AudioPanelView::new(shared, cx));
@@ -3795,33 +3741,18 @@ mod tests {
         cx: &mut gpui::TestAppContext,
     ) {
         use gpui::{Modifiers, ScrollDelta, point};
-        use hikari_audio_core::ram_audio_store;
         use hikari_shell::set_active_theme;
         use hikari_theme::{BuiltinTheme, Colour, ThemePicks, builtin_resolved};
 
-        fn rich_audio() -> Arc<DisplayAudio> {
-            let rate = 48_000i32;
-            let count = i64::from(rate) * 6;
-            let audio = Arc::new(DisplayAudio::new(rate, count, Some(ram_audio_store(1))));
-            let mut chunk = vec![0i16; 4096];
-            let mut seed = 12_345u32;
-            let mut written = 0i64;
-            while written < count {
-                let n = (count - written).min(chunk.len() as i64) as usize;
-                for (i, sample) in chunk.iter_mut().take(n).enumerate() {
-                    seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
-                    let t = (written + i as i64) as f64 / f64::from(rate);
-                    let tone = 180.0 * (2.0 * std::f64::consts::PI * 440.0 * t).sin()
-                        + 90.0 * (2.0 * std::f64::consts::PI * 3150.0 * t).sin()
-                        + (f64::from((seed >> 16) & 0x7FFF) - 16_384.0) / 160.0;
-                    *sample = tone.round() as i16;
-                }
-                audio.append_frames(&chunk[..n], n as i64, 1);
-                written += n as i64;
-            }
-            audio.finish();
-            audio
-        }
+        let mut seed = 12_345u32;
+        let rich_audio = decoded_audio(48_000, 6, |frame| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            let t = frame as f64 / 48_000.0;
+            let tone = 180.0 * (2.0 * std::f64::consts::PI * 440.0 * t).sin()
+                + 90.0 * (2.0 * std::f64::consts::PI * 3150.0 * t).sin()
+                + (f64::from((seed >> 16) & 0x7FFF) - 16_384.0) / 160.0;
+            tone.round() as i16
+        });
 
         fn tile_luma_sum(img: &RenderImage) -> u64 {
             img.as_bytes(0)
@@ -3835,7 +3766,7 @@ mod tests {
 
         cx.update(install_shell_globals);
         let shared = AudioPanelShared {
-            audio: Arc::new(Mutex::new(Some(rich_audio()))),
+            audio: Arc::new(Mutex::new(Some(rich_audio))),
             ..AudioPanelShared::default()
         };
         let (panel, vcx) = cx.add_window_view(|_, cx| {

@@ -309,7 +309,7 @@ fn siblings_of(atoms: &mut Vec<ChapterAtom>, uid: u64) -> Option<(&mut Vec<Chapt
         .find_map(|atom| siblings_of(&mut atom.children, uid))
 }
 
-fn find(chapters: &mut ChapterSet, uid: u64) -> Option<(&mut Vec<ChapterAtom>, usize)> {
+pub(crate) fn find(chapters: &mut ChapterSet, uid: u64) -> Option<(&mut Vec<ChapterAtom>, usize)> {
     let mut editions = chapters.editions.iter_mut();
     editions.find_map(|edition| siblings_of(&mut edition.atoms, uid))
 }

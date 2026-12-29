@@ -29,6 +29,7 @@ use serde_json::{Value, json};
 use crate::files::folder_question_answered;
 use crate::processes::{PluginCall, answer_plugin, deliver_to_plugin, plugin_answers_user};
 use crate::runtime::PluginRuntimeGlobal;
+use crate::wiring::plugin_name;
 
 const HANG_GAP: f32 = 8.0;
 
@@ -247,13 +248,6 @@ fn shown(cx: &App) -> Option<Popup> {
 fn step_text(popup: &Popup) -> String {
     let step = popup.step.map(|(at, of)| format!("{at} / {of}"));
     step.unwrap_or_default()
-}
-
-fn plugin_name(plugin: &str, cx: &App) -> String {
-    let name = cx
-        .try_global::<PluginRuntimeGlobal>()
-        .and_then(|rt| rt.with_state(|st| st.plugins.get(plugin).map(|known| known.name.clone())));
-    name.unwrap_or_else(|| plugin.to_owned())
 }
 
 fn buttons(plugin: &str, buttons: &[popups::QuickPickButton]) -> Vec<QuickPickButton> {

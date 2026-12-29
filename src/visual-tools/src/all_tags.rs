@@ -8,6 +8,7 @@ use crate::all_tags_data::{
     AllTagsSetting, all_tags_kind::*, all_tags_names, all_tags_paste_mode::*, all_tags_sections,
     all_tags_set_text, default_all_tags,
 };
+use crate::format::{strtok, trim};
 use crate::script::{end_ms, start_ms, zeroit};
 use crate::style::{decode_colour, style_tag_value};
 use crate::tools::{
@@ -23,29 +24,12 @@ use crate::view::{IntRect, PointF, VideoView};
 
 const OUTLINE_COLOUR: u32 = 0xFF6FD3FF;
 
-fn is_blank(c: char) -> bool {
-    c == ' ' || ('\t'..='\r').contains(&c)
-}
-
-fn trim(text: &str) -> &str {
-    text.trim_matches(is_blank)
-}
-
-fn strtok(text: &str, delimiter: char) -> Vec<&str> {
-    text.split(delimiter).filter(|s| !s.is_empty()).collect()
-}
-
 fn mid_u16(units: &[u16], first: usize, count: usize) -> String {
     if first >= units.len() {
         return String::new();
     }
     let end = first.saturating_add(count).min(units.len());
     String::from_utf16_lossy(&units[first..end])
-}
-
-fn mid3_i32(a: i32, b: i32, c: i32) -> i32 {
-    let m = b.min(c);
-    a.max(m)
 }
 
 fn ass_colour(text: &str) -> (i64, i64, i64) {
@@ -767,7 +751,7 @@ impl AllTagsTool {
         } else {
             1.0
         };
-        let byte = |value: f32| hex_byte(mid3_i32(0, (f64::from(value) + 0.5) as i32, 255));
+        let byte = |value: f32| hex_byte(((f64::from(value) + 0.5) as i32).clamp(0, 255));
         if cur_value.is_empty() || self.mode == PASTE_MULTIPLY || self.mode == PASTE_INSERT {
             let [val1, val2, val3, val4]: [f32; 4] = std::array::from_fn(|i| {
                 if self.mode >= PASTE_MULTIPLY {
@@ -1227,8 +1211,7 @@ impl AllTagsTool {
                     && role != "by"
                     && role != "perLine"
                 {
-                    let byte =
-                        |c: usize| -> u32 { mid3_i32(0, (group[c] + 0.5) as i32, 255) as u32 };
+                    let byte = |c: usize| ((group[c] + 0.5) as i32).clamp(0, 255) as u32;
                     0xFF00_0000 | (byte(0) << 16) | (byte(1) << 8) | byte(2)
                 } else {
                     0

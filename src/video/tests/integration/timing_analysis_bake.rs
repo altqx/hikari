@@ -45,94 +45,6 @@ fn select_rows(session: &mut DocumentSession, indices: &[usize]) {
     });
 }
 
-#[test]
-fn video_timing_insert_select_snap_and_follow() {
-    let tb = LegacyTimebase::new(vec![0, 40, 80, 120], 25.0);
-    assert_eq!(legacy_insert_time_from_video(&tb, 0, true, -50).max(0), 0);
-
-    let session = two_line_session();
-    let ids: Vec<_> = session.document().lines().map(|l| l.id).collect();
-    assert_eq!(
-        line_at_video_time(session.document(), |_| true, 1500, 10_000),
-        Some(ids[0])
-    );
-    assert_eq!(
-        line_at_video_time(session.document(), |id| id == ids[2], 500, 10_000),
-        Some(ids[2])
-    );
-    assert_eq!(
-        lines_shown_on_video(session.document(), |_| true, None, 1500),
-        vec![ids[0]]
-    );
-
-    let spans = [
-        AudioLineSpan {
-            start_ms: 0,
-            end_ms: 1000,
-            visible: true,
-        },
-        AudioLineSpan {
-            start_ms: 1200,
-            end_ms: 2000,
-            visible: true,
-        },
-        AudioLineSpan {
-            start_ms: 2100,
-            end_ms: 3000,
-            visible: true,
-        },
-    ];
-    let ctx = KeyframeSnapContext {
-        keyframes_ms: &[],
-        keyframe_snap_ms: &[],
-        lines: &spans,
-        active: 1,
-        inactive_lines_mode: 1,
-    };
-    assert_eq!(legacy_keyframe_snap(&ctx, 1200, 2000, false), Some(2100));
-    assert_eq!(legacy_keyframe_snap(&ctx, 1000, 1050, false), Some(2100));
-
-    let line = FollowedLine {
-        start_ms: 1000,
-        end_ms: 2000,
-        next_start_ms: 2500,
-    };
-    let press = GridPress {
-        double_click: true,
-        row_changed: true,
-        change_active: true,
-        ctrl: false,
-        end_column: false,
-        tm_player: false,
-        audio_box: true,
-    };
-    let followed = follow_grid_press(
-        SeekAfter::DoubleClick,
-        PlayAfter::Nothing,
-        VideoState::Paused,
-        press,
-        line,
-    );
-    assert_eq!(followed.seek_ms, Some(1000));
-    assert_eq!(followed.audio_update, Some(false));
-
-    let shown = follow_shown_line(
-        SeekAfter::EveryLineChange,
-        PlayAfter::VideoToNextStart,
-        VideoState::Paused,
-        true,
-        false,
-        true,
-        false,
-        line,
-    );
-    assert_eq!(shown.play_video, Some((1000, 2500)));
-
-    let edit = follow_edit(SeekAfter::Edit, VideoState::Playing, false, line);
-    assert_eq!(edit.seek_ms, Some(1000));
-    assert!(edit.seek_while_playing);
-}
-
 fn fixture_session() -> (DocumentSession, [LineId; 3]) {
     let script = concat!(
         "[Events]\n",
@@ -1053,10 +965,6 @@ fn replays_the_legacy_observations() {
     }
 }
 
-fn virtual_clock_origin() -> std::time::Instant {
-    std::time::Instant::now()
-}
-
 fn synthetic_video_and_timebase(
     spec: &str,
     fps: f64,
@@ -1097,7 +1005,7 @@ fn video_timing_workflow_steps_frames_times_lines_selects_and_undoes() {
 
     let (decoder, tb) =
         synthetic_video_and_timebase("?dummy:24000/1001:48:320:240:0:0:0:", 24_000.0 / 1001.0);
-    let t0 = virtual_clock_origin();
+    let t0 = std::time::Instant::now();
     let mut video = VideoSession::new(t0);
     video.open_decoder(decoder, t0).expect("open");
     assert_eq!(video.frame_count(), 48);

@@ -61,12 +61,17 @@ struct HostCallbackBox {
     _addon: Arc<LoadedAddon>,
 }
 
-extern "C" fn on_ipc_trampoline(ctx: *mut c_void, ptr: *const u8, len: usize) {
+fn receive_text(
+    ctx: *mut c_void,
+    ptr: *const u8,
+    len: usize,
+    emit: impl FnOnce(&WebViewCallbacks, String),
+) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
         if ctx.is_null() || (len > 0 && ptr.is_null()) {
             return;
         }
-        // SAFETY: `ctx` is a live `HostCallbackBox` owned by the add-on until `drop_callbacks_trampoline`.
+        // SAFETY: `ctx` is a live `HostCallbackBox` owned by the add-on until `drop_ctx` runs.
         let host = unsafe { &*ctx.cast::<HostCallbackBox>() };
         let text = if len == 0 {
             String::new()
@@ -75,44 +80,20 @@ extern "C" fn on_ipc_trampoline(ctx: *mut c_void, ptr: *const u8, len: usize) {
             let bytes = unsafe { slice::from_raw_parts(ptr, len) };
             String::from_utf8_lossy(bytes).into_owned()
         };
-        (host.callbacks.on_ipc)(text);
+        emit(&host.callbacks, text);
     }));
+}
+
+extern "C" fn on_ipc_trampoline(ctx: *mut c_void, ptr: *const u8, len: usize) {
+    receive_text(ctx, ptr, len, |host, text| (host.on_ipc)(text));
 }
 
 extern "C" fn on_blocked_nav_trampoline(ctx: *mut c_void, ptr: *const u8, len: usize) {
-    let _ = catch_unwind(AssertUnwindSafe(|| {
-        if ctx.is_null() || (len > 0 && ptr.is_null()) {
-            return;
-        }
-        // SAFETY: `ctx` is a live `HostCallbackBox` owned by the add-on until `drop_callbacks_trampoline`.
-        let host = unsafe { &*ctx.cast::<HostCallbackBox>() };
-        let text = if len == 0 {
-            String::new()
-        } else {
-            // SAFETY: Add-on borrows `ptr` for `len` bytes during this callback.
-            let bytes = unsafe { slice::from_raw_parts(ptr, len) };
-            String::from_utf8_lossy(bytes).into_owned()
-        };
-        (host.callbacks.on_blocked_navigation)(text);
-    }));
+    receive_text(ctx, ptr, len, |host, url| (host.on_blocked_navigation)(url));
 }
 
 extern "C" fn on_blocked_popup_trampoline(ctx: *mut c_void, ptr: *const u8, len: usize) {
-    let _ = catch_unwind(AssertUnwindSafe(|| {
-        if ctx.is_null() || (len > 0 && ptr.is_null()) {
-            return;
-        }
-        // SAFETY: `ctx` is a live `HostCallbackBox` owned by the add-on until `drop_callbacks_trampoline`.
-        let host = unsafe { &*ctx.cast::<HostCallbackBox>() };
-        let text = if len == 0 {
-            String::new()
-        } else {
-            // SAFETY: Add-on borrows `ptr` for `len` bytes during this callback.
-            let bytes = unsafe { slice::from_raw_parts(ptr, len) };
-            String::from_utf8_lossy(bytes).into_owned()
-        };
-        (host.callbacks.on_blocked_popup)(text);
-    }));
+    receive_text(ctx, ptr, len, |host, url| (host.on_blocked_popup)(url));
 }
 
 extern "C" fn on_text_menu_trampoline(ctx: *mut c_void, menu: HikariTextMenu) {
@@ -120,7 +101,7 @@ extern "C" fn on_text_menu_trampoline(ctx: *mut c_void, menu: HikariTextMenu) {
         if ctx.is_null() {
             return;
         }
-        // SAFETY: `ctx` is a live `HostCallbackBox` owned by the add-on until `drop_callbacks_trampoline`.
+        // SAFETY: `ctx` is a live `HostCallbackBox` owned by the add-on until `drop_ctx` runs.
         let host = unsafe { &*ctx.cast::<HostCallbackBox>() };
         (host.callbacks.on_text_menu)(PageTextMenu {
             at: (menu.at_x, menu.at_y),
@@ -132,11 +113,11 @@ extern "C" fn on_text_menu_trampoline(ctx: *mut c_void, menu: HikariTextMenu) {
     }));
 }
 
-extern "C" fn drop_callbacks_trampoline(ctx: *mut c_void) {
+extern "C" fn drop_box<T>(ctx: *mut c_void) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
         if !ctx.is_null() {
-            // SAFETY: `ctx` was created via `Box::into_raw` in `create_child` and is dropped exactly once.
-            drop(unsafe { Box::from_raw(ctx.cast::<HostCallbackBox>()) });
+            // SAFETY: `ctx` was created via `Box::<T>::into_raw` where this is registered as `drop_ctx`, and is dropped exactly once.
+            drop(unsafe { Box::from_raw(ctx.cast::<T>()) });
         }
     }));
 }
@@ -159,7 +140,7 @@ extern "C" fn on_snapshot_done_trampoline(
         if ctx.is_null() {
             return;
         }
-        // SAFETY: `ctx` is a live `HostSnapshotBox` until `drop_snapshot_trampoline` runs.
+        // SAFETY: `ctx` is a live `HostSnapshotBox` until `drop_ctx` runs.
         let host = unsafe { &mut *ctx.cast::<HostSnapshotBox>() };
         let Some(done) = host.done.take() else {
             return;
@@ -172,15 +153,6 @@ extern "C" fn on_snapshot_done_trampoline(
             None
         };
         done(snapshot, elapsed_us);
-    }));
-}
-
-extern "C" fn drop_snapshot_trampoline(ctx: *mut c_void) {
-    let _ = catch_unwind(AssertUnwindSafe(|| {
-        if !ctx.is_null() {
-            // SAFETY: `ctx` was created via `Box::into_raw` in `capture_snapshot` and is dropped exactly once.
-            drop(unsafe { Box::from_raw(ctx.cast::<HostSnapshotBox>()) });
-        }
     }));
 }
 
@@ -393,9 +365,9 @@ impl WebViewHandle for DynamicWebViewHandle {
         let sink = HikariSnapshotSink {
             ctx,
             on_done: Some(on_snapshot_done_trampoline),
-            drop_ctx: Some(drop_snapshot_trampoline),
+            drop_ctx: Some(drop_box::<HostSnapshotBox>),
         };
-        // SAFETY: `self.raw` is live and `sink` owns `ctx` until `drop_snapshot_trampoline` runs.
+        // SAFETY: `self.raw` is live and `sink` owns `ctx` until `drop_ctx` runs.
         unsafe { (self.addon.vtable.capture_snapshot)(self.raw, scale_factor, sink) };
     }
 
@@ -488,7 +460,7 @@ impl WebViewBackend for DynamicWebViewBackend {
             on_ipc: Some(on_ipc_trampoline),
             on_blocked_navigation: Some(on_blocked_nav_trampoline),
             on_blocked_popup: Some(on_blocked_popup_trampoline),
-            drop_ctx: Some(drop_callbacks_trampoline),
+            drop_ctx: Some(drop_box::<HostCallbackBox>),
             on_text_menu: Some(on_text_menu_trampoline),
         };
 

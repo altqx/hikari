@@ -54,23 +54,13 @@ class VirtualClock implements SwarmClock {
     }
 }
 
-function deferred<T>() {
-    let resolve!: (value: T) => void;
-    let reject!: (reason?: unknown) => void;
-    const promise = new Promise<T>((res, rej) => {
-        resolve = res;
-        reject = rej;
-    });
-    return { promise, resolve, reject };
-}
-
 describe("$swarm runtime", () => {
     test("sleeping waiting workers consume zero turns until @mentioned and respect concurrency cap", async () => {
         const clock = new VirtualClock();
         const turnsByWorker = new Map<string, number>();
         const started: string[] = [];
-        const gates = new Map<string, ReturnType<typeof deferred<WorkerTurnResult>>>();
-        const ts1Started = deferred<void>();
+        const gates = new Map<string, PromiseWithResolvers<WorkerTurnResult>>();
+        const ts1Started = Promise.withResolvers<void>();
 
         const swarm = new SwarmRuntime({
             sessionId: "sess-1",
@@ -118,9 +108,9 @@ describe("$swarm runtime", () => {
         expect(started).toEqual([]);
         expect(swarm.snapshot().workers.every((w) => w.state === "waiting")).toBe(true);
 
-        gates.set("tl-1", deferred());
-        gates.set("tl-2", deferred());
-        gates.set("ts-1", deferred());
+        gates.set("tl-1", Promise.withResolvers());
+        gates.set("tl-2", Promise.withResolvers());
+        gates.set("ts-1", Promise.withResolvers());
 
         swarm.post({ from: "coordinator", channel: "#general", body: "@all start your assigned slices" });
         await Promise.resolve();
@@ -161,7 +151,7 @@ describe("$swarm runtime", () => {
     test("swarm_model switches a waiting worker live while preserving full history and rejects working/killed", async () => {
         const seenModels: string[] = [];
         const seenHistoryLengths: number[] = [];
-        let holdGate: ReturnType<typeof deferred<WorkerTurnResult>> | undefined;
+        let holdGate: PromiseWithResolvers<WorkerTurnResult> | undefined;
 
         const swarm = new SwarmRuntime({
             sessionId: "sess-model",
@@ -207,7 +197,7 @@ describe("$swarm runtime", () => {
         const historyAfterSwitch = swarm.workerHistory("tl");
         expect(historyAfterSwitch.slice(0, historyBeforeSwitch.length)).toEqual([...historyBeforeSwitch]);
 
-        holdGate = deferred();
+        holdGate = Promise.withResolvers();
         swarm.post({ from: "coordinator", body: "@tl keep going" });
         expect(() => swarm.switchModel({
             target: "tl",
@@ -288,8 +278,8 @@ describe("$swarm runtime", () => {
 
     test("Emergency Stop All cancels active worker turns and active MCP tasks", async () => {
         const abortedWorkers: string[] = [];
-        const started = deferred<void>();
-        const workerBlocked = deferred<WorkerTurnResult>();
+        const started = Promise.withResolvers<void>();
+        const workerBlocked = Promise.withResolvers<WorkerTurnResult>();
 
         let mcpTaskAborted = false;
         const mcpServer = new McpServer(
@@ -490,8 +480,8 @@ describe("$swarm runtime", () => {
     });
 
     test("worker posting while working does not skip unread mentions queued for pendingWake", async () => {
-        const turn1Started = deferred<void>();
-        const turn1Gate = deferred<WorkerTurnResult>();
+        const turn1Started = Promise.withResolvers<void>();
+        const turn1Gate = Promise.withResolvers<WorkerTurnResult>();
         const deliveredBodies: string[][] = [];
         let turnNum = 0;
 
@@ -526,8 +516,8 @@ describe("$swarm runtime", () => {
     });
 
     test("pauseWorker preserves queued mentions across resumeWorker, resumeAll, and stopAll transitions paused workers", async () => {
-        const w1Started = deferred<void>();
-        const w1Gate = deferred<WorkerTurnResult>();
+        const w1Started = Promise.withResolvers<void>();
+        const w1Gate = Promise.withResolvers<WorkerTurnResult>();
         const w2Delivered: string[][] = [];
 
         const swarm = new SwarmRuntime({
@@ -582,8 +572,8 @@ describe("$swarm runtime", () => {
 
     test("enforces caller authorization, atomic swarm_model, anti-spoofing, and Sidecar mode ceiling", async () => {
         const events: SwarmEvent[] = [];
-        const holdGate = deferred<WorkerTurnResult>();
-        const workerStarted = deferred<void>();
+        const holdGate = Promise.withResolvers<WorkerTurnResult>();
+        const workerStarted = Promise.withResolvers<void>();
 
         const swarm = new SwarmRuntime({
             sessionId: "sess-auth",
@@ -776,8 +766,8 @@ describe("$swarm runtime", () => {
     });
 
     test("turn completing while paused still posts its reply and wakes pendingWake on resumeAll", async () => {
-        const turn1Started = deferred<void>();
-        const turn1Gate = deferred<WorkerTurnResult>();
+        const turn1Started = Promise.withResolvers<void>();
+        const turn1Gate = Promise.withResolvers<WorkerTurnResult>();
         const turns: string[][] = [];
 
         const swarm = new SwarmRuntime({

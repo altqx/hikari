@@ -1,5 +1,11 @@
 #![forbid(unsafe_code)]
 
+mod legacy_fft;
+
+use std::ops::Range;
+
+pub use legacy_fft::{SPECTRUM_DOUBLE_LENGTH, SPECTRUM_LINE_LENGTH, legacy_fft};
+
 pub const LEVEL0_BLOCK: usize = 256;
 pub const LEVEL1_FACTOR: usize = 16;
 pub const LEVEL2_FACTOR: usize = 16;
@@ -256,7 +262,7 @@ impl PeakPyramid {
 
         let l1_aligned_begin = cur.div_ceil(LEVEL1_FACTOR) * LEVEL1_FACTOR;
         let head0_end = l1_aligned_begin.min(end);
-        self.fold_l0(cur, head0_end, &mut lo, &mut hi);
+        fold(&self.l0_lo, &self.l0_hi, cur..head0_end, &mut lo, &mut hi);
         cur = head0_end;
 
         if cur < end {
@@ -265,20 +271,23 @@ impl PeakPyramid {
             if cur_l1 < l1_end_blocks {
                 let l2_aligned_l1 = cur_l1.div_ceil(LEVEL2_FACTOR) * LEVEL2_FACTOR;
                 let head1_end = l2_aligned_l1.min(l1_end_blocks);
-                self.fold_l1(cur_l1, head1_end, &mut lo, &mut hi);
+                let head = cur_l1..head1_end;
+                fold(&self.l1_lo, &self.l1_hi, head, &mut lo, &mut hi);
                 cur_l1 = head1_end;
 
                 let l2_end_blocks = l1_end_blocks / LEVEL2_FACTOR;
                 let cur_l2 = cur_l1 / LEVEL2_FACTOR;
                 if cur_l2 < l2_end_blocks {
-                    self.fold_l2(cur_l2, l2_end_blocks, &mut lo, &mut hi);
+                    let blocks = cur_l2..l2_end_blocks;
+                    fold(&self.l2_lo, &self.l2_hi, blocks, &mut lo, &mut hi);
                     cur_l1 = l2_end_blocks * LEVEL2_FACTOR;
                 }
 
-                self.fold_l1(cur_l1, l1_end_blocks, &mut lo, &mut hi);
+                let blocks = cur_l1..l1_end_blocks;
+                fold(&self.l1_lo, &self.l1_hi, blocks, &mut lo, &mut hi);
                 cur = l1_end_blocks * LEVEL1_FACTOR;
             }
-            self.fold_l0(cur, end, &mut lo, &mut hi);
+            fold(&self.l0_lo, &self.l0_hi, cur..end, &mut lo, &mut hi);
         }
 
         Some(PeakRange { lo, hi })
@@ -422,38 +431,14 @@ impl PeakPyramid {
             }
         }
     }
+}
 
-    fn fold_l0(&self, begin: usize, end: usize, lo: &mut i16, hi: &mut i16) {
-        for i in begin..end {
-            if self.l0_lo[i] < *lo {
-                *lo = self.l0_lo[i];
-            }
-            if self.l0_hi[i] > *hi {
-                *hi = self.l0_hi[i];
-            }
-        }
+fn fold(lows: &[i16], highs: &[i16], range: Range<usize>, lo: &mut i16, hi: &mut i16) {
+    for &low in &lows[range.clone()] {
+        *lo = low.min(*lo);
     }
-
-    fn fold_l1(&self, begin: usize, end: usize, lo: &mut i16, hi: &mut i16) {
-        for i in begin..end {
-            if self.l1_lo[i] < *lo {
-                *lo = self.l1_lo[i];
-            }
-            if self.l1_hi[i] > *hi {
-                *hi = self.l1_hi[i];
-            }
-        }
-    }
-
-    fn fold_l2(&self, begin: usize, end: usize, lo: &mut i16, hi: &mut i16) {
-        for i in begin..end {
-            if self.l2_lo[i] < *lo {
-                *lo = self.l2_lo[i];
-            }
-            if self.l2_hi[i] > *hi {
-                *hi = self.l2_hi[i];
-            }
-        }
+    for &high in &highs[range] {
+        *hi = high.max(*hi);
     }
 }
 

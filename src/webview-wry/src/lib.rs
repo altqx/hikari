@@ -16,7 +16,11 @@ use hikari_webview_core::{
     serve_plugin_request,
 };
 use http::Response;
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use raw_window_handle::RawWindowHandle;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+use raw_window_handle::WindowHandle;
+#[cfg(target_os = "linux")]
+use raw_window_handle::XlibWindowHandle;
 use std::borrow::Cow;
 use std::sync::LazyLock;
 use wry::{NewWindowResponse, PermissionResponse, Rect, WebContext, WebView, WebViewBuilder};
@@ -24,34 +28,6 @@ use wry::{NewWindowResponse, PermissionResponse, Rect, WebContext, WebView, WebV
 static LIMITS: LazyLock<LimitsProof> = LazyLock::new(LimitsProof::default);
 const DISCARD_HOST: &str = "127.0.0.1";
 const DISCARD_PORT: &str = "9";
-
-#[cfg(target_os = "linux")]
-struct XlibParentHandle(std::ffi::c_ulong);
-
-#[cfg(target_os = "linux")]
-impl HasWindowHandle for XlibParentHandle {
-    fn window_handle(
-        &self,
-    ) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> {
-        let handle = raw_window_handle::XlibWindowHandle::new(self.0);
-        // SAFETY: `self.0` is the live X11 window XID borrowed from the host window.
-        Ok(unsafe { raw_window_handle::WindowHandle::borrow_raw(handle.into()) })
-    }
-}
-
-#[cfg(target_os = "windows")]
-struct Win32ParentHandle(std::num::NonZeroIsize);
-
-#[cfg(target_os = "windows")]
-impl HasWindowHandle for Win32ParentHandle {
-    fn window_handle(
-        &self,
-    ) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> {
-        let handle = raw_window_handle::Win32WindowHandle::new(self.0);
-        // SAFETY: `self.0` is the live Win32 HWND borrowed from the host window.
-        Ok(unsafe { raw_window_handle::WindowHandle::borrow_raw(handle.into()) })
-    }
-}
 
 #[derive(Debug, Default, Clone, Copy)]
 pub struct WryWebViewBackend;
@@ -149,13 +125,14 @@ impl WebViewBackend for WryWebViewBackend {
                 RawWindowHandle::Xlib(h) => h.window,
                 other => return Err(format!("expected X11 handle, got {other:?}")),
             };
-            let parent_handle = XlibParentHandle(xid);
+            // SAFETY: `xid` is the live X11 window borrowed from the host window.
+            let parent = unsafe { WindowHandle::borrow_raw(XlibWindowHandle::new(xid).into()) };
             let webview = builder
                 .with_proxy_config(wry::ProxyConfig::Http(wry::ProxyEndpoint {
                     host: DISCARD_HOST.to_owned(),
                     port: DISCARD_PORT.to_owned(),
                 }))
-                .build_as_child(&parent_handle)
+                .build_as_child(&parent)
                 .map_err(|e| format!("wry build_as_child failed: {e}"))?;
             apply_webkit_limits(&webview)?;
             failure::report(&webview, on_failure);
@@ -174,8 +151,9 @@ impl WebViewBackend for WryWebViewBackend {
                 RawWindowHandle::Win32(h) => h.hwnd,
                 other => return Err(format!("expected Win32 handle, got {other:?}")),
             };
-            let parent_handle = Win32ParentHandle(hwnd);
-            let webview = builder.build_as_child(&parent_handle).map_err(|e| {
+            // SAFETY: `parent` is the live Win32 window borrowed from the host window.
+            let parent = unsafe { WindowHandle::borrow_raw(parent) };
+            let webview = builder.build_as_child(&parent).map_err(|e| {
                 engine::forget();
                 engine::pass_on_quit(&e);
                 format!("wry build_as_child failed: {e}")

@@ -14,7 +14,10 @@ layer = "L0"
 hikari-ass.workspace = true
 hikari-cmath-sys.workspace = true
 hikari-document.workspace = true
+hikari-settings.workspace = true
 hikari-subtitle.workspace = true
+hikari-tools = { path = "../tools" }
+hikari-visual-tools.workspace = true
 serde_json.workspace = true
 
 [lints]

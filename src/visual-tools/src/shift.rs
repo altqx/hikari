@@ -1,19 +1,22 @@
 use hikari_cmath_sys::ExactMaths;
 use std::cell::Cell;
 
-use crate::format::formatted_2dp;
+use crate::drawing::drawing_tags;
+use crate::format::{formatted_2dp, strtok, trim};
 use crate::position_commands::{Geometry, ShiftParts, shifted_text};
 use crate::script::{draw_circle, draw_cross, draw_rect, end_ms, start_ms};
 use crate::tools::{
     Family, Key, NamedHandle, Overlay, OverlayLine, Pointer, PointerButton, PointerKind,
     ToolOption, ToolOptionKind, ToolValue, ValueEdit, VisualHost, VisualTool, family_info,
-    nudge_direction, parse_value, translation_mode, unit_of,
+    nudge_direction, parse_value, set_toggles_from_bits, toggles_to_bits, translation_mode,
+    unit_of,
 };
 use crate::transform::{
-    CLIP_POINT_FORMAT, ClipPoint, Context, TagFind, TagPattern, atof, atoi, calc_move_pos,
-    flatten_curve, getfloat, getfloat3, line_style, line_text, parse_drawing_tags, posn_scale,
-    several_lines, to_double, vector_points,
+    CLIP_POINT_FORMAT, Context, TagFind, TagPattern, atof, atoi, calc_move_pos, getfloat,
+    getfloat3, line_style, line_text, parse_drawing_tags, posn_scale, rectangle_outline,
+    several_lines, to_double,
 };
+use crate::vector::{VectorPoint, flatten_curve, parse_vector_points};
 use crate::view::{PointF, VideoView};
 
 pub mod shift_kind {
@@ -65,18 +68,6 @@ static ITEMS: [ItemInfo; 6] = [
         tooltip_key: "visual-shift-origins",
     },
 ];
-
-fn is_blank(c: char) -> bool {
-    c == ' ' || ('\t'..='\r').contains(&c)
-}
-
-fn trim(text: &str) -> &str {
-    text.trim_matches(is_blank)
-}
-
-fn strtok(text: &str, delimiter: char) -> Vec<&str> {
-    text.split(delimiter).filter(|s| !s.is_empty()).collect()
-}
 
 fn is_num_char(b: u8) -> bool {
     b.is_ascii_digit() || b == b'.' || b == b'-'
@@ -137,119 +128,33 @@ fn match_rect_clip(text: &str) -> Option<[&str; 4]> {
 
 fn search_shift_pattern(kind: i32, text: &str) -> Option<(usize, usize)> {
     let bytes = text.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        let rest = &bytes[i..];
-        let matched = match kind {
-            POSITION => rest.strip_prefix(b"pos(").and_then(|after| {
-                let len = after.iter().take_while(|&&b| b != b')').count();
-                (len > 0).then_some((i + 4, len))
-            }),
-            ORIGIN => rest.strip_prefix(b"org(").and_then(|after| {
-                let len = after.iter().take_while(|&&b| b != b')').count();
-                (len > 0).then_some((i + 4, len))
-            }),
-            CLIP => {
-                if let Some(after) = rest.strip_prefix(b"iclip(") {
-                    let len = after.iter().take_while(|&&b| b != b')').count();
-                    (len > 0).then_some((i + 6, len))
-                } else if let Some(after) = rest.strip_prefix(b"clip(") {
-                    let len = after.iter().take_while(|&&b| b != b')').count();
-                    (len > 0).then_some((i + 5, len))
-                } else {
-                    None
-                }
-            }
-            DRAWING => {
-                if bytes[i] == b'p' {
-                    let mut p = i + 1;
-                    let digits = bytes[p..]
-                        .iter()
-                        .take_while(|&&b| b.is_ascii_digit() || b == b'-')
-                        .count();
-                    if digits > 0 {
-                        p += digits;
-                        while p < bytes.len() && bytes[p] != b'}' {
-                            p += 1;
-                        }
-                        if p < bytes.len() && bytes[p] == b'}' {
-                            p += 1;
-                            if p < bytes.len() && bytes[p] == b' ' {
-                                p += 1;
-                            }
-                            if p + 2 <= bytes.len() && &bytes[p..p + 2] == b"m " {
-                                let g_start = p + 2;
-                                let len =
-                                    bytes[g_start..].iter().take_while(|&&b| b != b'{').count();
-                                (len > 0).then_some((g_start, len))
-                            } else {
-                                None
-                            }
-                        } else {
-                            None
-                        }
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                }
-            }
-            _ => rest.strip_prefix(b"move(").and_then(|after| {
-                let len = after.iter().take_while(|&&b| b != b')').count();
-                (len > 0).then_some((i + 5, len))
-            }),
-        };
-        if matched.is_some() {
-            return matched;
-        }
-        i += 1;
-    }
-    None
+    let openings: &[&[u8]] = match kind {
+        POSITION => &[b"pos("],
+        ORIGIN => &[b"org("],
+        CLIP => &[b"iclip(", b"clip("],
+        DRAWING => return (0..bytes.len()).find_map(|at| drawing_at(bytes, at)),
+        _ => &[b"move("],
+    };
+    (0..bytes.len()).find_map(|at| {
+        openings.iter().find_map(|opening| {
+            let after = bytes[at..].strip_prefix(*opening)?;
+            let len = after.iter().take_while(|&&b| b != b')').count();
+            (len > 0).then_some((at + opening.len(), len))
+        })
+    })
 }
 
-fn calc_drawing_size(alignment: i32, points: &[ClipPoint]) -> PointF {
-    if alignment == 7 || points.is_empty() {
-        return PointF::new(0.0, 0.0);
+fn drawing_at(bytes: &[u8], at: usize) -> Option<(usize, usize)> {
+    let scale = bytes[at..].strip_prefix(b"p")?;
+    if !matches!(scale.first(), Some(b'0'..=b'9' | b'-')) {
+        return None;
     }
-    let mut minx = f32::MAX;
-    let mut miny = f32::MAX;
-    let mut maxx = -f32::MAX;
-    let mut maxy = -f32::MAX;
-    for p in points {
-        if p.x < minx {
-            minx = p.x;
-        }
-        if p.y < miny {
-            miny = p.y;
-        }
-        if p.x > maxx {
-            maxx = p.x;
-        }
-        if p.y > maxy {
-            maxy = p.y;
-        }
-    }
-    let sizes = PointF::new(maxx - minx, maxy - miny);
-    let mut result = PointF::new(0.0, 0.0);
-    if alignment % 3 == 2 {
-        result.x = (f64::from(sizes.x) / 2.0) as f32;
-    } else if alignment % 3 == 0 {
-        result.x = sizes.x;
-    }
-    if alignment < 4 {
-        result.y = sizes.y;
-    } else if alignment < 7 {
-        result.y = (f64::from(sizes.y) / 2.0) as f32;
-    }
-    result
-}
-
-fn rotate_drawing(point: &mut ClipPoint, sin_of_angle: f32, cos_of_angle: f32, from_org: PointF) {
-    let x = point.x + from_org.x;
-    let y = point.y + from_org.y;
-    point.x = (x * cos_of_angle) - (y * sin_of_angle) - from_org.x;
-    point.y = (x * sin_of_angle) + (y * cos_of_angle) - from_org.y;
+    let block_end = scale.iter().position(|&b| b == b'}')?;
+    let after = &scale[block_end + 1..];
+    let after = after.strip_prefix(b" ").unwrap_or(after);
+    let drawing = after.strip_prefix(b"m ")?;
+    let len = drawing.iter().take_while(|&&b| b != b'{').count();
+    (len > 0).then_some((bytes.len() - drawing.len(), len))
 }
 
 fn drawing_units(scale_tag: &str) -> f32 {
@@ -267,7 +172,7 @@ fn drawing_units_at_end(text: &str) -> f32 {
 pub struct ShiftElement {
     pub kind: i32,
     pub elem: PointF,
-    pub points: Option<Vec<ClipPoint>>,
+    pub points: Option<Vec<VectorPoint>>,
 }
 
 #[derive(Clone, Debug)]
@@ -344,19 +249,11 @@ impl PositionShifterTool {
     }
 
     pub fn toggled(&self) -> i32 {
-        let mut result = 0;
-        for (i, &on) in self.toggled.iter().enumerate() {
-            if on {
-                result |= 1 << i;
-            }
-        }
-        result
+        toggles_to_bits(&self.toggled)
     }
 
     pub fn set_toggled(&mut self, bits: i32, host: Option<&mut dyn VisualHost>) {
-        for (i, slot) in self.toggled.iter_mut().enumerate() {
-            *slot = (bits & (1 << i)) != 0;
-        }
+        set_toggles_from_bits(&mut self.toggled, bits);
         if let Some(h) = host {
             let tv = self.toggled();
             self.change_tool(tv, h);
@@ -453,7 +350,7 @@ impl PositionShifterTool {
                         self.vector_clip_scale = 2.0_f64.powi(vscale - 1) as f32;
                     }
                 }
-                let mut points = vector_points(&finding);
+                let mut points = parse_vector_points(&finding);
                 if !points.is_empty() {
                     for p in &mut points {
                         p.x = (((p.x / self.coeff_w) * self.zoom_scale.x) / self.vector_clip_scale)
@@ -473,32 +370,7 @@ impl PositionShifterTool {
                 elem.elem = PointF::new(self.in_x(pt1), self.in_y(pt2));
                 pt3 = self.in_x(pt3);
                 pt4 = self.in_y(pt4);
-                elem.points = Some(vec![
-                    ClipPoint {
-                        x: elem.elem.x,
-                        y: elem.elem.y,
-                        kind: "m",
-                        start: true,
-                    },
-                    ClipPoint {
-                        x: pt3,
-                        y: elem.elem.y,
-                        kind: "l",
-                        start: true,
-                    },
-                    ClipPoint {
-                        x: pt3,
-                        y: pt4,
-                        kind: "l",
-                        start: true,
-                    },
-                    ClipPoint {
-                        x: elem.elem.x,
-                        y: pt4,
-                        kind: "l",
-                        start: true,
-                    },
-                ]);
+                elem.points = Some(rectangle_outline(elem.elem, PointF::new(pt3, pt4)).to_vec());
             }
             self.elems.push(elem);
             drawing_pos = PointF::new(0.0, 0.0);
@@ -523,7 +395,7 @@ impl PositionShifterTool {
                     elem: PointF::default(),
                     points: None,
                 };
-                let mut points = vector_points(&res);
+                let mut points = parse_vector_points(&res);
                 let first_point_x = atof(gx) as f32;
                 let first_point_y = atof(gy) as f32;
                 self.drawing_scale = PointF::new(self.coeff_w / scale.x, self.coeff_h / scale.y);
@@ -537,7 +409,7 @@ impl PositionShifterTool {
                         let angle_bytes = line_style(&ctx, &active.style).angle;
                         to_double(&String::from_utf8_lossy(&angle_bytes)).unwrap_or(0.0) as f32
                     };
-                    let offsetxy = calc_drawing_size(alignment, &points);
+                    let offsetxy = drawing_tags::drawing_size(alignment, &points, false);
                     let rad = 0.017453292_f32;
                     let from_org = PointF::new(line_pos.x - orx as f32, line_pos.y - ory as f32);
                     let s = (-frz * rad).exact_sin();
@@ -548,7 +420,7 @@ impl PositionShifterTool {
                         if frz != 0.0 {
                             p.x *= scale.x;
                             p.y *= scale.y;
-                            rotate_drawing(p, s, c, from_org);
+                            drawing_tags::rotate(p, s, c, from_org);
                             p.x /= scale.x;
                             p.y /= scale.y;
                         }
@@ -821,22 +693,20 @@ impl PositionShifterTool {
         }
     }
 
-    fn vector_point(&self, point: &ClipPoint, drawing_pos: PointF) -> PointF {
+    fn vector_point(&self, point: &VectorPoint, drawing_pos: PointF) -> PointF {
         PointF::new(
             point.x + drawing_pos.x + self.drawing_original_pos.x,
             point.y + drawing_pos.y + self.drawing_original_pos.y,
         )
     }
 
-    fn draw_shape(&self, out: &mut Overlay, shape: &[ClipPoint], drawing_pos: PointF, name: i32) {
+    fn draw_shape(&self, out: &mut Overlay, shape: &[VectorPoint], drawing_pos: PointF, name: i32) {
         let mut points = shape.to_vec();
         let size = points.len();
         if size == 0 {
             return;
         }
-        if points[0].kind != "m" {
-            points[0].kind = "m";
-        }
+        points[0].kind = 'm';
         let mut line = |a: PointF, b: PointF, colour: u32| {
             out.lines.push(OverlayLine {
                 from: a,
@@ -852,7 +722,7 @@ impl PositionShifterTool {
                 filled: false,
             });
         };
-        let curve = |pts: &[ClipPoint],
+        let curve = |pts: &[VectorPoint],
                      pos: isize,
                      bspline: bool,
                      n_bspline_points: isize,
@@ -870,11 +740,11 @@ impl PositionShifterTool {
         let mut g = if size < 2 { 0 } else { 1 };
         let mut last_m = 0usize;
         while g < size {
-            if points[g].kind == "l" {
+            if points[g].kind == 'l' {
                 let mut diff = 1usize;
-                if points[g - 1].kind == "s" {
+                if points[g - 1].kind == 's' {
                     let mut j = g as isize - 2;
-                    while j >= 0 && points[j as usize].kind == "s" {
+                    while j >= 0 && points[j as usize].kind == 's' {
                         j -= 1;
                     }
                     diff = ((g as isize - j) - 2) as usize;
@@ -885,9 +755,9 @@ impl PositionShifterTool {
                     0xFFBB0000,
                 );
                 g += 1;
-            } else if points[g].kind == "b" || points[g].kind == "s" {
+            } else if points[g].kind == 'b' || points[g].kind == 's' {
                 let i = g as isize;
-                let bspline = points[g].kind == "s";
+                let bspline = points[g].kind == 's';
                 let mut v4 = Vec::new();
                 let mut pts = 3usize;
                 if bspline {
@@ -927,14 +797,14 @@ impl PositionShifterTool {
                         line(p1, p2, 0xFFBB0000);
                     }
                 } else {
-                    let tmp = points[g - 1].clone();
-                    if tmp.kind == "s" {
+                    let tmp = points[g - 1];
+                    if tmp.kind == 's' {
                         let mut j = i - 2;
-                        while j >= 0 && points[j as usize].kind == "s" {
+                        while j >= 0 && points[j as usize].kind == 's' {
                             j -= 1;
                         }
                         let diff = (i - j) - 2;
-                        points[g - 1] = points[(i - diff) as usize].clone();
+                        points[g - 1] = points[(i - diff) as usize];
                     }
                     v4 = curve(&points, i - 1, false, 4, 0);
                     points[g - 1] = tmp;
@@ -943,10 +813,10 @@ impl PositionShifterTool {
                     line(seg[0], seg[1], 0xFFBB0000);
                 }
                 g += pts;
-            } else if points[g].kind != "m" {
+            } else if points[g].kind != 'm' {
                 g += 1;
             }
-            if g >= size || points[g].kind == "m" {
+            if g >= size || points[g].kind == 'm' {
                 if g > 1 {
                     line(
                         self.vector_point(&points[g - 1], drawing_pos),

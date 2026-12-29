@@ -1,7 +1,7 @@
 use crate::document_files::{NewFileStyles, apply_new_file_styles};
 use crate::draft::{
-    DraftChange, DraftProblem, DraftTexts, apply, apply_owned, merge, problem_of,
-    problem_of_change, same_line_fields, unmark,
+    DraftChange, DraftProblem, DraftTexts, apply, merge, problem_of_change, same_line_fields,
+    unmark,
 };
 use crate::groups::{group_breaks, group_owners};
 use crate::state::{
@@ -370,41 +370,11 @@ impl DocumentSession {
     }
 
     pub fn edit_draft_text(&mut self, line: LineId, text: Vec<u8>) -> bool {
-        if self.protected || self.is_read_only() || self.document().line(line).is_none() {
-            return false;
-        }
-        if self.refuse_locked_draft(line) {
-            return false;
-        }
-        if let Some(ref draft) = self.draft
-            && draft.line != line
-        {
-            if self.draft_problem().is_some() {
-                return false;
-            }
-            self.commit_draft();
-        }
-        let was_dirty = self.is_dirty();
-        match self.draft {
-            Some(ref mut draft) => {
-                if draft.change.text.as_deref() != Some(text.as_slice()) {
-                    draft.own.text = None;
-                }
-                draft.change.text = Some(text);
-            }
-            None => {
-                self.draft = Some(Draft {
-                    line,
-                    change: DraftChange {
-                        text: Some(text),
-                        ..DraftChange::default()
-                    },
-                    own: DraftChange::default(),
-                });
-            }
-        }
-        self.draft_changed(line, was_dirty);
-        true
+        let change = DraftChange {
+            text: Some(text),
+            ..DraftChange::default()
+        };
+        self.edit_draft(line, &change)
     }
 
     fn draft_changed(&mut self, line: LineId, was_dirty: bool) {
@@ -543,7 +513,7 @@ impl DocumentSession {
             self.discard_draft();
             return false;
         };
-        if problem_of(&record).is_some() {
+        if self.draft_problem().is_some() {
             return false;
         }
         let was_dirty = self.is_dirty();
@@ -1105,15 +1075,8 @@ impl DocumentSession {
     }
 
     pub fn history_steps(&self) -> Vec<HistoryStep> {
-        self.history
-            .steps()
-            .map(|s| HistoryStep {
-                name: s.name.clone(),
-                active: s.selection.active,
-                active_row: s.active_row,
-                content: ContentId(s.content),
-                touched: s.touched,
-            })
+        (0..self.history.len())
+            .filter_map(|step| self.step_info(step))
             .collect()
     }
 
@@ -1349,7 +1312,7 @@ impl DocumentSession {
             return false;
         };
         let mut record = (**current).clone();
-        apply_owned(&mut record, taken.change);
+        apply(&mut record, &taken.change);
         if same_line_fields(current, &record) {
             if was_dirty != self.is_dirty() {
                 self.shared.bump_save();

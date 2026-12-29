@@ -13,10 +13,6 @@ pub struct SearchSuggestions {
     pub dark_logo: String,
 }
 
-fn is_space(b: u8) -> bool {
-    matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0C)
-}
-
 fn numeric_entity(body: &str) -> Option<char> {
     let (digits, radix) =
         if let Some(rest) = body.strip_prefix("#x").or_else(|| body.strip_prefix("#X")) {
@@ -84,21 +80,10 @@ fn plain_text(inner: &str) -> String {
             None => break,
         }
     }
-    let dec = decoded(&stripped);
-    let mut out = String::with_capacity(dec.len());
-    for ch in dec.chars() {
-        if ch.is_ascii() && is_space(ch as u8) {
-            if !out.is_empty() && !out.ends_with(' ') {
-                out.push(' ');
-            }
-        } else {
-            out.push(ch);
-        }
-    }
-    if out.ends_with(' ') {
-        out.pop();
-    }
-    out
+    decoded(&stripped)
+        .split_ascii_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn attribute(tag: &str, name: &str) -> String {
@@ -111,14 +96,14 @@ fn attribute(tag: &str, name: &str) -> String {
         search = at + 1;
         let starts = at == 0 || !(lbytes[at - 1].is_ascii_alphanumeric() || lbytes[at - 1] == b'-');
         let mut i = at + name.len();
-        while i < bytes.len() && is_space(bytes[i]) {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
             i += 1;
         }
         if !starts || i >= bytes.len() || bytes[i] != b'=' {
             continue;
         }
         i += 1;
-        while i < bytes.len() && is_space(bytes[i]) {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
             i += 1;
         }
         if i >= bytes.len() || (bytes[i] != b'"' && bytes[i] != b'\'') {
@@ -136,7 +121,7 @@ fn attribute(tag: &str, name: &str) -> String {
 fn has_class(tag: &str, cls: &str) -> bool {
     let classes = attribute(tag, "class");
     classes
-        .split(|c: char| c.is_ascii() && is_space(c as u8))
+        .split(|c: char| c.is_ascii_whitespace())
         .any(|part| part == cls)
 }
 
@@ -161,7 +146,8 @@ fn next_element<'a>(
         let at = pos + rel_at;
         pos = at + 1;
         let after = at + open.len();
-        if after >= lbytes.len() || !(is_space(lbytes[after]) || lbytes[after] == b'>') {
+        if after >= lbytes.len() || !(lbytes[after].is_ascii_whitespace() || lbytes[after] == b'>')
+        {
             continue;
         }
         let rel_end = lower[after..].find('>')?;
@@ -171,7 +157,7 @@ fn next_element<'a>(
             let c = cpos + rel_c;
             cpos = c + 1;
             let mut i = c + close.len();
-            while i < lbytes.len() && is_space(lbytes[i]) {
+            while i < lbytes.len() && lbytes[i].is_ascii_whitespace() {
                 i += 1;
             }
             if i < lbytes.len() && lbytes[i] == b'>' {

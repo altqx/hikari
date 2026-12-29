@@ -116,7 +116,7 @@ fn session_in(shell: WindowId, cx: &App) -> Option<Entity<DocumentSessionEntity>
     workspace.session_entity(document_in(shell, cx)?)
 }
 
-fn document_in(shell: WindowId, cx: &App) -> Option<DocumentId> {
+pub(crate) fn document_in(shell: WindowId, cx: &App) -> Option<DocumentId> {
     let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
     workspace.active_in(shell)
 }

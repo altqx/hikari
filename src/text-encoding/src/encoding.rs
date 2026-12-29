@@ -248,7 +248,7 @@ pub(crate) fn decode_iso_8859_1(bytes: &[u8]) -> String {
     out
 }
 
-pub(crate) fn decode_iso_8859_16(bytes: &[u8]) -> String {
+fn decode_iso_8859_16(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len());
     for &b in bytes {
         if b < 0xA0 {
@@ -260,7 +260,7 @@ pub(crate) fn decode_iso_8859_16(bytes: &[u8]) -> String {
     out
 }
 
-pub(crate) fn decode_encoding_rs_strict(enc: &'static Encoding, bytes: &[u8]) -> Option<String> {
+fn decode_encoding_rs_strict(enc: &'static Encoding, bytes: &[u8]) -> Option<String> {
     if bytes.is_empty() {
         return Some(String::new());
     }
@@ -271,6 +271,19 @@ pub(crate) fn decode_encoding_rs_strict(enc: &'static Encoding, bytes: &[u8]) ->
     match result {
         DecoderResult::InputEmpty if read == bytes.len() => Some(out),
         _ => None,
+    }
+}
+
+pub(crate) fn decode_strict(codec: Codec, bytes: &[u8]) -> Option<String> {
+    match codec {
+        Codec::Utf8 => std::str::from_utf8(bytes).ok().map(str::to_owned),
+        Codec::Utf16Le => decode_utf16_strict(bytes, true),
+        Codec::Utf16Be => decode_utf16_strict(bytes, false),
+        Codec::Utf32Le => decode_utf32_strict(bytes, true),
+        Codec::Utf32Be => decode_utf32_strict(bytes, false),
+        Codec::Iso8859_1 => Some(decode_iso_8859_1(bytes)),
+        Codec::Iso8859_16 => Some(decode_iso_8859_16(bytes)),
+        Codec::EncodingRs(enc) => decode_encoding_rs_strict(enc, bytes),
     }
 }
 
@@ -290,16 +303,7 @@ pub fn utf8_from(bytes: &[u8], encoding: &str) -> Option<Vec<u8>> {
     if bytes.is_empty() {
         return Some(Vec::new());
     }
-    let decoded = match codec {
-        Codec::Utf8 => std::str::from_utf8(bytes).ok()?.to_owned(),
-        Codec::Utf16Le => decode_utf16_strict(bytes, true)?,
-        Codec::Utf16Be => decode_utf16_strict(bytes, false)?,
-        Codec::Utf32Le => decode_utf32_strict(bytes, true)?,
-        Codec::Utf32Be => decode_utf32_strict(bytes, false)?,
-        Codec::Iso8859_1 => decode_iso_8859_1(bytes),
-        Codec::Iso8859_16 => decode_iso_8859_16(bytes),
-        Codec::EncodingRs(enc) => decode_encoding_rs_strict(enc, bytes)?,
-    };
+    let decoded = decode_strict(codec, bytes)?;
     let stripped = decoded.strip_prefix('\u{FEFF}').unwrap_or(&decoded);
     Some(stripped.as_bytes().to_vec())
 }
@@ -321,6 +325,31 @@ fn encode_iso_8859_16_char(ch: char) -> Option<u8> {
         .map(|idx| 0xA0 + idx as u8)
 }
 
+fn encode_wide<const N: usize>(bom: [u8; N], units: impl Iterator<Item = [u8; N]>) -> Encoded {
+    let mut bytes = bom.to_vec();
+    for unit in units {
+        bytes.extend_from_slice(&unit);
+    }
+    Encoded {
+        bytes,
+        unencodable: Vec::new(),
+    }
+}
+
+fn encode_single_byte(text: &str, byte_of: impl Fn(char) -> Option<u8>) -> Encoded {
+    let mut bytes = Vec::with_capacity(text.len());
+    let mut unencodable = Vec::new();
+    for ch in text.chars() {
+        if let Some(b) = byte_of(ch) {
+            bytes.push(b);
+        } else {
+            push_unique_unencodable(&mut unencodable, ch);
+            bytes.push(SUBSTITUTE_BYTE);
+        }
+    }
+    Encoded { bytes, unencodable }
+}
+
 /// Encodes valid UTF-8 `utf8` into `encoding`, recording each substituted character once in order.
 pub fn encode_utf8(utf8: &[u8], encoding: &str) -> Option<Encoded> {
     let text = std::str::from_utf8(utf8).ok()?;
@@ -332,76 +361,24 @@ pub fn encode_utf8(utf8: &[u8], encoding: &str) -> Option<Encoded> {
             bytes: text.as_bytes().to_vec(),
             unencodable: Vec::new(),
         }),
-        Codec::Utf16Le => {
-            let mut bytes = Vec::with_capacity(2 + text.len() * 2);
-            bytes.extend_from_slice(&[0xFF, 0xFE]);
-            for unit in text.encode_utf16() {
-                bytes.extend_from_slice(&unit.to_le_bytes());
-            }
-            Some(Encoded {
-                bytes,
-                unencodable: Vec::new(),
-            })
-        }
-        Codec::Utf16Be => {
-            let mut bytes = Vec::with_capacity(2 + text.len() * 2);
-            bytes.extend_from_slice(&[0xFE, 0xFF]);
-            for unit in text.encode_utf16() {
-                bytes.extend_from_slice(&unit.to_be_bytes());
-            }
-            Some(Encoded {
-                bytes,
-                unencodable: Vec::new(),
-            })
-        }
-        Codec::Utf32Le => {
-            let mut bytes = Vec::with_capacity(4 + text.len() * 4);
-            bytes.extend_from_slice(&[0xFF, 0xFE, 0x00, 0x00]);
-            for ch in text.chars() {
-                bytes.extend_from_slice(&(ch as u32).to_le_bytes());
-            }
-            Some(Encoded {
-                bytes,
-                unencodable: Vec::new(),
-            })
-        }
-        Codec::Utf32Be => {
-            let mut bytes = Vec::with_capacity(4 + text.len() * 4);
-            bytes.extend_from_slice(&[0x00, 0x00, 0xFE, 0xFF]);
-            for ch in text.chars() {
-                bytes.extend_from_slice(&(ch as u32).to_be_bytes());
-            }
-            Some(Encoded {
-                bytes,
-                unencodable: Vec::new(),
-            })
-        }
-        Codec::Iso8859_1 => {
-            let mut bytes = Vec::with_capacity(text.len());
-            let mut unencodable = Vec::new();
-            for ch in text.chars() {
-                if (ch as u32) <= 0xFF {
-                    bytes.push(ch as u8);
-                } else {
-                    push_unique_unencodable(&mut unencodable, ch);
-                    bytes.push(SUBSTITUTE_BYTE);
-                }
-            }
-            Some(Encoded { bytes, unencodable })
-        }
-        Codec::Iso8859_16 => {
-            let mut bytes = Vec::with_capacity(text.len());
-            let mut unencodable = Vec::new();
-            for ch in text.chars() {
-                if let Some(b) = encode_iso_8859_16_char(ch) {
-                    bytes.push(b);
-                } else {
-                    push_unique_unencodable(&mut unencodable, ch);
-                    bytes.push(SUBSTITUTE_BYTE);
-                }
-            }
-            Some(Encoded { bytes, unencodable })
-        }
+        Codec::Utf16Le => Some(encode_wide(
+            [0xFF, 0xFE],
+            text.encode_utf16().map(u16::to_le_bytes),
+        )),
+        Codec::Utf16Be => Some(encode_wide(
+            [0xFE, 0xFF],
+            text.encode_utf16().map(u16::to_be_bytes),
+        )),
+        Codec::Utf32Le => Some(encode_wide(
+            [0xFF, 0xFE, 0x00, 0x00],
+            text.chars().map(|ch| u32::from(ch).to_le_bytes()),
+        )),
+        Codec::Utf32Be => Some(encode_wide(
+            [0x00, 0x00, 0xFE, 0xFF],
+            text.chars().map(|ch| u32::from(ch).to_be_bytes()),
+        )),
+        Codec::Iso8859_1 => Some(encode_single_byte(text, |ch| u8::try_from(ch).ok())),
+        Codec::Iso8859_16 => Some(encode_single_byte(text, encode_iso_8859_16_char)),
         Codec::EncodingRs(enc) => {
             let mut encoder = enc.new_encoder();
             let mut bytes = Vec::with_capacity(text.len());

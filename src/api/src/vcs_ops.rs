@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use hikari_document::{DocumentId, SubtitleDocument};
 use hikari_subtitle::LineId;
 use hikari_vcs::{
-    AskedGit, GitWork, VcsFailure, VcsPort, VcsProblem, VcsRef, VcsRefs, without_credentials,
+    AskedGit, GitWork, VcsFailure, VcsPort, VcsProblem, VcsRef, VcsRefs, is_safe_vcs_ref,
+    without_credentials,
 };
 use serde_json::{Value, json};
 
@@ -25,16 +26,6 @@ fn is_valid_commit_message(message: &str) -> bool {
         && message
             .chars()
             .all(|c| !c.is_control() || matches!(c, '\n' | '\t'))
-}
-
-fn is_safe_vcs_ref(r: &str) -> bool {
-    !r.is_empty()
-        && !r.starts_with('-')
-        && !r.contains("..")
-        && !r.contains('\0')
-        && !r.contains('\\')
-        && !r.starts_with('/')
-        && !r.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
 pub fn git_failure(failure: VcsFailure) -> Box<ApiError> {
@@ -335,50 +326,29 @@ fn validate_git_security(
     let kept =
         project_folder(host, caller).and_then(|folder| KeptInFolder::new(host, caller, &folder));
 
-    match work {
-        GitWork::Diff {
-            paths,
-            commit,
-            since,
-            ..
-        } => {
-            if let Some(c) = commit
-                && !is_safe_vcs_ref(c)
-            {
-                return Err(err_with(
-                    errors::REFUSED,
-                    format!("Unsafe commit reference \"{c}\"."),
-                    json!({ "reason": "invalid_ref" }),
-                ));
-            }
-            if let Some(s) = since
-                && !is_safe_vcs_ref(s)
-            {
-                return Err(err_with(
-                    errors::REFUSED,
-                    format!("Unsafe base reference \"{s}\"."),
-                    json!({ "reason": "invalid_ref" }),
-                ));
-            }
-            for path in paths {
-                let clean = validate_relative_path("/paths", path, false, true)?;
-                if let Some(root) = check_root {
-                    reject_symlink_components(root, &clean)?;
-                    let real = path_inside(root, &clean).map_err(|why| {
-                        err_with(
-                            errors::NOT_GRANTED,
-                            format!("\"{clean}\": {why}."),
-                            json!({ "path": clean }),
-                        )
-                    })?;
-                    if let Some(k) = kept.as_ref() {
-                        let is_folder = fs::symlink_metadata(&real).is_ok_and(|m| m.is_dir());
-                        k.check(&clean, &real, is_folder)?;
-                    }
-                }
-            }
+    if let GitWork::Diff { commit, since, .. } = work {
+        if let Some(c) = commit
+            && !is_safe_vcs_ref(c)
+        {
+            return Err(err_with(
+                errors::REFUSED,
+                format!("Unsafe commit reference \"{c}\"."),
+                json!({ "reason": "invalid_ref" }),
+            ));
         }
-        GitWork::Stage { paths, .. } => {
+        if let Some(s) = since
+            && !is_safe_vcs_ref(s)
+        {
+            return Err(err_with(
+                errors::REFUSED,
+                format!("Unsafe base reference \"{s}\"."),
+                json!({ "reason": "invalid_ref" }),
+            ));
+        }
+    }
+
+    match work {
+        GitWork::Diff { paths, .. } | GitWork::Stage { paths, .. } => {
             for path in paths {
                 let clean = validate_relative_path("/paths", path, false, true)?;
                 if let Some(root) = check_root {

@@ -3,25 +3,18 @@ use hikari_subtitle::{Line, LineId};
 
 use crate::format::{atoi_str, float_text, time_text};
 use crate::script::{
-    ScriptState, calc_move_position, change_text, draw_arrow, draw_circle, draw_cross,
-    draw_helper_line, draw_rect, edits_translation, end_ms, find_last_pos_or_move_tag,
-    line_position, line_text, move_interval, move_times, posn_scale, replace_tag, script_line,
-    start_ms, text_size, zeroit,
+    calc_move_position, change_text, draw_arrow, draw_circle, draw_cross, draw_helper_line,
+    draw_rect, edits_translation, end_ms, find_last_pos_or_move_tag, line_position, line_text,
+    move_interval, move_times, posn_scale, replace_tag, script_line, start_ms, text_size, zeroit,
 };
 use crate::tools::{
-    Family, Gesture, Key, LineWarning, NamedHandle, Overlay, OverlayLine, Pointer, PointerButton,
-    PointerKind, PointerShape, ToolNotice, ToolOption, ToolOptionKind, ToolValue, ValueEdit,
-    VisualHost, VisualTool, edge_pointer_shape, family_info, is_arrow_key, nudge_direction,
-    parse_value, unit_of,
+    BOTTOM, Family, Gesture, INSIDE, Key, LEFT, LineWarning, NamedHandle, OUTSIDE, Overlay,
+    OverlayLine, Pointer, PointerButton, PointerKind, PointerShape, RIGHT, TOP, ToolNotice,
+    ToolOption, ToolOptionKind, ToolValue, ValueEdit, VisualHost, VisualTool, edge_pointer_shape,
+    family_info, hit_corners, is_arrow_key, nudge_direction, parse_value, sort_corners, unit_of,
 };
+use crate::transform::Context;
 use crate::view::PointF;
-
-const LEFT: i32 = 1;
-const RIGHT: i32 = 2;
-const TOP: i32 = 4;
-const BOTTOM: i32 = 8;
-const INSIDE: i32 = 16;
-const OUTSIDE: i32 = 32;
 
 const TWO_POINTS_ICON: &str = "two-points";
 const FRAME_TO_SCALE_ICON: &str = "frame-to-scale";
@@ -60,6 +53,49 @@ fn is_in_pos(x: i32, y: i32, x2: i32, y2: i32, diff: f32) -> bool {
     ((x - x2).abs() as f32) < diff && ((y - y2).abs() as f32) < diff
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+struct HelperLine {
+    x: i32,
+    y: i32,
+    shown: bool,
+    moving: bool,
+}
+
+impl HelperLine {
+    fn is_at(&self, x: i32, y: i32, host: &dyn VisualHost) -> bool {
+        self.shown && is_in_pos(x, y, self.x, self.y, 4.0 * unit_of(host))
+    }
+
+    fn takes_pointer(&mut self, x: i32, y: i32, click: bool, host: &mut dyn VisualHost) -> bool {
+        if self.moving {
+            self.x = x;
+            self.y = y;
+            host.tool_changed();
+        } else {
+            self.moving = click && self.is_at(x, y, host);
+        }
+        self.moving
+    }
+
+    fn toggle(&mut self, x: i32, y: i32, host: &dyn VisualHost) {
+        self.shown = !self.is_at(x, y, host);
+        self.x = x;
+        self.y = y;
+    }
+
+    fn draw(&self, out: &mut Overlay, name: i32, host: &dyn VisualHost) {
+        if !self.shown {
+            return;
+        }
+        draw_helper_line(out, self.x, self.y, host.view());
+        out.named.push(NamedHandle::open(
+            vec![PointF::new(self.x as f32, self.y as f32)],
+            6.0 * out.unit,
+            name,
+        ));
+    }
+}
+
 fn staged_record(
     document: Option<&SubtitleDocument>,
     gesture: &Gesture,
@@ -91,10 +127,7 @@ struct PositionData {
 #[derive(Clone, Debug)]
 pub struct PositionTool {
     data: Vec<PositionData>,
-    helper_x: i32,
-    helper_y: i32,
-    has_helper_line: bool,
-    moving_helper_line: bool,
+    helper_line: HelperLine,
     firstmove: PointF,
     axis: u8,
     rectangle: [PointF; 2],
@@ -128,10 +161,7 @@ impl Default for PositionTool {
     fn default() -> Self {
         Self {
             data: Vec::new(),
-            helper_x: 0,
-            helper_y: 0,
-            has_helper_line: false,
-            moving_helper_line: false,
+            helper_line: HelperLine::default(),
             firstmove: PointF::default(),
             axis: 0,
             rectangle: [PointF::default(); 2],
@@ -191,7 +221,7 @@ impl PositionTool {
         let oldalignment = self.cur_line_alignment as i32;
         let mut notices = Vec::new();
         {
-            let state = ScriptState::from_host(host);
+            let state = Context::from_host(host, true);
             let gesture = if from_gesture { host.gesture() } else { None };
             self.data_from_staged = gesture.is_some();
             if let Some(active) = &state.active {
@@ -263,7 +293,7 @@ impl PositionTool {
                 && oldalignment != self.cur_line_alignment as i32
                 && oldalignment != -1
             {
-                self.sort_points();
+                sort_corners(&mut self.rectangle);
                 self.set_position(host);
                 if host.gesture().is_none() {
                     self.dummy_commit = true;
@@ -296,7 +326,7 @@ impl PositionTool {
         let newalignment = (tool | reset) ^ reset;
         if newalignment != self.alignment as i32 {
             self.alignment = newalignment as u8;
-            self.sort_points();
+            sort_corners(&mut self.rectangle);
             self.set_position(host);
             let _ = self.commit_all(host);
         } else {
@@ -439,7 +469,7 @@ impl PositionTool {
                 {
                     self.rectangle_visible = false;
                 }
-                self.sort_points();
+                sort_corners(&mut self.rectangle);
             }
             if self.rectangle_visible {
                 self.set_position(host);
@@ -532,77 +562,11 @@ impl PositionTool {
     }
 
     fn hit_test(&mut self, pos: PointF, diff: bool, host: &dyn VisualHost) -> i32 {
-        let mut result_x = 0;
-        let mut result_y = 0;
-        let mut result_inside = 0;
-        let mut oldpointx = 0;
-        let mut oldpointy = 0;
-        let reach = 5.0 * unit_of(host);
-        for i in 0..2 {
-            let point = host.view().script_to_view(self.rectangle[i]);
-            let pointx = point.x;
-            let pointy = point.y;
-            if (pos.x - pointx).abs() < reach {
-                if diff {
-                    self.diffs.x = pointx - pos.x;
-                }
-                result_x |= (i as i32) + 1;
-            }
-            if (pos.y - pointy).abs() < reach {
-                if diff {
-                    self.diffs.y = pointy - pos.y;
-                }
-                result_y |= ((i as i32) + 1) * 4;
-            }
-            if i == 1 {
-                result_inside |= if result_x != 0
-                    || (oldpointx as f32 <= pointx && oldpointx as f32 <= pos.x && pointx >= pos.x)
-                    || (oldpointx as f32 >= pointx && oldpointx as f32 >= pos.x && pointx <= pos.x)
-                {
-                    INSIDE
-                } else {
-                    OUTSIDE
-                };
-                // MUST KILL: the y test compares oldpointx with pointx, not the y values
-                result_inside |= if result_y != 0
-                    || (oldpointx as f32 <= pointx && oldpointy as f32 <= pos.y && pointy >= pos.y)
-                    || (oldpointx as f32 >= pointx && oldpointy as f32 >= pos.y && pointy <= pos.y)
-                {
-                    INSIDE
-                } else {
-                    OUTSIDE
-                };
-            } else {
-                oldpointx = pointx as i32;
-                oldpointy = pointy as i32;
-            }
-        }
-        let mut result_final = if (result_inside & OUTSIDE) != 0 {
-            OUTSIDE
-        } else {
-            INSIDE
-        };
-        if result_final == INSIDE {
-            result_final |= result_x;
-            result_final |= result_y;
-            if result_final > INSIDE {
-                result_final ^= INSIDE;
-            }
-        }
-        result_final
-    }
-
-    fn sort_points(&mut self) {
-        if self.rectangle[1].y < self.rectangle[0].y {
-            let tmp = self.rectangle[0].y;
-            self.rectangle[0].y = self.rectangle[1].y;
-            self.rectangle[1].y = tmp;
-        }
-        if self.rectangle[1].x < self.rectangle[0].x {
-            let tmp = self.rectangle[0].x;
-            self.rectangle[0].x = self.rectangle[1].x;
-            self.rectangle[1].x = tmp;
-        }
+        let corners = self
+            .rectangle
+            .map(|corner| host.view().script_to_view(corner));
+        let diffs = diff.then_some(&mut self.diffs);
+        hit_corners(corners, pos, 5.0 * unit_of(host), diffs)
     }
 
     fn position_to_video(
@@ -677,25 +641,14 @@ impl PositionTool {
         if self.has_y {
             self.data[idx].pos.y = y + self.cur_line_position.y;
         }
-        self.data[idx].pos =
-            Self::position_to_video(self.data[idx].pos, self.has_x, self.has_y, host);
-        let diff = sub(self.data[idx].pos, self.data[idx].lastpos);
-        self.data[idx].lastpos = self.data[idx].pos;
-        self.data[idx].mov = None;
-        for (j, posj) in self.data.iter_mut().enumerate() {
-            if j == idx {
-                continue;
-            }
-            posj.pos = PointF::new(posj.pos.x + diff.x, posj.pos.y + diff.y);
-            posj.lastpos = posj.pos;
-            posj.mov = None;
-        }
+        let point = Self::position_to_video(self.data[idx].pos, self.has_x, self.has_y, host);
+        self.set_point_for(active, point);
     }
 
     fn get_positioning_data(&mut self, host: &mut dyn VisualHost) {
         let mut notices = Vec::new();
         {
-            let state = ScriptState::from_host(host);
+            let state = Context::from_host(host, true);
             let Some(active) = &state.active else {
                 return;
             };
@@ -793,26 +746,17 @@ impl VisualTool for PositionTool {
             return;
         }
         if evt.kind == PointerKind::Release && evt.button == PointerButton::Left {
-            if self.moving_helper_line {
-                self.moving_helper_line = false;
+            if self.helper_line.moving {
+                self.helper_line.moving = false;
                 host.tool_changed();
                 return;
             }
             self.save_position(host);
         }
-        if self.moving_helper_line {
-            self.helper_x = x;
-            self.helper_y = y;
-            host.tool_changed();
+        if self.helper_line.takes_pointer(x, y, click, host) {
             return;
         }
         if click {
-            if self.has_helper_line
-                && is_in_pos(x, y, self.helper_x, self.helper_y, 4.0 * unit_of(host))
-            {
-                self.moving_helper_line = true;
-                return;
-            }
             host.set_pointer_shape(PointerShape::Sizing);
             if host.batch_targets().len() != self.data.len() {
                 self.set_cur_visual(host, false);
@@ -842,10 +786,7 @@ impl VisualTool for PositionTool {
             let _ = self.stage_all(host);
         }
         if evt.kind == PointerKind::Press && evt.button == PointerButton::Middle {
-            self.has_helper_line = !(self.has_helper_line
-                && is_in_pos(x, y, self.helper_x, self.helper_y, 4.0 * unit_of(host)));
-            self.helper_x = x;
-            self.helper_y = y;
+            self.helper_line.toggle(x, y, host);
         }
         host.tool_changed();
     }
@@ -937,13 +878,8 @@ impl VisualTool for PositionTool {
                 });
             }
         }
-        if !nothing_to_show && self.has_helper_line {
-            draw_helper_line(&mut out, self.helper_x, self.helper_y, host.view());
-            out.named.push(NamedHandle::open(
-                vec![PointF::new(self.helper_x as f32, self.helper_y as f32)],
-                6.0 * out.unit,
-                1,
-            ));
+        if !nothing_to_show {
+            self.helper_line.draw(&mut out, 1, host);
         }
         out
     }
@@ -979,7 +915,7 @@ impl VisualTool for PositionTool {
     }
 
     fn blocked(&mut self, _host: &mut dyn VisualHost) {
-        self.moving_helper_line = false;
+        self.helper_line.moving = false;
     }
 
     fn values(&self, host: &dyn VisualHost) -> Vec<ToolValue> {
@@ -1129,10 +1065,7 @@ pub struct MoveTool {
     diffs_y: i32,
     axis: u8,
     move_values: [f64; 7],
-    helper_x: i32,
-    helper_y: i32,
-    has_helper_line: bool,
-    moving_helper_line: bool,
+    helper_line: HelperLine,
     has_line_to_move: bool,
     line_to_move_start: PointF,
     line_to_move_end: PointF,
@@ -1168,10 +1101,7 @@ impl Default for MoveTool {
             diffs_y: 0,
             axis: 0,
             move_values: [0.0; 7],
-            helper_x: 0,
-            helper_y: 0,
-            has_helper_line: false,
-            moving_helper_line: false,
+            helper_line: HelperLine::default(),
             has_line_to_move: false,
             line_to_move_start: PointF::default(),
             line_to_move_end: PointF::default(),
@@ -1221,7 +1151,7 @@ impl MoveTool {
     fn set_cur_visual(&mut self, host: &mut dyn VisualHost) {
         let mut notices = Vec::new();
         {
-            let state = ScriptState::from_host(host);
+            let state = Context::from_host(host, true);
             let Some(active) = &state.active else {
                 return;
             };
@@ -1266,7 +1196,7 @@ impl MoveTool {
         &self,
         text: &str,
         line: &Line,
-        state: &ScriptState<'_>,
+        state: &Context<'_>,
         edit_line: &Line,
         host: &dyn VisualHost,
         log: &mut dyn FnMut(ToolNotice),
@@ -1340,7 +1270,7 @@ impl MoveTool {
         let mut updates = Vec::new();
         let mut notices = Vec::new();
         {
-            let state = ScriptState::from_host(host);
+            let state = Context::from_host(host, true);
             let Some(gesture) = host.gesture() else {
                 return;
             };
@@ -1466,7 +1396,7 @@ impl MoveTool {
     }
 
     fn active_start(host: &dyn VisualHost) -> i32 {
-        let state = ScriptState::from_host(host);
+        let state = Context::from_host(host, true);
         state.active.as_ref().map_or(0, |a| zeroit(start_ms(a)))
     }
 }
@@ -1550,21 +1480,12 @@ impl VisualTool for MoveTool {
                 }
                 self.grabbed = -1;
                 self.move_distance = sub(self.to, self.from);
-                self.moving_helper_line = false;
+                self.helper_line.moving = false;
             }
-            if self.moving_helper_line {
-                self.helper_x = x;
-                self.helper_y = y;
-                host.tool_changed();
+            if self.helper_line.takes_pointer(x, y, click, host) {
                 return;
             }
             if click {
-                if self.has_helper_line
-                    && is_in_pos(x, y, self.helper_x, self.helper_y, 4.0 * unit_of(host))
-                {
-                    self.moving_helper_line = true;
-                    return;
-                }
                 self.kind = 0;
                 if !self.line_to_move_visibility[0] {
                     self.line_to_move_visibility[0] = true;
@@ -1662,21 +1583,12 @@ impl VisualTool for MoveTool {
             }
             self.grabbed = -1;
             self.move_distance = sub(self.to, self.from);
-            self.moving_helper_line = false;
+            self.helper_line.moving = false;
         }
-        if self.moving_helper_line {
-            self.helper_x = x;
-            self.helper_y = y;
-            host.tool_changed();
+        if self.helper_line.takes_pointer(x, y, click, host) {
             return;
         }
         if click {
-            if self.has_helper_line
-                && is_in_pos(x, y, self.helper_x, self.helper_y, 4.0 * unit_of(host))
-            {
-                self.moving_helper_line = true;
-                return;
-            }
             host.set_pointer_shape(PointerShape::Sizing);
             if leftc {
                 self.kind = 0;
@@ -1752,10 +1664,7 @@ impl VisualTool for MoveTool {
             self.set_visual(true, host);
         }
         if press && evt.button == PointerButton::Middle {
-            self.has_helper_line = !(self.has_helper_line
-                && is_in_pos(x, y, self.helper_x, self.helper_y, 4.0 * unit_of(host)));
-            self.helper_x = x;
-            self.helper_y = y;
+            self.helper_line.toggle(x, y, host);
         }
         host.tool_changed();
     }
@@ -1834,14 +1743,7 @@ impl VisualTool for MoveTool {
                 ));
             }
         }
-        if self.has_helper_line {
-            draw_helper_line(&mut out, self.helper_x, self.helper_y, host.view());
-            out.named.push(NamedHandle::open(
-                vec![PointF::new(self.helper_x as f32, self.helper_y as f32)],
-                6.0 * out.unit,
-                6,
-            ));
-        }
+        self.helper_line.draw(&mut out, 6, host);
         let end = draw_arrow(&mut out, self.from, self.to, 6);
         let tmpt = (time - self.move_start) as f32;
         let tmpt1 = (self.move_end - self.move_start) as f32;

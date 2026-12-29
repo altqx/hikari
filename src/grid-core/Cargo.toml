@@ -19,6 +19,7 @@ hikari-document = { workspace = true }
 hikari-hss = { workspace = true }
 hikari-line-measures = { workspace = true }
 hikari-override-tags = { workspace = true }
+hikari-seams = { workspace = true }
 hikari-subtitle = { workspace = true }
 memchr = { workspace = true }
 unicode-segmentation = { workspace = true }

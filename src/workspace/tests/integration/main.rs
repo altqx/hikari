@@ -1,5 +1,6 @@
 mod associated_files;
 mod background_open;
+mod common;
 mod explorer;
 mod explorer_model;
 mod legacy_autosaves;

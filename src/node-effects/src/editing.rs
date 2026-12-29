@@ -268,6 +268,17 @@ pub fn copied_nodes(graph: &NodeGraph, nodes: &[String]) -> NodeGraph {
     clip
 }
 
+fn numbered(base: &str, separator: &str, taken: impl Fn(&str) -> bool) -> String {
+    let mut n = 2u32;
+    loop {
+        let candidate = format!("{base}{separator}{n}");
+        if !taken(&candidate) {
+            return candidate;
+        }
+        n += 1;
+    }
+}
+
 fn pasted_id(graph: &NodeGraph, id: &str) -> String {
     if node_of(graph, id).is_none() {
         return id.to_owned();
@@ -280,14 +291,7 @@ fn pasted_id(graph: &NodeGraph, id: &str) -> String {
         }
         _ => id,
     };
-    let mut n = 2u32;
-    loop {
-        let candidate = format!("{base}_{n}");
-        if node_of(graph, &candidate).is_none() {
-            return candidate;
-        }
-        n += 1;
-    }
+    numbered(base, "_", |name| node_of(graph, name).is_some())
 }
 
 /// Pastes `clip` into `graph` with its bounding top-left at `at`, renaming colliding node ids.
@@ -534,17 +538,10 @@ pub fn free_node_id(graph: &NodeGraph, node_type: &str) -> String {
     if node_of(graph, &base).is_none() {
         return base;
     }
-    let mut n = 2u32;
-    loop {
-        let candidate = format!("{base}{n}");
-        if node_of(graph, &candidate).is_none() {
-            return candidate;
-        }
-        n += 1;
-    }
+    numbered(&base, "", |name| node_of(graph, name).is_some())
 }
 
-fn inner_of(group: &GraphNode) -> Option<NodeGraph> {
+pub(crate) fn inner_of(group: &GraphNode) -> Option<NodeGraph> {
     if group.node_type != "groups.group" {
         return None;
     }
@@ -583,14 +580,7 @@ fn free_port_name(ports: &Value, base: &str) -> String {
     if !taken(base) {
         return base.to_owned();
     }
-    let mut n = 2u32;
-    loop {
-        let candidate = format!("{base}{n}");
-        if !taken(&candidate) {
-            return candidate;
-        }
-        n += 1;
-    }
+    numbered(base, "", taken)
 }
 
 /// Returns the nested group graph addressed by `path` (outermost first), or `root` when `path` is empty.
@@ -613,6 +603,26 @@ pub fn with_graph_at(mut root: NodeGraph, path: &[String], inner: &NodeGraph) ->
     let group = node_in(&mut root, first)?;
     set_inner(group, &replaced);
     Some(root)
+}
+
+fn group_ends(inner: &NodeGraph) -> (GraphNode, GraphNode) {
+    let (mut left, mut right, mut top) = (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY);
+    for n in &inner.nodes {
+        let (x, y) = n.at.unwrap_or((0.0, 0.0));
+        left = left.min(x);
+        right = right.max(x);
+        top = top.min(y);
+    }
+    let end = |base: &str, node_type: &str, x: f64| {
+        let mut node = GraphNode::new(free_node_id(inner, base), node_type);
+        node.fields = json!({"ports": []});
+        node.at = Some((x, top));
+        node
+    };
+    (
+        end("in", "groups.input", left - COLUMN),
+        end("out", "groups.output", right + COLUMN),
+    )
 }
 
 /// Moves `nodes` into a new `groups.group` named `group_id`, wiring crossing edges through `groups.input`/`groups.output`.
@@ -638,12 +648,8 @@ pub fn grouped_nodes(graph: &NodeGraph, nodes: &[String], group_id: &str) -> Opt
         ..NodeGraph::default()
     };
 
-    let mut left = 0.0_f64;
-    let mut right = 0.0_f64;
-    let mut top = 0.0_f64;
     let mut sum_x = 0.0;
     let mut sum_y = 0.0;
-    let mut first = true;
     for n in &graph.nodes {
         if !chosen.contains(n.id.as_str()) {
             outer.nodes.push(n.clone());
@@ -651,28 +657,11 @@ pub fn grouped_nodes(graph: &NodeGraph, nodes: &[String], group_id: &str) -> Opt
         }
         inner.nodes.push(n.clone());
         let (x, y) = n.at.unwrap_or((0.0, 0.0));
-        if first {
-            left = x;
-            right = x;
-            top = y;
-            first = false;
-        } else {
-            left = left.min(x);
-            right = right.max(x);
-            top = top.min(y);
-        }
         sum_x += x;
         sum_y += y;
     }
 
-    let in_id = free_node_id(&inner, "in");
-    let out_id = free_node_id(&inner, "out");
-    let mut in_node = GraphNode::new(&in_id, "groups.input");
-    let mut out_node = GraphNode::new(&out_id, "groups.output");
-    in_node.fields = json!({"ports": []});
-    out_node.fields = json!({"ports": []});
-    in_node.at = Some((left - COLUMN, top));
-    out_node.at = Some((right + COLUMN, top));
+    let (mut in_node, mut out_node) = group_ends(&inner);
 
     let type_of = |output: &GraphEnd| -> PortType {
         node_of(graph, &output.node)
@@ -711,7 +700,7 @@ pub fn grouped_nodes(graph: &NodeGraph, nodes: &[String], group_id: &str) -> Opt
                 created
             };
             inner.wires.push(GraphWire::new(
-                GraphEnd::new(&in_id, port_name),
+                GraphEnd::new(&in_node.id, port_name),
                 w.to.clone(),
             ));
         } else if from_in {
@@ -722,7 +711,7 @@ pub fn grouped_nodes(graph: &NodeGraph, nodes: &[String], group_id: &str) -> Opt
                 let created = add_port(&mut out_node, &w.from, &w.from.port);
                 inner.wires.push(GraphWire::new(
                     w.from.clone(),
-                    GraphEnd::new(&out_id, &created),
+                    GraphEnd::new(&out_node.id, &created),
                 ));
                 output_for.insert(key, created.clone());
                 created
@@ -759,29 +748,7 @@ pub fn with_snippet(
         return None;
     }
     let mut inner = laid_out_graph(snippet.clone());
-    let mut left = 0.0_f64;
-    let mut right = 0.0_f64;
-    let mut top = 0.0_f64;
-    let mut first = true;
-    for n in &inner.nodes {
-        let (x, y) = n.at.unwrap_or((0.0, 0.0));
-        if first {
-            left = x;
-            right = x;
-            top = y;
-            first = false;
-        } else {
-            left = left.min(x);
-            right = right.max(x);
-            top = top.min(y);
-        }
-    }
-    let mut in_node = GraphNode::new(free_node_id(&inner, "in"), "groups.input");
-    let mut out_node = GraphNode::new(free_node_id(&inner, "out"), "groups.output");
-    in_node.fields = json!({"ports": []});
-    out_node.fields = json!({"ports": []});
-    in_node.at = Some((left - COLUMN, top));
-    out_node.at = Some((right + COLUMN, top));
+    let (in_node, out_node) = group_ends(&inner);
     inner.nodes.push(in_node);
     inner.nodes.push(out_node);
 

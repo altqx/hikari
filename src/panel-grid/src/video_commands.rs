@@ -1,13 +1,12 @@
 use std::collections::HashSet;
 
 use gpui::App;
-use hikari_document::{DraftChange, Selection};
+use hikari_document::DraftChange;
 use hikari_settings::ids;
 use hikari_shell::{CommandError, MediaSessionHandle, SettingsHandle};
 use hikari_subtitle::{DocumentTime, Line, LineId, TimeField};
 use hikari_video::timing::{
-    AudioLineSpan, KeyframeSnapContext, legacy_keyframe_snap, line_at_video_time,
-    lines_shown_on_video,
+    AudioLineSpan, KeyframeSnapContext, legacy_keyframe_snap, lines_shown_on_video,
 };
 use serde_json::{Value, json};
 
@@ -33,27 +32,6 @@ fn inactive_lines_mode(cx: &App) -> i32 {
         .read(cx)
         .integer(ids::AUDIO_INACTIVE_LINES_DISPLAY_MODE, active_window(cx));
     i32::try_from(mode).unwrap_or(0)
-}
-
-pub(crate) fn video_duration_ms(cx: &App) -> Option<i64> {
-    let media = cx.try_global::<MediaSessionHandle>()?.0.read(cx);
-    media.timeline().video().map(|video| video.duration_ms)
-}
-
-pub(crate) fn select_line_from_video(
-    shown: impl Fn(LineId) -> bool,
-    cx: &mut App,
-) -> Result<Value, CommandError> {
-    let session = require_session(cx)?;
-    let Some(duration) = video_duration_ms(cx) else {
-        return answer(false);
-    };
-    let duration = i32::try_from(duration).unwrap_or(i32::MAX);
-    let tell = position(cx);
-    let Some(line) = line_at_video_time(session.read(cx).document(), shown, tell, duration) else {
-        return answer(false);
-    };
-    answer(session.update(cx, |s, cx| s.set_selection(Selection::single(line), cx)))
 }
 
 pub(crate) fn select_visible_lines(

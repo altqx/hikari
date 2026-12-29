@@ -33,14 +33,6 @@ hikari-visual-tools = { path = "../visual-tools" }
 image = { workspace = true, features = ["png"] }
 serde_json.workspace = true
 
-[[test]]
-name = "split_render"
-required-features = ["vcpkg"]
-
-[[test]]
-name = "typeset_tools"
-required-features = ["vcpkg"]
-
 [[bench]]
 name = "subtitle_overlay_perf"
 harness = false

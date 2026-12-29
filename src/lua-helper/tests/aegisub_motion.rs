@@ -1,24 +1,26 @@
 #![forbid(unsafe_code)]
 
 mod common;
+#[path = "../../motion-data/tests/golden_text/mod.rs"]
+mod golden_text;
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use common::{RunRecord, TempDir, autoload_dir, helper_path, include_dir, repo_root};
+use common::{
+    FixtureVideo, TempDir, autoload_dir, dialog_value, helper_path, include_dir,
+    make_automation_dir, record_events, repo_root, wait_until,
+};
+use golden_text::{canonical_tags, sorted_json};
 use hikari_ass::load_ass;
 use hikari_automation::{
-    AegisubFrameTimes, AutomationPathContext, AutomationServiceRouter, ClipboardPort,
-    LuaScriptHost, MacroMediaPort, ProjectProperties, RunOutcome, ScriptHostEvent, ScriptHostState,
-    VideoFrame, VideoSize, apply_macro_result, snapshot_for_macro,
+    AutomationPathContext, AutomationServiceRouter, ClipboardPort, LuaScriptHost, RunOutcome,
+    ScriptHostState, apply_macro_result, snapshot_for_macro,
 };
 use hikari_document::{DocumentSession, Selection};
-use hikari_lua_protocol::{
-    DialogRequest, DialogResult, DialogValue, DialogValueType, MacroSnapshot, dialog_value_type,
-    initial_dialog_result,
-};
+use hikari_lua_protocol::{DialogRequest, DialogResult, MacroSnapshot, initial_dialog_result};
 use hikari_motion_data::{FrameTimes, MotionOptions, apply_motion, parse, revert_motion};
 use hikari_subtitle::LineId;
 use serde_json::{Map, Value as JsonValue, json};
@@ -39,69 +41,6 @@ fn amo_script_path() -> PathBuf {
 
 fn read_file(path: &Path) -> String {
     fs::read_to_string(path).unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()))
-}
-
-fn canonical_tags(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut i = 0;
-    while i < text.len() {
-        let rest = &text[i..];
-        if !rest.starts_with('{') {
-            if let Some(ch) = rest.chars().next() {
-                out.push(ch);
-                i += ch.len_utf8();
-            }
-            continue;
-        }
-        let Some(rel_close) = rest.find('}') else {
-            out.push_str(rest);
-            break;
-        };
-        let close = i + rel_close;
-        let block = &text[i + 1..close];
-        let mut tags: Vec<String> = Vec::new();
-        let mut depth = 0i32;
-        for c in block.chars() {
-            if c == '\\' && depth == 0 {
-                tags.push(String::new());
-            }
-            if tags.is_empty() {
-                tags.push(String::new());
-            }
-            if let Some(last) = tags.last_mut() {
-                last.push(c);
-            }
-            if c == '(' {
-                depth += 1;
-            } else if c == ')' && depth > 0 {
-                depth -= 1;
-            }
-        }
-        tags.sort();
-        out.push('{');
-        for t in tags {
-            out.push_str(&t);
-        }
-        out.push('}');
-        i = close + 1;
-    }
-    out
-}
-
-fn sorted_json(value: &JsonValue) -> JsonValue {
-    match value {
-        JsonValue::Array(arr) => JsonValue::Array(arr.iter().map(sorted_json).collect()),
-        JsonValue::Object(obj) => {
-            let mut keys: Vec<&String> = obj.keys().collect();
-            keys.sort();
-            let mut out = Map::new();
-            for k in keys {
-                out.insert(k.clone(), sorted_json(&obj[k]));
-            }
-            JsonValue::Object(out)
-        }
-        other => other.clone(),
-    }
 }
 
 fn normalized_stage_message(message: &str) -> String {
@@ -139,65 +78,8 @@ impl ClipboardPort for NoClipboard {
     }
 }
 
-struct CorpusVideo {
-    starts: Vec<i64>,
-}
-
-impl CorpusVideo {
-    fn new() -> Self {
-        Self {
-            starts: (0..2398).map(|i| i * 1001 / 24).collect(),
-        }
-    }
-
-    fn motion_frame_times(&self) -> FrameTimes {
-        FrameTimes::from_frame_starts(self.starts.clone()).expect("valid motion frame times")
-    }
-}
-
-impl MacroMediaPort for CorpusVideo {
-    fn frame_times(&self) -> Option<AegisubFrameTimes> {
-        AegisubFrameTimes::from_frame_starts(self.starts.clone())
-    }
-
-    fn video_size(&self) -> Option<VideoSize> {
-        Some(VideoSize {
-            width: 1920,
-            height: 1080,
-            ar_x: 16,
-            ar_y: 9,
-        })
-    }
-
-    fn keyframes(&self) -> Option<Vec<i64>> {
-        Some(Vec::new())
-    }
-
-    fn frame(
-        &mut self,
-        _frame: i64,
-        _with_subtitles: bool,
-        reply: Box<dyn FnOnce(Option<VideoFrame>)>,
-    ) {
-        reply(None);
-    }
-
-    fn audio_selection(&self) -> Option<(i64, i64)> {
-        None
-    }
-
-    fn project(&self) -> Option<ProjectProperties> {
-        Some(ProjectProperties {
-            video_frame_shown: 104,
-            audio_file: String::new(),
-            video_file: String::new(),
-            ..ProjectProperties::default()
-        })
-    }
-
-    fn file_name(&self) -> Option<String> {
-        None
-    }
+fn corpus_video() -> FixtureVideo {
+    FixtureVideo::new(Vec::new(), 104)
 }
 
 fn extra_value(key: &str, value: &str) -> JsonValue {
@@ -265,20 +147,8 @@ fn answer_dialog(request: &DialogRequest, entry: &JsonValue) -> DialogResult {
         } else {
             raw
         };
-        match dialog_value_type(&ctrl.kind) {
-            DialogValueType::Text => {
-                result.values[i] = DialogValue::Text(v.as_str().unwrap_or("").to_owned());
-            }
-            DialogValueType::Integer => {
-                result.values[i] = DialogValue::Integer(v.as_i64().unwrap_or(0) as i32);
-            }
-            DialogValueType::Number => {
-                result.values[i] = DialogValue::Number(v.as_f64().unwrap_or(0.0));
-            }
-            DialogValueType::Boolean => {
-                result.values[i] = DialogValue::Boolean(v.as_bool().unwrap_or(false));
-            }
-            DialogValueType::None => {}
+        if let Some(value) = dialog_value(&ctrl.kind, v) {
+            result.values[i] = value;
         }
     }
     result
@@ -287,17 +157,6 @@ fn answer_dialog(request: &DialogRequest, entry: &JsonValue) -> DialogResult {
 fn corpus_session(name: &str) -> DocumentSession {
     let data = fs::read(corpus_dir().join(name)).expect("read corpus ass");
     DocumentSession::from_loaded(load_ass(&data))
-}
-
-fn wait_for<F: Fn() -> bool>(cond: F, timeout: Duration) -> bool {
-    let deadline = std::time::Instant::now() + timeout;
-    while !cond() {
-        if std::time::Instant::now() >= deadline {
-            return false;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    true
 }
 
 fn select_rows(session: &mut DocumentSession, rows: &JsonValue) {
@@ -329,7 +188,6 @@ struct MotionHarness {
     work: TempDir,
     automation: PathBuf,
     runs: usize,
-    video: CorpusVideo,
 }
 
 impl MotionHarness {
@@ -340,20 +198,11 @@ impl MotionHarness {
             work,
             automation,
             runs: 0,
-            video: CorpusVideo::new(),
         }
     }
 
     fn fresh_automation_folder(&mut self, name: &str) {
-        self.automation = self.work.join(&format!("{name}/Automation"));
-        for sub in ["log", "autosave", "temp", "config"] {
-            fs::create_dir_all(self.automation.join(sub)).expect("create automation subdir");
-        }
-        fs::write(
-            self.automation.join("config/l0.DependencyControl.json"),
-            r#"{"config": {"updaterEnabled": false}}"#,
-        )
-        .expect("write depctrl config");
+        self.automation = make_automation_dir(&self.work.join(name));
     }
 
     fn run_macro(
@@ -376,7 +225,7 @@ impl MotionHarness {
         };
         host.set_service_handler(Some(Arc::new(move |req, reply| {
             let mut clipboard = NoClipboard;
-            let mut video = CorpusVideo::new();
+            let mut video = corpus_video();
             let paths_clone = paths.clone();
             let mut router = AutomationServiceRouter::new();
             router.set_clipboard(Some(&mut clipboard));
@@ -384,19 +233,7 @@ impl MotionHarness {
             router.set_path_context(move || paths_clone.clone());
             router.handle(&req, reply);
         })));
-        let rec = Arc::new(Mutex::new(RunRecord::default()));
-        let rec_cb = Arc::clone(&rec);
-        host.set_listener(Arc::new(move |ev| {
-            let mut r = rec_cb.lock().unwrap_or_else(|e| e.into_inner());
-            match ev {
-                ScriptHostEvent::Logged { text, .. } => r.log.push(text),
-                ScriptHostEvent::Finished { outcome, message } => {
-                    r.outcome = Some(outcome);
-                    r.message = message;
-                }
-                _ => {}
-            }
-        }));
+        let rec = record_events(&host);
         host.load();
         assert_eq!(
             host.wait_loaded(TIMEOUT),
@@ -441,14 +278,11 @@ impl MotionHarness {
         session.set_read_only(true);
         assert!(host.run(index as i32, &snapshot, false), "host.run failed");
         assert!(
-            wait_for(
-                || rec
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .outcome
-                    .is_some(),
-                TIMEOUT
-            ),
+            wait_until(TIMEOUT, || rec
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .outcome
+                .is_some()),
             "macro {macro_name} did not finish"
         );
         session.set_read_only(false);
@@ -569,7 +403,8 @@ fn either_revert_undoes_either_apply() {
     let track = parse(&fs::read(corpus_dir().join("main.txt")).expect("read main.txt"))
         .expect("parse main.txt");
     let mut harness = MotionHarness::new("motion-revert");
-    let frame_times = harness.video.motion_frame_times();
+    let frame_times =
+        FrameTimes::from_frame_starts(corpus_video().starts).expect("valid motion frame times");
     let mut checked = 0;
     for spec in corpus["cases"].as_array().expect("cases") {
         let name = spec["name"].as_str().expect("case name");

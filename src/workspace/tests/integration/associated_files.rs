@@ -1,3 +1,4 @@
+use crate::common::TempDir;
 use hikari_ass::load_ass;
 use hikari_subtitle::{Document, SharedLine};
 use hikari_workspace::{
@@ -6,44 +7,6 @@ use hikari_workspace::{
 };
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
-
-static SEQ: AtomicU64 = AtomicU64::new(0);
-
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(tag: &str) -> Self {
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!(
-            "hikari-assoc-{tag}-{}-{stamp}-{seq}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-
-    fn touch(&self, name: &str) -> PathBuf {
-        let path = self.0.join(name);
-        std::fs::write(&path, b"x").unwrap();
-        path
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 fn parse(text: &str) -> Document<SharedLine> {
     Document::new(load_ass(text.as_bytes()).document)

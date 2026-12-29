@@ -1,12 +1,14 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-use gpui::{App, SharedString};
-use hikari_i18n::FluentArgs;
-use hikari_shell::I18nHandle;
+use gpui::App;
+pub use hikari_shell::tr as translate;
+use hikari_shell::{I18nHandle, tr_args};
 use hikari_visual_tools::{
     Family, GradientRefusal, LineWarning, ToolNotice, ToolOption, rail_order,
 };
+
+use crate::motion_window::tr;
 
 pub const fn family_short_ftl(family: Family) -> &'static str {
     match family {
@@ -65,34 +67,9 @@ pub const fn family_hint_ftl(family: Family) -> &'static str {
     }
 }
 
-pub fn translate(cx: &App, ftl_id: &'static str) -> SharedString {
-    if let Some(i18n) = cx.try_global::<I18nHandle>() {
-        SharedString::from(i18n.0.read(cx).get(ftl_id).into_owned())
-    } else {
-        SharedString::from(ftl_id)
-    }
-}
-
 /// Translates a Fluent message ID with a single numeric `$count` argument.
 pub fn translate_count(cx: &App, ftl_id: &'static str, count: usize) -> String {
-    if let Some(i18n) = cx.try_global::<I18nHandle>() {
-        let mut args = FluentArgs::new();
-        args.set("count", count as i64);
-        i18n.0.read(cx).format(ftl_id, &args)
-    } else {
-        ftl_id.to_owned()
-    }
-}
-
-fn translate_texts(cx: &App, ftl_id: &'static str, texts: &[(&'static str, &str)]) -> String {
-    let Some(i18n) = cx.try_global::<I18nHandle>() else {
-        return ftl_id.to_owned();
-    };
-    let mut args = FluentArgs::new();
-    for &(name, text) in texts {
-        args.set(name, text);
-    }
-    i18n.0.read(cx).format(ftl_id, &args)
+    tr_args(cx, ftl_id, &[("count", count as i64)])
 }
 
 /// Translates a semantic option `tooltip_key` from `hikari-visual-tools` via `hikari-i18n`.
@@ -218,15 +195,17 @@ pub fn notice_text(notice: &ToolNotice, cx: &App) -> String {
         ToolNotice::CannotReadClipRectangle => {
             translate(cx, "visual-tools-cannot-read-clip-rectangle-values").to_string()
         }
-        ToolNotice::CannotMeasureText(text) => translate_texts(
+        ToolNotice::CannotMeasureText(text) => tr(
             cx,
             "visual-tools-cannot-measure-text",
-            &[("text", text.as_str())],
+            None,
+            &[("text", text.clone())],
         ),
-        ToolNotice::CannotAssignStyleTag { tag, value } => translate_texts(
+        ToolNotice::CannotAssignStyleTag { tag, value } => tr(
             cx,
             "visual-tools-cannot-assign-style-to-tag",
-            &[("tag", tag.as_str()), ("value", value.as_str())],
+            None,
+            &[("tag", tag.clone()), ("value", value.clone())],
         ),
         ToolNotice::GradientProblem(p) => {
             translate(cx, hikari_visual_tools::gradient_problem_id(*p)).to_string()

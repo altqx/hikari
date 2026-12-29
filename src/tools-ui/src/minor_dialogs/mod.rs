@@ -10,19 +10,20 @@ mod set_new_fps;
 mod split_every;
 mod text_import;
 
-use gpui::{App, BorrowAppContext as _, Entity, Window};
+use gpui::{App, BorrowAppContext as _, Entity};
 use hikari_document::{DocumentId, DocumentSession};
 use hikari_grid_core::LegacyTimebase;
-use hikari_settings::{SettingValue, WindowId};
+use hikari_settings::WindowId;
 use hikari_shell::{
     CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, DocumentSessionEntity,
-    HotkeyWindow, MediaSessionHandle, SettingsHandle, WorkspaceHandle, command_window,
-    inline_bar_order, register_inline_bar_source, register_unapplied_work,
+    HotkeyWindow, MediaSessionHandle, SettingsHandle, WorkspaceHandle, inline_bar_order,
+    register_inline_bar_source, register_unapplied_work, require_command_window,
 };
 use serde_json::{Value, json};
 
 pub use lyrics_import::lyrics_problem_text;
 pub use mkv_import::{MediaHelperPath, begin_mkv_import};
+pub(crate) use text_import::choose_file;
 
 pub const SPLIT_EVERY_COMMAND_ID: &str = "GRID_SPLIT_EVERY_N";
 pub const LINE_SPEAKER_COMMAND_ID: &str = "grid.line_speaker";
@@ -60,31 +61,9 @@ pub(crate) fn setting_text(id: &str, shell: WindowId, cx: &App) -> String {
         .unwrap_or_default()
 }
 
-pub(crate) fn set_setting_text(id: &str, value: String, cx: &mut App) {
-    let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) else {
-        return;
-    };
-    settings.update(cx, |store, cx| {
-        let _ = store.set(id, SettingValue::Text(value), cx);
-    });
-}
-
 pub(crate) fn video_timebase(cx: &App) -> Option<LegacyTimebase> {
     let media = cx.try_global::<MediaSessionHandle>()?.0.read(cx);
-    let tl = media.timeline();
-    let count = tl.timecodes().frame_count();
-    if count <= 0 {
-        return None;
-    }
-    let (start, end) = tl.frame_bounds_ms(0)?;
-    if end <= start {
-        return None;
-    }
-    let fps = 1000.0 / (end - start) as f64;
-    let pts = (0..count)
-        .map(|f| tl.ms_at_frame(f).unwrap_or(0) as i32)
-        .collect();
-    Some(LegacyTimebase::new(pts, fps))
+    LegacyTimebase::from_frame_starts(media.timeline().timecodes())
 }
 
 fn active_shell(cx: &App) -> Option<WindowId> {
@@ -120,11 +99,6 @@ fn require_line_details(cx: &App) -> CommandAvailability {
     } else {
         CommandAvailability::Hidden
     }
-}
-
-fn opening_window(window: Option<&Window>, cx: &mut App) -> Result<WindowId, CommandError> {
-    command_window(window, cx)
-        .ok_or_else(|| CommandError::Execution("the command came from no shell window".into()))
 }
 
 /// Registers the command handlers that open the minor editing dialogs.
@@ -182,11 +156,8 @@ pub fn register_minor_dialogs(cx: &mut App) {
     ];
     cx.update_global::<CommandRegistry, _>(|reg, _| {
         for (id, open, availability) in openers {
-            if reg.descriptor(id).is_none() {
-                reg.register(CommandDescriptor::custom(id, HotkeyWindow::Global));
-            }
             reg.register_handler(id, move |_args: &Value, window, cx| {
-                open(opening_window(window.as_deref(), cx)?, cx);
+                open(require_command_window(window.as_deref(), cx)?, cx);
                 Ok::<_, CommandError>(json!({ "dialog": id }))
             });
             reg.set_availability(id, availability);
@@ -207,7 +178,7 @@ pub fn register_minor_dialogs(cx: &mut App) {
         ];
         for (id, (open_path, pick)) in importers {
             reg.register_handler(id, move |args: &Value, window, cx| {
-                let shell = opening_window(window.as_deref(), cx)?;
+                let shell = require_command_window(window.as_deref(), cx)?;
                 match args.get("file").and_then(Value::as_str) {
                     Some(file) if !file.is_empty() => open_path(file.into(), shell, cx),
                     _ => pick(shell, cx),
@@ -216,7 +187,7 @@ pub fn register_minor_dialogs(cx: &mut App) {
             });
         }
         reg.register_handler(SUBS_FROM_MKV_COMMAND_ID, |args: &Value, window, cx| {
-            let shell = opening_window(window.as_deref(), cx)?;
+            let shell = require_command_window(window.as_deref(), cx)?;
             mkv_import::begin(args, shell, cx);
             Ok(json!({ "dialog": SUBS_FROM_MKV_COMMAND_ID }))
         });

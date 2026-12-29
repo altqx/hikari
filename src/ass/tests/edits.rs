@@ -299,13 +299,7 @@ fn the_document_matches_the_edit_goldens() {
 
 #[test]
 fn an_undo_step_shares_the_records_it_did_not_change() {
-    let mut script = String::from("[Script Info]\nScriptType: v4.00+\n\n[Events]\n");
-    for i in 0..5_000 {
-        script.push_str(&format!(
-            "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Line {i}\n"
-        ));
-    }
-    let before = Document::new(load_ass(script.as_bytes()).document);
+    let before = generated(5_000);
     let mut after = before.clone();
     let id = after
         .lines()

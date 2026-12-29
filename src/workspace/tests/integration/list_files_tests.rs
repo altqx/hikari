@@ -1,3 +1,5 @@
+use crate::common::TempDir;
+use hikari_settings::files::parse_toml_document;
 use hikari_settings::{Defaults, FileProblem, FileStore, FolderLock, ids};
 use hikari_workspace::list_files::{
     ConvertFn, FONT_CATALOGS_FORMAT, FontCatalogItem, ListFile, ListFormat, ListReport, ListWrite,
@@ -6,10 +8,10 @@ use hikari_workspace::list_files::{
     read_legacy_shapes, read_legacy_tags, shapes_from_toml, shapes_to_toml, tags_from_toml,
     tags_to_toml,
 };
-use hikari_workspace::toml_file::{format_toml_file, parse_toml_file};
+use hikari_workspace::toml_file::format_toml_file;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -37,40 +39,6 @@ Napisy={\r\n\
 Ąęść={\r\n\
 \tComic Sans MS\r\n\
 }\r\n";
-
-struct TempDir {
-    root: PathBuf,
-}
-
-impl TempDir {
-    fn new(name: &str) -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        let root = std::env::temp_dir().join(format!(
-            "hikari-list-files-{name}-{}-{id}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).expect("create temp dir");
-        Self { root }
-    }
-
-    fn at(&self, rel: &str) -> PathBuf {
-        self.root.join(rel)
-    }
-
-    fn write(&self, rel: &str, bytes: impl AsRef<[u8]>) -> PathBuf {
-        let path = self.at(rel);
-        fs::write(&path, bytes).expect("write file");
-        path
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
-    }
-}
 
 #[derive(Clone, Copy)]
 enum Kind {
@@ -271,7 +239,7 @@ fn edits_round_trip_keeping_unknown_keys() {
         let items = file.read().expect("initial read");
 
         let path = dir.at(spec.file);
-        let mut table = parse_toml_file(&read_all(&path), ListFile::VERSION).unwrap();
+        let mut table = parse_toml_document(&read_all(&path), ListFile::VERSION).unwrap();
         table.insert(
             String::from("later"),
             toml::Value::String(String::from("kept")),
@@ -441,7 +409,7 @@ fn permissions_carry_over() {
 }
 
 fn lock_as_the_settings_store(dir: &TempDir) -> FolderLock {
-    FolderLock::try_lock(&dir.root)
+    FolderLock::try_lock(dir.path())
         .expect("lock file")
         .expect("lock")
 }
@@ -452,7 +420,7 @@ fn lists_save_after_the_settings_were_written() {
         let spec = spec_of(kind);
         let dir = TempDir::new("after_settings");
         dir.write(spec.legacy, spec.fixture);
-        let mut settings = FileStore::open(&dir.root, Defaults::default());
+        let mut settings = FileStore::open(dir.path(), Defaults::default());
         settings.set(ids::VIDEO_VOLUME, 41).expect("setting");
         assert!(settings.flush());
 

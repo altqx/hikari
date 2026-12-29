@@ -36,25 +36,9 @@ fn trim(s: &str) -> &str {
 }
 
 fn split_lines(text: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let bytes = text.as_bytes();
-    let mut start = 0;
-    for i in 0..bytes.len() {
-        if bytes[i] == b'\n' {
-            let mut end = i;
-            if end > start && bytes[end - 1] == b'\r' {
-                end -= 1;
-            }
-            out.push(&text[start..end]);
-            start = i + 1;
-        }
-    }
-    let mut end = bytes.len();
-    if end > start && bytes[end - 1] == b'\r' {
-        end -= 1;
-    }
-    out.push(&text[start..end]);
-    out
+    text.split('\n')
+        .map(|line| line.strip_suffix('\r').unwrap_or(line))
+        .collect()
 }
 
 fn unquote(value: &str) -> String {
@@ -71,13 +55,8 @@ fn unquote(value: &str) -> String {
 }
 
 fn parse_block(style: &str, continued: &[&str]) -> String {
-    let mut joined = String::new();
-    for (i, line) in continued.iter().enumerate() {
-        if i > 0 {
-            joined.push('\n');
-        }
-        joined.push_str(trim(line));
-    }
+    let trimmed: Vec<&str> = continued.iter().map(|line| trim(line)).collect();
+    let joined = trimmed.join("\n");
     let kept = trim(&joined);
     if style.starts_with('|') {
         return kept.to_owned();
@@ -140,20 +119,11 @@ fn is_block_style(v: &str) -> bool {
 }
 
 fn collapse_ws(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut gap = false;
-    for ch in s.chars() {
-        if is_js_space(ch) {
-            gap = true;
-            continue;
-        }
-        if gap && !out.is_empty() {
-            out.push(' ');
-        }
-        gap = false;
-        out.push(ch);
-    }
-    out
+    let words: Vec<&str> = s
+        .split(is_js_space)
+        .filter(|word| !word.is_empty())
+        .collect();
+    words.join(" ")
 }
 
 fn first_code_points(s: &str, count: usize) -> String {
@@ -193,14 +163,7 @@ pub fn parse_skill(raw: &str) -> Option<SkillText> {
         i += 1;
     }
 
-    let mut body = String::new();
-    for (idx, line) in all[end + 1..].iter().enumerate() {
-        if idx > 0 {
-            body.push('\n');
-        }
-        body.push_str(line);
-    }
-    out.body = trim(&body).to_owned();
+    out.body = trim(&all[end + 1..].join("\n")).to_owned();
     Some(out)
 }
 

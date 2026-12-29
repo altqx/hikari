@@ -1,24 +1,12 @@
 use crate::folders::{BehindDrive, folder_holding, script_in_folder};
 use crate::registry::is_builtin_script;
 use hikari_lua_protocol::ScriptGuard;
-use sha2::{Digest, Sha256};
+pub use hikari_settings::user_folder::sha256_hex_bytes as content_sha256;
+use hikari_settings::user_folder::sha256_hex_file;
 use std::collections::BTreeSet;
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 const WINDOWS: bool = cfg!(windows);
-
-pub fn content_sha256(bytes: &[u8]) -> String {
-    let mut hex = String::with_capacity(64);
-    for b in Sha256::digest(bytes) {
-        let _ = write!(hex, "{b:02x}");
-    }
-    hex
-}
-
-fn file_sha256(path: &str) -> Option<String> {
-    std::fs::read(path).ok().map(|bytes| content_sha256(&bytes))
-}
 
 fn in_free_folder(guard: &ScriptGuard, path: &str) -> bool {
     guard
@@ -123,7 +111,7 @@ impl ScriptApprovals {
         {
             return LoadPermission::Free;
         }
-        let Some(sha256) = file_sha256(script) else {
+        let Some(sha256) = sha256_hex_file(Path::new(script)) else {
             return LoadPermission::Refused;
         };
         let once = self.once.as_ref();
@@ -159,7 +147,7 @@ impl ScriptApprovals {
             .filter_map(|path| {
                 Some(AskedFile {
                     path: path.clone(),
-                    sha256: file_sha256(path)?,
+                    sha256: sha256_hex_file(Path::new(path))?,
                 })
             })
             .collect()
@@ -168,7 +156,7 @@ impl ScriptApprovals {
     pub fn pick(&mut self, script: &str) {
         self.picked.insert(script.to_owned());
         if self.in_project(script)
-            && let Some(sha256) = file_sha256(script)
+            && let Some(sha256) = sha256_hex_file(Path::new(script))
         {
             self.session.insert(sha256);
         }

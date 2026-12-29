@@ -1,12 +1,14 @@
 #![forbid(unsafe_code)]
 
 mod bridge;
+mod include_path;
 
 pub use bridge::{
     HssDocumentSubtitleExt, KaraokeBlockSubtitleExt, KaraokeSourcesSubtitleExt,
     LineBlockSubtitleExt, TemplateBlockSubtitleExt, ass_event_to_line,
     generated_ass_line_from_line, line_to_ass_event, section_body,
 };
+pub use include_path::resolve_include_path;
 pub use libhss::{
     AssBlock, AssExtraDataEntry, AttachmentKind, BlockField, BlockKey, BlockMeta, CURRENT_ENGINE,
     CURRENT_VERSION, ChangeBlock, ChangePlace, Changed, ChapterBlock, ChapterParent,

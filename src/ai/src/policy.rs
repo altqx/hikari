@@ -1,5 +1,5 @@
 use crate::command_arguments::command_arguments_risk;
-use hikari_hotkeys::{changes_repository, reaches_git_server};
+use hikari_hotkeys::{changes_repository, is_plugin_command, reaches_git_server};
 use hikari_settings::find_setting;
 use hikari_settings::migrations::RENAMED_SETTINGS;
 use serde_json::{Value, json};
@@ -7,7 +7,6 @@ use std::fmt::Write as _;
 
 pub const MCP_CALL_OPERATION: &str = "mcp.call";
 pub const PLUGIN_TOOL_OPERATION: &str = "plugin.tool";
-pub const PLUGIN_COMMAND_PREFIX: &str = "plugin.";
 
 const JUDGE_ACTION_CHARS: usize = 8000;
 const JUDGE_MESSAGES_CHARS: usize = 8000;
@@ -257,10 +256,6 @@ pub const VIEW_WRITES: &[&str] = &[
     "status_items.set",
 ];
 
-pub fn is_plugin_command(name: &str) -> bool {
-    name.starts_with(PLUGIN_COMMAND_PREFIX)
-}
-
 pub(crate) fn string_at<'a>(object: &'a Value, key: &str) -> &'a str {
     object.get(key).and_then(Value::as_str).unwrap_or("")
 }
@@ -269,11 +264,7 @@ pub(crate) fn clipped(text: &str, limit: usize) -> String {
     if text.len() <= limit {
         return text.to_owned();
     }
-    let mut cut = limit;
-    while cut > 0 && !text.is_char_boundary(cut) {
-        cut -= 1;
-    }
-    format!("{}…", &text[..cut])
+    format!("{}…", &text[..text.floor_char_boundary(limit)])
 }
 
 fn clean_path(path: &str) -> String {

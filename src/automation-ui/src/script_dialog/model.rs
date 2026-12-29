@@ -1,5 +1,4 @@
 use std::cell::RefCell;
-use std::ops::Range;
 
 use gpui::App;
 pub use hikari_automation::DialogReply;
@@ -9,7 +8,7 @@ use hikari_lua_protocol::{
     initial_dialog_result,
 };
 use hikari_settings::{ClashChoice, Tier, TieredName};
-use unicode_segmentation::UnicodeSegmentation as _;
+use hikari_shell::parse_mnemonic;
 
 use crate::colour::{
     ScriptColour, format_colour_field, format_legacy_colour, parse_colour_input,
@@ -27,7 +26,7 @@ thread_local! {
     static ACTIVE_I18N: RefCell<Option<I18n>> = const { RefCell::new(None) };
 }
 
-fn with_i18n<R>(f: impl FnOnce(&I18n) -> R) -> R {
+pub(crate) fn with_i18n<R>(f: impl FnOnce(&I18n) -> R) -> R {
     ACTIVE_I18N.with(|cell| {
         let mut guard = cell.borrow_mut();
         let i18n = guard.get_or_insert_with(I18n::bundled);
@@ -107,50 +106,6 @@ pub fn is_growing_kind(kind: &str) -> bool {
             | "color"
             | "coloralpha"
     )
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ParsedMnemonicLabel {
-    pub plain: String,
-    pub mnemonic: Option<char>,
-    pub mnemonic_range: Option<Range<usize>>,
-}
-
-/// Parses an Aegisub `&` mnemonic label where `&&` is a literal `&`.
-pub fn parse_mnemonic_label(raw: &str) -> ParsedMnemonicLabel {
-    let mut plain = String::with_capacity(raw.len());
-    let mut mnemonic = None;
-    let mut mnemonic_start = None;
-    let mut chars = raw.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if ch == '&'
-            && let Some(&next) = chars.peek()
-        {
-            chars.next();
-            if next == '&' {
-                plain.push('&');
-            } else {
-                if mnemonic.is_none() {
-                    mnemonic = next.to_lowercase().next();
-                    mnemonic_start = Some(plain.len());
-                }
-                plain.push(next);
-            }
-        } else {
-            plain.push(ch);
-        }
-    }
-    let mnemonic_range = mnemonic_start.and_then(|start| {
-        plain
-            .grapheme_indices(true)
-            .find(|&(idx, cluster)| idx <= start && start < idx + cluster.len())
-            .map(|(idx, cluster)| idx..idx + cluster.len())
-    });
-    ParsedMnemonicLabel {
-        plain,
-        mnemonic,
-        mnemonic_range,
-    }
 }
 
 /// `value` as JavaScript's `String(value)` wrote it, which is how qt-final showed numbers.
@@ -721,14 +676,14 @@ impl ScriptDialogController {
             .filter(|c| c.kind == "label" && c.y == spec.y && c.x + c.width <= spec.x)
             .rev()
             .max_by_key(|c| c.x)
-            .map(|c| parse_mnemonic_label(&c.label).plain)
+            .map(|c| parse_mnemonic(&c.label).text)
             .unwrap_or_default();
         let label = label.trim();
         let label = label.strip_suffix(':').unwrap_or(label);
         if !label.is_empty() {
             label.to_owned()
         } else if spec.kind == "checkbox" {
-            parse_mnemonic_label(&spec.label).plain
+            parse_mnemonic(&spec.label).text.into_owned()
         } else {
             spec.name.clone()
         }
@@ -740,7 +695,7 @@ impl ScriptDialogController {
             let spec = &self.controls[index].spec;
             if !matches!(spec.kind.as_str(), "label" | "checkbox")
                 || letter.is_none()
-                || parse_mnemonic_label(&spec.label).mnemonic != letter
+                || parse_mnemonic(&spec.label).mnemonic != letter
             {
                 continue;
             }
@@ -754,7 +709,7 @@ impl ScriptDialogController {
         }
         self.buttons
             .iter()
-            .position(|label| parse_mnemonic_label(label).mnemonic == letter)
+            .position(|label| parse_mnemonic(label).mnemonic == letter)
             .filter(|_| letter.is_some())
             .map(MnemonicTarget::Press)
     }
@@ -1015,41 +970,5 @@ mod tests {
         assert_eq!(dialog.mnemonic_target('g'), Some(MnemonicTarget::Press(0)));
         assert_eq!(dialog.mnemonic_target('d'), None);
         assert_eq!(dialog.name_for(0), "R&D Name");
-    }
-
-    #[test]
-    fn mnemonic_label_range_spans_full_grapheme_cluster() {
-        let cases = [
-            ("&บันทึก", "บันทึก", Some('บ'), Some("บั")),
-            ("บันทึก&ทั้งหมด", "บันทึกทั้งหมด", Some('ท'), Some("ทั้")),
-            ("&ส่งออกเป็น…", "ส่งออกเป็น…", Some('ส'), Some("ส่")),
-            ("&ปิดแท็บ", "ปิดแท็บ", Some('ป'), Some("ปิ")),
-            ("ปิดหน้า&ต่าง", "ปิดหน้าต่าง", Some('ต'), Some("ต่")),
-            ("&คำ", "คำ", Some('ค'), Some("คำ")),
-            ("บ&ันทึก", "บันทึก", Some('\u{0E31}'), Some("บั")),
-            ("&திருத்து", "திருத்து", Some('த'), Some("தி")),
-            ("&தமிழ்", "தமிழ்", Some('த'), Some("த")),
-            (
-                "&e\u{0301}dit",
-                "e\u{0301}dit",
-                Some('e'),
-                Some("e\u{0301}"),
-            ),
-            ("Save &as…", "Save as…", Some('a'), Some("a")),
-            (
-                "Search && &Replace",
-                "Search & Replace",
-                Some('r'),
-                Some("R"),
-            ),
-            ("Trail&", "Trail&", None, None),
-        ];
-        for (raw, expected_plain, expected_key, expected_slice) in cases {
-            let parsed = parse_mnemonic_label(raw);
-            assert_eq!(parsed.plain, expected_plain, "raw={raw:?}");
-            assert_eq!(parsed.mnemonic, expected_key, "raw={raw:?}");
-            let slice = parsed.mnemonic_range.map(|range| &parsed.plain[range]);
-            assert_eq!(slice, expected_slice, "raw={raw:?}");
-        }
     }
 }

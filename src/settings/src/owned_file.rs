@@ -14,6 +14,16 @@ pub struct ParseFailure {
     pub message: String,
 }
 
+impl ParseFailure {
+    pub fn whole_file(message: impl Into<String>) -> Self {
+        Self {
+            line: 0,
+            column: 0,
+            message: message.into(),
+        }
+    }
+}
+
 /// A corrupt or unreadable owned file kept aside on disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileProblem {
@@ -64,32 +74,22 @@ pub fn line_column_at(text: &str, offset: usize) -> (usize, usize) {
 /// `None` when `1 <= version <= supported`, else the failure describing why the version is rejected.
 pub fn check_file_version(version: Option<i64>, supported: i64) -> Option<ParseFailure> {
     let Some(version) = version else {
-        return Some(ParseFailure {
-            line: 0,
-            column: 0,
-            message: String::from("It has no version number."),
-        });
+        return Some(ParseFailure::whole_file("It has no version number."));
     };
     if version < 1 {
-        return Some(ParseFailure {
-            line: 0,
-            column: 0,
-            message: format!("Its version {version} is not a version number."),
-        });
+        return Some(ParseFailure::whole_file(format!(
+            "Its version {version} is not a version number."
+        )));
     }
     if version > supported {
-        return Some(ParseFailure {
-            line: 0,
-            column: 0,
-            message: format!(
-                "It is version {version}, newer than this HikariSub reads ({supported})."
-            ),
-        });
+        return Some(ParseFailure::whole_file(format!(
+            "It is version {version}, newer than this HikariSub reads ({supported})."
+        )));
     }
     None
 }
 
-pub(crate) fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+pub fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     let mut name: OsString = path.as_os_str().to_os_string();
     name.push(suffix);
     PathBuf::from(name)
@@ -103,12 +103,6 @@ fn broken_name(path: &Path) -> PathBuf {
         n += 1;
     }
     candidate
-}
-
-fn is_symlink(path: &Path) -> bool {
-    fs::symlink_metadata(path)
-        .map(|m| m.file_type().is_symlink())
-        .unwrap_or(false)
 }
 
 fn read_bounded_utf8(path: &Path) -> io::Result<String> {
@@ -144,7 +138,7 @@ impl FolderLock {
             fs::create_dir_all(folder)?;
         }
         let path = folder.join(FOLDER_LOCK_NAME);
-        if is_symlink(&path) {
+        if path.is_symlink() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "lock path is a symlink",
@@ -156,7 +150,7 @@ impl FolderLock {
             .create(true)
             .truncate(false)
             .open(&path)?;
-        if is_symlink(&path) {
+        if path.is_symlink() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "lock path is a symlink",
@@ -217,7 +211,7 @@ pub fn write_file_atomically(
         fs::create_dir_all(parent)?;
     }
     let temporary = with_suffix(path, ".writing");
-    if is_symlink(path) || is_symlink(&temporary) {
+    if path.is_symlink() || temporary.is_symlink() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "refusing to write through symlink",
@@ -320,19 +314,11 @@ pub fn load_owned_file_in_place(
         };
     };
     let failure = if !meta.is_file() {
-        Some(ParseFailure {
-            line: 0,
-            column: 0,
-            message: String::from("It is not a regular file."),
-        })
+        Some(ParseFailure::whole_file("It is not a regular file."))
     } else {
         match read_bounded_utf8(path) {
             Ok(text) => parse(&text).err(),
-            Err(_) => Some(ParseFailure {
-                line: 0,
-                column: 0,
-                message: String::from("It could not be read."),
-            }),
+            Err(_) => Some(ParseFailure::whole_file("It could not be read.")),
         }
     };
     let Some(failure) = failure else {

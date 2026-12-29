@@ -67,36 +67,42 @@ mod tests {
 
     use gpui::{AppContext, Context};
     use hikari_ass::load_ass;
-    use hikari_audio_core::{
-        AudioMouse, AudioMouseButton, AudioMouseType, DisplayAudio, ram_audio_store,
-    };
+    use hikari_audio_core::{AudioMouse, AudioMouseButton, AudioMouseType, DisplayAudio};
     use hikari_document::{ChangeState, DocumentSession, LineId, Selection, SubtitleDocument};
     use hikari_shell::{ShownLines, install_shell_globals};
-    use hikari_test_support::{run_headless, viewport};
+    use hikari_test_support::{HeadlessSession, run_headless, viewport};
 
     use super::*;
     use crate::spectrum_tiles::{MAX_CACHED_TILES, SPECTRUM_TILE_WIDTH};
+    use crate::test_audio::{decoded_audio, sine};
 
     fn sine_audio(sample_rate: i32, seconds: i64) -> Arc<DisplayAudio> {
-        let count = sample_rate as i64 * seconds;
-        let audio = Arc::new(DisplayAudio::new(
-            sample_rate,
-            count,
-            Some(ram_audio_store(1)),
-        ));
-        let mut chunk = vec![0i16; 4096];
-        let mut written = 0i64;
-        while written < count {
-            let n = (count - written).min(chunk.len() as i64) as usize;
-            for (i, sample) in chunk.iter_mut().take(n).enumerate() {
-                let t = (written + i as i64) as f64 / f64::from(sample_rate);
-                *sample = ((2.0 * std::f64::consts::PI * 440.0 * t).sin() * 24_000.0) as i16;
-            }
-            audio.append_frames(&chunk[..n], n as i64, 1);
-            written += n as i64;
-        }
-        audio.finish();
-        audio
+        decoded_audio(sample_rate, seconds, sine(sample_rate, 440.0, 24_000.0))
+    }
+
+    fn session_on_first_line(script: &str) -> (Arc<Mutex<DocumentSession>>, Vec<LineId>) {
+        let mut doc = DocumentSession::new(
+            SubtitleDocument::new(load_ass(script.as_bytes()).document),
+            false,
+        );
+        let ids: Vec<_> = doc.document().lines().map(|line| line.id).collect();
+        doc.set_selection(Selection::single(ids[0]));
+        (Arc::new(Mutex::new(doc)), ids)
+    }
+
+    async fn open_on_active_line(
+        session: &HeadlessSession,
+        shared: AudioPanelShared,
+    ) -> gpui::Result<gpui::WindowHandle<AudioPanelView>> {
+        session
+            .open_window(viewport(640, 200), |_, cx| {
+                cx.new(|cx| {
+                    let mut view = AudioPanelView::new(shared, cx);
+                    view.select_active_line(cx);
+                    view
+                })
+            })
+            .await
     }
 
     #[test]
@@ -253,18 +259,7 @@ ScriptType: v4.00+
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\k100}ka{\\k100}ra
 ";
-            let mut doc_session = DocumentSession::new(
-                SubtitleDocument::new(load_ass(script.as_bytes()).document),
-                false,
-            );
-            let first_id = doc_session.document().lines().next().unwrap().id;
-            doc_session.set_selection(Selection {
-                active: Some(first_id),
-                anchor: Some(first_id),
-                extent: Some(first_id),
-                selected: std::collections::BTreeSet::from([first_id]),
-            });
-            let doc_arc = Arc::new(Mutex::new(doc_session));
+            let (doc_arc, ids) = session_on_first_line(script);
             let audio = sine_audio(48_000, 10);
             let shared = AudioPanelShared {
                 audio: Arc::new(Mutex::new(Some(audio))),
@@ -311,7 +306,7 @@ Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\k100}ka{\\k100}ra
                 });
             })?;
             let guard = doc_arc.lock().unwrap();
-            let line = guard.document().line(first_id).unwrap();
+            let line = guard.document().line(ids[0]).unwrap();
             assert_eq!(line.start.value.microseconds() / 1000, 1200);
             assert_eq!(line.end.value.microseconds() / 1000, 2800);
             Ok(())
@@ -329,18 +324,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\k200}karaoke
 Dialogue: 0,0:00:03.00,0:00:05.00,Default,,0,0,0,,Next
 ";
-        let mut doc = DocumentSession::new(
-            SubtitleDocument::new(load_ass(script.as_bytes()).document),
-            false,
-        );
-        let ids: Vec<_> = doc.document().lines().map(|line| line.id).collect();
-        doc.set_selection(Selection {
-            active: Some(ids[0]),
-            anchor: Some(ids[0]),
-            extent: Some(ids[0]),
-            selected: std::collections::BTreeSet::from([ids[0]]),
-        });
-        (Arc::new(Mutex::new(doc)), ids)
+        session_on_first_line(script)
     }
 
     struct RecordedVideo(std::cell::RefCell<Vec<String>>, std::cell::Cell<bool>);
@@ -368,15 +352,7 @@ Dialogue: 0,0:00:03.00,0:00:05.00,Default,,0,0,0,,Next
                 session: Some(Arc::clone(&doc)),
                 ..AudioPanelShared::default()
             };
-            let win = session
-                .open_window(viewport(640, 200), |_, cx| {
-                    cx.new(|cx| {
-                        let mut view = AudioPanelView::new(shared, cx);
-                        view.select_active_line(cx);
-                        view
-                    })
-                })
-                .await?;
+            let win = open_on_active_line(&session, shared).await?;
             session.capture_frame(win)?;
             session.update_window(win, |view, _, cx| {
                 let entity = view.downcast::<AudioPanelView>().expect("AudioPanelView");
@@ -550,15 +526,7 @@ Dialogue: 0,0:00:03.00,0:00:05.00,Default,,0,0,0,,Next
             let output = Arc::new(FakeOutput::default());
             let player = Arc::clone(&output);
             session.update(|cx| cx.set_global(crate::AudioPanelPlayer(player)));
-            let win = session
-                .open_window(viewport(640, 200), |_, cx| {
-                    cx.new(|cx| {
-                        let mut view = AudioPanelView::new(shared, cx);
-                        view.select_active_line(cx);
-                        view
-                    })
-                })
-                .await?;
+            let win = open_on_active_line(&session, shared).await?;
             session.capture_frame(win)?;
             session.update_window(win, |view, _, cx| {
                 let entity = view.downcast::<AudioPanelView>().expect("AudioPanelView");
@@ -592,15 +560,7 @@ Dialogue: 0,0:00:03.00,0:00:05.00,Default,,0,0,0,,Next
                 session: Some(Arc::clone(&doc)),
                 ..AudioPanelShared::default()
             };
-            let win = session
-                .open_window(viewport(640, 200), |_, cx| {
-                    cx.new(|cx| {
-                        let mut view = AudioPanelView::new(shared, cx);
-                        view.select_active_line(cx);
-                        view
-                    })
-                })
-                .await?;
+            let win = open_on_active_line(&session, shared).await?;
             session.capture_frame(win)?;
             session.update_window(win, |view, _, cx| {
                 let entity = view.downcast::<AudioPanelView>().expect("AudioPanelView");
@@ -651,16 +611,7 @@ Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Shown
 Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,Hidden
 Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,Shown too
 ";
-            let document = SubtitleDocument::new(load_ass(script.as_bytes()).document);
-            let mut doc = DocumentSession::new(document, false);
-            let ids: Vec<_> = doc.document().lines().map(|line| line.id).collect();
-            doc.set_selection(Selection {
-                active: Some(ids[0]),
-                anchor: Some(ids[0]),
-                extent: Some(ids[0]),
-                selected: std::collections::BTreeSet::from([ids[0]]),
-            });
-            let doc = Arc::new(Mutex::new(doc));
+            let (doc, ids) = session_on_first_line(script);
             let shared = AudioPanelShared {
                 audio: Arc::new(Mutex::new(Some(sine_audio(48_000, 10)))),
                 session: Some(Arc::clone(&doc)),
@@ -735,18 +686,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\k150}long{\\k50}short
 Dialogue: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,,dreams
 ";
-            let mut doc_session = DocumentSession::new(
-                SubtitleDocument::new(load_ass(script.as_bytes()).document),
-                false,
-            );
-            let first_id = doc_session.document().lines().next().unwrap().id;
-            doc_session.set_selection(Selection {
-                active: Some(first_id),
-                anchor: Some(first_id),
-                extent: Some(first_id),
-                selected: std::collections::BTreeSet::from([first_id]),
-            });
-            let doc_arc = Arc::new(Mutex::new(doc_session));
+            let (doc_arc, _) = session_on_first_line(script);
             let audio = sine_audio(48_000, 15);
             let shared = AudioPanelShared {
                 audio: Arc::new(Mutex::new(Some(audio))),
@@ -977,33 +917,8 @@ Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,One
 Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,Two
 Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,Three
 ";
-            let mut doc_session = DocumentSession::new(
-                SubtitleDocument::new(load_ass(script.as_bytes()).document),
-                false,
-            );
-            let first_id = doc_session.document().lines().next().unwrap().id;
-            doc_session.set_selection(Selection {
-                active: Some(first_id),
-                anchor: Some(first_id),
-                extent: Some(first_id),
-                selected: std::collections::BTreeSet::from([first_id]),
-            });
-            let doc_arc = Arc::new(Mutex::new(doc_session));
-            let blank_count = 48_000i64 * 15;
-            let blank_audio = Arc::new(DisplayAudio::new(
-                48_000,
-                blank_count,
-                Some(ram_audio_store(1)),
-            ));
-            let zeros = vec![0i16; 4096];
-            let mut written = 0i64;
-            while written < blank_count {
-                let n = (blank_count - written).min(zeros.len() as i64) as usize;
-                blank_audio.append_frames(&zeros[..n], n as i64, 1);
-                written += n as i64;
-            }
-            blank_audio.finish();
-
+            let (doc_arc, _) = session_on_first_line(script);
+            let blank_audio = decoded_audio(48_000, 15, |_| 0);
             let shared = AudioPanelShared {
                 audio: Arc::new(Mutex::new(Some(blank_audio))),
                 session: Some(Arc::clone(&doc_arc)),

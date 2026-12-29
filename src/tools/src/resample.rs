@@ -1,16 +1,17 @@
 use crate::matrix_conversion::{MatrixConversion, convert_colours};
-use crate::perspective::{
-    self, LineState, OrgMode, PointF, Reader, StyleCache, TextMeasure, Transform,
-};
-use crate::script_resolution::{
-    Resolution, atoi_bytes, players_script_resolution, written_script_resolution,
-};
+use hikari_ass::legacy::atoi_saturating;
 use hikari_ass::{SaveOptions, encode_ass, load_ass};
+use hikari_document::script_resolution::Resolution;
+pub use hikari_document::script_resolution::script_resolution;
 use hikari_document::{Command, CommandRefusal, DocumentSession, SubtitleDocument};
 use hikari_subtitle::{
     DocumentTime, IntField, Line, LineId, Record, SharedLine, SubtitleFormat, decode_styles,
     style_raw_fields,
 };
+use hikari_visual_tools::PointF;
+pub use hikari_visual_tools::perspective::TextMeasure;
+use hikari_visual_tools::perspective::{self, LineState, OrgMode, Reader, StyleCache, Transform};
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
@@ -66,11 +67,6 @@ pub enum ResolutionChoice {
     SizeOnly,
 }
 
-/// `PlayResX/Y` as players render them; see [`players_script_resolution`].
-pub fn script_resolution(document: &SubtitleDocument) -> Resolution {
-    players_script_resolution(written_script_resolution(document))
-}
-
 /// True when the two axes' scale factors differ by less than 1%.
 pub fn same_shape(subs: Resolution, video: Resolution) -> bool {
     if subs.width < 1 || subs.height < 1 || video.width < 1 || video.height < 1 {
@@ -107,23 +103,10 @@ pub fn fitting_edges(from: Resolution, to: Resolution, crop: bool) -> Edges {
 
 #[inline]
 pub(crate) fn append_i64(out: &mut Vec<u8>, value: i64) {
-    let mut buf = [0u8; 24];
-    let mut n = value.unsigned_abs();
-    let mut pos = buf.len();
-    if n == 0 {
-        out.push(b'0');
-        return;
-    }
-    while n > 0 {
-        pos -= 1;
-        buf[pos] = b'0' + (n % 10) as u8;
-        n /= 10;
-    }
     if value < 0 {
-        pos -= 1;
-        buf[pos] = b'-';
+        out.push(b'-');
     }
-    out.extend_from_slice(&buf[pos..]);
+    append_u64(out, value.unsigned_abs());
 }
 
 /// Appends `value` formatted to 3 decimal places with trailing zeros and point stripped (matching C++ `legacy::appendFloatText`).
@@ -265,25 +248,6 @@ fn to_c_double(bytes: &[u8]) -> Option<f64> {
     }
     let v = trimmed.parse::<f64>().ok()?;
     v.is_finite().then_some(v)
-}
-
-#[inline]
-fn trim_ascii(mut s: &[u8]) -> &[u8] {
-    while let Some(&first) = s.first() {
-        if matches!(first, b' ' | b'\t' | b'\r' | b'\n') {
-            s = &s[1..];
-        } else {
-            break;
-        }
-    }
-    while let Some(&last) = s.last() {
-        if matches!(last, b' ' | b'\t' | b'\r' | b'\n') {
-            s = &s[..s.len() - 1];
-        } else {
-            break;
-        }
-    }
-    s
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -456,7 +420,7 @@ fn parse_tags(txt: &[u8], out: &mut Vec<TagData>) {
                 if first == b'(' || first.is_ascii_digit() || matches!(first, b'.' | b'-' | b'+') {
                     let value = &tag[nlen..];
                     if kind == ResampleTagKind::P {
-                        drawing = trim_ascii(value) != b"0";
+                        drawing = value.trim_ascii() != b"0";
                     } else if first == b'(' {
                         let inner = &value[1..];
                         let close = memchr::memchr(b')', inner).unwrap_or(inner.len());
@@ -585,7 +549,7 @@ fn append_resized_tag(
                 .map(|r| i + r)
                 .unwrap_or(tag_value.len());
             if j > i {
-                let tkn = trim_ascii(&tag_value[i..j]);
+                let tkn = tag_value[i..j].trim_ascii();
                 if ii < 4
                     && let Some(mut v) = to_c_double(tkn)
                 {
@@ -667,13 +631,15 @@ fn resize_subtitles_versioned(
     let styles = decode_styles(document);
     for (i, original) in styles.iter().enumerate() {
         let mut s = original.clone();
-        s.margin_left = (((atoi_bytes(&s.margin_left) + edges.left) as f32 * xnsize) as i32)
+        s.margin_left = (((atoi_saturating(&s.margin_left) + edges.left) as f32 * xnsize) as i32)
             .to_string()
             .into_bytes();
-        s.margin_right = (((atoi_bytes(&s.margin_right) + edges.right) as f32 * xnsize) as i32)
+        s.margin_right = (((atoi_saturating(&s.margin_right) + edges.right) as f32 * xnsize)
+            as i32)
             .to_string()
             .into_bytes();
-        s.margin_vertical = (((atoi_bytes(&s.margin_vertical) + edges.top) as f32 * ynsize) as i32)
+        s.margin_vertical = (((atoi_saturating(&s.margin_vertical) + edges.top) as f32 * ynsize)
+            as i32)
             .to_string()
             .into_bytes();
         let stretch_scale = |field: &mut Vec<u8>, by: f32| {
@@ -685,8 +651,8 @@ fn resize_subtitles_versioned(
         };
         stretch_scale(&mut s.scale_x, val_fscx);
         stretch_scale(&mut s.scale_y, val_fscy);
-        let fs =
-            to_c_double(&s.fontsize).unwrap_or_else(|| atoi_bytes(&s.fontsize) as f64) * val as f64;
+        let fs = to_c_double(&s.fontsize).unwrap_or_else(|| atoi_saturating(&s.fontsize) as f64)
+            * val as f64;
         s.fontsize = float_text(fs as f32);
         let ol = to_c_double(&s.outline_width).unwrap_or(0.0);
         s.outline_width = float_text((ol * val as f64) as f32);
@@ -766,14 +732,10 @@ fn resize_subtitles_versioned(
                 .iter()
                 .any(|t| !(t.kind == ResampleTagKind::Fscy && val_fscy == 1.0));
             if has_effective {
-                if warn.is_some() {
-                    for &tag in tags.iter().rev() {
-                        if tag.kind == ResampleTagKind::Fscy && val_fscy == 1.0 {
-                            continue;
-                        }
-                        warn_scratch.clear();
+                let append =
+                    |out: &mut Vec<u8>, tag: TagData, warn: &mut Option<ResampleWarning<'_>>| {
                         append_resized_tag(
-                            &mut warn_scratch,
+                            out,
                             tag,
                             &target[tag.start..tag.start + tag.len],
                             xnsize,
@@ -786,34 +748,26 @@ fn resize_subtitles_versioned(
                             vector_y_scale,
                             edges,
                             row,
-                            &mut warn,
+                            warn,
                         );
+                    };
+                if warn.is_some() {
+                    for &tag in tags.iter().rev() {
+                        if tag.kind == ResampleTagKind::Fscy && val_fscy == 1.0 {
+                            continue;
+                        }
+                        warn_scratch.clear();
+                        append(&mut warn_scratch, tag, &mut warn);
                     }
                 }
                 let mut rebuilt = Vec::with_capacity(target.len() + 16);
                 let mut pos = 0usize;
-                let mut no_warn: Option<ResampleWarning<'_>> = None;
                 for &tag in &tags {
                     if tag.kind == ResampleTagKind::Fscy && val_fscy == 1.0 {
                         continue;
                     }
                     rebuilt.extend_from_slice(&target[pos..tag.start]);
-                    append_resized_tag(
-                        &mut rebuilt,
-                        tag,
-                        &target[tag.start..tag.start + tag.len],
-                        xnsize,
-                        ynsize,
-                        val,
-                        val1,
-                        val_fscx,
-                        val_fscy,
-                        vector_x_scale,
-                        vector_y_scale,
-                        edges,
-                        row,
-                        &mut no_warn,
-                    );
+                    append(&mut rebuilt, tag, &mut None);
                     pos = tag.start + tag.len;
                 }
                 rebuilt.extend_from_slice(&target[pos..]);
@@ -852,7 +806,7 @@ fn resize_subtitles_versioned(
 }
 
 fn info_number(d: &SubtitleDocument, key: &[u8]) -> i32 {
-    d.script_info(key).map(atoi_bytes).unwrap_or(0)
+    d.script_info(key).map(atoi_saturating).unwrap_or(0)
 }
 
 fn remainder_360(x: f64) -> f64 {
@@ -909,7 +863,10 @@ struct Stacking {
 
 impl Stacking {
     fn of(line: &Line, tags: &LineState) -> Option<Self> {
-        (tags.stacks && line.start.value < line.end.value).then(|| Self {
+        let stacks = tags.stacks
+            && line.start.value < line.end.value
+            && perspective::shows_content(&String::from_utf8_lossy(&line.text));
+        stacks.then(|| Self {
             id: line.id,
             layer: line.layer.value,
             band: (tags.transform.an - 1) / 3,
@@ -927,19 +884,29 @@ impl Stacking {
     }
 }
 
+fn edited_line(line: &Line) -> Cow<'_, Line> {
+    if line.translation().is_empty() {
+        return Cow::Borrowed(line);
+    }
+    let mut edited = line.clone();
+    edited.text = line.translation().to_vec();
+    edited.set_translation(Vec::new());
+    Cow::Owned(edited)
+}
+
 fn turned_lines(
     d: &SubtitleDocument,
     from: Resolution,
     rotation: &Rotation,
     options: &mut ResampleOptions<'_>,
 ) -> Vec<Turned> {
-    let styles = StyleCache::from_document(Some(d));
-    let mut reader = Reader {
+    let mut styles = StyleCache::default();
+    let reader = Reader {
         document: Some(d),
         width: from.width,
         height: from.height,
-        time_ms: None,
-        measure: Some(&mut options.measure),
+        measure: options.measure,
+        ..Reader::default()
     };
     let mut stacking = Vec::new();
     let mut reached = Vec::new();
@@ -949,8 +916,9 @@ fn turned_lines(
         if line.comment {
             continue;
         }
-        let tags = perspective::read_tags(&reader, line, &styles);
-        let own = Stacking::of(line, &tags);
+        let line = edited_line(line);
+        let tags = perspective::read_tags(&reader, &line, &mut styles);
+        let own = Stacking::of(&line, &tags);
         stacking.extend(own);
         if rotation.reaches(&tags) {
             reached.push((row, line, tags.has_move, own));
@@ -962,7 +930,7 @@ fn turned_lines(
         let read = if has_move || pushed {
             None
         } else {
-            perspective::read_line(&mut reader, line, &styles)
+            perspective::read_line(&reader, &line, &mut styles)
         };
         if let Some(state) = read {
             out.push(Turned {
@@ -981,13 +949,13 @@ fn kept_shape(before: &LineState, after: &LineState, rotation: &Rotation) -> Opt
     let mut dx = rotation.rx;
     let mut dy = rotation.ry;
     if rotation.anamorphic() && !rotation.stretch {
-        let w0 = before.bounds.width() * before.transform.fscx;
-        let h0 = before.bounds.layout_height() * before.transform.fscy;
+        let w0 = before.box_rect.width() * before.transform.fscx;
+        let h0 = before.box_rect.layout_height() * before.transform.fscy;
         if !w0.is_finite() || !h0.is_finite() || w0 <= 0.0 || h0 <= 0.0 {
             return None;
         }
-        dx = after.bounds.width() * after.transform.fscx / w0;
-        dy = after.bounds.layout_height() * after.transform.fscy / h0;
+        dx = after.box_rect.width() * after.transform.fscx / w0;
+        dy = after.box_rect.layout_height() * after.transform.fscy / h0;
     }
     let c0 = perspective::shown_position(&before.transform, rotation.z0);
     let map = |p: PointF| PointF {
@@ -996,7 +964,7 @@ fn kept_shape(before: &LineState, after: &LineState, rotation: &Rotation) -> Opt
         y: ((c0.y as f64 + rotation.shift_y) * rotation.ry + dy * (p.y as f64 - c0.y as f64))
             as f32,
     };
-    let mut quad = perspective::text_to_quad(&before.transform, before.bounds, rotation.z0);
+    let mut quad = perspective::text_to_quad(&before.transform, &before.box_rect, rotation.z0);
     for p in &mut quad {
         *p = map(*p);
     }
@@ -1010,7 +978,7 @@ fn kept_shape(before: &LineState, after: &LineState, rotation: &Rotation) -> Opt
         x: (before.transform.shad.x as f64 * dx) as f32,
         y: (before.transform.shad.y as f64 * dy) as f32,
     };
-    perspective::quad_to_transform(&quad, after.bounds, OrgMode::Keep, &from, rotation.z1)
+    perspective::quad_to_transform(&quad, &after.box_rect, OrgMode::Keep, &from, rotation.z1)
 }
 
 fn keep_shapes(
@@ -1024,19 +992,21 @@ fn keep_shapes(
     if turned.is_empty() {
         return;
     }
-    let styles = StyleCache::from_document(Some(d));
+    let mut styles = StyleCache::default();
     let mut edits: Vec<(LineId, Vec<u8>)> = Vec::new();
     {
-        let mut reader = Reader {
-            document: Some(d),
+        let reader = Reader {
+            document: Some(&*d),
             width: to.width,
             height: to.height,
-            time_ms: None,
-            measure: Some(&mut options.measure),
+            measure: options.measure,
+            ..Reader::default()
         };
         for line in turned {
-            let now = d.line(line.id);
-            let after = now.and_then(|l| perspective::read_line(&mut reader, l, &styles));
+            let now = d.line(line.id).map(|line| edited_line(line));
+            let after = now
+                .as_deref()
+                .and_then(|l| perspective::read_line(&reader, l, &mut styles));
             let transform = after
                 .as_ref()
                 .and_then(|a| kept_shape(&line.before, a, rotation));
@@ -1047,7 +1017,8 @@ fn keep_shapes(
                 continue;
             };
             let now = now.unwrap();
-            let text = perspective::write_transform_for_line(&styles, now, &t).into_bytes();
+            let text =
+                perspective::write_transform_line(&reader, &mut styles, &now, &t).into_bytes();
             edits.push((line.id, text));
         }
     }
@@ -1180,7 +1151,7 @@ pub fn change_resolution(
             );
             keep_shapes(d, to, &turned, &rotation, &mut options, change_version);
             if let Some(conv) = conversion {
-                convert_colours(d, &conv, change_version);
+                convert_colours(d, &conv);
                 d.set_script_info(b"YCbCr Matrix", options.matrix.as_bytes().to_vec());
             }
             set_layout(d, options.layout)

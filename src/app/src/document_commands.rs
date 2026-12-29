@@ -11,10 +11,10 @@ use hikari_ass::{SaveOptions, encode_subtitle};
 use hikari_document::{Command, DocumentId, DocumentSession, LineId, SaveRefusal};
 use hikari_editor::draft_problem_key;
 use hikari_panel_video::VideoFrameSource as _;
-use hikari_settings::WindowId;
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, I18nHandle, LogNoticeRequest, LogSeverity,
-    Need, TypingStep, WorkspaceEntity, WorkspaceHandle, command_window, post_notice, step_typing,
+    Need, TypingStep, WorkspaceEntity, WorkspaceHandle, command_window, post_notice,
+    require_command_window, step_typing,
 };
 use hikari_text_encoding::is_wide_text;
 use serde_json::{Value, json};
@@ -118,9 +118,8 @@ pub(crate) fn tell_not_written(document: DocumentId, destination: &Path, why: &s
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let mut notice = not_saved_notice(&title, why, cx).details(destination.display().to_string());
-    notice.window = window_of(document, cx);
-    post_notice(cx, notice);
+    let notice = not_saved_notice(&title, why, cx).details(destination.display().to_string());
+    post_document_notice(document, notice, cx);
 }
 
 #[derive(Clone)]
@@ -194,14 +193,18 @@ pub(crate) fn refused(id: DocumentId, refusal: SaveRefusal, cx: &App) -> SaveFai
 pub(crate) fn tell_refused(id: DocumentId, why: &str, cx: &mut App) {
     let args = [("arg1", tab_title(id, cx)), ("arg2", why.to_owned())];
     let text = tr_args(cx, "documents-could-not-be-saved-4243307c", &args);
-    let mut notice =
-        LogNoticeRequest::new(LogSeverity::Error, tr(cx, "documents-save-b54d7141"), text);
-    notice.window = window_of(id, cx);
-    post_notice(cx, notice);
+    let title = tr(cx, "documents-save-b54d7141");
+    let notice = LogNoticeRequest::new(LogSeverity::Error, title, text);
+    post_document_notice(id, notice, cx);
 }
 
 pub(crate) fn window_of(id: DocumentId, cx: &App) -> Option<hikari_settings::WindowId> {
     workspace_entity(cx).ok()?.read(cx).window_of(id)
+}
+
+pub(crate) fn post_document_notice(id: DocumentId, mut notice: LogNoticeRequest, cx: &mut App) {
+    notice.window = window_of(id, cx);
+    post_notice(cx, notice);
 }
 
 /// Why a save must leave `destination` alone: another tab has that file, or it isn't what this tab read or saved last.
@@ -377,9 +380,8 @@ fn tell_plugin_failed(id: DocumentId, destination: &Path, why: &str, cx: &mut Ap
     ];
     let text = tr_args(cx, "documents-could-not-be-saved-4243307c", &args);
     let title = tr(cx, "documents-save-b54d7141");
-    let mut notice = LogNoticeRequest::new(LogSeverity::Error, title, text.clone());
-    notice.window = window_of(id, cx);
-    post_notice(cx, notice);
+    let notice = LogNoticeRequest::new(LogSeverity::Error, title, text.clone());
+    post_document_notice(id, notice, cx);
     SaveFailure::NotWritten(CommandError::Execution(text.to_string()))
 }
 
@@ -415,13 +417,8 @@ fn start_save(
     })
 }
 
-fn window_for_tabs(window: Option<&Window>, cx: &mut App) -> Result<WindowId, CommandError> {
-    command_window(window, cx)
-        .ok_or_else(|| CommandError::Execution("the command came from no shell window".into()))
-}
-
 fn switch_tab(step: isize, window: Option<&Window>, cx: &mut App) -> Result<Value, CommandError> {
-    let window = window_for_tabs(window, cx)?;
+    let window = require_command_window(window, cx)?;
     let ws = workspace_entity(cx)?;
     let (tabs, current) = {
         let ws = ws.read(cx);
@@ -452,7 +449,7 @@ fn close_active_tab(
     window: Option<&Window>,
     cx: &mut App,
 ) -> Result<Value, CommandError> {
-    let window = window_for_tabs(window, cx)?;
+    let window = require_command_window(window, cx)?;
     let active = workspace_entity(cx)?
         .read(cx)
         .active_in(window)
@@ -766,7 +763,7 @@ mod tests {
     use gpui::{AppContext as _, TestAppContext};
     use hikari_ass::{load_ass, load_subtitle};
     use hikari_document::{Selection, SubtitleDocument, load_subtitle_file_sync};
-    use hikari_settings::{Defaults, SettingValue, ids};
+    use hikari_settings::{Defaults, SettingValue, WindowId, ids};
     use hikari_shell::{
         I18nEntity, OpenProject, ProjectsHandle, SettingsEntity, SettingsHandle, WorkspaceEntity,
         install_shell_globals, put_project_setting, register_shell_window, set_app_log_sink,

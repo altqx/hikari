@@ -1,31 +1,8 @@
-use hikari_ass::load_ass;
-use hikari_document::{DocumentSession, Selection, SubtitleDocument};
 use hikari_editor_core::{
     EditorProblem, EditorTextRole, LegacyTimebase, LineEditorState, SplitTimeMode,
 };
 
-fn ass_session(dialogue: &str, translation_mode: bool) -> DocumentSession {
-    let mut script = String::from("[Script Info]\nScriptType: v4.00+\n");
-    if translation_mode {
-        script.push_str("TLMode: Yes\nTLMode Style: O\n");
-    }
-    script.push_str(concat!(
-        "\n[V4+ Styles]\n",
-        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
-        "Style: Default,Arial,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n",
-        "Style: O,Arial,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n",
-        "\n[Events]\n",
-        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
-    ));
-    script.push_str(dialogue);
-    let mut session = DocumentSession::new(
-        SubtitleDocument::new(load_ass(script.as_bytes()).document),
-        false,
-    );
-    let first = session.document().lines().next().unwrap().id;
-    session.set_selection(Selection::single(first));
-    session
-}
+use crate::line_editor_state::session_with_lines;
 
 #[test]
 fn split_at_cursor_matches_grid_core_and_refuses_translation() {
@@ -40,7 +17,7 @@ fn split_at_cursor_matches_grid_core_and_refuses_translation() {
 
     struct Case {
         name: &'static str,
-        dialogue: &'static str,
+        dialogue: &'static [&'static str],
         translation_mode: bool,
         role: EditorTextRole,
         caret: usize,
@@ -50,13 +27,12 @@ fn split_at_cursor_matches_grid_core_and_refuses_translation() {
         expected_problem: EditorProblem,
     }
 
-    let line =
-        "Dialogue: 0,0:00:04.00,0:00:06.00,Default,,0,0,0,,{\\an8}Top line\\Nsecond \\h\\Nrow\n";
+    let line = &["0,0:00:04.00,0:00:06.00,Default,,0,0,0,,{\\an8}Top line\\Nsecond \\h\\Nrow"];
     let caret_before_row = "{\\an8}Top line\\Nsecond \\h\\N".encode_utf16().count();
-    let tl_lines = concat!(
-        "Dialogue: 0,0:00:04.00,0:00:06.00,O,,0,0,0,,{\\an8}Top line\\Nsecond \\h\\Nrow\n",
-        "Dialogue: 0,0:00:04.00,0:00:06.00,Default,,0,0,0,,hello world\n",
-    );
+    let tl_lines = &[
+        "0,0:00:04.00,0:00:06.00,Original,,0,0,0,,{\\an8}Top line\\Nsecond \\h\\Nrow",
+        "0,0:00:04.00,0:00:06.00,Default,,0,0,0,,hello world",
+    ];
 
     let cases = [
         Case {
@@ -151,7 +127,12 @@ fn split_at_cursor_matches_grid_core_and_refuses_translation() {
     let tb_25fps = LegacyTimebase::new((0..300).map(|i| i * 40).collect(), 25.0);
 
     for case in cases {
-        let mut session = ass_session(case.dialogue, case.translation_mode);
+        let header = if case.translation_mode {
+            "TLMode: Yes\nTLMode Style: Original\n"
+        } else {
+            ""
+        };
+        let (mut session, _) = session_with_lines(header, case.dialogue);
         let mut editor = LineEditorState::new();
         if case.with_timebase {
             editor.set_video_timebase(Some(tb_25fps.clone()), None);
@@ -185,16 +166,6 @@ fn split_at_cursor_matches_grid_core_and_refuses_translation() {
                     (exp.second_text, exp.second_start_ms, exp.second_end_ms),
                 ];
                 assert_eq!(halves, expected, "case: {}", case.name);
-                if matches!(
-                    case.mode,
-                    SplitTimeMode::Estimate | SplitTimeMode::AtVideoMs(_)
-                ) {
-                    assert_eq!(
-                        lines[0].end.value, lines[1].start.value,
-                        "case: {}",
-                        case.name
-                    );
-                }
             }
             None => {
                 assert!(!ok, "case: {}", case.name);

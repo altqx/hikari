@@ -1,4 +1,6 @@
+use crate::policy::string_at;
 use crate::providers::{KeyError, KeyStore};
+use hikari_base64::encode_url_no_pad;
 use hikari_settings::owned_file::replace_file;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -123,34 +125,17 @@ pub fn session_to_json(session: &CodexSession) -> String {
 
 pub fn session_from_json(text: &str) -> Option<CodexSession> {
     let v: Value = serde_json::from_str(text).ok()?;
-    let o = v.as_object()?;
-    let access = o.get("access")?.as_str()?.to_owned();
+    let access = string_at(&v, "access").to_owned();
     if access.is_empty() {
         return None;
     }
     Some(CodexSession {
         access,
-        refresh: o
-            .get("refresh")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned(),
-        id_token: o
-            .get("idToken")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned(),
-        account_id: o
-            .get("accountId")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned(),
-        email: o
-            .get("email")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned(),
-        expires_at: o.get("expiresAt").and_then(Value::as_i64).unwrap_or(0),
+        refresh: string_at(&v, "refresh").to_owned(),
+        id_token: string_at(&v, "idToken").to_owned(),
+        account_id: string_at(&v, "accountId").to_owned(),
+        email: string_at(&v, "email").to_owned(),
+        expires_at: v.get("expiresAt").and_then(Value::as_i64).unwrap_or(0),
     })
 }
 
@@ -192,25 +177,17 @@ pub fn codex_auth_path(codex_home: &Path) -> PathBuf {
 pub fn session_from_codex_auth(auth_json_path: &Path) -> Option<CodexSession> {
     let bytes = fs::read(auth_json_path).ok()?;
     let root: Value = serde_json::from_slice(&bytes).ok()?;
-    let tokens = root.get("tokens")?.as_object()?;
-    let access = tokens.get("access_token")?.as_str()?.to_owned();
-    let refresh = tokens.get("refresh_token")?.as_str()?.to_owned();
+    let tokens = root.get("tokens")?;
+    let access = string_at(tokens, "access_token").to_owned();
+    let refresh = string_at(tokens, "refresh_token").to_owned();
     if access.is_empty() || refresh.is_empty() {
         return None;
     }
     let mut session = CodexSession {
         access,
         refresh,
-        id_token: tokens
-            .get("id_token")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned(),
-        account_id: tokens
-            .get("account_id")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned(),
+        id_token: string_at(tokens, "id_token").to_owned(),
+        account_id: string_at(tokens, "account_id").to_owned(),
         email: String::new(),
         expires_at: 0,
     };
@@ -465,23 +442,15 @@ impl SignInClock {
     }
 }
 
-fn b64url_nopad(bytes: &[u8]) -> String {
-    hikari_base64::encode(bytes)
-        .replace('+', "-")
-        .replace('/', "_")
-        .trim_end_matches('=')
-        .to_owned()
-}
-
 fn random_token(_tag: &str) -> String {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).expect("OS CSPRNG unavailable for sign-in token");
-    b64url_nopad(&bytes)
+    encode_url_no_pad(&bytes)
 }
 
 pub fn pkce_challenge(verifier: &str) -> String {
     let digest = Sha256::digest(verifier.as_bytes());
-    b64url_nopad(&digest)
+    encode_url_no_pad(&digest)
 }
 
 /// Only HTTPS pages on `auth.openai.com` and `openrouter.ai` may open from a sign-in flow.
@@ -667,8 +636,8 @@ impl<K: KeyStore + Send + 'static> AiSignIn<K> {
         let invalid = |detail: &str| SignInFailure::new("invalid", detail, host.clone());
         let expires_at = (self.clock.now_ms)() + CODE_LIFETIME_MS;
         let issued = self.request_device_code(&host, cancelled)?;
-        let text = |name: &str| issued.get(name).and_then(Value::as_str).unwrap_or_default();
-        let (device_auth_id, user_code) = (text("device_auth_id"), text("user_code"));
+        let device_auth_id = string_at(&issued, "device_auth_id");
+        let user_code = string_at(&issued, "user_code");
         if device_auth_id.is_empty() || user_code.is_empty() {
             return Err(invalid("usercode reply without a code"));
         }
@@ -715,8 +684,8 @@ impl<K: KeyStore + Send + 'static> AiSignIn<K> {
                 return Err(failure);
             }
         };
-        let text = |name: &str| grant.get(name).and_then(Value::as_str).unwrap_or_default();
-        let (code, verifier) = (text("authorization_code"), text("code_verifier"));
+        let code = string_at(&grant, "authorization_code");
+        let verifier = string_at(&grant, "code_verifier");
         if code.is_empty() || verifier.is_empty() {
             return Err(invalid("device grant without a code"));
         }
@@ -881,37 +850,21 @@ impl<K: KeyStore + Send + 'static> AiSignIn<K> {
 
         let exchange_url = url_under(&self.endpoints.open_router_api, "/api/v1/auth/keys");
         let host = exchange_url.host_str().unwrap_or("").to_owned();
-        let body = serde_json::to_vec(&json!({
+        let body = json!({
             "code": code,
             "code_verifier": verifier,
             "code_challenge_method": "S256",
-        }))
-        .unwrap_or_default();
+        });
         let resp = self
-            .http
-            .post(&exchange_url, "application/json", &body)
+            .post_json(&exchange_url, &body)
             .map_err(|e| SignInFailure::new("network", e, host.clone()))?;
-        if cancelled.load(Ordering::SeqCst) {
-            return Err(SignInFailure::new("cancelled", "cancelled", ""));
-        }
-        if resp.status < 200 || resp.status >= 300 {
-            return Err(SignInFailure::new(
-                if resp.status >= 500 {
-                    "network"
-                } else {
-                    "denied"
-                },
-                format!("HTTP {}", resp.status),
-                host,
-            ));
+        not_cancelled(cancelled)?;
+        if !resp.ok() {
+            return Err(refusal(&resp, &host));
         }
         let parsed: Value = serde_json::from_slice(&resp.body)
             .map_err(|_| SignInFailure::new("invalid", "invalid key reply", host.clone()))?;
-        let key = parsed
-            .get("key")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned();
+        let key = string_at(&parsed, "key").to_owned();
         if key.is_empty() {
             return Err(SignInFailure::new("invalid", "missing key", host));
         }
@@ -932,9 +885,7 @@ impl<K: KeyStore + Send + 'static> AiSignIn<K> {
             .map_err(|e| SignInFailure::new("network", e.to_string(), ""))?;
         let deadline = (self.clock.now_ms)() + BROWSER_WAIT_MS as i64;
         loop {
-            if cancelled.load(Ordering::SeqCst) {
-                return Err(SignInFailure::new("cancelled", "cancelled", ""));
-            }
+            not_cancelled(cancelled)?;
             if (self.clock.now_ms)() >= deadline {
                 return Err(SignInFailure::new("timedOut", "no callback", ""));
             }
@@ -973,26 +924,14 @@ impl<K: KeyStore + Send + 'static> AiSignIn<K> {
         }
         let tokens: Value = serde_json::from_slice(&resp.body)
             .map_err(|_| SignInFailure::new("invalid", "invalid token response", host.clone()))?;
-        let access = tokens
-            .get("access_token")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned();
+        let access = string_at(&tokens, "access_token").to_owned();
         if access.is_empty() {
             return Err(SignInFailure::new("invalid", "missing access_token", host));
         }
         let mut session = CodexSession {
             access,
-            refresh: tokens
-                .get("refresh_token")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_owned(),
-            id_token: tokens
-                .get("id_token")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_owned(),
+            refresh: string_at(&tokens, "refresh_token").to_owned(),
+            id_token: string_at(&tokens, "id_token").to_owned(),
             account_id: String::new(),
             email: String::new(),
             expires_at: (self.clock.now_ms)()

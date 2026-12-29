@@ -2,7 +2,7 @@ import { errorDetail, ProviderError } from "../providers/errors";
 import { kKeyPlaceholder, type Relay, relayFetch } from "../providers/relay";
 import type { SearchService } from "../providers/types";
 import { tool, type Tool } from "./catalogue";
-import type { CallToolResult, SearchFailure, ToolCallContext, ToolSource } from "./toolset";
+import { failure, text, type CallToolResult, type SearchFailure, type ToolCallContext, type ToolSource } from "./toolset";
 
 type Json = Record<string, unknown>;
 
@@ -189,14 +189,6 @@ const kReadTool = tool("web_fetch",
             required: ["url", "title", "text"],
         },
     });
-
-function text(value: Record<string, unknown>): CallToolResult {
-    return { content: [{ type: "text", text: JSON.stringify(value) }], structuredContent: value };
-}
-
-function failure(message: string): CallToolResult {
-    return { content: [{ type: "text", text: message }], isError: true };
-}
 
 export class WebSearch implements ToolSource {
     readonly group = "web";

@@ -6,12 +6,12 @@ use gpui::{
 use gpui_component::input::{Enter, InputEvent, InputState};
 use hikari_ai::features::AcpAgent;
 use hikari_ai::settings_controller::CustomAgentRow;
-use hikari_shell::controls::{BODY_TEXT, Button, ControlColours, TextField, ToolButton, rgba};
+use hikari_shell::controls::{BODY_TEXT, Button, ControlColours, TextField, rgba};
 use hikari_theme::UiFont;
 
 use super::AiSettingsPageView;
 use super::external_agents::{boxed, refusal_text};
-use super::parts::{form_row, row};
+use super::parts::{delete_button, edit_button, form_row, muted_text, row};
 use crate::settings_bridge::flush_ai_settings_outbound;
 use crate::tr_cx;
 
@@ -99,12 +99,10 @@ impl AiSettingsPageView {
             .on_click(cx.listener(|this, _, window, cx| {
                 this.edit_agent(&AcpAgent::default(), window, cx);
             }));
-        let muted = rgba(ControlColours::active(cx).muted);
-        list.children(form).child(row(cx).child(add)).child(
-            div()
-                .text_color(muted)
-                .child(tr_cx(cx, "options-any-agent-that-speaks-acp")),
-        )
+        let hint = tr_cx(cx, "options-any-agent-that-speaks-acp");
+        list.children(form)
+            .child(row(cx).child(add))
+            .child(muted_text(0.0, hint, cx))
     }
 
     fn custom_agent(
@@ -125,19 +123,11 @@ impl AiSettingsPageView {
                 .text_color(rgba(c.muted))
         };
         let edited = agent.clone();
-        let edit = ToolButton::new(
-            ("aiCustomAgentEdit", index),
-            "edit",
-            tr_cx(cx, "options-edit-62ea6522"),
-        )
-        .on_click(cx.listener(move |this, _, window, cx| this.edit_agent(&edited, window, cx)));
+        let edit = edit_button(("aiCustomAgentEdit", index), cx)
+            .on_click(cx.listener(move |this, _, window, cx| this.edit_agent(&edited, window, cx)));
         let id = agent.id.clone();
-        let delete = ToolButton::new(
-            ("aiCustomAgentDelete", index),
-            "delete",
-            tr_cx(cx, "options-delete"),
-        )
-        .on_click(cx.listener(move |this, _, _, cx| this.remove_agent(&id, cx)));
+        let delete = delete_button(("aiCustomAgentDelete", index), cx)
+            .on_click(cx.listener(move |this, _, _, cx| this.remove_agent(&id, cx)));
         let refused = refusal_text(shown.refused, cx);
         let low_rights = (shown.low_rights && refused.is_none() && !shown.path.is_empty())
             .then(|| tr_cx(cx, "options-on-windows-this-agent-runs"));

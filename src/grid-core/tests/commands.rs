@@ -4,16 +4,13 @@ mod common;
 
 use std::collections::BTreeSet;
 
-use hikari_document::{CommandRefusal, DocumentSession, Selection, SubtitleDocument};
+use common::{load, select, texts};
+use hikari_document::{CommandRefusal, DocumentSession, Selection};
 use hikari_grid_core::{
     InsertWhere, JoinKind, can_move_lines, delete_lines, duplicate_lines, insert_line, join_lines,
     move_lines,
 };
 use hikari_subtitle::{DocumentTime, LineId};
-
-fn load(text: &str) -> SubtitleDocument {
-    common::load(text)
-}
 
 const THREE: &str = "\
 [Events]
@@ -21,23 +18,6 @@ Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,a
 Dialogue: 2,0:00:05.00,0:00:06.00,Sign,B,7,0,0,fx,b
 Dialogue: 0,0:00:06.50,0:00:08.00,Default,,0,0,0,,c
 ";
-
-fn select(session: &mut DocumentSession, lines: &[LineId], active: LineId) {
-    session.set_selection(Selection {
-        active: Some(active),
-        selected: lines.iter().copied().collect(),
-        anchor: Some(active),
-        extent: None,
-    });
-}
-
-fn texts(session: &DocumentSession) -> Vec<String> {
-    session
-        .document()
-        .lines()
-        .map(|l| String::from_utf8_lossy(&l.text).into_owned())
-        .collect()
-}
 
 fn ms(t: DocumentTime) -> i64 {
     t.microseconds() / 1000

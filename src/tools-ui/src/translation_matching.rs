@@ -8,7 +8,7 @@ use std::{
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, FontWeight, Global,
     IntoElement, ParentElement as _, Pixels, Render, SharedString, Styled as _, StyledText,
-    Subscription, TextRun, Window, div, font, px,
+    Subscription, Window, div, px,
 };
 use hikari_ass::{SaveOptions, encode_ass};
 use hikari_document::LineId;
@@ -17,14 +17,14 @@ use hikari_i18n::{FluentArgs, FluentValue};
 pub(crate) use hikari_shell::shown_lines;
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, DialogContent, DialogWindowHandle,
-    DialogWindowSpec, DocumentSessionEntity, FileDialogOutcome, FileDialogRole, FileDialogService,
-    FileFilter, I18nEntity, I18nHandle, LastDirMemory, LocaleChanged, LocaleDirectionExt as _,
-    LogNoticeRequest, LogSeverity, OpenFileRequest, WorkspaceHandle, active_theme, colour_to_rgba,
-    controls::Button, open_dialog_window, post_notice, program_direction,
+    DialogWindowSpec, FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter, I18nEntity,
+    I18nHandle, LocaleChanged, LocaleDirectionExt as _, LogNoticeRequest, LogSeverity,
+    OpenFileRequest, WorkspaceHandle, active_session_entity, active_theme, colour_to_rgba,
+    controls::{Button, text_width},
+    open_dialog_window, post_notice, program_direction,
 };
 use hikari_subtitle::SubtitleFormat;
 use hikari_text_encoding::read_legacy_text_file;
-use hikari_theme::UiFont;
 use hikari_tools::translation_mode::{TranslationMove, move_translation, paste_translation};
 use hikari_workspace::nearest_project_root;
 use serde_json::json;
@@ -39,20 +39,13 @@ const MOVE_BUTTON_MIN_WIDTH_PX: f32 = 96.0;
 const COLUMN_GAP_PX: f32 = 20.0;
 const BODY_GAP_PX: f32 = 12.0;
 
-fn active_session(cx: &App) -> Option<Entity<DocumentSessionEntity>> {
-    cx.try_global::<WorkspaceHandle>()?
-        .0
-        .read(cx)
-        .active_session_entity()
-}
-
 fn plain_text_target(cx: &App) -> bool {
-    active_session(cx)
+    active_session_entity(cx)
         .is_some_and(|s| s.read(cx).document().parts().format == SubtitleFormat::PlainText)
 }
 
 pub fn can_shift_translation(cx: &App) -> bool {
-    active_session(cx)
+    active_session_entity(cx)
         .is_some_and(|s| s.read(cx).document().script_info(b"TLMode Showtl") == Some(b"Yes"))
 }
 
@@ -91,7 +84,7 @@ pub fn paste_translation_file(path: &Path, cx: &mut App) -> bool {
     if !translation_mode_available(cx) {
         return false;
     }
-    let Some(session) = active_session(cx) else {
+    let Some(session) = active_session_entity(cx) else {
         return false;
     };
     let Some(TranslationText { text, extension }) = read_translation(path) else {
@@ -127,7 +120,7 @@ pub fn paste_translation_file(path: &Path, cx: &mut App) -> bool {
 }
 
 pub fn shift_translation(mv: TranslationMove, cx: &mut App) -> bool {
-    let Some(session) = active_session(cx) else {
+    let Some(session) = active_session_entity(cx) else {
         return false;
     };
     let visible = shown_lines(cx).map(|lines| move |id: LineId| lines.contains(&id));
@@ -144,13 +137,7 @@ fn choose_translation_file(cx: &mut App) -> Result<(), CommandError> {
         .try_global::<FileDialogService>()
         .map(|s| Arc::clone(s.backend()))
         .ok_or_else(|| CommandError::Execution("FileDialogService is not installed".into()))?;
-    let initial_dir = target_folder(cx)
-        .or_else(|| {
-            cx.try_global::<LastDirMemory>()
-                .and_then(|mem| mem.directory_for(FileDialogRole::Subtitles))
-                .map(PathBuf::from)
-        })
-        .unwrap_or_default();
+    let initial_dir = target_folder(cx).unwrap_or_default();
     let prompt: SharedString = crate::with_app_i18n(cx, |rt| {
         rt.get("translation-choose-subtitle-file").into_owned()
     })
@@ -303,20 +290,11 @@ impl TranslationMatchingView {
     /// Qt's natural width of the two columns: each one's widest unwrapped hint, though the
     /// columns then share the space equally.
     fn columns_width(&self, window: &Window, cx: &App) -> Pixels {
-        let ui = UiFont::current(cx);
         let i18n = self.i18n.read(cx);
         let mut widest = [px(0.0); 2];
         for (index, (_, _, _, hint)) in MOVES.iter().enumerate() {
-            let text = i18n.get(hint).into_owned();
-            let run = TextRun {
-                len: text.len(),
-                font: font(ui.family.clone()),
-                ..Default::default()
-            };
-            let width = window
-                .text_system()
-                .shape_line(text.into(), ui.size, &[run], None)
-                .width();
+            let text = SharedString::from(i18n.get(hint).into_owned());
+            let width = text_width(&text, FontWeight::NORMAL, window, cx);
             widest[index % 2] = widest[index % 2].max(width.ceil());
         }
         widest[0] + widest[1] + px(COLUMN_GAP_PX)

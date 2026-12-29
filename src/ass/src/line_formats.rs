@@ -9,7 +9,9 @@ use hikari_subtitle::{
 use crate::legacy::atoi;
 use crate::reader::{Loaded, load_ass};
 use crate::srt::load_srt;
-use crate::text::{find, find_byte, trim_left, trim_right, valid_utf8, wx_sub_string};
+use crate::text::{
+    find, find_byte, physical_line_span, trim_left, trim_right, valid_utf8, wx_sub_string,
+};
 
 fn digits_or_dash(s: &[u8], pos: usize, min: usize) -> Option<usize> {
     let mut e = pos;
@@ -19,13 +21,13 @@ fn digits_or_dash(s: &[u8], pos: usize, min: usize) -> Option<usize> {
     (e - pos >= min).then_some(e)
 }
 
-struct Timed<'a> {
-    start: &'a [u8],
-    end: &'a [u8],
-    text: &'a [u8],
+pub(crate) struct Timed<'a> {
+    pub(crate) start: &'a [u8],
+    pub(crate) end: &'a [u8],
+    pub(crate) text: &'a [u8],
 }
 
-fn match_bracketed(line: &[u8], open: u8, close: u8) -> Option<Timed<'_>> {
+pub(crate) fn match_bracketed(line: &[u8], open: u8, close: u8) -> Option<Timed<'_>> {
     if line.first().copied() != Some(open) {
         return None;
     }
@@ -44,12 +46,12 @@ fn match_bracketed(line: &[u8], open: u8, close: u8) -> Option<Timed<'_>> {
     })
 }
 
-struct TmpMatch<'a> {
-    start_lexeme: Vec<u8>,
-    text: &'a [u8],
+pub(crate) struct TmpMatch<'a> {
+    pub(crate) start_lexeme: Vec<u8>,
+    pub(crate) text: &'a [u8],
 }
 
-fn match_tmp(line: &[u8]) -> Option<TmpMatch<'_>> {
+pub(crate) fn match_tmp(line: &[u8]) -> Option<TmpMatch<'_>> {
     let mut p = 0usize;
     let mut groups: [&[u8]; 3] = [&[], &[], &[]];
     for (g, slot) in groups.iter_mut().enumerate() {
@@ -85,7 +87,7 @@ fn match_tmp(line: &[u8]) -> Option<TmpMatch<'_>> {
     })
 }
 
-fn tmp_milliseconds(raw: &[u8]) -> i64 {
+pub(crate) fn tmp_milliseconds(raw: &[u8]) -> i64 {
     let raw = trim_right(raw);
     if raw.is_empty() {
         return 0;
@@ -120,9 +122,9 @@ fn is_non_dialogue(line: &[u8]) -> bool {
     open == 1 && close == 1
 }
 
-struct NewlineTracker {
-    newline: &'static [u8],
-    open_end: bool,
+pub(crate) struct NewlineTracker {
+    pub(crate) newline: &'static [u8],
+    pub(crate) open_end: bool,
 }
 
 impl Default for NewlineTracker {
@@ -135,7 +137,7 @@ impl Default for NewlineTracker {
 }
 
 impl NewlineTracker {
-    fn see(&mut self, span: SourceSpan) {
+    pub(crate) fn see(&mut self, span: SourceSpan) {
         if span.terminator_length == 2 {
             self.newline = b"\r\n";
         } else if span.terminator_length == 1 {
@@ -190,17 +192,8 @@ pub fn load_line_formats(bytes: &[u8]) -> Loaded {
     let mut next_line_id = 1u64;
 
     while pos < bytes.len() {
-        let end = find_byte(&bytes[pos..], b'\n').map_or(bytes.len(), |n| pos + n);
-        let mut span = SourceSpan {
-            offset: pos,
-            length: end - pos,
-            terminator_length: u8::from(end < bytes.len()),
-        };
-        if span.terminator_length == 1 && span.length > 0 && bytes[end - 1] == b'\r' {
-            span.length -= 1;
-            span.terminator_length = 2;
-        }
-        pos = if end < bytes.len() { end + 1 } else { end };
+        let span = physical_line_span(bytes, pos);
+        pos = span.full_end();
 
         let raw = &bytes[span.offset..span.offset + span.length];
         if !valid_utf8(raw) {
@@ -363,7 +356,7 @@ pub fn encode_line_format(parts: &DocumentParts<SharedLine>) -> Vec<u8> {
 
     for section in parts.sections.iter() {
         for record in section.records.iter() {
-            let span = record_span(record);
+            let span = record.span();
             if span.full_len() > 0 {
                 newlines.end_open_line(&mut out);
             }
@@ -418,14 +411,4 @@ pub fn encode_line_format(parts: &DocumentParts<SharedLine>) -> Vec<u8> {
         }
     }
     out
-}
-
-fn record_span(record: &Record<SharedLine>) -> SourceSpan {
-    match record {
-        Record::Line(l) => l.span,
-        Record::Style(r) => r.span,
-        Record::Property(r) => r.span,
-        Record::Format(r) => r.span,
-        Record::Opaque(r) => r.span,
-    }
 }

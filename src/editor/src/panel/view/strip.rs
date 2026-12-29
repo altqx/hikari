@@ -111,26 +111,7 @@ impl EditorPanel {
 
         if active[1] && shown > 1 {
             strip = strip.child(rule(&theme));
-            for (id, role, key, action) in [
-                (
-                    "pasteAllToTranslation",
-                    "paste-translation",
-                    "editor-paste-all",
-                    "EDITBOX_PASTE_ALL_TO_TRANSLATION",
-                ),
-                (
-                    "pasteSelectionToTranslation",
-                    "paste-selection-translation",
-                    "editor-paste-the-selected-text",
-                    "EDITBOX_PASTE_SELECTION_TO_TRANSLATION",
-                ),
-                (
-                    "commentOutOriginal",
-                    "comment-original",
-                    "editor-comment-out-original",
-                    "EDITBOX_HIDE_ORIGINAL",
-                ),
-            ] {
+            for (id, role, key, action) in super::folded_menu::TRANSLATION_TOOLS {
                 let name = self.tr(key, cx);
                 let tip = self.mapped_tip(&name, action, cx);
                 strip = strip.child(
@@ -209,9 +190,7 @@ impl EditorPanel {
                 let Some(button) = self.tag_buttons.button(idx) else {
                     continue;
                 };
-                let name = SharedString::from(
-                    crate::tag_buttons::tag_button_accessible_name(button).to_owned(),
-                );
+                let name = SharedString::from(tag_button_accessible_name(button).to_owned());
                 let tip_text = if !button.name.is_empty() && !button.icon.is_empty() {
                     format!("{}: {}", button.name, button.tag)
                 } else {
@@ -226,7 +205,7 @@ impl EditorPanel {
                         } else {
                             theme.roles.disabled()
                         }))
-                        .child(SharedString::from(tag_button_text(button).to_owned()))
+                        .child(name.clone())
                         .into_any_element()
                 } else {
                     icon(&button.icon, 16.0, editable, window, cx)

@@ -1,7 +1,7 @@
 use gpui::{
-    AppContext as _, Context, Entity, EventEmitter, Focusable as _, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    Subscription, Window, div, px,
+    AppContext as _, Context, Entity, EventEmitter, Focusable as _, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div,
+    px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_ai::settings_controller::{
@@ -10,14 +10,14 @@ use hikari_ai::settings_controller::{
 use hikari_shell::controls::{
     Button, ComboBox, ControlColours, LinkButton, TextField, ToolButton, rgba,
 };
-use hikari_theme::{IconColours, UiFont};
+use hikari_theme::UiFont;
 
+use super::agent_sign_ins::busy;
 use super::parts::{
-    BOX_RADIUS, Tone, download_notice, failure_text, form_row, megabytes, muted_text, row,
-    status_dot, tr_arg, tr_count,
+    BOX_RADIUS, Tone, download_notice, failure_text, form_box, form_row, megabytes, muted_text,
+    row, status_dot, tr_arg, tr_count,
 };
 use super::providers::preset_name;
-use crate::component_section::busy_icon;
 use crate::tr_cx;
 
 const MONO_TEXT: f32 = 13.0;
@@ -279,7 +279,6 @@ impl ProviderFormView {
 
     fn waiting_box(&self, cx: &mut Context<Self>) -> gpui::Div {
         let c = ControlColours::active(cx);
-        let icons = IconColours::from_theme(&hikari_shell::active_theme(cx));
         let open = self.controller.clone();
         let cancel = self.controller.clone();
         div().w_full().child(
@@ -290,11 +289,7 @@ impl ProviderFormView {
                 .border_1()
                 .border_color(rgba(c.line))
                 .rounded(px(BOX_RADIUS))
-                .child(busy_icon(
-                    "aiOpenRouterBusy",
-                    hikari_shell::colour_to_rgba(icons.normal),
-                    hikari_shell::colour_to_rgba(icons.accent),
-                ))
+                .child(busy("aiOpenRouterBusy", cx))
                 .child(
                     div()
                         .flex_1()
@@ -416,19 +411,9 @@ impl Render for ProviderFormView {
         let key_label = self.key_label(cx);
         let mono = UiFont::mono_family(cx);
 
-        let mut form = div()
+        let mut form = form_box(self.title(cx), cx)
             .id("aiProviderForm")
             .on_action(|_: &gpui_component::input::Enter, _, _| {})
-            .flex()
-            .flex_col()
-            .w_full()
-            .gap(px(8.0))
-            .p(px(11.0))
-            .bg(rgba(c.panel))
-            .border_1()
-            .border_color(rgba(c.accent))
-            .rounded(px(BOX_RADIUS))
-            .child(div().font_weight(FontWeight::BOLD).child(self.title(cx)))
             .child(form_row(
                 "aiProviderNameRow",
                 name_label.clone(),

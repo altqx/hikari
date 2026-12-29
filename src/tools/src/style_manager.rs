@@ -3,31 +3,16 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use hikari_document::{Command, CommandRefusal, DocumentSession, SubtitleDocument, atomic_write};
-use hikari_settings::{project_path_of, resolve_in_project, write_in_project};
+use hikari_export::srv3_options::{Srv3StyleOptions, set_srv3_style_options, srv3_style_options};
+pub use hikari_settings::{ClashAction, Tier};
+use hikari_settings::{other_tier, project_path_of, resolve_in_project, write_in_project};
 use hikari_subtitle::{
     LineId, SectionKind, SharedLine, StyleSlot, StyleValues, SubtitleFormat, decode_style,
     decode_styles, style_raw_fields,
 };
-
-use crate::srv3_options::{Srv3StyleOptions, set_srv3_style_options, srv3_style_options};
+pub use hikari_subtitle::{read_catalog, write_catalog};
 
 pub type StyleList = Vec<StyleValues>;
-
-/// Storage tier for shared user/project style catalogues.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Tier {
-    Project,
-    Mine,
-}
-
-impl Tier {
-    pub const fn other(self) -> Self {
-        match self {
-            Self::Project => Self::Mine,
-            Self::Mine => Self::Project,
-        }
-    }
-}
 
 /// Catalogue row in a tiered list (`hidden` marks a `Mine` item shadowed by a `Project` item of the same name).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,15 +20,6 @@ pub struct TieredName {
     pub name: Vec<u8>,
     pub tier: Tier,
     pub hidden: bool,
-}
-
-/// How to resolve a style or catalogue name clash.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum ClashAction {
-    Replace,
-    Rename,
-    #[default]
-    Skip,
 }
 
 /// User choice for a single style or catalogue name clash.
@@ -777,48 +753,6 @@ pub fn styles_in_file(bytes: &[u8]) -> StyleList {
     }
 }
 
-/// Reads a `.sty` catalogue file (optional UTF-8 BOM, `Style: ` lines).
-pub fn read_catalog(mut bytes: &[u8]) -> StyleList {
-    if let Some(rest) = bytes.strip_prefix(b"\xEF\xBB\xBF") {
-        bytes = rest;
-    }
-    let mut out = Vec::new();
-    let mut i = 0usize;
-    while i < bytes.len() {
-        let j = bytes[i..]
-            .iter()
-            .position(|&b| b == b'\n')
-            .map_or(bytes.len(), |off| i + off);
-        let mut line = &bytes[i..j];
-        i = j + 1;
-        if !line.starts_with(b"Style: ") {
-            continue;
-        }
-        if line.ends_with(b"\r") {
-            line = &line[..line.len() - 1];
-        }
-        out.push(decode_style(line, false));
-    }
-    out
-}
-
-/// Encodes `styles` as a `.sty` catalogue (UTF-8 BOM and CRLF line endings).
-pub fn write_catalog(styles: &[StyleValues]) -> Vec<u8> {
-    let mut out = Vec::from(&b"\xEF\xBB\xBF"[..]);
-    for style in styles {
-        let fields = style_raw_fields(style);
-        out.extend_from_slice(b"Style: ");
-        for (i, field) in fields.iter().enumerate() {
-            if i > 0 {
-                out.push(b',');
-            }
-            out.extend_from_slice(field);
-        }
-        out.extend_from_slice(b"\r\n");
-    }
-    out
-}
-
 /// Combines `project` and `mine` names in tier order, marking shadowed `mine` names as hidden.
 pub fn hide_by_name(project: &[Vec<u8>], mine: &[Vec<u8>]) -> Vec<TieredName> {
     let mut out = Vec::with_capacity(project.len() + mine.len());
@@ -1296,7 +1230,7 @@ impl StyleCatalogs {
     }
 
     pub fn copy(&mut self, name: &[u8], from: Tier, clash: &ClashChoice) -> Option<Vec<u8>> {
-        let to = from.other();
+        let to = other_tier(from);
         if !is_safe_catalog_name(name)
             || (to == Tier::Project && !self.has_project())
             || !listed(self.names_in_tier(from), name)
@@ -1349,7 +1283,7 @@ impl StyleCatalogs {
             return Some(landed);
         }
         if was_shown {
-            self.load(&landed, from.other());
+            self.load(&landed, other_tier(from));
         }
         Some(landed)
     }
@@ -1392,7 +1326,7 @@ impl StyleCatalogs {
 
     /// The free name to offer when the other tier already has a catalogue called `name`.
     pub fn catalog_clash(&self, name: &[u8], from: Tier) -> Option<Vec<u8>> {
-        let taken = self.names_in_tier(from.other());
+        let taken = self.names_in_tier(other_tier(from));
         let rename = ClashChoice {
             action: ClashAction::Rename,
             new_name: Vec::new(),

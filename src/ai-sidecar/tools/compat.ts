@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { kProtocolVersion } from "../src/protocol";
+import { initialize } from "./initialize";
 
 const { values } = parseArgs({
     options: {
@@ -19,23 +19,10 @@ if (!runtime || !bundle || apps.length === 0) {
 
 type Answer = { result?: { protocolVersion: number; requiredApiVersion: number }; error?: { message: string } };
 
-async function initialize(reference: { version: number; nodes?: unknown }): Promise<Answer> {
+async function answerFor(reference: { version: number; nodes?: unknown }): Promise<Answer> {
     const { nodes: _, ...hikariApi } = reference;
-    const child = Bun.spawn([runtime!, bundle!], { stdin: "pipe", stdout: "pipe", stderr: "inherit",
-        env: { PATH: process.env.PATH ?? "" } });
-    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {
-        protocolVersion: kProtocolVersion, hikariApiVersion: reference.version, buildId: "compat", hikariApi } }) + "\n");
-    child.stdin.flush();
-    const reader = child.stdout.getReader();
-    let text = "";
-    while (!text.includes("\n")) {
-        const { value, done } = await reader.read();
-        if (done)
-            break;
-        text += new TextDecoder().decode(value);
-    }
-    child.stdin.end();
-    await child.exited;
+    const { text } = await initialize([runtime!, bundle!],
+        { hikariApiVersion: reference.version, buildId: "compat", hikariApi });
     return JSON.parse(text.slice(0, text.indexOf("\n")));
 }
 
@@ -43,7 +30,7 @@ let broken = 0;
 for (const app of apps) {
     const [name, path] = app.split("=", 2);
     const reference = JSON.parse(readFileSync(path!, "utf8"));
-    const answer = await initialize(reference);
+    const answer = await answerFor(reference);
     if (answer.error) {
         console.error(`::error::${name} (HA1 ${reference.version}): initialize failed: ${answer.error.message}`);
         ++broken;

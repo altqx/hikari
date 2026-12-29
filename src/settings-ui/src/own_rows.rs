@@ -26,8 +26,8 @@ use crate::panel::{SettingsPanelView, VisibleSettingRow};
 use crate::project_pages::SCRIPT_FIELDS;
 use crate::qt_page::{
     FIELD_TEXT_INSET, InputKind, NOTE_TEXT, ROW_PAD_X, ROW_PAD_Y, RowControl, RowFrame,
-    body_text_px, card_note_block, divided_card_rows, input_frame, line_of, modified_badge,
-    sized_input,
+    body_text_px, card_note_block, control_row, divided_card_rows, input_frame, line_of,
+    modified_badge, sized_input,
 };
 use crate::questions::Question;
 use crate::renderers::subtitle_renderers;
@@ -68,21 +68,7 @@ pub(crate) fn muted_note(text: SharedString, cx: &App) -> gpui::Div {
         .child(text)
 }
 
-fn row_of(controls: Vec<AnyElement>, cx: &App) -> AnyElement {
-    div()
-        .flex()
-        .flex_row_for(program_direction(cx))
-        .items_center()
-        .gap(px(8.0))
-        .children(controls)
-        .into_any_element()
-}
-
 impl SettingsPanelView {
-    fn list_setting(&self, id: &str, cx: &App) -> Vec<String> {
-        self.settings.read(cx).list(id, WindowId::YOURS)
-    }
-
     pub(crate) fn rows_with(
         &mut self,
         rows: &[VisibleSettingRow],
@@ -112,7 +98,7 @@ impl SettingsPanelView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let hidden = !self
-            .list_setting(ids::NOTICES_HIDDEN_QUESTIONS, cx)
+            .stored_list(ids::NOTICES_HIDDEN_QUESTIONS, cx)
             .is_empty();
         let ask = Button::new("settings-ask-again", self.tr("options-ask-again", cx))
             .icon("notices")
@@ -205,10 +191,7 @@ impl SettingsPanelView {
             return;
         };
         let backend = Arc::clone(service.backend());
-        let current = self
-            .settings
-            .read(cx)
-            .text(ids::FONTS_EXTERNAL_DIRECTORY, WindowId::YOURS);
+        let current = self.stored_text(ids::FONTS_EXTERNAL_DIRECTORY, cx);
         let start = if current.is_empty() {
             std::env::home_dir().unwrap_or_default()
         } else {
@@ -247,7 +230,7 @@ impl SettingsPanelView {
     pub(crate) fn trusted_folders_section(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let c = ControlColours::active(cx);
         let dir = program_direction(cx);
-        let folders = self.list_setting(ids::TRUST_FOLDERS, cx);
+        let folders = self.stored_list(ids::TRUST_FOLDERS, cx);
         let mut items = vec![card_note_block(muted_note(
             self.tr("options-hikarisub-trusts-these-folders-and", cx),
             cx,
@@ -296,7 +279,7 @@ impl SettingsPanelView {
     }
 
     fn untrust_folder(&mut self, folder: &str, cx: &mut Context<Self>) {
-        let mut folders = self.list_setting(ids::TRUST_FOLDERS, cx);
+        let mut folders = self.stored_list(ids::TRUST_FOLDERS, cx);
         folders.retain(|trusted| trusted != folder);
         let _ = self.set_setting(ids::TRUST_FOLDERS, SettingValue::List(folders), cx);
         cx.notify();
@@ -308,7 +291,7 @@ impl SettingsPanelView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let kept = !self
-            .list_setting(ids::AUTOMATION_DIALOG_ANSWERS, cx)
+            .stored_list(ids::AUTOMATION_DIALOG_ANSWERS, cx)
             .is_empty();
         let clear = Button::new(
             "settings-clear-answers",
@@ -352,10 +335,7 @@ impl SettingsPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let skipped = self
-            .settings
-            .read(cx)
-            .text(ids::UPDATER_SKIPPED_VERSION, WindowId::YOURS);
+        let skipped = self.stored_text(ids::UPDATER_SKIPPED_VERSION, cx);
         let mut extra = Vec::new();
         if !skipped.is_empty() {
             let again = Button::new(
@@ -438,7 +418,7 @@ impl SettingsPanelView {
         ));
         let mut rows = vec![about];
         for (tag, id) in CYCLED_TAGS {
-            let values = self.settings.read(cx).text(id, WindowId::YOURS);
+            let values = self.stored_text(id, cx);
             let described = self.tr_with("options-values-for-in-order", tag, cx);
             let input = self.input_for(id, InputKind::Text, &values, window, cx);
             let field = input_frame(&input, false, window, cx)
@@ -463,10 +443,7 @@ impl SettingsPanelView {
 
     fn draws_with_libass(&self, cx: &App) -> bool {
         let renderers = subtitle_renderers(cx);
-        let chosen = self
-            .settings
-            .read(cx)
-            .text(ids::VIDEO_SUBTITLE_PROVIDER, WindowId::YOURS);
+        let chosen = self.stored_text(ids::VIDEO_SUBTITLE_PROVIDER, cx);
         let chosen = renderers
             .iter()
             .find(|name| **name == chosen)
@@ -638,10 +615,7 @@ impl SettingsPanelView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let label = self.tr("options-frame-rate", cx);
-        let current = self
-            .settings
-            .read(cx)
-            .text(ids::CONVERT_FPS, WindowId::YOURS);
+        let current = self.stored_text(ids::CONVERT_FPS, cx);
         let input = self.input_for(ids::CONVERT_FPS, InputKind::Text, &current, window, cx);
         let rates = options_conversion_fps();
         let panel = cx.entity().downgrade();
@@ -751,10 +725,7 @@ impl SettingsPanelView {
     }
 
     pub(crate) fn load_style_choices(&mut self, cx: &App) {
-        let chosen = self
-            .settings
-            .read(cx)
-            .text(ids::CONVERT_STYLE_CATALOG, WindowId::YOURS);
+        let chosen = self.stored_text(ids::CONVERT_STYLE_CATALOG, cx);
         if self
             .style_choices
             .as_ref()
@@ -851,7 +822,10 @@ impl SettingsPanelView {
                     .text_color(rgba(c.text))
                     .child(frame.label)
                     .into_any_element(),
-                Some(focus.around_controls(div().mt(px(6.0)).child(row_of(controls, cx)), cx)),
+                Some(focus.around_controls(
+                    div().mt(px(6.0)).child(control_row(cx).children(controls)),
+                    cx,
+                )),
             ),
         };
         let header = div()
@@ -886,11 +860,7 @@ fn feature_extra(id: &str, cx: &App) -> Option<AnyElement> {
     } = setting_row_extra(id, cx)?;
     let button = Button::new(format!("setting-button-{id}"), button)
         .on_click(move |_, window, cx| on_click(window, cx));
-    let row = div()
-        .flex()
-        .flex_row_for(program_direction(cx))
-        .items_center()
-        .gap(px(8.0))
+    let row = control_row(cx)
         .child(button)
         .child(div().min_w_0().child(note));
     Some(row.into_any_element())

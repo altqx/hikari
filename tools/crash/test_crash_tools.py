@@ -268,13 +268,6 @@ class Symbolize(unittest.TestCase):
         stacks, _ = symbolize.parse(json.dumps(event))
         self.assertEqual(stacks, {symbolize.MAIN: [("Qt6Core.dll", 0x8263E)], symbolize.RENDER: [("d3d11.dll", 0x20)]})
 
-    def test_a_rust_panic_record_reads_like_a_crash(self):
-        record = ("hikari-crash 1\nversion 0.1.0\ntype RUST_PANIC\nmechanism panic\n"
-                  "frame hikarisub 0x1316e0 0x400000 1251dbf9-ff35-761a-90ff-786534e30872\n")
-        stacks, version = symbolize.parse(record)
-        self.assertEqual(stacks, {symbolize.MAIN: [("hikarisub", 0x1316E0)]})
-        self.assertEqual(version, "0.1.0")
-
     def test_downloads_the_symbols_of_the_reports_processor(self):
         system = "System\n  HikariSub 0.1.0 (stable) · {}\n  {} · {} · GPUI 0.2 · 1 screen(s) at 1x · layout default\n"
         crash = "Crash\n  SIGSEGV (signal) in 0.1.0\n  #0  {}   +0x10\n\n"

@@ -1,11 +1,10 @@
 use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
-use std::sync::Arc;
 
 use gpui::{
-    App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable as _, FontFeatures,
-    KeyDownEvent, Pixels, Render, ScrollStrategy, SharedString, Subscription,
-    UniformListScrollHandle, Window, accesskit, div, prelude::*, px, uniform_list,
+    App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable as _, KeyDownEvent, Pixels,
+    Render, ScrollStrategy, SharedString, Subscription, UniformListScrollHandle, Window, accesskit,
+    div, prelude::*, px, uniform_list,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_i18n::FluentArgs;
@@ -16,6 +15,7 @@ use crate::controls::{
     rgba,
 };
 use crate::i18n_layout::{LocaleDirectionExt as _, program_direction};
+use crate::status_bar::tabular_figures;
 
 const ROW_HEIGHT: f32 = 22.0;
 const SHOWN_ROWS: f32 = 8.0;
@@ -23,10 +23,6 @@ const LIST_MARGIN: f32 = 3.0;
 const MIN_LIST_HEIGHT: f32 = 28.0;
 const SEARCH_WIDTH: f32 = 236.0;
 const COUNT_TEXT: f32 = 12.0;
-
-fn tabular_figures() -> FontFeatures {
-    FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)]))
-}
 
 /// Events emitted by [`ChooseStylesPopover`].
 #[derive(Debug, Clone, PartialEq, Eq)]

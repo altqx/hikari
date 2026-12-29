@@ -1,9 +1,9 @@
-use crate::perspective;
-use crate::resample::script_resolution;
-use crate::script_resolution::{atoi_bytes, stamp_script_resolution};
-use crate::tag_lerp as lerp;
+use hikari_ass::legacy::atoi_saturating;
+use hikari_document::script_resolution::{script_resolution, stamp_script_resolution};
 use hikari_document::{Command, CommandRefusal, DocumentSession, SubtitleDocument};
+use hikari_override_tags::format_fixed;
 use hikari_subtitle::{LineId, LineVisibility, SharedLine, StyleValues, decode_styles};
+use hikari_visual_tools::{default_position, tag_lerp as lerp};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, Default)]
@@ -254,19 +254,6 @@ fn line_wide(key: &str) -> bool {
     matches!(key, "pos" | "org" | "clip" | "iclip")
 }
 
-fn number_text(v: f64, decimals: usize) -> String {
-    let mut out = format!("{v:.decimals$}");
-    if out.contains('.') {
-        while out.ends_with('0') {
-            out.pop();
-        }
-        if out.ends_with('.') {
-            out.pop();
-        }
-    }
-    if out == "-0" { String::from("0") } else { out }
-}
-
 fn byte_of(s: &str, chars: usize) -> usize {
     let mut n = 0usize;
     for (i, &b) in s.as_bytes().iter().enumerate() {
@@ -362,7 +349,7 @@ fn transform_text(t: &Transform) -> String {
     let mut out = String::from("\\t(");
     for (i, &v) in t.numbers.iter().enumerate() {
         let dec = if i < 2 && t.numbers.len() >= 2 { 0 } else { 2 };
-        out.push_str(&number_text(v, dec));
+        out.push_str(&format_fixed(v, dec));
         out.push(',');
     }
     for item in &t.inner {
@@ -1099,15 +1086,14 @@ pub fn selected_run(session: &DocumentSession, visible: Option<&dyn Fn(LineId) -
             .cloned()
             .unwrap_or_default();
         let text = String::from_utf8_lossy(&line.text).into_owned();
-        let mut an = atoi_bytes(&style.alignment);
+        let mut an = atoi_saturating(&style.alignment);
         if let Some(at) = text.find("\\an") {
-            an = atoi_bytes(&text.as_bytes()[at + 3..]);
+            an = atoi_saturating(&text.as_bytes()[at + 3..]);
         }
         if !(1..=9).contains(&an) {
             an = 2;
         }
-        let pos =
-            perspective::default_position(line, &style, an, resolution.width, resolution.height);
+        let pos = default_position(line, &style, an, resolution.width, resolution.height);
         let duration_ms =
             ((line.end.value.microseconds() - line.start.value.microseconds()) / 1000) as f64;
         out.ids.push(line.id);

@@ -71,6 +71,27 @@ impl Render for Root {
     }
 }
 
+fn menu_window(
+    cx: &mut TestAppContext,
+) -> (Entity<I18nEntity>, Entity<Root>, &mut VisualTestContext) {
+    let i18n = cx.new(|_| I18nEntity::new(I18n::bundled()));
+    let (root, vcx) = cx.add_window_view(|window, cx| {
+        let model = MenuBarModel::new(Vec::new());
+        let bar = cx.new(|_| MenuBarHost::new(model, i18n.clone(), Keymap::with_defaults()));
+        let menu = cx.new(|_| ContextMenuHost::new(i18n.clone(), Keymap::with_defaults()));
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        Root {
+            bar,
+            menu,
+            focus,
+            panel_keys: Arc::default(),
+            recording: false,
+        }
+    });
+    (i18n, root, vcx)
+}
+
 #[gpui::test]
 fn shortcuts_fire_once_and_open_menus_take_the_keyboard(cx: &mut TestAppContext) {
     let saves = Arc::new(AtomicUsize::new(0));
@@ -430,22 +451,7 @@ fn dynamic_submenus_rebuild_on_open_and_empty_or_disabled_ones_are_skipped(
             ]
         });
     });
-    let i18n = cx.new(|_| I18nEntity::new(I18n::bundled()));
-    let panel_keys = Arc::new(AtomicUsize::new(0));
-    let (_, vcx) = cx.add_window_view(|window, cx| {
-        let model = MenuBarModel::new(Vec::new());
-        let bar = cx.new(|_| MenuBarHost::new(model, i18n.clone(), Keymap::with_defaults()));
-        let menu = cx.new(|_| ContextMenuHost::new(i18n.clone(), Keymap::with_defaults()));
-        let focus = cx.focus_handle();
-        window.focus(&focus, cx);
-        Root {
-            bar,
-            menu,
-            focus,
-            panel_keys,
-            recording: false,
-        }
-    });
+    let (_, _, vcx) = menu_window(cx);
     let opened = Arc::new(std::sync::Mutex::new(Vec::new()));
     for expected in 1..=2_u64 {
         let opened_cb = opened.clone();
@@ -497,21 +503,7 @@ fn keys_scroll_the_highlight_into_view_in_a_menu_taller_than_the_window(cx: &mut
         ensure_theme_initialized(cx);
         cx.set_global(CommandRegistry::with_builtin_actions());
     });
-    let i18n = cx.new(|_| I18nEntity::new(I18n::bundled()));
-    let (_, vcx) = cx.add_window_view(|window, cx| {
-        let model = MenuBarModel::new(Vec::new());
-        let bar = cx.new(|_| MenuBarHost::new(model, i18n.clone(), Keymap::with_defaults()));
-        let menu = cx.new(|_| ContextMenuHost::new(i18n.clone(), Keymap::with_defaults()));
-        let focus = cx.focus_handle();
-        window.focus(&focus, cx);
-        Root {
-            bar,
-            menu,
-            focus,
-            panel_keys: Arc::default(),
-            recording: false,
-        }
-    });
+    let (i18n, _, vcx) = menu_window(cx);
     vcx.simulate_resize(size(px(600.0), px(400.0)));
 
     let row = |n: usize| -> MenuItem {
@@ -630,21 +622,7 @@ fn keys_continue_in_a_submenu_opened_by_a_click(cx: &mut TestAppContext) {
         ensure_theme_initialized(cx);
         cx.set_global(CommandRegistry::with_builtin_actions());
     });
-    let i18n = cx.new(|_| I18nEntity::new(I18n::bundled()));
-    let (_, vcx) = cx.add_window_view(|window, cx| {
-        let model = MenuBarModel::new(Vec::new());
-        let bar = cx.new(|_| MenuBarHost::new(model, i18n.clone(), Keymap::with_defaults()));
-        let menu = cx.new(|_| ContextMenuHost::new(i18n.clone(), Keymap::with_defaults()));
-        let focus = cx.focus_handle();
-        window.focus(&focus, cx);
-        Root {
-            bar,
-            menu,
-            focus,
-            panel_keys: Arc::default(),
-            recording: false,
-        }
-    });
+    let (_, _, vcx) = menu_window(cx);
     let ran = Arc::new(std::sync::Mutex::new(Vec::new()));
     let ran_cb = ran.clone();
     vcx.update(|window, cx| {
@@ -1140,21 +1118,7 @@ fn a_recorded_key_press_is_stored_by_its_key_and_runs(cx: &mut TestAppContext) {
         cx.set_global(reg);
         install_shell_globals(cx);
     });
-    let i18n = cx.new(|_| I18nEntity::new(I18n::bundled()));
-    let (root, vcx) = cx.add_window_view(|window, cx| {
-        let model = MenuBarModel::new(Vec::new());
-        let bar = cx.new(|_| MenuBarHost::new(model, i18n.clone(), Keymap::with_defaults()));
-        let menu = cx.new(|_| ContextMenuHost::new(i18n.clone(), Keymap::with_defaults()));
-        let focus = cx.focus_handle();
-        window.focus(&focus, cx);
-        Root {
-            bar,
-            menu,
-            focus,
-            panel_keys: Arc::default(),
-            recording: false,
-        }
-    });
+    let (_, root, vcx) = menu_window(cx);
     let save = hotkey_id_of("GLOBAL_SAVE_SUBS").expect("Save has a hotkey id");
 
     let press = |vcx: &mut VisualTestContext, keystroke: &'static str, numpad: bool| {

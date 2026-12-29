@@ -9,15 +9,17 @@ use gpui::{
     WindowKind, WindowOptions, accesskit, div, prelude::*, px, size,
 };
 use hikari_a11y::ControlA11yExt as _;
+pub(crate) use hikari_shell::controls::footer_buttons as footer;
 use hikari_shell::controls::{
-    self, Button, CheckBox, ControlColours, FooterRole, LinkButton, ScrollBar, focus_outline,
-    footer_order, pressable, push_button_focused,
+    self, Button, CheckBox, ControlColours, LinkButton, ScrollBar, focus_outline, pressable,
+    push_button_focused,
 };
+pub(crate) use hikari_shell::tr;
 use hikari_shell::{
     DialogContent, DialogWindowHandle, DialogWindowSpec, FramedWindowSpec, I18nHandle,
     LocaleChanged, LocaleDirectionExt as _, active_theme, dialog_text_size, dialog_top_margin,
     framed_dialog_size, new_dialog_size, open_dialog_window, open_framed_window, program_direction,
-    set_window_title,
+    set_window_title, with_i18n,
 };
 use hikari_theme::{Colour, IconBridge, UiFont};
 
@@ -60,34 +62,17 @@ pub(super) fn spoken_text(id: &'static str, text: SharedString) -> Stateful<Div>
     div().id(id).a11y_static_text(text.clone()).child(text)
 }
 
-pub(crate) fn tr(cx: &App, id: &str) -> SharedString {
-    match cx.try_global::<I18nHandle>() {
-        Some(i18n) => SharedString::from(i18n.0.read(cx).get(id).into_owned()),
-        None => SharedString::from(id.to_owned()),
-    }
-}
-
 pub(crate) fn tr_args(cx: &App, id: &str, args: &[(&str, String)]) -> SharedString {
-    let Some(i18n) = cx.try_global::<I18nHandle>() else {
-        return SharedString::from(id.to_owned());
-    };
-    let mut fluent = hikari_i18n::FluentArgs::new();
-    for (name, value) in args {
-        fluent.set(*name, value.clone());
-    }
-    SharedString::from(i18n.0.read(cx).format(id, &fluent))
+    hikari_shell::tr_args(cx, id, args).into()
 }
 
 pub(crate) fn tr_count(cx: &App, id: &str, count: i64, args: &[(&str, String)]) -> SharedString {
-    let Some(i18n) = cx.try_global::<I18nHandle>() else {
-        return SharedString::from(id.to_owned());
-    };
     let mut fluent = hikari_i18n::FluentArgs::new();
     fluent.set("count", count);
     for (name, value) in args {
         fluent.set(*name, value.clone());
     }
-    SharedString::from(i18n.0.read(cx).format(id, &fluent))
+    with_i18n(cx, |i18n| i18n.format(id, &fluent)).into()
 }
 
 pub(crate) fn id_of(handle: AnyWindowHandle, cx: &App) -> Option<&'static str> {
@@ -147,6 +132,11 @@ pub(crate) fn any_open(cx: &App) -> bool {
     })
 }
 
+fn open_hosted_handle(id: &str, cx: &App) -> Option<DialogWindowHandle> {
+    let handle = &cx.try_global::<OpenDialogs>()?.hosted.get(id)?.handle;
+    handle.is_open(cx).then(|| handle.clone())
+}
+
 pub(crate) fn close(id: &str, cx: &mut App) {
     let handle = cx
         .try_global::<OpenDialogs>()
@@ -155,23 +145,13 @@ pub(crate) fn close(id: &str, cx: &mut App) {
         let _ = handle.update(cx, |_, window, _| window.remove_window());
         return;
     }
-    let hosted = cx
-        .try_global::<OpenDialogs>()
-        .and_then(|d| d.hosted.get(id).map(|e| e.handle.clone()));
-    if let Some(handle) = hosted
-        && handle.is_open(cx)
-    {
+    if let Some(handle) = open_hosted_handle(id, cx) {
         handle.reject(cx);
     }
 }
 
 pub(crate) fn accept(id: &str, cx: &mut App) {
-    let hosted = cx
-        .try_global::<OpenDialogs>()
-        .and_then(|d| d.hosted.get(id).map(|e| e.handle.clone()));
-    if let Some(handle) = hosted
-        && handle.is_open(cx)
-    {
+    if let Some(handle) = open_hosted_handle(id, cx) {
         handle.accept(cx);
     }
 }
@@ -200,11 +180,7 @@ pub(crate) fn open_hosted<V: DialogContent>(
     cx: &mut App,
     build: impl FnOnce(&mut Window, &mut App) -> (Entity<V>, DialogWindowSpec) + 'static,
 ) {
-    if let Some(existing) = cx
-        .try_global::<OpenDialogs>()
-        .and_then(|d| d.hosted.get(id).map(|e| e.handle.clone()))
-        && existing.is_open(cx)
-    {
+    if let Some(existing) = open_hosted_handle(id, cx) {
         existing.raise(cx);
         return;
     }
@@ -221,11 +197,7 @@ pub(crate) fn open_hosted<V: DialogContent>(
         && let Some(build) = build.take()
     {
         cx.defer(move |cx| {
-            if let Some(existing) = cx
-                .try_global::<OpenDialogs>()
-                .and_then(|d| d.hosted.get(id).map(|e| e.handle.clone()))
-                && existing.is_open(cx)
-            {
+            if let Some(existing) = open_hosted_handle(id, cx) {
                 existing.raise(cx);
                 return;
             }
@@ -466,15 +438,6 @@ pub(crate) fn check_box(
     CheckBox::new(id, label)
         .checked(checked)
         .on_toggle(move |_, window, cx| on_toggle(window, cx))
-}
-
-pub(crate) fn footer(buttons: Vec<(FooterRole, AnyElement)>) -> Vec<AnyElement> {
-    let roles: Vec<FooterRole> = buttons.iter().map(|(role, _)| *role).collect();
-    let mut slots: Vec<Option<AnyElement>> = buttons.into_iter().map(|(_, b)| Some(b)).collect();
-    footer_order(&roles)
-        .into_iter()
-        .filter_map(|i| slots[i].take())
-        .collect()
 }
 
 pub(crate) fn section_label(text: SharedString, cx: &App) -> Div {

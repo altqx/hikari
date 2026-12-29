@@ -18,7 +18,7 @@ use hikari_shell::{
 };
 use hikari_theme::{Colour, ThemeMetrics, TypeRole, UiFontStyled as _};
 
-use super::keyboard_button;
+use super::filter_chip;
 use super::overview::SwarmOverviewView;
 use crate::agent_panel::threads::chip;
 use crate::direction::flow_row;
@@ -151,8 +151,7 @@ impl HonyaBibleDrawerState {
         _window: &Window,
         cx: &mut Context<SwarmOverviewView>,
     ) -> AnyElement {
-        let theme = active_theme(cx);
-        let roles = theme.roles;
+        let roles = active_theme(cx).roles;
         let muted = colour_to_rgba(roles.muted());
         let (terms, characters) = self.merged_entries_cached(snapshot);
         let conflict_count = terms.iter().filter(|e| e.conflict).count();
@@ -226,28 +225,11 @@ impl HonyaBibleDrawerState {
                 .px(panel_padding_px())
                 .pb(px(6.0));
             for (kind, id, label) in filters {
-                let active = self.filter == kind;
-                let fill = if active {
-                    theme.tint_fill(roles.accent(), 0.16)
-                } else {
-                    roles.raised()
-                };
-                let border = if active { roles.accent() } else { roles.line() };
-                row = row.child(
-                    keyboard_button(div().id(id), label.clone(), cx)
-                        .px(px(6.0))
-                        .py(px(2.0))
-                        .rounded(px(ThemeMetrics::RADIUS))
-                        .bg(colour_to_rgba(fill))
-                        .border_1()
-                        .border_color(colour_to_rgba(border))
-                        .type_role(TypeRole::SMALL, cx)
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.set_bible_filter(kind, cx);
-                        }))
-                        .child(label),
-                );
+                row = row.child(filter_chip(id, label, self.filter == kind, cx).on_click(
+                    cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.set_bible_filter(kind, cx);
+                    }),
+                ));
             }
             row
         };

@@ -41,7 +41,7 @@ mod video_check;
 pub use attachments::{AddedFile, MissingFile, NameOnDisk};
 pub use bake::{
     Baked, GeneratedEditError, LineMakers, bake, bake_all, remove_effects, reroll, reroll_all,
-    update_rules,
+    seed_of, update_rules,
 };
 pub use binding::{
     HssBinding, HssSave, HssSaveRefusal, IncludeProblem, IncludeSource, MovedPaths,
@@ -68,7 +68,7 @@ pub use file_data::{
     set_included_files,
 };
 pub use file_problems::{FilePlace, FileProblem, FileProblemCause, FileProblems, NearestLine};
-pub use follow::{copied_effects, give_copy, paste_effects};
+pub use follow::{copied_effects, give_copy, paste_effects, sources_of};
 pub use generated::{
     BlockFailure, BlockLines, GeneratedView, MadeLines, SourceState, compiled_line_counts,
     with_generated_lines,

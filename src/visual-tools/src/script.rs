@@ -1,65 +1,20 @@
+use hikari_ass::legacy::atoi_saturating;
 use hikari_cmath_sys::ExactMaths;
 use hikari_document::SubtitleDocument;
-use hikari_seams::TextMeasurePort;
 use hikari_subtitle::{IntField, Line, LineId, LineVisibility};
 
-use crate::format::{atof_str, atoi_bytes, atoi_str, parse_c_double};
-use crate::style::{StyleValues, decode_styles};
-use crate::timebase::LegacyTimebase;
+use crate::format::{atof_str, atoi_str, parse_c_double};
+use crate::style::{StyleValues, text_measure_style};
 use crate::tools::{
-    Family, Overlay, OverlayCircle, OverlayLine, OverlayPolygon, ToolNotice, VisualHost,
-    shows_translations,
+    Family, Overlay, OverlayCircle, OverlayLine, OverlayPolygon, ToolNotice, shows_translations,
 };
+use crate::transform::{Context, line_style, parse_drawing_tags};
+use crate::vector::{flatten_curve, parse_vector_points};
 use crate::view::{PointF, VideoView};
 
 pub const HELPER_COLOUR: u32 = 0xFFFF_00FF;
 
-pub struct ScriptState<'a> {
-    pub document: Option<&'a SubtitleDocument>,
-    pub styles: Vec<StyleValues>,
-    pub width: i32,
-    pub height: i32,
-    pub time_ms: i32,
-    pub timebase: LegacyTimebase,
-    pub measure: Option<&'a dyn TextMeasurePort>,
-    pub ignore_filtered: bool,
-    pub active: Option<Line>,
-}
-
-impl<'a> ScriptState<'a> {
-    pub fn from_host(host: &'a dyn VisualHost) -> Self {
-        let session = host.session();
-        let (document, styles, active) = if let Some(s) = session {
-            let doc = s.document();
-            let styles = decode_styles(doc);
-            let active = host.active_line().and_then(|id| {
-                let draft = s.draft_record();
-                if let Some(d) = draft
-                    && d.id == id
-                {
-                    return Some(d);
-                }
-                doc.line(id).map(|l| (**l).clone())
-            });
-            (Some(doc), styles, active)
-        } else {
-            (None, Vec::new(), None)
-        };
-        Self {
-            document,
-            styles,
-            width: host.view().script_width(),
-            height: host.view().script_height(),
-            time_ms: host.video_time_ms() as i32,
-            timebase: host.timebase(),
-            measure: host.text_measure(),
-            ignore_filtered: host.ignore_filtered(),
-            active,
-        }
-    }
-}
-
-pub fn script_line<'a>(state: &'a ScriptState<'a>, id: LineId) -> Option<&'a Line> {
+pub fn script_line<'a>(state: &'a Context<'a>, id: LineId) -> Option<&'a Line> {
     if let Some(active) = &state.active
         && active.id == id
     {
@@ -81,40 +36,11 @@ pub fn line_text(document: Option<&SubtitleDocument>, line: &Line) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
-pub fn line_style(state: &ScriptState<'_>, name: &[u8]) -> StyleValues {
-    if !name.is_empty()
-        && let Some(style) = state.styles.iter().find(|s| s.name == name)
-    {
-        return style.clone();
-    }
-    if let Some(first) = state.styles.first() {
-        return first.clone();
-    }
-    StyleValues {
-        name: b"Default".to_vec(),
-        fontname: b"Garamond".to_vec(),
-        fontsize: b"40".to_vec(),
-        scale_x: b"100".to_vec(),
-        scale_y: b"100".to_vec(),
-        spacing: b"0".to_vec(),
-        angle: b"0".to_vec(),
-        outline_width: b"2".to_vec(),
-        shadow: b"2".to_vec(),
-        alignment: b"2".to_vec(),
-        margin_left: b"20".to_vec(),
-        margin_right: b"20".to_vec(),
-        margin_vertical: b"20".to_vec(),
-        encoding: b"1".to_vec(),
-        complete: true,
-        ..StyleValues::default()
-    }
-}
-
 fn margin_or(field: &IntField, style_value: &[u8]) -> i32 {
     if field.value != 0 {
         field.value as i32
     } else {
-        atoi_bytes(style_value)
+        atoi_saturating(style_value)
     }
 }
 
@@ -147,14 +73,14 @@ pub fn default_position(
 }
 
 #[derive(Clone, Copy, Debug)]
-struct PosMoveMatch<'a> {
-    start: usize,
-    len: usize,
-    is_move: bool,
-    args: &'a str,
+pub(crate) struct PosMoveMatch<'a> {
+    pub start: usize,
+    pub len: usize,
+    pub is_move: bool,
+    pub args: &'a str,
 }
 
-fn find_pos_move(text: &str) -> Option<PosMoveMatch<'_>> {
+pub(crate) fn find_pos_move(text: &str) -> Option<PosMoveMatch<'_>> {
     let bytes = text.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
@@ -205,11 +131,11 @@ fn find_an(text: &str) -> Option<&str> {
     None
 }
 
-fn alignment_of(style: &StyleValues, text: &str) -> i32 {
+pub(crate) fn alignment_of(style: &StyleValues, text: &str) -> i32 {
     if let Some(digits) = find_an(text) {
         atoi_str(digits)
     } else {
-        atoi_bytes(&style.alignment)
+        atoi_saturating(&style.alignment)
     }
 }
 
@@ -241,7 +167,7 @@ pub fn end_ms(line: &Line) -> i32 {
 }
 
 pub fn line_position(
-    state: &ScriptState<'_>,
+    state: &Context<'_>,
     line: &Line,
     with_move: bool,
     log: &mut dyn FnMut(ToolNotice),
@@ -302,7 +228,7 @@ pub fn line_position(
     out
 }
 
-fn lines_without_position<'a>(state: &'a ScriptState<'a>, line: &Line) -> Vec<&'a Line> {
+fn lines_without_position<'a>(state: &'a Context<'a>, line: &Line) -> Vec<&'a Line> {
     let mut out = Vec::new();
     let time = state.time_ms;
     let Some(doc) = state.document else {
@@ -330,7 +256,7 @@ fn lines_without_position<'a>(state: &'a ScriptState<'a>, line: &Line) -> Vec<&'
 }
 
 fn rect_from_size(
-    state: &ScriptState<'_>,
+    state: &Context<'_>,
     size: PointF,
     an: i32,
     dial: &Line,
@@ -359,7 +285,7 @@ fn add_pt(a: PointF, b: PointF) -> PointF {
 }
 
 pub fn additional_position(
-    state: &ScriptState<'_>,
+    state: &Context<'_>,
     line: &Line,
     log: &mut dyn FnMut(ToolNotice),
 ) -> PointF {
@@ -404,7 +330,7 @@ pub fn additional_position(
 }
 
 pub fn posn_scale(
-    state: &ScriptState<'_>,
+    state: &Context<'_>,
     visual: Family,
     edit_line: &Line,
     txt: &str,
@@ -454,10 +380,7 @@ pub fn posn_scale(
         t[5] = f64::from(start_time + end);
     }
     if visual != Family::VectorClip {
-        let mut tmpan = atoi_bytes(&current_style.alignment);
-        if let Some(digits) = find_an(txt) {
-            tmpan = atoi_str(digits);
-        }
+        let tmpan = alignment_of(&current_style, txt);
         if let Some(out_an) = an {
             *out_an = tmpan;
         }
@@ -469,7 +392,7 @@ pub fn posn_scale(
     ppos
 }
 
-pub fn move_times(state: &ScriptState<'_>, edit_line: &Line) -> (i32, i32) {
+pub fn move_times(state: &Context<'_>, edit_line: &Line) -> (i32, i32) {
     let tb = &state.timebase;
     let start_time = zeroit(start_ms(edit_line));
     let end_time = zeroit(end_ms(edit_line));
@@ -528,102 +451,6 @@ fn trim_space(s: &str) -> &str {
     s.trim_matches(|c: char| c == ' ' || ('\t'..='\r').contains(&c))
 }
 
-struct TagData {
-    name: String,
-    value: String,
-}
-
-fn parse_tags(txt: &str, names: &[&str]) -> Vec<TagData> {
-    let mut out = Vec::new();
-    let bytes = txt.as_bytes();
-    let len = bytes.len();
-    if len == 0 {
-        return out;
-    }
-    let mut pos = 0usize;
-    let mut plain_start = 0usize;
-    let mut has_drawing = false;
-    let mut tags_block = false;
-    while pos < len {
-        let ch = bytes[pos];
-        if ch == b'}' {
-            tags_block = false;
-            plain_start = pos + 1;
-        } else if ch == b'{' || pos >= len - 1 {
-            tags_block = true;
-            if pos >= len - 1 {
-                pos += 1;
-            }
-            if plain_start < pos {
-                out.push(TagData {
-                    name: if has_drawing { "pvector" } else { "plain" }.to_owned(),
-                    value: txt[plain_start..pos].to_owned(),
-                });
-            }
-        } else if tags_block && ch == b'\\' {
-            pos += 1;
-            let slash_pos = bytes[pos..]
-                .iter()
-                .position(|&b| b == b'\\')
-                .map(|p| pos + p);
-            let bracket_pos = bytes[pos..]
-                .iter()
-                .position(|&b| b == b'}')
-                .map(|p| pos + p);
-            let tag_end = match (slash_pos, bracket_pos) {
-                (None, None) => len,
-                (None, Some(b)) => b,
-                (Some(s), None) => s,
-                (Some(s), Some(b)) => s.min(b),
-            };
-            let mut tag = txt[pos..tag_end].to_owned();
-            if tag.ends_with(')') {
-                tag.pop();
-            }
-            for &name in names {
-                if tag.len() > name.len() && tag.starts_with(name) {
-                    let first = tag.as_bytes()[name.len()];
-                    if first == b'('
-                        || first.is_ascii_digit()
-                        || name == "fn"
-                        || first == b'.'
-                        || first == b'-'
-                        || first == b'+'
-                    {
-                        let mut value = tag[name.len()..].to_owned();
-                        if name == "p" {
-                            has_drawing = trim_space(&value) != "0";
-                        } else if first == b'(' {
-                            let after = &value[1..];
-                            value = match after.find(')') {
-                                Some(close) => after[..close].to_owned(),
-                                None => after.to_owned(),
-                            };
-                        } else if name != "fn" && parse_c_double(&value).is_none() {
-                            let mut kept = String::new();
-                            for c in value.chars() {
-                                if !c.is_ascii_digit() && c != '.' && c != '-' && c != '+' {
-                                    break;
-                                }
-                                kept.push(c);
-                            }
-                            value = kept;
-                        }
-                        out.push(TagData {
-                            name: name.to_owned(),
-                            value,
-                        });
-                        pos = tag_end - 1;
-                        break;
-                    }
-                }
-            }
-        }
-        pos += 1;
-    }
-    out
-}
-
 fn tag_value_to_style(style: &mut StyleValues, tag: &str, value: &str) -> bool {
     let v = value.as_bytes().to_vec();
     match tag {
@@ -646,11 +473,11 @@ fn tag_value_to_style(style: &mut StyleValues, tag: &str, value: &str) -> bool {
 
 fn style_double(value: &[u8]) -> f64 {
     let s = String::from_utf8_lossy(value);
-    parse_c_double(&s).unwrap_or_else(|| f64::from(atoi_bytes(value)))
+    parse_c_double(&s).unwrap_or_else(|| f64::from(atoi_saturating(value)))
 }
 
 fn line_text_extents(
-    state: &ScriptState<'_>,
+    state: &Context<'_>,
     text: &str,
     style: &StyleValues,
 ) -> Option<(f32, f32, f32, f32)> {
@@ -658,7 +485,7 @@ fn line_text_extents(
         return Some((0.0, 0.0, 0.0, 0.0));
     }
     let measure = state.measure?;
-    let e = measure.measure(&style.to_text_measure_style(), text)?;
+    let e = measure.measure(&text_measure_style(style), text)?;
     Some((
         e.width as f32,
         e.height as f32,
@@ -667,120 +494,20 @@ fn line_text_extents(
     ))
 }
 
-#[derive(Clone, Copy)]
-struct ClipPoint {
-    x: f32,
-    y: f32,
-    kind: u8,
-}
-
-fn vector_points(vector: &str) -> Vec<ClipPoint> {
-    let mut points = Vec::new();
-    let mut tmpx = 0.0_f64;
-    let mut gotx = false;
-    let mut points_after_start = 1;
-    let mut kind = b'm';
-    for mut token in vector.split(' ') {
-        if token.is_empty() {
-            continue;
-        }
-        if token == "p" {
-            token = "s";
-        }
-        if matches!(token, "m" | "l" | "b" | "s") {
-            kind = token.as_bytes()[0];
-            points_after_start = 1;
-        } else if token == "c" {
-            continue;
-        } else if gotx {
-            let Some(tmpy) = parse_c_double(token) else {
-                gotx = false;
-                continue;
-            };
-            points.push(ClipPoint {
-                x: tmpx as f32,
-                y: tmpy as f32,
-                kind,
-            });
-            gotx = false;
-            if kind == b'l'
-                || (kind == b'm' && points_after_start == 1)
-                || (kind == b'b' && points_after_start == 3)
-            {
-                if kind == b'm' {
-                    kind = b'l';
-                }
-                points_after_start = 0;
-            }
-            points_after_start += 1;
-        } else if let Some(vx) = parse_c_double(token) {
-            tmpx = vx;
-            gotx = true;
-        }
-    }
-    points
-}
-
-fn flatten_cubic(pos: usize, points: &[ClipPoint], table: &mut Vec<PointF>) {
-    let mut x = [0.0_f32; 4];
-    let mut y = [0.0_f32; 4];
-    for g in 0..4 {
-        let pt = points[pos + g];
-        x[g] = pt.x;
-        y[g] = pt.y;
-    }
-    let a = [
-        x[0],
-        -3.0 * x[0] + 3.0 * x[1],
-        3.0 * x[0] - 6.0 * x[1] + 3.0 * x[2],
-        -x[0] + 3.0 * x[1] - 3.0 * x[2] + x[3],
-    ];
-    let b = [
-        y[0],
-        -3.0 * y[0] + 3.0 * y[1],
-        3.0 * y[0] - 6.0 * y[1] + 3.0 * y[2],
-        -y[0] + 3.0 * y[1] - 3.0 * y[2] + y[3],
-    ];
-    let maxaccel1 = (2.0 * b[2]).abs() + (6.0 * b[3]).abs();
-    let maxaccel2 = (2.0 * a[2]).abs() + (6.0 * a[3]).abs();
-    let maxaccel = maxaccel1.max(maxaccel2);
-    let mut h = if maxaccel > 4.0 {
-        (4.0 / maxaccel).sqrt()
-    } else {
-        1.0
-    };
-    if !h.is_finite() || h < 1.0 / 1024.0 {
-        h = 1.0 / 1024.0;
-    }
-    let mut t = 0.0_f32;
-    while t < 1.0 {
-        table.push(PointF::new(
-            a[0] + t * (a[1] + t * (a[2] + t * a[3])),
-            b[0] + t * (b[1] + t * (b[2] + t * b[3])),
-        ));
-        t += h;
-    }
-    table.push(PointF::new(
-        a[0] + a[1] + a[2] + a[3],
-        b[0] + b[1] + b[2] + b[3],
-    ));
-}
-
 pub fn drawing_size(drawing: &str, position: Option<&mut PointF>) -> PointF {
     let mut minx = f64::MAX;
     let mut miny = f64::MAX;
     let mut maxx = -f64::MAX;
     let mut maxy = -f64::MAX;
-    let mut points = vector_points(drawing);
+    let mut points = parse_vector_points(drawing);
     let mut i = 0usize;
     while i < points.len() {
         let p = points[i];
-        if p.kind == b'b' && i > 0 {
-            let mut bezier = Vec::new();
+        if p.kind == 'b' && i > 0 {
             let tmp = points[i - 1];
-            if tmp.kind == b's' {
+            if tmp.kind == 's' {
                 let mut j = i as i32 - 2;
-                while j >= 0 && points[j as usize].kind == b's' {
+                while j >= 0 && points[j as usize].kind == 's' {
                     j -= 1;
                 }
                 let diff = (i as i32 - j) - 2;
@@ -790,9 +517,12 @@ pub fn drawing_size(drawing: &str, position: Option<&mut PointF>) -> PointF {
                 points[i - 1] = tmp;
                 break;
             }
-            flatten_cubic(i - 1, &points, &mut bezier);
+            let control = std::array::from_fn(|g| {
+                let point = points[i - 1 + g];
+                PointF::new(point.x, point.y)
+            });
             points[i - 1] = tmp;
-            for pt in bezier {
+            for pt in flatten_curve(&control, false) {
                 minx = minx.min(f64::from(pt.x));
                 miny = miny.min(f64::from(pt.y));
                 maxx = maxx.max(f64::from(pt.x));
@@ -815,7 +545,7 @@ pub fn drawing_size(drawing: &str, position: Option<&mut PointF>) -> PointF {
 }
 
 pub fn text_size(
-    state: &ScriptState<'_>,
+    state: &Context<'_>,
     line: &Line,
     style: Option<&StyleValues>,
     keep_extra_lead: bool,
@@ -841,7 +571,7 @@ pub fn text_size(
             line_style(state, style_name)
         }
     };
-    let presult = parse_tags(&text, &TAGS);
+    let presult = parse_drawing_tags(&text, &TAGS, true);
     let bord = style_double(&measuring.outline_width) as f32;
     let mut xbord = bord;
     let mut xbord1 = bord;

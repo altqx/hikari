@@ -6,6 +6,7 @@ use std::sync::Arc;
 use hikari_ass::ass_time_text;
 use hikari_document::{Selection, SubtitleDocument, group_depth, group_memberships};
 use hikari_hss::{GeneratedAssLine, SyllableText, TimedKaraoke};
+use hikari_seams::LegacyTimebase;
 use hikari_subtitle::{
     DocumentTime, GroupMarker, Line, LineDetails, LineId, LineVisibility, Record, SectionKind,
     SharedLine, SubtitleFormat,
@@ -15,7 +16,6 @@ use crate::filtering::{HiddenBlockKind, is_filtered};
 use crate::made_rows::{MadeRow, MadeRows, MadeRun, ShownRow};
 use crate::source_rows::{SourceKind, SourceRow, SourceRows, StripSyllable};
 use crate::tags::{GridTagsMode, MadeText, format_grid_text, made_text};
-use crate::timebase::LegacyTimebase;
 use hikari_line_measures::{MeasureOptions, legacy_cps, measure_line};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -106,8 +106,8 @@ pub enum RowKind {
 pub struct ReadingLimits {
     pub cps_warning: i32,
     pub cps_error: i32,
-    pub line_length: usize,
-    pub max_lines: usize,
+    pub line_length: i32,
+    pub max_lines: i32,
 }
 
 impl Default for ReadingLimits {
@@ -125,11 +125,20 @@ impl Default for ReadingLimits {
 pub struct ScriptReadingLimits {
     pub cps_warning: Option<i32>,
     pub cps_error: Option<i32>,
-    pub line_length: Option<usize>,
-    pub max_lines: Option<usize>,
+    pub line_length: Option<i32>,
+    pub max_lines: Option<i32>,
 }
 
 impl ScriptReadingLimits {
+    pub const CPS_WARNING_KEY: &[u8] = b"Hikari CPS Warning";
+    pub const CPS_ERROR_KEY: &[u8] = b"Hikari CPS Error";
+    pub const LINE_LENGTH_KEY: &[u8] = b"Hikari Line Length";
+    pub const MAX_LINES_KEY: &[u8] = b"Hikari Max Lines";
+
+    pub fn is_empty(self) -> bool {
+        self == Self::default()
+    }
+
     pub fn over(self, profile: ReadingLimits) -> ReadingLimits {
         ReadingLimits {
             cps_warning: self.cps_warning.unwrap_or(profile.cps_warning),
@@ -156,12 +165,17 @@ fn parse_positive_i32(bytes: Option<&[u8]>) -> Option<i32> {
 }
 
 pub fn script_reading_limits(doc: &SubtitleDocument) -> ScriptReadingLimits {
+    let limit = |key: &[u8]| parse_positive_i32(doc.script_info(key));
     ScriptReadingLimits {
-        cps_warning: parse_positive_i32(doc.script_info(b"Hikari CPS Warning")),
-        cps_error: parse_positive_i32(doc.script_info(b"Hikari CPS Error")),
-        line_length: parse_positive_i32(doc.script_info(b"Hikari Line Length")).map(|v| v as usize),
-        max_lines: parse_positive_i32(doc.script_info(b"Hikari Max Lines")).map(|v| v as usize),
+        cps_warning: limit(ScriptReadingLimits::CPS_WARNING_KEY),
+        cps_error: limit(ScriptReadingLimits::CPS_ERROR_KEY),
+        line_length: limit(ScriptReadingLimits::LINE_LENGTH_KEY),
+        max_lines: limit(ScriptReadingLimits::MAX_LINES_KEY),
     }
+}
+
+pub fn reading_limits(doc: &SubtitleDocument, profile: ReadingLimits) -> ReadingLimits {
+    script_reading_limits(doc).over(profile)
 }
 
 pub mod line_state {
@@ -2029,8 +2043,8 @@ impl LineTableModel {
                 MeasureOptions {
                     all_chars_for_cps: self.all_chars_for_cps,
                     all_chars_for_wraps: self.all_chars_for_wraps,
-                    line_length: self.limits.line_length,
-                    max_lines: self.limits.max_lines,
+                    line_length: self.limits.line_length.max(0) as usize,
+                    max_lines: self.limits.max_lines.max(0) as usize,
                 },
             );
             if self.format != SubtitleFormat::TmPlayer {

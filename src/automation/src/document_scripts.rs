@@ -42,23 +42,11 @@ fn is_absolute_generic(path: &str) -> bool {
 
 pub(crate) fn lexical_normalize_generic(path: &str) -> String {
     let generic = path.replace('\\', "/");
-    let (prefix, rest) = if let Some(stripped) = generic.strip_prefix("//") {
-        ("//", stripped)
-    } else if let Some(stripped) = generic.strip_prefix('/') {
-        ("/", stripped)
-    } else if generic.len() >= 3
-        && generic.as_bytes()[0].is_ascii_alphabetic()
-        && generic.as_bytes()[1] == b':'
-        && generic.as_bytes()[2] == b'/'
-    {
-        (&generic[..3], &generic[3..])
-    } else {
-        ("", generic.as_str())
-    };
+    let (prefix, components) = split_root(&generic);
     let mut parts: Vec<&str> = Vec::new();
-    for part in rest.split('/') {
+    for part in components {
         match part {
-            "" | "." => {}
+            "." => {}
             ".." => {
                 if let Some(&last) = parts.last() {
                     if last != ".." {

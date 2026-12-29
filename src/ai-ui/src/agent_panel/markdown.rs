@@ -5,7 +5,6 @@ use gpui::{
     HighlightStyle, KeyDownEvent, SharedString, StrikethroughStyle, StyledText, Window, accesskit,
     div, prelude::*, px,
 };
-use hikari_i18n::FluentArgs;
 use hikari_shell::controls::Button;
 use hikari_shell::{
     LayoutDirection, LocaleDirectionExt as _, active_theme, colour_to_rgba, program_direction,
@@ -13,6 +12,7 @@ use hikari_shell::{
 use hikari_theme::{ThemeMetrics, TypeRole, UiFont, UiFontStyled as _};
 
 use super::TimelineAction;
+use super::items::args1;
 use super::timeline::TimelineView;
 use crate::direction::flow_row;
 use crate::{tr_cx, tr_fmt_cx};
@@ -777,56 +777,15 @@ impl TimelineView {
                 self.render_inline_spans(item_index, block_ix, 0, &inlines, cx)
             }
             MarkdownBlock::BulletList(items) => {
-                let mut list_el = div().w_full().flex().flex_col().gap(px(3.0));
-                for (row_ix, spans) in items.into_iter().enumerate() {
-                    list_el = list_el.child(
-                        flow_row(cx)
-                            .w_full()
-                            .items_start()
-                            .gap(px(6.0))
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .text_color(colour_to_rgba(roles.muted()))
-                                    .child(SharedString::from("•")),
-                            )
-                            .child(div().flex_1().min_w_0().child(self.render_inline_spans(
-                                item_index,
-                                block_ix,
-                                row_ix + 1,
-                                &spans,
-                                cx,
-                            ))),
-                    );
-                }
-                list_el.into_any_element()
+                self.render_list(item_index, block_ix, &items, |_| "•".into(), cx)
             }
-            MarkdownBlock::OrderedList { start, items } => {
-                let mut list_el = div().w_full().flex().flex_col().gap(px(3.0));
-                for (row_ix, spans) in items.into_iter().enumerate() {
-                    let num = start.saturating_add(row_ix as u32);
-                    list_el = list_el.child(
-                        flow_row(cx)
-                            .w_full()
-                            .items_start()
-                            .gap(px(6.0))
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .text_color(colour_to_rgba(roles.muted()))
-                                    .child(SharedString::from(format!("{num}."))),
-                            )
-                            .child(div().flex_1().min_w_0().child(self.render_inline_spans(
-                                item_index,
-                                block_ix,
-                                row_ix + 1,
-                                &spans,
-                                cx,
-                            ))),
-                    );
-                }
-                list_el.into_any_element()
-            }
+            MarkdownBlock::OrderedList { start, items } => self.render_list(
+                item_index,
+                block_ix,
+                &items,
+                |row_ix| format!("{}.", start.saturating_add(row_ix as u32)).into(),
+                cx,
+            ),
             MarkdownBlock::Blockquote(inlines) => div()
                 .w_full()
                 .py(px(2.0))
@@ -992,6 +951,78 @@ impl TimelineView {
             .into_any_element()
     }
 
+    fn action_pill(
+        id: String,
+        label: &str,
+        spoken: SharedString,
+        action: TimelineAction,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let roles = active_theme(cx).roles;
+        let accent = colour_to_rgba(roles.accent());
+        let hover_bg = colour_to_rgba(roles.select());
+        let key_action = action.clone();
+        div()
+            .id(ElementId::Name(id.into()))
+            .role(accesskit::Role::Button)
+            .aria_label(spoken)
+            .tab_index(0)
+            .flex_none()
+            .px(px(6.0))
+            .py(px(1.0))
+            .rounded(px(ThemeMetrics::RADIUS))
+            .bg(colour_to_rgba(roles.raised()))
+            .border_1()
+            .border_color(colour_to_rgba(roles.line()))
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover_bg).border_color(accent))
+            .font_family(UiFont::mono_family(cx))
+            .type_role(TypeRole::SMALL, cx)
+            .text_color(accent)
+            .child(SharedString::from(label.to_owned()))
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                    this.dispatch_timeline_action(key_action.clone(), cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                if !matches!(event, ClickEvent::Keyboard(_)) {
+                    this.dispatch_timeline_action(action.clone(), cx);
+                }
+            }))
+            .into_any_element()
+    }
+
+    fn render_list(
+        &self,
+        item_index: usize,
+        block_ix: usize,
+        items: &[Vec<InlineSpan>],
+        marker: impl Fn(usize) -> SharedString,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let muted = colour_to_rgba(active_theme(cx).roles.muted());
+        let mut list_el = div().w_full().flex().flex_col().gap(px(3.0));
+        for (row_ix, spans) in items.iter().enumerate() {
+            list_el = list_el.child(
+                flow_row(cx)
+                    .w_full()
+                    .items_start()
+                    .gap(px(6.0))
+                    .child(div().flex_none().text_color(muted).child(marker(row_ix)))
+                    .child(div().flex_1().min_w_0().child(self.render_inline_spans(
+                        item_index,
+                        block_ix,
+                        row_ix + 1,
+                        spans,
+                        cx,
+                    ))),
+            );
+        }
+        list_el.into_any_element()
+    }
+
     fn render_inline_spans(
         &self,
         item_index: usize,
@@ -1008,12 +1039,7 @@ impl TimelineView {
                 .into_any_element();
         }
 
-        let roles = active_theme(cx).roles;
-        let accent = colour_to_rgba(roles.accent());
-        let raised = colour_to_rgba(roles.raised());
-        let border = colour_to_rgba(roles.line());
-        let hover_bg = colour_to_rgba(roles.select());
-        let mono = UiFont::mono_family(cx);
+        let accent = colour_to_rgba(active_theme(cx).roles.accent());
 
         let mut row = flow_row(cx)
             .w_full()
@@ -1036,97 +1062,27 @@ impl TimelineView {
             match span {
                 InlineSpan::TimestampPill { label, ms } => {
                     row = flush_chunk(&mut text_chunk, row, cx);
-                    let ms = *ms;
-                    let mut args = FluentArgs::new();
-                    args.set("arg1", label.clone());
-                    let spoken = tr_fmt_cx(cx, "agent-seek-timestamp", &args);
-                    let pill_id = ElementId::Name(
-                        format!("agentTimePill_{item_index}_{block_ix}_{sub_ix}_{span_ix}").into(),
-                    );
-                    row = row.child(
-                        div()
-                            .id(pill_id)
-                            .role(accesskit::Role::Button)
-                            .aria_label(spoken)
-                            .tab_index(0)
-                            .flex_none()
-                            .px(px(6.0))
-                            .py(px(1.0))
-                            .rounded(px(ThemeMetrics::RADIUS))
-                            .bg(raised)
-                            .border_1()
-                            .border_color(border)
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(hover_bg).border_color(accent))
-                            .font_family(mono.clone())
-                            .type_role(TypeRole::SMALL, cx)
-                            .text_color(accent)
-                            .child(SharedString::from(label.clone()))
-                            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
-                                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                                    this.dispatch_timeline_action(
-                                        TimelineAction::SeekVideoMs(ms),
-                                        cx,
-                                    );
-                                    cx.stop_propagation();
-                                }
-                            }))
-                            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-                                if !matches!(event, ClickEvent::Keyboard(_)) {
-                                    this.dispatch_timeline_action(
-                                        TimelineAction::SeekVideoMs(ms),
-                                        cx,
-                                    );
-                                }
-                            })),
-                    );
+                    let spoken = tr_fmt_cx(cx, "agent-seek-timestamp", &args1(label.clone()));
+                    row = row.child(Self::action_pill(
+                        format!("agentTimePill_{item_index}_{block_ix}_{sub_ix}_{span_ix}"),
+                        label,
+                        spoken,
+                        TimelineAction::SeekVideoMs(*ms),
+                        cx,
+                    ));
                 }
                 InlineSpan::LinePill { label, line_number } => {
                     row = flush_chunk(&mut text_chunk, row, cx);
                     let line_number = *line_number;
-                    let mut args = FluentArgs::new();
-                    args.set("arg1", line_number.to_string());
-                    let spoken = tr_fmt_cx(cx, "agent-select-line", &args);
-                    let pill_id = ElementId::Name(
-                        format!("agentLinePill_{item_index}_{block_ix}_{sub_ix}_{span_ix}").into(),
-                    );
-                    row = row.child(
-                        div()
-                            .id(pill_id)
-                            .role(accesskit::Role::Button)
-                            .aria_label(spoken)
-                            .tab_index(0)
-                            .flex_none()
-                            .px(px(6.0))
-                            .py(px(1.0))
-                            .rounded(px(ThemeMetrics::RADIUS))
-                            .bg(raised)
-                            .border_1()
-                            .border_color(border)
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(hover_bg).border_color(accent))
-                            .font_family(mono.clone())
-                            .type_role(TypeRole::SMALL, cx)
-                            .text_color(accent)
-                            .child(SharedString::from(label.clone()))
-                            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
-                                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                                    this.dispatch_timeline_action(
-                                        TimelineAction::SelectGridLine { line_number },
-                                        cx,
-                                    );
-                                    cx.stop_propagation();
-                                }
-                            }))
-                            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-                                if !matches!(event, ClickEvent::Keyboard(_)) {
-                                    this.dispatch_timeline_action(
-                                        TimelineAction::SelectGridLine { line_number },
-                                        cx,
-                                    );
-                                }
-                            })),
-                    );
+                    let spoken =
+                        tr_fmt_cx(cx, "agent-select-line", &args1(line_number.to_string()));
+                    row = row.child(Self::action_pill(
+                        format!("agentLinePill_{item_index}_{block_ix}_{sub_ix}_{span_ix}"),
+                        label,
+                        spoken,
+                        TimelineAction::SelectGridLine { line_number },
+                        cx,
+                    ));
                 }
                 InlineSpan::Link { label, url } => {
                     row = flush_chunk(&mut text_chunk, row, cx);

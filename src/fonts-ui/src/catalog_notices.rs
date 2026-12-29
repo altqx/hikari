@@ -2,12 +2,12 @@ use std::path::Path;
 
 use gpui::App;
 use hikari_settings::FileProblem;
-use hikari_shell::{LogNoticeRequest, LogSeverity, log_line, post_notice};
+use hikari_shell::{LogNoticeRequest, LogSeverity, file_name, log_line, post_notice};
 
 use crate::collector_view::{tr, tr_args};
 use crate::tiered_catalogs::{FileNews, NotSaved};
 
-pub(crate) fn post_file_news(news: Vec<FileNews>, cx: &mut App) {
+pub fn post_file_news(news: Vec<FileNews>, cx: &mut App) {
     let title = tr(cx, "main-window-settings");
     for item in news {
         match item {
@@ -93,10 +93,4 @@ fn post_problem(title: &str, id: &str, problem: &FileProblem, cx: &mut App) {
     let notice = LogNoticeRequest::new(LogSeverity::Warning, title, text)
         .details(format!("{place}: {}", failure.message));
     post_notice(cx, notice);
-}
-
-fn file_name(path: &Path) -> String {
-    path.file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| path.display().to_string())
 }

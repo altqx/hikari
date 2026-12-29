@@ -1,4 +1,4 @@
-use hikari_ass::{SaveOptions, encode_ass, load_ass};
+use crate::common::{load, saved};
 use hikari_document::{DocumentSession, SubtitleDocument};
 use hikari_subtitle::decode_styles;
 use hikari_tools::resample::{
@@ -19,14 +19,6 @@ Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,
 Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\pos(100,50)\\bord2\\fs20\\clip(m 0 0 l 10 0 10 10)}a{\\p1}m 0 0 l 4 4{\\p0}\n\
 Dialogue: 0,0:00:01.00,0:00:02.00,Default,,10,0,7,,{\\fscx100\\xbord2\\yshad2\\move(10, 20,30,40,0,500)\\clip(1,2,3,4)}b\n\
 Comment: 0,0:00:01.00,0:00:02.00,Default,,10,0,0,,{\\pos(100,50)}c\n";
-
-fn load(text: &str) -> SubtitleDocument {
-    SubtitleDocument::new(load_ass(text.as_bytes()).document)
-}
-
-fn saved(doc: &SubtitleDocument) -> String {
-    String::from_utf8(encode_ass(doc.parts(), SaveOptions::default())).unwrap()
-}
 
 fn line_text(doc: &SubtitleDocument, row: usize) -> String {
     let l = doc.lines().nth(row).unwrap();

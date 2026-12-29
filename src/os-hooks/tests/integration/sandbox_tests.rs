@@ -1,10 +1,11 @@
 #![forbid(unsafe_code)]
 
+use crate::temp_dir::TempDir;
 #[cfg(windows)]
 use hikari_os_hooks::sandbox::{has_allow_ace_for_sid, set_protected_dacl};
 use hikari_os_hooks::{
-    ChildSetup, LUA_NODES_PROFILE_NAME, Launcher, Network, Profile, is_for_user_alone,
-    keep_for_user_alone, lua_node_sandbox, system_coverage,
+    ChildSetup, LUA_NODES_PROFILE_NAME, Launcher, is_for_user_alone, keep_for_user_alone,
+    lua_node_sandbox, system_coverage,
 };
 use hikari_seams::SandboxProfile;
 use std::ffi::OsString;
@@ -16,39 +17,8 @@ use std::os::unix::fs::PermissionsExt;
 #[cfg(unix)]
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::Duration;
-
-struct TempDir {
-    path: PathBuf,
-}
-
-impl TempDir {
-    fn new(tag: &str) -> Self {
-        static SEQ: AtomicU64 = AtomicU64::new(0);
-        let n = SEQ.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!(
-            "hikari-sandbox-test-{}-{}-{}",
-            std::process::id(),
-            n,
-            tag
-        ));
-        let _ = fs::remove_dir_all(&path);
-        fs::create_dir_all(&path).expect("create temp test dir");
-        Self { path }
-    }
-
-    fn join(&self, rel: &str) -> PathBuf {
-        self.path.join(rel)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
-    }
-}
 
 struct SandboxFixture {
     root: TempDir,
@@ -78,12 +48,12 @@ impl SandboxFixture {
         PathBuf::from(env!("CARGO_BIN_EXE_hikari-os-hooks-test-helper"))
     }
 
-    fn profile(&self, network: Network) -> Profile {
+    fn profile(&self, network: bool) -> SandboxProfile {
         let probe_dir = Self::probe_exe()
             .parent()
             .expect("probe binary has parent dir")
             .to_path_buf();
-        Profile {
+        SandboxProfile {
             name: "HikariSub.Test.Sandbox".to_owned(),
             read_execute: vec![probe_dir],
             read: vec![self.path("readonly")],
@@ -94,8 +64,8 @@ impl SandboxFixture {
     }
 
     #[cfg(windows)]
-    fn low_rights(&self) -> Profile {
-        let mut p = self.profile(Network::Any);
+    fn low_rights(&self) -> SandboxProfile {
+        let mut p = self.profile(true);
         p.low_rights_helper = Some(PathBuf::from(env!("CARGO_BIN_EXE_hikarisub-confine")));
         p
     }
@@ -177,7 +147,7 @@ fn line_denied(lines: &[String], action: &str) -> bool {
 #[test]
 fn the_systems_coverage_is_what_a_launcher_gets() {
     let fx = SandboxFixture::new("coverage");
-    for network in [Network::None, Network::Any] {
+    for network in [false, true] {
         let launcher = Launcher::new(fx.profile(network));
         let sys = system_coverage(network);
         assert_eq!(sys.files, launcher.coverage().files);
@@ -189,7 +159,7 @@ fn the_systems_coverage_is_what_a_launcher_gets() {
 #[test]
 fn files_outside_the_profile_are_refused() {
     let fx = SandboxFixture::new("files");
-    let launcher = Launcher::new(fx.profile(Network::None));
+    let launcher = Launcher::new(fx.profile(false));
     if !launcher.coverage().files {
         return;
     }
@@ -224,7 +194,7 @@ fn no_network_reaches_no_server() {
         .expect("tcp local addr")
         .port()
         .to_string();
-    let launcher = Launcher::new(fx.profile(Network::None));
+    let launcher = Launcher::new(fx.profile(false));
     assert!(
         launcher.coverage().network,
         "{}",
@@ -259,7 +229,7 @@ fn a_profile_with_the_network_reaches_a_server_but_no_unix_socket() {
     let fx = SandboxFixture::new("net");
     let server = TcpListener::bind("127.0.0.1:0").expect("bind loopback tcp");
     let port = server.local_addr().expect("tcp addr").port().to_string();
-    let launcher = Launcher::new(fx.profile(Network::Any));
+    let launcher = Launcher::new(fx.profile(true));
     assert!(
         launcher.coverage().network,
         "{}",
@@ -294,7 +264,7 @@ fn note_skipped(test: &str, why: &str) {
 #[test]
 fn a_piped_child_is_confined_and_gets_only_its_own_environment_and_folder() {
     let fx = SandboxFixture::new("piped");
-    let coverage = system_coverage(Network::None);
+    let coverage = system_coverage(false);
     if !coverage.complete() {
         return note_skipped("a_piped_child", &coverage.missing);
     }
@@ -324,7 +294,7 @@ fn a_piped_child_is_confined_and_gets_only_its_own_environment_and_folder() {
     setup.working_directory = Some(fx.path("allowed"));
     assert!(std::env::var("CARGO_MANIFEST_DIR").is_ok());
 
-    let mut child = Launcher::new(fx.profile(Network::None))
+    let mut child = Launcher::new(fx.profile(false))
         .start_piped(&SandboxFixture::probe_exe(), &args, &setup)
         .expect("start piped probe");
     let mut stdin = child.stdin.take().expect("stdin");
@@ -366,7 +336,7 @@ fn a_piped_child_is_confined_and_gets_only_its_own_environment_and_folder() {
 #[test]
 fn only_processes_it_started_run_in_its_jobs() {
     let fx = SandboxFixture::new("win-jobs");
-    let mut child = Launcher::new(fx.profile(Network::None))
+    let mut child = Launcher::new(fx.profile(false))
         .start_piped(
             &SandboxFixture::probe_exe(),
             &probe_args(&["sleep", "60"]),
@@ -375,7 +345,7 @@ fn only_processes_it_started_run_in_its_jobs() {
         .expect("start sleeping probe");
     assert!(!child.runs(std::process::id()));
     assert!(child.runs(child.id()));
-    let other = Launcher::new(fx.profile(Network::None));
+    let other = Launcher::new(fx.profile(false));
     assert!(!other.runs(child.id()));
     child.kill_tree();
     assert!(
@@ -396,7 +366,7 @@ fn a_folder_every_app_container_can_already_read_gets_no_ace_of_its_own() {
         &packages,
         "D:P(A;OICI;FA;;;OW)(A;OICI;FA;;;SY)(A;OICI;GRGX;;;AC)"
     ));
-    let mut p = fx.profile(Network::None);
+    let mut p = fx.profile(false);
     p.read_execute.push(packages.clone());
     let launcher = Launcher::new(p);
     let sid = launcher.container_sid().expect("container sid").to_owned();
@@ -481,7 +451,7 @@ fn lua_nodes_reach_only_the_helpers_own_folder_and_no_network() {
     let profile = lua_node_sandbox(&dir.join("hikari-lua-helper")).profile;
     let expected = SandboxProfile {
         name: LUA_NODES_PROFILE_NAME.to_owned(),
-        read_execute: vec![std::path::absolute(&dir.path).unwrap()],
+        read_execute: vec![std::path::absolute(dir.path()).unwrap()],
         ..SandboxProfile::default()
     };
     assert_eq!(profile, expected);
@@ -506,7 +476,7 @@ fn a_lua_node_run_in_a_per_user_install_leaves_the_bridge_there_loadable_for_low
         )
     };
     {
-        let lua = Launcher::new(Profile::from(&lua_node_sandbox(&helper).profile));
+        let lua = Launcher::new(lua_node_sandbox(&helper).profile);
         assert!(
             lua.coverage().missing.is_empty(),
             "{}",
@@ -515,11 +485,11 @@ fn a_lua_node_run_in_a_per_user_install_leaves_the_bridge_there_loadable_for_low
         let said = run(lua, &helper);
         assert!(said.starts_with("low: "), "{said}");
     }
-    let agent = Launcher::new(Profile {
+    let agent = Launcher::new(SandboxProfile {
         name: "HikariSub.AI.Acp".to_owned(),
-        read_execute: vec![install.path.clone()],
+        read_execute: vec![install.path().to_path_buf()],
         low_rights_helper: Some(PathBuf::from(env!("CARGO_BIN_EXE_hikarisub-confine"))),
-        ..Profile::default()
+        ..SandboxProfile::default()
     });
     assert!(
         agent.coverage().missing.is_empty(),

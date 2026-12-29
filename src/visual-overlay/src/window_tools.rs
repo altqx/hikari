@@ -4,11 +4,13 @@ use std::sync::Arc;
 use gpui::{App, AppContext as _, BorrowAppContext as _, Entity, Global, WeakEntity, Window};
 use hikari_settings::WindowId;
 use hikari_shell::{
-    DialogWindowHandle, SettingsHandle, WorkspaceHandle, is_shell_window_open, shell_window_of,
+    DialogContent, DialogWindowHandle, DialogWindowSpec, SettingsHandle, WorkspaceHandle,
+    is_shell_window_open, open_dialog_window, shell_window_of,
 };
 use hikari_workspace::list_files::ListFile;
 
 use crate::controller::VisualToolsController;
+use crate::dialog_kit::DialogHandle;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum ToolDialog {
@@ -128,15 +130,23 @@ pub(crate) fn open_dialog(
     opened.is_open(cx).then(|| opened.clone())
 }
 
-pub(crate) fn dialog_opened(
+pub(crate) fn show_tool_dialog<V: DialogContent>(
     shell: WindowId,
     dialog: ToolDialog,
-    opened: DialogWindowHandle,
+    handle: &DialogHandle,
+    view: Entity<V>,
+    spec: DialogWindowSpec,
+    window: &mut Window,
     cx: &mut App,
-) {
+) -> bool {
+    let Some(opened) = open_dialog_window(window, cx, view, spec) else {
+        return false;
+    };
+    *handle.borrow_mut() = Some(opened.clone());
     cx.default_global::<WindowTools>()
         .dialogs
         .insert((shell, dialog), opened);
+    true
 }
 
 struct WindowViews<T>(BTreeMap<WindowId, WeakEntity<T>>);

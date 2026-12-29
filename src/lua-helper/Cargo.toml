@@ -12,6 +12,7 @@ layer = "L4-helper"
 
 [features]
 vcpkg = [
+    "dep:hikari-ass",
     "dep:hikari-automation",
     "dep:hikari-helper-endpoint",
     "dep:hikari-helper-framing",
@@ -94,6 +95,7 @@ cc.workspace = true
 hikari-vcpkg-build.workspace = true
 
 [dependencies]
+hikari-ass = { workspace = true, optional = true }
 hikari-automation = { workspace = true, optional = true }
 hikari-helper-endpoint = { workspace = true, optional = true }
 hikari-helper-framing = { workspace = true, optional = true }
@@ -118,6 +120,7 @@ hikari-perf.workspace = true
 hikari-subtitle.workspace = true
 hikari-tools = { path = "../tools" }
 serde_json.workspace = true
+sha1_smol.workspace = true
 
 [lints]
 workspace = true

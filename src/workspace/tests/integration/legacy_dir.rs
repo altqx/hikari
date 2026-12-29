@@ -1,37 +1,7 @@
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::common::TempDir;
 use hikari_workspace::legacy_dir::{self, LegacyDirFlags, match_wild};
-
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(prefix: &str) -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!(
-            "hikari-legacy-dir-{prefix}-{}-{id}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).expect("create temp dir");
-        Self(path)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-
-    fn touch(&self, name: &str) {
-        std::fs::write(self.0.join(name), b"x").expect("touch file");
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 fn names(folder: &Path, listed: Option<Vec<PathBuf>>) -> Vec<String> {
     let mut out = Vec::new();
@@ -75,7 +45,6 @@ fn a_missing_folder_is_not_opened() {
     assert!(legacy_dir::entries(&dir.path().join("file.dic"), "", LegacyDirFlags::FILES).is_none());
 }
 
-#[cfg(windows)]
 fn system_order(folder: &Path) -> Vec<String> {
     std::fs::read_dir(folder)
         .expect("read_dir")
@@ -159,15 +128,6 @@ fn windows_lists_as_find_first_file_with_wxs_long_name_check() {
 }
 
 #[cfg(unix)]
-fn readdir_order(folder: &Path) -> Vec<String> {
-    std::fs::read_dir(folder)
-        .expect("read_dir")
-        .filter_map(Result::ok)
-        .map(|entry| entry.file_name().to_string_lossy().into_owned())
-        .collect()
-}
-
-#[cfg(unix)]
 #[test]
 fn linux_lists_in_readdir_order_with_wx_match_wild() {
     use std::os::unix::fs::symlink;
@@ -190,7 +150,7 @@ fn linux_lists_in_readdir_order_with_wx_match_wild() {
     symlink(dir.path().join("folder.dic"), dir.path().join("link.dic")).expect("dir symlink");
     symlink(dir.path().join("nowhere"), dir.path().join("broken.dic")).expect("broken symlink");
 
-    let order = readdir_order(dir.path());
+    let order = system_order(dir.path());
     let pick = |keep: fn(&str) -> bool| -> Vec<String> {
         order.iter().filter(|n| keep(n)).cloned().collect()
     };

@@ -1,6 +1,6 @@
 import { ErrorCode, type UiFocusHint } from "../protocol";
 import type { SearchService } from "../providers/types";
-import { RpcError } from "../rpc";
+import { isObject, RpcError } from "../rpc";
 import type { CommandsListResult, OperationName, Operations, VideoFrameResult } from "./api.gen";
 import { kCatalogue, type Catalogue, type Entry, type Tool } from "./catalogue";
 import { runDocumentScript } from "./code_mode";
@@ -80,17 +80,13 @@ const kHints: Record<string, string> = {
 
 const kDocumentHint = "Work on the active Document, or ask the user to attach this one with @.";
 
-function text(value: unknown): CallToolResult {
+export function text(value: unknown): CallToolResult {
     const content: Content[] = [{ type: "text", text: JSON.stringify(value) }];
     return isObject(value) ? { content, structuredContent: value } : { content };
 }
 
-function failure(message: string): CallToolResult {
+export function failure(message: string): CallToolResult {
     return { content: [{ type: "text", text: message }], isError: true };
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function notFoundHint(details: unknown): string {
@@ -267,9 +263,11 @@ export class ToolSet {
                 return rendered;
             }
             if (entry!.operation === "media.extract_audio")
-                return await this.extractAudio(params, context);
+                return await this.mediaClip(entry!.operation, "Extracting audio clip...", "Audio clip ready",
+                    "Extracted audio clip", params, context);
             if (entry!.operation === "media.burn_clip")
-                return await this.burnClip(params, context);
+                return await this.mediaClip(entry!.operation, "Burning subtitle preview clip...", "Preview clip ready",
+                    "Burned subtitle preview clip", params, context);
             if (entry!.operation === "mux.cut" || entry!.operation === "mux.run")
                 return await this.runMux(entry!.operation, params, context);
             if (entry!.operation === "align.run") {
@@ -317,17 +315,19 @@ export class ToolSet {
         return frame(await this.api.call("video.frame", call as never, signal));
     }
 
-    private async extractAudio(params: Record<string, unknown>, context?: ToolCallContext): Promise<CallToolResult> {
-        context?.reportProgress(0, 100, "Extracting audio clip...");
-        const res = await this.api.call("media.extract_audio", params as never, context?.signal);
-        context?.reportProgress(100, 100, "Audio clip ready");
+    private async mediaClip(operation: "media.extract_audio" | "media.burn_clip", running: string, ready: string, title: string,
+        params: Record<string, unknown>, context?: ToolCallContext): Promise<CallToolResult> {
+        context?.reportProgress(0, 100, running);
+        const res: Operations[typeof operation]["result"] & { data?: string } =
+            await this.api.call(operation, params as never, context?.signal);
+        context?.reportProgress(100, 100, ready);
         const { data, ...meta } = res;
         const content: Content[] = [
             { type: "text", text: JSON.stringify(meta) },
             resourceLinkContent({
                 uri: res.uri,
                 name: `${res.clipId}.${res.format}`,
-                title: "Extracted audio clip",
+                title,
                 mimeType: res.mimeType,
                 size: res.bytes,
             }),
@@ -335,23 +335,6 @@ export class ToolSet {
         if (typeof data === "string" && data.length > 0)
             content.push(audioContent(data, res.mimeType));
         return { content, structuredContent: meta as Record<string, unknown> };
-    }
-
-    private async burnClip(params: Record<string, unknown>, context?: ToolCallContext): Promise<CallToolResult> {
-        context?.reportProgress(0, 100, "Burning subtitle preview clip...");
-        const res = await this.api.call("media.burn_clip", params as never, context?.signal);
-        context?.reportProgress(100, 100, "Preview clip ready");
-        const content: Content[] = [
-            { type: "text", text: JSON.stringify(res) },
-            resourceLinkContent({
-                uri: res.uri,
-                name: `${res.clipId}.${res.format}`,
-                title: "Burned subtitle preview clip",
-                mimeType: res.mimeType,
-                size: res.bytes,
-            }),
-        ];
-        return { content, structuredContent: res as unknown as Record<string, unknown> };
     }
 
     private async runMux(operation: "mux.cut" | "mux.run", params: Record<string, unknown>,

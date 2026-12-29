@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{
@@ -8,18 +9,18 @@ use gpui::{
 };
 use hikari_a11y::ControlA11yExt as _;
 use hikari_audio_core::{
-    AudioCommitRequest, KaraokeTap, KaraokeTapMode, ONSET_SNAP_WINDOW_MS, TapCalibrationController,
-    TapEvent, TapSyllableState, commit_audio_times, legacy_key_from_position, legacy_play_range,
-    snap_to_onset, tap_song_ms,
+    AudioCommitRequest, DisplayAudio, KaraokeTap, KaraokeTapMode, ONSET_SNAP_WINDOW_MS,
+    TapCalibrationController, TapEvent, TapSyllableState, commit_audio_times,
+    legacy_key_from_position, legacy_play_range, snap_to_onset, tap_song_ms,
 };
 use hikari_document::{LineId, Selection};
-use hikari_i18n::FluentArgs;
 use hikari_settings::ids;
+use hikari_shell::controls::darker;
 use hikari_shell::{TapTimingOn, active_theme, shown_session};
 use hikari_theme::{Colour, ThemeRole, TypeRole, UiFont, UiFontStyled};
 
 use super::tap_calibration::TapCalibrationWindow;
-use super::{AudioPanelView, PlayedBy, TIMELINE_HEIGHT, karaoke_source};
+use super::{AudioPanelView, PlayedBy, TIMELINE_HEIGHT, karaoke_source, tr1_i18n};
 use crate::buttons;
 
 const TAP_BAR_HEIGHT: f32 = 30.0;
@@ -111,17 +112,6 @@ impl TapPalette {
 }
 
 const KEY_TEXT: TypeRole = TypeRole::pixel_factor(0.8, FontWeight::NORMAL);
-
-fn darker(colour: Colour, factor: f32) -> Rgba {
-    let scale = 1.0 / factor;
-    Colour::from_rgba(
-        (f32::from(colour.r()) * scale).round().clamp(0.0, 255.0) as u8,
-        (f32::from(colour.g()) * scale).round().clamp(0.0, 255.0) as u8,
-        (f32::from(colour.b()) * scale).round().clamp(0.0, 255.0) as u8,
-        colour.a(),
-    )
-    .to_gpui_rgba()
-}
 
 fn visible_text_str(text: &str) -> String {
     let mut stripped = String::with_capacity(text.len());
@@ -248,8 +238,9 @@ fn render_bar_button(
         .justify_center()
         .gap(px(6.0));
     btn = if spec.primary {
-        let hover_bg = darker(pal.accent_colour, if pal.dark { 1.1 } else { 1.15 });
-        let down_bg = darker(pal.accent_colour, if pal.dark { 1.25 } else { 1.35 });
+        let (hover, down) = if pal.dark { (1.1, 1.25) } else { (1.15, 1.35) };
+        let hover_bg = darker(pal.accent_colour, hover).to_gpui_rgba();
+        let down_bg = darker(pal.accent_colour, down).to_gpui_rgba();
         btn.bg(pal.accent)
             .border_color(pal.accent)
             .hover(move |s| s.bg(hover_bg))
@@ -294,14 +285,15 @@ impl AudioPanelView {
     }
 
     pub(super) fn tr1(&self, id: &str, arg1: &str, cx: &App) -> SharedString {
-        let mut args = FluentArgs::new();
-        args.set("arg1", arg1);
-        let mut out = String::new();
-        if self.i18n.read(cx).format_into(id, &args, &mut out) {
-            SharedString::from(out)
-        } else {
-            self.tr(id, cx)
-        }
+        tr1_i18n(&self.i18n, id, arg1, cx)
+    }
+
+    pub(super) fn open_audio(&self) -> Option<Arc<DisplayAudio>> {
+        self.shared
+            .audio
+            .lock()
+            .ok()
+            .and_then(|guard| guard.clone())
     }
 
     pub(super) fn has_audio(&self) -> bool {
@@ -334,17 +326,21 @@ impl AudioPanelView {
         cx.notify();
     }
 
+    fn halt_tap_play(&mut self, cx: &mut Context<Self>) {
+        if self.is_clock_playing() {
+            self.stop_playback(cx);
+        }
+        self.tap.was_playing = false;
+        self.tap.play_end_ms = None;
+    }
+
     pub(crate) fn leave_tap_mode(&mut self, cx: &mut Context<Self>) {
         if self.tap.state == TapState::Off {
             return;
         }
         self.karaoke_tap.revert();
-        if self.is_clock_playing() {
-            self.stop_playback(cx);
-        }
+        self.halt_tap_play(cx);
         self.tap.message = SharedString::default();
-        self.tap.was_playing = false;
-        self.tap.play_end_ms = None;
         self.set_tap_state(TapState::Off, cx);
     }
 
@@ -353,11 +349,7 @@ impl AudioPanelView {
             .begin(KaraokeTap::targets(&self.karaoke), self.selection_start_ms);
         self.tap.message = SharedString::default();
         if self.tap.state == TapState::Tapping && self.karaoke_tap.needs_split() {
-            if self.is_clock_playing() {
-                self.stop_playback(cx);
-            }
-            self.tap.was_playing = false;
-            self.tap.play_end_ms = None;
+            self.halt_tap_play(cx);
             self.tap.state = TapState::Ready;
         } else if self.tap.state == TapState::Tapping && !self.tap.tap_advancing {
             let from = self.karaoke_tap.resume_ms();
@@ -369,13 +361,7 @@ impl AudioPanelView {
 
     fn play_for_tap(&mut self, from_ms: i32, cx: &mut Context<Self>) {
         self.tap.tap_playing = true;
-        let audio = self
-            .shared
-            .audio
-            .lock()
-            .ok()
-            .and_then(|guard| guard.clone());
-        if let Some(audio) = audio {
+        if let Some(audio) = self.open_audio() {
             let range = legacy_play_range(audio.sample_rate(), audio.sample_count(), from_ms, -1);
             self.last_play_range = Some(range);
             self.play_through_output(PlayedBy::User, range, cx);
@@ -398,14 +384,7 @@ impl AudioPanelView {
     pub fn toggle_tap(&mut self, cx: &mut Context<Self>) {
         self.tap.focus_requested = true;
         if self.tap.state != TapState::Off {
-            self.karaoke_tap.revert();
-            if self.is_clock_playing() {
-                self.stop_playback(cx);
-            }
-            self.tap.message = SharedString::default();
-            self.tap.was_playing = false;
-            self.tap.play_end_ms = None;
-            self.set_tap_state(TapState::Off, cx);
+            self.leave_tap_mode(cx);
             return;
         }
         if !self.karaoke_mode || !self.has_audio() {
@@ -595,11 +574,7 @@ impl AudioPanelView {
 
         let Some(Some(outcome)) = outcome else {
             self.tap.tap_advancing = false;
-            if self.is_clock_playing() {
-                self.stop_playback(cx);
-            }
-            self.tap.was_playing = false;
-            self.tap.play_end_ms = None;
+            self.halt_tap_play(cx);
             self.karaoke_tap
                 .begin(KaraokeTap::targets(&self.karaoke), self.selection_start_ms);
             self.tap.message = self.tr("audio-not-applied-the-line-cannot", cx);
@@ -617,11 +592,7 @@ impl AudioPanelView {
 
         let (_, after) = self.session_line_spans();
         if !has_next || after == before {
-            if self.is_clock_playing() {
-                self.stop_playback(cx);
-            }
-            self.tap.was_playing = false;
-            self.tap.play_end_ms = None;
+            self.halt_tap_play(cx);
             self.karaoke_tap
                 .begin(KaraokeTap::targets(&self.karaoke), self.selection_start_ms);
             self.tap.message = self.tr("audio-every-line-is-tapped", cx);
@@ -643,19 +614,7 @@ impl AudioPanelView {
         {
             self.finish_tap_line(None, end_ms, cx);
         }
-        if self.tap.state != TapState::Tapping {
-            return;
-        }
-        self.karaoke_tap.stop();
-        self.tap.was_playing = false;
-        self.tap.play_end_ms = None;
-        self.tap.message = self.tr2(
-            "audio-of-tapped",
-            &self.karaoke_tap.tapped().to_string(),
-            &self.karaoke_tap.count().to_string(),
-            cx,
-        );
-        self.set_tap_state(TapState::Stopped, cx);
+        self.tap_stop(cx);
     }
 
     pub fn tap_stop(&mut self, cx: &mut Context<Self>) {
@@ -663,11 +622,7 @@ impl AudioPanelView {
             return;
         }
         self.karaoke_tap.stop();
-        if self.is_clock_playing() {
-            self.stop_playback(cx);
-        }
-        self.tap.was_playing = false;
-        self.tap.play_end_ms = None;
+        self.halt_tap_play(cx);
         self.tap.message = self.tr2(
             "audio-of-tapped",
             &self.karaoke_tap.tapped().to_string(),
@@ -692,11 +647,7 @@ impl AudioPanelView {
             return;
         }
         self.karaoke_tap.revert();
-        if self.is_clock_playing() {
-            self.stop_playback(cx);
-        }
-        self.tap.was_playing = false;
-        self.tap.play_end_ms = None;
+        self.halt_tap_play(cx);
         self.tap.message = SharedString::default();
         self.set_tap_state(TapState::Ready, cx);
     }
@@ -1149,18 +1100,11 @@ impl AudioPanelView {
         if !self.has_audio() || !self.tap_on() {
             return None;
         }
-        let theme = active_theme(cx);
-        let roles = theme.roles;
-        let high_contrast = theme.theme_type.is_high_contrast();
-        let accent_colour = roles.get(ThemeRole::Accent);
-        let accent_rgba = accent_colour.to_gpui_rgba();
-        let field_rgba = roles.get(ThemeRole::Field).to_gpui_rgba();
-        let text_rgba = roles.get(ThemeRole::Text).to_gpui_rgba();
-        let on_accent_rgba = roles.get(ThemeRole::OnAccent).to_gpui_rgba();
-        let gap_ink = if high_contrast {
-            text_rgba
+        let pal = TapPalette::from_app(cx);
+        let gap_ink = if pal.high_contrast {
+            pal.text
         } else {
-            roles.get(ThemeRole::Muted).to_gpui_rgba()
+            pal.muted
         };
 
         let spans = self.tap_spans();
@@ -1236,11 +1180,15 @@ impl AudioPanelView {
 
         for span in spans {
             let width = (span.x2 - span.x1).max(1.0);
-            let fill = if high_contrast && !span.held {
-                field_rgba
+            let fill = if pal.high_contrast && !span.held {
+                pal.field
             } else {
-                let alpha = if span.held || high_contrast { 230 } else { 128 };
-                accent_colour.with_alpha(alpha).to_gpui_rgba()
+                let alpha = if span.held || pal.high_contrast {
+                    230
+                } else {
+                    128
+                };
+                pal.accent_colour.with_alpha(alpha).to_gpui_rgba()
             };
             let mut item = div()
                 .absolute()
@@ -1254,8 +1202,8 @@ impl AudioPanelView {
                 .items_center()
                 .justify_center()
                 .overflow_hidden();
-            if high_contrast {
-                item = item.border_1().border_color(accent_rgba);
+            if pal.high_contrast {
+                item = item.border_1().border_color(pal.accent);
             }
             lane = lane.child(
                 item.child(
@@ -1267,7 +1215,7 @@ impl AudioPanelView {
                         .whitespace_nowrap()
                         .text_center()
                         .font_weight(FontWeight::BOLD)
-                        .text_color(if span.held { on_accent_rgba } else { text_rgba })
+                        .text_color(if span.held { pal.on_accent } else { pal.text })
                         .child(SharedString::from(span.text)),
                 ),
             );

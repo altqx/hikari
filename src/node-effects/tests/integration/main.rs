@@ -7,5 +7,6 @@ mod node_graph;
 mod node_graph_editing;
 mod plugin_registry;
 mod procedural_textures;
+mod support;
 mod tag_precision_and_choices;
 mod typesetting_graphs;

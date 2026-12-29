@@ -1,4 +1,5 @@
 use crate::recording_launcher::RecordingLauncher;
+use crate::support::temp_dir;
 use hikari_ai::sandbox::{Sandbox, SandboxLauncher, SandboxProfile};
 use hikari_ai::sidecar_host::*;
 use hikari_ai::{AiApiHost, ApiCaller, ApiError, ApiReply, StillWaiting};
@@ -11,20 +12,6 @@ use std::time::{Duration, Instant};
 
 fn fake_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_fake_ai_sidecar"))
-}
-
-fn temp_dir(tag: &str) -> PathBuf {
-    let p = std::env::temp_dir().join(format!(
-        "hikari-ai-sidecar-{}-{}-{}",
-        tag,
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos()
-    ));
-    let _ = fs::create_dir_all(&p);
-    p
 }
 
 fn base_options(dir: &Path) -> SidecarOptions {
@@ -56,10 +43,9 @@ fn pid_alive(pid: u32) -> bool {
     }
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        let out = std::process::Command::new("tasklist")
+        let mut tasklist = std::process::Command::new("tasklist");
+        let out = hikari_tool_process::without_console(&mut tasklist)
             .args(["/FI", &format!("PID eq {pid}"), "/NH"])
-            .creation_flags(0x0800_0000)
             .output();
         out.map(|o| String::from_utf8_lossy(&o.stdout).contains(&pid.to_string()))
             .unwrap_or(false)

@@ -1,3 +1,4 @@
+use hikari_base64::percent;
 use std::path::{Component, Path, PathBuf};
 
 /// Default Content-Security-Policy applied to every full-trust plugin web view panel.
@@ -59,36 +60,6 @@ pub fn is_same_origin_navigation(plugin_id: &str, uri: &str) -> bool {
     rest.is_empty() || rest.starts_with('/') || rest.starts_with('?') || rest.starts_with('#')
 }
 
-fn percent_decode(input: &str) -> Result<String, AssetError> {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            if i + 2 >= bytes.len() {
-                return Err(AssetError::Forbidden);
-            }
-            let hi = hex_val(bytes[i + 1]).ok_or(AssetError::Forbidden)?;
-            let lo = hex_val(bytes[i + 2]).ok_or(AssetError::Forbidden)?;
-            out.push((hi << 4) | lo);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8(out).map_err(|_| AssetError::Forbidden)
-}
-
-fn hex_val(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
-
 pub fn mime_for_path(path: &Path) -> &'static str {
     let ext = path
         .extension()
@@ -119,7 +90,7 @@ pub fn resolve_plugin_asset(
     request_path: &str,
 ) -> Result<ResolvedAsset, AssetError> {
     let path_only = request_path.split(['?', '#']).next().unwrap_or("");
-    let decoded = percent_decode(path_only)?;
+    let decoded = percent::decode_strict(path_only).ok_or(AssetError::Forbidden)?;
     if decoded.contains('\0') || decoded.contains('\\') {
         return Err(AssetError::Forbidden);
     }

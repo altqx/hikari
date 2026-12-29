@@ -1,11 +1,12 @@
 use gpui::{App, Context, SharedString, Window};
 use hikari_audio_core::SpectrumCurve;
 use hikari_settings::{SettingValue, ids};
-use hikari_shell::{HotkeyWindow, LiteralMenuItem, MenuItem, SettingsHandle, update_context_menu};
+use hikari_shell::{HotkeyWindow, LiteralMenuItem, MenuItem, update_context_menu};
 use serde_json::{Value, json};
 
 use super::button_row::{
-    AUTO_COMMIT, EXTRAS, GOTO, NEXT_COMMIT, PLAY_AROUND, PlayAround, SLIDERS, play_of,
+    AUTO_COMMIT, EXTRAS, GOTO, NEXT_COMMIT, PLAY_AROUND, PlayAround, SLIDERS, play_around_choice,
+    play_of,
 };
 use super::{AudioPanelView, CMD_AUTO_COMMIT, CMD_NEXT_LINE_ON_COMMIT};
 
@@ -291,7 +292,7 @@ impl AudioPanelView {
                 MenuItem::heading("audio-show-on-the-panel"),
                 shown(
                     PLAY_AROUND,
-                    self.play_around_choice().icon,
+                    play_around_choice(&self.audio_settings.play_around).icon,
                     "audio-play-around-button",
                 ),
             ],
@@ -353,11 +354,7 @@ impl AudioPanelView {
 
     fn arrange_panel(&mut self, controls: Vec<String>, cx: &mut Context<Self>) {
         self.audio_settings.panel_controls.clone_from(&controls);
-        if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
-            settings.update(cx, |settings, cx| {
-                let _ = settings.set(ids::AUDIO_PANEL_CONTROLS, SettingValue::List(controls), cx);
-            });
-        }
+        self.store_setting(ids::AUDIO_PANEL_CONTROLS, SettingValue::List(controls), cx);
         cx.notify();
     }
 
@@ -371,11 +368,7 @@ impl AudioPanelView {
             return;
         };
         self.audio_settings.spectrum_curve = *curve;
-        if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
-            settings.update(cx, |settings, cx| {
-                let _ = settings.set(ids::AUDIO_SPECTRUM_CURVE, SettingValue::Int(index), cx);
-            });
-        }
+        self.store_setting(ids::AUDIO_SPECTRUM_CURVE, SettingValue::Int(index), cx);
         cx.notify();
     }
 

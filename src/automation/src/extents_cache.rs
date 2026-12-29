@@ -1,3 +1,4 @@
+pub use hikari_node_effects::karaoke_layout::ExtentsResult;
 pub use hikari_seams::TextExtents;
 use std::collections::{HashMap, HashSet};
 
@@ -8,12 +9,6 @@ pub trait TextMeasurePort {
     fn measure_many(&mut self, style: &[String], texts: &[String]) -> Vec<Option<TextExtents>> {
         texts.iter().map(|text| self.measure(style, text)).collect()
     }
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct ExtentsCacheResult {
-    pub extents: Option<TextExtents>,
-    pub measured_now: bool,
 }
 
 pub struct ExtentsCache<'a, M: TextMeasurePort + ?Sized> {
@@ -45,11 +40,11 @@ impl<'a, M: TextMeasurePort + ?Sized> ExtentsCache<'a, M> {
         key
     }
 
-    pub fn measure(&mut self, style: &[String], text: &str) -> ExtentsCacheResult {
+    pub fn measure(&mut self, style: &[String], text: &str) -> ExtentsResult {
         let style_key = Self::style_key(style);
         let entries = self.cache.entry(style_key).or_default();
         if let Some(&extents) = entries.get(text) {
-            return ExtentsCacheResult {
+            return ExtentsResult {
                 extents,
                 measured_now: false,
             };
@@ -57,13 +52,13 @@ impl<'a, M: TextMeasurePort + ?Sized> ExtentsCache<'a, M> {
         self.measured += 1;
         let extents = self.measure.measure(style, text);
         entries.insert(text.to_owned(), extents);
-        ExtentsCacheResult {
+        ExtentsResult {
             extents,
             measured_now: true,
         }
     }
 
-    pub fn measure_many(&mut self, style: &[String], texts: &[String]) -> Vec<ExtentsCacheResult> {
+    pub fn measure_many(&mut self, style: &[String], texts: &[String]) -> Vec<ExtentsResult> {
         let style_key = Self::style_key(style);
         let entries = self.cache.entry(style_key).or_default();
         let mut misses = Vec::new();
@@ -84,7 +79,7 @@ impl<'a, M: TextMeasurePort + ?Sized> ExtentsCache<'a, M> {
         let mut out = Vec::with_capacity(texts.len());
         for text in texts {
             let extents = entries.get(text.as_str()).copied().flatten();
-            out.push(ExtentsCacheResult {
+            out.push(ExtentsResult {
                 extents,
                 measured_now: missed.remove(text.as_str()),
             });

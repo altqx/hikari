@@ -17,21 +17,11 @@ use crate::window_frame::FrameMode;
 /// Floating popover surface: panel fill, refined border, 8 px radius, and soft elevation shadow.
 #[track_caller]
 pub fn popover_surface(colours: &ControlColours) -> Div {
-    toast_surface(colours).child(crate::covers_web_views())
+    floating_surface(colours).child(crate::covers_web_views())
 }
 
-/// Floating toast or card surface without web-view occlusion.
-pub fn toast_surface(colours: &ControlColours) -> Div {
-    div()
-        .bg(rgba(colours.panel))
-        .border_1()
-        .border_color(rgba(colours.popup_border()))
-        .rounded(px(POPUP_RADIUS))
-        .shadow(colours.popup_shadow())
-}
-
-/// Floating dropdown or menu list surface: panel fill, refined border, 8 px radius, soft shadow.
-pub fn list_surface(colours: &ControlColours) -> Div {
+/// Floating toast, card, dropdown or menu list surface without web-view occlusion.
+pub fn floating_surface(colours: &ControlColours) -> Div {
     div()
         .bg(rgba(colours.panel))
         .border_1()
@@ -206,6 +196,12 @@ pub fn footer_order_in(layout: FooterLayout, roles: &[FooterRole]) -> Vec<usize>
     let mut order: Vec<usize> = (0..roles.len()).collect();
     order.sort_by_key(|&i| layout.rank(roles[i]));
     order
+}
+
+pub fn footer_buttons(mut buttons: Vec<(FooterRole, AnyElement)>) -> Vec<AnyElement> {
+    let layout = FooterLayout::current();
+    buttons.sort_by_key(|(role, _)| layout.rank(*role));
+    buttons.into_iter().map(|(_, button)| button).collect()
 }
 
 /// qt-final's `DialogWindow` as a card in the window: a 32 px title bar with the title 12 px

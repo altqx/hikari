@@ -1,6 +1,5 @@
 use crate::{ASS, Project};
 use hikari_document::SubtitleDocument;
-use hikari_export::ExportOptions;
 use hikari_hss::{
     CompileError, EffectBlock, GeneratedAssLine, GeneratorContext, GeneratorFailure,
     GeneratorProvider, GraphBlock, HssBlock, HssId, KaraokeBlock, LineBlock, MadePlace,
@@ -132,15 +131,8 @@ fn the_picture_has_the_lines_of_a_compile_and_a_failing_block_takes_only_its_own
     let opened = open_hss_file(FILE.as_bytes(), &file, Some(&project.0));
     let document = SubtitleDocument::new(opened.document);
     let job = CompileJob {
-        file: &file,
-        project: Some(&project.0),
-        output: &file,
-        target: ASS,
-        forced_only: false,
-        no_sdh: false,
-        app_version: "test",
-        export: ExportOptions::default(),
         generators: &two,
+        ..project.job(&file, &file, ASS)
     };
 
     let live = LiveLines::default()
@@ -194,15 +186,8 @@ fn an_edit_makes_only_what_it_changed() {
     let project = Project::new("live-edit", &[("ep.hss", FILE)]);
     let file = project.0.join("ep.hss");
     let job = CompileJob {
-        file: &file,
-        project: Some(&project.0),
-        output: &file,
-        target: ASS,
-        forced_only: false,
-        no_sdh: false,
-        app_version: "test",
-        export: ExportOptions::default(),
         generators: &two,
+        ..project.job(&file, &file, ASS)
     };
     let next = |before: &LiveLines, text: &str, first: &[HssId]| {
         two.0.lock().unwrap().clear();
@@ -341,15 +326,8 @@ fn a_sign_does_not_wait_for_the_templates_of_the_song() {
         effects: Mutex::new(effects),
     };
     let job = CompileJob {
-        file: &file,
-        project: Some(&project.0),
-        output: &file,
-        target: ASS,
-        forced_only: false,
-        no_sdh: false,
-        app_version: "test",
-        export: ExportOptions::default(),
         generators: &slow,
+        ..project.job(&file, &file, ASS)
     };
     let song = HssId::parse("kkkkkkkk").unwrap();
     let live = LiveLines::default().next(&document, &job, &[song], &mut |_| {});

@@ -2,10 +2,11 @@ use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf, Prefix};
 use std::sync::atomic::AtomicBool;
 
+use hikari_base64::percent;
 use serde_json::{Map, Value};
 
 use super::VideoHashCache;
-use super::picks::{AttachmentPicks, MuxPicks, TrackPicks, free_name, mime_type_of};
+use super::picks::{AttachmentPicks, MuxPicks, TrackPicks, free_name, kind_name, mime_type_of};
 use super::recipes::{REDUCE_TO_CORE, REMOVE_DIALOG_NORMALIZATION_GAIN, join_shell_options};
 use super::{ChapterSourceChoice, MuxError, TrackType};
 
@@ -359,11 +360,8 @@ impl Import<'_> {
         for (at, (kind, track)) in tracks.iter().enumerate() {
             let number = &mut numbers[*kind as usize];
             *number += 1;
-            let kind_name = match kind {
-                TrackType::Video => "video",
-                TrackType::Audio => "audio",
-                TrackType::Subtitles => "subtitles",
-                TrackType::Buttons => continue,
+            let Some(kind_name) = kind_name(*kind) else {
+                continue;
             };
             let is_kept = track.is_on("muxThis");
             let key = match (is_video, is_this, *number) {
@@ -677,7 +675,7 @@ fn ini_groups(text: &str) -> Value {
     let mut section: Vec<String> = Vec::new();
     for line in text.lines().map(str::trim) {
         if let Some(name) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-            let name = without_percents(name);
+            let name = percent::decode_lossy(name);
             section = match name.as_str() {
                 "General" => Vec::new(),
                 _ => vec![name],
@@ -688,7 +686,7 @@ fn ini_groups(text: &str) -> Value {
             continue;
         };
         let mut path = section.clone();
-        path.extend(key.split('\\').map(without_percents));
+        path.extend(key.split('\\').map(percent::decode_lossy));
         if path.len() <= DEEPEST_KEY {
             put(&mut root, &path, ini_value(value));
         }
@@ -709,28 +707,6 @@ fn put(group: &mut Map<String, Value>, path: &[String], value: Value) {
     if let Value::Object(inner) = inner {
         put(inner, inside, value);
     }
-}
-
-fn without_percents(name: &str) -> String {
-    let mut bytes = Vec::with_capacity(name.len());
-    let mut rest = name.as_bytes();
-    while let Some((first, after)) = rest.split_first() {
-        let hex = after
-            .get(..2)
-            .filter(|hex| *first == b'%' && hex.iter().all(u8::is_ascii_hexdigit));
-        let hex = hex.and_then(|hex| std::str::from_utf8(hex).ok());
-        match hex.and_then(|hex| u8::from_str_radix(hex, 16).ok()) {
-            Some(byte) => {
-                bytes.push(byte);
-                rest = &after[2..];
-            }
-            None => {
-                bytes.push(*first);
-                rest = after;
-            }
-        }
-    }
-    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 fn ini_value(value: &str) -> Value {

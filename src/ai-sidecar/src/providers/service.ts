@@ -35,24 +35,6 @@ function clientFor(options: ClientOptions): Client {
     }
 }
 
-/** Passes the body through, calling `touch` for every chunk that arrives. */
-function watched(fetchFn: typeof fetch, touch: () => void): typeof fetch {
-    const wrapped = async (...args: Parameters<typeof fetch>) => {
-        const response = await fetchFn(...args);
-        touch();
-        if (!response.body)
-            return response;
-        const body = response.body.pipeThrough(new TransformStream({
-            transform(chunk, controller) {
-                touch();
-                controller.enqueue(chunk);
-            },
-        }));
-        return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
-    };
-    return wrapped as typeof fetch;
-}
-
 function watchedRelay(relay: Relay, touch: () => void): Relay {
     return {
         async send(request, signal) {
@@ -238,10 +220,9 @@ export class ProviderService {
         try {
             const target = { kind: "provider" as const, id: providerId };
             const relay = watchedRelay(this.relay, touch);
-            const fetchFn = watched(relayFetch(relay, target), touch);
             const client = clientFor({
                 config,
-                fetch: fetchFn,
+                fetch: relayFetch(relay, target),
                 relay,
                 target,
                 now: this.now,

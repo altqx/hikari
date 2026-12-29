@@ -2,12 +2,11 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use gpui::{App, Global};
-use hikari_i18n::FluentArgs;
 use hikari_plugin_protocol::manifest::{Manifest, setting_refusal};
 use hikari_plugin_protocol::project_plugins::{ProjectPlugins, projectable};
 use hikari_plugins_ui::{PluginRuntimeGlobal, ProjectPluginSettings};
 use hikari_settings::WindowId;
-use hikari_shell::{I18nHandle, ProjectsHandle, load_project_tier};
+use hikari_shell::{ProjectsHandle, load_project_tier, tr, tr_args};
 use hikari_workspace::project_file::ProjectFile;
 use serde_json::{Map, Value};
 
@@ -69,7 +68,7 @@ impl ProjectPluginSettings for AppProjectPluginSettings {
         let window = trusted_window(project_root, cx);
         let manifest = manifest(plugin, cx);
         let (Some(value), Some(window), Some(manifest)) = (value, window, manifest) else {
-            return tr(cx, "options-this-window-has-no-trusted");
+            return tr(cx, "options-this-window-has-no-trusted").into();
         };
         let declared = manifest.settings.iter().find(|s| s.id == setting);
         let Some(declared) = declared.filter(|s| projectable(s)) else {
@@ -88,7 +87,7 @@ impl ProjectPluginSettings for AppProjectPluginSettings {
         let node = (!value.is_null()).then(|| toml_of(&value));
         let mut file = ProjectFile::open(project_root);
         if !file.set_plugin_setting(&manifest.id, &declared.id, node.as_ref()) {
-            return tr(cx, "options-project-toml-can-t-be");
+            return tr(cx, "options-project-toml-can-t-be").into();
         }
         load_project_tier(window, cx);
         ProjectPluginSettingsRevision::bump(cx);
@@ -143,49 +142,11 @@ fn toml_of(value: &Value) -> toml::Value {
     }
 }
 
-fn tr(cx: &App, key: &str) -> String {
-    tr_args(cx, key, &[])
-}
-
-fn tr_args(cx: &App, key: &str, args: &[(&str, String)]) -> String {
-    let Some(handle) = cx.try_global::<I18nHandle>() else {
-        return key.to_owned();
-    };
-    let mut fluent = FluentArgs::new();
-    for (k, v) in args {
-        fluent.set(*k, v.clone());
-    }
-    handle.0.read(cx).runtime().format(key, &fluent)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::background_open::tests::TempDir;
     use serde_json::json;
-    use std::path::PathBuf;
-
-    struct TempDir(PathBuf);
-
-    impl TempDir {
-        fn new(name: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!(
-                "hikari-{name}-{}-{}",
-                std::process::id(),
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_or(0, |d| d.as_nanos())
-            ));
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).expect("create temp dir");
-            Self(dir)
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
 
     #[test]
     fn json_settings_round_trip_through_project_toml() {
@@ -200,13 +161,13 @@ mod tests {
             ("empty", json!([])),
         ];
 
-        let mut file = ProjectFile::open(&dir.0);
+        let mut file = ProjectFile::open(dir.path());
         for (key, value) in cases {
             let node = toml_of(value);
             assert!(file.set_plugin_setting(plugin, key, Some(&node)));
         }
 
-        let loaded = load_project_plugins(&dir.0);
+        let loaded = load_project_plugins(dir.path());
         let obj = loaded
             .settings
             .get(plugin)
@@ -217,7 +178,7 @@ mod tests {
         }
 
         assert!(file.set_plugin_setting(plugin, "count", None));
-        let after_remove = load_project_plugins(&dir.0);
+        let after_remove = load_project_plugins(dir.path());
         let obj = after_remove
             .settings
             .get(plugin)

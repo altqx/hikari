@@ -159,11 +159,9 @@ fn arguments_pair(mut args: &[u8]) -> Option<(f64, f64)> {
 
 fn scrolling(effect: &[u8]) -> bool {
     let starts = |word: &[u8]| {
-        effect.len() >= word.len()
-            && effect[..word.len()]
-                .iter()
-                .zip(word)
-                .all(|(&a, &b)| a.to_ascii_lowercase() == b)
+        effect
+            .get(..word.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(word))
     };
     starts(b"banner;") || starts(b"scroll up;") || starts(b"scroll down;")
 }

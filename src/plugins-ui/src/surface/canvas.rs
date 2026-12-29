@@ -11,7 +11,7 @@ use gpui::{
 };
 use hikari_shell::controls::{BODY_TEXT, ControlColours, rgba};
 use hikari_shell::{active_theme, colour_to_rgba};
-use hikari_theme::Colour;
+use hikari_theme::{Colour, ThemeRole};
 use serde_json::{Map, Value, json};
 use svgtypes::{SimplePathSegment, SimplifyingPathParser};
 
@@ -27,58 +27,27 @@ const MAX_DASHES: f32 = 20_000.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Ink {
-    Role(Role),
+    Role(ThemeRole),
     Literal(Colour),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Role {
-    Accent,
-    Text,
-    Muted,
-    Line,
-    Danger,
-    Warning,
-    Success,
-    Panel,
-    Field,
 }
 
 impl Ink {
     fn read(op: &Value, key: &str) -> Option<Self> {
-        let role = match text(op, key) {
-            "" => return None,
-            "accent" => Role::Accent,
-            "text" => Role::Text,
-            "muted" => Role::Muted,
-            "line" => Role::Line,
-            "danger" => Role::Danger,
-            "warning" => Role::Warning,
-            "success" => Role::Success,
-            "panel" => Role::Panel,
-            "field" => Role::Field,
-            literal => {
-                let c = ass_colour(literal);
-                return Some(Self::Literal(Colour::from_rgba(c.r, c.g, c.b, 255 - c.a)));
-            }
-        };
-        Some(Self::Role(role))
+        let name = text(op, key);
+        if name.is_empty() {
+            return None;
+        }
+        if let Some(role) = ThemeRole::from_name(name) {
+            return Some(Self::Role(role));
+        }
+        let c = ass_colour(name);
+        Some(Self::Literal(Colour::from_rgba(c.r, c.g, c.b, 255 - c.a)))
     }
 
     fn colour(self, cx: &App) -> Hsla {
-        let theme = active_theme(cx);
-        let roles = &theme.roles;
         let colour = match self {
             Self::Literal(colour) => colour,
-            Self::Role(Role::Accent) => roles.accent(),
-            Self::Role(Role::Text) => roles.text(),
-            Self::Role(Role::Muted) => roles.muted(),
-            Self::Role(Role::Line) => roles.line(),
-            Self::Role(Role::Danger) => roles.danger(),
-            Self::Role(Role::Warning) => roles.warning(),
-            Self::Role(Role::Success) => roles.success(),
-            Self::Role(Role::Panel) => roles.panel(),
-            Self::Role(Role::Field) => roles.field(),
+            Self::Role(role) => active_theme(cx).roles.get(role),
         };
         colour_to_rgba(colour).into()
     }
@@ -318,7 +287,7 @@ impl DrawOp {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let text_ink = Ink::Role(Role::Text);
+        let text_ink = Ink::Role(ThemeRole::Text);
         match &self.shape {
             Shape::Text {
                 x,

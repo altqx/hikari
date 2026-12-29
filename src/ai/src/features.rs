@@ -17,7 +17,7 @@ use crate::plugin_tools::PluginTools;
 use crate::providers::{
     Config, ConfigStore, KeyError, KeyStore, Providers, SearchKeys, search_service_from_id,
 };
-use crate::requests::{AiRequests, ProjectKeys};
+use crate::requests::{AiRequests, ProjectKeys, str_at};
 use crate::sandbox::{SandboxCoverage, SandboxLauncher};
 use crate::sidecar_host::{AiSidecarHost, WeakSidecarHost};
 use crate::signin::AiSignIn;
@@ -1747,17 +1747,9 @@ impl AiFeatures {
             }
             out.push(AcpAgent {
                 id: id.to_owned(),
-                name: v
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_owned(),
+                name: str_at(&v, "name"),
                 command: command.to_owned(),
-                arguments: v
-                    .get("arguments")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_owned(),
+                arguments: str_at(&v, "arguments"),
                 program: String::new(),
             });
         }

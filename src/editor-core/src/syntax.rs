@@ -109,27 +109,6 @@ fn atoi_prefix(chars: &[char]) -> i64 {
     if negative { -value } else { value }
 }
 
-fn atoi_str_prefix(s: &str) -> i64 {
-    let bytes = s.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() && (bytes[i] == b' ' || bytes[i] == b'\t') {
-        i += 1;
-    }
-    let mut negative = false;
-    if i < bytes.len() && (bytes[i] == b'-' || bytes[i] == b'+') {
-        negative = bytes[i] == b'-';
-        i += 1;
-    }
-    let mut value: i64 = 0;
-    while i < bytes.len() && bytes[i].is_ascii_digit() {
-        value = value
-            .saturating_mul(10)
-            .saturating_add((bytes[i] - b'0') as i64);
-        i += 1;
-    }
-    if negative { -value } else { value }
-}
-
 fn is_drawing_command(ch: char) -> bool {
     matches!(ch, 'm' | 'n' | 'l' | 'b' | 's' | 'p' | 'c')
 }
@@ -504,7 +483,8 @@ impl Walker {
                 if let Some(rest) = self.tag_test.strip_prefix('p')
                     && ch != '('
                 {
-                    self.has_drawing = atoi_str_prefix(rest) > 0;
+                    let level: Vec<char> = rest.chars().collect();
+                    self.has_drawing = atoi_prefix(&level) > 0;
                 }
                 let is_fn = self.tag_test == "fn";
                 let mut name_indices = std::mem::take(&mut self.part.indices);

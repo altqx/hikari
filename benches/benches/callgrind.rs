@@ -3,10 +3,11 @@ use std::hint::black_box;
 use gungraun::prelude::*;
 use hikari_ass::{Loaded, SaveOptions, encode_ass, load_ass};
 use hikari_bench::{
-    ae_motion_data, aegisub_keyframes, framed_stream, mixed_ass, mixed_ass_with_fonts,
-    resample_ass, shift_times_ass, tagged_lines, tlmode_ass,
+    ae_motion_data, aegisub_keyframes, core_perf_ass, framed_stream, keyframe_snap_settings,
+    mixed_ass, mixed_ass_with_fonts, resample_ass, shift_times_session, style_shift_settings,
+    tagged_lines,
 };
-use hikari_document::{DocumentSession, LineId, Selection};
+use hikari_document::{DocumentSession, LineId};
 use hikari_helper_framing::Decoder;
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_icon_cache::{Rgb, rasterize_svg};
@@ -14,14 +15,14 @@ use hikari_motion_data::Track;
 use hikari_shape::{CombineOp, JoinType, Point, combine, offset, read_drawing, write_drawing};
 use hikari_subtitle::{DocumentTime, FrameRate, FrameTimeline, Provenance};
 use hikari_tools::resample::{Edges, resize_subtitles};
-use hikari_tools::{LegacyTimebase, ShiftContext, ShiftPlan, ShiftTimesSettings, plan_shift};
+use hikari_tools::{LegacyTimebase, ShiftContext, ShiftPlan, plan_shift};
 
 fn loaded_mixed(lines: usize) -> Loaded {
     load_ass(&mixed_ass(lines))
 }
 
 fn loaded_tlmode(lines: usize) -> Loaded {
-    load_ass(&tlmode_ass(lines))
+    load_ass(&core_perf_ass(lines, true))
 }
 
 fn session_with_ids(bytes: Vec<u8>) -> (DocumentSession, Vec<LineId>) {
@@ -67,20 +68,8 @@ fn ass_encode(loaded: Loaded) -> (Vec<u8>, Loaded) {
 
 #[library_benchmark]
 #[bench::mixed_50k_lines_renderer(args = (50_000), setup = loaded_mixed)]
-fn ass_encode_renderer(loaded: Loaded) -> (Vec<u8>, Loaded) {
-    let out = black_box(encode_ass(
-        black_box(&loaded.document),
-        SaveOptions {
-            renderer: true,
-            hide_original_on_video: false,
-        },
-    ));
-    (out, loaded)
-}
-
-#[library_benchmark]
 #[bench::tlmode_50k_lines(args = (50_000), setup = loaded_tlmode)]
-fn ass_encode_renderer_tlmode(loaded: Loaded) -> (Vec<u8>, Loaded) {
+fn ass_encode_renderer(loaded: Loaded) -> (Vec<u8>, Loaded) {
     let out = black_box(encode_ass(
         black_box(&loaded.document),
         SaveOptions {
@@ -170,29 +159,15 @@ fn sample_icon_svg() -> Vec<u8> {
 }
 
 #[library_benchmark]
-#[bench::save_as_16px(setup = sample_icon_svg)]
-fn icon_rasterize_miss_16px(svg: Vec<u8>) -> usize {
+#[bench::save_as_16px(sample_icon_svg(), 16)]
+#[bench::save_as_32px(sample_icon_svg(), 32)]
+fn icon_rasterize_miss(svg: Vec<u8>, size: u16) -> usize {
     let bytes = rasterize_svg(
         black_box(&svg),
         Rgb::from_u32(0x1e2329),
         Rgb::from_u32(0x145c4c),
-        16,
-        16,
-        false,
-    )
-    .expect("valid sample svg");
-    black_box(bytes.len())
-}
-
-#[library_benchmark]
-#[bench::save_as_32px(setup = sample_icon_svg)]
-fn icon_rasterize_miss(svg: Vec<u8>) -> usize {
-    let bytes = rasterize_svg(
-        black_box(&svg),
-        Rgb::from_u32(0x1e2329),
-        Rgb::from_u32(0x145c4c),
-        32,
-        32,
+        size,
+        size,
         false,
     )
     .expect("valid sample svg");
@@ -389,19 +364,9 @@ fn shift_session_and_context(
     lines: usize,
     keyframes: usize,
 ) -> (DocumentSession, LegacyTimebase, Vec<i32>) {
-    let mut session = DocumentSession::from_loaded(load_ass(&shift_times_ass(lines)));
-    let first_id = session.document().lines().next().expect("non-empty").id;
-    session.set_selection(Selection::single(first_id));
     let tb = LegacyTimebase::new((0..2_600_000).map(|i| i * 40).collect(), 25.0);
     let kfs: Vec<i32> = (0..keyframes).map(|i| i as i32 * 800 + 50).collect();
-    (session, tb, kfs)
-}
-
-fn shift_session_only(lines: usize) -> DocumentSession {
-    let mut session = DocumentSession::from_loaded(load_ass(&shift_times_ass(lines)));
-    let first_id = session.document().lines().next().expect("non-empty").id;
-    session.set_selection(Selection::single(first_id));
-    session
+    (shift_times_session(lines), tb, kfs)
 }
 
 #[library_benchmark]
@@ -415,31 +380,15 @@ fn shift_times_plan_keyframe_snap(
         keyframes: &kfs,
         ..Default::default()
     };
-    let settings = ShiftTimesSettings {
-        postprocessor: 16 | 1 | 2 | 4 | 8,
-        lead_in: 120,
-        lead_out: 160,
-        threshold_start: 200,
-        threshold_end: 300,
-        keyframe_before_start: 200,
-        keyframe_after_start: 200,
-        keyframe_before_end: 200,
-        keyframe_after_end: 200,
-        ..Default::default()
-    };
+    let settings = keyframe_snap_settings();
     let plan = black_box(plan_shift(black_box(&session), &settings, &ctx, None).expect("plan"));
     (plan, session, tb, kfs)
 }
 
 #[library_benchmark]
-#[bench::styles_50k(args = (50_000), setup = shift_session_only)]
+#[bench::styles_50k(args = (50_000), setup = shift_times_session)]
 fn shift_times_plan_styles(session: DocumentSession) -> (ShiftPlan, DocumentSession) {
-    let settings = ShiftTimesSettings {
-        time_ms: 500,
-        which_lines: 5,
-        styles: b"Sign,Title,Caption".to_vec(),
-        ..Default::default()
-    };
+    let settings = style_shift_settings();
     let plan = black_box(
         plan_shift(
             black_box(&session),
@@ -459,16 +408,8 @@ fn resample_doc(lines: usize, tagged: bool) -> hikari_document::SubtitleDocument
 
 #[library_benchmark]
 #[bench::tagged_50k(args = (50_000, true), setup = resample_doc)]
-fn resample_resize_tagged(
-    mut doc: hikari_document::SubtitleDocument,
-) -> hikari_document::SubtitleDocument {
-    resize_subtitles(black_box(&mut doc), 1.5, 1.5, false, None, Edges::default());
-    doc
-}
-
-#[library_benchmark]
 #[bench::plain_50k(args = (50_000, false), setup = resample_doc)]
-fn resample_resize_plain(
+fn resample_resize(
     mut doc: hikari_document::SubtitleDocument,
 ) -> hikari_document::SubtitleDocument {
     resize_subtitles(black_box(&mut doc), 1.5, 1.5, false, None, Edges::default());
@@ -477,12 +418,7 @@ fn resample_resize_plain(
 
 library_benchmark_group!(
     name = ass,
-    benchmarks = [
-        ass_load,
-        ass_encode,
-        ass_encode_renderer,
-        ass_encode_renderer_tlmode
-    ]
+    benchmarks = [ass_load, ass_encode, ass_encode_renderer]
 );
 library_benchmark_group!(
     name = document_session,
@@ -491,10 +427,7 @@ library_benchmark_group!(
 library_benchmark_group!(name = keyframes, benchmarks = keyframes_parse);
 library_benchmark_group!(name = helper_framing, benchmarks = helper_framing_decode);
 library_benchmark_group!(name = override_tags, benchmarks = override_tags_tokenize);
-library_benchmark_group!(
-    name = icon_cache,
-    benchmarks = [icon_rasterize_miss_16px, icon_rasterize_miss]
-);
+library_benchmark_group!(name = icon_cache, benchmarks = icon_rasterize_miss);
 library_benchmark_group!(
     name = motion_data,
     benchmarks = [motion_data_parse, motion_data_write]
@@ -514,10 +447,7 @@ library_benchmark_group!(
     name = shift_times,
     benchmarks = [shift_times_plan_keyframe_snap, shift_times_plan_styles]
 );
-library_benchmark_group!(
-    name = resample,
-    benchmarks = [resample_resize_tagged, resample_resize_plain]
-);
+library_benchmark_group!(name = resample, benchmarks = resample_resize);
 
 library_benchmark_group!(
     name = shape,

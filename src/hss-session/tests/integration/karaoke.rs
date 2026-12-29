@@ -1,8 +1,6 @@
-use crate::{MemoryIncludes, encode, line_of, open};
+use crate::{MemoryIncludes, line_of, open, run, saved};
 use hikari_ass::{SaveOptions, load_ass};
-use hikari_document::{
-    Command, CommandRefusal, DocumentSession, DraftChange, Selection, SubtitleDocument,
-};
+use hikari_document::{CommandRefusal, DocumentSession, DraftChange, Selection, SubtitleDocument};
 use hikari_editor_core::{
     EditorProblem, EditorTextRole, LineEditorState, SplitTimeMode, TimeFieldRole,
 };
@@ -52,18 +50,6 @@ style: Kanji
 
 fn session(file: &str) -> DocumentSession {
     DocumentSession::new(open(file, &MemoryIncludes(HashMap::new())), false)
-}
-
-fn saved(session: &DocumentSession) -> String {
-    String::from_utf8(encode(session.document()).unwrap().bytes).unwrap()
-}
-
-fn run(
-    session: &mut DocumentSession,
-    edit: impl FnOnce(&mut SubtitleDocument) -> bool,
-) -> Result<(), CommandRefusal> {
-    let revision = session.revision();
-    session.run(Command::new("Edit", revision, BTreeSet::new(), false, edit))
 }
 
 fn ids(session: &DocumentSession) -> [LineId; 3] {

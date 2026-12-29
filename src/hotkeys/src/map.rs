@@ -146,6 +146,18 @@ pub fn hotkey_label_number(label: &str, windows: bool) -> i32 {
     }
 }
 
+pub fn labelled_action_id(label: &str, windows: bool) -> i32 {
+    let digits = label
+        .strip_prefix('-')
+        .or_else(|| label.strip_prefix('+'))
+        .unwrap_or(label);
+    if digits.bytes().all(|b| b.is_ascii_digit()) {
+        hotkey_label_number(label, windows)
+    } else {
+        hotkey_id_of(label).unwrap_or(0)
+    }
+}
+
 /// Key for raw legacy hotkey lines where an unrecognized window letter maps to `None` (`-1` in `qt-final`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RawHotkeyKey {
@@ -173,16 +185,7 @@ pub fn read_hotkey_lines_raw<S: AsRef<str>>(
         if accel.is_empty() {
             continue;
         }
-        let digits = label
-            .strip_prefix('-')
-            .or_else(|| label.strip_prefix('+'))
-            .unwrap_or(label);
-        let is_number = digits.bytes().all(|b| b.is_ascii_digit());
-        let id = if is_number {
-            hotkey_label_number(label, windows)
-        } else {
-            hotkey_id_of(label).unwrap_or(0)
-        };
+        let id = labelled_action_id(label, windows);
         out.insert(
             RawHotkeyKey { id, window },
             Hotkey {

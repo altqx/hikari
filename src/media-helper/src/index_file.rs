@@ -50,27 +50,21 @@ pub fn write(index: &impl Index, index_file: &[u8]) -> bool {
     {
         let _ = fs::create_dir_all(folder);
     }
-    match index.write(index_file) {
-        Ok(()) => true,
-        Err(error) => {
-            eprintln!(
-                "Cannot save index, error {} occurred",
-                String::from_utf8_lossy(&error.0)
-            );
-            false
-        }
+    write_or_log(index, index_file, "save index")
+}
+
+fn write_or_log(index: &impl Index, file: &[u8], task: &str) -> bool {
+    let written = index.write(file);
+    if let Err(error) = &written {
+        let error = String::from_utf8_lossy(&error.0);
+        eprintln!("Cannot {task}, error {error} occurred");
     }
+    written.is_ok()
 }
 
 /// When the index file can't be written: a temporary file for the audio box's helper to read.
 pub fn hand_off(index: &impl Index, handoff_file: &[u8]) {
-    if handoff_file.is_empty() {
-        return;
-    }
-    if let Err(error) = index.write(handoff_file) {
-        eprintln!(
-            "Cannot hand the index over, error {} occurred",
-            String::from_utf8_lossy(&error.0)
-        );
+    if !handoff_file.is_empty() {
+        write_or_log(index, handoff_file, "hand the index over");
     }
 }

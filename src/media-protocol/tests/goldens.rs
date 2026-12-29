@@ -7,7 +7,7 @@
 
 mod media_fixtures;
 
-use hikari_helper_framing::{Decoder, Header};
+use hikari_helper_framing::{Decoder, Header, kind};
 use hikari_media_protocol::digest::{Fnv1a, fnv1a};
 use hikari_media_protocol::reply::{self, Answer, Field, Outcome, Value};
 use hikari_media_protocol::{Command, PROTOCOL_VERSION, Request};
@@ -17,12 +17,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command as Process, Stdio};
 use std::{env, fs};
 
-const HELLO: u16 = 1;
-const WELCOME: u16 = 2;
-const REQUEST: u16 = 10;
-const REPLY: u16 = 11;
-const PROGRESS: u16 = 12;
-const TERMINAL: u16 = 14;
 const SESSION: u64 = 1;
 
 const INLINE_BYTES: usize = 64;
@@ -53,9 +47,9 @@ impl Helper {
             request: 0,
         };
         let (hello, name) = helper.next_frame();
-        assert_eq!((hello.kind, hello.code), (HELLO, PROTOCOL_VERSION));
+        assert_eq!((hello.kind, hello.code), (kind::HELLO, PROTOCOL_VERSION));
         assert_eq!(name, hikari_media_protocol::HELPER_NAME);
-        helper.send(WELCOME, 0, &[]);
+        helper.send(kind::WELCOME, 0, &[]);
         helper
     }
 
@@ -89,15 +83,15 @@ impl Helper {
 
     fn ask(&mut self, payload: &[u8]) -> Vec<(Answer, Vec<u8>)> {
         self.request += 1;
-        self.send(REQUEST, self.request, payload);
+        self.send(kind::REQUEST, self.request, payload);
         let mut answer = Vec::new();
         loop {
             let (header, payload) = self.next_frame();
             assert_eq!((header.session, header.request), (SESSION, self.request));
             let kind = match header.kind {
-                REPLY => Answer::Reply,
-                PROGRESS => Answer::Progress,
-                TERMINAL => {
+                kind::REPLY => Answer::Reply,
+                kind::PROGRESS => Answer::Progress,
+                kind::TERMINAL => {
                     Answer::Terminal(Outcome::from_u16(header.code).expect("a known outcome"))
                 }
                 other => panic!("unexpected frame kind {other}"),
@@ -445,13 +439,7 @@ fn paths() -> Option<Paths> {
     };
     let webm = env::var_os("HIKARI_WEBM_FIXTURES")
         .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .parent()
-                .and_then(Path::parent)
-                .expect("repo root")
-                .join("tests/fixtures/webm")
-        });
+        .unwrap_or_else(media_fixtures::webm_dir);
     let mut fixtures = Vec::new();
     for dir in [&generated, &webm] {
         for entry in fs::read_dir(dir).unwrap_or_else(|error| panic!("{}: {error}", dir.display()))

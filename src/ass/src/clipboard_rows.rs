@@ -5,10 +5,10 @@ use hikari_subtitle::{
     LineVisibility, SubtitleFormat,
 };
 
-use crate::legacy::{actor_markers, atoi};
-use crate::line_formats::tmp_time_text;
-use crate::srt::srt_time_text;
-use crate::text::{find, is_space, trim, trim_left, trim_right, wx_sub_string};
+use crate::legacy::{actor_markers, ass_time_milliseconds, atoi};
+use crate::line_formats::{match_bracketed, match_tmp, tmp_milliseconds, tmp_time_text};
+use crate::srt::{srt_time_milliseconds, srt_time_text};
+use crate::text::{find, is_space, trim, trim_left, trim_right};
 use crate::writer::{ass_line_text, ass_time_text};
 
 pub mod column {
@@ -89,15 +89,15 @@ impl Default for LegacyTime {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct Dialogue {
+pub struct Dialogue {
     pub(crate) format: LegacyFormat,
-    pub(crate) comment: bool,
-    pub(crate) non_dialogue: bool,
+    pub comment: bool,
+    pub non_dialogue: bool,
     pub(crate) layer: i64,
     pub(crate) start: LegacyTime,
     pub(crate) end: LegacyTime,
-    pub(crate) style: Vec<u8>,
-    pub(crate) actor: Vec<u8>,
+    pub style: Vec<u8>,
+    pub actor: Vec<u8>,
     pub(crate) bookmark: bool,
     pub(crate) visibility: LineVisibility,
     pub(crate) group: GroupMarker,
@@ -105,8 +105,8 @@ pub(crate) struct Dialogue {
     pub(crate) margin_left: i64,
     pub(crate) margin_right: i64,
     pub(crate) margin_vertical: i64,
-    pub(crate) effect: Vec<u8>,
-    pub(crate) text: Vec<u8>,
+    pub effect: Vec<u8>,
+    pub text: Vec<u8>,
     pub(crate) translation: Vec<u8>,
 }
 
@@ -139,7 +139,7 @@ impl Default for Dialogue {
     }
 }
 
-fn replace_all(text: &mut Vec<u8>, from: &[u8], to: &[u8]) {
+pub fn replace_all(text: &mut Vec<u8>, from: &[u8], to: &[u8]) {
     if from.is_empty() {
         return;
     }
@@ -208,51 +208,17 @@ fn set_raw_time(t: &mut LegacyTime, raw_text: &[u8], form: LegacyFormat) {
         t.frame = 0;
         return;
     }
-    if (form as i32) < (LegacyFormat::Mdvd as i32) {
-        let colon = raw.iter().position(|&b| b == b':').unwrap_or(usize::MAX);
-        let hours = atoi(wx_sub_string(raw, 0, colon.wrapping_sub(1)));
-        let minutes = atoi(wx_sub_string(
-            raw,
-            colon.wrapping_add(1),
-            colon.wrapping_add(2),
-        ));
-        let seconds = atoi(wx_sub_string(
-            raw,
-            colon.wrapping_add(4),
-            colon.wrapping_add(5),
-        ));
-        let fraction = if (form as i32) < (LegacyFormat::Srt as i32) {
-            atoi(wx_sub_string(
-                raw,
-                colon.wrapping_add(7),
-                colon.wrapping_add(8),
-            )) * 10
-        } else if form == LegacyFormat::Srt {
-            atoi(wx_sub_string(
-                raw,
-                colon.wrapping_add(7),
-                colon.wrapping_add(9),
-            ))
-        } else {
-            0
-        };
-        t.ms = hours
-            .saturating_mul(3_600_000)
-            .saturating_add(minutes.saturating_mul(60_000))
-            .saturating_add(seconds.saturating_mul(1_000))
-            .saturating_add(fraction);
-        return;
-    }
-    let result = atoi(raw) as i32;
-    if form == LegacyFormat::Mdvd {
-        t.frame = i64::from(result);
-        t.ms = i64::from(((result as f32) / 23.976f32 * 1000.0f32) as i32);
-        if t.frame < 0 {
-            t.frame = 0;
+    t.ms = match form {
+        LegacyFormat::Plain | LegacyFormat::Ass => ass_time_milliseconds(raw),
+        LegacyFormat::Srt => srt_time_milliseconds(raw),
+        LegacyFormat::Tmp => tmp_milliseconds(raw),
+        LegacyFormat::Mdvd => {
+            let frame = atoi(raw) as i32;
+            t.frame = i64::from(frame.max(0));
+            i64::from(((frame as f32) / 23.976f32 * 1000.0f32) as i32)
         }
-    } else {
-        t.ms = i64::from(result).saturating_mul(100);
-    }
+        LegacyFormat::Mpl2 => atoi(raw).saturating_mul(100),
+    };
 }
 
 pub(crate) fn raw_time(t: &mut LegacyTime, mut ft: LegacyFormat) -> Vec<u8> {
@@ -263,10 +229,10 @@ pub(crate) fn raw_time(t: &mut LegacyTime, mut ft: LegacyFormat) -> Vec<u8> {
         return ass_time_text(t.ms).into_bytes();
     }
     if ft == LegacyFormat::Tmp {
-        return tmp_time_text(t.ms);
+        return tmp_time_text(t.ms.max(0));
     }
     if ft == LegacyFormat::Srt {
-        return srt_time_text(t.ms);
+        return srt_time_text(t.ms.max(0));
     }
     if ft == LegacyFormat::Mdvd && t.frame == 0 && t.ms != 0 {
         t.frame = ((t.ms as f32) * (25.0f32 / 1000.0f32)).ceil() as i64;
@@ -278,6 +244,16 @@ pub(crate) fn raw_time(t: &mut LegacyTime, mut ft: LegacyFormat) -> Vec<u8> {
             .to_string()
             .into_bytes()
     }
+}
+
+pub fn raw_time_text(ms: i64, frame: Option<i64>, format: SubtitleFormat) -> Vec<u8> {
+    let form = LegacyFormat::from_subtitle_format(format);
+    let mut time = LegacyTime {
+        ms,
+        frame: frame.unwrap_or(0),
+        form,
+    };
+    raw_time(&mut time, form)
 }
 
 fn change_format(t: &mut LegacyTime, format: LegacyFormat, fps: f32) {
@@ -298,68 +274,15 @@ fn change_format(t: &mut LegacyTime, format: LegacyFormat, fps: f32) {
     t.form = format;
 }
 
-fn time_digits(s: &[u8], mut pos: usize) -> usize {
-    while pos < s.len() && (s[pos].is_ascii_digit() || s[pos] == b'-') {
-        pos += 1;
-    }
-    pos
+fn first_line_trimmed(s: &[u8]) -> Vec<u8> {
+    let end = s
+        .iter()
+        .position(|&b| b == b'\r' || b == b'\n')
+        .unwrap_or(s.len());
+    trim_left(&s[..end]).to_vec()
 }
 
-fn match_bracketed(s: &[u8], open: u8, close: u8) -> Option<(&[u8], &[u8], &[u8])> {
-    if s.first() != Some(&open) {
-        return None;
-    }
-    let a = time_digits(s, 1);
-    if a == 1 || a >= s.len() || s[a] != close || a + 1 >= s.len() || s[a + 1] != open {
-        return None;
-    }
-    let b = time_digits(s, a + 2);
-    if b >= s.len() || s[b] != close {
-        return None;
-    }
-    let first = &s[1..a];
-    let second = &s[a + 2..b];
-    let mut e = b + 1;
-    while e < s.len() && s[e] != b'\r' && s[e] != b'\n' {
-        e += 1;
-    }
-    Some((first, second, &s[b + 1..e]))
-}
-
-fn match_tmp(s: &[u8]) -> Option<(Vec<u8>, &[u8])> {
-    let mut pos = 0;
-    let mut out = Vec::new();
-    for field in 0..3 {
-        let from = pos;
-        while pos < s.len() && s[pos].is_ascii_digit() {
-            pos += 1;
-        }
-        if pos == from || pos >= s.len() {
-            return None;
-        }
-        let sep = s[pos];
-        let ok = if field < 2 {
-            matches!(sep, b':' | b';')
-        } else {
-            matches!(sep, b':' | b';' | b',' | b' ')
-        };
-        if !ok {
-            return None;
-        }
-        if field > 0 {
-            out.push(b':');
-        }
-        out.extend_from_slice(&s[from..pos]);
-        pos += 1;
-    }
-    let mut e = pos;
-    while e < s.len() && s[e] != b'\r' && s[e] != b'\n' {
-        e += 1;
-    }
-    Some((out, &s[pos..e]))
-}
-
-pub(crate) fn set_raw(ldial: &[u8]) -> Dialogue {
+pub fn set_raw(ldial: &[u8], read_actor: fn(&[u8], &mut Line) -> Vec<u8>) -> Dialogue {
     let mut d = Dialogue::default();
     if ldial.starts_with(b"Dialogue") || ldial.starts_with(b"Comment") {
         let tokens: Vec<&[u8]> = ldial.split(|&b| b == b',').collect();
@@ -378,7 +301,7 @@ pub(crate) fn set_raw(ldial: &[u8]) -> Dialogue {
             set_raw_time(&mut d.end, tokens[2], LegacyFormat::Ass);
             d.style = tokens[3].to_vec();
             let mut markers = Line::default();
-            d.actor = actor_markers(tokens[4], &mut markers);
+            d.actor = read_actor(tokens[4], &mut markers);
             d.bookmark = markers.bookmark;
             d.visibility = markers.visibility;
             d.group = markers.group;
@@ -417,20 +340,20 @@ pub(crate) fn set_raw(ldial: &[u8]) -> Dialogue {
         text.retain(|&b| b != b'\r');
         replace_all(&mut text, b"\n", b"\\N");
         d.text = text;
-    } else if let Some((first, second, rest)) = match_bracketed(ldial, b'{', b'}') {
+    } else if let Some(m) = match_bracketed(ldial, b'{', b'}') {
         d.format = LegacyFormat::Mdvd;
-        set_raw_time(&mut d.start, first, LegacyFormat::Mdvd);
-        set_raw_time(&mut d.end, second, LegacyFormat::Mdvd);
-        d.text = trim_left(rest).to_vec();
-    } else if let Some((first, second, rest)) = match_bracketed(ldial, b'[', b']') {
+        set_raw_time(&mut d.start, m.start, LegacyFormat::Mdvd);
+        set_raw_time(&mut d.end, m.end, LegacyFormat::Mdvd);
+        d.text = first_line_trimmed(m.text);
+    } else if let Some(m) = match_bracketed(ldial, b'[', b']') {
         d.format = LegacyFormat::Mpl2;
-        set_raw_time(&mut d.start, first, LegacyFormat::Mpl2);
-        set_raw_time(&mut d.end, second, LegacyFormat::Mpl2);
-        d.text = trim_left(rest).to_vec();
-    } else if let Some((tmp_time, rest)) = match_tmp(ldial) {
+        set_raw_time(&mut d.start, m.start, LegacyFormat::Mpl2);
+        set_raw_time(&mut d.end, m.end, LegacyFormat::Mpl2);
+        d.text = first_line_trimmed(m.text);
+    } else if let Some(m) = match_tmp(ldial) {
         d.format = LegacyFormat::Tmp;
-        set_raw_time(&mut d.start, &tmp_time, LegacyFormat::Tmp);
-        d.text = trim_left(rest).to_vec();
+        set_raw_time(&mut d.start, &m.start_lexeme, LegacyFormat::Tmp);
+        d.text = first_line_trimmed(m.text);
     } else if ldial.starts_with(b";")
         || (ldial.starts_with(b"{")
             && ldial.ends_with(b"}")
@@ -732,7 +655,7 @@ pub(crate) fn from_line(line: &Line, format: SubtitleFormat) -> Dialogue {
     }
 }
 
-pub(crate) fn to_line(d: &Dialogue, format: SubtitleFormat) -> Line {
+pub fn to_line(d: &Dialogue, format: SubtitleFormat) -> Line {
     let mut line = Line {
         comment: d.comment,
         style: d.style.clone().into(),
@@ -759,7 +682,7 @@ pub(crate) fn to_line(d: &Dialogue, format: SubtitleFormat) -> Line {
     line
 }
 
-pub(crate) fn get_raw(mut d: Dialogue, line: &Line, translation: bool) -> Vec<u8> {
+pub fn get_raw(mut d: Dialogue, line: &Line, translation: bool) -> Vec<u8> {
     let mut out = Vec::new();
     if (d.format as i32) < (LegacyFormat::Srt as i32) {
         let mut view = line.view();
@@ -909,21 +832,20 @@ pub fn clipboard_rows<L: Borrow<Line> + Clone + LinePayload>(
     translation_mode: bool,
     number_srt_cues: bool,
 ) -> Vec<u8> {
-    let mut rows: FxHashMap<u64, usize> = FxHashMap::default();
-    for (idx, line) in document.lines().enumerate() {
-        rows.insert(line.borrow().id.0, idx);
-    }
     let format = document.parts().format;
+    let mut rows: FxHashMap<u64, usize> = FxHashMap::default();
+    if number_srt_cues && format == SubtitleFormat::Srt {
+        for (idx, line) in document.lines().enumerate() {
+            rows.insert(line.borrow().id.0, idx);
+        }
+    }
     let mut out = Vec::new();
     for &id in lines {
         let Some(entry) = document.line(id) else {
             continue;
         };
         let line = entry.borrow();
-        if number_srt_cues
-            && format == SubtitleFormat::Srt
-            && let Some(&row) = rows.get(&id.0)
-        {
+        if let Some(&row) = rows.get(&id.0) {
             out.extend_from_slice((row + 1).to_string().as_bytes());
             out.extend_from_slice(b"\r\n");
         }
@@ -954,7 +876,7 @@ pub fn clipboard_columns<L: Borrow<Line> + Clone + LinePayload>(
 
 /// One line of `format` from a raw row of any subtitle format.
 pub fn line_from_raw(raw: &[u8], format: SubtitleFormat, conversion: &PasteConversion) -> Line {
-    let mut d = set_raw(raw);
+    let mut d = set_raw(raw, actor_markers);
     let target = LegacyFormat::from_subtitle_format(format);
     if d.format != target {
         convert_dialogue(&mut d, target, conversion);
@@ -1004,7 +926,7 @@ pub fn parse_clipboard_rows(
                 token.extend_from_slice(&pending);
             }
         }
-        let mut d = set_raw(&token);
+        let mut d = set_raw(&token, actor_markers);
         if d.format == LegacyFormat::Plain {
             d.end = d.start;
         }

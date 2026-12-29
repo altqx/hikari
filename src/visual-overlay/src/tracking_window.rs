@@ -4,32 +4,21 @@ use gpui::{
     AnyElement, App, AppContext as _, Context, FocusHandle, Focusable, IntoElement, Render,
     SharedString, Window, div, prelude::*, px,
 };
-use hikari_i18n::FluentArgs;
 use hikari_shell::{
-    DialogContent, DialogWindowSpec, I18nHandle, LocaleDirectionExt as _, Modality,
-    dialog_text_size, open_dialog_window,
+    DialogContent, DialogWindowSpec, LocaleDirectionExt as _, Modality, dialog_text_size,
 };
 use hikari_visual_tools::OrgMode;
 
 use crate::dialog_kit::{
-    Choices, DialogHandle, Number, NumberBoxes, check_box, combo_box, push_button,
+    Choices, DialogHandle, Number, NumberBoxes, accept_dialog, check_box, combo_box, footer_note,
+    on_enter, push_button, reject_dialog,
 };
 use crate::dialogs::PerspectiveTrackingDialogState;
 use crate::host::commit_typed_text;
-use crate::motion_window::{DataField, DataFieldView, DataFields};
+use crate::motion_window::{DataField, DataFieldView, DataFields, tr};
 use crate::views::translate;
 use crate::widgets::{Palette, column, row};
-use crate::window_tools::{ToolDialog, dialog_opened, open_dialog, shell_of};
-
-fn format1(cx: &App, id: &'static str, args: &[(&'static str, String)]) -> String {
-    let mut fa = FluentArgs::new();
-    for (k, v) in args {
-        fa.set(*k, v.clone());
-    }
-    cx.try_global::<I18nHandle>()
-        .map(|h| h.0.read(cx).format(id, &fa))
-        .unwrap_or_else(|| id.to_owned())
-}
+use crate::window_tools::{ToolDialog, open_dialog, shell_of, show_tool_dialog};
 
 pub struct PerspectiveTrackingWindow {
     numbers: NumberBoxes<Self>,
@@ -57,18 +46,6 @@ impl Focusable for PerspectiveTrackingWindow {
 }
 
 impl PerspectiveTrackingWindow {
-    fn accept(&self, cx: &mut App) {
-        if let Some(handle) = self.handle.borrow().clone() {
-            handle.accept(cx);
-        }
-    }
-
-    fn reject(&self, cx: &mut App) {
-        if let Some(handle) = self.handle.borrow().clone() {
-            handle.reject(cx);
-        }
-    }
-
     fn set_relative_frame(&mut self, frame: i32, cx: &mut Context<Self>) {
         self.state.relative_frame = frame.clamp(1, self.state.frame_count.max(1));
         self.state.revalidate(cx);
@@ -80,7 +57,7 @@ impl PerspectiveTrackingWindow {
             changed(self, value, cx);
         }
         if self.state.apply(cx) {
-            self.accept(cx);
+            accept_dialog(&self.handle, cx);
         }
         cx.notify();
     }
@@ -107,7 +84,7 @@ impl Render for PerspectiveTrackingWindow {
             name: translate(cx, "tracking-origin"),
             items: vec![
                 translate(cx, "tracking-centre"),
-                format1(cx, "tracking-no", &[("arg1", "\\fax".to_owned())]).into(),
+                tr(cx, "tracking-no", None, &[("arg1", "\\fax".to_owned())]).into(),
                 translate(cx, "tracking-keep"),
             ],
             current: self.state.org_mode as usize,
@@ -156,9 +133,10 @@ impl Render for PerspectiveTrackingWindow {
                                             .text_size(dialog_text_size(12.0, cx))
                                             .text_color(p.muted)
                                             .whitespace_nowrap()
-                                            .child(SharedString::from(format1(
+                                            .child(SharedString::from(tr(
                                                 cx,
                                                 "tracking-of-video-frame",
+                                                None,
                                                 &[
                                                     ("arg1", frames.to_string()),
                                                     (
@@ -232,21 +210,18 @@ impl Render for PerspectiveTrackingWindow {
 
 impl DialogContent for PerspectiveTrackingWindow {
     fn leading_actions(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let p = Palette::of(cx);
         let frames = self.state.frame_count.max(1);
-        let footer = div()
-            .text_size(dialog_text_size(12.0, cx))
-            .text_color(p.muted)
-            .child(SharedString::from(format1(
-                cx,
-                "tracking-frames-3b0f5b9f",
-                &[
-                    ("arg1", self.state.lines.clone()),
-                    ("arg2", self.state.first_frame.to_string()),
-                    ("arg3", (self.state.first_frame + frames - 1).to_string()),
-                ],
-            )));
-        vec![footer.into_any_element()]
+        let text = tr(
+            cx,
+            "tracking-frames-3b0f5b9f",
+            None,
+            &[
+                ("arg1", self.state.lines.clone()),
+                ("arg2", self.state.first_frame.to_string()),
+                ("arg3", (self.state.first_frame + frames - 1).to_string()),
+            ],
+        );
+        vec![footer_note(text, cx)]
     }
 
     fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -268,7 +243,7 @@ impl DialogContent for PerspectiveTrackingWindow {
             false,
             true,
         )
-        .on_click(cx.listener(|this, _, _, cx| this.reject(cx)));
+        .on_click(cx.listener(|this, _, _, cx| reject_dialog(&this.handle, cx)));
         vec![apply.into_any_element(), cancel.into_any_element()]
     }
 }
@@ -297,7 +272,6 @@ pub fn open_perspective_tracking(window: &mut Window, cx: &mut App) -> bool {
         state,
         data,
     });
-    let enter = view.downgrade();
     let mut spec = DialogWindowSpec::new(
         "perspectiveTracking",
         translate(cx, "tracking-apply-power-pin-data"),
@@ -306,15 +280,7 @@ pub fn open_perspective_tracking(window: &mut Window, cx: &mut App) -> bool {
     spec.resizable = false;
     spec.initial_focus = Some(view.read(cx).focus.clone());
     spec.default_button = Some(view.read(cx).apply_focus.clone());
-    spec.on_enter = Some(Rc::new(move |_, cx| {
-        if let Some(view) = enter.upgrade() {
-            view.update(cx, |this, cx| this.apply(cx));
-        }
-    }));
-    let Some(opened) = open_dialog_window(window, cx, view, spec) else {
-        return false;
-    };
-    *handle.borrow_mut() = Some(opened.clone());
-    dialog_opened(shell, ToolDialog::PerspectiveTracking, opened, cx);
-    true
+    spec.on_enter = on_enter(&view, PerspectiveTrackingWindow::apply);
+    let tool = ToolDialog::PerspectiveTracking;
+    show_tool_dialog(shell, tool, &handle, view, spec, window, cx)
 }

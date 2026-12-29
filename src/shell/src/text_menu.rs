@@ -204,6 +204,45 @@ pub fn text_menu_items(rows: &[TextMenuRow]) -> Vec<MenuItem> {
     items
 }
 
+pub fn line_breaks_submenu() -> MenuItem {
+    use MenuItem as M;
+    M::submenu(
+        "text-line-breaks",
+        "text-line-breaks",
+        vec![
+            M::command(
+                "GLOBAL_TEXT_INSERT_BALANCED_BREAK",
+                "hotkeys-insert-balanced-break",
+            ),
+            M::command("GLOBAL_TEXT_MOVE_BREAK_LEFT", "hotkeys-move-break-left"),
+            M::command("GLOBAL_TEXT_MOVE_BREAK_RIGHT", "hotkeys-move-break-right"),
+            M::command("GLOBAL_TEXT_REMOVE_BREAKS", "hotkeys-remove-breaks"),
+            M::Separator,
+            M::command(
+                "GLOBAL_TEXT_WRAP_AT_BREAKS_ONLY",
+                "hotkeys-wrap-only-at-n-q2",
+            ),
+        ],
+    )
+}
+
+pub fn change_case_submenu() -> MenuItem {
+    use MenuItem as M;
+    M::submenu(
+        "text-change-case",
+        "text-change-case",
+        vec![
+            M::command("GLOBAL_TEXT_LOWERCASE", "text-lowercase"),
+            M::command("GLOBAL_TEXT_UPPERCASE", "text-uppercase"),
+            M::command("GLOBAL_TEXT_TITLE_CASE", "text-title-case"),
+            M::command("GLOBAL_TEXT_SENTENCE_CASE", "text-sentence-case"),
+            M::Separator,
+            M::command("GLOBAL_TEXT_FULL_WIDTH", "text-full-width"),
+            M::command("GLOBAL_TEXT_HALF_WIDTH", "text-half-width"),
+        ],
+    )
+}
+
 /// The action of an activated [`TEXT_MENU_ROW`].
 pub fn text_menu_action(args: &Value) -> Option<TextMenuAction> {
     let name = args.get("action")?.as_str()?;

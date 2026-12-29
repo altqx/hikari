@@ -57,17 +57,7 @@ const GRID_WIDTH: f32 = 7.0 * 32.0;
 
 /// The date the system clock reads in the local time zone.
 pub fn local_today() -> CalendarDate {
-    let today = jiff::ZonedDateTime::now().date();
-    CalendarDate::new(
-        i32::from(today.year()),
-        today.month() as u8,
-        today.day() as u8,
-    )
-    .unwrap_or(CalendarDate {
-        year: 1970,
-        month: 1,
-        day: 1,
-    })
+    jiff::ZonedDateTime::now().date().into()
 }
 
 fn language(locale: &str) -> &str {

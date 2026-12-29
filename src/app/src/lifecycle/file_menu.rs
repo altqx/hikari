@@ -855,6 +855,11 @@ fn proceed(review: &WeakEntity<CloseReview>, cx: &mut App) {
 }
 
 impl CloseReview {
+    fn words(&self, cx: &App) -> Words {
+        let first = self.choices.first().map(|c| c.doc.title.as_str());
+        words(self.kind, self.choices.len(), first.unwrap_or_default(), cx)
+    }
+
     fn choose_file(&self, index: usize, cx: &Context<Self>) -> impl IntoElement {
         let p = palette(cx);
         let weak = cx.entity().downgrade();
@@ -968,12 +973,7 @@ impl Render for CloseReview {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
         let n = self.choices.len();
-        let first = self
-            .choices
-            .first()
-            .map(|c| c.doc.title.clone())
-            .unwrap_or_default();
-        let w = words(self.kind, n, &first, cx);
+        let w = self.words(cx);
         let question = if w.many.is_empty() { w.one } else { w.many };
         let saving = self.choices.iter().filter(|c| c.save).count();
         let rows: Vec<_> = (0..n).map(|i| self.row(i, cx)).collect();
@@ -1045,13 +1045,7 @@ impl Render for CloseReview {
 
 impl DialogContent for CloseReview {
     fn leading_actions(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let n = self.choices.len();
-        let first = self
-            .choices
-            .first()
-            .map(|c| c.doc.title.clone())
-            .unwrap_or_default();
-        let w = words(self.kind, n, &first, cx);
+        let w = self.words(cx);
         let kind = self.kind;
         let documents: Vec<Unsaved> = self.choices.iter().map(|c| c.doc.clone()).collect();
         vec![
@@ -1064,13 +1058,7 @@ impl DialogContent for CloseReview {
     }
 
     fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let n = self.choices.len();
-        let first = self
-            .choices
-            .first()
-            .map(|c| c.doc.title.clone())
-            .unwrap_or_default();
-        let w = words(self.kind, n, &first, cx);
+        let w = self.words(cx);
         let on_save = cx.entity().downgrade();
         footer(vec![
             (

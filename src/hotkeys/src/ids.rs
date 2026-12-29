@@ -1,9 +1,10 @@
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
 
 use crate::data::{
     AUDIO_DEFAULTS, AUDIO_ORDER, EDITOR_ORDER, GLOBAL_ORDER, GRID_ORDER, HOTKEY_ACTIONS,
-    HOTKEY_FTL_IDS, HOTKEY_NAMES, HOTKEY_SYMBOLS_BY_ID, HotkeyActionDef, HotkeyDefaultDef,
-    MAIN_DEFAULTS, NODE_GRAPH_ORDER, VIDEO_ORDER,
+    HOTKEY_FTL_IDS, HOTKEY_NAMES, HotkeyActionDef, HotkeyDefaultDef, MAIN_DEFAULTS,
+    NODE_GRAPH_ORDER, VIDEO_ORDER,
 };
 
 pub const HOTKEY_WINDOWS: usize = 6;
@@ -166,10 +167,9 @@ pub fn hotkey_id_of(symbol: &str) -> Option<i32> {
 }
 
 pub fn hotkey_symbol(id: i32) -> Option<&'static str> {
-    HOTKEY_SYMBOLS_BY_ID
-        .binary_search_by_key(&id, |entry| entry.0)
-        .ok()
-        .map(|idx| HOTKEY_SYMBOLS_BY_ID[idx].1)
+    static SYMBOLS: LazyLock<BTreeMap<i32, &str>> =
+        LazyLock::new(|| HOTKEY_ACTIONS.iter().map(|a| (a.id, a.symbol)).collect());
+    SYMBOLS.get(&id).copied()
 }
 
 pub fn hotkey_name(id: i32) -> Option<&'static str> {

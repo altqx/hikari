@@ -18,13 +18,13 @@ use hikari_hss_session::{
     EpisodeInfo, FsIncludeResolver, HssBinding, HssEditError, IncludeContents, IncludeEntry,
     include_contents, set_episode_info, set_included_files,
 };
-use hikari_i18n::{FluentArgs, FluentValue};
+use hikari_i18n::FluentValue;
 use hikari_settings::WindowId;
 use hikari_shell::controls::{Button, ControlColours, RADIUS, TextField, ToolButton, rgba};
 use hikari_shell::{
     CommandRegistry, DocumentSessionChanged, DocumentSessionEntity, FileDialogOutcome,
     FileDialogRole, FileDialogService, FileFilter, LocaleDirectionExt as _, OpenFileRequest,
-    program_direction,
+    program_direction, tr_args,
 };
 use hikari_subtitle::DocumentTime;
 use hikari_theme::{TypeRole, UiFontStyled as _};
@@ -45,11 +45,7 @@ fn t(key: &str, cx: &App) -> String {
 }
 
 fn t_args(key: &str, args: &[(&'static str, FluentValue<'static>)], cx: &App) -> String {
-    let mut fluent = FluentArgs::new();
-    for (name, value) in args {
-        fluent.set(*name, value.clone());
-    }
-    with_app_i18n(cx, |i| i.format(key, &fluent))
+    tr_args(cx, key, args)
 }
 
 struct IncludeRow {

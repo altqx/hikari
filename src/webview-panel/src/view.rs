@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, AnyView, AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, ClipboardItem,
-    Context, Entity, EntityId, EventEmitter, FocusHandle, Focusable, InteractiveElement as _,
+    Context, Div, Entity, EntityId, EventEmitter, FocusHandle, Focusable, InteractiveElement as _,
     IntoElement, Keystroke, Modifiers, MouseDownEvent, ParentElement as _, Pixels, Render,
     RenderImage, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
     Subscription, Task, Window, canvas, div, img, point, px, size,
@@ -85,6 +85,21 @@ async fn engine_started(
             .await;
     }
     Ok(Some(start))
+}
+
+fn notice_column(heading: SharedString) -> Div {
+    div()
+        .my_auto()
+        .flex_none()
+        .w_full()
+        .max_w(px(480.0))
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .items_center()
+        .text_center()
+        .gap_3()
+        .child(div().w_full().min_w_0().child(heading))
 }
 
 /// gpui drops this with the first frame that doesn't draw the panel.
@@ -373,50 +388,18 @@ impl WebViewPanelView {
         &mut self,
         event: &PluginLifecycleEvent,
         updated_spec: Option<WebViewPanelSpec>,
-        window: Option<&Window>,
         cx: &mut Context<Self>,
     ) {
-        let was_shown = self.session.is_shown();
-        let Some((bridge, ledger)) = cx
-            .try_global::<WebViewRuntime>()
-            .map(|rt| (Arc::clone(&rt.bridge), Arc::clone(&rt.ledger)))
-        else {
-            return;
-        };
-        let mut ledger_guard = ledger.lock().unwrap_or_else(|e| e.into_inner());
-        let warning = self.session.on_plugin_event(
-            event,
-            updated_spec,
-            bridge.as_ref(),
-            Some(&mut ledger_guard),
-        );
-        drop(ledger_guard);
-        if let Some(msg) = warning {
-            bridge.log_panel_warning(
-                &self.session.spec().plugin_id,
-                &self.session.spec().title,
-                &msg,
-            );
-        }
+        self.with_ledger(cx, |session, bridge, ledger| {
+            session.on_plugin_event(event, updated_spec, bridge, ledger)
+        });
         if matches!(
             event,
             PluginLifecycleEvent::Stopped | PluginLifecycleEvent::Disabled
         ) {
             self.snapshot = None;
             self.covered_since = None;
-        } else if was_shown
-            && matches!(
-                event,
-                PluginLifecycleEvent::Ready | PluginLifecycleEvent::Reloaded { .. }
-            )
-            && let Some(win) = window
-        {
-            let bounds = self.last_bounds.borrow().unwrap_or_else(|| {
-                Bounds::new(gpui::point(px(0.0), px(0.0)), size(px(400.0), px(300.0)))
-            });
-            self.ensure_shown(bounds, win, cx);
         }
-        cx.notify();
     }
 
     pub(crate) fn take_post(&mut self, dock_id: &str, data: &Value) -> bool {
@@ -445,7 +428,7 @@ impl WebViewPanelView {
             (None, None) => None,
         };
         if let Some(event) = event {
-            self.on_plugin_event(&event, current, None, cx);
+            self.on_plugin_event(&event, current, cx);
         }
         let settings = plugin.settings(&spec.plugin_id, cx);
         self.session.push_settings(settings);
@@ -849,12 +832,7 @@ impl WebViewPanelView {
     fn format_ftl(&self, id: &str, arg1: &str, cx: &App) -> SharedString {
         let mut args = FluentArgs::new();
         args.set("arg1", arg1);
-        let mut out = String::new();
-        if self.i18n.read(cx).format_into(id, &args, &mut out) {
-            SharedString::from(out)
-        } else {
-            SharedString::from(self.i18n.read(cx).get(id).into_owned())
-        }
+        SharedString::from(self.i18n.read(cx).format(id, &args))
     }
 
     fn render_loading(&self, cx: &App) -> impl IntoElement {
@@ -894,18 +872,7 @@ impl WebViewPanelView {
                 );
                 let load_again_label =
                     SharedString::from(i18n.get("plugins-load-again").into_owned());
-                div()
-                    .my_auto()
-                    .flex_none()
-                    .w_full()
-                    .max_w(px(480.0))
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .text_center()
-                    .gap_3()
-                    .child(div().w_full().min_w_0().child(heading))
+                notice_column(heading)
                     .child(
                         div()
                             .w_full()
@@ -928,18 +895,7 @@ impl WebViewPanelView {
                 let load_again_label =
                     SharedString::from(i18n.get("plugins-load-again").into_owned());
                 let detail_for_copy = detail.clone();
-                div()
-                    .my_auto()
-                    .flex_none()
-                    .w_full()
-                    .max_w(px(480.0))
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .text_center()
-                    .gap_3()
-                    .child(div().w_full().min_w_0().child(heading))
+                notice_column(heading)
                     .child(
                         div()
                             .w_full()
@@ -975,32 +931,20 @@ impl WebViewPanelView {
                     SharedString::from(i18n.get("plugins-webview-needs-x11").into_owned());
                 let relaunch =
                     SharedString::from(i18n.get("plugins-webview-restart-xwayland").into_owned());
-                div()
-                    .my_auto()
-                    .flex_none()
-                    .w_full()
-                    .max_w(px(480.0))
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .text_center()
-                    .gap_3()
-                    .child(div().w_full().min_w_0().child(heading))
-                    .child(
-                        Button::new("webview-restart-xwayland", relaunch)
-                            .primary()
-                            .on_click(|_, _, cx| {
-                                cx.defer(|cx| {
-                                    let _ = CommandRegistry::dispatch_global(
-                                        "app.restart_on_xwayland",
-                                        &Value::Null,
-                                        None,
-                                        cx,
-                                    );
-                                });
-                            }),
-                    )
+                notice_column(heading).child(
+                    Button::new("webview-restart-xwayland", relaunch)
+                        .primary()
+                        .on_click(|_, _, cx| {
+                            cx.defer(|cx| {
+                                let _ = CommandRegistry::dispatch_global(
+                                    "app.restart_on_xwayland",
+                                    &Value::Null,
+                                    None,
+                                    cx,
+                                );
+                            });
+                        }),
+                )
             }
             PanelLifecycleState::DisabledAlmaLinux9 => {
                 let msg = SharedString::from(

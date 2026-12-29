@@ -1,13 +1,12 @@
 use std::cell::Cell;
 use std::rc::Rc;
-use std::sync::{Arc, OnceLock};
 
 use gpui::{
-    AnyElement, App, Bounds, Context, EventEmitter, FocusHandle, Focusable, FontFeatures,
-    FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
-    ParentElement as _, Pixels, Render, ScrollHandle, StatefulInteractiveElement as _, Styled as _,
-    StyledImage as _, Subscription, TextRun, Window, accesskit, canvas, div, font, img,
-    linear_color_stop, linear_gradient, prelude::FluentBuilder as _, px,
+    AnyElement, App, Bounds, Context, EventEmitter, FocusHandle, Focusable, FontWeight,
+    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Pixels,
+    Render, ScrollHandle, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
+    Subscription, TextRun, Window, accesskit, canvas, div, font, img, linear_color_stop,
+    linear_gradient, prelude::FluentBuilder as _, px,
 };
 use hikari_i18n::FluentArgs;
 use hikari_settings::{SettingValue, WindowId, ids};
@@ -16,10 +15,11 @@ use hikari_shell::controls::{
     mark_focused_as_tab, over, tab_focused, with_opacity,
 };
 use hikari_shell::menu_bar::MenuItem;
+use hikari_shell::status_bar::tabular_figures;
 use hikari_shell::widgets::icon;
 use hikari_shell::{
-    CommandRegistry, I18nHandle, KeymapHandle, LayoutDirection, LocaleChanged,
-    LocaleDirectionExt as _, SettingsHandle, active_theme, colour_to_rgba, text_tooltip,
+    I18nHandle, KeymapHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _,
+    SettingsHandle, active_theme, colour_to_rgba, dispatch_or_log, set_setting, text_tooltip,
 };
 use hikari_theme::{ThemeMetrics, TypeRole, UiFont, UiFontStyled as _};
 use serde_json::Value;
@@ -50,12 +50,6 @@ const BRAND: TypeRole = TypeRole::new(20.0, FontWeight::SEMIBOLD);
 const HEADING: TypeRole = TypeRole::new(14.0, FontWeight::SEMIBOLD);
 pub(crate) const TEXT: TypeRole = TypeRole::new(12.5, FontWeight::NORMAL);
 const SMALL: TypeRole = TypeRole::new(11.5, FontWeight::NORMAL);
-
-pub(crate) fn tabular_figures() -> FontFeatures {
-    static TNUM: OnceLock<FontFeatures> = OnceLock::new();
-    TNUM.get_or_init(|| FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)])))
-        .clone()
-}
 
 /// What the Home page asks the window to do.
 #[derive(Clone, Debug, PartialEq)]
@@ -117,16 +111,7 @@ fn setting(id: &str, cx: &App) -> SettingValue {
         .unwrap_or(SettingValue::Bool(false))
 }
 
-fn set_setting(id: &str, value: impl Into<SettingValue>, cx: &mut App) {
-    if let Some(settings) = cx.try_global::<SettingsHandle>().map(|s| s.0.clone()) {
-        let value = value.into();
-        settings.update(cx, |s, cx| {
-            let _ = s.set(id, value, cx);
-        });
-    }
-}
-
-fn tr(id: &str, cx: &App) -> String {
+pub(crate) fn tr(id: &str, cx: &App) -> String {
     cx.global::<I18nHandle>().0.read(cx).get(id).into_owned()
 }
 
@@ -134,7 +119,7 @@ pub(crate) fn direction(cx: &App) -> LayoutDirection {
     cx.global::<I18nHandle>().0.read(cx).direction()
 }
 
-fn tr_with(id: &str, args: &FluentArgs<'_>, cx: &App) -> String {
+pub(crate) fn tr_with(id: &str, args: &FluentArgs<'_>, cx: &App) -> String {
     cx.global::<I18nHandle>().0.read(cx).format(id, args)
 }
 
@@ -146,9 +131,7 @@ pub fn keys_for(command: &str, cx: &App) -> String {
 }
 
 fn dispatch(command: &str, window: &mut Window, cx: &mut App) {
-    if let Err(err) = CommandRegistry::dispatch_global(command, &Value::Null, Some(window), cx) {
-        eprintln!("{command}: {err}");
-    }
+    dispatch_or_log(command, &Value::Null, window, cx);
 }
 
 fn opened_text(opened_ms: Option<i64>, cx: &App) -> String {

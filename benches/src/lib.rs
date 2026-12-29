@@ -1,6 +1,10 @@
 #![forbid(unsafe_code)]
 
+use hikari_ass::load_ass;
+use hikari_document::{DocumentSession, Selection};
 use hikari_helper_framing::{Header, encode};
+use hikari_subtitle::encode_ass_attachment;
+use hikari_tools::ShiftTimesSettings;
 
 pub fn mixed_ass(lines: usize) -> Vec<u8> {
     let mut s = String::from(
@@ -39,53 +43,14 @@ pub fn mixed_ass_with_fonts(lines: usize, font_bytes: usize) -> Vec<u8> {
     let font: Vec<u8> = (0..font_bytes)
         .map(|i| ((i as u32).wrapping_mul(2_654_435_761) >> 24) as u8)
         .collect();
-    let mut col = 0usize;
-    let mut put = |v: u8, out: &mut Vec<u8>| {
-        if col == 80 {
-            out.push(b'\n');
-            col = 0;
-        }
-        out.push((v & 63) + 33);
-        col += 1;
-    };
-    for (pos, chunk) in font.chunks(3).enumerate().map(|(i, c)| (i * 3, c)) {
-        let mut src = [0u8; 3];
-        src[..chunk.len()].copy_from_slice(chunk);
-        let dst = [
-            src[0] >> 2,
-            ((src[0] & 3) << 4) | (src[1] >> 4),
-            ((src[1] & 15) << 2) | (src[2] >> 6),
-            src[2] & 63,
-        ];
-        let chars = (font.len() - pos + 1).min(4);
-        for &d in &dst[..chars] {
-            put(d, &mut out);
-        }
-    }
-    if col > 0 {
+    for line in encode_ass_attachment(&font) {
+        out.extend_from_slice(&line);
         out.push(b'\n');
     }
     out
 }
 
-pub fn tlmode_ass(lines: usize) -> Vec<u8> {
-    let mut s = String::from(
-        "[Script Info]\nScriptType: v4.00+\nTLMode: Yes\nTLMode Style: TLMode Original\n\n\
-         [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
-    );
-    for i in 0..lines {
-        let start = i as u64 * 1_000;
-        let ts_start = timestamp(start);
-        let ts_end = timestamp(start + 900);
-        s += &format!(
-            "Comment: 0,{ts_start},{ts_end},TLMode Original,,0,0,0,,Original {i}\n\
-             Dialogue: 0,{ts_start},{ts_end},Default,,0,0,0,,{{\\i1}}Line {i}{{\\i0}} with some text\n"
-        );
-    }
-    s.into_bytes()
-}
-
-fn timestamp(ms: u64) -> String {
+pub fn timestamp(ms: u64) -> String {
     format!(
         "{}:{:02}:{:02}.{:02}",
         ms / 3_600_000,
@@ -184,7 +149,38 @@ pub fn tagged_lines(lines: usize) -> Vec<String> {
         .collect()
 }
 
-pub fn shift_times_ass(lines: usize) -> Vec<u8> {
+pub fn shift_times_session(lines: usize) -> DocumentSession {
+    let mut session = DocumentSession::from_loaded(load_ass(&shift_times_ass(lines)));
+    let first_id = session.document().lines().next().expect("non-empty").id;
+    session.set_selection(Selection::single(first_id));
+    session
+}
+
+pub fn keyframe_snap_settings() -> ShiftTimesSettings {
+    ShiftTimesSettings {
+        postprocessor: 16 | 1 | 2 | 4 | 8,
+        lead_in: 120,
+        lead_out: 160,
+        threshold_start: 200,
+        threshold_end: 300,
+        keyframe_before_start: 200,
+        keyframe_after_start: 200,
+        keyframe_before_end: 200,
+        keyframe_after_end: 200,
+        ..Default::default()
+    }
+}
+
+pub fn style_shift_settings() -> ShiftTimesSettings {
+    ShiftTimesSettings {
+        time_ms: 500,
+        which_lines: 5,
+        styles: b"Sign,Title,Caption".to_vec(),
+        ..Default::default()
+    }
+}
+
+fn shift_times_ass(lines: usize) -> Vec<u8> {
     let mut s = String::with_capacity(lines * 96 + 128);
     s.push_str(
         "[Script Info]\nScriptType: v4.00+\n\n[Events]\n\

@@ -99,6 +99,21 @@ fn os() -> String {
     std::env::consts::OS.to_owned()
 }
 
+#[cfg(target_os = "linux")]
+pub fn resident_mib() -> Option<f64> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let rest = status
+        .lines()
+        .find_map(|line| line.strip_prefix("VmRSS:"))?;
+    let kib: f64 = rest.split_whitespace().next()?.parse().ok()?;
+    Some(kib / 1024.0)
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn resident_mib() -> Option<f64> {
+    None
+}
+
 /// A missing or unreadable list calibrates no host.
 pub fn is_calibrated(host: &Host, reference_hosts: &Path) -> bool {
     std::fs::read_to_string(reference_hosts)

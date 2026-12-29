@@ -1,10 +1,11 @@
 use hikari_ass::load_ass;
 use hikari_document::DocumentSession;
+use hikari_document::matrix_conversion::{MatrixConversion, names_convertible_matrix};
+use hikari_subtitle::Colour;
 use hikari_video::properties::{
-    LayoutQuestion, LayoutResMismatch, LegacyColourMatrix, MatrixConversion, MatrixInput,
-    MatrixQuestion, Resolution, RgbaColour, VideoColour, aspect_ratio_changed,
-    check_layout_resolution, check_matrix, colour_matrix_name, convert_matrix, ffms_colour,
-    hdr_or_wide_gamut, names_convertible_matrix, recommended_matrix, set_layout_resolution,
+    LayoutQuestion, LayoutResMismatch, LegacyColourMatrix, MatrixInput, MatrixQuestion, Resolution,
+    VideoColour, aspect_ratio_changed, check_layout_resolution, check_matrix, colour_matrix_name,
+    convert_matrix, ffms_colour, hdr_or_wide_gamut, recommended_matrix, set_layout_resolution,
     set_matrix, untagged_matrix,
 };
 use hikari_video::sources::{DUMMY_VIDEO_FRAME_LIMIT, parse_dummy_video};
@@ -116,7 +117,7 @@ fn matrix_conversion_needs_two_different_matrices() {
 fn matrix_conversion_keeps_the_look_under_the_new_matrix() {
     let fwd = MatrixConversion::between("TV.601", "TV.709").expect("fwd");
     let back = MatrixConversion::between("TV.709", "TV.601").expect("back");
-    let orig = RgbaColour {
+    let orig = Colour {
         r: 200,
         g: 80,
         b: 140,
@@ -129,9 +130,9 @@ fn matrix_conversion_keeps_the_look_under_the_new_matrix() {
         (orig.r, orig.g, orig.b)
     );
     let roundtrip = back.convert(converted);
-    assert!((i32::from(roundtrip.r) - i32::from(orig.r)).abs() <= 1);
-    assert!((i32::from(roundtrip.g) - i32::from(orig.g)).abs() <= 1);
-    assert!((i32::from(roundtrip.b) - i32::from(orig.b)).abs() <= 1);
+    assert!((roundtrip.r - orig.r).abs() <= 1);
+    assert!((roundtrip.g - orig.g).abs() <= 1);
+    assert!((roundtrip.b - orig.b).abs() <= 1);
 }
 
 #[test]

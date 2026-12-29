@@ -1190,35 +1190,6 @@ impl DockWorkspace {
             .fold(px(0.0), Pixels::max)
     }
 
-    /// Current live extent of `placement` from `DockArea`.
-    pub fn dock_extent(&self, placement: DockPlacement, cx: &App) -> Option<Pixels> {
-        let state = self.dock_area.read(cx).dump(cx);
-        match placement {
-            DockPlacement::Left => state.left_dock.map(|d| d.size()),
-            DockPlacement::Right => state.right_dock.map(|d| d.size()),
-            DockPlacement::Bottom => state.bottom_dock.map(|d| d.size()),
-            DockPlacement::Center => None,
-        }
-    }
-
-    /// Resizes `placement` to `requested`, clamping at [`Self::dock_min_extent`] (allowed even
-    /// while the layout is locked).
-    pub fn resize_dock_clamped(
-        &mut self,
-        placement: DockPlacement,
-        requested: Pixels,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Pixels {
-        let min_extent = self.dock_min_extent(placement, cx);
-        let clamped = px(f32::from(requested).max(f32::from(min_extent)));
-        self.dock_area.update(cx, |area, cx| {
-            area.set_dock_size(placement, clamped, window, cx)
-        });
-        cx.notify();
-        clamped
-    }
-
     /// Re-applies minimum panel size constraints across all edge docks (e.g. after layout restore).
     pub fn refresh_constraints(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for placement in [
@@ -1230,7 +1201,7 @@ impl DockWorkspace {
             if f32::from(min_extent) <= 0.0 {
                 continue;
             }
-            if let Some(current) = self.dock_extent(placement, cx)
+            if let Some(current) = self.dock_area.read(cx).dock_size(placement)
                 && f32::from(current) < f32::from(min_extent)
             {
                 self.dock_area.update(cx, |area, cx| {
@@ -1691,7 +1662,7 @@ impl DockWorkspace {
         Some(panel_least_for_body(body))
     }
 
-    pub(crate) fn panel_least_sizes(&self, cx: &App) -> HashMap<PanelId, Size<Pixels>> {
+    pub fn panel_least_sizes(&self, cx: &App) -> HashMap<PanelId, Size<Pixels>> {
         self.catalog
             .names()
             .into_iter()
@@ -2261,7 +2232,7 @@ fn filling(part: Bounds<Pixels>) -> Div {
         .h(part.size.height)
 }
 
-pub(crate) fn middle_bounds(area: &DockArea) -> Bounds<Pixels> {
+pub fn middle_bounds(area: &DockArea) -> Bounds<Pixels> {
     let open = |edge| {
         let size = area.dock_size(edge).filter(|_| area.is_dock_open(edge));
         size.unwrap_or(px(0.0))
@@ -2269,8 +2240,9 @@ pub(crate) fn middle_bounds(area: &DockArea) -> Bounds<Pixels> {
     let mut middle = area.bounds();
     let left = open(DockPlacement::Left);
     middle.origin.x += left;
-    middle.size.width -= left + open(DockPlacement::Right);
-    middle.size.height -= open(DockPlacement::Bottom);
+    let (right, bottom) = (open(DockPlacement::Right), open(DockPlacement::Bottom));
+    middle.size.width = (middle.size.width - left - right).max(px(0.0));
+    middle.size.height = (middle.size.height - bottom).max(px(0.0));
     middle
 }
 

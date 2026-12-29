@@ -206,6 +206,7 @@ fn words(node: &str, message: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use crate::effect_tests::HalfEm;
     use crate::{Generators, Inputs, LuaPermission, Services};
     use hikari_ass::load_ass;
     use hikari_document::SubtitleDocument;
@@ -217,21 +218,7 @@ mod tests {
     use hikari_node_effects::{
         NodeEffectOptions, document_graphs, file_run, parse_graph, run_node_effect,
     };
-    use hikari_seams::{TextExtents, TextMeasurePort, TextMeasureStyle};
     use std::sync::Arc;
-
-    struct Boxes;
-
-    impl TextMeasurePort for Boxes {
-        fn measure(&self, style: &TextMeasureStyle, text: &str) -> Option<TextExtents> {
-            Some(TextExtents {
-                width: text.chars().count() as f64 * style.font_size * 0.5,
-                height: style.font_size,
-                descent: style.font_size * 0.2,
-                ext_lead: 0.0,
-            })
-        }
-    }
 
     const SPARKLES: &str = r#"{"format": 1, "seed": 7, "nodes": [
   {"id": "syl", "type": "units.for_each"},
@@ -261,7 +248,7 @@ mod tests {
             inputs: Inputs {
                 lua,
                 services: Services {
-                    text: Some(Arc::new(Boxes)),
+                    text: Some(Arc::new(HalfEm)),
                     ..Services::default()
                 },
                 ..Inputs::default()
@@ -299,7 +286,7 @@ mod tests {
         let id = |text| HssId::parse(text).expect("an id");
         graph.seed = derive_line_seed(&id("a2b3c4d5"), &id("h3m6k2qa"), None) as i64 + 7;
         let options = NodeEffectOptions {
-            measure: Some(&Boxes),
+            measure: Some(&HalfEm),
             ..NodeEffectOptions::default()
         };
         let applied = run_node_effect(&ass, "Sparkles", "Romaji", &graph, options);
@@ -396,7 +383,7 @@ mod tests {
         let run = file_run(&document, stored.line, graph.seed, sources).expect("a .hss");
         graph.seed = run.seed;
         let options = NodeEffectOptions {
-            measure: Some(&Boxes),
+            measure: Some(&HalfEm),
             line_seeds: run.line_seeds,
             before_lines: run.before_lines.as_ref(),
             ..NodeEffectOptions::default()

@@ -1,4 +1,5 @@
 use crate::recording_launcher::RecordingLauncher;
+use crate::support::temp_dir;
 use hikari_ai::broker::*;
 use hikari_ai::mcp_bridge::{McpBridgeConfig, relay_http_with_config};
 use hikari_ai::sandbox::{ProcessStart, SandboxLauncher, SandboxProfile};
@@ -10,7 +11,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 const PATIENCE: Duration = Duration::from_secs(20);
 
@@ -22,20 +23,6 @@ fn fake_agent() -> AgentSpec {
         arguments: vec!["agent".to_owned()],
         ..AgentSpec::default()
     }
-}
-
-fn temp_dir(tag: &str) -> PathBuf {
-    let p = std::env::temp_dir().join(format!(
-        "hikari-broker-it-{}-{}-{}",
-        tag,
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos()
-    ));
-    let _ = fs::create_dir_all(&p);
-    p
 }
 
 struct Agents {

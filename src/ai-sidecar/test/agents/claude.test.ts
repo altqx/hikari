@@ -13,9 +13,8 @@ import { Peer } from "../../src/rpc";
 import { HikariApi, sessionCalls } from "../../src/sidecar";
 import { Skills } from "../../src/skills/skills";
 import type { OperationName } from "../../src/tools/api.gen";
-import type { HikariCalls } from "../../src/tools/toolset";
 import { kMySkill, mySkillAnswers } from "../skills/my_skill";
-import { kStale, qtLink } from "./qt_link";
+import { fakeCalls, kJoined, kStale, qtLink, script } from "./qt_link";
 
 const kFake = join(import.meta.dir, "..", "fixtures", "fake-claude.ts");
 const kStdoutDrainMs = 2_000;
@@ -55,9 +54,6 @@ function tracked(session: ClaudeSession): ClaudeSession {
     return session;
 }
 
-const kJoined = "You are Hikari AI.\n\nInstructions from the user's AGENTS.md:\n\nUse Oxford commas.\n\n" +
-    "Instructions from this Project's AGENTS.md:\n\nKeep honorifics.";
-
 function nativeSubagentsOff(log: string) {
     const args = JSON.parse(log.split("\n")[0]!.slice("args ".length)) as string[];
     const flag = args.indexOf("--disallowedTools");
@@ -68,18 +64,10 @@ function nativeSubagentsOff(log: string) {
 function harness(answers: Partial<Record<OperationName, unknown>> = {}, env: Record<string, string> = {}, system?: string,
     child?: ReturnType<typeof qtLink>, model = "") {
     const log = join(mkdtempSync(join(tmpdir(), "fake-claude-")), "log");
-    const calls: { operation: string; params: unknown }[] = [];
+    const { calls, fake } = fakeCalls(answers);
     const updates: SessionUpdate[] = [];
     const params = { sessionId: "t1", agent: "claude" as const, model: { providerId: "", model },
         ...(system ? { system } : {}), ...(child ? { task: { parent: "p1", taskId: "k1", scope: { document: 1, lines: [1] } } } : {}) };
-    const fake: HikariCalls = {
-        call: (operation, p) => {
-            if (!operation.startsWith("skills."))
-                calls.push({ operation, params: p });
-            const answer = answers[operation];
-            return Promise.resolve((typeof answer === "function" ? answer(p) : answer) as never);
-        },
-    };
     const mcp = new McpServer(() => (child ? sessionCalls(new HikariApi(child.peer, undefined, "t1"), params) : fake),
         { name: "hikarisub", title: "HikariSub", version: "test" });
     const session = tracked(new ClaudeSession("t1", params, {
@@ -91,7 +79,6 @@ function harness(answers: Partial<Record<OperationName, unknown>> = {}, env: Rec
         kindOf: (tool) => (tool === "document_apply" ? "edit" : "read"),
         send: (update) => updates.push(update),
     }));
-    const script = (s: unknown) => [{ type: "text" as const, text: JSON.stringify(s) }];
     return { session, calls, updates, script, log: () => readFileSync(log, "utf8") };
 }
 

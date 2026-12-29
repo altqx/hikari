@@ -9,6 +9,7 @@ use crate::catalogue::{
     PortSpec, PortType, field_spec, node_spec, plugin_node_problem, port_type_named,
 };
 use crate::graph_blocks::hss_graphs;
+use crate::random::hash_text;
 use crate::tags::{node_tag_port_type, node_tag_spec};
 
 /// Add-only node-effect graph JSON format version.
@@ -436,15 +437,6 @@ fn refs_of(value: &Value, key: &str) -> Result<Vec<GraphLineRef>, GraphProblem> 
         out.push(r);
     }
     Ok(out)
-}
-
-fn text_hash(bytes: &[u8]) -> String {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for &b in bytes {
-        hash ^= u64::from(b);
-        hash = hash.wrapping_mul(0x0100_0000_01b3);
-    }
-    format!("{hash:016x}")
 }
 
 /// Serializes `graph` into its canonical JSON object representation, omitting unused optional keys.
@@ -1095,7 +1087,7 @@ pub fn line_ref(line: &Line) -> GraphLineRef {
         start: Some(ass_time_text(line.start.value.microseconds() / 1000)),
         end: Some(ass_time_text(line.end.value.microseconds() / 1000)),
         style: Some(String::from_utf8_lossy(&line.style).into_owned()),
-        text: Some(text_hash(&line.text)),
+        text: Some(format!("{:016x}", hash_text(&line.text))),
     }
 }
 

@@ -253,6 +253,15 @@ impl CommandRegistry {
         self.commands.is_empty()
     }
 
+    pub fn ensure_global(&mut self, id: &str) {
+        if self.descriptor(id).is_none() {
+            self.register(CommandDescriptor::custom(
+                id.to_owned(),
+                HotkeyWindow::Global,
+            ));
+        }
+    }
+
     pub fn register(&mut self, descriptor: CommandDescriptor) {
         let key = descriptor.id.as_ref().to_owned();
         if let Some(existing) = self.commands.get_mut(&key) {
@@ -283,23 +292,9 @@ impl CommandRegistry {
         + 'static,
     ) {
         let handler: CommandHandler = Arc::new(handler);
+        self.ensure_global(id);
         if let Some(entry) = self.commands.get_mut(id) {
             entry.handler = Some(handler);
-        } else {
-            let desc = CommandDescriptor::custom(id.to_owned(), HotkeyWindow::Global);
-            self.order.push(id.to_owned());
-            self.commands.insert(
-                id.to_owned(),
-                RegisteredCommand {
-                    descriptor: desc,
-                    handler: Some(handler),
-                    availability: None,
-                    checked: None,
-                    row: None,
-                    api_guard: None,
-                    ask_first: None,
-                },
-            );
         }
     }
 
@@ -536,6 +531,12 @@ impl CommandRegistry {
         for obs in &self.observers {
             obs(id, args, result);
         }
+    }
+}
+
+pub fn dispatch_or_log(id: &str, args: &Value, window: &mut Window, cx: &mut App) {
+    if let Err(err) = CommandRegistry::dispatch_global(id, args, Some(window), cx) {
+        eprintln!("{id}: {err}");
     }
 }
 

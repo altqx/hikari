@@ -10,11 +10,12 @@ use hikari_grid_core::{
     FoldState, GridColumn, HiddenBlockKind, LineTableModel, RowKind, SourceKind,
 };
 use hikari_hss::LineStatus;
-use hikari_i18n::{FluentArgs, FluentValue, I18n};
+use hikari_i18n::I18n;
 use hikari_subtitle::LineId;
 use hikari_theme::Colour;
 
 use crate::colors::{GridPalette, colour_to_hsla};
+use crate::context_menu::counted;
 use crate::geometry::{FOLD_INDENT, GROUP_INDENT};
 use crate::view::{CELL_PAD_X, GridActiveLineEvent, GridView};
 
@@ -140,11 +141,7 @@ impl GridView {
         let labels: Vec<(usize, SharedString)> = self.with_menu_i18n(cx, |i18n| {
             missing
                 .into_iter()
-                .map(|count| {
-                    let mut args = FluentArgs::new();
-                    args.set("count", FluentValue::from(count as i64));
-                    (count, i18n.format("grid-generated-lines", &args).into())
-                })
+                .map(|count| (count, counted(i18n, "grid-generated-lines", count).into()))
                 .collect()
         });
         self.row_labels.folded_runs.extend(labels);

@@ -13,6 +13,7 @@ use gpui::{
     Styled as _, Subscription, Task, Window, canvas, div, px, size,
 };
 use hikari_a11y::ControlA11yExt;
+use hikari_ass::ass_time_text;
 use hikari_dock::{
     BasePanel, DockPanelEntry, DockPanelMeta, DockPlacement, Panel, PanelEvent, PanelInfo,
     PanelState,
@@ -24,6 +25,7 @@ use hikari_shell::controls::{
     Button, CheckBox, ControlColours, HkTooltip as _, ProgressBar, focus_outline, tab_focused,
     with_tooltip_content,
 };
+use hikari_shell::widgets::icon;
 use hikari_shell::{
     CommandRegistry, EmptyStateView, FULLSCREEN_BAR_COMMAND, GeneratedLinesStore, HotkeyWindow,
     I18nEntity, Keymap, KeymapChanged, KeymapHandle, LayoutDirection, LocaleChanged,
@@ -61,7 +63,6 @@ use crate::fit::{
     VideoResizeSink, VideoResizeSinkHandle, VideoScrollSettings, compute_snapped_panel_size,
     compute_wheel_panel_size,
 };
-use crate::hud::format_video_timecode;
 use crate::snapshot::{UnsavedSnapshot, VideoSnapshot, VideoSnapshotMode};
 use crate::source::{
     DummyVideoFrameSource, VideoFrameSource, VideoFrameSourceHandle, VideoSourceMeta,
@@ -69,7 +70,7 @@ use crate::source::{
 use crate::stage::{FitTrigger, StagePaintInput, StagePaintStats, StageShared, VideoStageElement};
 use crate::transport::{
     CONTROLS_SPACING, SEEK_SLIDER_HEIGHT, SliderBounds, TRANSPORT_MIN_HEIGHT, TransportPalette,
-    icon, icon_button, slider,
+    icon_button, slider,
 };
 
 mod chapter_marks;
@@ -87,8 +88,9 @@ mod zoom;
 use chapter_marks::ChapterMarksCache;
 pub use chapter_marks::{ChapterMark, mark_chapters};
 use chrome_cache::{
-    FrameReadoutCache, PaletteKey, TransportButtonsSnapshot, VideoTransportButtonsView,
-    VideoVolumeView, VolumeControlSnapshot,
+    FrameReadoutCache, PaletteKey, TRANSPORT_BUTTONS_WIDTH, TransportButtonsSnapshot,
+    VOLUME_CONTROL_WIDTH, VideoTransportButtonsView, VideoVolumeView, VolumeControlSnapshot,
+    cached_style, transport_button,
 };
 use fullscreen_overlays::FullscreenHint;
 pub use fullscreen_strip::OUTPUT_MENU_COMMAND;
@@ -782,8 +784,7 @@ impl VideoPanelView {
         }
         self.fullscreen_pointer_over_bar = over;
         if !over && self.fullscreen {
-            self.fullscreen_bar_awake = true;
-            self.restart_fullscreen_idle_timer(cx);
+            self.wake_fullscreen_bar(cx);
         }
         cx.notify();
     }
@@ -858,7 +859,7 @@ impl VideoPanelView {
     }
 
     pub fn timecode_text(&self) -> String {
-        format_video_timecode(self.pts_ms)
+        ass_time_text(self.pts_ms.max(0))
     }
 
     pub fn render_cost_shown(&self) -> bool {
@@ -2880,7 +2881,8 @@ impl Panel for VideoPanelView {
         let pal = TransportPalette::from_app(cx);
         let label = self.t("video-full-screen-typesetting", cx);
         let has_video = self.active_meta(cx).is_some();
-        Some(self.transport_button(
+        Some(transport_button(
+            cx.weak_entity(),
             "video-full-screen-typesetting",
             "fullscreen",
             label,
@@ -3169,7 +3171,6 @@ impl VideoPanelView {
                 );
         }
 
-        let palette_key = PaletteKey::from_app(cx);
         let buttons_snap = TransportButtonsSnapshot {
             has_video,
             playing: self.playing,
@@ -3178,7 +3179,7 @@ impl VideoPanelView {
             dir,
             locale_gen: self.locale_gen,
             keymap_gen: self.keymap_gen,
-            palette: palette_key,
+            palette: PaletteKey::from_app(cx),
         };
         if self.transport_buttons_view.read(cx).snapshot() != buttons_snap {
             self.transport_buttons_view
@@ -3194,18 +3195,10 @@ impl VideoPanelView {
             .child(
                 self.transport_buttons_view
                     .clone()
-                    .cached(VideoTransportButtonsView::cached_style()),
+                    .cached(cached_style(TRANSPORT_BUTTONS_WIDTH)),
             );
 
-        let volume_snap = VolumeControlSnapshot {
-            has_video,
-            muted: self.muted,
-            volume_steps: self.volume_steps,
-            dragging: self.slider_drag == Some(SliderDrag::Volume),
-            dir,
-            locale_gen: self.locale_gen,
-            palette: palette_key,
-        };
+        let volume_snap = self.volume_snapshot(has_video, cx);
         if self.volume_view.read(cx).snapshot() != volume_snap {
             self.volume_view
                 .update(cx, |v, _| v.replace_snapshot(volume_snap));
@@ -3217,7 +3210,7 @@ impl VideoPanelView {
             .child(
                 self.volume_view
                     .clone()
-                    .cached(VideoVolumeView::cached_style()),
+                    .cached(cached_style(VOLUME_CONTROL_WIDTH)),
             );
 
         let mut transport = div()
@@ -3398,33 +3391,6 @@ impl VideoPanelView {
             .on_mouse_up(MouseButton::Left, cx.listener(release))
             .on_mouse_up_out(MouseButton::Left, cx.listener(release));
         Some([switch, compare])
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn transport_button(
-        &self,
-        id: &'static str,
-        role: &str,
-        label: SharedString,
-        enabled: bool,
-        action: &'static str,
-        pal: &TransportPalette,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let button = icon_button(id, role, label, enabled, false, pal, window, cx);
-        if !enabled {
-            return button;
-        }
-        button.on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
-                cx.stop_propagation();
-                if !this.trigger_button_gesture(action, ev.modifiers, ev.position, window, cx) {
-                    this.run_transport_action(action, window, cx);
-                }
-            }),
-        )
     }
 
     fn run_transport_action(&mut self, action: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -3613,39 +3579,16 @@ impl VideoPanelView {
         field
     }
 
-    fn volume_track(
-        &mut self,
-        pal: &TransportPalette,
-        has_video: bool,
-        width: f32,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let ratio = if self.muted {
-            0.0
-        } else {
-            volume_slider_ratio(self.volume_steps)
-        };
-        let mut track = slider(
-            "video-volume",
-            ratio,
+    fn volume_snapshot(&self, has_video: bool, cx: &App) -> VolumeControlSnapshot {
+        VolumeControlSnapshot {
             has_video,
-            self.slider_drag == Some(SliderDrag::Volume),
-            &self.volume_bounds,
-            program_direction(cx),
-            pal,
-        )
-        .w(px(width))
-        .h(px(24.0));
-        track = self.volume_value(track, has_video, cx);
-        if has_video {
-            track = track.on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, ev: &MouseDownEvent, _window, cx| {
-                    this.begin_slider_drag(SliderDrag::Volume, ev.position.x, cx);
-                }),
-            );
+            muted: self.muted,
+            volume_steps: self.volume_steps,
+            dragging: self.slider_drag == Some(SliderDrag::Volume),
+            dir: program_direction(cx),
+            locale_gen: self.locale_gen,
+            palette: PaletteKey::from_app(cx),
         }
-        track
     }
 
     fn begin_slider_drag(&mut self, drag: SliderDrag, x: Pixels, cx: &mut Context<Self>) {

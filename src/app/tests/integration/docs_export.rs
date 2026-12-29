@@ -16,8 +16,8 @@ use hikari_hotkeys::{
 };
 use hikari_node_effects::node_catalogue;
 use hikari_settings::{
-    Defaults, Hub, SETTING_DEFINITIONS, SettingValue, WindowId, find_setting,
-    options_binding_shown, options_bindings,
+    Defaults, Hub, SETTING_DEFINITIONS, WindowId, find_setting, options_binding_shown,
+    options_bindings,
 };
 use hikari_shell::{GUIDE_LINKS, guide_surface_name};
 use serde_json::{Value, json};
@@ -71,17 +71,6 @@ fn read_bytes(dir: &Path, name: &str) -> Vec<u8> {
 fn read_json(dir: &Path, name: &str) -> Value {
     let bytes = read_bytes(dir, name);
     serde_json::from_slice(&bytes).unwrap_or_else(|e| panic!("parse {name}: {e}"))
-}
-
-fn setting_value_to_json(val: &SettingValue) -> Value {
-    match val {
-        SettingValue::Bool(b) => Value::Bool(*b),
-        SettingValue::Int(n) => Value::Number((*n).into()),
-        SettingValue::Text(s) => Value::String(s.clone()),
-        SettingValue::List(items) => {
-            Value::Array(items.iter().cloned().map(Value::String).collect())
-        }
-    }
 }
 
 #[test]
@@ -390,7 +379,7 @@ fn export_docs_settings_schema_matches_definitions_and_options() {
         if key != "program.tabTextMaxChars" {
             assert_eq!(
                 s["default"],
-                setting_value_to_json(&hub.value(def, WindowId(0))),
+                hub.value(def, WindowId(0)).to_json(),
                 "default mismatch for {key}"
             );
         }

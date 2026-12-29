@@ -6,27 +6,29 @@ use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Div, ElementId, Entity, EventEmitter,
-    FocusHandle, Focusable, FontFeatures, FontWeight, InteractiveElement as _, IntoElement,
-    KeyDownEvent, ParentElement as _, Pixels, Render, RenderOnce, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, TextRun, Window, canvas, div, px,
+    App, AppContext as _, ClickEvent, Context, Div, ElementId, Entity, EventEmitter, FocusHandle,
+    Focusable, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
+    Pixels, Render, RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, TextRun, Window, canvas, div, px,
 };
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 use hikari_document::{DocumentId, DocumentSession, LineId, SessionSerial, SubtitleDocument};
 use hikari_hss::NoteKind;
 use hikari_shell::controls::{
     Button, CONTROL_HEIGHT, CheckBox, ControlColours, EditableComboBox, LinkButton, Segment,
-    SegmentedButtons, TextArea, TextField, label_height, over, rgba,
+    SegmentedButtons, TextArea, TextField, label_height, over, rgba, tinted_icon,
 };
+use hikari_shell::status_bar::tabular_figures;
 use hikari_shell::{
-    FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter, LastDirMemory,
-    LocaleDirectionExt as _, OpenFileRequest, QcMarks, SaveFileRequest, active_theme,
-    ensure_default_extension,
+    FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter, LocaleDirectionExt as _,
+    QcMarks, SaveFileRequest,
 };
-use hikari_theme::{Colour, IconBridge, TypeRole, UiFont, UiFontStyled as _};
+use hikari_theme::{Colour, TypeRole, UiFont, UiFontStyled as _};
 use hikari_tools::qc_notes::{
     QcNote, QcNoteLine, QcNoteLines, document_qc_notes, qc_note_time_text,
 };
+
+use crate::minor_dialogs::choose_file;
 
 pub fn parse_qc_time(text: &str) -> Option<i64> {
     let digits = |part: &str, most: usize| -> Option<i64> {
@@ -562,7 +564,7 @@ impl Render for QcNoteEditor {
         let time_width = {
             let style = window.text_style();
             let mut font = style.font();
-            font.features = tnum();
+            font.features = tabular_figures();
             let run = gpui::TextRun {
                 len: "0:00:00.00".len(),
                 font,
@@ -587,12 +589,15 @@ impl Render for QcNoteEditor {
             .items_center()
             .gap(px(8.0))
             .child(
-                div().w(px(time_width)).font_features(tnum()).child(
-                    TextField::new("qcNoteTime", &self.time)
-                        .aria_label(tr.time.clone())
-                        .font(ui_font.family, f32::from(small))
-                        .text_colour(if ms.is_some() { c.text } else { c.danger }),
-                ),
+                div()
+                    .w(px(time_width))
+                    .font_features(tabular_figures())
+                    .child(
+                        TextField::new("qcNoteTime", &self.time)
+                            .aria_label(tr.time.clone())
+                            .font(ui_font.family, f32::from(small))
+                            .text_colour(if ms.is_some() { c.text } else { c.danger }),
+                    ),
             )
             .child(
                 LinkButton::new("qcNoteVideoTime", tr.video_time.clone())
@@ -758,54 +763,16 @@ impl Render for QcNoteEditor {
     }
 }
 
-fn icon(role: &str, size: f32, tint: Colour, window: &Window, cx: &App) -> AnyElement {
-    let accent = active_theme(cx).roles.accent();
-    IconBridge::try_global(cx)
-        .and_then(|b| b.icon_element(role, px(size), tint, accent, false, window))
-        .map(IntoElement::into_any_element)
-        .unwrap_or_else(|| div().size(px(size)).into_any_element())
-}
-
-pub(crate) fn choose_notes_file(prompt: String, cx: &mut App, then: fn(PathBuf, &mut App)) {
-    let Some(backend) = cx
-        .try_global::<FileDialogService>()
-        .map(|s| Arc::clone(s.backend()))
-    else {
-        return;
-    };
-    let role = FileDialogRole::Custom("qcNotes");
-    let initial_dir = cx
-        .try_global::<LastDirMemory>()
-        .and_then(|mem| mem.directory_for(role))
-        .map(PathBuf::from)
-        .unwrap_or_default();
-    let request = OpenFileRequest {
-        role,
-        prompt_ftl: Cow::Borrowed("qc-notes-import-notes-file-f0b2023f"),
-        filters: vec![
+pub(crate) fn choose_notes_file(cx: &mut App, then: fn(PathBuf, &mut App)) {
+    choose_file(
+        "qc-notes-import-notes-file-f0b2023f",
+        FileDialogRole::Custom("qcNotes"),
+        vec![
             FileFilter::new("qc-notes-qc-notes-txt", ["txt"]),
             hikari_shell::all_files_filter(),
         ],
-        multiple: false,
-    };
-    backend.open_files(
-        request,
-        initial_dir,
-        prompt.into(),
         cx,
-        Box::new(move |outcome, cx| {
-            let FileDialogOutcome::Selected(paths) = outcome else {
-                return;
-            };
-            let Some(path) = paths.into_iter().next() else {
-                return;
-            };
-            if let Some(dir) = path.parent() {
-                cx.default_global::<LastDirMemory>()
-                    .remember_directory(role, dir.to_path_buf());
-            }
-            then(path, cx);
-        }),
+        then,
     );
 }
 
@@ -816,23 +783,16 @@ pub(crate) fn save_notes_file(prompt: String, cx: &mut App, then: fn(PathBuf, &m
     else {
         return;
     };
-    let role = FileDialogRole::Custom("qcNotes");
-    let initial_dir = cx
-        .try_global::<LastDirMemory>()
-        .and_then(|mem| mem.directory_for(role))
-        .map(PathBuf::from)
-        .unwrap_or_default();
-    let filters = vec![FileFilter::new("qc-notes-qc-notes-txt", ["txt"])];
     let request = SaveFileRequest {
-        role,
+        role: FileDialogRole::Custom("qcNotes"),
         prompt_ftl: Cow::Borrowed("qc-notes-export-qc-notes"),
-        filters: filters.clone(),
+        filters: vec![FileFilter::new("qc-notes-qc-notes-txt", ["txt"])],
         suggested_name: None,
         default_extension: Some("txt".to_owned()),
     };
     backend.save_file(
         request,
-        initial_dir,
+        PathBuf::default(),
         prompt.into(),
         cx,
         Box::new(move |outcome, cx| {
@@ -842,18 +802,9 @@ pub(crate) fn save_notes_file(prompt: String, cx: &mut App, then: fn(PathBuf, &m
             let Some(path) = paths.into_iter().next() else {
                 return;
             };
-            let path = ensure_default_extension(path, &filters, Some("txt"));
-            if let Some(dir) = path.parent() {
-                cx.default_global::<LastDirMemory>()
-                    .remember_directory(role, dir.to_path_buf());
-            }
             then(path, cx);
         }),
     );
-}
-
-pub(crate) fn tnum() -> FontFeatures {
-    FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
 }
 
 pub(crate) fn toggle_listener<T: 'static>(
@@ -928,7 +879,14 @@ impl RenderOnce for FilterChip {
                     .when(self.on, |d| d.font_weight(FontWeight::SEMIBOLD))
                     .child(self.text),
             )
-            .child(icon("chevron-down", 14.0, c.text, window, cx))
+            .child(tinted_icon(
+                "chevron-down",
+                14.0,
+                c.text,
+                c.accent,
+                window,
+                cx,
+            ))
     }
 }
 

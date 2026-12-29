@@ -10,7 +10,7 @@ fn escaped(c: u8) -> bool {
     c <= 0x1f || matches!(c, b'#' | b',' | b':' | b'|')
 }
 
-fn inline_encode(input: &[u8]) -> Vec<u8> {
+pub fn inline_encode(input: &[u8]) -> Vec<u8> {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let mut out = Vec::with_capacity(input.len());
     for &c in input {
@@ -50,7 +50,7 @@ fn hex_digit(c: u8) -> Option<u8> {
 }
 
 // As Aegisub's strtol over the two characters: an invalid digit ends the number.
-fn try_inline_decode(input: &[u8], max_bytes: usize) -> Option<Vec<u8>> {
+pub fn try_inline_decode(input: &[u8], max_bytes: usize) -> Option<Vec<u8>> {
     if input.len() > max_bytes.saturating_mul(3) {
         return None;
     }

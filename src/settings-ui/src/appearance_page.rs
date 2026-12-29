@@ -26,7 +26,7 @@ use hikari_theme::{
 };
 
 use crate::panel::SettingsPanelView;
-use crate::qt_page::{ROW_PAD_X, ROW_PAD_Y, divided_card_rows};
+use crate::qt_page::{ROW_PAD_X, ROW_PAD_Y, control_row, divided_card_rows};
 use crate::sync::{SystemColorScheme, shown_theme};
 
 const LABEL_GAP: f32 = 8.0;
@@ -119,12 +119,18 @@ pub(crate) fn has_icon_themes(cx: &App) -> bool {
     IconBridge::try_global(cx).is_some_and(|bridge| !bridge.plugin_themes().is_empty())
 }
 
-fn controls(cx: &App) -> Div {
+fn hover_row(key: &'static str, c: ControlColours) -> Div {
     div()
-        .flex()
-        .flex_row_for(program_direction(cx))
-        .items_center()
-        .gap(px(8.0))
+        .group(key)
+        .relative()
+        .px(px(ROW_PAD_X))
+        .py(px(ROW_PAD_Y))
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .group_hover(key, move |s| s.bg(rgba(c.hover))),
+        )
 }
 
 impl SettingsPanelView {
@@ -157,56 +163,35 @@ impl SettingsPanelView {
         cx: &App,
     ) -> Div {
         let c = ControlColours::active(cx);
-        div()
-            .group(key)
-            .relative()
-            .px(px(ROW_PAD_X))
-            .py(px(ROW_PAD_Y))
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .group_hover(key, move |s| s.bg(rgba(c.hover))),
-            )
-            .child(
-                div()
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .when(!label.is_empty(), |el| {
-                        el.child(
-                            div()
-                                .font_weight(FontWeight::MEDIUM)
-                                .line_height(px(label_height(window, cx)))
-                                .text_color(rgba(c.text))
-                                .child(label),
-                        )
-                    })
-                    .children(note.map(|note| {
+        hover_row(key, c).child(
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .when(!label.is_empty(), |el| {
+                    el.child(
                         div()
-                            .mt(px(3.0))
-                            .text_size(px(NOTE_TEXT))
-                            .line_height(px(NOTE_LINE))
-                            .text_color(rgba(c.muted))
-                            .child(note)
-                    }))
-                    .child(div().mt(px(LABEL_GAP)).child(body)),
-            )
+                            .font_weight(FontWeight::MEDIUM)
+                            .line_height(px(label_height(window, cx)))
+                            .text_color(rgba(c.text))
+                            .child(label),
+                    )
+                })
+                .children(note.map(|note| {
+                    div()
+                        .mt(px(3.0))
+                        .text_size(px(NOTE_TEXT))
+                        .line_height(px(NOTE_LINE))
+                        .text_color(rgba(c.muted))
+                        .child(note)
+                }))
+                .child(div().mt(px(LABEL_GAP)).child(body)),
+        )
     }
 
     fn check_row(&self, key: &'static str, check: CheckBox, hint_id: &str, cx: &App) -> AnyElement {
         let c = ControlColours::active(cx);
-        div()
-            .group(key)
-            .relative()
-            .px(px(ROW_PAD_X))
-            .py(px(ROW_PAD_Y))
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .group_hover(key, move |s| s.bg(rgba(c.hover))),
-            )
+        hover_row(key, c)
             .child(
                 div()
                     .relative()
@@ -412,7 +397,7 @@ impl SettingsPanelView {
             &theme.id,
             &theme.file,
         );
-        let mut swatches = controls(cx).flex_wrap().gap(px(10.0));
+        let mut swatches = control_row(cx).flex_wrap().gap(px(10.0));
         for accent in theme.file.accents {
             let checked = accent.id == chosen;
             let title = match accent_title(&accent).filter(|_| is_built_in) {
@@ -506,7 +491,7 @@ impl SettingsPanelView {
                 };
                 this.choose_colour(theme_id.clone(), role, colour, options, window, cx);
             }));
-            let row = controls(cx)
+            let row = control_row(cx)
                 .child(
                     div()
                         .size(px(SWATCH))
@@ -548,7 +533,7 @@ impl SettingsPanelView {
             div()
                 .px(px(ROW_PAD_X))
                 .py(px(ROW_PAD_Y))
-                .child(controls(cx).child(reset))
+                .child(control_row(cx).child(reset))
                 .into_any_element(),
         );
         div()
@@ -629,7 +614,7 @@ impl SettingsPanelView {
                     "appearance-font",
                     self.tr("options-program-font", cx),
                     None,
-                    controls(cx)
+                    control_row(cx)
                         .child(family_box)
                         .child(div().w(px(SIZE_WIDTH)).flex().flex_col().child(size)),
                     window,
@@ -708,7 +693,7 @@ impl SettingsPanelView {
                     "appearance-side-bar",
                     label,
                     Some(self.tr("options-the-other-side-bar-holds", cx)),
-                    controls(cx).child(side),
+                    control_row(cx).child(side),
                     window,
                     cx,
                 )
@@ -830,24 +815,17 @@ impl SettingsPanelView {
 #[cfg(test)]
 mod tests {
     use gpui::TestAppContext;
-    use hikari_settings::Defaults;
-    use hikari_shell::{I18nEntity, SettingsEntity, ensure_theme_initialized};
     use hikari_theme::BuiltinTheme;
 
     use super::*;
+    use crate::column::tests::{new_settings, open};
 
     #[gpui::test]
     fn picking_a_colour_writes_it_live_and_cancel_keeps_the_other_themes_rows(
         cx: &mut TestAppContext,
     ) {
-        cx.update(|cx| {
-            hikari_dock::init(cx);
-            ensure_theme_initialized(cx);
-        });
-        let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
-        let i18n = cx.new(|_| I18nEntity::bundled());
-        let shown = settings.clone();
-        let (panel, cx) = cx.add_window_view(move |_, cx| SettingsPanelView::new(shown, i18n, cx));
+        let settings = new_settings(cx);
+        let (panel, cx) = open(settings.clone(), cx);
         let other = "highContrastBlack/text=#EEEEEE".to_owned();
         cx.update(|window, cx| {
             settings.update(cx, |settings, cx| {

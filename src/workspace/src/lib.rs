@@ -34,6 +34,7 @@ pub use file_layout::{
     layout_in_file_enabled_for_window, needs_save_dialog_for_video_name,
     saved_file_layout_for_window,
 };
+pub use hikari_text_encoding::decode_wx_conv_auto as decode_session_bytes;
 pub use legacy_autosaves::{
     LegacyAutosaveFile, LegacyAutosaveVersion, LocalTime, list_legacy_autosaves,
     list_legacy_autosaves_with_clock, local_day_start, system_local_time,
@@ -47,4 +48,4 @@ pub use recent_files::{
     OpenKind, RECENT_FILES_CAPACITY, RecentFiles, RecentKind, is_missing_local_file, open_kind_of,
 };
 pub use saved_path::{behind_drive, native_path, same_path};
-pub use session_file::{Session, SessionTab, decode_session_bytes, parse_session, session_closed};
+pub use session_file::{Session, SessionTab, parse_session, session_closed};

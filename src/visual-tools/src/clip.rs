@@ -1,73 +1,30 @@
 use hikari_cmath_sys::ExactMaths;
 use hikari_subtitle::{Line, LineId};
 
+use crate::drawing::active_record;
+use crate::format::atoi_str;
 use crate::tools::{
-    Family, Key, NamedHandle, Overlay, OverlayLine, OverlayPolygon, Pointer, PointerButton,
-    PointerKind, PointerShape, Segment, SegmentEdit, ToolNotice, ToolOption, ToolOptionKind,
-    ToolValue, ValueEdit, VisualHost, VisualTool, edge_pointer_shape, family_info, is_arrow_key,
-    keys, nudge_direction, translation_mode, unit_of,
+    BOTTOM, Family, INSIDE, Key, LEFT, NamedHandle, OUTSIDE, Overlay, OverlayLine, OverlayPolygon,
+    Pointer, PointerButton, PointerKind, PointerShape, RIGHT, Segment, SegmentEdit, TOP,
+    ToolNotice, ToolOption, ToolOptionKind, ToolValue, ValueEdit, VisualHost, VisualTool,
+    edge_pointer_shape, family_info, hit_corners, is_arrow_key, keys, nudge_direction,
+    sort_corners, translation_mode, unit_of,
 };
 use crate::transform::{FindData, TagFind, TagPattern};
 use crate::vector::{
     CLIP_POINT_FORMAT, DEFAULT_SMOOTHING, VectorCallbacks, VectorEditor, VectorFrame, VectorPoint,
-    freehand_option, freehand_values, legacy, parse_vector_points, serialize_vector_points,
-    smoothing_of,
+    freehand_values, legacy, parse_vector_points, point_mode_options, serialize_vector_points,
+    set_point_mode, smoothing_of,
 };
 use crate::view::PointF;
-
-const LEFT: i32 = 1;
-const RIGHT: i32 = 2;
-const TOP: i32 = 4;
-const BOTTOM: i32 = 8;
-const INSIDE: i32 = 16;
-const OUTSIDE: i32 = 32;
 
 const MASK_COLOUR: u32 = 0x8800_0000;
 const OUTLINE_COLOUR: u32 = 0xFFBB_0000;
 
-fn replace_found(found: &FindData, replace_txt: &str, text: &mut String) {
-    let mut units: Vec<u16> = text.encode_utf16().collect();
-    if units.is_empty() {
-        *text = format!("{{{replace_txt}}}");
-        return;
-    }
-    let x = found.x.max(0) as usize;
-    let y = found.y.max(0) as usize;
-    if !found.in_bracket {
-        let insert: Vec<u16> = format!("{{{replace_txt}}}").encode_utf16().collect();
-        let pos = x.min(units.len());
-        units.splice(pos..pos, insert);
-        *text = String::from_utf16_lossy(&units);
-        return;
-    }
-    if found.x < found.y {
-        if y + 1 >= units.len() {
-            units.truncate(x.min(units.len()));
-        } else {
-            units.drain(x..=y);
-        }
-    }
-    let insert: Vec<u16> = replace_txt.encode_utf16().collect();
-    let pos = x.min(units.len());
-    units.splice(pos..pos, insert);
-    *text = String::from_utf16_lossy(&units);
-}
-
-fn find_tag_start(text: &str, pattern: TagPattern<'_>) -> (FindData, bool) {
+pub(crate) fn find_tag_start(text: &str, pattern: TagPattern<'_>) -> (FindData, bool) {
     let mut finder = TagFind::default();
     let ok = finder.find_tag(pattern, text, 1);
     (finder.result().clone(), ok)
-}
-
-fn active_record(host: &dyn VisualHost) -> Option<Line> {
-    let session = host.session()?;
-    let active = host.active_line()?;
-    if let Some(draft) = session.draft_record()
-        && draft.id == active
-    {
-        return Some(draft);
-    }
-    session.document().line(active).map(|l| (**l).clone())
 }
 
 fn edits_translation(host: &dyn VisualHost, line: &Line) -> bool {
@@ -75,7 +32,7 @@ fn edits_translation(host: &dyn VisualHost, line: &Line) -> bool {
         .is_some_and(|s| translation_mode(s) && !line.translation().is_empty())
 }
 
-fn edited_text(host: &dyn VisualHost, line: &Line) -> String {
+pub(crate) fn edited_text(host: &dyn VisualHost, line: &Line) -> String {
     let bytes = if edits_translation(host, line) {
         line.translation()
     } else {
@@ -85,7 +42,7 @@ fn edited_text(host: &dyn VisualHost, line: &Line) -> String {
 }
 
 // MUST KILL: `began` with no open gesture means Esc cancelled it; false until the next press
-fn ensure_gesture(host: &mut dyn VisualHost, family: Family, began: &mut bool) -> bool {
+pub(crate) fn ensure_gesture(host: &mut dyn VisualHost, family: Family, began: &mut bool) -> bool {
     if host.gesture().is_some() {
         return true;
     }
@@ -101,7 +58,7 @@ fn ensure_gesture(host: &mut dyn VisualHost, family: Family, began: &mut bool) -
     true
 }
 
-fn stage(host: &mut dyn VisualHost, id: LineId, tl: bool, before: &str, after: &str) {
+pub(crate) fn stage(host: &mut dyn VisualHost, id: LineId, tl: bool, before: &str, after: &str) {
     if let Some(g) = host.gesture_mut()
         && (after != before || g.staged(id, tl).is_some())
     {
@@ -109,7 +66,7 @@ fn stage(host: &mut dyn VisualHost, id: LineId, tl: bool, before: &str, after: &
     }
 }
 
-fn current_text(host: &dyn VisualHost, id: LineId) -> Option<(String, String, bool)> {
+pub(crate) fn current_text(host: &dyn VisualHost, id: LineId) -> Option<(String, String, bool)> {
     let g = host.gesture()?;
     let before = g.before(id)?;
     let tl = edits_translation(host, before);
@@ -200,7 +157,7 @@ fn match_rect_four(text: &str) -> Option<[i32; 4]> {
                 ok = false;
                 break;
             }
-            *slot = legacy::atoi(&text[num_start..p]);
+            *slot = atoi_str(&text[num_start..p]);
             if idx < 3 {
                 while p < bytes.len() && (bytes[p] == b',' || bytes[p] == b' ') {
                     p += 1;
@@ -263,7 +220,7 @@ fn match_draw_scale(text: &str) -> Option<i32> {
                     p += 1;
                 }
                 if p < bytes.len() && bytes[p] == b'm' {
-                    return Some(legacy::atoi(&text[num_start..num_end]));
+                    return Some(atoi_str(&text[num_start..num_end]));
                 }
             }
         }
@@ -286,7 +243,7 @@ pub fn mask_tag(text: &str) -> String {
 
 pub fn replace_tag(mut text: String, pattern: TagPattern<'_>, tag: &str) -> String {
     let (found, _) = find_tag_start(&text, pattern);
-    replace_found(&found, tag, &mut text);
+    found.replace(tag, &mut text);
     text
 }
 
@@ -330,7 +287,7 @@ pub fn put_vector(mut text: String, body: &str, mask_tag_out: Option<&mut String
         found.finding.as_str()
     };
     if body.is_empty() && fv {
-        replace_found(&found, "", &mut text);
+        found.replace("", &mut text);
         while let Some(pos) = text.find("{}") {
             text.replace_range(pos..pos + 2, "");
         }
@@ -339,7 +296,7 @@ pub fn put_vector(mut text: String, body: &str, mask_tag_out: Option<&mut String
     let before = tmp.split('(').next().unwrap_or(tmp);
     let clip_name = format!("{before}(");
     let tclip = format!("\\{clip_name}{body})");
-    replace_found(&found, &tclip, &mut text);
+    found.replace(&tclip, &mut text);
     if let Some(out) = mask_tag_out {
         *out = if clip_name.starts_with('c') {
             "iclip(".to_owned()
@@ -451,7 +408,7 @@ pub fn read_vector(text: &str) -> VectorRead {
                     Some(p) => (&body[..p], body[p + 1..].to_owned()),
                     None => (body.as_str(), String::new()),
                 };
-                let vscale_int = legacy::atoi(vscale);
+                let vscale_int = atoi_str(vscale);
                 if vscale_int > 0 {
                     out.vector_scale = Some(vscale_int);
                 }
@@ -495,60 +452,14 @@ impl RectangleClipTool {
         let v = host.view();
         let (coeff_w, coeff_h) = (v.coeff_w(), v.coeff_h());
         let (zm, zs) = (v.zoom_move(), v.zoom_scale());
-        let unit = unit_of(host);
-        let (mut result_x, mut result_y, mut result_inside) = (0, 0, 0);
-        let (mut oldpointx, mut oldpointy) = (0, 0);
-        for i in 0..2 {
-            let pointx = legacy::to_int(((self.corner[i].x / coeff_w) - zm.x) * zs.x);
-            let pointy = legacy::to_int(((self.corner[i].y / coeff_h) - zm.y) * zs.y);
-            if (pos.x - pointx as f32).abs() < 5.0 * unit {
-                if diff {
-                    self.diffs.x = (pointx as f32) - pos.x;
-                }
-                result_x |= (i as i32) + 1;
-            }
-            if (pos.y - pointy as f32).abs() < 5.0 * unit {
-                if diff {
-                    self.diffs.y = (pointy as f32) - pos.y;
-                }
-                result_y |= ((i as i32) + 1) * 4;
-            }
-            if i != 0 {
-                let x_in = result_x != 0
-                    || (oldpointx <= pointx
-                        && (oldpointx as f32) <= pos.x
-                        && (pointx as f32) >= pos.x)
-                    || (oldpointx >= pointx
-                        && (oldpointx as f32) >= pos.x
-                        && (pointx as f32) <= pos.x);
-                result_inside |= if x_in { INSIDE } else { OUTSIDE };
-                // MUST KILL: the y inside test compares oldpointx, not oldpointy
-                let y_in = result_y != 0
-                    || (oldpointx <= pointx
-                        && (oldpointy as f32) <= pos.y
-                        && (pointy as f32) >= pos.y)
-                    || (oldpointx >= pointx
-                        && (oldpointy as f32) >= pos.y
-                        && (pointy as f32) <= pos.y);
-                result_inside |= if y_in { INSIDE } else { OUTSIDE };
-            } else {
-                oldpointx = pointx;
-                oldpointy = pointy;
-            }
-        }
-        let mut result_final = if (result_inside & OUTSIDE) != 0 {
-            OUTSIDE
-        } else {
-            INSIDE
-        };
-        if result_final == INSIDE {
-            result_final |= result_x;
-            result_final |= result_y;
-            if result_final > INSIDE {
-                result_final ^= INSIDE;
-            }
-        }
-        result_final
+        let corners = self.corner.map(|corner| {
+            PointF::new(
+                legacy::to_int(((corner.x / coeff_w) - zm.x) * zs.x) as f32,
+                legacy::to_int(((corner.y / coeff_h) - zm.y) * zs.y) as f32,
+            )
+        });
+        let diffs = diff.then_some(&mut self.diffs);
+        hit_corners(corners, pos, 5.0 * unit_of(host), diffs)
     }
 
     pub fn invert(&mut self, host: &mut dyn VisualHost) {
@@ -556,29 +467,14 @@ impl RectangleClipTool {
         self.reset(host);
     }
 
+    fn ordered_corners(&self) -> [(i32, i32); 2] {
+        let mut corners = self.corner;
+        sort_corners(&mut corners);
+        corners.map(|corner| (legacy::to_int(corner.x), legacy::to_int(corner.y)))
+    }
+
     fn change(&self, text: String) -> String {
-        let (x1, x2) = if self.corner[0].x < self.corner[1].x {
-            (
-                legacy::to_int(self.corner[0].x),
-                legacy::to_int(self.corner[1].x),
-            )
-        } else {
-            (
-                legacy::to_int(self.corner[1].x),
-                legacy::to_int(self.corner[0].x),
-            )
-        };
-        let (y1, y2) = if self.corner[0].y < self.corner[1].y {
-            (
-                legacy::to_int(self.corner[0].y),
-                legacy::to_int(self.corner[1].y),
-            )
-        } else {
-            (
-                legacy::to_int(self.corner[1].y),
-                legacy::to_int(self.corner[0].y),
-            )
-        };
+        let [(x1, y1), (x2, y2)] = self.ordered_corners();
         put_rectangle(text, x1, y1, x2, y2, self.inv_clip)
     }
 
@@ -665,16 +561,7 @@ impl VisualTool for RectangleClipTool {
                 if self.corner[1].y == self.corner[0].y || self.corner[1].x == self.corner[0].x {
                     self.show_clip = false;
                 }
-                if self.corner[1].y < self.corner[0].y {
-                    let tmp = self.corner[0].y;
-                    self.corner[0].y = self.corner[1].y;
-                    self.corner[1].y = tmp;
-                }
-                if self.corner[1].x < self.corner[0].x {
-                    let tmp = self.corner[0].x;
-                    self.corner[0].x = self.corner[1].x;
-                    self.corner[1].x = tmp;
-                }
+                sort_corners(&mut self.corner);
             }
             if self.show_clip {
                 self.apply(host, true);
@@ -813,28 +700,7 @@ impl VisualTool for RectangleClipTool {
         let v = host.view();
         let (coeff_w, coeff_h) = (v.coeff_w(), v.coeff_h());
         let (zm, zs) = (v.zoom_move(), v.zoom_scale());
-        let (x1, x2) = if self.corner[0].x < self.corner[1].x {
-            (
-                legacy::to_int(self.corner[0].x),
-                legacy::to_int(self.corner[1].x),
-            )
-        } else {
-            (
-                legacy::to_int(self.corner[1].x),
-                legacy::to_int(self.corner[0].x),
-            )
-        };
-        let (y1, y2) = if self.corner[0].y < self.corner[1].y {
-            (
-                legacy::to_int(self.corner[0].y),
-                legacy::to_int(self.corner[1].y),
-            )
-        } else {
-            (
-                legacy::to_int(self.corner[1].y),
-                legacy::to_int(self.corner[0].y),
-            )
-        };
+        let [(x1, y1), (x2, y2)] = self.ordered_corners();
         let sx = v.video_rect().right as f32;
         let sy = v.video_rect().bottom as f32;
         let mut v2 = [PointF::default(); 5];
@@ -929,16 +795,113 @@ impl VisualTool for RectangleClipTool {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct PointEdit {
+    pub began: bool,
+    pub in_key: bool,
+    pub key_commit: bool,
+    pub stroke_revision: u64,
+}
+
+pub(crate) trait PointState: Sized {
+    fn edit(&mut self) -> &mut PointEdit;
+    fn frame(&self, host: &dyn VisualHost) -> VectorFrame;
+    fn apply(&mut self, points: &[VectorPoint], host: &mut dyn VisualHost, commit: bool);
+
+    fn commit_points(&mut self, points: &[VectorPoint], host: &mut dyn VisualHost) {
+        self.edit().began = false;
+        self.apply(points, host, false);
+        if host.gesture().is_some() {
+            self.apply(points, host, true);
+        }
+        self.edit().began = false;
+    }
+
+    fn pointer(&mut self, editor: &mut VectorEditor, event: &Pointer, host: &mut dyn VisualHost) {
+        if event.kind == PointerKind::Wheel {
+            if event.control || event.wheel_steps == 0 {
+                return;
+            }
+            editor.wheel(event.wheel_steps);
+            host.tool_changed();
+            return;
+        }
+        if event.kind == PointerKind::Press && host.gesture().is_none() {
+            self.edit().began = false;
+        }
+        self.edit().in_key = false;
+        let stroking = editor.stroking();
+        let frame = self.frame(host);
+        editor.pointer(event, &frame, &mut PointCallbacks { state: self, host });
+        editor.normalise_first();
+        if stroking
+            && !editor.stroking()
+            && let Some(session) = host.session()
+        {
+            self.edit().stroke_revision = session.revision();
+        }
+        host.tool_changed();
+    }
+
+    fn key(&mut self, editor: &mut VectorEditor, event: &Key, host: &mut dyn VisualHost) -> bool {
+        let nudge = is_arrow_key(event.key) || event.key == keys::DELETE;
+        if event.release {
+            if !nudge || !self.edit().key_commit {
+                return false;
+            }
+            if event.auto_repeat {
+                return true;
+            }
+            self.edit().key_commit = false;
+            self.edit().in_key = false;
+            if host.gesture().is_some() && self.edit().began {
+                self.edit().began = false;
+                let _ = host.commit_gesture();
+            }
+            host.tool_changed();
+            return true;
+        }
+        if host.gesture().is_none() {
+            self.edit().began = false;
+        }
+        self.edit().in_key = true;
+        let frame = self.frame(host);
+        let used = editor.key(event, &frame, &mut PointCallbacks { state: self, host });
+        self.edit().in_key = false;
+        editor.normalise_first();
+        if used {
+            host.tool_changed();
+        }
+        used
+    }
+}
+
+struct PointCallbacks<'a, S> {
+    state: &'a mut S,
+    host: &'a mut dyn VisualHost,
+}
+
+impl<S: PointState> VectorCallbacks for PointCallbacks<'_, S> {
+    fn apply(&mut self, points: &[VectorPoint], commit: bool) {
+        self.state.apply(points, self.host, commit);
+    }
+
+    fn bell(&mut self) {
+        self.host.bell();
+    }
+
+    fn notice(&mut self, notice: ToolNotice) {
+        self.host.notice(notice);
+    }
+}
+
 #[derive(Clone, Debug)]
 struct VectorClipState {
     vector_scale: i32,
     scale: f32,
     mask_tag: String,
     mask_body: String,
-    began: bool,
-    in_key: bool,
-    key_commit: bool,
-    stroke_revision: u64,
+    edit: PointEdit,
 }
 
 impl Default for VectorClipState {
@@ -948,10 +911,7 @@ impl Default for VectorClipState {
             scale: 1.0,
             mask_tag: String::new(),
             mask_body: String::new(),
-            began: false,
-            in_key: false,
-            key_commit: false,
-            stroke_revision: 0,
+            edit: PointEdit::default(),
         }
     }
 }
@@ -970,15 +930,35 @@ impl VectorClipState {
         ));
         visual
     }
+}
+
+impl PointState for VectorClipState {
+    fn edit(&mut self) -> &mut PointEdit {
+        &mut self.edit
+    }
+
+    fn frame(&self, host: &dyn VisualHost) -> VectorFrame {
+        let v = host.view();
+        VectorFrame {
+            unit: unit_of(host),
+            coeff_w: v.coeff_w() / self.scale,
+            coeff_h: v.coeff_h() / self.scale,
+            offset_x: 0.0,
+            offset_y: 0.0,
+            zoom_move: v.zoom_move(),
+            zoom_scale: v.zoom_scale(),
+            video_rect: v.video_rect(),
+        }
+    }
 
     fn apply(&mut self, points: &[VectorPoint], host: &mut dyn VisualHost, commit: bool) {
-        if commit && self.in_key {
-            self.key_commit = true;
+        if commit && self.edit.in_key {
+            self.edit.key_commit = true;
             return;
         }
-        if !ensure_gesture(host, Family::VectorClip, &mut self.began) {
+        if !ensure_gesture(host, Family::VectorClip, &mut self.edit.began) {
             if commit {
-                self.began = false;
+                self.edit.began = false;
             }
             return;
         }
@@ -1034,28 +1014,9 @@ impl VectorClipState {
             }
         }
         if commit {
-            self.began = false;
+            self.edit.began = false;
             let _ = host.commit_gesture();
         }
-    }
-}
-
-struct VectorClipCallbacks<'a> {
-    state: &'a mut VectorClipState,
-    host: &'a mut dyn VisualHost,
-}
-
-impl VectorCallbacks for VectorClipCallbacks<'_> {
-    fn apply(&mut self, points: &[VectorPoint], commit: bool) {
-        self.state.apply(points, self.host, commit);
-    }
-
-    fn bell(&mut self) {
-        self.host.bell();
-    }
-
-    fn notice(&mut self, notice: ToolNotice) {
-        self.host.notice(notice);
     }
 }
 
@@ -1078,17 +1039,7 @@ impl VectorClipTool {
     }
 
     pub fn frame(&self, host: &dyn VisualHost) -> VectorFrame {
-        let v = host.view();
-        VectorFrame {
-            unit: unit_of(host),
-            coeff_w: v.coeff_w() / self.state.scale,
-            coeff_h: v.coeff_h() / self.state.scale,
-            offset_x: 0.0,
-            offset_y: 0.0,
-            zoom_move: v.zoom_move(),
-            zoom_scale: v.zoom_scale(),
-            video_rect: v.video_rect(),
-        }
+        self.state.frame(host)
     }
 
     pub fn body(&self) -> String {
@@ -1111,15 +1062,6 @@ impl VectorClipTool {
         commit_invert(host, true);
         self.reset(host);
     }
-
-    fn commit_points(&mut self, host: &mut dyn VisualHost) {
-        self.state.began = false;
-        self.state.apply(&self.editor.points, host, false);
-        if host.gesture().is_some() {
-            self.state.apply(&self.editor.points, host, true);
-        }
-        self.state.began = false;
-    }
 }
 
 impl VisualTool for VectorClipTool {
@@ -1137,8 +1079,8 @@ impl VisualTool for VectorClipTool {
 
     fn reset(&mut self, host: &mut dyn VisualHost) {
         self.editor.end_drag();
-        self.state.in_key = false;
-        self.state.key_commit = false;
+        self.state.edit.in_key = false;
+        self.state.edit.key_commit = false;
         let text = active_record(host)
             .map(|l| edited_text(host, &l))
             .unwrap_or_default();
@@ -1160,35 +1102,7 @@ impl VisualTool for VectorClipTool {
     }
 
     fn pointer(&mut self, event: &Pointer, host: &mut dyn VisualHost) {
-        if event.kind == PointerKind::Wheel {
-            if event.control || event.wheel_steps == 0 {
-                return;
-            }
-            self.editor.wheel(event.wheel_steps);
-            host.tool_changed();
-            return;
-        }
-        if event.kind == PointerKind::Press && host.gesture().is_none() {
-            self.state.began = false;
-        }
-        self.state.in_key = false;
-        let stroking = self.editor.stroking();
-        let frame = self.frame(host);
-        {
-            let mut cb = VectorClipCallbacks {
-                state: &mut self.state,
-                host,
-            };
-            self.editor.pointer(event, &frame, &mut cb);
-        }
-        self.editor.normalise_first();
-        if stroking
-            && !self.editor.stroking()
-            && let Some(session) = host.session()
-        {
-            self.state.stroke_revision = session.revision();
-        }
-        host.tool_changed();
+        self.state.pointer(&mut self.editor, event, host);
     }
 
     fn takes_key(&self, event: &Key) -> bool {
@@ -1196,41 +1110,7 @@ impl VisualTool for VectorClipTool {
     }
 
     fn key(&mut self, event: &Key, host: &mut dyn VisualHost) -> bool {
-        let nudge = is_arrow_key(event.key) || event.key == keys::DELETE;
-        if event.release {
-            if !nudge || !self.state.key_commit {
-                return false;
-            }
-            if event.auto_repeat {
-                return true;
-            }
-            self.state.key_commit = false;
-            self.state.in_key = false;
-            if host.gesture().is_some() && self.state.began {
-                self.state.began = false;
-                let _ = host.commit_gesture();
-            }
-            host.tool_changed();
-            return true;
-        }
-        if host.gesture().is_none() {
-            self.state.began = false;
-        }
-        self.state.in_key = true;
-        let frame = self.frame(host);
-        let used = {
-            let mut cb = VectorClipCallbacks {
-                state: &mut self.state,
-                host,
-            };
-            self.editor.key(event, &frame, &mut cb)
-        };
-        self.state.in_key = false;
-        self.editor.normalise_first();
-        if used {
-            host.tool_changed();
-        }
-        used
+        self.state.key(&mut self.editor, event, host)
     }
 
     fn overlay(&self, host: &dyn VisualHost) -> Overlay {
@@ -1241,29 +1121,7 @@ impl VisualTool for VectorClipTool {
     }
 
     fn options(&self, _host: &dyn VisualHost) -> Vec<ToolOption> {
-        const MODES: [(&str, &str); 6] = [
-            ("vector-drag", "Move points"),
-            ("vector-line", "Add line"),
-            ("vector-bezier", "Add Bézier curve"),
-            ("vector-bspline", "Add B-spline"),
-            ("vector-point", "Add separate point"),
-            ("vector-delete", "Delete point"),
-        ];
-        let mut out = Vec::with_capacity(8);
-        for (i, &(icon, label)) in MODES.iter().enumerate() {
-            out.push(ToolOption {
-                name: format!("mode{i}"),
-                kind: ToolOptionKind::Toggle,
-                icon_role: icon.to_owned(),
-                tooltip_key: label.to_owned(),
-                checked: self.editor.mode == i as i32,
-                group: "Points".to_owned(),
-                ..ToolOption::default()
-            });
-            if i as i32 == VectorEditor::SPLINE {
-                out.push(freehand_option(&self.editor, true));
-            }
-        }
+        let mut out = point_mode_options(&self.editor, true);
         out.push(ToolOption {
             name: "invert".to_owned(),
             kind: ToolOptionKind::Action,
@@ -1280,22 +1138,11 @@ impl VisualTool for VectorClipTool {
             self.invert(host);
             return true;
         }
-        if let Some(digit) = name.strip_prefix("mode")
-            && digit.len() == 1
-        {
-            let b = digit.as_bytes()[0];
-            if (b'0'..=b'5').contains(&b) {
-                self.editor.mode = i32::from(b - b'0');
-                host.tool_changed();
-                return true;
-            }
-        }
-        if name == "freehand" {
-            self.editor.mode = VectorEditor::FREEHAND;
+        let handled = set_point_mode(&mut self.editor, name);
+        if handled {
             host.tool_changed();
-            return true;
         }
-        false
+        handled
     }
 
     fn values(&self, _host: &dyn VisualHost) -> Vec<ToolValue> {
@@ -1314,10 +1161,11 @@ impl VisualTool for VectorClipTool {
         };
         self.editor.smoothing = smoothing;
         host.set_freehand_smoothing(self.family(), smoothing);
-        if self.editor.stroke_curves().is_some() && host.undo_step(self.state.stroke_revision) {
+        if self.editor.stroke_curves().is_some() && host.undo_step(self.state.edit.stroke_revision)
+        {
             self.editor.refit_stroke();
-            self.commit_points(host);
-            self.state.stroke_revision = host.session().map_or(0, |s| s.revision());
+            self.state.commit_points(&self.editor.points, host);
+            self.state.edit.stroke_revision = host.session().map_or(0, |s| s.revision());
         } else {
             self.editor.forget_stroke();
         }
@@ -1365,7 +1213,7 @@ impl VisualTool for VectorClipTool {
             return false;
         }
         self.editor.normalise_first();
-        self.commit_points(host);
+        self.state.commit_points(&self.editor.points, host);
         host.tool_changed();
         true
     }

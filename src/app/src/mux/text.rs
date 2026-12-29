@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use gpui::{App, SharedString};
 use hikari_fonts::FontError;
@@ -11,6 +11,7 @@ use hikari_matroska::mux::runner::MuxRunOutcome;
 use hikari_matroska::mux::{MuxError, MuxMismatch, TrackFlag, TrackMismatch, TrackType};
 use hikari_mkv_panel::chapter_time;
 use hikari_mkv_panel::chapters::nearest_ms;
+use hikari_shell::file_name;
 use hikari_tools_ui::problem_text;
 
 use super::batch::NotQueued;
@@ -20,13 +21,6 @@ use super::presets::PresetUnread;
 use super::template::preset_name;
 use super::{LeftOut, NotAdded};
 use crate::lifecycle::dialog_window::{tr, tr_args, tr_count};
-
-pub(super) fn name(file: &Path) -> String {
-    file.file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned()
-}
 
 fn gigabytes(bytes: u64) -> String {
     format!("{:.1}", bytes as f64 / 1e9)
@@ -51,7 +45,7 @@ fn refused(problem: &Problem, cx: &App) -> SharedString {
         _ => "matroska-mux-hss-problem",
     };
     let args = [
-        ("file", name(&problem.file)),
+        ("file", file_name(&problem.file)),
         ("row", problem.line.to_string()),
         ("why", problem_text(&problem.kind, cx).to_string()),
     ];
@@ -82,15 +76,19 @@ pub(super) fn error(error: &MuxError, cx: &App) -> SharedString {
         MuxError::NoOutput => tr(cx, "matroska-mux-error-choose-output"),
         MuxError::OutputReplacesInput => tr(cx, "matroska-mux-error-output-replaces-input"),
         MuxError::OutputExists { files } => match files.as_slice() {
-            [file] => with("matroska-mux-error-output-exists", &[("file", name(file))]),
+            [file] => with(
+                "matroska-mux-error-output-exists",
+                &[("file", file_name(file))],
+            ),
             _ => with(
                 "matroska-mux-error-outputs-exist",
                 &[("files", names(files))],
             ),
         },
-        MuxError::PartIsLink { file } => {
-            with("matroska-mux-error-part-is-link", &[("file", name(file))])
-        }
+        MuxError::PartIsLink { file } => with(
+            "matroska-mux-error-part-is-link",
+            &[("file", file_name(file))],
+        ),
         MuxError::NumberInName { file } => with(
             "matroska-mux-error-number-in-name",
             &[("file", file.display().to_string())],
@@ -103,22 +101,26 @@ pub(super) fn error(error: &MuxError, cx: &App) -> SharedString {
                 &[("files", files), ("reason", reason.clone())],
             )
         }
-        MuxError::VideoChanged { file } => {
-            with("matroska-mux-error-video-changed", &[("file", name(file))])
-        }
-        MuxError::VideoInQueue { file } => {
-            with("matroska-mux-error-video-in-queue", &[("file", name(file))])
-        }
-        MuxError::VideoInUse { file } => {
-            with("matroska-mux-error-video-in-use", &[("file", name(file))])
-        }
+        MuxError::VideoChanged { file } => with(
+            "matroska-mux-error-video-changed",
+            &[("file", file_name(file))],
+        ),
+        MuxError::VideoInQueue { file } => with(
+            "matroska-mux-error-video-in-queue",
+            &[("file", file_name(file))],
+        ),
+        MuxError::VideoInUse { file } => with(
+            "matroska-mux-error-video-in-use",
+            &[("file", file_name(file))],
+        ),
         MuxError::StretchWithAppended => tr(cx, "matroska-mux-error-stretch-appended"),
-        MuxError::OutputBusy { file } => {
-            with("matroska-mux-error-output-busy", &[("file", name(file))])
-        }
+        MuxError::OutputBusy { file } => with(
+            "matroska-mux-error-output-busy",
+            &[("file", file_name(file))],
+        ),
         MuxError::OutputIsSubtitles { file } => with(
             "matroska-mux-error-output-is-subtitles",
-            &[("file", name(file))],
+            &[("file", file_name(file))],
         ),
         MuxError::LeadsOutside { file } => with(
             "matroska-mux-error-leads-outside",
@@ -128,7 +130,7 @@ pub(super) fn error(error: &MuxError, cx: &App) -> SharedString {
         MuxError::Crashed => tr(cx, "matroska-mux-error-crashed"),
         MuxError::OutputInQueue { file } => with(
             "matroska-mux-error-output-in-queue",
-            &[("file", name(file))],
+            &[("file", file_name(file))],
         ),
         MuxError::NotEnoughSpace { needed, free } => with(
             "matroska-mux-error-not-enough-space",
@@ -137,7 +139,7 @@ pub(super) fn error(error: &MuxError, cx: &App) -> SharedString {
         MuxError::HssForbidden { .. } => tr(cx, "matroska-mux-error-hss-forbidden"),
         MuxError::UnsupportedSource { file } => with(
             "matroska-mux-error-unsupported-source",
-            &[("file", name(file))],
+            &[("file", file_name(file))],
         ),
         MuxError::Unreadable { file, reason } => with(
             "matroska-mux-error-unreadable",
@@ -375,7 +377,7 @@ pub(super) fn not_queued(why: &NotQueued, name: &str, cx: &App) -> SharedString 
             "matroska-mux-picks-video-missing",
             &[("file", video.clone())],
         ),
-        NotQueued::NotAdded(file, why) => not_added(why, &self::name(file), cx),
+        NotQueued::NotAdded(file, why) => not_added(why, &file_name(file), cx),
         NotQueued::TracksGone(tracks) => tr_args(
             cx,
             "matroska-mux-error-picked-tracks-gone",
@@ -406,7 +408,7 @@ pub(super) fn parts_made(outcome: &MuxRunOutcome, cx: &App) -> Option<SharedStri
 }
 
 fn names(files: &[PathBuf]) -> String {
-    let names: Vec<String> = files.iter().map(|file| name(file)).collect();
+    let names: Vec<String> = files.iter().map(file_name).collect();
     names.join(", ")
 }
 

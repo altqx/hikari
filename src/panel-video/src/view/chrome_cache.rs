@@ -2,17 +2,18 @@ use std::fmt::Write as _;
 use std::rc::Rc;
 
 use gpui::{
-    App, Context, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, StyleRefinement,
-    Styled as _, WeakEntity, Window, div, px,
+    App, Context, Div, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
+    ParentElement as _, Render, SharedString, Stateful, StatefulInteractiveElement as _,
+    StyleRefinement, Styled as _, WeakEntity, Window, div, px,
 };
-use hikari_shell::controls::accessible_slider;
+use hikari_shell::controls::{ValueHandler, accessible_slider};
+use hikari_shell::widgets::icon;
 use hikari_shell::{I18nEntity, LayoutDirection, LocaleDirectionExt as _, active_theme};
 use hikari_theme::ThemeRole;
 
 use super::{SliderDrag, VOLUME_MIN_STEPS, VideoPanelView, volume_slider_ratio};
 use crate::transport::{
-    CONTROLS_SPACING, ICON_BUTTON_SIZE, SliderBounds, TransportPalette, VOLUME_SLIDER_WIDTH, icon,
+    CONTROLS_SPACING, ICON_BUTTON_SIZE, SliderBounds, TransportPalette, VOLUME_SLIDER_WIDTH,
     icon_button, slider, tool_separator,
 };
 
@@ -23,6 +24,16 @@ const VOLUME_GAP: f32 = 2.0;
 pub(super) const TRANSPORT_BUTTONS_WIDTH: f32 =
     5.0 * ICON_BUTTON_SIZE + SEPARATOR_WIDTH + 5.0 * CONTROLS_SPACING;
 pub(super) const VOLUME_CONTROL_WIDTH: f32 = VOLUME_ICON_SIZE + VOLUME_GAP + VOLUME_SLIDER_WIDTH;
+
+pub(super) fn cached_style(width: f32) -> StyleRefinement {
+    let mut style = StyleRefinement {
+        flex_shrink: Some(0.0),
+        ..StyleRefinement::default()
+    };
+    style.size.width = Some(px(width).into());
+    style.size.height = Some(px(ICON_BUTTON_SIZE).into());
+    style
+}
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct PaletteKey {
@@ -83,16 +94,6 @@ impl VideoTransportButtonsView {
         }
     }
 
-    pub(super) fn cached_style() -> StyleRefinement {
-        let mut style = StyleRefinement {
-            flex_shrink: Some(0.0),
-            ..StyleRefinement::default()
-        };
-        style.size.width = Some(px(TRANSPORT_BUTTONS_WIDTH).into());
-        style.size.height = Some(px(ICON_BUTTON_SIZE).into());
-        style
-    }
-
     pub(super) fn snapshot(&self) -> TransportButtonsSnapshot {
         self.snapshot
     }
@@ -109,33 +110,32 @@ impl VideoTransportButtonsView {
     fn tr(&self, id: &str, cx: &App) -> SharedString {
         SharedString::from(self.i18n.read(cx).get(id).into_owned())
     }
+}
 
-    #[allow(clippy::too_many_arguments)]
-    fn button(
-        &self,
-        id: &'static str,
-        role: &str,
-        label: SharedString,
-        enabled: bool,
-        action: &'static str,
-        pal: &TransportPalette,
-        window: &Window,
-        cx: &App,
-    ) -> gpui::Stateful<gpui::Div> {
-        let button = icon_button(id, role, label, enabled, false, pal, window, cx);
-        if !enabled {
-            return button;
-        }
-        let panel = self.panel.clone();
-        button.on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, window, cx| {
-            cx.stop_propagation();
-            let _ = panel.update(cx, |this, cx| {
-                if !this.trigger_button_gesture(action, ev.modifiers, ev.position, window, cx) {
-                    this.run_transport_action(action, window, cx);
-                }
-            });
-        })
+#[allow(clippy::too_many_arguments)]
+pub(super) fn transport_button(
+    panel: WeakEntity<VideoPanelView>,
+    id: &'static str,
+    role: &str,
+    label: SharedString,
+    enabled: bool,
+    action: &'static str,
+    pal: &TransportPalette,
+    window: &Window,
+    cx: &App,
+) -> Stateful<Div> {
+    let button = icon_button(id, role, label, enabled, false, pal, window, cx);
+    if !enabled {
+        return button;
     }
+    button.on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, window, cx| {
+        cx.stop_propagation();
+        let _ = panel.update(cx, |this, cx| {
+            if !this.trigger_button_gesture(action, ev.modifiers, ev.position, window, cx) {
+                this.run_transport_action(action, window, cx);
+            }
+        });
+    })
 }
 
 impl Render for VideoTransportButtonsView {
@@ -157,6 +157,10 @@ impl Render for VideoTransportButtonsView {
         let next_text = self.tr("video-next-frame", cx);
         let play_line_text = self.tr("video-play-the-current-line", cx);
         let stop_text = self.tr("video-stop", cx);
+        let button = |id, role: &str, label, enabled, action| {
+            let panel = self.panel.clone();
+            transport_button(panel, id, role, label, enabled, action, &pal, window, cx)
+        };
 
         div()
             .id("video-transport-buttons")
@@ -165,56 +169,41 @@ impl Render for VideoTransportButtonsView {
             .flex_row_for(snap.dir)
             .items_center()
             .gap(px(CONTROLS_SPACING))
-            .child(self.button(
+            .child(button(
                 "video-prev-frame-btn",
                 "frame-previous",
                 prev_text,
                 snap.has_video && snap.can_prev,
                 "GLOBAL_PREVIOUS_FRAME",
-                &pal,
-                window,
-                cx,
             ))
-            .child(self.button(
+            .child(button(
                 "video-play-btn",
                 play_role,
                 play_text,
                 snap.has_video,
                 "VIDEO_PLAY_PAUSE",
-                &pal,
-                window,
-                cx,
             ))
-            .child(self.button(
+            .child(button(
                 "video-next-frame-btn",
                 "frame-next",
                 next_text,
                 snap.has_video && snap.can_next,
                 "GLOBAL_NEXT_FRAME",
-                &pal,
-                window,
-                cx,
             ))
             .child(tool_separator(&pal))
-            .child(self.button(
+            .child(button(
                 "video-play-line-btn",
                 "play-line",
                 play_line_text,
                 snap.has_video,
                 "GLOBAL_PLAY_ACTUAL_LINE",
-                &pal,
-                window,
-                cx,
             ))
-            .child(self.button(
+            .child(button(
                 "video-stop-btn",
                 "media-stop",
                 stop_text,
                 snap.has_video,
                 "VIDEO_STOP",
-                &pal,
-                window,
-                cx,
             ))
     }
 }
@@ -253,16 +242,6 @@ impl VideoVolumeView {
         }
     }
 
-    pub(super) fn cached_style() -> StyleRefinement {
-        let mut style = StyleRefinement {
-            flex_shrink: Some(0.0),
-            ..StyleRefinement::default()
-        };
-        style.size.width = Some(px(VOLUME_CONTROL_WIDTH).into());
-        style.size.height = Some(px(ICON_BUTTON_SIZE).into());
-        style
-    }
-
     pub(super) fn snapshot(&self) -> VolumeControlSnapshot {
         self.snapshot
     }
@@ -283,51 +262,9 @@ impl Render for VideoVolumeView {
         let snap = self.snapshot;
         let pal = TransportPalette::from_app(cx);
         let role = if snap.muted { "volume-muted" } else { "volume" };
-        let ratio = if snap.muted {
-            0.0
-        } else {
-            volume_slider_ratio(snap.volume_steps)
-        };
         let label = SharedString::from(self.i18n.read(cx).get("video-volume").into_owned());
-        let steps = if snap.muted {
-            VOLUME_MIN_STEPS
-        } else {
-            snap.volume_steps
-        };
-        let panel_change = self.panel.clone();
-        let on_change = snap.has_video.then(|| {
-            Rc::new(move |value: f64, _: &mut Window, cx: &mut App| {
-                let _ = panel_change.update(cx, |this, cx| {
-                    this.change_volume(Some(value as i32), cx);
-                });
-            }) as hikari_shell::controls::ValueHandler
-        });
-        let mut track = accessible_slider(
-            slider(
-                "video-volume",
-                ratio,
-                snap.has_video,
-                snap.dragging,
-                &self.bounds,
-                snap.dir,
-                &pal,
-            )
-            .w(px(VOLUME_SLIDER_WIDTH))
-            .h(px(ICON_BUTTON_SIZE)),
-            f64::from(steps),
-            (f64::from(VOLUME_MIN_STEPS), 0.0),
-            1.0,
-            on_change,
-        )
-        .aria_label(label);
-        if snap.has_video {
-            let panel = self.panel.clone();
-            track = track.on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, _, cx| {
-                let _ = panel.update(cx, |this, cx| {
-                    this.begin_slider_drag(SliderDrag::Volume, ev.position.x, cx);
-                });
-            });
-        }
+        let panel = self.panel.clone();
+        let track = volume_track(panel, snap, &self.bounds, VOLUME_SLIDER_WIDTH, label, &pal);
         div()
             .size_full()
             .flex()
@@ -344,6 +281,55 @@ impl Render for VideoVolumeView {
             ))
             .child(track)
     }
+}
+
+pub(super) fn volume_track(
+    panel: WeakEntity<VideoPanelView>,
+    snap: VolumeControlSnapshot,
+    bounds: &SliderBounds,
+    width: f32,
+    label: SharedString,
+    pal: &TransportPalette,
+) -> Stateful<Div> {
+    let steps = if snap.muted {
+        VOLUME_MIN_STEPS
+    } else {
+        snap.volume_steps
+    };
+    let on_change = snap.has_video.then(|| {
+        let panel = panel.clone();
+        Rc::new(move |value: f64, _: &mut Window, cx: &mut App| {
+            let _ = panel.update(cx, |this, cx| {
+                this.change_volume(Some(value as i32), cx);
+            });
+        }) as ValueHandler
+    });
+    let track = accessible_slider(
+        slider(
+            "video-volume",
+            volume_slider_ratio(steps),
+            snap.has_video,
+            snap.dragging,
+            bounds,
+            snap.dir,
+            pal,
+        )
+        .w(px(width))
+        .h(px(ICON_BUTTON_SIZE)),
+        f64::from(steps),
+        (f64::from(VOLUME_MIN_STEPS), 0.0),
+        1.0,
+        on_change,
+    )
+    .aria_label(label);
+    if !snap.has_video {
+        return track;
+    }
+    track.on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, _, cx| {
+        let _ = panel.update(cx, |this, cx| {
+            this.begin_slider_drag(SliderDrag::Volume, ev.position.x, cx);
+        });
+    })
 }
 
 #[derive(Default)]

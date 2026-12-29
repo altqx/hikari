@@ -533,7 +533,7 @@ pub fn remove_effects(
     Ok(count)
 }
 
-fn seed_of(block: &mut HssBlock) -> Option<&mut Option<HssId>> {
+pub fn seed_of(block: &mut HssBlock) -> Option<&mut Option<HssId>> {
     match block {
         HssBlock::Template(template) => Some(&mut template.seed),
         HssBlock::Graph(graph) => Some(&mut graph.seed),

@@ -1,5 +1,6 @@
 use crate::dialog::{
-    ass_color, dialog_of, format_lua_number, is_button_id, push_dialog_values, value_as_string,
+    ass_color, dialog_of, format_lua_number, is_button_id, push_dialog_values, value_as_number,
+    value_as_string,
 };
 use crate::host_cache::RunCacheState;
 use crate::host_proxy::{HostProxy, ProxyClipboard, run_direct_endpoint};
@@ -14,7 +15,9 @@ use crate::subs::{
     is_cancel_error, is_slow_error, lua_to_line, slow_error,
 };
 use crate::util_impl;
+use hikari_automation::AegisubFrameTimes;
 use hikari_automation::compile_cache::{CompileCache, CompiledSource};
+use hikari_automation::karaoke_layout::layout_line;
 use hikari_automation::registry::is_builtin_script;
 use hikari_automation::script_approval::{content_sha256, guard_allows, guard_allows_native};
 use hikari_helper_framing::{MAX_PAYLOAD, Outcome};
@@ -119,78 +122,57 @@ fn push_raw_color_hex(scratch: &RawStyleScratch, field: RawStyleField, out: &mut
     let _ = write!(out, "&H{:02X}{:02X}{:02X}{:02X}", c.a, c.b, c.g, c.r);
 }
 
-fn format_raw_style_key(s: &RawStyleScratch, out: &mut String) {
-    push_raw_field_str(s, s.name, out);
-    out.push('\x1f');
-    push_raw_field_str(s, s.fontname, out);
-    out.push('\x1f');
+fn write_raw_style_fields(
+    s: &RawStyleScratch,
+    out: &mut String,
+    mut between: impl FnMut(&mut String),
+) {
+    for text in [s.name, s.fontname] {
+        push_raw_field_str(s, text, out);
+        between(out);
+    }
     out.push_str(&format_lua_number(s.fontsize));
-    out.push('\x1f');
-    push_raw_color_hex(s, s.color1, out);
-    out.push('\x1f');
-    push_raw_color_hex(s, s.color2, out);
-    out.push('\x1f');
-    push_raw_color_hex(s, s.color3, out);
-    out.push('\x1f');
-    push_raw_color_hex(s, s.color4, out);
-    let _ = write!(
-        out,
-        "\x1f{}\x1f{}\x1f{}\x1f{}\x1f{}\x1f{}\x1f{}\x1f{}\x1f{}\x1f{}\x1f{}\x1f{}\x1f{}\x1f{}\x1f{}\x1f{}",
-        if s.bold { "-1" } else { "0" },
-        if s.italic { "-1" } else { "0" },
-        if s.underline { "-1" } else { "0" },
-        if s.strikeout { "-1" } else { "0" },
-        format_lua_number(s.scale_x),
-        format_lua_number(s.scale_y),
-        format_lua_number(s.spacing),
-        format_lua_number(s.angle),
-        s.borderstyle as i32,
-        format_lua_number(s.outline),
-        format_lua_number(s.shadow),
+    between(out);
+    for color in [s.color1, s.color2, s.color3, s.color4] {
+        push_raw_color_hex(s, color, out);
+        between(out);
+    }
+    for flag in [s.bold, s.italic, s.underline, s.strikeout] {
+        out.push_str(if flag { "-1" } else { "0" });
+        between(out);
+    }
+    for number in [s.scale_x, s.scale_y, s.spacing, s.angle] {
+        out.push_str(&format_lua_number(number));
+        between(out);
+    }
+    let _ = write!(out, "{}", s.borderstyle as i32);
+    between(out);
+    for number in [s.outline, s.shadow] {
+        out.push_str(&format_lua_number(number));
+        between(out);
+    }
+    let margin_v = (s.margin_t as i32).max(s.margin_b as i32);
+    for number in [
         s.align as i32,
         s.margin_l as i32,
         s.margin_r as i32,
-        (s.margin_t as i32).max(s.margin_b as i32),
-        s.encoding as i32,
-    );
+        margin_v,
+    ] {
+        let _ = write!(out, "{number}");
+        between(out);
+    }
+    let _ = write!(out, "{}", s.encoding as i32);
+}
+
+fn format_raw_style_key(s: &RawStyleScratch, out: &mut String) {
+    write_raw_style_fields(s, out, |out| out.push('\x1f'));
 }
 
 fn populate_raw_style_fields(s: &RawStyleScratch, out: &mut Vec<String>) {
     out.reserve(23);
-    let make_s = |field: RawStyleField| {
-        let mut buf = String::new();
-        push_raw_field_str(s, field, &mut buf);
-        buf
-    };
-    let make_c = |field: RawStyleField| {
-        let mut buf = String::with_capacity(10);
-        push_raw_color_hex(s, field, &mut buf);
-        buf
-    };
-    let flag = |b: bool| if b { "-1".to_owned() } else { "0".to_owned() };
-    out.push(make_s(s.name));
-    out.push(make_s(s.fontname));
-    out.push(format_lua_number(s.fontsize));
-    out.push(make_c(s.color1));
-    out.push(make_c(s.color2));
-    out.push(make_c(s.color3));
-    out.push(make_c(s.color4));
-    out.push(flag(s.bold));
-    out.push(flag(s.italic));
-    out.push(flag(s.underline));
-    out.push(flag(s.strikeout));
-    out.push(format_lua_number(s.scale_x));
-    out.push(format_lua_number(s.scale_y));
-    out.push(format_lua_number(s.spacing));
-    out.push(format_lua_number(s.angle));
-    out.push((s.borderstyle as i32).to_string());
-    out.push(format_lua_number(s.outline));
-    out.push(format_lua_number(s.shadow));
-    out.push((s.align as i32).to_string());
-    out.push((s.margin_l as i32).to_string());
-    out.push((s.margin_r as i32).to_string());
-    out.push((s.margin_t as i32).max(s.margin_b as i32).to_string());
-    out.push((s.encoding as i32).to_string());
+    let mut field = String::new();
+    write_raw_style_fields(s, &mut field, |field| out.push(std::mem::take(field)));
+    out.push(field);
 }
 
 fn send_progress_event(proxy: &Option<HostProxy>, event: ProgressEvent, text: &str) {
@@ -281,22 +263,27 @@ impl SharedState {
         self.subs.proxy.borrow().clone()
     }
 
-    pub(crate) fn register_builtin_macro(
+    pub(crate) fn register_macro(
         &self,
         lua: &Lua,
         name: String,
         description: String,
         run_fn: Function,
         validate_fn: Option<Function>,
+        isactive_fn: Option<Function>,
     ) -> Result<()> {
         let has_validate = validate_fn.is_some();
+        let has_is_active = isactive_fn.is_some();
         let entry = FeatureEntry {
             run: lua.create_registry_value(run_fn)?,
             validate: match validate_fn {
                 Some(f) => Some(lua.create_registry_value(f)?),
                 None => None,
             },
-            isactive: None,
+            isactive: match isactive_fn {
+                Some(f) => Some(lua.create_registry_value(f)?),
+                None => None,
+            },
         };
         let mut st = self.script.borrow_mut();
         st.features.push(entry);
@@ -304,22 +291,27 @@ impl SharedState {
             name,
             description,
             has_validate,
-            has_is_active: false,
+            has_is_active,
         });
         Ok(())
     }
 
-    pub(crate) fn register_builtin_filter(
+    pub(crate) fn register_filter(
         &self,
         lua: &Lua,
         name: String,
         description: String,
         priority: i32,
         run_fn: Function,
+        config_fn: Option<Function>,
     ) -> Result<()> {
+        let has_config = config_fn.is_some();
         let entry = FilterEntry {
             run: lua.create_registry_value(run_fn)?,
-            config: None,
+            config: match config_fn {
+                Some(f) => Some(lua.create_registry_value(f)?),
+                None => None,
+            },
         };
         let mut st = self.script.borrow_mut();
         st.filters.push(entry);
@@ -327,7 +319,7 @@ impl SharedState {
             name,
             description,
             priority,
-            has_config: false,
+            has_config,
         });
         Ok(())
     }
@@ -354,13 +346,7 @@ impl SharedState {
         let Some(p) = self.current_service_proxy() else {
             return Ok(None);
         };
-        match p.ask_host(request) {
-            Ok(reply) => Ok(reply),
-            Err(Outcome::Cancelled) => Err(cancel_error()),
-            Err(_) => Err(Error::runtime(format!(
-                "aegisub.{name}: host service failed"
-            ))),
-        }
+        host_answer(name, p.ask_host(request))
     }
 
     fn query(&self, name: &str, service: HostService) -> Result<Option<HostServiceReply>> {
@@ -372,6 +358,13 @@ impl SharedState {
             },
         )
     }
+}
+
+pub(crate) fn host_answer<T>(name: &str, answer: std::result::Result<T, Outcome>) -> Result<T> {
+    answer.map_err(|outcome| match outcome {
+        Outcome::Cancelled => cancel_error(),
+        _ => Error::runtime(format!("aegisub.{name}: host service failed")),
+    })
 }
 
 struct VideoFrame {
@@ -647,19 +640,10 @@ fn automation_native_dir() -> Option<PathBuf> {
     None
 }
 
-fn as_f64(v: &Value) -> Option<f64> {
+pub(crate) fn as_f64(v: &Value) -> Option<f64> {
     match v {
         Value::Number(n) => Some(*n),
         Value::Integer(i) => Some(*i as f64),
-        _ => None,
-    }
-}
-
-fn as_lua_number(v: &Value) -> Option<f64> {
-    match v {
-        Value::Number(n) => Some(*n),
-        Value::Integer(i) => Some(*i as f64),
-        Value::String(s) => s.to_str().ok().and_then(|t| t.trim().parse::<f64>().ok()),
         _ => None,
     }
 }
@@ -748,34 +732,22 @@ fn module_file(lua: &Lua, script: &ScriptState, name: &str) -> Result<Option<Pat
         let shipped = format!("{}{sep}", script.shipped_include);
         for pattern in ["/?.lua", "/?/init.lua"] {
             let candidate = format!("{shipped}{pattern}").replacen("/?", &module, 1);
-            let moon = format!(
-                "{}.moon",
-                candidate
-                    .rsplit_once('.')
-                    .map(|(stem, _)| stem)
-                    .unwrap_or(&candidate)
-            );
-            if Path::new(&candidate).exists() || Path::new(&moon).exists() {
+            let candidate = Path::new(&candidate);
+            if candidate.exists() || candidate.with_extension("moon").exists() {
                 paths = format!("{shipped}{pattern}");
                 break;
             }
         }
     }
     for entry in paths.split(';').filter(|s| !s.is_empty()) {
-        let mut filename = entry.replace("/?", &module);
+        let filename = entry.replace("/?", &module);
+        let path = PathBuf::from(&filename);
         if filename.ends_with("lua") {
-            let moon = format!(
-                "{}.moon",
-                filename
-                    .rsplit_once('.')
-                    .map(|(stem, _)| stem)
-                    .unwrap_or(&filename)
-            );
-            if Path::new(&moon).exists() {
-                filename = moon;
+            let moon = path.with_extension("moon");
+            if moon.exists() {
+                return Ok(Some(moon));
             }
         }
-        let path = PathBuf::from(&filename);
         if path.exists() {
             return Ok(Some(path));
         }
@@ -1123,7 +1095,7 @@ fn install_sink(lua: &Lua, shared: &SharedState) -> Result<()> {
                             let Value::Table(tbl) = &line else {
                                 unreachable!("lua_to_line already checked table");
                             };
-                            fill_karaoke_data(lua, tbl, &dialogue)?;
+                            fill_karaoke_data(lua, tbl, &layout_line(&dialogue))?;
                             let mut mv = MultiValue::with_capacity(1);
                             mv.push_back(line);
                             Ok(mv)
@@ -1141,7 +1113,7 @@ fn install_sink(lua: &Lua, shared: &SharedState) -> Result<()> {
                             shared.check_cancelled()?;
                             let mut nums = [0i64; 5];
                             for (idx, slot) in nums.iter_mut().enumerate() {
-                                let Some(n) = args.get(idx).and_then(as_lua_number) else {
+                                let Some(n) = args.get(idx).and_then(value_as_number) else {
                                     return Err(Error::runtime(
                                         "Non number argument of function get_frequency_peaks",
                                     ));
@@ -1252,6 +1224,8 @@ fn remove_sink(lua: &Lua) -> Result<()> {
     Ok(())
 }
 
+type FrameTimeFn = fn(&AegisubFrameTimes, i64) -> i64;
+
 fn install_aegisub(lua: &Lua, shared: &SharedState) -> Result<()> {
     let aegisub = lua.create_table_with_capacity(0, 28)?;
 
@@ -1276,7 +1250,7 @@ fn install_aegisub(lua: &Lua, shared: &SharedState) -> Result<()> {
                     Some(Value::Function(f)) => Some(f),
                     _ => None,
                 };
-                let mut st = shared.script.borrow_mut();
+                let st = shared.script.borrow();
                 if st.info.macros.iter().any(|m| m.name == name) {
                     return Err(Error::runtime(format!(
                         "Macro named '{}' is already defined in the script '{}'",
@@ -1284,27 +1258,8 @@ fn install_aegisub(lua: &Lua, shared: &SharedState) -> Result<()> {
                         pretty_name(&st.path)
                     )));
                 }
-                let has_validate = validate_fn.is_some();
-                let has_is_active = isactive_fn.is_some();
-                let entry = FeatureEntry {
-                    run: lua.create_registry_value(run_fn)?,
-                    validate: match validate_fn {
-                        Some(f) => Some(lua.create_registry_value(f)?),
-                        None => None,
-                    },
-                    isactive: match isactive_fn {
-                        Some(f) => Some(lua.create_registry_value(f)?),
-                        None => None,
-                    },
-                };
-                st.features.push(entry);
-                st.info.macros.push(ScriptMacro {
-                    name,
-                    description: desc,
-                    has_validate,
-                    has_is_active,
-                });
-                Ok(())
+                drop(st);
+                shared.register_macro(lua, name, desc, run_fn, validate_fn, isactive_fn)
             })?,
         )?;
     }
@@ -1326,23 +1281,7 @@ fn install_aegisub(lua: &Lua, shared: &SharedState) -> Result<()> {
                     Some(Value::Function(f)) => Some(f),
                     _ => None,
                 };
-                let has_config = config_fn.is_some();
-                let entry = FilterEntry {
-                    run: lua.create_registry_value(run_fn)?,
-                    config: match config_fn {
-                        Some(f) => Some(lua.create_registry_value(f)?),
-                        None => None,
-                    },
-                };
-                let mut st = shared.script.borrow_mut();
-                st.filters.push(entry);
-                st.info.filters.push(ScriptFilter {
-                    name,
-                    description,
-                    priority,
-                    has_config,
-                });
-                Ok(())
+                shared.register_filter(lua, name, description, priority, run_fn, config_fn)
             })?,
         )?;
     }
@@ -1439,22 +1378,17 @@ fn install_aegisub(lua: &Lua, shared: &SharedState) -> Result<()> {
                                     caches,
                                     ..
                                 } = &mut *st;
-                                match caches.measure_with_scratch(
-                                    |key_out| format_raw_style_key(style_scratch, key_out),
-                                    |fields_out| {
-                                        populate_raw_style_fields(style_scratch, fields_out)
-                                    },
-                                    text,
-                                    &mut ask_single,
-                                ) {
-                                    Ok(ext) => ext,
-                                    Err(Outcome::Cancelled) => return Err(cancel_error()),
-                                    Err(_) => {
-                                        return Err(Error::runtime(
-                                            "aegisub.text_extents: host service failed",
-                                        ));
-                                    }
-                                }
+                                host_answer(
+                                    "text_extents",
+                                    caches.measure_with_scratch(
+                                        |key_out| format_raw_style_key(style_scratch, key_out),
+                                        |fields_out| {
+                                            populate_raw_style_fields(style_scratch, fields_out)
+                                        },
+                                        text,
+                                        &mut ask_single,
+                                    ),
+                                )?
                             }
                             None => {
                                 drop(st);
@@ -1466,19 +1400,14 @@ fn install_aegisub(lua: &Lua, shared: &SharedState) -> Result<()> {
                                     Some(p) => p.ask_host(req),
                                     None => Ok(None),
                                 };
-                                match shared.script.borrow_mut().caches.measure(
-                                    &style.fields,
-                                    text,
-                                    &mut ask,
-                                ) {
-                                    Ok(ext) => ext,
-                                    Err(Outcome::Cancelled) => return Err(cancel_error()),
-                                    Err(_) => {
-                                        return Err(Error::runtime(
-                                            "aegisub.text_extents: host service failed",
-                                        ));
-                                    }
-                                }
+                                host_answer(
+                                    "text_extents",
+                                    shared.script.borrow_mut().caches.measure(
+                                        &style.fields,
+                                        text,
+                                        &mut ask,
+                                    ),
+                                )?
                             }
                         };
                         let Some(e) = extents else {
@@ -1582,73 +1511,65 @@ fn install_aegisub(lua: &Lua, shared: &SharedState) -> Result<()> {
         let karaskel_impl = lua.create_table_with_capacity(0, 3)?;
         let raw_many = lua.create_function(
             move |lua, (style_val, texts_val, count_val): (Value, Value, Value)| {
-                lift_plain(lua, (|| -> Result<MultiValue> {
-                    if !matches!(style_val, Value::Table(_)) {
-                        return Err(Error::runtime(
-                            "First argument of text_extents must be a table",
-                        ));
-                    }
-                    let Value::Table(texts_tbl) = texts_val else {
-                        return Err(Error::runtime("bad argument #2 (table expected)"));
-                    };
-                    let count = match count_val {
-                        Value::Nil => texts_tbl.raw_len(),
-                        v => as_f64(&v)
-                            .ok_or_else(|| Error::runtime("bad argument #3 (number expected)"))?
-                            .max(0.0) as usize,
-                    };
-                    let mut texts = Vec::with_capacity(count.min(4096));
-                    for i in 1..=count {
-                        let v: Value = texts_tbl.raw_get(i as i64)?;
-                        let Some(s) = value_as_string(&v) else {
-                            return Err(Error::runtime(format!(
-                                "Second argument of text_extents must be a string but is of type {}",
-                                v.type_name()
-                            )));
-                        };
-                        texts.push(s);
-                    }
-                    let out = lua.create_table_with_capacity(
-                        texts.len().saturating_mul(4).min(16_384),
-                        0,
-                    )?;
-                    let Some(Entry::Style(style)) = lua_to_line(&style_val)? else {
-                        let mut mv = MultiValue::with_capacity(1);
-                        mv.push_back(Value::Table(out));
-                        return Ok(mv);
-                    };
-                    shared_many.check_cancelled()?;
-                    let proxy = shared_many.current_service_proxy();
-                    let mut ask = |req: HostServiceRequest| match &proxy {
-                        Some(p) => p.ask_host(req),
-                        None => Ok(None),
-                    };
-                    let measured = match shared_many.script.borrow_mut().caches.measure_many(
-                        &style.fields,
-                        &texts,
-                        &mut ask,
-                    ) {
-                        Ok(ext) => ext,
-                        Err(Outcome::Cancelled) => return Err(cancel_error()),
-                        Err(_) => {
+                lift_plain(
+                    lua,
+                    (|| -> Result<MultiValue> {
+                        if !matches!(style_val, Value::Table(_)) {
                             return Err(Error::runtime(
-                                "aegisub.text_extents: host service failed",
+                                "First argument of text_extents must be a table",
                             ));
                         }
-                    };
-                    for (i, item) in measured.into_iter().enumerate() {
-                        if let Some(e) = item {
-                            let base = (i * 4) as i64;
-                            out.raw_set(base + 1, e.width)?;
-                            out.raw_set(base + 2, e.height)?;
-                            out.raw_set(base + 3, e.descent)?;
-                            out.raw_set(base + 4, e.ext_lead)?;
+                        let Value::Table(texts_tbl) = texts_val else {
+                            return Err(Error::runtime("bad argument #2 (table expected)"));
+                        };
+                        let count = match count_val {
+                            Value::Nil => texts_tbl.raw_len(),
+                            v => as_f64(&v)
+                                .ok_or_else(|| Error::runtime("bad argument #3 (number expected)"))?
+                                .max(0.0) as usize,
+                        };
+                        let mut texts = Vec::with_capacity(count.min(4096));
+                        for i in 1..=count {
+                            let v: Value = texts_tbl.raw_get(i as i64)?;
+                            texts.push(text_to_measure(&v)?);
                         }
-                    }
-                    let mut mv = MultiValue::with_capacity(1);
-                    mv.push_back(Value::Table(out));
-                    Ok(mv)
-                })())
+                        let out = lua.create_table_with_capacity(
+                            texts.len().saturating_mul(4).min(16_384),
+                            0,
+                        )?;
+                        let Some(Entry::Style(style)) = lua_to_line(&style_val)? else {
+                            let mut mv = MultiValue::with_capacity(1);
+                            mv.push_back(Value::Table(out));
+                            return Ok(mv);
+                        };
+                        shared_many.check_cancelled()?;
+                        let proxy = shared_many.current_service_proxy();
+                        let mut ask = |req: HostServiceRequest| match &proxy {
+                            Some(p) => p.ask_host(req),
+                            None => Ok(None),
+                        };
+                        let measured = host_answer(
+                            "text_extents",
+                            shared_many.script.borrow_mut().caches.measure_many(
+                                &style.fields,
+                                &texts,
+                                &mut ask,
+                            ),
+                        )?;
+                        for (i, item) in measured.into_iter().enumerate() {
+                            if let Some(e) = item {
+                                let base = (i * 4) as i64;
+                                out.raw_set(base + 1, e.width)?;
+                                out.raw_set(base + 2, e.height)?;
+                                out.raw_set(base + 3, e.descent)?;
+                                out.raw_set(base + 4, e.ext_lead)?;
+                            }
+                        }
+                        let mut mv = MultiValue::with_capacity(1);
+                        mv.push_back(Value::Table(out));
+                        Ok(mv)
+                    })(),
+                )
             },
         )?;
         karaskel_impl.set("measure_many", wrap_plain(lua, raw_many)?)?;
@@ -1656,48 +1577,27 @@ fn install_aegisub(lua: &Lua, shared: &SharedState) -> Result<()> {
         aegisub.set("__karaskel_impl", karaskel_impl)?;
     }
 
-    {
+    let frame_time_functions: [(&'static str, FrameTimeFn); 2] = [
+        ("frame_from_ms", AegisubFrameTimes::frame_from_ms),
+        ("ms_from_frame", AegisubFrameTimes::ms_from_frame),
+    ];
+    for (name, convert) in frame_time_functions {
         let shared = shared.clone();
         aegisub.set(
-            "frame_from_ms",
+            name,
             lua.create_function(move |_, val: Value| {
                 shared.check_cancelled()?;
-                let ms = as_f64(&val).unwrap_or(0.0) as i64;
+                let given = as_f64(&val).unwrap_or(0.0) as i64;
                 let proxy = shared.current_service_proxy();
                 let mut ask = |req: HostServiceRequest| match &proxy {
                     Some(p) => p.ask_host(req),
                     None => Ok(None),
                 };
                 let mut st = shared.script.borrow_mut();
-                match st.caches.frame_times(&mut ask) {
-                    Ok(Some(times)) => Ok(Value::Number(times.frame_from_ms(ms) as f64)),
-                    Ok(None) => Ok(Value::Nil),
-                    Err(Outcome::Cancelled) => Err(cancel_error()),
-                    Err(_) => Err(Error::runtime("aegisub.frame_from_ms: host service failed")),
-                }
-            })?,
-        )?;
-    }
-
-    {
-        let shared = shared.clone();
-        aegisub.set(
-            "ms_from_frame",
-            lua.create_function(move |_, val: Value| {
-                shared.check_cancelled()?;
-                let frame = as_f64(&val).unwrap_or(0.0) as i64;
-                let proxy = shared.current_service_proxy();
-                let mut ask = |req: HostServiceRequest| match &proxy {
-                    Some(p) => p.ask_host(req),
-                    None => Ok(None),
-                };
-                let mut st = shared.script.borrow_mut();
-                match st.caches.frame_times(&mut ask) {
-                    Ok(Some(times)) => Ok(Value::Number(times.ms_from_frame(frame) as f64)),
-                    Ok(None) => Ok(Value::Nil),
-                    Err(Outcome::Cancelled) => Err(cancel_error()),
-                    Err(_) => Err(Error::runtime("aegisub.ms_from_frame: host service failed")),
-                }
+                let times = host_answer(name, st.caches.frame_times(&mut ask))?;
+                Ok(times.as_ref().map_or(Value::Nil, |times| {
+                    Value::Number(convert(times, given) as f64)
+                }))
             })?,
         )?;
     }
@@ -2725,15 +2625,29 @@ impl LuaWorker {
         let _ = remove_sink(lua);
     }
 
-    fn push_macro_args(&self, lua: &Lua) -> Result<(Value, Table, i64)> {
+    fn finish_failed_run(&self, lua: &Lua, proxy: &HostProxy, err: &Error) {
+        let cancelled = is_cancel_error(err) || proxy.cancelled();
+        let msg = format_error(lua, err);
+        self.end_request(lua);
+        if cancelled {
+            proxy.finish(Outcome::Cancelled, Vec::new());
+        } else {
+            proxy.finish(Outcome::Failed, msg.into_bytes());
+        }
+    }
+
+    fn push_macro_args(&self, lua: &Lua) -> Result<MultiValue> {
         let ud = create_subtitles_userdata(lua, self.shared.subs.clone())?;
         let st = self.shared.subs.staged.borrow();
         let selected = lua.create_table_with_capacity(st.lists.selected.len(), 0)?;
         for (i, &row) in st.lists.selected.iter().enumerate() {
             selected.raw_set((i + 1) as i64, row)?;
         }
-        let active = i64::from(st.lists.active);
-        Ok((ud, selected, active))
+        let mut args = MultiValue::with_capacity(3);
+        args.push_back(ud);
+        args.push_back(Value::Table(selected));
+        args.push_back(Value::Integer(i64::from(st.lists.active)));
+        Ok(args)
     }
 
     fn handle_run(
@@ -2788,11 +2702,7 @@ impl LuaWorker {
                         return;
                     }
                 };
-                let mut mv = MultiValue::with_capacity(3);
-                mv.push_back(args.0);
-                mv.push_back(Value::Table(args.1));
-                mv.push_back(Value::Integer(args.2));
-                match call_traced(lua, &vfn, mv) {
+                match call_traced(lua, &vfn, args) {
                     Ok(mut res) => {
                         let valid_val = res.pop_front().unwrap_or(Value::Nil);
                         let valid = !matches!(valid_val, Value::Nil | Value::Boolean(false));
@@ -2864,12 +2774,8 @@ impl LuaWorker {
             }
         };
 
-        let mut mv = MultiValue::with_capacity(3);
-        mv.push_back(args.0);
-        mv.push_back(Value::Table(args.1));
-        mv.push_back(Value::Integer(args.2));
         self.shared.subs.staged.borrow_mut().can_set_undo = true;
-        let call_res = call_traced(lua, &run_fn, mv);
+        let call_res = call_traced(lua, &run_fn, args);
         self.shared.subs.staged.borrow_mut().can_set_undo = false;
 
         match call_res {
@@ -2907,16 +2813,7 @@ impl LuaWorker {
                 self.end_request(lua);
                 send_macro_result(proxy, &result);
             }
-            Err(err) => {
-                let cancelled = is_cancel_error(&err) || proxy.cancelled();
-                let msg = format_error(lua, &err);
-                self.end_request(lua);
-                if cancelled {
-                    proxy.finish(Outcome::Cancelled, Vec::new());
-                } else {
-                    proxy.finish(Outcome::Failed, msg.into_bytes());
-                }
-            }
+            Err(err) => self.finish_failed_run(lua, proxy, &err),
         }
     }
 
@@ -3051,11 +2948,7 @@ impl LuaWorker {
         let args = self
             .push_macro_args(lua)
             .map_err(|e| BudgetEnd::Raised(format_error(lua, &e)))?;
-        let mut mv = MultiValue::with_capacity(3);
-        mv.push_back(args.0);
-        mv.push_back(Value::Table(args.1));
-        mv.push_back(Value::Integer(args.2));
-        let res = call_traced(lua, func, mv);
+        let res = call_traced(lua, func, args);
         lua.remove_hook();
         match res {
             Ok(mut vals) => {
@@ -3130,16 +3023,7 @@ impl LuaWorker {
                 self.end_request(lua);
                 send_macro_result(proxy, &result);
             }
-            Err(err) => {
-                let cancelled = is_cancel_error(&err) || proxy.cancelled();
-                let msg = format_error(lua, &err);
-                self.end_request(lua);
-                if cancelled {
-                    proxy.finish(Outcome::Cancelled, Vec::new());
-                } else {
-                    proxy.finish(Outcome::Failed, msg.into_bytes());
-                }
-            }
+            Err(err) => self.finish_failed_run(lua, proxy, &err),
         }
     }
 

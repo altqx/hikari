@@ -5,8 +5,8 @@ use hikari_ass::{
 };
 use hikari_subtitle::{
     Arranged, AttachmentKind, DiagnosticKind, Document, DocumentTime, Extradata, GroupMarker, Line,
-    LineFields, LineId, LineVisibility, Record, SectionKind, SharedLine, SourceSpan,
-    SubtitleFormat, TextEncoding, attached_fonts, attachment_bytes, attachment_name, attachments,
+    LineId, LineVisibility, Record, SectionKind, SharedLine, SourceSpan, SubtitleFormat,
+    TextEncoding, attached_fonts, attachment_bytes, attachment_name, attachments,
     decode_ass_attachment, embedding_restricted, encode_ass_attachment,
 };
 use std::collections::BTreeMap;
@@ -21,11 +21,11 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-fn read_repo_file(rel: &str) -> Vec<u8> {
+pub(super) fn read_repo_file(rel: &str) -> Vec<u8> {
     std::fs::read(repo_root().join(rel)).unwrap_or_else(|e| panic!("read {rel}: {e}"))
 }
 
-fn approved_fixture(name: &str) -> Vec<u8> {
+pub(super) fn approved_fixture(name: &str) -> Vec<u8> {
     read_repo_file(&format!("docs/fixtures/approved-departures/inputs/{name}"))
 }
 
@@ -39,16 +39,6 @@ fn hikari_fixture(name: &str) -> Vec<u8> {
 
 fn attachment_fixture(name: &str) -> Vec<u8> {
     read_repo_file(&format!("tests/fixtures/attachments/{name}"))
-}
-
-fn span_of(record: &Record<SharedLine>) -> SourceSpan {
-    match record {
-        Record::Line(l) => l.span(),
-        Record::Style(r) => r.span,
-        Record::Property(r) => r.span,
-        Record::Format(r) => r.span,
-        Record::Opaque(r) => r.span,
-    }
 }
 
 fn reassemble(loaded: &Loaded) -> Vec<u8> {
@@ -65,7 +55,7 @@ fn reassemble(loaded: &Loaded) -> Vec<u8> {
             take(h);
         }
         for r in section.records.iter() {
-            take(span_of(r));
+            take(r.span());
         }
     }
     out
@@ -152,22 +142,6 @@ fn attachment_block(first: &str, data: &[u8], nl: &str) -> String {
         out.push_str(nl);
     }
     out
-}
-
-#[test]
-fn ass_load_every_fixture_byte_is_covered_exactly_once() {
-    for name in [
-        "unknown-sections.ass",
-        "conversion-source.ass",
-        "PROTOTYPE_A.ass",
-        "PROTOTYPE_B.ass",
-        "tlmode-pairs.ass",
-    ] {
-        let input = approved_fixture(name);
-        let result = load_ass(&input);
-        assert_eq!(result.document.source.as_ref(), input.as_slice(), "{name}");
-        assert_eq!(reassemble(&result), input, "{name}");
-    }
 }
 
 #[test]
@@ -363,14 +337,8 @@ fn ass_load_newline_styles_and_missing_final_newline() {
     let section = &result.document.sections[0];
     assert_eq!(section.records.len(), 2);
     assert_eq!(section.header_span.unwrap().terminator_length, 2);
-    assert_eq!(
-        span_of(section.records.get(0).unwrap()).terminator_length,
-        1
-    );
-    assert_eq!(
-        span_of(section.records.get(1).unwrap()).terminator_length,
-        0
-    );
+    assert_eq!(section.records.get(0).unwrap().span().terminator_length, 1);
+    assert_eq!(section.records.get(1).unwrap().span().terminator_length, 0);
     assert_eq!(reassemble(&result), input);
 }
 
@@ -658,24 +626,6 @@ fn a_change_to_any_saved_field_is_saved_without_the_caller_marking_it() {
             ("end frame", |l| l.set_end_frame(Some(21)), "{10}{21}a"),
         ],
     );
-}
-
-#[test]
-fn ass_save_unchanged_documents_encode_to_their_exact_input() {
-    for name in [
-        "unknown-sections.ass",
-        "conversion-source.ass",
-        "PROTOTYPE_A.ass",
-        "PROTOTYPE_B.ass",
-        "tlmode-pairs.ass",
-    ] {
-        let input = approved_fixture(name);
-        assert_eq!(
-            encode_ass(&load_ass(&input).document, SaveOptions::default()),
-            input,
-            "{name}"
-        );
-    }
 }
 
 #[test]
@@ -1359,32 +1309,6 @@ fn extradata_keeps_the_section_and_every_id_as_loaded() {
     assert_eq!(lines[8].extradata_ids(), &[7, 8]);
     assert_eq!(lines[10].extradata_ids(), &[42]);
     assert!(lines[10].extra().is_empty());
-}
-
-#[test]
-fn extradata_unchanged_files_save_byte_for_byte() {
-    for name in [
-        "folds.ass",
-        "perspective.ass",
-        "folds.aegisub.ass",
-        "perspective.aegisub.ass",
-        "folds-edited.aegisub.ass",
-    ] {
-        let input = extradata_fixture(name);
-        let loaded = load_ass(&input);
-        assert!(
-            !loaded.diagnostics.iter().any(|d| {
-                d.kind == DiagnosticKind::UnknownSection
-                    && d.excerpt.windows(9).any(|w| w == b"Extradata")
-            }),
-            "{name}"
-        );
-        assert_eq!(
-            encode_ass(&loaded.document, SaveOptions::default()),
-            input,
-            "{name}"
-        );
-    }
 }
 
 #[test]

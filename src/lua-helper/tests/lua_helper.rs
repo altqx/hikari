@@ -1,8 +1,8 @@
 mod common;
 
+use common::{Harness, TempDir, fixture, helper_path, include_dir, repo_root, wait_until};
 use hikari_automation::{
-    DialogReply, LuaScriptHost, RunOutcome, ScriptHostEvent, ScriptHostState, ServiceHandler,
-    content_sha256,
+    DialogReply, LuaScriptHost, RunOutcome, ScriptHostEvent, ScriptHostState, content_sha256,
 };
 use hikari_helper_framing::{Header, encode, kind};
 use hikari_helper_messages::Writer;
@@ -11,38 +11,9 @@ use hikari_lua_protocol::{
     ScriptGuard, encode_guard_into, initial_dialog_result,
 };
 use std::io::Write as _;
-use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("src")
-        .parent()
-        .expect("repo root")
-        .to_path_buf()
-}
-
-fn helper_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_hikari-lua-helper"))
-}
-
-fn include_dir() -> String {
-    repo_root()
-        .join("Automation/automation/Include")
-        .to_string_lossy()
-        .into_owned()
-}
-
-fn fixture(name: &str) -> String {
-    repo_root()
-        .join("tests/backends/lua-fixtures")
-        .join(name)
-        .to_string_lossy()
-        .into_owned()
-}
+use std::time::Duration;
 
 fn edgeblur_script() -> String {
     repo_root()
@@ -51,113 +22,9 @@ fn edgeblur_script() -> String {
         .into_owned()
 }
 
-#[derive(Default)]
-struct RunRecord {
-    outcome: Option<RunOutcome>,
-    message: String,
-    log: Vec<String>,
-    tasks: Vec<String>,
-    progress: Vec<f64>,
-    withdrawn: usize,
-    unavailable: Option<String>,
-}
-
-struct Harness {
-    host: LuaScriptHost,
-    rec: Arc<Mutex<RunRecord>>,
-}
-
-impl Harness {
-    fn load(script: impl Into<String>) -> Self {
-        Self::load_with(script, None, include_dir(), String::new())
-    }
-
-    fn load_with(
-        script: impl Into<String>,
-        services: Option<ServiceHandler>,
-        include: String,
-        compile_cache: String,
-    ) -> Self {
-        let host = LuaScriptHost::new(helper_path(), script, include, 3);
-        host.set_service_handler(services);
-        host.set_compile_cache(compile_cache);
-        let rec = Arc::new(Mutex::new(RunRecord::default()));
-        let rec_cb = Arc::clone(&rec);
-        host.set_listener(Arc::new(move |ev| {
-            let mut r = rec_cb.lock().unwrap();
-            match ev {
-                ScriptHostEvent::Logged { text, .. } => r.log.push(text),
-                ScriptHostEvent::Task(t) => r.tasks.push(t),
-                ScriptHostEvent::Progress(p) => r.progress.push(p),
-                ScriptHostEvent::DialogWithdrawn => r.withdrawn += 1,
-                ScriptHostEvent::Unavailable(reason) => r.unavailable = Some(reason),
-                ScriptHostEvent::Finished { outcome, message } => {
-                    r.outcome = Some(outcome);
-                    r.message = message;
-                }
-                _ => {}
-            }
-        }));
-        host.load();
-        let _ = host.wait_loaded(Duration::from_secs(10));
-        Self { host, rec }
-    }
-
-    fn macro_idx(&self, name: &str) -> i32 {
-        self.host
-            .info()
-            .macros
-            .iter()
-            .position(|m| m.name == name)
-            .unwrap_or_else(|| panic!("no macro named {name:?}")) as i32
-    }
-
-    fn reset_record(&self) {
-        *self.rec.lock().unwrap() = RunRecord::default();
-    }
-
-    fn run_to_end(&self, name: &str) -> bool {
-        self.run_snapshot(name, &MacroSnapshot::default(), false)
-    }
-
-    fn run_snapshot(&self, name: &str, snapshot: &MacroSnapshot, validate_first: bool) -> bool {
-        self.reset_record();
-        if !self
-            .host
-            .run(self.macro_idx(name), snapshot, validate_first)
-        {
-            return false;
-        }
-        self.host.wait_finished(Duration::from_secs(10)).is_some()
-    }
-
-    fn outcome(&self) -> Option<RunOutcome> {
-        self.rec.lock().unwrap().outcome
-    }
-
-    fn message(&self) -> String {
-        self.rec.lock().unwrap().message.clone()
-    }
-
-    fn logs(&self) -> Vec<String> {
-        self.rec.lock().unwrap().log.clone()
-    }
-}
-
-fn wait_until(timeout: Duration, mut pred: impl FnMut() -> bool) -> bool {
-    let deadline = Instant::now() + timeout;
-    while Instant::now() < deadline {
-        if pred() {
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    pred()
-}
-
 #[test]
 fn a_helper_whose_script_loops_ends_with_its_host() {
-    let dir = common::TempDir::new("looping-script");
+    let dir = TempDir::new("looping-script");
     let script = dir.join("loop.lua");
     let started = dir.join("started");
     std::fs::write(
@@ -207,12 +74,7 @@ fn a_helper_whose_script_loops_ends_with_its_host() {
 #[test]
 fn loads_the_unchanged_bundled_edgeblur_script() {
     let h = Harness::load(edgeblur_script());
-    assert_eq!(
-        h.host.state(),
-        ScriptHostState::Ready,
-        "{}",
-        h.host.last_error()
-    );
+    h.assert_ready();
     let info = h.host.info();
     assert_eq!(info.name, "Add edgeblur");
     assert_eq!(
@@ -340,7 +202,7 @@ fn a_guarded_script_loads_code_only_from_approved_files_and_free_folders() {
 
 #[test]
 fn an_invalid_regex_raises_its_compile_message() {
-    let dir = common::TempDir::new("invalid-regex");
+    let dir = TempDir::new("invalid-regex");
     let script = dir.join("invalid-regex.lua");
     std::fs::write(&script, "require('aegisub.re').compile('(')\n").expect("write script");
 
@@ -353,12 +215,7 @@ fn an_invalid_regex_raises_its_compile_message() {
 #[test]
 fn dialog_round_trip_preserves_coercions_false_and_nil() {
     let h = Harness::load(fixture("host-fixture.lua"));
-    assert_eq!(
-        h.host.state(),
-        ScriptHostState::Ready,
-        "{}",
-        h.host.last_error()
-    );
+    h.assert_ready();
     h.host.set_dialog_handler(Some(Arc::new(|req, reply| {
         let mut res = initial_dialog_result(&req);
         res.pressed = 0;
@@ -470,7 +327,7 @@ fn cancel_while_a_dialog_waits_withdraws_it_and_drops_the_late_answer() {
 
 #[test]
 fn throttled_task_updates_advance_inside_jit_compiled_loop() {
-    let dir = common::TempDir::new("task-clock-loop");
+    let dir = TempDir::new("task-clock-loop");
     let script = dir.join("task-clock-loop.lua");
     std::fs::write(
         &script,

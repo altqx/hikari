@@ -54,7 +54,7 @@ pub struct VideoProperties {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct Frame {
     pub data: *const u8,
     pub stride: i64,
@@ -70,27 +70,8 @@ pub struct Frame {
     pub reserved: i32,
 }
 
-impl Default for Frame {
-    fn default() -> Self {
-        Frame {
-            data: std::ptr::null(),
-            stride: 0,
-            width: 0,
-            height: 0,
-            encoded_width: 0,
-            encoded_height: 0,
-            encoded_pixel_format: 0,
-            color_space: 0,
-            color_range: 0,
-            primaries: 0,
-            transfer: 0,
-            reserved: 0,
-        }
-    }
-}
-
 #[repr(C)]
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct PlanarFrameRaw {
     pub data: [*const u8; 4],
     pub stride: [i32; 4],
@@ -108,29 +89,6 @@ pub struct PlanarFrameRaw {
     pub chroma_shift_x: i32,
     pub chroma_shift_y: i32,
     pub format_kind: i32,
-}
-
-impl Default for PlanarFrameRaw {
-    fn default() -> Self {
-        Self {
-            data: [std::ptr::null(); 4],
-            stride: [0; 4],
-            width: 0,
-            height: 0,
-            encoded_width: 0,
-            encoded_height: 0,
-            pixel_format: 0,
-            encoded_pixel_format: 0,
-            color_space: 0,
-            color_range: 0,
-            primaries: 0,
-            transfer: 0,
-            bit_depth: 0,
-            chroma_shift_x: 0,
-            chroma_shift_y: 0,
-            format_kind: 0,
-        }
-    }
 }
 
 #[repr(C)]

@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use hikari_document::SubtitleDocument;
+pub use hikari_grid_core::LineComparison;
 use hikari_subtitle::{Line, LineId, LineVisibility, decode_styles};
 
 pub mod compare_by {
@@ -23,34 +24,6 @@ pub const LEGACY_TEXT_UNITS: TextUnits = TextUnits::Utf16;
 
 #[cfg(not(windows))]
 pub const LEGACY_TEXT_UNITS: TextUnits = TextUnits::CodePoints;
-
-/// Comparison outcome for a single row (`marks` starts with `1` followed by inclusive `[start, end]` pairs).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LineComparison {
-    pub matched_row: Option<usize>,
-    pub differences: bool,
-    pub marks: Vec<i32>,
-}
-
-impl Default for LineComparison {
-    fn default() -> Self {
-        Self {
-            matched_row: None,
-            differences: true,
-            marks: Vec::new(),
-        }
-    }
-}
-
-impl LineComparison {
-    pub fn mismatch(&self) -> bool {
-        !self.marks.is_empty()
-    }
-
-    pub const fn is_match(&self) -> bool {
-        !self.differences
-    }
-}
 
 /// Document input for [`compare_subtitles`].
 pub struct ComparedDocument<'a> {

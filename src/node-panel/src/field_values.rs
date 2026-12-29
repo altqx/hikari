@@ -109,11 +109,14 @@ pub(crate) fn with_own_slots(node: &GraphNode, field: &str, value: &Value) -> Va
     }
 }
 
-pub(crate) fn format_num(v: f64) -> String {
+pub(crate) fn format_number(v: f64) -> String {
     if v.fract() == 0.0 && v.abs() < 1e15 {
         format!("{}", v as i64)
     } else {
-        format!("{v}")
+        format!("{v:.6}")
+            .trim_end_matches('0')
+            .trim_end_matches('.')
+            .to_owned()
     }
 }
 
@@ -138,12 +141,12 @@ impl Refusal {
     pub fn text(&self, i18n: Option<&I18n>) -> String {
         let plain = |id| words(i18n, id, &[]);
         match self {
-            Self::AtLeast(min) => words(i18n, "node-effects-at-least", &[&format_num(*min)]),
-            Self::AtMost(max) => words(i18n, "node-effects-at-most", &[&format_num(*max)]),
+            Self::AtLeast(min) => words(i18n, "node-effects-at-least", &[&format_number(*min)]),
+            Self::AtMost(max) => words(i18n, "node-effects-at-most", &[&format_number(*max)]),
             Self::Between(min, max) => words(
                 i18n,
                 "node-effects-between-and",
-                &[&format_num(*min), &format_num(*max)],
+                &[&format_number(*min), &format_number(*max)],
             ),
             Self::NotANumber => plain("node-effects-enter-a-number"),
             Self::NotWhole => plain("node-effects-enter-a-whole-number"),
@@ -160,7 +163,7 @@ impl Refusal {
 
 pub fn range_text(minimum: Option<f64>, maximum: Option<f64>, i18n: Option<&I18n>) -> String {
     match (minimum, maximum) {
-        (Some(min), Some(max)) => format!("{} – {}", format_num(min), format_num(max)),
+        (Some(min), Some(max)) => format!("{} – {}", format_number(min), format_number(max)),
         (Some(min), None) => Refusal::AtLeast(min).text(i18n),
         (None, Some(max)) => Refusal::AtMost(max).text(i18n),
         (None, None) => String::new(),

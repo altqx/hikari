@@ -73,6 +73,17 @@ pub enum WalkOp<'a> {
     AddWord(WordTier),
 }
 
+fn replace_outcome(
+    result: Result<WalkResult, CommandRefusal>,
+) -> (Result<WalkStep, CommandRefusal>, bool) {
+    let changed = matches!(result, Ok(WalkResult::Replaced));
+    let step = result.map(|result| WalkStep {
+        restarted: false,
+        unchanged: result == WalkResult::Unchanged,
+    });
+    (step, changed)
+}
+
 pub struct SpellingServiceAdapter {
     shared: SharedSpellChecker,
     spelling_text: SpellingText,
@@ -676,16 +687,7 @@ impl SpellingServiceEntity {
                 let result = self
                     .shared
                     .with_lock(|c| self.walk.replace(c, session, replacement, options));
-                match result {
-                    Ok(result) => (
-                        Ok(WalkStep {
-                            restarted: false,
-                            unchanged: result == WalkResult::Unchanged,
-                        }),
-                        result == WalkResult::Replaced,
-                    ),
-                    Err(refusal) => (Err(refusal), false),
-                }
+                replace_outcome(result)
             }
             WalkOp::ReplaceAll(replacement) => {
                 let word = self.current_walk_word();
@@ -693,16 +695,7 @@ impl SpellingServiceEntity {
                     self.walk
                         .replace_all(c, session, &word, replacement, options)
                 });
-                match result {
-                    Ok(result) => (
-                        Ok(WalkStep {
-                            restarted: false,
-                            unchanged: result == WalkResult::Unchanged,
-                        }),
-                        result == WalkResult::Replaced,
-                    ),
-                    Err(refusal) => (Err(refusal), false),
-                }
+                replace_outcome(result)
             }
             WalkOp::Ignore => {
                 self.shared

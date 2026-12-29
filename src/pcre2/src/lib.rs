@@ -238,53 +238,19 @@ mod imp {
             out: &mut Vec<Option<(usize, usize)>>,
         ) -> Result<bool, RegexMatchError> {
             out.clear();
-            if start > subject.len() {
-                return Ok(false);
-            }
-            if self.group_count == 1 {
-                let mut pair = [usize::MAX; 2];
-                let Some(_) = self.exec_raw(subject, start, 0, &mut pair)? else {
-                    return Ok(false);
-                };
-                if pair[0] == usize::MAX || pair[1] == usize::MAX {
-                    out.push(None);
-                } else {
-                    out.push(Some((pair[0], pair[1])));
-                }
-                return Ok(true);
-            }
-            let mut stack_pairs = [usize::MAX; STACK_GROUPS * 2];
-            let mut heap_pairs;
-            let pairs: &mut [usize] = if self.group_count <= STACK_GROUPS {
-                &mut stack_pairs[..self.group_count * 2]
-            } else {
-                heap_pairs = vec![usize::MAX; self.group_count * 2];
-                &mut heap_pairs
-            };
-            let Some(count) = self.exec_raw(subject, start, 0, pairs)? else {
-                return Ok(false);
-            };
-            out.reserve(count);
-            for i in 0..count {
-                let s = pairs[2 * i];
-                let e = pairs[2 * i + 1];
-                if s == usize::MAX || e == usize::MAX {
-                    out.push(None);
-                } else {
-                    out.push(Some((s, e)));
-                }
-            }
-            Ok(true)
+            self.push_captures(subject, start, 0, out, |s, e| (s, e))
         }
 
-        fn run(
+        fn push_captures<T>(
             &self,
             subject: &[u8],
             start: usize,
             match_flags: c_int,
-        ) -> Result<Option<RegexMatch>, RegexMatchError> {
+            out: &mut Vec<Option<T>>,
+            capture: impl Fn(usize, usize) -> T,
+        ) -> Result<bool, RegexMatchError> {
             if start > subject.len() {
-                return Ok(None);
+                return Ok(false);
             }
             let mut stack_pairs = [usize::MAX; STACK_GROUPS * 2];
             let mut heap_pairs;
@@ -295,17 +261,26 @@ mod imp {
                 &mut heap_pairs
             };
             let Some(count) = self.exec_raw(subject, start, match_flags, pairs)? else {
-                return Ok(None);
+                return Ok(false);
             };
-            let mut groups: Vec<Option<Range<usize>>> = Vec::with_capacity(count);
-            for i in 0..count {
-                let s = pairs[2 * i];
-                let e = pairs[2 * i + 1];
-                if s == usize::MAX || e == usize::MAX {
-                    groups.push(None);
-                } else {
-                    groups.push(Some(s..e));
-                }
+            let pairs = &pairs.as_chunks::<2>().0[..count];
+            out.extend(
+                pairs
+                    .iter()
+                    .map(|&[s, e]| (s != usize::MAX && e != usize::MAX).then(|| capture(s, e))),
+            );
+            Ok(true)
+        }
+
+        fn run(
+            &self,
+            subject: &[u8],
+            start: usize,
+            match_flags: c_int,
+        ) -> Result<Option<RegexMatch>, RegexMatchError> {
+            let mut groups: Vec<Option<Range<usize>>> = Vec::new();
+            if !self.push_captures(subject, start, match_flags, &mut groups, |s, e| s..e)? {
+                return Ok(None);
             }
             let range = groups.first().and_then(Clone::clone).unwrap_or(0..0);
             Ok(Some(RegexMatch { range, groups }))

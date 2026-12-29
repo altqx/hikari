@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use hikari_document::DraftProblem;
 use hikari_editor_core::{
     EditorProblem, LAYER_RANGE, LineEditorState, MARGIN_RANGE, MapRefusal, MarginSlot,
@@ -133,24 +135,7 @@ impl MaskedTimeFieldState {
 
     pub fn backspace(&mut self) -> bool {
         if self.form == TimeFieldForm::Number {
-            let mut units = to_utf16(&self.text);
-            let a = self.sel_start.min(self.sel_end).min(units.len());
-            let b = self.sel_start.max(self.sel_end).min(units.len());
-            if a != b {
-                units.drain(a..b);
-                self.text = to_utf8(&units);
-                self.sel_start = a;
-                self.sel_end = a;
-                return true;
-            }
-            if a == 0 {
-                return false;
-            }
-            units.remove(a - 1);
-            self.text = to_utf8(&units);
-            self.sel_start = a - 1;
-            self.sel_end = a - 1;
-            return true;
+            return self.remove_from_number(|caret| caret.saturating_sub(1)..caret);
         }
         let edit = backspace_time_field(&self.state());
         self.text = to_utf8(&edit.state.text);
@@ -160,23 +145,20 @@ impl MaskedTimeFieldState {
     }
 
     pub fn delete_key(&mut self) -> bool {
-        if self.form != TimeFieldForm::Number {
-            return false;
-        }
+        self.form == TimeFieldForm::Number && self.remove_from_number(|caret| caret..caret + 1)
+    }
+
+    fn remove_from_number(&mut self, unit_at: impl FnOnce(usize) -> Range<usize>) -> bool {
         let mut units = to_utf16(&self.text);
         let a = self.sel_start.min(self.sel_end).min(units.len());
         let b = self.sel_start.max(self.sel_end).min(units.len());
-        if a != b {
-            units.drain(a..b);
-            self.text = to_utf8(&units);
-            self.sel_start = a;
-            self.sel_end = a;
-            return true;
-        }
-        if a >= units.len() {
+        let removed = if a == b { unit_at(a) } else { a..b };
+        if removed.is_empty() || removed.end > units.len() {
             return false;
         }
-        units.remove(a);
+        self.sel_start = removed.start;
+        self.sel_end = removed.start;
+        units.drain(removed);
         self.text = to_utf8(&units);
         true
     }
@@ -696,6 +678,16 @@ impl EditorFocusField {
             Self::Start => Some(TimeFieldRole::Start),
             Self::End => Some(TimeFieldRole::End),
             Self::Duration => Some(TimeFieldRole::Duration),
+            _ => None,
+        }
+    }
+
+    pub fn number_role(self) -> Option<usize> {
+        match self {
+            Self::Layer => Some(0),
+            Self::MarginLeft => Some(1),
+            Self::MarginRight => Some(2),
+            Self::MarginVertical => Some(3),
             _ => None,
         }
     }

@@ -14,8 +14,9 @@ use hikari_subtitle::{Line, LineFields, LineId};
 use serde_json::{Map, Value, json};
 
 use crate::host::ApiHost;
+use crate::media_ops::no_line;
 use crate::nodes::problems_json;
-use crate::operations::resolve_document;
+use crate::operations::{finish_edit, resolve_document, target};
 use crate::registry::{Api, ApiError, ApiResult, Caller, errors, fail, fail_with};
 use crate::write_ops::{column_text, locked_lines_error};
 
@@ -67,10 +68,7 @@ fn end_of(text: &str) -> Option<GraphEnd> {
     if node.is_empty() || port.is_empty() {
         return None;
     }
-    Some(GraphEnd {
-        node: node.to_owned(),
-        port: port.to_owned(),
-    })
+    Some(GraphEnd::new(node, port))
 }
 
 fn wire_refusal_text(refused: &RefusedWire) -> String {
@@ -114,13 +112,8 @@ fn add_step(graph: &mut NodeGraph, step: &Value, added: &mut Vec<Value>) -> Resu
         .unwrap_or_else(|| Value::Object(Map::new()));
     added.push(Value::String(id.clone()));
     graph.nodes.push(GraphNode {
-        id,
-        node_type: node_type.to_owned(),
         fields,
-        at: None,
-        collapsed: false,
-        bypass: false,
-        shown: Vec::new(),
+        ..GraphNode::new(id, node_type)
     });
     Ok(())
 }
@@ -268,6 +261,21 @@ pub(crate) fn refusal_error(refusal: CommandRefusal, session: &DocumentSession) 
     }
 }
 
+pub(crate) fn refusal_naming_line(
+    refusal: CommandRefusal,
+    session: &DocumentSession,
+    touches: &BTreeSet<LineId>,
+) -> ApiResult {
+    if refusal == CommandRefusal::UnknownLine
+        && let Some(&line) = touches
+            .iter()
+            .find(|&&line| session.document().line(line).is_none())
+    {
+        return Err(no_line(line));
+    }
+    refusal_error(refusal, session)
+}
+
 pub(crate) fn check_writable(
     host: &ApiHost<'_>,
     caller: &Caller,
@@ -303,17 +311,7 @@ pub(crate) fn check_writable(
 }
 
 pub(crate) fn op_effects_graphs(host: &ApiHost<'_>, caller: &Caller, params: &Value) -> ApiResult {
-    let Some(docs) = host.documents.as_deref() else {
-        return fail(errors::UNAVAILABLE, "No documents are available.");
-    };
-    let id = resolve_document(docs, caller, params)?;
-    let Some(session) = docs.session(id) else {
-        return fail_with(
-            errors::NOT_FOUND,
-            format!("No open Document has id {}.", id.0),
-            json!({ "document": id.0 }),
-        );
-    };
+    let (id, session) = target(host, caller, params)?;
     let graphs: Vec<Value> = document_graphs(session.document())
         .into_iter()
         .map(|g| {
@@ -337,17 +335,7 @@ pub(crate) fn op_effects_graphs(host: &ApiHost<'_>, caller: &Caller, params: &Va
 }
 
 pub(crate) fn op_effects_graph(host: &ApiHost<'_>, caller: &Caller, params: &Value) -> ApiResult {
-    let Some(docs) = host.documents.as_deref() else {
-        return fail(errors::UNAVAILABLE, "No documents are available.");
-    };
-    let id = resolve_document(docs, caller, params)?;
-    let Some(session) = docs.session(id) else {
-        return fail_with(
-            errors::NOT_FOUND,
-            format!("No open Document has id {}.", id.0),
-            json!({ "document": id.0 }),
-        );
-    };
+    let (_, session) = target(host, caller, params)?;
     let line = params["line"].as_u64().unwrap_or(0);
     let Some(g) = graph_at_line(session.document(), line) else {
         return no_graph(line);
@@ -402,17 +390,7 @@ pub(crate) fn op_effects_preview(host: &ApiHost<'_>, caller: &Caller, params: &V
     let Some(effects) = host.effects else {
         return no_effects();
     };
-    let Some(docs) = host.documents.as_deref() else {
-        return fail(errors::UNAVAILABLE, "No documents are available.");
-    };
-    let id = resolve_document(docs, caller, params)?;
-    let Some(session) = docs.session(id) else {
-        return fail_with(
-            errors::NOT_FOUND,
-            format!("No open Document has id {}.", id.0),
-            json!({ "document": id.0 }),
-        );
-    };
+    let (_, session) = target(host, caller, params)?;
     let document = session.document();
     let mut graph_at = None;
     let mut name = "preview".to_owned();
@@ -560,26 +538,7 @@ pub(crate) fn op_effects_save(
         }
     };
 
-    if let (Some(before_doc), Some(review), Some(docs)) = (
-        before,
-        host.review.as_deref_mut(),
-        host.documents.as_deref(),
-    ) && let Some(session) = docs.session(id)
-    {
-        review.record_document_edit(
-            id,
-            &caller.id,
-            &caller.label,
-            step_name,
-            &before_doc,
-            previous,
-            session,
-        );
-    }
-    if let Some(docs) = host.documents.as_deref_mut() {
-        docs.committed(id);
-    }
-    api.document_changed(host, id);
+    finish_edit(api, host, caller, id, step_name, before, previous);
 
     let mut out = graph_result(&graph);
     out.insert("line".to_owned(), Value::from(line_id));
@@ -603,16 +562,7 @@ pub(crate) fn op_effects_apply(
         let Some(effects) = host.effects else {
             return no_effects();
         };
-        let Some(docs) = host.documents.as_deref() else {
-            return fail(errors::UNAVAILABLE, "No documents are available.");
-        };
-        let Some(session) = docs.session(id) else {
-            return fail_with(
-                errors::NOT_FOUND,
-                format!("No open Document has id {}.", id.0),
-                json!({ "document": id.0 }),
-            );
-        };
+        let (_, session) = target(host, caller, params)?;
         let document = session.document();
         let Some(g) = graph_at_line(document, line) else {
             return no_graph(line);
@@ -682,26 +632,7 @@ pub(crate) fn op_effects_apply(
     };
 
     if changed {
-        if let (Some(before_doc), Some(review), Some(docs)) = (
-            before,
-            host.review.as_deref_mut(),
-            host.documents.as_deref(),
-        ) && let Some(session) = docs.session(id)
-        {
-            review.record_document_edit(
-                id,
-                &caller.id,
-                &caller.label,
-                "Apply node effect",
-                &before_doc,
-                previous,
-                session,
-            );
-        }
-        if let Some(docs) = host.documents.as_deref_mut() {
-            docs.committed(id);
-        }
-        api.document_changed(host, id);
+        finish_edit(api, host, caller, id, "Apply node effect", before, previous);
     }
 
     Ok(json!({

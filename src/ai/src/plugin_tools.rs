@@ -48,13 +48,7 @@ pub fn plugin_tool_name(plugin: &str, command: &str) -> String {
         digest[0], digest[1], digest[2], digest[3]
     );
     let mut name = format!("p_{hex_prefix}_{}", command.replace('-', "_"));
-    if name.len() > PLUGIN_TOOL_NAME_LIMIT {
-        let mut cut = PLUGIN_TOOL_NAME_LIMIT;
-        while cut > 0 && !name.is_char_boundary(cut) {
-            cut -= 1;
-        }
-        name.truncate(cut);
-    }
+    name.truncate(name.floor_char_boundary(PLUGIN_TOOL_NAME_LIMIT));
     name
 }
 
@@ -177,7 +171,7 @@ impl PluginTools {
             PLUGIN_TOOL_OPERATION,
             &gated,
             request,
-            Box::new(move |admitted| tools.run(tool, arguments, admitted)),
+            Box::new(move |admitted, _| tools.run(tool, arguments, admitted)),
         );
     }
 

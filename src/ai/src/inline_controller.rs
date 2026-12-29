@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use hikari_document::{LineId, SharedLine, SubtitleDocument};
 use hikari_line_measures::{MeasureOptions, legacy_cps, measure_line};
@@ -563,31 +563,20 @@ impl InlineAiController {
         ctrl
     }
 
+    fn inner(&self) -> MutexGuard<'_, ControllerState> {
+        self.state.lock().expect("inline state")
+    }
+
     pub fn on_changed(&self, cb: Arc<dyn Fn() + Send + Sync>) {
-        self.state
-            .lock()
-            .expect("inline state")
-            .callbacks
-            .on_changed
-            .push(cb);
+        self.inner().callbacks.on_changed.push(cb);
     }
 
     pub fn on_run_changed(&self, cb: Arc<dyn Fn() + Send + Sync>) {
-        self.state
-            .lock()
-            .expect("inline state")
-            .callbacks
-            .on_run_changed
-            .push(cb);
+        self.inner().callbacks.on_run_changed.push(cb);
     }
 
     pub fn on_synonyms_changed(&self, cb: Arc<dyn Fn() + Send + Sync>) {
-        self.state
-            .lock()
-            .expect("inline state")
-            .callbacks
-            .on_synonyms_changed
-            .push(cb);
+        self.inner().callbacks.on_synonyms_changed.push(cb);
     }
 
     pub fn notify_setting_changed(&self, id: &str) {
@@ -663,11 +652,11 @@ impl InlineAiController {
     }
 
     pub fn last(&self) -> Option<InlineAsk> {
-        self.state.lock().expect("inline state").last_ask.clone()
+        self.inner().last_ask.clone()
     }
 
     pub fn max_cps(&self) -> i32 {
-        self.state.lock().expect("inline state").max_cps
+        self.inner().max_cps
     }
 
     pub fn mode(&self) -> String {
@@ -774,7 +763,7 @@ impl InlineAiController {
             return false;
         }
         {
-            let st = self.state.lock().expect("inline state");
+            let st = self.inner();
             if let Some(run) = &st.run
                 && run.engine.as_ref().is_some_and(ActiveEngine::running)
             {
@@ -796,7 +785,7 @@ impl InlineAiController {
 
     pub fn stop(&self) {
         let engine = {
-            let st = self.state.lock().expect("inline state");
+            let st = self.inner();
             st.run
                 .as_ref()
                 .and_then(|r| r.engine.as_ref().map(ActiveEngine::clone_handle))
@@ -808,7 +797,7 @@ impl InlineAiController {
 
     pub fn apply(&self, keys: &[u64]) -> bool {
         {
-            let st = self.state.lock().expect("inline state");
+            let st = self.inner();
             let Some(run) = &st.run else {
                 return false;
             };
@@ -829,7 +818,7 @@ impl InlineAiController {
     }
 
     fn close_results(&self) -> bool {
-        let mut st = self.state.lock().expect("inline state");
+        let mut st = self.inner();
         let Some(run) = &mut st.run else {
             return false;
         };
@@ -848,7 +837,7 @@ impl InlineAiController {
 
     /// Whether `doc_id`'s Lines still matter to the last run or to the synonyms being asked for.
     pub fn follows(&self, doc_id: u64) -> bool {
-        let st = self.state.lock().expect("inline state");
+        let st = self.inner();
         st.run.as_ref().is_some_and(|run| run.document == doc_id)
             || st.synonyms.as_ref().is_some_and(|s| s.doc_id == doc_id)
     }
@@ -863,7 +852,7 @@ impl InlineAiController {
         let edited: HashSet<LineId> = edited.iter().copied().collect();
         let failed: HashSet<LineId> = failed.iter().copied().collect();
         {
-            let mut st = self.state.lock().expect("inline state");
+            let mut st = self.inner();
             let Some(run) = st.run.as_mut().filter(|run| run.document == doc_id) else {
                 return;
             };
@@ -884,7 +873,7 @@ impl InlineAiController {
 
     pub fn retry(&self) -> bool {
         let retry_info = {
-            let st = self.state.lock().expect("inline state");
+            let st = self.inner();
             let Some(run) = &st.run else {
                 return false;
             };
@@ -942,7 +931,7 @@ impl InlineAiController {
 
     pub fn dismiss(&self) {
         {
-            let mut st = self.state.lock().expect("inline state");
+            let mut st = self.inner();
             let Some(run) = &mut st.run else {
                 return;
             };
@@ -956,7 +945,7 @@ impl InlineAiController {
 
     pub fn show(&self, key: u64) {
         let target = {
-            let st = self.state.lock().expect("inline state");
+            let st = self.inner();
             st.run.as_ref().and_then(|run| {
                 run.index_by_key
                     .get(&key)
@@ -971,7 +960,7 @@ impl InlineAiController {
     pub fn refreshed(&self) {
         self.update_max_cps();
         let edited = {
-            let mut st = self.state.lock().expect("inline state");
+            let mut st = self.inner();
             let Some(run) = &mut st.run else {
                 return;
             };
@@ -985,7 +974,7 @@ impl InlineAiController {
     }
 
     pub fn progress(&self) -> InlineProgress {
-        let st = self.state.lock().expect("inline state");
+        let st = self.inner();
         let Some(run) = &st.run else {
             return InlineProgress::default();
         };
@@ -1029,7 +1018,7 @@ impl InlineAiController {
     }
 
     pub fn results(&self) -> Vec<InlineResultRow> {
-        let st = self.state.lock().expect("inline state");
+        let st = self.inner();
         let Some(run) = &st.run else {
             return Vec::new();
         };
@@ -1064,7 +1053,7 @@ impl InlineAiController {
     }
 
     pub fn notice(&self) -> InlineNotice {
-        let st = self.state.lock().expect("inline state");
+        let st = self.inner();
         let Some(run) = &st.run else {
             return InlineNotice::default();
         };
@@ -1166,7 +1155,7 @@ impl InlineAiController {
         let word = stored[bytes.0..bytes.1].to_owned();
         let cap = self.host.daily_cap();
         if cap > 0.0 && self.host.spent_today() >= cap {
-            let mut st = self.state.lock().expect("inline state");
+            let mut st = self.inner();
             let id = st.next_synonym_id;
             st.next_synonym_id += 1;
             st.synonyms = Some(ActiveSynonyms {
@@ -1197,7 +1186,7 @@ impl InlineAiController {
         let prepared = prepare_synonyms(line, &neighbours_of(&all_lines, row, context), bytes);
         let project = self.host.project_folder(doc_id);
         let syn_id = {
-            let mut st = self.state.lock().expect("inline state");
+            let mut st = self.inner();
             let id = st.next_synonym_id;
             st.next_synonym_id += 1;
             st.synonyms = Some(ActiveSynonyms {
@@ -1268,7 +1257,7 @@ impl InlineAiController {
         });
         let stream = requests.complete(Role::Chat, inline_request(&prepared), sink, &project);
         {
-            let mut st = self.state.lock().expect("inline state");
+            let mut st = self.inner();
             if let Some(syn) = st.synonyms.as_mut()
                 && syn.id == syn_id
                 && syn.state == "finding"
@@ -1281,7 +1270,7 @@ impl InlineAiController {
     }
 
     pub fn synonyms(&self) -> Option<SynonymsState> {
-        let st = self.state.lock().expect("inline state");
+        let st = self.inner();
         st.synonyms.as_ref().map(|s| SynonymsState {
             state: s.state.clone(),
             word: s.word.clone(),
@@ -1292,7 +1281,7 @@ impl InlineAiController {
 
     pub fn use_synonym(&self, word: &str) -> bool {
         let asked = {
-            let mut st = self.state.lock().expect("inline state");
+            let mut st = self.inner();
             let Some(syn) = st.synonyms.as_ref() else {
                 return false;
             };
@@ -1337,7 +1326,7 @@ impl InlineAiController {
 
     pub fn cancel_synonyms(&self) {
         let stream = {
-            let mut st = self.state.lock().expect("inline state");
+            let mut st = self.inner();
             let Some(asked) = st.synonyms.take() else {
                 return;
             };
@@ -1384,7 +1373,7 @@ impl InlineAiController {
 
     fn update_max_cps(&self) {
         let cps = read_max_cps(&self.settings);
-        self.state.lock().expect("inline state").max_cps = cps;
+        self.inner().max_cps = cps;
     }
 
     fn ask_of(&self, ask_in: &InlineAsk) -> Option<(Ask, String, Role)> {
@@ -1703,7 +1692,7 @@ impl InlineAiController {
         };
 
         {
-            let mut st = self.state.lock().expect("inline state");
+            let mut st = self.inner();
             st.last_ask = Some(last_ask);
             st.run = Some(run);
         }
@@ -1859,39 +1848,21 @@ impl InlineAiController {
     }
 
     fn emit_changed(&self) {
-        let cbs = self
-            .state
-            .lock()
-            .expect("inline state")
-            .callbacks
-            .on_changed
-            .clone();
+        let cbs = self.inner().callbacks.on_changed.clone();
         for cb in cbs {
             cb();
         }
     }
 
     fn emit_run_changed(&self) {
-        let cbs = self
-            .state
-            .lock()
-            .expect("inline state")
-            .callbacks
-            .on_run_changed
-            .clone();
+        let cbs = self.inner().callbacks.on_run_changed.clone();
         for cb in cbs {
             cb();
         }
     }
 
     fn emit_synonyms_changed(&self) {
-        let cbs = self
-            .state
-            .lock()
-            .expect("inline state")
-            .callbacks
-            .on_synonyms_changed
-            .clone();
+        let cbs = self.inner().callbacks.on_synonyms_changed.clone();
         for cb in cbs {
             cb();
         }

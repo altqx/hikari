@@ -133,6 +133,7 @@ pub struct SessionAdmission {
 }
 
 pub type SessionAdmit = Box<dyn FnOnce(Result<SessionAdmission, ApiError>) + Send + 'static>;
+pub type SessionAdmitted = Box<dyn FnOnce(Arc<SidecarRequest>, SessionAdmission) + Send + 'static>;
 pub type SessionWithdraw = Box<dyn FnOnce(Box<dyn FnOnce() + Send + 'static>) + Send + 'static>;
 pub type SessionGate =
     Arc<dyn Fn(&str, &str, &Value, SessionAdmit, SessionWithdraw) + Send + Sync + 'static>;
@@ -304,20 +305,14 @@ impl SidecarRequest {
     }
 
     pub fn respond(&self, result: Value) {
-        {
-            let mut guard = self.inner.lock().expect("request mutex");
-            if guard.answered {
-                return;
-            }
-            guard.answered = true;
-            guard.cancel = None;
-        }
-        if let Some(host) = self.host.upgrade() {
-            host.answer_incoming(&self.id, self.generation, json!({ "result": result }));
-        }
+        self.answer(json!({ "result": result }));
     }
 
     pub fn fail(&self, code: i32, message: impl Into<String>, data: Value) {
+        self.answer(error_body(code, message.into(), data));
+    }
+
+    fn answer(&self, body: Value) {
         {
             let mut guard = self.inner.lock().expect("request mutex");
             if guard.answered {
@@ -327,11 +322,7 @@ impl SidecarRequest {
             guard.cancel = None;
         }
         if let Some(host) = self.host.upgrade() {
-            host.answer_incoming(
-                &self.id,
-                self.generation,
-                error_body(code, message.into(), data),
-            );
+            host.answer_incoming(&self.id, self.generation, body);
         }
     }
 
@@ -584,7 +575,7 @@ impl WeakSidecarHost {
         operation: &str,
         params: &Value,
         request: Arc<SidecarRequest>,
-        admitted: Box<dyn FnOnce(Arc<SidecarRequest>) + Send + 'static>,
+        admitted: SessionAdmitted,
     ) {
         if let Some(core) = self.core.upgrade() {
             core.gate_session(session, operation, params, request, admitted);
@@ -1465,8 +1456,7 @@ impl HostCore {
         let call_params = params.get("params").cloned().unwrap_or(Value::Null);
 
         if let Some(session_val) = params.get("session") {
-            let session_gate = self.state.lock().expect("host mutex").session_gate.clone();
-            let (Some(session), Some(gate)) = (session_val.as_str(), session_gate) else {
+            let Some(session) = session_val.as_str() else {
                 fail_api(
                     &request,
                     ApiError::new(api_errors::UNAVAILABLE, "No agent thread takes this call"),
@@ -1474,50 +1464,25 @@ impl HostCore {
                 return;
             };
             request.set_session(session);
-            let withdrawn = Arc::new(AtomicBool::new(false));
-            let withdrawn_admit = Arc::clone(&withdrawn);
-            let req_admit = Arc::clone(&request);
             let op_name = operation.clone();
             let op_params = call_params.clone();
-            let admit: SessionAdmit = Box::new(move |admitted| {
-                if withdrawn_admit.load(Ordering::SeqCst) || !req_admit.open() {
-                    return;
-                }
-                match admitted {
-                    Err(err) => fail_api(&req_admit, err),
-                    Ok(adm) => {
-                        let ran = adm.ran;
-                        let op_params = adm.params.unwrap_or(op_params);
-                        let req_waits = Arc::clone(&req_admit);
-                        let done = Box::new(move |res| {
-                            if let Some(ran) = ran {
-                                ran(&res);
-                            }
-                            match res {
-                                Ok(val) => req_admit.respond(val),
-                                Err(err) => fail_api(&req_admit, err),
-                            }
-                        });
-                        submit_for(&req_waits, &*hikari, &adm.caller, &op_name, op_params, done);
+            let admitted: SessionAdmitted = Box::new(move |request, admission| {
+                let ran = admission.ran;
+                let op_params = admission.params.unwrap_or(op_params);
+                let answered = Arc::clone(&request);
+                let done = Box::new(move |res| {
+                    if let Some(ran) = ran {
+                        ran(&res);
                     }
-                }
+                    match res {
+                        Ok(val) => answered.respond(val),
+                        Err(err) => fail_api(&answered, err),
+                    }
+                });
+                let caller = &admission.caller;
+                submit_for(&request, &*hikari, caller, &op_name, op_params, done);
             });
-            let req_withdraw = Arc::downgrade(&request);
-            let withdraw: SessionWithdraw = Box::new(move |then| {
-                if let Some(held) = req_withdraw.upgrade() {
-                    let req_inner = Arc::downgrade(&held);
-                    held.on_cancel(move || {
-                        withdrawn.store(true, Ordering::SeqCst);
-                        then();
-                        if let Some(open) = req_inner.upgrade()
-                            && open.open()
-                        {
-                            open.fail(rpc::REQUEST_CANCELLED, "cancelled", Value::Null);
-                        }
-                    });
-                }
-            });
-            gate(session, &operation, &call_params, admit, withdraw);
+            self.gate_session(session, &operation, &call_params, request, admitted);
             return;
         }
 
@@ -1569,7 +1534,7 @@ impl HostCore {
         operation: &str,
         params: &Value,
         request: Arc<SidecarRequest>,
-        admitted: Box<dyn FnOnce(Arc<SidecarRequest>) + Send + 'static>,
+        admitted: SessionAdmitted,
     ) {
         let gate = self.state.lock().expect("host mutex").session_gate.clone();
         let Some(gate) = gate else {
@@ -1587,7 +1552,7 @@ impl HostCore {
                 return;
             }
             match result {
-                Ok(_) => admitted(req_admit),
+                Ok(admission) => admitted(req_admit, admission),
                 Err(err) => fail_api(&req_admit, err),
             }
         });

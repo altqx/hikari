@@ -7,9 +7,7 @@ use hikari_i18n::FluentArgs;
 use hikari_panel_video::VideoFrameSource;
 use hikari_seams::Timecodes as SeamsTimecodes;
 use hikari_settings::ids;
-use hikari_shell::{
-    CommandError, FileDialogRole, FileFilter, SaveFileRequest, ToastLevel, picker_folder,
-};
+use hikari_shell::{CommandError, FileDialogRole, FileFilter, SaveFileRequest, ToastLevel};
 use hikari_tools::{
     AegisubFrameTimes, Timecodes, TimecodesError, TimecodesFormat, TimecodesProblem,
     parse_timecodes, timecodes_text,
@@ -19,8 +17,8 @@ use serde_json::{Value, json};
 
 use super::recent::{forget_recent, native_separators, remember_recent};
 use super::{
-    current_video_path, first_recent, folder_of, pick_file_from, pick_save_file, post_error_notice,
-    post_notice, settings_list, translate, translate_args,
+    current_video_path, file_arg, first_recent, folder_of, pick_file_from, pick_save_file,
+    post_error_notice, post_notice, translate, translate_args,
 };
 use crate::media_tabs::{document_for_media, media_path, shown_media, update_shown_media};
 use crate::tab_media::{MediaFile, TabMedia, tab_media, update_tab_media};
@@ -65,13 +63,6 @@ fn timecodes_dialog_folder(cx: &App) -> Option<PathBuf> {
         .filter(|path| !is_dummy_video(&path.to_string_lossy()))
         .or_else(|| first_recent(ids::RECENT_TIMECODES, cx))?;
     folder_of(&from)
-}
-
-fn timecodes_picker_start(cx: &App) -> Option<PathBuf> {
-    timecodes_dialog_folder(cx).or_else(|| {
-        settings_list(ids::WORKSPACE_PICKER_FOLDERS, cx)
-            .and_then(|rows| picker_folder(&rows, FileDialogRole::Timecodes.key()))
-    })
 }
 
 fn problem_ftl(problem: TimecodesProblem) -> &'static str {
@@ -252,15 +243,11 @@ pub(super) fn open_timecodes_command(
     _: Option<&mut Window>,
     cx: &mut App,
 ) -> Result<Value, CommandError> {
-    if let Some(file) = args
-        .get("file")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-    {
+    if let Some(file) = file_arg(args) {
         let opened = open_timecodes_path(Path::new(file), cx);
         return Ok(json!({ "opened": opened }));
     }
-    let start = timecodes_picker_start(cx);
+    let start = timecodes_dialog_folder(cx);
     pick_file_from(
         FileDialogRole::Timecodes,
         OPEN_TITLE_FTL,
@@ -308,15 +295,11 @@ pub(super) fn save_timecodes_command(
     _: Option<&mut Window>,
     cx: &mut App,
 ) -> Result<Value, CommandError> {
-    if let Some(file) = args
-        .get("file")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-    {
+    if let Some(file) = file_arg(args) {
         let saved = save_timecodes_to(Path::new(file), cx);
         return Ok(json!({ "saved": saved }));
     }
-    let start = timecodes_picker_start(cx);
+    let start = timecodes_dialog_folder(cx);
     pick_save_file(
         SaveFileRequest {
             role: FileDialogRole::Timecodes,

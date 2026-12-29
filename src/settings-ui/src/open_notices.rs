@@ -1,8 +1,8 @@
 use gpui::App;
-use hikari_i18n::{FluentArgs, I18n};
+use hikari_i18n::FluentArgs;
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    I18nHandle, LogNoticeRequest, LogSeverity, SettingsHandle, log_line, post_notice,
+    LogNoticeRequest, LogSeverity, SettingsHandle, log_line, post_notice, with_i18n,
 };
 use hikari_tools::style_manager::{StyleCatalogs, Tier};
 
@@ -67,11 +67,8 @@ fn text(id: &str, cx: &App) -> String {
     format(id, &FluentArgs::new(), cx)
 }
 
-fn format(id: &str, args: &FluentArgs, cx: &App) -> String {
-    match cx.try_global::<I18nHandle>() {
-        Some(i18n) => i18n.0.read(cx).format(id, args),
-        None => I18n::bundled().format(id, args),
-    }
+pub(crate) fn format(id: &str, args: &FluentArgs, cx: &App) -> String {
+    with_i18n(cx, |i18n| i18n.format(id, args))
 }
 
 #[cfg(test)]

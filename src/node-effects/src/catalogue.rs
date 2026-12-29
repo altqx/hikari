@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use hikari_seams::{BlockedNodePlugin, NodePluginDescriptor, NodePluginPort, NodePluginProvider};
 use serde_json::{Map, Value, json};
 
+use crate::build::MOVE_UNIT_FIELDS;
 use crate::math_ops;
 use crate::tags::{node_tag_default_value, node_tag_names};
 
@@ -464,32 +465,14 @@ fn field(name: &str, kind: FieldKind, fallback: Value, summary: &str) -> FieldSp
 
 fn choice(name: &str, choices: &[&str], summary: &str, fallback: Option<&str>) -> FieldSpec {
     let default_val = fallback.unwrap_or_else(|| choices.first().copied().unwrap_or(""));
-    FieldSpec {
-        name: name.to_owned(),
-        kind: FieldKind::Choice,
-        fallback: json!(default_val),
-        summary: summary.to_owned(),
-        choices: choices.iter().map(|s| (*s).to_owned()).collect(),
-        choices_meta: Vec::new(),
-        minimum: None,
-        maximum: None,
-        unit: String::new(),
-        shown_when: None,
-    }
+    let choices = choices.iter().map(|s| (*s).to_owned()).collect();
+    choice_owned(name, choices, summary, default_val)
 }
 
 fn choice_owned(name: &str, choices: Vec<String>, summary: &str, fallback: &str) -> FieldSpec {
     FieldSpec {
-        name: name.to_owned(),
-        kind: FieldKind::Choice,
-        fallback: json!(fallback),
-        summary: summary.to_owned(),
         choices,
-        choices_meta: Vec::new(),
-        minimum: None,
-        maximum: None,
-        unit: String::new(),
-        shown_when: None,
+        ..field(name, FieldKind::Choice, json!(fallback), summary)
     }
 }
 
@@ -1384,53 +1367,10 @@ fn make_catalogue() -> Vec<NodeSpec> {
             "units",
             "What the karaoke templater's $variables give for the current unit and its Line, rounded as the templater rounds them. Times of a syllable are from its Line's start. line_alignment is the Line's first \\an, or its Style's alignment.",
             vec![],
-            vec![
-                port("text", Text),
-                port("i", Number),
-                port("n", Number),
-                port("start", Time),
-                port("end", Time),
-                port("duration", Time),
-                port("kdur", Number),
-                port("mid", Time),
-                port("left", Number),
-                port("center", Number),
-                port("right", Number),
-                port("width", Number),
-                port("top", Number),
-                port("middle", Number),
-                port("bottom", Number),
-                port("height", Number),
-                port("x", Number),
-                port("y", Number),
-                port("position", Point),
-                port("layer", Number),
-                port("line_index", Number),
-                port("line_start", Time),
-                port("line_end", Time),
-                port("line_duration", Time),
-                port("line_left", Number),
-                port("line_center", Number),
-                port("line_right", Number),
-                port("line_width", Number),
-                port("line_top", Number),
-                port("line_middle", Number),
-                port("line_bottom", Number),
-                port("line_height", Number),
-                port("style_fontsize", Number),
-                port("style_scale_x", Number),
-                port("style_scale_y", Number),
-                port("style_spacing", Number),
-                port("style_angle", Number),
-                port("style_outline", Number),
-                port("style_shadow", Number),
-                port("style_alignment", Number),
-                port("style_primary", Colour),
-                port("style_secondary", Colour),
-                port("style_outline_colour", Colour),
-                port("style_back", Colour),
-                port("line_alignment", Number),
-            ],
+            MOVE_UNIT_FIELDS
+                .iter()
+                .map(|&(name, port_type)| port(name, port_type))
+                .collect(),
             vec![],
             false,
         ),

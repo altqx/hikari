@@ -3,16 +3,17 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, DispatchPhase, Div, ElementId, Entity, FontWeight, Hsla,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, ScrollDelta,
-    ScrollEvent, SharedString, Size, Stateful, TextRun, WeakEntity, Window, anchored, canvas,
-    deferred, div, point, prelude::*, px, size, svg,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, ScrollEvent,
+    SharedString, Size, Stateful, TextRun, WeakEntity, Window, anchored, canvas, deferred, div,
+    point, prelude::*, px, size, svg,
 };
 use hikari_a11y::ControlA11yExt as _;
 use hikari_editor_core::{
     EditorTextRole, MarginSlot, STATUS_CHOICES, TimeFieldRole, status_message,
 };
 use hikari_shell::controls::{
-    ComboPopupList, ControlColours, focus_outline, forget_tab_focus, tab_focused, with_tooltip,
+    ComboPopupList, ControlColours, darker, focus_outline, forget_tab_focus, tab_focused,
+    with_tooltip,
 };
 use hikari_shell::{
     HotkeyWindow, KeymapHandle, LocaleDirectionExt as _, PANEL_CONTENT_PADDING, TypeRole, UiFont,
@@ -34,7 +35,8 @@ use crate::fields::{
     DraggedField, EditorFocusField, INSPECTOR_CHROME_X, InspectorHeights, InspectorSlot,
     InspectorStep, alignment_icon_role,
 };
-use crate::tag_popup::LINES_PER_NOTCH;
+use crate::tag_buttons::tag_button_accessible_name;
+use crate::tag_popup::wheel_notches;
 
 pub(super) const COLUMN_MARGIN_X: f32 = PANEL_CONTENT_PADDING;
 const STRIP_SPACING: f32 = 2.0;
@@ -256,19 +258,14 @@ fn rule(theme: &ResolvedTheme) -> impl IntoElement + use<> {
             div()
                 .w(px(1.0))
                 .h_full()
-                .bg(colour_to_rgba(scale(panel, 1.0 / 1.1))),
+                .bg(colour_to_rgba(darker(panel, 1.1))),
         )
         .child(
             div()
                 .w(px(1.0))
                 .h_full()
-                .bg(colour_to_rgba(scale(panel, 1.1))),
+                .bg(colour_to_rgba(darker(panel, 1.0 / 1.1))),
         )
-}
-
-fn scale(c: Colour, factor: f32) -> Colour {
-    let channel = |v: u8| (f32::from(v) * factor).round().clamp(0.0, 255.0) as u8;
-    Colour::from_rgba(channel(c.r()), channel(c.g()), channel(c.b()), c.a())
 }
 
 fn small_size(cx: &App) -> f32 {
@@ -339,7 +336,7 @@ const TEXT_FIELD_PADDING_Y: f32 = 3.0;
 
 pub(super) fn inspector_heights(cx: &App) -> InspectorHeights {
     let font = UiFont::current(cx);
-    let small_text = f32::from(font.field_text_height(TypeRole::SMALL, cx));
+    let small_text = f32::from(font.text_line_height(font.role_size(TypeRole::SMALL), cx));
     let body_text = f32::from(font.line_height);
     InspectorHeights {
         text_field: ThemeMetrics::CONTROL_HEIGHT.max(small_text + 2.0 * TEXT_FIELD_PADDING_Y),
@@ -646,7 +643,8 @@ impl EditorPanel {
         };
         let size = f32::from(window.text_style().font_size.to_pixels(window.rem_size()));
         let content = if button.icon.is_empty() {
-            text_width(window, tag_button_text(button), size, FontWeight::NORMAL)
+            let name = tag_button_accessible_name(button);
+            text_width(window, name, size, FontWeight::NORMAL)
         } else {
             16.0
         };
@@ -808,36 +806,5 @@ impl EditorPanel {
                         ),
                 ),
         )
-    }
-}
-
-fn wheel_notches(delta: ScrollDelta, rest: &mut f32) -> i32 {
-    *rest += match delta {
-        ScrollDelta::Lines(lines) => lines.y / LINES_PER_NOTCH * 120.0,
-        ScrollDelta::Pixels(pixels) => f32::from(pixels.y) * 3.0,
-    };
-    let notches = (*rest / 120.0).trunc();
-    *rest -= notches * 120.0;
-    notches as i32
-}
-
-fn tag_button_text(button: &hikari_editor_core::TagButton) -> &str {
-    if button.name.is_empty() {
-        &button.tag
-    } else {
-        &button.name
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn one_wheel_notch_is_one_step() {
-        let mut rest = 0.0;
-        let mut turn = |lines: f32| wheel_notches(ScrollDelta::Lines(point(0.0, lines)), &mut rest);
-        assert_eq!([turn(3.0), turn(-3.0), turn(6.0)], [1, -1, 2]);
-        assert_eq!([turn(1.5), turn(1.5)], [0, 1]);
     }
 }

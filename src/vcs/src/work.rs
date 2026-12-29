@@ -733,7 +733,7 @@ impl GitWork {
     }
 }
 
-fn is_safe_vcs_ref(r: &str) -> bool {
+pub fn is_safe_vcs_ref(r: &str) -> bool {
     !r.is_empty()
         && !r.starts_with('-')
         && !r.contains("..")

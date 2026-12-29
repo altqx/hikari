@@ -7,6 +7,8 @@ use hikari_vcs::{
     parse_git_version, parse_porcelain_v2_z,
 };
 
+use crate::guards_tests::Repo;
+
 pub struct TempDir {
     pub path: PathBuf,
 }
@@ -108,67 +110,55 @@ fn porcelain_v2_parses_branch_ordinary_rename_unmerged_untracked_ignored() {
 
 #[test]
 fn trusted_writes_stage_blob_commit_amend_undo_branch_switch_stash() {
-    let tmp = TempDir::new("writes");
-    let repo = tmp.path.join("repo");
-    fs::create_dir_all(&repo).unwrap();
-
-    let mut engine = crate::engine();
-    engine.set_trust(TrustMode::Trusted);
-    engine.init(&repo, "main").unwrap();
-    configure_repo_identity(&repo);
+    let Repo { root: repo, engine } = &Repo::new();
 
     fs::write(repo.join("ep01.ass"), "v1\n").unwrap();
-    engine.stage_files(&repo, &["ep01.ass"]).unwrap();
-    let c1 = engine.commit(&repo, "Initial", false).unwrap();
+    engine.stage_files(repo, &["ep01.ass"]).unwrap();
+    let c1 = engine.commit(repo, "Initial", false).unwrap();
     assert_eq!(c1.len(), 40);
 
     fs::write(repo.join("ep01.ass"), "v2 working tree\n").unwrap();
     let blob_oid = engine
-        .stage_blob(&repo, "ep01.ass", "100644", b"v2 staged\n")
+        .stage_blob(repo, "ep01.ass", "100644", b"v2 staged\n")
         .unwrap();
     assert_eq!(blob_oid.len(), 40);
-    let st = engine.status(&repo).unwrap();
+    let st = engine.status(repo).unwrap();
     assert_eq!(st.entries[0].index_status, 'M');
     assert_eq!(st.entries[0].worktree_status, 'M');
 
-    let c2 = engine.commit(&repo, "Second", false).unwrap();
+    let c2 = engine.commit(repo, "Second", false).unwrap();
     assert_ne!(c2, c1);
     let shown = engine
         .show(&repo.join("ep01.ass").to_string_lossy(), "HEAD")
         .unwrap();
     assert_eq!(shown.text, "v2 staged\n");
 
-    engine.commit(&repo, "Second amended", true).unwrap();
-    let log = engine.log(&repo, None, 5).unwrap();
+    engine.commit(repo, "Second amended", true).unwrap();
+    let log = engine.log(repo, None, 5).unwrap();
     assert_eq!(log[0].summary, "Second amended");
-    engine.undo_last_commit(&repo).unwrap();
-    let log_after_undo = engine.log(&repo, None, 5).unwrap();
+    engine.undo_last_commit(repo).unwrap();
+    let log_after_undo = engine.log(repo, None, 5).unwrap();
     assert_eq!(log_after_undo.len(), 1);
 
-    engine.unstage_files(&repo, &["ep01.ass"]).unwrap();
-    engine.stash_push(&repo, Some("wip"), false).unwrap();
-    let stashes = engine.stashes(&repo).unwrap();
+    engine.unstage_files(repo, &["ep01.ass"]).unwrap();
+    engine.stash_push(repo, Some("wip"), false).unwrap();
+    let stashes = engine.stashes(repo).unwrap();
     assert_eq!(stashes.len(), 1);
-    engine.create_branch(&repo, "feature", None).unwrap();
-    engine.switch_branch(&repo, "feature").unwrap();
+    engine.create_branch(repo, "feature", None).unwrap();
+    engine.switch_branch(repo, "feature").unwrap();
     assert_eq!(
-        engine.status(&repo).unwrap().branch.head.as_deref(),
+        engine.status(repo).unwrap().branch.head.as_deref(),
         Some("feature")
     );
-    engine.switch_branch(&repo, "main").unwrap();
-    engine.delete_branch(&repo, "feature", false).unwrap();
-    engine.stash_apply(&repo, 0, true).unwrap();
-    assert!(engine.stashes(&repo).unwrap().is_empty());
+    engine.switch_branch(repo, "main").unwrap();
+    engine.delete_branch(repo, "feature", false).unwrap();
+    engine.stash_apply(repo, 0, true).unwrap();
+    assert!(engine.stashes(repo).unwrap().is_empty());
 }
 
 #[test]
 fn a_name_that_looks_like_a_pattern_touches_only_its_own_file() {
-    let tmp = TempDir::new("pattern");
-    let repo = &tmp.path;
-    let mut engine = crate::engine();
-    engine.set_trust(TrustMode::Trusted);
-    engine.init(repo, "main").unwrap();
-    configure_repo_identity(repo);
+    let Repo { root: repo, engine } = &Repo::new();
     let names = ["[v2].ass", "v.ass"];
     let odd = &names[..1];
     let write_both = |text| {
@@ -216,12 +206,7 @@ fn a_name_that_looks_like_a_pattern_touches_only_its_own_file() {
 
 #[test]
 fn a_replacement_is_committed_without_what_else_is_staged() {
-    let tmp = TempDir::new("replacement");
-    let repo = tmp.path.as_path();
-    let mut engine = crate::engine();
-    engine.set_trust(TrustMode::Trusted);
-    engine.init(repo, "main").unwrap();
-    configure_repo_identity(repo);
+    let Repo { root: repo, engine } = &Repo::new();
     let changes_of = |rev: &str| {
         let mut git = crate::git_command();
         git.args(["show", "--no-renames", "--name-status", "--format=%s", rev]);
@@ -274,33 +259,22 @@ fn a_replacement_is_committed_without_what_else_is_staged() {
 
 #[test]
 fn untrusted_folder_refuses_writes_and_never_runs_hooks() {
-    let tmp = TempDir::new("untrusted");
-    let repo = tmp.path.join("repo");
-    fs::create_dir_all(&repo).unwrap();
-
-    let mut trusted = crate::engine();
-    trusted.set_trust(TrustMode::Trusted);
-    trusted.init(&repo, "main").unwrap();
-    configure_repo_identity(&repo);
-    fs::write(repo.join("a.ass"), "hello\n").unwrap();
-    trusted.stage_files(&repo, &["a.ass"]).unwrap();
-    trusted.commit(&repo, "init", false).unwrap();
+    let trusted = Repo::new();
+    trusted.commit_file("a.ass", "hello\n", "init");
+    let repo = trusted.root.as_path();
 
     let untrusted = crate::engine();
-    assert!(untrusted.status(&repo).is_ok());
+    assert!(untrusted.status(repo).is_ok());
     assert_eq!(
-        untrusted.commit(&repo, "nope", false).unwrap_err().problem,
+        untrusted.commit(repo, "nope", false).unwrap_err().problem,
         VcsProblem::Untrusted
     );
     assert_eq!(
-        untrusted
-            .stage_files(&repo, &["a.ass"])
-            .unwrap_err()
-            .problem,
+        untrusted.stage_files(repo, &["a.ass"]).unwrap_err().problem,
         VcsProblem::Untrusted
     );
     assert_eq!(
-        untrusted.fetch(&repo).unwrap_err().problem,
+        untrusted.fetch(repo).unwrap_err().problem,
         VcsProblem::Untrusted
     );
 }
@@ -393,17 +367,11 @@ fn cancelling_a_commit_ends_its_hook_and_leaves_no_lock() {
     use std::sync::Arc;
     use std::sync::atomic::AtomicBool;
 
-    let tmp = TempDir::new("cancel");
-    let repo = tmp.path.join("repo");
-    fs::create_dir_all(&repo).unwrap();
-    let mut engine = crate::engine();
-    engine.set_trust(TrustMode::Trusted);
-    engine.init(&repo, "main").unwrap();
-    configure_repo_identity(&repo);
+    let Repo { root: repo, engine } = &Repo::new();
     fs::write(repo.join("ep01.ass"), "text\n").unwrap();
-    engine.stage_files(&repo, &["ep01.ass"]).unwrap();
+    engine.stage_files(repo, &["ep01.ass"]).unwrap();
 
-    let running = tmp.path.join("running");
+    let running = repo.join(".git/running");
     let hook = repo.join(".git/hooks/pre-commit");
     fs::create_dir_all(hook.parent().unwrap()).unwrap();
     let script = format!("#!/bin/sh\necho > '{}'\nsleep 300\n", running.display());
@@ -419,7 +387,7 @@ fn cancelling_a_commit_ends_its_hook_and_leaves_no_lock() {
     });
     let stopped = engine
         .for_job(cancel, |_| {})
-        .commit(&repo, "Never", false)
+        .commit(repo, "Never", false)
         .unwrap_err();
     watcher.join().unwrap();
     assert_eq!(stopped.problem, VcsProblem::Cancelled);

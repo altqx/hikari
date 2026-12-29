@@ -102,15 +102,16 @@ const QUOTE_PAIRS: [(char, char); 7] = [
 ];
 
 fn is_known_extension(ext: &str) -> bool {
-    if ext.is_empty() || ext.len() > 10 || !ext.is_ascii() {
-        return false;
-    }
-    let mut lower = [0u8; 10];
-    for (dst, &src) in lower.iter_mut().zip(ext.as_bytes()) {
-        *dst = src.to_ascii_lowercase();
-    }
-    let key = std::str::from_utf8(&lower[..ext.len()]).unwrap_or("");
-    KNOWN_EXTENSIONS.binary_search(&key).is_ok()
+    is_ascii_word_in(KNOWN_EXTENSIONS, ext)
+}
+
+fn known_extension_len(after_dot: &str) -> Option<usize> {
+    let len = after_dot
+        .bytes()
+        .take_while(u8::is_ascii_alphanumeric)
+        .count();
+    (is_known_extension(&after_dot[..len]) && !after_dot[len..].starts_with(char::is_alphanumeric))
+        .then_some(len)
 }
 
 fn is_plain_ext(ext: &str) -> bool {
@@ -434,21 +435,10 @@ impl CrashScrubber {
         let mut scan = 0;
         while let Some(rel_dot) = input[scan..].find('.') {
             let dot_pos = scan + rel_dot;
-            let after = &input[dot_pos + 1..];
-            let ext_len = after
-                .bytes()
-                .take_while(|b| b.is_ascii_alphanumeric())
-                .count();
-            let is_ext = ext_len > 0
-                && is_known_extension(&after[..ext_len])
-                && !after[ext_len..]
-                    .chars()
-                    .next()
-                    .is_some_and(char::is_alphanumeric);
-            if !is_ext {
+            let Some(ext_len) = known_extension_len(&input[dot_pos + 1..]) else {
                 scan = dot_pos + 1;
                 continue;
-            }
+            };
             let ext_end = extend_chained_extensions(&input, dot_pos + 1 + ext_len);
             let word_start = find_bare_word_start(&input, scan_floor, dot_pos);
             if word_start == dot_pos {
@@ -579,18 +569,7 @@ fn match_path_at(text: &str, i: usize) -> Option<(usize, bool)> {
         if dot_rel == 0 {
             continue;
         }
-        let after = &span[dot_rel + 1..];
-        let ext_len = after
-            .bytes()
-            .take_while(|b| b.is_ascii_alphanumeric())
-            .count();
-        if ext_len > 0
-            && is_known_extension(&after[..ext_len])
-            && !after[ext_len..]
-                .chars()
-                .next()
-                .is_some_and(char::is_alphanumeric)
-        {
+        if let Some(ext_len) = known_extension_len(&span[dot_rel + 1..]) {
             return Some((i + dot_rel + 1 + ext_len, true));
         }
     }
@@ -1116,34 +1095,18 @@ fn is_bare_hard_delimiter(text: &str, floor: usize, idx: usize, ch: char) -> boo
 }
 
 fn extend_chained_extensions(text: &str, mut ext_end: usize) -> usize {
-    loop {
-        if text.as_bytes().get(ext_end) != Some(&b'.') {
-            return ext_end;
-        }
-        let after = &text[ext_end + 1..];
-        let ext_len = after
-            .bytes()
-            .take_while(|b| b.is_ascii_alphanumeric())
-            .count();
-        if ext_len > 0
-            && is_known_extension(&after[..ext_len])
-            && !after[ext_len..]
-                .chars()
-                .next()
-                .is_some_and(char::is_alphanumeric)
-        {
-            ext_end += 1 + ext_len;
-        } else {
-            return ext_end;
-        }
+    while let Some(ext_len) = text[ext_end..]
+        .strip_prefix('.')
+        .and_then(known_extension_len)
+    {
+        ext_end += 1 + ext_len;
     }
+    ext_end
 }
 
 fn find_bare_word_start(text: &str, floor: usize, dot_pos: usize) -> usize {
-    let min_start = ceil_char_boundary(
-        text,
-        dot_pos.saturating_sub(MAX_BARE_FILENAME_BYTES).max(floor),
-    );
+    let min_start =
+        text.ceil_char_boundary(dot_pos.saturating_sub(MAX_BARE_FILENAME_BYTES).max(floor));
     let mut paren_depth = 0usize;
     let mut bracket_depth = 0usize;
     let mut start = dot_pos;
@@ -1184,13 +1147,6 @@ fn is_sentence_period_token(tok: &str) -> bool {
             stem.to_ascii_lowercase().as_str(),
             "chap" | "part" | "feat" | "prod" | "prof" | "capt" | "pres"
         )
-}
-
-fn ceil_char_boundary(text: &str, mut idx: usize) -> usize {
-    while idx < text.len() && !text.is_char_boundary(idx) {
-        idx += 1;
-    }
-    idx
 }
 
 fn is_thai_prose_boundary(tok: &str) -> bool {
@@ -1249,8 +1205,7 @@ fn consume_prose_prefix(text: &str, slice: &[(usize, usize)]) -> usize {
 }
 
 fn find_bare_filename_start(text: &str, floor: usize, word_start: usize) -> usize {
-    let min_start = ceil_char_boundary(
-        text,
+    let min_start = text.ceil_char_boundary(
         word_start
             .saturating_sub(MAX_BARE_FILENAME_BYTES)
             .max(floor),

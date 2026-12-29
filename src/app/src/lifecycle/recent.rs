@@ -36,7 +36,7 @@ fn load(cx: &App) -> RecentFiles {
     files
 }
 
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
@@ -55,22 +55,14 @@ pub(crate) fn present_recent_subtitles(limit: usize, cx: &App) -> Vec<String> {
     present(&load(cx), limit)
 }
 
-fn store(files: &RecentFiles, cx: &mut App) {
+pub(crate) fn store(kind: RecentKind, files: &RecentFiles, cx: &mut App) {
     let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) else {
         return;
     };
     let (paths, opened) = (files.entries().to_vec(), files.opened_records());
     settings.update(cx, |s, cx| {
-        let _ = s.set(
-            RecentKind::Subtitles.paths_setting_id(),
-            SettingValue::List(paths),
-            cx,
-        );
-        let _ = s.set(
-            RecentKind::Subtitles.opened_setting_id(),
-            SettingValue::List(opened),
-            cx,
-        );
+        let _ = s.set(kind.paths_setting_id(), SettingValue::List(paths), cx);
+        let _ = s.set(kind.opened_setting_id(), SettingValue::List(opened), cx);
     });
 }
 
@@ -127,7 +119,7 @@ fn note_destinations(workspace: &Entity<WorkspaceEntity>, cx: &mut App) {
         let kept = files.opened(&text).filter(|_| !just_opened);
         files.add(text, Some(kept.unwrap_or_else(now_ms)));
     }
-    store(&files, cx);
+    store(RecentKind::Subtitles, &files, cx);
 }
 
 fn open_recent(

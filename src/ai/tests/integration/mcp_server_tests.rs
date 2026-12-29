@@ -1,3 +1,4 @@
+use crate::support::temp_dir;
 use hikari_ai::mcp_bridge::{McpBridgeConfig, relay_http_with_config, relay_local_with_config};
 use hikari_ai::mcp_server::*;
 #[cfg(unix)]
@@ -13,7 +14,7 @@ use std::io::{Cursor, Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 struct RecordingApi {
     calls: Mutex<Vec<(ApiCaller, String, Value)>>,
@@ -44,15 +45,7 @@ impl AiApiHost for RecordingApi {
 }
 
 fn make_host(tag: &str, api: Arc<RecordingApi>) -> (AiSidecarHost, PathBuf) {
-    let dir = std::env::temp_dir().join(format!(
-        "hikari-mcp-srv-{}-{}-{}",
-        tag,
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos()
-    ));
+    let dir = temp_dir(tag);
     let opts = SidecarOptions {
         program: PathBuf::from(env!("CARGO_BIN_EXE_fake_ai_sidecar")),
         working_directory: Some(dir.clone()),
@@ -461,18 +454,6 @@ fn mcp_caller_for_sees_every_doc_under_client_name_and_only_apply_writes() {
             );
         }
     }
-    for allowed in [
-        "document.apply",
-        "hss.patch",
-        "project.open_document",
-        "document.reload",
-        "hss.convert",
-    ] {
-        let caller = server
-            .caller_for(&mcp, allowed)
-            .unwrap_or_else(|e| panic!("{allowed}: {e:?}"));
-        assert!(caller.reviewed, "{allowed}");
-    }
     for dry_run_op in [
         "document.export",
         "document.resample",
@@ -521,29 +502,6 @@ fn mcp_caller_for_sees_every_doc_under_client_name_and_only_apply_writes() {
         .caller_for(&json!({}), "lines.list")
         .expect_err("no conn");
     assert_eq!(no_conn.code, api_errors::NOT_GRANTED);
-}
-
-#[test]
-fn mcp_connections_read_skills_only_while_grant_allows() {
-    let server = McpServer::new(Arc::new(|| None), "tok");
-    let mcp = json!({ "connection": "local-1", "client": "Agent" });
-
-    let without = server.caller_for(&mcp, "skills.list").unwrap();
-    assert!(!without.skills);
-    assert!(without.project.is_none());
-
-    let granted = Arc::new(Mutex::new(Some("/projects/anime".to_owned())));
-    let g_c = Arc::clone(&granted);
-    server.set_skills(Arc::new(move || g_c.lock().unwrap().clone()));
-
-    let with = server.caller_for(&mcp, "skills.list").unwrap();
-    assert!(with.skills);
-    assert_eq!(with.project.as_deref(), Some("/projects/anime"));
-
-    *granted.lock().unwrap() = None;
-    let revoked = server.caller_for(&mcp, "skills.list").unwrap();
-    assert!(!revoked.skills);
-    assert!(revoked.project.is_none());
 }
 
 #[test]

@@ -35,8 +35,8 @@ use hikari_shell::{
     LAYOUT_PRESETS, LayoutDirection, LocaleDirectionExt as _, MenuBarEvent, MenuBarHost,
     SettingsHandle, TabId, ToastHandle, ToastLevel, ToolButtonState, VideoFullscreenControl,
     VideoFullscreenRequest, ViewTabId, WorkspaceChanged, WorkspaceHandle, active_theme,
-    colour_to_rgba, command_window, icon_tool_button, keep_shell_keys_reachable, note_window_panel,
-    panel_in, shell_window_handle, text_tooltip, type_role_size,
+    colour_to_rgba, command_window, dispatch_or_log, icon_tool_button, keep_shell_keys_reachable,
+    note_window_panel, panel_in, record_bounds, shell_window_handle, text_tooltip, type_role_size,
 };
 use hikari_spelling_ui::SpellingServiceHandle;
 use hikari_theme::ThemeMetrics;
@@ -60,14 +60,7 @@ const HOME_STYLE_CATALOGUE: &str = "home.styleCatalogue";
 
 fn open_setting(setting: &str, window: &mut Window, cx: &mut App) {
     let link = format!("hikarisub://settings/{setting}");
-    if let Err(err) = CommandRegistry::dispatch_global(
-        "GLOBAL_SETTINGS",
-        &json!({ "link": link }),
-        Some(window),
-        cx,
-    ) {
-        eprintln!("GLOBAL_SETTINGS: {err}");
-    }
+    dispatch_or_log("GLOBAL_SETTINGS", &json!({ "link": link }), window, cx);
 }
 
 fn sync_home_plugins(home: &Entity<HomePageView>, cx: &mut App) {
@@ -289,10 +282,10 @@ fn after_getting_started(outcome: GettingStartedOutcome, window: &mut Window, cx
                 .iter()
                 .find(|(name, _, _)| !preset.is_empty() && *name == preset)
             {
-                dispatch(command, window, cx);
+                dispatch_or_log(command, &Value::Null, window, cx);
             }
             if ai_on {
-                dispatch("GLOBAL_SHOW_AI_AGENT", window, cx);
+                dispatch_or_log("GLOBAL_SHOW_AI_AGENT", &Value::Null, window, cx);
             }
             if let Some(setting) = setting_shown {
                 open_setting(&setting, window, cx);
@@ -331,12 +324,6 @@ fn apply_pseudolocale(cx: &mut App) {
 
 fn text_direction(cx: &App) -> LayoutDirection {
     cx.global::<I18nHandle>().0.read(cx).direction()
-}
-
-fn dispatch(command: &str, window: &mut Window, cx: &mut App) {
-    if let Err(err) = CommandRegistry::dispatch_global(command, &Value::Null, Some(window), cx) {
-        eprintln!("{command}: {err}");
-    }
 }
 
 const NODE_EFFECTS: &str = "GLOBAL_NODE_EFFECTS";
@@ -510,14 +497,9 @@ impl WindowChrome {
     }
 
     fn on_home(&mut self, event: &HomeEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let dispatch = |command: &str, args: Value, window: &mut Window, cx: &mut App| {
-            if let Err(err) = CommandRegistry::dispatch_global(command, &args, Some(window), cx) {
-                eprintln!("{command}: {err}");
-            }
-        };
         match event {
             HomeEvent::QuickOpen(typed) => {
-                dispatch("GLOBAL_QUICK_OPEN", json!({ "text": typed }), window, cx)
+                dispatch_or_log("GLOBAL_QUICK_OPEN", &json!({ "text": typed }), window, cx)
             }
             HomeEvent::MoreMenu(bounds) => {
                 let spec = ContextMenuSpec::new(
@@ -559,7 +541,7 @@ impl WindowChrome {
                 }
             }
             HomeEvent::InstalledPlugins(plugin) => {
-                dispatch("GLOBAL_PLUGINS", json!({ "plugin": plugin }), window, cx)
+                dispatch_or_log("GLOBAL_PLUGINS", &json!({ "plugin": plugin }), window, cx)
             }
             HomeEvent::UpdatePlugins => {
                 if let Some(market) = cx.try_global::<MarketplaceHandle>().map(|m| m.0.clone()) {
@@ -567,10 +549,10 @@ impl WindowChrome {
                 }
             }
             HomeEvent::PluginMarketplace => {
-                dispatch("GLOBAL_PLUGINS", json!({ "view": "market" }), window, cx)
+                dispatch_or_log("GLOBAL_PLUGINS", &json!({ "view": "market" }), window, cx)
             }
             HomeEvent::AllNews if crate::lifecycle::has_release_notes(cx) => {
-                dispatch("app.whats_new", Value::Null, window, cx)
+                dispatch_or_log("app.whats_new", &Value::Null, window, cx)
             }
             HomeEvent::AllNews => cx.open_url(&hikari_updates::WhatsNew::all_release_notes_url(
                 &hikari_updates::UpdateFeed::github(),
@@ -801,10 +783,7 @@ impl WindowChrome {
     }
 
     fn run_tool(&mut self, command: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if let Err(err) = CommandRegistry::dispatch_global(command, &Value::Null, Some(window), cx)
-        {
-            eprintln!("{command}: {err}");
-        }
+        dispatch_or_log(command, &Value::Null, window, cx);
         cx.notify();
     }
 
@@ -880,7 +859,7 @@ impl WindowChrome {
                     .on_click(move |_, window, cx| match area {
                         WindowControlArea::Min => window.minimize_window(),
                         WindowControlArea::Max => window.zoom_window(),
-                        _ => dispatch("GLOBAL_CLOSE_WINDOW", window, cx),
+                        _ => dispatch_or_log("GLOBAL_CLOSE_WINDOW", &Value::Null, window, cx),
                     })
             }))
     }
@@ -963,13 +942,6 @@ pub fn window_edges(window: &Window, cx: &App) -> Option<impl IntoElement> {
             .child(div().absolute().inset_0().border_1().border_color(line))
             .child(edges),
     )
-}
-
-fn record_bounds(slot: &Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement + use<> {
-    let slot = Rc::clone(slot);
-    canvas(move |bounds, _, _| slot.set(bounds), |_, _, _, _| {})
-        .absolute()
-        .inset_0()
 }
 
 impl WindowChrome {
@@ -1206,7 +1178,7 @@ mod tests {
     };
     use hikari_plugins_ui::PluginRuntimeGlobal;
     use hikari_settings::Defaults;
-    use hikari_test_support::{run_headless_no_gpu, viewport};
+    use hikari_test_support::{HeadlessSession, run_headless_no_gpu, viewport};
 
     struct FramedWindow {
         clicks: usize,
@@ -1270,24 +1242,28 @@ mod tests {
         assert_eq!(view.read_with(cx, |view, _| view.clicks), 3);
     }
 
+    fn install_globals(cx: &mut App) {
+        let plugins = PluginRuntimeGlobal::new(None);
+        let services = build_service_registry(None);
+        install_standard_globals(cx, None, services, plugins);
+    }
+
+    async fn open_shell(
+        session: &HeadlessSession,
+    ) -> gpui::Result<gpui::WindowHandle<ShellWindow>> {
+        session
+            .open_window(viewport(1280, 800), |window, cx| {
+                cx.new(|cx| ShellWindow::new(window, cx))
+            })
+            .await
+    }
+
     #[test]
     fn quick_open_opens_in_its_window_from_home_and_from_itself() {
         run_headless_no_gpu(|session| async move {
-            session.update(|cx| {
-                let plugins = PluginRuntimeGlobal::new(None);
-                let services = build_service_registry(None);
-                install_standard_globals(cx, None, services, plugins);
-            });
-            let window = session
-                .open_window(viewport(1280, 800), |window, cx| {
-                    cx.new(|cx| ShellWindow::new(window, cx))
-                })
-                .await?;
-            session
-                .open_window(viewport(1280, 800), |window, cx| {
-                    cx.new(|cx| ShellWindow::new(window, cx))
-                })
-                .await?;
+            session.update(install_globals);
+            let window = open_shell(&session).await?;
+            open_shell(&session).await?;
             let popup = session.update_window(window, |root, _, cx| {
                 let shell = root.downcast::<ShellWindow>().ok().unwrap();
                 shell.read(cx).chrome.read(cx).quick_open()
@@ -1347,21 +1323,9 @@ mod tests {
     #[test]
     fn each_window_shows_its_own_tabs_home_and_quick_open() {
         run_headless_no_gpu(|session| async move {
-            session.update(|cx| {
-                let plugins = PluginRuntimeGlobal::new(None);
-                let services = build_service_registry(None);
-                install_standard_globals(cx, None, services, plugins);
-            });
+            session.update(install_globals);
             let (first, second) = (WindowId(0), WindowId(1));
-            let mut windows = Vec::new();
-            for _ in [first, second] {
-                let window = session
-                    .open_window(viewport(1280, 800), |window, cx| {
-                        cx.new(|cx| ShellWindow::new(window, cx))
-                    })
-                    .await?;
-                windows.push(window);
-            }
+            let windows = [open_shell(&session).await?, open_shell(&session).await?];
             let tabs = session.update(|cx| {
                 let workspace = cx.global::<WorkspaceHandle>().0.clone();
                 workspace.update(cx, |ws, cx| {
@@ -1426,19 +1390,10 @@ mod tests {
     #[test]
     fn move_tab_to_window_moves_the_tab_of_the_window_it_was_run_in() {
         run_headless_no_gpu(|session| async move {
-            session.update(|cx| {
-                let plugins = PluginRuntimeGlobal::new(None);
-                let services = build_service_registry(None);
-                install_standard_globals(cx, None, services, plugins);
-            });
+            session.update(install_globals);
             let workspace = session.update(|cx| cx.global::<WorkspaceHandle>().0.clone());
             let new_tab = |shell| {
                 session.update(|cx| workspace.update(cx, |ws, cx| ws.create_new_in(shell, cx)))
-            };
-            let open = || {
-                session.open_window(viewport(1280, 800), |window, cx| {
-                    cx.new(|cx| ShellWindow::new(window, cx))
-                })
             };
             let menu_opens = |shown| {
                 session.draw_window(shown)?;
@@ -1453,11 +1408,11 @@ mod tests {
                 })
             };
             let (first, second) = (WindowId(0), WindowId(1));
-            let shown = open().await?;
+            let shown = open_shell(&session).await?;
             let tab = new_tab(first);
             assert!(!menu_opens(shown)?, "there is no other window");
 
-            open().await?;
+            open_shell(&session).await?;
             let other = new_tab(second);
             session.update(|cx| workspace.update(cx, |ws, cx| ws.activate_window(second, cx)));
             assert!(menu_opens(shown)?);

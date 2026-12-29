@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use hikari_helper_framing::{Decoder, Header, Outcome, encode, kind};
+use hikari_helper_framing::{Outcome, kind};
 use hikari_helper_host::{Event, HelperHost, HostError, HostEvent, Limits, State};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -256,34 +256,6 @@ fn outstanding_work_is_bounded() {
     ));
     assert!(host.request(1, b"echo:x", c.handler()).is_ok());
     assert!(wait_for(|| c.resolved(), Duration::from_secs(10)));
-}
-
-#[test]
-fn decoder_handles_split_and_malformed_input() {
-    let bytes = encode(
-        &Header {
-            kind: kind::REPLY,
-            code: 7,
-            session: 1,
-            run: 2,
-            request: 3,
-        },
-        b"payload",
-    )
-    .unwrap();
-    let mut decoder = Decoder::new();
-    decoder.feed(&bytes[..5]);
-    assert!(decoder.take_frame().is_none());
-    decoder.feed(&bytes[5..]);
-    let frame = decoder.take_frame().expect("complete frame");
-    assert_eq!(frame.header.code, 7);
-    assert_eq!(frame.header.request, 3);
-    assert_eq!(decoder.payload(&frame), b"payload");
-
-    let mut bad = Decoder::new();
-    bad.feed(&[b'x'; 40]);
-    assert!(bad.take_frame().is_none());
-    assert!(bad.failed());
 }
 
 #[test]

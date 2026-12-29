@@ -99,12 +99,10 @@ fn spawn_sleeper(self_exe: &str) -> u32 {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
-    cmd.spawn().map(|c| c.id()).unwrap_or(0)
+    hikari_tool_process::without_console(&mut cmd)
+        .spawn()
+        .map(|c| c.id())
+        .unwrap_or(0)
 }
 
 fn extract_user_text(request: &Value) -> String {

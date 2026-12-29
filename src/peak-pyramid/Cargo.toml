@@ -1,6 +1,6 @@
 [package]
 name = "hikari-peak-pyramid"
-description = "Three-level audio waveform peak pyramid and binary .peaks cache format"
+description = "Three-level audio waveform peak pyramid, binary .peaks cache format, and the legacy spectrum FFT"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

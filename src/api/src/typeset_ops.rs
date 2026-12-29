@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use hikari_document::{CommandRefusal, DocumentId, DocumentSession, Selection, SubtitleDocument};
+use hikari_document::{CommandRefusal, DocumentSession, Selection, SubtitleDocument};
 use hikari_seams::TextMeasurePort;
 use hikari_subtitle::LineId;
 use hikari_visual_tools::{
@@ -15,21 +15,12 @@ use crate::host::{ApiHost, MediaHost, TypesetHost};
 use crate::media_ops::{
     cannot_draw, frame_of, ink_bounds, no_line, no_video, not_drawn, with_only_line,
 };
-use crate::operations::resolve_document;
-use crate::registry::{Api, ApiError, ApiResult, Caller, errors, fail, fail_with};
+use crate::operations::{bool_param, target};
+use crate::registry::{Api, ApiError, ApiResult, Caller, bad_param, errors, fail_with};
 use crate::write_ops::op_document_apply;
 
 const DEFAULT_TOLERANCE: f64 = 4.0;
 const DEVICE_SCALE: i32 = 100;
-
-fn bad_param(pointer: impl Into<String>, why: &str) -> ApiResult {
-    let ptr = pointer.into();
-    fail_with(
-        errors::INVALID_PARAMS,
-        format!("Parameter {ptr}: {why}."),
-        json!({ "pointer": ptr }),
-    )
-}
 
 fn layout_res_y(document: &SubtitleDocument) -> i32 {
     let text = document.script_info(b"LayoutResY").unwrap_or_default();
@@ -44,7 +35,7 @@ fn layout_res_y(document: &SubtitleDocument) -> i32 {
         .unwrap_or(0)
 }
 
-fn screen_z(document: &SubtitleDocument, script_h: i32, video_h: i32) -> f64 {
+pub(crate) fn screen_z(document: &SubtitleDocument, script_h: i32, video_h: i32) -> f64 {
     let layout = layout_res_y(document);
     let basis = if layout > 0 {
         layout
@@ -56,7 +47,7 @@ fn screen_z(document: &SubtitleDocument, script_h: i32, video_h: i32) -> f64 {
     perspective::screen_z(script_h, basis)
 }
 
-fn reader_of<'a>(
+pub(crate) fn reader_of<'a>(
     typeset: Option<&'a dyn TypesetHost>,
     document: &'a SubtitleDocument,
 ) -> PerspectiveReader<'a> {
@@ -242,17 +233,7 @@ pub(crate) fn op_typeset_perspective(
     caller: &Caller,
     params: &Value,
 ) -> ApiResult {
-    let Some(docs) = host.documents.as_deref() else {
-        return fail(errors::UNAVAILABLE, "No documents are available.");
-    };
-    let id = resolve_document(docs, caller, params)?;
-    let Some(session) = docs.session(id) else {
-        return fail_with(
-            errors::NOT_FOUND,
-            format!("No open Document has id {}.", id.0),
-            json!({ "document": id.0 }),
-        );
-    };
+    let (_, session) = target(host, caller, params)?;
     let document = session.document();
     let line_id = LineId(params["line"].as_u64().unwrap_or(0));
     let Some(line) = document.line(line_id) else {
@@ -267,10 +248,10 @@ pub(crate) fn op_typeset_perspective(
         );
     }
     if !perspective::convex(&quad) {
-        return bad_param(
+        return Err(bad_param(
             "/quad",
             "the corners must go round a convex quad: top left, top right, bottom right, bottom left",
-        );
+        ));
     }
     let mode = match params.get("origin").and_then(Value::as_str) {
         Some("keep") => OrgMode::Keep,
@@ -296,7 +277,10 @@ pub(crate) fn op_typeset_perspective(
     let Some(out) =
         perspective::quad_to_transform(&quad, &state.box_rect, mode, &state.transform, z)
     else {
-        return bad_param("/quad", "no transform puts the Line on that quad");
+        return Err(bad_param(
+            "/quad",
+            "no transform puts the Line on that quad",
+        ));
     };
     let text = perspective::write_transform_line(&reader, &mut styles, line, &out);
     Ok(json!({
@@ -316,25 +300,12 @@ pub(crate) fn op_typeset_perspective(
 }
 
 pub(crate) fn op_typeset_clip(host: &ApiHost<'_>, caller: &Caller, params: &Value) -> ApiResult {
-    let Some(docs) = host.documents.as_deref() else {
-        return fail(errors::UNAVAILABLE, "No documents are available.");
-    };
-    let id = resolve_document(docs, caller, params)?;
-    let Some(session) = docs.session(id) else {
-        return fail_with(
-            errors::NOT_FOUND,
-            format!("No open Document has id {}.", id.0),
-            json!({ "document": id.0 }),
-        );
-    };
+    let (_, session) = target(host, caller, params)?;
     let line_id = LineId(params["line"].as_u64().unwrap_or(0));
     let Some(line) = session.document().line(line_id) else {
         return Err(no_line(line_id));
     };
-    let inverse = params
-        .get("inverse")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let inverse = bool_param(params, "inverse", false);
     let mut text = String::from_utf8_lossy(&line.text).into_owned();
     if let Some(rect) = params.get("rect") {
         let corner = |k: &str| rect[k].as_f64().unwrap_or(0.0).round() as i32;
@@ -359,7 +330,7 @@ pub(crate) fn op_typeset_clip(host: &ApiHost<'_>, caller: &Caller, params: &Valu
             text = renamed;
         }
     } else {
-        return bad_param("/rect", "give rect or vector");
+        return Err(bad_param("/rect", "give rect or vector"));
     }
     Ok(json!({
         "line": line_id.0,
@@ -368,17 +339,7 @@ pub(crate) fn op_typeset_clip(host: &ApiHost<'_>, caller: &Caller, params: &Valu
 }
 
 pub(crate) fn op_typeset_drawing(host: &ApiHost<'_>, caller: &Caller, params: &Value) -> ApiResult {
-    let Some(docs) = host.documents.as_deref() else {
-        return fail(errors::UNAVAILABLE, "No documents are available.");
-    };
-    let id = resolve_document(docs, caller, params)?;
-    let Some(session) = docs.session(id) else {
-        return fail_with(
-            errors::NOT_FOUND,
-            format!("No open Document has id {}.", id.0),
-            json!({ "document": id.0 }),
-        );
-    };
+    let (_, session) = target(host, caller, params)?;
     let document = session.document();
     let line_id = LineId(params["line"].as_u64().unwrap_or(0));
     let Some(line) = document.line(line_id) else {
@@ -424,17 +385,7 @@ const SHIFT_KINDS: &[(&str, i32)] = &[
 ];
 
 pub(crate) fn op_typeset_shift(host: &ApiHost<'_>, caller: &Caller, params: &Value) -> ApiResult {
-    let Some(docs) = host.documents.as_deref() else {
-        return fail(errors::UNAVAILABLE, "No documents are available.");
-    };
-    let id = resolve_document(docs, caller, params)?;
-    let Some(session) = docs.session(id) else {
-        return fail_with(
-            errors::NOT_FOUND,
-            format!("No open Document has id {}.", id.0),
-            json!({ "document": id.0 }),
-        );
-    };
+    let (_, session) = target(host, caller, params)?;
     let document = session.document();
     let lines = lines_of(document, &params["lines"])?;
     let mut kinds = 0i32;
@@ -538,28 +489,21 @@ fn number_text(value: f64) -> String {
 }
 
 pub(crate) fn op_typeset_hydra(host: &ApiHost<'_>, caller: &Caller, params: &Value) -> ApiResult {
-    let Some(docs) = host.documents.as_deref() else {
-        return fail(errors::UNAVAILABLE, "No documents are available.");
-    };
-    let id = resolve_document(docs, caller, params)?;
-    let Some(session) = docs.session(id) else {
-        return fail_with(
-            errors::NOT_FOUND,
-            format!("No open Document has id {}.", id.0),
-            json!({ "document": id.0 }),
-        );
-    };
+    let (_, session) = target(host, caller, params)?;
     let document = session.document();
     let lines = lines_of(document, &params["lines"])?;
     let Some(mut definition) = definition_named(params["tag"].as_str().unwrap_or("")) else {
-        return bad_param("/tag", &format!("it is none of {}", definition_list()));
+        return Err(bad_param(
+            "/tag",
+            format!("it is none of {}", definition_list()),
+        ));
     };
     let change = match params["change"].as_str().unwrap_or("") {
         "set" => AllTagsChange::Set,
         "add" => AllTagsChange::Add,
         "multiply" => AllTagsChange::Multiply,
         "gradient" => AllTagsChange::Gradient,
-        _ => return bad_param("/change", "unknown change"),
+        _ => return Err(bad_param("/change", "unknown change")),
     };
 
     let mut fields: Vec<(String, f64)> = Vec::new();
@@ -595,15 +539,12 @@ pub(crate) fn op_typeset_hydra(host: &ApiHost<'_>, caller: &Caller, params: &Val
             take("values", "from");
             take("to", "to");
             let across_lines = params.get("across").and_then(Value::as_str) == Some("lines");
-            let decreasing = params
-                .get("decreasing")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
+            let decreasing = bool_param(params, "decreasing", false);
             variant = if across_lines { 2 } else { 0 } + if decreasing { 1 } else { 0 };
         }
     }
     if fields.is_empty() {
-        return bad_param("/values", "give at least one value");
+        return Err(bad_param("/values", "give at least one value"));
     }
 
     let mut sandbox = Sandbox::new(document, lines, host.typeset);
@@ -718,25 +659,14 @@ fn can_render(host: &ApiHost<'_>) -> Result<(), Box<ApiError>> {
 
 fn run_check(
     host: &mut ApiHost<'_>,
-    doc_id: DocumentId,
+    caller: &Caller,
+    params: &Value,
     item: &Value,
     tolerance: f64,
 ) -> Result<CheckResult, Box<ApiError>> {
     let line_id = LineId(item["line"].as_u64().unwrap_or(0));
-    let (drawn, script_w, script_h, target_line) = {
-        let Some(docs) = host.documents.as_deref() else {
-            return Err(Box::new(ApiError::new(
-                errors::UNAVAILABLE,
-                "No documents are available.",
-            )));
-        };
-        let Some(session) = docs.session(doc_id) else {
-            return Err(Box::new(ApiError::with_data(
-                errors::NOT_FOUND,
-                format!("No open Document has id {}.", doc_id.0),
-                json!({ "document": doc_id.0 }),
-            )));
-        };
+    let (doc_id, drawn, script_w, script_h, target_line) = {
+        let (doc_id, session) = target(host, caller, params)?;
         let document = session.document();
         let Some(line) = document.line(line_id) else {
             return Err(no_line(line_id));
@@ -752,7 +682,8 @@ fn run_check(
             drawn.replace_line(hikari_subtitle::SharedLine::new(updated));
         }
         let script = script_resolution(document);
-        (drawn, script.width, script.height, (**line).clone())
+        let line = (**line).clone();
+        (doc_id, drawn, script.width, script.height, line)
     };
     let (vid_w, vid_h, frame) = {
         let Some(media) = host.media.as_deref() else {
@@ -804,18 +735,12 @@ pub(crate) fn op_typeset_check(
     params: &Value,
 ) -> ApiResult {
     can_render(host)?;
-    let doc_id = {
-        let Some(docs) = host.documents.as_deref() else {
-            return fail(errors::UNAVAILABLE, "No documents are available.");
-        };
-        resolve_document(docs, caller, params)?
-    };
     let tolerance = params
         .get("tolerance")
         .and_then(Value::as_f64)
         .unwrap_or(DEFAULT_TOLERANCE);
     let line_id = params["line"].as_u64().unwrap_or(0);
-    let checked = run_check(host, doc_id, params, tolerance)?;
+    let checked = run_check(host, caller, params, params, tolerance)?;
     Ok(checked.to_json(line_id))
 }
 
@@ -826,12 +751,6 @@ pub(crate) fn op_typeset_apply(
     params: &Value,
 ) -> ApiResult {
     can_render(host)?;
-    let doc_id = {
-        let Some(docs) = host.documents.as_deref() else {
-            return fail(errors::UNAVAILABLE, "No documents are available.");
-        };
-        resolve_document(docs, caller, params)?
-    };
     let tolerance = params
         .get("tolerance")
         .and_then(Value::as_f64)
@@ -842,7 +761,7 @@ pub(crate) fn op_typeset_apply(
     let mut edits = Vec::with_capacity(items.len());
     for item in &items {
         let line_id = item["line"].as_u64().unwrap_or(0);
-        let checked = run_check(host, doc_id, item, tolerance)?;
+        let checked = run_check(host, caller, params, item, tolerance)?;
         let res = checked.to_json(line_id);
         if !checked.pass {
             failed.push(res.clone());

@@ -66,16 +66,7 @@ impl Colour {
         if !valid_len || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
             return None;
         }
-        let mut val = 0u32;
-        for b in hex.bytes() {
-            let digit = match b {
-                b'0'..=b'9' => (b - b'0') as u32,
-                b'a'..=b'f' => (b - b'a' + 10) as u32,
-                b'A'..=b'F' => (b - b'A' + 10) as u32,
-                _ => return None,
-            };
-            val = (val << 4) | digit;
-        }
+        let val = u32::from_str_radix(hex, 16).ok()?;
         if hex.len() == 6 {
             Some(Self(0xFF00_0000 | val))
         } else {

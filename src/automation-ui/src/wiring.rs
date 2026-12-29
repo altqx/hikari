@@ -8,17 +8,16 @@ use gpui::{
     SharedString,
 };
 use hikari_automation::{RecommendedScriptSpec, measure_service_handler, script_file_name};
-use hikari_i18n::FluentArgs;
 use hikari_lua_protocol::ScriptState;
 use hikari_settings::WindowId;
 use hikari_shell::{
     CommandAvailability, CommandCaller, CommandError, CommandRegistry, FileDialogOutcome,
     FileDialogRole, FileDialogService, FileFilter, I18nHandle, KeymapChanged, KeymapHandle,
-    LastDirMemory, MenuContributions, MenuItem, MenuOpenHooks, MenuRowExtras, MessageBoxSpec,
-    MessageChoice, MessageChoiceRole, NoticeSeverity, OpenFileRequest, PanelRegistrationStore,
-    ProjectChanged, ProjectsHandle, ServiceRegistryGlobal, ToastAction, ToastButton, ToastHandle,
-    ToastLevel, ask_message, is_question_open, next_shell_window, register_panel_menu,
-    shell_window_handle,
+    MenuContributions, MenuItem, MenuOpenHooks, MenuRowExtras, MessageBoxSpec, MessageChoice,
+    MessageChoiceRole, NoticeSeverity, OpenFileRequest, PanelRegistrationStore, ProjectChanged,
+    ProjectsHandle, ServiceRegistryGlobal, ToastAction, ToastButton, ToastHandle, ToastLevel,
+    ask_message, is_question_open, next_shell_window, register_panel_menu, shell_window_handle,
+    tr_args,
 };
 use serde_json::{Value, json};
 
@@ -522,11 +521,6 @@ fn pick_script(cx: &mut App) -> Result<(), CommandError> {
         .try_global::<FileDialogService>()
         .map(|s| Arc::clone(s.backend()))
         .ok_or_else(|| CommandError::Execution("FileDialogService is not installed".into()))?;
-    let initial_dir = cx
-        .try_global::<LastDirMemory>()
-        .and_then(|mem| mem.directory_for(FileDialogRole::AutomationScript))
-        .map(PathBuf::from)
-        .unwrap_or_default();
     let prompt: SharedString = cx
         .try_global::<I18nHandle>()
         .map(|h| SharedString::from(h.0.read(cx).get("main-window-load-script").into_owned()))
@@ -539,7 +533,7 @@ fn pick_script(cx: &mut App) -> Result<(), CommandError> {
     };
     backend.open_files(
         request,
-        initial_dir,
+        PathBuf::default(),
         prompt,
         cx,
         Box::new(|outcome, cx| {
@@ -549,11 +543,6 @@ fn pick_script(cx: &mut App) -> Result<(), CommandError> {
             let Some(path) = paths.into_iter().next() else {
                 return;
             };
-            if cx.has_global::<LastDirMemory>() {
-                cx.update_global::<LastDirMemory, _>(|mem, _| {
-                    mem.remember_chosen(FileDialogRole::AutomationScript, &path, false);
-                });
-            }
             if let Some(rt) = cx
                 .try_global::<AutomationRuntimeHandle>()
                 .map(|h| h.0.clone())
@@ -678,23 +667,11 @@ fn sync_macro_menu(handle: &Entity<AutomationRuntime>, cx: &mut App) {
 }
 
 fn tr(cx: &App, id: &str, args: &[(&str, String)]) -> String {
-    let Some(i18n) = cx.try_global::<I18nHandle>() else {
-        return id.to_owned();
-    };
-    let mut fluent = FluentArgs::new();
-    for (k, v) in args {
-        fluent.set(*k, v.clone());
-    }
-    i18n.0.read(cx).runtime().format(id, &fluent)
+    tr_args(cx, id, args)
 }
 
 fn tr_count(cx: &App, id: &str, count: usize) -> String {
-    let Some(i18n) = cx.try_global::<I18nHandle>() else {
-        return id.to_owned();
-    };
-    let mut args = FluentArgs::new();
-    args.set("count", count as i64);
-    i18n.0.read(cx).runtime().format(id, &args)
+    tr_args(cx, id, &[("count", count as i64)])
 }
 
 #[cfg(test)]

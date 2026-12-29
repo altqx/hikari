@@ -5,6 +5,7 @@ use hikari_hss::{
     BlockMeta, HssBlock, HssDocument, IncludeResolver, StyleBlock, TemplateClass, format_hss_time,
     parse_hss,
 };
+use hikari_subtitle::DocumentTime;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SemanticWarning {
@@ -86,135 +87,64 @@ fn check_document(
                 .is_some_and(|base| defined_styles.contains(base))
     };
 
+    let reversed = |meta: &BlockMeta, start: DocumentTime, end: DocumentTime| {
+        (end.microseconds() < start.microseconds()).then(|| SemanticWarning {
+            file: file.to_path_buf(),
+            line: block_head_line(source, meta),
+            column: 1,
+            kind: SemanticWarningKind::ReversedTimestamp {
+                start: format_hss_time(start),
+                end: format_hss_time(end),
+            },
+        })
+    };
+    let undefined = |meta: &BlockMeta, key: &str, style: &str| {
+        (!is_defined(style)).then(|| SemanticWarning {
+            file: file.to_path_buf(),
+            line: block_field_line(source, meta, key, style),
+            column: 1,
+            kind: SemanticWarningKind::UndefinedStyle {
+                style: style.to_owned(),
+            },
+        })
+    };
+
     for block in &doc.blocks {
         match block {
             HssBlock::Line(line) => {
-                if line.end.microseconds() < line.start.microseconds() {
-                    out.push(SemanticWarning {
-                        file: file.to_path_buf(),
-                        line: block_head_line(source, &line.meta),
-                        column: 1,
-                        kind: SemanticWarningKind::ReversedTimestamp {
-                            start: format_hss_time(line.start),
-                            end: format_hss_time(line.end),
-                        },
-                    });
-                }
-                if !is_defined(&line.style) {
-                    out.push(SemanticWarning {
-                        file: file.to_path_buf(),
-                        line: block_field_line(source, &line.meta, "style", &line.style),
-                        column: 1,
-                        kind: SemanticWarningKind::UndefinedStyle {
-                            style: line.style.clone(),
-                        },
-                    });
-                }
+                out.extend(reversed(&line.meta, line.start, line.end));
+                out.extend(undefined(&line.meta, "style", &line.style));
             }
             HssBlock::Karaoke(kara) => {
-                if kara.end.microseconds() < kara.start.microseconds() {
-                    out.push(SemanticWarning {
-                        file: file.to_path_buf(),
-                        line: block_head_line(source, &kara.meta),
-                        column: 1,
-                        kind: SemanticWarningKind::ReversedTimestamp {
-                            start: format_hss_time(kara.start),
-                            end: format_hss_time(kara.end),
-                        },
-                    });
+                out.extend(reversed(&kara.meta, kara.start, kara.end));
+                out.extend(undefined(&kara.meta, "style", &kara.style));
+                if let Some(style) = &kara.kanji_style {
+                    out.extend(undefined(&kara.meta, "kanji-style", style));
                 }
-                if !is_defined(&kara.style) {
-                    out.push(SemanticWarning {
-                        file: file.to_path_buf(),
-                        line: block_field_line(source, &kara.meta, "style", &kara.style),
-                        column: 1,
-                        kind: SemanticWarningKind::UndefinedStyle {
-                            style: kara.style.clone(),
-                        },
-                    });
-                }
-                if let Some(style) = &kara.kanji_style
-                    && !is_defined(style)
-                {
-                    out.push(SemanticWarning {
-                        file: file.to_path_buf(),
-                        line: block_field_line(source, &kara.meta, "kanji-style", style),
-                        column: 1,
-                        kind: SemanticWarningKind::UndefinedStyle {
-                            style: style.clone(),
-                        },
-                    });
-                }
-                if let Some(style) = &kara.translation_style
-                    && !is_defined(style)
-                {
-                    out.push(SemanticWarning {
-                        file: file.to_path_buf(),
-                        line: block_field_line(source, &kara.meta, "translation-style", style),
-                        column: 1,
-                        kind: SemanticWarningKind::UndefinedStyle {
-                            style: style.clone(),
-                        },
-                    });
+                if let Some(style) = &kara.translation_style {
+                    out.extend(undefined(&kara.meta, "translation-style", style));
                 }
             }
             HssBlock::Chapter(ch) => {
-                if let Some(end) = ch.end
-                    && end.microseconds() < ch.start.microseconds()
-                {
-                    out.push(SemanticWarning {
-                        file: file.to_path_buf(),
-                        line: block_head_line(source, &ch.meta),
-                        column: 1,
-                        kind: SemanticWarningKind::ReversedTimestamp {
-                            start: format_hss_time(ch.start),
-                            end: format_hss_time(end),
-                        },
-                    });
+                if let Some(end) = ch.end {
+                    out.extend(reversed(&ch.meta, ch.start, end));
                 }
             }
             HssBlock::Template(tpl) => {
                 if !tpl.all && tpl.class != TemplateClass::Once {
                     for style in &tpl.styles {
-                        if !is_defined(style) {
-                            out.push(SemanticWarning {
-                                file: file.to_path_buf(),
-                                line: block_field_line(source, &tpl.meta, "style", style),
-                                column: 1,
-                                kind: SemanticWarningKind::UndefinedStyle {
-                                    style: style.clone(),
-                                },
-                            });
-                        }
+                        out.extend(undefined(&tpl.meta, "style", style));
                     }
                 }
             }
             HssBlock::Graph(graph) => {
-                if let Some(style) = &graph.style
-                    && !is_defined(style)
-                {
-                    out.push(SemanticWarning {
-                        file: file.to_path_buf(),
-                        line: block_field_line(source, &graph.meta, "style", style),
-                        column: 1,
-                        kind: SemanticWarningKind::UndefinedStyle {
-                            style: style.clone(),
-                        },
-                    });
+                if let Some(style) = &graph.style {
+                    out.extend(undefined(&graph.meta, "style", style));
                 }
             }
             HssBlock::Change(change) => {
-                if let Some(style) = &change.change.style
-                    && !is_defined(&style.now)
-                {
-                    out.push(SemanticWarning {
-                        file: file.to_path_buf(),
-                        line: block_field_line(source, &change.meta, "style", &style.now),
-                        column: 1,
-                        kind: SemanticWarningKind::UndefinedStyle {
-                            style: style.now.clone(),
-                        },
-                    });
+                if let Some(style) = &change.change.style {
+                    out.extend(undefined(&change.meta, "style", &style.now));
                 }
             }
             _ => {}

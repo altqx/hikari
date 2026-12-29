@@ -9,8 +9,6 @@ pub const MAX_SIGNATURE_BYTES: usize = 64 * 1024;
 
 const UNTRUSTED_PREFIX: &str = "untrusted comment: ";
 const TRUSTED_PREFIX: &str = "trusted comment: ";
-const HEX_UPPER: &[u8; 16] = b"0123456789ABCDEF";
-const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
 
 /// An Ed25519 minisign public key (`Ed` algorithm, 8-byte key ID, 32-byte key).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -22,12 +20,7 @@ pub struct PublicKey {
 impl PublicKey {
     /// Formats the key ID as 16 upper-case hex digits in minisign display order.
     pub fn id_text(&self) -> String {
-        let mut out = String::with_capacity(16);
-        for &byte in self.id.iter().rev() {
-            out.push(HEX_UPPER[(byte >> 4) as usize] as char);
-            out.push(HEX_UPPER[(byte & 0x0f) as usize] as char);
-        }
-        out
+        format!("{:016X}", u64::from_le_bytes(self.id))
     }
 
     /// Encodes the base64 line of a `.pub` file.
@@ -43,10 +36,10 @@ impl PublicKey {
 
 /// Parses a whole `.pub` file or a bare base64 public-key line.
 pub fn parse_public_key(text: &str) -> Option<PublicKey> {
-    let line = split_lines(text)
-        .into_iter()
+    let line = text
+        .lines()
         .find(|candidate| !candidate.is_empty() && !candidate.starts_with(UNTRUSTED_PREFIX))?;
-    let bytes = hikari_base64::decode(line.as_bytes())?;
+    let bytes = hikari_base64::decode(line.trim_end_matches('\r').as_bytes())?;
     if bytes.len() != 42 || &bytes[0..2] != b"Ed" {
         return None;
     }
@@ -91,7 +84,7 @@ pub fn verify(message: &[u8], signature: &str, trusted: &[PublicKey]) -> Result<
     if signature.len() > MAX_SIGNATURE_BYTES {
         return Err(Refusal::TooLarge);
     }
-    let lines = split_lines(signature);
+    let lines: Vec<&str> = signature.lines().collect();
     if lines.len() < 4
         || !lines[0].starts_with(UNTRUSTED_PREFIX)
         || !lines[2].starts_with(TRUSTED_PREFIX)
@@ -130,29 +123,10 @@ pub fn verify(message: &[u8], signature: &str, trusted: &[PublicKey]) -> Result<
 
 /// Returns the lower-case SHA-256 hex digest of `bytes`.
 pub fn sha256_hex(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    let mut out = String::with_capacity(64);
-    for byte in digest {
-        out.push(HEX_LOWER[(byte >> 4) as usize] as char);
-        out.push(HEX_LOWER[(byte & 0x0f) as usize] as char);
-    }
-    out
-}
-
-fn split_lines(mut text: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    while !text.is_empty() {
-        let (mut line, rest) = match text.find('\n') {
-            Some(end) => (&text[..end], &text[end + 1..]),
-            None => (text, ""),
-        };
-        if let Some(stripped) = line.strip_suffix('\r') {
-            line = stripped;
-        }
-        out.push(line);
-        text = rest;
-    }
-    out
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 fn map_error(error: minisign_verify::Error) -> Refusal {

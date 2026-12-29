@@ -45,7 +45,7 @@ impl<S: SettingsStorage> ShiftSettingsSource for Settings<S> {
     }
 }
 
-pub fn postprocessor_filter_ids(source: &impl ShiftSettingsSource) -> (&'static str, &'static str) {
+fn postprocessor_filter_ids(source: &impl ShiftSettingsSource) -> (&'static str, &'static str) {
     if source.stored(ids::POSTPROCESSOR_WHICH_LINES) {
         (ids::POSTPROCESSOR_WHICH_LINES, ids::POSTPROCESSOR_STYLES)
     } else {

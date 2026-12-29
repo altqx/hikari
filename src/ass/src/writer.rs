@@ -1,4 +1,5 @@
 use crate::extradata::{extradata_line, extradata_prefix_text, plan_extradata};
+use crate::line_formats::NewlineTracker;
 use crate::reader::UNCONFIRMED_EFFECT;
 use hikari_subtitle::{
     DocumentParts, GroupMarker, LineFields, LineView, LineVisibility, Record, Section, SectionKind,
@@ -130,16 +131,6 @@ pub fn ass_line_text<L: LineFields + Clone>(
     out.extend_from_slice(v.text);
 }
 
-fn record_span<L: LineFields + Clone>(record: &Record<L>) -> SourceSpan {
-    match record {
-        Record::Line(line) => line.span(),
-        Record::Style(r) => r.span,
-        Record::Property(r) => r.span,
-        Record::Format(r) => r.span,
-        Record::Opaque(r) => r.span,
-    }
-}
-
 pub(crate) fn source_newline(source: &[u8]) -> &'static [u8] {
     match memchr::memchr(b'\n', source) {
         Some(i) if i > 0 && source[i - 1] == b'\r' => b"\r\n",
@@ -155,24 +146,6 @@ pub(crate) fn ends_with_blank_line(out: &[u8]) -> bool {
     matches!(out, [.., b'\n', b'\n'] | [.., b'\n', b'\r', b'\n'])
 }
 
-struct Newlines {
-    newline: &'static [u8],
-    open_end: bool,
-}
-
-impl Newlines {
-    fn see(&mut self, span: &SourceSpan) {
-        match span.terminator_length {
-            2 => self.newline = b"\r\n",
-            1 => self.newline = b"\n",
-            _ => {}
-        }
-        if span.full_len() > 0 {
-            self.open_end = span.terminator_length == 0;
-        }
-    }
-}
-
 struct Writer<'a, L: Clone> {
     document: &'a DocumentParts<L>,
     options: SaveOptions,
@@ -180,7 +153,7 @@ struct Writer<'a, L: Clone> {
     held: Vec<u8>,
     to_held: bool,
     pending_copy: Option<(usize, usize)>,
-    newlines: Newlines,
+    newlines: NewlineTracker,
 }
 
 impl<L: LineFields + Clone> Writer<'_, L> {
@@ -292,30 +265,21 @@ fn estimated_capacity<L: LineFields + Clone>(
 ) -> usize {
     let mut fonts = false;
     let mut kept_records = 0usize;
+    let mut bytes = 256usize;
     for section in &document.sections {
         fonts = section.kind == SectionKind::Fonts || (fonts && section.continues_attachment());
-        if (options.renderer && fonts) || (options.renderer && section.kind == SectionKind::Hikari)
-        {
+        if options.renderer && (fonts || section.kind == SectionKind::Hikari) {
             continue;
         }
         kept_records += section.records.len();
         if kept_records > 256 {
             return document.source.len() + 64;
         }
-    }
-    let mut bytes = 256usize;
-    fonts = false;
-    for section in &document.sections {
-        fonts = section.kind == SectionKind::Fonts || (fonts && section.continues_attachment());
-        if (options.renderer && fonts) || (options.renderer && section.kind == SectionKind::Hikari)
-        {
-            continue;
-        }
         bytes += section
             .header_span
             .map_or(section.header.len() + 2, |sp| sp.full_len());
         for record in section.records.iter() {
-            let full_len = record_span(record).full_len();
+            let full_len = record.span().full_len();
             bytes += if full_len > 0 { full_len } else { 128 };
         }
     }
@@ -383,10 +347,7 @@ pub fn encode_ass<L: LineFields + Clone>(
         held: Vec::new(),
         to_held: false,
         pending_copy: None,
-        newlines: Newlines {
-            newline: b"\n",
-            open_end: false,
-        },
+        newlines: NewlineTracker::default(),
     };
     if document.encoding == TextEncoding::Utf8WithBom {
         w.copy(0, 3);
@@ -415,7 +376,7 @@ pub fn encode_ass<L: LineFields + Clone>(
             .records
             .iter()
             .enumerate()
-            .filter(|(_, r)| record_span(r).length > 0)
+            .filter(|(_, r)| r.span().length > 0)
             .last()
             .map(|(r, _)| (i, r))
     });
@@ -535,7 +496,7 @@ pub fn encode_ass<L: LineFields + Clone>(
 }
 
 fn write_header<L: LineFields + Clone>(w: &mut Writer<'_, L>, section: &Section<L>, added: bool) {
-    if let Some(header_span) = &section.header_span {
+    if let Some(header_span) = section.header_span {
         w.end_open_line();
         w.copy(header_span.offset, header_span.full_len());
         w.newlines.see(header_span);
@@ -586,12 +547,12 @@ fn write_record<L: LineFields + Clone>(
     event_text: &impl Fn(&L, &LineView<'_>) -> Vec<u8>,
 ) -> Finish {
     let options = w.options;
-    let span = record_span(record);
+    let span = record.span();
     if span.full_len() > 0 {
         w.end_open_line();
     }
     if matches!(record, Record::Line(line) if line.is_plain()) {
-        w.newlines.see(&span);
+        w.newlines.see(span);
         w.copy(span.offset, span.full_len());
         return Finish::Full;
     }
@@ -634,51 +595,34 @@ fn write_record<L: LineFields + Clone>(
         };
         if options.renderer && renderer_pair {
             let newline = w.newlines.newline;
-            if v.inserted {
-                let open_end = w.newlines.open_end;
-                let sink = w.sink();
-                if open_end {
-                    sink.extend_from_slice(newline);
-                }
-                if tl.yes() && has_translation {
-                    if !options.hide_original_on_video {
-                        let mut original = v;
-                        if !tl.style.is_empty() {
-                            original.style = tl.style;
-                            if v.unconfirmed {
-                                original.effect = UNCONFIRMED_EFFECT;
-                            }
+            let closes_open_line = v.inserted && w.newlines.open_end;
+            if !v.inserted {
+                w.newlines.see(span);
+            }
+            let sink = w.sink();
+            if closes_open_line {
+                sink.extend_from_slice(newline);
+            }
+            if tl.yes() && has_translation {
+                if !options.hide_original_on_video {
+                    let mut original = v;
+                    if !tl.style.is_empty() {
+                        original.style = tl.style;
+                        if v.unconfirmed {
+                            original.effect = UNCONFIRMED_EFFECT;
                         }
-                        ass_line_text(line, &original, &[], sink);
-                        sink.extend_from_slice(newline);
                     }
-                    ass_line_text(line, &translated(&v), &[], sink);
-                } else {
-                    ass_line_text(line, &v, &[], sink);
-                }
-                if !open_end {
+                    ass_line_text(line, &original, &[], sink);
                     sink.extend_from_slice(newline);
                 }
+                ass_line_text(line, &translated(&v), &[], sink);
             } else {
-                w.newlines.see(&span);
-                let sink = w.sink();
-                if tl.yes() && has_translation {
-                    if !options.hide_original_on_video {
-                        let mut original = v;
-                        if !tl.style.is_empty() {
-                            original.style = tl.style;
-                            if v.unconfirmed {
-                                original.effect = UNCONFIRMED_EFFECT;
-                            }
-                        }
-                        ass_line_text(line, &original, &[], sink);
-                        sink.extend_from_slice(newline);
-                    }
-                    ass_line_text(line, &translated(&v), &[], sink);
-                } else {
-                    ass_line_text(line, &v, &[], sink);
-                }
+                ass_line_text(line, &v, &[], sink);
+            }
+            if !v.inserted {
                 w.copy_terminator(&span);
+            } else if !closes_open_line {
+                sink.extend_from_slice(newline);
             }
             return Finish::Early;
         }
@@ -704,7 +648,7 @@ fn write_record<L: LineFields + Clone>(
             return Finish::Early;
         }
     }
-    w.newlines.see(&span);
+    w.newlines.see(span);
     if let Some(generated) = generated {
         w.append(&generated);
         w.copy_terminator(&span);

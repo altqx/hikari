@@ -1,8 +1,9 @@
 #![forbid(unsafe_code)]
 
+mod common;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::hint::black_box;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
@@ -13,11 +14,11 @@ use gpui::{
     App, AppContext as _, Context, Entity, IntoElement, Modifiers, MouseButton, ParentElement as _,
     Render, Styled as _, TestAppContext, VisualTestContext, Window, div, px,
 };
-use hikari_ass::{SaveOptions, encode_ass, load_ass};
+use hikari_ass::{SaveOptions, encode_ass};
 use hikari_document::{Selection, SubtitleDocument};
 use hikari_panel_video::{CHROME_HEIGHT, VideoPanelView};
 use hikari_perf::bench::{
-    BenchUnit, BenchmarkResult, RunSummary, WARM_WARMUP, wants_workload, write_report,
+    BenchArgs, BenchUnit, BenchmarkResult, RunSummary, WARM_WARMUP, wants_workload, write_report,
 };
 use hikari_perf::host;
 use hikari_perf::stats::distribution_of;
@@ -37,7 +38,8 @@ use hikari_visual_overlay::{
 };
 use hikari_visual_tools::{Family, PointF, named_handle_at};
 
-const LINES_50K: usize = 50_000;
+use common::mixed_script_50k;
+
 const SIGN_TIME_MS: i64 = 12_500;
 const ZOOM_STEPS_PER_RUN: usize = 200;
 const RESIZE_STEPS_PER_RUN: usize = 300;
@@ -79,56 +81,11 @@ impl Render for BenchRoot {
 }
 
 fn overlay_50k_script() -> SubtitleDocument {
-    let mut s = String::with_capacity(LINES_50K * 96 + 1024);
-    s.push_str(
-        "[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\n\n[V4+ Styles]\n\
-         Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, \
-         Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, \
-         Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
-    );
-    for name in ["Default", "Top", "Sign"] {
-        s.push_str("Style: ");
-        s.push_str(name);
-        s.push_str(
-            ",Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n",
-        );
-    }
-    s.push_str(
-        "\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
-    );
-    let styles = ["Default", "Top", "Sign"];
-    let actors = ["Alice", "Bob", "Carol", ""];
-    for i in 0..LINES_50K {
-        let start_cs = (i as u64) * 180;
-        let end_cs = start_cs + 160;
-        let fmt_t = |cs: u64| {
-            let h = cs / 360_000;
-            let m = (cs / 6_000) % 60;
-            let sec = (cs / 100) % 60;
-            let c = cs % 100;
-            format!("{h}:{m:02}:{sec:02}.{c:02}")
-        };
-        let kind = if i % 11 == 0 { "Comment" } else { "Dialogue" };
-        let style = styles[i % styles.len()];
-        let actor = actors[i % actors.len()];
-        let text = match i % 5 {
-            0 => format!("{{\\i1}}Line {i}{{\\i0}} with {{\\c&H00FF00&}}tags{{\\r}} and text"),
-            1 => format!("Plain dialogue number {i} across two\\Nbalanced lines here"),
-            2 => format!("{{\\k20}}ka{{\\k30}}ra{{\\k25}}oke {i} line"),
-            3 => format!("日本語の字幕ライン {i} with mixed words"),
-            _ => format!("Simple subtitle line {i} for editing"),
-        };
-        s.push_str(&format!(
-            "{kind}: 0,{},{},{style},{actor},0,0,0,,{text}\n",
-            fmt_t(start_cs),
-            fmt_t(end_cs)
-        ));
-    }
-    s.push_str(
+    mixed_script_50k(
+        "PlayResX: 1920\nPlayResY: 1080\n",
         "Dialogue: 1,0:00:12.00,0:00:13.50,Default,,0,0,0,,\
          {\\an5\\pos(960,540)\\fs72\\bord4\\blur3}Overlay drag probe\n",
-    );
-    SubtitleDocument::new(load_ass(s.as_bytes()).document)
+    )
 }
 
 fn proc_mib(path: &str, key: &str) -> f64 {
@@ -280,36 +237,6 @@ fn find_handle(vcx: &mut VisualTestContext, vp: &VideoViewport) -> Point2D {
     }
 }
 
-fn summarize_runs(
-    name: &str,
-    run_summaries: Vec<RunSummary>,
-    observations: BTreeMap<String, f64>,
-) -> BenchmarkResult {
-    let p50s: Vec<f64> = run_summaries.iter().map(|r| r.p50).collect();
-    let p95s: Vec<f64> = run_summaries.iter().map(|r| r.p95).collect();
-    let maxs: Vec<f64> = run_summaries.iter().map(|r| r.max).collect();
-    let p50_dist = distribution_of(p50s);
-    let p95_dist = distribution_of(p95s.clone());
-    let max_dist = distribution_of(maxs);
-    let min_p95 = p95s.iter().copied().fold(f64::INFINITY, f64::min);
-    let max_p95 = p95s.iter().copied().fold(0.0_f64, f64::max);
-    let spread = if min_p95 > 0.0 {
-        (max_p95 - min_p95) / min_p95 * 100.0
-    } else {
-        0.0
-    };
-    BenchmarkResult {
-        name: name.to_owned(),
-        unit: BenchUnit::Ms,
-        p50: p50_dist.p50,
-        p95: p95_dist.p50,
-        max: max_dist.max,
-        p95_spread_percent: spread,
-        runs: run_summaries,
-        observations,
-    }
-}
-
 fn bench_video_overlay_zoom_step() -> BenchmarkResult {
     let chrome_h = CHROME_HEIGHT as f32;
     let mut cx = TestAppContext::single();
@@ -384,7 +311,12 @@ fn bench_video_overlay_zoom_step() -> BenchmarkResult {
         obs.insert("peakGrowthMiB".to_owned(), (hwm - base_rss_mib).max(0.0));
     }
 
-    let result = summarize_runs("application.video.overlay_zoom_step", run_summaries, obs);
+    let result = BenchmarkResult::from_runs(
+        "application.video.overlay_zoom_step",
+        BenchUnit::Ms,
+        run_summaries,
+        obs,
+    );
     println!(
         "{}: p50={:.3} ms  p95={:.3} ms  max={:.3} ms  guiBusyP95={:.3} ms  spread={:.1}%",
         result.name, result.p50, result.p95, result.max, busy_dist.p95, result.p95_spread_percent
@@ -481,7 +413,12 @@ fn bench_video_overlay_drag_resize() -> BenchmarkResult {
         obs.insert("pssMiBAfter".to_owned(), pss);
     }
 
-    let result = summarize_runs("application.video.overlay_drag", run_summaries, obs);
+    let result = BenchmarkResult::from_runs(
+        "application.video.overlay_drag",
+        BenchUnit::Ms,
+        run_summaries,
+        obs,
+    );
     println!(
         "{}: p50={:.3} ms  p95={:.3} ms  max={:.3} ms  settleMedian={:.3} ms  spread={:.1}%",
         result.name, result.p50, result.p95, result.max, settle_dist.p50, result.p95_spread_percent
@@ -735,7 +672,7 @@ fn bench_handle_drag(family: Family, tool: &str, hz: usize, duration_ms: u64) ->
     obs.insert("queueDelayP95MsWorstRun".to_owned(), worst_queue);
     obs.insert("releaseToIdleMsWorstRun".to_owned(), worst_idle);
 
-    let result = summarize_runs(&name, run_summaries, obs);
+    let result = BenchmarkResult::from_runs(name, BenchUnit::Ms, run_summaries, obs);
     println!(
         "{}: p50={:.3} ms  p95={:.3} ms  max={:.3} ms  queueP95Worst={:.3} ms  idleWorst={:.3} ms  spread={:.1}%",
         result.name,
@@ -750,39 +687,29 @@ fn bench_handle_drag(family: Family, tool: &str, hz: usize, duration_ms: u64) ->
 }
 
 fn main() {
-    let mut out_path: Option<PathBuf> = None;
-    let mut only: Option<String> = None;
-    let mut args = std::env::args().skip(1);
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--out" => out_path = args.next().map(PathBuf::from),
-            "--only" => only = args.next(),
-            "--bench" => {}
-            _ => {}
-        }
-    }
+    let args = BenchArgs::parse();
 
     let mut results = Vec::new();
-    if wants_workload(only.as_deref(), "application.video.overlay_zoom_step") {
+    if wants_workload(args.only.as_deref(), "application.video.overlay_zoom_step") {
         results.push(bench_video_overlay_zoom_step());
     }
-    if wants_workload(only.as_deref(), "application.video.overlay_drag") {
+    if wants_workload(args.only.as_deref(), "application.video.overlay_drag") {
         results.push(bench_video_overlay_drag_resize());
     }
-    if wants_workload(only.as_deref(), "app.overlay_drag.position.1000hz") {
+    if wants_workload(args.only.as_deref(), "app.overlay_drag.position.1000hz") {
         results.push(bench_handle_drag(Family::Position, "position", 1000, 500));
     }
-    if wants_workload(only.as_deref(), "app.overlay_drag.position.125hz") {
+    if wants_workload(args.only.as_deref(), "app.overlay_drag.position.125hz") {
         results.push(bench_handle_drag(Family::Position, "position", 125, 2000));
     }
-    if wants_workload(only.as_deref(), "app.overlay_drag.scale.1000hz") {
+    if wants_workload(args.only.as_deref(), "app.overlay_drag.scale.1000hz") {
         results.push(bench_handle_drag(Family::Scale, "scale", 1000, 500));
     }
-    if wants_workload(only.as_deref(), "app.overlay_drag.scale.125hz") {
+    if wants_workload(args.only.as_deref(), "app.overlay_drag.scale.125hz") {
         results.push(bench_handle_drag(Family::Scale, "scale", 125, 2000));
     }
 
-    if let Some(path) = out_path {
+    if let Some(path) = args.out {
         let host = host::current();
         write_report(&path, &host, true, results).expect("write perf report");
     }

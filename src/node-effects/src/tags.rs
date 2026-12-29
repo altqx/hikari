@@ -302,6 +302,16 @@ fn is_finite_numbers(value: &Value, count: usize) -> bool {
     arr.len() == count && arr.iter().all(|v| v.as_f64().is_some_and(f64::is_finite))
 }
 
+pub(crate) fn range_problem(v: f64, minimum: Option<f64>, maximum: Option<f64>) -> Option<String> {
+    if minimum.is_some_and(|min| v < min) {
+        return Some("is below its minimum".to_owned());
+    }
+    if maximum.is_some_and(|max| v > max) {
+        return Some("is above its maximum".to_owned());
+    }
+    None
+}
+
 /// Validates a tag value against `spec`, returning a human-readable problem message on mismatch.
 pub fn node_tag_value_problem(spec: &TagSpec, value: &Value) -> Option<String> {
     match spec.kind {
@@ -309,26 +319,14 @@ pub fn node_tag_value_problem(spec: &TagSpec, value: &Value) -> Option<String> {
             let Some(v) = value.as_f64().filter(|v| v.is_finite()) else {
                 return Some("is not a finite number".to_owned());
             };
-            if spec.minimum.is_some_and(|min| v < min) {
-                return Some("is below its minimum".to_owned());
-            }
-            if spec.maximum.is_some_and(|max| v > max) {
-                return Some("is above its maximum".to_owned());
-            }
-            None
+            range_problem(v, spec.minimum, spec.maximum)
         }
         TagValueKind::Integer => {
             if !is_whole_number(value) {
                 return Some("is not a whole number".to_owned());
             }
             let v = value.as_f64().unwrap_or(0.0);
-            if spec.minimum.is_some_and(|min| v < min) {
-                return Some("is below its minimum".to_owned());
-            }
-            if spec.maximum.is_some_and(|max| v > max) {
-                return Some("is above its maximum".to_owned());
-            }
-            None
+            range_problem(v, spec.minimum, spec.maximum)
         }
         TagValueKind::Alpha => {
             let v = value.as_f64().unwrap_or(-1.0);

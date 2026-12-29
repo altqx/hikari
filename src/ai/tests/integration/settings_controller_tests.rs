@@ -1,5 +1,6 @@
-use flate2::Compression;
+use crate::support::{local_sidecar, new_settings, set, spawn_fake_host, temp_dir};
 use flate2::write::GzEncoder;
+use flate2::{Compression, Crc};
 use hikari_ai::features::{
     AiFeaturePorts, AiFeatures, AiMcp, AiMcpServers, AiSettingsStore, DynKeyStore, McpServerForm,
 };
@@ -10,43 +11,24 @@ use hikari_ai::providers::{
     preset_provider,
 };
 use hikari_ai::settings_controller::{AiSettingsController, ProviderForm};
-use hikari_ai::sidecar_host::{AiSidecarHost, SidecarOptions};
 use hikari_ai::signin::{AiSignIn, HttpResponse, SignInClock, SignInEndpoints, SignInHttp};
 use hikari_ai::updater::{
     AiSidecarUpdater, CHANNEL_MANIFEST, CHANNEL_SIGNATURE, ChannelTransport, ChannelVerifier,
-    FetchOutcome, SidecarCompat, SidecarDownloadError, SidecarInstall, bundle_asset_name,
-    runtime_asset_name, sha256_hex, sidecar_platform,
+    FetchOutcome, SidecarCompat, SidecarDownloadError, bundle_asset_name, runtime_asset_name,
+    sha256_hex, sidecar_platform,
 };
-use hikari_ai::{AiApiHost, ApiCaller, ApiError};
-use hikari_settings::{MemoryStorage, ids as setting_ids};
+use hikari_settings::ids as setting_ids;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpStream;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
 use url::Url;
-
-static NEXT_TEMP: AtomicU64 = AtomicU64::new(1);
-
-fn temp_dir(label: &str) -> PathBuf {
-    let n = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
-    let p = std::env::temp_dir().join(format!(
-        "hikari-ai-settings-{label}-{}-{n}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&p);
-    fs::create_dir_all(&p).expect("temp dir");
-    p
-}
-
-fn new_settings() -> Arc<Mutex<AiSettingsStore>> {
-    Arc::new(Mutex::new(AiSettingsStore::new(MemoryStorage::default())))
-}
 
 #[derive(Default)]
 struct KeychainState {
@@ -113,28 +95,6 @@ impl ConfigStore for SharedMemConfig {
     }
 }
 
-struct NoopApi;
-impl AiApiHost for NoopApi {
-    fn call(&self, _caller: &ApiCaller, _method: &str, _params: Value) -> Result<Value, ApiError> {
-        Ok(json!({ "ok": true }))
-    }
-}
-
-fn crc32(data: &[u8]) -> u32 {
-    let mut crc = 0xFFFF_FFFFu32;
-    for &b in data {
-        crc ^= u32::from(b);
-        for _ in 0..8 {
-            crc = if crc & 1 != 0 {
-                (crc >> 1) ^ 0xEDB8_8320
-            } else {
-                crc >> 1
-            };
-        }
-    }
-    !crc
-}
-
 fn make_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
     let mut out = Vec::new();
     let mut central = Vec::new();
@@ -142,7 +102,9 @@ fn make_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
         let offset = out.len() as u32;
         let nb = name.as_bytes();
         let len = data.len() as u32;
-        let c = crc32(data);
+        let mut crc = Crc::new();
+        crc.update(data);
+        let c = crc.sum();
         out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
         out.extend_from_slice(&20u16.to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes());
@@ -410,32 +372,6 @@ impl SignInHttp for FakeSignInHttp {
     }
 }
 
-fn spawn_fake_host(dir: &Path) -> AiSidecarHost {
-    let opts = SidecarOptions {
-        program: PathBuf::from(env!("CARGO_BIN_EXE_fake_ai_sidecar")),
-        arguments: vec!["--build-id".to_owned(), "test".to_owned()],
-        working_directory: Some(dir.join("work")),
-        build_id: "test".to_owned(),
-        hikari_api_version: 1,
-        shutdown_ms: 500,
-        ..SidecarOptions::default()
-    };
-    AiSidecarHost::new(
-        opts,
-        Some(Arc::new(NoopApi)),
-        ApiCaller::new("ai", "AI", false),
-    )
-}
-
-fn local_sidecar() -> SidecarInstall {
-    SidecarInstall {
-        version: "1.0.0-local".to_owned(),
-        runtime: PathBuf::from(env!("CARGO_BIN_EXE_fake_ai_sidecar")),
-        bundle: PathBuf::new(),
-        packages: BTreeMap::new(),
-    }
-}
-
 struct Env {
     dir: PathBuf,
     settings: Arc<Mutex<AiSettingsStore>>,
@@ -450,11 +386,7 @@ impl Env {
     fn new(label: &str, with_local_sidecar: bool) -> Self {
         let dir = temp_dir(label);
         let settings = new_settings();
-        settings
-            .lock()
-            .unwrap()
-            .set(setting_ids::AI_OFF, false)
-            .unwrap();
+        set(&settings, setting_ids::AI_OFF, false);
         let keys = Arc::new(Mutex::new(KeychainState::default()));
         let cfg = Arc::new(Mutex::new(Config::default()));
         let channel = Arc::new(FakeChannel::new());
@@ -899,11 +831,7 @@ fn stops_listening(port: u16) -> bool {
 #[test]
 fn closing_the_form_or_turning_ai_off_ends_the_sign_in_and_its_listener() {
     let turn_off = |e: &Env| {
-        e.settings
-            .lock()
-            .unwrap()
-            .set(setting_ids::AI_OFF, true)
-            .unwrap();
+        set(&e.settings, setting_ids::AI_OFF, true);
         e.ai.sync_setting(setting_ids::AI_OFF);
     };
     let stops: [&dyn Fn(&Env); 3] = [
@@ -946,11 +874,7 @@ fn turning_mcp_on_without_provider_downloads_component_and_server_reaches_it() {
     e.channel.publish("1.0.0");
     assert!(e.ctrl.component_needed());
     e.ctrl.install_component().unwrap();
-    e.settings
-        .lock()
-        .unwrap()
-        .set(setting_ids::AI_MCP_SERVER, true)
-        .unwrap();
+    set(&e.settings, setting_ids::AI_MCP_SERVER, true);
     let mcp = AiMcp::new(
         Arc::clone(&e.settings),
         e.ai.clone(),

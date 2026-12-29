@@ -8,7 +8,8 @@ use hikari_hss_compile::{
 };
 use hikari_hss_mux::chapters_of;
 use hikari_hss_session::HssBinding;
-use hikari_matroska::mux::chapters::{ChapterAtom, ChapterSet};
+use hikari_matroska::mux::chapters::ChapterSet;
+use hikari_mkv_panel::chapters::keep_in_time_order;
 use hikari_workspace::nearest_project_root;
 use serde::{Deserialize, Serialize};
 
@@ -77,9 +78,7 @@ pub(super) fn compile(
         .ok_or(NotCompiled::NotSaveable)?;
     let hss = parse_hss(&saved.bytes).document;
     let mut chapters = chapters_of(&hss);
-    for edition in chapters.editions.iter_mut().filter(|e| !e.ordered) {
-        sort_by_start(&mut edition.atoms);
-    }
+    keep_in_time_order(&mut chapters);
     let dropped =
         |kind: &HssDiagnosticKind| matches!(kind, HssDiagnosticKind::IncludeChaptersDropped { .. });
     let folder = file.parent().unwrap_or(Path::new(""));
@@ -135,20 +134,4 @@ fn not_compiled(failure: CompileFailure) -> NotCompiled {
     first.map_or(NotCompiled::NotSaveable, |problem| {
         NotCompiled::Refused(Box::new(problem))
     })
-}
-
-fn sort_by_start(chapters: &mut [ChapterAtom]) {
-    chapters.sort_by_key(|chapter| chapter.start_ns);
-    for chapter in chapters {
-        sort_by_start(&mut chapter.children);
-    }
-}
-
-pub(super) fn chapter_count(chapters: &ChapterSet) -> usize {
-    fn count(chapters: &[ChapterAtom]) -> usize {
-        let nested = chapters.iter().map(|chapter| count(&chapter.children));
-        chapters.len() + nested.sum::<usize>()
-    }
-    let default = chapters.editions.iter().find(|edition| edition.default);
-    default.map_or(0, |edition| count(&edition.atoms))
 }

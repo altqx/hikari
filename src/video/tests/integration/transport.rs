@@ -1,19 +1,14 @@
 #![forbid(unsafe_code)]
 
-fn virtual_clock_origin() -> std::time::Instant {
-    std::time::Instant::now()
-}
-
-fn synthetic_video_decoder(spec: &str) -> Box<dyn hikari_video::frame::VideoDecoder> {
-    Box::new(hikari_video::sources::DummyVideoDecoder::from_spec(spec).expect("valid video spec"))
-}
+use hikari_video::sources::DummyVideoDecoder;
+use std::time::Instant;
 
 #[test]
 fn a_line_first_shows_on_the_first_frame_at_or_after_its_start() {
-    let t0 = virtual_clock_origin();
+    let t0 = Instant::now();
     let mut video = hikari_video::playback::VideoSession::new(t0);
-    let decoder = synthetic_video_decoder("?dummy:24/1:48:64:48:0:0:0:");
-    video.open_decoder(decoder, t0).expect("open");
+    let decoder = DummyVideoDecoder::from_spec("?dummy:24/1:48:64:48:0:0:0:").expect("spec");
+    video.open_decoder(Box::new(decoder), t0).expect("open");
     for (start_ms, frame) in [
         (0, Some(0)),
         (1_000, Some(24)),
@@ -66,14 +61,17 @@ fn seek_then_play_starts_at_sought_frame_across_direct_grid_and_audio_sources() 
         (SeekSource::AudioView, true),
     ];
 
-    let t0 = virtual_clock_origin();
+    let t0 = Instant::now();
     let mut video = VideoSession::new(t0);
 
     for &(source, with_audio) in rounds {
         for repeat in 0..2 {
             let round_t0 = t0 + Duration::from_secs(u64::try_from(repeat * 20).unwrap_or(0));
-            let decoder = synthetic_video_decoder("?dummy:24/1:300:64:48:0:0:0:");
-            video.open_decoder(decoder, round_t0).expect("reopen");
+            let decoder =
+                DummyVideoDecoder::from_spec("?dummy:24/1:300:64:48:0:0:0:").expect("spec");
+            video
+                .open_decoder(Box::new(decoder), round_t0)
+                .expect("reopen");
             assert_eq!(video.state(), SessionState::Ready);
             assert_eq!(video.current_frame(), 0);
 

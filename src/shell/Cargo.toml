@@ -17,6 +17,7 @@ gpui-component.workspace = true
 jiff = "=1.1.1"
 hikari-a11y.workspace = true
 hikari-automation.workspace = true
+hikari-base64.workspace = true
 hikari-crash-report = { path = "../crash-report" }
 hikari-dock.workspace = true
 hikari-document.workspace = true
@@ -46,6 +47,7 @@ unicode-segmentation.workspace = true
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 gpui_platform.workspace = true
+hikari-a11y = { workspace = true, features = ["test-support"] }
 hikari-perf.workspace = true
 hikari-test-support.workspace = true
 

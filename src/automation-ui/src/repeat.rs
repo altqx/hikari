@@ -1,14 +1,15 @@
 use hikari_lua_protocol::{
-    DialogControl, DialogRequest, DialogResult, DialogValue, DialogValueType, dialog_value_type,
-    initial_dialog_result,
+    DialogControl, DialogControlInfo, DialogRequest, DialogResult, DialogValue, DialogValueType,
+    dialog_value_type, initial_dialog_result,
 };
+use hikari_shell::parse_mnemonic;
 use serde_json::{Map, Value};
 
 use crate::dialog_memory::{
     LastDialogAnswer, NamedDialogValues, dialog_memory_key, filled_by_name, is_question,
     named_dialog_values, replayed_answer,
 };
-use crate::script_dialog::{parse_mnemonic_label, tr, tr_1, tr_2};
+use crate::script_dialog::{tr, tr_1, tr_2};
 
 const DEFAULT_BUTTONS: [&str; 2] = ["OK", "Cancel"];
 
@@ -27,19 +28,6 @@ pub fn same_dialog_shape(a: &DialogRequest, b: &DialogRequest) -> bool {
                 && x.label == y.label
                 && x.hint == y.hint
         })
-}
-
-/// A control whose value an answer carries, as the `macro.ran` event describes it.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct DialogControlInfo {
-    pub name: String,
-    pub kind: String,
-    pub label: String,
-    pub hint: String,
-    pub items: Vec<String>,
-    pub min: Option<f64>,
-    pub max: Option<f64>,
-    pub step: Option<f64>,
 }
 
 pub fn controls_with_values(request: &DialogRequest) -> Vec<DialogControlInfo> {
@@ -92,7 +80,7 @@ fn recorded_button_label(request: &DialogRequest, pressed: i32) -> String {
     request
         .buttons
         .get(pressed as usize)
-        .map(|raw| parse_mnemonic_label(raw).plain)
+        .map(|raw| parse_mnemonic(raw).text.into_owned())
         .unwrap_or_default()
 }
 

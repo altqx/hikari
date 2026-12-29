@@ -1017,7 +1017,7 @@ mod tests {
             done(PreviewRun {
                 result: Some(MacroResult {
                     dialogues: made.into_iter().collect(),
-                    report: r#"{"report":"karaoke-templater"}"#.to_owned(),
+                    report: r#"{"report":"karaoke-templater","version":1}"#.to_owned(),
                     ..MacroResult::default()
                 }),
                 error: String::new(),

@@ -1,16 +1,10 @@
-use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::AtomicBool;
 
-use hikari_api::{
-    AiReviewHost, Api, ApiHost, AppPlaces, Caller, DocumentHost, FileHost, FontHost, ProjectHost,
-    ProjectList, ProjectState, SettingInfo, SettingRefusal, SettingsHost, StagedFile,
-    WorkspaceDocument, errors, validate,
-};
-use hikari_ass::load_ass;
-use hikari_document::{ContentId, DocumentId, DocumentSession, Selection, SubtitleDocument};
+use hikari_api::{Api, ApiHost, AppPlaces, Caller, FontHost, ProjectList, errors};
+use hikari_document::DocumentId;
 use hikari_fonts::{
     FontAttachment, FontCollection, FontError, FontReport, FontRequest, FontServiceEnvironment,
     FontServicePort, ReimportCheck, SystemFace, try_external_faces,
@@ -18,46 +12,10 @@ use hikari_fonts::{
 use hikari_subtitle::{AttachmentKind, attachment_name, attachments};
 use serde_json::{Value, json};
 
-static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
-
-struct TempDir {
-    path: PathBuf,
-}
-
-impl TempDir {
-    fn new(tag: &str) -> Self {
-        let n = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let path =
-            std::env::temp_dir().join(format!("hikari-font-ops-{tag}-{}-{n}", std::process::id()));
-        let _ = fs::remove_dir_all(&path);
-        fs::create_dir_all(&path).unwrap();
-        Self { path }
-    }
-
-    fn copy_file(&self, rel: &str, src: &Path) -> PathBuf {
-        let dst = self.path.join(rel);
-        if let Some(parent) = dst.parent() {
-            fs::create_dir_all(parent).unwrap();
-        }
-        fs::copy(src, &dst).unwrap();
-        dst
-    }
-
-    fn write(&self, rel: &str, bytes: &[u8]) -> PathBuf {
-        let dst = self.path.join(rel);
-        if let Some(parent) = dst.parent() {
-            fs::create_dir_all(parent).unwrap();
-        }
-        fs::write(&dst, bytes).unwrap();
-        dst
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
-    }
-}
+use crate::support::{
+    DiskFiles, ExcludeSetting, RecordingReview, TempDir, TestDocs, TestProject, ass_script,
+    assert_result_matches_schema,
+};
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -66,16 +24,6 @@ fn repo_root() -> PathBuf {
         .parent()
         .unwrap()
         .to_path_buf()
-}
-
-fn assert_result_matches_schema(op_name: &str, result: &Value) {
-    let registry = Api::registry();
-    let spec = registry.find(op_name).expect("operation registered");
-    assert_eq!(
-        validate(&spec.result, result, registry.defs()),
-        None,
-        "{op_name} result failed schema validation: {result}"
-    );
 }
 
 fn fixture_path(rel: &str) -> PathBuf {
@@ -171,141 +119,18 @@ impl FontHost for TestFontHost {
     }
 }
 
-struct TestDocs {
-    id: DocumentId,
-    title: String,
-    session: DocumentSession,
-}
-
-impl TestDocs {
-    fn from_ass(ass: &str) -> Self {
-        let doc = SubtitleDocument::new(load_ass(ass.as_bytes()).document);
-        Self {
-            id: DocumentId(1),
-            title: "episode.ass".to_owned(),
-            session: DocumentSession::new(doc, false),
-        }
-    }
-
-    fn attach_font(&mut self, name: &str, bytes: &[u8]) {
-        let encoded = attachment_name(AttachmentKind::Font, name.as_bytes());
-        let ok = self.session.run(hikari_document::Command::new(
-            b"Seed attachment",
-            self.session.revision(),
-            std::collections::BTreeSet::new(),
-            false,
-            move |doc| doc.add_attachment(AttachmentKind::Font, &encoded, bytes),
-        ));
-        assert!(ok.is_ok());
-    }
-}
-
-impl DocumentHost for TestDocs {
-    fn documents(&self) -> Vec<WorkspaceDocument> {
-        vec![WorkspaceDocument {
-            id: self.id,
-            title: self.title.clone(),
-            path: None,
-            plugin_format: None,
-        }]
-    }
-
-    fn editing_target(&self) -> Option<DocumentId> {
-        Some(self.id)
-    }
-
-    fn session(&self, document: DocumentId) -> Option<&DocumentSession> {
-        (document == self.id).then_some(&self.session)
-    }
-
-    fn session_mut(&mut self, document: DocumentId) -> Option<&mut DocumentSession> {
-        (document == self.id).then_some(&mut self.session)
-    }
-
-    fn select(&mut self, document: DocumentId, selection: Selection) -> bool {
-        if document != self.id {
-            return false;
-        }
-        self.session.set_selection(selection);
-        true
-    }
-
-    fn committed(&mut self, _document: DocumentId) {}
-}
-
-struct DiskFiles {
-    app_places: AppPlaces,
-}
-
-impl FileHost for DiskFiles {
-    fn read(&self, path: &str, at_most: usize) -> Option<Vec<u8>> {
-        let mut bytes = fs::read(path).ok()?;
-        bytes.truncate(at_most);
-        Some(bytes)
-    }
-
-    fn write(&mut self, path: &str, bytes: &[u8]) -> bool {
-        if let Some(parent) = Path::new(path).parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        fs::write(path, bytes).is_ok()
-    }
-
-    fn app_places(&self) -> AppPlaces {
-        self.app_places.clone()
-    }
-}
-
-#[derive(Default)]
-struct RecordingReview {
-    staged: HashMap<String, Vec<u8>>,
-    doc_edits: Vec<(DocumentId, String, u64)>,
-}
-
-impl AiReviewHost for RecordingReview {
-    fn stage_file(&mut self, file: StagedFile<'_>) {
-        self.staged
-            .insert(file.path.to_owned(), file.after.to_vec());
-    }
-
-    fn staged(&self, path: &str) -> Option<Vec<u8>> {
-        self.staged.get(path).cloned()
-    }
-
-    fn record_document_edit(
-        &mut self,
-        document: DocumentId,
-        _caller_id: &str,
-        _caller_label: &str,
-        name: &str,
-        _before: &SubtitleDocument,
-        _previous: ContentId,
-        session: &DocumentSession,
-    ) {
-        self.doc_edits
-            .push((document, name.to_owned(), session.revision()));
-    }
-}
-
-fn ass_script(styles: &[&str], events: &[&str]) -> String {
-    let mut out = String::from(
-        "[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\n\
-Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, \
-Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, \
-Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
-    );
-    for s in styles {
-        out.push_str(s);
-        out.push('\n');
-    }
-    out.push_str(
-        "\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
-    );
-    for e in events {
-        out.push_str(e);
-        out.push('\n');
-    }
-    out
+fn attach_font(docs: &mut TestDocs, name: &str, bytes: &[u8]) {
+    let encoded = attachment_name(AttachmentKind::Font, name.as_bytes());
+    let session = docs.target_mut();
+    let revision = session.revision();
+    let ok = session.run(hikari_document::Command::new(
+        b"Seed attachment",
+        revision,
+        std::collections::BTreeSet::new(),
+        false,
+        move |doc| doc.add_attachment(AttachmentKind::Font, &encoded, bytes),
+    ));
+    assert!(ok.is_ok());
 }
 
 fn ai_caller(project: &Path) -> Caller {
@@ -337,7 +162,7 @@ fn fonts_list_and_search_cover_all_tiers_traits_and_ranking() {
         "tests/fixtures/attachments/HikariAttachedTest.ttf",
     ))
     .unwrap();
-    docs.attach_font("HikariAttachedTest.ttf", &attached_bytes);
+    attach_font(&mut docs, "HikariAttachedTest.ttf", &attached_bytes);
 
     let font_host = TestFontHost {
         service: FixtureFontService::from_paths(&[
@@ -437,14 +262,14 @@ fn fonts_audit_detects_missing_families_glyphs_faux_styles_and_unused_attachment
         ],
     );
     let mut docs = TestDocs::from_ass(&script);
-    let line_ids: Vec<u64> = docs.session.document().lines().map(|l| l.id.0).collect();
+    let line_ids: Vec<u64> = docs.target().document().lines().map(|l| l.id.0).collect();
     assert_eq!(line_ids.len(), 3);
 
     let unused_bytes = fs::read(fixture_path(
         "tests/fixtures/attachments/HikariAttachedTest.ttf",
     ))
     .unwrap();
-    docs.attach_font("HikariAttachedTest.ttf", &unused_bytes);
+    attach_font(&mut docs, "HikariAttachedTest.ttf", &unused_bytes);
 
     let font_host = TestFontHost {
         service: FixtureFontService::from_paths(&[
@@ -574,7 +399,7 @@ fn fonts_attach_keeps_every_used_font_when_file_names_collide() {
     sizes.sort_unstable();
     source_sizes.sort_unstable();
     assert_eq!(sizes, source_sizes);
-    assert_eq!(attachments(docs.session.parts()).len(), 2);
+    assert_eq!(attachments(docs.target().parts()).len(), 2);
 }
 
 #[test]
@@ -673,8 +498,8 @@ fn fonts_attach_and_prune_is_atomic_undo_with_ai_review() {
         "tests/fixtures/attachments/HikariAttachedTest.ttf",
     ))
     .unwrap();
-    docs.attach_font("HikariAttachedTest.ttf", &unused_bytes);
-    let rev_before = docs.session.revision();
+    attach_font(&mut docs, "HikariAttachedTest.ttf", &unused_bytes);
+    let rev_before = docs.target().revision();
 
     let font_host = TestFontHost {
         service: FixtureFontService::from_paths(&[fixture_path(
@@ -752,64 +577,22 @@ fn fonts_attach_and_prune_is_atomic_undo_with_ai_review() {
             .all(|s| s["reason"] == json!("already_attached"))
     );
 
-    assert_eq!(review.doc_edits.len(), 1);
-    assert_eq!(review.doc_edits[0].1, "Sync document fonts");
+    assert_eq!(review.edits.len(), 1);
+    assert_eq!(review.edits[0].2, "Sync document fonts");
 
-    let names_after: Vec<String> = attachments(docs.session.parts())
+    let names_after: Vec<String> = attachments(docs.target().parts())
         .into_iter()
         .map(|a| String::from_utf8_lossy(&a.name).into_owned())
         .collect();
     assert_eq!(names_after.len(), 2);
     assert!(!names_after.iter().any(|n| n == "HikariAttachedTest_0.ttf"));
 
-    assert!(docs.session.undo());
-    let names_undone: Vec<String> = attachments(docs.session.parts())
+    assert!(docs.target_mut().undo());
+    let names_undone: Vec<String> = attachments(docs.target().parts())
         .into_iter()
         .map(|a| String::from_utf8_lossy(&a.name).into_owned())
         .collect();
     assert_eq!(names_undone, vec!["HikariAttachedTest_0.ttf"]);
-}
-
-struct FakeProjectHost(PathBuf);
-
-impl ProjectHost for FakeProjectHost {
-    fn project(&self) -> Option<ProjectState> {
-        Some(ProjectState {
-            name: "test".to_owned(),
-            root: self.0.to_string_lossy().into_owned(),
-            trusted: true,
-        })
-    }
-
-    fn project_of(&self, _document: DocumentId) -> Option<ProjectState> {
-        self.project()
-    }
-
-    fn kept_from_ai(&self, _folder: &Path) -> ProjectList {
-        ProjectList::NoProject
-    }
-
-    fn unreadable_settings(&self, _settings_file: &Path) -> String {
-        String::new()
-    }
-}
-
-struct ExcludeSetting(Value);
-
-impl SettingsHost for ExcludeSetting {
-    fn list(&self) -> Vec<SettingInfo> {
-        vec![SettingInfo {
-            key: "ai.exclude".to_owned(),
-            value: self.0.clone(),
-            ..Default::default()
-        }]
-    }
-
-    fn set(&mut self, _key: &str, _value: &Value) -> Result<(), SettingRefusal> {
-        Err(SettingRefusal::Refused)
-    }
-
-    fn open(&mut self, _setting: &str, _project: bool) {}
 }
 
 #[test]
@@ -827,7 +610,7 @@ fn fonts_audit_handles_reset_tags_unused_styles_and_bold_italic_faux_accuracy() 
         ],
     );
     let mut docs = TestDocs::from_ass(&script);
-    let line_ids: Vec<u64> = docs.session.document().lines().map(|l| l.id.0).collect();
+    let line_ids: Vec<u64> = docs.target().document().lines().map(|l| l.id.0).collect();
 
     let font_host = TestFontHost {
         service: FixtureFontService::from_paths(&[
@@ -952,7 +735,10 @@ fn fonts_project_scan_enforces_grant_ai_exclude_and_collect_disambiguates_collis
         )]),
         project_dirs: vec![workspace.path.join("fonts")],
     };
-    let project_host = FakeProjectHost(workspace.path.clone());
+    let project_host = TestProject {
+        root: workspace.path.clone(),
+        kept: ProjectList::NoProject,
+    };
     let mut exclude_setting = ExcludeSetting(json!(["fonts/secret/"]));
     let mut review = RecordingReview::default();
     let mut files = DiskFiles {
@@ -1067,7 +853,7 @@ fn fonts_collect_and_attach_enforce_strict_path_confinement() {
         &["Dialogue: 0,0:00:00.00,0:00:01.00,Main,,0,0,0,,Hello"],
     );
     let mut docs = TestDocs::from_ass(&script);
-    let initial_rev = docs.session.revision();
+    let initial_rev = docs.target().revision();
 
     let font_host = TestFontHost {
         service: FixtureFontService::from_paths(&[fixture_path(
@@ -1190,8 +976,8 @@ fn fonts_collect_and_attach_enforce_strict_path_confinement() {
     }
 
     assert_eq!(review.staged.len(), 1);
-    assert_eq!(docs.session.revision(), initial_rev);
-    assert!(attachments(docs.session.parts()).is_empty());
+    assert_eq!(docs.target().revision(), initial_rev);
+    assert!(attachments(docs.target().parts()).is_empty());
 }
 
 #[test]
@@ -1243,7 +1029,7 @@ fn fonts_audit_flags_script_mismatches_and_suggests_installed_canonical_equivale
         ],
     );
     let mut docs = TestDocs::from_ass(&script);
-    let line_ids: Vec<u64> = docs.session.document().lines().map(|l| l.id.0).collect();
+    let line_ids: Vec<u64> = docs.target().document().lines().map(|l| l.id.0).collect();
 
     let mut api = Api::new();
     let caller = ai_caller(&workspace.path);
@@ -1446,117 +1232,84 @@ fn fonts_audit_confined_path_and_search_dedups_variable_faces_with_category_fall
     fs::write(workspace.path.join("ep01.ass"), &ass).unwrap();
     fs::write(workspace.path.join(".env"), "SECRET=1\n").unwrap();
 
-    struct VariableFontService {
-        faces: Vec<SystemFace>,
-    }
-    impl FontServicePort for VariableFontService {
-        fn resolve(
-            &self,
-            _environment: &FontServiceEnvironment,
-            _requests: &[FontRequest],
-        ) -> Result<FontReport, FontError> {
-            Err(FontError::RendererUnavailable)
-        }
-        fn system_faces(&self) -> Vec<SystemFace> {
-            self.faces.clone()
-        }
-        fn collect(
-            &self,
-            _script: &[u8],
-            _environment: &FontServiceEnvironment,
-            _cancel: Option<&AtomicBool>,
-        ) -> Result<FontCollection, FontError> {
-            Err(FontError::RendererUnavailable)
-        }
-        fn verify_reimport(
-            &self,
-            _script: &[u8],
-            _collection: &FontCollection,
-            _default_family: &str,
-        ) -> Result<ReimportCheck, FontError> {
-            Err(FontError::RendererUnavailable)
-        }
-    }
-    struct WrapHost(VariableFontService);
-    impl FontHost for WrapHost {
-        fn service(&self) -> Option<&dyn FontServicePort> {
-            Some(&self.0)
-        }
-    }
-
-    let font_host = WrapHost(VariableFontService {
-        faces: vec![
-            SystemFace {
-                listed_family: "Sarabun".to_owned(),
-                families: vec!["Sarabun".to_owned()],
-                style: String::new(),
-                postscript_name: String::new(),
-                path: "/fonts/Sarabun-VF.ttf".to_owned(),
-                index: 0,
-                weight: 400,
-                width: 100,
-                italic: false,
-                ..SystemFace::default()
-            },
-            SystemFace {
-                listed_family: "Sarabun".to_owned(),
-                families: vec!["Sarabun".to_owned()],
-                style: "Regular".to_owned(),
-                postscript_name: "Sarabun-Regular".to_owned(),
-                path: "/fonts/Sarabun-VF.ttf".to_owned(),
-                index: 0,
-                weight: 400,
-                width: 100,
-                italic: false,
-                ..SystemFace::default()
-            },
-            SystemFace {
-                listed_family: "Sarabun".to_owned(),
-                families: vec!["Sarabun".to_owned()],
-                style: "Bold".to_owned(),
-                postscript_name: "Sarabun-Bold".to_owned(),
-                path: "/fonts/Sarabun-VF.ttf".to_owned(),
-                index: 1,
-                weight: 700,
-                width: 100,
-                italic: false,
-                ..SystemFace::default()
-            },
-            SystemFace {
-                listed_family: "Yu Mincho".to_owned(),
-                families: vec!["Yu Mincho".to_owned()],
-                style: "Regular".to_owned(),
-                postscript_name: "YuMincho-Regular".to_owned(),
-                path: "/fonts/YuMincho.ttf".to_owned(),
-                index: 0,
-                weight: 400,
-                width: 100,
-                italic: false,
-                ..SystemFace::default()
-            },
-            SystemFace {
-                listed_family: "Consolas".to_owned(),
-                families: vec!["Consolas".to_owned()],
-                style: "Regular".to_owned(),
-                postscript_name: "Consolas".to_owned(),
-                path: "/fonts/Consolas.ttf".to_owned(),
-                index: 0,
-                weight: 400,
-                width: 100,
-                italic: false,
-                ..SystemFace::default()
-            },
-        ],
-    });
+    let faces = vec![
+        SystemFace {
+            listed_family: "Sarabun".to_owned(),
+            families: vec!["Sarabun".to_owned()],
+            style: String::new(),
+            postscript_name: String::new(),
+            path: "/fonts/Sarabun-VF.ttf".to_owned(),
+            index: 0,
+            weight: 400,
+            width: 100,
+            italic: false,
+            ..SystemFace::default()
+        },
+        SystemFace {
+            listed_family: "Sarabun".to_owned(),
+            families: vec!["Sarabun".to_owned()],
+            style: "Regular".to_owned(),
+            postscript_name: "Sarabun-Regular".to_owned(),
+            path: "/fonts/Sarabun-VF.ttf".to_owned(),
+            index: 0,
+            weight: 400,
+            width: 100,
+            italic: false,
+            ..SystemFace::default()
+        },
+        SystemFace {
+            listed_family: "Sarabun".to_owned(),
+            families: vec!["Sarabun".to_owned()],
+            style: "Bold".to_owned(),
+            postscript_name: "Sarabun-Bold".to_owned(),
+            path: "/fonts/Sarabun-VF.ttf".to_owned(),
+            index: 1,
+            weight: 700,
+            width: 100,
+            italic: false,
+            ..SystemFace::default()
+        },
+        SystemFace {
+            listed_family: "Yu Mincho".to_owned(),
+            families: vec!["Yu Mincho".to_owned()],
+            style: "Regular".to_owned(),
+            postscript_name: "YuMincho-Regular".to_owned(),
+            path: "/fonts/YuMincho.ttf".to_owned(),
+            index: 0,
+            weight: 400,
+            width: 100,
+            italic: false,
+            ..SystemFace::default()
+        },
+        SystemFace {
+            listed_family: "Consolas".to_owned(),
+            families: vec!["Consolas".to_owned()],
+            style: "Regular".to_owned(),
+            postscript_name: "Consolas".to_owned(),
+            path: "/fonts/Consolas.ttf".to_owned(),
+            index: 0,
+            weight: 400,
+            width: 100,
+            italic: false,
+            ..SystemFace::default()
+        },
+    ];
+    let font_host = TestFontHost {
+        service: FixtureFontService {
+            faces,
+            dirs: Vec::new(),
+        },
+        project_dirs: Vec::new(),
+    };
 
     let mut api = Api::new();
-    api.grant_folder("ai:font-test", &workspace.path.to_string_lossy(), false);
     let caller = ai_caller(&workspace.path);
-    let project = FakeProjectHost(workspace.path.clone());
-    let mut settings = ExcludeSetting(json!([".env"]));
-    let mut files = DiskFiles {
-        app_places: AppPlaces::default(),
+    let project = TestProject {
+        root: workspace.path.clone(),
+        kept: ProjectList::NoProject,
     };
+    let mut settings = ExcludeSetting(json!([".env"]));
+    let mut files = DiskFiles::default();
     let mut host = ApiHost {
         project: Some(&project),
         settings: Some(&mut settings),

@@ -16,6 +16,7 @@
 use crate::timecodes_file::{TIMECODES_DENOMINATOR, Timecodes, TimecodesFormat};
 
 const DENOMINATOR: i64 = TIMECODES_DENOMINATOR;
+const MAX_FPS: f64 = 1000.0;
 
 /// A video's frame times as Aegisub's Lua API rounds them (`aegisub.frame_from_ms` and
 /// `aegisub.ms_from_frame`), extrapolating past the last frame.
@@ -41,10 +42,21 @@ impl AegisubFrameTimes {
         }
         let frames = starts_ms.len() as i64 - 1;
         let back = *starts_ms.last()?;
-        Some(Self {
+        let last = frames.checked_mul(DENOMINATOR * 1000)?;
+        let numerator = last / back;
+        (numerator > 0).then_some(Self {
             starts: starts_ms,
-            numerator: frames * DENOMINATOR * 1000 / back,
-            last: frames * DENOMINATOR * 1000,
+            numerator,
+            last,
+        })
+    }
+
+    pub fn from_fps(fps: f64) -> Option<Self> {
+        let numerator = (fps * DENOMINATOR as f64).round();
+        (numerator >= 1.0 && fps <= MAX_FPS).then(|| Self {
+            starts: vec![0],
+            numerator: numerator as i64,
+            last: 0,
         })
     }
 
@@ -54,6 +66,12 @@ impl AegisubFrameTimes {
             numerator: timecodes.numerator,
             last: timecodes.last,
         }
+    }
+
+    pub fn as_numbers(&self) -> impl Iterator<Item = i64> + '_ {
+        [self.numerator, self.last]
+            .into_iter()
+            .chain(self.starts.iter().copied())
     }
 
     pub fn held_frames(&self) -> i64 {
@@ -76,11 +94,11 @@ impl AegisubFrameTimes {
     /// The frame showing at `ms`, as `agi::vfr::Framerate::FrameAtTime(ms, EXACT)`.
     pub fn frame_at(&self, ms: i64) -> i64 {
         if ms < 0 {
-            return (ms * self.numerator / DENOMINATOR - 999) / 1000;
+            return (ms.saturating_mul(self.numerator) / DENOMINATOR - 999) / 1000;
         }
         if ms > *self.starts.last().unwrap_or(&0) {
-            return ((ms + 1) * self.numerator - self.last - self.numerator / 2
-                + (1000 * DENOMINATOR - 1))
+            return ((ms + 1).saturating_mul(self.numerator) - self.last - self.numerator / 2)
+                .saturating_add(1000 * DENOMINATOR - 1)
                 / (1000 * DENOMINATOR)
                 + self.starts.len() as i64
                 - 2;
@@ -91,11 +109,13 @@ impl AegisubFrameTimes {
     /// The frame's own start in milliseconds, extrapolated past the held frames.
     pub fn start_of(&self, frame: i64) -> i64 {
         if frame < 0 {
-            return frame * DENOMINATOR * 1000 / self.numerator;
+            return frame.saturating_mul(DENOMINATOR * 1000) / self.numerator;
         }
         let size = self.starts.len() as i64;
         if frame >= size {
-            return ((frame - size + 1) * 1000 * DENOMINATOR + self.last + self.numerator / 2)
+            return (frame - size + 1)
+                .saturating_mul(1000 * DENOMINATOR)
+                .saturating_add(self.last + self.numerator / 2)
                 / self.numerator;
         }
         self.starts[frame as usize]

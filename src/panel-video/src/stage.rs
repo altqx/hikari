@@ -633,8 +633,39 @@ impl Element for VideoStageElement {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    use std::cell::Cell;
+
+    use gpui::{
+        AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, StyleRefinement,
+        Styled as _, div,
+    };
+    use hikari_settings::Defaults;
+    use hikari_shell::{
+        I18nEntity, I18nHandle, SettingsEntity, SettingsHandle, install_shell_globals,
+    };
+
     use super::*;
+
+    pub(crate) fn install_test_globals(cx: &mut App) -> Entity<I18nEntity> {
+        install_shell_globals(cx);
+        let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+        let i18n = cx.new(|_| I18nEntity::bundled());
+        cx.set_global(SettingsHandle(settings));
+        cx.set_global(I18nHandle(i18n.clone()));
+        i18n
+    }
+
+    struct CachedSibling {
+        renders: Rc<Cell<usize>>,
+    }
+
+    impl Render for CachedSibling {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            self.renders.set(self.renders.get() + 1);
+            div().size_full()
+        }
+    }
 
     fn shown_picture(stage: &StageShared, area: Rect2D) -> Rect2D {
         let (zoom, pan) = stage.zoom_and_pan();
@@ -685,32 +716,6 @@ mod tests {
     fn level_stale_notifies_only_video_view_without_refreshing_cached_sibling(
         cx: &mut gpui::TestAppContext,
     ) {
-        use std::cell::Cell;
-
-        use gpui::{
-            AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
-            StyleRefinement, Styled as _, div,
-        };
-        use hikari_settings::Defaults;
-        use hikari_shell::{
-            I18nEntity, I18nHandle, SettingsEntity, SettingsHandle, install_shell_globals,
-        };
-
-        struct CachedSibling {
-            renders: Rc<Cell<usize>>,
-        }
-
-        impl Render for CachedSibling {
-            fn render(
-                &mut self,
-                _window: &mut Window,
-                _cx: &mut Context<Self>,
-            ) -> impl IntoElement {
-                self.renders.set(self.renders.get() + 1);
-                div().size_full()
-            }
-        }
-
         struct StageHost {
             video: Entity<VideoPanelView>,
             shared: Rc<RefCell<StageShared>>,
@@ -762,14 +767,7 @@ mod tests {
             }
         }
 
-        let i18n = cx.update(|cx| {
-            install_shell_globals(cx);
-            let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
-            let i18n = cx.new(|_| I18nEntity::bundled());
-            cx.set_global(SettingsHandle(settings));
-            cx.set_global(I18nHandle(i18n.clone()));
-            i18n
-        });
+        let i18n = cx.update(install_test_globals);
 
         let sibling_renders = Rc::new(Cell::new(0usize));
         let shared = Rc::new(RefCell::new(StageShared::default()));
@@ -824,18 +822,9 @@ mod tests {
     fn cached_video_panel_invalidates_on_overlay_registry_mutations_without_busting_sibling(
         cx: &mut gpui::TestAppContext,
     ) {
-        use std::cell::Cell;
         use std::sync::atomic::{AtomicUsize, Ordering};
 
-        use gpui::{
-            AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
-            StyleRefinement, Styled as _, div,
-        };
-        use hikari_settings::Defaults;
-        use hikari_shell::{
-            I18nEntity, I18nHandle, SettingsEntity, SettingsHandle, VideoOverlay, VisualTool,
-            install_shell_globals,
-        };
+        use hikari_shell::{VideoOverlay, VisualTool};
 
         struct CountingTool {
             paints: Arc<AtomicUsize>,
@@ -860,21 +849,6 @@ mod tests {
                 _cx: &App,
             ) -> CursorStyle {
                 CursorStyle::PointingHand
-            }
-        }
-
-        struct CachedSibling {
-            renders: Rc<Cell<usize>>,
-        }
-
-        impl Render for CachedSibling {
-            fn render(
-                &mut self,
-                _window: &mut Window,
-                _cx: &mut Context<Self>,
-            ) -> impl IntoElement {
-                self.renders.set(self.renders.get() + 1);
-                div().size_full()
             }
         }
 
@@ -909,14 +883,7 @@ mod tests {
             }
         }
 
-        let i18n = cx.update(|cx| {
-            install_shell_globals(cx);
-            let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
-            let i18n = cx.new(|_| I18nEntity::bundled());
-            cx.set_global(SettingsHandle(settings));
-            cx.set_global(I18nHandle(i18n.clone()));
-            i18n
-        });
+        let i18n = cx.update(install_test_globals);
 
         let tool_paints = Arc::new(AtomicUsize::new(0));
         let sibling_renders = Rc::new(Cell::new(0usize));

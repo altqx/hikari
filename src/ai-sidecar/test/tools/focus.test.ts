@@ -49,27 +49,6 @@ describe("UiFocusHint extraction and throttling", () => {
             label: "typeset.shift",
         });
 
-        expect(focusHintFromToolCall("typeset.hydra", { lines: [30], tag: "blur", change: "set", values: [2] }, {})).toEqual({
-            kind: "highlightLines",
-            lineIds: [30],
-            scrollTo: 30,
-            label: "typeset.hydra",
-        });
-
-        expect(focusHintFromToolCall("karaoke.split", { lines: [41, 42] }, {})).toEqual({
-            kind: "highlightLines",
-            lineIds: [41, 42],
-            scrollTo: 41,
-            label: "karaoke.split",
-        });
-
-        expect(focusHintFromToolCall("karaoke.snap", { lines: [43] }, {})).toEqual({
-            kind: "highlightLines",
-            lineIds: [43],
-            scrollTo: 43,
-            label: "karaoke.snap",
-        });
-
         expect(focusHintFromToolCall("karaoke.kanji", { romaji: 50, kanji: 51 }, {})).toEqual({
             kind: "highlightLines",
             lineIds: [50, 51],

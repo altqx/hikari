@@ -2,31 +2,14 @@ use std::sync::Arc;
 
 use gpui::{App, Entity};
 use hikari_i18n::{FluentArgs, FluentValue};
-use hikari_seams::{TextMeasurePort, TextMeasureStyle};
 use hikari_shell::{
     DocumentSessionEntity, LogNoticeRequest, LogSeverity, MediaSessionHandle,
     ServiceRegistryGlobal, post_notice,
 };
-use hikari_tools::perspective;
-use hikari_tools::resample::{ResampleOptions, change_resolution};
+use hikari_tools::resample::{ResampleOptions, TextMeasure, change_resolution};
 use hikari_tools::script_resolution::Resolution;
 
 use crate::with_app_i18n;
-
-struct Measure(Arc<dyn TextMeasurePort>);
-
-impl perspective::TextMeasurePort for Measure {
-    fn measure(&mut self, style: &[String], text: &str) -> Option<perspective::TextExtents> {
-        let style = TextMeasureStyle::from_ass_style_fields(style);
-        let size = self.0.measure(&style, text)?;
-        Some(perspective::TextExtents {
-            width: size.width,
-            height: size.height,
-            descent: size.descent,
-            extlead: size.ext_lead,
-        })
-    }
-}
 
 /// Changes the script's resolution in one undo step and posts what could not be fitted. The text
 /// measurer and both warnings of `options` are set here.
@@ -38,19 +21,17 @@ pub fn change_resolution_with_notices(
     options: ResampleOptions<'static>,
     cx: &mut App,
 ) -> bool {
-    let mut measure = cx
+    let measure = cx
         .try_global::<ServiceRegistryGlobal>()
         .map(|services| Arc::clone(services.0.text_measure()))
-        .filter(|port| !port.is_noop())
-        .map(Measure);
+        .filter(|port| !port.is_noop());
     let fonts = cx
         .try_global::<MediaSessionHandle>()
         .map(|media| media.0.read(cx).font_environment().clone())
         .unwrap_or_default();
-    let installed = measure.as_ref().map(|measure| Arc::clone(&measure.0));
     let leased = |name: &str| fonts.has_face_named(name);
     let falls_back = |font: &str, bold: bool, italic: bool, text: &str| {
-        installed
+        measure
             .as_deref()
             .is_some_and(|measure| fonts.may_fill_in(measure, font, bold, italic, text))
     };
@@ -69,10 +50,8 @@ pub fn change_resolution_with_notices(
                 adjust_rotations: options.adjust_rotations,
                 frame_height: options.frame_height,
                 layout: options.layout,
-                measure: perspective::TextMeasure {
-                    port: measure
-                        .as_mut()
-                        .map(|port| port as &mut dyn perspective::TextMeasurePort),
+                measure: TextMeasure {
+                    port: measure.as_deref(),
                     leased: Some(&leased),
                     falls_back_to_leased: Some(&falls_back),
                 },

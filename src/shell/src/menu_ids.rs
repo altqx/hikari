@@ -1,18 +1,3 @@
-pub const VIEW_LAYOUT_EDITING: &str = "VIEW_LAYOUT_EDITING";
-pub const VIEW_LAYOUT_TIMING: &str = "VIEW_LAYOUT_TIMING";
-pub const VIEW_LAYOUT_TRANSLATION: &str = "VIEW_LAYOUT_TRANSLATION";
-pub const VIEW_LAYOUT_TYPESETTING: &str = "VIEW_LAYOUT_TYPESETTING";
-pub const VIEW_LAYOUT_KARAOKE: &str = "VIEW_LAYOUT_KARAOKE";
-
-/// `(command id, preset name)` in qt-final's LayoutMenu order.
-pub const LAYOUT_PRESET_COMMANDS: [(&str, &str); 5] = [
-    (VIEW_LAYOUT_EDITING, "Editing"),
-    (VIEW_LAYOUT_TIMING, "Timing"),
-    (VIEW_LAYOUT_TRANSLATION, "Translation"),
-    (VIEW_LAYOUT_TYPESETTING, "Typesetting"),
-    (VIEW_LAYOUT_KARAOKE, "Karaoke"),
-];
-
 pub const EDIT_SET_UP_AGENT: &str = "EDIT_SET_UP_AGENT";
 
 pub const VIEW_LAYOUT_SAVE_AS: &str = "VIEW_LAYOUT_SAVE_AS";

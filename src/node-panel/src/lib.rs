@@ -46,14 +46,6 @@ pub use state::{
 };
 pub use video_badge::install_video_node_cover;
 
-thread_local! {
-    static BUNDLED_I18N: hikari_i18n::I18n = hikari_i18n::I18n::bundled();
-}
-
-pub(crate) fn with_bundled_i18n<R>(f: impl FnOnce(&hikari_i18n::I18n) -> R) -> R {
-    BUNDLED_I18N.with(f)
-}
-
 pub(crate) fn words(i18n: Option<&hikari_i18n::I18n>, id: &str, args: &[&str]) -> String {
     let mut named = hikari_i18n::FluentArgs::new();
     for (at, arg) in args.iter().enumerate() {
@@ -61,6 +53,6 @@ pub(crate) fn words(i18n: Option<&hikari_i18n::I18n>, id: &str, args: &[&str]) -
     }
     match i18n {
         Some(i18n) => i18n.format(id, &named),
-        None => with_bundled_i18n(|i18n| i18n.format(id, &named)),
+        None => hikari_i18n::with_bundled(|i18n| i18n.format(id, &named)),
     }
 }

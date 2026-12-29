@@ -1,43 +1,19 @@
 #![forbid(unsafe_code)]
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::temp_dir::TempDir;
 use hikari_crash_report::{CrashRecord, FREEZE_TYPE, RUST_PANIC_TYPE, parse_strict_crash_record};
 use hikari_os_hooks::{
     CRASH_RECORD_FILE, HangWatchdog, HangWatchdogConfig, discover_pending_dumps,
 };
 
 const HELPER_BIN: &str = env!("CARGO_BIN_EXE_hikari-os-hooks-test-helper");
-
-static NEXT_ID: AtomicU64 = AtomicU64::new(1);
-
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(tag: &str) -> Self {
-        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("hk-wd-{tag}-{}-{id}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("create temp dir");
-        Self(dir)
-    }
-
-    fn join(&self, rel: &str) -> PathBuf {
-        self.0.join(rel)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 
 fn read_record(path: &Path) -> Option<CrashRecord> {
     let text = fs::read_to_string(path).ok()?;
@@ -95,7 +71,7 @@ fn an_app_with_a_crash_monitor_always_ends_and_its_monitor_with_it() {
         let status = Command::new(HELPER_BIN)
             .arg("monitored")
             .arg(how)
-            .arg(&dir.0)
+            .arg(dir.path())
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -138,7 +114,7 @@ fn quitting_or_a_failed_monitor_while_connecting_leaves_no_process() {
         let ran = Command::new(HELPER_BIN)
             .arg("monitored")
             .arg(how)
-            .arg(&dir.0)
+            .arg(dir.path())
             .stdin(Stdio::null())
             .output()
             .expect("run the monitored helper until it and its monitor have closed their output");

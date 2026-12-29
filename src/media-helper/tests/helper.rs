@@ -386,12 +386,7 @@ fn subtitles_over_frame_limit_stream_in_reply_chunks() {
 
     let reply_layout = layout(Command::Subtitles, reply::Answer::Reply).expect("reply layout");
     let mut reassembled = Vec::with_capacity(packet_count);
-    for chunk in &read.replies {
-        assert!(chunk.len() < 64 << 20);
-        let parsed = reply::read(reply_layout, chunk).expect("valid subtitle reply chunk");
-        let Value::Records(records) = &parsed[0].value else {
-            panic!("packets");
-        };
+    let mut reassemble = |records: &[Vec<reply::Field<'_>>]| {
         for record in records {
             let Value::I64(start) = record[0].value else {
                 panic!("start");
@@ -404,6 +399,14 @@ fn subtitles_over_frame_limit_stream_in_reply_chunks() {
             };
             reassembled.push((start, duration, line.to_vec()));
         }
+    };
+    for chunk in &read.replies {
+        assert!(chunk.len() < 64 << 20);
+        let parsed = reply::read(reply_layout, chunk).expect("valid subtitle reply chunk");
+        let Value::Records(records) = &parsed[0].value else {
+            panic!("packets");
+        };
+        reassemble(records);
     }
 
     let term = fields(Command::Subtitles, &read);
@@ -414,18 +417,7 @@ fn subtitles_over_frame_limit_stream_in_reply_chunks() {
     let Value::Records(tail) = &term["packets"] else {
         panic!("tail packets");
     };
-    for record in tail {
-        let Value::I64(start) = record[0].value else {
-            panic!("start");
-        };
-        let Value::I64(duration) = record[1].value else {
-            panic!("duration");
-        };
-        let Value::Str(line) = record[2].value else {
-            panic!("line");
-        };
-        reassembled.push((start, duration, line.to_vec()));
-    }
+    reassemble(tail);
 
     assert_eq!(reassembled.len(), packet_count);
     assert_eq!(reassembled[0].0, 0);

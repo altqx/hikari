@@ -846,7 +846,7 @@ pub(crate) mod tests {
 
     use super::*;
 
-    fn new_settings(cx: &mut TestAppContext) -> Entity<SettingsEntity> {
+    pub(crate) fn new_settings(cx: &mut TestAppContext) -> Entity<SettingsEntity> {
         cx.update(|cx| {
             hikari_dock::init(cx);
             ensure_theme_initialized(cx);
@@ -854,7 +854,7 @@ pub(crate) mod tests {
         cx.new(|_| SettingsEntity::in_memory(Defaults::default()))
     }
 
-    fn open(
+    pub(crate) fn open(
         settings: Entity<SettingsEntity>,
         cx: &mut TestAppContext,
     ) -> (Entity<SettingsPanelView>, &mut VisualTestContext) {
@@ -1011,36 +1011,50 @@ pub(crate) mod tests {
         });
     }
 
-    struct TallPage(Entity<SettingsPageState>);
+    struct TestSection {
+        id: &'static str,
+        title: &'static str,
+        keywords: Option<&'static str>,
+        top: f32,
+    }
 
-    impl Render for TallPage {
+    #[derive(Clone, Copy)]
+    struct TestPage {
+        id: &'static str,
+        title: &'static str,
+        height: f32,
+        sections: &'static [TestSection],
+    }
+
+    struct TestPageView(TestPage, Entity<SettingsPageState>);
+
+    impl Render for TestPageView {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            let tops = &self.0.read(cx).section_tops;
+            let sections = self.0.sections.iter();
+            let tops = &self.1.read(cx).section_tops;
             tops.borrow_mut()
-                .extend([("ai.models".into(), px(0.0)), ("ai.mcp".into(), px(900.0))]);
-            div().min_h(px(1800.0))
+                .extend(sections.map(|section| (section.id.into(), px(section.top))));
+            div().min_h(px(self.0.height))
         }
     }
 
-    struct TallPageRegistration;
-
-    impl SettingsPageRegistration for TallPageRegistration {
+    impl SettingsPageRegistration for TestPage {
         fn meta(&self) -> SettingsPageMeta {
-            let section = |id: &'static str| SettingsSectionMeta {
-                id: id.into(),
-                title_ftl: "options-mcp".into(),
+            let section = |section: &TestSection| SettingsSectionMeta {
+                id: section.id.into(),
+                title_ftl: section.title.into(),
                 literal_title: None,
-                keywords_ftl: None,
+                keywords_ftl: section.keywords.map(Into::into),
                 project: false,
                 setting_ids: Vec::new(),
             };
             SettingsPageMeta {
-                id: SettingsPageId::new("ai"),
-                title_ftl: "options-ai".into(),
+                id: SettingsPageId::new(self.id),
+                title_ftl: self.title.into(),
                 icon: None,
                 order: 0,
                 supports_project_tab: false,
-                sections: vec![section("ai.models"), section("ai.mcp")],
+                sections: self.sections.iter().map(section).collect(),
             }
         }
 
@@ -1050,16 +1064,63 @@ pub(crate) mod tests {
             _: &mut Window,
             cx: &mut App,
         ) -> gpui::AnyView {
-            cx.new(|_| TallPage(state)).into()
+            let page = *self;
+            cx.new(|_| TestPageView(page, state)).into()
         }
     }
+
+    const AI_PAGE: TestPage = TestPage {
+        id: "ai",
+        title: "options-ai",
+        height: 1800.0,
+        sections: &[
+            TestSection {
+                id: "ai.models",
+                title: "options-mcp",
+                keywords: None,
+                top: 0.0,
+            },
+            TestSection {
+                id: "ai.mcp",
+                title: "options-mcp",
+                keywords: None,
+                top: 900.0,
+            },
+        ],
+    };
+
+    const ACCOUNT_PAGE: TestPage = TestPage {
+        id: "account",
+        title: "accounts-settings-title",
+        height: 1200.0,
+        sections: &[
+            TestSection {
+                id: "account.profile",
+                title: "accounts-settings-section-profile",
+                keywords: Some("accounts-settings-keywords"),
+                top: 0.0,
+            },
+            TestSection {
+                id: "account.git_sites",
+                title: "source-control-accounts-sites",
+                keywords: Some("source-control-accounts-keywords"),
+                top: 320.0,
+            },
+            TestSection {
+                id: "account.privacy",
+                title: "accounts-settings-section-privacy",
+                keywords: Some("accounts-settings-keywords"),
+                top: 680.0,
+            },
+        ],
+    };
 
     #[gpui::test]
     fn the_page_list_reaches_the_sections_of_a_registered_page(cx: &mut TestAppContext) {
         let settings = new_settings(cx);
         cx.update(|cx| {
             cx.default_global::<SettingsPageRegistry>()
-                .register(TallPageRegistration);
+                .register(AI_PAGE);
         });
         let (panel, cx) = open(settings, cx);
         resize(960.0, 500.0, cx);
@@ -1101,75 +1162,12 @@ pub(crate) mod tests {
         });
     }
 
-    struct AccountTestPage(Entity<SettingsPageState>);
-
-    impl Render for AccountTestPage {
-        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            let tops = &self.0.read(cx).section_tops;
-            tops.borrow_mut().extend([
-                ("account.profile".into(), px(0.0)),
-                ("account.git_sites".into(), px(320.0)),
-                ("account.privacy".into(), px(680.0)),
-            ]);
-            div().min_h(px(1200.0))
-        }
-    }
-
-    struct AccountTestPageRegistration;
-
-    impl SettingsPageRegistration for AccountTestPageRegistration {
-        fn meta(&self) -> SettingsPageMeta {
-            SettingsPageMeta {
-                id: SettingsPageId::new("account"),
-                title_ftl: "accounts-settings-title".into(),
-                icon: Some("account".into()),
-                order: 1150,
-                supports_project_tab: false,
-                sections: vec![
-                    SettingsSectionMeta {
-                        id: "account.profile".into(),
-                        title_ftl: "accounts-settings-section-profile".into(),
-                        literal_title: None,
-                        keywords_ftl: Some("accounts-settings-keywords".into()),
-                        project: false,
-                        setting_ids: Vec::new(),
-                    },
-                    SettingsSectionMeta {
-                        id: "account.git_sites".into(),
-                        title_ftl: "source-control-accounts-sites".into(),
-                        literal_title: None,
-                        keywords_ftl: Some("source-control-accounts-keywords".into()),
-                        project: false,
-                        setting_ids: Vec::new(),
-                    },
-                    SettingsSectionMeta {
-                        id: "account.privacy".into(),
-                        title_ftl: "accounts-settings-section-privacy".into(),
-                        literal_title: None,
-                        keywords_ftl: Some("accounts-settings-keywords".into()),
-                        project: false,
-                        setting_ids: Vec::new(),
-                    },
-                ],
-            }
-        }
-
-        fn build(
-            &self,
-            state: Entity<SettingsPageState>,
-            _: &mut Window,
-            cx: &mut App,
-        ) -> gpui::AnyView {
-            cx.new(|_| AccountTestPage(state)).into()
-        }
-    }
-
     #[gpui::test]
     fn legacy_accounts_deep_links_route_to_account_git_sites_section(cx: &mut TestAppContext) {
         let settings = new_settings(cx);
         cx.update(|cx| {
             cx.default_global::<SettingsPageRegistry>()
-                .register(AccountTestPageRegistration);
+                .register(ACCOUNT_PAGE);
         });
         settings.update(cx, |settings, cx| {
             let _ = settings.set(

@@ -1,7 +1,8 @@
 use crate::c_alloc::{dup_str, write_err};
 use std::ffi::{CStr, c_char, c_longlong, c_ulonglong};
 use std::fs::{self, OpenOptions, ReadDir};
-use std::path::PathBuf;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::ptr;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -20,30 +21,30 @@ unsafe fn cstr_path(ptr: *const c_char, err_out: *mut *mut c_char) -> Option<Pat
     Some(PathBuf::from(text.as_ref()))
 }
 
+unsafe fn ok_or_report<T>(result: io::Result<T>, err_out: *mut *mut c_char) -> Option<T> {
+    match result {
+        Ok(value) => Some(value),
+        Err(err) => {
+            // SAFETY: Caller passes a Lua FFI `char *[1]` output slot.
+            unsafe { write_err(err_out, &err.to_string()) };
+            None
+        }
+    }
+}
+
 pub(crate) unsafe extern "C" fn lfs_chdir(dir: *const c_char, err_out: *mut *mut c_char) -> bool {
     // SAFETY: `dir` and `err_out` come from Lua FFI `aegisub/lfs.moon`.
     let Some(path) = (unsafe { cstr_path(dir, err_out) }) else {
         return false;
     };
-    match std::env::set_current_dir(&path) {
-        Ok(()) => true,
-        Err(err) => {
-            // SAFETY: `err_out` is a Lua FFI `char *[1]` output slot.
-            unsafe { write_err(err_out, &err.to_string()) };
-            false
-        }
-    }
+    // SAFETY: `err_out` is a Lua FFI `char *[1]` output slot.
+    unsafe { ok_or_report(std::env::set_current_dir(&path), err_out) }.is_some()
 }
 
 pub(crate) unsafe extern "C" fn lfs_currentdir(err_out: *mut *mut c_char) -> *mut c_char {
-    match std::env::current_dir() {
-        Ok(path) => dup_str(&path.to_string_lossy()),
-        Err(err) => {
-            // SAFETY: `err_out` is a Lua FFI `char *[1]` output slot.
-            unsafe { write_err(err_out, &err.to_string()) };
-            ptr::null_mut()
-        }
-    }
+    // SAFETY: `err_out` is a Lua FFI `char *[1]` output slot.
+    unsafe { ok_or_report(std::env::current_dir(), err_out) }
+        .map_or(ptr::null_mut(), |path| dup_str(&path.to_string_lossy()))
 }
 
 pub(crate) unsafe extern "C" fn lfs_mkdir(dir: *const c_char, err_out: *mut *mut c_char) -> bool {
@@ -51,14 +52,8 @@ pub(crate) unsafe extern "C" fn lfs_mkdir(dir: *const c_char, err_out: *mut *mut
     let Some(path) = (unsafe { cstr_path(dir, err_out) }) else {
         return false;
     };
-    match fs::create_dir_all(&path) {
-        Ok(()) => true,
-        Err(err) => {
-            // SAFETY: `err_out` is a Lua FFI `char *[1]` output slot.
-            unsafe { write_err(err_out, &err.to_string()) };
-            false
-        }
-    }
+    // SAFETY: `err_out` is a Lua FFI `char *[1]` output slot.
+    unsafe { ok_or_report(fs::create_dir_all(&path), err_out) }.is_some()
 }
 
 pub(crate) unsafe extern "C" fn lfs_rmdir(dir: *const c_char, err_out: *mut *mut c_char) -> bool {
@@ -71,14 +66,16 @@ pub(crate) unsafe extern "C" fn lfs_rmdir(dir: *const c_char, err_out: *mut *mut
         Ok(_) => fs::remove_file(&path),
         Err(err) => Err(err),
     };
-    match result {
-        Ok(()) => true,
-        Err(err) => {
-            // SAFETY: `err_out` is a Lua FFI `char *[1]` output slot.
-            unsafe { write_err(err_out, &err.to_string()) };
-            false
-        }
+    // SAFETY: `err_out` is a Lua FFI `char *[1]` output slot.
+    unsafe { ok_or_report(result, err_out) }.is_some()
+}
+
+fn touch(path: &Path) -> io::Result<()> {
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)?;
     }
+    let file = OpenOptions::new().create(true).append(true).open(path)?;
+    file.set_modified(SystemTime::now())
 }
 
 pub(crate) unsafe extern "C" fn lfs_touch(
@@ -89,27 +86,8 @@ pub(crate) unsafe extern "C" fn lfs_touch(
     let Some(path) = (unsafe { cstr_path(path_ptr, err_out) }) else {
         return false;
     };
-    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty())
-        && let Err(err) = fs::create_dir_all(parent)
-    {
-        // SAFETY: `err_out` is a Lua FFI `char *[1]` output slot.
-        unsafe { write_err(err_out, &err.to_string()) };
-        return false;
-    }
-    let file = match OpenOptions::new().create(true).append(true).open(&path) {
-        Ok(file) => file,
-        Err(err) => {
-            // SAFETY: `err_out` is a Lua FFI `char *[1]` output slot.
-            unsafe { write_err(err_out, &err.to_string()) };
-            return false;
-        }
-    };
-    if let Err(err) = file.set_modified(SystemTime::now()) {
-        // SAFETY: `err_out` is a Lua FFI `char *[1]` output slot.
-        unsafe { write_err(err_out, &err.to_string()) };
-        return false;
-    }
-    true
+    // SAFETY: `err_out` is a Lua FFI `char *[1]` output slot.
+    unsafe { ok_or_report(touch(&path), err_out) }.is_some()
 }
 
 pub(crate) unsafe extern "C" fn lfs_dir_new(
@@ -136,15 +114,13 @@ pub(crate) unsafe extern "C" fn lfs_dir_next(
     let Some(iter) = dir_ref.iter.as_mut() else {
         return ptr::null_mut();
     };
-    match iter.next() {
-        None => ptr::null_mut(),
-        Some(Ok(entry)) => dup_str(&entry.file_name().to_string_lossy()),
-        Some(Err(err)) => {
-            // SAFETY: `err_out` is a Lua FFI `char *[1]` output slot.
-            unsafe { write_err(err_out, &err.to_string()) };
-            ptr::null_mut()
-        }
-    }
+    let Some(result) = iter.next() else {
+        return ptr::null_mut();
+    };
+    // SAFETY: `err_out` is a Lua FFI `char *[1]` output slot.
+    unsafe { ok_or_report(result, err_out) }.map_or(ptr::null_mut(), |entry| {
+        dup_str(&entry.file_name().to_string_lossy())
+    })
 }
 
 pub(crate) unsafe extern "C" fn lfs_dir_close(dir: *mut DirectoryIterator) {
@@ -205,16 +181,14 @@ pub(crate) unsafe extern "C" fn lfs_get_mtime(
     let Some(path) = (unsafe { cstr_path(path_ptr, err_out) }) else {
         return 0;
     };
-    match fs::metadata(&path).and_then(|m| m.modified()) {
-        Ok(time) => match time.duration_since(UNIX_EPOCH) {
-            Ok(dur) => dur.as_secs() as c_longlong,
-            Err(err) => -(err.duration().as_secs() as c_longlong),
-        },
-        Err(err) => {
-            // SAFETY: `err_out` is a Lua FFI `char *[1]` output slot.
-            unsafe { write_err(err_out, &err.to_string()) };
-            0
-        }
+    let modified = fs::metadata(&path).and_then(|m| m.modified());
+    // SAFETY: `err_out` is a Lua FFI `char *[1]` output slot.
+    let Some(time) = (unsafe { ok_or_report(modified, err_out) }) else {
+        return 0;
+    };
+    match time.duration_since(UNIX_EPOCH) {
+        Ok(dur) => dur.as_secs() as c_longlong,
+        Err(err) => -(err.duration().as_secs() as c_longlong),
     }
 }
 

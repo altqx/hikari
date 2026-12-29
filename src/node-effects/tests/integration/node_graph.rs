@@ -3,39 +3,20 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::support::{graph_of, node_named, preset_graph};
 use hikari_node_effects::{
-    GraphFrame, GraphLineRef, GraphNode, GraphProblem, NODE_GRAPH_FOLDER, NodeGraph,
-    NodeGraphLibrary, PortType, field_spec, graph_json, graph_line, graph_name_of, graph_text,
-    is_graph_name, line_ref, node_catalogue, node_fields_schema, node_graph_presets, parse_graph,
-    project_node_graph_folder, resolve_line_refs, validate_graph,
+    GraphFrame, GraphLineRef, GraphProblem, NODE_GRAPH_FOLDER, NodeGraphLibrary, PortType,
+    field_spec, graph_json, graph_line, graph_name_of, graph_text, is_graph_name, line_ref,
+    node_catalogue, node_fields_schema, parse_graph, project_node_graph_folder, resolve_line_refs,
+    validate_graph,
 };
 use hikari_subtitle::{DocumentTime, Line, LineId};
-
-fn graph_of(text: &str) -> NodeGraph {
-    parse_graph(text).unwrap_or_else(|e| panic!("expected valid graph: {} {}", e.node, e.message))
-}
-
-fn preset_json(template_file: &str) -> &'static str {
-    node_graph_presets()
-        .iter()
-        .find(|p| p.template_file == template_file)
-        .unwrap_or_else(|| panic!("missing preset {template_file}"))
-        .graph
-}
 
 fn problems_of(text: &str) -> Vec<GraphProblem> {
     match parse_graph(text) {
         Ok(graph) => validate_graph(&graph),
         Err(problem) => vec![problem],
     }
-}
-
-fn node_named_mut<'a>(graph: &'a mut NodeGraph, id: &str) -> &'a mut GraphNode {
-    graph
-        .nodes
-        .iter_mut()
-        .find(|n| n.id == id)
-        .unwrap_or_else(|| panic!("missing node {id}"))
 }
 
 fn temp_dir(prefix: &str) -> PathBuf {
@@ -48,7 +29,7 @@ fn temp_dir(prefix: &str) -> PathBuf {
 
 #[test]
 fn names_the_node_that_is_wrong() {
-    assert!(problems_of(preset_json("07-sparkles.ass")).is_empty());
+    assert!(problems_of(preset_graph("07-sparkles.ass")).is_empty());
     assert_eq!(
         problems_of(r#"{"format": 1, "nodes": [{"id": "a", "type": "units.nothing"}]}"#),
         vec![GraphProblem::new(
@@ -136,7 +117,7 @@ fn names_the_node_that_is_wrong() {
 
 #[test]
 fn its_json_round_trips_in_a_graph_line() {
-    let mut graph = graph_of(preset_json("05-bounce.ass"));
+    let mut graph = graph_of(preset_graph("05-bounce.ass"));
     graph.nodes[0].at = Some((12.5, -3.0));
     graph.all_styles = true;
     let line = graph_line("bounce", "Romaji", &graph);
@@ -185,7 +166,7 @@ fn line_references_round_trip_and_find_their_lines_by_times_style_and_text() {
         line_ref(&line_at(1, 62340, "Sign", "Exit.")).text
     );
 
-    let mut graph = graph_of(preset_json("05-bounce.ass"));
+    let mut graph = graph_of(preset_graph("05-bounce.ass"));
     graph.sources = vec![
         sign_ref.clone(),
         GraphLineRef {
@@ -207,7 +188,7 @@ fn line_references_round_trip_and_find_their_lines_by_times_style_and_text() {
     assert_eq!(back.sources, graph.sources);
     assert_eq!(back.skip, graph.skip);
     assert!(
-        graph_json(&graph_of(preset_json("05-bounce.ass")))
+        graph_json(&graph_of(preset_graph("05-bounce.ass")))
             .get("sources")
             .is_none()
     );
@@ -240,16 +221,16 @@ fn line_references_round_trip_and_find_their_lines_by_times_style_and_text() {
 
 #[test]
 fn bypass_collapsed_shown_via_and_frames_round_trip_and_are_written_only_when_used() {
-    let classic = preset_json("01-classic-fill.ass");
+    let classic = preset_graph("01-classic-fill.ass");
     let plain = graph_text(&graph_of(classic));
     for key in ["bypass", "collapsed", "shown", "via", "frames"] {
         assert!(!plain.contains(key), "unexpected key {key} in plain graph");
     }
 
     let mut graph = graph_of(classic);
-    node_named_mut(&mut graph, "k").bypass = true;
-    node_named_mut(&mut graph, "fade").collapsed = true;
-    node_named_mut(&mut graph, "fade").shown = vec!["fade_in".to_owned(), "fade_out".to_owned()];
+    node_named(&mut graph, "k").bypass = true;
+    node_named(&mut graph, "fade").collapsed = true;
+    node_named(&mut graph, "fade").shown = vec!["fade_in".to_owned(), "fade_out".to_owned()];
     graph.wires[0].via = vec![(10.0, 20.0), (30.5, -4.0)];
     graph.frames = vec![GraphFrame {
         title: "Intro".to_owned(),
@@ -313,18 +294,22 @@ fn keeps_the_users_graphs_as_files() {
     let library = NodeGraphLibrary::new(folder.join(NODE_GRAPH_FOLDER));
     assert!(library.names().is_empty());
     assert!(library.load("fill").is_err());
-    assert!(library.save("fill", &graph_of(preset_json("01-classic-fill.ass")), false));
-    assert!(library.save("bounce", &graph_of(preset_json("05-bounce.ass")), false));
-    assert!(!library.save("a/b", &graph_of(preset_json("05-bounce.ass")), false));
+    assert!(library.save(
+        "fill",
+        &graph_of(preset_graph("01-classic-fill.ass")),
+        false
+    ));
+    assert!(library.save("bounce", &graph_of(preset_graph("05-bounce.ass")), false));
+    assert!(!library.save("a/b", &graph_of(preset_graph("05-bounce.ass")), false));
     assert_eq!(
         library.names(),
         vec!["bounce".to_owned(), "fill".to_owned()]
     );
-    assert!(library.save("fill", &graph_of(preset_json("10-palette.ass")), false));
+    assert!(library.save("fill", &graph_of(preset_graph("10-palette.ass")), false));
     let fill = library.load("fill").unwrap();
     assert_eq!(
         graph_json(&fill),
-        graph_json(&graph_of(preset_json("10-palette.ass")))
+        graph_json(&graph_of(preset_graph("10-palette.ass")))
     );
     assert!(library.remove("bounce"));
     assert!(!library.remove("bounce"));
@@ -343,8 +328,12 @@ fn renames_and_moves_graphs_between_tiers() {
     );
     let project = NodeGraphLibrary::new(project_folder);
 
-    assert!(yours.save("fill", &graph_of(preset_json("01-classic-fill.ass")), false));
-    assert!(yours.save("bounce", &graph_of(preset_json("05-bounce.ass")), false));
+    assert!(yours.save(
+        "fill",
+        &graph_of(preset_graph("01-classic-fill.ass")),
+        false
+    ));
+    assert!(yours.save("bounce", &graph_of(preset_graph("05-bounce.ass")), false));
     assert!(yours.contains("fill"));
     assert!(!yours.contains("wave"));
 
@@ -363,10 +352,10 @@ fn renames_and_moves_graphs_between_tiers() {
     let moved = project.load("bounce").unwrap();
     assert_eq!(
         graph_json(&moved),
-        graph_json(&graph_of(preset_json("05-bounce.ass")))
+        graph_json(&graph_of(preset_graph("05-bounce.ass")))
     );
 
-    assert!(yours.save("bounce", &graph_of(preset_json("10-palette.ass")), false));
+    assert!(yours.save("bounce", &graph_of(preset_graph("10-palette.ass")), false));
     assert!(!yours.move_to("bounce", &project, false));
     assert!(yours.contains("bounce"));
     let _ = fs::remove_dir_all(&root);

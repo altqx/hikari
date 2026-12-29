@@ -4,11 +4,10 @@ use std::io::{self, ErrorKind, Read, Write};
 use std::path::Path;
 use std::time::Duration;
 
+use hikari_settings::uuid_v4;
 use interprocess::ConnectWaitMode;
 use interprocess::local_socket::{ConnectOptions, Stream, prelude::*};
 use serde_json::{Map, Value, json};
-
-use crate::uuid_v4;
 
 const HEADER_LEN: usize = 8;
 
@@ -339,7 +338,7 @@ impl<T: IpcTransport> DiscordIpc<T> {
                 .handshake_started_ms
                 .is_some_and(|start| now_ms - start >= HANDSHAKE_TIMEOUT_MS)
         {
-            self.lost();
+            self.close();
             return IpcEvent::Closed;
         }
         let read_result = match self.connection.as_mut() {
@@ -350,7 +349,7 @@ impl<T: IpcTransport> DiscordIpc<T> {
             Ok(ReadStatus::Bytes(_)) => {}
             Ok(ReadStatus::WouldBlock) => return IpcEvent::None,
             Ok(ReadStatus::Eof) | Err(_) => {
-                self.lost();
+                self.close();
                 return IpcEvent::Closed;
             }
         }
@@ -360,7 +359,7 @@ impl<T: IpcTransport> DiscordIpc<T> {
             let mut broken = false;
             let message = decode(&mut self.buffer, &mut broken);
             if broken {
-                self.lost();
+                self.close();
                 return IpcEvent::Closed;
             }
             let Some(message) = message else {
@@ -378,12 +377,12 @@ impl<T: IpcTransport> DiscordIpc<T> {
                 }
                 Opcode::Ping => {
                     if self.write(Opcode::Pong, &message.payload).is_err() {
-                        self.lost();
+                        self.close();
                         return IpcEvent::Closed;
                     }
                 }
                 Opcode::Close => {
-                    self.lost();
+                    self.close();
                     return IpcEvent::Closed;
                 }
                 Opcode::Handshake | Opcode::Pong => {}
@@ -417,13 +416,6 @@ impl<T: IpcTransport> DiscordIpc<T> {
         if self.state == IpcState::Closed {
             return;
         }
-        self.state = IpcState::Closed;
-        self.handshake_started_ms = None;
-        self.buffer.clear();
-        self.connection = None;
-    }
-
-    fn lost(&mut self) {
         self.state = IpcState::Closed;
         self.handshake_started_ms = None;
         self.buffer.clear();

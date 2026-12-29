@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use hikari_ass::ass_time_text;
 use hikari_document::{CommandRefusal, DocumentSession};
 use hikari_subtitle::decode_styles;
 
@@ -143,32 +144,10 @@ fn has_kanji_u16(text: &[u16]) -> bool {
     text.iter().any(|&c| !is_kana(u32::from(c)) && c > 0x2E80)
 }
 
-fn simplify_whitespace(text: &str) -> String {
-    let mut out = String::new();
-    for part in text.split_whitespace() {
-        if !out.is_empty() {
-            out.push(' ');
-        }
-        out.push_str(part);
-    }
-    out
-}
-
 fn contains_ascii_ignore_case(haystack: &str, needle: &str) -> bool {
     haystack
         .to_ascii_lowercase()
         .contains(&needle.to_ascii_lowercase())
-}
-
-fn ass_time(ms: i32) -> String {
-    let cs = ms.max(0) / 10;
-    format!(
-        "{}:{:02}:{:02}.{:02}",
-        cs / 360_000,
-        cs / 6000 % 60,
-        cs / 100 % 60,
-        cs % 100
-    )
 }
 
 fn pending_count(timer: &KanjiTimer) -> usize {
@@ -631,7 +610,10 @@ impl KanjiTimerController {
                 };
                 detail = Some(KanjiSelectionDetail {
                     kanji,
-                    romaji: simplify_whitespace(&from_u16(&romaji_u16)),
+                    romaji: from_u16(&romaji_u16)
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" "),
                     reading: detail_reading,
                     cs,
                     blank: g.characters == 0,
@@ -708,8 +690,8 @@ impl KanjiTimerController {
         Some(KanjiPairWindow {
             times: format!(
                 "{} \u{2013} {}",
-                ass_time(romaji_line.start_ms),
-                ass_time(romaji_line.end_ms)
+                ass_time_text(i64::from(romaji_line.start_ms.max(0))),
+                ass_time_text(i64::from(romaji_line.end_ms.max(0)))
             ),
             duration_cs: (romaji_line.end_ms - romaji_line.start_ms) / 10,
             groups,

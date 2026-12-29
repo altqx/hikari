@@ -424,23 +424,31 @@ pub fn parse_chapters_ogm(text: &str, default_language: &str) -> Result<ChapterS
             let title = names
                 .remove(&num)
                 .unwrap_or_else(|| format!("Chapter {num}"));
-            ChapterAtom {
-                uid: None,
-                start_ns,
-                end_ns: None,
-                hidden: false,
-                enabled: true,
-                displays: vec![ChapterDisplay {
-                    title,
-                    language_bcp47: default_language.to_owned(),
-                    language_legacy: None,
-                }],
-                children: Vec::new(),
-            }
+            titled_chapter(title, start_ns, default_language)
         })
         .collect();
 
-    Ok(ChapterSet {
+    Ok(one_edition(atoms))
+}
+
+fn titled_chapter(title: String, start_ns: u64, language: &str) -> ChapterAtom {
+    ChapterAtom {
+        uid: None,
+        start_ns,
+        end_ns: None,
+        hidden: false,
+        enabled: true,
+        displays: vec![ChapterDisplay {
+            title,
+            language_bcp47: language.to_owned(),
+            language_legacy: None,
+        }],
+        children: Vec::new(),
+    }
+}
+
+fn one_edition(atoms: Vec<ChapterAtom>) -> ChapterSet {
+    ChapterSet {
         editions: if atoms.is_empty() {
             Vec::new()
         } else {
@@ -450,7 +458,7 @@ pub fn parse_chapters_ogm(text: &str, default_language: &str) -> Result<ChapterS
                 ..ChapterEdition::default()
             }]
         },
-    })
+    }
 }
 
 /// The text after the marker in an Effect that marks a Line as a chapter, `None` in any other Effect.
@@ -479,31 +487,9 @@ pub fn chapters_from_marked_lines(lines: &[(i64, &str, &str)], language: &str) -
         }
         .to_owned();
         let start_ns = (start_ms.max(0) as u64).saturating_mul(1_000_000);
-        atoms.push(ChapterAtom {
-            uid: None,
-            start_ns,
-            end_ns: None,
-            hidden: false,
-            enabled: true,
-            displays: vec![ChapterDisplay {
-                title,
-                language_bcp47: language.to_owned(),
-                language_legacy: None,
-            }],
-            children: Vec::new(),
-        });
+        atoms.push(titled_chapter(title, start_ns, language));
     }
-    ChapterSet {
-        editions: if atoms.is_empty() {
-            Vec::new()
-        } else {
-            vec![ChapterEdition {
-                default: true,
-                atoms,
-                ..ChapterEdition::default()
-            }]
-        },
-    }
+    one_edition(atoms)
 }
 
 /// Generates evenly spaced chapters every `interval_ms` across `duration_ms` using `name_pattern` (e.g. `"Chapter {n}"`).
@@ -521,29 +507,12 @@ pub fn chapters_every_interval(
     let mut n = 1usize;
     while pos < duration_ms {
         let title = name_pattern.replace("{n}", &n.to_string());
-        atoms.push(ChapterAtom {
-            uid: None,
-            start_ns: pos.saturating_mul(1_000_000),
-            end_ns: None,
-            hidden: false,
-            enabled: true,
-            displays: vec![ChapterDisplay {
-                title,
-                language_bcp47: language.to_owned(),
-                language_legacy: None,
-            }],
-            children: Vec::new(),
-        });
+        let start_ns = pos.saturating_mul(1_000_000);
+        atoms.push(titled_chapter(title, start_ns, language));
         pos = pos.saturating_add(interval_ms);
         n += 1;
     }
-    ChapterSet {
-        editions: vec![ChapterEdition {
-            default: true,
-            atoms,
-            ..ChapterEdition::default()
-        }],
-    }
+    one_edition(atoms)
 }
 
 /// Shifts all chapter timestamps by `delta_ms` (clamped at 0).

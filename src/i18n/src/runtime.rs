@@ -243,6 +243,13 @@ struct MissingLog {
     seen: DeterministicMap<String, ()>,
 }
 
+pub fn with_bundled<R>(f: impl FnOnce(&I18n) -> R) -> R {
+    thread_local! {
+        static BUNDLED: I18n = I18n::bundled();
+    }
+    BUNDLED.with(f)
+}
+
 impl I18n {
     /// Creates a runtime backed by the compiled-in `i18n/locales/` catalogs.
     ///
@@ -440,7 +447,7 @@ impl I18n {
             return Some(Cow::Owned(apply_pseudo(&raw, self.pseudo)));
         }
 
-        let (bundle, pat) = self.resolve_message(id)?;
+        let (bundle, _, pat) = self.resolve_message(id)?;
         Some(format_simple(bundle, pat))
     }
 
@@ -534,37 +541,28 @@ impl I18n {
     fn resolve_message<'a>(
         &'a self,
         id: &str,
-    ) -> Option<(&'a FluentBundle<FluentResource>, &'a Pattern<&'a str>)> {
+    ) -> Option<(
+        &'a FluentBundle<FluentResource>,
+        Option<CardinalRule>,
+        &'a Pattern<&'a str>,
+    )> {
         if let Some(idx) = self.active
             && let Some(bundle) = self.catalogs.locales[idx].bundle.get()
             && let Some(pat) = bundle.get_message(id).and_then(|m| m.value())
         {
-            return Some((bundle, pat));
+            return Some((bundle, self.catalogs.locales[idx].cardinal, pat));
         }
         let pat = self.catalogs.en.get_message(id).and_then(|m| m.value())?;
-        Some((&self.catalogs.en, pat))
+        Some((&self.catalogs.en, Some(CardinalRule::OneOther), pat))
     }
 
     fn format_raw_into(&self, id: &str, args: Option<&FluentArgs<'_>>, out: &mut String) -> bool {
-        if let Some(idx) = self.active
-            && let Some(bundle) = self.catalogs.locales[idx].bundle.get()
-            && let Some(pat) = bundle.get_message(id).and_then(|m| m.value())
-        {
-            write_pattern_into(bundle, self.catalogs.locales[idx].cardinal, pat, args, out);
-            return true;
-        }
-        let Some(pat) = self.catalogs.en.get_message(id).and_then(|m| m.value()) else {
+        let Some((bundle, cardinal, pat)) = self.resolve_message(id) else {
             self.note_missing(id);
             out.push_str(id);
             return false;
         };
-        write_pattern_into(
-            &self.catalogs.en,
-            Some(CardinalRule::OneOther),
-            pat,
-            args,
-            out,
-        );
+        write_pattern_into(bundle, cardinal, pat, args, out);
         true
     }
 

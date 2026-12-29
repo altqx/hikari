@@ -32,21 +32,8 @@ pub enum TextImportProblem {
     NoLines,
 }
 
-fn is_import_space(b: u8) -> bool {
-    matches!(b, b' ' | b'\t' | b'\r' | 0x0c | 0x0b)
-}
-
 fn trim_import(s: &str) -> &str {
-    let bytes = s.as_bytes();
-    let mut start = 0;
-    while start < bytes.len() && is_import_space(bytes[start]) {
-        start += 1;
-    }
-    let mut end = bytes.len();
-    while end > start && is_import_space(bytes[end - 1]) {
-        end -= 1;
-    }
-    &s[start..end]
+    s.trim_matches([' ', '\t', '\r', '\x0c', '\x0b'])
 }
 
 /// Imports plain UTF-8 text into dialogue and comment lines following Aegisub's rules.

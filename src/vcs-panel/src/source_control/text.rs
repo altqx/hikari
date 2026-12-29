@@ -1,15 +1,7 @@
 use gpui::{App, SharedString};
 use hikari_i18n::{FluentArgs, FluentValue};
-use hikari_shell::I18nHandle;
-
-pub(crate) fn tr(cx: &App, id: &str) -> SharedString {
-    cx.try_global::<I18nHandle>()
-        .map_or_else(
-            || id.to_owned(),
-            |i18n| i18n.0.read(cx).get(id).into_owned(),
-        )
-        .into()
-}
+pub(crate) use hikari_shell::tr;
+use hikari_shell::with_i18n;
 
 pub(crate) fn tr_args<'a>(
     cx: &App,
@@ -20,12 +12,7 @@ pub(crate) fn tr_args<'a>(
     for (name, value) in values {
         args.set(name, value);
     }
-    cx.try_global::<I18nHandle>()
-        .map_or_else(
-            || id.to_owned(),
-            |i18n| i18n.0.read(cx).runtime().format(id, &args),
-        )
-        .into()
+    with_i18n(cx, |i18n| i18n.format(id, &args)).into()
 }
 
 pub(crate) fn tr_name(cx: &App, id: &str, name: &str) -> SharedString {

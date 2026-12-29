@@ -14,13 +14,13 @@ use hikari_settings::{Tier, WindowId, ids, tiers::TieredName};
 use hikari_shell::controls::{Button, Popover, TextField, TierChip, TierSaveButton, ToolButton};
 use hikari_shell::{
     I18nHandle, LocaleDirectionExt as _, active_theme, colour_to_rgba, program_direction,
+    remember_tier, remembered_tier,
 };
 use hikari_tools::export_steps::{ExportStep, ExportStepSettings, ExportStepValue};
 use serde_json::{Map, Value, json};
 
 use super::ExportDialogView;
 use super::before_export::{text, text_1};
-use crate::shift_parts::{remember_tier, remembered_tier};
 
 const SAVE_TIER_LIST: &str = "exportRecipes";
 const SAVE_WIDTH: f32 = 240.0;

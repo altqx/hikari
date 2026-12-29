@@ -1,8 +1,8 @@
+mod common;
 mod karaoke_support;
 
 use hikari_automation::{
-    BUILTIN_KARAOKE_TEMPLATER, KaraokePreset, KaraokePresetLine, LuaScriptHost, RunOutcome,
-    ScriptHostEvent, ScriptHostState, apply_macro_result, read_karaoke_preset, snapshot_for_macro,
+    BUILTIN_KARAOKE_TEMPLATER, KaraokePreset, KaraokePresetLine, read_karaoke_preset,
 };
 use hikari_document::{DocumentSession, Selection};
 use hikari_node_effects::{
@@ -10,35 +10,14 @@ use hikari_node_effects::{
     parse_graph, run_document_graph,
 };
 use karaoke_support::{
-    FakeMeasure, corpus_dir, encode_ass_text, fake_measure_reply, helper_path, include_dir,
-    line_text, load_ass_text, preset_fixtures_dir, presets_dir, without_karaoke_marks,
+    FakeMeasure, apply_script, line_text, load_ass_text, preset_fixtures_dir, presets_dir,
+    pristine_script, saved, templated,
 };
 use serde_json::Value as JsonValue;
 use std::collections::BTreeSet;
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 const ALL: &str = "Apply karaoke template";
 const SELECTED: &str = "Apply karaoke template to selected lines";
-
-fn pristine_script() -> String {
-    corpus_dir()
-        .join("kara-templater-aegisub-3.2.2.lua")
-        .to_string_lossy()
-        .into_owned()
-}
-
-fn karaok_dir() -> PathBuf {
-    corpus_dir().join("karaok")
-}
-
-fn upstream_karaok() -> String {
-    karaok_dir()
-        .join("kara-templater-karaok.lua")
-        .to_string_lossy()
-        .into_owned()
-}
 
 struct PresetEntry {
     file: String,
@@ -100,71 +79,6 @@ fn golden_of(preset_file: &str, suffix: &str) -> String {
     let stem = preset_file.strip_suffix(".ass").unwrap_or(preset_file);
     let path = preset_fixtures_dir().join(format!("{stem}{suffix}"));
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read golden {}: {e}", path.display()))
-}
-
-struct RunOutput {
-    log: String,
-    report: JsonValue,
-}
-
-fn apply_script(session: &mut DocumentSession, script: &str, macro_name: &str) -> RunOutput {
-    let includes = if script == upstream_karaok() {
-        format!(
-            "{}\n{}",
-            include_dir(),
-            karaok_dir().join("include").display()
-        )
-    } else {
-        include_dir()
-    };
-    let host = LuaScriptHost::new(helper_path(), script, includes, 3);
-    host.set_service_handler(Some(Arc::new(|r, reply| {
-        reply(fake_measure_reply(&r));
-    })));
-    let log = Arc::new(Mutex::new(String::new()));
-    let log_ref = log.clone();
-    host.set_listener(Arc::new(move |ev| {
-        if let ScriptHostEvent::Logged { text, .. } = ev {
-            log_ref.lock().unwrap().push_str(&text);
-        }
-    }));
-    host.load();
-    assert_eq!(
-        host.wait_loaded(Duration::from_secs(10)),
-        ScriptHostState::Ready,
-        "{script}: {}",
-        host.last_error()
-    );
-    let index = host
-        .info()
-        .macros
-        .iter()
-        .position(|m| m.name == macro_name)
-        .unwrap_or_else(|| panic!("no macro {macro_name} in {script}")) as i32;
-    let snapshot = snapshot_for_macro(session).expect("snapshot");
-    assert!(host.run(index, &snapshot, false));
-    let (outcome, msg) = host
-        .wait_finished(Duration::from_secs(50))
-        .expect("finished");
-    let log_text = log.lock().unwrap().clone();
-    assert_eq!(outcome, RunOutcome::Ok, "{script}: {msg}\n{log_text}");
-    let res = host.last_result().expect("last result");
-    let report = if res.report.is_empty() {
-        JsonValue::Null
-    } else {
-        serde_json::from_str(&res.report).unwrap_or(JsonValue::Null)
-    };
-    apply_macro_result(session, &snapshot, &res, macro_name, "").expect("apply");
-    RunOutput {
-        log: log_text,
-        report,
-    }
-}
-
-fn templated(ass_text: &str, script: &str, macro_name: &str) -> String {
-    let mut session = DocumentSession::new(load_ass_text(ass_text), false);
-    apply_script(&mut session, script, macro_name);
-    encode_ass_text(&without_karaoke_marks(session.document()))
 }
 
 #[test]
@@ -232,12 +146,7 @@ fn karaoke_presets_each_stock_preset_generates_its_golden() {
 
         let mut session = DocumentSession::new(load_ass_text(&input), false);
         let out = apply_script(&mut session, BUILTIN_KARAOKE_TEMPLATER, ALL);
-        assert_eq!(
-            encode_ass_text(&without_karaoke_marks(session.document())),
-            reference,
-            "{}",
-            entry.file
-        );
+        assert_eq!(saved(&session), reference, "{}", entry.file);
         assert_eq!(
             out.report.get("problems").and_then(JsonValue::as_i64),
             Some(0),
@@ -269,7 +178,7 @@ fn karaoke_presets_regenerating_one_line_changes_nothing() {
         let input = fixture_with(&entry.preset, fixture_for(&entry.preset));
         let mut session = DocumentSession::new(load_ass_text(&input), false);
         apply_script(&mut session, BUILTIN_KARAOKE_TEMPLATER, ALL);
-        let whole = encode_ass_text(&without_karaoke_marks(session.document()));
+        let whole = saved(&session);
         let karaoke: Vec<_> = session
             .document()
             .lines()
@@ -295,12 +204,7 @@ fn karaoke_presets_regenerating_one_line_changes_nothing() {
                 "{}",
                 entry.file
             );
-            assert_eq!(
-                encode_ass_text(&without_karaoke_marks(session.document())),
-                whole,
-                "{}",
-                entry.file
-            );
+            assert_eq!(saved(&session), whole, "{}", entry.file);
         }
     }
 }

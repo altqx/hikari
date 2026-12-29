@@ -4,7 +4,7 @@ mod ttml;
 mod xml;
 
 use crate::reader::{Loaded, load_ass};
-use crate::text::{is_space, trim, trim_right, valid_utf8};
+use crate::text::{is_space, trim, trim_right};
 use crate::writer::ass_time_text;
 
 pub const MAX_TTML_DEPTH: usize = 64;
@@ -92,18 +92,6 @@ pub struct LyricsFacts {
 pub struct ImportedLyrics {
     pub load: Loaded,
     pub facts: LyricsFacts,
-}
-
-/// Text encoding detected from BOM or UTF-8 validation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LyricsEncoding {
-    Utf8,
-    Utf16Le,
-    Utf16Be,
-    Gb18030,
-    Big5,
-    ShiftJis,
-    EucKr,
 }
 
 #[derive(Debug, Clone)]
@@ -358,23 +346,6 @@ pub fn lyrics_format_of(extension: &str) -> Option<LyricsFormat> {
         "qrc" => Some(LyricsFormat::Qrc),
         _ => None,
     }
-}
-
-/// Detects an evident BOM encoding or valid UTF-8 from raw bytes.
-pub fn evident_lyrics_encoding(bytes: &[u8]) -> Option<LyricsEncoding> {
-    if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
-        return Some(LyricsEncoding::Utf8);
-    }
-    if bytes.starts_with(&[0xFF, 0xFE]) {
-        return Some(LyricsEncoding::Utf16Le);
-    }
-    if bytes.starts_with(&[0xFE, 0xFF]) {
-        return Some(LyricsEncoding::Utf16Be);
-    }
-    if valid_utf8(bytes) {
-        return Some(LyricsEncoding::Utf8);
-    }
-    None
 }
 
 /// Recognises vendor-encrypted Kugou KRC or QQ Music QRC payloads that HikariSub refuses to decrypt.

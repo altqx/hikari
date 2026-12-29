@@ -3,11 +3,12 @@ use gpui::{
     SharedString, Styled as _, Window, div, px,
 };
 use hikari_ai::settings_controller::ProviderRow;
-use hikari_shell::controls::{Button, ControlColours, ToolButton, rgba};
+use hikari_shell::controls::{Button, ControlColours, rgba};
 use hikari_shell::{ContextMenuSpec, LiteralMenuItem, MenuItem, show_context_menu};
 
 use super::parts::{
-    BOX_RADIUS, Tone, failure_text, row, section, status_dot, tr_arg, tr_count, tracked,
+    BOX_RADIUS, Tone, delete_button, edit_button, failure_text, row, section, status_dot, tr_arg,
+    tr_count, tracked,
 };
 use super::provider_form::{ProviderFormClosed, ProviderFormView};
 use super::{AiSettingsPageView, OpenProviderForm};
@@ -280,16 +281,8 @@ impl AiSettingsPageView {
         )
         .icon("test-connection")
         .disabled(provider.status.state == "testing");
-        let edit = ToolButton::new(
-            ("aiProviderEdit", index),
-            "edit",
-            tr_cx(cx, "options-edit-62ea6522"),
-        );
-        let delete = ToolButton::new(
-            ("aiProviderDelete", index),
-            "delete",
-            tr_cx(cx, "options-delete"),
-        );
+        let edit = edit_button(("aiProviderEdit", index), cx);
+        let delete = delete_button(("aiProviderDelete", index), cx);
         let tested = provider.id.clone();
         let edited = provider.clone();
         row(cx)

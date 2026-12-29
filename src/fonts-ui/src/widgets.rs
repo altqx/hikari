@@ -2,7 +2,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, Div, ElementId, Entity, FontWeight, InteractiveElement as _,
+    AnyElement, App, Bounds, Context, Div, ElementId, Entity, FontWeight, InteractiveElement as _,
     IntoElement, MouseDownEvent, ParentElement as _, PathBuilder, Pixels, Rgba, SharedString,
     Stateful, StatefulInteractiveElement as _, Styled as _, Window, anchored, canvas, deferred,
     div, point, prelude::FluentBuilder as _, px,
@@ -12,9 +12,10 @@ use gpui_component::{Sizable as _, Size};
 use hikari_fonts::{PickerResolution, PickerResolutionKind};
 use hikari_shell::controls::{CONTROL_HEIGHT, ControlColours, icon_element, over, rgba};
 use hikari_shell::style_preview::{StyleSample, style_preview};
-use hikari_shell::{LocaleDirectionExt as _, program_direction};
+use hikari_shell::{LocaleDirectionExt as _, measured, program_direction};
 use hikari_subtitle::{StyleValues, decode_style};
 
+use crate::catalogs::FontCatalogsEntity;
 use crate::collector_view::{BODY_TEXT_PX, tr, tr_args};
 
 pub(crate) const SMALL_TEXT_PX: f32 = 11.0;
@@ -120,6 +121,65 @@ pub(crate) fn menu_separator(cx: &App) -> Div {
         .bg(rgba(ControlColours::active(cx).line))
 }
 
+pub(crate) fn menu_icon_row(
+    id: &'static str,
+    icon: &str,
+    label: &str,
+    window: &Window,
+    cx: &App,
+) -> Stateful<Div> {
+    let ink = ControlColours::active(cx).text;
+    menu_row(id, true, cx)
+        .pl(px(26.0))
+        .children(icon_element(icon, 16.0, ink, false, window, cx))
+        .child(tr(cx, label))
+}
+
+pub(crate) fn add_to_catalogue_menu<V: 'static>(
+    [menu_id, none_id, row_id]: [&'static str; 3],
+    catalogs: &Entity<FontCatalogsEntity>,
+    family: &str,
+    close: fn(&mut V, &mut Context<V>),
+    cx: &mut Context<V>,
+) -> Stateful<Div> {
+    let names = catalogs.read(cx).catalog_names();
+    let ink = rgba(ControlColours::active(cx).text);
+    let mut menu = popup_frame(menu_id, cx).min_w(px(200.0));
+    if names.is_empty() {
+        menu = menu.child(
+            menu_row(none_id, false, cx)
+                .pl(px(32.0))
+                .child(tr(cx, "fonts-no-catalogues-yet")),
+        );
+    }
+    for (index, name) in names.into_iter().enumerate() {
+        let checked = catalogs.read(cx).is_font_in_catalog(&name, family);
+        let catalogs = catalogs.clone();
+        let family = family.to_owned();
+        let catalog = name.clone();
+        menu = menu.child(
+            menu_row((row_id, index), true, cx)
+                .child(
+                    div()
+                        .w(px(14.0))
+                        .when(checked, |el| el.child(check_glyph(ink))),
+                )
+                .child(name)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    close(this, cx);
+                    catalogs.update(cx, |catalogs, cx| {
+                        if checked {
+                            catalogs.remove_font_from_catalog(&catalog, &family, cx);
+                        } else {
+                            catalogs.add_font_to_catalog(&catalog, &family, cx);
+                        }
+                    });
+                })),
+        );
+    }
+    menu.child(menu_separator(cx))
+}
+
 pub(crate) fn radio_mark(checked: bool, cx: &App) -> Div {
     let c = ControlColours::active(cx);
     div()
@@ -150,7 +210,7 @@ pub(crate) fn popup_below(
     popup: Option<Stateful<Div>>,
     on_dismiss: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
-    let anchor_bounds = Rc::new(Cell::new(Bounds::default()));
+    let anchor_bounds = Rc::new(Cell::new(Bounds::<Pixels>::default()));
     let pressed_bounds = anchor_bounds.clone();
     let popup = popup.map(|popup| {
         popup
@@ -162,15 +222,6 @@ pub(crate) fn popup_below(
             .into_any_element()
     });
     measured(&anchor_bounds, below(anchor, popup))
-}
-
-pub(crate) fn measured(first_child_bounds: &Rc<Cell<Bounds<Pixels>>>, parent: Div) -> Div {
-    let bounds = first_child_bounds.clone();
-    parent.on_children_prepainted(move |children, _, _| {
-        if let Some(first) = children.first() {
-            bounds.set(*first);
-        }
-    })
 }
 
 pub(crate) fn tr_pair(cx: &App, id: &str, resolution: &PickerResolution) -> String {

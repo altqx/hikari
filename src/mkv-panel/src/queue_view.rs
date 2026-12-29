@@ -1,17 +1,17 @@
 use std::borrow::Cow;
 use std::path::Path;
-use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
-    Focusable, FontFeatures, FontWeight, Global, Render, ScrollHandle, SharedString, Subscription,
-    Window, accesskit, div, prelude::*, px,
+    Focusable, FontWeight, Global, Render, ScrollHandle, SharedString, Subscription, Window,
+    accesskit, div, prelude::*, px,
 };
 use hikari_dock::{BasePanel, DockPanelEntry, Panel, PanelEvent};
 use hikari_matroska::mux::queue::{MuxJob, MuxJobState, MuxQueue};
 use hikari_shell::controls::{
     Button, ProgressBar, ScrollBar, scroll_area, theme_icon, tinted_icon,
 };
+use hikari_shell::status_bar::tabular_figures;
 use hikari_shell::{
     CommandAvailability, CommandRegistry, EmptyStateView, I18nEntity, LocaleChanged,
     LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, active_theme, colour_to_rgba,
@@ -26,10 +26,6 @@ pub const MUX_CHANGED_COMMAND: &str = "GLOBAL_MUX_CHANGED";
 
 const LONGEST_LOG: f32 = 240.0;
 const MOST_LOG_LINES: usize = 500;
-
-fn tnum() -> FontFeatures {
-    FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MuxQueueAction {
@@ -239,7 +235,7 @@ impl MuxQueuePanelView {
             let text = div()
                 .flex_1()
                 .min_w_0()
-                .font_features(tnum())
+                .font_features(tabular_figures())
                 .text_color(muted);
             row().child(text.child(batch.text.clone())).children(stop)
         });
@@ -315,7 +311,7 @@ impl MuxQueuePanelView {
                     .child(
                         div()
                             .flex_none()
-                            .font_features(tnum())
+                            .font_features(tabular_figures())
                             .text_color(colour_to_rgba(colour))
                             .child(state),
                     ),

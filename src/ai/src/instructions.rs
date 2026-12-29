@@ -19,28 +19,13 @@ pub fn agents_file_text(folder: &Path) -> String {
     {
         return String::new();
     }
-    let truncated = bytes.len() > INSTRUCTIONS_CAP;
-    if truncated {
+    if bytes.len() > INSTRUCTIONS_CAP {
         bytes.truncate(INSTRUCTIONS_CAP);
-        let mut lead = bytes.len();
-        while lead > 0 && (bytes[lead - 1] & 0xC0) == 0x80 {
-            lead -= 1;
-        }
-        if lead > 0 {
-            let first = bytes[lead - 1];
-            let expected_len = if first >= 0xF0 {
-                4
-            } else if first >= 0xE0 {
-                3
-            } else if first >= 0xC0 {
-                2
-            } else {
-                1
-            };
-            if bytes.len() - (lead - 1) < expected_len {
-                bytes.truncate(lead - 1);
-            }
-        }
+        let cut_character = bytes
+            .utf8_chunks()
+            .last()
+            .map_or(0, |chunk| chunk.invalid().len());
+        bytes.truncate(INSTRUCTIONS_CAP - cut_character);
     }
     String::from_utf8_lossy(&bytes).into_owned()
 }

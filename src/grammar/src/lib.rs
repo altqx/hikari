@@ -9,8 +9,8 @@ mod text;
 
 pub use harper::{CheckedHandler, FailedHandler, GrammarFinding, HarperClient};
 pub use projection::{
-    MapRefusal, PROTECTED_MARKER, Projection, ProjectionSpan, SpanKind, byte_to_utf16,
-    mapped_replace, project, raw_offset, utf16_to_byte,
+    PROTECTED_MARKER, Projection, ProjectionSpan, SpanKind, byte_to_utf16, project, raw_offset,
+    utf16_to_byte,
 };
 pub use rules::{Rule, group_ids, group_of_rule, linter_switches, rules};
 pub use session::replace_grammar;

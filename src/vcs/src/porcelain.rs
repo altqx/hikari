@@ -1,32 +1,29 @@
+use std::borrow::Cow;
+
 use crate::types::{BranchStatus, FileStatus, FileStatusKind, RepoStatus};
 
 /// Decodes UTF-8 or UTF-16 (LE/BE with BOM) text bytes into UTF-8 without a leading BOM.
 ///
 /// Returns `None` for binary data (NUL byte without a UTF-16 BOM) or invalid UTF-8/UTF-16 sequences.
 pub fn decode_text_bytes(bytes: &[u8]) -> Option<String> {
-    if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+    let utf16 = |rest: &[u8], unit: fn([u8; 2]) -> u16| {
         let (chunks, remainder) = rest.as_chunks::<2>();
         if !remainder.is_empty() {
             return None;
         }
-        let units: Vec<u16> = chunks.iter().map(|&c| u16::from_le_bytes(c)).collect();
-        let text = String::from_utf16(&units).ok()?;
-        return Some(text.strip_prefix('\u{FEFF}').unwrap_or(&text).to_owned());
-    }
-    if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
-        let (chunks, remainder) = rest.as_chunks::<2>();
-        if !remainder.is_empty() {
-            return None;
-        }
-        let units: Vec<u16> = chunks.iter().map(|&c| u16::from_be_bytes(c)).collect();
-        let text = String::from_utf16(&units).ok()?;
-        return Some(text.strip_prefix('\u{FEFF}').unwrap_or(&text).to_owned());
-    }
-    if bytes.contains(&0) {
+        let units: Vec<u16> = chunks.iter().map(|&c| unit(c)).collect();
+        String::from_utf16(&units).ok()
+    };
+    let text = if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        Cow::Owned(utf16(rest, u16::from_le_bytes)?)
+    } else if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
+        Cow::Owned(utf16(rest, u16::from_be_bytes)?)
+    } else if bytes.contains(&0) {
         return None;
-    }
-    let text = std::str::from_utf8(bytes).ok()?;
-    Some(text.strip_prefix('\u{FEFF}').unwrap_or(text).to_owned())
+    } else {
+        Cow::Borrowed(std::str::from_utf8(bytes).ok()?)
+    };
+    Some(text.strip_prefix('\u{FEFF}').unwrap_or(&text).to_owned())
 }
 
 /// Parses `git status --porcelain=v2 --branch -z` output into [`RepoStatus`].
@@ -87,7 +84,10 @@ pub fn parse_porcelain_v2_z(bytes: &[u8]) -> RepoStatus {
             }
             '2' => {
                 // `2 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <X><score> <path>\0<origPath>\0`
-                let Some((xy, score_field, path)) = parse_rename_fields(line) else {
+                let Some((xy, rest)) = parse_n_fields_then_rest(line, 8) else {
+                    continue;
+                };
+                let Some((score_field, path)) = rest.split_once(' ') else {
                     continue;
                 };
                 let orig_path = records
@@ -130,25 +130,16 @@ pub fn parse_porcelain_v2_z(bytes: &[u8]) -> RepoStatus {
                     is_submodule: false,
                 });
             }
-            '?' => {
-                if let Some(path) = line.strip_prefix("? ") {
+            '?' | '!' => {
+                if let Some(path) = chars.as_str().strip_prefix(' ') {
                     entries.push(FileStatus {
-                        kind: FileStatusKind::Untracked,
-                        index_status: '?',
-                        worktree_status: '?',
-                        path: path.to_owned(),
-                        orig_path: None,
-                        score: None,
-                        is_submodule: false,
-                    });
-                }
-            }
-            '!' => {
-                if let Some(path) = line.strip_prefix("! ") {
-                    entries.push(FileStatus {
-                        kind: FileStatusKind::Ignored,
-                        index_status: '!',
-                        worktree_status: '!',
+                        kind: if tag == '?' {
+                            FileStatusKind::Untracked
+                        } else {
+                            FileStatusKind::Ignored
+                        },
+                        index_status: tag,
+                        worktree_status: tag,
                         path: path.to_owned(),
                         orig_path: None,
                         score: None,
@@ -182,16 +173,4 @@ fn parse_n_fields_then_rest(line: &str, prefix_fields: usize) -> Option<(&str, &
     }
     let rest = parts.next()?;
     Some((xy, rest))
-}
-
-fn parse_rename_fields(line: &str) -> Option<(&str, &str, &str)> {
-    let mut parts = line.splitn(10, ' ');
-    let _tag = parts.next()?;
-    let xy = parts.next()?;
-    for _ in 2..8 {
-        let _ = parts.next()?;
-    }
-    let score_field = parts.next()?;
-    let path = parts.next()?;
-    Some((xy, score_field, path))
 }

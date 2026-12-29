@@ -3,6 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use hikari_agent_catalog::is_executable_file;
 use hikari_ai::config_store::JsonConfigStore;
 use hikari_ai::features::{AiFeaturePorts, ConfigStoreFactory, SidecarHostFactory};
 use hikari_ai::providers::ConfigStore;
@@ -15,15 +16,7 @@ use hikari_os_hooks::{OsSandbox, SIDECAR_PROFILE_NAME};
 const POLICY_FILE: &str = "/etc/hikarisub/policy.json";
 
 fn runs(install: &SidecarInstall) -> bool {
-    #[cfg(unix)]
-    let executable = {
-        use std::os::unix::fs::PermissionsExt as _;
-        fs::metadata(&install.runtime)
-            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
-    };
-    #[cfg(not(unix))]
-    let executable = install.runtime.is_file();
-    executable && install.bundle.is_file()
+    is_executable_file(&install.runtime) && install.bundle.is_file()
 }
 
 fn sidecar_profile(install: &SidecarInstall, work: &Path, vendor: &Path) -> SandboxProfile {

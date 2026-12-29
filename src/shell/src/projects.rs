@@ -63,12 +63,6 @@ impl ProjectsEntity {
         self.project(window).map(|p| p.root.as_path())
     }
 
-    pub fn open_projects(&self) -> impl Iterator<Item = (WindowId, &OpenProject)> {
-        self.projects
-            .iter()
-            .map(|(&window, project)| (window, project))
-    }
-
     /// Where the Project of `window` keeps each AI provider's key, by provider id.
     pub fn ai_key_names(&self, window: WindowId) -> Option<&BTreeMap<String, KeyName>> {
         self.key_names.get(&window)

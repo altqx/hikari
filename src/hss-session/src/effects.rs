@@ -1,5 +1,6 @@
 use crate::binding::HssBinding;
 use crate::edit::{HssEditError, edit_hss};
+use crate::follow::sources_of;
 use crate::project::OriginKind;
 use hikari_document::{Command, DocumentSession, SubtitleDocument};
 use hikari_hss::{
@@ -19,11 +20,7 @@ pub enum EffectRefusal {
 }
 
 fn makes_lines_of(block: &HssBlock, source: &HssId) -> bool {
-    match block {
-        HssBlock::Effect(effect) => effect.sources.contains(source),
-        HssBlock::Motion(motion) => motion.sources.contains(source),
-        _ => false,
-    }
+    sources_of(block).contains(source)
 }
 
 /// The effect or motion block that `source` is a source of.

@@ -1,10 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::fs::{self, File};
-use std::io::Read as _;
+use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
-use hikari_ass::{ass_time_text, extradata_value};
+use hikari_ass::extradata_value;
 use hikari_document::{
     Command, CommandRefusal, DocumentId, DocumentSession, Selection, SubtitleDocument,
 };
@@ -15,23 +14,26 @@ use hikari_motion_data::{
     parse as parse_ae_motion,
 };
 use hikari_node_effects::{
-    GraphEnd, GraphNode, GraphTarget, GraphWire, ImageTraceChannel, ImageTraceConfig,
-    ImageTraceError, ImageTraceMode, NodeGraph, add_graph, decode_image_bytes, document_graphs,
+    GraphEnd, GraphNode, GraphTarget, GraphWire, ImageChannel, ImageTraceConfig, ImageTraceError,
+    ImageTraceMode, NodeGraph, add_graph, decode_image_bytes, document_graphs,
     format_image_file_hss, graph_json, is_graph_name, laid_out_graph, runs_its_own_graphs,
     trace_decoded_image, validate_graph,
 };
+use hikari_override_tags::{format_colour, format_fixed};
 use hikari_subtitle::{DocumentTime, IntField, Line, LineId, SharedLine, TimeField, decode_styles};
 use hikari_visual_tools::format::formatted_2dp;
 use hikari_visual_tools::{
-    LegacyTimebase, OrgMode, PerspectiveBox, PerspectiveReader, PerspectiveStyleCache,
-    PerspectiveTransform, PointF, PowerPin, Quad, TrackingOptions, apply_tracking, check_tracking,
-    parse_power_pin, perspective, script_resolution,
+    LegacyTimebase, OrgMode, PerspectiveBox, PerspectiveStyleCache, PerspectiveTransform, PointF,
+    PowerPin, Quad, TrackingOptions, apply_tracking, check_tracking, parse_power_pin, perspective,
+    script_resolution,
 };
 use serde_json::{Map, Value, json};
 
 use crate::effects_ops::{check_writable, refusal_error};
-use crate::file_ops::{KeptInFolder, granted_folder, may_read, project_folder};
-use crate::folder::path_inside;
+use crate::file_ops::{
+    KeptInFolder, RegularReadError, granted_file, granted_folder, inside, may_read, project_folder,
+    read_regular_file_bounded, reject_symlink_chain_confined,
+};
 use crate::host::{
     ApiHost, AttachedMotionTrack, MediaHost, MotionTrackKind, OverlayFrame, PixelRect,
     VideoFrameData,
@@ -39,12 +41,13 @@ use crate::host::{
 use crate::media_ops::{
     cannot_draw, frame_of, ink_bounds, no_line, no_video, not_drawn, with_only_line,
 };
-use crate::operations::resolve_document;
+use crate::operations::{bool_param, finish_edit, resolve_document, target};
 use crate::registry::{
-    Api, ApiError, ApiResult, Caller, GrantedFolder, PROJECT_FOLDER_HANDLE, err, err_with, errors,
-    fail, fail_with,
+    Api, ApiError, ApiResult, Caller, GrantedFolder, PROJECT_FOLDER_HANDLE, bad_param, err,
+    err_with, errors, fail, fail_with,
 };
-use crate::write_ops::column_text;
+use crate::typeset_ops::{reader_of, screen_z};
+use crate::write_ops::{column_text, time_field};
 
 const MAX_SAMPLE_RECT_PIXELS: u64 = 4 * 1024 * 1024;
 const MAX_TRACE_IMAGE_BYTES: usize = 16 * 1024 * 1024;
@@ -54,15 +57,6 @@ const DEFAULT_DRY_RUN_SAMPLE_LINES: usize = 20;
 const MAX_LEGACY_TIMEBASE_FRAMES: i64 = 1_000_000;
 const MAX_VIDEO_FRAME_STARTS: u64 = 4_000_000;
 const AMO_KEY: &[u8] = b"a-mo";
-
-fn bad_param(pointer: impl Into<String>, why: &str) -> Box<ApiError> {
-    let ptr = pointer.into();
-    err_with(
-        errors::INVALID_PARAMS,
-        format!("Parameter {ptr}: {why}."),
-        json!({ "pointer": ptr }),
-    )
-}
 
 fn round_decimals(value: f64, places: i32) -> f64 {
     let factor = 10f64.powi(places);
@@ -93,7 +87,7 @@ fn color_sample_json(r: u8, g: u8, b: u8) -> Value {
     let lum = round_decimals(relative_luminance(r, g, b), 6);
     json!({
         "srgb": format!("#{r:02X}{g:02X}{b:02X}"),
-        "ass": format!("&H{b:02X}{g:02X}{r:02X}&"),
+        "ass": format_colour(r, g, b),
         "r": r,
         "g": g,
         "b": b,
@@ -207,10 +201,7 @@ pub(crate) fn op_visual_sample_frame_color(host: &mut ApiHost<'_>, params: &Valu
         None => None,
     };
 
-    let subtitles = params
-        .get("subtitles")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let subtitles = bool_param(params, "subtitles", false);
     let picture = decode_video_frame(media, frame, subtitles)?;
     let (w, h) = (i64::from(picture.width), i64::from(picture.height));
 
@@ -370,13 +361,6 @@ fn rect_json(r: PixelRect) -> Value {
         "width": r.width,
         "height": r.height,
     })
-}
-
-fn time_field(ms: i64) -> TimeField {
-    TimeField::new(
-        DocumentTime::from_microseconds(ms * 1000),
-        ass_time_text(ms).into_bytes(),
-    )
 }
 
 fn build_candidate_document(
@@ -548,17 +532,7 @@ pub(crate) fn op_visual_measure_text_bbox(
     }
 
     let (doc_id, offscreen_doc, candidate_line, timing_line, play_res_x, play_res_y, against_doc) = {
-        let Some(docs) = host.documents.as_deref() else {
-            return fail(errors::UNAVAILABLE, "No documents are available.");
-        };
-        let doc_id = resolve_document(docs, caller, params)?;
-        let Some(session) = docs.session(doc_id) else {
-            return fail_with(
-                errors::NOT_FOUND,
-                format!("No open Document has id {}.", doc_id.0),
-                json!({ "document": doc_id.0 }),
-            );
-        };
+        let (doc_id, session) = target(host, caller, params)?;
         let document = session.document();
         let res = script_resolution(document);
         let play_res_x = res.width.max(1) as u32;
@@ -645,13 +619,7 @@ pub(crate) fn op_visual_measure_text_bbox(
     let baseline = if let Some(b) = bounds {
         let measured = host.documents.as_deref().and_then(|docs| {
             let doc = docs.session(doc_id)?.document();
-            let reader = PerspectiveReader {
-                document: Some(doc),
-                width: w_i32,
-                height: h_i32,
-                measure: host.typeset.map(|t| t.measure()).unwrap_or_default(),
-                ..PerspectiveReader::default()
-            };
+            let reader = reader_of(host.typeset, doc);
             let mut styles = PerspectiveStyleCache::default();
             perspective::read_line(&reader, &candidate_line, &mut styles)
         });
@@ -726,33 +694,6 @@ pub(crate) fn op_visual_measure_text_bbox(
     Ok(out)
 }
 
-fn layout_res_y(document: &SubtitleDocument) -> i32 {
-    let text = document.script_info(b"LayoutResY").unwrap_or_default();
-    let sign = usize::from(text.first() == Some(&b'-'));
-    let digits = text[sign..]
-        .iter()
-        .take_while(|b| b.is_ascii_digit())
-        .count();
-    std::str::from_utf8(&text[..sign + digits])
-        .ok()
-        .and_then(|number| number.parse().ok())
-        .unwrap_or(0)
-}
-
-fn format_tag_num(value: f64, places: usize) -> String {
-    let clean = if value.abs() < 1e-9 { 0.0 } else { value };
-    let mut s = format!("{clean:.places$}");
-    if s.contains('.') {
-        while s.ends_with('0') {
-            s.pop();
-        }
-        if s.ends_with('.') {
-            s.pop();
-        }
-    }
-    if s == "-0" { "0".to_owned() } else { s }
-}
-
 fn parse_quad_points(arr: &[Value], pointer: &str) -> Result<Quad, Box<ApiError>> {
     if arr.len() != 4 {
         return Err(bad_param(pointer, "expected exactly 4 corners"));
@@ -797,6 +738,25 @@ fn parse_quad_points(arr: &[Value], pointer: &str) -> Result<Quad, Box<ApiError>
     Ok(quad)
 }
 
+fn source_rect(params: &Value) -> Result<Option<PerspectiveBox>, Box<ApiError>> {
+    let Some(rect) = params.get("sourceRect") else {
+        return Ok(None);
+    };
+    let [x, y, w, h] = ["x", "y", "width", "height"]
+        .map(|side| rect.get(side).and_then(Value::as_f64).unwrap_or(0.0));
+    if [x, y, w, h].iter().any(|side| !side.is_finite()) || w <= 0.0 || h <= 0.0 {
+        return Err(bad_param(
+            "/sourceRect",
+            "sourceRect requires finite coordinates and positive width/height",
+        ));
+    }
+    Ok(Some(PerspectiveBox {
+        top_left: PointF::new(x as f32, y as f32),
+        bottom_right: PointF::new((x + w) as f32, (y + h) as f32),
+        line_height: h,
+    }))
+}
+
 pub(crate) fn op_visual_solve_perspective(
     host: &ApiHost<'_>,
     caller: &Caller,
@@ -814,11 +774,7 @@ pub(crate) fn op_visual_solve_perspective(
     };
 
     let active_doc = if params.get("document").is_some() || params.get("lineId").is_some() {
-        let Some(docs) = host.documents.as_deref() else {
-            return fail(errors::UNAVAILABLE, "No documents are available.");
-        };
-        let id = resolve_document(docs, caller, params)?;
-        docs.session(id).map(|s| s.document())
+        Some(target(host, caller, params)?.1.document())
     } else {
         host.documents
             .as_deref()
@@ -826,72 +782,48 @@ pub(crate) fn op_visual_solve_perspective(
             .map(DocumentSession::document)
     };
 
-    let (mut box_rect, mut from) =
-        if let Some(raw_line) = params.get("lineId").and_then(Value::as_u64) {
-            let doc = active_doc.ok_or_else(|| err(errors::NOT_FOUND, "No Document is open."))?;
-            let line_id = LineId(raw_line);
-            let line = doc.line(line_id).ok_or_else(|| no_line(line_id))?;
-            let res = script_resolution(doc);
-            let reader = PerspectiveReader {
-                document: Some(doc),
-                width: res.width,
-                height: res.height,
-                measure: host.typeset.map(|t| t.measure()).unwrap_or_default(),
-                ..PerspectiveReader::default()
-            };
-            let mut styles = PerspectiveStyleCache::default();
-            let state = perspective::read_line(&reader, line, &mut styles).ok_or_else(|| {
-                err_with(
-                    errors::REFUSED,
-                    format!("Line {} cannot be measured here.", line_id.0),
-                    json!({ "reason": "unmeasured", "line": line_id.0 }),
-                )
-            })?;
-            (state.box_rect, state.transform)
+    let line_id = params.get("lineId").and_then(Value::as_u64).map(LineId);
+    let (box_rect, mut from) = if let Some(line_id) = line_id {
+        let doc = active_doc.ok_or_else(|| err(errors::NOT_FOUND, "No Document is open."))?;
+        let line = doc.line(line_id).ok_or_else(|| no_line(line_id))?;
+        let reader = reader_of(host.typeset, doc);
+        let mut styles = PerspectiveStyleCache::default();
+        let state = perspective::read_line(&reader, line, &mut styles).ok_or_else(|| {
+            err_with(
+                errors::REFUSED,
+                format!("Line {} cannot be measured here.", line_id.0),
+                json!({ "reason": "unmeasured", "line": line_id.0 }),
+            )
+        })?;
+        let rect = source_rect(params)?.unwrap_or(state.box_rect);
+        (rect, state.transform)
+    } else {
+        let rect = if let Some(rect) = source_rect(params)? {
+            rect
         } else {
-            let (sx, sy, sw, sh) = if let Some(sr) = params.get("sourceRect") {
-                let x = sr.get("x").and_then(Value::as_f64).unwrap_or(0.0);
-                let y = sr.get("y").and_then(Value::as_f64).unwrap_or(0.0);
-                let w = sr.get("width").and_then(Value::as_f64).unwrap_or(0.0);
-                let h = sr.get("height").and_then(Value::as_f64).unwrap_or(0.0);
-                if !x.is_finite()
-                    || !y.is_finite()
-                    || !w.is_finite()
-                    || !h.is_finite()
-                    || w <= 0.0
-                    || h <= 0.0
-                {
-                    return Err(bad_param(
-                        "/sourceRect",
-                        "sourceRect requires finite coordinates and positive width/height",
-                    ));
-                }
-                (x, y, w, h)
-            } else {
-                let w = params.get("width").and_then(Value::as_f64).unwrap_or(100.0);
-                let h = params
-                    .get("height")
-                    .and_then(Value::as_f64)
-                    .unwrap_or(100.0);
-                if !w.is_finite() || !h.is_finite() || w <= 0.0 || h <= 0.0 {
-                    return Err(bad_param(
-                        "/width",
-                        "width and height must be finite positive numbers",
-                    ));
-                }
-                (0.0, 0.0, w, h)
-            };
-            let rect = PerspectiveBox {
-                top_left: PointF::new(sx as f32, sy as f32),
-                bottom_right: PointF::new((sx + sw) as f32, (sy + sh) as f32),
-                line_height: sh,
-            };
-            let tr = PerspectiveTransform {
-                an: 7,
-                ..PerspectiveTransform::default()
-            };
-            (rect, tr)
+            let w = params.get("width").and_then(Value::as_f64).unwrap_or(100.0);
+            let h = params
+                .get("height")
+                .and_then(Value::as_f64)
+                .unwrap_or(100.0);
+            if !w.is_finite() || !h.is_finite() || w <= 0.0 || h <= 0.0 {
+                return Err(bad_param(
+                    "/width",
+                    "width and height must be finite positive numbers",
+                ));
+            }
+            PerspectiveBox {
+                top_left: PointF::default(),
+                bottom_right: PointF::new(w as f32, h as f32),
+                line_height: h,
+            }
         };
+        let tr = PerspectiveTransform {
+            an: 7,
+            ..PerspectiveTransform::default()
+        };
+        (rect, tr)
+    };
 
     if let Some(an) = params.get("alignment").and_then(Value::as_i64) {
         from.an = an as i32;
@@ -904,32 +836,6 @@ pub(crate) fn op_visual_solve_perspective(
         from.org = perspective::centre(&quad);
     }
 
-    if let Some(sr) = params.get("sourceRect")
-        && params.get("lineId").is_some()
-    {
-        let x = sr.get("x").and_then(Value::as_f64).unwrap_or(0.0);
-        let y = sr.get("y").and_then(Value::as_f64).unwrap_or(0.0);
-        let w = sr.get("width").and_then(Value::as_f64).unwrap_or(0.0);
-        let h = sr.get("height").and_then(Value::as_f64).unwrap_or(0.0);
-        if !x.is_finite()
-            || !y.is_finite()
-            || !w.is_finite()
-            || !h.is_finite()
-            || w <= 0.0
-            || h <= 0.0
-        {
-            return Err(bad_param(
-                "/sourceRect",
-                "sourceRect requires finite coordinates and positive width/height",
-            ));
-        }
-        box_rect = PerspectiveBox {
-            top_left: PointF::new(x as f32, y as f32),
-            bottom_right: PointF::new((x + w) as f32, (y + h) as f32),
-            line_height: h,
-        };
-    }
-
     let z = if let Some(given_z) = params.get("screenZ").and_then(Value::as_f64) {
         if !given_z.is_finite() || given_z <= 0.0 {
             return Err(bad_param(
@@ -939,22 +845,13 @@ pub(crate) fn op_visual_solve_perspective(
         }
         given_z
     } else if let Some(doc) = active_doc {
-        let res = script_resolution(doc);
-        let layout = layout_res_y(doc);
         let video_h = host
             .media
             .as_deref()
             .filter(|m| m.video_open())
             .map(|m| m.video_size().1 as i32)
             .unwrap_or(0);
-        let basis = if layout > 0 {
-            layout
-        } else if video_h > 0 {
-            video_h
-        } else {
-            res.height
-        };
-        perspective::screen_z(res.height, basis)
+        screen_z(doc, script_resolution(doc).height, video_h)
     } else {
         perspective::screen_z(1080, 1080)
     };
@@ -998,8 +895,8 @@ pub(crate) fn op_visual_solve_perspective(
         formatted_2dp(out.frz),
         formatted_2dp(out.frx),
         formatted_2dp(out.fry),
-        format_tag_num(out.fax, 4),
-        format_tag_num(out.fay, 4),
+        format_fixed(out.fax, 4),
+        format_fixed(out.fay, 4),
     );
 
     let reprojected = perspective::text_to_quad(&out, &box_rect, z);
@@ -1399,21 +1296,8 @@ fn host_motion_tracks(
 }
 
 pub(crate) fn op_motion_inspect(host: &ApiHost<'_>, caller: &Caller, params: &Value) -> ApiResult {
-    let Some(docs) = host.documents.as_deref() else {
-        return fail(errors::UNAVAILABLE, "No documents are available.");
-    };
-    let doc_id = resolve_document(docs, caller, params)?;
-    let Some(session) = docs.session(doc_id) else {
-        return fail_with(
-            errors::NOT_FOUND,
-            format!("No open Document has id {}.", doc_id.0),
-            json!({ "document": doc_id.0 }),
-        );
-    };
-    let include_frames = params
-        .get("includeFrames")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let (doc_id, session) = target(host, caller, params)?;
+    let include_frames = bool_param(params, "includeFrames", false);
     let max_frames = params
         .get("maxFrames")
         .and_then(Value::as_u64)
@@ -1700,30 +1584,13 @@ pub(crate) fn op_motion_apply_tracking(
     caller: &Caller,
     params: &Value,
 ) -> ApiResult {
-    let dry_run = params
-        .get("dryRun")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let doc_id = if dry_run {
-        let Some(docs) = host.documents.as_deref() else {
-            return fail(errors::UNAVAILABLE, "No documents are available.");
-        };
-        resolve_document(docs, caller, params)?
-    } else {
-        check_writable(host, caller, params)?
-    };
+    let dry_run = bool_param(params, "dryRun", false);
+    if !dry_run {
+        check_writable(host, caller, params)?;
+    }
 
-    let (expected_rev, original_doc, line_ids) = {
-        let Some(docs) = host.documents.as_deref() else {
-            return fail(errors::UNAVAILABLE, "No documents are available.");
-        };
-        let Some(session) = docs.session(doc_id) else {
-            return fail_with(
-                errors::NOT_FOUND,
-                format!("No open Document has id {}.", doc_id.0),
-                json!({ "document": doc_id.0 }),
-            );
-        };
+    let (doc_id, expected_rev, original_doc, line_ids) = {
+        let (doc_id, session) = target(host, caller, params)?;
         let current_rev = session.revision();
         if let Some(given_rev) = params.get("revision").and_then(Value::as_u64)
             && given_rev != current_rev
@@ -1745,7 +1612,7 @@ pub(crate) fn op_motion_apply_tracking(
                 line_ids.push(id);
             }
         }
-        (current_rev, doc.clone(), line_ids)
+        (doc_id, current_rev, doc.clone(), line_ids)
     };
 
     let payload = resolve_motion_payload(host, caller, doc_id, &original_doc, params)?;
@@ -1877,7 +1744,7 @@ pub(crate) fn op_motion_apply_tracking(
         (_, other) => {
             return Err(bad_param(
                 "/mode",
-                &format!("unknown mode \"{other}\"; expected auto, transform, or perspective"),
+                format!("unknown mode \"{other}\"; expected auto, transform, or perspective"),
             ));
         }
     };
@@ -1954,26 +1821,7 @@ pub(crate) fn op_motion_apply_tracking(
         (session.revision(), before, previous)
     };
 
-    if let (Some(before_doc), Some(review), Some(docs)) = (
-        before,
-        host.review.as_deref_mut(),
-        host.documents.as_deref(),
-    ) && let Some(session) = docs.session(doc_id)
-    {
-        review.record_document_edit(
-            doc_id,
-            &caller.id,
-            &caller.label,
-            &step_name,
-            &before_doc,
-            previous,
-            session,
-        );
-    }
-    if let Some(docs) = host.documents.as_deref_mut() {
-        docs.committed(doc_id);
-    }
-    api.document_changed(host, doc_id);
+    finish_edit(api, host, caller, doc_id, &step_name, before, previous);
 
     Ok(json!({
         "document": doc_id.0,
@@ -1993,40 +1841,27 @@ struct ConfinedImage {
     bytes: Vec<u8>,
 }
 
-fn refuse_symlinks_under_root(root: &Path, relative: &str) -> Result<PathBuf, Box<ApiError>> {
-    let mut current = fs::canonicalize(root).map_err(|_| {
-        err_with(
-            errors::NOT_FOUND,
-            "The granted folder is not accessible.",
-            json!({ "path": relative }),
-        )
-    })?;
-    for segment in relative.split('/') {
-        current.push(segment);
-        let meta = fs::symlink_metadata(&current).map_err(|e| {
-            if e.kind() == std::io::ErrorKind::NotFound {
-                err_with(
+fn read_trace_image(path: &Path, name: &str, mut data: Value) -> Result<Vec<u8>, Box<ApiError>> {
+    read_regular_file_bounded(path, MAX_TRACE_IMAGE_BYTES).map_err(|why| {
+        let (reason, message) = match why {
+            RegularReadError::NotFound => {
+                return err_with(
                     errors::NOT_FOUND,
-                    format!("\"{relative}\" was not found."),
-                    json!({ "path": relative }),
-                )
-            } else {
-                err_with(
-                    errors::REFUSED,
-                    format!("\"{relative}\" cannot be inspected."),
-                    json!({ "path": relative, "reason": "unreadable" }),
-                )
+                    format!("\"{name}\" was not found."),
+                    data,
+                );
             }
-        })?;
-        if meta.file_type().is_symlink() {
-            return Err(err_with(
-                errors::REFUSED,
-                format!("\"{relative}\" traverses or names a symbolic link, which is refused."),
-                json!({ "path": relative, "reason": "symlink" }),
-            ));
+            RegularReadError::Symlink => ("symlink", "is a symbolic link"),
+            RegularReadError::NotRegularFile => ("not_regular_file", "is not a regular file"),
+            RegularReadError::TooLarge => ("too_large", "exceeds the 16 MiB image size limit"),
+            RegularReadError::Io(_) => ("unreadable", "could not be read"),
+        };
+        data["reason"] = json!(reason);
+        if reason == "too_large" {
+            data["limit"] = json!(MAX_TRACE_IMAGE_BYTES);
         }
-    }
-    Ok(current)
+        err_with(errors::REFUSED, format!("\"{name}\" {message}."), data)
+    })
 }
 
 fn read_confined_regular_image(
@@ -2042,90 +1877,19 @@ fn read_confined_regular_image(
             "name a relative image file inside the folder",
         ));
     }
-    let checked = path_inside(Path::new(&folder.path), relative).map_err(|why| {
-        err_with(
-            errors::NOT_GRANTED,
-            format!("\"{relative}\": {why}."),
-            json!({ "path": relative }),
-        )
-    })?;
-    let walked = refuse_symlinks_under_root(Path::new(&folder.path), relative)?;
-    let link_meta = fs::symlink_metadata(&walked).map_err(|_| {
-        err_with(
-            errors::NOT_FOUND,
-            format!("\"{relative}\" was not found."),
-            json!({ "path": relative }),
-        )
-    })?;
-    if link_meta.file_type().is_symlink() {
-        return Err(err_with(
-            errors::REFUSED,
-            format!("\"{relative}\" is a symbolic link."),
-            json!({ "path": relative, "reason": "symlink" }),
-        ));
-    }
-    if !link_meta.file_type().is_file() {
-        return Err(err_with(
-            errors::REFUSED,
-            format!("\"{relative}\" is not a regular file."),
-            json!({ "path": relative, "reason": "not_regular_file" }),
-        ));
-    }
+    let real = inside(folder, relative)?;
+    reject_symlink_chain_confined(Path::new(&folder.path), relative)?;
     if let Some(kept) = KeptInFolder::new(host, caller, folder) {
-        kept.check(relative, &checked, false)?;
+        kept.check(relative, &real, false)?;
     }
-    if !may_read(api, host, caller, &walked) {
+    if !may_read(api, host, caller, &real) {
         return Err(err_with(
             errors::NOT_GRANTED,
             format!("Caller is not permitted to read \"{relative}\"."),
             json!({ "path": relative }),
         ));
     }
-    if link_meta.len() > MAX_TRACE_IMAGE_BYTES as u64 {
-        return Err(err_with(
-            errors::REFUSED,
-            format!("\"{relative}\" exceeds the 16 MiB image size limit."),
-            json!({ "path": relative, "reason": "too_large", "limit": MAX_TRACE_IMAGE_BYTES }),
-        ));
-    }
-    let file = File::open(&walked).map_err(|_| {
-        err_with(
-            errors::NOT_FOUND,
-            format!("\"{relative}\" cannot be opened."),
-            json!({ "path": relative }),
-        )
-    })?;
-    let opened_meta = file.metadata().map_err(|_| {
-        err_with(
-            errors::REFUSED,
-            format!("\"{relative}\" cannot be inspected."),
-            json!({ "path": relative, "reason": "unreadable" }),
-        )
-    })?;
-    if !opened_meta.file_type().is_file() {
-        return Err(err_with(
-            errors::REFUSED,
-            format!("\"{relative}\" is not a regular file."),
-            json!({ "path": relative, "reason": "not_regular_file" }),
-        ));
-    }
-    let mut bytes = Vec::new();
-    file.take(MAX_TRACE_IMAGE_BYTES as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| {
-            err_with(
-                errors::REFUSED,
-                format!("\"{relative}\" could not be read."),
-                json!({ "path": relative, "reason": "unreadable" }),
-            )
-        })?;
-    if bytes.len() > MAX_TRACE_IMAGE_BYTES {
-        return Err(err_with(
-            errors::REFUSED,
-            format!("\"{relative}\" exceeds the 16 MiB image size limit."),
-            json!({ "path": relative, "reason": "too_large", "limit": MAX_TRACE_IMAGE_BYTES }),
-        ));
-    }
+    let bytes = read_trace_image(&real, relative, json!({ "path": relative }))?;
     Ok(ConfinedImage {
         relative_path: relative.to_owned(),
         bytes,
@@ -2144,16 +1908,7 @@ fn load_confined_trace_image(
 
     match (file_handle, folder_handle, rel_path) {
         (Some(handle), None, None) => {
-            let granted = api
-                .caller_grants(&caller.id)
-                .and_then(|g| g.find_file(handle).cloned())
-                .ok_or_else(|| {
-                    err_with(
-                        errors::NOT_GRANTED,
-                        format!("No file \"{handle}\" was granted to this caller; see files.list."),
-                        json!({ "file": handle }),
-                    )
-                })?;
+            let granted = granted_file(api, caller, handle)?;
             let path = Path::new(&granted.path);
             if granted.path.contains('\0')
                 || path.components().any(|c| matches!(c, Component::ParentDir))
@@ -2173,20 +1928,6 @@ fn load_confined_trace_image(
                 .flat_map(|g| g.folders.iter().cloned())
                 .chain(project_folder(host, caller))
                 .collect();
-            for folder in &folders {
-                let raw_root = Path::new(&folder.path);
-                let raw_rel = path.strip_prefix(raw_root).ok().or_else(|| {
-                    fs::canonicalize(raw_root)
-                        .ok()
-                        .and_then(|canon_root| path.strip_prefix(&canon_root).ok())
-                });
-                if let Some(rel) = raw_rel {
-                    let rel_str = rel.to_string_lossy().replace('\\', "/");
-                    if !rel_str.is_empty() {
-                        refuse_symlinks_under_root(raw_root, &rel_str)?;
-                    }
-                }
-            }
             let mut prefix = PathBuf::new();
             for component in path.components() {
                 prefix.push(component);
@@ -2224,27 +1965,6 @@ fn load_confined_trace_image(
                     ));
                 }
             }
-            let meta = fs::symlink_metadata(path).map_err(|_| {
-                err_with(
-                    errors::NOT_FOUND,
-                    format!("\"{}\" was not found.", granted.name),
-                    json!({ "file": handle }),
-                )
-            })?;
-            if meta.file_type().is_symlink() {
-                return Err(err_with(
-                    errors::REFUSED,
-                    format!("\"{}\" is a symbolic link.", granted.name),
-                    json!({ "file": handle, "reason": "symlink" }),
-                ));
-            }
-            if !meta.file_type().is_file() {
-                return Err(err_with(
-                    errors::REFUSED,
-                    format!("\"{}\" is not a regular file.", granted.name),
-                    json!({ "file": handle, "reason": "not_regular_file" }),
-                ));
-            }
             if !may_read(api, host, caller, path) {
                 return Err(err_with(
                     errors::NOT_GRANTED,
@@ -2264,51 +1984,7 @@ fn load_confined_trace_image(
                     }
                 }
             }
-            if meta.len() > MAX_TRACE_IMAGE_BYTES as u64 {
-                return Err(err_with(
-                    errors::REFUSED,
-                    format!("\"{}\" exceeds the 16 MiB image size limit.", granted.name),
-                    json!({ "file": handle, "reason": "too_large", "limit": MAX_TRACE_IMAGE_BYTES }),
-                ));
-            }
-            let file = File::open(path).map_err(|_| {
-                err_with(
-                    errors::NOT_FOUND,
-                    format!("\"{}\" cannot be opened.", granted.name),
-                    json!({ "file": handle }),
-                )
-            })?;
-            let opened_meta = file.metadata().map_err(|_| {
-                err_with(
-                    errors::REFUSED,
-                    format!("\"{}\" cannot be inspected.", granted.name),
-                    json!({ "file": handle, "reason": "unreadable" }),
-                )
-            })?;
-            if !opened_meta.file_type().is_file() {
-                return Err(err_with(
-                    errors::REFUSED,
-                    format!("\"{}\" is not a regular file.", granted.name),
-                    json!({ "file": handle, "reason": "not_regular_file" }),
-                ));
-            }
-            let mut bytes = Vec::new();
-            file.take(MAX_TRACE_IMAGE_BYTES as u64 + 1)
-                .read_to_end(&mut bytes)
-                .map_err(|_| {
-                    err_with(
-                        errors::REFUSED,
-                        format!("\"{}\" could not be read.", granted.name),
-                        json!({ "file": handle, "reason": "unreadable" }),
-                    )
-                })?;
-            if bytes.len() > MAX_TRACE_IMAGE_BYTES {
-                return Err(err_with(
-                    errors::REFUSED,
-                    format!("\"{}\" exceeds the 16 MiB image size limit.", granted.name),
-                    json!({ "file": handle, "reason": "too_large", "limit": MAX_TRACE_IMAGE_BYTES }),
-                ));
-            }
+            let bytes = read_trace_image(path, &granted.name, json!({ "file": handle }))?;
             Ok(ConfinedImage {
                 relative_path: granted.name,
                 bytes,
@@ -2363,197 +2039,82 @@ fn build_trace_node_graph(
     config: &ImageTraceConfig,
     channel_str: &str,
 ) -> NodeGraph {
+    let node = |id: &str, node_type: &str, fields: Value| GraphNode {
+        fields,
+        ..GraphNode::new(id, node_type)
+    };
+    let wire = |from: &str, from_port: &str, to: &str, to_port: &str| {
+        GraphWire::new(GraphEnd::new(from, from_port), GraphEnd::new(to, to_port))
+    };
     let mut nodes = vec![
-        GraphNode {
-            id: "for_each".to_owned(),
-            node_type: "units.for_each".to_owned(),
-            fields: json!({ "unit": "line" }),
-            at: None,
-            collapsed: false,
-            bypass: false,
-            shown: Vec::new(),
-        },
-        GraphNode {
-            id: "image".to_owned(),
-            node_type: "textures.image".to_owned(),
-            fields: json!({
+        node("for_each", "units.for_each", json!({ "unit": "line" })),
+        node(
+            "image",
+            "textures.image",
+            json!({
                 "file": file_field,
                 "scale": config.scale_percent,
                 "channel": channel_str,
                 "repeat": "none",
                 "space": "screen",
             }),
-            at: None,
-            collapsed: false,
-            bypass: false,
-            shown: Vec::new(),
-        },
+        ),
     ];
     let mut wires = Vec::new();
-    let tex_out = if config.invert {
-        nodes.push(GraphNode {
-            id: "adjust".to_owned(),
-            node_type: "textures.adjust".to_owned(),
-            fields: json!({ "low": 0.0, "high": 1.0, "invert": true }),
-            at: None,
-            collapsed: false,
-            bypass: false,
-            shown: Vec::new(),
-        });
-        wires.push(GraphWire::new(
-            GraphEnd {
-                node: "image".to_owned(),
-                port: "texture".to_owned(),
-            },
-            GraphEnd {
-                node: "adjust".to_owned(),
-                port: "texture".to_owned(),
-            },
+    let texture = if config.invert {
+        nodes.push(node(
+            "adjust",
+            "textures.adjust",
+            json!({ "low": 0.0, "high": 1.0, "invert": true }),
         ));
+        wires.push(wire("image", "texture", "adjust", "texture"));
         "adjust"
     } else {
         "image"
     };
-    let trace_mode_str = if config.blocky { "blocky" } else { "smooth" };
+    let trace_mode = if config.blocky { "blocky" } else { "smooth" };
 
-    match config.mode {
-        ImageTraceMode::Threshold(thr) => {
-            nodes.push(GraphNode {
-                id: "trace".to_owned(),
-                node_type: "drawings.trace".to_owned(),
-                fields: json!({
-                    "threshold": thr,
+    let (tracer, emitted_units) = match config.mode {
+        ImageTraceMode::Threshold(threshold) => {
+            nodes.push(node(
+                "trace",
+                "drawings.trace",
+                json!({
+                    "threshold": threshold,
                     "region": "frame",
                     "cell": config.cell,
                     "tolerance": config.tolerance,
-                    "mode": trace_mode_str,
+                    "mode": trace_mode,
                     "scale": config.drawing_scale,
                 }),
-                at: None,
-                collapsed: false,
-                bypass: false,
-                shown: Vec::new(),
-            });
-            nodes.push(GraphNode {
-                id: "emit".to_owned(),
-                node_type: "output.emit".to_owned(),
-                fields: json!({ "unit_text": "none" }),
-                at: None,
-                collapsed: false,
-                bypass: false,
-                shown: Vec::new(),
-            });
-            wires.push(GraphWire::new(
-                GraphEnd {
-                    node: "for_each".to_owned(),
-                    port: "units".to_owned(),
-                },
-                GraphEnd {
-                    node: "trace".to_owned(),
-                    port: "units".to_owned(),
-                },
             ));
-            wires.push(GraphWire::new(
-                GraphEnd {
-                    node: tex_out.to_owned(),
-                    port: "texture".to_owned(),
-                },
-                GraphEnd {
-                    node: "trace".to_owned(),
-                    port: "texture".to_owned(),
-                },
-            ));
-            wires.push(GraphWire::new(
-                GraphEnd {
-                    node: "for_each".to_owned(),
-                    port: "units".to_owned(),
-                },
-                GraphEnd {
-                    node: "emit".to_owned(),
-                    port: "units".to_owned(),
-                },
-            ));
-            wires.push(GraphWire::new(
-                GraphEnd {
-                    node: "trace".to_owned(),
-                    port: "drawing".to_owned(),
-                },
-                GraphEnd {
-                    node: "emit".to_owned(),
-                    port: "drawing".to_owned(),
-                },
-            ));
+            ("trace", "for_each")
         }
         ImageTraceMode::Levels { levels, banded } => {
-            nodes.push(GraphNode {
-                id: "levels".to_owned(),
-                node_type: "units.texture_levels".to_owned(),
-                fields: json!({
+            nodes.push(node(
+                "levels",
+                "units.texture_levels",
+                json!({
                     "levels": levels.clamp(2, 16),
                     "colours": ["#000000", "#FFFFFF"],
                     "region": "frame",
                     "cell": config.cell,
                     "tolerance": config.tolerance,
-                    "mode": trace_mode_str,
+                    "mode": trace_mode,
                     "layers": if banded { "banded" } else { "stacked" },
                     "scale": config.drawing_scale,
                 }),
-                at: None,
-                collapsed: false,
-                bypass: false,
-                shown: Vec::new(),
-            });
-            nodes.push(GraphNode {
-                id: "emit".to_owned(),
-                node_type: "output.emit".to_owned(),
-                fields: json!({ "unit_text": "none" }),
-                at: None,
-                collapsed: false,
-                bypass: false,
-                shown: Vec::new(),
-            });
-            wires.push(GraphWire::new(
-                GraphEnd {
-                    node: "for_each".to_owned(),
-                    port: "units".to_owned(),
-                },
-                GraphEnd {
-                    node: "levels".to_owned(),
-                    port: "units".to_owned(),
-                },
             ));
-            wires.push(GraphWire::new(
-                GraphEnd {
-                    node: tex_out.to_owned(),
-                    port: "texture".to_owned(),
-                },
-                GraphEnd {
-                    node: "levels".to_owned(),
-                    port: "texture".to_owned(),
-                },
-            ));
-            wires.push(GraphWire::new(
-                GraphEnd {
-                    node: "levels".to_owned(),
-                    port: "units".to_owned(),
-                },
-                GraphEnd {
-                    node: "emit".to_owned(),
-                    port: "units".to_owned(),
-                },
-            ));
-            wires.push(GraphWire::new(
-                GraphEnd {
-                    node: "levels".to_owned(),
-                    port: "drawing".to_owned(),
-                },
-                GraphEnd {
-                    node: "emit".to_owned(),
-                    port: "drawing".to_owned(),
-                },
-            ));
+            ("levels", "levels")
         }
-    }
+    };
+    nodes.push(node("emit", "output.emit", json!({ "unit_text": "none" })));
+    wires.extend([
+        wire("for_each", "units", tracer, "units"),
+        wire(texture, "texture", tracer, "texture"),
+        wire(emitted_units, "units", "emit", "units"),
+        wire(tracer, "drawing", "emit", "drawing"),
+    ]);
 
     laid_out_graph(NodeGraph {
         target: GraphTarget::Lines,
@@ -2583,11 +2144,11 @@ pub(crate) fn op_node_trace_image(
         .and_then(Value::as_str)
         .unwrap_or("luma");
     let channel = match channel_str {
-        "alpha" => ImageTraceChannel::Alpha,
-        "red" => ImageTraceChannel::Red,
-        "green" => ImageTraceChannel::Green,
-        "blue" => ImageTraceChannel::Blue,
-        _ => ImageTraceChannel::Luma,
+        "alpha" => ImageChannel::Alpha,
+        "red" => ImageChannel::Red,
+        "green" => ImageChannel::Green,
+        "blue" => ImageChannel::Blue,
+        _ => ImageChannel::Luma,
     };
     let mode_str = params
         .get("mode")
@@ -2596,10 +2157,7 @@ pub(crate) fn op_node_trace_image(
     let mode = match mode_str {
         "levels" => {
             let levels = params.get("levels").and_then(Value::as_u64).unwrap_or(4) as usize;
-            let banded = params
-                .get("banded")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
+            let banded = bool_param(params, "banded", false);
             ImageTraceMode::Levels { levels, banded }
         }
         _ => {
@@ -2617,14 +2175,8 @@ pub(crate) fn op_node_trace_image(
         .get("tolerance")
         .and_then(Value::as_f64)
         .unwrap_or(1.5);
-    let blocky = params
-        .get("blocky")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let invert = params
-        .get("invert")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let blocky = bool_param(params, "blocky", false);
+    let invert = bool_param(params, "invert", false);
     let drawing_scale = params
         .get("drawingScale")
         .and_then(Value::as_i64)
@@ -2662,10 +2214,7 @@ pub(crate) fn op_node_trace_image(
         .get("outputMode")
         .and_then(Value::as_str)
         .unwrap_or("drawing");
-    let dry_run = params
-        .get("dryRun")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let dry_run = bool_param(params, "dryRun", false);
 
     let (pos_x, pos_y) = if let Some(pos) = params.get("position") {
         let x = pos.get("x").and_then(Value::as_f64).unwrap_or(0.0);
@@ -2732,17 +2281,8 @@ pub(crate) fn op_node_trace_image(
         Some(check_writable(host, caller, params)?)
     };
 
-    let (expected_rev, is_hss, default_style, existing_graph_names) = if let Some(id) = doc_id {
-        let Some(docs) = host.documents.as_deref() else {
-            return fail(errors::UNAVAILABLE, "No documents are available.");
-        };
-        let Some(session) = docs.session(id) else {
-            return fail_with(
-                errors::NOT_FOUND,
-                format!("No open Document has id {}.", id.0),
-                json!({ "document": id.0 }),
-            );
-        };
+    let (expected_rev, is_hss, default_style, existing_graph_names) = if doc_id.is_some() {
+        let (_, session) = target(host, caller, params)?;
         let rev = session.revision();
         if let Some(given_rev) = params.get("revision").and_then(Value::as_u64)
             && given_rev != rev
@@ -2836,26 +2376,7 @@ pub(crate) fn op_node_trace_image(
             (added, session.revision(), before, previous)
         };
 
-        if let (Some(before_doc), Some(review), Some(docs)) = (
-            before,
-            host.review.as_deref_mut(),
-            host.documents.as_deref(),
-        ) && let Some(session) = docs.session(id)
-        {
-            review.record_document_edit(
-                id,
-                &caller.id,
-                &caller.label,
-                &step_name,
-                &before_doc,
-                previous,
-                session,
-            );
-        }
-        if let Some(docs) = host.documents.as_deref_mut() {
-            docs.committed(id);
-        }
-        api.document_changed(host, id);
+        finish_edit(api, host, caller, id, &step_name, before, previous);
 
         return Ok(json!({
             "document": id.0,
@@ -2994,26 +2515,7 @@ pub(crate) fn op_node_trace_image(
         }
     };
 
-    if let (Some(before_doc), Some(review), Some(docs)) = (
-        before,
-        host.review.as_deref_mut(),
-        host.documents.as_deref(),
-    ) && let Some(session) = docs.session(id)
-    {
-        review.record_document_edit(
-            id,
-            &caller.id,
-            &caller.label,
-            &step_name,
-            &before_doc,
-            previous,
-            session,
-        );
-    }
-    if let Some(docs) = host.documents.as_deref_mut() {
-        docs.committed(id);
-    }
-    api.document_changed(host, id);
+    finish_edit(api, host, caller, id, &step_name, before, previous);
 
     Ok(json!({
         "document": id.0,

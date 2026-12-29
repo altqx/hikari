@@ -98,7 +98,7 @@ pub(crate) fn note_opened_video(cx: &mut App) {
     crate::banners::changed(cx);
 }
 
-fn button(label: &str, command: &str, cx: &App) -> InlineBarAction {
+pub(super) fn button(label: &str, command: &str, cx: &App) -> InlineBarAction {
     InlineBarAction {
         icon_role: None,
         label: tr(cx, label).to_string(),
@@ -362,9 +362,7 @@ mod tests {
             fs::create_dir_all(project.join(".hikari")).unwrap();
             let file = project.join("ep04.hss");
             fs::write(&file, EPISODE).unwrap();
-            let args = json!({ "file": file });
-            CommandRegistry::dispatch_global("document.open_sync", &args, None, cx).unwrap();
-            let id = desk.workspace.read(cx).active_document().unwrap();
+            let id = desk.open_file(&file, cx);
             let video = desk.folder.join("raws/ep04.mkv");
             update_tab_media(id, cx, |media| {
                 media.set_video(video.to_string_lossy().into_owned());
@@ -408,9 +406,7 @@ mod tests {
             fs::create_dir_all(project.join(".hikari")).unwrap();
             let file = project.join("ep04.hss");
             fs::write(&file, EPISODE).unwrap();
-            let args = json!({ "file": file });
-            CommandRegistry::dispatch_global("document.open_sync", &args, None, cx).unwrap();
-            let id = desk.workspace.read(cx).active_document().unwrap();
+            let id = desk.open_file(&file, cx);
             let video = project.join("ep04.mkv");
             update_tab_media(id, cx, |media| {
                 let video = video.to_string_lossy().into_owned();

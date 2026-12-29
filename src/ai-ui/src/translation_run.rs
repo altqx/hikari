@@ -4,14 +4,14 @@ use gpui::{
 };
 use hikari_ai::inline_controller::{InlineAiController, InlineNotice, InlineProgress};
 use hikari_i18n::FluentArgs;
-use hikari_shell::controls::{Button, ToolButton};
+use hikari_shell::controls::{Button, ToolButton, tinted_icon};
 use hikari_shell::{
     I18nHandle, LocaleChanged, LogSeverity, active_theme, colour_to_rgba, log_line, show_panel,
 };
 use hikari_theme::ThemeMetrics;
 
 use crate::inline_ui::{InlineAiLayer, InlineRunState, format_inline_notice, open_ai_settings};
-use crate::widgets::{ICON_PX, icon};
+use crate::widgets::ICON_PX;
 use crate::{tr_cx, tr_fmt_cx};
 
 const SMALL_TEXT: f32 = 12.0;
@@ -146,7 +146,7 @@ impl TranslationRunView {
             .child(
                 div()
                     .mt(px(4.0))
-                    .child(icon(role, ICON_PX, ink, ink, window, cx)),
+                    .child(tinted_icon(role, ICON_PX, ink, ink, window, cx)),
             )
             .child(
                 div()

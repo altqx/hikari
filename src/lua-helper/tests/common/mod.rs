@@ -1,10 +1,15 @@
 #![allow(dead_code)]
 
 use hikari_ass::load_ass;
-use hikari_automation::{LuaScriptHost, RunOutcome, ScriptHostEvent, ServiceHandler};
+use hikari_automation::{
+    AegisubFrameTimes, LuaNodeHelperOptions, LuaScriptHost, MacroMediaPort, ProjectProperties,
+    RunOutcome, ScriptHostEvent, ScriptHostState, ServiceHandler, VideoFrame, VideoSize,
+};
 use hikari_document::{DocumentSession, Selection};
-use hikari_lua_protocol::MacroSnapshot;
+use hikari_lua_protocol::{DialogValue, DialogValueType, MacroSnapshot, dialog_value_type};
+use hikari_os_hooks::lua_node_sandbox;
 use hikari_subtitle::{Document, LineId};
+use serde_json::Value as JsonValue;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -89,6 +94,107 @@ impl Drop for TempDir {
     }
 }
 
+pub fn disable_depctrl_updater(automation: &Path) {
+    let config_dir = automation.join("config");
+    std::fs::create_dir_all(&config_dir).expect("create config dir");
+    std::fs::write(
+        config_dir.join("l0.DependencyControl.json"),
+        r#"{"config":{"updaterEnabled":false}}"#,
+    )
+    .expect("write depctrl config");
+}
+
+pub fn make_automation_dir(root: &Path) -> PathBuf {
+    let automation = root.join("Automation");
+    for sub in ["log", "autosave", "temp"] {
+        std::fs::create_dir_all(automation.join(sub)).expect("create automation subdir");
+    }
+    disable_depctrl_updater(&automation);
+    automation
+}
+
+pub const ONLY_THE_NODE_ENVIRONMENT: &str = "io == nil and os == nil and require == nil and load == nil and loadstring == nil and \
+     dofile == nil and loadfile == nil and debug == nil and ffi == nil and jit == nil and aegisub == nil and \
+     getfenv == nil and setfenv == nil and collectgarbage == nil and package == nil and coroutine == nil and \
+     math.random == nil and math.randomseed == nil and string.dump == nil and getmetatable('') == false and \
+     leftover == nil and string.upper ~= nil and _G.i == i and bit.band(6, 3) == 2 and table.concat({'a', 'b'}) == 'ab' and \
+     ('x'):rep(2) == 'xx' and math.floor(2.5) == 2 and type(pairs) == 'function'";
+
+pub fn node_helper_options() -> LuaNodeHelperOptions {
+    let helper = helper_path();
+    let sandbox = lua_node_sandbox(&helper);
+    LuaNodeHelperOptions::new(helper, sandbox)
+}
+
+pub struct FixtureVideo {
+    pub starts: Vec<i64>,
+    keyframes: Vec<i64>,
+    frame_shown: i64,
+}
+
+impl FixtureVideo {
+    pub fn new(keyframes: Vec<i64>, frame_shown: i64) -> Self {
+        Self {
+            starts: (0..2398).map(|i| i * 1001 / 24).collect(),
+            keyframes,
+            frame_shown,
+        }
+    }
+}
+
+impl MacroMediaPort for FixtureVideo {
+    fn frame_times(&self) -> Option<AegisubFrameTimes> {
+        AegisubFrameTimes::from_frame_starts(self.starts.clone())
+    }
+
+    fn video_size(&self) -> Option<VideoSize> {
+        Some(VideoSize {
+            width: 1920,
+            height: 1080,
+            ar_x: 16,
+            ar_y: 9,
+        })
+    }
+
+    fn keyframes(&self) -> Option<Vec<i64>> {
+        Some(self.keyframes.clone())
+    }
+
+    fn frame(
+        &mut self,
+        _frame: i64,
+        _with_subtitles: bool,
+        reply: Box<dyn FnOnce(Option<VideoFrame>)>,
+    ) {
+        reply(None);
+    }
+
+    fn audio_selection(&self) -> Option<(i64, i64)> {
+        None
+    }
+
+    fn project(&self) -> Option<ProjectProperties> {
+        Some(ProjectProperties {
+            video_frame_shown: self.frame_shown,
+            ..ProjectProperties::default()
+        })
+    }
+
+    fn file_name(&self) -> Option<String> {
+        None
+    }
+}
+
+pub fn dialog_value(kind: &str, value: &JsonValue) -> Option<DialogValue> {
+    match dialog_value_type(kind) {
+        DialogValueType::Text => Some(DialogValue::Text(value.as_str().unwrap_or("").to_owned())),
+        DialogValueType::Integer => Some(DialogValue::Integer(value.as_i64().unwrap_or(0) as i32)),
+        DialogValueType::Number => Some(DialogValue::Number(value.as_f64().unwrap_or(0.0))),
+        DialogValueType::Boolean => Some(DialogValue::Boolean(value.as_bool().unwrap_or(false))),
+        DialogValueType::None => None,
+    }
+}
+
 #[derive(Default)]
 pub struct RunRecord {
     pub outcome: Option<RunOutcome>,
@@ -98,6 +204,27 @@ pub struct RunRecord {
     pub progress: Vec<f64>,
     pub withdrawn: usize,
     pub unavailable: Option<String>,
+}
+
+pub fn record_events(host: &LuaScriptHost) -> Arc<Mutex<RunRecord>> {
+    let rec = Arc::new(Mutex::new(RunRecord::default()));
+    let rec_cb = Arc::clone(&rec);
+    host.set_listener(Arc::new(move |ev| {
+        let mut r = rec_cb.lock().unwrap_or_else(|e| e.into_inner());
+        match ev {
+            ScriptHostEvent::Logged { text, .. } => r.log.push(text),
+            ScriptHostEvent::Task(t) => r.tasks.push(t),
+            ScriptHostEvent::Progress(p) => r.progress.push(p),
+            ScriptHostEvent::DialogWithdrawn => r.withdrawn += 1,
+            ScriptHostEvent::Unavailable(reason) => r.unavailable = Some(reason),
+            ScriptHostEvent::Finished { outcome, message } => {
+                r.outcome = Some(outcome);
+                r.message = message;
+            }
+            _ => {}
+        }
+    }));
+    rec
 }
 
 pub struct Harness {
@@ -116,29 +243,34 @@ impl Harness {
         include: String,
         compile_cache: String,
     ) -> Self {
+        Self::load_with_env(script, services, include, compile_cache, Vec::new())
+    }
+
+    pub fn load_with_env(
+        script: impl Into<String>,
+        services: Option<ServiceHandler>,
+        include: String,
+        compile_cache: String,
+        extra_env: Vec<(String, String)>,
+    ) -> Self {
         let host = LuaScriptHost::new(helper_path(), script, include, 3);
         host.set_service_handler(services);
         host.set_compile_cache(compile_cache);
-        let rec = Arc::new(Mutex::new(RunRecord::default()));
-        let rec_cb = Arc::clone(&rec);
-        host.set_listener(Arc::new(move |ev| {
-            let mut r = rec_cb.lock().unwrap_or_else(|e| e.into_inner());
-            match ev {
-                ScriptHostEvent::Logged { text, .. } => r.log.push(text),
-                ScriptHostEvent::Task(t) => r.tasks.push(t),
-                ScriptHostEvent::Progress(p) => r.progress.push(p),
-                ScriptHostEvent::DialogWithdrawn => r.withdrawn += 1,
-                ScriptHostEvent::Unavailable(reason) => r.unavailable = Some(reason),
-                ScriptHostEvent::Finished { outcome, message } => {
-                    r.outcome = Some(outcome);
-                    r.message = message;
-                }
-                _ => {}
-            }
-        }));
+        host.set_extra_env(extra_env);
+        let rec = record_events(&host);
         host.load();
-        let _ = host.wait_loaded(Duration::from_secs(10));
+        let _ = host.wait_loaded(Duration::from_secs(30));
         Self { host, rec }
+    }
+
+    #[track_caller]
+    pub fn assert_ready(&self) {
+        assert_eq!(
+            self.host.state(),
+            ScriptHostState::Ready,
+            "{}",
+            self.host.last_error()
+        );
     }
 
     pub fn macro_idx(&self, name: &str) -> i32 {

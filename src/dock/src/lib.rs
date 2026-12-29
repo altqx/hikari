@@ -69,7 +69,7 @@ pub use panel::{
 };
 pub use panel_drag::{FrontWindowFinder, set_front_window_finder, window_under};
 pub use place::PanelPlace;
-pub use room::{PanelRoom, Reach, shown_sizes};
+pub use room::{PanelRoom, Reach, node_rect, resized_slot, shown_sizes};
 pub use sidebars::{
     BOTH_SIDEBARS_THRESHOLD, MIDDLE_MIN_WIDTH, SIDEBAR_DEFAULT_WIDTH, SIDEBAR_ICON_GAP,
     SIDEBAR_ICON_SIZE, SIDEBAR_MIN_WIDTH, SIDEBAR_STRIP_HEIGHT, SIDEBAR_STRIP_MARGIN,
@@ -77,7 +77,9 @@ pub use sidebars::{
     SideBarStripLayout, both_side_bars_fit, compute_sidebar_strip_layout,
 };
 pub use tooltip::set_dock_tooltip;
-pub use workspace::{CenterOverlay, DockWorkspace, DockWorkspaceEvent, layout_least};
+pub use workspace::{
+    CenterOverlay, DockWorkspace, DockWorkspaceEvent, layout_least, middle_bounds,
+};
 
 /// Initializes `gpui-component` docking infrastructure and the global panel registry.
 pub fn init(cx: &mut App) {

@@ -1,6 +1,8 @@
 use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
+
+use hikari_peak_pyramid::path_hash;
 
 use crate::display_audio::{
     AudioStore, DisplayAudio, cached_audio_store, disk_audio_store, ram_audio_store,
@@ -55,24 +57,8 @@ fn base_name(path: &str) -> String {
 }
 
 fn folder_hash(path: &str) -> String {
-    let slash = path.rfind(['/', '\\']);
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    if let Some(end) = slash {
-        for &b in &path.as_bytes()[..end] {
-            let norm = if b == b'\\' { b'/' } else { b };
-            hash ^= u64::from(norm);
-            hash = hash.wrapping_mul(0x0100_0000_01b3);
-        }
-    }
-    format!("{hash:016x}")
-}
-
-fn characters_before(text: &str, byte_at: usize) -> usize {
-    text.as_bytes()
-        .iter()
-        .take(byte_at.min(text.len()))
-        .filter(|&&b| (b & 0xC0) != 0x80)
-        .count()
+    let folder = path.rfind(['/', '\\']).map_or("", |end| &path[..end]);
+    format!("{:016x}", path_hash(folder))
 }
 
 pub fn legacy_audio_track_choice(tracks: &[AudioTrack], accepted: &[String]) -> AudioTrackChoice {
@@ -101,7 +87,7 @@ pub fn legacy_audio_track_choice(tracks: &[AudioTrack], accepted: &[String]) -> 
             if let (Some(start_b), Some(end_b)) = (language.rfind('['), language.rfind(']'))
                 && end_b > start_b
             {
-                if name.is_empty() && characters_before(&language, start_b) > 1 {
+                if name.is_empty() && language[..start_b].chars().count() > 1 {
                     name = language[..start_b].to_owned();
                 }
                 language = language[start_b + 1..end_b].to_owned();
@@ -337,25 +323,19 @@ impl AudioBox {
     }
 
     pub fn set_observer(&self, observer: Option<ObserverFn>) {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .observer = observer;
+        lock(&self.inner).observer = observer;
     }
 
     pub fn set_log(&self, log: Option<LogFn>) {
-        self.inner.lock().unwrap_or_else(|e| e.into_inner()).log = log;
+        lock(&self.inner).log = log;
     }
 
     pub fn set_chooser(&self, chooser: Option<ChooserFn>) {
-        self.inner.lock().unwrap_or_else(|e| e.into_inner()).chooser = chooser;
+        lock(&self.inner).chooser = chooser;
     }
 
     pub fn set_settings(&self, settings: Option<SettingsFn>) {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .settings = settings;
+        lock(&self.inner).settings = settings;
     }
 
     pub fn open(&self, path: &str) {
@@ -366,7 +346,7 @@ impl AudioBox {
     pub fn open_with_index(&self, path: &str, index_of_track: Option<(i32, String)>) {
         self.close();
         let (request, observer) = {
-            let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut s = lock(&self.inner);
             s.request += 1;
             let request = s.request;
             s.path = path.to_owned();
@@ -405,7 +385,7 @@ impl AudioBox {
     ) {
         self.close();
         let (request, observer) = {
-            let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut s = lock(&self.inner);
             s.request += 1;
             let request = s.request;
             s.path = path.to_owned();
@@ -427,7 +407,7 @@ impl AudioBox {
 
     pub fn close(&self) {
         let (was_open, need_cancel, port, observer) = {
-            let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut s = lock(&self.inner);
             let was_open = s.state != AudioBoxState::Closed;
             let need_cancel = matches!(s.state, AudioBoxState::Opening | AudioBoxState::Loading);
             if need_cancel {
@@ -464,67 +444,50 @@ impl AudioBox {
     }
 
     pub fn state(&self) -> AudioBoxState {
-        self.inner.lock().unwrap_or_else(|e| e.into_inner()).state
+        lock(&self.inner).state
     }
 
     pub fn declined(&self) -> bool {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .declined
+        lock(&self.inner).declined
     }
 
     pub fn error(&self) -> Option<SourceError> {
-        self.inner.lock().unwrap_or_else(|e| e.into_inner()).error
+        lock(&self.inner).error
     }
 
     pub fn indexing(&self) -> (i64, i64) {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .indexing
+        lock(&self.inner).indexing
     }
 
     pub fn progress(&self) -> f32 {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .progress
+        lock(&self.inner).progress
     }
 
     pub fn audio(&self) -> Option<Arc<DisplayAudio>> {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .audio
-            .clone()
+        lock(&self.inner).audio.clone()
     }
 
     pub fn track(&self) -> i32 {
-        self.inner.lock().unwrap_or_else(|e| e.into_inner()).track
+        lock(&self.inner).track
     }
 
     pub fn delay_frames(&self) -> i64 {
-        self.inner.lock().unwrap_or_else(|e| e.into_inner()).delay
+        lock(&self.inner).delay
     }
 
     pub fn cache_file(&self) -> PathBuf {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .cache_file
-            .clone()
+        lock(&self.inner).cache_file.clone()
     }
 
     pub fn cache_reused(&self) -> bool {
-        self.inner.lock().unwrap_or_else(|e| e.into_inner()).reused
+        lock(&self.inner).reused
     }
 }
 
 impl Drop for AudioBox {
     fn drop(&mut self) {
         let (need_cancel, port) = {
-            let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let s = lock(&self.inner);
             (
                 matches!(s.state, AudioBoxState::Opening | AudioBoxState::Loading),
                 Arc::clone(&s.port),
@@ -536,26 +499,26 @@ impl Drop for AudioBox {
     }
 }
 
+fn lock(inner: &Mutex<Inner>) -> MutexGuard<'_, Inner> {
+    inner.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn is_current(inner: &Arc<Mutex<Inner>>, alive: &Weak<()>, request: u64) -> bool {
     if alive.upgrade().is_none() {
         return false;
     }
-    inner.lock().unwrap_or_else(|e| e.into_inner()).request == request
+    lock(inner).request == request
 }
 
 fn notify(inner: &Arc<Mutex<Inner>>) {
-    let obs = inner
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .observer
-        .clone();
+    let obs = lock(inner).observer.clone();
     if let Some(obs) = obs {
         obs();
     }
 }
 
 fn log_msg(inner: &Arc<Mutex<Inner>>, message: &str, level: LogLevel) {
-    let log = inner.lock().unwrap_or_else(|e| e.into_inner()).log.clone();
+    let log = lock(inner).log.clone();
     if let Some(log) = log {
         log(message, level);
     }
@@ -563,7 +526,7 @@ fn log_msg(inner: &Arc<Mutex<Inner>>, message: &str, level: LogLevel) {
 
 fn fail(inner: &Arc<Mutex<Inner>>, error: SourceError) {
     {
-        let mut s = inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut s = lock(inner);
         s.request += 1;
         s.state = AudioBoxState::Closed;
         s.audio = None;
@@ -579,7 +542,7 @@ fn fail(inner: &Arc<Mutex<Inner>>, error: SourceError) {
 
 fn start_probe(inner: &Arc<Mutex<Inner>>, alive: &Weak<()>, request: u64) {
     let (port, path) = {
-        let mut s = inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut s = lock(inner);
         s.state = AudioBoxState::Opening;
         s.indexing = (0, 0);
         s.progress = 0.0;
@@ -605,11 +568,7 @@ fn start_probe(inner: &Arc<Mutex<Inner>>, alive: &Weak<()>, request: u64) {
                             );
                         }
                         AudioStage::Host => {
-                            let p = inner_cb
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner())
-                                .path
-                                .clone();
+                            let p = lock(&inner_cb).path.clone();
                             log_msg(
                                 &inner_cb,
                                 &format!("Cannot open audio {p}"),
@@ -632,7 +591,7 @@ fn choose(inner: &Arc<Mutex<Inner>>, alive: &Weak<()>, request: u64, probe: Medi
         return;
     }
     let (settings_fn, chooser) = {
-        let s = inner.lock().unwrap_or_else(|e| e.into_inner());
+        let s = lock(inner);
         (s.settings.clone(), s.chooser.clone())
     };
     let accepted = settings_fn.map_or_else(Vec::new, |f| f().accepted_streams);
@@ -655,12 +614,12 @@ fn choose(inner: &Arc<Mutex<Inner>>, alive: &Weak<()>, request: u64, probe: Medi
                 return;
             }
             let Some(row) = row else {
-                inner_cb.lock().unwrap_or_else(|e| e.into_inner()).declined = true;
+                lock(&inner_cb).declined = true;
                 fail(&inner_cb, SourceError::Cancelled);
                 return;
             };
             if row < 0 || (row as usize) >= tracks.len() {
-                inner_cb.lock().unwrap_or_else(|e| e.into_inner()).declined = true;
+                lock(&inner_cb).declined = true;
                 fail(&inner_cb, SourceError::Cancelled);
                 return;
             }
@@ -671,7 +630,7 @@ fn choose(inner: &Arc<Mutex<Inner>>, alive: &Weak<()>, request: u64, probe: Medi
 
 fn open_track(inner: &Arc<Mutex<Inner>>, alive: &Weak<()>, request: u64, track: i32) {
     let (port, path, index) = {
-        let mut s = inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut s = lock(inner);
         s.track = track;
         let settings = s
             .settings
@@ -697,7 +656,7 @@ fn open_track(inner: &Arc<Mutex<Inner>>, alive: &Weak<()>, request: u64, track: 
             return;
         }
         let moved = {
-            let mut s = inner_prog.lock().unwrap_or_else(|e| e.into_inner());
+            let mut s = lock(&inner_prog);
             let moved =
                 progress_permille(s.indexing.0, s.indexing.1) != progress_permille(indexed, total);
             s.indexing = (indexed, total);
@@ -754,11 +713,7 @@ fn open_track(inner: &Arc<Mutex<Inner>>, alive: &Weak<()>, request: u64, track: 
                                 | SourceError::Busy
                                 | SourceError::BackendFailure
                         ) {
-                            let p = inner_done
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner())
-                                .path
-                                .clone();
+                            let p = lock(&inner_done).path.clone();
                             log_msg(
                                 &inner_done,
                                 &format!("Cannot open audio {p}"),
@@ -770,10 +725,7 @@ fn open_track(inner: &Arc<Mutex<Inner>>, alive: &Weak<()>, request: u64, track: 
                 fail(&inner_done, f.error);
             }
             Ok(opened) => {
-                let video_new_index = inner_done
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .video_new_index;
+                let video_new_index = lock(&inner_done).video_new_index;
                 handle_opened(
                     &inner_done,
                     &alive_done,
@@ -809,14 +761,14 @@ fn handle_opened(
         || info.channels > 2
         || info.sample_rate <= 0
     {
-        let p = inner.lock().unwrap_or_else(|e| e.into_inner()).path.clone();
+        let p = lock(inner).path.clone();
         log_msg(inner, &format!("Cannot open audio {p}"), LogLevel::Shown);
         fail(inner, SourceError::BackendFailure);
         return;
     }
 
     let (settings, path, track) = {
-        let s = inner.lock().unwrap_or_else(|e| e.into_inner());
+        let s = lock(inner);
         let settings = s
             .settings
             .as_ref()
@@ -887,7 +839,7 @@ fn handle_opened(
         ((sample_count * 2 * i64::from(info.channels)) / AudioBox::RAM_BLOCK_BYTES) as i32 + 1;
 
     {
-        let mut s = inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut s = lock(inner);
         s.channels = info.channels;
         s.delay = delay;
         s.ram = ram;
@@ -926,11 +878,7 @@ fn handle_opened(
 
 fn scan_next(inner: &Arc<Mutex<Inner>>, alive: &Weak<()>, request: u64) {
     while is_current(inner, alive, request) {
-        let audio = inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .audio
-            .clone();
+        let audio = lock(inner).audio.clone();
         let Some(audio) = audio else {
             return;
         };
@@ -943,7 +891,7 @@ fn scan_next(inner: &Arc<Mutex<Inner>>, alive: &Weak<()>, request: u64) {
 
 fn mark_ready(inner: &Arc<Mutex<Inner>>) {
     {
-        let mut s = inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut s = lock(inner);
         if let Some(audio) = &s.audio {
             audio.finish();
         }
@@ -956,7 +904,7 @@ fn mark_ready(inner: &Arc<Mutex<Inner>>) {
 fn read_next(inner: &Arc<Mutex<Inner>>, alive: &Weak<()>, request: u64) {
     loop {
         let action = {
-            let mut s = inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut s = lock(inner);
             if s.ram {
                 if s.block >= s.blocks {
                     None
@@ -1022,7 +970,7 @@ fn read_next(inner: &Arc<Mutex<Inner>>, alive: &Weak<()>, request: u64) {
 
 fn read_source(inner: &Arc<Mutex<Inner>>, alive: &Weak<()>, request: u64, start: i64, count: i64) {
     let (port, read) = {
-        let s = inner.lock().unwrap_or_else(|e| e.into_inner());
+        let s = lock(inner);
         let decode = (s.decode_end - start).clamp(0, count);
         (
             Arc::clone(&s.port),
@@ -1043,7 +991,7 @@ fn read_source(inner: &Arc<Mutex<Inner>>, alive: &Weak<()>, request: u64, start:
                 return;
             }
             let (channels, audio, ram, path, cache_file) = {
-                let s = inner_cb.lock().unwrap_or_else(|e| e.into_inner());
+                let s = lock(&inner_cb);
                 (
                     s.channels,
                     s.audio.clone(),
@@ -1109,7 +1057,7 @@ fn read_source(inner: &Arc<Mutex<Inner>>, alive: &Weak<()>, request: u64, start:
                 return;
             }
             {
-                let mut s = inner_cb.lock().unwrap_or_else(|e| e.into_inner());
+                let mut s = lock(&inner_cb);
                 s.source_frame += count;
                 if s.ram {
                     s.written += count;

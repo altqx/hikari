@@ -1,3 +1,5 @@
+use hikari_settings::{OptionsControl, find_options_binding};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct NumberSpec {
     pub min: i64,
@@ -10,225 +12,6 @@ pub(crate) enum ChoiceLabel {
     Ftl(&'static str),
     Literal(&'static str),
 }
-
-const NUMBERS: &[(&str, NumberSpec)] = &[
-    (
-        "program.tabTextMaxChars",
-        NumberSpec {
-            min: 20,
-            max: 150,
-            unit: Some(ChoiceLabel::Ftl("options-characters")),
-        },
-    ),
-    (
-        "textEditor.fontSize",
-        NumberSpec {
-            min: 0,
-            max: 72,
-            unit: Some(ChoiceLabel::Ftl("options-pt")),
-        },
-    ),
-    (
-        "autosave.maxFiles",
-        NumberSpec {
-            min: 2,
-            max: 1000000,
-            unit: None,
-        },
-    ),
-    (
-        "autosave.intervalSeconds",
-        NumberSpec {
-            min: 5,
-            max: 3600,
-            unit: Some(ChoiceLabel::Ftl("options-seconds")),
-        },
-    ),
-    (
-        "autosave.savedCopies",
-        NumberSpec {
-            min: 0,
-            max: 100,
-            unit: None,
-        },
-    ),
-    (
-        "grid.cpsWarning",
-        NumberSpec {
-            min: 1,
-            max: 100,
-            unit: Some(ChoiceLabel::Ftl("options-cps")),
-        },
-    ),
-    (
-        "grid.cpsError",
-        NumberSpec {
-            min: 1,
-            max: 100,
-            unit: Some(ChoiceLabel::Ftl("options-cps")),
-        },
-    ),
-    (
-        "grid.lineLength",
-        NumberSpec {
-            min: 1,
-            max: 1000,
-            unit: None,
-        },
-    ),
-    (
-        "grid.maxLines",
-        NumberSpec {
-            min: 1,
-            max: 20,
-            unit: None,
-        },
-    ),
-    (
-        "grid.insertStartOffset",
-        NumberSpec {
-            min: -100000,
-            max: 100000,
-            unit: Some(ChoiceLabel::Ftl("options-ms")),
-        },
-    ),
-    (
-        "grid.insertEndOffset",
-        NumberSpec {
-            min: -100000,
-            max: 100000,
-            unit: Some(ChoiceLabel::Ftl("options-ms")),
-        },
-    ),
-    (
-        "video.handleSize",
-        NumberSpec {
-            min: 50,
-            max: 400,
-            unit: Some(ChoiceLabel::Literal("%")),
-        },
-    ),
-    (
-        "video.vectorClipSmoothing",
-        NumberSpec {
-            min: 0,
-            max: 100,
-            unit: None,
-        },
-    ),
-    (
-        "video.drawingSmoothing",
-        NumberSpec {
-            min: 0,
-            max: 100,
-            unit: None,
-        },
-    ),
-    (
-        "audio.delay",
-        NumberSpec {
-            min: -50000000,
-            max: 50000000,
-            unit: Some(ChoiceLabel::Ftl("options-ms")),
-        },
-    ),
-    (
-        "audio.markPlayTime",
-        NumberSpec {
-            min: 400,
-            max: 5000,
-            unit: Some(ChoiceLabel::Ftl("options-ms")),
-        },
-    ),
-    (
-        "audio.leadInValue",
-        NumberSpec {
-            min: 0,
-            max: 10000,
-            unit: Some(ChoiceLabel::Ftl("options-ms")),
-        },
-    ),
-    (
-        "audio.leadOutValue",
-        NumberSpec {
-            min: 0,
-            max: 10000,
-            unit: Some(ChoiceLabel::Ftl("options-ms")),
-        },
-    ),
-    (
-        "audio.defaultDuration",
-        NumberSpec {
-            min: 100,
-            max: 60000,
-            unit: Some(ChoiceLabel::Ftl("options-ms")),
-        },
-    ),
-    (
-        "audio.lineBoundariesThickness",
-        NumberSpec {
-            min: 1,
-            max: 5,
-            unit: None,
-        },
-    ),
-    (
-        "audio.karaokeKfThreshold",
-        NumberSpec {
-            min: 10,
-            max: 10000,
-            unit: Some(ChoiceLabel::Ftl("options-cs")),
-        },
-    ),
-    (
-        "audio.cacheFilesLimit",
-        NumberSpec {
-            min: 0,
-            max: 10000,
-            unit: Some(ChoiceLabel::Ftl("options-files-3835c767")),
-        },
-    ),
-    (
-        "convert.timePerCharacter",
-        NumberSpec {
-            min: 30,
-            max: 1000,
-            unit: Some(ChoiceLabel::Ftl("options-ms")),
-        },
-    ),
-    (
-        "mux.jobsAtOnce",
-        NumberSpec {
-            min: 1,
-            max: 4,
-            unit: None,
-        },
-    ),
-    (
-        "convert.resolutionWidth",
-        NumberSpec {
-            min: 1,
-            max: 3000,
-            unit: None,
-        },
-    ),
-    (
-        "convert.resolutionHeight",
-        NumberSpec {
-            min: 1,
-            max: 3000,
-            unit: None,
-        },
-    ),
-    (
-        "automation.traceLevel",
-        NumberSpec {
-            min: 0,
-            max: 5,
-            unit: None,
-        },
-    ),
-];
 
 const WHEEL_ACTIONS: &[ChoiceLabel] = &[
     ChoiceLabel::Ftl("options-zooms-the-video"),
@@ -399,11 +182,34 @@ const CHOICES: &[(&str, &[ChoiceLabel])] = &[
     ),
 ];
 
+fn number_unit(setting: &str) -> Option<ChoiceLabel> {
+    Some(ChoiceLabel::Ftl(match setting {
+        "program.tabTextMaxChars" => "options-characters",
+        "textEditor.fontSize" => "options-pt",
+        "autosave.intervalSeconds" => "options-seconds",
+        "grid.cpsWarning" | "grid.cpsError" => "options-cps",
+        "grid.insertStartOffset"
+        | "grid.insertEndOffset"
+        | "audio.delay"
+        | "audio.markPlayTime"
+        | "audio.leadInValue"
+        | "audio.leadOutValue"
+        | "audio.defaultDuration"
+        | "convert.timePerCharacter" => "options-ms",
+        "audio.karaokeKfThreshold" => "options-cs",
+        "audio.cacheFilesLimit" => "options-files-3835c767",
+        "video.handleSize" => return Some(ChoiceLabel::Literal("%")),
+        _ => return None,
+    }))
+}
+
 pub(crate) fn number_spec(setting: &str) -> Option<NumberSpec> {
-    NUMBERS
-        .iter()
-        .find(|(id, _)| *id == setting)
-        .map(|(_, spec)| *spec)
+    let binding = find_options_binding(setting).filter(|b| b.control == OptionsControl::Number)?;
+    Some(NumberSpec {
+        min: binding.min,
+        max: binding.max,
+        unit: number_unit(setting),
+    })
 }
 
 pub(crate) fn choice_labels(setting: &str) -> Option<&'static [ChoiceLabel]> {
@@ -415,9 +221,7 @@ pub(crate) fn choice_labels(setting: &str) -> Option<&'static [ChoiceLabel]> {
 
 #[cfg(test)]
 mod tests {
-    use hikari_settings::find_options_binding;
-
-    use super::CHOICES;
+    use super::{CHOICES, find_options_binding};
 
     #[test]
     fn every_value_a_choice_allows_can_be_picked() {

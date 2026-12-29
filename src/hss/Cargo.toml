@@ -16,6 +16,7 @@ libhss.workspace = true
 
 [dev-dependencies]
 hikari-ass.workspace = true
+hikari-perf.workspace = true
 
 [[bench]]
 name = "hss_perf"

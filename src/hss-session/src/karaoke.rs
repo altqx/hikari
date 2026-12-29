@@ -1,6 +1,7 @@
 use crate::bake::generators;
 use crate::binding::HssBinding;
 use crate::change_follow::{Counted, follow_source};
+use crate::follow::sources_of;
 use crate::line_kinds::LineKind;
 use crate::project::{KANJI_SKIP_KEY, KaraokePart, Origin, OriginKind, karaoke_lines};
 use crate::reconcile::{StyleNames, same_locked_line, text};
@@ -513,11 +514,9 @@ impl HssBinding {
 
     fn is_named(&self, id: &HssId) -> bool {
         self.hss.blocks.iter().any(|block| match block {
-            HssBlock::Effect(effect) => effect.sources.contains(id),
-            HssBlock::Motion(motion) => motion.sources.contains(id),
             HssBlock::Change(change) => change.source == *id,
             HssBlock::Graph(graph) => graph.body.iter().any(|line| line.contains(id.as_str())),
-            _ => false,
+            _ => sources_of(block).contains(id),
         })
     }
 

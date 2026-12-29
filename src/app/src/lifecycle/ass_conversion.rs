@@ -7,7 +7,7 @@ use hikari_seams::Timecodes;
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     CommandError, DocumentSessionEntity, LogNoticeRequest, LogSeverity, SettingsHandle,
-    WorkspaceHandle, document_settings_window, media_session_in, post_notice,
+    WorkspaceHandle, document_settings_window, media_session_in,
 };
 use hikari_subtitle::{LineId, SubtitleFormat};
 use hikari_tools::conversion::convert_document_with_collate_from_hub;
@@ -16,7 +16,7 @@ use hikari_tools::style_manager::StyleCatalogs;
 use super::dialog_window::{tr, tr_args, tr_count};
 use super::message_box::{DefaultButton, Message, Severity, ask};
 use super::saving::{Then, tab_title};
-use crate::document_commands::{SaveFailure, refused, window_of};
+use crate::document_commands::{SaveFailure, post_document_notice, refused};
 
 pub(super) fn own_extension(format: SubtitleFormat) -> &'static str {
     match format {
@@ -209,9 +209,8 @@ pub(crate) fn convert_for_save(
     let title = tr(cx, "documents-save-as-ass");
     let Some(result) = converted(id, entity.read(cx).document(), cx) else {
         let text = tr(cx, "documents-the-frame-rate-in-settings");
-        let mut notice = LogNoticeRequest::new(LogSeverity::Error, title, text.clone());
-        notice.window = window_of(id, cx);
-        post_notice(cx, notice);
+        let notice = LogNoticeRequest::new(LogSeverity::Error, title, text.clone());
+        post_document_notice(id, notice, cx);
         return Err(SaveFailure::NotConverted(CommandError::Execution(
             text.to_string(),
         )));
@@ -251,9 +250,8 @@ pub(crate) fn convert_for_save(
     })?;
     let changes = changes(id, &report, cx);
     if !changes.is_empty() {
-        let mut notice = LogNoticeRequest::new(LogSeverity::Info, title, changes.join(" "));
-        notice.window = window_of(id, cx);
-        post_notice(cx, notice);
+        let notice = LogNoticeRequest::new(LogSeverity::Info, title, changes.join(" "));
+        post_document_notice(id, notice, cx);
     }
     Ok(())
 }

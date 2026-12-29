@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+pub mod percent;
+
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 const ENC_PAIR: [u16; 4096] = {
@@ -129,6 +131,13 @@ pub fn encode(bytes: &[u8]) -> String {
     let mut out = vec![0u8; encoded_len(bytes.len())];
     encode_into(bytes, &mut out);
     String::from_utf8(out).expect("base64 alphabet is ASCII")
+}
+
+pub fn encode_url_no_pad(bytes: &[u8]) -> String {
+    encode(bytes)
+        .trim_end_matches('=')
+        .replace('+', "-")
+        .replace('/', "_")
 }
 
 fn decode_full_blocks(head: &[u8], out: &mut [u8]) -> Option<usize> {

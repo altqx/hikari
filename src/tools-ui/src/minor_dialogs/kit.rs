@@ -11,30 +11,21 @@ use gpui_component::input::InputState;
 use hikari_settings::WindowId;
 use hikari_shell::controls::{
     Button, CheckBox, ComboBox, EditableComboBox, FieldError, ScrollBar, Segment, SegmentedButtons,
-    SpinBox, TextField,
+    SpinBox, TextField, tinted_icon,
 };
+pub(crate) use hikari_shell::tr;
 use hikari_shell::{
     AdmitClose, DialogContent, DialogWindowHandle, DialogWindowSpec, LocaleDirectionExt as _,
     Modality, active_theme, colour_to_rgba, open_dialog_window, program_direction, shell_window_of,
 };
-use hikari_theme::{Colour, IconBridge, Roles, TypeRole, UiFont, UiFontStyled as _};
-
-use crate::with_app_i18n;
+use hikari_theme::{Colour, Roles, TypeRole, UiFont, UiFontStyled as _};
 
 pub(crate) const BODY_MARGIN: f32 = 24.0;
 pub(crate) const BODY_SPACING: f32 = 12.0;
 pub(crate) const DEMI_BOLD: FontWeight = FontWeight::SEMIBOLD;
 
-pub(crate) fn tr(cx: &App, id: &str) -> SharedString {
-    with_app_i18n(cx, |i18n| SharedString::from(i18n.get(id).into_owned()))
-}
-
 pub(crate) fn tr_args(cx: &App, id: &str, args: &[(&str, hikari_i18n::FluentValue<'_>)]) -> String {
-    let mut fluent = hikari_i18n::FluentArgs::new();
-    for (k, v) in args {
-        fluent.set(*k, v.clone());
-    }
-    with_app_i18n(cx, |i18n| i18n.format(id, &fluent))
+    hikari_shell::tr_args(cx, id, args)
 }
 
 #[derive(Clone, Copy)]
@@ -74,10 +65,7 @@ pub(crate) fn icon(
     cx: &App,
 ) -> AnyElement {
     let accent = active_theme(cx).roles.accent();
-    IconBridge::try_global(cx)
-        .and_then(|b| b.icon_element(role, px(size_px), tint, accent, false, window))
-        .map(IntoElement::into_any_element)
-        .unwrap_or_else(|| div().size(px(size_px)).into_any_element())
+    tinted_icon(role, size_px, tint, accent, window, cx)
 }
 
 pub(crate) trait DialogBody: DialogContent + Focusable {

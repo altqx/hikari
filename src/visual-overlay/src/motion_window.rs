@@ -20,16 +20,18 @@ use hikari_motion_data::{
 use hikari_settings::{WindowId, ids};
 use hikari_shell::controls::{CheckBox, focus_as_tab};
 use hikari_shell::{
-    CommandAvailability, CommandRegistry, DialogContent, DialogWindowSpec, I18nHandle,
-    LocaleDirectionExt as _, Modality, SettingsHandle, WorkspaceHandle, colour_to_rgba,
-    dialog_text_size, media_session_in, open_dialog_window, program_direction,
+    CommandAvailability, CommandRegistry, DialogContent, DialogWindowSpec, LocaleDirectionExt as _,
+    Modality, SettingsHandle, colour_to_rgba, dialog_text_size, media_session_in,
+    program_direction, with_i18n,
 };
+use hikari_visual_tools::printf::general_prec;
 use serde_json::{Value, json};
 
 use crate::commands::shell_for;
 use crate::dialog_kit::{
-    Choices, DialogHandle, InputsHome, Number, NumberBoxes, check_box, combo_box, data_area,
-    icon_push_button, push_button,
+    Choices, DialogHandle, InputsHome, Number, NumberBoxes, accept_dialog, check_box, combo_box,
+    data_area, footer_note, icon_push_button, on_enter, push_button, reject_dialog,
+    reject_when_session_changes,
 };
 use crate::grid_lines::ShownLines;
 use crate::host::{commit_typed_text, editable_session_entity};
@@ -37,7 +39,7 @@ use crate::tracking_file::choose_tracking_file;
 use crate::typeset_commands::when_editing;
 use crate::views::translate;
 use crate::widgets::{Palette, column, icon, row};
-use crate::window_tools::{ToolDialog, active_shell, dialog_opened, open_dialog, shell_of};
+use crate::window_tools::{ToolDialog, active_shell, open_dialog, shell_of, show_tool_dialog};
 
 pub(crate) fn tr(
     cx: &App,
@@ -52,39 +54,14 @@ pub(crate) fn tr(
     for (k, v) in args {
         fa.set(*k, v.clone());
     }
-    cx.try_global::<I18nHandle>()
-        .map(|h| h.0.read(cx).format(id, &fa))
-        .unwrap_or_else(|| id.to_owned())
-}
-
-fn trim_zeros(s: &str) -> String {
-    if s.contains('.') {
-        s.trim_end_matches('0').trim_end_matches('.').to_owned()
-    } else {
-        s.to_owned()
-    }
+    with_i18n(cx, |i18n| i18n.format(id, &fa))
 }
 
 pub(crate) fn general(value: f64, precision: i32) -> String {
     if value == f64::INFINITY {
         return "∞".to_owned();
     }
-    if !value.is_finite() {
-        return value.to_string();
-    }
-    if value == 0.0 {
-        return "0".to_owned();
-    }
-    let exp = value.abs().log10().floor() as i32;
-    if exp < -4 || exp >= precision {
-        let s = format!("{:.*e}", (precision - 1).max(0) as usize, value);
-        let (mantissa, e) = s.split_once('e').unwrap_or((&s, "0"));
-        let e: i32 = e.parse().unwrap_or(0);
-        let sign = if e < 0 { '-' } else { '+' };
-        return format!("{}e{sign}{:02}", trim_zeros(mantissa), e.abs());
-    }
-    let decimals = (precision - 1 - exp).max(0) as usize;
-    trim_zeros(&format!("{value:.decimals$}"))
+    general_prec(value, precision)
 }
 
 fn frame_starts(shell: WindowId, cx: &App) -> Option<Vec<i64>> {
@@ -761,18 +738,6 @@ impl MotionDataWindow {
         (self.at.frames - status.data_frames.unwrap_or(self.at.frames)).max(0)
     }
 
-    fn accept(&self, cx: &mut App) {
-        if let Some(handle) = self.handle.borrow().clone() {
-            handle.accept(cx);
-        }
-    }
-
-    fn reject(&self, cx: &mut App) {
-        if let Some(handle) = self.handle.borrow().clone() {
-            handle.reject(cx);
-        }
-    }
-
     fn apply(&mut self, cx: &mut Context<Self>) {
         for (changed, value) in self.numbers.typed(cx) {
             changed(self, value, cx);
@@ -834,7 +799,7 @@ impl MotionDataWindow {
             return;
         }
         save_setting(ids::TRACKING_MOTION_OPTIONS, settings.to_json(), cx);
-        self.accept(cx);
+        accept_dialog(&self.handle, cx);
     }
 
     fn set_relative_frame(&mut self, frame: i32, cx: &mut Context<Self>) {
@@ -1152,12 +1117,7 @@ impl Render for MotionDataWindow {
 
 impl DialogContent for MotionDataWindow {
     fn leading_actions(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let p = Palette::of(cx);
-        let leading = div()
-            .text_size(dialog_text_size(12.0, cx))
-            .text_color(p.muted)
-            .child(SharedString::from(frames_label(&self.at, cx)));
-        vec![leading.into_any_element()]
+        vec![footer_note(frames_label(&self.at, cx), cx)]
     }
 
     fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -1178,7 +1138,7 @@ impl DialogContent for MotionDataWindow {
             false,
             true,
         )
-        .on_click(cx.listener(|this, _, _, cx| this.reject(cx)));
+        .on_click(cx.listener(|this, _, _, cx| reject_dialog(&this.handle, cx)));
         vec![apply.into_any_element(), cancel.into_any_element()]
     }
 }
@@ -1235,56 +1195,33 @@ pub fn open_motion_data(window: &mut Window, edit: bool, cx: &mut App) -> bool {
         relative_frame = motion.options.main.relative_frame;
     }
     let handle: DialogHandle = Rc::default();
-    let view = cx.new(|cx| {
-        let workspace = cx
-            .try_global::<WorkspaceHandle>()
-            .map(|h| h.0.clone())
-            .map(|ws| {
-                cx.observe(&ws, |this: &mut MotionDataWindow, _, cx| {
-                    if editable_session_entity(this.at.shell, cx).map(|e| e.entity_id())
-                        != Some(this.at.session)
-                    {
-                        this.reject(cx);
-                    }
-                })
-            });
-        MotionDataWindow {
-            numbers: NumberBoxes::default(),
-            focus: cx.focus_handle(),
-            apply_focus: cx.focus_handle().tab_stop(true),
-            handle: handle.clone(),
-            main: DataField::with(data),
-            clip: DataField::with(clip_data),
-            relative_frame,
-            position: o.x || o.y,
-            o: MotionSettings {
-                x: o.x || !o.y,
-                y: o.y || !o.x,
-                ..o
-            },
-            data_start: 1,
-            failure: String::new(),
-            at,
-            _workspace: workspace,
-        }
+    let view = cx.new(|cx| MotionDataWindow {
+        numbers: NumberBoxes::default(),
+        focus: cx.focus_handle(),
+        apply_focus: cx.focus_handle().tab_stop(true),
+        handle: handle.clone(),
+        main: DataField::with(data),
+        clip: DataField::with(clip_data),
+        relative_frame,
+        position: o.x || o.y,
+        o: MotionSettings {
+            x: o.x || !o.y,
+            y: o.y || !o.x,
+            ..o
+        },
+        data_start: 1,
+        failure: String::new(),
+        _workspace: reject_when_session_changes(at.shell, at.session, &handle, cx),
+        at,
     });
-    let enter = view.downgrade();
     let mut spec = DialogWindowSpec::new("motionData", translate(cx, "tracking-apply-motion-data"));
     spec.modality = Modality::Window;
     spec.resizable = false;
     spec.initial_focus = Some(view.read(cx).focus.clone());
     spec.default_button = Some(view.read(cx).apply_focus.clone());
-    spec.on_enter = Some(Rc::new(move |_, cx| {
-        if let Some(view) = enter.upgrade() {
-            view.update(cx, |this, cx| this.apply(cx));
-        }
-    }));
-    let Some(opened) = open_dialog_window(window, cx, view, spec) else {
-        return false;
-    };
-    *handle.borrow_mut() = Some(opened.clone());
-    dialog_opened(shell, ToolDialog::MotionData, opened, cx);
-    true
+    spec.on_enter = on_enter(&view, MotionDataWindow::apply);
+    let tool = ToolDialog::MotionData;
+    show_tool_dialog(shell, tool, &handle, view, spec, window, cx)
 }
 
 pub struct ExtendTrackingWindow {
@@ -1392,18 +1329,6 @@ impl ExtendTrackingWindow {
         Status::new(Kind::Warning, text, true)
     }
 
-    fn accept(&self, cx: &mut App) {
-        if let Some(handle) = self.handle.borrow().clone() {
-            handle.accept(cx);
-        }
-    }
-
-    fn reject(&self, cx: &mut App) {
-        if let Some(handle) = self.handle.borrow().clone() {
-            handle.reject(cx);
-        }
-    }
-
     fn extend(&mut self, cx: &mut Context<Self>) {
         for (changed, value) in self.numbers.typed(cx) {
             changed(self, value, cx);
@@ -1438,7 +1363,7 @@ impl ExtendTrackingWindow {
             origin,
         };
         save_setting(ids::TRACKING_EXTEND_OPTIONS, saved.to_json(), cx);
-        self.accept(cx);
+        accept_dialog(&self.handle, cx);
     }
 
     fn set_frames(&mut self, frames: i32, cx: &mut Context<Self>) {
@@ -1525,12 +1450,7 @@ impl Render for ExtendTrackingWindow {
 
 impl DialogContent for ExtendTrackingWindow {
     fn leading_actions(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let p = Palette::of(cx);
-        let leading = div()
-            .text_size(dialog_text_size(12.0, cx))
-            .text_color(p.muted)
-            .child(SharedString::from(frames_label(&self.at, cx)));
-        vec![leading.into_any_element()]
+        vec![footer_note(frames_label(&self.at, cx), cx)]
     }
 
     fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -1551,7 +1471,7 @@ impl DialogContent for ExtendTrackingWindow {
             false,
             true,
         )
-        .on_click(cx.listener(|this, _, _, cx| this.reject(cx)));
+        .on_click(cx.listener(|this, _, _, cx| reject_dialog(&this.handle, cx)));
         vec![extend.into_any_element(), cancel.into_any_element()]
     }
 }
@@ -1571,34 +1491,19 @@ pub fn open_extend_tracking(window: &mut Window, cx: &mut App) -> bool {
     };
     let o = ExtendTrackingOptions::from_json(&settings_text(ids::TRACKING_EXTEND_OPTIONS, cx));
     let handle: DialogHandle = Rc::default();
-    let view = cx.new(|cx| {
-        let workspace = cx
-            .try_global::<WorkspaceHandle>()
-            .map(|h| h.0.clone())
-            .map(|ws| {
-                cx.observe(&ws, |this: &mut ExtendTrackingWindow, _, cx| {
-                    if editable_session_entity(this.at.shell, cx).map(|e| e.entity_id())
-                        != Some(this.at.session)
-                    {
-                        this.reject(cx);
-                    }
-                })
-            });
-        ExtendTrackingWindow {
-            numbers: NumberBoxes::default(),
-            focus: cx.focus_handle(),
-            took_first_focus: false,
-            extend_focus: cx.focus_handle().tab_stop(true),
-            handle: handle.clone(),
-            at,
-            frames: o.frames,
-            after: o.after,
-            origin: o.origin,
-            failure: String::new(),
-            _workspace: workspace,
-        }
+    let view = cx.new(|cx| ExtendTrackingWindow {
+        numbers: NumberBoxes::default(),
+        focus: cx.focus_handle(),
+        took_first_focus: false,
+        extend_focus: cx.focus_handle().tab_stop(true),
+        handle: handle.clone(),
+        frames: o.frames,
+        after: o.after,
+        origin: o.origin,
+        failure: String::new(),
+        _workspace: reject_when_session_changes(at.shell, at.session, &handle, cx),
+        at,
     });
-    let enter = view.downgrade();
     let mut spec = DialogWindowSpec::new(
         "extendTracking",
         translate(cx, "tracking-extend-tracked-lines"),
@@ -1607,17 +1512,9 @@ pub fn open_extend_tracking(window: &mut Window, cx: &mut App) -> bool {
     spec.resizable = false;
     spec.initial_focus = Some(view.read(cx).focus.clone());
     spec.default_button = Some(view.read(cx).extend_focus.clone());
-    spec.on_enter = Some(Rc::new(move |_, cx| {
-        if let Some(view) = enter.upgrade() {
-            view.update(cx, |this, cx| this.extend(cx));
-        }
-    }));
-    let Some(opened) = open_dialog_window(window, cx, view, spec) else {
-        return false;
-    };
-    *handle.borrow_mut() = Some(opened.clone());
-    dialog_opened(shell, ToolDialog::ExtendTracking, opened, cx);
-    true
+    spec.on_enter = on_enter(&view, ExtendTrackingWindow::extend);
+    let tool = ToolDialog::ExtendTracking;
+    show_tool_dialog(shell, tool, &handle, view, spec, window, cx)
 }
 
 fn revert_motion_data(shell: WindowId, cx: &mut App) -> Result<(), String> {

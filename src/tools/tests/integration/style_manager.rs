@@ -3,12 +3,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use hikari_ass::{SaveOptions, encode_ass, load_ass};
+use crate::common::{load, saved};
 use hikari_document::{Command, DocumentSession, SubtitleDocument};
-use hikari_subtitle::StyleValues;
-use hikari_tools::srv3_options::{
+use hikari_export::srv3_options::{
     SRV3_BEVEL, SRV3_GLOW, Srv3StyleOptions, set_srv3_style_options, srv3_style_options,
 };
+use hikari_subtitle::StyleValues;
 use hikari_tools::style_manager::{
     CLOUD_STYLE_LIMIT, ClashAction, ClashChoice, ClashChoices, CloudStyleSlot, PluginCatalog,
     StyleCatalogs, StyleEdit, StyleList, StyleMove, Tier, clean_document_styles, commit_style,
@@ -34,14 +34,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,a
 Dialogue: 0,0:00:01.00,0:00:02.00,Sign,,0,0,0,,b
 ";
-
-fn load(text: &str) -> SubtitleDocument {
-    SubtitleDocument::new(load_ass(text.as_bytes()).document)
-}
-
-fn saved(doc: &SubtitleDocument) -> String {
-    String::from_utf8(encode_ass(doc.parts(), SaveOptions::default())).expect("utf8")
-}
 
 fn named(name: &str, font: &str) -> StyleValues {
     let mut s = default_style(name.as_bytes().to_vec());

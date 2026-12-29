@@ -630,22 +630,12 @@ impl PluginSyncBridge {
             let desired_enabled = update.enabled;
             let desired_auto = update.auto_update;
             let desired_settings = update.settings.clone();
-            if let Some(true) = desired_enabled
-                && let Some(manifest) = local_manifests.get(&update.id)
-                && installer.needs_newer_hikari(manifest).is_some()
-            {
-                installer.edit_installed_non_dev(&update.id, |plugin| {
-                    if let Some(auto) = desired_auto {
-                        plugin.auto_update = auto;
-                    }
-                    plugin.settings = desired_settings;
-                })?;
-                changed_installed.insert(update.id.clone());
-                continue;
-            }
+            let too_old = local_manifests
+                .get(&update.id)
+                .is_some_and(|manifest| installer.needs_newer_hikari(manifest).is_some());
             installer.edit_installed_non_dev(&update.id, |plugin| {
                 if let Some(enabled) = desired_enabled
-                    && (plugin.revoked.is_none() || !enabled)
+                    && (!enabled || (plugin.revoked.is_none() && !too_old))
                 {
                     plugin.enabled = enabled;
                 }

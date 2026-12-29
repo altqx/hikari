@@ -7,12 +7,12 @@ use hikari_panel_video::{VideoPanelView, video_panel_in};
 use hikari_seams::Timecodes;
 use hikari_settings::WindowId;
 use hikari_shell::{
-    CommandDescriptor, CommandRegistry, DocumentSessionChanged, HotkeyWindow, MediaSessionChanged,
-    STATUS_BAR_TOGGLE_ITEM, SettingsHandle, SharedSessionEntity, SourceGeometry, StatusBarInputs,
-    WindowDocumentChanged, WorkspaceHandle, media_session_in, shared_session, source_aspect,
+    AspectPair, CommandDescriptor, CommandRegistry, DocumentSessionChanged, HotkeyWindow,
+    MediaSessionChanged, STATUS_BAR_TOGGLE_ITEM, SettingsHandle, SharedSessionEntity,
+    StatusBarInputs, WindowDocumentChanged, WorkspaceHandle, media_session_in, shared_session,
     status_bar_in, toggle_status_bar_item_visibility,
 };
-use hikari_visual_tools::script_resolution;
+use hikari_visual_tools::{SourceGeometry, script_resolution, source_aspect};
 
 use super::keep_while_open;
 use crate::tab_media::tab_media;
@@ -51,12 +51,16 @@ fn status_inputs(
                     .unwrap_or(video.duration_ms),
                 _ => video.duration_ms,
             };
-            input.aspect = source_aspect(SourceGeometry {
-                width: video.width,
-                height: video.height,
-                sar_num: video.sar_num,
-                sar_den: video.sar_den,
-            });
+            let aspect = source_aspect(SourceGeometry::new(
+                video.width,
+                video.height,
+                video.sar_num,
+                video.sar_den,
+            ));
+            input.aspect = AspectPair {
+                width: aspect.width,
+                height: aspect.height,
+            };
             input.video_path = timeline
                 .video_path()
                 .map(|p| p.to_string_lossy().into_owned())

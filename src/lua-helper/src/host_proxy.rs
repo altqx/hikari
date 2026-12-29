@@ -1,121 +1,20 @@
-use hikari_helper_endpoint::{Exit, OVER_FRAME_LIMIT, PANICKED, RETURNED_WITHOUT_RESULT};
-use hikari_helper_framing::{Decoder, Header, Outcome, encode_header, kind};
+use hikari_helper_endpoint::{Exit, Inbox, OVER_FRAME_LIMIT, PANICKED, RETURNED_WITHOUT_RESULT};
+use hikari_helper_framing::{Header, Outcome, encode_header, kind};
 use hikari_helper_messages::Writer;
 use hikari_lua_protocol::{
     HostService, HostServiceReply, HostServiceRequest, HostServiceStatus, Service,
     decode_host_reply, encode_host_request_into,
 };
 use hikari_luajit::ClipboardBackend;
-use std::collections::{BTreeMap, VecDeque};
 use std::ffi::c_void;
-use std::io::{ErrorKind, Read, Write};
+use std::io::{Read, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-const READ_CHUNK: usize = 1 << 16;
 const CLOCK_TICK_INTERVAL: Duration = Duration::from_millis(10);
-
-struct DirectFrame {
-    header: Header,
-    payload: Vec<u8>,
-}
-
-#[derive(Default)]
-struct DirectInboxState {
-    frames: VecDeque<DirectFrame>,
-    service_replies: BTreeMap<u64, DirectFrame>,
-    closed: bool,
-    active_request: u64,
-    cancelled_request: u64,
-}
-
-struct DirectInbox {
-    state: Mutex<DirectInboxState>,
-    ready: Condvar,
-    cancelled: Arc<AtomicBool>,
-}
-
-impl DirectInbox {
-    fn new(cancelled: Arc<AtomicBool>) -> Self {
-        Self {
-            state: Mutex::new(DirectInboxState::default()),
-            ready: Condvar::new(),
-            cancelled,
-        }
-    }
-
-    fn lock(&self) -> MutexGuard<'_, DirectInboxState> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn take(&self) -> Option<DirectFrame> {
-        let mut state = self
-            .ready
-            .wait_while(self.lock(), |state| {
-                state.frames.is_empty() && !state.closed
-            })
-            .unwrap_or_else(PoisonError::into_inner);
-        state.frames.pop_front()
-    }
-
-    fn read_from(&self, mut input: impl Read) {
-        let mut decoder = Decoder::new();
-        let mut buffer = vec![0; READ_CHUNK];
-        loop {
-            let read = match input.read(&mut buffer) {
-                Ok(0) => break,
-                Ok(read) => read,
-                Err(error) if error.kind() == ErrorKind::Interrupted => continue,
-                Err(_) => break,
-            };
-            decoder.feed(&buffer[..read]);
-            let mut state = self.lock();
-            let mut arrived = false;
-            while let Some(frame) = decoder.take_frame() {
-                arrived = true;
-                match frame.header.kind {
-                    kind::CANCEL => {
-                        state.cancelled_request = frame.header.request;
-                        if state.active_request == frame.header.request {
-                            self.cancelled.store(true, Ordering::Release);
-                        }
-                    }
-                    kind::SERVICE_REPLY => {
-                        let payload = decoder.payload(&frame);
-                        if let Some(call_bytes) = payload.get(..8) {
-                            let call =
-                                u64::from_le_bytes(call_bytes.try_into().expect("8-byte call id"));
-                            state.service_replies.insert(
-                                call,
-                                DirectFrame {
-                                    header: frame.header,
-                                    payload: payload.to_vec(),
-                                },
-                            );
-                        }
-                    }
-                    _ => state.frames.push_back(DirectFrame {
-                        header: frame.header,
-                        payload: decoder.payload(&frame).to_vec(),
-                    }),
-                }
-            }
-            drop(state);
-            if arrived {
-                self.ready.notify_all();
-            }
-            if decoder.failed() {
-                break;
-            }
-        }
-        self.lock().closed = true;
-        self.cancelled.store(true, Ordering::Release);
-        self.ready.notify_all();
-    }
-}
 
 struct OutputGuard {
     writer: Box<dyn Write + Send>,
@@ -124,56 +23,43 @@ struct OutputGuard {
 }
 
 impl OutputGuard {
-    fn write_frame(&mut self, header: Header, payload: &[u8]) -> bool {
-        let Some(head) = encode_header(&header, payload.len()) else {
+    fn write_frame(&mut self, header: Header, prefix: &[u8], payload: &[u8]) -> bool {
+        let Some(head) = encode_header(&header, prefix.len() + payload.len()) else {
             return false;
         };
-        if payload.len() <= 4096 {
-            self.scratch.clear();
-            self.scratch.extend_from_slice(&head);
+        self.scratch.clear();
+        self.scratch.extend_from_slice(&head);
+        self.scratch.extend_from_slice(prefix);
+        let rest: &[u8] = if payload.len() <= 4096 {
             self.scratch.extend_from_slice(payload);
-            let _ = self
-                .writer
-                .write_all(&self.scratch)
-                .and_then(|()| self.writer.flush());
+            &[]
         } else {
-            let _ = self
-                .writer
-                .write_all(&head)
-                .and_then(|()| self.writer.write_all(payload))
-                .and_then(|()| self.writer.flush());
-        }
+            payload
+        };
+        let _ = self
+            .writer
+            .write_all(&self.scratch)
+            .and_then(|()| self.writer.write_all(rest))
+            .and_then(|()| self.writer.flush());
         true
     }
 
-    fn write_service_frame(&mut self, header: Header, call: u64, payload: &[u8]) -> bool {
-        let Some(head) = encode_header(&header, 8 + payload.len()) else {
-            return false;
-        };
-        if payload.len() <= 4096 {
-            self.scratch.clear();
-            self.scratch.extend_from_slice(&head);
-            self.scratch.extend_from_slice(&call.to_le_bytes());
-            self.scratch.extend_from_slice(payload);
-            let _ = self
-                .writer
-                .write_all(&self.scratch)
-                .and_then(|()| self.writer.flush());
-        } else {
-            let _ = self
-                .writer
-                .write_all(&head)
-                .and_then(|()| self.writer.write_all(&call.to_le_bytes()))
-                .and_then(|()| self.writer.write_all(payload))
-                .and_then(|()| self.writer.flush());
-        }
-        true
+    fn write_over_limit(&mut self, header: Header) {
+        self.write_frame(
+            Header {
+                kind: kind::TERMINAL,
+                code: Outcome::Failed as u16,
+                ..header
+            },
+            &[],
+            OVER_FRAME_LIMIT,
+        );
     }
 }
 
 struct DirectProxy {
     output: Arc<Mutex<OutputGuard>>,
-    inbox: Arc<DirectInbox>,
+    inbox: Arc<Inbox>,
     header: Header,
     started: Instant,
     clock_ms: Arc<AtomicU32>,
@@ -193,17 +79,11 @@ impl DirectProxy {
                 code: 0,
                 ..self.header
             },
+            &[],
             payload,
         ) {
             out.ended = true;
-            out.write_frame(
-                Header {
-                    kind: kind::TERMINAL,
-                    code: Outcome::Failed as u16,
-                    ..self.header
-                },
-                OVER_FRAME_LIMIT,
-            );
+            out.write_over_limit(self.header);
         }
     }
 
@@ -215,46 +95,24 @@ impl DirectProxy {
             if out.ended {
                 return Err(Outcome::Failed);
             }
-            if !out.write_service_frame(
+            if !out.write_frame(
                 Header {
                     kind: kind::SERVICE,
                     code: 0,
                     ..self.header
                 },
-                call,
+                &call.to_le_bytes(),
                 payload,
             ) {
                 out.ended = true;
-                out.write_frame(
-                    Header {
-                        kind: kind::TERMINAL,
-                        code: Outcome::Failed as u16,
-                        ..self.header
-                    },
-                    OVER_FRAME_LIMIT,
-                );
+                out.write_over_limit(self.header);
                 return Err(Outcome::Failed);
             }
         }
-        let mut state = self
-            .inbox
-            .ready
-            .wait_while(self.inbox.lock(), |state| {
-                !state.service_replies.contains_key(&call)
-                    && !state.closed
-                    && state.cancelled_request != self.header.request
-            })
-            .unwrap_or_else(PoisonError::into_inner);
+        let reply = self.inbox.wait_reply(self.header.request, call);
         self.clock_ms
             .store(self.started.elapsed().as_millis() as u32, Ordering::Release);
-        let Some(reply) = state.service_replies.remove(&call) else {
-            return Err(Outcome::Cancelled);
-        };
-        let outcome = Outcome::from_u16(reply.header.code).unwrap_or(Outcome::Failed);
-        if outcome != Outcome::Ok {
-            return Err(outcome);
-        }
-        Ok(reply.payload)
+        reply
     }
 
     fn finish(&self, outcome: Outcome, payload: &[u8]) {
@@ -269,16 +127,10 @@ impl DirectProxy {
                 code: outcome as u16,
                 ..self.header
             },
+            &[],
             payload,
         ) {
-            out.write_frame(
-                Header {
-                    kind: kind::TERMINAL,
-                    code: Outcome::Failed as u16,
-                    ..self.header
-                },
-                OVER_FRAME_LIMIT,
-            );
+            out.write_over_limit(self.header);
         }
     }
 }
@@ -385,11 +237,12 @@ pub(crate) fn run_direct_endpoint(
                 code: version,
                 ..Header::default()
             },
+            &[],
             name,
         );
     }
     let cancelled = Arc::new(AtomicBool::new(false));
-    let inbox = Arc::new(DirectInbox::new(Arc::clone(&cancelled)));
+    let inbox = Arc::new(Inbox::new(Some(Arc::clone(&cancelled))));
     let reader = Arc::clone(&inbox);
     thread::spawn(move || reader.read_from(input));
 
@@ -407,12 +260,7 @@ pub(crate) fn run_direct_endpoint(
         if !matches!(header.kind, kind::REQUEST | kind::EVENT) || header.session != session {
             continue;
         }
-        {
-            let mut st = inbox.lock();
-            st.active_request = header.request;
-            let is_cancelled = st.cancelled_request == header.request || st.closed;
-            cancelled.store(is_cancelled, Ordering::Release);
-        }
+        inbox.begin(header.request);
         {
             output.lock().unwrap_or_else(PoisonError::into_inner).ended = false;
         }
@@ -443,11 +291,7 @@ pub(crate) fn run_direct_endpoint(
             }
         }));
         ticker.end();
-        {
-            let mut st = inbox.lock();
-            st.active_request = 0;
-            st.service_replies.clear();
-        }
+        inbox.end();
         if result.is_err() {
             direct.finish(Outcome::Failed, PANICKED);
             return Exit::Panicked;

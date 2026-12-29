@@ -136,16 +136,8 @@ impl CollectorOutput for FolderCollectorOutput {
             return false;
         }
         let at = self.folder.join(name);
-        let target_path = Path::new(target);
-        let Ok(abs_target) = fs::canonicalize(target_path).or_else(|_| {
-            std::env::current_dir().map(|cwd| {
-                if target_path.is_absolute() {
-                    target_path.to_path_buf()
-                } else {
-                    cwd.join(target_path)
-                }
-            })
-        }) else {
+        let Ok(abs_target) = fs::canonicalize(target).or_else(|_| std::path::absolute(target))
+        else {
             return false;
         };
         if same_file(&at, &abs_target) {

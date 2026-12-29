@@ -11,32 +11,30 @@ use gpui::{
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_document::CommandRefusal;
-use hikari_i18n::FluentArgs;
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::controls::{ControlColours, busy_ring, spin_box_height};
 use hikari_shell::{
-    DialogContent, DialogWindowSpec, I18nHandle, LocaleDirectionExt as _, Modality, SettingsHandle,
-    media_session_in, open_dialog_window,
+    DialogContent, DialogWindowSpec, LocaleDirectionExt as _, Modality, SettingsHandle,
+    media_session_in,
 };
-use hikari_tools::timebase::LegacyTimebase;
 use hikari_tools::{
-    AlignSearch, BgraFrame, KeyColour, KeyPoint, KeyShape, MAX_ALIGN_TOLERANCE, align_active_line,
-    key_point_holds, key_shape, pixel_colour,
+    AlignSearch, BgraFrame, KeyColour, KeyPoint, KeyShape, LegacyTimebase, MAX_ALIGN_TOLERANCE,
+    align_active_line, key_point_holds, key_shape, pixel_colour,
 };
-use hikari_video::frame::{VideoDecoder, VideoDecoderFactory};
+use hikari_video::frame::{VideoDecoder, VideoDecoderFactory, packed_bgra};
 
-use crate::dialog_kit::{DialogHandle, Number, NumberBoxes, push_button};
+use crate::dialog_kit::{
+    DialogHandle, Number, NumberBoxes, accept_dialog, on_enter, push_button, reject_dialog,
+};
 use crate::host::editable_session_entity;
-use crate::video_analysis::{AnalysisDecoders, colour_name, hex};
-use crate::views::translate;
+use crate::video_analysis::{AnalysisDecoders, SharedDecoder, colour_name, hex};
+use crate::views::{translate, translate_count};
 use crate::widgets::{
     BoundsCell, Palette, bounds_probe, column, fit, fitted_picture, row, tip_builder,
 };
-use crate::window_tools::{ToolDialog, dialog_opened, open_dialog, shell_of};
+use crate::window_tools::{ToolDialog, open_dialog, shell_of, show_tool_dialog};
 
 const SPIN_WIDTH: f32 = 120.0;
-
-type SharedDecoder = Arc<Mutex<Box<dyn VideoDecoder>>>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Problem {
@@ -77,20 +75,6 @@ impl Still {
     }
 }
 
-fn packed(bgra: Vec<u8>, width: u32, height: u32, stride: usize) -> Vec<u8> {
-    let row = width as usize * 4;
-    if stride == row {
-        return bgra;
-    }
-    let mut out = Vec::with_capacity(row * height as usize);
-    for y in 0..height as usize {
-        if let Some(line) = bgra.get(y * stride..y * stride + row) {
-            out.extend_from_slice(line);
-        }
-    }
-    out
-}
-
 fn has_video(shell: WindowId, cx: &App) -> bool {
     media_session_in(shell, cx).is_some_and(|media| media.read(cx).timeline().video().is_some())
 }
@@ -99,16 +83,7 @@ fn video_timebase(shell: WindowId, cx: &App) -> Option<LegacyTimebase> {
     let media = media_session_in(shell, cx)?;
     let timeline = media.read(cx).timeline();
     timeline.video()?;
-    let timecodes = timeline.timecodes();
-    let count = timecodes.frame_count();
-    let (start, end) = timecodes.frame_bounds_ms(0)?;
-    if count <= 0 || end <= start {
-        return None;
-    }
-    let starts = (0..count)
-        .map(|f| timecodes.ms_at_frame(f).unwrap_or(0) as i32)
-        .collect();
-    Some(LegacyTimebase::new(starts, 1000.0 / (end - start) as f64))
+    LegacyTimebase::from_frame_starts(timeline.timecodes())
 }
 
 fn tolerance(cx: &App) -> i32 {
@@ -133,15 +108,6 @@ fn set_tolerance(value: i32, cx: &mut App) {
             )
         });
     }
-}
-
-fn searching_text(checked: i32, cx: &App) -> String {
-    let mut fa = FluentArgs::new();
-    fa.set("count", i64::from(checked));
-    cx.try_global::<I18nHandle>().map_or_else(
-        || "video-searching-frames-checked".to_owned(),
-        |h| h.0.read(cx).format("video-searching-frames-checked", &fa),
-    )
 }
 
 pub struct AlignToVideoWindow {
@@ -183,7 +149,7 @@ impl AlignToVideoWindow {
                     let mut decoder = factory.open(&path).ok()?;
                     let mut buf = Vec::new();
                     let (w, h, stride) = decoder.decode_bgra(frame, &mut buf).ok()?;
-                    Some((decoder, packed(buf, w, h, stride), w, h))
+                    Some((decoder, packed_bgra(buf, w, h, stride)?, w, h))
                 })
                 .await;
             let _ = this.update(cx, |w, cx| {
@@ -251,12 +217,6 @@ impl AlignToVideoWindow {
         cx.notify();
     }
 
-    fn accept(&self, cx: &mut App) {
-        if let Some(handle) = self.handle.borrow().clone() {
-            handle.accept(cx);
-        }
-    }
-
     fn cancel_search(&mut self) {
         self.generation += 1;
         self.search = None;
@@ -265,9 +225,7 @@ impl AlignToVideoWindow {
 
     fn reject(&mut self, cx: &mut Context<Self>) {
         self.cancel_search();
-        if let Some(handle) = self.handle.borrow().clone() {
-            handle.reject(cx);
-        }
+        reject_dialog(&self.handle, cx);
     }
 
     fn align(&mut self, cx: &mut Context<Self>) {
@@ -390,7 +348,7 @@ impl AlignToVideoWindow {
             })
         });
         match done {
-            Ok(()) => self.accept(cx),
+            Ok(()) => accept_dialog(&self.handle, cx),
             Err(CommandRefusal::ReadOnly | CommandRefusal::Protected) => {
                 self.stop(Problem::ReadOnly, cx)
             }
@@ -638,7 +596,11 @@ impl Render for AlignToVideoWindow {
                         20.0,
                         &ControlColours::active(cx),
                     ))
-                    .child(searching_text(search.checked(), cx)),
+                    .child(translate_count(
+                        cx,
+                        "video-searching-frames-checked",
+                        search.checked() as usize,
+                    )),
             );
         }
         if let Some(problem) = self.problem {
@@ -732,7 +694,6 @@ fn open_with(current: Option<i64>, window: &mut Window, cx: &mut App) -> Result<
         problem: None,
         _task: None,
     });
-    let enter = view.downgrade();
     let reject = view.downgrade();
     let mut spec = DialogWindowSpec::new("alignToVideo", translate(cx, "video-align-to-video"));
     spec.modality = Modality::Window;
@@ -741,23 +702,25 @@ fn open_with(current: Option<i64>, window: &mut Window, cx: &mut App) -> Result<
     spec.smallest_height = Some(px(486.0));
     spec.initial_focus = Some(view.read(cx).focus.clone());
     spec.default_button = Some(view.read(cx).align_focus.clone());
-    spec.on_enter = Some(Rc::new(move |_, cx| {
-        if let Some(view) = enter.upgrade() {
-            view.update(cx, |this, cx| this.align(cx));
-        }
-    }));
+    spec.on_enter = on_enter(&view, AlignToVideoWindow::align);
     spec.on_reject = Some(Rc::new(move |_, cx| {
         if let Some(view) = reject.upgrade() {
             view.update(cx, |this, _| this.cancel_search());
         }
     }));
-    let Some(opened) = open_dialog_window(window, cx, view.clone(), spec) else {
-        return Ok(false);
-    };
-    *handle.borrow_mut() = Some(opened.clone());
-    dialog_opened(shell, ToolDialog::AlignToVideo, opened, cx);
-    view.update(cx, |this, cx| this.load_still(current, cx));
-    Ok(true)
+    let opened = show_tool_dialog(
+        shell,
+        ToolDialog::AlignToVideo,
+        &handle,
+        view.clone(),
+        spec,
+        window,
+        cx,
+    );
+    if opened {
+        view.update(cx, |this, cx| this.load_still(current, cx));
+    }
+    Ok(opened)
 }
 
 /// Opens "Align to video" on the shown frame `current` for the active line, or returns why it can't.

@@ -21,7 +21,10 @@ pub use asset::{
     plugin_origin_url, resolve_plugin_asset,
 };
 pub use conditions::{ConditionFacts, failing_condition};
-pub use grants::{FolderEntries, FolderEntry, GrantScope, GrantSet, folder_entries, path_inside};
+pub use grants::{
+    FolderEntries, FolderEntry, GrantScope, GrantSet, folder_entries, path_inside,
+    reserved_on_windows,
+};
 pub use install_link::{install_link_id, is_plugin_id};
 pub use manifest::{
     AiTool, ColourTheme, Command, CompletionProvider, Confinement, ContentFile, DEFAULT_PANEL_ICON,

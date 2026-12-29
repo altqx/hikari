@@ -4,6 +4,8 @@ mod buttons;
 pub mod paint;
 pub mod panel;
 pub mod spectrum_tiles;
+#[cfg(test)]
+mod test_audio;
 pub mod view;
 
 pub use panel::{AUDIO_PANEL_ID, AudioPanelRegistration, register_audio_panel};

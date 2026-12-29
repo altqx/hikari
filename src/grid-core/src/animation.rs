@@ -1,158 +1,43 @@
 use hikari_cmath_sys::ExactMaths;
 use std::collections::{BTreeMap, BTreeSet};
 
-use hikari_ass::legacy::atoi;
 use hikari_document::SubtitleDocument;
 use hikari_override_tags::{
-    Colour, TagKind, TokenKind, arguments, format_alpha, format_colour, format_fixed, parse_colour,
+    TagKind, TokenKind, arguments, format_alpha, format_colour, format_fixed, parse_colour,
     parse_hex, parse_number, parse_transform, tokenize, tokenize_block,
 };
-use hikari_subtitle::{Record, SectionKind, SubtitleFormat};
+use hikari_subtitle::{Record, SectionKind, StyleValues, decode_style};
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Resolution {
-    pub width: i32,
-    pub height: i32,
-}
+const ASS_STYLE_DEFAULTS: &[u8] = b"Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1";
+const SSA_STYLE_DEFAULTS: &[u8] =
+    b"Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,1,2,2,2,10,10,10,0,1";
+const COLOUR_FIELDS: std::ops::Range<usize> = 3..7;
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct StyleValues {
-    pub name: Vec<u8>,
-    pub fontname: Vec<u8>,
-    pub fontsize: Vec<u8>,
-    pub primary: Colour,
-    pub secondary: Colour,
-    pub outline: Colour,
-    pub back: Colour,
-    pub bold: bool,
-    pub italic: bool,
-    pub underline: bool,
-    pub strike_out: bool,
-    pub scale_x: Vec<u8>,
-    pub scale_y: Vec<u8>,
-    pub spacing: Vec<u8>,
-    pub angle: Vec<u8>,
-    pub border_style: i32,
-    pub outline_width: Vec<u8>,
-    pub shadow: Vec<u8>,
-    pub alignment: Vec<u8>,
-    pub margin_left: Vec<u8>,
-    pub margin_right: Vec<u8>,
-    pub margin_vertical: Vec<u8>,
-    pub encoding: Vec<u8>,
-}
-
-impl Default for StyleValues {
-    fn default() -> Self {
-        Self {
-            name: b"Default".to_vec(),
-            fontname: b"Arial".to_vec(),
-            fontsize: b"20".to_vec(),
-            primary: Colour {
-                r: 255,
-                g: 255,
-                b: 255,
-                a: 0,
-            },
-            secondary: Colour {
-                r: 255,
-                g: 0,
-                b: 0,
-                a: 0,
-            },
-            outline: Colour {
-                r: 0,
-                g: 0,
-                b: 0,
-                a: 0,
-            },
-            back: Colour {
-                r: 0,
-                g: 0,
-                b: 0,
-                a: 0,
-            },
-            bold: false,
-            italic: false,
-            underline: false,
-            strike_out: false,
-            scale_x: b"100".to_vec(),
-            scale_y: b"100".to_vec(),
-            spacing: b"0".to_vec(),
-            angle: b"0".to_vec(),
-            border_style: 1,
-            outline_width: b"2".to_vec(),
-            shadow: b"2".to_vec(),
-            alignment: b"2".to_vec(),
-            margin_left: b"10".to_vec(),
-            margin_right: b"10".to_vec(),
-            margin_vertical: b"10".to_vec(),
-            encoding: b"1".to_vec(),
+fn decode_style_with_defaults(fields: &[Vec<u8>], ssa: bool) -> StyleValues {
+    let defaults = if ssa {
+        SSA_STYLE_DEFAULTS
+    } else {
+        ASS_STYLE_DEFAULTS
+    };
+    let mut line = b"Style: ".to_vec();
+    for (i, default) in defaults.split(|&b| b == b',').enumerate() {
+        if i > 0 {
+            line.push(b',');
         }
+        let field = fields.get(i).map(|f| f.trim_ascii());
+        line.extend_from_slice(match field {
+            Some(field) if !field.is_empty() || COLOUR_FIELDS.contains(&i) => field,
+            _ => default,
+        });
     }
+    decode_style(&line, ssa)
 }
 
-fn trim_field(bytes: &[u8]) -> &[u8] {
-    let s = bytes
-        .iter()
-        .position(|&b| !matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
-        .unwrap_or(bytes.len());
-    let e = bytes
-        .iter()
-        .rposition(|&b| !matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
-        .map_or(s, |i| i + 1);
-    &bytes[s..e.max(s)]
+pub fn builtin_style() -> StyleValues {
+    decode_style_with_defaults(&[], false)
 }
 
-fn parse_bool_field(bytes: &[u8]) -> bool {
-    std::str::from_utf8(trim_field(bytes))
-        .ok()
-        .and_then(|s| s.parse::<i64>().ok())
-        .is_some_and(|v| v != 0)
-}
-
-fn parse_i32_field(bytes: &[u8], default: i32) -> i32 {
-    std::str::from_utf8(trim_field(bytes))
-        .ok()
-        .and_then(|s| s.parse::<i32>().ok())
-        .unwrap_or(default)
-}
-
-fn parse_ass_colour(bytes: &[u8]) -> Colour {
-    std::str::from_utf8(trim_field(bytes))
-        .ok()
-        .map(parse_colour)
-        .unwrap_or(Colour {
-            r: 0,
-            g: 0,
-            b: 0,
-            a: 0,
-        })
-}
-
-fn ssa_field_index(ass_index: usize) -> Option<usize> {
-    match ass_index {
-        0..=4 | 6..=8 => Some(ass_index),
-        5 => Some(6),
-        9..=14 => None,
-        15..=21 => Some(ass_index - 6),
-        _ => Some(17),
-    }
-}
-
-fn numpad_alignment(ssa: Vec<u8>) -> Vec<u8> {
-    match ssa.as_slice() {
-        b"5" => b"7".to_vec(),
-        b"6" => b"8".to_vec(),
-        b"7" => b"9".to_vec(),
-        b"9" => b"4".to_vec(),
-        b"10" => b"5".to_vec(),
-        b"11" => b"6".to_vec(),
-        _ => ssa,
-    }
-}
-
-pub fn decode_styles(doc: &SubtitleDocument) -> Vec<StyleValues> {
+pub(crate) fn decode_styles(doc: &SubtitleDocument) -> Vec<StyleValues> {
     let mut out = Vec::new();
     let mut ssa = false;
     for section in doc.parts().sections.iter() {
@@ -161,114 +46,13 @@ pub fn decode_styles(doc: &SubtitleDocument) -> Vec<StyleValues> {
             let Record::Style(style) = record else {
                 continue;
             };
-            let field = |ass_index: usize| -> Option<&[u8]> {
-                let index = if ssa {
-                    ssa_field_index(ass_index)?
-                } else {
-                    ass_index
-                };
-                style.fields.get(index).map(Vec::as_slice)
-            };
-            let get = |i: usize, fallback: &[u8]| -> Vec<u8> {
-                field(i)
-                    .map(|v| trim_field(v).to_vec())
-                    .filter(|v| !v.is_empty())
-                    .unwrap_or_else(|| fallback.to_vec())
-            };
-            let mut v = StyleValues {
+            out.push(StyleValues {
                 name: style.name.clone(),
-                fontname: get(1, b"Arial"),
-                fontsize: get(2, b"20"),
-                primary: field(3)
-                    .map(parse_ass_colour)
-                    .unwrap_or(StyleValues::default().primary),
-                secondary: field(4)
-                    .map(parse_ass_colour)
-                    .unwrap_or(StyleValues::default().secondary),
-                outline: field(5)
-                    .map(parse_ass_colour)
-                    .unwrap_or(StyleValues::default().outline),
-                back: field(6)
-                    .map(parse_ass_colour)
-                    .unwrap_or(StyleValues::default().back),
-                bold: field(7).is_some_and(parse_bool_field),
-                italic: field(8).is_some_and(parse_bool_field),
-                underline: field(9).is_some_and(parse_bool_field),
-                strike_out: field(10).is_some_and(parse_bool_field),
-                scale_x: get(11, b"100"),
-                scale_y: get(12, b"100"),
-                spacing: get(13, b"0"),
-                angle: get(14, b"0"),
-                border_style: field(15).map_or(1, |b| parse_i32_field(b, 1)),
-                outline_width: get(16, b"2"),
-                shadow: get(17, b"2"),
-                alignment: get(18, b"2"),
-                margin_left: get(19, b"10"),
-                margin_right: get(20, b"10"),
-                margin_vertical: get(21, b"10"),
-                encoding: get(22, b"1"),
-            };
-            if ssa {
-                v.alignment = numpad_alignment(v.alignment);
-            }
-            if v.name.is_empty()
-                && let Some(name) = field(0)
-            {
-                v.name = trim_field(name).to_vec();
-            }
-            out.push(v);
+                ..decode_style_with_defaults(&style.fields, ssa)
+            });
         }
     }
     out
-}
-
-pub fn written_script_resolution(doc: &SubtitleDocument) -> Resolution {
-    let read = |key: &[u8]| doc.script_info(key).map_or(0, |value| atoi(value) as i32);
-    Resolution {
-        width: read(b"PlayResX"),
-        height: read(b"PlayResY"),
-    }
-}
-
-pub fn script_resolution(doc: &SubtitleDocument) -> Resolution {
-    let written = written_script_resolution(doc);
-    let (mut x, mut y) = (written.width, written.height);
-    if x < 1 && y < 1 {
-        return Resolution {
-            width: 384,
-            height: 288,
-        };
-    }
-    if x < 1 {
-        x = if y == 1024 {
-            1280
-        } else {
-            (i64::from(y) * 4 / 3).max(1) as i32
-        };
-    } else if y < 1 {
-        y = if x == 1280 {
-            1024
-        } else {
-            (i64::from(x) * 3 / 4).max(1) as i32
-        };
-    }
-    Resolution {
-        width: x,
-        height: y,
-    }
-}
-
-pub fn stamp_script_resolution(doc: &mut SubtitleDocument, resolution: Resolution) -> bool {
-    let written = written_script_resolution(doc);
-    if doc.parts().format != SubtitleFormat::Ass
-        || resolution.width < 1
-        || resolution.height < 1
-        || (written.width >= 1 && written.height >= 1)
-    {
-        return false;
-    }
-    doc.set_script_info(b"PlayResX", resolution.width.to_string().into_bytes())
-        && doc.set_script_info(b"PlayResY", resolution.height.to_string().into_bytes())
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -523,13 +307,10 @@ fn style_state(s: &StyleValues) -> BTreeMap<String, Vec<f64>> {
     let colours = [s.primary, s.secondary, s.outline, s.back];
     for (n, c) in colours.iter().enumerate() {
         let d = (b'1' + n as u8) as char;
-        st.insert(
-            format!("{d}c"),
-            vec![f64::from(c.r), f64::from(c.g), f64::from(c.b)],
-        );
-        st.insert(format!("{d}a"), vec![f64::from(c.a)]);
+        st.insert(format!("{d}c"), vec![c.r as f64, c.g as f64, c.b as f64]);
+        st.insert(format!("{d}a"), vec![c.a as f64]);
     }
-    st.insert("alpha".to_owned(), vec![f64::from(s.primary.a)]);
+    st.insert("alpha".to_owned(), vec![s.primary.a as f64]);
     st
 }
 
@@ -607,6 +388,24 @@ fn animates(pieces: &[Piece]) -> bool {
     })
 }
 
+fn move_times(args: &[&str], line_duration: f64) -> (f64, f64) {
+    let (mut t1, mut t2) = if args.len() >= 6 {
+        (
+            parse_number(args[4]).unwrap_or(0.0),
+            parse_number(args[5]).unwrap_or(0.0),
+        )
+    } else {
+        (0.0, 0.0)
+    };
+    if t1 > t2 {
+        std::mem::swap(&mut t1, &mut t2);
+    }
+    if t1 <= 0.0 && t2 <= 0.0 {
+        return (0.0, line_duration);
+    }
+    (t1, t2)
+}
+
 fn bake_move(pieces: &mut [Piece], frame: &BakeFrame) {
     let mut found: Option<(usize, usize)> = None;
     'outer: for (pi, p) in pieces.iter().enumerate() {
@@ -637,23 +436,7 @@ fn bake_move(pieces: &mut [Piece], frame: &BakeFrame) {
     if x1 == x2 && y1 == y2 {
         return;
     }
-    let mut t1 = if args.len() >= 6 {
-        parse_number(args[4]).unwrap_or(0.0)
-    } else {
-        0.0
-    };
-    let mut t2 = if args.len() >= 6 {
-        parse_number(args[5]).unwrap_or(0.0)
-    } else {
-        0.0
-    };
-    if t1 > t2 {
-        std::mem::swap(&mut t1, &mut t2);
-    }
-    if t1 <= 0.0 && t2 <= 0.0 {
-        t1 = 0.0;
-        t2 = frame.duration;
-    }
+    let (t1, t2) = move_times(&args, frame.duration);
     let k = if frame.now <= t1 {
         0.0
     } else if frame.now >= t2 {
@@ -833,10 +616,10 @@ fn style_alphas(style: &StyleValues, faded: impl Fn(f64) -> f64) -> Vec<BlockIte
         style.outline.a,
         style.back.a,
     ];
-    let item = |name: String, a: u8| {
+    let item = |name: String, a: i64| {
         BlockItem::Tag(ParsedTag {
             name,
-            value: format_tag_value(TagKind::Alpha, &[faded(f64::from(a))]),
+            value: format_tag_value(TagKind::Alpha, &[faded(a as f64)]),
         })
     };
     if alphas.iter().all(|&a| a == alphas[0]) {
@@ -950,23 +733,7 @@ fn retime_move(tag: &ParsedTag, w: &RetimeWindow) -> Vec<BlockItem> {
     if args.len() < 4 {
         return vec![BlockItem::Tag(tag.clone())];
     }
-    let mut t1 = if args.len() >= 6 {
-        parse_number(args[4]).unwrap_or(0.0)
-    } else {
-        0.0
-    };
-    let mut t2 = if args.len() >= 6 {
-        parse_number(args[5]).unwrap_or(0.0)
-    } else {
-        0.0
-    };
-    if t1 > t2 {
-        std::mem::swap(&mut t1, &mut t2);
-    }
-    if t1 <= 0.0 && t2 <= 0.0 {
-        t1 = 0.0;
-        t2 = w.line_duration;
-    }
+    let (mut t1, mut t2) = move_times(&args, w.line_duration);
     t1 -= w.offset;
     t2 -= w.offset;
     if t2 <= 0.0 {

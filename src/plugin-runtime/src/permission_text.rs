@@ -5,7 +5,7 @@ use hikari_plugin_protocol::manifest::{
 
 use crate::package::this_platform;
 
-fn say(i18n: &I18n, id: &str, args: &[&str]) -> String {
+pub fn say(i18n: &I18n, id: &str, args: &[&str]) -> String {
     let mut fluent = FluentArgs::new();
     for (index, arg) in args.iter().enumerate() {
         fluent.set(format!("arg{}", index + 1), (*arg).to_owned());
@@ -28,20 +28,6 @@ fn host_of(url: &str) -> String {
     let host = url::Url::parse(url).ok();
     let host = host.and_then(|url| url.host_str().map(str::to_owned));
     host.unwrap_or_else(|| url.to_owned())
-}
-
-fn data_size(bytes: i64) -> String {
-    const UNITS: [&str; 4] = ["KiB", "MiB", "GiB", "TiB"];
-    if bytes < 1024 {
-        return format!("{bytes} bytes");
-    }
-    let mut size = bytes as f64 / 1024.0;
-    let mut unit = 0;
-    while size >= 1024.0 && unit + 1 < UNITS.len() {
-        size /= 1024.0;
-        unit += 1;
-    }
-    format!("{size:.2} {}", UNITS[unit])
 }
 
 fn titles<'a>(titles: impl Iterator<Item = &'a String>) -> String {
@@ -133,7 +119,7 @@ pub fn permission_lines(
                 &[
                     &program.title,
                     &host_of(&download.url),
-                    &data_size(download.size),
+                    &hikari_i18n::data_size(download.size),
                 ],
             );
         }

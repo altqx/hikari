@@ -7,7 +7,7 @@ use hikari_document::SubtitleDocument;
 use hikari_hss_generate::Stop;
 use hikari_shell::{
     CommandError, LogNoticeRequest, LogSeverity, ToastHandle, ToastLevel, WorkspaceHandle,
-    command_window, post_notice,
+    post_notice, require_command_window,
 };
 use hikari_subtitle::Document;
 use serde_json::{Value, json};
@@ -50,8 +50,7 @@ fn end(cx: &mut App) {
 impl ActiveDocument {
     pub(super) fn of(window: Option<&Window>, cx: &mut App) -> Result<Self, CommandError> {
         let refused = |why: &str| CommandError::Execution(why.to_owned());
-        let shell_window = command_window(window, cx)
-            .ok_or_else(|| refused("the command came from no shell window"))?;
+        let shell_window = require_command_window(window, cx)?;
         let workspace = cx
             .try_global::<WorkspaceHandle>()
             .ok_or_else(|| refused("WorkspaceHandle is not installed"))?;

@@ -18,14 +18,9 @@ fn lexically_normal(path: &Path) -> PathBuf {
     let raw = path.to_string_lossy();
     let trailing_sep = raw.ends_with('/') || raw.ends_with('\\');
     let mut out: Vec<Component<'_>> = Vec::new();
-    let mut has_root = false;
     for comp in path.components() {
         match comp {
-            Component::Prefix(_) => out.push(comp),
-            Component::RootDir => {
-                has_root = true;
-                out.push(comp);
-            }
+            Component::Prefix(_) | Component::RootDir => out.push(comp),
             Component::CurDir => {}
             Component::ParentDir => match out.last() {
                 Some(Component::Normal(_)) => {
@@ -39,11 +34,7 @@ fn lexically_normal(path: &Path) -> PathBuf {
     }
     let mut result = PathBuf::new();
     if out.is_empty() {
-        if has_root {
-            result.push(Component::RootDir.as_os_str());
-        } else {
-            result.push(".");
-        }
+        result.push(".");
     } else {
         for comp in &out {
             result.push(comp.as_os_str());
@@ -56,21 +47,6 @@ fn lexically_normal(path: &Path) -> PathBuf {
         result = PathBuf::from(s);
     }
     result
-}
-
-fn inside(folder: &Path, root: &Path) -> bool {
-    let folder_comps: Vec<Component<'_>> = folder
-        .components()
-        .filter(|c| !matches!(c, Component::CurDir))
-        .collect();
-    let root_comps: Vec<Component<'_>> = root
-        .components()
-        .filter(|c| !matches!(c, Component::CurDir))
-        .collect();
-    if folder_comps.len() < root_comps.len() {
-        return false;
-    }
-    folder_comps[..root_comps.len()] == root_comps[..]
 }
 
 /// Resolves a Document's Honya project folder (ADR 0030): inside a project, `project_root` or its `glossary` subfolder;
@@ -92,7 +68,7 @@ pub fn honya_folder(
             return None;
         }
         let folder = lexically_normal(&norm_root.join(sub));
-        return inside(&folder, &norm_root).then_some(folder);
+        return folder.starts_with(&norm_root).then_some(folder);
     }
     let named_str = trim_spaces(pointer);
     let sub_path = subtitle?;

@@ -17,7 +17,7 @@ import { LinkRelay, type Relay, relayFetch } from "./providers/relay";
 import { kSchemas } from "./providers/schema";
 import { checked, InvalidParams, ProviderService, type ServiceOptions } from "./providers/service";
 import type { SearchService, UpdateParams } from "./providers/types";
-import { Peer, RpcError } from "./rpc";
+import { isObject, Peer, RpcError } from "./rpc";
 import type { OperationName, Operations } from "./tools/api.gen";
 import { kReadSkillTool, Skills } from "./skills/skills";
 import { SwarmManager, SwarmTools, type SwarmCommand, type SwarmRuntime } from "./swarm";
@@ -60,10 +60,6 @@ export class HikariApi implements HikariCalls {
             body.session = this.session;
         return this.peer.request(Method.apiCall, body, signal) as Promise<Operations[O]["result"]>;
     }
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function isSessionModel(value: unknown): boolean {

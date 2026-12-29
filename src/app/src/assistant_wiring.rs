@@ -6,13 +6,13 @@ use gpui_component::Placement;
 use hikari_dock::{
     DockArea, DockPanelEntry, DockPlacement, DockWorkspace, InsertTarget, find_panel_placement,
 };
-use hikari_document::DocumentId;
 use hikari_editor::{EDITOR_PANEL_NAME, EditorPanel};
 use hikari_panel_grid::update_grid_original_columns;
 use hikari_settings::WindowId;
 use hikari_shell::{
     CommandRegistry, DialogButton, DialogButtonRole, DialogSpec, I18nHandle, NoticeSeverity,
-    WorkspaceHandle, active_shell_window, command_dialog_host,
+    WorkspaceHandle, active_document_id, active_session_entity, active_shell_window,
+    command_dialog_host,
 };
 use hikari_tools_ui::{
     ORIGINAL_PANEL_NAME, OriginalTextPanelView, TIMING_ASSISTANT_COMMAND_ID,
@@ -74,9 +74,7 @@ impl OriginalSync {
     }
 
     fn sync(&mut self, cx: &mut Context<Self>) {
-        let session = cx
-            .try_global::<WorkspaceHandle>()
-            .and_then(|h| h.0.read(cx).active_session_entity());
+        let session = active_session_entity(cx);
         let id = session.as_ref().map(Entity::entity_id);
         if self.session.as_ref().map(|(watched, _)| *watched) != id {
             self.session =
@@ -247,13 +245,6 @@ fn title_line_editor(dock: &Entity<DockWorkspace>, original_shown: bool, cx: &mu
     }
 }
 
-fn active_document(cx: &App) -> Option<DocumentId> {
-    cx.try_global::<WorkspaceHandle>()?
-        .0
-        .read(cx)
-        .active_document()
-}
-
 fn confirm_turn_off(window: Option<&Window>, cx: &mut App) -> bool {
     let Some(dialogs) = command_dialog_host(window, cx) else {
         return turn_off_translation_mode_now(cx);
@@ -270,7 +261,7 @@ fn confirm_turn_off(window: Option<&Window>, cx: &mut App) -> bool {
             )
         })
         .unwrap_or_default();
-    let asked_for = active_document(cx);
+    let asked_for = active_document_id(cx);
     let spec = DialogSpec::new("translatorModeOffConfirm", "translation-translation-mode")
         .message(text)
         .detail(detail)
@@ -289,7 +280,7 @@ fn confirm_turn_off(window: Option<&Window>, cx: &mut App) -> bool {
         ])
         .default_button("keepOn")
         .on_close(move |button, cx| {
-            if button == Some("turnOff") && active_document(cx) == asked_for {
+            if button == Some("turnOff") && active_document_id(cx) == asked_for {
                 turn_off_translation_mode_now(cx);
             }
         });

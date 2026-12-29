@@ -5,7 +5,8 @@ use hikari_document::{DocumentId, SessionEvent};
 use hikari_grid_core::{fold_conversion, remove_group};
 use hikari_shell::{
     ActiveDocumentChanged, CommandRegistry, DocumentSessionChanged, LogSeverity, ToastButton,
-    ToastHandle, ToastLevel, WorkspaceChanged, WorkspaceHandle, log_line, log_notice,
+    ToastHandle, ToastLevel, WorkspaceChanged, WorkspaceHandle, active_document_id,
+    active_session_entity, log_line, log_notice,
 };
 use hikari_subtitle::LineId;
 use serde_json::Value;
@@ -32,7 +33,7 @@ pub(super) fn install(cx: &mut App) {
     follow_active_session(cx);
     cx.subscribe(&ws, |_, _: &ActiveDocumentChanged, cx| {
         follow_active_session(cx);
-        if is_open(QUESTION, cx) && cx.global::<LineGroups>().asked_for != active_document(cx) {
+        if is_open(QUESTION, cx) && cx.global::<LineGroups>().asked_for != active_document_id(cx) {
             close(QUESTION, cx);
         }
     })
@@ -45,16 +46,8 @@ pub(super) fn install(cx: &mut App) {
     .detach();
 }
 
-fn active_document(cx: &App) -> Option<DocumentId> {
-    cx.try_global::<WorkspaceHandle>()
-        .and_then(|ws| ws.0.read(cx).active_document())
-}
-
 fn follow_active_session(cx: &mut App) {
-    let session = cx
-        .try_global::<WorkspaceHandle>()
-        .and_then(|ws| ws.0.read(cx).active_session_entity());
-    let followed = session.map(|session| {
+    let followed = active_session_entity(cx).map(|session| {
         cx.subscribe(&session, |_, event: &DocumentSessionChanged, cx| {
             for event in &event.events {
                 if let SessionEvent::GroupBreakRefused { description } = *event {
@@ -73,7 +66,7 @@ fn tell_group_break_refused(description: Option<LineId>, cx: &mut App) {
         log_notice(cx, LogSeverity::Warning, title, text);
         return;
     };
-    let Some(document) = active_document(cx) else {
+    let Some(document) = active_document_id(cx) else {
         return;
     };
     let name = cx
@@ -105,7 +98,7 @@ fn tell_group_break_refused(description: Option<LineId>, cx: &mut App) {
 }
 
 fn remove_asked_group(document: DocumentId, description: LineId, cx: &mut App) {
-    if active_document(cx) != Some(document) {
+    if active_document_id(cx) != Some(document) {
         return;
     }
     let ws = cx.global::<WorkspaceHandle>().0.clone();
@@ -141,7 +134,7 @@ fn offer_fold_conversion(id: DocumentId, cx: &mut App) {
         Some(Arc::new(move |cx: &mut App| {
             let ws = cx.global::<WorkspaceHandle>().0.clone();
             ws.update(cx, |ws, cx| ws.set_active(id, cx));
-            if active_document(cx) == Some(id) {
+            if active_document_id(cx) == Some(id) {
                 let _ = CommandRegistry::dispatch_global(CONVERT_FOLDS, &Value::Null, None, cx);
             }
         })),

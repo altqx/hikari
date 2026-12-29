@@ -5,12 +5,13 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use crate::{with_bundled_i18n, words};
+use crate::words;
 use hikari_automation::SharedLuaTrust;
 use hikari_document::{DocumentSession, SessionSerial, SubtitleDocument};
 use hikari_hss_generate::{LuaCodeId, LuaPermission, lua_codes};
 use hikari_hss_session::HssBinding;
-use hikari_i18n::{FluentArgs, I18n};
+use hikari_i18n::{FluentArgs, I18n, with_bundled};
+use hikari_node_effects::build::check_move_path_expression;
 use hikari_node_effects::karaoke_layout::Resolution;
 use hikari_node_effects::{
     AudioPeaksInput, DocumentGraph, FieldKind, FieldSpec, FileRun, FsImageSource, GraphEnd,
@@ -34,10 +35,7 @@ use hikari_node_effects::{
     with_nodes_bypassed, with_nodes_collapsed, with_nodes_moved, with_pasted, with_reroute,
     with_reroute_moved, with_snippet, with_wire, without_frame, without_node, without_reroute,
 };
-use hikari_seams::{
-    AudioPeaksPort, GlyphOutlinePort, LuaNodeExecutor, NodeCall, NodePortSpec, NodePortType,
-    NodeValue, TextMeasurePort,
-};
+use hikari_seams::{AudioPeaksPort, GlyphOutlinePort, LuaNodeExecutor, NodeValue, TextMeasurePort};
 use hikari_shell::{GuideSurface, guide_url};
 use hikari_subtitle::{Line, LineId, Record, SectionKind, SharedLine};
 use serde_json::{Map, Value};
@@ -47,9 +45,9 @@ use crate::catalogue_text::{
     node_field_summary, node_summary, node_title,
 };
 use crate::field_values::{
-    TagFieldMeta, active_tag_spec, field_json, field_refusal, kind_name, meta_for_tag,
-    node_name_refusal, point_slots, range_text, tag_field_meta, tag_kind_name, unit_text,
-    with_own_slots,
+    TagFieldMeta, active_tag_spec, field_json, field_refusal, format_number, kind_name,
+    meta_for_tag, node_name_refusal, point_slots, range_text, tag_field_meta, tag_kind_name,
+    unit_text, with_own_slots,
 };
 
 const RECENT_LIMIT: usize = 5;
@@ -210,18 +208,6 @@ const TYPESETTING_TEXT_IDS: &[(&str, &str, &str)] = &[
         "node-effects-each-syllable-appears-at-its",
     ),
 ];
-
-fn new_graph_node(id: String, node_type: String, at: Option<(f64, f64)>) -> GraphNode {
-    GraphNode {
-        id,
-        node_type,
-        fields: Value::Object(Map::new()),
-        at,
-        bypass: false,
-        collapsed: false,
-        shown: Vec::new(),
-    }
-}
 
 fn run_has_errors(run: &NodeEffectRun) -> bool {
     run.problems
@@ -915,7 +901,7 @@ impl NodeEffectsController {
             return;
         }
         self.document_path = next;
-        if self.uses_images() {
+        if self.uses_node("textures.image") {
             self.schedule_preview();
         }
     }
@@ -965,7 +951,7 @@ impl NodeEffectsController {
         };
         let changed = heard(&self.audio_port) != heard(&audio);
         self.audio_port = audio;
-        if changed && self.uses_audio() {
+        if changed && self.uses_node("audio.peaks") {
             self.schedule_preview();
         }
     }
@@ -1591,11 +1577,19 @@ impl NodeEffectsController {
             .map_or(0, |l| l.end.value.microseconds() / 1_000)
     }
 
-    pub fn has_lua(&self) -> bool {
+    fn any_node(&self, is: impl FnMut(&GraphNode) -> bool) -> bool {
         self.graph
             .as_ref()
             .and_then(|g| flatten_graph(g).ok())
-            .is_some_and(|flat| flat.nodes.iter().any(is_lua_node))
+            .is_some_and(|flat| flat.nodes.iter().any(is))
+    }
+
+    fn uses_node(&self, node_type: &str) -> bool {
+        self.any_node(|n| n.node_type == node_type)
+    }
+
+    pub fn has_lua(&self) -> bool {
+        self.any_node(is_lua_node)
     }
 
     pub fn lua_nodes(&self) -> Vec<String> {
@@ -1610,35 +1604,11 @@ impl NodeEffectsController {
     }
 
     pub fn has_plugin_nodes(&self) -> bool {
-        self.graph
-            .as_ref()
-            .and_then(|g| flatten_graph(g).ok())
-            .is_some_and(|flat| {
-                flat.nodes
-                    .iter()
-                    .any(|n| plugin_of_node_type(&n.node_type).is_some())
-            })
+        self.any_node(|n| plugin_of_node_type(&n.node_type).is_some())
     }
 
     pub fn draws_text(&self) -> bool {
-        self.graph
-            .as_ref()
-            .and_then(|g| flatten_graph(g).ok())
-            .is_some_and(|flat| flat.nodes.iter().any(|n| n.node_type == "drawings.text"))
-    }
-
-    fn uses_audio(&self) -> bool {
-        self.graph
-            .as_ref()
-            .and_then(|g| flatten_graph(g).ok())
-            .is_some_and(|flat| flat.nodes.iter().any(|n| n.node_type == "audio.peaks"))
-    }
-
-    fn uses_images(&self) -> bool {
-        self.graph
-            .as_ref()
-            .and_then(|g| flatten_graph(g).ok())
-            .is_some_and(|flat| flat.nodes.iter().any(|n| n.node_type == "textures.image"))
+        self.uses_node("drawings.text")
     }
 
     pub fn trusted(&self) -> bool {
@@ -2215,12 +2185,7 @@ impl NodeEffectsController {
     }
 
     fn problem_row(&self, node: &str, port: &str, message: &str, severity: &str) -> ProblemItem {
-        let mut prefix = String::new();
-        for id in &self.path {
-            prefix.push_str(id);
-            prefix.push('/');
-        }
-        let view_node = if let Some(rest) = node.strip_prefix(&prefix)
+        let view_node = if let Some(rest) = node.strip_prefix(&self.full_id(""))
             && !rest.is_empty()
         {
             rest.split('/').next().unwrap_or("").to_owned()
@@ -2303,7 +2268,7 @@ impl NodeEffectsController {
                         },
                         changed,
                         fallback: if has_field {
-                            let empty = new_graph_node(n.id.clone(), n.node_type.clone(), None);
+                            let empty = GraphNode::new(n.id.clone(), n.node_type.clone());
                             constant_text(self.i18n.as_ref(), &node_field(&empty, &p.name))
                         } else {
                             String::new()
@@ -2482,13 +2447,8 @@ impl NodeEffectsController {
             .map(|e| (Some(e.lines), Some(e.seconds * 1_000.0)))
             .unwrap_or((None, None));
 
-        let export_note = (n.node_type == "textures.image").then(|| {
-            let text = |i18n: &I18n| i18n.get("node-effects-image-cannot-export").into_owned();
-            match self.i18n.as_ref() {
-                Some(i18n) => text(i18n),
-                None => with_bundled_i18n(text),
-            }
-        });
+        let export_note = (n.node_type == "textures.image")
+            .then(|| words(self.i18n.as_ref(), "node-effects-image-cannot-export", &[]));
 
         Some(InspectorModel {
             id: n.id.clone(),
@@ -2543,17 +2503,20 @@ impl NodeEffectsController {
         let text = |i18n: &I18n| i18n.format("node-effects-texture-size", &args);
         Some(match self.i18n.as_ref() {
             Some(i18n) => text(i18n),
-            None => with_bundled_i18n(text),
+            None => with_bundled(text),
         })
+    }
+
+    fn selected_nodes<'a>(&self, view: &'a NodeGraph) -> Vec<&'a GraphNode> {
+        self.selection
+            .iter()
+            .filter_map(|id| view.nodes.iter().find(|n| n.id == *id))
+            .collect()
     }
 
     pub fn form(&self, doc: &SubtitleDocument) -> Option<FormModel> {
         let v = self.view()?;
-        let nodes: Vec<&GraphNode> = self
-            .selection
-            .iter()
-            .filter_map(|id| v.nodes.iter().find(|n| n.id == *id))
-            .collect();
+        let nodes = self.selected_nodes(&v);
         if nodes.is_empty() {
             return None;
         }
@@ -2635,7 +2598,8 @@ impl NodeEffectsController {
                 && nodes.len() == 1
                 && let Some(expr) = row.value.as_ref().and_then(Value::as_str)
                 && !expr.trim().is_empty()
-                && let Some(err) = self.check_path_expression_syntax(expr)
+                && let Some(new_port) = self.lua_factory.as_ref()
+                && let Some(err) = check_move_path_expression(Some(new_port().as_ref()), expr)
             {
                 row.problem = Some(err);
             }
@@ -2871,11 +2835,7 @@ impl NodeEffectsController {
 
     pub fn field_refusal(&self, field: &str, value: &Value) -> Option<String> {
         let v = self.view()?;
-        let nodes: Vec<&GraphNode> = self
-            .selection
-            .iter()
-            .filter_map(|id| v.nodes.iter().find(|n| n.id == *id))
-            .collect();
+        let nodes = self.selected_nodes(&v);
         nodes
             .iter()
             .find_map(|n| field_refusal(&nodes, field, &with_own_slots(n, field, value)))
@@ -2898,10 +2858,9 @@ impl NodeEffectsController {
     }
 
     pub(crate) fn selected_field_values(&self, field: &str) -> Vec<(String, Option<Value>)> {
-        let nodes = self.view().map(|v| v.nodes).unwrap_or_default();
-        self.selection
-            .iter()
-            .filter_map(|id| nodes.iter().find(|n| n.id == *id))
+        let view = self.view().unwrap_or_default();
+        self.selected_nodes(&view)
+            .into_iter()
             .map(|n| (n.id.clone(), n.fields.get(field).cloned()))
             .collect()
     }
@@ -2930,11 +2889,7 @@ impl NodeEffectsController {
         let Some(v) = self.view() else {
             return false;
         };
-        let nodes: Vec<&GraphNode> = self
-            .selection
-            .iter()
-            .filter_map(|id| v.nodes.iter().find(|n| n.id == *id))
-            .collect();
+        let nodes = self.selected_nodes(&v);
         let Some(first) = nodes.first() else {
             return false;
         };
@@ -2995,21 +2950,14 @@ impl NodeEffectsController {
         let Some(v) = self.view() else {
             return;
         };
-        let ids: Vec<String> = self
-            .selection
+        let nodes = self.selected_nodes(&v);
+        let any_set = nodes
             .iter()
-            .filter_map(|id| v.nodes.iter().find(|n| n.id == *id))
-            .map(|n| n.id.clone())
-            .collect();
-        let any_set = ids.iter().any(|id| {
-            v.nodes
-                .iter()
-                .find(|n| &n.id == id)
-                .is_some_and(|n| n.fields.as_object().is_some_and(|o| o.contains_key(field)))
-        });
-        if ids.is_empty() || !any_set {
+            .any(|n| n.fields.as_object().is_some_and(|o| o.contains_key(field)));
+        if !any_set {
             return;
         }
+        let ids: Vec<String> = nodes.iter().map(|n| n.id.clone()).collect();
         let next = with_field_on_nodes(v, &ids, field, None);
         self.edit_view(next, session);
     }
@@ -3021,11 +2969,7 @@ impl NodeEffectsController {
     pub fn pick_point(&mut self, field: &str) {
         let ok = self.editable
             && self.view().is_some_and(|v| {
-                let nodes: Vec<&GraphNode> = self
-                    .selection
-                    .iter()
-                    .filter_map(|id| v.nodes.iter().find(|n| n.id == *id))
-                    .collect();
+                let nodes = self.selected_nodes(&v);
                 nodes.first().is_some_and(|first| {
                     nodes.iter().all(|n| n.node_type == first.node_type)
                         && node_spec(&first.node_type)
@@ -3065,24 +3009,20 @@ impl NodeEffectsController {
         let mut v = self.view()?;
         node_spec(node_type)?;
         let id = free_node_id(&v, node_type);
-        let node = new_graph_node(id.clone(), node_type.to_owned(), Some((x, y)));
+        let node = GraphNode {
+            at: Some((x, y)),
+            ..GraphNode::new(id.clone(), node_type)
+        };
         v.nodes.push(node.clone());
         if let (Some(fn_id), Some(fp)) = (from_node, from_port)
             && !fn_id.is_empty()
             && let Ok(ps) = node_ports(&node)
         {
             for p in &ps.inputs {
-                let wire = GraphWire {
-                    from: GraphEnd {
-                        node: fn_id.to_owned(),
-                        port: fp.to_owned(),
-                    },
-                    to: GraphEnd {
-                        node: id.clone(),
-                        port: p.name.clone(),
-                    },
-                    via: Vec::new(),
-                };
+                let wire = GraphWire::new(
+                    GraphEnd::new(fn_id, fp),
+                    GraphEnd::new(id.clone(), p.name.clone()),
+                );
                 if wire_refusal(&v, &wire).is_none() {
                     v = with_wire(v, wire);
                     break;
@@ -3133,17 +3073,10 @@ impl NodeEffectsController {
         let Some(v) = self.view() else {
             return Some(WireProblem::NoGraph);
         };
-        let wire = GraphWire {
-            from: GraphEnd {
-                node: from_node.to_owned(),
-                port: from_port.to_owned(),
-            },
-            to: GraphEnd {
-                node: to_node.to_owned(),
-                port: to_port.to_owned(),
-            },
-            via: Vec::new(),
-        };
+        let wire = GraphWire::new(
+            GraphEnd::new(from_node, from_port),
+            GraphEnd::new(to_node, to_port),
+        );
         let refused = wire_refusal(&v, &wire)?;
         let problem = match refused.reason {
             WireRefusal::Types => WireProblem::Types {
@@ -3171,17 +3104,10 @@ impl NodeEffectsController {
             return Some(problem);
         }
         let v = self.view()?;
-        let wire = GraphWire {
-            from: GraphEnd {
-                node: from_node.to_owned(),
-                port: from_port.to_owned(),
-            },
-            to: GraphEnd {
-                node: to_node.to_owned(),
-                port: to_port.to_owned(),
-            },
-            via: Vec::new(),
-        };
+        let wire = GraphWire::new(
+            GraphEnd::new(from_node, from_port),
+            GraphEnd::new(to_node, to_port),
+        );
         self.edit_view(with_wire(v, wire), session);
         None
     }
@@ -3251,32 +3177,6 @@ impl NodeEffectsController {
             .collect()
     }
 
-    pub fn check_path_expression_syntax(&self, expr: &str) -> Option<String> {
-        let factory = self.lua_factory.as_ref()?;
-        let port = factory();
-        let call = NodeCall {
-            node: "path_expression".to_owned(),
-            code: format!("return {expr}"),
-            inputs: Vec::new(),
-            outputs: vec![NodePortSpec {
-                name: "x".to_owned(),
-                port_type: NodePortType::Number,
-            }],
-            rows: Vec::new(),
-        };
-        match port.run(&call) {
-            Ok(_) => None,
-            Err(failure) => {
-                let msg = if let Some(rest) = failure.message.strip_prefix("code:") {
-                    format!("Path expression:{rest}")
-                } else {
-                    format!("Path expression: {}", failure.message)
-                };
-                Some(msg)
-            }
-        }
-    }
-
     pub fn insert_node_on_wire(
         &mut self,
         node_type: &str,
@@ -3288,19 +3188,11 @@ impl NodeEffectsController {
         let mut v = self.view()?;
         node_spec(node_type)?;
         let id = free_node_id(&v, node_type);
-        v.nodes
-            .push(new_graph_node(id.clone(), node_type.to_owned(), Some(at)));
-        let wire = GraphWire {
-            from: GraphEnd {
-                node: from.0.to_owned(),
-                port: from.1.to_owned(),
-            },
-            to: GraphEnd {
-                node: to.0.to_owned(),
-                port: to.1.to_owned(),
-            },
-            via: Vec::new(),
-        };
+        v.nodes.push(GraphNode {
+            at: Some(at),
+            ..GraphNode::new(id.clone(), node_type)
+        });
+        let wire = GraphWire::new(GraphEnd::new(from.0, from.1), GraphEnd::new(to.0, to.1));
         let put = with_node_on_wire(v, &id, &wire)?;
         self.edit_view(put, session);
         self.add_recent(node_type);
@@ -3320,17 +3212,10 @@ impl NodeEffectsController {
         let Some(v) = self.view() else {
             return false;
         };
-        let wire = GraphWire {
-            from: GraphEnd {
-                node: from_node.to_owned(),
-                port: from_port.to_owned(),
-            },
-            to: GraphEnd {
-                node: to_node.to_owned(),
-                port: to_port.to_owned(),
-            },
-            via: Vec::new(),
-        };
+        let wire = GraphWire::new(
+            GraphEnd::new(from_node, from_port),
+            GraphEnd::new(to_node, to_port),
+        );
         let Some(put) = with_node_on_wire(v, node_id, &wire) else {
             return false;
         };
@@ -3349,17 +3234,10 @@ impl NodeEffectsController {
         let Some(v) = self.view() else {
             return false;
         };
-        let wire = GraphWire {
-            from: GraphEnd {
-                node: from_node.to_owned(),
-                port: from_port.to_owned(),
-            },
-            to: GraphEnd {
-                node: to_node.to_owned(),
-                port: to_port.to_owned(),
-            },
-            via: Vec::new(),
-        };
+        let wire = GraphWire::new(
+            GraphEnd::new(from_node, from_port),
+            GraphEnd::new(to_node, to_port),
+        );
         with_node_on_wire(v, node_id, &wire).is_some()
     }
 
@@ -3377,30 +3255,12 @@ impl NodeEffectsController {
             };
             let candidates: &[PortSpec] = if input { &ps.outputs } else { &ps.inputs };
             for p in candidates {
+                let own = GraphEnd::new(node, port);
+                let other = GraphEnd::new(n.id.clone(), p.name.clone());
                 let wire = if input {
-                    GraphWire {
-                        from: GraphEnd {
-                            node: n.id.clone(),
-                            port: p.name.clone(),
-                        },
-                        to: GraphEnd {
-                            node: node.to_owned(),
-                            port: port.to_owned(),
-                        },
-                        via: Vec::new(),
-                    }
+                    GraphWire::new(other, own)
                 } else {
-                    GraphWire {
-                        from: GraphEnd {
-                            node: node.to_owned(),
-                            port: port.to_owned(),
-                        },
-                        to: GraphEnd {
-                            node: n.id.clone(),
-                            port: p.name.clone(),
-                        },
-                        via: Vec::new(),
-                    }
+                    GraphWire::new(own, other)
                 };
                 if wire_refusal(&v, &wire).is_none() {
                     out.push(ConnectChoice {
@@ -3728,15 +3588,7 @@ impl NodeEffectsController {
         session: &DocumentSession,
     ) {
         if let Some(v) = self.view() {
-            let next = with_reroute(
-                v.clone(),
-                &GraphEnd {
-                    node: to_node.to_owned(),
-                    port: to_port.to_owned(),
-                },
-                index,
-                (x, y),
-            );
+            let next = with_reroute(v.clone(), &GraphEnd::new(to_node, to_port), index, (x, y));
             self.edit_view_if_changed(&v, next, session);
         }
     }
@@ -3751,15 +3603,8 @@ impl NodeEffectsController {
         session: &DocumentSession,
     ) {
         if let Some(v) = self.view() {
-            let next = with_reroute_moved(
-                v.clone(),
-                &GraphEnd {
-                    node: to_node.to_owned(),
-                    port: to_port.to_owned(),
-                },
-                index,
-                (x, y),
-            );
+            let next =
+                with_reroute_moved(v.clone(), &GraphEnd::new(to_node, to_port), index, (x, y));
             self.edit_view_if_changed(&v, next, session);
         }
     }
@@ -3772,14 +3617,7 @@ impl NodeEffectsController {
         session: &DocumentSession,
     ) {
         if let Some(v) = self.view() {
-            let next = without_reroute(
-                v.clone(),
-                &GraphEnd {
-                    node: to_node.to_owned(),
-                    port: to_port.to_owned(),
-                },
-                index,
-            );
+            let next = without_reroute(v.clone(), &GraphEnd::new(to_node, to_port), index);
             self.edit_view_if_changed(&v, next, session);
         }
     }
@@ -3892,41 +3730,34 @@ impl NodeEffectsController {
 
     pub fn new_graph(&mut self, session: &mut DocumentSession) -> bool {
         let mut graph = NodeGraph::default();
-        graph.nodes.push(new_graph_node(
-            "syl".to_owned(),
-            "units.for_each".to_owned(),
-            None,
+        graph.nodes.push(GraphNode::new("syl", "units.for_each"));
+        graph.nodes.push(GraphNode::new("emit", "output.emit"));
+        graph.wires.push(GraphWire::new(
+            GraphEnd::new("syl", "units"),
+            GraphEnd::new("emit", "units"),
         ));
-        graph.nodes.push(new_graph_node(
-            "emit".to_owned(),
-            "output.emit".to_owned(),
-            None,
-        ));
-        graph.wires.push(GraphWire {
-            from: GraphEnd {
-                node: "syl".to_owned(),
-                port: "units".to_owned(),
-            },
-            to: GraphEnd {
-                node: "emit".to_owned(),
-                port: "units".to_owned(),
-            },
-            via: Vec::new(),
-        });
         let laid = laid_out_graph(graph);
         let name = free_graph_name(
             session.document(),
             &words(self.i18n.as_ref(), "node-effects-new-graph", &[]),
         );
         let style = default_style(session.document(), self.source);
+        self.add_as_current(InsertOrigin::Editor, &name, &style, &laid, None, session)
+    }
+
+    fn add_as_current(
+        &mut self,
+        origin: InsertOrigin,
+        name: &str,
+        style: &str,
+        graph: &NodeGraph,
+        command_name: Option<&str>,
+        session: &mut DocumentSession,
+    ) -> bool {
         let mut added = None;
-        let ok = self.run_graph_command(session, |s| {
-            if let Ok(line) = add_graph(s, &name, &style, &laid, None) {
-                added = Some(line);
-                true
-            } else {
-                false
-            }
+        let ok = self.run_graph_command_from(origin, session, |s| {
+            added = add_graph(s, name, style, graph, command_name).ok();
+            added.is_some()
         });
         if ok && let Some(id) = added {
             self.set_current(id, session);
@@ -3994,19 +3825,7 @@ impl NodeEffectsController {
         let style = self.style_of_new(&graph, source, session.document());
         let mut laid = laid_out_graph(graph);
         self.name_targets(&mut laid, session.document());
-        let mut added = None;
-        let ok = self.run_graph_command_from(InsertOrigin::Shipped, session, |s| {
-            if let Ok(line) = add_graph(s, &name, &style, &laid, None) {
-                added = Some(line);
-                true
-            } else {
-                false
-            }
-        });
-        if ok && let Some(id) = added {
-            self.set_current(id, session);
-        }
-        ok
+        self.add_as_current(InsertOrigin::Shipped, &name, &style, &laid, None, session)
     }
 
     fn target_lines<'a>(&self, doc: &'a SubtitleDocument) -> impl Iterator<Item = &'a Line> {
@@ -4261,19 +4080,7 @@ impl NodeEffectsController {
         if self.applies_itself && laid.target == GraphTarget::Lines {
             self.name_targets(&mut laid, session.document());
         }
-        let mut added = None;
-        let ok = self.run_graph_command_from(origin, session, |s| {
-            if let Ok(line) = add_graph(s, &name, &style, &laid, None) {
-                added = Some(line);
-                true
-            } else {
-                false
-            }
-        });
-        if ok && let Some(id) = added {
-            self.set_current(id, session);
-        }
-        ok
+        self.add_as_current(origin, &name, &style, &laid, None, session)
     }
 
     pub fn graph_name_problem(&self, name: &str) -> Option<NameProblem> {
@@ -4309,19 +4116,14 @@ impl NodeEffectsController {
             session.document(),
             &words(self.i18n.as_ref(), "node-effects-copy-dbdb9455", &[&g.name]),
         );
-        let mut added = None;
-        let ok = self.run_graph_command(session, |s| {
-            if let Ok(line) = add_graph(s, &name, &g.style, &graph, Some("Duplicate graph")) {
-                added = Some(line);
-                true
-            } else {
-                false
-            }
-        });
-        if ok && let Some(id) = added {
-            self.set_current(id, session);
-        }
-        ok
+        self.add_as_current(
+            InsertOrigin::Editor,
+            &name,
+            &g.style,
+            &graph,
+            Some("Duplicate graph"),
+            session,
+        )
     }
 
     pub fn delete_graph(&mut self, session: &mut DocumentSession) -> bool {
@@ -4515,47 +4317,29 @@ impl NodeEffectsController {
         let lines_bg = lines.clone();
 
         let handle = thread::spawn(move || {
-            let make_audio = || {
-                audio_port.as_ref().map(|(port, identity)| AudioPeaksInput {
-                    port: port.as_ref(),
-                    identity: identity.clone(),
-                })
-            };
-            let owners = if !typesetting && !every_line {
+            let run_with = |sources, progress| {
                 let opts = NodeEffectOptions {
                     measure: measure.as_deref(),
                     lua: lua_arc.as_deref(),
-                    audio: make_audio(),
+                    audio: audio_port.as_ref().map(|(port, identity)| AudioPeaksInput {
+                        port: port.as_ref(),
+                        identity: identity.clone(),
+                    }),
                     glyphs: glyphs.as_deref(),
                     images: images.as_deref(),
                     video,
+                    sources,
                     trust_lua,
                     new_document: new_doc,
                     threads: 0,
                     cache: Some(cache.as_ref()),
-                    progress: Some(op.as_ref()),
+                    progress: Some(progress),
                     ..NodeEffectOptions::default()
                 };
-                Some(run_node_effect(&doc, &g.name, &g.style, &graph, opts))
-            } else {
-                None
+                run_node_effect(&doc, &g.name, &g.style, &graph, opts)
             };
-            let opts = NodeEffectOptions {
-                measure: measure.as_deref(),
-                lua: lua_arc.as_deref(),
-                audio: make_audio(),
-                glyphs: glyphs.as_deref(),
-                images: images.as_deref(),
-                video,
-                sources: (!every_line).then_some(lines_bg),
-                trust_lua,
-                new_document: new_doc,
-                threads: 0,
-                cache: Some(cache.as_ref()),
-                progress: Some(rp.as_ref()),
-                ..NodeEffectOptions::default()
-            };
-            let run = run_node_effect(&doc, &g.name, &g.style, &graph, opts);
+            let owners = (!typesetting && !every_line).then(|| run_with(None, op.as_ref()));
+            let run = run_with((!every_line).then_some(lines_bg), rp.as_ref());
             if let Ok(mut guard) = res_clone.lock() {
                 *guard = Some((run, owners));
             }
@@ -4752,7 +4536,7 @@ fn frames_text(i18n: Option<&I18n>, frames: i64) -> String {
     args.set("count", frames);
     match i18n {
         Some(i18n) => i18n.format("node-effects-frame-s", &args),
-        None => with_bundled_i18n(|i18n| i18n.format("node-effects-frame-s", &args)),
+        None => with_bundled(|i18n| i18n.format("node-effects-frame-s", &args)),
     }
 }
 
@@ -4780,17 +4564,6 @@ fn constant_text(i18n: Option<&I18n>, j: &Value) -> String {
         return format!("({})", parts.join(", "));
     }
     String::new()
-}
-
-fn format_number(v: f64) -> String {
-    if v.fract() == 0.0 && v.abs() < 1e15 {
-        format!("{}", v as i64)
-    } else {
-        format!("{v:.6}")
-            .trim_end_matches('0')
-            .trim_end_matches('.')
-            .to_owned()
-    }
 }
 
 fn node_value_text(i18n: Option<&I18n>, v: &NodeValue) -> String {

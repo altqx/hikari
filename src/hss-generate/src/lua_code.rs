@@ -1,12 +1,11 @@
+use crate::cache::{Hasher, hex};
 use hikari_automation::{lua_of_graph, template_holds_lua};
 use hikari_hss::{
     GraphBlock, HssBlock, KaraokeBlock, TemplateBlock, TemplateBlockSubtitleExt, TemplateKind,
 };
 use hikari_node_effects::{holds_lua, parse_graph};
 use hikari_subtitle::Line;
-use sha2::{Digest as _, Sha256};
 use std::collections::BTreeSet;
-use std::fmt::Write as _;
 use std::sync::Arc;
 
 /// Names one piece of Lua: any change to its code gives another name.
@@ -16,16 +15,7 @@ pub struct LuaCodeId(String);
 impl LuaCodeId {
     /// The name of the code made of `parts`, in their order.
     pub fn of<'a>(parts: impl IntoIterator<Item = &'a [u8]>) -> Self {
-        let mut hasher = Sha256::new();
-        for part in parts {
-            hasher.update((part.len() as u64).to_le_bytes());
-            hasher.update(part);
-        }
-        let mut name = String::with_capacity(64);
-        for byte in hasher.finalize() {
-            let _ = write!(name, "{byte:02x}");
-        }
-        Self(name)
+        Self(hex(&Hasher::default().parts(parts).finish()))
     }
 
     pub fn as_str(&self) -> &str {

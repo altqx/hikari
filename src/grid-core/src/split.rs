@@ -1,16 +1,16 @@
 use std::collections::BTreeSet;
 
+use hikari_document::script_resolution::{Resolution, script_resolution, stamp_script_resolution};
 use hikari_document::{Command, CommandRefusal, DocumentSession, Selection};
-use hikari_override_tags::Colour;
-use hikari_subtitle::{Line, LineId};
+use hikari_seams::LegacyTimebase;
+use hikari_subtitle::{Line, LineId, StyleValues, style_raw_fields};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::animation::{
-    BakeFrame, Resolution, RetimeWindow, StyleValues, bake_animations, decode_styles,
-    drop_redundant, merge_blocks, retime_animations, script_resolution, stamp_script_resolution,
+    BakeFrame, RetimeWindow, bake_animations, builtin_style, decode_styles, drop_redundant,
+    merge_blocks, retime_animations,
 };
 use crate::doc_ext::{edit_line, insert_copy_after, ms, ms_of, zero_it};
-use crate::timebase::LegacyTimebase;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FrameAnimations {
@@ -195,7 +195,7 @@ pub fn split_at_video_time(
     visible: Option<&dyn Fn(LineId) -> bool>,
 ) -> Result<(), CommandRefusal> {
     let selected = shown_selected(session, visible);
-    if selected.len() != 1 || timebase.empty() {
+    if selected.len() != 1 || timebase.is_empty() {
         return Err(CommandRefusal::Invalid);
     }
     let cut = zero_it(i64::from(
@@ -326,7 +326,7 @@ pub fn line_pieces(
 ) -> Vec<Line> {
     let start_ms = ms_of(line.start.value) as i32;
     let end_ms = ms_of(line.end.value) as i32;
-    if count < 1 || end_ms <= start_ms || (unit == SplitUnit::Frames && timebase.empty()) {
+    if count < 1 || end_ms <= start_ms || (unit == SplitUnit::Frames && timebase.is_empty()) {
         return vec![line.clone()];
     }
     let mut cuts: Vec<i32> = Vec::new();
@@ -348,7 +348,7 @@ pub fn line_pieces(
         let mut at = i64::from(start_ms) + step;
         while at < i64::from(end_ms) {
             let t = at as i32;
-            if timebase.empty() {
+            if timebase.is_empty() {
                 push_cut(zero_it(i64::from(t)) as i32);
             } else {
                 let f = timebase.frame_at(t);
@@ -396,7 +396,7 @@ pub fn split_every(
     unit: SplitUnit,
     visible: Option<&dyn Fn(LineId) -> bool>,
 ) -> Result<(), CommandRefusal> {
-    if count < 1 || (unit == SplitUnit::Frames && timebase.empty()) {
+    if count < 1 || (unit == SplitUnit::Frames && timebase.is_empty()) {
         return Err(CommandRefusal::Invalid);
     }
     let selected = shown_selected(session, visible);
@@ -660,33 +660,10 @@ const SF_MARGIN_R: usize = 20;
 const SF_MARGIN_V: usize = 21;
 
 fn style_fields_of(v: &StyleValues) -> Vec<String> {
-    let col = |c: Colour| format!("&H{:02X}{:02X}{:02X}{:02X}", c.a, c.b, c.g, c.r);
-    let s = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
-    vec![
-        s(&v.name),
-        s(&v.fontname),
-        s(&v.fontsize),
-        col(v.primary),
-        col(v.secondary),
-        col(v.outline),
-        col(v.back),
-        if v.bold { "-1" } else { "0" }.to_owned(),
-        if v.italic { "-1" } else { "0" }.to_owned(),
-        if v.underline { "-1" } else { "0" }.to_owned(),
-        if v.strike_out { "-1" } else { "0" }.to_owned(),
-        s(&v.scale_x),
-        s(&v.scale_y),
-        s(&v.spacing),
-        s(&v.angle),
-        v.border_style.to_string(),
-        s(&v.outline_width),
-        s(&v.shadow),
-        s(&v.alignment),
-        s(&v.margin_left),
-        s(&v.margin_right),
-        s(&v.margin_vertical),
-        s(&v.encoding),
-    ]
+    style_raw_fields(v)
+        .iter()
+        .map(|field| String::from_utf8_lossy(field).into_owned())
+        .collect()
 }
 
 struct SimpleTag {
@@ -1288,7 +1265,7 @@ pub fn split_at_cursor(
         .line(id)
         .ok_or(CommandRefusal::Invalid)?
         .clone();
-    if times == SplitTimes::Video && timebase.empty() {
+    if times == SplitTimes::Video && timebase.is_empty() {
         return Err(CommandRefusal::Invalid);
     }
     let text = to_u16(&line.text);
@@ -1376,7 +1353,9 @@ fn placement_of(
     styles: &[StyleValues],
     resolution: Resolution,
 ) -> Placement {
-    let style = style_for(styles, &line.style).cloned().unwrap_or_default();
+    let style = style_for(styles, &line.style)
+        .cloned()
+        .unwrap_or_else(builtin_style);
     let fields = style_fields_of(&style);
     const POS_NAMES: &[&str] = &[
         "pos", "move", "an", "org", "fscx", "fscy", "fsp", "frx", "fry", "frz", "fr", "fs", "fn",
@@ -1493,6 +1472,68 @@ fn place_at(placement: &Placement, block: &mut Vec<u16>, x: f32, y: f32) {
     }
 }
 
+fn alignment_share(an: i32) -> f32 {
+    match an % 3 {
+        2 => 0.5,
+        0 => 1.0,
+        _ => 0.0,
+    }
+}
+
+fn wrap_sizes(
+    measure: &mut dyn TextMeasurePort,
+    placement: &Placement,
+    text: &[u16],
+    wraps: &[Vec<u16>],
+) -> (Vec<(f32, f32)>, f32) {
+    let mut style = placement.fields.clone();
+    let mut sizes = Vec::with_capacity(wraps.len());
+    let mut full_height = 0.0f32;
+    for wrap in wraps {
+        let target = match wrap.iter().rposition(|&c| !is_space16(c)) {
+            Some(last) => &wrap[..=last],
+            None => text,
+        };
+        let (w, h) = tagged_extents(measure, &mut style, target).unwrap_or((0.0, 0.0));
+        sizes.push((w, h));
+        full_height += h;
+    }
+    (sizes, full_height)
+}
+
+fn visible_anchor(
+    measure: &mut dyn TextMeasurePort,
+    style: &[String],
+    piece: &[u16],
+    x: f32,
+    width: f32,
+    an: i32,
+) -> f32 {
+    let tags = first_tags_block(piece);
+    let shown = stripped_u16(piece);
+    let lead = shown
+        .iter()
+        .position(|&c| !is_space16(c))
+        .unwrap_or(shown.len());
+    let end = shown
+        .iter()
+        .rposition(|&c| !is_space16(c))
+        .map_or(lead, |p| p + 1);
+    let mut width_of = |part: &[u16]| {
+        let tagged = [tags.as_slice(), part].concat();
+        tagged_extents(measure, &mut style.to_vec(), &tagged).map(|(w, _)| w)
+    };
+    let mut visible = width;
+    let mut leading = 0.0f32;
+    if lead > 0 || end < shown.len() {
+        visible = width_of(&shown[lead..end]).unwrap_or(width);
+    }
+    if lead > 0 {
+        leading = width_of(&shown[..lead]).unwrap_or(0.0);
+    }
+    x + leading + visible * alignment_share(an)
+}
+
 pub fn split_by_text(
     session: &mut DocumentSession,
     kind: SplitText,
@@ -1527,25 +1568,7 @@ pub fn split_by_text(
         let wraps_table = legacy_split_by_wrap(&text);
         let wraps = wraps_table.len().saturating_sub(1);
         let mut y = placement.posy;
-        let mut sizes: Vec<(f32, f32)> = Vec::with_capacity(wraps_table.len());
-        let mut full_height = 0.0f32;
-        {
-            let mut style_c = placement.fields.clone();
-            for wrap in &wraps_table {
-                let mut trimmed = wrap.clone();
-                while trimmed.last().is_some_and(|&c| is_space16(c)) {
-                    trimmed.pop();
-                }
-                let target = if trimmed.is_empty() {
-                    text.as_slice()
-                } else {
-                    trimmed.as_slice()
-                };
-                let (w, h) = tagged_extents(measure, &mut style_c, target).unwrap_or((0.0, 0.0));
-                sizes.push((w, h));
-                full_height += h;
-            }
-        }
+        let (sizes, full_height) = wrap_sizes(measure, &placement, &text, &wraps_table);
         let mut style_c = placement.fields.clone();
         let mut current = text.clone();
         let mut texts: Vec<Vec<u8>> = Vec::new();
@@ -1601,47 +1624,12 @@ pub fn split_by_text(
                 }
                 let mut anchor = x;
                 if by_blocks {
-                    let tags_only = first_tags_block(raw_piece);
-                    let shown = stripped_u16(raw_piece);
-                    let lead = shown
-                        .iter()
-                        .position(|&c| !is_space16(c))
-                        .unwrap_or(shown.len());
-                    let end = shown
-                        .iter()
-                        .rposition(|&c| !is_space16(c))
-                        .map_or(lead, |p| p + 1);
-                    let mut visible_w = w;
-                    let mut leading_w = 0.0f32;
-                    if lead > 0 || end < shown.len() {
-                        let mut measured = style_before.clone();
-                        let mut arg = tags_only.clone();
-                        arg.extend_from_slice(&shown[lead..end]);
-                        if let Some((vw, _)) = tagged_extents(measure, &mut measured, &arg) {
-                            visible_w = vw;
-                        }
-                    }
-                    if lead > 0 {
-                        let mut measured = style_before;
-                        let mut arg = tags_only;
-                        arg.extend_from_slice(&shown[..lead]);
-                        if let Some((lw, _)) = tagged_extents(measure, &mut measured, &arg) {
-                            leading_w = lw;
-                        }
-                    }
+                    anchor = visible_anchor(measure, &style_before, raw_piece, x, w, placement.an);
                     if let Some(ts) = txt.iter().position(|&c| !is_space16(c)) {
                         txt = txt[ts..].to_vec();
                     } else {
                         txt.clear();
                     }
-                    let share = if placement.an % 3 == 2 {
-                        0.5
-                    } else if placement.an % 3 == 0 {
-                        1.0
-                    } else {
-                        0.0
-                    };
-                    anchor = x + leading_w + visible_w * share;
                 }
                 if has_wrap {
                     y += h;
@@ -1864,32 +1852,7 @@ fn karaoke_places(
     text: &[u16],
     cuts: &[KaraokeCut],
 ) -> Vec<(f32, f32)> {
-    let share = if placement.an % 3 == 2 {
-        0.5
-    } else if placement.an % 3 == 0 {
-        1.0
-    } else {
-        0.0
-    };
-    let mut sizes: Vec<(f32, f32)> = Vec::new();
-    let mut full_height = 0.0f32;
-    {
-        let mut style = placement.fields.clone();
-        for wrap in legacy_split_by_wrap(text) {
-            let mut trimmed = wrap;
-            while trimmed.last().is_some_and(|&c| is_space16(c)) {
-                trimmed.pop();
-            }
-            let target = if trimmed.is_empty() {
-                text
-            } else {
-                trimmed.as_slice()
-            };
-            let (w, h) = tagged_extents(measure, &mut style, target).unwrap_or((0.0, 0.0));
-            sizes.push((w, h));
-            full_height += h;
-        }
-    }
+    let (sizes, full_height) = wrap_sizes(measure, placement, text, &legacy_split_by_wrap(text));
     let mut ys: Vec<f32> = Vec::with_capacity(sizes.len());
     for (k, &(_, h)) in sizes.iter().enumerate() {
         if k > 0 {
@@ -1923,40 +1886,14 @@ fn karaoke_places(
                 .min(sizes.len().saturating_sub(1));
             if wrap != Some(w_idx) {
                 wrap = Some(w_idx);
-                x = placement.posx - sizes[w_idx].0 * share;
+                x = placement.posx - sizes[w_idx].0 * alignment_share(placement.an);
             }
             let style_before = style.clone();
             let (width, _) = tagged_extents(measure, &mut style, portion).unwrap_or((0.0, 0.0));
             if places.len() == k {
-                let tags_only = first_tags_block(portion);
-                let shown = stripped_u16(portion);
-                let lead = shown
-                    .iter()
-                    .position(|&c| !is_space16(c))
-                    .unwrap_or(shown.len());
-                let last = shown
-                    .iter()
-                    .rposition(|&c| !is_space16(c))
-                    .map_or(lead, |p| p + 1);
-                let mut visible = width;
-                let mut leading = 0.0f32;
-                if lead > 0 || last < shown.len() {
-                    let mut measured = style_before.clone();
-                    let mut arg = tags_only.clone();
-                    arg.extend_from_slice(&shown[lead..last]);
-                    if let Some((vw, _)) = tagged_extents(measure, &mut measured, &arg) {
-                        visible = vw;
-                    }
-                }
-                if lead > 0 {
-                    let mut measured = style_before;
-                    let mut arg = tags_only;
-                    arg.extend_from_slice(&shown[..lead]);
-                    if let Some((lw, _)) = tagged_extents(measure, &mut measured, &arg) {
-                        leading = lw;
-                    }
-                }
-                places.push((x + leading + visible * share, ys[w_idx]));
+                let anchor =
+                    visible_anchor(measure, &style_before, portion, x, width, placement.an);
+                places.push((anchor, ys[w_idx]));
             }
             x += width;
             match next_start {

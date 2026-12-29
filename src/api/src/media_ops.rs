@@ -1,6 +1,7 @@
 use hikari_base64::encode as b64_encode;
 use hikari_document::{DocumentId, SubtitleDocument};
 use hikari_media_helper::shrink::shrink_frame;
+use hikari_override_tags::format_colour;
 use hikari_subtitle::{Line, LineId};
 use serde_json::{Value, json};
 
@@ -8,7 +9,7 @@ use crate::file_ops::check_unreviewed_write;
 use crate::host::{
     ApiHost, AudioPeaksError, MediaHost, OverlayFrame, PixelRect, VideoFrameData, VideoFrameRequest,
 };
-use crate::operations::resolve_document;
+use crate::operations::target;
 use crate::registry::{Api, ApiError, ApiResult, Caller, errors, fail, fail_with};
 
 const MAX_KEYFRAMES: usize = 500;
@@ -49,6 +50,13 @@ fn estimate_rms_db(lo: i16, hi: i16) -> f64 {
 
 pub(crate) fn no_video() -> ApiResult {
     fail(errors::UNAVAILABLE, "No video is open.")
+}
+
+pub(crate) fn open_video<'h>(host: &'h ApiHost<'_>) -> Result<&'h dyn MediaHost, Box<ApiError>> {
+    match host.media.as_deref() {
+        Some(media) if media.video_open() => Ok(media),
+        _ => Err(no_video().unwrap_err()),
+    }
 }
 
 fn no_audio() -> ApiResult {
@@ -285,29 +293,16 @@ fn resolve_drawn(
     host: &ApiHost<'_>,
     caller: &Caller,
     params: &Value,
-) -> Result<(DocumentId, Option<LineId>), Box<ApiError>> {
-    let Some(docs) = host.documents.as_deref() else {
-        return Err(Box::new(ApiError::new(
-            errors::UNAVAILABLE,
-            "No documents are available.",
-        )));
-    };
-    let doc_id = resolve_document(docs, caller, params)?;
+) -> Result<(DocumentId, Option<Line>), Box<ApiError>> {
+    let (doc_id, session) = target(host, caller, params)?;
     let Some(raw_line) = params.get("line").and_then(Value::as_u64) else {
         return Ok((doc_id, None));
     };
     let line_id = LineId(raw_line);
-    let Some(session) = docs.session(doc_id) else {
-        return Err(Box::new(ApiError::with_data(
-            errors::NOT_FOUND,
-            format!("No open Document has id {}.", doc_id.0),
-            json!({ "document": doc_id.0 }),
-        )));
-    };
-    if session.document().line(line_id).is_none() {
+    let Some(line) = session.document().line(line_id) else {
         return Err(no_line(line_id));
-    }
-    Ok((doc_id, Some(line_id)))
+    };
+    Ok((doc_id, Some((**line).clone())))
 }
 
 fn draw_lines(
@@ -356,10 +351,6 @@ fn not_decoded(frame: u64) -> Box<ApiError> {
     ))
 }
 
-fn ass_colour(r: u8, g: u8, b: u8) -> String {
-    format!("&H{b:02X}{g:02X}{r:02X}&")
-}
-
 pub(crate) fn op_video_info(host: &ApiHost<'_>) -> ApiResult {
     let Some(media) = host.media.as_deref() else {
         return Ok(json!({ "open": false }));
@@ -381,12 +372,7 @@ pub(crate) fn op_video_info(host: &ApiHost<'_>) -> ApiResult {
 }
 
 pub(crate) fn op_video_frame_at_time(host: &ApiHost<'_>, params: &Value) -> ApiResult {
-    let Some(media) = host.media.as_deref() else {
-        return no_video();
-    };
-    if !media.video_open() {
-        return no_video();
-    }
+    let media = open_video(host)?;
     let time = params["time"].as_i64().unwrap_or(0);
     let Some(frame) = media.frame_from_ms(time) else {
         return no_video();
@@ -395,12 +381,7 @@ pub(crate) fn op_video_frame_at_time(host: &ApiHost<'_>, params: &Value) -> ApiR
 }
 
 pub(crate) fn op_video_time_of_frame(host: &ApiHost<'_>, params: &Value) -> ApiResult {
-    let Some(media) = host.media.as_deref() else {
-        return no_video();
-    };
-    if !media.video_open() {
-        return no_video();
-    }
+    let media = open_video(host)?;
     let frame = params["frame"].as_u64().unwrap_or(0);
     let Some(time) = media.ms_from_frame(frame) else {
         return no_video();
@@ -428,33 +409,24 @@ pub(crate) fn op_video_frame(host: &mut ApiHost<'_>, caller: &Caller, params: &V
         if host.render.is_none() {
             return cannot_draw();
         }
-        let (doc_id, line_id) = resolve_drawn(host, caller, params)?;
-        line_id.map(|lid| (doc_id, lid))
+        let (doc_id, line) = resolve_drawn(host, caller, params)?;
+        line.map(|line| (doc_id, line))
     } else {
         None
     };
 
-    let target_line = only.and_then(|(doc_id, line_id)| {
-        host.documents
-            .as_deref()?
-            .session(doc_id)?
-            .document()
-            .line(line_id)
-            .map(|l| (**l).clone())
-    });
-
     let Some(media) = host.media.as_deref_mut() else {
         return no_video();
     };
-    let index = frame_of(media, params, target_line.as_ref());
+    let index = frame_of(media, params, only.as_ref().map(|(_, line)| line));
     let VideoFrameData {
         width: src_w,
         height: src_h,
         mut bgra,
     } = decoded(media, index, subtitles && only.is_none())?;
 
-    if let Some((doc_id, line_id)) = only {
-        let Some(overlay) = draw_lines(host, doc_id, Some(line_id), index, src_w, src_h) else {
+    if let Some((doc_id, line)) = only {
+        let Some(overlay) = draw_lines(host, doc_id, Some(line.id), index, src_w, src_h) else {
             return not_drawn(index);
         };
         composite_overlay(&overlay, &mut bgra, src_w, src_h);
@@ -504,23 +476,16 @@ pub(crate) fn op_video_ink_bounds(
     if host.render.is_none() {
         return cannot_draw();
     }
-    let (doc_id, line_id) = resolve_drawn(host, caller, params)?;
-    let target_line = line_id.and_then(|lid| {
-        host.documents
-            .as_deref()?
-            .session(doc_id)?
-            .document()
-            .line(lid)
-            .map(|l| (**l).clone())
-    });
+    let (doc_id, line) = resolve_drawn(host, caller, params)?;
     let (index, width, height) = {
         let Some(media) = host.media.as_deref() else {
             return no_video();
         };
-        let index = frame_of(media, params, target_line.as_ref());
+        let index = frame_of(media, params, line.as_ref());
         let (w, h) = media.video_size();
         (index, w, h)
     };
+    let line_id = line.map(|line| line.id);
     let Some(overlay) = draw_lines(host, doc_id, line_id, index, width, height) else {
         return not_drawn(index);
     };
@@ -591,7 +556,7 @@ pub(crate) fn op_video_colours(host: &mut ApiHost<'_>, params: &Value) -> ApiRes
         colours.push(json!({
             "x": x,
             "y": y,
-            "colour": ass_colour(mean(2), mean(1), mean(0)),
+            "colour": format_colour(mean(2), mean(1), mean(0)),
         }));
     }
     Ok(json!({
@@ -601,12 +566,7 @@ pub(crate) fn op_video_colours(host: &mut ApiHost<'_>, params: &Value) -> ApiRes
 }
 
 pub(crate) fn op_video_keyframes(host: &ApiHost<'_>, params: &Value) -> ApiResult {
-    let Some(media) = host.media.as_deref() else {
-        return no_video();
-    };
-    if !media.video_open() {
-        return no_video();
-    }
+    let media = open_video(host)?;
     let has_window_alias = params.get("startMs").is_some()
         || params.get("endMs").is_some()
         || params.get("limit").is_some();
@@ -757,27 +717,12 @@ pub(crate) fn op_media_active(host: &ApiHost<'_>) -> ApiResult {
         json!({ "open": false, "streams": [] })
     };
 
-    let audio = if media.audio_open() {
-        let mut obj = match media.audio_info() {
-            Some(info) if info.sample_rate > 0 => json!({
-                "open": true,
-                "ready": info.ready,
-                "duration": info.duration_ms,
-                "sampleRate": info.sample_rate,
-                "channels": info.channels,
-            }),
-            _ => json!({
-                "open": true,
-                "ready": false,
-            }),
-        };
-        if let Some(path) = media.audio_path() {
-            obj["path"] = json!(path);
-        }
-        obj
-    } else {
-        json!({ "open": false })
-    };
+    let mut audio = op_audio_info(host)?;
+    if media.audio_open()
+        && let Some(path) = media.audio_path()
+    {
+        audio["path"] = json!(path);
+    }
 
     Ok(json!({
         "video": video,

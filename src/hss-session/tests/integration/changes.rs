@@ -1,4 +1,4 @@
-use crate::{MemoryIncludes, encode, line_of, open};
+use crate::{MemoryIncludes, line_of, open, saved};
 use hikari_document::{Command, DocumentSession, DraftChange, SubtitleDocument};
 use hikari_grid_core::{
     JoinKind, LegacyTimebase, SplitTimes, delete_lines, duplicate_lines, join_lines,
@@ -109,10 +109,6 @@ fn shown(doc: &SubtitleDocument, tags: &str) -> Vec<String> {
 fn session() -> DocumentSession {
     let document = open(FILE, &MemoryIncludes(HashMap::new()));
     DocumentSession::new(document, false)
-}
-
-fn saved(session: &DocumentSession) -> String {
-    String::from_utf8(encode(session.document()).unwrap().bytes).unwrap()
 }
 
 fn source(session: &DocumentSession) -> LineId {

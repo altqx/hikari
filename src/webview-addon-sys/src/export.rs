@@ -72,23 +72,13 @@ unsafe impl Send for AddonCallbackGuard {}
 unsafe impl Sync for AddonCallbackGuard {}
 
 impl AddonCallbackGuard {
-    fn emit_ipc(&self, msg: String) {
-        if let Some(cb) = self.raw.on_ipc {
-            let bytes = msg.as_bytes();
-            cb(self.raw.ctx, bytes.as_ptr(), bytes.len());
-        }
-    }
-
-    fn emit_blocked_nav(&self, url: String) {
-        if let Some(cb) = self.raw.on_blocked_navigation {
-            let bytes = url.as_bytes();
-            cb(self.raw.ctx, bytes.as_ptr(), bytes.len());
-        }
-    }
-
-    fn emit_blocked_popup(&self, url: String) {
-        if let Some(cb) = self.raw.on_blocked_popup {
-            let bytes = url.as_bytes();
+    fn emit_text(
+        &self,
+        callback: Option<extern "C" fn(*mut c_void, *const u8, usize)>,
+        text: String,
+    ) {
+        if let Some(cb) = callback {
+            let bytes = text.as_bytes();
             cb(self.raw.ctx, bytes.as_ptr(), bytes.len());
         }
     }
@@ -240,9 +230,13 @@ unsafe extern "C" fn create_child_trampoline<B: WebViewBackend + Default + 'stat
         let pop_guard = Arc::clone(&cb_guard);
         let menu_guard = Arc::clone(&cb_guard);
         let rust_callbacks = WebViewCallbacks {
-            on_ipc: Arc::new(move |m| ipc_guard.emit_ipc(m)),
-            on_blocked_navigation: Arc::new(move |u| nav_guard.emit_blocked_nav(u)),
-            on_blocked_popup: Arc::new(move |u| pop_guard.emit_blocked_popup(u)),
+            on_ipc: Arc::new(move |m| ipc_guard.emit_text(ipc_guard.raw.on_ipc, m)),
+            on_blocked_navigation: Arc::new(move |u| {
+                nav_guard.emit_text(nav_guard.raw.on_blocked_navigation, u);
+            }),
+            on_blocked_popup: Arc::new(move |u| {
+                pop_guard.emit_text(pop_guard.raw.on_blocked_popup, u);
+            }),
             on_text_menu: Arc::new(move |menu| menu_guard.emit_text_menu(menu)),
         };
 

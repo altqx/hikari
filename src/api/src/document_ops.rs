@@ -8,10 +8,10 @@ use hikari_tools::wx_regex::compile_wx_regex;
 use serde_json::{Map, Value, json};
 
 use crate::host::{ApiHost, DocumentHost};
-use crate::operations::{can_see_document, resolve_document};
+use crate::operations::{can_see_document, resolve_document, target};
 use crate::registry::{ApiError, ApiResult, Caller, err_with, errors, fail, fail_with};
 
-fn format_name(format: SubtitleFormat) -> &'static str {
+pub(crate) fn format_name(format: SubtitleFormat) -> &'static str {
     match format {
         SubtitleFormat::Ass => "ass",
         SubtitleFormat::Srt => "srt",
@@ -197,11 +197,7 @@ pub(crate) fn op_documents_get(host: &ApiHost<'_>, caller: &Caller, params: &Val
 }
 
 pub(crate) fn op_lines_list(host: &ApiHost<'_>, caller: &Caller, params: &Value) -> ApiResult {
-    let Some(docs) = host.documents.as_deref() else {
-        return fail(errors::UNAVAILABLE, "No documents are available.");
-    };
-    let id = resolve_document(docs, caller, params)?;
-    let session = docs.session(id).unwrap();
+    let (_, session) = target(host, caller, params)?;
     let offset = params.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
     let limit = params.get("limit").and_then(Value::as_u64).unwrap_or(1000) as usize;
     let fields = requested_fields(params);
@@ -221,11 +217,7 @@ pub(crate) fn op_lines_list(host: &ApiHost<'_>, caller: &Caller, params: &Value)
 }
 
 pub(crate) fn op_lines_get(host: &ApiHost<'_>, caller: &Caller, params: &Value) -> ApiResult {
-    let Some(docs) = host.documents.as_deref() else {
-        return fail(errors::UNAVAILABLE, "No documents are available.");
-    };
-    let id = resolve_document(docs, caller, params)?;
-    let session = docs.session(id).unwrap();
+    let (_, session) = target(host, caller, params)?;
     let doc = session.document();
     let fields = requested_fields(params);
     let kinds = kinds_for(doc, fields.as_deref());
@@ -279,11 +271,7 @@ fn line_matcher(
 }
 
 pub(crate) fn op_lines_find(host: &ApiHost<'_>, caller: &Caller, params: &Value) -> ApiResult {
-    let Some(docs) = host.documents.as_deref() else {
-        return fail(errors::UNAVAILABLE, "No documents are available.");
-    };
-    let id = resolve_document(docs, caller, params)?;
-    let session = docs.session(id).unwrap();
+    let (_, session) = target(host, caller, params)?;
     let text_needle = params.get("text").and_then(Value::as_str);
     let ignore_case = params
         .get("ignoreCase")
@@ -406,11 +394,7 @@ fn style_to_json(style: &StyleValues) -> Value {
 }
 
 pub(crate) fn op_styles_list(host: &ApiHost<'_>, caller: &Caller, params: &Value) -> ApiResult {
-    let Some(docs) = host.documents.as_deref() else {
-        return fail(errors::UNAVAILABLE, "No documents are available.");
-    };
-    let id = resolve_document(docs, caller, params)?;
-    let session = docs.session(id).unwrap();
+    let (_, session) = target(host, caller, params)?;
     let styles: Vec<Value> = decode_styles(session.document())
         .iter()
         .map(style_to_json)
@@ -422,11 +406,7 @@ pub(crate) fn op_styles_list(host: &ApiHost<'_>, caller: &Caller, params: &Value
 }
 
 pub(crate) fn op_info_list(host: &ApiHost<'_>, caller: &Caller, params: &Value) -> ApiResult {
-    let Some(docs) = host.documents.as_deref() else {
-        return fail(errors::UNAVAILABLE, "No documents are available.");
-    };
-    let id = resolve_document(docs, caller, params)?;
-    let session = docs.session(id).unwrap();
+    let (_, session) = target(host, caller, params)?;
     let mut info = Vec::new();
     for section in &session.parts().sections {
         if section.kind == SectionKind::ScriptInfo {
@@ -457,11 +437,7 @@ pub(crate) fn selection_in_doc_order(session: &hikari_document::DocumentSession)
 }
 
 pub(crate) fn op_selection_get(host: &ApiHost<'_>, caller: &Caller, params: &Value) -> ApiResult {
-    let Some(docs) = host.documents.as_deref() else {
-        return fail(errors::UNAVAILABLE, "No documents are available.");
-    };
-    let id = resolve_document(docs, caller, params)?;
-    let session = docs.session(id).unwrap();
+    let (id, session) = target(host, caller, params)?;
     let sel = session.selection();
     Ok(json!({
         "document": id.0,

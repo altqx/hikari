@@ -1,10 +1,11 @@
 use hikari_cmath_sys::ExactMaths;
 use std::collections::BTreeSet;
 
+use hikari_ass::legacy::atoi_saturating;
 use hikari_document::{Command, CommandRefusal, DocumentSession};
 use hikari_subtitle::{Line, LineId, SharedLine};
 
-use crate::format::{atoi_bytes, formatted_2dp};
+use crate::format::formatted_2dp;
 use crate::script::default_position;
 use crate::script_resolution::{script_resolution, stamp_script_resolution};
 use crate::style::StyleValues;
@@ -228,24 +229,8 @@ fn all_tags(text: &[u8], name: &[u8]) -> Vec<Tag> {
     out
 }
 
-fn trim_ws(bytes: &[u8]) -> &[u8] {
-    let s = bytes
-        .iter()
-        .position(|&b| !matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
-        .unwrap_or(bytes.len());
-    let e = bytes
-        .iter()
-        .rposition(|&b| !matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
-        .map_or(s, |i| i + 1);
-    &bytes[s..e]
-}
-
 fn parse_number(bytes: &[u8]) -> Option<f64> {
-    let trimmed = trim_ws(bytes);
-    if trimmed.is_empty() {
-        return None;
-    }
-    let s = std::str::from_utf8(trimmed).ok()?;
+    let s = std::str::from_utf8(bytes.trim_ascii()).ok()?;
     let v: f64 = s.parse().ok()?;
     v.is_finite().then_some(v)
 }
@@ -309,7 +294,7 @@ fn alignment_of(line: &Line, g: &Geometry<'_>) -> i32 {
     {
         return v as i32;
     }
-    let an = atoi_bytes(&(g.style)(line).alignment);
+    let an = atoi_saturating(&(g.style)(line).alignment);
     if (1..=9).contains(&an) { an } else { 2 }
 }
 
@@ -593,7 +578,7 @@ fn petzku_alignment(line: &Line, g: &Geometry<'_>) -> i32 {
     {
         return i32::from(digit - b'0');
     }
-    atoi_bytes(&(g.style)(line).alignment)
+    atoi_saturating(&(g.style)(line).alignment)
 }
 
 fn lua_round(v: f64) -> f64 {
@@ -726,8 +711,8 @@ pub fn position_to_margins_line(line: &mut Line, g: &Geometry<'_>) -> bool {
     } else if row == 0 {
         line.margin_vertical.value = lua_round(f64::from(g.height) - y) as i64;
     }
-    let style_l = atoi_bytes(&style.margin_left);
-    let style_r = atoi_bytes(&style.margin_right);
+    let style_l = atoi_saturating(&style.margin_left);
+    let style_r = atoi_saturating(&style.margin_right);
     let left = if line.margin_left.value != 0 {
         line.margin_left.value as f64
     } else {
@@ -786,17 +771,17 @@ pub fn margins_to_position_line(line: &mut Line, g: &Geometry<'_>) -> bool {
     let l = if line.margin_left.value != 0 {
         line.margin_left.value as f64
     } else {
-        f64::from(atoi_bytes(&style.margin_left))
+        f64::from(atoi_saturating(&style.margin_left))
     };
     let r = if line.margin_right.value != 0 {
         line.margin_right.value as f64
     } else {
-        f64::from(atoi_bytes(&style.margin_right))
+        f64::from(atoi_saturating(&style.margin_right))
     };
     let v = if line.margin_vertical.value != 0 {
         line.margin_vertical.value as f64
     } else {
-        f64::from(atoi_bytes(&style.margin_vertical))
+        f64::from(atoi_saturating(&style.margin_vertical))
     };
     let an = petzku_alignment(line, g);
     let x = match an % 3 {
@@ -903,31 +888,6 @@ pub const fn cycle_tag_name(tag: CycleTag) -> &'static [u8] {
         CycleTag::An => b"an",
         CycleTag::Fsp => b"fsp",
     }
-}
-
-pub fn default_cycle_values(tag: CycleTag) -> Vec<Vec<u8>> {
-    let slice: &[&[u8]] = match tag {
-        CycleTag::Blur => &[
-            b"0.6", b"0.8", b"1", b"1.2", b"1.5", b"2", b"2.5", b"3", b"4", b"5", b"6", b"8",
-            b"10", b"0.4", b"0.5",
-        ],
-        CycleTag::Bord => &[
-            b"0", b"1", b"1.5", b"2", b"2.5", b"3", b"4", b"5", b"6", b"7", b"8", b"9", b"10",
-            b"11", b"12", b"15", b"20",
-        ],
-        CycleTag::Shad => &[
-            b"0", b"1", b"1.5", b"2", b"2.5", b"3", b"4", b"5", b"6", b"7", b"8", b"9", b"10",
-            b"11", b"12",
-        ],
-        CycleTag::Alpha => &[
-            b"FF", b"00", b"10", b"30", b"60", b"80", b"A0", b"C0", b"E0",
-        ],
-        CycleTag::An => &[b"1", b"2", b"3", b"4", b"5", b"6", b"7", b"8", b"9"],
-        CycleTag::Fsp => &[
-            b"0", b"1", b"2", b"3", b"4", b"5", b"6", b"7", b"8", b"10", b"12", b"15", b"20", b"30",
-        ],
-    };
-    slice.iter().map(|v| v.to_vec()).collect()
 }
 
 pub fn cycle_text(source: &[u8], tag: CycleTag, values: &[Vec<u8>], back: bool) -> Vec<u8> {

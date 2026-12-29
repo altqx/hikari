@@ -1,11 +1,11 @@
+use crate::common::{row_id, select_rows};
 use hikari_ass::{apply_frame_rate, load_ass, load_line_formats};
-use hikari_document::{DocumentSession, LineId, Selection, SubtitleDocument};
+use hikari_document::{DocumentSession, Selection, SubtitleDocument};
 use hikari_subtitle::{FrameRate, Provenance};
 use hikari_tools::{
     LegacyTimebase, ShiftContext, ShiftFailure, ShiftOutcome, ShiftPreview, ShiftProblem,
     ShiftTimesSettings, TimingEdge, change_tag_times, nudge_edge_by_ms, plan_shift, shift_times,
 };
-use std::collections::BTreeSet;
 
 const K_LINES: &[u8] = concat!(
     "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
@@ -35,21 +35,6 @@ fn times(session: &DocumentSession) -> Vec<(i32, i32)> {
 fn timebase() -> LegacyTimebase {
     let t: Vec<i32> = (0..400).map(|i| i * 40).collect();
     LegacyTimebase::new(t, 25.0)
-}
-
-fn row_id(session: &DocumentSession, i: usize) -> LineId {
-    session.document().lines().nth(i).unwrap().id
-}
-
-fn select_rows(session: &mut DocumentSession, rows: &[usize], active: usize) {
-    let active_id = row_id(session, active);
-    let selected: BTreeSet<LineId> = rows.iter().map(|&r| row_id(session, r)).collect();
-    session.set_selection(Selection {
-        active: Some(active_id),
-        selected,
-        anchor: Some(active_id),
-        ..Selection::default()
-    });
 }
 
 fn shift(

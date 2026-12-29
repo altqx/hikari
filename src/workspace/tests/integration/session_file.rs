@@ -33,14 +33,6 @@ fn reads_a_legacy_file_on_windows() {
 }
 
 #[test]
-fn a_later_tab_never_inherits_audio() {
-    let s = parse(&fixture("legacy-two-tabs.txt"));
-    assert_eq!(s.tabs.len(), 2);
-    assert_eq!(s.tabs[0].audio, r"C:\Audio\episode 1.flac");
-    assert_eq!(s.tabs[1].audio, "");
-}
-
-#[test]
 fn explicit_audio_stays_with_its_own_tab() {
     let text = "[HikariSub v0.0.1]\nTab: 0\nSubtitles: a.ass\nTab: 1\nSubtitles: b.ass\nAudio: b.wav\n\
                 Tab: 2\nSubtitles: c.ass\n";

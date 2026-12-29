@@ -46,7 +46,7 @@ pub struct StatusSegment {
     pub warning: bool,
 }
 
-pub(crate) fn tabular_figures() -> FontFeatures {
+pub fn tabular_figures() -> FontFeatures {
     static TNUM: OnceLock<FontFeatures> = OnceLock::new();
     TNUM.get_or_init(|| FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)])))
         .clone()
@@ -90,48 +90,9 @@ pub enum StatusBarField {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct SourceGeometry {
-    pub width: i32,
-    pub height: i32,
-    pub sar_num: i32,
-    pub sar_den: i32,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct AspectPair {
     pub width: i32,
     pub height: i32,
-}
-
-/// Computes the reduced display aspect pair matching HikariSub legacy divisor reduction.
-pub fn source_aspect(source: SourceGeometry) -> AspectPair {
-    let mut ar_width = if source.sar_num <= 0 || source.sar_den <= 0 {
-        source.width
-    } else {
-        ((source.width as f32) * ((source.sar_num as f32) / (source.sar_den as f32))) as i32
-    };
-    let mut ar_height = source.height;
-    if ar_width == 0 && ar_height == 0 {
-        return AspectPair::default();
-    }
-    loop {
-        let mut divided = false;
-        for d in (2..=10).rev() {
-            if ar_width % d == 0 && ar_height % d == 0 {
-                ar_width /= d;
-                ar_height /= d;
-                divided = true;
-                break;
-            }
-        }
-        if !divided {
-            break;
-        }
-    }
-    AspectPair {
-        width: ar_width,
-        height: ar_height,
-    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -778,16 +739,15 @@ impl StatusBarHost {
         if let Some(text) = selection_text {
             if text.is_empty() {
                 self.segments.retain(|s| s.id != "selection");
-            } else if let Some(existing) = self.segments.iter_mut().find(|s| s.id == "selection") {
-                existing.text = SharedString::from(text);
             } else {
-                self.segments.push(StatusSegment {
-                    id: "selection".to_owned(),
-                    text: SharedString::from(text),
-                    tooltip: None,
-                    alignment: StatusAlignment::Left,
-                    warning: false,
-                });
+                Self::upsert_segment_raw(
+                    &mut self.segments,
+                    "selection",
+                    text,
+                    None,
+                    StatusAlignment::Left,
+                    false,
+                );
             }
         }
         self.write_save_status(cx);
@@ -1026,25 +986,13 @@ impl StatusBarHost {
     ) {
         let id = id.into();
         let text = text.into();
-        if let Some(existing) = self.segments.iter_mut().find(|s| s.id == id) {
-            if existing.text == text
-                && existing.tooltip == tooltip
-                && existing.alignment == alignment
-            {
-                return;
-            }
-            existing.text = text;
-            existing.tooltip = tooltip;
-            existing.alignment = alignment;
-        } else {
-            self.segments.push(StatusSegment {
-                id,
-                text,
-                tooltip,
-                alignment,
-                warning: false,
-            });
+        let unchanged = self
+            .segment(&id)
+            .is_some_and(|s| s.text == text && s.tooltip == tooltip && s.alignment == alignment);
+        if unchanged {
+            return;
         }
+        Self::upsert_segment_raw(&mut self.segments, &id, text, tooltip, alignment, false);
         cx.notify();
     }
 
@@ -1217,6 +1165,41 @@ fn review_field(
     )
 }
 
+fn status_pill(
+    idx: usize,
+    seg: &StatusSegment,
+    warning: gpui::Rgba,
+    palette: StatusBarPalette,
+    dir: LayoutDirection,
+    cx: &App,
+) -> gpui::Stateful<Div> {
+    let hover = colour_to_rgba(if seg.warning {
+        palette.warning_hover
+    } else {
+        palette.hover
+    });
+    div()
+        .id(("hikari-status-seg", idx))
+        .a11y_static_text(seg.text.clone())
+        .flex()
+        .flex_row_for(dir)
+        .items_center()
+        .gap(px(4.0))
+        .px(px(STATUS_PILL_PADDING_X))
+        .py(px(STATUS_PILL_PADDING_Y))
+        .rounded(px(ThemeMetrics::RADIUS))
+        .when(seg.tooltip.is_some() || seg.warning, |d| {
+            d.hover(move |s| s.bg(hover))
+        })
+        .when(seg.warning, |d| {
+            d.bg(colour_to_rgba(palette.warning_bg))
+                .when_some(palette.warning_border, |d, b| {
+                    d.border_1().border_color(colour_to_rgba(b))
+                })
+                .child(icon_shape("notice-warning", 14.0, cx).text_color(warning))
+        })
+}
+
 fn plugin_field(
     ix: usize,
     item: &PluginStatusItem,
@@ -1353,7 +1336,6 @@ impl Render for StatusBarHost {
         let text = colour_to_rgba(roles.text());
         let muted = colour_to_rgba(roles.muted());
         let warning = colour_to_rgba(roles.warning());
-        let radius = px(ThemeMetrics::RADIUS);
 
         let mut left = div()
             .flex()
@@ -1424,43 +1406,17 @@ impl Render for StatusBarHost {
                     review_placed = true;
                 }
                 let selection = seg.id == "selection";
-                let seg_hover = colour_to_rgba(if seg.warning {
-                    palette.warning_hover
-                } else {
-                    palette.hover
-                });
-                let mut pill = div()
-                    .id(("hikari-status-seg", idx))
-                    .a11y_static_text(seg.text.clone())
-                    .flex()
-                    .flex_row_for(dir)
-                    .items_center()
-                    .gap(px(4.0))
-                    .px(px(STATUS_PILL_PADDING_X))
-                    .py(px(STATUS_PILL_PADDING_Y))
-                    .rounded(radius)
+                let pill = status_pill(idx, seg, warning, palette, dir, cx)
                     .font_features(tabular_figures())
                     .when(selection, |d| d.font_weight(FontWeight::MEDIUM))
-                    .when(seg.warning, |d| {
-                        d.bg(colour_to_rgba(palette.warning_bg))
-                            .when_some(palette.warning_border, |d, b| {
-                                d.border_1().border_color(colour_to_rgba(b))
-                            })
-                    })
-                    .when(seg.tooltip.is_some() || seg.warning, |d| {
-                        d.hover(move |s| s.bg(seg_hover))
-                    })
                     .text_color(if seg.warning {
                         warning
                     } else if selection {
                         text
                     } else {
                         muted
-                    });
-                if seg.warning {
-                    pill = pill.child(icon_shape("notice-warning", 14.0, cx).text_color(warning));
-                }
-                pill = pill.child(seg.text.clone());
+                    })
+                    .child(seg.text.clone());
                 doc_group = doc_group.child(with_tooltip(pill, seg.tooltip.clone()));
             }
             if !review_placed {
@@ -1514,35 +1470,9 @@ impl Render for StatusBarHost {
             }
             let colour = if seg.warning { warning } else { muted };
             let is_video_name = seg.id == "video_name";
-            let item_hover = colour_to_rgba(if seg.warning {
-                palette.warning_hover
-            } else {
-                palette.hover
-            });
-            let mut item = div()
-                .id(("hikari-status-seg", idx))
-                .a11y_static_text(seg.text.clone())
-                .flex()
-                .flex_row_for(dir)
-                .items_center()
-                .gap(px(4.0))
-                .px(px(STATUS_PILL_PADDING_X))
-                .py(px(STATUS_PILL_PADDING_Y))
-                .rounded(radius)
-                .when(!is_video_name, |d| d.font_features(tabular_figures()))
-                .when(seg.warning, |d| {
-                    d.bg(colour_to_rgba(palette.warning_bg))
-                        .when_some(palette.warning_border, |d, b| {
-                            d.border_1().border_color(colour_to_rgba(b))
-                        })
-                })
-                .when(seg.tooltip.is_some() || seg.warning, |d| {
-                    d.hover(move |s| s.bg(item_hover))
-                });
-            if seg.warning {
-                item = item.child(icon_shape("notice-warning", 14.0, cx).text_color(warning));
-            }
-            item = match labelled_parts(runtime, &seg.id, &seg.text) {
+            let item = status_pill(idx, seg, warning, palette, dir, cx)
+                .when(!is_video_name, |d| d.font_features(tabular_figures()));
+            let item = match labelled_parts(runtime, &seg.id, &seg.text) {
                 Some((prefix, value, suffix)) => item
                     .when(!prefix.is_empty(), |d| {
                         d.child(div().text_color(colour).child(prefix))

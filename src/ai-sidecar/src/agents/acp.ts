@@ -4,7 +4,7 @@ import { type AgentModelInfo, ErrorCode, type PlanStatus, type SessionNewParams,
     type SessionStopReason, type SessionSteerResult, type SessionUpdate, type ToolCallKind,
     type ToolCallStatus } from "../protocol";
 import type { Part } from "../providers/types";
-import { Peer, RpcError } from "../rpc";
+import { isObject, Peer, RpcError } from "../rpc";
 import { withSkills, type Skills } from "../skills/skills";
 
 export const kAcpServer = "hikari";
@@ -45,10 +45,6 @@ const kStopReasons: readonly SessionStopReason[] = ["end_turn", "max_tokens", "m
 const kReadKinds = new Set(["read", "search", "fetch", "think"]);
 const kEditKinds = new Set(["edit", "delete", "move"]);
 const kToolPrefixes = ["mcp__hikari__", "hikari_", "hikari.", "hikari/", "hikari:"];
-
-function isObject(value: unknown): value is Record<string, unknown> {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function servedByHikari(meta: unknown): boolean {
     if (!isObject(meta))

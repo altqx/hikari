@@ -4,7 +4,7 @@ use hikari_document::{
     Command, CommandRefusal, DocumentSession, DocumentTime, DraftChange, Line, LineId, MARGIN_MAX,
     SharedLine, SubtitleDocument, SubtitleFormat,
 };
-use hikari_subtitle::FrameRate;
+use hikari_subtitle::{FrameRate, Rounding, micro_dvd_field_time, mul_div};
 
 use crate::audio_karaoke::{AudioKaraoke, karaoke_keep_syllables_utf8};
 use crate::scene::KARAOKE_ROW_HEIGHT;
@@ -48,7 +48,7 @@ pub fn legacy_key_from_position_or_none(lines: &[AudioLineSpan], position: i32, 
     }
     let mut visible_lines = 0;
     if delta > 0 {
-        let mut i = position + 1;
+        let mut i = (position + 1).max(0);
         while i < count {
             if lines[i as usize].visible {
                 visible_lines += 1;
@@ -869,62 +869,6 @@ pub fn field_precision_time(format: SubtitleFormat, ms: i64) -> i64 {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MicroDvdTime {
-    pub frame: i64,
-    pub ms: i64,
-}
-
-fn mul_div_ceil(a: i64, b: i64, c: i64, d: i64) -> Option<i64> {
-    if c <= 0 || d <= 0 {
-        return None;
-    }
-    let num = i128::from(a).checked_mul(i128::from(b))?;
-    let den = i128::from(c).checked_mul(i128::from(d))?;
-    let q = if num >= 0 {
-        num.checked_add(den - 1)? / den
-    } else {
-        num / den
-    };
-    i64::try_from(q).ok()
-}
-
-pub fn micro_dvd_frame_time(frame: i64, rate: Option<FrameRate>) -> Option<DocumentTime> {
-    let rate = rate?;
-    if rate.numerator <= 0 || rate.denominator <= 0 {
-        return None;
-    }
-    let frame_den = i128::from(frame).checked_mul(i128::from(rate.denominator))?;
-    let us_num = frame_den.checked_mul(1_000_000)?;
-    let den = i128::from(rate.numerator);
-    let doubled = us_num.checked_mul(2)?;
-    let us = if doubled >= 0 {
-        doubled.checked_add(den)? / (den * 2)
-    } else {
-        doubled.checked_sub(den)? / (den * 2)
-    };
-    Some(DocumentTime::from_microseconds(i64::try_from(us).ok()?))
-}
-
-pub fn micro_dvd_field_time(ms: i64, rate: Option<FrameRate>) -> Option<MicroDvdTime> {
-    let rate = rate?;
-    if rate.numerator <= 0 || rate.denominator <= 0 {
-        return None;
-    }
-    let ms = ms.max(0);
-    let frame = mul_div_ceil(
-        ms.checked_mul(1000)?,
-        rate.numerator,
-        rate.denominator,
-        1_000_000,
-    )?;
-    let time = micro_dvd_frame_time(frame, Some(rate))?;
-    Some(MicroDvdTime {
-        frame,
-        ms: time.microseconds() / 1000,
-    })
-}
-
 pub fn legacy_field_time(format: SubtitleFormat, ms: i32) -> i32 {
     field_precision_time(format, i64::from(ms)) as i32
 }
@@ -1358,11 +1302,12 @@ pub fn commit_audio_times(
                     copy.set_start_frame(prev_end);
                     copy.set_end_frame(None);
                     if let Some(rate) = d.parts().frame_rate
-                        && let Some(frame) = mul_div_ceil(
+                        && let Ok(frame) = mul_div(
                             copy.end.value.microseconds(),
                             rate.numerator,
                             rate.denominator,
                             1_000_000,
+                            Rounding::Ceil,
                         )
                     {
                         copy.set_end_frame(Some(frame));
@@ -1402,20 +1347,14 @@ mod tests {
     };
     use hikari_subtitle::{
         FrameRate, Provenance, Record, Section, SectionKind, Sections, TextEncoding, TimeField,
+        micro_dvd_frame_time,
     };
 
     use super::*;
 
     use crate::audio_karaoke::KaraokeLine;
     use crate::karaoke_split::to_u16;
-
-    fn minute_view() -> AudioView {
-        let mut view = AudioView::new();
-        view.set_samples_percent(50, false, 0.5, 16);
-        view.set_source(48_000, 48_000 * 60);
-        view.resize(1000, 150, 22, 16);
-        view
-    }
+    use crate::view::minute_view;
 
     fn load_doc(text: &str) -> SubtitleDocument {
         let loaded = load_ass(text.as_bytes());
@@ -1475,7 +1414,7 @@ mod tests {
 
     impl TimingFixture {
         fn new() -> Self {
-            let view = minute_view();
+            let view = minute_view(16);
             Self {
                 view,
                 lines: vec![
@@ -1512,7 +1451,7 @@ mod tests {
 
     #[test]
     fn a_line_start_drag_leaves_the_syllable_hovered_before_it() {
-        let mut view = minute_view();
+        let mut view = minute_view(16);
         let mut karaoke = AudioKaraoke::new();
         karaoke.split_tags(
             &KaraokeLine {

@@ -8,9 +8,8 @@ use gpui::{
     StyledImage as _, Window, accesskit, div, img, px,
 };
 use hikari_document::SubtitleDocument;
-use hikari_export::ExportOptions;
 use hikari_hss::{GeneratorFailure, HssId};
-use hikari_hss_compile::{CompileFailure, CompileJob, ProblemKind, Reroll, Target};
+use hikari_hss_compile::{CompileFailure, ProblemKind, Reroll};
 use hikari_hss_generate::Stop;
 use hikari_hss_session::GeneratedEditError;
 use hikari_panel_grid::context_menu::REROLL_WITH_PREVIEWS as COMMAND;
@@ -53,22 +52,8 @@ impl Recipe {
     fn scene(&self, seed: &HssId, stop: &Stop) -> Result<Scene, GeneratorFailure> {
         let mut generators = self.generators.clone();
         generators.inputs.stop = stop.clone();
-        let tried = generators.run(&self.file, |generators| {
-            let job = CompileJob {
-                file: &self.file,
-                project: self.project.as_deref(),
-                output: &self.file,
-                target: Target::Ass {
-                    include_sources: false,
-                    embed_fonts: false,
-                },
-                forced_only: false,
-                no_sdh: false,
-                app_version: "",
-                export: ExportOptions::default(),
-                generators,
-            };
-            self.reroll.try_seed(&self.document, seed, &job)
+        let tried = generators.run_job(&self.file, self.project.as_deref(), |job| {
+            self.reroll.try_seed(&self.document, seed, job)
         });
         let tried = tried.map_err(why_not_made)?;
         Ok(Scene {
@@ -79,7 +64,7 @@ impl Recipe {
     }
 }
 
-fn why_not_made(failure: CompileFailure) -> GeneratorFailure {
+pub(super) fn why_not_made(failure: CompileFailure) -> GeneratorFailure {
     let CompileFailure::Refused { problems, .. } = failure else {
         return GeneratorFailure::NotSupported;
     };

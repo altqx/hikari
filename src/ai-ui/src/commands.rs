@@ -34,12 +34,6 @@ fn show_ai_panel(panel: &str, cx: &mut App) -> Value {
 
 type Probe = Arc<dyn Fn() -> bool + Send + Sync>;
 
-fn ensure(registry: &mut CommandRegistry, id: &'static str) {
-    if registry.descriptor(id).is_none() {
-        registry.register(CommandDescriptor::custom(id, HotkeyWindow::Global));
-    }
-}
-
 pub(crate) fn selected_lines(cx: &App) -> usize {
     cx.try_global::<WorkspaceHandle>()
         .and_then(|w| {
@@ -93,7 +87,7 @@ pub fn register_ai_commands(
         CMD_KEEP_ALL_AI_CHANGES,
         CMD_UNDO_ALL_AI_CHANGES,
     ] {
-        ensure(registry, id);
+        registry.ensure_global(id);
     }
 
     let on = Arc::clone(&ai_on);

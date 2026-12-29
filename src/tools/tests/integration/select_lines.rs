@@ -1,8 +1,7 @@
 use std::collections::BTreeSet;
 
-use crate::common::TestRegexEngine;
-use hikari_ass::load_ass;
-use hikari_document::{DocumentSession, Selection, SubtitleDocument};
+use crate::common::{TestRegexEngine, load, select_rows, texts};
+use hikari_document::DocumentSession;
 use hikari_subtitle::LineId;
 use hikari_tools::{
     SelectAction, SelectField, SelectLinesSettings, SelectMatch, SelectMode, select_lines,
@@ -18,16 +17,8 @@ Comment: 0,0:00:03.00,0:00:04.00,Sign,,0,0,0,,hello sign\n\
 Dialogue: 0,0:00:05.00,0:00:06.00,Default,Bob,0,0,0,fx,third\n\
 Dialogue: 0,0:00:07.00,0:00:08.00,Sign,,0,0,0,,\n";
 
-fn load_doc(text: &str) -> SubtitleDocument {
-    SubtitleDocument::new(load_ass(text.as_bytes()).document)
-}
-
 fn make_session() -> DocumentSession {
-    DocumentSession::new(load_doc(&format!("{K_HEADER}{K_LINES}")), false)
-}
-
-fn row_id(session: &DocumentSession, i: usize) -> LineId {
-    session.document().lines().nth(i).unwrap().id
+    DocumentSession::new(load(&format!("{K_HEADER}{K_LINES}")), false)
 }
 
 fn selected_rows(session: &DocumentSession) -> BTreeSet<usize> {
@@ -46,25 +37,6 @@ fn active_row(session: &DocumentSession) -> usize {
         .lines()
         .position(|l| session.selection().active == Some(l.id))
         .unwrap_or(99)
-}
-
-fn select_rows(session: &mut DocumentSession, rows: &[usize], active: usize) {
-    let ids: BTreeSet<LineId> = rows.iter().map(|&r| row_id(session, r)).collect();
-    let act = row_id(session, active);
-    session.set_selection(Selection {
-        active: Some(act),
-        selected: ids,
-        anchor: Some(act),
-        extent: None,
-    });
-}
-
-fn texts(session: &DocumentSession) -> Vec<String> {
-    session
-        .document()
-        .lines()
-        .map(|l| String::from_utf8_lossy(&l.text).into_owned())
-        .collect()
 }
 
 fn find_settings(text: &str, field: SelectField) -> SelectLinesSettings {
@@ -192,7 +164,7 @@ fn chosen_styles_match_only_their_whole_names() {
         .iter()
         .map(|style| format!("Dialogue: 0,0:00:01.00,0:00:02.00,{style},,0,0,0,,x\n"))
         .collect();
-    let mut session = DocumentSession::new(load_doc(&format!("{K_HEADER}{lines}")), false);
+    let mut session = DocumentSession::new(load(&format!("{K_HEADER}{lines}")), false);
     let chosen = ["Default", "Sign", "What?"].map(|name| name.as_bytes().to_vec());
     let mut s = find_settings("", SelectField::Style);
     s.find = styles_pattern(&chosen);
@@ -207,7 +179,7 @@ fn regex_match_errors_count_as_no_match_and_are_reported() {
         "{K_HEADER}Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{}b\n",
         "a".repeat(40)
     );
-    let mut long_line = DocumentSession::new(load_doc(&line), false);
+    let mut long_line = DocumentSession::new(load(&line), false);
     let mut s = find_settings("(a+)+$", SelectField::Text);
     s.match_kind = SelectMatch::Regex;
     let r = select_lines(&mut long_line, &s, &TestRegexEngine, None, None).unwrap();

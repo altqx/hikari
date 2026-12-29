@@ -11,9 +11,8 @@ use hikari_hss_generate::{CacheSetup, FinishedLines};
 use hikari_hss_session::{GeneratedEditError, GeneratedView, HssBinding, bake_all};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    BarCommand, CommandRegistry, InlineBarAction, InlineBarSeverity, InlineBarSpec,
-    LogNoticeRequest, LogSeverity, PushButtonKind, SettingsHandle, WorkspaceHandle,
-    document_settings_window, post_notice,
+    BarCommand, CommandRegistry, InlineBarSeverity, InlineBarSpec, LogNoticeRequest, LogSeverity,
+    SettingsHandle, WorkspaceHandle, document_settings_window, file_name,
 };
 use hikari_tools_ui::hss_export::finished_ass_of;
 use hikari_workspace::nearest_project_root;
@@ -22,9 +21,10 @@ use serde_json::Value;
 use super::dialog_window::{tr, tr_args, tr_count};
 use super::generated_lines::{Open, counted, tell_baked, tell_refused};
 use super::hss_saved::{ass_beside, let_replace};
+use super::hss_video::button;
 use super::message_box::{DefaultButton, Message, Severity, ask};
 use crate::background_save::digest;
-use crate::document_commands::{document_to_save, window_of};
+use crate::document_commands::{document_to_save, post_document_notice};
 
 const BAKE_EDITS: &str = "app.hss.bake_edits";
 const MAKE_AGAIN: &str = "app.hss.make_lines_again";
@@ -216,11 +216,6 @@ pub(super) fn replaced_by_save(id: DocumentId, ass: &Path, cx: &mut App) {
     }
 }
 
-fn name_of(path: &Path) -> String {
-    let name = path.file_name().unwrap_or_default();
-    name.to_string_lossy().into_owned()
-}
-
 /// `None` while a Line has typing that isn't in the content yet.
 fn content_of(id: DocumentId, cx: &App) -> Option<ContentId> {
     let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
@@ -243,16 +238,9 @@ fn edited(id: DocumentId, cx: &App) -> Option<&EditedAss> {
 
 pub(crate) fn bar(id: DocumentId, cx: &App) -> Option<InlineBarSpec> {
     let edited = edited(id, cx).filter(|edited| !edited.is_closed)?;
-    let button = |label, command| InlineBarAction {
-        icon_role: None,
-        label: tr(cx, label).to_string(),
-        kind: PushButtonKind::Normal,
-        enabled: true,
-        command: BarCommand::new(command),
-    };
     let bake = lines_to_bake(id, cx).is_some();
-    let bake = bake.then(|| button("hss-bar-bake-the-edits", BAKE_EDITS));
-    let again = button("hss-bar-make-them-again", MAKE_AGAIN);
+    let bake = bake.then(|| button("hss-bar-bake-the-edits", BAKE_EDITS, cx));
+    let again = button("hss-bar-make-them-again", MAKE_AGAIN, cx);
     Some(InlineBarSpec {
         key: "hss-file-bar".into(),
         severity: InlineBarSeverity::Warning,
@@ -260,7 +248,7 @@ pub(crate) fn bar(id: DocumentId, cx: &App) -> Option<InlineBarSpec> {
         text: tr_args(
             cx,
             "hss-bar-ass-was-changed",
-            &[("ass", name_of(&edited.ass))],
+            &[("ass", file_name(&edited.ass))],
         )
         .to_string(),
         progress: None,
@@ -293,7 +281,7 @@ fn make_again(id: DocumentId, cx: &mut App) {
     let Some(edited) = edited(id, cx) else {
         return;
     };
-    let ass = name_of(&edited.ass);
+    let ass = file_name(&edited.ass);
     let message = Message {
         id: "hssMakeLinesAgain",
         severity: Severity::Warning,
@@ -343,7 +331,7 @@ pub(super) fn bake_edits(id: DocumentId, cx: &mut App) {
         let command = Command::new(name, revision, Default::default(), true, &mut bake);
         session.run(command, cx)
     });
-    let ass = edited(id, cx).map(|edited| name_of(&edited.ass));
+    let ass = edited(id, cx).map(|edited| file_name(&edited.ass));
     let open = Open { id, session };
     match baked {
         Ok(baked) if ran.is_ok() => {
@@ -358,9 +346,8 @@ pub(super) fn bake_edits(id: DocumentId, cx: &mut App) {
         _ => {
             let title = tr(cx, "hss-edits-not-baked");
             let text = tr(cx, "hss-file-and-ass-are-unchanged");
-            let mut notice = LogNoticeRequest::new(LogSeverity::Error, title.to_string(), text);
-            notice.window = window_of(id, cx);
-            post_notice(cx, notice);
+            let notice = LogNoticeRequest::new(LogSeverity::Error, title.to_string(), text);
+            post_document_notice(id, notice, cx);
         }
     }
 }

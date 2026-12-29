@@ -1,6 +1,5 @@
 use std::collections::HashSet;
 use std::fmt;
-use std::io::Read as _;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -10,7 +9,10 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 
 use crate::auth::{AuthCallback, LoopbackAuthSession};
-use crate::client::AccountClient;
+use crate::client::{
+    AccountClient, ExchangeRequest, RefreshRequest, is_loopback_host, map_ureq_error,
+    read_bounded_body,
+};
 use crate::error::AccountError;
 use crate::store::{GITHUB_APP_CREDENTIAL_ACCOUNT, unix_now, zeroize_string};
 
@@ -375,18 +377,6 @@ fn matches_origin_url(candidate: &str, allowed_origin: &str) -> bool {
         && actual.port_or_known_default() == expected.port_or_known_default()
 }
 
-#[derive(Serialize)]
-struct GitHubAppExchangeRequest<'a> {
-    code: &'a str,
-    code_verifier: &'a str,
-    redirect_port: u16,
-}
-
-#[derive(Serialize)]
-struct GitHubAppRefreshRequest<'a> {
-    refresh_token: &'a str,
-}
-
 #[derive(Deserialize)]
 struct GitHubAppTokenResponse {
     access_token: String,
@@ -507,7 +497,7 @@ impl GitHubCloneClient {
         let grant_epoch_before = self.grant_epoch.load(Ordering::Acquire);
         let resp: GitHubAppTokenResponse = self.accounts.post_json_authed(
             GITHUB_APP_EXCHANGE_PATH,
-            &GitHubAppExchangeRequest {
+            &ExchangeRequest {
                 code: callback.code(),
                 code_verifier: callback.code_verifier(),
                 redirect_port: callback.redirect_port(),
@@ -701,7 +691,7 @@ impl GitHubCloneClient {
         }
         let result: Result<GitHubAppTokenResponse, AccountError> = self.accounts.post_json_authed(
             GITHUB_APP_REFRESH_PATH,
-            &GitHubAppRefreshRequest {
+            &RefreshRequest {
                 refresh_token: latest.refresh_token(),
             },
         );
@@ -782,12 +772,10 @@ impl GitHubCloneClient {
         let proxy = (!self.is_loopback_api)
             .then(|| system_proxy_for(&parsed))
             .flatten();
-        let resp = send_through(&self.agent, proxy.as_ref(), req).map_err(|err| match err {
-            ureq::Error::Timeout(_) => AccountError::Timeout,
-            other => AccountError::Network(other.to_string()),
-        })?;
+        let resp =
+            send_through(&self.agent, proxy.as_ref(), req).map_err(|e| map_ureq_error(&e))?;
         let status = resp.status().as_u16();
-        let body = read_bounded(resp, MAX_GITHUB_RESPONSE_BYTES)?;
+        let body = read_bounded_body(resp, MAX_GITHUB_RESPONSE_BYTES)?;
         match status {
             200..=299 => Ok(body),
             401 => Err(AccountError::Unauthorized),
@@ -936,25 +924,6 @@ fn merge_repositories(
     merged
 }
 
-fn read_bounded(
-    response: ureq::http::Response<ureq::Body>,
-    max_bytes: u64,
-) -> Result<Vec<u8>, AccountError> {
-    let mut body = Vec::new();
-    response
-        .into_body()
-        .into_reader()
-        .take(max_bytes.saturating_add(1))
-        .read_to_end(&mut body)
-        .map_err(|e| AccountError::Network(e.to_string()))?;
-    if body.len() as u64 > max_bytes {
-        return Err(AccountError::PayloadTooLarge(
-            "GitHub API response exceeds size limit".to_owned(),
-        ));
-    }
-    Ok(body)
-}
-
 #[derive(Deserialize)]
 struct GitHubErrorPayload {
     #[serde(default)]
@@ -969,10 +938,6 @@ fn github_error_message(body: &[u8], status: u16) -> String {
         .unwrap_or_else(|| format!("GitHub API HTTP {status}"))
 }
 
-fn is_loopback_host(host: Option<&str>) -> bool {
-    matches!(host, Some("127.0.0.1" | "localhost" | "[::1]" | "::1"))
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
@@ -981,7 +946,7 @@ mod tests {
     use std::io::Write as _;
     #[cfg(unix)]
     use std::io::{BufRead as _, BufReader};
-    use std::net::{TcpListener, TcpStream};
+    use std::net::TcpListener;
     #[cfg(unix)]
     use std::path::{Path, PathBuf};
     #[cfg(unix)]
@@ -1001,142 +966,7 @@ mod tests {
     use crate::client::AccountClientConfig;
     use crate::state::AccountProfile;
     use crate::store::{LocalAccountStore, SessionTokens};
-
-    #[derive(Default)]
-    struct MemoryKeyring {
-        entries: Mutex<HashMap<(String, String), String>>,
-    }
-
-    impl CredentialStore for MemoryKeyring {
-        fn read(&self, service: &str, account: &str) -> Result<Option<String>, ServiceError> {
-            Ok(self
-                .entries
-                .lock()
-                .unwrap()
-                .get(&(service.to_owned(), account.to_owned()))
-                .cloned())
-        }
-
-        fn write(&self, service: &str, account: &str, secret: &str) -> Result<(), ServiceError> {
-            self.entries
-                .lock()
-                .unwrap()
-                .insert((service.to_owned(), account.to_owned()), secret.to_owned());
-            Ok(())
-        }
-
-        fn remove(&self, service: &str, account: &str) -> Result<bool, ServiceError> {
-            Ok(self
-                .entries
-                .lock()
-                .unwrap()
-                .remove(&(service.to_owned(), account.to_owned()))
-                .is_some())
-        }
-    }
-
-    struct CapturedRequest {
-        method: String,
-        path: String,
-        headers: HashMap<String, String>,
-        body: Vec<u8>,
-    }
-
-    struct MockHttpServer {
-        base_url: String,
-        handle: Option<thread::JoinHandle<()>>,
-    }
-
-    impl MockHttpServer {
-        fn spawn(
-            expected_requests: usize,
-            handler: impl Fn(CapturedRequest) -> (u16, Vec<u8>) + Send + 'static,
-        ) -> Self {
-            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-            let addr = listener.local_addr().unwrap();
-            let handle = thread::spawn(move || {
-                for _ in 0..expected_requests {
-                    let (mut stream, _) = listener.accept().unwrap();
-                    let req = read_http_request(&mut stream);
-                    let (status, body) = handler(req);
-                    let head = format!(
-                        "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                        body.len()
-                    );
-                    stream.write_all(head.as_bytes()).unwrap();
-                    stream.write_all(&body).unwrap();
-                    stream.flush().unwrap();
-                }
-            });
-            Self {
-                base_url: format!("http://{addr}"),
-                handle: Some(handle),
-            }
-        }
-
-        fn finish(mut self) {
-            if let Some(handle) = self.handle.take() {
-                handle.join().unwrap();
-            }
-        }
-    }
-
-    fn read_http_request(stream: &mut TcpStream) -> CapturedRequest {
-        let mut buf = Vec::new();
-        let mut tmp = [0u8; 1024];
-        let head_end = loop {
-            let n = stream.read(&mut tmp).unwrap();
-            assert!(n > 0);
-            buf.extend_from_slice(&tmp[..n]);
-            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                break pos + 4;
-            }
-        };
-        let mut parsed_headers = [httparse::EMPTY_HEADER; 32];
-        let mut req = httparse::Request::new(&mut parsed_headers);
-        assert!(matches!(
-            req.parse(&buf[..head_end]).unwrap(),
-            httparse::Status::Complete(_)
-        ));
-        let method = req.method.unwrap().to_owned();
-        let path = req.path.unwrap().to_owned();
-        let mut headers = HashMap::new();
-        for h in req.headers.iter() {
-            headers.insert(
-                h.name.to_ascii_lowercase(),
-                String::from_utf8_lossy(h.value).into_owned(),
-            );
-        }
-        let content_len = headers
-            .get("content-length")
-            .and_then(|v| v.parse::<usize>().ok())
-            .unwrap_or(0);
-        let mut body = buf[head_end..].to_vec();
-        while body.len() < content_len {
-            let n = stream.read(&mut tmp).unwrap();
-            assert!(n > 0);
-            body.extend_from_slice(&tmp[..n]);
-        }
-        body.truncate(content_len);
-        CapturedRequest {
-            method,
-            path,
-            headers,
-            body,
-        }
-    }
-
-    fn send_loopback_get(port: u16, path_and_query: &str) -> String {
-        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
-        let req = format!(
-            "GET {path_and_query} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
-        );
-        stream.write_all(req.as_bytes()).unwrap();
-        stream.flush().unwrap();
-        let mut resp = String::new();
-        stream.read_to_string(&mut resp).unwrap();
-        resp
-    }
+    use crate::test_support::{LoopbackServer, MemoryKeyring, read_request, send_loopback_http};
 
     fn signed_in_account_client(base_url: &str) -> (Arc<AccountClient>, Arc<LocalAccountStore>) {
         let store = Arc::new(LocalAccountStore::new(Arc::new(MemoryKeyring::default())));
@@ -1169,7 +999,7 @@ mod tests {
     fn github_app_loopback_exchange_refresh_repo_search_and_signout_clear() {
         let accounts_step = Arc::new(Mutex::new(0usize));
         let accounts_step_ref = Arc::clone(&accounts_step);
-        let accounts_server = MockHttpServer::spawn(3, move |req| {
+        let accounts_server = LoopbackServer::spawn_json(3, move |req| {
             let mut n = accounts_step_ref.lock().unwrap();
             *n += 1;
             match (*n, req.method.as_str(), req.path.as_str()) {
@@ -1213,7 +1043,7 @@ mod tests {
 
         let gh_step = Arc::new(Mutex::new(0usize));
         let gh_step_ref = Arc::clone(&gh_step);
-        let github_server = MockHttpServer::spawn(3, move |req| {
+        let github_server = LoopbackServer::spawn_json(3, move |req| {
             let mut n = gh_step_ref.lock().unwrap();
             *n += 1;
             match (*n, req.method.as_str(), req.path.as_str()) {
@@ -1303,7 +1133,7 @@ mod tests {
         );
         let state = params.get("state").unwrap().clone();
         let browser = thread::spawn(move || {
-            send_loopback_get(port, &format!("/callback?code=ghapp-code-1&state={state}"))
+            send_loopback_http(port, &format!("/callback?code=ghapp-code-1&state={state}"))
         });
         let callback = session.wait_for_callback(Duration::from_secs(5)).unwrap();
         assert!(browser.join().unwrap().starts_with("HTTP/1.1 302 "));
@@ -1344,7 +1174,7 @@ mod tests {
 
     #[test]
     fn refused_public_listing_keeps_installation_repositories_and_reports_the_error() {
-        let server = MockHttpServer::spawn(3, |req| {
+        let server = LoopbackServer::spawn_json(3, |req| {
             let path = req.path.split('?').next().unwrap();
             match path {
                 "/user/installations" => (200, br#"{"installations":[{"id":42}]}"#.to_vec()),
@@ -1393,12 +1223,12 @@ mod tests {
 
         let server = thread::spawn(move || {
             let (mut refresh_stream, _) = listener.accept().unwrap();
-            let req = read_http_request(&mut refresh_stream);
+            let req = read_request(&mut refresh_stream);
             assert_eq!(req.path, GITHUB_APP_REFRESH_PATH);
             refresh_entered_tx.send(()).unwrap();
 
             let (mut signout_stream, _) = listener.accept().unwrap();
-            let signout_req = read_http_request(&mut signout_stream);
+            let signout_req = read_request(&mut signout_stream);
             assert_eq!(signout_req.path, "/v1/auth/sign-out");
             let signout_resp =
                 "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
@@ -1421,7 +1251,7 @@ mod tests {
             refresh_stream.flush().unwrap();
 
             let (mut exchange_stream, _) = listener.accept().unwrap();
-            let exchange_req = read_http_request(&mut exchange_stream);
+            let exchange_req = read_request(&mut exchange_stream);
             assert_eq!(exchange_req.path, GITHUB_APP_EXCHANGE_PATH);
             exchange_entered_tx.send(()).unwrap();
             release_exchange_rx.recv().unwrap();

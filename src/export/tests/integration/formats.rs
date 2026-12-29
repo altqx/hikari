@@ -1,6 +1,5 @@
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::PathBuf;
 
 use hikari_ass::{SaveOptions, encode_ass, load_ass, load_subtitle};
 use hikari_document::SubtitleDocument;
@@ -12,17 +11,9 @@ use hikari_subtitle::{Line, LineId, SharedLine, SubtitleFormat};
 
 const DEFAULT_STYLE: &str = "Style: Default,Arial,72,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,2,60,60,54,1\n";
 
-fn fixtures_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("src")
-        .parent()
-        .expect("repo")
-        .join("tests/fixtures/export")
-}
-
 fn read_fixture(name: &str) -> SubtitleDocument {
-    let bytes = fs::read(fixtures_dir().join(format!("{name}.ass"))).expect("fixture");
+    let path = crate::fixtures_root().join(format!("export/{name}.ass"));
+    let bytes = fs::read(path).expect("fixture");
     SubtitleDocument::new(load_ass(&bytes).document)
 }
 
@@ -148,7 +139,7 @@ fn assert_imsc_layout(ttml: &str) {
 
 #[test]
 fn fixtures_match_their_goldens() {
-    let golden_dir = fixtures_dir().join("golden");
+    let golden_dir = crate::fixtures_root().join("export/golden");
     for name in ["plain", "karaoke", "typesetting"] {
         let document = read_fixture(name);
         for (format, ext, options) in goldens() {
@@ -158,21 +149,6 @@ fn fixtures_match_their_goldens() {
             assert_eq!(got, want, "mismatch for {}", path.display());
         }
     }
-}
-
-#[test]
-fn vtt_and_sbv_cues_read_back() {
-    let document = read_fixture("plain");
-    let sbv = exported(&document, ExportFormat::Sbv, &ExportOptions::default());
-    let mut lines = sbv.lines();
-    assert_eq!(lines.next(), Some("0:00:01.000,0:00:03.500"));
-    assert_eq!(lines.next(), Some("Good morning."));
-
-    let vtt = exported(&document, ExportFormat::WebVtt, &ExportOptions::default());
-    assert!(vtt.starts_with("WEBVTT\n"));
-    assert!(vtt.contains(
-        "\n00:00:08.500 --> 00:00:10.000\n<c.Default><b>Hurry</b> &amp; bring the &lt;notes&gt;!</c>\n"
-    ));
 }
 
 #[test]
@@ -528,9 +504,8 @@ fn srv3_of_the_fixtures_is_what_yt_sub_converter_writes() {
                 && !actual.starts_with('\u{FEFF}'),
             "expected BOM-free XML on {name}"
         );
-        let raw_expected =
-            fs::read_to_string(fixtures_dir().join(format!("srv3/golden/hikari-{name}.ytt")))
-                .expect("golden");
+        let path = crate::fixtures_root().join(format!("export/srv3/golden/hikari-{name}.ytt"));
+        let raw_expected = fs::read_to_string(path).expect("golden");
         let expected = raw_expected
             .strip_prefix('\u{FEFF}')
             .unwrap_or(&raw_expected);

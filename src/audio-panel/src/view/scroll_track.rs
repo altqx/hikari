@@ -37,10 +37,7 @@ impl AudioScrollTrackView {
     }
 
     pub(super) fn cached_style() -> StyleRefinement {
-        let mut style = StyleRefinement::default();
-        style.size.width = Some(gpui::relative(1.0).into());
-        style.size.height = Some(gpui::relative(1.0).into());
-        style
+        StyleRefinement::default().size_full()
     }
 
     pub(super) fn snapshot(&self) -> ScrollTrackSnapshot {

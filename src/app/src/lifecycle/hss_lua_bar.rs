@@ -188,7 +188,6 @@ mod tests {
     use hikari_settings::Defaults;
     use hikari_shell::{SettingsEntity, SettingsHandle, hss_lua_saved};
     use hikari_subtitle::{Line, SharedLine};
-    use serde_json::json;
     use std::cell::Cell;
     use std::rc::Rc;
 
@@ -198,12 +197,6 @@ mod tests {
     const KARAOKE: &str = "HikariSub Source 1\n\n[style Romaji]\nfont: 60 Arial\n\n\
         [karaoke k7d4n2ce] 0:01 0:03\nstyle: Romaji\n~ 0 hi\n\n\
         [template t5k2m7qa]\nclass: syl\nstyle: Romaji\nbody:\n  {\\frz!syl.i!}\n";
-
-    fn open(desk: &Desk, name: &str, cx: &mut App) -> DocumentId {
-        let args = json!({ "file": desk.folder.join(name) });
-        CommandRegistry::dispatch_global("document.open_sync", &args, None, cx).unwrap();
-        desk.workspace.read(cx).active_document().unwrap()
-    }
 
     fn run(
         desk: &Desk,
@@ -257,7 +250,7 @@ mod tests {
             fs::write(desk.folder.join("copy.hss"), KARAOKE).unwrap();
             let asks = |id, cx: &App| lua_bar(id, cx).is_some();
 
-            let id = open(&desk, "ep.hss", cx);
+            let id = desk.open_file(&desk.folder.join("ep.hss"), cx);
             assert!(asks(id, cx));
             CommandRegistry::dispatch_global(RUN_TEMPLATES, &Value::Null, None, cx).unwrap();
             assert!(!asks(id, cx));
@@ -267,14 +260,14 @@ mod tests {
             set_body(&desk, id, "{\\frz!syl.i!}", cx);
             assert!(!asks(id, cx), "it is the allowed code again");
 
-            let copy = open(&desk, "copy.hss", cx);
+            let copy = desk.open_file(&desk.folder.join("copy.hss"), cx);
             assert!(asks(copy, cx), "a yes is for one file");
             CommandRegistry::dispatch_global(CLOSE_BAR, &Value::Null, None, cx).unwrap();
             assert!(!asks(copy, cx));
             assert!(waiting_hss_lua(copy, cx).is_some(), "closing isn't a yes");
 
             desk.workspace.update(cx, |ws, cx| ws.close(id, cx));
-            let again = open(&desk, "ep.hss", cx);
+            let again = desk.open_file(&desk.folder.join("ep.hss"), cx);
             assert!(!asks(again, cx), "remembered");
             desk.workspace.update(cx, |ws, cx| ws.close(again, cx));
             fs::write(
@@ -282,7 +275,7 @@ mod tests {
                 KARAOKE.replace("syl.i", "os.exit()"),
             )
             .unwrap();
-            let other = open(&desk, "ep.hss", cx);
+            let other = desk.open_file(&desk.folder.join("ep.hss"), cx);
             assert!(asks(other, cx), "changed outside");
         });
     }
@@ -295,7 +288,7 @@ mod tests {
             let desk = Desk::new("hss-lua-actor", cx);
             let file = KARAOKE.replace("!syl.i!", "!fx(\"$actor\")!");
             fs::write(desk.folder.join("ep.hss"), file).unwrap();
-            let id = open(&desk, "ep.hss", cx);
+            let id = desk.open_file(&desk.folder.join("ep.hss"), cx);
             allow_hss_lua(id, cx);
             assert!(waiting_hss_lua(id, cx).is_none());
 
@@ -328,7 +321,7 @@ mod tests {
             cx.set_global(SettingsHandle(settings));
             let desk = Desk::new("hss-lua-asked", cx);
             fs::write(desk.folder.join("ep.hss"), KARAOKE).unwrap();
-            let id = open(&desk, "ep.hss", cx);
+            let id = desk.open_file(&desk.folder.join("ep.hss"), cx);
 
             install_hss_lua(|_, _| true, cx);
             assert!(waiting_hss_lua(id, cx).is_none());

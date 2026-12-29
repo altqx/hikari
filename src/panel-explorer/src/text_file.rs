@@ -2,9 +2,11 @@ use std::collections::hash_map::RandomState;
 use std::fs::{self, File, OpenOptions, Permissions};
 use std::hash::BuildHasher as _;
 use std::io::{self, Read as _, Write as _};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
+
+use hikari_workspace::explorer_model::clean_path;
 
 use crate::explorer::to_native_path;
 
@@ -59,17 +61,6 @@ pub fn is_known_binary_file(path: &Path) -> bool {
     KNOWN_BINARY_EXTENSIONS
         .iter()
         .any(|candidate| ext.eq_ignore_ascii_case(candidate))
-}
-
-/// Cleans `.` components from `path` without touching the filesystem.
-pub fn clean_path(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for comp in path.components() {
-        if !matches!(comp, Component::CurDir) {
-            out.push(comp);
-        }
-    }
-    out
 }
 
 fn parent_dir_of(path: &Path) -> &Path {
@@ -364,26 +355,13 @@ pub fn display_path(path: &Path, project_root: Option<&Path>) -> String {
 mod tests {
     use std::fs;
     use std::path::Path;
-    use std::sync::atomic::{AtomicU64, Ordering};
 
     use super::{
         LineEnding, MAX_TEXT_FILE_BYTES, TextFileError, display_path, format_for_disk,
         is_known_binary_file, line_count, load_text_file, parent_dir_of, resolve_regular_file_path,
         save_text_file, text_file_tab_key,
     };
-
-    static DIR_SEQ: AtomicU64 = AtomicU64::new(0);
-
-    fn temp_dir(tag: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "hikari-text-file-{tag}-{}-{}",
-            std::process::id(),
-            DIR_SEQ.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
-    }
+    use crate::test_dir::temp_dir;
 
     #[test]
     fn utf8_crlf_lf_bom_roundtrip_and_atomic_save() {

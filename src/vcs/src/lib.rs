@@ -95,6 +95,6 @@ pub use types::{
 };
 pub use watch::{RepoWatcher, watch_for_repository};
 pub use work::{
-    AboutWork, AskedGit, AskedLine, GitWork, MergeWinner, SettledWork, WorkAround, names_for_ai,
-    target_of_request,
+    AboutWork, AskedGit, AskedLine, GitWork, MergeWinner, SettledWork, WorkAround, is_safe_vcs_ref,
+    names_for_ai, target_of_request,
 };

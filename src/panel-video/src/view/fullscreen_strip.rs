@@ -1,10 +1,12 @@
 use gpui::{Hsla, Rgba, canvas, fill, linear_color_stop, linear_gradient, point, rgba, size};
+use hikari_ass::ass_time_text;
 use hikari_i18n::FluentArgs;
 use hikari_theme::Colour;
 use hikari_video::fullscreen::{
-    fullscreen_keyframe_ticks, fullscreen_line_input, fullscreen_line_text, fullscreen_timecode,
+    fullscreen_keyframe_ticks, fullscreen_line_input, fullscreen_line_text,
 };
 
+use super::chrome_cache::volume_track;
 use super::readouts::active_line_number;
 use super::*;
 use crate::context_menu::escape_key_text;
@@ -155,9 +157,9 @@ impl VideoPanelView {
             .items_center()
             .gap(px(10.0))
             .w_full()
-            .child(time_label(fullscreen_timecode(position_ms)))
+            .child(time_label(ass_time_text(position_ms.max(0))))
             .child(seek)
-            .child(time_label(fullscreen_timecode(length_ms)))
+            .child(time_label(ass_time_text(length_ms.max(0))))
     }
 
     fn render_strip_controls(
@@ -250,7 +252,14 @@ impl VideoPanelView {
         trailing = trailing
             .child(self.strip_typeset_button(window, cx))
             .child(self.strip_speaker_button(has_video, window, cx))
-            .child(self.volume_track(pal, has_video, STRIP_VOLUME_WIDTH, cx))
+            .child(volume_track(
+                cx.weak_entity(),
+                self.volume_snapshot(has_video, cx),
+                &self.volume_bounds,
+                STRIP_VOLUME_WIDTH,
+                self.t("video-volume", cx),
+                pal,
+            ))
             .child(self.strip_action_button(
                 "video-fullscreen-exit",
                 "fullscreen-exit",

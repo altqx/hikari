@@ -793,34 +793,40 @@ mod tests {
         .unwrap();
 
         let flac_mkv = folder.join("clip_flac.mkv");
-        let generated = Command::new(&ff.ffmpeg)
-            .args([
-                "-v",
-                "error",
-                "-y",
-                "-f",
-                "lavfi",
-                "-i",
-                "testsrc=duration=4:size=320x180:rate=24",
-                "-f",
-                "lavfi",
-                "-i",
-                "sine=frequency=440:duration=4:sample_rate=48000",
-                "-c:v",
-                "libx264",
-                "-g",
-                "24",
-                "-keyint_min",
-                "24",
-                "-sc_threshold",
-                "0",
-                "-c:a",
-                "flac",
-                flac_mkv.to_str().unwrap(),
-            ])
-            .status()
-            .unwrap();
-        assert!(generated.success());
+        let generate = |more: &[&str], output: &Path| {
+            let generated = Command::new(&ff.ffmpeg)
+                .args([
+                    "-v",
+                    "error",
+                    "-y",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "testsrc=duration=4:size=320x180:rate=24",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "sine=frequency=440:duration=4:sample_rate=48000",
+                ])
+                .args(more)
+                .args([
+                    "-c:v",
+                    "libx264",
+                    "-g",
+                    "24",
+                    "-keyint_min",
+                    "24",
+                    "-sc_threshold",
+                    "0",
+                    "-c:a",
+                    "flac",
+                ])
+                .arg(output)
+                .status()
+                .unwrap();
+            assert!(generated.success());
+        };
+        generate(&[], &flac_mkv);
 
         let write_hss = |name: &str, split_line: &str| {
             let source = format!(
@@ -959,44 +965,10 @@ mod tests {
         assert_eq!(added.duration_ns, muxed.duration_ns);
 
         let dual_flac_mkv = folder.join("dual_flac.mkv");
-        let dual_gen = Command::new(&ff.ffmpeg)
-            .args([
-                "-v",
-                "error",
-                "-y",
-                "-f",
-                "lavfi",
-                "-i",
-                "testsrc=duration=4:size=320x180:rate=24",
-                "-f",
-                "lavfi",
-                "-i",
-                "sine=frequency=440:duration=4:sample_rate=48000",
-                "-f",
-                "lavfi",
-                "-i",
-                "sine=frequency=880:duration=4:sample_rate=44100",
-                "-map",
-                "0:v:0",
-                "-map",
-                "1:a:0",
-                "-map",
-                "2:a:0",
-                "-c:v",
-                "libx264",
-                "-g",
-                "24",
-                "-keyint_min",
-                "24",
-                "-sc_threshold",
-                "0",
-                "-c:a",
-                "flac",
-                dual_flac_mkv.to_str().unwrap(),
-            ])
-            .status()
-            .unwrap();
-        assert!(dual_gen.success());
+        let second_sound = "sine=frequency=880:duration=4:sample_rate=44100";
+        let input = ["-f", "lavfi", "-i", second_sound];
+        let maps = ["-map", "0:v:0", "-map", "1:a:0", "-map", "2:a:0"];
+        generate(&[&input[..], &maps].concat(), &dual_flac_mkv);
 
         let reordered_hss = folder.join("reordered_dual_flac.hss");
         fs::write(

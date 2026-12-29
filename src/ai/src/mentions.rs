@@ -1,3 +1,4 @@
+use std::fmt::Display;
 use std::fs::{self, File};
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
@@ -9,6 +10,8 @@ use hikari_text_encoding::{CURRENT_LEGACY_TEXT_PLATFORM, decode_legacy_text};
 use hikari_thread_store::QueuedAttachment;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+
+use crate::updater::crc32;
 
 pub const MAX_DROPPED_FILE_BYTES: u64 = 4 * 1024 * 1024;
 pub const MAX_SERIALIZED_CHARS: usize = 32_000;
@@ -134,11 +137,7 @@ pub struct MentionTrigger {
 
 /// Finds an active `@mention` token immediately preceding `cursor_byte` (or end of `text`).
 pub fn parse_mention_trigger(text: &str, cursor_byte: usize) -> Option<MentionTrigger> {
-    let end = cursor_byte.min(text.len());
-    let mut end = end;
-    while end > 0 && !text.is_char_boundary(end) {
-        end -= 1;
-    }
+    let end = text.floor_char_boundary(cursor_byte);
     let slice = &text[..end];
     let at_pos = slice.rfind('@')?;
     if at_pos > 0 {
@@ -167,25 +166,9 @@ pub fn parse_mention_trigger(text: &str, cursor_byte: usize) -> Option<MentionTr
     })
 }
 
-pub fn snap_char_boundary_down(text: &str, index: usize) -> usize {
-    let mut i = index.min(text.len());
-    while i > 0 && !text.is_char_boundary(i) {
-        i -= 1;
-    }
-    i
-}
-
-pub fn snap_char_boundary_up(text: &str, index: usize) -> usize {
-    let mut i = index.min(text.len());
-    while i < text.len() && !text.is_char_boundary(i) {
-        i += 1;
-    }
-    i
-}
-
 pub fn strip_mention_trigger(text: &str, trigger: &MentionTrigger) -> String {
-    let start = snap_char_boundary_down(text, trigger.start_byte);
-    let end = snap_char_boundary_up(text, trigger.end_byte).max(start);
+    let start = text.floor_char_boundary(trigger.start_byte);
+    let end = text.ceil_char_boundary(trigger.end_byte).max(start);
     let mut out = String::with_capacity(text.len());
     out.push_str(&text[..start]);
     out.push_str(&text[end..]);
@@ -230,7 +213,30 @@ pub struct MentionCandidate {
     pub thread_id: Option<String>,
 }
 
-fn fuzzy_contains(needle: &str, haystack: &str) -> bool {
+fn named_candidate(
+    kind: MentionKind,
+    id: impl Display,
+    name: &str,
+    document_id: Option<u64>,
+) -> MentionCandidate {
+    MentionCandidate {
+        id: format!("{}:{id}", kind.token()),
+        kind,
+        token: format!("@{} {name}", kind.token()),
+        argument: name.to_owned(),
+        detail: name.to_owned(),
+        estimated_tokens: kind.default_estimated_tokens(),
+        document_id,
+        thread_id: None,
+    }
+}
+
+fn tab_candidate(tab: &MentionTabEntry) -> MentionCandidate {
+    let id = tab.document_id;
+    named_candidate(MentionKind::Tab, id, &tab.title, Some(id))
+}
+
+pub(crate) fn fuzzy_contains(needle: &str, haystack: &str) -> bool {
     let query: Vec<char> = needle
         .chars()
         .filter(|c| !c.is_whitespace())
@@ -263,23 +269,20 @@ pub fn mention_suggestions(
 
     let push_kind = |out: &mut Vec<MentionCandidate>, kind: MentionKind| {
         let token = format!("@{}", kind.token());
+        let lists_names = exact_kind == Some(kind) || !arg.is_empty();
+        let names: &[String] = match kind {
+            MentionKind::Style => &catalog.styles,
+            MentionKind::Hss => &catalog.hss_blocks,
+            MentionKind::Skill => &catalog.skills,
+            _ => &[],
+        };
         match kind {
             MentionKind::Tab => {
-                for tab in &catalog.tabs {
-                    if !arg.is_empty() && !fuzzy_contains(arg, &tab.title) {
-                        continue;
-                    }
-                    out.push(MentionCandidate {
-                        id: format!("tab:{}", tab.document_id),
-                        kind: MentionKind::Tab,
-                        token: format!("@tab {}", tab.title),
-                        argument: tab.title.clone(),
-                        detail: tab.title.clone(),
-                        estimated_tokens: kind.default_estimated_tokens(),
-                        document_id: Some(tab.document_id),
-                        thread_id: None,
-                    });
-                }
+                let fitting = catalog
+                    .tabs
+                    .iter()
+                    .filter(|tab| fuzzy_contains(arg, &tab.title));
+                out.extend(fitting.map(tab_candidate));
                 if catalog.tabs.is_empty() && arg.is_empty() && exact_kind.is_none() {
                     out.push(MentionCandidate {
                         id: "kind:tab".to_owned(),
@@ -293,88 +296,22 @@ pub fn mention_suggestions(
                     });
                 }
             }
-            MentionKind::Style
-                if !catalog.styles.is_empty()
-                    && (exact_kind == Some(MentionKind::Style) || !arg.is_empty()) =>
-            {
-                for style in &catalog.styles {
-                    if !arg.is_empty() && !fuzzy_contains(arg, style) {
-                        continue;
-                    }
-                    out.push(MentionCandidate {
-                        id: format!("style:{style}"),
-                        kind: MentionKind::Style,
-                        token: format!("@style {style}"),
-                        argument: style.clone(),
-                        detail: style.clone(),
-                        estimated_tokens: kind.default_estimated_tokens(),
-                        document_id: catalog.active_document_id,
-                        thread_id: None,
-                    });
-                }
-            }
-            MentionKind::Skill
-                if !catalog.skills.is_empty()
-                    && (exact_kind == Some(MentionKind::Skill) || !arg.is_empty()) =>
-            {
-                for skill in &catalog.skills {
-                    if !arg.is_empty() && !fuzzy_contains(arg, skill) {
-                        continue;
-                    }
-                    out.push(MentionCandidate {
-                        id: format!("skill:{skill}"),
-                        kind: MentionKind::Skill,
-                        token: format!("@skill {skill}"),
-                        argument: skill.clone(),
-                        detail: skill.clone(),
-                        estimated_tokens: kind.default_estimated_tokens(),
-                        document_id: None,
-                        thread_id: None,
-                    });
-                }
-            }
-            MentionKind::Thread
-                if !catalog.threads.is_empty()
-                    && (exact_kind == Some(MentionKind::Thread) || !arg.is_empty()) =>
-            {
+            MentionKind::Thread if lists_names && !catalog.threads.is_empty() => {
                 for thread in catalog.threads.iter().take(8) {
-                    if !arg.is_empty()
-                        && !fuzzy_contains(arg, &thread.title)
-                        && !fuzzy_contains(arg, &thread.preview)
-                    {
-                        continue;
+                    if fuzzy_contains(arg, &thread.title) || fuzzy_contains(arg, &thread.preview) {
+                        out.push(MentionCandidate {
+                            thread_id: Some(thread.id.clone()),
+                            ..named_candidate(kind, &thread.id, &thread.title, None)
+                        });
                     }
-                    out.push(MentionCandidate {
-                        id: format!("thread:{}", thread.id),
-                        kind: MentionKind::Thread,
-                        token: format!("@thread {}", thread.title),
-                        argument: thread.title.clone(),
-                        detail: thread.title.clone(),
-                        estimated_tokens: kind.default_estimated_tokens(),
-                        document_id: None,
-                        thread_id: Some(thread.id.clone()),
-                    });
                 }
             }
-            MentionKind::Hss
-                if !catalog.hss_blocks.is_empty()
-                    && (exact_kind == Some(MentionKind::Hss) || !arg.is_empty()) =>
-            {
-                for block in &catalog.hss_blocks {
-                    if !arg.is_empty() && !fuzzy_contains(arg, block) {
-                        continue;
-                    }
-                    out.push(MentionCandidate {
-                        id: format!("hss:{block}"),
-                        kind: MentionKind::Hss,
-                        token: format!("@hss {block}"),
-                        argument: block.clone(),
-                        detail: block.clone(),
-                        estimated_tokens: kind.default_estimated_tokens(),
-                        document_id: catalog.active_document_id,
-                        thread_id: None,
-                    });
-                }
+            _ if lists_names && !names.is_empty() => {
+                let document = catalog
+                    .active_document_id
+                    .filter(|_| kind != MentionKind::Skill);
+                let fitting = names.iter().filter(|name| fuzzy_contains(arg, name));
+                out.extend(fitting.map(|name| named_candidate(kind, name, name, document)));
             }
             _ => {
                 let detail = match kind {
@@ -419,16 +356,7 @@ pub fn mention_suggestions(
                         c.document_id == Some(tab.document_id) && c.kind == MentionKind::Tab
                     })
                 {
-                    out.push(MentionCandidate {
-                        id: format!("tab:{}", tab.document_id),
-                        kind: MentionKind::Tab,
-                        token: format!("@tab {}", tab.title),
-                        argument: tab.title.clone(),
-                        detail: tab.title.clone(),
-                        estimated_tokens: MentionKind::Tab.default_estimated_tokens(),
-                        document_id: Some(tab.document_id),
-                        thread_id: None,
-                    });
+                    out.push(tab_candidate(tab));
                 }
             }
         }
@@ -1074,24 +1002,12 @@ pub fn read_safe_regular_file(
     Some((canonical, bytes))
 }
 
-fn crc32_ieee(bytes: &[u8]) -> u32 {
-    let mut crc = 0xFFFF_FFFFu32;
-    for &b in bytes {
-        crc ^= u32::from(b);
-        for _ in 0..8 {
-            let mask = (crc & 1).wrapping_neg();
-            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
-        }
-    }
-    !crc
-}
-
 fn push_png_chunk(out: &mut Vec<u8>, chunk_type: &[u8; 4], data: &[u8]) {
     out.extend_from_slice(&(data.len() as u32).to_be_bytes());
     let crc_start = out.len();
     out.extend_from_slice(chunk_type);
     out.extend_from_slice(data);
-    let crc = crc32_ieee(&out[crc_start..]);
+    let crc = crc32(&out[crc_start..]);
     out.extend_from_slice(&crc.to_be_bytes());
 }
 

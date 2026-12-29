@@ -122,20 +122,12 @@ pub fn serve_plugin_request(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::temp_dir;
     use hikari_plugin_protocol::{PanelArea, TrustTier};
-    use std::path::PathBuf;
-
-    fn temp_dir(tag: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("hikari-webview-proto-{}-{tag}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
 
     #[test]
     fn serves_valid_asset_with_strict_csp_and_blocks_traversal_and_wrong_host() {
-        let base = temp_dir("serve");
+        let base = temp_dir("proto-serve");
         let root = base.join("plugin");
         std::fs::create_dir_all(root.join("ui")).unwrap();
         std::fs::write(root.join("ui/panel.html"), b"<h1>ok</h1>").unwrap();
@@ -184,7 +176,7 @@ mod tests {
 
     #[test]
     fn validates_full_trust_and_entry_security() {
-        let base = temp_dir("validate");
+        let base = temp_dir("proto-validate");
         std::fs::write(base.join("index.html"), b"<p>ok</p>").unwrap();
 
         let mut spec = WebViewPanelSpec {

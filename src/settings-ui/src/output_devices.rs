@@ -4,7 +4,7 @@ use gpui::{
     AnyElement, App, BorrowAppContext as _, Context, Global, IntoElement, ParentElement as _,
     Styled as _, Subscription, Window, div, px,
 };
-use hikari_settings::{SettingValue, WindowId, ids};
+use hikari_settings::{SettingValue, ids};
 use hikari_shell::CommandRegistry;
 use hikari_shell::controls::ComboBox;
 use serde_json::{Value, json};
@@ -91,7 +91,7 @@ impl SettingsPanelView {
         {
             self.output_devices = OutputDevices::from_answer(&answer);
         }
-        let chosen = self.output_device_id(cx);
+        let chosen = self.stored_text(ids::AUDIO_OUTPUT_DEVICE, cx);
         let (labels, current) = match &self.output_devices {
             OutputDevices::NotAsked => (Vec::new(), None),
             OutputDevices::Looking => (vec![self.tr("options-looking-for-devices", cx)], Some(0)),
@@ -113,12 +113,6 @@ impl SettingsPanelView {
                     }),
             )
             .into_any_element()
-    }
-
-    fn output_device_id(&self, cx: &App) -> String {
-        self.settings
-            .read(cx)
-            .text(ids::AUDIO_OUTPUT_DEVICE, WindowId::YOURS)
     }
 
     fn choose_output_device(&mut self, index: usize, cx: &mut Context<Self>) {

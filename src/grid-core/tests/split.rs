@@ -2,17 +2,14 @@
 
 mod common;
 
-use hikari_document::{DocumentSession, Selection, SubtitleDocument};
+use common::{load, select};
+use hikari_document::DocumentSession;
 use hikari_grid_core::{
-    BakeFrame, FrameAnimations, LegacyTimebase, SplitText, StyleValues, TextExtents,
-    TextMeasurePort, append_float_text, bake_animations, float_text, move_to_pos,
+    BakeFrame, FrameAnimations, LegacyTimebase, SplitText, TextExtents, TextMeasurePort,
+    append_float_text, bake_animations, builtin_style, float_text, move_to_pos,
     split_at_video_time, split_by_text, split_into_frames,
 };
-use hikari_subtitle::{DocumentTime, LineId};
-
-fn load(text: &str) -> SubtitleDocument {
-    common::load(text)
-}
+use hikari_subtitle::{DocumentTime, StyleValues};
 
 fn timebase() -> LegacyTimebase {
     let t: Vec<i32> = (0..50).map(|i| i * 40).collect();
@@ -34,15 +31,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
 fn ms(t: DocumentTime) -> i64 {
     t.microseconds() / 1000
-}
-
-fn select(session: &mut DocumentSession, lines: &[LineId], active: LineId) {
-    session.set_selection(Selection {
-        active: Some(active),
-        selected: lines.iter().copied().collect(),
-        anchor: Some(active),
-        extent: None,
-    });
 }
 
 struct FakeMeasure {
@@ -178,10 +166,10 @@ fn keeping_animations_leaves_every_tag_but_the_move() {
 
 #[test]
 fn a_baked_fade_reaches_text_after_a_style_reset() {
-    let style = StyleValues::default();
+    let style = builtin_style();
     let alt = StyleValues {
         name: b"Alt".to_vec(),
-        ..StyleValues::default()
+        ..builtin_style()
     };
     let baked = bake_animations(
         b"{\\fad(500,0)}Hello {\\rAlt}world",

@@ -76,7 +76,7 @@ impl Default for StyleValues {
     }
 }
 
-fn is_space(b: u8) -> bool {
+pub fn is_space(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\r' | b'\n' | 0x0c | 0x0b)
 }
 
@@ -102,7 +102,7 @@ fn trim_right(mut s: &[u8]) -> &[u8] {
     s
 }
 
-fn trim(s: &[u8]) -> &[u8] {
+pub(crate) fn trim(s: &[u8]) -> &[u8] {
     trim_right(trim_left(s))
 }
 
@@ -518,4 +518,24 @@ pub fn style_raw_fields(style: &StyleValues) -> Vec<Vec<u8>> {
         style.margin_vertical.clone(),
         style.encoding.clone(),
     ]
+}
+
+pub fn read_catalog(bytes: &[u8]) -> Vec<StyleValues> {
+    bytes
+        .strip_prefix(b"\xEF\xBB\xBF")
+        .unwrap_or(bytes)
+        .split(|&b| b == b'\n')
+        .filter(|line| line.starts_with(b"Style: "))
+        .map(|line| decode_style(line.strip_suffix(b"\r").unwrap_or(line), false))
+        .collect()
+}
+
+pub fn write_catalog(styles: &[StyleValues]) -> Vec<u8> {
+    let mut out = Vec::from(&b"\xEF\xBB\xBF"[..]);
+    for style in styles {
+        out.extend_from_slice(b"Style: ");
+        out.extend_from_slice(&style_raw_fields(style).join(&b','));
+        out.extend_from_slice(b"\r\n");
+    }
+    out
 }

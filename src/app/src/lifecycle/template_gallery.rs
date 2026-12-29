@@ -13,7 +13,7 @@ use gpui::{
 use gpui_component::input::InputState;
 use hikari_document::{DocumentId, SubtitleDocument};
 use hikari_hss::{GeneratorFailure, HssId};
-use hikari_hss_compile::{CompileFailure, ProblemKind, lines_alone, lines_of_source};
+use hikari_hss_compile::{lines_alone, lines_of_source};
 use hikari_hss_generate::{LuaPermission, Stop, lua_codes, permission_to_try};
 use hikari_hss_session::{
     GeneratedEditError, GeneratedView, HssBinding, StyleTemplates, TemplateSet,
@@ -45,6 +45,7 @@ use super::gallery_cards::{
 };
 use super::generated_lines::{Open, change, editable, enabled_if, open_in};
 use super::message_box::{DefaultButton, Message, Severity, ask};
+use super::reroll_window::why_not_made;
 use crate::line_generators::LineGenerators;
 use crate::line_pictures::{LinePicture, LinePictures, MakeScene, Scene, Stage};
 
@@ -128,17 +129,6 @@ impl Recipe {
             end_ms: alone.end_ms,
         })
     }
-}
-
-fn why_not_made(failure: CompileFailure) -> GeneratorFailure {
-    let CompileFailure::Refused { problems, .. } = failure else {
-        return GeneratorFailure::NotSupported;
-    };
-    let failure = problems.into_iter().find_map(|problem| match problem.kind {
-        ProblemKind::Generator(failure) => Some(failure),
-        _ => None,
-    });
-    failure.unwrap_or(GeneratorFailure::NotSupported)
 }
 
 fn karaoke_line(open: &Open, asked: Option<LineId>, cx: &App) -> Option<LineId> {
@@ -1043,9 +1033,7 @@ style: Song
             let desk = Desk::new("template-gallery", cx);
             let file = desk.folder.join("song.hss");
             fs::write(&file, SONG).unwrap();
-            let args = json!({ "file": file });
-            CommandRegistry::dispatch_global("document.open_sync", &args, None, cx).unwrap();
-            let id = desk.workspace.read(cx).active_document().unwrap();
+            let id = desk.open_file(&file, cx);
             let open = Open::of(id, cx).unwrap();
             let session = open.session.clone();
             let templates = |cx: &App| {

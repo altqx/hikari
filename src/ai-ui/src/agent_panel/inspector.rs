@@ -6,7 +6,6 @@ use gpui::{
     Window, div, prelude::FluentBuilder as _, px,
 };
 use hikari_ai::agent_controller::AgentController;
-use hikari_i18n::FluentArgs;
 use hikari_shell::controls::{ScrollBar, ToolButton, scroll_area};
 use hikari_shell::{
     LocaleDirectionExt as _, active_theme, colour_to_rgba, panel_padding_px, program_direction,
@@ -14,6 +13,7 @@ use hikari_shell::{
 use hikari_theme::{ThemeMetrics, TypeRole, UiFontStyled as _};
 
 use super::AgentPanelView;
+use super::items::{args1, args2};
 use super::popups::mode_name_id;
 use super::threads::kind_label_id;
 use super::timeline::{money_text, token_text};
@@ -141,13 +141,13 @@ impl Render for StudioInspectorView {
             }
 
             let tokens = if thread.context_window > 0 {
-                let mut args = FluentArgs::new();
-                args.set("arg1", token_text(thread.context_tokens));
-                args.set("arg2", token_text(thread.context_window));
+                let args = args2(
+                    token_text(thread.context_tokens),
+                    token_text(thread.context_window),
+                );
                 tr_fmt_cx(cx, "agent-of-tokens", &args)
             } else {
-                let mut args = FluentArgs::new();
-                args.set("arg1", token_text(thread.context_tokens));
+                let args = args1(token_text(thread.context_tokens));
                 tr_fmt_cx(cx, "agent-tokens", &args)
             };
             let cost = if thread.cost_unknown && thread.cost == 0.0 {
@@ -160,8 +160,7 @@ impl Render for StudioInspectorView {
             let summary = SharedString::from(format!("{kind} · {mode} · {cost}"));
 
             let branch_note = thread.forked_from_turn.map(|turn| {
-                let mut args = FluentArgs::new();
-                args.set("arg1", (turn + 1).to_string());
+                let args = args1((turn + 1).to_string());
                 tr_fmt_cx(cx, "agent-inspector-branch-of", &args)
             });
 

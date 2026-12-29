@@ -26,6 +26,7 @@ on:
       - tools/sdk/**
       - tests/packaging/check-helpers.py
       - tests/packaging/windows/**
+      - tests/tools/packaging_fixtures.py
       - tests/tools/packaging_windows_tests.py
       - .github/workflows/package-windows.yml
   schedule:
@@ -107,6 +108,8 @@ jobs:
     needs: version
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
+    env:
+      CACHE_NAME: app
     strategy:
       fail-fast: false
       matrix:
@@ -118,8 +121,6 @@ jobs:
             vcvars_bat: vcvars64.bat
             vcvars_args: ''
             sccache_target: x86_64-pc-windows-msvc
-            sccache_archive_sha: 7c206a459043cedd80071427ab405001db4dc839fef9eb39989f24246d3d201e
-            sccache_bin_sha: efc8bad318b14a0febcc7f37ee7f3885bf12a38e3f79cf73ea1f8469c1da7199
             artifact_suffix: ''
           - arch: arm64
             runner: windows-11-arm
@@ -128,8 +129,6 @@ jobs:
             vcvars_bat: vcvarsall.bat
             vcvars_args: arm64
             sccache_target: aarch64-pc-windows-msvc
-            sccache_archive_sha: 5164ab83df4848a9654d41f68aaedfcbbe9791a13332fcd7379f784ceeace4fc
-            sccache_bin_sha: a4865b1931a7704f5f244a0ed9e0c6cc9185e21071504bc7d8b3f3dee4f8dd7a
             artifact_suffix: '-arm64'
     defaults:
       run:
@@ -140,7 +139,8 @@ jobs:
           persist-credentials: false
           submodules: false
 
-      - name: Latest MSVC developer environment
+      - &msvc
+        name: Latest MSVC developer environment
         run: |
           $ErrorActionPreference = 'Stop'
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -154,14 +154,16 @@ jobs:
           }
           if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) { choco install ninja --no-progress -y | Out-Null }
 
-      - name: Restore vcpkg tool cache
+      - &restore-vcpkg-tool
+        name: Restore vcpkg tool cache
         id: vcpkg-tool
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: out/sdk/vcpkg
           key: vcpkg-tool-v2-Windows-${{ matrix.arch }}-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
 
-      - name: Restore vcpkg binary cache (${{ matrix.runner }})
+      - &restore-vcpkg-archives
+        name: Restore vcpkg binary cache (${{ matrix.runner }})
         id: vcpkg-archives
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
@@ -170,7 +172,8 @@ jobs:
           restore-keys: |
             vcpkg-archives-${{ matrix.runner }}-${{ matrix.arch }}-
 
-      - name: Provision vcpkg C libraries
+      - &provision-vcpkg
+        name: Provision vcpkg C libraries
         run: |
           $ErrorActionPreference = 'Stop'
           python tools/sdk/provision-vcpkg.py --sdk-dir out/sdk --triplet ${{ matrix.triplet }} --install --github-env "$env:GITHUB_ENV"
@@ -190,7 +193,8 @@ jobs:
           path: out/sdk/vcpkg-archives
           key: ${{ steps.vcpkg-archives.outputs.cache-primary-key }}
 
-      - name: Restore Cargo registry cache
+      - &restore-cargo
+        name: Restore Cargo registry cache
         id: cargo-cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
@@ -203,7 +207,8 @@ jobs:
             cargo-v2-${{ runner.os }}-${{ matrix.arch }}-
             cargo-v2-${{ runner.os }}-
 
-      - name: Rust toolchain
+      - &rust-toolchain
+        name: Rust toolchain
         run: |
           $ErrorActionPreference = 'Stop'
           $bin = & ./tools/rust/install-rustup.ps1 | Select-Object -Last 1
@@ -221,36 +226,25 @@ jobs:
             ~/.cargo/git/db
           key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
-      - name: Restore sccache cache
+      - &restore-sccache
+        name: Restore sccache cache
         id: sccache-cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/sccache-cache
-          key: sccache-windows-${{ matrix.arch }}-dist-app-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.sha }}
+          key: sccache-windows-${{ matrix.arch }}-dist-${{ env.CACHE_NAME }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
-            sccache-windows-${{ matrix.arch }}-dist-app-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
-            sccache-windows-${{ matrix.arch }}-dist-app-
+            sccache-windows-${{ matrix.arch }}-dist-${{ env.CACHE_NAME }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
+            sccache-windows-${{ matrix.arch }}-dist-${{ env.CACHE_NAME }}-
 
-      - name: Install sccache
+      - &install-sccache
+        name: Install sccache
         run: |
           $ErrorActionPreference = 'Stop'
-          $ver = 'v0.23.0'
-          $target = '${{ matrix.sccache_target }}'
-          $archiveSha = '${{ matrix.sccache_archive_sha }}'
-          $binSha = '${{ matrix.sccache_bin_sha }}'
-          $dir = Join-Path $env:RUNNER_TEMP 'sccache'
-          $cacheDir = Join-Path $env:RUNNER_TEMP 'sccache-cache'
-          $zip = Join-Path $dir "sccache-$ver-$target.zip"
-          New-Item -ItemType Directory -Force -Path $dir, $cacheDir | Out-Null
-          Invoke-WebRequest -UseBasicParsing -OutFile $zip "https://github.com/mozilla/sccache/releases/download/$ver/sccache-$ver-$target.zip"
-          $haveArchive = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
-          if ($haveArchive -ne $archiveSha) { throw "sccache archive SHA-256 $haveArchive != $archiveSha" }
-          Expand-Archive -Path $zip -DestinationPath $dir -Force
-          $exe = Join-Path $dir "sccache-$ver-$target\sccache.exe"
-          $haveBin = (Get-FileHash -Algorithm SHA256 $exe).Hash.ToLowerInvariant()
-          if ($haveBin -ne $binSha) { throw "sccache.exe SHA-256 $haveBin != $binSha" }
+          $exe = python tools/rust/fetch-tools.py "$env:RUNNER_TEMP/rust-tools" ${{ matrix.sccache_target }}
+          if ($LASTEXITCODE -ne 0) { throw "fetching sccache failed ($LASTEXITCODE)" }
           "RUSTC_WRAPPER=$exe" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
-          "SCCACHE_DIR=$cacheDir" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "SCCACHE_DIR=$env:RUNNER_TEMP\sccache-cache" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
           "SCCACHE_CACHE_SIZE=1G" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
           "CARGO_INCREMENTAL=0" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
           Split-Path $exe | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
@@ -277,7 +271,8 @@ jobs:
             Move-Item $pdbs out/app-bin/
           }
 
-      - name: Stop sccache server
+      - &stop-sccache
+        name: Stop sccache server
         if: always()
         run: |
           if (Get-Command sccache -ErrorAction SilentlyContinue) {
@@ -286,7 +281,8 @@ jobs:
           }
           exit 0
 
-      - name: Save sccache cache
+      - &save-sccache
+        name: Save sccache cache
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sccache-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
@@ -306,6 +302,8 @@ jobs:
     needs: version
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
+    env:
+      CACHE_NAME: helpers
     strategy:
       fail-fast: false
       matrix:
@@ -317,8 +315,6 @@ jobs:
             vcvars_bat: vcvars64.bat
             vcvars_args: ''
             sccache_target: x86_64-pc-windows-msvc
-            sccache_archive_sha: 7c206a459043cedd80071427ab405001db4dc839fef9eb39989f24246d3d201e
-            sccache_bin_sha: efc8bad318b14a0febcc7f37ee7f3885bf12a38e3f79cf73ea1f8469c1da7199
             artifact_suffix: ''
           - arch: arm64
             runner: windows-11-arm
@@ -327,8 +323,6 @@ jobs:
             vcvars_bat: vcvarsall.bat
             vcvars_args: arm64
             sccache_target: aarch64-pc-windows-msvc
-            sccache_archive_sha: 5164ab83df4848a9654d41f68aaedfcbbe9791a13332fcd7379f784ceeace4fc
-            sccache_bin_sha: a4865b1931a7704f5f244a0ed9e0c6cc9185e21071504bc7d8b3f3dee4f8dd7a
             artifact_suffix: '-arm64'
     defaults:
       run:
@@ -339,93 +333,15 @@ jobs:
           persist-credentials: false
           submodules: false
 
-      - name: Latest MSVC developer environment
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $vs = & $vswhere -latest -products * -requires ${{ matrix.vs_component }} -property installationPath
-          if (-not $vs) { throw 'No Visual Studio with ${{ matrix.vs_component }}' }
-          $bat = Join-Path $vs "VC\Auxiliary\Build\${{ matrix.vcvars_bat }}"
-          $args = '${{ matrix.vcvars_args }}'
-          $invoke = if ($args) { "`"$bat`" $args" } else { "`"$bat`"" }
-          cmd /c "$invoke >nul && set" | ForEach-Object {
-            if ($_ -match '^([^=]+)=(.*)$') { "$($Matches[1])=$($Matches[2])" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV }
-          }
-          if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) { choco install ninja --no-progress -y | Out-Null }
+      - *msvc
+      - *restore-vcpkg-tool
+      - *restore-vcpkg-archives
+      - *provision-vcpkg
+      - *restore-cargo
+      - *rust-toolchain
 
-      - name: Restore vcpkg tool cache
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: out/sdk/vcpkg
-          key: vcpkg-tool-v2-Windows-${{ matrix.arch }}-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
-
-      - name: Restore vcpkg binary cache (${{ matrix.runner }})
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: out/sdk/vcpkg-archives
-          key: vcpkg-archives-${{ matrix.runner }}-${{ matrix.arch }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/sdk/vcpkg.lock.json', 'ports/**', 'triplets/*-windows-release.cmake') }}
-          restore-keys: |
-            vcpkg-archives-${{ matrix.runner }}-${{ matrix.arch }}-
-
-      - name: Provision vcpkg C libraries
-        run: |
-          $ErrorActionPreference = 'Stop'
-          python tools/sdk/provision-vcpkg.py --sdk-dir out/sdk --triplet ${{ matrix.triplet }} --install --github-env "$env:GITHUB_ENV"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Restore Cargo registry cache
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-          key: cargo-v2-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: |
-            cargo-v2-${{ runner.os }}-${{ matrix.arch }}-
-            cargo-v2-${{ runner.os }}-
-
-      - name: Rust toolchain
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $bin = & ./tools/rust/install-rustup.ps1 | Select-Object -Last 1
-          $bin | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
-          & "$bin\cargo" fetch --locked
-          if ($LASTEXITCODE -ne 0) { throw "cargo fetch failed ($LASTEXITCODE)" }
-
-      - name: Restore sccache cache
-        id: sccache-cache
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ${{ runner.temp }}/sccache-cache
-          key: sccache-windows-${{ matrix.arch }}-dist-helpers-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.sha }}
-          restore-keys: |
-            sccache-windows-${{ matrix.arch }}-dist-helpers-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
-            sccache-windows-${{ matrix.arch }}-dist-helpers-
-
-      - name: Install sccache
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $ver = 'v0.23.0'
-          $target = '${{ matrix.sccache_target }}'
-          $archiveSha = '${{ matrix.sccache_archive_sha }}'
-          $binSha = '${{ matrix.sccache_bin_sha }}'
-          $dir = Join-Path $env:RUNNER_TEMP 'sccache'
-          $cacheDir = Join-Path $env:RUNNER_TEMP 'sccache-cache'
-          $zip = Join-Path $dir "sccache-$ver-$target.zip"
-          New-Item -ItemType Directory -Force -Path $dir, $cacheDir | Out-Null
-          Invoke-WebRequest -UseBasicParsing -OutFile $zip "https://github.com/mozilla/sccache/releases/download/$ver/sccache-$ver-$target.zip"
-          $haveArchive = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
-          if ($haveArchive -ne $archiveSha) { throw "sccache archive SHA-256 $haveArchive != $archiveSha" }
-          Expand-Archive -Path $zip -DestinationPath $dir -Force
-          $exe = Join-Path $dir "sccache-$ver-$target\sccache.exe"
-          $haveBin = (Get-FileHash -Algorithm SHA256 $exe).Hash.ToLowerInvariant()
-          if ($haveBin -ne $binSha) { throw "sccache.exe SHA-256 $haveBin != $binSha" }
-          "RUSTC_WRAPPER=$exe" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
-          "SCCACHE_DIR=$cacheDir" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
-          "SCCACHE_CACHE_SIZE=1G" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
-          "CARGO_INCREMENTAL=0" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
-          Split-Path $exe | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+      - *restore-sccache
+      - *install-sccache
 
       - name: Build helper binaries
         env:
@@ -452,21 +368,8 @@ jobs:
           if (-not (Test-Path 'target/dist/automation-native')) { throw 'missing target/dist/automation-native' }
           Move-Item 'target/dist/automation-native' out/helper-bins/automation-native
 
-      - name: Stop sccache server
-        if: always()
-        run: |
-          if (Get-Command sccache -ErrorAction SilentlyContinue) {
-            sccache --show-stats
-            sccache --stop-server
-          }
-          exit 0
-
-      - name: Save sccache cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sccache-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ${{ runner.temp }}/sccache-cache
-          key: ${{ steps.sccache-cache.outputs.cache-primary-key }}
+      - *stop-sccache
+      - *save-sccache
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -510,59 +413,12 @@ jobs:
           persist-credentials: false
           submodules: false
 
-      - name: Latest MSVC developer environment
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $vs = & $vswhere -latest -products * -requires ${{ matrix.vs_component }} -property installationPath
-          if (-not $vs) { throw 'No Visual Studio with ${{ matrix.vs_component }}' }
-          $bat = Join-Path $vs "VC\Auxiliary\Build\${{ matrix.vcvars_bat }}"
-          $args = '${{ matrix.vcvars_args }}'
-          $invoke = if ($args) { "`"$bat`" $args" } else { "`"$bat`"" }
-          cmd /c "$invoke >nul && set" | ForEach-Object {
-            if ($_ -match '^([^=]+)=(.*)$') { "$($Matches[1])=$($Matches[2])" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV }
-          }
-          if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) { choco install ninja --no-progress -y | Out-Null }
-
-      - name: Restore vcpkg tool cache
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: out/sdk/vcpkg
-          key: vcpkg-tool-v2-Windows-${{ matrix.arch }}-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
-
-      - name: Restore vcpkg binary cache (${{ matrix.runner }})
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: out/sdk/vcpkg-archives
-          key: vcpkg-archives-${{ matrix.runner }}-${{ matrix.arch }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/sdk/vcpkg.lock.json', 'ports/**', 'triplets/*-windows-release.cmake') }}
-          restore-keys: |
-            vcpkg-archives-${{ matrix.runner }}-${{ matrix.arch }}-
-
-      - name: Provision vcpkg C libraries
-        run: |
-          $ErrorActionPreference = 'Stop'
-          python tools/sdk/provision-vcpkg.py --sdk-dir out/sdk --triplet ${{ matrix.triplet }} --install --github-env "$env:GITHUB_ENV"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Restore Cargo registry cache
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-          key: cargo-v2-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: |
-            cargo-v2-${{ runner.os }}-${{ matrix.arch }}-
-            cargo-v2-${{ runner.os }}-
-
-      - name: Rust toolchain
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $bin = & ./tools/rust/install-rustup.ps1 | Select-Object -Last 1
-          $bin | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
-          & "$bin\cargo" fetch --locked
-          if ($LASTEXITCODE -ne 0) { throw "cargo fetch failed ($LASTEXITCODE)" }
+      - *msvc
+      - *restore-vcpkg-tool
+      - *restore-vcpkg-archives
+      - *provision-vcpkg
+      - *restore-cargo
+      - *rust-toolchain
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:

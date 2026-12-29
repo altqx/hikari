@@ -12,6 +12,15 @@ use std::process::{Command, Stdio};
 
 pub const PINNED_FFMPEG_VERSION: &str = "7.1.2";
 
+#[allow(dead_code)]
+pub fn webm_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .expect("repo root")
+        .join("tests/fixtures/webm")
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FixtureDigest {
     pub name: String,

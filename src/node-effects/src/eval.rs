@@ -5,6 +5,9 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering}
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+use hikari_document::script_resolution::{
+    lacks_script_resolution, layout_resolution, stamp_script_resolution, written_script_resolution,
+};
 use hikari_document::{Command, CommandRefusal, DocumentSession, SubtitleDocument};
 use hikari_seams::{
     AudioPeakBuckets, AudioPeaksError, AudioPeaksPort, GlyphOutlinePort, GlyphStyle,
@@ -34,14 +37,12 @@ use crate::image_source::{
     DecodedImage, ImageSourcePort, decode_image_bytes, parse_image_file_field,
 };
 use crate::karaoke_layout::{
-    ExtentsCache, LaidLine, Layout, LineOptions, MacroDialogueLine, Resolution, StyleColour,
-    StyleInfo, Unit, lacks_script_resolution, layout_resolution_doc, stamp_script_resolution,
-    written_script_resolution_doc,
+    ExtentsCache, LaidLine, Layout, LineOptions, MacroDialogueLine, Resolution, StyleInfo, Unit,
 };
 use crate::math_ops::{self, MathPoint, Operands};
 use crate::random::{self, RandomPlace, RandomScope};
 use crate::source_tags::{
-    SourceUnit, merge_source_and_graph_tags, read_source_tags, unit_source_tags,
+    SourceUnit, merge_source_and_graph_tags, read_source_tags, to_node_colour, unit_source_tags,
 };
 use crate::tags::{
     TagPrecision, TagValueKind, format_tag_alpha, format_tag_colour, format_tag_int,
@@ -68,6 +69,15 @@ pub struct NodeEffectProblem {
     pub line: Option<LineId>,
     pub message: String,
     pub severity: ProblemSeverity,
+}
+
+fn graph_error(node: impl Into<String>, message: impl Into<String>) -> NodeEffectProblem {
+    NodeEffectProblem {
+        node: node.into(),
+        line: None,
+        message: message.into(),
+        severity: ProblemSeverity::Error,
+    }
 }
 
 /// Timing and line count recorded for one `output.emit` node during a run.
@@ -711,21 +721,12 @@ pub(crate) fn compile(flat: NodeGraph, images: ImageLoading<'_>) -> Compiled {
         let ports = match node_ports(g) {
             Ok(p) if plugin.is_some() || kind_opt.is_some() => p,
             Ok(_) => {
-                c.problems.push(NodeEffectProblem {
-                    node: g.id.clone(),
-                    line: None,
-                    message: format!("has the unknown type \"{}\"", g.node_type),
-                    severity: ProblemSeverity::Error,
-                });
+                let message = format!("has the unknown type \"{}\"", g.node_type);
+                c.problems.push(graph_error(&g.id, message));
                 return c;
             }
             Err(err) => {
-                c.problems.push(NodeEffectProblem {
-                    node: g.id.clone(),
-                    line: None,
-                    message: err.message,
-                    severity: ProblemSeverity::Error,
-                });
+                c.problems.push(graph_error(&g.id, err.message));
                 return c;
             }
         };
@@ -938,13 +939,10 @@ pub(crate) fn compile(flat: NodeGraph, images: ImageLoading<'_>) -> Compiled {
                 let decoded = match images {
                     ImageLoading::Skip => Some(Arc::new(DecodedImage::empty())),
                     ImageLoading::Load(None) => {
-                        c.problems.push(NodeEffectProblem {
-                            node: g.id.clone(),
-                            line: None,
-                            message: "save the file first so the image path can be resolved"
-                                .to_owned(),
-                            severity: ProblemSeverity::Error,
-                        });
+                        c.problems.push(graph_error(
+                            &g.id,
+                            "save the file first so the image path can be resolved",
+                        ));
                         None
                     }
                     ImageLoading::Load(Some(port)) => {
@@ -963,12 +961,7 @@ pub(crate) fn compile(flat: NodeGraph, images: ImageLoading<'_>) -> Compiled {
                                     Some(img)
                                 }
                                 Err(err) => {
-                                    c.problems.push(NodeEffectProblem {
-                                        node: g.id.clone(),
-                                        line: None,
-                                        message: err.to_string(),
-                                        severity: ProblemSeverity::Error,
-                                    });
+                                    c.problems.push(graph_error(&g.id, err.to_string()));
                                     None
                                 }
                             }
@@ -1275,14 +1268,6 @@ pub(crate) fn compile(flat: NodeGraph, images: ImageLoading<'_>) -> Compiled {
     c
 }
 
-fn node_colour(c: StyleColour) -> NodeColour {
-    NodeColour {
-        r: c.r,
-        g: c.g,
-        b: c.b,
-    }
-}
-
 fn line_alignment(line: &LaidLine, style: &StyleInfo) -> i32 {
     if line.kara.halign.is_empty() || line.kara.valign.is_empty() {
         return style.align;
@@ -1354,11 +1339,6 @@ struct PathStop {
 }
 
 fn path_stops(drawing: &NodeDrawing, count: usize) -> Result<Vec<PathStop>, String> {
-    if count > MAX_EXPANDED_ELEMENTS {
-        return Err(format!(
-            "expands past the limit of {MAX_EXPANDED_ELEMENTS} elements"
-        ));
-    }
     let tokens: Vec<&str> = drawing.commands.split_whitespace().collect();
     let scale = 2.0_f64.powi(1 - drawing.scale.max(1));
     let mut segments: Vec<(NodePoint, NodePoint)> = Vec::new();
@@ -1793,17 +1773,22 @@ impl<'a, 'b> Evaluator<'a, 'b> {
         }
     }
 
+    fn node_error(&mut self, node: usize, message: impl Into<String>) {
+        let id = &self.c.nodes[node].graph.id;
+        self.problems.add(id, message, ProblemSeverity::Error);
+    }
+
+    fn past_the_limit(&mut self, node: usize) {
+        let message = format!("expands past the limit of {MAX_EXPANDED_ELEMENTS} elements");
+        self.node_error(node, message);
+    }
+
     fn check_expansion_budget(&mut self, node: usize, current: usize, adding: usize) -> bool {
         if current
             .checked_add(adding)
             .is_none_or(|total| total > MAX_EXPANDED_ELEMENTS)
         {
-            let id = self.c.nodes[node].graph.id.clone();
-            self.problems.add(
-                id,
-                format!("expands past the limit of {MAX_EXPANDED_ELEMENTS} elements"),
-                ProblemSeverity::Error,
-            );
+            self.past_the_limit(node);
             return false;
         }
         true
@@ -1811,15 +1796,38 @@ impl<'a, 'b> Evaluator<'a, 'b> {
 
     fn bounded_count(&mut self, node: usize, value: f64) -> Option<usize> {
         if !value.is_finite() || value < 0.0 || value > MAX_EXPANDED_ELEMENTS as f64 {
-            let id = self.c.nodes[node].graph.id.clone();
-            self.problems.add(
-                id,
-                format!("expands past the limit of {MAX_EXPANDED_ELEMENTS} elements"),
-                ProblemSeverity::Error,
-            );
+            self.past_the_limit(node);
             return None;
         }
         Some(value as usize)
+    }
+
+    fn time_span(&mut self, node: usize, e: &Element, memo: &mut Memo) -> (f64, f64) {
+        let line_start = self.line.macro_line.start_ms as f64;
+        let (rel_start, rel_end) = {
+            let u = self.unit_of(e);
+            (u.rel_start, u.rel_end)
+        };
+        let start = if self.wired(node, "start") || self.c.nodes[node].start.is_some() {
+            self.number(node, "start", e, memo)
+        } else {
+            line_start + rel_start
+        };
+        let end = if self.wired(node, "end") || self.c.nodes[node].end.is_some() {
+            self.number(node, "end", e, memo)
+        } else {
+            line_start + rel_end
+        };
+        (start, end)
+    }
+
+    fn move_span(&mut self, node: usize, e: &Element, memo: &mut Memo) -> (f64, f64) {
+        if !self.c.nodes[node].flag {
+            return e.piece_span.unwrap_or_default();
+        }
+        let start = self.number(node, "t1", e, memo);
+        let end = self.number(node, "t2", e, memo);
+        (start, end)
     }
 
     fn expand(&mut self, node: usize) -> Vec<Element> {
@@ -1854,13 +1862,7 @@ impl<'a, 'b> Evaluator<'a, 'b> {
                     }
                 }
             }
-            if all.len() > MAX_EXPANDED_ELEMENTS {
-                let id = self.c.nodes[node].graph.id.clone();
-                self.problems.add(
-                    id,
-                    format!("expands past the limit of {MAX_EXPANDED_ELEMENTS} elements"),
-                    ProblemSeverity::Error,
-                );
+            if !self.check_expansion_budget(node, 0, all.len()) {
                 return Vec::new();
             }
             let total = all.len() as i32;
@@ -1938,28 +1940,12 @@ impl<'a, 'b> Evaluator<'a, 'b> {
                 }
                 _ => {
                     let mut memo = vec![None; self.c.slots];
-                    let line_start = self.line.macro_line.start_ms as f64;
-                    let (u_rel_start, u_rel_end) = {
-                        let u = self.unit_of(&p);
-                        (u.rel_start, u.rel_end)
-                    };
-                    let start = if self.wired(node, "start") || self.c.nodes[node].start.is_some() {
-                        self.number(node, "start", &p, &mut memo)
-                    } else {
-                        line_start + u_rel_start
-                    };
-                    let end = if self.wired(node, "end") || self.c.nodes[node].end.is_some() {
-                        self.number(node, "end", &p, &mut memo)
-                    } else {
-                        line_start + u_rel_end
-                    };
+                    let (start, end) = self.time_span(node, &p, &mut memo);
                     let step = self.number(node, "step", &p, &mut memo);
                     if !step.is_finite() || step < 1.0 || !start.is_finite() || !end.is_finite() {
-                        let id = self.c.nodes[node].graph.id.clone();
-                        self.problems.add(
-                            id,
+                        self.node_error(
+                            node,
                             "has a step below 1 ms or a time that is not a number",
-                            ProblemSeverity::Error,
                         );
                         continue;
                     }
@@ -2068,11 +2054,9 @@ impl<'a, 'b> Evaluator<'a, 'b> {
         let strips = self.number(node, "strips", p, memo);
         let pad = self.number(node, "padding", p, memo);
         if !strips.is_finite() || strips < 1.0 || !pad.is_finite() {
-            let id = self.c.nodes[node].graph.id.clone();
-            self.problems.add(
-                id,
+            self.node_error(
+                node,
                 "has fewer than 1 strip or a padding that is not a number",
-                ProblemSeverity::Error,
             );
             return true;
         }
@@ -2082,11 +2066,12 @@ impl<'a, 'b> Evaluator<'a, 'b> {
         if !self.check_expansion_budget(node, out.len(), count_usize) {
             return false;
         }
-        let u = self.unit_of(p);
-        let left = (u.left - pad).floor();
-        let right = (u.right + pad).ceil();
-        let top = (u.top - pad).floor();
-        let bottom = (u.bottom + pad).ceil();
+        let Rect {
+            left,
+            top,
+            right,
+            bottom,
+        } = region_of(self.unit_of(p), pad);
         let across = self.c.nodes[node].mode != "down";
         let (lo, hi) = if across { (left, right) } else { (top, bottom) };
         let count = count_usize as i32;
@@ -2134,12 +2119,7 @@ impl<'a, 'b> Evaluator<'a, 'b> {
             let rot = self.number(node, "rotation", p, memo);
             let sc = self.number(node, "scale", p, memo);
             if !rot.is_finite() || !sc.is_finite() {
-                let id = self.c.nodes[node].graph.id.clone();
-                self.problems.add(
-                    id,
-                    "has a rotation or scale that is not a number",
-                    ProblemSeverity::Error,
-                );
+                self.node_error(node, "has a rotation or scale that is not a number");
                 return true;
             }
             let rad = rot * PI / 180.0;
@@ -2184,9 +2164,7 @@ impl<'a, 'b> Evaluator<'a, 'b> {
                 (columns_f, rows_f, dx, dy)
             };
             if !columns_f.is_finite() || !rows_f.is_finite() || columns_f < 1.0 || rows_f < 1.0 {
-                let id = self.c.nodes[node].graph.id.clone();
-                self.problems
-                    .add(id, "has fewer than 1 copy", ProblemSeverity::Error);
+                self.node_error(node, "has fewer than 1 copy");
                 return true;
             }
             let (Some(columns), Some(rows)) = (
@@ -2195,15 +2173,7 @@ impl<'a, 'b> Evaluator<'a, 'b> {
             ) else {
                 return false;
             };
-            let Some(total) = columns.checked_mul(rows) else {
-                let id = self.c.nodes[node].graph.id.clone();
-                self.problems.add(
-                    id,
-                    format!("expands past the limit of {MAX_EXPANDED_ELEMENTS} elements"),
-                    ProblemSeverity::Error,
-                );
-                return false;
-            };
+            let total = columns.saturating_mul(rows);
             if !self.check_expansion_budget(node, base_len, total) {
                 return false;
             }
@@ -2228,9 +2198,7 @@ impl<'a, 'b> Evaluator<'a, 'b> {
 
         let wanted = self.number(node, "count", p, memo);
         if !wanted.is_finite() || wanted < 1.0 {
-            let id = self.c.nodes[node].graph.id.clone();
-            self.problems
-                .add(id, "has fewer than 1 copy", ProblemSeverity::Error);
+            self.node_error(node, "has fewer than 1 copy");
             return true;
         }
         let Some(count_usize) = self.bounded_count(node, wanted) else {
@@ -2268,10 +2236,7 @@ impl<'a, 'b> Evaluator<'a, 'b> {
                     push_copy((k + 1) as i32, count, stop.at, stop.angle);
                 }
             }
-            Err(msg) => {
-                let id = self.c.nodes[node].graph.id.clone();
-                self.problems.add(id, msg, ProblemSeverity::Error);
-            }
+            Err(msg) => self.node_error(node, msg),
         }
         true
     }
@@ -2287,12 +2252,7 @@ impl<'a, 'b> Evaluator<'a, 'b> {
         let width = self.number(node, "width", p, memo);
         let height = self.number(node, "height", p, memo);
         if !wanted.is_finite() || wanted < 0.0 || !width.is_finite() || !height.is_finite() {
-            let id = self.c.nodes[node].graph.id.clone();
-            self.problems.add(
-                id,
-                "has a count, width or height that is not a number",
-                ProblemSeverity::Error,
-            );
+            self.node_error(node, "has a count, width or height that is not a number");
             return true;
         }
         let Some(count_usize) = self.bounded_count(node, wanted) else {
@@ -2473,19 +2433,13 @@ impl<'a, 'b> Evaluator<'a, 'b> {
         memo: &mut Memo,
         out: &mut Vec<Element>,
     ) -> bool {
-        let id = self.c.nodes[node].graph.id.clone();
         let pad = self.number(node, "padding", p, memo);
         if !pad.is_finite() {
-            self.problems.add(
-                id,
-                "has a padding that is not a number",
-                ProblemSeverity::Error,
-            );
+            self.node_error(node, "has a padding that is not a number");
             return true;
         }
         let Some(texture) = self.texture_in(node, p, memo) else {
-            self.problems
-                .add(id, "needs a texture wired in", ProblemSeverity::Error);
+            self.node_error(node, "needs a texture wired in");
             return true;
         };
         let Some(options) = self.c.nodes[node].trace else {
@@ -2503,8 +2457,7 @@ impl<'a, 'b> Evaluator<'a, 'b> {
                     levels
                 }
                 Err(refusal) => {
-                    self.problems
-                        .add(id, refusal_reason(refusal), ProblemSeverity::Error);
+                    self.node_error(node, refusal_reason(refusal));
                     return false;
                 }
             }
@@ -2538,7 +2491,6 @@ impl<'a, 'b> Evaluator<'a, 'b> {
     }
 
     fn trace(&mut self, node: usize, e: &Element, memo: &mut Memo) -> NodeDrawing {
-        let id = self.c.nodes[node].graph.id.clone();
         let Some(options) = self.c.nodes[node].trace else {
             return NodeDrawing::default();
         };
@@ -2547,8 +2499,7 @@ impl<'a, 'b> Evaluator<'a, 'b> {
             scale: options.scale,
         };
         let Some(texture) = self.texture_in(node, e, memo) else {
-            self.problems
-                .add(id, "needs a texture wired in", ProblemSeverity::Error);
+            self.node_error(node, "needs a texture wired in");
             return empty;
         };
         let thr = self.number(node, "threshold", e, memo);
@@ -2568,8 +2519,7 @@ impl<'a, 'b> Evaluator<'a, 'b> {
                     d
                 }
                 Err(refusal) => {
-                    self.problems
-                        .add(id, refusal_reason(refusal), ProblemSeverity::Error);
+                    self.node_error(node, refusal_reason(refusal));
                     return empty;
                 }
             }
@@ -2729,10 +2679,10 @@ impl<'a, 'b> Evaluator<'a, 'b> {
             "style_outline" => NodeValue::Number(s.outline),
             "style_shadow" => NodeValue::Number(s.shadow),
             "style_alignment" => NodeValue::Number(f64::from(s.align)),
-            "style_primary" => NodeValue::Colour(node_colour(s.primary)),
-            "style_secondary" => NodeValue::Colour(node_colour(s.secondary)),
-            "style_outline_colour" => NodeValue::Colour(node_colour(s.outline_colour)),
-            "style_back" => NodeValue::Colour(node_colour(s.back)),
+            "style_primary" => NodeValue::Colour(to_node_colour(s.primary)),
+            "style_secondary" => NodeValue::Colour(to_node_colour(s.secondary)),
+            "style_outline_colour" => NodeValue::Colour(to_node_colour(s.outline_colour)),
+            "style_back" => NodeValue::Colour(to_node_colour(s.back)),
             "line_alignment" => NodeValue::Number(f64::from(line_alignment(self.line, s))),
             _ => NodeValue::Number(0.0),
         }
@@ -2898,12 +2848,7 @@ impl<'a, 'b> Evaluator<'a, 'b> {
 
         for g in groups {
             if !g.valid {
-                let id = self.c.nodes[node].graph.id.clone();
-                self.problems.add(
-                    id,
-                    "got a piece time that is not a number",
-                    ProblemSeverity::Error,
-                );
+                self.node_error(node, "got a piece time that is not a number");
                 continue;
             }
             let mut group_elems = Vec::with_capacity(g.pieces.len());
@@ -2923,18 +2868,8 @@ impl<'a, 'b> Evaluator<'a, 'b> {
             self.move_lua_paths.clear();
             for &move_node in &build_move_lua {
                 let mut lua_pieces = Vec::with_capacity(group_elems.len());
-                let timed = self.c.nodes[move_node].flag;
                 for (k, pe) in group_elems.iter().enumerate() {
-                    let t_start = if timed {
-                        self.number(move_node, "t1", pe, &mut memos[k])
-                    } else {
-                        pe.piece_span.map_or(0.0, |s| s.0)
-                    };
-                    let t_end = if timed {
-                        self.number(move_node, "t2", pe, &mut memos[k])
-                    } else {
-                        pe.piece_span.map_or(0.0, |s| s.1)
-                    };
+                    let (t_start, t_end) = self.move_span(move_node, pe, &mut memos[k]);
                     let unit_values = MOVE_UNIT_FIELDS
                         .iter()
                         .map(|&(fname, _)| self.info(fname, pe))
@@ -3030,10 +2965,8 @@ impl<'a, 'b> Evaluator<'a, 'b> {
             | Kind::TextureLevels
             | Kind::Highlights => {
                 let Some(l) = e.loops.iter().find(|l| l.node == node).cloned() else {
-                    let id = self.c.nodes[node].graph.id.clone();
                     let pt = self.c.nodes[node].ports.outputs[port].port_type;
-                    self.problems
-                        .add(id, "was read outside its units", ProblemSeverity::Error);
+                    self.node_error(node, "was read outside its units");
                     return constant_of(&Value::Null, pt);
                 };
                 let name = self.c.nodes[node].ports.outputs[port].name.clone();
@@ -3068,9 +3001,7 @@ impl<'a, 'b> Evaluator<'a, 'b> {
             Kind::TextureSample => {
                 let at = self.point_in(node, "point", e, memo);
                 let Some(texture) = self.texture_in(node, e, memo) else {
-                    let id = self.c.nodes[node].graph.id.clone();
-                    self.problems
-                        .add(id, "needs a texture wired in", ProblemSeverity::Error);
+                    self.node_error(node, "needs a texture wired in");
                     return NodeValue::Number(0.0);
                 };
                 NodeValue::Number(textures::Sampler::new(&texture).at(at.x, at.y))
@@ -3084,13 +3015,11 @@ impl<'a, 'b> Evaluator<'a, 'b> {
                 let index = self.number(node, "index", e, memo);
                 let n = &self.c.nodes[node];
                 if !index.is_finite() || n.list.is_empty() {
-                    let id = n.graph.id.clone();
                     let fallback =
                         n.list.first().cloned().unwrap_or_else(|| {
                             constant_of(&Value::Null, n.ports.outputs[0].port_type)
                         });
-                    self.problems
-                        .add(id, "has no value at that place", ProblemSeverity::Error);
+                    self.node_error(node, "has no value at that place");
                     return fallback;
                 }
                 let count = n.list.len() as i64;
@@ -3130,8 +3059,7 @@ impl<'a, 'b> Evaluator<'a, 'b> {
                 }
                 let r = math_ops::calculated(&mode, &ops);
                 if let Some(problem) = r.problem {
-                    let id = self.c.nodes[node].graph.id.clone();
-                    self.problems.add(id, problem, ProblemSeverity::Error);
+                    self.node_error(node, problem);
                 }
                 NodeValue::Number(r.value)
             }
@@ -3412,31 +3340,12 @@ impl<'a, 'b> Evaluator<'a, 'b> {
 
                 if mode == "pieces" {
                     if self.active_piece_move.is_none() {
-                        let id = self.c.nodes[node].graph.id.clone();
-                        self.problems.add(
-                            id,
-                            "moves pieces only inside a Build",
-                            ProblemSeverity::Error,
-                        );
+                        self.node_error(node, "moves pieces only inside a Build");
                         return NodeValue::Tags(NodeTags { text: before });
                     }
-                    let t_start = if timed {
-                        self.number(node, "t1", e, memo)
-                    } else {
-                        e.piece_span.map_or(0.0, |s| s.0)
-                    };
-                    let t_end = if timed {
-                        self.number(node, "t2", e, memo)
-                    } else {
-                        e.piece_span.map_or(0.0, |s| s.1)
-                    };
+                    let (t_start, t_end) = self.move_span(node, e, memo);
                     if !t_start.is_finite() || !t_end.is_finite() {
-                        let id = self.c.nodes[node].graph.id.clone();
-                        self.problems.add(
-                            id,
-                            "got a time that is not a number",
-                            ProblemSeverity::Error,
-                        );
+                        self.node_error(node, "got a time that is not a number");
                         return NodeValue::Tags(NodeTags { text: before });
                     }
                     let points = if is_lua_node(&self.c.nodes[node].graph) {
@@ -3453,8 +3362,7 @@ impl<'a, 'b> Evaluator<'a, 'b> {
                         let parsed = match parse_move_path(&path_str) {
                             Ok(pts) => pts,
                             Err(err) => {
-                                let id = self.c.nodes[node].graph.id.clone();
-                                self.problems.add(id, err, ProblemSeverity::Error);
+                                self.node_error(node, err);
                                 return NodeValue::Tags(NodeTags { text: before });
                             }
                         };
@@ -3561,9 +3469,7 @@ impl<'a, 'b> Evaluator<'a, 'b> {
             Kind::Join => self.join(node),
             Kind::Build => {
                 if e.piece_owner != node || e.piece_span.is_none() {
-                    let id = self.c.nodes[node].graph.id.clone();
-                    self.problems
-                        .add(id, "was read outside its units", ProblemSeverity::Error);
+                    self.node_error(node, "was read outside its units");
                     return NodeValue::Number(0.0);
                 }
                 let span = e.piece_span.unwrap();
@@ -3581,7 +3487,7 @@ impl<'a, 'b> Evaluator<'a, 'b> {
 
     fn audio_peak(&mut self, node: usize, port: usize, e: &Element, memo: &mut Memo) -> NodeValue {
         let id = self.c.nodes[node].graph.id.clone();
-        let Some(audio) = self.audio else {
+        let Some(audio) = self.audio.filter(|audio| !audio.is_noop()) else {
             self.problems.add(
                 id,
                 "No audio to read, so the levels are 0.",
@@ -3589,14 +3495,6 @@ impl<'a, 'b> Evaluator<'a, 'b> {
             );
             return NodeValue::Number(0.0);
         };
-        if audio.is_noop() {
-            self.problems.add(
-                id,
-                "No audio to read, so the levels are 0.",
-                ProblemSeverity::Warning,
-            );
-            return NodeValue::Number(0.0);
-        }
         if audio.sample_rate().unwrap_or(0) == 0 {
             self.problems.add(
                 id,
@@ -3605,21 +3503,7 @@ impl<'a, 'b> Evaluator<'a, 'b> {
             );
             return NodeValue::Number(0.0);
         }
-        let line_start = self.line.macro_line.start_ms as f64;
-        let (rel_start, rel_end) = {
-            let u = self.unit_of(e);
-            (u.rel_start, u.rel_end)
-        };
-        let start = if self.wired(node, "start") || self.c.nodes[node].start.is_some() {
-            self.number(node, "start", e, memo)
-        } else {
-            line_start + rel_start
-        };
-        let end = if self.wired(node, "end") || self.c.nodes[node].end.is_some() {
-            self.number(node, "end", e, memo)
-        } else {
-            line_start + rel_end
-        };
+        let (start, end) = self.time_span(node, e, memo);
         let mode = self.c.nodes[node].mode.clone();
         if !start.is_finite() || !end.is_finite() || end < start || (mode == "span" && end <= start)
         {
@@ -3669,7 +3553,7 @@ impl<'a, 'b> Evaluator<'a, 'b> {
                 }
             }
             let samples = ((smooth / 10.0).round() as i32 + 1).clamp(3, 65);
-            let (mut sum_level, mut sum_low, mut sum_high) = (0.0, 0.0, 0.0);
+            let mut sum = 0.0;
             for k in 0..samples {
                 let dt = -smooth / 2.0 + smooth * f64::from(k) / f64::from(samples - 1);
                 let s0 = start + dt;
@@ -3680,26 +3564,13 @@ impl<'a, 'b> Evaluator<'a, 'b> {
                 let lo_ms = s0.max(0.0) as i64;
                 let hi_ms = e0.max((lo_ms + 1) as f64) as i64;
                 match audio.peaks(lo_ms, hi_ms, 1) {
-                    Ok(peaks) => {
-                        if let (Some(&mn), Some(&mx)) = (peaks.min.first(), peaks.max.first()) {
-                            let lo = f64::from(mn) / 32768.0;
-                            let hi = f64::from(mx) / 32768.0;
-                            sum_low += lo;
-                            sum_high += hi;
-                            sum_level += lo.abs().max(hi.abs());
-                        }
-                    }
+                    Ok(peaks) => sum += average_buckets(&peaks),
                     Err(err) => {
                         report_err(&mut self.problems, err);
                         return NodeValue::Number(0.0);
                     }
                 }
             }
-            let sum = match port {
-                0 => sum_level,
-                1 => sum_low,
-                _ => sum_high,
-            };
             return NodeValue::Number(sum / f64::from(samples));
         }
 
@@ -3783,10 +3654,8 @@ impl<'a, 'b> Evaluator<'a, 'b> {
     }
 
     fn lua_batch(&mut self, node: usize, elements: &[Element], memos: &mut [Memo]) -> bool {
-        let id = self.c.nodes[node].graph.id.clone();
         let Some(lua) = self.lua else {
-            self.problems
-                .add(id, "has no Lua helper to run it", ProblemSeverity::Error);
+            self.node_error(node, "has no Lua helper to run it");
             return false;
         };
         let input_specs: Vec<NodePortSpec> = self.c.nodes[node]
@@ -3817,7 +3686,7 @@ impl<'a, 'b> Evaluator<'a, 'b> {
             rows.push(row);
         }
         let call = NodeCall {
-            node: id.clone(),
+            node: self.c.nodes[node].graph.id.clone(),
             code: self.c.nodes[node].text.clone(),
             inputs: input_specs,
             outputs: output_specs,
@@ -3830,21 +3699,19 @@ impl<'a, 'b> Evaluator<'a, 'b> {
                 if err.stops_run {
                     self.lua_stopped.store(true, Ordering::SeqCst);
                 }
-                self.problems.add(id, err.message, ProblemSeverity::Error);
+                self.node_error(node, err.message);
                 return false;
             }
         };
         if result.len() != elements.len() {
-            self.problems
-                .add(id, "gave a wrong number of rows", ProblemSeverity::Error);
+            self.node_error(node, "gave a wrong number of rows");
             return false;
         }
         let out_count = self.c.nodes[node].ports.outputs.len();
         let first_slot = self.c.nodes[node].first_slot;
         for (i, row) in result.into_iter().enumerate() {
             if row.len() != out_count {
-                self.problems
-                    .add(id, "gave a wrong number of outputs", ProblemSeverity::Error);
+                self.node_error(node, "gave a wrong number of outputs");
                 return false;
             }
             for (k, val) in row.into_iter().enumerate() {
@@ -3900,12 +3767,7 @@ impl<'a, 'b> Evaluator<'a, 'b> {
             };
             let layer = self.number(node, "layer", e, memo);
             if !start.is_finite() || !end.is_finite() || !layer.is_finite() {
-                let id = self.c.nodes[node].graph.id.clone();
-                self.problems.add(
-                    id,
-                    "got a time or Layer that is not a number",
-                    ProblemSeverity::Error,
-                );
+                self.node_error(node, "got a time or Layer that is not a number");
                 continue;
             }
             let mut tags = self.tags_in(node, "tags", e, memo);
@@ -3980,11 +3842,9 @@ impl<'a, 'b> Evaluator<'a, 'b> {
             };
             if d.text.len() > MAX_GENERATED_LINE_BYTES {
                 let maker = self.drawing_maker(e, memo, d.text.len()).unwrap_or(node);
-                let id = self.c.nodes[maker].graph.id.clone();
-                self.problems.add(
-                    id,
+                self.node_error(
+                    maker,
                     "makes a Line larger than 256 KB: use fewer levels, a larger cell or tolerance, blocky mode or a smaller region",
-                    ProblemSeverity::Error,
                 );
                 continue;
             }
@@ -4232,43 +4092,29 @@ pub fn run_node_effect(
     };
 
     if !is_graph_name(name) {
-        run.problems.push(NodeEffectProblem {
-            node: String::new(),
-            line: None,
-            message: format!("\"{name}\" cannot name a graph"),
-            severity: ProblemSeverity::Error,
-        });
+        let message = format!("\"{name}\" cannot name a graph");
+        run.problems.push(graph_error("", message));
         run.seconds = began.elapsed().as_secs_f64();
         return run;
     }
     for p in validate_graph(graph) {
-        run.problems.push(NodeEffectProblem {
-            node: p.node,
-            line: None,
-            message: if p.port.is_empty() {
-                p.message
-            } else {
-                format!("{} {}", p.port, p.message)
-            },
-            severity: ProblemSeverity::Error,
-        });
+        let message = if p.port.is_empty() {
+            p.message
+        } else {
+            format!("{} {}", p.port, p.message)
+        };
+        run.problems.push(graph_error(p.node, message));
     }
     if options.measure.is_none() {
-        run.problems.push(NodeEffectProblem {
-            node: String::new(),
-            line: None,
-            message: "no text measurement is available".to_owned(),
-            severity: ProblemSeverity::Error,
-        });
+        run.problems
+            .push(graph_error("", "no text measurement is available"));
     }
     let typesetting = graph.target == GraphTarget::Lines;
     if typesetting && options.sources.is_none() {
-        run.problems.push(NodeEffectProblem {
-            node: String::new(),
-            line: None,
-            message: "targets the Lines you choose, and none were chosen".to_owned(),
-            severity: ProblemSeverity::Error,
-        });
+        run.problems.push(graph_error(
+            "",
+            "targets the Lines you choose, and none were chosen",
+        ));
     }
     if !run.problems.is_empty() {
         run.seconds = began.elapsed().as_secs_f64();
@@ -4278,12 +4124,7 @@ pub fn run_node_effect(
     let flat = match flatten_graph(graph) {
         Ok(f) => f,
         Err(err) => {
-            run.problems.push(NodeEffectProblem {
-                node: err.node,
-                line: None,
-                message: err.message,
-                severity: ProblemSeverity::Error,
-            });
+            run.problems.push(graph_error(err.node, err.message));
             run.seconds = began.elapsed().as_secs_f64();
             return run;
         }
@@ -4302,12 +4143,10 @@ pub fn run_node_effect(
     if !options.trust_lua {
         for &lua_idx in &compiled.lua {
             if plugin_of_node_type(&compiled.nodes[lua_idx].graph.node_type).is_none() {
-                run.problems.push(NodeEffectProblem {
-                    node: compiled.nodes[lua_idx].graph.id.clone(),
-                    line: None,
-                    message: "runs only once you trust this Document's Lua".to_owned(),
-                    severity: ProblemSeverity::Error,
-                });
+                run.problems.push(graph_error(
+                    &compiled.nodes[lua_idx].graph.id,
+                    "runs only once you trust this Document's Lua",
+                ));
             }
         }
         if run
@@ -4323,9 +4162,9 @@ pub fn run_node_effect(
 
     let measure_port = options.measure.unwrap();
     let mut extents = ExtentsCache::new(measure_port);
-    let mut layout = Layout::from_document(document, &mut extents, options.video);
-    if lacks_script_resolution(written_script_resolution_doc(document)) {
-        run.resolution = Some(layout_resolution_doc(document, options.video));
+    let layout = Layout::from_document(document, options.video);
+    if lacks_script_resolution(written_script_resolution(document)) {
+        run.resolution = Some(layout_resolution(document, options.video));
     }
     let mut info_count = 0usize;
     let mut style_count = 0usize;
@@ -4375,6 +4214,7 @@ pub fn run_node_effect(
                 kara_ok,
                 ..LineOptions::default()
             },
+            &mut extents,
             &mut probs,
         );
         if typesetting {
@@ -4398,7 +4238,6 @@ pub fn run_node_effect(
             }
         }
     }
-    drop(layout);
 
     let extents_mutex = Mutex::new(extents);
     let nanos: Vec<AtomicI64> = (0..compiled.emits.len())

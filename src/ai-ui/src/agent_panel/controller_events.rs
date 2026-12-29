@@ -27,7 +27,7 @@ enum ControllerEvent {
     Asked,
 }
 
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 struct DirtyTopics {
     stream_chunk: bool,
     follow_changed: bool,
@@ -59,46 +59,10 @@ impl DirtyTopics {
         }
     }
 
-    fn is_stream_chunk_only(&self) -> bool {
-        self.stream_chunk
-            && !self.follow_changed
-            && !self.swarm_changed
-            && !self.threads_changed
-            && !self.current_changed
-            && !self.models_changed
-            && !self.run_state_changed
-            && !self.settings_changed
-            && !self.workflows_changed
-            && !self.components_changed
-            && !self.asked
-    }
-
-    fn is_follow_changed_only(&self) -> bool {
-        self.follow_changed
-            && !self.swarm_changed
-            && !self.stream_chunk
-            && !self.threads_changed
-            && !self.current_changed
-            && !self.models_changed
-            && !self.run_state_changed
-            && !self.settings_changed
-            && !self.workflows_changed
-            && !self.components_changed
-            && !self.asked
-    }
-
-    fn is_swarm_changed_only(&self) -> bool {
-        self.swarm_changed
-            && !self.follow_changed
-            && !self.stream_chunk
-            && !self.threads_changed
-            && !self.current_changed
-            && !self.models_changed
-            && !self.run_state_changed
-            && !self.settings_changed
-            && !self.workflows_changed
-            && !self.components_changed
-            && !self.asked
+    fn is_only(&self, event: ControllerEvent) -> bool {
+        let mut only = Self::default();
+        only.mark(event);
+        *self == only
     }
 }
 
@@ -210,7 +174,7 @@ impl AgentPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if dirty.is_stream_chunk_only() {
+        if dirty.is_only(ControllerEvent::StreamChunk) {
             let visibility_changed = self
                 .streaming_tail
                 .update(cx, |tail, cx| tail.sync(&self.controller, cx));
@@ -222,12 +186,12 @@ impl AgentPanelView {
             }
             return;
         }
-        if dirty.is_swarm_changed_only() {
+        if dirty.is_only(ControllerEvent::SwarmChanged) {
             self.sync_swarm_views(cx);
             return;
         }
 
-        if dirty.is_follow_changed_only() {
+        if dirty.is_only(ControllerEvent::FollowChanged) {
             self.header.update(cx, |_, cx| cx.notify());
             return;
         }

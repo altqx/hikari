@@ -206,9 +206,18 @@ fn user_words_stay_unchanged_when_the_file_cannot_be_saved() {
     let file = f.checker.user_dictionary();
     write_file(&file, b"kotek");
     assert_eq!(f.checker.initialize("en_US"), SpellStatus::Ready);
-    let mut blocked = file.clone().into_os_string();
-    blocked.push(format!(".{}.part", std::process::id()));
-    fs::create_dir(blocked).unwrap();
+    #[cfg(unix)]
+    {
+        let name_too_long_for_a_temporary_sibling = file.with_file_name("u".repeat(250));
+        fs::rename(&file, &name_too_long_for_a_temporary_sibling).unwrap();
+        std::os::unix::fs::symlink(&name_too_long_for_a_temporary_sibling, &file).unwrap();
+    }
+    #[cfg(windows)]
+    {
+        let mut read_only = fs::metadata(&file).unwrap().permissions();
+        read_only.set_readonly(true);
+        fs::set_permissions(&file, read_only).unwrap();
+    }
 
     assert!(!f.checker.add_word("wrold", WordTier::Mine));
     assert!(!f.checker.check_word("wrold", false));

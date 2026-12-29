@@ -11,7 +11,7 @@ mod media_fixtures;
 
 use media_fixtures::{
     FixtureDigest, ffmpeg_binary, ffprobe_binary, generate_ffmpeg_all, generate_mpegts,
-    generate_pure_ebml, require_pinned_ffmpeg,
+    generate_pure_ebml, require_pinned_ffmpeg, webm_dir,
 };
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -19,14 +19,6 @@ use std::{env, fs};
 
 fn goldens_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("goldens")
-}
-
-fn webm_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .and_then(Path::parent)
-        .expect("repo root")
-        .join("tests/fixtures/webm")
 }
 
 fn golden_line_1(name: &str) -> String {

@@ -803,18 +803,27 @@ body:
   {\\frz!syl.i!}
 ";
 
-    #[gpui::test]
-    fn a_yes_to_the_files_lua_runs_the_templates_that_waited(cx: &mut TestAppContext) {
-        let (_desk, id) = cx.update(|cx| {
-            let desk = Desk::new("generated-lua", cx);
+    fn open_in_desk(
+        folder: &str,
+        name: &str,
+        text: &str,
+        cx: &mut TestAppContext,
+    ) -> (Desk, DocumentId) {
+        cx.update(|cx| {
+            let desk = Desk::new(folder, cx);
             install(cx);
-            let file = desk.folder.join("song.hss");
-            fs::write(&file, SONG).unwrap();
+            let file = desk.folder.join(name);
+            fs::write(&file, text).unwrap();
             let args = json!({ "file": file });
             CommandRegistry::dispatch_global("document.open_sync", &args, None, cx).unwrap();
             let id = desk.workspace.read(cx).active_document().unwrap();
             (desk, id)
-        });
+        })
+    }
+
+    #[gpui::test]
+    fn a_yes_to_the_files_lua_runs_the_templates_that_waited(cx: &mut TestAppContext) {
+        let (_desk, id) = open_in_desk("generated-lua", "song.hss", SONG, cx);
         let source = HssId::parse("kkkkkkkk").unwrap();
         let waits_for_a_yes = |cx: &mut TestAppContext| {
             cx.executor().advance_clock(TYPING);
@@ -848,16 +857,7 @@ source: aaaaaaaa
 
     #[gpui::test]
     fn an_open_file_tells_how_its_blocks_went_and_an_edit_runs_them_again(cx: &mut TestAppContext) {
-        let (desk, id) = cx.update(|cx| {
-            let desk = Desk::new("generated", cx);
-            install(cx);
-            let file = desk.folder.join("ep.hss");
-            fs::write(&file, FILE).unwrap();
-            let args = json!({ "file": file });
-            CommandRegistry::dispatch_global("document.open_sync", &args, None, cx).unwrap();
-            let id = desk.workspace.read(cx).active_document().unwrap();
-            (desk, id)
-        });
+        let (desk, id) = open_in_desk("generated", "ep.hss", FILE, cx);
         let source = HssId::parse("aaaaaaaa").unwrap();
         cx.executor().advance_clock(TYPING);
         cx.run_until_parked();
@@ -906,16 +906,7 @@ tag: 1c &H000000FF &H00FF0000
 
     #[gpui::test]
     fn the_generated_lines_follow_the_typing_and_go_back_with_it(cx: &mut TestAppContext) {
-        let (desk, id) = cx.update(|cx| {
-            let desk = Desk::new("generated-typed", cx);
-            install(cx);
-            let file = desk.folder.join("ep.hss");
-            fs::write(&file, FADED).unwrap();
-            let args = json!({ "file": file });
-            CommandRegistry::dispatch_global("document.open_sync", &args, None, cx).unwrap();
-            let id = desk.workspace.read(cx).active_document().unwrap();
-            (desk, id)
-        });
+        let (desk, id) = open_in_desk("generated-typed", "ep.hss", FADED, cx);
         let source = HssId::parse("aaaaaaaa").unwrap();
         let ends_with = |text: &str, cx: &App| {
             let view = generated_lines(id, cx).unwrap();
@@ -951,17 +942,8 @@ tag: 1c &H000000FF &H00FF0000
 
     #[gpui::test]
     fn the_generated_lines_follow_the_typing_in_karaoke(cx: &mut TestAppContext) {
-        let (desk, id) = cx.update(|cx| {
-            let desk = Desk::new("generated-typed-karaoke", cx);
-            install(cx);
-            let file = desk.folder.join("song.hss");
-            fs::write(&file, SONG).unwrap();
-            let args = json!({ "file": file });
-            CommandRegistry::dispatch_global("document.open_sync", &args, None, cx).unwrap();
-            let id = desk.workspace.read(cx).active_document().unwrap();
-            allow_hss_lua(id, cx);
-            (desk, id)
-        });
+        let (desk, id) = open_in_desk("generated-typed-karaoke", "song.hss", SONG, cx);
+        cx.update(|cx| allow_hss_lua(id, cx));
         let source = HssId::parse("kkkkkkkk").unwrap();
         cx.executor().advance_clock(TYPING);
         cx.run_until_parked();

@@ -28,6 +28,7 @@ use windows_sys::Win32::System::Threading::{
 };
 
 use crate::user_alone::current_user_sid_string;
+use crate::wide::wide;
 
 const NAME_PREFIX: &str = r"\\.\pipe\hikarisub-ch-";
 const NAME_RANDOM_BYTES: usize = 16;
@@ -123,10 +124,6 @@ fn run_until_stopped(
     Ok(bytes as usize)
 }
 
-fn wide(text: &str) -> Vec<u16> {
-    text.encode_utf16().chain([0]).collect()
-}
-
 fn random_name() -> io::Result<String> {
     let mut random = [0u8; NAME_RANDOM_BYTES];
     getrandom::fill(&mut random).map_err(io::Error::other)?;
@@ -156,7 +153,7 @@ fn create_pipe(name: &str, container_sid: Option<&str>) -> io::Result<Owned> {
         Some(_) => return Err(ErrorKind::InvalidInput.into()),
         None => String::new(),
     };
-    let sddl = wide(&format!("D:P(A;;GA;;;{user}){container}S:(ML;;NW;;;LW)"));
+    let sddl = wide(format!("D:P(A;;GA;;;{user}){container}S:(ML;;NW;;;LW)"));
     let mut descriptor: PSECURITY_DESCRIPTOR = ptr::null_mut();
     // SAFETY: `sddl` ends in NUL and `descriptor` is a valid out-pointer.
     let parsed = unsafe {

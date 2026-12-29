@@ -39,15 +39,7 @@ impl seam::MediaBackend for Ffms2 {
         track: i32,
         each: &mut dyn FnMut(&SubtitlePacket<'_>) -> bool,
     ) -> Result<(), CannotOpen> {
-        media::subtitles(path, track, |packet| {
-            each(&SubtitlePacket {
-                start_ms: packet.start_ms,
-                duration_ms: packet.duration_ms,
-                total_ms: packet.total_ms,
-                line: packet.line,
-            })
-        })
-        .map_err(|media::CannotOpen| CannotOpen)
+        media::subtitles(path, track, each)
     }
 }
 
@@ -63,13 +55,6 @@ impl seam::Indexer for media::Indexer {
     }
 
     fn text(&self, track: i32, which: TrackText) -> Option<Vec<u8>> {
-        let which = match which {
-            TrackText::Name => media::TrackText::Name,
-            TrackText::Language => media::TrackText::Language,
-            TrackText::Codec => media::TrackText::Codec,
-            TrackText::SubtitleFormat => media::TrackText::SubtitleFormat,
-            TrackText::SubtitleExtradata => media::TrackText::SubtitleExtradata,
-        };
         media::Indexer::text(self, track, which)
     }
 

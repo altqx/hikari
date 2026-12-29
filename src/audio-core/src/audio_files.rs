@@ -1,16 +1,11 @@
-use std::ffi::OsString;
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
-use hikari_document::DocumentSession;
-use hikari_settings::owned_file::replace_file;
+use hikari_document::{DocumentSession, SaveError, atomic_write};
 
 use crate::display_audio::{DisplayAudio, is_being_written, is_cache_part_of};
-
-static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug)]
 pub enum SaveAudioError {
@@ -19,14 +14,6 @@ pub enum SaveAudioError {
     TooLarge,
     InvalidTarget,
     Io(io::Error),
-}
-
-fn normalize_for_compare(folder: &Path, path: &Path) -> PathBuf {
-    if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        folder.join(path)
-    }
 }
 
 pub fn delete_old_audio_cache(folder: &Path, in_use: Option<&Path>, limit: i32) -> usize {
@@ -39,7 +26,7 @@ pub fn delete_old_audio_cache(folder: &Path, in_use: Option<&Path>, limit: i32) 
     };
     let used = in_use
         .filter(|p| !p.as_os_str().is_empty())
-        .map(|p| normalize_for_compare(folder, p));
+        .map(|p| folder.join(p));
 
     let mut total_files = 0usize;
     let mut removable: Vec<(SystemTime, PathBuf)> = Vec::new();
@@ -162,46 +149,14 @@ fn check_target_not_symlink_or_dir(path: &Path) -> Result<(), SaveAudioError> {
 }
 
 pub fn write_file_atomically_checked(path: &Path, bytes: &[u8]) -> Result<(), SaveAudioError> {
-    if path.as_os_str().is_empty() {
+    if path.file_name().is_none() {
         return Err(SaveAudioError::InvalidTarget);
     }
-    let parent = match path.parent() {
-        Some(dir) if !dir.as_os_str().is_empty() => dir,
-        _ => Path::new("."),
-    };
-    let file_name = path.file_name().ok_or(SaveAudioError::InvalidTarget)?;
     check_target_not_symlink_or_dir(path)?;
-
-    let pid = std::process::id();
-    let (tmp_path, mut tmp_file) = loop {
-        let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let mut candidate_name = OsString::from(".");
-        candidate_name.push(file_name);
-        candidate_name.push(format!(".{pid}.{seq}.tmp"));
-        let candidate = parent.join(candidate_name);
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&candidate)
-        {
-            Ok(file) => break (candidate, file),
-            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(err) => return Err(SaveAudioError::Io(err)),
-        }
-    };
-
-    let write_result = tmp_file.write_all(bytes).and_then(|()| tmp_file.sync_all());
-    drop(tmp_file);
-    if let Err(err) = write_result {
-        let _ = fs::remove_file(&tmp_path);
-        return Err(SaveAudioError::Io(err));
+    match atomic_write(path, bytes, None) {
+        Ok(_) => Ok(()),
+        Err(SaveError::Io(error)) => Err(SaveAudioError::Io(io::Error::other(error))),
     }
-
-    if let Err(err) = replace_file(&tmp_path, path) {
-        let _ = fs::remove_file(&tmp_path);
-        return Err(SaveAudioError::Io(err));
-    }
-    Ok(())
 }
 
 pub fn save_selected_audio_wav(

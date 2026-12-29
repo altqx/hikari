@@ -18,100 +18,27 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
 import os
-import platform
 import statistics
 import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO_ROOT / "tools" / "rewrite"))
+from blackbox_common import current_host, percentile
 
-import generate_perf  # noqa: E402
-
-QT_CELLS, _ = generate_perf.load_existing(REPO_ROOT / "docs" / "rewrite" / "perf.md")
-
-
-def recorded_qt_p95_ms(workload: str) -> float:
-    parsed = generate_perf.parse_numeric_value(QT_CELLS[workload].qt_baseline)
-    if parsed is None:
-        raise ValueError(f"no numeric Qt baseline for {workload} in docs/rewrite/perf.md")
-    return generate_perf.to_base_unit(*parsed)[0]
-
-
-@dataclass(frozen=True)
-class WorkloadSpec:
-    name: str
-    qt_p95_ms: float
-    default_samples: int
-
-    @property
-    def floor_ms(self) -> float:
-        return self.qt_p95_ms * 0.50
-
-    @property
-    def aim_ms(self) -> float:
-        return self.qt_p95_ms / 3.0
-
-
-WORKLOADS: dict[str, WorkloadSpec] = {
-    "blackbox.search.plain.50k": WorkloadSpec(
-        name="blackbox.search.plain.50k",
-        qt_p95_ms=recorded_qt_p95_ms("blackbox.search.plain.50k"),
-        default_samples=50,
-    ),
-    "blackbox.search.regex.50k": WorkloadSpec(
-        name="blackbox.search.regex.50k",
-        qt_p95_ms=recorded_qt_p95_ms("blackbox.search.regex.50k"),
-        default_samples=50,
-    ),
-    "blackbox.replace.all.50k": WorkloadSpec(
-        name="blackbox.replace.all.50k",
-        qt_p95_ms=recorded_qt_p95_ms("blackbox.replace.all.50k"),
-        default_samples=10,
-    ),
-    "blackbox.export.ass_filters.50k": WorkloadSpec(
-        name="blackbox.export.ass_filters.50k",
-        qt_p95_ms=recorded_qt_p95_ms("blackbox.export.ass_filters.50k"),
-        default_samples=10,
-    ),
-    "blackbox.export.srt.50k": WorkloadSpec(
-        name="blackbox.export.srt.50k",
-        qt_p95_ms=recorded_qt_p95_ms("blackbox.export.srt.50k"),
-        default_samples=10,
-    ),
+WORKLOAD_SAMPLES: dict[str, int] = {
+    "blackbox.search.plain.50k": 50,
+    "blackbox.search.regex.50k": 50,
+    "blackbox.replace.all.50k": 10,
+    "blackbox.export.ass_filters.50k": 10,
+    "blackbox.export.srt.50k": 10,
 }
 
 DEFAULT_LINES = 50_000
 PLAIN_QUERY = r"\pos("
 REGEX_QUERY = r"\{\\pos\([0-9]+,[0-9]+\)"
-
-
-def current_host() -> dict[str, Any]:
-    cpu = platform.processor() or platform.machine() or "unknown"
-    cpuinfo = Path("/proc/cpuinfo")
-    if cpuinfo.is_file():
-        for line in cpuinfo.read_text(encoding="utf-8", errors="replace").splitlines():
-            if line.lower().startswith("model name"):
-                _, _, rhs = line.partition(":")
-                if rhs.strip():
-                    cpu = rhs.strip()
-                    break
-    os_desc = f"{platform.system()} {platform.release()}".strip()
-    logical = os.cpu_count() or 1
-    compiler = f"python {platform.python_version()}"
-    return {
-        "cpu": cpu,
-        "logicalCores": logical,
-        "os": os_desc,
-        "compiler": compiler,
-        "fingerprint": f"{cpu}|{logical}|{os_desc}|{compiler}",
-    }
 
 
 def format_ass_timestamp(ms: int) -> str:
@@ -160,32 +87,14 @@ def write_mixed_ass(path: Path, lines: int) -> None:
             )
 
 
-def nearest_rank(values: list[float], pct: float) -> float:
-    if not values:
-        raise ValueError("cannot compute percentile of empty sample list")
-    ordered = sorted(values)
-    idx = max(0, min(len(ordered) - 1, math.ceil((pct / 100.0) * len(ordered)) - 1))
-    return ordered[idx]
-
-
-def grade_against_baseline(spec: WorkloadSpec, p95_ms: float) -> tuple[str, float]:
-    ratio = spec.qt_p95_ms / p95_ms if p95_ms > 0 else float("inf")
-    if p95_ms <= spec.aim_ms:
-        return f"pass (aim, {ratio:.2f}× faster)", ratio
-    if p95_ms <= spec.floor_ms:
-        return f"pass (floor, {ratio:.2f}× faster)", ratio
-    return f"under floor ({ratio:.2f}× vs qt-final)", ratio
-
-
-def summarize_benchmark(spec: WorkloadSpec, samples_ms: list[float]) -> dict[str, Any]:
+def summarize_benchmark(name: str, samples_ms: list[float]) -> dict[str, Any]:
     p50 = statistics.median(samples_ms)
-    p95 = nearest_rank(samples_ms, 95.0)
-    p99 = nearest_rank(samples_ms, 99.0)
+    p95 = percentile(samples_ms, 95.0)
+    p99 = percentile(samples_ms, 99.0)
     mx = max(samples_ms)
-    status, speedup = grade_against_baseline(spec, p95)
     run = {"samples": len(samples_ms), "p50": p50, "p95": p95, "max": mx}
     return {
-        "name": spec.name,
+        "name": name,
         "unit": "ms",
         "p50": p50,
         "p95": p95,
@@ -193,13 +102,6 @@ def summarize_benchmark(spec: WorkloadSpec, samples_ms: list[float]) -> dict[str
         "max": mx,
         "p95SpreadPercent": 0.0,
         "runs": [run],
-        "observations": {
-            "qtP95Ms": spec.qt_p95_ms,
-            "floorMs": round(spec.floor_ms, 2),
-            "aimMs": round(spec.aim_ms, 2),
-            "speedupVsQt": round(speedup, 2) if math.isfinite(speedup) else None,
-            "status": status,
-        },
     }
 
 
@@ -301,8 +203,7 @@ def run_workloads(
     with tempfile.TemporaryDirectory(prefix="hikari-bb-cmd-") as tmp:
         root = Path(tmp)
         for name in selected:
-            spec = WORKLOADS[name]
-            n_samples = samples_override or spec.default_samples
+            n_samples = samples_override or WORKLOAD_SAMPLES[name]
             work_dir = root / name.replace(".", "_")
             work_dir.mkdir(parents=True, exist_ok=True)
             user_dir = work_dir / "user"
@@ -362,22 +263,18 @@ def run_workloads(
             kept = timed[warmup:]
             if len(kept) < n_samples:
                 raise RuntimeError(f"{name}: expected {n_samples} samples, got {len(kept)}")
-            benchmarks.append(summarize_benchmark(spec, kept[:n_samples]))
+            benchmarks.append(summarize_benchmark(name, kept[:n_samples]))
     return benchmarks
 
 
 def format_markdown_summary(benchmarks: list[dict[str, Any]]) -> str:
     lines = [
-        "| Workload | Samples | p50 (ms) | p95 (ms) | Qt p95 (ms) | Floor (ms) | Aim (ms) | Status |",
-        "|---|---:|---:|---:|---:|---:|---:|---|",
+        "| Workload | Samples | p50 (ms) | p95 (ms) |",
+        "|---|---:|---:|---:|",
     ]
     for row in benchmarks:
-        obs = row["observations"]
         samples = row["runs"][0]["samples"] if row["runs"] else 0
-        lines.append(
-            f"| `{row['name']}` | {samples} | {row['p50']:.3f} | {row['p95']:.3f} | "
-            f"{obs['qtP95Ms']:.2f} | {obs['floorMs']:.2f} | {obs['aimMs']:.2f} | {obs['status']} |"
-        )
+        lines.append(f"| `{row['name']}` | {samples} | {row['p50']:.3f} | {row['p95']:.3f} |")
     return "\n".join(lines)
 
 
@@ -390,7 +287,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--lines", type=int, default=DEFAULT_LINES, help="Lines in generated fixture")
     parser.add_argument(
         "--only",
-        help=f"Comma-separated workload names ({', '.join(WORKLOADS)})",
+        help=f"Comma-separated workload names ({', '.join(WORKLOAD_SAMPLES)})",
     )
     parser.add_argument("--samples", type=int, help="Override timed sample count per workload")
     parser.add_argument("--warmup", type=int, default=2, help="Warmup iterations per workload")
@@ -414,12 +311,12 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.only:
         selected = [item.strip() for item in args.only.split(",") if item.strip()]
-        unknown = [name for name in selected if name not in WORKLOADS]
+        unknown = [name for name in selected if name not in WORKLOAD_SAMPLES]
         if unknown:
             print(f"unknown workloads: {', '.join(unknown)}", file=sys.stderr)
             return 2
     else:
-        selected = list(WORKLOADS.keys())
+        selected = list(WORKLOAD_SAMPLES)
 
     if args.app is None or not args.app.is_file():
         print("--app must point to an executable hikarisub binary", file=sys.stderr)

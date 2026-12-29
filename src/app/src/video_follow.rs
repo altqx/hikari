@@ -1,9 +1,9 @@
 use gpui::App;
 use hikari_document::{DocumentId, DocumentSession, Line, LineId, SubtitleFormat};
 use hikari_panel_grid::{GridClickEvent, GridView, grid_action_lines};
-use hikari_settings::{WindowId, ids};
+use hikari_settings::ids;
+use hikari_shell::WorkspaceHandle;
 use hikari_shell::line_advance::take_line_advanced;
-use hikari_shell::{SettingsHandle, WorkspaceHandle};
 use hikari_video::timing::{
     FollowedLine, GridPress, PlayAfter, SeekAfter, VideoFollow, VideoState, follow_edit,
     follow_grid_press, follow_shown_line,
@@ -12,6 +12,8 @@ use hikari_visual_overlay::tools_in;
 use hikari_visual_tools::Family;
 
 use crate::audio_wiring::AppAudioHandle;
+use crate::lifecycle::setting_number;
+use crate::video_wiring::setting_on;
 use crate::window_media::{
     default_window_state, for_window, main_window, media_window, window_audio_panel, window_state,
     window_video_panel,
@@ -245,16 +247,6 @@ pub(crate) fn line_to_open_video_at(cx: &App) -> Option<i64> {
         .destination(document)
         .filter(|path| !path.as_os_str().is_empty())?;
     Some(line.start.value.microseconds() / 1_000)
-}
-
-fn setting_on(id: &str, cx: &App) -> bool {
-    cx.try_global::<SettingsHandle>()
-        .is_some_and(|settings| settings.0.read(cx).boolean(id, WindowId(0)))
-}
-
-fn setting_number(id: &str, cx: &App) -> i64 {
-    cx.try_global::<SettingsHandle>()
-        .map_or(0, |settings| settings.0.read(cx).integer(id, WindowId(0)))
 }
 
 fn seek_after(cx: &App) -> SeekAfter {

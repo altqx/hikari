@@ -1,3 +1,4 @@
+use hikari_ass::legacy::atoi_saturating;
 use std::fmt::Write;
 
 /// Formats `value` matching legacy `snprintf("%5.3f", value)` with trailing zeros and `.` trimmed.
@@ -78,32 +79,20 @@ pub fn parse_c_double(text: &str) -> Option<f64> {
     v.is_finite().then_some(v)
 }
 
-/// Prefix-parses a C `atoi`-style integer, returning `0` on failure.
-pub fn atoi_bytes(bytes: &[u8]) -> i32 {
-    let mut i = 0;
-    while i < bytes.len() && (bytes[i] == b' ' || (bytes[i] >= b'\t' && bytes[i] <= b'\r')) {
-        i += 1;
-    }
-    let mut neg = false;
-    if i < bytes.len() && (bytes[i] == b'-' || bytes[i] == b'+') {
-        neg = bytes[i] == b'-';
-        i += 1;
-    }
-    let mut val: i64 = 0;
-    while i < bytes.len() && bytes[i].is_ascii_digit() {
-        val = val
-            .saturating_mul(10)
-            .saturating_add(i64::from(bytes[i] - b'0'));
-        i += 1;
-    }
-    if neg {
-        val = val.saturating_neg();
-    }
-    val.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+pub(crate) fn is_blank(c: char) -> bool {
+    c == ' ' || ('\t'..='\r').contains(&c)
+}
+
+pub(crate) fn trim(text: &str) -> &str {
+    text.trim_matches(is_blank)
+}
+
+pub(crate) fn strtok(text: &str, delimiter: char) -> Vec<&str> {
+    text.split(delimiter).filter(|s| !s.is_empty()).collect()
 }
 
 pub fn atoi_str(text: &str) -> i32 {
-    atoi_bytes(text.as_bytes())
+    atoi_saturating(text.as_bytes())
 }
 
 /// Prefix-parses a float matching `std::from_chars` / `atof`, returning `0.0` on failure.

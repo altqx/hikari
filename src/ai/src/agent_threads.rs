@@ -3,7 +3,7 @@ use crate::mentions::queued_attachments_to_prompt_parts;
 use crate::policy::{
     AgentMode, Decision, MCP_CALL_OPERATION, PLUGIN_TOOL_OPERATION, Risk, agent_mode_from_id,
     agent_mode_id, agent_mode_rank, allowance_key, always_ask, asks_permission, decide, decide_mcp,
-    is_change, is_git_change, is_staging, judge_request, judge_verdict, string_at,
+    is_change, is_git_change, is_staging, judge_request, judge_verdict, string_at, tool_name,
     user_only_setting,
 };
 use crate::providers::{
@@ -28,6 +28,7 @@ use crate::thread::{
 };
 use crate::{AiApiHost, ApiCaller, ApiError, SettledCall, api_errors};
 use hikari_document::DocumentId;
+use hikari_settings::workflow_scrub::truncate_utf8_bytes as clipped;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -36,7 +37,6 @@ use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const AGENT_PROVIDER_PREFIX: &str = "agent:";
-pub const DEFAULT_CONTEXT_TOKENS: i64 = 128_000;
 pub const ESTIMATE_FROM: usize = 3;
 pub const TASK_RESULT_CHARS: usize = 12_000;
 
@@ -335,6 +335,19 @@ fn turn_stopped() -> ApiError {
     ApiError::new(api_errors::REFUSED, message)
 }
 
+fn thread_gone() -> ApiError {
+    ApiError::new(api_errors::REFUSED, "The thread is gone.")
+}
+
+fn declined(what: &str, message: &str) -> ApiError {
+    let mut text = what.to_owned();
+    if !message.is_empty() {
+        text.push_str(" The user said: ");
+        text.push_str(message);
+    }
+    ApiError::with_data(api_errors::REFUSED, text, json!({ "reason": "declined" }))
+}
+
 fn model_supports_effort(cfg: Option<&Config>, model: &ModelRef) -> bool {
     if let Some(agent) = external_agent_of(model) {
         let base = Capabilities {
@@ -358,17 +371,6 @@ fn model_supports_effort(cfg: Option<&Config>, model: &ModelRef) -> bool {
         .map(|p| effective_capabilities_of(p, &model.model_id))
         .unwrap_or_else(|| infer_capabilities_for_model(&model.model_id, Capabilities::default()));
     supports_reasoning_effort(model, caps)
-}
-
-fn clipped(text: &str, limit: usize) -> String {
-    if text.len() <= limit {
-        return text.to_owned();
-    }
-    let mut cut = limit;
-    while cut > 0 && !text.is_char_boundary(cut) {
-        cut -= 1;
-    }
-    text[..cut].to_owned()
 }
 
 fn is_batch_edit_tool(tool: &str) -> bool {
@@ -422,10 +424,6 @@ fn running_batch_edit<'a>(items: &'a mut [Value], tool: &str, name: &str) -> Opt
 fn first_line(text: &str) -> String {
     let line = text.lines().next().unwrap_or("").trim();
     clipped(line, TITLE_CHARS)
-}
-
-fn tool_name(operation: &str) -> String {
-    operation.replace('.', "_")
 }
 
 fn model_json(model: &ModelRef) -> Value {
@@ -727,12 +725,8 @@ fn history_len_before_turn(
     })
 }
 
-fn slice_thread_up_to_turn(
-    src: &AgentThread,
-    turn_index: usize,
-) -> Option<(Vec<Value>, Vec<Value>)> {
-    let user_items: Vec<(usize, Option<usize>)> = src
-        .items
+fn user_turn_positions(items: &[Value]) -> Vec<(usize, Option<usize>)> {
+    items
         .iter()
         .enumerate()
         .filter(|(_, item)| string_at(item, "kind") == "user" && item.get("steered").is_none())
@@ -743,7 +737,14 @@ fn slice_thread_up_to_turn(
                 .and_then(|n| usize::try_from(n).ok());
             (idx, hist)
         })
-        .collect();
+        .collect()
+}
+
+fn slice_thread_up_to_turn(
+    src: &AgentThread,
+    turn_index: usize,
+) -> Option<(Vec<Value>, Vec<Value>)> {
+    let user_items = user_turn_positions(&src.items);
 
     if !user_items.is_empty() {
         if turn_index >= user_items.len() {
@@ -771,7 +772,7 @@ fn slice_thread_up_to_turn(
     Some((Vec::new(), src.history[..history_end].to_vec()))
 }
 
-fn default_now_ms() -> i64 {
+pub(crate) fn default_now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
@@ -779,22 +780,8 @@ fn default_now_ms() -> i64 {
 }
 
 fn default_today_iso() -> String {
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
-    let days = secs.div_euclid(86_400);
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = if m <= 2 { y + 1 } else { y };
-    format!("{y:04}-{m:02}-{d:02}")
+    let now = jiff::Timestamp::now().to_zoned_datetime(jiff::tz::TimeZone::UTC);
+    now.date().to_string()
 }
 
 struct ProposedEdits {
@@ -1133,11 +1120,8 @@ impl AgentThreads {
         if text.is_empty() && attachments.is_empty() {
             return None;
         }
-        let now = self.now_ms();
-        let (msg, snap, cb) = {
-            let mut inner = self.state.inner.lock().expect("threads");
-            let msg_id = Self::alloc_queued_id(&mut inner);
-            let t = inner.threads.get_mut(id)?;
+        let msg_id = Self::alloc_queued_id(&mut self.state.inner.lock().expect("threads"));
+        self.edit_thread_at(id, |t, now| {
             let msg = QueuedMessage {
                 id: msg_id,
                 text,
@@ -1147,115 +1131,50 @@ impl AgentThreads {
             };
             t.queued_messages.push(msg.clone());
             t.updated = now;
-            (msg, t.clone(), inner.on_thread_changed.clone())
-        };
-        self.save_snapshot(&snap);
-        if let Some(cb) = cb {
-            cb(id);
-        }
-        Some(msg)
+            Some(msg)
+        })
     }
 
     pub fn pop_queued(&self, id: &str) -> Option<QueuedMessage> {
-        let now = self.now_ms();
-        let (msg, snap, cb) = {
-            let mut inner = self.state.inner.lock().expect("threads");
-            let t = inner.threads.get_mut(id)?;
-            if t.queued_messages.is_empty() {
-                return None;
-            }
-            let msg = t.queued_messages.remove(0);
-            t.updated = now;
-            (msg, t.clone(), inner.on_thread_changed.clone())
-        };
-        self.save_snapshot(&snap);
-        if let Some(cb) = cb {
-            cb(id);
-        }
-        Some(msg)
+        self.edit_thread(id, |t| {
+            (!t.queued_messages.is_empty()).then(|| t.queued_messages.remove(0))
+        })
     }
 
     pub fn remove_queued(&self, id: &str, message_id: u64) -> Option<QueuedMessage> {
-        let now = self.now_ms();
-        let (msg, snap, cb) = {
-            let mut inner = self.state.inner.lock().expect("threads");
-            let t = inner.threads.get_mut(id)?;
+        self.edit_thread(id, |t| {
             let pos = t.queued_messages.iter().position(|m| m.id == message_id)?;
-            let msg = t.queued_messages.remove(pos);
-            t.updated = now;
-            (msg, t.clone(), inner.on_thread_changed.clone())
-        };
-        self.save_snapshot(&snap);
-        if let Some(cb) = cb {
-            cb(id);
-        }
-        Some(msg)
+            Some(t.queued_messages.remove(pos))
+        })
     }
 
     pub fn reorder_queued(&self, id: &str, message_id: u64, to_index: usize) -> bool {
-        let now = self.now_ms();
-        let (snap, cb) = {
-            let mut inner = self.state.inner.lock().expect("threads");
-            let Some(t) = inner.threads.get_mut(id) else {
-                return false;
-            };
-            let Some(from_index) = t.queued_messages.iter().position(|m| m.id == message_id) else {
-                return false;
-            };
+        self.edit_thread_at(id, |t, now| {
+            let from_index = t.queued_messages.iter().position(|m| m.id == message_id)?;
             let target = to_index.min(t.queued_messages.len().saturating_sub(1));
             if from_index != target {
                 let msg = t.queued_messages.remove(from_index);
                 t.queued_messages.insert(target, msg);
                 t.updated = now;
             }
-            (t.clone(), inner.on_thread_changed.clone())
-        };
-        self.save_snapshot(&snap);
-        if let Some(cb) = cb {
-            cb(id);
-        }
-        true
+            Some(())
+        })
+        .is_some()
     }
 
     pub fn set_queued_mode(&self, id: &str, message_id: u64, mode: QueuedMessageMode) -> bool {
-        let now = self.now_ms();
-        let (snap, cb) = {
-            let mut inner = self.state.inner.lock().expect("threads");
-            let Some(t) = inner.threads.get_mut(id) else {
-                return false;
-            };
-            let Some(msg) = t.queued_messages.iter_mut().find(|m| m.id == message_id) else {
-                return false;
-            };
+        self.edit_thread(id, |t| {
+            let msg = t.queued_messages.iter_mut().find(|m| m.id == message_id)?;
             msg.mode = mode;
-            t.updated = now;
-            (t.clone(), inner.on_thread_changed.clone())
-        };
-        self.save_snapshot(&snap);
-        if let Some(cb) = cb {
-            cb(id);
-        }
-        true
+            Some(())
+        })
+        .is_some()
     }
 
     pub fn clear_queued(&self, id: &str) {
-        let now = self.now_ms();
-        let (snap, cb) = {
-            let mut inner = self.state.inner.lock().expect("threads");
-            let Some(t) = inner.threads.get_mut(id) else {
-                return;
-            };
-            if t.queued_messages.is_empty() {
-                return;
-            }
-            t.queued_messages.clear();
-            t.updated = now;
-            (t.clone(), inner.on_thread_changed.clone())
-        };
-        self.save_snapshot(&snap);
-        if let Some(cb) = cb {
-            cb(id);
-        }
+        self.edit_thread(id, |t| {
+            (!t.queued_messages.is_empty()).then(|| t.queued_messages.clear())
+        });
     }
 
     /// Creates a new child thread copying turns `0..=turn_index` without mutating the parent.
@@ -1348,21 +1267,7 @@ impl AgentThreads {
             let Some(t) = inner.threads.get_mut(thread_id) else {
                 return Err(RewindError::ThreadNotFound);
             };
-            let user_positions: Vec<(usize, Option<usize>)> = t
-                .items
-                .iter()
-                .enumerate()
-                .filter(|(_, item)| {
-                    string_at(item, "kind") == "user" && item.get("steered").is_none()
-                })
-                .map(|(idx, item)| {
-                    let hist = item
-                        .get("history")
-                        .and_then(Value::as_u64)
-                        .and_then(|n| usize::try_from(n).ok());
-                    (idx, hist)
-                })
-                .collect();
+            let user_positions = user_turn_positions(&t.items);
             let Some(&(items_cut, _)) = user_positions.get(turn_index) else {
                 return Err(RewindError::MissingTurn);
             };
@@ -1446,25 +1351,18 @@ impl AgentThreads {
     }
 
     fn mutate_thread_meta(&self, id: &str, edit: impl FnOnce(&mut AgentThread)) -> bool {
-        let now = self.now_ms();
-        let (snap, cb_one, cb_all) = {
-            let mut inner = self.state.inner.lock().expect("threads");
-            let Some(t) = inner.threads.get_mut(id) else {
-                return false;
-            };
+        let edited = self.edit_thread(id, |t| {
             edit(t);
-            t.updated = now;
-            (
-                t.clone(),
-                inner.on_thread_changed.clone(),
-                inner.on_threads_changed.clone(),
-            )
-        };
-        self.save_snapshot(&snap);
-        if let Some(cb) = cb_one {
-            cb(id);
+            Some(())
+        });
+        if edited.is_none() {
+            return false;
         }
-        if let Some(cb) = cb_all {
+        let cb = {
+            let inner = self.state.inner.lock().expect("threads");
+            inner.on_threads_changed.clone()
+        };
+        if let Some(cb) = cb {
             cb();
         }
         true
@@ -1794,28 +1692,10 @@ impl AgentThreads {
 
     pub fn rename(&self, id: &str, title: impl Into<String>) {
         let title = clipped(&title.into(), 200);
-        let now = self.now_ms();
-        let (snap, cb_one, cb_all) = {
-            let mut inner = self.state.inner.lock().expect("threads");
-            let Some(t) = inner.threads.get_mut(id) else {
-                return;
-            };
+        self.mutate_thread_meta(id, |t| {
             t.title = title;
             t.renamed = true;
-            t.updated = now;
-            (
-                t.clone(),
-                inner.on_thread_changed.clone(),
-                inner.on_threads_changed.clone(),
-            )
-        };
-        self.save_snapshot(&snap);
-        if let Some(cb) = cb_one {
-            cb(id);
-        }
-        if let Some(cb) = cb_all {
-            cb();
-        }
+        });
     }
 
     pub fn remove(&self, id: &str) {
@@ -2241,29 +2121,7 @@ impl AgentThreads {
             }
         };
 
-        let finish_timeout = {
-            let answered = Arc::clone(&answered);
-            let done_slot = Arc::clone(&done_slot);
-            let h = h.clone();
-            let session = session.clone();
-            move |req_id: u64| {
-                if answered.swap(true, Ordering::SeqCst) {
-                    return;
-                }
-                h.cancel(req_id);
-                h.request(
-                    "_hikari/session.close",
-                    json!({ "sessionId": session }),
-                    Box::new(|_| {}),
-                );
-                if let Some(cb) = done_slot.lock().expect("done").take() {
-                    cb(Err(AgentModelsFailure {
-                        kind: AgentModelsFailureKind::TimedOut,
-                        detail: String::new(),
-                    }));
-                }
-            }
-        };
+        let finish_timeout = finish.clone();
 
         let req_id = h
             .request(
@@ -2315,7 +2173,11 @@ impl AgentThreads {
                     thread::sleep(sleep_for);
                     waited += sleep_for;
                 }
-                finish_timeout(req_id);
+                finish_timeout(Err(AgentModelsFailure {
+                    kind: AgentModelsFailureKind::TimedOut,
+                    detail: String::new(),
+                }));
+                h.cancel(req_id);
             });
         }
     }
@@ -2406,20 +2268,10 @@ impl AgentThreads {
 
     pub fn raise_cap(&self, id: &str) {
         let defaults = self.defaults();
-        let now = self.now_ms();
-        let (snap, cb) = {
-            let mut inner = self.state.inner.lock().expect("threads");
-            let Some(t) = inner.threads.get_mut(id) else {
-                return;
-            };
+        self.edit_thread(id, |t| {
             t.cap = t.cap.max(t.cost) + defaults.thread_cap;
-            t.updated = now;
-            (t.clone(), inner.on_thread_changed.clone())
-        };
-        self.save_snapshot(&snap);
-        if let Some(cb) = cb {
-            cb(id);
-        }
+            Some(())
+        });
     }
 
     pub fn document_changed(&self, document: DocumentId, revision: i64) {
@@ -2534,10 +2386,7 @@ impl AgentThreads {
             return;
         };
         if !has_thread {
-            admit(Err(ApiError::new(
-                api_errors::REFUSED,
-                "The thread is gone.",
-            )));
+            admit(Err(thread_gone()));
             return;
         }
 
@@ -2548,15 +2397,9 @@ impl AgentThreads {
 
         if script && answer == AgentAnswer::Deny {
             status = "declined";
-            let mut text = "The user didn't run the script; nothing changed.".to_owned();
-            if !message.is_empty() {
-                text.push_str(" The user said: ");
-                text.push_str(&message);
-            }
-            admit(Err(ApiError::with_data(
-                api_errors::REFUSED,
-                text,
-                json!({ "reason": "declined" }),
+            admit(Err(declined(
+                "The user didn't run the script; nothing changed.",
+                &message,
             )));
         } else if script {
             self.set_ask_item_status(&ask.thread, ask_id, "running", None);
@@ -2564,15 +2407,9 @@ impl AgentThreads {
             return;
         } else if install && answer == AgentAnswer::Deny {
             status = "declined";
-            let mut text = "The user didn't install the plugin; nothing changed.".to_owned();
-            if !message.is_empty() {
-                text.push_str(" The user said: ");
-                text.push_str(&message);
-            }
-            admit(Err(ApiError::with_data(
-                api_errors::REFUSED,
-                text,
-                json!({ "reason": "declined" }),
+            admit(Err(declined(
+                "The user didn't install the plugin; nothing changed.",
+                &message,
             )));
         } else if install {
             self.set_ask_item_status(&ask.thread, ask_id, "running", None);
@@ -2580,15 +2417,9 @@ impl AgentThreads {
             return;
         } else if proposal && answer == AgentAnswer::Deny {
             status = "declined";
-            let mut text = "The user declined these subtitle edits; nothing changed. Don't propose them again unless they ask.".to_owned();
-            if !message.is_empty() {
-                text.push_str(" The user said: ");
-                text.push_str(&message);
-            }
-            admit(Err(ApiError::with_data(
-                api_errors::REFUSED,
-                text,
-                json!({ "reason": "declined" }),
+            admit(Err(declined(
+                "The user declined these subtitle edits; nothing changed. Don't propose them again unless they ask.",
+                &message,
             )));
         } else if answer == AgentAnswer::AskAgain {
             status = "retried";
@@ -2748,22 +2579,43 @@ impl AgentThreads {
         }
     }
 
-    fn push_and_touch(&self, id: &str, item: Value) {
+    fn edit_thread_at<R>(
+        &self,
+        id: &str,
+        edit: impl FnOnce(&mut AgentThread, i64) -> Option<R>,
+    ) -> Option<R> {
         let now = self.now_ms();
-        let (snap, cb) = {
+        let (edited, snap, cb) = {
             let mut inner = self.state.inner.lock().expect("threads");
-            let Some(t) = inner.threads.get_mut(id) else {
-                return;
-            };
-            t.items.push(item);
-            t.preview = t.effective_preview();
-            t.updated = now;
-            (t.clone(), inner.on_thread_changed.clone())
+            let t = inner.threads.get_mut(id)?;
+            let edited = edit(t, now)?;
+            (edited, t.clone(), inner.on_thread_changed.clone())
         };
         self.save_snapshot(&snap);
         if let Some(cb) = cb {
             cb(id);
         }
+        Some(edited)
+    }
+
+    fn edit_thread<R>(
+        &self,
+        id: &str,
+        edit: impl FnOnce(&mut AgentThread) -> Option<R>,
+    ) -> Option<R> {
+        self.edit_thread_at(id, |t, now| {
+            let edited = edit(t)?;
+            t.updated = now;
+            Some(edited)
+        })
+    }
+
+    fn push_and_touch(&self, id: &str, item: Value) {
+        self.edit_thread(id, |t| {
+            t.items.push(item);
+            t.preview = t.effective_preview();
+            Some(())
+        });
     }
 
     fn touch_stream_chunk(&self, id: &str) {
@@ -2785,19 +2637,7 @@ impl AgentThreads {
     }
 
     fn touch_id(&self, id: &str) {
-        let now = self.now_ms();
-        let (snap, cb) = {
-            let mut inner = self.state.inner.lock().expect("threads");
-            let Some(t) = inner.threads.get_mut(id) else {
-                return;
-            };
-            t.updated = now;
-            (t.clone(), inner.on_thread_changed.clone())
-        };
-        self.save_snapshot(&snap);
-        if let Some(cb) = cb {
-            cb(id);
-        }
+        self.edit_thread(id, |_| Some(()));
     }
 
     fn set_ask_item_status(
@@ -2807,12 +2647,7 @@ impl AgentThreads {
         status: &str,
         message: Option<&str>,
     ) {
-        let now = self.now_ms();
-        let (snap, cb) = {
-            let mut inner = self.state.inner.lock().expect("threads");
-            let Some(t) = inner.threads.get_mut(thread_id) else {
-                return;
-            };
+        self.edit_thread(thread_id, |t| {
             if let Some(item) = item_with_mut(t, "ask", &json!(ask_id))
                 && let Some(obj) = item.as_object_mut()
             {
@@ -2821,13 +2656,8 @@ impl AgentThreads {
                     obj.insert("message".to_owned(), json!(msg));
                 }
             }
-            t.updated = now;
-            (t.clone(), inner.on_thread_changed.clone())
-        };
-        self.save_snapshot(&snap);
-        if let Some(cb) = cb {
-            cb(thread_id);
-        }
+            Some(())
+        });
     }
 
     fn ensure_host(&self, external_agent: bool) -> Option<WeakSidecarHost> {
@@ -2894,61 +2724,55 @@ impl AgentThreads {
     }
 
     fn bind_task_handlers(&self, host: &WeakSidecarHost) {
-        let weak_cap = Arc::downgrade(&self.state);
-        host.handle(
-            TASK_CAPABILITIES,
-            Arc::new(move |params, req| {
-                if let Some(state) = weak_cap.upgrade() {
-                    AgentThreads { state }.task_capabilities(&params, req);
-                } else {
-                    req.fail(rpc::METHOD_NOT_FOUND, "The agent is gone.", Value::Null);
-                }
-            }),
+        type TaskHandler = fn(&AgentThreads, &Value, Arc<SidecarRequest>);
+        let handlers: [(&str, TaskHandler); 5] = [
+            (TASK_CAPABILITIES, Self::task_capabilities),
+            (TASK_REQUEST, Self::task_request),
+            (TASK_STATUS, Self::task_status),
+            (TASK_WAIT, Self::task_wait),
+            (TASK_CANCEL, Self::task_cancel),
+        ];
+        for (method, handler) in handlers {
+            let weak = Arc::downgrade(&self.state);
+            host.handle(
+                method,
+                Arc::new(move |params, req| {
+                    if let Some(state) = weak.upgrade() {
+                        handler(&AgentThreads { state }, &params, req);
+                    } else {
+                        req.fail(rpc::METHOD_NOT_FOUND, "The agent is gone.", Value::Null);
+                    }
+                }),
+            );
+        }
+    }
+
+    fn session_settings(&self, thread: &AgentThread, model: &ModelRef) -> Map<String, Value> {
+        let cfg = self.config();
+        let mut settings = Map::new();
+        let caching = self.requests().is_some_and(|r| r.caching());
+        settings.insert("caching".to_owned(), json!(caching));
+        settings.insert("webSearch".to_owned(), json!(self.searches()));
+        settings.insert(
+            "contextTokens".to_owned(),
+            json!(context_window_of(cfg.as_ref(), model)),
         );
-        let weak_req = Arc::downgrade(&self.state);
-        host.handle(
-            TASK_REQUEST,
-            Arc::new(move |params, req| {
-                if let Some(state) = weak_req.upgrade() {
-                    AgentThreads { state }.task_request(&params, req);
-                } else {
-                    req.fail(rpc::METHOD_NOT_FOUND, "The agent is gone.", Value::Null);
-                }
-            }),
+        settings.insert(
+            "autoCompact".to_owned(),
+            json!(self.defaults().auto_compact),
         );
-        let weak_st = Arc::downgrade(&self.state);
-        host.handle(
-            TASK_STATUS,
-            Arc::new(move |params, req| {
-                if let Some(state) = weak_st.upgrade() {
-                    AgentThreads { state }.task_status(&params, req);
-                } else {
-                    req.fail(rpc::METHOD_NOT_FOUND, "The agent is gone.", Value::Null);
-                }
-            }),
+        settings.insert(
+            "workflowMode".to_owned(),
+            json!(thread.workflow_mode.as_str()),
         );
-        let weak_wait = Arc::downgrade(&self.state);
-        host.handle(
-            TASK_WAIT,
-            Arc::new(move |params, req| {
-                if let Some(state) = weak_wait.upgrade() {
-                    AgentThreads { state }.task_wait(&params, req);
-                } else {
-                    req.fail(rpc::METHOD_NOT_FOUND, "The agent is gone.", Value::Null);
-                }
-            }),
-        );
-        let weak_cancel = Arc::downgrade(&self.state);
-        host.handle(
-            TASK_CANCEL,
-            Arc::new(move |params, req| {
-                if let Some(state) = weak_cancel.upgrade() {
-                    AgentThreads { state }.task_cancel(&params, req);
-                } else {
-                    req.fail(rpc::METHOD_NOT_FOUND, "The agent is gone.", Value::Null);
-                }
-            }),
-        );
+        if model_supports_effort(cfg.as_ref(), model) {
+            settings.insert(
+                "reasoningEffort".to_owned(),
+                json!(thread.reasoning_effort.as_str()),
+            );
+        }
+        settings.insert("mode".to_owned(), json!(agent_mode_id(thread.mode)));
+        settings
     }
 
     fn open_session_payload(
@@ -2963,10 +2787,6 @@ impl AgentThreads {
                 return None;
             }
         }
-        let defaults = self.defaults();
-        let caching = self.requests().is_some_and(|r| r.caching());
-        let search = self.searches();
-        let cfg = self.config();
         let mut system = SYSTEM_PROMPT.to_owned();
         if let Some(ref task) = thread.task {
             system.push_str("\n\n");
@@ -2979,30 +2799,12 @@ impl AgentThreads {
                 system.push_str(&joined);
             }
         }
-        let mut open = Map::new();
+        let mut open = self.session_settings(thread, model);
         open.insert("sessionId".to_owned(), json!(thread.id));
         open.insert("model".to_owned(), wire.clone());
         open.insert("system".to_owned(), json!(system));
         open.insert("history".to_owned(), Value::Array(thread.history.clone()));
         open.insert("cacheKey".to_owned(), json!(thread.id));
-        open.insert("caching".to_owned(), json!(caching));
-        open.insert("webSearch".to_owned(), json!(search));
-        open.insert(
-            "contextTokens".to_owned(),
-            json!(context_window_of(cfg.as_ref(), model)),
-        );
-        open.insert("autoCompact".to_owned(), json!(defaults.auto_compact));
-        open.insert(
-            "workflowMode".to_owned(),
-            json!(thread.workflow_mode.as_str()),
-        );
-        if model_supports_effort(cfg.as_ref(), model) {
-            open.insert(
-                "reasoningEffort".to_owned(),
-                json!(thread.reasoning_effort.as_str()),
-            );
-        }
-        open.insert("mode".to_owned(), json!(agent_mode_id(thread.mode)));
         if let Some(agent) = external_agent_of(model) {
             open.insert("agent".to_owned(), json!(agent));
         }
@@ -3153,9 +2955,6 @@ impl AgentThreads {
             prompt.push(json!({ "type": "text", "text": asked }));
         }
         prompt.extend(extra_parts);
-        let caching = self.requests().is_some_and(|r| r.caching());
-        let search = self.searches();
-        let cfg = self.config();
 
         {
             let mut inner = self.state.inner.lock().expect("threads");
@@ -3163,28 +2962,10 @@ impl AgentThreads {
         }
         let weak = Arc::downgrade(&self.state);
         let id_owned = id.to_owned();
-        let mut prompt_params = Map::new();
+        let mut prompt_params = self.session_settings(&thread_snap, &model);
         prompt_params.insert("sessionId".to_owned(), json!(id));
         prompt_params.insert("prompt".to_owned(), Value::Array(prompt));
         prompt_params.insert("model".to_owned(), wire);
-        prompt_params.insert("caching".to_owned(), json!(caching));
-        prompt_params.insert("webSearch".to_owned(), json!(search));
-        prompt_params.insert(
-            "contextTokens".to_owned(),
-            json!(context_window_of(cfg.as_ref(), &model)),
-        );
-        prompt_params.insert("autoCompact".to_owned(), json!(defaults.auto_compact));
-        prompt_params.insert(
-            "workflowMode".to_owned(),
-            json!(thread_snap.workflow_mode.as_str()),
-        );
-        if model_supports_effort(cfg.as_ref(), &model) {
-            prompt_params.insert(
-                "reasoningEffort".to_owned(),
-                json!(thread_snap.reasoning_effort.as_str()),
-            );
-        }
-        prompt_params.insert("mode".to_owned(), json!(agent_mode_id(thread_snap.mode)));
         self.save_snapshot(&updated_snap);
         let req_id = h
             .request(
@@ -3278,7 +3059,6 @@ impl AgentThreads {
         }
         match result {
             Err(failure) => {
-                let now = self.now_ms();
                 let notice_item =
                     (!stopped && failure.error != SidecarError::Cancelled).then(|| {
                         let err: AiError = request_error(&failure);
@@ -3293,39 +3073,11 @@ impl AgentThreads {
                             "detail": clipped(&detail, OUTPUT_CHARS),
                         })
                     });
-                let snap = {
-                    let inner = self.state.inner.lock().expect("threads");
-                    inner.threads.get(id).cloned().map(|mut s| {
-                        if let Some(ref item) = notice_item {
-                            s.items.push(item.clone());
-                        }
-                        s.updated = now;
-                        s
-                    })
-                };
-                if let Some(s) = snap {
-                    self.save_snapshot(&s);
-                }
-                let cb = {
-                    let mut inner = self.state.inner.lock().expect("threads");
-                    if matches!(
-                        failure.error,
-                        SidecarError::SidecarLost | SidecarError::Stopped
-                    ) {
-                        inner.live.clear();
-                    }
-                    if let Some(t) = inner.threads.get_mut(id) {
-                        if let Some(item) = notice_item {
-                            t.items.push(item);
-                        }
-                        t.updated = now;
-                    }
-                    inner.runs.remove(id);
-                    inner.on_thread_changed.clone()
-                };
-                if let Some(cb) = cb {
-                    cb(id);
-                }
+                let clear_live = matches!(
+                    failure.error,
+                    SidecarError::SidecarLost | SidecarError::Stopped
+                );
+                self.end_compaction(id, notice_item, clear_live);
                 return;
             }
             Ok(val) => {
@@ -3394,39 +3146,38 @@ impl AgentThreads {
                     self.run_queued(id);
                     return;
                 }
-                let now = self.now_ms();
                 let notice_item = (apply && !compacted)
                     .then(|| json!({ "kind": "notice", "notice": "nothingToCompact" }));
-                let snap = {
-                    let inner = self.state.inner.lock().expect("threads");
-                    inner.threads.get(id).cloned().map(|mut s| {
-                        if let Some(ref item) = notice_item {
-                            s.items.push(item.clone());
-                        }
-                        s.updated = now;
-                        s
-                    })
-                };
-                if let Some(s) = snap {
-                    self.save_snapshot(&s);
-                }
-                let cb = {
-                    let mut inner = self.state.inner.lock().expect("threads");
-                    if let Some(t) = inner.threads.get_mut(id) {
-                        if let Some(item) = notice_item {
-                            t.items.push(item);
-                        }
-                        t.updated = now;
-                    }
-                    inner.runs.remove(id);
-                    inner.on_thread_changed.clone()
-                };
-                if let Some(cb) = cb {
-                    cb(id);
-                }
+                self.end_compaction(id, notice_item, false);
             }
         }
         self.run_queued(id);
+    }
+
+    fn end_compaction(&self, id: &str, notice_item: Option<Value>, clear_live: bool) {
+        let now = self.now_ms();
+        let snap = {
+            let mut inner = self.state.inner.lock().expect("threads");
+            inner.threads.get_mut(id).map(|t| {
+                t.items.extend(notice_item);
+                t.updated = now;
+                t.clone()
+            })
+        };
+        if let Some(s) = snap {
+            self.save_snapshot(&s);
+        }
+        let cb = {
+            let mut inner = self.state.inner.lock().expect("threads");
+            if clear_live {
+                inner.live.clear();
+            }
+            inner.runs.remove(id);
+            inner.on_thread_changed.clone()
+        };
+        if let Some(cb) = cb {
+            cb(id);
+        }
     }
 
     fn run_queued(&self, id: &str) {
@@ -3521,48 +3272,37 @@ impl AgentThreads {
         });
         let snap = {
             let mut inner = self.state.inner.lock().expect("threads");
-            let Some(mut s) = inner.threads.get(id).cloned() else {
+            let Some(t) = inner.threads.get_mut(id) else {
                 inner.runs.remove(id);
                 return;
             };
-            drop_search_results(&mut s, &web_calls);
-            if let Some(ref item) = notice_item {
-                s.items.push(item.clone());
-            }
-            s.preview = s.effective_preview();
-            s.updated = now;
-            s
+            drop_search_results(t, &web_calls);
+            t.items.extend(notice_item);
+            t.preview = t.effective_preview();
+            t.updated = now;
+            t.clone()
         };
         self.save_snapshot(&snap);
-        let (is_task, cb) = {
+        let cb = {
             let mut inner = self.state.inner.lock().expect("threads");
             if clear_live {
                 inner.live.clear();
             } else if drop_live_id {
                 inner.live.remove(id);
             }
-            let is_task = if let Some(t) = inner.threads.get_mut(id) {
-                drop_search_results(t, &web_calls);
-                if let Some(item) = notice_item {
-                    t.items.push(item);
-                }
-                t.preview = t.effective_preview();
-                t.updated = now;
-                t.task.is_some()
-            } else {
-                inner.runs.remove(id);
-                return;
-            };
             inner.runs.remove(id);
+            if !inner.threads.contains_key(id) {
+                return;
+            }
             if notice.is_empty() {
                 inner.prompt_extras.remove(id);
             }
-            (is_task, inner.on_thread_changed.clone())
+            inner.on_thread_changed.clone()
         };
         if let Some(cb) = cb {
             cb(id);
         }
-        if is_task {
+        if snap.task.is_some() {
             self.child_ended(id, &notice, &detail);
             return;
         }
@@ -4407,15 +4147,12 @@ impl AgentThreads {
                 if done_ev.load(Ordering::SeqCst) {
                     return;
                 }
-                match event {
+                let threads = AgentThreads { state };
+                let ask_because = match event {
                     StreamEvent::Finished(fin) => {
                         if done_ev.swap(true, Ordering::SeqCst) {
                             return;
                         }
-                        let Some(admit) = admit_slot.lock().expect("admit").take() else {
-                            return;
-                        };
-                        let threads = AgentThreads { state };
                         if let Some(ref jm) = judge_model
                             && let Some(cfg) = threads.config()
                             && let Some(cost) =
@@ -4423,111 +4160,68 @@ impl AgentThreads {
                         {
                             threads.charge_thread_and_parent(&id, cost);
                         }
-                        let (t_opt, run_stopped) = {
-                            let inner = threads.state.inner.lock().expect("threads");
-                            (
-                                inner.threads.get(&id).cloned(),
-                                inner
-                                    .runs
-                                    .get(&id)
-                                    .is_none_or(|r| !r.stopped_for.is_empty()),
-                            )
-                        };
-                        let Some(t) = t_opt else {
-                            admit(Err(ApiError::new(
-                                api_errors::REFUSED,
-                                "The thread is gone.",
-                            )));
-                            return;
-                        };
-                        if run_stopped {
-                            admit(Err(turn_stopped()));
-                            return;
-                        }
                         let verdict = judge_verdict(&fin.text);
-                        if verdict.approved {
-                            threads.admit_call(&id, &op_owned, &params_owned, true, admit);
-                        } else {
-                            let ws = Arc::clone(&withdraw_slot);
-                            let forward_withdraw: SessionWithdraw = Box::new(move |cb| {
-                                *ws.lock().expect("withdraw") = Some(cb);
-                            });
-                            threads.open_ask(
-                                &t,
-                                Decision::Judge,
-                                &op_owned,
-                                &params_owned,
-                                &verdict.reason,
-                                admit,
-                                forward_withdraw,
-                            );
-                        }
+                        (!verdict.approved).then_some((Decision::Judge, verdict.reason))
                     }
                     StreamEvent::Failed(err) => {
                         if done_ev.swap(true, Ordering::SeqCst) {
                             return;
                         }
-                        if err.kind == ErrorKind::Cancelled {
-                            return;
-                        }
-                        let Some(admit) = admit_slot.lock().expect("admit").take() else {
-                            return;
-                        };
-                        let threads = AgentThreads { state };
-                        let (t_opt, run_stopped) = {
-                            let inner = threads.state.inner.lock().expect("threads");
-                            (
-                                inner.threads.get(&id).cloned(),
-                                inner
-                                    .runs
-                                    .get(&id)
-                                    .is_none_or(|r| !r.stopped_for.is_empty()),
-                            )
-                        };
-                        let Some(t) = t_opt else {
-                            admit(Err(ApiError::new(
-                                api_errors::REFUSED,
-                                "The thread is gone.",
-                            )));
-                            return;
-                        };
-                        if run_stopped {
-                            admit(Err(turn_stopped()));
-                            return;
-                        }
-                        let ws = Arc::clone(&withdraw_slot);
-                        let forward_withdraw: SessionWithdraw = Box::new(move |cb| {
-                            *ws.lock().expect("withdraw") = Some(cb);
-                        });
-                        if err.kind == ErrorKind::NoProvider {
-                            threads.open_ask(
-                                &t,
-                                Decision::Ask,
-                                &op_owned,
-                                &params_owned,
-                                NO_JUDGE,
-                                admit,
-                                forward_withdraw,
-                            );
-                        } else {
-                            let why = if err.detail.is_empty() {
-                                error_kind_id(err.kind).to_owned()
-                            } else {
-                                err.detail
-                            };
-                            threads.open_ask(
-                                &t,
-                                Decision::Judge,
-                                &op_owned,
-                                &params_owned,
-                                &format!("The judge couldn't answer: {}", clipped(&why, 200)),
-                                admit,
-                                forward_withdraw,
-                            );
+                        match err.kind {
+                            ErrorKind::Cancelled => return,
+                            ErrorKind::NoProvider => Some((Decision::Ask, NO_JUDGE.to_owned())),
+                            kind => {
+                                let why = if err.detail.is_empty() {
+                                    error_kind_id(kind).to_owned()
+                                } else {
+                                    err.detail
+                                };
+                                let reason =
+                                    format!("The judge couldn't answer: {}", clipped(&why, 200));
+                                Some((Decision::Judge, reason))
+                            }
                         }
                     }
-                    _ => {}
+                    _ => return,
+                };
+                let Some(admit) = admit_slot.lock().expect("admit").take() else {
+                    return;
+                };
+                let (t_opt, run_stopped) = {
+                    let inner = threads.state.inner.lock().expect("threads");
+                    (
+                        inner.threads.get(&id).cloned(),
+                        inner
+                            .runs
+                            .get(&id)
+                            .is_none_or(|r| !r.stopped_for.is_empty()),
+                    )
+                };
+                let Some(t) = t_opt else {
+                    admit(Err(thread_gone()));
+                    return;
+                };
+                if run_stopped {
+                    admit(Err(turn_stopped()));
+                    return;
                 }
+                let Some((kind, reason)) = ask_because else {
+                    threads.admit_call(&id, &op_owned, &params_owned, true, admit);
+                    return;
+                };
+                let ws = Arc::clone(&withdraw_slot);
+                let forward_withdraw: SessionWithdraw = Box::new(move |cb| {
+                    *ws.lock().expect("withdraw") = Some(cb);
+                });
+                threads.open_ask(
+                    &t,
+                    kind,
+                    &op_owned,
+                    &params_owned,
+                    &reason,
+                    admit,
+                    forward_withdraw,
+                );
             }),
         );
         stream_slot.store(stream_id, Ordering::SeqCst);
@@ -4802,20 +4496,35 @@ impl AgentThreads {
         self.wait_ask(&thread.id, ask, item, admit, on_withdraw);
     }
 
-    fn run_script(&self, thread_id: &str, ask_id: u64, admit: SessionAdmit) {
-        let mut caller = {
+    fn caller_or_refuse(
+        &self,
+        thread_id: &str,
+        admit: SessionAdmit,
+    ) -> Option<(ApiCaller, SessionAdmit)> {
+        let caller = {
             let inner = self.state.inner.lock().expect("threads");
-            let Some(t) = inner.threads.get(thread_id) else {
-                drop(inner);
-                admit(Err(ApiError::new(
-                    api_errors::REFUSED,
-                    "The thread is gone.",
-                )));
-                return;
-            };
-            self.caller_of(&inner, t)
+            let thread = inner.threads.get(thread_id);
+            thread.map(|t| self.caller_of(&inner, t))
         };
-        caller.script_approved = true;
+        let Some(caller) = caller else {
+            admit(Err(thread_gone()));
+            return None;
+        };
+        Some((caller, admit))
+    }
+
+    fn admit_approved(
+        &self,
+        thread_id: &str,
+        ask_id: u64,
+        admit: SessionAdmit,
+        approve: impl FnOnce(&mut ApiCaller),
+        ran_well: impl FnOnce(&Value, &mut Map<String, Value>) + Send + 'static,
+    ) {
+        let Some((mut caller, admit)) = self.caller_or_refuse(thread_id, admit) else {
+            return;
+        };
+        approve(&mut caller);
         let weak = Arc::downgrade(&self.state);
         let id = thread_id.to_owned();
         admit(Ok(SessionAdmission {
@@ -4825,46 +4534,43 @@ impl AgentThreads {
                 let Some(state) = weak.upgrade() else {
                     return;
                 };
-                let threads = AgentThreads { state };
-                let now = threads.now_ms();
-                let (snap, cb) = {
-                    let mut inner = threads.state.inner.lock().expect("threads");
-                    let Some(t) = inner.threads.get_mut(&id) else {
-                        return;
-                    };
+                AgentThreads { state }.edit_thread(&id, |t| {
                     if let Some(item) = item_with_mut(t, "ask", &json!(ask_id))
                         && let Some(obj) = item.as_object_mut()
                     {
                         match result {
-                            Ok(val) => {
-                                let outcome = string_at(val, "outcome");
-                                obj.insert(
-                                    "status".to_owned(),
-                                    json!(if outcome == "applied" {
-                                        "ran"
-                                    } else {
-                                        "failed"
-                                    }),
-                                );
-                                obj.insert("outcome".to_owned(), json!(outcome));
-                                obj.insert("result".to_owned(), json!(string_at(val, "message")));
-                                obj.insert("file".to_owned(), json!(string_at(val, "file")));
-                            }
+                            Ok(val) => ran_well(val, obj),
                             Err(err) => {
                                 obj.insert("status".to_owned(), json!("failed"));
                                 obj.insert("result".to_owned(), json!(err.message));
                             }
                         }
                     }
-                    t.updated = now;
-                    (t.clone(), inner.on_thread_changed.clone())
-                };
-                threads.save_snapshot(&snap);
-                if let Some(cb) = cb {
-                    cb(&id);
-                }
+                    Some(())
+                });
             })),
         }));
+    }
+
+    fn run_script(&self, thread_id: &str, ask_id: u64, admit: SessionAdmit) {
+        self.admit_approved(
+            thread_id,
+            ask_id,
+            admit,
+            |caller| caller.script_approved = true,
+            |val, ask| {
+                let outcome = string_at(val, "outcome");
+                let status = if outcome == "applied" {
+                    "ran"
+                } else {
+                    "failed"
+                };
+                ask.insert("status".to_owned(), json!(status));
+                ask.insert("outcome".to_owned(), json!(outcome));
+                ask.insert("result".to_owned(), json!(string_at(val, "message")));
+                ask.insert("file".to_owned(), json!(string_at(val, "file")));
+            },
+        );
     }
 
     fn open_install(
@@ -4907,57 +4613,15 @@ impl AgentThreads {
     }
 
     fn run_install(&self, thread_id: &str, ask_id: u64, digest: &str, admit: SessionAdmit) {
-        let mut caller = {
-            let inner = self.state.inner.lock().expect("threads");
-            let Some(t) = inner.threads.get(thread_id) else {
-                drop(inner);
-                admit(Err(ApiError::new(
-                    api_errors::REFUSED,
-                    "The thread is gone.",
-                )));
-                return;
-            };
-            self.caller_of(&inner, t)
-        };
-        caller.approved_package = Some(digest.to_owned());
-        let weak = Arc::downgrade(&self.state);
-        let id = thread_id.to_owned();
-        admit(Ok(SessionAdmission {
-            caller,
-            params: None,
-            ran: Some(Box::new(move |result| {
-                let Some(state) = weak.upgrade() else {
-                    return;
-                };
-                let threads = AgentThreads { state };
-                let now = threads.now_ms();
-                let (snap, cb) = {
-                    let mut inner = threads.state.inner.lock().expect("threads");
-                    let Some(t) = inner.threads.get_mut(&id) else {
-                        return;
-                    };
-                    if let Some(item) = item_with_mut(t, "ask", &json!(ask_id))
-                        && let Some(obj) = item.as_object_mut()
-                    {
-                        match result {
-                            Ok(_) => {
-                                obj.insert("status".to_owned(), json!("installed"));
-                            }
-                            Err(err) => {
-                                obj.insert("status".to_owned(), json!("failed"));
-                                obj.insert("result".to_owned(), json!(err.message));
-                            }
-                        }
-                    }
-                    t.updated = now;
-                    (t.clone(), inner.on_thread_changed.clone())
-                };
-                threads.save_snapshot(&snap);
-                if let Some(cb) = cb {
-                    cb(&id);
-                }
-            })),
-        }));
+        self.admit_approved(
+            thread_id,
+            ask_id,
+            admit,
+            |caller| caller.approved_package = Some(digest.to_owned()),
+            |_, ask| {
+                ask.insert("status".to_owned(), json!("installed"));
+            },
+        );
     }
 
     fn wait_ask(
@@ -5043,17 +4707,8 @@ impl AgentThreads {
         judged: bool,
         admit: SessionAdmit,
     ) {
-        let caller = {
-            let inner = self.state.inner.lock().expect("threads");
-            let Some(t) = inner.threads.get(thread_id) else {
-                drop(inner);
-                admit(Err(ApiError::new(
-                    api_errors::REFUSED,
-                    "The thread is gone.",
-                )));
-                return;
-            };
-            self.caller_of(&inner, t)
+        let Some((caller, admit)) = self.caller_or_refuse(thread_id, admit) else {
+            return;
         };
         let batch_tool = match operation {
             "document.apply" => Some("document_script"),
@@ -5320,7 +4975,7 @@ impl AgentThreads {
         if let Some(cfg) = self.config() {
             for p in &cfg.providers {
                 for m in &p.models {
-                    let display = if m.name.is_empty() { &m.id } else { &m.name };
+                    let display = m.name_or_id();
                     out.push((format!("{}\n{}", p.id, m.id), format!("Hikari · {display}")));
                 }
             }

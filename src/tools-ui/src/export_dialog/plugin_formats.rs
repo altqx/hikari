@@ -60,11 +60,6 @@ fn text(key: &str, args: &[(&'static str, String)], cx: &App) -> String {
     crate::with_app_i18n(cx, |i18n| i18n.format(key, &fluent))
 }
 
-fn name_of(path: &Path) -> String {
-    let name = path.file_name().unwrap_or(path.as_os_str());
-    name.to_string_lossy().into_owned()
-}
-
 impl ExportDialogView {
     /// Exports through `format`'s plugin, which only it can end: the dialog waits without Stop.
     pub(super) fn export_with_plugin(
@@ -160,7 +155,7 @@ impl ExportDialogView {
         self.save_remembered_choice(cx);
         self.shown_file.clone_from(&destination);
         let mut saved = FluentArgs::new();
-        saved.set("arg1", FluentValue::from(name_of(&destination)));
+        saved.set("arg1", FluentValue::from(file_names(&[&destination])));
         saved.set("count", FluentValue::from(exported.lines as i64));
         let saved = crate::with_app_i18n(cx, |i18n| {
             i18n.format("export-saved-line-s-nothing-lost", &saved)

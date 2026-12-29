@@ -9,11 +9,13 @@ use hikari_accounts::cloud_styles::{
     extract_font_names, generate_style_id,
 };
 use hikari_i18n::{FluentArgs, FluentValue};
-use hikari_shell::{I18nHandle, ToastHandle, ToastLevel};
+use hikari_shell::{ToastHandle, ToastLevel};
 use hikari_subtitle::StyleValues;
 use hikari_tools::style_manager::{
     ClashChoices, CloudStyleSlot, count_new_styles_for_transfer, transfer_styles_with_choices,
 };
+
+use crate::with_app_i18n;
 
 pub type CloudUsageCallback = Rc<dyn Fn(u32, u32, &mut App)>;
 pub type CloudOnlineCallback = Rc<dyn Fn(&mut App)>;
@@ -562,16 +564,18 @@ impl CloudStylesController {
                 let mut args = FluentArgs::new();
                 args.set("count", FluentValue::from(self.limit as i64));
                 args.set("limit", FluentValue::from(self.limit as i64));
-                format_i18n(cx, "styles-cloud-limit-reached", &args)
+                with_app_i18n(cx, |i| i.format("styles-cloud-limit-reached", &args))
             }
-            AccountError::PreconditionFailed { .. } => get_i18n(cx, "styles-cloud-conflict"),
+            AccountError::PreconditionFailed { .. } => {
+                with_app_i18n(cx, |i| i.get("styles-cloud-conflict").into_owned())
+            }
             AccountError::Network(_) | AccountError::Timeout => {
                 self.offline = true;
-                get_i18n(cx, "styles-cloud-offline-note")
+                with_app_i18n(cx, |i| i.get("styles-cloud-offline-note").into_owned())
             }
             other => other.to_string(),
         };
-        let title = get_i18n(cx, title_key);
+        let title = with_app_i18n(cx, |i| i.get(title_key).into_owned());
         if let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) {
             toasts.update(cx, |host, cx| {
                 host.push_notice(ToastLevel::Error, title, detail, cx);
@@ -582,16 +586,4 @@ impl CloudStylesController {
             self.refresh(cx);
         }
     }
-}
-
-fn get_i18n(cx: &App, key: &str) -> String {
-    cx.try_global::<I18nHandle>()
-        .map(|h| h.0.read(cx).get(key).into_owned())
-        .unwrap_or_else(|| key.to_owned())
-}
-
-fn format_i18n(cx: &App, key: &str, args: &FluentArgs<'_>) -> String {
-    cx.try_global::<I18nHandle>()
-        .map(|h| h.0.read(cx).format(key, args))
-        .unwrap_or_else(|| key.to_owned())
 }

@@ -31,6 +31,24 @@ export interface Relay {
 
 const kNoBody = new Set([101, 103, 204, 205, 304]);
 
+export async function sendChecked(relay: Relay, request: RelayRequest, signal: AbortSignal): Promise<Response> {
+    let response: RelayResponse;
+    try {
+        response = await relay.send(request, signal);
+    } catch (error) {
+        if (signal.aborted)
+            throw signal.reason ?? error;
+        throw error;
+    }
+    const out = new Response(kNoBody.has(response.status) || request.method === "HEAD" ? null : response.body,
+        { status: response.status, headers: response.headers });
+    if (response.status >= 300) {
+        const text = await out.text().catch(() => "");
+        throw new ProviderError(kindOfStatus(response.status), errorDetail(text), response.status);
+    }
+    return out;
+}
+
 export function relayFetch(relay: Relay, target: RelayTarget): typeof fetch {
     const relayed = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
         let method: string;
@@ -64,21 +82,7 @@ export function relayFetch(relay: Relay, target: RelayTarget): typeof fetch {
             signal = init?.signal ?? request.signal;
             body = request.body ? new Uint8Array(await request.arrayBuffer()) : undefined;
         }
-        let response: RelayResponse;
-        try {
-            response = await relay.send({ target, method, url, headers, body }, signal);
-        } catch (error) {
-            if (signal.aborted)
-                throw signal.reason ?? error;
-            throw error;
-        }
-        const out = new Response(kNoBody.has(response.status) || method === "HEAD" ? null : response.body,
-            { status: response.status, headers: response.headers });
-        if (response.status >= 300) {
-            const text = await out.text().catch(() => "");
-            throw new ProviderError(kindOfStatus(response.status), errorDetail(text), response.status);
-        }
-        return out;
+        return sendChecked(relay, { target, method, url, headers, body }, signal);
     };
     return relayed as typeof fetch;
 }

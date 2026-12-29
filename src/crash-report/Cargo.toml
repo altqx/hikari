@@ -11,8 +11,9 @@ publish.workspace = true
 layer = "L0"
 
 [dependencies]
-getrandom = "=0.4.4"
+crc32fast = "=1.5.6"
 hikari-settings.workspace = true
+hikari-telemetry = { path = "../telemetry" }
 serde_json.workspace = true
 
 [dev-dependencies]

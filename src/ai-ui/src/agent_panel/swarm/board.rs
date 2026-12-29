@@ -1,13 +1,12 @@
 use std::cell::Cell;
 use std::collections::BTreeSet;
-use std::time::{Duration, UNIX_EPOCH};
 
 use futures::channel::oneshot;
 use gpui::{
-    AnyElement, AppContext as _, ClickEvent, Context, Entity, FontWeight, InteractiveElement as _,
-    IntoElement, ListAlignment, ListOffset, ListState, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, accesskit, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, FontWeight,
+    InteractiveElement as _, IntoElement, ListAlignment, ListOffset, ListState, ParentElement as _,
+    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
+    accesskit, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_ai::agent_controller::AgentController;
@@ -20,13 +19,13 @@ use hikari_shell::{
     EmptyStateView, LocaleDirectionExt as _, active_theme, colour_to_rgba, panel_padding_px,
     program_direction,
 };
-use hikari_theme::{ThemeMetrics, TypeRole, UiFont, UiFontStyled as _};
-use jiff::Timestamp;
-use jiff::tz::TimeZone;
+use hikari_theme::{TypeRole, UiFont, UiFontStyled as _};
 
-use super::{keyboard_button, request_command, tell_unsent};
+use super::{filter_chip, keyboard_button, request_command, tell_unsent};
+use crate::agent_panel::items::args1;
 use crate::agent_panel::markdown::{InlineSpan, parse_inlines};
 use crate::agent_panel::threads::chip;
+use crate::agent_panel::timeline::short_time;
 use crate::agent_panel::{TimelineAction, TimelineActionCb};
 use crate::direction::flow_row;
 use crate::widgets::hairline;
@@ -297,7 +296,7 @@ impl SwarmBoardView {
         let mut seq_args = FluentArgs::new();
         seq_args.set("seq", msg.seq as i64);
         let seq_text = tr_fmt_cx(cx, "agent-swarm-board-seq", &seq_args);
-        let time_text = short_time_ms(msg.timestamp_ms);
+        let time_text = short_time(msg.timestamp_ms);
 
         let from_tint = match msg.from.as_str() {
             "user" => roles.accent(),
@@ -360,9 +359,37 @@ impl SwarmBoardView {
             .into_any_element()
     }
 
-    fn render_message_body(&self, row_ix: usize, body: &str, cx: &mut Context<Self>) -> AnyElement {
+    fn message_pill(
+        &self,
+        id: (&'static str, usize),
+        label: String,
+        spoken: SharedString,
+        action: TimelineAction,
+        cx: &App,
+    ) -> AnyElement {
         let theme = active_theme(cx);
-        let roles = theme.roles;
+        let accent = theme.roles.accent();
+        let cb = self.timeline_action.clone();
+        keyboard_button(div().id(id), spoken, cx)
+            .px(px(4.0))
+            .py(px(1.0))
+            .rounded(px(3.0))
+            .bg(colour_to_rgba(theme.tint_fill(accent, 0.14)))
+            .border_1()
+            .border_color(colour_to_rgba(accent))
+            .font_family(UiFont::mono_family(cx))
+            .type_role(TypeRole::SMALL, cx)
+            .cursor_pointer()
+            .on_click(move |_: &ClickEvent, _, cx| {
+                if let Some(cb) = &cb {
+                    cb(action.clone(), cx);
+                }
+            })
+            .child(SharedString::from(label))
+            .into_any_element()
+    }
+
+    fn render_message_body(&self, row_ix: usize, body: &str, cx: &mut Context<Self>) -> AnyElement {
         let spans = parse_inlines(body);
         let has_pills = spans.iter().any(|s| {
             matches!(
@@ -398,55 +425,26 @@ impl SwarmBoardView {
             match span {
                 InlineSpan::TimestampPill { label, ms } => {
                     row = flush_text(&mut text_buf, row);
-                    let cb = self.timeline_action.clone();
-                    let mut args = FluentArgs::new();
-                    args.set("arg1", label.clone());
-                    let spoken = tr_fmt_cx(cx, "agent-seek-timestamp", &args);
-                    let pill = div().id(("swarmBoardTs", row_ix * 32 + span_ix));
-                    row = row.child(
-                        keyboard_button(pill, spoken, cx)
-                            .px(px(4.0))
-                            .py(px(1.0))
-                            .rounded(px(3.0))
-                            .bg(colour_to_rgba(theme.tint_fill(roles.accent(), 0.14)))
-                            .border_1()
-                            .border_color(colour_to_rgba(roles.accent()))
-                            .font_family(UiFont::mono_family(cx))
-                            .type_role(TypeRole::SMALL, cx)
-                            .cursor_pointer()
-                            .on_click(move |_: &ClickEvent, _, cx| {
-                                if let Some(cb) = &cb {
-                                    cb(TimelineAction::SeekVideoMs(ms), cx);
-                                }
-                            })
-                            .child(SharedString::from(label)),
-                    );
+                    let spoken = tr_fmt_cx(cx, "agent-seek-timestamp", &args1(label.clone()));
+                    row = row.child(self.message_pill(
+                        ("swarmBoardTs", row_ix * 32 + span_ix),
+                        label,
+                        spoken,
+                        TimelineAction::SeekVideoMs(ms),
+                        cx,
+                    ));
                 }
                 InlineSpan::LinePill { label, line_number } => {
                     row = flush_text(&mut text_buf, row);
-                    let cb = self.timeline_action.clone();
-                    let mut args = FluentArgs::new();
-                    args.set("arg1", line_number.to_string());
-                    let spoken = tr_fmt_cx(cx, "agent-select-line", &args);
-                    let pill = div().id(("swarmBoardLine", row_ix * 32 + span_ix));
-                    row = row.child(
-                        keyboard_button(pill, spoken, cx)
-                            .px(px(4.0))
-                            .py(px(1.0))
-                            .rounded(px(3.0))
-                            .bg(colour_to_rgba(theme.tint_fill(roles.accent(), 0.14)))
-                            .border_1()
-                            .border_color(colour_to_rgba(roles.accent()))
-                            .font_family(UiFont::mono_family(cx))
-                            .type_role(TypeRole::SMALL, cx)
-                            .cursor_pointer()
-                            .on_click(move |_: &ClickEvent, _, cx| {
-                                if let Some(cb) = &cb {
-                                    cb(TimelineAction::SelectGridLine { line_number }, cx);
-                                }
-                            })
-                            .child(SharedString::from(label)),
-                    );
+                    let spoken =
+                        tr_fmt_cx(cx, "agent-select-line", &args1(line_number.to_string()));
+                    row = row.child(self.message_pill(
+                        ("swarmBoardLine", row_ix * 32 + span_ix),
+                        label,
+                        spoken,
+                        TimelineAction::SelectGridLine { line_number },
+                        cx,
+                    ));
                 }
                 InlineSpan::Text(t)
                 | InlineSpan::Bold(t)
@@ -461,23 +459,11 @@ impl SwarmBoardView {
     }
 }
 
-fn short_time_ms(ms: i64) -> String {
-    let Ok(ms) = u64::try_from(ms) else {
-        return String::new();
-    };
-    let Ok(ts) = Timestamp::try_from(UNIX_EPOCH + Duration::from_millis(ms)) else {
-        return String::new();
-    };
-    let zoned = ts.to_zoned_datetime(TimeZone::system());
-    format!("{:02}:{:02}", zoned.hour(), zoned.minute())
-}
-
 impl Render for SwarmBoardView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.render_count.set(self.render_count.get() + 1);
         self.refresh_placeholder(window, cx);
-        let theme = active_theme(cx);
-        let roles = theme.roles;
+        let roles = active_theme(cx).roles;
         let Some(snapshot) = self.snapshot.clone() else {
             return EmptyStateView::new(tr_cx(cx, "agent-swarm-empty"))
                 .with_icon("ai-assistant")
@@ -510,62 +496,34 @@ impl Render for SwarmBoardView {
                 .px(panel_padding_px())
                 .py(px(6.0));
 
-            let all_active = self.worker_filter.is_none();
-            let all_label = tr_cx(cx, "agent-swarm-board-filter-all");
             row = row.child(
-                keyboard_button(div().id("swarmBoardFilterAll"), all_label.clone(), cx)
-                    .px(px(6.0))
-                    .py(px(2.0))
-                    .rounded(px(ThemeMetrics::RADIUS))
-                    .bg(colour_to_rgba(if all_active {
-                        theme.tint_fill(roles.accent(), 0.16)
-                    } else {
-                        roles.raised()
-                    }))
-                    .border_1()
-                    .border_color(colour_to_rgba(if all_active {
-                        roles.accent()
-                    } else {
-                        roles.line()
-                    }))
-                    .type_role(TypeRole::SMALL, cx)
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.set_worker_filter(None, cx);
-                    }))
-                    .child(all_label),
+                filter_chip(
+                    "swarmBoardFilterAll",
+                    tr_cx(cx, "agent-swarm-board-filter-all"),
+                    self.worker_filter.is_none(),
+                    cx,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.set_worker_filter(None, cx);
+                })),
             );
 
             for (ix, name) in worker_names.iter().enumerate() {
                 let active = self.worker_filter.as_deref() == Some(name.as_str());
                 let target = name.clone();
                 row = row.child(
-                    keyboard_button(
-                        div().id(("swarmBoardFilterWorker", ix)),
+                    filter_chip(
+                        ("swarmBoardFilterWorker", ix),
                         name.clone().into(),
+                        active,
                         cx,
                     )
-                    .px(px(6.0))
-                    .py(px(2.0))
-                    .rounded(px(ThemeMetrics::RADIUS))
-                    .bg(colour_to_rgba(if active {
-                        theme.tint_fill(roles.accent(), 0.16)
-                    } else {
-                        roles.raised()
-                    }))
-                    .border_1()
-                    .border_color(colour_to_rgba(if active {
-                        roles.accent()
-                    } else {
-                        roles.line()
-                    }))
                     .font_family(UiFont::mono_family(cx))
-                    .type_role(TypeRole::SMALL, cx)
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.set_worker_filter(Some(target.clone()), cx);
-                    }))
-                    .child(SharedString::from(name.clone())),
+                    .on_click(cx.listener(
+                        move |this, _: &ClickEvent, _, cx| {
+                            this.set_worker_filter(Some(target.clone()), cx);
+                        },
+                    )),
                 );
             }
             row
@@ -580,57 +538,26 @@ impl Render for SwarmBoardView {
                 .gap(px(4.0))
                 .px(panel_padding_px())
                 .pb(px(6.0));
-            let all_active = self.channel_filter.is_none();
-            let all_label = tr_cx(cx, "agent-swarm-board-channel-all");
             row = row.child(
-                keyboard_button(div().id("swarmBoardChannelAll"), all_label.clone(), cx)
-                    .px(px(6.0))
-                    .py(px(2.0))
-                    .rounded(px(ThemeMetrics::RADIUS))
-                    .bg(colour_to_rgba(if all_active {
-                        theme.tint_fill(roles.accent(), 0.14)
-                    } else {
-                        roles.raised()
-                    }))
-                    .border_1()
-                    .border_color(colour_to_rgba(if all_active {
-                        roles.accent()
-                    } else {
-                        roles.line()
-                    }))
-                    .type_role(TypeRole::SMALL, cx)
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.set_channel_filter(None, cx);
-                    }))
-                    .child(all_label),
+                filter_chip(
+                    "swarmBoardChannelAll",
+                    tr_cx(cx, "agent-swarm-board-channel-all"),
+                    self.channel_filter.is_none(),
+                    cx,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.set_channel_filter(None, cx);
+                })),
             );
             for (ix, ch) in channels.iter().enumerate() {
                 let active = self.channel_filter.as_deref() == Some(ch.as_str());
                 let ch_target = ch.clone();
                 row = row.child(
-                    keyboard_button(div().id(("swarmBoardChannel", ix)), ch.clone().into(), cx)
-                        .px(px(6.0))
-                        .py(px(2.0))
-                        .rounded(px(ThemeMetrics::RADIUS))
-                        .bg(colour_to_rgba(if active {
-                            theme.tint_fill(roles.accent(), 0.14)
-                        } else {
-                            roles.raised()
-                        }))
-                        .border_1()
-                        .border_color(colour_to_rgba(if active {
-                            roles.accent()
-                        } else {
-                            roles.line()
-                        }))
+                    filter_chip(("swarmBoardChannel", ix), ch.clone().into(), active, cx)
                         .font_family(UiFont::mono_family(cx))
-                        .type_role(TypeRole::SMALL, cx)
-                        .cursor_pointer()
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.set_channel_filter(Some(ch_target.clone()), cx);
-                        }))
-                        .child(SharedString::from(ch.clone())),
+                        })),
                 );
             }
             row
@@ -677,58 +604,27 @@ impl Render for SwarmBoardView {
                 .flex_wrap()
                 .items_center()
                 .gap(px(4.0));
-            let all_selected = self.steer_target.is_none();
-            let all_label = tr_cx(cx, "agent-swarm-board-target-all");
             row = row.child(
-                keyboard_button(div().id("swarmBoardTargetAll"), all_label.clone(), cx)
-                    .px(px(6.0))
-                    .py(px(2.0))
-                    .rounded(px(ThemeMetrics::RADIUS))
-                    .bg(colour_to_rgba(if all_selected {
-                        theme.tint_fill(roles.accent(), 0.16)
-                    } else {
-                        roles.raised()
-                    }))
-                    .border_1()
-                    .border_color(colour_to_rgba(if all_selected {
-                        roles.accent()
-                    } else {
-                        roles.line()
-                    }))
-                    .type_role(TypeRole::SMALL, cx)
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.set_steer_target(None, window, cx);
-                    }))
-                    .child(all_label),
+                filter_chip(
+                    "swarmBoardTargetAll",
+                    tr_cx(cx, "agent-swarm-board-target-all"),
+                    self.steer_target.is_none(),
+                    cx,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.set_steer_target(None, window, cx);
+                })),
             );
             for (ix, name) in worker_names.iter().enumerate() {
                 let active = self.steer_target.as_deref() == Some(name.as_str());
                 let target = name.clone();
                 let mention = SharedString::from(format!("@{name}"));
                 row = row.child(
-                    keyboard_button(div().id(("swarmBoardTarget", ix)), mention.clone(), cx)
-                        .px(px(6.0))
-                        .py(px(2.0))
-                        .rounded(px(ThemeMetrics::RADIUS))
-                        .bg(colour_to_rgba(if active {
-                            theme.tint_fill(roles.accent(), 0.16)
-                        } else {
-                            roles.raised()
-                        }))
-                        .border_1()
-                        .border_color(colour_to_rgba(if active {
-                            roles.accent()
-                        } else {
-                            roles.line()
-                        }))
+                    filter_chip(("swarmBoardTarget", ix), mention, active, cx)
                         .font_family(UiFont::mono_family(cx))
-                        .type_role(TypeRole::SMALL, cx)
-                        .cursor_pointer()
                         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                             this.set_steer_target(Some(target.clone()), window, cx);
-                        }))
-                        .child(mention),
+                        })),
                 );
             }
             row

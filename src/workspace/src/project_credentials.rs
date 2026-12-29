@@ -1,4 +1,6 @@
-use crate::toml_file::{edit_toml_file, format_key_segment, parse_toml_file};
+use crate::toml_file::{edit_toml_file, format_key_segment};
+use hikari_settings::files::parse_toml_document;
+use hikari_settings::owned_file::replace_file;
 use hikari_settings::{ParseFailure, read_owned_file, write_in_project};
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
@@ -41,7 +43,7 @@ impl ProjectCredentials {
         let Some(bytes) = read_owned_file(&self.path()) else {
             return (out, None);
         };
-        let table = match parse_toml_file(&bytes, Self::VERSION) {
+        let table = match parse_toml_document(&bytes, Self::VERSION) {
             Ok(table) => table,
             Err(failure) => return (out, Some(failure)),
         };
@@ -133,42 +135,6 @@ fn unique_temp_path(path: &Path) -> PathBuf {
     PathBuf::from(temp_os)
 }
 
-fn replace_private_file(temp: &Path, target: &Path) -> std::io::Result<()> {
-    #[cfg(windows)]
-    {
-        let mut tries = 0u32;
-        loop {
-            match fs::rename(temp, target) {
-                Ok(()) => return Ok(()),
-                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
-                    let _ = fs::remove_file(target);
-                    if tries >= 10 {
-                        return Err(err);
-                    }
-                    tries += 1;
-                    std::thread::sleep(std::time::Duration::from_millis(100));
-                }
-                Err(err) => {
-                    let held = err.kind() == std::io::ErrorKind::PermissionDenied
-                        || err.raw_os_error() == Some(32);
-                    let readonly = fs::metadata(target)
-                        .map(|m| m.permissions().readonly())
-                        .unwrap_or(false);
-                    if !held || tries >= 10 || readonly {
-                        return Err(err);
-                    }
-                    tries += 1;
-                    std::thread::sleep(std::time::Duration::from_millis(100));
-                }
-            }
-        }
-    }
-    #[cfg(not(windows))]
-    {
-        fs::rename(temp, target)
-    }
-}
-
 fn write_private_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
@@ -204,7 +170,7 @@ fn write_private_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
-        replace_private_file(&temp, path)
+        replace_file(&temp, path)
     })();
     if write_res.is_err() {
         let _ = fs::remove_file(&temp);

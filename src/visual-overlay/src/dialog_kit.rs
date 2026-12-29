@@ -4,32 +4,70 @@ use std::hash::Hash;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, Focusable as _, SharedString,
-    Stateful, Subscription, Window, WindowId, div, prelude::*, px,
+    AnyElement, App, Context, Div, ElementId, Entity, EntityId, FocusHandle, Focusable as _,
+    SharedString, Stateful, Subscription, Window, WindowId, div, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState, Textarea, TextareaState};
+pub(crate) use hikari_shell::controls::push_button;
 use hikari_shell::controls::{
     Button, CheckBox, ComboBox, ControlColours, SpinBox, SpinBoxEvent, TextField, body_text,
     padded_text_area, rgba,
 };
 use hikari_shell::{
-    DialogButton, DialogButtonRole, DialogSpec, DialogWindowHandle, NoticeSeverity, TextMenu,
-    show_dialog,
+    DialogAction, DialogButton, DialogButtonRole, DialogSpec, DialogWindowHandle, NoticeSeverity,
+    TextMenu, WorkspaceHandle, dialog_text_size, show_dialog,
 };
 
+use crate::host::editable_session_entity;
 use crate::motion_window::tr;
 use crate::views::translate;
+use crate::widgets::Palette;
 
 pub(crate) type DialogHandle = Rc<RefCell<Option<DialogWindowHandle>>>;
 
-pub(crate) fn push_button(
-    id: impl Into<ElementId>,
-    text: SharedString,
-    primary: bool,
-    enabled: bool,
-) -> Button {
-    let button = Button::new(id, text).disabled(!enabled);
-    if primary { button.primary() } else { button }
+pub(crate) fn accept_dialog(handle: &DialogHandle, cx: &mut App) {
+    if let Some(handle) = handle.borrow().clone() {
+        handle.accept(cx);
+    }
+}
+
+pub(crate) fn reject_dialog(handle: &DialogHandle, cx: &mut App) {
+    if let Some(handle) = handle.borrow().clone() {
+        handle.reject(cx);
+    }
+}
+
+pub(crate) fn reject_when_session_changes<V: 'static>(
+    shell: hikari_settings::WindowId,
+    session: EntityId,
+    handle: &DialogHandle,
+    cx: &mut Context<V>,
+) -> Option<Subscription> {
+    let workspace = cx.try_global::<WorkspaceHandle>()?.0.clone();
+    let handle = handle.clone();
+    Some(cx.observe(&workspace, move |_, _, cx| {
+        if editable_session_entity(shell, cx).map(|e| e.entity_id()) != Some(session) {
+            reject_dialog(&handle, cx);
+        }
+    }))
+}
+
+pub(crate) fn on_enter<V: 'static>(
+    view: &Entity<V>,
+    act: fn(&mut V, &mut Context<V>),
+) -> Option<DialogAction> {
+    let view = view.downgrade();
+    Some(Rc::new(move |_, cx| {
+        let _ = view.update(cx, act);
+    }))
+}
+
+pub(crate) fn footer_note(text: impl Into<SharedString>, cx: &App) -> AnyElement {
+    div()
+        .text_size(dialog_text_size(12.0, cx))
+        .text_color(Palette::of(cx).muted)
+        .child(text.into())
+        .into_any_element()
 }
 
 pub(crate) fn icon_push_button(id: impl Into<ElementId>, role: &str, name: SharedString) -> Button {

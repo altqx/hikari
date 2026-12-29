@@ -1,34 +1,12 @@
-use std::collections::BTreeSet;
-
-use hikari_ass::load_ass;
-use hikari_document::{CommandRefusal, DocumentSession, Selection};
-use hikari_seams::{TextExtents, TextMeasurePort, TextMeasureStyle};
-use hikari_subtitle::{Line, LineId};
+use hikari_document::{CommandRefusal, DocumentSession};
+use hikari_seams::TextMeasurePort;
+use hikari_subtitle::LineId;
 use hikari_visual_tools::{
-    Gesture, LegacyTimebase, RotationXYTool, RotationZTool, ScaleTool, SourceGeometry, ToolValue,
-    ValueEdit, VideoView, VisualHost, VisualTool,
+    Gesture, LegacyTimebase, RotationXYTool, RotationZTool, ScaleTool, ToolValue, ValueEdit,
+    VideoView, VisualHost, VisualTool,
 };
 
-fn line_of(s: &DocumentSession, id: LineId) -> &Line {
-    s.document().line(id).unwrap()
-}
-
-struct FixedMeasure;
-
-impl TextMeasurePort for FixedMeasure {
-    fn measure(&self, style: &TextMeasureStyle, text: &str) -> Option<TextExtents> {
-        let fs = style.font_size;
-        let sx = style.scale_x / 100.0;
-        let sy = style.scale_y / 100.0;
-        let len = text.encode_utf16().count();
-        Some(TextExtents {
-            width: f64::from(((len as f64) * fs * 0.5 * sx) as f32),
-            height: f64::from((fs * sy) as f32),
-            descent: f64::from((fs * 0.2 * sy) as f32),
-            ext_lead: f64::from((fs * 0.1 * sy) as f32),
-        })
-    }
-}
+use crate::visual_shift::{FixedMeasure, departure_case, line_of, open_case};
 
 struct TestHost {
     v: VideoView,
@@ -142,29 +120,11 @@ impl VisualHost for TestHost {
 }
 
 fn set_up(host: &mut TestHost, text: &str) {
-    host.v.set_client(640, 400, 40);
-    host.v.set_script(1920, 1080);
-    host.v.open(SourceGeometry {
-        width: 1280,
-        height: 720,
-        sar_num: 0,
-        sar_den: 1,
-    });
-    let script = format!(
-        "[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Garamond,40,&H00FFFFFF,&H00000000,&H00FF0000,&H00000000,0,0,0,0,100,100,0,0,0,2,2,2,20,20,20,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{text}\n"
-    );
-    let mut session = DocumentSession::from_loaded(load_ass(script.as_bytes()));
-    let active = session.document().lines().next().unwrap().id;
-    session.set_selection(Selection {
-        active: Some(active),
-        selected: BTreeSet::from([active]),
-        anchor: Some(active),
-        extent: None,
-    });
-    host.s = Some(session);
-    host.targets.push(active);
-    host.time = 1500;
-    host.base = LegacyTimebase::new(Vec::new(), 25.0);
+    let case = departure_case(&[text]);
+    host.s = Some(open_case(&mut host.v, &case));
+    host.targets.extend(host.active_line());
+    host.time = case.time;
+    host.base = LegacyTimebase::new(Vec::new(), case.fps);
 }
 
 fn flush_host_reset(tool: &mut dyn VisualTool, host: &mut TestHost) {

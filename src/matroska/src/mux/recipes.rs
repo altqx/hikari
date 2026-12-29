@@ -46,7 +46,7 @@ pub struct MuxPreset {
     pub rule: Vec<MuxRule>,
 }
 
-fn is_off(switch: &bool) -> bool {
+pub(super) fn is_off(switch: &bool) -> bool {
     !switch
 }
 

@@ -12,22 +12,22 @@ pub mod frame_bake;
 pub mod gradient;
 pub mod gradient_geometry;
 pub mod layer_builders;
+mod line_edit;
 pub mod override_blocks;
 pub mod perspective;
 pub mod perspective_tracking;
 pub mod position;
 pub mod position_commands;
+pub mod printf;
 pub mod rotation;
 pub mod scale;
 pub mod script;
-pub mod script_resolution;
 pub mod shape_presets;
 pub mod shift;
 pub mod style;
 pub mod tag_lerp;
 pub mod text_on_path;
 pub mod tiers;
-pub mod timebase;
 pub mod tools;
 pub mod transform;
 pub mod vector;
@@ -51,10 +51,12 @@ pub use crosshair::{
 pub use drawing::DrawingTool;
 pub use format::{append_float_text, float_text, formatted_2dp, time_text};
 pub use frame_bake::{BakeFrame, bake_animations};
+pub use hikari_document::script_resolution::{self, Resolution, script_resolution};
+pub use hikari_seams::LegacyTimebase;
 pub use layer_builders::{
     BuiltLayers, CoveredLine, GlowLayer, LayerOptions, LayerPart, LayerPlan, LayerProblem,
     LayerSource, MAX_BUILT_LINES, MAX_GLOWS, MAX_SHADOW_STEPS, UnderBorder, apply_layer_plan,
-    build_layer_stacks, build_layers, plan_layers,
+    build_layer_stacks, build_layers, format_number, plan_layers,
 };
 pub use perspective::{
     BoxRect as PerspectiveBox, LineState as PerspectiveLineState, OrgMode, PLANE_KEY,
@@ -70,15 +72,10 @@ pub use position::{MoveTool, PositionTool};
 pub use rotation::{RotationXYTool, RotationZTool, XYProjection, draw_xy_grid, project_xy};
 pub use scale::ScaleTool;
 pub use script::{
-    HELPER_COLOUR, LinePosition, MoveTable, ScriptState, TextSize, additional_position,
-    calc_move_position, change_text, default_position, draw_arrow, draw_circle, draw_cross,
-    draw_dashed_line, draw_helper_line, draw_rect, drawing_size, edits_translation, end_ms,
-    line_position, line_style, line_text, move_interval, move_times, posn_scale, replace_tag,
-    script_line, start_ms, text_size, zeroit,
-};
-pub use script_resolution::{
-    Resolution, lacks_script_resolution, players_script_resolution, script_resolution,
-    stamp_script_resolution, written_script_resolution,
+    HELPER_COLOUR, LinePosition, MoveTable, TextSize, additional_position, calc_move_position,
+    change_text, default_position, draw_arrow, draw_circle, draw_cross, draw_dashed_line,
+    draw_helper_line, draw_rect, drawing_size, edits_translation, end_ms, line_position, line_text,
+    move_interval, move_times, posn_scale, replace_tag, script_line, start_ms, text_size, zeroit,
 };
 pub use shape_presets::{
     ShapeNameCheck, ShapePreset, ShapesEdition, ShapesStep, default_shape_presets,
@@ -91,7 +88,6 @@ pub use tiers::{
     combine_tiers, items_in, landing_name_by, mark_hidden, other_tier, other_tier_clash,
     same_name_ignoring_case, send_to_other_tier, tier_end, visible_items,
 };
-pub use timebase::LegacyTimebase;
 pub use tools::{
     BatchPicker, FAMILY_COUNT, Family, FamilyInfo, Gesture, HandleColours, Key, LastChange,
     LineWarning, NamedHandle, Overlay, OverlayCircle, OverlayLine, OverlayPolygon, OverlayText,

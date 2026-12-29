@@ -15,7 +15,7 @@ use hikari_i18n::FluentValue;
 use hikari_settings::{WindowId, ids};
 use hikari_shell::controls::ComboBox;
 use hikari_shell::{
-    DialogContent, DocumentSessionChanged, LocaleDirectionExt as _, program_direction,
+    DialogContent, DocumentSessionChanged, LocaleDirectionExt as _, program_direction, set_setting,
 };
 use hikari_theme::{TypeRole, UiFont, UiFontStyled as _};
 use hikari_tools::tag_removal::{
@@ -27,7 +27,7 @@ use super::kit::{
     self, DialogBody, Palette, body_column, button, checkbox, combo, flat_button, heading, label,
     list_bar, list_frame, mirrored_row, tr, tr_args,
 };
-use super::{active_session, set_setting_text, setting_text};
+use super::{active_session, setting_text};
 
 const DIALOG_ID: &str = "removeTags";
 const PREVIEW_ROWS: usize = 200;
@@ -253,7 +253,7 @@ impl RemoveTagsDialog {
             .filter(|(_, key, _)| self.cleanup.contains(key))
             .map(|(_, key, _)| ((*key).to_owned(), Value::Bool(true)))
             .collect();
-        set_setting_text(
+        set_setting(
             ids::TAGS_REMOVE_OPTIONS,
             json!({
                 "families": self.families.iter().collect::<Vec<_>>(),

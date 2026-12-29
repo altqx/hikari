@@ -13,18 +13,16 @@ pub mod line_details;
 pub mod made_rows;
 pub mod minimap;
 pub mod model;
+pub mod original_columns;
 pub mod prefix;
 pub mod selection;
 pub mod source_rows;
 pub mod split;
 pub mod tags;
-pub mod timebase;
-pub mod translation;
 
 pub use animation::{
-    BakeFrame, Resolution, RetimeWindow, StyleValues, bake_animations, decode_styles,
-    drop_redundant, merge_blocks, retime_animations, script_resolution, stamp_script_resolution,
-    written_script_resolution,
+    BakeFrame, RetimeWindow, bake_animations, builtin_style, drop_redundant, merge_blocks,
+    retime_animations,
 };
 pub use clipboard::{
     PasteConversion, clipboard_columns, clipboard_rows, column, copy_columns, copy_rows,
@@ -39,8 +37,8 @@ pub use commands::{
     swap_lines,
 };
 pub use filtering::{
-    FilterSettings, HiddenBlockKind, filter_by, filter_lines, hidden_block_after,
-    hide_selected_lines, is_filtered, toggle_hidden_block, turn_off_filtering,
+    FilterSettings, HiddenBlockKind, filter_by, filter_lines, hide_selected_lines, is_filtered,
+    toggle_hidden_block, turn_off_filtering,
 };
 pub use folds::{
     AegisubFold, AegisubFolds, FOLD_KEY, FoldConversion, aegisub_folds, convert_folds_to_groups,
@@ -51,6 +49,7 @@ pub use groups::{
     toggle_group,
 };
 pub use hikari_line_measures::{LineMeasures, MeasureOptions, legacy_cps, measure_line};
+pub use hikari_seams::LegacyTimebase;
 pub use jump::{JumpTarget, JumpTargetKind, jump_frame, parse_jump_target};
 pub use line_details::{
     STATUS_CHOICES, ShowOnly, set_line_details, shared_detail, speakers, status_message,
@@ -64,8 +63,9 @@ pub use model::{
     GridColumn, LabelSlot, LineComparison, LineFilterModel, LineTableModel, MarkColour,
     ReadingLimits, ReviewMark, ReviewState, Rgb, RowKind, RowMark, RowMarkKind,
     ScriptReadingLimits, SpellMarksFn, UnplacedRunsFn, UnplacedRunsRule, cps_severity,
-    is_foldable_generated_line, label_slot, line_state, script_reading_limits,
+    is_foldable_generated_line, label_slot, line_state, reading_limits, script_reading_limits,
 };
+pub use original_columns::OriginalColumns;
 pub use prefix::{grow_prefix_end, has_bidi_or_rtl, initial_prefix_end, prefix_target_width};
 pub use selection::GridSelection;
 pub use source_rows::{SourceKind, SourceNote, SourceRow, SourceRows, SourceTool, StripSyllable};
@@ -77,9 +77,3 @@ pub use split::{
     split_into_frames, split_text_at,
 };
 pub use tags::{GridTagsMode, format_grid_text};
-pub use timebase::LegacyTimebase;
-pub use translation::{
-    MovedTags, OriginalColumns, TranslationMove, move_tags_from_original, move_translation,
-    paste_translation, toggle_unconfirmed, turn_off_translation_mode, turn_on_translation_mode,
-    turn_on_translation_mode_step,
-};

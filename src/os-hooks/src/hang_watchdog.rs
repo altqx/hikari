@@ -6,7 +6,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use hikari_crash_report::{
-    CrashRecord, FREEZE_TYPE, SLOW_START_TYPE, diagnose_freeze, format_crash_record,
+    CrashRecord, FREEZE_TYPE, SLOW_START_TYPE, diagnose_freeze, write_crash_record,
 };
 
 const REWRITE_INTERVAL_MS: i64 = 5_000;
@@ -226,7 +226,7 @@ fn watch_loop(shared: &WatchdogShared) {
                     ..CrashRecord::default()
                 };
                 measure(shared, &mut record, before_freeze, now);
-                write_record_atomic(&shared.config.record_path, &record);
+                write_record(&shared.config.record_path, &record);
                 written_at = now;
             }
         } else if beat > frozen_from {
@@ -248,7 +248,7 @@ fn watch_loop(shared: &WatchdogShared) {
                 record.seconds = Some((stuck_ms / 1_000).max(0) as u64);
                 record.record_type = desired_type.to_owned();
                 measure(shared, &mut record, before_freeze, now);
-                write_record_atomic(&shared.config.record_path, &record);
+                write_record(&shared.config.record_path, &record);
                 written_at = now;
             }
         }
@@ -257,49 +257,10 @@ fn watch_loop(shared: &WatchdogShared) {
     }
 }
 
-fn write_record_atomic(path: &Path, record: &CrashRecord) {
-    if path.as_os_str().is_empty() {
-        return;
+fn write_record(path: &Path, record: &CrashRecord) {
+    if !path.as_os_str().is_empty() {
+        write_crash_record(path, record);
     }
-    if let Some(parent) = path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        let _ = fs::create_dir_all(parent);
-    }
-    let body = format_crash_record(record);
-    let mut tmp_os = path.as_os_str().to_os_string();
-    tmp_os.push(".tmp");
-    let tmp = PathBuf::from(tmp_os);
-    if fs::write(&tmp, body.as_bytes()).is_err() {
-        let _ = fs::remove_file(&tmp);
-        return;
-    }
-    #[cfg(not(windows))]
-    {
-        if fs::rename(&tmp, path).is_ok() {
-            return;
-        }
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::ffi::OsStrExt;
-        use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_REPLACE_EXISTING, MoveFileExW};
-        let src_w: Vec<u16> = tmp
-            .as_os_str()
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect();
-        let dst_w: Vec<u16> = path
-            .as_os_str()
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect();
-        // SAFETY: Atomically replacing `path` with NUL-terminated UTF-16 `tmp` via MoveFileExW.
-        if unsafe { MoveFileExW(src_w.as_ptr(), dst_w.as_ptr(), MOVEFILE_REPLACE_EXISTING) } != 0 {
-            return;
-        }
-    }
-    let _ = fs::remove_file(&tmp);
 }
 
 #[cfg(unix)]

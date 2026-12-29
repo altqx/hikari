@@ -24,15 +24,15 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     CommandRegistry, DialogWindowHandle, EmptyStateView, I18nEntity, KeymapChanged, KeymapHandle,
-    LocaleChanged, LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, active_theme,
-    colour_to_rgba, panel_padding_px, panel_window, program_direction,
+    LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, active_theme, colour_to_rgba,
+    panel_padding_px, panel_window, program_direction,
 };
 use hikari_theme::ThemeMetrics;
 
 use crate::macro_keys;
 use crate::panel::{AutomationPanelController, PANEL_AUTOMATION, ScriptRow, ScriptRowState};
 use crate::runtime::{AutomationRuntime, AutomationRuntimeEvent, AutomationRuntimeHandle};
-use crate::widgets::{icon, small_px};
+use crate::widgets::{filter_input, icon, small_px};
 use listed_rows::{HeldBack, MissingMacro};
 use recommended::{RecommendedEvent, RecommendedView};
 use recorder::{ReassignShortcutDialogView, Recording};
@@ -132,28 +132,11 @@ impl AutomationPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let hint = |i18n: &Entity<I18nEntity>, cx: &App| {
-            SharedString::from(i18n.read(cx).get("automation-filter-macros").into_owned())
-        };
-        let shown = hint(&i18n, cx);
-        let filter = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(shown)
-                .clean_on_escape()
-        });
+        let (filter, filter_hint) = filter_input("automation-filter-macros", &i18n, window, cx);
         let mut subs = vec![
             cx.subscribe(&runtime, |_, _, _: &AutomationRuntimeEvent, cx| cx.notify()),
             cx.observe(&runtime, |_, _, cx| cx.notify()),
-            cx.subscribe_in(
-                &i18n,
-                window,
-                move |this, i18n, _: &LocaleChanged, window, cx| {
-                    let hint = hint(i18n, cx);
-                    this.filter
-                        .update(cx, |filter, cx| filter.set_placeholder(hint, window, cx));
-                    cx.notify();
-                },
-            ),
+            filter_hint,
             cx.subscribe(&filter, |_, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     cx.notify();

@@ -5,21 +5,21 @@ use hikari_document::{
     Command, CommandRefusal, DocumentId, DocumentSession, DocumentTime, SubtitleDocument,
 };
 use hikari_subtitle::{
-    FrameRate, Line, LineId, Rounding, SharedLine, SubtitleFormat, TimeField, mul_div,
+    FrameRate, Line, LineId, SharedLine, SubtitleFormat, TimeField, micro_dvd_field_time,
 };
 use hikari_tools::shift_times::change_tag_times;
 use serde_json::{Value, json};
 
-use crate::host::{AlignRequest, AlignResult, AlignedWord, ApiHost};
-use crate::media_ops::{no_line, no_video};
-use crate::operations::resolve_document;
-use crate::registry::{Api, ApiError, ApiResult, Caller, errors, fail_with};
-use crate::write_ops::locked_lines_error;
+use crate::effects_ops::{check_writable, refusal_naming_line};
+use crate::host::{AlignRequest, AlignedWord, ApiHost};
+use crate::media_ops::{no_line, open_video};
+use crate::operations::{bool_param, target};
+use crate::registry::{Api, ApiError, ApiResult, Caller, bad_param, errors, fail_with};
 
 const MAX_REPORTED_CHANGES: usize = 500;
 const MAX_ALIGN_LINES: usize = 1000;
 
-fn ms_of(field: &TimeField) -> i64 {
+pub(crate) fn ms_of(field: &TimeField) -> i64 {
     field.value.microseconds() / 1000
 }
 
@@ -45,16 +45,6 @@ fn time_field(ms: i64) -> TimeField {
         DocumentTime::from_microseconds(clamped * 1000),
         ass_time_text(clamped).into_bytes(),
     )
-}
-
-fn bad_param(pointer: impl Into<String>, message: impl Into<String>) -> Box<ApiError> {
-    let ptr = pointer.into();
-    let why = message.into();
-    Box::new(ApiError::with_data(
-        errors::INVALID_PARAMS,
-        format!("Parameter {ptr}: {why}."),
-        json!({ "pointer": ptr }),
-    ))
 }
 
 #[derive(Clone, Debug)]
@@ -105,10 +95,7 @@ fn select_target_lines(
         return Err(bad_param("/endMs", "must not be before startMs"));
     }
 
-    let include_comments = params
-        .get("includeComments")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let include_comments = bool_param(params, "includeComments", false);
     let styles: HashSet<String> = params
         .get("styles")
         .and_then(Value::as_array)
@@ -203,34 +190,10 @@ fn check_writable_and_revision(
     params: &Value,
     dry_run: bool,
 ) -> Result<(DocumentId, u64), Box<ApiError>> {
-    let Some(docs) = host.documents.as_deref() else {
-        return Err(Box::new(ApiError::new(
-            errors::UNAVAILABLE,
-            "No documents are available.",
-        )));
-    };
-    let doc_id = resolve_document(docs, caller, params)?;
-    let Some(session) = docs.session(doc_id) else {
-        return Err(Box::new(ApiError::with_data(
-            errors::NOT_FOUND,
-            format!("No open Document has id {}.", doc_id.0),
-            json!({ "document": doc_id.0 }),
-        )));
-    };
     if !dry_run {
-        if session.is_protected() || docs.reference() == Some(doc_id) {
-            return Err(Box::new(ApiError::new(
-                errors::PROTECTED,
-                "The comparison reference cannot be changed.",
-            )));
-        }
-        if session.is_read_only() {
-            return Err(Box::new(ApiError::new(
-                errors::READ_ONLY,
-                "The Document is read-only and cannot be changed now.",
-            )));
-        }
+        check_writable(host, caller, params)?;
     }
+    let (doc_id, session) = target(host, caller, params)?;
     let rev = session.revision();
     if let Some(expected) = params.get("revision").and_then(Value::as_u64)
         && expected != rev
@@ -248,34 +211,27 @@ fn micro_dvd_rate(document: &SubtitleDocument) -> Option<FrameRate> {
     document
         .parts()
         .frame_rate
-        .filter(|rate| document.parts().format == SubtitleFormat::MicroDvd && rate.numerator > 0)
-}
-
-fn apply_frame_for_microdvd(ms: i64, rate: Option<FrameRate>) -> Option<i64> {
-    let rate = rate?;
-    mul_div(
-        ms.max(0),
-        rate.numerator,
-        rate.denominator,
-        1000,
-        Rounding::Ceil,
-    )
-    .ok()
+        .filter(|_| document.parts().format == SubtitleFormat::MicroDvd)
 }
 
 fn commit_timing_edits(
     api: &mut Api,
     host: &mut ApiHost<'_>,
     caller: &Caller,
-    doc_id: DocumentId,
-    expected_rev: u64,
-    raw_name: &str,
+    params: &Value,
+    (doc_id, expected_rev): (DocumentId, u64),
+    default_name: &str,
     edits: &[PlannedEdit],
 ) -> Result<(u64, bool), Box<ApiError>> {
     let active_edits: Vec<&PlannedEdit> = edits.iter().filter(|e| e.changed()).collect();
-    if active_edits.is_empty() {
-        return Ok((expected_rev, false));
+    if active_edits.is_empty() || bool_param(params, "dryRun", false) {
+        return Ok((expected_rev, !active_edits.is_empty()));
     }
+    let raw_name = params
+        .get("name")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(default_name);
 
     let step_name = if caller.label.is_empty() {
         raw_name.to_owned()
@@ -319,16 +275,16 @@ fn commit_timing_edits(
 
                     if edit.before_start_ms != edit.after_start_ms {
                         updated.start = time_field(edit.after_start_ms);
-                        if let Some(frame) = apply_frame_for_microdvd(edit.after_start_ms, rate) {
-                            updated.set_start_frame(Some(frame));
+                        if let Some(at) = micro_dvd_field_time(edit.after_start_ms, rate) {
+                            updated.set_start_frame(Some(at.frame));
                         }
                         line_changed = true;
                     }
 
                     if edit.before_end_ms != edit.after_end_ms {
                         updated.end = time_field(edit.after_end_ms);
-                        if let Some(frame) = apply_frame_for_microdvd(edit.after_end_ms, rate) {
-                            updated.set_end_frame(Some(frame));
+                        if let Some(at) = micro_dvd_field_time(edit.after_end_ms, rate) {
+                            updated.set_end_frame(Some(at.frame));
                         }
                         line_changed = true;
                     }
@@ -376,7 +332,7 @@ fn commit_timing_edits(
             }
             Err(CommandRefusal::Invalid) if !any_changed => (session.revision(), false),
             Err(refusal) => {
-                return Err(map_command_refusal(refusal, session, &touches));
+                return Err(refusal_naming_line(refusal, session, &touches).unwrap_err());
             }
         }
     };
@@ -385,58 +341,6 @@ fn commit_timing_edits(
         api.document_changed(host, doc_id);
     }
     Ok((revision, changed))
-}
-
-fn map_command_refusal(
-    refusal: CommandRefusal,
-    session: &DocumentSession,
-    touches: &BTreeSet<LineId>,
-) -> Box<ApiError> {
-    match refusal {
-        CommandRefusal::StaleRevision => Box::new(ApiError::with_data(
-            errors::STALE_REVISION,
-            "The Document changed since that revision; read it again.",
-            json!({ "current": session.revision() }),
-        )),
-        CommandRefusal::ReadOnly => Box::new(ApiError::new(
-            errors::READ_ONLY,
-            "The Document is read-only and cannot be changed now.",
-        )),
-        CommandRefusal::Protected => Box::new(ApiError::new(
-            errors::PROTECTED,
-            "The comparison reference cannot be changed.",
-        )),
-        CommandRefusal::InvalidDraft => Box::new(ApiError::with_data(
-            errors::REFUSED,
-            "The Line editor holds a change that cannot be committed.",
-            json!({ "reason": "invalid_draft" }),
-        )),
-        CommandRefusal::GroupBreak => {
-            let lines: Vec<u64> = session.last_group_break().iter().map(|l| l.0).collect();
-            Box::new(ApiError::with_data(
-                errors::REFUSED,
-                "The edits would break a Line group.",
-                json!({ "reason": "group_break", "lines": lines }),
-            ))
-        }
-        CommandRefusal::LockedLines => locked_lines_error(session.last_locked_lines()).unwrap_err(),
-        CommandRefusal::UnknownLine => {
-            for &lid in touches {
-                if session.document().line(lid).is_none() {
-                    return no_line(lid);
-                }
-            }
-            Box::new(ApiError::new(
-                errors::NOT_FOUND,
-                "An edit names a Line that no longer exists.",
-            ))
-        }
-        CommandRefusal::Invalid => Box::new(ApiError::with_data(
-            errors::REFUSED,
-            "The timing edits were refused.",
-            json!({ "reason": "invalid" }),
-        )),
-    }
 }
 
 fn format_changes_json(edits: &[PlannedEdit]) -> (Vec<Value>, usize, bool) {
@@ -504,19 +408,11 @@ pub(crate) fn op_timing_snap_to_keyframes(
     caller: &Caller,
     params: &Value,
 ) -> ApiResult {
-    let dry_run = params
-        .get("dryRun")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let (doc_id, expected_rev) = check_writable_and_revision(host, caller, params, dry_run)?;
+    let dry_run = bool_param(params, "dryRun", false);
+    let at @ (doc_id, _) = check_writable_and_revision(host, caller, params, dry_run)?;
 
     let keyframes: Vec<(i64, i64)> = {
-        let Some(media) = host.media.as_deref() else {
-            return no_video();
-        };
-        if !media.video_open() {
-            return no_video();
-        }
+        let media = open_video(host)?;
         let mut pairs: Vec<(i64, i64)> = media
             .keyframes()
             .unwrap_or_default()
@@ -532,19 +428,7 @@ pub(crate) fn op_timing_snap_to_keyframes(
         pairs
     };
 
-    let targets = {
-        let session = host
-            .documents
-            .as_deref()
-            .and_then(|d| d.session(doc_id))
-            .ok_or_else(|| {
-                Box::new(ApiError::new(
-                    errors::NOT_FOUND,
-                    "No open Document is available.",
-                ))
-            })?;
-        select_target_lines(session, params)?
-    };
+    let targets = select_target_lines(target(host, caller, params)?.1, params)?;
 
     let max_snap_ms = params
         .get("maxSnapMs")
@@ -644,16 +528,8 @@ pub(crate) fn op_timing_snap_to_keyframes(
         });
     }
 
-    let raw_name = params
-        .get("name")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("Snap to keyframes");
-    let (revision, changed) = if dry_run {
-        (expected_rev, edits.iter().any(PlannedEdit::changed))
-    } else {
-        commit_timing_edits(api, host, caller, doc_id, expected_rev, raw_name, &edits)?
-    };
+    let (revision, changed) =
+        commit_timing_edits(api, host, caller, params, at, "Snap to keyframes", &edits)?;
     let (changes, affected_count, truncated) = format_changes_json(&edits);
 
     Ok(json!({
@@ -676,24 +552,9 @@ pub(crate) fn op_timing_fix_overlaps(
     caller: &Caller,
     params: &Value,
 ) -> ApiResult {
-    let dry_run = params
-        .get("dryRun")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let (doc_id, expected_rev) = check_writable_and_revision(host, caller, params, dry_run)?;
-    let targets = {
-        let session = host
-            .documents
-            .as_deref()
-            .and_then(|d| d.session(doc_id))
-            .ok_or_else(|| {
-                Box::new(ApiError::new(
-                    errors::NOT_FOUND,
-                    "No open Document is available.",
-                ))
-            })?;
-        select_target_lines(session, params)?
-    };
+    let dry_run = bool_param(params, "dryRun", false);
+    let at @ (doc_id, _) = check_writable_and_revision(host, caller, params, dry_run)?;
+    let targets = select_target_lines(target(host, caller, params)?.1, params)?;
 
     let strategy = params
         .get("strategy")
@@ -708,14 +569,8 @@ pub(crate) fn op_timing_fix_overlaps(
             .unwrap_or(100),
     )
     .max(10);
-    let same_style_only = params
-        .get("sameStyleOnly")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let same_layer_only = params
-        .get("sameLayerOnly")
-        .and_then(Value::as_bool)
-        .unwrap_or(true);
+    let same_style_only = bool_param(params, "sameStyleOnly", false);
+    let same_layer_only = bool_param(params, "sameLayerOnly", true);
 
     struct WorkingLine {
         id: LineId,
@@ -831,16 +686,8 @@ pub(crate) fn op_timing_fix_overlaps(
         .map(|l| PlannedEdit::new(l.id, (l.orig_start, l.orig_end), (l.start, l.end)))
         .collect();
 
-    let raw_name = params
-        .get("name")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("Fix overlaps");
-    let (revision, changed) = if dry_run {
-        (expected_rev, edits.iter().any(PlannedEdit::changed))
-    } else {
-        commit_timing_edits(api, host, caller, doc_id, expected_rev, raw_name, &edits)?
-    };
+    let (revision, changed) =
+        commit_timing_edits(api, host, caller, params, at, "Fix overlaps", &edits)?;
     let (changes, affected_count, truncated) = format_changes_json(&edits);
 
     Ok(json!({
@@ -884,28 +731,13 @@ pub(crate) fn op_timing_apply_lead(
         ));
     }
 
-    let dry_run = params
-        .get("dryRun")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let (doc_id, expected_rev) = check_writable_and_revision(host, caller, params, dry_run)?;
+    let dry_run = bool_param(params, "dryRun", false);
+    let at @ (doc_id, _) = check_writable_and_revision(host, caller, params, dry_run)?;
     let (targets, immutable_by_layer) = {
-        let session = host
-            .documents
-            .as_deref()
-            .and_then(|d| d.session(doc_id))
-            .ok_or_else(|| {
-                Box::new(ApiError::new(
-                    errors::NOT_FOUND,
-                    "No open Document is available.",
-                ))
-            })?;
+        let (_, session) = target(host, caller, params)?;
         let targets = select_target_lines(session, params)?;
         let target_ids: BTreeSet<LineId> = targets.iter().map(|(_, l)| l.id).collect();
-        let include_comments = params
-            .get("includeComments")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
+        let include_comments = bool_param(params, "includeComments", false);
         let mut by_layer: BTreeMap<i64, Vec<(i64, i64)>> = BTreeMap::new();
         for line in session.document().lines() {
             if target_ids.contains(&line.id) || (!include_comments && line.comment) {
@@ -919,10 +751,7 @@ pub(crate) fn op_timing_apply_lead(
         (targets, by_layer)
     };
 
-    let prevent_overlaps = params
-        .get("preventOverlaps")
-        .and_then(Value::as_bool)
-        .unwrap_or(true);
+    let prevent_overlaps = bool_param(params, "preventOverlaps", true);
     let min_duration_ms = snap_cs(
         params
             .get("minDurationMs")
@@ -930,10 +759,7 @@ pub(crate) fn op_timing_apply_lead(
             .unwrap_or(100),
     )
     .max(10);
-    let shift_tag_times = params
-        .get("shiftTagTimes")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let shift_tag_times = bool_param(params, "shiftTagTimes", false);
 
     struct LeadLine {
         id: LineId,
@@ -1113,16 +939,8 @@ pub(crate) fn op_timing_apply_lead(
         })
         .collect();
 
-    let raw_name = params
-        .get("name")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("Apply timing lead");
-    let (revision, changed) = if dry_run {
-        (expected_rev, edits.iter().any(PlannedEdit::changed))
-    } else {
-        commit_timing_edits(api, host, caller, doc_id, expected_rev, raw_name, &edits)?
-    };
+    let (revision, changed) =
+        commit_timing_edits(api, host, caller, params, at, "Apply timing lead", &edits)?;
     let (changes, affected_count, truncated) = format_changes_json(&edits);
 
     Ok(json!({
@@ -1277,11 +1095,8 @@ pub(crate) fn op_align_run(
     caller: &Caller,
     params: &Value,
 ) -> ApiResult {
-    let dry_run = params
-        .get("dryRun")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let (doc_id, expected_rev) = check_writable_and_revision(host, caller, params, dry_run)?;
+    let dry_run = bool_param(params, "dryRun", false);
+    let at @ (doc_id, _) = check_writable_and_revision(host, caller, params, dry_run)?;
 
     let requested_program = params
         .get("program")
@@ -1342,19 +1157,7 @@ pub(crate) fn op_align_run(
         ));
     }
 
-    let targets = {
-        let session = host
-            .documents
-            .as_deref()
-            .and_then(|d| d.session(doc_id))
-            .ok_or_else(|| {
-                Box::new(ApiError::new(
-                    errors::NOT_FOUND,
-                    "No open Document is available.",
-                ))
-            })?;
-        select_target_lines(session, params)?
-    };
+    let targets = select_target_lines(target(host, caller, params)?.1, params)?;
 
     if targets.is_empty() {
         return fail_with(
@@ -1395,17 +1198,14 @@ pub(crate) fn op_align_run(
         ));
     }
 
-    let result: AlignResult = if let Some(align) = host.align.as_deref_mut() {
-        align.align(&request)
-    } else if let Some(karaoke) = host.karaoke.as_deref_mut() {
-        karaoke.align(&request)
-    } else {
+    let Some(align) = host.align.as_deref_mut() else {
         return fail_with(
             errors::UNAVAILABLE,
             "No external forced aligner host is available.",
             json!({ "reason": "missing" }),
         );
     };
+    let result = align.align(&request);
 
     if result.outcome != "aligned" {
         let code = if result.outcome == "failed" {
@@ -1431,17 +1231,8 @@ pub(crate) fn op_align_run(
     .max(10);
 
     let edits = map_words_to_lines(&targets, &result.words, padding_ms, min_duration_ms);
-    let raw_name = params
-        .get("name")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("Forced alignment");
-
-    let (revision, changed) = if dry_run {
-        (expected_rev, edits.iter().any(PlannedEdit::changed))
-    } else {
-        commit_timing_edits(api, host, caller, doc_id, expected_rev, raw_name, &edits)?
-    };
+    let (revision, changed) =
+        commit_timing_edits(api, host, caller, params, at, "Forced alignment", &edits)?;
     let (changes, affected_count, truncated) = format_changes_json(&edits);
     let words_json: Vec<Value> = result
         .words

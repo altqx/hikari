@@ -1,22 +1,21 @@
-use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
     Animation, AnimationExt as _, AnyElement, App, Bounds, BoxShadow, Context, Entity,
-    EventEmitter, FocusHandle, Focusable, FontWeight, HighlightStyle, InteractiveElement as _,
-    IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, StyledText, Subscription, Window, anchored,
-    deferred, div, point, prelude::*, px, relative,
+    EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent,
+    ParentElement as _, Pixels, Render, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, anchored, deferred, div,
+    point, prelude::*, px, relative,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
-use hikari_a11y::AnnouncementHostHandle;
+use hikari_a11y::announce_polite;
 use hikari_ai::model_picker::{ModelCapabilityBadge, ModelPickerItem, ModelPickerTexts};
 use hikari_ai::providers::ReasoningEffort;
 use hikari_i18n::FluentArgs;
 use hikari_shell::controls::{
-    BODY_TEXT, ControlColours, HkTooltip as _, ICON, RADIUS, ScrollBar, icon_element, list_surface,
-    rgba, with_opacity,
+    BODY_TEXT, ControlColours, HkTooltip as _, ICON, RADIUS, ScrollBar, floating_surface,
+    icon_element, matched_text, rgba, with_opacity,
 };
 use hikari_shell::{
     I18nHandle, LocaleChanged, LocaleDirectionExt as _, TextMenu, active_theme, menu_is_open,
@@ -323,7 +322,7 @@ impl ModelPickerView {
         if !item.disabled.is_empty() {
             parts.push(unavailable_text(&item.disabled, cx));
         }
-        announce(parts.join(", "), cx);
+        announce_polite(parts.join(", "), cx);
     }
 
     fn announce_count(&mut self, cx: &mut Context<Self>) {
@@ -333,7 +332,7 @@ impl ModelPickerView {
             cx.background_executor().timer(COUNT_DELAY).await;
             let _ = this.update(cx, |this, cx| {
                 if this.open && this.count_announcement == latest && this.model.count() == 0 {
-                    announce(tr_cx(cx, "agent-no-matching-models").to_string(), cx);
+                    announce_polite(tr_cx(cx, "agent-no-matching-models"), cx);
                 }
             });
         })
@@ -696,7 +695,7 @@ impl Render for ModelPickerView {
                     .aria_label(tr_cx(cx, "agent-model")),
             )
             .when(self.busy, |field| field.child(busy_bar(&c)));
-        let panel = list_surface(&c)
+        let panel = floating_surface(&c)
             .id("modelPicker")
             .occlude()
             .child(hikari_shell::covers_web_views())
@@ -793,34 +792,10 @@ fn quick_pick_item(item: &ModelPickerItem, filter: &str) -> QuickPickItem {
     }
 }
 
-/// `text` with the characters at `matched` in bold.
-fn matched_text(text: &str, matched: &[usize]) -> StyledText {
-    let bold = HighlightStyle {
-        font_weight: Some(FontWeight::BOLD),
-        ..HighlightStyle::default()
-    };
-    let mut ranges: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
-    for (index, (start, ch)) in text.char_indices().enumerate() {
-        if matched.binary_search(&index).is_ok() {
-            ranges.push((start..start + ch.len_utf8(), bold));
-        }
-    }
-    StyledText::new(text.to_owned()).with_highlights(ranges)
-}
-
 fn unavailable_text(reason: &str, cx: &App) -> String {
     let mut args = FluentArgs::new();
     args.set("arg1", reason.to_owned());
     tr_fmt_cx(cx, "quick-pick-unavailable", &args).to_string()
-}
-
-fn announce(text: String, cx: &mut App) {
-    if let Some(host) = cx
-        .try_global::<AnnouncementHostHandle>()
-        .map(|handle| handle.0.clone())
-    {
-        host.update(cx, |host, cx| host.announce_polite(text, cx));
-    }
 }
 
 #[cfg(test)]

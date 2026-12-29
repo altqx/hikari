@@ -1,8 +1,7 @@
 use hikari_subtitle::Line;
 use hikari_visual_tools::position_commands::{
     CycleTag, Geometry, Keep, ShiftParts, Size, change_alignment_text, cycle_text,
-    default_cycle_values, margins_to_position_line, phantom_text, position_to_margins_line,
-    shifted_text,
+    margins_to_position_line, phantom_text, position_to_margins_line, shifted_text,
 };
 use hikari_visual_tools::style::StyleValues;
 
@@ -233,7 +232,7 @@ fn phantom_uses_the_selection() {
 
 #[test]
 fn cycle_steps_through_the_list() {
-    let blur = default_cycle_values(CycleTag::Blur);
+    let blur = ["0.6", "0.8", "1", "1.2", "0.5"].map(|v| v.as_bytes().to_vec());
     assert_eq!(
         as_str(&cycle_text(b"{\\blur1}a", CycleTag::Blur, &blur, false)),
         "{\\blur1.2}a"
@@ -275,7 +274,7 @@ fn cycle_steps_through_the_list() {
         as_str(&cycle_text(
             b"{\\be1\\bord2}a",
             CycleTag::Bord,
-            &default_cycle_values(CycleTag::Bord),
+            &["1.5", "2", "2.5"].map(|v| v.as_bytes().to_vec()),
             false
         )),
         "{\\be1\\bord2.5}a"

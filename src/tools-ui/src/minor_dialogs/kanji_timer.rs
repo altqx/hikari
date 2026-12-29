@@ -22,13 +22,13 @@ use hikari_audio_core::{
 };
 use hikari_document::DocumentId;
 use hikari_i18n::FluentValue;
-use hikari_settings::{SettingValue, WindowId};
+use hikari_settings::WindowId;
 use hikari_shell::controls::{ComboBox, ScrollBar, TextField, ToolButton};
 use hikari_shell::{
     AdmitClose, DialogContent, DocumentSessionChanged, I18nHandle, LocaleDirectionExt as _,
     MessageBoxSpec, MessageChoice, MessageChoiceRole, MessageHost, NoticeSeverity,
     ServiceRegistryGlobal, SettingsHandle, UnappliedWork, WindowDocumentChanged, WorkspaceChanged,
-    WorkspaceHandle, colour_to_rgba, program_direction,
+    WorkspaceHandle, colour_to_rgba, program_direction, set_setting,
 };
 use hikari_theme::{Colour, TypeRole, UiFont, UiFontStyled as _};
 
@@ -332,11 +332,7 @@ impl KanjiTimerDialog {
     }
 
     fn set_option(&mut self, id: &'static str, on: bool, cx: &mut Context<Self>) {
-        if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
-            settings.update(cx, |store, cx| {
-                let _ = store.set(id, SettingValue::Bool(on), cx);
-            });
-        }
+        set_setting(id, on, cx);
         let options = saved_options(self.shell, cx);
         self.model.update(cx, |model, cx| {
             model.controller.set_options(options);
@@ -1058,6 +1054,11 @@ impl KanjiTimerDialog {
                 .items_center()
                 .child(kit::icon(role, 14.0, p.roles.muted(), window, cx))
         };
+        let (points_left, points_right) = if program_direction(cx).is_rtl() {
+            ("chevron-right", "chevron-left")
+        } else {
+            ("chevron-left", "chevron-right")
+        };
         let earlier = scrolled > px(0.0) || pair.earlier > 0;
         let later = pair.later > 0 || more > px(1.0);
         div()
@@ -1092,8 +1093,8 @@ impl KanjiTimerDialog {
                     .children(groups)
                     .children(rest),
             )
-            .when(earlier, |d| d.child(chevron("chevron-left").left_0()))
-            .when(later, |d| d.child(chevron("chevron-right").right_0()))
+            .when(earlier, |d| d.child(chevron(points_left).left_0()))
+            .when(later, |d| d.child(chevron(points_right).right_0()))
             .when(self.strip.is_focused(window), |d| {
                 d.child(
                     div()

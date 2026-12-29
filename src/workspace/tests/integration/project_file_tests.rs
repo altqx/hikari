@@ -1,3 +1,4 @@
+use crate::common::TempDir;
 use hikari_settings::{
     Defaults, Hub, SettingDefinition, SettingValue, SettingsStorage, WindowId, find_setting,
 };
@@ -5,49 +6,7 @@ use hikari_workspace::project_file::{NotChanged, ProjectFile, ProjectFileKind};
 use hikari_workspace::project_keys::KeyName;
 use hikari_workspace::toml_file::{patch_toml_path, patch_toml_setting};
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-
-struct TempProject {
-    root: PathBuf,
-}
-
-impl TempProject {
-    fn new(name: &str) -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        let root = std::env::temp_dir().join(format!(
-            "hikari-project-file-{name}-{}-{id}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).expect("create temp project root");
-        Self { root }
-    }
-
-    fn path(&self) -> &Path {
-        &self.root
-    }
-
-    fn at(&self, rel: &str) -> PathBuf {
-        self.root.join(rel)
-    }
-
-    fn write(&self, rel: &str, bytes: impl AsRef<[u8]>) -> PathBuf {
-        let path = self.at(rel);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).expect("create parent");
-        }
-        fs::write(&path, bytes).expect("write fixture file");
-        path
-    }
-}
-
-impl Drop for TempProject {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
-    }
-}
+use std::path::Path;
 
 fn setting(id: &str) -> &'static SettingDefinition {
     find_setting(id).unwrap_or_else(|| panic!("missing setting definition: {id}"))
@@ -169,7 +128,7 @@ fn an_inline_table_is_patched_in_place_and_stays_inline() {
 
 #[test]
 fn reading_the_plugins_leaves_a_file_with_conflict_marks_in_place() {
-    let project = TempProject::new("conflict");
+    let project = TempDir::new("conflict");
     let text = "<<<<<<< ours\n[plugins]\nenabled = [\"a\"]\n";
     let shared = project.write(".hikari/project.toml", text);
     project.write(
@@ -226,7 +185,7 @@ fn a_plugin_id_with_dots_is_one_quoted_key() {
 
 #[test]
 fn ai_key_names_change_without_touching_the_rest_of_project_toml() {
-    let root = TempProject::new("ai_key_names");
+    let root = TempDir::new("ai_key_names");
     let before = "version = 1\n\
         # Ask Kim before changing keys.\n\
         \n\
@@ -291,7 +250,7 @@ fn ai_key_names_change_without_touching_the_rest_of_project_toml() {
 
 #[test]
 fn a_full_rewrite_keeps_every_unknown_key() {
-    let root = TempProject::new("full_rewrite");
+    let root = TempDir::new("full_rewrite");
     let before = "version = 1\n\
         ai.keys.openai.env = \"TEAM_OPENAI\"\n\
         \"odd key\" = 1979-05-27T07:32:00Z\n\
@@ -328,7 +287,7 @@ fn a_full_rewrite_keeps_every_unknown_key() {
 
 #[test]
 fn a_value_where_a_table_belongs_is_never_overwritten() {
-    let root = TempProject::new("value_in_the_way");
+    let root = TempDir::new("value_in_the_way");
     let before = "version = 1\nai = \"from another tool\"\n";
     let file = root.write(".hikari/project.toml", before);
     let name = KeyName {
@@ -349,7 +308,7 @@ fn a_file_that_cant_be_read_stays_byte_for_byte_the_same() {
         b"version = 1\n# caf\xe9\n",
         b"version = 99\n",
     ] {
-        let root = TempProject::new("unreadable");
+        let root = TempDir::new("unreadable");
         for name in ["project.toml", "project.local.toml"] {
             root.write(
                 &format!(".hikari/{name}"),
@@ -386,7 +345,7 @@ fn a_file_that_cant_be_read_stays_byte_for_byte_the_same() {
 
 #[test]
 fn plugin_settings_are_written_to_the_shared_file() {
-    let root = TempProject::new("plugin_shared");
+    let root = TempDir::new("plugin_shared");
     let local = "version = 1\n[plugins.\"com.example.kf\"]\nsize = 30\n";
     root.write(".hikari/project.local.toml", local);
     let mut project = ProjectFile::open(root.path());
@@ -412,7 +371,7 @@ fn plugin_settings_are_written_to_the_shared_file() {
 
 #[test]
 fn a_mux_preset_replaces_a_hand_written_one_and_leaves_the_rest() {
-    let dir = TempProject::new("mux-preset");
+    let dir = TempDir::new("mux-preset");
     let shared = dir.write(
         ".hikari/project.toml",
         "version = 1\n# Ours\nfonts = [\"fonts\"]\n\n[mux]\ntitle = \"{video}\"\noptions = \"--no-cues\"\n\n\
@@ -474,7 +433,7 @@ fn a_mux_preset_replaces_a_hand_written_one_and_leaves_the_rest() {
 
 #[test]
 fn choices_for_a_file_change_only_what_differs_and_lose_no_comment() {
-    let dir = TempProject::new("mux-file");
+    let dir = TempDir::new("mux-file");
     let text = "version = 1
 # Ours
 [mux.files.\"ep04.ass\"] # The first cut
@@ -533,7 +492,7 @@ track = [
 
 #[test]
 fn a_name_with_quotes_or_backslashes_costs_no_comment() {
-    let dir = TempProject::new("quoted-names");
+    let dir = TempDir::new("quoted-names");
     let text = r#"version = 1
 note = """say "hello""""
 # Ours
@@ -568,7 +527,7 @@ spellchecker = true # keep on
 
 #[test]
 fn the_local_file_wins_over_the_shared_one() {
-    let root = TempProject::new("local_wins");
+    let root = TempDir::new("local_wins");
     root.write(".hikari/project.toml", HAND_WRITTEN);
     root.write(
         ".hikari/project.local.toml",
@@ -601,7 +560,7 @@ fn the_local_file_wins_over_the_shared_one() {
 
 #[test]
 fn a_project_window_reads_its_tier_over_yours_and_widening_values_wait_for_trust() {
-    let root = TempProject::new("tier");
+    let root = TempDir::new("tier");
     root.write(
         ".hikari/project.toml",
         "version = 1\n[editor]\nspellchecker = false\ndictionaryLanguage = \"en_AU\"\n\
@@ -626,7 +585,7 @@ fn a_project_window_reads_its_tier_over_yours_and_widening_values_wait_for_trust
 
 #[test]
 fn a_key_value_in_project_toml_is_ignored_and_reported() {
-    let root = TempProject::new("ai_key_values");
+    let root = TempDir::new("ai_key_values");
     root.write(
         ".hikari/project.toml",
         "version = 1\n[ai.keys]\n\

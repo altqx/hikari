@@ -24,8 +24,8 @@ use hikari_shell::{
     GeneratedLinesChanged, GeneratedLinesReady, GeneratedLinesStore, InlineBarAction,
     InlineBarSeverity, InlineBarSpec, LogNoticeRequest, LogSeverity, PanelAction, PushButtonKind,
     ToastButton, ToastHandle, ToastLevel, WorkspaceHandle, command_window, current_generated_lines,
-    escape_is_free, generated_lines, inline_bar_order, post_notice, register_inline_bar_source,
-    request_panel, shell_window_of,
+    escape_is_free, generated_lines, inline_bar_order, register_inline_bar_source, request_panel,
+    shell_window_of,
 };
 use hikari_subtitle::LineId;
 use serde_json::{Value, json};
@@ -229,9 +229,8 @@ pub(super) fn tell_refused(open: &Open, why: &GeneratedEditError, cx: &mut App) 
 
 fn tell(open: &Open, text: gpui::SharedString, cx: &mut App) {
     let title = tr(cx, "hss-generated-lines");
-    let mut notice = LogNoticeRequest::new(LogSeverity::Warning, title, text);
-    notice.window = crate::document_commands::window_of(open.id, cx);
-    post_notice(cx, notice);
+    let notice = LogNoticeRequest::new(LogSeverity::Warning, title, text);
+    crate::document_commands::post_document_notice(open.id, notice, cx);
 }
 
 pub(super) fn revision_of(open: &Open, cx: &App) -> u64 {
@@ -419,14 +418,9 @@ fn ask_to_update_rules(open: Open, cx: &mut App) {
     ask(question, Box::new(answered), cx);
 }
 
-fn active_session_of(asked: &Asked, cx: &App) -> Option<Entity<DocumentSessionEntity>> {
-    let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
-    workspace.session_entity(asked.document)
-}
-
 fn asked_in(window: WindowId, cx: &App) -> Option<&Asked> {
     let asked = cx.try_global::<BakeBars>()?.0.get(&window)?;
-    let session = active_session_of(asked, cx)?.read(cx);
+    let session = Open::of(asked.document, cx)?.session.read(cx);
     let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
     let is_there = workspace.active_in(window) == Some(asked.document)
         && session.selection().active == Some(asked.source);
@@ -437,8 +431,8 @@ fn bake_bar(window: WindowId, cx: &App) -> Vec<InlineBarSpec> {
     let Some(asked) = asked_in(window, cx) else {
         return Vec::new();
     };
-    let session = active_session_of(asked, cx);
-    let row = session.and_then(|session| session.read(cx).document().row(asked.source));
+    let open = Open::of(asked.document, cx);
+    let row = open.and_then(|open| open.session.read(cx).document().row(asked.source));
     let line = [("line", row.map_or(0, |row| row + 1).to_string())];
     let button = |label, kind, command| InlineBarAction {
         icon_role: None,
@@ -824,8 +818,7 @@ mod tests {
     fn open_file(desk: &Desk, name: &str, text: &str, cx: &mut App) -> Open {
         let file = desk.folder.join(name);
         fs::write(&file, text).unwrap();
-        run("document.open_sync", json!({ "file": file }), cx);
-        active_open(cx).unwrap()
+        Open::of(desk.open_file(&file, cx), cx).unwrap()
     }
 
     fn choose_all(open: &Open, cx: &mut App) {

@@ -1,10 +1,10 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::env;
-use std::fs::{self, File};
-use std::io::{self, Read as _};
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use gpui::App;
 use hikari_ai::review_controller::ReviewController;
@@ -14,6 +14,7 @@ use hikari_api::{
     MotionTrackKind, NODE_GRAPH_FOLDER, OpenDocumentOutcome, PresenceHost, ProjectHost,
     ProjectList, ProjectState, ReloadDocumentOutcome, SettingInfo, SettingRefusal, SettingsHost,
     SpellingHost, SpellingHostError, StagedFile, TranslationHost, WorkspaceDocument, WorkspaceHost,
+    read_regular_file_bounded,
 };
 use hikari_document::{
     ContentId, DocumentId, DocumentSession, Selection, SubtitleDocument, atomic_write,
@@ -23,11 +24,7 @@ use hikari_hss_session::GeneratedView;
 use hikari_hunspell::hunspell_spelling_loader;
 use hikari_i18n::FluentArgs;
 use hikari_plugin_protocol::registry::{Source, load_registry};
-use hikari_seams::{
-    SpellCheckStatus as SeamsSpellCheckStatus, SpellChecker as SeamsSpellChecker,
-    SpellMark as SeamsSpellMark, SpellMarkKind as SeamsSpellMarkKind,
-    SpellWordTier as SeamsSpellWordTier,
-};
+use hikari_seams::SpellChecker as SeamsSpellChecker;
 use hikari_settings::{
     SETTING_DEFINITIONS, SettingDefinition, SettingDisposition, SettingType, SettingValue,
     SettingsStorage as _, UNREAD_SETTINGS, UserFolder, UserFolderEnv, WindowId, catalogue_label,
@@ -39,11 +36,10 @@ use hikari_shell::{
     document_settings_window,
 };
 use hikari_spelling::{
-    SpellChecker as CoreSpellChecker, SpellMarkKind as CoreSpellMarkKind, SpellMarks, SpellScratch,
-    SpellStatus, legacy_spelling_text,
+    SharedSpellChecker, SpellChecker as CoreSpellChecker, SpellStatus, legacy_spelling_text,
 };
-use hikari_spelling_ui::{GrammarServiceHandle, SpellingServiceHandle};
-use hikari_subtitle::SubtitleFormat;
+use hikari_spelling_ui::{GrammarServiceHandle, SpellingServiceAdapter, SpellingServiceHandle};
+use hikari_task_pool::TaskPool;
 use hikari_tools::translation_project::honya_folder_for_document;
 use hikari_vcs_panel::source_control::UNREADABLE_SETTINGS;
 use hikari_workspace::OpenEntryPoint;
@@ -236,84 +232,6 @@ impl FontHost for FontsPort<'_, '_> {
     }
 }
 
-struct ScopedSpellChecker {
-    checker: Mutex<CoreSpellChecker>,
-}
-
-impl SeamsSpellChecker for ScopedSpellChecker {
-    fn ready(&self) -> bool {
-        self.checker
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .ready()
-    }
-
-    fn check_word(&self, word: &str) -> bool {
-        self.checker
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .check_word(word, true)
-    }
-
-    fn check_text_into(
-        &self,
-        text: &str,
-        format: SubtitleFormat,
-        check_spelling: bool,
-        wait: bool,
-        out: &mut Vec<SeamsSpellMark>,
-    ) -> SeamsSpellCheckStatus {
-        let mut scratch = SpellScratch::new();
-        let mut local = SpellMarks::default();
-        let spelling_text = legacy_spelling_text();
-        let status = self
-            .checker
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .editor_marks_into(text, format, &spelling_text, wait, &mut scratch, &mut local);
-        for mark in local.marks {
-            if !check_spelling && matches!(mark.kind, CoreSpellMarkKind::Misspell(_)) {
-                continue;
-            }
-            out.push(SeamsSpellMark {
-                range: mark.range,
-                kind: match mark.kind {
-                    CoreSpellMarkKind::Misspell(_) => SeamsSpellMarkKind::Misspelled,
-                    CoreSpellMarkKind::Bracket => SeamsSpellMarkKind::BracketError,
-                },
-            });
-        }
-        match status {
-            hikari_spelling::SpellCheckStatus::Ready => SeamsSpellCheckStatus::Ready,
-            hikari_spelling::SpellCheckStatus::Pending => SeamsSpellCheckStatus::Pending,
-        }
-    }
-
-    fn suggestions(&self, word: &str, neighbours: &[&str], max: usize) -> Vec<String> {
-        let mut list = self
-            .checker
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .suggestions(word, neighbours);
-        if max > 0 && list.len() > max {
-            list.truncate(max);
-        }
-        list
-    }
-
-    fn add_word(&self, _word: &str, _tier: SeamsSpellWordTier) -> bool {
-        false
-    }
-
-    fn active_language(&self) -> Option<String> {
-        self.checker
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .active_language()
-            .map(ToOwned::to_owned)
-    }
-}
-
 pub(super) struct SpellingPort<'a, 'b> {
     pub(super) cx: AppCell<'a, 'b>,
 }
@@ -406,15 +324,19 @@ impl SpellingHost for SpellingPort<'_, '_> {
             let mut checker = CoreSpellChecker::new(folders, Some(hunspell_spelling_loader()));
             checker.set_project_words(project_words);
             checker.set_plugin_dictionaries(plugin_dicts);
-            if checker.initialize(requested) != SpellStatus::Ready {
+            let shared = SharedSpellChecker::new(checker, Arc::new(TaskPool::new(1)));
+            if shared.with_lock(|checker| checker.initialize(requested)) != SpellStatus::Ready {
                 return Err(SpellingHostError::UnknownLanguage {
                     requested: requested.to_owned(),
                     available,
                 });
             }
-            return Ok(Arc::new(ScopedSpellChecker {
-                checker: Mutex::new(checker),
-            }));
+            return Ok(Arc::new(SpellingServiceAdapter::new(
+                shared,
+                legacy_spelling_text(),
+                true,
+                Arc::new(Mutex::new(true)),
+            )));
         }
         if !ready {
             return Err(SpellingHostError::Unavailable(
@@ -567,30 +489,12 @@ fn scan_project_motion_files(
             scan_project_motion_files(root, &path, kept, depth + 1, out);
             continue;
         }
-        if !meta.file_type().is_file()
-            || !is_motion_file_extension(&path)
-            || meta.len() > MAX_MOTION_FILE_BYTES as u64
-        {
+        if !meta.file_type().is_file() || !is_motion_file_extension(&path) {
             continue;
         }
-        let Ok(file) = File::open(&path) else {
+        let Ok(bytes) = read_regular_file_bounded(&path, MAX_MOTION_FILE_BYTES) else {
             continue;
         };
-        let Ok(opened_meta) = file.metadata() else {
-            continue;
-        };
-        if !opened_meta.file_type().is_file() || opened_meta.len() > MAX_MOTION_FILE_BYTES as u64 {
-            continue;
-        }
-        let mut bytes = Vec::new();
-        if file
-            .take(MAX_MOTION_FILE_BYTES as u64 + 1)
-            .read_to_end(&mut bytes)
-            .is_err()
-            || bytes.len() > MAX_MOTION_FILE_BYTES
-        {
-            continue;
-        }
         let kind = if let Some(pin) = hikari_visual_tools::parse_power_pin(&bytes) {
             MotionTrackKind::PowerPin(pin)
         } else if let Some(track) = hikari_motion_data::parse(&bytes) {
@@ -891,29 +795,6 @@ fn setting_type_name(ty: SettingType) -> &'static str {
     }
 }
 
-fn setting_value_to_json(val: &SettingValue) -> Value {
-    match val {
-        SettingValue::Bool(b) => Value::Bool(*b),
-        SettingValue::Int(i) => Value::from(*i),
-        SettingValue::Text(s) => Value::String(s.clone()),
-        SettingValue::List(list) => Value::Array(list.iter().cloned().map(Value::String).collect()),
-    }
-}
-
-fn json_to_setting_value(ty: SettingType, val: &Value) -> Option<SettingValue> {
-    match ty {
-        SettingType::Bool => val.as_bool().map(SettingValue::Bool),
-        SettingType::Int => val.as_i64().map(SettingValue::Int),
-        SettingType::String => val.as_str().map(|s| SettingValue::Text(s.to_owned())),
-        SettingType::StringList => val.as_array().and_then(|arr| {
-            arr.iter()
-                .map(|v| v.as_str().map(str::to_owned))
-                .collect::<Option<Vec<_>>>()
-                .map(SettingValue::List)
-        }),
-    }
-}
-
 #[derive(Clone, Copy)]
 pub(super) struct AppCell<'a, 'b>(&'a RefCell<&'b mut App>);
 
@@ -1040,8 +921,8 @@ impl SettingsPort<'_, '_> {
                         SettingInfo {
                             key: def.id.to_owned(),
                             title,
-                            value: setting_value_to_json(&hub.value(def, WindowId::YOURS)),
-                            default_value: setting_value_to_json(&def.default.to_value()),
+                            value: hub.value(def, WindowId::YOURS).to_json(),
+                            default_value: def.default.to_value().to_json(),
                             setting_type: setting_type_name(def.setting_type).to_owned(),
                             scope: def.scope.name().to_owned(),
                             source: APP_SETTINGS.to_owned(),
@@ -1068,7 +949,7 @@ impl SettingsHost for SettingsPort<'_, '_> {
     fn set(&mut self, key: &str, value: &Value) -> Result<(), SettingRefusal> {
         let def = offered_setting(key).ok_or(SettingRefusal::Refused)?;
         let value =
-            json_to_setting_value(def.setting_type, value).ok_or(SettingRefusal::Refused)?;
+            SettingValue::from_json(def.setting_type, value).ok_or(SettingRefusal::Refused)?;
         self.cx.update(|cx| {
             let settings = cx
                 .try_global::<SettingsHandle>()

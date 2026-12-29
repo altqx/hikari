@@ -195,14 +195,14 @@ pub fn validate_widget_tree(tree: &WidgetTree) -> Result<(), WidgetError> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::wit::hikari::plugin::ui::{
         CanvasWidget, DrawOp, LabelWidget, ListRow, ListWidget, OptionItem, RectOp, SelectWidget,
         WidgetNode,
     };
 
-    fn node(id: Option<&str>, kind: WidgetKind) -> WidgetNode {
+    pub(crate) fn node(id: Option<&str>, kind: WidgetKind) -> WidgetNode {
         WidgetNode {
             id: id.map(str::to_owned),
             name: None,

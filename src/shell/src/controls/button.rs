@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, Div, ElementId, FocusHandle, FontWeight, IntoElement,
-    KeyDownEvent, KeyboardButton, KeyboardClickEvent, MouseButton, Pixels, RenderOnce,
+    AnyElement, App, Bounds, ClickEvent, Div, ElementId, Entity, FocusHandle, FontWeight,
+    IntoElement, KeyDownEvent, KeyboardButton, KeyboardClickEvent, MouseButton, Pixels, RenderOnce,
     SharedString, Stateful, Window, canvas, div, prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
@@ -241,6 +241,16 @@ impl Button {
         self.on_click = Some(Rc::new(handler));
         self
     }
+}
+
+pub fn push_button(
+    id: impl Into<ElementId>,
+    text: SharedString,
+    primary: bool,
+    enabled: bool,
+) -> Button {
+    let button = Button::new(id, text).disabled(!enabled);
+    if primary { button.primary() } else { button }
 }
 
 struct ButtonLook {
@@ -533,15 +543,9 @@ impl RenderOnce for Button {
         if let Some(role) = &self.icon {
             let (icon_ink, icon_accent) =
                 button_icon_colours(self.kind, self.disabled, ink, &colours, self.icon_colours);
-            face = match self.icon_colours.filter(|_| !self.disabled) {
-                Some(_) => face.child(tinted_icon(role, ICON, icon_ink, icon_accent, window, cx)),
-                None => face.children(IconBridge::try_global(cx).and_then(|bridge| {
-                    let rtl = program_direction(cx).is_rtl();
-                    bridge
-                        .icon_element(role, px(ICON), icon_ink, icon_accent, rtl, window)
-                        .map(IntoElement::into_any_element)
-                })),
-            };
+            face = face.children(IconBridge::try_global(cx).and_then(|bridge| {
+                bridge.icon_element(role, px(ICON), icon_ink, icon_accent, dir.is_rtl(), window)
+            }));
         }
         face = if self.opens_list {
             face.gap(px(4.0))
@@ -638,17 +642,7 @@ impl RenderOnce for Button {
             button = button.track_focus(&focus);
         }
         if let Some(handler) = self.on_click {
-            let on_space = Rc::clone(&handler);
-            button = space_activates(
-                button,
-                space,
-                Rc::new(move |window, cx| on_space(&keyboard_click(), window, cx)),
-            )
-            .on_click(move |event, window, cx| {
-                if !is_space_click(event) {
-                    handler(event, window, cx);
-                }
-            });
+            button = activates(button, space, handler);
         }
         with_tooltip(button, self.tooltip)
     }
@@ -782,26 +776,23 @@ pub fn drawn_button_with_focus(
     let outlined = tab_focused(focus, window, cx);
     note_push_button(focus, window, cx);
     let space = space_held(&id, window, cx);
-    let on_click = Rc::new(on_click);
-    let on_space = Rc::clone(&on_click);
     let button = div().id(id).track_focus(focus).a11y_button(name.into());
-    let button = space_activates(
-        button,
-        space,
-        Rc::new(move |window, cx| on_space(&keyboard_click(), window, cx)),
-    )
-    .on_click(move |event, window, cx| {
-        if !is_space_click(event) {
-            on_click(event, window, cx);
-        }
-    });
-    (button, outlined)
+    (activates(button, space, Rc::new(on_click)), outlined)
 }
 
-fn keyboard_click() -> ClickEvent {
-    ClickEvent::Keyboard(KeyboardClickEvent {
-        button: KeyboardButton::Space,
-        bounds: Bounds::default(),
+fn activates(element: Stateful<Div>, held: Entity<bool>, handler: ClickHandler) -> Stateful<Div> {
+    let on_space = Rc::clone(&handler);
+    let space_release = move |window: &mut Window, cx: &mut App| {
+        let click = ClickEvent::Keyboard(KeyboardClickEvent {
+            button: KeyboardButton::Space,
+            bounds: Bounds::default(),
+        });
+        on_space(&click, window, cx);
+    };
+    space_activates(element, held, Rc::new(space_release)).on_click(move |event, window, cx| {
+        if !is_space_click(event) {
+            handler(event, window, cx);
+        }
     })
 }
 
@@ -1023,17 +1014,7 @@ impl RenderOnce for ToolButton {
         if !self.disabled
             && let Some(handler) = self.on_click
         {
-            let on_space = Rc::clone(&handler);
-            button = space_activates(
-                button,
-                space,
-                Rc::new(move |window, cx| on_space(&keyboard_click(), window, cx)),
-            )
-            .on_click(move |event, window, cx| {
-                if !is_space_click(event) {
-                    handler(event, window, cx);
-                }
-            });
+            button = activates(button, space, handler);
         }
         with_tooltip(button, self.tip.or(Some(self.label)))
     }
@@ -1099,17 +1080,7 @@ impl RenderOnce for LinkButton {
         }
         link = link.child(self.label);
         if let Some(handler) = self.on_click {
-            let on_space = Rc::clone(&handler);
-            link = space_activates(
-                link,
-                space,
-                Rc::new(move |window, cx| on_space(&keyboard_click(), window, cx)),
-            )
-            .on_click(move |event, window, cx| {
-                if !is_space_click(event) {
-                    handler(event, window, cx);
-                }
-            });
+            link = activates(link, space, handler);
         }
         link
     }

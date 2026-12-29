@@ -296,13 +296,8 @@ impl EditorPanel {
             )
             .flex_grow(1.0)
             .min_w(px(minimum))
-            .map(|el| {
-                if self.layout_dir.is_rtl() {
-                    el.pl(px(COMBO_RIGHT_PADDING)).pr(px(STYLE_INSET))
-                } else {
-                    el.pl(px(STYLE_INSET)).pr(px(COMBO_RIGHT_PADDING))
-                }
-            })
+            .ps_for(self.layout_dir, px(STYLE_INSET))
+            .pe_for(self.layout_dir, px(COMBO_RIGHT_PADDING))
             .flex()
             .items_center()
             .type_role(TypeRole::SMALL, cx)
@@ -316,13 +311,7 @@ impl EditorPanel {
             .child(
                 div()
                     .absolute()
-                    .map(|el| {
-                        if self.layout_dir.is_rtl() {
-                            el.left(px(8.0))
-                        } else {
-                            el.right(px(8.0))
-                        }
-                    })
+                    .end_for(self.layout_dir, px(8.0))
                     .top(px(0.0))
                     .bottom(px(0.0))
                     .flex()
@@ -386,13 +375,8 @@ impl EditorPanel {
             .flex_grow(1.0)
             .h(px(self.inspector_heights.value_box))
             .min_w(px(VALUE_BOX_MINIMUM))
-            .map(|el| {
-                if self.layout_dir.is_rtl() {
-                    el.pl(px(COMBO_RIGHT_PADDING)).pr(px(EDITABLE_INSET))
-                } else {
-                    el.pl(px(EDITABLE_INSET)).pr(px(COMBO_RIGHT_PADDING))
-                }
-            })
+            .ps_for(self.layout_dir, px(EDITABLE_INSET))
+            .pe_for(self.layout_dir, px(COMBO_RIGHT_PADDING))
             .ui_font(cx)
             .text_color(colour_to_rgba(if enabled {
                 roles.text()
@@ -405,13 +389,7 @@ impl EditorPanel {
                 div()
                     .id(SharedString::from(format!("{}Chevron", field.name())))
                     .absolute()
-                    .map(|el| {
-                        if self.layout_dir.is_rtl() {
-                            el.left(px(0.0))
-                        } else {
-                            el.right(px(0.0))
-                        }
-                    })
+                    .end_for(self.layout_dir, px(0.0))
                     .top(px(0.0))
                     .bottom(px(0.0))
                     .w(px(COMBO_RIGHT_PADDING))

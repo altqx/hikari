@@ -9,7 +9,7 @@ use gpui::{
     Window, accesskit, canvas, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::{InputEvent, InputState};
-use hikari_a11y::AnnouncementHostHandle;
+use hikari_a11y::announce_polite;
 use hikari_ai::agent_controller::AgentController;
 use hikari_shell::controls::{Button, ButtonKind, TextField, ToolButton, theme_icon, tinted_icon};
 use hikari_shell::{active_theme, colour_to_rgba, panel_padding_px, program_direction};
@@ -25,7 +25,7 @@ use super::items::{
     count, install_trust_of, s, setting_label_of, wrap_label,
 };
 use super::threads::chip;
-use super::timeline::{card, link_button, money_text, str_of, token_text};
+use super::timeline::{card, link_button, money_text, token_text};
 use crate::direction::{flow_row, padded};
 use crate::widgets::ScrollBox;
 use crate::{tr_cx, tr_fmt_cx};
@@ -43,8 +43,8 @@ pub struct PendingActionEntry {
 }
 
 pub fn is_pending_action_item(item: &Value) -> bool {
-    let kind = str_of(item, "kind");
-    let status = str_of(item, "status");
+    let kind = s(item, "kind");
+    let status = s(item, "status");
     match kind {
         "proposal" => matches!(status, "open" | "stale"),
         "ask" | "script" | "install" | "estimate" => status == "open",
@@ -60,8 +60,8 @@ pub fn collect_pending_actions(items: &[Value]) -> Vec<PendingActionEntry> {
         .map(|(item_index, item)| PendingActionEntry {
             item_index,
             ask_id: ask_id(item),
-            kind: str_of(item, "kind").to_owned(),
-            status: str_of(item, "status").to_owned(),
+            kind: s(item, "kind").to_owned(),
+            status: s(item, "status").to_owned(),
             from_child: item
                 .get("fromChild")
                 .and_then(Value::as_str)
@@ -292,13 +292,9 @@ impl ActionDockView {
             self.replying = None;
         }
 
-        if self.pending.len() > prev_len
-            && let Some(host) = cx
-                .try_global::<AnnouncementHostHandle>()
-                .map(|h| h.0.clone())
-        {
+        if self.pending.len() > prev_len {
             let text = tr_fmt_cx(cx, "agent-pending-action-count", &count(self.pending.len()));
-            host.update(cx, |host, cx| host.announce_polite(text.to_string(), cx));
+            announce_polite(text, cx);
         }
 
         self.measured_height.set(None);

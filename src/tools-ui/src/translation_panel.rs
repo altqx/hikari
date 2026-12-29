@@ -13,7 +13,8 @@ use hikari_settings::{SettingValue, WindowId};
 use hikari_shell::{
     CommandAvailability, CommandRegistry, DocumentSessionEntity, I18nEntity, InlineAiHandle,
     KeymapChanged, KeymapHandle, LocaleChanged, PanelDescriptor, PanelRegistration, SettingsHandle,
-    WorkspaceHandle, active_theme, colour_to_rgba, document_settings_window,
+    WorkspaceHandle, active_document_id, active_session_entity, active_theme, colour_to_rgba,
+    document_settings_window,
 };
 use hikari_subtitle::SubtitleFormat;
 use hikari_theme::ThemeMetrics;
@@ -26,23 +27,14 @@ pub const ORIGINAL_PANEL_NAME: &str = "Original";
 pub const TRANSLATION_MODE_COMMAND_ID: &str = "GLOBAL_TRANSLATION_MODE";
 const MOVE_TAGS_SETTING: &str = "translation.autoMoveTagsFromOriginal";
 
-fn active_session(cx: &App) -> Option<Entity<DocumentSessionEntity>> {
-    cx.try_global::<WorkspaceHandle>()?
-        .0
-        .read(cx)
-        .active_session_entity()
-}
-
 pub fn translation_mode_on(cx: &App) -> bool {
-    active_session(cx).is_some_and(|s| s.read(cx).document().script_info(b"TLMode") == Some(b"Yes"))
+    active_session_entity(cx)
+        .is_some_and(|s| s.read(cx).document().script_info(b"TLMode") == Some(b"Yes"))
 }
 
 /// Translation mode needs a saved ASS file, as in Qt's `translatorModeAvailable`.
 pub fn translation_mode_available(cx: &App) -> bool {
-    let active = cx
-        .try_global::<WorkspaceHandle>()
-        .and_then(|ws| ws.0.read(cx).active_document());
-    active.is_some_and(|document| translation_mode_available_for(document, cx))
+    active_document_id(cx).is_some_and(|document| translation_mode_available_for(document, cx))
 }
 
 /// [`translation_mode_available`] for `id` instead of the active document.
@@ -81,7 +73,7 @@ pub fn turn_on_translation_mode(cx: &mut App) -> bool {
     if !translation_mode_available(cx) {
         return false;
     }
-    let Some(session) = active_session(cx) else {
+    let Some(session) = active_session_entity(cx) else {
         return false;
     };
     let done = session.update(cx, |doc, cx| {
@@ -94,7 +86,7 @@ pub fn turn_on_translation_mode(cx: &mut App) -> bool {
 }
 
 pub fn turn_off_translation_mode_now(cx: &mut App) -> bool {
-    active_session(cx).is_some_and(|session| turn_off(&session, cx))
+    active_session_entity(cx).is_some_and(|session| turn_off(&session, cx))
 }
 
 pub fn turn_off_translation_mode_of(document: DocumentId, cx: &mut App) -> bool {
@@ -109,7 +101,7 @@ fn turn_off(session: &Entity<DocumentSessionEntity>, cx: &mut App) -> bool {
         doc.commit_pending_edits(cx);
         doc.update_session(cx, |s| turn_off_translation_mode(s).is_ok())
     });
-    if done && active_session(cx).as_ref() == Some(session) {
+    if done && active_session_entity(cx).as_ref() == Some(session) {
         translation_mode_changed(TranslationModeChange::TurnedOff, cx);
     }
     done
@@ -119,7 +111,7 @@ fn turn_off(session: &Entity<DocumentSessionEntity>, cx: &mut App) -> bool {
 /// which needs the dialog host for the turn-off confirmation.
 pub fn register_translation_mode_state(reg: &mut CommandRegistry) {
     reg.set_availability(TRANSLATION_MODE_COMMAND_ID, |cx| {
-        if active_session(cx).is_some()
+        if active_session_entity(cx).is_some()
             && (translation_mode_on(cx) || translation_mode_available(cx))
         {
             CommandAvailability::Enabled
@@ -131,10 +123,7 @@ pub fn register_translation_mode_state(reg: &mut CommandRegistry) {
 }
 
 pub(crate) fn move_tags_on(cx: &App) -> bool {
-    let window = cx
-        .try_global::<WorkspaceHandle>()
-        .and_then(|ws| ws.0.read(cx).active_document())
-        .map_or(WindowId(0), |id| document_settings_window(id, cx));
+    let window = active_document_id(cx).map_or(WindowId(0), |id| document_settings_window(id, cx));
     cx.try_global::<SettingsHandle>()
         .is_some_and(|h| h.0.read(cx).boolean(MOVE_TAGS_SETTING, window))
 }
@@ -149,7 +138,7 @@ pub(crate) fn set_move_tags(on: bool, cx: &mut App) {
 
 /// The active line's Original text and its Unconfirmed mark.
 pub(crate) fn active_original(cx: &App) -> Option<(String, bool)> {
-    let session = active_session(cx)?;
+    let session = active_session_entity(cx)?;
     let session = session.read(cx);
     let active = session.selection().active?;
     let line = session.document().line(active)?;
@@ -205,7 +194,7 @@ impl OriginalTextPanelView {
     }
 
     fn watch_session(&mut self, cx: &mut Context<Self>) {
-        let session = active_session(cx);
+        let session = active_session_entity(cx);
         let watched = self.session_sub.as_ref().map(|(id, _)| *id);
         if session.as_ref().map(Entity::entity_id) != watched {
             self.session_sub = session.map(|entity| {

@@ -12,6 +12,8 @@ layer = "L0"
 
 [dependencies]
 getrandom.workspace = true
+hikari-api = { path = "../api" }
+hikari-base64.workspace = true
 hikari-net-sys = { path = "../net-sys" }
 hikari-plugin-protocol.workspace = true
 hikari-plugin-runtime = { path = "../plugin-runtime" }

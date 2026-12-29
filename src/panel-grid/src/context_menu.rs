@@ -2,6 +2,7 @@ use hikari_hss::{EffectKind, HssBlock};
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_shell::{
     GRID_AI_QUICK_ACTIONS, GRID_AI_SUBMENU, LiteralMenuItem, MenuItem, TOGGLE_GENERATED_IN_PICTURE,
+    change_case_submenu, line_breaks_submenu,
 };
 use hikari_subtitle::LineId;
 
@@ -160,7 +161,7 @@ pub struct GridMenuToggles {
     pub can_paste_effect: bool,
 }
 
-fn counted(i18n: &I18n, id: &str, count: usize) -> String {
+pub(crate) fn counted(i18n: &I18n, id: &str, count: usize) -> String {
     let mut args = FluentArgs::new();
     args.set("count", count);
     i18n.format(id, &args)
@@ -330,37 +331,8 @@ pub fn grid_row_menu(i18n: &I18n, selected: usize, toggles: GridMenuToggles) -> 
     items.extend(convert_folds);
     items.extend([
         M::Separator,
-        M::submenu(
-            "text-line-breaks",
-            "text-line-breaks",
-            vec![
-                M::command(
-                    "GLOBAL_TEXT_INSERT_BALANCED_BREAK",
-                    "hotkeys-insert-balanced-break",
-                ),
-                M::command("GLOBAL_TEXT_MOVE_BREAK_LEFT", "hotkeys-move-break-left"),
-                M::command("GLOBAL_TEXT_MOVE_BREAK_RIGHT", "hotkeys-move-break-right"),
-                M::command("GLOBAL_TEXT_REMOVE_BREAKS", "hotkeys-remove-breaks"),
-                M::Separator,
-                M::command(
-                    "GLOBAL_TEXT_WRAP_AT_BREAKS_ONLY",
-                    "hotkeys-wrap-only-at-n-q2",
-                ),
-            ],
-        ),
-        M::submenu(
-            "text-change-case",
-            "text-change-case",
-            vec![
-                M::command("GLOBAL_TEXT_LOWERCASE", "text-lowercase"),
-                M::command("GLOBAL_TEXT_UPPERCASE", "text-uppercase"),
-                M::command("GLOBAL_TEXT_TITLE_CASE", "text-title-case"),
-                M::command("GLOBAL_TEXT_SENTENCE_CASE", "text-sentence-case"),
-                M::Separator,
-                M::command("GLOBAL_TEXT_FULL_WIDTH", "text-full-width"),
-                M::command("GLOBAL_TEXT_HALF_WIDTH", "text-half-width"),
-            ],
-        ),
+        line_breaks_submenu(),
+        change_case_submenu(),
         M::command(
             "GLOBAL_SWAP_DIALOGUE_ALTERNATIVES",
             "hotkeys-swap-dialogue-alternatives",

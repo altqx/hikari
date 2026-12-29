@@ -1,22 +1,21 @@
 use std::fmt::Write;
 
 use hikari_document::SubtitleDocument;
-use hikari_seams::TextMeasurePort;
+use hikari_seams::{LegacyTimebase, TextMeasurePort};
 use hikari_subtitle::{Line, LineId};
 
 pub use crate::format::{atof_str as atof, atoi_str as atoi, parse_c_double as to_double};
 use crate::script::{
-    ScriptState, TextSize, additional_position, end_ms, line_style as script_line_style, start_ms,
-    text_size as script_text_size, zeroit,
+    PosMoveMatch, additional_position, alignment_of, end_ms, find_pos_move, move_times, start_ms,
+    zeroit,
 };
-pub use crate::script::{default_position, edits_translation, line_text};
+pub use crate::script::{
+    default_position, draw_arrow, draw_rect, edits_translation, line_text, text_size,
+};
 use crate::script_resolution::script_resolution;
 use crate::style::{StyleValues, decode_colour, decode_styles};
-use crate::timebase::LegacyTimebase;
-use crate::tools::{
-    Overlay, OverlayPolygon, Pointer, PointerButton, PointerKind, ToolNotice, VisualHost,
-    translation_mode,
-};
+use crate::tools::{Pointer, PointerButton, PointerKind, ToolNotice, VisualHost, translation_mode};
+use crate::vector::{VectorPoint, parse_vector_points, serialize_vector_points};
 use crate::view::PointF;
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -397,6 +396,13 @@ pub struct FindData {
     pub in_bracket: bool,
 }
 
+impl FindData {
+    pub(crate) fn replace(&self, replacement: &str, text: &mut String) -> i32 {
+        let in_bracket = self.in_bracket && !text.is_empty();
+        change_text_u16(text, replacement, in_bracket, self.x, self.y)
+    }
+}
+
 /// Port of legacy `transform::TagFind` using UTF-16 code unit coordinates for caret parity.
 #[derive(Clone, Debug, Default)]
 pub struct TagFind {
@@ -702,29 +708,7 @@ impl TagFind {
     }
 
     pub fn replace(&self, replacement: &str, text: &mut String) -> i32 {
-        let u16_len = text.encode_utf16().count() as isize;
-        let x = self.result.x.clamp(0, u16_len) as usize;
-        let y = self.result.y;
-        if text.is_empty() {
-            text.push('{');
-            text.push_str(replacement);
-            text.push('}');
-            return 1;
-        }
-        let byte_x = utf16_to_byte_index(text, x);
-        if !self.result.in_bracket {
-            let wrapped = format!("{{{replacement}}}");
-            text.insert_str(byte_x, &wrapped);
-            return 1;
-        }
-        if (x as isize) < y {
-            let end_u16 = (y + 1) as usize;
-            let byte_end = utf16_to_byte_index(text, end_u16);
-            text.replace_range(byte_x..byte_end, replacement);
-        } else {
-            text.insert_str(byte_x, replacement);
-        }
-        0
+        self.result.replace(replacement, text)
     }
 
     pub fn get_double(&self) -> Option<f64> {
@@ -843,20 +827,6 @@ impl<'a> Context<'a> {
             editor_is_translation,
         }
     }
-
-    pub fn as_script_state(&self) -> ScriptState<'_> {
-        ScriptState {
-            document: self.document,
-            styles: self.styles.clone(),
-            width: self.width,
-            height: self.height,
-            time_ms: self.time_ms,
-            timebase: self.timebase.clone(),
-            measure: self.measure,
-            ignore_filtered: self.ignore_filtered,
-            active: self.active.clone(),
-        }
-    }
 }
 
 pub fn default_style() -> StyleValues {
@@ -898,53 +868,7 @@ pub fn style_number(value: &[u8]) -> f64 {
     to_double(&s).unwrap_or_else(|| f64::from(atoi(&s)))
 }
 
-fn find_pos_move(text: &str) -> Option<(usize, usize, bool, &str)> {
-    let bytes = text.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'\\' {
-            let (is_move, open) = if bytes[i + 1..].starts_with(b"pos(") {
-                (false, i + 5)
-            } else if bytes[i + 1..].starts_with(b"move(") {
-                (true, i + 6)
-            } else {
-                i += 1;
-                continue;
-            };
-            if let Some(rel) = bytes[open..].iter().position(|&b| b == b')')
-                && rel > 0
-            {
-                let close = open + rel;
-                return Some((i, close + 1 - i, is_move, &text[open..close]));
-            }
-        }
-        i += 1;
-    }
-    None
-}
-
-fn find_an(text: &str) -> Option<&str> {
-    let bytes = text.as_bytes();
-    let mut i = 0;
-    while i + 3 < bytes.len() {
-        if bytes[i] == b'\\'
-            && bytes[i + 1] == b'a'
-            && bytes[i + 2] == b'n'
-            && bytes[i + 3].is_ascii_digit()
-        {
-            let start = i + 3;
-            let mut end = start + 1;
-            while end < bytes.len() && bytes[end].is_ascii_digit() {
-                end += 1;
-            }
-            return Some(&text[start..end]);
-        }
-        i += 1;
-    }
-    None
-}
-
-fn tokens_legacy(text: &str, delim: char, strtok: bool) -> Vec<&str> {
+pub(crate) fn tokens_legacy(text: &str, delim: char, strtok: bool) -> Vec<&str> {
     let mut out = Vec::new();
     let mut start = 0usize;
     while start <= text.len() {
@@ -969,22 +893,6 @@ fn tokens_legacy(text: &str, delim: char, strtok: bool) -> Vec<&str> {
     out
 }
 
-pub fn move_times(ctx: &Context<'_>) -> (i32, i32) {
-    let Some(active) = &ctx.active else {
-        return (0, 0);
-    };
-    let tb = &ctx.timebase;
-    let start_time = zeroit(start_ms(active));
-    let end_time = zeroit(end_ms(active));
-    let msstart = tb.ms_at(tb.frame_at(start_time));
-    let msend = tb.ms_at(tb.frame_at(end_time) - 1);
-    let diff = end_time - start_time;
-    (
-        (msstart - start_time).abs(),
-        diff - (end_time - msend).abs(),
-    )
-}
-
 pub fn posn_scale(
     ctx: &Context<'_>,
     find: &mut TagFind,
@@ -1000,11 +908,11 @@ pub fn posn_scale(
     let txt = &ctx.editor_text;
     let current_style = line_style(ctx, &line.style);
     let mut foundpos = false;
-    if let Some((_, _, _, args)) = find_pos_move(txt)
+    if let Some(found) = find_pos_move(txt)
         && let Some(t) = tbl.as_deref_mut()
     {
         let mut ipos = 0usize;
-        for token in tokens_legacy(args, ',', false) {
+        for token in tokens_legacy(found.args, ',', false) {
             if ipos >= 6 {
                 break;
             }
@@ -1026,7 +934,7 @@ pub fn posn_scale(
         && t[6] < 4.0
     {
         let start_time = zeroit(start_ms(line));
-        let (start, end) = move_times(ctx);
+        let (start, end) = move_times(ctx, line);
         t[4] = f64::from(start_time + start);
         t[5] = f64::from(start_time + end);
     }
@@ -1047,9 +955,7 @@ pub fn posn_scale(
         sc.x = (fscx / 100.0) as f32;
         sc.y = (fscy / 100.0) as f32;
     }
-    let tmpan = find_an(txt)
-        .map(atoi)
-        .unwrap_or_else(|| atoi(&String::from_utf8_lossy(&current_style.alignment)));
+    let tmpan = alignment_of(&current_style, txt);
     if let Some(out_an) = an {
         *out_an = tmpan;
     }
@@ -1097,7 +1003,10 @@ pub fn line_position(
     let mut out = LinePosition::default();
     let current_style = line_style(ctx, &line.style);
     let txt = line_text(ctx.document, line);
-    if let Some((start, len, _, args)) = find_pos_move(&txt) {
+    if let Some(PosMoveMatch {
+        start, len, args, ..
+    }) = find_pos_move(&txt)
+    {
         let (first, rest) = match args.find(',') {
             Some(c) => (&args[..c], &args[c + 1..]),
             None => (args, ""),
@@ -1123,101 +1032,15 @@ pub fn line_position(
         out.text_y = 0;
         out.put_in_bracket = true;
     }
-    let an = find_an(&txt)
-        .map(atoi)
-        .unwrap_or_else(|| atoi(&String::from_utf8_lossy(&current_style.alignment)));
+    let an = alignment_of(&current_style, &txt);
     out.pos = default_position(line, &current_style, an, ctx.width, ctx.height);
-    let state = ctx.as_script_state();
-    let additional = additional_position(&state, line, log);
-    out.pos.y += additional.y;
+    out.pos.y += additional_position(ctx, line, log).y;
     out
-}
-
-pub fn text_size(
-    ctx: &Context<'_>,
-    line: &Line,
-    style: Option<&StyleValues>,
-    keep_extra_lead: bool,
-    log: &mut dyn FnMut(ToolNotice),
-) -> TextSize {
-    let state = ctx.as_script_state();
-    let fallback = style.cloned().unwrap_or_else(|| {
-        let style_name = ctx
-            .active
-            .as_ref()
-            .map_or(line.style.as_slice(), |a| a.style.as_slice());
-        script_line_style(&state, style_name)
-    });
-    script_text_size(&state, line, Some(&fallback), keep_extra_lead, log)
 }
 
 pub const CLIP_POINT_FORMAT: &str = "6.2f";
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct ClipPoint {
-    pub x: f32,
-    pub y: f32,
-    pub kind: &'static str,
-    pub start: bool,
-}
-
-pub fn vector_points(vector: &str) -> Vec<ClipPoint> {
-    let mut points = Vec::new();
-    let mut tmpx = 0.0_f64;
-    let mut gotx = false;
-    let mut start = false;
-    let mut points_after_start = 1;
-    let mut kind: &'static str = "m";
-    for mut token in tokens_legacy(vector, ' ', true) {
-        if token == "p" {
-            token = "s";
-        }
-        if matches!(token, "m" | "l" | "b" | "s") {
-            kind = match token {
-                "m" => "m",
-                "l" => "l",
-                "b" => "b",
-                _ => "s",
-            };
-            start = true;
-            points_after_start = 1;
-        } else if token == "c" {
-            start = true;
-            continue;
-        } else if gotx {
-            let Some(tmpy) = to_double(token) else {
-                gotx = false;
-                continue;
-            };
-            points.push(ClipPoint {
-                x: tmpx as f32,
-                y: tmpy as f32,
-                kind,
-                start,
-            });
-            gotx = false;
-            if kind == "l"
-                || (kind == "m" && points_after_start == 1)
-                || (kind == "b" && points_after_start == 3)
-            {
-                if kind == "m" {
-                    kind = "l";
-                }
-                start = true;
-                points_after_start = 0;
-            } else {
-                start = false;
-            }
-            points_after_start += 1;
-        } else if let Some(vx) = to_double(token) {
-            tmpx = vx;
-            gotx = true;
-        }
-    }
-    points
-}
-
-fn rectangle_points(clip: &str, points: &mut Vec<ClipPoint>) -> bool {
+fn rectangle_points(clip: &str, points: &mut Vec<VectorPoint>) -> bool {
     let mut xy = [0.0_f32; 4];
     let mut counter = 0usize;
     let mut is_bad = false;
@@ -1234,34 +1057,29 @@ fn rectangle_points(clip: &str, points: &mut Vec<ClipPoint>) -> bool {
     if is_bad {
         return false;
     }
-    points.push(ClipPoint {
-        x: xy[0],
-        y: xy[1],
-        kind: "m",
-        start: true,
-    });
-    points.push(ClipPoint {
-        x: xy[2],
-        y: xy[1],
-        kind: "l",
-        start: true,
-    });
-    points.push(ClipPoint {
-        x: xy[2],
-        y: xy[3],
-        kind: "l",
-        start: true,
-    });
-    points.push(ClipPoint {
-        x: xy[0],
-        y: xy[3],
-        kind: "l",
-        start: true,
-    });
+    points.extend(rectangle_outline(
+        PointF::new(xy[0], xy[1]),
+        PointF::new(xy[2], xy[3]),
+    ));
     true
 }
 
-fn clip_points(clip: &str, vector_scale: &mut i32) -> Vec<ClipPoint> {
+pub(crate) fn rectangle_outline(from: PointF, to: PointF) -> [VectorPoint; 4] {
+    [
+        (from.x, from.y, 'm'),
+        (to.x, from.y, 'l'),
+        (to.x, to.y, 'l'),
+        (from.x, to.y, 'l'),
+    ]
+    .map(|(x, y, kind)| VectorPoint {
+        x,
+        y,
+        kind,
+        ..VectorPoint::default()
+    })
+}
+
+fn clip_points(clip: &str, vector_scale: &mut i32) -> Vec<VectorPoint> {
     let mut points = Vec::new();
     let clip_freq = clip.bytes().filter(|&b| b == b',').count();
     if clip_freq >= 3 {
@@ -1281,7 +1099,18 @@ fn clip_points(clip: &str, vector_scale: &mut i32) -> Vec<ClipPoint> {
     } else {
         clip
     };
-    vector_points(body)
+    parse_vector_points(body)
+}
+
+fn read_clip(find: &mut TagFind, text: &str) -> Option<(String, i32, Vec<VectorPoint>)> {
+    if !find.find_tag(TagPattern::ClipClosed, text, 1) {
+        return None;
+    }
+    let found = find.get_text_result()?;
+    let (prefix, clip) = found.split_once('(').unwrap_or((found, ""));
+    let mut vector_scale = 1;
+    let points = clip_points(clip, &mut vector_scale);
+    Some((format!("\\{prefix}("), vector_scale, points))
 }
 
 fn write_clip(
@@ -1289,63 +1118,24 @@ fn write_clip(
     text: &mut String,
     mut newclip: String,
     vector_scale: i32,
-    points: &[ClipPoint],
-    mut mv: impl FnMut(&ClipPoint) -> (f32, f32),
+    points: &[VectorPoint],
+    mut mv: impl FnMut(&VectorPoint) -> (f32, f32),
     format: &str,
 ) {
-    let psize = points.len();
-    if psize == 0 {
+    if points.is_empty() {
         return;
     }
-    let mut lasttype = "";
-    let mut count_b = 0;
-    let mut spline = false;
     if vector_scale > 1 {
         let _ = write!(newclip, "{vector_scale},");
     }
-    for (i, pos) in points.iter().enumerate() {
-        let (x, y) = mv(pos);
-        if count_b != 0 && !pos.start {
-            newclip.push_str(&getfloat(x, format));
-            newclip.push(' ');
-            newclip.push_str(&getfloat(y, format));
-            newclip.push(' ');
-            count_b += 1;
-        } else {
-            if spline {
-                newclip.push_str("c ");
-                spline = false;
-            }
-            if lasttype != pos.kind || pos.kind == "m" {
-                newclip.push_str(pos.kind);
-                newclip.push(' ');
-                lasttype = pos.kind;
-            }
-            newclip.push_str(&getfloat(x, format));
-            newclip.push(' ');
-            newclip.push_str(&getfloat(y, format));
-            newclip.push(' ');
-            if pos.kind == "b" || pos.kind == "s" {
-                count_b = 1;
-                if pos.kind == "s" {
-                    spline = true;
-                }
-            }
-        }
-        if pos.kind == "m" && psize > 1 && (i >= psize - 1 || points[i + 1].kind == "m") {
-            newclip.push_str("l ");
-            newclip.push_str(&getfloat(x, format));
-            newclip.push(' ');
-            newclip.push_str(&getfloat(y, format));
-            newclip.push(' ');
-        }
-    }
-    if spline {
-        newclip.push_str("c ");
-    }
-    while newclip.ends_with(|c: char| c.is_ascii_whitespace()) {
-        newclip.pop();
-    }
+    let moved: Vec<VectorPoint> = points
+        .iter()
+        .map(|point| {
+            let (x, y) = mv(point);
+            VectorPoint { x, y, ..*point }
+        })
+        .collect();
+    newclip.push_str(&serialize_vector_points(&moved, format, PointF::default()));
     find.replace(&newclip, text);
 }
 
@@ -1415,19 +1205,9 @@ pub fn change_clip_scale(
     scalex: f32,
     scaley: f32,
 ) {
-    if !find.find_tag(TagPattern::ClipClosed, text, 1) {
-        return;
-    }
-    let Some(clip1) = find.get_text_result().map(str::to_owned) else {
+    let Some((newclip, vector_scale, points)) = read_clip(find, text) else {
         return;
     };
-    let (prefix, clip) = match clip1.find('(') {
-        Some(c) => (&clip1[..c], &clip1[c + 1..]),
-        None => (clip1.as_str(), ""),
-    };
-    let newclip = format!("\\{prefix}(");
-    let mut vector_scale = 1;
-    let points = clip_points(clip, &mut vector_scale);
     let units = 2.0_f32.powi(vector_scale - 1);
     let p = PointF::new(pivot.x * units, pivot.y * units);
     write_clip(
@@ -1453,19 +1233,9 @@ pub fn change_clip_rotation_z(
     sinus: f32,
     cosinus: f32,
 ) {
-    if !find.find_tag(TagPattern::ClipClosed, text, 1) {
-        return;
-    }
-    let Some(clip1) = find.get_text_result().map(str::to_owned) else {
+    let Some((newclip, vector_scale, points)) = read_clip(find, text) else {
         return;
     };
-    let (prefix, clip) = match clip1.find('(') {
-        Some(c) => (&clip1[..c], &clip1[c + 1..]),
-        None => (clip1.as_str(), ""),
-    };
-    let newclip = format!("\\{prefix}(");
-    let mut vector_scale = 1;
-    let points = clip_points(clip, &mut vector_scale);
     let units = 2.0_f32.powi(vector_scale - 1);
     let p = PointF::new(pivot.x * units, pivot.y * units);
     write_clip(
@@ -1486,19 +1256,9 @@ pub fn change_clip_rotation_z(
 }
 
 pub fn map_clip(find: &mut TagFind, text: &mut String, mut map: impl FnMut(PointF) -> PointF) {
-    if !find.find_tag(TagPattern::ClipClosed, text, 1) {
-        return;
-    }
-    let Some(clip1) = find.get_text_result().map(str::to_owned) else {
+    let Some((newclip, vector_scale, points)) = read_clip(find, text) else {
         return;
     };
-    let (prefix, clip) = match clip1.find('(') {
-        Some(c) => (&clip1[..c], &clip1[c + 1..]),
-        None => (clip1.as_str(), ""),
-    };
-    let newclip = format!("\\{prefix}(");
-    let mut vector_scale = 1;
-    let points = clip_points(clip, &mut vector_scale);
     let units = 2.0_f32.powi(vector_scale - 1);
     write_clip(
         find,
@@ -1528,35 +1288,6 @@ pub fn move_text(pos: PointF, tbl: &[f64; 7], line_start_ms: i32) -> String {
     )
 }
 
-pub fn draw_arrow(out: &mut Overlay, from: PointF, to: PointF, diff: i32) -> PointF {
-    let pdiff = PointF::new(from.x - to.x, from.y - to.y);
-    let len = (pdiff.x * pdiff.x + pdiff.y * pdiff.y).sqrt();
-    let diff_units = if len == 0.0 {
-        PointF::new(0.0, 0.0)
-    } else {
-        PointF::new(pdiff.x / len, pdiff.y / len)
-    };
-    let u = out.unit;
-    let k = (12 + diff) as f32 * u;
-    let pend = PointF::new(to.x + diff_units.x * k, to.y + diff_units.y * k);
-    let halfbase = PointF::new(-diff_units.y * 5.0 * u, diff_units.x * 5.0 * u);
-    out.polygons.push(OverlayPolygon {
-        points: vec![
-            PointF::new(
-                pend.x - diff_units.x * 12.0 * u,
-                pend.y - diff_units.y * 12.0 * u,
-            ),
-            PointF::new(pend.x + halfbase.x, pend.y + halfbase.y),
-            PointF::new(pend.x - halfbase.x, pend.y - halfbase.y),
-        ],
-        fill: out.handles.fill,
-        border: out.handles.border,
-        more: Vec::new(),
-        above: false,
-    });
-    pend
-}
-
 pub fn line_box(
     ctx: &Context<'_>,
     line: &Line,
@@ -1569,7 +1300,12 @@ pub fn line_box(
     }
     let mut pos = line_position(ctx, line, log).pos;
     let txt = line_text(ctx.document, line);
-    if let Some((_, _, true, args)) = find_pos_move(&txt) {
+    if let Some(PosMoveMatch {
+        is_move: true,
+        args,
+        ..
+    }) = find_pos_move(&txt)
+    {
         let mut v = [0.0_f64; 6];
         let mut n = 0usize;
         for token in tokens_legacy(args, ',', false) {
@@ -1604,9 +1340,7 @@ pub fn line_box(
             );
         }
     }
-    let an = find_an(&txt)
-        .map(atoi)
-        .unwrap_or_else(|| atoi(&String::from_utf8_lossy(&style.alignment)));
+    let an = alignment_of(&style, &txt);
     let mut a = PointF::new(pos.x - ts.border.x / 2.0, pos.y - ts.border.y / 2.0);
     let mut b = PointF::new(
         pos.x + ts.size.x + ts.border.x / 2.0,
@@ -1631,90 +1365,6 @@ pub fn line_box(
     a.y -= dy;
     b.y -= dy;
     Some((a, b))
-}
-
-pub fn draw_rect(out: &mut Overlay, pos: PointF, selected: bool, size: f32) {
-    let s = size * out.unit;
-    out.polygons.push(OverlayPolygon {
-        points: vec![
-            PointF::new(pos.x - s, pos.y - s),
-            PointF::new(pos.x + s, pos.y - s),
-            PointF::new(pos.x + s, pos.y + s),
-            PointF::new(pos.x - s, pos.y + s),
-        ],
-        fill: if selected {
-            out.handles.selected_fill
-        } else {
-            out.handles.fill
-        },
-        border: out.handles.border,
-        more: Vec::new(),
-        above: false,
-    });
-}
-
-pub fn flatten_curve(control: &[PointF; 4], bspline: bool) -> Vec<PointF> {
-    let mut table = Vec::new();
-    let mut x = [0.0_f32; 4];
-    let mut y = [0.0_f32; 4];
-    for g in 0..4 {
-        x[g] = control[g].x;
-        y[g] = control[g].y;
-    }
-    let (a, b) = if bspline {
-        (
-            [
-                ((x[0] + 4.0 * x[1] + x[2]) as f64 / 6.0) as f32,
-                ((-3.0 * x[0] + 3.0 * x[2]) as f64 / 6.0) as f32,
-                ((3.0 * x[0] - 6.0 * x[1] + 3.0 * x[2]) as f64 / 6.0) as f32,
-                ((-x[0] + 3.0 * x[1] - 3.0 * x[2] + x[3]) as f64 / 6.0) as f32,
-            ],
-            [
-                ((y[0] + 4.0 * y[1] + y[2]) as f64 / 6.0) as f32,
-                ((-3.0 * y[0] + 3.0 * y[2]) as f64 / 6.0) as f32,
-                ((3.0 * y[0] - 6.0 * y[1] + 3.0 * y[2]) as f64 / 6.0) as f32,
-                ((-y[0] + 3.0 * y[1] - 3.0 * y[2] + y[3]) as f64 / 6.0) as f32,
-            ],
-        )
-    } else {
-        (
-            [
-                x[0],
-                -3.0 * x[0] + 3.0 * x[1],
-                3.0 * x[0] - 6.0 * x[1] + 3.0 * x[2],
-                -x[0] + 3.0 * x[1] - 3.0 * x[2] + x[3],
-            ],
-            [
-                y[0],
-                -3.0 * y[0] + 3.0 * y[1],
-                3.0 * y[0] - 6.0 * y[1] + 3.0 * y[2],
-                -y[0] + 3.0 * y[1] - 3.0 * y[2] + y[3],
-            ],
-        )
-    };
-    let maxaccel1 = (2.0 * b[2]).abs() + (6.0 * b[3]).abs();
-    let maxaccel2 = (2.0 * a[2]).abs() + (6.0 * a[3]).abs();
-    let maxaccel = maxaccel1.max(maxaccel2);
-    let mut h = if maxaccel > 4.0 {
-        (4.0 / maxaccel).sqrt()
-    } else {
-        1.0
-    };
-    if h.is_nan() || h < 1.0 / 1024.0 {
-        h = 1.0 / 1024.0;
-    }
-    let mut t = 0.0_f32;
-    while f64::from(t) < 1.0 {
-        let p_x = a[0] + t * (a[1] + t * (a[2] + t * a[3]));
-        let p_y = b[0] + t * (b[1] + t * (b[2] + t * b[3]));
-        table.push(PointF::new(p_x, p_y));
-        t += h;
-    }
-    table.push(PointF::new(
-        a[0] + a[1] + a[2] + a[3],
-        b[0] + b[1] + b[2] + b[3],
-    ));
-    table
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

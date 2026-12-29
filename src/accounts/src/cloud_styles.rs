@@ -1,9 +1,9 @@
 use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use hikari_settings::{try_uuid_v4, write_file_atomically};
 use hikari_subtitle::{Colour, StyleValues};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -348,30 +348,7 @@ pub fn extra_font_names(style: &StyleValues, fonts: &[String]) -> Vec<String> {
 
 /// Generates a random RFC 4122 UUIDv4 string suitable as a Cloud style ID.
 pub fn generate_style_id() -> Result<String, AccountError> {
-    let mut bytes = [0u8; 16];
-    getrandom::fill(&mut bytes)
-        .map_err(|e| AccountError::InvalidConfig(format!("OS CSPRNG unavailable: {e}")))?;
-    bytes[6] = (bytes[6] & 0x0f) | 0x40;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    Ok(format!(
-        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
-        bytes[0],
-        bytes[1],
-        bytes[2],
-        bytes[3],
-        bytes[4],
-        bytes[5],
-        bytes[6],
-        bytes[7],
-        bytes[8],
-        bytes[9],
-        bytes[10],
-        bytes[11],
-        bytes[12],
-        bytes[13],
-        bytes[14],
-        bytes[15],
-    ))
+    try_uuid_v4().map_err(|e| AccountError::InvalidConfig(format!("OS CSPRNG unavailable: {e}")))
 }
 
 /// Checks whether `id` is a syntactically valid UUIDv4 string.
@@ -456,20 +433,9 @@ impl CloudStyleStore {
         let Some(target) = self.cache_path() else {
             return Ok(());
         };
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent)?;
-        }
         let encoded = serde_json::to_vec(snapshot)
             .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?;
-        static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
-        let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let tmp = target.with_extension(format!("json.{}.{seq}.tmp", std::process::id()));
-        fs::write(&tmp, encoded)?;
-        if let Err(err) = fs::rename(&tmp, &target) {
-            let _ = fs::remove_file(&tmp);
-            return Err(err);
-        }
-        Ok(())
+        write_file_atomically(&target, &encoded, None)
     }
 
     fn clear_cache_unlocked(&self) {
@@ -720,148 +686,17 @@ fn validate_style_id(style_id: &str) -> Result<(), AccountError> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-    use std::io::{Read as _, Write as _};
-    use std::net::{TcpListener, TcpStream};
+    use std::io::Write as _;
+    use std::net::TcpListener;
     use std::sync::{Arc, Mutex};
     use std::thread;
 
-    use hikari_seams::{CredentialStore, ServiceError};
     use hikari_subtitle::decode_style;
     use serde_json::{Value, json};
 
     use super::*;
+    use crate::test_support::{LoopbackServer, MemoryKeyring, read_request};
     use crate::{AccountClientConfig, AccountProfile, LocalAccountStore, SessionTokens};
-
-    #[derive(Default)]
-    struct MemoryKeyring {
-        entries: Mutex<HashMap<(String, String), String>>,
-    }
-
-    impl CredentialStore for MemoryKeyring {
-        fn read(&self, service: &str, account: &str) -> Result<Option<String>, ServiceError> {
-            Ok(self
-                .entries
-                .lock()
-                .unwrap()
-                .get(&(service.to_owned(), account.to_owned()))
-                .cloned())
-        }
-
-        fn write(&self, service: &str, account: &str, secret: &str) -> Result<(), ServiceError> {
-            self.entries
-                .lock()
-                .unwrap()
-                .insert((service.to_owned(), account.to_owned()), secret.to_owned());
-            Ok(())
-        }
-
-        fn remove(&self, service: &str, account: &str) -> Result<bool, ServiceError> {
-            Ok(self
-                .entries
-                .lock()
-                .unwrap()
-                .remove(&(service.to_owned(), account.to_owned()))
-                .is_some())
-        }
-    }
-
-    struct CapturedRequest {
-        method: String,
-        path: String,
-        headers: HashMap<String, String>,
-        body: Vec<u8>,
-    }
-
-    struct MockServer {
-        base_url: String,
-        handle: Option<thread::JoinHandle<()>>,
-    }
-
-    impl MockServer {
-        fn spawn(
-            expected_requests: usize,
-            handler: impl Fn(CapturedRequest) -> (u16, Vec<(&'static str, String)>, Vec<u8>)
-            + Send
-            + 'static,
-        ) -> Self {
-            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-            let addr = listener.local_addr().unwrap();
-            let handle = thread::spawn(move || {
-                for _ in 0..expected_requests {
-                    let (mut stream, _) = listener.accept().unwrap();
-                    let req = read_http_request(&mut stream);
-                    let (status, resp_headers, body) = handler(req);
-                    let mut out = format!(
-                        "HTTP/1.1 {status} OK\r\nContent-Length: {}\r\nConnection: close\r\n",
-                        body.len()
-                    );
-                    for (k, v) in resp_headers {
-                        out.push_str(&format!("{k}: {v}\r\n"));
-                    }
-                    out.push_str("\r\n");
-                    stream.write_all(out.as_bytes()).unwrap();
-                    stream.write_all(&body).unwrap();
-                    stream.flush().unwrap();
-                }
-            });
-            Self {
-                base_url: format!("http://{addr}"),
-                handle: Some(handle),
-            }
-        }
-
-        fn finish(mut self) {
-            if let Some(handle) = self.handle.take() {
-                handle.join().unwrap();
-            }
-        }
-    }
-
-    fn read_http_request(stream: &mut TcpStream) -> CapturedRequest {
-        let mut buf = Vec::new();
-        let mut tmp = [0u8; 1024];
-        let head_end = loop {
-            let n = stream.read(&mut tmp).unwrap();
-            assert!(n > 0);
-            buf.extend_from_slice(&tmp[..n]);
-            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                break pos + 4;
-            }
-        };
-        let mut parsed_headers = [httparse::EMPTY_HEADER; 32];
-        let mut req = httparse::Request::new(&mut parsed_headers);
-        assert!(matches!(
-            req.parse(&buf[..head_end]).unwrap(),
-            httparse::Status::Complete(_)
-        ));
-        let method = req.method.unwrap().to_owned();
-        let path = req.path.unwrap().to_owned();
-        let mut headers = HashMap::new();
-        for h in req.headers.iter() {
-            headers.insert(
-                h.name.to_ascii_lowercase(),
-                String::from_utf8_lossy(h.value).into_owned(),
-            );
-        }
-        let content_len = headers
-            .get("content-length")
-            .and_then(|v| v.parse::<usize>().ok())
-            .unwrap_or(0);
-        let mut body = buf[head_end..].to_vec();
-        while body.len() < content_len {
-            let n = stream.read(&mut tmp).unwrap();
-            assert!(n > 0);
-            body.extend_from_slice(&tmp[..n]);
-        }
-        body.truncate(content_len);
-        CapturedRequest {
-            method,
-            path,
-            headers,
-            body,
-        }
-    }
 
     fn authed_client(base_url: &str) -> Arc<AccountClient> {
         let store = Arc::new(LocalAccountStore::new(Arc::new(MemoryKeyring::default())));
@@ -903,7 +738,7 @@ mod tests {
 
         let step = Arc::new(Mutex::new(0usize));
         let step_ref = Arc::clone(&step);
-        let server = MockServer::spawn(7, move |req| {
+        let server = LoopbackServer::spawn(7, move |req| {
             let mut n = step_ref.lock().unwrap();
             *n += 1;
             assert_eq!(
@@ -1192,7 +1027,7 @@ mod tests {
                 let put_release_c = Arc::clone(&put_release_srv);
                 let style_json_c = style_json_srv.clone();
                 workers.push(thread::spawn(move || {
-                    let req = read_http_request(&mut stream);
+                    let req = read_request(&mut stream);
                     let (status, headers, body) = match (req.method.as_str(), req.path.as_str()) {
                         ("GET", "/v1/styles") => {
                             list_entered_c.wait();

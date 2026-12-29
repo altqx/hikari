@@ -540,128 +540,16 @@ pub fn toggle_tag(state: EditorText, tag: u16, style_value: bool) -> EditorText 
     editor.into_state()
 }
 
-fn lower_ascii(c: u16) -> u16 {
-    if (u16::from(b'A')..=u16::from(b'Z')).contains(&c) {
-        c - u16::from(b'A') + u16::from(b'a')
-    } else {
-        c
-    }
-}
-
-fn find_no_case(hay: &[u16], needle: &[u16], from: usize) -> Option<usize> {
-    if needle.is_empty() || from + needle.len() > hay.len() {
-        return None;
-    }
-    for i in from..=hay.len() - needle.len() {
-        if hay[i..i + needle.len()]
-            .iter()
-            .zip(needle.iter())
-            .all(|(&a, &b)| lower_ascii(a) == lower_ascii(b))
-        {
-            return Some(i);
-        }
-    }
-    None
-}
-
-fn match_srt_tag(win: &[u16], tag: u16) -> Option<(usize, usize)> {
-    for (i, &c) in win.iter().enumerate() {
-        if c != u16::from(b'<') {
-            continue;
-        }
-        let mut j = i + 1;
-        if j < win.len() && win[j] == u16::from(b'/') {
-            j += 1;
-        }
-        if j + 1 < win.len()
-            && lower_ascii(win[j]) == lower_ascii(tag)
-            && win[j + 1] == u16::from(b'>')
-        {
-            return Some((i, j + 2 - i));
-        }
-    }
-    None
-}
-
 /// Toggles inline formatting in SRT (`<b>`/`<i>`/`<u>`/`<s>`) or MicroDVD (`{Y:b}`/`{Y:i}`).
 pub fn toggle_non_ass_tag(state: EditorText, tag: u16, srt: bool) -> EditorText {
-    let mut txt = state.text.clone();
-    let mut from = state.selection_start;
-    let mut to = state.selection_end;
-    let mut where_pos = from;
     if srt {
-        let open = [u16::from(b'<'), tag, u16::from(b'>')];
-        let close = [u16::from(b'<'), u16::from(b'/'), tag, u16::from(b'>')];
-        let mut matched = false;
-        if let Some((start, len)) = match_srt_tag(&window(&txt, from), tag)
-            && len + start >= 4
-            && start <= 4
-        {
-            where_pos = from - 4 + start as isize;
-            let pos = where_pos as usize;
-            txt.splice(pos..pos + len, open);
-            where_pos += 3;
-            matched = true;
-        }
-        if !matched {
-            let pos = from as usize;
-            txt.splice(pos..pos, open);
-            from += 3;
-            to += 3;
-            where_pos = from;
-        }
-        if from != to {
-            let mut close_matched = false;
-            if let Some((start, len)) = match_srt_tag(&window(&txt, to), tag)
-                && len + start >= 4
-                && start <= 4
-            {
-                let pos = (to - 4 + start as isize) as usize;
-                txt.splice(pos..pos + len, close);
-                where_pos = to + start as isize;
-                close_matched = true;
-            }
-            if !close_matched {
-                let pos = to as usize;
-                txt.splice(pos..pos, close);
-                where_pos = to + 4;
-            }
-        }
-    } else if tag == u16::from(b'b') || tag == u16::from(b'i') {
-        let find = [
-            u16::from(b'{'),
-            u16::from(b'y'),
-            u16::from(b':'),
-            tag,
-            u16::from(b'}'),
-        ];
-        let put = [
-            u16::from(b'{'),
-            u16::from(b'Y'),
-            u16::from(b':'),
-            tag,
-            u16::from(b'}'),
-        ];
-        let mut wheres = find_last(&sub_string(&txt, 0, from), u16::from(b'|'));
-        if wheres == -1 {
-            wheres = 0;
-        }
-        if let Some(found) = find_no_case(&txt, &find, wheres as usize) {
-            where_pos = found as isize;
-            txt.splice(found..found + find.len(), put);
-        } else {
-            let pos = wheres as usize;
-            txt.splice(pos..pos, put);
-            where_pos = wheres + put.len() as isize;
-        }
-    } else {
+        return put_in_non_ass(state, NonAssFormat::Srt, &[tag], &[tag]);
+    }
+    if tag != u16::from(b'b') && tag != u16::from(b'i') {
         return state;
     }
-    EditorText {
-        text: txt,
-        selection_start: where_pos,
-        selection_end: where_pos,
-    }
+    let [find, put] = (*b"yY").map(|y| [u16::from(y), u16::from(b':'), tag]);
+    put_in_non_ass(state, NonAssFormat::MicroDvd, &find, &put)
 }
 
 /// Inserts a tag button's ASS override tag with a reset to the active value, style value, or `"0"`.

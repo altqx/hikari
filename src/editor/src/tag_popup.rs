@@ -22,7 +22,17 @@ const DETAIL_GAP: f32 = 24.0;
 const MAXIMUM_WIDTH: f32 = 800.0;
 const REOPENED_MINIMUM_WIDTH: f32 = 100.0;
 const OPTIONS_ICON: f32 = 14.0;
-pub(crate) const LINES_PER_NOTCH: f32 = 3.0;
+const LINES_PER_NOTCH: f32 = 3.0;
+
+pub(crate) fn wheel_notches(delta: ScrollDelta, rest: &mut f32) -> i32 {
+    *rest += match delta {
+        ScrollDelta::Lines(lines) => lines.y / LINES_PER_NOTCH * 120.0,
+        ScrollDelta::Pixels(pixels) => f32::from(pixels.y) * 3.0,
+    };
+    let notches = (*rest / 120.0).trunc();
+    *rest -= notches * 120.0;
+    notches as i32
+}
 
 /// Pointer events of [`TagListPopup`]; rows are counted from the first visible one.
 #[derive(Debug, Clone, PartialEq)]
@@ -502,5 +512,18 @@ impl Render for TagListPopup {
                         )))
                     }),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_wheel_notch_is_one_step() {
+        let mut rest = 0.0;
+        let mut turn = |lines: f32| wheel_notches(ScrollDelta::Lines(point(0.0, lines)), &mut rest);
+        assert_eq!([turn(3.0), turn(-3.0), turn(6.0)], [1, -1, 2]);
+        assert_eq!([turn(1.5), turn(1.5)], [0, 1]);
     }
 }

@@ -20,7 +20,7 @@ use hikari_vcs::{AssDiff, Compared, FileVersion};
 use serde_json::Value;
 
 use super::super::actions::{Actions, ChosenPart, PickedPart};
-use super::super::panel::{PANEL_SOURCE_CONTROL, direction};
+use super::super::panel::{PANEL_SOURCE_CONTROL, direction, focus_frame};
 use super::super::row_marks::short_name;
 use super::super::rows::can_change;
 use super::super::service::{RepositoryChecked, SourceControl};
@@ -659,7 +659,6 @@ impl ChangesView {
     }
 
     fn table(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let c = ControlColours::active(cx);
         let header = self
             .lines()
             .is_some()
@@ -687,15 +686,7 @@ impl ChangesView {
                     .on_key_down(cx.listener(Self::on_key_down))
                     .child(rows.size_full())
                     .child(ScrollBar::vertical("changes-scroll", &self.list).at_edge())
-                    .when(is_focused, |rows| {
-                        rows.child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .border_1()
-                                .border_color(rgba(c.focus)),
-                        )
-                    }),
+                    .children(is_focused.then(|| focus_frame(cx))),
             )
             .into_any_element()
     }
@@ -727,34 +718,13 @@ impl ChangesView {
             .on_click(cx.listener(move |this, event, window, cx| {
                 this.click(index, event, window, cx);
             }));
-        let base = match (row, self.lines()) {
-            (
-                Row::Heading {
-                    section,
-                    source_line,
-                },
-                _,
-            ) => base
-                .items_center()
-                .child(cells::heading(section, *source_line, cx)),
-            (Row::Fold(hidden), _) => {
-                let text = if self.lines().is_some() {
-                    "source-control-unchanged-lines"
-                } else {
-                    "source-control-unchanged-text-lines"
-                };
+        let base = match (row, self.line_changes()) {
+            (row, Some(changes)) => cells::row(base, row, changes, &self.columns, window, cx),
+            (Row::Fold(hidden), None) => {
+                let text = "source-control-unchanged-text-lines";
                 cells::fold(base, hidden, text, window, cx)
             }
-            (Row::Property(at), Some(diff)) => cells::property(base, &diff.properties[*at], cx),
-            (Row::Style(at), Some(diff)) => cells::style(base, &diff.styles[*at], cx),
-            (Row::Line(at), Some(diff)) => {
-                let others = match self.line_changes() {
-                    Some(LineChanges::Hss(changes)) => changes.other_fields(*at).collect(),
-                    _ => Vec::new(),
-                };
-                cells::line(base, &diff.lines[*at], &self.columns, &others, cx)
-            }
-            (Row::Text(row), _) => cells::text(
+            (Row::Text(row), None) => cells::text(
                 base,
                 row,
                 (&shown.old_text, &shown.new_text),

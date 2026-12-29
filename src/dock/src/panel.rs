@@ -17,6 +17,13 @@ use crate::freed_space::sizes_without;
 /// qt-final's `Panel` body margin on every side, whether the panel is docked, floating or in a side bar.
 pub const PANEL_BODY_MARGIN: f32 = 4.0;
 
+pub(crate) const REGIONS: [DockPlacement; 4] = [
+    DockPlacement::Center,
+    DockPlacement::Left,
+    DockPlacement::Right,
+    DockPlacement::Bottom,
+];
+
 #[derive(Default)]
 pub(crate) struct PanelMinimums(pub(crate) HashMap<String, Size<Pixels>>);
 
@@ -432,14 +439,7 @@ pub fn register_catalog_panels(
 
 /// Returns which [`DockPlacement`] currently holds `panel_id`, if any.
 pub fn find_panel_placement(area: &DockArea, panel_id: PanelId) -> Option<DockPlacement> {
-    [
-        DockPlacement::Center,
-        DockPlacement::Left,
-        DockPlacement::Right,
-        DockPlacement::Bottom,
-    ]
-    .into_iter()
-    .find(|&placement| {
+    REGIONS.into_iter().find(|&placement| {
         area.layout(placement)
             .and_then(|tree| tree.find_panel_node(panel_id))
             .is_some()

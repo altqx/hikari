@@ -1,5 +1,5 @@
 import type { Tool } from "../tools/catalogue";
-import type { CallToolResult, HikariCalls } from "../tools/toolset";
+import { failure, type CallToolResult, type HikariCalls } from "../tools/toolset";
 import { kBundledSkills, type BundledSkill } from "./bundled";
 import { isSkillName, kSkillFile, parseSkill, skillEntry } from "./skill";
 
@@ -133,10 +133,6 @@ function originNote(origins: ReadonlySet<SkillOrigin>): string[] {
 
 export async function withSkills(system: string | undefined, skills: Skills): Promise<string> {
     return [system, await skills.instructions()].filter(Boolean).join("\n\n");
-}
-
-function failure(text: string): CallToolResult {
-    return { content: [{ type: "text", text }], isError: true };
 }
 
 function bundledSkill(skill: BundledSkill): KnownSkill {

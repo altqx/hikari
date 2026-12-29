@@ -188,41 +188,7 @@ impl AgentPanelView {
         }
     }
 
-    pub fn open_rewind_bar_for_latest(
-        &mut self,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(thread) = self.controller.thread() else {
-            return false;
-        };
-        if thread.child.is_some() || thread.running {
-            return false;
-        }
-        let turns = self.controller.rewindable_turns(&thread.id);
-        if turns.is_empty() {
-            return false;
-        }
-        let selected_turn_pos = turns.len() - 1;
-        self.rewind_bar = Some(RewindBarState {
-            thread_id: thread.id,
-            turns,
-            selected_turn_pos,
-            scope: RewindScope::SubtitlesAndChat,
-            include_my_edits: false,
-            include_changed_files: false,
-            last_error: None,
-        });
-        cx.notify();
-        true
-    }
-
-    pub fn open_rewind_for_review_turn(
-        &mut self,
-        review_turn: u64,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
+    pub fn open_rewind_bar(&mut self, review_turn: Option<u64>, cx: &mut Context<Self>) -> bool {
         let Some(thread) = self.controller.thread() else {
             return false;
         };
@@ -235,7 +201,7 @@ impl AgentPanelView {
         }
         let selected_turn_pos = turns
             .iter()
-            .position(|t| t.review_turn == review_turn)
+            .position(|t| Some(t.review_turn) == review_turn)
             .unwrap_or(turns.len() - 1);
         self.rewind_bar = Some(RewindBarState {
             thread_id: thread.id,
@@ -262,6 +228,14 @@ impl AgentPanelView {
         }
     }
 
+    fn fail_rewind(&mut self, err: RewindError, cx: &mut Context<Self>) -> RewindError {
+        if let Some(state) = &mut self.rewind_bar {
+            state.last_error = Some(err);
+        }
+        cx.notify();
+        err
+    }
+
     pub fn execute_rewind(
         &mut self,
         scope: RewindScope,
@@ -275,11 +249,7 @@ impl AgentPanelView {
             return Err(RewindError::MissingTurn);
         };
         if self.controller.thread().is_some_and(|t| t.running) {
-            if let Some(state) = &mut self.rewind_bar {
-                state.last_error = Some(RewindError::ThreadRunning);
-            }
-            cx.notify();
-            return Err(RewindError::ThreadRunning);
+            return Err(self.fail_rewind(RewindError::ThreadRunning, cx));
         }
 
         let request = RestoreCheckpointRequest {
@@ -293,12 +263,7 @@ impl AgentPanelView {
                 let prompt = self
                     .controller
                     .rewind_before_turn(&bar.thread_id, turn.turn_index)
-                    .inspect_err(|&err| {
-                        if let Some(state) = &mut self.rewind_bar {
-                            state.last_error = Some(err);
-                        }
-                        cx.notify();
-                    })?;
+                    .map_err(|err| self.fail_rewind(err, cx))?;
                 if turn.review_turn > 0 {
                     let _ = self.invoke_restore_checkpoint(request, cx);
                 }
@@ -313,11 +278,7 @@ impl AgentPanelView {
             }
             RewindScope::SubtitlesOnly => {
                 if turn.review_turn == 0 {
-                    if let Some(state) = &mut self.rewind_bar {
-                        state.last_error = Some(RewindError::MissingCheckpoint);
-                    }
-                    cx.notify();
-                    return Err(RewindError::MissingCheckpoint);
+                    return Err(self.fail_rewind(RewindError::MissingCheckpoint, cx));
                 }
                 match self.invoke_restore_checkpoint(request, cx) {
                     RestoreCheckpointOutcome::Restored => {
@@ -328,11 +289,7 @@ impl AgentPanelView {
                         Ok(())
                     }
                     RestoreCheckpointOutcome::NoCheckpoint => {
-                        if let Some(state) = &mut self.rewind_bar {
-                            state.last_error = Some(RewindError::MissingCheckpoint);
-                        }
-                        cx.notify();
-                        Err(RewindError::MissingCheckpoint)
+                        Err(self.fail_rewind(RewindError::MissingCheckpoint, cx))
                     }
                 }
             }
@@ -341,11 +298,7 @@ impl AgentPanelView {
                     .controller
                     .fork_from_turn(&bar.thread_id, turn.turn_index)
                 else {
-                    if let Some(state) = &mut self.rewind_bar {
-                        state.last_error = Some(RewindError::MissingTurn);
-                    }
-                    cx.notify();
-                    return Err(RewindError::MissingTurn);
+                    return Err(self.fail_rewind(RewindError::MissingTurn, cx));
                 };
                 self.rewind_bar = None;
                 self.double_escape.reset();

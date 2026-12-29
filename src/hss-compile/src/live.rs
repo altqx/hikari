@@ -1,5 +1,6 @@
 use crate::{
-    CompileFailure, CompileJob, Problem, SourceFiles, compile_options, parse_source, saved_as,
+    CompileFailure, CompileJob, SourceFiles, compile_options, parse_source, refused_by_compiler,
+    saved_as,
 };
 use hikari_document::SubtitleDocument;
 use hikari_hss::{
@@ -88,21 +89,9 @@ impl LiveLines {
     ) -> Result<Option<LiveLines>, CompileFailure> {
         let save = saved_as(document, job.file)?;
         let files = SourceFiles::new(job.file, job.project, &save.added_files);
-        let (parsed, _) = parse_source(job, &save.bytes)?;
+        let (parsed, _) = parse_source(job.file, &save.bytes)?;
         let options = compile_options(job);
-        let refused = |error| {
-            let loaded = files.loaded();
-            CompileFailure::Refused {
-                problems: vec![Problem::of_compile_error(
-                    job.file,
-                    &save.bytes,
-                    error,
-                    &loaded,
-                    Some(&files),
-                )],
-                reasons: Vec::new(),
-            }
-        };
+        let refused = |error| refused_by_compiler(job, &save.bytes, &files, error);
         let blocks = LiveBlocks::new(parsed, Some(&files), &options).map_err(refused)?;
         let blocks = Arc::new(blocks);
         let run = CompileRun::default();

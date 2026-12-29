@@ -10,6 +10,7 @@ use hikari_subtitle::{
 use serde_json::{Map, Value, json};
 
 use crate::document_ops::selection_in_doc_order;
+use crate::effects_ops::{check_writable, refusal_naming_line};
 use crate::host::ApiHost;
 use crate::operations::resolve_document;
 use crate::registry::{Api, ApiError, ApiResult, Caller, errors, fail, fail_with};
@@ -118,7 +119,7 @@ fn int_field(value: i64) -> IntField {
     IntField::canonical(value)
 }
 
-fn time_field(ms: i64) -> TimeField {
+pub(crate) fn time_field(ms: i64) -> TimeField {
     TimeField::new(
         DocumentTime::from_microseconds(ms * 1000),
         ass_time_text(ms).into_bytes(),
@@ -304,6 +305,15 @@ fn edit_refuse(
     ))
 }
 
+fn no_line_to_edit(edit_idx: usize, line: u64) -> Box<ApiError> {
+    edit_refuse(
+        edit_idx,
+        errors::NOT_FOUND,
+        format!("no Line has id {line}."),
+        Map::from_iter([("line".to_owned(), Value::from(line))]),
+    )
+}
+
 fn edits_of_lines(edits: &[Value]) -> impl Iterator<Item = u64> {
     let set = edits.iter().filter(|edit| edit["op"] == "set_line");
     set.filter_map(|edit| edit["line"].as_u64())
@@ -327,25 +337,10 @@ pub(crate) fn op_document_apply(
     params: &Value,
 ) -> ApiResult {
     let (id, revision, inserted, idle, changed) = {
+        let id = check_writable(host, caller, params)?;
         let Some(docs) = host.documents.as_deref_mut() else {
             return fail(errors::UNAVAILABLE, "No documents are available.");
         };
-        let id = resolve_document(docs, caller, params)?;
-        {
-            let session = docs.session(id).unwrap();
-            if session.is_protected() || docs.reference() == Some(id) {
-                return fail(
-                    errors::PROTECTED,
-                    "The comparison reference cannot be changed.",
-                );
-            }
-            if session.is_read_only() {
-                return fail(
-                    errors::READ_ONLY,
-                    "The Document is read-only: a macro is running on it, or HikariSub can't write its file again.",
-                );
-            }
-        }
 
         let raw_name = params
             .get("name")
@@ -394,14 +389,7 @@ pub(crate) fn op_document_apply(
                             let lid_raw = edit.get("line").and_then(Value::as_u64).unwrap_or(0);
                             let lid = LineId(lid_raw);
                             let Some(existing) = doc.line(lid) else {
-                                let mut d = Map::new();
-                                d.insert("line".to_owned(), Value::from(lid_raw));
-                                problem = Some(edit_refuse(
-                                    edit_idx,
-                                    errors::NOT_FOUND,
-                                    format!("no Line has id {lid_raw}."),
-                                    d,
-                                ));
+                                problem = Some(no_line_to_edit(edit_idx, lid_raw));
                                 return false;
                             };
                             let mut updated = (**existing).clone();
@@ -422,14 +410,7 @@ pub(crate) fn op_document_apply(
                             {
                                 let after = LineId(after_raw);
                                 if doc.line(after).is_none() {
-                                    let mut d = Map::new();
-                                    d.insert("line".to_owned(), Value::from(after_raw));
-                                    problem = Some(edit_refuse(
-                                        edit_idx,
-                                        errors::NOT_FOUND,
-                                        format!("no Line has id {after_raw}."),
-                                        d,
-                                    ));
+                                    problem = Some(no_line_to_edit(edit_idx, after_raw));
                                     return false;
                                 }
                                 doc.insert_line_after(after, &SharedLine::new(line))
@@ -438,14 +419,7 @@ pub(crate) fn op_document_apply(
                             {
                                 let before = LineId(before_raw);
                                 if doc.line(before).is_none() {
-                                    let mut d = Map::new();
-                                    d.insert("line".to_owned(), Value::from(before_raw));
-                                    problem = Some(edit_refuse(
-                                        edit_idx,
-                                        errors::NOT_FOUND,
-                                        format!("no Line has id {before_raw}."),
-                                        d,
-                                    ));
+                                    problem = Some(no_line_to_edit(edit_idx, before_raw));
                                     return false;
                                 }
                                 doc.insert_line_before(before, &SharedLine::new(line))
@@ -468,14 +442,7 @@ pub(crate) fn op_document_apply(
                             let lid_raw = edit.get("line").and_then(Value::as_u64).unwrap_or(0);
                             let lid = LineId(lid_raw);
                             if !doc.remove_line(lid) {
-                                let mut d = Map::new();
-                                d.insert("line".to_owned(), Value::from(lid_raw));
-                                problem = Some(edit_refuse(
-                                    edit_idx,
-                                    errors::NOT_FOUND,
-                                    format!("no Line has id {lid_raw}."),
-                                    d,
-                                ));
+                                problem = Some(no_line_to_edit(edit_idx, lid_raw));
                                 return false;
                             }
                             changed = true;
@@ -484,14 +451,7 @@ pub(crate) fn op_document_apply(
                             let lid_raw = edit.get("line").and_then(Value::as_u64).unwrap_or(0);
                             let lid = LineId(lid_raw);
                             if doc.line(lid).is_none() {
-                                let mut d = Map::new();
-                                d.insert("line".to_owned(), Value::from(lid_raw));
-                                problem = Some(edit_refuse(
-                                    edit_idx,
-                                    errors::NOT_FOUND,
-                                    format!("no Line has id {lid_raw}."),
-                                    d,
-                                ));
+                                problem = Some(no_line_to_edit(edit_idx, lid_raw));
                                 return false;
                             }
                             let before = match edit.get("before") {
@@ -499,14 +459,7 @@ pub(crate) fn op_document_apply(
                                     let braw = n.as_u64().unwrap_or(0);
                                     let bid = LineId(braw);
                                     if doc.line(bid).is_none() {
-                                        let mut d = Map::new();
-                                        d.insert("line".to_owned(), Value::from(braw));
-                                        problem = Some(edit_refuse(
-                                            edit_idx,
-                                            errors::NOT_FOUND,
-                                            format!("no Line has id {braw}."),
-                                            d,
-                                        ));
+                                        problem = Some(no_line_to_edit(edit_idx, braw));
                                         return false;
                                     }
                                     Some(bid)
@@ -686,56 +639,7 @@ pub(crate) fn op_document_apply(
                         "changed": false,
                     }));
                 }
-                return match refusal {
-                    CommandRefusal::StaleRevision => fail_with(
-                        errors::STALE_REVISION,
-                        "The Document changed since that revision; read it again.",
-                        json!({ "current": session.revision() }),
-                    ),
-                    CommandRefusal::ReadOnly => fail(
-                        errors::READ_ONLY,
-                        "The Document is read-only: a macro is running on it, or HikariSub can't write its file again.",
-                    ),
-                    CommandRefusal::Protected => fail(
-                        errors::PROTECTED,
-                        "The comparison reference cannot be changed.",
-                    ),
-                    CommandRefusal::InvalidDraft => fail_with(
-                        errors::REFUSED,
-                        "The Line editor holds a change that cannot be committed.",
-                        json!({ "reason": "invalid_draft" }),
-                    ),
-                    CommandRefusal::GroupBreak => {
-                        let lines: Vec<u64> =
-                            session.last_group_break().iter().map(|l| l.0).collect();
-                        fail_with(
-                            errors::REFUSED,
-                            "The edits would break a Line group.",
-                            json!({ "reason": "group_break", "lines": lines }),
-                        )
-                    }
-                    CommandRefusal::LockedLines => locked_lines_error(session.last_locked_lines()),
-                    CommandRefusal::UnknownLine => {
-                        for lid in touches {
-                            if session.document().line(lid).is_none() {
-                                return fail_with(
-                                    errors::NOT_FOUND,
-                                    format!("No Line has id {}.", lid.0),
-                                    json!({ "line": lid.0 }),
-                                );
-                            }
-                        }
-                        fail(
-                            errors::NOT_FOUND,
-                            "An edit names a Line that no longer exists.",
-                        )
-                    }
-                    CommandRefusal::Invalid => fail_with(
-                        errors::REFUSED,
-                        "The edits were refused.",
-                        json!({ "reason": "invalid" }),
-                    ),
-                };
+                return refusal_naming_line(refusal, session, &touches);
             }
         }
     };

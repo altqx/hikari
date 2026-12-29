@@ -102,7 +102,7 @@ pub(crate) fn format_lua_number(v: f64) -> String {
     }
 }
 
-fn value_as_number(value: &Value) -> Option<f64> {
+pub(crate) fn value_as_number(value: &Value) -> Option<f64> {
     match value {
         Value::Number(n) => Some(*n),
         Value::Integer(i) => Some(*i as f64),

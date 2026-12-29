@@ -27,6 +27,7 @@ use crate::catalogue_text;
 use crate::column::SECTION_TOP;
 use crate::control_specs::{ChoiceLabel, NumberSpec, choice_labels, number_spec};
 use crate::panel::{SettingsPanelView, VisibleSettingRow};
+use crate::project_pages::text_of;
 use crate::renderers::{renderer_label, subtitle_renderers};
 use crate::sidebar::{
     SIDEBAR_ACTIVE_PILL_INSET_Y_PX, SIDEBAR_ACTIVE_PILL_WIDTH_PX, SIDEBAR_CHEVRON_GAP_PX,
@@ -69,6 +70,14 @@ pub(crate) fn section_card(c: &ControlColours) -> Div {
         .border_1()
         .border_color(rgba(c.line))
         .overflow_hidden()
+}
+
+pub(crate) fn control_row(cx: &App) -> Div {
+    div()
+        .flex()
+        .flex_row_for(program_direction(cx))
+        .items_center()
+        .gap(px(8.0))
 }
 
 pub(crate) fn card_divider(c: &ControlColours) -> Div {
@@ -219,18 +228,7 @@ impl SettingsPanelView {
             return RowControl::Number(spec);
         }
         if row.id == ids::EXPORT_FORMAT {
-            let i18n = self.i18n.read(cx);
-            let (values, items) = crate::project_pages::EXPORT_FORMATS
-                .iter()
-                .map(|(value, label)| {
-                    let shown: SharedString = if label.contains('-') && !label.contains(' ') {
-                        i18n.get(label).into_owned().into()
-                    } else {
-                        SharedString::new_static(label)
-                    };
-                    ((*value).to_owned(), shown)
-                })
-                .unzip();
+            let (values, items) = self.export_format_choices(cx).into_iter().unzip();
             return RowControl::Choice {
                 items,
                 values: Some(values),
@@ -338,14 +336,6 @@ impl SettingsPanelView {
                     items: (1..=entries).map(|n| n.to_string().into()).collect(),
                     values: None,
                 }
-            }
-            (Some(OptionsControl::Number), SettingValue::Int(_)) => {
-                let b = binding.expect("number binding");
-                RowControl::Number(NumberSpec {
-                    min: b.min,
-                    max: b.max,
-                    unit: None,
-                })
             }
             (_, SettingValue::Bool(_)) => RowControl::Check,
             (_, SettingValue::Int(_)) => RowControl::Number(NumberSpec {
@@ -756,10 +746,6 @@ impl SettingsPanelView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let c = ControlColours::active(cx);
-        let title = {
-            let i18n = self.i18n.read(cx);
-            catalogue_section_title(section, &|id| i18n.runtime().get(id))
-        };
         let body = self
             .section_view(section, &rows, window, cx)
             .unwrap_or_else(|| {
@@ -769,6 +755,19 @@ impl SettingsPanelView {
                     .collect();
                 divided_card_rows(items, &c)
             });
+        self.titled_section(index, section, section_card(&c).child(body), window, cx)
+    }
+
+    pub(crate) fn titled_section(
+        &self,
+        index: usize,
+        section: &str,
+        card: Div,
+        window: &Window,
+        cx: &App,
+    ) -> AnyElement {
+        let i18n = self.i18n.read(cx);
+        let title = catalogue_section_title(section, &|id| i18n.runtime().get(id));
         div()
             .flex()
             .flex_col()
@@ -779,10 +778,10 @@ impl SettingsPanelView {
                     .px(px(2.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .line_height(px(label_height(window, cx)))
-                    .text_color(rgba(c.text))
+                    .text_color(rgba(ControlColours::active(cx).text))
                     .child(title),
             )
-            .child(section_card(&c).child(body))
+            .child(card)
             .into_any_element()
     }
 
@@ -879,11 +878,7 @@ impl SettingsPanelView {
             RowControl::Percent => {
                 let current = start_zoom_shown(number_of(value)).to_string();
                 let input = self.input_for(id, InputKind::Percent, &current, window, cx);
-                div()
-                    .flex()
-                    .flex_row_for(program_direction(cx))
-                    .items_center()
-                    .gap(px(8.0))
+                control_row(cx)
                     .child(
                         input_frame(&input, false, window, cx)
                             .w(px(NUMBER_WIDTH))
@@ -959,12 +954,7 @@ impl SettingsPanelView {
                     .into_any_element()
             }
             RowControl::Value | RowControl::Check => {
-                let text = match value {
-                    SettingValue::List(items) => items.join(", "),
-                    SettingValue::Text(t) => t.clone(),
-                    SettingValue::Int(n) => n.to_string(),
-                    SettingValue::Bool(b) => b.to_string(),
-                };
+                let text = text_of(Some(value));
                 field_frame(FieldLook::default(), &c)
                     .flex_1()
                     .min_w_0()
@@ -1321,23 +1311,16 @@ fn number_setting_value(setting: &str, n: i64) -> SettingValue {
 #[cfg(test)]
 mod tests {
     use gpui::TestAppContext;
-    use hikari_settings::Defaults;
-    use hikari_shell::{I18nEntity, SettingsEntity, ensure_theme_initialized};
 
     use super::*;
+    use crate::column::tests::{new_settings, open};
 
     #[gpui::test]
     fn number_rows_keep_what_was_typed_or_stepped_when_focus_leaves_or_the_window_closes(
         cx: &mut TestAppContext,
     ) {
-        cx.update(|cx| {
-            hikari_dock::init(cx);
-            ensure_theme_initialized(cx);
-        });
-        let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
-        let i18n = cx.new(|_| I18nEntity::bundled());
-        let shown = settings.clone();
-        let (panel, cx) = cx.add_window_view(move |_, cx| SettingsPanelView::new(shown, i18n, cx));
+        let settings = new_settings(cx);
+        let (panel, cx) = open(settings.clone(), cx);
         let field = |panel: &Entity<SettingsPanelView>, setting: &str, cx: &App| {
             panel.read(cx).inputs[setting].field.clone()
         };

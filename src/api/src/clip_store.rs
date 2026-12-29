@@ -86,13 +86,7 @@ pub fn is_valid_clip_id(id: &str) -> bool {
 pub fn generate_clip_id() -> Result<String, ClipStoreError> {
     let mut raw = [0u8; 12];
     getrandom::fill(&mut raw).map_err(|e| ClipStoreError::Io(format!("CSPRNG failed: {e}")))?;
-    let mut out = String::with_capacity(24);
-    for byte in raw {
-        const HEX: &[u8; 16] = b"0123456789abcdef";
-        out.push(HEX[(byte >> 4) as usize] as char);
-        out.push(HEX[(byte & 0x0f) as usize] as char);
-    }
-    Ok(out)
+    Ok(raw.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 fn validate_extension(ext: &str) -> Result<String, ClipStoreError> {
@@ -472,18 +466,7 @@ fn write_meta_atomic(canon_root: &Path, meta: &ClipMetadata) -> Result<(), ClipS
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn temp_store_dir(tag: &str) -> PathBuf {
-        static SEQ: AtomicU64 = AtomicU64::new(0);
-        let n = SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "hikari-clip-store-{tag}-{}-{n}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
-    }
+    use crate::test_dir::TempDir;
 
     #[test]
     fn clip_id_validation_rejects_traversal_injection_and_bad_lengths() {
@@ -510,8 +493,8 @@ mod tests {
 
     #[test]
     fn lru_eviction_keeps_recently_accessed_clips_under_quota() {
-        let dir = temp_store_dir("lru");
-        let store = ClipStore::with_limit(dir.clone(), 100);
+        let dir = TempDir::new("lru");
+        let store = ClipStore::with_limit(dir.0.clone(), 100);
         let commit = || ClipCommit {
             extension: "wav".to_owned(),
             mime_type: "audio/wav".to_owned(),
@@ -539,7 +522,6 @@ mod tests {
             store.put_bytes(&[9u8; 101], commit()),
             Err(ClipStoreError::TooLarge { .. })
         ));
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[cfg(unix)]
@@ -547,12 +529,12 @@ mod tests {
     fn rejects_symlink_escaping_clip_store_root() {
         use std::os::unix::fs::symlink;
 
-        let dir = temp_store_dir("symlink");
-        let outside = temp_store_dir("outside");
+        let dir = TempDir::new("symlink");
+        let outside = TempDir::new("outside");
         let secret = outside.join("secret.wav");
         fs::write(&secret, b"secret-data").unwrap();
 
-        let store = ClipStore::with_limit(dir.clone(), 4096);
+        let store = ClipStore::with_limit(dir.0.clone(), 4096);
         let fake_id = "deadbeef12345678";
         let meta = ClipMetadata {
             clip_id: fake_id.to_owned(),
@@ -584,15 +566,12 @@ mod tests {
         ));
         assert!(secret.exists());
         assert!(store.list().unwrap().is_empty());
-
-        let _ = fs::remove_dir_all(&dir);
-        let _ = fs::remove_dir_all(&outside);
     }
 
     #[test]
     fn clip_store_peek_reads_without_mutating_metadata_on_disk() {
-        let dir = temp_store_dir("peek-readonly");
-        let store = ClipStore::with_limit(dir.clone(), 4096);
+        let dir = TempDir::new("peek-readonly");
+        let store = ClipStore::with_limit(dir.0.clone(), 4096);
         let commit = ClipCommit {
             extension: "mp4".to_owned(),
             mime_type: "video/mp4".to_owned(),
@@ -619,14 +598,12 @@ mod tests {
             store.peek("../../etc/passwd"),
             Err(ClipStoreError::InvalidClipId(_))
         ));
-
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn clip_store_normalizes_text_plain_mime_types_from_extension() {
-        let dir = temp_store_dir("mime-norm");
-        let store = ClipStore::with_limit(dir.clone(), 4096);
+        let dir = TempDir::new("mime-norm");
+        let store = ClipStore::with_limit(dir.0.clone(), 4096);
         let mp4 = store
             .put_bytes(
                 b"\x00\x00\x00\x18ftypmp42",
@@ -668,7 +645,5 @@ mod tests {
         assert_eq!(peeked.mime_type, "video/mp4");
         let listed = store.list().expect("list normalized");
         assert!(listed.iter().all(|c| c.mime_type != "text/plain"));
-
-        let _ = fs::remove_dir_all(&dir);
     }
 }

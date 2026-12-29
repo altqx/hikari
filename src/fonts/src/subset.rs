@@ -5,7 +5,9 @@ use skrifa::raw::{CollectionRef, TableProvider};
 use skrifa::{FontRef, MetadataProvider};
 
 use crate::session::sha256_hex;
-use crate::sfnt::{MAX_FACES, MAX_NAME_BYTES, MAX_RECORDS, has_symbol_cmap, raw_names};
+use crate::sfnt::{
+    MAX_FACES, MAX_NAME_BYTES, MAX_RECORDS, has_symbol_cmap, raw_name_bytes, raw_names, take_budget,
+};
 
 const FAMILY: u16 = 1;
 const UNIQUE_ID: u16 = 3;
@@ -117,16 +119,11 @@ pub fn renamed_table(face: &FontRef<'_>, names: &SubsetNames) -> Vec<u8> {
         let mut bytes_left = MAX_NAME_BYTES;
         for record in table.name_record().iter().take(MAX_RECORDS) {
             let id = record.name_id().to_u16();
-            let start = record.string_offset().to_u32() as usize;
-            let text = table.string_data().as_bytes();
-            let text = start
-                .checked_add(usize::from(record.length()))
-                .and_then(|end| text.get(start..end));
+            let text = raw_name_bytes(&table, record);
             if let Some(text) = text.filter(|_| !RENAMED.contains(&id)) {
-                if text.len() > bytes_left {
+                if !take_budget(&mut bytes_left, text.len()) {
                     break;
                 }
-                bytes_left -= text.len();
                 let place = [
                     record.platform_id(),
                     record.encoding_id(),

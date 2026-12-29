@@ -134,15 +134,8 @@ pub fn follow_cursor(
 mod tests {
     use super::*;
     use crate::display_audio::DisplayAudio;
-    use crate::pcm::{apply_legacy_volume, playback_volume_from_slider};
-
-    fn minute_view() -> AudioView {
-        let mut view = AudioView::new();
-        view.set_samples_percent(50, false, 0.5, 0);
-        view.set_source(48_000, 48_000 * 60);
-        view.resize(1000, 150, 22, 16);
-        view
-    }
+    use crate::pcm::apply_legacy_volume;
+    use crate::view::minute_view;
 
     #[test]
     fn request_per_mode() {
@@ -334,12 +327,6 @@ mod tests {
 
     #[test]
     fn volume() {
-        assert_eq!(playback_volume_from_slider(0), 0.0);
-        assert_eq!(playback_volume_from_slider(25), 0.125);
-        assert_eq!(playback_volume_from_slider(50), 1.0);
-        assert_eq!(playback_volume_from_slider(75), 1.25);
-        assert_eq!(playback_volume_from_slider(100), 1.5);
-
         let s = vec![1000i16, -1001, -1000, 30_000, -30_000, 3];
         let mut one = s.clone();
         apply_legacy_volume(&mut one, 1.0);
@@ -377,7 +364,7 @@ mod tests {
 
     #[test]
     fn followed_cursor_keeps_the_video_position_in_sight() {
-        let mut view = minute_view();
+        let mut view = minute_view(0);
         assert_eq!(
             follow_cursor(&mut view, 144_000, 16),
             FollowedCursor {
@@ -398,7 +385,7 @@ mod tests {
 
     #[test]
     fn followed_cursor_at_the_start_does_not_redraw_each_time() {
-        let mut view = minute_view();
+        let mut view = minute_view(0);
         assert_eq!(
             follow_cursor(&mut view, 48_000, 16),
             FollowedCursor {

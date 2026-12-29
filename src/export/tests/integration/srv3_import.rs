@@ -4,21 +4,12 @@ use std::path::{Path, PathBuf};
 use hikari_ass::load_ass;
 use hikari_export::{ass_from_srv3, is_srv3_extension, srv3_from_ass};
 
-fn fixtures_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("src")
-        .parent()
-        .expect("repo")
-        .join("tests/fixtures")
-}
-
 fn export_dir() -> PathBuf {
-    fixtures_root().join("export")
+    crate::fixtures_root().join("export")
 }
 
 fn import_dir() -> PathBuf {
-    fixtures_root().join("import/srv3")
+    crate::fixtures_root().join("import/srv3")
 }
 
 fn imported(ytt: &[u8]) -> String {

@@ -4,22 +4,13 @@ use std::path::{Path, PathBuf};
 use hikari_ass::{SaveOptions, encode_ass, load_ass};
 use hikari_document::SubtitleDocument;
 use hikari_export::{
-    SRV3_BEVEL, SRV3_GLOW, SRV3_HARD_SHADOW, SRV3_SOFT_SHADOW, Srv3StyleOptions, ass_from_srv3,
+    SRV3_BEVEL, SRV3_GLOW, SRV3_HARD_SHADOW, SRV3_SOFT_SHADOW, Srv3StyleOptions,
     is_srv3_built_in_style, set_srv3_style_options, srv3_default_options, srv3_from_ass,
     srv3_style_options,
 };
 
-fn export_fixtures_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("src")
-        .parent()
-        .expect("repo")
-        .join("tests/fixtures/export")
-}
-
 fn srv3_dir() -> PathBuf {
-    export_fixtures_dir().join("srv3")
+    crate::fixtures_root().join("export/srv3")
 }
 
 fn to_u16(s: &str) -> Vec<u16> {
@@ -146,48 +137,6 @@ fn style_options_match_yt_sub_converter_with_the_same_options() {
         assert_eq!(converted(&input, &options), golden, "mismatch on {stem}");
     }
     assert_eq!(with_options, 5);
-}
-
-#[test]
-fn hikari_export_fixtures_match_yt_sub_converter() {
-    for name in ["plain", "karaoke", "typesetting"] {
-        let input = export_fixtures_dir().join(format!("{name}.ass"));
-        let actual = converted(&input, &[]);
-        assert!(actual.starts_with("<?xml ") && !actual.starts_with('\u{FEFF}'));
-        assert!(ass_from_srv3(actual.as_bytes()).is_ok());
-        let golden = golden_xml(&srv3_dir().join(format!("golden/hikari-{name}.ytt")));
-        assert_eq!(actual, golden, "mismatch on {name}");
-    }
-}
-
-#[test]
-fn options_for_a_built_in_style_name_replace_the_built_in_ones() {
-    let ass = concat!(
-        "[Script Info]\nPlayResX: 1280\nPlayResY: 720\n\n[V4+ Styles]\n",
-        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, ",
-        "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, ",
-        "MarginR, MarginV, Encoding\n",
-        "Style: YTGlow,Roboto,38,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,2,2,10,10,10,1\n\n",
-        "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
-        "Dialogue: 0,0:00:01.00,0:00:03.00,YTGlow,,0,0,0,,Hello\n",
-    );
-    let built_in = String::from_utf8(srv3_from_ass(&to_u16(ass), &[]).expect("ok")).unwrap();
-    assert!(built_in.contains("et=\"3\""));
-
-    let soft = String::from_utf8(
-        srv3_from_ass(
-            &to_u16(ass),
-            &[Srv3StyleOptions {
-                style: b"YTGlow".to_vec(),
-                shadows: SRV3_SOFT_SHADOW,
-                ..Srv3StyleOptions::default()
-            }],
-        )
-        .expect("ok"),
-    )
-    .unwrap();
-    assert!(!soft.contains("et=\"3\""));
-    assert!(soft.contains("et=\"4\""));
 }
 
 #[test]

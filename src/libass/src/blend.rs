@@ -338,7 +338,7 @@ mod x86 {
 }
 
 /// Clipped single-frame coverage bitmap descriptor used by `clear_and_blend_bands`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug)]
 pub struct ClippedBitmap {
     pub dst_x: usize,
     pub dst_y: usize,

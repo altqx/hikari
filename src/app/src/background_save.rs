@@ -1092,6 +1092,12 @@ pub(crate) mod tests {
             self.workspace.update(cx, |ws, cx| ws.create_new(cx))
         }
 
+        pub(crate) fn open_file(&self, file: &Path, cx: &mut App) -> DocumentId {
+            let args = json!({ "file": file });
+            CommandRegistry::dispatch_global("document.open_sync", &args, None, cx).unwrap();
+            self.workspace.read(cx).active_document().unwrap()
+        }
+
         pub(crate) fn type_text(&self, id: DocumentId, text: &str, cx: &mut App) {
             let session = self.workspace.read(cx).session_entity(id).unwrap();
             session.update(cx, |doc, cx| {
@@ -1194,9 +1200,7 @@ pub(crate) mod tests {
                 Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Abc\n";
             let file = desk.folder.join("ep.ass");
             fs::write(&file, source).unwrap();
-            let args = json!({ "file": file });
-            CommandRegistry::dispatch_global("document.open_sync", &args, None, cx).unwrap();
-            let id = desk.workspace.read(cx).active_document().unwrap();
+            let id = desk.open_file(&file, cx);
             desk.type_text(id, "edited", cx);
             desk.save(id, "saved", None, cx);
             assert!(drain(cx).is_empty());
@@ -1224,9 +1228,7 @@ pub(crate) mod tests {
                 @aaaaaaaa 0 1\nstyle: Default\n> Abc\n";
             let file = desk.folder.join("ep.hss");
             fs::write(&file, source).unwrap();
-            let args = json!({ "file": file });
-            CommandRegistry::dispatch_global("document.open_sync", &args, None, cx).unwrap();
-            let id = desk.workspace.read(cx).active_document().unwrap();
+            let id = desk.open_file(&file, cx);
 
             let go = hold_saves(cx);
             desk.type_text(id, "first", cx);

@@ -24,8 +24,8 @@ pub use conversion::{
 };
 pub use extradata::{
     ExtradataPlan, KARA_FROM_KEY, KARA_SOURCE_KEY, extradata_line, extradata_prefix,
-    extradata_prefix_text, extradata_value, parse_extradata_line, plan_extradata, with_extradata,
-    without_extradata,
+    extradata_prefix_text, extradata_value, inline_encode, parse_extradata_line, plan_extradata,
+    try_inline_decode, with_extradata, without_extradata,
 };
 pub use generator::with_generator_comment;
 pub use karaoke_checks::{
@@ -39,6 +39,7 @@ pub use reader::{
 };
 pub use srt::{encode_srt, load_srt, srt_time_milliseconds, srt_time_text};
 pub use subtitle_load::{encode_subtitle, load_subtitle};
+pub use text::{trim, trim_right};
 pub use text_import::{
     MAX_TEXT_IMPORT_SIZE, TextImportLine, TextImportOptions, TextImportProblem, import_text,
 };

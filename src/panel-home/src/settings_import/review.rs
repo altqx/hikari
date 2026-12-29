@@ -5,10 +5,10 @@ use std::sync::Arc;
 
 use gpui::accesskit::Role;
 use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, FocusHandle, FontFeatures,
-    FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render,
-    ScrollStrategy, StatefulInteractiveElement as _, Styled as _, Subscription,
-    UniformListScrollHandle, Window, div, prelude::FluentBuilder as _, px, uniform_list,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, FocusHandle, FontWeight,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, ScrollStrategy,
+    StatefulInteractiveElement as _, Styled as _, Subscription, UniformListScrollHandle, Window,
+    div, prelude::FluentBuilder as _, px, uniform_list,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_settings::{MemoryStorage, Settings};
@@ -17,6 +17,7 @@ use hikari_settings_import::{
     SharedMacroProblemFn, program_folder,
 };
 use hikari_shell::controls::{CheckBox, LinkButton, Segment, SegmentedButtons, TextField};
+use hikari_shell::status_bar::tabular_figures;
 use hikari_shell::{
     LayoutDirection, LocaleDirectionExt as _, SettingsHandle, active_theme, colour_to_rgba,
     dialog_text_size,
@@ -30,10 +31,6 @@ const ROW_HEIGHT: f32 = 28.0;
 const VALUE_COLUMN: f32 = 160.0;
 const STATUS_COLUMN: f32 = 84.0;
 const DETAIL_LINES: f32 = 3.0;
-
-fn tabular_figures() -> FontFeatures {
-    FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)]))
-}
 
 pub(crate) type Importer = SettingsImportController<Settings<MemoryStorage>>;
 

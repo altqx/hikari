@@ -14,7 +14,7 @@ use crate::ShowFocusedContextMenu;
 use crate::chrome::{DockLabels, DockPalette, cached_panel_view, focus_frame, panel_focus_mark};
 use crate::error::DockError;
 use crate::focus::mark_tab_focus;
-use crate::group_header::{HeaderState, activates_control};
+use crate::group_header::{HeaderState, activates_control, panel_menu_icon};
 use crate::header::{DOCK_MENU_BUTTON_SIZE, DockToolbarRoom};
 use crate::panel::{DockArea, DockPanelMeta, DockPlacement, PANEL_BODY_MARGIN, PanelCatalog};
 use crate::pointer::pointer_tracker;
@@ -740,16 +740,7 @@ impl SideBarFrameState {
             );
         }
 
-        let menu_icon = bridge.zip(theme).and_then(|(bridge, theme)| {
-            bridge.icon_element(
-                "panel-menu",
-                px(16.0),
-                theme.resolved.roles.text(),
-                theme.resolved.roles.accent(),
-                self.rtl,
-                window,
-            )
-        });
+        let menu_icon = panel_menu_icon(self.rtl, window, cx);
         let drop_index = drag
             .and_then(|drag| drag.over)
             .and_then(|(over, index)| (over == edge).then_some(index));

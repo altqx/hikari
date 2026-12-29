@@ -12,31 +12,28 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_fonts::{LoadAction, LoadChoice, PickerResolution, RenameClash};
-use hikari_settings::{
-    ClashAction as TierClashAction, ClashChoice, Tier, WindowId, ids, remember_save_tier,
-    remembered_save_tier,
-};
+use hikari_settings::{ClashAction as TierClashAction, ClashChoice, Tier};
 use hikari_shell::style_preview::StyleSample;
 use hikari_shell::{
     AppDialog, ClashAction, ClashReviewSpec, ClashRow, ClashRowResult, DialogContent,
     DialogWindowSpec, FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter, I18nHandle,
     LocaleChanged, LocaleDirectionExt as _, LogNoticeRequest, LogSeverity, OpenFileRequest,
-    SettingsHandle,
     controls::{
         Button, CheckBox, ControlColours, FieldLook, ScrollBar, TierSaveButton, TierTransfer,
         ToolButton, field_frame, icon_element, rgba, tier_transfer_menu,
     },
-    dialog_body, dialog_window_handle, open_clash_review, post_notice, program_direction,
-    show_context_menu, show_dialog_window, with_text_menu,
+    dialog_body, dialog_window_handle, measured, open_clash_review, post_notice, program_direction,
+    remember_tier, remembered_tier, show_context_menu, show_dialog_window, text_tooltip,
+    with_text_menu,
 };
 
 use crate::catalog_window::FontCatalogWindowState;
 use crate::catalogs::{CatalogLoadCounts, CatalogLoadPreview, FontCatalogsEvent};
-use crate::collector_view::{BODY_TEXT_PX, text_tooltip, tr, tr_args, tr_count};
+use crate::collector_view::{BODY_TEXT_PX, tr, tr_args, tr_count};
 use crate::tiered_catalogs::{CatalogKey, CatalogRow, same_name};
 use crate::widgets::{
     NOTE_TEXT_PX, below, body_input, font_preview_style, font_sample, font_sample_preview,
-    measured, popup_frame, resolution_note, segmented, small_label, tr_arg,
+    popup_frame, resolution_note, segmented, small_label, tr_arg,
 };
 
 pub const FONT_CATALOGS_DIALOG_ID: &str = "fontCatalogs";
@@ -417,15 +414,7 @@ impl FontCatalogWindowView {
         if !self.state.read(cx).catalogs().read(cx).has_project() {
             return Tier::Mine;
         }
-        cx.try_global::<SettingsHandle>()
-            .and_then(|settings| {
-                let rows = settings
-                    .0
-                    .read(cx)
-                    .list(ids::WORKSPACE_SAVE_TIERS, WindowId(0));
-                remembered_save_tier(&rows, SAVE_TIER_LIST)
-            })
-            .unwrap_or(Tier::Project)
+        remembered_tier(SAVE_TIER_LIST, cx)
     }
 
     fn commit_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -828,17 +817,6 @@ fn review(
     });
 }
 
-fn remember_tier(tier: Tier, cx: &mut App) {
-    let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) else {
-        return;
-    };
-    settings.update(cx, |settings, cx| {
-        let rows = settings.list(ids::WORKSPACE_SAVE_TIERS, WindowId(0));
-        let rows = remember_save_tier(rows, SAVE_TIER_LIST, tier);
-        let _ = settings.set(ids::WORKSPACE_SAVE_TIERS, rows, cx);
-    });
-}
-
 impl FontCatalogWindowView {
     fn render_catalogues(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let c = ControlColours::active(cx);
@@ -1156,7 +1134,7 @@ impl FontCatalogWindowView {
                     .on_tier_change({
                         let view = cx.entity().downgrade();
                         move |tier, _, cx| {
-                            remember_tier(tier, cx);
+                            remember_tier(SAVE_TIER_LIST, tier, cx);
                             let _ = view.update(cx, |_, cx| cx.notify());
                         }
                     })

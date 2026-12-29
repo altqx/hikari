@@ -24,7 +24,7 @@ fn ms(v: i64) -> DocumentTime {
 }
 
 fn vfr(starts_ms: &[i64]) -> FrameTimeline {
-    FrameTimeline::indexed(starts_ms.iter().copied().map(ms).collect(), None)
+    FrameTimeline::indexed(starts_ms.iter().copied().map(ms).collect())
 }
 
 #[test]
@@ -142,8 +142,6 @@ fn frame_rate_keeps_the_exact_fraction() {
 fn frame_lookup_spec_example_variable_rate() {
     let tl = vfr(&[0, 40, 81, 120]);
     assert_eq!(tl.frame_at_or_after(ms(41)).unwrap().value(), 2);
-    assert_eq!(tl.frame_containing(ms(41)).unwrap().value(), 1);
-    assert_eq!(tl.frame_containing(ms(81)).unwrap().value(), 2);
     assert_eq!(tl.frame_at_or_after(ms(40)).unwrap().value(), 1);
 }
 
@@ -154,33 +152,12 @@ fn frame_lookup_out_of_range_is_an_error_not_a_clamp() {
         tl.frame_at_or_after(ms(121)),
         Err(ArithmeticError::OutOfRange)
     );
-    assert_eq!(
-        tl.frame_containing(ms(-1)),
-        Err(ArithmeticError::OutOfRange)
-    );
-    assert_eq!(tl.frame_containing(ms(120)).unwrap().value(), 3);
-    assert_eq!(
-        tl.frame_containing(ms(130)),
-        Err(ArithmeticError::OutOfRange)
-    );
-    let ended = FrameTimeline::indexed(vec![ms(0), ms(40)], Some(ms(80)));
-    assert_eq!(ended.frame_containing(ms(79)).unwrap().value(), 1);
-    assert_eq!(
-        ended.frame_containing(ms(80)),
-        Err(ArithmeticError::OutOfRange)
-    );
 }
 
 #[test]
 fn frame_lookup_disordered_starts_keep_identity() {
     let tl = vfr(&[0, 40, 40, 30, 120]);
     assert_eq!(tl.frame_at_or_after(ms(35)).unwrap().value(), 1);
-    assert_eq!(
-        tl.frame_start_microseconds(VideoFrameIndex::new(3))
-            .unwrap()
-            .numerator(),
-        30_000
-    );
 }
 
 #[test]
@@ -189,10 +166,6 @@ fn frame_lookup_constant_rate_is_exact_at_ntsc_boundaries() {
         FrameRate::make(24_000, 1001, Provenance::Exact).unwrap(),
         DocumentTime::from_microseconds(0),
         None,
-    );
-    assert_eq!(
-        tl.frame_start_microseconds(VideoFrameIndex::new(1)),
-        Rational::make(1_001_000_000, 24_000)
     );
     assert_eq!(
         tl.frame_at_or_after(DocumentTime::from_microseconds(41_708))
@@ -206,18 +179,6 @@ fn frame_lookup_constant_rate_is_exact_at_ntsc_boundaries() {
             .value(),
         2
     );
-    assert_eq!(
-        tl.frame_containing(DocumentTime::from_microseconds(41_708))
-            .unwrap()
-            .value(),
-        0
-    );
-    assert_eq!(
-        tl.frame_containing(DocumentTime::from_microseconds(41_709))
-            .unwrap()
-            .value(),
-        1
-    );
 }
 
 #[test]
@@ -228,13 +189,9 @@ fn frame_lookup_constant_rate_origin_and_bounds() {
         Some(10),
     );
     assert_eq!(tl.frame_at_or_after(ms(0)).unwrap().value(), 0);
+    assert_eq!(tl.frame_at_or_after(ms(1040)).unwrap().value(), 1);
     assert_eq!(
-        tl.frame_containing(ms(999)),
-        Err(ArithmeticError::OutOfRange)
-    );
-    assert_eq!(tl.frame_containing(ms(1040)).unwrap().value(), 1);
-    assert_eq!(
-        tl.frame_containing(ms(1400)),
+        tl.frame_at_or_after(ms(1400)),
         Err(ArithmeticError::OutOfRange)
     );
 }
@@ -284,7 +241,7 @@ fn t42a_offset_is_the_difference_of_frame_indices() {
             .iter()
             .map(|s| DocumentTime::from_microseconds(s.as_i64().unwrap()))
             .collect();
-        let tl = FrameTimeline::indexed(starts, None);
+        let tl = FrameTimeline::indexed(starts);
         let offset = frame_offset(
             &tl,
             DocumentTime::from_microseconds(c["anchor"].as_i64().unwrap()),

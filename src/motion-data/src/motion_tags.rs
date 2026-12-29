@@ -3,6 +3,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::PI;
 
 use hikari_subtitle::StyleValues;
+use hikari_visual_tools::gradient::{
+    TextPiece as Piece, parse_text_pieces as parse_text, render_text_pieces as render_text,
+    split_tags,
+};
 
 use crate::Track as MotionTrack;
 use crate::motion_data::{MotionFollow, MotionOptions};
@@ -137,7 +141,7 @@ pub(crate) fn parse_strict_number(text: &str) -> Option<f64> {
     text.parse::<f64>().ok().filter(|v| v.is_finite())
 }
 
-fn leading_number(text: &str) -> Option<f64> {
+pub(crate) fn leading_number(text: &str) -> Option<f64> {
     let bytes = text.as_bytes();
     let mut n = 0;
     while n < bytes.len() && is_number_byte(bytes[n]) {
@@ -157,7 +161,7 @@ fn inner(value: &str) -> &str {
     rest.strip_suffix(')').unwrap_or(rest)
 }
 
-fn parse_numbers(args: &str) -> Option<Vec<f64>> {
+pub(crate) fn parse_numbers(args: &str) -> Option<Vec<f64>> {
     let mut out = Vec::new();
     for part in split_args(args) {
         out.push(parse_strict_number(part)?);
@@ -513,95 +517,6 @@ fn style_value(k: Kind, p: &Props, res_x: f64, res_y: f64) -> Option<Value> {
         Kind::RectClip | Kind::RectIClip => Some([0.0, 0.0, res_x, res_y]),
         _ => is_transformable(k).then_some([0.0; 4]),
     }
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct Piece {
-    pub block: bool,
-    pub text: String,
-    pub tags: Vec<String>,
-}
-
-fn split_tags(block: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    let mut depth = 0i32;
-    for c in block.chars() {
-        if c == '\\' && depth == 0 {
-            out.push(String::new());
-        }
-        if out.is_empty() {
-            out.push(String::new());
-        }
-        if let Some(last) = out.last_mut() {
-            last.push(c);
-        }
-        if c == '(' {
-            depth += 1;
-        } else if c == ')' && depth > 0 {
-            depth -= 1;
-        }
-    }
-    out
-}
-
-pub(crate) fn parse_text(text: &str) -> Vec<Piece> {
-    let mut out: Vec<Piece> = Vec::new();
-    let mut i = 0;
-    while i < text.len() {
-        let rest = &text[i..];
-        let open = rest.find('{').map(|pos| i + pos);
-        let close = open.and_then(|o| text[o..].find('}').map(|pos| o + pos));
-        if open != Some(i) || close.is_none() {
-            let end = match (open, close) {
-                (Some(o), Some(_)) => o,
-                _ => text.len(),
-            };
-            let chunk = &text[i..end];
-            if let Some(last) = out.last_mut()
-                && !last.block
-            {
-                last.text.push_str(chunk);
-            } else {
-                out.push(Piece {
-                    block: false,
-                    text: chunk.to_owned(),
-                    tags: Vec::new(),
-                });
-            }
-            i = end;
-            continue;
-        }
-        if let (Some(o), Some(c)) = (open, close) {
-            out.push(Piece {
-                block: true,
-                text: String::new(),
-                tags: split_tags(&text[o + 1..c]),
-            });
-            i = c + 1;
-        } else {
-            break;
-        }
-    }
-    out
-}
-
-pub(crate) fn render_text(pieces: &[Piece]) -> String {
-    let mut out = String::new();
-    for p in pieces {
-        if !p.block {
-            out.push_str(&p.text);
-            continue;
-        }
-        if p.tags.is_empty() {
-            continue;
-        }
-        out.push('{');
-        for t in &p.tags {
-            out.push_str(t);
-        }
-        out.push('}');
-    }
-    out
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1013,6 +928,22 @@ pub(crate) struct Move {
 }
 
 impl Move {
+    pub fn from_args(args: &[f64], duration: i64) -> Option<Self> {
+        let (t1, t2) = match args.len() {
+            4 => (0.0, duration as f64),
+            6 => (args[4], args[5]),
+            _ => return None,
+        };
+        Some(Self {
+            x1: args[0],
+            y1: args[1],
+            x2: args[2],
+            y2: args[3],
+            t1,
+            t2,
+        })
+    }
+
     pub fn at(&self, time: f64) -> [f64; 2] {
         let progress = if self.t2 > self.t1 {
             ((time - self.t1) / (self.t2 - self.t1)).clamp(0.0, 1.0)
@@ -1026,21 +957,6 @@ impl Move {
             (1.0 - progress) * self.y1 + progress * self.y2,
         ]
     }
-}
-
-fn move_of(v: &TagView<'_>, duration: i64) -> Option<Move> {
-    let a = parse_numbers(inner(v.value))?;
-    if a.len() != 4 && a.len() != 6 {
-        return None;
-    }
-    Some(Move {
-        x1: a[0],
-        y1: a[1],
-        x2: a[2],
-        y2: a[3],
-        t1: if a.len() == 6 { a[4] } else { 0.0 },
-        t2: if a.len() == 6 { a[5] } else { duration as f64 },
-    })
 }
 
 pub(crate) struct PreparedLine {
@@ -1544,7 +1460,8 @@ pub(crate) fn prepare_line(
             if v.kind == Kind::Pos {
                 positioned = parse_numbers(inner(v.value)).is_some();
             } else {
-                line.mv = move_of(&v, duration);
+                line.mv =
+                    parse_numbers(inner(v.value)).and_then(|args| Move::from_args(&args, duration));
                 positioned = line.mv.is_some();
             }
         }

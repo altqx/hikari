@@ -32,7 +32,7 @@ use hikari_shell::{
     LayoutDirection, LiteralMenuItem, LocaleChanged, LocaleDirectionExt as _, MenuItem,
     MessageBoxEvent, MessageBoxSpec, MessageBoxView, MessageChoice, MessageChoiceRole, Modality,
     NoticeSeverity, SettingsHandle, context_menu_for, open_clash_review, open_dialog_window,
-    show_context_menu,
+    parse_mnemonic, show_context_menu,
 };
 use hikari_theme::UiFont;
 use serde_json::json;
@@ -42,8 +42,7 @@ use crate::colour::ScriptColour;
 use super::dropdown::{Picked, ScriptDropdown};
 use super::grid::{CellRects, FormGrid, placements};
 use super::model::{
-    ControlState, MnemonicTarget, ScriptDialogController, is_colour_kind, is_numeric_kind,
-    parse_mnemonic_label, tr, tr_1,
+    ControlState, MnemonicTarget, ScriptDialogController, is_colour_kind, is_numeric_kind, tr, tr_1,
 };
 
 const MARKER_ROOM: f32 = 6.0;
@@ -203,7 +202,7 @@ pub fn open_script_dialog(
 
 /// `label` without its mnemonic markers, underlining the letter while Alt is held.
 fn mnemonic_text(label: &str, underlined: bool) -> StyledText {
-    let parsed = parse_mnemonic_label(label);
+    let parsed = parse_mnemonic(label);
     let marks: Vec<(Range<usize>, HighlightStyle)> = parsed
         .mnemonic_range
         .filter(|_| underlined)
@@ -219,7 +218,7 @@ fn mnemonic_text(label: &str, underlined: bool) -> StyledText {
         })
         .into_iter()
         .collect();
-    StyledText::new(parsed.plain).with_highlights(marks)
+    StyledText::new(parsed.text.into_owned()).with_highlights(marks)
 }
 
 /// An invisible line that gives a control the width of its text and takes no height.
@@ -995,7 +994,7 @@ impl ScriptDialogView {
                 let mut marked = false;
                 for line in control.spec.label.split('\n') {
                     let line = line.strip_suffix('\r').unwrap_or(line);
-                    let has_mark = parse_mnemonic_label(line).mnemonic.is_some();
+                    let has_mark = parse_mnemonic(line).mnemonic.is_some();
                     lines = lines.child(
                         div()
                             .min_h(UiFont::label_height(cx))
@@ -1016,7 +1015,8 @@ impl ScriptDialogView {
             Widget::Area(_) => self.text_area(index, name, window, cx),
             Widget::Check(focus) => {
                 let label = &control.spec.label;
-                CheckBox::new(("scriptCheck", index), parse_mnemonic_label(label).plain)
+                let name = parse_mnemonic(label).text.into_owned();
+                CheckBox::new(("scriptCheck", index), name)
                     .content(mnemonic_text(label, self.alt_held))
                     .checked(control.checked)
                     .track_focus(focus)
@@ -1716,11 +1716,11 @@ impl DialogContent for ScriptDialogView {
             .zip(&self.buttons)
             .enumerate()
             .map(|(index, (label, focus))| {
-                let mut button =
-                    Button::new(("dialogButton", index), parse_mnemonic_label(label).plain)
-                        .content(mnemonic_text(label, self.alt_held))
-                        .track_focus(focus)
-                        .on_click(cx.listener(move |this, _, _, cx| this.press(index, cx)));
+                let name = parse_mnemonic(label).text.into_owned();
+                let mut button = Button::new(("dialogButton", index), name)
+                    .content(mnemonic_text(label, self.alt_held))
+                    .track_focus(focus)
+                    .on_click(cx.listener(move |this, _, _, cx| this.press(index, cx)));
                 if index == enter {
                     button = button.primary();
                 }

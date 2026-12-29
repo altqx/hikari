@@ -9,7 +9,6 @@ use gpui::{
 };
 use gpui_component::Sizable as _;
 use gpui_component::input::{InputEvent, InputState, Textarea, TextareaState};
-use hikari_i18n::FluentArgs;
 use hikari_plugin_protocol::manifest::{Manifest, Setting, SettingType};
 use hikari_plugin_protocol::project_plugins::projectable;
 use hikari_plugin_runtime::secrets::{PluginSecrets, SecretOwner};
@@ -19,20 +18,18 @@ use hikari_shell::controls::{
     ToolButton, field_frame,
 };
 use hikari_shell::{
-    CommandRegistry, I18nHandle, ServiceRegistryGlobal, SettingsPageId, SettingsPageMeta,
+    CommandRegistry, ServiceRegistryGlobal, SettingsPageId, SettingsPageMeta,
     SettingsPageRegistration, SettingsPageState, SettingsSectionMeta, SettingsTab, active_theme,
     colour_to_rgba,
 };
 use hikari_theme::IconBridge;
 use serde_json::{Map, Value, json};
 
-use crate::manager::installer_in;
 use crate::runtime::{ManagedPluginSnapshot, PluginRuntimeGlobal};
-use crate::wiring::COMMAND_PLUGINS;
+use crate::wiring::{COMMAND_PLUGINS, installer_for};
 
 pub const PLUGINS_SETTINGS_PAGE_ID: &str = "plugins";
 pub const PLUGINS_SETTINGS_PAGE_ORDER: u16 = 1150;
-const PLUGIN_API_VERSION: i64 = 1;
 const DEFAULT_LIST_LIMIT: usize = 256;
 const LABEL_WIDTH: f32 = 220.0;
 const NUMBER_FIELD_WIDTH: f32 = 120.0;
@@ -87,14 +84,7 @@ fn tr(cx: &App, key: &str) -> SharedString {
 }
 
 fn tr_args(cx: &App, key: &str, args: &[(&str, String)]) -> SharedString {
-    let Some(handle) = cx.try_global::<I18nHandle>() else {
-        return SharedString::from(key.to_owned());
-    };
-    let mut fluent = FluentArgs::new();
-    for (k, v) in args {
-        fluent.set(*k, v.clone());
-    }
-    SharedString::from(handle.0.read(cx).runtime().format(key, &fluent))
+    crate::wiring::tr(cx, key, args).into()
 }
 
 fn text_of(definition: &Value, key: &str) -> String {
@@ -1146,8 +1136,7 @@ pub fn set_plugin_setting(
             .unwrap_or_else(PoisonError::into_inner)
             .set(&owner, setting, &value);
     }
-    let user_dir = rt.with_state(|st| st.user_dir.clone());
-    if let Some(installer) = installer_in(user_dir, PLUGIN_API_VERSION) {
+    if let Some(installer) = installer_for(&rt) {
         installer.set_setting(plugin, setting, value.clone())?;
     }
     rt.with_state_mut(|st, _| st.set_plugin_setting(plugin, setting.to_owned(), value));

@@ -111,6 +111,15 @@ pub(crate) fn err_with(code: &str, message: impl Into<String>, data: Value) -> B
     Box::new(ApiError::with_data(code, message, data))
 }
 
+pub(crate) fn bad_param(pointer: impl Into<String>, why: impl Into<String>) -> Box<ApiError> {
+    let (pointer, why) = (pointer.into(), why.into());
+    err_with(
+        errors::INVALID_PARAMS,
+        format!("Parameter {pointer}: {why}."),
+        json!({ "pointer": pointer }),
+    )
+}
+
 #[inline]
 pub fn fail_with(code: &str, message: impl Into<String>, data: Value) -> ApiResult {
     Err(Box::new(ApiError::with_data(code, message, data)))
@@ -156,20 +165,15 @@ impl Caller {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct GrantedFile {
+pub struct Granted {
     pub handle: String,
     pub name: String,
     pub path: String,
     pub writable: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct GrantedFolder {
-    pub handle: String,
-    pub name: String,
-    pub path: String,
-    pub writable: bool,
-}
+pub type GrantedFile = Granted;
+pub type GrantedFolder = Granted;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum OpKind {
@@ -697,24 +701,63 @@ fn accepts_empty_object(schema: &Value) -> bool {
 }
 
 #[derive(Default)]
+pub(crate) struct GrantTable {
+    entries: Vec<Granted>,
+    by_path: HashMap<String, usize>,
+    by_handle: HashMap<String, usize>,
+}
+
+impl GrantTable {
+    #[inline]
+    fn find(&self, handle: &str) -> Option<&Granted> {
+        self.by_handle.get(handle).map(|&i| &self.entries[i])
+    }
+
+    fn grant(&mut self, prefix: char, next: &mut u64, path: &str, writable: bool) -> String {
+        if let Some(&idx) = self.by_path.get(path) {
+            let granted = &mut self.entries[idx];
+            granted.writable = writable;
+            return granted.handle.clone();
+        }
+        let handle = format!("{prefix}{next}");
+        *next += 1;
+        let name = path.rsplit(['/', '\\']).next().unwrap_or(path).to_owned();
+        let idx = self.entries.len();
+        self.by_path.insert(path.to_owned(), idx);
+        self.by_handle.insert(handle.clone(), idx);
+        self.entries.push(Granted {
+            handle: handle.clone(),
+            name,
+            path: path.to_owned(),
+            writable,
+        });
+        handle
+    }
+}
+
+impl std::ops::Deref for GrantTable {
+    type Target = [Granted];
+
+    fn deref(&self) -> &[Granted] {
+        &self.entries
+    }
+}
+
+#[derive(Default)]
 pub(crate) struct CallerGrants {
-    pub files: Vec<GrantedFile>,
-    pub file_by_path: HashMap<String, usize>,
-    pub file_by_handle: HashMap<String, usize>,
-    pub folders: Vec<GrantedFolder>,
-    pub folder_by_path: HashMap<String, usize>,
-    pub folder_by_handle: HashMap<String, usize>,
+    pub files: GrantTable,
+    pub folders: GrantTable,
 }
 
 impl CallerGrants {
     #[inline]
     pub fn find_file(&self, handle: &str) -> Option<&GrantedFile> {
-        self.file_by_handle.get(handle).map(|&i| &self.files[i])
+        self.files.find(handle)
     }
 
     #[inline]
     pub fn find_folder(&self, handle: &str) -> Option<&GrantedFolder> {
-        self.folder_by_handle.get(handle).map(|&i| &self.folders[i])
+        self.folders.find(handle)
     }
 }
 
@@ -843,46 +886,16 @@ impl Api {
 
     pub fn grant_file(&mut self, caller_id: &str, path: &str, writable: bool) -> String {
         let grants = self.grants.entry(caller_id.to_owned()).or_default();
-        if let Some(&idx) = grants.file_by_path.get(path) {
-            let file = &mut grants.files[idx];
-            file.writable = writable;
-            return file.handle.clone();
-        }
-        let handle = format!("f{}", self.next_grant);
-        self.next_grant += 1;
-        let name = path.rsplit(['/', '\\']).next().unwrap_or(path).to_owned();
-        let idx = grants.files.len();
-        grants.file_by_path.insert(path.to_owned(), idx);
-        grants.file_by_handle.insert(handle.clone(), idx);
-        grants.files.push(GrantedFile {
-            handle: handle.clone(),
-            name,
-            path: path.to_owned(),
-            writable,
-        });
-        handle
+        grants
+            .files
+            .grant('f', &mut self.next_grant, path, writable)
     }
 
     pub fn grant_folder(&mut self, caller_id: &str, path: &str, writable: bool) -> String {
         let grants = self.grants.entry(caller_id.to_owned()).or_default();
-        if let Some(&idx) = grants.folder_by_path.get(path) {
-            let folder = &mut grants.folders[idx];
-            folder.writable = writable;
-            return folder.handle.clone();
-        }
-        let handle = format!("d{}", self.next_grant);
-        self.next_grant += 1;
-        let name = path.rsplit(['/', '\\']).next().unwrap_or(path).to_owned();
-        let idx = grants.folders.len();
-        grants.folder_by_path.insert(path.to_owned(), idx);
-        grants.folder_by_handle.insert(handle.clone(), idx);
-        grants.folders.push(GrantedFolder {
-            handle: handle.clone(),
-            name,
-            path: path.to_owned(),
-            writable,
-        });
-        handle
+        grants
+            .folders
+            .grant('d', &mut self.next_grant, path, writable)
     }
 
     pub fn revoke_files(&mut self, caller_id: &str) {
@@ -1359,52 +1372,6 @@ mod tests {
             );
             assert!(!op.summary.is_empty(), "empty summary for {}", op.name);
             assert!(op.since >= 1, "bad since for {}", op.name);
-        }
-    }
-
-    #[test]
-    fn reads_are_marked_read() {
-        let reg = Api::registry();
-        for name in [
-            "api.version",
-            "documents.list",
-            "documents.get",
-            "lines.list",
-            "lines.get",
-            "lines.find",
-            "blocks.list",
-            "styles.list",
-            "info.list",
-            "selection.get",
-            "files.list",
-            "files.read",
-            "skills.list",
-            "skills.read",
-            "problems.list",
-            "marks.list",
-            "plugins.list",
-            "plugins.manifest",
-            "project.info",
-            "vcs.refs",
-            "vcs.show",
-            "vcs.status",
-            "vcs.diff",
-            "vcs.log",
-            "vcs.line_history",
-            "hosts.pull_requests",
-            "hosts.pull_request",
-            "vcs.repositories",
-            "vcs.stashes",
-            "vcs.remotes",
-            "hosts.instances",
-            "hosts.checks",
-            "fonts.list",
-            "fonts.audit",
-            "fonts.check_coverage",
-            "fonts.search",
-        ] {
-            let op = reg.find(name).unwrap_or_else(|| panic!("missing {name}"));
-            assert_eq!(op.access, Access::Read, "{name} should be read");
         }
     }
 

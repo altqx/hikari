@@ -5,13 +5,11 @@
 """
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 import shutil
 import stat
 import subprocess
-import sys
 import tempfile
 import unittest
 import zipfile
@@ -20,41 +18,13 @@ from unittest import mock
 
 import yaml
 
-TREE = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(TREE / "packaging"))
-import language_data  # noqa: E402
-import notices  # noqa: E402
-
-
-def load_module(name: str, rel_path: str):
-    spec = importlib.util.spec_from_file_location(name, TREE / rel_path)
-    assert spec and spec.loader
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
+from packaging_fixtures import TREE, fake_language_data, fake_rust_notices, load_module
+import notices
 
 RENDER_DESKTOP = load_module("render_desktop", "packaging/linux/render-desktop.py")
 STAGE_PAYLOAD = load_module("stage_payload", "packaging/linux/stage-payload.py")
 CHECK_HELPERS = load_module("check_helpers", "tests/packaging/check-helpers.py")
 PACK_DOCS = load_module("pack_docs_zip", "packaging/linux/pack-docs-zip.py")
-
-
-def fake_language_data(platform: str, root: Path, vcpkg: Path) -> Path:
-    sources = [root / "language" / path for path, _, _ in language_data.read_lock(platform)]
-    sources += [vcpkg / "share" / src for src, _ in language_data.VCPKG_FILES]
-    for src in sources:
-        src.parent.mkdir(parents=True, exist_ok=True)
-        src.write_text(src.name, encoding="utf-8")
-    return root / "language"
-
-
-def fake_rust_notices(root: Path) -> Path:
-    folder = root / "rust-notices"
-    folder.mkdir()
-    for name in (notices.THIRD_PARTY, notices.STANDARD_LIBRARY):
-        (folder / name).write_text(name, encoding="utf-8")
-    return folder
 
 
 class LinuxPackagingTests(unittest.TestCase):
@@ -269,21 +239,22 @@ class LinuxPackagingTests(unittest.TestCase):
     def test_check_helpers_handshakes(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            media = root / "hikari-media-helper"
-            media.write_text(
-                "#!/usr/bin/env python3\n"
-                "import struct, sys\n"
-                "hdr = struct.Struct('<4sIHHQQQ')\n"
-                "name = b'hikari-media-helper'\n"
-                f"version = {CHECK_HELPERS.protocol_version('media-protocol')}\n"
-                "sys.stdout.buffer.write(hdr.pack(b'HKRI', len(name), 1, version, 0, 0, 0) + name)\n"
-                "sys.stdout.buffer.flush()\n"
-                "data = sys.stdin.buffer.read(hdr.size)\n"
-                "magic, length, kind, *_ = hdr.unpack(data)\n"
-                "sys.exit(0 if (magic == b'HKRI' and kind == 2 and length == 0) else 3)\n",
-                encoding="utf-8",
-            )
-            media.chmod(0o755)
+            for name, protocol in (("hikari-media-helper", "media-protocol"), ("hikari-lua-helper", "lua-protocol")):
+                helper = root / name
+                helper.write_text(
+                    "#!/usr/bin/env python3\n"
+                    "import struct, sys\n"
+                    "hdr = struct.Struct('<4sIHHQQQ')\n"
+                    f"name = b'{name}'\n"
+                    f"version = {CHECK_HELPERS.protocol_version(protocol)}\n"
+                    "sys.stdout.buffer.write(hdr.pack(b'HKRI', len(name), 1, version, 0, 0, 0) + name)\n"
+                    "sys.stdout.buffer.flush()\n"
+                    "data = sys.stdin.buffer.read(hdr.size)\n"
+                    "magic, length, kind, *_ = hdr.unpack(data)\n"
+                    "sys.exit(0 if (magic == b'HKRI' and kind == 2 and length == 0) else 3)\n",
+                    encoding="utf-8",
+                )
+                helper.chmod(0o755)
 
             plugin = root / "hikari-plugin-host"
             plugin.write_text(
@@ -302,22 +273,6 @@ class LinuxPackagingTests(unittest.TestCase):
                 encoding="utf-8",
             )
             plugin.chmod(0o755)
-
-            lua = root / "hikari-lua-helper"
-            lua.write_text(
-                "#!/usr/bin/env python3\n"
-                "import struct, sys\n"
-                "hdr = struct.Struct('<4sIHHQQQ')\n"
-                "name = b'hikari-lua-helper'\n"
-                f"version = {CHECK_HELPERS.protocol_version('lua-protocol')}\n"
-                "sys.stdout.buffer.write(hdr.pack(b'HKRI', len(name), 1, version, 0, 0, 0) + name)\n"
-                "sys.stdout.buffer.flush()\n"
-                "data = sys.stdin.buffer.read(hdr.size)\n"
-                "magic, length, kind, *_ = hdr.unpack(data)\n"
-                "sys.exit(0 if (magic == b'HKRI' and kind == 2 and length == 0) else 3)\n",
-                encoding="utf-8",
-            )
-            lua.chmod(0o755)
             script = root / "Automation" / "automation" / "Autoload" / "sample.lua"
             script.parent.mkdir(parents=True)
             script.write_text("-- sample\n", encoding="utf-8")

@@ -116,7 +116,7 @@ pub enum PopupUse {
 }
 
 struct Schemas {
-    defs: Value,
+    defs: Map<String, Value>,
     pick: Map<String, Value>,
     live_pick: Map<String, Value>,
     input: Map<String, Value>,
@@ -126,7 +126,7 @@ struct Schemas {
 static SCHEMAS: LazyLock<Schemas> = LazyLock::new(|| {
     let read = |text: &str| serde_json::from_str(text).expect("the popup schemas are valid JSON");
     Schemas {
-        defs: serde_json::from_str(DEFS).expect("the popup schemas are valid JSON"),
+        defs: read(DEFS),
         pick: read(PICK),
         live_pick: read(LIVE_PICK),
         input: read(BOX),
@@ -442,7 +442,7 @@ impl PopupController {
         params: &Value,
     ) -> Result<Map<String, Value>, PluginRpcError> {
         if let Some(failed) = validate_schema(&schema(kind, used), params, &SCHEMAS.defs) {
-            let message = format!("{}: {}", failed.path, failed.detail);
+            let message = format!("{}: {}", failed.path, failed.message);
             return Err(PluginRpcError::invalid_params(message));
         }
         Ok(params.as_object().cloned().unwrap_or_default())

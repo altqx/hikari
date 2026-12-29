@@ -385,43 +385,29 @@ impl HelperHandle {
         payload: &[u8],
         handler: Handler,
     ) -> Result<u64, HostError> {
-        let (id, direct) = {
-            let mut guard = self.inner.lock_state();
-            let was_empty = !guard.core.has_outgoing();
-            let id = guard.core.send(frame_kind, run, payload, handler)?;
-            let direct = if was_empty
-                && !guard.writer_inflight
-                && payload.len() <= 4096
-                && !guard.write_closed
-            {
-                if let Ok(stdin_guard) = self.inner.stdin.try_lock() {
-                    if stdin_guard.is_some() {
-                        let (bytes, close_after) = guard.core.take_outgoing();
-                        Some((stdin_guard, bytes, close_after))
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                }
-            } else {
-                None
-            };
-            (id, direct)
-        };
-        if let Some((mut stdin_guard, bytes, close_after)) = direct {
-            if let Some(stdin) = stdin_guard.as_mut()
-                && (stdin.write_all(&bytes).is_err() || stdin.flush().is_err())
-            {
-                let _ = stdin_guard.take();
-            }
-            if close_after {
-                let _ = stdin_guard.take();
-            }
-            return Ok(id);
-        }
-        self.inner.writer_ready.notify_all();
+        let mut guard = self.inner.lock_state();
+        let was_empty = !guard.core.has_outgoing();
+        let id = guard.core.send(frame_kind, run, payload, handler)?;
+        self.write_or_wake_writer(guard, was_empty && payload.len() <= 4096);
         Ok(id)
+    }
+
+    fn write_or_wake_writer(&self, mut guard: MutexGuard<'_, Shared>, may_write_now: bool) {
+        if may_write_now
+            && !guard.writer_inflight
+            && !guard.write_closed
+            && let Ok(mut stdin_guard) = self.inner.stdin.try_lock()
+            && let Some(stdin) = stdin_guard.as_mut()
+        {
+            let (bytes, close_after) = guard.core.take_outgoing();
+            drop(guard);
+            if stdin.write_all(&bytes).is_err() || stdin.flush().is_err() || close_after {
+                let _ = stdin_guard.take();
+            }
+            return;
+        }
+        drop(guard);
+        self.inner.writer_ready.notify_all();
     }
 
     pub fn cancel(&self, request: u64) {
@@ -432,40 +418,12 @@ impl HelperHandle {
     }
 
     pub fn answer(&self, request: u64, call: u64, outcome: Outcome, payload: &[u8]) -> bool {
-        let direct = {
-            let mut guard = self.inner.lock_state();
-            let was_empty = !guard.core.has_outgoing();
-            let ok = guard.core.answer(request, call, outcome, payload);
-            if !ok {
-                return false;
-            }
-            if was_empty && !guard.writer_inflight && payload.len() <= 1024 && !guard.write_closed {
-                if let Ok(stdin_guard) = self.inner.stdin.try_lock() {
-                    if stdin_guard.is_some() {
-                        let (bytes, close_after) = guard.core.take_outgoing();
-                        Some((stdin_guard, bytes, close_after))
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                }
-            } else {
-                None
-            }
-        };
-        if let Some((mut stdin_guard, bytes, close_after)) = direct {
-            if let Some(stdin) = stdin_guard.as_mut()
-                && (stdin.write_all(&bytes).is_err() || stdin.flush().is_err())
-            {
-                let _ = stdin_guard.take();
-            }
-            if close_after {
-                let _ = stdin_guard.take();
-            }
-            return true;
+        let mut guard = self.inner.lock_state();
+        let was_empty = !guard.core.has_outgoing();
+        if !guard.core.answer(request, call, outcome, payload) {
+            return false;
         }
-        self.inner.writer_ready.notify_all();
+        self.write_or_wake_writer(guard, was_empty && payload.len() <= 1024);
         true
     }
 

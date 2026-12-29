@@ -19,7 +19,7 @@ mod text_outline;
 
 pub use catalogs::{
     Catalog, CatalogOrder, FontCatalogs, LoadAction, LoadChoice, RenameClash, compare_no_case,
-    decode_catalog_bytes, font_catalogs_autosave_file, same_no_case,
+    font_catalogs_autosave_file, same_no_case,
 };
 pub use collector::{
     Block, BlockHeader, CollectedFile, CollectorAction, CollectorDocument, CollectorOutput,
@@ -31,6 +31,7 @@ pub use faces::{
     CachedTextMeasurePort, SfntGlyphOutlinePort, reload_subtitle_fonts, subtitle_fonts_generation,
 };
 pub use filter::FontFamilyFilter;
+pub use hikari_text_encoding::decode_wx_conv_auto as decode_catalog_bytes;
 pub use inspect::{
     CoverageCheck, FaceTraits, FontCategory, SCRIPT_PROBES, VariableAxis, canonical_script_name,
     check_chars_coverage, detect_char_script, infer_traits_from_name, inspect_face_traits,
@@ -54,12 +55,12 @@ pub use place::{CollectorPlace, PlaceProblem, archive_path};
 pub use service::{
     CollectedFont, FaceListProgress, FontAttachment, FontCollection, FontError, FontReport,
     FontRequest, FontServiceEnvironment, FontServicePort, MAX_FONT_FILE_BYTES, NameMatch,
-    ReimportCheck, RequestReport, ResolvedFace, SelectionStage, SystemFace, fallback_faces,
-    read_font_file,
+    ReimportCheck, RequestReport, ResolvedFace, SelectionStage, SystemFace, external_faces_cover,
+    fallback_faces, read_font_file,
 };
 pub use session::{SessionFonts, memory_fonts, sha256_bytes, sha256_hex};
 pub use sfnt::{
-    FontParseError, external_faces, face_covers_all, font_names, has_glyph, has_symbol_cmap,
+    FontParseError, external_faces, face_covers_all, font_names, has_symbol_cmap,
     measure_face_extents, read_face_names, try_external_faces,
 };
 pub use suggest::{

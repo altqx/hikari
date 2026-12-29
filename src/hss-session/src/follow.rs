@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 
 type Copies = HashMap<HssId, Vec<HssId>>;
 
-fn sources_of(block: &HssBlock) -> &[HssId] {
+pub fn sources_of(block: &HssBlock) -> &[HssId] {
     match block {
         HssBlock::Effect(effect) => &effect.sources,
         HssBlock::Motion(motion) => &motion.sources,

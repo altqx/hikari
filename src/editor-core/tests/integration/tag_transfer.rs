@@ -1,7 +1,8 @@
 use hikari_editor_core::{
-    MAX_TAG_TRANSFER_UNITS, OriginalTags, RunPlacement, StyleValues, TranslationDraft,
-    compose_translation, read_original_tags, read_translation, to_utf8, to_utf16,
+    MAX_TAG_TRANSFER_UNITS, OriginalTags, RunPlacement, TranslationDraft, compose_translation,
+    read_original_tags, read_translation, to_utf8, to_utf16,
 };
+use hikari_subtitle::StyleValues;
 
 fn draft(body: &str, placements: &[(usize, usize, i32)]) -> TranslationDraft {
     TranslationDraft {

@@ -9,15 +9,16 @@ use hikari_subtitle::{
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ItemKind {
+    #[default]
     Line,
     Style,
     Info,
     Attachment,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ReviewItem {
     pub kind: ItemKind,
     pub line: LineId,
@@ -912,21 +913,8 @@ fn diff_documents(before_doc: &SubtitleDocument, after_doc: &SubtitleDocument) -
                 items.push(ReviewItem {
                     kind: ItemKind::Line,
                     line: line.id,
-                    before: None,
                     after: Some((*line).clone()),
-                    before_next: None,
-                    before_row: 0,
-                    moved: false,
-                    key: Vec::new(),
-                    style_before: None,
-                    style_after: None,
-                    info_before: None,
-                    info_after: None,
-                    attachment_kind: None,
-                    attachment_before: None,
-                    attachment_after: None,
-                    settled: false,
-                    undone: false,
+                    ..ReviewItem::default()
                 });
             }
             Some(idx) => {
@@ -942,16 +930,7 @@ fn diff_documents(before_doc: &SubtitleDocument, after_doc: &SubtitleDocument) -
                         before_next: next_in_before(idx),
                         before_row: idx,
                         moved: is_moved,
-                        key: Vec::new(),
-                        style_before: None,
-                        style_after: None,
-                        info_before: None,
-                        info_after: None,
-                        attachment_kind: None,
-                        attachment_before: None,
-                        attachment_after: None,
-                        settled: false,
-                        undone: false,
+                        ..ReviewItem::default()
                     });
                 }
             }
@@ -963,20 +942,9 @@ fn diff_documents(before_doc: &SubtitleDocument, after_doc: &SubtitleDocument) -
                 kind: ItemKind::Line,
                 line: old.id,
                 before: Some((*old).clone()),
-                after: None,
                 before_next: next_in_before(i),
                 before_row: i,
-                moved: false,
-                key: Vec::new(),
-                style_before: None,
-                style_after: None,
-                info_before: None,
-                info_after: None,
-                attachment_kind: None,
-                attachment_before: None,
-                attachment_after: None,
-                settled: false,
-                undone: false,
+                ..ReviewItem::default()
             });
         }
     }
@@ -990,22 +958,10 @@ fn diff_documents(before_doc: &SubtitleDocument, after_doc: &SubtitleDocument) -
         if was != is {
             items.push(ReviewItem {
                 kind: ItemKind::Style,
-                line: LineId::default(),
-                before: None,
-                after: None,
-                before_next: None,
-                before_row: 0,
-                moved: false,
                 key: name.clone(),
                 style_before: was,
                 style_after: is,
-                info_before: None,
-                info_after: None,
-                attachment_kind: None,
-                attachment_before: None,
-                attachment_after: None,
-                settled: false,
-                undone: false,
+                ..ReviewItem::default()
             });
         }
     }
@@ -1019,22 +975,10 @@ fn diff_documents(before_doc: &SubtitleDocument, after_doc: &SubtitleDocument) -
         if was != is {
             items.push(ReviewItem {
                 kind: ItemKind::Info,
-                line: LineId::default(),
-                before: None,
-                after: None,
-                before_next: None,
-                before_row: 0,
-                moved: false,
                 key: key.clone(),
-                style_before: None,
-                style_after: None,
                 info_before: was,
                 info_after: is,
-                attachment_kind: None,
-                attachment_before: None,
-                attachment_after: None,
-                settled: false,
-                undone: false,
+                ..ReviewItem::default()
             });
         }
     }
@@ -1051,22 +995,11 @@ fn diff_documents(before_doc: &SubtitleDocument, after_doc: &SubtitleDocument) -
         if was != is {
             items.push(ReviewItem {
                 kind: ItemKind::Attachment,
-                line: LineId::default(),
-                before: None,
-                after: None,
-                before_next: None,
-                before_row: 0,
-                moved: false,
                 key: key.1.clone(),
-                style_before: None,
-                style_after: None,
-                info_before: None,
-                info_after: None,
                 attachment_kind: Some(tag_kind(key.0)),
                 attachment_before: was,
                 attachment_after: is,
-                settled: false,
-                undone: false,
+                ..ReviewItem::default()
             });
         }
     }

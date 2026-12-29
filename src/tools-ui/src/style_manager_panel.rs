@@ -14,7 +14,7 @@ use hikari_shell::font_scan::FontScanHandle;
 use hikari_shell::{
     DocumentSessionEntity, I18nEntity, LocaleChanged, PanelDescriptor, PanelRegistration,
     PluginContent, ProjectChanged, ProjectsHandle, SettingsChanged, SettingsEntity, SettingsHandle,
-    ToastHandle, ToastLevel, WorkspaceEntity, WorkspaceHandle, plugin_content,
+    ToastLevel, WorkspaceEntity, WorkspaceHandle, plugin_content,
 };
 use hikari_subtitle::{Colour, StyleValues};
 use hikari_tools::style_manager::{
@@ -25,6 +25,7 @@ use hikari_tools::style_manager::{
 
 use crate::cloud_styles::{CloudMutationError, CloudStylesController, CloudStylesHandle};
 use crate::style_direction::{SharedDirection, choose_direction};
+use crate::style_manager_window::{push_notice, text};
 
 pub const STYLE_MANAGER_PANEL_NAME: &str = "styles";
 pub const STYLE_MANAGER_COMMAND_ID: &str = "GLOBAL_OPEN_STYLE_MANAGER";
@@ -168,15 +169,6 @@ impl StyleEditorState {
             StyleColourSlot::Secondary => self.draft.secondary,
             StyleColourSlot::Outline => self.draft.outline,
             StyleColourSlot::Back => self.draft.back,
-        }
-    }
-
-    pub fn set_colour(&mut self, slot: StyleColourSlot, colour: Colour) {
-        match slot {
-            StyleColourSlot::Primary => self.draft.primary = colour,
-            StyleColourSlot::Secondary => self.draft.secondary = colour,
-            StyleColourSlot::Outline => self.draft.outline = colour,
-            StyleColourSlot::Back => self.draft.back = colour,
         }
     }
 }
@@ -716,14 +708,8 @@ impl StyleManagerView {
                 return Err(self.i18n.read(cx).get(reason).into_owned());
             }
             let styles = self.catalogs.styles_mut();
-            let row = commit_style(styles, &edit).map_err(|dup| {
-                let name = String::from_utf8_lossy(&dup);
-                let mut args = FluentArgs::new();
-                args.set("arg1", FluentValue::from(name.as_ref()));
-                self.i18n
-                    .read(cx)
-                    .format("styles-style-named-already-exists", &args)
-            })?;
+            let row =
+                commit_style(styles, &edit).map_err(|dup| self.style_exists_text(&dup, cx))?;
             self.catalogs.mark_changed();
             self.store_catalogue(cx);
             self.editor.row = Some(row);
@@ -738,14 +724,8 @@ impl StyleManagerView {
         };
         let mut styles = document_styles(session_entity.read(cx).session()).unwrap_or_default();
         let old_len = styles.len();
-        let row = commit_style(&mut styles, &edit).map_err(|dup| {
-            let name = String::from_utf8_lossy(&dup);
-            let mut args = FluentArgs::new();
-            args.set("arg1", FluentValue::from(name.as_ref()));
-            self.i18n
-                .read(cx)
-                .format("styles-style-named-already-exists", &args)
-        })?;
+        let row =
+            commit_style(&mut styles, &edit).map_err(|dup| self.style_exists_text(&dup, cx))?;
         let mut origin: Vec<Option<usize>> = (0..old_len).map(Some).collect();
         while origin.len() < styles.len() {
             origin.push(None);
@@ -809,6 +789,15 @@ impl StyleManagerView {
         Ok(row)
     }
 
+    pub(crate) fn style_exists_text(&self, name: &[u8], cx: &App) -> String {
+        self.tf(
+            "styles-style-named-already-exists",
+            &[("arg1", FluentValue::from(text(name)))],
+            cx,
+        )
+        .to_string()
+    }
+
     fn commit_cloud_edit(
         &mut self,
         values: StyleValues,
@@ -837,14 +826,8 @@ impl StyleManagerView {
         } else {
             edit.row = None;
         }
-        let row = commit_style(&mut simulated, &edit).map_err(|dup| {
-            let name = String::from_utf8_lossy(&dup);
-            let mut args = FluentArgs::new();
-            args.set("arg1", FluentValue::from(name.as_ref()));
-            self.i18n
-                .read(cx)
-                .format("styles-style-named-already-exists", &args)
-        })?;
+        let row =
+            commit_style(&mut simulated, &edit).map_err(|dup| self.style_exists_text(&dup, cx))?;
         let is_new = self.editor.cloud_id.is_none() || row >= before_len;
         let final_row = if is_new {
             let created = cloud.update(cx, |c, cx| c.create_style(values.clone(), Vec::new(), cx));
@@ -905,17 +888,9 @@ impl StyleManagerView {
                 landed
             }
             Err(err) => {
-                let title = self
-                    .i18n
-                    .read(cx)
-                    .get("styles-cloud-save-failed")
-                    .into_owned();
+                let title = self.t("styles-cloud-save-failed", cx);
                 let detail = self.format_cloud_error(err, cx);
-                if let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) {
-                    toasts.update(cx, |host, cx| {
-                        host.push_notice(ToastLevel::Warning, title, detail, cx);
-                    });
-                }
+                push_notice(ToastLevel::Warning, title, detail, cx);
                 Vec::new()
             }
         }

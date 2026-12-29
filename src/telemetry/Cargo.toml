@@ -11,10 +11,8 @@ publish.workspace = true
 layer = "L0"
 
 [dependencies]
-getrandom = "=0.4.4"
 hikari-settings.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
 
 [lints]
 workspace = true

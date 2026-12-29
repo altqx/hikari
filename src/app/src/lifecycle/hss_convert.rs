@@ -24,10 +24,10 @@ use hikari_settings::{WindowId, ids};
 use hikari_shell::controls::FooterRole;
 use hikari_shell::{
     BarCommand, CommandAvailability, CommandRegistry, DialogContent, DialogWindowSpec,
-    FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter, InlineBarAction,
-    InlineBarSeverity, InlineBarSpec, LogNoticeRequest, LogSeverity, Modality, PushButtonKind,
-    SaveAnswer, SaveFileRequest, SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle,
-    command_window, inline_bar_order, post_notice, register_inline_bar_source, shell_window_handle,
+    FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter, InlineBarSeverity,
+    InlineBarSpec, LogNoticeRequest, LogSeverity, Modality, SaveAnswer, SaveFileRequest,
+    SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle, command_window, file_name,
+    inline_bar_order, register_inline_bar_source,
 };
 use hikari_subtitle::{SavePlace, SubtitleFormat};
 use hikari_vcs_panel::{commit_replacement, repository_to_commit};
@@ -40,13 +40,15 @@ use super::dialog_window::{
     plain_button, section_label, spoken_text, tr, tr_args, tr_count,
 };
 use super::hss::{NotSaved, tell_not_saved};
+use super::hss_saved::turn_on;
+use super::hss_video::button;
 use super::message_box::{DefaultButton, Message, Severity, ask_or};
 use super::saving::{ask_for_encoding, confirm_script_info, either, save_to_within};
 use crate::automation_plugins::formats::document_format;
 use crate::background_save::{
     Awaited, SaveLimits, after_saves, change_format, target_of_now, version_of,
 };
-use crate::document_commands::{document_to_save, mixes_encodings, window_of};
+use crate::document_commands::{document_to_save, mixes_encodings, post_document_notice};
 use crate::drive::ask_drive;
 
 const DIALOG: &str = "convertToHss";
@@ -55,12 +57,6 @@ const COMMAND: &str = "GLOBAL_CONVERT_TO_HSS";
 const ACCEPT_OFFER: &str = "app.hss_convert.accept_offer";
 const DISMISS_OFFER: &str = "app.hss_convert.dismiss_offer";
 const LIST_HEIGHT: f32 = 132.0;
-
-fn name_of(path: &Path) -> String {
-    path.file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default()
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum AssSource {
@@ -387,14 +383,17 @@ struct Shown {
 }
 
 fn commit_message(source: &Path, target: &Path, cx: &App) -> String {
-    let names = [("hss", name_of(target)), ("ass", name_of(source))];
+    let names = [("hss", file_name(target)), ("ass", file_name(source))];
     tr_args(cx, "hss-convert-commit-message", &names).to_string()
 }
 
 impl Shown {
     fn of(plan: &Plan, cx: &App) -> Self {
         let neighbour = plan.source.mkv().unwrap_or_else(|| plan.source.path());
-        let names = [("hss", name_of(&plan.target)), ("ass", name_of(neighbour))];
+        let names = [
+            ("hss", file_name(&plan.target)),
+            ("ass", file_name(neighbour)),
+        ];
         let beside = plan.target.parent() == neighbour.parent();
         let intro = if beside {
             "hss-convert-makes-beside"
@@ -437,7 +436,7 @@ impl Shown {
                 tr_args(
                     cx,
                     "hss-convert-delete",
-                    &[("ass", name_of(plan.source.path()))],
+                    &[("ass", file_name(plan.source.path()))],
                 )
             }),
             commit: (on_disk && plan.repository.is_some()).then(|| {
@@ -651,7 +650,7 @@ fn ask_to_replace(plan: Plan, done: SaveAnswer, cx: &mut App) {
         text: tr_args(
             cx,
             "attachments-already-exists-replace-it",
-            &[("arg1", name_of(&plan.target))],
+            &[("arg1", file_name(&plan.target))],
         ),
         detail: Vec::new(),
         accept: tr(cx, "attachments-replace"),
@@ -697,7 +696,7 @@ fn choose_name(mut plan: Plan, done: SaveAnswer, cx: &mut App) {
             "documents-hikarisub-source-hss",
             [HSS_EXTENSION],
         )],
-        suggested_name: Some(name_of(&plan.target)),
+        suggested_name: Some(file_name(&plan.target)),
         default_extension: None,
     };
     let title = tr(cx, "hss-convert-title");
@@ -749,8 +748,8 @@ fn write_now(plan: Plan, done: SaveAnswer, cx: &mut App) {
     };
     let on_disk = plan.source.on_disk();
     let names = [
-        ("hss", name_of(&plan.target)),
-        ("ass", name_of(plan.source.path())),
+        ("hss", file_name(&plan.target)),
+        ("ass", file_name(plan.source.path())),
     ];
     if on_disk && target_of_now(plan.source.path(), cx) == target_of_now(&plan.target, cx) {
         let text = tr_args(cx, "hss-convert-same-file", &names);
@@ -889,7 +888,7 @@ impl OldAss {
             Err(NotDeleted::Failed) => "hss-convert-ass-not-deleted",
         };
         tell_converted(&self.hss, Some(&self.ass), cx);
-        let text = tr_args(cx, why, &[("ass", name_of(&self.ass))]);
+        let text = tr_args(cx, why, &[("ass", file_name(&self.ass))]);
         tell_not_deleted(self.id, &self.ass, text, self.repository.is_some(), cx);
     }
 }
@@ -907,9 +906,9 @@ fn tell_converted(hss: &Path, kept: Option<&Path>, cx: &mut App) {
     let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) else {
         return;
     };
-    let title = tr_args(cx, "hss-converted", &[("hss", name_of(hss))]);
+    let title = tr_args(cx, "hss-converted", &[("hss", file_name(hss))]);
     let text = kept.map_or_else(SharedString::default, |ass| {
-        tr_args(cx, "hss-convert-ass-stays", &[("ass", name_of(ass))])
+        tr_args(cx, "hss-convert-ass-stays", &[("ass", file_name(ass))])
     });
     toasts.update(cx, |host, cx| {
         host.push_notice_with_actions(ToastLevel::Success, title, text, Vec::new(), cx);
@@ -917,9 +916,8 @@ fn tell_converted(hss: &Path, kept: Option<&Path>, cx: &mut App) {
 }
 
 fn tell(id: DocumentId, file: &Path, severity: LogSeverity, text: SharedString, cx: &mut App) {
-    let mut notice = LogNoticeRequest::new(severity, name_of(file), text);
-    notice.window = window_of(id, cx);
-    post_notice(cx, notice);
+    let notice = LogNoticeRequest::new(severity, file_name(file), text);
+    post_document_notice(id, notice, cx);
 }
 
 fn was_offered(cx: &App) -> bool {
@@ -927,14 +925,6 @@ fn was_offered(cx: &App) -> bool {
         let settings = settings.0.read(cx);
         settings.boolean(ids::WORKSPACE_OFFERED_HSS, WindowId(0))
     })
-}
-
-fn end_offer(cx: &mut App) {
-    if let Some(settings) = cx.try_global::<SettingsHandle>().map(|s| s.0.clone()) {
-        let _ = settings.update(cx, |settings, cx| {
-            settings.set(ids::WORKSPACE_OFFERED_HSS, true, cx)
-        });
-    }
 }
 
 fn is_made_from_hss(id: DocumentId, cx: &App) -> bool {
@@ -967,19 +957,6 @@ fn dismiss_mkv_offer(id: DocumentId, cx: &mut App) {
     dismissed.insert(id);
 }
 
-fn refresh_shell_window(shell: WindowId, current: Option<&mut Window>, cx: &mut App) {
-    let handle = shell_window_handle(shell, cx);
-    if let Some(window) = current
-        && handle.is_none_or(|handle| handle.window_id() == window.window_handle().window_id())
-    {
-        window.refresh();
-        return;
-    }
-    if let Some(handle) = handle {
-        let _ = handle.update(cx, |_, window, _| window.refresh());
-    }
-}
-
 fn offer_bar(window: WindowId, cx: &App) -> Vec<InlineBarSpec> {
     let Some(id) = cx
         .try_global::<WorkspaceHandle>()
@@ -1001,15 +978,8 @@ fn offer_bar(window: WindowId, cx: &App) -> Vec<InlineBarSpec> {
             if is_mkv_offer_dismissed(id, cx) {
                 return Vec::new();
             }
-            tr_args(cx, "hss-offer-mkv", &[("mkv", name_of(mkv))]).to_string()
+            tr_args(cx, "hss-offer-mkv", &[("mkv", file_name(mkv))]).to_string()
         }
-    };
-    let button = |label, command| InlineBarAction {
-        icon_role: None,
-        label: tr(cx, label).to_string(),
-        kind: PushButtonKind::Normal,
-        enabled: true,
-        command: BarCommand::new(command),
     };
     vec![InlineBarSpec {
         key: "hss-offer-bar".into(),
@@ -1018,8 +988,8 @@ fn offer_bar(window: WindowId, cx: &App) -> Vec<InlineBarSpec> {
         text,
         progress: None,
         actions: vec![
-            button("hss-offer-convert", ACCEPT_OFFER),
-            button("hss-offer-not-now", DISMISS_OFFER),
+            button("hss-offer-convert", ACCEPT_OFFER, cx),
+            button("hss-offer-not-now", DISMISS_OFFER, cx),
         ],
         close: Some(BarCommand::new(DISMISS_OFFER)),
     }]
@@ -1042,13 +1012,12 @@ pub(super) fn register(cx: &mut App) {
                 .and_then(|id| ass_source(id, cx))
                 .is_some_and(|source| !source.on_disk());
             if !is_mkv {
-                end_offer(cx);
+                turn_on(ids::WORKSPACE_OFFERED_HSS, cx);
             }
             CommandRegistry::dispatch_global(COMMAND, &Value::Null, window, cx)
         });
         reg.register_handler(DISMISS_OFFER, |_, window, cx| {
-            let shell = command_window(window.as_deref(), cx);
-            let active = shell.and_then(|shell| {
+            let active = command_window(window.as_deref(), cx).and_then(|shell| {
                 cx.try_global::<WorkspaceHandle>()
                     .and_then(|ws| ws.0.read(cx).active_in(shell))
             });
@@ -1056,11 +1025,9 @@ pub(super) fn register(cx: &mut App) {
                 && ass_source(id, cx).is_some_and(|source| !source.on_disk())
             {
                 dismiss_mkv_offer(id, cx);
-                if let Some(shell) = shell {
-                    refresh_shell_window(shell, window, cx);
-                }
+                crate::banners::changed(cx);
             } else {
-                end_offer(cx);
+                turn_on(ids::WORKSPACE_OFFERED_HSS, cx);
             }
             Ok(Value::Null)
         });
@@ -1107,9 +1074,7 @@ mod tests {
             let _ = desk.start.send(());
             let ass = desk.folder.join("ep04.ass");
             fs::write(&ass, ASS).unwrap();
-            let args = json!({ "file": ass });
-            CommandRegistry::dispatch_global("document.open_sync", &args, None, cx).unwrap();
-            let id = desk.workspace.read(cx).active_document().unwrap();
+            let id = desk.open_file(&ass, cx);
             desk.type_text(id, "Two", cx);
             let run = |target: &str, cx: &mut App| {
                 let plan = plan(id, desk.folder.join(target), cx);
@@ -1185,9 +1150,7 @@ mod tests {
             let ass = desk.folder.join("song.ass");
             let template = "Comment: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,template syl,{\\an5}";
             fs::write(&ass, format!("{ASS}{template}\n")).unwrap();
-            let args = json!({ "file": ass });
-            CommandRegistry::dispatch_global("document.open_sync", &args, None, cx).unwrap();
-            let id = desk.workspace.read(cx).active_document().unwrap();
+            let id = desk.open_file(&ass, cx);
             fs::create_dir(desk.folder.join("taken.hss")).unwrap();
 
             let failing = plan(id, desk.folder.join("taken.hss"), cx);
@@ -1215,9 +1178,7 @@ mod tests {
             crate::lifecycle::install_autosave(&desk.folder.join("user"), cx);
             let ass = desk.folder.join("ep04.ass");
             fs::write(&ass, ASS).unwrap();
-            let args = json!({ "file": ass });
-            CommandRegistry::dispatch_global("document.open_sync", &args, None, cx).unwrap();
-            let id = desk.workspace.read(cx).active_document().unwrap();
+            let id = desk.open_file(&ass, cx);
             desk.type_text(id, "Two", cx);
             let hangs = plan(id, desk.folder.join("ep04.hss"), cx);
             write(hangs, Box::new(|saved, _| assert!(!saved)), cx);
@@ -1274,14 +1235,7 @@ mod tests {
 
             let disk_ass = desk.folder.join("disk.ass");
             fs::write(&disk_ass, ASS).unwrap();
-            CommandRegistry::dispatch_global(
-                "document.open_sync",
-                &json!({ "file": disk_ass }),
-                None,
-                cx,
-            )
-            .unwrap();
-            let disk_id = desk.workspace.read(cx).active_document().unwrap();
+            let disk_id = desk.open_file(&disk_ass, cx);
 
             let srt = b"1\n00:00:01,000 --> 00:00:02,000\nHello\n";
             let srt_id = open_mkv_track(&desk, "ep03.mkv", "ep03.srt", srt, "srt", cx);

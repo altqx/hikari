@@ -38,13 +38,3 @@ pub fn render_cost_lines(cost: Option<&RenderCost>, i18n: &I18n) -> Vec<String> 
     }
     lines
 }
-
-/// Formats a millisecond position as `H:MM:SS.cc` for the Video transport timecode button.
-pub fn format_video_timecode(ms: i64) -> String {
-    let clamped = ms.max(0);
-    let cs = (clamped / 10) % 100;
-    let secs = (clamped / 1_000) % 60;
-    let mins = (clamped / 60_000) % 60;
-    let hours = clamped / 3_600_000;
-    format!("{hours}:{mins:02}:{secs:02}.{cs:02}")
-}

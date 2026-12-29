@@ -45,16 +45,37 @@ impl TextMeasurePort for FixedMeasure {
     }
 }
 
-struct Host {
-    v: VideoView,
-    s: Option<DocumentSession>,
+pub(super) struct Host {
+    pub(super) v: VideoView,
+    pub(super) s: Option<DocumentSession>,
     g: Option<Gesture>,
-    picker: BatchPicker,
+    pub(super) picker: BatchPicker,
     measurer: FixedMeasure,
-    measures: bool,
+    pub(super) measures: bool,
     frames: LegacyTimebase,
-    bells: i32,
-    notices: Vec<ToolNotice>,
+    pub(super) bells: i32,
+    pub(super) notices: Vec<ToolNotice>,
+}
+
+impl Host {
+    pub(super) fn open(dialogue: &str) -> Self {
+        let mut host = Self {
+            s: Some(DocumentSession::new(
+                load(&format!("{HEADER}{dialogue}")),
+                false,
+            )),
+            ..Default::default()
+        };
+        host.v.set_client(640, 360, 0);
+        host.v.set_script(640, 360);
+        host.v.open(SourceGeometry {
+            width: 640,
+            height: 360,
+            sar_num: 1,
+            sar_den: 1,
+        });
+        host
+    }
 }
 
 impl Default for Host {
@@ -169,19 +190,9 @@ impl Fixture {
     }
 
     fn with_end(text: &str, end: &str) -> Self {
-        let ass = format!("{HEADER}Dialogue: 0,0:00:00.00,{end},Default,,0,0,0,,{text}\n");
-        let mut host = Host {
-            s: Some(DocumentSession::new(load(&ass), false)),
-            ..Default::default()
-        };
-        host.v.set_client(640, 360, 0);
-        host.v.set_script(640, 360);
-        host.v.open(SourceGeometry {
-            width: 640,
-            height: 360,
-            sar_num: 1,
-            sar_den: 1,
-        });
+        let mut host = Host::open(&format!(
+            "Dialogue: 0,0:00:00.00,{end},Default,,0,0,0,,{text}\n"
+        ));
         let first = host
             .s
             .as_ref()

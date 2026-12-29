@@ -10,7 +10,7 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState};
 use hikari_document::DocumentId;
 use hikari_i18n::FluentValue;
-use hikari_settings::Tier as SharedTier;
+use hikari_settings::other_tier;
 use hikari_shell::controls::{
     Button, ComboBox, ComboTier, Popover, TextField, TierChip, TierSaveButton, TierTransfer,
     ToolButton, tier_transfer_menu, with_tooltip,
@@ -19,8 +19,9 @@ use hikari_shell::{
     ChooseStylesEvent, ChooseStylesPopover, ClashAction as Answer, ClashReviewSpec, ClashRow,
     ClashRowResult, DialogButton, DialogButtonRole, DialogSpec, FileDialogOutcome, FileDialogRole,
     FileDialogService, FileFilter, LocaleDirectionExt as _, LogSeverity, NoticeSeverity,
-    OpenFileRequest, TypeRole, active_theme, colour_to_rgba, log_notice, open_clash_review,
-    program_direction, show_context_menu, show_dialog,
+    OpenFileRequest, TypeRole, active_theme, colour_to_rgba, log_notice, measured,
+    open_clash_review, program_direction, remember_tier, remembered_tier, show_context_menu,
+    show_dialog,
 };
 use hikari_tools::style_manager::{
     ClashAction, ClashChoice, ClashChoices, StyleClash, StyleList, Tier, document_styles,
@@ -29,9 +30,8 @@ use hikari_tools::style_manager::{
 
 use crate::attachments_window::start_folder;
 use crate::qt_controls::{RADIUS, icon, role_px, text_width};
-use crate::shift_parts::{remember_tier, remembered_tier};
 use crate::style_manager_panel::StyleManagerView;
-use crate::style_manager_window::{StyleStep, measured, text};
+use crate::style_manager_window::{StyleStep, text};
 
 const SAVE_TIER_LIST: &str = "styleCatalogs";
 const STYLE_FILE_ROLE: FileDialogRole = FileDialogRole::Custom("styleFile");
@@ -119,20 +119,6 @@ pub(crate) struct ListsKey {
 
 fn style_file_filter() -> FileFilter {
     FileFilter::new("styles-ass-subtitle-files", ["ass"])
-}
-
-const fn shared(tier: Tier) -> SharedTier {
-    match tier {
-        Tier::Project => SharedTier::Project,
-        Tier::Mine => SharedTier::Mine,
-    }
-}
-
-const fn catalogue_tier(tier: SharedTier) -> Tier {
-    match tier {
-        SharedTier::Project => Tier::Project,
-        SharedTier::Mine => Tier::Mine,
-    }
 }
 
 fn choice_of(result: &ClashRowResult) -> ClashChoice {
@@ -317,7 +303,7 @@ impl StyleManagerView {
         let view = cx.entity().downgrade();
         spec.name_taken = Some(Rc::new(move |name, _, cx| {
             view.upgrade().is_some_and(|view| {
-                let taken = view.read(cx).catalogs.names_in_tier(from.other());
+                let taken = view.read(cx).catalogs.names_in_tier(other_tier(from));
                 taken.iter().any(|other| other == name.as_bytes())
             })
         }));
@@ -334,7 +320,7 @@ impl StyleManagerView {
         let bounds = self.ui.catalogue.tier_button.get();
         let view = cx.entity().downgrade();
         let menu = tier_transfer_menu(
-            shared(from),
+            from,
             movable,
             bounds.bottom_left(),
             &self.i18n,
@@ -362,19 +348,14 @@ impl StyleManagerView {
             &[("arg1", FluentValue::from(name.clone()))],
             cx,
         );
-        let button = |id: &'static str, label: &'static str, role| DialogButton {
-            id: id.into(),
-            label_ftl: label.into(),
-            role,
-        };
         let (view, host) = (cx.entity().downgrade(), window.window_handle());
         let spec = DialogSpec::new("styleDeleteCatalogue", "styles-delete-catalogue")
             .message(question)
             .detail(detail)
             .severity(NoticeSeverity::Warning)
             .buttons(vec![
-                button("delete", "styles-delete", DialogButtonRole::Danger),
-                button("cancel", "styles-cancel", DialogButtonRole::Cancel),
+                DialogButton::new("delete", "styles-delete", DialogButtonRole::Danger),
+                DialogButton::new("cancel", "styles-cancel", DialogButtonRole::Cancel),
             ])
             .default_button("cancel")
             .on_close(move |answer, cx| {
@@ -706,11 +687,11 @@ impl StyleManagerView {
         let notice = DialogSpec::new("styleListsChanged", "styles-copy-styles")
             .message(reason)
             .severity(NoticeSeverity::Error)
-            .buttons(vec![DialogButton {
-                id: "ok".into(),
-                label_ftl: "styles-ok".into(),
-                role: DialogButtonRole::Primary,
-            }]);
+            .buttons(vec![DialogButton::new(
+                "ok",
+                "styles-ok",
+                DialogButtonRole::Primary,
+            )]);
         show_dialog(window, cx, notice);
     }
 
@@ -897,7 +878,7 @@ impl StyleManagerView {
         let naming = self.ui.catalogue.naming.as_ref()?;
         let name = naming.name.read(cx).value().trim().to_owned();
         let tier = if self.catalogs.has_project() {
-            catalogue_tier(remembered_tier(SAVE_TIER_LIST, cx))
+            remembered_tier(SAVE_TIER_LIST, cx)
         } else {
             Tier::Mine
         };
@@ -952,7 +933,7 @@ impl StyleManagerView {
             "newCatalogSave",
             &self.i18n,
             self.t("styles-create", cx),
-            shared(tier),
+            tier,
             self.catalogs.has_project(),
         )
         .disabled(!self.catalogs.can_create(name.as_bytes(), tier))
@@ -1017,8 +998,7 @@ impl StyleManagerView {
         let parts = if self.catalogs.in_cloud() {
             cloud_chip + BUTTON + 2.0 * ROW_GAP
         } else if self.in_tiers() {
-            let chip =
-                TierChip::width(&self.i18n, shared(self.catalogs.current_tier()), window, cx);
+            let chip = TierChip::width(&self.i18n, self.catalogs.current_tier(), window, cx);
             cloud_chip + chip + 3.0 * BUTTON + 5.0 * ROW_GAP
         } else {
             cloud_chip + 2.0 * BUTTON + 3.0 * ROW_GAP
@@ -1026,9 +1006,9 @@ impl StyleManagerView {
         heading + px(HEADING_END + ComboBox::MIN_WIDTH + parts)
     }
 
-    pub(crate) fn cloud_quota_text(&self, cx: &App) -> SharedString {
+    pub(crate) fn cloud_quota_text(&self, key: &str, cx: &App) -> SharedString {
         self.tf(
-            "styles-cloud-quota",
+            key,
             &[
                 (
                     "count",
@@ -1047,7 +1027,7 @@ impl StyleManagerView {
         format!(
             "{} · {}",
             self.t("styles-cloud", cx),
-            self.cloud_quota_text(cx)
+            self.cloud_quota_text("styles-cloud-quota", cx)
         )
         .into()
     }
@@ -1063,9 +1043,9 @@ impl StyleManagerView {
         let tiers = (rows.iter())
             .map(|row| ComboTier {
                 tier: match row.tier.as_str() {
-                    "project" => Some(SharedTier::Project),
+                    "project" => Some(Tier::Project),
                     "plugin" => None,
-                    _ => Some(SharedTier::Mine),
+                    _ => Some(Tier::Mine),
                 },
                 hidden: row.hidden,
             })
@@ -1075,8 +1055,7 @@ impl StyleManagerView {
             let widest = (items.iter())
                 .map(|name| text_width(name, FontWeight::NORMAL, window, cx).ceil())
                 .fold(px(0.0), Pixels::max);
-            let chip =
-                TierChip::width(&self.i18n, shared(self.catalogs.current_tier()), window, cx);
+            let chip = TierChip::width(&self.i18n, self.catalogs.current_tier(), window, cx);
             ComboBox::MIN_WIDTH.max(f32::from(widest) + ComboBox::TEXT_MARGINS) + chip + 8.0
         } else {
             0.0
@@ -1119,20 +1098,7 @@ impl StyleManagerView {
         let cloud_chip = self.catalogs.cloud_enabled().then(|| {
             let at_limit = self.catalogs.cloud_at_limit();
             let label = self.cloud_pill_label(cx);
-            let tip = self.tf(
-                "styles-cloud-tier-tooltip",
-                &[
-                    (
-                        "count",
-                        FluentValue::from(self.catalogs.cloud_count() as i64),
-                    ),
-                    (
-                        "limit",
-                        FluentValue::from(self.catalogs.cloud_limit() as i64),
-                    ),
-                ],
-                cx,
-            );
+            let tip = self.cloud_quota_text("styles-cloud-tier-tooltip", cx);
             let border = if at_limit {
                 roles.warning()
             } else if in_cloud {
@@ -1199,7 +1165,7 @@ impl StyleManagerView {
         let new = (!in_cloud).then(|| {
             let new = ToolButton::new("newCatalog", "add", self.t("styles-new-catalogue", cx))
                 .on_click(cx.listener(|this, _, window, cx| this.open_new_catalogue(window, cx)));
-            measured(&ui.new_button, new.into_any_element())
+            measured(&ui.new_button, div().child(new))
         });
         let delete = (!in_cloud).then(|| {
             ToolButton::new(
@@ -1211,14 +1177,13 @@ impl StyleManagerView {
             .on_click(cx.listener(|this, _, window, cx| this.ask_delete_catalogue(window, cx)))
         });
         let chip = in_tiers.then(|| {
-            TierChip::new("styleCatalogTier", &self.i18n, shared(tier))
-                .disabled(self.catalogs.read_only())
+            TierChip::new("styleCatalogTier", &self.i18n, tier).disabled(self.catalogs.read_only())
         });
         let more = in_tiers.then(|| {
             let more = self.t("styles-more-options", cx);
             let button = ToolButton::new("catalogTierMenuButton", "panel-menu", more)
                 .on_click(cx.listener(|this, _, window, cx| this.open_tier_menu(window, cx)));
-            measured(&ui.tier_button, button.into_any_element())
+            measured(&ui.tier_button, div().child(button))
         });
         let combo = self.catalogue_box(window, cx);
         div()
@@ -1253,20 +1218,7 @@ impl StyleManagerView {
                 );
             }
             if self.catalogs.cloud_at_limit() {
-                let text = self.tf(
-                    "styles-cloud-limit-reached-note",
-                    &[
-                        (
-                            "count",
-                            FluentValue::from(self.catalogs.cloud_count() as i64),
-                        ),
-                        (
-                            "limit",
-                            FluentValue::from(self.catalogs.cloud_limit() as i64),
-                        ),
-                    ],
-                    cx,
-                );
+                let text = self.cloud_quota_text("styles-cloud-limit-reached-note", cx);
                 return Some(
                     div()
                         .flex()
@@ -1322,7 +1274,7 @@ impl StyleManagerView {
             this.open_chooser(Choosing::FromCatalogue, window, cx);
         }));
         let bounds = &self.ui.catalogue.from_catalogue_button;
-        measured(bounds, button.into_any_element()).into_any_element()
+        measured(bounds, div().child(button)).into_any_element()
     }
 }
 

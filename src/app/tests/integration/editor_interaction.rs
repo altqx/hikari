@@ -10,8 +10,8 @@ use gpui::{
 };
 use hikari_ass::{encode_ass, with_generator_comment};
 use hikari_document::{
-    ACTIVE_LINE_KEY, ChangeState, Document, DocumentId, LAYOUT_KEY, PermitId, SaveCompletion,
-    SavePlan, Selection, SubtitleFormat, WriteOutcome, atomic_write, load_ass_file_sync,
+    ChangeState, DocumentId, PermitId, SaveCompletion, SavePlan, Selection, SubtitleFormat,
+    WriteOutcome, atomic_write, document_with_save_extras, load_ass_file_sync,
 };
 use hikari_editor::{EditorPanel, bind_ass_input_keys, register_editor_panel};
 use hikari_panel_grid::GridPanelView;
@@ -39,13 +39,13 @@ Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,second
 const GENERATOR_URL: &[u8] = b"https://hikarisub.org/";
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
-struct TempDirGuard(PathBuf);
+pub(crate) struct TempDirGuard(PathBuf);
 
 impl TempDirGuard {
-    fn new(tag: &str) -> Self {
+    pub(crate) fn new(tag: &str) -> Self {
         let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!(
-            "hikari-editor-interaction-{}-{}-{}",
+            "hikari-app-integration-{}-{}-{}",
             std::process::id(),
             tag,
             seq
@@ -55,7 +55,7 @@ impl TempDirGuard {
         Self(dir)
     }
 
-    fn path(&self) -> &Path {
+    pub(crate) fn path(&self) -> &Path {
         &self.0
     }
 }
@@ -82,7 +82,7 @@ impl Render for WorkspaceHost {
     }
 }
 
-fn install_app_globals(cx: &mut App) {
+pub(crate) fn install_app_globals(cx: &mut App) {
     install_shell_globals(cx);
     bind_ass_input_keys(cx);
     register_editor_panel(cx);
@@ -113,6 +113,34 @@ fn install_app_globals(cx: &mut App) {
     cx.set_global(InlineOverlayHandle(overlay));
 }
 
+pub(crate) fn open_on_first_line(
+    path: &Path,
+    generator_version: Option<&[u8]>,
+    cx: &mut App,
+) -> DocumentId {
+    let staged = load_ass_file_sync(path, None).expect("stage fixture file");
+    let ws = cx.global::<WorkspaceHandle>().0.clone();
+    let doc_id = ws.update(cx, |w, cx| {
+        w.set_generator_version(generator_version.map(|v| v.to_vec()));
+        w.activate_staged(staged, cx).expect("activate staged")
+    });
+    if let Some(session) = ws.read(cx).session_entity(doc_id) {
+        let first_id = session
+            .read(cx)
+            .session()
+            .document()
+            .lines()
+            .next()
+            .map(|line| line.id);
+        if let Some(id) = first_id {
+            session.update(cx, |s, cx| {
+                s.set_selection(Selection::single(id), cx);
+            });
+        }
+    }
+    doc_id
+}
+
 fn mount_grid_and_editor<'a>(
     cx: &'a mut TestAppContext,
     path: &Path,
@@ -124,29 +152,9 @@ fn mount_grid_and_editor<'a>(
     Entity<EditorPanel>,
     &'a mut VisualTestContext,
 ) {
-    let mut doc_id = DocumentId(0);
-    cx.update(|cx| {
+    let doc_id = cx.update(|cx| {
         install_app_globals(cx);
-        let staged = load_ass_file_sync(path, None).expect("stage fixture file");
-        let ws = cx.global::<WorkspaceHandle>().0.clone();
-        doc_id = ws.update(cx, |w, cx| {
-            w.set_generator_version(generator_version.map(|v| v.to_vec()));
-            w.activate_staged(staged, cx).expect("activate staged")
-        });
-        if let Some(session) = ws.read(cx).session_entity(doc_id) {
-            let first_id = session
-                .read(cx)
-                .session()
-                .document()
-                .lines()
-                .next()
-                .map(|line| line.id);
-            if let Some(id) = first_id {
-                session.update(cx, |s, cx| {
-                    s.set_selection(Selection::single(id), cx);
-                });
-            }
-        }
+        open_on_first_line(path, generator_version, cx)
     });
     cx.run_until_parked();
 
@@ -164,20 +172,9 @@ fn mount_grid_and_editor<'a>(
 }
 
 fn encode_save_plan(plan: &SavePlan) -> Vec<u8> {
-    let mut bytes = if plan.snapshot.parts.format == SubtitleFormat::Ass
-        && (plan.active_line.is_some() || plan.layout.is_some())
-    {
-        let mut doc = Document::new(plan.snapshot.parts.clone());
-        if let Some(ref row) = plan.active_line {
-            doc.set_script_info(ACTIVE_LINE_KEY, row.clone());
-            doc.set_project_garbage(ACTIVE_LINE_KEY, row.clone());
-        }
-        if let Some(ref layout) = plan.layout {
-            doc.set_hikari_property(LAYOUT_KEY, layout.clone());
-        }
-        encode_ass(doc.parts(), plan.options)
-    } else {
-        encode_ass(&plan.snapshot.parts, plan.options)
+    let mut bytes = match document_with_save_extras(plan) {
+        Some(doc) => encode_ass(doc.parts(), plan.options),
+        None => encode_ass(&plan.snapshot.parts, plan.options),
     };
     if plan.snapshot.parts.format == SubtitleFormat::Ass
         && let Some(ref version) = plan.generator_version
@@ -280,15 +277,7 @@ fn draft_lines_show_live_in_the_grid(cx: &mut TestAppContext) {
         (col, session.history_size(), session.revision())
     });
 
-    vcx.update(|window, cx| {
-        let input = editor.read(cx).original_input().clone();
-        input.update(cx, |view, cx| {
-            view.focus(window, cx);
-            view.select_utf16(5, 5, Some(window), cx);
-            view.replace_text_in_range(None, "!", window, cx);
-        });
-    });
-    vcx.run_until_parked();
+    replace_in_line(&editor, 5..5, "!", vcx);
 
     vcx.update(|_, cx| {
         let grid = grid_panel.read(cx).grid().read(cx);
@@ -355,15 +344,7 @@ fn draft_lines_show_live_in_the_grid(cx: &mut TestAppContext) {
         assert_eq!(session.history_size(), steps);
     });
 
-    vcx.update(|window, cx| {
-        let input = editor.read(cx).original_input().clone();
-        input.update(cx, |view, cx| {
-            view.focus(window, cx);
-            view.select_utf16(5, 5, Some(window), cx);
-            view.replace_text_in_range(None, "!", window, cx);
-        });
-    });
-    vcx.run_until_parked();
+    replace_in_line(&editor, 5..5, "!", vcx);
 
     vcx.update(|_, cx| {
         assert!(grid_panel.read(cx).grid().read(cx).model.is_draft_row(0));
@@ -401,6 +382,17 @@ fn replace_in_line(
         });
     });
     vcx.run_until_parked();
+}
+
+fn original_text(editor: &Entity<EditorPanel>, vcx: &mut VisualTestContext) -> String {
+    vcx.update(|_, cx| {
+        editor
+            .read(cx)
+            .original_input()
+            .read(cx)
+            .content()
+            .to_owned()
+    })
 }
 
 fn step_in_line(
@@ -507,14 +499,7 @@ fn editor_workflow_edit_commit_undo_redo_save_and_reopen(cx: &mut TestAppContext
     });
     vcx.simulate_keystrokes("home");
     vcx.run_until_parked();
-    observed.push(vcx.update(|_, cx| {
-        editor
-            .read(cx)
-            .original_input()
-            .read(cx)
-            .content()
-            .to_owned()
-    }));
+    observed.push(original_text(&editor, vcx));
 
     vcx.update(|window, cx| {
         let input = editor.read(cx).original_input().clone();
@@ -526,47 +511,19 @@ fn editor_workflow_edit_commit_undo_redo_save_and_reopen(cx: &mut TestAppContext
         });
     });
     vcx.run_until_parked();
-    observed.push(vcx.update(|_, cx| {
-        editor
-            .read(cx)
-            .original_input()
-            .read(cx)
-            .content()
-            .to_owned()
-    }));
+    observed.push(original_text(&editor, vcx));
 
     vcx.simulate_keystrokes("enter");
     vcx.run_until_parked();
-    observed.push(vcx.update(|_, cx| {
-        editor
-            .read(cx)
-            .original_input()
-            .read(cx)
-            .content()
-            .to_owned()
-    }));
+    observed.push(original_text(&editor, vcx));
 
     vcx.simulate_keystrokes("ctrl-z");
     vcx.run_until_parked();
-    observed.push(vcx.update(|_, cx| {
-        editor
-            .read(cx)
-            .original_input()
-            .read(cx)
-            .content()
-            .to_owned()
-    }));
+    observed.push(original_text(&editor, vcx));
 
     vcx.simulate_keystrokes("ctrl-y");
     vcx.run_until_parked();
-    observed.push(vcx.update(|_, cx| {
-        editor
-            .read(cx)
-            .original_input()
-            .read(cx)
-            .content()
-            .to_owned()
-    }));
+    observed.push(original_text(&editor, vcx));
 
     let outcome = save_document_sync(vcx, doc_id, Some(b"SGVsbG8=".to_vec()));
     observed.push(if outcome.published() {
@@ -668,14 +625,7 @@ fn line_fields_workflow_layer_actor_comment_save_and_reopen(cx: &mut TestAppCont
         });
     });
     vcx.run_until_parked();
-    observed.push(vcx.update(|_, cx| {
-        editor
-            .read(cx)
-            .original_input()
-            .read(cx)
-            .content()
-            .to_owned()
-    }));
+    observed.push(original_text(&editor, vcx));
     observed.push(vcx.update(|_, cx| editor.read(cx).number_field(0).text.clone()));
 
     vcx.update(|window, cx| {
@@ -684,14 +634,7 @@ fn line_fields_workflow_layer_actor_comment_save_and_reopen(cx: &mut TestAppCont
         });
     });
     vcx.run_until_parked();
-    observed.push(vcx.update(|_, cx| {
-        editor
-            .read(cx)
-            .original_input()
-            .read(cx)
-            .content()
-            .to_owned()
-    }));
+    observed.push(original_text(&editor, vcx));
     observed.push(vcx.update(|_, cx| editor.read(cx).number_field(0).text.clone()));
 
     vcx.update(|window, cx| {
@@ -717,14 +660,7 @@ fn line_fields_workflow_layer_actor_comment_save_and_reopen(cx: &mut TestAppCont
         });
     });
     vcx.run_until_parked();
-    observed.push(vcx.update(|_, cx| {
-        editor
-            .read(cx)
-            .original_input()
-            .read(cx)
-            .content()
-            .to_owned()
-    }));
+    observed.push(original_text(&editor, vcx));
 
     vcx.update(|_, cx| {
         editor.update(cx, |e, cx| {

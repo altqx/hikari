@@ -3,7 +3,7 @@ use crate::extradata::{
     resolve_extradata,
 };
 use crate::legacy::{actor_markers, atoi, parse_ass_time};
-use crate::text::{find_byte, trim, trim_left, trim_right, valid_utf8};
+use crate::text::{find_byte, physical_line_span, trim, trim_left, trim_right, valid_utf8};
 use hikari_subtitle::{
     Chunked, Diagnostic, DiagnosticKind, DocumentParts, DocumentTime, FormatRecord, IntField, Line,
     LineId, OpaqueRecord, PropertyRecord, Record, Section, SectionKind, Severity, SharedBytes,
@@ -217,18 +217,9 @@ impl Loader {
                 return None;
             }
             scanned += 1;
-            let end = find_byte(&b[pos..], b'\n').map_or(b.len(), |n| pos + n);
-            let mut span = SourceSpan {
-                offset: pos,
-                length: end - pos,
-                terminator_length: u8::from(end < b.len()),
-            };
-            if span.terminator_length == 1 && span.length > 0 && b[end - 1] == b'\r' {
-                span.length -= 1;
-                span.terminator_length = 2;
-            }
+            let span = physical_line_span(&b, pos);
             self.spans.push(span);
-            pos = if end < b.len() { end + 1 } else { end };
+            pos = span.full_end();
         }
         let mut parsed = 0usize;
         while self.next < self.spans.len() {

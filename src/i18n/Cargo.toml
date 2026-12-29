@@ -13,6 +13,7 @@ layer = "L0"
 [dependencies]
 fluent-bundle.workspace = true
 fluent-syntax.workspace = true
+sha2.workspace = true
 unic-langid.workspace = true
 
 [lints]

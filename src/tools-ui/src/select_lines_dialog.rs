@@ -16,7 +16,8 @@ use hikari_shell::{
     ChooseStylesEvent, ChooseStylesPopover, CommandError, I18nEntity, I18nHandle, LocaleChanged,
     LocaleDirectionExt as _, LogNoticeRequest, LogSeverity, ServiceRegistryGlobal, SettingsEntity,
     SettingsHandle, ToastHandle, ToastLevel, WorkspaceEntity, WorkspaceHandle,
-    document_settings_window, post_notice, program_direction, set_window_title, shown_lines,
+    document_settings_window, post_notice, program_direction, record_bounds, set_window_title,
+    shown_lines,
 };
 use hikari_subtitle::LineVisibility;
 use hikari_tools::case_fold::unicode_fold;
@@ -26,8 +27,10 @@ use hikari_tools::select_lines::{
     styles_pattern,
 };
 
-use crate::dialog_window::{DialogLayout, DialogWindowSpec, open_dialog_window};
-use crate::shift_parts::{BoundsCell, document_styles, record_bounds};
+use crate::dialog_window::{
+    DialogLayout, DialogWindowSpec, open_dialog_window, workspace_and_settings,
+};
+use crate::shift_parts::{BoundsCell, document_styles};
 use crate::with_app_i18n;
 
 pub const SELECT_LINES_COMMAND_ID: &str = "GLOBAL_OPEN_SELECT_LINES";
@@ -753,14 +756,7 @@ pub fn open_select_lines_window(
     opener: Option<&mut Window>,
     cx: &mut App,
 ) -> Result<(), CommandError> {
-    let workspace = cx
-        .try_global::<WorkspaceHandle>()
-        .map(|h| h.0.clone())
-        .ok_or_else(|| CommandError::Execution("workspace unavailable".into()))?;
-    let settings = cx
-        .try_global::<SettingsHandle>()
-        .map(|h| h.0.clone())
-        .ok_or_else(|| CommandError::Execution("settings unavailable".into()))?;
+    let (workspace, settings) = workspace_and_settings(cx)?;
     let title = with_app_i18n(cx, |i| i.get("select-lines-select-lines").into_owned());
     let spec = DialogWindowSpec {
         id: DIALOG_ID,

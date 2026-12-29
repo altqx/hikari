@@ -1,6 +1,6 @@
 use crate::retime::{US_PER_MS, ms_of};
-use crate::timebase::LegacyTimebase;
 use hikari_document::{Command, CommandRefusal, DocumentSession};
+use hikari_seams::LegacyTimebase;
 use hikari_subtitle::{DocumentTime, LineId, SharedLine};
 use std::collections::BTreeSet;
 

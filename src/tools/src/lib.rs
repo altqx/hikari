@@ -10,29 +10,22 @@ pub mod export_steps;
 pub mod find_replace;
 pub mod interpolate;
 pub mod line_runs;
-pub mod matrix_conversion;
-pub mod perspective;
 pub mod problems;
 pub mod qc_notes;
-mod raw_dialogue;
 pub mod reading_limits;
 pub mod reference_navigation;
 pub mod resample;
 mod retime;
 pub mod script_properties;
-pub mod script_resolution;
 pub mod select_lines;
 pub mod shift_preview;
 pub mod shift_times;
 pub mod shift_times_store;
-pub mod srv3_options;
 pub mod style_manager;
 pub mod subtitle_boundary;
 pub mod subtitle_comparison;
-pub mod tag_lerp;
 pub mod tag_removal;
 pub mod text_commands;
-pub mod timebase;
 pub mod timecodes_file;
 pub mod timing_helpers;
 pub mod translation_mode;
@@ -56,6 +49,8 @@ pub use find_replace::{
     FindReplaceHost, FindReplaceSettings, FindResult, FindScope, find_replace_from_options,
     find_replace_options, replace_keeps_file_bytes,
 };
+pub use hikari_document::{matrix_conversion, script_resolution};
+pub use hikari_seams::LegacyTimebase;
 pub use reading_limits::{
     ReadingLimits, ScriptInfoWrite, ScriptReadingLimits, reading_limits, reading_limits_info,
     script_reading_limits,
@@ -72,11 +67,8 @@ pub use shift_times::{
     ShiftedLine, apply_shift_profile, change_tag_times, plan_shift, shift_profile_name, shift_rule,
     shift_times,
 };
-pub use shift_times_store::{
-    ShiftSettingsSource, ShiftTimesState, ShiftTool, postprocessor_filter_ids,
-};
+pub use shift_times_store::{ShiftSettingsSource, ShiftTimesState, ShiftTool};
 pub use subtitle_boundary::{LineFrames, next_boundary_in_line, previous_boundary_in_line};
-pub use timebase::LegacyTimebase;
 pub use timecodes_file::{
     TIMECODES_DENOMINATOR, Timecodes, TimecodesError, TimecodesFormat, TimecodesProblem,
     parse_timecodes, timecodes_text,

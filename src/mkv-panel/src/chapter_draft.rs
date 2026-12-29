@@ -4,7 +4,7 @@ use hikari_matroska::mux::chapters::{
     ChapterAtom, ChapterDisplay, ChapterEdition, ChapterSet, shift_chapters,
 };
 
-use crate::chapters::{keep_in_time_order, nearest_ms, snap_times};
+use crate::chapters::{self, keep_in_time_order, nearest_ms, snap_times};
 
 const NS_PER_MS: u64 = 1_000_000;
 
@@ -120,18 +120,8 @@ impl ChapterDraft {
     }
 
     pub fn change_chapter(&mut self, uid: u64, change: impl FnOnce(&mut ChapterAtom)) {
-        fn find(atoms: &mut [ChapterAtom], uid: u64) -> Option<&mut ChapterAtom> {
-            atoms.iter_mut().find_map(|atom| {
-                if atom.uid == Some(uid) {
-                    Some(atom)
-                } else {
-                    find(&mut atom.children, uid)
-                }
-            })
-        }
-        let mut editions = self.set.editions.iter_mut();
-        if let Some(chapter) = editions.find_map(|edition| find(&mut edition.atoms, uid)) {
-            change(chapter);
+        if let Some((siblings, at)) = chapters::find(&mut self.set, uid) {
+            change(&mut siblings[at]);
             self.sort();
         }
     }
@@ -247,20 +237,11 @@ impl ChapterDraft {
     }
 
     fn siblings_in(&mut self, holder: Place) -> Option<&mut Vec<ChapterAtom>> {
-        fn find(atoms: &mut [ChapterAtom], uid: u64) -> Option<&mut Vec<ChapterAtom>> {
-            atoms.iter_mut().find_map(|atom| {
-                if atom.uid == Some(uid) {
-                    Some(&mut atom.children)
-                } else {
-                    find(&mut atom.children, uid)
-                }
-            })
-        }
         match holder {
             Place::Edition(index) => self.set.editions.get_mut(index).map(|e| &mut e.atoms),
             Place::Chapter(uid) => {
-                let mut editions = self.set.editions.iter_mut();
-                editions.find_map(|edition| find(&mut edition.atoms, uid))
+                let (siblings, at) = chapters::find(&mut self.set, uid)?;
+                Some(&mut siblings[at].children)
             }
         }
     }
@@ -275,8 +256,7 @@ impl ChapterDraft {
     }
 
     fn take(&mut self, uid: u64) -> Option<ChapterAtom> {
-        let siblings = self.siblings_in(self.holder_of(Place::Chapter(uid))?)?;
-        let at = siblings.iter().position(|atom| atom.uid == Some(uid))?;
+        let (siblings, at) = chapters::find(&mut self.set, uid)?;
         Some(siblings.remove(at))
     }
 

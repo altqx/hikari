@@ -6,16 +6,16 @@ use gpui::{
     Global, KeyContext, KeyDownEvent, Keystroke, KeystrokeEvent, Modifiers, Pixels, Point, Render,
     SharedString, Size, Subscription, WeakEntity, Window, canvas, div, prelude::*, px, size,
 };
-use hikari_a11y::AnnouncementHostHandle;
+use hikari_a11y::announce_polite;
 use hikari_dock::{
     BasePanel, DockPanelEntry, DockPlacement, DockWorkspace, Panel, PanelEvent, PanelInfo,
     PanelState,
 };
 use hikari_document::{DocumentSession, SaveOptions};
 use hikari_editor_core::{
-    EditorOptions, EditorTextRole, LegacyTimebase, LineEditorState, MarginSlot, PluginSnippet,
-    ReadingLimits, STATUS_CHOICES, SplitTimeMode, TagButton, TagListOptions, TagRunInfo,
-    TimeFieldRole, normalize_text_editor_font_size, status_message, step_text_editor_font_size,
+    EditorOptions, EditorTextRole, LineEditorState, MarginSlot, PluginSnippet, ReadingLimits,
+    STATUS_CHOICES, SplitTimeMode, TagButton, TagListOptions, TagRunInfo, TimeFieldRole,
+    exact_timebase, normalize_text_editor_font_size, status_message, step_text_editor_font_size,
     utf16_range_to_utf8,
 };
 use hikari_seams::{EditorField, EditorFocusRequest, SpellMark, TextOffsetSpace};
@@ -432,15 +432,8 @@ impl EditorPanel {
                 ColourPopoverEvent::Preview(c) => {
                     this.preview_colour(*c, cx);
                 }
-                ColourPopoverEvent::Accept(_) => {
-                    this.end_dialog(true, cx);
-                    if !this.colour_popover.read(cx).is_open() {
-                        this.input_for(this.active_role)
-                            .update(cx, |view, cx| view.focus(window, cx));
-                    }
-                }
-                ColourPopoverEvent::Cancel => {
-                    this.end_dialog(false, cx);
+                ColourPopoverEvent::Accept(_) | ColourPopoverEvent::Cancel => {
+                    this.end_dialog(matches!(event, ColourPopoverEvent::Accept(_)), cx);
                     if !this.colour_popover.read(cx).is_open() {
                         this.input_for(this.active_role)
                             .update(cx, |view, cx| view.focus(window, cx));
@@ -737,11 +730,7 @@ impl EditorPanel {
         let said = selected_announcement(self.state.tag_list(), self.i18n.read(cx));
         if !said.is_empty() && said != self.announced_tag {
             self.announced_tag.clone_from(&said);
-            if let Some(host) = cx.try_global::<AnnouncementHostHandle>() {
-                host.0
-                    .clone()
-                    .update(cx, |host, cx| host.announce_polite(said, cx));
-            }
+            announce_polite(said, cx);
         }
     }
 
@@ -767,6 +756,18 @@ impl EditorPanel {
         input.update(cx, |view, cx| view.focus(window, cx));
     }
 
+    pub(crate) fn edit_session<R>(
+        &mut self,
+        cx: &mut Context<Self>,
+        edit: impl FnOnce(&mut LineEditorState, &mut DocumentSession) -> R,
+    ) -> Option<R> {
+        let session_entity = self.active_session.clone()?;
+        let state = &mut self.state;
+        Some(session_entity.update(cx, |doc, cx| {
+            doc.update_session(cx, |session| edit(state, session))
+        }))
+    }
+
     pub fn discard(&mut self, cx: &mut Context<Self>) {
         self.state.clear_typing_steps();
         self.close_tag_list(cx);
@@ -777,16 +778,8 @@ impl EditorPanel {
         for field in &mut self.number_fields {
             field.clear_modified();
         }
-        if let Some(session_entity) = self.active_session.clone() {
-            let state = &mut self.state;
-            session_entity.update(cx, |doc, cx| {
-                doc.update_session(cx, |session| state.discard(session));
-            });
-        }
-        self.refresh_spell_marks(EditorTextRole::Original, cx);
-        if self.state.translation_mode() {
-            self.refresh_spell_marks(EditorTextRole::Translation, cx);
-        }
+        self.edit_session(cx, LineEditorState::discard);
+        self.refresh_shown_spell_marks(cx);
         self.sync_inputs(cx);
         cx.notify();
     }
@@ -798,17 +791,12 @@ impl EditorPanel {
     ) -> bool {
         let role = self.active_role;
         let sel = self.input_for(role).read(cx).selected_range_utf16();
-        let Some(session_entity) = self.active_session.clone() else {
-            return false;
-        };
-        let state = &mut self.state;
-        let ok = session_entity.update(cx, |doc, cx| {
-            doc.update_session(cx, |session| {
-                state.edit_as_step(session, |state, session| {
-                    state.insert_hard_space(session, role, sel.start, sel.end)
-                })
+        let edited = self.edit_session(cx, |state, session| {
+            state.edit_as_step(session, |state, session| {
+                state.insert_hard_space(session, role, sel.start, sel.end)
             })
         });
+        let ok = edited == Some(true);
         if ok {
             self.sync_inputs(cx);
             let win_ref = window.as_deref();
@@ -839,17 +827,12 @@ impl EditorPanel {
         };
         let target = self.line_text_role(LineText::Edited);
         let sel = self.input_for(target).read(cx).selected_range_utf16();
-        let Some(session_entity) = self.active_session.clone() else {
-            return false;
-        };
-        let state = &mut self.state;
-        let ok = session_entity.update(cx, |doc, cx| {
-            doc.update_session(cx, |session| {
-                state.edit_as_step(session, |state, session| {
-                    state.insert_time_difference(session, from_end, video_ms, sel.start, sel.end)
-                })
+        let edited = self.edit_session(cx, |state, session| {
+            state.edit_as_step(session, |state, session| {
+                state.insert_time_difference(session, from_end, video_ms, sel.start, sel.end)
             })
         });
+        let ok = edited == Some(true);
         if ok {
             self.sync_inputs(cx);
             self.apply_pending_selection(window.as_deref(), cx);
@@ -892,14 +875,11 @@ impl EditorPanel {
             EditorTextRole::Translation => EditorTextRole::Original,
         };
         let before = [self.active_role, other].map(|role| (role, shown(self, role, cx)));
-        let state = &mut self.state;
-        let typing = session.update(cx, |doc, cx| {
-            doc.update_session(cx, |session| match step {
-                TypingStep::Undo => state.undo_typing(session),
-                TypingStep::Redo => state.redo_typing(session),
-            })
+        let typing = self.edit_session(cx, |state, session| match step {
+            TypingStep::Undo => state.undo_typing(session),
+            TypingStep::Redo => state.redo_typing(session),
         });
-        if typing {
+        if typing == Some(true) {
             self.sync_inputs(cx);
         } else {
             let stepped = session.update(cx, |doc, cx| match step {
@@ -1052,15 +1032,10 @@ impl EditorPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(session_entity) = self.active_session.clone() else {
-            return false;
-        };
-        let state = &mut self.state;
-        let ok = session_entity.update(cx, |doc, cx| {
-            doc.update_session(cx, |session| {
-                state.replace_spelling_word(session, role, start_utf16, end_utf16, replacement)
-            })
+        let edited = self.edit_session(cx, |state, session| {
+            state.replace_spelling_word(session, role, start_utf16, end_utf16, replacement)
         });
+        let ok = edited == Some(true);
         if ok {
             self.show_fixed_text(role, cx);
             self.apply_pending_selection(Some(window), cx);
@@ -1195,13 +1170,7 @@ impl EditorPanel {
     }
 
     pub fn accept_suggested_runs(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(session_entity) = self.active_session.clone() else {
-            return false;
-        };
-        let state = &mut self.state;
-        let ok = session_entity.update(cx, |doc, cx| {
-            doc.update_session(cx, |session| state.accept_suggested_runs(session))
-        });
+        let ok = self.edit_session(cx, LineEditorState::accept_suggested_runs) == Some(true);
         if ok {
             self.sync_inputs(cx);
             cx.notify();
@@ -1229,20 +1198,10 @@ impl EditorPanel {
     ) -> bool {
         let orig_sel = self.original_input.read(cx).selected_range_utf16();
         let trans_caret = self.translation_input.read(cx).cursor_utf16();
-        let Some(session_entity) = self.active_session.clone() else {
-            return false;
-        };
-        let state = &mut self.state;
-        let ok = session_entity.update(cx, |doc, cx| {
-            doc.update_session(cx, |session| {
-                state.paste_selection_to_translation(
-                    session,
-                    orig_sel.start,
-                    orig_sel.end,
-                    trans_caret,
-                )
-            })
+        let edited = self.edit_session(cx, |state, session| {
+            state.paste_selection_to_translation(session, orig_sel.start, orig_sel.end, trans_caret)
         });
+        let ok = edited == Some(true);
         if ok {
             self.sync_inputs(cx);
             self.apply_pending_selection(window, cx);
@@ -1252,13 +1211,7 @@ impl EditorPanel {
     }
 
     pub fn comment_out_original(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(session_entity) = self.active_session.clone() else {
-            return false;
-        };
-        let state = &mut self.state;
-        let ok = session_entity.update(cx, |doc, cx| {
-            doc.update_session(cx, |session| state.comment_out_original(session))
-        });
+        let ok = self.edit_session(cx, LineEditorState::comment_out_original) == Some(true);
         if ok {
             self.sync_inputs(cx);
             cx.notify();
@@ -1273,15 +1226,10 @@ impl EditorPanel {
         cx: &mut Context<Self>,
     ) -> bool {
         let sel = self.input_for(role).read(cx).selected_range_utf16();
-        let Some(session_entity) = self.active_session.clone() else {
-            return false;
-        };
-        let state = &mut self.state;
-        let ok = session_entity.update(cx, |doc, cx| {
-            doc.update_session(cx, |session| {
-                state.insert_as_it_was(session, role, sel.start, sel.end)
-            })
+        let edited = self.edit_session(cx, |state, session| {
+            state.insert_as_it_was(session, role, sel.start, sel.end)
         });
+        let ok = edited == Some(true);
         if ok {
             self.sync_inputs(cx);
             self.apply_pending_selection(window, cx);
@@ -1297,15 +1245,11 @@ impl EditorPanel {
         cx: &mut Context<Self>,
     ) -> bool {
         let caret = self.input_for(role).read(cx).cursor_utf16();
-        let Some(session_entity) = self.active_session.clone() else {
+        let Some(ok) = self.edit_session(cx, |state, session| {
+            state.split_line_here(session, role, caret, mode)
+        }) else {
             return false;
         };
-        let state = &mut self.state;
-        let ok = session_entity.update(cx, |doc, cx| {
-            doc.update_session(cx, |session| {
-                state.split_line_here(session, role, caret, mode)
-            })
-        });
         self.sync_inputs(cx);
         cx.notify();
         ok
@@ -1396,22 +1340,10 @@ impl EditorPanel {
     ) -> bool {
         let role = self.active_role;
         let sel = self.input_for(role).read(cx).selected_range_utf16();
-        let Some(session_entity) = self.active_session.clone() else {
-            return false;
-        };
-        let state = &mut self.state;
-        let ok = session_entity.update(cx, |doc, cx| {
-            doc.update_session(cx, |session| {
-                state.apply_tag_button_in(
-                    session,
-                    role,
-                    &button.tag,
-                    button.kind,
-                    sel.start,
-                    sel.end,
-                )
-            })
+        let edited = self.edit_session(cx, |state, session| {
+            state.apply_tag_button_in(session, role, &button.tag, button.kind, sel.start, sel.end)
         });
+        let ok = edited == Some(true);
         if ok {
             self.sync_inputs(cx);
             self.apply_pending_selection(window, cx);
@@ -1428,17 +1360,12 @@ impl EditorPanel {
     ) -> bool {
         let role = self.active_role;
         let sel = self.input_for(role).read(cx).selected_range_utf16();
-        let Some(session_entity) = self.active_session.clone() else {
-            return false;
-        };
-        let state = &mut self.state;
-        let ok = session_entity.update(cx, |doc, cx| {
-            doc.update_session(cx, |session| {
-                state.edit_as_step(session, |state, session| {
-                    state.toggle_tag_in(session, role, tag, sel.start, sel.end)
-                })
+        let edited = self.edit_session(cx, |state, session| {
+            state.edit_as_step(session, |state, session| {
+                state.toggle_tag_in(session, role, tag, sel.start, sel.end)
             })
         });
+        let ok = edited == Some(true);
         if ok {
             self.sync_inputs(cx);
             self.apply_pending_selection(window, cx);
@@ -1512,13 +1439,8 @@ impl EditorPanel {
         colour: hikari_editor_core::TagColour,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(session_entity) = self.active_session.clone() else {
-            return false;
-        };
-        let state = &mut self.state;
-        let ok = session_entity.update(cx, |doc, cx| {
-            doc.update_session(cx, |session| state.change_colour(session, colour))
-        });
+        let edited = self.edit_session(cx, |state, session| state.change_colour(session, colour));
+        let ok = edited == Some(true);
         if ok {
             self.sync_inputs(cx);
             cx.notify();
@@ -1527,40 +1449,30 @@ impl EditorPanel {
     }
 
     pub fn end_dialog(&mut self, accepted: bool, cx: &mut Context<Self>) {
-        let Some(session_entity) = self.active_session.clone() else {
+        let ended = self.edit_session(cx, |state, session| state.end_dialog(session, accepted));
+        if ended.is_none() {
             return;
-        };
-        let state = &mut self.state;
-        session_entity.update(cx, |doc, cx| {
-            doc.update_session(cx, |session| state.end_dialog(session, accepted));
-        });
+        }
         self.sync_inputs(cx);
         self.apply_pending_selection(None, cx);
         cx.notify();
     }
 
     pub fn commit(&mut self, advance: bool, cx: &mut Context<Self>) -> bool {
-        let Some(session_entity) = self.active_session.clone() else {
+        let Some(ok) = self.edit_session(cx, |state, session| {
+            state.clear_typing_steps();
+            if advance {
+                state.next_line(session, true)
+            } else {
+                state.commit(session)
+            }
+        }) else {
             return false;
         };
-        self.state.clear_typing_steps();
-        let state = &mut self.state;
-        let ok = session_entity.update(cx, |doc, cx| {
-            doc.update_session(cx, |session| {
-                if advance {
-                    state.next_line(session, true)
-                } else {
-                    state.commit(session)
-                }
-            })
-        });
         if ok && advance {
             note_line_advanced(cx);
         }
-        self.refresh_spell_marks(EditorTextRole::Original, cx);
-        if self.state.translation_mode() {
-            self.refresh_spell_marks(EditorTextRole::Translation, cx);
-        }
+        self.refresh_shown_spell_marks(cx);
         self.sync_inputs(cx);
         cx.notify();
         ok
@@ -1589,26 +1501,19 @@ impl EditorPanel {
 
     fn commit_typing(&mut self, cx: &mut Context<Self>) {
         self.typing_commit = None;
-        let Some(session) = self.active_session.clone() else {
-            return;
-        };
-        self.state.clear_typing_steps();
-        let state = &mut self.state;
-        session.update(cx, |doc, cx| {
-            doc.update_session(cx, |session| state.commit_typing(session))
+        let committed = self.edit_session(cx, |state, session| {
+            state.clear_typing_steps();
+            state.commit_typing(session)
         });
+        if committed.is_none() {
+            return;
+        }
         self.sync_inputs(cx);
         cx.notify();
     }
 
     pub fn revert_line(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(session_entity) = self.active_session.clone() else {
-            return false;
-        };
-        let state = &mut self.state;
-        let ok = session_entity.update(cx, |doc, cx| {
-            doc.update_session(cx, |session| state.revert_line(session))
-        });
+        let ok = self.edit_session(cx, LineEditorState::revert_line) == Some(true);
         if ok {
             self.state.clear_typing_steps();
             self.sync_inputs(cx);
@@ -1619,33 +1524,23 @@ impl EditorPanel {
 
     pub fn toggle_comment(&mut self, cx: &mut Context<Self>) -> bool {
         let next = !self.state.comment();
-        let Some(session_entity) = self.active_session.clone() else {
+        let Some(ok) = self.edit_session(cx, |state, session| state.set_comment(session, next))
+        else {
             return false;
         };
-        let state = &mut self.state;
-        let ok = session_entity.update(cx, |doc, cx| {
-            doc.update_session(cx, |session| state.set_comment(session, next))
-        });
         if ok {
             self.state.clear_typing_steps();
         }
-        self.refresh_spell_marks(EditorTextRole::Original, cx);
-        if self.state.translation_mode() {
-            self.refresh_spell_marks(EditorTextRole::Translation, cx);
-        }
+        self.refresh_shown_spell_marks(cx);
         self.sync_inputs(cx);
         cx.notify();
         ok
     }
 
     pub fn toggle_unconfirmed(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(session_entity) = self.active_session.clone() else {
+        let Some(ok) = self.edit_session(cx, LineEditorState::toggle_unconfirmed) else {
             return false;
         };
-        let state = &mut self.state;
-        let ok = session_entity.update(cx, |doc, cx| {
-            doc.update_session(cx, |session| state.toggle_unconfirmed(session))
-        });
         if ok {
             self.state.clear_typing_steps();
         }
@@ -1654,13 +1549,10 @@ impl EditorPanel {
     }
 
     pub fn toggle_unconfirmed_and_advance(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(session_entity) = self.active_session.clone() else {
+        let Some(ok) = self.edit_session(cx, LineEditorState::toggle_unconfirmed_and_advance)
+        else {
             return false;
         };
-        let state = &mut self.state;
-        let ok = session_entity.update(cx, |doc, cx| {
-            doc.update_session(cx, |s| state.toggle_unconfirmed_and_advance(s))
-        });
         if ok {
             self.state.clear_typing_steps();
         }
@@ -1670,26 +1562,18 @@ impl EditorPanel {
     }
 
     pub fn find_next_untranslated(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(session_entity) = self.active_session.clone() else {
+        let Some(ok) = self.edit_session(cx, LineEditorState::find_next_untranslated) else {
             return false;
         };
-        let state = &mut self.state;
-        let ok = session_entity.update(cx, |doc, cx| {
-            doc.update_session(cx, |s| state.find_next_untranslated(s))
-        });
         self.sync_inputs(cx);
         cx.notify();
         ok
     }
 
     pub fn find_next_unconfirmed(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(session_entity) = self.active_session.clone() else {
+        let Some(ok) = self.edit_session(cx, LineEditorState::find_next_unconfirmed) else {
             return false;
         };
-        let state = &mut self.state;
-        let ok = session_entity.update(cx, |doc, cx| {
-            doc.update_session(cx, |s| state.find_next_unconfirmed(s))
-        });
         self.sync_inputs(cx);
         cx.notify();
         ok
@@ -1698,17 +1582,12 @@ impl EditorPanel {
     pub fn split_line(&mut self, window: Option<&Window>, cx: &mut Context<Self>) -> bool {
         let role = self.active_role;
         let sel = self.input_for(role).read(cx).selected_range_utf16();
-        let Some(session_entity) = self.active_session.clone() else {
-            return false;
-        };
-        let state = &mut self.state;
-        let ok = session_entity.update(cx, |doc, cx| {
-            doc.update_session(cx, |session| {
-                state.edit_as_step(session, |state, session| {
-                    state.split_line(session, role, sel.start, sel.end)
-                })
+        let edited = self.edit_session(cx, |state, session| {
+            state.edit_as_step(session, |state, session| {
+                state.split_line(session, role, sel.start, sel.end)
             })
         });
+        let ok = edited == Some(true);
         if ok {
             self.sync_inputs(cx);
             self.apply_pending_selection(window, cx);
@@ -1980,13 +1859,10 @@ impl EditorPanel {
     }
 
     pub fn choose_style(&mut self, style: &str, cx: &mut Context<Self>) -> bool {
-        let Some(session_entity) = self.active_session.clone() else {
+        let Some(ok) = self.edit_session(cx, |state, session| state.choose_style(session, style))
+        else {
             return false;
         };
-        let state = &mut self.state;
-        let ok = session_entity.update(cx, |doc, cx| {
-            doc.update_session(cx, |session| state.choose_style(session, style))
-        });
         cx.notify();
         ok
     }
@@ -2005,49 +1881,38 @@ impl EditorPanel {
         text: &str,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(session_entity) = self.active_session.clone() else {
+        let Some(ok) = self.edit_session(cx, |state, session| state.set_time(session, role, text))
+        else {
             return false;
         };
-        let state = &mut self.state;
-        let ok = session_entity.update(cx, |doc, cx| {
-            doc.update_session(cx, |session| state.set_time(session, role, text))
-        });
         cx.notify();
         ok
     }
 
     pub fn set_layer(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
-        let Some(session_entity) = self.active_session.clone() else {
+        let Some(ok) = self.edit_session(cx, |state, session| state.set_layer(session, text))
+        else {
             return false;
         };
-        let state = &mut self.state;
-        let ok = session_entity.update(cx, |doc, cx| {
-            doc.update_session(cx, |session| state.set_layer(session, text))
-        });
         cx.notify();
         ok
     }
 
     pub fn set_margin(&mut self, slot: MarginSlot, text: &str, cx: &mut Context<Self>) -> bool {
-        let Some(session_entity) = self.active_session.clone() else {
+        let Some(ok) =
+            self.edit_session(cx, |state, session| state.set_margin(session, slot, text))
+        else {
             return false;
         };
-        let state = &mut self.state;
-        let ok = session_entity.update(cx, |doc, cx| {
-            doc.update_session(cx, |session| state.set_margin(session, slot, text))
-        });
         cx.notify();
         ok
     }
 
     pub fn set_actor(&mut self, actor: &str, cx: &mut Context<Self>) -> bool {
-        let Some(session_entity) = self.active_session.clone() else {
+        let Some(ok) = self.edit_session(cx, |state, session| state.set_actor(session, actor))
+        else {
             return false;
         };
-        let state = &mut self.state;
-        let ok = session_entity.update(cx, |doc, cx| {
-            doc.update_session(cx, |session| state.set_actor(session, actor))
-        });
         cx.notify();
         ok
     }
@@ -2059,19 +1924,15 @@ impl EditorPanel {
         commit: bool,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(session_entity) = self.active_session.clone() else {
+        let Some(ok) = self.edit_session(cx, |state, session| {
+            if commit {
+                state.choose_details(session, change)
+            } else {
+                state.set_details(session, change)
+            }
+        }) else {
             return false;
         };
-        let state = &mut self.state;
-        let ok = session_entity.update(cx, |doc, cx| {
-            doc.update_session(cx, |session| {
-                if commit {
-                    state.choose_details(session, change)
-                } else {
-                    state.set_details(session, change)
-                }
-            })
-        });
         self.sync_fields_from_state();
         cx.notify();
         ok
@@ -2097,39 +1958,30 @@ impl EditorPanel {
     }
 
     pub fn set_effect(&mut self, effect: &str, cx: &mut Context<Self>) -> bool {
-        let Some(session_entity) = self.active_session.clone() else {
+        let Some(ok) = self.edit_session(cx, |state, session| state.set_effect(session, effect))
+        else {
             return false;
         };
-        let state = &mut self.state;
-        let ok = session_entity.update(cx, |doc, cx| {
-            doc.update_session(cx, |session| state.set_effect(session, effect))
-        });
         self.sync_fields_from_state();
         cx.notify();
         ok
     }
 
     pub fn choose_actor(&mut self, actor: &str, cx: &mut Context<Self>) -> bool {
-        let Some(session_entity) = self.active_session.clone() else {
+        let Some(ok) = self.edit_session(cx, |state, session| state.choose_actor(session, actor))
+        else {
             return false;
         };
-        let state = &mut self.state;
-        let ok = session_entity.update(cx, |doc, cx| {
-            doc.update_session(cx, |session| state.choose_actor(session, actor))
-        });
         self.sync_fields_from_state();
         cx.notify();
         ok
     }
 
     pub fn choose_effect(&mut self, effect: &str, cx: &mut Context<Self>) -> bool {
-        let Some(session_entity) = self.active_session.clone() else {
+        let Some(ok) = self.edit_session(cx, |state, session| state.choose_effect(session, effect))
+        else {
             return false;
         };
-        let state = &mut self.state;
-        let ok = session_entity.update(cx, |doc, cx| {
-            doc.update_session(cx, |session| state.choose_effect(session, effect))
-        });
         self.sync_fields_from_state();
         cx.notify();
         ok
@@ -2496,12 +2348,6 @@ impl EditorPanel {
             }
             AssTextInputEvent::Changed { text, typed, .. } => {
                 match field {
-                    EditorFocusField::Layer => self.number_fields[0].set_text(text.clone()),
-                    EditorFocusField::MarginLeft => self.number_fields[1].set_text(text.clone()),
-                    EditorFocusField::MarginRight => self.number_fields[2].set_text(text.clone()),
-                    EditorFocusField::MarginVertical => {
-                        self.number_fields[3].set_text(text.clone())
-                    }
                     EditorFocusField::Actor
                     | EditorFocusField::Effect
                     | EditorFocusField::Speaker => {
@@ -2522,7 +2368,11 @@ impl EditorPanel {
                             _ => self.change_details(DetailsChange::speaker(text), false, cx),
                         };
                     }
-                    _ => {}
+                    _ => {
+                        if let Some(role) = field.number_role() {
+                            self.number_fields[role].set_text(text.clone());
+                        }
+                    }
                 }
                 cx.notify();
             }
@@ -2664,21 +2514,12 @@ impl EditorPanel {
                 self.set_time_field(role, &text, cx);
                 self.sync_fields_from_state();
             }
-        } else {
-            let num_role = match field {
-                EditorFocusField::Layer => Some(0),
-                EditorFocusField::MarginLeft => Some(1),
-                EditorFocusField::MarginRight => Some(2),
-                EditorFocusField::MarginVertical => Some(3),
-                _ => None,
-            };
-            if let Some(nr) = num_role
-                && self.number_fields[nr].needs_apply()
-            {
-                let text = self.number_fields[nr].text.clone();
-                self.number_fields[nr].clear_modified();
-                self.apply_number_role(nr, &text, cx);
-            }
+        } else if let Some(nr) = field.number_role()
+            && self.number_fields[nr].needs_apply()
+        {
+            let text = self.number_fields[nr].text.clone();
+            self.number_fields[nr].clear_modified();
+            self.apply_number_role(nr, &text, cx);
         }
     }
 
@@ -2753,14 +2594,8 @@ impl EditorPanel {
         if !self.state.options().live_editing {
             return;
         }
-        let Some(session_entity) = self.active_session.clone() else {
-            return;
-        };
-        let state = &mut self.state;
-        let ok = session_entity.update(cx, |doc, cx| {
-            doc.update_session(cx, |session| state.time_typed(session, role, &text))
-        });
-        if ok {
+        let typed = self.edit_session(cx, |state, session| state.time_typed(session, role, &text));
+        if typed == Some(true) {
             self.sync_other_time_fields_from_state(role);
         }
     }
@@ -2785,15 +2620,12 @@ impl EditorPanel {
             cx.notify();
             return true;
         }
-        let Some(session_entity) = self.active_session.clone() else {
-            return false;
-        };
-        let state = &mut self.state;
-        session_entity.update(cx, |doc, cx| {
-            doc.update_session(cx, |session| {
-                state.time_stepped(session, role, next, focused_time);
-            });
+        let stepped = self.edit_session(cx, |state, session| {
+            state.time_stepped(session, role, next, focused_time);
         });
+        if stepped.is_none() {
+            return false;
+        }
         self.sync_fields_from_state();
         cx.notify();
         true
@@ -2875,14 +2707,7 @@ impl EditorPanel {
         let Some(next) = self.number_fields[role].wheel(notches) else {
             return false;
         };
-        let focused_match = matches!(
-            (self.focused_field, role),
-            (EditorFocusField::Layer, 0)
-                | (EditorFocusField::MarginLeft, 1)
-                | (EditorFocusField::MarginRight, 2)
-                | (EditorFocusField::MarginVertical, 3)
-        );
-        if focused_match {
+        if self.focused_field.number_role() == Some(role) {
             self.number_fields[role].modified = true;
             cx.notify();
             return true;
@@ -3005,16 +2830,12 @@ impl EditorPanel {
     pub fn commit_from_field(&mut self, from_time_field: bool, cx: &mut Context<Self>) -> bool {
         let cur = self.focused_field;
         self.flush_field_on_blur(cur, cx);
-        let Some(session_entity) = self.active_session.clone() else {
+        let Some(ok) = self.edit_session(cx, |state, session| {
+            state.clear_typing_steps();
+            state.commit_from_field(session, from_time_field)
+        }) else {
             return false;
         };
-        self.state.clear_typing_steps();
-        let state = &mut self.state;
-        let ok = session_entity.update(cx, |doc, cx| {
-            doc.update_session(cx, |session| {
-                state.commit_from_field(session, from_time_field)
-            })
-        });
         self.sync_inputs(cx);
         cx.notify();
         ok
@@ -3023,27 +2844,22 @@ impl EditorPanel {
     pub fn apply_changes(&mut self, cx: &mut Context<Self>) -> bool {
         let cur = self.focused_field;
         self.flush_field_on_blur(cur, cx);
-        let Some(session_entity) = self.active_session.clone() else {
+        let Some(ok) = self.edit_session(cx, |state, session| {
+            state.clear_typing_steps();
+            state.commit(session)
+        }) else {
             return false;
         };
-        self.state.clear_typing_steps();
-        let state = &mut self.state;
-        let ok = session_entity.update(cx, |doc, cx| {
-            doc.update_session(cx, |session| state.commit(session))
-        });
         self.sync_inputs(cx);
         cx.notify();
         ok
     }
 
     pub fn next_line(&mut self, forward: bool, cx: &mut Context<Self>) -> bool {
-        let Some(session_entity) = self.active_session.clone() else {
+        let Some(ok) = self.edit_session(cx, |state, session| state.next_line(session, forward))
+        else {
             return false;
         };
-        let state = &mut self.state;
-        let ok = session_entity.update(cx, |doc, cx| {
-            doc.update_session(cx, |session| state.next_line(session, forward))
-        });
         self.sync_inputs(cx);
         cx.notify();
         ok
@@ -3251,33 +3067,12 @@ impl EditorPanel {
     }
 
     pub fn field_pending(&self, field: EditorFocusField) -> bool {
-        match field {
-            EditorFocusField::Start => {
-                self.state.time_modified(TimeFieldRole::Start)
-                    || self.time_fields[TimeFieldRole::Start as usize].modified
-            }
-            EditorFocusField::End => {
-                self.state.time_modified(TimeFieldRole::End)
-                    || self.time_fields[TimeFieldRole::End as usize].modified
-            }
-            EditorFocusField::Duration => {
-                self.state.time_modified(TimeFieldRole::Duration)
-                    || self.time_fields[TimeFieldRole::Duration as usize].modified
-            }
-            EditorFocusField::Layer => {
-                self.state.number_modified(0) || self.number_fields[0].modified
-            }
-            EditorFocusField::MarginLeft => {
-                self.state.number_modified(1) || self.number_fields[1].modified
-            }
-            EditorFocusField::MarginRight => {
-                self.state.number_modified(2) || self.number_fields[2].modified
-            }
-            EditorFocusField::MarginVertical => {
-                self.state.number_modified(3) || self.number_fields[3].modified
-            }
-            _ => false,
+        if let Some(role) = field.time_role() {
+            return self.state.time_modified(role) || self.time_fields[role as usize].modified;
         }
+        field.number_role().is_some_and(|role| {
+            self.state.number_modified(role) || self.number_fields[role].modified
+        })
     }
 
     pub fn margin_hint(&self, slot: MarginSlot) -> &str {
@@ -3380,13 +3175,10 @@ impl EditorPanel {
     }
 
     pub fn choose_alignment(&mut self, alignment: i32, cx: &mut Context<Self>) -> bool {
-        let Some(session_entity) = self.active_session.clone() else {
-            return false;
-        };
-        let state = &mut self.state;
-        let ok = session_entity.update(cx, |doc, cx| {
-            doc.update_session(cx, |session| state.choose_alignment(session, alignment))
+        let edited = self.edit_session(cx, |state, session| {
+            state.choose_alignment(session, alignment)
         });
+        let ok = edited == Some(true);
         if ok {
             self.sync_inputs(cx);
             cx.notify();
@@ -3395,13 +3187,7 @@ impl EditorPanel {
     }
 
     pub fn paste_all_to_translation(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(session_entity) = self.active_session.clone() else {
-            return false;
-        };
-        let state = &mut self.state;
-        let ok = session_entity.update(cx, |doc, cx| {
-            doc.update_session(cx, |session| state.paste_all_to_translation(session))
-        });
+        let ok = self.edit_session(cx, LineEditorState::paste_all_to_translation) == Some(true);
         if ok {
             self.sync_inputs(cx);
             cx.notify();
@@ -3416,15 +3202,10 @@ impl EditorPanel {
         cx: &mut Context<Self>,
     ) -> bool {
         let sel = self.translation_input.read(cx).selected_range_utf16();
-        let Some(session_entity) = self.active_session.clone() else {
-            return false;
-        };
-        let state = &mut self.state;
-        let ok = session_entity.update(cx, |doc, cx| {
-            doc.update_session(cx, |session| {
-                state.place_run_in_translation(session, run_index as i32, sel.start, sel.end)
-            })
+        let edited = self.edit_session(cx, |state, session| {
+            state.place_run_in_translation(session, run_index as i32, sel.start, sel.end)
         });
+        let ok = edited == Some(true);
         if ok {
             self.sync_inputs(cx);
             self.apply_pending_selection(window, cx);
@@ -3478,14 +3259,11 @@ impl EditorPanel {
             } else {
                 None
             };
-        if let Some(session_entity) = self.active_session.clone() {
-            let state = &mut self.state;
-            let _ = session_entity.update(cx, |doc, cx| {
-                doc.update_session(cx, |session| match role {
-                    EditorTextRole::Original => state.text_edited(session, &put.text),
-                    EditorTextRole::Translation => state.translation_edited(session, &put.text),
-                })
-            });
+        let edited = self.edit_session(cx, |state, session| match role {
+            EditorTextRole::Original => state.text_edited(session, &put.text),
+            EditorTextRole::Translation => state.translation_edited(session, &put.text),
+        });
+        if edited.is_some() {
             self.sync_inputs(cx);
             let (sel_start, sel_end) = snippet_place
                 .map(|p| (p.from, p.to))
@@ -3545,9 +3323,9 @@ impl EditorPanel {
             AssTextInputEvent::Changed {
                 text, caret_utf16, ..
             } => {
-                let Some(session_entity) = self.active_session.clone() else {
+                if self.active_session.is_none() {
                     return;
-                };
+                }
                 let prev_len = match role {
                     EditorTextRole::Original => self.state.text().len(),
                     EditorTextRole::Translation => self.state.translation_text().len(),
@@ -3559,16 +3337,13 @@ impl EditorPanel {
                 } else {
                     (text.clone(), *caret_utf16)
                 };
-                let state = &mut self.state;
-                let edited = session_entity.update(cx, |doc, cx| {
-                    doc.update_session(cx, |session| match role {
-                        EditorTextRole::Original => state.text_edited(session, &effective_text),
-                        EditorTextRole::Translation => {
-                            state.translation_edited(session, &effective_text)
-                        }
-                    })
+                let edited = self.edit_session(cx, |state, session| match role {
+                    EditorTextRole::Original => state.text_edited(session, &effective_text),
+                    EditorTextRole::Translation => {
+                        state.translation_edited(session, &effective_text)
+                    }
                 });
-                if edited {
+                if edited == Some(true) {
                     self.state.note_typed(std::time::Instant::now());
                     self.commit_typing_later(cx);
                     self.refresh_spell_marks(role, cx);
@@ -3955,7 +3730,7 @@ impl EditorPanel {
     fn sync_timebase_from_media(&mut self, cx: &mut Context<Self>) {
         let media = cx.global::<MediaSessionHandle>().0.read(cx);
         let timecodes = media.timeline().timecodes();
-        let tb = LegacyTimebase::from_timecodes(timecodes);
+        let tb = exact_timebase(timecodes);
         let session_entity = self.active_session.clone();
         if let Some(entity) = session_entity {
             self.state
@@ -3980,12 +3755,16 @@ impl EditorPanel {
             }
         }
         self.last_active_line = active_now;
+        self.refresh_shown_spell_marks(cx);
+        self.sync_inputs(cx);
+        cx.notify();
+    }
+
+    fn refresh_shown_spell_marks(&mut self, cx: &mut App) {
         self.refresh_spell_marks(EditorTextRole::Original, cx);
         if self.state.translation_mode() {
             self.refresh_spell_marks(EditorTextRole::Translation, cx);
         }
-        self.sync_inputs(cx);
-        cx.notify();
     }
 
     fn refresh_spell_marks(&mut self, role: EditorTextRole, cx: &mut App) {
@@ -4167,61 +3946,9 @@ impl EditorPanel {
     }
 
     pub fn build_quick_action_context(&self, cx: &App) -> QuickActionContext {
-        const MAX_PREVIEW_LINES: usize = 64;
-        const MAX_PREVIEW_BYTES: usize = 512;
-
         let document_id = cx
             .try_global::<WorkspaceHandle>()
             .and_then(|ws| ws.0.read(cx).active_in(self.settings_window));
-        let mut selected_line_ids = Vec::new();
-        let mut selected_lines_preview = Vec::new();
-        let mut active_line_id = self.last_active_line;
-        if let Some(session_entity) = &self.active_session {
-            let session_ref = session_entity.read(cx);
-            let session = session_ref.session();
-            let doc = session.document();
-            let sel = session.selection();
-            if active_line_id.is_none() {
-                active_line_id = sel.active;
-            }
-            let selected_set: std::collections::HashSet<LineId> =
-                sel.selected.iter().copied().collect();
-            for line in doc.lines() {
-                if selected_set.contains(&line.id) {
-                    selected_line_ids.push(line.id);
-                    if selected_lines_preview.len() < MAX_PREVIEW_LINES {
-                        let raw = String::from_utf8_lossy(&line.text);
-                        let preview = if raw.len() > MAX_PREVIEW_BYTES {
-                            let mut end = MAX_PREVIEW_BYTES;
-                            while end > 0 && !raw.is_char_boundary(end) {
-                                end -= 1;
-                            }
-                            raw[..end].to_owned()
-                        } else {
-                            raw.into_owned()
-                        };
-                        selected_lines_preview.push((line.id, preview));
-                    }
-                }
-            }
-            if selected_line_ids.is_empty()
-                && let Some(active) = active_line_id
-                && let Some(line) = doc.line(active)
-            {
-                selected_line_ids.push(active);
-                let raw = String::from_utf8_lossy(&line.text);
-                let preview = if raw.len() > MAX_PREVIEW_BYTES {
-                    let mut end = MAX_PREVIEW_BYTES;
-                    while end > 0 && !raw.is_char_boundary(end) {
-                        end -= 1;
-                    }
-                    raw[..end].to_owned()
-                } else {
-                    raw.into_owned()
-                };
-                selected_lines_preview.push((active, preview));
-            }
-        }
         let playhead_ms = cx.try_global::<MediaSessionHandle>().and_then(|media| {
             let timeline = media.0.read(cx).timeline();
             timeline.ms_at_frame(timeline.current_frame()?)
@@ -4237,13 +3964,26 @@ impl EditorPanel {
                     gpui::size(px(180.0), px(22.0)),
                 )
             });
-        QuickActionContext {
+        let mut context = QuickActionContext {
             document_id,
-            selected_line_ids,
-            selected_lines_preview,
             playhead_ms,
             anchor,
+            ..QuickActionContext::default()
+        };
+        if let Some(session_entity) = &self.active_session {
+            let session = session_entity.read(cx).session();
+            let doc = session.document();
+            let sel = session.selection();
+            let selected_set: std::collections::HashSet<LineId> =
+                sel.selected.iter().copied().collect();
+            context.add_lines(doc.lines().filter(|line| selected_set.contains(&line.id)));
+            if context.selected_line_ids.is_empty()
+                && let Some(active) = self.last_active_line.or(sel.active)
+            {
+                context.add_lines(doc.line(active));
+            }
         }
+        context
     }
 
     pub(crate) fn line_text_has_keyboard(&self, window: &Window, cx: &App) -> bool {

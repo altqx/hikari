@@ -7,11 +7,11 @@ use std::sync::Arc;
 
 use hikari_hss::is_absolute_path;
 use image::{ImageReader, Limits};
-use serde_json::{Map, Value, json};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::editing::set_inner;
-use crate::graph::{NODE_GRAPH_FORMAT, NodeGraph, graph_from_json, node_field};
+use crate::editing::{inner_of, set_inner};
+use crate::graph::{NodeGraph, node_field};
 
 pub const MAX_IMAGE_FILE_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_IMAGE_DIMENSION: u32 = 8192;
@@ -269,9 +269,7 @@ fn collect_image_paths(graph: &NodeGraph, out: &mut BTreeSet<String>) {
                     out.insert(rel.to_owned());
                 }
             }
-        } else if node.node_type == "groups.group"
-            && let Some(inner) = inner_graph(&node_field(node, "graph"))
-        {
+        } else if let Some(inner) = inner_of(node) {
             collect_image_paths(&inner, out);
         }
     }
@@ -300,23 +298,13 @@ fn transform_graph_image_fields(graph: &mut NodeGraph, f: &dyn Fn(&str) -> Strin
                 let next = f(raw);
                 obj.insert("file".to_owned(), Value::String(next));
             }
-        } else if node.node_type == "groups.group"
-            && let Some(mut inner) = node.fields.get("graph").and_then(inner_graph)
+        } else if node.fields.get("graph").is_some()
+            && let Some(mut inner) = inner_of(node)
         {
             transform_graph_image_fields(&mut inner, f);
             set_inner(node, &inner);
         }
     }
-}
-
-fn inner_graph(value: &Value) -> Option<NodeGraph> {
-    let obj = value.as_object()?;
-    let mut whole = Map::new();
-    whole.insert("format".to_owned(), json!(NODE_GRAPH_FORMAT));
-    for (k, v) in obj {
-        whole.insert(k.clone(), v.clone());
-    }
-    graph_from_json(&Value::Object(whole)).ok()
 }
 
 #[cfg(test)]

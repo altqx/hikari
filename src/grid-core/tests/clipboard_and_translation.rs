@@ -4,16 +4,13 @@ mod common;
 
 use std::collections::BTreeSet;
 
-use hikari_document::{DocumentSession, Selection, SubtitleDocument};
+use common::{load, select, texts};
+use hikari_document::{DocumentSession, Selection};
 use hikari_grid_core::{
     LineTableModel, PasteConversion, column, copy_columns, copy_rows, copy_rows_extradata,
-    decode_styles, paste_rows, paste_translation,
+    paste_rows,
 };
 use hikari_subtitle::{Extradata, GroupMarker, LineId, LineVisibility, SharedLine};
-
-fn load(text: &str) -> SubtitleDocument {
-    common::load(text)
-}
 
 const THREE: &str = "\
 [Events]
@@ -22,61 +19,10 @@ Dialogue: 2,0:00:05.00,0:00:06.00,Sign,B,7,0,0,fx,b
 Dialogue: 0,0:00:06.50,0:00:08.00,Default,,0,0,0,,c
 ";
 
-const TL_SCRIPT: &str = "\
-[Script Info]
-ScriptType: v4.00+
-
-[V4+ Styles]
-Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1
-
-[Events]
-Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
-Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,A
-Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,B
-Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,C
-Dialogue: 0,0:00:07.00,0:00:08.00,Default,,0,0,0,,D
-";
-
-fn select(session: &mut DocumentSession, lines: &[LineId], active: LineId) {
-    session.set_selection(Selection {
-        active: Some(active),
-        selected: lines.iter().copied().collect(),
-        anchor: Some(active),
-        extent: None,
-    });
-}
-
 fn select_all(session: &mut DocumentSession) {
     let all: Vec<LineId> = session.document().lines().map(|l| l.id).collect();
     let first = all[0];
     select(session, &all, first);
-}
-
-fn texts(session: &DocumentSession) -> Vec<String> {
-    session
-        .document()
-        .lines()
-        .map(|l| String::from_utf8_lossy(&l.text).into_owned())
-        .collect()
-}
-
-fn tl_texts(session: &DocumentSession) -> Vec<String> {
-    session
-        .document()
-        .lines()
-        .map(|l| {
-            format!(
-                "{}/{}",
-                String::from_utf8_lossy(&l.text),
-                String::from_utf8_lossy(l.translation())
-            )
-        })
-        .collect()
-}
-
-fn saved(session: &DocumentSession) -> String {
-    String::from_utf8(common::encode(session.document())).expect("valid utf8")
 }
 
 #[test]
@@ -287,73 +233,6 @@ fn copy_takes_the_start_block_or_its_named_tags_as_the_text() {
         copy_columns(&session, column::TEXT | column::START_BLOCK, &[]),
         b"{\\blur1\\clip(0,0,5,5)\\bord2\\i1}a\r\nb\r\n{\\t(\\blur9)\\3c&H00FF00&}c\r\n"
     );
-}
-
-#[test]
-fn fills_shown_lines_then_appends_and_turns_on_translation_mode() {
-    let mut session = DocumentSession::new(load(TL_SCRIPT), false);
-    let steps = session.history_size();
-    paste_translation(
-        &mut session,
-        b"one\ntwo\n\nthree\nfour\nfive\n",
-        b"txt",
-        None,
-        &PasteConversion::default(),
-    )
-    .expect("paste translation");
-    assert_eq!(session.history_size(), steps + 1);
-    assert_eq!(
-        session.history_steps().last().unwrap().name,
-        b"Pasting translation"
-    );
-    assert_eq!(
-        tl_texts(&session),
-        vec!["A/one", "B/two", "C/three", "D/four", "/five"]
-    );
-    let appended = common::line_at(session.document(), 4);
-    assert_eq!(appended.start.value.microseconds(), 0);
-    assert_eq!(appended.end.value.microseconds(), 0);
-    assert_eq!(appended.style, b"Default");
-    let d = session.document();
-    assert_eq!(d.script_info(b"TLMode"), Some(b"Yes".as_slice()));
-    assert_eq!(d.script_info(b"TLMode Style"), Some(b"TLmode".as_slice()));
-    assert_eq!(d.script_info(b"TLMode Showtl"), Some(b"Yes".as_slice()));
-    let styles = decode_styles(d);
-    assert_eq!(styles.len(), 2);
-    assert_eq!(styles[1].name, b"TLmode");
-    assert_eq!(styles[1].alignment, b"8");
-    let file = saved(&session);
-    assert!(
-        file.contains(
-            "ScriptType: v4.00+\nTLMode Style: TLmode\nTLMode: Yes\nTLMode Showtl: Yes\n\n"
-        ),
-        "{file}"
-    );
-    assert!(
-        file.contains(
-            "Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\
-             Style: TLmode,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,8,10,10,10,1\n"
-        ),
-        "{file}"
-    );
-    assert!(
-        file.contains(
-            "Dialogue: 0,0:00:01.00,0:00:02.00,TLmode,,0,0,0,,A\n\
-             Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,one\n"
-        ),
-        "{file}"
-    );
-    assert!(
-        file.contains(
-            "Dialogue: 0,0:00:00.00,0:00:00.00,TLmode,,0,0,0,,\n\
-             Dialogue: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,,five"
-        ),
-        "{file}"
-    );
-    assert!(session.undo());
-    assert!(session.document().script_info(b"TLMode").is_none());
-    assert_eq!(decode_styles(session.document()).len(), 1);
-    assert_eq!(tl_texts(&session)[0], "A/");
 }
 
 #[test]

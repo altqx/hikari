@@ -2,12 +2,11 @@ use std::collections::BTreeMap;
 
 use hikari_document::SubtitleDocument;
 use hikari_seams::{EditorField, ProblemSeverity as SeamProblemSeverity};
-use hikari_subtitle::{Line, LineId, Record, SectionKind};
+use hikari_subtitle::{Line, LineId};
 
-use crate::qc_notes::{QcNote, document_qc_notes};
+use crate::qc_notes::{KEY_PREFIX, QcNote, document_qc_notes, script_info_properties};
 
 const ID_PREFIX: &str = "p";
-const QC_KEY_PREFIX: &[u8] = b"Hikari QC ";
 
 /// Maximum number of problems one owner may hold on a single document.
 pub const MOST_PROBLEMS_PER_DOCUMENT: usize = 20_000;
@@ -103,23 +102,6 @@ fn open_notes(document: &SubtitleDocument) -> Vec<QcNote> {
     let mut notes = document_qc_notes(document);
     notes.retain(|note| !note.done);
     notes
-}
-
-fn raw_qc_properties(document: &SubtitleDocument) -> Vec<(Vec<u8>, Vec<u8>)> {
-    let mut out = Vec::new();
-    for section in document.parts().sections.iter() {
-        if section.kind != SectionKind::ScriptInfo {
-            continue;
-        }
-        for record in section.records.iter() {
-            if let Record::Property(property) = record
-                && property.key.starts_with(QC_KEY_PREFIX)
-            {
-                out.push((property.key.clone(), property.value.clone()));
-            }
-        }
-    }
-    out
 }
 
 struct SourceBucket {
@@ -318,7 +300,11 @@ impl Problems {
             !bucket.documents.is_empty()
         });
 
-        let raw = raw_qc_properties(document);
+        let raw: Vec<(Vec<u8>, Vec<u8>)> = script_info_properties(document)
+            .into_iter()
+            .filter(|property| property.key.starts_with(KEY_PREFIX))
+            .map(|property| (property.key.clone(), property.value.clone()))
+            .collect();
         let unchanged = self
             .qc_properties
             .get(&document_id)

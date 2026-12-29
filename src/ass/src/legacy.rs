@@ -44,6 +44,26 @@ pub fn atoi(text: &[u8]) -> i64 {
     i64::from(as_long as i32)
 }
 
+pub fn atoi_saturating(text: &[u8]) -> i32 {
+    let start = text
+        .iter()
+        .position(|&b| !is_space(b))
+        .unwrap_or(text.len());
+    let (negative, digits) = match &text[start..] {
+        [b'-', rest @ ..] => (true, rest),
+        [b'+', rest @ ..] => (false, rest),
+        rest => (false, rest),
+    };
+    let magnitude = digits
+        .iter()
+        .take_while(|b| b.is_ascii_digit())
+        .fold(0i64, |value, &b| {
+            value.saturating_mul(10).saturating_add(i64::from(b - b'0'))
+        });
+    let value = if negative { -magnitude } else { magnitude };
+    value.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+}
+
 /// Positional fields around the first `:`, as HikariSub legacy parses an ASS time.
 pub fn ass_time_milliseconds(lexeme: &[u8]) -> i64 {
     let raw = trim_right(lexeme);
@@ -96,20 +116,7 @@ pub fn parse_ass_time(lexeme: &[u8]) -> (i64, bool) {
 
 /// True for a canonical `h:mm:ss.cc`, surrounding whitespace allowed.
 pub fn is_canonical_ass_time(lexeme: &[u8]) -> bool {
-    let t = trim(lexeme);
-    let Some(colon) = find_byte(t, b':') else {
-        return false;
-    };
-    if colon == 0 || t.len() != colon + 9 {
-        return false;
-    }
-    let digits = |from: usize, count: usize| t[from..from + count].iter().all(u8::is_ascii_digit);
-    digits(0, colon)
-        && digits(colon + 1, 2)
-        && t[colon + 3] == b':'
-        && digits(colon + 4, 2)
-        && t[colon + 6] == b'.'
-        && digits(colon + 7, 2)
+    parse_ass_time(lexeme).1
 }
 
 fn take_marker(rest: &mut &[u8], marker: &[u8]) -> bool {
@@ -217,10 +224,7 @@ mod tests {
             b"",
             b"   ",
         ] {
-            assert_eq!(
-                parse_ass_time(sample),
-                (ass_time_milliseconds(sample), is_canonical_ass_time(sample))
-            );
+            assert_eq!(parse_ass_time(sample).0, ass_time_milliseconds(sample));
         }
     }
 

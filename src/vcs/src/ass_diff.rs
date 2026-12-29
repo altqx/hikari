@@ -509,31 +509,16 @@ pub(crate) fn match_identical_lines(
     }
 
     if old_lo < old_hi && new_lo < new_hi {
-        let mut intern: FxHashMap<_, u32> = FxHashMap::with_capacity_and_hasher(
+        let mut ids = FxHashMap::with_capacity_and_hasher(
             (old_hi - old_lo).max(new_hi - new_lo),
             Default::default(),
         );
-        let mut next_id = 0u32;
-        let mut old_ids = Vec::with_capacity(old_hi - old_lo);
-        for line in &old[old_lo..old_hi] {
-            let id = *intern.entry(line.semantic_key()).or_insert_with(|| {
-                let id = next_id;
-                next_id += 1;
-                id
-            });
-            old_ids.push(id);
-        }
-        let mut new_ids = Vec::with_capacity(new_hi - new_lo);
-        for line in &new[new_lo..new_hi] {
-            let id = *intern.entry(line.semantic_key()).or_insert_with(|| {
-                let id = next_id;
-                next_id += 1;
-                id
-            });
-            new_ids.push(id);
-        }
+        let old_keys = old[old_lo..old_hi].iter().map(|line| line.semantic_key());
+        let old_ids = intern(&mut ids, old_keys);
+        let new_keys = new[new_lo..new_hi].iter().map(|line| line.semantic_key());
+        let new_ids = intern(&mut ids, new_keys);
 
-        let mut scratch = MatchScratch::new(next_id as usize);
+        let mut scratch = MatchScratch::new(ids.len());
         let base_anchor = anchors.len();
         match_ids_range(
             &old_ids,
@@ -554,6 +539,15 @@ pub(crate) fn match_identical_lines(
     suffix.reverse();
     anchors.extend(suffix);
     anchors
+}
+
+fn intern<K: Eq + Hash>(ids: &mut FxHashMap<K, u32>, items: impl Iterator<Item = K>) -> Vec<u32> {
+    items
+        .map(|item| {
+            let next_id = ids.len() as u32;
+            *ids.entry(item).or_insert(next_id)
+        })
+        .collect()
 }
 
 struct MatchScratch {
@@ -1057,72 +1051,36 @@ fn emit_gap_q875(
     new_hi: usize,
     out: &mut Vec<LineDiffRow>,
 ) {
-    let m = old_hi - old_lo;
-    let n = new_hi - new_lo;
-    if m == 0 && n == 0 {
+    if old_lo == old_hi && new_lo == new_hi {
         return;
     }
-    if m == 0 {
-        for (j, line) in new.iter().enumerate().take(new_hi).skip(new_lo) {
-            out.push(LineDiffRow {
-                kind: LineDiffKind::Added,
-                old_index: None,
-                new_index: Some(j),
-                old_line: None,
-                new_line: Some(line.clone()),
-                changed_fields: Vec::new(),
-                text_spans: Vec::new(),
-            });
-        }
-        return;
-    }
-    if n == 0 {
-        for (i, line) in old.iter().enumerate().take(old_hi).skip(old_lo) {
-            out.push(LineDiffRow {
-                kind: LineDiffKind::Removed,
-                old_index: Some(i),
-                new_index: None,
-                old_line: Some(line.clone()),
-                new_line: None,
-                changed_fields: Vec::new(),
-                text_spans: Vec::new(),
-            });
-        }
-        return;
-    }
+    let removed = |i: usize| LineDiffRow {
+        kind: LineDiffKind::Removed,
+        old_index: Some(i),
+        new_index: None,
+        old_line: Some(old[i].clone()),
+        new_line: None,
+        changed_fields: Vec::new(),
+        text_spans: Vec::new(),
+    };
+    let added = |i: usize| LineDiffRow {
+        kind: LineDiffKind::Added,
+        old_index: None,
+        new_index: Some(i),
+        old_line: None,
+        new_line: Some(new[i].clone()),
+        changed_fields: Vec::new(),
+        text_spans: Vec::new(),
+    };
 
     let pairs = pair_gap_q875(&old[old_lo..old_hi], &new[new_lo..new_hi]);
-    let mut cur_o = 0usize;
-    let mut cur_n = 0usize;
+    let mut cur_o = old_lo;
+    let mut cur_n = new_lo;
     for (pi, pj) in pairs {
-        while cur_o < pi {
-            let idx = old_lo + cur_o;
-            out.push(LineDiffRow {
-                kind: LineDiffKind::Removed,
-                old_index: Some(idx),
-                new_index: None,
-                old_line: Some(old[idx].clone()),
-                new_line: None,
-                changed_fields: Vec::new(),
-                text_spans: Vec::new(),
-            });
-            cur_o += 1;
-        }
-        while cur_n < pj {
-            let idx = new_lo + cur_n;
-            out.push(LineDiffRow {
-                kind: LineDiffKind::Added,
-                old_index: None,
-                new_index: Some(idx),
-                old_line: None,
-                new_line: Some(new[idx].clone()),
-                changed_fields: Vec::new(),
-                text_spans: Vec::new(),
-            });
-            cur_n += 1;
-        }
         let oi = old_lo + pi;
         let ni = new_lo + pj;
+        out.extend((cur_o..oi).map(removed));
+        out.extend((cur_n..ni).map(added));
         let changed_fields = old[oi].changed_fields(&new[ni]);
         let text_spans = if changed_fields.contains(&LineField::Text) {
             diff_ass_text(&old[oi].text, &new[ni].text)
@@ -1138,35 +1096,11 @@ fn emit_gap_q875(
             changed_fields,
             text_spans,
         });
-        cur_o = pi + 1;
-        cur_n = pj + 1;
+        cur_o = oi + 1;
+        cur_n = ni + 1;
     }
-    while cur_o < m {
-        let idx = old_lo + cur_o;
-        out.push(LineDiffRow {
-            kind: LineDiffKind::Removed,
-            old_index: Some(idx),
-            new_index: None,
-            old_line: Some(old[idx].clone()),
-            new_line: None,
-            changed_fields: Vec::new(),
-            text_spans: Vec::new(),
-        });
-        cur_o += 1;
-    }
-    while cur_n < n {
-        let idx = new_lo + cur_n;
-        out.push(LineDiffRow {
-            kind: LineDiffKind::Added,
-            old_index: None,
-            new_index: Some(idx),
-            old_line: None,
-            new_line: Some(new[idx].clone()),
-            changed_fields: Vec::new(),
-            text_spans: Vec::new(),
-        });
-        cur_n += 1;
-    }
+    out.extend((cur_o..old_hi).map(removed));
+    out.extend((cur_n..new_hi).map(added));
 }
 
 fn pair_gap_q875(old: &[AssLineSnapshot], new: &[AssLineSnapshot]) -> Vec<(usize, usize)> {
@@ -1297,29 +1231,10 @@ pub fn diff_ass_text(old: &str, new: &str) -> Vec<TextDiffSpan> {
         });
     };
 
-    let mut intern: FxHashMap<&str, u32> =
+    let mut ids: FxHashMap<&str, u32> =
         FxHashMap::with_capacity_and_hasher(a.len().max(b.len()), Default::default());
-    let mut next_id = 0u32;
-    let a_ids: Vec<u32> = a
-        .iter()
-        .map(|&tok| {
-            *intern.entry(tok).or_insert_with(|| {
-                let id = next_id;
-                next_id += 1;
-                id
-            })
-        })
-        .collect();
-    let b_ids: Vec<u32> = b
-        .iter()
-        .map(|&tok| {
-            *intern.entry(tok).or_insert_with(|| {
-                let id = next_id;
-                next_id += 1;
-                id
-            })
-        })
-        .collect();
+    let a_ids = intern(&mut ids, a.iter().copied());
+    let b_ids = intern(&mut ids, b.iter().copied());
 
     let mut matches = Vec::new();
     let mut scratch = MyersScratch::default();

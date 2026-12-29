@@ -377,11 +377,7 @@ impl DialogContent for TrackColourView {
     }
 
     fn buttons(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let this = cx.weak_entity();
-        let apply = Rc::new(move |window: &mut Window, cx: &mut App| {
-            let _ = this.update(cx, |this, cx| this.apply(window, cx));
-        });
-        self.parts.buttons(apply, cx)
+        self.parts.buttons(cx)
     }
 }
 

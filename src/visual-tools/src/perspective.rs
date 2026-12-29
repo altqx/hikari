@@ -20,12 +20,15 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::f64::consts::PI;
 use std::rc::Rc;
 
+pub use hikari_ass::extradata_value;
 use hikari_document::{DocumentSession, SubtitleDocument};
+use hikari_override_tags::format_fixed as fmt;
 use hikari_seams::TextMeasurePort;
 use hikari_subtitle::{Extradata, Line, LineId, LineVisibility};
 
 use crate::script::{draw_circle, draw_dashed_line, draw_rect};
-use crate::style::{StyleValues, decode_styles};
+use crate::style::{StyleValues, decode_styles, text_measure_style};
+use crate::tag_lerp::scan_f64_prefix;
 use crate::tools::{
     Family, Key, NamedHandle, Overlay, OverlayLine, Pointer, PointerButton, PointerKind,
     PointerShape, ToolOption, ToolOptionKind, ToolValue, ValueEdit, VisualHost, VisualTool,
@@ -302,14 +305,6 @@ fn inverse_m3(m: &M3) -> M3 {
     ]
 }
 
-pub fn extradata_value<'a>(extra: &'a [Extradata], key: &[u8]) -> Option<&'a [u8]> {
-    extra
-        .iter()
-        .rev()
-        .find(|e| e.key == key)
-        .map(|e| e.value.as_slice())
-}
-
 pub fn with_extradata(mut extra: Vec<Extradata>, key: &[u8], value: Vec<u8>) -> Vec<Extradata> {
     if extra.iter().filter(|e| e.key == key).count() == 1
         && extra
@@ -327,49 +322,13 @@ pub fn with_extradata(mut extra: Vec<Extradata>, key: &[u8], value: Vec<u8>) -> 
 }
 
 fn parse_strtod_prefix(s: &str) -> Option<(f64, usize)> {
-    let bytes = s.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
-        i += 1;
-    }
-    let start = i;
-    if i < bytes.len() && (bytes[i] == b'-' || bytes[i] == b'+') {
-        i += 1;
-    }
-    let d0 = i;
-    while i < bytes.len() && bytes[i].is_ascii_digit() {
-        i += 1;
-    }
-    let int_digits = i - d0;
-    let mut frac_digits = 0;
-    if i < bytes.len() && bytes[i] == b'.' {
-        i += 1;
-        let f0 = i;
-        while i < bytes.len() && bytes[i].is_ascii_digit() {
-            i += 1;
-        }
-        frac_digits = i - f0;
-    }
-    if int_digits == 0 && frac_digits == 0 {
-        return None;
-    }
-    if i < bytes.len() && (bytes[i] == b'e' || bytes[i] == b'E') {
-        let save = i;
-        i += 1;
-        if i < bytes.len() && (bytes[i] == b'+' || bytes[i] == b'-') {
-            i += 1;
-        }
-        let e0 = i;
-        while i < bytes.len() && bytes[i].is_ascii_digit() {
-            i += 1;
-        }
-        if i == e0 {
-            i = save;
-        }
-    }
-    let token = s[start..i].strip_prefix('+').unwrap_or(&s[start..i]);
-    let v: f64 = token.parse().ok()?;
-    Some((v, i))
+    let signed = s.trim_ascii_start();
+    let number = signed
+        .strip_prefix('+')
+        .filter(|rest| !rest.starts_with('-'))
+        .unwrap_or(signed);
+    let (value, len) = scan_f64_prefix(number)?;
+    Some((value, s.len() - number.len() + len))
 }
 
 fn number(s: &str) -> Option<f64> {
@@ -511,6 +470,14 @@ fn blocks_of(text: &str) -> Vec<(usize, usize)> {
     out
 }
 
+pub fn shows_content(text: &str) -> bool {
+    let hidden: usize = blocks_of(text)
+        .iter()
+        .map(|(open, close)| close + 1 - open)
+        .sum();
+    hidden < text.len()
+}
+
 fn positional(tag: &Tag<'_>) -> Option<Vec<f64>> {
     let mut a = arguments(tag.value);
     let fits = if tag.name == "move" {
@@ -543,19 +510,6 @@ fn tail_of<'a>(tag: &Tag<'a>) -> &'a str {
     &v[i + consumed..]
 }
 
-fn fmt(v: f64, precision: usize) -> String {
-    let mut s = format!("{v:.precision$}");
-    if s.contains('.') {
-        while s.ends_with('0') {
-            s.pop();
-        }
-        if s.ends_with('.') {
-            s.pop();
-        }
-    }
-    if s == "-0" { "0".to_owned() } else { s }
-}
-
 fn alignment_of_a(mut a: i32) -> i32 {
     if (a & 3) == 0 {
         a = 5;
@@ -570,7 +524,7 @@ fn alignment_of_a(mut a: i32) -> i32 {
     h
 }
 
-fn anchor_shift(an: i32) -> PointF {
+pub(crate) fn anchor_shift(an: i32) -> PointF {
     let h = if an % 3 == 0 {
         1.0
     } else if an % 3 == 2 {
@@ -721,6 +675,14 @@ pub fn sub_quad(quad: &Quad, a: PointF, b: PointF) -> Quad {
     ]
 }
 
+fn inverse_corners(c1: PointF, c2: PointF) -> (PointF, PointF) {
+    let (width, height) = (c2.x - c1.x, c2.y - c1.y);
+    (
+        PointF::new(-c1.x / width, -c1.y / height),
+        PointF::new((1.0 - c1.x) / width, (1.0 - c1.y) / height),
+    )
+}
+
 pub fn plane_holds(inner: &Quad, c1: PointF, c2: PointF) -> bool {
     if !c1.x.is_finite()
         || !c1.y.is_finite()
@@ -730,8 +692,7 @@ pub fn plane_holds(inner: &Quad, c1: PointF, c2: PointF) -> bool {
     {
         return false;
     }
-    let a = PointF::new(-c1.x / (c2.x - c1.x), -c1.y / (c2.y - c1.y));
-    let b = PointF::new((1.0 - c1.x) / (c2.x - c1.x), (1.0 - c1.y) / (c2.y - c1.y));
+    let (a, b) = inverse_corners(c1, c2);
     // MUST KILL: magic 0.01 floor on the projective divisor at the outer corners
     let m = unit_to_quad(inner);
     let w = |u: f64, v: f64| m[2][0] * u + m[2][1] * v + m[2][2];
@@ -1189,50 +1150,12 @@ impl MeasureBudget {
 }
 
 fn drawing_number(code: &str, i: &mut usize) -> Option<f64> {
-    let bytes = code.as_bytes();
-    let mut k = *i;
-    while k < bytes.len() && (bytes[k] == b' ' || (b'\t'..=b'\r').contains(&bytes[k])) {
-        k += 1;
-    }
-    let number_start = k;
-    if k < bytes.len() && (bytes[k] == b'-' || bytes[k] == b'+') {
-        k += 1;
-    }
-    let mut digits = false;
-    let mut point = false;
-    while k < bytes.len() {
-        if bytes[k].is_ascii_digit() {
-            digits = true;
-        } else if bytes[k] == b'.' && !point {
-            point = true;
-        } else {
-            break;
-        }
-        k += 1;
-    }
-    if !digits {
-        return None;
-    }
-    if k < bytes.len() && (bytes[k] == b'e' || bytes[k] == b'E') {
-        let mut e = k + 1;
-        if e < bytes.len() && (bytes[e] == b'-' || bytes[e] == b'+') {
-            e += 1;
-        }
-        if e < bytes.len() && bytes[e].is_ascii_digit() {
-            while e < bytes.len() && bytes[e].is_ascii_digit() {
-                e += 1;
-            }
-            k = e;
-        }
-    }
-    let start = if bytes[number_start] == b'+' {
-        number_start + 1
-    } else {
-        number_start
-    };
-    let out = code[start..k].parse::<f64>().unwrap_or(0.0);
-    *i = k;
-    Some(out)
+    let rest = code
+        .get(*i..)?
+        .trim_start_matches(|c| matches!(c, ' ' | '\t'..='\r'));
+    let (value, len) = parse_strtod_prefix(rest)?;
+    *i = code.len() - rest.len() + len;
+    Some(value)
 }
 
 fn drawing_bounds(code: &str) -> Option<[f64; 4]> {
@@ -1471,7 +1394,7 @@ fn measure_box(
     s.fontsize = fmt(size, 4).into_bytes();
     s.scale_x = b"100".to_vec();
     s.scale_y = b"100".to_vec();
-    let measure_style = s.to_text_measure_style();
+    let measure_style = text_measure_style(&s);
 
     let wrap_of = || -> i32 {
         let v = reader.document.and_then(|d| d.script_info(b"WrapStyle"));
@@ -2346,14 +2269,7 @@ impl Default for ReadState {
 
 impl ReadState {
     fn outer(&self) -> Quad {
-        let a = PointF::new(
-            -self.c1.x / (self.c2.x - self.c1.x),
-            -self.c1.y / (self.c2.y - self.c1.y),
-        );
-        let b = PointF::new(
-            (1.0 - self.c1.x) / (self.c2.x - self.c1.x),
-            (1.0 - self.c1.y) / (self.c2.y - self.c1.y),
-        );
+        let (a, b) = inverse_corners(self.c1, self.c2);
         sub_quad(&self.inner, a, b)
     }
 
@@ -2463,14 +2379,7 @@ impl PerspectiveTool {
         if !outer_quad {
             return self.start_inner;
         }
-        let a = PointF::new(
-            -self.start_c1.x / (self.start_c2.x - self.start_c1.x),
-            -self.start_c1.y / (self.start_c2.y - self.start_c1.y),
-        );
-        let b = PointF::new(
-            (1.0 - self.start_c1.x) / (self.start_c2.x - self.start_c1.x),
-            (1.0 - self.start_c1.y) / (self.start_c2.y - self.start_c1.y),
-        );
+        let (a, b) = inverse_corners(self.start_c1, self.start_c2);
         sub_quad(&self.start_inner, a, b)
     }
 
@@ -2868,8 +2777,7 @@ impl PerspectiveTool {
             }
             inner = sub_quad(&plane, c1, c2);
         } else if self.plane && is_outer && self.lock {
-            let mut d1 = PointF::new(-c1.x / (c2.x - c1.x), -c1.y / (c2.y - c1.y));
-            let mut d2 = PointF::new((1.0 - c1.x) / (c2.x - c1.x), (1.0 - c1.y) / (c2.y - c1.y));
+            let (mut d1, mut d2) = inverse_corners(c1, c2);
             if from_centre {
                 d1 = to_uv(&self.start_inner, changed[0]);
                 d2 = to_uv(&self.start_inner, changed[2]);
@@ -2884,8 +2792,7 @@ impl PerspectiveTool {
                     if i < 2 { d2.y } else { uv.y },
                 );
             }
-            c1 = PointF::new(-d1.x / (d2.x - d1.x), -d1.y / (d2.y - d1.y));
-            c2 = PointF::new((1.0 - d1.x) / (d2.x - d1.x), (1.0 - d1.y) / (d2.y - d1.y));
+            (c1, c2) = inverse_corners(d1, d2);
             let mut r = self.read.borrow_mut();
             if !plane_holds(&r.inner, c1, c2) {
                 return false;

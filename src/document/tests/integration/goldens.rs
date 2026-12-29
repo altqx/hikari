@@ -1,57 +1,13 @@
+#[path = "../../../ass/tests/common/mod.rs"]
+#[allow(dead_code)]
+mod common;
+
+use common::{Golden, inputs, repository_root};
 use hikari_ass::{SaveOptions, encode_ass, load_ass};
 use hikari_document::{Command, DocumentSession, DocumentTime, Line, SharedLine, SubtitleDocument};
 use hikari_subtitle::AttachmentKind;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs;
-use std::path::{Path, PathBuf};
-
-fn repository_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-fn goldens_dir() -> PathBuf {
-    repository_root().join("tests/fixtures/document-goldens")
-}
-
-fn golden_inputs() -> Vec<String> {
-    let manifest = fs::read_to_string(goldens_dir().join("inputs.txt")).expect("inputs.txt");
-    let inputs: Vec<String> = manifest
-        .lines()
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .map(str::to_owned)
-        .collect();
-    assert!(!inputs.is_empty(), "inputs.txt lists no inputs");
-    inputs
-}
-
-fn read_golden_entries(input: &str, input_bytes: &[u8]) -> BTreeMap<String, Vec<u8>> {
-    let path = goldens_dir().join(format!("{}.golden", input.replace('/', "~")));
-    let bytes = fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    let mut entries = BTreeMap::new();
-    let mut rest = bytes.as_slice();
-    while !rest.is_empty() {
-        let newline = rest
-            .iter()
-            .position(|&c| c == b'\n')
-            .expect("golden header newline");
-        let header = std::str::from_utf8(&rest[..newline]).expect("ASCII golden header");
-        rest = &rest[newline + 1..];
-        let mut words = header
-            .strip_prefix("== ")
-            .expect("== <name> <length>")
-            .split(' ');
-        let name = words.next().expect("entry name").to_owned();
-        let size = words.next().expect("entry size");
-        if size == "input" {
-            entries.insert(name, input_bytes.to_vec());
-            continue;
-        }
-        let size: usize = size.parse().expect("byte count");
-        entries.insert(name, rest[..size].to_vec());
-        rest = &rest[size + 1..];
-    }
-    entries
-}
 
 fn variants_of(input: &[u8]) -> Vec<Vec<u8>> {
     let mut out = Vec::with_capacity(5);
@@ -151,24 +107,27 @@ fn apply_golden_session_edits(session: &mut DocumentSession) {
 
 #[test]
 fn golden_inputs_truncated_and_corrupted_variants_roundtrip_and_undo_cleanly() {
-    for input in golden_inputs() {
+    for input in inputs() {
         let original = fs::read(repository_root().join(&input)).expect("read golden input");
-        let golden = read_golden_entries(&input, &original);
+        let golden = Golden::read(&input, &original);
 
         let loaded_original = load_ass(&original);
         let original_session = DocumentSession::from_loaded(loaded_original);
         let original_modes = all_save_modes(original_session.document());
         assert_eq!(original_modes[0], original, "{input}: unchanged roundtrip");
         assert_eq!(
-            original_modes[1], golden["renderer"],
+            original_modes[1],
+            golden.entry("renderer"),
             "{input}: renderer golden"
         );
         assert_eq!(
-            original_modes[2], golden["renderer-hidden"],
+            original_modes[2],
+            golden.entry("renderer-hidden"),
             "{input}: renderer-hidden golden"
         );
         assert_eq!(
-            original_modes[3], golden["hidden"],
+            original_modes[3],
+            golden.entry("hidden"),
             "{input}: hidden golden"
         );
 

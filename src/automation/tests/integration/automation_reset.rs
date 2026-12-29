@@ -2,12 +2,11 @@
 
 use hikari_automation::{
     AUTOMATION_RESET_VERSION, AutomationResetOutcome, NATIVE_SCRIPTS, RECOMMENDED_SCRIPT_SPECS,
-    ResetDate, automation_reset_due, reinstall_plan, reset_automation_folder,
+    ResetDate, automation_reset_due, content_sha256, reinstall_plan, reset_automation_folder,
 };
 use hikari_hotkeys::{hotkey_id_of, hotkey_symbol};
 use hikari_settings::{OldAppFolders, UserFolder};
 use serde_json::{Map, Value, json};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -17,15 +16,15 @@ const TODAY: ResetDate = ResetDate::new(2026, 11, 12);
 
 static DIR_SEQ: AtomicU64 = AtomicU64::new(1);
 
-struct TempDir {
-    path: PathBuf,
+pub(crate) struct TempDir {
+    pub(crate) path: PathBuf,
 }
 
 impl TempDir {
-    fn new(tag: &str) -> Self {
+    pub(crate) fn new(tag: &str) -> Self {
         let seq = DIR_SEQ.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
-            "hikari-auto-reset-{tag}-{}-{seq}",
+            "hikari-automation-{tag}-{}-{seq}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&path);
@@ -61,16 +60,6 @@ fn write_file(path: &Path, content: &[u8]) {
 
 fn read_bytes(path: &Path) -> Vec<u8> {
     fs::read(path).unwrap_or_default()
-}
-
-fn sha256_hex(content: &[u8]) -> String {
-    let digest = Sha256::digest(content);
-    let mut out = String::with_capacity(digest.len() * 2);
-    for b in digest {
-        use std::fmt::Write as _;
-        let _ = write!(out, "{b:02x}");
-    }
-    out
 }
 
 fn is_dir_empty(path: &Path) -> bool {
@@ -156,7 +145,7 @@ fn upgrading_from_an_old_beta_keeps_every_file_of_the_user() {
         ("dictionaries/de_DE.dic", "old", "mine"),
     ] {
         write_file(&old.join(rel), now.as_bytes());
-        record.push_str(&format!("{} {rel}\n", sha256_hex(bundled.as_bytes())));
+        record.push_str(&format!("{} {rel}\n", content_sha256(bundled.as_bytes())));
     }
     write_file(&old.join("automation/autoload/own.lua"), b"own");
     write_file(&old.join(".bundled-files"), record.as_bytes());
@@ -169,7 +158,7 @@ fn upgrading_from_an_old_beta_keeps_every_file_of_the_user() {
         "Dictionary/de_DE.dic",
     ] {
         write_file(&program.join(rel), b"new");
-        listing.push_str(&format!("{} {rel}\n", sha256_hex(b"new")));
+        listing.push_str(&format!("{} {rel}\n", content_sha256(b"new")));
     }
     write_file(&program.join("bundled-files.sha256"), listing.as_bytes());
 
@@ -266,8 +255,8 @@ fn only_seeded_files_are_deleted_without_a_backup() {
     write_file(&dir.at("automation/include/karaskel.lua"), karaskel);
     let record = format!(
         "0 *\n{} automation/autoload/kara-templater.lua\n{} automation/include/karaskel.lua\n",
-        sha256_hex(templater),
-        sha256_hex(karaskel)
+        content_sha256(templater),
+        content_sha256(karaskel)
     );
     write_file(&dir.at(".bundled-files"), record.as_bytes());
     write_file(&dir.at("config/l0.DependencyControl.json"), b"{}");

@@ -1,10 +1,10 @@
 // Ported from YTSubConverter 1.6.5, Copyright (c) 2018 arcusmaximus, MIT licence (see THIRDPARTY).
 
-use crate::srv3_options::{
-    SRV3_BEVEL, SRV3_GLOW, SRV3_HARD_SHADOW, SRV3_SOFT_SHADOW, Srv3StyleOptions,
-};
+use crate::srv3_options::Srv3StyleOptions;
 
-use super::ass::{AssDocument, VideoSize, built_in_style_options, default_position, read_ass};
+use super::ass::{
+    AssDocument, VideoSize, built_in_style_options, default_position, read_ass, shadow_types_of,
+};
 use super::model::{
     AnchorPoint, AssStyleOptions, HorizontalTextDirection, Line, LineMergeType, OffsetType,
     RubyPart, Section, ShadowType, TIME_BASE, VerticalTextType, add_milliseconds,
@@ -276,7 +276,22 @@ impl XmlOut {
     }
 }
 
-pub fn same_format(x: &Section, y: &Section, normalized: bool) -> bool {
+pub fn merge_identically_formatted_sections(line: &mut Line) {
+    let sections = &mut line.sections;
+    let mut i = 0usize;
+    while i + 1 < sections.len() {
+        if same_format(&sections[i], &sections[i + 1], false)
+            && sections[i].start_offset == sections[i + 1].start_offset
+        {
+            let next_text = sections.remove(i + 1).text;
+            sections[i].text.extend_from_slice(&next_text);
+        } else {
+            i += 1;
+        }
+    }
+}
+
+fn same_format(x: &Section, y: &Section, normalized: bool) -> bool {
     let font_eq = if normalized {
         font_name(font_style_id(x.font.as_deref())) == font_name(font_style_id(y.font.as_deref()))
     } else {
@@ -483,17 +498,7 @@ impl YttDocument {
 
     fn merge_identically_formatted_sections(&mut self) {
         for line in &mut self.lines {
-            let mut i = 0usize;
-            while i + 1 < line.sections.len() {
-                if same_format(&line.sections[i], &line.sections[i + 1], false)
-                    && line.sections[i].start_offset == line.sections[i + 1].start_offset
-                {
-                    let next_text = line.sections.remove(i + 1).text;
-                    line.sections[i].text.extend_from_slice(&next_text);
-                } else {
-                    i += 1;
-                }
-            }
+            merge_identically_formatted_sections(line);
         }
     }
 
@@ -1022,31 +1027,19 @@ impl YttDocument {
 /// Converts an ASS script (UTF-16 code units) to YouTube timed text (SRV3 / `.ytt`) matching YTSubConverter 1.6.5.
 pub fn srv3_from_ass(script: &[u16], options: &[Srv3StyleOptions]) -> ConvResult<Vec<u8>> {
     let mut all = built_in_style_options();
-    const ORDER: [(u8, ShadowType); 4] = [
-        (SRV3_GLOW, ShadowType::Glow),
-        (SRV3_BEVEL, ShadowType::Bevel),
-        (SRV3_SOFT_SHADOW, ShadowType::SoftShadow),
-        (SRV3_HARD_SHADOW, ShadowType::HardShadow),
-    ];
     let to_colour = |rgb: Option<u32>| match rgb {
         Some(v) => Color::from_argb_u32(0xFF00_0000 | (v & 0x00FF_FFFF)),
         None => Color::empty(),
     };
     for o in options {
-        let mut converted = AssStyleOptions {
+        all.push(AssStyleOptions {
             name: utf8_to_u16(&o.style),
             is_karaoke: o.karaoke,
             current_word_text_color: to_colour(o.current_word_text),
             current_word_outline_color: to_colour(o.current_word_outline),
             current_word_shadow_color: to_colour(o.current_word_shadow),
-            shadow_types: Vec::new(),
-        };
-        for &(bit, shadow_type) in &ORDER {
-            if o.shadows & bit != 0 {
-                converted.shadow_types.push(shadow_type);
-            }
-        }
-        all.push(converted);
+            shadow_types: shadow_types_of(o.shadows),
+        });
     }
     let trimmed = script.strip_prefix(&[0xFEFF]).unwrap_or(script);
     let ass = read_ass(trimmed, all)?;

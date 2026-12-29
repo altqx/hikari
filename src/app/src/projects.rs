@@ -3,11 +3,9 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
-use gpui::{App, BorrowAppContext as _, Entity, Global, Window};
+use gpui::{App, BorrowAppContext as _, Entity, Global};
 use hikari_document::DocumentId;
-use hikari_i18n::FluentArgs;
 use hikari_os_hooks::is_remote_drive;
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_settings_ui::open_settings_page;
@@ -17,9 +15,9 @@ use hikari_shell::{
     InlineBarAction, InlineBarSeverity, InlineBarSpec, LastDirMemory, LogNoticeRequest,
     LogSeverity, OpenFolderRequest, OpenProject, ProjectsHandle, PushButtonKind, SettingsChanged,
     SettingsHandle, TabId, ToastHandle, ToastLevel, WorkspaceEntity, WorkspaceHandle,
-    active_project, command_window, document_settings_window, inline_bar_order, load_project_tier,
-    path_to_file_url, post_notice, register_inline_bar_source, set_project_trusted,
-    tell_unreadable_settings, window_project,
+    active_project, document_settings_window, inline_bar_order, load_project_tier, post_notice,
+    register_inline_bar_source, require_command_window, set_project_trusted,
+    tell_unreadable_settings, tr_args, window_project,
 };
 use hikari_workspace::project_credentials::ProjectCredentials;
 use hikari_workspace::project_file::ProjectFile;
@@ -30,6 +28,7 @@ use hikari_workspace::{
 };
 use serde_json::{Value, json};
 
+use crate::lifecycle::recent::{self, now_ms};
 use crate::lifecycle::session::project_tabs;
 use crate::lifecycle::{Wording, after_review, ask_to_trust, review_tabs_then};
 use crate::tab_menu::window_arg;
@@ -108,21 +107,8 @@ pub(crate) fn project_bars(window: WindowId, cx: &App) -> ProjectBars {
     }
 }
 
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
-}
-
 fn tr(cx: &App, id: &str, args: &[(&str, String)]) -> String {
-    let Some(i18n) = cx.try_global::<I18nHandle>() else {
-        return id.to_owned();
-    };
-    let mut fluent = FluentArgs::new();
-    for (key, value) in args {
-        fluent.set(*key, value.clone());
-    }
-    i18n.0.read(cx).format(id, &fluent)
+    tr_args(cx, id, args)
 }
 
 fn toast(level: ToastLevel, text: String, cx: &mut App) {
@@ -257,28 +243,6 @@ fn post_file_notices(file: &ProjectFile, cx: &mut App) {
     }
 }
 
-fn store_recent(cx: &mut App) {
-    let (paths, opened) = {
-        let p = cx.global::<Projects>();
-        (p.recent.entries().to_vec(), p.recent.opened_records())
-    };
-    if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
-        settings.update(cx, |s, cx| {
-            let _ = s.set(
-                RecentKind::Projects.paths_setting_id(),
-                SettingValue::List(paths),
-                cx,
-            );
-            let _ = s.set(
-                RecentKind::Projects.opened_setting_id(),
-                SettingValue::List(opened),
-                cx,
-            );
-            s.flush();
-        });
-    }
-}
-
 fn bind(window: WindowId, root: &Path, cx: &mut App) {
     if cfg!(windows) {
         adopt_saved_tabs(root, cx);
@@ -291,7 +255,8 @@ fn bind(window: WindowId, root: &Path, cx: &mut App) {
         }
         p.recent.add(root, Some(now_ms()));
     });
-    store_recent(cx);
+    let files = cx.global::<Projects>().recent.clone();
+    recent::store(RecentKind::Projects, &files, cx);
     if let Some(projects) = projects(cx) {
         let project = OpenProject {
             root: root.to_path_buf(),
@@ -387,7 +352,7 @@ fn follow_trust(cx: &mut App) {
     };
     let changed: Vec<(WindowId, bool)> = registry
         .read(cx)
-        .open_projects()
+        .projects()
         .map(|(window, project)| (window, project.trusted, trusted(&project.root, cx)))
         .filter(|(_, before, now)| before != now)
         .map(|(window, _, now)| (window, now))
@@ -539,28 +504,10 @@ pub(crate) fn choose_folder(
                 && !paths.is_empty()
             {
                 let folder = paths.swap_remove(0);
-                remember_picker_folder(&folder, cx);
                 chosen(folder, cx);
             }
         }),
     );
-}
-
-fn remember_picker_folder(folder: &Path, cx: &mut App) {
-    let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) else {
-        return;
-    };
-    let prefix = format!("{}\t", FileDialogRole::Project.key());
-    let mut rows: Vec<String> = settings
-        .read(cx)
-        .list(ids::WORKSPACE_PICKER_FOLDERS, MAIN)
-        .into_iter()
-        .filter(|row| !row.starts_with(&prefix))
-        .collect();
-    rows.push(format!("{prefix}{}", path_to_file_url(folder)));
-    settings.update(cx, |s, cx| {
-        let _ = s.set(ids::WORKSPACE_PICKER_FOLDERS, SettingValue::List(rows), cx);
-    });
 }
 
 fn tabs_file(root: &Path, cx: &App) -> Option<PathBuf> {
@@ -702,15 +649,10 @@ fn string_list(value: &Value) -> Vec<String> {
     items.filter_map(Value::as_str).map(str::to_owned).collect()
 }
 
-fn target_window(window: Option<&Window>, cx: &mut App) -> Result<WindowId, CommandError> {
-    command_window(window, cx)
-        .ok_or_else(|| CommandError::Execution("the command came from no shell window".into()))
-}
-
 fn register_commands(cx: &mut App) {
     cx.update_global::<CommandRegistry, _>(|reg, _| {
         reg.register_handler(OPEN_FOLDER, |args, window, cx| {
-            let target = target_window(window.as_deref(), cx)?;
+            let target = require_command_window(window.as_deref(), cx)?;
             match args.get("folder").and_then(Value::as_str) {
                 Some(folder) if !folder.is_empty() => Ok(open_folder(
                     Path::new(folder),
@@ -726,11 +668,11 @@ fn register_commands(cx: &mut App) {
             }
         });
         reg.register_handler(CLOSE_PROJECT, |_, window, cx| {
-            let target = target_window(window.as_deref(), cx)?;
+            let target = require_command_window(window.as_deref(), cx)?;
             close_project(target, cx)
         });
         reg.register_handler(LAST_TABS, |_, window, cx| {
-            let target = target_window(window.as_deref(), cx)?;
+            let target = require_command_window(window.as_deref(), cx)?;
             let Some((root, file)) = last_tabs(target, cx) else {
                 return Ok(json!({ "count": 0, "names": [] }));
             };
@@ -742,11 +684,11 @@ fn register_commands(cx: &mut App) {
             }))
         });
         reg.register_handler(REOPEN_TABS, |_, window, cx| {
-            let target = target_window(window.as_deref(), cx)?;
+            let target = require_command_window(window.as_deref(), cx)?;
             Ok(reopen_tabs(target, cx))
         });
         reg.register_handler(TRUST, |_, window, cx| {
-            let target = target_window(window.as_deref(), cx)?;
+            let target = require_command_window(window.as_deref(), cx)?;
             let root = projects(cx).and_then(|p| p.read(cx).root(target).map(Path::to_path_buf));
             if let Some(root) = root {
                 ask_to_trust(&root, cx);
@@ -754,12 +696,13 @@ fn register_commands(cx: &mut App) {
             Ok(Value::Null)
         });
         reg.register_handler(RELOAD, |args, window, cx| {
-            let target = window_arg(args).or_else(|_| target_window(window.as_deref(), cx))?;
+            let target =
+                window_arg(args).or_else(|_| require_command_window(window.as_deref(), cx))?;
             reload(target, cx);
             Ok(Value::Null)
         });
         reg.register_handler(TRUST_NOT_NOW, |_, window, cx| {
-            let target = target_window(window.as_deref(), cx)?;
+            let target = require_command_window(window.as_deref(), cx)?;
             let root = projects(cx).and_then(|p| p.read(cx).root(target).map(Path::to_path_buf));
             update_bars(target, cx, |bars| bars.trust_dismissed = root);
             Ok(Value::Null)
@@ -769,17 +712,17 @@ fn register_commands(cx: &mut App) {
             Ok(Value::Null)
         });
         reg.register_handler(KEY_VALUES_CLOSE, |_, window, cx| {
-            let target = target_window(window.as_deref(), cx)?;
+            let target = require_command_window(window.as_deref(), cx)?;
             let root = projects(cx).and_then(|p| p.read(cx).root(target).map(Path::to_path_buf));
             update_bars(target, cx, |bars| bars.key_values_dismissed = root);
             Ok(Value::Null)
         });
         reg.register_handler(OFFER_OPEN, |_, window, cx| {
-            let target = target_window(window.as_deref(), cx)?;
+            let target = require_command_window(window.as_deref(), cx)?;
             Ok(open_offered(target, cx))
         });
         reg.register_handler(OFFER_CLOSE, |_, window, cx| {
-            let target = target_window(window.as_deref(), cx)?;
+            let target = require_command_window(window.as_deref(), cx)?;
             update_bars(target, cx, |bars| bars.offer = None);
             Ok(Value::Null)
         });

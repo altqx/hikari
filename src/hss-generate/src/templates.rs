@@ -400,10 +400,11 @@ mod tests {
         ] {
             let host = host.expect("frame times");
             let numbers: Vec<i64> = host.as_numbers().collect();
-            let helper = AegisubFrameTimes::from_timecodes(Timecodes {
+            let helper = AegisubFrameTimes::from_timecodes(&Timecodes {
                 numerator: numbers[0],
                 last: numbers[1],
                 starts_ms: numbers[2..].to_vec(),
+                ..Timecodes::default()
             });
             for ms in [-90, 0, 1000, 60_000] {
                 assert_eq!(helper.frame_from_ms(ms), host.frame_from_ms(ms), "{ms} ms");

@@ -11,6 +11,8 @@ publish.workspace = true
 layer = "L0"
 
 [dependencies]
+getrandom = { workspace = true }
+hikari-base64 = { workspace = true }
 hikari-hotkeys = { workspace = true }
 hikari-package-info = { path = "../package-info" }
 serde_json = { workspace = true }

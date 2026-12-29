@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde_json::{Map, Value, json};
+use serde_json::Value;
 
 use crate::catalogue::{
     FieldKind, FieldSpec, field_spec, node_spec, plugin_node_problem, plugin_of_node_type,
@@ -8,10 +8,12 @@ use crate::catalogue::{
 };
 use crate::graph::{
     GraphEnd, GraphNode, GraphProblem, GraphWire, MAX_GROUP_DEPTH, NODE_GRAPH_FORMAT, NodeGraph,
-    NodePorts, flatten_graph, graph_from_json, is_node_id, node_field, node_ports,
+    NodePorts, flatten_graph, inner_graph, is_node_id, node_field, node_ports,
 };
 use crate::image_source::{ImageLoadError, parse_image_file_field, validate_relative_image_path};
-use crate::tags::{is_hex_colour, is_whole_number, node_tag_spec, node_tag_value_problem};
+use crate::tags::{
+    is_hex_colour, is_whole_number, node_tag_spec, node_tag_value_problem, range_problem,
+};
 
 const LOOP_NODES: &[&str] = &[
     "units.repeat",
@@ -73,13 +75,7 @@ fn field_problem(f: &FieldSpec, value: &Value) -> Option<String> {
         if !v.is_finite() {
             return Some("is not a finite number".to_owned());
         }
-        if f.minimum.is_some_and(|min| v < min) {
-            return Some("is below its minimum".to_owned());
-        }
-        if f.maximum.is_some_and(|max| v > max) {
-            return Some("is above its maximum".to_owned());
-        }
-        None
+        range_problem(v, f.minimum, f.maximum)
     };
     match f.kind {
         FieldKind::Number | FieldKind::Time => {
@@ -353,30 +349,12 @@ fn check_level(
                 }
             }
         }
-        if node.node_type == "groups.group" {
+        if node.node_type == "groups.group"
+            && let Ok(graph_inside) = inner_graph(node)
+        {
             let before = problems.len();
-            let inner = node_field(node, "graph");
-            let mut whole = Map::new();
-            whole.insert("format".to_owned(), json!(NODE_GRAPH_FORMAT));
-            if let Some(obj) = inner.as_object() {
-                for (k, v) in obj {
-                    whole.insert(k.clone(), v.clone());
-                }
-            }
-            match graph_from_json(&Value::Object(whole)) {
-                Err(mut p) => {
-                    p.node = if p.node.is_empty() {
-                        id.clone()
-                    } else {
-                        format!("{id}/{}", p.node)
-                    };
-                    problems.push(p);
-                }
-                Ok(graph_inside) => {
-                    let next_prefix = format!("{id}/");
-                    check_level(&graph_inside, &next_prefix, true, depth + 1, problems);
-                }
-            }
+            let next_prefix = format!("{id}/");
+            check_level(&graph_inside, &next_prefix, true, depth + 1, problems);
             if problems.len() != before {
                 continue;
             }

@@ -1,11 +1,16 @@
 use std::collections::BTreeMap;
-use std::fs::{self, File, OpenOptions};
-use std::io::{Read as _, Write as _};
-use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::fs;
+use std::path::{Path, PathBuf};
 
-use hikari_api::{AI_EXCLUDE_DEFAULTS, excluded_path};
-use hikari_settings::owned_file::replace_file;
+use hikari_api::{
+    AI_EXCLUDE_DEFAULTS, RegularReadError, excluded_path, read_regular_file_bounded,
+    reserved_on_windows,
+};
+use hikari_document::{SaveError, atomic_write};
+use hikari_settings::workflow_scrub::{
+    MAX_WORKFLOW_SLUG_LEN, contains_secret_token, has_workflow_slug_form, is_safe_skill_ref,
+    looks_like_local_absolute_path, scrub_sync_text, truncate_utf8_bytes,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map as JsonMap, Value, json};
 use sha2::{Digest as _, Sha256};
@@ -15,17 +20,13 @@ use crate::thread::WorkflowMode;
 pub const WORKFLOW_SCHEMA_VERSION: u32 = 1;
 pub const MAX_WORKFLOW_FILE_BYTES: u64 = 64 * 1024;
 pub const MAX_WORKFLOW_TEMPLATES: usize = 128;
-pub const MAX_WORKFLOW_SLUG_LEN: usize = 64;
 pub const MAX_WORKFLOW_NAME_LEN: usize = 120;
 pub const MAX_WORKFLOW_DESC_LEN: usize = 500;
 pub const MAX_WORKFLOW_PROMPT_LEN: usize = 16_000;
 pub const MAX_WORKFLOW_MODEL_LEN: usize = 128;
 pub const MAX_WORKFLOW_SKILL_REFS: usize = 16;
-pub const MAX_WORKFLOW_SKILL_REF_LEN: usize = 96;
 pub const PROJECT_WORKFLOWS_REL: [&str; 2] = [".hikari", "workflows"];
 pub const USER_WORKFLOWS_REL: [&str; 2] = ["presets", "ai-workflows"];
-
-static ATOMIC_TEMP_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
@@ -308,65 +309,8 @@ pub struct QuickActionDispatch {
     pub new_side_thread: bool,
 }
 
-pub fn truncate_utf8_bytes(input: &str, max_bytes: usize) -> String {
-    if input.len() <= max_bytes {
-        return input.to_owned();
-    }
-    let mut end = max_bytes;
-    while end > 0 && !input.is_char_boundary(end) {
-        end -= 1;
-    }
-    input[..end].to_owned()
-}
-
-fn is_windows_reserved_name(name: &str) -> bool {
-    let base = name.split('.').next().unwrap_or(name);
-    let upper = base.to_ascii_uppercase();
-    matches!(
-        upper.as_str(),
-        "CON"
-            | "PRN"
-            | "AUX"
-            | "NUL"
-            | "COM1"
-            | "COM2"
-            | "COM3"
-            | "COM4"
-            | "COM5"
-            | "COM6"
-            | "COM7"
-            | "COM8"
-            | "COM9"
-            | "LPT1"
-            | "LPT2"
-            | "LPT3"
-            | "LPT4"
-            | "LPT5"
-            | "LPT6"
-            | "LPT7"
-            | "LPT8"
-            | "LPT9"
-    )
-}
-
 pub fn validate_workflow_slug(slug: &str) -> Result<(), WorkflowStoreError> {
-    if slug.is_empty()
-        || slug.len() > MAX_WORKFLOW_SLUG_LEN
-        || slug == "."
-        || slug == ".."
-        || slug.starts_with(['.', '-', '_'])
-        || slug.ends_with(['.', '-', '_'])
-        || !slug
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_'))
-    {
-        return Err(WorkflowStoreError::InvalidSlug(slug.to_owned()));
-    }
-    if is_windows_reserved_name(slug) {
-        return Err(WorkflowStoreError::InvalidSlug(slug.to_owned()));
-    }
-    let mut comps = Path::new(slug).components();
-    if !(matches!(comps.next(), Some(Component::Normal(_))) && comps.next().is_none()) {
+    if !has_workflow_slug_form(slug) || reserved_on_windows(slug) {
         return Err(WorkflowStoreError::InvalidSlug(slug.to_owned()));
     }
     Ok(())
@@ -388,7 +332,7 @@ pub fn slugify_workflow_id(name: &str) -> String {
         }
     }
     let trimmed = out.trim_matches(['-', '_']);
-    let usable = !trimmed.is_empty() && !is_windows_reserved_name(trimmed);
+    let usable = !trimmed.is_empty() && !reserved_on_windows(trimmed);
     if usable && slug_represents_name(name) && !is_builtin_workflow_id(trimmed) {
         return trimmed.to_owned();
     }
@@ -411,312 +355,6 @@ fn slug_with_tail(base: &str, tail: &str) -> String {
     let max_prefix = MAX_WORKFLOW_SLUG_LEN.saturating_sub(tail.len());
     let prefix = truncate_utf8_bytes(base, max_prefix);
     format!("{}{tail}", prefix.trim_end_matches(['-', '_']))
-}
-
-pub fn is_safe_skill_ref(skill: &str) -> bool {
-    let trimmed = skill.trim();
-    if trimmed.is_empty()
-        || trimmed.len() > MAX_WORKFLOW_SKILL_REF_LEN
-        || trimmed.starts_with(['/', '\\', '~'])
-        || trimmed.contains("..")
-        || trimmed.contains(':')
-        || trimmed
-            .bytes()
-            .any(|b| b < 0x20 || b == 0x7f || matches!(b, b'/' | b'\\'))
-    {
-        return false;
-    }
-    !contains_secret_token(trimmed)
-}
-
-fn strip_wrappers(token: &str) -> &str {
-    token.trim_matches(|c: char| {
-        matches!(
-            c,
-            '"' | '\'' | '`' | '(' | ')' | '[' | ']' | '{' | '}' | '<' | '>' | ',' | ';'
-        )
-    })
-}
-
-fn is_secret_key_name(key: &str) -> bool {
-    let k = strip_wrappers(key).to_ascii_lowercase();
-    matches!(
-        k.as_str(),
-        "api_key"
-            | "apikey"
-            | "key"
-            | "secret"
-            | "token"
-            | "access_token"
-            | "refresh_token"
-            | "id_token"
-            | "auth_token"
-            | "client_secret"
-            | "private_key"
-            | "password"
-            | "passwd"
-            | "pwd"
-            | "bearer"
-            | "authorization"
-            | "sig"
-            | "signature"
-            | "credential"
-            | "credentials"
-    ) || k.ends_with("_api_key")
-        || k.ends_with("_apikey")
-        || k.ends_with("_token")
-        || k.ends_with("_secret")
-        || k.ends_with("_password")
-        || k.ends_with("_passwd")
-        || k.ends_with("_private_key")
-}
-
-fn has_url_secret(token: &str) -> bool {
-    let t = strip_wrappers(token);
-    if let Some(idx) = t.find("://") {
-        let rest = &t[idx + 3..];
-        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-        if authority.contains('@') {
-            return true;
-        }
-    }
-    if let Some((_, query)) = t.split_once('?') {
-        let query = query.split('#').next().unwrap_or(query);
-        for pair in query.split('&') {
-            if let Some((k, v)) = pair.split_once('=')
-                && is_secret_key_name(k)
-                && !v.is_empty()
-            {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-fn has_pem_or_pgp_private_key(text: &str) -> bool {
-    let lower = text.to_ascii_lowercase();
-    lower.contains("-----begin ") && lower.contains("private key")
-}
-
-fn contains_cloud_key_id(text: &str) -> bool {
-    let has_key = |prefix: &str, min_len: usize, in_key: fn(u8) -> bool| {
-        text.match_indices(prefix).any(|(at, _)| {
-            text.as_bytes()[at + prefix.len()..]
-                .iter()
-                .take_while(|b| in_key(**b))
-                .count()
-                >= min_len
-        })
-    };
-    let in_aws_key = |b: u8| b.is_ascii_uppercase() || b.is_ascii_digit();
-    let in_google_key = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_');
-    has_key("AKIA", 16, in_aws_key)
-        || has_key("ASIA", 16, in_aws_key)
-        || has_key("AIza", 15, in_google_key)
-}
-
-pub fn contains_secret_token(text: &str) -> bool {
-    if has_pem_or_pgp_private_key(text) || contains_cloud_key_id(text) {
-        return true;
-    }
-    let lower = text.to_ascii_lowercase();
-    const PREFIXES: [&str; 15] = [
-        "sk-ant-",
-        "sk-proj-",
-        "sk-live-",
-        "sk-test-",
-        "sk-or-",
-        "ghp_",
-        "gho_",
-        "ghu_",
-        "ghs_",
-        "ghr_",
-        "github_pat_",
-        "xoxb-",
-        "xoxp-",
-        "glpat-",
-        "npm_",
-    ];
-    if PREFIXES.iter().any(|p| {
-        lower.match_indices(*p).any(|(at, _)| {
-            !p.starts_with("sk-") || !lower[..at].ends_with(|c: char| c.is_ascii_alphanumeric())
-        })
-    }) {
-        return true;
-    }
-    for raw in text.split(|c: char| c.is_whitespace() || matches!(c, ',' | ';')) {
-        let t = strip_wrappers(raw);
-        if t.is_empty() {
-            continue;
-        }
-        if has_url_secret(t) {
-            return true;
-        }
-        let tl = t.to_ascii_lowercase();
-        if tl.starts_with("sk-")
-            && t.len() >= 15
-            && t[3..]
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-        {
-            return true;
-        }
-        if tl.starts_with("eyj") && t.matches('.').count() == 2 && t.len() >= 24 {
-            return true;
-        }
-        if let Some((k, v)) = t.split_once('=') {
-            let v_clean = strip_wrappers(v);
-            if is_secret_key_name(k) && v_clean.len() >= 4 {
-                return true;
-            }
-            if !v_clean.is_empty()
-                && (has_url_secret(v_clean)
-                    || (v_clean.to_ascii_lowercase().starts_with("sk-") && v_clean.len() >= 15))
-            {
-                return true;
-            }
-        }
-    }
-    for scheme in ["bearer ", "basic "] {
-        if lower.contains(scheme) {
-            for part in lower.split(scheme).skip(1) {
-                let tok = strip_wrappers(part.split_whitespace().next().unwrap_or(""));
-                if tok.len() >= 8 {
-                    return true;
-                }
-            }
-        }
-    }
-    false
-}
-
-fn raw_path_looks_local(t: &str) -> bool {
-    let lower = t.to_ascii_lowercase();
-    if lower.starts_with("/home/")
-        || lower.starts_with("/users/")
-        || lower.starts_with("/root/")
-        || lower.starts_with("/etc/")
-        || lower.starts_with("/var/")
-        || lower.starts_with("/tmp/")
-        || lower.starts_with("/opt/")
-        || lower.starts_with("/mnt/")
-        || lower.starts_with("/volumes/")
-        || lower.starts_with("/private/")
-        || t.starts_with("~/")
-        || t.starts_with("\\\\")
-        || lower.starts_with("file://")
-    {
-        return true;
-    }
-    let bytes = t.as_bytes();
-    bytes.len() >= 3
-        && bytes[0].is_ascii_alphabetic()
-        && bytes[1] == b':'
-        && matches!(bytes[2], b'\\' | b'/')
-}
-
-pub fn looks_like_local_absolute_path(token: &str) -> bool {
-    let t = strip_wrappers(token);
-    if raw_path_looks_local(t) {
-        return true;
-    }
-    if let Some((_, rhs)) = t.split_once('=') {
-        let rhs_clean = strip_wrappers(rhs);
-        if raw_path_looks_local(rhs_clean) {
-            return true;
-        }
-    }
-    false
-}
-
-fn looks_like_auth_credential(token: &str, is_bearer: bool) -> bool {
-    let t = strip_wrappers(token);
-    if t.len() < 8 {
-        return false;
-    }
-    if contains_secret_token(token) {
-        return true;
-    }
-    if !t.bytes().all(|b| {
-        b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=' | b'-' | b'_' | b'.' | b':')
-    }) {
-        return false;
-    }
-    let has_digit = t.bytes().any(|b| b.is_ascii_digit());
-    let has_cred_symbol = t
-        .bytes()
-        .any(|b| matches!(b, b'+' | b'/' | b'=' | b'_' | b':'));
-    let has_lower = t.bytes().any(|b| b.is_ascii_lowercase());
-    let has_inner_upper = t.as_bytes()[1..].iter().any(u8::is_ascii_uppercase);
-    has_digit || has_cred_symbol || (has_lower && has_inner_upper) || (is_bearer && t.len() >= 16)
-}
-
-fn split_words_with_gaps(line: &str) -> (Vec<(&str, &str)>, &str) {
-    let mut words = Vec::new();
-    let mut rest = line;
-    loop {
-        let tail = rest.trim_start();
-        let gap = &rest[..rest.len() - tail.len()];
-        if tail.is_empty() {
-            return (words, gap);
-        }
-        let end = tail.find(char::is_whitespace).unwrap_or(tail.len());
-        words.push((gap, &tail[..end]));
-        rest = &tail[end..];
-    }
-}
-
-pub fn scrub_sync_text(input: &str) -> String {
-    if has_pem_or_pgp_private_key(input) {
-        return String::new();
-    }
-    let mut out = String::with_capacity(input.len());
-    let mut first_line = true;
-    for line in input.lines() {
-        if !first_line {
-            out.push('\n');
-        }
-        first_line = false;
-        let (tokens, trailing) = split_words_with_gaps(line);
-        let indent = tokens.first().map_or("", |(gap, _)| *gap);
-        let mut first_word = true;
-        let mut i = 0usize;
-        while i < tokens.len() {
-            let (gap, word) = tokens[i];
-            let clean = strip_wrappers(word);
-            let clean_lower = clean.to_ascii_lowercase();
-            if clean_lower == "authorization:"
-                && i + 1 < tokens.len()
-                && matches!(
-                    strip_wrappers(tokens[i + 1].1)
-                        .to_ascii_lowercase()
-                        .as_str(),
-                    "bearer" | "basic"
-                )
-            {
-                i += 3;
-                continue;
-            }
-            if matches!(clean_lower.as_str(), "bearer" | "basic")
-                && i + 1 < tokens.len()
-                && looks_like_auth_credential(tokens[i + 1].1, clean_lower == "bearer")
-            {
-                i += 2;
-                continue;
-            }
-            if contains_secret_token(word) || looks_like_local_absolute_path(word) {
-                i += 1;
-                continue;
-            }
-            out.push_str(if first_word { indent } else { gap });
-            out.push_str(word);
-            first_word = false;
-            i += 1;
-        }
-        out.push_str(trailing);
-    }
-    out
 }
 
 /// Serializes a workflow template into the strict allowlisted JSON schema used for account sync,
@@ -833,6 +471,10 @@ fn validate_template_fields(template: &WorkflowTemplate) -> Result<(), WorkflowS
             "prompt template must be between 1 and 16000 bytes".to_owned(),
         ));
     }
+    validate_template_refs(template)
+}
+
+fn validate_template_refs(template: &WorkflowTemplate) -> Result<(), WorkflowStoreError> {
     if let Some(model) = &template.preferred_model {
         let m = model.trim();
         if m.len() > MAX_WORKFLOW_MODEL_LEN
@@ -912,80 +554,19 @@ fn ensure_confined_dir(root: &Path, rel_parts: &[&str]) -> Result<PathBuf, Workf
     Ok(target)
 }
 
-fn open_regular_nofollow(path: &Path) -> Result<File, WorkflowStoreError> {
-    let sym = fs::symlink_metadata(path).map_err(|e| WorkflowStoreError::Io(e.to_string()))?;
-    if sym.file_type().is_symlink() {
-        return Err(WorkflowStoreError::SymlinkRefused(path.to_path_buf()));
-    }
-    if !sym.file_type().is_file() {
-        return Err(WorkflowStoreError::NotRegularFile(path.to_path_buf()));
-    }
-    if sym.len() > MAX_WORKFLOW_FILE_BYTES {
-        return Err(WorkflowStoreError::OversizedFile {
+fn read_workflow_bytes(path: &Path) -> Result<Vec<u8>, WorkflowStoreError> {
+    read_regular_file_bounded(path, MAX_WORKFLOW_FILE_BYTES as usize).map_err(|why| match why {
+        RegularReadError::Symlink => WorkflowStoreError::SymlinkRefused(path.to_path_buf()),
+        RegularReadError::NotRegularFile => WorkflowStoreError::NotRegularFile(path.to_path_buf()),
+        RegularReadError::TooLarge => WorkflowStoreError::OversizedFile {
             path: path.to_path_buf(),
             limit: MAX_WORKFLOW_FILE_BYTES,
-        });
-    }
-
-    let mut opts = OpenOptions::new();
-    opts.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        #[cfg(all(
-            target_os = "linux",
-            any(
-                target_arch = "x86_64",
-                target_arch = "x86",
-                target_arch = "riscv64",
-                target_arch = "s390x"
-            )
-        ))]
-        const NOFOLLOW_NONBLOCK: i32 = 0x20000 | 0x800;
-        #[cfg(all(target_os = "linux", any(target_arch = "aarch64", target_arch = "arm")))]
-        const NOFOLLOW_NONBLOCK: i32 = 0x8000 | 0x800;
-        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
-        const NOFOLLOW_NONBLOCK: i32 = 0x0100 | 0x0004;
-        #[cfg(not(any(
-            all(
-                target_os = "linux",
-                any(
-                    target_arch = "x86_64",
-                    target_arch = "x86",
-                    target_arch = "riscv64",
-                    target_arch = "s390x",
-                    target_arch = "aarch64",
-                    target_arch = "arm"
-                )
-            ),
-            target_os = "macos",
-            target_os = "ios",
-            target_os = "freebsd"
-        )))]
-        const NOFOLLOW_NONBLOCK: i32 = 0;
-
-        if NOFOLLOW_NONBLOCK != 0 {
-            opts.custom_flags(NOFOLLOW_NONBLOCK);
+        },
+        RegularReadError::NotFound => {
+            WorkflowStoreError::Io(std::io::ErrorKind::NotFound.to_string())
         }
-    }
-
-    let file = opts
-        .open(path)
-        .map_err(|e| WorkflowStoreError::Io(e.to_string()))?;
-    let meta = file
-        .metadata()
-        .map_err(|e| WorkflowStoreError::Io(e.to_string()))?;
-    if !meta.file_type().is_file() {
-        return Err(WorkflowStoreError::NotRegularFile(path.to_path_buf()));
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt as _;
-        if (meta.dev(), meta.ino()) != (sym.dev(), sym.ino()) {
-            return Err(WorkflowStoreError::SymlinkRefused(path.to_path_buf()));
-        }
-    }
-    Ok(file)
+        RegularReadError::Io(why) => WorkflowStoreError::Io(why),
+    })
 }
 
 fn read_confined_workflow_file(
@@ -1014,18 +595,7 @@ fn read_confined_workflow_file(
     }
     validate_workflow_slug(stem)?;
 
-    let file = open_regular_nofollow(&path)?;
-    let mut buf = Vec::new();
-    file.take(MAX_WORKFLOW_FILE_BYTES + 1)
-        .read_to_end(&mut buf)
-        .map_err(|e| WorkflowStoreError::Io(e.to_string()))?;
-    if (buf.len() as u64) > MAX_WORKFLOW_FILE_BYTES {
-        return Err(WorkflowStoreError::OversizedFile {
-            path,
-            limit: MAX_WORKFLOW_FILE_BYTES,
-        });
-    }
-
+    let buf = read_workflow_bytes(&path)?;
     let envelope: WorkflowFileEnvelope =
         serde_json::from_slice(&buf).map_err(|e| WorkflowStoreError::Parse(e.to_string()))?;
     if envelope.schema_version != WORKFLOW_SCHEMA_VERSION {
@@ -1073,9 +643,6 @@ fn read_confined_workflow_file(
 }
 
 fn write_atomic_confined(target: &Path, payload: &[u8]) -> Result<(), WorkflowStoreError> {
-    let parent = target
-        .parent()
-        .ok_or_else(|| WorkflowStoreError::Io("missing parent directory".to_owned()))?;
     if let Ok(meta) = fs::symlink_metadata(target) {
         if meta.file_type().is_symlink() {
             return Err(WorkflowStoreError::SymlinkRefused(target.to_path_buf()));
@@ -1084,33 +651,9 @@ fn write_atomic_confined(target: &Path, payload: &[u8]) -> Result<(), WorkflowSt
             return Err(WorkflowStoreError::NotRegularFile(target.to_path_buf()));
         }
     }
-
-    let pid = std::process::id();
-    let seq = ATOMIC_TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let tmp_name = format!(".workflow-tmp-{pid}-{seq}.json");
-    let tmp_path = parent.join(tmp_name);
-
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&tmp_path)
-        .map_err(|e| WorkflowStoreError::Io(e.to_string()))?;
-
-    let write_res = file
-        .write_all(payload)
-        .and_then(|()| file.flush())
-        .and_then(|()| file.sync_all());
-    drop(file);
-
-    if let Err(err) = write_res {
-        let _ = fs::remove_file(&tmp_path);
-        return Err(WorkflowStoreError::Io(err.to_string()));
-    }
-
-    replace_file(&tmp_path, target).map_err(|err| {
-        let _ = fs::remove_file(&tmp_path);
-        WorkflowStoreError::Io(err.to_string())
-    })
+    atomic_write(target, payload, None)
+        .map(|_| ())
+        .map_err(|SaveError::Io(why)| WorkflowStoreError::Io(why))
 }
 
 /// Manages built-in, user-scoped (`<user_root>/presets/ai-workflows/`), and project-scoped
@@ -1229,34 +772,7 @@ impl WorkflowTemplateStore {
         if is_builtin_workflow_id(&template.id) {
             return Err(WorkflowStoreError::BuiltInProtected(template.id));
         }
-        if template.skill_refs.len() > MAX_WORKFLOW_SKILL_REFS {
-            return Err(WorkflowStoreError::InvalidTemplate(
-                "too many skill references".to_owned(),
-            ));
-        }
-        for skill in &template.skill_refs {
-            if !is_safe_skill_ref(skill) {
-                return Err(WorkflowStoreError::InvalidTemplate(format!(
-                    "unsafe skill reference: {skill}"
-                )));
-            }
-        }
-        if let Some(model) = &template.preferred_model {
-            let m = model.trim();
-            if m.len() > MAX_WORKFLOW_MODEL_LEN
-                || m.bytes().any(|b| (b < 0x20 && b != b'\t') || b == 0x7f)
-            {
-                return Err(WorkflowStoreError::InvalidTemplate(
-                    "preferred model is invalid".to_owned(),
-                ));
-            }
-        }
-        if let Some(preset) = &template.swarm_preset {
-            let p = preset.trim();
-            if !p.is_empty() {
-                validate_workflow_slug(p)?;
-            }
-        }
+        validate_template_refs(&template)?;
         template.built_in = false;
         template.scope = scope;
 
@@ -1608,7 +1124,7 @@ mod tests {
             ));
             if fifo_path.exists() {
                 assert!(matches!(
-                    open_regular_nofollow(&fifo_path),
+                    read_workflow_bytes(&fifo_path),
                     Err(WorkflowStoreError::NotRegularFile(_))
                 ));
             }

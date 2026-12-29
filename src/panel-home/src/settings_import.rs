@@ -6,29 +6,20 @@ use gpui::{
     AnyElement, App, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
-use hikari_i18n::FluentArgs;
 use hikari_settings_import::{ImportStatus, SnapshotError};
 use hikari_shell::controls::ComboBox;
 use hikari_shell::widgets::icon;
-use hikari_shell::{I18nHandle, LocaleDirectionExt as _, active_theme, colour_to_rgba};
+use hikari_shell::{LocaleDirectionExt as _, active_theme, colour_to_rgba};
 
 pub(crate) use review::{ImportReview, importer};
 pub use window::open_settings_import;
 
-use crate::home_view::direction;
+use crate::home_view::{direction, tr};
 
 const INTERPRETATION_WIDTH: f32 = 200.0;
 
-fn tr(id: &str, cx: &App) -> String {
-    cx.global::<I18nHandle>().0.read(cx).get(id).into_owned()
-}
-
 fn tr_args(id: &str, args: &[(&str, String)], cx: &App) -> String {
-    let mut fluent = FluentArgs::new();
-    for (name, value) in args {
-        fluent.set(*name, value.clone());
-    }
-    cx.global::<I18nHandle>().0.read(cx).format(id, &fluent)
+    hikari_shell::tr_args(cx, id, args)
 }
 
 pub(crate) fn status_text(status: &ImportStatus, cx: &App) -> String {

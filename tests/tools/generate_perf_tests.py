@@ -14,6 +14,7 @@ from pathlib import Path
 
 TREE = Path(__file__).resolve().parents[2]
 SCRIPT = TREE / "tools" / "rewrite" / "generate_perf.py"
+sys.path.insert(0, str(TREE / "tools" / "perf"))
 
 
 def load_module():

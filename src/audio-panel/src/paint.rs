@@ -1,5 +1,4 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
@@ -11,6 +10,7 @@ use gpui::{
 use hikari_audio_core::{
     AudioDisplayOptions, AudioShape, AudioShapeAlign, AudioShapeFont, AudioShapeKind,
 };
+use hikari_theme::lru::LruCache;
 use hikari_theme::{Colour, ResolvedTheme, ThemeRole};
 
 pub fn apply_theme_audio_colours(theme: &ResolvedTheme, out: &mut AudioDisplayOptions) {
@@ -110,7 +110,7 @@ const fn font_role_id(font: AudioShapeFont) -> u8 {
     }
 }
 
-fn canonical_scale_bits(scale_factor: f32) -> u32 {
+pub(crate) fn canonical_scale_bits(scale_factor: f32) -> u32 {
     if scale_factor.is_nan() {
         f32::NAN.to_bits()
     } else if scale_factor == 0.0 {
@@ -227,116 +227,6 @@ impl Hash for dyn WidthKeyRef + '_ {
 impl<'a> std::borrow::Borrow<dyn WidthKeyRef + 'a> for WidthKey {
     fn borrow(&self) -> &(dyn WidthKeyRef + 'a) {
         self
-    }
-}
-
-const NO_SLOT: usize = usize::MAX;
-
-struct LruEntry<K, V> {
-    key: K,
-    value: V,
-    newer: usize,
-    older: usize,
-}
-
-struct LruCache<K, V> {
-    capacity: usize,
-    entries: Vec<LruEntry<K, V>>,
-    index: HashMap<K, usize>,
-    newest: usize,
-    oldest: usize,
-}
-
-impl<K: Clone + Eq + Hash, V> LruCache<K, V> {
-    fn new(capacity: usize) -> Self {
-        let capacity = capacity.max(1);
-        Self {
-            capacity,
-            entries: Vec::with_capacity(capacity.min(64)),
-            index: HashMap::with_capacity(capacity.min(64)),
-            newest: NO_SLOT,
-            oldest: NO_SLOT,
-        }
-    }
-
-    fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-
-    fn clear(&mut self) {
-        self.entries.clear();
-        self.index.clear();
-        self.newest = NO_SLOT;
-        self.oldest = NO_SLOT;
-    }
-
-    fn get<Q>(&mut self, key: &Q) -> Option<&V>
-    where
-        K: std::borrow::Borrow<Q>,
-        Q: Hash + Eq + ?Sized,
-    {
-        let &slot = self.index.get(key)?;
-        if slot != self.newest {
-            self.unlink(slot);
-            self.link_newest(slot);
-        }
-        Some(&self.entries[slot].value)
-    }
-
-    fn insert(&mut self, key: K, value: V) -> &V {
-        if let Some(&slot) = self.index.get(&key) {
-            self.entries[slot].value = value;
-            if slot != self.newest {
-                self.unlink(slot);
-                self.link_newest(slot);
-            }
-            return &self.entries[slot].value;
-        }
-        let entry = LruEntry {
-            key: key.clone(),
-            value,
-            newer: NO_SLOT,
-            older: NO_SLOT,
-        };
-        let slot = if self.entries.len() < self.capacity {
-            self.entries.push(entry);
-            self.entries.len() - 1
-        } else {
-            let victim = self.oldest;
-            self.unlink(victim);
-            self.index.remove(&self.entries[victim].key);
-            self.entries[victim] = entry;
-            victim
-        };
-        self.index.insert(key, slot);
-        self.link_newest(slot);
-        &self.entries[slot].value
-    }
-
-    fn unlink(&mut self, slot: usize) {
-        let LruEntry { newer, older, .. } = self.entries[slot];
-        match newer {
-            NO_SLOT => self.newest = older,
-            newer => self.entries[newer].older = older,
-        }
-        match older {
-            NO_SLOT => self.oldest = newer,
-            older => self.entries[older].newer = newer,
-        }
-    }
-
-    fn link_newest(&mut self, slot: usize) {
-        self.entries[slot].newer = NO_SLOT;
-        self.entries[slot].older = self.newest;
-        match self.newest {
-            NO_SLOT => self.oldest = slot,
-            newest => self.entries[newest].newer = slot,
-        }
-        self.newest = slot;
     }
 }
 

@@ -1,8 +1,10 @@
 use std::collections::HashMap;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui::{App, Global};
+use hikari_base64::percent;
+use hikari_workspace::project_file::clean_path;
 use serde::{Deserialize, Serialize};
 
 pub const APP_LINK_SCHEME: &str = "hikarisub:";
@@ -69,36 +71,6 @@ pub fn parse_app_link(argument: &str) -> Option<ParsedAppLink> {
     })
 }
 
-fn percent_decode_utf8(input: &str) -> Option<String> {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            if i + 2 >= bytes.len() {
-                return None;
-            }
-            let hi = hex_nibble(bytes[i + 1])?;
-            let lo = hex_nibble(bytes[i + 2])?;
-            out.push((hi << 4) | lo);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8(out).ok()
-}
-
-fn hex_nibble(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
-
 /// Converts a local `file://` URL into a filesystem path; returns `None` for non-local hosts.
 pub fn parse_file_url(arg: &str) -> Option<PathBuf> {
     let prefix = arg.get(..5)?;
@@ -117,7 +89,7 @@ pub fn parse_file_url(arg: &str) -> Option<PathBuf> {
     } else {
         rest.to_owned()
     };
-    let decoded = percent_decode_utf8(&path_part)?;
+    let decoded = percent::decode_strict(&path_part)?;
     let normalized = strip_windows_drive_slash(&decoded);
     Some(PathBuf::from(normalized))
 }
@@ -134,22 +106,6 @@ fn strip_windows_drive_slash(path: &str) -> &str {
     } else {
         path
     }
-}
-
-fn clean_path(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for comp in path.components() {
-        match comp {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if !out.pop() {
-                    out.push(comp.as_os_str());
-                }
-            }
-            other => out.push(other.as_os_str()),
-        }
-    }
-    out
 }
 
 /// Normalizes CLI launch arguments into absolute file paths and verbatim `hikarisub:` app links.

@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use gpui::App;
+use hikari_ass::ass_time_text;
 use hikari_document::SubtitleDocument;
 use hikari_grid_core::{JumpTargetKind, parse_jump_target};
 use hikari_panel_explorer::{file_kind_icon, tab_of_file, to_native_path};
@@ -17,12 +18,6 @@ use crate::lifecycle::recent::present_recent_subtitles;
 
 const RECENT_FILES: usize = 20;
 const NO_MATCHES: &str = "quick-pick-no-matches";
-
-fn time_text(ms: i64) -> String {
-    let cs = ms.max(0) / 10;
-    let (hours, minutes) = (cs / 360_000, cs / 6000 % 60);
-    format!("{hours}:{minutes:02}:{:02}.{:02}", cs / 100 % 60, cs % 100)
-}
 
 fn home_short(folder: &Path) -> String {
     let home = std::env::home_dir().filter(|home| home.components().count() > 1);
@@ -111,7 +106,8 @@ pub(super) fn lines(shell: WindowId, query: &str, cx: &App) -> Listing {
     let mut item = QuickPickItem::new(format!("line:{number}"), number.to_string());
     let text = String::from_utf8_lossy(&line.text);
     let words: Vec<&str> = text.split_whitespace().collect();
-    item.description = format!("{} {}", time_text(start_ms(line)), words.join(" "));
+    let start = ass_time_text(start_ms(line).max(0));
+    item.description = format!("{start} {}", words.join(" "));
     Listing {
         entries: vec![(item, Target::Line(line.id))],
         ..Listing::default()
@@ -144,7 +140,7 @@ pub(super) fn time(shell: WindowId, query: &str, cx: &App) -> Listing {
     };
     let video = video_panel_in(shell, cx);
     if let Some((frame, ms)) = video.and_then(|video| video.read(cx).resolve_jump(target, cx)) {
-        let (at, number) = (time_text(ms), frame.to_string());
+        let (at, number) = (ass_time_text(ms.max(0)), frame.to_string());
         let label = tr_with("quick-pick-go-to-frame", &[&at, &number], None, cx);
         return Listing {
             entries: vec![(QuickPickItem::new("frame", label), Target::Frame(frame))],
@@ -154,7 +150,7 @@ pub(super) fn time(shell: WindowId, query: &str, cx: &App) -> Listing {
     if target.kind != JumpTargetKind::Time {
         return message(tr("quick-pick-frames-need-a-video", cx));
     }
-    let at = time_text(target.value);
+    let at = ass_time_text(target.value.max(0));
     let session = session_in(shell, cx);
     let document = session.as_ref().map(|session| session.read(cx).document());
     let Some(line) = document.and_then(|document| line_at(target.value, document)) else {

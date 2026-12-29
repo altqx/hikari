@@ -987,6 +987,22 @@ where
     out
 }
 
+pub(crate) fn same_no_case(a: &str, b: &str) -> bool {
+    let mut ia = a.chars();
+    let mut ib = b.chars();
+    loop {
+        match (ia.next(), ib.next()) {
+            (Some(ca), Some(cb)) => {
+                if lower_char(ca) != lower_char(cb) {
+                    return false;
+                }
+            }
+            (None, None) => return true,
+            _ => return false,
+        }
+    }
+}
+
 /// Every letter word outside tags and drawings equal to `find` ignoring case.
 pub fn find_misspells(
     text: &str,
@@ -1001,21 +1017,6 @@ pub fn find_misspells(
     if !lower(&check_buf).contains(&lower(find)) {
         return Vec::new();
     }
-    let same_no_case = |a: &str, b: &str| {
-        let mut ia = a.chars();
-        let mut ib = b.chars();
-        loop {
-            match (ia.next(), ib.next()) {
-                (Some(ca), Some(cb)) => {
-                    if lower_char(ca) != lower_char(cb) {
-                        return false;
-                    }
-                }
-                (None, None) => return true,
-                _ => return false,
-            }
-        }
-    };
     let mut segments = Vec::new();
     segmenter.segment_into(&check_buf, &mut segments);
     let mut out = Vec::new();

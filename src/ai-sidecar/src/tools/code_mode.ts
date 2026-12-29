@@ -1,3 +1,4 @@
+import { isObject } from "../rpc";
 import type { Edit, Line, Style } from "./api.gen";
 import { tool, type Tool } from "./tool_def";
 import type { CallToolResult, HikariCalls } from "./toolset";
@@ -198,47 +199,8 @@ const kSandboxBootstrapSource = String.raw`
         return bytes;
     }
 
-    const ALLOWED_LINE_FIELDS = safeObjectFreeze(Object.assign(safeObjectCreate(null), {
-        comment: "boolean",
-        unconfirmed: "boolean",
-        layer: "int32",
-        start: "time",
-        end: "time",
-        style: "string",
-        actor: "string",
-        marginL: "int32",
-        marginR: "int32",
-        marginV: "int32",
-        effect: "string",
-        text: "string",
-        translation: "string",
-    }));
-
-    const ALLOWED_STYLE_FIELDS = safeObjectFreeze(Object.assign(safeObjectCreate(null), {
-        name: "string",
-        fontname: "string",
-        fontsize: "string",
-        primaryColour: "string",
-        secondaryColour: "string",
-        outlineColour: "string",
-        backColour: "string",
-        bold: "boolean",
-        italic: "boolean",
-        underline: "boolean",
-        strikeOut: "boolean",
-        scaleX: "string",
-        scaleY: "string",
-        spacing: "string",
-        angle: "string",
-        borderStyle: "borderStyle",
-        outline: "string",
-        shadow: "string",
-        alignment: "string",
-        marginL: "string",
-        marginR: "string",
-        marginV: "string",
-        encoding: "string",
-    }));
+    const ALLOWED_LINE_FIELDS = safeObjectFreeze(limits.lineFieldTypes);
+    const ALLOWED_STYLE_FIELDS = safeObjectFreeze(limits.styleFieldTypes);
 
     const ASS_TAG_NAMES = safeObjectFreeze([
         "distort", "moves3", "moves4", "movevc", "jitter", "alpha", "xbord", "ybord", "xshad", "yshad",
@@ -887,10 +849,6 @@ const kStyleFieldTypes: Record<string, "boolean" | "borderStyle" | "string"> = {
     encoding: "string",
 };
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function isLineId(value: unknown): value is number {
     return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
 }
@@ -904,7 +862,7 @@ function hasOnlyKeys(obj: Record<string, unknown>, allowed: readonly string[]): 
 }
 
 function validateLineFields(fields: unknown): string | null {
-    if (!isPlainRecord(fields))
+    if (!isObject(fields))
         return "line fields must be an object.";
     for (const [key, value] of Object.entries(fields)) {
         if (!Object.prototype.hasOwnProperty.call(kLineFieldTypes, key))
@@ -923,7 +881,7 @@ function validateLineFields(fields: unknown): string | null {
 }
 
 function validateStyleFields(fields: unknown): string | null {
-    if (!isPlainRecord(fields))
+    if (!isObject(fields))
         return "style fields must be an object.";
     for (const [key, value] of Object.entries(fields)) {
         if (!Object.prototype.hasOwnProperty.call(kStyleFieldTypes, key))
@@ -940,7 +898,7 @@ function validateStyleFields(fields: unknown): string | null {
 }
 
 function validateEdit(edit: unknown, index: number): string | null {
-    if (!isPlainRecord(edit) || typeof edit.op !== "string")
+    if (!isObject(edit) || typeof edit.op !== "string")
         return `edit ${index} must be an object with an op.`;
     switch (edit.op) {
     case "set_line": {
@@ -1013,7 +971,7 @@ function validateEdit(edit: unknown, index: number): string | null {
 }
 
 export function validateSandboxPayload(raw: unknown, maxMutations: number): SandboxRunResult {
-    if (!isPlainRecord(raw))
+    if (!isObject(raw))
         return { ok: false, error: "Sandbox output must be an object." };
     if (raw.ok !== true)
         return { ok: false, error: typeof raw.error === "string" && raw.error.length > 0 ? raw.error : "Script failed inside sandbox." };
@@ -1024,14 +982,14 @@ export function validateSandboxPayload(raw: unknown, maxMutations: number): Sand
         if (err)
             return { ok: false, error: `Sandbox emitted invalid edit (${err})` };
     }
-    if (!isPlainRecord(raw.summary))
+    if (!isObject(raw.summary))
         return { ok: false, error: "Sandbox output is missing a valid summary." };
     for (const key of ["updated", "inserted", "deleted", "moved", "styles", "info", "totalEdits"]) {
         const val = raw.summary[key];
         if (typeof val !== "number" || !Number.isSafeInteger(val) || val < 0)
             return { ok: false, error: `Sandbox summary.${key} must be a non-negative integer.` };
     }
-    if (!Array.isArray(raw.sample) || raw.sample.length > kMaxSampleEntries || !raw.sample.every(isPlainRecord))
+    if (!Array.isArray(raw.sample) || raw.sample.length > kMaxSampleEntries || !raw.sample.every(isObject))
         return { ok: false, error: "Sandbox output has invalid sample entries." };
     if (!Array.isArray(raw.logs) || raw.logs.length > kMaxLogs || !raw.logs.every((entry) => typeof entry === "string"))
         return { ok: false, error: "Sandbox output has invalid logs." };
@@ -1278,6 +1236,8 @@ export async function runSandboxedScript(
         maxLogBytes: kMaxLogBytes,
         maxSampleEntries: kMaxSampleEntries,
         maxTimeMs: kMaxTimeMs,
+        lineFieldTypes: kLineFieldTypes,
+        styleFieldTypes: kStyleFieldTypes,
     });
 
     const blobUrl = URL.createObjectURL(new Blob([kWorkerSource], { type: "application/javascript" }));
@@ -1422,23 +1382,7 @@ export async function runDocumentScript(
     if (!outcome.ok)
         return { content: [{ type: "text", text: outcome.error }], isError: true };
 
-    if (dry_run || outcome.edits.length === 0) {
-        const structured: Record<string, unknown> = {
-            revision: snapshot.revision,
-            dry_run,
-            applied: !dry_run,
-            changed: outcome.edits.length > 0,
-            summary: outcome.summary,
-            sample: outcome.sample,
-            inserted: [],
-            logs: outcome.logs,
-            warnings: outcome.warnings,
-            ...(outcome.returnValue !== undefined ? { returnValue: outcome.returnValue } : {}),
-        };
-        return { content: [{ type: "text", text: JSON.stringify(structured) }], structuredContent: structured };
-    }
-
-    const applied = await api.call("document.apply", {
+    const applied = dry_run || outcome.edits.length === 0 ? undefined : await api.call("document.apply", {
         document: snapshot.document,
         revision: snapshot.revision,
         name: (summaryArg as string | undefined) ?? "Run document_script",
@@ -1446,13 +1390,13 @@ export async function runDocumentScript(
     }, signal);
 
     const structured: Record<string, unknown> = {
-        revision: applied.revision,
-        dry_run: false,
-        applied: true,
-        changed: applied.changed,
+        revision: applied?.revision ?? snapshot.revision,
+        dry_run,
+        applied: !dry_run,
+        changed: applied?.changed ?? outcome.edits.length > 0,
         summary: outcome.summary,
         sample: outcome.sample,
-        inserted: applied.inserted,
+        inserted: applied?.inserted ?? [],
         logs: outcome.logs,
         warnings: outcome.warnings,
         ...(outcome.returnValue !== undefined ? { returnValue: outcome.returnValue } : {}),

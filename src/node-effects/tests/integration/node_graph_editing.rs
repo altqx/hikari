@@ -1,22 +1,15 @@
 use crate::plugin_registry::RegisteredPluginNodes;
+use crate::support::{graph_of, preset_graph};
 use hikari_node_effects::{
     FieldCondition, FieldKind, FieldSpec, GraphEnd, GraphNode, GraphWire, NodeGraph, NodeSpec,
     PluginNode, PortType, WireRefusal, card_fields, copied_nodes, input_label, laid_out_graph,
-    node_graph_presets, parse_graph, plugin_node_type, reads_input, validate_graph, wire_refusal,
-    with_node_on_wire, with_node_renamed, with_nodes_moved, with_pasted, with_wire, without_node,
+    plugin_node_type, reads_input, validate_graph, wire_refusal, with_node_on_wire,
+    with_node_renamed, with_nodes_moved, with_pasted, with_wire, without_node,
 };
 use serde_json::json;
 
-fn graph_of(text: &str) -> NodeGraph {
-    parse_graph(text).unwrap_or_else(|e| panic!("invalid graph: {} {}", e.node, e.message))
-}
-
 fn palette() -> NodeGraph {
-    let preset = node_graph_presets()
-        .iter()
-        .find(|p| p.template_file == "10-palette.ass")
-        .expect("palette preset");
-    graph_of(preset.graph)
+    graph_of(preset_graph("10-palette.ass"))
 }
 
 #[test]

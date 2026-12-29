@@ -3,19 +3,18 @@ use std::collections::HashSet;
 use std::fs;
 
 use hikari_settings::{Settings, SettingsStorage};
+pub use hikari_telemetry::analytics::{LOG_CHARS, NOTE_CHARS};
+use hikari_telemetry::analytics::{matches_os_version, matches_uuid};
+use hikari_telemetry::{arch_id, os_id, scale_bucket};
 use serde_json::{Map, Value, json};
 
 use crate::record::{
     CrashFrame, CrashRecord, DIAGNOSIS_BLOCKED, DIAGNOSIS_BUSY, DIAGNOSIS_STARVED,
-    FREEZE_RENDER_THREAD_TYPE, FREEZE_TYPE, SLOW_START_TYPE, STRICT_MAX_FRAMES, freeze_fingerprint,
-    is_debug_id, matches_hex_addr, matches_module, matches_record_type, matches_uuid_lower,
-    matches_version,
+    FREEZE_RENDER_THREAD_TYPE, STRICT_MAX_FRAMES, freeze_fingerprint, parse_frame,
 };
 
 pub const LOG_LINES: usize = 200;
-pub const LOG_CHARS: usize = 64 * 1024;
 pub const LOG_LINE_CHARS: usize = 1000;
-pub const NOTE_CHARS: usize = 4000;
 pub const MAX_LINK_LENGTH: usize = 8000;
 pub const NEW_ISSUE_BASE: &str = "https://github.com/altqx/hikari/issues/new";
 
@@ -374,7 +373,7 @@ impl Report {
     pub fn settings_text(&self) -> String {
         let mut lines = vec![String::from("Settings")];
         for s in &self.settings {
-            lines.push(format!("  {}{}", pad_right(&s.id, 26), s.value));
+            lines.push(format!("  {:<26}{}", s.id, s.value));
         }
         lines.join("\n")
     }
@@ -607,7 +606,7 @@ impl Report {
 
     pub fn from_json(json: &Map<String, Value>) -> Option<Self> {
         let id = json.get("id").and_then(Value::as_str)?;
-        if !matches_uuid_lower(id) {
+        if !matches_uuid(id) {
             return None;
         }
         let flag = |key: &str| json.get(key).and_then(Value::as_bool).unwrap_or(false);
@@ -816,64 +815,6 @@ impl Issue {
     }
 }
 
-/// Validates a `$exception` properties object against the closed telemetry schema.
-pub fn conforms_exception(props: &Map<String, Value>) -> bool {
-    props.iter().all(|(key, value)| match key.as_str() {
-        "$exception_list" => exceptions_conform(value),
-        "$exception_level" => matches!(value.as_str(), Some("fatal" | "error")),
-        "crashed_version" => value.as_str().is_some_and(matches_version),
-        "report_id" => value.as_str().is_some_and(matches_uuid_lower),
-        "freeze_seconds"
-        | "freeze_cpu_ms"
-        | "freeze_memory_stall_ms"
-        | "freeze_memory_load"
-        | "freezes_skipped"
-        | "longest_skipped_seconds" => is_valid_count(value),
-        "freeze_phase" => matches!(value.as_str(), Some("startup" | "running")),
-        "freeze_load" => is_valid_decimal(value),
-        "freeze_diagnosis" => matches!(
-            value.as_str(),
-            Some(DIAGNOSIS_BUSY | DIAGNOSIS_STARVED | DIAGNOSIS_BLOCKED)
-        ),
-        "$exception_fingerprint" => value.as_str().is_some_and(matches_exception_fingerprint),
-        "$debug_images" => debug_images_conform(value),
-        _ => false,
-    })
-}
-
-/// Validates a `crash_report` properties object against the closed telemetry schema.
-pub fn conforms_report(props: &Map<String, Value>) -> bool {
-    props.iter().all(|(key, value)| {
-        if AI_VERSION_KEYS.iter().any(|&(k, _)| k == key) {
-            return value.as_str().is_some_and(matches_version);
-        }
-        match key.as_str() {
-            "report_id" => value.as_str().is_some_and(matches_uuid_lower),
-            "kind" => matches!(value.as_str(), Some("crash" | "freeze" | "ai_component")),
-            "note" => value
-                .as_str()
-                .is_some_and(|v| v.chars().count() <= NOTE_CHARS),
-            "log" => value
-                .as_str()
-                .is_some_and(|v| v.chars().count() <= LOG_CHARS),
-            "settings" => settings_summary_conforms(value),
-            "windows" => windows_summary_conforms(value),
-            "version" | "ai_failed_version" => value.as_str().is_some_and(matches_version),
-            "channel" => matches!(value.as_str(), Some("stable" | "prerelease")),
-            "$os" => matches!(value.as_str(), Some("windows" | "linux" | "other")),
-            "$os_version" => value.as_str().is_some_and(matches_os_version),
-            "arch" => matches!(value.as_str(), Some("x86_64" | "arm64" | "other")),
-            "package" => matches!(
-                value.as_str(),
-                Some("installer" | "portable" | "appimage" | "deb" | "rpm" | "aur" | "build_tree")
-            ),
-            "qt_version" => value.as_str().is_some_and(matches_qt_version),
-            "ai_failure" => matches!(value.as_str(), Some("initialize" | "crashed")),
-            _ => false,
-        }
-    })
-}
-
 fn issue_heading(id: &str) -> &str {
     match id {
         "what-happened" => "What happened",
@@ -906,29 +847,10 @@ fn percent_encode(input: &str) -> String {
 
 fn append_frames_text(lines: &mut Vec<String>, frames: &[CrashFrame]) {
     for (i, f) in frames.iter().enumerate() {
-        lines.push(format!(
-            "  #{} {} +0x{:x}",
-            pad_right(&i.to_string(), 2),
-            pad_right(&f.module, 18),
-            f.offset
-        ));
+        lines.push(format!("  #{i:<2} {:<18} +0x{:x}", f.module, f.offset));
     }
     if frames.is_empty() {
         lines.push(String::from("  (no frames)"));
-    }
-}
-
-fn pad_right(s: &str, width: usize) -> String {
-    let chars = s.chars().count();
-    if chars >= width {
-        s.to_owned()
-    } else {
-        let mut out = String::with_capacity(s.len() + width - chars);
-        out.push_str(s);
-        for _ in 0..(width - chars) {
-            out.push(' ');
-        }
-        out
     }
 }
 
@@ -949,40 +871,6 @@ fn plain_value(value: &str) -> String {
         value.to_owned()
     } else {
         String::from("custom")
-    }
-}
-
-fn os_id() -> &'static str {
-    if cfg!(target_os = "windows") {
-        "windows"
-    } else if cfg!(target_os = "linux") {
-        "linux"
-    } else {
-        "other"
-    }
-}
-
-fn arch_id() -> &'static str {
-    if cfg!(target_arch = "x86_64") {
-        "x86_64"
-    } else if cfg!(target_arch = "aarch64") {
-        "arm64"
-    } else {
-        "other"
-    }
-}
-
-fn scale_bucket(scale: f64) -> &'static str {
-    if scale < 1.125 {
-        "1x"
-    } else if scale < 1.375 {
-        "1.25x"
-    } else if scale < 1.75 {
-        "1.5x"
-    } else if scale < 2.5 {
-        "2x"
-    } else {
-        "3x+"
     }
 }
 
@@ -1052,37 +940,13 @@ fn parse_json_frames(items: &[Value]) -> Option<Vec<CrashFrame>> {
     if items.len() > STRICT_MAX_FRAMES {
         return None;
     }
-    let mut frames = Vec::with_capacity(items.len());
-    for item in items {
-        let parts = item.as_array()?;
-        if parts.len() != 2 && parts.len() != 4 {
-            return None;
-        }
-        let module = parts[0].as_str()?;
-        let offset_str = parts[1].as_str()?;
-        if !matches_module(module) || !matches_hex_addr(offset_str) {
-            return None;
-        }
-        let offset = u64::from_str_radix(offset_str.strip_prefix("0x")?, 16).ok()?;
-        let (base, debug_id) = if parts.len() == 4 {
-            let base_str = parts[2].as_str()?;
-            let id_str = parts[3].as_str()?;
-            if module == "other" || !matches_hex_addr(base_str) || !is_debug_id(id_str) {
-                return None;
-            }
-            let b = u64::from_str_radix(base_str.strip_prefix("0x")?, 16).ok()?;
-            (Some(b), Some(id_str.to_owned()))
-        } else {
-            (None, None)
-        };
-        frames.push(CrashFrame {
-            module: module.to_owned(),
-            offset,
-            base,
-            debug_id,
-        });
-    }
-    Some(frames)
+    items
+        .iter()
+        .map(|item| {
+            let parts: Option<Vec<&str>> = item.as_array()?.iter().map(Value::as_str).collect();
+            parse_frame(&parts?)
+        })
+        .collect()
 }
 
 fn read_bounded_count(map: &Map<String, Value>, key: &str, max: i64) -> Option<i64> {
@@ -1092,256 +956,4 @@ fn read_bounded_count(map: &Map<String, Value>, key: &str, max: i64) -> Option<i
     } else {
         None
     }
-}
-
-fn exact_keys(map: &Map<String, Value>, expected: &[&str]) -> bool {
-    map.len() == expected.len() && expected.iter().all(|k| map.contains_key(*k))
-}
-
-fn is_valid_count(value: &Value) -> bool {
-    value
-        .as_f64()
-        .is_some_and(|n| n.is_finite() && (0.0..=1e9).contains(&n) && n.fract() == 0.0)
-}
-
-fn is_valid_decimal(value: &Value) -> bool {
-    value
-        .as_f64()
-        .is_some_and(|n| n.is_finite() && (0.0..1e4).contains(&n))
-}
-
-fn matches_os_version(s: &str) -> bool {
-    (1..=24).contains(&s.len())
-        && s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
-}
-
-fn matches_qt_version(s: &str) -> bool {
-    let mut parts = s.split('.');
-    let (Some(a), Some(b), Some(c), None) =
-        (parts.next(), parts.next(), parts.next(), parts.next())
-    else {
-        return false;
-    };
-    (1..=2).contains(&a.len())
-        && (1..=3).contains(&b.len())
-        && (1..=3).contains(&c.len())
-        && a.bytes().all(|x| x.is_ascii_digit())
-        && b.bytes().all(|x| x.is_ascii_digit())
-        && c.bytes().all(|x| x.is_ascii_digit())
-}
-
-fn matches_exception_fingerprint(s: &str) -> bool {
-    let mut parts = s.split(' ');
-    let (Some(kind), Some(phase), Some(diag)) = (parts.next(), parts.next(), parts.next()) else {
-        return false;
-    };
-    if !matches!(kind, FREEZE_TYPE | SLOW_START_TYPE)
-        || !matches!(phase, "startup" | "running")
-        || !matches!(diag, DIAGNOSIS_BUSY | DIAGNOSIS_STARVED | DIAGNOSIS_BLOCKED)
-    {
-        return false;
-    }
-    match (parts.next(), parts.next()) {
-        (None, _) => true,
-        (Some(frame), None) => {
-            let Some((module, offset)) = frame.split_once('+') else {
-                return false;
-            };
-            matches_module(module) && matches_hex_addr(offset)
-        }
-        _ => false,
-    }
-}
-
-fn exception_conforms(obj: &Map<String, Value>) -> bool {
-    if !exact_keys(obj, &["mechanism", "stacktrace", "type", "value"]) {
-        return false;
-    }
-    let Some(ty) = obj.get("type").and_then(Value::as_str) else {
-        return false;
-    };
-    if !matches_record_type(ty) || obj.get("value") != obj.get("type") {
-        return false;
-    }
-    let Some(mech) = obj.get("mechanism").and_then(Value::as_object) else {
-        return false;
-    };
-    if !exact_keys(mech, &["handled", "type"])
-        || mech.get("handled") != Some(&Value::Bool(false))
-        || !matches!(
-            mech.get("type").and_then(Value::as_str),
-            Some("signal" | "seh" | "watchdog" | "panic")
-        )
-    {
-        return false;
-    }
-    let Some(stack) = obj.get("stacktrace").and_then(Value::as_object) else {
-        return false;
-    };
-    if !exact_keys(stack, &["frames", "type"])
-        || stack.get("type").and_then(Value::as_str) != Some("raw")
-    {
-        return false;
-    }
-    let Some(frames) = stack.get("frames").and_then(Value::as_array) else {
-        return false;
-    };
-    if frames.len() > STRICT_MAX_FRAMES {
-        return false;
-    }
-    for frame in frames {
-        let Some(f) = frame.as_object() else {
-            return false;
-        };
-        let addressed = exact_keys(
-            f,
-            &[
-                "image_addr",
-                "instruction_addr",
-                "module",
-                "offset",
-                "platform",
-            ],
-        );
-        let plain = exact_keys(f, &["module", "offset", "platform"]);
-        if !(addressed || plain) {
-            return false;
-        }
-        let Some(name) = f.get("module").and_then(Value::as_str) else {
-            return false;
-        };
-        let Some(offset) = f.get("offset").and_then(Value::as_str) else {
-            return false;
-        };
-        if f.get("platform").and_then(Value::as_str) != Some("native")
-            || !matches_module(name)
-            || !matches_hex_addr(offset)
-        {
-            return false;
-        }
-        if addressed {
-            let Some(inst) = f.get("instruction_addr").and_then(Value::as_str) else {
-                return false;
-            };
-            let Some(img) = f.get("image_addr").and_then(Value::as_str) else {
-                return false;
-            };
-            if name == "other" || !matches_hex_addr(inst) || !matches_hex_addr(img) {
-                return false;
-            }
-        }
-    }
-    true
-}
-
-fn exceptions_conform(value: &Value) -> bool {
-    let Some(list) = value.as_array() else {
-        return false;
-    };
-    if list.is_empty() || list.len() > 2 {
-        return false;
-    }
-    for item in list {
-        let Some(obj) = item.as_object() else {
-            return false;
-        };
-        if !exception_conforms(obj) {
-            return false;
-        }
-    }
-    if list.len() == 1 {
-        return true;
-    }
-    let first = list[0].get("type").and_then(Value::as_str);
-    let second = list[1].get("type").and_then(Value::as_str);
-    matches!(first, Some(FREEZE_TYPE) | Some(SLOW_START_TYPE))
-        && second == Some(FREEZE_RENDER_THREAD_TYPE)
-}
-
-fn debug_images_conform(value: &Value) -> bool {
-    let Some(images) = value.as_array() else {
-        return false;
-    };
-    if images.is_empty() || images.len() > 2 * STRICT_MAX_FRAMES {
-        return false;
-    }
-    for item in images {
-        let Some(obj) = item.as_object() else {
-            return false;
-        };
-        if !exact_keys(obj, &["code_file", "debug_id", "image_addr"]) {
-            return false;
-        }
-        let (Some(file), Some(debug_id), Some(addr)) = (
-            obj.get("code_file").and_then(Value::as_str),
-            obj.get("debug_id").and_then(Value::as_str),
-            obj.get("image_addr").and_then(Value::as_str),
-        ) else {
-            return false;
-        };
-        if file == "other"
-            || !matches_module(file)
-            || !is_debug_id(debug_id)
-            || !matches_hex_addr(addr)
-        {
-            return false;
-        }
-    }
-    true
-}
-
-fn settings_summary_conforms(value: &Value) -> bool {
-    let Some(obj) = value.as_object() else {
-        return false;
-    };
-    if obj.len() > 64 {
-        return false;
-    }
-    for (key, val) in obj {
-        if !(1..=32).contains(&key.len())
-            || !key.bytes().all(|b| b.is_ascii_lowercase() || b == b' ')
-        {
-            return false;
-        }
-        let Some(text) = val.as_str() else {
-            return false;
-        };
-        if !(1..=64).contains(&text.len())
-            || !text.bytes().all(|b| {
-                b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'+' | b',' | b' ' | b'-')
-            })
-        {
-            return false;
-        }
-    }
-    true
-}
-
-fn windows_summary_conforms(value: &Value) -> bool {
-    let Some(list) = value.as_array() else {
-        return false;
-    };
-    if list.is_empty() || list.len() > 64 {
-        return false;
-    }
-    let mut active = 0usize;
-    for item in list {
-        let Some(obj) = item.as_object() else {
-            return false;
-        };
-        if !exact_keys(obj, &["active", "tabs"]) {
-            return false;
-        }
-        let Some(is_active) = obj.get("active").and_then(Value::as_bool) else {
-            return false;
-        };
-        if !obj.get("tabs").is_some_and(is_valid_count) {
-            return false;
-        }
-        if is_active {
-            active += 1;
-        }
-    }
-    active == 1
 }

@@ -1,3 +1,4 @@
+use crate::apply::hash_file;
 use crate::check::{
     APPLY_BAD_ARGUMENTS, APPLY_FAILED, APPLY_MISMATCH, APPLY_NO_SUMS, APPLY_OK, MAX_MANIFEST_BYTES,
     MAX_PACKAGE_BYTES, UpdatePackage, appimage_staging_path, is_release_version, is_sha256_hex,
@@ -7,7 +8,6 @@ use hikari_package_info::{
     PackageInfo, PackageKind, is_newer_version, parse_package_kind, parse_semver,
 };
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -346,28 +346,10 @@ fn sha256_file_matches(path: &Path, expected_size: i64, expected_hex: &str) -> b
     if !meta.is_file() || meta.len() as i64 != expected_size {
         return false;
     }
-    let Ok(mut file) = File::open(path) else {
-        return false;
-    };
-    let mut hasher = Sha256::new();
-    let mut buf = [0u8; 64 * 1024];
-    loop {
-        match file.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => hasher.update(&buf[..n]),
-            Err(_) => return false,
-        }
-    }
-    let digest = hasher.finalize();
-    let mut hex = String::with_capacity(64);
-    for byte in digest {
-        use std::fmt::Write;
-        let _ = write!(&mut hex, "{byte:02x}");
-    }
-    hex.eq_ignore_ascii_case(expected_hex)
+    hash_file(path).is_some_and(|hex| hex.eq_ignore_ascii_case(expected_hex))
 }
 
-fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> bool {
+pub(crate) fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> bool {
     if let Some(parent) = path.parent()
         && fs::create_dir_all(parent).is_err()
     {
@@ -945,15 +927,7 @@ impl UpdateInstaller {
             let _ = fs::remove_file(&part_path);
             return self.fail_download(UpdateProblem::WrongChecksum);
         }
-        let mut hasher = Sha256::new();
-        hasher.update(&bytes);
-        let digest = hasher.finalize();
-        let mut hex = String::with_capacity(64);
-        for byte in digest {
-            use std::fmt::Write;
-            let _ = write!(&mut hex, "{byte:02x}");
-        }
-        if !hex.eq_ignore_ascii_case(&package.sha256) {
+        if !hikari_minisign::sha256_hex(&bytes).eq_ignore_ascii_case(&package.sha256) {
             drop(part);
             let _ = fs::remove_file(&part_path);
             return self.fail_download(UpdateProblem::WrongChecksum);

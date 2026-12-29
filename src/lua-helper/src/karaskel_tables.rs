@@ -1,10 +1,11 @@
-use crate::dialog::{ass_color, value_as_string};
+use crate::dialog::{ass_color, value_as_number, value_as_string};
 use crate::host_proxy::HostProxy;
-use crate::runtime::{SharedState, lift_plain, wrap_plain};
-use crate::subs::{Entry, cancel_error, fill_karaoke_data, lua_to_line};
-use hikari_automation::extents_cache::ExtentsCacheResult;
+use crate::runtime::{SharedState, host_answer, lift_plain, wrap_plain};
+use crate::subs::{Entry, fill_karaoke_data, lua_to_line};
+use hikari_ass::legacy::atoi_saturating;
 use hikari_automation::karaoke_layout::{
-    Highlight, KaraFuri, Layout, LayoutMeasurer, Line, LineOptions, MeasuresList,
+    ExtentsResult, Highlight, KaraFuri, LaidLine, Layout, LayoutMeasurer, LineOptions,
+    MeasuresList, StyleInfo, layout_line, layout_of_snapshot,
 };
 use hikari_automation::karaoke_templates::number_text;
 use hikari_automation::script_resolution::Resolution;
@@ -42,18 +43,14 @@ impl<'a> HelperLayoutMeasurer<'a> {
     }
 
     pub(crate) fn check_failure(&self) -> Result<()> {
-        match self.failure {
-            None => Ok(()),
-            Some(Outcome::Cancelled) => Err(cancel_error()),
-            Some(_) => Err(Error::runtime("aegisub.text_extents: host service failed")),
-        }
+        host_answer("text_extents", self.failure.map_or(Ok(()), Err))
     }
 }
 
 impl LayoutMeasurer for HelperLayoutMeasurer<'_> {
-    fn measure_layout(&mut self, style: &[String], text: &str) -> ExtentsCacheResult {
+    fn measure_layout(&mut self, style: &StyleInfo, text: &str) -> ExtentsResult {
         if self.failure.is_some() {
-            return ExtentsCacheResult::default();
+            return ExtentsResult::default();
         }
         let proxy = &self.proxy;
         let mut ask = |req: HostServiceRequest| match proxy {
@@ -65,18 +62,18 @@ impl LayoutMeasurer for HelperLayoutMeasurer<'_> {
             .script
             .borrow_mut()
             .caches
-            .measure_layout_cached(style, text, &mut ask)
+            .measure_layout_cached(&style.fields, text, &mut ask)
         {
             Ok(res) => res,
             Err(outcome) => {
                 self.failure = Some(outcome);
-                ExtentsCacheResult::default()
+                ExtentsResult::default()
             }
         }
     }
 }
 
-fn parse_double_prefix(s: &str) -> f64 {
+pub(crate) fn parse_double_prefix(s: &str) -> f64 {
     let text = s.trim_start();
     if let Ok(v) = text.parse::<f64>() {
         return v;
@@ -104,35 +101,10 @@ fn parse_double_prefix(s: &str) -> f64 {
     text[..end].parse::<f64>().unwrap_or(0.0)
 }
 
-fn atoi_prefix(s: &str) -> i32 {
-    let text = s.trim_start();
-    let bytes = text.as_bytes();
-    if bytes.is_empty() {
-        return 0;
-    }
-    let (neg, start) = match bytes[0] {
-        b'-' => (true, 1),
-        b'+' => (false, 1),
-        _ => (false, 0),
-    };
-    let mut acc = 0i64;
-    for &b in &bytes[start..] {
-        if !b.is_ascii_digit() {
-            break;
-        }
-        acc = acc.saturating_mul(10).saturating_add(i64::from(b - b'0'));
-    }
-    if neg {
-        (-acc).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
-    } else {
-        acc.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
-    }
-}
-
 pub(crate) fn canonical_style(fields: &[String]) -> Vec<String> {
     let field = |i: usize| fields.get(i).map(String::as_str).unwrap_or("");
     let number = |i: usize| number_text(parse_double_prefix(field(i)));
-    let integer = |i: usize| atoi_prefix(field(i));
+    let integer = |i: usize| atoi_saturating(field(i).as_bytes());
     let colour = |i: usize| {
         let c = ass_color(field(i));
         format!("&H{:02X}{:02X}{:02X}{:02X}", c.a, c.b, c.g, c.r)
@@ -171,14 +143,6 @@ pub(crate) fn canonical_style(fields: &[String]) -> Vec<String> {
     ]
 }
 
-pub(crate) fn karaoke_source(dialogue: &MacroDialogueLine) -> MacroDialogueLine {
-    let mut out = dialogue.clone();
-    if out.text.is_empty() {
-        out.text = out.translation.clone();
-    }
-    out
-}
-
 pub(crate) fn staged_layout(shared: &SharedState, video: Option<Resolution>) -> Layout {
     let staged = shared.subs.staged.borrow();
     let styles: Vec<MacroStyleLine> = staged
@@ -189,7 +153,7 @@ pub(crate) fn staged_layout(shared: &SharedState, video: Option<Resolution>) -> 
             fields: canonical_style(&s.fields),
         })
         .collect();
-    Layout::from_macro_snapshot(&staged.lists.info, &styles, video)
+    layout_of_snapshot(&staged.lists.info, &styles, video)
 }
 
 pub(crate) fn lay_line(
@@ -198,8 +162,8 @@ pub(crate) fn lay_line(
     dialogue: &MacroDialogueLine,
     li: f64,
     problems: &mut Vec<String>,
-) -> Result<Line> {
-    let source = karaoke_source(dialogue);
+) -> Result<LaidLine> {
+    let source = layout_line(dialogue);
     let mut measurer = HelperLayoutMeasurer::new(shared);
     let out = layout.line(&source, li, LineOptions::default(), &mut measurer, problems);
     measurer.check_failure()?;
@@ -216,7 +180,7 @@ fn push_list(lua: &Lua) -> Result<Table> {
     Ok(t)
 }
 
-fn copy_table(lua: &Lua, source: &Table) -> Result<Table> {
+pub(crate) fn copy_table(lua: &Lua, source: &Table) -> Result<Table> {
     let out = lua.create_table()?;
     for pair in source.pairs::<Value, Value>() {
         let (k, v) = pair?;
@@ -225,21 +189,12 @@ fn copy_table(lua: &Lua, source: &Table) -> Result<Table> {
     Ok(out)
 }
 
-fn value_as_number(v: &Value) -> Option<f64> {
-    match v {
-        Value::Integer(i) => Some(*i as f64),
-        Value::Number(f) => Some(*f),
-        Value::String(s) => s.to_string_lossy().trim().parse::<f64>().ok(),
-        _ => None,
-    }
-}
-
-fn string_field(table: &Table, name: &str) -> Result<String> {
+pub(crate) fn string_field(table: &Table, name: &str) -> Result<String> {
     let v: Value = table.get(name)?;
     Ok(value_as_string(&v).unwrap_or_default())
 }
 
-fn number_field(table: &Table, name: &str) -> Result<f64> {
+pub(crate) fn number_field(table: &Table, name: &str) -> Result<f64> {
     let v: Value = table.get(name)?;
     value_as_number(&v).ok_or_else(|| {
         Error::runtime(format!(
@@ -250,14 +205,14 @@ fn number_field(table: &Table, name: &str) -> Result<f64> {
     })
 }
 
-fn debug_out(lua: &Lua, level: i64, text: &str) -> Result<()> {
+pub(crate) fn debug_out(lua: &Lua, level: i64, text: &str) -> Result<()> {
     let aegisub: Table = lua.globals().get("aegisub")?;
     let debug: Table = aegisub.get("debug")?;
     let out: Function = debug.get("out")?;
     out.call::<()>((level, text))
 }
 
-fn cancelled(lua: &Lua) -> Result<bool> {
+pub(crate) fn cancelled(lua: &Lua) -> Result<bool> {
     let aegisub: Table = lua.globals().get("aegisub")?;
     let progress: Table = aegisub.get("progress")?;
     let is_cancelled: Function = progress.get("is_cancelled")?;
@@ -498,7 +453,7 @@ fn fill_as_karaskel(
     line: &Table,
     styleref: &Value,
     furistyle: &Value,
-    layout: &Line,
+    layout: &LaidLine,
 ) -> Result<()> {
     let k = &layout.kara;
     fill_karaoke_data(lua, line, &layout.macro_line)?;
@@ -625,7 +580,7 @@ pub(crate) fn push_karaskel_line(
     lua: &Lua,
     styles: &Table,
     line: &Table,
-    layout: &Line,
+    layout: &LaidLine,
 ) -> Result<()> {
     let style_name = string_field(line, "style")?;
     let mut styleref: Value = styles.get(style_name.as_str())?;
@@ -747,7 +702,7 @@ fn push_head_rows(lua: &Lua, subs: &Value, generate_furigana: bool) -> Result<Op
     }
 }
 
-fn same_as_tables(line: &Table, styleref: &Table, layout: &Line) -> bool {
+fn same_as_tables(line: &Table, styleref: &Table, layout: &LaidLine) -> bool {
     let style = &layout.style;
     let d = &layout.macro_line;
     let is = |tbl: &Table, name: &str, v: f64| raw_number(tbl, name) == Some(v);
@@ -779,7 +734,7 @@ fn prepare_line(
     furistyle_val: &Value,
     meta: LayoutMeta,
     style_name: &str,
-) -> Option<Line> {
+) -> Option<LaidLine> {
     let Ok(Some(Entry::Dialogue(dialogue))) = lua_to_line(line_val) else {
         return None;
     };
@@ -796,7 +751,7 @@ fn prepare_line(
     }
 
     let layout = Layout::from_tables(styles, meta.res_x, meta.res_y, meta.factor);
-    let source = karaoke_source(&dialogue);
+    let source = layout_line(&dialogue);
     let mut measures = MeasuresList::default();
     let mut unused = Vec::new();
     layout.line(

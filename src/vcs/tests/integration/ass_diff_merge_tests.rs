@@ -1,12 +1,13 @@
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::Path;
 
 use hikari_vcs::{
     ChangeKind, DriverSetupStatus, LineDiffKind, LineField, TextDiffKind, TrustMode,
     check_driver_setup, diff_ass, diff_ass_text, format_ass_diff_for_terminal,
     install_gitattributes_and_drivers, run_git_diff_driver, run_git_merge_driver,
 };
+
+use crate::git_engine_tests::{TempDir, configure_repo_identity};
 
 const BASE_ASS: &str = "\
 [Script Info]
@@ -25,45 +26,6 @@ Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,Hello world!
 Dialogue: 0,0:00:04.00,0:00:06.00,Default,,0,0,0,,{\\i1}Good{\\i0} morning.
 Dialogue: 0,0:00:07.00,0:00:09.00,Sign,,0,0,0,,Keep this line.
 ";
-
-struct TempDir {
-    path: PathBuf,
-}
-
-impl TempDir {
-    fn new(tag: &str) -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        let path =
-            std::env::temp_dir().join(format!("hikari-vcs-diff-{tag}-{}-{id}", std::process::id()));
-        let _ = fs::remove_dir_all(&path);
-        fs::create_dir_all(&path).unwrap();
-        Self { path }
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
-    }
-}
-
-fn configure_identity(repo: &Path) {
-    for (k, v) in [
-        ("user.name", "Ana"),
-        ("user.email", "ana@example.com"),
-        ("commit.gpgSign", "false"),
-    ] {
-        assert!(
-            crate::git_command()
-                .args(["config", k, v])
-                .current_dir(repo)
-                .status()
-                .unwrap()
-                .success()
-        );
-    }
-}
 
 #[test]
 fn q875_diff_pairs_changed_lines_at_two_of_four_fields_and_diffs_headers_and_styles() {
@@ -197,7 +159,7 @@ fn git_merge_and_diff_drivers_and_repository_setup_work_end_to_end() {
     let mut engine = crate::engine();
     engine.set_trust(TrustMode::Trusted);
     engine.init(&repo, "main").unwrap();
-    configure_identity(&repo);
+    configure_repo_identity(&repo);
 
     assert_eq!(
         check_driver_setup(&engine, &repo).unwrap(),

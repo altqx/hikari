@@ -4,9 +4,7 @@ use common::{
     Harness, TempDir, autoload_dir, include_dir, line_id, open_session, repo_root, select_lines,
 };
 use hikari_ass::{SaveOptions, encode_ass};
-use hikari_automation::{
-    DialogReply, RunOutcome, ScriptHostState, apply_macro_result, snapshot_for_macro,
-};
+use hikari_automation::{DialogReply, RunOutcome, apply_macro_result, snapshot_for_macro};
 use hikari_lua_protocol::{
     DialogRequest, DialogValue, HostService, HostServiceReply, HostServiceRequest,
     initial_dialog_result,
@@ -110,23 +108,7 @@ fn lines_starting_with_a_mark(document: &str) -> Vec<String> {
     found
 }
 
-fn applied(
-    document: &str,
-    script: String,
-    macro_name: &str,
-    button: i32,
-    spacing: f64,
-) -> (String, Vec<String>) {
-    let mut session = open_session(document);
-    let dialogue: Vec<LineId> = session
-        .document()
-        .lines()
-        .filter(|l| !l.comment)
-        .map(|l| l.id)
-        .collect();
-    assert!(!dialogue.is_empty());
-    session.set_selection(select_lines(dialogue[0], &dialogue));
-
+fn load_with_text_extents(script: String) -> Harness {
     let h = Harness::load_with(
         script,
         Some(Arc::new(|r, reply| {
@@ -139,12 +121,18 @@ fn applied(
         include_dir(),
         String::new(),
     );
-    assert_eq!(
-        h.host.state(),
-        ScriptHostState::Ready,
-        "{}",
-        h.host.last_error()
-    );
+    h.assert_ready();
+    h
+}
+
+fn applied(
+    document: &str,
+    script: String,
+    macro_name: &str,
+    button: i32,
+    spacing: f64,
+) -> (String, Vec<String>) {
+    let h = load_with_text_extents(script);
     h.host.set_dialog_handler(Some(Arc::new(
         move |req: DialogRequest, reply: DialogReply| {
             let mut res = initial_dialog_result(&req);
@@ -157,6 +145,19 @@ fn applied(
             reply(res);
         },
     )));
+    run_on_every_dialogue(&h, document, macro_name)
+}
+
+fn run_on_every_dialogue(h: &Harness, document: &str, macro_name: &str) -> (String, Vec<String>) {
+    let mut session = open_session(document);
+    let dialogue: Vec<LineId> = session
+        .document()
+        .lines()
+        .filter(|l| !l.comment)
+        .map(|l| l.id)
+        .collect();
+    assert!(!dialogue.is_empty());
+    session.set_selection(select_lines(dialogue[0], &dialogue));
     let snap = snapshot_for_macro(&mut session).expect("snapshot");
     assert!(h.run_snapshot_timeout(macro_name, &snap, false, Duration::from_secs(60)));
     assert_eq!(
@@ -235,12 +236,7 @@ fn fsp_cancel_leaves_the_document() {
     let first = line_id(&session, 0);
     session.set_selection(select_lines(first, &[first]));
     let h = Harness::load(bundled("fsp-to-pos.lua"));
-    assert_eq!(
-        h.host.state(),
-        ScriptHostState::Ready,
-        "{}",
-        h.host.last_error()
-    );
+    h.assert_ready();
     h.host
         .set_dialog_handler(Some(Arc::new(|req: DialogRequest, reply: DialogReply| {
             let mut res = initial_dialog_result(&req);
@@ -335,54 +331,9 @@ Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{\\clip(m 100 700 b 400 200 14
         0.0,
     );
 
-    let h = Harness::load_with(
-        probe_path.to_string_lossy().into_owned(),
-        Some(Arc::new(|r, reply| {
-            reply(if r.service == HostService::TextExtents {
-                text_extents(&r)
-            } else {
-                HostServiceReply::unavailable()
-            });
-        })),
-        include_dir(),
-        String::new(),
-    );
-    assert_eq!(
-        h.host.state(),
-        ScriptHostState::Ready,
-        "{}",
-        h.host.last_error()
-    );
+    let h = load_with_text_extents(probe_path.to_string_lossy().into_owned());
 
-    let run_on = |doc: &str| -> (String, Vec<String>) {
-        let mut session = open_session(doc);
-        let dialogue: Vec<LineId> = session
-            .document()
-            .lines()
-            .filter(|l| !l.comment)
-            .map(|l| l.id)
-            .collect();
-        session.set_selection(select_lines(dialogue[0], &dialogue));
-        let snap = snapshot_for_macro(&mut session).unwrap();
-        assert!(h.run_snapshot_timeout("Probe", &snap, false, Duration::from_secs(60)));
-        assert_eq!(h.outcome(), Some(RunOutcome::Ok), "{}", h.message());
-        apply_macro_result(
-            &mut session,
-            &snap,
-            &h.host.last_result().unwrap(),
-            "Probe",
-            "",
-        )
-        .expect("apply");
-        let saved = String::from_utf8(encode_ass(
-            session.document().parts(),
-            SaveOptions::default(),
-        ))
-        .expect("utf8");
-        (saved, h.logs())
-    };
-
-    let (got1, log1) = run_on(document);
+    let (got1, log1) = run_on_every_dialogue(&h, document, "Probe");
     assert_eq!(got1, output);
     let summary = log1.concat();
     let ticks: i32 = summary
@@ -391,6 +342,6 @@ Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{\\clip(m 100 700 b 400 200 14
         .unwrap_or_else(|| panic!("bad ticks summary: {summary:?}"));
     assert!(ticks <= 2500, "ticks={ticks}");
 
-    let (got2, _) = run_on(second_doc);
+    let (got2, _) = run_on_every_dialogue(&h, second_doc, "Probe");
     assert_eq!(got2, expected_second);
 }

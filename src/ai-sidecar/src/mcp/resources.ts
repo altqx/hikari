@@ -1,5 +1,5 @@
 import { ErrorCode } from "../protocol";
-import { RpcError } from "../rpc";
+import { isObject, RpcError } from "../rpc";
 import type { DocumentsListResult, Line, NodesCatalogueResult } from "../tools/api.gen";
 import type { HikariCalls } from "../tools/toolset";
 import { McpError } from "./errors";
@@ -120,10 +120,6 @@ const kStaticWorkspaceResources: readonly Resource[] = [
         mimeType: kJson,
     },
 ];
-
-function isObject(value: unknown): value is Record<string, unknown> {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function notFound(uri: string): RpcError {
     return new RpcError(McpError.invalidParams, "Resource not found", { uri });

@@ -167,11 +167,6 @@ fn read_bounded(path: &Path, limit: usize) -> Option<Vec<u8>> {
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> bool {
-    if let Ok(meta) = fs::symlink_metadata(path)
-        && meta.file_type().is_symlink()
-    {
-        return false;
-    }
     write_file_atomically(path, bytes, None).is_ok()
 }
 
@@ -410,22 +405,37 @@ fn read_profile(dir: &Path, from: &JsonMap<String, JsonValue>, name: &str) -> Op
     Some(profile)
 }
 
+fn changed_keys<V: PartialEq>(
+    before: &BTreeMap<String, V>,
+    after: &BTreeMap<String, V>,
+) -> BTreeSet<String> {
+    before
+        .keys()
+        .chain(after.keys())
+        .filter(|key| before.get(*key) != after.get(*key))
+        .cloned()
+        .collect()
+}
+
+fn changed_in_both<V: PartialEq>(
+    base: &BTreeMap<String, V>,
+    target: &BTreeMap<String, V>,
+    live: &BTreeMap<String, V>,
+) -> BTreeSet<String> {
+    let mut keys = changed_keys(base, target);
+    keys.retain(|key| base.get(key) != live.get(key) && target.get(key) != live.get(key));
+    keys
+}
+
 fn merge_into<V: PartialEq + Clone>(
     out: &mut BTreeMap<String, V>,
     base: &BTreeMap<String, V>,
     target: &BTreeMap<String, V>,
 ) {
-    let mut keys = BTreeSet::new();
-    for key in base.keys().chain(target.keys()) {
-        keys.insert(key.clone());
-    }
-    for key in keys {
+    for key in changed_keys(base, target) {
         let b = base.get(&key);
         let t = target.get(&key);
         let l = out.get(&key);
-        if b == t {
-            continue;
-        }
         if b != l {
             continue;
         }
@@ -479,41 +489,13 @@ fn kept_against(
     live: &Profile,
     defaults: Defaults,
 ) -> Vec<String> {
-    let mut out = Vec::new();
-    let collect = |b: &BTreeMap<String, SettingValue>,
-                   t: &BTreeMap<String, SettingValue>,
-                   l: &BTreeMap<String, SettingValue>,
-                   out: &mut Vec<String>| {
-        let mut keys = BTreeSet::new();
-        for key in b.keys().chain(t.keys()) {
-            keys.insert(key.clone());
-        }
-        for key in keys {
-            let bv = b.get(&key);
-            let tv = t.get(&key);
-            let lv = l.get(&key);
-            if bv != tv && bv != lv && tv != lv {
-                out.push(key);
-            }
-        }
-    };
-    let bv = without_defaults(base.clone(), defaults).values;
-    let tv = without_defaults(target.clone(), defaults).values;
-    let lv = without_defaults(live.clone(), defaults).values;
-    collect(&bv, &tv, &lv, &mut out);
-
-    let mut file_keys = BTreeSet::new();
-    for key in base.files.keys().chain(target.files.keys()) {
-        file_keys.insert(key.clone());
-    }
-    for key in file_keys {
-        let bf = base.files.get(&key);
-        let tf = target.files.get(&key);
-        let lf = live.files.get(&key);
-        if bf != tf && bf != lf && tf != lf {
-            out.push(key);
-        }
-    }
+    let b = without_defaults(base.clone(), defaults);
+    let t = without_defaults(target.clone(), defaults);
+    let l = without_defaults(live.clone(), defaults);
+    let mut out: Vec<String> = changed_in_both(&b.values, &t.values, &l.values)
+        .into_iter()
+        .collect();
+    out.extend(changed_in_both(&b.files, &t.files, &l.files));
     out
 }
 
@@ -1004,25 +986,10 @@ impl<B: SettingsBackend> SettingsImportStore<B> {
             return Vec::new();
         };
         let now = profile_of(&self.destination());
-        let mut out = Vec::new();
-        let mut keys = BTreeSet::new();
-        for key in g.profile.values.keys().chain(now.values.keys()) {
-            keys.insert(key.clone());
-        }
-        for key in keys {
-            if g.profile.values.get(&key) != now.values.get(&key) {
-                out.push(key);
-            }
-        }
-        let mut files = BTreeSet::new();
-        for key in g.profile.files.keys().chain(now.files.keys()) {
-            files.insert(key.clone());
-        }
-        for key in files {
-            if g.profile.files.get(&key) != now.files.get(&key) {
-                out.push(key);
-            }
-        }
+        let mut out: Vec<String> = changed_keys(&g.profile.values, &now.values)
+            .into_iter()
+            .collect();
+        out.extend(changed_keys(&g.profile.files, &now.files));
         out
     }
 

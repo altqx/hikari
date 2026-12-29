@@ -55,9 +55,8 @@ pub use progress::{
     ProgressCardState,
 };
 pub use repeat::{
-    AutomationRepeatController, DialogControlInfo, DialogReplayDecision, GivenAnswer, GivenAnswers,
-    LastMacroRun, RecordedDialogAnswer, controls_with_values, same_dialog_shape,
-    shown_button_label,
+    AutomationRepeatController, DialogReplayDecision, GivenAnswer, GivenAnswers, LastMacroRun,
+    RecordedDialogAnswer, controls_with_values, same_dialog_shape, shown_button_label,
 };
 pub use runtime::{
     ApprovedScript, ApprovedScriptEnd, AskedAbout, AutomationRuntime, AutomationRuntimeConfig,
@@ -67,9 +66,8 @@ pub use runtime::{
 };
 pub use script_dialog::{
     ControlRowSpec, ControlState, DialogReply, DialogShownOptions, GRID_MAX_CELLS, MnemonicTarget,
-    ParsedMnemonicLabel, ScriptDialogController, ScriptDialogHandle, ScriptDialogView,
-    ScriptDialogViewEvent, format_float_shortest, is_colour_kind, is_growing_kind, is_numeric_kind,
-    open_script_dialog, parse_mnemonic_label,
+    ScriptDialogController, ScriptDialogHandle, ScriptDialogView, ScriptDialogViewEvent,
+    format_float_shortest, is_colour_kind, is_growing_kind, is_numeric_kind, open_script_dialog,
 };
 pub use template_badge::install_video_template_cover;
 pub use template_editor::{

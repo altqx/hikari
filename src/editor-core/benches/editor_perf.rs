@@ -3,13 +3,12 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::hint::black_box;
-use std::path::PathBuf;
 
 use hikari_ass::load_ass;
 use hikari_document::{DocumentSession, LineId, Selection, SubtitleDocument};
 use hikari_editor_core::{EditorTextRole, LineEditorState, MarginSlot};
 use hikari_perf::bench::{
-    BenchSpec, BenchUnit, BenchmarkResult, run_with_setup, wants_workload, write_report,
+    BenchArgs, BenchSpec, BenchUnit, BenchmarkResult, run_with_setup, wants_workload, write_report,
 };
 use hikari_perf::host;
 
@@ -133,27 +132,17 @@ fn bench_keystrokes(lines: usize) -> BenchmarkResult {
 }
 
 fn main() {
-    let mut out_path: Option<PathBuf> = None;
-    let mut only: Option<String> = None;
-    let mut args = std::env::args().skip(1);
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--out" => out_path = args.next().map(PathBuf::from),
-            "--only" => only = args.next(),
-            "--bench" => {}
-            _ => {}
-        }
-    }
+    let args = BenchArgs::parse();
 
     let mut results = Vec::new();
     for lines in [5_000usize, 50_000, 200_000] {
         let name = format!("ui.editor.keystroke.{}k", lines / 1000);
-        if wants_workload(only.as_deref(), &name) {
+        if wants_workload(args.only.as_deref(), &name) {
             results.push(bench_keystrokes(lines));
         }
     }
 
-    if let Some(path) = out_path {
+    if let Some(path) = args.out {
         let host = host::current();
         write_report(&path, &host, true, results).expect("write perf report");
     }

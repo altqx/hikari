@@ -8,7 +8,7 @@ use hikari_ai::ai_review::{
     ReviewSessions, ReviewTarget,
 };
 use hikari_ai::features::AiFeatures;
-use hikari_ai::file_diff::{FILE_DIFF_DEFAULT_CONTEXT, FileDiff, FileDiffKind, file_diff};
+use hikari_ai::file_diff::{FILE_DIFF_DEFAULT_CONTEXT, FileDiff, file_diff};
 use hikari_ai::review_controller::{ReviewController, ReviewSubscription};
 use hikari_document::{
     DocumentId, DocumentSession, LineId, Selection, SessionDiff, SubtitleDocument, atomic_write,
@@ -534,41 +534,6 @@ pub fn first_line_of(
                 && current.row(it.line).is_some()
         })
         .map(|(_, it)| it.line)
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FileDiffLineKind {
-    Same,
-    Removed,
-    Added,
-    Gap,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ReviewFileDiff {
-    pub text: bool,
-    pub lines: Vec<(FileDiffLineKind, String)>,
-}
-
-pub fn review_file_diff(review: &AiReview, file: u64) -> Option<ReviewFileDiff> {
-    let change = review.file(file)?;
-    let diff = file_diff_of(change);
-    Some(ReviewFileDiff {
-        text: diff.text,
-        lines: diff
-            .shown
-            .into_iter()
-            .map(|l| {
-                let kind = match l.kind {
-                    FileDiffKind::Same => FileDiffLineKind::Same,
-                    FileDiffKind::Removed => FileDiffLineKind::Removed,
-                    FileDiffKind::Added => FileDiffLineKind::Added,
-                    FileDiffKind::Gap => FileDiffLineKind::Gap,
-                };
-                (kind, l.text)
-            })
-            .collect(),
-    })
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -1327,8 +1292,9 @@ impl AiReviewHub {
         self.reread(cx);
     }
 
-    pub fn file_diff(&self, file: u64) -> Option<ReviewFileDiff> {
-        self.controller.with_review(|r| review_file_diff(r, file))
+    pub fn file_diff(&self, file: u64) -> Option<FileDiff> {
+        self.controller
+            .with_review(|r| r.file(file).map(file_diff_of))
     }
 
     pub fn checkpoint(&self, turn: u64, cx: &App) -> ReviewCheckpoint {
@@ -1411,21 +1377,6 @@ fn document_title(ws: &WorkspaceEntity, id: DocumentId, cx: &App) -> String {
         .and_then(Path::file_name)
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| crate::tr_cx(cx, "documents-untitled").to_string())
-}
-
-/// Human data size as Qt's `QLocale::formattedDataSize` (IEC units, two decimals).
-pub fn formatted_data_size(bytes: usize) -> String {
-    const UNITS: [&str; 6] = ["KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
-    if bytes < 1024 {
-        return format!("{bytes} bytes");
-    }
-    let mut value = bytes as f64 / 1024.0;
-    let mut unit = 0;
-    while value >= 1024.0 && unit + 1 < UNITS.len() {
-        value /= 1024.0;
-        unit += 1;
-    }
-    format!("{value:.2} {}", UNITS[unit])
 }
 
 #[cfg(test)]

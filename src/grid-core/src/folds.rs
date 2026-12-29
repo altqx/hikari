@@ -17,6 +17,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use hikari_document::{Command, CommandRefusal, DocumentSession, SubtitleDocument};
+pub use hikari_override_tags::without_override_blocks;
 use hikari_subtitle::{GroupMarker, Line, LineId, LineVisibility};
 
 use crate::doc_ext::{edit_line, insert_shared_before};
@@ -185,22 +186,6 @@ fn plan_folds(document: &SubtitleDocument) -> FoldPlan {
         }
     }
     plan
-}
-
-pub fn without_override_blocks(text: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(text.len());
-    let mut i = 0usize;
-    while i < text.len() {
-        if text[i] == b'{'
-            && let Some(rel) = memchr::memchr(b'}', &text[i + 1..])
-        {
-            i += 2 + rel;
-            continue;
-        }
-        out.push(text[i]);
-        i += 1;
-    }
-    out
 }
 
 pub fn fold_conversion(document: &SubtitleDocument) -> FoldConversion {

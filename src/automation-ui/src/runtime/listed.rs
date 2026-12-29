@@ -675,10 +675,7 @@ impl AutomationRuntime {
     }
 
     fn name_in_header(&mut self, script: &str, cx: &mut Context<Self>) {
-        let session = cx
-            .try_global::<SharedSessionHandle>()
-            .and_then(|h| h.0.read(cx).active_session());
-        let Some(session) = session else {
+        let Some(session) = active_session(cx) else {
             return;
         };
         let (before, after) = session.update(cx, |entity, cx| {

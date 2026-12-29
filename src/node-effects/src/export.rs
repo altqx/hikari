@@ -5,12 +5,13 @@ use std::f64::consts::PI;
 use hikari_document::{Command, DocumentSession};
 use hikari_seams::{NodeDrawing, NodeTags, NodeValue};
 use hikari_subtitle::{IntField, LineId, SharedLine};
+use serde_json::Value;
 
 use crate::build::{SeedContext, effective_graph_seed};
 use crate::catalogue::{PluginNodesHeld, PortType};
 use crate::eval::{
-    CInput, CNode, Compiled, ImageLoading, Kind, NodeEffectProblem, ProblemSeverity, UNWIRED,
-    UnitKind, clip_tag_of, colour_of, compile, constant_of, gradient_at, to_thousandths,
+    CInput, CNode, Compiled, ImageLoading, Kind, NodeEffectProblem, ProblemSeverity, TagRow,
+    UNWIRED, UnitKind, clip_tag_of, colour_of, compile, constant_of, gradient_at, to_thousandths,
 };
 use crate::graph::{NodeGraph, document_graphs, flatten_graph, node_field};
 use crate::karaoke_layout::number_text;
@@ -263,6 +264,45 @@ fn operand(s: &Scalar) -> String {
         NodeValue::Text(t) => lua_string(t),
         NodeValue::Colour(col) => lua_string(&format_tag_colour(*col)),
         _ => "nil".to_owned(),
+    }
+}
+
+fn tag_row_literal(row: &TagRow, kind: TagValueKind, precision: TagPrecision) -> String {
+    let tag = &row.tag;
+    let text = row.value.as_str();
+    let number = row.value.as_f64().unwrap_or(0.0);
+    let array = row.value.as_array();
+    let numbers = array.map(Vec::as_slice).unwrap_or_default();
+    let nth = |at: usize| {
+        let value = numbers.get(at).and_then(Value::as_f64).unwrap_or(0.0);
+        format_tag_value(tag, value, precision)
+    };
+    match kind {
+        TagValueKind::Raw => text.unwrap_or("").to_owned(),
+        TagValueKind::Font | TagValueKind::Style => format!("\\{tag}{}", text.unwrap_or("")),
+        TagValueKind::Point => format!("\\{tag}({},{})", nth(0), nth(1)),
+        TagValueKind::Clip => match text {
+            Some(commands) => clip_tag_of(
+                tag,
+                &NodeDrawing {
+                    commands: commands.to_owned(),
+                    scale: 1,
+                },
+            ),
+            None => format!("\\{tag}({},{},{},{})", nth(0), nth(1), nth(2), nth(3)),
+        },
+        TagValueKind::Fade7 => {
+            let args: Vec<String> = numbers
+                .iter()
+                .map(|v| format_tag_int(v.as_f64().unwrap_or(0.0)))
+                .collect();
+            format!("\\fade({})", args.join(","))
+        }
+        TagValueKind::Colour => format!("\\{tag}{}", format_tag_colour(colour_of(&row.value))),
+        TagValueKind::Alpha => format!("\\{tag}{}", format_tag_alpha(number)),
+        TagValueKind::Number | TagValueKind::Integer => {
+            format!("\\{tag}{}", format_tag_value(tag, number, precision))
+        }
     }
 }
 
@@ -1645,128 +1685,42 @@ impl<'a> TemplateWriter<'a> {
             };
             let from_port = row.input && self.wired(i, &row.tag);
             let part = match spec.kind {
-                TagValueKind::Raw => {
-                    if from_port {
-                        self.text_of(i, &row.tag, PortType::Text, ctx, None, prec)?
-                    } else {
-                        let s = row.value.as_str().unwrap_or("");
-                        if !template_safe(s) {
-                            return self
-                                .refuse(i, "writes a ! or $, which the templater reads as code");
-                        }
-                        s.to_owned()
+                _ if !from_port => {
+                    let literal = tag_row_literal(row, spec.kind, prec);
+                    if !template_safe(&literal) {
+                        return self
+                            .refuse(i, "writes a ! or $, which the templater reads as code");
                     }
+                    literal
                 }
+                TagValueKind::Raw => self.text_of(i, &row.tag, PortType::Text, ctx, None, prec)?,
                 TagValueKind::Font | TagValueKind::Style => {
-                    if from_port {
-                        let t = self.text_of(i, &row.tag, PortType::Text, ctx, None, prec)?;
-                        format!("\\{}{t}", row.tag)
-                    } else {
-                        let s = row.value.as_str().unwrap_or("");
-                        if !template_safe(s) {
-                            return self
-                                .refuse(i, "writes a ! or $, which the templater reads as code");
-                        }
-                        format!("\\{}{s}", row.tag)
-                    }
+                    let t = self.text_of(i, &row.tag, PortType::Text, ctx, None, prec)?;
+                    format!("\\{}{t}", row.tag)
                 }
                 TagValueKind::Point => {
-                    if from_port {
-                        let p = self.point_text(i, &row.tag, ctx, Some(&row.tag), prec)?;
-                        format!("\\{}({p})", row.tag)
-                    } else {
-                        let a = row.value.as_array().map(Vec::as_slice).unwrap_or(&[]);
-                        let x = a.first().and_then(|v| v.as_f64()).unwrap_or(0.0);
-                        let y = a.get(1).and_then(|v| v.as_f64()).unwrap_or(0.0);
-                        format!(
-                            "\\{}({},{})",
-                            row.tag,
-                            format_tag_value(&row.tag, x, prec),
-                            format_tag_value(&row.tag, y, prec)
-                        )
-                    }
+                    let p = self.point_text(i, &row.tag, ctx, Some(&row.tag), prec)?;
+                    format!("\\{}({p})", row.tag)
                 }
-                TagValueKind::Clip => {
-                    if from_port {
-                        self.clip_from(i, &row.tag, &row.tag, ctx)?
-                    } else if let Some(s) = row.value.as_str() {
-                        if !template_safe(s) {
-                            return self
-                                .refuse(i, "writes a ! or $, which the templater reads as code");
-                        }
-                        clip_tag_of(
-                            &row.tag,
-                            &NodeDrawing {
-                                commands: s.to_owned(),
-                                scale: 1,
-                            },
-                        )
-                    } else {
-                        let a = row.value.as_array().map(Vec::as_slice).unwrap_or(&[]);
-                        let n0 = a.first().and_then(|v| v.as_f64()).unwrap_or(0.0);
-                        let n1 = a.get(1).and_then(|v| v.as_f64()).unwrap_or(0.0);
-                        let n2 = a.get(2).and_then(|v| v.as_f64()).unwrap_or(0.0);
-                        let n3 = a.get(3).and_then(|v| v.as_f64()).unwrap_or(0.0);
-                        format!(
-                            "\\{}({},{},{},{})",
-                            row.tag,
-                            format_tag_value(&row.tag, n0, prec),
-                            format_tag_value(&row.tag, n1, prec),
-                            format_tag_value(&row.tag, n2, prec),
-                            format_tag_value(&row.tag, n3, prec)
-                        )
-                    }
-                }
+                TagValueKind::Clip => self.clip_from(i, &row.tag, &row.tag, ctx)?,
                 TagValueKind::Fade7 => {
-                    if from_port {
-                        let t = self.text_of(i, &row.tag, PortType::Text, ctx, None, prec)?;
-                        format!("\\fade({t})")
-                    } else {
-                        let a = row.value.as_array().map(Vec::as_slice).unwrap_or(&[]);
-                        let mut args = String::new();
-                        for (k, v) in a.iter().enumerate() {
-                            if k > 0 {
-                                args.push(',');
-                            }
-                            args.push_str(&format_tag_int(v.as_f64().unwrap_or(0.0)));
-                        }
-                        format!("\\fade({args})")
-                    }
+                    let t = self.text_of(i, &row.tag, PortType::Text, ctx, None, prec)?;
+                    format!("\\fade({t})")
                 }
                 TagValueKind::Colour => {
-                    if from_port {
-                        let c =
-                            self.text_of(i, &row.tag, PortType::Colour, ctx, Some(&row.tag), prec)?;
-                        format!("\\{}{c}", row.tag)
-                    } else {
-                        format!("\\{}{}", row.tag, format_tag_colour(colour_of(&row.value)))
-                    }
+                    let c =
+                        self.text_of(i, &row.tag, PortType::Colour, ctx, Some(&row.tag), prec)?;
+                    format!("\\{}{c}", row.tag)
                 }
                 TagValueKind::Alpha => {
-                    if from_port {
-                        let a =
-                            self.text_of(i, &row.tag, PortType::Alpha, ctx, Some(&row.tag), prec)?;
-                        format!("\\{}{a}", row.tag)
-                    } else {
-                        format!(
-                            "\\{}{}",
-                            row.tag,
-                            format_tag_alpha(row.value.as_f64().unwrap_or(0.0))
-                        )
-                    }
+                    let a =
+                        self.text_of(i, &row.tag, PortType::Alpha, ctx, Some(&row.tag), prec)?;
+                    format!("\\{}{a}", row.tag)
                 }
                 TagValueKind::Number | TagValueKind::Integer => {
-                    if from_port {
-                        let v =
-                            self.text_of(i, &row.tag, PortType::Number, ctx, Some(&row.tag), prec)?;
-                        format!("\\{}{v}", row.tag)
-                    } else {
-                        format!(
-                            "\\{}{}",
-                            row.tag,
-                            format_tag_value(&row.tag, row.value.as_f64().unwrap_or(0.0), prec)
-                        )
-                    }
+                    let v =
+                        self.text_of(i, &row.tag, PortType::Number, ctx, Some(&row.tag), prec)?;
+                    format!("\\{}{v}", row.tag)
                 }
             };
             out.push_str(&part);
@@ -2195,150 +2149,57 @@ impl<'a> TemplateWriter<'a> {
                     };
                     let from_port = row.input && self.wired(i, &row.tag);
                     let part = match spec.kind {
+                        _ if !from_port => lua_string(&tag_row_literal(row, spec.kind, prec)),
                         TagValueKind::Raw => {
-                            if from_port {
-                                self.lua_text_of(i, &row.tag, PortType::Text, ctx, None, prec)?
-                            } else {
-                                lua_string(row.value.as_str().unwrap_or(""))
-                            }
+                            self.lua_text_of(i, &row.tag, PortType::Text, ctx, None, prec)?
                         }
                         TagValueKind::Font | TagValueKind::Style => {
-                            if from_port {
-                                let s =
-                                    self.lua_text_of(i, &row.tag, PortType::Text, ctx, None, prec)?;
-                                lua_cat(lua_string(&format!("\\{}", row.tag)), s)
-                            } else {
-                                lua_string(&format!(
-                                    "\\{}{}",
-                                    row.tag,
-                                    row.value.as_str().unwrap_or("")
-                                ))
-                            }
+                            let s =
+                                self.lua_text_of(i, &row.tag, PortType::Text, ctx, None, prec)?;
+                            lua_cat(lua_string(&format!("\\{}", row.tag)), s)
                         }
                         TagValueKind::Point => {
-                            if from_port {
-                                let p =
-                                    self.lua_point_str(i, &row.tag, ctx, Some(&row.tag), prec)?;
-                                format!(
-                                    "{} .. {p} .. \")\"",
-                                    lua_string(&format!("\\{}(", row.tag))
-                                )
-                            } else {
-                                let a = row.value.as_array().map(Vec::as_slice).unwrap_or(&[]);
-                                let x = a.first().and_then(|v| v.as_f64()).unwrap_or(0.0);
-                                let y = a.get(1).and_then(|v| v.as_f64()).unwrap_or(0.0);
-                                lua_string(&format!(
-                                    "\\{}({},{})",
-                                    row.tag,
-                                    format_tag_value(&row.tag, x, prec),
-                                    format_tag_value(&row.tag, y, prec)
-                                ))
-                            }
+                            let p = self.lua_point_str(i, &row.tag, ctx, Some(&row.tag), prec)?;
+                            format!("{} .. {p} .. \")\"", lua_string(&format!("\\{}(", row.tag)))
                         }
-                        TagValueKind::Clip => {
-                            if from_port {
-                                self.lua_clip_from(i, &row.tag, &row.tag, ctx)?
-                            } else if let Some(s) = row.value.as_str() {
-                                lua_string(&clip_tag_of(
-                                    &row.tag,
-                                    &NodeDrawing {
-                                        commands: s.to_owned(),
-                                        scale: 1,
-                                    },
-                                ))
-                            } else {
-                                let a = row.value.as_array().map(Vec::as_slice).unwrap_or(&[]);
-                                let n0 = a.first().and_then(|v| v.as_f64()).unwrap_or(0.0);
-                                let n1 = a.get(1).and_then(|v| v.as_f64()).unwrap_or(0.0);
-                                let n2 = a.get(2).and_then(|v| v.as_f64()).unwrap_or(0.0);
-                                let n3 = a.get(3).and_then(|v| v.as_f64()).unwrap_or(0.0);
-                                lua_string(&format!(
-                                    "\\{}({},{},{},{})",
-                                    row.tag,
-                                    format_tag_value(&row.tag, n0, prec),
-                                    format_tag_value(&row.tag, n1, prec),
-                                    format_tag_value(&row.tag, n2, prec),
-                                    format_tag_value(&row.tag, n3, prec)
-                                ))
-                            }
-                        }
+                        TagValueKind::Clip => self.lua_clip_from(i, &row.tag, &row.tag, ctx)?,
                         TagValueKind::Fade7 => {
-                            if from_port {
-                                let s =
-                                    self.lua_text_of(i, &row.tag, PortType::Text, ctx, None, prec)?;
-                                format!("\"\\\\fade(\" .. {s} .. \")\"")
-                            } else {
-                                let a = row.value.as_array().map(Vec::as_slice).unwrap_or(&[]);
-                                let mut args = String::new();
-                                for (k, v) in a.iter().enumerate() {
-                                    if k > 0 {
-                                        args.push(',');
-                                    }
-                                    args.push_str(&format_tag_int(v.as_f64().unwrap_or(0.0)));
-                                }
-                                lua_string(&format!("\\fade({args})"))
-                            }
+                            let s =
+                                self.lua_text_of(i, &row.tag, PortType::Text, ctx, None, prec)?;
+                            format!("\"\\\\fade(\" .. {s} .. \")\"")
                         }
                         TagValueKind::Colour => {
-                            if from_port {
-                                let c = self.lua_text_of(
-                                    i,
-                                    &row.tag,
-                                    PortType::Colour,
-                                    ctx,
-                                    Some(&row.tag),
-                                    prec,
-                                )?;
-                                lua_cat(lua_string(&format!("\\{}", row.tag)), c)
-                            } else {
-                                lua_string(&format!(
-                                    "\\{}{}",
-                                    row.tag,
-                                    format_tag_colour(colour_of(&row.value))
-                                ))
-                            }
+                            let c = self.lua_text_of(
+                                i,
+                                &row.tag,
+                                PortType::Colour,
+                                ctx,
+                                Some(&row.tag),
+                                prec,
+                            )?;
+                            lua_cat(lua_string(&format!("\\{}", row.tag)), c)
                         }
                         TagValueKind::Alpha => {
-                            if from_port {
-                                let a = self.lua_text_of(
-                                    i,
-                                    &row.tag,
-                                    PortType::Alpha,
-                                    ctx,
-                                    Some(&row.tag),
-                                    prec,
-                                )?;
-                                lua_cat(lua_string(&format!("\\{}", row.tag)), a)
-                            } else {
-                                lua_string(&format!(
-                                    "\\{}{}",
-                                    row.tag,
-                                    format_tag_alpha(row.value.as_f64().unwrap_or(0.0))
-                                ))
-                            }
+                            let a = self.lua_text_of(
+                                i,
+                                &row.tag,
+                                PortType::Alpha,
+                                ctx,
+                                Some(&row.tag),
+                                prec,
+                            )?;
+                            lua_cat(lua_string(&format!("\\{}", row.tag)), a)
                         }
                         TagValueKind::Number | TagValueKind::Integer => {
-                            if from_port {
-                                let v = self.lua_text_of(
-                                    i,
-                                    &row.tag,
-                                    PortType::Number,
-                                    ctx,
-                                    Some(&row.tag),
-                                    prec,
-                                )?;
-                                lua_cat(lua_string(&format!("\\{}", row.tag)), v)
-                            } else {
-                                lua_string(&format!(
-                                    "\\{}{}",
-                                    row.tag,
-                                    format_tag_value(
-                                        &row.tag,
-                                        row.value.as_f64().unwrap_or(0.0),
-                                        prec
-                                    )
-                                ))
-                            }
+                            let v = self.lua_text_of(
+                                i,
+                                &row.tag,
+                                PortType::Number,
+                                ctx,
+                                Some(&row.tag),
+                                prec,
+                            )?;
+                            lua_cat(lua_string(&format!("\\{}", row.tag)), v)
                         }
                     };
                     out = lua_cat(out, part);
@@ -2607,27 +2468,13 @@ impl<'a> TemplateWriter<'a> {
                     let cnt = self.get_scalar(step, "count", &step_ctx)?;
                     let w = self.get_scalar(step, "width", &step_ctx)?;
                     let ht = self.get_scalar(step, "height", &step_ctx)?;
-                    let ps = random::scope_named(&sn.text).unwrap_or(RandomScope::Element);
-                    let eff = random::effective_scope(ps, Some(build_scope), &build_per);
-                    let gs = effective_graph_seed(
-                        self.c.flat.seed,
-                        &SeedContext {
-                            seed_offset: build_seed_offset,
-                            scope: Some(build_scope),
-                            per: &build_per,
-                        },
-                    );
-                    let gl = (gs & 0xFFFF_FFFF) as u32;
-                    let gh = (gs >> 32) as u32;
-                    let nseed = sn.number as i32;
+                    let seed = self.build_seed_args(step, &sn.text, &step_ctx);
                     let area = i32::from(sn.mode == "ellipse");
                     expand_code.push_str(&format!(
-                        "; _p = hk_particles(_p,{step},function(e) return {} end,function(e) return {} end,function(e) return {} end,{},{gl},{gh},{nseed},{},{area})",
+                        "; _p = hk_particles(_p,{step},function(e) return {} end,function(e) return {} end,function(e) return {} end,{seed},{area})",
                         operand(&cnt),
                         operand(&w),
                         operand(&ht),
-                        eff as i32,
-                        lua_string(&sn.graph.id)
                     ));
                 }
                 _ => {}

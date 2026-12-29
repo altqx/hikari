@@ -1,7 +1,13 @@
+mod api_scripts;
+mod effects;
 mod font_ops;
 mod host_api;
+mod karaoke;
+mod media_files;
 mod plugin_macros;
 mod qc_ops;
+mod support;
 mod timing_ops;
+mod typeset;
 mod visual_ops;
 mod workspace_ops;

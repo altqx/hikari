@@ -6,7 +6,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Task, Window, div, prelude::FluentBuilder as _,
     px,
 };
-use hikari_a11y::AnnouncementHostHandle;
+use hikari_a11y::announce_polite;
 use hikari_i18n::FluentArgs;
 use hikari_settings::{
     SettingLink, catalogue_label, catalogue_page_of, catalogue_projectable, catalogue_section_of,
@@ -76,15 +76,6 @@ fn fading_light(count: usize, c: &ControlColours) -> AnyElement {
             },
         )
         .into_any_element()
-}
-
-fn announce(text: String, cx: &mut App) {
-    if let Some(host) = cx
-        .try_global::<AnnouncementHostHandle>()
-        .map(|handle| handle.0.clone())
-    {
-        host.update(cx, |host, cx| host.announce_polite(text, cx));
-    }
 }
 
 impl SettingsPanelView {
@@ -191,7 +182,7 @@ impl SettingsPanelView {
             let tr = |id: &'static str| catalogue_text(i18n.runtime(), id);
             catalogue_label(setting, &tr)
         };
-        announce(name, cx);
+        announce_polite(name, cx);
     }
 
     pub(crate) fn row_focus(&mut self, key: &str, cx: &mut Context<Self>) -> RowFocus {
@@ -298,7 +289,7 @@ impl SettingsPanelView {
                     args.set("count", found.count as i64);
                     this.i18n.read(cx).format("options-setting-s-match", &args)
                 });
-                announce(text, cx);
+                announce_polite(text, cx);
             });
         }));
     }
@@ -308,20 +299,15 @@ impl SettingsPanelView {
 mod tests {
     use gpui::{AppContext as _, TestAppContext, size};
     use hikari_settings::{CATALOGUE_ROWS, Defaults, ids};
-    use hikari_shell::{I18nEntity, SettingsEntity, ensure_theme_initialized};
+    use hikari_shell::{I18nEntity, SettingsEntity};
 
     use super::*;
+    use crate::column::tests::{new_settings, open};
 
     #[gpui::test]
     fn a_link_leaves_the_search_and_focuses_its_row(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            hikari_dock::init(cx);
-            ensure_theme_initialized(cx);
-        });
-        let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
-        let i18n = cx.new(|_| I18nEntity::bundled());
-        let (panel, cx) =
-            cx.add_window_view(move |_, cx| SettingsPanelView::new(settings, i18n, cx));
+        let settings = new_settings(cx);
+        let (panel, cx) = open(settings, cx);
         cx.simulate_resize(size(px(960.0), px(500.0)));
         let link = |setting: &str| SettingLink {
             setting: setting.to_owned(),

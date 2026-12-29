@@ -17,7 +17,7 @@ use crate::floating::{FloatingEntry, FloatingHost, places_windows, with_shadow, 
 use crate::focus::workspace_for_window;
 use crate::group_header::DragTitle;
 use crate::header::DOCK_HEADER_HEIGHT;
-use crate::panel::{DockArea, DockPanelEntry, DockPlacement, InsertTarget};
+use crate::panel::{DockArea, DockPanelEntry, DockPlacement, InsertTarget, REGIONS};
 use crate::place::docked_rect;
 use crate::workspace::{DockWorkspace, DockWorkspaceEvent, middle_bounds};
 
@@ -964,7 +964,7 @@ fn shown_panels(node: &PaneNode) -> Vec<PanelId> {
     shown
 }
 
-fn area_panels(area: &DockArea, cx: &App) -> Vec<String> {
+pub(crate) fn area_panels(area: &DockArea, cx: &App) -> Vec<String> {
     REGIONS
         .into_iter()
         .filter_map(|region| area.layout(region))
@@ -972,13 +972,6 @@ fn area_panels(area: &DockArea, cx: &App) -> Vec<String> {
         .filter_map(|id| Some(area.panel(id)?.panel_name(cx).to_owned()))
         .collect()
 }
-
-const REGIONS: [DockPlacement; 4] = [
-    DockPlacement::Center,
-    DockPlacement::Left,
-    DockPlacement::Right,
-    DockPlacement::Bottom,
-];
 
 fn dock(ws: &Entity<DockWorkspace>, drag: &PanelDrag, target: PanelDrop, cx: &mut App) {
     let host = ws.read(cx).floating_host().clone();

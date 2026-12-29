@@ -16,9 +16,9 @@ use hikari_document::{SubtitleDocument, SubtitleFormat, add_text_lines, text_imp
 use hikari_i18n::FluentValue;
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    DialogContent, FileDialogOutcome, FileDialogRole, FileDialogService, LastDirMemory,
-    LocaleDirectionExt as _, OpenFileRequest, ToastHandle, ToastLevel, WorkspaceHandle,
-    program_direction, text_filters,
+    DialogContent, FileDialogOutcome, FileDialogRole, FileDialogService, LocaleDirectionExt as _,
+    OpenFileRequest, ToastHandle, ToastLevel, WorkspaceHandle, program_direction, set_setting,
+    text_filters,
 };
 use hikari_subtitle::decode_styles;
 use hikari_text_encoding::{encoding_label, reopen_encodings, suggested_encoding, utf8_from};
@@ -29,7 +29,7 @@ use super::kit::{
     label, list_bar, list_frame, menu_heading, mirrored_row, new_input, radio, text_field, tr,
     tr_args,
 };
-use super::{active_session, set_setting_text, setting_text};
+use super::{active_session, setting_text};
 
 const DIALOG_ID: &str = "textImport";
 const PREVIEW_ROWS: usize = 20;
@@ -40,19 +40,17 @@ pub(super) fn pick_and_open(shell: WindowId, cx: &mut App) {
         "documents-import-text",
         FileDialogRole::Custom("text"),
         text_filters(),
-        shell,
         cx,
-        open_path,
+        move |path, cx| open_path(path, shell, cx),
     );
 }
 
-pub(super) fn choose_file(
+pub(crate) fn choose_file(
     prompt_ftl: &'static str,
     role: FileDialogRole,
     filters: Vec<hikari_shell::FileFilter>,
-    shell: WindowId,
     cx: &mut App,
-    then: fn(PathBuf, WindowId, &mut App),
+    then: impl FnOnce(PathBuf, &mut App) + 'static,
 ) {
     let Some(backend) = cx
         .try_global::<FileDialogService>()
@@ -60,11 +58,6 @@ pub(super) fn choose_file(
     else {
         return;
     };
-    let initial_dir = cx
-        .try_global::<LastDirMemory>()
-        .and_then(|mem| mem.directory_for(role))
-        .map(PathBuf::from)
-        .unwrap_or_default();
     let prompt = kit::tr(cx, prompt_ftl);
     let request = OpenFileRequest {
         role,
@@ -74,7 +67,7 @@ pub(super) fn choose_file(
     };
     backend.open_files(
         request,
-        initial_dir,
+        PathBuf::default(),
         prompt,
         cx,
         Box::new(move |outcome, cx| {
@@ -84,11 +77,7 @@ pub(super) fn choose_file(
             let Some(path) = paths.into_iter().next() else {
                 return;
             };
-            if let Some(dir) = path.parent() {
-                cx.default_global::<LastDirMemory>()
-                    .remember_directory(role, dir.to_path_buf());
-            }
-            then(path, shell, cx);
+            then(path, cx);
         }),
     );
 }
@@ -111,7 +100,7 @@ pub(super) fn could_not_read(title_ftl: &str, path: &Path, cx: &mut App) {
 }
 
 pub(super) fn open_path(path: PathBuf, shell: WindowId, cx: &mut App) {
-    let Ok(bytes) = read_capped(&path) else {
+    let Ok(bytes) = read_capped(&path, MAX_TEXT_IMPORT_SIZE) else {
         could_not_read("documents-import-text", &path, cx);
         return;
     };
@@ -121,20 +110,30 @@ pub(super) fn open_path(path: PathBuf, shell: WindowId, cx: &mut App) {
     });
 }
 
-fn read_capped(path: &Path) -> std::io::Result<Vec<u8>> {
+pub(super) fn read_capped(path: &Path, limit: usize) -> std::io::Result<Vec<u8>> {
     use std::io::Read as _;
     let mut out = Vec::new();
     std::fs::File::open(path)?
-        .take(MAX_TEXT_IMPORT_SIZE as u64 + 1)
+        .take(limit as u64 + 1)
         .read_to_end(&mut out)?;
     Ok(out)
 }
 
 #[derive(Default)]
 pub(super) struct ImportTarget {
-    pub open_file_available: bool,
-    pub styles: Vec<SharedString>,
-    pub style: usize,
+    open_file_available: bool,
+    pub into_open_file: bool,
+    styles: Vec<SharedString>,
+    style: usize,
+}
+
+impl ImportTarget {
+    pub fn chosen_style(&self) -> SharedString {
+        self.styles
+            .get(self.style)
+            .cloned()
+            .unwrap_or_else(|| "Default".into())
+    }
 }
 
 pub(super) fn import_target(shell: WindowId, cx: &App) -> ImportTarget {
@@ -169,6 +168,7 @@ pub(super) fn import_target(shell: WindowId, cx: &App) -> ImportTarget {
     let style = styles.iter().position(|s| *s == chosen).unwrap_or(0);
     ImportTarget {
         open_file_available: true,
+        into_open_file: true,
         styles,
         style,
     }
@@ -213,7 +213,6 @@ struct TextImportDialog {
     lines: Vec<TextImportLine>,
     problem: Option<SharedString>,
     target: ImportTarget,
-    into_open_file: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -287,7 +286,6 @@ impl TextImportDialog {
             comment_starter,
             lines: Vec::new(),
             problem: None,
-            into_open_file: target.open_file_available,
             target,
             _subs: subs,
         };
@@ -343,7 +341,7 @@ impl TextImportDialog {
         let cap = |s: String| s.chars().take(MAX_OPTION_LENGTH).collect::<String>();
         self.options.actor_separator = cap(input_text(&self.actor_separator, cx));
         self.options.comment_starter = cap(input_text(&self.comment_starter, cx));
-        set_setting_text(
+        set_setting(
             ids::TEXT_IMPORT_OPTIONS,
             json!({
                 "actorSeparator": self.options.actor_separator,
@@ -375,13 +373,8 @@ impl TextImportDialog {
         if self.lines.is_empty() {
             return;
         }
-        if self.into_open_file {
-            let style = self
-                .target
-                .styles
-                .get(self.target.style)
-                .cloned()
-                .unwrap_or_else(|| "Default".into());
+        if self.target.into_open_file {
+            let style = self.target.chosen_style();
             if !add_into_open_file(&self.lines, &style, self.shell, cx) {
                 return;
             }
@@ -466,6 +459,57 @@ pub(super) fn form_row(caption: SharedString, field: impl IntoElement, cx: &App)
         .gap(px(12.0))
         .child(label(caption).min_w(px(120.0)))
         .child(field)
+}
+
+pub(super) fn target_picker<V: 'static>(
+    body: gpui::Div,
+    target: &ImportTarget,
+    [open_id, new_id, style_id]: [&'static str; 3],
+    target_of: fn(&mut V) -> &mut ImportTarget,
+    cx: &mut Context<V>,
+) -> gpui::Div {
+    body.child(menu_heading(tr(cx, "documents-add-the-lines-to"), cx))
+        .child(radio(
+            open_id,
+            tr(cx, "documents-after-the-last-line-of"),
+            target.into_open_file,
+            target.open_file_available,
+            cx.listener(move |view, _, _, cx| {
+                let target = target_of(view);
+                target.into_open_file = target.open_file_available;
+                cx.notify();
+            }),
+        ))
+        .child(radio(
+            new_id,
+            tr(cx, "documents-a-new-file"),
+            !target.into_open_file,
+            true,
+            cx.listener(move |view, _, _, cx| {
+                target_of(view).into_open_file = false;
+                cx.notify();
+            }),
+        ))
+        .when(target.into_open_file, |d| {
+            d.child(
+                mirrored_row(cx)
+                    .items_center()
+                    .gap(px(8.0))
+                    .ms_for(program_direction(cx), px(24.0))
+                    .child(label(tr(cx, "documents-style")))
+                    .child(combo(
+                        style_id,
+                        tr(cx, "documents-style"),
+                        &target.styles,
+                        Some(target.style),
+                        Some(220.0),
+                        cx.listener(move |view, i: &usize, _, cx| {
+                            target_of(view).style = *i;
+                            cx.notify();
+                        }),
+                    )),
+            )
+        })
 }
 
 impl Render for TextImportDialog {
@@ -590,7 +634,6 @@ impl Render for TextImportDialog {
                 )
         });
         let more = self.lines.len().saturating_sub(PREVIEW_ROWS);
-        let styles = self.target.styles.clone();
         let body = body_column(cx)
             .child(grid)
             .child(keep_blank)
@@ -623,48 +666,14 @@ impl Render for TextImportDialog {
                     "documents-and-more-lines",
                     &[("count", FluentValue::from(more))],
                 )))
-            })
-            .child(menu_heading(tr(cx, "documents-add-the-lines-to"), cx))
-            .child(radio(
-                "textImportIntoOpen",
-                tr(cx, "documents-after-the-last-line-of"),
-                self.into_open_file,
-                self.target.open_file_available,
-                cx.listener(|this, _, _, cx| {
-                    this.into_open_file = this.target.open_file_available;
-                    cx.notify();
-                }),
-            ))
-            .child(radio(
-                "textImportIntoNew",
-                tr(cx, "documents-a-new-file"),
-                !self.into_open_file,
-                true,
-                cx.listener(|this, _, _, cx| {
-                    this.into_open_file = false;
-                    cx.notify();
-                }),
-            ))
-            .when(self.into_open_file, |d| {
-                d.child(
-                    mirrored_row(cx)
-                        .items_center()
-                        .gap(px(8.0))
-                        .ms_for(program_direction(cx), px(24.0))
-                        .child(label(tr(cx, "documents-style")))
-                        .child(combo(
-                            "textImportStyle",
-                            tr(cx, "documents-style"),
-                            &styles,
-                            Some(self.target.style),
-                            Some(220.0),
-                            cx.listener(|this, i: &usize, _, cx| {
-                                this.target.style = *i;
-                                cx.notify();
-                            }),
-                        )),
-                )
             });
+        let body = target_picker(
+            body,
+            &self.target,
+            ["textImportIntoOpen", "textImportIntoNew", "textImportStyle"],
+            |this| &mut this.target,
+            cx,
+        );
         div()
             .track_focus(&self.focus)
             .w(px(self.body_width()))

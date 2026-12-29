@@ -21,7 +21,7 @@ use crate::app_log::{LogSeverity, log_line};
 use crate::commands::{CommandRegistry, CommandVia, note_command_use};
 use crate::controls::{
     Button, ButtonKind, ControlColours, DialogCard, FooterRole, ProgressBar, ToolButton,
-    control_scope, focus_as_tab, footer_order, push_button_focused, rgba, toast_surface,
+    control_scope, floating_surface, focus_as_tab, footer_order, push_button_focused, rgba,
 };
 use crate::dialog_frame::{
     DIALOG_MARGIN_PX, IntMargins, IntRect, IntSize, centred_dialog_rect, find_dialog_geometry,
@@ -43,13 +43,12 @@ use crate::occlusion::{
     OcclusionId, OcclusionRegion, acquire_global_occlusion, release_global_occlusion,
     update_global_occlusion,
 };
-use crate::popup_kit::{NoticeSeverity, message_body, spoken_message};
+use crate::popup_kit::{NoticeSeverity, message_body, message_icon_role, spoken_message};
 use crate::preferences::ShellPreferences;
 use crate::seams_adapters::{SettingsHandle, ToastHandle};
 use crate::shell_windows::{
     active_shell_window, is_shell_window_open, next_shell_window, shell_window_of,
 };
-use crate::theme_bridge::active_theme;
 use crate::window_frame::{FrameMode, frame_mode, granted_frame, is_wayland, resize_edges};
 
 pub const MAX_TOASTS: usize = 3;
@@ -96,6 +95,14 @@ pub struct DialogButton {
 }
 
 impl DialogButton {
+    pub const fn new(id: &'static str, label_ftl: &'static str, role: DialogButtonRole) -> Self {
+        Self {
+            id: Cow::Borrowed(id),
+            label_ftl: Cow::Borrowed(label_ftl),
+            role,
+        }
+    }
+
     pub fn ok() -> Self {
         Self {
             id: Cow::Borrowed("ok"),
@@ -1186,7 +1193,7 @@ fn place_dialog(facts: &DialogFacts, measured: &Measured, cx: &gpui::App) -> Pla
     }
 }
 
-fn int_rect(bounds: Bounds<Pixels>) -> IntRect {
+pub fn int_rect(bounds: Bounds<Pixels>) -> IntRect {
     IntRect::new(
         f32::from(bounds.origin.x).round() as i32,
         f32::from(bounds.origin.y).round() as i32,
@@ -2222,11 +2229,11 @@ impl Render for ToastHost {
                 );
             }
             let mut icon_slot = div().mt(px(1.0)).flex_shrink_0();
-            if let Some(icon) = toast_icon(icon_role, ink, window, cx) {
+            if let Some(icon) = message_icon_role(icon_role, 16.0, ink, window, cx) {
                 icon_slot = icon_slot.child(icon);
             }
             let dismisser = entity.clone();
-            let card = toast_surface(&colours)
+            let card = floating_surface(&colours)
                 .id(("hikari-toast", id as usize))
                 .occlude()
                 .child(crate::cuts_into_web_views())
@@ -2326,22 +2333,6 @@ impl Render for ToastHost {
 
         stack.children(pinned)
     }
-}
-
-fn toast_icon(
-    role: &str,
-    ink: hikari_theme::Colour,
-    window: &Window,
-    cx: &gpui::App,
-) -> Option<gpui::Img> {
-    let bridge = hikari_theme::IconBridge::try_global(cx)?;
-    let theme = active_theme(cx);
-    let accent = if role == "notice-info" {
-        theme.roles.accent()
-    } else {
-        ink
-    };
-    bridge.icon_element(role, px(16.0), ink, accent, false, window)
 }
 
 /// Handles a context-menu row itself: `(command_id, args)`. Returns `false` to fall back to the command registry.

@@ -1,7 +1,5 @@
-use crate::tiers::{
-    ClashChoice, EditHistory, Renamed, Renames, Tier, TierMark, TieredItem, items_in, mark_hidden,
-    same_name_ignoring_case, send_to_other_tier, tier_end,
-};
+use crate::format::is_blank;
+use crate::tiers::{EditableItem, EditionSteps, Tier, TierMark, TieredEdition, TieredItem};
 use crate::transform::{getfloat, to_double};
 
 pub mod all_tags_kind {
@@ -86,10 +84,6 @@ impl TieredItem for AllTagsSetting {
     fn set_item_name(&mut self, name: String) {
         self.name = name;
     }
-}
-
-fn is_blank(c: char) -> bool {
-    c == ' ' || ('\t'..='\r').contains(&c)
 }
 
 pub fn default_all_tags() -> Vec<AllTagsSetting> {
@@ -316,14 +310,6 @@ pub enum AllTagsNumber {
 pub const ALL_TAGS_NUMBER_LIMIT: f64 = 10000.0;
 pub const ALL_TAGS_MAX_DIGITS: i32 = 6;
 
-fn clamped_selection(selection: i32, size: usize) -> i32 {
-    if selection < 0 || selection >= size as i32 {
-        0
-    } else {
-        selection
-    }
-}
-
 fn is_all_blank(text: &str) -> bool {
     text.chars().all(is_blank)
 }
@@ -354,23 +340,30 @@ fn check_range(t: &AllTagsSetting, edited: AllTagsNumber) -> AllTagsCheck {
     AllTagsCheck::Ok
 }
 
-#[derive(Clone, Debug)]
-pub struct AllTagsEdition {
-    history: EditHistory<AllTagsSetting>,
-    empty: AllTagsSetting,
+fn usable_count(all: &[AllTagsSetting]) -> usize {
+    all.iter().filter(|t| !t.tag.is_empty()).count()
 }
 
-impl AllTagsEdition {
-    pub fn new(tags: Vec<AllTagsSetting>, selection: i32) -> Self {
-        let sel = clamped_selection(selection, tags.len());
-        Self {
-            history: EditHistory::new(tags, sel),
-            empty: AllTagsSetting::default(),
-        }
-    }
+impl EditableItem for AllTagsSetting {
+    const STEPS: EditionSteps = EditionSteps {
+        duplicate: AllTagsStep::DuplicateTag as i32,
+        delete: AllTagsStep::DeleteTag as i32,
+        restore_defaults: AllTagsStep::RestoreDefaults as i32,
+        undo_all: AllTagsStep::UndoAll as i32,
+        copy_to_tier: AllTagsStep::CopyToTier as i32,
+        move_to_tier: AllTagsStep::MoveToTier as i32,
+    };
 
+    fn may_remove(&self, all: &[Self]) -> bool {
+        self.tag.is_empty() || usable_count(all) > 1
+    }
+}
+
+pub type AllTagsEdition = TieredEdition<AllTagsSetting>;
+
+impl AllTagsEdition {
     pub fn tags(&self) -> &[AllTagsSetting] {
-        self.history.items()
+        self.items()
     }
 
     pub fn usable(&self) -> Vec<AllTagsSetting> {
@@ -381,67 +374,6 @@ impl AllTagsEdition {
             .collect()
     }
 
-    pub const fn selection(&self) -> i32 {
-        self.history.selection()
-    }
-
-    pub fn current(&self) -> &AllTagsSetting {
-        let i = self.selection();
-        if i >= 0 && (i as usize) < self.tags().len() {
-            &self.tags()[i as usize]
-        } else {
-            &self.empty
-        }
-    }
-
-    pub fn select(&mut self, index: i32) {
-        if index >= 0 && (index as usize) < self.tags().len() {
-            self.history.select(index);
-        }
-    }
-
-    pub fn read_only(&self) -> bool {
-        self.current().mark.hidden
-    }
-
-    fn change(
-        &mut self,
-        mut items: Vec<AllTagsSetting>,
-        selection: i32,
-        step: AllTagsStep,
-        merge_key: String,
-        renamed: Renames,
-    ) {
-        mark_hidden(&mut items, same_name_ignoring_case);
-        self.history
-            .change(items, selection, step as i32, merge_key, renamed);
-    }
-
-    fn taken_in_tier(&self, name: &str, tier: Tier, except: i32) -> bool {
-        self.tags().iter().enumerate().any(|(i, t)| {
-            i as i32 != except && t.mark.tier == tier && same_name_ignoring_case(&t.name, name)
-        })
-    }
-
-    fn edit(&mut self, tag: AllTagsSetting, step: AllTagsStep, merge_key: &str, renamed: Renames) {
-        let i = self.selection();
-        if i < 0
-            || (i as usize) >= self.tags().len()
-            || self.tags()[i as usize] == tag
-            || self.read_only()
-        {
-            return;
-        }
-        let mut items = self.tags().to_vec();
-        items[i as usize] = tag;
-        let key = if merge_key.is_empty() {
-            String::new()
-        } else {
-            format!("{merge_key}:{i}")
-        };
-        self.change(items, i, step, key, renamed);
-    }
-
     pub fn set_name(&mut self, name: &str, taken: Option<&mut String>) -> AllTagsCheck {
         if name.is_empty() || is_all_blank(name) {
             return AllTagsCheck::Empty;
@@ -449,29 +381,17 @@ impl AllTagsEdition {
         if name.contains([',', '\r', '\n']) {
             return AllTagsCheck::Separator;
         }
-        let cur_tier = self.current().mark.tier;
-        for (i, t) in self.tags().iter().enumerate() {
-            if i as i32 != self.selection()
-                && t.mark.tier == cur_tier
-                && same_name_ignoring_case(&t.name, name)
-            {
-                if let Some(out) = taken {
-                    *out = t.name.clone();
-                }
-                return if self.replaces_last_usable(i) {
-                    AllTagsCheck::TakenLastUsable
-                } else {
-                    AllTagsCheck::Taken
-                };
+        if let Some(other) = self.other_named(name) {
+            if let Some(out) = taken {
+                *out = self.tags()[other].name.clone();
             }
+            return if self.replaces_last_usable(other) {
+                AllTagsCheck::TakenLastUsable
+            } else {
+                AllTagsCheck::Taken
+            };
         }
-        let mut t = self.current().clone();
-        let renamed = vec![Renamed {
-            from: t.name.clone(),
-            to: name.to_owned(),
-        }];
-        t.name = name.to_owned();
-        self.edit(t, AllTagsStep::Rename, "name", renamed);
+        self.rename(name, AllTagsStep::Rename as i32);
         AllTagsCheck::Ok
     }
 
@@ -487,7 +407,7 @@ impl AllTagsEdition {
         }
         let mut t = self.current().clone();
         t.tag = trimmed.to_owned();
-        self.edit(t, AllTagsStep::EditTag, "tag", Vec::new());
+        self.edit(t, AllTagsStep::EditTag as i32, "tag", Vec::new());
         AllTagsCheck::Ok
     }
 
@@ -506,7 +426,7 @@ impl AllTagsEdition {
                 return AllTagsCheck::OutOfRange;
             }
             t.digits_after_dot = value as u8;
-            self.edit(t, AllTagsStep::EditDecimals, "digits", Vec::new());
+            self.edit(t, AllTagsStep::EditDecimals as i32, "digits", Vec::new());
             return AllTagsCheck::Ok;
         }
         if value.abs() > ALL_TAGS_NUMBER_LIMIT {
@@ -538,14 +458,14 @@ impl AllTagsEdition {
                     AllTagsNumber::Step => (AllTagsStep::EditStep, "step"),
                     _ => unreachable!(),
                 };
-                self.edit(t, step, key, Vec::new());
+                self.edit(t, step as i32, key, Vec::new());
                 AllTagsCheck::Ok
             }
             _ => {
                 let at = (field as i32 - AllTagsNumber::Value0 as i32) as usize;
                 t.values[at] = v;
                 let key = format!("value{at}");
-                self.edit(t, AllTagsStep::EditValue, &key, Vec::new());
+                self.edit(t, AllTagsStep::EditValue as i32, &key, Vec::new());
                 AllTagsCheck::Ok
             }
         }
@@ -557,7 +477,7 @@ impl AllTagsEdition {
         }
         let mut t = self.current().clone();
         t.num_of_values = count as u8;
-        self.edit(t, AllTagsStep::EditCount, "", Vec::new());
+        self.edit(t, AllTagsStep::EditCount as i32, "", Vec::new());
     }
 
     pub fn set_change_option(&mut self, option: i32) {
@@ -566,7 +486,7 @@ impl AllTagsEdition {
         }
         let mut t = self.current().clone();
         t.tag_mode = option;
-        self.edit(t, AllTagsStep::ChangeOption, "", Vec::new());
+        self.edit(t, AllTagsStep::ChangeOption as i32, "", Vec::new());
     }
 
     pub fn set_placing(&mut self, placing: i32) {
@@ -575,221 +495,33 @@ impl AllTagsEdition {
         }
         let mut t = self.current().clone();
         t.mode = placing as u8;
-        self.edit(t, AllTagsStep::ChangePlacing, "", Vec::new());
-    }
-
-    pub fn end_typing(&mut self) {
-        self.history.end_merge();
-    }
-
-    fn free_name(&self, base: &str, copy: bool, tier: Tier) -> String {
-        for n in 1.. {
-            let mut name = if copy {
-                format!("{base} copy")
-            } else {
-                base.to_owned()
-            };
-            if n > 1 {
-                name.push_str(&format!(" {n}"));
-            }
-            if !self.taken_in_tier(&name, tier, -1) {
-                return name;
-            }
-        }
-        unreachable!()
+        self.edit(t, AllTagsStep::ChangePlacing as i32, "", Vec::new());
     }
 
     pub fn add_tag(&mut self, tier: Tier) {
         let mut t = AllTagsSetting::named(self.free_name("New tag", false, tier));
         t.tag.clear();
         t.mark.tier = tier;
-        let mut items = self.tags().to_vec();
-        let at = tier_end(&items, tier);
-        items.insert(at, t);
-        self.change(
-            items,
-            at as i32,
-            AllTagsStep::NewTag,
-            String::new(),
-            Vec::new(),
-        );
-    }
-
-    pub fn send_to_other_tier(
-        &mut self,
-        move_item: bool,
-        clash: &ClashChoice,
-        new_name: &str,
-    ) -> bool {
-        let sel = self.selection();
-        if sel < 0 || (sel as usize) >= self.tags().len() {
-            return false;
-        }
-        let mut items = self.tags().to_vec();
-        let Some(at) = send_to_other_tier(
-            &mut items,
-            sel as usize,
-            clash,
-            new_name,
-            move_item,
-            same_name_ignoring_case,
-        ) else {
-            return false;
-        };
-        self.change(
-            items,
-            at as i32,
-            if move_item {
-                AllTagsStep::MoveToTier
-            } else {
-                AllTagsStep::CopyToTier
-            },
-            String::new(),
-            Vec::new(),
-        );
-        true
-    }
-
-    pub fn duplicate(&mut self) {
-        if self.tags().is_empty() {
-            return;
-        }
-        let mut t = self.current().clone();
-        t.name = self.free_name(&t.name, true, t.mark.tier);
-        t.mark.hidden = false;
-        let mut items = self.tags().to_vec();
-        let at = (self.selection() + 1) as usize;
-        items.insert(at, t);
-        self.change(
-            items,
-            at as i32,
-            AllTagsStep::DuplicateTag,
-            String::new(),
-            Vec::new(),
-        );
-    }
-
-    pub fn can_remove(&self) -> bool {
-        if self.tags().len() <= 1 {
-            return false;
-        }
-        self.current().tag.is_empty() || self.usable().len() > 1
-    }
-
-    pub fn remove(&mut self) -> bool {
-        if !self.can_remove() {
-            return false;
-        }
-        let mut items = self.tags().to_vec();
-        let at = self.selection() as usize;
-        items.remove(at);
-        let next = at.min(items.len() - 1) as i32;
-        self.change(
-            items,
-            next,
-            AllTagsStep::DeleteTag,
-            String::new(),
-            Vec::new(),
-        );
-        true
+        self.add(t, AllTagsStep::NewTag as i32);
     }
 
     fn replaces_last_usable(&self, other: usize) -> bool {
         !self.tags()[other].tag.is_empty()
             && self.current().tag.is_empty()
-            && self.usable().len() <= 1
+            && usable_count(self.tags()) <= 1
     }
 
     pub fn replace_named(&mut self, name: &str) {
-        let mut items = self.tags().to_vec();
-        let mut at = self.selection();
-        if at < 0 || (at as usize) >= items.len() || name.is_empty() || self.read_only() {
+        if self
+            .other_named(name)
+            .is_some_and(|other| self.replaces_last_usable(other))
+        {
             return;
         }
-        let cur_tier = items[at as usize].mark.tier;
-        for i in 0..items.len() {
-            if i as i32 != at
-                && items[i].mark.tier == cur_tier
-                && same_name_ignoring_case(&items[i].name, name)
-            {
-                if self.replaces_last_usable(i) {
-                    return;
-                }
-                items.remove(i);
-                if (i as i32) < at {
-                    at -= 1;
-                }
-                break;
-            }
-        }
-        let renamed = vec![Renamed {
-            from: items[at as usize].name.clone(),
-            to: name.to_owned(),
-        }];
-        items[at as usize].name = name.to_owned();
-        self.change(items, at, AllTagsStep::ReplaceTag, String::new(), renamed);
+        self.replace_other_named(name, AllTagsStep::ReplaceTag as i32);
     }
 
     pub fn restore_defaults(&mut self) {
-        let mut defaults = items_in(self.tags(), Tier::Project);
-        defaults.extend(default_all_tags());
-        mark_hidden(&mut defaults, same_name_ignoring_case);
-        if defaults == self.tags() {
-            return;
-        }
-        let name = self.current().name.clone();
-        let mut choice = if (self.selection() as usize) < defaults.len() && self.selection() >= 0 {
-            self.selection()
-        } else {
-            0
-        };
-        if defaults
-            .get(choice as usize)
-            .is_some_and(|t| t.name != name)
-        {
-            choice = defaults
-                .iter()
-                .position(|t| t.name == name)
-                .map_or(0, |p| p as i32);
-        }
-        self.history.change(
-            defaults,
-            choice,
-            AllTagsStep::RestoreDefaults as i32,
-            String::new(),
-            Vec::new(),
-        );
-    }
-
-    pub fn undo_all(&mut self) -> bool {
-        self.history.undo_all(AllTagsStep::UndoAll as i32)
-    }
-
-    pub fn can_undo(&self) -> bool {
-        self.history.can_undo()
-    }
-
-    pub fn can_redo(&self) -> bool {
-        self.history.can_redo()
-    }
-
-    pub fn undo_step(&self) -> i32 {
-        self.history.undo_step()
-    }
-
-    pub fn redo_step(&self) -> i32 {
-        self.history.redo_step()
-    }
-
-    pub fn undo(&mut self) -> bool {
-        self.history.undo()
-    }
-
-    pub fn redo(&mut self) -> bool {
-        self.history.redo()
-    }
-
-    pub fn renamed(&self) -> &[Renamed] {
-        self.history.renamed()
+        self.restore(default_all_tags());
     }
 }

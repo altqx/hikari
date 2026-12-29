@@ -1,4 +1,5 @@
-use crate::projection::{SpanKind, mapped_replace, project, raw_offset};
+use crate::projection::{SpanKind, project, raw_offset};
+use hikari_editor_core::mapped_replace;
 use hikari_subtitle::SubtitleFormat;
 use std::ops::Range;
 
@@ -123,7 +124,7 @@ pub fn replace(
         return None;
     }
     if is_projected(format) {
-        let replaced = mapped_replace(raw, start, end, replacement).ok()?;
+        let replaced = mapped_replace(raw, start, end, replacement, &[]).ok()?;
         let rep_u16: usize = replacement.chars().map(char::len_utf16).sum();
         let caret = raw_offset(&project(&replaced), start + rep_u16, false);
         return Some(Replaced {

@@ -98,63 +98,62 @@ fn font_from_settings(settings: &SettingsEntity, window: WindowId) -> (SharedStr
     (family, points)
 }
 
-/// Applies the theme, UI font, interface language, and live shell preferences stored in `settings`
-/// onto GPUI globals and active shell entities.
-pub fn apply_settings_to_app(
+fn apply_settings(
     settings: &Entity<SettingsEntity>,
     i18n: &Entity<I18nEntity>,
-    system_scheme: Option<ThemeType>,
+    changed: impl Fn(&str) -> bool,
     cx: &mut App,
 ) {
-    let (
-        theme_id,
-        resolved,
-        font_family,
-        font_size,
-        language,
-        icon_theme,
-        ai_off,
-        tab_max,
-        toasts_on,
-        hidden_status_items,
-    ) = {
-        let s = settings.read(cx);
-        let (id, resolved) = resolve_theme_from_settings(s, system_scheme, WindowId(0), cx);
-        let (family, points) = font_from_settings(s, WindowId(0));
-        let lang = s.text(ids::PROGRAM_LANGUAGE, WindowId(0));
-        let icon_theme = s.text(ids::APPEARANCE_ICON_THEME, WindowId(0));
-        let ai_off = s.boolean(ids::AI_OFF, WindowId(0));
-        let tab_max = s.integer(ids::PROGRAM_TAB_TEXT_MAX_CHARS, WindowId(0));
-        let toasts_on = s.boolean(ids::NOTICES_TOASTS, WindowId(0));
-        let hidden_status_items = s.list(ids::STATUS_BAR_HIDDEN_ITEMS, WindowId(0));
-        (
-            id,
-            resolved,
-            family,
-            points,
-            lang,
-            icon_theme,
-            ai_off,
-            tab_max,
-            toasts_on,
-            hidden_status_items,
-        )
-    };
+    let any_changed = |group: &[&str]| group.iter().any(|id| changed(id));
+    let window = WindowId(0);
 
-    set_active_theme(theme_id, resolved, cx);
-    apply_icon_theme_to_gpui(&icon_theme, cx);
-    apply_font_to_gpui(font_family, font_size, false, cx);
-    apply_ai_off_to_gpui(ai_off, cx);
-    apply_shell_preferences(settings, cx);
-    apply_tab_text_max_chars(tab_max, cx);
-    apply_toasts_enabled(toasts_on, cx);
-    apply_status_bar_hidden_items(&hidden_status_items, cx);
-
-    if i18n.read(cx).language() != language {
-        i18n.update(cx, |entity, cx| {
-            entity.set_language(&language, cx);
-        });
+    if any_changed(&THEME_IDS) {
+        apply_theme(settings, cx);
     }
+    if changed(ids::APPEARANCE_ICON_THEME) {
+        let icon_theme = settings.read(cx).text(ids::APPEARANCE_ICON_THEME, window);
+        apply_icon_theme_to_gpui(&icon_theme, cx);
+    }
+    if any_changed(&[ids::PROGRAM_FONT, ids::PROGRAM_FONT_SIZE]) {
+        let (family, points) = font_from_settings(settings.read(cx), window);
+        apply_font_to_gpui(family, points, cx);
+    }
+    if changed(ids::PROGRAM_LANGUAGE) {
+        let language = settings.read(cx).text(ids::PROGRAM_LANGUAGE, window);
+        if i18n.read(cx).language() != language {
+            i18n.update(cx, |entity, cx| {
+                entity.set_language(&language, cx);
+            });
+        }
+    }
+    if changed(ids::AI_OFF) {
+        let ai_off = settings.read(cx).boolean(ids::AI_OFF, window);
+        apply_ai_off_to_gpui(ai_off, cx);
+    }
+    if any_changed(&SHELL_PREFERENCE_IDS) {
+        apply_shell_preferences(settings, cx);
+    }
+    if changed(ids::PROGRAM_TAB_TEXT_MAX_CHARS) {
+        let max_chars = settings
+            .read(cx)
+            .integer(ids::PROGRAM_TAB_TEXT_MAX_CHARS, window);
+        apply_tab_text_max_chars(max_chars, cx);
+    }
+    if changed(ids::NOTICES_TOASTS) {
+        let enabled = settings.read(cx).boolean(ids::NOTICES_TOASTS, window);
+        apply_toasts_enabled(enabled, cx);
+    }
+    if changed(ids::STATUS_BAR_HIDDEN_ITEMS) {
+        let hidden = settings.read(cx).list(ids::STATUS_BAR_HIDDEN_ITEMS, window);
+        apply_status_bar_hidden_items(&hidden, cx);
+    }
+}
+
+fn apply_theme(settings: &Entity<SettingsEntity>, cx: &mut App) {
+    let scheme = cx.try_global::<SystemColorScheme>().and_then(|s| s.0);
+    let (theme_id, resolved) =
+        resolve_theme_from_settings(settings.read(cx), scheme, WindowId(0), cx);
+    set_active_theme(theme_id, resolved, cx);
 }
 
 fn apply_icon_theme_to_gpui(icon_theme: &str, cx: &mut App) {
@@ -215,15 +214,8 @@ fn apply_status_bar_hidden_items(hidden: &[String], cx: &mut App) {
     hide_status_items(items, cx);
 }
 
-fn apply_font_to_gpui(family: SharedString, points: f32, force_bump: bool, cx: &mut App) {
+fn apply_font_to_gpui(family: SharedString, points: f32, cx: &mut App) {
     let size_px = points_to_px(points);
-    let should_update = cx
-        .try_global::<FontUpdateState>()
-        .is_none_or(|state| force_bump || state.family != family || state.size_px != size_px);
-    if !should_update {
-        return;
-    }
-
     let next_gen = cx
         .try_global::<FontUpdateState>()
         .map_or(1, |state| state.generation + 1);
@@ -242,125 +234,40 @@ fn apply_font_to_gpui(family: SharedString, points: f32, force_bump: bool, cx: &
     cx.refresh_windows();
 }
 
-fn is_appearance_theme_id(id: &str) -> bool {
-    matches!(
-        id,
-        ids::APPEARANCE_THEME
-            | ids::APPEARANCE_FOLLOW_SYSTEM
-            | ids::APPEARANCE_LIGHT_THEME
-            | ids::APPEARANCE_DARK_THEME
-            | ids::APPEARANCE_HIGH_CONTRAST_LIGHT_THEME
-            | ids::APPEARANCE_HIGH_CONTRAST_DARK_THEME
-            | ids::APPEARANCE_ACCENTS
-            | ids::APPEARANCE_COLOURS
-    )
-}
+const THEME_IDS: [&str; 8] = [
+    ids::APPEARANCE_THEME,
+    ids::APPEARANCE_FOLLOW_SYSTEM,
+    ids::APPEARANCE_LIGHT_THEME,
+    ids::APPEARANCE_DARK_THEME,
+    ids::APPEARANCE_HIGH_CONTRAST_LIGHT_THEME,
+    ids::APPEARANCE_HIGH_CONTRAST_DARK_THEME,
+    ids::APPEARANCE_ACCENTS,
+    ids::APPEARANCE_COLOURS,
+];
 
-fn is_shell_preference_id(id: &str) -> bool {
-    matches!(
-        id,
-        ids::EDITOR_ALLOW_NUMPAD_HOTKEYS
-            | ids::APPEARANCE_TITLE_BAR
-            | ids::APPEARANCE_AI_SIDE_BAR
-            | ids::NOTICES_TOASTS
-    )
-}
-
-fn is_font_id(id: &str) -> bool {
-    id == ids::PROGRAM_FONT || id == ids::PROGRAM_FONT_SIZE
-}
-
-fn is_language_id(id: &str) -> bool {
-    id == ids::PROGRAM_LANGUAGE
-}
+const SHELL_PREFERENCE_IDS: [&str; 4] = [
+    ids::EDITOR_ALLOW_NUMPAD_HOTKEYS,
+    ids::APPEARANCE_TITLE_BAR,
+    ids::APPEARANCE_AI_SIDE_BAR,
+    ids::NOTICES_TOASTS,
+];
 
 /// Applies startup theme/font/language/shell preferences from [`SettingsHandle`] and subscribes to
 /// every future [`SettingsChanged`] event so changes take effect live across all windows (`#1698`).
 pub fn install_settings_live_sync(cx: &mut App) -> Subscription {
     let settings = cx.global::<SettingsHandle>().0.clone();
     let i18n = cx.global::<I18nHandle>().0.clone();
-    let system_scheme = cx.try_global::<SystemColorScheme>().and_then(|s| s.0);
 
-    apply_settings_to_app(&settings, &i18n, system_scheme, cx);
+    apply_settings(&settings, &i18n, |_| true, cx);
 
     let shown = settings.clone();
     let on_themes = cx.observe_global::<PluginColourThemes>(move |cx| {
-        let scheme = cx.try_global::<SystemColorScheme>().and_then(|s| s.0);
-        let (theme_id, resolved) =
-            resolve_theme_from_settings(shown.read(cx), scheme, WindowId(0), cx);
-        set_active_theme(theme_id, resolved, cx);
+        apply_theme(&shown, cx);
         cx.refresh_windows();
     });
     let on_settings = cx.subscribe(&settings, move |settings, event: &SettingsChanged, cx| {
-        let scheme = cx.try_global::<SystemColorScheme>().and_then(|s| s.0);
-        let appearance_changed = event.full_reload
-            || event
-                .changed_ids
-                .iter()
-                .any(|id| is_appearance_theme_id(id));
-        let icon_theme_changed =
-            event.full_reload || event.changed_ids.contains(&ids::APPEARANCE_ICON_THEME);
-        let font_changed = event.full_reload || event.changed_ids.iter().any(|id| is_font_id(id));
-        let language_changed =
-            event.full_reload || event.changed_ids.iter().any(|id| is_language_id(id));
-        let ai_off_changed = event.full_reload || event.changed_ids.contains(&ids::AI_OFF);
-        let shell_pref_changed = event.full_reload
-            || event
-                .changed_ids
-                .iter()
-                .any(|id| is_shell_preference_id(id));
-        let tab_max_changed =
-            event.full_reload || event.changed_ids.contains(&ids::PROGRAM_TAB_TEXT_MAX_CHARS);
-        let toasts_changed = event.full_reload || event.changed_ids.contains(&ids::NOTICES_TOASTS);
-        let status_bar_hidden_changed =
-            event.full_reload || event.changed_ids.contains(&ids::STATUS_BAR_HIDDEN_ITEMS);
-
-        if appearance_changed {
-            let (theme_id, resolved) =
-                resolve_theme_from_settings(settings.read(cx), scheme, WindowId(0), cx);
-            set_active_theme(theme_id, resolved, cx);
-        }
-        if icon_theme_changed {
-            let icon_theme = settings
-                .read(cx)
-                .text(ids::APPEARANCE_ICON_THEME, WindowId(0));
-            apply_icon_theme_to_gpui(&icon_theme, cx);
-        }
-        if font_changed {
-            let (family, points) = font_from_settings(settings.read(cx), WindowId(0));
-            apply_font_to_gpui(family, points, true, cx);
-        }
-        if language_changed {
-            let lang = settings.read(cx).text(ids::PROGRAM_LANGUAGE, WindowId(0));
-            if i18n.read(cx).language() != lang {
-                i18n.update(cx, |entity, cx| {
-                    entity.set_language(&lang, cx);
-                });
-            }
-        }
-        if ai_off_changed {
-            let ai_off = settings.read(cx).boolean(ids::AI_OFF, WindowId(0));
-            apply_ai_off_to_gpui(ai_off, cx);
-        }
-        if shell_pref_changed {
-            apply_shell_preferences(&settings, cx);
-        }
-        if tab_max_changed {
-            let raw = settings
-                .read(cx)
-                .integer(ids::PROGRAM_TAB_TEXT_MAX_CHARS, WindowId(0));
-            apply_tab_text_max_chars(raw, cx);
-        }
-        if toasts_changed {
-            let enabled = settings.read(cx).boolean(ids::NOTICES_TOASTS, WindowId(0));
-            apply_toasts_enabled(enabled, cx);
-        }
-        if status_bar_hidden_changed {
-            let hidden = settings
-                .read(cx)
-                .list(ids::STATUS_BAR_HIDDEN_ITEMS, WindowId(0));
-            apply_status_bar_hidden_items(&hidden, cx);
-        }
+        let changed = |id: &str| event.full_reload || event.changed_ids.contains(&id);
+        apply_settings(&settings, &i18n, changed, cx);
     });
     Subscription::join(on_settings, on_themes)
 }

@@ -9,6 +9,8 @@ use std::thread;
 use std::time::Duration;
 use wait_timeout::ChildExt;
 
+use hikari_tool_process::without_console;
+
 pub use hikari_seams::{
     AgentPipe, PipeConnection, ProcessHandle, ProcessStart, Sandbox, SandboxCoverage,
     SandboxLauncher, SandboxProfile, StartedProcess,
@@ -43,10 +45,8 @@ impl ProcessHandle for Unconfined {
         }
         #[cfg(windows)]
         {
-            use std::os::windows::process::CommandExt;
-            let _ = Command::new("taskkill")
+            let _ = without_console(&mut Command::new("taskkill"))
                 .args(["/F", "/T", "/PID", &self.child.id().to_string()])
-                .creation_flags(0x0800_0000)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
@@ -69,11 +69,7 @@ pub fn start_unconfined(start: &ProcessStart) -> io::Result<StartedProcess> {
     if let Some(dir) = &start.working_directory {
         cmd.current_dir(dir);
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
+    without_console(&mut cmd);
     let mut child = spawn_with_retry(&mut cmd)?;
     let missing = || io::Error::other("a standard stream wasn't piped");
     let stdin = child.stdin.take().ok_or_else(missing)?;

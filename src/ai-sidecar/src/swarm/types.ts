@@ -1,19 +1,21 @@
 import type { AgentModeId, SessionModel } from "../protocol";
 import type { Message, Usage } from "../providers/types";
 
-export type LineFieldName =
-    | "text"
-    | "translation"
-    | "style"
-    | "start"
-    | "end"
-    | "tags"
-    | "layer"
-    | "actor"
-    | "effect"
-    | "comment"
-    | "margins"
-    | "unconfirmed";
+export const kLineFields = [
+    "text",
+    "translation",
+    "style",
+    "start",
+    "end",
+    "tags",
+    "layer",
+    "actor",
+    "effect",
+    "comment",
+    "margins",
+    "unconfirmed",
+] as const;
+export type LineFieldName = typeof kLineFields[number];
 
 export type SwarmScope =
     | {
@@ -45,7 +47,8 @@ export type SwarmScope =
 
 export type SwarmRunState = "running" | "paused" | "done" | "stopped" | "failed";
 export type WorkerState = "waiting" | "working" | "paused" | "stopped" | "killed";
-export type SwarmTaskStatus = "pending" | "in_progress" | "done" | "blocked" | "failed";
+export const kTaskStatuses = ["pending", "in_progress", "done", "blocked", "failed"] as const;
+export type SwarmTaskStatus = typeof kTaskStatuses[number];
 export type QaArtifactKind = "screenshot" | "clip";
 export type QaStatus = "pending" | "approved" | "fix_requested";
 export type HonyaTermPolicy = "locked" | "preferred" | "forbidden" | "do_not_translate";

@@ -10,12 +10,11 @@ use hikari_shell::{
     WorkspaceHandle, command_window, line_selection,
 };
 use hikari_subtitle::{Line, LineId};
+use hikari_visual_tools::ToolNotice;
 use hikari_visual_tools::position_commands::{
     self, Axis, CycleTag, Edge, Geometry, Keep, RelativeTo, Size,
 };
-use hikari_visual_tools::script_resolution::script_resolution;
 use hikari_visual_tools::transform::{Context, line_style, text_size};
-use hikari_visual_tools::{ToolNotice, decode_styles};
 use serde_json::json;
 
 mod align_to_video;
@@ -119,20 +118,7 @@ fn run_positioned(
     commit_typed_text(shell, cx);
     let filter = ShownLines::now(shell, cx);
     let document = entity.read(cx).document().clone();
-    let resolution = script_resolution(&document);
-    let ctx = Context {
-        document: Some(&document),
-        styles: decode_styles(&document),
-        width: resolution.width,
-        height: resolution.height,
-        time_ms: 0,
-        timebase: Default::default(),
-        measure: measure.as_deref(),
-        ignore_filtered: false,
-        active: None,
-        editor_text: String::new(),
-        editor_is_translation: false,
-    };
+    let ctx = Context::of_document(&document, 0, measure.as_deref());
     let style = |line: &Line| line_style(&ctx, &line.style);
     let size = |line: &Line| {
         let style = line_style(&ctx, &line.style);
@@ -143,8 +129,8 @@ fn run_positioned(
         })
     };
     let geometry = Geometry {
-        width: resolution.width,
-        height: resolution.height,
+        width: ctx.width,
+        height: ctx.height,
         style: &style,
         size: &size,
     };

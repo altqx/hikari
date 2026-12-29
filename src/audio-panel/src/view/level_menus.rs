@@ -1,15 +1,11 @@
-use std::cell::Cell;
-use std::rc::Rc;
-use std::sync::Arc;
-
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, Context, Div, FontFeatures, FontWeight, IntoElement,
-    Pixels, ScrollDelta, ScrollEvent, SharedString, Subscription, WeakEntity, Window, accesskit,
-    div, prelude::*, px, relative,
+    AnyElement, App, ClickEvent, Context, Div, FontWeight, IntoElement, ScrollDelta, ScrollEvent,
+    SharedString, Subscription, WeakEntity, Window, accesskit, div, prelude::*, px, relative,
 };
 use hikari_audio_core::audio_scale_from_slider;
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::controls::Slider;
+use hikari_shell::status_bar::tabular_figures;
 use hikari_shell::{CommandError, CommandRegistry, MenuItem, SettingsHandle, update_context_menu};
 use hikari_theme::{TypeRole, UiFontStyled};
 use serde_json::{Value, json};
@@ -57,10 +53,6 @@ struct LevelMenuRow {
     row: Row,
     panel: WeakEntity<AudioPanelView>,
     _panel: Subscription,
-}
-
-pub(super) fn tabular_figures() -> FontFeatures {
-    FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)]))
 }
 
 pub(super) fn magnification_text_for(
@@ -363,13 +355,6 @@ impl Render for LevelMenuRow {
     }
 }
 
-pub(super) fn measured(face: impl IntoElement, bounds: Rc<Cell<Option<Bounds<Pixels>>>>) -> Div {
-    div()
-        .flex_shrink_0()
-        .on_children_prepainted(move |children, _, _| bounds.set(children.first().copied()))
-        .child(face)
-}
-
 /// Shows the new list of output devices in the audio panel's open output menu, if there is one.
 pub fn output_devices_changed(cx: &mut App) {
     let Some(panel) = active_audio_panel(cx) else {
@@ -562,14 +547,9 @@ impl AudioPanelView {
         cx: &mut Context<Self>,
     ) {
         self.pending_level_stores.retain(|(k, _)| *k != id);
-        self.level_store_task = None;
-        let pending = std::mem::take(&mut self.pending_level_stores);
+        self.flush_pending_level_stores(cx);
         if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
             settings.update(cx, |settings, cx| {
-                for (pending_id, pending_value) in pending {
-                    let _ =
-                        settings.set(pending_id, SettingValue::Int(i64::from(pending_value)), cx);
-                }
                 let _ = settings.set(id, value, cx);
             });
         }
@@ -596,7 +576,7 @@ impl AudioPanelView {
         }));
     }
 
-    pub(super) fn flush_pending_level_stores(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn flush_pending_level_stores(&mut self, cx: &mut App) {
         self.level_store_task = None;
         if self.pending_level_stores.is_empty() {
             return;

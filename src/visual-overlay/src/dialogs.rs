@@ -534,15 +534,6 @@ impl VisualToolGuideState {
     }
 }
 
-fn translate_row(cx: &App, ftl_id: &'static str, row: i32) -> String {
-    let Some(i18n) = cx.try_global::<hikari_shell::I18nHandle>() else {
-        return ftl_id.to_owned();
-    };
-    let mut args = hikari_i18n::FluentArgs::new();
-    args.set("arg1", i64::from(row));
-    i18n.0.read(cx).format(ftl_id, &args)
-}
-
 fn session_fonts(shell: WindowId, cx: &App) -> FontEnvironment {
     media_session_in(shell, cx)
         .map(|media| media.read(cx).font_environment().clone())
@@ -601,13 +592,16 @@ pub fn copy_power_pin_track(shell: WindowId, cx: &mut App) -> Result<String, Str
         measure,
         Some(&shown),
     );
-    let text = derived.map_err(|f| match f.problem {
-        PowerPinProblem::NoLines => translate(cx, "tracking-select-the-lines-to-copy").to_string(),
-        PowerPinProblem::Overlap => {
-            translate_row(cx, "tracking-line-overlaps-another-selected-line", f.row)
+    let text = derived.map_err(|f| {
+        let about_row = |id| tr(cx, id, None, &[("arg1", f.row.to_string())]);
+        match f.problem {
+            PowerPinProblem::NoLines => {
+                translate(cx, "tracking-select-the-lines-to-copy").to_string()
+            }
+            PowerPinProblem::Overlap => about_row("tracking-line-overlaps-another-selected-line"),
+            PowerPinProblem::Move => about_row("tracking-line-has-move-which-a"),
+            PowerPinProblem::Unmeasured => about_row("tracking-line-s-text-can-t"),
         }
-        PowerPinProblem::Move => translate_row(cx, "tracking-line-has-move-which-a", f.row),
-        PowerPinProblem::Unmeasured => translate_row(cx, "tracking-line-s-text-can-t", f.row),
     })?;
     let frames = parse_power_pin(&text).map_or(0, |pin| pin.frames.len());
     cx.write_to_clipboard(gpui::ClipboardItem::new_string(

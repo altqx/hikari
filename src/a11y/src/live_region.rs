@@ -154,3 +154,12 @@ impl AnnouncementHost {
 pub struct AnnouncementHostHandle(pub Entity<AnnouncementHost>);
 
 impl Global for AnnouncementHostHandle {}
+
+pub fn announce_polite(message: impl Into<SharedString>, cx: &mut App) {
+    if let Some(host) = cx
+        .try_global::<AnnouncementHostHandle>()
+        .map(|handle| handle.0.clone())
+    {
+        host.update(cx, |host, cx| host.announce_polite(message, cx));
+    }
+}

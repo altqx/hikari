@@ -8,7 +8,6 @@ use gpui::{
 };
 use hikari_api::folder_skills::{SkillOrigin, SkillReport, SkillTiers};
 use hikari_api::skill_check::{SkillProblem, check_skill};
-use hikari_i18n::FluentArgs;
 use hikari_settings::Tier;
 use hikari_shell::I18nHandle;
 use hikari_shell::controls::{
@@ -17,8 +16,8 @@ use hikari_shell::controls::{
 use hikari_theme::UiFont;
 
 use super::AiSettingsPageView;
-use super::parts::{BOX_RADIUS, indented, muted_text, row, section, tr_count};
-use crate::{tr_cx, tr_fmt_cx};
+use super::parts::{BOX_RADIUS, indented, muted_text, row, section, tr_args, tr_count};
+use crate::tr_cx;
 
 const GUIDE_URL: &str = "https://hikarisub.org/en/docs/ai/skills";
 const NAME_WIDTH: f32 = 150.0;
@@ -219,20 +218,22 @@ fn problem_text(report: &SkillReport, cx: &App) -> Option<SharedString> {
         SkillProblem::NoFrontmatter => "skills-skill-md-doesn-t-start",
         SkillProblem::NoDescription => "skills-skill-md-has-no-description",
         SkillProblem::NameMismatch => {
-            let mut args = FluentArgs::new();
-            args.set("arg1", report.check.named_as.clone());
-            args.set("arg2", report.folder.clone());
-            return Some(tr_fmt_cx(cx, "skills-skill-md-says-name-but", &args));
+            return Some(tr_args(
+                cx,
+                "skills-skill-md-says-name-but",
+                &[&report.check.named_as, &report.folder],
+            ));
         }
     };
     Some(tr_cx(cx, id))
 }
 
 fn first_files_text(report: &SkillReport, cx: &App) -> SharedString {
-    let mut args = FluentArgs::new();
-    args.set("arg1", report.files.to_string());
-    args.set("arg2", report.found.to_string());
-    tr_fmt_cx(cx, "options-only-the-first-of-its", &args)
+    tr_args(
+        cx,
+        "options-only-the-first-of-its",
+        &[&report.files.to_string(), &report.found.to_string()],
+    )
 }
 
 fn origin_name(group: Group, cx: &App) -> SharedString {

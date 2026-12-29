@@ -17,7 +17,6 @@ pub use fit::{
     VideoScrollSettings, compute_snapped_panel_size, compute_wheel_panel_size,
     install_video_resize_sink,
 };
-pub use hud::format_video_timecode;
 pub use snapshot::{
     SnapshotPicture, SnapshotPixels, UnsavedSnapshot, VideoSnapshot, VideoSnapshotMode,
 };

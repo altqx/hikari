@@ -1,8 +1,6 @@
 import type { RelayTarget } from "./protocol";
-import { errorDetail, kindOfStatus, ProviderError } from "./providers/errors";
-import type { Relay, RelayRequest, RelayResponse } from "./providers/relay";
-
-const kNoBody = new Set([101, 103, 204, 205, 304]);
+import { ProviderError } from "./providers/errors";
+import { sendChecked, type Relay, type RelayRequest } from "./providers/relay";
 
 export interface RelayedHttpResult {
     status: number;
@@ -15,20 +13,8 @@ export async function sendRelayRequest(
     request: RelayRequest,
     signal: AbortSignal,
 ): Promise<RelayedHttpResult> {
-    let response: RelayResponse;
-    try {
-        response = await relay.send(request, signal);
-    } catch (error) {
-        if (signal.aborted)
-            throw signal.reason ?? error;
-        throw error;
-    }
-    const headers = new Headers(response.headers);
-    const body = kNoBody.has(response.status) || request.method === "HEAD" ? null : response.body;
-    const text = body ? await new Response(body).text() : "";
-    if (response.status >= 300)
-        throw new ProviderError(kindOfStatus(response.status), errorDetail(text), response.status);
-    return { status: response.status, headers, text };
+    const response = await sendChecked(relay, request, signal);
+    return { status: response.status, headers: response.headers, text: await response.text() };
 }
 
 export interface MultipartFileUpload {

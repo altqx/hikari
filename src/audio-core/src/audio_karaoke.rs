@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+use hikari_settings::legacy_atoi;
+
 use crate::karaoke_split::{
     KaraokeCharClass, KaraokeSplitRules, from_u16, grapheme_end, karaoke_auto_split,
     karaoke_weight, to_u16,
@@ -80,7 +82,7 @@ fn number_u16(value: i32) -> Vec<u16> {
     to_u16(&value.to_string())
 }
 
-fn find_u16(haystack: &[u16], needle: u16, from: usize) -> Option<usize> {
+pub(crate) fn find_u16(haystack: &[u16], needle: u16, from: usize) -> Option<usize> {
     haystack
         .get(from..)?
         .iter()
@@ -177,27 +179,6 @@ pub fn legacy_text_extent(measure: Option<KaraokeMeasure<'_>>, text: &[u16]) -> 
         x += 4;
     }
     x
-}
-
-pub fn legacy_atoi(text: &[u16]) -> i32 {
-    let mut i = 0usize;
-    while i < text.len() && (text[i] == b' ' as u16 || (9..=13).contains(&text[i])) {
-        i += 1;
-    }
-    let mut negative = false;
-    if i < text.len() && (text[i] == b'+' as u16 || text[i] == b'-' as u16) {
-        negative = text[i] == b'-' as u16;
-        i += 1;
-    }
-    let mut value = 0i64;
-    while i < text.len() && (b'0' as u16..=b'9' as u16).contains(&text[i]) {
-        value = (value * 10 + i64::from(text[i] - b'0' as u16)).min(i64::from(i32::MAX) + 1);
-        i += 1;
-    }
-    if negative {
-        value = -value;
-    }
-    value.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
 
 #[derive(Debug, Clone, Default)]
@@ -536,7 +517,7 @@ impl AudioKaraoke {
                 }
                 if nch == b'}' as u16 || nch == b'\\' as u16 {
                     // MUST KILL: unsigned casts emulate 32-bit int wraparound
-                    let cs = legacy_atoi(&kres);
+                    let cs = legacy_atoi(&from_u16(&kres)) as i32;
                     stime = (stime as u32).wrapping_add((cs as u32).wrapping_mul(10)) as i32;
                     self.times.push(stime);
                     if let Some(p) = self.places.last_mut() {
@@ -1503,14 +1484,7 @@ mod tests {
     use super::*;
 
     use crate::karaoke_split::ascii_punct;
-
-    fn minute_view() -> AudioView {
-        let mut view = AudioView::new();
-        view.set_samples_percent(50, false, 0.5, 16);
-        view.set_source(48_000, 48_000 * 60);
-        view.resize(1000, 150, 22, 16);
-        view
-    }
+    use crate::view::minute_view;
 
     fn seven_pixels(text: &[u16]) -> i32 {
         (text.len() as i32) * 7
@@ -1830,7 +1804,7 @@ mod tests {
             observed.insert(name, ops);
         }
         assert_eq!(observed.len(), cases.len());
-        let view = minute_view();
+        let view = minute_view(16);
         let deps = departures();
         let mut compared = 0;
         let mut departed = 0;

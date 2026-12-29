@@ -1,18 +1,16 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::task::{Context as TaskContext, Poll, Waker};
 use std::time::Duration;
 
+use futures::channel::oneshot;
 use gpui::{
-    AnyElement, App, AppContext as _, BorrowAppContext as _, Context, Entity, FontFeatures,
-    FontWeight, Global, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
-    Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, BorrowAppContext as _, Context, Entity, FontWeight, Global,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use hikari_accounts::sync::{
     ConflictChoice, ConflictResolution, HistoryList, HistorySnapshot, KindSyncOutcome,
@@ -24,12 +22,14 @@ use hikari_settings::{SettingsFile, WindowId};
 use hikari_shell::controls::{
     Button, CheckBox, ControlColours, ScrollBar, Segment, SegmentedButtons, rgba,
 };
+use hikari_shell::status_bar::tabular_figures;
 use hikari_shell::{
     BarCommand, CommandRegistry, DialogContent, DialogWindowHandle, DialogWindowSpec, I18nHandle,
     InlineBarAction, InlineBarSeverity, InlineBarSpec, LocaleDirectionExt as _, Modality,
     PushButtonKind, SettingsHandle, active_theme, colour_to_rgba, open_dialog_window,
 };
 use hikari_theme::ThemeMetrics;
+use jiff::Timestamp;
 use serde_json::Value;
 
 use crate::{
@@ -49,77 +49,6 @@ const POLL_INTERVAL: Duration = Duration::from_secs(15 * 60);
 const CARD_PAD: f32 = 12.0;
 const GAP: f32 = 10.0;
 const MAX_HISTORY_PREVIEW_ENTRIES: usize = 50;
-
-fn tabular_figures() -> FontFeatures {
-    FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)]))
-}
-
-struct OneShotState<T> {
-    value: Option<T>,
-    waker: Option<Waker>,
-    closed: bool,
-}
-
-struct OneShotSender<T> {
-    state: Arc<Mutex<OneShotState<T>>>,
-}
-
-struct OneShotReceiver<T> {
-    state: Arc<Mutex<OneShotState<T>>>,
-}
-
-fn oneshot<T>() -> (OneShotSender<T>, OneShotReceiver<T>) {
-    let state = Arc::new(Mutex::new(OneShotState {
-        value: None,
-        waker: None,
-        closed: false,
-    }));
-    (
-        OneShotSender {
-            state: Arc::clone(&state),
-        },
-        OneShotReceiver { state },
-    )
-}
-
-impl<T> OneShotSender<T> {
-    fn send(self, value: T) {
-        let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        guard.value = Some(value);
-        guard.closed = true;
-        if let Some(waker) = guard.waker.take() {
-            waker.wake();
-        }
-    }
-}
-
-impl<T> Drop for OneShotSender<T> {
-    fn drop(&mut self) {
-        let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        if !guard.closed {
-            guard.closed = true;
-            if let Some(waker) = guard.waker.take() {
-                waker.wake();
-            }
-        }
-    }
-}
-
-impl<T> Future for OneShotReceiver<T> {
-    type Output = Option<T>;
-
-    fn poll(self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<Self::Output> {
-        let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(value) = guard.value.take() {
-            return Poll::Ready(Some(value));
-        }
-        if guard.closed {
-            return Poll::Ready(None);
-        }
-        guard.waker = Some(cx.waker().clone());
-        Poll::Pending
-    }
-}
 
 type EngineOp = Box<dyn FnOnce(&mut SyncEngine) + Send>;
 
@@ -182,11 +111,11 @@ impl EngineWorker {
         self: &Arc<Self>,
         op: impl FnOnce(&mut SyncEngine) -> T + Send + 'static,
         cx: &App,
-    ) -> OneShotReceiver<T> {
-        let (tx, rx) = oneshot();
+    ) -> oneshot::Receiver<T> {
+        let (tx, rx) = oneshot::channel();
         self.enqueue(
             move |engine| {
-                tx.send(op(engine));
+                let _ = tx.send(op(engine));
             },
             cx,
         );
@@ -420,8 +349,77 @@ impl SyncController {
         }
     }
 
-    fn current_generation(&self) -> u64 {
-        self.session_generation.load(Ordering::Acquire)
+    fn session_guard(&self) -> impl Fn() -> bool + Clone + Send + use<> {
+        let generation = self.session_generation.load(Ordering::Acquire);
+        let current = Arc::clone(&self.session_generation);
+        move || current.load(Ordering::Acquire) == generation
+    }
+
+    fn enqueue_guarded(
+        &self,
+        op: impl FnOnce(&mut SyncEngine) -> Result<(), AccountError> + Send + 'static,
+        cx: &App,
+    ) {
+        let in_session = self.session_guard();
+        self.worker.enqueue(
+            move |engine| {
+                if in_session() {
+                    let _ = op(engine);
+                }
+            },
+            cx,
+        );
+    }
+
+    fn run_engine<T: Send + 'static>(
+        &mut self,
+        op: impl FnOnce(&mut SyncEngine) -> Result<T, AccountError> + Send + 'static,
+        done: impl FnOnce(&mut Self, Result<T, AccountError>, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let in_session = self.session_guard();
+        let still_in_session = in_session.clone();
+        self.syncing = true;
+        self.last_error = None;
+        self.update_account_badge(cx);
+        notify_banners_changed(cx);
+        cx.notify();
+
+        let rx = self.worker.run(
+            move |engine| {
+                if !in_session() {
+                    return None;
+                }
+                let result = op(engine);
+                let snapshot = (engine.conflicts(), engine.state().last_synced_at);
+                Some((result, snapshot))
+            },
+            cx,
+        );
+
+        self._sync_task = Some(cx.spawn(async move |this, cx| {
+            let Ok(Some((result, (conflicts, last_synced_at)))) = rx.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                if !still_in_session() || !this.is_signed_in(cx) {
+                    return;
+                }
+                this.syncing = false;
+                this.conflicts = conflicts;
+                this.last_synced_at = last_synced_at;
+                this.update_account_badge_after(result.as_ref().err(), cx);
+                done(this, result, cx);
+                notify_banners_changed(cx);
+                cx.notify();
+            });
+        }));
+    }
+
+    fn report_error(&mut self, title_ftl: &str, err: &AccountError, cx: &mut App) {
+        let msg = err.to_string();
+        push_error_toast(title_ftl, &msg, cx);
+        self.last_error = Some(msg.into());
     }
 
     pub fn register_kind(&self, adapter: Arc<dyn SyncKind>, cx: &App) {
@@ -487,16 +485,7 @@ impl SyncController {
         self.preferences.enabled = enable;
         self.preferences.enabled_kinds = kinds.clone();
 
-        let generation = self.current_generation();
-        let gen_ref = Arc::clone(&self.session_generation);
-        self.worker.enqueue(
-            move |engine| {
-                if gen_ref.load(Ordering::Acquire) == generation {
-                    let _ = engine.complete_opt_in(enable, kinds);
-                }
-            },
-            cx,
-        );
+        self.enqueue_guarded(move |engine| engine.complete_opt_in(enable, kinds), cx);
         self.update_account_badge(cx);
         cx.notify();
         if enable {
@@ -509,16 +498,7 @@ impl SyncController {
         self.preferences.opt_in_completed = true;
         self.preferences.enabled = enabled;
 
-        let generation = self.current_generation();
-        let gen_ref = Arc::clone(&self.session_generation);
-        self.worker.enqueue(
-            move |engine| {
-                if gen_ref.load(Ordering::Acquire) == generation {
-                    let _ = engine.set_enabled(enabled);
-                }
-            },
-            cx,
-        );
+        self.enqueue_guarded(move |engine| engine.set_enabled(enabled), cx);
         self.update_account_badge(cx);
         cx.notify();
         if enabled {
@@ -536,16 +516,7 @@ impl SyncController {
             self.preferences.enabled_kinds.remove(&kind);
         }
 
-        let generation = self.current_generation();
-        let gen_ref = Arc::clone(&self.session_generation);
-        self.worker.enqueue(
-            move |engine| {
-                if gen_ref.load(Ordering::Acquire) == generation {
-                    let _ = engine.set_kind_enabled(kind, enabled);
-                }
-            },
-            cx,
-        );
+        self.enqueue_guarded(move |engine| engine.set_kind_enabled(kind, enabled), cx);
         cx.notify();
         if enabled && self.preferences.enabled {
             self.sync_now(cx);
@@ -556,56 +527,17 @@ impl SyncController {
         if self.syncing || !self.preferences.enabled || !self.is_signed_in(cx) {
             return;
         }
-        let generation = self.current_generation();
-        let gen_ref = Arc::clone(&self.session_generation);
-        self.syncing = true;
-        self.last_error = None;
-        self.update_account_badge(cx);
-        notify_banners_changed(cx);
-        cx.notify();
-
-        let rx = self.worker.run(
-            move |engine| {
-                if gen_ref.load(Ordering::Acquire) != generation {
-                    return None;
+        self.run_engine(
+            SyncEngine::sync_now,
+            |this, result, cx| {
+                if let Err(err) = result
+                    && connection_failure_status(&err).is_none()
+                {
+                    this.report_error("accounts-sync-failed", &err, cx);
                 }
-                let result = engine.sync_now();
-                let snapshot = (engine.conflicts(), engine.state().last_synced_at);
-                Some((result, snapshot))
             },
             cx,
         );
-
-        self._sync_task = Some(cx.spawn(async move |this, cx| {
-            let Some(Some((result, (conflicts, last_synced_at)))) = rx.await else {
-                return;
-            };
-            let _ = this.update(cx, |this, cx| {
-                if this.current_generation() != generation || !this.is_signed_in(cx) {
-                    return;
-                }
-                this.syncing = false;
-                this.conflicts = conflicts;
-                this.last_synced_at = last_synced_at;
-                match result {
-                    Ok(_) => {
-                        this.last_error = None;
-                        this.update_account_badge(cx);
-                    }
-                    Err(err) if connection_failure_status(&err).is_some() => {
-                        this.update_account_badge_after(Some(&err), cx);
-                    }
-                    Err(err) => {
-                        let msg = err.to_string();
-                        this.last_error = Some(msg.clone().into());
-                        this.update_account_badge(cx);
-                        push_error_toast("accounts-sync-failed", &msg, cx);
-                    }
-                }
-                notify_banners_changed(cx);
-                cx.notify();
-            });
-        }));
     }
 
     pub fn resolve_conflict(
@@ -617,56 +549,15 @@ impl SyncController {
         if self.syncing || !self.is_signed_in(cx) {
             return;
         }
-        let generation = self.current_generation();
-        let gen_ref = Arc::clone(&self.session_generation);
-        self.syncing = true;
-        self.last_error = None;
-        self.update_account_badge(cx);
-        notify_banners_changed(cx);
-        cx.notify();
-
-        let rx = self.worker.run(
-            move |engine| {
-                if gen_ref.load(Ordering::Acquire) != generation {
-                    return None;
-                }
-                let result = engine.resolve_conflict(kind, resolution);
-                let snapshot = (engine.conflicts(), engine.state().last_synced_at);
-                Some((result, snapshot))
+        self.run_engine(
+            move |engine| engine.resolve_conflict(kind, resolution),
+            |this, result, cx| match result {
+                Ok(KindSyncOutcome::Conflict { .. } | KindSyncOutcome::Deferred412) => {}
+                Ok(_) => push_info_toast("accounts-conflict-resolved", String::new(), cx),
+                Err(err) => this.report_error("accounts-conflict-resolve-failed", &err, cx),
             },
             cx,
         );
-
-        self._sync_task = Some(cx.spawn(async move |this, cx| {
-            let Some(Some((result, (conflicts, last_synced_at)))) = rx.await else {
-                return;
-            };
-            let _ = this.update(cx, |this, cx| {
-                if this.current_generation() != generation || !this.is_signed_in(cx) {
-                    return;
-                }
-                this.syncing = false;
-                this.conflicts = conflicts;
-                this.last_synced_at = last_synced_at;
-                this.update_account_badge_after(result.as_ref().err(), cx);
-                match result {
-                    Ok(KindSyncOutcome::Conflict { .. } | KindSyncOutcome::Deferred412) => {
-                        this.last_error = None;
-                    }
-                    Ok(_) => {
-                        this.last_error = None;
-                        push_info_toast("accounts-conflict-resolved", String::new(), cx);
-                    }
-                    Err(err) => {
-                        let msg = err.to_string();
-                        this.last_error = Some(msg.clone().into());
-                        push_error_toast("accounts-conflict-resolve-failed", &msg, cx);
-                    }
-                }
-                notify_banners_changed(cx);
-                cx.notify();
-            });
-        }));
     }
 
     pub fn resolve_all_conflicts(&mut self, keep_local: bool, cx: &mut Context<Self>) {
@@ -677,121 +568,46 @@ impl SyncController {
         if kinds.is_empty() {
             return;
         }
-        let generation = self.current_generation();
-        let gen_ref = Arc::clone(&self.session_generation);
-        self.syncing = true;
-        self.last_error = None;
-        self.update_account_badge(cx);
-        notify_banners_changed(cx);
-        cx.notify();
-
-        let rx = self.worker.run(
+        let in_session = self.session_guard();
+        self.run_engine(
             move |engine| {
-                if gen_ref.load(Ordering::Acquire) != generation {
-                    return None;
-                }
-                let mut first_err = None;
+                let mut outcome = Ok(());
                 for kind in kinds {
-                    if gen_ref.load(Ordering::Acquire) != generation {
-                        return None;
+                    if !in_session() {
+                        break;
                     }
                     let res = if keep_local {
                         ConflictResolution::KeepLocal
                     } else {
                         ConflictResolution::KeepRemote
                     };
-                    if let Err(err) = engine.resolve_conflict(kind, res)
-                        && first_err.is_none()
-                    {
-                        first_err = Some(err);
-                    }
+                    outcome = outcome.and(engine.resolve_conflict(kind, res).map(|_| ()));
                 }
-                let snapshot = (engine.conflicts(), engine.state().last_synced_at);
-                Some((first_err, snapshot))
+                outcome
+            },
+            |this, result, cx| match result {
+                Ok(()) if this.conflicts.is_empty() => {
+                    push_info_toast("accounts-conflict-resolved", String::new(), cx);
+                }
+                Ok(()) => {}
+                Err(err) => this.report_error("accounts-conflict-resolve-failed", &err, cx),
             },
             cx,
         );
-
-        self._sync_task = Some(cx.spawn(async move |this, cx| {
-            let Some(Some((err, (conflicts, last_synced_at)))) = rx.await else {
-                return;
-            };
-            let _ = this.update(cx, |this, cx| {
-                if this.current_generation() != generation || !this.is_signed_in(cx) {
-                    return;
-                }
-                this.syncing = false;
-                let all_resolved = err.is_none() && conflicts.is_empty();
-                this.conflicts = conflicts;
-                this.last_synced_at = last_synced_at;
-                this.update_account_badge_after(err.as_ref(), cx);
-                if let Some(err) = err {
-                    let msg = err.to_string();
-                    this.last_error = Some(msg.clone().into());
-                    push_error_toast("accounts-conflict-resolve-failed", &msg, cx);
-                } else {
-                    this.last_error = None;
-                    if all_resolved {
-                        push_info_toast("accounts-conflict-resolved", String::new(), cx);
-                    }
-                }
-                notify_banners_changed(cx);
-                cx.notify();
-            });
-        }));
     }
 
     pub fn reset_sync(&mut self, cx: &mut Context<Self>) {
         if self.syncing || !self.is_signed_in(cx) {
             return;
         }
-        let generation = self.current_generation();
-        let gen_ref = Arc::clone(&self.session_generation);
-        self.syncing = true;
-        self.last_error = None;
-        self.update_account_badge(cx);
-        notify_banners_changed(cx);
-        cx.notify();
-
-        let rx = self.worker.run(
-            move |engine| {
-                if gen_ref.load(Ordering::Acquire) != generation {
-                    return None;
-                }
-                let result = engine.reset_sync(None);
-                let snapshot = (engine.conflicts(), engine.state().last_synced_at);
-                Some((result, snapshot))
+        self.run_engine(
+            |engine| engine.reset_sync(None),
+            |this, result, cx| match result {
+                Ok(_) => push_info_toast("accounts-sync-reset-done", String::new(), cx),
+                Err(err) => this.report_error("accounts-sync-reset-failed", &err, cx),
             },
             cx,
         );
-
-        self._sync_task = Some(cx.spawn(async move |this, cx| {
-            let Some(Some((result, (conflicts, last_synced_at)))) = rx.await else {
-                return;
-            };
-            let _ = this.update(cx, |this, cx| {
-                if this.current_generation() != generation || !this.is_signed_in(cx) {
-                    return;
-                }
-                this.syncing = false;
-                this.conflicts = conflicts;
-                this.last_synced_at = last_synced_at;
-                this.update_account_badge_after(result.as_ref().err(), cx);
-                match result {
-                    Ok(_) => {
-                        this.last_error = None;
-                        push_info_toast("accounts-sync-reset-done", String::new(), cx);
-                    }
-                    Err(err) => {
-                        let msg = err.to_string();
-                        this.last_error = Some(msg.clone().into());
-                        push_error_toast("accounts-sync-reset-failed", &msg, cx);
-                    }
-                }
-                notify_banners_changed(cx);
-                cx.notify();
-            });
-        }));
     }
 
     pub fn list_history(
@@ -834,49 +650,14 @@ impl SyncController {
                 message: tr(cx, "accounts-status-syncing").to_string(),
             }));
         }
-        let generation = self.current_generation();
-        let gen_ref = Arc::clone(&self.session_generation);
-        self.syncing = true;
-        self.last_error = None;
-        self.update_account_badge(cx);
-        notify_banners_changed(cx);
-        cx.notify();
-
-        let rx = self.worker.run(
-            move |engine| {
-                if gen_ref.load(Ordering::Acquire) != generation {
-                    return None;
-                }
-                let result = engine.restore_history_version(kind, &version_id);
-                let snapshot = (engine.conflicts(), engine.state().last_synced_at);
-                Some((result, snapshot))
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.run_engine(
+            move |engine| engine.restore_history_version(kind, &version_id),
+            move |_, result, _| {
+                let _ = reply_tx.send(result);
             },
             cx,
         );
-        let (reply_tx, reply_rx) = oneshot();
-
-        self._sync_task = Some(cx.spawn(async move |this, cx| {
-            let Some(Some((result, (conflicts, last_synced_at)))) = rx.await else {
-                reply_tx.send(Err(AccountError::Unauthorized));
-                return;
-            };
-            let outcome = match this.update(cx, |this, cx| {
-                if this.current_generation() != generation || !this.is_signed_in(cx) {
-                    return Err(AccountError::Unauthorized);
-                }
-                this.syncing = false;
-                this.conflicts = conflicts;
-                this.last_synced_at = last_synced_at;
-                this.update_account_badge_after(result.as_ref().err(), cx);
-                notify_banners_changed(cx);
-                cx.notify();
-                result
-            }) {
-                Ok(res) => res,
-                Err(_) => Err(AccountError::Unauthorized),
-            };
-            reply_tx.send(outcome);
-        }));
 
         cx.spawn(async move |_, _| reply_rx.await.unwrap_or(Err(AccountError::Unauthorized)))
     }
@@ -2075,21 +1856,12 @@ const fn kind_short_ftl(kind: SyncKindId) -> &'static str {
 }
 
 fn format_unix_timestamp(secs: u64) -> String {
-    let days = (secs / 86_400) as i64;
-    let sod = secs % 86_400;
-    let hour = sod / 3600;
-    let minute = (sod % 3600) / 60;
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = if month <= 2 { y + 1 } else { y };
-    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02} UTC")
+    i64::try_from(secs)
+        .ok()
+        .and_then(|secs| Timestamp::from_second(secs).ok())
+        .unwrap_or(Timestamp::MAX)
+        .strftime("%Y-%m-%d %H:%M UTC")
+        .to_string()
 }
 
 fn format_entry_preview(entry: Option<&SyncEntry>, deleted_label: &str) -> String {

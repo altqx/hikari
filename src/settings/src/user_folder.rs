@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs::{self, File};
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
@@ -585,7 +585,7 @@ struct SeedRecord {
 const MAX_SEED_RECORD_BYTES: u64 = 1024 * 1024;
 const MAX_MOVE_DEPTH: usize = 64;
 
-fn is_safe_relative_path(rel: &str) -> bool {
+pub fn is_safe_relative_path(rel: &str) -> bool {
     if rel.is_empty() || rel.contains('\\') || rel.contains('\0') {
         return false;
     }
@@ -667,11 +667,11 @@ fn join_rel(base: &Path, rel: &str) -> PathBuf {
     out
 }
 
-fn sha256_hex_bytes(bytes: &[u8]) -> String {
+pub fn sha256_hex_bytes(bytes: &[u8]) -> String {
     hex_lower(&Sha256::digest(bytes))
 }
 
-fn sha256_hex_file(path: &Path) -> Option<String> {
+pub fn sha256_hex_file(path: &Path) -> Option<String> {
     let mut file = File::open(path).ok()?;
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 65536];
@@ -686,32 +686,14 @@ fn sha256_hex_file(path: &Path) -> Option<String> {
 }
 
 fn hex_lower(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        out.push(HEX[(b >> 4) as usize] as char);
-        out.push(HEX[(b & 0x0f) as usize] as char);
-    }
-    out
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn copy_unsynced(source: &Path, target: &Path) -> bool {
     let (Ok(mut input), Ok(mut output)) = (File::open(source), File::create(target)) else {
         return false;
     };
-    let mut buf = [0u8; 65536];
-    loop {
-        match input.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => {
-                if output.write_all(&buf[..n]).is_err() {
-                    return false;
-                }
-            }
-            Err(_) => return false,
-        }
-    }
-    output.flush().is_ok()
+    io::copy(&mut input, &mut output).is_ok()
 }
 
 fn copy_over(source: &Path, target: &Path) -> bool {
@@ -720,9 +702,7 @@ fn copy_over(source: &Path, target: &Path) -> bool {
     {
         return false;
     }
-    let mut part = target.as_os_str().to_os_string();
-    part.push(".hikari-part");
-    let part_path = PathBuf::from(part);
+    let part_path = with_suffix(target, ".hikari-part");
     let _ = fs::remove_file(&part_path);
     if !copy_unsynced(source, &part_path) {
         let _ = fs::remove_file(&part_path);
@@ -997,7 +977,7 @@ impl Mover {
     }
 }
 
-fn remove_empty_dirs(folder: &Path) {
+pub fn remove_empty_dirs(folder: &Path) {
     remove_empty_dirs_depth(folder, 0);
 }
 

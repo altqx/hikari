@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::style_values::{StyleValues, style_tag_value};
+use hikari_subtitle::{StyleValues, style_tag_value};
+
 use crate::text_projection::{display_offset, project, raw_offset, to_utf8, to_utf16};
 
 /// Normalized override property -> value map (`"i"` -> `"1"`, `"1c"` -> `"0000FF"`).
@@ -672,13 +673,13 @@ fn defaults_for(style: Option<&StyleValues>) -> TagState {
         ("s", Kind::Flag, &["s"]),
     ];
     for &(tag, kind, components) in fields {
-        let Some(value) = style_tag_value(style, tag) else {
+        let Some(value) = style_tag_value(style, tag.as_bytes()) else {
             continue;
         };
         if value.is_empty() {
             continue;
         }
-        let norm = normalised(kind, &to_utf16(&value));
+        let norm = normalised(kind, &to_utf16(&String::from_utf8_lossy(&value)));
         for &comp in components {
             d.insert(to_utf16(comp), norm.clone());
         }
@@ -686,7 +687,10 @@ fn defaults_for(style: Option<&StyleValues>) -> TagState {
     if !style.encoding.is_empty() {
         d.insert(
             to_utf16("fe"),
-            normalised(Kind::Integer, &to_utf16(&style.encoding)),
+            normalised(
+                Kind::Integer,
+                &to_utf16(&String::from_utf8_lossy(&style.encoding)),
+            ),
         );
     }
     d
@@ -1330,7 +1334,11 @@ pub fn read_original_tags(
                         return too_much();
                     }
                     let u8_name = to_utf8(&name);
-                    if let Some(found) = styles.iter().rev().find(|s| s.name == u8_name) {
+                    if let Some(found) = styles
+                        .iter()
+                        .rev()
+                        .find(|s| String::from_utf8_lossy(&s.name) == u8_name)
+                    {
                         let defs = defaults_for(Some(found));
                         let cost = units_of(&defs);
                         out.named.insert(name.clone(), defs);

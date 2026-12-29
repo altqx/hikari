@@ -33,7 +33,7 @@ use hikari_video::playback::VideoSession;
 use hikari_video::properties::MatrixInput;
 use hikari_video::seek::SeekThrottle;
 use hikari_video::selection::LIBASS_PROVIDER;
-use hikari_video::subtitle_render::SubtitleRendererPort;
+use hikari_video::subtitle_render::{SubtitleRendererPort, dirty_rect_unite};
 use hikari_video::timing::LegacyTimebase;
 use hikari_video::view_model::{
     SnapshotImage, next_snapshot_path, snapshot_image, subtitles_image,
@@ -493,6 +493,17 @@ impl SeamSubtitlePort {
             milliseconds,
             ..RenderCost::default()
         };
+        let empty_frame = |generation| OverlayFrame {
+            width,
+            height,
+            stride,
+            whole_width: width,
+            whole_height: height,
+            empty: true,
+            generation,
+            cost: uncounted,
+            ..OverlayFrame::default()
+        };
 
         match status {
             SubtitleRenderStatus::Empty { .. } => {
@@ -502,21 +513,7 @@ impl SeamSubtitlePort {
                 pool.last_drawn_bounds = None;
                 drop(pool);
                 self.generation = next_generation(&self.newest_overlay);
-                Ok(OverlayFrame {
-                    width,
-                    height,
-                    stride,
-                    pixels: OverlayPixels::default(),
-                    x: 0,
-                    y: 0,
-                    whole_width: width,
-                    whole_height: height,
-                    changed: Vec::new(),
-                    bounds: None,
-                    empty: true,
-                    generation: self.generation,
-                    cost: uncounted,
-                })
+                Ok(empty_frame(self.generation))
             }
             SubtitleRenderStatus::Unchanged => {
                 let mut pool = self.pool.lock().unwrap_or_else(|e| e.into_inner());
@@ -526,21 +523,7 @@ impl SeamSubtitlePort {
                     same.cost.milliseconds = milliseconds;
                     Ok(same)
                 } else {
-                    Ok(OverlayFrame {
-                        width,
-                        height,
-                        stride,
-                        pixels: OverlayPixels::default(),
-                        x: 0,
-                        y: 0,
-                        whole_width: width,
-                        whole_height: height,
-                        changed: Vec::new(),
-                        bounds: None,
-                        empty: true,
-                        generation: self.generation,
-                        cost: uncounted,
-                    })
+                    Ok(empty_frame(self.generation))
                 }
             }
             SubtitleRenderStatus::Rendered {
@@ -654,27 +637,6 @@ fn counted_cost(milliseconds: f64, counts: SubtitleRenderCost) -> RenderCost {
         area: i64::try_from(counts.area).unwrap_or(i64::MAX),
         blurred: count(counts.blurred),
         vector_clips: count(counts.vector_clips),
-    }
-}
-
-fn dirty_rect_unite(a: SubtitleDirtyRect, b: SubtitleDirtyRect) -> SubtitleDirtyRect {
-    if a.width == 0 || a.height == 0 {
-        return b;
-    }
-    if b.width == 0 || b.height == 0 {
-        return a;
-    }
-    let x0 = a.x.min(b.x);
-    let y0 = a.y.min(b.y);
-    let x1 = a.x.saturating_add(a.width).max(b.x.saturating_add(b.width));
-    let y1 =
-        a.y.saturating_add(a.height)
-            .max(b.y.saturating_add(b.height));
-    SubtitleDirtyRect {
-        x: x0,
-        y: y0,
-        width: x1.saturating_sub(x0),
-        height: y1.saturating_sub(y0),
     }
 }
 
@@ -1558,10 +1520,6 @@ impl LiveVideoFrameSource {
         Arc::clone(&lock(&self.subtitle_factory))
     }
 
-    pub fn active_subtitle_provider_name(&self) -> String {
-        lock(&self.subtitle_providers).active.clone()
-    }
-
     pub fn add_subtitle_provider(&self, name: &str, factory: Arc<dyn SubtitleRendererFactory>) {
         let mut providers = lock(&self.subtitle_providers);
         providers.external.retain(|(n, _)| n != name);
@@ -2314,33 +2272,18 @@ mod tests {
                 }
                 FrameStorage::Lent(Arc::from(memory))
             } else {
-                let mut y = pool.take((w * h) as usize);
-                y.fill(fill);
-                let mut u = pool.take(((w / 2) * (h / 2)) as usize);
-                u.fill(128);
-                let mut v = pool.take(((w / 2) * (h / 2)) as usize);
-                v.fill(128);
+                let planes = [(w, h, fill), (w / 2, h / 2, 128), (w / 2, h / 2, 128)];
                 FrameStorage::Cpu(CpuPlanes {
-                    planes: [
+                    planes: planes.map(|(width, height, fill)| {
+                        let mut bytes = pool.take((width * height) as usize);
+                        bytes.fill(fill);
                         Some(PlaneBuffer {
-                            bytes: Arc::new(y),
-                            stride: w as usize,
-                            width: w,
-                            height: h,
-                        }),
-                        Some(PlaneBuffer {
-                            bytes: Arc::new(u),
-                            stride: (w / 2) as usize,
-                            width: w / 2,
-                            height: h / 2,
-                        }),
-                        Some(PlaneBuffer {
-                            bytes: Arc::new(v),
-                            stride: (w / 2) as usize,
-                            width: w / 2,
-                            height: h / 2,
-                        }),
-                    ],
+                            bytes: Arc::new(bytes),
+                            stride: width as usize,
+                            width,
+                            height,
+                        })
+                    }),
                 })
             };
             Ok(VideoFrame {
@@ -2533,6 +2476,15 @@ mod tests {
         }
     }
 
+    fn fake_source() -> LiveVideoFrameSource {
+        LiveVideoFrameSource::new(
+            Arc::new(UnusedDecoderFactory),
+            Arc::new(FakeSubtitleFactory {
+                renders: Arc::default(),
+            }),
+        )
+    }
+
     #[test]
     fn live_source_bridges_planar_video_subtitles_matrix_and_empty_skip() {
         let renders = Arc::new(AtomicUsize::new(0));
@@ -2655,12 +2607,7 @@ mod tests {
 
     #[test]
     fn typing_during_playback_draws_new_subtitles_without_decoding_frames_again() {
-        let source = LiveVideoFrameSource::new(
-            Arc::new(UnusedDecoderFactory),
-            Arc::new(FakeSubtitleFactory {
-                renders: Arc::default(),
-            }),
-        );
+        let source = fake_source();
         let t0 = Instant::now();
         let decoder = FakeDecoder::new(20);
         let decoded = Arc::clone(&decoder.decoded);
@@ -2714,12 +2661,7 @@ mod tests {
 
     #[test]
     fn the_sound_joins_a_playing_video_after_a_lost_device_a_jump_and_for_newly_opened_audio() {
-        let source = LiveVideoFrameSource::new(
-            Arc::new(UnusedDecoderFactory),
-            Arc::new(FakeSubtitleFactory {
-                renders: Arc::default(),
-            }),
-        );
+        let source = fake_source();
         let sound = Arc::new(FakeSound::default());
         let shown = Arc::new(Mutex::new(Some(Arc::new(DisplayAudio::new(
             1_000, 4_000, None,
@@ -2760,12 +2702,7 @@ mod tests {
 
     #[test]
     fn bounded_span_audio_stops_at_end_ms_and_small_drift_slews_smoothly() {
-        let source = LiveVideoFrameSource::new(
-            Arc::new(UnusedDecoderFactory),
-            Arc::new(FakeSubtitleFactory {
-                renders: Arc::default(),
-            }),
-        );
+        let source = fake_source();
         let sound = Arc::new(FakeSound::default());
         let shown = Arc::new(Mutex::new(Some(Arc::new(DisplayAudio::new(
             48_000,
@@ -2813,12 +2750,7 @@ mod tests {
 
     #[test]
     fn playback_names_the_frame_it_cannot_decode_until_play_is_pressed_again() {
-        let source = LiveVideoFrameSource::new(
-            Arc::new(UnusedDecoderFactory),
-            Arc::new(FakeSubtitleFactory {
-                renders: Arc::default(),
-            }),
-        );
+        let source = fake_source();
         let t0 = Instant::now();
         let mut decoder = FakeDecoder::new(20);
         decoder.bad_frame = Some(5);
@@ -2847,12 +2779,7 @@ mod tests {
 
     #[test]
     fn playback_stays_ended_at_the_last_frame_until_a_seek() {
-        let source = LiveVideoFrameSource::new(
-            Arc::new(UnusedDecoderFactory),
-            Arc::new(FakeSubtitleFactory {
-                renders: Arc::default(),
-            }),
-        );
+        let source = fake_source();
         let t0 = Instant::now();
         source
             .open_decoder(Box::new(FakeDecoder::new(20)), "short.mkv", t0)
@@ -2874,12 +2801,7 @@ mod tests {
 
     #[test]
     fn snapshots_keep_the_colours_of_the_video_and_of_the_subtitles() {
-        let source = LiveVideoFrameSource::new(
-            Arc::new(UnusedDecoderFactory),
-            Arc::new(FakeSubtitleFactory {
-                renders: Arc::default(),
-            }),
-        );
+        let source = fake_source();
         let video = DummyVideoDecoder::from_spec("?dummy:25.000000:50:320:240:47:163:254:")
             .expect("dummy video");
         source
@@ -2908,11 +2830,7 @@ mod tests {
 
     #[test]
     fn live_source_throttles_seeks_and_stop_goes_back_to_the_first_frame() {
-        let renders = Arc::new(AtomicUsize::new(0));
-        let source = LiveVideoFrameSource::new(
-            Arc::new(UnusedDecoderFactory),
-            Arc::new(FakeSubtitleFactory { renders }),
-        );
+        let source = fake_source();
         let t0 = Instant::now();
         source
             .open_decoder(Box::new(FakeDecoder::new(20)), "seek.mkv", t0)
@@ -2961,11 +2879,7 @@ mod tests {
         assert!(snap.p50_ms.is_finite() && snap.p95_ms.is_finite() && snap.p99_ms.is_finite());
         assert!(snap.p50_ms <= snap.p95_ms && snap.p95_ms <= snap.p99_ms);
 
-        let renders = Arc::new(AtomicUsize::new(0));
-        let source = LiveVideoFrameSource::new(
-            Arc::new(UnusedDecoderFactory),
-            Arc::new(FakeSubtitleFactory { renders }),
-        );
+        let source = fake_source();
         source
             .open_decoder(Box::new(FakeDecoder::new(20)), "play.mkv", t0)
             .expect("open decoder");
@@ -3025,11 +2939,7 @@ mod tests {
         );
         drop(f_reused3);
 
-        let renders = Arc::new(AtomicUsize::new(0));
-        let source = LiveVideoFrameSource::new(
-            Arc::new(UnusedDecoderFactory),
-            Arc::new(FakeSubtitleFactory { renders }),
-        );
+        let source = fake_source();
         let t0 = Instant::now();
         source
             .open_decoder(Box::new(FakeDecoder::new(24)), "recycle.mkv", t0)
@@ -3081,12 +2991,7 @@ mod tests {
 
     #[test]
     fn a_script_the_renderer_refuses_takes_the_subtitles_before_it_off_the_video() {
-        let source = LiveVideoFrameSource::new(
-            Arc::new(UnusedDecoderFactory),
-            Arc::new(FakeSubtitleFactory {
-                renders: Arc::default(),
-            }),
-        );
+        let source = fake_source();
         source
             .open_decoder(Box::new(FakeDecoder::new(20)), "tabs.mkv", Instant::now())
             .expect("open");
@@ -3104,12 +3009,7 @@ mod tests {
 
     #[test]
     fn a_picture_goes_back_to_the_decoder_only_when_no_window_draws_it() {
-        let source = LiveVideoFrameSource::new(
-            Arc::new(UnusedDecoderFactory),
-            Arc::new(FakeSubtitleFactory {
-                renders: Arc::new(AtomicUsize::new(0)),
-            }),
-        );
+        let source = fake_source();
         let t0 = Instant::now();
         let at = |ms: u64| t0 + Duration::from_millis(ms);
         let luma = |picture: &VideoFrameData| picture.planes[0].as_ref().unwrap().bytes.clone();
@@ -3164,12 +3064,7 @@ mod tests {
 
     #[test]
     fn playing_borrows_the_window_s_memory_and_a_pause_keeps_the_picture() {
-        let source = LiveVideoFrameSource::new(
-            Arc::new(UnusedDecoderFactory),
-            Arc::new(FakeSubtitleFactory {
-                renders: Arc::new(AtomicUsize::new(0)),
-            }),
-        );
+        let source = fake_source();
         let t0 = Instant::now();
         let at = |ms: u64| t0 + Duration::from_millis(ms);
         source
@@ -3253,12 +3148,7 @@ mod tests {
             (unspecified, 720, "None", VideoColorMatrix::Bt709),
             (unspecified, 480, "TV.709", VideoColorMatrix::Bt601),
         ] {
-            let source = LiveVideoFrameSource::new(
-                Arc::new(UnusedDecoderFactory),
-                Arc::new(FakeSubtitleFactory {
-                    renders: Arc::new(AtomicUsize::new(0)),
-                }),
-            );
+            let source = fake_source();
             let mut decoder = FakeDecoder::new(4);
             decoder.meta.color_space = own;
             decoder.meta.height = height;
@@ -3273,12 +3163,7 @@ mod tests {
 
     #[test]
     fn the_last_of_quick_seeks_is_shown_and_can_be_repeated_after_stepping() {
-        let source = LiveVideoFrameSource::new(
-            Arc::new(UnusedDecoderFactory),
-            Arc::new(FakeSubtitleFactory {
-                renders: Arc::new(AtomicUsize::new(0)),
-            }),
-        );
+        let source = fake_source();
         source
             .open_decoder(Box::new(FakeDecoder::new(20)), "sample.mkv", Instant::now())
             .expect("open decoder");
@@ -3307,12 +3192,7 @@ mod tests {
             (Timecodes::None, [(0, 0), (2, 80), (3, 120)]),
         ];
         for (own, frames) in cases {
-            let source = LiveVideoFrameSource::new(
-                Arc::new(UnusedDecoderFactory),
-                Arc::new(FakeSubtitleFactory {
-                    renders: Arc::new(AtomicUsize::new(0)),
-                }),
-            );
+            let source = fake_source();
             let mut decoder = FakeDecoder::new(4);
             decoder.timecodes = own.clone();
             source

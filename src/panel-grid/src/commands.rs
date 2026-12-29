@@ -5,39 +5,37 @@ use std::time::Duration;
 use gpui::{App, BorrowAppContext as _, ClipboardItem, Entity, SharedString, Task, WeakEntity};
 use hikari_document::{Command, CommandRefusal, DocumentSession, SubtitleDocument};
 use hikari_grid_core::{
-    FilterSettings, FoldConversion, FrameAnimations, FrameTimes, GridColumn, GridTagsMode,
-    InsertWhere, JoinKind, LegacyTimebase, OriginalColumns, PasteConversion, SortKey, SplitText,
-    TextExtents, TextMeasurePort, can_move_lines, convert_folds_to_groups, copy_rows,
-    copy_rows_extradata, default_word_segments, delete_lines, delete_text, delete_text_keep_tags,
-    duplicate_lines, filter_by, filter_lines, hide_selected_lines, insert_line,
-    insert_with_frame_times, join_lines, make_continuous, make_groups, move_lines, paste_rows,
-    set_fps_from_video, sort_lines, split_at_video_time, split_by_karaoke, split_by_text,
-    split_into_frames, swap_lines, translation_mode, turn_off_filtering,
+    FoldConversion, FrameAnimations, FrameTimes, GridColumn, GridTagsMode, InsertWhere, JoinKind,
+    LegacyTimebase, OriginalColumns, PasteConversion, SortKey, SplitText, TextExtents,
+    TextMeasurePort, can_move_lines, convert_folds_to_groups, copy_rows, copy_rows_extradata,
+    default_word_segments, delete_lines, delete_text, delete_text_keep_tags, duplicate_lines,
+    filter_by, filter_lines, hide_selected_lines, insert_line, insert_with_frame_times, join_lines,
+    make_continuous, make_groups, move_lines, paste_rows, set_fps_from_video, sort_lines,
+    split_at_video_time, split_by_karaoke, split_by_text, split_into_frames, swap_lines,
+    translation_mode, turn_off_filtering,
 };
 use hikari_hss::EffectKind;
 use hikari_hss_generate::frames_items;
 use hikari_hss_session::{
     EffectRefusal, HssBinding, HssEditError, apply_effect, copied_effects, paste_effects,
 };
-use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_seams::{TextMeasureStyle, Timecodes};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, DocumentSessionEntity,
     GRID_AI_MENU, GRID_AI_QUICK_ACTIONS, HotkeyWindow, I18nHandle, LogNoticeRequest, LogSeverity,
     MediaSessionHandle, MenuItem, QuickActionsHandle, ServiceRegistryGlobal, SettingsHandle,
-    WorkspaceHandle, log_notice, register_panel_menu, show_status_message,
+    WorkspaceHandle, active_session_entity, log_notice, register_panel_menu, show_status_message,
 };
 use hikari_subtitle::{LineId, LineVisibility, Record, SubtitleFormat};
 use hikari_tools::text_commands::{self, TextCommand, TextServices};
 use serde_json::{Value, json};
 
+use crate::context_menu::counted;
 use crate::line_details::show_only_menu;
 use crate::made_rows::{BakeFor, asks_to_bake};
 use crate::selection_facts::SelectionFact;
-use crate::video_commands::{
-    select_line_from_video, select_visible_lines, snap_to_keyframe, video_duration_ms,
-};
+use crate::video_commands::{select_visible_lines, snap_to_keyframe};
 use crate::view::{GridView, PANEL_GRID, has_aegisub_folds};
 
 const EXTRADATA_MIME: &str = "application/x-hikarisub-extradata";
@@ -163,7 +161,7 @@ pub fn column_menu_items() -> Vec<MenuItem> {
 }
 
 fn filter_style_choices(cx: &App) -> Vec<(String, bool)> {
-    let Some(session) = active_session(cx) else {
+    let Some(session) = active_session_entity(cx) else {
         return Vec::new();
     };
     let held: Vec<String> = active_grid(cx)
@@ -237,7 +235,7 @@ pub fn update_grid_original_columns(
     cx: &mut App,
 ) {
     let grid = active_grid(cx);
-    let document = active_session(cx).map(|s| s.read(cx).document().clone());
+    let document = active_session_entity(cx).map(|s| s.read(cx).document().clone());
     if let (Some(grid), Some(document)) = (grid, document) {
         grid.update(cx, |grid, cx| {
             grid.update_original_columns(&document, change, cx);
@@ -246,12 +244,12 @@ pub fn update_grid_original_columns(
 }
 
 fn active_is_ass(cx: &App) -> bool {
-    active_session(cx)
+    active_session_entity(cx)
         .is_some_and(|s| s.read(cx).session().document().parts().format == SubtitleFormat::Ass)
 }
 
 fn active_has_end_times(cx: &App) -> bool {
-    active_session(cx)
+    active_session_entity(cx)
         .is_none_or(|s| s.read(cx).session().document().parts().format != SubtitleFormat::TmPlayer)
 }
 
@@ -351,15 +349,8 @@ enum Need {
     Video,
 }
 
-pub(crate) fn active_session(cx: &App) -> Option<Entity<DocumentSessionEntity>> {
-    cx.try_global::<WorkspaceHandle>()?
-        .0
-        .read(cx)
-        .active_session_entity()
-}
-
 pub(crate) fn require_session(cx: &App) -> Result<Entity<DocumentSessionEntity>, CommandError> {
-    active_session(cx).ok_or_else(|| CommandError::Execution("no active document".into()))
+    active_session_entity(cx).ok_or_else(|| CommandError::Execution("no active document".into()))
 }
 
 fn shown_frame(cx: &App) -> Option<(i64, i64)> {
@@ -437,24 +428,6 @@ impl TextMeasurePort for SeamMeasure {
             width: e.width,
             height: e.height,
         })
-    }
-}
-
-impl hikari_tools::perspective::TextMeasurePort for SeamMeasure {
-    fn measure(
-        &mut self,
-        style_fields: &[String],
-        text: &str,
-    ) -> Option<hikari_tools::perspective::TextExtents> {
-        let style = TextMeasureStyle::from_ass_style_fields(style_fields);
-        self.0
-            .measure(&style, text)
-            .map(|e| hikari_tools::perspective::TextExtents {
-                width: e.width,
-                height: e.height,
-                descent: e.descent,
-                extlead: e.ext_lead,
-            })
     }
 }
 
@@ -571,7 +544,7 @@ fn selection_fact(fact: SelectionFact, cx: &App) -> bool {
             text_commands::selection_wraps_at_breaks_only(session, visible)
         }
     };
-    active_session(cx).is_some_and(|session| {
+    active_session_entity(cx).is_some_and(|session| {
         let session = session.read(cx).session();
         match active_grid(cx) {
             Some(grid) => grid.read(cx).selection_fact(fact, session, work_out),
@@ -581,7 +554,7 @@ fn selection_fact(fact: SelectionFact, cx: &App) -> bool {
 }
 
 fn available(need: Need, cx: &App) -> CommandAvailability {
-    let ok = active_session(cx).is_some_and(|s| match need {
+    let ok = active_session_entity(cx).is_some_and(|s| match need {
         Need::Session => true,
         Need::Selection => !s.read(cx).selection().selected.is_empty(),
         Need::Video => !s.read(cx).selection().selected.is_empty() && shown_frame(cx).is_some(),
@@ -620,15 +593,15 @@ fn tell_folds_converted(folds: FoldConversion, cx: &mut App) {
     };
     let (title, text) = {
         let i18n = i18n.read(cx);
-        let counted = |id: &str, count: usize| {
-            let mut args = FluentArgs::new();
-            args.set("count", FluentValue::from(count as i64));
-            i18n.format(id, &args)
-        };
-        let mut text = counted("grid-aegisub-folds-became-line-groups", folds.converted);
+        let mut text = counted(
+            i18n.runtime(),
+            "grid-aegisub-folds-became-line-groups",
+            folds.converted,
+        );
         if folds.skipped > 0 {
             text.push(' ');
             text.push_str(&counted(
+                i18n.runtime(),
                 "grid-folds-were-skipped-they-overlap",
                 folds.skipped,
             ));
@@ -872,7 +845,9 @@ pub fn register_grid_commands(window: WindowId, grid: WeakEntity<GridView>, cx: 
             } else {
                 FrameAnimations::Keep
             };
-            if active_session(cx).is_some_and(|s| HssBinding::of(s.read(cx).document()).is_some()) {
+            if active_session_entity(cx)
+                .is_some_and(|s| HssBinding::of(s.read(cx).document()).is_some())
+            {
                 return add_frames_effect(animations, cx);
             }
             edit(cx, |s, visible| {
@@ -910,7 +885,7 @@ pub fn register_grid_commands(window: WindowId, grid: WeakEntity<GridView>, cx: 
             out
         });
         reg.set_availability("GLOBAL_CONVERT_FOLDS_TO_GROUPS", |cx| {
-            if active_session(cx).is_some_and(|session| !has_aegisub_folds(&session, cx)) {
+            if active_session_entity(cx).is_some_and(|session| !has_aegisub_folds(&session, cx)) {
                 CommandAvailability::Disabled(Some("main-window-no-aegisub-folds-in-this"))
             } else {
                 available(Session, cx)
@@ -927,13 +902,6 @@ pub fn register_grid_commands(window: WindowId, grid: WeakEntity<GridView>, cx: 
             let shown = grid_action_lines(cx).filter(|_| !ignores_filter);
             select_visible_lines(|id| shown.as_ref().is_none_or(|s| s.contains(&id)), cx)
         });
-        register(reg, "GLOBAL_SELECT_FROM_VIDEO", Session, |cx| {
-            let shown = grid_action_lines(cx);
-            select_line_from_video(|id| shown.as_ref().is_none_or(|s| s.contains(&id)), cx)
-        });
-        reg.set_availability("GLOBAL_SELECT_FROM_VIDEO", |cx| {
-            enabled_if(video_duration_ms(cx).is_some() && active_session(cx).is_some())
-        });
         for (id, snap_start) in [
             ("GLOBAL_SNAP_WITH_START", true),
             ("GLOBAL_SNAP_WITH_END", false),
@@ -949,16 +917,7 @@ pub fn register_grid_commands(window: WindowId, grid: WeakEntity<GridView>, cx: 
             edit(cx, |s, _| turn_off_filtering(s))
         });
         register(reg, "GRID_FILTER", Session, |cx| {
-            let settings = update_active_grid(cx, |g, _| FilterSettings {
-                filter_by: g.filter_by(),
-                styles: g
-                    .filter_styles()
-                    .iter()
-                    .map(|s| s.as_bytes().to_vec())
-                    .collect(),
-                invert: g.filter_inverted(),
-                add_to_filter: g.add_to_filter(),
-            })?;
+            let settings = update_active_grid(cx, |g, _| g.preferences().filter_settings())?;
             edit(cx, |s, visible| filter_lines(s, &settings, visible, false))
         });
         register(reg, "GRID_FILTER_INVERT", Session, |cx| {
@@ -1045,12 +1004,13 @@ pub fn register_grid_commands(window: WindowId, grid: WeakEntity<GridView>, cx: 
         for id in ["GRID_FILTER_BY_DOUBTFUL", "GRID_FILTER_BY_UNTRANSLATED"] {
             reg.set_availability(id, |cx| {
                 enabled_if(
-                    active_session(cx).is_some_and(|s| translation_mode(s.read(cx).session())),
+                    active_session_entity(cx)
+                        .is_some_and(|s| translation_mode(s.read(cx).session())),
                 )
             });
         }
         reg.set_availability("GRID_FILTER_BY_NOTHING", |cx| {
-            enabled_if(active_session(cx).is_some_and(|s| {
+            enabled_if(active_session_entity(cx).is_some_and(|s| {
                 s.read(cx)
                     .session()
                     .document()

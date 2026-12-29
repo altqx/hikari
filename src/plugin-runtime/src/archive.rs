@@ -4,35 +4,7 @@ use std::io::{self, Read, Write};
 use std::path::Path;
 
 use flate2::read::GzDecoder;
-
-fn reserved_on_windows(name: &str) -> bool {
-    let stem = name.split('.').next().unwrap_or(name);
-    matches!(
-        stem.to_ascii_uppercase().as_str(),
-        "CON"
-            | "PRN"
-            | "AUX"
-            | "NUL"
-            | "COM1"
-            | "COM2"
-            | "COM3"
-            | "COM4"
-            | "COM5"
-            | "COM6"
-            | "COM7"
-            | "COM8"
-            | "COM9"
-            | "LPT1"
-            | "LPT2"
-            | "LPT3"
-            | "LPT4"
-            | "LPT5"
-            | "LPT6"
-            | "LPT7"
-            | "LPT8"
-            | "LPT9"
-    )
-}
+use hikari_plugin_protocol::reserved_on_windows;
 
 const FORBIDDEN_CHARS: &str = "\\:*?\"<>|";
 const MAX_PATH_BYTES: usize = 1024;

@@ -8,6 +8,7 @@ use hikari_hss::{
     NoopGeneratorProvider, SourceTimes, change_place, compile_to_ass, encode_block, parse_hss,
 };
 use hikari_motion_data::FrameTimes;
+use hikari_seams::{TextExtents, TextMeasurePort, TextMeasureStyle};
 use hikari_subtitle::DocumentTime;
 use hikari_visual_tools::{Colour, GlowLayer, LayerOptions, UnderBorder, build_layer_stacks};
 
@@ -16,6 +17,20 @@ const HEAD: &str = "HikariSub Source 1\nseed: q4m7d2xa\nplayres: 1280 720\n\n\
     @aaaaaaaa 1.03 1.4\nlayer: 2\nstyle: Sign\nactor: Ann\n\
     > {\\move(10,20,300,40)\\fad(100,120)\\t(0,200,\\bord6\\1c&H00FF00&)}One {\\shad2}two\n";
 const TAIL: &str = "\n[ass]\ndata: aaaaaaaa key e61\n";
+
+pub(crate) struct HalfEm;
+
+impl TextMeasurePort for HalfEm {
+    fn measure(&self, style: &TextMeasureStyle, text: &str) -> Option<TextExtents> {
+        let narrow = text.matches('i').count() as f64 * 0.3;
+        Some(TextExtents {
+            width: (text.chars().count() as f64 * 0.5 - narrow) * style.font_size,
+            height: style.font_size,
+            descent: style.font_size * 0.2,
+            ext_lead: 0.0,
+        })
+    }
+}
 
 fn made_by_block(kind: EffectKind, items: Vec<ExtraItem>, starts: &[i64]) -> Vec<GeneratedAssLine> {
     let effect = HssBlock::Effect(EffectBlock {

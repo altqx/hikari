@@ -1,6 +1,7 @@
+use hikari_editor_core::mapped_replace;
 use hikari_grammar::{
-    CheckedText, byte_to_utf16, checked_text, group_ids, group_of_rule, linter_switches,
-    mapped_replace, project, raw_range, replace, rules,
+    CheckedText, byte_to_utf16, checked_text, group_ids, group_of_rule, linter_switches, project,
+    raw_range, replace, rules,
 };
 use hikari_subtitle::SubtitleFormat;
 
@@ -55,7 +56,7 @@ fn offsets_are_the_hidden_tag_projections() {
     let byte_at = text.text.find("has").unwrap();
     let at = byte_to_utf16(&text.text, byte_at);
     assert_eq!(&projection.text[byte_at..byte_at + 3], "has");
-    let replaced = mapped_replace(raw, at, at + 3, "have").unwrap();
+    let replaced = mapped_replace(raw, at, at + 3, "have", &[]).unwrap();
     assert_eq!(replaced, r"{\i1}I have{\i0}\Na {\p1}m 0 0{\p0}apple");
 }
 

@@ -1,10 +1,11 @@
+use hikari_ass::ass_time_text;
 use hikari_video::fullscreen::{
     FULLSCREEN_LINE_INPUT_BYTES, FULLSCREEN_LINE_LABEL_UNITS, FullscreenBarMode,
     FullscreenBarPosition, FullscreenBarState, FullscreenMode, MonitorRect, fullscreen_bar_mode,
     fullscreen_bar_position, fullscreen_bar_shown, fullscreen_keyframe_ticks,
     fullscreen_line_input, fullscreen_line_text, fullscreen_mode, fullscreen_monitor,
     fullscreen_pointer_hidden, fullscreen_progress_bar, fullscreen_progress_text,
-    fullscreen_strip_reserved, fullscreen_timecode, next_fullscreen_bar_mode,
+    fullscreen_strip_reserved, next_fullscreen_bar_mode,
 };
 use hikari_video::view_model::{
     aspect_from_slider, aspect_label_number, aspect_slider_value, video_volume_gain,
@@ -114,8 +115,6 @@ fn fullscreen_bar_progress_and_strip() {
         fullscreen_progress_text(65_000, 3_661_000),
         "00:01:05 / 01:01:01"
     );
-    assert_eq!(fullscreen_timecode(-50), "0:00:00.00");
-    assert_eq!(fullscreen_timecode(3_723_450), "1:02:03.45");
     assert_eq!(
         fullscreen_keyframe_ticks(&[0, 5, 5, 10], 11, 11),
         vec![0, 5, 10]
@@ -126,18 +125,11 @@ fn fullscreen_bar_progress_and_strip() {
     assert!(bar.bar_right > bar.bar_left);
 }
 
-fn virtual_clock_origin() -> std::time::Instant {
-    std::time::Instant::now()
-}
-
-fn synthetic_video_decoder(spec: &str) -> Box<dyn hikari_video::frame::VideoDecoder> {
-    Box::new(hikari_video::sources::DummyVideoDecoder::from_spec(spec).expect("valid video spec"))
-}
-
 #[test]
 fn video_fullscreen_workflow_cycles_bar_steps_frames_hides_idle_and_switches_monitors() {
     use hikari_video::playback::VideoSession;
-    use std::time::Duration;
+    use hikari_video::sources::DummyVideoDecoder;
+    use std::time::{Duration, Instant};
 
     let monitors = [
         MonitorRect {
@@ -172,10 +164,11 @@ fn video_fullscreen_workflow_cycles_bar_steps_frames_hides_idle_and_switches_mon
     assert_eq!(fullscreen_monitor(0, &primary_second, main_on_second), 0);
     assert_eq!(fullscreen_monitor(1, &primary_second, main_on_second), 1);
 
-    let t0 = virtual_clock_origin();
+    let t0 = Instant::now();
     let mut video = VideoSession::new(t0);
-    let decoder = synthetic_video_decoder("?dummy:24000/1001:48:320:240:32:64:96:");
-    video.open_decoder(decoder, t0).expect("open");
+    let decoder =
+        DummyVideoDecoder::from_spec("?dummy:24000/1001:48:320:240:32:64:96:").expect("spec");
+    video.open_decoder(Box::new(decoder), t0).expect("open");
     assert_eq!(video.frame_count(), 48);
 
     let mut bar_mode = fullscreen_bar_mode(0);
@@ -197,12 +190,12 @@ fn video_fullscreen_workflow_cycles_bar_steps_frames_hides_idle_and_switches_mon
     assert!(!video.is_playing());
 
     let before_ms = video.frame_start_us(video.current_frame()).expect("before") / 1_000;
-    let before_tc = fullscreen_timecode(before_ms);
+    let before_tc = ass_time_text(before_ms);
     video
         .step_frames(1, t0 + Duration::from_millis(500))
         .expect("step right");
     let after_ms = video.frame_start_us(video.current_frame()).expect("after") / 1_000;
-    assert_ne!(fullscreen_timecode(after_ms), before_tc);
+    assert_ne!(ass_time_text(after_ms), before_tc);
 
     bar_mode = next_fullscreen_bar_mode(bar_mode);
     assert_eq!(bar_mode, FullscreenBarMode::Always);

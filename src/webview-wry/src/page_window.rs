@@ -1,13 +1,32 @@
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
+
 #[cfg(target_os = "linux")]
-pub(crate) use linux::{PageWindow, follow_focus};
+pub(crate) use linux::PageWindow;
 #[cfg(target_os = "windows")]
-pub(crate) use win::{PageWindow, container_of, cut_out, follow_focus};
+pub(crate) use win::{PageWindow, container_of, cut_out};
+
+thread_local! {
+    static PAGES: RefCell<Vec<Weak<PageWindow>>> = const { RefCell::new(Vec::new()) };
+}
+
+fn open_pages() -> Vec<Rc<PageWindow>> {
+    PAGES.with_borrow_mut(|pages| {
+        pages.retain(|page| page.strong_count() > 0);
+        pages.iter().filter_map(Weak::upgrade).collect()
+    })
+}
+
+pub(crate) fn follow_focus() {
+    for page in open_pages() {
+        page.follow_focus();
+    }
+}
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use std::cell::RefCell;
     use std::error::Error;
-    use std::rc::{Rc, Weak};
+    use std::rc::Rc;
 
     use gtk::gdk;
     use gtk::prelude::*;
@@ -22,11 +41,8 @@ mod linux {
     };
     use x11rb::rust_connection::RustConnection;
 
+    use super::{PAGES, open_pages};
     use crate::keyboard::{KeyboardMemory, Owner};
-
-    thread_local! {
-        static PAGES: RefCell<Vec<Weak<PageWindow>>> = const { RefCell::new(Vec::new()) };
-    }
 
     /// X11 sends keys to the window under the pointer if it asks for keys, even while the app's window
     /// has the focus. So the page's window asks for them only while it has the focus itself.
@@ -183,7 +199,7 @@ mod linux {
             }
         }
 
-        fn follow_focus(&self) {
+        pub(super) fn follow_focus(&self) {
             while let Ok(Some(event)) = self.connection.poll_for_event() {
                 let (change, has_focus) = match event {
                     Event::FocusIn(change) => (change, true),
@@ -230,25 +246,11 @@ mod linux {
             NotifyDetail::VIRTUAL | NotifyDetail::NONLINEAR_VIRTUAL
         )
     }
-
-    fn open_pages() -> Vec<Rc<PageWindow>> {
-        PAGES.with_borrow_mut(|pages| {
-            pages.retain(|page| page.strong_count() > 0);
-            pages.iter().filter_map(Weak::upgrade).collect()
-        })
-    }
-
-    pub(crate) fn follow_focus() {
-        for page in open_pages() {
-            page.follow_focus();
-        }
-    }
 }
 
 #[cfg(target_os = "windows")]
 mod win {
-    use std::cell::RefCell;
-    use std::rc::{Rc, Weak};
+    use std::rc::Rc;
 
     use hikari_webview_core::LogicalRect;
     use webview2_com::Microsoft::Web::WebView2::Win32::{
@@ -262,11 +264,8 @@ mod win {
     use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, GetForegroundWindow, IsChild};
     use wry::WebViewExtWindows as _;
 
+    use super::{PAGES, open_pages};
     use crate::keyboard::{KeyboardMemory, Owner};
-
-    thread_local! {
-        static PAGES: RefCell<Vec<Weak<PageWindow>>> = const { RefCell::new(Vec::new()) };
-    }
 
     pub(crate) struct PageWindow {
         controller: ICoreWebView2Controller,
@@ -320,7 +319,7 @@ mod win {
             }
         }
 
-        fn follow_focus(&self) {
+        pub(super) fn follow_focus(&self) {
             let Some(owner) = self.keyboard_owner() else {
                 return;
             };
@@ -352,19 +351,6 @@ mod win {
         // SAFETY: the controller is a live COM object, and `container` outlives the call.
         unsafe { controller.ParentWindow(&mut container)? };
         Ok(container)
-    }
-
-    fn open_pages() -> Vec<Rc<PageWindow>> {
-        PAGES.with_borrow_mut(|pages| {
-            pages.retain(|page| page.strong_count() > 0);
-            pages.iter().filter_map(Weak::upgrade).collect()
-        })
-    }
-
-    pub(crate) fn follow_focus() {
-        for page in open_pages() {
-            page.follow_focus();
-        }
     }
 
     pub(crate) fn cut_out(

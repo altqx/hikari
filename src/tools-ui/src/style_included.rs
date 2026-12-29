@@ -21,7 +21,7 @@ use hikari_workspace::nearest_project_root;
 use crate::style_catalogue_actions::ListsKey;
 use crate::style_direction::choose_direction;
 use crate::style_manager_panel::StyleManagerView;
-use crate::style_manager_window::{StyleStep, text};
+use crate::style_manager_window::StyleStep;
 use crate::style_row::included_file_label;
 
 pub(crate) struct PendingIncludedEdit {
@@ -168,23 +168,18 @@ impl StyleManagerView {
             )
             .to_string();
         let in_file = self.tf("styles-in-included-file", &[("file", file)], cx);
-        let button = |id: &'static str, label: &'static str, role| DialogButton {
-            id: id.into(),
-            label_ftl: label.into(),
-            role,
-        };
         let buttons = vec![
-            button(
+            DialogButton::new(
                 "only-here",
                 "styles-only-in-this-file",
                 DialogButtonRole::Primary,
             ),
-            button(
+            DialogButton::new(
                 "in-included",
                 "styles-in-included-file",
                 DialogButtonRole::Secondary,
             ),
-            button("cancel", "styles-cancel", DialogButtonRole::Cancel),
+            DialogButton::new("cancel", "styles-cancel", DialogButtonRole::Cancel),
         ];
         let view = cx.entity().downgrade();
         let host = window.window_handle();
@@ -242,6 +237,12 @@ impl StyleManagerView {
         }
     }
 
+    fn refuse(&mut self, problem: String, cx: &mut Context<Self>) -> bool {
+        self.ui.problem = Some(problem);
+        cx.notify();
+        false
+    }
+
     fn apply_edit_in_included(
         &mut self,
         rel_path: &str,
@@ -254,9 +255,7 @@ impl StyleManagerView {
             .tf("styles-included-file-not-editable", &file_arg, cx)
             .to_string();
         let Some(session_entity) = self.active_session(cx) else {
-            self.ui.problem = Some(not_editable);
-            cx.notify();
-            return false;
+            return self.refuse(not_editable, cx);
         };
         let doc_path = {
             let ws = self.workspace.read(cx);
@@ -267,9 +266,7 @@ impl StyleManagerView {
             .as_deref()
             .and_then(|doc_path| resolve_included_file(doc_path, rel_path))
         else {
-            self.ui.problem = Some(not_editable);
-            cx.notify();
-            return false;
+            return self.refuse(not_editable, cx);
         };
         let open_tab: Option<(DocumentId, Entity<DocumentSessionEntity>)> = {
             let ws = self.workspace.read(cx);
@@ -283,32 +280,22 @@ impl StyleManagerView {
         if let Some((_, ref tab_session)) = open_tab {
             let session = tab_session.read(cx).session();
             if session.is_dirty() {
-                self.ui.problem = Some(
-                    self.tf("styles-included-file-has-unsaved-changes", &file_arg, cx)
-                        .to_string(),
-                );
-                cx.notify();
-                return false;
+                let unsaved = self.tf("styles-included-file-has-unsaved-changes", &file_arg, cx);
+                return self.refuse(unsaved.to_string(), cx);
             }
             if session.is_read_only() {
-                self.ui.problem = Some(not_editable);
-                cx.notify();
-                return false;
+                return self.refuse(not_editable, cx);
             }
         }
 
         let Ok(bytes) = fs::read(&target_path) else {
-            self.ui.problem = Some(not_editable);
-            cx.notify();
-            return false;
+            return self.refuse(not_editable, cx);
         };
         let project = nearest_project_root(&target_path);
         let loaded = open_hss_file(&bytes, &target_path, project.as_deref());
         let mut inc_session = DocumentSession::new(SubtitleDocument::new(loaded.document), false);
         if inc_session.is_read_only() {
-            self.ui.problem = Some(not_editable);
-            cx.notify();
-            return false;
+            return self.refuse(not_editable, cx);
         }
 
         let values = self.editor.draft.clone();
@@ -335,9 +322,7 @@ impl StyleManagerView {
         let old_len = inc_styles.len();
         let (inc_row, inc_selected) = if selected_names.is_empty() {
             let Some(row) = inc_styles.iter().position(|s| s.name == old_name) else {
-                self.ui.problem = Some(not_editable);
-                cx.notify();
-                return false;
+                return self.refuse(not_editable, cx);
             };
             (Some(row), Vec::new())
         } else {
@@ -346,9 +331,7 @@ impl StyleManagerView {
                 .map(|name| inc_styles.iter().position(|s| s.name == *name))
                 .collect();
             let Some(rows) = rows else {
-                self.ui.problem = Some(not_editable);
-                cx.notify();
-                return false;
+                return self.refuse(not_editable, cx);
             };
             (None, rows)
         };
@@ -360,16 +343,7 @@ impl StyleManagerView {
             fields,
         };
         if let Err(dup) = commit_style(&mut inc_styles, &inc_edit) {
-            self.ui.problem = Some(
-                self.tf(
-                    "styles-style-named-already-exists",
-                    &[("arg1", FluentValue::from(text(&dup)))],
-                    cx,
-                )
-                .to_string(),
-            );
-            cx.notify();
-            return false;
+            return self.refuse(self.style_exists_text(&dup, cx), cx);
         }
         let mut origin: Vec<Option<usize>> = (0..old_len).map(Some).collect();
         while origin.len() < inc_styles.len() {
@@ -400,9 +374,7 @@ impl StyleManagerView {
                     None => true,
                 };
         if !applied {
-            self.ui.problem = Some(not_editable);
-            cx.notify();
-            return false;
+            return self.refuse(not_editable, cx);
         }
         let place = SavePlace {
             file: &target_path,
@@ -414,14 +386,10 @@ impl StyleManagerView {
                 .ok()
         });
         let Some(save) = save else {
-            self.ui.problem = Some(not_editable);
-            cx.notify();
-            return false;
+            return self.refuse(not_editable, cx);
         };
         if atomic_write(&target_path, &save.bytes, Some(&target_path)).is_err() {
-            self.ui.problem = Some(not_editable);
-            cx.notify();
-            return false;
+            return self.refuse(not_editable, cx);
         }
 
         if let Some((tab_id, tab_session)) = open_tab {

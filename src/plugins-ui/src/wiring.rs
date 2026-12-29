@@ -6,7 +6,6 @@ use std::time::Duration;
 
 use gpui::{App, BorrowAppContext as _, Global};
 use hikari_document::DocumentId;
-use hikari_i18n::FluentArgs;
 use hikari_plugin_protocol::MinHikariVersion;
 use hikari_plugin_protocol::registry::Source;
 use hikari_plugin_protocol::rpc::PluginRpcError;
@@ -16,8 +15,8 @@ use hikari_plugin_runtime::process::{ConfinedHostLauncher, HostLaunchConfig};
 use hikari_seams::MarkColour;
 use hikari_settings::WindowId;
 use hikari_shell::{
-    ActiveShellWindow, CommandAvailability, CommandRegistry, I18nHandle, LogSeverity,
-    MessageBoxSpec, ToastHandle, ToastLevel, log_line,
+    ActiveShellWindow, CommandAvailability, CommandRegistry, LogSeverity, MessageBoxSpec,
+    ToastHandle, ToastLevel, log_line, tr_args,
 };
 use serde_json::{Value, json};
 
@@ -320,14 +319,7 @@ pub fn plugins_changed(cx: &mut App) {
 }
 
 pub(crate) fn tr(cx: &App, id: &str, args: &[(&str, String)]) -> String {
-    let Some(i18n) = cx.try_global::<I18nHandle>() else {
-        return id.to_owned();
-    };
-    let mut fluent = FluentArgs::new();
-    for (k, v) in args {
-        fluent.set(*k, v.clone());
-    }
-    i18n.0.read(cx).runtime().format(id, &fluent)
+    tr_args(cx, id, args)
 }
 
 pub(crate) fn toast(level: ToastLevel, text: String, cx: &mut App) {

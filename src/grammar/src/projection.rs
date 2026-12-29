@@ -12,12 +12,6 @@ pub enum SpanKind {
     Malformed,
 }
 
-impl SpanKind {
-    pub const fn is_protected(self) -> bool {
-        matches!(self, Self::DrawingPayload | Self::Malformed)
-    }
-}
-
 /// One projected span mapping raw UTF-8 bytes `[raw_start, raw_end)` to display UTF-16 units `[display_start, display_end)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProjectionSpan {
@@ -39,16 +33,6 @@ impl Projection {
     pub fn display_utf16_len(&self) -> usize {
         self.spans.last().map_or(0, |s| s.display_end)
     }
-}
-
-/// Why [`mapped_replace`] refused a projected edit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MapRefusal {
-    SplitsCharacter,
-    AssSyntax,
-    Protected,
-    SplitsToken,
-    Reinterpreted,
 }
 
 /// Converts a UTF-16 code-unit offset into a UTF-8 byte offset in `text`, or `None` if out of bounds or mid-surrogate.
@@ -186,124 +170,6 @@ pub fn project(raw: &str) -> Projection {
         });
     }
     out
-}
-
-fn kept_tokens<'a>(raw: &'a str, p: &Projection) -> Vec<&'a str> {
-    p.spans
-        .iter()
-        .filter(|s| s.kind == SpanKind::HiddenOverride || s.kind.is_protected())
-        .map(|s| &raw[s.raw_start..s.raw_end])
-        .collect()
-}
-
-/// Replaces display UTF-16 range `[start, end)` in `raw` with `inserted_text`, preserving hidden
-/// override blocks and rejecting edits that touch protected spans or introduce ASS syntax.
-pub fn mapped_replace(
-    raw: &str,
-    mut start: usize,
-    mut end: usize,
-    inserted_text: &str,
-) -> Result<String, MapRefusal> {
-    let p = project(raw);
-    if start > end {
-        std::mem::swap(&mut start, &mut end);
-    }
-    let Some(start_byte) = utf16_to_byte(&p.text, start) else {
-        return Err(MapRefusal::SplitsCharacter);
-    };
-    let Some(end_byte) = utf16_to_byte(&p.text, end) else {
-        return Err(MapRefusal::SplitsCharacter);
-    };
-
-    let mut inserted = String::with_capacity(inserted_text.len());
-    let mut chars = inserted_text.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '\r' {
-            inserted.push('\n');
-            if chars.peek() == Some(&'\n') {
-                chars.next();
-            }
-        } else {
-            inserted.push(c);
-        }
-    }
-    if inserted.chars().any(|c| {
-        matches!(
-            c,
-            '{' | '}' | '\\' | PROTECTED_MARKER | '\u{2028}' | '\u{2029}'
-        )
-    }) {
-        return Err(MapRefusal::AssSyntax);
-    }
-
-    let selected: Vec<&ProjectionSpan> = p
-        .spans
-        .iter()
-        .filter(|s| {
-            s.display_end > s.display_start && s.display_start < end && s.display_end > start
-        })
-        .collect();
-    for s in &selected {
-        if s.kind.is_protected() {
-            return Err(MapRefusal::Protected);
-        }
-        if s.display_start < start || s.display_end > end {
-            return Err(MapRefusal::SplitsToken);
-        }
-    }
-
-    let mut where_byte = 0usize;
-    let mut found = p.spans.is_empty() && start == 0;
-    for s in &p.spans {
-        if s.display_start == start {
-            where_byte = if found {
-                where_byte.max(s.raw_start)
-            } else {
-                s.raw_start
-            };
-            found = true;
-        }
-        if s.display_end == start {
-            where_byte = if found {
-                where_byte.max(s.raw_end)
-            } else {
-                s.raw_end
-            };
-            found = true;
-        }
-    }
-    if !found {
-        return Err(MapRefusal::SplitsToken);
-    }
-
-    let mut encoded = String::with_capacity(inserted.len());
-    for c in inserted.chars() {
-        match c {
-            '\n' => encoded.push_str(r"\N"),
-            '\u{00A0}' => encoded.push_str(r"\h"),
-            other => encoded.push(other),
-        }
-    }
-
-    let mut result = raw.to_owned();
-    let mut removed_before = 0usize;
-    for s in selected.iter().rev() {
-        result.replace_range(s.raw_start..s.raw_end, "");
-        if s.raw_end <= where_byte {
-            removed_before += s.raw_end - s.raw_start;
-        }
-    }
-    result.insert_str(where_byte - removed_before, &encoded);
-
-    let after = project(&result);
-    let mut desired = String::with_capacity(p.text.len() + inserted.len());
-    desired.push_str(&p.text[..start_byte]);
-    desired.push_str(&inserted);
-    desired.push_str(&p.text[end_byte..]);
-    if after.text != desired || kept_tokens(raw, &p) != kept_tokens(&result, &after) {
-        return Err(MapRefusal::Reinterpreted);
-    }
-    Ok(result)
 }
 
 /// Maps a display UTF-16 offset back to a raw UTF-8 byte offset (`after_tags` chooses after or before adjacent tags).

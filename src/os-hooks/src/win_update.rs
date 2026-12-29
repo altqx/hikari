@@ -2,7 +2,6 @@ use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
-#[cfg(not(windows))]
 use sha2::{Digest, Sha256};
 
 /// Named kernel mutex held by the Windows installer while setup is running.
@@ -17,12 +16,6 @@ pub const PRIVATE_STAGING_SDDL: &str = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OI
 const MAX_INSTALLER_BYTES: u64 = 1 << 30;
 #[cfg(windows)]
 const APPLY_FAILED_CODE: u32 = 4;
-
-const ALLOWED_RELEASE_HOSTS: &[&str] = &[
-    "github.com",
-    "objects.githubusercontent.com",
-    "release-assets.githubusercontent.com",
-];
 
 const FILE_WRITE_DATA: u32 = 0x0002;
 const FILE_APPEND_DATA: u32 = 0x0004;
@@ -41,23 +34,6 @@ pub struct DirEntryInfo {
     pub name: String,
     pub folder: bool,
     pub reparse: bool,
-}
-
-/// Returns `true` when `url` is an `https://` URL on an allowed GitHub release download host.
-pub fn is_release_host_url(url: &str) -> bool {
-    let Some(rest) = url.strip_prefix("https://") else {
-        return false;
-    };
-    let Some(slash) = rest.find('/') else {
-        return false;
-    };
-    let host = &rest[..slash];
-    if host.is_empty() || host.contains(':') || host.contains('@') {
-        return false;
-    }
-    ALLOWED_RELEASE_HOSTS
-        .iter()
-        .any(|allowed| host.eq_ignore_ascii_case(allowed))
 }
 
 /// Checks whether a Windows-style `install_dir` and all ancestors/descendants disallow user mutation.
@@ -147,12 +123,12 @@ pub struct StagedCopy {
     pub file: PathBuf,
     pub dacl_sddl: String,
     pub sha256: String,
-    _lock: platform::LockedFile,
+    lock: Option<File>,
 }
 
 impl Drop for StagedCopy {
     fn drop(&mut self) {
-        self._lock.close();
+        drop(self.lock.take());
         let _ = fs::remove_file(&self.file);
         let _ = fs::remove_dir(&self.folder);
     }
@@ -179,7 +155,7 @@ pub fn stage_private_verified_copy(
     }
     let (folder, dacl_sddl) = platform::create_private_staging_folder(staging_parent)?;
     let target = folder.join(asset_name);
-    let copy_result = (|| -> io::Result<(platform::LockedFile, String)> {
+    let copy_result = (|| -> io::Result<(File, String)> {
         let mut src = File::open(source)?;
         let mut out = fs::OpenOptions::new()
             .write(true)
@@ -204,8 +180,8 @@ pub fn stage_private_verified_copy(
         out.sync_all()?;
         drop(out);
 
-        let mut locked = platform::LockedFile::open_locked(&target)?;
-        let actual = locked.compute_sha256()?;
+        let mut locked = platform::open_locked(&target)?;
+        let actual = sha256_hex_reader(&mut locked)?;
         if !actual.eq_ignore_ascii_case(expected_sha256) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -221,7 +197,7 @@ pub fn stage_private_verified_copy(
             file: target,
             dacl_sddl,
             sha256,
-            _lock: lock,
+            lock: Some(lock),
         }),
         Err(err) => {
             let _ = fs::remove_file(&target);
@@ -293,15 +269,9 @@ pub fn fetch_https_with_policy(
 fn random_hex_16() -> io::Result<String> {
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).map_err(|_| io::Error::other("OS CSPRNG unavailable"))?;
-    let mut hex = String::with_capacity(32);
-    for b in bytes {
-        use std::fmt::Write;
-        let _ = write!(&mut hex, "{b:02x}");
-    }
-    Ok(hex)
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
-#[cfg(not(windows))]
 fn sha256_hex_reader<R: Read>(reader: &mut R) -> io::Result<String> {
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 64 * 1024];
@@ -321,43 +291,19 @@ fn sha256_hex_reader<R: Read>(reader: &mut R) -> io::Result<String> {
         hasher.update(&buf[..n]);
     }
     let digest = hasher.finalize();
-    let mut hex = String::with_capacity(64);
-    for b in digest {
-        use std::fmt::Write;
-        let _ = write!(&mut hex, "{b:02x}");
-    }
-    Ok(hex)
+    Ok(digest.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 #[cfg(not(windows))]
 mod platform {
-    use super::{random_hex_16, sha256_hex_reader};
+    use super::random_hex_16;
     use std::fs::{self, File};
     use std::io;
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
 
-    pub struct LockedFile {
-        file: Option<File>,
-    }
-
-    impl LockedFile {
-        pub fn open_locked(path: &Path) -> io::Result<Self> {
-            let file = File::open(path)?;
-            Ok(Self { file: Some(file) })
-        }
-
-        pub fn compute_sha256(&mut self) -> io::Result<String> {
-            let file = self
-                .file
-                .as_mut()
-                .ok_or_else(|| io::Error::other("locked file already closed"))?;
-            sha256_hex_reader(file)
-        }
-
-        pub fn close(&mut self) {
-            self.file = None;
-        }
+    pub fn open_locked(path: &Path) -> io::Result<File> {
+        File::open(path)
     }
 
     pub fn create_private_staging_folder(parent: &Path) -> io::Result<(PathBuf, String)> {
@@ -432,18 +378,17 @@ mod platform {
 
 #[cfg(windows)]
 mod platform {
-    use super::{
-        DirEntryInfo, MAX_INSTALLER_BYTES, PRIVATE_STAGING_SDDL, is_protected_tree, random_hex_16,
-    };
-    use sha2::{Digest, Sha256};
-    use std::ffi::OsStr;
+    use super::{DirEntryInfo, PRIVATE_STAGING_SDDL, is_protected_tree, random_hex_16};
+    use crate::user_alone::LocalFreeGuard;
+    use crate::wide::wide;
+    use std::fs::File;
     use std::io;
-    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::fs::OpenOptionsExt;
     use std::path::{Path, PathBuf};
     use std::ptr;
     use windows_sys::Win32::Foundation::{
         CloseHandle, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_NO_MORE_FILES, ERROR_SUCCESS,
-        GENERIC_READ, GetLastError, HANDLE, INVALID_HANDLE_VALUE, LocalFree,
+        GetLastError, HANDLE, INVALID_HANDLE_VALUE, LocalFree,
     };
     use windows_sys::Win32::Networking::WinHttp::{
         URL_COMPONENTS, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_FLAG_SECURE,
@@ -474,11 +419,10 @@ mod platform {
         TOKEN_QUERY,
     };
     use windows_sys::Win32::Storage::FileSystem::{
-        CreateDirectoryW, CreateFileW, FILE_ALL_ACCESS, FILE_ATTRIBUTE_DIRECTORY,
-        FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT, FILE_BEGIN, FILE_GENERIC_EXECUTE,
-        FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_SHARE_READ, FIND_FIRST_EX_LARGE_FETCH,
-        FindClose, FindExInfoBasic, FindExSearchNameMatch, FindFirstFileExW, FindNextFileW,
-        OPEN_EXISTING, ReadFile, SetFilePointerEx, WIN32_FIND_DATAW,
+        CreateDirectoryW, FILE_ALL_ACCESS, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
+        FILE_GENERIC_EXECUTE, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_SHARE_READ,
+        FIND_FIRST_EX_LARGE_FETCH, FindClose, FindExInfoBasic, FindExSearchNameMatch,
+        FindFirstFileExW, FindNextFileW, WIN32_FIND_DATAW,
     };
     use windows_sys::Win32::System::SystemServices::MAXIMUM_ALLOWED;
     use windows_sys::Win32::System::Threading::{
@@ -489,106 +433,15 @@ mod platform {
     const SYNCHRONIZE_RIGHT: SYNCHRONIZATION_ACCESS_RIGHTS = 0x0010_0000;
     const WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3: u32 = 0x0000_2000;
 
-    fn wide_str(s: &str) -> Vec<u16> {
-        OsStr::new(s)
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect()
-    }
-
-    fn wide_path(p: &Path) -> Vec<u16> {
-        p.as_os_str()
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect()
-    }
-
-    pub struct LockedFile {
-        handle: HANDLE,
-    }
-
-    impl LockedFile {
-        pub fn open_locked(path: &Path) -> io::Result<Self> {
-            let path_w = wide_path(path);
-            // SAFETY: Opening staged installer with FILE_SHARE_READ alone so writers/renamers fail.
-            let handle = unsafe {
-                CreateFileW(
-                    path_w.as_ptr(),
-                    GENERIC_READ,
-                    FILE_SHARE_READ,
-                    ptr::null(),
-                    OPEN_EXISTING,
-                    FILE_ATTRIBUTE_NORMAL,
-                    ptr::null_mut(),
-                )
-            };
-            if handle == INVALID_HANDLE_VALUE || handle.is_null() {
-                return Err(io::Error::last_os_error());
-            }
-            Ok(Self { handle })
-        }
-
-        pub fn compute_sha256(&mut self) -> io::Result<String> {
-            // SAFETY: Seeking valid file handle to offset 0.
-            if unsafe { SetFilePointerEx(self.handle, 0, ptr::null_mut(), FILE_BEGIN) } == 0 {
-                return Err(io::Error::last_os_error());
-            }
-            let mut hasher = Sha256::new();
-            let mut buf = vec![0u8; 64 * 1024];
-            let mut total = 0u64;
-            loop {
-                let mut read = 0u32;
-                // SAFETY: Reading from locked file handle into `buf`.
-                let ok = unsafe {
-                    ReadFile(
-                        self.handle,
-                        buf.as_mut_ptr().cast(),
-                        buf.len() as u32,
-                        &mut read,
-                        ptr::null_mut(),
-                    )
-                };
-                if ok == 0 {
-                    return Err(io::Error::last_os_error());
-                }
-                if read == 0 {
-                    break;
-                }
-                total = total.saturating_add(u64::from(read));
-                if total > MAX_INSTALLER_BYTES {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "installer exceeds cap",
-                    ));
-                }
-                hasher.update(&buf[..read as usize]);
-            }
-            let digest = hasher.finalize();
-            let mut hex = String::with_capacity(64);
-            for b in digest {
-                use std::fmt::Write;
-                let _ = write!(&mut hex, "{b:02x}");
-            }
-            Ok(hex)
-        }
-
-        pub fn close(&mut self) {
-            if !self.handle.is_null() && self.handle != INVALID_HANDLE_VALUE {
-                // SAFETY: Closing valid Win32 file handle.
-                unsafe { CloseHandle(self.handle) };
-                self.handle = INVALID_HANDLE_VALUE;
-            }
-        }
-    }
-
-    impl Drop for LockedFile {
-        fn drop(&mut self) {
-            self.close();
-        }
+    pub fn open_locked(path: &Path) -> io::Result<File> {
+        File::options()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(path)
     }
 
     fn read_dacl_sddl(path: &Path) -> String {
-        let path_w = wide_path(path);
+        let path_w = wide(path);
         let mut sd: PSECURITY_DESCRIPTOR = ptr::null_mut();
         // SAFETY: Querying DACL security descriptor of `path`; freed via LocalFree.
         let status = unsafe {
@@ -636,22 +489,10 @@ mod platform {
         }
     }
 
-    struct LocalMem(*mut core::ffi::c_void);
-
-    impl Drop for LocalMem {
-        fn drop(&mut self) {
-            if !self.0.is_null() {
-                // SAFETY: Freeing Win32 LocalAlloc buffer owned exclusively by `LocalMem`.
-                unsafe { LocalFree(self.0) };
-                self.0 = ptr::null_mut();
-            }
-        }
-    }
-
     pub fn create_private_staging_folder(parent: &Path) -> io::Result<(PathBuf, String)> {
-        let sddl_w = wide_str(PRIVATE_STAGING_SDDL);
+        let sddl_w = wide(PRIVATE_STAGING_SDDL);
         let mut sd: PSECURITY_DESCRIPTOR = ptr::null_mut();
-        // SAFETY: Converting constant SDDL string into a security descriptor; freed via LocalMem.
+        // SAFETY: Converting constant SDDL string into a security descriptor; freed via LocalFreeGuard.
         let ok = unsafe {
             ConvertStringSecurityDescriptorToSecurityDescriptorW(
                 sddl_w.as_ptr(),
@@ -663,7 +504,7 @@ mod platform {
         if ok == 0 || sd.is_null() {
             return Err(io::Error::last_os_error());
         }
-        let sd_guard = LocalMem(sd.cast());
+        let sd_guard = LocalFreeGuard(sd);
         let sa = SECURITY_ATTRIBUTES {
             nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
             lpSecurityDescriptor: sd_guard.0,
@@ -673,7 +514,7 @@ mod platform {
         let mut last_err = None;
         for _ in 0..8 {
             let candidate = parent.join(format!("HikariSub-update-{}", random_hex_16()?));
-            let cand_w = wide_path(&candidate);
+            let cand_w = wide(&candidate);
             // SAFETY: Creating a unique directory with protected SDDL security attributes.
             if unsafe { CreateDirectoryW(cand_w.as_ptr(), &sa) } != 0 {
                 created = Some(candidate);
@@ -723,7 +564,7 @@ mod platform {
 
         let dir_str = install_dir.to_string_lossy().replace('/', r"\");
         let rights_of = |path: &str| -> Option<u32> {
-            let path_w = wide_str(path);
+            let path_w = wide(path);
             let wanted =
                 OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION;
             let mut needed = 0u32;
@@ -776,7 +617,7 @@ mod platform {
         };
 
         let list_dir = |folder: &str| -> Option<Vec<DirEntryInfo>> {
-            let pattern_w = wide_str(&format!(r"{folder}\*"));
+            let pattern_w = wide(format!(r"{folder}\*"));
             // SAFETY: Zero-initializing WIN32_FIND_DATAW before FindFirstFileExW.
             let mut data: WIN32_FIND_DATAW = unsafe { std::mem::zeroed() };
             // SAFETY: Enumerating directory entries with FindFirstFileExW.
@@ -829,7 +670,7 @@ mod platform {
     }
 
     pub fn setup_running(mutex_name: &str) -> bool {
-        let name_w = wide_str(mutex_name);
+        let name_w = wide(mutex_name);
         // SAFETY: Probing existing named mutex with SYNCHRONIZE access.
         let handle = unsafe { OpenMutexW(SYNCHRONIZE_RIGHT, 0, name_w.as_ptr()) };
         if !handle.is_null() {
@@ -842,7 +683,7 @@ mod platform {
     }
 
     pub fn ask_start_after_setup(event_name: &str) -> bool {
-        let name_w = wide_str(event_name);
+        let name_w = wide(event_name);
         // SAFETY: Opening existing named event to signal post-setup relaunch.
         let handle = unsafe { OpenEventW(EVENT_MODIFY_STATE, 0, name_w.as_ptr()) };
         if handle.is_null() {
@@ -870,9 +711,9 @@ mod platform {
         };
         use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
-        let file = wide_path(program);
-        let params = wide_str(parameters);
-        let verb = wide_str("runas");
+        let file = wide(program);
+        let params = wide(parameters);
+        let verb = wide("runas");
         // SAFETY: SHELLEXECUTEINFOW is plain data; all-zero is its documented empty state.
         let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
         info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
@@ -913,9 +754,9 @@ mod platform {
         let Some(folder) = installer.parent() else {
             return false;
         };
-        let program = wide_path(installer);
-        let directory = wide_path(folder);
-        let mut command_line = wide_str(command_line);
+        let program = wide(installer);
+        let directory = wide(folder);
+        let mut command_line = wide(command_line);
         // SAFETY: STARTUPINFOW and PROCESS_INFORMATION are plain data; zeroed is their empty state.
         let mut startup: STARTUPINFOW = unsafe { std::mem::zeroed() };
         startup.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
@@ -956,7 +797,7 @@ mod platform {
     }
 
     pub fn hold_running_mutex() {
-        let name = wide_str(super::RUNNING_MUTEX_NAME);
+        let name = wide(super::RUNNING_MUTEX_NAME);
         // SAFETY: Creating an unowned named mutex; the handle is kept open for the life of the process.
         let _ = unsafe { CreateMutexW(ptr::null(), 0, name.as_ptr()) };
     }
@@ -1076,7 +917,7 @@ mod platform {
         allowed: &dyn Fn(&str) -> bool,
         limit: usize,
     ) -> Option<Vec<u8>> {
-        let agent_w = wide_str("HikariSub");
+        let agent_w = wide("HikariSub");
         // SAFETY: Opening WinHTTP session handle with automatic proxy.
         let session = WinHttpHandle(unsafe {
             WinHttpOpen(
@@ -1114,19 +955,19 @@ mod platform {
 
         let mut next = url.to_owned();
         for _ in 0..6 {
-            let wide = wide_str(&next);
+            let url_w = wide(&next);
             // SAFETY: Zero-initializing URL_COMPONENTS for WinHttpCrackUrl.
             let mut parts: URL_COMPONENTS = unsafe { std::mem::zeroed() };
             parts.dwStructSize = std::mem::size_of::<URL_COMPONENTS>() as u32;
             parts.dwHostNameLength = u32::MAX;
             parts.dwUrlPathLength = u32::MAX;
             parts.dwExtraInfoLength = u32::MAX;
-            let wide_len = wide.len().saturating_sub(1) as u32;
-            if wide_len == 0 {
+            let url_len = url_w.len().saturating_sub(1) as u32;
+            if url_len == 0 {
                 return None;
             }
-            // SAFETY: Cracking UTF-16 URL into slices pointing inside `wide`.
-            let cracked = unsafe { WinHttpCrackUrl(wide.as_ptr(), wide_len, 0, &mut parts) };
+            // SAFETY: Cracking UTF-16 URL into slices pointing inside `url_w`.
+            let cracked = unsafe { WinHttpCrackUrl(url_w.as_ptr(), url_len, 0, &mut parts) };
             if cracked == 0 || parts.lpszHostName.is_null() || parts.dwHostNameLength == 0 {
                 return None;
             }
@@ -1134,13 +975,13 @@ mod platform {
             if !allowed(&next) || (!secure && parts.nScheme != WINHTTP_INTERNET_SCHEME_HTTP) {
                 return None;
             }
-            // SAFETY: Slices lie within `wide` as validated by WinHttpCrackUrl.
+            // SAFETY: Slices lie within `url_w` as validated by WinHttpCrackUrl.
             let mut host_w: Vec<u16> = unsafe {
                 let slice =
                     std::slice::from_raw_parts(parts.lpszHostName, parts.dwHostNameLength as usize);
                 slice.iter().copied().chain(std::iter::once(0)).collect()
             };
-            // SAFETY: Slices lie within `wide` as validated by WinHttpCrackUrl.
+            // SAFETY: Slices lie within `url_w` as validated by WinHttpCrackUrl.
             let target_w: Vec<u16> = unsafe {
                 let mut v = if !parts.lpszUrlPath.is_null() && parts.dwUrlPathLength > 0 {
                     std::slice::from_raw_parts(parts.lpszUrlPath, parts.dwUrlPathLength as usize)
@@ -1165,7 +1006,7 @@ mod platform {
             if conn.0.is_null() {
                 return None;
             }
-            let verb_w = wide_str("GET");
+            let verb_w = wide("GET");
             // SAFETY: Opening WinHTTP GET request handle.
             let req = WinHttpHandle(unsafe {
                 WinHttpOpenRequest(

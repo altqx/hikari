@@ -3,8 +3,8 @@ use std::time::Duration;
 
 use futures::channel::oneshot;
 use gpui::{
-    App, Div, InteractiveElement as _, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, accesskit,
+    App, Div, ElementId, InteractiveElement as _, ParentElement as _, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, accesskit, div, px,
 };
 use hikari_ai::agent_controller::AgentController;
 use hikari_ai::swarm::{
@@ -12,6 +12,7 @@ use hikari_ai::swarm::{
     WorkerState,
 };
 use hikari_shell::{ToastHandle, ToastLevel, active_theme, colour_to_rgba};
+use hikari_theme::{ThemeMetrics, TypeRole, UiFontStyled as _};
 
 use crate::tr_cx;
 
@@ -55,6 +56,31 @@ fn keyboard_button(button: Stateful<Div>, label: SharedString, cx: &App) -> Stat
         .aria_label(label)
         .tab_index(0)
         .focus_visible(move |s| s.border_color(focus))
+}
+
+fn filter_chip(
+    id: impl Into<ElementId>,
+    label: SharedString,
+    active: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let theme = active_theme(cx);
+    let roles = theme.roles;
+    let (fill, border) = if active {
+        (theme.tint_fill(roles.accent(), 0.16), roles.accent())
+    } else {
+        (roles.raised(), roles.line())
+    };
+    keyboard_button(div().id(id), label.clone(), cx)
+        .px(px(6.0))
+        .py(px(2.0))
+        .rounded(px(ThemeMetrics::RADIUS))
+        .bg(colour_to_rgba(fill))
+        .border_1()
+        .border_color(colour_to_rgba(border))
+        .type_role(TypeRole::SMALL, cx)
+        .cursor_pointer()
+        .child(label)
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -252,22 +278,6 @@ pub fn group_workers_by_outcome(snapshot: &SwarmSnapshot) -> Vec<OutcomeWorkGrou
     }
 
     groups.into_values().collect()
-}
-
-pub fn format_timestamp_ms(ms: i64) -> String {
-    let clamped = ms.max(0) as u64;
-    let total_cs = clamped / 10;
-    let cs = total_cs % 100;
-    let total_secs = total_cs / 100;
-    let secs = total_secs % 60;
-    let total_mins = total_secs / 60;
-    let mins = total_mins % 60;
-    let hours = total_mins / 60;
-    if hours > 0 {
-        format!("{hours}:{mins:02}:{secs:02}.{cs:02}")
-    } else {
-        format!("{mins:02}:{secs:02}.{cs:02}")
-    }
 }
 
 pub fn format_scope_badge(worker: &WorkerSnapshot) -> String {

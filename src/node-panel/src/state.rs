@@ -1009,15 +1009,10 @@ mod tests {
             let entry = session.read_with(cx, |s, _| document_graphs(s.document()).remove(0));
             let mut graph = entry.graph.expect("readable");
             graph.nodes.push(GraphNode::new("lua", "lua.code"));
-            let end = |node: &str, port: &str| GraphEnd {
-                node: node.to_owned(),
-                port: port.to_owned(),
-            };
-            graph.wires.push(GraphWire {
-                from: end("lua", "n"),
-                to: end("emit", "layer"),
-                via: Vec::new(),
-            });
+            graph.wires.push(GraphWire::new(
+                GraphEnd::new("lua", "n"),
+                GraphEnd::new("emit", "layer"),
+            ));
             Self {
                 session,
                 effects,
@@ -1337,15 +1332,10 @@ mod tests {
                 let entry = document_graphs(doc.document()).remove(0);
                 let mut graph = entry.graph.expect("readable");
                 graph.nodes.push(GraphNode::new("info", "units.info"));
-                let end = |node: &str, port: &str| GraphEnd {
-                    node: node.to_owned(),
-                    port: port.to_owned(),
-                };
-                graph.wires.push(GraphWire {
-                    from: end("info", "width"),
-                    to: end("emit", "layer"),
-                    via: Vec::new(),
-                });
+                graph.wires.push(GraphWire::new(
+                    GraphEnd::new("info", "width"),
+                    GraphEnd::new("emit", "layer"),
+                ));
                 edit_graph(doc, entry.line, &graph).expect("edits");
                 c.refresh(doc);
                 assert!(c.apply(false, doc));

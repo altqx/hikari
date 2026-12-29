@@ -2,14 +2,15 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, Div, ElementId, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, Rgba, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, Window, canvas, div, px,
+    App, Bounds, Div, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
+    Pixels, Rgba, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window,
+    canvas, div, px,
 };
+use hikari_shell::widgets::icon;
 use hikari_shell::{
     LayoutDirection, LocaleDirectionExt as _, active_theme, colour_to_rgba, text_tooltip,
 };
-use hikari_theme::{Colour, IconBridge};
+use hikari_theme::Colour;
 
 pub const ICON_BUTTON_SIZE: f32 = 24.0;
 pub const ICON_SIZE: f32 = 16.0;
@@ -64,19 +65,6 @@ impl TransportPalette {
     pub fn ink(&self, enabled: bool) -> Colour {
         if enabled { self.text } else { self.disabled }
     }
-}
-
-pub fn icon(
-    role: &str,
-    size: f32,
-    colour: Colour,
-    accent: Colour,
-    window: &Window,
-    cx: &App,
-) -> Option<AnyElement> {
-    IconBridge::try_global(cx)?
-        .icon_element(role, px(size), colour, accent, false, window)
-        .map(IntoElement::into_any_element)
 }
 
 /// Qt `IconToolButton`: 24 px square, 16 px icon, hover and pressed overlays, `select` fill when checked.

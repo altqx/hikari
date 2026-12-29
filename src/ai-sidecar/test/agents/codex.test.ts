@@ -5,57 +5,29 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { whileTurnRuns } from "../../src/agent/session";
 import { CodexSession, redacted } from "../../src/agents/codex";
-import { McpServer } from "../../src/mcp/server";
 import type { SessionUpdate } from "../../src/protocol";
-import { HikariApi, sessionCalls } from "../../src/sidecar";
 import { Skills } from "../../src/skills/skills";
 import type { OperationName } from "../../src/tools/api.gen";
-import type { HikariCalls } from "../../src/tools/toolset";
 import { kMySkill, mySkillAnswers } from "../skills/my_skill";
 import { RpcError } from "../../src/rpc";
-import { qtLink } from "./qt_link";
+import { closeServers, fakeCalls, kJoined, kToken, logReader, qtLink, script, toolsChannel } from "./qt_link";
 
 const kFake = join(import.meta.dir, "..", "fixtures", "fake-codex.ts");
-const kToken = "t".repeat(64);
-const servers: { stop(force?: boolean): unknown }[] = [];
 
-afterEach(() => {
-    for (const server of servers.splice(0))
-        server.stop(true);
-});
-
-const kJoined = "You are Hikari AI.\n\nInstructions from the user's AGENTS.md:\n\nUse Oxford commas.\n\n" +
-    "Instructions from this Project's AGENTS.md:\n\nKeep honorifics.";
+afterEach(closeServers);
 
 function harness(answers: Partial<Record<OperationName, unknown>> = {}, system = "Be brief.", child?: ReturnType<typeof qtLink>,
     model = "") {
     const log = join(mkdtempSync(join(tmpdir(), "fake-codex-")), "log");
-    const calls: { operation: string; params: unknown }[] = [];
+    const { calls, fake } = fakeCalls(answers);
     const updates: SessionUpdate[] = [];
     const spawned: string[] = [];
     const closed: Promise<unknown>[] = [];
     let session: CodexSession | undefined;
     const params = { sessionId: "t1", agent: "codex" as const, model: { providerId: "", model }, system,
         ...(child ? { task: { parent: "p1", taskId: "k1", scope: { document: 1, lines: [1] } } } : {}) };
-    const fake: HikariCalls = {
-        call: (operation, p) => {
-            if (!operation.startsWith("skills."))
-                calls.push({ operation, params: p });
-            const answer = answers[operation];
-            return Promise.resolve((typeof answer === "function" ? answer(p) : answer) as never);
-        },
-    };
-    const mcp = new McpServer(() => whileTurnRuns(child ? sessionCalls(new HikariApi(child.peer, undefined, "t1"), params) : fake,
-        () => session), { name: "hikarisub", title: "HikariSub", version: "test" });
-    const channel = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: async (request) => {
-        if (request.headers.get("authorization") !== `Bearer ${kToken}`)
-            return new Response("Unauthorized", { status: 401 });
-        const answer = await mcp.message("channel:t1", await request.text());
-        return new Response(answer.reply ?? null, { status: answer.status });
-    } });
-    servers.push(channel);
+    const channel = toolsChannel(params, fake, child, () => session);
     const codex = session = new CodexSession("t1", params, {
         spawn: (id) => {
             spawned.push(id);
@@ -70,10 +42,7 @@ function harness(answers: Partial<Record<OperationName, unknown>> = {}, system =
         version: "test",
         skills: new Skills(fake, []),
     });
-    const script = (s: unknown) => [{ type: "text" as const, text: typeof s === "string" ? s : JSON.stringify(s) }];
-    const logged = (method: string) => readFileSync(log, "utf8").split("\n").filter((l) => l.startsWith(`${method} `))
-        .map((l) => JSON.parse(l.slice(method.length + 1)) as unknown);
-    return { session: codex, calls, updates, spawned, closed, script, logged, log };
+    return { session: codex, calls, updates, spawned, closed, script, logged: logReader(log), log };
 }
 
 describe("Codex through its app-server", () => {

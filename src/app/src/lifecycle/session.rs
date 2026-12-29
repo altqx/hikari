@@ -20,9 +20,10 @@ use hikari_settings::{
 use hikari_shell::{
     CommandError, CommandRegistry, FileDialogOutcome, FileDialogRole, FileDialogService,
     GeneratedLinesStore, LastDirMemory, OpenFileRequest, SaveFileRequest, SettingsHandle,
-    ToastHandle, ToastLevel, UnseenSources, WorkspaceHandle, audio_filters, keyframes_filters,
-    post_notice, remembered_unseen_sources, session_load_filters, session_save_filters,
-    shell_window_handle, shows_generated_lines, timecodes_filters, video_filters, window_project,
+    ToastHandle, ToastLevel, UnseenSources, WorkspaceHandle, audio_filters, file_name,
+    keyframes_filters, post_notice, remembered_unseen_sources, session_load_filters,
+    session_save_filters, shell_window_handle, shows_generated_lines, timecodes_filters,
+    video_filters, window_project,
 };
 use hikari_vcs_panel::RowMarksHandle;
 use hikari_video::sources::{is_dummy_video, parse_dummy_video};
@@ -164,14 +165,6 @@ const TAB_KEYS: [KeyCheck; 13] = [
     ("current", Value::is_boolean),
 ];
 
-fn whole_file(message: String) -> ParseFailure {
-    ParseFailure {
-        line: 0,
-        column: 0,
-        message,
-    }
-}
-
 fn check_records(
     records: &[Value],
     keys: &[KeyCheck],
@@ -182,13 +175,16 @@ fn check_records(
     for (i, record) in records.iter().enumerate() {
         let at = (i + 1).to_string();
         if !record.is_object() {
-            return Err(whole_file(say(not_an_object, &[at])));
+            return Err(ParseFailure::whole_file(say(not_an_object, &[at])));
         }
         let wrong = keys
             .iter()
             .find(|(key, fits)| record.get(key).is_some_and(|value| !fits(value)));
         if let Some((key, _)) = wrong {
-            return Err(whole_file(say(wrong_type, &[at, (*key).to_owned()])));
+            return Err(ParseFailure::whole_file(say(
+                wrong_type,
+                &[at, (*key).to_owned()],
+            )));
         }
     }
     Ok(())
@@ -206,7 +202,7 @@ fn read_json_session(text: &[u8], say: &Say) -> Result<SessionJson, ParseFailure
             message: say("session-it-is-not-valid-json", &[why]),
         }
     })?;
-    let fail = |id| Err(whole_file(say(id, &[])));
+    let fail = |id| Err(ParseFailure::whole_file(say(id, &[])));
     let version = value.get("version").and_then(Value::as_i64);
     if let Some(failure) = check_file_version(version, FORMAT_VERSION) {
         return Err(failure);
@@ -246,7 +242,7 @@ fn read_session(bytes: &[u8], say: &Say) -> Result<SessionJson, ParseFailure> {
     }
     let legacy = decode_session_bytes(bytes)
         .and_then(|text| parse_session(&text))
-        .ok_or_else(|| whole_file(say("session-session-file-is-corrupt", &[])))?;
+        .ok_or_else(|| ParseFailure::whole_file(say("session-session-file-is-corrupt", &[])))?;
     let last = legacy.tabs.len().saturating_sub(1);
     Ok(SessionJson {
         version: FORMAT_VERSION,
@@ -374,9 +370,6 @@ fn write_session(path: &Path, session: &SessionJson) -> bool {
         return false;
     };
     bytes.push(b'\n');
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
     let link_target = path
         .is_symlink()
         .then(|| path.canonicalize().ok())
@@ -1106,14 +1099,6 @@ fn restore_notice(text: SharedString, cx: &mut App) {
     }
 }
 
-fn file_name(path: impl AsRef<Path>) -> String {
-    let path = path.as_ref();
-    path.file_name()
-        .unwrap_or(path.as_os_str())
-        .to_string_lossy()
-        .into_owned()
-}
-
 fn retry_restore(row: usize, cx: &mut App) -> bool {
     let Some(entry) = cx
         .try_global::<SessionState>()
@@ -1193,13 +1178,7 @@ fn relink_restore(row: usize, cx: &mut App) -> Result<Value, CommandError> {
         _ => (FileDialogRole::Timecodes, timecodes_filters()),
     };
     let missing = Path::new(&entry.path).parent().map(Path::to_path_buf);
-    let folder = missing
-        .filter(|f| f.is_dir())
-        .or_else(|| {
-            cx.try_global::<LastDirMemory>()
-                .and_then(|m| m.directory_for(role).map(PathBuf::from))
-        })
-        .unwrap_or_default();
+    let folder = missing.filter(|f| f.is_dir()).unwrap_or_default();
     let request = OpenFileRequest {
         role,
         prompt_ftl: Cow::Borrowed("session-find"),
@@ -1306,14 +1285,6 @@ fn session_folder(cx: &App) -> PathBuf {
         .unwrap_or_default()
 }
 
-fn remember_folder(path: &Path, cx: &mut App) {
-    if cx.has_global::<LastDirMemory>() {
-        cx.update_global::<LastDirMemory, _>(|m, _| {
-            m.remember_chosen(FileDialogRole::Session, path, false)
-        });
-    }
-}
-
 /// The other computer a UNC or device path reaches, or the whole path when it names none.
 /// `\\?\C:\` is a local drive.
 fn network_target(path: &str) -> Option<&str> {
@@ -1387,7 +1358,7 @@ fn load_session_file(path: &Path, cx: &mut App) {
     let read = match std::fs::read(path) {
         Ok(bytes) => read_session(&bytes, &say(cx)),
         Err(_) if !path.exists() => return,
-        Err(_) => Err(whole_file(
+        Err(_) => Err(ParseFailure::whole_file(
             tr(cx, "session-it-could-not-be-read").to_string(),
         )),
     };
@@ -1435,7 +1406,6 @@ fn load_session_from_file(cx: &mut App) -> Result<Value, CommandError> {
             let Some(path) = paths.into_iter().next() else {
                 return;
             };
-            remember_folder(&path, cx);
             load_session_file(&path, cx);
         }),
     );
@@ -1468,7 +1438,6 @@ fn save_session_to_file(cx: &mut App) -> Result<Value, CommandError> {
             let Some(path) = paths.into_iter().next() else {
                 return;
             };
-            remember_folder(&path, cx);
             save_session_to(&path, cx);
         }),
     );

@@ -5,12 +5,12 @@ mod motion_data;
 mod motion_fit;
 mod motion_tags;
 mod number;
-mod printf;
 mod settings;
 
+pub use hikari_tools::AegisubFrameTimes as FrameTimes;
 pub use motion_data::{
-    DeriveFailure, DeriveProblem, ExtendFailure, ExtendProblem, ExtendedTrack, FrameTimes,
-    LineVisible, MotionCheck, MotionFollow, MotionOptions, MotionProblem, MotionTarget, SeriesFits,
+    DeriveFailure, DeriveProblem, ExtendFailure, ExtendProblem, ExtendedTrack, LineVisible,
+    MotionCheck, MotionFollow, MotionOptions, MotionProblem, MotionTarget, SeriesFits,
     apply_motion, check_extend, check_motion, derive_motion, extend_track, extend_tracked_lines,
     extrapolate_move, extrapolate_moves, follow_track, is_animated, motion_target, revert_motion,
     shift_at, worst_confidence,
@@ -22,6 +22,7 @@ pub use settings::{ExtendTrackingOptions, MotionSettings};
 
 use std::fmt::Write;
 
+use hikari_visual_tools::printf;
 use number::number;
 
 const HEADER: &[u8] = b"Adobe After Effects 6.0 Keyframe Data";

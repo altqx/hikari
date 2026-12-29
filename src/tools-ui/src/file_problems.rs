@@ -41,6 +41,14 @@ fn said(i18n: &I18n, id: &str, args: Args<'_>) -> String {
     i18n.format(id, &fluent)
 }
 
+fn one(name: &'static str, value: &str) -> Args<'static> {
+    vec![(name, FluentValue::from(value.to_owned()))]
+}
+
+fn shown((id, args): (&str, Args<'_>), cx: &App) -> SharedString {
+    with_app_i18n(cx, |i18n| said(i18n, id, args)).into()
+}
+
 pub(crate) fn sentence(problem: &FileProblem, row: Option<usize>, i18n: &I18n) -> String {
     use HssDiagnosticKind::DuplicateGeneratorForLine;
     let (id, args) = match &problem.cause {
@@ -57,7 +65,6 @@ pub(crate) fn sentence(problem: &FileProblem, row: Option<usize>, i18n: &I18n) -
 
 fn source_sentence(kind: &HssDiagnosticKind) -> (&'static str, Args<'_>) {
     use HssDiagnosticKind as Kind;
-    let one = |name, value: &str| vec![(name, FluentValue::from(value.to_owned()))];
     match kind {
         Kind::InvalidUtf8 => ("hss-problem-not-utf8", vec![]),
         Kind::InputTooLarge { .. }
@@ -132,7 +139,6 @@ fn source_sentence(kind: &HssDiagnosticKind) -> (&'static str, Args<'_>) {
 }
 
 fn file_sentence(path: &str, error: &IncludeError) -> (&'static str, Args<'static>) {
-    let one = |name, value: &str| vec![(name, FluentValue::from(value.to_owned()))];
     let named = |id, held: &str| (id, one("file", if held.is_empty() { path } else { held }));
     match error {
         IncludeError::NotFound(file) => named("hss-problem-no-file", file),
@@ -167,20 +173,17 @@ fn same_id_sentence(id: &str, first: &str, second: &str) -> (&'static str, Args<
 
 /// Why a file that a `.hss` names can't be used, as one sentence.
 pub fn file_text(error: &IncludeError, cx: &App) -> SharedString {
-    let (id, args) = file_sentence("", error);
-    with_app_i18n(cx, |i18n| said(i18n, id, args)).into()
+    shown(file_sentence("", error), cx)
 }
 
 /// What `kind` says is wrong, as one sentence.
 pub fn diagnostic_text(kind: &HssDiagnosticKind, cx: &App) -> SharedString {
-    let (id, args) = source_sentence(kind);
-    with_app_i18n(cx, |i18n| said(i18n, id, args)).into()
+    shown(source_sentence(kind), cx)
 }
 
 /// Why a template, graph, effect or motion block made no Lines, as one sentence.
 pub fn generator_text(why: &GeneratorFailure, cx: &App) -> SharedString {
-    let one = |name, value: &str| vec![(name, FluentValue::from(value.to_owned()))];
-    let (id, args) = match why {
+    let sentence = match why {
         GeneratorFailure::NotSupported => ("hss-problem-cant-make-lines", vec![]),
         GeneratorFailure::LuaNotAllowed => ("hss-problem-lua-not-allowed", vec![]),
         GeneratorFailure::Stopped => ("hss-problem-lines-stopped", vec![]),
@@ -189,52 +192,40 @@ pub fn generator_text(why: &GeneratorFailure, cx: &App) -> SharedString {
         GeneratorFailure::Tool(id) => (*id, vec![]),
         GeneratorFailure::Script(text) => ("hss-problem-script", one("text", text)),
     };
-    with_app_i18n(cx, |i18n| said(i18n, id, args)).into()
+    shown(sentence, cx)
 }
 
 /// Why `kind` stopped or warned an export or compile, as one sentence.
 pub fn problem_text(kind: &ProblemKind, cx: &App) -> SharedString {
-    let text = |id| with_app_i18n(cx, |i18n| i18n.get(id).into_owned()).into();
-    let with = |id, name, value: &str| {
-        with_app_i18n(cx, |i18n| {
-            said(i18n, id, vec![(name, FluentValue::from(value.to_owned()))])
-        })
-        .into()
+    let sentence = match kind {
+        ProblemKind::Source(kind) => return diagnostic_text(kind, cx),
+        ProblemKind::File(error) => return file_text(error, cx),
+        ProblemKind::FileChanged(file) => ("hss-problem-file-changed", one("file", file)),
+        ProblemKind::Generator(why) => return generator_text(why, cx),
+        ProblemKind::FontNotFound(name) => ("hss-problem-font-not-found", one("name", name)),
+        ProblemKind::VideoNotRead(name) => ("hss-problem-video-not-read", one("video", name)),
+        ProblemKind::IncludesNotLoaded => ("hss-problem-unreadable", vec![]),
+        ProblemKind::CannotCompile(reasons) => return read_only_text(reasons, cx),
     };
-    match kind {
-        ProblemKind::Source(kind) => diagnostic_text(kind, cx),
-        ProblemKind::File(error) => file_text(error, cx),
-        ProblemKind::FileChanged(file) => with("hss-problem-file-changed", "file", file),
-        ProblemKind::Generator(why) => generator_text(why, cx),
-        ProblemKind::FontNotFound(name) => with("hss-problem-font-not-found", "name", name),
-        ProblemKind::VideoNotRead(name) => with("hss-problem-video-not-read", "video", name),
-        ProblemKind::IncludesNotLoaded => text("hss-problem-unreadable"),
-        ProblemKind::CannotCompile(reasons) => read_only_text(reasons, cx),
-    }
+    shown(sentence, cx)
 }
 
 /// Why a `.hss` is open read-only and can't compile, as one sentence.
 pub fn read_only_text(reasons: &[ReadOnlyReason], cx: &App) -> SharedString {
-    let text = |id| with_app_i18n(cx, |i18n| i18n.get(id).into_owned()).into();
-    let with = |id, name, value: &str| {
-        with_app_i18n(cx, |i18n| {
-            said(i18n, id, vec![(name, FluentValue::from(value.to_owned()))])
-        })
-        .into()
-    };
-    match reasons.first() {
+    let sentence = match reasons.first() {
         Some(ReadOnlyReason::HigherVersion(_) | ReadOnlyReason::HigherEngine(_)) => {
-            text("hss-problem-newer-version")
+            ("hss-problem-newer-version", vec![])
         }
         Some(ReadOnlyReason::UnknownRequiredFeature(name)) => {
-            with("hss-problem-unknown-feature", "name", name)
+            ("hss-problem-unknown-feature", one("name", name))
         }
         Some(ReadOnlyReason::UnsupportedTextFormat(name)) => {
-            with("hss-problem-text-format", "name", name)
+            ("hss-problem-text-format", one("name", name))
         }
-        Some(ReadOnlyReason::GitConflictMarkers) => text("hss-problem-git-conflict"),
-        Some(ReadOnlyReason::ParseErrors) | None => text("hss-problem-unreadable"),
-    }
+        Some(ReadOnlyReason::GitConflictMarkers) => ("hss-problem-git-conflict", vec![]),
+        Some(ReadOnlyReason::ParseErrors) | None => ("hss-problem-unreadable", vec![]),
+    };
+    shown(sentence, cx)
 }
 
 pub(crate) fn place_text(

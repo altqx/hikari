@@ -3,14 +3,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::slice;
 
 use fluent_bundle::{FluentArgs, FluentBundle, FluentResource};
 use fluent_syntax::ast::{Expression, Pattern, PatternElement};
 use hikari_i18n::LOCALES;
 use hikari_i18n::ftl::PluralRule;
 use hikari_i18n::id::context_slug;
-use hikari_i18n::verify::{list_ftl_files, parse_ftl_file};
-use unic_langid::LanguageIdentifier;
+use hikari_i18n::verify::{list_ftl_files, load_bundle, parse_ftl_file};
 
 const NON_EN_LOCALES: &[&str] = &[
     "id", "ja", "ko-KR", "pl", "pt", "ru", "ta", "th-TH", "vi", "zh-Hans", "zh-Hant",
@@ -455,15 +455,6 @@ fn eval_en_forms_as_qt_sources(
     vec![eval_pattern_as_qt_source(bundle, pat)]
 }
 
-fn load_single_file_bundle(locale: &str, source: &str) -> FluentBundle<FluentResource> {
-    let lang: LanguageIdentifier = locale.parse().expect("valid locale");
-    let mut bundle = FluentBundle::new(vec![lang]);
-    bundle.set_use_isolating(false);
-    let res = FluentResource::try_new(source.to_string()).expect("valid ftl");
-    bundle.add_resource(res).expect("no duplicate ids");
-    bundle
-}
-
 #[test]
 fn context_registry_reads_and_refuses_broken_files() {
     let valid =
@@ -541,7 +532,7 @@ fn checked_in_catalogs_hold_grid_headings() {
     ];
 
     let en_grid = parse_ftl_file(&locales_dir.join("en/grid.ftl")).expect("parse en/grid.ftl");
-    let en_bundle = load_single_file_bundle("en", &en_grid.source);
+    let en_bundle = load_bundle("en", slice::from_ref(&en_grid)).expect("load en grid");
     let mut heading_ids: BTreeMap<String, String> = BTreeMap::new();
     for id in &en_grid.message_ids {
         let pat = en_bundle
@@ -563,7 +554,7 @@ fn checked_in_catalogs_hold_grid_headings() {
 
     for &locale in NON_EN_LOCALES {
         let grid = parse_ftl_file(&locales_dir.join(locale).join("grid.ftl")).expect("parse grid");
-        let bundle = load_single_file_bundle(locale, &grid.source);
+        let bundle = load_bundle(locale, slice::from_ref(&grid)).expect("load grid");
         for heading in headings {
             let id = &heading_ids[heading];
             let pat = bundle
@@ -586,7 +577,7 @@ fn checked_in_interface_copy_is_sentence_case() {
 
     let en_gettext =
         parse_ftl_file(&locales_dir.join("en/automation-gettext.ftl")).expect("en gettext");
-    let en_gt_bundle = load_single_file_bundle("en", &en_gettext.source);
+    let en_gt_bundle = load_bundle("en", slice::from_ref(&en_gettext)).expect("load en gettext");
     let mut legacy: BTreeSet<String> = BTreeSet::new();
     for id in &en_gettext.message_ids {
         if let Some(pat) = en_gt_bundle.get_message(id).and_then(|m| m.value()) {
@@ -604,7 +595,7 @@ fn checked_in_interface_copy_is_sentence_case() {
             continue;
         }
         let parsed = parse_ftl_file(&path).expect("parse en ftl");
-        let bundle = load_single_file_bundle("en", &parsed.source);
+        let bundle = load_bundle("en", slice::from_ref(&parsed)).expect("load en ftl");
         for id in &parsed.message_ids {
             let pat = bundle
                 .get_message(id)
@@ -790,7 +781,7 @@ fn checked_in_interface_text_follows_style_guide() {
         }
         let context = &stem_to_context[stem];
         let parsed = parse_ftl_file(&path).expect("parse en");
-        let bundle = load_single_file_bundle("en", &parsed.source);
+        let bundle = load_bundle("en", slice::from_ref(&parsed)).expect("load en ftl");
         for id in &parsed.message_ids {
             let pat = bundle
                 .get_message(id)

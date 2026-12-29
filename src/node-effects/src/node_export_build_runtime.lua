@@ -420,14 +420,9 @@ function hk_rel_pt(ux, uy, ox, oy, rot, sc)
 end
 
 function hk_rel_pts(pts, ux, uy, rot, sc)
-  local rad = rot * hk_pi / 180
-  local c, sn, k = hk_cos(rad), hk_sin(rad), sc / 100
   local out = {}
   for i = 1, #pts do
-    local ox, oy = pts[i][1], pts[i][2]
-    local dx = hk_floor(((ox * c + oy * sn) * k) * 1000 + 0.5) / 1000
-    local dy = hk_floor(((-ox * sn + oy * c) * k) * 1000 + 0.5) / 1000
-    out[i] = { ux + dx, uy + dy }
+    out[i] = { hk_rel_pt(ux, uy, pts[i][1], pts[i][2], rot, sc) }
   end
   return out
 end
@@ -609,24 +604,14 @@ local function hk_starts_tag(tags, at, name)
 end
 
 local function hk_has_shadow_conflict(tags)
-  local pos_tags = { "bord", "xbord", "ybord", "shad", "blur" }
-  local nz_tags = { "xshad", "yshad" }
+  local negative_counts = { bord = false, xbord = false, ybord = false, shad = false, blur = false, xshad = true, yshad = true }
   for i = 1, #tags do
     if hk_sub(tags, i, i) == "\\" then
-      for k = 1, #pos_tags do
-        local name = pos_tags[k]
+      for name, negative in _G.pairs(negative_counts) do
         if hk_starts_tag(tags, i, name) then
           local rest = hk_sub(tags, i + 1 + #name)
           local v = hk_tonum(string.match(rest, "^[ \t]*([+-]?%d*%.?%d+)"))
-          if v and v > 0 then return true end
-        end
-      end
-      for k = 1, #nz_tags do
-        local name = nz_tags[k]
-        if hk_starts_tag(tags, i, name) then
-          local rest = hk_sub(tags, i + 1 + #name)
-          local v = hk_tonum(string.match(rest, "^[ \t]*([+-]?%d*%.?%d+)"))
-          if v and v ~= 0 then return true end
+          if v and (v > 0 or negative and v < 0) then return true end
         end
       end
     end
@@ -634,7 +619,7 @@ local function hk_has_shadow_conflict(tags)
   return false
 end
 
-local function hk_extract_col(tags, fallback)
+local function hk_last_tag_value(tags, name_a, name_b, fallback)
   local res, depth = fallback, 0
   for i = 1, #tags do
     local ch = hk_sub(tags, i, i)
@@ -643,38 +628,9 @@ local function hk_extract_col(tags, fallback)
     elseif ch == ")" and depth > 0 then
       depth = depth - 1
     elseif depth == 0 and ch == "\\" then
-      local after
-      if hk_starts_tag(tags, i, "1c") then
-        after = i + 3
-      elseif hk_starts_tag(tags, i, "c") then
-        after = i + 2
-      end
-      if after then
-        local m = string.match(hk_sub(tags, after), "^(&[Hh][^&]*&)")
-        if m then res = m end
-      end
-    end
-  end
-  return res
-end
-
-local function hk_extract_alpha(tags, fallback)
-  local res, depth = fallback, 0
-  for i = 1, #tags do
-    local ch = hk_sub(tags, i, i)
-    if ch == "(" then
-      depth = depth + 1
-    elseif ch == ")" and depth > 0 then
-      depth = depth - 1
-    elseif depth == 0 and ch == "\\" then
-      local after
-      if hk_starts_tag(tags, i, "1a") then
-        after = i + 3
-      elseif hk_starts_tag(tags, i, "alpha") then
-        after = i + 6
-      end
-      if after then
-        local m = string.match(hk_sub(tags, after), "^(&[Hh][^&]*&)")
+      local name = hk_starts_tag(tags, i, name_a) and name_a or hk_starts_tag(tags, i, name_b) and name_b
+      if name then
+        local m = string.match(hk_sub(tags, i + 1 + #name), "^(&[Hh][^&]*&)")
         if m then res = m end
       end
     end
@@ -773,7 +729,7 @@ end
 local function hk_shadow_move(mv, place, clean, style_col, style_alpha)
   local pts = mv.pts
   if not pts or #pts < 2 then return "" end
-  local out = "\\1a&HFF&\\3a&HFF&\\bord0\\4c" .. hk_extract_col(clean, style_col) .. "\\4a" .. hk_extract_alpha(clean, style_alpha)
+  local out = "\\1a&HFF&\\3a&HFF&\\bord0\\4c" .. hk_last_tag_value(clean, "1c", "c", style_col) .. "\\4a" .. hk_last_tag_value(clean, "1a", "alpha", style_alpha)
   local prec = mv.prec
   if prec == nil then prec = 2 end
   local function off(p)

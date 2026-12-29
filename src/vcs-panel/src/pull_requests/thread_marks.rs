@@ -10,8 +10,8 @@ use hikari_document::{DocumentId, LineId};
 use hikari_seams::{RowMark, RowMarkKind};
 use hikari_settings::WindowId;
 use hikari_shell::{
-    CommandAvailability, CommandDescriptor, CommandRegistry, DocumentSessionChanged,
-    DocumentSessionEntity, HotkeyWindow, ProblemsHandle, WorkspaceHandle,
+    CommandAvailability, CommandDescriptor, CommandRegistry, DocumentSessionChanged, HotkeyWindow,
+    ProblemsHandle, WorkspaceHandle,
 };
 use hikari_vcs::VcsProblem;
 use hikari_vcs::hosts::discussion::{Discussion, Thread};
@@ -21,7 +21,7 @@ use serde_json::Value;
 use super::service::{PAUSE, PullRequests};
 use super::tab::open_pull_request;
 use crate::accounts::accounts;
-use crate::source_control::{SourceControl, in_window};
+use crate::source_control::{RowMarks, SourceControl, in_window};
 
 const THREAD_MARKS_SOURCE: &str = "vcs.review";
 const OPEN_THREAD: &str = "source_control.open_review_thread";
@@ -59,12 +59,6 @@ struct ThreadMarks {
     _watches: Vec<Subscription>,
 }
 
-fn active_session(cx: &App) -> Option<(DocumentId, Entity<DocumentSessionEntity>)> {
-    let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
-    let document = workspace.active_document()?;
-    Some((document, workspace.session_entity(document)?))
-}
-
 impl ThreadMarks {
     fn new(pull_requests: Entity<PullRequests>, cx: &mut Context<Self>) -> Self {
         let source_control = pull_requests.read(cx).source_control().clone();
@@ -89,7 +83,7 @@ impl ThreadMarks {
     }
 
     fn follow(&mut self, cx: &mut Context<Self>) {
-        let active = active_session(cx);
+        let active = RowMarks::active_session(cx);
         let document = active.as_ref().map(|(document, _)| *document);
         let is_other = document != self.document;
         if is_other {
@@ -171,7 +165,7 @@ impl ThreadMarks {
 
     fn look(&mut self, wait: Duration, cx: &mut Context<Self>) {
         let threads = self.threads_here(cx);
-        let session = active_session(cx).map(|(_, session)| session);
+        let session = RowMarks::active_session(cx).map(|(_, session)| session);
         let (Some((path, threads)), Some(session), Some(reviewed)) =
             (threads, session, &self.reviewed)
         else {
@@ -240,7 +234,7 @@ impl ThreadMarks {
     }
 
     fn thread_on_active_line(&self, cx: &App) -> Option<(PathBuf, u64, String)> {
-        let (_, session) = active_session(cx)?;
+        let (_, session) = RowMarks::active_session(cx)?;
         let active = session.read(cx).selection().active?;
         let (_, thread) = self.found.iter().find(|(line, _)| *line == active)?;
         self.on_pull_request(thread.id.clone())

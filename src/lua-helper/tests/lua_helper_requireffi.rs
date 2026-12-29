@@ -1,13 +1,12 @@
 mod common;
 
 use common::{
-    Harness, MACRO_SCRIPT, RunRecord, TempDir, autoload_dir, fixture, helper_path, include_dir,
-    line_id, macro_session, open_session, repo_root, select_lines,
+    Harness, MACRO_SCRIPT, TempDir, autoload_dir, disable_depctrl_updater, fixture, include_dir,
+    line_id, macro_session, make_automation_dir, open_session, repo_root, select_lines,
 };
 use hikari_automation::{
-    AutomationPathContext, DialogReply, LuaScriptHost, RunOutcome, ScriptHostEvent,
-    ScriptHostState, ServiceHandler, automation_folders, decode_automation_path,
-    snapshot_for_macro,
+    AutomationPathContext, DialogReply, RunOutcome, ScriptHostState, ServiceHandler,
+    automation_folders, decode_automation_path, snapshot_for_macro,
 };
 use hikari_lua_protocol::{
     DialogRequest, HostService, HostServiceReply, MacroSnapshot, initial_dialog_result,
@@ -22,56 +21,27 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-fn disable_depctrl_updater(automation: &Path) {
-    let config_dir = automation.join("config");
-    std::fs::create_dir_all(&config_dir).expect("create config dir");
-    std::fs::write(
-        config_dir.join("l0.DependencyControl.json"),
-        r#"{"config":{"updaterEnabled":false}}"#,
-    )
-    .expect("write depctrl config");
-}
-
-fn make_automation_dir(root: &Path) -> PathBuf {
-    let automation = root.join("Automation");
-    for sub in ["log", "autosave", "temp"] {
-        std::fs::create_dir_all(automation.join(sub)).expect("create automation subdir");
+fn make_shipped_and_user_dirs(work: &TempDir) -> (PathBuf, AutomationPathContext, String) {
+    let user = work.join("Automation");
+    let paths = AutomationPathContext {
+        automation_dir: repo_root()
+            .join("Automation")
+            .to_string_lossy()
+            .into_owned(),
+        user_automation_dir: user.to_string_lossy().into_owned(),
+        windows: cfg!(windows),
+        ..AutomationPathContext::default()
+    };
+    let folders = automation_folders(
+        &paths.automation_dir,
+        &paths.user_automation_dir,
+        paths.windows,
+    );
+    for dir in &folders.made {
+        std::fs::create_dir_all(dir).expect("create automation folder");
     }
-    disable_depctrl_updater(&automation);
-    automation
-}
-
-fn load_with_env(
-    script: impl Into<String>,
-    services: Option<ServiceHandler>,
-    include: String,
-    compile_cache: String,
-    extra_env: Vec<(String, String)>,
-) -> Harness {
-    let host = LuaScriptHost::new(helper_path(), script, include, 3);
-    host.set_service_handler(services);
-    host.set_compile_cache(compile_cache);
-    host.set_extra_env(extra_env);
-    let rec = Arc::new(Mutex::new(RunRecord::default()));
-    let rec_cb = Arc::clone(&rec);
-    host.set_listener(Arc::new(move |ev| {
-        let mut r = rec_cb.lock().unwrap_or_else(|e| e.into_inner());
-        match ev {
-            ScriptHostEvent::Logged { text, .. } => r.log.push(text),
-            ScriptHostEvent::Task(t) => r.tasks.push(t),
-            ScriptHostEvent::Progress(p) => r.progress.push(p),
-            ScriptHostEvent::DialogWithdrawn => r.withdrawn += 1,
-            ScriptHostEvent::Unavailable(reason) => r.unavailable = Some(reason),
-            ScriptHostEvent::Finished { outcome, message } => {
-                r.outcome = Some(outcome);
-                r.message = message;
-            }
-            _ => {}
-        }
-    }));
-    host.load();
-    let _ = host.wait_loaded(Duration::from_secs(30));
-    Harness { host, rec }
+    let include = folders.include.join("\n");
+    (user, paths, include)
 }
 
 fn decode_path_service(paths: AutomationPathContext) -> ServiceHandler {
@@ -117,58 +87,6 @@ fn clean_slashes(path: &str) -> String {
     } else {
         joined
     }
-}
-
-fn sha1_hex(data: &[u8]) -> String {
-    let mut h0: u32 = 0x6745_2301;
-    let mut h1: u32 = 0xEFCD_AB89;
-    let mut h2: u32 = 0x98BA_DCFE;
-    let mut h3: u32 = 0x1032_5476;
-    let mut h4: u32 = 0xC3D2_E1F0;
-
-    let bit_len = (data.len() as u64).wrapping_mul(8);
-    let mut msg = data.to_vec();
-    msg.push(0x80);
-    while (msg.len() % 64) != 56 {
-        msg.push(0);
-    }
-    msg.extend_from_slice(&bit_len.to_be_bytes());
-
-    for chunk in msg.as_chunks::<64>().0 {
-        let mut w = [0u32; 80];
-        for (i, &word) in chunk.as_chunks::<4>().0.iter().enumerate() {
-            w[i] = u32::from_be_bytes(word);
-        }
-        for i in 16..80 {
-            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
-        }
-        let (mut a, mut b, mut c, mut d, mut e) = (h0, h1, h2, h3, h4);
-        for (i, &wi) in w.iter().enumerate() {
-            let (f, k) = match i {
-                0..=19 => ((b & c) | ((!b) & d), 0x5A82_7999u32),
-                20..=39 => (b ^ c ^ d, 0x6ED9_EBA1u32),
-                40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1B_BCDC),
-                _ => (b ^ c ^ d, 0xCA62_C1D6),
-            };
-            let temp = a
-                .rotate_left(5)
-                .wrapping_add(f)
-                .wrapping_add(e)
-                .wrapping_add(k)
-                .wrapping_add(wi);
-            e = d;
-            d = c;
-            c = b.rotate_left(30);
-            b = a;
-            a = temp;
-        }
-        h0 = h0.wrapping_add(a);
-        h1 = h1.wrapping_add(b);
-        h2 = h2.wrapping_add(c);
-        h3 = h3.wrapping_add(d);
-        h4 = h4.wrapping_add(e);
-    }
-    format!("{h0:08x}{h1:08x}{h2:08x}{h3:08x}{h4:08x}")
 }
 
 struct FeedServer {
@@ -322,12 +240,7 @@ fn sub_inspector_measures_a_rendered_line() {
         include_dir(),
         String::new(),
     );
-    assert_eq!(
-        h.host.state(),
-        ScriptHostState::Ready,
-        "{}",
-        h.host.last_error()
-    );
+    h.assert_ready();
     let snapshot = snapshot_for_macro(&mut session).expect("snapshot");
     assert!(h.run_snapshot_timeout("Bounds", &snapshot, false, Duration::from_secs(30)));
     assert_eq!(h.outcome(), Some(RunOutcome::Ok), "{}", h.message());
@@ -402,12 +315,7 @@ fn ass_foundation_defaults_belong_to_their_line_and_document() {
         include_dir(),
         String::new(),
     );
-    assert_eq!(
-        h.host.state(),
-        ScriptHostState::Ready,
-        "{}",
-        h.host.last_error()
-    );
+    h.assert_ready();
 
     let styles = &MACRO_SCRIPT[MACRO_SCRIPT.find("[V4+ Styles]").unwrap()..];
     let styles_and_format = &styles[..styles.find("Dialogue:").unwrap()];
@@ -517,12 +425,7 @@ fn dependency_control_loads_while_the_script_loads() {
     std::fs::remove_file(&entries[0]).expect("remove cache entry");
 
     let reloaded = load_with_paths(None);
-    assert_eq!(
-        reloaded.host.state(),
-        ScriptHostState::Ready,
-        "{}",
-        reloaded.host.last_error()
-    );
+    reloaded.assert_ready();
     assert_eq!(reloaded.host.info().moon_compiled, 1);
     assert_eq!(
         reloaded.host.info().moon_cache_hits,
@@ -533,23 +436,7 @@ fn dependency_control_loads_while_the_script_loads() {
 #[test]
 fn dependency_control_finds_the_shipped_modules() {
     let work = TempDir::new("depctrl-entry");
-    let shipped = repo_root().join("Automation");
-    let user = work.join("Automation");
-    let paths = AutomationPathContext {
-        automation_dir: shipped.to_string_lossy().into_owned(),
-        user_automation_dir: user.to_string_lossy().into_owned(),
-        windows: cfg!(windows),
-        ..AutomationPathContext::default()
-    };
-    let folders = automation_folders(
-        &paths.automation_dir,
-        &paths.user_automation_dir,
-        paths.windows,
-    );
-    for dir in &folders.made {
-        std::fs::create_dir_all(dir).expect("create automation folder");
-    }
-    let include = folders.include.join("\n");
+    let (user, paths, include) = make_shipped_and_user_dirs(&work);
     disable_depctrl_updater(&user);
 
     let h = Harness::load_with(
@@ -558,12 +445,7 @@ fn dependency_control_finds_the_shipped_modules() {
         include,
         String::new(),
     );
-    assert_eq!(
-        h.host.state(),
-        ScriptHostState::Ready,
-        "{}",
-        h.host.last_error()
-    );
+    h.assert_ready();
 
     let found = || -> (String, String) {
         assert!(h.run_to_end("Find"));
@@ -573,7 +455,7 @@ fn dependency_control_finds_the_shipped_modules() {
         (flag.to_owned(), clean_slashes(rest))
     };
 
-    let shipped_mod = shipped.join("automation/Include/l0/Functional.moon");
+    let shipped_mod = Path::new(&include_dir()).join("l0/Functional.moon");
     assert_eq!(
         found(),
         (
@@ -614,7 +496,7 @@ fn dependency_control_installs_and_updates_from_a_feed() {
     let publish = |version: &str, feed_path: &str| {
         let mod_path = format!("/Greeter-{version}.lua");
         let bytes = module_bytes(version);
-        let hash = sha1_hex(&bytes);
+        let hash = sha1_smol::Sha1::from(&bytes).digest().to_string();
         server.set_file(&mod_path, bytes);
         let feed_json = json!({
             "dependencyControlFeedFormatVersion": "0.4.0",
@@ -642,23 +524,7 @@ fn dependency_control_installs_and_updates_from_a_feed() {
     };
 
     let work = TempDir::new("depctrl-feed");
-    let shipped = repo_root().join("Automation");
-    let user = work.join("Automation");
-    let paths = AutomationPathContext {
-        automation_dir: shipped.to_string_lossy().into_owned(),
-        user_automation_dir: user.to_string_lossy().into_owned(),
-        windows: cfg!(windows),
-        ..AutomationPathContext::default()
-    };
-    let folders = automation_folders(
-        &paths.automation_dir,
-        &paths.user_automation_dir,
-        paths.windows,
-    );
-    for dir in &folders.made {
-        std::fs::create_dir_all(dir).expect("create automation folder");
-    }
-    let include = folders.include.join("\n");
+    let (user, paths, include) = make_shipped_and_user_dirs(&work);
 
     let config_dir = user.join("config");
     std::fs::create_dir_all(&config_dir).expect("create config dir");
@@ -684,7 +550,7 @@ fn dependency_control_installs_and_updates_from_a_feed() {
     let installed_path = user.join("automation/include/test/Greeter.lua");
 
     publish("1.0.0", "/other.json");
-    let h = load_with_env(
+    let h = Harness::load_with_env(
         fixture("depctrl-feed.lua"),
         Some(decode_path_service(paths.clone())),
         include.clone(),
@@ -695,12 +561,7 @@ fn dependency_control_installs_and_updates_from_a_feed() {
             ("HIKARI_TEST_ADD_FEED".to_owned(), other.clone()),
         ],
     );
-    assert_eq!(
-        h.host.state(),
-        ScriptHostState::Ready,
-        "{}",
-        h.host.last_error()
-    );
+    h.assert_ready();
     let asked = Arc::new(Mutex::new(String::new()));
     let asked_cb = Arc::clone(&asked);
     h.host.set_dialog_handler(Some(Arc::new(
@@ -732,7 +593,7 @@ fn dependency_control_installs_and_updates_from_a_feed() {
     server.remove_file("/other.json");
 
     publish("1.0.0", "/feed.json");
-    let h = load_with_env(
+    let h = Harness::load_with_env(
         fixture("depctrl-feed.lua"),
         Some(decode_path_service(paths.clone())),
         include.clone(),
@@ -742,12 +603,7 @@ fn dependency_control_installs_and_updates_from_a_feed() {
             ("HIKARI_TEST_VERSION".to_owned(), "1.1.0".to_owned()),
         ],
     );
-    assert_eq!(
-        h.host.state(),
-        ScriptHostState::Ready,
-        "{}",
-        h.host.last_error()
-    );
+    h.assert_ready();
     assert!(h.run_snapshot_timeout(
         "Install",
         &MacroSnapshot::default(),
@@ -789,7 +645,7 @@ fn dependency_control_installs_and_updates_from_a_feed() {
 
     server.remove_file("/feed.json");
     publish("1.2.0", "/other.json");
-    let h = load_with_env(
+    let h = Harness::load_with_env(
         fixture("depctrl-feed.lua"),
         Some(decode_path_service(paths)),
         include,
@@ -800,12 +656,7 @@ fn dependency_control_installs_and_updates_from_a_feed() {
             ("HIKARI_TEST_ADD_FEED".to_owned(), other),
         ],
     );
-    assert_eq!(
-        h.host.state(),
-        ScriptHostState::Ready,
-        "{}",
-        h.host.last_error()
-    );
+    h.assert_ready();
     assert!(h.run_snapshot_timeout(
         "Update",
         &MacroSnapshot::default(),
@@ -847,7 +698,7 @@ fn capture_probe_corpus_runs_in_this_host() {
     };
 
     let probe_path = repo_root().join("tests/fixtures/legacy-cases/automation/capture-probe.lua");
-    let h = load_with_env(
+    let h = Harness::load_with_env(
         probe_path.to_string_lossy().into_owned(),
         Some(decode_path_service(paths)),
         include_dir(),
@@ -864,12 +715,7 @@ fn capture_probe_corpus_runs_in_this_host() {
             ("HIKARI_CAPTURE_AT_LOAD".to_owned(), "1".to_owned()),
         ],
     );
-    assert_eq!(
-        h.host.state(),
-        ScriptHostState::Ready,
-        "{}",
-        h.host.last_error()
-    );
+    h.assert_ready();
     assert!(h.run_snapshot_timeout(
         "Capture corpus",
         &MacroSnapshot::default(),
@@ -1056,12 +902,7 @@ end)
         include_dir(),
         String::new(),
     );
-    assert_eq!(
-        h.host.state(),
-        ScriptHostState::Ready,
-        "{}",
-        h.host.last_error()
-    );
+    h.assert_ready();
     assert!(h.run_snapshot_timeout(
         "Test",
         &MacroSnapshot::default(),

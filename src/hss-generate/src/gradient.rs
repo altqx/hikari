@@ -423,33 +423,20 @@ pub(crate) fn lines(
 mod tests {
     use super::*;
     use crate::Generators;
+    use crate::effect_tests::HalfEm;
     use hikari_ass::load_ass;
     use hikari_document::{CommandRefusal, DocumentSession, SubtitleDocument};
     use hikari_hss::{
         CompileError, CompileOptions, HssDocument, NoopGeneratorProvider, compile_to_ass,
         encode_hss, parse_hss,
     };
-    use hikari_seams::{TextExtents, TextMeasurePort, TextMeasureStyle};
+    use hikari_seams::TextMeasurePort;
     use hikari_subtitle::{Line, LineId};
     use hikari_visual_tools::{
         Gesture, GradientTool, Pointer, PointerButton, PointerKind, SourceGeometry, ValueEdit,
         VideoView, VisualHost, VisualTool,
     };
     use std::sync::Arc;
-
-    struct HalfEm;
-
-    impl TextMeasurePort for HalfEm {
-        fn measure(&self, style: &TextMeasureStyle, text: &str) -> Option<TextExtents> {
-            let narrow = text.matches('i').count() as f64 * 0.3;
-            Some(TextExtents {
-                width: (text.chars().count() as f64 * 0.5 - narrow) * style.font_size,
-                height: style.font_size,
-                descent: style.font_size * 0.2,
-                ext_lead: 0.0,
-            })
-        }
-    }
 
     struct Host {
         view: VideoView,
@@ -626,7 +613,7 @@ mod tests {
             &'a [(&'a str, i32)],
             &'a [(&'a str, &'a str)],
         );
-        let cases: [Case<'_>; 13] = [
+        let cases: [Case<'_>; 14] = [
             (
                 &[CLIPPED],
                 &[("mode0", 1)],
@@ -676,6 +663,7 @@ mod tests {
                 &[("mode6", 1), ("tag", 15)],
                 &[("to0", "9.5")],
             ),
+            (&[CLIPPED, RECOLOURED], &[("mode0", 1), ("stops", 1)], &[]),
         ];
         for (texts, options, values) in cases {
             let file = file(texts);
@@ -695,20 +683,6 @@ mod tests {
             };
             assert_eq!(texts(&made), texts(&expected), "{options:?} {values:?}");
         }
-    }
-
-    #[test]
-    fn lines_blended_into_each_other_give_one_row_of_strips_at_the_last() {
-        let file = file(&[CLIPPED, RECOLOURED]);
-        let (tool, on_ass) = applied_on_ass(&file, &[("mode0", 1), ("stops", 1)], &[]);
-        let in_hss = with_gradient(&file, tool.spec(), 2);
-        let made = compiled_lines(&in_hss, &generators()).unwrap();
-        let texts = |lines: Vec<Vec<u8>>| lines;
-        assert!(on_ass.len() > 2);
-        assert_eq!(
-            texts(made.lines().map(|line| line.text.clone()).collect()),
-            texts(on_ass.iter().map(|line| line.text.clone()).collect()),
-        );
     }
 
     #[test]

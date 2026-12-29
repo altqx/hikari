@@ -7,7 +7,7 @@ use hikari_hss_session::{
     note_left_out, release_effects,
 };
 use hikari_subtitle::{Line, LineId, Record, SharedLine};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 /// What makes the generated Lines of one source, for [`paste_effect`]. It stays usable after its file closes.
 #[derive(Debug, Clone, PartialEq)]
@@ -131,14 +131,6 @@ fn for_style(block: &HssBlock, name: &str, id: HssId) -> HssBlock {
     block
 }
 
-fn unused_ids(binding: &HssBinding, count: usize) -> Option<Vec<HssId>> {
-    let mut ids = BTreeSet::new();
-    while ids.len() < count {
-        ids.insert(binding.id_for_block().ok()?);
-    }
-    Some(ids.into_iter().collect())
-}
-
 fn paste_block(
     document: &mut SubtitleDocument,
     lines: &[LineId],
@@ -188,7 +180,7 @@ fn paste_block(
     } else {
         sources.iter().map(|source| vec![source.clone()]).collect()
     };
-    let mut ids = unused_ids(&binding, groups.len() * 2)?.into_iter();
+    let mut ids = binding.ids_for_blocks(groups.len() * 2).ok()?.into_iter();
     let is_shared = |block: &HssBlock| matches!(block, HssBlock::Template(_) | HssBlock::Graph(_));
     let mut left_out = 0;
     let edited = edit_hss(document, |hss| {
@@ -288,7 +280,7 @@ fn paste_style(
             return None;
         }
     }
-    let ids = unused_ids(&binding, makers.len())?;
+    let ids = binding.ids_for_blocks(makers.len()).ok()?;
     let restyled_sources: Vec<HssId> = karaoke.keys().chain(&sources).cloned().collect();
     let mut left_out = 0;
     let edited = edit_hss(document, |hss| {
@@ -338,6 +330,7 @@ mod tests {
     use hikari_hss::TemplaterKind;
     use hikari_hss_session::{convert_to_hss, karaoke_to_blocks, open_hss, templates_to_blocks};
     use hikari_motion_data::FrameTimes;
+    use std::collections::BTreeSet;
 
     const HEAD: &str = "HikariSub Source 1\nseed: q4m7d2xa\n\n[style Default]\nfont: 72 Arial\n\n";
     const KARAOKE: &str = "[karaoke kkkkkkkk] 1 2\nstyle: OP\n~ 0 la\n\n";

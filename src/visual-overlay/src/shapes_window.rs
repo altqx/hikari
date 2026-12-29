@@ -8,7 +8,6 @@ use gpui::{
     Subscription, Window, canvas, div, point, prelude::*, px, size,
 };
 use gpui_component::input::{InputEvent, InputState, Textarea, TextareaState};
-use hikari_i18n::FluentArgs;
 use hikari_settings::WindowId;
 use hikari_shell::controls::{
     Button, ControlColours, FieldInput, Segment, SegmentedButtons, TextField, TierChip,
@@ -16,7 +15,7 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     DialogButtonRole, DialogContent, DialogSpec, DialogWindowSpec, I18nHandle,
-    LocaleDirectionExt as _, Modality, TextMenu, colour_to_rgba, open_dialog_window,
+    LocaleDirectionExt as _, Modality, TextMenu, colour_to_rgba,
 };
 use hikari_theme::{TypeRole, UiFont};
 use hikari_visual_tools::{
@@ -24,15 +23,17 @@ use hikari_visual_tools::{
     script::line_text,
 };
 
-use crate::dialog_kit::{DialogHandle, InputsHome, ask, history_buttons, question_button};
+use crate::dialog_kit::{
+    DialogHandle, InputsHome, accept_dialog, ask, history_buttons, question_button,
+};
+use crate::fullscreen_typesetting::translate_args;
 use crate::host::editable_session_entity;
 use crate::tiered_editor::{
     EditorWords, TieredEditor, is_menu_key, more_button, new_item_button, open_tier_menu,
-    settings_tier,
 };
 use crate::views::{translate, translate_count};
 use crate::widgets::{BoundsCell, MenuButton, Palette, icon};
-use crate::window_tools::{ToolDialog, dialog_opened, open_dialog, shell_of, visual_tools};
+use crate::window_tools::{ToolDialog, open_dialog, shell_of, show_tool_dialog, visual_tools};
 
 pub(crate) fn close_shapes_editor(shell: WindowId, cx: &mut App) {
     if let Some(open) = open_dialog(shell, ToolDialog::Shapes, cx) {
@@ -80,17 +81,8 @@ pub fn open_shapes_editor(window: &mut Window, cx: &mut App) -> bool {
     spec.smallest_height = Some(px(WINDOW_HEIGHT));
     spec.initial_focus = Some(view.read(cx).list_focus.clone());
     spec.default_button = Some(view.read(cx).close_focus.clone());
-    spec.on_enter = Some(Rc::new(move |_, cx| {
-        if let Some(handle) = enter.borrow().clone() {
-            handle.accept(cx);
-        }
-    }));
-    let Some(opened) = open_dialog_window(window, cx, view, spec) else {
-        return false;
-    };
-    *handle.borrow_mut() = Some(opened.clone());
-    dialog_opened(shell, ToolDialog::Shapes, opened, cx);
-    true
+    spec.on_enter = Some(Rc::new(move |_, cx| accept_dialog(&enter, cx)));
+    show_tool_dialog(shell, ToolDialog::Shapes, &handle, view, spec, window, cx)
 }
 
 const TITLE: &str = "visual-tools-edit-shapes-ecc46347";
@@ -121,23 +113,6 @@ fn step_text(step: i32, cx: &App) -> SharedString {
         .ok()
         .and_then(|i| STEP_IDS.get(i))
         .map(|id| translate(cx, id))
-        .unwrap_or_default()
-}
-
-fn format_arg(cx: &App, id: &'static str, arg: &str) -> String {
-    let mut args = FluentArgs::new();
-    args.set("arg1", arg.to_owned());
-    cx.try_global::<I18nHandle>()
-        .map(|h| h.0.read(cx).format(id, &args))
-        .unwrap_or_else(|| id.to_owned())
-}
-
-fn format_size(cx: &App, w: f64, h: f64) -> String {
-    let mut args = FluentArgs::new();
-    args.set("arg1", format!("{}", w.round()));
-    args.set("arg2", format!("{}", h.round()));
-    cx.try_global::<I18nHandle>()
-        .map(|h| h.0.read(cx).format("visual-tools-text-171f7429", &args))
         .unwrap_or_default()
 }
 
@@ -590,8 +565,7 @@ impl TieredEditor for ShapesWindow {
 
     fn send(&mut self, transfer: TierTransfer, clash: &ClashChoice, cx: &mut Context<Self>) {
         let moves = transfer == TierTransfer::Move;
-        self.edition
-            .send_to_other_tier(moves, clash, &clash.new_name);
+        self.edition.send_to_other_tier(moves, clash);
         self.kept(cx);
         self.show_fields(cx);
     }
@@ -751,11 +725,7 @@ impl ShapesWindow {
 
     fn close_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.host {
-            Host::Window => {
-                if let Some(handle) = self.handle.borrow().clone() {
-                    handle.accept(cx);
-                }
-            }
+            Host::Window => accept_dialog(&self.handle, cx),
             Host::Inspector => crate::fullscreen_typesetting::close_tool(self.shell, window, cx),
         }
     }
@@ -803,9 +773,11 @@ impl ShapesWindow {
             ShapeNameCheck::Separator => {
                 translate(cx, "visual-tools-a-name-can-t-contain-5cb8a0e7").to_string()
             }
-            ShapeNameCheck::Taken => {
-                format_arg(cx, "visual-tools-another-shape-is-named-press", &self.taken)
-            }
+            ShapeNameCheck::Taken => translate_args(
+                cx,
+                "visual-tools-another-shape-is-named-press",
+                &[&self.taken],
+            ),
         };
         cx.notify();
     }
@@ -821,15 +793,15 @@ impl ShapesWindow {
         }
         let current = self.edition.current().name.clone();
         let spec = DialogSpec::new("shapesReplace", TITLE)
-            .message(format_arg(
+            .message(translate_args(
                 cx,
                 "visual-tools-replace-the-shape",
-                &self.taken,
+                &[&self.taken],
             ))
-            .detail(format_arg(
+            .detail(translate_args(
                 cx,
                 "visual-tools-takes-its-name-and-its",
-                &current,
+                &[&current],
             ))
             .buttons(vec![
                 question_button("replace", "visual-tools-replace", DialogButtonRole::Danger),
@@ -1075,10 +1047,10 @@ impl ShapesWindow {
                 .gap(px(10.0))
                 .role(accesskit::Role::ListItem)
                 .aria_label(if preset.mark.hidden {
-                    format_arg(
+                    translate_args(
                         cx,
                         "visual-tools-hidden-by-the-project-s-d69aeb14",
-                        &preset.name,
+                        &[&preset.name],
                     )
                 } else {
                     preset.name.clone()
@@ -1132,8 +1104,7 @@ impl ShapesWindow {
             let tier = preset.mark.tier;
             if has_project {
                 row = row.children(i18n.as_ref().map(|i18n| {
-                    TierChip::new(("shape-row-tier", i), i18n, settings_tier(tier))
-                        .disabled(preset.mark.hidden)
+                    TierChip::new(("shape-row-tier", i), i18n, tier).disabled(preset.mark.hidden)
                 }));
             } else if own {
                 row = row.child(
@@ -1344,7 +1315,8 @@ impl ShapesWindow {
         let caption = if !show {
             translate(cx, "visual-tools-the-shape-keeps-its-last").to_string()
         } else if bw > 0.0 || bh > 0.0 {
-            format_size(cx, bw, bh)
+            let (width, height) = (bw.round().to_string(), bh.round().to_string());
+            translate_args(cx, "visual-tools-text-171f7429", &[&width, &height])
         } else {
             String::new()
         };

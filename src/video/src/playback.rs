@@ -987,11 +987,7 @@ impl VideoSession {
     }
 
     pub fn frame_before_end_ms(&self, end_ms: i64) -> Option<i64> {
-        let tc = self
-            .replaced_timecodes
-            .as_ref()
-            .or_else(|| self.decoder.as_ref().map(|d| d.timecodes()))?;
-        tc.frame_at_ms_for(end_ms, true)
+        self.timecodes()?.frame_at_ms_for(end_ms, true)
     }
 
     /// Seeks to `frame` (clamped to `[0, frame_count - 1]`), or queues it while closed.

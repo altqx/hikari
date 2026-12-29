@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, ElementId, FontWeight, KeyDownEvent, SharedString,
-    Window, accesskit, div, prelude::*, px,
+    Stateful, Window, accesskit, div, prelude::*, px,
 };
 use hikari_i18n::FluentArgs;
 use hikari_shell::controls::{Button, ButtonKind, theme_icon, tinted_icon};
@@ -81,7 +81,7 @@ pub(super) fn count(n: usize) -> FluentArgs<'static> {
     args
 }
 
-pub(super) fn service_name(id: &str) -> String {
+pub(crate) fn service_name(id: &str) -> String {
     match id {
         "brave" => "Brave Search",
         "tavily" => "Tavily",
@@ -350,6 +350,14 @@ pub(super) fn install_trust_of(item: &Value, cx: &App) -> String {
     tr_cx(cx, "agent-unverified-the-package-isn-t").to_string()
 }
 
+pub(super) fn disclosure_chevron(open: bool, cx: &App) -> &'static str {
+    match program_direction(cx) {
+        _ if open => "chevron-down",
+        LayoutDirection::Rtl => "chevron-left",
+        LayoutDirection::Ltr => "chevron-right",
+    }
+}
+
 fn mono_box(text: String, cx: &App) -> Div {
     let roles = active_theme(cx).roles;
     div()
@@ -369,12 +377,47 @@ impl TimelineView {
         self.expanded.contains(&(index, tag))
     }
 
-    fn toggle_expanded(&mut self, index: usize, tag: u32, cx: &mut Context<Self>) {
+    pub(super) fn toggle_expanded(&mut self, index: usize, tag: u32, cx: &mut Context<Self>) {
         self.timeline_unfolds = true;
         if !self.expanded.remove(&(index, tag)) {
             self.expanded.insert((index, tag));
         }
         cx.notify();
+    }
+
+    pub(super) fn disclosure_row(
+        id: &'static str,
+        label: &str,
+        (index, tag): (usize, u32),
+        padding: f32,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let raised = colour_to_rgba(active_theme(cx).roles.raised());
+        flow_row(cx)
+            .id((id, index))
+            .role(accesskit::Role::Button)
+            .aria_label(tr_cx(cx, label))
+            .tab_index(0)
+            .w_full()
+            .p(px(padding))
+            .items_center()
+            .gap(px(6.0))
+            .rounded(px(ThemeMetrics::RADIUS))
+            .cursor_pointer()
+            .hover(move |s| s.bg(raised))
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                    if !event.is_held {
+                        this.toggle_expanded(index, tag, cx);
+                    }
+                    cx.stop_propagation();
+                }
+            }))
+            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                if !matches!(event, ClickEvent::Keyboard(_)) {
+                    this.toggle_expanded(index, tag, cx);
+                }
+            }))
     }
 
     fn search_row(
@@ -538,13 +581,6 @@ impl TimelineView {
             }
             None => tr_cx(cx, "agent-thought"),
         };
-        let chevron = if open {
-            "chevron-down"
-        } else if rtl {
-            "chevron-left"
-        } else {
-            "chevron-right"
-        };
         let raised = colour_to_rgba(roles.raised());
         let line = colour_to_rgba(roles.line());
         div()
@@ -554,42 +590,30 @@ impl TimelineView {
             .flex_col()
             .gap(px(4.0))
             .child(
-                flow_row(cx)
-                    .id(("agentThoughtToggle", index))
-                    .role(accesskit::Role::Button)
-                    .aria_label(tr_cx(cx, "agent-toggle-thinking"))
-                    .tab_index(0)
-                    .w_full()
-                    .p(px(3.0))
-                    .items_center()
-                    .gap(px(6.0))
-                    .rounded(px(ThemeMetrics::RADIUS))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(raised))
-                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
-                        if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                            if !event.is_held {
-                                this.toggle_expanded(index, TAG_THOUGHT, cx);
-                            }
-                            cx.stop_propagation();
-                        }
-                    }))
-                    .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-                        if !matches!(event, ClickEvent::Keyboard(_)) {
-                            this.toggle_expanded(index, TAG_THOUGHT, cx);
-                        }
-                    }))
-                    .child(theme_icon(chevron, 12.0, true, window, cx))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_ellipsis()
-                            .whitespace_nowrap()
-                            .type_role(TypeRole::SMALL, cx)
-                            .text_color(colour_to_rgba(roles.muted()))
-                            .child(label),
-                    ),
+                Self::disclosure_row(
+                    "agentThoughtToggle",
+                    "agent-toggle-thinking",
+                    (index, TAG_THOUGHT),
+                    3.0,
+                    cx,
+                )
+                .child(theme_icon(
+                    disclosure_chevron(open, cx),
+                    12.0,
+                    true,
+                    window,
+                    cx,
+                ))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_ellipsis()
+                        .whitespace_nowrap()
+                        .type_role(TypeRole::SMALL, cx)
+                        .text_color(colour_to_rgba(roles.muted()))
+                        .child(label),
+                ),
             )
             .when(open && !text.is_empty(), |d| {
                 d.child(
@@ -652,14 +676,6 @@ impl TimelineView {
         } else {
             format!("{label} · {}", names.join(", "))
         };
-        let chevron = if open {
-            "chevron-down"
-        } else if rtl {
-            "chevron-left"
-        } else {
-            "chevron-right"
-        };
-        let raised = colour_to_rgba(roles.raised());
         let line = colour_to_rgba(roles.line());
 
         let mut container = div()
@@ -669,49 +685,37 @@ impl TimelineView {
             .flex_col()
             .gap(px(2.0))
             .child(
-                flow_row(cx)
-                    .id(("agentToolGroupToggle", first_index))
-                    .role(accesskit::Role::Button)
-                    .aria_label(tr_cx(cx, "agent-toggle-tool-group"))
-                    .tab_index(0)
-                    .w_full()
-                    .p(px(3.0))
-                    .items_center()
-                    .gap(px(6.0))
-                    .rounded(px(ThemeMetrics::RADIUS))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(raised))
-                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
-                        if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                            if !event.is_held {
-                                this.toggle_expanded(first_index, TAG_TOOL_GROUP, cx);
-                            }
-                            cx.stop_propagation();
-                        }
-                    }))
-                    .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-                        if !matches!(event, ClickEvent::Keyboard(_)) {
-                            this.toggle_expanded(first_index, TAG_TOOL_GROUP, cx);
-                        }
-                    }))
-                    .child(theme_icon(
-                        if any_running { "run-busy" } else { "search" },
-                        14.0,
-                        true,
-                        window,
-                        cx,
-                    ))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_ellipsis()
-                            .whitespace_nowrap()
-                            .type_role(TypeRole::SMALL, cx)
-                            .text_color(colour_to_rgba(roles.muted()))
-                            .child(SharedString::from(summary)),
-                    )
-                    .child(theme_icon(chevron, 12.0, true, window, cx)),
+                Self::disclosure_row(
+                    "agentToolGroupToggle",
+                    "agent-toggle-tool-group",
+                    (first_index, TAG_TOOL_GROUP),
+                    3.0,
+                    cx,
+                )
+                .child(theme_icon(
+                    if any_running { "run-busy" } else { "search" },
+                    14.0,
+                    true,
+                    window,
+                    cx,
+                ))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_ellipsis()
+                        .whitespace_nowrap()
+                        .type_role(TypeRole::SMALL, cx)
+                        .text_color(colour_to_rgba(roles.muted()))
+                        .child(SharedString::from(summary)),
+                )
+                .child(theme_icon(
+                    disclosure_chevron(open, cx),
+                    12.0,
+                    true,
+                    window,
+                    cx,
+                )),
             );
 
         if open {

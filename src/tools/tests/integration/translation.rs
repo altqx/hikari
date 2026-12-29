@@ -1,5 +1,5 @@
-use hikari_ass::{SaveOptions, encode_ass, load_ass};
-use hikari_document::{CommandRefusal, DocumentSession, SubtitleDocument};
+use crate::common::{load, saved};
+use hikari_document::{CommandRefusal, DocumentSession};
 use hikari_subtitle::{SubtitleFormat, decode_styles};
 use hikari_tools::translation_mode::{
     paste_translation, turn_off_translation_mode, turn_on_translation_mode_step,
@@ -12,6 +12,22 @@ Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shad
 MarginR, MarginV, Encoding\n\
 Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\
 Style: O,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,8,10,10,10,1\n\n";
+
+const TL_SCRIPT: &str = "\
+[Script Info]
+ScriptType: v4.00+
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,A
+Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,B
+Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,C
+Dialogue: 0,0:00:07.00,0:00:08.00,Default,,0,0,0,,D
+";
 
 fn pairs_script() -> String {
     format!(
@@ -35,14 +51,6 @@ fn plain_script() -> String {
          Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,A\n\
          Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,B\n"
     )
-}
-
-fn load(text: &str) -> SubtitleDocument {
-    SubtitleDocument::new(load_ass(text.as_bytes()).document)
-}
-
-fn saved(doc: &SubtitleDocument) -> String {
-    String::from_utf8(encode_ass(doc.parts(), SaveOptions::default())).unwrap()
 }
 
 fn events_from(file: &str) -> &str {
@@ -77,17 +85,6 @@ fn turning_on_is_one_step_and_undo_takes_it_back() {
     assert!(session.document().script_info(b"TLMode Style").is_none());
     assert_eq!(decode_styles(session.document()).len(), 2);
     assert_eq!(saved(session.document()), plain);
-}
-
-#[test]
-fn only_for_ass() {
-    let mut srt = load("[Events]\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,A\n");
-    srt.set_format(SubtitleFormat::Srt);
-    let mut session = DocumentSession::new(srt, false);
-    assert_eq!(
-        turn_on_translation_mode_step(&mut session).unwrap_err(),
-        CommandRefusal::Invalid
-    );
 }
 
 #[test]
@@ -205,9 +202,7 @@ fn turned_off_then_on_again_makes_a_new_tl_mode_style() {
     );
 }
 
-fn pasted(text: &str, extension: &str) -> Vec<String> {
-    let mut session = DocumentSession::new(load(&plain_script()), false);
-    paste_translation(&mut session, text.as_bytes(), extension.as_bytes(), None).unwrap();
+fn tl_texts(session: &DocumentSession) -> Vec<String> {
     let lines = session.document().lines();
     lines
         .map(|l| {
@@ -215,6 +210,78 @@ fn pasted(text: &str, extension: &str) -> Vec<String> {
             format!("{}/{}", text(&l.text), text(l.translation()))
         })
         .collect()
+}
+
+fn pasted(text: &str, extension: &str) -> Vec<String> {
+    let mut session = DocumentSession::new(load(&plain_script()), false);
+    paste_translation(&mut session, text.as_bytes(), extension.as_bytes(), None).unwrap();
+    tl_texts(&session)
+}
+
+#[test]
+fn fills_shown_lines_then_appends_and_turns_on_translation_mode() {
+    let mut session = DocumentSession::new(load(TL_SCRIPT), false);
+    let steps = session.history_size();
+    paste_translation(
+        &mut session,
+        b"one\ntwo\n\nthree\nfour\nfive\n",
+        b"txt",
+        None,
+    )
+    .unwrap();
+    assert_eq!(session.history_size(), steps + 1);
+    assert_eq!(
+        session.history_steps().last().unwrap().name,
+        b"Pasting translation"
+    );
+    assert_eq!(
+        tl_texts(&session),
+        ["A/one", "B/two", "C/three", "D/four", "/five"]
+    );
+    let d = session.document();
+    let appended = d.lines().nth(4).unwrap();
+    assert_eq!(appended.start.value.microseconds(), 0);
+    assert_eq!(appended.end.value.microseconds(), 0);
+    assert_eq!(appended.style, b"Default");
+    assert_eq!(d.script_info(b"TLMode"), Some(&b"Yes"[..]));
+    assert_eq!(d.script_info(b"TLMode Style"), Some(&b"TLmode"[..]));
+    assert_eq!(d.script_info(b"TLMode Showtl"), Some(&b"Yes"[..]));
+    let styles = decode_styles(d);
+    assert_eq!(styles.len(), 2);
+    assert_eq!(styles[1].name, b"TLmode");
+    assert_eq!(styles[1].alignment, b"8");
+    let file = saved(d);
+    assert!(
+        file.contains(
+            "ScriptType: v4.00+\nTLMode Style: TLmode\nTLMode: Yes\nTLMode Showtl: Yes\n\n"
+        ),
+        "{file}"
+    );
+    assert!(
+        file.contains(
+            "Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\
+             Style: TLmode,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,8,10,10,10,1\n"
+        ),
+        "{file}"
+    );
+    assert!(
+        file.contains(
+            "Dialogue: 0,0:00:01.00,0:00:02.00,TLmode,,0,0,0,,A\n\
+             Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,one\n"
+        ),
+        "{file}"
+    );
+    assert!(
+        file.contains(
+            "Dialogue: 0,0:00:00.00,0:00:00.00,TLmode,,0,0,0,,\n\
+             Dialogue: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,,five"
+        ),
+        "{file}"
+    );
+    assert!(session.undo());
+    assert!(session.document().script_info(b"TLMode").is_none());
+    assert_eq!(decode_styles(session.document()).len(), 1);
+    assert_eq!(tl_texts(&session)[0], "A/");
 }
 
 #[test]

@@ -1,10 +1,9 @@
+mod common;
 mod karaoke_support;
 
+use common::{helper_path, include_dir};
 use hikari_ass::{KARA_FROM_KEY, extradata_value, load_ass};
-use hikari_automation::{
-    BUILTIN_KARAOKE_TEMPLATER, LuaScriptHost, RunOutcome, ScriptHostEvent, ScriptHostState,
-    apply_macro_result, snapshot_for_macro,
-};
+use hikari_automation::BUILTIN_KARAOKE_TEMPLATER;
 use hikari_document::{DocumentSession, SubtitleDocument};
 use hikari_hss::{
     CompileError, CompileOptions, GeneratedAssLine, GeneratorFailure, HssBlock, HssDocument, HssId,
@@ -13,45 +12,16 @@ use hikari_hss::{
 use hikari_hss_generate::{Generators, Inputs, LuaHelper, LuaPermission, Services, generated_line};
 use hikari_subtitle::LineId;
 use karaoke_support::{
-    FakeMeasure, corpus_dir, encode_ass_text, fake_measure_reply, helper_path, include_dir,
-    load_ass_text, without_karaoke_marks,
+    FakeMeasure, apply_script, corpus_dir, karaok_dir, load_ass_text, pristine_script, saved,
+    templated, templated_with_log, upstream_karaok,
 };
-use serde_json::Value as JsonValue;
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::path::Path;
+use std::sync::Arc;
 
 const APPLY: &str = "Apply karaoke template";
 const UPSTREAM_KARAOK_APPLY: &str = "Apply karaoke template (modded with furigana)";
 const UPSTREAM_KARAOK_NO_FURI: &str = "Apply karaoke template (modded)";
-
-fn pristine_script() -> String {
-    corpus_dir()
-        .join("kara-templater-aegisub-3.2.2.lua")
-        .to_string_lossy()
-        .into_owned()
-}
-
-fn karaok_dir() -> PathBuf {
-    corpus_dir().join("karaok")
-}
-
-fn upstream_karaok() -> String {
-    karaok_dir()
-        .join("kara-templater-karaok.lua")
-        .to_string_lossy()
-        .into_owned()
-}
-
-fn includes_for(script: &str) -> String {
-    let shipped = include_dir();
-    if script == upstream_karaok() {
-        format!("{shipped}\n{}", karaok_dir().join("include").display())
-    } else {
-        shipped
-    }
-}
 
 fn list_corpus(dir: &Path) -> Vec<String> {
     let mut out: Vec<String> = std::fs::read_dir(dir)
@@ -85,89 +55,14 @@ fn edited_corpus(rel: &str, edits: &[(&str, &str)]) -> String {
     text
 }
 
-fn saved(session: &DocumentSession) -> String {
-    encode_ass_text(&without_karaoke_marks(session.document()))
-}
-
-struct KtHarness {
-    log: String,
-    report: JsonValue,
-}
-
-impl KtHarness {
-    fn new() -> Self {
-        Self {
-            log: String::new(),
-            report: JsonValue::Null,
-        }
-    }
-
-    fn load_host(script: &str) -> (LuaScriptHost, Arc<Mutex<String>>) {
-        let host = LuaScriptHost::new(helper_path(), script, includes_for(script), 3);
-        host.set_service_handler(Some(Arc::new(|r, reply| reply(fake_measure_reply(&r)))));
-        let log = Arc::new(Mutex::new(String::new()));
-        let log_ref = log.clone();
-        host.set_listener(Arc::new(move |ev| {
-            if let ScriptHostEvent::Logged { text, .. } = ev {
-                log_ref.lock().unwrap().push_str(&text);
-            }
-        }));
-        host.load();
-        host.wait_loaded(Duration::from_secs(10));
-        (host, log)
-    }
-
-    fn macro_index(host: &LuaScriptHost, name: &str) -> i32 {
-        host.info()
-            .macros
-            .iter()
-            .position(|m| m.name == name)
-            .unwrap_or_else(|| panic!("no macro `{name}`")) as i32
-    }
-
-    fn apply(&mut self, session: &mut DocumentSession, script: &str, macro_name: &str) -> bool {
-        let (host, log) = Self::load_host(script);
-        assert_eq!(
-            host.state(),
-            ScriptHostState::Ready,
-            "{}",
-            host.last_error()
-        );
-        let snapshot = snapshot_for_macro(session).expect("snapshot");
-        let idx = Self::macro_index(&host, macro_name);
-        if !host.run(idx, &snapshot, false) {
-            return false;
-        }
-        let Some((outcome, msg)) = host.wait_finished(Duration::from_secs(50)) else {
-            panic!("run did not finish");
-        };
-        self.log = log.lock().unwrap().clone();
-        assert_eq!(outcome, RunOutcome::Ok, "{msg}\n{}", self.log);
-        let res = host.last_result().expect("last result");
-        self.report = if res.report.is_empty() {
-            JsonValue::Null
-        } else {
-            serde_json::from_str(&res.report).unwrap_or(JsonValue::Null)
-        };
-        apply_macro_result(session, &snapshot, &res, macro_name, "").is_ok()
-    }
-
-    fn templated_text(&mut self, text: &str, script: &str, macro_name: &str) -> String {
-        let mut session = DocumentSession::new(load_ass_text(text), false);
-        assert!(self.apply(&mut session, script, macro_name));
-        saved(&session)
-    }
-
-    fn templated_file(&mut self, path: &Path, script: &str, macro_name: &str) -> String {
-        let text = std::fs::read_to_string(path)
-            .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
-        self.templated_text(&text, script, macro_name)
-    }
+fn templated_file(path: &Path, script: &str, macro_name: &str) -> String {
+    let text =
+        std::fs::read_to_string(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    templated(&text, script, macro_name)
 }
 
 #[test]
 fn karaoke_templater_stock_documents_match_aegisub_322_byte_for_byte() {
-    let mut h = KtHarness::new();
     let docs = list_corpus(&corpus_dir());
     assert_eq!(docs.len(), 9);
     let pristine = pristine_script();
@@ -182,7 +77,7 @@ fn karaoke_templater_stock_documents_match_aegisub_322_byte_for_byte() {
         let golden = golden_of(&doc);
         for script in scripts {
             assert_eq!(
-                h.templated_file(&doc, script, APPLY),
+                templated_file(&doc, script, APPLY),
                 golden,
                 "{script} mismatch on {name}"
             );
@@ -192,14 +87,13 @@ fn karaoke_templater_stock_documents_match_aegisub_322_byte_for_byte() {
 
 #[test]
 fn karaoke_templater_departures_match_their_goldens() {
-    let mut h = KtHarness::new();
     for (dir, count) in [(corpus_dir(), 3), (karaok_dir(), 16)] {
         let dir = dir.join("departures");
         let docs = list_corpus(&dir);
         assert_eq!(docs.len(), count);
         for name in docs {
             let doc = dir.join(&name);
-            let made = h.templated_file(&doc, BUILTIN_KARAOKE_TEMPLATER, APPLY);
+            let made = templated_file(&doc, BUILTIN_KARAOKE_TEMPLATER, APPLY);
             assert_eq!(made, golden_of(&doc), "{name}");
         }
     }
@@ -207,17 +101,16 @@ fn karaoke_templater_departures_match_their_goldens() {
 
 #[test]
 fn karaoke_templater_karaok_documents_match_upstream_karaok_byte_for_byte() {
-    let mut h = KtHarness::new();
     let docs = list_corpus(&karaok_dir());
     assert_eq!(docs.len(), 7);
     let upstream = upstream_karaok();
     for name in docs {
         let doc = karaok_dir().join(&name);
-        let up = h.templated_file(&doc, &upstream, UPSTREAM_KARAOK_APPLY);
+        let up = templated_file(&doc, &upstream, UPSTREAM_KARAOK_APPLY);
         let golden = golden_of(&doc);
         assert_eq!(up, golden, "upstream karaOK mismatch on {name}");
         assert_eq!(
-            h.templated_file(&doc, BUILTIN_KARAOKE_TEMPLATER, APPLY),
+            templated_file(&doc, BUILTIN_KARAOKE_TEMPLATER, APPLY),
             golden,
             "builtin karaOK mismatch on {name}"
         );
@@ -226,7 +119,6 @@ fn karaoke_templater_karaok_documents_match_upstream_karaok_byte_for_byte() {
 
 #[test]
 fn karaoke_templater_a_furichar_reading_sits_above_the_base_line() {
-    let mut h = KtHarness::new();
     let text = edited_corpus(
         "karaok/departures/furichar-positions.ass",
         &[(
@@ -234,7 +126,7 @@ fn karaoke_templater_a_furichar_reading_sits_above_the_base_line() {
             "!$smiddle!/!$ltop!/!$sheight!",
         )],
     );
-    let out = h.templated_text(&text, BUILTIN_KARAOKE_TEMPLATER, APPLY);
+    let out = templated(&text, BUILTIN_KARAOKE_TEMPLATER, APPLY);
     let mut readings = 0;
     let marker = ",Default-furigana,,0,0,0,fx,";
     for line in out.lines() {
@@ -262,7 +154,6 @@ fn karaoke_templater_a_furichar_reading_sits_above_the_base_line() {
 
 #[test]
 fn karaoke_templater_ln_kara_kanjipos_in_322_mode_is_a_problem_naming_karaok_mode() {
-    let mut h = KtHarness::new();
     let text = edited_corpus(
         "karaok/ln-kara.ass",
         &[(
@@ -270,19 +161,17 @@ fn karaoke_templater_ln_kara_kanjipos_in_322_mode_is_a_problem_naming_karaok_mod
             "Karaoke Templater: Aegisub 3.2.2",
         )],
     );
-    let out = h.templated_text(&text, BUILTIN_KARAOKE_TEMPLATER, APPLY);
+    let (out, log) = templated_with_log(&text, BUILTIN_KARAOKE_TEMPLATER, APPLY);
     assert!(!out.is_empty());
     assert!(
-        h.log.contains("ln.tag.kanjipos works only in karaOK mode"),
-        "{}",
-        h.log
+        log.contains("ln.tag.kanjipos works only in karaOK mode"),
+        "{log}"
     );
 }
 
 #[test]
 fn karaoke_templater_furigana_styles_false_adds_no_furigana_styles_as_upstreams_furigana_off_macro()
 {
-    let mut h = KtHarness::new();
     let text = edited_corpus(
         "karaok/classes.ass",
         &[(
@@ -290,22 +179,18 @@ fn karaoke_templater_furigana_styles_false_adds_no_furigana_styles_as_upstreams_
             "Comment: 0,0:00:00.00,0:00:05.00,Romaji,,0,0,0,code once,furigana_styles = false\nComment: 0,0:00:00.00,0:00:05.00,Romaji,,0,0,0,template line,",
         )],
     );
-    let builtin = h.templated_text(&text, BUILTIN_KARAOKE_TEMPLATER, APPLY);
+    let builtin = templated(&text, BUILTIN_KARAOKE_TEMPLATER, APPLY);
     assert!(!builtin.contains("-furigana"));
     let upstream = upstream_karaok();
     assert_eq!(
         builtin,
-        h.templated_text(&text, &upstream, UPSTREAM_KARAOK_NO_FURI)
+        templated(&text, &upstream, UPSTREAM_KARAOK_NO_FURI)
     );
-    assert_ne!(
-        h.templated_text(&text, &upstream, UPSTREAM_KARAOK_APPLY),
-        builtin
-    );
+    assert_ne!(templated(&text, &upstream, UPSTREAM_KARAOK_APPLY), builtin);
 }
 
 #[test]
 fn karaoke_templater_furigana_styles_false_keeps_the_problem_lines_selected() {
-    let mut h = KtHarness::new();
     let text = edited_corpus(
         "errors.ass",
         &[(
@@ -315,7 +200,7 @@ fn karaoke_templater_furigana_styles_false_keeps_the_problem_lines_selected() {
     );
     let mut session = DocumentSession::new(load_ass_text(&text), false);
     let ids: Vec<LineId> = session.document().lines().map(|l| l.id).collect();
-    assert!(h.apply(&mut session, BUILTIN_KARAOKE_TEMPLATER, APPLY));
+    apply_script(&mut session, BUILTIN_KARAOKE_TEMPLATER, APPLY);
     let expected: BTreeSet<LineId> = ids[1..10].iter().copied().collect();
     assert_eq!(session.selection().selected, expected);
     assert_eq!(session.selection().active, Some(ids[1]));
@@ -324,10 +209,9 @@ fn karaoke_templater_furigana_styles_false_keeps_the_problem_lines_selected() {
 
 #[test]
 fn karaoke_templater_karaok_additions_run_in_stock_mode_where_322_only_warned() {
-    let mut h = KtHarness::new();
     let doc = corpus_dir().join("departures/stock-additions.ass");
-    let builtin = h.templated_file(&doc, BUILTIN_KARAOKE_TEMPLATER, APPLY);
-    let builtin_log = h.log.clone();
+    let text = std::fs::read_to_string(&doc).unwrap();
+    let (builtin, builtin_log) = templated_with_log(&text, BUILTIN_KARAOKE_TEMPLATER, APPLY);
     assert_eq!(builtin, golden_of(&doc));
     assert!(!builtin_log.contains("Unknown modifier"), "{builtin_log}");
     assert!(!builtin_log.contains("Runtime error"), "{builtin_log}");
@@ -335,8 +219,8 @@ fn karaoke_templater_karaok_additions_run_in_stock_mode_where_322_only_warned() 
     assert!(!builtin.contains("Default,,0,0,0,fx,{\\1c&H0000FF&}"));
     assert!(builtin.contains(",fx,number/1/2/"));
 
-    assert_ne!(h.templated_file(&doc, &pristine_script(), APPLY), builtin);
-    let stock_log = h.log.clone();
+    let (stock, stock_log) = templated_with_log(&text, &pristine_script(), APPLY);
+    assert_ne!(stock, builtin);
     for warning in [
         "Unknown modifier in template: style",
         "Unknown modifier in template: lsyl",
@@ -359,16 +243,14 @@ fn karaoke_templater_karaok_additions_run_in_stock_mode_where_322_only_warned() 
 
 #[test]
 fn karaoke_templater_karaok_count_variables_stay_text_in_stock_mode() {
-    let mut h = KtHarness::new();
     let doc = "[Script Info]\nScriptType: v4.00+\nPlayResX: 1280\nPlayResY: 720\nKaraoke Templater: Aegisub 3.2.2\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Arial,40,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,2,8,20,20,20,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nComment: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,template syl,$len/$ci/$slen/$i\nComment: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,template line,$llen\nDialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\k50}ka{\\k50}ra\n";
-    let builtin = h.templated_text(doc, BUILTIN_KARAOKE_TEMPLATER, APPLY);
+    let (builtin, log) = templated_with_log(doc, BUILTIN_KARAOKE_TEMPLATER, APPLY);
     assert!(builtin.contains(",fx,$len/$ci/$slen/1"), "{builtin}");
     assert!(builtin.contains(",fx,$llen"), "{builtin}");
     for name in ["len", "ci", "slen", "llen"] {
         assert!(
-            h.log.contains(&format!("Unknown variable name: {name}\n")),
-            "missing {name} in {}",
-            h.log
+            log.contains(&format!("Unknown variable name: {name}\n")),
+            "missing {name} in {log}"
         );
     }
 }
@@ -437,7 +319,6 @@ fn aegisub_sources(file: &HssDocument) -> String {
 
 #[test]
 fn templates_of_a_hss_make_the_lines_they_make_in_an_ass() {
-    let mut h = KtHarness::new();
     for (name, keeps_the_karaoke_exactly) in [
         ("late-template.ass", true),
         ("stock-furigana.ass", false),
@@ -464,7 +345,7 @@ fn templates_of_a_hss_make_the_lines_they_make_in_an_ass() {
         let wanted = if keeps_the_karaoke_exactly {
             golden_of(&path)
         } else {
-            h.templated_text(&aegisub_sources(&file), BUILTIN_KARAOKE_TEMPLATER, APPLY)
+            templated(&aegisub_sources(&file), BUILTIN_KARAOKE_TEMPLATER, APPLY)
         };
         let (made, wanted) = (effect_lines(&made), effect_lines(&load_ass_text(&wanted)));
         assert!(!wanted.is_empty(), "{name}");

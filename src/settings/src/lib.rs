@@ -17,7 +17,9 @@ pub mod storage;
 pub mod tiered_presets;
 pub mod tiers;
 pub mod user_folder;
+mod uuid;
 pub mod value;
+pub mod workflow_scrub;
 
 pub use catalogue::{
     CATALOGUE_PAGES, CATALOGUE_ROWS, CATALOGUE_SECTIONS, CataloguePage, CatalogueRow,
@@ -66,4 +68,5 @@ pub use tiers::{
 pub use user_folder::{
     MANIFEST_NAME, MoveReport, OldAppFolders, SeedReport, UserFolder, UserFolderEnv,
 };
+pub use uuid::{try_uuid_v4, uuid_v4};
 pub use value::{SettingType, SettingValue};

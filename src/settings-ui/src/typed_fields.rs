@@ -62,25 +62,18 @@ impl SettingsPanelView {
 
 #[cfg(test)]
 mod tests {
-    use gpui::{AppContext as _, TestAppContext};
-    use hikari_settings::{Defaults, WindowId, catalogue_section_of, ids};
-    use hikari_shell::{I18nEntity, SettingsEntity, ensure_theme_initialized};
+    use gpui::TestAppContext;
+    use hikari_settings::{WindowId, catalogue_section_of, ids};
 
     use super::*;
-    use crate::column::tests::draw_all_frames;
+    use crate::column::tests::{draw_all_frames, new_settings, open};
 
     #[gpui::test]
     fn typed_text_is_saved_when_typing_stops_and_escape_puts_the_old_text_back(
         cx: &mut TestAppContext,
     ) {
-        cx.update(|cx| {
-            hikari_dock::init(cx);
-            ensure_theme_initialized(cx);
-        });
-        let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
-        let i18n = cx.new(|_| I18nEntity::bundled());
-        let shown = settings.clone();
-        let (panel, cx) = cx.add_window_view(move |_, cx| SettingsPanelView::new(shown, i18n, cx));
+        let settings = new_settings(cx);
+        let (panel, cx) = open(settings.clone(), cx);
         let language = ids::TRANSLATION_SOURCE_LANGUAGE;
         let stored = |cx: &App| settings.read(cx).text(language, WindowId::YOURS);
 

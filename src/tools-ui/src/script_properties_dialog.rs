@@ -9,8 +9,8 @@ use hikari_settings::WindowId;
 use hikari_shell::controls::{Button, CheckBox, ComboBox, SpinBox, SpinBoxEvent, TextField};
 use hikari_shell::{
     ActiveDocumentChanged, CommandError, DocumentSessionEntity, I18nHandle, LocaleChanged,
-    LocaleDirectionExt as _, LogSeverity, MediaSessionHandle, SettingsEntity, SettingsHandle,
-    WorkspaceEntity, WorkspaceHandle, log_notice, program_direction, window_project,
+    LocaleDirectionExt as _, LogSeverity, MediaSessionHandle, SettingsEntity, WorkspaceEntity,
+    log_notice, program_direction, window_project,
 };
 use hikari_tools::reading_limits::{ReadingLimits, script_reading_limits};
 use hikari_tools::script_properties::{
@@ -18,7 +18,9 @@ use hikari_tools::script_properties::{
     script_properties,
 };
 
-use crate::dialog_window::{DialogLayout, DialogWindowSpec, open_dialog_window};
+use crate::dialog_window::{
+    DialogLayout, DialogWindowSpec, open_dialog_window, workspace_and_settings,
+};
 use crate::file_data_form::{FileDataForm, NotChanged};
 use crate::qt_controls::{FormSection, form_row, form_row_no_label, label};
 use crate::{refused_edit_key, with_app_i18n};
@@ -888,14 +890,7 @@ pub fn open_script_properties_window(
     opener: Option<&mut Window>,
     cx: &mut App,
 ) -> Result<(), CommandError> {
-    let workspace = cx
-        .try_global::<WorkspaceHandle>()
-        .map(|h| h.0.clone())
-        .ok_or_else(|| CommandError::Execution("workspace unavailable".into()))?;
-    let settings = cx
-        .try_global::<SettingsHandle>()
-        .map(|h| h.0.clone())
-        .ok_or_else(|| CommandError::Execution("settings unavailable".into()))?;
+    let (workspace, settings) = workspace_and_settings(cx)?;
     let title = with_app_i18n(cx, |i| {
         i.get("script-properties-script-properties").into_owned()
     });

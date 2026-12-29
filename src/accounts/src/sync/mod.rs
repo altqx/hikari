@@ -237,50 +237,17 @@ mod tests {
     use std::thread;
     use std::time::Duration;
 
-    use hikari_seams::{CredentialStore, ServiceError};
     use hikari_settings::{
         AutomationHotkey, Defaults, FileStorage, SettingValue, SettingsStorage as _, find_setting,
     };
     use serde_json::{Value, json};
 
     use super::*;
+    use crate::test_support::MemoryKeyring;
     use crate::{
         AccountClient, AccountClientConfig, AccountProfile, LocalAccountStore, SessionTokens,
         normalize_etag,
     };
-
-    #[derive(Default)]
-    struct MemoryKeyring {
-        entries: Mutex<HashMap<(String, String), String>>,
-    }
-
-    impl CredentialStore for MemoryKeyring {
-        fn read(&self, service: &str, account: &str) -> Result<Option<String>, ServiceError> {
-            Ok(self
-                .entries
-                .lock()
-                .unwrap()
-                .get(&(service.to_owned(), account.to_owned()))
-                .cloned())
-        }
-
-        fn write(&self, service: &str, account: &str, secret: &str) -> Result<(), ServiceError> {
-            self.entries
-                .lock()
-                .unwrap()
-                .insert((service.to_owned(), account.to_owned()), secret.to_owned());
-            Ok(())
-        }
-
-        fn remove(&self, service: &str, account: &str) -> Result<bool, ServiceError> {
-            Ok(self
-                .entries
-                .lock()
-                .unwrap()
-                .remove(&(service.to_owned(), account.to_owned()))
-                .is_some())
-        }
-    }
 
     #[derive(Clone)]
     struct StoredVersion {
@@ -740,7 +707,7 @@ mod tests {
         )
     }
 
-    fn temp_dir(label: &str) -> PathBuf {
+    pub(super) fn temp_dir(label: &str) -> PathBuf {
         static COUNTER: AtomicU64 = AtomicU64::new(0);
         let id = COUNTER.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!(

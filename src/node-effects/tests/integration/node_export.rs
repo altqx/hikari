@@ -1,65 +1,16 @@
 use std::collections::BTreeSet;
-use std::fs;
-use std::path::PathBuf;
 
 use crate::plugin_registry::RegisteredPluginNodes;
-use hikari_ass::{SaveOptions, encode_ass, load_ass};
+use crate::support::{
+    comment_line, encode_doc, fixture_with, graph_line_of, graph_of, peak_graph, preset_graph,
+};
 use hikari_document::{DocumentSession, SubtitleDocument};
 use hikari_node_effects::{
-    FieldKind, FieldSpec, NodeEffectProblem, NodeGraph, NodeSpec, PluginNode, PortSpec, PortType,
-    ProblemSeverity, TemplateFormat, TemplateLine, document_graphs, export_template_lines,
-    export_template_lines_session, graph_text, node_graph_presets, parse_graph, plugin_node_type,
+    FieldKind, FieldSpec, NodeEffectProblem, NodeSpec, PluginNode, PortSpec, PortType,
+    ProblemSeverity, TemplateFormat, TemplateLine, export_template_lines,
+    export_template_lines_session, graph_text, node_graph_presets, plugin_node_type,
 };
-use hikari_subtitle::LineId;
 use serde_json::json;
-
-fn presets_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/backends/karaoke-presets")
-}
-
-fn read_preset_fixture(file: &str) -> String {
-    let path = presets_dir().join(file);
-    fs::read_to_string(&path).unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()))
-}
-
-fn load_doc(text: &str) -> SubtitleDocument {
-    SubtitleDocument::new(load_ass(text.as_bytes()).document)
-}
-
-fn encode_doc(doc: &SubtitleDocument) -> String {
-    String::from_utf8(encode_ass(doc.parts(), SaveOptions::default())).unwrap()
-}
-
-fn graph_of(json_str: &str) -> NodeGraph {
-    parse_graph(json_str).unwrap_or_else(|e| panic!("parse_graph failed: {} {}", e.node, e.message))
-}
-
-fn comment_line(effect: &str, body: &str) -> String {
-    format!("Comment: 0,0:00:00.00,0:00:00.00,Romaji,,0,0,0,{effect},{body}\n")
-}
-
-fn fixture_with(lines: &str) -> SubtitleDocument {
-    let mut fixture = read_preset_fixture("fixture.ass");
-    let pos = fixture.find("Dialogue: ").unwrap();
-    fixture.insert_str(pos, lines);
-    load_doc(&fixture)
-}
-
-fn graph_line_of(doc: &SubtitleDocument, name: &str) -> LineId {
-    document_graphs(doc)
-        .into_iter()
-        .find(|g| g.name == name)
-        .unwrap_or_else(|| panic!("no graph named {name}"))
-        .line
-}
-
-fn preset_graph(file: &str) -> &'static str {
-    node_graph_presets()
-        .iter()
-        .find(|p| p.template_file == file)
-        .unwrap_or_else(|| panic!("missing preset {file}"))
-        .graph
-}
 
 fn example_graph(example: &str) -> &'static str {
     node_graph_presets()
@@ -80,19 +31,6 @@ fn blockers_of(json_str: &str) -> Vec<String> {
     let err = export_template_lines(&graph_of(json_str), "g", TemplateFormat::Stock, false)
         .expect_err("expected export refusal");
     err.into_iter().map(|p| p.node).collect()
-}
-
-fn peak_graph(fields: &str) -> String {
-    format!(
-        r#"{{"format": 1, "nodes": [
-    {{"id": "syl", "type": "units.for_each"}},
-    {{"id": "peak", "type": "audio.peaks", "fields": {fields}}},
-    {{"id": "blur", "type": "tags.tag", "fields": {{"tag": "blur"}}}},
-    {{"id": "emit", "type": "output.emit"}}],
-  "wires": [
-    {{"from": "syl.units", "to": "emit.units"}}, {{"from": "peak.level", "to": "blur.value"}},
-    {{"from": "blur.tags", "to": "emit.tags"}}]}}"#
-    )
 }
 
 fn raise_plugin_node(code: &str) -> PluginNode {

@@ -69,7 +69,7 @@ pub struct ApplyEnv<'a> {
     pub run: RunInstallerFn<'a>,
 }
 
-fn hash_file(path: &Path) -> Option<String> {
+pub(crate) fn hash_file(path: &Path) -> Option<String> {
     let mut file = File::open(path).ok()?;
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 64 * 1024];
@@ -86,12 +86,7 @@ fn hash_file(path: &Path) -> Option<String> {
         hasher.update(&buf[..n]);
     }
     let digest = hasher.finalize();
-    let mut hex = String::with_capacity(64);
-    for byte in digest {
-        use std::fmt::Write;
-        let _ = write!(&mut hex, "{byte:02x}");
-    }
-    Some(hex)
+    Some(digest.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 /// Verifies `request` against `SHA256SUMS`, stages a private copy for all-users installs, and launches the installer.

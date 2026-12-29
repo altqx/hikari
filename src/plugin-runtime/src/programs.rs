@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::io::{self, Read, Write};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak, mpsc};
 use std::thread;
@@ -19,6 +19,7 @@ use crate::confinement::{
 use crate::output::{OutputPiece, ProcessOutput};
 use crate::package::this_platform;
 use crate::program_clean_up::{ProgramCleanUp, RunningDownload};
+use crate::program_downloads::verify_regular_file_no_symlinks;
 use crate::secrets::SecretMask;
 
 pub const MAX_STARTED_PER_PLUGIN: usize = 8;
@@ -273,6 +274,15 @@ struct RunningProcess {
     stopped: Arc<AtomicBool>,
 }
 
+impl RunningProcess {
+    fn kill(&self) {
+        self.stopped.store(true, Ordering::SeqCst);
+        if let Ok(mut child) = self.child.lock() {
+            child.kill_tree();
+        }
+    }
+}
+
 #[derive(Default)]
 struct StartedTable {
     processes: BTreeMap<String, RunningProcess>,
@@ -408,12 +418,11 @@ impl PluginPrograms {
             })?;
             (exe, download.entry.matches('/').count())
         } else {
-            let exe = resolve_bundled_exe(&ctx.package_dir, &run.path).ok_or_else(|| {
-                ProgramError::Unavailable {
+            let exe = verify_regular_file_no_symlinks(&ctx.package_dir, Path::new(&run.path))
+                .ok_or_else(|| ProgramError::Unavailable {
                     reason: "missing".to_owned(),
                     message: format!("bundled program {} is missing", req.program),
-                }
-            })?;
+                })?;
             (exe, 0)
         };
         let own_folder = exe
@@ -823,10 +832,7 @@ impl PluginPrograms {
             table.processes.remove(process)
         };
         if let Some(entry) = target {
-            entry.stopped.store(true, Ordering::SeqCst);
-            if let Ok(mut child) = entry.child.lock() {
-                child.kill_tree();
-            }
+            entry.kill();
         }
         Ok(())
     }
@@ -851,23 +857,15 @@ impl PluginPrograms {
             if let Some(stopped) = table.plugin_ended.remove(plugin_id) {
                 stopped.store(true, Ordering::SeqCst);
             }
-            let keys: Vec<String> = table
-                .processes
-                .iter()
-                .filter(|(_, p)| p.plugin_id == plugin_id)
-                .map(|(k, _)| k.clone())
-                .collect();
-            for k in keys {
-                if let Some(p) = table.processes.remove(&k) {
-                    to_kill.push(p);
-                }
-            }
+            to_kill.extend(
+                table
+                    .processes
+                    .extract_if(.., |_, p| p.plugin_id == plugin_id)
+                    .map(|(_, p)| p),
+            );
         }
         for p in to_kill {
-            p.stopped.store(true, Ordering::SeqCst);
-            if let Ok(mut child) = p.child.lock() {
-                child.kill_tree();
-            }
+            p.kill();
         }
     }
 
@@ -878,15 +876,10 @@ impl PluginPrograms {
             for (_, stopped) in std::mem::take(&mut table.plugin_ended) {
                 stopped.store(true, Ordering::SeqCst);
             }
-            for (_, p) in std::mem::take(&mut table.processes) {
-                to_kill.push(p);
-            }
+            to_kill.extend(std::mem::take(&mut table.processes).into_values());
         }
         for p in to_kill {
-            p.stopped.store(true, Ordering::SeqCst);
-            if let Ok(mut child) = p.child.lock() {
-                child.kill_tree();
-            }
+            p.kill();
         }
     }
 }
@@ -1004,39 +997,6 @@ fn read_bounded_stream(
             Err(_) => return (out, false),
         }
     }
-}
-
-fn resolve_bundled_exe(package_dir: &Path, rel: &str) -> Option<PathBuf> {
-    if rel.is_empty() || rel.contains('\0') || rel.contains('\\') || rel.starts_with('/') {
-        return None;
-    }
-    let parts: Vec<&std::ffi::OsStr> = Path::new(rel)
-        .components()
-        .map(|c| match c {
-            Component::Normal(p) => Some(p),
-            _ => None,
-        })
-        .collect::<Option<Vec<_>>>()?;
-    if parts.is_empty() {
-        return None;
-    }
-    let mut path = package_dir.to_path_buf();
-    for (i, part) in parts.iter().enumerate() {
-        path.push(part);
-        let meta = fs::symlink_metadata(&path).ok()?;
-        if meta.file_type().is_symlink() {
-            return None;
-        }
-        let is_last = i + 1 == parts.len();
-        if is_last {
-            if !meta.is_file() {
-                return None;
-            }
-        } else if !meta.is_dir() {
-            return None;
-        }
-    }
-    Some(path)
 }
 
 fn expand_tokens(

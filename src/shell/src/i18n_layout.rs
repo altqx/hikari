@@ -1,4 +1,4 @@
-use gpui::{App, Pixels, Styled};
+use gpui::{App, Div, Pixels, Styled, div, px};
 use unicode_bidi::{Direction, get_base_direction};
 
 use crate::seams_adapters::I18nHandle;
@@ -114,6 +114,14 @@ pub trait LocaleDirectionExt: Styled + Sized {
 }
 
 impl<T: Styled + Sized> LocaleDirectionExt for T {}
+
+pub fn column(gap: f32, dir: LayoutDirection) -> Div {
+    let column = div().flex().flex_col().gap(px(gap)).text_align_for(dir);
+    match dir {
+        LayoutDirection::Ltr => column.items_start(),
+        LayoutDirection::Rtl => column.items_end(),
+    }
+}
 
 /// The direction of `text` by its first letter; left-to-right without one, as in "10" or a time.
 pub fn text_direction(text: &str) -> LayoutDirection {

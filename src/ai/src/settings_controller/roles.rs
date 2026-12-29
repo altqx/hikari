@@ -4,18 +4,10 @@ use crate::model_picker::{
     ModelPickerGroup, ModelPickerItem, ModelPickerModel, ModelPickerRequest, model_picker_items,
 };
 use crate::providers::{
-    Config, Model, ModelRef, Provider, ROLES, Role, capabilities_of, effective_capabilities_of,
+    Config, ModelRef, Provider, ROLES, Role, capabilities_of, effective_capabilities_of,
     role_from_id, role_id, supports_reasoning_effort,
 };
 use std::collections::BTreeMap;
-
-fn model_name(model: &Model) -> &str {
-    if model.name.is_empty() {
-        &model.id
-    } else {
-        &model.name
-    }
-}
 
 fn picker_group(role: Role, provider: &Provider) -> ModelPickerGroup {
     ModelPickerGroup {
@@ -31,7 +23,7 @@ fn picker_group(role: Role, provider: &Provider) -> ModelPickerGroup {
                 let supports_effort = supports_reasoning_effort(&model_ref, capabilities);
                 ModelPickerModel {
                     value: model_value(&model_ref),
-                    name: model_name(model).to_owned(),
+                    name: model.name_or_id().to_owned(),
                     id: model.id.clone(),
                     source: provider.name.clone(),
                     capabilities,
@@ -68,7 +60,7 @@ impl AiSettingsController {
         let config = self.provider_config()?;
         let provider = config.provider(provider_id)?;
         let model = provider.models.iter().find(|model| model.id == model_id)?;
-        Some(format!("{} · {}", model_name(model), provider.name))
+        Some(format!("{} · {}", model.name_or_id(), provider.name))
     }
 
     /// Fills `request` with every provider's models; for Vision only those that read images.

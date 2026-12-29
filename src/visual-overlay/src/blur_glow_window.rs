@@ -9,12 +9,12 @@ use gpui::{
 };
 use hikari_a11y::ControlA11yExt as _;
 use hikari_document::DocumentSession;
+use hikari_editor_core::{ass_colour_text, parse_hex_or_ass_colour};
 use hikari_hss::EffectKind;
 use hikari_hss_generate::{layer_items, layer_options};
 use hikari_hss_session::{
     EffectRefusal, HssBinding, HssEditError, apply_effect, check_effect, effect_of,
 };
-use hikari_i18n::FluentArgs;
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::controls::{
     CheckBox, ControlColours, FieldAlign, Segment, SegmentedButtons, drawn_button, rgba,
@@ -23,7 +23,7 @@ use hikari_shell::{
     ColourPickerOptions, ColourPopover, ColourPopoverEvent, CommandRegistry, DialogContent,
     DialogWindowSpec, I18nHandle, LocaleDirectionExt as _, Modality, PreviewSource, SettingsHandle,
     TagColour, ToastHandle, ToastLevel, VideoChange, WorkspaceHandle, colour_to_rgba, dialog_body,
-    dialog_text_size, hide_from_video, open_dialog_window, show_on_video,
+    dialog_text_size, hide_from_video, show_on_video,
 };
 use hikari_subtitle::LineId;
 use hikari_theme::ThemeMetrics;
@@ -35,30 +35,21 @@ use serde_json::{Map, Value, json};
 
 use crate::commands::shell_for;
 use crate::dialog_kit::{
-    DialogHandle, TextBoxes, check_box, flipping, icon_push_button, push_button,
+    DialogHandle, TextBoxes, accept_dialog, check_box, flipping, icon_push_button, on_enter,
+    push_button, reject_dialog,
 };
 use crate::grid_lines::ShownLines;
 use crate::host::{commit_typed_text, editable_session_entity};
+use crate::motion_window::tr;
 use crate::typeset_commands::when_editing;
 use crate::views::translate;
 use crate::widgets::{BoundsCell, Palette, bounds_probe, column, icon, row, tip_builder};
-use crate::window_tools::{ToolDialog, dialog_opened, open_dialog, set_view_in, shell_of, view_in};
+use crate::window_tools::{
+    ToolDialog, open_dialog, set_view_in, shell_of, show_tool_dialog, view_in,
+};
 
 const FIELD_WIDTH: f32 = 56.0;
 const SHORT_FIELD_WIDTH: f32 = 48.0;
-
-fn format(cx: &App, id: &str, count: Option<i64>, args: &[(&'static str, String)]) -> String {
-    let mut fa = FluentArgs::new();
-    if let Some(n) = count {
-        fa.set("count", n);
-    }
-    for (k, v) in args {
-        fa.set(*k, v.clone());
-    }
-    cx.try_global::<I18nHandle>()
-        .map(|h| h.0.read(cx).format(id, &fa))
-        .unwrap_or_else(|| id.to_owned())
-}
 
 fn json_text(value: Option<&Value>, fallback: &str) -> String {
     match value {
@@ -88,28 +79,7 @@ fn alpha_of(text: &str, fallback: i32) -> i32 {
     i32::from_str_radix(text.trim(), 16).map_or(fallback, |a| a.clamp(0, 255))
 }
 
-fn rgb_of(ass: &str) -> Option<(u8, u8, u8)> {
-    let s = ass.trim();
-    let s = s.strip_prefix('&').unwrap_or(s);
-    let s = s.strip_prefix('H').unwrap_or(s);
-    let digits: String = s
-        .chars()
-        .take_while(char::is_ascii_hexdigit)
-        .take(8)
-        .collect();
-    let v = u32::from_str_radix(&digits, 16).ok()?;
-    Some((
-        (v & 0xFF) as u8,
-        ((v >> 8) & 0xFF) as u8,
-        ((v >> 16) & 0xFF) as u8,
-    ))
-}
-
-fn ass_text((r, g, b): (u8, u8, u8)) -> String {
-    format!("&H{b:02X}{g:02X}{r:02X}&")
-}
-
-fn rgba_of((r, g, b): (u8, u8, u8)) -> Rgba {
+fn rgba_of(TagColour { r, g, b, .. }: TagColour) -> Rgba {
     rgb((u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b))
 }
 
@@ -194,24 +164,11 @@ impl Form {
     }
 
     fn remembered(cx: &App) -> Self {
-        let raw = cx
-            .try_global::<SettingsHandle>()
-            .map(|h| {
-                h.0.read(cx)
-                    .text(ids::TYPESETTING_LAYER_OPTIONS, WindowId(0))
-            })
-            .unwrap_or_default();
-        match serde_json::from_str::<Value>(&raw) {
-            Ok(Value::Object(map)) => Self::from_json(&map),
-            _ => Self::from_json(&Map::new()),
-        }
+        Self::from_json(&saved_form(cx).unwrap_or_default())
     }
 
     fn of_options(options: &LayerOptions) -> Self {
-        match serde_json::from_str::<Value>(&options.to_settings_json()) {
-            Ok(Value::Object(map)) => Self::from_json(&map),
-            _ => Self::from_json(&Map::new()),
-        }
+        Self::from_json(&serde_json::from_str(&options.to_settings_json()).unwrap_or_default())
     }
 
     fn of_selected_block(shell: WindowId, cx: &App) -> Option<Self> {
@@ -331,19 +288,19 @@ fn problem_text(problem: LayerProblem, cx: &App) -> String {
     match problem {
         LayerProblem::NothingOn => translate(cx, "layers-turn-on-glow-border-or").to_string(),
         LayerProblem::NoLines => translate(cx, "layers-select-the-lines-to-build").to_string(),
-        LayerProblem::TooManyGlows => format(
+        LayerProblem::TooManyGlows => tr(
             cx,
             "layers-at-most-glow-layer-s",
             Some(MAX_GLOWS as i64),
             &[],
         ),
-        LayerProblem::TooManySteps => format(
+        LayerProblem::TooManySteps => tr(
             cx,
             "layers-a-shadow-can-have-at",
             Some(i64::from(MAX_SHADOW_STEPS)),
             &[],
         ),
-        LayerProblem::TooManyLines => format(
+        LayerProblem::TooManyLines => tr(
             cx,
             "layers-that-builds-more-than-line",
             Some(MAX_BUILT_LINES as i64),
@@ -370,13 +327,13 @@ fn plan_text(plan: &LayerPlan, cx: &App) -> String {
         [] => translate(cx, "layers-nothing-to-build-for-the").to_string(),
         [s] => format!(
             "{} {}",
-            format(
+            tr(
                 cx,
                 "layers-builds-line-s-under-line",
                 Some(plan.built as i64),
                 &[("arg1", s.row.to_string())],
             ),
-            format(
+            tr(
                 cx,
                 "layers-it-moves-up-from-layer",
                 None,
@@ -388,7 +345,7 @@ fn plan_text(plan: &LayerPlan, cx: &App) -> String {
         ),
         _ => format!(
             "{} {}",
-            format(
+            tr(
                 cx,
                 "layers-builds-line-s-under-the",
                 Some(plan.built as i64),
@@ -399,7 +356,7 @@ fn plan_text(plan: &LayerPlan, cx: &App) -> String {
     };
     if plan.skipped_border > 0 {
         text.push(' ');
-        text.push_str(&format(
+        text.push_str(&tr(
             cx,
             "layers-line-s-have-no-border",
             Some(plan.skipped_border as i64),
@@ -408,7 +365,7 @@ fn plan_text(plan: &LayerPlan, cx: &App) -> String {
     }
     if plan.skipped_shadow > 0 {
         text.push(' ');
-        text.push_str(&format(
+        text.push_str(&tr(
             cx,
             "layers-line-s-have-a-shadow",
             Some(plan.skipped_shadow as i64),
@@ -447,7 +404,7 @@ fn check_layers(shell: WindowId, o: &LayerOptions, cx: &App) -> Status {
         Ok(plan) => match plan.covered.first() {
             Some(c) => Status::new(
                 StatusKind::Warning,
-                format(
+                tr(
                     cx,
                     "layers-line-layer-is-shown-with",
                     None,
@@ -540,15 +497,14 @@ fn save_options(form: &Form, cx: &mut App) {
     });
 }
 
+fn saved_form(cx: &App) -> Option<Map<String, Value>> {
+    let settings = cx.try_global::<SettingsHandle>()?.0.read(cx);
+    let saved = settings.text(ids::TYPESETTING_LAYER_OPTIONS, WindowId(0));
+    serde_json::from_str(&saved).ok()
+}
+
 fn repeat_blur_and_glow(shell: WindowId, cx: &mut App) -> (bool, String) {
-    let raw = cx
-        .try_global::<SettingsHandle>()
-        .map(|h| {
-            h.0.read(cx)
-                .text(ids::TYPESETTING_LAYER_OPTIONS, WindowId(0))
-        })
-        .unwrap_or_default();
-    let Ok(Value::Object(saved)) = serde_json::from_str::<Value>(&raw) else {
+    let Some(saved) = saved_form(cx) else {
         return (
             false,
             translate(cx, "layers-build-layers-once-from-blur").to_string(),
@@ -557,7 +513,7 @@ fn repeat_blur_and_glow(shell: WindowId, cx: &mut App) -> (bool, String) {
     match build_layers_now(shell, &Form::from_json(&saved).options(), cx) {
         Ok(built) => (
             true,
-            format(cx, "layers-built-layer-line-s", Some(built as i64), &[]),
+            tr(cx, "layers-built-layer-line-s", Some(built as i64), &[]),
         ),
         Err(failure) => (false, failure),
     }
@@ -763,9 +719,7 @@ impl BlurGlowWindow {
 
     fn accept(&mut self, cx: &mut Context<Self>) {
         self.closing = true;
-        if let Some(handle) = self.handle.borrow().clone() {
-            handle.accept(cx);
-        }
+        accept_dialog(&self.handle, cx);
     }
 
     fn reject(&mut self, cx: &mut Context<Self>) {
@@ -775,9 +729,7 @@ impl BlurGlowWindow {
             self.preview_shown = false;
             hide_from_video(PreviewSource::Layers(self.shell), cx);
         }
-        if let Some(handle) = self.handle.borrow().clone() {
-            handle.reject(cx);
-        }
+        reject_dialog(&self.handle, cx);
     }
 
     fn build(&mut self, cx: &mut Context<Self>) {
@@ -867,7 +819,7 @@ impl BlurGlowWindow {
 
     fn colour_title(target: ColourTarget, cx: &App) -> SharedString {
         match target {
-            ColourTarget::Glow(row) => format(
+            ColourTarget::Glow(row) => tr(
                 cx,
                 "layers-glow-colour",
                 None,
@@ -903,7 +855,7 @@ impl BlurGlowWindow {
         };
         self.keep_open_colour(&picker, cx);
         let before = self.colour_text(target);
-        let (r, g, b) = rgb_of(&before).unwrap_or((255, 255, 255));
+        let shown = parse_hex_or_ass_colour(&before).unwrap_or(TagColour::rgb(255, 255, 255));
         self.colour = Some(ColourEdit {
             target,
             before,
@@ -917,7 +869,7 @@ impl BlurGlowWindow {
             ..Default::default()
         };
         picker.update(cx, |picker, cx| {
-            picker.open_with(TagColour::rgb(r, g, b), options, cx);
+            picker.open_with(shown, options, cx);
         });
         cx.notify();
     }
@@ -925,7 +877,7 @@ impl BlurGlowWindow {
     fn keep_open_colour(&mut self, picker: &Entity<ColourPopover>, cx: &mut Context<Self>) {
         let unreported = picker.update(cx, |picker, cx| picker.accept_for_reopen(cx));
         if let Some((edit, c)) = self.colour.take().zip(unreported) {
-            self.set_colour(edit.target, ass_text((c.r, c.g, c.b)), cx);
+            self.set_colour(edit.target, ass_colour_text(c, false, false), cx);
         }
     }
 
@@ -936,7 +888,7 @@ impl BlurGlowWindow {
         let target = edit.target;
         match event {
             ColourPopoverEvent::Preview(c) => {
-                self.set_colour(target, ass_text((c.r, c.g, c.b)), cx);
+                self.set_colour(target, ass_colour_text(*c, false, false), cx);
             }
             ColourPopoverEvent::Accept(_) => {
                 edit.ended = true;
@@ -1004,9 +956,9 @@ impl BlurGlowWindow {
     ) -> Stateful<gpui::Div> {
         let p = Palette::of(cx);
         let colour = self.colour_text(target);
-        let inner = match (colour.is_empty(), rgb_of(&colour)) {
-            (false, Some(rgb)) => div().size_full().rounded(px(3.0)).bg(rgba_of(rgb)),
-            _ => div()
+        let inner = match parse_hex_or_ass_colour(&colour) {
+            Some(shown) => div().size_full().rounded(px(3.0)).bg(rgba_of(shown)),
+            None => div()
                 .size_full()
                 .rounded(px(3.0))
                 .bg(p.field)
@@ -1158,7 +1110,7 @@ impl Render for BlurGlowWindow {
             let mut removes = column(6.0, dir).child(div().h(px(17.0)));
             for row in 0..count {
                 let numbered = |id: &'static str, cx: &App| -> SharedString {
-                    format(cx, id, None, &[("arg1", (row + 1).to_string())]).into()
+                    tr(cx, id, None, &[("arg1", (row + 1).to_string())]).into()
                 };
                 let field = |id: &'static str, cx: &App| Spec {
                     width: FIELD_WIDTH,
@@ -1594,7 +1546,6 @@ pub(crate) fn open_blur_and_glow(window: &mut Window, cx: &mut App) -> bool {
     commit_typed_text(shell, cx);
     let view = cx.new(|cx| BlurGlowWindow::new(shell, handle.clone(), cx));
     set_view_in(shell, view.downgrade(), cx);
-    let enter = view.downgrade();
     let mut spec = DialogWindowSpec::titled("blurAndGlowLayers", "layers-blur-and-glow-layers");
     spec.modality = Modality::None;
     spec.resizable = false;
@@ -1602,20 +1553,12 @@ pub(crate) fn open_blur_and_glow(window: &mut Window, cx: &mut App) -> bool {
     if !view.update(cx, |this, cx| this.status(cx).can_apply) {
         spec.initial_focus = Some(view.read(cx).focus.clone());
     }
-    spec.on_enter = Some(Rc::new(move |_, cx| {
-        if let Some(view) = enter.upgrade() {
-            view.update(cx, |this, cx| this.build(cx));
-        }
-    }));
+    spec.on_enter = on_enter(&view, BlurGlowWindow::build);
     spec.on_reject = Some(Rc::new(move |_, cx| {
         hide_from_video(PreviewSource::Layers(shell), cx);
     }));
-    let Some(opened) = open_dialog_window(window, cx, view, spec) else {
-        return false;
-    };
-    *handle.borrow_mut() = Some(opened.clone());
-    dialog_opened(shell, ToolDialog::BlurAndGlow, opened, cx);
-    true
+    let tool = ToolDialog::BlurAndGlow;
+    show_tool_dialog(shell, tool, &handle, view, spec, window, cx)
 }
 
 pub(crate) fn register(reg: &mut CommandRegistry) {

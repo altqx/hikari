@@ -8,13 +8,13 @@ use hikari_document::LineId;
 use hikari_grid_core::{SplitUnit, split_every};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::controls::{SpinBox, SpinBoxEvent};
-use hikari_shell::{DialogContent, shown_lines};
+use hikari_shell::{DialogContent, set_setting, shown_lines};
 use serde_json::{Value, json};
 
 use super::kit::{
     self, DialogBody, Palette, body_column, button, label, mirrored_row, segmented, spin_box, tr,
 };
-use super::{active_session, set_setting_text, setting_text, video_timebase};
+use super::{active_session, setting_text, video_timebase};
 
 const DIALOG_ID: &str = "splitEvery";
 const MAX_COUNT: i64 = 100_000;
@@ -79,7 +79,7 @@ impl SplitEveryDialog {
         } else {
             SplitUnit::Frames
         };
-        set_setting_text(
+        set_setting(
             ids::GRID_SPLIT_EVERY,
             json!({ "count": count, "unit": if self.seconds { "seconds" } else { "frames" } })
                 .to_string(),

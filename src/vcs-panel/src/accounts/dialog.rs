@@ -11,7 +11,7 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_shell::controls::{Button, CheckBox, ControlColours, FieldError, TextField, rgba};
-use hikari_shell::{DialogButton, DialogSpec, LocaleDirectionExt as _, UiFont, show_dialog};
+use hikari_shell::{DialogButton, DialogSpec, UiFont, show_dialog};
 use hikari_vcs::hosts::accounts::{TokenGrant, sign_in};
 use hikari_vcs::hosts::flows::{NoGrant, SignInCode, grant_by_code, grant_in_browser};
 use hikari_vcs::hosts::shared::Hosts;
@@ -20,7 +20,7 @@ use hikari_vcs::hosts::{HostInstance, HostKind, SignInMethod};
 use hikari_vcs::{VcsFailure, VcsProblem};
 
 use super::{Accounts, accounts};
-use crate::source_control::{close_dialog, direction, reason_of, tnum, tr, tr_args, tr_name};
+use crate::source_control::{buttons, close_dialog, reason_of, tnum, tr, tr_args, tr_name};
 
 const DIALOG: &str = "hostSignIn";
 const WIDTH: f32 = 360.0;
@@ -279,12 +279,7 @@ fn column() -> Div {
 }
 
 fn row(cx: &App) -> Div {
-    div()
-        .flex()
-        .flex_wrap()
-        .flex_row_for(direction(cx))
-        .items_center()
-        .gap(px(GAP))
+    buttons(cx).items_center()
 }
 
 fn token_help(kind: HostKind) -> &'static str {

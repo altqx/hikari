@@ -2,6 +2,8 @@
 
 use std::collections::BTreeSet;
 
+use crate::srv3_options::{BUILT_INS, SRV3_BEVEL, SRV3_GLOW, SRV3_HARD_SHADOW, SRV3_SOFT_SHADOW};
+
 use super::karaoke::{KaraokeType, animator_expand, emulated_karaoke_lines};
 use super::model::{
     AnchorPoint, Animation, AnimationData, AnimationKind, AssStyle, AssStyleOptions,
@@ -13,7 +15,7 @@ use super::net::{
     ends_with_linguistic, eq_ascii, find_override_tags, find_ruby_matches, find_tag_groups,
     find_transform_modifiers, has_karaoke_tag, is_white_space, match_header_item, match_timestamp,
     parse_float, parse_hex, parse_int, replace_all, split, split_max, starts_with_linguistic,
-    strip_trailing_line_breaks, to_lower_invariant, trim,
+    strip_trailing_line_breaks, to_lower_invariant, trim, utf8_to_u16,
 };
 
 const ZWSP: [u16; 1] = [0x200B];
@@ -98,29 +100,25 @@ pub fn default_position(video: VideoSize, anchor: AnchorPoint) -> PointF {
     }
 }
 
+pub fn shadow_types_of(shadows: u8) -> Vec<ShadowType> {
+    [
+        (SRV3_GLOW, ShadowType::Glow),
+        (SRV3_BEVEL, ShadowType::Bevel),
+        (SRV3_SOFT_SHADOW, ShadowType::SoftShadow),
+        (SRV3_HARD_SHADOW, ShadowType::HardShadow),
+    ]
+    .into_iter()
+    .filter(|&(bit, _)| shadows & bit != 0)
+    .map(|(_, shadow_type)| shadow_type)
+    .collect()
+}
+
 pub fn built_in_style_options() -> Vec<AssStyleOptions> {
-    const ENTRIES: &[(&str, Option<ShadowType>)] = &[
-        ("YTPlain", None),
-        ("YTPlainBox", None),
-        ("YTGlow", Some(ShadowType::Glow)),
-        ("YTGlowBox", Some(ShadowType::Glow)),
-        ("YTSoftShadow", Some(ShadowType::SoftShadow)),
-        ("YTSoftShadowBox", Some(ShadowType::SoftShadow)),
-        ("YTHardShadow", Some(ShadowType::HardShadow)),
-        ("YTHardShadowBox", Some(ShadowType::HardShadow)),
-        ("YTBevel", Some(ShadowType::Bevel)),
-        ("YTBevelBox", Some(ShadowType::Bevel)),
-        ("__ytplain", None),
-        ("__ytglow", Some(ShadowType::Glow)),
-        ("__ytsoftshadow", Some(ShadowType::SoftShadow)),
-        ("__ythardshadow", Some(ShadowType::HardShadow)),
-        ("__ytbevel", Some(ShadowType::Bevel)),
-    ];
-    ENTRIES
+    BUILT_INS
         .iter()
-        .map(|&(name, shadow)| AssStyleOptions {
-            name: ascii_u16(name),
-            shadow_types: shadow.into_iter().collect(),
+        .map(|&(name, shadows)| AssStyleOptions {
+            name: utf8_to_u16(name),
+            shadow_types: shadow_types_of(shadows),
             ..AssStyleOptions::default()
         })
         .collect()
@@ -522,6 +520,7 @@ fn alpha_arg(arg: &[u16]) -> i32 {
     255 - (parse_hex_arg(arg) & 255)
 }
 
+#[derive(Clone, Copy)]
 struct TransformTiming {
     start: Ticks,
     end: Ticks,
@@ -593,39 +592,43 @@ fn end_color_mut(section: &mut Section, idx: usize) -> &mut Color {
     }
 }
 
-fn fetch_plain(
+fn transform_plain(
     section: &mut Section,
     kind: AnimationKind,
-    start: Ticks,
-    end: Ticks,
-    accel: f32,
-    section_colour: Color,
-) -> ConvResult<usize> {
-    fetch_colour_animation_idx(
+    timing: TransformTiming,
+    section_colour: impl FnOnce(&Section) -> Color,
+    edit: impl FnOnce(Color) -> ConvResult<Color>,
+) -> ConvResult<()> {
+    let idx = fetch_colour_animation_idx(
         section,
         kind,
-        TransformTiming { start, end, accel },
+        timing,
         ShadowType::Glow,
         |_| true,
-        |_| Ok(section_colour),
-    )
+        |s| Ok(section_colour(s)),
+    )?;
+    let end_color = end_color_mut(section, idx);
+    *end_color = edit(*end_color)?;
+    Ok(())
 }
 
-fn fetch_shadow(
+fn transform_shadow(
     section: &mut Section,
     shadow_type: ShadowType,
-    start: Ticks,
-    end: Ticks,
-    accel: f32,
-) -> ConvResult<usize> {
-    fetch_colour_animation_idx(
+    timing: TransformTiming,
+    edit: impl FnOnce(Color) -> ConvResult<Color>,
+) -> ConvResult<()> {
+    let idx = fetch_colour_animation_idx(
         section,
         AnimationKind::ShadowColor,
-        TransformTiming { start, end, accel },
+        timing,
         shadow_type,
         |st| st == shadow_type,
         |s| s.shadow_colors.at(shadow_type).copied(),
-    )
+    )?;
+    let end_color = end_color_mut(section, idx);
+    *end_color = edit(*end_color)?;
+    Ok(())
 }
 
 fn shadow_tag_applies(ctx: &TagContext<'_>, shadow_type: ShadowType) -> ConvResult<bool> {
@@ -633,115 +636,64 @@ fn shadow_tag_applies(ctx: &TagContext<'_>, shadow_type: ShadowType) -> ConvResu
     Ok(shadow_type != ShadowType::Glow || !s.has_outline() || s.has_outline_box())
 }
 
-fn transform_shadow_colour(
+fn transform_fore(
     ctx: &mut TagContext<'_>,
-    shadow_type: ShadowType,
-    start: Ticks,
-    end: Ticks,
-    accel: f32,
-    arg: &[u16],
+    timing: TransformTiming,
+    edit: impl FnOnce(Color) -> ConvResult<Color>,
 ) -> ConvResult<()> {
-    let idx = fetch_shadow(&mut ctx.section, shadow_type, start, end, accel)?;
-    let a = end_color_mut(&mut ctx.section, idx).a();
-    *end_color_mut(&mut ctx.section, idx) = parse_colour_arg(arg, a)?;
-    Ok(())
-}
-
-fn transform_shadow_alpha(
-    ctx: &mut TagContext<'_>,
-    shadow_type: ShadowType,
-    start: Ticks,
-    end: Ticks,
-    accel: f32,
-    arg: &[u16],
-) -> ConvResult<()> {
-    let idx = fetch_shadow(&mut ctx.section, shadow_type, start, end, accel)?;
-    let c = *end_color_mut(&mut ctx.section, idx);
-    *end_color_mut(&mut ctx.section, idx) = change_alpha(c, alpha_arg(arg));
-    Ok(())
-}
-
-fn transform_fore_alpha(
-    ctx: &mut TagContext<'_>,
-    start: Ticks,
-    end: Ticks,
-    accel: f32,
-    arg: &[u16],
-) -> ConvResult<()> {
-    let fc = ctx.section.fore_color;
-    let idx = fetch_plain(
+    transform_plain(
         &mut ctx.section,
         AnimationKind::ForeColor,
-        start,
-        end,
-        accel,
-        fc,
-    )?;
-    let c = *end_color_mut(&mut ctx.section, idx);
-    *end_color_mut(&mut ctx.section, idx) = change_alpha(c, alpha_arg(arg));
-    Ok(())
+        timing,
+        |s| s.fore_color,
+        edit,
+    )
 }
 
-fn transform_secondary_alpha(
+fn transform_secondary(
     ctx: &mut TagContext<'_>,
-    start: Ticks,
-    end: Ticks,
-    accel: f32,
-    arg: &[u16],
+    timing: TransformTiming,
+    edit: impl FnOnce(Color) -> ConvResult<Color>,
 ) -> ConvResult<()> {
-    let sc = ctx.section.secondary_color;
-    let idx = fetch_plain(
+    transform_plain(
         &mut ctx.section,
         AnimationKind::SecondaryColor,
-        start,
-        end,
-        accel,
-        sc,
-    )?;
-    let c = *end_color_mut(&mut ctx.section, idx);
-    *end_color_mut(&mut ctx.section, idx) = change_alpha(c, alpha_arg(arg));
-    Ok(())
+        timing,
+        |s| s.secondary_color,
+        edit,
+    )
 }
 
-fn transform_outline_alpha(
+fn transform_outline(
     ctx: &mut TagContext<'_>,
-    start: Ticks,
-    end: Ticks,
-    accel: f32,
-    arg: &[u16],
+    timing: TransformTiming,
+    edit: impl FnOnce(Color) -> ConvResult<Color>,
 ) -> ConvResult<()> {
     let s = ctx.current_style()?;
     if !s.has_outline() {
         return Ok(());
     }
     if s.outline_is_box {
-        let bc = ctx.section.back_color;
-        let idx = fetch_plain(
+        transform_plain(
             &mut ctx.section,
             AnimationKind::BackColor,
-            start,
-            end,
-            accel,
-            bc,
-        )?;
-        let c = *end_color_mut(&mut ctx.section, idx);
-        *end_color_mut(&mut ctx.section, idx) = change_alpha(c, alpha_arg(arg));
-        Ok(())
+            timing,
+            |s| s.back_color,
+            edit,
+        )
     } else {
-        transform_shadow_alpha(ctx, ShadowType::Glow, start, end, accel, arg)
+        transform_shadow(&mut ctx.section, ShadowType::Glow, timing, edit)
     }
 }
 
-fn transform_all_shadow_alpha(
+fn transform_all_shadows(
     ctx: &mut TagContext<'_>,
-    start: Ticks,
-    end: Ticks,
-    accel: f32,
-    arg: &[u16],
+    timing: TransformTiming,
+    edit: impl Fn(Color) -> ConvResult<Color>,
 ) -> ConvResult<()> {
     for shadow_type in ctx.section.shadow_colors.keys() {
         if shadow_tag_applies(ctx, shadow_type)? {
-            transform_shadow_alpha(ctx, shadow_type, start, end, accel, arg)?;
+            transform_shadow(&mut ctx.section, shadow_type, timing, &edit)?;
         }
     }
     Ok(())
@@ -750,75 +702,34 @@ fn transform_all_shadow_alpha(
 fn handle_transform_tag(
     ctx: &mut TagContext<'_>,
     tag: &[u16],
-    start: Ticks,
-    end: Ticks,
-    accel: f32,
+    timing: TransformTiming,
     arg: &[u16],
 ) -> ConvResult<()> {
+    let colour = |old: Color| parse_colour_arg(arg, old.a());
+    let alpha = |old: Color| -> ConvResult<Color> { Ok(change_alpha(old, alpha_arg(arg))) };
     if eq_ascii(tag, "c") || eq_ascii(tag, "1c") {
-        let fc = ctx.section.fore_color;
-        let idx = fetch_plain(
-            &mut ctx.section,
-            AnimationKind::ForeColor,
-            start,
-            end,
-            accel,
-            fc,
-        )?;
-        let a = end_color_mut(&mut ctx.section, idx).a();
-        *end_color_mut(&mut ctx.section, idx) = parse_colour_arg(arg, a)?;
+        transform_fore(ctx, timing, colour)?;
     } else if eq_ascii(tag, "2c") {
-        let sc = ctx.section.secondary_color;
-        let idx = fetch_plain(
-            &mut ctx.section,
-            AnimationKind::SecondaryColor,
-            start,
-            end,
-            accel,
-            sc,
-        )?;
-        let a = end_color_mut(&mut ctx.section, idx).a();
-        *end_color_mut(&mut ctx.section, idx) = parse_colour_arg(arg, a)?;
+        transform_secondary(ctx, timing, colour)?;
     } else if eq_ascii(tag, "3c") {
-        let s = ctx.current_style()?;
-        if !s.has_outline() {
-            return Ok(());
-        }
-        if s.outline_is_box {
-            let bc = ctx.section.back_color;
-            let idx = fetch_plain(
-                &mut ctx.section,
-                AnimationKind::BackColor,
-                start,
-                end,
-                accel,
-                bc,
-            )?;
-            let a = end_color_mut(&mut ctx.section, idx).a();
-            *end_color_mut(&mut ctx.section, idx) = parse_colour_arg(arg, a)?;
-        } else {
-            transform_shadow_colour(ctx, ShadowType::Glow, start, end, accel, arg)?;
-        }
+        transform_outline(ctx, timing, colour)?;
     } else if eq_ascii(tag, "4c") {
-        for shadow_type in ctx.section.shadow_colors.keys() {
-            if shadow_tag_applies(ctx, shadow_type)? {
-                transform_shadow_colour(ctx, shadow_type, start, end, accel, arg)?;
-            }
-        }
+        transform_all_shadows(ctx, timing, colour)?;
     } else if eq_ascii(tag, "alpha") {
-        transform_fore_alpha(ctx, start, end, accel, arg)?;
-        transform_secondary_alpha(ctx, start, end, accel, arg)?;
-        transform_outline_alpha(ctx, start, end, accel, arg)?;
-        transform_all_shadow_alpha(ctx, start, end, accel, arg)?;
+        transform_fore(ctx, timing, alpha)?;
+        transform_secondary(ctx, timing, alpha)?;
+        transform_outline(ctx, timing, alpha)?;
+        transform_all_shadows(ctx, timing, alpha)?;
     } else if eq_ascii(tag, "1a") {
-        transform_fore_alpha(ctx, start, end, accel, arg)?;
+        transform_fore(ctx, timing, alpha)?;
     } else if eq_ascii(tag, "2a") {
-        transform_secondary_alpha(ctx, start, end, accel, arg)?;
+        transform_secondary(ctx, timing, alpha)?;
     } else if eq_ascii(tag, "3a") {
-        transform_outline_alpha(ctx, start, end, accel, arg)?;
+        transform_outline(ctx, timing, alpha)?;
     } else if eq_ascii(tag, "4a") {
-        transform_all_shadow_alpha(ctx, start, end, accel, arg)?;
+        transform_all_shadows(ctx, timing, alpha)?;
     } else if eq_ascii(tag, "fs") {
+        let TransformTiming { start, end, accel } = timing;
         let Some(line_height) = try_parse_float_arg(arg) else {
             return Ok(());
         };
@@ -881,8 +792,9 @@ fn handle_transform(ctx: &mut TagContext<'_>, arg: &[u16]) -> ConvResult<()> {
         _ => return Ok(()),
     };
     ctx.line.android_dark_text_hack_allowed = false;
+    let timing = TransformTiming { start, end, accel };
     for (tag, mod_arg) in find_transform_modifiers(modifiers) {
-        handle_transform_tag(ctx, tag, start, end, accel, trim(mod_arg))?;
+        handle_transform_tag(ctx, tag, timing, trim(mod_arg))?;
     }
     Ok(())
 }

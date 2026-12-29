@@ -16,12 +16,12 @@ use hikari_ai::agent_controller::{AgentController, OpenThreadView};
 use hikari_ai::mentions::{
     BudgetLevel, ContextAttachment, ContextBudget, ContextPayload, MentionCandidate, MentionKind,
     MentionTrigger, attachment_from_clipboard_image, compute_context_budget, encode_bgra_as_png,
-    mention_suggestions, parse_mention_trigger, snap_char_boundary_down, strip_mention_trigger,
+    mention_suggestions, parse_mention_trigger, strip_mention_trigger,
 };
 use hikari_ai::thread::{QueuedMessage, QueuedMessageMode, WorkflowMode};
 use hikari_i18n::FluentArgs;
 use hikari_shell::controls::{
-    BODY_TEXT, Button, ControlColours, ToolButton, ToolFill, focus_outline, list_surface, rgba,
+    BODY_TEXT, Button, ControlColours, ToolButton, ToolFill, floating_surface, focus_outline, rgba,
     tab_focused, theme_icon, tinted_icon, with_opacity, with_tooltip,
 };
 use hikari_shell::{
@@ -30,6 +30,7 @@ use hikari_shell::{
 };
 use hikari_theme::{Colour, ThemeMetrics, TypeRole, UiFontStyled as _};
 
+use super::items::count;
 use super::popups::{
     PopupAnchors, chip_remove_button, chooser_button, file_chip, mode_name_id, track_bounds,
     workflow_mode_name_id,
@@ -254,13 +255,7 @@ impl ComposerView {
                     }
                 }
                 ClipboardEntry::ExternalPaths(paths) => {
-                    for path in paths.paths() {
-                        let id = self.alloc_attachment_id();
-                        if let Some(att) = self.controller.classify_dropped_path(id, path) {
-                            self.attachments.push(att);
-                            added = true;
-                        }
-                    }
+                    added |= self.attach_dropped_paths(paths.paths(), cx) > 0;
                 }
                 ClipboardEntry::String(_) | ClipboardEntry::Image(_) => {}
             }
@@ -385,7 +380,7 @@ impl ComposerView {
         if let Some(trigger) = popover.trigger {
             let current = self.composer.read(cx).value().to_string();
             let stripped = strip_mention_trigger(&current, &trigger);
-            let caret = snap_char_boundary_down(&stripped, trigger.start_byte);
+            let caret = stripped.floor_char_boundary(trigger.start_byte);
             self.composer.update(cx, |composer, cx| {
                 composer.set_value(stripped, window, cx);
                 composer.set_selected_range(caret..caret, cx);
@@ -533,7 +528,7 @@ impl ComposerView {
             }
         }
 
-        let card = list_surface(&c)
+        let card = floating_surface(&c)
             .id("agentMentionPopover")
             .occlude()
             .child(hikari_shell::covers_web_views())
@@ -799,8 +794,6 @@ impl ComposerView {
             return None;
         }
         let roles = active_theme(cx).roles;
-        let mut header_args = FluentArgs::new();
-        header_args.set("count", queued.len() as i64);
         let panel_clear = self.panel.clone();
 
         let mut container = div()
@@ -831,7 +824,7 @@ impl ComposerView {
                             .child(div().font_weight(FontWeight::MEDIUM).child(tr_fmt_cx(
                                 cx,
                                 "agent-queue-header",
-                                &header_args,
+                                &count(queued.len()),
                             ))),
                     )
                     .when(queued.len() > 1, |d| {
@@ -856,8 +849,7 @@ impl ComposerView {
             let panel_edit = self.panel.clone();
             let panel_remove = self.panel.clone();
             let att_badge = (!msg.attachments.is_empty()).then(|| {
-                let mut args = FluentArgs::new();
-                args.set("count", msg.attachments.len() as i64);
+                let args = count(msg.attachments.len());
                 div()
                     .flex_none()
                     .px(px(4.0))
@@ -1040,8 +1032,7 @@ impl Render for ComposerView {
             .saturating_sub(MAX_VISIBLE_CONTEXT_CHIPS);
         let total_hidden = hidden_chips + extra_context_chips;
         if total_hidden > 0 {
-            let mut args = FluentArgs::new();
-            args.set("count", total_hidden as i64);
+            let args = count(total_hidden);
             let panel = self.panel.clone();
             chips_row = chips_row.child(
                 flow_row(cx)

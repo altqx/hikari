@@ -344,11 +344,10 @@ mod tests {
         Panel, PanelCatalog, PanelEvent, SideBarFrameState, WorkspaceEnvelope,
     };
     use hikari_seams::Point2D;
-    use hikari_settings::Defaults;
-    use hikari_shell::{I18nEntity, I18nHandle, SettingsHandle, install_shell_globals};
 
     use super::*;
     use crate::source::{DummyVideoFrameSource, VideoSourceMeta, install_video_frame_source};
+    use crate::stage::tests::install_test_globals;
     use crate::view::{AspectChoice, PANEL_VIDEO, VideoPanelView};
 
     const WIDE: f64 = 9.0 / 16.0;
@@ -449,14 +448,7 @@ mod tests {
         Entity<VideoPanelView>,
         &mut VisualTestContext,
     ) {
-        let i18n = cx.update(|cx| {
-            install_shell_globals(cx);
-            let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
-            let i18n = cx.new(|_| I18nEntity::bundled());
-            cx.set_global(SettingsHandle(settings));
-            cx.set_global(I18nHandle(i18n.clone()));
-            i18n
-        });
+        let i18n = cx.update(install_test_globals);
         let mut video = None;
         let (dock, vcx) = cx.add_window_view(|window, cx| {
             let catalog = PanelCatalog::new();
@@ -525,6 +517,16 @@ mod tests {
         }
     }
 
+    fn change_scroll(
+        video: &mut VideoPanelView,
+        cx: &mut Context<VideoPanelView>,
+        change: impl FnOnce(&mut VideoScrollSettings),
+    ) {
+        let mut settings = video.scroll_settings();
+        change(&mut settings);
+        video.set_scroll_settings(settings, cx);
+    }
+
     #[gpui::test]
     fn the_default_layout_leaves_no_bars_and_only_when_asked(cx: &mut TestAppContext) {
         let (_dock, video, vcx) = docked_video(DockPlacement::Center, DockPlacement::Center, cx);
@@ -544,11 +546,7 @@ mod tests {
         assert_eq!(shown_stage(&video, vcx), empty);
 
         video.update(vcx, |video, cx| {
-            let settings = VideoScrollSettings {
-                always_fit: true,
-                ..video.scroll_settings()
-            };
-            video.set_scroll_settings(settings, cx);
+            change_scroll(video, cx, |scroll| scroll.always_fit = true);
         });
         let fits = |shape: f64, what: &str, vcx: &mut VisualTestContext| {
             let stage = shown_stage(&video, vcx);
@@ -584,11 +582,7 @@ mod tests {
         });
         video.update(vcx, |video, cx| {
             video.set_dummy_video(1280, 720, cx);
-            let settings = VideoScrollSettings {
-                wheel: ScrollAction::ResizeBox,
-                ..video.scroll_settings()
-            };
-            video.set_scroll_settings(settings, cx);
+            change_scroll(video, cx, |scroll| scroll.wheel = ScrollAction::ResizeBox);
         });
         let widest = shown_stage(&video, vcx);
         assert!(!has_no_bars(widest, WIDE), "{widest:?}");
@@ -617,11 +611,7 @@ mod tests {
         let (_dock, video, vcx) = docked_video(DockPlacement::Center, DockPlacement::Center, cx);
         video.update(vcx, |video, cx| {
             video.set_dummy_video(1280, 720, cx);
-            let settings = VideoScrollSettings {
-                wheel: ScrollAction::ResizeBox,
-                ..video.scroll_settings()
-            };
-            video.set_scroll_settings(settings, cx);
+            change_scroll(video, cx, |scroll| scroll.wheel = ScrollAction::ResizeBox);
         });
         let before = shown_stage(&video, vcx);
         for _ in 0..3 {
@@ -642,11 +632,7 @@ mod tests {
         vcx.update(|_, cx| cx.remove_global::<VideoResizeSinkHandle>());
         video.update(vcx, |video, cx| {
             video.set_dummy_video(640, 480, cx);
-            let settings = VideoScrollSettings {
-                always_fit: true,
-                ..video.scroll_settings()
-            };
-            video.set_scroll_settings(settings, cx);
+            change_scroll(video, cx, |scroll| scroll.always_fit = true);
         });
         assert!(!has_no_bars(shown_stage(&video, vcx), 3.0 / 4.0));
         vcx.update(|window, cx| {
@@ -661,11 +647,7 @@ mod tests {
         let (dock, video, vcx) = docked_video(DockPlacement::Center, DockPlacement::Center, cx);
         video.update(vcx, |video, cx| {
             video.set_dummy_video(640, 480, cx);
-            let settings = VideoScrollSettings {
-                always_fit: true,
-                ..video.scroll_settings()
-            };
-            video.set_scroll_settings(settings, cx);
+            change_scroll(video, cx, |scroll| scroll.always_fit = true);
         });
         shown_stage(&video, vcx);
         vcx.update(|window, cx| {
@@ -702,11 +684,7 @@ mod tests {
             });
             video.update(vcx, |video, cx| {
                 video.set_dummy_video(1280, 720, cx);
-                let settings = VideoScrollSettings {
-                    always_fit: true,
-                    ..video.scroll_settings()
-                };
-                video.set_scroll_settings(settings, cx);
+                change_scroll(video, cx, |scroll| scroll.always_fit = true);
             });
             vcx.run_until_parked();
             let grid = dock.read_with(vcx, |dock, cx| dock.panel_room("grid", cx).unwrap().size);
@@ -726,11 +704,7 @@ mod tests {
             vcx.simulate_resize(room);
             video.update(vcx, |video, cx| {
                 video.set_dummy_video(1280, 720, cx);
-                let settings = VideoScrollSettings {
-                    always_fit: true,
-                    ..video.scroll_settings()
-                };
-                video.set_scroll_settings(settings, cx);
+                change_scroll(video, cx, |scroll| scroll.always_fit = true);
             });
             let stage = shown_stage(&video, vcx);
             assert!(has_no_bars(stage, WIDE), "{grid_at:?}: {stage:?}");
@@ -758,11 +732,7 @@ mod tests {
         let before = side_width(vcx);
         video.update(vcx, |video, cx| {
             video.set_dummy_video(640, 480, cx);
-            let settings = VideoScrollSettings {
-                always_fit: true,
-                ..video.scroll_settings()
-            };
-            video.set_scroll_settings(settings, cx);
+            change_scroll(video, cx, |scroll| scroll.always_fit = true);
         });
         assert_eq!(side_width(vcx), before);
         assert!(before.is_some());
@@ -783,13 +753,11 @@ mod tests {
         };
         video.update(vcx, |video, cx| {
             video.set_dummy_video(1280, 720, cx);
-            let settings = VideoScrollSettings {
-                model: ZoomModel::Aegisub35,
-                wheel: ScrollAction::ResizeBox,
-                always_fit: false,
-                ..video.scroll_settings()
-            };
-            video.set_scroll_settings(settings, cx);
+            change_scroll(video, cx, |scroll| {
+                scroll.model = ZoomModel::Aegisub35;
+                scroll.wheel = ScrollAction::ResizeBox;
+                scroll.always_fit = false;
+            });
         });
         let initial_panel = panel_size(vcx);
         let initial_stage = shown_stage(&video, vcx);
@@ -844,11 +812,7 @@ mod tests {
             dock.set_panel_min_size("grid", Some(size(px(400.0), px(300.0))), window, cx);
         });
         video.update(vcx, |video, cx| {
-            let settings = VideoScrollSettings {
-                always_fit: true,
-                ..video.scroll_settings()
-            };
-            video.set_scroll_settings(settings, cx);
+            change_scroll(video, cx, |scroll| scroll.always_fit = true);
         });
         let fit_initial = panel_size(vcx);
         assert!(has_no_bars(shown_stage(&video, vcx), WIDE));
@@ -878,12 +842,10 @@ mod tests {
         );
 
         video.update(vcx, |video, cx| {
-            let settings = VideoScrollSettings {
-                always_fit: false,
-                wheel: ScrollAction::Nothing,
-                ..video.scroll_settings()
-            };
-            video.set_scroll_settings(settings, cx);
+            change_scroll(video, cx, |scroll| {
+                scroll.always_fit = false;
+                scroll.wheel = ScrollAction::Nothing;
+            });
             video.set_zoom(2.0, cx);
         });
         vcx.run_until_parked();
@@ -949,13 +911,11 @@ mod tests {
 
         video.update(vcx, |video, cx| {
             video.set_dummy_video(1280, 720, cx);
-            let settings = VideoScrollSettings {
-                model: ZoomModel::Aegisub35,
-                wheel: ScrollAction::ResizeBox,
-                always_fit: false,
-                ..video.scroll_settings()
-            };
-            video.set_scroll_settings(settings, cx);
+            change_scroll(video, cx, |scroll| {
+                scroll.model = ZoomModel::Aegisub35;
+                scroll.wheel = ScrollAction::ResizeBox;
+                scroll.always_fit = false;
+            });
         });
         let _ = shown_stage(&video, vcx);
         vcx.simulate_resize(size(px(1600.0), px(900.0)));
@@ -1061,11 +1021,7 @@ mod tests {
         );
 
         video.update(vcx, |video, cx| {
-            let settings = VideoScrollSettings {
-                always_fit: true,
-                ..video.scroll_settings()
-            };
-            video.set_scroll_settings(settings, cx);
+            change_scroll(video, cx, |scroll| scroll.always_fit = true);
         });
         let fit_stage_before = shown_stage(&video, vcx);
         assert!(

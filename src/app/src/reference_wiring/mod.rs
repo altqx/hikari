@@ -239,16 +239,8 @@ fn show_preview(cx: &mut App) -> Result<Value, CommandError> {
     if !ws.update(cx, |w, cx| w.set_tab_reference(reference, cx)) {
         return Ok(json!({ "shown": false }));
     }
-    let step = cx.update_global::<ReferenceState, _>(|state, cx| {
-        state.navigation.link_for_preview();
-        with_linked_source(cx, |source| {
-            state.navigation.follow_editing_line(source, true)
-        })
-    });
-    if let Some(row) = step.show_row {
-        show_reference_row(row, cx);
-    }
-    publish_navigation(cx);
+    cx.update_global::<ReferenceState, _>(|state, _| state.navigation.link_for_preview());
+    follow_and_show(true, cx);
     Ok(json!({
         "shown": true,
         "target": target.0,

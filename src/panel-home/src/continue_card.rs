@@ -5,6 +5,7 @@ use gpui::{
 };
 use hikari_i18n::FluentArgs;
 use hikari_shell::controls::{CheckBox, over, with_opacity};
+use hikari_shell::status_bar::tabular_figures;
 use hikari_shell::widgets::icon;
 use hikari_shell::{
     BarCommand, CommandRegistry, I18nHandle, InlineBarAction, LocaleDirectionExt as _,
@@ -12,7 +13,7 @@ use hikari_shell::{
 };
 use hikari_theme::{TypeRole, UiFontStyled as _};
 
-use crate::home_view::{CARD_INSET, CARD_RADIUS, TEXT, tabular_figures};
+use crate::home_view::{CARD_INSET, CARD_RADIUS, TEXT};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ContinueShows {

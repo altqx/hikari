@@ -276,7 +276,7 @@ impl AgentPanelView {
             }
             Some(SlashCommand::Fork) => self.fork_current_thread(window, cx),
             Some(SlashCommand::Rewind) => {
-                self.open_rewind_bar_for_latest(window, cx);
+                self.open_rewind_bar(None, cx);
             }
             Some(SlashCommand::ClearQueue) => {
                 self.controller.clear_queued();
@@ -439,22 +439,7 @@ impl AgentPanelView {
             "archive" => {
                 self.controller.set_archived(&thread.id, !thread.archived);
             }
-            "fork" => {
-                let turn_count = self
-                    .controller
-                    .threads()
-                    .into_iter()
-                    .find(|t| t.id == thread.id)
-                    .map(|t| t.turn_count)
-                    .unwrap_or(0);
-                if turn_count > 0
-                    && let Some(forked) = self
-                        .controller
-                        .fork_from_turn(&thread.id, (turn_count - 1) as usize)
-                {
-                    self.show_thread(&forked, window, cx);
-                }
-            }
+            "fork" => self.fork_current_thread(window, cx),
             "rename" => self.open_rename_thread_dialog(&thread.id, &thread.title, window, cx),
             "export" => self.export_thread(cx),
             "compact" => self.controller.compact(""),

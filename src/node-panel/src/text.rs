@@ -1,34 +1,23 @@
 use gpui::{App, Keystroke, Window};
 use hikari_i18n::{FluentArgs, FluentValue};
-use hikari_shell::{CommandRegistry, HotkeyWindow, I18nHandle, KeymapHandle};
+use hikari_shell::{CommandRegistry, HotkeyWindow, KeymapHandle, with_i18n};
 use serde_json::Value;
 
 use crate::catalogue_text::field_display_name;
 use crate::controller::{WireProblem, port_type_title_id};
-use crate::with_bundled_i18n;
-
-fn with<R>(cx: &App, f: impl FnOnce(&hikari_i18n::I18n) -> R) -> R {
-    match cx.try_global::<I18nHandle>() {
-        Some(handle) => f(handle.0.read(cx).runtime()),
-        None => with_bundled_i18n(f),
-    }
-}
+use crate::words;
 
 pub fn tr(cx: &App, id: &str) -> String {
-    with(cx, |i18n| i18n.get(id).into_owned())
+    with_i18n(cx, |i18n| i18n.get(id).into_owned())
 }
 
 pub fn field_title(cx: &App, name: &str) -> String {
-    with(cx, |i18n| field_display_name(name, Some(i18n)))
+    with_i18n(cx, |i18n| field_display_name(name, Some(i18n)))
 }
 
 /// `id` formatted with `$arg1`, `$arg2`… in order.
 pub fn tr_args(cx: &App, id: &str, args: &[&str]) -> String {
-    let mut fluent = FluentArgs::new();
-    for (i, a) in args.iter().enumerate() {
-        fluent.set(format!("arg{}", i + 1), FluentValue::from(*a));
-    }
-    with(cx, |i18n| i18n.format(id, &fluent))
+    with_i18n(cx, |i18n| words(Some(i18n), id, args))
 }
 
 /// A plural `id` with `$count` and then `$arg1`, `$arg2`….
@@ -38,7 +27,7 @@ pub fn tr_count(cx: &App, id: &str, count: usize, args: &[&str]) -> String {
     for (i, a) in args.iter().enumerate() {
         fluent.set(format!("arg{}", i + 1), FluentValue::from(*a));
     }
-    with(cx, |i18n| i18n.format(id, &fluent))
+    with_i18n(cx, |i18n| i18n.format(id, &fluent))
 }
 
 pub fn wire_problem_text(cx: &App, problem: WireProblem) -> String {

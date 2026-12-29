@@ -1,10 +1,12 @@
+use crate::policy::string_at;
 use flate2::read::{DeflateDecoder, GzDecoder};
-use hikari_settings::owned_file::replace_file;
+use hikari_document::atomic_write;
+use hikari_package_info::{compare_semver, parse_semver};
+pub use hikari_settings::user_folder::sha256_hex_bytes as sha256_hex;
 use serde_json::{Map, Value, json};
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -78,52 +80,8 @@ pub fn channel_tag(version: &str) -> String {
     format!("ai-v{version}")
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct SemVer {
-    major: u64,
-    minor: u64,
-    patch: u64,
-    pre: Vec<String>,
-}
-
-fn parse_semver(text: &str) -> Option<SemVer> {
-    let (core, pre_str) = match text.split_once('-') {
-        Some((c, p)) => (c, Some(p)),
-        None => (text, None),
-    };
-    let mut parts = core.split('.');
-    let major = parts.next()?.parse::<u64>().ok()?;
-    let minor = parts.next()?.parse::<u64>().ok()?;
-    let patch = parts.next()?.parse::<u64>().ok()?;
-    if parts.next().is_some() {
-        return None;
-    }
-    let mut pre = Vec::new();
-    if let Some(p) = pre_str {
-        if p.is_empty() {
-            return None;
-        }
-        for ident in p.split('.') {
-            if ident.is_empty()
-                || !ident
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-            {
-                return None;
-            }
-            pre.push(ident.to_owned());
-        }
-    }
-    Some(SemVer {
-        major,
-        minor,
-        patch,
-        pre,
-    })
-}
-
 fn is_version(text: &str) -> bool {
-    parse_semver(text).is_some()
+    !text.starts_with(['v', 'V']) && !text.contains('+') && parse_semver(text).is_some()
 }
 
 fn is_runtime_id(text: &str) -> bool {
@@ -144,36 +102,9 @@ fn is_sha256_hex(text: &str) -> bool {
 }
 
 pub fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
-    use std::cmp::Ordering;
     match (parse_semver(a), parse_semver(b)) {
-        (None, None) => Ordering::Equal,
-        (None, Some(_)) => Ordering::Less,
-        (Some(_), None) => Ordering::Greater,
-        (Some(l), Some(r)) => {
-            let core = (l.major, l.minor, l.patch).cmp(&(r.major, r.minor, r.patch));
-            if core != Ordering::Equal {
-                return core;
-            }
-            match (l.pre.is_empty(), r.pre.is_empty()) {
-                (true, true) => Ordering::Equal,
-                (true, false) => Ordering::Greater,
-                (false, true) => Ordering::Less,
-                (false, false) => {
-                    for (la, rb) in l.pre.iter().zip(r.pre.iter()) {
-                        let cmp = match (la.parse::<u64>(), rb.parse::<u64>()) {
-                            (Ok(x), Ok(y)) => x.cmp(&y),
-                            (Ok(_), Err(_)) => Ordering::Less,
-                            (Err(_), Ok(_)) => Ordering::Greater,
-                            (Err(_), Err(_)) => la.cmp(rb),
-                        };
-                        if cmp != Ordering::Equal {
-                            return cmp;
-                        }
-                    }
-                    l.pre.len().cmp(&r.pre.len())
-                }
-            }
-        }
+        (Some(l), Some(r)) => compare_semver(&l, &r),
+        (l, r) => l.is_some().cmp(&r.is_some()),
     }
 }
 
@@ -421,11 +352,6 @@ pub trait ChannelVerifier: Send + Sync {
     ) -> Result<(), String>;
 }
 
-pub fn sha256_hex(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    digest.iter().map(|b| format!("{b:02x}")).collect()
-}
-
 fn gunzip_executable(bytes: &[u8]) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     GzDecoder::new(bytes)
@@ -488,7 +414,7 @@ fn le_u32(b: &[u8], off: usize) -> Option<u32> {
     Some(u32::from_le_bytes(b.get(off..off + 4)?.try_into().ok()?))
 }
 
-fn crc32(data: &[u8]) -> u32 {
+pub(crate) fn crc32(data: &[u8]) -> u32 {
     let mut c = flate2::Crc::new();
     c.update(data);
     c.sum()
@@ -692,11 +618,7 @@ impl AiSidecarUpdater {
         let channel = self.fetch_verified_channel(false)?;
         let chosen = choose_release(&channel, self.compat, &self.skipped, &self.platform)
             .ok_or(SidecarDownloadError::NoAsset)?;
-        Ok(self
-            .missing_assets(&channel, chosen)
-            .iter()
-            .map(|a| a.size)
-            .sum())
+        Ok(self.missing_bytes(&channel, chosen))
     }
 
     pub fn install(&mut self) -> Result<SidecarInstall, SidecarDownloadError> {
@@ -742,7 +664,7 @@ impl AiSidecarUpdater {
         }
 
         self.available = chosen.version.clone();
-        self.available_bytes = self.download_size_for(&channel, &chosen);
+        self.available_bytes = self.missing_bytes(&channel, &chosen);
         if !download {
             self.save();
             return Ok(None);
@@ -862,7 +784,7 @@ impl AiSidecarUpdater {
         Ok(channel)
     }
 
-    fn missing_assets(&self, channel: &Channel, release: &SidecarRelease) -> Vec<ChannelAsset> {
+    fn missing_bytes(&self, channel: &Channel, release: &SidecarRelease) -> u64 {
         let runtime = (!self.runtime_exe_path(&release.runtime).is_file())
             .then(|| channel.runtime_asset(&release.runtime, &self.platform))
             .flatten();
@@ -870,17 +792,7 @@ impl AiSidecarUpdater {
             .installation(&release.version)
             .is_none()
             .then_some(&release.bundle);
-        runtime.into_iter().chain(bundle).cloned().collect()
-    }
-
-    fn download_size_for(&self, channel: &Channel, release: &SidecarRelease) -> u64 {
-        let mut total = release.bundle.size;
-        if !self.runtime_exe_path(&release.runtime).is_file()
-            && let Some(rt) = channel.runtime_asset(&release.runtime, &self.platform)
-        {
-            total += rt.size;
-        }
-        total
+        runtime.into_iter().chain(bundle).map(|a| a.size).sum()
     }
 
     fn download_and_unpack(
@@ -888,11 +800,7 @@ impl AiSidecarUpdater {
         channel: &Channel,
         release: &SidecarRelease,
     ) -> Result<(), SidecarDownloadError> {
-        let total: u64 = self
-            .missing_assets(channel, release)
-            .iter()
-            .map(|a| a.size)
-            .sum();
+        let total = self.missing_bytes(channel, release);
         let mut before = 0;
         let rt_exe = self.runtime_exe_path(&release.runtime);
         if !rt_exe.is_file() {
@@ -1060,26 +968,14 @@ impl AiSidecarUpdater {
         let Some(o) = v.as_object() else {
             return;
         };
-        self.current = o
-            .get("current")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned();
-        self.previous = o
-            .get("previous")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned();
-        self.staged = o
-            .get("staged")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned();
-        self.seen = o
-            .get("seen")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned();
+        let strings = |key: &str| -> Vec<String> {
+            let list = o.get(key).and_then(Value::as_array).into_iter().flatten();
+            list.filter_map(Value::as_str).map(str::to_owned).collect()
+        };
+        self.current = string_at(&v, "current").to_owned();
+        self.previous = string_at(&v, "previous").to_owned();
+        self.staged = string_at(&v, "staged").to_owned();
+        self.seen = string_at(&v, "seen").to_owned();
         self.etag = o
             .get("etag")
             .and_then(Value::as_str)
@@ -1090,43 +986,17 @@ impl AiSidecarUpdater {
             .and_then(Value::as_str)
             .and_then(|t| t.parse::<jiff::Timestamp>().ok())
             .and_then(|t| SystemTime::try_from(t).ok());
-        self.available = o
-            .get("available")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned();
+        self.available = string_at(&v, "available").to_owned();
         self.available_bytes = o.get("availableBytes").and_then(Value::as_u64).unwrap_or(0);
         self.newer_needs_app = o
             .get("newerNeedsApp")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        self.skipped = o
-            .get("skipped")
-            .and_then(Value::as_array)
-            .map(|a| {
-                a.iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .unwrap_or_default();
-        self.blocked = o
-            .get("blocked")
-            .and_then(Value::as_array)
-            .map(|a| {
-                a.iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .unwrap_or_default();
+        self.skipped = strings("skipped");
+        self.blocked = strings("blocked");
         if let Some(meta) = o.get("releases").and_then(Value::as_object) {
             for (ver, mv) in meta {
-                let rt = mv
-                    .get("runtime")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_owned();
+                let rt = string_at(mv, "runtime").to_owned();
                 self.release_meta
                     .insert(ver.clone(), (rt, package_versions(mv)));
             }
@@ -1148,23 +1018,11 @@ impl AiSidecarUpdater {
                 );
             }
         }
-        if let Some(rb) = o.get("rollback").and_then(Value::as_object) {
+        if let Some(rb) = o.get("rollback").filter(|rb| rb.is_object()) {
             self.rollback = Some(SidecarRollback {
-                version: rb
-                    .get("version")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_owned(),
-                to: rb
-                    .get("to")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_owned(),
-                reason: rb
-                    .get("reason")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_owned(),
+                version: string_at(rb, "version").to_owned(),
+                to: string_at(rb, "to").to_owned(),
+                reason: string_at(rb, "reason").to_owned(),
                 report_sent: rb
                     .get("reportSent")
                     .and_then(Value::as_bool)
@@ -1174,7 +1032,6 @@ impl AiSidecarUpdater {
     }
 
     fn save(&self) {
-        let _ = fs::create_dir_all(&self.root);
         let mut releases = Map::new();
         for (ver, (rt, pkgs)) in &self.release_meta {
             releases.insert(ver.clone(), json!({ "runtime": rt, "packages": pkgs }));
@@ -1210,18 +1067,8 @@ impl AiSidecarUpdater {
                 }),
             );
         }
-        let path = self.state_path();
-        let tmp = path.with_extension("json.tmp");
-        if let Ok(bytes) = serde_json::to_vec_pretty(&Value::Object(root))
-            && fs::File::create(&tmp)
-                .and_then(|mut f| {
-                    f.write_all(&bytes)?;
-                    f.flush()
-                })
-                .is_ok()
-            && replace_file(&tmp, &path).is_err()
-        {
-            let _ = fs::remove_file(&tmp);
+        if let Ok(bytes) = serde_json::to_vec_pretty(&Value::Object(root)) {
+            let _ = atomic_write(&self.state_path(), &bytes, None);
         }
     }
 }

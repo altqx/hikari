@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+use crate::support::{MemConfig, MemKeys, new_settings, set};
 use hikari_ai::ApiCaller;
 use hikari_ai::agent_controller::{AgentController, AgentWorkspaceHost, model_value};
 use hikari_ai::features::{AiFeaturePorts, AiFeatures, AiSettingsStore};
@@ -8,52 +9,13 @@ use hikari_ai::inline_controller::{
     CustomInlineAction, InlineAiController, InlineDocumentHost, InlineLineEdit, inline_action_rows,
     make_custom_ask, make_rewrite_ask, stored_inline_actions, without_stop, word_to_replace,
 };
-use hikari_ai::providers::{
-    Config, ConfigStore, KeyError, KeyStore, Model, ModelRef, Preset, Role, preset_provider,
-};
+use hikari_ai::providers::{Config, Model, ModelRef, Preset, Role, preset_provider};
 use hikari_ai::sidecar_host::{AiSidecarHost, SidecarOptions};
 use hikari_ai::updater::SidecarInstall;
 use hikari_ass::load_ass;
 use hikari_document::{Document, DocumentTime, Line, LineId, SharedLine, SubtitleDocument};
-use hikari_settings::{MemoryStorage, SettingValue, ids as setting_ids};
+use hikari_settings::{SettingValue, ids as setting_ids};
 use hikari_subtitle::TimeField;
-
-#[derive(Default)]
-struct MemConfigStore {
-    cfg: Mutex<Config>,
-}
-
-impl ConfigStore for MemConfigStore {
-    fn load(&self) -> Config {
-        self.cfg.lock().unwrap().clone()
-    }
-
-    fn save(&mut self, config: &Config) -> bool {
-        *self.cfg.lock().unwrap() = config.clone();
-        true
-    }
-}
-
-#[derive(Default)]
-struct MemKeyStore {
-    keys: HashMap<String, String>,
-}
-
-impl KeyStore for MemKeyStore {
-    fn read(&mut self, id: &str) -> Result<String, KeyError> {
-        self.keys.get(id).cloned().ok_or(KeyError::NotFound)
-    }
-
-    fn write(&mut self, id: &str, key: &str) -> Result<(), KeyError> {
-        self.keys.insert(id.to_owned(), key.to_owned());
-        Ok(())
-    }
-
-    fn remove(&mut self, id: &str) -> Result<(), KeyError> {
-        self.keys.remove(id);
-        Ok(())
-    }
-}
 
 struct FakeInlineHost {
     doc_id: u64,
@@ -220,12 +182,8 @@ impl AgentWorkspaceHost for FakeAgentHost {
 }
 
 fn new_ai_features(with_claude: bool) -> (AiFeatures, Arc<Mutex<AiSettingsStore>>) {
-    let settings = Arc::new(Mutex::new(AiSettingsStore::new(MemoryStorage::default())));
-    settings
-        .lock()
-        .unwrap()
-        .set(setting_ids::AI_OFF, false)
-        .unwrap();
+    let settings = new_settings();
+    set(&settings, setting_ids::AI_OFF, false);
 
     let mut cfg = Config::default();
     let mut p = preset_provider(Preset::OpenAI, "openai", "OpenAI");
@@ -238,14 +196,9 @@ fn new_ai_features(with_claude: bool) -> (AiFeatures, Arc<Mutex<AiSettingsStore>
     cfg.roles
         .insert(Role::Chat, ModelRef::new("openai", "gpt-4o"));
 
-    let cfg_cell = Arc::new(Mutex::new(cfg));
     let ports = AiFeaturePorts {
-        config_store: Some(Arc::new(move || {
-            Box::new(MemConfigStore {
-                cfg: Mutex::new(cfg_cell.lock().unwrap().clone()),
-            })
-        })),
-        key_store: Some(Arc::new(|| Box::new(MemKeyStore::default()))),
+        config_store: Some(Arc::new(move || Box::new(MemConfig(cfg.clone())))),
+        key_store: Some(Arc::new(|| Box::new(MemKeys::default()))),
         agent_on_path: Some(Arc::new(move |name| with_claude && name == "claude")),
         ..AiFeaturePorts::default()
     };
@@ -278,11 +231,11 @@ fn custom_inline_actions_survive_their_setting_rows() {
 #[test]
 fn inline_controller_shorten_respects_cps_warning_and_word_to_replace() {
     let (ai, settings) = new_ai_features(false);
-    settings
-        .lock()
-        .unwrap()
-        .set(setting_ids::GRID_CPS_WARNING, SettingValue::Int(15))
-        .unwrap();
+    set(
+        &settings,
+        setting_ids::GRID_CPS_WARNING,
+        SettingValue::Int(15),
+    );
     let host = Arc::new(FakeInlineHost::new(&[
         ("Hi", 0, 2000),
         ("This line is far too long for one second", 0, 1000),
@@ -323,11 +276,7 @@ fn inline_notice_trims_trailing_stop_before_next_sentence() {
 #[test]
 fn retry_in_manual_mode_keeps_the_results_that_wait() {
     let (ai, settings) = ai_with_a_fake_model("inline-fail-second");
-    settings
-        .lock()
-        .unwrap()
-        .set(setting_ids::AI_AGENT_MODE, "manual")
-        .unwrap();
+    set(&settings, setting_ids::AI_AGENT_MODE, "manual");
     let host = Arc::new(FakeInlineHost::new(&[
         ("FAIL one", 0, 2000),
         ("two", 2000, 4000),
@@ -361,12 +310,8 @@ fn retry_in_manual_mode_keeps_the_results_that_wait() {
 }
 
 fn ai_with_a_fake_model(model: &str) -> (AiFeatures, Arc<Mutex<AiSettingsStore>>) {
-    let settings = Arc::new(Mutex::new(AiSettingsStore::new(MemoryStorage::default())));
-    settings
-        .lock()
-        .unwrap()
-        .set(setting_ids::AI_OFF, false)
-        .unwrap();
+    let settings = new_settings();
+    set(&settings, setting_ids::AI_OFF, false);
     let fake = std::path::PathBuf::from(env!("CARGO_BIN_EXE_fake_ai_sidecar"));
     let mut provider = preset_provider(Preset::OpenAI, "openai", "OpenAI");
     provider.models = vec![Model {
@@ -379,15 +324,12 @@ fn ai_with_a_fake_model(model: &str) -> (AiFeatures, Arc<Mutex<AiSettingsStore>>
     cfg.roles.insert(Role::Chat, ModelRef::new("openai", model));
     let runtime = fake.clone();
     let ports = AiFeaturePorts {
-        config_store: Some(Arc::new(move || {
-            Box::new(MemConfigStore {
-                cfg: Mutex::new(cfg.clone()),
-            })
-        })),
+        config_store: Some(Arc::new(move || Box::new(MemConfig(cfg.clone())))),
         key_store: Some(Arc::new(|| {
-            Box::new(MemKeyStore {
-                keys: HashMap::from([("openai".to_owned(), "sk-test".to_owned())]),
-            })
+            Box::new(MemKeys(HashMap::from([(
+                "openai".to_owned(),
+                "sk-test".to_owned(),
+            )])))
         })),
         sidecar_host: Some(Arc::new(move |_| {
             let options = SidecarOptions {

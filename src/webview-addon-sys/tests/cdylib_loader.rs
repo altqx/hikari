@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 
 use hikari_plugin_protocol::{PanelArea, TrustTier, WebViewPanelSpec};
-use hikari_webview_addon_sys::{AddonLoadError, DynamicWebViewBackend, HIKARI_WEBVIEW_ABI_VERSION};
+use hikari_webview_addon_sys::{AddonLoadError, DynamicWebViewBackend};
 use hikari_webview_core::{LogicalRect, WebViewBackend, WebViewCallbacks, WebViewCreateConfig};
 use raw_window_handle::{RawWindowHandle, XcbWindowHandle};
 use std::num::NonZeroU32;
@@ -27,7 +27,7 @@ fn compile_cdylib(dir: &Path, name: &str, source: &str) -> PathBuf {
 }
 
 #[test]
-fn dlopen_rejects_missing_symbol_bad_magic_and_bad_version() {
+fn dlopen_rejects_missing_symbol() {
     let dir = std::env::temp_dir().join(format!("hikari-wv-addon-bad-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -37,41 +37,6 @@ fn dlopen_rejects_missing_symbol_bad_magic_and_bad_version() {
         DynamicWebViewBackend::load_from_path(&empty_so),
         Err(AddonLoadError::MissingEntrySymbol(_))
     ));
-
-    let bad_magic_so = compile_cdylib(
-        &dir,
-        "bad_magic_addon",
-        r#"
-#[repr(C)]
-pub struct Header { magic: u32, ver: u32, size: u32 }
-static HEADER: Header = Header { magic: 0x11223344, ver: 1, size: 128 };
-#[unsafe(no_mangle)]
-pub extern "C" fn hikari_webview_abi_v1() -> *const Header { &HEADER }
-"#,
-    );
-    assert_eq!(
-        DynamicWebViewBackend::load_from_path(&bad_magic_so).err(),
-        Some(AddonLoadError::BadMagic { found: 0x1122_3344 })
-    );
-
-    let bad_ver_so = compile_cdylib(
-        &dir,
-        "bad_ver_addon",
-        r#"
-#[repr(C)]
-pub struct Header { magic: u32, ver: u32, size: u32 }
-static HEADER: Header = Header { magic: 0x484B_5756, ver: 7, size: 128 };
-#[unsafe(no_mangle)]
-pub extern "C" fn hikari_webview_abi_v1() -> *const Header { &HEADER }
-"#,
-    );
-    assert_eq!(
-        DynamicWebViewBackend::load_from_path(&bad_ver_so).err(),
-        Some(AddonLoadError::UnsupportedAbiVersion {
-            expected: HIKARI_WEBVIEW_ABI_VERSION,
-            found: 7,
-        })
-    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }

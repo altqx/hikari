@@ -21,7 +21,6 @@
 
 # The settings goldens are compared byte for byte by the C++ and Rust tests.
 /tests/fixtures/settings/** text eol=lf
-/src/settings/src/definitions.rs text eol=lf
 
 /tests/fixtures/layout-migrations/** -text
 /.githooks/pre-push text eol=lf

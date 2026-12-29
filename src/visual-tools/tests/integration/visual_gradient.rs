@@ -1,103 +1,14 @@
 use std::collections::BTreeSet;
 
-use hikari_ass::load_ass;
-use hikari_document::{CommandRefusal, DocumentSession, Selection, SubtitleDocument};
+use hikari_document::Selection;
 use hikari_subtitle::{Line, LineId};
 use hikari_visual_tools::gradient::{Mode, Problem};
 use hikari_visual_tools::{
-    BatchPicker, Gesture, GradientTool, Key, PointF, Pointer, PointerButton, PointerKind,
-    SourceGeometry, ToolNotice, ValueEdit, VideoView, VisualHost, VisualTool, keys,
+    GradientTool, Key, PointF, Pointer, PointerButton, PointerKind, ToolNotice, ValueEdit,
+    VisualHost, VisualTool, keys,
 };
 
-fn load(text: &str) -> SubtitleDocument {
-    SubtitleDocument::new(load_ass(text.as_bytes()).document)
-}
-
-#[derive(Default)]
-struct Host {
-    v: VideoView,
-    s: Option<DocumentSession>,
-    g: Option<Gesture>,
-    picker: BatchPicker,
-    bells: i32,
-    notices: Vec<ToolNotice>,
-}
-
-impl VisualHost for Host {
-    fn view(&self) -> &VideoView {
-        &self.v
-    }
-
-    fn session(&self) -> Option<&DocumentSession> {
-        self.s.as_ref()
-    }
-
-    fn active_line(&self) -> Option<LineId> {
-        self.s.as_ref().and_then(|s| s.selection().active)
-    }
-
-    fn batch_targets(&self) -> Vec<LineId> {
-        self.s
-            .as_ref()
-            .map_or_else(Vec::new, |s| self.picker.targets(s))
-    }
-
-    fn begin_gesture(
-        &mut self,
-        targets: Vec<LineId>,
-        history: String,
-    ) -> Result<(), CommandRefusal> {
-        let Some(session) = self.s.as_ref() else {
-            return Err(CommandRefusal::Invalid);
-        };
-        if self.g.is_some() {
-            return Err(CommandRefusal::Invalid);
-        }
-        let gesture = Gesture::begin(session, targets, history)?;
-        self.g = Some(gesture);
-        Ok(())
-    }
-
-    fn gesture(&self) -> Option<&Gesture> {
-        self.g.as_ref()
-    }
-
-    fn gesture_mut(&mut self) -> Option<&mut Gesture> {
-        self.g.as_mut()
-    }
-
-    fn commit_gesture(&mut self) -> Result<(), CommandRefusal> {
-        let gesture = self.g.take().ok_or(CommandRefusal::Invalid)?;
-        let session = self.s.as_mut().ok_or(CommandRefusal::Invalid)?;
-        gesture.commit(session)
-    }
-
-    fn cancel_gesture(&mut self) {
-        self.g = None;
-    }
-
-    fn measure_label(&self, text: &str) -> (i32, i32) {
-        (7 * text.chars().count() as i32, 14)
-    }
-
-    fn tool_changed(&mut self) {}
-
-    fn bell(&mut self) {
-        self.bells += 1;
-    }
-
-    fn notice(&mut self, notice: ToolNotice) {
-        self.notices.push(notice);
-    }
-}
-
-const HEADER: &str = "[Script Info]\nScriptType: v4.00+\nPlayResX: 640\nPlayResY: 360\n\n\
-[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, \
-OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, \
-Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, \
-MarginV, Encoding\nStyle: Default,Arial,40,&H00FFFFFF,&H000000FF,&H00000000,\
-&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,10,10,10,1\n\n[Events]\nFormat: Layer, \
-Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n";
+use crate::visual_text_on_path::Host;
 
 struct Fixture {
     host: Host,
@@ -106,24 +17,14 @@ struct Fixture {
 
 impl Fixture {
     fn new(texts: &[&str]) -> Self {
-        let mut ass = HEADER.to_owned();
+        let mut dialogue = String::new();
         for t in texts {
-            ass.push_str("Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,");
-            ass.push_str(t);
-            ass.push('\n');
+            dialogue.push_str("Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,");
+            dialogue.push_str(t);
+            dialogue.push('\n');
         }
-        let mut host = Host {
-            s: Some(DocumentSession::new(load(&ass), false)),
-            ..Default::default()
-        };
-        host.v.set_client(640, 360, 0);
-        host.v.set_script(640, 360);
-        host.v.open(SourceGeometry {
-            width: 640,
-            height: 360,
-            sar_num: 1,
-            sar_den: 1,
-        });
+        let mut host = Host::open(&dialogue);
+        host.measures = false;
         let mut f = Self {
             host,
             tool: GradientTool::new(),

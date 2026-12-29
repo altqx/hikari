@@ -15,9 +15,9 @@ use hikari_settings::ids;
 use hikari_shell::controls::FooterRole;
 use hikari_shell::{
     CommandError, DialogContent, DialogWindowSpec, FileDialogOutcome, FileDialogRole,
-    FileDialogService, FileFilter, LastDirMemory, Modality, SaveAnswer, SaveFileRequest,
-    SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle, all_files_filter,
-    document_settings_window, media_session_in, shell_window_handle,
+    FileDialogService, FileFilter, Modality, SaveAnswer, SaveFileRequest, SettingsHandle,
+    ToastHandle, ToastLevel, WorkspaceHandle, all_files_filter, document_settings_window,
+    media_session_in, shell_window_handle,
 };
 use hikari_tools::script_properties::{ScriptInfoChange, script_info_changes};
 use hikari_video::sources::is_dummy_video;
@@ -232,11 +232,6 @@ pub(super) fn pick_save_path(id: DocumentId, done: Picked, cx: &mut App) {
     let folder = base
         .as_ref()
         .and_then(|p| p.parent().map(PathBuf::from))
-        .or_else(|| {
-            cx.try_global::<LastDirMemory>()
-                .and_then(|m| m.directory_for(FileDialogRole::Subtitles))
-                .map(PathBuf::from)
-        })
         .unwrap_or_default();
     let title = tr_args(cx, "documents-save-as-15999272", &[("arg1", label)]);
     let request = SaveFileRequest {
@@ -260,11 +255,6 @@ pub(super) fn pick_save_path(id: DocumentId, done: Picked, cx: &mut App) {
                 done(None, cx);
                 return;
             };
-            if cx.has_global::<LastDirMemory>() {
-                cx.update_global::<LastDirMemory, _>(|m, _| {
-                    m.remember_chosen(FileDialogRole::Subtitles, &path, false)
-                });
-            }
             let target = completed_target(id, format, path.clone(), cx);
             confirm_replacing(
                 target != path && ask_drive(&target, Path::exists, cx).unwrap_or(true),

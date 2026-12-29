@@ -2,12 +2,12 @@ use std::path::{Path, PathBuf};
 
 use gpui::{App, BorrowAppContext as _, Window};
 use hikari_document::DocumentId;
-use hikari_i18n::{FluentArgs, I18n};
+use hikari_i18n::FluentArgs;
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     AUDIO_EXTENSIONS, AppLinkRouter, CommandError, CommandRegistry, ForwardedLaunchQueue,
-    I18nHandle, LogSeverity, SettingsHandle, WindowRequest, WorkspaceHandle, command_window,
-    is_video_extension, log_notice,
+    LogSeverity, SettingsHandle, WindowRequest, WorkspaceHandle, command_window,
+    is_video_extension, log_notice, with_i18n,
 };
 use hikari_text_services::collate;
 use hikari_workspace::{OpenEntryPoint, OpenKind, find_same_named_file, open_kind_of};
@@ -102,14 +102,10 @@ fn report_cannot_open(title: &str, path: &Path, cx: &mut App) {
         .into_owned();
     let mut args = FluentArgs::new();
     args.set("arg1", name);
-    let texts = |i18n: &I18n| {
+    let (title, text) = with_i18n(cx, |i18n| {
         let text = i18n.format("documents-could-not-open-nothing-was", &args);
         (i18n.get(title).into_owned(), text)
-    };
-    let (title, text) = match cx.try_global::<I18nHandle>() {
-        Some(h) => texts(h.0.read(cx).runtime()),
-        None => texts(&I18n::bundled()),
-    };
+    });
     log_notice(cx, LogSeverity::Error, title, text);
 }
 
@@ -214,18 +210,14 @@ fn open_keyframes(path: PathBuf, shell: WindowId, cx: &mut App) {
 }
 
 fn notice_unreadable_video(cx: &mut App) {
-    let texts = |i18n: &I18n| {
+    let (title, message) = with_i18n(cx, |i18n| {
         let mut args = FluentArgs::new();
         args.set("arg1", i18n.get("video-the-file-could-not-be"));
         (
             i18n.get("video-open-video-2904ad10").into_owned(),
             i18n.format("video-video-unavailable", &args),
         )
-    };
-    let (title, message) = match cx.try_global::<I18nHandle>() {
-        Some(h) => texts(h.0.read(cx).runtime()),
-        None => texts(&I18n::bundled()),
-    };
+    });
     crate::media_commands::post_error_notice(title.into(), message.into(), cx);
 }
 
@@ -561,46 +553,22 @@ mod tests {
         fs::create_dir_all(dir.join("project")).expect("mkdir");
         let p = |name: &str| dir.join(name);
 
-        assert_eq!(
-            plan_open(vec![p("a.ass")], &[]),
-            OpenPlan::Subtitles(p("a.ass"))
-        );
-        assert_eq!(
-            plan_open(vec![p("a.hss")], &[]),
-            OpenPlan::Subtitles(p("a.hss"))
-        );
-        assert_eq!(
-            plan_open(vec![p("A.SRT")], &[]),
-            OpenPlan::Subtitles(p("A.SRT"))
-        );
-        assert_eq!(
-            plan_open(vec![p("clip.mkv")], &[]),
-            OpenPlan::Video(p("clip.mkv"))
-        );
-        assert_eq!(
-            plan_open(vec![p("song.wav")], &[]),
-            OpenPlan::Video(p("song.wav"))
-        );
-        assert_eq!(
-            plan_open(vec![p("s.hksession")], &[]),
-            OpenPlan::Session(p("s.hksession"))
-        );
-        assert_eq!(
-            plan_open(vec![p("m.moon")], &[]),
-            OpenPlan::Script(p("m.moon"))
-        );
-        assert_eq!(
-            plan_open(vec![p("x.pass")], &[]),
-            OpenPlan::Keyframes(p("x.pass"))
-        );
-        assert_eq!(
-            plan_open(vec![p("k_keyframes.txt")], &[]),
-            OpenPlan::Keyframes(p("k_keyframes.txt"))
-        );
-        assert_eq!(
-            plan_open(vec![p("project")], &[]),
-            OpenPlan::Folder(p("project"))
-        );
+        type Route = (&'static str, fn(PathBuf) -> OpenPlan);
+        let routes: [Route; 10] = [
+            ("a.ass", OpenPlan::Subtitles),
+            ("a.hss", OpenPlan::Subtitles),
+            ("A.SRT", OpenPlan::Subtitles),
+            ("clip.mkv", OpenPlan::Video),
+            ("song.wav", OpenPlan::Video),
+            ("s.hksession", OpenPlan::Session),
+            ("m.moon", OpenPlan::Script),
+            ("x.pass", OpenPlan::Keyframes),
+            ("k_keyframes.txt", OpenPlan::Keyframes),
+            ("project", OpenPlan::Folder),
+        ];
+        for (name, plan) in routes {
+            assert_eq!(plan_open(vec![p(name)], &[]), plan(p(name)), "{name}");
+        }
         assert_eq!(plan_open(vec![p("x.7z")], &[]), OpenPlan::Nothing);
         assert_eq!(
             plan_open(vec![p("x.vtt")], &["vtt".into()]),

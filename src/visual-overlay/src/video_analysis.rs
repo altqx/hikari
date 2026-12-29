@@ -22,7 +22,7 @@ use hikari_video::analysis::{
     PointPath, colour_distance, colour_track_tags, find_fade, line_frames, point_clip,
     replace_texts, with_colour_track, with_fade,
 };
-use hikari_video::frame::{VideoDecoder, VideoDecoderFactory};
+use hikari_video::frame::{VideoDecoder, VideoDecoderFactory, packed_bgra};
 use serde_json::json;
 
 use crate::commands::shell_for;
@@ -153,20 +153,6 @@ fn pixel(bgra: &[u8], width: i32, height: i32, stride: usize, x: i32, y: i32) ->
     })
 }
 
-fn packed(bgra: Vec<u8>, width: u32, height: u32, stride: usize) -> Vec<u8> {
-    let row = width as usize * 4;
-    if stride == row {
-        return bgra;
-    }
-    let mut out = Vec::with_capacity(row * height as usize);
-    for y in 0..height as usize {
-        if let Some(line) = bgra.get(y * stride..y * stride + row) {
-            out.extend_from_slice(line);
-        }
-    }
-    out
-}
-
 pub(crate) fn hex([r, g, b]: [u8; 3]) -> String {
     format!("#{r:02X}{g:02X}{b:02X}")
 }
@@ -184,7 +170,7 @@ fn key_rgba(c: KeyColour) -> Rgba {
     }
 }
 
-type SharedDecoder = Arc<Mutex<Box<dyn VideoDecoder>>>;
+pub(crate) type SharedDecoder = Arc<Mutex<Box<dyn VideoDecoder>>>;
 
 struct VideoAnalysis {
     shell: WindowId,
@@ -271,7 +257,7 @@ impl VideoAnalysis {
                     let mut decoder = factory.open(&path).ok()?;
                     let mut buf = Vec::new();
                     let (w, h, stride) = decoder.decode_bgra(frame, &mut buf).ok()?;
-                    Some((decoder, packed(buf, w, h, stride), w, h))
+                    Some((decoder, packed_bgra(buf, w, h, stride)?, w, h))
                 })
                 .await;
             let _ = this.update(cx, |w, cx| match loaded {

@@ -121,14 +121,7 @@ pub const fn fullscreen_pointer_hidden(hide_with_bar: bool, state: FullscreenBar
 }
 
 pub fn fullscreen_line_input(text: &str) -> &str {
-    if text.len() <= FULLSCREEN_LINE_INPUT_BYTES {
-        return text;
-    }
-    let mut cut = FULLSCREEN_LINE_INPUT_BYTES;
-    while cut > 0 && !text.is_char_boundary(cut) {
-        cut -= 1;
-    }
-    &text[..cut]
+    &text[..text.floor_char_boundary(FULLSCREEN_LINE_INPUT_BYTES)]
 }
 
 fn is_ws_char(c: char) -> bool {
@@ -237,17 +230,6 @@ fn fmt_hms(ms: i64) -> String {
 
 pub fn fullscreen_progress_text(position_ms: i64, duration_ms: i64) -> String {
     format!("{} / {}", fmt_hms(position_ms), fmt_hms(duration_ms))
-}
-
-pub fn fullscreen_timecode(ms: i64) -> String {
-    let cs = ms.max(0) / 10;
-    format!(
-        "{}:{:02}:{:02}.{:02}",
-        cs / 360_000,
-        (cs / 6_000) % 60,
-        (cs / 100) % 60,
-        cs % 100
-    )
 }
 
 pub fn fullscreen_keyframe_ticks(keyframes: &[i32], frame_count: i32, width: i32) -> Vec<i32> {

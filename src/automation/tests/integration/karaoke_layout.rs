@@ -1,6 +1,7 @@
 use hikari_ass::load_ass;
 use hikari_automation::karaoke_layout::{
-    CharSplit, Layout, LineOptions, Unit, chars_of, is_blank_text,
+    CharSplit, Layout, LayoutLine, LineOptions, Unit, chars_of, is_blank_text, layout_line,
+    layout_of_snapshot,
 };
 use hikari_automation::{
     ExtentsCache, TextExtents, TextMeasurePort, macro_line_of, macro_snapshot_of,
@@ -47,8 +48,8 @@ fn document() -> SubtitleDocument {
     SubtitleDocument::new(load_ass(SCRIPT.as_bytes()).document)
 }
 
-fn doc_line(doc: &SubtitleDocument, idx: usize) -> hikari_lua_protocol::MacroDialogueLine {
-    macro_line_of(doc.lines().nth(idx).unwrap())
+fn doc_line(doc: &SubtitleDocument, idx: usize) -> LayoutLine {
+    layout_line(&macro_line_of(doc.lines().nth(idx).unwrap()))
 }
 
 fn texts(units: &[Unit]) -> Vec<String> {
@@ -165,10 +166,10 @@ fn karaoke_layout_the_macro_snapshot_lays_out_as_the_document_does() {
     let snapshot = macro_snapshot_of(&doc, &Selection::default());
     let mut port_b = CodePointMeasure::new();
     let mut extents_b = ExtentsCache::new(&mut port_b);
-    let layout_snap = Layout::from_macro_snapshot(&snapshot.info, &snapshot.styles, None);
+    let layout_snap = layout_of_snapshot(&snapshot.info, &snapshot.styles, None);
     let mut problems_b = Vec::new();
     let b = layout_snap.line(
-        &snapshot.dialogues[0],
+        &layout_line(&snapshot.dialogues[0]),
         10.0,
         opts,
         &mut extents_b,

@@ -13,15 +13,19 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui::{
-    AnyView, App, AppContext as _, BorrowAppContext as _, Context, Entity, EventEmitter, Global,
-    RenderImage, SharedString, Task, Window,
+    AnyView, App, AppContext as _, BorrowAppContext as _, Context, Div, Entity, EventEmitter,
+    FontWeight, Global, ObjectFit, ParentElement as _, RenderImage, SharedString, Styled as _,
+    StyledImage as _, Task, Window, div, img, px,
 };
 use hikari_accounts::{
     AccountClient, AccountError, AccountProfile, AccountState, AccountStatus,
     DEFAULT_LOOPBACK_TIMEOUT, DeleteTokenResponse, LoopbackAuthSession, SyncBadgeStatus,
 };
 use hikari_i18n::FluentArgs;
-use hikari_shell::{CommandRegistry, I18nHandle, ToastHandle, ToastLevel};
+pub(crate) use hikari_shell::tr;
+use hikari_shell::{
+    CommandRegistry, ToastHandle, ToastLevel, active_theme, colour_to_rgba, with_i18n,
+};
 use image::imageops::{self, FilterType};
 use image::{Frame, ImageReader, Limits, RgbaImage};
 use serde_json::json;
@@ -482,28 +486,13 @@ pub fn install_account_commands(cx: &mut App) {
         });
         reg.register_handler(COMMAND_ACCOUNT_SYNC, |_, window, cx| {
             if let (Some(window), Some(handle)) = (window, account_controller(cx)) {
-                let handler = handle.read(cx).extensions().on_sync_now.clone();
-                if let Some(handler) = handler {
-                    handler(window, cx);
-                } else {
-                    open_manage_account(window, cx);
-                }
+                AccountController::trigger_sync(&handle, window, cx);
             }
             Ok(serde_json::Value::Null)
         });
         reg.register_handler(COMMAND_ACCOUNT_CLOUD_STYLES, |_, window, cx| {
             if let (Some(window), Some(handle)) = (window, account_controller(cx)) {
-                let handler = handle.read(cx).extensions().on_open_cloud_styles.clone();
-                if let Some(handler) = handler {
-                    handler(window, cx);
-                } else {
-                    let _ = CommandRegistry::dispatch_global(
-                        STYLE_MANAGER_COMMAND_ID,
-                        &json!({ "tier": "cloud" }),
-                        Some(window),
-                        cx,
-                    );
-                }
+                AccountController::open_cloud_styles(&handle, window, cx);
             }
             Ok(serde_json::Value::Null)
         });
@@ -512,15 +501,6 @@ pub fn install_account_commands(cx: &mut App) {
 
 pub(crate) fn account_controller(cx: &App) -> Option<Entity<AccountController>> {
     cx.try_global::<AccountHandle>().map(|h| h.0.clone())
-}
-
-pub(crate) fn tr(cx: &App, id: &str) -> SharedString {
-    cx.global::<I18nHandle>()
-        .0
-        .read(cx)
-        .get(id)
-        .into_owned()
-        .into()
 }
 
 pub(crate) fn tr_args<'a>(
@@ -532,11 +512,7 @@ pub(crate) fn tr_args<'a>(
     for (k, v) in pairs {
         args.set(k, v);
     }
-    cx.global::<I18nHandle>()
-        .0
-        .read(cx)
-        .format(id, &args)
-        .into()
+    with_i18n(cx, |i18n| i18n.format(id, &args)).into()
 }
 
 pub(crate) fn status_subtitle(status: SyncBadgeStatus, cx: &App) -> SharedString {
@@ -568,6 +544,33 @@ pub(crate) fn push_info_toast(title_ftl: &str, detail: String, cx: &mut App) {
         toasts.update(cx, |t, cx| {
             t.push_notice(ToastLevel::Info, title, detail, cx)
         });
+    }
+}
+
+pub(crate) fn avatar(
+    image: Option<Arc<RenderImage>>,
+    initials: SharedString,
+    size: f32,
+    cx: &App,
+) -> Div {
+    let circle = div().size(px(size)).rounded_full().flex_none();
+    if let Some(image) = image {
+        circle.overflow_hidden().child(
+            img(image)
+                .size(px(size))
+                .rounded_full()
+                .object_fit(ObjectFit::Cover),
+        )
+    } else {
+        let roles = active_theme(cx).roles;
+        circle
+            .bg(colour_to_rgba(roles.accent()))
+            .text_color(colour_to_rgba(roles.on_accent()))
+            .font_weight(FontWeight::SEMIBOLD)
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(initials)
     }
 }
 

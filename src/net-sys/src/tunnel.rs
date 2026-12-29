@@ -2,6 +2,8 @@ use std::io::{self, Read as _, Write as _};
 use std::net::{TcpStream, ToSocketAddrs as _};
 use std::time::{Duration, Instant};
 
+use hikari_base64::percent;
+
 use crate::proxy::{ProxyKind, SystemProxy};
 
 const LONGEST_HEAD: usize = 16 << 10;
@@ -45,7 +47,7 @@ impl SystemProxy {
         let user = self.address.username();
         (!user.is_empty()).then(|| {
             let password = self.address.password().unwrap_or("");
-            (percent_decoded(user), percent_decoded(password))
+            (percent::decode_lossy(user), percent::decode_lossy(password))
         })
     }
 
@@ -138,12 +140,6 @@ fn refused(why: &str) -> io::Error {
 
 fn short_length(text: &str) -> io::Result<u8> {
     u8::try_from(text.len()).map_err(|_| refused("a name is too long for the proxy"))
-}
-
-fn percent_decoded(text: &str) -> String {
-    let pairs = format!("v={}", text.replace('+', "%2B").replace('&', "%26"));
-    let decoded = url::form_urlencoded::parse(pairs.as_bytes()).next();
-    decoded.map_or_else(String::new, |(_, value)| value.into_owned())
 }
 
 #[cfg(test)]

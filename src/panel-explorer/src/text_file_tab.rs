@@ -10,7 +10,6 @@ use gpui::{
 };
 use gpui_component::RopeExt as _;
 use gpui_component::input::{Editor, EditorState, GutterStyle, InputEvent, Redo, TabSize, Undo};
-use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::WindowId;
 use hikari_shell::controls::{Button, ControlColours, body_text, rgba, theme_icon};
 use hikari_shell::{
@@ -40,30 +39,15 @@ const STATUS_PAD_X: f32 = 10.0;
 const STATUS_PAD_Y: f32 = 4.0;
 
 fn tr(id: &str, cx: &App) -> SharedString {
-    match cx.try_global::<I18nHandle>() {
-        Some(handle) => handle.0.read(cx).get(id).into_owned().into(),
-        None => I18n::bundled().get(id).into_owned().into(),
-    }
+    hikari_shell::tr(cx, id)
 }
 
 fn tr_args(id: &str, pairs: &[(&str, String)], cx: &App) -> SharedString {
-    let mut args = FluentArgs::new();
-    for (k, v) in pairs {
-        args.set(*k, v.as_str());
-    }
-    match cx.try_global::<I18nHandle>() {
-        Some(handle) => handle.0.read(cx).format(id, &args).into(),
-        None => I18n::bundled().format(id, &args).into(),
-    }
+    hikari_shell::tr_args(cx, id, pairs).into()
 }
 
 fn tr_count(id: &str, count: usize, cx: &App) -> SharedString {
-    let mut args = FluentArgs::new();
-    args.set("count", count as i64);
-    match cx.try_global::<I18nHandle>() {
-        Some(handle) => handle.0.read(cx).format(id, &args).into(),
-        None => I18n::bundled().format(id, &args).into(),
-    }
+    hikari_shell::tr_args(cx, id, &[("count", count as i64)]).into()
 }
 
 fn direction(cx: &App) -> LayoutDirection {
@@ -311,30 +295,18 @@ impl TextFileTab {
         let state = editor.read(cx);
         let next_dirty = !rope_equals_str(state, &self.saved_content);
         let next_lines = state.text().lines_len().max(1);
-        let pos = state.cursor_position();
-        let next_line = pos.line as usize + 1;
-        let next_col = pos.character as usize + 1;
-        let next_can_undo = state.can_undo();
-        let next_can_redo = state.can_redo();
 
         let changed = next_dirty != self.dirty
             || next_lines != self.line_count
-            || next_line != self.cursor_line
-            || next_col != self.cursor_col
-            || next_can_undo != self.can_undo
-            || next_can_redo != self.can_redo
             || self.error_message.is_some();
 
         self.dirty = next_dirty;
         self.line_count = next_lines;
-        self.cursor_line = next_line;
-        self.cursor_col = next_col;
-        self.can_undo = next_can_undo;
-        self.can_redo = next_can_redo;
         self.error_message = None;
         if changed {
             cx.notify();
         }
+        self.sync_cursor_and_history(editor, cx);
     }
 
     fn sync_cursor_and_history(&mut self, editor: &Entity<EditorState>, cx: &mut Context<Self>) {
@@ -906,7 +878,6 @@ mod tests {
     use std::cell::RefCell;
     use std::fs;
     use std::rc::Rc;
-    use std::sync::atomic::{AtomicU64, Ordering};
 
     use futures::FutureExt as _;
     use gpui::{
@@ -924,6 +895,7 @@ mod tests {
 
     use super::{TextFileTab, open_text_file_or_notify, open_text_file_tab};
     use crate::explorer::open_project_file;
+    use crate::test_dir::temp_dir;
     use crate::text_file::{LineEnding, TextFileError};
 
     struct TestShell {
@@ -945,19 +917,6 @@ mod tests {
                 .children(active_view)
                 .child(self.dialogs.clone())
         }
-    }
-
-    static TEST_SEQ: AtomicU64 = AtomicU64::new(0);
-
-    fn temp_dir(tag: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "hikari-text-tab-{tag}-{}-{}",
-            std::process::id(),
-            TEST_SEQ.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
     }
 
     fn replace_all(

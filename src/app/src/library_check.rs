@@ -16,7 +16,7 @@ type LibraryUse = fn(&Path) -> Result<(), String>;
 const LIBRARIES: [(&str, LibraryUse); 6] = [
     ("PCRE2", find_with_pcre2),
     ("fonts", measure_text),
-    ("libass", |_| probe_fork_dependency_load().map(drop)),
+    ("libass", |_| probe_fork_dependency_load()),
     ("Hunspell", check_spelling),
     ("MeCab", read_japanese),
     ("FFMS2", decode_audio),

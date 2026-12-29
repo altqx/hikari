@@ -3,10 +3,10 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui::{
-    AnyView, App, Bounds, Context, Entity, EventEmitter, HighlightStyle, Keystroke, Modifiers,
+    AnyView, App, Bounds, Context, Div, Entity, EventEmitter, HighlightStyle, Keystroke, Modifiers,
     MouseButton, MouseDownEvent, Pixels, Point, Render, Rgba, ScrollEvent, SharedString, Size,
-    StyledText, Subscription, TextRun, UnderlineStyle, Window, WindowId, accesskit, canvas, div,
-    prelude::*, px,
+    Stateful, StyledText, Subscription, TextRun, UnderlineStyle, Window, WindowId, accesskit,
+    canvas, div, prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_i18n::I18n;
@@ -92,7 +92,7 @@ pub fn parse_mnemonic(raw: &str) -> ParsedLabel<'_> {
                     }
                     out.push(next);
                 }
-                None => {}
+                None => out.push('&'),
             }
         } else {
             out.push(ch);
@@ -1132,15 +1132,12 @@ impl MenuBarHost {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let hover_bg = colour_to_rgba(palette.hover);
-        let open_bg = colour_to_rgba(palette.open);
-        let radius = px(ThemeMetrics::RADIUS);
         let is_open = self.is_more_open();
         let keyboard_current =
             self.keyboard_stop == Some(KeyboardStop::More) && self.open.is_none();
         let label = self.more_label(cx);
         let captured = self.more_bounds.clone();
-        let mut button = div()
+        let button = div()
             .id("hikari-more-menus")
             .role(accesskit::Role::Button)
             .aria_label(label.clone())
@@ -1152,7 +1149,7 @@ impl MenuBarHost {
             .justify_center()
             .w(px(MORE_WIDTH))
             .h(px(TITLE_HEIGHT))
-            .rounded(radius)
+            .rounded(px(ThemeMetrics::RADIUS))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseDownEvent, window, cx| {
@@ -1178,36 +1175,42 @@ impl MenuBarHost {
                 .left_0()
                 .size_full(),
             );
-        if is_open {
-            button = button.bg(open_bg).when_some(palette.open_border, |d, b| {
-                d.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .rounded(radius)
-                        .border_1()
-                        .border_color(colour_to_rgba(b)),
-                )
-            });
-        } else if keyboard_current {
-            button = button.bg(hover_bg).aria_overlay_focus().child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .rounded(radius)
-                    .border_1()
-                    .border_color(colour_to_rgba(palette.focus)),
-            );
-        } else {
-            button = button
-                .hover(move |s| s.bg(hover_bg))
-                .active(move |s| s.bg(open_bg));
-        }
+        let button = paint_title_state(button, is_open, keyboard_current, palette);
         if is_open {
             button
         } else {
             button.hk_tooltip(label)
         }
+    }
+}
+
+fn paint_title_state(
+    title: Stateful<Div>,
+    is_open: bool,
+    keyboard_current: bool,
+    palette: MenuBarPalette,
+) -> Stateful<Div> {
+    let hover_bg = colour_to_rgba(palette.hover);
+    let open_bg = colour_to_rgba(palette.open);
+    let outline = |colour: Colour| {
+        div()
+            .absolute()
+            .inset_0()
+            .rounded(px(ThemeMetrics::RADIUS))
+            .border_1()
+            .border_color(colour_to_rgba(colour))
+    };
+    if is_open {
+        title.bg(open_bg).children(palette.open_border.map(outline))
+    } else if keyboard_current {
+        title
+            .bg(hover_bg)
+            .aria_overlay_focus()
+            .child(outline(palette.focus))
+    } else {
+        title
+            .hover(move |s| s.bg(hover_bg))
+            .active(move |s| s.bg(open_bg))
     }
 }
 
@@ -1335,11 +1338,7 @@ impl Render for MenuBarHost {
         self.fold_titles(window, cx);
         let theme = active_theme(cx);
         let palette = MenuBarPalette::from_theme(theme);
-        let hover_bg = colour_to_rgba(palette.hover);
-        let open_bg = colour_to_rgba(palette.open);
-        let focus = colour_to_rgba(palette.focus);
         let text = colour_to_rgba(palette.text);
-        let radius = px(ThemeMetrics::RADIUS);
         let dir = self.i18n.read(cx).direction();
 
         let menu_bar_name = SharedString::from(
@@ -1395,7 +1394,7 @@ impl Render for MenuBarHost {
                 None => label.clone().into_any_element(),
             };
             let captured = self.title_bounds.clone();
-            let mut btn = div()
+            let btn = div()
                 .id(("hikari-top-menu", idx))
                 .role(accesskit::Role::MenuItem)
                 .aria_label(label.clone())
@@ -1430,32 +1429,7 @@ impl Render for MenuBarHost {
                     .left_0()
                     .size_full(),
                 );
-            if is_open {
-                btn = btn.bg(open_bg).when_some(palette.open_border, |d, b| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .rounded(radius)
-                            .border_1()
-                            .border_color(colour_to_rgba(b)),
-                    )
-                });
-            } else if keyboard_current {
-                btn = btn.bg(hover_bg).aria_overlay_focus().child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .rounded(radius)
-                        .border_1()
-                        .border_color(focus),
-                );
-            } else {
-                btn = btn
-                    .hover(move |s| s.bg(hover_bg))
-                    .active(move |s| s.bg(open_bg));
-            }
-            bar = bar.child(btn);
+            bar = bar.child(paint_title_state(btn, is_open, keyboard_current, palette));
         }
         if self.unfolded < self.cached_top_labels.len() {
             bar = bar.child(self.render_more_button(palette, window, cx));
@@ -1615,6 +1589,7 @@ mod tests {
             ),
             ("Plain", "Plain", None, None),
             ("A && B", "A & B", None, None),
+            ("Trail&", "Trail&", None, None),
         ];
         for (raw, expected_text, expected_key, expected_slice) in cases {
             let parsed = parse_mnemonic(raw);
