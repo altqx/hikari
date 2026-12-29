@@ -112,8 +112,6 @@ settings-import-import-setting-s = 导入 { $count } 项设置
 
 settings-import-close = 关闭
 
-settings-import-to-import-of-changes-unchanged = 将导入 { $arg1 } / { $arg2 } 处差异，{ $arg3 } 项相同，{ $arg4 } 项未解析，{ $arg5 } 项已排除，{ $arg6 } 项已弃用
-
 settings-import-nothing-to-import-was-found = 未找到可导入的设置，请选择其他文件夹。
 
 settings-import-holds-no-legacy-settings-no = 在 { $arg1 } 中未找到旧版设置（缺少“Config”或“Dictionary”文件夹）。

@@ -504,9 +504,7 @@ struct ManageLayoutsBody {
     list_focus: FocusHandle,
     scroll: ScrollHandle,
     current_index: Option<usize>,
-    renaming: bool,
-    rename_field: Option<TextField>,
-    rename_sub: Option<Subscription>,
+    rename: Option<(TextField, Subscription)>,
     row_bounds: DrawnBounds,
     more_bounds: DrawnBounds,
 }
@@ -539,9 +537,7 @@ impl ManageLayoutsBody {
             list_focus: cx.focus_handle().tab_stop(true),
             scroll: ScrollHandle::new(),
             current_index,
-            renaming: false,
-            rename_field: None,
-            rename_sub: None,
+            rename: None,
             row_bounds: DrawnBounds::default(),
             more_bounds: DrawnBounds::default(),
         }
@@ -554,11 +550,8 @@ impl ManageLayoutsBody {
     }
 
     fn problem(&self, cx: &App) -> Option<String> {
-        if !self.renaming {
-            return None;
-        }
+        let (field, _) = self.rename.as_ref()?;
         let current = self.selected_row(cx)?;
-        let field = self.rename_field.as_ref()?;
         saved_layout_problem(self.shell, &field.text(cx), &current.name, cx)
     }
 
@@ -569,9 +562,7 @@ impl ManageLayoutsBody {
         } else {
             let next = index.min(len - 1);
             if self.current_index != Some(next) {
-                self.renaming = false;
-                self.rename_field = None;
-                self.rename_sub = None;
+                self.rename = None;
             }
             self.current_index = Some(next);
             self.scroll.scroll_to_item(next);
@@ -601,17 +592,13 @@ impl ManageLayoutsBody {
             },
         );
         field.focus_all(window, cx);
-        self.renaming = true;
-        self.rename_field = Some(field);
-        self.rename_sub = Some(sub);
+        self.rename = Some((field, sub));
         cx.notify();
         cx.refresh_windows();
     }
 
     fn end_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.renaming = false;
-        self.rename_field = None;
-        self.rename_sub = None;
+        self.rename = None;
         window.focus(&self.list_focus, cx);
         cx.notify();
         cx.refresh_windows();
@@ -625,9 +612,9 @@ impl ManageLayoutsBody {
             return;
         }
         let Some(new_name) = self
-            .rename_field
+            .rename
             .as_ref()
-            .map(|field| field.text(cx).trim().to_owned())
+            .map(|(field, _)| field.text(cx).trim().to_owned())
         else {
             return;
         };
@@ -654,7 +641,7 @@ impl ManageLayoutsBody {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(row) = self.selected_row(cx).filter(|_| !self.renaming) else {
+        let Some(row) = self.selected_row(cx).filter(|_| self.rename.is_none()) else {
             return;
         };
         if !saved_layout_rows(self.shell, cx).1 {
@@ -873,7 +860,7 @@ impl Render for ManageLayoutsBody {
                 this.open_tier_menu(row.origin, Some(row), window, cx);
             }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if this.renaming || event.keystroke.modifiers.modified() {
+                if this.rename.is_some() || event.keystroke.modifiers.modified() {
                     return;
                 }
                 let len = saved_layout_rows(this.shell, cx).0.len();
@@ -916,7 +903,6 @@ impl Render for ManageLayoutsBody {
                 );
             }
             let selected = self.current_index == Some(index);
-            let editing = selected && self.renaming;
             let i18n = self.i18n.read(cx);
             let problem_text = row.problem.map(|id| i18n.get(id).into_owned());
             let row_aria = SharedString::from(if row.hidden {
@@ -986,7 +972,7 @@ impl Render for ManageLayoutsBody {
                         .bg(rgba(c.accent)),
                 );
             }
-            if editing && let Some(field) = &self.rename_field {
+            if selected && let Some((field, _)) = &self.rename {
                 let has_problem = problem.is_some();
                 item = item.child(
                     div()

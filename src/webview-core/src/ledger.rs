@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 pub const MAX_LEDGER_BYTES: u64 = 256 * 1024;
 
@@ -57,20 +57,12 @@ impl LoadedPanelsLedger {
         (ledger, warning)
     }
 
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-
     pub fn is_loaded(&self, plugin_id: &str) -> bool {
         self.loaded.contains_key(plugin_id)
     }
 
     pub fn is_held(&self, plugin_id: &str) -> bool {
         self.held.contains(plugin_id)
-    }
-
-    pub fn held_plugins(&self) -> &BTreeSet<String> {
-        &self.held
     }
 
     pub fn mark_loaded(&mut self, plugin_id: &str, panel_id: &str) -> Result<(), String> {
@@ -87,11 +79,6 @@ impl LoadedPanelsLedger {
                 self.loaded.remove(plugin_id);
             }
         }
-        self.save_or_remove()
-    }
-
-    pub fn release_hold(&mut self, plugin_id: &str) -> Result<(), String> {
-        self.held.remove(plugin_id);
         self.save_or_remove()
     }
 

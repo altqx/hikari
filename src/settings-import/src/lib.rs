@@ -14,12 +14,9 @@ pub use aegisub::{
     aegisub_window, read_aegisub_hotkey_file,
 };
 pub use config::{
-    ConfigFile, ConfigRecord, TableMode, config_needs_conversion, convert_config_text,
-    legacy_table, read_config_file,
+    ConfigFile, ConfigRecord, TableMode, config_needs_conversion, legacy_table, read_config_file,
 };
-pub use controller::{
-    ControllerSignals, ImportStatus, RootView, RowView, SettingsImportController,
-};
+pub use controller::{ImportStatus, RootView, RowView, SettingsImportController};
 pub use decode::{
     CURRENT_READ_BY, DecodedText, Interpretation, MAX_SOURCE_FILE_BYTES, ReadBy, TextEvidence,
     decode_settings_text, is_safe_relative_path, sha256_hex,
@@ -33,11 +30,6 @@ pub use plan::{
     is_path_list_setting, is_path_setting, known_sources, profile_of, proposed_rows, receipt_of,
 };
 pub use store::{
-    FailAtFn, Root, SettingsBackend, SettingsImportStore, SharedMacroProblemFn,
-    SharedRendererInstalledFn, Snapshot, SnapshotError, Step, StoreResult, program_folder,
-};
-pub use tables::{
-    ConfigAlias, NameAlias, audio_default_keys, colour_aliases, config_aliases, hotkey_aliases,
-    is_retired_action, is_retired_option, main_default_keys, retired_action_reason,
-    retired_option_reason, theme_colour_keys,
+    Root, SettingsBackend, SettingsImportStore, SharedMacroProblemFn, SharedRendererInstalledFn,
+    Snapshot, SnapshotError, StoreResult, program_folder,
 };

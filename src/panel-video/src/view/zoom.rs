@@ -105,7 +105,6 @@ impl VideoPanelView {
         true
     }
 
-    /// `position`, given in the window, in device pixels from the stage's corner.
     fn on_stage(&self, position: Point2D) -> Point2D {
         let stage = self.stage.borrow();
         let scale = stage.view.device_pixel_ratio();

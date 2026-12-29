@@ -449,7 +449,6 @@ source-control-left-has-changes = 변경 사항이 있음
 source-control-left-has-unsaved-edits = 저장하지 않은 편집 내용이 있음
 source-control-left-failed = 교체할 수 없음
 
-source-control-accounts = 계정
 source-control-accounts-sites = Git 사이트
 source-control-accounts-keywords = GitHub, GitLab, Codeberg, Forgejo, Gitea, 로그인, 토큰
 source-control-accounts-about = 복제, 풀, 푸시, 풀 리퀘스트에 사용하는 Git 호스트 계정입니다. 토큰은 시스템 암호 저장소에 보관됩니다.

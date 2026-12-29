@@ -108,8 +108,6 @@ node-effects-more-outputs =
 
 node-effects-fewer-outputs = Menos saídas
 
-node-effects-insert-a-node-here-d7b7673c = Inserir um nó aqui
-
 node-effects-this-file-has-no-node = Este arquivo ainda não tem efeitos de nós
 
 node-effects-this-graph-can-t-be = Não é possível ler este grafo
@@ -435,8 +433,6 @@ node-effects-wrote-lines-in-on-the =
        *[other] Gerou { $count } linhas em { $arg1 } na última execução
     }
 
-node-effects-1-line = 1 linha
-
 node-effects-lines =
     { $count ->
         [0] 0 linhas
@@ -468,8 +464,6 @@ node-effects-no-preview-the-graph-has = Sem pré-visualização: o grafo tem pro
 node-effects-the-graph-writes-no-lines = Este grafo não produz saída para a linha { $arg1 }.
 
 # Which karaoke lines the graph applies to: "24 karaoke lines, Default" or "24 karaoke lines, all styles"
-node-effects-1-karaoke-line = 1 linha de karaokê
-
 node-effects-karaoke-lines =
     { $count ->
         [0] 0 linhas de karaokê
@@ -516,8 +510,6 @@ node-effects-choose-all-8a2a5b8c = Escolher todas de { $arg1 }
 node-effects-clear = Limpar
 
 node-effects-use-the-grid-s-selection = Usar a seleção da grade
-
-node-effects-1-selected-line = 1 linha selecionada
 
 node-effects-selected-lines =
     { $count ->
@@ -594,8 +586,6 @@ node-effects-sources-chosen-line-s =
 node-effects-the-file-changed-while-applying = O arquivo mudou durante a aplicação. Nada foi gravado.
 
 node-effects-apply-again = Aplicar novamente
-
-node-effects-apply-to-the-chosen-lines = Aplicar às linhas escolhidas
 
 node-effects-dismiss = Fechar
 

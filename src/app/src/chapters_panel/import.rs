@@ -137,7 +137,6 @@ fn ask_for_file(window: WindowId, session: Entity<DocumentSessionEntity>, cx: &m
             ["xml", "txt", "ogm"],
         )],
         multiple: false,
-        initial_dir: None,
     };
     let prompt = tr("matroska-import-chapter-file", cx);
     let done = move |outcome, cx: &mut App| match outcome {

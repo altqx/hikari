@@ -224,8 +224,6 @@ editor-no-unconfirmed-lines-found = ไม่พบบรรทัดที่�
 
 editor-no-untranslated-lines-found = ไม่พบบรรทัดที่ยังไม่ได้แปล
 
-editor-active-line = { $arg1 }, บรรทัดที่ใช้งาน { $arg2 }
-
 editor-enter-the-text-the-button = ป้อนข้อความที่ปุ่มนี้จะแทรก
 
 editor-enter-the-tag-for-example = ป้อนแท็ก เช่น \blur2

@@ -1,5 +1,3 @@
-//! GPUI-free L1 `wry 0.58` backend implementing `hikari_webview_core::WebViewBackend`.
-
 #[cfg(target_os = "windows")]
 mod engine;
 mod failure;
@@ -15,7 +13,7 @@ use hikari_webview_core::LIMITS_MISSING_ERROR;
 use hikari_webview_core::{
     AllowedNavigation, LimitsProof, LogicalRect, PLUGIN_SCHEME, PageTextCommand, ProtocolResponse,
     SnapshotDone, WebViewBackend, WebViewCallbacks, WebViewCreateConfig, WebViewHandle,
-    allow_new_window, serve_plugin_request,
+    serve_plugin_request,
 };
 use http::Response;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -55,7 +53,6 @@ impl HasWindowHandle for Win32ParentHandle {
     }
 }
 
-/// Native `wry 0.58` backend (WebKitGTK on Linux X11, WebView2 on Windows).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct WryWebViewBackend;
 
@@ -119,13 +116,8 @@ impl WebViewBackend for WryWebViewBackend {
                 allowed
             })
             .with_new_window_req_handler(move |target, _features| {
-                let allowed = allow_new_window(&target);
-                if !allowed {
-                    on_blocked_popup(target);
-                    NewWindowResponse::Deny
-                } else {
-                    NewWindowResponse::Allow
-                }
+                on_blocked_popup(target);
+                NewWindowResponse::Deny
             })
             .with_devtools(cfg!(debug_assertions))
             .with_permission_handler(|_kind| PermissionResponse::Deny)
@@ -274,7 +266,6 @@ fn windows_browser_args() -> String {
 struct WryWebViewHandle {
     webview: Option<WebView>,
     last_bounds: LogicalRect,
-    /// How much larger the app draws than the web view would.
     zoom: f64,
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     page_window: std::rc::Rc<page_window::PageWindow>,
@@ -297,12 +288,6 @@ impl WebViewHandle for WryWebViewHandle {
         self.last_bounds = rect;
         self.inner()?
             .set_bounds(to_wry_rect(rect, self.zoom))
-            .map_err(|e| e.to_string())
-    }
-
-    fn set_visible(&mut self, visible: bool) -> Result<(), String> {
-        self.inner()?
-            .set_visible(visible)
             .map_err(|e| e.to_string())
     }
 
@@ -351,10 +336,6 @@ impl WebViewHandle for WryWebViewHandle {
 
     fn evaluate_script(&self, js: &str) -> Result<(), String> {
         self.inner()?.evaluate_script(js).map_err(|e| e.to_string())
-    }
-
-    fn load_url(&self, url: &str) -> Result<(), String> {
-        self.inner()?.load_url(url).map_err(|e| e.to_string())
     }
 
     fn focus(&self) -> Result<(), String> {

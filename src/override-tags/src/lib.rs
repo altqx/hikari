@@ -1,10 +1,8 @@
 #![forbid(unsafe_code)]
 
-mod rewrite;
 mod tags;
 mod values;
 
-pub use rewrite::{Edit, RewriteError, rewrite};
 pub use tags::{TagKind, TagName};
 pub use values::{
     Colour, format_alpha, format_colour, format_fixed, parse_colour, parse_hex, parse_number,
@@ -269,8 +267,6 @@ pub fn arguments_bytes(bytes: &[u8]) -> impl Iterator<Item = Span> + '_ {
 
 #[cfg(test)]
 mod tests {
-    use std::borrow::Cow;
-
     use super::*;
 
     fn tag_name_from_golden(s: &str) -> TagName {
@@ -447,77 +443,6 @@ mod tests {
     }
 
     #[test]
-    fn rewrite_replaces_spans_in_one_pass_and_rejects_bad_edits() {
-        let text = "{\\pos(10,20)\\c&H0000FF&}Hello 世界";
-        assert_eq!(rewrite(text, &[]).unwrap(), text);
-
-        let tokens = tokenize(text);
-        let edits: Vec<Edit<'_>> = tokens
-            .iter()
-            .filter_map(|t| match t.kind {
-                TokenKind::Tag {
-                    name: TagName::Pos,
-                    value_span,
-                    ..
-                } => Some(Edit {
-                    span: value_span,
-                    replacement: Cow::Borrowed("(20,40)"),
-                }),
-                TokenKind::Tag {
-                    name: TagName::C,
-                    name_span,
-                    ..
-                } => Some(Edit {
-                    span: name_span,
-                    replacement: Cow::Borrowed("1c"),
-                }),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(
-            rewrite(text, &edits).unwrap(),
-            "{\\pos(20,40)\\1c&H0000FF&}Hello 世界"
-        );
-
-        assert_eq!(
-            rewrite(
-                text,
-                &[Edit {
-                    span: Span::new(0, text.len() + 1),
-                    replacement: Cow::Borrowed(""),
-                }]
-            ),
-            Err(RewriteError::OutOfBounds)
-        );
-        assert_eq!(
-            rewrite(
-                "世界",
-                &[Edit {
-                    span: Span::new(1, 3),
-                    replacement: Cow::Borrowed(""),
-                }]
-            ),
-            Err(RewriteError::NotCharBoundary)
-        );
-        assert_eq!(
-            rewrite(
-                "abcdef",
-                &[
-                    Edit {
-                        span: Span::new(2, 4),
-                        replacement: Cow::Borrowed("X"),
-                    },
-                    Edit {
-                        span: Span::new(3, 5),
-                        replacement: Cow::Borrowed("Y"),
-                    },
-                ]
-            ),
-            Err(RewriteError::UnsortedOrOverlapping)
-        );
-    }
-
-    #[test]
     fn value_helpers_match_ass_rules() {
         assert_eq!(parse_number(" +12.5 "), Some(12.5));
         assert_eq!(parse_number("-0.25"), Some(-0.25));
@@ -562,15 +487,9 @@ mod tests {
     }
 
     #[test]
-    fn canonical_and_kind_match_aliases_and_all_53_tags() {
+    fn canonical_resolves_aliases_and_as_str_keeps_the_written_name() {
         assert_eq!(TagName::C.canonical(), TagName::C1);
         assert_eq!(TagName::Fr.canonical(), TagName::Frz);
-        assert_eq!(TagName::C.kind(), TagKind::Colour);
-        assert_eq!(TagName::Fr.kind(), TagKind::Number);
-        assert_eq!(TagName::Iclip.kind(), TagKind::Rect);
-        assert_eq!(TagName::Pos.kind(), TagKind::Point);
-        assert_eq!(TagName::T.kind(), TagKind::Transform);
-        assert_eq!(TagName::P.kind(), TagKind::Drawing);
         assert_eq!(TagName::Kt.as_str(), Some("kt"));
         assert_eq!(TagName::CapitalK.as_str(), Some("K"));
     }

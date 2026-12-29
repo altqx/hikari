@@ -120,44 +120,6 @@ pub fn fuzzy_match(query: &str, text: &str) -> Option<FuzzyMatch> {
     })
 }
 
-fn push_html_escaped_char(out: &mut String, c: char) {
-    match c {
-        '&' => out.push_str("&amp;"),
-        '<' => out.push_str("&lt;"),
-        '>' => out.push_str("&gt;"),
-        '"' => out.push_str("&quot;"),
-        _ => out.push(c),
-    }
-}
-
-/// Escapes `text` for HTML and wraps character offsets in `matched` with `<b>...</b>`.
-pub fn format_match_markup(text: &str, matched: &[usize]) -> String {
-    let mut out = String::with_capacity(text.len() + matched.len() * 7);
-    if matched.is_empty() {
-        for c in text.chars() {
-            push_html_escaped_char(&mut out, c);
-        }
-        return out;
-    }
-    let mut next = 0usize;
-    let mut bold = false;
-    for (i, c) in text.chars().enumerate() {
-        let hit = next < matched.len() && matched[next] == i;
-        if hit {
-            next += 1;
-        }
-        if hit != bold {
-            out.push_str(if hit { "<b>" } else { "</b>" });
-            bold = hit;
-        }
-        push_html_escaped_char(&mut out, c);
-    }
-    if bold {
-        out.push_str("</b>");
-    }
-    out
-}
-
 fn is_same_name(label: &str, typed: &str) -> bool {
     label.trim_end_matches('…').to_lowercase() == typed.trim().to_lowercase()
 }
@@ -169,7 +131,6 @@ pub enum QuickPickMatchField {
     Detail,
 }
 
-/// Entry kind supplied to [`QuickPickModel::set_items`].
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum QuickPickItemKind {
     #[default]
@@ -185,7 +146,6 @@ pub struct QuickPickButton {
     pub tooltip: String,
 }
 
-/// Input item or group separator fed into [`QuickPickModel`].
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct QuickPickItem {
     pub kind: QuickPickItemKind,
@@ -208,7 +168,6 @@ pub struct QuickPickItem {
 }
 
 impl QuickPickItem {
-    /// Creates a standard selectable item with `id` and `label`.
     pub fn new(id: impl Into<String>, label: impl Into<String>) -> Self {
         Self {
             id: id.into(),
@@ -217,7 +176,6 @@ impl QuickPickItem {
         }
     }
 
-    /// Creates a group separator starting a new heading group with `label`.
     pub fn separator(label: impl Into<String>) -> Self {
         Self {
             kind: QuickPickItemKind::Separator,
@@ -241,7 +199,6 @@ pub enum QuickPickRow {
     },
 }
 
-/// Filterable, groupable, keyboard-navigable quick-pick list model.
 #[derive(Clone, Debug)]
 pub struct QuickPickModel {
     items: Vec<QuickPickItem>,
@@ -255,7 +212,6 @@ pub struct QuickPickModel {
     current: Option<usize>,
     shown: usize,
     picked: BTreeSet<String>,
-    picked_changes: usize,
 }
 
 impl Default for QuickPickModel {
@@ -278,7 +234,6 @@ impl QuickPickModel {
             current: None,
             shown: 0,
             picked: BTreeSet::new(),
-            picked_changes: 0,
         }
     }
 
@@ -306,10 +261,7 @@ impl QuickPickModel {
         }
         self.items = items;
         self.groups = groups;
-        if picked != self.picked {
-            self.picked = picked;
-            self.picked_changes += 1;
-        }
+        self.picked = picked;
         self.rebuild(&previous);
     }
 
@@ -327,10 +279,6 @@ impl QuickPickModel {
         self.rebuild(&previous);
     }
 
-    pub fn match_on(&self) -> &[QuickPickMatchField] {
-        &self.match_on
-    }
-
     pub fn set_match_on(&mut self, fields: Vec<QuickPickMatchField>) {
         if fields == self.match_on {
             return;
@@ -340,10 +288,6 @@ impl QuickPickModel {
         self.rebuild(&previous);
     }
 
-    pub fn keep_order(&self) -> bool {
-        self.keep_order
-    }
-
     pub fn set_keep_order(&mut self, keep: bool) {
         if keep == self.keep_order {
             return;
@@ -351,10 +295,6 @@ impl QuickPickModel {
         self.keep_order = keep;
         let previous = self.current_id().unwrap_or_default().to_owned();
         self.rebuild(&previous);
-    }
-
-    pub fn filtering(&self) -> bool {
-        self.filtering
     }
 
     pub fn set_filtering(&mut self, filtering: bool) {
@@ -412,31 +352,6 @@ impl QuickPickModel {
         }
     }
 
-    /// HTML-escaped label with matched characters wrapped in `<b>...</b>`.
-    pub fn label_markup(&self, row: usize) -> String {
-        match self.rows.get(row) {
-            Some(QuickPickRow::Heading { label, .. }) => format_match_markup(label, &[]),
-            Some(QuickPickRow::Item {
-                item_index,
-                label_match,
-                ..
-            }) => format_match_markup(&self.items[*item_index].label, label_match),
-            None => String::new(),
-        }
-    }
-
-    /// HTML-escaped description with matched characters wrapped in `<b>...</b>`.
-    pub fn description_markup(&self, row: usize) -> String {
-        match self.rows.get(row) {
-            Some(QuickPickRow::Item {
-                item_index,
-                description_match,
-                ..
-            }) => format_match_markup(&self.items[*item_index].description, description_match),
-            _ => String::new(),
-        }
-    }
-
     pub fn is_picked(&self, row: usize) -> bool {
         self.item_at(row)
             .is_some_and(|item| self.picked.contains(&item.id))
@@ -444,10 +359,6 @@ impl QuickPickModel {
 
     pub fn picked_count(&self) -> usize {
         self.picked.len()
-    }
-
-    pub fn picked_change_count(&self) -> usize {
-        self.picked_changes
     }
 
     /// Moves the current selection by `delta` item rows, wrapping around and skipping headings.
@@ -541,7 +452,6 @@ impl QuickPickModel {
         if !self.picked.remove(&id) {
             self.picked.insert(id);
         }
-        self.picked_changes += 1;
     }
 
     /// Marks every currently shown enabled item as picked when `many` is enabled.
@@ -557,7 +467,6 @@ impl QuickPickModel {
                 }
             }
         }
-        self.picked_changes += 1;
     }
 
     /// Returns picked item IDs in the original order supplied to [`Self::set_items`].

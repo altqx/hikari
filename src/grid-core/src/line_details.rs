@@ -20,7 +20,6 @@ pub const STATUS_CHOICES: [Option<LineStatus>; 6] = [
     Some(LineStatus::Final),
 ];
 
-/// The message with the status's name.
 pub const fn status_message(status: Option<LineStatus>) -> &'static str {
     match status {
         None => "grid-none",
@@ -91,7 +90,6 @@ pub fn set_line_details(
     ))
 }
 
-/// A copied Line's details, which travel with its extradata.
 pub(crate) fn details_to_extradata(details: &LineDetails) -> Vec<Extradata> {
     let status = details.status.map(|status| status.as_str().to_owned());
     let flag = |on: bool| on.then(String::new);
@@ -111,7 +109,6 @@ pub(crate) fn details_to_extradata(details: &LineDetails) -> Vec<Extradata> {
     .collect()
 }
 
-/// Takes the details of a copied Line back out of its extradata.
 pub(crate) fn take_details(extra: &mut Vec<Extradata>) -> LineDetails {
     let mut change = DetailsChange::default();
     extra.retain(|entry| {

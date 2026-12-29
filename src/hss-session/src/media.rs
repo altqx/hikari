@@ -29,7 +29,6 @@ pub struct LocalPath {
     pub path: String,
 }
 
-/// The media, automation and export fields a Document keeps in `[Aegisub Project Garbage]`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Media {
     video: Option<String>,
@@ -115,7 +114,6 @@ impl Media {
         }
     }
 
-    /// The paths that are still as in `shown`, but for the `placed` keys.
     pub(crate) fn paths_kept_from<'a>(
         &'a mut self,
         shown: &'a Self,
@@ -134,7 +132,6 @@ impl Media {
         files.chain(scripts.filter(|path| shown.automation.contains(path)))
     }
 
-    /// Takes out the absolute paths, which `.hss` never holds.
     pub(crate) fn split_local(mut self) -> (Self, Vec<LocalPath>) {
         let mut local = Vec::new();
         for (key, slot) in [
@@ -163,7 +160,6 @@ impl Media {
         (self, local)
     }
 
-    /// Writes the fields that differ from `shown`, the media the header gave the Document.
     pub(crate) fn apply(&self, shown: &Self, header: &mut HssHeader) {
         let before = header.clone();
         for (new, old, slot) in [
@@ -210,7 +206,6 @@ impl Media {
     }
 }
 
-/// The text of a record that isn't blank and has no field in the Document: a `;` comment or an unknown line.
 pub(crate) fn stray_text(record: &Record<SharedLine>, source: &[u8]) -> Option<String> {
     let Record::Opaque(record) = record else {
         return None;
@@ -223,7 +218,6 @@ pub(crate) fn stray_text(record: &Record<SharedLine>, source: &[u8]) -> Option<S
     (!bytes.is_empty()).then(|| text(bytes))
 }
 
-/// Records, sections and keys of `document` that `.hss` has no place for. View state and the layout don't count.
 pub(crate) fn unheld_sections(document: &SubtitleDocument) -> Vec<UnsupportedEdit> {
     let source = &document.parts().source;
     let mut out = Vec::new();

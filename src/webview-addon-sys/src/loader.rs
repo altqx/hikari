@@ -184,16 +184,13 @@ extern "C" fn drop_snapshot_trampoline(ctx: *mut c_void) {
     }));
 }
 
-fn open_library(path: &Path, nodelete: bool) -> Result<Library, AddonLoadError> {
+fn open_library(path: &Path) -> Result<Library, AddonLoadError> {
     if !path.is_absolute() {
         return Err(AddonLoadError::RelativePath);
     }
     #[cfg(unix)]
     {
-        let mut flags = libc::RTLD_NOW | libc::RTLD_LOCAL;
-        if nodelete {
-            flags |= libc::RTLD_NODELETE;
-        }
+        let flags = libc::RTLD_NOW | libc::RTLD_LOCAL | libc::RTLD_NODELETE;
         // SAFETY: Loading a native shared library from an absolute path; ABI is verified before any call.
         let unix_lib = unsafe { libloading::os::unix::Library::open(Some(path), flags) }
             .map_err(|e| AddonLoadError::LibraryOpenFailed(e.to_string()))?;
@@ -201,7 +198,6 @@ fn open_library(path: &Path, nodelete: bool) -> Result<Library, AddonLoadError> 
     }
     #[cfg(not(unix))]
     {
-        let _ = nodelete;
         // SAFETY: Loading a native shared library from an absolute path; ABI is verified before any call.
         unsafe { Library::new(path) }.map_err(|e| AddonLoadError::LibraryOpenFailed(e.to_string()))
     }
@@ -217,11 +213,7 @@ pub struct DynamicWebViewBackend {
 impl DynamicWebViewBackend {
     /// Loads and validates an add-on shared library from an absolute path using `RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE`.
     pub fn load_from_path(path: &Path) -> Result<Self, AddonLoadError> {
-        Self::load_with_options(path, true)
-    }
-
-    pub(crate) fn load_with_options(path: &Path, nodelete: bool) -> Result<Self, AddonLoadError> {
-        let library = open_library(path, nodelete)?;
+        let library = open_library(path)?;
         // SAFETY: Looking up the versioned C entry symbol in the opened add-on library.
         let entry: libloading::Symbol<'_, AbiEntryFn> = unsafe {
             library
@@ -257,11 +249,6 @@ impl DynamicWebViewBackend {
             }),
             limits: LimitsProof::default(),
         })
-    }
-
-    /// Returns the exact backend name reported by the loaded add-on's ABI table.
-    pub fn addon_name(&self) -> &str {
-        &self.addon.vtable.addon_name
     }
 
     /// Resolves `<current_exe_dir>/libhikari_webview.so` strictly relative to the running executable.
@@ -323,15 +310,6 @@ impl WebViewHandle for DynamicWebViewHandle {
         self.check_op(ok, err)
     }
 
-    fn set_visible(&mut self, visible: bool) -> Result<(), String> {
-        let mut err = String::new();
-        // SAFETY: `self.raw` is a live handle and `self.addon` keeps the vtable mapped.
-        let ok = unsafe {
-            (self.addon.vtable.set_visible)(self.raw, u8::from(visible), error_sink(&mut err))
-        };
-        self.check_op(ok, err)
-    }
-
     fn park_offscreen(&mut self, rect: LogicalRect) -> Result<(), String> {
         let mut err = String::new();
         // SAFETY: `self.raw` is a live handle and `self.addon` keeps the vtable mapped.
@@ -376,15 +354,6 @@ impl WebViewHandle for DynamicWebViewHandle {
                 HikariSlice::from_str(js),
                 error_sink(&mut err),
             )
-        };
-        self.check_op(ok, err)
-    }
-
-    fn load_url(&self, url: &str) -> Result<(), String> {
-        let mut err = String::new();
-        // SAFETY: `self.raw` is live and `url` stays valid for the synchronous FFI call.
-        let ok = unsafe {
-            (self.addon.vtable.load_url)(self.raw, HikariSlice::from_str(url), error_sink(&mut err))
         };
         self.check_op(ok, err)
     }

@@ -40,8 +40,6 @@ plugins-the-package-is-signed-by = தொகுப்பு அதன் மே�
 
 plugins-the-signature-doesn-t-match = கையொப்பம் தொகுப்புடன் பொருந்தவில்லை; அது மாற்றப்பட்டிருக்கலாம்.
 
-plugins-the-signature-s-trusted-comment = கையொப்பத்தின் நம்பகமான கருத்து கையொப்பமிட்ட பிறகு மாற்றப்பட்டது.
-
 plugins-the-minisig-file-beside-the = அருகிலுள்ள .minisig கோப்பு செல்லுபடியாகும் minisign கையொப்பம் அல்ல.
 
 plugins-full-trust-it-may-show = முழு நம்பிக்கை: HikariSub இனுள் தனது சொந்த வலைப் பலகங்களைக் காட்டலாம்.
@@ -84,23 +82,9 @@ plugins-the-package-is-larger-than = தொகுப்பு 1 MiB ஐ வி�
 
 plugins-hikarisub-can-t-read = HikariSub ஆல் { $arg1 } ஐப் படிக்க முடியவில்லை.
 
-plugins-there-is-no-user-folder = செருகுநிரலை எழுத பயனர் கோப்புறை இல்லை.
-
-plugins-that-is-not-a-plugin = செல்லுபடியாகும் செருகுநிரல் அடையாளம் அல்ல.
-
-plugins-hikari-plugin-json-isn-t = hikari-plugin.json செல்லுபடியாகாதது: { $arg1 }
-
-plugins-hikarisub-can-t-write = HikariSub ஆல் { $arg1 } ஐ எழுத முடியவில்லை.
-
-plugins-plugins-are-not-available = செருகுநிரல்கள் கிடைக்கவில்லை.
-
 plugins-the-package-changed-after-the = ஒப்புதலுக்குப் பிறகு தொகுப்பு மாறியது; நிறுவல் ரத்துசெய்யப்பட்டது.
 
-plugins-the-plugin-changed-while-its = புதுப்பிப்பு பதிவிறக்கும்போது செருகுநிரல் மாறியது.
-
 plugins-this-package-is-not-an = இந்தத் தொகுப்பு “{ $arg1 }”, “{ $arg2 }” இன் புதுப்பிப்பு அல்ல.
-
-plugins-choose-a-plugin-package-first = முதலில் ஒரு செருகுநிரல் தொகுப்பைத் தேர்வுசெய்யவும்.
 
 plugins-plugins = செருகுநிரல்கள்
 
@@ -390,8 +374,6 @@ plugins-it-stopped-unexpectedly = அது எதிர்பாராமல்
 
 plugins-it-was-force-stopped = அது கட்டாயமாக நிறுத்தப்பட்டது.
 
-plugins-can-t-start = தொடங்க முடியவில்லை: { $arg1 }
-
 plugins-its-nodes-can-t-run = இதன் கணுக்கள் இயங்க முடியவில்லை: { $arg1 }
 
 plugins-node-code-unreadable = கணு “{ $arg1 }”: { $arg2 } ஐப் படிக்க முடியவில்லை
@@ -405,8 +387,6 @@ plugins-failed = “{ $arg1 }” தோல்வியடைந்தது.
 plugins-its-handler-failed = அதன் { $arg1 } கையாளி தோல்வியடைந்தது: { $arg2 }
 
 plugins-the-plugin-stopped-unexpectedly-its = செருகுநிரல் எதிர்பாராமல் நின்றது. அதன் அடுத்த கட்டளையில் மீண்டும் தொடங்கும்.
-
-plugins-force-stopped = கட்டாயமாக நிறுத்தப்பட்டது.
 
 plugins-the-plugin-isn-t-running = செருகுநிரல் இயங்கவில்லை.
 
@@ -483,10 +463,6 @@ plugins-choose-folder = கோப்புறையைத் தேர்வு�
 plugins-save-a-file = { $arg1 }: கோப்பைச் சேமி
 
 plugins-choose-a-file = { $arg1 }: கோப்பைத் தேர்வுசெய்
-
-plugins-all-files = அனைத்துக் கோப்புகளும் (*)
-
-plugins-hikarisub-closed-while-its-panel = இதன் பலகம் திறந்திருந்தபோது HikariSub மூடப்பட்டதால், நீங்கள் மீண்டும் ஏற்று என்பதைத் தேர்வுசெய்யும் வரை இதன் பலகங்கள் மூடியே இருக்கும்.
 
 plugins-its-panel-couldn-t-load = இதன் பலகம் “{ $arg1 }” ஐ ஏற்ற முடியவில்லை: { $arg2 }
 
@@ -584,8 +560,6 @@ plugins-the-plugin-is-the-program = இந்தச் செருகுநி�
 
 plugins-offers-mcp-servers-in-settings = அமைப்புகள் › AI இல் MCP சேவையகங்களை வழங்குகிறது; நீங்கள் இயக்கும் வரை முடக்கத்தில் இருக்கும்: { $arg1 }
 
-plugins-text-71d2fba9 = { $arg1 } ({ $arg2 })
-
 plugins-the-plugin-isn-t-on = செருகுநிரல் இயக்கத்தில் இல்லை.
 
 plugins-colour-theme = வண்ணக் கருப்பொருள்: { $arg1 }
@@ -640,8 +614,6 @@ plugins-unload-85f14665 = ஏற்றத்தை நீக்கு…
 
 plugins-its-manifest-now-says-the = மேனிஃபெச்ட் அடையாளம் “{ $arg1 }” ஆக மாறியது. ஏற்றத்தை நீக்கி, கோப்புறையை மீண்டும் ஏற்றவும்.
 
-plugins-stopped-020af7ed = { $arg1 } நின்றது: { $arg2 }
-
 plugins-theme-gone = { $plugin } இலிருந்து “{ $theme }” இனி கிடைக்கவில்லை; { $instead } க்கு மாற்றப்பட்டது.
 
 plugins-icon-theme-gone = { $plugin } இலிருந்து படவுருக்கள் “{ $theme }” இனி கிடைக்கவில்லை; HikariSub இன் இயல்புநிலை படவுருக்கள் பயன்படுத்தப்படுகின்றன.
@@ -654,8 +626,6 @@ plugins-copy-192718eb = { $arg1 } நகல்
 
 plugins-can-t-write-the-theme = கருப்பொருள் செருகுநிரலை { $arg1 } இல் எழுத முடியவில்லை.
 
-plugins-takes-text = “{ $arg1 }” உரையை ஏற்கிறது
-
 plugins-no-system-keychain-to-keep = இதை வைத்திருக்க கணினி விசைக்கொத்து இல்லை
 
 plugins-couldn-t-keep-in-the = “{ $arg1 }” ஐக் கணினி விசைக்கொத்தில் வைத்திருக்க முடியவில்லை
@@ -666,11 +636,7 @@ plugins-webview-restart-xwayland = XWayland இல் மீண்டும் �
 
 plugins-webview-disabled-almalinux9 = AlmaLinux 9 இல் வலைக் காட்சிப் பலகங்கள் முடக்கப்பட்டுள்ளன.
 
-plugins-settings-ellipsis = அமைப்புகள்…
-
 plugins-built-in-since = { $version } முதல் உள்ளிணைக்கப்பட்டது
-
-plugins-node-plugin-turned-off = செருகுநிரல் { $name } ({ $id }) முடக்கப்பட்டுள்ளது
 
 plugins-made-for-an-older-hikarisub = பழைய HikariSub க்காக உருவாக்கப்பட்டது; இந்தப் பதிப்புடன் பொருந்தாது. புதிய பதிப்பை நிறுவவும்.
 

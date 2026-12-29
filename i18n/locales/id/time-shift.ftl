@@ -58,8 +58,6 @@ time-shift-shift = Geser
 
 time-shift-apply = Terapkan
 
-time-shift-apply-to-line-s = Terapkan ke { $count } baris
-
 time-shift-shift-line-s = Geser { $count } baris
 
 time-shift-no-line-changes = Tidak ada baris yang berubah
@@ -146,15 +144,7 @@ time-shift-after = sesudah
 
 time-shift-start-within = Mulai dalam rentang
 
-time-shift-start-within-before = Mulai dalam rentang, sebelum
-
-time-shift-start-within-after = Mulai dalam rentang, sesudah
-
 time-shift-end-within = Selesai dalam rentang
-
-time-shift-end-within-before = Selesai dalam rentang, sebelum
-
-time-shift-end-within-after = Selesai dalam rentang, sesudah
 
 time-shift-needs-keyframes = Memerlukan bingkai kunci.
 

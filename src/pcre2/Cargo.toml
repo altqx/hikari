@@ -15,12 +15,10 @@ vcpkg = []
 
 [[test]]
 name = "regex"
-path = "tests/regex.rs"
 required-features = ["vcpkg"]
 
 [[test]]
 name = "legacy_regex"
-path = "tests/legacy_regex.rs"
 required-features = ["vcpkg"]
 
 [dependencies]

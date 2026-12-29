@@ -77,7 +77,6 @@ fn read_all_editor_properties(editor: &LineEditorState) -> usize {
     acc ^= editor.syntax_runs(EditorTextRole::Original).len();
     acc ^= usize::from(editor.start_warning());
     acc ^= usize::from(editor.end_warning());
-    acc ^= usize::from(editor.duration_warning());
     acc ^= usize::from(editor.frames_available());
     acc ^= usize::from(editor.frames_shown());
     acc ^= usize::from(editor.ass_fields());
@@ -117,8 +116,7 @@ fn bench_keystrokes(lines: usize) -> BenchmarkResult {
         |next| {
             let mut guard = state.borrow_mut();
             let (session, editor, keys) = &mut *guard;
-            let caret = next.encode_utf16().count();
-            editor.text_edited(session, &next, caret);
+            editor.text_edited(session, &next);
             *keys += 1;
             black_box(read_all_editor_properties(editor))
         },

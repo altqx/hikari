@@ -21,11 +21,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{VcsFailure, VcsProblem};
-use crate::hosts::discussion::{Discussion, Thread};
-use crate::hosts::overview::PullRequestRow;
-use crate::hosts::review::{NewReview, Unsent};
 
-/// Supported Git hosting platforms per ADR 0035 (Q832).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum HostKind {
@@ -45,7 +41,6 @@ impl HostKind {
     }
 }
 
-/// How an Account authenticated against a Host instance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SignInMethod {
@@ -242,18 +237,6 @@ fn registered_client_id(host: &str) -> Option<String> {
     ids.get(host).cloned().flatten()
 }
 
-/// Public Account metadata exposed to UI and plugins (deliberately holds no secret token).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct HostAccount {
-    pub host: String,
-    pub kind: HostKind,
-    pub api_url: String,
-    pub username: String,
-    pub sign_in_method: SignInMethod,
-    pub scopes: Vec<String>,
-}
-
-/// Parsed repository coordinates from a Git remote URL.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemoteRepoRef {
     pub host: String,
@@ -493,7 +476,6 @@ fn parse_authority(authority: &str) -> Result<&str, VcsFailure> {
     Ok(host)
 }
 
-/// Lifecycle state of a pull request / merge request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PullRequestState {
@@ -503,14 +485,12 @@ pub enum PullRequestState {
     Closed,
 }
 
-/// A pull request that was just made.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CreatedPullRequest {
     pub number: u64,
     pub url: String,
 }
 
-/// Review submission verdict.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReviewEvent {
@@ -519,7 +499,6 @@ pub enum ReviewEvent {
     RequestChanges,
 }
 
-/// Pull request merge strategy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MergeMethod {
@@ -528,7 +507,6 @@ pub enum MergeMethod {
     Rebase,
 }
 
-/// Normalized CI Check status across GitHub, GitLab, and Forgejo (Q857).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CheckStatus {
@@ -538,7 +516,6 @@ pub enum CheckStatus {
     Neutral,
 }
 
-/// One CI Check run, commit status, or pipeline job.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CheckItem {
     pub name: String,
@@ -559,7 +536,6 @@ impl CheckItem {
     }
 }
 
-/// Parameters for creating a pull request / merge request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CreatePullRequest {
     pub title: String,
@@ -572,7 +548,6 @@ pub struct CreatePullRequest {
     pub draft: bool,
 }
 
-/// Outbound HTTP request executed by [`HttpTransport`].
 #[derive(Clone, PartialEq, Eq)]
 pub struct HttpRequest {
     pub method: String,
@@ -611,7 +586,6 @@ impl fmt::Debug for HttpRequest {
 #[derive(Clone, PartialEq, Eq)]
 pub struct HttpResponse {
     pub status: u16,
-    pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
 }
 
@@ -621,15 +595,6 @@ impl fmt::Debug for HttpResponse {
             .field("status", &self.status)
             .field("body_len", &self.body.len())
             .finish_non_exhaustive()
-    }
-}
-
-impl HttpResponse {
-    pub fn header(&self, name: &str) -> Option<&str> {
-        self.headers
-            .iter()
-            .find(|(k, _)| k.eq_ignore_ascii_case(name))
-            .map(|(_, v)| v.as_str())
     }
 }
 
@@ -643,45 +608,4 @@ impl<T: HttpTransport + ?Sized> HttpTransport for Arc<T> {
     fn send(&self, request: HttpRequest) -> Result<HttpResponse, VcsFailure> {
         (**self).send(request)
     }
-}
-
-/// Unified pull-request and CI-checks client across GitHub, GitLab, and Forgejo.
-pub trait GitHostClient: Send + Sync {
-    fn open_pull_requests(&self, repo: &RemoteRepoRef) -> Result<Vec<PullRequestRow>, VcsFailure>;
-    fn create_pull_request(
-        &self,
-        repo: &RemoteRepoRef,
-        req: &CreatePullRequest,
-    ) -> Result<CreatedPullRequest, VcsFailure>;
-    fn discussion(&self, repo: &RemoteRepoRef, number: u64) -> Result<Discussion, VcsFailure>;
-    fn comment(&self, repo: &RemoteRepoRef, number: u64, body: &str) -> Result<(), VcsFailure>;
-    fn reply(
-        &self,
-        repo: &RemoteRepoRef,
-        number: u64,
-        thread: &Thread,
-        body: &str,
-    ) -> Result<(), VcsFailure>;
-    fn set_resolved(
-        &self,
-        repo: &RemoteRepoRef,
-        number: u64,
-        thread: &str,
-        is_resolved: bool,
-    ) -> Result<(), VcsFailure>;
-    fn submit_review(
-        &self,
-        repo: &RemoteRepoRef,
-        about: &Discussion,
-        review: &NewReview,
-    ) -> Result<Option<Unsent>, VcsFailure>;
-    fn merge(
-        &self,
-        repo: &RemoteRepoRef,
-        about: &Discussion,
-        method: MergeMethod,
-    ) -> Result<(), VcsFailure>;
-    fn checks_of(&self, repo: &RemoteRepoRef, commit: &str) -> Result<Vec<CheckItem>, VcsFailure>;
-    fn run_failed_checks_again(&self, repo: &RemoteRepoRef, commit: &str)
-    -> Result<(), VcsFailure>;
 }

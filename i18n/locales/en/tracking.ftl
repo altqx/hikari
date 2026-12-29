@@ -191,8 +191,6 @@ tracking-open-tracking-data = Open tracking data
 
 tracking-tracking-data-txt = Tracking data (*.txt)
 
-tracking-all-files = All files (*)
-
 tracking-apply-motion-data = Apply motion data
 
 tracking-motion-data = Motion data

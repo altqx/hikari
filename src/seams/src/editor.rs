@@ -2,7 +2,6 @@ use std::ops::Range;
 
 use hikari_subtitle::LineId;
 
-/// Editable field targeted by a cross-panel focus or diagnostic jump.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum EditorField {
     #[default]
@@ -10,29 +9,19 @@ pub enum EditorField {
     Translation,
     Actor,
     Effect,
-    Style,
-    Start,
     End,
-    Duration,
-    Layer,
-    MarginL,
-    MarginR,
-    MarginV,
 }
 
-/// Coordinate space of a span inside the edit box.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum TextOffsetSpace {
     #[default]
     RawUtf8,
-    DisplayUtf8,
     RawUtf16,
 }
 
 /// Request from Search/Replace, Problems, Spelling, or commands to focus a line and span in the edit box.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EditorFocusRequest {
-    pub document_id: Option<u64>,
     pub line: Option<LineId>,
     pub field: EditorField,
     pub byte_range: Option<Range<usize>>,
@@ -44,7 +33,6 @@ pub struct EditorFocusRequest {
     pub seq: u64,
 }
 
-/// Latest-wins monotonic channel delivering [`EditorFocusRequest`]s to the edit box without panel coupling.
 #[derive(Clone, Debug, Default)]
 pub struct EditorFocusChannel {
     latest: Option<EditorFocusRequest>,
@@ -69,7 +57,6 @@ impl EditorFocusChannel {
         reveal_panel: bool,
     ) -> u64 {
         self.push(EditorFocusRequest {
-            document_id: None,
             line,
             field,
             byte_range,
@@ -90,7 +77,6 @@ impl EditorFocusChannel {
         space: TextOffsetSpace,
     ) -> u64 {
         self.push(EditorFocusRequest {
-            document_id: None,
             line,
             field,
             byte_range,
@@ -112,18 +98,5 @@ impl EditorFocusChannel {
 
     pub fn latest(&self) -> Option<&EditorFocusRequest> {
         self.latest.as_ref()
-    }
-
-    pub fn take_if_newer(&self, last_seen: &mut u64) -> Option<EditorFocusRequest> {
-        let req = self.latest.as_ref()?;
-        if req.seq == *last_seen {
-            return None;
-        }
-        *last_seen = req.seq;
-        Some(req.clone())
-    }
-
-    pub fn clear(&mut self) {
-        self.latest = None;
     }
 }

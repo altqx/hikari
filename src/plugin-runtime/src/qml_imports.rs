@@ -1,21 +1,8 @@
-const QML_PANEL_MODULES: &[&str] = &[
-    "QtQuick",
-    "QtQuick.Controls",
-    "QtQuick.Controls.Basic",
-    "QtQuick.Layouts",
-    "QtQuick.Shapes",
-    "QtQuick.Window",
-    "QtQml",
-    "QtQml.Models",
-    "Hikari.Plugin",
-];
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TokenKind {
     Word,
     String,
     Punct,
-    Newline,
 }
 
 struct Token {
@@ -39,24 +26,12 @@ fn tokenise(s: &str) -> Vec<Token> {
     let mut i = 0usize;
     while i < bytes.len() {
         let b = bytes[i];
-        if b == b'\n' {
-            out.push(Token {
-                kind: TokenKind::Newline,
-                text: "\n".to_owned(),
-            });
-            i += 1;
-        } else if matches!(b, b' ' | b'\t' | b'\r' | 0x0C | 0x0B) {
+        if matches!(b, b' ' | b'\n' | b'\t' | b'\r' | 0x0C | 0x0B) {
             i += 1;
         } else if bytes[i..].starts_with(b"//") {
             i = s[i..].find('\n').map_or(bytes.len(), |rel| i + rel);
         } else if bytes[i..].starts_with(b"/*") {
             let end = s[i + 2..].find("*/").map_or(bytes.len(), |rel| i + 2 + rel);
-            if s[i..end].contains('\n') {
-                out.push(Token {
-                    kind: TokenKind::Newline,
-                    text: "\n".to_owned(),
-                });
-            }
             i = (end + 2).min(bytes.len());
         } else if matches!(b, b'"' | b'\'' | b'`') {
             let quote = b;
@@ -129,64 +104,6 @@ impl<'a> Imports<'a> {
         }
     }
 
-    fn qml_import(&self, mut i: usize) -> Option<String> {
-        if i >= self.tokens.len() {
-            return Some("import".to_owned());
-        }
-        if self.tokens[i].kind == TokenKind::String {
-            return self.check_path(&self.tokens[i].text);
-        }
-        if self.tokens[i].kind != TokenKind::Word {
-            return Some("import".to_owned());
-        }
-        let mut name = self.tokens[i].text.clone();
-        while i + 2 < self.tokens.len()
-            && self.tokens[i + 1].is(TokenKind::Punct, ".")
-            && self.tokens[i + 2].kind == TokenKind::Word
-        {
-            name.push('.');
-            name.push_str(&self.tokens[i + 2].text);
-            i += 2;
-        }
-        if QML_PANEL_MODULES.contains(&name.as_str()) {
-            None
-        } else {
-            Some(name)
-        }
-    }
-
-    fn check_qml(&self) -> Option<String> {
-        let mut i = 0usize;
-        while i < self.tokens.len() {
-            let t = &self.tokens[i];
-            if t.kind == TokenKind::Newline || t.is(TokenKind::Punct, ";") {
-                i += 1;
-                continue;
-            }
-            if t.is(TokenKind::Word, "pragma") {
-                while i + 1 < self.tokens.len() && self.tokens[i + 1].kind != TokenKind::Newline {
-                    i += 1;
-                }
-                i += 1;
-                continue;
-            }
-            if !t.is(TokenKind::Word, "import") {
-                return None;
-            }
-            if let Some(refused) = self.qml_import(i + 1) {
-                return Some(refused);
-            }
-            while i + 1 < self.tokens.len()
-                && self.tokens[i + 1].kind != TokenKind::Newline
-                && !self.tokens[i + 1].is(TokenKind::Punct, ";")
-            {
-                i += 1;
-            }
-            i += 1;
-        }
-        None
-    }
-
     fn check_from_clause(&self, mut i: usize) -> Option<String> {
         while i < self.tokens.len() && !self.tokens[i].is(TokenKind::Punct, ";") {
             if self.tokens[i].is(TokenKind::Word, "from")
@@ -203,17 +120,6 @@ impl<'a> Imports<'a> {
     fn check_script(&self) -> Option<String> {
         for i in 0..self.tokens.len() {
             let after_dot = i > 0 && self.tokens[i - 1].is(TokenKind::Punct, ".");
-            let line_start = i == 0 || self.tokens[i - 1].kind == TokenKind::Newline;
-            if self.tokens[i].is(TokenKind::Punct, ".")
-                && line_start
-                && i + 1 < self.tokens.len()
-                && self.tokens[i + 1].is(TokenKind::Word, "import")
-            {
-                if let Some(refused) = self.qml_import(i + 2) {
-                    return Some(refused);
-                }
-                continue;
-            }
             if after_dot {
                 continue;
             }
@@ -246,19 +152,15 @@ impl<'a> Imports<'a> {
     }
 }
 
-pub fn is_qml_source(path: &str) -> bool {
-    path.ends_with(".qml") || path.ends_with(".js") || path.ends_with(".mjs")
+pub fn is_script(path: &str) -> bool {
+    path.ends_with(".js") || path.ends_with(".mjs")
 }
 
-pub fn qml_import_problem(path: &str, text: &str) -> Option<String> {
+pub fn script_import_problem(path: &str, text: &str) -> Option<String> {
     let tokens = tokenise(text);
     let imports = Imports {
         file: path,
         tokens: &tokens,
     };
-    if path.ends_with(".qml") {
-        imports.check_qml()
-    } else {
-        imports.check_script()
-    }
+    imports.check_script()
 }

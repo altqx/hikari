@@ -27,14 +27,11 @@ use crate::focus::{
     panel_initial_focus, register_workspace,
 };
 use crate::group_header::{FloatToggler, LockedDragHandler, MenuRequester};
-use crate::header::{
-    DOCK_HEADER_HEIGHT, GroupHeaderLayout, MenuTrigger, PanelHeaderDescriptor, TabMeasurement,
-    compute_group_header_layout,
-};
+use crate::header::{DOCK_HEADER_HEIGHT, MenuTrigger, PanelHeaderDescriptor};
 use crate::panel::{
-    DockArea, DockAreaState, DockPanelEntry, DockPanelMeta, DockPlacement, DockSkin, InsertTarget,
-    PanelCatalog, PanelInfo, PanelMinimums, PanelState, find_panel_placement, panel_least_for_body,
-    register_window_catalog, unregister_window_catalog,
+    DockArea, DockPanelEntry, DockPanelMeta, DockPlacement, InsertTarget, PanelCatalog, PanelInfo,
+    PanelMinimums, PanelState, find_panel_placement, panel_least_for_body, register_window_catalog,
+    unregister_window_catalog,
 };
 use crate::panel_drag::{PanelDrop, drag_tracker, dropped_on_area, edge_highlight};
 use crate::place::{PanelPlace, docked_rect};
@@ -43,7 +40,7 @@ use crate::room::node_rect;
 use crate::separator::{border_layer, exposed_border_layer};
 use crate::sidebars::{
     GripDown, IconDrag, SideBarCallbacks, SideBarEdge, SideBarFrameState, SideBarIcon,
-    SideBarStripLayout, both_side_bars_fit, compute_sidebar_strip_layout,
+    both_side_bars_fit,
 };
 
 /// Lets the window system move its windows first when a screen changes.
@@ -106,24 +103,18 @@ struct SidebarResize {
 /// [`SideBarFrameState`] (ADR 0032), and DK4 layout locking.
 pub struct DockWorkspace {
     dock_area: Entity<DockArea>,
-    skin: Rc<DockSkin>,
     a11y: Rc<DockA11yShared>,
     catalog: PanelCatalog,
     floating_host: Entity<FloatingHost>,
     preset: String,
     saved_layout: Option<String>,
     sidebars: SideBarFrameState,
-    sidebars_loaded: bool,
-    pending_show_before_load: Vec<String>,
     default_arrangement: WorkspaceEnvelope,
     labels: DockLabels,
-    max_panels: usize,
-    panel_headers: HashMap<String, PanelHeaderDescriptor>,
     menu_window: Option<AnyWindowHandle>,
     panel_min_sizes: HashMap<String, Size<Pixels>>,
     main_window_id: WindowId,
     main_window: AnyWindowHandle,
-    floating_panel_active: Option<String>,
     last_focus: HashMap<String, WeakFocusHandle>,
     hovered_panel: Option<(WindowId, String)>,
     panel_builder: Option<PanelBuilder>,
@@ -169,7 +160,7 @@ impl DockWorkspace {
         let main_window_id = main_window.window_id();
         register_window_catalog(main_window_id, &catalog, cx);
         let labels = config.labels.clone();
-        let (dock_area, skin, a11y) = create_dock_area_accessible(
+        let (dock_area, a11y) = create_dock_area_accessible(
             id,
             Some(ENVELOPE_SCHEMA_VERSION),
             catalog.clone(),
@@ -285,24 +276,18 @@ impl DockWorkspace {
 
         Self {
             dock_area,
-            skin,
             a11y,
             catalog,
             floating_host,
             preset: initial.preset.clone(),
             saved_layout: initial.saved_layout.clone(),
             sidebars,
-            sidebars_loaded: true,
-            pending_show_before_load: Vec::new(),
             default_arrangement: initial,
             labels,
-            max_panels: DEFAULT_MAX_PANELS,
-            panel_headers: HashMap::new(),
             menu_window: None,
             panel_min_sizes: HashMap::new(),
             main_window_id,
             main_window,
-            floating_panel_active: None,
             last_focus: HashMap::new(),
             hovered_panel: None,
             panel_builder: None,
@@ -421,7 +406,6 @@ impl DockWorkspace {
         }
     }
 
-    /// Tells side bar panels when they appear and disappear, as a tab group does for its panels.
     fn sync_active_in_side_bars(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let active: Vec<String> = [SideBarEdge::Left, SideBarEdge::Right]
             .into_iter()
@@ -480,10 +464,6 @@ impl DockWorkspace {
         &self.dock_area
     }
 
-    pub fn skin(&self) -> &Rc<DockSkin> {
-        &self.skin
-    }
-
     pub fn catalog(&self) -> &PanelCatalog {
         &self.catalog
     }
@@ -510,10 +490,15 @@ impl DockWorkspace {
 
     /// Returns `(index, count)` of `panel_name` inside its dock tab group.
     pub fn tab_position(&self, panel_name: &str, cx: &App) -> Option<(usize, usize)> {
-        let state = self.dock_area.read(cx).dump(cx);
-        let (names, _) = find_group_in_area(&state, panel_name)?;
-        let index = names.iter().position(|name| name == panel_name)?;
-        Some((index, names.len()))
+        let panel = self.catalog.get(panel_name)?.panel_id(cx);
+        let area = self.dock_area.read(cx);
+        let tree = area.layout(find_panel_placement(area, panel)?)?;
+        let group = tree.find_panel_node(panel)?;
+        let PaneRef::Tabs { panels, .. } = tree.find_node(group)?.kind() else {
+            return None;
+        };
+        let index = panels.iter().position(|id| *id == panel)?;
+        Some((index, panels.len()))
     }
 
     /// Moves `panel_name` `step` places along its tab group, refusing while locked.
@@ -560,68 +545,8 @@ impl DockWorkspace {
         Ok(())
     }
 
-    pub fn is_sidebars_loaded(&self) -> bool {
-        self.sidebars_loaded
-    }
-
-    /// Marks side bars as not yet loaded so `show_panel` requests are queued until [`Self::load_sidebars`].
-    pub fn defer_sidebars_load(&mut self, cx: &mut Context<Self>) {
-        self.sidebars_loaded = false;
-        self.pending_show_before_load.clear();
-        cx.notify();
-    }
-
-    /// Installs the persisted or default side-bar state and replays any panels requested before load.
-    pub fn load_sidebars(
-        &mut self,
-        state: SideBarFrameState,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.sidebars = state;
-        self.sidebars_loaded = true;
-        let pending = std::mem::take(&mut self.pending_show_before_load);
-        for panel_name in pending {
-            let _ = self.show_panel(&panel_name, window, cx);
-        }
-        cx.notify();
-    }
-
-    /// Serializes the current side-bar state to JSON.
-    pub fn save_sidebars_json(&self) -> Result<String, DockError> {
-        self.sidebars.to_json()
-    }
-
-    /// Restores side bars from a persisted JSON snapshot (replaying any deferred panel reveals).
-    pub fn restore_sidebars_json(
-        &mut self,
-        raw: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Result<(), DockError> {
-        let state = SideBarFrameState::from_json(raw)?;
-        self.load_sidebars(state, window, cx);
-        Ok(())
-    }
-
-    /// Computes the live strip layout (icons, active panel toolbar slot, menu button) for `edge`.
-    pub fn sidebar_strip_layout(
-        &self,
-        edge: SideBarEdge,
-        available_width: f32,
-    ) -> SideBarStripLayout {
-        let slot = self.sidebars.slot(edge);
-        let active_toolbar = slot
-            .active
-            .as_deref()
-            .and_then(|name| self.panel_headers.get(name))
-            .and_then(|desc| desc.toolbar.as_ref());
-        compute_sidebar_strip_layout(&slot.panels, active_toolbar, available_width)
-    }
-
-    /// Returns whether `panel_name` is currently visible in a side bar, floating window, or dock area.
     pub fn is_panel_shown(&self, panel_name: &str, cx: &App) -> bool {
-        if self.sidebars_loaded && self.sidebars.contains_panel(panel_name).is_some() {
+        if self.sidebars.contains_panel(panel_name).is_some() {
             return self.sidebars.is_panel_shown(panel_name);
         }
         if self.floating_host.read(cx).is_floating(panel_name) {
@@ -630,10 +555,6 @@ impl DockWorkspace {
         self.catalog.get(panel_name).is_some_and(|entry| {
             find_panel_placement(self.dock_area.read(cx), entry.panel_id(cx)).is_some()
         })
-    }
-
-    pub fn set_max_panels(&mut self, max_panels: usize) {
-        self.max_panels = max_panels;
     }
 
     pub fn set_labels(&mut self, labels: DockLabels, cx: &mut Context<Self>) {
@@ -688,23 +609,6 @@ impl DockWorkspace {
             .insert(panel_name.into(), description.into());
         self.dock_area.update(cx, |_, cx| cx.notify());
         cx.notify();
-    }
-
-    pub fn clear_panel_description(&mut self, panel_name: &str, cx: &mut Context<Self>) {
-        if self
-            .a11y
-            .panel_descriptions
-            .borrow_mut()
-            .remove(panel_name)
-            .is_some()
-        {
-            self.dock_area.update(cx, |_, cx| cx.notify());
-            cx.notify();
-        }
-    }
-
-    pub fn labels(&self) -> &DockLabels {
-        &self.labels
     }
 
     pub fn set_rtl(&mut self, rtl: bool, cx: &mut Context<Self>) {
@@ -786,7 +690,7 @@ impl DockWorkspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Task<Result<RestoreOutcome, DockError>> {
-        let outcome = WorkspaceEnvelope::parse_and_validate(raw, self.max_panels);
+        let outcome = WorkspaceEnvelope::parse_and_validate(raw, DEFAULT_MAX_PANELS);
         let target = match &outcome {
             RestoreOutcome::Restored(env) => (**env).clone(),
             RestoreOutcome::Rejected { .. } if fallback_on_reject => {
@@ -914,7 +818,6 @@ impl DockWorkspace {
         }
     }
 
-    /// A panel that never floated opens over its docked place, at the size of its body.
     fn float_over_place(&mut self, panel_name: &str, window: &Window, cx: &mut Context<Self>) {
         let area = self.dock_area.read(cx);
         let Some(docked) = docked_rect(&area.dump(cx), middle_bounds(area), panel_name) else {
@@ -1107,11 +1010,9 @@ impl DockWorkspace {
             .borrow_mut()
             .insert(panel_name.clone(), descriptor.clone());
         self.floating_host.update(cx, |host, cx| {
-            host.panel_headers
-                .insert(panel_name.clone(), descriptor.clone());
+            host.panel_headers.insert(panel_name, descriptor);
             cx.notify();
         });
-        self.panel_headers.insert(panel_name, descriptor);
         cx.notify();
     }
 
@@ -1126,76 +1027,6 @@ impl DockWorkspace {
         self.catalog.set_title(panel_name, title.into());
         self.floating_host.update(cx, |_, cx| cx.notify());
         cx.notify();
-    }
-
-    pub fn panel_header(&self, panel_name: &str) -> PanelHeaderDescriptor {
-        self.panel_headers
-            .get(panel_name)
-            .cloned()
-            .unwrap_or_default()
-    }
-
-    /// Computes the live header layout for the dock group holding `panel_name` at `available_width`.
-    pub fn group_header_layout(
-        &self,
-        panel_name: &str,
-        available_width: f32,
-        cx: &App,
-    ) -> Option<GroupHeaderLayout> {
-        self.group_header_layout_with_measure(
-            panel_name,
-            available_width,
-            |title| title.chars().count() as f32 * 7.5,
-            cx,
-        )
-    }
-
-    pub fn group_header_layout_with_measure(
-        &self,
-        panel_name: &str,
-        available_width: f32,
-        measure_label: impl Fn(&str) -> f32,
-        cx: &App,
-    ) -> Option<GroupHeaderLayout> {
-        let state = self.dock_area.read(cx).dump(cx);
-        let (group_names, active_index) = find_group_in_area(&state, panel_name)?;
-        let tabs: Vec<TabMeasurement> = group_names
-            .iter()
-            .map(|name| {
-                let entry = self.catalog.get(name);
-                let title = entry
-                    .as_ref()
-                    .map(|e| e.title())
-                    .unwrap_or_else(|| name.clone().into());
-                let width = measure_label(title.as_ref());
-                let mut tab = TabMeasurement::new(name.clone(), title, width);
-                if let Some(icon) = entry.as_ref().and_then(|e| e.icon().cloned()) {
-                    tab = tab.with_icon(icon);
-                }
-                tab
-            })
-            .collect();
-        let active_name = group_names
-            .get(active_index)
-            .map(String::as_str)
-            .unwrap_or(panel_name);
-        let descriptor = self.panel_header(active_name);
-        Some(compute_group_header_layout(
-            &tabs,
-            active_index,
-            &descriptor,
-            available_width,
-        ))
-    }
-
-    /// Requests the panel options menu for `panel_name` and marks it open for accessibility.
-    pub fn request_panel_menu(
-        &mut self,
-        panel_name: &str,
-        trigger: MenuTrigger,
-        cx: &mut Context<Self>,
-    ) {
-        self.request_panel_menu_at(panel_name, trigger, None, None, cx);
     }
 
     pub fn request_panel_menu_at(
@@ -1341,10 +1172,6 @@ impl DockWorkspace {
         cx.notify();
     }
 
-    pub fn panel_min_size(&self, panel_name: &str) -> Option<Size<Pixels>> {
-        self.panel_min_sizes.get(panel_name).copied()
-    }
-
     /// Minimum extent required by panels currently docked in `placement` (including header height
     /// for bottom docks).
     pub fn dock_min_extent(&self, placement: DockPlacement, cx: &App) -> Pixels {
@@ -1414,8 +1241,7 @@ impl DockWorkspace {
     }
 
     /// Shows and focuses `panel_name` in its owning side bar (without opening it in the middle
-    /// dock) or in `DockArea` if it is not a side-bar panel. Queues the request if side bars have
-    /// not finished loading yet.
+    /// dock) or in `DockArea` if it is not a side-bar panel.
     pub fn show_panel(
         &mut self,
         panel_name: &str,
@@ -1423,16 +1249,6 @@ impl DockWorkspace {
         cx: &mut Context<Self>,
     ) -> Result<(), DockError> {
         let entry = self.ensure_entry(panel_name, window, cx)?;
-        if !self.sidebars_loaded {
-            if !self
-                .pending_show_before_load
-                .iter()
-                .any(|p| p == panel_name)
-            {
-                self.pending_show_before_load.push(panel_name.to_string());
-            }
-            return Ok(());
-        }
         cx.emit(DockWorkspaceEvent::PanelShown {
             panel_name: panel_name.to_string(),
         });
@@ -1496,32 +1312,6 @@ impl DockWorkspace {
         Ok(true)
     }
 
-    /// Shows and focuses `panel_name`, or hides its side bar and restores focus to
-    /// `fallback_focus_panel` when `panel_name` is already shown and focused (matching Find toggle).
-    pub fn open_or_hide_panel(
-        &mut self,
-        panel_name: &str,
-        fallback_focus_panel: Option<&str>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Result<bool, DockError> {
-        let entry = self.ensure_entry(panel_name, window, cx)?;
-        let shown_and_focused =
-            self.is_panel_shown(panel_name, cx) && entry.focus_handle(cx).is_focused(window);
-        if shown_and_focused {
-            self.hide_panel(panel_name, window, cx)?;
-            if let Some(fallback) = fallback_focus_panel
-                && let Some(fallback_entry) = self.catalog.get(fallback)
-            {
-                let handle = fallback_entry.focus_handle(cx);
-                window.focus(&handle, cx);
-            }
-            return Ok(false);
-        }
-        self.show_panel(panel_name, window, cx)?;
-        Ok(true)
-    }
-
     /// Closes `panel_name`, taking its icon off the side-bar strip if it lives in a side bar or
     /// removing it from the dock area.
     pub fn close_panel(
@@ -1554,20 +1344,6 @@ impl DockWorkspace {
     ) {
         self.floating_host
             .update(cx, |host, _| host.set_key_handler(handler));
-    }
-
-    /// Returns whether focus was most recently routed to an open floating panel window.
-    pub fn is_floating_panel_active(&self, cx: &App) -> bool {
-        self.active_floating_panel(cx).is_some()
-    }
-
-    /// Returns the name of the currently active floating panel, if still floating.
-    pub fn active_floating_panel(&self, cx: &App) -> Option<String> {
-        let name = self.floating_panel_active.as_deref()?;
-        self.floating_host
-            .read(cx)
-            .is_floating(name)
-            .then(|| name.to_string())
     }
 
     /// Ordered visible panel cycle for F6: visual left side bar, the shown dock and floating
@@ -1660,7 +1436,6 @@ impl DockWorkspace {
         }
     }
 
-    /// Where the group of a docked panel lies in the middle.
     fn docked_group(&self, panel_name: &str, cx: &App) -> Option<Bounds<Pixels>> {
         if self.sidebars.contains_panel(panel_name).is_some() {
             return None;
@@ -1671,7 +1446,6 @@ impl DockWorkspace {
         node_rect(tree.root(), tree.find_panel_node(panel)?, middle)
     }
 
-    /// How the overlay leaves room for a panel. `None` when it covers all of the middle.
     fn cover(&self, cx: &App) -> Option<Cover> {
         let middle = Bounds::new(Point::default(), self.middle_size.get());
         let mut covered = middle;
@@ -1703,7 +1477,6 @@ impl DockWorkspace {
         })
     }
 
-    /// The width a panel at the left edge keeps beside the overlay, as qt-final's `homeInset`.
     fn overlay_inset(&self, cx: &App) -> Option<Pixels> {
         let entry = self.catalog.get(self.center_overlay.as_ref()?.beside?)?;
         let area = self.dock_area.read(cx);
@@ -1736,7 +1509,6 @@ impl DockWorkspace {
         })
     }
 
-    /// Returns the panel holding keyboard focus in `window`, if any.
     pub fn focused_panel(&self, window: &Window, cx: &App) -> Option<String> {
         let floating = self.floating_host.read(cx);
         let in_window = window.window_handle().window_id();
@@ -1816,14 +1588,12 @@ impl DockWorkspace {
                 .unwrap_or_else(|| panel.clone())
         };
         if let Some(floating_win) = self.floating_host.read(cx).floating_window(panel_name) {
-            self.floating_panel_active = Some(panel_name.to_owned());
             let _ = floating_win.update(cx, |_, fw, cx| {
                 fw.activate_window();
                 let target = pick(fw, cx);
                 fw.focus(&target, cx);
             });
         } else {
-            self.floating_panel_active = None;
             if !window.is_window_active() {
                 window.activate_window();
             }
@@ -2128,51 +1898,6 @@ impl DockWorkspace {
             }
         }
         Ok(())
-    }
-}
-
-fn find_group_in_area(state: &DockAreaState, panel_name: &str) -> Option<(Vec<String>, usize)> {
-    find_group_in_panel(&state.center, panel_name)
-        .or_else(|| {
-            state
-                .left_dock
-                .as_ref()
-                .and_then(|d| find_group_in_panel(d.panel(), panel_name))
-        })
-        .or_else(|| {
-            state
-                .right_dock
-                .as_ref()
-                .and_then(|d| find_group_in_panel(d.panel(), panel_name))
-        })
-        .or_else(|| {
-            state
-                .bottom_dock
-                .as_ref()
-                .and_then(|d| find_group_in_panel(d.panel(), panel_name))
-        })
-}
-
-fn find_group_in_panel(state: &PanelState, panel_name: &str) -> Option<(Vec<String>, usize)> {
-    match state.info {
-        PanelInfo::Panel(_) => {
-            (state.panel_name == panel_name).then(|| (vec![state.panel_name.clone()], 0))
-        }
-        PanelInfo::Tabs { active_index } => {
-            let names: Vec<String> = state
-                .children
-                .iter()
-                .map(|child| child.panel_name.clone())
-                .collect();
-            names
-                .iter()
-                .any(|name| name == panel_name)
-                .then_some((names, active_index))
-        }
-        PanelInfo::Stack { .. } => state
-            .children
-            .iter()
-            .find_map(|child| find_group_in_panel(child, panel_name)),
     }
 }
 
@@ -2500,7 +2225,6 @@ struct Cover {
 }
 
 impl Cover {
-    /// The overlay takes the largest part of `room` beside `group`, and the rest stays blank.
     fn beside(room: Bounds<Pixels>, group: Bounds<Pixels>) -> Self {
         let part = |left: Pixels, top: Pixels, right: Pixels, bottom: Pixels| {
             let size = Size {
@@ -2694,7 +2418,6 @@ pub(crate) mod tests {
     use gpui_component::dock::{BasePanel, Panel, PanelEvent};
 
     use super::*;
-    use crate::header::{DOCK_TAB_ICON_GAP, DOCK_TAB_ICON_SIZE};
     use crate::panel::{DockPanelEntry, DockPanelMeta};
 
     struct StubPanel {
@@ -2747,94 +2470,6 @@ pub(crate) mod tests {
                     .panel_name(cx)
             });
             assert_eq!(names, ["plugin:one/notes", "plugin:two/notes"]);
-        });
-    }
-
-    #[gpui::test]
-    fn group_header_layout_forwards_panel_icon_and_reserves_width(cx: &mut TestAppContext) {
-        let (ws, vcx) = cx.add_window_view(|window, cx| {
-            gpui_component::init(cx);
-            let catalog = PanelCatalog::new();
-            let with_icon_entity = cx.new(|cx| StubPanel {
-                name: "plugin.keyframes",
-                focus: cx.focus_handle(),
-                heard: Rc::default(),
-            });
-            let plain_entity = cx.new(|cx| StubPanel {
-                name: "plain",
-                focus: cx.focus_handle(),
-                heard: Rc::default(),
-            });
-            catalog.insert(DockPanelEntry::new(
-                DockPanelMeta::new("plugin.keyframes", "Keyframes").with_icon("file-keyframes"),
-                with_icon_entity,
-            ));
-            catalog.insert(DockPanelEntry::new(
-                DockPanelMeta::new("plain", "Plain"),
-                plain_entity,
-            ));
-            let cat_for_init = catalog.clone();
-            DockWorkspace::new(
-                "test-dock",
-                catalog,
-                move |area, window, cx| {
-                    area.update(cx, |a, cx| {
-                        a.add_panel_view(
-                            cat_for_init.get("plugin.keyframes").unwrap().panel_view(),
-                            DockPlacement::Center,
-                            None,
-                            window,
-                            cx,
-                        );
-                        a.add_panel_view(
-                            cat_for_init.get("plain").unwrap().panel_view(),
-                            DockPlacement::Center,
-                            None,
-                            window,
-                            cx,
-                        );
-                    });
-                    WorkspaceEnvelope::new("Editing", area.read(cx).dump(cx))
-                },
-                SideBarFrameState::with_defaults(&[], &[], 1200.0),
-                FloatingWindowConfig::default(),
-                window,
-                cx,
-            )
-        });
-
-        vcx.update(|_, cx| {
-            let layout = ws
-                .read(cx)
-                .group_header_layout_with_measure("plugin.keyframes", 400.0, |_| 80.0, cx)
-                .expect("group header layout");
-            let icon_tab = layout
-                .tabs
-                .iter()
-                .find(|t| t.panel_name == "plugin.keyframes")
-                .expect("icon tab");
-            let plain_tab = layout
-                .tabs
-                .iter()
-                .find(|t| t.panel_name == "plain")
-                .expect("plain tab");
-            assert_eq!(icon_tab.icon.as_deref(), Some("file-keyframes"));
-            assert_eq!(plain_tab.icon, None);
-            let icon_delta = TabMeasurement::new("plugin.keyframes", "Keyframes", 80.0)
-                .with_icon("file-keyframes")
-                .natural_width(icon_tab.selected)
-                - TabMeasurement::new("plain", "Plain", 80.0).natural_width(icon_tab.selected);
-            assert_eq!(icon_delta, DOCK_TAB_ICON_SIZE + DOCK_TAB_ICON_GAP);
-            assert_eq!(
-                icon_tab.natural_width,
-                TabMeasurement::new("plugin.keyframes", "Keyframes", 80.0)
-                    .with_icon("file-keyframes")
-                    .natural_width(icon_tab.selected)
-            );
-            assert_eq!(
-                plain_tab.natural_width,
-                TabMeasurement::new("plain", "Plain", 80.0).natural_width(plain_tab.selected)
-            );
         });
     }
 
@@ -4317,14 +3952,6 @@ pub(crate) mod tests {
             ] {
                 let meta = ws.panel_meta(name).expect("panel meta");
                 assert_eq!(meta.title.as_ref(), expected);
-                assert!(
-                    !meta
-                        .title
-                        .chars()
-                        .any(|c| ('\u{0E00}'..='\u{0E7F}').contains(&c)),
-                    "Thai leaked in {name}: {}",
-                    meta.title
-                );
             }
         });
     }

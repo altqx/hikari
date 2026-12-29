@@ -30,7 +30,7 @@ use crate::installing::{
     install_dev_folder, install_package_file, pick_dev_folder, pick_plugin_package,
     pick_theme_copy_folder, plugin_installer,
 };
-use crate::manager::PluginManagerController;
+use crate::manager::installer_in;
 use crate::panel::PANEL_PLUGINS;
 use crate::panels::{COMMAND_PANEL_MENU, choose_panel_menu, dock_id};
 use crate::processes::{
@@ -191,12 +191,11 @@ fn host_binary() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(name))
 }
 
-pub(crate) fn manager_for(rt: &PluginRuntimeGlobal) -> PluginManagerController {
+pub(crate) fn installer_for(rt: &PluginRuntimeGlobal) -> Option<Installer> {
     let user_dir = rt.with_state(|st| st.user_dir.clone());
-    PluginManagerController::new(user_dir, PLUGIN_API_VERSION)
+    installer_in(user_dir, PLUGIN_API_VERSION)
 }
 
-/// Registers every plugin in the user folder's `plugins.json` with the runtime.
 pub(crate) fn load_installed_plugins(rt: &PluginRuntimeGlobal, cx: &App) {
     let Some(installer) = plugin_installer(cx) else {
         return;
@@ -206,7 +205,6 @@ pub(crate) fn load_installed_plugins(rt: &PluginRuntimeGlobal, cx: &App) {
     }
 }
 
-/// Registers what `plugins.json` says of one plugin with the runtime. Does nothing if it isn't installed.
 pub(crate) fn load_plugin(rt: &PluginRuntimeGlobal, installer: &Installer, id: &str, cx: &App) {
     let Ok(registry) = installer.registry() else {
         return;
@@ -375,7 +373,6 @@ pub fn report_program_refusal(plugin_id: &str, why: &str, cx: &mut App) {
     );
 }
 
-/// Tells the user, once per reason, that a plugin's process wasn't started.
 fn report_not_started(
     plugin_id: &str,
     title: &str,
@@ -412,7 +409,6 @@ pub fn plugin_name(plugin: &str, cx: &App) -> String {
         .unwrap_or_else(|| plugin.to_owned())
 }
 
-/// Shows what a plugin says, or what happened to it, under its name.
 pub(crate) fn notice(plugin: &str, level: ToastLevel, title: &str, detail: &str, cx: &mut App) {
     let name = plugin_name(plugin, cx);
     let text = if detail.is_empty() {
@@ -487,7 +483,6 @@ fn is_plugin_service(operation: &str) -> bool {
     PLUGIN_SERVICES.contains(&operation)
 }
 
-/// Serves one of [`PLUGIN_SERVICES`]; `None` when the answer comes later.
 fn plugin_service(
     call: &PluginCall,
     service: &str,
@@ -553,7 +548,6 @@ fn post_to_own_page(plugin: &str, panel: &str, data: &Value, cx: &mut App) -> Se
     ServiceReply::value(&json!({ "delivered": delivered }))
 }
 
-/// Serves a call of an interface function whose service takes its `spec` as JSON.
 fn spec_service(
     call: &PluginCall,
     service: &str,
@@ -707,7 +701,6 @@ fn save_own_setting(plugin: &str, id: &str, value_json: &str, cx: &mut App) -> S
     }
 }
 
-/// Serves what a plugin asks of HikariSub. An answer that waits for the user is given later, through `call`.
 pub(crate) fn serve(call: PluginCall, request: ServiceCall, cx: &mut App) {
     let plugin = call.plugin().to_owned();
     let reply = match request {
@@ -722,77 +715,55 @@ pub(crate) fn serve(call: PluginCall, request: ServiceCall, cx: &mut App) {
             } else {
                 log_line(cx, severity, plugin_name(&plugin, cx), text);
             }
-            ServiceReply::done()
+            Some(ServiceReply::done())
         }
         ServiceCall::PanelRender {
             panel_id,
             tree_json,
-        } => match parsed(&tree_json) {
+        } => Some(match parsed(&tree_json) {
             Ok(tree) => render_panel(&plugin, &panel_id, tree, cx),
             Err(error) => ServiceReply::refused(error),
-        },
-        ServiceCall::Subscribe { event } => subscribe(&plugin, &event, cx),
+        }),
+        ServiceCall::Subscribe { event } => Some(subscribe(&plugin, &event, cx)),
         ServiceCall::EditLock => return take_edit_turn(call, cx),
         ServiceCall::EditUnlock => {
             release_edit_turn(&plugin, cx);
-            ServiceReply::done()
+            Some(ServiceReply::done())
         }
         ServiceCall::ApiCall {
             operation,
             params_json,
-        } => match api_call(&call, operation, params_json, cx) {
-            Some(reply) => reply,
-            None => return,
-        },
+        } => api_call(&call, operation, params_json, cx),
         ServiceCall::DialogShow {
             dialog_id,
             spec_json,
-        } => {
-            let shown = spec_service(&call, "dialogs.show", Some(&dialog_id), &spec_json, cx);
-            match shown {
-                Some(reply) => reply,
-                None => return,
-            }
-        }
+        } => spec_service(&call, "dialogs.show", Some(&dialog_id), &spec_json, cx),
         ServiceCall::DialogAsk {
             dialog_id,
             spec_json,
-        } => {
-            let asked = spec_service(&call, "dialogs.ask", Some(&dialog_id), &spec_json, cx);
-            match asked {
-                Some(reply) => reply,
-                None => return,
-            }
-        }
+        } => spec_service(&call, "dialogs.ask", Some(&dialog_id), &spec_json, cx),
         ServiceCall::QuickPick { spec_json } => {
-            match spec_service(&call, "quick_pick.ask", None, &spec_json, cx) {
-                Some(reply) => reply,
-                None => return,
-            }
+            spec_service(&call, "quick_pick.ask", None, &spec_json, cx)
         }
         ServiceCall::InputBox { spec_json } => {
-            match spec_service(&call, "input_box.ask", None, &spec_json, cx) {
-                Some(reply) => reply,
-                None => return,
-            }
+            spec_service(&call, "input_box.ask", None, &spec_json, cx)
         }
         ServiceCall::SettingSet { id, value_json } => {
-            save_own_setting(&plugin, &id, &value_json, cx)
+            Some(save_own_setting(&plugin, &id, &value_json, cx))
         }
         ServiceCall::FilesCall {
             operation,
             params_json,
-        } if operation.starts_with("files.") => match api_call(&call, operation, params_json, cx) {
-            Some(reply) => reply,
-            None => return,
-        },
+        } if operation.starts_with("files.") => api_call(&call, operation, params_json, cx),
         request @ (ServiceCall::NetCall { .. } | ServiceCall::SettingGet { .. }) => {
-            match PluginApiFallback::answer(cx, &call, request) {
-                Some(reply) => reply,
-                None => return,
-            }
+            PluginApiFallback::answer(cx, &call, request)
         }
-        _ => ServiceReply::refused(PluginRpcError::unknown_operation("host service")),
+        _ => Some(ServiceReply::refused(PluginRpcError::unknown_operation(
+            "host service",
+        ))),
+    };
+    let Some(reply) = reply else {
+        return;
     };
     answer_plugin(&call, &reply, cx);
 }

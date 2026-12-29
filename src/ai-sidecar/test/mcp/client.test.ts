@@ -19,7 +19,6 @@ import { Harness as ProviderHarness } from "../providers/harness";
 
 const provider = new ProviderHarness().install();
 
-/** A stdio server as Qt would relay it: the far end of the pipes runs an MCP SDK server in this process. */
 class FakeProcess extends EventEmitter {
     readonly stdout = new PassThrough();
     readonly stderr = new PassThrough();

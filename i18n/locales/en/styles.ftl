@@ -86,8 +86,6 @@ styles-the-style-is-gone = The style no longer exists.
 
 styles-apply-the-changes-to = Apply the changes to “{ $arg1 }”?
 
-styles-the-catalogue-is-shown-now = Viewing catalogue “{ $arg1 }”; changes apply to “{ $arg2 }”.
-
 styles-discard = Discard
 
 styles-apply-the-changes-to-the =
@@ -97,8 +95,6 @@ styles-apply-the-changes-to-the =
     }
 
 styles-no-unused-styles = No unused styles
-
-styles-deleted-1-unused-style = Deleted 1 unused style
 
 styles-deleted-unused-styles =
     { $count ->
@@ -200,17 +196,7 @@ styles-filter-styles = Filter styles
 
 styles-catalogue = Catalogue
 
-styles-hidden-by-the-project-s-145959e1 = { $arg1 }, hidden by the project’s copy
-
-styles-hidden-by-the-project-s-3d969639 = Hidden by the project’s copy
-
-styles-this-project = This project
-
 styles-from-plugins = From plugins
-
-styles-copy-to-project = Copy to project
-
-styles-move-to-project = Move to project
 
 styles-hidden-by-the-project-s-3e498633 = Hidden by the project’s copy. Copy it to the project to use it there.
 
@@ -304,13 +290,7 @@ styles-copy-to-catalogue = Copy to catalogue
 
 styles-copy-to-this-file = Copy to this file
 
-styles-yours = Yours
-
 styles-new-catalogue = New catalogue
-
-styles-copy-to-yours = Copy to yours
-
-styles-move-to-yours = Move to yours
 
 styles-finding-fonts = Finding fonts
 
@@ -356,10 +336,6 @@ styles-scale-x = Scale X
 
 styles-scale-y = Scale Y
 
-styles-border-width = Border width
-
-styles-shadow-distance = Shadow distance
-
 styles-angle-872de9d9 = Angle
 
 styles-spacing-103be71b = Spacing
@@ -367,8 +343,6 @@ styles-spacing-103be71b = Spacing
 styles-border-type = Border type
 
 styles-alignment-bf989589 = Alignment
-
-styles-alignment-4bd75245 = Alignment { $arg1 }
 
 styles-top-left = Top left
 
@@ -405,15 +379,9 @@ styles-text = { $arg1 } ({ $arg2 })
 
 styles-copy-of = Copy of { $arg1 }
 
-styles-the-document-has-no-styles = The document has no styles to edit.
-
-styles-the-catalogue-no-longer-exists = The catalogue “{ $arg1 }” no longer exists.
-
 styles-could-not-save-the-catalogue = Could not save the catalogue “{ $arg1 }”.
 
 styles-could-not-delete-the-catalogue = Could not delete the catalogue “{ $arg1 }”.
-
-styles-the-project-s-copy-hides = Hidden by the project’s copy. Copy it to edit.
 
 styles-style-named-already-exists = Style named “{ $arg1 }” already exists.
 
@@ -426,8 +394,6 @@ styles-styles-used-styles-deleted =
     { $arg2 }
 
 styles-line = Line { $arg1 } · { $arg2 }
-
-styles-styles-aae0192b = Styles
 
 styles-delete-unused-styles = Delete unused styles
 

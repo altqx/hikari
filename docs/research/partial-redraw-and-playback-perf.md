@@ -255,7 +255,7 @@ wgpu_renderer (gpui_renderer_wgpu-0.3.0/src/wgpu_renderer.rs:2426-2437,2266)
      - `instances: Arc<[SubtitleAtlasQuad]>` (matches `ASS_AtlasInstance`: `dst_x/y`, `src_x/y`, `w/h`, `page`, `rgba` straight color; premultiplied in fragment shader using `R8Unorm` coverage × `color.a` with `PremultipliedAlpha` blend state).
    - Add a single instanced pipeline (`subtitle_atlas`) in `wgpu_renderer.rs` and `directx_renderer.rs` using `TextureFormat::R8Unorm` / `DXGI_FORMAT_R8_UNORM` (single 2D texture or 2D array for `n_pages`), uploading only when `atlas_generation` advances.
 2. **`hikari` (`src/seams`, `src/libass`, `src/video`, `src/app`, `src/panel-video`):**
-   - `SubtitleRenderer::render_atlas_into` (`src/seams/src/services.rs:346`) and `LibassRenderer::render_atlas_into` / `with_packed_atlas` (`src/libass/src/renderer.rs:1128-1350`) **already exist**.
+   - `LibassRenderer::with_packed_atlas_view` (`src/libass/src/renderer.rs`) **already exists**; the `SubtitleRenderer` seam has no atlas method yet.
    - Extend `OverlayFrame` (`src/video/src/overlay.rs`) with an `OverlayContent::Atlas(Arc<PackedSubtitleAtlas>)` variant alongside `Pixels(OverlayPixels)` (kept for VSFilterMod and PNG snapshots via `subtitles_image`).
    - In `VideoStageElement::paint` (`src/panel-video/src/stage.rs:471-482`), call `window.paint_subtitle_atlas(...)` when the overlay is an atlas, falling back to `window.paint_video_frame(...)` for RGBA8 overlays (VSFilterMod).
 
@@ -302,7 +302,7 @@ Each PR below has non-overlapping file ownership (except the single `Cargo.toml`
 ### PR 6 — `altqx/gpui` + `hikari`: GPU R8 Subtitle Atlas Pipeline (`ass_frame_pack_atlas`) & Optional `Scene::replay` Fast Path
 - **Scope:**
   - `altqx/gpui` (`scene.rs`, `gpui_renderer_wgpu`, `gpui_renderer_d3d11`): add `PaintSubtitleAtlas` R8 instanced quad pipeline so `ass_frame_pack_atlas` renders directly on the GPU without CPU RGBA8 blending.
-  - `hikari` (`src/video/src/overlay.rs`, `src/app/src/video_source.rs`, `src/panel-video/src/stage.rs`): wire `LibassRenderer::render_atlas_into` / `with_packed_atlas` for live video playback (retaining RGBA8 fallback for VSFilterMod and PNG snapshots).
+  - `hikari` (`src/video/src/overlay.rs`, `src/app/src/video_source.rs`, `src/panel-video/src/stage.rs`): wire `LibassRenderer::with_packed_atlas_view` for live video playback (retaining RGBA8 fallback for VSFilterMod and PNG snapshots).
   - *(Conditional on Quiet Window profiling after PR 2–5)*: add `Scene::replay_region` order-offset fast path in `altqx/gpui` if `BoundsTree::insert` during cached-panel replay exceeds ~0.2 ms/frame.
 - **Expected impact:** Eliminates remaining CPU subtitle blending & RGBA8 bandwidth (~1.5–2.5 ms additional savings on top of PR 5), bringing `blackbox.video.playback.1080p` (heavy subtitles) well under `qt-final` (8.81 ms) and toward the 2× floor (4.41 ms).
 

@@ -1,14 +1,3 @@
-tags-changed-line-s =
-    { $count ->
-        [one] Zmieniono { $count } linijkę
-        [few] Zmieniono { $count } linijki
-       *[other] Zmieniono { $count } linijek
-    }
-
-tags-no-line-changes-9f5a60aa = Brak zmian w linijkach.
-
-tags-remove-tags-d6876eb9 = Usuń tagi…
-
 tags-remove-tags-a50d96fa = Usuń tagi
 
 tags-colour = Kolor

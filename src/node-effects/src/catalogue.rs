@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use hikari_seams::{BlockedNodePlugin, NodePluginDescriptor, NodePluginPort, NodePluginProvider};
 use serde_json::{Map, Value, json};
@@ -68,7 +68,6 @@ pub fn port_types_connect(from: PortType, to: PortType) -> bool {
     from == to || (is_numeric(from) && is_numeric(to))
 }
 
-/// Named typed input or output port on a node.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PortSpec {
     pub name: String,
@@ -84,7 +83,6 @@ impl PortSpec {
     }
 }
 
-/// Typed constant field kind on a node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FieldKind {
     Number,
@@ -116,7 +114,6 @@ pub struct ChoiceOption {
     pub group_key: Option<String>,
 }
 
-/// Schema specification for one constant field on a node.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FieldSpec {
     pub name: String,
@@ -131,7 +128,6 @@ pub struct FieldSpec {
     pub shown_when: Option<FieldCondition>,
 }
 
-/// Complete catalogue specification for one built-in or plugin node type.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NodeSpec {
     pub id: String,
@@ -172,7 +168,6 @@ pub fn plugin_of_node_type(node_type: &str) -> Option<String> {
 #[derive(Default)]
 struct PluginRegistry {
     by_type: BTreeMap<String, Arc<PluginNode>>,
-    interned: BTreeMap<String, Vec<Weak<PluginNode>>>,
     unavailable: BTreeMap<String, String>,
 }
 
@@ -223,40 +218,10 @@ impl Drop for PluginNodesHeld {
 /// Replaces the active plugin node catalogue and unavailable-plugin reasons.
 pub fn set_plugin_nodes(nodes: Vec<PluginNode>, unavailable: BTreeMap<String, String>) {
     let mut reg = plugin_registry().lock().unwrap_or_else(|e| e.into_inner());
-    let mut next = BTreeMap::new();
-    for node in nodes {
-        let id = node.spec.id.clone();
-        let reused = reg
-            .by_type
-            .get(&id)
-            .filter(|existing| existing.as_ref() == &node)
-            .cloned()
-            .or_else(|| {
-                let bucket = reg.interned.entry(id.clone()).or_default();
-                let mut found = None;
-                bucket.retain(|w| {
-                    if let Some(arc) = w.upgrade() {
-                        if found.is_none() && arc.as_ref() == &node {
-                            found = Some(arc);
-                        }
-                        true
-                    } else {
-                        false
-                    }
-                });
-                found
-            });
-        let arc = reused.unwrap_or_else(|| {
-            let created = Arc::new(node);
-            reg.interned
-                .entry(id.clone())
-                .or_default()
-                .push(Arc::downgrade(&created));
-            created
-        });
-        next.insert(id, arc);
-    }
-    reg.by_type = next;
+    reg.by_type = nodes
+        .into_iter()
+        .map(|node| (node.spec.id.clone(), Arc::new(node)))
+        .collect();
     reg.unavailable = unavailable;
 }
 
@@ -332,7 +297,6 @@ fn constant_field_kind(port_type: PortType) -> FieldKind {
     }
 }
 
-/// Returns all currently active plugin nodes.
 pub fn plugin_nodes() -> Vec<PluginNode> {
     let reg = plugin_registry().lock().unwrap_or_else(|e| e.into_inner());
     reg.by_type.values().map(|n| (**n).clone()).collect()
@@ -373,7 +337,6 @@ pub fn plugin_node_problem(node_type: &str) -> Option<String> {
     ))
 }
 
-/// Returns all built-in node specifications in catalogue order.
 pub fn node_catalogue() -> &'static [NodeSpec] {
     static CATALOGUE: OnceLock<Vec<NodeSpec>> = OnceLock::new();
     CATALOGUE.get_or_init(make_catalogue)
@@ -387,12 +350,10 @@ pub fn node_spec(id: &str) -> Option<NodeSpec> {
     plugin_node(id).map(|n| n.spec.clone())
 }
 
-/// Looks up a field specification by name on `spec`.
 pub fn field_spec<'a>(spec: &'a NodeSpec, name: &str) -> Option<&'a FieldSpec> {
     spec.fields.iter().find(|f| f.name == name)
 }
 
-/// Builds the JSON Schema describing a node's constant fields.
 pub fn node_fields_schema(spec: &NodeSpec) -> Value {
     let mut properties = Map::new();
     for f in &spec.fields {

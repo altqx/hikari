@@ -6,9 +6,10 @@ use hikari_seams::{CombineOp, JoinType, ShapeClipper};
 use hikari_shape::Point;
 use hikari_subtitle::{Line, LineId, SharedLine};
 use hikari_visual_tools::{
-    FAMILY_COUNT, Family, Gesture, HikariShapeClipper, Key, LEGACY_FAMILY_COUNT, NamedHandle,
-    Overlay, PointF, PreviewLines, SourceGeometry, families, family_info, family_of_hotkey, keys,
-    make_visual_tool, named_handle_at, source_aspect_ratio, vector_clip_option_of_hotkey,
+    EdgeRect, FAMILY_COUNT, Family, Gesture, HikariShapeClipper, IntRect, Key, NamedHandle,
+    Overlay, PointF, PreviewLines, SourceGeometry, VideoView, ZoomModel, families,
+    family_of_hotkey, keys, make_visual_tool, named_handle_at, source_aspect_ratio,
+    wheel_zoom_percent,
 };
 
 const SCRIPT: &str = concat!(
@@ -52,27 +53,13 @@ fn hikari_shape_clipper_implements_seams_contract() {
     assert_eq!(united.len(), 1);
     let expanded = clipper.offset(&a, 2.0, JoinType::Miter, 4.0);
     assert_eq!(expanded.len(), 1);
-    assert_eq!(
-        vector_clip_option_of_hotkey("VIDEO_VECTOR_CLIP_BEZIER").as_deref(),
-        Some("mode2")
-    );
-    assert_eq!(
-        vector_clip_option_of_hotkey("VIDEO_VECTOR_CLIP_INVERT").as_deref(),
-        Some("invert")
-    );
 }
 
 #[test]
-fn visual_families_are_legacys_eleven_rail_items() {
-    for i in 0..LEGACY_FAMILY_COUNT {
-        assert_eq!(families()[i].family as usize, i);
+fn visual_families_are_indexed_by_their_discriminant() {
+    for (i, info) in families().iter().enumerate() {
+        assert_eq!(info.family as usize, i);
     }
-    assert_eq!(
-        family_info(Family::Crosshair).history,
-        "Visual positioning tool"
-    );
-    assert_eq!(family_info(Family::Hydra).history, "Visual Hydra tool");
-    assert!(make_visual_tool(Family::Crosshair).is_some());
 }
 
 #[test]
@@ -337,4 +324,86 @@ fn source_aspect_guards_non_positive_sar_and_dimensions() {
     });
     assert_eq!(zero_dim.width, 0);
     assert_eq!(zero_dim.height, 0);
+}
+
+fn legacy_view(client_width: i32, client_height: i32) -> VideoView {
+    let mut view = VideoView::default();
+    view.set_zoom_model(ZoomModel::Legacy);
+    view.set_client(client_width, client_height, 40);
+    view.open(SourceGeometry::new(1280, 720, 0, 1));
+    view
+}
+
+fn content_zoom_view_at_double_density() -> VideoView {
+    let mut view = VideoView::default();
+    view.set_zoom_model(ZoomModel::Aegisub35);
+    view.set_device_pixel_ratio(2.0);
+    view.set_client(1280, 720, 0);
+    view.open(SourceGeometry::new(1280, 720, 1, 1));
+    view
+}
+
+#[test]
+fn video_zoom_wheel_steps_are_tenths_between_one_and_ten() {
+    assert!((wheel_zoom_percent(1.0, 1) - 1.1).abs() < 1e-6);
+    assert_eq!(wheel_zoom_percent(1.0, -1), 1.0);
+    assert_eq!(wheel_zoom_percent(9.95, 3), 10.0);
+    assert_eq!(wheel_zoom_percent(1.0, 15), 2.5);
+    assert_eq!(
+        wheel_zoom_percent(wheel_zoom_percent(1.0, 1), 1),
+        1.0 + 0.1 + 0.1
+    );
+}
+
+#[test]
+fn video_zoom_wheel_at_a_point_matches_legacy() {
+    let mut v = legacy_view(640, 400);
+    v.zoom_at(wheel_zoom_percent(v.zoom_percent(), 15), 200, 120);
+    assert_eq!(v.source_rect(), IntRect::new(144, 96, 656, 384));
+    assert_eq!(v.zoom_rect(), EdgeRect::new(72.0, 48.0, 328.0, 192.0));
+    assert_eq!(v.zoom_percent(), 2.5);
+    assert!(!v.zoom_mode());
+}
+
+#[test]
+fn video_zoom_reset_gives_whole_frame_at_every_size() {
+    for width in (40..=700).step_by(11) {
+        let mut v = legacy_view(width, 1000);
+        v.zoom_at(2.0, width / 2, 10);
+        v.reset_zoom();
+        assert_eq!(v.source_rect(), IntRect::new(0, 0, 1280, 720));
+    }
+}
+
+#[test]
+fn video_zoom_drags_wheel_and_display_scale() {
+    let mut v = legacy_view(640, 400);
+    v.toggle_zoom(0);
+    v.zoom_press(320, 180);
+    v.zoom_drag(200, 120);
+    v.toggle_zoom(0);
+    assert_eq!(v.source_rect(), IntRect::new(80, 60, 720, 420));
+
+    let mut w = legacy_view(640, 400);
+    w.toggle_zoom(0);
+    w.zoom_wheel(2);
+    assert_eq!(w.zoom_rect().x, 150.0);
+
+    let ds = content_zoom_view_at_double_density();
+    assert!((ds.display_scale() - 0.5).abs() < 1e-9);
+}
+
+#[test]
+fn video_zoom_levels() {
+    let mut v = content_zoom_view_at_double_density();
+    v.zoom_to_percent(100.0);
+    assert_eq!(v.readout_percent(), 100);
+    v.zoom_to_device_pixels();
+    assert!((v.content_zoom() - 1.0).abs() < 1e-6);
+    v.zoom_step(1);
+    assert!((v.content_zoom() - 1.125).abs() < 1e-6);
+
+    let mut leg = legacy_view(640, 400);
+    leg.zoom_to_percent(200.0);
+    assert_eq!(leg.readout_percent(), 200);
 }

@@ -22,7 +22,6 @@ use crate::test_host::{News, TestHost};
 use crate::{HostError, PluginInstance, PluginPermissions, SharedEngine};
 
 const API_VERSION: i64 = 1;
-/// More than this after one step is a plugin that keeps waking itself.
 const MOST_NEWS_A_STEP: usize = 1_000;
 const STEP_KINDS: &str = "run, event, call, answer, complete, hover, export, import, setting, \
                           select, grant and expectDocument";
@@ -103,7 +102,6 @@ impl HarnessArgs {
     }
 }
 
-/// One thing a plugin is asked to do.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Job {
     Command {
@@ -149,14 +147,13 @@ impl WasmPlugin {
     fn started(&mut self) -> Result<PluginInstance, HostError> {
         let permissions = PluginPermissions {
             background: self.manifest.permissions.background.is_some(),
-            ..PluginPermissions::default()
         };
         let mut instance = self.engine.instantiate(
             &self.component,
             MAX_PLUGIN_MEMORY_BYTES,
             self.catalog.clone(),
             permissions,
-            Box::new(ServiceCallbacks(Arc::clone(&self.host))),
+            ServiceCallbacks(Box::new(Arc::clone(&self.host))),
         )?;
         let settings = locked(&self.host).settings_json();
         let (id, version) = (&self.manifest.id, &self.manifest.version);
@@ -375,7 +372,6 @@ fn parse_script_steps(script_name: &str, script_raw: &str) -> Result<Vec<ParsedS
     Ok(steps)
 }
 
-/// Why a step failed: with an error the script may expect, or for good.
 enum Trouble {
     Refused { code: String, message: String },
     Failed(String),
@@ -442,7 +438,6 @@ impl Run<'_> {
             .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&answer).into_owned())))
     }
 
-    /// Lets the plugin handle everything it heard about, and everything that brings about.
     fn settle(&mut self) -> Result<(), String> {
         for _ in 0..MOST_NEWS_A_STEP {
             let news = self.host().next_news();
@@ -602,7 +597,6 @@ fn same_text(what: &str, fixture: &str, got: &[u8], want: &[u8]) -> Result<(), S
     }
 }
 
-/// Whether the step came to what its `expect` or `error` says.
 fn judge(step: &ParsedStep, done: Result<Value, Trouble>) -> Result<(), String> {
     let error = step.obj.get("error");
     match done {
@@ -722,7 +716,6 @@ fn read_manifest(folder: &Path) -> Result<Manifest, String> {
         .map_err(|e| cannot(format!("{MANIFEST_NAME} at {}: {}", e.at, e.detail)))
 }
 
-/// Runs the script; `Ok` holds whether every step passed, `Err` why it couldn't run.
 fn test_plugin(args: &HarnessArgs, out: &mut dyn Write) -> Result<bool, String> {
     if let Some(problem) = &args.problem {
         return Err(problem.clone());
@@ -802,7 +795,6 @@ pub fn run_plugin_tests(args: &HarnessArgs, out: &mut dyn Write) -> u8 {
 mod tests {
     use super::*;
 
-    /// Stands in for a built plugin, but asks the real host for everything.
     struct FakePlugin(Arc<Mutex<TestHost>>);
 
     impl FakePlugin {

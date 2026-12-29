@@ -83,21 +83,6 @@ pub struct MediaAssociations {
     pub timecodes: Option<MediaReference>,
 }
 
-impl MediaAssociations {
-    pub fn offers_anything(&self) -> bool {
-        self.video.as_ref().is_some_and(|r| r.resolved.is_some())
-            || self.audio.as_ref().is_some_and(|r| r.resolved.is_some())
-            || self
-                .keyframes
-                .as_ref()
-                .is_some_and(|r| r.resolved.is_some())
-            || self
-                .timecodes
-                .as_ref()
-                .is_some_and(|r| r.resolved.is_some())
-    }
-}
-
 /// Saved view fields persisted in `[Aegisub Project Garbage]` / `[Script Info]`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SavedView {
@@ -271,37 +256,31 @@ impl AssociationOffer {
     }
 }
 
+fn resolved(reference: &Option<MediaReference>) -> &str {
+    let resolved = reference.as_ref().and_then(|r| r.resolved.as_deref());
+    resolved.unwrap_or("")
+}
+
+fn missing_path(reference: &Option<MediaReference>) -> Option<&str> {
+    let missing = reference.as_ref().filter(|r| r.resolved.is_none())?;
+    (!missing.authored.starts_with("dummy")).then_some(missing.authored.as_str())
+}
+
 pub fn association_offer(
     associations: &MediaAssociations,
     directory_video: &str,
     tab: &TabMediaPaths,
 ) -> AssociationOffer {
     let mut offer = AssociationOffer::default();
-    let video = associations
-        .video
-        .as_ref()
-        .and_then(|r| r.resolved.as_deref())
-        .unwrap_or("");
-    let mut audio = associations
-        .audio
-        .as_ref()
-        .and_then(|r| r.resolved.as_deref())
-        .unwrap_or("");
+    let video = resolved(&associations.video);
+    let mut audio = resolved(&associations.audio);
     if let Some(a) = &associations.audio
         && a.authored.starts_with("dummy")
     {
         audio = &a.authored;
     }
-    let keyframes = associations
-        .keyframes
-        .as_ref()
-        .and_then(|r| r.resolved.as_deref())
-        .unwrap_or("");
-    let timecodes = associations
-        .timecodes
-        .as_ref()
-        .and_then(|r| r.resolved.as_deref())
-        .unwrap_or("");
+    let keyframes = resolved(&associations.keyframes);
+    let timecodes = resolved(&associations.timecodes);
 
     offer.audio_is_video = !audio.is_empty() && audio == video;
     if !video.is_empty() && tab.video != video {
@@ -317,38 +296,23 @@ pub fn association_offer(
         offer.timecodes = timecodes.to_owned();
     }
 
-    let is_missing = |r: &Option<MediaReference>| -> bool {
-        r.as_ref()
-            .is_some_and(|m| m.resolved.is_none() && !m.authored.starts_with("dummy"))
-    };
-    if is_missing(&associations.video) && tab.video.is_empty() {
-        offer.missing.push(MissingMedia {
-            kind: MediaKind::Video,
-            path: associations.video.as_ref().unwrap().authored.clone(),
-        });
-    }
-    if is_missing(&associations.audio)
-        && tab.audio.is_empty()
-        && !(is_missing(&associations.video)
-            && associations.audio.as_ref().unwrap().authored
-                == associations.video.as_ref().unwrap().authored)
-    {
-        offer.missing.push(MissingMedia {
-            kind: MediaKind::Audio,
-            path: associations.audio.as_ref().unwrap().authored.clone(),
-        });
-    }
-    if is_missing(&associations.keyframes) && tab.keyframes.is_empty() {
-        offer.missing.push(MissingMedia {
-            kind: MediaKind::Keyframes,
-            path: associations.keyframes.as_ref().unwrap().authored.clone(),
-        });
-    }
-    if is_missing(&associations.timecodes) && tab.timecodes.is_empty() {
-        offer.missing.push(MissingMedia {
-            kind: MediaKind::Timecodes,
-            path: associations.timecodes.as_ref().unwrap().authored.clone(),
-        });
+    let missing_video = missing_path(&associations.video);
+    let missing_audio =
+        missing_path(&associations.audio).filter(|&path| Some(path) != missing_video);
+    let missing_keyframes = missing_path(&associations.keyframes);
+    let missing_timecodes = missing_path(&associations.timecodes);
+    for (kind, missing, open) in [
+        (MediaKind::Video, missing_video, &tab.video),
+        (MediaKind::Audio, missing_audio, &tab.audio),
+        (MediaKind::Keyframes, missing_keyframes, &tab.keyframes),
+        (MediaKind::Timecodes, missing_timecodes, &tab.timecodes),
+    ] {
+        if let Some(path) = missing
+            && open.is_empty()
+        {
+            let path = path.to_owned();
+            offer.missing.push(MissingMedia { kind, path });
+        }
     }
 
     if !directory_video.is_empty() {

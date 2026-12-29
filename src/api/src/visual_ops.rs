@@ -655,27 +655,16 @@ pub(crate) fn op_visual_measure_text_bbox(
             let mut styles = PerspectiveStyleCache::default();
             perspective::read_line(&reader, &candidate_line, &mut styles)
         });
-        if let Some(state) = measured {
-            let lh = state.box_rect.layout_height();
-            let h = state.box_rect.height();
-            if h > 0.0 && lh > 0.0 {
-                let ratio = (lh / h).clamp(0.5, 1.0);
-                Some(round_decimals(
-                    f64::from(b.y) + f64::from(b.height) * ratio,
-                    2,
-                ))
-            } else {
-                Some(round_decimals(
-                    f64::from(b.y) + f64::from(b.height) * 0.8,
-                    2,
-                ))
-            }
-        } else {
-            Some(round_decimals(
-                f64::from(b.y) + f64::from(b.height) * 0.8,
-                2,
-            ))
-        }
+        let ratio = measured
+            .map(|state| (state.box_rect.layout_height(), state.box_rect.height()))
+            .filter(|&(layout_height, height)| layout_height > 0.0 && height > 0.0)
+            .map_or(0.8, |(layout_height, height)| {
+                (layout_height / height).clamp(0.5, 1.0)
+            });
+        Some(round_decimals(
+            f64::from(b.y) + f64::from(b.height) * ratio,
+            2,
+        ))
     } else {
         None
     };
@@ -821,10 +810,7 @@ pub(crate) fn op_visual_solve_perspective(
     let mode = match params.get("originMode").and_then(Value::as_str) {
         Some("keep") => OrgMode::Keep,
         Some("nofax") => OrgMode::NoFax,
-        Some("center") | None => OrgMode::Center,
-        Some(_) => {
-            return Err(bad_param("/originMode", "expected center, nofax, or keep"));
-        }
+        _ => OrgMode::Center,
     };
 
     let active_doc = if params.get("document").is_some() || params.get("lineId").is_some() {
@@ -908,17 +894,11 @@ pub(crate) fn op_visual_solve_perspective(
         };
 
     if let Some(an) = params.get("alignment").and_then(Value::as_i64) {
-        if !(1..=9).contains(&an) {
-            return Err(bad_param("/alignment", "alignment must be between 1 and 9"));
-        }
         from.an = an as i32;
     }
     if let Some(org) = params.get("origin") {
-        let ox = org.get("x").and_then(Value::as_f64).unwrap_or(f64::NAN);
-        let oy = org.get("y").and_then(Value::as_f64).unwrap_or(f64::NAN);
-        if !ox.is_finite() || !oy.is_finite() {
-            return Err(bad_param("/origin", "origin coordinates must be finite"));
-        }
+        let ox = org.get("x").and_then(Value::as_f64).unwrap_or(0.0);
+        let oy = org.get("y").and_then(Value::as_f64).unwrap_or(0.0);
         from.org = PointF::new(ox as f32, oy as f32);
     } else if mode == OrgMode::Keep && params.get("lineId").is_none() {
         from.org = perspective::centre(&quad);
@@ -1765,9 +1745,6 @@ pub(crate) fn op_motion_apply_tracking(
                 line_ids.push(id);
             }
         }
-        if line_ids.is_empty() {
-            return Err(bad_param("/lineIds", "give at least one Line id"));
-        }
         (current_rev, doc.clone(), line_ids)
     };
 
@@ -1795,9 +1772,6 @@ pub(crate) fn op_motion_apply_tracking(
                     }
                     hikari_motion_data::MotionProblem::Length => {
                         "The motion track frame count does not match the target Lines' frame span."
-                    }
-                    hikari_motion_data::MotionProblem::NotTracked => {
-                        "Target Lines cannot be tracked."
                     }
                 };
                 return fail_with(
@@ -2609,45 +2583,32 @@ pub(crate) fn op_node_trace_image(
         .and_then(Value::as_str)
         .unwrap_or("luma");
     let channel = match channel_str {
-        "luma" => ImageTraceChannel::Luma,
         "alpha" => ImageTraceChannel::Alpha,
         "red" => ImageTraceChannel::Red,
         "green" => ImageTraceChannel::Green,
         "blue" => ImageTraceChannel::Blue,
-        _ => {
-            return Err(bad_param(
-                "/channel",
-                "expected one of luma, alpha, red, green, blue",
-            ));
-        }
+        _ => ImageTraceChannel::Luma,
     };
     let mode_str = params
         .get("mode")
         .and_then(Value::as_str)
         .unwrap_or("threshold");
     let mode = match mode_str {
-        "threshold" => {
-            let thr = params
-                .get("threshold")
-                .and_then(Value::as_f64)
-                .unwrap_or(0.5);
-            if !thr.is_finite() || !(0.0..=1.0).contains(&thr) {
-                return Err(bad_param("/threshold", "threshold must be in [0, 1]"));
-            }
-            ImageTraceMode::Threshold(thr)
-        }
         "levels" => {
             let levels = params.get("levels").and_then(Value::as_u64).unwrap_or(4) as usize;
-            if !(2..=16).contains(&levels) {
-                return Err(bad_param("/levels", "levels must be between 2 and 16"));
-            }
             let banded = params
                 .get("banded")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
             ImageTraceMode::Levels { levels, banded }
         }
-        _ => return Err(bad_param("/mode", "expected threshold or levels")),
+        _ => {
+            let thr = params
+                .get("threshold")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.5);
+            ImageTraceMode::Threshold(thr)
+        }
     };
 
     let scale_percent = params.get("scale").and_then(Value::as_f64).unwrap_or(100.0);
@@ -2668,24 +2629,6 @@ pub(crate) fn op_node_trace_image(
         .get("drawingScale")
         .and_then(Value::as_i64)
         .unwrap_or(1) as i32;
-    if !scale_percent.is_finite() || !(1.0..=1000.0).contains(&scale_percent) {
-        return Err(bad_param("/scale", "scale must be between 1 and 1000"));
-    }
-    if !cell.is_finite() || !(0.5..=64.0).contains(&cell) {
-        return Err(bad_param("/cell", "cell must be between 0.5 and 64"));
-    }
-    if !tolerance.is_finite() || !(0.0..=32.0).contains(&tolerance) {
-        return Err(bad_param(
-            "/tolerance",
-            "tolerance must be between 0 and 32",
-        ));
-    }
-    if !(1..=4).contains(&drawing_scale) {
-        return Err(bad_param(
-            "/drawingScale",
-            "drawingScale must be between 1 and 4",
-        ));
-    }
 
     let config = ImageTraceConfig {
         channel,
@@ -2719,9 +2662,6 @@ pub(crate) fn op_node_trace_image(
         .get("outputMode")
         .and_then(Value::as_str)
         .unwrap_or("drawing");
-    if !matches!(output_mode, "drawing" | "graph") {
-        return Err(bad_param("/outputMode", "expected drawing or graph"));
-    }
     let dry_run = params
         .get("dryRun")
         .and_then(Value::as_bool)
@@ -2730,12 +2670,6 @@ pub(crate) fn op_node_trace_image(
     let (pos_x, pos_y) = if let Some(pos) = params.get("position") {
         let x = pos.get("x").and_then(Value::as_f64).unwrap_or(0.0);
         let y = pos.get("y").and_then(Value::as_f64).unwrap_or(0.0);
-        if !x.is_finite() || !y.is_finite() {
-            return Err(bad_param(
-                "/position",
-                "position coordinates must be finite",
-            ));
-        }
         (x, y)
     } else {
         (0.0, 0.0)

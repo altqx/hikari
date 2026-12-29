@@ -1,9 +1,3 @@
-tags-changed-line-s = 已變更 { $count } 列
-
-tags-no-line-changes-9f5a60aa = 沒有變更任何字幕列。
-
-tags-remove-tags-d6876eb9 = 移除標籤…
-
 tags-remove-tags-a50d96fa = 移除標籤
 
 tags-colour = 色彩

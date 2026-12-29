@@ -92,7 +92,6 @@ pub(super) const AUTO_COMMIT: &str = "autoCommit";
 pub(super) const NEXT_COMMIT: &str = "nextCommit";
 pub(super) const GOTO: &str = "goto";
 const MARK_PLAYS: [&str; 2] = ["beforeMark", "afterMark"];
-/// The buttons a user can add to the row, in the order they stand in.
 pub(super) const EXTRAS: [&str; 10] = [
     "beforeMark",
     "afterMark",
@@ -120,7 +119,6 @@ fn spaced(widths: &[f32]) -> f32 {
     widths.iter().sum::<f32>() + widths.len().saturating_sub(1) as f32 * SPACING
 }
 
-/// What the row holds before anything folds away.
 #[derive(Clone, Copy)]
 struct RowContent<'a> {
     play_around: bool,
@@ -203,7 +201,6 @@ impl RowContent<'_> {
     }
 }
 
-/// Which parts of the row moved into the "More options" menu.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct RowFold {
     pub(super) kept: Vec<&'static str>,
@@ -276,48 +273,6 @@ pub(super) struct ButtonRowSnapshot {
 }
 
 impl ButtonRowSnapshot {
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn matches(
-        &self,
-        panel_controls: &[String],
-        play_around: &str,
-        auto_commit: bool,
-        next_line_on_commit: bool,
-        karaoke_mode: bool,
-        karaoke_split_mode: bool,
-        tap_on: bool,
-        spectrum_mode: bool,
-        auto_scroll: bool,
-        sync_video: bool,
-        speech_spectrum: bool,
-        samples_percent: i32,
-        effective_volume: i32,
-        speed_percent: i32,
-        output_device: &OutputDeviceLabel,
-        open_menu: Option<AudioMenu>,
-        locale_gen: u64,
-        keymap_gen: u64,
-    ) -> bool {
-        self.auto_commit == auto_commit
-            && self.next_line_on_commit == next_line_on_commit
-            && self.karaoke_mode == karaoke_mode
-            && self.karaoke_split_mode == karaoke_split_mode
-            && self.tap_on == tap_on
-            && self.spectrum_mode == spectrum_mode
-            && self.auto_scroll == auto_scroll
-            && self.sync_video == sync_video
-            && self.speech_spectrum == speech_spectrum
-            && self.samples_percent == samples_percent
-            && self.effective_volume == effective_volume
-            && self.speed_percent == speed_percent
-            && self.open_menu == open_menu
-            && self.locale_gen == locale_gen
-            && self.keymap_gen == keymap_gen
-            && self.play_around == play_around
-            && self.output_device == *output_device
-            && self.panel_controls == panel_controls
-    }
-
     fn shows_panel_control(&self, id: &str) -> bool {
         self.panel_controls.iter().any(|c| c == id)
     }

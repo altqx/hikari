@@ -25,7 +25,6 @@ pub(super) fn register(reg: &mut CommandRegistry) {
     }
 }
 
-/// The start of the frame shown, or 0 without a video.
 fn video_time_ms(cx: &App) -> i32 {
     live_video(cx)
         .and_then(|live| live.timing_snapshot())

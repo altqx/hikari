@@ -24,7 +24,6 @@ fn tabular_figures() -> FontFeatures {
     FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)]))
 }
 
-/// Renders the anchored account popover menu for signing-in or signed-in states (zero AI items).
 pub fn render_account_popover(
     controller: Entity<AccountController>,
     anchor: Bounds<Pixels>,

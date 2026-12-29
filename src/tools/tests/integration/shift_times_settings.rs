@@ -2,7 +2,7 @@ use hikari_settings::{
     ClashAction, ClashChoice, Defaults, FileStorage, MemoryStorage, SettingValue, Settings,
     SettingsStorage, Tier, find_setting, ids,
 };
-use hikari_tools::{ShiftTimesSettings, ShiftTimesState, ShiftTool, shift_profile_text};
+use hikari_tools::{ShiftTimesState, ShiftTool};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -91,21 +91,14 @@ fn shift_times_keeps_bits_legacy_does_not_know() {
 
 #[test]
 fn shift_profiles_become_presets_once() {
-    let start_only = ShiftTimesSettings {
-        time_ms: 1500,
-        which_times: 1,
-        ..ShiftTimesSettings::default()
-    };
     let mut store = settings_on(MemoryStorage::default());
-    let profile = shift_profile_text("Start only", &start_only);
-    let signs = ShiftTimesSettings {
-        styles: b"Default,Top Sign".to_vec(),
-        correct_end_times: 2,
-        ..start_only.clone()
-    };
-    let signs_profile = shift_profile_text("日本:字幕", &signs);
+    let profile = "Start only: Time: 1500 Forward: 1 Frames: 0 MoveTagTimes: 0 MoveToStartTimes: 0 MoveToVideoTime: 0 MoveToVideoTime: 0 WhichLines: 0 StylesText:  WhichTimes: 1 EndTimeCorrection: 0";
+    let signs_profile = "日本:字幕: Time: 1500 Forward: 1 Frames: 0 MoveTagTimes: 0 MoveToStartTimes: 0 MoveToVideoTime: 0 MoveToVideoTime: 0 WhichLines: 0 StylesText: Default,Top Sign WhichTimes: 1 EndTimeCorrection: 2";
     store
-        .set(ids::SHIFT_TIMES_PROFILES, vec![profile, signs_profile])
+        .set(
+            ids::SHIFT_TIMES_PROFILES,
+            vec![profile.to_owned(), signs_profile.to_owned()],
+        )
         .unwrap();
     store.set(ids::SHIFT_TIMES_WHICH_LINES, 2_i64).unwrap();
 
@@ -113,7 +106,7 @@ fn shift_profiles_become_presets_once() {
     assert!(state.converted_profiles());
     assert_eq!(state.pp_which_lines(), 2);
     assert!(state.apply_preset(ShiftTool::Shift, "日本:字幕", None));
-    assert_eq!(state.settings().styles, signs.styles);
+    assert_eq!(state.settings().styles, b"Default,Top Sign");
     assert_eq!(state.settings().which_times, 1);
     assert_eq!(state.settings().correct_end_times, 2);
     assert!(state.apply_preset(ShiftTool::Shift, "Start only", None));

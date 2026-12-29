@@ -61,8 +61,6 @@ fn load_with_env(
             ScriptHostEvent::Task(t) => r.tasks.push(t),
             ScriptHostEvent::Progress(p) => r.progress.push(p),
             ScriptHostEvent::DialogWithdrawn => r.withdrawn += 1,
-            ScriptHostEvent::ServicesWithdrawn => r.services_withdrawn += 1,
-            ScriptHostEvent::CheckFinished => r.checks_finished += 1,
             ScriptHostEvent::Unavailable(reason) => r.unavailable = Some(reason),
             ScriptHostEvent::Finished { outcome, message } => {
                 r.outcome = Some(outcome);
@@ -873,7 +871,7 @@ fn capture_probe_corpus_runs_in_this_host() {
         h.host.last_error()
     );
     assert!(h.run_snapshot_timeout(
-        "Capture 10 corpus",
+        "Capture corpus",
         &MacroSnapshot::default(),
         false,
         Duration::from_secs(60)

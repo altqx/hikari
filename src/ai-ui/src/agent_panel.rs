@@ -13,9 +13,7 @@ use gpui::{
     relative, rems, size,
 };
 use gpui_component::input::{Enter as InputEnter, InputEvent, InputState, TextareaState};
-use hikari_ai::agent_controller::{
-    AgentController, AgentPickerText, AttachedDoc, OpenThreadView, ThreadListItem,
-};
+use hikari_ai::agent_controller::{AgentController, AgentPickerText, AttachedDoc};
 use hikari_ai::mentions::ContextAttachment;
 use hikari_ai::model_picker::ModelPickerItem;
 use hikari_ai::providers::ReasoningEffort;
@@ -33,7 +31,6 @@ use hikari_shell::{
     program_direction,
 };
 use hikari_theme::{TypeRole, UiFontStyled};
-use serde_json::Value;
 
 use crate::direction::flow_row;
 use crate::model_picker::{ModelPickerEvent, ModelPickerView, model_picker_texts};
@@ -81,32 +78,22 @@ pub use rewind::{
 };
 pub use streaming_tail::StreamingTailView;
 pub use swarm::{
-    BibleFilter, HonyaBibleDrawerState, HonyaLockCb, OutcomeStage, OutcomeWorkGroup, QaFilter,
-    SwarmBoardView, SwarmOverviewView, SwarmQaTimelineState, SwarmTab, classify_outcome_stage,
-    format_scope_badge, format_timestamp_ms, group_workers_by_outcome, parse_swarm_model_value,
+    BibleFilter, HonyaBibleDrawerState, OutcomeStage, OutcomeWorkGroup, QaFilter, SwarmBoardView,
+    SwarmOverviewView, SwarmQaTimelineState, SwarmTab, classify_outcome_stage, format_scope_badge,
+    format_timestamp_ms, group_workers_by_outcome, parse_swarm_model_value,
     swarm_run_state_label_id, worker_state_label_id,
 };
 pub use threads::{ThreadRailView, ThreadScope, ThreadStatusFilter};
 pub use timeline::{TimelineRow, TimelineView, build_timeline_rows, is_groupable_read_tool};
-pub use visual_review::{
-    BurnedClipSpec, FrameSource, VISUAL_CACHE_MAX_BYTES, VISUAL_CACHE_MAX_ENTRIES,
-    VISUAL_MAX_DIMENSION_PX, VISUAL_MAX_ENCODED_BASE64_BYTES, VisualCompareMode, VisualCompareSpec,
-    VisualCompareState, VisualReviewCache, parse_burned_clip_item, parse_confined_clip_id,
-    parse_visual_compare_item, validate_png_header,
-};
+pub use visual_review::{BurnedClipSpec, parse_burned_clip_item, parse_confined_clip_id};
 
 use popups::PopupAnchors;
 
 pub const PANEL_AGENT: &str = "Agent";
-pub const CMD_SHOW_AI_AGENT: &str = "GLOBAL_SHOW_AI_AGENT";
 
 pub const AGENT_HEADER_HEIGHT_PX: f32 = 30.0;
-pub const AGENT_SEND_HEIGHT_PX: f32 = 24.0;
-pub const AGENT_CHIP_HEIGHT_PX: f32 = 22.0;
-pub const AGENT_CHIP_RADIUS_PX: f32 = 4.0;
 pub const AGENT_COMPOSER_RADIUS_PX: f32 = 6.0;
 pub const AGENT_COMPOSER_MAX_LINES: usize = 6;
-pub const AGENT_COMPOSER_LINE_HEIGHT_PX: f32 = 18.0;
 pub const AGENT_TIMELINE_MIN_HEIGHT_PX: f32 = 80.0;
 pub const AGENT_CHIP_FOLD_THRESHOLD: usize = 3;
 pub const COMPACT_MAX_WIDTH_PX: f32 = 480.0;
@@ -148,38 +135,6 @@ fn streaming_tail_height(panel_height: f32) -> f32 {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct ComposerMetrics {
-    pub field_height: f32,
-    pub max_field_height: f32,
-    pub implicit_height: f32,
-    pub scrolls: bool,
-    pub timeline_height: f32,
-}
-
-pub fn compute_composer_metrics(
-    text: &str,
-    panel_height: f32,
-    chrome_height: f32,
-) -> ComposerMetrics {
-    let line_count = text.split('\n').count().max(1);
-    let implicit_height = (line_count as f32) * AGENT_COMPOSER_LINE_HEIGHT_PX + 8.0;
-    let six_lines = (AGENT_COMPOSER_MAX_LINES as f32) * AGENT_COMPOSER_LINE_HEIGHT_PX + 8.0;
-    let available_for_field = (panel_height - chrome_height - AGENT_TIMELINE_MIN_HEIGHT_PX)
-        .max(AGENT_COMPOSER_LINE_HEIGHT_PX + 8.0);
-    let max_field_height = six_lines.min(available_for_field);
-    let field_height = implicit_height.min(max_field_height);
-    let timeline_height =
-        (panel_height - chrome_height - field_height).max(AGENT_TIMELINE_MIN_HEIGHT_PX);
-    ComposerMetrics {
-        field_height,
-        max_field_height,
-        implicit_height,
-        scrolls: implicit_height > field_height,
-        timeline_height,
-    }
-}
-
 pub fn visible_file_chips(attached: &[AttachedDoc]) -> (&[AttachedDoc], usize) {
     if attached.len() > AGENT_CHIP_FOLD_THRESHOLD {
         (&attached[..2], attached.len() - 2)
@@ -216,10 +171,6 @@ pub fn compute_popup_rect_above(
         origin: Point::new(x, y),
         size: Size::new(clamped_w, clamped_h),
     }
-}
-
-pub fn quiet_title_point_size(body_pt: f32) -> f32 {
-    (body_pt * 12.0 / 13.0).max(8.0)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -291,7 +242,6 @@ impl PanelRegistration for AgentPanelRegistration {
         desc.closable = true;
         desc.floatable = true;
         desc.allowed_in_sidebar = true;
-        desc.toggle_command = Some(Cow::Borrowed(CMD_SHOW_AI_AGENT));
         desc
     }
 
@@ -323,8 +273,6 @@ impl PanelRegistration for AgentPanelRegistration {
     }
 }
 
-type ClockFn = Arc<dyn Fn() -> u64 + Send + Sync>;
-
 pub struct AgentPanelView {
     focus_handle: FocusHandle,
     controller: AgentController,
@@ -346,7 +294,6 @@ pub struct AgentPanelView {
     observed_tier: Rc<Cell<PanelLayoutTier>>,
     last_panel_width: Rc<Cell<f32>>,
     last_panel_height: Rc<Cell<f32>>,
-    forced_studio: bool,
     compact_drawer_open: bool,
     side_rail_open: bool,
     inspector_open: bool,
@@ -364,7 +311,6 @@ pub struct AgentPanelView {
     restore_checkpoint_cb: Option<RestoreCheckpointCb>,
     rewind_bar: Option<rewind::RewindBarState>,
     double_escape: DoubleEscapeTracker,
-    clock: ClockFn,
     anchors: Rc<PopupAnchors>,
     _controller_events: Task<()>,
     _i18n_sub: Option<Subscription>,
@@ -448,15 +394,13 @@ impl AgentPanelView {
                 cx,
             )
         });
-        let timeline = cx.new(|cx| {
+        let timeline = cx.new(|_| {
             TimelineView::new(
                 weak_self.clone(),
                 focus_handle.clone(),
                 controller.clone(),
                 Rc::clone(&anchors),
                 None,
-                window,
-                cx,
             )
         });
         let streaming_tail = cx.new(|_| StreamingTailView::new());
@@ -532,7 +476,6 @@ impl AgentPanelView {
             observed_tier: Rc::new(Cell::new(PanelLayoutTier::Compact)),
             last_panel_width: Rc::new(Cell::new(0.0)),
             last_panel_height: Rc::new(Cell::new(0.0)),
-            forced_studio: false,
             compact_drawer_open: false,
             side_rail_open: true,
             inspector_open: false,
@@ -547,7 +490,6 @@ impl AgentPanelView {
             restore_checkpoint_cb: None,
             rewind_bar: None,
             double_escape: DoubleEscapeTracker::default(),
-            clock: Arc::new(rewind::default_clock_ms),
             anchors,
             _controller_events,
             _i18n_sub,
@@ -667,19 +609,6 @@ impl AgentPanelView {
         self.layout_tier
     }
 
-    pub fn set_center_overlay_mode(&mut self, active: bool, cx: &mut Context<Self>) {
-        if self.forced_studio == active {
-            return;
-        }
-        self.forced_studio = active;
-        let next = if active {
-            PanelLayoutTier::Studio
-        } else {
-            PanelLayoutTier::from_width(px(self.last_panel_width.get()))
-        };
-        self.apply_layout_tier(next, cx);
-    }
-
     pub fn toggle_inspector(&mut self, cx: &mut Context<Self>) {
         self.inspector_open = !self.inspector_open;
         self.composer_view
@@ -718,10 +647,6 @@ impl AgentPanelView {
         &self.composer_view
     }
 
-    pub fn inspector_view(&self) -> &Entity<StudioInspectorView> {
-        &self.inspector
-    }
-
     pub fn swarm_overview_view(&self) -> &Entity<SwarmOverviewView> {
         &self.swarm_overview
     }
@@ -754,11 +679,6 @@ impl AgentPanelView {
         self.active_swarm_tab = tab;
         self.sync_swarm_header(cx);
         cx.notify();
-    }
-
-    pub fn set_honya_lock_callback(&mut self, cb: HonyaLockCb, cx: &mut Context<Self>) {
-        self.swarm_overview
-            .update(cx, |view, _| view.set_honya_lock_callback(cb));
     }
 
     pub(super) fn sync_swarm_views(&mut self, cx: &mut Context<Self>) {
@@ -862,7 +782,6 @@ impl AgentPanelView {
         self.model_picker_refreshes.get()
     }
 
-    /// Shows "Restore checkpoint" under user messages and invokes `cb` when restoring a turn.
     pub fn set_restore_checkpoint(&mut self, cb: RestoreCheckpointCb, cx: &mut Context<Self>) {
         self.restore_checkpoint_cb = Some(cb);
         self.timeline.update(cx, |tv, cx| {
@@ -879,11 +798,6 @@ impl AgentPanelView {
         self.timeline.update(cx, |tv, _| tv.set_clip_store(store));
     }
 
-    pub fn set_clock(&mut self, clock: Arc<dyn Fn() -> u64 + Send + Sync>) {
-        self.clock = clock;
-    }
-
-    /// Wires clickable timeline domain pills (`04:12.40` seek, `L142` select line) to the host app.
     pub fn set_timeline_action(&mut self, cb: TimelineActionCb, cx: &mut Context<Self>) {
         self.timeline
             .update(cx, |tv, _| tv.set_timeline_action(cb.clone()));
@@ -893,28 +807,8 @@ impl AgentPanelView {
             .update(cx, |view, _| view.set_timeline_action(cb));
     }
 
-    pub fn controller(&self) -> &AgentController {
-        &self.controller
-    }
-
     pub fn on(&self) -> bool {
         self.controller.on()
-    }
-
-    pub fn thread(&self) -> Option<OpenThreadView> {
-        self.controller.thread()
-    }
-
-    pub fn threads(&self) -> Vec<ThreadListItem> {
-        self.controller.threads()
-    }
-
-    pub fn filtered_threads(&self, cx: &App) -> Vec<ThreadListItem> {
-        self.thread_rail.read(cx).filtered_threads()
-    }
-
-    pub fn items(&self) -> Vec<Value> {
-        self.controller.items()
     }
 
     pub(super) fn start_new_thread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1011,8 +905,7 @@ impl AgentPanelView {
     }
 
     pub(super) fn handle_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let now_ms = (self.clock)();
-        self.handle_escape_at(now_ms, window, cx)
+        self.handle_escape_at(rewind::default_clock_ms(), window, cx)
     }
 
     pub fn handle_escape_at(
@@ -1041,7 +934,6 @@ impl AgentPanelView {
             || self
                 .action_dock
                 .update(cx, |dock, cx| dock.cancel_reply(cx))
-            || self.timeline.update(cx, |tv, cx| tv.cancel_reply(cx))
         {
             self.double_escape.reset();
             self.focus_panel(window, cx);
@@ -1162,30 +1054,11 @@ impl AgentPanelView {
         closed
     }
 
-    pub(super) fn start_rename(
-        &mut self,
-        thread_id: &str,
-        current_title: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.open_rename_thread_dialog(thread_id, current_title, window, cx);
-    }
-
     pub(super) fn apply_rename_thread(&mut self, id: &str, title: &str, cx: &mut Context<Self>) {
         self.controller.rename(id, title);
         self.thread_rail
             .update(cx, |rail, cx| rail.sync_from_controller(cx));
         cx.notify();
-    }
-
-    pub(super) fn start_create_group_for_thread(
-        &mut self,
-        thread_id: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.open_create_group_dialog(thread_id, window, cx);
     }
 
     pub(super) fn apply_create_group(
@@ -1203,33 +1076,11 @@ impl AgentPanelView {
         cx.notify();
     }
 
-    pub fn request_delete_thread(
-        &mut self,
-        id: &str,
-        title: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.open_delete_thread_dialog(id, title, window, cx);
-    }
-
     pub(super) fn apply_delete_thread(&mut self, id: &str, cx: &mut Context<Self>) {
         self.controller.remove(id);
         self.thread_rail
             .update(cx, |rail, cx| rail.sync_from_controller(cx));
         cx.notify();
-    }
-
-    pub fn confirm_delete(&mut self, cx: &mut Context<Self>) -> bool {
-        if let Some((view, handle)) = self.delete_thread_dialog.take()
-            && handle.is_open(cx)
-        {
-            let id = view.read(cx).thread_id().to_owned();
-            self.apply_delete_thread(&id, cx);
-            handle.accept(cx);
-            return true;
-        }
-        false
     }
 
     pub(super) fn open_model_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1521,28 +1372,6 @@ impl AgentPanelView {
         cx.notify();
     }
 
-    pub fn confirm_full_access(
-        &mut self,
-        accept: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some((view, handle)) = self.full_access_dialog.take() else {
-            return;
-        };
-        if !handle.is_open(cx) {
-            return;
-        }
-        if accept {
-            let dont_warn = view.read(cx).dont_warn();
-            self.apply_full_access(dont_warn, cx);
-            handle.accept(cx);
-        } else {
-            handle.reject(cx);
-        }
-        self.focus_composer(window, cx);
-    }
-
     pub fn choose_model(&mut self, value: &str, cx: &mut Context<Self>) {
         if self.controller.thread().is_none() {
             self.controller.new_thread();
@@ -1584,7 +1413,6 @@ impl AgentPanelView {
             filters: vec![FileFilter::new("agent-markdown-md", ["md"])],
             suggested_name: None,
             default_extension: Some("md".to_owned()),
-            initial_dir: None,
         };
         let prompt = tr_cx(cx, "agent-export-as-markdown-cc0fbfd2");
         let controller = self.controller.clone();
@@ -1769,14 +1597,11 @@ impl AgentPanelView {
     pub fn toggle_details(&mut self, ask_id: u64, cx: &mut Context<Self>) {
         self.action_dock
             .update(cx, |dock, cx| dock.toggle_details(ask_id, cx));
-        self.timeline
-            .update(cx, |tv, cx| tv.toggle_details(ask_id, cx));
         cx.notify();
     }
 
     pub fn details_expanded(&self, ask_id: u64, cx: &App) -> bool {
         self.action_dock.read(cx).details_expanded(ask_id)
-            || self.timeline.read(cx).details_expanded(ask_id)
     }
 
     pub(super) fn send_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1833,27 +1658,11 @@ impl AgentPanelView {
         });
         let reply_hint = tr_cx(cx, "agent-what-should-it-do-instead");
         self.action_dock.update(cx, |dock, cx| {
-            dock.set_reply_placeholder(reply_hint.clone(), window, cx)
-        });
-        self.timeline.update(cx, |tv, cx| {
-            tv.set_reply_placeholder(reply_hint, window, cx)
+            dock.set_reply_placeholder(reply_hint, window, cx)
         });
         self.swarm_board.update(cx, |board, cx| {
             board.refresh_placeholder(window, cx);
         });
-    }
-
-    pub fn model_button_label(&self, cx: &App) -> String {
-        if let Some(t) = self.controller.thread()
-            && !t.model_text.is_empty()
-        {
-            return t.model_text;
-        }
-        let default = self.controller.default_model_text();
-        if !default.is_empty() {
-            return default;
-        }
-        tr_cx(cx, "agent-choose-a-model").to_string()
     }
 }
 
@@ -1876,7 +1685,6 @@ impl Render for AgentPanelView {
         let observed_tier = Rc::clone(&self.observed_tier);
         let last_width = Rc::clone(&self.last_panel_width);
         let last_height = Rc::clone(&self.last_panel_height);
-        let forced_studio = self.forced_studio;
         let bounds_tracker = canvas(
             move |bounds, window, cx| {
                 anchors.panel.set(bounds);
@@ -1897,11 +1705,7 @@ impl Render for AgentPanelView {
                 if (height - prev_height).abs() > 1.0 {
                     last_height.set(height);
                 }
-                let next_tier = if forced_studio {
-                    PanelLayoutTier::Studio
-                } else {
-                    PanelLayoutTier::from_width(bounds.size.width)
-                };
+                let next_tier = PanelLayoutTier::from_width(bounds.size.width);
                 let tier_changed = next_tier != observed_tier.get();
                 if tier_changed {
                     observed_tier.set(next_tier);
@@ -2254,7 +2058,6 @@ mod tests {
     };
     use hikari_settings::{Defaults, ids as setting_ids};
     use hikari_shell::{SettingsEntity, ensure_theme_initialized};
-    use hikari_theme::{BuiltinTheme, ThemePicks, apply_to_gpui, builtin_resolved};
     use serde_json::json;
 
     use super::*;
@@ -2777,22 +2580,6 @@ mod tests {
         vcx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(vcx.read(|cx| panel.read(cx).is_inspector_open()));
 
-        for builtin in [
-            BuiltinTheme::Light,
-            BuiltinTheme::Dark,
-            BuiltinTheme::HighContrastWhite,
-            BuiltinTheme::HighContrastBlack,
-        ] {
-            vcx.update(|_, cx| {
-                apply_to_gpui(
-                    "test",
-                    builtin_resolved(builtin, &ThemePicks::default()),
-                    cx,
-                );
-            });
-            vcx.update(|window, cx| window.draw(cx).clear(cx));
-        }
-
         let rail = vcx.read(|cx| panel.read(cx).thread_rail_view().clone());
         let visible_project = vcx.read(|cx| rail.read(cx).visible_thread_ids());
         assert!(visible_project.contains(&ep4_honya));
@@ -2946,13 +2733,6 @@ mod tests {
             "update": {
                 "sessionUpdate": "thinking_chunk",
                 "text": "Inspecting billboard sign perspective"
-            }
-        }));
-        engine.handle_session_update(&json!({
-            "sessionId": thread_id,
-            "update": {
-                "sessionUpdate": "thinking_done",
-                "durationMs": 3200
             }
         }));
         for (call_id, tool_name) in [
@@ -3726,7 +3506,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn visual_review_cards_clear_cache_on_thread_switch_and_preserve_streaming_isolation(
+    fn clip_and_edit_cards_clear_cache_on_thread_switch_and_preserve_streaming_isolation(
         cx: &mut TestAppContext,
     ) {
         cx.update(|cx| {
@@ -3750,8 +3530,6 @@ mod tests {
             )
             .expect("commit clip");
 
-        let before_png = visual_review::tests::test_png_bytes(4, 4, [240, 20, 20, 255]);
-        let after_png = visual_review::tests::test_png_bytes(4, 4, [20, 220, 40, 255]);
         let t1 = "visual-thread-1".to_owned();
         let t2 = "visual-thread-2".to_owned();
         {
@@ -3761,15 +3539,6 @@ mod tests {
                 title: "Ep 04 Visual QA".to_owned(),
                 updated: 30,
                 items: vec![
-                    json!({
-                        "kind": "visual",
-                        "title": "Billboard sign QA",
-                        "renderer": "libass",
-                        "timestampMs": 252400,
-                        "lineNumber": 142,
-                        "beforePng": hikari_ai::encode_base64(&before_png),
-                        "afterPng": hikari_ai::encode_base64(&after_png),
-                    }),
                     json!({
                         "kind": "tool",
                         "tool": "media.burn_clip",
@@ -3865,8 +3634,7 @@ mod tests {
             vcx.run_until_parked();
         }
 
-        assert_eq!(vcx.read(|cx| timeline.read(cx).visual_cache_len()), 2);
-        assert_eq!(vcx.read(|cx| timeline.read(cx).visual_cache_bytes()), 128);
+        assert_eq!(vcx.read(|cx| timeline.read(cx).clip_meta_cache.len()), 1);
 
         let rail_before = vcx.read(|cx| rail.read(cx).render_count());
         let composer_before = vcx.read(|cx| composer.read(cx).render_count());
@@ -3874,42 +3642,39 @@ mod tests {
         reject_actions.store(true, Ordering::Relaxed);
         vcx.update(|_, cx| {
             timeline.update(cx, |tv, cx| {
-                assert!(!tv.keep_inline_change(2, None, Some(1), cx));
-                assert!(!tv.undo_inline_change(2, None, Some(1), cx));
-                assert!(!tv.undo_batch_edit(3, None, Some(1), cx));
-                assert!(!tv.keep_inline_change(2, Some(99), Some(1), cx));
-                assert!(!tv.undo_batch_edit(3, Some(105), Some(1), cx));
+                assert!(!tv.keep_inline_change(1, None, Some(1), cx));
+                assert!(!tv.undo_inline_change(1, None, Some(1), cx));
+                assert!(!tv.undo_batch_edit(2, None, Some(1), cx));
+                assert!(!tv.keep_inline_change(1, Some(99), Some(1), cx));
+                assert!(!tv.undo_batch_edit(2, Some(105), Some(1), cx));
             });
         });
         assert_eq!(
-            vcx.read(|cx| timeline.read(cx).inline_change_state(2)),
+            vcx.read(|cx| timeline.read(cx).change_card_states.get(&1).copied()),
             None
         );
-        assert!(!vcx.read(|cx| timeline.read(cx).is_batch_edit_undone(3)));
+        assert!(!vcx.read(|cx| timeline.read(cx).batch_undone.contains(&2)));
 
         reject_actions.store(false, Ordering::Relaxed);
         vcx.update(|_, cx| {
             timeline.update(cx, |tv, cx| {
-                tv.set_visual_compare_mode(0, VisualCompareMode::Before, cx);
-                tv.set_visual_split_percent(0, 70, cx);
-                tv.toggle_batch_script_expanded(3, cx);
-                assert!(tv.keep_inline_change(2, Some(99), Some(1), cx));
-                assert!(tv.undo_batch_edit(3, Some(105), Some(1), cx));
-                assert!(!tv.undo_batch_edit(3, Some(105), Some(1), cx));
+                tv.toggle_batch_script_expanded(2, cx);
+                assert!(tv.keep_inline_change(1, Some(99), Some(1), cx));
+                assert!(tv.undo_batch_edit(2, Some(105), Some(1), cx));
+                assert!(!tv.undo_batch_edit(2, Some(105), Some(1), cx));
             });
         });
         vcx.update(|window, cx| window.draw(cx).clear(cx));
 
-        let compare_state = vcx
-            .read(|cx| timeline.read(cx).visual_compare_state(0))
-            .expect("compare state");
-        assert_eq!(compare_state.mode, VisualCompareMode::Split);
-        assert_eq!(compare_state.split_percent, 70);
-        assert!(compare_state.viewport_width_px > 0);
-        assert!(vcx.read(|cx| timeline.read(cx).is_batch_script_expanded(3)));
-        assert!(vcx.read(|cx| timeline.read(cx).is_batch_edit_undone(3)));
+        assert!(vcx.read(|cx| {
+            timeline
+                .read(cx)
+                .expanded
+                .contains(&(2, batch_edit_card::TAG_BATCH_SCRIPT))
+        }));
+        assert!(vcx.read(|cx| timeline.read(cx).batch_undone.contains(&2)));
         assert_eq!(
-            vcx.read(|cx| timeline.read(cx).inline_change_state(2)),
+            vcx.read(|cx| timeline.read(cx).change_card_states.get(&1).copied()),
             Some(ChangeCardState::Kept)
         );
         assert_eq!(vcx.read(|cx| rail.read(cx).render_count()), rail_before);
@@ -3971,8 +3736,7 @@ mod tests {
         controller.open(&t2);
         vcx.run_until_parked();
         vcx.update(|window, cx| window.draw(cx).clear(cx));
-        assert_eq!(vcx.read(|cx| timeline.read(cx).visual_cache_len()), 0);
-        assert_eq!(vcx.read(|cx| timeline.read(cx).visual_cache_bytes()), 0);
+        assert!(vcx.read(|cx| timeline.read(cx).clip_meta_cache.is_empty()));
     }
 
     #[gpui::test]
@@ -4474,8 +4238,6 @@ mod tests {
 
         let timeline_actions: Arc<Mutex<Vec<TimelineAction>>> = Arc::new(Mutex::new(Vec::new()));
         let timeline_actions_cb = Arc::clone(&timeline_actions);
-        let locked_terms: Arc<Mutex<Vec<HonyaBibleEntry>>> = Arc::new(Mutex::new(Vec::new()));
-        let locked_terms_cb = Arc::clone(&locked_terms);
 
         let controller_for_view = controller.clone();
         let (panel, vcx) = cx.add_window_view(move |window, cx| {
@@ -4484,12 +4246,6 @@ mod tests {
                 Arc::new(move |action, _| {
                     timeline_actions_cb.lock().expect("actions").push(action);
                     true
-                }),
-                cx,
-            );
-            view.set_honya_lock_callback(
-                Arc::new(move |entry, _| {
-                    locked_terms_cb.lock().expect("locks").push(entry.clone());
                 }),
                 cx,
             );
@@ -4647,12 +4403,18 @@ mod tests {
         engine.end_session_stream("swarm-parent");
         settle(vcx);
 
-        vcx.update(|_, cx| {
+        vcx.update(|window, cx| {
             overview.update(cx, |ov, cx| {
                 ov.jump_qa_entry(2, 0, cx);
                 ov.approve_qa_entry(2, 1, cx);
-                ov.request_fix_qa_entry(2, 0, "Lower blur to 1.4", cx);
+                ov.begin_qa_fix(2, 0, "ts-signs".to_owned(), window, cx);
             });
+        });
+        settle(vcx);
+        vcx.simulate_input("Lower blur to 1.4");
+        settle(vcx);
+        vcx.update(|window, cx| {
+            overview.update(cx, |ov, cx| ov.submit_active_qa_fix(window, cx));
         });
         settle(vcx);
 
@@ -4686,10 +4448,13 @@ mod tests {
             overview.update(cx, |ov, cx| ov.lock_honya_term(&conflict_term, cx));
         });
         settle(vcx);
-        assert_eq!(locked_terms.lock().expect("locks").len(), 1);
-        assert_eq!(
-            locked_terms.lock().expect("locks")[0].policy,
-            HonyaTermPolicy::Locked
+        assert!(
+            controller
+                .active_swarm_snapshot()
+                .expect("snap")
+                .honya_bible
+                .iter()
+                .any(|e| e.term == conflict_term.term && e.policy == HonyaTermPolicy::Locked)
         );
         assert!(
             !controller
@@ -4913,22 +4678,6 @@ mod tests {
             "Nudge 4px down",
             "a refused message must return to the composer"
         );
-
-        for builtin in [
-            BuiltinTheme::Light,
-            BuiltinTheme::Dark,
-            BuiltinTheme::HighContrastWhite,
-            BuiltinTheme::HighContrastBlack,
-        ] {
-            vcx.update(|_, cx| {
-                apply_to_gpui(
-                    "test",
-                    builtin_resolved(builtin, &ThemePicks::default()),
-                    cx,
-                );
-            });
-            vcx.update(|window, cx| window.draw(cx).clear(cx));
-        }
     }
 
     struct OverlayHostRoot {
@@ -5048,10 +4797,8 @@ mod tests {
                 (LineId(11), "First selected line".to_owned()),
                 (LineId(42), "Second selected line".to_owned()),
             ],
-            active_line_id: Some(LineId(11)),
             playhead_ms: Some(12_340),
             anchor: Bounds::new(gpui::point(px(40.0), px(40.0)), size(px(160.0), px(22.0))),
-            from_editor: false,
         };
 
         let cached_snapshot = |vcx: &VisualTestContext| {
@@ -5187,7 +4934,7 @@ mod tests {
 
         let custom_popover = vcx.update(|window, cx| {
             let prev = Some(sibling_focus.clone());
-            let pop = cx.new(|cx| {
+            cx.new(|cx| {
                 crate::QuickActionPopoverView::new(
                     controller.clone(),
                     quick_ctx.clone(),
@@ -5195,11 +4942,7 @@ mod tests {
                     window,
                     cx,
                 )
-            });
-            pop.update(cx, |p, cx| {
-                p.set_custom_instruction("Tighten honourifics", window, cx);
-            });
-            pop
+            })
         });
         vcx.update(|window, cx| {
             custom_popover.update(cx, |p, cx| {
@@ -5495,18 +5238,12 @@ mod tests {
         );
 
         let dup = vcx.update(|_, cx| {
-            panel.update(cx, |panel, cx| {
+            wf_dialog.update(cx, |mgr, cx| {
                 assert!(
-                    panel
-                        .delete_workflow_from_ui(
-                            WorkflowScope::BuiltIn,
-                            BUILTIN_FULL_EPISODE_SWARM_ID,
-                            cx,
-                        )
+                    mgr.delete_workflow(WorkflowScope::BuiltIn, BUILTIN_FULL_EPISODE_SWARM_ID, cx)
                         .is_err()
                 );
-                panel
-                    .duplicate_workflow_from_ui(BUILTIN_FULL_EPISODE_SWARM_ID, cx)
+                mgr.duplicate_workflow(BUILTIN_FULL_EPISODE_SWARM_ID, cx)
                     .expect("duplicate built-in")
             })
         });
@@ -5537,8 +5274,6 @@ mod tests {
                     .expect("edit custom workflow across scopes");
                 assert_eq!(updated.name, "Episode dialogue polish v2");
                 assert_eq!(updated.scope, WorkflowScope::User);
-            });
-            panel.update(cx, |panel, cx| {
                 assert!(
                     !project_dir
                         .join(".hikari/workflows/episode-dialogue-polish.json")
@@ -5550,8 +5285,7 @@ mod tests {
                         .join("presets/ai-workflows/episode-dialogue-polish.json")
                         .is_file()
                 );
-                panel
-                    .delete_workflow_from_ui(WorkflowScope::User, "episode-dialogue-polish", cx)
+                mgr.delete_workflow(WorkflowScope::User, "episode-dialogue-polish", cx)
                     .expect("delete custom workflow");
             });
         });
@@ -5606,7 +5340,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn model_button_label_tracks_active_locale_and_reacts_to_live_switch(cx: &mut TestAppContext) {
+    fn composer_rerenders_on_live_locale_switch(cx: &mut TestAppContext) {
         let i18n = cx.update(|cx| {
             hikari_dock::init(cx);
             ensure_theme_initialized(cx);
@@ -5614,7 +5348,7 @@ mod tests {
             cx.set_global(I18nHandle(entity.clone()));
             entity
         });
-        let temp = TempDir::new("model-label-locale");
+        let temp = TempDir::new("composer-locale");
         let host = Arc::new(TestHost::new(Some("/shows/ep04")));
         let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
         let store = cx.read(|cx| new_ai_settings_store(settings.read(cx)));
@@ -5629,10 +5363,6 @@ mod tests {
             cx.add_window_view(|window, cx| AgentPanelView::new(controller, window, cx));
         vcx.run_until_parked();
 
-        let en_expected = vcx.read(|cx| i18n.read(cx).get("agent-choose-a-model").into_owned());
-        let en_label = vcx.read(|cx| agent.read(cx).model_button_label(cx));
-        assert_eq!(en_label, en_expected);
-
         let before_renders =
             vcx.read(|cx| agent.read(cx).composer_sub_view().read(cx).render_count());
         vcx.update(|_, cx| {
@@ -5640,10 +5370,6 @@ mod tests {
         });
         vcx.run_until_parked();
 
-        let pl_expected = vcx.read(|cx| i18n.read(cx).get("agent-choose-a-model").into_owned());
-        let pl_label = vcx.read(|cx| agent.read(cx).model_button_label(cx));
-        assert_ne!(pl_expected, en_expected);
-        assert_eq!(pl_label, pl_expected);
         let after_pl_renders =
             vcx.read(|cx| agent.read(cx).composer_sub_view().read(cx).render_count());
         assert!(after_pl_renders > before_renders);
@@ -5653,10 +5379,6 @@ mod tests {
         });
         vcx.run_until_parked();
 
-        let pseudo_expected = vcx.read(|cx| i18n.read(cx).get("agent-choose-a-model").into_owned());
-        let pseudo_label = vcx.read(|cx| agent.read(cx).model_button_label(cx));
-        assert_ne!(pseudo_expected, pl_expected);
-        assert_eq!(pseudo_label, pseudo_expected);
         let after_pseudo_renders =
             vcx.read(|cx| agent.read(cx).composer_sub_view().read(cx).render_count());
         assert!(after_pseudo_renders > after_pl_renders);
@@ -5759,8 +5481,8 @@ mod tests {
 
         vcx.update(|window, cx| {
             panel.update(cx, |p, cx| {
-                p.start_rename(&thread_id, "Original title", window, cx);
-                p.start_rename(&thread_id, "Original title", window, cx);
+                p.open_rename_thread_dialog(&thread_id, "Original title", window, cx);
+                p.open_rename_thread_dialog(&thread_id, "Original title", window, cx);
             });
         });
         settle(vcx);
@@ -5777,7 +5499,7 @@ mod tests {
 
         vcx.update(|window, cx| {
             panel.update(cx, |p, cx| {
-                p.start_rename(&thread_id, "Original title", window, cx);
+                p.open_rename_thread_dialog(&thread_id, "Original title", window, cx);
             });
         });
         settle(vcx);
@@ -5805,8 +5527,8 @@ mod tests {
 
         vcx.update(|window, cx| {
             panel.update(cx, |p, cx| {
-                p.start_create_group_for_thread(&thread_id, window, cx);
-                p.start_create_group_for_thread(&thread_id, window, cx);
+                p.open_create_group_dialog(&thread_id, window, cx);
+                p.open_create_group_dialog(&thread_id, window, cx);
             });
         });
         settle(vcx);
@@ -5861,8 +5583,8 @@ mod tests {
 
         vcx.update(|window, cx| {
             panel.update(cx, |p, cx| {
-                p.request_delete_thread(&thread_id, "Renamed Episode 5", window, cx);
-                p.request_delete_thread(&thread_id, "Renamed Episode 5", window, cx);
+                p.open_delete_thread_dialog(&thread_id, "Renamed Episode 5", window, cx);
+                p.open_delete_thread_dialog(&thread_id, "Renamed Episode 5", window, cx);
             });
         });
         settle(vcx);
@@ -5879,12 +5601,21 @@ mod tests {
 
         vcx.update(|window, cx| {
             panel.update(cx, |p, cx| {
-                p.request_delete_thread(&thread_id, "Renamed Episode 5", window, cx);
+                p.open_delete_thread_dialog(&thread_id, "Renamed Episode 5", window, cx);
             });
         });
         settle(vcx);
+        let delete_dialog = vcx.read(|cx| {
+            panel
+                .read(cx)
+                .delete_thread_dialog
+                .as_ref()
+                .expect("delete dialog open")
+                .0
+                .clone()
+        });
         vcx.update(|_, cx| {
-            assert!(panel.update(cx, |p, cx| p.confirm_delete(cx)));
+            delete_dialog.update(cx, |d, cx| d.confirm(cx));
         });
         settle(vcx);
         assert_eq!(vcx.read(|cx| dialogs.read(cx).depth()), 0);

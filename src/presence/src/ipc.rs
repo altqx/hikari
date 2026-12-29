@@ -14,9 +14,8 @@ const HEADER_LEN: usize = 8;
 
 /// Hard upper bound on any single Discord IPC JSON frame payload.
 pub const MAX_PAYLOAD: usize = 64 * 1024;
-pub const DEFAULT_HANDSHAKE_TIMEOUT_MS: i64 = 5_000;
+const HANDSHAKE_TIMEOUT_MS: i64 = 5_000;
 
-/// Discord local RPC frame opcodes.
 #[repr(u32)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Opcode {
@@ -40,7 +39,6 @@ impl Opcode {
     }
 }
 
-/// One decoded Discord IPC frame.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IpcMessage {
     pub opcode: Opcode,
@@ -159,7 +157,6 @@ fn clean_unix_path(raw: &str) -> String {
     out
 }
 
-/// Outcome of a non-blocking read attempt from an [`IpcConnection`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReadStatus {
     Bytes(usize),
@@ -167,14 +164,11 @@ pub enum ReadStatus {
     Eof,
 }
 
-/// One open Discord IPC stream.
 pub trait IpcConnection {
     fn write_frame(&mut self, bytes: &[u8]) -> io::Result<()>;
     fn read_available(&mut self, out: &mut Vec<u8>) -> io::Result<ReadStatus>;
-    fn close(&mut self);
 }
 
-/// Factory that connects to the first available Discord IPC endpoint.
 pub trait IpcTransport {
     fn connect(&mut self, candidates: &[String]) -> Option<Box<dyn IpcConnection>>;
 }
@@ -184,29 +178,23 @@ pub trait IpcTransport {
 pub struct LocalSocketTransport;
 
 struct LocalSocketConnection {
-    stream: Option<Stream>,
+    stream: Stream,
 }
 
 impl IpcConnection for LocalSocketConnection {
     fn write_frame(&mut self, bytes: &[u8]) -> io::Result<()> {
-        let Some(stream) = self.stream.as_mut() else {
-            return Err(io::Error::new(ErrorKind::NotConnected, "socket closed"));
-        };
-        stream.write_all(bytes)?;
-        stream.flush()
+        self.stream.write_all(bytes)?;
+        self.stream.flush()
     }
 
     fn read_available(&mut self, out: &mut Vec<u8>) -> io::Result<ReadStatus> {
-        let Some(stream) = self.stream.as_mut() else {
-            return Ok(ReadStatus::Eof);
-        };
         let mut chunk = [0u8; 4096];
         let mut total = 0usize;
         loop {
             if out.len() >= MAX_PAYLOAD + HEADER_LEN {
                 return Ok(ReadStatus::Bytes(total));
             }
-            match stream.read(&mut chunk) {
+            match self.stream.read(&mut chunk) {
                 Ok(0) => {
                     return if total > 0 {
                         Ok(ReadStatus::Bytes(total))
@@ -230,10 +218,6 @@ impl IpcConnection for LocalSocketConnection {
             }
         }
     }
-
-    fn close(&mut self) {
-        self.stream = None;
-    }
 }
 
 impl IpcTransport for LocalSocketTransport {
@@ -254,9 +238,7 @@ impl IpcTransport for LocalSocketTransport {
                 if stream.set_nonblocking(true).is_err() {
                     continue;
                 }
-                return Some(Box::new(LocalSocketConnection {
-                    stream: Some(stream),
-                }));
+                return Some(Box::new(LocalSocketConnection { stream }));
             }
         }
         None
@@ -284,7 +266,6 @@ enum IpcState {
     Ready,
 }
 
-/// Outcome of polling [`DiscordIpc::poll`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IpcEvent {
     None,
@@ -292,7 +273,6 @@ pub enum IpcEvent {
     Closed,
 }
 
-/// Stateful Discord IPC session over an injectable [`IpcTransport`].
 pub struct DiscordIpc<T: IpcTransport> {
     client_id: String,
     candidates: Vec<String>,
@@ -301,7 +281,6 @@ pub struct DiscordIpc<T: IpcTransport> {
     buffer: Vec<u8>,
     state: IpcState,
     handshake_started_ms: Option<i64>,
-    handshake_timeout_ms: i64,
 }
 
 impl<T: IpcTransport> DiscordIpc<T> {
@@ -314,20 +293,7 @@ impl<T: IpcTransport> DiscordIpc<T> {
             buffer: Vec::new(),
             state: IpcState::Closed,
             handshake_started_ms: None,
-            handshake_timeout_ms: DEFAULT_HANDSHAKE_TIMEOUT_MS,
         }
-    }
-
-    pub fn set_handshake_timeout_ms(&mut self, timeout_ms: i64) {
-        self.handshake_timeout_ms = timeout_ms;
-    }
-
-    pub fn transport(&self) -> &T {
-        &self.transport
-    }
-
-    pub fn transport_mut(&mut self) -> &mut T {
-        &mut self.transport
     }
 
     pub fn is_open(&self) -> bool {
@@ -354,7 +320,6 @@ impl<T: IpcTransport> DiscordIpc<T> {
             .write_frame(&encode(Opcode::Handshake, &payload))
             .is_err()
         {
-            conn.close();
             return IpcEvent::Closed;
         }
         self.connection = Some(conn);
@@ -372,7 +337,7 @@ impl<T: IpcTransport> DiscordIpc<T> {
         if self.state == IpcState::Handshaking
             && self
                 .handshake_started_ms
-                .is_some_and(|start| now_ms - start >= self.handshake_timeout_ms)
+                .is_some_and(|start| now_ms - start >= HANDSHAKE_TIMEOUT_MS)
         {
             self.lost();
             return IpcEvent::Closed;
@@ -455,18 +420,14 @@ impl<T: IpcTransport> DiscordIpc<T> {
         self.state = IpcState::Closed;
         self.handshake_started_ms = None;
         self.buffer.clear();
-        if let Some(mut conn) = self.connection.take() {
-            conn.close();
-        }
+        self.connection = None;
     }
 
     fn lost(&mut self) {
         self.state = IpcState::Closed;
         self.handshake_started_ms = None;
         self.buffer.clear();
-        if let Some(mut conn) = self.connection.take() {
-            conn.close();
-        }
+        self.connection = None;
     }
 
     fn write(&mut self, opcode: Opcode, payload: &Map<String, Value>) -> io::Result<()> {

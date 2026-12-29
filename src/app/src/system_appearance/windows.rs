@@ -61,7 +61,6 @@ pub fn install(_user_session: bool, cx: &mut App) {
     .detach();
 }
 
-/// Publishes the system look again when it changes.
 pub fn follow(window: &Window) -> Subscription {
     window.observe_window_appearance(|_, cx| {
         if follows_system(cx) && shows_saved_theme(cx) {

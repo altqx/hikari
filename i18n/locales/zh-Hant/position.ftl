@@ -46,8 +46,6 @@ position-horizontally = 水平均分
 
 position-vertically = 垂直均分
 
-position-active-line = 目前列
-
 position-video-frame = 影片影格
 
 position-phantom = 透明佔位

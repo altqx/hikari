@@ -1,10 +1,9 @@
-#![forbid(unsafe_code)]
-
 use hikari_ai::agent_threads::{
     AgentAnswer, AgentDefaults, AgentModelsFailureKind, AgentRequestsPort, AgentThreads,
-    AgentWiring, MCP_CALL_OPERATION, PLUGIN_TOOL_OPERATION,
+    AgentWiring,
 };
 use hikari_ai::instructions::agent_instructions;
+use hikari_ai::mentions::{ContextAttachment, ContextPayload, MentionKind};
 use hikari_ai::policy::{AgentMode, Decision};
 use hikari_ai::providers::{
     Config, ConfigStore, KeyError, KeyStore, Model, ModelRef, Preset, Price, Providers, Role,
@@ -18,7 +17,7 @@ use hikari_document::DocumentId;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
@@ -92,16 +91,10 @@ impl KeyStore for MemKeys {
 
 struct ReviewTurn {
     caller: String,
-    #[allow(dead_code)]
-    label: String,
-    #[allow(dead_code)]
-    parent_turn: u64,
 }
 
 struct ReviewChange {
     caller: String,
-    #[allow(dead_code)]
-    name: String,
 }
 
 struct FakeApiState {
@@ -109,14 +102,8 @@ struct FakeApiState {
     lines: BTreeMap<i64, String>,
     review_turns: Vec<ReviewTurn>,
     review_changes: Vec<ReviewChange>,
-    scripts_ran: Vec<String>,
-    plugin_installs: Vec<String>,
-    plugin_runs: Vec<String>,
-    plugin_packages: BTreeMap<String, Value>,
     settings_written: BTreeMap<String, Value>,
-    mcp_calls: Vec<String>,
     pushed_to: Vec<Value>,
-    plugin_tool_calls: Vec<String>,
 }
 
 impl FakeApiState {
@@ -130,21 +117,14 @@ impl FakeApiState {
             lines,
             review_turns: Vec::new(),
             review_changes: Vec::new(),
-            scripts_ran: Vec::new(),
-            plugin_installs: Vec::new(),
-            plugin_runs: Vec::new(),
-            plugin_packages: BTreeMap::new(),
             settings_written: BTreeMap::new(),
-            mcp_calls: Vec::new(),
             pushed_to: Vec::new(),
-            plugin_tool_calls: Vec::new(),
         }
     }
 }
 
 struct FakeApi {
     state: Arc<Mutex<FakeApiState>>,
-    /// The slow calls, which never get an answer.
     slow: Mutex<Vec<StillWaiting>>,
     slow_git: Mutex<Option<mpsc::Receiver<()>>>,
 }
@@ -167,15 +147,6 @@ impl AiApiHost for FakeApi {
                         out.push(json!({ "id": id, "row": row as i64, "text": text }));
                     }
                 }
-                Ok(json!({ "revision": st.revision, "lines": out }))
-            }
-            "lines.list" => {
-                let out: Vec<Value> = st
-                    .lines
-                    .iter()
-                    .enumerate()
-                    .map(|(row, (id, text))| json!({ "id": id, "row": row as i64, "text": text }))
-                    .collect();
                 Ok(json!({ "revision": st.revision, "lines": out }))
             }
             "document.apply" => {
@@ -206,7 +177,6 @@ impl AiApiHost for FakeApi {
                     st.revision += 1;
                     st.review_changes.push(ReviewChange {
                         caller: caller.label.clone(),
-                        name: string_at(&params, "name").to_owned(),
                     });
                 }
                 Ok(json!({ "changed": changed, "revision": st.revision }))
@@ -218,100 +188,9 @@ impl AiApiHost for FakeApi {
                 st.settings_written.insert(k, v);
                 Ok(json!({ "ok": true }))
             }
-            "files.write" => Ok(json!({ "written": string_at(&params, "path") })),
-            "automation.run" => {
-                if !caller.script_approved {
-                    return Err(ApiError::new(
-                        api_errors::NOT_GRANTED,
-                        "script needs approval",
-                    ));
-                }
-                st.scripts_ran.push(string_at(&params, "script").to_owned());
-                Ok(json!({
-                    "outcome": "applied",
-                    "message": "ok",
-                    "file": "temp.lua"
-                }))
-            }
-            "plugins.review" => {
-                let plugin = string_at(&params, "plugin");
-                st.plugin_packages
-                    .get(plugin)
-                    .cloned()
-                    .ok_or_else(|| ApiError::new(api_errors::NOT_FOUND, "package not found"))
-            }
-            "plugins.install" => {
-                let plugin = string_at(&params, "plugin");
-                let pkg = st
-                    .plugin_packages
-                    .get(plugin)
-                    .cloned()
-                    .ok_or_else(|| ApiError::new(api_errors::NOT_FOUND, "package not found"))?;
-                let digest = string_at(&pkg, "digest");
-                if caller.approved_package.as_deref() != Some(digest) {
-                    return Err(ApiError::new(
-                        api_errors::NOT_GRANTED,
-                        "package needs approval",
-                    ));
-                }
-                st.plugin_installs.push(plugin.to_owned());
-                Ok(json!({ "installed": plugin }))
-            }
-            "plugins.run" => {
-                let entry = format!(
-                    "{}/{}",
-                    string_at(&params, "plugin"),
-                    string_at(&params, "command")
-                );
-                st.plugin_runs.push(entry);
-                Ok(json!({ "ok": true }))
-            }
-            "skills.list" => {
-                if !caller.skills {
-                    return Err(ApiError::new(
-                        api_errors::NOT_GRANTED,
-                        "caller may not list skills",
-                    ));
-                }
-                let mut skills = Vec::new();
-                if let Some(ref project) = caller.project {
-                    let root = Path::new(project).join(".hikari").join("skills");
-                    if let Ok(entries) = fs::read_dir(&root) {
-                        for entry in entries.flatten() {
-                            let skill_md = entry.path().join("SKILL.md");
-                            if skill_md.is_file()
-                                && let Some(name) = entry.file_name().to_str()
-                            {
-                                skills.push(json!({
-                                    "name": name,
-                                    "origin": "project"
-                                }));
-                            }
-                        }
-                    }
-                }
-                Ok(json!({ "skills": skills }))
-            }
             "vcs.push" => {
                 st.pushed_to.push(params["repository"].clone());
                 Ok(json!({}))
-            }
-            MCP_CALL_OPERATION => {
-                st.mcp_calls.push(format!(
-                    "{}:{}",
-                    string_at(&params, "serverName"),
-                    string_at(&params, "tool")
-                ));
-                Ok(json!({ "ok": true }))
-            }
-            PLUGIN_TOOL_OPERATION => {
-                let cmd = format!(
-                    "{}:{}",
-                    string_at(&params, "pluginName"),
-                    string_at(&params, "command")
-                );
-                st.plugin_tool_calls.push(cmd);
-                Ok(json!({ "ok": true }))
             }
             _ => Ok(json!({})),
         }
@@ -409,16 +288,6 @@ impl Harness {
                 name: "Yes".to_owned(),
                 price: Some(Price {
                     input: 0.5,
-                    output: 0.0,
-                    ..Default::default()
-                }),
-                ..Default::default()
-            },
-            Model {
-                id: "escalate".to_owned(),
-                name: "No".to_owned(),
-                price: Some(Price {
-                    input: 0.0,
                     output: 0.0,
                     ..Default::default()
                 }),
@@ -562,12 +431,10 @@ impl Harness {
             })),
             api,
             defaults: Some(Arc::new(move || defaults.lock().expect("def").clone())),
-            begin_turn: Some(Arc::new(move |caller, label, parent_turn| {
+            begin_turn: Some(Arc::new(move |caller, _, _| {
                 let mut st = api_state.lock().expect("api");
                 st.review_turns.push(ReviewTurn {
                     caller: caller.to_owned(),
-                    label: label.to_owned(),
-                    parent_turn,
                 });
                 st.review_turns.len() as u64
             })),
@@ -588,13 +455,6 @@ impl Harness {
             })),
             instructions: Some(Arc::new(move |folder| {
                 agent_instructions(Some(&dir_instr.join("user")), folder)
-            })),
-            script_needs: Some(Arc::new(|s| {
-                if s.contains("io.open") {
-                    json!(["files"])
-                } else {
-                    json!([])
-                }
             })),
             now_ms: Some(Arc::new(move || clock.fetch_add(1, Ordering::Relaxed))),
             today_iso: Some(Arc::new(|| "2026-11-09".to_owned())),
@@ -1093,7 +953,25 @@ fn retrying_a_turn_sends_its_attachments_again() {
     let id = h.threads.create();
     let image = json!({ "type": "image", "mediaType": "image/png", "base64": "AAAA" });
     let hang = script(Vec::new(), json!({ "say": "Looking", "hang": true }));
-    h.threads.send_with_parts(&id, hang, vec![image.clone()]);
+    let attachment = ContextAttachment {
+        id: 1,
+        kind: MentionKind::Image,
+        label: "sign.png".to_owned(),
+        estimated_tokens: 85,
+        payload: ContextPayload::Image {
+            name: "sign.png".to_owned(),
+            media_type: "image/png".to_owned(),
+            width: 2,
+            height: 2,
+            base64: "AAAA".to_owned(),
+        },
+    };
+    h.threads.send_with_attachments(
+        &id,
+        hang,
+        vec![attachment.to_queued_attachment()],
+        QueuedMessageMode::Queue,
+    );
     assert!(wait_for(|| !h.items(&id, "text").is_empty()));
     h.threads.stop(&id);
     assert!(h.idle(&id));
@@ -1101,7 +979,7 @@ fn retrying_a_turn_sends_its_attachments_again() {
     h.threads.retry(&id);
     let prompts = h.received_as("session/prompt");
     assert_eq!(prompts.len(), 2);
-    assert_eq!(prompts[1]["prompt"][1], image);
+    assert_eq!(prompts[1]["prompt"][2], image);
     assert_eq!(prompts[1]["prompt"], prompts[0]["prompt"]);
 }
 

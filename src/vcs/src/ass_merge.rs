@@ -10,7 +10,6 @@ use crate::ass_rows::{AssRow, AssSection, RowName, TextForm, read_sections};
 use crate::error::{VcsFailure, VcsProblem};
 use crate::text_diff::TIME_FOR_SHORTEST;
 
-/// User choice for resolving one line conflict in the Merge tab.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ConflictResolution {
     TakeOurs,
@@ -19,7 +18,6 @@ pub enum ConflictResolution {
     Custom(String),
 }
 
-/// User choice for resolving one header key or style conflict.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HeaderResolution {
     TakeOurs,
@@ -27,7 +25,6 @@ pub enum HeaderResolution {
     Custom(String),
 }
 
-/// One conflicting line between base, ours, and theirs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LineConflict {
     pub id: usize,
@@ -36,7 +33,6 @@ pub struct LineConflict {
     pub theirs: Option<AssLineSnapshot>,
 }
 
-/// One conflicting header property or style between base, ours, and theirs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HeaderConflict {
     pub id: usize,
@@ -75,7 +71,6 @@ struct Sides {
     theirs: Option<AssRow>,
 }
 
-/// Result of a three-way merge of a subtitle file by Line.
 #[derive(Debug, Clone)]
 pub struct AssMergeResult {
     pub auto_merged_lines: usize,
@@ -90,10 +85,6 @@ pub struct AssMergeResult {
 impl AssMergeResult {
     pub fn is_clean(&self) -> bool {
         self.line_conflicts.is_empty() && self.header_conflicts.is_empty()
-    }
-
-    pub fn conflict_count(&self) -> usize {
-        self.line_conflicts.len() + self.header_conflicts.len()
     }
 
     /// The merged file once every conflict has a resolution.

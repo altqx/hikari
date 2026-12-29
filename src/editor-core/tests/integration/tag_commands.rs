@@ -1,6 +1,6 @@
 use hikari_editor_core::{
-    EditorText, apply_tag_button, insert_tag_button_text, insert_tag_button_text_at, to_utf8,
-    to_utf16, toggle_non_ass_tag, toggle_tag,
+    EditorText, apply_tag_button, insert_tag_button_text, to_utf8, to_utf16, toggle_non_ass_tag,
+    toggle_tag,
 };
 
 fn run(text: &str, from: isize, to: isize, tag: char, style: bool) -> EditorText {
@@ -100,12 +100,4 @@ fn plain_text_replaces_the_selection() {
     assert_eq!(r.selection_start, 3);
     let r = insert_tag_button_text(EditorText::from_str("abc", 0, 2), &to_utf16("X"));
     assert_eq!(r.text_utf8(), "Xc");
-    assert_eq!(
-        to_utf8(&insert_tag_button_text_at(
-            to_utf16("ab"),
-            9,
-            &to_utf16("X")
-        )),
-        "abX"
-    );
 }

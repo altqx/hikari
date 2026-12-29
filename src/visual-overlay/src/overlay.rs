@@ -11,8 +11,7 @@ use hikari_shell::{
 use hikari_visual_tools::{Family, SegmentEdit};
 
 use crate::controller::{
-    VisualKeyContext, VisualKeyOutcome, VisualToolsController, dispatch_visual_key_press,
-    dispatch_visual_key_release,
+    VisualToolsController, dispatch_visual_key_press, dispatch_visual_key_release,
 };
 use crate::views::translate;
 use crate::window_tools::tools_of;
@@ -108,18 +107,6 @@ fn open_segment_menu(
 }
 
 impl VideoOverlay for VisualToolAdapter {
-    fn id(&self) -> &str {
-        Self::ID
-    }
-
-    fn z_order(&self) -> i32 {
-        10
-    }
-
-    fn hit_test(&self, pos: Point2D, viewport: &VideoViewport) -> bool {
-        viewport.is_valid() && viewport.stage_rect.contains(pos)
-    }
-
     fn takes_wheel(
         &self,
         viewport: &VideoViewport,
@@ -249,24 +236,19 @@ impl ShellVisualTool for VisualToolAdapter {
             .try_global::<hikari_shell::KeymapHandle>()
             .map(|h| h.0.read(cx).keymap().clone())
             .unwrap_or_else(Keymap::with_defaults);
-        match dispatch_visual_key_press(
+        let in_text_field =
+            hikari_shell::key_dispatch_context(&window.context_stack(), cx).in_text_field;
+        if dispatch_visual_key_press(
             &keymap,
             &event.keystroke,
-            VisualKeyContext {
-                video_focused: true,
-                video_hovered: true,
-                in_text_field: hikari_shell::key_dispatch_context(&window.context_stack(), cx)
-                    .in_text_field,
-                allow_numpad_hotkeys: false,
-            },
+            in_text_field,
             viewport,
             Some(window),
             cx,
         ) {
-            VisualKeyOutcome::Ignored => VideoOverlayOutcome::Ignored,
-            VisualKeyOutcome::Consumed | VisualKeyOutcome::ConsumedAndFocusVideo => {
-                VideoOverlayOutcome::ConsumedAndNeedsRepaint
-            }
+            VideoOverlayOutcome::ConsumedAndNeedsRepaint
+        } else {
+            VideoOverlayOutcome::Ignored
         }
     }
 

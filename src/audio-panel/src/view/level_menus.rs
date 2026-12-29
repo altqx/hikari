@@ -78,7 +78,6 @@ pub(super) fn magnification_text_for(
     super::tr1_i18n(i18n, "audio-text-29af9293", &number, cx)
 }
 
-/// The wheel movement in Qt's unit: 120 for one notch away from the user.
 pub(super) fn wheel_rotation(event: &ScrollEvent) -> f32 {
     let (x, y) = match event.delta {
         ScrollDelta::Lines(lines) => (lines.x * ROTATION_PER_LINE, lines.y * ROTATION_PER_LINE),
@@ -96,7 +95,6 @@ pub(super) fn wheel_rotation(event: &ScrollEvent) -> f32 {
     }
 }
 
-/// Adds `rotation` to `rest` and takes the whole notches out of it.
 pub(super) fn whole_notches(rest: &mut f32, rotation: f32) -> i32 {
     if rotation * *rest < 0.0 {
         *rest = 0.0;
@@ -529,7 +527,6 @@ impl AudioPanelView {
         });
     }
 
-    /// Runs a row of the zoom or output menu; `false` when its registered command should run.
     pub(super) fn run_level_menu_row(
         &mut self,
         command: &str,
@@ -614,7 +611,6 @@ impl AudioPanelView {
         }
     }
 
-    /// Stretches the waveform, keeping the point at `anchor` (0 to 1 across it) in place.
     pub(super) fn set_horizontal_zoom(&mut self, value: i32, anchor: f32, cx: &mut Context<Self>) {
         self.audio_settings.horizontal_zoom = value;
         self.view

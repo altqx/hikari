@@ -28,8 +28,6 @@ workspace-px = px
 
 workspace-panel = Panel
 
-workspace-swap-side-bars = Tukar bilah sisi
-
 workspace-dock-floating-panels-to-lock = Sematkan panel mengapung untuk mengunci tata letak
 
 workspace-lock-layout = Kunci tata letak
@@ -94,21 +92,7 @@ workspace-it-was-written-by-a = berkas dibuat oleh versi yang lebih baru
 
 workspace-its-format-is-not-known = formatnya tidak dikenali
 
-workspace-it-names-panels-from-a = memuat nama panel dari versi yang lebih baru
-
-workspace-it-was-made-with = dibuat dengan { $arg1 }
-
-workspace-it-names-an-unknown-panel = memuat nama panel yang tidak dikenal ({ $arg1 })
-
 workspace-it-holds-no-layout = tidak berisi tata letak
-
-workspace-it-holds-no-classic-arrangement = tidak berisi susunan "Klasik"
-
-workspace-it-holds-more-windows-or = berisi lebih banyak jendela atau panel daripada yang dimiliki HikariSub
-
-workspace-it-puts-a-floating-panel = menempatkan panel mengapung di jendela yang tidak ada
-
-workspace-it-puts-a-panel-in = menempatkan panel di jendela yang tidak ada
 
 workspace-the-docking-engine-could-not = mesin penyematan tidak dapat memulihkannya
 

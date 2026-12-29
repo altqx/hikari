@@ -17,7 +17,6 @@ pub(crate) fn project_root(window: WindowId, cx: &App) -> PathBuf {
         .map_or_else(PathBuf::new, PathBuf::from)
 }
 
-/// The styles of the catalogue chosen for new files, for a file made in `window`.
 pub(crate) fn new_file_styles(window: WindowId, cx: &App) -> Option<NewFileStyles> {
     let settings = cx.try_global::<SettingsHandle>()?.0.read(cx);
     let catalog = settings.text(ids::NEW_STYLE_CATALOG, window).into_bytes();
@@ -31,7 +30,6 @@ pub(crate) fn new_file_styles(window: WindowId, cx: &App) -> Option<NewFileStyle
 }
 
 impl StyleManagerView {
-    /// The catalogue the shown file names, when another one is chosen here.
     pub(crate) fn followed_catalogue(&self, cx: &App) -> Option<Vec<u8>> {
         if self.catalogs.in_cloud() {
             return None;
@@ -49,8 +47,6 @@ impl StyleManagerView {
         follows.then_some(named)
     }
 
-    /// Lists the catalogues of the shown file's project and chooses the one the file names.
-    /// Returns whether another catalogue is shown now.
     pub(crate) fn follow_catalogue(&mut self, cx: &mut Context<Self>) -> bool {
         self.show_project_catalogues(cx);
         let Some(name) = self.followed_catalogue(cx) else {

@@ -1,6 +1,6 @@
 [package]
 name = "hikari-settings"
-description = "The settings schema, persistent store, Qt profile importer, value conversion and migration tables, without Qt"
+description = "The settings schema, persistent store, Qt settings conversion, value conversion and migration tables, without Qt"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

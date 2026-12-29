@@ -33,7 +33,6 @@ pub(crate) fn versions(cx: &App) -> Option<AiVersionsProvider> {
     }))
 }
 
-/// Configures the AI sidecar updater port when a user folder is available and no local sidecar is set.
 pub(crate) fn updater_ports(user_folder: Option<&Path>, ports: &mut AiFeaturePorts) -> bool {
     let Some(folder) = user_folder else {
         return false;
@@ -69,7 +68,6 @@ pub(crate) fn updater_ports(user_folder: Option<&Path>, ports: &mut AiFeaturePor
     true
 }
 
-/// Installs the background AI sidecar check, update, failure-reporting, and idle-switch driver.
 // MUST KILL: hikari-ai's updater blocks on the network while holding its mutex, so the app drives it from the background executor.
 pub(crate) fn install(features: AiFeatures, cx: &mut App) {
     cx.set_global(InstalledAi(features.clone()));

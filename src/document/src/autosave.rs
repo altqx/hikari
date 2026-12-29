@@ -449,7 +449,7 @@ impl RecoveryStore {
     }
 
     pub fn discard(&self, key: &str) {
-        self.remove_bundle(key);
+        let _ = fs::remove_dir_all(self.root.join(key));
     }
 
     pub fn list(&self) -> Vec<RecoveryBundle> {
@@ -481,10 +481,6 @@ impl RecoveryStore {
 
     pub fn read(&self, key: &str, generation: u64) -> Option<RecoveryContent> {
         decode_generation(&self.root.join(key), generation)
-    }
-
-    pub fn remove_bundle(&self, key: &str) {
-        let _ = fs::remove_dir_all(self.root.join(key));
     }
 
     /// Removes generations older than `now - max_age`, and deletes bundles left empty.
@@ -650,7 +646,6 @@ pub fn start_background_autosave(
         let status = match store.write(&request.key, &content) {
             Ok(generation) => AutosaveStatus::Written { generation },
             Err(SaveError::Io(msg)) => AutosaveStatus::Failed(msg),
-            Err(SaveError::Refused(refusal)) => AutosaveStatus::Failed(format!("{refusal:?}")),
         };
         let _ = tx.send(AutosaveResult {
             key: request.key,

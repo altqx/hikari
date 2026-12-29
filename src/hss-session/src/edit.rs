@@ -33,7 +33,6 @@ fn is_editable(block: &HssBlock) -> bool {
     }
 }
 
-/// The blocks that stay where they are, with their places.
 fn placed_blocks(hss: &HssDocument) -> impl Iterator<Item = (usize, &HssBlock)> {
     let blocks = hss.blocks.iter().enumerate();
     blocks.filter(|(_, block)| !is_editable(block))
@@ -67,7 +66,6 @@ fn is_allowed(before: &HssDocument, after: &HssDocument) -> bool {
             .all(|((_, before), (_, after))| same_placed_block(before, after))
 }
 
-/// A block that isn't marked keeps the bytes it was read from, so a change to it would be lost.
 fn mark_changed(before: &HssDocument, after: &mut HssDocument) {
     let read: HashMap<usize, &HssBlock> = before
         .blocks

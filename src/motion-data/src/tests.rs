@@ -233,23 +233,3 @@ fn the_goldens_recorded_from_the_cpp_read_and_write_alike() {
     }
     assert!(count >= 40);
 }
-
-#[test]
-fn fixed_field_over_159_chars_round_trips() {
-    let big = Track {
-        x: vec![1e200],
-        y: vec![-1e150],
-        scale_x: vec![100.0],
-        scale_y: vec![100.0],
-        rotation: vec![100.0],
-        fps: 0.0,
-        width: 640,
-        height: 480,
-    };
-    let text = String::from_utf8(write(&big)).expect("ASCII");
-    let rows = text.split_once("Z pixels\n").expect("position header").1;
-    assert!(rows.find('\n').expect("row newline") > 159);
-    let back = parse(text.as_bytes()).expect("round trip");
-    assert_eq!(back.x, big.x);
-    assert_eq!(back.y, big.y);
-}

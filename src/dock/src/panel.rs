@@ -5,11 +5,10 @@ use gpui::{
     AnyView, App, Context, Entity, FocusHandle, Global, Pixels, SharedString, Size, Window,
     WindowId, px, size,
 };
-use gpui_component::Placement;
 pub use gpui_component::dock::{
     BasePanel, BasePanelView, DockArea, DockAreaState, DockEvent, DockLayout, DockPlacement,
-    DockSkin, DockState, InsertTarget, NodeId, PaneTree, Panel, PanelBuildContext, PanelEvent,
-    PanelId, PanelInfo, PanelRegistry, PanelState, PanelView, RootKind, TabGroup, panel_handle,
+    DockState, InsertTarget, NodeId, PaneTree, Panel, PanelBuildContext, PanelEvent, PanelId,
+    PanelInfo, PanelRegistry, PanelState, PanelView, RootKind, TabGroup, panel_handle,
     register_panel,
 };
 
@@ -216,11 +215,6 @@ impl DockPanelEntry {
 
     pub fn with_icon(mut self, icon: impl Into<SharedString>) -> Self {
         self.meta.icon = Some(icon.into());
-        self
-    }
-
-    pub fn with_title(mut self, title: impl Into<SharedString>) -> Self {
-        self.meta.title = title.into();
         self
     }
 
@@ -450,27 +444,4 @@ pub fn find_panel_placement(area: &DockArea, panel_id: PanelId) -> Option<DockPl
             .and_then(|tree| tree.find_panel_node(panel_id))
             .is_some()
     })
-}
-
-/// Places `entry` in a column immediately right of `anchor_panel` (DK2 first-placement rule),
-/// falling back to [`DockPlacement::Right`] when the anchor is closed or floating.
-pub fn dock_panel_right_of(
-    area: &mut DockArea,
-    anchor_panel: Option<PanelId>,
-    entry: &DockPanelEntry,
-    width: Option<Pixels>,
-    window: &mut Window,
-    cx: &mut Context<DockArea>,
-) {
-    let anchor_node = anchor_panel.and_then(|id| {
-        area.layout(DockPlacement::Center)
-            .and_then(|tree| tree.find_panel_node(id))
-    });
-    if let Some(node) = anchor_node {
-        let panel_id = entry.panel_id(cx);
-        area.add_panel_view(entry.panel_view(), DockPlacement::Center, width, window, cx);
-        area.split_at(node, panel_id, Placement::Right, window, cx);
-    } else {
-        area.add_panel_view(entry.panel_view(), DockPlacement::Right, width, window, cx);
-    }
 }

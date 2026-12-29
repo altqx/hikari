@@ -40,8 +40,6 @@ plugins-the-package-is-signed-by = Package is signed by a key not listed in its 
 
 plugins-the-signature-doesn-t-match = Signature doesn’t match the package; it may have been tampered with.
 
-plugins-the-signature-s-trusted-comment = Signature’s trusted comment was modified after signing.
-
 plugins-the-minisig-file-beside-the = Adjacent .minisig file is not a valid minisign signature.
 
 plugins-full-trust-it-may-show = Full trust: can show its own web panels inside HikariSub.
@@ -84,23 +82,9 @@ plugins-the-package-is-larger-than = Package exceeds 1 MiB; agents can’t insta
 
 plugins-hikarisub-can-t-read = HikariSub can’t read { $arg1 }.
 
-plugins-there-is-no-user-folder = There is no user folder to write the plugin to.
-
-plugins-that-is-not-a-plugin = Not a valid plugin id.
-
-plugins-hikari-plugin-json-isn-t = hikari-plugin.json isn’t valid: { $arg1 }
-
-plugins-hikarisub-can-t-write = HikariSub can’t write { $arg1 }.
-
-plugins-plugins-are-not-available = Plugins are not available.
-
 plugins-the-package-changed-after-the = Package changed after approval; installation cancelled.
 
-plugins-the-plugin-changed-while-its = The plugin changed while its update downloaded.
-
 plugins-this-package-is-not-an = This package is “{ $arg1 }”, not an update of “{ $arg2 }”.
-
-plugins-choose-a-plugin-package-first = Choose a plugin package first.
 
 plugins-plugins = Plugins
 
@@ -391,8 +375,6 @@ plugins-it-stopped-unexpectedly = It stopped unexpectedly.
 
 plugins-it-was-force-stopped = It was force stopped.
 
-plugins-can-t-start = Can’t start: { $arg1 }
-
 plugins-its-nodes-can-t-run = Its nodes can’t run: { $arg1 }
 
 # $arg1: a node's id. $arg2: its code file in the plugin's folder. Shown inside "Its nodes can’t run: …".
@@ -408,8 +390,6 @@ plugins-failed = “{ $arg1 }” failed.
 plugins-its-handler-failed = Its { $arg1 } handler failed: { $arg2 }
 
 plugins-the-plugin-stopped-unexpectedly-its = Plugin stopped unexpectedly. It will restart on its next command.
-
-plugins-force-stopped = Force stopped.
 
 plugins-the-plugin-isn-t-running = The plugin isn’t running.
 
@@ -486,10 +466,6 @@ plugins-choose-folder = Choose folder…
 plugins-save-a-file = { $arg1 }: save a file
 
 plugins-choose-a-file = { $arg1 }: choose a file
-
-plugins-all-files = All files (*)
-
-plugins-hikarisub-closed-while-its-panel = HikariSub closed while its panel was open, so its panels stay closed until you choose Load again.
 
 plugins-its-panel-couldn-t-load = Its panel “{ $arg1 }” couldn’t load: { $arg2 }
 
@@ -588,8 +564,6 @@ plugins-the-plugin-is-the-program = The plugin is the program { $arg1 }, which i
 
 plugins-offers-mcp-servers-in-settings = Offers MCP servers in Settings › AI, off until you turn them on: { $arg1 }
 
-plugins-text-71d2fba9 = { $arg1 } ({ $arg2 })
-
 plugins-the-plugin-isn-t-on = The plugin isn’t on.
 
 plugins-colour-theme = Colour theme: { $arg1 }
@@ -645,8 +619,6 @@ plugins-unload-85f14665 = Unload…
 
 plugins-its-manifest-now-says-the = Manifest id changed to “{ $arg1 }”. Unload and reload the folder.
 
-plugins-stopped-020af7ed = { $arg1 } stopped: { $arg2 }
-
 plugins-theme-gone = “{ $theme }” from { $plugin } is no longer available; switched to { $instead }.
 
 plugins-icon-theme-gone = Icons “{ $theme }” from { $plugin } are no longer available; using HikariSub’s default icons.
@@ -660,8 +632,6 @@ plugins-copy-192718eb = { $arg1 } copy
 
 plugins-can-t-write-the-theme = Can’t write the theme plugin to { $arg1 }.
 
-plugins-takes-text = “{ $arg1 }” takes text
-
 plugins-no-system-keychain-to-keep = No system keychain to keep it in
 
 plugins-couldn-t-keep-in-the = Couldn’t keep “{ $arg1 }” in the system keychain
@@ -672,11 +642,7 @@ plugins-webview-restart-xwayland = Restart on XWayland
 
 plugins-webview-disabled-almalinux9 = Web view panels are disabled on AlmaLinux 9.
 
-plugins-settings-ellipsis = Settings…
-
 plugins-built-in-since = Built in since { $version }
-
-plugins-node-plugin-turned-off = Plugin { $name } ({ $id }) is turned off
 
 plugins-made-for-an-older-hikarisub = Built for an older HikariSub and incompatible with this version. Install a newer version.
 

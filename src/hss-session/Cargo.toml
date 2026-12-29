@@ -13,7 +13,6 @@ layer = "L0"
 [dependencies]
 hikari-ass.workspace = true
 hikari-document.workspace = true
-hikari-grid-core.workspace = true
 hikari-hss.workspace = true
 hikari-subtitle.workspace = true
 

@@ -4,7 +4,6 @@ pub mod agent_controller;
 pub mod agent_threads;
 pub mod ai_review;
 pub mod broker;
-pub mod ca_bundle;
 pub mod cited_answer;
 pub mod cli;
 mod command_arguments;
@@ -26,7 +25,6 @@ pub mod mentions;
 pub mod model_picker;
 pub mod plugin_tools;
 pub mod policy;
-pub mod project_keys;
 pub mod providers;
 pub mod requests;
 pub mod review_controller;
@@ -39,7 +37,6 @@ pub mod swarm;
 pub mod swarm_merge;
 pub mod tasks;
 pub mod thread;
-pub mod tools;
 pub mod updater;
 pub mod workflows;
 
@@ -183,38 +180,7 @@ pub trait AiApiHost: Send + Sync {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct VerifyError {
-    pub message: String,
-}
-
-/// Signature verifier injected from L4 for sidecar release manifests and archives.
-pub trait SignatureVerifier: Send + Sync {
-    fn verify(&self, payload: &[u8], signature: &str, public_key: &str) -> Result<(), VerifyError>;
-}
-
 /// Simple synchronous HTTP GET seam for low-volume metadata checks (e.g. CLI latest versions).
 pub trait HttpFetcher: Send + Sync {
     fn get(&self, url: &str, max_bytes: usize, timeout_ms: u64) -> Result<Vec<u8>, String>;
-}
-
-/// Encodes `bytes` as standard base64.
-pub fn encode_base64(bytes: &[u8]) -> String {
-    let mut out = vec![0u8; hikari_base64::encoded_len(bytes.len())];
-    hikari_base64::encode_into(bytes, &mut out);
-    String::from_utf8(out).expect("base64 output is ASCII")
-}
-
-/// Decodes a standard base64 string (optionally stripping a `data:...;base64,` prefix and ASCII whitespace).
-pub fn decode_base64(input: &str) -> Option<Vec<u8>> {
-    let payload = input.split_once(";base64,").map_or(input, |(_, rest)| rest);
-    if payload.bytes().any(|b| b.is_ascii_whitespace()) {
-        let cleaned: Vec<u8> = payload
-            .bytes()
-            .filter(|b| !b.is_ascii_whitespace())
-            .collect();
-        hikari_base64::decode(&cleaned)
-    } else {
-        hikari_base64::decode(payload.as_bytes())
-    }
 }

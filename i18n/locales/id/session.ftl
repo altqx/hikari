@@ -100,16 +100,6 @@ session-this-session-opens-files-on = Sesi ini merujuk ke berkas di komputer lai
 
 session-names-files-on-opening-it = "{ $arg1 }" merujuk ke berkas di { $arg2 }. Membukanya akan terhubung ke sana.
 
-session-subtitles = subtitel
-
-session-video = video
-
-session-audio = audio
-
-session-keyframes = bingkai kunci
-
-session-timecodes = kode waktu
-
 session-this-tab-s-subtitles-was = Berkas subtitel untuk tab ini tidak ditemukan: { $arg1 }.
 
 session-this-tab-s-video-was = Berkas video untuk tab ini tidak ditemukan: { $arg1 }.
@@ -123,8 +113,6 @@ session-this-tab-s-timecodes-file = Berkas kode waktu untuk tab ini tidak ditemu
 session-was-not-found = { $arg1 } tidak ditemukan.
 
 session-find = Cari "{ $arg1 }"
-
-session-subtitles-ass-ssa-srt-sub = Subtitel (*.ass *.ssa *.srt *.sub *.txt *.mpl)
 
 session-keyframes-file-txt-pass-stats = Berkas bingkai kunci (*.txt *.pass *.stats *.log)
 

@@ -2,27 +2,20 @@ use crate::check::{
     MANIFEST_ASSET, MAX_CANDIDATES, MAX_MANIFEST_BYTES, ManifestFields, ManifestPackageFields,
     ManifestStatus, OfferKind, ReleaseAsset, ReleaseEntry, ReleasePackages, UPDATE_DAY_SECS,
     UPDATE_WEEK_SECS, UpdatePackage, automatic_check_due, choose_offer, fallback_packages,
-    is_prerelease, is_valid_asset_name, is_valid_url_tag, offered_to, package_kind_label,
-    read_manifest, update_candidates,
+    is_prerelease, is_valid_asset_name, is_valid_url_tag, offered_to, read_manifest,
+    update_candidates,
 };
 use crate::installer::{
-    DownloadOutcome, FetchError, LocalFileTransport, UpdateEnvironment, UpdateInstaller,
-    UpdateTransport,
+    DownloadOutcome, FetchError, UpdateEnvironment, UpdateInstaller, UpdateTransport,
 };
 use crate::signature::{
     MANIFEST_SIGNATURE_ASSET, SignatureProblem, release_keys, release_signature_problem,
 };
 use hikari_minisign::{MAX_SIGNATURE_BYTES, PublicKey};
-use hikari_package_info::{
-    Codebase, PackageKind, aur_carries, aur_update_command, has_stable_only_option,
-    is_prerelease_tag, stable_only_for,
-};
-use hikari_settings::{
-    FileStorage, MemoryStorage, SettingDefinition, SettingValue, Settings, SettingsStorage,
-};
+use hikari_package_info::{Codebase, aur_carries, stable_only_for};
+use hikari_settings::{SettingDefinition, SettingValue, Settings, SettingsStorage};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -71,7 +64,6 @@ impl UpdateFeed {
     }
 }
 
-/// Structured update offer emitted when a newer release is found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OfferInfo {
     pub name: String,
@@ -86,18 +78,6 @@ pub struct OfferInfo {
     pub requirement_is_os: bool,
 }
 
-impl OfferInfo {
-    pub const fn offer_name(&self) -> &'static str {
-        match self.offer {
-            OfferKind::Install => "install",
-            OfferKind::Notify => "notify",
-            OfferKind::Requirement => "requirement",
-            OfferKind::Aur => "aur",
-        }
-    }
-}
-
-/// Terminal event emitted by [`UpdateChecker`] after a check.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CheckEvent {
     Available { offer: OfferInfo, interactive: bool },
@@ -182,7 +162,6 @@ pub(crate) fn parse_release_list(body: &[u8]) -> (Vec<ReleaseEntry>, bool) {
                             .and_then(|v| v.as_str())
                             .unwrap_or("")
                             .to_owned(),
-                        size: ao.get("size").and_then(json_i64).unwrap_or(0),
                         digest: ao
                             .get("digest")
                             .and_then(|v| v.as_str())
@@ -262,55 +241,25 @@ fn has_asset(release: &ReleaseEntry, name: &str) -> bool {
 }
 
 /// Type-erased [`SettingsStorage`] wrapper used by [`UpdateChecker`].
-pub enum BoxedStorage {
-    Memory(MemoryStorage),
-    File(Box<FileStorage>),
-    Custom(Box<dyn SettingsStorage + Send>),
-}
+pub struct BoxedStorage(Box<dyn SettingsStorage + Send>);
 
 impl BoxedStorage {
-    pub fn memory() -> Self {
-        Self::Memory(MemoryStorage::default())
-    }
-
-    pub fn file(folder: impl AsRef<Path>) -> Self {
-        Self::File(Box::new(FileStorage::open(folder)))
-    }
-
     pub fn new(storage: impl SettingsStorage + Send + 'static) -> Self {
-        Self::Custom(Box::new(storage))
+        Self(Box::new(storage))
     }
 }
 
 impl SettingsStorage for BoxedStorage {
     fn read(&self, setting: &SettingDefinition) -> Option<SettingValue> {
-        match self {
-            Self::Memory(s) => s.read(setting),
-            Self::File(s) => s.read(setting),
-            Self::Custom(s) => s.read(setting),
-        }
+        self.0.read(setting)
     }
 
     fn write(&mut self, setting: &SettingDefinition, value: SettingValue) {
-        match self {
-            Self::Memory(s) => s.write(setting, value),
-            Self::File(s) => {
-                s.write(setting, value);
-                let _ = s.flush();
-            }
-            Self::Custom(s) => s.write(setting, value),
-        }
+        self.0.write(setting, value);
     }
 
     fn remove(&mut self, setting: &SettingDefinition) {
-        match self {
-            Self::Memory(s) => s.remove(setting),
-            Self::File(s) => {
-                s.remove(setting);
-                let _ = s.flush();
-            }
-            Self::Custom(s) => s.remove(setting),
-        }
+        self.0.remove(setting);
     }
 }
 
@@ -330,33 +279,6 @@ pub struct UpdateChecker {
 }
 
 impl UpdateChecker {
-    pub fn with_folder(
-        settings_folder: Option<&Path>,
-        feed: UpdateFeed,
-        version: impl Into<String>,
-        env: UpdateEnvironment,
-    ) -> Self {
-        let storage = match settings_folder {
-            Some(folder) => BoxedStorage::file(folder),
-            None => BoxedStorage::memory(),
-        };
-        Self::with_settings(
-            Rc::new(RefCell::new(Settings::new(storage))),
-            feed,
-            version,
-            env,
-        )
-    }
-
-    pub fn with_settings(
-        settings: Rc<RefCell<Settings<BoxedStorage>>>,
-        feed: UpdateFeed,
-        version: impl Into<String>,
-        env: UpdateEnvironment,
-    ) -> Self {
-        Self::with_transport(settings, feed, version, env, Arc::new(LocalFileTransport))
-    }
-
     pub fn with_transport(
         settings: Rc<RefCell<Settings<BoxedStorage>>>,
         feed: UpdateFeed,
@@ -380,14 +302,6 @@ impl UpdateChecker {
             last_list_read: None,
             skipped: Vec::new(),
         }
-    }
-
-    pub fn settings(&self) -> &Rc<RefCell<Settings<BoxedStorage>>> {
-        &self.settings
-    }
-
-    pub fn feed(&self) -> &UpdateFeed {
-        &self.feed
     }
 
     pub fn version(&self) -> &str {
@@ -418,33 +332,12 @@ impl UpdateChecker {
         self.settings.borrow().boolean("updater.autoCheck")
     }
 
-    pub fn set_auto_check(&self, on: bool) {
-        let _ = self
-            .settings
-            .borrow_mut()
-            .set("updater.autoCheck", SettingValue::Bool(on));
-    }
-
     pub fn stable_only(&self) -> bool {
         self.settings.borrow().boolean("updater.checkForStable")
     }
 
-    pub fn set_stable_only(&self, on: bool) {
-        let _ = self
-            .settings
-            .borrow_mut()
-            .set("updater.checkForStable", SettingValue::Bool(on));
-    }
-
     pub fn auto_install(&self) -> bool {
         self.settings.borrow().boolean("updater.autoInstall")
-    }
-
-    pub fn set_auto_install(&self, on: bool) {
-        let _ = self
-            .settings
-            .borrow_mut()
-            .set("updater.autoInstall", SettingValue::Bool(on));
     }
 
     pub fn next_check(&self) -> i64 {
@@ -473,39 +366,9 @@ impl UpdateChecker {
         self.set_next_check(epoch_now() + UPDATE_WEEK_SECS);
     }
 
-    pub fn version_label(&self) -> String {
-        format!(
-            "{} ({})",
-            self.version,
-            package_kind_label(self.installer.environment().package.kind)
-        )
-    }
-
-    pub fn prerelease_build(&self) -> bool {
-        is_prerelease_tag(&self.version)
-    }
-
-    pub fn stable_only_option(&self) -> bool {
-        let pkg = &self.installer.environment().package;
-        has_stable_only_option(pkg.kind, pkg.aur_channel)
-    }
-
     pub fn stable_only_applied(&self) -> bool {
         let pkg = &self.installer.environment().package;
         stable_only_for(self.stable_only(), pkg.kind, pkg.aur_channel)
-    }
-
-    pub fn installs_updates(&self) -> bool {
-        self.installer.environment().package.kind.installs_updates()
-    }
-
-    pub fn is_aur(&self) -> bool {
-        self.installer.environment().package.kind == PackageKind::Arch
-    }
-
-    pub fn aur_command(&self) -> String {
-        let env = self.installer.environment();
-        aur_update_command(&env.aur_helper, env.package.aur_channel)
     }
 
     pub fn asset_url(&self, tag: &str, asset: &str) -> String {
@@ -521,10 +384,6 @@ impl UpdateChecker {
         } else {
             String::new()
         }
-    }
-
-    pub fn release_page_of(&self, version: &str) -> String {
-        self.page_url(&format!("v{version}"))
     }
 
     pub fn open_release_page(&self, url: &str) -> bool {
@@ -556,7 +415,6 @@ impl UpdateChecker {
         }
     }
 
-    /// Runs an interactive update check immediately.
     pub fn check_now(&mut self) -> CheckEvent {
         self.run_check(true)
     }
@@ -569,7 +427,6 @@ impl UpdateChecker {
         Some(self.run_check(false))
     }
 
-    /// Downloads the currently offered installable update.
     pub fn download_offer(&mut self) -> DownloadOutcome {
         if !self.offer_installable {
             return DownloadOutcome::Ignored;
@@ -580,7 +437,7 @@ impl UpdateChecker {
         );
         let version = self.offer_version.clone();
         let package = self.offer_package.clone();
-        self.installer.download(&version, &package, &url, true)
+        self.installer.download(&version, &package, &url)
     }
 
     fn fetch_releases(&self) -> Result<(Vec<ReleaseEntry>, bool), ()> {
@@ -769,6 +626,8 @@ impl UpdateChecker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::installer::LocalFileTransport;
+    use hikari_settings::MemoryStorage;
     use std::fs;
 
     #[test]
@@ -799,8 +658,14 @@ mod tests {
             format!("file:///{}", path.trim_start_matches('/')),
             release_keys(),
         );
-        let mut checker =
-            UpdateChecker::with_folder(None, feed, "0.1.0", UpdateEnvironment::default());
+        let storage = BoxedStorage::new(MemoryStorage::default());
+        let mut checker = UpdateChecker::with_transport(
+            Rc::new(RefCell::new(Settings::new(storage))),
+            feed,
+            "0.1.0",
+            UpdateEnvironment::default(),
+            Arc::new(LocalFileTransport),
+        );
         assert_eq!(
             checker.check_now(),
             CheckEvent::Current { interactive: true }

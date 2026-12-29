@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::thread::{self, JoinHandle, ThreadId};
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use hikari_crash_report::{
@@ -32,7 +32,6 @@ pub fn c_abort_for_test() -> ! {
     unsafe { abort() }
 }
 
-/// Configuration for [`HangWatchdog`].
 #[derive(Debug, Clone)]
 pub struct HangWatchdogConfig {
     pub record_path: PathBuf,
@@ -67,9 +66,7 @@ struct Sample {
 struct WatchdogShared {
     config: HangWatchdogConfig,
     epoch: Instant,
-    watched_id: ThreadId,
     watched: platform::ThreadHandle,
-    render: Mutex<Option<(ThreadId, platform::ThreadHandle)>>,
     shown: AtomicBool,
     beat_ms: AtomicI64,
     stop: Mutex<bool>,
@@ -93,9 +90,7 @@ impl HangWatchdog {
         let shared = Arc::new(WatchdogShared {
             config,
             epoch,
-            watched_id: thread::current().id(),
             watched,
-            render: Mutex::new(None),
             shown: AtomicBool::new(false),
             beat_ms: AtomicI64::new(0),
             stop: Mutex::new(false),
@@ -124,28 +119,6 @@ impl HangWatchdog {
     /// Marks the first rendered frame as shown, ending the startup slow-start phase.
     pub fn first_frame_shown(&self) {
         self.shared.shown.store(true, Ordering::Release);
-    }
-
-    /// Registers the calling thread as the active render thread (ignored if called on the watched thread).
-    pub fn record_render_thread(&self) {
-        let id = thread::current().id();
-        if id == self.shared.watched_id {
-            return;
-        }
-        let mut guard = self.shared.render.lock().unwrap_or_else(|e| e.into_inner());
-        if guard.as_ref().is_some_and(|(cur, _)| *cur == id) {
-            return;
-        }
-        *guard = Some((id, platform::ThreadHandle::current()));
-    }
-
-    /// Unregisters the calling render thread before it exits.
-    pub fn forget_render_thread(&self) {
-        let id = thread::current().id();
-        let mut guard = self.shared.render.lock().unwrap_or_else(|e| e.into_inner());
-        if guard.as_ref().is_some_and(|(cur, _)| *cur == id) {
-            *guard = None;
-        }
     }
 }
 
@@ -243,19 +216,11 @@ fn watch_loop(shared: &WatchdogShared) {
                 frozen_from = beat;
                 let startup = !shared.shown.load(Ordering::Acquire);
                 let frames = platform::capture_stack(&shared.watched);
-                let render_frames = {
-                    let render_guard = shared.render.lock().unwrap_or_else(|e| e.into_inner());
-                    render_guard
-                        .as_ref()
-                        .map(|(_, handle)| platform::capture_stack(handle))
-                }
-                .unwrap_or_default();
                 record = CrashRecord {
                     record_type: type_for(&shared.config, startup, now - beat).to_owned(),
                     mechanism: "watchdog".to_owned(),
                     version: shared.config.version.clone(),
                     frames,
-                    render_frames,
                     seconds: Some(((now - beat) / 1_000).max(0) as u64),
                     startup,
                     ..CrashRecord::default()
@@ -562,9 +527,6 @@ mod platform {
         #[cfg(target_os = "linux")]
         {
             let cpus = thread::available_parallelism().ok()?.get() as f64;
-            if cpus <= 0.0 {
-                return None;
-            }
             let mut load = [0.0f64; 1];
             // SAFETY: Passing 1-element f64 buffer to `getloadavg`.
             if unsafe { libc::getloadavg(load.as_mut_ptr(), 1) } != 1 {

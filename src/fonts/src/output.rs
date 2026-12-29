@@ -85,10 +85,6 @@ impl FolderCollectorOutput {
             folder_failed: false,
         }
     }
-
-    pub fn folder(&self) -> &Path {
-        &self.folder
-    }
 }
 
 fn is_safe_output_name(name: &str) -> bool {

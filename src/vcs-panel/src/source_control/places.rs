@@ -17,15 +17,12 @@ pub struct Tab {
     pub path: PathBuf,
 }
 
-/// A repository found by walking up from a folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Around {
     pub location: RepoLocation,
-    /// It holds the home folder or a whole drive, so it opens only when the user asks.
     pub is_too_wide: bool,
 }
 
-/// What a folder's path leads to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct KnownFolder {
     pub real: PathBuf,
@@ -42,7 +39,6 @@ impl KnownFolder {
     }
 }
 
-/// The repositories of a Project folder.
 #[derive(Default)]
 pub(super) struct Found {
     pub folder: PathBuf,
@@ -71,32 +67,16 @@ impl Found {
     }
 }
 
-/// What one shell window has open.
+#[derive(Default)]
 pub(super) struct Place {
     pub project: Option<PathBuf>,
     pub found: Option<Found>,
     pub tabs: Vec<Tab>,
     pub current: Option<DocumentId>,
     pub picked: Option<PathBuf>,
-    /// The roots of its open repositories.
     pub roots: Vec<PathBuf>,
-    pub search: Task<()>,
+    pub search: Option<Task<()>>,
     pub changes: Option<WeakEntity<ChangesView>>,
-}
-
-impl Default for Place {
-    fn default() -> Self {
-        Self {
-            project: None,
-            found: None,
-            tabs: Vec::new(),
-            current: None,
-            picked: None,
-            roots: Vec::new(),
-            search: Task::ready(()),
-            changes: None,
-        }
-    }
 }
 
 impl Place {

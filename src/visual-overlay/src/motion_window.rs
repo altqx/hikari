@@ -283,7 +283,6 @@ fn save_setting(id: &'static str, value: String, cx: &mut App) {
     }
 }
 
-/// qt-final `TrackingDataField`: tracking data as text, and what the window says about it.
 #[derive(Default)]
 pub(crate) struct DataField {
     pub(crate) text: String,
@@ -293,7 +292,6 @@ pub(crate) struct DataField {
     took_first_focus: bool,
 }
 
-/// The first field takes the focus that opening the window gives to the view.
 pub(crate) trait DataFields: Focusable + Sized + 'static {
     fn field(&mut self, index: usize) -> &mut DataField;
     fn touched(&mut self, cx: &mut Context<Self>);
@@ -493,7 +491,6 @@ struct MotionStatus {
     data_frames: Option<i32>,
 }
 
-/// qt-final `MotionDataWindow`: applies After Effects keyframe data to the selected lines.
 pub struct MotionDataWindow {
     numbers: NumberBoxes<Self>,
     focus: FocusHandle,
@@ -1186,7 +1183,6 @@ impl DialogContent for MotionDataWindow {
     }
 }
 
-/// Selects every Line that follows the selected Line's `[motion]`, which the window then changes as one.
 fn select_followers(shell: WindowId, motion: &SelectedMotion, cx: &mut App) {
     if let Some(entity) = editable_session_entity(shell, cx) {
         let selection = Selection {
@@ -1291,7 +1287,6 @@ pub fn open_motion_data(window: &mut Window, edit: bool, cx: &mut App) -> bool {
     true
 }
 
-/// qt-final `ExtendTrackingWindow`: extrapolates frame-by-frame tracked lines.
 pub struct ExtendTrackingWindow {
     numbers: NumberBoxes<Self>,
     focus: FocusHandle,

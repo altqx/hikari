@@ -19,7 +19,6 @@ impl Drop for Search {
     }
 }
 
-/// The vocal onsets of the open audio, searched off the UI thread.
 #[derive(Default)]
 pub(super) struct VocalOnsets {
     found: Option<Vec<i32>>,

@@ -1,7 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use hikari_document::SubtitleDocument;
-use hikari_seams::{ComparisonSnapshot, LineComparisonMarks};
 use hikari_subtitle::{Line, LineId, LineVisibility, decode_styles};
 
 pub mod compare_by {
@@ -118,7 +117,7 @@ pub fn compared_text(line: &Line, translation_mode: bool) -> Vec<u16> {
 
 const MAX_DIFF_CELLS: usize = 4_000_000;
 
-fn compare_elements<T: PartialEq>(
+pub fn compare_elements<T: PartialEq>(
     first_compare: &mut LineComparison,
     second_compare: &mut LineComparison,
     first: &[T],
@@ -203,26 +202,6 @@ fn compare_elements<T: PartialEq>(
         second_compare.marks.push(ssecond);
         second_compare.marks.push((l2 - i2) as i32 - 1);
     }
-}
-
-/// Computes suffix-anchored LCS diff marks over UTF-16 units.
-pub fn compare_texts_u16(
-    first_compare: &mut LineComparison,
-    second_compare: &mut LineComparison,
-    first: &[u16],
-    second: &[u16],
-) {
-    compare_elements(first_compare, second_compare, first, second);
-}
-
-/// Computes suffix-anchored LCS diff marks over Unicode code points.
-pub fn compare_texts_u32(
-    first_compare: &mut LineComparison,
-    second_compare: &mut LineComparison,
-    first: &[u32],
-    second: &[u32],
-) {
-    compare_elements(first_compare, second_compare, first, second);
 }
 
 /// Converts one inclusive `[start, end]` mark pair into a UTF-16 slice offset and length in `shown`.
@@ -323,14 +302,14 @@ pub fn compare_subtitles(
             let text1 = compared_text(dial1, first.translation_mode);
             let text2 = compared_text(dial2, second.translation_mode);
             if units == TextUnits::CodePoints {
-                compare_texts_u32(
+                compare_elements(
                     &mut result.first[i],
                     &mut result.second[j],
                     &code_points(&text1),
                     &code_points(&text2),
                 );
             } else {
-                compare_texts_u16(&mut result.first[i], &mut result.second[j], &text1, &text2);
+                compare_elements(&mut result.first[i], &mut result.second[j], &text1, &text2);
             }
             result.first[i].matched_row = Some(j);
             result.second[j].matched_row = Some(i);
@@ -351,40 +330,6 @@ pub fn common_styles(first: &SubtitleDocument, second: &SubtitleDocument) -> Vec
         .collect()
 }
 
-/// Builds an O(1)-lookup [`ComparisonSnapshot`] for Grid paint from a document and its comparison table.
-pub fn build_comparison_snapshot(
-    generation: u64,
-    document: &SubtitleDocument,
-    table: &[LineComparison],
-    translation_mode: bool,
-    units: TextUnits,
-) -> ComparisonSnapshot {
-    let rows: Vec<(LineId, LineComparisonMarks)> = document
-        .lines()
-        .zip(table.iter())
-        .map(|(line, cmp)| {
-            let mut diff_ranges = Vec::new();
-            if cmp.marks.len() > 2 {
-                let shown = compared_text(line, translation_mode);
-                for &[start, end] in cmp.marks[1..].as_chunks::<2>().0 {
-                    if let Some(run) = marked_run(&shown, start, end, units) {
-                        diff_ranges.push(run.start..run.start + run.length);
-                    }
-                }
-            }
-            (
-                line.id,
-                LineComparisonMarks {
-                    matched_row: cmp.matched_row,
-                    differences: cmp.differences,
-                    diff_ranges,
-                },
-            )
-        })
-        .collect();
-    ComparisonSnapshot::build(generation, rows)
-}
-
 /// Application state tracking an active subtitle comparison pair and chosen styles.
 #[derive(Clone, Debug, Default)]
 pub struct SubtitleComparison {
@@ -393,7 +338,6 @@ pub struct SubtitleComparison {
     first: Option<u64>,
     second: Option<u64>,
     active: bool,
-    generation: u64,
 }
 
 impl SubtitleComparison {
@@ -474,7 +418,6 @@ impl SubtitleComparison {
         let result = compare_subtitles(a, b, compare_by, &self.chosen_styles, LEGACY_TEXT_UNITS);
         self.tables.insert(first, result.first);
         self.tables.insert(second, result.second);
-        self.generation = self.generation.wrapping_add(1);
     }
 
     pub fn remove(&mut self) {
@@ -482,7 +425,6 @@ impl SubtitleComparison {
         self.first = None;
         self.second = None;
         self.active = false;
-        self.generation = self.generation.wrapping_add(1);
     }
 
     pub fn replaced(&mut self, old: u64, replacement: u64) {
@@ -493,12 +435,10 @@ impl SubtitleComparison {
         if self.second == Some(old) {
             self.second = Some(replacement);
         }
-        self.generation = self.generation.wrapping_add(1);
     }
 
     pub fn forget(&mut self, id: u64) {
         self.tables.remove(&id);
-        self.generation = self.generation.wrapping_add(1);
     }
 
     pub const fn active(&self) -> bool {
@@ -519,24 +459,5 @@ impl SubtitleComparison {
 
     pub fn table(&self, id: u64) -> Option<&[LineComparison]> {
         self.tables.get(&id).map(Vec::as_slice)
-    }
-
-    /// Produces a [`ComparisonSnapshot`] for Grid painting of `id`.
-    pub fn snapshot_for(
-        &self,
-        id: u64,
-        document: &SubtitleDocument,
-        translation_mode: bool,
-    ) -> ComparisonSnapshot {
-        let Some(table) = self.table(id) else {
-            return ComparisonSnapshot::inactive(self.generation);
-        };
-        build_comparison_snapshot(
-            self.generation,
-            document,
-            table,
-            translation_mode,
-            LEGACY_TEXT_UNITS,
-        )
     }
 }

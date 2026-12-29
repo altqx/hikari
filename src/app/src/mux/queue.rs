@@ -52,7 +52,6 @@ const MOST_AT_ONCE: i64 = 4;
 const QUEUE_ELSEWHERE: &str = "matroska-mux-error-queue-elsewhere";
 const LOOK_AGAIN_FOR_THE_QUEUE: Duration = Duration::from_secs(5);
 
-/// The muxes that run now, and where the queue is kept.
 struct Runner {
     folder: PathBuf,
     /// Another running HikariSub that holds it runs the queue, and this one only shows it.
@@ -101,7 +100,6 @@ impl Runner {
         matches!(self.lock, QueueLock::Elsewhere)
     }
 
-    /// Reads the queue. One that can't be read as a whole is kept beside the new one.
     fn load(&self) -> (MuxQueue, Option<Unread>) {
         let file = self.queue_file();
         let loaded = MuxQueue::load(&file);
@@ -179,7 +177,6 @@ fn tell_unread(why: Option<Unread>, cx: &mut App) {
     log_notice(cx, LogSeverity::Warning, text, "");
 }
 
-/// Shows the queue kept in `folder` and goes on with its pending jobs.
 pub(crate) fn install(folder: PathBuf, cx: &mut App) {
     let lock = QueueLock::take(&folder);
     let runner = Runner::new(folder, lock);
@@ -244,7 +241,6 @@ pub(crate) fn install(folder: PathBuf, cx: &mut App) {
     }
 }
 
-/// Runs the queue once the other HikariSub, which may be one that an update replaces, has quit.
 fn take_over_later(cx: &mut App) {
     cx.spawn(async move |cx| {
         loop {
@@ -391,7 +387,6 @@ struct Tally {
     unsaved: Vec<String>,
 }
 
-/// Looks at every episode of the Project and queues the ones that need a mux.
 fn look_at_episodes(episodes: Episodes, shell: Option<WindowId>, cx: &mut App) {
     let project = shell.and_then(|shell| window_project(shell, cx));
     let (Some(project), None) = (project, &cx.global::<Runner>().batch) else {
@@ -562,7 +557,6 @@ fn queue(cx: &App) -> Option<&Entity<MuxQueue>> {
     Some(&cx.try_global::<MuxQueueHandle>()?.queue)
 }
 
-/// Changes the queue and saves it. `None` when this app doesn't run it.
 fn change<R>(cx: &mut App, change: impl FnOnce(&mut MuxQueue) -> R) -> Option<R> {
     if cx.global::<Runner>().is_elsewhere() {
         return None;
@@ -600,11 +594,9 @@ pub(super) fn uses(file: &Path, cx: &App) -> bool {
     queue(cx).is_some_and(|queue| queue.read(cx).uses(file))
 }
 
-/// A mux that the window hands to the queue.
 pub(super) struct NewJob {
     pub plan: MuxPlan,
     pub script: Arc<Script>,
-    /// The script's fonts and the ones of the files added to it.
     pub fonts: Vec<FontAttachment>,
     pub proves_fonts: bool,
     pub replaces: MayReplace,
@@ -612,7 +604,6 @@ pub(super) struct NewJob {
     pub confined_to: Option<PathBuf>,
 }
 
-/// Copies what the job needs from its window, then puts it in line.
 pub(super) fn add(job: NewJob, cx: &mut App) -> oneshot::Receiver<Result<(), MuxError>> {
     let (done, answer) = oneshot::channel();
     let Some(queue) = queue(cx).cloned() else {
@@ -894,7 +885,6 @@ pub(super) fn is_window_open(cx: &mut App) -> bool {
     true
 }
 
-/// Takes the job out of the queue and into a Mux window.
 fn edit(id: u64, cx: &mut App) {
     let is_running = queue(cx)
         .and_then(|queue| queue.read(cx).job(id))
@@ -939,7 +929,6 @@ fn read_log(job: u64, cx: &App) -> String {
         .unwrap_or_default()
 }
 
-/// What a window needs besides the plan when it takes a job back.
 #[derive(Serialize, Deserialize)]
 struct KeptScript {
     title: String,
@@ -980,7 +969,6 @@ impl KeptScript {
 }
 
 impl Script {
-    /// Writes what the script has besides the files that its plan names.
     fn keep_in(
         &self,
         folder: &Path,
@@ -1008,7 +996,6 @@ impl Script {
             .map_err(not_writable(&file))
     }
 
-    /// The script that [`keep_in`](Self::keep_in) left in `folder`. The folder goes with it.
     fn kept_in(folder: PathBuf) -> Result<Self, MuxError> {
         let kept = KeptScript::read(&folder)?;
         Ok(Self {

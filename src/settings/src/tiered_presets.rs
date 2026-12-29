@@ -4,8 +4,8 @@ use crate::files::{
 };
 use crate::owned_file::{read_owned_file, write_in_project};
 use crate::tiers::{
-    ClashAction, ClashChoice, HasTierMark, Tier, TieredName, hide_by_name, items_in, landing_name,
-    landing_name_by, other_tier, project_path_of, resolve_by_name,
+    ClashAction, ClashChoice, Tier, TieredName, hide_by_name, landing_name, other_tier,
+    project_path_of, resolve_by_name,
 };
 use crate::value::SettingValue;
 use serde_json::{Map as JsonMap, Value as JsonValue};
@@ -258,25 +258,6 @@ pub fn remember_save_tier(mut rows: Vec<String>, bucket: &str, tier: Tier) -> Ve
     rows.retain(|row| !row.starts_with(&prefix));
     rows.push(format!("{prefix}{}", tier_text(tier)));
     rows
-}
-
-/// Suggested free name in the opposite tier for a clash review row.
-pub fn tier_clash_suggestion<T: HasTierMark + Clone>(
-    all: &[T],
-    current: &T,
-    mut name_of: impl FnMut(&T) -> &str,
-    same: impl FnMut(&str, &str) -> bool,
-) -> String {
-    let taken: Vec<String> = items_in(all, other_tier(current.tier_mark().tier))
-        .iter()
-        .map(|item| name_of(item).to_owned())
-        .collect();
-    let current_name = name_of(current).to_owned();
-    let choice = ClashChoice {
-        action: ClashAction::Rename,
-        new_name: String::new(),
-    };
-    landing_name_by(&taken, &current_name, &choice, same).unwrap_or(current_name)
 }
 
 /// Project presets store (`.hikari/presets.toml`) created lazily on first write.

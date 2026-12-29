@@ -196,11 +196,13 @@ fn only_a_full_trust_manifest_ships_a_qml_or_webview_panel() {
     assert_eq!(m.panels[1].qml, "qml/Notes.qml");
     assert_eq!(m.panels[2].entry, "ui/index.html");
     assert!(m.has_qml_panels());
-    let specs = m.web_view_panels(std::path::Path::new("/tmp/p"));
-    assert_eq!(specs.len(), 2);
-    assert_eq!(specs[1].dock_id, "plugin:com.example.hello/web");
-    assert_eq!(specs[1].minimum_size, (220, 100));
-    assert!(specs[1].trust.is_full_trust());
+    let spec = |panel: usize| m.panels[panel].web_view_spec(&m, "/tmp/p".into());
+    assert_eq!(spec(0), None);
+    assert!(spec(1).is_some());
+    let web = spec(2).unwrap();
+    assert_eq!(web.dock_id, "plugin:com.example.hello/web");
+    assert_eq!(web.minimum_size, (220, 100));
+    assert!(web.trust.is_full_trust());
 
     for tier in ["", "restricted"] {
         let mut restricted = v.clone();
@@ -937,14 +939,12 @@ fn min_hikari_version_accepts_stable_semver_and_rejects_prerelease_or_bad_syntax
         patch: 0,
     };
     assert_eq!(m.min_hikari, Some(expected));
-    assert_eq!(m.required_hikari_version(), Some(expected));
-    assert_eq!(expected.requirement_string(), ">=0.1.0");
     assert_eq!(expected.to_string(), "0.1.0");
 
     v["hikari"] = json!(">=1.12.3");
     let m2 = parse(&v, 1).unwrap();
     assert_eq!(
-        m2.required_hikari_version(),
+        m2.min_hikari,
         Some(MinHikariVersion {
             major: 1,
             minor: 12,
@@ -972,36 +972,19 @@ fn min_hikari_version_accepts_stable_semver_and_rejects_prerelease_or_bad_syntax
 }
 
 #[test]
-fn parse_manifest_for_app_enforces_minimum_hikari_version() {
-    let mut v = minimal();
-    v["hikari"] = json!(">=0.2.0");
-    let raw = v.to_string();
-
-    let err = parse_manifest_for_app(&raw, 1, "0.1.0").unwrap_err();
-    assert_eq!(err.kind, ManifestProblemKind::NeedsNewerHikari);
-    assert_eq!(err.at, "/hikari");
+fn a_minimum_hikari_version_refuses_older_and_prerelease_apps_and_keeps_the_api_floor() {
+    let needed = MinHikariVersion::parse_requirement(">=0.2.0").unwrap();
+    for (app_version, satisfied) in [
+        ("0.1.0", false),
+        ("0.2.0-beta.1", false),
+        ("0.2.0", true),
+        ("0.2.1", true),
+        ("1.0.0", true),
+    ] {
+        assert_eq!(needed.satisfied_by(app_version), satisfied, "{app_version}");
+    }
     assert_eq!(
-        err.needed_hikari,
-        Some(MinHikariVersion {
-            major: 0,
-            minor: 2,
-            patch: 0,
-        })
-    );
-    assert!(err.detail.contains("0.2.0"));
-
-    let err_beta = parse_manifest_for_app(&raw, 1, "0.2.0-beta.1").unwrap_err();
-    assert_eq!(err_beta.kind, ManifestProblemKind::NeedsNewerHikari);
-
-    assert!(parse_manifest_for_app(&raw, 1, "0.2.0").is_ok());
-    assert!(parse_manifest_for_app(&raw, 1, "0.2.1").is_ok());
-    assert!(parse_manifest_for_app(&raw, 1, "1.0.0").is_ok());
-
-    let mut floor = minimal();
-    floor["hikari"] = json!(">=0.0.9");
-    let mf = parse(&floor, 1).unwrap();
-    assert_eq!(
-        mf.required_hikari_version(),
+        effective_min_hikari(1, MinHikariVersion::parse_requirement(">=0.0.9")),
         minimum_version_for_api(1),
         "API 1 floor 0.1.0 wins when declared min_hikari is lower"
     );

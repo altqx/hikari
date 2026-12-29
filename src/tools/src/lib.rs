@@ -47,27 +47,18 @@ pub use align_to_video::{
 };
 pub use center_times::{center_times_in_frames, centered_time};
 pub use conversion::{
-    AssConversionSummary, ConversionSettingsError, DEFAULT_VIDEO_FPS, conversion_options_from_hub,
-    conversion_options_from_settings, convert_document_from_hub, convert_document_from_settings,
-    convert_document_with_collate_from_hub, convert_document_with_collate_from_settings,
-    show_conversion_settings, show_conversion_settings_for_window,
+    ConversionSettingsError, DEFAULT_VIDEO_FPS, conversion_options_from_hub,
+    convert_document_with_collate_from_hub,
 };
 pub use find_replace::{
-    FileWrite, FindAnswer, FindCount, FindField, FindInSubsHistory, FindInText, FindLines, FindLog,
-    FindLogKind, FindMatchAt, FindQuestion, FindQuestionInfo, FindQuestionKind, FindRecent,
-    FindReplace, FindReplaceHost, FindReplaceSettings, FindResult, FindScope,
-    find_replace_from_options, find_replace_options, load_find_in_subs_history,
-    load_find_in_subs_history_for_window, record_find_in_subs_history, replace_keeps_file_bytes,
-    save_find_in_subs_recent, save_find_in_subs_recent_for_hub, utf16_to_utf8_offset,
-};
-pub use qc_notes::{
-    QcNotesPreferences, filter_qc_notes, load_qc_notes_preferences,
-    load_qc_notes_preferences_for_window, save_qc_notes_preferences,
-    save_qc_notes_preferences_for_hub,
+    FileWrite, FindAnswer, FindCount, FindField, FindInText, FindLines, FindLog, FindLogKind,
+    FindMatchAt, FindQuestion, FindQuestionInfo, FindQuestionKind, FindRecent, FindReplace,
+    FindReplaceHost, FindReplaceSettings, FindResult, FindScope, find_replace_from_options,
+    find_replace_options, replace_keeps_file_bytes,
 };
 pub use reading_limits::{
-    ReadingLimits, ScriptInfoWrite, ScriptReadingLimits, apply_reading_limits, cps_severity,
-    profile_reading_limits, reading_limits, reading_limits_info, script_reading_limits,
+    ReadingLimits, ScriptInfoWrite, ScriptReadingLimits, reading_limits, reading_limits_info,
+    script_reading_limits,
 };
 pub use reference_navigation::{LinkedMatch, Occurrence, seek_occurrences};
 pub use select_lines::{
@@ -78,8 +69,8 @@ pub use select_lines::{
 pub use shift_preview::{ShiftPreview, ShiftPreviewRow, ShiftRuleCounts};
 pub use shift_times::{
     ShiftContext, ShiftFailure, ShiftOutcome, ShiftPlan, ShiftProblem, ShiftTimesSettings,
-    ShiftedLine, apply_shift_profile, change_tag_times, plan_shift, shift_profile_name,
-    shift_profile_text, shift_rule, shift_times,
+    ShiftedLine, apply_shift_profile, change_tag_times, plan_shift, shift_profile_name, shift_rule,
+    shift_times,
 };
 pub use shift_times_store::{
     ShiftSettingsSource, ShiftTimesState, ShiftTool, postprocessor_filter_ids,
@@ -88,10 +79,10 @@ pub use subtitle_boundary::{LineFrames, next_boundary_in_line, previous_boundary
 pub use timebase::LegacyTimebase;
 pub use timecodes_file::{
     TIMECODES_DENOMINATOR, Timecodes, TimecodesError, TimecodesFormat, TimecodesProblem,
-    TimecodesRules, parse_timecodes, timecodes_text,
+    parse_timecodes, timecodes_text,
 };
 pub use timing_helpers::{
-    TimeSpanMs, TimingEdge, TimingReason, TimingSuggestion, TimingToward, accept_timing,
-    change_lead, extend_neighbour, nudge_edge_by_frames, nudge_edge_by_ms, selected_lines_span,
-    snap_to_adjacent_keyframe, snap_to_scene, suggest_timing,
+    TimingEdge, TimingReason, TimingSuggestion, TimingToward, accept_timing, change_lead,
+    extend_neighbour, nudge_edge_by_frames, nudge_edge_by_ms, snap_to_adjacent_keyframe,
+    snap_to_scene, suggest_timing,
 };

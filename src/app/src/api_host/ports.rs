@@ -24,7 +24,7 @@ use hikari_hunspell::hunspell_spelling_loader;
 use hikari_i18n::FluentArgs;
 use hikari_plugin_protocol::registry::{Source, load_registry};
 use hikari_seams::{
-    ServiceError, SpellCheckStatus as SeamsSpellCheckStatus, SpellChecker as SeamsSpellChecker,
+    SpellCheckStatus as SeamsSpellCheckStatus, SpellChecker as SeamsSpellChecker,
     SpellMark as SeamsSpellMark, SpellMarkKind as SeamsSpellMarkKind,
     SpellWordTier as SeamsSpellWordTier,
 };
@@ -248,10 +248,6 @@ impl SeamsSpellChecker for ScopedSpellChecker {
             .ready()
     }
 
-    fn generation(&self) -> u64 {
-        0
-    }
-
     fn check_word(&self, word: &str) -> bool {
         self.checker
             .lock()
@@ -269,7 +265,7 @@ impl SeamsSpellChecker for ScopedSpellChecker {
     ) -> SeamsSpellCheckStatus {
         let mut scratch = SpellScratch::new();
         let mut local = SpellMarks::default();
-        let spelling_text = legacy_spelling_text(true);
+        let spelling_text = legacy_spelling_text();
         let status = self
             .checker
             .lock()
@@ -309,27 +305,12 @@ impl SeamsSpellChecker for ScopedSpellChecker {
         false
     }
 
-    fn remove_word(&self, _word: &str, _tier: SeamsSpellWordTier) -> bool {
-        false
-    }
-
-    fn available_languages(&self) -> Vec<String> {
-        self.checker
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .available_languages()
-    }
-
     fn active_language(&self) -> Option<String> {
         self.checker
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .active_language()
             .map(ToOwned::to_owned)
-    }
-
-    fn set_language(&self, _lang: &str) -> Result<(), ServiceError> {
-        Err(ServiceError::new("scoped spell checker is read-only"))
     }
 }
 
@@ -530,30 +511,6 @@ impl GrammarHost for GrammarPort<'_, '_> {
             Some(Done::Grammar(Ok(findings))) => Ok(Some(findings)),
             Some(Done::Grammar(Err(msg))) => Err(GrammarHostError::Failed(msg)),
             _ => Ok(None),
-        }
-    }
-}
-
-#[cfg(test)]
-mod dialect_tests {
-    use super::canonical_grammar_dialect;
-
-    #[test]
-    fn canonical_grammar_dialect_maps_bcp47_posix_and_harper_names() {
-        for (input, expected) in [
-            ("en_US", Some("American")),
-            ("en-US", Some("American")),
-            ("American", Some("American")),
-            ("en_GB", Some("British")),
-            ("en-gb", Some("British")),
-            ("British", Some("British")),
-            ("en_CA", Some("Canadian")),
-            ("en-CA", Some("Canadian")),
-            ("en_AU", Some("Australian")),
-            ("en-AU", Some("Australian")),
-            ("fr_FR", None),
-        ] {
-            assert_eq!(canonical_grammar_dialect(input), expected, "input={input}");
         }
     }
 }
@@ -981,47 +938,20 @@ pub(super) struct SettingsPort<'a, 'b> {
     pub(super) after: AfterCallQueue,
 }
 
+const ACRONYMS: &[&str] = &[
+    "ai", "api", "ass", "bom", "cjk", "cli", "cpl", "cps", "fps", "gpu", "hss", "http", "id",
+    "json", "ltr", "mcp", "mfa", "mkv", "os", "png", "qc", "rgb", "rgba", "rpc", "rtl", "sdh",
+    "srt", "srv3", "tls", "ttml", "ui", "url", "vcs", "vtt",
+];
+
 fn humanize_setting_word(word: &str) -> String {
     let lower = word.to_ascii_lowercase();
     match lower.as_str() {
-        "ai" => "AI".to_owned(),
-        "api" => "API".to_owned(),
-        "ass" => "ASS".to_owned(),
-        "bom" => "BOM".to_owned(),
-        "cjk" => "CJK".to_owned(),
-        "cli" => "CLI".to_owned(),
-        "cpl" => "CPL".to_owned(),
-        "cps" => "CPS".to_owned(),
-        "fps" => "FPS".to_owned(),
-        "gpu" => "GPU".to_owned(),
-        "hss" => "HSS".to_owned(),
-        "http" => "HTTP".to_owned(),
-        "id" => "ID".to_owned(),
         "ids" => "IDs".to_owned(),
-        "json" => "JSON".to_owned(),
-        "ltr" => "LTR".to_owned(),
-        "mcp" => "MCP".to_owned(),
-        "mfa" => "MFA".to_owned(),
-        "mkv" => "MKV".to_owned(),
         "ms" => "ms".to_owned(),
-        "os" => "OS".to_owned(),
-        "png" => "PNG".to_owned(),
-        "qc" => "QC".to_owned(),
-        "rgb" => "RGB".to_owned(),
-        "rgba" => "RGBA".to_owned(),
-        "rpc" => "RPC".to_owned(),
-        "rtl" => "RTL".to_owned(),
-        "sdh" => "SDH".to_owned(),
-        "srt" => "SRT".to_owned(),
-        "srv3" => "SRV3".to_owned(),
-        "tls" => "TLS".to_owned(),
-        "ttml" => "TTML".to_owned(),
-        "ui" => "UI".to_owned(),
-        "url" => "URL".to_owned(),
         "urls" => "URLs".to_owned(),
         "utf" | "utf8" => "UTF-8".to_owned(),
-        "vcs" => "VCS".to_owned(),
-        "vtt" => "VTT".to_owned(),
+        acronym if ACRONYMS.contains(&acronym) => acronym.to_ascii_uppercase(),
         _ => {
             let mut chars = lower.chars();
             match chars.next() {

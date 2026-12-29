@@ -172,6 +172,4 @@ reports-always-send-crash-reports-is-ed07951a = “ส่งรายงาน�
 
 reports-always-send-crash-reports-is-4d175a72 = “ส่งรายงานการขัดข้องเสมอ” เปิดอยู่ นี่คือสิ่งที่ส่งไป
 
-reports-just-now = เมื่อสักครู่
-
 reports-crash-monitor-did-not-start = เริ่มตัวเฝ้าดูการขัดข้องไม่ได้: { $reason } หาก HikariSub ขัดข้องในเซสชันนี้ อาจไม่มีการบันทึกรายงานการขัดข้อง

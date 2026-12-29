@@ -3,14 +3,14 @@ use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use hikari_document::{
-    Command, CommandRefusal, ContentId, DocumentSession, DraftChange, DraftProblem,
-    InvalidCommitPolicy, Selection, SessionSerial, SubtitleDocument,
+    Command, CommandRefusal, ContentId, DocumentSession, DraftChange, DraftProblem, Selection,
+    SessionSerial, SubtitleDocument,
 };
 use hikari_grid_core::speakers;
-use hikari_grid_core::split::{SplitTimes, split_at_cursor, split_text_at};
+use hikari_grid_core::split::{SplitTimes, split_at_cursor};
 use hikari_grid_core::timebase::LegacyTimebase as GridTimebase;
 use hikari_hss::{SyllableText, TimedKaraoke};
-use hikari_settings::{Settings, SettingsStorage, ids};
+use hikari_line_measures::{LineMeasures, MeasureOptions, legacy_cps, measure_line};
 use hikari_subtitle::{
     DetailsChange, DocumentTime, Line, LineDetails, LineId, LineVisibility, LockReason, SharedLine,
     SubtitleFormat, TimeField,
@@ -23,11 +23,9 @@ use crate::editor_fields::{
     legacy_alignment, micro_dvd_field_time, time_ctrl_form, time_field_form, typed_time,
 };
 use crate::editor_font_colour::{
-    FontValues, StepResult, apply_steps, apply_steps_to_line, caret_after_dialog, change_colour,
-    change_colour_in_line, colour_in_effect, colour_non_ass_step, default_font_values,
-    font_in_effect, font_steps,
+    StepResult, apply_steps, apply_steps_to_line, caret_after_dialog, change_colour,
+    change_colour_in_line, colour_in_effect, colour_non_ass_step,
 };
-use crate::measures::{LineMeasures, MeasureOptions, legacy_cps, measure_line};
 use crate::snippet::SnippetWalk;
 use crate::style_values::{StyleValues, decode_styles, style_tag_value};
 use crate::syntax::{SyntaxRun, TextState, colour_runs_into, text_state};
@@ -49,7 +47,7 @@ use crate::text_projection::{
     raw_offset, to_utf8, to_utf16,
 };
 use crate::typing_steps::TypingSteps;
-use crate::word_diff::{DiffKind, DiffPart, word_diff};
+use crate::word_diff::{DiffKind, word_diff};
 
 /// Gap between typing edits that splits consecutive commits into separate undo steps.
 pub const TYPING_BURST_GAP_MS: u64 = 1000;
@@ -78,16 +76,6 @@ fn parse_positive_i32(raw: Option<&[u8]>) -> Option<i32> {
     let text = std::str::from_utf8(raw?).ok()?;
     let parsed = text.parse::<i32>().ok()?;
     (parsed > 0).then_some(parsed)
-}
-
-fn profile_reading_limits<S: SettingsStorage>(settings: &Settings<S>) -> ReadingLimits {
-    let clamp = |id: &str| settings.integer(id).clamp(1, 1000) as i32;
-    ReadingLimits {
-        cps_warning: clamp(ids::GRID_CPS_WARNING),
-        cps_error: clamp(ids::GRID_CPS_ERROR),
-        line_length: clamp(ids::GRID_LINE_LENGTH),
-        max_lines: clamp(ids::GRID_MAX_LINES),
-    }
 }
 
 fn reading_limits(document: &SubtitleDocument, profile: ReadingLimits) -> ReadingLimits {
@@ -138,23 +126,6 @@ impl Default for EditorOptions {
     }
 }
 
-impl EditorOptions {
-    /// Reads editor options from profile [`Settings`].
-    pub fn from_settings<S: SettingsStorage>(settings: &Settings<S>) -> Self {
-        Self {
-            live_editing: !settings.boolean(ids::VIDEO_DISABLE_LIVE_EDITING),
-            dont_advance_on_times: settings.boolean(ids::EDITOR_DONT_GO_TO_NEXT_LINE_ON_TIMES_EDIT),
-            all_chars_for_cps: settings.boolean(ids::GRID_CALC_SPACES_AND_PUNCTUATION_FOR_CPS),
-            all_chars_for_wraps: settings.boolean(ids::GRID_CALC_SPACES_AND_PUNCTUATION_FOR_WRAPS),
-            limits: profile_reading_limits(settings),
-            soft_line_break: settings.boolean(ids::EDITOR_SOFT_LINE_BREAK),
-            save_after_character_count: settings
-                .integer(ids::EDITOR_SAVE_AFTER_CHARACTER_COUNT)
-                .clamp(0, 10_000) as u32,
-        }
-    }
-}
-
 /// Which text field in the line editor is targeted.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum EditorTextRole {
@@ -198,7 +169,6 @@ pub enum EditorProblem {
     NothingToSplit,
 }
 
-/// Whether `line` shows the kanji or the translation of the karaoke block of a Line before it.
 fn is_karaoke_part(session: &DocumentSession, line: LineId) -> bool {
     session.line_lock(line) == Some(LockReason::KaraokePart)
 }
@@ -217,7 +187,6 @@ fn unfinished_edit_problem(session: &DocumentSession) -> EditorProblem {
         .map_or(EditorProblem::None, EditorProblem::InvalidDraft)
 }
 
-/// An unfinished edit that breaks a rule is why a command is refused, so it names the problem.
 fn refused(session: &DocumentSession, refusal: CommandRefusal) -> EditorProblem {
     session.draft_problem().map_or(
         EditorProblem::CommandRefused(refusal),
@@ -332,7 +301,6 @@ impl RunKind {
     }
 }
 
-/// The run's own primary colour as `[red, green, blue]`; ASS writes it as `BBGGRR`.
 fn run_colour(run: &TagRun) -> Option<[u8; 3]> {
     let written = run
         .differs
@@ -446,11 +414,8 @@ struct DialogSession {
     held_draft: Option<HeldDraft>,
     opened: EditorText,
     opened_step: usize,
-    actual_font: FontValues,
-    edited_font: FontValues,
     number: i32,
     actual_colour: TagColour,
-    edited_colour: TagColour,
     carry_leading: Vec<u8>,
     carry_trailing: Vec<u8>,
 }
@@ -479,7 +444,6 @@ pub struct LineEditorState {
     shown_text: [String; 2],
     raw_text: [String; 2],
     carried_bytes: (usize, usize),
-    /// The original of a `.hss` karaoke block; `raw_text` is then its syllable text.
     syllables: Option<SyllableText>,
     syntax_runs: [Vec<SyntaxRun>; 2],
     text_state: TextState,
@@ -490,7 +454,7 @@ pub struct LineEditorState {
     chars_warning: bool,
 
     time_texts: EditorTimeTexts,
-    time_warnings: [bool; 3],
+    time_warnings: [bool; 2],
     stepped_time: [Option<String>; 3],
     stepped_number: [Option<String>; 4],
     attempted: String,
@@ -575,7 +539,7 @@ impl LineEditorState {
             cps_severity: 0.0,
             chars_warning: false,
             time_texts: EditorTimeTexts::default(),
-            time_warnings: [false; 3],
+            time_warnings: [false; 2],
             stepped_time: [None, None, None],
             stepped_number: [None, None, None, None],
             attempted: String::new(),
@@ -933,36 +897,12 @@ impl LineEditorState {
         self.time_warnings[1]
     }
 
-    pub fn duration_warning(&self) -> bool {
-        self.time_warnings[2]
-    }
-
     pub fn time_modified(&self, role: TimeFieldRole) -> bool {
         self.stepped_time[role as usize].is_some()
     }
 
     pub fn number_modified(&self, role: usize) -> bool {
         role < 4 && self.stepped_number[role].is_some()
-    }
-
-    pub fn stepped_times(&self) -> u8 {
-        let mut bits = 0u8;
-        for (i, slot) in self.stepped_time.iter().enumerate() {
-            if slot.is_some() {
-                bits |= 1 << i;
-            }
-        }
-        bits
-    }
-
-    pub fn stepped_numbers(&self) -> u8 {
-        let mut bits = 0u8;
-        for (i, slot) in self.stepped_number.iter().enumerate() {
-            if slot.is_some() {
-                bits |= 1 << i;
-            }
-        }
-        bits
     }
 
     pub fn stepped_time_text(&self, role: TimeFieldRole) -> Option<&str> {
@@ -1209,9 +1149,6 @@ impl LineEditorState {
         let mut out = line.clone();
         if let Some(c) = self.carry_for_line(line)
             && !out.translation().is_empty()
-            && out.translation().len() >= c.leading.len() + c.trailing.len()
-            && out.translation().starts_with(&c.leading)
-            && out.translation().ends_with(&c.trailing)
         {
             let end = out.translation().len() - c.trailing.len();
             let inner = out.translation()[c.leading.len()..end].to_vec();
@@ -1220,7 +1157,6 @@ impl LineEditorState {
         out
     }
 
-    /// The text of `role` in `line` as its field would show it with tags.
     fn edited_form(&self, line: &Line, role: EditorTextRole) -> String {
         match (role, &self.syllables) {
             (EditorTextRole::Original, Some(_)) => {
@@ -1251,7 +1187,6 @@ impl LineEditorState {
         }
     }
 
-    /// The translation of `before` under the tags `after` now has, or `None` when it isn't carried.
     fn carried_translation(&self, before: &Line, after: &Line) -> Option<CarriedTranslation> {
         if before.translation().is_empty() {
             return None;
@@ -1304,7 +1239,6 @@ impl LineEditorState {
         }
     }
 
-    /// `edited`, the original as the field has it, as the Line stores it.
     fn stored_original(
         &mut self,
         session: &DocumentSession,
@@ -1325,7 +1259,6 @@ impl LineEditorState {
         stored
     }
 
-    /// The active line's original as syllable text, when a `.hss` karaoke block shows it.
     fn syllables_of(&self, session: &DocumentSession, line: &Line) -> Option<SyllableText> {
         if session.line_lock(line.id) != Some(LockReason::Karaoke)
             || session.edit_lock(line.id).is_some()
@@ -1481,20 +1414,6 @@ impl LineEditorState {
         out
     }
 
-    /// Computes word-level diffs between the original snapshot when the line became active and now.
-    pub fn as_it_was_diffs(&self, role: EditorTextRole) -> Vec<DiffPart> {
-        let Some(orig) = &self.as_it_was else {
-            return Vec::new();
-        };
-        let before_bytes = match role {
-            EditorTextRole::Original => orig.text.as_slice(),
-            EditorTextRole::Translation => orig.translation(),
-        };
-        let before = to_utf16(&String::from_utf8_lossy(before_bytes));
-        let after = to_utf16(&self.raw_text[role.index()]);
-        word_diff(&before, &after)
-    }
-
     pub fn active_timebase(&self) -> Option<&LegacyTimebase> {
         if self.show_frames {
             self.timebase.as_ref().filter(|tb| tb.exact())
@@ -1525,7 +1444,6 @@ impl LineEditorState {
             .map(|shared| (**shared).clone())
     }
 
-    /// Synchronizes cached editor fields from `session`; only rebuilds document-wide lists when revision changes.
     /// Forgets the document and its line; the user's options and the video's timebase stay.
     pub fn close_document(&mut self) {
         *self = Self {
@@ -1561,7 +1479,7 @@ impl LineEditorState {
             self.dismissed_for = None;
             self.dismissed_runs.clear();
             self.saved_run_order_draft = None;
-            self.time_warnings = [false; 3];
+            self.time_warnings = [false; 2];
             self.drop_stepped();
             self.attempted.clear();
             self.problem = unfinished_edit_problem(session);
@@ -1791,26 +1709,16 @@ impl LineEditorState {
     }
 
     /// O(1) keystroke handler for the original text field.
-    pub fn text_edited(
-        &mut self,
-        session: &mut DocumentSession,
-        new_text: &str,
-        caret_utf16: usize,
-    ) -> bool {
+    pub fn text_edited(&mut self, session: &mut DocumentSession, new_text: &str) -> bool {
         self.edit_as_step(session, |state, session| {
-            state.edit_text_role(session, EditorTextRole::Original, new_text, caret_utf16)
+            state.edit_text_role(session, EditorTextRole::Original, new_text)
         })
     }
 
     /// O(1) keystroke handler for the translation text field.
-    pub fn translation_edited(
-        &mut self,
-        session: &mut DocumentSession,
-        new_text: &str,
-        caret_utf16: usize,
-    ) -> bool {
+    pub fn translation_edited(&mut self, session: &mut DocumentSession, new_text: &str) -> bool {
         self.edit_as_step(session, |state, session| {
-            state.edit_text_role(session, EditorTextRole::Translation, new_text, caret_utf16)
+            state.edit_text_role(session, EditorTextRole::Translation, new_text)
         })
     }
 
@@ -1819,7 +1727,6 @@ impl LineEditorState {
         session: &mut DocumentSession,
         role: EditorTextRole,
         new_text: &str,
-        _caret_utf16: usize,
     ) -> bool {
         if !self.editable() {
             self.problem = if session.is_read_only() {
@@ -1975,7 +1882,7 @@ impl LineEditorState {
     }
 
     pub fn clear_time_warnings(&mut self) {
-        self.time_warnings = [false; 3];
+        self.time_warnings = [false; 2];
     }
 
     pub fn drop_stepped(&mut self) {
@@ -2017,25 +1924,19 @@ impl LineEditorState {
         self.clear_time_warnings();
         self.apply_stepped(session);
         let pending = session.draft_line().is_some();
-        let sent = self.send_draft(session, false, None);
+        let sent = self.send_draft(session, None);
         self.reload_from_session(session);
         pending && sent
     }
 
-    /// Writes the pending edit to every selected line; false when it is invalid and stays pending.
-    fn send_draft(
-        &mut self,
-        session: &mut DocumentSession,
-        leaving: bool,
-        amending: Option<ContentId>,
-    ) -> bool {
+    fn send_draft(&mut self, session: &mut DocumentSession, amending: Option<ContentId>) -> bool {
         let mut companion = |before: &Line, after: &mut Line| {
             if let Some(carried) = self.carried_translation(before, after) {
                 after.set_translation(carried.translation);
                 after.set_extra(carried.extra);
             }
         };
-        session.commit_draft_to_selected(b"Edit Line", leaving, Some(&mut companion), amending);
+        session.commit_draft_to_selected(b"Edit Line", Some(&mut companion), amending);
         if session.draft_line().is_some() {
             if let Some(problem) = session.draft_problem() {
                 self.problem = EditorProblem::InvalidDraft(problem);
@@ -2045,11 +1946,6 @@ impl LineEditorState {
         self.problem = EditorProblem::None;
         self.attempted.clear();
         true
-    }
-
-    /// Commits pending changes without moving to the next line.
-    pub fn apply_changes(&mut self, session: &mut DocumentSession) -> bool {
-        self.commit(session)
     }
 
     /// Commits from a metadata or time field, advancing unless `dont_advance_on_times` holds.
@@ -2075,8 +1971,7 @@ impl LineEditorState {
         self.last_typed = None;
         self.clear_time_warnings();
         self.apply_stepped(session);
-        let last = session.document().lines().last().map(|line| line.id);
-        if session.draft_line().is_some() && !self.send_draft(session, last != Some(active), None) {
+        if session.draft_line().is_some() && !self.send_draft(session, None) {
             self.reload_from_session(session);
             return false;
         }
@@ -2219,7 +2114,7 @@ impl LineEditorState {
             return false;
         }
         let before = session.content_id();
-        let sent = self.send_draft(session, false, self.typing_step);
+        let sent = self.send_draft(session, self.typing_step);
         if session.content_id() != before {
             self.typing_step = Some(session.content_id());
         }
@@ -2312,7 +2207,7 @@ impl LineEditorState {
         next.extend_from_slice(&shown_u16[b..]);
         let caret = a + ins_u16.len();
         let next_str = to_utf8(&next);
-        if !self.edit_text_role(session, role, &next_str, caret) {
+        if !self.edit_text_role(session, role, &next_str) {
             return false;
         }
         self.pending_selection = Some(SelectionRequest {
@@ -2365,7 +2260,7 @@ impl LineEditorState {
         next.extend_from_slice(&shown[to..]);
         let caret = from + number.len();
         let next_str = to_utf8(&next);
-        self.edit_text_role(session, role, &next_str, caret);
+        self.edit_text_role(session, role, &next_str);
         if self.shown_text[role.index()] != next_str {
             return false;
         }
@@ -2377,18 +2272,6 @@ impl LineEditorState {
         true
     }
 
-    /// Returns whether the active line can be split into two non-empty lines at `caret_utf16`.
-    pub fn can_split_here(&self, role: EditorTextRole, caret_utf16: usize) -> bool {
-        if role != EditorTextRole::Original || !self.editable() {
-            return false;
-        }
-        let text = to_utf16(self.stored_text(role));
-        self.split_place(caret_utf16)
-            .is_some_and(|(at, _)| split_text_at(&text, at).is_some())
-    }
-
-    /// Where a split of the original at the caret is in its stored text. A karaoke block splits only between syllables,
-    /// at the time in milliseconds that the second one starts.
     fn split_place(&self, caret_utf16: usize) -> Option<(usize, Option<i64>)> {
         let raw_pos = if self.show_tags {
             caret_utf16
@@ -2588,10 +2471,8 @@ impl LineEditorState {
         text: &str,
     ) -> bool {
         let Ok(value) = text.trim().parse::<i64>() else {
-            if session.invalid_commit_policy() == InvalidCommitPolicy::Block {
-                self.problem = EditorProblem::MarginNotWhole;
-                self.attempted = text.to_owned();
-            }
+            self.problem = EditorProblem::MarginNotWhole;
+            self.attempted = text.to_owned();
             return false;
         };
         let Some(active) = session.selection().active else {
@@ -2639,14 +2520,8 @@ impl LineEditorState {
                 if parsed.time_resolved {
                     let ms = field_precision_time(self.format, parsed.ms);
                     change.start = Some(DocumentTime::from_microseconds(ms * 1000));
-                    if let Some(frame) = parsed.frame {
-                        change.start_frame = Some(Some(frame));
-                    } else if self.format == SubtitleFormat::MicroDvd
-                        && let Some(m) = micro_dvd_field_time(ms, rate)
-                    {
-                        change.start_frame = Some(Some(m.frame));
-                    }
-                } else if let Some(frame) = parsed.frame {
+                }
+                if let Some(frame) = parsed.frame {
                     change.start_frame = Some(Some(frame));
                 }
             }
@@ -2654,14 +2529,8 @@ impl LineEditorState {
                 if parsed.time_resolved {
                     let ms = field_precision_time(self.format, parsed.ms);
                     change.end = Some(DocumentTime::from_microseconds(ms * 1000));
-                    if let Some(frame) = parsed.frame {
-                        change.end_frame = Some(Some(frame));
-                    } else if self.format == SubtitleFormat::MicroDvd
-                        && let Some(m) = micro_dvd_field_time(ms, rate)
-                    {
-                        change.end_frame = Some(Some(m.frame));
-                    }
-                } else if let Some(frame) = parsed.frame {
+                }
+                if let Some(frame) = parsed.frame {
                     change.end_frame = Some(Some(frame));
                 }
             }
@@ -2671,17 +2540,9 @@ impl LineEditorState {
                     let new_end = field_precision_time(self.format, start_ms + parsed.ms.max(0));
                     change.end = Some(DocumentTime::from_microseconds(new_end * 1000));
                 }
-                if self.format == SubtitleFormat::MicroDvd {
+                if let Some(df) = parsed.frame {
                     let start_f = line.start_frame().unwrap_or(0);
-                    if let Some(df) = parsed.frame {
-                        change.end_frame = Some(Some(start_f + df.max(0)));
-                    } else if parsed.time_resolved {
-                        let new_end =
-                            field_precision_time(self.format, start_ms + parsed.ms.max(0));
-                        if let Some(m) = micro_dvd_field_time(new_end, rate) {
-                            change.end_frame = Some(Some(m.frame));
-                        }
-                    }
+                    change.end_frame = Some(Some(start_f + df.max(0)));
                 }
             }
         }
@@ -2701,7 +2562,6 @@ impl LineEditorState {
         true
     }
 
-    /// Fits the last of the syllables typed before the line's times changed to its new end.
     fn retime_typed_syllables(&mut self, session: &mut DocumentSession, active: LineId) {
         let Some(typed) = self.syllables.as_ref().map(|it| it.text().to_owned()) else {
             return;
@@ -3354,17 +3214,7 @@ impl LineEditorState {
 
     /// Toggles `unconfirmed` on the active line and advances to the next line (appending one at EOF).
     pub fn toggle_unconfirmed_and_advance(&mut self, session: &mut DocumentSession) -> bool {
-        if !self.can_edit() || !self.has_line {
-            return false;
-        }
-        if !self.translation_mode {
-            self.problem = EditorProblem::UnconfirmedTranslationOnly;
-            return false;
-        }
-        if !self.toggle_unconfirmed(session) {
-            return false;
-        }
-        self.next_line(session, true)
+        self.toggle_unconfirmed(session) && self.next_line(session, true)
     }
 
     /// Selects the next visible unconfirmed line in translation mode, wrapping around.
@@ -3423,16 +3273,6 @@ impl LineEditorState {
             self.problem = not_found;
             false
         }
-    }
-
-    /// Extracts transferable tags from the active line's original text.
-    pub fn original_tags(&self) -> Option<OriginalTags> {
-        if !self.has_line {
-            return None;
-        }
-        let orig = to_utf16(&self.raw_text[0]);
-        let style = self.style_for_active();
-        Some(read_original_tags(&orig, style, &self.styles))
     }
 
     /// Copies the original text into the translation field (in draft, preserving tag transfer runs when enabled).
@@ -3495,7 +3335,7 @@ impl LineEditorState {
         next.extend_from_slice(&trans_u16[caret..]);
         let next_caret = caret + piece.len();
         let next_str = to_utf8(&next);
-        if !self.translation_edited(session, &next_str, next_caret) {
+        if !self.translation_edited(session, &next_str) {
             return false;
         }
         self.pending_selection = Some(SelectionRequest {
@@ -3686,108 +3526,6 @@ impl LineEditorState {
         true
     }
 
-    /// Begins a live-preview font dialog session at the given selection.
-    pub fn begin_font(
-        &mut self,
-        session: &DocumentSession,
-        role: EditorTextRole,
-        selection_start: usize,
-        selection_end: usize,
-    ) -> Option<FontValues> {
-        if !self.editable() {
-            return None;
-        }
-        let ass = self.ass_fields();
-        let carry = if role == EditorTextRole::Translation {
-            self.active_record(session).and_then(|l| {
-                self.carry_for_line(&l)
-                    .map(|c| (self.inner_translation(&l), c))
-            })
-        } else {
-            None
-        };
-        let (target_text, raw_start, raw_end, carry_leading, carry_trailing) =
-            if let Some((inner, c)) = carry {
-                let (s, e) = if self.show_tags {
-                    (selection_start as isize, selection_end as isize)
-                } else {
-                    raw_selection(&project(&inner), selection_start, selection_end)
-                };
-                (inner, s, e, c.leading, c.trailing)
-            } else {
-                let (s, e) = self.display_to_raw_span(role, selection_start, selection_end);
-                (
-                    self.raw_text[role.index()].clone(),
-                    s,
-                    e,
-                    Vec::new(),
-                    Vec::new(),
-                )
-            };
-        let state = EditorText::from_str(&target_text, raw_start, raw_end);
-        let base_font = if ass {
-            self.style_for_active()
-                .map(|s| FontValues {
-                    name: to_utf16(&s.fontname),
-                    size: to_utf16(&s.fontsize),
-                    bold: s.bold,
-                    italic: s.italic,
-                    underline: s.underline,
-                    strike_out: s.strike_out,
-                })
-                .unwrap_or_else(default_font_values)
-        } else {
-            default_font_values()
-        };
-        let (actual_font, position) = if ass {
-            font_in_effect(&state, base_font)
-        } else {
-            (base_font, raw_start)
-        };
-        self.dialog = Some(DialogSession {
-            role,
-            several: session.edited_together().len() > 1,
-            ass,
-            format: self.non_ass_format(),
-            opened: state.clone(),
-            state,
-            position,
-            held_draft: HeldDraft::of(session),
-            opened_step: step_since_open(session),
-            actual_font: actual_font.clone(),
-            edited_font: actual_font.clone(),
-            number: 1,
-            actual_colour: TagColour::default(),
-            edited_colour: TagColour::default(),
-            carry_leading,
-            carry_trailing,
-        });
-        Some(actual_font)
-    }
-
-    /// Applies an incremental font change during an open font dialog session.
-    pub fn change_font(&mut self, session: &mut DocumentSession, chosen: &FontValues) -> bool {
-        let Some(mut d) = self.dialog.take() else {
-            return false;
-        };
-        let steps = font_steps(&d.edited_font, chosen, &d.actual_font, d.ass);
-        if steps.is_empty() {
-            self.dialog = Some(d);
-            return false;
-        }
-        let ok = self.apply_dialog_change(
-            session,
-            &mut d,
-            |state, pos, fmt| apply_steps(state, &steps, fmt, pos),
-            |text, trans, fmt| apply_steps_to_line(text, trans, &steps, fmt),
-        );
-        if ok {
-            d.edited_font = chosen.clone();
-        }
-        self.dialog = Some(d);
-        ok
-    }
-
     /// Begins a live-preview colour dialog session for colour slot `number` (`1..=4`).
     pub fn begin_colour(
         &mut self,
@@ -3855,11 +3593,8 @@ impl LineEditorState {
             position,
             held_draft: HeldDraft::of(session),
             opened_step: step_since_open(session),
-            actual_font: FontValues::default(),
-            edited_font: FontValues::default(),
             number,
             actual_colour,
-            edited_colour: actual_colour,
             carry_leading,
             carry_trailing,
         });
@@ -3895,9 +3630,6 @@ impl LineEditorState {
                 }
             },
         );
-        if ok {
-            d.edited_colour = chosen;
-        }
         self.dialog = Some(d);
         ok
     }
@@ -3985,7 +3717,7 @@ impl LineEditorState {
         ok
     }
 
-    /// Commits (`accepted == true`) or rolls back (`accepted == false`) an active font/colour dialog.
+    /// Commits (`accepted == true`) or rolls back (`accepted == false`) an active colour dialog.
     pub fn end_dialog(&mut self, session: &mut DocumentSession, accepted: bool) {
         let Some(d) = self.dialog.take() else {
             return;

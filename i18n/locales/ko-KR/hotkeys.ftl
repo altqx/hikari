@@ -50,12 +50,6 @@ hotkeys-quick-fix = 빠른 수정
 
 hotkeys-repeat-last-ai-action = 마지막 AI 작업 반복
 
-hotkeys-this-shortcut-already-exists-for = 이 단축키는 이미 “{ $arg1 }”에 할당되어 있습니다.
-
-hotkeys-this-shortcut-already-exists-in-ac18e018 = 이 단축키는 다른 여러 창에서 이미 “{ $arg1 }”에 할당되어 있습니다.
-
-hotkeys-this-shortcut-already-exists-in-4ef15eff = 이 단축키는 다른 창에서 이미 “{ $arg1 }”에 할당되어 있습니다.
-
 hotkeys-exit = 종료
 
 hotkeys-the-shortcut-of-view-all = “모두 보기”의 단축키 { $arg1 }(을)를 제거했습니다. 보기 배치는 폐지되었으므로 대신 레이아웃 전환기를 사용하십시오.
@@ -1102,8 +1096,6 @@ hotkeys-group-visual-tools = 시각 도구
 hotkeys-group-vector-clip-tools = 벡터 클립 도구
 
 hotkeys-group-navigation = 탐색
-
-hotkeys-group-macros-and-plugins = 매크로 및 플러그인
 
 hotkeys-increase-text-size = 텍스트 크기 키우기
 

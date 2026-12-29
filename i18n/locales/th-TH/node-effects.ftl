@@ -103,8 +103,6 @@ node-effects-more-outputs =
 
 node-effects-fewer-outputs = แสดงเอาต์พุตน้อยลง
 
-node-effects-insert-a-node-here-d7b7673c = แทรกโหนดที่นี่
-
 node-effects-this-file-has-no-node = ไฟล์นี้ยังไม่มีเอฟเฟกต์โหนด
 
 node-effects-this-graph-can-t-be = อ่านกราฟนี้ไม่ได้
@@ -426,8 +424,6 @@ node-effects-wrote-lines-in-on-the =
        *[other] เขียน { $count } บรรทัดใน { $arg1 } จากการทำงานครั้งล่าสุด
     }
 
-node-effects-1-line = 1 บรรทัด
-
 node-effects-lines =
     { $count ->
         [1] 1 บรรทัด
@@ -458,8 +454,6 @@ node-effects-no-preview-the-graph-has = ไม่มีตัวอย่าง:
 node-effects-the-graph-writes-no-lines = กราฟนี้ไม่ได้สร้างผลลัพธ์สำหรับบรรทัด { $arg1 }
 
 # Which karaoke lines the graph applies to: "24 karaoke lines, Default" or "24 karaoke lines, all styles"
-node-effects-1-karaoke-line = 1 บรรทัดคาราโอเกะ
-
 node-effects-karaoke-lines =
     { $count ->
         [1] 1 บรรทัดคาราโอเกะ
@@ -502,8 +496,6 @@ node-effects-choose-all-8a2a5b8c = เลือก { $arg1 } ทั้งหม�
 node-effects-clear = ล้าง
 
 node-effects-use-the-grid-s-selection = ใช้ส่วนที่เลือกในตาราง
-
-node-effects-1-selected-line = บรรทัดที่เลือก 1 บรรทัด
 
 node-effects-selected-lines =
     { $count ->
@@ -576,8 +568,6 @@ node-effects-sources-chosen-line-s =
 node-effects-the-file-changed-while-applying = ไฟล์เปลี่ยนไประหว่างนำไปใช้ ไม่ได้เขียนข้อมูลใด
 
 node-effects-apply-again = นำไปใช้อีกครั้ง
-
-node-effects-apply-to-the-chosen-lines = นำไปใช้กับบรรทัดที่เลือกไว้
 
 node-effects-dismiss = ปิด
 

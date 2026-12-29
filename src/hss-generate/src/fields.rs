@@ -30,7 +30,6 @@ pub(crate) fn has_flag(items: &[ExtraItem], key: &str) -> bool {
     items.iter().any(is_set)
 }
 
-/// The first value of `key` as `read` understands it, `None` when the block leaves it out.
 pub(crate) fn read<T>(
     items: &[ExtraItem],
     key: &str,
@@ -43,7 +42,6 @@ pub(crate) fn read<T>(
     Ok(Some(value))
 }
 
-/// The source Line alone, as the tool finds it in an `.ass`.
 pub(crate) fn source_alone(
     source: &HssBlock,
     ctx: &GeneratorContext<'_>,

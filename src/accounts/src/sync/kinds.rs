@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Display;
 use std::fs;
 use std::io::{self, ErrorKind};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use hikari_settings::{
@@ -29,7 +29,7 @@ const CATALOGS_DIR: &str = "catalogs";
 const MAX_LAYOUT_NAME_CHARS: usize = 64;
 const VALID_HOTKEY_WINDOWS: [&str; 6] = ["global", "grid", "editor", "video", "audio", "nodeGraph"];
 
-/// Constructs all 6 Stream (c) sync adapters rooted at `user_root` (`UserFolder::root()`).
+/// Constructs every sync adapter except Plugin Sync, rooted at `user_root` (`UserFolder::root()`).
 pub fn default_sync_kinds(user_root: PathBuf) -> Vec<Arc<dyn SyncKind>> {
     vec![
         Arc::new(SettingsSyncKind::new(user_root.clone())),
@@ -449,9 +449,7 @@ impl SyncKind for SnippetsAndNodesSyncKind {
                     }
                 }
                 "node" => {
-                    let mut val = entry.value.clone();
-                    strip_lua_trust_fields(&mut val);
-                    desired_nodes.insert(name.to_owned(), val);
+                    desired_nodes.insert(name.to_owned(), entry.value.clone());
                 }
                 _ => {}
             }
@@ -624,9 +622,6 @@ impl SyncKind for PresetsSyncKind {
             let Ok(blob) = serde_json::from_value::<PresetBlob>(entry.value.clone()) else {
                 continue;
             };
-            if !blob.ext.is_empty() && !is_safe_extension(&blob.ext) {
-                continue;
-            }
             let Some(file_name) = resolve_preset_file_name(name, &blob.ext) else {
                 continue;
             };
@@ -1352,8 +1347,6 @@ fn field_has_path_expression(value: Option<&Value>) -> bool {
 fn is_safe_name(name: &str) -> bool {
     if name.is_empty()
         || name.len() > 128
-        || name == "."
-        || name == ".."
         || name.ends_with('.')
         || name.ends_with(' ')
         || name.bytes().any(|b| {
@@ -1367,11 +1360,7 @@ fn is_safe_name(name: &str) -> bool {
     {
         return false;
     }
-    if is_windows_reserved_name(name) {
-        return false;
-    }
-    let mut comps = Path::new(name).components();
-    matches!(comps.next(), Some(Component::Normal(_))) && comps.next().is_none()
+    !is_windows_reserved_name(name)
 }
 
 fn is_windows_reserved_name(name: &str) -> bool {

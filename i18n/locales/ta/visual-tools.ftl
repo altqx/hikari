@@ -273,10 +273,6 @@ visual-tools-this-project = இந்தத் திட்டப்பணி
 
 visual-tools-yours-b3df9224 = உங்களுடையவை
 
-visual-tools-copy-to-yours = உங்களுடையவற்றுக்கு நகலெடு
-
-visual-tools-move-to-yours = உங்களுடையவற்றுக்கு நகர்த்து
-
 visual-tools-yours-10a84507 = உங்களுடையது
 
 visual-tools-duplicate = நகலாக்கு
@@ -324,10 +320,6 @@ visual-tools-redo-f18ba330 = மீண்டும்செய்
 
 visual-tools-redo-35cf688a = “{ $arg1 }” மீண்டும்செய்
 
-visual-tools-copy-to-project = திட்டப்பணிக்கு நகலெடு
-
-visual-tools-move-to-project = திட்டப்பணிக்கு நகர்த்து
-
 visual-tools-restore-default-shapes-e0f0ed90 = இயல்புநிலை வடிவங்களை மீட்டமை…
 
 visual-tools-tag = குறிச்சொல்
@@ -344,19 +336,13 @@ visual-tools-shapes = வடிவங்கள்
 
 visual-tools-delete-shape = வடிவத்தை நீக்கு
 
-visual-tools-preserve-aspect-ratio = தோற்ற விகிதத்தைப் பேணு
-
 visual-tools-shape-78dddf14 = வடிவம்
 
 visual-tools-replace = மாற்று
 
-visual-tools-copy-video-position = வீடியோ நிலையை நகலெடு
-
 visual-tools-at-the-cursor = கர்சரில்
 
 visual-tools-at-the-start-of-the = உரையின் தொடக்கத்தில்
-
-visual-tools-clip-rectangle-with-animation = { $arg1 } அசைவூட்டத்துடன் செவ்வக கிளிப்
 
 visual-tools-set-by-line-number = வரி எண்ணின்படி அமை
 
@@ -379,8 +365,6 @@ visual-tools-shape-c77811d1 = வடிவம்: { $arg1 }
 visual-tools-visual-tools = காட்சிக் கருவிகள்
 
 visual-tools-more-tools = மேலும் கருவிகள்
-
-visual-tools-not-available-yet = { $arg1 } (இன்னும் கிடைக்கவில்லை)
 
 visual-tools-pick-selected-lines = தேர்ந்தெடுத்த வரிகளை எடு
 
@@ -412,28 +396,6 @@ visual-tools-last-change = கடைசி மாற்றம்
 visual-tools-close = மூடு
 
 visual-tools-change-a-value-to-redo = அந்தப் படிக்குப் பதிலாக மீண்டும் பயன்படுத்த ஒரு மதிப்பைத் திருத்தவும்
-
-visual-tools-position-pointer = நிலைச் சுட்டி
-
-visual-tools-text-positioning = உரை நிலைப்படுத்தல்
-
-visual-tools-text-moving = உரை நகர்த்தல்
-
-visual-tools-text-scaling = உரை அளவீடு
-
-visual-tools-text-z-rotation = உரை Z சுழற்சி
-
-visual-tools-text-x-y-rotation = உரை X / Y சுழற்சி
-
-visual-tools-rectangle-clipping = செவ்வகக் கிளிப்
-
-visual-tools-vector-clipping = திசையன் கிளிப்
-
-visual-tools-vector-drawing = திசையன் வரைதல்
-
-visual-tools-position-shifter = நிலை நகர்த்தி
-
-visual-tools-hydra = Hydra
 
 # A visual tool's short name in the full-screen tool rail
 visual-tools-pointer = சுட்டி
@@ -736,8 +698,6 @@ visual-tools-after-bottom = பின்-கீழ்
 visual-tools-after-centre = பின்-மையம்
 
 visual-tools-after-top = பின்-மேல்
-
-visual-tools-bad-range = தவறான வரம்பு
 
 visual-tools-before-bottom = முன்-கீழ்
 

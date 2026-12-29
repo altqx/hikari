@@ -198,7 +198,7 @@ fn show_next(over: gpui::WindowId, cx: &mut App) {
     };
     questions.shown = Some(Shown { id, answered });
     let layer = questions.layer.clone();
-    layer.update(cx, |layer, cx| layer.ask(spec, None, cx));
+    layer.update(cx, |layer, cx| layer.ask(spec, cx));
 }
 
 fn finish_shown(over: gpui::WindowId, outcome: MessageBoxOutcome, cx: &mut App) {

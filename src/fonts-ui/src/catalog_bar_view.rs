@@ -197,10 +197,6 @@ impl FontCatalogBarView {
         bar
     }
 
-    pub fn fonts(&self) -> &Entity<FontCatalogBarFonts> {
-        &self.fonts
-    }
-
     fn show_project_fonts(&mut self, cx: &mut Context<Self>) {
         self.project_fonts = self
             .project_window
@@ -621,7 +617,6 @@ mod tests {
     use gpui::{Keystroke, TestAppContext};
     use hikari_fonts::FontServicePort;
     use hikari_i18n::I18n;
-    use hikari_seams::NoopFontResolver;
     use hikari_shell::{I18nEntity, ensure_theme_initialized};
 
     use super::*;
@@ -648,8 +643,7 @@ mod tests {
         let dir =
             std::env::temp_dir().join(format!("hikari-catalog-bar-kb-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
-        let service: Arc<dyn FontServicePort> =
-            Arc::new(FallbackFontService::new(Arc::new(NoopFontResolver)));
+        let service: Arc<dyn FontServicePort> = Arc::new(FallbackFontService);
 
         cx.update(|cx| {
             gpui_component::init(cx);

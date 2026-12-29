@@ -6,8 +6,6 @@ status-bar-lines-selected = 已选择 { $arg1 } 行
 
 status-bar-hidden = （已隐藏 { $arg1 } 行）
 
-status-bar-time-elapsed = 已用时间：{ $arg1 }
-
 status-bar-video-zoom = 视频缩放
 
 status-bar-video-duration = 视频时长

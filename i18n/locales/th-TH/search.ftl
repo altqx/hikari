@@ -168,8 +168,6 @@ search-failed-to-find-match-for = จับคู่นิพจน์ทั่�
 
 search-cannot-back-up = สำรอง { $arg1 } ไม่ได้
 
-search-cannot-open-file = เปิดไฟล์ { $arg1 } ไม่ได้
-
 search-cannot-write-file-it-was = เขียน { $arg1 } ไม่ได้ ไฟล์ยังคงเหมือนเดิม
 
 search-file-has-bytes-it-would-lose = แทนที่ใน { $arg1 } ไม่ได้: มีบางไบต์ที่ไม่สามารถถอดรหัสและเขียนกลับอย่างปลอดภัย ไฟล์ยังคงเหมือนเดิม
@@ -177,5 +175,3 @@ search-file-has-bytes-it-would-lose = แทนที่ใน { $arg1 } ไม�
 search-file-saved-as-utf-8 = บันทึก { $arg1 } เป็น UTF-8 แล้ว เนื่องจากการเข้ารหัสเดิมไม่สามารถเก็บข้อความใหม่ได้
 
 search-lines-locked = ข้ามบรรทัดที่เป็นของบล็อกคาราโอเกะใน { $arg1 }: { $arg2 }
-
-search-could-not-be-restored-its = กู้คืน { $arg1 } ไม่ได้ ไฟล์สำรองอยู่ที่ { $arg2 }

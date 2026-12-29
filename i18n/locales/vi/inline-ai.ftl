@@ -6,8 +6,6 @@ inline-ai-fix-spelling = Sửa chính tả
 
 inline-ai-translate = Dịch
 
-inline-ai-line-s-25057915 = { $arg1 } ({ $count } dòng)
-
 inline-ai-synonym = Từ đồng nghĩa
 
 inline-ai-ai-actions = Thao tác AI
@@ -49,8 +47,6 @@ inline-ai-translator = Dịch thuật
 inline-ai-reviewer = Kiểm duyệt
 
 inline-ai-line-s-b7bd305a = { $arg1 } { $count } dòng
-
-inline-ai-close = Đóng
 
 inline-ai-how-to-rewrite-for-example = Yêu cầu viết lại (ví dụ: bớt trang trọng, ít từ hơn)
 

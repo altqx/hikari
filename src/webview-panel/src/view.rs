@@ -3,7 +3,6 @@ use std::cell::{Cell, RefCell};
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
@@ -91,7 +90,6 @@ async fn engine_started(
 /// gpui drops this with the first frame that doesn't draw the panel.
 struct DrawnMark;
 
-/// HikariSub's text menu over the page `view` belongs to.
 struct OpenTextMenu {
     view: u64,
     chosen: Rc<Cell<Option<PageTextCommand>>>,
@@ -109,12 +107,6 @@ fn page_command(action: TextMenuAction) -> PageTextCommand {
     }
 }
 
-struct SnapshotReady {
-    image: Option<Arc<RenderImage>>,
-    capture_us: u64,
-}
-
-/// Dockable GPUI view hosting one full-trust plugin web view panel.
 pub struct WebViewPanelView {
     focus_handle: FocusHandle,
     i18n: Entity<I18nEntity>,
@@ -127,8 +119,8 @@ pub struct WebViewPanelView {
     text_menu: Option<OpenTextMenu>,
     creating: Option<Task<()>>,
     drawn: Option<(EntityId, Subscription)>,
-    snap_tx: Sender<SnapshotReady>,
-    snap_rx: Receiver<SnapshotReady>,
+    snap_tx: Sender<Option<Arc<RenderImage>>>,
+    snap_rx: Receiver<Option<Arc<RenderImage>>>,
     last_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     pending_show_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     snapshot: Option<Arc<RenderImage>>,
@@ -139,10 +131,6 @@ pub struct WebViewPanelView {
     closed: bool,
     opening_since: Option<Instant>,
     loading_shown: bool,
-    last_capture_us: u64,
-    blocked_navigations: Arc<AtomicUsize>,
-    blocked_popups: Arc<AtomicUsize>,
-    shortcuts_forwarded: Vec<ForwardedShortcut>,
     stand_in: Option<AnyView>,
     body_scroll: ScrollHandle,
     occlusion_entity: Option<Entity<OverlayOcclusion>>,
@@ -193,7 +181,7 @@ impl WebViewPanelView {
 
         let (ipc_tx, ipc_rx) = mpsc::channel();
         let (menu_tx, menu_rx) = mpsc::channel();
-        let (snap_tx, snap_rx) = mpsc::channel::<SnapshotReady>();
+        let (snap_tx, snap_rx) = mpsc::channel();
 
         let mut subscriptions = Vec::new();
         subscriptions.push(
@@ -275,10 +263,6 @@ impl WebViewPanelView {
             closed: false,
             opening_since: None,
             loading_shown: false,
-            last_capture_us: 0,
-            blocked_navigations: Arc::new(AtomicUsize::new(0)),
-            blocked_popups: Arc::new(AtomicUsize::new(0)),
-            shortcuts_forwarded: Vec::new(),
             stand_in: None,
             body_scroll: ScrollHandle::new(),
             occlusion_entity,
@@ -288,78 +272,17 @@ impl WebViewPanelView {
         this
     }
 
-    pub fn lifecycle_state(&self) -> &PanelLifecycleState {
-        self.session.state()
-    }
-
-    pub fn load_error(&self) -> Option<&str> {
-        self.session.load_error()
-    }
-
     pub fn is_held(&self) -> bool {
         matches!(self.session.state(), PanelLifecycleState::Held)
-    }
-
-    pub fn has_live_webview(&self) -> bool {
-        self.session.has_handle()
-    }
-
-    pub fn is_parked(&self) -> bool {
-        self.session.is_parked()
-    }
-
-    pub fn has_snapshot(&self) -> bool {
-        self.snapshot.is_some()
-    }
-
-    pub fn last_capture_us(&self) -> u64 {
-        self.last_capture_us
-    }
-
-    pub fn last_bounds(&self) -> Option<Bounds<Pixels>> {
-        *self.last_bounds.borrow()
-    }
-
-    pub fn blocked_navigations(&self) -> usize {
-        self.blocked_navigations.load(Ordering::Relaxed)
-    }
-
-    pub fn blocked_popups(&self) -> usize {
-        self.blocked_popups.load(Ordering::Relaxed)
-    }
-
-    pub fn forwarded_shortcuts(&self) -> &[ForwardedShortcut] {
-        &self.shortcuts_forwarded
-    }
-
-    pub fn icon_valid(&self, window: &Window, cx: &App) -> bool {
-        let theme = active_theme(cx);
-        let rtl = self.i18n.read(cx).right_to_left();
-        resolve_panel_icon(
-            &self.session.spec().plugin_id,
-            self.session.spec().icon.as_deref(),
-            px(16.0),
-            &theme,
-            rtl,
-            window,
-            cx,
-        )
-        .is_some()
     }
 
     fn make_callbacks(&self, view_number: u64) -> WebViewCallbacks {
         let ipc = self.ipc_tx.clone();
         let menus = self.menu_tx.clone();
-        let nav = Arc::clone(&self.blocked_navigations);
-        let popups = Arc::clone(&self.blocked_popups);
         WebViewCallbacks {
             on_ipc: Arc::new(move |raw| drop(ipc.send((view_number, raw)))),
-            on_blocked_navigation: Arc::new(move |_| {
-                nav.fetch_add(1, Ordering::Relaxed);
-            }),
-            on_blocked_popup: Arc::new(move |_| {
-                popups.fetch_add(1, Ordering::Relaxed);
-            }),
+            on_blocked_navigation: Arc::new(|_| {}),
+            on_blocked_popup: Arc::new(|_| {}),
             on_text_menu: Arc::new(move |menu| {
                 let _ = menus.send((view_number, menu));
             }),
@@ -376,9 +299,6 @@ impl WebViewPanelView {
         match support {
             DisplaySupport::ReadyX11 => Some(RawWindowHandle::Xcb(
                 raw_window_handle::XcbWindowHandle::new(std::num::NonZeroU32::new(1)?),
-            )),
-            DisplaySupport::ReadyWindows => Some(RawWindowHandle::Win32(
-                raw_window_handle::Win32WindowHandle::new(std::num::NonZeroIsize::new(1)?),
             )),
             _ => None,
         }
@@ -432,7 +352,6 @@ impl WebViewPanelView {
         });
     }
 
-    /// Triggers an explicit reload (from `"Load again"` on a held or errored panel).
     pub fn load_again(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.closed = false;
         let bounds = self.last_bounds.borrow().unwrap_or_else(|| {
@@ -588,11 +507,6 @@ impl WebViewPanelView {
         self.with_ledger(cx, WebViewPanelSession::close);
     }
 
-    pub fn close_panel(&mut self, cx: &mut Context<Self>) {
-        self.teardown(cx);
-        cx.notify();
-    }
-
     fn note_drawn(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mark = window.use_keyed_state("drawn", cx, |_, _| DrawnMark);
         let known = self.drawn.as_ref().map(|(mark, _)| *mark);
@@ -646,9 +560,8 @@ impl WebViewPanelView {
         let pictures = self.snap_tx.clone();
         self.session.capture_snapshot(
             self.scale_factor,
-            Box::new(move |picture, capture_us| {
-                let image = picture.and_then(snapshot_to_render_image);
-                let _ = pictures.send(SnapshotReady { image, capture_us });
+            Box::new(move |picture, _| {
+                let _ = pictures.send(picture.and_then(snapshot_to_render_image));
             }),
         );
         cx.notify();
@@ -714,12 +627,11 @@ impl WebViewPanelView {
     }
 
     pub fn drain_snapshots(&mut self, cx: &mut Context<Self>) {
-        while let Ok(ready) = self.snap_rx.try_recv() {
-            self.last_capture_us = ready.capture_us;
+        while let Ok(image) = self.snap_rx.try_recv() {
             if self.covered_since.is_none() && !self.session.is_parked() {
                 continue;
             }
-            self.snapshot = ready.image;
+            self.snapshot = image;
             self.snapshot_painted_frames = 0;
             if self.snapshot.is_none() {
                 self.park();
@@ -745,10 +657,7 @@ impl WebViewPanelView {
             }
             if let Some(event) = self.session.handle_ipc_raw(&raw, now, bridge.as_ref()) {
                 match event {
-                    SessionEvent::Shortcut(sc) => {
-                        self.run_shortcut(&sc, cx);
-                        self.shortcuts_forwarded.push(sc);
-                    }
+                    SessionEvent::Shortcut(sc) => self.run_shortcut(&sc, cx),
                     SessionEvent::PanelMessage(data) => self.send_to_plugin(data, cx),
                     SessionEvent::Call {
                         question,
@@ -1265,7 +1174,6 @@ impl Render for WebViewPanelView {
     }
 }
 
-/// Lazy `PanelRegistration` for one full-trust plugin web view panel.
 pub struct WebViewPanelRegistration {
     spec: WebViewPanelSpec,
 }
@@ -1273,10 +1181,6 @@ pub struct WebViewPanelRegistration {
 impl WebViewPanelRegistration {
     pub fn new(spec: WebViewPanelSpec) -> Self {
         Self { spec }
-    }
-
-    pub fn spec(&self) -> &WebViewPanelSpec {
-        &self.spec
     }
 }
 
@@ -1287,7 +1191,6 @@ impl PanelRegistration for WebViewPanelRegistration {
             icon: self.spec.icon.clone().map(Cow::Owned),
             preferred_placement: panel_placement(self.spec.area),
             minimum_body_hint: size(px(min_w as f32), px(min_h as f32)),
-            show_in_view_menu: true,
             ..PanelDescriptor::new(
                 Cow::Owned(self.spec.dock_id.clone()),
                 Cow::Borrowed("plugins-panel"),
@@ -1350,6 +1253,7 @@ mod tests {
     };
     use hikari_webview_core::{FakeWebViewBackend, LimitsProof, WebViewCreateConfig};
     use std::any::Any;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     thread_local! {
         static APP: RefCell<Option<AsyncApp>> = const { RefCell::new(None) };
@@ -1509,7 +1413,7 @@ mod tests {
         next_tick(cx);
         assert_eq!(backend.0.records().len(), 1);
         tell(cx, r#"{"kind":"limits_checked","contained":true}"#);
-        assert!(panel.read_with(cx, |panel, _| panel.has_live_webview()));
+        assert!(panel.read_with(cx, |panel, _| panel.session.has_handle()));
         assert!(!panel.read_with(cx, |panel, _| panel.session.is_open()));
         tell(cx, r#"{"kind":"page_opened"}"#);
         assert!(panel.read_with(cx, |panel, _| panel.session.is_open()));
@@ -1553,10 +1457,10 @@ mod tests {
             .0
             .emit_ipc(1, hikari_webview_core::VIEW_FAILED_MESSAGE);
         next_tick(cx);
-        assert!(panel.read_with(cx, |panel, _| panel.load_error().is_some()));
-        assert!(!panel.read_with(cx, |panel, _| panel.has_live_webview()));
+        assert!(panel.read_with(cx, |panel, _| panel.session.load_error().is_some()));
+        assert!(!panel.read_with(cx, |panel, _| panel.session.has_handle()));
 
-        panel.update(cx, |panel, cx| panel.close_panel(cx));
+        panel.update(cx, |panel, cx| panel.teardown(cx));
         APP.set(None);
         let _ = std::fs::remove_dir_all(&root);
     }

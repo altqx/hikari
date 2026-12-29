@@ -10,14 +10,6 @@ tabs-close-e51898a3 = 关闭 { $arg1 }
 
 tabs-open-new-tab = 打开新标签页
 
-tabs-subtitles = 字幕
-
-tabs-video = 视频
-
-tabs-audio = 音频
-
-tabs-keyframes = 关键帧
-
 tabs-new-tab = 新建标签页
 
 tabs-save = 保存

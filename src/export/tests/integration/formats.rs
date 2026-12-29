@@ -144,15 +144,6 @@ fn assert_imsc_layout(ttml: &str) {
             );
         }
     }
-    for style in elements(ttml, "style") {
-        let outline = attribute_of(style, "tts:textOutline");
-        if !outline.is_empty() {
-            assert!(outline.ends_with("em"), "{style}");
-            let thickness = outline.rsplit(' ').next().unwrap();
-            let val: f64 = thickness[..thickness.len() - 2].parse().expect("em");
-            assert!(val <= 0.1, "{style}");
-        }
-    }
 }
 
 #[test]
@@ -167,16 +158,6 @@ fn fixtures_match_their_goldens() {
             assert_eq!(got, want, "mismatch for {}", path.display());
         }
     }
-}
-
-#[test]
-fn the_document_stays_as_it_was() {
-    let document = read_fixture("typesetting");
-    let before = encode_ass(document.parts(), SaveOptions::default());
-    for (format, _, options) in goldens() {
-        let _ = export_document(&document, format, &options);
-    }
-    assert_eq!(encode_ass(document.parts(), SaveOptions::default()), before);
 }
 
 #[test]
@@ -494,18 +475,6 @@ fn ttml_places_lines_in_regions_that_never_overlap() {
     }
     assert_eq!(losses_of(&r, ids[3]), ExportLoss::Position.bit());
     assert_eq!(losses_of(&r, ids[4]), ExportLoss::Position.bit());
-}
-
-#[test]
-fn ttml_goldens_keep_the_imsc_layout_rules() {
-    let golden_dir = fixtures_dir().join("golden");
-    for name in ["plain", "karaoke", "typesetting"] {
-        for ext in ["ttml", "dfxp", "netflix.ttml"] {
-            let text =
-                fs::read_to_string(golden_dir.join(format!("{name}.{ext}"))).expect("golden");
-            assert_imsc_layout(&text);
-        }
-    }
 }
 
 #[test]

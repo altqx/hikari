@@ -472,7 +472,7 @@ fn grapheme_end_u16(units: &[u16], start: usize) -> usize {
 
 const CLUSTER_BREAK: u16 = 0x2028;
 
-pub fn legacy_split_by_char(txt: &[u16], add_spaces: bool) -> Vec<Vec<u16>> {
+pub fn legacy_split_by_char(txt: &[u16]) -> Vec<Vec<u16>> {
     let mut visible_text = Vec::new();
     let mut visible_at = Vec::new();
     let mut in_brackets = false;
@@ -525,19 +525,6 @@ pub fn legacy_split_by_char(txt: &[u16], add_spaces: bool) -> Vec<Vec<u16>> {
         } else if ch == u16::from(b'}') {
             in_brackets = false;
         } else if !in_brackets {
-            if !add_spaces
-                && matches!(
-                    ch,
-                    x if x == u16::from(b' ')
-                        || x == u16::from(b'\t')
-                        || x == u16::from(b'\n')
-                        || x == u16::from(b'\r')
-                )
-            {
-                char_with_tags.clear();
-                idx += 1;
-                continue;
-            }
             while shown < visible_at.len() && visible_at[shown] != idx {
                 shown += 1;
             }
@@ -556,7 +543,8 @@ pub fn legacy_split_by_char(txt: &[u16], add_spaces: bool) -> Vec<Vec<u16>> {
     out
 }
 
-fn split_words_chunk(out: &mut Vec<Vec<u16>>, text: &[u16], words: WordSegments<'_>) {
+fn split_words(text: &[u16], words: WordSegments<'_>) -> Vec<Vec<u16>> {
+    let mut out = Vec::new();
     let mut cur_word_pos = 0usize;
     let mut word_offset = 0usize;
     let mut start = 0usize;
@@ -591,36 +579,6 @@ fn split_words_chunk(out: &mut Vec<Vec<u16>>, text: &[u16], words: WordSegments<
     if cur_word_pos > 0 && word_offset < text.len() {
         let end = (word_offset + cur_word_pos).min(text.len());
         out.push(text[word_offset..end].to_vec());
-    }
-}
-
-pub fn legacy_split_by_word(txt: &[u16], words: WordSegments<'_>) -> Vec<Vec<u16>> {
-    let mut out = Vec::new();
-    let mut in_brackets = false;
-    let mut chunk_start = 0usize;
-    let mut i = 0usize;
-    while i < txt.len() {
-        let ch = txt[i];
-        if !in_brackets
-            && ch == u16::from(b'\\')
-            && i + 1 < txt.len()
-            && (txt[i + 1] == u16::from(b'N') || txt[i + 1] == u16::from(b'n'))
-        {
-            split_words_chunk(&mut out, &txt[chunk_start..i], words);
-            out.push(vec![u16::from(b'\\'), u16::from(b'N')]);
-            i += 2;
-            chunk_start = i;
-            continue;
-        }
-        if ch == u16::from(b'{') {
-            in_brackets = true;
-        } else if ch == u16::from(b'}') {
-            in_brackets = false;
-        }
-        i += 1;
-    }
-    if chunk_start < txt.len() {
-        split_words_chunk(&mut out, &txt[chunk_start..], words);
     }
     out
 }
@@ -745,7 +703,6 @@ fn parse_named_tags(txt: &[u16], names: &[&str], include_plain: bool) -> Vec<Sim
     let mut pos = 0usize;
     let mut plain_start = 0usize;
     let mut tags_block = false;
-    let mut drawing = false;
     while pos < len {
         let ch = txt[pos];
         if ch == u16::from(b'}') {
@@ -756,9 +713,9 @@ fn parse_named_tags(txt: &[u16], names: &[&str], include_plain: bool) -> Vec<Sim
             if pos + 1 >= len && ch != u16::from(b'{') {
                 pos += 1;
             }
-            if (include_plain || drawing) && plain_start < pos {
+            if include_plain && plain_start < pos {
                 out.push(SimpleTag {
-                    name: if drawing { "pvector" } else { "plain" }.to_owned(),
+                    name: "plain".to_owned(),
                     value: from_u16_str(&txt[plain_start..pos]),
                 });
             }
@@ -791,10 +748,7 @@ fn parse_named_tags(txt: &[u16], names: &[&str], include_plain: bool) -> Vec<Sim
                         || name == "fn"
                         || matches!(first, b'.' | b'-' | b'+')
                     {
-                        let value = if name == "p" {
-                            drawing = rest != "0";
-                            rest.to_owned()
-                        } else if let Some(inner) = rest.strip_prefix('(') {
+                        let value = if let Some(inner) = rest.strip_prefix('(') {
                             inner.split(')').next().unwrap_or(inner).to_owned()
                         } else if name == "fn" {
                             rest.to_owned()
@@ -862,15 +816,6 @@ fn tagged_extents(
         start = i + 1;
     }
     Some((full_w, full_h))
-}
-
-pub fn tagged_text_width(
-    measure: &mut dyn TextMeasurePort,
-    style: &StyleValues,
-    text: &[u16],
-) -> f64 {
-    let mut fields = style_fields_of(style);
-    tagged_extents(measure, &mut fields, text).map_or(0.0, |(w, _)| f64::from(w))
 }
 
 fn after_first_block(text: &[u16]) -> Vec<u16> {
@@ -1607,8 +1552,8 @@ pub fn split_by_text(
 
         for (k, wrap_text) in wraps_table.iter().enumerate() {
             let pieces = match kind {
-                SplitText::Characters => legacy_split_by_char(wrap_text, true),
-                SplitText::Words => legacy_split_by_word(wrap_text, words),
+                SplitText::Characters => legacy_split_by_char(wrap_text),
+                SplitText::Words => split_words(wrap_text, words),
                 SplitText::TagBlocks => legacy_split_by_tag_blocks(wrap_text),
                 SplitText::Wraps => vec![wrap_text.clone()],
             };

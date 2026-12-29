@@ -52,8 +52,6 @@ video-pause = 일시 정지
 
 video-play = 재생
 
-video-play-line = 줄 재생
-
 video-play-the-current-line = 현재 줄 재생
 
 video-stop = 멈춤
@@ -77,8 +75,6 @@ video-all-files = 모든 파일 (*)
 video-frame-e9268061 = 프레임 { $arg1 } / { $arg2 }
 
 video-video-f9356318 = 영상 ({ $arg1 })
-
-video-keyframes-file-txt-pass-stats = 키 프레임 파일 (*.txt *.pass *.stats *.log)
 
 video-the-file-could-not-be = 파일을 읽을 수 없음
 
@@ -155,8 +151,6 @@ video-zoom-level = 확대/축소 수준
 
 video-unload-video = 영상 닫기
 
-video-filters = 필터
-
 video-move-video-to-the-selected = 선택한 줄로 영상 이동
 
 video-after-moving-play = 이동한 뒤 재생
@@ -200,8 +194,6 @@ video-seek-bar = 탐색 막대
 
 # The full screen strip when no Line is at the current time
 video-no-line-at-this-time = 이 시간에 줄 없음
-
-video-video-time = 영상 시간, { $arg1 }
 
 video-leave-full-screen = 전체 화면 종료
 
@@ -273,8 +265,6 @@ video-cancel = 취소
 
 video-volume = 음량
 
-video-cannot-change-ycbcr-matrix = YCbCr 매트릭스를 변경할 수 없음
-
 video-invalid-keyframes-format = 잘못된 키 프레임 형식
 
 video-indexing-error-occurred = 색인 오류: { $arg1 }
@@ -294,15 +284,9 @@ video-invalid-fps-value = 잘못된 FPS 값입니다.
 
 video-no-video-open = 열린 영상 없음
 
-video-opening-dummy-video = 더미 영상을 여는 중…
-
 video-indexing = { $arg1 } 색인 중…
 
 video-video-unavailable = 영상을 사용할 수 없음: { $arg1 }
-
-video-frame-of-9ef0ff38 = 프레임 { $arg1 }/{ $arg2 }
-
-video-frame-of-f6f62625 = 프레임 { $arg1 }/{ $arg2 } · { $arg3 }
 
 video-none = 없음
 
@@ -326,10 +310,6 @@ video-frames = { $count }프레임 ({ $arg1 })
 video-unknown = 알 수 없음
 
 video-rgb-bit = RGB, { $arg1 }비트
-
-video-greyscale-bit = 회색조, { $arg1 }비트
-
-video-yuv-bit-18df449a = YUV, { $arg1 }비트
 
 video-yuv-bit-572a8a9f = YUV { $arg1 }, { $arg2 }비트
 

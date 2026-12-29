@@ -455,7 +455,6 @@ pub fn install_panic_record_hook(record_path: PathBuf, app_version: String) -> P
     record
 }
 
-/// Writes a `hikari-crash 1` panic record to `path`.
 pub fn write_panic_record(path: &Path, app_version: &str) -> io::Result<()> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()

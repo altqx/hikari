@@ -1,8 +1,5 @@
-use crate::checked::{
-    ArithmeticError, Checked, Rounding, checked_mul, checked_sub, compare_products, mul_div,
-};
-pub use libhss::types::{DocumentTime, MICROS_PER_SECOND, TimeDelta};
-use std::cmp::Ordering;
+use crate::checked::{ArithmeticError, Checked, checked_mul, checked_sub};
+pub use libhss::types::{DocumentTime, MICROS_PER_SECOND};
 
 /// Zero-based video frame index.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -22,46 +19,6 @@ impl VideoFrameIndex {
     #[inline]
     pub const fn minus(self, other: Self) -> Checked<i64> {
         checked_sub(self.0, other.0)
-    }
-}
-
-/// One sample position across every audio channel.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct AudioSampleFrame(i64);
-
-impl AudioSampleFrame {
-    #[inline]
-    pub const fn new(index: i64) -> Self {
-        Self(index)
-    }
-
-    #[inline]
-    pub const fn value(self) -> i64 {
-        self.0
-    }
-}
-
-/// Half-open `[start, end)` interval; reversed ranges stay as authored.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub struct TimeRange {
-    pub start: DocumentTime,
-    pub end: DocumentTime,
-}
-
-impl TimeRange {
-    #[inline]
-    pub const fn is_empty(self) -> bool {
-        self.start.microseconds() == self.end.microseconds()
-    }
-
-    #[inline]
-    pub const fn is_reversed(self) -> bool {
-        self.end.microseconds() < self.start.microseconds()
-    }
-
-    #[inline]
-    pub const fn contains(self, t: DocumentTime) -> bool {
-        self.start.microseconds() <= t.microseconds() && t.microseconds() < self.end.microseconds()
     }
 }
 
@@ -116,25 +73,6 @@ impl Rational {
     #[inline]
     pub const fn denominator(self) -> i64 {
         self.denominator
-    }
-}
-
-impl Ord for Rational {
-    #[inline]
-    fn cmp(&self, other: &Self) -> Ordering {
-        compare_products(
-            self.numerator,
-            other.denominator,
-            other.numerator,
-            self.denominator,
-        )
-    }
-}
-
-impl PartialOrd for Rational {
-    #[inline]
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
     }
 }
 
@@ -503,11 +441,6 @@ impl FrameRate {
         }
     }
 
-    #[inline]
-    pub const fn provenance(self) -> Provenance {
-        self.provenance
-    }
-
     pub const fn seconds_at(self, index: VideoFrameIndex) -> Checked<Rational> {
         let top = match checked_mul(index.value(), self.denominator) {
             Ok(v) => v,
@@ -515,44 +448,4 @@ impl FrameRate {
         };
         Rational::make(top, self.numerator)
     }
-}
-
-/// A media stream timestamp expressed as `ticks * seconds_per_tick`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MediaTimestamp {
-    pub ticks: i64,
-    pub seconds_per_tick: Rational,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DocumentTimeConversion {
-    pub time: DocumentTime,
-    pub exact: bool,
-}
-
-pub fn to_document_time(timestamp: MediaTimestamp) -> Checked<DocumentTimeConversion> {
-    let tb = timestamp.seconds_per_tick;
-    if tb.numerator() <= 0 {
-        return Err(ArithmeticError::InvalidRate);
-    }
-    let scaled = checked_mul(tb.numerator(), MICROS_PER_SECOND)?;
-    let us = mul_div(
-        timestamp.ticks,
-        scaled,
-        tb.denominator(),
-        1,
-        Rounding::NearestTiesAway,
-    )?;
-    let floor = mul_div(
-        timestamp.ticks,
-        scaled,
-        tb.denominator(),
-        1,
-        Rounding::Floor,
-    );
-    let ceil = mul_div(timestamp.ticks, scaled, tb.denominator(), 1, Rounding::Ceil);
-    Ok(DocumentTimeConversion {
-        time: DocumentTime::from_microseconds(us),
-        exact: matches!((floor, ceil), (Ok(f), Ok(c)) if f == c),
-    })
 }

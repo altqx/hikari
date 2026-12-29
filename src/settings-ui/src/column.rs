@@ -45,7 +45,6 @@ pub(crate) enum Anchor {
     Row(String),
 }
 
-/// What the column drew last, where it is scrolled and where it should go next.
 #[derive(Default)]
 pub(crate) struct ColumnScroll {
     pub(crate) handle: ScrollHandle,
@@ -60,7 +59,6 @@ pub(crate) struct ColumnScroll {
     section_tops: SectionTops,
 }
 
-/// One child of the column in the last frame; `whole` is false for the empty box of a far one.
 struct Drawn {
     anchor: Option<Anchor>,
     name: String,
@@ -126,8 +124,6 @@ impl Item {
     }
 }
 
-/// How high each part of the column was when it was last drawn, kept while the program runs so
-/// the next Settings window only draws the parts near the view.
 #[derive(Default)]
 struct KnownHeights {
     drawn_with: Option<(Pixels, String)>,
@@ -163,7 +159,6 @@ impl ColumnScroll {
         }
     }
 
-    /// The height this frame is drawn for: the last one, or a guess before there is one.
     fn view_height(&self) -> Pixels {
         match self.handle.bounds().size.height {
             unknown if unknown == px(0.0) => px(FIRST_VIEW),
@@ -192,7 +187,6 @@ impl ColumnScroll {
         Some(page.top() + top - self.handle.bounds().top() - above)
     }
 
-    /// The section of a registered page that starts last above `top`.
     fn section_in_registered_page(
         &self,
         view: &Drawn,
@@ -211,8 +205,6 @@ impl ColumnScroll {
             .map(|(section, _)| section.clone().into_owned())
     }
 
-    /// Learns the heights of the last frame and keeps the view still when a part above it turned
-    /// out higher or lower than its empty box was.
     fn learn_heights(&mut self, heights: &mut KnownHeights) {
         let view = self.handle.bounds();
         if view.size.width != heights.width && view.size.width > px(0.0) {
@@ -239,7 +231,6 @@ impl ColumnScroll {
         }
     }
 
-    /// Moves to the wanted page or section at once when every height above it is known.
     fn move_to(&mut self, items: &[Item], places: &[Place]) -> Pixels {
         let at = |anchor: &Anchor| {
             items
@@ -295,7 +286,6 @@ impl ColumnScroll {
             })
     }
 
-    /// Remembers which section the row `key` is in.
     pub(crate) fn place_row(&mut self, key: &str) {
         if let Some(section) = &self.drawing
             && self.rows.get(key) != Some(section)
@@ -304,7 +294,6 @@ impl ColumnScroll {
         }
     }
 
-    /// Scrolls to the target and returns it.
     fn settle(&mut self) -> Option<Anchor> {
         self.landed = true;
         self.moved_to = None;
@@ -317,7 +306,6 @@ impl ColumnScroll {
         Some(target)
     }
 
-    /// Marks the page in view again after the parts changed without a scroll.
     pub(crate) fn follow_new_parts(&mut self) {
         self.drawn.clear();
         self.followed = Pixels::MAX;
@@ -331,7 +319,6 @@ impl ColumnScroll {
         self.follow_new_parts();
     }
 
-    /// The page and section at the top of the view, when it was scrolled since the last call.
     fn scrolled_to(&mut self) -> Option<(String, Option<String>)> {
         let only_measured = self.handle.bounds().size.height == px(0.0);
         if only_measured {
@@ -419,7 +406,6 @@ fn places(items: &[Item], heights: &KnownHeights) -> Vec<Place> {
 }
 
 impl SettingsPanelView {
-    /// Marks the page and section scrolled to in the page list, as qt-final's `followScroll` does.
     pub(crate) fn follow_scroll(&mut self, cx: &mut Context<Self>) {
         let Some((page, section)) = self.column.scrolled_to() else {
             return;
@@ -535,8 +521,6 @@ impl SettingsPanelView {
             .into_any_element()
     }
 
-    /// Which parts are drawn whole: those in and next to the view, those above it whose height
-    /// isn't known, and those around the focus, so that Tab finds the next field.
     fn near_the_view(
         &self,
         items: &[Item],

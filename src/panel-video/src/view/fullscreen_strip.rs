@@ -24,7 +24,6 @@ const STRIP_VOLUME_WIDTH: f32 = 80.0;
 const KEYFRAME_TICK_HEIGHT: f32 = 8.0;
 
 impl VideoPanelView {
-    /// The full screen strip qt-final draws under (or over) the video in Simple mode.
     pub(super) fn render_fullscreen_strip(
         &mut self,
         over_video: bool,

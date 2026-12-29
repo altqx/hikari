@@ -99,10 +99,6 @@ impl HistoryPanelView {
         view
     }
 
-    pub fn workspace(&self) -> &Entity<WorkspaceEntity> {
-        &self.workspace
-    }
-
     pub fn title(&self, cx: &App) -> String {
         self.i18n
             .read(cx)
@@ -524,7 +520,6 @@ impl PanelRegistration for HistoryPanelRegistration {
         let mut desc = PanelDescriptor::new(PANEL_HISTORY, "main-window-history-ad218f7e");
         desc.icon = Some(Cow::Borrowed("history"));
         desc.minimum_body_hint = gpui::size(px(220.0), px(160.0));
-        desc.toggle_command = Some(Cow::Borrowed("GLOBAL_HISTORY"));
         desc
     }
 

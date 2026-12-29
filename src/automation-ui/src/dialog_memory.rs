@@ -103,8 +103,6 @@ pub fn safe_prefill(request: &DialogRequest, last: &LastDialogAnswer) -> DialogR
     out
 }
 
-/// `recorded` as the answer to the same dialog shown again, matched by position so unnamed controls
-/// keep their values.
 pub fn replayed_answer(request: &DialogRequest, recorded: &DialogResult) -> DialogResult {
     let mut out = initial_dialog_result(request);
     out.pressed = recorded.pressed;
@@ -141,7 +139,6 @@ pub fn cancel_answer(request: &DialogRequest, pressed: i32) -> bool {
         .is_some_and(|id| id == "cancel")
 }
 
-/// Computes the stable 16-hex-character key for `(script, request)` based on control kinds and names.
 pub fn dialog_memory_key(script: &str, request: &DialogRequest) -> String {
     let mut hasher = sha1_smol::Sha1::from(script);
     for c in &request.controls {
@@ -159,7 +156,6 @@ pub fn dialog_memory_key(script: &str, request: &DialogRequest) -> String {
     hex
 }
 
-/// Computes the remembered-geometry dialog id (`"automation.<hex>"`), or empty when `source` is empty.
 pub fn dialog_geometry_id(source: &str, request: &DialogRequest) -> String {
     if source.is_empty() {
         return String::new();
@@ -229,7 +225,6 @@ fn encode_row(key: &str, json: &JsonValue) -> String {
     format!("{key}\t{compact}")
 }
 
-/// Persistent per-(script, dialog) last answers and tiered presets.
 pub struct ScriptDialogMemory<S: SettingsStorage = MemoryStorage> {
     settings: Settings<S>,
     project: PresetsFile,
@@ -246,8 +241,6 @@ impl ScriptDialogMemory<MemoryStorage> {
         Self::new(Settings::new(MemoryStorage::default()))
     }
 
-    /// A copy of the user's settings with the presets of the project at `project_root`; `None`
-    /// without live settings.
     pub fn from_live(project_root: Option<&Path>, cx: &App) -> Option<Self> {
         let mut memory = Self::in_memory();
         if let Some(root) = project_root {
@@ -256,7 +249,6 @@ impl ScriptDialogMemory<MemoryStorage> {
         memory.load_live(cx).then_some(memory)
     }
 
-    /// Runs `change` on the live settings' current values and stores what it changed.
     pub fn update_live<R>(&mut self, cx: &mut App, change: impl FnOnce(&mut Self) -> R) -> R {
         self.load_live(cx);
         let out = change(self);
@@ -302,14 +294,6 @@ impl<S: SettingsStorage> ScriptDialogMemory<S> {
         }
     }
 
-    pub fn settings(&self) -> &Settings<S> {
-        &self.settings
-    }
-
-    pub fn settings_mut(&mut self) -> &mut Settings<S> {
-        &mut self.settings
-    }
-
     pub fn fill_last_answers(&self) -> bool {
         self.settings.boolean(ids::AUTOMATION_FILL_LAST_ANSWERS)
     }
@@ -319,10 +303,6 @@ impl<S: SettingsStorage> ScriptDialogMemory<S> {
         if root != self.project.root() {
             self.project = PresetsFile::open(root);
         }
-    }
-
-    pub fn clear_project_root(&mut self) {
-        self.project = PresetsFile::empty();
     }
 
     pub fn has_project(&self) -> bool {
@@ -418,15 +398,6 @@ impl<S: SettingsStorage> ScriptDialogMemory<S> {
         let before = self.settings.list(ids::AUTOMATION_DIALOG_PRESETS);
         let after = with_row(before);
         let _ = self.settings.set(ids::AUTOMATION_DIALOG_PRESETS, after);
-    }
-
-    pub fn presets(&self, key: &str) -> Vec<String> {
-        self.tiered(key)
-            .rows()
-            .into_iter()
-            .filter(|row| !row.hidden)
-            .map(|row| row.name)
-            .collect()
     }
 
     pub fn preset_rows(&self, key: &str) -> Vec<TieredName> {

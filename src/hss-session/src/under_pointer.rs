@@ -16,8 +16,7 @@ pub struct GeneratedLineAt {
 /// The generated Lines in the picture at one time, to find the one under the pointer.
 pub struct ShownGeneratedLines {
     without_lines: DocumentParts<SharedLine>,
-    /// The one on top comes last.
-    lines: Vec<(GeneratedLineAt, GeneratedAssLine)>,
+    bottom_to_top: Vec<(GeneratedLineAt, GeneratedAssLine)>,
 }
 
 impl ShownGeneratedLines {
@@ -66,7 +65,7 @@ impl ShownGeneratedLines {
         }
         (!lines.is_empty()).then_some(Self {
             without_lines,
-            lines,
+            bottom_to_top: lines,
         })
     }
 
@@ -77,7 +76,7 @@ impl ShownGeneratedLines {
         mut is_hit: impl FnMut(Vec<u8>) -> Result<bool, E>,
     ) -> Result<Option<GeneratedLineAt>, E> {
         let mut from = 0;
-        let mut to = self.lines.len();
+        let mut to = self.bottom_to_top.len();
         if !is_hit(self.script(from, to, options))? {
             return Ok(None);
         }
@@ -89,14 +88,14 @@ impl ShownGeneratedLines {
                 to = middle;
             }
         }
-        Ok(self.lines.get(from).map(|(at, _)| at.clone()))
+        Ok(self.bottom_to_top.get(from).map(|(at, _)| at.clone()))
     }
 
     fn script(&self, from: usize, to: usize, options: SaveOptions) -> Vec<u8> {
         let mut parts = self.without_lines.clone();
         let mut next = parts.next_line_id;
         let mut lines = Vec::new();
-        for (_, line) in &self.lines[from..to] {
+        for (_, line) in &self.bottom_to_top[from..to] {
             push_generated(
                 &mut lines,
                 std::slice::from_ref(line),

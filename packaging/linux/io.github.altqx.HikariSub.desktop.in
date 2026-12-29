@@ -6,7 +6,7 @@ GenericName=Subtitle Editor
 GenericName[pl]=Edytor napisów
 Comment=Edit and time subtitles
 Comment[pl]=Edycja i synchronizacja napisów
-Exec=@HIKARISUB_DESKTOP_EXEC@ %u
+Exec=hikarisub %u
 Icon=hikarisub
 Terminal=false
 Categories=AudioVideo;AudioVideoEditing;
@@ -14,4 +14,9 @@ Keywords=subtitle;subtitles;hss;ass;ssa;srt;typesetting;karaoke;
 MimeType=@HIKARISUB_DESKTOP_MIMETYPES@x-scheme-handler/hikarisub;
 StartupNotify=true
 StartupWMClass=HikariSub
-@HIKARISUB_DESKTOP_ACTIONS@
+Actions=open-folder;
+
+[Desktop Action open-folder]
+Name=Open Folder…
+Name[pl]=Otwórz folder…
+Exec=hikarisub --open-folder

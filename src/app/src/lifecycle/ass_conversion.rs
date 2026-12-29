@@ -18,7 +18,6 @@ use super::message_box::{DefaultButton, Message, Severity, ask};
 use super::saving::{Then, tab_title};
 use crate::document_commands::{SaveFailure, refused, window_of};
 
-/// qt-final's `extensionFor`: the extension a document's own format is saved with.
 pub(super) fn own_extension(format: SubtitleFormat) -> &'static str {
     match format {
         SubtitleFormat::Ass | SubtitleFormat::PlainText => "ass",
@@ -36,7 +35,6 @@ fn becomes_ass(format: SubtitleFormat, path: &Path) -> bool {
     own_extension(format) != "ass" && has_extension(path, "ass")
 }
 
-/// The extension of a document whose format holds more than a Document shows, such as `.hss`.
 pub(super) fn native_extension(id: DocumentId, cx: &App) -> Option<&'static str> {
     let entity = session(id, cx)?;
     let native = entity.read(cx).parts().native.as_ref()?;
@@ -57,7 +55,6 @@ pub(super) fn with_extension_added(path: PathBuf, extension: &str) -> PathBuf {
     name.into()
 }
 
-/// qt-final's `saveTargetFor`: `path`, ending in `.ass` or in the format's own extension.
 pub(super) fn save_target(format: SubtitleFormat, path: PathBuf) -> PathBuf {
     if becomes_ass(format, &path) {
         return path;
@@ -91,7 +88,6 @@ pub(crate) fn video_frame_ms(window: WindowId, cx: &App) -> Option<f64> {
     }
 }
 
-/// `None` when Settings › Conversion has no valid frame rate.
 fn converted(id: DocumentId, source: &SubtitleDocument, cx: &App) -> Option<ConversionResult> {
     let settings = cx.try_global::<SettingsHandle>()?.0.read(cx);
     let window = document_settings_window(id, cx);
@@ -146,7 +142,6 @@ fn changes(id: DocumentId, r: &ConversionReport, cx: &App) -> Vec<SharedString> 
     .collect()
 }
 
-/// Asks before a save that turns `id` into ASS, listing what changes; runs `then` when none is needed.
 pub(super) fn confirm(id: DocumentId, path: &Path, then: Then, cancelled: Then, cx: &mut App) {
     let Some(entity) = session(id, cx) else {
         cancelled(cx);
@@ -197,7 +192,6 @@ pub(super) fn confirm(id: DocumentId, path: &Path, then: Then, cancelled: Then, 
     );
 }
 
-/// Converts `id` in one undo step when it is about to be written to an `.ass` file in another format.
 pub(crate) fn convert_for_save(
     id: DocumentId,
     destination: &Path,

@@ -52,7 +52,6 @@ struct PlacedRun {
     height: usize,
 }
 
-/// Made runs between the shown Lines.
 #[derive(Debug, Default)]
 pub(crate) struct MadeRows {
     runs: HashMap<LineId, MadeRun>,

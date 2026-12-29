@@ -7,11 +7,11 @@ use gpui::{
 };
 use hikari_editor_core::{
     COMPACT_RECENT_COLOURS, Channels, ColourPickerState, PALETTE_COLOURS, PointerButton,
-    PointerButtons, PointerEventKind, PointerSample, PortalEvent, PortalFailure, PortalPickResult,
-    SAMPLE_GRID_SIZE, ScreenPoint, ScreenRect, ScreenSamplerBackend, ScreenSamplerRoute,
-    ScreenSamplerState, ScreenSamplerUnavailableReason, TagColour, ass_colour_text, colour_to_html,
-    hsl_to_hsv, hsl_to_rgb, hsv_to_hsl, hsv_to_rgb, html_to_colour, parse_ass_colour,
-    parse_hex_or_ass_colour, rgb_to_hsl, rgb_to_hsv,
+    PointerEventKind, PointerSample, PortalEvent, PortalFailure, PortalPickResult,
+    SAMPLE_GRID_SIZE, ScreenPoint, ScreenSamplerBackend, ScreenSamplerRoute, ScreenSamplerState,
+    ScreenSamplerUnavailableReason, TagColour, ass_colour_text, colour_to_html, hsl_to_hsv,
+    hsl_to_rgb, hsv_to_hsl, hsv_to_rgb, html_to_colour, parse_ass_colour, parse_hex_or_ass_colour,
+    rgb_to_hsl, rgb_to_hsv,
 };
 use hikari_i18n::FluentArgs;
 use hikari_settings::{WindowId, ids};
@@ -85,14 +85,6 @@ impl ScreenSamplerBackend for FallbackScreenSamplerBackend {
         _global: ScreenPoint,
     ) -> [[TagColour; SAMPLE_GRID_SIZE]; SAMPLE_GRID_SIZE] {
         [[TagColour::rgb(0, 0, 0); SAMPLE_GRID_SIZE]; SAMPLE_GRID_SIZE]
-    }
-
-    fn available_geometry_at(&self, _global: ScreenPoint) -> ScreenRect {
-        ScreenRect::new(0, 0, 1920, 1080)
-    }
-
-    fn cursor_position(&self) -> ScreenPoint {
-        ScreenPoint::default()
     }
 
     fn set_pointer_grab(&mut self, _grab: bool) -> bool {
@@ -355,11 +347,6 @@ impl ColourPopover {
         self.expanded
     }
 
-    pub fn set_expanded(&mut self, expanded: bool, cx: &mut Context<Self>) {
-        self.expanded = expanded;
-        cx.notify();
-    }
-
     pub fn toggle_expanded(&mut self, cx: &mut Context<Self>) {
         self.expanded = !self.expanded;
         cx.notify();
@@ -424,12 +411,6 @@ impl ColourPopover {
 
     pub fn anchor(&self) -> Option<Bounds<Pixels>> {
         self.options.anchor
-    }
-
-    /// Room the expanded picker takes with its margins, as last drawn; a smaller host window
-    /// shows the picker in a window of its own.
-    pub fn full_size(&self) -> Size<Pixels> {
-        self.full_size
     }
 
     pub(crate) fn generation(&self) -> u64 {
@@ -555,19 +536,6 @@ impl ColourPopover {
             .map(|&c| ass_colour_text(c, true, false))
     }
 
-    pub fn recent_store_string(&self) -> String {
-        self.picker.store_to_string()
-    }
-
-    pub fn load_recent_from_string(&mut self, text: &str, cx: &mut Context<Self>) {
-        self.picker.load_from_string(text);
-        let stored = self.picker.store_to_string();
-        let _ = self.settings.update(cx, |s, cx| {
-            s.set(ids::COLOUR_PICKER_RECENT_COLOURS, stored, cx)
-        });
-        cx.notify();
-    }
-
     pub fn before_accessible_name(&self, cx: &gpui::App) -> String {
         let mut args = FluentArgs::new();
         args.set(
@@ -598,45 +566,8 @@ impl ColourPopover {
         cx.notify();
     }
 
-    pub fn set_sampler_backend(
-        &mut self,
-        backend: Box<dyn ScreenSamplerBackend>,
-        cx: &mut Context<Self>,
-    ) {
-        self.stop_dropper(cx);
-        self.backend = backend;
-        self.sampler = ScreenSamplerState::new();
-        cx.notify();
-    }
-
-    pub fn set_sampler_route(&mut self, route: ScreenSamplerRoute, cx: &mut Context<Self>) {
-        self.stop_dropper(cx);
-        self.sampler.set_route(route);
-        cx.notify();
-    }
-
-    pub fn sampler_route(&mut self) -> ScreenSamplerRoute {
-        self.sampler.route(self.backend.as_ref())
-    }
-
-    pub fn sampler_state(&self) -> &ScreenSamplerState {
-        &self.sampler
-    }
-
-    pub fn sample_at(&mut self, global: ScreenPoint) -> Vec<TagColour> {
-        self.sampler.sample(self.backend.as_ref(), global)
-    }
-
     pub fn dropping(&self) -> bool {
         self.dropping
-    }
-
-    pub fn portal_asked(&self) -> bool {
-        self.portal_asked
-    }
-
-    pub fn portal_busy(&self) -> bool {
-        self.sampler.portal_busy()
     }
 
     pub fn dropper_cells(&self) -> &[TagColour] {
@@ -652,10 +583,6 @@ impl ColourPopover {
             .unavailable_reason(self.backend.as_ref())
             .map(|r| format_unavailable_reason(self.i18n.read(cx), r))
             .unwrap_or_default()
-    }
-
-    pub fn eyedropper_description(&mut self, cx: &gpui::App) -> String {
-        self.unavailable_reason_text(cx)
     }
 
     pub fn dropper_note_text(&mut self, cx: &gpui::App) -> String {
@@ -823,12 +750,7 @@ impl ColourPopover {
                     return;
                 }
                 self.dropping = true;
-                self.sampler.start_tracking(
-                    self.backend.as_mut(),
-                    ScreenRect::default(),
-                    true,
-                    false,
-                );
+                self.sampler.start_tracking(self.backend.as_mut());
                 self.watch_sampler(cx);
                 cx.emit(ColourPopoverEvent::StartScreenSample);
                 cx.notify();
@@ -863,7 +785,7 @@ impl ColourPopover {
             for now in self.backend.poll_pointer() {
                 let before = std::mem::replace(&mut self.pointer, now);
                 for (kind, button) in now.changes_since(before) {
-                    self.handle_sampler_pointer(kind, now.position, button, now.buttons(), cx);
+                    self.handle_sampler_pointer(kind, now.position, button, cx);
                 }
             }
         }
@@ -886,42 +808,36 @@ impl ColourPopover {
     pub fn handle_sampler_pointer(
         &mut self,
         kind: PointerEventKind,
-        local: ScreenPoint,
+        global: ScreenPoint,
         button: PointerButton,
-        buttons: PointerButtons,
         cx: &mut Context<Self>,
-    ) -> bool {
+    ) {
         if !self.dropping {
-            return false;
+            return;
         }
-        let (Some(ev), consumed) = self.sampler.on_pointer_event(kind, local, button, buttons)
-        else {
-            return false;
-        };
-        let left = ev.button == PointerButton::Left;
-        let right = ev.button == PointerButton::Right;
-        let interesting = ev.kind == PointerEventKind::Move
-            || (ev.kind == PointerEventKind::Press && left)
-            || (ev.kind == PointerEventKind::Release && (left || right));
+        let left = button == PointerButton::Left;
+        let right = button == PointerButton::Right;
+        let interesting = kind == PointerEventKind::Move
+            || (kind == PointerEventKind::Press && left)
+            || (kind == PointerEventKind::Release && (left || right));
         if !interesting {
-            return consumed;
+            return;
         }
-        let cells = self.sampler.sample(self.backend.as_ref(), ev.global);
+        let cells = self.sampler.sample(self.backend.as_ref(), global);
         if cells.len() == SAMPLE_GRID_SIZE * SAMPLE_GRID_SIZE {
             self.dropper_cells = cells;
         }
-        if ev.kind == PointerEventKind::Release && right {
+        if kind == PointerEventKind::Release && right {
             let centre_idx = (SAMPLE_GRID_SIZE * SAMPLE_GRID_SIZE) / 2;
             if let Some(&centre) = self.dropper_cells.get(centre_idx) {
                 self.pick_colour(centre, cx);
             }
             self.stop_dropper(cx);
-        } else if ev.kind == PointerEventKind::Press && left {
+        } else if kind == PointerEventKind::Press && left {
             self.stop_dropper(cx);
         } else {
             cx.notify();
         }
-        consumed
     }
 
     pub fn answer_portal(

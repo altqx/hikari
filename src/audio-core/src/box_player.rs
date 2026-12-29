@@ -10,7 +10,6 @@ use hikari_audio_output::{
 
 use crate::display_audio::DisplayAudio;
 use crate::pcm::apply_legacy_volume;
-use crate::playback::AudioPlayerPort;
 
 pub const WANTED_LATENCY_MS: i32 = 100;
 pub const AHEAD_SECONDS: f64 = 0.25;
@@ -607,9 +606,6 @@ impl PlayerState {
 
         while playing_flag.load(Ordering::Acquire) {
             if !self.pending.is_empty() {
-                if self.output.is_none() {
-                    self.output = Some((self.make_output)());
-                }
                 let accepted = self
                     .output
                     .as_deref_mut()
@@ -874,10 +870,7 @@ impl AudioBoxPlayer {
         self.play_audio(None, start, count);
     }
 
-    pub fn play_clip(&self, clip: Option<Arc<DisplayAudio>>) -> bool {
-        let Some(clip) = clip else {
-            return false;
-        };
+    pub fn play_clip(&self, clip: Arc<DisplayAudio>) -> bool {
         let count = clip.sample_count();
         self.play_audio(Some(clip), 0, count);
         self.playing()
@@ -1011,10 +1004,6 @@ impl AudioBoxPlayer {
         self.inner.lock.lock().unwrap().volume = volume;
     }
 
-    pub fn volume(&self) -> f64 {
-        self.inner.lock.lock().unwrap().volume
-    }
-
     pub fn set_mono(&self, mono: bool) {
         self.inner.lock.lock().unwrap().mono = mono;
     }
@@ -1063,59 +1052,9 @@ impl AudioBoxPlayer {
         self.inner.lock.lock().unwrap().src_format
     }
 
-    pub fn next_frame(&self) -> i64 {
-        self.inner.lock.lock().unwrap().next
-    }
-
     pub fn pump(&self) {
         let mut s = self.inner.lock.lock().unwrap();
         s.pump_locked(&self.inner.playing);
-    }
-}
-
-impl AudioPlayerPort for AudioBoxPlayer {
-    fn play(&mut self, start: i64, count: i64) {
-        AudioBoxPlayer::play(self, start, count);
-    }
-
-    fn stop(&mut self) {
-        AudioBoxPlayer::stop(self);
-    }
-
-    fn playing(&self) -> bool {
-        AudioBoxPlayer::playing(self)
-    }
-
-    fn position(&self) -> i64 {
-        AudioBoxPlayer::position(self)
-    }
-
-    fn start_position(&self) -> i64 {
-        AudioBoxPlayer::start_position(self)
-    }
-
-    fn end_position(&self) -> i64 {
-        AudioBoxPlayer::end_position(self)
-    }
-
-    fn set_end_position(&mut self, end: i64) {
-        AudioBoxPlayer::set_end_position(self, end);
-    }
-
-    fn set_volume(&mut self, volume: f64) {
-        AudioBoxPlayer::set_volume(self, volume);
-    }
-
-    fn set_speed(&mut self, speed: f64) {
-        AudioBoxPlayer::set_speed(self, speed);
-    }
-
-    fn play_clip(&mut self, clip: Arc<DisplayAudio>) -> bool {
-        AudioBoxPlayer::play_clip(self, Some(clip))
-    }
-
-    fn close(&mut self) {
-        AudioBoxPlayer::close(self);
     }
 }
 

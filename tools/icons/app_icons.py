@@ -3,13 +3,10 @@
 
   python3 tools/icons/app_icons.py
 
-Needs rsvg-convert and Pillow. Records the hashes of the script, the masters and every output in
-tools/icons/app_icons.json, which tests/tools/app_icons_tests.py checks.
+Needs rsvg-convert and Pillow.
 """
 
-import hashlib
 import io
-import json
 import os
 import re
 import shutil
@@ -23,7 +20,6 @@ TREE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 MASTERS = "packaging/icons/dawn-peek"
 HICOLOR = "packaging/linux/icons/hicolor"
 WINDOWS = "assets/windows"
-STAMP = "tools/icons/app_icons.json"
 
 LINUX = {"apps/hikarisub": "app", "mimetypes/application-x-subrip": "srt", "mimetypes/text-x-ssa": "ass",
          "mimetypes/text-x-microdvd": "sub", "mimetypes/text-x-hikarisub-source": "hss"}
@@ -108,13 +104,7 @@ def outputs():
     yield "%s/%s" % (WINDOWS, file), ico([(size, bmp_frame(downsample(renders[name], size)))]), None
 
 
-def sha256(path):
-    with open(os.path.join(TREE, path), "rb") as file:
-        return hashlib.sha256(file.read()).hexdigest()
-
-
 def main():
-    written = []
     for path, blob, copy_of in outputs():
         target = os.path.join(TREE, path)
         os.makedirs(os.path.dirname(target), exist_ok=True)
@@ -123,14 +113,6 @@ def main():
         else:
             with open(target, "wb") as file:
                 file.write(blob)
-        written.append(path)
-    masters = sorted(os.path.join(MASTERS, f) for f in os.listdir(os.path.join(TREE, MASTERS)) if f.endswith(".svg"))
-    stamp = {"script": sha256("tools/icons/app_icons.py"),
-             "masters": {path: sha256(path) for path in masters},
-             "outputs": {path: sha256(path) for path in sorted(written)}}
-    with open(os.path.join(TREE, STAMP), "w", encoding="utf-8") as file:
-        json.dump(stamp, file, indent=1, sort_keys=True)
-        file.write("\n")
 
 
 if __name__ == "__main__":

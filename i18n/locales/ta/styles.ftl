@@ -86,8 +86,6 @@ styles-the-style-is-gone = அந்தப் பாணி இப்போது
 
 styles-apply-the-changes-to = மாற்றங்களை “{ $arg1 }”-க்குப் பயன்படுத்தவா?
 
-styles-the-catalogue-is-shown-now = “{ $arg1 }” பட்டியல் காட்டப்படுகிறது; மாற்றங்கள் “{ $arg2 }”-க்குப் பயன்படுத்தப்படும்.
-
 styles-discard = கைவிடு
 
 styles-apply-the-changes-to-the =
@@ -97,8 +95,6 @@ styles-apply-the-changes-to-the =
     }
 
 styles-no-unused-styles = பயன்படுத்தப்படாத பாணிகள் இல்லை
-
-styles-deleted-1-unused-style = பயன்படுத்தப்படாத 1 பாணி நீக்கப்பட்டது
 
 styles-deleted-unused-styles =
     { $count ->
@@ -200,17 +196,7 @@ styles-filter-styles = பாணிகளை வடிகட்டு
 
 styles-catalogue = பட்டியல்
 
-styles-hidden-by-the-project-s-145959e1 = { $arg1 }, திட்டப்பணியின் நகலால் மறைக்கப்பட்டது
-
-styles-hidden-by-the-project-s-3d969639 = திட்டப்பணியின் நகலால் மறைக்கப்பட்டது
-
-styles-this-project = இந்தத் திட்டப்பணி
-
 styles-from-plugins = செருகுநிரல்களிலிருந்து
-
-styles-copy-to-project = திட்டப்பணிக்கு நகலெடு
-
-styles-move-to-project = திட்டப்பணிக்கு நகர்த்து
 
 styles-hidden-by-the-project-s-3e498633 = திட்டப்பணியின் நகலால் மறைக்கப்பட்டது. அங்கே பயன்படுத்த அதைத் திட்டப்பணிக்கு நகலெடுக்கவும்.
 
@@ -304,13 +290,7 @@ styles-copy-to-catalogue = பட்டியலுக்கு நகலெட�
 
 styles-copy-to-this-file = இந்தக் கோப்புக்கு நகலெடு
 
-styles-yours = உங்களுடையவை
-
 styles-new-catalogue = புதிய பட்டியல்
-
-styles-copy-to-yours = உங்களுடையவற்றுக்கு நகலெடு
-
-styles-move-to-yours = உங்களுடையவற்றுக்கு நகர்த்து
 
 styles-finding-fonts = எழுத்துருக்களைத் தேடுகிறது
 
@@ -356,10 +336,6 @@ styles-scale-x = அளவீடு X
 
 styles-scale-y = அளவீடு Y
 
-styles-border-width = எல்லை அகலம்
-
-styles-shadow-distance = நிழல் தூரம்
-
 styles-angle-872de9d9 = கோணம்
 
 styles-spacing-103be71b = இடைவெளி
@@ -367,8 +343,6 @@ styles-spacing-103be71b = இடைவெளி
 styles-border-type = எல்லை வகை
 
 styles-alignment-bf989589 = சீரமைப்பு
-
-styles-alignment-4bd75245 = சீரமைப்பு { $arg1 }
 
 styles-top-left = மேல் இடது
 
@@ -405,15 +379,9 @@ styles-text = { $arg1 } ({ $arg2 })
 
 styles-copy-of = { $arg1 }-இன் நகல்
 
-styles-the-document-has-no-styles = இந்த ஆவணத்தில் திருத்துவதற்குப் பாணிகள் இல்லை.
-
-styles-the-catalogue-no-longer-exists = “{ $arg1 }” பட்டியல் இப்போது இல்லை.
-
 styles-could-not-save-the-catalogue = “{ $arg1 }” பட்டியலைச் சேமிக்க முடியவில்லை.
 
 styles-could-not-delete-the-catalogue = “{ $arg1 }” பட்டியலை நீக்க முடியவில்லை.
-
-styles-the-project-s-copy-hides = திட்டப்பணியின் நகலால் மறைக்கப்பட்டது. திருத்த அதை நகலெடுக்கவும்.
 
 styles-style-named-already-exists = “{ $arg1 }” என்ற பாணி ஏற்கெனவே உள்ளது.
 
@@ -426,8 +394,6 @@ styles-styles-used-styles-deleted =
     { $arg2 }
 
 styles-line = வரி { $arg1 } · { $arg2 }
-
-styles-styles-aae0192b = பாணிகள்
 
 styles-delete-unused-styles = பயன்படுத்தப்படாத பாணிகளை நீக்கு
 

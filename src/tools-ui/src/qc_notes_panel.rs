@@ -28,7 +28,6 @@ use hikari_tools::qc_notes::{
     QcNote, QcNoteLine, QcNoteLines, document_qc_notes, qc_note_time_text,
 };
 
-/// qt-final's `QcNotesController::parseTime`: `[h:]m:s[.fff]`, or `None` when it does not match.
 pub fn parse_qc_time(text: &str) -> Option<i64> {
     let digits = |part: &str, most: usize| -> Option<i64> {
         (!part.is_empty() && part.len() <= most && part.bytes().all(|b| b.is_ascii_digit()))
@@ -106,7 +105,6 @@ impl ReadKey {
     }
 }
 
-/// The note state qt-final's `QcNotesController` keeps for the editing document.
 #[derive(Default)]
 pub(crate) struct QcModel {
     notes: Vec<QcNote>,
@@ -143,7 +141,6 @@ impl QcModel {
         self.lines = self.find_lines.find(document, times);
     }
 
-    /// qt-final's `publishMarks`: the shown notes on each line, and the current note's line.
     pub fn marks(&self, hide_done: bool, describe: impl Fn(&str, &str, &str) -> String) -> QcMarks {
         let mut marks = QcMarks::default();
         for (index, line) in self.lines.iter().enumerate() {
@@ -252,7 +249,6 @@ impl QcModel {
         self.current = note;
     }
 
-    /// Where qt-final's `goTo` moves: the note's line, and the time to seek, kept inside that line.
     pub fn target_of(&mut self, index: usize) -> Option<(Option<LineId>, i64)> {
         let note = self.notes.get(index)?.clone();
         let mut seek = note.ms;
@@ -266,7 +262,6 @@ impl QcModel {
         Some((line.map(|at| at.line), seek))
     }
 
-    /// qt-final's `step`: the next shown note after the current one, or after `from_ms` with none.
     pub fn step(&self, forward: bool, from_ms: i64, hide_done: bool) -> Option<usize> {
         let from = self.index_of_current();
         let n = self.notes.len();
@@ -332,8 +327,6 @@ pub(crate) enum QcEditorEvent {
     Remove,
 }
 
-/// qt-final's `QcNoteEditor`: time, section and note fields on a raised pane, with Done and
-/// Delete when editing an existing note.
 pub(crate) struct QcNoteEditor {
     adding: bool,
     time: Entity<InputState>,
@@ -773,7 +766,6 @@ fn icon(role: &str, size: f32, tint: Colour, window: &Window, cx: &App) -> AnyEl
         .unwrap_or_else(|| div().size(px(size)).into_any_element())
 }
 
-/// Opens qt-final's "Import notes file" chooser and hands the picked file to `then`.
 pub(crate) fn choose_notes_file(prompt: String, cx: &mut App, then: fn(PathBuf, &mut App)) {
     let Some(backend) = cx
         .try_global::<FileDialogService>()
@@ -795,7 +787,6 @@ pub(crate) fn choose_notes_file(prompt: String, cx: &mut App, then: fn(PathBuf, 
             hikari_shell::all_files_filter(),
         ],
         multiple: false,
-        initial_dir: None,
     };
     backend.open_files(
         request,
@@ -818,7 +809,6 @@ pub(crate) fn choose_notes_file(prompt: String, cx: &mut App, then: fn(PathBuf, 
     );
 }
 
-/// Opens qt-final's "Export QC notes" chooser and hands the picked path to `then`.
 pub(crate) fn save_notes_file(prompt: String, cx: &mut App, then: fn(PathBuf, &mut App)) {
     let Some(backend) = cx
         .try_global::<FileDialogService>()
@@ -839,7 +829,6 @@ pub(crate) fn save_notes_file(prompt: String, cx: &mut App, then: fn(PathBuf, &m
         filters: filters.clone(),
         suggested_name: None,
         default_extension: Some("txt".to_owned()),
-        initial_dir: None,
     };
     backend.save_file(
         request,
@@ -877,13 +866,11 @@ pub(crate) fn toggle_listener<T: 'static>(
     }
 }
 
-/// qt-final's `FilterChip`: a pill with the label and a chevron, semibold and accent-bordered when on.
 pub(crate) fn filter_chip(
     id: impl Into<ElementId>,
     text: SharedString,
     on: bool,
     c: &ControlColours,
-    dot: Option<Colour>,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> FilterChip {
     FilterChip {
@@ -891,7 +878,6 @@ pub(crate) fn filter_chip(
         text,
         on,
         base: if on { c.select } else { c.raised },
-        dot,
         on_click: Rc::new(on_click),
     }
 }
@@ -904,7 +890,6 @@ pub(crate) struct FilterChip {
     text: SharedString,
     on: bool,
     base: Colour,
-    dot: Option<Colour>,
     on_click: ClickHandler,
 }
 
@@ -919,7 +904,6 @@ impl RenderOnce for FilterChip {
             .id(self.id)
             .role(gpui::accesskit::Role::Button)
             .aria_label(self.text.clone())
-            .relative()
             .flex()
             .flex_row_for(dir)
             .items_center()
@@ -935,17 +919,6 @@ impl RenderOnce for FilterChip {
             .hover(move |s| s.bg(rgba(hover)))
             .active(move |s| s.bg(rgba(pressed)))
             .on_click(move |event, window, cx| on_click(event, window, cx))
-            .when_some(self.dot, |d, dot| {
-                d.child(
-                    div()
-                        .absolute()
-                        .end_for(dir.flipped(), px(3.0))
-                        .top(px((CONTROL_HEIGHT - 4.0) / 2.0 - 1.0))
-                        .size(px(4.0))
-                        .rounded_full()
-                        .bg(rgba(dot)),
-                )
-            })
             .child(
                 div()
                     .max_w(px(200.0))

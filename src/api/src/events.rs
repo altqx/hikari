@@ -1,5 +1,4 @@
 use std::collections::{HashMap, HashSet};
-use std::fmt::Write as _;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::{Value, json};
@@ -12,7 +11,6 @@ enum LazyPayload {
         revision: u64,
         step: String,
     },
-    Dumped,
 }
 
 #[derive(Clone, Debug)]
@@ -21,7 +19,6 @@ pub struct ApiEvent {
     pub document_id: Option<u64>,
     payload: LazyPayload,
     data: OnceLock<Value>,
-    dumped: OnceLock<String>,
 }
 
 impl ApiEvent {
@@ -33,7 +30,6 @@ impl ApiEvent {
             document_id,
             payload: LazyPayload::Value(data),
             data: cell,
-            dumped: OnceLock::new(),
         }
     }
 
@@ -47,24 +43,7 @@ impl ApiEvent {
                 step,
             },
             data: OnceLock::new(),
-            dumped: OnceLock::new(),
         }
-    }
-
-    pub fn from_dumped(name: impl Into<String>, document_id: Option<u64>, dumped: String) -> Self {
-        let cell = OnceLock::new();
-        let _ = cell.set(dumped);
-        Self {
-            name: name.into(),
-            document_id,
-            payload: LazyPayload::Dumped,
-            data: OnceLock::new(),
-            dumped: cell,
-        }
-    }
-
-    pub fn has_dump(&self) -> bool {
-        self.dumped.get().is_some()
     }
 
     pub fn data(&self) -> &Value {
@@ -79,49 +58,7 @@ impl ApiEvent {
                 "revision": revision,
                 "step": step,
             }),
-            LazyPayload::Dumped => self
-                .dumped
-                .get()
-                .and_then(|s| serde_json::from_str(s).ok())
-                .unwrap_or(Value::Null),
         })
-    }
-
-    pub fn dumped(&self) -> &str {
-        self.dumped.get_or_init(|| match &self.payload {
-            LazyPayload::DocumentChanged {
-                document,
-                revision,
-                step,
-            } => {
-                let mut out = String::with_capacity(48 + step.len());
-                let _ = write!(
-                    &mut out,
-                    "{{\"document\":{document},\"revision\":{revision},\"step\":\"",
-                );
-                push_json_escaped(&mut out, step);
-                out.push_str("\"}");
-                out
-            }
-            LazyPayload::Value(v) => serde_json::to_string(v).unwrap_or_else(|_| "{}".to_owned()),
-            LazyPayload::Dumped => "{}".to_owned(),
-        })
-    }
-}
-
-fn push_json_escaped(out: &mut String, text: &str) {
-    for ch in text.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => {
-                let _ = write!(out, "\\u{:04x}", c as u32);
-            }
-            c => out.push(c),
-        }
     }
 }
 
@@ -287,28 +224,6 @@ impl EventBus {
                 let narrowed = narrow(&attached);
                 (cb.lock().unwrap())(&narrowed);
             }
-        }
-    }
-
-    pub fn emit_for_caller(&mut self, caller_id: &str, event: &ApiEvent) {
-        let targets: Vec<(u64, SharedCallback)> = {
-            let inner = self.inner.lock().unwrap();
-            let Some(indices) = inner.by_event.get(&event.name) else {
-                return;
-            };
-            indices
-                .iter()
-                .filter_map(|&idx| {
-                    let sub = &inner.subs[idx];
-                    (sub.caller_id == caller_id).then(|| (sub.id, Arc::clone(&sub.callback)))
-                })
-                .collect()
-        };
-        for (id, cb) in targets {
-            if !self.inner.lock().unwrap().is_live(id) {
-                continue;
-            }
-            (cb.lock().unwrap())(event);
         }
     }
 }

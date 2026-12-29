@@ -36,7 +36,6 @@ pub struct RowMarksHandle(pub Entity<RowMarks>);
 
 impl Global for RowMarksHandle {}
 
-/// A file in one commit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Before {
     root: PathBuf,
@@ -64,12 +63,9 @@ impl Before {
 /// version the user picked for it.
 pub struct RowMarks {
     source_control: Entity<SourceControl>,
-    /// What documents compare with instead of the last commit: a full ref name or a commit.
     since: HashMap<DocumentId, String>,
     document: Option<DocumentId>,
-    /// `None` inside when that commit doesn't have the file as text.
     before: Option<(Before, Option<SubtitleDocument>)>,
-    /// What `work` is reading.
     reading: Option<Before>,
     changes: Vec<RowChange>,
     work: Task<()>,

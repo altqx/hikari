@@ -37,7 +37,6 @@ const LIST_HEIGHT: f32 = 5.0 * 52.0;
 const LOG_ROLE: FileDialogRole = FileDialogRole::Custom("runLog");
 const SAVE_PROMPT: &str = "automation-save-the-run-s-log";
 
-/// The runs with their state, and the log of the chosen one.
 pub(super) struct RunsView {
     runtime: Entity<AutomationRuntime>,
     i18n: Entity<I18nEntity>,
@@ -504,7 +503,6 @@ impl RunsView {
             ],
             suggested_name: Some(self.lines.suggested_name(runs)),
             default_extension: None,
-            initial_dir: None,
         };
         let prompt = self.tr(SAVE_PROMPT, cx);
         let view = cx.weak_entity();

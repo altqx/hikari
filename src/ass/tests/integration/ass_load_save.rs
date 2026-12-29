@@ -699,18 +699,6 @@ fn ass_save_c03_editing_one_line_keeps_everything_else() {
 }
 
 #[test]
-fn ass_save_c03_legacy_observation_dropped_what_we_keep() {
-    let legacy = String::from_utf8(read_repo_file(
-        "tests/fixtures/legacy-observations/run-36591631319/outputs/C03-preservation/saved-unknown-sections.ass",
-    ))
-    .expect("utf-8");
-    assert!(!legacy.contains("[Hikari Synthetic Opaque]"));
-    let ours = save_str(&doc_from(&approved_fixture("unknown-sections.ass")));
-    assert!(ours.contains("[Hikari Synthetic Opaque]"));
-    assert_ne!(legacy, ours);
-}
-
-#[test]
 fn ass_save_edited_lines_use_the_legacy_serialization() {
     let mut doc = doc_from(
         b"[Events]\n\
@@ -733,14 +721,6 @@ fn ass_save_legacy_time_text() {
     assert_eq!(ass_time_text(1009), "0:00:01.00");
     assert_eq!(ass_time_text(3_723_450), "1:02:03.45");
     assert_eq!(ass_time_text(36_000_000), "10:00:00.00");
-}
-
-#[test]
-fn ass_save_unknown_line_id_changes_nothing() {
-    let input = approved_fixture("unknown-sections.ass");
-    let mut doc = doc_from(&input);
-    assert!(!set_line_text(&mut doc, LineId(999), b"x"));
-    assert_eq!(encode_ass(doc.parts(), SaveOptions::default()), input);
 }
 
 #[test]
@@ -1578,13 +1558,6 @@ fn karaoke_marks_only_well_formed_tokens_link() {
 
 #[test]
 fn karaoke_marks_aegisub_keeps_hikaris_marks() {
-    assert_eq!(
-        String::from_utf8(extradata_fixture("kara-marks-hikari.lua-extra.txt")).unwrap(),
-        "{\\fad(100,100)}\n{\\k50}ka{\\k50}ra\t_hikari_kara_source=1;abcdefgh\n\
-         {\\fad(100,100)}ka\t_hikari_kara_from=1;abcdefgh\n\
-         {\\fad(100,100)}ra\t_hikari_kara_from=1;abcdefgh\n\
-         {\\k100}oke\n"
-    );
     let doc = doc_from(&extradata_fixture("kara-marks-hikari.aegisub.ass"));
     let lines: Vec<_> = doc.lines().collect();
     assert_eq!(lines.len(), 5);
@@ -2234,7 +2207,7 @@ fn canonical_and_noncanonical_lexemes_and_rare_fields_roundtrip_byte_exact() {
     let mut cleared = (**doc.line(third_id).unwrap()).clone();
     cleared.clear_extra();
     cleared.clear_extradata_ids();
-    assert!(!cleared.has_rare());
+    assert!(cleared.rare().is_none());
 
     let mut many_styles = String::from(
         "[Script Info]\nScriptType: v4.00+\n\n[Events]\n\

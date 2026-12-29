@@ -1,6 +1,4 @@
-use hikari_workspace::{
-    Session, SessionTab, decode_session_bytes, parse_session, session_closed, write_legacy_session,
-};
+use hikari_workspace::{Session, SessionTab, decode_session_bytes, parse_session, session_closed};
 use std::path::PathBuf;
 
 fn fixture(name: &str) -> Vec<u8> {
@@ -66,9 +64,16 @@ fn crlf_folds_on_every_platform() {
         subtitles: "/home/u/second.ass".to_owned(),
         ..SessionTab::default()
     };
-    let written = write_legacy_session("HikariSub v0.1.0", true, &[first.clone(), second.clone()]);
-    assert!(written.contains("\r\n"));
-    let s = parse(written.as_bytes());
+    let s = parse(
+        concat!(
+            "[HikariSub v0.1.0]\r\n[Close session]\r\n",
+            "Tab: 0\r\nVideo: /home/u/episode 1.mkv\r\nPosition: 1001\r\n",
+            "Subtitles: /home/u/episode 1.ass\r\nActive: 0\r\nScroll: 0\r\n",
+            "Audio: /home/u/episode 1.flac\r\n",
+            "Tab: 1\r\nSubtitles: /home/u/second.ass\r\nActive: 0\r\nScroll: 0\r\n",
+        )
+        .as_bytes(),
+    );
     assert_eq!(s.header, "[HikariSub v0.1.0]");
     assert!(s.closed);
     assert_eq!(s.tabs, vec![first, second]);
@@ -85,8 +90,15 @@ fn each_tab_keeps_its_layout_line() {
         subtitles: "b.ass".to_owned(),
         ..SessionTab::default()
     };
-    let bytes = write_legacy_session("HikariSub v1", false, &[first.clone(), second.clone()]);
-    let s = parse_session(&decode_session_bytes(bytes.as_bytes()).unwrap()).unwrap();
+    let s = parse(
+        concat!(
+            "[HikariSub v1]\r\n",
+            "Tab: 0\r\nSubtitles: a.ass\r\nActive: 0\r\nScroll: 0\r\n",
+            "Layout: {\"schema\":1,\"preset\":\"Translation\"}\r\n",
+            "Tab: 1\r\nSubtitles: b.ass\r\nActive: 0\r\nScroll: 0\r\n",
+        )
+        .as_bytes(),
+    );
     assert_eq!(s.tabs, vec![first, second]);
 
     let last = parse_session("[HikariSub x]\nTab: 0\nSubtitles: c.ass\nLayout: {}").unwrap();

@@ -828,7 +828,6 @@ fn rule(c: &ControlColours) -> gpui::Div {
         .bg(rgba(c.line))
 }
 
-/// `text` with the characters at `matched` in bold.
 fn matched_text(text: &str, matched: &[usize]) -> StyledText {
     let bold = HighlightStyle {
         font_weight: Some(FontWeight::BOLD),

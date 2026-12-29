@@ -26,8 +26,6 @@ pub(super) const SPIN_WIDTH: f32 = 120.0;
 
 type Accept = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// qt-final `VideoPointPicker`: the video frame with the point ringed; a click, a drag or the arrow
-/// keys move the point.
 pub(super) struct PointPicker {
     analysis: Entity<VideoAnalysis>,
     focus: FocusHandle,
@@ -173,7 +171,6 @@ impl Render for PointPicker {
     }
 }
 
-/// What Track colour and Find fade have in common: the picker, the point's fields and the result.
 pub(super) struct SharedParts {
     pub analysis: Entity<VideoAnalysis>,
     pub picker: Entity<PointPicker>,
@@ -220,7 +217,6 @@ impl SharedParts {
         }
     }
 
-    /// Shows the analysis' current values in the fields.
     pub fn sync(&self, window: &mut Window, cx: &mut App) {
         let analysis = self.analysis.read(cx);
         let (point, ready) = (analysis.point, analysis.ready());
@@ -234,7 +230,6 @@ impl SharedParts {
         }
     }
 
-    /// Takes half-typed numbers, then writes the result to the lines and closes the window.
     pub fn apply(&self, window: &mut Window, cx: &mut App) {
         for spin in [&self.x, &self.y] {
             spin.update(cx, |spin, cx| spin.commit(window, cx));

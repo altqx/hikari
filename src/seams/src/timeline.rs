@@ -3,14 +3,12 @@ use hikari_subtitle::{DocumentTime, FrameRate, FrameTimeline, Provenance, VideoF
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// Video stream properties matching `hikari-media-protocol::replies::Opened`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct VideoMetadata {
     pub width: i32,
     pub height: i32,
     pub sar_num: i32,
     pub sar_den: i32,
-    pub aspect_override: Option<f64>,
     pub color_space: i32,
     pub color_range: i32,
     pub primaries: i32,
@@ -20,37 +18,6 @@ pub struct VideoMetadata {
     pub duration_ms: i64,
 }
 
-impl VideoMetadata {
-    /// Pixel aspect ratio (`sar_num / sar_den`), defaulting to `1.0` when unspecified.
-    pub fn pixel_aspect_ratio(self) -> f64 {
-        if self.sar_num > 0 && self.sar_den > 0 {
-            f64::from(self.sar_num) / f64::from(self.sar_den)
-        } else {
-            1.0
-        }
-    }
-
-    /// Display aspect ratio expressed as `height / width`, matching `hikari-video-panel-fit`.
-    pub fn display_aspect_height_over_width(self) -> Option<f64> {
-        if let Some(override_w_over_h) = self.aspect_override
-            && override_w_over_h.is_finite()
-            && override_w_over_h > 0.0
-        {
-            return Some(1.0 / override_w_over_h);
-        }
-        if self.width <= 0 || self.height <= 0 {
-            return None;
-        }
-        let display_w = f64::from(self.width) * self.pixel_aspect_ratio();
-        if !display_w.is_finite() || display_w <= 0.0 {
-            return None;
-        }
-        let aspect = f64::from(self.height) / display_w;
-        aspect.is_finite().then_some(aspect)
-    }
-}
-
-/// Attached audio stream properties shared between audio, video, and timing panels.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AudioMetadata {
     pub sample_rate: i32,
@@ -61,7 +28,6 @@ pub struct AudioMetadata {
     pub delay_frames: i64,
 }
 
-/// Metadata describing an audio track discovered when opening a video container.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AudioTrackMeta {
     pub track: i32,
@@ -71,7 +37,6 @@ pub struct AudioTrackMeta {
     pub sample_rate: i32,
 }
 
-/// Chapter boundary from a video container.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ChapterMarker {
     pub start_ms: i64,
@@ -79,7 +44,6 @@ pub struct ChapterMarker {
     pub title: String,
 }
 
-/// Frame-to-millisecond mapping for CFR and VFR video streams.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Timecodes {
     #[default]
@@ -321,7 +285,6 @@ fn keyframe_times_without_video(frame: i32) -> (i64, i64) {
     (shown, (shown - 21) / 10 * 10)
 }
 
-/// Shared attached-media metadata, timecodes, chapters, and keyframes across panels.
 #[derive(Clone, Debug)]
 pub struct MediaTimeline {
     video_path: Option<PathBuf>,
@@ -465,15 +428,6 @@ impl MediaTimeline {
     }
 
     #[inline]
-    pub fn frame_at_ms_for(&self, ms: i64, is_end: bool) -> Option<i64> {
-        if !is_end {
-            return self.frame_at_ms(ms);
-        }
-        let f = self.frame_at_ms(ms.saturating_sub(1))?;
-        Some(f.max(0))
-    }
-
-    #[inline]
     pub fn ms_at_frame(&self, frame: i64) -> Option<i64> {
         if frame < 0 {
             return None;
@@ -492,12 +446,6 @@ impl MediaTimeline {
     }
 
     #[inline]
-    pub fn ms_at_frame_for(&self, frame: i64, is_end: bool) -> Option<i64> {
-        let (start, end) = self.frame_bounds_ms(frame)?;
-        Some(if is_end { end } else { start })
-    }
-
-    #[inline]
     pub fn frame_bounds_ms(&self, frame: i64) -> Option<(i64, i64)> {
         let start = self.ms_at_frame(frame)?;
         let count = self.frame_timeline.as_ref()?.frame_count()?;
@@ -507,38 +455,6 @@ impl MediaTimeline {
             self.timecodes.frame_bounds_ms(frame)?.1
         };
         Some((start, end))
-    }
-
-    /// Finds the previous (`direction < 0`), next (`direction > 0`), or closest (`direction == 0`) keyframe.
-    #[inline]
-    pub fn nearest_keyframe(&self, frame: i32, direction: i32) -> Option<i32> {
-        if self.keyframes.is_empty() {
-            return None;
-        }
-        if direction < 0 {
-            let idx = self.keyframes.partition_point(|&kf| kf < frame);
-            idx.checked_sub(1).map(|i| self.keyframes[i])
-        } else if direction > 0 {
-            let idx = self.keyframes.partition_point(|&kf| kf <= frame);
-            self.keyframes.get(idx).copied()
-        } else {
-            let idx = self.keyframes.partition_point(|&kf| kf < frame);
-            match (
-                idx.checked_sub(1).map(|i| self.keyframes[i]),
-                self.keyframes.get(idx).copied(),
-            ) {
-                (Some(prev), Some(next)) => {
-                    if i64::from(frame) - i64::from(prev) <= i64::from(next) - i64::from(frame) {
-                        Some(prev)
-                    } else {
-                        Some(next)
-                    }
-                }
-                (Some(prev), None) => Some(prev),
-                (None, Some(next)) => Some(next),
-                (None, None) => None,
-            }
-        }
     }
 
     pub fn set_video(

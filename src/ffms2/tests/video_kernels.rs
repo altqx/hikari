@@ -1,9 +1,8 @@
 use hikari_ffms2::yuv_simd::{
-    RawVideoFrame, narrow_pairs, narrow_row, video_frame_to_bgra, video_frame_to_ycbcr,
-    yuv_row_simd,
+    RawVideoFrame, narrow_pairs, narrow_row, video_frame_to_bgra, yuv_row_simd,
 };
 use hikari_video::frame::{
-    ColorRange, ColorSpace, FramePool, IndexedFrame, PixelFormat, YcbcrPlanes, YuvMatrix, YuvSpace,
+    ColorRange, ColorSpace, FramePool, IndexedFrame, PixelFormat, YuvMatrix, YuvSpace,
     yuv_row as yuv_row_scalar,
 };
 use std::sync::Arc;
@@ -109,6 +108,41 @@ fn fill_uniform(
     (p0, p1, p2, strides)
 }
 
+fn scalar_rows(raw: &RawVideoFrame<'_>, row: usize) -> [Vec<u8>; 3] {
+    let width = raw.width as usize;
+    let chroma_row = if raw.format == PixelFormat::Yuv422p8 {
+        row
+    } else {
+        row / 2
+    };
+    let sample = |plane: usize, row: usize, index: usize| {
+        let line = &raw.planes[plane][row * raw.strides[plane]..];
+        let narrow = |shift: u32| {
+            let wide = u32::from(u16::from_le_bytes([line[index * 2], line[index * 2 + 1]]));
+            ((wide + (1 << (shift - 1))) >> shift).min(255) as u8
+        };
+        match raw.format {
+            PixelFormat::P010 | PixelFormat::P016 => narrow(8),
+            PixelFormat::Yuv420p10 => narrow(2),
+            _ => line[index],
+        }
+    };
+    let chroma = |second: usize| {
+        (0..width.div_ceil(2))
+            .map(|x| match raw.format {
+                PixelFormat::Nv12 | PixelFormat::P010 | PixelFormat::P016 => {
+                    sample(1, chroma_row, 2 * x + second)
+                }
+                PixelFormat::Nv21 => sample(1, chroma_row, 2 * x + 1 - second),
+                PixelFormat::Yv12 => sample(2 - second, chroma_row, x),
+                _ => sample(1 + second, chroma_row, x),
+            })
+            .collect::<Vec<u8>>()
+    };
+    let luma = (0..width).map(|x| sample(0, row, x)).collect();
+    [luma, chroma(0), chroma(1)]
+}
+
 #[test]
 fn yuv_row_matches_the_formula_for_every_matrix_and_width() {
     let mut matrices = Vec::new();
@@ -207,18 +241,6 @@ fn frame_pool_reuses_a_released_buffer() {
     assert!(pool.recycle_arc(held));
     let second = pool.take(1024);
     assert_eq!(second.as_ptr(), ptr);
-}
-
-#[test]
-fn frame_pool_a_frame_may_outlive_its_pool() {
-    let buf = {
-        let mut pool = FramePool::new(2);
-        let mut v = pool.take(256);
-        v.fill(0x5a);
-        Arc::new(v)
-    };
-    assert_eq!(buf.len(), 256);
-    assert!(buf.iter().all(|&b| b == 0x5a));
 }
 
 #[test]
@@ -347,12 +369,6 @@ fn video_frame_bgra_planes_convert_to_the_cpu_paths_bytes() {
         PixelFormat::Yuv422p8,
     ] {
         let (w, h) = (67u32, 35u32);
-        let cw = (w as usize).div_ceil(2);
-        let ch = if fmt == PixelFormat::Yuv422p8 {
-            h as usize
-        } else {
-            (h as usize).div_ceil(2)
-        };
         let (mut p0, mut p1, mut p2, strides) = fill_uniform(fmt, w, h, 0, 0, 0);
         for b in &mut p0 {
             *b = rng.next_u8();
@@ -372,24 +388,15 @@ fn video_frame_bgra_planes_convert_to_the_cpu_paths_bytes() {
             planes: [&p0, &p1, &p2],
             strides,
         };
-        let mut planes = YcbcrPlanes::default();
-        assert!(video_frame_to_ycbcr(&raw, &mut planes));
-        assert_eq!(planes.chroma_width as usize, cw);
-        assert_eq!(planes.chroma_height as usize, ch);
-
         let mut from_planes = vec![0u8; w as usize * h as usize * 4];
         let m = YuvMatrix::for_space(YuvSpace::Bt709, false);
         for row in 0..h as usize {
-            let crow = if fmt == PixelFormat::Yuv422p8 {
-                row
-            } else {
-                row / 2
-            };
+            let [y, u, v] = scalar_rows(&raw, row);
             yuv_row_scalar(
                 m,
-                &planes.y[row * planes.y_stride..],
-                &planes.u[crow * planes.u_stride..],
-                &planes.v[crow * planes.v_stride..],
+                &y,
+                &u,
+                &v,
                 w as usize,
                 &mut from_planes[row * w as usize * 4..(row + 1) * w as usize * 4],
             );
@@ -464,24 +471,6 @@ fn video_frame_bgra_wide_planes_narrow_as_the_scalar_formula() {
 }
 
 #[test]
-fn video_frame_bgra_planes_take_one_and_a_half_bytes_a_pixel() {
-    let (p0, p1, p2, strides) = fill_uniform(PixelFormat::P010, 64, 32, 128, 128, 128);
-    let raw = RawVideoFrame {
-        format: PixelFormat::P010,
-        width: 64,
-        height: 32,
-        color_space: ColorSpace::Bt709,
-        color_range: ColorRange::Limited,
-        planes: [&p0, &p1, &p2],
-        strides,
-    };
-    let mut planes = YcbcrPlanes::default();
-    assert!(video_frame_to_ycbcr(&raw, &mut planes));
-    let total = planes.y.len() + planes.u.len() + planes.v.len();
-    assert_eq!(total, 64 * 32 * 3 / 2);
-}
-
-#[test]
 fn video_frame_bgra_other_formats_stay_bgra() {
     let bgra_in = vec![0x42u8; 16 * 8 * 4];
     let raw = RawVideoFrame {
@@ -493,8 +482,6 @@ fn video_frame_bgra_other_formats_stay_bgra() {
         planes: [&bgra_in, &[], &[]],
         strides: [16 * 4, 0, 0],
     };
-    let mut planes = YcbcrPlanes::default();
-    assert!(!video_frame_to_ycbcr(&raw, &mut planes));
     let mut out = IndexedFrame::default();
     assert!(video_frame_to_bgra(&raw, None, &mut out));
     assert_eq!(out.bgra.as_slice(), bgra_in.as_slice());
@@ -525,40 +512,6 @@ fn parallel_p010_and_mixed_height_conversions_are_exact_and_deterministic() {
             strides: [w as usize * 2, cw * 4, 0],
         };
 
-        let mut planes_a = YcbcrPlanes::default();
-        let mut planes_b = YcbcrPlanes::default();
-        assert!(video_frame_to_ycbcr(&raw, &mut planes_a));
-        assert!(video_frame_to_ycbcr(&raw, &mut planes_b));
-        assert_eq!(planes_a.y, planes_b.y);
-        assert_eq!(planes_a.u, planes_b.u);
-        assert_eq!(planes_a.v, planes_b.v);
-
-        for row in [0usize, 1, 63, 64, 127, 128, h as usize - 1] {
-            for col in [0usize, 1, 15, 16, 31, 32, w as usize - 1] {
-                let idx = row * w as usize + col;
-                let s = u16::from_le_bytes([y_in[idx * 2], y_in[idx * 2 + 1]]);
-                let expected = (s.saturating_add(128) >> 8).min(255) as u8;
-                assert_eq!(planes_a.y[idx], expected, "{w}x{h} y ({col},{row})");
-            }
-        }
-        for row in [0usize, 1, 63, 64, ch - 1] {
-            for col in [0usize, 1, 15, 16, 31, 32, cw - 1] {
-                let idx = row * cw + col;
-                let u_raw = u16::from_le_bytes([uv_in[idx * 4], uv_in[idx * 4 + 1]]);
-                let v_raw = u16::from_le_bytes([uv_in[idx * 4 + 2], uv_in[idx * 4 + 3]]);
-                assert_eq!(
-                    planes_a.u[idx],
-                    (u_raw.saturating_add(128) >> 8).min(255) as u8,
-                    "{w}x{h} u ({col},{row})"
-                );
-                assert_eq!(
-                    planes_a.v[idx],
-                    (v_raw.saturating_add(128) >> 8).min(255) as u8,
-                    "{w}x{h} v ({col},{row})"
-                );
-            }
-        }
-
         let mut bgra_a = IndexedFrame::default();
         let mut bgra_b = IndexedFrame::default();
         assert!(video_frame_to_bgra(&raw, None, &mut bgra_a));
@@ -569,15 +522,8 @@ fn parallel_p010_and_mixed_height_conversions_are_exact_and_deterministic() {
             hikari_video::frame::YuvMatrix::for_space(hikari_video::frame::YuvSpace::Bt709, false);
         let mut scalar_row = vec![0u8; w as usize * 4];
         for row in [0usize, 1, 63, 64, 65, h as usize - 1] {
-            let crow = (row / 2).min(ch - 1);
-            hikari_video::frame::yuv_row(
-                matrix,
-                &planes_a.y[row * w as usize..(row + 1) * w as usize],
-                &planes_a.u[crow * cw..(crow + 1) * cw],
-                &planes_a.v[crow * cw..(crow + 1) * cw],
-                w as usize,
-                &mut scalar_row,
-            );
+            let [y, u, v] = scalar_rows(&raw, row);
+            hikari_video::frame::yuv_row(matrix, &y, &u, &v, w as usize, &mut scalar_row);
             assert_eq!(
                 &bgra_a.bgra[row * w as usize * 4..(row + 1) * w as usize * 4],
                 scalar_row.as_slice(),

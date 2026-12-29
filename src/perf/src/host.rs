@@ -126,11 +126,4 @@ mod tests {
         assert!(!is_calibrated(&host, &list));
         assert!(!is_calibrated(&host, Path::new("/nonexistent/hosts.json")));
     }
-
-    #[test]
-    fn this_host_has_a_cpu_cores_and_a_compiler() {
-        let host = current();
-        assert!(host.logical_cores > 0);
-        assert!(host.compiler.starts_with("rustc "), "{}", host.compiler);
-    }
 }

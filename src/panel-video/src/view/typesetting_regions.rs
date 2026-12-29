@@ -3,7 +3,6 @@ use hikari_shell::controls::{focus_as_tab, mark_focused_as_tab};
 use hikari_shell::focus::panel_cycle_direction;
 use hikari_shell::{FullscreenTypesettingChrome, command_of_key};
 
-/// The panes of full-screen typesetting that F6 and Shift+F6 go through.
 #[derive(Clone)]
 pub(super) struct TypesettingRegions {
     pub(super) top: FocusHandle,
@@ -41,7 +40,6 @@ impl TypesettingRegions {
         }
     }
 
-    /// F6 goes to the next pane, Shift+F6 to the one before and Escape back to the picture.
     pub(super) fn take_key(
         &self,
         keystroke: &Keystroke,

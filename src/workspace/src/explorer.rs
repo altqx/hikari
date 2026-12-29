@@ -3,7 +3,6 @@ use std::collections::BTreeMap;
 
 use crate::associated_files::is_video_extension;
 
-/// Default glob exclusions applied in the workspace explorer.
 pub const DEFAULT_EXCLUDES: &[&str] = &["*.lwi", "*.ffindex"];
 
 const SUBTITLE_EXTENSIONS: &[&str] = &["hss", "ass", "ssa", "srt", "sub", "txt", "mpl"];
@@ -12,7 +11,6 @@ const AUDIO_EXTENSIONS: &[&str] = &[
 ];
 const FONT_EXTENSIONS: &[&str] = &["ttf", "otf", "ttc", "pfb"];
 
-/// File kind inferred by name and extension in the workspace explorer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FileKind {
     Subtitles,
@@ -25,7 +23,6 @@ pub enum FileKind {
     Other,
 }
 
-/// Visibility filter for files and folders in the workspace explorer.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ExplorerFilter {
     pub excludes: Vec<String>,
@@ -249,14 +246,6 @@ pub fn classify(name: &str) -> FileKind {
     FileKind::Other
 }
 
-/// Returns whether opening this file kind attaches media to the active document.
-pub fn opens_as_media(kind: FileKind) -> bool {
-    matches!(
-        kind,
-        FileKind::Video | FileKind::Audio | FileKind::Keyframes | FileKind::Timecodes
-    )
-}
-
 /// Compares names in natural order: ASCII case-insensitive with numeric runs ordered by value.
 pub fn natural_cmp(a: &str, b: &str) -> Ordering {
     let ab = a.as_bytes();
@@ -299,18 +288,12 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
     (ab.len() - i).cmp(&(bb.len() - j)).then_with(|| a.cmp(b))
 }
 
-/// Returns whether `a` sorts before `b` in natural explorer order.
-pub fn natural_less(a: &str, b: &str) -> bool {
-    natural_cmp(a, b) == Ordering::Less
-}
-
 /// Matches an explorer glob against a file name or `/`-separated relative path.
 pub fn glob_matches(pattern: &str, text: &str) -> bool {
     let pattern = pattern.strip_prefix('/').unwrap_or(pattern);
     !pattern.is_empty() && match_glob(pattern, text)
 }
 
-/// Returns whether any exclude glob in `filter` matches `name` or `relative`.
 pub fn is_excluded(filter: &ExplorerFilter, relative: &str, name: &str) -> bool {
     filter.excludes.iter().any(|pattern| {
         let target = if pattern.contains('/') {
@@ -322,7 +305,6 @@ pub fn is_excluded(filter: &ExplorerFilter, relative: &str, name: &str) -> bool 
     })
 }
 
-/// Returns whether a file entry is visible under `filter`.
 pub fn file_shown(filter: &ExplorerFilter, relative: &str, name: &str, hidden: bool) -> bool {
     if is_excluded(filter, relative, name) {
         return false;
@@ -336,7 +318,6 @@ pub fn file_shown(filter: &ExplorerFilter, relative: &str, name: &str, hidden: b
         || relative.starts_with(".hikari/")
 }
 
-/// Returns whether a folder entry is visible under `filter`.
 pub fn folder_shown(filter: &ExplorerFilter, relative: &str, name: &str, hidden: bool) -> bool {
     if is_excluded(filter, relative, name) {
         return false;

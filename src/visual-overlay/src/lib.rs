@@ -38,8 +38,8 @@ pub use chrome::{
 };
 pub use commands::register_commands;
 pub use controller::{
-    VisualKeyContext, VisualKeyOutcome, VisualToolsChanged, VisualToolsController, activate_family,
-    dispatch_visual_key_press, dispatch_visual_key_release, family_tool_id,
+    VisualToolsChanged, VisualToolsController, activate_family, dispatch_visual_key_press,
+    dispatch_visual_key_release, family_tool_id,
 };
 pub use dialogs::{
     AllTagsEditorState, PerspectiveTrackingDialogState, VisualToolGuideState, family_guide_id,
@@ -56,8 +56,7 @@ pub use tracking_window::{PerspectiveTrackingWindow, open_perspective_tracking};
 pub use typeset_commands::open_align_to_video;
 pub use video_analysis::{AnalysisDecoders, open_find_fade, open_track_colour};
 pub use views::{
-    InspectorSegment, VisualInspectorLayout, VisualToolRailLayout, batch_pick_tooltip,
-    batch_target_text, entry_text, family_hint, family_hint_ftl, family_short_ftl, family_tooltip,
+    VisualToolRailLayout, entry_text, family_hint, family_hint_ftl, family_short_ftl,
     family_tooltip_ftl, group_label_text, notice_text, option_tooltip_text, translate,
     translate_count, warning_text,
 };

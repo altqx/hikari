@@ -10,7 +10,6 @@ use super::presets::PresetList;
 use super::window::MuxWindow;
 use crate::lifecycle::dialog_window::{palette, tr, tr_args};
 
-/// What Save as template… asks: which preset to replace, or a new one's name and place.
 pub(super) struct TemplateForm {
     pub replaces: Option<PresetId>,
     pub replacing: bool,
@@ -42,7 +41,6 @@ impl TemplateForm {
         window.focus(&name, cx);
     }
 
-    /// Where the template goes, or why it can't be saved yet.
     pub(super) fn target(
         &self,
         presets: &PresetList,

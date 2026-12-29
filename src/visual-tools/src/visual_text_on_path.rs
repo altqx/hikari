@@ -236,16 +236,8 @@ impl TextOnPathTool {
         self.problem
     }
 
-    pub fn overflow(&self) -> f64 {
-        self.overflow
-    }
-
     pub fn line_count(&self) -> usize {
         self.copies.len()
-    }
-
-    pub fn editor(&mut self) -> &mut VectorEditor {
-        &mut self.editor
     }
 
     #[inline]

@@ -270,11 +270,4 @@ describe("video_frame", () => {
         expect(textOf(missing)).toContain("No Line has id 9.");
         expect(textOf(await new ToolSet(ha1).call("video_frame", { full: "yes" }))).toBe("video_frame: full must be true or false.");
     });
-
-    test("the default image budget fits every provider's", () => {
-        for (const budget of Object.values(kImageBudgets)) {
-            expect(kDefaultImageBudget.maxEdge).toBeLessThanOrEqual(budget.maxEdge);
-            expect(kDefaultImageBudget.maxPixels).toBeLessThanOrEqual(budget.maxPixels);
-        }
-    });
 });

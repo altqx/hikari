@@ -2,9 +2,7 @@ use crate::frame::{
     ChromaLocation, ColorPrimaries, ColorRange, ColorSpace, ColorTransfer, CpuPlanes, FramePool,
     FrameStorage, PixelFormat, PlaneBuffer, VideoDecodeError, VideoDecoder, VideoFrame,
 };
-use hikari_document::SubtitleDocument;
 use hikari_seams::{Timecodes, VideoMetadata};
-use hikari_subtitle::{Record, SectionKind};
 use std::cmp::Ordering;
 use std::sync::Arc;
 
@@ -23,67 +21,6 @@ pub fn is_next_file_video(path: &str) -> bool {
         None => path,
     };
     is_video_extension(&ext.to_ascii_lowercase())
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PathFormat {
-    Unix,
-    Dos,
-}
-
-pub fn next_file_folder(path: &str, format: PathFormat) -> String {
-    let dos = format == PathFormat::Dos;
-    let is_sep = |c: u8| c == b'/' || (dos && c == b'\\');
-    let sep = if dos { '\\' } else { '/' };
-    let bytes = path.as_bytes();
-    let volume: &str = if dos {
-        if let Some(stripped) = path.strip_prefix(r"\\?\") {
-            let end = stripped.find('\\').map_or(path.len(), |i| i + 4);
-            &path[..end]
-        } else if bytes.len() > 2 && is_sep(bytes[0]) && is_sep(bytes[1]) && !is_sep(bytes[2]) {
-            let mut end = 3;
-            while end < bytes.len() && !is_sep(bytes[end]) {
-                end += 1;
-            }
-            &path[..end]
-        } else if bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic() {
-            &path[..2]
-        } else {
-            ""
-        }
-    } else {
-        ""
-    };
-
-    let rest = &path[volume.len()..];
-    let rest_bytes = rest.as_bytes();
-    let last = rest_bytes.iter().rposition(|&b| is_sep(b));
-    let mut out = volume.to_owned();
-    let Some(last) = last else {
-        return out;
-    };
-    let folder = &rest[..=last];
-    let folder_bytes = folder.as_bytes();
-    if is_sep(folder_bytes[0]) {
-        out.push(sep);
-    }
-    let mut first = true;
-    let mut i = 0;
-    while i < folder_bytes.len() {
-        let mut end = i;
-        while end < folder_bytes.len() && !is_sep(folder_bytes[end]) {
-            end += 1;
-        }
-        if end > i {
-            if !first {
-                out.push(sep);
-            }
-            out.push_str(&folder[i..end]);
-            first = false;
-        }
-        i = end + 1;
-    }
-    out
 }
 
 fn next_code_point(bytes: &[u8], i: &mut usize) -> u32 {
@@ -191,10 +128,6 @@ pub struct NextFileWalker {
 impl NextFileWalker {
     pub fn new() -> Self {
         Self::default()
-    }
-
-    pub fn position(&self) -> usize {
-        self.actual_file
     }
 
     pub fn step(
@@ -614,7 +547,6 @@ impl DummyVideoDecoder {
             height: video.height,
             sar_num: 1,
             sar_den: 1,
-            aspect_override: None,
             color_space: 0,
             color_range: 2,
             primaries: 1,
@@ -818,136 +750,6 @@ pub fn audio_stream_label(track: &AudioStreamInfo) -> String {
     format!("A: {desc} ({})", track.codec)
 }
 
-pub const TIMECODES_FILE_KEY: &[u8] = b"Timecodes File";
-pub const KEYFRAMES_FILE_KEY: &[u8] = b"Keyframes File";
-
-pub fn project_value(document: &SubtitleDocument, key: &[u8]) -> Option<String> {
-    if let Some(v) = document.project_garbage(key) {
-        return Some(String::from_utf8_lossy(&v).into_owned());
-    }
-    for section in document.parts().sections.iter() {
-        if section.kind != SectionKind::ScriptInfo {
-            continue;
-        }
-        for rec in section.records.iter() {
-            if let Record::Property(p) = rec
-                && p.key == key
-            {
-                return Some(String::from_utf8_lossy(&p.value).into_owned());
-            }
-        }
-    }
-    None
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct SavedView {
-    pub active_line: Option<i32>,
-    pub scroll: Option<i32>,
-    pub video_frame: Option<i32>,
-    pub aspect: Option<f64>,
-}
-
-pub fn saved_view(document: &SubtitleDocument) -> SavedView {
-    let int_val = |k: &[u8]| project_value(document, k).map(|s| c_atoi(&s));
-    let mut view = SavedView {
-        active_line: int_val(b"Active Line"),
-        scroll: int_val(b"Scroll Position"),
-        video_frame: int_val(b"Video Position"),
-        aspect: None,
-    };
-    match int_val(b"Video AR Mode").unwrap_or(0) {
-        1 => view.aspect = Some(4.0 / 3.0),
-        2 => view.aspect = Some(16.0 / 9.0),
-        3 => view.aspect = Some(2.35),
-        4 => {
-            if let Some(v) = project_value(document, b"Video AR Value")
-                && let Ok(parsed) = v.trim().parse::<f64>()
-                && parsed > 0.0
-            {
-                view.aspect = Some(parsed);
-            }
-        }
-        _ => {}
-    }
-    view
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MediaReference {
-    pub authored: String,
-    pub resolved: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct MediaAssociations {
-    pub video: Option<MediaReference>,
-    pub audio: Option<MediaReference>,
-    pub keyframes: Option<MediaReference>,
-    pub timecodes: Option<MediaReference>,
-}
-
-impl MediaAssociations {
-    pub fn offers_anything(&self) -> bool {
-        [&self.video, &self.audio, &self.keyframes, &self.timecodes]
-            .into_iter()
-            .any(|entry| entry.as_ref().is_some_and(|r| r.resolved.is_some()))
-    }
-}
-
-fn is_abs_path(path: &str, windows: bool) -> bool {
-    if windows {
-        path.as_bytes().get(1) == Some(&b':') || path.starts_with("//") || path.starts_with(r"\\")
-    } else {
-        path.starts_with('/')
-    }
-}
-
-fn dir_of(path: &str, windows: bool) -> &str {
-    let at = if windows {
-        path.rfind(['\\', '/'])
-    } else {
-        path.rfind('/')
-    };
-    at.map_or("", |i| &path[..=i])
-}
-
-pub fn resolve_media_associations(
-    document: &SubtitleDocument,
-    subtitle_path: &str,
-    exists: impl Fn(&str) -> bool,
-    windows: bool,
-) -> MediaAssociations {
-    let dir = dir_of(subtitle_path, windows);
-    let resolve_one = |key: &[u8]| -> Option<MediaReference> {
-        let authored = project_value(document, key)?;
-        if authored.is_empty() {
-            return None;
-        }
-        let mut resolved = None;
-        if key == b"Video File" && authored.starts_with(DUMMY_VIDEO_PREFIX) {
-            resolved = Some(authored.clone());
-        } else if is_abs_path(&authored, windows) {
-            if exists(&authored) {
-                resolved = Some(authored.clone());
-            }
-        } else if !dir.is_empty() {
-            let joined = format!("{dir}{authored}");
-            if exists(&joined) {
-                resolved = Some(joined);
-            }
-        }
-        Some(MediaReference { authored, resolved })
-    };
-
-    MediaAssociations {
-        video: resolve_one(b"Video File"),
-        audio: resolve_one(b"Audio File"),
-        keyframes: resolve_one(KEYFRAMES_FILE_KEY),
-        timecodes: resolve_one(TIMECODES_FILE_KEY),
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Ratio {
     pub num: i64,
@@ -982,33 +784,6 @@ fn gcd(mut a: i64, mut b: i64) -> i64 {
     a.abs().max(1)
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct PixelFormatDetails {
-    pub name: String,
-    pub rgb: bool,
-    pub components: i32,
-    pub chroma_shift_x: i32,
-    pub chroma_shift_y: i32,
-    pub bit_depth: i32,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct VideoDetails {
-    pub path: String,
-    pub width: i32,
-    pub height: i32,
-    pub aspect: Ratio,
-    pub fps: Ratio,
-    pub variable_rate: bool,
-    pub frame_times_replaced: bool,
-    pub frames: i32,
-    pub last_frame_ms: i32,
-    pub pixel_format: PixelFormatDetails,
-    pub tagged: bool,
-    pub matrix: String,
-    pub script_matrix: String,
-}
-
 pub fn rate_decimal(fps: Ratio) -> String {
     if fps.num <= 0 || fps.den <= 0 {
         return String::new();
@@ -1025,21 +800,6 @@ pub fn rate_decimal(fps: Ratio) -> String {
 
 pub const fn rate_is_rounded(fps: Ratio) -> bool {
     fps.num > 0 && fps.den > 0 && (fps.num * 1000) % fps.den != 0
-}
-
-pub fn chroma_subsampling(format: &PixelFormatDetails) -> &'static str {
-    if format.rgb || format.components < 3 {
-        return "";
-    }
-    match format.chroma_shift_x * 10 + format.chroma_shift_y {
-        0 => "4:4:4",
-        1 => "4:4:0",
-        10 => "4:2:2",
-        11 => "4:2:0",
-        20 => "4:1:1",
-        22 => "4:1:0",
-        _ => "",
-    }
 }
 
 pub fn length_text(ms: i32) -> String {

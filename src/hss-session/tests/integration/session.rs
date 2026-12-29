@@ -233,7 +233,7 @@ fn an_edit_of_a_locked_line_is_refused_when_it_is_made() {
     });
     session.drain_events();
     assert!(session.edit_draft_text(own, b"Typed".to_vec()));
-    assert!(session.commit_draft_to_selected("Edit", true, None, None));
+    assert!(session.commit_draft_to_selected("Edit", None, None));
     let text = |id| session.document().line(id).unwrap().text.clone();
     assert_eq!(
         (text(own), text(song)),
@@ -735,7 +735,7 @@ style: Default
     use HssRowKind as K;
     use LockReason as L;
     let rows: Vec<_> = binding
-        .rows(&doc, None)
+        .rows(&doc)
         .into_iter()
         .map(|r| (r.kind, r.lock, r.include, r.depth))
         .collect();

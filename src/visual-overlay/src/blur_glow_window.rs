@@ -214,7 +214,6 @@ impl Form {
         }
     }
 
-    /// The settings of the layers the active Line of a `.hss` has, or of the first selected one.
     fn of_selected_block(shell: WindowId, cx: &App) -> Option<Self> {
         let entity = editable_session_entity(shell, cx)?;
         let session = entity.read(cx).session();
@@ -614,7 +613,6 @@ struct ColourEdit {
 
 type StatusKey = (String, u64, BTreeSet<LineId>);
 
-/// qt-final `BlurAndGlowLayersDialog`: builds glow, border and shadow layer stacks under the selected lines.
 pub struct BlurGlowWindow {
     shell: WindowId,
     focus: FocusHandle,
@@ -1581,7 +1579,6 @@ impl DialogContent for BlurGlowWindow {
     }
 }
 
-/// Opens the "Blur and glow layers" dialog, or raises it when it is already open.
 pub(crate) fn open_blur_and_glow(window: &mut Window, cx: &mut App) -> bool {
     let Some(shell) = shell_of(window, cx) else {
         return false;

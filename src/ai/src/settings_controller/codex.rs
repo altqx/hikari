@@ -1,6 +1,7 @@
-use super::{AiSettingsController, spawn_background};
+use super::AiSettingsController;
 use crate::signin::{SignInFailure, SignInFlow, SignInProgress, openable, session_from_codex_auth};
 use std::sync::Arc;
+use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const CANCELLED: &str = "cancelled";
@@ -118,7 +119,7 @@ impl AiSettingsController {
 
     pub fn sign_in_codex_in_background(&self, browser: bool) {
         let ctrl = self.clone();
-        spawn_background(move || {
+        thread::spawn(move || {
             let _ = if browser {
                 ctrl.sign_in_codex_browser()
             } else {
@@ -193,7 +194,7 @@ impl AiSettingsController {
 
     pub fn import_codex_in_background(&self) {
         let ctrl = self.clone();
-        spawn_background(move || {
+        thread::spawn(move || {
             let _ = ctrl.import_codex();
         });
     }
@@ -218,6 +219,6 @@ impl AiSettingsController {
 
     pub fn sign_out_codex_in_background(&self) {
         let ctrl = self.clone();
-        spawn_background(move || ctrl.sign_out_codex());
+        thread::spawn(move || ctrl.sign_out_codex());
     }
 }

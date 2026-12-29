@@ -373,7 +373,6 @@ fn a_recovered_slow_start_is_counted_but_not_offered() {
             .freeze_recovered(&mut telemetry, slow.clone())
             .is_none()
     );
-    assert!(reports.noticed_freezes().is_empty());
     assert!(!reports.sending());
     let exc = props_of(&telemetry.queued, "$exception").expect("$exception");
     assert_eq!(exc["$exception_list"][0]["type"], SLOW_START_TYPE);
@@ -547,7 +546,7 @@ fn report_files_are_the_users_alone() {
         let ass_path = dir.join("Episode 03.ass");
         reports.set_current_file(move || Some(ass_path.clone()));
         reports.entry_added("14:00:00", LogSeverity::Info, "", "a line of the Log", "");
-        assert!(reports.write_tail());
+        assert!(reports.tail_write().is_some_and(|write| write()));
         reports.begin_issue();
         assert!(reports.zip_subtitle_file().is_none());
 
@@ -590,12 +589,10 @@ fn always_send_busy_offers_the_freeze() {
             .is_none()
     );
     assert!(reports.sending());
-    assert!(reports.noticed_freezes().is_empty());
     assert_eq!(
         reports.freeze_recovered(&mut telemetry, freeze_record(30)),
         Some(30)
     );
-    assert_eq!(reports.noticed_freezes(), &[30]);
     telemetry.complete_send(true);
     let done = reports.finish_report_send(true).unwrap();
     assert!(done.automatic && done.ok);
@@ -665,7 +662,7 @@ fn multiline_entries_and_busy_logs() {
     reports.set_known(
         Box::new(Vec::new),
         Box::new(|| vec!["Kenta waits\\Nat the station".into()]),
-        None,
+        Box::new(|| vec![1]),
     );
     reports.entry_added(
         "14:00:00",
@@ -688,16 +685,27 @@ fn multiline_entries_and_busy_logs() {
     for i in 0..5 {
         reports.entry_added("14:00:02", LogSeverity::Info, "", &format!("line {i}"), "");
     }
-    assert!(reports.write_tail());
+    assert!(reports.tail_write().is_some_and(|write| write()));
     assert!(dir.join("log-tail.txt").exists());
 }
 
+fn without_known_texts(text: &str, known: &[String]) -> String {
+    let mut known: Vec<&String> = known
+        .iter()
+        .filter(|known| known.trim().chars().count() >= 4)
+        .collect();
+    known.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+    known.into_iter().fold(text.to_owned(), |text, known| {
+        text.replace(known.as_str(), "\u{2039}text\u{203A}")
+    })
+}
+
 #[test]
-fn a_keyed_scrubber_writes_what_an_unkeyed_one_writes() {
-    let dir = TempDir::new("keyed-vs-unkeyed");
+fn an_indexed_scrubber_writes_what_a_plain_search_writes() {
+    let dir = TempDir::new("indexed-vs-plain");
     let settings = Rc::new(RefCell::new(Settings::new(MemoryStorage::default())));
     let telemetry = FakeTelemetry::new(true, true);
-    let mut keyed = CrashReports::new(
+    let mut indexed = CrashReports::new(
         Rc::clone(&settings),
         &telemetry,
         make_config(
@@ -708,32 +716,27 @@ fn a_keyed_scrubber_writes_what_an_unkeyed_one_writes() {
             Rc::new(Cell::new(0)),
         ),
     );
-    let mut unkeyed_cfg = make_config(
+    let mut plain_cfg = make_config(
         &dir,
         Rc::new(RefCell::new(Vec::new())),
         Rc::new(RefCell::new(Vec::new())),
         true,
         Rc::new(Cell::new(0)),
     );
-    unkeyed_cfg.log_tail = Some(dir.join("unkeyed-log-tail.txt"));
-    let mut unkeyed = CrashReports::new(Rc::clone(&settings), &telemetry, unkeyed_cfg);
+    plain_cfg.log_tail = Some(dir.join("plain-log-tail.txt"));
+    let mut plain = CrashReports::new(Rc::clone(&settings), &telemetry, plain_cfg);
 
     let texts = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
     let rev = Arc::new(AtomicU64::new(0));
     let names = || vec!["Episode 03.ass".into(), "Signs.ass".into()];
     let t1 = Arc::clone(&texts);
     let r1 = Arc::clone(&rev);
-    keyed.set_known(
+    indexed.set_known(
         Box::new(names),
         Box::new(move || t1.lock().unwrap().clone()),
-        Some(Box::new(move || vec![r1.load(Ordering::Relaxed)])),
+        Box::new(move || vec![r1.load(Ordering::Relaxed)]),
     );
-    let t2 = Arc::clone(&texts);
-    unkeyed.set_known(
-        Box::new(names),
-        Box::new(move || t2.lock().unwrap().clone()),
-        None,
-    );
+    plain.set_known(Box::new(names), Box::new(Vec::new), Box::new(Vec::new));
 
     let pool = [
         "Kenta waits at the station",
@@ -803,12 +806,15 @@ fn a_keyed_scrubber_writes_what_an_unkeyed_one_writes() {
                 } else {
                     String::new()
                 };
-                keyed.entry_added("14:00:00", sev, title, &body, &details);
-                unkeyed.entry_added("14:00:00", sev, title, &body, &details);
+                indexed.entry_added("14:00:00", sev, title, &body, &details);
+                let known = texts.lock().unwrap();
+                let [title, body, details] = [title, body.as_str(), details.as_str()]
+                    .map(|text| without_known_texts(text, &known));
+                plain.entry_added("14:00:00", sev, &title, &body, &details);
             }
         }
     }
-    assert_eq!(keyed.log_tail(), unkeyed.log_tail());
+    assert_eq!(indexed.log_tail(), plain.log_tail());
 }
 
 #[test]

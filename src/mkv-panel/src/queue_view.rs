@@ -63,7 +63,6 @@ struct ShownLog {
     lines: Vec<SharedString>,
 }
 
-/// The Mux queue panel (panel 22).
 pub struct MuxQueuePanelView {
     queue: Entity<MuxQueue>,
     batch: Entity<BatchNews>,
@@ -83,7 +82,6 @@ impl Focusable for MuxQueuePanelView {
     }
 }
 
-/// The state's name, its colour and its glyph.
 fn look_of(state: MuxJobState, roles: &Roles) -> (&'static str, Colour, Option<&'static str>) {
     match state {
         MuxJobState::Pending => ("matroska-mux-state-pending", roles.muted(), None),
@@ -444,7 +442,6 @@ impl PanelRegistration for MuxQueuePanelRegistration {
     fn descriptor(&self) -> PanelDescriptor {
         let mut desc = PanelDescriptor::new(PANEL_MUX_QUEUE, "matroska-mux-queue-title");
         desc.icon = Some(Cow::Borrowed("mux-queue"));
-        desc.toggle_command = Some(Cow::Borrowed("GLOBAL_SHOW_MUX_QUEUE"));
         desc
     }
 

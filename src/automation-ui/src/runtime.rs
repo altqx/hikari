@@ -194,7 +194,6 @@ pub struct MacroNotice {
     pub edit: Option<String>,
 }
 
-/// How the user started a macro.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RunOrigin {
     Menu,
@@ -238,7 +237,6 @@ struct ActiveRun {
     declined: bool,
 }
 
-/// How a run that [`AutomationRuntime::begin_templater_run`] put in the log ended.
 pub(crate) enum TemplaterRunEnd {
     Applied {
         problems: bool,
@@ -267,7 +265,6 @@ enum Wake {
     Task(i32, ScriptHostEvent),
 }
 
-/// How a script's helper reaches the runtime.
 struct Asks {
     wakes: mpsc::UnboundedSender<Wake>,
     dialog: DialogHandler,
@@ -482,10 +479,6 @@ impl AutomationRuntime {
         self.run.as_ref().map(|r| (r.path.as_str(), r.ordinal))
     }
 
-    pub fn running_title(&self) -> Option<&str> {
-        self.run.as_ref().map(|r| r.macro_name.as_str())
-    }
-
     pub fn last_message(&self) -> &str {
         &self.last_message
     }
@@ -496,11 +489,6 @@ impl AutomationRuntime {
                 .last_macro
                 .as_ref()
                 .is_some_and(|(p, o)| self.macro_name(p, *o).is_some())
-    }
-
-    pub fn last_macro_name(&self) -> Option<String> {
-        let (path, ordinal) = self.last_macro.as_ref()?;
-        self.macro_name(path, *ordinal)
     }
 
     fn macro_name(&self, path: &str, ordinal: usize) -> Option<String> {
@@ -550,19 +538,16 @@ impl AutomationRuntime {
         self.manager.registry()
     }
 
-    /// Asks the panel to record a shortcut in the row of this macro.
     pub(crate) fn ask_recording(&mut self, path: &str, ordinal: usize, cx: &mut Context<Self>) {
         self.recording = Some((path.to_owned(), ordinal));
         cx.notify();
     }
 
-    /// Asks the panel in the main window `shell` to show a run's log.
     pub(crate) fn ask_run(&mut self, shell: WindowId, run: i32, cx: &mut Context<Self>) {
         self.wanted_run = Some((shell, run));
         cx.notify();
     }
 
-    /// Asks the panel to show a script's macros.
     pub(crate) fn ask_script(&mut self, path: &str, cx: &mut Context<Self>) {
         self.wanted_script = Some(path.to_owned());
         cx.notify();
@@ -715,7 +700,6 @@ impl AutomationRuntime {
         cx.notify();
     }
 
-    /// Puts a run of the karaoke templater, which the template editor does itself, in the run log.
     pub(crate) fn begin_templater_run(
         &mut self,
         macro_name: &str,

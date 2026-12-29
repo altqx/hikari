@@ -300,6 +300,24 @@ fn media_on_a_windows_share_is_not_looked_for_beside_the_subtitles() {
 }
 
 #[test]
+fn project_garbage_wins_over_script_info_and_restores_the_view() {
+    let doc = parse(concat!(
+        "[Script Info]\nScriptType: v4.00+\nVideo File: old.mkv\n\n",
+        "[Aegisub Project Garbage]\nVideo File: D:\\Videos\\clip.mkv\nActive Line: 4\n",
+        "Scroll Position: 12\nVideo Position: 99\nVideo AR Mode: 2\n",
+    ));
+    let view = saved_view(&doc);
+    assert_eq!(view.active_line, Some(4));
+    assert_eq!(view.scroll_position, Some(12));
+    assert_eq!(view.video_position, Some(99));
+    assert_eq!(view.aspect, Some(16.0 / 9.0));
+
+    let clip = r"D:\Videos\clip.mkv";
+    let found = resolve_media_associations(&doc, r"C:\Subs\a.ass", |path| path == clip, true);
+    assert_eq!(found.video.unwrap().resolved.as_deref(), Some(clip));
+}
+
+#[test]
 fn saved_view_reads_non_negative_audio_track() {
     let cases = [
         ("[Aegisub Project Garbage]\nAudio Track: 2\n", Some(2)),

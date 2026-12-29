@@ -17,18 +17,6 @@ pub enum Record<L = Line> {
     Opaque(OpaqueRecord),
 }
 
-impl<L> Record<L> {
-    pub fn map_line<M>(self, f: impl FnOnce(L) -> M) -> Record<M> {
-        match self {
-            Record::Line(line) => Record::Line(f(line)),
-            Record::Style(r) => Record::Style(r),
-            Record::Property(r) => Record::Property(r),
-            Record::Format(r) => Record::Format(r),
-            Record::Opaque(r) => Record::Opaque(r),
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Section<L: Clone = Line> {
     pub kind: SectionKind,
@@ -210,10 +198,6 @@ mod size_tests {
         assert_eq!(size_of::<FormatRecord>(), 48);
         assert_eq!(size_of::<PropertyRecord>(), 80);
         assert_eq!(size_of::<StyleRecord>(), 80);
-        assert_eq!(size_of::<Record<Box<Line>>>(), 48);
-        assert_eq!(size_of::<Section<Box<Line>>>(), 96);
-        assert_eq!(size_of::<Record<Arc<Line>>>(), 48);
-        assert_eq!(size_of::<Section<Arc<Line>>>(), 96);
         assert_eq!(size_of::<SharedLine>(), 40);
         assert_eq!(size_of::<Record<SharedLine>>(), 48);
         assert_eq!(size_of::<Section<SharedLine>>(), 96);

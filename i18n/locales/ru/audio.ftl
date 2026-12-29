@@ -48,11 +48,7 @@ audio-stop-playback = Остановить воспроизведение
 
 audio-play-to-the-end = Воспроизвести до конца
 
-audio-in = Начало
-
 audio-add-lead-in-to-the = Добавить опережение к активной строке
-
-audio-out = Конец
 
 audio-add-lead-out-to-the = Добавить задержку к активной строке
 
@@ -91,8 +87,6 @@ audio-options-for-applying-changes = Параметры применения и�
 audio-apply-changes-automatically = Применять изменения автоматически
 
 audio-go-to-the-next-line = Переходить к следующей строке после применения
-
-audio-line-e74a3be3 = Строка
 
 audio-line-timing = Тайминг строки
 

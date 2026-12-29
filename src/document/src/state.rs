@@ -1,9 +1,8 @@
 use hikari_ass::lyrics_import::LyricsProblem;
-use hikari_subtitle::{DocumentTime, LineId, LockedLine, StepSelection};
+use hikari_subtitle::{LineId, LockedLine, StepSelection};
 use std::collections::BTreeSet;
-use std::path::PathBuf;
 
-/// Stable identifier of an open document within a workspace or store.
+/// Stable identifier of an open document within a workspace.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DocumentId(pub u64);
 
@@ -59,14 +58,6 @@ impl Selection {
     }
 }
 
-/// Shared playback cursor observed by grid, video, audio and editor panels.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct PlaybackCursor {
-    pub position: DocumentTime,
-    pub frame: Option<i64>,
-    pub playing: bool,
-}
-
 /// Edit marker state for one line relative to saves.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ChangeState {
@@ -82,10 +73,8 @@ pub struct SessionGenerations {
     pub document: u64,
     pub draft: u64,
     pub selection: u64,
-    pub playback: u64,
     pub save: u64,
     pub history: u64,
-    pub load: u64,
 }
 
 impl SessionGenerations {
@@ -94,10 +83,8 @@ impl SessionGenerations {
             document: self.document != since.document,
             draft: self.draft != since.draft,
             selection: self.selection != since.selection,
-            playback: self.playback != since.playback,
             save: self.save != since.save,
             history: self.history != since.history,
-            load: self.load != since.load,
         }
     }
 }
@@ -108,29 +95,20 @@ pub struct SessionDiff {
     pub document: bool,
     pub draft: bool,
     pub selection: bool,
-    pub playback: bool,
     pub save: bool,
     pub history: bool,
-    pub load: bool,
 }
 
 impl SessionDiff {
     pub const fn any(&self) -> bool {
-        self.document
-            || self.draft
-            || self.selection
-            || self.playback
-            || self.save
-            || self.history
-            || self.load
+        self.document || self.draft || self.selection || self.save || self.history
     }
 }
 
-/// Shared cross-panel session state (selection, active line, playback cursor) with generation diffs.
+/// Shared cross-panel session state (selection, active line) with generation diffs.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SharedSessionState {
     selection: Selection,
-    playback: PlaybackCursor,
     generations: SessionGenerations,
 }
 
@@ -145,10 +123,6 @@ impl SharedSessionState {
 
     pub fn active_line(&self) -> Option<LineId> {
         self.selection.active
-    }
-
-    pub fn playback(&self) -> PlaybackCursor {
-        self.playback
     }
 
     pub fn generations(&self) -> SessionGenerations {
@@ -179,39 +153,20 @@ impl SharedSessionState {
         true
     }
 
-    /// Replaces the playback cursor, bumping `generations.playback` only when it changed.
-    pub fn set_playback(&mut self, cursor: PlaybackCursor) -> bool {
-        if self.playback == cursor {
-            return false;
-        }
-        self.playback = cursor;
-        self.generations.playback += 1;
-        true
-    }
-
-    pub(crate) fn bump_document(&mut self) -> u64 {
+    pub(crate) fn bump_document(&mut self) {
         self.generations.document += 1;
-        self.generations.document
     }
 
-    pub(crate) fn bump_draft(&mut self) -> u64 {
+    pub(crate) fn bump_draft(&mut self) {
         self.generations.draft += 1;
-        self.generations.draft
     }
 
-    pub(crate) fn bump_save(&mut self) -> u64 {
+    pub(crate) fn bump_save(&mut self) {
         self.generations.save += 1;
-        self.generations.save
     }
 
-    pub(crate) fn bump_history(&mut self) -> u64 {
+    pub(crate) fn bump_history(&mut self) {
         self.generations.history += 1;
-        self.generations.history
-    }
-
-    pub(crate) fn bump_load(&mut self) -> u64 {
-        self.generations.load += 1;
-        self.generations.load
     }
 }
 
@@ -263,23 +218,6 @@ pub enum LoadError {
     StaleTarget,
 }
 
-/// Terminal event published by a background load task.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LoadEvent {
-    Loaded {
-        path: PathBuf,
-        lines: usize,
-        diagnostics: usize,
-    },
-    Cancelled {
-        path: PathBuf,
-    },
-    Failed {
-        path: PathBuf,
-        error: LoadError,
-    },
-}
-
 /// Terminal outcome of an atomic file write.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WriteOutcome {
@@ -301,16 +239,11 @@ pub enum SaveRefusal {
     UnknownDocument,
     NoDestination,
     InvalidDraft,
-    StalePlan,
-    ExternalChange,
-    DestinationOwnedByOtherDocument,
-    WriteInProgress,
 }
 
 /// Typed failure of an atomic save or autosave write.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SaveError {
-    Refused(SaveRefusal),
     Io(String),
 }
 
@@ -340,52 +273,10 @@ pub struct AutosaveResult {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionEvent {
     /// Lines an edit left as they were, because their file format locks them.
-    LinesLocked {
-        lines: Vec<LockedLine>,
-    },
-    DocumentChanged {
-        revision: u64,
-        content_id: ContentId,
-        generation: u64,
-    },
-    DraftChanged {
-        line: Option<LineId>,
-        generation: u64,
-    },
-    SelectionChanged {
-        active: Option<LineId>,
-        generation: u64,
-    },
-    PlaybackChanged {
-        cursor: PlaybackCursor,
-        generation: u64,
-    },
-    SaveStateChanged {
-        dirty: bool,
-        saved_content: Option<ContentId>,
-        status: Option<SaveStatus>,
-        generation: u64,
-    },
-    LoadProgress {
-        progress: LoadProgress,
-        generation: u64,
-    },
-    LoadFinished {
-        event: LoadEvent,
-        generation: u64,
-    },
-    AutosaveCompleted {
-        result: AutosaveResult,
-        generation: u64,
-    },
+    LinesLocked { lines: Vec<LockedLine> },
     /// An edit was refused because it would leave lines outside their line group.
     GroupBreakRefused {
         /// The description line of the group, when the lines are in one now.
         description: Option<LineId>,
     },
 }
-
-const _: () = assert!(
-    std::mem::size_of::<LoadError>() <= std::mem::size_of::<String>(),
-    "LoadError variants must fit within String to avoid inflating SessionEvent"
-);

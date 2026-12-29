@@ -1,10 +1,3 @@
-# KA4 (#279): the furigana suggestions' dictionary, UniDic 2.1.2 as NINJAL
-# distributes it compiled for MeCab (the files unidic-lite packages). The
-# compiled files are the same on every platform. Only what MeCab reads at
-# run time is installed, with an empty mecabrc and the licence texts, into
-# share/hikari-unidic-lite/dicdir; HikariSub ships that folder as
-# Dictionary/unidic-lite. UniDic is GPL / LGPL / BSD at the user's choice;
-# HikariSub takes the BSD licence.
 set(VCPKG_POLICY_EMPTY_INCLUDE_FOLDER enabled)
 
 vcpkg_download_distfile(ARCHIVE

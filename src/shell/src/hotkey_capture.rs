@@ -1,9 +1,8 @@
 use std::rc::Rc;
-use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, Global,
-    Keystroke, Pixels, Render, SharedString, Subscription, Window, accesskit, div, prelude::*, px,
+    AnyElement, App, Bounds, Context, Div, Entity, FocusHandle, Focusable, Global, Keystroke,
+    Pixels, Render, SharedString, Subscription, Window, accesskit, div, prelude::*, px,
 };
 use hikari_hotkeys::{HotkeyAnswer, HotkeyConflict};
 use hikari_i18n::FluentArgs;
@@ -67,8 +66,6 @@ pub type HotkeyCaptureCallback =
     Box<dyn FnMut(String, HotkeyWindow, &mut HotkeyCapturePopup, &mut Context<HotkeyCapturePopup>)>;
 pub type HotkeyConflictCallback = Box<dyn FnOnce(HotkeyAnswer, &mut App)>;
 pub type HotkeyClearCallback = Box<dyn FnOnce(&mut App)>;
-pub type CustomCaptureValidator =
-    Arc<dyn Fn(&Keystroke, HotkeyWindow, Option<i32>) -> Option<String> + Send + Sync>;
 
 pub struct HotkeyCaptureRequest {
     pub action_name: String,
@@ -78,15 +75,6 @@ pub struct HotkeyCaptureRequest {
     pub mode: HotkeyCaptureMode,
     pub on_capture: Option<HotkeyCaptureCallback>,
     pub on_clear: Option<HotkeyClearCallback>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum HotkeyCaptureEvent {
-    Opened,
-    Captured { accel: String, window: HotkeyWindow },
-    Answered(HotkeyAnswer),
-    Cleared,
-    Cancelled,
 }
 
 /// Interactive shortcut capture form, in a popover or its own dialog window, with inline refusals and conflict prompts.
@@ -105,15 +93,12 @@ pub struct HotkeyCapturePopup {
     on_capture: Option<HotkeyCaptureCallback>,
     on_answer: Option<HotkeyConflictCallback>,
     on_clear: Option<HotkeyClearCallback>,
-    custom_validator: Option<CustomCaptureValidator>,
     keys_focus: FocusHandle,
     window_choice_focus: FocusHandle,
     dialog: Option<DialogWindowHandle>,
     i18n: Entity<I18nEntity>,
     _keys: Subscription,
 }
-
-impl EventEmitter<HotkeyCaptureEvent> for HotkeyCapturePopup {}
 
 impl HotkeyCapturePopup {
     pub fn new(i18n: Entity<I18nEntity>, cx: &mut Context<Self>) -> Self {
@@ -148,7 +133,6 @@ impl HotkeyCapturePopup {
             on_capture: None,
             on_answer: None,
             on_clear: None,
-            custom_validator: None,
             keys_focus: cx.focus_handle().tab_stop(true),
             window_choice_focus: cx.focus_handle().tab_stop(false),
             dialog: None,
@@ -157,24 +141,8 @@ impl HotkeyCapturePopup {
         }
     }
 
-    pub fn set_custom_validator(&mut self, validator: Option<CustomCaptureValidator>) {
-        self.custom_validator = validator;
-    }
-
     pub fn is_open(&self) -> bool {
         self.opened
-    }
-
-    pub fn mode(&self) -> HotkeyCaptureMode {
-        self.mode
-    }
-
-    pub fn is_anchored(&self) -> bool {
-        matches!(self.mode, HotkeyCaptureMode::Anchored(_))
-    }
-
-    pub fn offer_windows(&self) -> bool {
-        self.offer_windows
     }
 
     pub fn selected_window(&self) -> HotkeyWindow {
@@ -186,18 +154,6 @@ impl HotkeyCapturePopup {
             self.selected_window = window;
             cx.notify();
         }
-    }
-
-    pub fn action_name(&self) -> &str {
-        &self.action_name
-    }
-
-    pub fn keys(&self) -> &str {
-        &self.keys
-    }
-
-    pub fn refusal(&self) -> &str {
-        &self.refusal
     }
 
     pub fn conflict(&self) -> Option<&HotkeyCaptureConflict> {
@@ -293,7 +249,6 @@ impl HotkeyCapturePopup {
                 HotkeyCaptureMode::Window => self.open_dialog(window, cx),
             }
         }
-        cx.emit(HotkeyCaptureEvent::Opened);
         cx.notify();
     }
 
@@ -372,7 +327,6 @@ impl HotkeyCapturePopup {
         }
         let cb = self.on_answer.take();
         self.close_internal(cx);
-        cx.emit(HotkeyCaptureEvent::Answered(answer));
         cx.notify();
         if let Some(cb) = cb {
             cb(answer, &mut *cx);
@@ -389,7 +343,6 @@ impl HotkeyCapturePopup {
             return false;
         };
         self.close_internal(cx);
-        cx.emit(HotkeyCaptureEvent::Cleared);
         cx.notify();
         cb(&mut *cx);
         true
@@ -402,7 +355,6 @@ impl HotkeyCapturePopup {
         }
         let cb = self.on_answer.take();
         self.close_internal(cx);
-        cx.emit(HotkeyCaptureEvent::Cancelled);
         cx.notify();
         if let Some(cb) = cb {
             cb(HotkeyAnswer::Cancel, &mut *cx);
@@ -444,15 +396,6 @@ impl HotkeyCapturePopup {
         self.conflict = None;
 
         let pressed = pressed_keystroke(ks, details);
-        if let Some(validator) = self.custom_validator.as_ref()
-            && let Some(message) = validator(&pressed, self.selected_window, self.command_id)
-        {
-            self.refusal = message;
-            self.keys.clear();
-            cx.notify();
-            return true;
-        }
-
         match capture_hotkey(&pressed, self.selected_window, self.command_id) {
             HotkeyCapture::Ignored => true,
             HotkeyCapture::Refused(refusal) => {
@@ -477,10 +420,6 @@ impl HotkeyCapturePopup {
                 };
                 self.asking = false;
                 let callback = self.on_capture.take();
-                cx.emit(HotkeyCaptureEvent::Captured {
-                    accel: accel.clone(),
-                    window: effective_window,
-                });
                 if let Some(mut cb) = callback {
                     cb(accel, effective_window, self, cx);
                     if self.asking {

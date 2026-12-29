@@ -236,31 +236,6 @@ fn write_verified_cwasm(
     Ok(())
 }
 
-/// Loads a WASM component from a verified `.cwasm` AOT cache entry in a private host-owned
-/// directory, or compiles `wasm_path` and populates the cache atomically.
-pub fn load_or_compile_component(
-    engine: &Engine,
-    wasm_path: &Path,
-    cache_dir: Option<&Path>,
-) -> Result<Component, String> {
-    let wasm_bytes = read_regular_file_bounded(wasm_path, MAX_WASM_BYTES)?;
-    let wasm_sha = sha256_hex(&wasm_bytes);
-    let compat = engine_compat_hex(engine);
-
-    if let Some(dir) = cache_dir {
-        let cwasm_path = dir.join(format!("{wasm_sha}.cwasm"));
-        if let Some(comp) = try_load_verified_cwasm(engine, &cwasm_path, &wasm_sha, &compat) {
-            return Ok(comp);
-        }
-        let comp = Component::new(engine, &wasm_bytes)
-            .map_err(|e| format!("compile {}: {e}", wasm_path.display()))?;
-        let _ = write_verified_cwasm(&comp, &cwasm_path, &wasm_sha, &compat);
-        return Ok(comp);
-    }
-
-    Component::new(engine, &wasm_bytes).map_err(|e| format!("compile {}: {e}", wasm_path.display()))
-}
-
 /// Loads a component using an explicit `.cwasm` path inside a private cache directory, compiling
 /// `wasm_path` and refreshing the verified `.cwasm` + `.meta` pair on any mismatch.
 pub fn load_or_compile_at(

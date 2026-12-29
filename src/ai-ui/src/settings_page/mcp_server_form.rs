@@ -18,7 +18,6 @@ pub(super) enum McpServerFormEvent {
     Closed,
 }
 
-/// The open form that adds an MCP server or edits a saved one.
 pub(super) struct McpServerFormView {
     saved: Option<McpServerRow>,
     name: Entity<InputState>,

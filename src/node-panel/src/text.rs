@@ -14,12 +14,10 @@ fn with<R>(cx: &App, f: impl FnOnce(&hikari_i18n::I18n) -> R) -> R {
     }
 }
 
-/// The current locale's text for `id`.
 pub fn tr(cx: &App, id: &str) -> String {
     with(cx, |i18n| i18n.get(id).into_owned())
 }
 
-/// What the Inspector and the cards call the node field `name`.
 pub fn field_title(cx: &App, name: &str) -> String {
     with(cx, |i18n| field_display_name(name, Some(i18n)))
 }
@@ -43,7 +41,6 @@ pub fn tr_count(cx: &App, id: &str, count: usize, args: &[&str]) -> String {
     with(cx, |i18n| i18n.format(id, &fluent))
 }
 
-/// Translates a wire refusal into the current locale.
 pub fn wire_problem_text(cx: &App, problem: WireProblem) -> String {
     match problem {
         WireProblem::NoGraph => tr(cx, "node-effects-there-is-no-graph-to"),
@@ -61,7 +58,6 @@ pub fn wire_problem_text(cx: &App, problem: WireProblem) -> String {
     }
 }
 
-/// A shortcut as Qt menus show it: `Ctrl+Shift+A`.
 pub fn shortcut_text(cx: &App, action: &str, window: hikari_shell::HotkeyWindow) -> String {
     cx.try_global::<hikari_shell::KeymapHandle>()
         .and_then(|k| k.0.read(cx).display_shortcut_for(action, Some(window)))

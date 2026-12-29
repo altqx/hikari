@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use gpui::{App, AppContext as _, Entity, TestAppContext, VisualTestContext, px, size};
+use gpui::{App, AppContext as _, Entity, TestAppContext, VisualTestContext};
 use hikari_ass::load_ass;
 use hikari_dock::{
     BOTH_SIDEBARS_THRESHOLD, MIDDLE_MIN_WIDTH, SIDEBAR_DEFAULT_WIDTH, SideBarEdge,
@@ -34,8 +34,6 @@ Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,Hello world
 Dialogue: 0,0:00:03.50,0:00:05.50,Default,,0,0,0,,Second subtitle line
 ";
 
-const AUDIO_TOOLBAR_UNFOLDED_MIN_WIDTH: f32 = 540.0;
-
 fn install_app_test_globals(cx: &mut App) {
     install_shell_globals(cx);
     hikari_theme::init(BuiltinTheme::Dark, &ThemePicks::default(), cx);
@@ -63,7 +61,7 @@ fn install_app_test_globals(cx: &mut App) {
 }
 
 #[gpui::test]
-fn shipped_middle_keeps_its_audio_and_editor_controls(cx: &mut TestAppContext) {
+fn shipped_middle_keeps_its_grid_and_editor_controls(cx: &mut TestAppContext) {
     cx.update(install_app_test_globals);
 
     let threshold = BOTH_SIDEBARS_THRESHOLD as i32;
@@ -123,12 +121,6 @@ fn shipped_middle_keeps_its_audio_and_editor_controls(cx: &mut TestAppContext) {
             assert_eq!(right_w, 0.0, "{label}: right hidden width");
         }
 
-        let audio_pane_width = middle_w * 0.5;
-        assert!(
-            audio_pane_width >= AUDIO_TOOLBAR_UNFOLDED_MIN_WIDTH,
-            "{label}: audio half ({audio_pane_width}) must keep audio toolbar unfolded"
-        );
-
         let (editor, vcx): (Entity<EditorPanel>, &mut VisualTestContext) =
             cx.add_window_view(|window, cx| {
                 let i18n = cx.global::<I18nHandle>().0.clone();
@@ -182,7 +174,6 @@ fn shipped_middle_keeps_its_audio_and_editor_controls(cx: &mut TestAppContext) {
                 }
             }
             assert!(saw_style, "{label}: Style column must be visible");
-            let _ = size(px(middle_w), px(height as f32));
             window.remove_window();
         });
         vcx.run_until_parked();

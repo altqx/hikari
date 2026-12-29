@@ -71,7 +71,6 @@ pub(super) fn choose_file(
         prompt_ftl: Cow::Borrowed(prompt_ftl),
         filters,
         multiple: false,
-        initial_dir: None,
     };
     backend.open_files(
         request,
@@ -131,6 +130,7 @@ fn read_capped(path: &Path) -> std::io::Result<Vec<u8>> {
     Ok(out)
 }
 
+#[derive(Default)]
 pub(super) struct ImportTarget {
     pub open_file_available: bool,
     pub styles: Vec<SharedString>,
@@ -139,20 +139,12 @@ pub(super) struct ImportTarget {
 
 pub(super) fn import_target(shell: WindowId, cx: &App) -> ImportTarget {
     let Some((_, entity)) = active_session(shell, cx) else {
-        return ImportTarget {
-            open_file_available: false,
-            styles: Vec::new(),
-            style: 0,
-        };
+        return ImportTarget::default();
     };
     let session = entity.read(cx).session();
     let doc = session.document();
     if doc.parts().format != SubtitleFormat::Ass {
-        return ImportTarget {
-            open_file_available: false,
-            styles: Vec::new(),
-            style: 0,
-        };
+        return ImportTarget::default();
     }
     let mut styles: Vec<SharedString> = Vec::new();
     for style in decode_styles(doc) {
@@ -544,7 +536,6 @@ impl Render for TextImportDialog {
             "textImportKeepBlank",
             Some(tr(cx, "documents-keep-blank-lines-as-comment")),
             self.options.keep_blank_lines,
-            true,
             cx.listener(|this, on: &bool, _, cx| {
                 this.options.keep_blank_lines = *on;
                 this.options_changed(cx);
@@ -554,7 +545,6 @@ impl Render for TextImportDialog {
             "textImportCarryOver",
             Some(tr(cx, "documents-a-line-without-an-actor")),
             self.options.names_carry_over,
-            true,
             cx.listener(|this, on: &bool, _, cx| {
                 this.options.names_carry_over = *on;
                 this.options_changed(cx);
@@ -609,7 +599,7 @@ impl Render for TextImportDialog {
                 d.child(field_error(problem))
             })
             .when(can_import, |d| {
-                d.child(menu_heading(tr(cx, "documents-preview"), false, cx))
+                d.child(menu_heading(tr(cx, "documents-preview"), cx))
                     .child(
                         list_frame(cx)
                             .rounded(px(4.0))
@@ -634,11 +624,7 @@ impl Render for TextImportDialog {
                     &[("count", FluentValue::from(more))],
                 )))
             })
-            .child(menu_heading(
-                tr(cx, "documents-add-the-lines-to"),
-                false,
-                cx,
-            ))
+            .child(menu_heading(tr(cx, "documents-add-the-lines-to"), cx))
             .child(radio(
                 "textImportIntoOpen",
                 tr(cx, "documents-after-the-last-line-of"),

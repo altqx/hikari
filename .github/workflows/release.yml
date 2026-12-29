@@ -209,58 +209,8 @@ jobs:
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: hikarisub-linux-packages
-          path: artifacts/linux
-
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: hikarisub-linux-arm64-packages
-          path: artifacts/linux-arm64
-
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: hikarisub-linux-flatpak
-          path: artifacts/linux-flatpak
-
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: hikarisub-linux-arm64-flatpak
-          path: artifacts/linux-arm64-flatpak
-
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: hikarisub-windows-installer
-          path: artifacts/windows
-
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: hikarisub-windows-arm64-installer
-          path: artifacts/windows-arm64
-
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: hikarisub-linux-symbols
-          path: artifacts/linux-symbols
-
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: hikarisub-linux-arm64-symbols
-          path: artifacts/linux-arm64-symbols
-
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: hikarisub-windows-symbols
-          path: artifacts/windows-symbols
-
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: hikarisub-windows-arm64-symbols
-          path: artifacts/windows-arm64-symbols
-
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: hikarisub-windows-sources
-          path: artifacts/windows-sources
+          pattern: 'hikarisub-{linux{,-arm64}-{packages,flatpak,symbols},windows{,-arm64}-{installer,symbols},windows-sources}'
+          path: artifacts
 
       - name: Assemble the release files
         run: |
@@ -417,23 +367,8 @@ jobs:
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: hikarisub-linux-symbols
-          path: artifacts/linux-symbols
-
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: hikarisub-linux-arm64-symbols
-          path: artifacts/linux-arm64-symbols
-
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: hikarisub-windows-symbols
-          path: artifacts/windows-symbols
-
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: hikarisub-windows-arm64-symbols
-          path: artifacts/windows-arm64-symbols
+          pattern: 'hikarisub-{linux,windows}{,-arm64}-symbols'
+          path: artifacts
 
       - name: Restore dwarf-reduce cache
         id: dwarf-reduce-cache
@@ -464,38 +399,23 @@ jobs:
               failed=1
             fi
           fi
-          linux_symbols=$(find artifacts/linux-symbols -type f -name "hikarisub-symbols-$VERSION-linux-x86_64.tar.xz" | head -n 1)
-          linux_arm64_symbols=$(find artifacts/linux-arm64-symbols -type f -name "hikarisub-symbols-$VERSION-linux-aarch64.tar.xz" | head -n 1)
-          windows_symbols=$(find artifacts/windows-symbols -type f -name "HikariSub-$VERSION-windows-x64-symbols.zip" | head -n 1)
-          windows_arm64_symbols=$(find artifacts/windows-arm64-symbols -type f -name "HikariSub-$VERSION-windows-arm64-symbols.zip" | head -n 1)
-          if [[ -n "$linux_symbols" ]]; then
-            tar -xJf "$linux_symbols" -C posthog-symbols/linux || failed=1
-          else
-            echo "::warning::hikarisub-symbols-$VERSION-linux-x86_64.tar.xz is missing from hikarisub-linux-symbols."
-            failed=1
-          fi
-          if [[ -n "$linux_arm64_symbols" ]]; then
-            tar -xJf "$linux_arm64_symbols" -C posthog-symbols/linux-arm64 || failed=1
-          else
-            echo "::warning::hikarisub-symbols-$VERSION-linux-aarch64.tar.xz is missing from hikarisub-linux-arm64-symbols."
-            failed=1
-          fi
-          if [[ -n "$windows_symbols" ]]; then
-            unzip -q "$windows_symbols" -d posthog-symbols/windows || failed=1
-          else
-            echo "::warning::HikariSub-$VERSION-windows-x64-symbols.zip is missing from hikarisub-windows-symbols."
-            failed=1
-          fi
-          if [[ -n "$windows_arm64_symbols" ]]; then
-            unzip -q "$windows_arm64_symbols" -d posthog-symbols/windows-arm64 || failed=1
-          else
-            echo "::warning::HikariSub-$VERSION-windows-arm64-symbols.zip is missing from hikarisub-windows-arm64-symbols."
-            failed=1
-          fi
-          for set in linux linux-arm64 windows windows-arm64; do
-            [[ -d "posthog-symbols/$set" ]] || continue
-            python3 tools/crash/posthog_symbols.py "posthog-symbols/$set" || failed=1
-          done
+          while read -r set file; do
+            archive=$(find artifacts -type f -name "$file" | head -n 1)
+            if [[ -z "$archive" ]]; then
+              echo "::warning::$file is missing from hikarisub-$set-symbols."
+              failed=1
+            elif [[ "$file" == *.zip ]]; then
+              unzip -q "$archive" -d "posthog-symbols/$set" < /dev/null || failed=1
+            else
+              tar -xJf "$archive" -C "posthog-symbols/$set" || failed=1
+            fi
+            python3 tools/crash/posthog_symbols.py "posthog-symbols/$set" < /dev/null || failed=1
+          done <<SETS
+          linux hikarisub-symbols-$VERSION-linux-x86_64.tar.xz
+          linux-arm64 hikarisub-symbols-$VERSION-linux-aarch64.tar.xz
+          windows HikariSub-$VERSION-windows-x64-symbols.zip
+          windows-arm64 HikariSub-$VERSION-windows-arm64-symbols.zip
+          SETS
           if (( failed )); then
             echo "::warning::Some symbols did not reach PostHog: their crashes show unresolved frames."
           fi

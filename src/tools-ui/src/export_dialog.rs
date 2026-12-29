@@ -18,9 +18,9 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use gpui::{
-    AnyView, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, Global,
-    IntoElement, ParentElement as _, Pixels, Render, ScrollHandle, SharedString, Styled as _,
-    Subscription, Window, div, prelude::*, px,
+    AnyView, App, AppContext as _, Context, Entity, FocusHandle, Focusable, Global, IntoElement,
+    ParentElement as _, Pixels, Render, ScrollHandle, SharedString, Styled as _, Subscription,
+    Window, div, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_document::{
@@ -215,10 +215,6 @@ pub(crate) fn export_frame_times(cx: &App) -> Option<AegisubFrameTimes> {
 
 const EXPORT_FPS: RangeInclusive<f64> = 1.0..=1000.0;
 const MAX_REMEMBERED_EXPORTS: usize = 100;
-pub const NOTHING_LOST_BANNER_HEIGHT_PX: f32 = 30.0;
-pub const BASE_DIALOG_HEIGHT_PX: f32 = 420.0;
-pub const REPORT_EXTRA_HEIGHT_PX: f32 = 220.0;
-pub const FOOTER_BUTTON_GAP_PX: f32 = 8.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ExportFormatMeta {
@@ -533,55 +529,6 @@ pub fn loss_description_with(loss: ExportLoss, format: ExportFormat, i18n: &I18n
     i18n.get(loss_description_id(loss, format)).into_owned()
 }
 
-pub fn loss_description(loss: ExportLoss, format: ExportFormat) -> &'static str {
-    match loss {
-        ExportLoss::Drawing => "Drawing removed",
-        ExportLoss::Clip => "Clip removed",
-        ExportLoss::Transform => "Animation (\\t) removed",
-        ExportLoss::Movement => {
-            if format == ExportFormat::WebVtt {
-                "Movement kept as its start position"
-            } else {
-                "Movement removed"
-            }
-        }
-        ExportLoss::Fade => "Fade removed",
-        ExportLoss::Rotation => "Rotation or shearing removed",
-        ExportLoss::Font => {
-            if format == ExportFormat::Srv3 {
-                "Scale or spacing tags removed"
-            } else {
-                "Font, size, scale or spacing tags removed"
-            }
-        }
-        ExportLoss::Outline => {
-            if format == ExportFormat::Srv3 {
-                "Border, shadow or blur tags removed"
-            } else {
-                "Border, shadow, blur, transparency or other colours removed"
-            }
-        }
-        ExportLoss::Colour => "Text colour removed",
-        ExportLoss::Formatting => {
-            if format == ExportFormat::Srv3 {
-                "Strikeout removed"
-            } else {
-                "Some bold, italic, underline or strikeout removed"
-            }
-        }
-        ExportLoss::Position => {
-            if is_ttml_format(format) {
-                "Position approximated by the nearest region"
-            } else {
-                "Position or alignment removed"
-            }
-        }
-        ExportLoss::Karaoke => "Karaoke timing removed",
-        ExportLoss::Effect => "Scrolling effect removed",
-        ExportLoss::Merged => "Merged with overlapping lines",
-    }
-}
-
 fn loss_kind_label_id(loss: ExportLoss) -> &'static str {
     match loss {
         ExportLoss::Drawing => "export-drawing",
@@ -603,25 +550,6 @@ fn loss_kind_label_id(loss: ExportLoss) -> &'static str {
 
 pub fn loss_kind_label_with(loss: ExportLoss, i18n: &I18n) -> String {
     i18n.get(loss_kind_label_id(loss)).into_owned()
-}
-
-pub fn loss_kind_label(loss: ExportLoss) -> &'static str {
-    match loss {
-        ExportLoss::Drawing => "Drawing",
-        ExportLoss::Clip => "Clip",
-        ExportLoss::Transform => "Transform",
-        ExportLoss::Movement => "Movement",
-        ExportLoss::Fade => "Fade",
-        ExportLoss::Rotation => "Rotation",
-        ExportLoss::Font => "Font",
-        ExportLoss::Outline => "Outline",
-        ExportLoss::Colour => "Colour",
-        ExportLoss::Formatting => "Formatting",
-        ExportLoss::Position => "Position",
-        ExportLoss::Karaoke => "Karaoke",
-        ExportLoss::Effect => "Effect",
-        ExportLoss::Merged => "Merged",
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -730,10 +658,6 @@ impl Srv3StyleRowState {
         self.options != self.defaults
     }
 
-    pub fn shadows_enabled(&self) -> bool {
-        self.has_shadow
-    }
-
     pub fn colour(&self, slot: Srv3ColourSlot) -> Option<u32> {
         match slot {
             Srv3ColourSlot::Text => self.options.current_word_text,
@@ -749,24 +673,8 @@ impl Srv3StyleRowState {
             Srv3ColourSlot::Shadow => self.options.current_word_shadow = colour,
         }
     }
-
-    pub fn colour_enabled(&self, slot: Srv3ColourSlot) -> bool {
-        match slot {
-            Srv3ColourSlot::Text | Srv3ColourSlot::Outline | Srv3ColourSlot::Shadow => {
-                self.options.karaoke
-            }
-        }
-    }
 }
 
-#[derive(Clone, Debug)]
-pub enum ExportDialogEvent {
-    Exported(PathBuf),
-    Closed,
-}
-
-/// Interactive L3 Export As dialog covering all 11 subtitle formats, text encodings,
-/// SRV3 style options, Before Export step recipes, and loss reporting.
 pub struct ExportDialogView {
     focus_handle: FocusHandle,
     workspace: Entity<WorkspaceEntity>,
@@ -816,14 +724,10 @@ pub struct ExportDialogView {
     running: Option<RunningExport>,
     stopped: bool,
 
-    dialog_height_px: f32,
-    form_top_px: f32,
     widgets: Option<ExportWidgets>,
     widget_subs: Vec<Subscription>,
     _i18n_sub: Subscription,
 }
-
-impl EventEmitter<ExportDialogEvent> for ExportDialogView {}
 
 impl Focusable for ExportDialogView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -889,8 +793,6 @@ impl ExportDialogView {
             report_list: ReportList::new(cx),
             running: None,
             stopped: false,
-            dialog_height_px: BASE_DIALOG_HEIGHT_PX,
-            form_top_px: 0.0,
             widgets: None,
             widget_subs: Vec::new(),
             _i18n_sub,
@@ -930,24 +832,8 @@ impl ExportDialogView {
         self.plugin_format.is_none() && self.format == format
     }
 
-    fn writes_ttml(&self) -> bool {
-        self.plugin_format.is_none() && is_ttml_format(self.format)
-    }
-
     pub fn destination(&self) -> &str {
         &self.destination
-    }
-
-    pub fn fps_text(&self) -> &str {
-        &self.fps_text
-    }
-
-    pub fn language_text(&self) -> &str {
-        &self.language_text
-    }
-
-    pub fn encoding_index(&self) -> usize {
-        self.encoding_index
     }
 
     pub fn encoding_name(&self) -> &'static str {
@@ -958,18 +844,6 @@ impl ExportDialogView {
 
     pub fn encoding_visible(&self) -> bool {
         self.plugin_format.is_none() && format_takes_encoding(self.format)
-    }
-
-    pub fn ttml_netflix_visible(&self) -> bool {
-        self.writes_ttml()
-    }
-
-    pub fn ttml_frames_visible(&self) -> bool {
-        self.writes_ttml() && self.options.ttml_profile != TtmlProfile::Netflix
-    }
-
-    pub fn language_visible(&self) -> bool {
-        self.writes_ttml()
     }
 
     pub fn fps_visible(&self) -> bool {
@@ -984,10 +858,6 @@ impl ExportDialogView {
             )
     }
 
-    pub fn srv3_hint_visible(&self) -> bool {
-        self.writes(ExportFormat::Srv3)
-    }
-
     pub fn srv3_styles_visible(&self) -> bool {
         self.writes(ExportFormat::Srv3) && !self.srv3_rows.is_empty()
     }
@@ -1000,26 +870,10 @@ impl ExportDialogView {
                 .any(|r| !r.used.in_scope(self.line_scope))
     }
 
-    pub fn srv3_rows(&self) -> &[Srv3StyleRowState] {
-        &self.srv3_rows
-    }
-
     pub fn srv3_row_visible(&self, index: usize) -> bool {
         self.srv3_rows
             .get(index)
             .is_some_and(|row| self.srv3_show_all || row.used.in_scope(self.line_scope))
-    }
-
-    pub fn options(&self) -> &ExportOptions {
-        &self.options
-    }
-
-    pub fn options_mut(&mut self) -> &mut ExportOptions {
-        &mut self.options
-    }
-
-    pub fn before_export(&self) -> &BeforeExportState {
-        &self.before_export
     }
 
     pub fn before_export_mut(&mut self) -> &mut BeforeExportState {
@@ -1046,40 +900,12 @@ impl ExportDialogView {
         &self.write_failed_text
     }
 
-    pub fn problem_details(&self) -> &str {
-        &self.problem_details
-    }
-
     pub fn reported(&self) -> bool {
         self.reported
     }
 
     pub fn report(&self) -> &ExportReport {
         &self.report
-    }
-
-    pub fn dialog_height_px(&self) -> f32 {
-        self.dialog_height_px
-    }
-
-    pub fn form_top_px(&self) -> f32 {
-        self.form_top_px
-    }
-
-    pub fn run_visible(&self) -> bool {
-        !self.reported
-    }
-
-    pub fn cancel_visible(&self) -> bool {
-        !self.reported
-    }
-
-    pub fn close_visible(&self) -> bool {
-        self.reported
-    }
-
-    pub fn show_file_visible(&self) -> bool {
-        self.reported && self.report.nothing_lost
     }
 
     pub fn exporting(&self) -> bool {
@@ -1102,8 +928,6 @@ impl ExportDialogView {
         self.fps_text.trim().replace(',', ".").parse::<f64>().ok()
     }
 
-    /// Opens the dialog for the currently active workspace document, restoring its remembered choice
-    /// and resetting report/layout geometry back to the top.
     pub fn open_for_active_document(&mut self, cx: &mut Context<Self>) -> bool {
         let ws = self.workspace.read(cx);
         let Some(doc_id) = ws.active_document() else {
@@ -1130,8 +954,6 @@ impl ExportDialogView {
         self.write_failed = false;
         self.write_failed_text.clear();
         self.problem_details.clear();
-        self.dialog_height_px = BASE_DIALOG_HEIGHT_PX;
-        self.form_top_px = 0.0;
         self.line_scope = ExportLineScope::All;
         self.options = ExportOptions::default();
         self.fps_text = fps_text(video_fps(cx).filter(|fps| *fps >= 1.0).unwrap_or(23.976));
@@ -1164,35 +986,21 @@ impl ExportDialogView {
             {
                 self.choose_format(id, cx);
             }
-            if let Some(v) = obj.get("mergeOverlaps").and_then(Value::as_bool) {
-                self.options.merge_overlaps = v;
-            }
-            if let Some(v) = obj.get("srtFontColour").and_then(Value::as_bool) {
-                self.options.srt_font_colour = v;
-            }
-            if let Some(v) = obj.get("srtAlignmentTags").and_then(Value::as_bool) {
-                self.options.srt_alignment_tags = v;
-            }
-            if let Some(v) = obj.get("vttPositions").and_then(Value::as_bool) {
-                self.options.vtt_positions = v;
-            }
-            if let Some(v) = obj.get("vttStyles").and_then(Value::as_bool) {
-                self.options.vtt_styles = v;
-            }
-            if let Some(v) = obj.get("vttKaraoke").and_then(Value::as_bool) {
-                self.options.vtt_karaoke = v;
-            }
-            if let Some(v) = obj.get("textTimes").and_then(Value::as_bool) {
-                self.options.text_times = v;
-            }
-            if let Some(v) = obj.get("textActors").and_then(Value::as_bool) {
-                self.options.text_actors = v;
-            }
-            if let Some(v) = obj.get("ttmlFrames").and_then(Value::as_bool) {
-                self.options.ttml_frames = v;
-            }
-            if let Some(v) = obj.get("mux").and_then(Value::as_bool) {
-                self.mux = v;
+            for (key, choice) in [
+                ("mergeOverlaps", &mut self.options.merge_overlaps),
+                ("srtFontColour", &mut self.options.srt_font_colour),
+                ("srtAlignmentTags", &mut self.options.srt_alignment_tags),
+                ("vttPositions", &mut self.options.vtt_positions),
+                ("vttStyles", &mut self.options.vtt_styles),
+                ("vttKaraoke", &mut self.options.vtt_karaoke),
+                ("textTimes", &mut self.options.text_times),
+                ("textActors", &mut self.options.text_actors),
+                ("ttmlFrames", &mut self.options.ttml_frames),
+                ("mux", &mut self.mux),
+            ] {
+                if let Some(remembered) = obj.get(key).and_then(Value::as_bool) {
+                    *choice = remembered;
+                }
             }
             if let Some(netflix) = remembered_netflix(obj) {
                 self.options.ttml_profile = if netflix {
@@ -1361,7 +1169,6 @@ impl ExportDialogView {
         self.visible = false;
         self.question = None;
         self.srv3_colours = Srv3Colours::default();
-        cx.emit(ExportDialogEvent::Closed);
         cx.notify();
     }
 
@@ -1415,33 +1222,6 @@ impl ExportDialogView {
         self.options.language = self.language_text.as_bytes().to_vec();
         self.problem.clear();
         self.show_problems = false;
-        cx.notify();
-    }
-
-    pub fn set_ttml_frames(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        self.options.ttml_frames = enabled;
-        cx.notify();
-    }
-
-    pub fn set_ttml_netflix(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        self.options.ttml_profile = if enabled {
-            TtmlProfile::Netflix
-        } else {
-            TtmlProfile::Generic
-        };
-        if enabled {
-            self.options.ttml_frames = false;
-        }
-        cx.notify();
-    }
-
-    pub fn set_vtt_styles(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        self.options.vtt_styles = enabled;
-        cx.notify();
-    }
-
-    pub fn set_merge_overlaps(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        self.options.merge_overlaps = enabled;
         cx.notify();
     }
 
@@ -1673,7 +1453,8 @@ impl ExportDialogView {
 
     /// Ends the running export at once, unless it already writes its file.
     pub fn stop_export(&mut self, cx: &mut Context<Self>) {
-        let ends = (self.running.as_ref()).is_some_and(|running| running.signals.stop());
+        let ends =
+            (self.running.as_ref()).is_some_and(|running| running.signals.stop_unless_writing());
         if ends {
             self.end_run(cx);
             self.stopped = true;
@@ -1868,9 +1649,6 @@ impl ExportDialogView {
                 written,
             } => {
                 self.show_write_error(&file, error, &written, cx);
-                for file in &written {
-                    cx.emit(ExportDialogEvent::Exported(file.clone()));
-                }
                 self.saved_before_failure.extend(written);
             }
             ExportOutcome::Written(written) => self.show_report(&job, &written, cx),
@@ -1907,16 +1685,10 @@ impl ExportDialogView {
             build_export_report(&numbered, written, job.format, srv3_saved, rt)
         });
         self.reported = true;
-        self.dialog_height_px = if self.report.nothing_lost {
-            BASE_DIALOG_HEIGHT_PX
-        } else {
-            BASE_DIALOG_HEIGHT_PX + REPORT_EXTRA_HEIGHT_PX
-        };
         for export in written {
             if let Some(hss) = job.hss.as_ref().filter(|_| export.is_finished_ass) {
                 remember_finished_ass(hss, &export.file, cx);
             }
-            cx.emit(ExportDialogEvent::Exported(export.file.clone()));
         }
         if job.mux {
             self.open_mux_window(&first.file, cx);
@@ -2082,10 +1854,8 @@ impl From<std::io::Error> for ExportWriteError {
 
 impl From<SaveError> for ExportWriteError {
     fn from(err: SaveError) -> Self {
-        match err {
-            SaveError::Io(message) => Self::from_message(&message),
-            SaveError::Refused(_) => Self::Other,
-        }
+        let SaveError::Io(message) = err;
+        Self::from_message(&message)
     }
 }
 
@@ -2238,9 +2008,7 @@ fn build_export_report(
         .unwrap_or_default();
 
     let summary = if nothing_lost {
-        let mut args = FluentArgs::new();
-        args.set("arg1", FluentValue::from(file_name.as_str()));
-        i18n.format("export-saved-file", &args)
+        String::new()
     } else {
         let mut args = FluentArgs::new();
         args.set("count", FluentValue::from(lost_lines as i64));
@@ -2316,7 +2084,6 @@ fn build_export_report(
         ran_before,
         srv3_saved,
         lost,
-        lines_written: exported.lines_written,
         nothing_lost,
     }
 }
@@ -2478,7 +2245,6 @@ impl ExportDialogView {
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned()),
             default_extension: Some(extension),
-            initial_dir: Some(folder.clone()),
         };
         let title = crate::with_app_i18n(cx, |i| i.get("export-export-as").into_owned());
         let view = cx.entity().downgrade();
@@ -3214,7 +2980,7 @@ pub fn open_export_window(
 mod tests {
     use serde_json::json;
 
-    use hikari_document::{SaveError, SaveRefusal};
+    use hikari_document::SaveError;
 
     use super::{
         ExportWriteError, encode_text_for_export, fps_text, remembered_fps, remembered_netflix,
@@ -3258,10 +3024,6 @@ mod tests {
             ),
             (
                 SaveError::Io("failed to write whole buffer".into()),
-                ExportWriteError::Other,
-            ),
-            (
-                SaveError::Refused(SaveRefusal::WriteInProgress),
                 ExportWriteError::Other,
             ),
         ] {

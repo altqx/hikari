@@ -24,14 +24,3 @@ end)
 aegisub.register_macro("Only an undo point", "", function()
     aegisub.set_undo_point("Empty")
 end)
-
-aegisub.register_macro("Step then error", "", function(subs)
-    mark(subs, 4, "dropped")
-    aegisub.set_undo_point("Dropped step")
-    error("broke after a step")
-end)
-
-aegisub.register_macro("Undo point while validating", "", function() end, function()
-    aegisub.set_undo_point("In validation")
-    return true
-end)

@@ -106,16 +106,6 @@ session-this-session-opens-files-on = Этот сеанс ссылается н�
 
 session-names-files-on-opening-it = «{ $arg1 }» ссылается на файлы на { $arg2 }. Открытие сеанса подключится к ним.
 
-session-subtitles = субтитры
-
-session-video = видео
-
-session-audio = аудио
-
-session-keyframes = ключевые кадры
-
-session-timecodes = таймкоды
-
 session-this-tab-s-subtitles-was = Не найден файл субтитров для этой вкладки: { $arg1 }.
 
 session-this-tab-s-video-was = Не найден видеофайл для этой вкладки: { $arg1 }.
@@ -129,8 +119,6 @@ session-this-tab-s-timecodes-file = Не найден файл таймкодо�
 session-was-not-found = Не найден файл: { $arg1 }.
 
 session-find = Найти «{ $arg1 }»
-
-session-subtitles-ass-ssa-srt-sub = Субтитры (*.ass *.ssa *.srt *.sub *.txt *.mpl)
 
 session-keyframes-file-txt-pass-stats = Файл ключевых кадров (*.txt *.pass *.stats *.log)
 

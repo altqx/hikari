@@ -13,11 +13,9 @@ use hikari_subtitle::{Arranged, GroupMarker, Line, LineFields, LineId, NativeSou
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
-/// The karaoke blocks and their Lines that differ from the opened file.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct KaraokeEdits {
     pub blocks: HashMap<HssId, Arc<HssBlock>>,
-    /// `None` for a Line its block doesn't show any more.
     pub origins: HashMap<LineId, Option<Origin>>,
 }
 
@@ -50,7 +48,6 @@ pub fn karaoke_to_blocks(document: &mut SubtitleDocument) -> usize {
     count
 }
 
-/// The Lines a karaoke block shows in.
 #[derive(Debug, Clone, Copy)]
 struct Shown {
     main: LineId,
@@ -95,7 +92,6 @@ pub fn edit_karaoke(
     Ok(())
 }
 
-/// A karaoke block's id, and the block that an edit replaced when it wasn't the opened one.
 type Replaced = (HssId, Option<Arc<HssBlock>>);
 
 impl HssBinding {
@@ -151,7 +147,6 @@ impl HssBinding {
         })
     }
 
-    /// The text a compile writes for `line`, a karaoke Line as it is typed now. `None` when it is the same.
     pub(crate) fn rendered_karaoke(&self, line: &Line) -> Option<String> {
         let origin = self.origin(line.id)?;
         let is_kanji = match &origin.kind {
@@ -200,7 +195,6 @@ impl HssBinding {
         Some(block)
     }
 
-    /// The opened file's karaoke blocks whose Line was removed.
     pub(crate) fn removed_karaoke(&self) -> HashSet<&HssId> {
         let edits = self.karaoke.origins.iter();
         let removed = edits.filter(|(_, origin)| origin.is_none());
@@ -211,7 +205,6 @@ impl HssBinding {
             .collect()
     }
 
-    /// The karaoke blocks of Lines that aren't in the opened file.
     pub(crate) fn added_karaoke(&self) -> impl Iterator<Item = &HssBlock> {
         let origins = self.karaoke.origins.values().flatten();
         let added =
@@ -219,7 +212,6 @@ impl HssBinding {
         added.filter_map(|origin| self.karaoke.blocks.get(&origin.id).map(Arc::as_ref))
     }
 
-    /// The opened file with its karaoke blocks as they are now.
     pub(crate) fn with_edited_karaoke(&self) -> HssDocument {
         let mut hss = HssDocument::clone(&self.hss);
         for block in &mut hss.blocks {
@@ -230,7 +222,6 @@ impl HssBinding {
         hss
     }
 
-    /// Shows `block`, a changed karaoke block of the file, in the Lines of the one with its id.
     pub(crate) fn show_block(&mut self, document: &mut SubtitleDocument, block: KaraokeBlock) {
         let is_main = |origin: &Origin| {
             origin.id == block.id && matches!(origin.kind, OriginKind::Karaoke { .. })
@@ -247,7 +238,6 @@ impl HssBinding {
         self.shown_by_id(HashSet::from([id])).remove(id)
     }
 
-    /// The Lines of each of these karaoke blocks.
     fn shown_by_id<'a>(&self, ids: HashSet<&'a HssId>) -> HashMap<&'a HssId, Shown> {
         let mut found: HashMap<&'a HssId, (Option<LineId>, Parts)> = HashMap::new();
         for (line, origin) in self.origins() {
@@ -268,8 +258,6 @@ impl HssBinding {
         shown.collect()
     }
 
-    /// Puts the Lines of `block` in `document` in the places of those in `shown`. What it replaced is for
-    /// [`follow_changes`](Self::follow_changes).
     fn show(
         &mut self,
         document: &mut SubtitleDocument,
@@ -334,7 +322,6 @@ impl HssBinding {
         Some((origin.id, before))
     }
 
-    /// Keeps the changes of generated Lines on their syllables after edits of karaoke blocks.
     fn follow_changes(&mut self, replaced: Vec<Replaced>) {
         let changed: HashSet<HssId> = self.changes().map(|change| change.source.clone()).collect();
         for (id, before) in replaced {
@@ -367,8 +354,6 @@ impl HssBinding {
         }
     }
 
-    /// Puts the kanji line and the translation of each karaoke block right after its main Line again: the file keeps
-    /// them as one block, so no other Line can be between them.
     fn keep_parts_beside_their_line(&self, document: &mut SubtitleDocument) {
         let parts = self.origins().filter_map(|(_, origin)| {
             matches!(origin.kind, OriginKind::KaraokePart(_)).then_some(&origin.id)
@@ -453,7 +438,6 @@ impl HssBinding {
         document.set_native(Some(NativeSource::new(changed)));
     }
 
-    /// The karaoke among `lines`, which `.hss` keeps in blocks, as ASS import reads it.
     fn new_karaoke<'a>(
         &self,
         lines: impl Iterator<Item = &'a SharedLine>,
@@ -527,7 +511,6 @@ impl HssBinding {
             .collect()
     }
 
-    /// Whether a block that makes or changes Lines names the Line `id`.
     fn is_named(&self, id: &HssId) -> bool {
         self.hss.blocks.iter().any(|block| match block {
             HssBlock::Effect(effect) => effect.sources.contains(id),
@@ -573,8 +556,6 @@ impl HssBinding {
         self.show(document, shown, block);
     }
 
-    /// Moves the text of `kanji`, a Line of its own, into the block of `karaoke`. `false` when the block couldn't say
-    /// everything the Line does.
     pub(crate) fn take_kanji_line(
         &self,
         document: &mut SubtitleDocument,
@@ -642,7 +623,6 @@ impl HssBinding {
         }
     }
 
-    /// `block` with what `document` changed in its Lines, or `None` when it can't hold that.
     fn edited_block(
         &self,
         document: &SubtitleDocument,
@@ -717,7 +697,6 @@ impl HssBinding {
     }
 }
 
-/// Whether `block` has fields that a karaoke block has no place for and the Document doesn't show.
 fn says_more_than_karaoke(block: &LineBlock) -> bool {
     block.speaker.is_some()
         || block.status.is_some()
@@ -774,7 +753,6 @@ fn in_groups_of(main: &Line, line: &Line) -> SharedLine {
     SharedLine::new(out)
 }
 
-/// `line` as `present` stands in the Document: with its id, and in its groups.
 fn in_place_of(present: &Line, line: Line) -> SharedLine {
     let mut out = Line {
         id: present.id,

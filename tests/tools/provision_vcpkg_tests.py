@@ -177,7 +177,6 @@ class ProvisionVcpkgTests(unittest.TestCase):
                 "libClipper2.a",
                 "libmecab.a",
                 "libpcre2-8.a",
-                "libSoundTouch.a",
             ):
                 (lib / name).write_bytes(b"")
             for rel in PROVISION.EXPECTED_TOOLS["linux"]:

@@ -122,8 +122,6 @@ documents-could-not-import-line-nothing = 无法导入 { $arg1 }（第 { $arg2 }
 
 documents-could-not-import-nothing-was = 无法导入 { $arg1 }：{ $arg2 }。
 
-documents-choose-where-to-save-the = 请选择未命名文档的保存位置。
-
 documents-the-file-is-not-text-9da21eb4 = 该文件不是所选编码下的有效文本，未作任何更改。
 
 documents-the-frame-rate-in-settings = “设置 › 转换”中的帧率无效，请修正后重新保存。
@@ -301,8 +299,6 @@ documents-last-line-lasts-s = 最后一行持续时间（秒）
 documents-choose-another-file = 选择其他文件…
 
 documents-import = 导入
-
-documents-text = { $arg1 }（{ $arg2 }）
 
 documents-could-not-be-saved-4243307c = 无法保存 { $arg1 }：{ $arg2 }
 

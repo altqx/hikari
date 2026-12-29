@@ -62,7 +62,6 @@ struct ResolutionQuestion {
     answered: Option<Answered>,
 }
 
-/// qt-final's `ResolutionQuestion.qml`; closing it keeps the subtitles as they are.
 pub(crate) fn ask_resolution(
     sizes: Sizes,
     picture: Option<VideoSnapshot>,
@@ -300,7 +299,6 @@ fn case_text(sizes: Sizes, cx: &App) -> SharedString {
     }
 }
 
-/// As wide as the heading beside its icon and the small picture, as qt-final's `RowLayout`.
 fn body_width(sizes: Sizes, window: &Window, cx: &App) -> f32 {
     let ui = UiFont::current(cx);
     let wide = |text: SharedString, weight| {

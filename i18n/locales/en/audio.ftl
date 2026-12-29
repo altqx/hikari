@@ -49,11 +49,7 @@ audio-stop-playback = Stop playback
 
 audio-play-to-the-end = Play to the end
 
-audio-in = In
-
 audio-add-lead-in-to-the = Add lead-in to the active line
-
-audio-out = Out
 
 audio-add-lead-out-to-the = Add lead-out to the active line
 
@@ -93,8 +89,6 @@ audio-options-for-applying-changes = Options for applying changes
 audio-apply-changes-automatically = Apply changes automatically
 
 audio-go-to-the-next-line = Go to the next line after applying
-
-audio-line-e74a3be3 = Line
 
 audio-line-timing = Line timing
 

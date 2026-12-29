@@ -191,14 +191,8 @@ fn listed_words(content: &str) -> Vec<String> {
     words
 }
 
-/// Appends `word` to a word list if not already present, creating parent directories.
-pub fn append_to_word_list(file: &Path, word: &str) -> bool {
-    with_word(file, word)
-        .is_ok_and(|text| text.is_none_or(|text| replace_file(file, text.as_bytes()).is_ok()))
-}
-
-/// [`append_to_word_list`] for the `.hikari/dictionary.txt` of a project. Refuses a list that a link
-/// takes elsewhere, since somebody else may have made the project.
+/// Appends `word` to the `.hikari/dictionary.txt` of a project if not already present, creating that
+/// folder. Refuses a list that a link takes elsewhere, since somebody else may have made the project.
 pub fn append_to_project_words(file: &Path, word: &str) -> bool {
     let Some(root) = file.ancestors().nth(2) else {
         return false;

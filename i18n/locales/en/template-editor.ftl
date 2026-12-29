@@ -113,8 +113,6 @@ template-editor-code-for-each-furigana-syllable = Code for each furigana syllabl
 
 template-editor-from-a-preset-078db356 = From a preset
 
-template-editor-1-line = 1 line
-
 template-editor-lines =
     { $count ->
         [one] { $count } line
@@ -124,23 +122,17 @@ template-editor-lines =
 template-editor-loop-the-line = Loop the line
 
 # The Template editor's counts: "2 template lines · 1 code line · 18 karaoke lines"
-template-editor-1-template-line = 1 template line
-
 template-editor-template-lines =
     { $count ->
         [one] { $count } template line
        *[other] { $count } template lines
     }
 
-template-editor-1-code-line = 1 code line
-
 template-editor-code-lines =
     { $count ->
         [one] { $count } code line
        *[other] { $count } code lines
     }
-
-template-editor-1-karaoke-line = 1 karaoke line
 
 template-editor-karaoke-lines =
     { $count ->
@@ -167,8 +159,6 @@ template-editor-template-lines-changed-since-the =
         [one] { $count } template line changed since the last Apply; generated lines are out of date.
        *[other] { $count } template lines changed since the last Apply; generated lines are out of date.
     }
-
-template-editor-apply-to-every-karaoke-line = Apply to every karaoke line
 
 template-editor-apply-to-the-selected-lines = Apply to the selected lines
 

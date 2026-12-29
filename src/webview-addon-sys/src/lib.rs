@@ -9,7 +9,7 @@ pub use abi::{
     DestroyChildFn, FinishTextMenuFn, HIKARI_WEBVIEW_ABI_MAGIC, HIKARI_WEBVIEW_ABI_SYMBOL,
     HIKARI_WEBVIEW_ABI_VERSION, HikariCallbacksV1, HikariCreateConfigV1, HikariErrSink, HikariRect,
     HikariSlice, HikariSnapshotSink, HikariTextMenu, HikariWebViewAbiV1, ParkOffscreenFn,
-    PumpEventsFn, SetBoundsFn, SetVisibleFn, StringOpFn, UnitOpFn,
+    PumpEventsFn, SetBoundsFn, StringOpFn, UnitOpFn,
 };
 pub use export::export_backend_v1;
 pub use loader::DynamicWebViewBackend;
@@ -167,15 +167,6 @@ mod tests {
             Ok(())
         }
 
-        fn set_visible(&mut self, visible: bool) -> Result<(), String> {
-            test_state()
-                .events
-                .lock()
-                .unwrap()
-                .push(format!("visible:{visible}"));
-            Ok(())
-        }
-
         fn park_offscreen(&mut self, _rect: LogicalRect) -> Result<(), String> {
             test_state().events.lock().unwrap().push("park".to_owned());
             Ok(())
@@ -206,15 +197,6 @@ mod tests {
                 return Ok(());
             }
             Err(format!("eval-err:{js}"))
-        }
-
-        fn load_url(&self, url: &str) -> Result<(), String> {
-            test_state()
-                .events
-                .lock()
-                .unwrap()
-                .push(format!("url:{url}"));
-            Ok(())
         }
 
         fn focus(&self) -> Result<(), String> {
@@ -312,7 +294,6 @@ mod tests {
         let backend =
             unsafe { DynamicWebViewBackend::from_static_abi(export_backend_v1::<TestBackend>()) }
                 .expect("valid ABI");
-        assert_eq!(backend.addon_name(), "wry");
         assert_eq!(backend.name(), "wry-addon");
         assert!(!backend.uses_https_scheme());
 
@@ -370,7 +351,6 @@ mod tests {
         handle
             .set_bounds(LogicalRect::new(0.0, 0.0, 400.0, 300.0))
             .unwrap();
-        handle.set_visible(true).unwrap();
         handle
             .park_offscreen(LogicalRect::new(0.0, 0.0, 400.0, 300.0))
             .unwrap();
@@ -379,9 +359,6 @@ mod tests {
             .unwrap();
         handle.cut_out(&[]).unwrap();
         handle.set_scale(1.5).unwrap();
-        handle
-            .load_url("hikari-plugin://demo-plugin/next.html")
-            .unwrap();
         handle.focus().unwrap();
         handle.focus_parent().unwrap();
         assert_eq!(
@@ -389,12 +366,10 @@ mod tests {
             [
                 "create:demo-plugin",
                 "bounds:400,300",
-                "visible:true",
                 "park",
                 "cut_out:[5.0, 7.0]",
                 "cut_out:[]",
                 "scale:1.5",
-                "url:hikari-plugin://demo-plugin/next.html",
                 "focus",
                 "focus_parent",
             ]

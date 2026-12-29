@@ -19,8 +19,6 @@ pub(crate) enum MediaFile {
     Timecodes,
 }
 
-/// The media that belongs to one document, whether its tab is shown or not.
-///
 /// Paths are text because a dummy video or audio has a name but no file; empty means none.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct TabMedia {
@@ -92,7 +90,6 @@ impl TabMedia {
         }
     }
 
-    /// Records the audio that is loaded, which may be the video's own.
     pub(crate) fn set_audio(&mut self, audio: String) {
         let from_video = !audio.is_empty() && audio == audio_of_video(&self.video);
         if !audio.is_empty() {
@@ -123,7 +120,6 @@ struct TabMediaStore(HashMap<DocumentId, TabMedia>);
 
 impl Global for TabMediaStore {}
 
-/// Drops a document's media when it closes, or hands it to the document that replaces it.
 pub(crate) fn install(cx: &mut App) {
     cx.default_global::<TabMediaStore>();
     if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
@@ -147,7 +143,6 @@ pub(crate) fn tab_media(document: DocumentId, cx: &App) -> Option<&TabMedia> {
     cx.try_global::<TabMediaStore>()?.0.get(&document)
 }
 
-/// The video of every document that has one, whether its tab is shown or not.
 pub(crate) fn tab_videos(cx: &App) -> HashMap<DocumentId, PathBuf> {
     let store = cx.try_global::<TabMediaStore>();
     let media = store.into_iter().flat_map(|store| &store.0);
@@ -186,7 +181,6 @@ pub(crate) fn update_tab_media<R>(
     result
 }
 
-/// Gives the empty document that takes `old`'s place its media, without the video.
 pub(crate) fn carry_tab_media(old: DocumentId, replacement: DocumentId, cx: &mut App) {
     let media = tab_media(old, cx).cloned().unwrap_or_default();
     update_tab_media(replacement, cx, |carried| {
@@ -210,7 +204,6 @@ fn hand_over_tab_media(old: DocumentId, new: DocumentId, cx: &mut App) {
     shown_document_replaced(old, new, cx);
 }
 
-/// Where the loaded video stands, if it is this document's.
 pub(crate) fn shown_video_position(document: DocumentId, cx: &App) -> Option<i64> {
     if media_document(cx) != Some(document) {
         return None;

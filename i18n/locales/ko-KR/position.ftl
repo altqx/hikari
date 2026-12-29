@@ -46,8 +46,6 @@ position-horizontally = 가로로
 
 position-vertically = 세로로
 
-position-active-line = 활성 줄
-
 position-video-frame = 영상 프레임
 
 position-phantom = 팬텀

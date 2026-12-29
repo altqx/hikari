@@ -15,7 +15,7 @@ use hikari_shell::controls::{
     TierTransfer, ToolButton, body_text, padded_text_area, rgba,
 };
 use hikari_shell::{
-    CommandRegistry, DialogButtonRole, DialogContent, DialogSpec, DialogWindowSpec, I18nHandle,
+    DialogButtonRole, DialogContent, DialogSpec, DialogWindowSpec, I18nHandle,
     LocaleDirectionExt as _, Modality, TextMenu, colour_to_rgba, open_dialog_window,
 };
 use hikari_theme::{TypeRole, UiFont};
@@ -33,10 +33,6 @@ use crate::tiered_editor::{
 use crate::views::{translate, translate_count};
 use crate::widgets::{BoundsCell, MenuButton, Palette, icon};
 use crate::window_tools::{ToolDialog, dialog_opened, open_dialog, shell_of, visual_tools};
-
-pub(crate) fn register(reg: &mut CommandRegistry) {
-    let _ = reg;
-}
 
 pub(crate) fn close_shapes_editor(shell: WindowId, cx: &mut App) {
     if let Some(open) = open_dialog(shell, ToolDialog::Shapes, cx) {
@@ -204,7 +200,6 @@ impl Outline {
         self.segs.push(seg);
     }
 
-    /// x, y, width and height of the drawing, zero when it has no points.
     fn rect(&self) -> (f64, f64, f64, f64) {
         self.bounds
             .map_or((0.0, 0.0, 0.0, 0.0), |(x0, y0, x1, y1)| {
@@ -523,7 +518,6 @@ struct Inputs {
     text: Entity<TextareaState>,
 }
 
-/// qt-final `ShapesEditionDialog`: the Drawing tool's shape presets, edited live with undo.
 pub struct ShapesWindow {
     shell: WindowId,
     host: Host,

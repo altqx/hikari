@@ -221,7 +221,6 @@ impl PluginsPanelView {
         empty.with_button(open)
     }
 
-    /// Why the view on show lists nothing, whatever the filter says.
     pub(super) fn empty_view(&self, cx: &Context<Self>) -> EmptyStateView {
         match self.controller.tab {
             PluginsTab::Disabled => {

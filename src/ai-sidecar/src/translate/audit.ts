@@ -12,7 +12,6 @@ export interface Finding {
     issue: string;
 }
 
-/** Whether `needle` occurs in `text`, ignoring case and width; markers don't count as text. */
 function contains(text: string, needle: string): boolean {
     const n = normalized(needle);
     return n.length > 0 && normalized(text.replace(kMarker, "")).includes(n);
@@ -39,10 +38,6 @@ function uses(translation: string, rendering: string): boolean {
     return false;
 }
 
-/**
- * The deterministic gates between the translator and the reviewer: every marker once and in order, no stray brace,
- * and the glossary's controlled terms. A finding is always a reason to reject.
- */
 export function auditLine(key: number, source: string, translation: string | undefined, reference: ProjectReference): Finding[] {
     if (translation === undefined)
         return [{ key, issue: "The Line is missing from the answer." }];

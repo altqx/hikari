@@ -100,16 +100,6 @@ session-this-session-opens-files-on = 此工作階段參照到另一台電腦上
 
 session-names-files-on-opening-it = 「{ $arg1 }」參照到 { $arg2 } 上的檔案，開啟時將會嘗試連線。
 
-session-subtitles = 字幕
-
-session-video = 影片
-
-session-audio = 音訊
-
-session-keyframes = 關鍵影格
-
-session-timecodes = 時間碼
-
 session-this-tab-s-subtitles-was = 找不到此分頁的字幕檔案：{ $arg1 }。
 
 session-this-tab-s-video-was = 找不到此分頁的影片檔案：{ $arg1 }。
@@ -123,8 +113,6 @@ session-this-tab-s-timecodes-file = 找不到此分頁的時間碼檔案：{ $ar
 session-was-not-found = 找不到 { $arg1 }。
 
 session-find = 尋找「{ $arg1 }」
-
-session-subtitles-ass-ssa-srt-sub = 字幕 (*.ass *.ssa *.srt *.sub *.txt *.mpl)
 
 session-keyframes-file-txt-pass-stats = 關鍵影格檔案 (*.txt *.pass *.stats *.log)
 

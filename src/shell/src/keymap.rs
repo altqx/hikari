@@ -20,15 +20,14 @@ use crate::hotkey_capture::{HotkeyCaptureConflict, HotkeyCaptureHandle};
 use crate::seams_adapters::I18nHandle;
 
 pub use hikari_hotkeys::{
-    AUDIO_DEFAULTS, AUDIO_ORDER, CaptureRefusal, CommandsByKind, CustomShortcutKind,
-    EDITOR_FIRST_ID, EDITOR_ORDER, EDITOR_TAG_BUTTON_1_ID, EDITOR_TAG_BUTTON_20_ID,
-    FIRST_SCRIPT_HOTKEY_ID, GLOBAL_CLOSE_WINDOW_ID, GLOBAL_FIRST_ID, GLOBAL_ORDER, GRID_FIRST_ID,
-    GRID_ORDER, HOTKEY_ACTIONS, HOTKEY_FTL_IDS, HOTKEY_NAMES, HOTKEY_SYMBOLS_BY_ID, HOTKEY_WINDOWS,
-    HotkeyActionDef, HotkeyBinding, HotkeyCapture, HotkeyDefaultDef, HotkeyKey, HotkeyWindow,
-    LegacyMacroBinding, LegacyScriptImport, MAIN_DEFAULTS, NODE_GRAPH_FIRST_ID, NODE_GRAPH_LAST_ID,
-    NODE_GRAPH_ORDER, ScriptCommandEntry, VIDEO_ORDER, VIDEO_PLAY_PAUSE_ID, accel_of_portable,
-    alias_of_legacy_name, audio_default_hotkeys, display_shortcut, hotkey_actions, hotkey_ftl_id,
-    hotkey_id_of, hotkey_name, hotkey_symbol, hotkey_window_of, is_ai_command, is_ai_command_id,
+    AUDIO_DEFAULTS, AUDIO_ORDER, CaptureRefusal, CustomShortcutKind, EDITOR_ORDER,
+    FIRST_SCRIPT_HOTKEY_ID, GLOBAL_CLOSE_WINDOW_ID, GLOBAL_ORDER, GRID_FIRST_ID, GRID_ORDER,
+    HOTKEY_ACTIONS, HOTKEY_FTL_IDS, HOTKEY_NAMES, HOTKEY_SYMBOLS_BY_ID, HOTKEY_WINDOWS,
+    HotkeyActionDef, HotkeyCapture, HotkeyDefaultDef, HotkeyKey, HotkeyWindow, LegacyMacroBinding,
+    LegacyScriptImport, MAIN_DEFAULTS, NODE_GRAPH_FIRST_ID, NODE_GRAPH_LAST_ID, NODE_GRAPH_ORDER,
+    ScriptCommandEntry, VIDEO_ORDER, VIDEO_PLAY_PAUSE_ID, accel_of_portable, alias_of_legacy_name,
+    audio_default_hotkeys, display_shortcut, hotkey_actions, hotkey_ftl_id, hotkey_id_of,
+    hotkey_name, hotkey_symbol, hotkey_window_of, is_ai_command, is_ai_command_id,
     is_retired_hotkey, legacy_name_of, main_default_hotkeys, parse_legacy_script_hotkeys,
     portable_keys, shown_keys,
 };
@@ -516,7 +515,6 @@ pub(crate) fn command_id_of(action: &str) -> &str {
 pub struct Keymap {
     bindings: HashMap<String, [Option<String>; HOTKEY_WINDOWS]>,
     dispatch: HashMap<(HotkeyWindow, NormalizedKey), String>,
-    generation: u64,
     last_press: PressDetails,
 }
 
@@ -525,17 +523,6 @@ impl Keymap {
         let mut map = Self::default();
         map.reset_to_defaults();
         map
-    }
-
-    pub fn generation(&self) -> u64 {
-        self.generation
-    }
-
-    pub fn binding_count(&self) -> usize {
-        self.bindings
-            .values()
-            .map(|slots| slots.iter().filter(|s| s.is_some()).count())
-            .sum()
     }
 
     pub fn reset_to_defaults(&mut self) {
@@ -762,29 +749,6 @@ impl Keymap {
         out
     }
 
-    pub fn all_bindings(&self) -> Vec<HotkeyBinding> {
-        let mut out = Vec::new();
-        for (action, slots) in &self.bindings {
-            let legacy_id = hotkey_id_of(action);
-            for (idx, slot) in slots.iter().enumerate() {
-                if let Some(accel) = slot {
-                    out.push(HotkeyBinding {
-                        window: HotkeyWindow::ALL[idx],
-                        action: action.clone(),
-                        legacy_id,
-                        accel: accel.clone(),
-                    });
-                }
-            }
-        }
-        out.sort_by(|a, b| {
-            a.window
-                .cmp(&b.window)
-                .then_with(|| a.action.cmp(&b.action))
-        });
-        out
-    }
-
     fn insert_raw(&mut self, window: HotkeyWindow, action: &str, accel: &str) {
         if let Some(slots) = self.bindings.get_mut(action) {
             slots[window.index()] = Some(accel.to_owned());
@@ -829,7 +793,6 @@ impl Keymap {
         for ((_, _, _, action), key) in claims {
             self.dispatch.entry(key).or_insert_with(|| action.clone());
         }
-        self.generation = self.generation.wrapping_add(1);
     }
 }
 
@@ -852,9 +815,7 @@ fn same_keys(a: &str, b: &str) -> bool {
 
 /// Event emitted by [`KeymapEntity`] whenever live bindings, overrides, or script shortcuts change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct KeymapChanged {
-    pub generation: u64,
-}
+pub struct KeymapChanged;
 
 /// Reactive GPUI [`Entity`] owning the live [`Keymap`], canonical [`HotkeyMap`], and [`ScriptShortcutRegistry`].
 pub struct KeymapEntity {
@@ -862,7 +823,6 @@ pub struct KeymapEntity {
     hotkey_map: HotkeyMap,
     scripts: ScriptShortcutRegistry,
     saved_automation: Vec<AutomationHotkey>,
-    generation: u64,
     settings: Option<Entity<SettingsEntity>>,
     _settings_sub: Option<Subscription>,
 }
@@ -884,14 +844,9 @@ impl KeymapEntity {
             hotkey_map,
             scripts: ScriptShortcutRegistry::new(),
             saved_automation: Vec::new(),
-            generation: 1,
             settings: None,
             _settings_sub: None,
         }
-    }
-
-    pub fn generation(&self) -> u64 {
-        self.generation
     }
 
     pub fn keymap(&self) -> &Keymap {
@@ -1113,13 +1068,6 @@ impl KeymapEntity {
         }
         self.persist_scripts(cx);
         self.apply_hotkey_map(built_ins, cx);
-    }
-
-    pub fn unregister_macro(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.scripts.unregister_macro(id);
-        self.scripts.resolve(&self.hotkey_map);
-        self.sync_script_bindings_into_keymap();
-        self.emit_changed(cx);
     }
 
     /// Sets a user binding for a macro or plugin command. A macro whose script changed stays held
@@ -1358,10 +1306,7 @@ impl KeymapEntity {
     }
 
     fn emit_changed(&mut self, cx: &mut Context<Self>) {
-        self.generation = self.generation.wrapping_add(1);
-        cx.emit(KeymapChanged {
-            generation: self.generation,
-        });
+        cx.emit(KeymapChanged);
         cx.notify();
     }
 
@@ -1432,89 +1377,21 @@ impl KeymapEntity {
         dropped
     }
 
-    /// Resolves a non-global window-scoped keystroke following `qt-final` cross-window routing rules.
-    pub fn action_for_window(
-        &self,
-        window: HotkeyWindow,
-        ks: &Keystroke,
-        allow_numpad_hotkeys: bool,
-        installed_tag_buttons: usize,
-    ) -> Option<String> {
-        if window == HotkeyWindow::Editor && text_field_owns_key(ks, allow_numpad_hotkeys) {
-            return None;
-        }
+    pub fn audio_action(&self, ks: &Keystroke) -> Option<String> {
         let pressed = format_accel(&pressed_keystroke(ks, self.keymap.last_press))?;
-        let routed = |k: HotkeyKey| -> Option<HotkeyWindow> {
-            let id = k.id;
-            if k.window != HotkeyWindow::Audio {
-                if (VIDEO_PLAY_PAUSE_ID..EDITOR_FIRST_ID).contains(&id)
-                    && k.window != HotkeyWindow::Video
-                {
-                    return Some(if k.window == HotkeyWindow::Grid {
-                        HotkeyWindow::Grid
-                    } else {
-                        HotkeyWindow::Editor
-                    });
-                }
-                if (EDITOR_FIRST_ID..4000).contains(&id) && k.window != HotkeyWindow::Editor {
-                    return Some(if k.window == HotkeyWindow::Grid {
-                        HotkeyWindow::Grid
-                    } else {
-                        HotkeyWindow::Video
-                    });
-                }
-                if (4000..GLOBAL_FIRST_ID).contains(&id) && k.window != HotkeyWindow::Grid {
-                    return if k.window == HotkeyWindow::Video {
-                        Some(HotkeyWindow::Video)
-                    } else {
-                        None
-                    };
-                }
-            }
-            Some(k.window)
+        let (key, _) = self.hotkey_map.iter().find(|(key, hotkey)| {
+            key.window == HotkeyWindow::Audio
+                && !hotkey.accel.is_empty()
+                && invalid_hotkey_key(&hotkey.accel).is_none()
+                && same_chord(&hotkey.accel, &pressed)
+        })?;
+        // MUST KILL: ids under AUDIO_COMMIT (the _ALT ones) run as id + 10.
+        let canonical_id = if key.id < AUDIO_COMMIT_ID {
+            key.id + 10
+        } else {
+            key.id
         };
-
-        for (&k, hotkey) in &self.hotkey_map {
-            if hotkey.accel.is_empty()
-                || k.window == HotkeyWindow::Global
-                || invalid_hotkey_key(&hotkey.accel).is_some()
-            {
-                continue;
-            }
-            let Some(mut table) = routed(k) else {
-                continue;
-            };
-            let mut also_grid = k.window == HotkeyWindow::Video
-                && (VIDEO_PLAY_PAUSE_ID..=VIDEO_5_SECONDS_BACKWARD_ID).contains(&k.id);
-            if k.window == HotkeyWindow::Audio {
-                table = HotkeyWindow::Audio;
-                also_grid = !(AUDIO_COMMIT_ID..=AUDIO_NEXT_ID).contains(&k.id);
-            } else if k.window == HotkeyWindow::Grid
-                && (AUDIO_COMMIT_ID..=AUDIO_NEXT_ID).contains(&k.id)
-            {
-                continue;
-            }
-            if table != window && !(also_grid && window == HotkeyWindow::Grid) {
-                continue;
-            }
-            if table == HotkeyWindow::Editor
-                && k.window == HotkeyWindow::Editor
-                && k.id >= EDITOR_TAG_BUTTON_1_ID + installed_tag_buttons as i32
-                && k.id <= EDITOR_TAG_BUTTON_20_ID
-            {
-                continue;
-            }
-            if same_chord(&hotkey.accel, &pressed) {
-                // MUST KILL: ids under AUDIO_COMMIT (the _ALT ones) run as id + 10.
-                let canonical_id = if k.id < AUDIO_COMMIT_ID {
-                    k.id + 10
-                } else {
-                    k.id
-                };
-                return hotkey_symbol(canonical_id).map(str::to_owned);
-            }
-        }
-        None
+        hotkey_symbol(canonical_id).map(str::to_owned)
     }
 
     fn persist_hotkey_map_diff(&self, before: &HotkeyMap, cx: &mut Context<Self>) {

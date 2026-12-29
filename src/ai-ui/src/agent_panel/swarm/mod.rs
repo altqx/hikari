@@ -20,7 +20,7 @@ pub mod board;
 pub mod overview;
 pub mod qa_timeline;
 
-pub use bible_drawer::{BibleFilter, HonyaBibleDrawerState, HonyaLockCb};
+pub use bible_drawer::{BibleFilter, HonyaBibleDrawerState};
 pub use board::SwarmBoardView;
 pub use overview::SwarmOverviewView;
 pub use qa_timeline::{QaFilter, SwarmQaTimelineState};

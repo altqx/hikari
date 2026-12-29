@@ -353,7 +353,6 @@ impl AttachmentsWindow {
             prompt_ftl: title.into(),
             filters: vec![filter, FileFilter::new("attachments-all-files", ["*"])],
             multiple: true,
-            initial_dir: Some(folder.clone()),
         };
         let prompt = tr(cx, title).into();
         let document = self.document;
@@ -511,7 +510,6 @@ impl AttachmentsWindow {
                     filters: Vec::new(),
                     suggested_name,
                     default_extension: None,
-                    initial_dir: Some(folder.clone()),
                 };
                 let prompt = tr(cx, "attachments-extract-50747070").into();
                 let (row, name) = (*row, name.clone());
@@ -543,7 +541,6 @@ impl AttachmentsWindow {
                     role: EXTRACT_ROLE,
                     prompt_ftl: "attachments-extract-to-folder".into(),
                     multiple: false,
-                    initial_dir: Some(folder.clone()),
                 };
                 let prompt = tr(cx, "attachments-extract-to-folder").into();
                 backend.open_folders(

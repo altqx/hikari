@@ -346,9 +346,7 @@ mod tests {
         let i18n = I18n::bundled();
         let spelling = cx.update(|cx| window_spelling_service(FIRST_WINDOW, cx));
         spelling.update(cx, |spelling, _| {
-            let state = |spelling: &SpellingServiceEntity| {
-                spelling.walk_view_state(None, false, false, false, &i18n)
-            };
+            let state = |spelling: &SpellingServiceEntity| spelling.walk_view_state(None, &i18n);
             spelling
                 .run_walk_op(1, &mut session, WalkOp::Start)
                 .0
@@ -382,7 +380,7 @@ mod tests {
                 .run_walk_op(1, &mut session, WalkOp::Start)
                 .0
                 .unwrap();
-            let state = spelling.walk_view_state(Some(&session), false, false, false, &i18n);
+            let state = spelling.walk_view_state(Some(&session), &i18n);
             assert!(state.current.is_none());
             assert_eq!(
                 state.empty_heading,
@@ -409,7 +407,7 @@ mod tests {
                 .0
                 .unwrap();
             spelling
-                .walk_view_state(Some(&session), false, false, false, &i18n)
+                .walk_view_state(Some(&session), &i18n)
                 .current
                 .expect("the misspelled translation")
         });
@@ -432,7 +430,7 @@ mod tests {
             let spelling = cx.update(|cx| window_spelling_service(FIRST_WINDOW, cx));
             spelling.update(cx, |spelling, _| {
                 let step = spelling.run_walk_op(1, &mut session, op).0.unwrap();
-                let state = spelling.walk_view_state(Some(&session), false, false, false, &i18n);
+                let state = spelling.walk_view_state(Some(&session), &i18n);
                 (step.restarted, state.current.map(|found| found.word))
             })
         };

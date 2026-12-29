@@ -78,7 +78,6 @@ fn made_by_tool(tool: impl FnOnce(&mut DocumentSession)) -> Vec<GeneratedAssLine
     made.map(|line| generated_line(line)).collect()
 }
 
-/// The place of each Line, and the Lines as a tool makes them.
 fn without_places(made: Vec<GeneratedAssLine>) -> (Vec<String>, Vec<GeneratedAssLine>) {
     let times = SourceTimes {
         start: DocumentTime::from_microseconds(1_030_000),
@@ -173,7 +172,6 @@ fn a_frames_block_makes_what_the_tool_makes_on_an_ass() {
     }
 }
 
-/// What a compile shows of the sign with an `effect`, as whether each Line is a comment, and its text.
 fn compiled(
     source: &str,
     effect: &str,

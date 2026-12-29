@@ -148,8 +148,6 @@ automation-open-in-panel = பலகத்தில் திற
 
 automation-its-validation-did-not-let = ச்கிரிப்டின் சரிபார்ப்பு அதை இயங்க விடவில்லை. எதுவும் மாற்றப்படவில்லை.
 
-automation-progress = முன்னேற்றம்
-
 automation-is-read-only-until-the = குறுநிரல் முடியும் வரை { $arg1 } படிக்க மட்டும்
 
 automation-log = பதிவு
@@ -258,23 +256,15 @@ automation-copy = நகலெடு
 
 automation-copy-the-lines-shown = காட்டப்படும் வரிகளை நகலெடு
 
-automation-save-7c2d7de8 = சேமி…
-
 automation-save-the-lines-shown = காட்டப்படும் வரிகளைச் சேமி…
 
 automation-no-lines-match = பொருந்தும் வரிகள் இல்லை
 
 automation-nothing-logged-fd0c978b = எதுவும் பதிவாகவில்லை
 
-automation-min-s = { $arg1 } min { $arg2 } s
-
 automation-save-the-run-s-log = இயக்கத்தின் பதிவைச் சேமி
 
 automation-log-files-log-txt = பதிவுக் கோப்புகள் (*.log *.txt)
-
-automation-folded = மடிக்கப்பட்டது
-
-automation-unfolded = விரிக்கப்பட்டது
 
 automation-stopped = நிறுத்தப்பட்டது
 
@@ -592,8 +582,6 @@ automation-karaoke = கரோக்கி
 
 automation-fixes-old-kfx-templates-so = Aegisub 3.5 உம் இயக்கும்படி பழைய KFX வார்ப்புருக்களைச் சரிசெய்யும்.
 
-automation-text-32671e7a = { $arg1 } · { $arg2 }
-
 automation-install-6948a562 = { $arg1 } ஐ நிறுவு
 
 automation-uninstall-9ed0f73a = { $arg1 } இன் நிறுவலை நீக்கு
@@ -639,5 +627,3 @@ automation-reinstall-script-s =
     }
 
 automation-open-backup-folder = காப்புப்பிரதி கோப்புறையைத் திற
-
-automation-run-the-last-macro-again = கடைசி குறுநிரலை மீண்டும் இயக்கு

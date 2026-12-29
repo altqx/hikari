@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::future::Future;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -10,8 +10,8 @@ use futures::channel::oneshot;
 use gpui::{App, Context, Entity, EventEmitter, Global, Subscription, Task, WeakEntity};
 use hikari_document::{CommandRefusal, DocumentId};
 use hikari_grammar::{
-    CheckedText, GrammarFinding, HarperClient, checked_text, group_ids, group_of_rule,
-    linter_switches, raw_range, rules, utf16_to_byte,
+    CheckedText, GrammarFinding, HarperClient, checked_text, group_of_rule, linter_switches,
+    raw_range, rules, utf16_to_byte,
 };
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::{WindowId, ids};
@@ -105,10 +105,6 @@ impl GrammarDialect {
         }
     }
 
-    pub const fn as_setting(self) -> i64 {
-        self as i64
-    }
-
     pub const fn is_on(self) -> bool {
         !matches!(self, Self::Off)
     }
@@ -122,34 +118,17 @@ impl GrammarDialect {
             Self::Australian => Some("Australian"),
         }
     }
-
-    pub const fn option_ftl_keys() -> [&'static str; 5] {
-        [
-            "options-off",
-            "options-english-us",
-            "options-english-uk",
-            "options-english-canada",
-            "options-english-australia",
-        ]
-    }
 }
 
-/// Metadata for one of the 15 Harper grammar rule groups shown in Settings and context menus.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GrammarGroupInfo {
-    pub index: usize,
-    pub id: &'static str,
     pub setting_id: &'static str,
-    pub title_ftl: &'static str,
-    pub description_ftl: &'static str,
     pub title: String,
     pub description: String,
     pub rule_count: usize,
-    pub enabled: bool,
 }
 
-/// Returns localized metadata for all 15 grammar rule groups (961 total rules).
-pub fn grammar_groups_metadata(groups_on: &[bool; 15], i18n: &I18n) -> Vec<GrammarGroupInfo> {
+pub fn grammar_groups_metadata(i18n: &I18n) -> Vec<GrammarGroupInfo> {
     static COUNTS: LazyLock<[usize; 15]> = LazyLock::new(|| {
         let mut counts = [0; 15];
         for rule in rules() {
@@ -159,23 +138,16 @@ pub fn grammar_groups_metadata(groups_on: &[bool; 15], i18n: &I18n) -> Vec<Gramm
         }
         counts
     });
-    let ids = group_ids();
     (0..15)
         .map(|index| GrammarGroupInfo {
-            index,
-            id: ids.get(index).copied().unwrap_or("miscellaneous"),
             setting_id: GROUP_SETTING_IDS[index],
-            title_ftl: GROUP_TITLE_FTL[index],
-            description_ftl: GROUP_DESC_FTL[index],
             title: i18n.get(GROUP_TITLE_FTL[index]).into_owned(),
             description: i18n.get(GROUP_DESC_FTL[index]).into_owned(),
             rule_count: COUNTS[index],
-            enabled: groups_on[index],
         })
         .collect()
 }
 
-/// Runtime configuration passed to a [`GrammarBackend`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GrammarConfig {
     pub dialect: GrammarDialect,
@@ -218,7 +190,6 @@ pub type GrammarCheck = Pin<Box<dyn Future<Output = GrammarAnswer> + Send>>;
 pub trait GrammarBackend: Send + Sync + 'static {
     fn configure(&self, config: &GrammarConfig);
     fn stop(&self);
-    fn is_running(&self) -> bool;
     fn check(&self, text: &str) -> GrammarCheck;
 }
 
@@ -249,7 +220,6 @@ impl Drop for OpenCheck {
     }
 }
 
-/// Production [`GrammarBackend`] backed by the L0 `hikari-grammar` [`HarperClient`] (`harper-ls`).
 pub struct HarperGrammarBackend {
     client: HarperClient,
     working_dir: PathBuf,
@@ -282,10 +252,6 @@ impl HarperGrammarBackend {
             working_dir,
             replies,
         }
-    }
-
-    pub fn client(&self) -> &HarperClient {
-        &self.client
     }
 
     fn build_harper_settings(&self, config: &GrammarConfig) -> Map<String, Value> {
@@ -331,10 +297,6 @@ impl GrammarBackend for HarperGrammarBackend {
     fn stop(&self) {
         self.client.stop();
         *lock(&self.replies) = HarperReplies::default();
-    }
-
-    fn is_running(&self) -> bool {
-        self.client.running()
     }
 
     fn check(&self, text: &str) -> GrammarCheck {
@@ -424,7 +386,6 @@ impl RunningWalk {
     }
 }
 
-/// Live GPUI grammar service managing the `harper-ls` lifecycle, editor marks, and each window's grammar check.
 pub struct GrammarServiceEntity {
     settings: Entity<SettingsEntity>,
     spelling: Option<Entity<SpellingServiceEntity>>,
@@ -477,7 +438,6 @@ impl GrammarServiceEntity {
         entity
     }
 
-    /// The shell window it checks for.
     pub(crate) fn window(&self) -> WindowId {
         self.window
     }
@@ -495,11 +455,7 @@ impl GrammarServiceEntity {
     }
 
     pub fn groups(&self, i18n: &I18n) -> Vec<GrammarGroupInfo> {
-        grammar_groups_metadata(&self.groups_on, i18n)
-    }
-
-    pub fn grammar_dir(&self) -> &Path {
-        &self.grammar_dir
+        grammar_groups_metadata(i18n)
     }
 
     pub fn user_dictionary_path(&self) -> PathBuf {
@@ -510,10 +466,6 @@ impl GrammarServiceEntity {
         self.project_root
             .as_ref()
             .map(|root| root.join(".hikari").join("dictionary.txt"))
-    }
-
-    pub fn is_helper_running(&self) -> bool {
-        self.backend.is_running()
     }
 
     pub fn backend(&self) -> Arc<dyn GrammarBackend> {
@@ -554,13 +506,6 @@ impl GrammarServiceEntity {
                 this.check_again(cx);
             }
         })
-    }
-
-    pub fn set_dialect(&mut self, dialect: GrammarDialect, cx: &mut Context<Self>) {
-        let settings = self.settings.clone();
-        let _ = settings.update(cx, |s, cx| {
-            s.set(ids::GRAMMAR_LANGUAGE, dialect.as_setting(), cx)
-        });
     }
 
     pub fn set_group(&mut self, group_index: usize, enabled: bool, cx: &mut Context<Self>) {
@@ -1096,9 +1041,6 @@ mod tests {
     impl GrammarBackend for FakeBackend {
         fn configure(&self, _: &GrammarConfig) {}
         fn stop(&self) {}
-        fn is_running(&self) -> bool {
-            true
-        }
         fn check(&self, text: &str) -> GrammarCheck {
             let (reply, answer) = oneshot::channel();
             self.0.lock().unwrap().push((text.to_owned(), reply));

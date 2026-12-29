@@ -104,18 +104,6 @@ impl OverlayPixels {
             _ => false,
         }
     }
-
-    pub fn assign(&mut self, count: usize, value: u8) {
-        self.bytes = Some(Arc::new(vec![value; count]));
-    }
-
-    pub fn resize(&mut self, count: usize) {
-        let src = self.as_slice();
-        let keep = count.min(src.len());
-        let mut next = vec![0u8; count];
-        next[..keep].copy_from_slice(&src[..keep]);
-        self.bytes = Some(Arc::new(next));
-    }
 }
 
 impl PartialEq for OverlayPixels {
@@ -213,7 +201,6 @@ pub struct OverlayBuffers {
     width: i32,
     height: i32,
     shown_valid: bool,
-    fresh: u64,
 }
 
 impl OverlayBuffers {
@@ -281,7 +268,6 @@ impl OverlayBuffers {
         let cap = round_blocks(self.width) * 4 * round_blocks(self.height);
         let mut vec = Vec::with_capacity(cap.max(bytes));
         vec.resize(bytes, 0);
-        self.fresh += 1;
         self.buffers.push(PooledOverlayBuffer {
             bytes: Arc::new(vec),
             drawn: DrawnBoxes::default(),
@@ -305,10 +291,6 @@ impl OverlayBuffers {
 
     pub fn stride(&self) -> usize {
         self.width.max(0) as usize * 4
-    }
-
-    pub fn fresh(&self) -> u64 {
-        self.fresh
     }
 }
 
@@ -513,55 +495,7 @@ pub fn blend_ass_bitmap_plain(
     }
 }
 
-/// Pure-Rust reference implementation of in-place straight-alpha premultiplication and bounds scan.
-pub fn premultiply_straight_alpha_plain(
-    pixels: &mut [u8],
-    width: usize,
-    height: usize,
-    stride: usize,
-) -> PixelRect {
-    let mut x0 = width;
-    let mut y0 = height;
-    let mut x1 = 0usize;
-    let mut y1 = 0usize;
-    for y in 0..height {
-        let row = &mut pixels[y * stride..y * stride + width * 4];
-        let mut row_x0 = width;
-        let mut row_x1 = 0usize;
-        for x in 0..width {
-            let px = &mut row[x * 4..x * 4 + 4];
-            let a = px[3] as u32;
-            if a == 0 {
-                px[0] = 0;
-                px[1] = 0;
-                px[2] = 0;
-                continue;
-            }
-            if row_x0 == width {
-                row_x0 = x;
-            }
-            row_x1 = x + 1;
-            if a != 255 {
-                for c in &mut px[..3] {
-                    *c = ((*c as u32 * a + 127) / 255) as u8;
-                }
-            }
-        }
-        if row_x1 > row_x0 {
-            x0 = x0.min(row_x0);
-            x1 = x1.max(row_x1);
-            y0 = y0.min(y);
-            y1 = y + 1;
-        }
-    }
-    if x1 <= x0 {
-        PixelRect::EMPTY
-    } else {
-        PixelRect::new(x0 as i32, y0 as i32, (x1 - x0) as i32, (y1 - y0) as i32)
-    }
-}
-
-/// Pure-Rust reference source-over composite of a premultiplied overlay onto an opaque picture.
+/// Source-over composite of a premultiplied overlay onto an opaque picture.
 pub fn composite_overlay_plain(
     overlay: &OverlayFrame,
     bgra: &mut [u8],

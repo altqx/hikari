@@ -104,8 +104,6 @@ node-effects-more-outputs =
 
 node-effects-fewer-outputs = Меньше выходов
 
-node-effects-insert-a-node-here-d7b7673c = Вставить ноду сюда
-
 node-effects-this-file-has-no-node = В этом файле пока нет нодовых эффектов
 
 node-effects-this-graph-can-t-be = Не удалось прочитать этот граф
@@ -402,8 +400,6 @@ node-effects-wrote-lines-in-on-the =
        *[other] Записано { $count } строки за { $arg1 } в последнем запуске
     }
 
-node-effects-1-line = 1 строка
-
 node-effects-lines =
     { $count ->
         [one] { $count } строка
@@ -433,8 +429,6 @@ node-effects-nothing-runs-until-you-trust = Ничего не выполняет
 node-effects-no-preview-the-graph-has = Предпросмотр недоступен: в графе есть проблемы.
 
 node-effects-the-graph-writes-no-lines = Этот граф не создаёт строк для строки { $arg1 }.
-
-node-effects-1-karaoke-line = 1 строка караоке
 
 node-effects-karaoke-lines =
     { $count ->
@@ -483,8 +477,6 @@ node-effects-choose-all-8a2a5b8c = Выбрать все ({ $arg1 })
 node-effects-clear = Очистить
 
 node-effects-use-the-grid-s-selection = Использовать выделение таблицы
-
-node-effects-1-selected-line = 1 выделенная строка
 
 node-effects-selected-lines =
     { $count ->
@@ -563,8 +555,6 @@ node-effects-sources-chosen-line-s =
 node-effects-the-file-changed-while-applying = Файл изменился во время применения. Ничего не записано.
 
 node-effects-apply-again = Применить снова
-
-node-effects-apply-to-the-chosen-lines = Применить к выбранным строкам
 
 node-effects-dismiss = Закрыть
 

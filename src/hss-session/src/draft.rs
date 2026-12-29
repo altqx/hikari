@@ -1,7 +1,6 @@
 use hikari_hss::{HssBlock, HssDocument, HssHeader, LineBlock, encode_with_blocks};
 use std::ops::Deref;
 
-/// A block of the file to write: one of the opened file's, or a changed or new one.
 #[derive(Clone)]
 pub(crate) enum DraftBlock<'a> {
     Kept(&'a HssBlock),
@@ -31,7 +30,6 @@ impl From<LineBlock> for DraftBlock<'_> {
     }
 }
 
-/// The file to write, borrowing every block of the opened one that didn't change.
 pub(crate) struct Draft<'a> {
     opened: &'a HssDocument,
     pub header: HssHeader,
@@ -47,7 +45,6 @@ impl<'a> Draft<'a> {
         }
     }
 
-    /// Adds `added`, blocks of one kind, after the last of that kind, or where the kind goes when there is none.
     pub(crate) fn insert_in_order(&mut self, added: Vec<DraftBlock<'a>>) {
         let Some(order) = added.first().map(|block| block.canonical_order()) else {
             return;
@@ -68,7 +65,6 @@ impl<'a> Draft<'a> {
         )
     }
 
-    /// The file without the Line blocks that keep the bytes they were read from.
     pub(crate) fn encode_unread(&self) -> Vec<u8> {
         let unread = self
             .blocks

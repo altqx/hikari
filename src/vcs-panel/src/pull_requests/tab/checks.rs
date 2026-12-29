@@ -6,7 +6,7 @@ use hikari_shell::controls::{
     Button, ControlColours, ICON, LinkButton, ScrollBar, icon_element, rgba,
 };
 use hikari_shell::{LocaleDirectionExt as _, panel_padding_px};
-use hikari_vcs::hosts::{CheckItem, CheckStatus, GitHostClient as _};
+use hikari_vcs::hosts::{CheckItem, CheckStatus};
 
 use super::super::checks_glyph;
 use super::view::PullRequestView;

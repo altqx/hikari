@@ -71,33 +71,18 @@ pub fn write_private_file(
     }
     let tmp = path.with_extension("new");
     let _ = fs::remove_file(&tmp);
-    let write_res = {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&tmp)
-                .and_then(|mut f| {
-                    f.write_all(data)?;
-                    f.flush()
-                })
-        }
-        #[cfg(not(unix))]
-        {
-            fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&tmp)
-                .and_then(|mut f| {
-                    f.write_all(data)?;
-                    f.flush()
-                })
-        }
-    };
-    if let Err(e) = write_res {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let written = options.open(&tmp).and_then(|mut f| {
+        f.write_all(data)?;
+        f.flush()
+    });
+    if let Err(e) = written {
         let _ = fs::remove_file(&tmp);
         return (SecretWrite::Failed, e.to_string());
     }
@@ -578,7 +563,6 @@ pub struct AiSignIn<K: KeyStore + Send + 'static> {
     endpoints: SignInEndpoints,
     http: Arc<dyn SignInHttp>,
     clock: SignInClock,
-    codex_home: Mutex<Option<PathBuf>>,
     active: Mutex<Option<ActiveFlow>>,
 }
 
@@ -594,7 +578,6 @@ impl<K: KeyStore + Send + 'static> AiSignIn<K> {
             endpoints,
             http,
             clock,
-            codex_home: Mutex::new(None),
             active: Mutex::new(None),
         }
     }
@@ -618,15 +601,6 @@ impl<K: KeyStore + Send + 'static> AiSignIn<K> {
             .and_then(|s| session_from_json(&s))
     }
 
-    pub fn lends_codex_to(&self, codex_home: impl Into<PathBuf>) {
-        let home = codex_home.into();
-        let read_res = self.keys.lock().expect("keys mutex").read(CODEX_SECRET);
-        if matches!(read_res, Err(KeyError::NotFound)) {
-            let _ = fs::remove_file(codex_auth_path(&home));
-        }
-        *self.codex_home.lock().expect("codex home mutex") = Some(home);
-    }
-
     pub fn import_codex(&self, auth_json_path: &Path) -> Result<SignedIn, SignInFailure> {
         let Some(session) = session_from_codex_auth(auth_json_path) else {
             return Err(SignInFailure::new("import", "no Codex sign-in found", ""));
@@ -636,13 +610,9 @@ impl<K: KeyStore + Send + 'static> AiSignIn<K> {
 
     pub fn sign_out_codex(&self) -> Result<(), KeyError> {
         match self.keys.lock().expect("keys mutex").remove(CODEX_SECRET) {
-            Ok(()) | Err(KeyError::NotFound) => {}
-            Err(e) => return Err(e),
+            Ok(()) | Err(KeyError::NotFound) => Ok(()),
+            Err(e) => Err(e),
         }
-        if let Some(home) = self.codex_home.lock().expect("codex home mutex").clone() {
-            let _ = fs::remove_file(codex_auth_path(&home));
-        }
-        Ok(())
     }
 
     pub fn refresh_codex(&self) -> Result<SignedIn, SignInFailure> {

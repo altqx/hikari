@@ -172,6 +172,4 @@ reports-always-send-crash-reports-is-ed07951a = 已开启“始终自动发送�
 
 reports-always-send-crash-reports-is-4d175a72 = 已开启“始终自动发送崩溃报告”。以下是本次发送的内容。
 
-reports-just-now = 刚刚
-
 reports-crash-monitor-did-not-start = 崩溃监视器未能启动：{ $reason }。如果 HikariSub 在本次会话中崩溃，可能不会保存崩溃报告。

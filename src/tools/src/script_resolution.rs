@@ -1,19 +1,10 @@
-use hikari_document::{Command, CommandRefusal, DocumentSession, SubtitleDocument};
+use hikari_document::SubtitleDocument;
 use hikari_subtitle::SubtitleFormat;
-use std::collections::BTreeSet;
-
-pub const SCRIPT_RESOLUTION_STEP: &str = "Setting the script resolution";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Resolution {
     pub width: i32,
     pub height: i32,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct MacroInfoLine {
-    pub key: String,
-    pub value: String,
 }
 
 pub(crate) fn atoi_bytes(bytes: &[u8]) -> i32 {
@@ -47,19 +38,6 @@ pub fn written_script_resolution(document: &SubtitleDocument) -> Resolution {
         width: read(b"PlayResX"),
         height: read(b"PlayResY"),
     }
-}
-
-/// `atoi` of each key's last entry in staged script info lines.
-pub fn written_script_resolution_info(info: &[MacroInfoLine]) -> Resolution {
-    let mut r = Resolution::default();
-    for entry in info {
-        if entry.key == "PlayResX" {
-            r.width = atoi_bytes(entry.value.as_bytes());
-        } else if entry.key == "PlayResY" {
-            r.height = atoi_bytes(entry.value.as_bytes());
-        }
-    }
-    r
 }
 
 /// True when either axis is below 1.
@@ -140,23 +118,6 @@ pub fn layout_resolution(document: &SubtitleDocument, video: Option<Resolution>)
     }
 }
 
-/// Staged-info overload of [`layout_resolution`].
-pub fn layout_resolution_info(
-    info: &[MacroInfoLine],
-    has_dialogue: bool,
-    video: Option<Resolution>,
-) -> Resolution {
-    let written = written_script_resolution_info(info);
-    if !lacks_script_resolution(written) {
-        return written;
-    }
-    if has_dialogue {
-        players_script_resolution(written)
-    } else {
-        suggested_script_resolution(written, video)
-    }
-}
-
 /// Writes both keys only when one is missing. Returns false for non-ASS documents or when nothing was written.
 pub fn stamp_script_resolution(document: &mut SubtitleDocument, resolution: Resolution) -> bool {
     if document.parts().format != SubtitleFormat::Ass
@@ -168,55 +129,4 @@ pub fn stamp_script_resolution(document: &mut SubtitleDocument, resolution: Reso
     }
     document.set_script_info(b"PlayResX", resolution.width.to_string().into_bytes())
         && document.set_script_info(b"PlayResY", resolution.height.to_string().into_bytes())
-}
-
-/// Replaces the key's last entry in staged script info, or appends one.
-pub fn set_staged_script_info(info: &mut Vec<MacroInfoLine>, key: &str, value: String) {
-    for entry in info.iter_mut().rev() {
-        if entry.key == key {
-            entry.value = value;
-            return;
-        }
-    }
-    info.push(MacroInfoLine {
-        key: key.to_owned(),
-        value,
-    });
-}
-
-/// Stamps `PlayResX` and `PlayResY` in staged script info.
-pub fn set_staged_script_resolution(info: &mut Vec<MacroInfoLine>, resolution: Resolution) {
-    set_staged_script_info(info, "PlayResX", resolution.width.to_string());
-    set_staged_script_info(info, "PlayResY", resolution.height.to_string());
-}
-
-/// Sets `PlayResX` and `PlayResY` in one undo step; no-op when already set.
-pub fn set_script_resolution(
-    session: &mut DocumentSession,
-    resolution: Resolution,
-) -> Result<(), CommandRefusal> {
-    if session.document().parts().format != SubtitleFormat::Ass
-        || resolution.width < 1
-        || resolution.height < 1
-    {
-        return Err(CommandRefusal::Invalid);
-    }
-    let x = resolution.width.to_string().into_bytes();
-    let y = resolution.height.to_string().into_bytes();
-    let doc = session.document();
-    if doc.script_info(b"PlayResX") == Some(x.as_slice())
-        && doc.script_info(b"PlayResY") == Some(y.as_slice())
-    {
-        return Ok(());
-    }
-    let revision = session.revision();
-    session.run(Command {
-        name: SCRIPT_RESOLUTION_STEP.as_bytes().to_vec(),
-        expected_revision: revision,
-        touches: BTreeSet::new(),
-        keep_groups: true,
-        apply: move |doc: &mut SubtitleDocument| {
-            doc.set_script_info(b"PlayResX", x) && doc.set_script_info(b"PlayResY", y)
-        },
-    })
 }

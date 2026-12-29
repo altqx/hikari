@@ -78,15 +78,11 @@ styles-the-style-is-gone = Kiểu chữ không còn tồn tại.
 
 styles-apply-the-changes-to = Áp dụng thay đổi cho "{ $arg1 }"?
 
-styles-the-catalogue-is-shown-now = Đang xem danh mục "{ $arg1 }"; thay đổi sẽ áp dụng cho "{ $arg2 }".
-
 styles-discard = Huỷ bỏ
 
 styles-apply-the-changes-to-the = Áp dụng thay đổi cho { $count } kiểu chữ đã chọn?
 
 styles-no-unused-styles = Không có kiểu chữ nào chưa dùng
-
-styles-deleted-1-unused-style = Đã xoá 1 kiểu chữ chưa dùng
 
 styles-deleted-unused-styles = Đã xoá { $count } kiểu chữ chưa dùng
 
@@ -180,17 +176,7 @@ styles-filter-styles = Lọc kiểu chữ
 
 styles-catalogue = Danh mục
 
-styles-hidden-by-the-project-s-145959e1 = { $arg1 }, đang bị ẩn bởi bản của dự án
-
-styles-hidden-by-the-project-s-3d969639 = Đang bị ẩn bởi bản của dự án
-
-styles-this-project = Dự án này
-
 styles-from-plugins = Từ plugin
-
-styles-copy-to-project = Sao chép sang dự án
-
-styles-move-to-project = Di chuyển sang dự án
 
 styles-hidden-by-the-project-s-3e498633 = Đang bị ẩn bởi bản của dự án. Sao chép sang dự án để dùng tại đây.
 
@@ -276,13 +262,7 @@ styles-copy-to-catalogue = Sao chép vào danh mục
 
 styles-copy-to-this-file = Sao chép vào tệp này
 
-styles-yours = Của bạn
-
 styles-new-catalogue = Danh mục mới
-
-styles-copy-to-yours = Sao chép sang mục Của bạn
-
-styles-move-to-yours = Di chuyển sang mục Của bạn
 
 styles-finding-fonts = Đang tìm phông chữ
 
@@ -316,10 +296,6 @@ styles-scale-x = Tỷ lệ X
 
 styles-scale-y = Tỷ lệ Y
 
-styles-border-width = Độ dày viền
-
-styles-shadow-distance = Khoảng cách bóng
-
 styles-angle-872de9d9 = Góc xoay
 
 styles-spacing-103be71b = Giãn cách
@@ -327,8 +303,6 @@ styles-spacing-103be71b = Giãn cách
 styles-border-type = Kiểu viền
 
 styles-alignment-bf989589 = Căn lề
-
-styles-alignment-4bd75245 = Căn lề { $arg1 }
 
 styles-top-left = Trên trái
 
@@ -364,15 +338,9 @@ styles-text = { $arg1 } ({ $arg2 })
 
 styles-copy-of = Bản sao của { $arg1 }
 
-styles-the-document-has-no-styles = Tài liệu này không có kiểu chữ nào để sửa.
-
-styles-the-catalogue-no-longer-exists = Danh mục "{ $arg1 }" không còn tồn tại.
-
 styles-could-not-save-the-catalogue = Không thể lưu danh mục "{ $arg1 }".
 
 styles-could-not-delete-the-catalogue = Không thể xoá danh mục "{ $arg1 }".
-
-styles-the-project-s-copy-hides = Đang bị ẩn bởi bản của dự án. Hãy sao chép ra để chỉnh sửa.
 
 styles-style-named-already-exists = Đã có kiểu chữ tên "{ $arg1 }".
 
@@ -385,8 +353,6 @@ styles-styles-used-styles-deleted =
     { $arg2 }
 
 styles-line = Dòng { $arg1 } · { $arg2 }
-
-styles-styles-aae0192b = Kiểu chữ
 
 styles-delete-unused-styles = Xoá kiểu chữ chưa dùng
 

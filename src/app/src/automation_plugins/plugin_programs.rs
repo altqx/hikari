@@ -43,7 +43,7 @@ use hikari_plugin_runtime::programs::{
     PluginProgramContext, PluginPrograms, ProgramError, ProgramEvent,
 };
 use hikari_plugin_runtime::secrets::{PluginSecrets, SecretOwner};
-use hikari_plugins_ui::manager::PluginManagerController;
+use hikari_plugins_ui::manager::installer_in;
 use hikari_plugins_ui::{
     PluginApiFallback, PluginFileAccessHandle, PluginFilesGuard, PluginProgram,
     PluginProgramControl, PluginProgramControls, PluginProgramState, PluginRuntimeGlobal,
@@ -107,7 +107,6 @@ impl PluginEntry {
     }
 }
 
-/// What the running language servers offer for one field of a line.
 #[derive(Default)]
 struct FieldOffers {
     triggers: Vec<String>,
@@ -184,7 +183,6 @@ impl LanguageProblemsSink for ProblemsSink {
     }
 }
 
-/// Runs the programs plugins declare and the language servers built on them.
 #[derive(Clone)]
 pub struct PluginProgramsGlobal {
     pub programs: Arc<PluginPrograms>,
@@ -514,7 +512,6 @@ fn note_stopped_servers(servers: &LanguageServers, shared: &Shared) {
     }
 }
 
-/// Downloads the missing programs of a plugin in the background, one plugin at a time.
 fn fetch_programs(global: &PluginProgramsGlobal, plugin: &str, manifest: &Manifest) {
     let shared = global.shared.clone();
     if !lock(&shared.fetching).insert(plugin.to_owned()) {
@@ -531,7 +528,6 @@ fn fetch_programs(global: &PluginProgramsGlobal, plugin: &str, manifest: &Manife
     });
 }
 
-/// Removes the downloaded programs nothing needs any more, in the background.
 fn remove_unneeded_programs(global: &PluginProgramsGlobal, cx: &App) {
     if global.shared.cleaning_up.load(Ordering::SeqCst) || !global.clean_up.take_due() {
         return;
@@ -801,7 +797,6 @@ fn effective_settings(
     secrets.fill(owner, manifest, resolved)
 }
 
-/// Ends the programs and language servers of a plugin whose files are about to change.
 fn let_go(global: &PluginProgramsGlobal, plugin: &str) {
     lock(&global.shared.plugins).remove(plugin);
     lock(&global.shared.replaced).insert(plugin.to_owned());
@@ -866,8 +861,7 @@ fn sync_plugins(
         .collect();
     tracked.key = key;
     let user_dir = rt.with_state(|st| st.user_dir.clone());
-    let manager = PluginManagerController::new(user_dir, PLUGIN_API_VERSION);
-    let Some(installer) = manager.installer() else {
+    let Some(installer) = installer_in(user_dir, PLUGIN_API_VERSION) else {
         return Vec::new();
     };
     let plugins: Vec<(String, PluginEntry)> = rt.with_state(|st| {
@@ -923,7 +917,7 @@ fn sync_plugins(
         }
     }
     tracked.plugins = plugins;
-    plugin_mcp::forget_uninstalled(installer, cx);
+    plugin_mcp::forget_uninstalled(&installer, cx);
     tracked.mcp.offer(&tracked.plugins, cx);
     global.shared.revision.fetch_add(1, Ordering::SeqCst);
     let _ = global.servers.send(ServersNews::Plugins);
@@ -1047,24 +1041,20 @@ fn paint_problems(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut
         return;
     };
     let mut by_source: BTreeMap<String, Vec<ProblemMarker>> = BTreeMap::new();
-    let revision = {
-        let session = session.read(cx).session();
-        let doc = session.document();
-        let Some((active, _)) = tracked.active else {
-            return;
-        };
-        for held in global.shared.problems.of(active) {
-            let p = &held.problem;
-            if !current(p, doc) {
-                continue;
-            }
-            by_source
-                .entry(held.source.clone())
-                .or_default()
-                .push(marker(p, global.shared.problems.name(&held.source)));
-        }
-        session.revision()
+    let doc = session.read(cx).session().document();
+    let Some((active, _)) = tracked.active else {
+        return;
     };
+    for held in global.shared.problems.of(active) {
+        let p = &held.problem;
+        if !current(p, doc) {
+            continue;
+        }
+        by_source
+            .entry(held.source.clone())
+            .or_default()
+            .push(marker(p, global.shared.problems.name(&held.source)));
+    }
     let gone: Vec<String> = tracked
         .painted
         .iter()
@@ -1074,10 +1064,10 @@ fn paint_problems(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut
     tracked.painted = by_source.keys().cloned().collect();
     problems.update(cx, |store, cx| {
         for source in gone {
-            store.clear_source(&source, revision, cx);
+            store.clear_source(&source, cx);
         }
         for (source, markers) in by_source {
-            store.replace_source(source, markers, revision, cx);
+            store.replace_source(source, markers, cx);
         }
     });
 }

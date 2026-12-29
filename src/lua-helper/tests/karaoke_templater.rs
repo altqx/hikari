@@ -11,14 +11,13 @@ use hikari_hss::{
     ImportOptions, NoopGeneratorProvider, compile_to_ass, encode_hss, import_ass, parse_hss,
 };
 use hikari_hss_generate::{Generators, Inputs, LuaHelper, LuaPermission, Services, generated_line};
-use hikari_lua_protocol::{HostService, HostServiceReply, HostServiceRequest};
 use hikari_subtitle::LineId;
 use karaoke_support::{
     FakeMeasure, corpus_dir, encode_ass_text, fake_measure_reply, helper_path, include_dir,
     load_ass_text, without_karaoke_marks,
 };
 use serde_json::Value as JsonValue;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -90,11 +89,7 @@ fn saved(session: &DocumentSession) -> String {
     encode_ass_text(&without_karaoke_marks(session.document()))
 }
 
-type AnswerFn = Arc<dyn Fn(&HostServiceRequest) -> HostServiceReply + Send + Sync>;
-
 struct KtHarness {
-    answer: AnswerFn,
-    asked: Arc<Mutex<HashMap<HostService, usize>>>,
     log: String,
     report: JsonValue,
 }
@@ -102,21 +97,14 @@ struct KtHarness {
 impl KtHarness {
     fn new() -> Self {
         Self {
-            answer: Arc::new(fake_measure_reply),
-            asked: Arc::new(Mutex::new(HashMap::new())),
             log: String::new(),
             report: JsonValue::Null,
         }
     }
 
-    fn load_host(&self, script: &str) -> (LuaScriptHost, Arc<Mutex<String>>) {
+    fn load_host(script: &str) -> (LuaScriptHost, Arc<Mutex<String>>) {
         let host = LuaScriptHost::new(helper_path(), script, includes_for(script), 3);
-        let asked = self.asked.clone();
-        let answer = self.answer.clone();
-        host.set_service_handler(Some(Arc::new(move |r, reply| {
-            *asked.lock().unwrap().entry(r.service).or_default() += 1;
-            reply(answer(&r));
-        })));
+        host.set_service_handler(Some(Arc::new(|r, reply| reply(fake_measure_reply(&r)))));
         let log = Arc::new(Mutex::new(String::new()));
         let log_ref = log.clone();
         host.set_listener(Arc::new(move |ev| {
@@ -138,7 +126,7 @@ impl KtHarness {
     }
 
     fn apply(&mut self, session: &mut DocumentSession, script: &str, macro_name: &str) -> bool {
-        let (host, log) = self.load_host(script);
+        let (host, log) = Self::load_host(script);
         assert_eq!(
             host.state(),
             ScriptHostState::Ready,

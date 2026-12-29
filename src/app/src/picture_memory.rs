@@ -4,7 +4,6 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use gpui::{VideoPixelFormat, VideoUpload, VideoUploads};
 use hikari_video::frame::{LentMemory, Loan, PictureLender, PixelFormat};
 
-/// Lends the window's upload buffers to the decoder.
 #[derive(Default)]
 pub struct WindowMemory(Mutex<Window>);
 

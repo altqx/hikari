@@ -23,11 +23,10 @@ pub use panel::{
     CheckPanelMode, SPELLCHECKER_PANEL_NAME, SpellCheckerPanel, SpellCheckerPanelRegistration,
     check_shown_panel, open_spellchecker, register_spellchecker_panel, spellchecker_is_checking,
 };
-pub use settings_page::{GettingStartedGrammarControl, HARPER_VERSION, credits_entries};
+pub use settings_page::HARPER_VERSION;
 pub use windows::{load_dictionaries, window_spelling_service};
 
 use gpui::{App, Entity};
-use hikari_shell::{PanelRegistrationStore, SpellingChoicesSource};
 
 use crate::settings_page::install_spelling_choices;
 use crate::windows::install_window_spelling;
@@ -41,12 +40,4 @@ pub fn register_spelling_ui(
     install_window_spelling(&spelling, &grammar, cx);
     register_spellchecker_panel(spelling.clone(), grammar.clone(), cx);
     install_spelling_choices(spelling, grammar, cx);
-}
-
-/// Returns `true` when both the Spellchecker dock panel and the spelling choices are installed.
-pub fn is_spelling_ui_registered(cx: &App) -> bool {
-    let panel_ok = cx
-        .try_global::<PanelRegistrationStore>()
-        .is_some_and(|store| store.get(SPELLCHECKER_PANEL_NAME).is_some());
-    panel_ok && cx.has_global::<SpellingChoicesSource>()
 }

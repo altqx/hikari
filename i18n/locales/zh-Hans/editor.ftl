@@ -222,8 +222,6 @@ editor-no-unconfirmed-lines-found = 未找到未确认的行
 
 editor-no-untranslated-lines-found = 未找到未翻译的行
 
-editor-active-line = { $arg1 }，当前第 { $arg2 } 行
-
 editor-enter-the-text-the-button = 输入该按钮要插入的文本
 
 editor-enter-the-tag-for-example = 输入标签，例如 \blur2

@@ -9,7 +9,6 @@ use hikari_shell::{OpenProject, window_project};
 use hikari_workspace::project_file::{NotChanged, ProjectFile};
 use hikari_workspace::toml_file::patch_toml_keys;
 
-/// The presets a Mux window offers.
 pub(super) struct PresetList {
     project: Option<OpenProject>,
     personal: Option<PathBuf>,
@@ -30,11 +29,9 @@ pub(super) enum PresetUnread {
     },
 }
 
-/// A preset as this window may use it.
 #[derive(Clone, Default)]
 pub(super) struct AllowedPreset {
     pub preset: MuxPreset,
-    /// The folder of an untrusted Project: its preset gets no options and no output elsewhere.
     pub confined_to: Option<PathBuf>,
 }
 
@@ -46,7 +43,6 @@ impl AllowedPreset {
 }
 
 pub(super) enum NotSaved {
-    /// The preset there has comments that would go away.
     WouldLoseText,
     Io(io::Error),
 }
@@ -67,7 +63,6 @@ impl PresetList {
         Self::read(Some(project), personal)
     }
 
-    /// The Project's preset called `name`, or else the personal one.
     pub(super) fn named(&self, name: &str) -> Option<PresetId> {
         let ids = [PresetId::Project, PresetId::Personal].map(|kind| kind(name.to_owned()));
         ids.into_iter().find(|id| self.presets.get(id).is_some())
@@ -97,12 +92,10 @@ impl PresetList {
         }
     }
 
-    /// Fails when the Project's file can't be read, so its choices and its presets aren't known.
     pub(super) fn refuse_unread_project(&self) -> Result<(), PresetUnread> {
         self.project_file_unread.clone().map_or(Ok(()), Err)
     }
 
-    /// The preset of muxes that no window shows, where nobody would see that it can't be read.
     pub(super) fn for_batch(&self) -> Result<AllowedPreset, PresetUnread> {
         self.refuse_unread_project()?;
         let default = PresetId::ProjectDefault;
@@ -115,7 +108,6 @@ impl PresetList {
         Ok(self.allowed(&default).unwrap_or_default())
     }
 
-    /// The preset a video starts with: the Project's own.
     pub(super) fn first(&self) -> Option<PresetId> {
         let default = PresetId::ProjectDefault;
         self.presets.get(&default).map(|_| default)

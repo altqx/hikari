@@ -40,8 +40,6 @@ plugins-the-package-is-signed-by = แพ็กเกจลงนามด้ว
 
 plugins-the-signature-doesn-t-match = ลายเซ็นไม่ตรงกับแพ็กเกจ แพ็กเกจอาจถูกแก้ไขดัดแปลง
 
-plugins-the-signature-s-trusted-comment = ความคิดเห็นที่เชื่อถือได้ของลายเซ็นถูกแก้ไขหลังการลงนาม
-
 plugins-the-minisig-file-beside-the = ไฟล์ .minisig ข้างแพ็กเกจไม่ใช่ลายเซ็น minisign ที่ถูกต้อง
 
 plugins-full-trust-it-may-show = เชื่อถือเต็มที่: แสดงแผงเว็บของตัวเองภายใน HikariSub ได้
@@ -84,23 +82,9 @@ plugins-the-package-is-larger-than = แพ็กเกจใหญ่เกิ�
 
 plugins-hikarisub-can-t-read = HikariSub อ่าน { $arg1 } ไม่ได้
 
-plugins-there-is-no-user-folder = ไม่มีโฟลเดอร์ผู้ใช้สำหรับเขียนปลั๊กอินลงไป
-
-plugins-that-is-not-a-plugin = ไม่ใช่รหัสปลั๊กอินที่ถูกต้อง
-
-plugins-hikari-plugin-json-isn-t = hikari-plugin.json ไม่ถูกต้อง: { $arg1 }
-
-plugins-hikarisub-can-t-write = HikariSub เขียน { $arg1 } ไม่ได้
-
-plugins-plugins-are-not-available = ปลั๊กอินไม่พร้อมใช้งาน
-
 plugins-the-package-changed-after-the = แพ็กเกจเปลี่ยนไปหลังการอนุมัติ ยกเลิกการติดตั้งแล้ว
 
-plugins-the-plugin-changed-while-its = ปลั๊กอินเปลี่ยนไประหว่างดาวน์โหลดอัปเดต
-
 plugins-this-package-is-not-an = แพ็กเกจนี้คือ “{ $arg1 }” ไม่ใช่การอัปเดตของ “{ $arg2 }”
-
-plugins-choose-a-plugin-package-first = เลือกแพ็กเกจปลั๊กอินก่อน
 
 plugins-plugins = ปลั๊กอิน
 
@@ -391,8 +375,6 @@ plugins-it-stopped-unexpectedly = หยุดทำงานโดยไม่�
 
 plugins-it-was-force-stopped = ถูกบังคับหยุด
 
-plugins-can-t-start = เริ่มไม่ได้: { $arg1 }
-
 plugins-its-nodes-can-t-run = โหนดของปลั๊กอินนี้ทำงานไม่ได้: { $arg1 }
 
 # $arg1: a node's id. $arg2: its code file in the plugin's folder. Shown inside "Its nodes can’t run: …".
@@ -408,8 +390,6 @@ plugins-failed = “{ $arg1 }” ล้มเหลว
 plugins-its-handler-failed = ตัวจัดการ { $arg1 } ล้มเหลว: { $arg2 }
 
 plugins-the-plugin-stopped-unexpectedly-its = ปลั๊กอินหยุดทำงานโดยไม่คาดคิด จะเริ่มใหม่ในคำสั่งถัดไป
-
-plugins-force-stopped = บังคับหยุดแล้ว
 
 plugins-the-plugin-isn-t-running = ปลั๊กอินไม่ได้ทำงานอยู่
 
@@ -486,10 +466,6 @@ plugins-choose-folder = เลือกโฟลเดอร์…
 plugins-save-a-file = { $arg1 }: บันทึกไฟล์
 
 plugins-choose-a-file = { $arg1 }: เลือกไฟล์
-
-plugins-all-files = ไฟล์ทั้งหมด (*)
-
-plugins-hikarisub-closed-while-its-panel = HikariSub ปิดไปขณะที่แผงเปิดอยู่ แผงจึงจะปิดไว้จนกว่าจะเลือกโหลดอีกครั้ง
 
 plugins-its-panel-couldn-t-load = โหลดแผง “{ $arg1 }” ไม่ได้: { $arg2 }
 
@@ -588,8 +564,6 @@ plugins-the-plugin-is-the-program = ปลั๊กอินนี้คือ�
 
 plugins-offers-mcp-servers-in-settings = มีเซิร์ฟเวอร์ MCP ในการตั้งค่า › AI โดยปิดอยู่จนกว่าจะเปิดใช้งาน: { $arg1 }
 
-plugins-text-71d2fba9 = { $arg1 } ({ $arg2 })
-
 plugins-the-plugin-isn-t-on = ปลั๊กอินไม่ได้เปิดอยู่
 
 plugins-colour-theme = ธีมสี: { $arg1 }
@@ -645,8 +619,6 @@ plugins-unload-85f14665 = เลิกโหลด…
 
 plugins-its-manifest-now-says-the = รหัสแมนิเฟสต์เปลี่ยนเป็น “{ $arg1 }” เลิกโหลดแล้วโหลดโฟลเดอร์อีกครั้ง
 
-plugins-stopped-020af7ed = { $arg1 } หยุดทำงาน: { $arg2 }
-
 plugins-theme-gone = “{ $theme }” จาก { $plugin } ไม่พร้อมใช้งานแล้ว เปลี่ยนไปใช้ { $instead } แทน
 
 plugins-icon-theme-gone = ไอคอน “{ $theme }” จาก { $plugin } ไม่พร้อมใช้งานแล้ว ใช้ไอคอนเริ่มต้นของ HikariSub แทน
@@ -660,8 +632,6 @@ plugins-copy-192718eb = สำเนา { $arg1 }
 
 plugins-can-t-write-the-theme = เขียนปลั๊กอินธีมไปที่ { $arg1 } ไม่ได้
 
-plugins-takes-text = “{ $arg1 }” รับข้อความ
-
 plugins-no-system-keychain-to-keep = ไม่มีพวงกุญแจของระบบให้เก็บค่านี้
 
 plugins-couldn-t-keep-in-the = เก็บ “{ $arg1 }” ในพวงกุญแจของระบบไม่ได้
@@ -672,11 +642,7 @@ plugins-webview-restart-xwayland = เริ่มใหม่บน XWayland
 
 plugins-webview-disabled-almalinux9 = แผงมุมมองเว็บถูกปิดใช้งานบน AlmaLinux 9
 
-plugins-settings-ellipsis = การตั้งค่า…
-
 plugins-built-in-since = มีในตัวตั้งแต่ { $version }
-
-plugins-node-plugin-turned-off = ปลั๊กอิน { $name } ({ $id }) ปิดอยู่
 
 plugins-made-for-an-older-hikarisub = สร้างขึ้นสำหรับ HikariSub รุ่นเก่ากว่าและเข้ากันไม่ได้กับเวอร์ชันนี้ ติดตั้งเวอร์ชันใหม่กว่า
 

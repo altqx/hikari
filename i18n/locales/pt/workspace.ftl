@@ -28,8 +28,6 @@ workspace-px = px
 
 workspace-panel = Painel
 
-workspace-swap-side-bars = Trocar barras laterais
-
 workspace-dock-floating-panels-to-lock = Encaixe os painéis flutuantes para bloquear o layout
 
 workspace-lock-layout = Bloquear layout
@@ -94,21 +92,7 @@ workspace-it-was-written-by-a = ele foi gravado por uma versão mais nova
 
 workspace-its-format-is-not-known = o formato dele não é reconhecido
 
-workspace-it-names-panels-from-a = ele cita painéis de uma versão mais nova
-
-workspace-it-was-made-with = ele foi feito com { $arg1 }
-
-workspace-it-names-an-unknown-panel = ele cita um painel desconhecido ({ $arg1 })
-
 workspace-it-holds-no-layout = ele não contém nenhum layout
-
-workspace-it-holds-no-classic-arrangement = ele não contém nenhuma organização "Classic"
-
-workspace-it-holds-more-windows-or = ele contém mais janelas ou painéis do que o HikariSub possui
-
-workspace-it-puts-a-floating-panel = ele coloca um painel flutuante em uma janela que não existe
-
-workspace-it-puts-a-panel-in = ele coloca um painel em uma janela que não existe
 
 workspace-the-docking-engine-could-not = o mecanismo de encaixe não conseguiu restaurá-lo
 

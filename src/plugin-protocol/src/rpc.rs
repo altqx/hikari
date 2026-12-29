@@ -81,21 +81,6 @@ pub enum PluginLifecycleEvent {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct PluginPanelMessage {
-    pub plugin_id: String,
-    pub panel_id: String,
-    pub payload: Value,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct RpcRequest {
-    pub id: Option<Value>,
-    pub method: String,
-    #[serde(default)]
-    pub params: Value,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RpcResponse {
     pub id: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]

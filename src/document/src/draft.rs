@@ -2,15 +2,7 @@ use hikari_subtitle::{DetailsChange, DocumentTime, Extradata, Line};
 
 pub const MARGIN_MAX: i64 = 9999;
 
-/// How committing an invalid draft behaves: `Block` refuses it; `Legacy` clamps margins and fixes End on leave.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum InvalidCommitPolicy {
-    #[default]
-    Block,
-    Legacy,
-}
-
-/// Validation problem preventing an immediate draft commit under `InvalidCommitPolicy::Block`.
+/// Validation problem that keeps a draft from being committed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DraftProblem {
     EndBeforeStart,
@@ -312,10 +304,4 @@ pub(crate) fn problem_of_change(line: &Line, change: &DraftChange) -> Option<Dra
         return Some(DraftProblem::EndBeforeStart);
     }
     None
-}
-
-pub(crate) fn clamp_margins(line: &mut Line) {
-    line.margin_left.value = line.margin_left.value.clamp(0, MARGIN_MAX);
-    line.margin_right.value = line.margin_right.value.clamp(0, MARGIN_MAX);
-    line.margin_vertical.value = line.margin_vertical.value.clamp(0, MARGIN_MAX);
 }

@@ -65,16 +65,12 @@ matroska-mux-state-done-with-warnings = Xong kèm cảnh báo
 matroska-mux-state-failed = Thất bại
 matroska-mux-state-cancelled = Đã huỷ
 matroska-mux-chapter-hidden = Ẩn
-matroska-mux-full = Đóng gói đầy đủ
-matroska-mux-none-value = (không có)
 matroska-mux-field-name = Tên
 matroska-mux-field-language = Ngôn ngữ
-matroska-mux-field-flags = Cờ
 matroska-mux-flag-default = Mặc định
 matroska-mux-flag-forced = Bắt buộc
 matroska-mux-flag-commentary = Bình luận
 matroska-mux-select-track = Chọn một rãnh để sửa thuộc tính
-matroska-mux-attachments-count = Tệp đính kèm
 matroska-mux-error-no-video = Không có video
 matroska-mux-error-choose-output = Chọn tệp đầu ra
 matroska-mux-error-output-replaces-input = Tệp đầu ra không thể ghi đè tệp đầu vào.
@@ -264,23 +260,17 @@ matroska-mux-video-summary = { $arg1 } · giữ { $arg2 } video
 
 matroska-mux-video-audio-summary = { $arg1 } · giữ { $arg2 } video, { $arg3 } âm thanh ({ $arg4 })
 
-matroska-mux-subtitles-summary = { $count } rãnh phụ đề · { $arg1 }
-
 matroska-mux-chapters-from-hss = { $count } chương từ .hss
 
 matroska-mux-chapters-from-video = { $count } chương từ video
 
 matroska-mux-no-chapters = Không có chương
 
-matroska-mux-output-replaces-existing = { $arg1 } · thay thế tệp hiện có
-
 matroska-mux-output-already-exists = { $arg1 } · đã tồn tại
 
 matroska-mux-output-new-file = { $arg1 } · tệp mới
 
 matroska-mux-error-hss-forbidden = Không thể đính kèm trực tiếp tệp .hss. Hãy thêm nó làm rãnh phụ đề để đóng gói bản ASS đã biên dịch.
-
-matroska-mux-no-title = (không tiêu đề)
 
 matroska-mux-window-title-of = Đóng gói sang MKV · { $arg1 }
 matroska-mux-reading = Đang đọc { $file }…

@@ -414,7 +414,7 @@ fn crash_marks_the_script_unavailable_without_rerun() {
     let session = h.host.session();
     assert!(!h.host.run(0, &MacroSnapshot::default(), false));
 
-    h.host.restart();
+    h.host.load();
     assert_eq!(
         h.host.wait_loaded(Duration::from_secs(10)),
         ScriptHostState::Ready

@@ -65,16 +65,12 @@ matroska-mux-state-done-with-warnings = เสร็จสิ้นพร้อ�
 matroska-mux-state-failed = ล้มเหลว
 matroska-mux-state-cancelled = ยกเลิกแล้ว
 matroska-mux-chapter-hidden = ซ่อนไว้
-matroska-mux-full = รวมไฟล์เต็มรูปแบบ
-matroska-mux-none-value = (ไม่มี)
 matroska-mux-field-name = ชื่อ
 matroska-mux-field-language = ภาษา
-matroska-mux-field-flags = แฟล็ก
 matroska-mux-flag-default = ค่าเริ่มต้น
 matroska-mux-flag-forced = บังคับแสดง
 matroska-mux-flag-commentary = เสียงบรรยายพิเศษ
 matroska-mux-select-track = เลือกแทร็กเพื่อแก้ไขคุณสมบัติ
-matroska-mux-attachments-count = ไฟล์แนบ
 matroska-mux-error-no-video = ไม่มีวิดีโอ
 matroska-mux-error-choose-output = เลือกไฟล์ผลลัพธ์
 matroska-mux-error-output-replaces-input = ไฟล์ผลลัพธ์ไม่สามารถเขียนทับไฟล์ต้นทางได้
@@ -304,12 +300,6 @@ matroska-mux-video-summary = { $arg1 } · คงวิดีโอ { $arg2 }
 
 matroska-mux-video-audio-summary = { $arg1 } · คงวิดีโอ { $arg2 }, เสียง { $arg3 } ({ $arg4 })
 
-matroska-mux-subtitles-summary =
-    { $count ->
-        [1] แทร็กคำบรรยาย 1 แทร็ก · { $arg1 }
-       *[other] แทร็กคำบรรยาย { $count } แทร็ก · { $arg1 }
-    }
-
 matroska-mux-chapters-from-hss =
     { $count ->
         [1] 1 บทจาก .hss
@@ -324,15 +314,11 @@ matroska-mux-chapters-from-video =
 
 matroska-mux-no-chapters = ไม่มีบท
 
-matroska-mux-output-replaces-existing = { $arg1 } · แทนที่ไฟล์เดิม
-
 matroska-mux-output-already-exists = { $arg1 } · มีอยู่แล้ว
 
 matroska-mux-output-new-file = { $arg1 } · ไฟล์ใหม่
 
 matroska-mux-error-hss-forbidden = แนบไฟล์ .hss โดยตรงไม่ได้ เพิ่มเป็นแทร็กคำบรรยายเพื่อรวมไฟล์ ASS ที่คอมไพล์แล้ว
-
-matroska-mux-no-title = (ไม่มีชื่อเรื่อง)
 
 matroska-mux-window-title-of = รวมไฟล์เป็น MKV · { $arg1 }
 matroska-mux-reading = กำลังอ่าน { $file }…

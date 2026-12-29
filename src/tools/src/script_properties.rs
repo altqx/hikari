@@ -1,7 +1,6 @@
 use std::collections::BTreeSet;
 
 use hikari_document::{Command, CommandRefusal, DocumentSession, SubtitleDocument};
-use hikari_settings::{Settings, SettingsStorage};
 use hikari_subtitle::SubtitleFormat;
 
 use crate::reading_limits::{ReadingLimits, ScriptInfoWrite, reading_limits_info};
@@ -338,14 +337,6 @@ pub fn apply_script_properties(
 }
 
 /// Lists enabled `scriptProperties.*` credit fields whose value differs from `[Script Info]` (ASS only).
-pub fn script_info_on_save<S: SettingsStorage>(
-    document: &SubtitleDocument,
-    settings: &Settings<S>,
-) -> Vec<ScriptInfoChange> {
-    script_info_changes(document, |id| settings.boolean(id), |id| settings.text(id))
-}
-
-/// [`script_info_on_save`] over any settings source, read by setting id.
 pub fn script_info_changes(
     document: &SubtitleDocument,
     boolean: impl Fn(&str) -> bool,
@@ -402,31 +393,4 @@ pub fn script_info_changes(
         }
     }
     changes
-}
-
-/// Applies `changes` to `[Script Info]` in one undo step, or none when `changes` is empty.
-pub fn apply_script_info(
-    session: &mut DocumentSession,
-    changes: &[ScriptInfoChange],
-) -> Result<(), CommandRefusal> {
-    if changes.is_empty() {
-        return Ok(());
-    }
-    let expected_revision = session.revision();
-    let changes = changes.to_vec();
-    session.run(Command {
-        name: b"Changing the subtitle header".to_vec(),
-        expected_revision,
-        touches: BTreeSet::new(),
-        keep_groups: false,
-        apply: move |d: &mut SubtitleDocument| {
-            for c in &changes {
-                if !d.set_script_info(&c.key, c.to.clone()) {
-                    return false;
-                }
-            }
-            true
-        },
-    })?;
-    Ok(())
 }

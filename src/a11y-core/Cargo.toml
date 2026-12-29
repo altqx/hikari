@@ -1,6 +1,6 @@
 [package]
 name = "hikari-a11y-core"
-description = "GPUI-free virtual table accessibility model, bounded cell cache, announcement coalescing, and tree snapshot queries"
+description = "GPUI-free virtual table accessibility model, announcement coalescing, and tree snapshot queries"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

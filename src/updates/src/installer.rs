@@ -17,9 +17,8 @@ use std::process::{Child, Stdio};
 use std::sync::Arc;
 #[cfg(unix)]
 use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
-/// State of [`UpdateInstaller`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum InstallerState {
     #[default]
@@ -29,17 +28,6 @@ pub enum InstallerState {
     Manual,
 }
 
-impl InstallerState {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Idle => "idle",
-            Self::Downloading => "downloading",
-            Self::Ready => "ready",
-            Self::Manual => "manual",
-        }
-    }
-}
-
 /// Action returned by [`UpdateInstaller::install_at_exit`] for the caller to exec after shutdown.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct ExitAction {
@@ -47,7 +35,6 @@ pub struct ExitAction {
     pub arguments: Vec<String>,
 }
 
-/// Result of fetching a URL over an injected [`UpdateTransport`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FetchError {
     Status(u16),
@@ -82,14 +69,8 @@ pub enum ShellRun {
 pub trait WindowsHost: Send + Sync {
     fn is_elevated(&self) -> bool;
     fn is_protected_from_user(&self, install_dir: &Path) -> bool;
-    /// Starts `program` hidden, through UAC when `elevate`, calls `started`, and waits for it to end.
-    fn run_and_wait(
-        &self,
-        program: &str,
-        parameters: &str,
-        elevate: bool,
-        started: &mut dyn FnMut(),
-    ) -> ShellRun;
+    /// Starts `program` hidden, through UAC when `elevate`, and waits for it to end.
+    fn run_and_wait(&self, program: &str, parameters: &str, elevate: bool) -> ShellRun;
 }
 
 /// Local `file://` transport used in tests against fixture directories on disk.
@@ -246,10 +227,7 @@ fn cache_dir_from(
 pub enum DownloadOutcome {
     Ignored,
     Ready,
-    Failed {
-        problem: UpdateProblem,
-        report: bool,
-    },
+    Failed { problem: UpdateProblem },
 }
 
 /// Why an update was not downloaded or installed.
@@ -318,8 +296,6 @@ struct PendingRecord {
     size: i64,
     #[serde(default, skip_serializing_if = "is_false")]
     manual: bool,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    downloaded: String,
 }
 
 fn is_false(v: &bool) -> bool {
@@ -361,14 +337,6 @@ fn cannot_write(file: &Path) -> UpdateProblem {
 
 fn is_native(kind: PackageKind) -> bool {
     matches!(kind, PackageKind::Deb | PackageKind::Rpm)
-}
-
-fn iso_timestamp_now() -> String {
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    format!("{secs}Z")
 }
 
 fn sha256_file_matches(path: &Path, expected_size: i64, expected_hex: &str) -> bool {
@@ -576,7 +544,6 @@ fn stop_image(child: &mut Child) {
     let _ = child.wait();
 }
 
-/// Manages downloaded updates, verification, staging markers, and exit/startup hand-off.
 pub struct UpdateInstaller {
     env: UpdateEnvironment,
     running: String,
@@ -749,7 +716,6 @@ impl UpdateInstaller {
     fn write_pending(&self, pending: &PendingRecord) -> bool {
         let mut record = pending.clone();
         record.schema = 1;
-        record.downloaded = iso_timestamp_now();
         let Ok(bytes) = serde_json::to_vec(&record) else {
             return false;
         };
@@ -908,7 +874,6 @@ impl UpdateInstaller {
         version: &str,
         package: &UpdatePackage,
         url: &str,
-        interactive: bool,
     ) -> DownloadOutcome {
         if !self.can_install()
             || !is_release_version(version)
@@ -941,7 +906,6 @@ impl UpdateInstaller {
             sha256: package.sha256.clone(),
             size: package.size,
             manual: false,
-            downloaded: String::new(),
         };
         if sha256_file_matches(
             Path::new(&candidate.file),
@@ -955,11 +919,11 @@ impl UpdateInstaller {
         if let Some(parent) = target_path.parent()
             && fs::create_dir_all(parent).is_err()
         {
-            return self.fail_download(cannot_write(target_path), interactive);
+            return self.fail_download(cannot_write(target_path));
         }
         let part_path = PathBuf::from(format!("{target}.part"));
         let Ok(mut part) = File::create(&part_path) else {
-            return self.fail_download(cannot_write(target_path), interactive);
+            return self.fail_download(cannot_write(target_path));
         };
         self.progress = 0.0;
         self.state = InstallerState::Downloading;
@@ -970,19 +934,16 @@ impl UpdateInstaller {
             Err(err) => {
                 drop(part);
                 let _ = fs::remove_file(&part_path);
-                return self.fail_download(
-                    UpdateProblem::DownloadFailed {
-                        error: err.to_string(),
-                    },
-                    interactive,
-                );
+                return self.fail_download(UpdateProblem::DownloadFailed {
+                    error: err.to_string(),
+                });
             }
         };
 
         if bytes.len() as i64 != package.size {
             drop(part);
             let _ = fs::remove_file(&part_path);
-            return self.fail_download(UpdateProblem::WrongChecksum, interactive);
+            return self.fail_download(UpdateProblem::WrongChecksum);
         }
         let mut hasher = Sha256::new();
         hasher.update(&bytes);
@@ -995,13 +956,13 @@ impl UpdateInstaller {
         if !hex.eq_ignore_ascii_case(&package.sha256) {
             drop(part);
             let _ = fs::remove_file(&part_path);
-            return self.fail_download(UpdateProblem::WrongChecksum, interactive);
+            return self.fail_download(UpdateProblem::WrongChecksum);
         }
 
         if part.write_all(&bytes).is_err() || part.sync_all().is_err() {
             drop(part);
             let _ = fs::remove_file(&part_path);
-            return self.fail_download(cannot_write(target_path), interactive);
+            return self.fail_download(cannot_write(target_path));
         }
         drop(part);
         if self.env.package.kind == PackageKind::AppImage {
@@ -1010,13 +971,13 @@ impl UpdateInstaller {
         let _ = fs::remove_file(target_path);
         if fs::rename(&part_path, target_path).is_err() {
             let _ = fs::remove_file(&part_path);
-            return self.fail_download(cannot_write(target_path), interactive);
+            return self.fail_download(cannot_write(target_path));
         }
         self.make_ready(candidate);
         DownloadOutcome::Ready
     }
 
-    fn fail_download(&mut self, problem: UpdateProblem, interactive: bool) -> DownloadOutcome {
+    fn fail_download(&mut self, problem: UpdateProblem) -> DownloadOutcome {
         self.state = if self.pending.version.is_empty() {
             InstallerState::Idle
         } else if self.pending.manual {
@@ -1024,14 +985,11 @@ impl UpdateInstaller {
         } else {
             InstallerState::Ready
         };
-        DownloadOutcome::Failed {
-            problem,
-            report: interactive,
-        }
+        DownloadOutcome::Failed { problem }
     }
 
     /// Re-verifies the staged package and hands off installation at application exit.
-    pub fn install_at_exit(&mut self, busy: Option<&mut dyn FnMut()>) -> ExitAction {
+    pub fn install_at_exit(&mut self) -> ExitAction {
         if self.state != InstallerState::Ready
             || self.pending.version.is_empty()
             || !is_newer_version(&self.pending.version, &self.running)
@@ -1060,14 +1018,14 @@ impl UpdateInstaller {
             return ExitAction::default();
         }
         match self.env.package.kind {
-            PackageKind::NsisUser | PackageKind::NsisMachine => self.install_nsis(busy),
+            PackageKind::NsisUser | PackageKind::NsisMachine => self.install_nsis(),
             PackageKind::AppImage => self.install_appimage(),
-            PackageKind::Deb | PackageKind::Rpm => self.install_native(busy),
+            PackageKind::Deb | PackageKind::Rpm => self.install_native(),
             _ => ExitAction::default(),
         }
     }
 
-    fn install_nsis(&mut self, busy: Option<&mut dyn FnMut()>) -> ExitAction {
+    fn install_nsis(&mut self) -> ExitAction {
         let Some(host) = self.env.windows_host.clone() else {
             return ExitAction::default();
         };
@@ -1101,14 +1059,7 @@ impl UpdateInstaller {
             );
             return again;
         }
-        let mut show_busy = busy;
-        let mut started = || {
-            if let Some(show) = show_busy.as_mut() {
-                show();
-            }
-        };
-        let code = match host.run_and_wait(&self.env.executable, &parameters, machine, &mut started)
-        {
+        let code = match host.run_and_wait(&self.env.executable, &parameters, machine) {
             ShellRun::Declined => return again,
             ShellRun::NotStarted => {
                 self.write_result(
@@ -1290,7 +1241,7 @@ impl UpdateInstaller {
         true
     }
 
-    fn install_native(&mut self, busy: Option<&mut dyn FnMut()>) -> ExitAction {
+    fn install_native(&mut self) -> ExitAction {
         let version = self.pending.version.clone();
         let again = if self.restart {
             ExitAction {
@@ -1302,9 +1253,6 @@ impl UpdateInstaller {
         };
         if self.env.pkexec.is_empty() {
             return again;
-        }
-        if let Some(show_busy) = busy {
-            show_busy();
         }
         let started = Instant::now();
         let status = Command::new(&self.env.pkexec)
@@ -1436,31 +1384,31 @@ mod tests {
         };
 
         assert_eq!(
-            installer.download("../../0.2.0", &valid_pkg, "file:///unused", true),
+            installer.download("../../0.2.0", &valid_pkg, "file:///unused"),
             DownloadOutcome::Ignored
         );
         let mut bad_name = valid_pkg.clone();
         bad_name.name = "../escape.deb".to_owned();
         assert_eq!(
-            installer.download("0.2.0", &bad_name, "file:///unused", true),
+            installer.download("0.2.0", &bad_name, "file:///unused"),
             DownloadOutcome::Ignored
         );
         let mut zero_size = valid_pkg.clone();
         zero_size.size = 0;
         assert_eq!(
-            installer.download("0.2.0", &zero_size, "file:///unused", true),
+            installer.download("0.2.0", &zero_size, "file:///unused"),
             DownloadOutcome::Ignored
         );
         let mut huge_size = valid_pkg.clone();
         huge_size.size = MAX_PACKAGE_BYTES + 1;
         assert_eq!(
-            installer.download("0.2.0", &huge_size, "file:///unused", true),
+            installer.download("0.2.0", &huge_size, "file:///unused"),
             DownloadOutcome::Ignored
         );
         let mut bad_sha = valid_pkg;
         bad_sha.sha256 = "not-a-sha256".to_owned();
         assert_eq!(
-            installer.download("0.2.0", &bad_sha, "file:///unused", true),
+            installer.download("0.2.0", &bad_sha, "file:///unused"),
             DownloadOutcome::Ignored
         );
         assert_eq!(installer.state(), InstallerState::Idle);

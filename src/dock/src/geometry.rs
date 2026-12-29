@@ -1,5 +1,3 @@
-use std::ops::{BitAnd, BitOr, BitOrAssign};
-
 use gpui::{Bounds, Pixels, point, px, size};
 
 const SEPARATOR_SLACK: i32 = 8;
@@ -95,82 +93,6 @@ impl ScreenRect {
             Self::new(left, top, right - left, bottom - top)
         }
     }
-}
-
-/// Bitmask of window edges being dragged during a floating-panel resize.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct ResizeEdges(u8);
-
-impl ResizeEdges {
-    pub const NONE: Self = Self(0);
-    pub const LEFT: Self = Self(1 << 0);
-    pub const RIGHT: Self = Self(1 << 1);
-    pub const TOP: Self = Self(1 << 2);
-    pub const BOTTOM: Self = Self(1 << 3);
-    pub const TOP_LEFT: Self = Self(Self::TOP.0 | Self::LEFT.0);
-    pub const TOP_RIGHT: Self = Self(Self::TOP.0 | Self::RIGHT.0);
-    pub const BOTTOM_LEFT: Self = Self(Self::BOTTOM.0 | Self::LEFT.0);
-    pub const BOTTOM_RIGHT: Self = Self(Self::BOTTOM.0 | Self::RIGHT.0);
-
-    pub const fn contains(self, other: Self) -> bool {
-        (self.0 & other.0) == other.0
-    }
-}
-
-impl BitOr for ResizeEdges {
-    type Output = Self;
-
-    fn bitor(self, rhs: Self) -> Self::Output {
-        Self(self.0 | rhs.0)
-    }
-}
-
-impl BitOrAssign for ResizeEdges {
-    fn bitor_assign(&mut self, rhs: Self) {
-        self.0 |= rhs.0;
-    }
-}
-
-impl BitAnd for ResizeEdges {
-    type Output = Self;
-
-    fn bitand(self, rhs: Self) -> Self::Output {
-        Self(self.0 & rhs.0)
-    }
-}
-
-/// Computes the resized rectangle for dragging `edges` of `from` by `(delta_x, delta_y)`,
-/// preserving the opposite edge when clamped at `(min_width, min_height)` (at least 1×1).
-pub fn resized_from(
-    from: ScreenRect,
-    edges: ResizeEdges,
-    delta_x: i32,
-    delta_y: i32,
-    min_width: i32,
-    min_height: i32,
-) -> ScreenRect {
-    let least_w = min_width.max(1);
-    let least_h = min_height.max(1);
-
-    let mut left = from.left();
-    let mut right = from.right_exclusive();
-    let mut top = from.top();
-    let mut bottom = from.bottom_exclusive();
-
-    if edges.contains(ResizeEdges::LEFT) {
-        left = (from.left() + delta_x).min(from.right_exclusive() - least_w);
-    }
-    if edges.contains(ResizeEdges::RIGHT) {
-        right = (from.right_exclusive() + delta_x).max(from.left() + least_w);
-    }
-    if edges.contains(ResizeEdges::TOP) {
-        top = (from.top() + delta_y).min(from.bottom_exclusive() - least_h);
-    }
-    if edges.contains(ResizeEdges::BOTTOM) {
-        bottom = (from.bottom_exclusive() + delta_y).max(from.top() + least_h);
-    }
-
-    ScreenRect::new(left, top, right - left, bottom - top)
 }
 
 fn whole_on(frame: ScreenRect, target: ScreenRect) -> ScreenRect {

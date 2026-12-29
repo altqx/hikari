@@ -14,20 +14,12 @@ pub struct FuriganaRun {
     pub end: usize,
     pub base: Vec<u16>,
     pub suggested: Vec<u16>,
-    pub typed: Option<Vec<u16>>,
-}
-
-impl FuriganaRun {
-    pub fn reading(&self) -> &[u16] {
-        self.typed.as_deref().unwrap_or(&self.suggested)
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct FuriganaSyllable {
     pub base: Vec<u16>,
     pub reading: Vec<u16>,
-    pub sequence_break: u16,
 }
 
 // MUST KILL: step cap, past which a split that exists still reports none
@@ -236,7 +228,6 @@ fn word_runs(surface: &[u16], reading: &[u16], at: usize, out: &mut Vec<Furigana
                     end: at + seg.end,
                     base: surface[seg.begin..seg.end].to_vec(),
                     suggested,
-                    typed: None,
                 });
             }
         }
@@ -266,7 +257,6 @@ fn word_runs(surface: &[u16], reading: &[u16], at: usize, out: &mut Vec<Furigana
         end: at + segs[last].end,
         base: surface[segs[first].begin..segs[last].end].to_vec(),
         suggested: rest.to_vec(),
-        typed: None,
     });
 }
 
@@ -304,11 +294,8 @@ pub fn split_reading(surface: &[u16], reading: &[u16]) -> Option<Vec<Vec<u16>>> 
     Some(out)
 }
 
-pub fn suggest_readings(text: &[u16], analyze: Option<ReadingAnalyzer<'_>>) -> Vec<FuriganaRun> {
+pub fn suggest_readings(text: &[u16], analyze: ReadingAnalyzer<'_>) -> Vec<FuriganaRun> {
     let mut out = Vec::new();
-    let Some(analyze) = analyze else {
-        return out;
-    };
     for (begin, end) in plain_pieces(text) {
         let piece = &text[begin..end];
         if !has_kanji(piece) {
@@ -328,23 +315,6 @@ pub fn suggest_readings(text: &[u16], analyze: Option<ReadingAnalyzer<'_>>) -> V
     out
 }
 
-pub fn keep_typed_readings(
-    mut fresh: Vec<FuriganaRun>,
-    previous: &[FuriganaRun],
-) -> Vec<FuriganaRun> {
-    let mut next = 0usize;
-    for run in &mut fresh {
-        for (j, prev) in previous.iter().enumerate().skip(next) {
-            if prev.base == run.base {
-                run.typed = prev.typed.clone();
-                next = j + 1;
-                break;
-            }
-        }
-    }
-    fresh
-}
-
 pub fn morae(kana: &[u16]) -> Vec<Vec<u16>> {
     let mut out: Vec<Vec<u16>> = Vec::new();
     for &c in kana {
@@ -359,29 +329,22 @@ pub fn morae(kana: &[u16]) -> Vec<Vec<u16>> {
     out
 }
 
-pub fn run_syllables(
-    base: &[u16],
-    pieces: &[Vec<u16>],
-    sequence_break: u16,
-) -> Vec<FuriganaSyllable> {
+pub fn run_syllables(base: &[u16], pieces: &[Vec<u16>]) -> Vec<FuriganaSyllable> {
     if pieces.is_empty() {
         return vec![FuriganaSyllable {
             base: base.to_vec(),
             reading: Vec::new(),
-            sequence_break: 0,
         }];
     }
     let mut out = Vec::with_capacity(pieces.len());
     out.push(FuriganaSyllable {
         base: base.to_vec(),
         reading: pieces[0].clone(),
-        sequence_break,
     });
     for piece in &pieces[1..] {
         out.push(FuriganaSyllable {
             base: vec![b'#' as u16],
             reading: piece.clone(),
-            sequence_break: 0,
         });
     }
     out
@@ -391,43 +354,10 @@ pub fn syllable_text(syllable: &FuriganaSyllable) -> Vec<u16> {
     if syllable.reading.is_empty() {
         return syllable.base.clone();
     }
-    let mut out = Vec::with_capacity(syllable.base.len() + 2 + syllable.reading.len());
+    let mut out = Vec::with_capacity(syllable.base.len() + 1 + syllable.reading.len());
     out.extend_from_slice(&syllable.base);
     out.push(b'|' as u16);
-    if syllable.sequence_break != 0 {
-        out.push(syllable.sequence_break);
-    }
     out.extend_from_slice(&syllable.reading);
-    out
-}
-
-pub fn parse_syllable(text: &[u16]) -> FuriganaSyllable {
-    let mut out = FuriganaSyllable::default();
-    let bar = text.iter().position(|&c| c == b'|' as u16 || c == 0xFF5C);
-    let base_slice = match bar {
-        Some(pos) => &text[..pos],
-        None => text,
-    };
-    out.base = if base_slice == [0xFF03] {
-        vec![b'#' as u16]
-    } else {
-        base_slice.to_vec()
-    };
-    let Some(bar_pos) = bar else {
-        return out;
-    };
-    let mut reading = &text[bar_pos + 1..];
-    if let Some(&c) = reading.first()
-        && (c == b'!' as u16 || c == 0xFF01 || c == b'<' as u16 || c == 0xFF1C)
-    {
-        out.sequence_break = if c == b'!' as u16 || c == 0xFF01 {
-            b'!' as u16
-        } else {
-            b'<' as u16
-        };
-        reading = &reading[1..];
-    }
-    out.reading = reading.to_vec();
     out
 }
 
@@ -473,7 +403,7 @@ mod tests {
         }
     }
 
-    fn run(begin: usize, base: &str, suggested: &str, typed: Option<&str>) -> FuriganaRun {
+    fn run(begin: usize, base: &str, suggested: &str) -> FuriganaRun {
         let b = u16s(base);
         let end = begin + b.len();
         FuriganaRun {
@@ -481,7 +411,6 @@ mod tests {
             end,
             base: b,
             suggested: u16s(suggested),
-            typed: typed.map(u16s),
         }
     }
 
@@ -566,43 +495,27 @@ mod tests {
             ("見", "ミ"),
         ]);
         let text = u16s("{\\k20}永遠{\\k10}に{\\k30}続く\\N夢を{\\k5}見");
-        let runs = suggest_readings(&text, Some(&analyze));
+        let runs = suggest_readings(&text, &analyze);
         assert_eq!(runs.len(), 4);
         assert_eq!(
             runs[0],
             run(
                 find_subslice(&text, &u16s("永遠"), 0).unwrap(),
                 "永遠",
-                "えいえん",
-                None
+                "えいえん"
             )
         );
         assert_eq!(
             runs[1],
-            run(
-                find_subslice(&text, &u16s("続"), 0).unwrap(),
-                "続",
-                "つづ",
-                None
-            )
+            run(find_subslice(&text, &u16s("続"), 0).unwrap(), "続", "つづ")
         );
         assert_eq!(
             runs[2],
-            run(
-                find_subslice(&text, &u16s("夢"), 0).unwrap(),
-                "夢",
-                "ゆめ",
-                None
-            )
+            run(find_subslice(&text, &u16s("夢"), 0).unwrap(), "夢", "ゆめ")
         );
         assert_eq!(
             runs[3],
-            run(
-                find_subslice(&text, &u16s("見"), 0).unwrap(),
-                "見",
-                "み",
-                None
-            )
+            run(find_subslice(&text, &u16s("見"), 0).unwrap(), "見", "み")
         );
         assert_eq!(&text[runs[1].begin..runs[1].end], u16s("続").as_slice());
     }
@@ -614,62 +527,14 @@ mod tests {
             pieces.borrow_mut().push(piece.to_vec());
             Vec::new()
         };
-        suggest_readings(&u16s("二\\N人\\h三\\n四{\\b1}五"), Some(&analyze));
+        suggest_readings(&u16s("二\\N人\\h三\\n四{\\b1}五"), &analyze);
         assert_eq!(
             *pieces.borrow(),
             vec![u16s("二"), u16s("人"), u16s("三"), u16s("四"), u16s("五")]
         );
         pieces.borrow_mut().clear();
-        suggest_readings(&u16s("かな\\N{漢"), Some(&analyze));
+        suggest_readings(&u16s("かな\\N{漢"), &analyze);
         assert_eq!(*pieces.borrow(), vec![u16s("{漢")]);
-    }
-
-    #[test]
-    fn no_analyser_no_runs() {
-        assert!(suggest_readings(&u16s("漢字"), None).is_empty());
-    }
-
-    #[test]
-    fn a_typed_reading_is_never_replaced() {
-        let analyze = dictionary(vec![
-            ("永遠", "エイエン"),
-            ("夢", "ユメ"),
-            ("運命", "ウンメイ"),
-        ]);
-        let mut runs = suggest_readings(&u16s("永遠の夢"), Some(&analyze));
-        assert_eq!(runs.len(), 2);
-        runs[0].typed = Some(u16s("とわ"));
-        assert_eq!(runs[0].reading(), u16s("とわ").as_slice());
-        assert_eq!(runs[1].reading(), u16s("ゆめ").as_slice());
-
-        let mut again = keep_typed_readings(
-            suggest_readings(&u16s("運命と永遠の夢"), Some(&analyze)),
-            &runs,
-        );
-        assert_eq!(again.len(), 3);
-        assert_eq!(again[0], run(0, "運命", "うんめい", None));
-        assert_eq!(again[1], run(3, "永遠", "えいえん", Some("とわ")));
-        assert_eq!(again[1].reading(), u16s("とわ").as_slice());
-        assert_eq!(again[2], run(6, "夢", "ゆめ", None));
-
-        again[2].typed = Some(Vec::new());
-        again = keep_typed_readings(
-            suggest_readings(&u16s("運命と永遠の夢"), Some(&analyze)),
-            &again,
-        );
-        assert!(again[2].reading().is_empty());
-
-        again = keep_typed_readings(suggest_readings(&u16s("運命の夢"), Some(&analyze)), &again);
-        assert_eq!(again.len(), 2);
-        assert_eq!(again[1], run(3, "夢", "ゆめ", Some("")));
-
-        again = keep_typed_readings(
-            suggest_readings(&u16s("運命の夢と永遠"), Some(&analyze)),
-            &again,
-        );
-        assert_eq!(again.len(), 3);
-        assert_eq!(again[1], run(3, "夢", "ゆめ", Some("")));
-        assert_eq!(again[2], run(5, "永遠", "えいえん", None));
     }
 
     #[test]

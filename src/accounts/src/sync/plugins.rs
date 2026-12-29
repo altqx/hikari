@@ -2,9 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use hikari_plugin_protocol::is_plugin_id;
 use hikari_plugin_runtime::sync_bridge::{
-    MAX_PLUGINS_PAYLOAD_BYTES, PluginSyncBridge, SyncedPluginEntry, is_valid_synced_plugin_id,
-    validate_synced_plugin_entry,
+    MAX_PLUGINS_PAYLOAD_BYTES, PluginSyncBridge, SyncedPluginEntry, validate_synced_plugin_entry,
 };
 use serde_json::Value;
 
@@ -18,7 +18,6 @@ pub const DEFAULT_PLUGIN_API_VERSION: i64 = 1;
 pub struct PluginsSyncKind {
     user_root: PathBuf,
     bridge: Arc<PluginSyncBridge>,
-    api_version: i64,
     app_version: String,
 }
 
@@ -27,23 +26,13 @@ impl PluginsSyncKind {
         Self {
             user_root,
             bridge,
-            api_version: DEFAULT_PLUGIN_API_VERSION,
             app_version: env!("CARGO_PKG_VERSION").to_owned(),
         }
-    }
-
-    pub fn with_api_version(mut self, api_version: i64) -> Self {
-        self.api_version = api_version;
-        self
     }
 
     pub fn with_app_version(mut self, app_version: impl Into<String>) -> Self {
         self.app_version = app_version.into();
         self
-    }
-
-    pub fn bridge(&self) -> &Arc<PluginSyncBridge> {
-        &self.bridge
     }
 }
 
@@ -54,7 +43,7 @@ impl SyncKind for PluginsSyncKind {
 
     fn read_local(&self) -> Result<BTreeMap<String, Value>, AccountError> {
         self.bridge
-            .read_local_entries(&self.user_root, self.api_version)
+            .read_local_entries(&self.user_root, DEFAULT_PLUGIN_API_VERSION)
             .map_err(AccountError::LocalStorage)
     }
 
@@ -63,7 +52,7 @@ impl SyncKind for PluginsSyncKind {
         let mut approx_bytes = 64usize;
 
         for (key, entry) in &payload.entries {
-            if !is_valid_synced_plugin_id(key) {
+            if !is_plugin_id(key) {
                 continue;
             }
             if entry.deleted {
@@ -122,7 +111,7 @@ impl SyncKind for PluginsSyncKind {
         self.bridge
             .apply_synced_entries(
                 &self.user_root,
-                self.api_version,
+                DEFAULT_PLUGIN_API_VERSION,
                 &self.app_version,
                 &active,
                 &tombstones,

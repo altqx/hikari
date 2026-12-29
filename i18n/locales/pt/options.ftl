@@ -423,8 +423,6 @@ options-open-video-from-the-context = Abrir vídeo pelo menu de contexto em tela
 
 options-open-video-at-the-active = Abrir vídeo no tempo da linha ativa
 
-options-player = Reprodutor
-
 options-subtitles-on-video = Legendas no vídeo
 
 options-preview-subtitles-at = Pré-visualizar legendas em
@@ -446,8 +444,6 @@ options-decoding = Decodificação
 options-decode-video-with-the-graphics-card = Decodificar vídeo com a placa de vídeo
 
 options-plays-large-videos-more-smoothly-turn = Melhora a reprodução de vídeos grandes. Desative se a imagem ficar incorreta ou em branco. Vale na próxima vez que um vídeo for aberto.
-
-options-applies-when-the-video-opens = Vale na próxima vez que o vídeo for aberto.
 
 options-preferred-audio = Áudio preferido
 
@@ -875,8 +871,6 @@ options-hikarisub-makes-each-request-over = O HikariSub envia solicitações por
 
 options-shortcuts-hotkeys-txt = Atalhos (Hotkeys.txt)
 
-options-all-files = Todos os arquivos (*)
-
 options-import-legacy-shortcuts-a251f077 = Importar atalhos da versão anterior
 
 options-vector-clip-smoothing = Suavização do recorte vetorial
@@ -952,13 +946,6 @@ options-blue = Azul
 options-purple = Roxo
 
 options-pink = Rosa
-
-options-themes = Temas
-
-options-a-built-in-theme-could = Não foi possível ler o tema integrado, então "Escuro" será usado no lugar.
-
-# A plugin's spelling dictionary: %1 is its title, %2 the plugin's name.
-options-text-a99d9f30 = { $arg1 } ({ $arg2 })
 
 options-put-dic-and-aff-files = Coloque arquivos .dic e .aff na pasta "Dictionary"
 
@@ -1373,8 +1360,6 @@ options-not-offered-hikarisub-can-t = Indisponível: o HikariSub não consegue a
 options-on-windows-this-agent-runs = No Windows, este agente executa com permissões reduzidas. Ele ainda pode ler seus arquivos e senhas salvas de outros aplicativos, mas não as chaves do HikariSub.
 
 options-is-older-than-the-oldest-031309b8 = { $arg1 } é mais antigo que a versão mínima compatível com o HikariSub ({ $arg2 }). Execute isto no terminal:
-
-options-command = Comando
 
 options-arguments = Argumentos
 
@@ -1791,8 +1776,6 @@ options-a-project-can-t-set-0a50e93a = Um projeto não pode definir "{ $arg1 }".
 options-project-toml-can-t-be = Não é possível gravar project.toml.
 
 options-keep-the-layout-when-splitting = Manter o layout ao dividir por sílabas de karaokê
-
-options-fit-video-panel-to-video = Ajustar painel de vídeo ao vídeo
 
 options-resize-the-video-panel-to-match = Redimensiona o painel de vídeo para coincidir com a proporção do vídeo.
 

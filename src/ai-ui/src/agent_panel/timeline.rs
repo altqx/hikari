@@ -4,11 +4,10 @@ use std::rc::Rc;
 use std::time::{Duration, UNIX_EPOCH};
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Div, ElementId, Entity,
-    FocusHandle, FontWeight, ListAlignment, ListOffset, ListState, Render, Rgba, SharedString,
-    Stateful, Subscription, WeakEntity, Window, accesskit, canvas, div, prelude::*, px, relative,
+    AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, FocusHandle, FontWeight,
+    ListAlignment, ListOffset, ListState, Render, Rgba, SharedString, Stateful, WeakEntity, Window,
+    accesskit, canvas, div, prelude::*, px, relative,
 };
-use gpui_component::input::{InputEvent, InputState};
 use hikari_ai::agent_controller::{AgentController, OpenThreadView};
 use hikari_api::{ClipMetadata, ClipStore};
 use hikari_i18n::FluentArgs;
@@ -32,9 +31,7 @@ use super::component::ComponentDownload;
 use super::diff_card::ChangeCardState;
 use super::items::TAG_SOURCES;
 use super::popups::PopupAnchors;
-use super::visual_review::{
-    VisualCompareState, VisualReviewCache, parse_burned_clip_item, parse_visual_compare_item,
-};
+use super::visual_review::parse_burned_clip_item;
 use super::{AgentPanelView, TimelineAction, TimelineActionCb};
 use crate::direction::{flow_row, padded};
 use crate::{tr_cx, tr_fmt_cx};
@@ -56,10 +53,7 @@ pub fn is_groupable_read_tool(item: &Value) -> bool {
     if str_of(item, "kind") != "tool" || str_of(item, "status") == "failed" {
         return false;
     }
-    if parse_batch_edit_item(item).is_some()
-        || parse_burned_clip_item(item).is_some()
-        || parse_visual_compare_item(item).is_some()
-    {
+    if parse_batch_edit_item(item).is_some() || parse_burned_clip_item(item).is_some() {
         return false;
     }
     if let Some(read) = item.get("read").and_then(Value::as_bool) {
@@ -121,11 +115,6 @@ pub fn build_timeline_rows(
                 | "estimate"
                 | "install"
                 | "compaction"
-                | "visual"
-                | "visual_qa"
-                | "artifact"
-                | "clip"
-                | "batch_edit"
         ) {
             continue;
         }
@@ -256,23 +245,16 @@ pub struct TimelineView {
     timeline_thread: String,
     tail_index: Option<usize>,
     pub(super) expanded: BTreeSet<(usize, u32)>,
-    pub(super) expanded_details: BTreeSet<u64>,
     pub(super) copied_code_block: Option<(usize, usize)>,
-    pub(super) replying: Option<u64>,
-    pub(super) reply: Entity<InputState>,
     has_restore_checkpoint: bool,
     pub(super) timeline_action_cb: Option<TimelineActionCb>,
     pub(super) clip_store: Option<ClipStore>,
     pub(super) clip_meta_cache: HashMap<String, Option<ClipMetadata>>,
-    pub(super) visual_cache: VisualReviewCache,
-    pub(super) visual_compare_states: HashMap<usize, VisualCompareState>,
     pub(super) change_card_states: HashMap<usize, ChangeCardState>,
     pub(super) batch_undone: BTreeSet<usize>,
     pub(super) answer: answer::AnswerState,
     pub(super) download: ComponentDownload,
     render_count: Cell<usize>,
-    _reply_sub: Subscription,
-    _release_sub: Subscription,
 }
 
 impl TimelineView {
@@ -282,21 +264,7 @@ impl TimelineView {
         controller: AgentController,
         anchors: Rc<PopupAnchors>,
         timeline_action_cb: Option<TimelineActionCb>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
     ) -> Self {
-        let reply = cx.new(|cx| InputState::new(window, cx));
-        let _reply_sub =
-            cx.subscribe_in(&reply, window, |this, _, event: &InputEvent, window, cx| {
-                if matches!(event, InputEvent::PressEnter { .. })
-                    && let Some(ask) = this.replying
-                {
-                    this.send_reply(ask, this.reply_answer_for(ask), window, cx);
-                }
-            });
-        let _release_sub = cx.on_release(|this: &mut Self, cx| {
-            this.clear_visual_cache(None, cx);
-        });
         let download = ComponentDownload::new(controller.features());
         let tail_index = controller.streaming_tail().map(|t| t.item_index);
         Self {
@@ -312,23 +280,16 @@ impl TimelineView {
             timeline_thread: String::new(),
             tail_index,
             expanded: BTreeSet::new(),
-            expanded_details: BTreeSet::new(),
             copied_code_block: None,
-            replying: None,
-            reply,
             has_restore_checkpoint: false,
             timeline_action_cb,
             clip_store: None,
             clip_meta_cache: HashMap::new(),
-            visual_cache: VisualReviewCache::new(),
-            visual_compare_states: HashMap::new(),
             change_card_states: HashMap::new(),
             batch_undone: BTreeSet::new(),
             answer: answer::AnswerState::default(),
             download,
             render_count: Cell::new(0),
-            _reply_sub,
-            _release_sub,
         }
     }
 
@@ -386,27 +347,6 @@ impl TimelineView {
         self.clip_store = Some(store);
     }
 
-    pub(super) fn set_reply_placeholder(
-        &self,
-        text: SharedString,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.reply
-            .update(cx, |field, cx| field.set_placeholder(text, window, cx));
-    }
-
-    pub(super) fn toggle_details(&mut self, ask_id: u64, cx: &mut Context<Self>) {
-        if !self.expanded_details.remove(&ask_id) {
-            self.expanded_details.insert(ask_id);
-        }
-        cx.notify();
-    }
-
-    pub(super) fn details_expanded(&self, ask_id: u64) -> bool {
-        self.expanded_details.contains(&ask_id)
-    }
-
     pub(super) fn blur_answer(&mut self) {
         self.answer.blur();
     }
@@ -420,34 +360,8 @@ impl TimelineView {
         }
     }
 
-    pub(super) fn cancel_reply(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.replying.take().is_some() {
-            cx.notify();
-            true
-        } else {
-            false
-        }
-    }
-
     pub(super) fn follow_download(&mut self) {
         self.download.follow(self.controller.features());
-    }
-
-    pub(super) fn send_reply(
-        &mut self,
-        ask: u64,
-        answer: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let text = self.reply.read(cx).value();
-        self.controller.answer(ask, answer, &text);
-        self.replying = None;
-        cx.notify();
-        let panel = self.panel.clone();
-        window.defer(cx, move |window, cx| {
-            let _ = panel.update(cx, |panel, cx| panel.focus_panel(window, cx));
-        });
     }
 
     pub(super) fn open_settings(&self, setting: &str, window: &mut Window, cx: &mut App) {
@@ -457,13 +371,6 @@ impl TimelineView {
             Some(window),
             cx,
         );
-    }
-
-    pub(super) fn focus_composer(&self, window: &mut Window, cx: &mut App) {
-        let panel = self.panel.clone();
-        window.defer(cx, move |window, cx| {
-            let _ = panel.update(cx, |panel, cx| panel.focus_composer(window, cx));
-        });
     }
 
     fn edit_queued_message(&self, message_id: u64, window: &mut Window, cx: &mut App) {
@@ -544,10 +451,9 @@ impl TimelineView {
             self.expanded.clear();
             self.answer.clear();
             self.copied_code_block = None;
-            self.replying = None;
             self.change_card_states.clear();
             self.batch_undone.clear();
-            self.clear_visual_cache(Some(window), cx);
+            self.clip_meta_cache.clear();
             self.shown_rows.clear();
             self.timeline_list.reset(0);
         }
@@ -644,33 +550,8 @@ impl TimelineView {
                             self.render_batch_edit_card(index, &batch, &item, window, cx)
                         } else if let Some(clip) = parse_burned_clip_item(&item) {
                             self.render_burned_clip_card(index, &clip, window, cx)
-                        } else if let Some(visual) = parse_visual_compare_item(&item) {
-                            self.render_visual_compare_card(index, &visual, window, cx)
                         } else {
                             self.render_tool_item(index, &item, window, cx)
-                        }
-                    }
-                    "visual" | "visual_qa" | "artifact" => {
-                        if let Some(visual) = parse_visual_compare_item(&item) {
-                            self.render_visual_compare_card(index, &visual, window, cx)
-                        } else if let Some(clip) = parse_burned_clip_item(&item) {
-                            self.render_burned_clip_card(index, &clip, window, cx)
-                        } else {
-                            div().into_any_element()
-                        }
-                    }
-                    "clip" => {
-                        if let Some(clip) = parse_burned_clip_item(&item) {
-                            self.render_burned_clip_card(index, &clip, window, cx)
-                        } else {
-                            div().into_any_element()
-                        }
-                    }
-                    "batch_edit" => {
-                        if let Some(batch) = parse_batch_edit_item(&item) {
-                            self.render_batch_edit_card(index, &batch, &item, window, cx)
-                        } else {
-                            div().into_any_element()
                         }
                     }
                     "plan" => self.render_plan_item(index, &item, window, cx),

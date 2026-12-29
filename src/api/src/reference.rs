@@ -6,7 +6,6 @@ pub const FROZEN_REFERENCE_JSON: &str = include_str!("../data/reference-v1.json"
 const LUA_HEAD: &str = include_str!("../data/lua_head.txt");
 const LUA_GLOBAL: &str = include_str!("../data/lua_global.txt");
 const TS_HEAD: &str = include_str!("../data/ts_head.txt");
-const TS_PROTOCOL: &str = include_str!("../data/ts_protocol.txt");
 
 const TYPE_KEYWORDS: &[&str] = &[
     "type",
@@ -35,10 +34,7 @@ const LIMIT_KEYWORDS: &[&str] = &[
 pub fn api_reference() -> OrderedJson {
     let mut reference = OrderedJson::parse(FROZEN_REFERENCE_JSON)
         .expect("embedded reference-v1.json must be valid JSON");
-    let live_nodes = crate::nodes::node_catalogue()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .to_ordered_json();
+    let live_nodes = crate::nodes::nodes_to_ordered_json();
     if let OrderedJson::Object(ref mut members) = reference {
         if let Some((_, value)) = members.iter_mut().find(|(k, _)| k == "nodes") {
             *value = live_nodes;
@@ -270,8 +266,7 @@ export interface Operations {\n",
         ));
     }
     out.push_str(&events);
-    out.push_str("}\n\n");
-    out.push_str(&normalize_lf(TS_PROTOCOL));
+    out.push_str("}\n");
     out
 }
 

@@ -185,7 +185,6 @@ fn wrong_text(kind: &HssDiagnosticKind) -> &str {
     }
 }
 
-/// The row of the block at `pos` whose field names `target`.
 fn row_that_names(
     source: &[u8],
     pos: HssPosition,

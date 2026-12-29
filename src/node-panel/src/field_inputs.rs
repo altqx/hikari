@@ -38,7 +38,6 @@ pub(crate) fn bind_value_field_keys(cx: &mut App) {
     ]);
 }
 
-/// The family and size qt-final's Node effects panels give a value.
 pub(crate) fn value_font(mono: bool, cx: &App) -> (SharedString, f32) {
     let ui = UiFont::current(cx);
     let size = f32::from(ui.role_size(TypeRole::SMALL));
@@ -85,7 +84,6 @@ pub(crate) fn with_field_keys<V: 'static>(
         .child(field)
 }
 
-/// A number that can be dragged, stepped or typed, as qt-final's `ScrubField` holds it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Scrub {
     pub value: f64,
@@ -140,7 +138,6 @@ enum FieldState {
     Code(Entity<TextareaState>),
 }
 
-/// A text field on screen, and the text it last took over from its view.
 struct FieldInput {
     state: FieldState,
     shown: Option<String>,
@@ -192,7 +189,6 @@ impl FieldInput {
         }
     }
 
-    /// Takes over the view's text when that has changed, as a QML binding does.
     fn follow(
         &mut self,
         shown: String,
@@ -215,7 +211,6 @@ impl FieldInput {
     }
 }
 
-/// What a field shows while nobody types in it.
 #[derive(Default)]
 pub(crate) struct FieldText {
     pub text: String,
@@ -241,7 +236,6 @@ pub(crate) fn focus_after_frame(
 
 type FieldEvent<V, K> = fn(&mut V, &K, &InputEvent, &mut Window, &mut Context<V>);
 
-/// The text fields a view shows, by what each one edits.
 pub(crate) struct FieldInputs<K>(HashMap<K, FieldInput>);
 
 impl<K> Default for FieldInputs<K> {

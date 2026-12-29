@@ -379,7 +379,6 @@ struct Place {
 enum FindContinuation {
     Finish,
     ReplaceInitial,
-    ReplaceAfterMissing,
     ReplaceFound,
 }
 
@@ -1499,7 +1498,7 @@ impl FindReplace {
                 done,
             } => {
                 if cancelled {
-                    self.finish_find(host, false, done);
+                    self.finish_find(host, done);
                 } else {
                     self.seek_lines(host, document, with_window, done);
                 }
@@ -1508,8 +1507,8 @@ impl FindReplace {
                 if cancelled {
                     host.finished();
                 } else {
-                    let found = self.seek_back(host, document);
-                    self.end_find(host, true, found, FindContinuation::Finish);
+                    self.seek_back(host, document);
+                    self.end_find(host, true, FindContinuation::Finish);
                 }
             }
             StylesContinuation::FindAllInCurrent { document } => {
@@ -1654,21 +1653,21 @@ impl FindReplace {
     ) {
         self.was_reset_to_start = false;
         if with_window && self.window.scope == FindScope::Folder {
-            self.finish_find(host, false, done);
+            self.finish_find(host, done);
             return;
         }
         let Some(doc_id) = host.current_id() else {
-            self.finish_find(host, false, done);
+            self.finish_find(host, done);
             return;
         };
         if host.session(doc_id).is_none() {
-            self.finish_find(host, false, done);
+            self.finish_find(host, done);
             return;
         }
         if with_window {
             let w = self.window.clone();
             if self.update_values(host, &w) {
-                self.finish_find(host, false, done);
+                self.finish_find(host, done);
                 return;
             }
         }
@@ -1693,7 +1692,7 @@ impl FindReplace {
         done: FindContinuation,
     ) {
         let Some(session) = host.session(document) else {
-            self.finish_find(host, false, done);
+            self.finish_find(host, done);
             return;
         };
         if self.fromstart {
@@ -1904,11 +1903,11 @@ impl FindReplace {
         done: FindContinuation,
     ) {
         if host.current_id() != Some(document) {
-            self.finish_find(host, false, done);
+            self.finish_find(host, done);
             return;
         }
         let Some(session) = host.session(document) else {
-            self.finish_find(host, false, done);
+            self.finish_find(host, done);
             return;
         };
         let tl = translation_mode(session);
@@ -1930,7 +1929,7 @@ impl FindReplace {
                 && (!self.only_option || self.keep_finding(&txt, span.position))
             {
                 self.select_match(host, document, row, txt, span);
-                self.end_find(host, with_window, true, done);
+                self.end_find(host, with_window, done);
                 return;
             }
             self.text_position = 0;
@@ -1944,7 +1943,7 @@ impl FindReplace {
             return;
         }
         self.not_found(host);
-        self.end_find(host, with_window, false, done);
+        self.end_find(host, with_window, done);
     }
 
     fn not_found(&self, host: &mut dyn FindReplaceHost) {
@@ -1997,21 +1996,21 @@ impl FindReplace {
             host.finished();
             return;
         }
-        let found = self.seek_back(host, id);
-        self.end_find(host, false, found, FindContinuation::Finish);
+        self.seek_back(host, id);
+        self.end_find(host, false, FindContinuation::Finish);
     }
 
-    fn seek_back(&mut self, host: &mut dyn FindReplaceHost, document: DocumentId) -> bool {
+    fn seek_back(&mut self, host: &mut dyn FindReplaceHost, document: DocumentId) {
         if host.session(document).is_none() {
-            return false;
+            return;
         }
         let all = self.places(host, document);
         if all.is_empty() {
             self.not_found(host);
-            return false;
+            return;
         }
         let Some(session) = host.session(document) else {
-            return false;
+            return;
         };
         let here = self.current_place(document, session);
         let anchor = here.unwrap_or(Place {
@@ -2033,11 +2032,10 @@ impl FindReplace {
         let tl = translation_mode(session);
         let text = match session.document().lines().nth(chosen.row) {
             Some(line) => self.element(line, tl),
-            None => return false,
+            None => return,
         };
         self.oldfind = self.find_string.clone();
         self.select_match(host, document, chosen.row, text, chosen.span);
-        true
     }
 
     /// Counts matches that `find` walks in the editing target without questions or log lines.
@@ -2100,7 +2098,6 @@ impl FindReplace {
         &mut self,
         host: &mut dyn FindReplaceHost,
         with_window: bool,
-        found: bool,
         done: FindContinuation,
     ) {
         if self.fromstart {
@@ -2110,21 +2107,14 @@ impl FindReplace {
             }
             self.fromstart = false;
         }
-        self.finish_find(host, found, done);
+        self.finish_find(host, done);
     }
 
-    fn finish_find(
-        &mut self,
-        host: &mut dyn FindReplaceHost,
-        _found: bool,
-        done: FindContinuation,
-    ) {
+    fn finish_find(&mut self, host: &mut dyn FindReplaceHost, done: FindContinuation) {
         match done {
             FindContinuation::Finish => host.finished(),
             FindContinuation::ReplaceInitial => self.replace_second(host, true),
-            FindContinuation::ReplaceAfterMissing | FindContinuation::ReplaceFound => {
-                self.replace_found(host);
-            }
+            FindContinuation::ReplaceFound => self.replace_found(host),
         }
     }
 
@@ -2927,7 +2917,7 @@ impl FindReplace {
             return;
         }
         if !self.match_still_there(host) && !searched {
-            self.run_find(host, true, FindContinuation::ReplaceAfterMissing);
+            self.run_find(host, true, FindContinuation::ReplaceFound);
             return;
         }
         self.replace_found(host);
@@ -3175,7 +3165,6 @@ impl FindReplace {
                     ..FindQuestion::default()
                 },
             );
-            self.add_recent(host, &window);
         } else if find {
             self.show_results();
         }
@@ -3853,165 +3842,6 @@ impl NativeEdit {
     }
 }
 
-/// Converts a UTF-16 code-unit offset inside `s` to its UTF-8 byte offset.
-pub fn utf16_to_utf8_offset(s: &str, utf16_offset: usize) -> usize {
-    utf16_units_to_utf8(s, utf16_offset)
-}
-
-const MAX_FIND_IN_SUBS_RECENT: usize = 20;
-
-/// Recent filter patterns and search folders stored in `findInSubs.{recentFilters,recentPaths}`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct FindInSubsHistory {
-    pub filters: Vec<Vec<u8>>,
-    pub paths: Vec<Vec<u8>>,
-}
-
-fn strings_to_recent_bytes(values: Vec<String>) -> Vec<Vec<u8>> {
-    values
-        .into_iter()
-        .filter(|s| !s.is_empty())
-        .take(MAX_FIND_IN_SUBS_RECENT)
-        .map(String::into_bytes)
-        .collect()
-}
-
-fn recent_bytes_to_strings(values: &[Vec<u8>]) -> Vec<String> {
-    values
-        .iter()
-        .filter(|b| !b.is_empty())
-        .take(MAX_FIND_IN_SUBS_RECENT)
-        .map(|b| String::from_utf8_lossy(b).into_owned())
-        .collect()
-}
-
-/// Reads `findInSubs.{recentFilters,recentPaths}` fresh from `settings`.
-pub fn load_find_in_subs_history<S: hikari_settings::SettingsStorage>(
-    settings: &hikari_settings::Settings<S>,
-) -> FindInSubsHistory {
-    FindInSubsHistory {
-        filters: strings_to_recent_bytes(
-            settings.list(hikari_settings::ids::FIND_IN_SUBS_RECENT_FILTERS),
-        ),
-        paths: strings_to_recent_bytes(
-            settings.list(hikari_settings::ids::FIND_IN_SUBS_RECENT_PATHS),
-        ),
-    }
-}
-
-/// Reads `findInSubs.{recentFilters,recentPaths}` fresh from `hub` for `window`.
-pub fn load_find_in_subs_history_for_window(
-    hub: &hikari_settings::Hub,
-    window: hikari_settings::WindowId,
-) -> FindInSubsHistory {
-    FindInSubsHistory {
-        filters: strings_to_recent_bytes(
-            hub.list(hikari_settings::ids::FIND_IN_SUBS_RECENT_FILTERS, window),
-        ),
-        paths: strings_to_recent_bytes(
-            hub.list(hikari_settings::ids::FIND_IN_SUBS_RECENT_PATHS, window),
-        ),
-    }
-}
-
-/// Persists `recent.filters` and `recent.paths` into `findInSubs.{recentFilters,recentPaths}`.
-pub fn save_find_in_subs_recent<S: hikari_settings::SettingsStorage>(
-    settings: &mut hikari_settings::Settings<S>,
-    recent: &FindRecent,
-) -> Result<(), hikari_settings::SetError> {
-    settings.set(
-        hikari_settings::ids::FIND_IN_SUBS_RECENT_FILTERS,
-        recent_bytes_to_strings(&recent.filters),
-    )?;
-    settings.set(
-        hikari_settings::ids::FIND_IN_SUBS_RECENT_PATHS,
-        recent_bytes_to_strings(&recent.paths),
-    )
-}
-
-/// Persists `recent.filters` and `recent.paths` into `hub`.
-pub fn save_find_in_subs_recent_for_hub(
-    hub: &mut hikari_settings::Hub,
-    recent: &FindRecent,
-) -> Result<(), hikari_settings::SetError> {
-    hub.set(
-        hikari_settings::ids::FIND_IN_SUBS_RECENT_FILTERS,
-        recent_bytes_to_strings(&recent.filters),
-    )?;
-    hub.set(
-        hikari_settings::ids::FIND_IN_SUBS_RECENT_PATHS,
-        recent_bytes_to_strings(&recent.paths),
-    )
-}
-
-/// Prepends `filter` and `folder` (deduped, capped at 20) into `findInSubs.{recentFilters,recentPaths}`.
-pub fn record_find_in_subs_history<S: hikari_settings::SettingsStorage>(
-    settings: &mut hikari_settings::Settings<S>,
-    filter: &[u8],
-    folder: &[u8],
-) -> Result<FindInSubsHistory, hikari_settings::SetError> {
-    let mut history = load_find_in_subs_history(settings);
-    history.filters = add_recent_selection(history.filters, filter);
-    history.paths = add_recent_selection(history.paths, folder);
-    settings.set(
-        hikari_settings::ids::FIND_IN_SUBS_RECENT_FILTERS,
-        recent_bytes_to_strings(&history.filters),
-    )?;
-    settings.set(
-        hikari_settings::ids::FIND_IN_SUBS_RECENT_PATHS,
-        recent_bytes_to_strings(&history.paths),
-    )?;
-    Ok(history)
-}
-
-#[cfg(test)]
-mod history_tests {
-    use hikari_settings::{Defaults, Hub, MemoryStorage, Settings, WindowId};
-
-    use super::{
-        FindRecent, load_find_in_subs_history, load_find_in_subs_history_for_window,
-        record_find_in_subs_history, save_find_in_subs_recent_for_hub,
-    };
-
-    #[test]
-    fn find_in_subs_history_dedups_caps_and_roundtrips_through_settings_and_hub() {
-        let mut settings = Settings::with_defaults(MemoryStorage::default(), Defaults::default());
-        assert!(load_find_in_subs_history(&settings).filters.is_empty());
-        assert!(load_find_in_subs_history(&settings).paths.is_empty());
-
-        for i in 0..25 {
-            let filter = format!("*.f{i}");
-            let folder = format!("/subs/ep{i}");
-            record_find_in_subs_history(&mut settings, filter.as_bytes(), folder.as_bytes())
-                .unwrap();
-        }
-        let capped = load_find_in_subs_history(&settings);
-        assert_eq!(capped.filters.len(), 20);
-        assert_eq!(capped.paths.len(), 20);
-        assert_eq!(capped.filters[0], b"*.f24");
-        assert_eq!(capped.paths[0], b"/subs/ep24");
-
-        // Re-recording an existing entry promotes it to front without duplicating.
-        let promoted = record_find_in_subs_history(&mut settings, b"*.f10", b"/subs/ep10").unwrap();
-        assert_eq!(promoted.filters.len(), 20);
-        assert_eq!(promoted.filters[0], b"*.f10");
-        assert_eq!(promoted.paths[0], b"/subs/ep10");
-
-        let mut hub = Hub::new(Defaults::default());
-        let window = WindowId(1);
-        hub.open_window(window, None, false);
-        let recent = FindRecent {
-            filters: vec![b"*.ass".to_vec(), b"*.srt".to_vec()],
-            paths: vec![b"/shows/s01".to_vec()],
-            ..FindRecent::default()
-        };
-        save_find_in_subs_recent_for_hub(&mut hub, &recent).unwrap();
-        let loaded = load_find_in_subs_history_for_window(&hub, window);
-        assert_eq!(loaded.filters, vec![b"*.ass".to_vec(), b"*.srt".to_vec()]);
-        assert_eq!(loaded.paths, vec![b"/shows/s01".to_vec()]);
-    }
-}
-
 #[cfg(test)]
 mod fast_path_tests {
     use std::sync::Arc;
@@ -4058,20 +3888,6 @@ mod fast_path_tests {
                 range: (m.start() + start)..(m.end() + start),
                 groups: vec![Some((m.start() + start)..(m.end() + start))],
             }))
-        }
-
-        fn find_all(&self, text: &str, out: &mut Vec<RegexMatch>) -> Result<(), RegexMatchError> {
-            for m in self.0.find_iter(text) {
-                out.push(RegexMatch {
-                    range: m.start()..m.end(),
-                    groups: vec![Some(m.start()..m.end())],
-                });
-            }
-            Ok(())
-        }
-
-        fn replace_all(&self, text: &str, replacement: &str) -> Result<String, RegexMatchError> {
-            Ok(self.0.replace_all(text, replacement).into_owned())
         }
     }
 

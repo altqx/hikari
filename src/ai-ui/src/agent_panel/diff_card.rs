@@ -608,10 +608,6 @@ impl TimelineView {
         }
         undone
     }
-
-    pub fn inline_change_state(&self, index: usize) -> Option<ChangeCardState> {
-        self.change_card_states.get(&index).copied()
-    }
 }
 
 #[cfg(test)]

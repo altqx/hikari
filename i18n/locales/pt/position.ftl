@@ -46,8 +46,6 @@ position-horizontally = Horizontalmente
 
 position-vertically = Verticalmente
 
-position-active-line = Linha ativa
-
 position-video-frame = Quadro de vídeo
 
 position-phantom = Fantasma

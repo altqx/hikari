@@ -10,10 +10,6 @@ agent-markdown-md = Markdown (*.md)
 
 agent-the-thread-couldn-t-be = そこへスレッドを保存できませんでした。
 
-agent-agent-panel = エージェントパネル
-
-agent-new-agent-thread = 新しいエージェントスレッド
-
 agent-manual = 手動
 
 agent-full-access = フルアクセス
@@ -220,8 +216,6 @@ agent-install-with-full-trust-title = 完全な信頼でインストールしま
 
 agent-install-this-plugin = このプラグインをインストールしますか？
 
-agent-text-87606f5d = { $arg1 } { $arg2 } · { $arg3 }
-
 agent-full-trust-it-may-show = 完全な信頼：HikariSub 内に独自の Web パネルを表示できます。
 
 agent-restricted-it-runs-in-the = 制限付き：サンドボックス内で実行されます。
@@ -351,8 +345,6 @@ agent-more = 他 +{ $count } 件
 agent-more-attached-file-s = 他 { $count } 個の添付ファイル
 
 agent-ask-or-type-to-attach = 質問を入力（@ でファイル添付、/ でコマンド）
-
-agent-attach-a-file = ファイルを添付
 
 agent-delete-thread-039099ac = スレッドを削除…
 
@@ -490,10 +482,6 @@ agent-continue = 続行。
 agent-retry-the-turn = ターンを再試行
 
 agent-show-the-log = ログを表示
-
-agent-claude-code = Claude Code
-
-agent-codex = Codex
 
 agent-it-took-longer-than-30 = 30 秒でタイムアウトしました。
 
@@ -841,22 +829,6 @@ agent-diff-keep = 採用
 
 agent-diff-undo = 元に戻す
 
-agent-visual-review-title = フレーム比較
-
-agent-visual-before = 変更前
-
-agent-visual-after = 変更後
-
-agent-visual-split = 分割
-
-agent-visual-split-percent = { $percent }%
-
-agent-visual-split-less = 狭く
-
-agent-visual-split-more = 広く
-
-agent-visual-frame-unavailable = フレームプレビューを利用できません
-
 agent-clip-preview-title = 焼き込みプレビュークリップ
 
 agent-clip-open = プレビューを開く
@@ -870,8 +842,6 @@ agent-batch-edit-title = 一括コード編集
 agent-batch-mode-script = スクリプト
 
 agent-batch-mode-hss = HSS パッチ
-
-agent-batch-mode-apply = 一括編集
 
 agent-batch-dry-run = ドライラン
 
@@ -1146,8 +1116,6 @@ agent-workflows-new = 新規ワークフロー
 agent-workflows-slash-run = ワークフローテンプレートを実行
 
 agent-workflows-slash-manage = ワークフローテンプレートを管理
-
-agent-workflows-empty-custom = 保存されたカスタムワークフローテンプレートはまだありません。
 
 agent-workflows-scope-builtin = 内蔵
 

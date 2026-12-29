@@ -49,11 +49,7 @@ audio-stop-playback = 停止播放
 
 audio-play-to-the-end = 播放至结尾
 
-audio-in = 前延
-
 audio-add-lead-in-to-the = 为当前行添加前置延展
-
-audio-out = 后延
 
 audio-add-lead-out-to-the = 为当前行添加后置延展
 
@@ -93,8 +89,6 @@ audio-options-for-applying-changes = 应用更改选项
 audio-apply-changes-automatically = 自动应用更改
 
 audio-go-to-the-next-line = 应用后跳转到下一行
-
-audio-line-e74a3be3 = 字幕行
 
 audio-line-timing = 行时间轴
 

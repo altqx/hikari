@@ -9,15 +9,15 @@ use crate::bridge::{
 use crate::ledger::LoadedPanelsLedger;
 use crate::limits::{LIMITS_MISSING_ERROR, LimitsCheck, LimitsProof, LimitsToken};
 use crate::platform::DisplaySupport;
-use crate::protocol::{plugin_url, validate_panel_entry};
+use crate::protocol::validate_panel_entry;
 use crate::text_menu::PageTextCommand;
 use crate::warnings::PanelWarningLimiter;
 use hikari_plugin_protocol::{
     PluginApiBridge, PluginLifecycleEvent, PluginRpcError, RpcResponse, WebViewPanelSpec,
+    plugin_origin_url,
 };
 use serde_json::Value;
 use std::path::Path;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,7 +67,6 @@ pub enum SessionEvent {
     ViewFailed,
 }
 
-/// A page that crashed or didn't load never answers.
 const CHECK_PAGE_TIMEOUT: Duration = Duration::from_secs(30);
 /// Longer than the check page's own waits.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
@@ -365,7 +364,7 @@ impl WebViewPanelSession {
 
     fn page_to_open(&self, https_scheme: bool) -> PageToOpen {
         PageToOpen {
-            url: plugin_url(&self.spec.plugin_id, &self.spec.entry, https_scheme),
+            url: plugin_origin_url(&self.spec.plugin_id, &self.spec.entry, https_scheme),
             init: InitPayload {
                 plugin_id: self.spec.plugin_id.clone(),
                 panel_id: self.spec.panel_id.clone(),
@@ -720,7 +719,6 @@ impl WebViewPanelSession {
         }
     }
 
-    /// Applies a plugin lifecycle transition (`Stopped`, `Disabled`, `Ready`, `Reloaded`).
     pub fn on_plugin_event(
         &mut self,
         event: &PluginLifecycleEvent,
@@ -791,8 +789,6 @@ impl WebViewPanelSession {
     }
 }
 
-pub type SharedApiBridge = Arc<dyn PluginApiBridge>;
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -803,7 +799,7 @@ mod tests {
     use serde_json::json;
     use std::num::NonZeroU32;
     use std::path::PathBuf;
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
 
     const DATA_FOLDER: &str = "web-view";
 
@@ -858,6 +854,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    fn changed_theme() -> ThemeTokens {
+        ThemeTokens {
+            accent: "#2563eb".into(),
+            ..ThemeTokens::dark_default()
+        }
     }
 
     fn checked_session(root: &std::path::Path) -> WebViewPanelSession {
@@ -986,7 +989,7 @@ mod tests {
         let bridge = TestBridge::default();
         let mut session = checked_session(&base);
         show_checked(&mut session, &backend);
-        session.push_theme(ThemeTokens::light_default());
+        session.push_theme(changed_theme());
         let contained = r#"{"kind":"limits_checked","contained":true}"#;
         session.handle_ipc_raw(contained, Instant::now(), &bridge);
         session.open_checked_page(&bridge, None);
@@ -1035,7 +1038,7 @@ mod tests {
         session.restore_from_overlay().unwrap();
         assert_eq!(places().last(), Some(&place));
 
-        session.push_theme(ThemeTokens::light_default());
+        session.push_theme(changed_theme());
         session.push_locale("ja-JP");
         session.push_settings(json!({ "size": 3 }));
         let told = record.lock().unwrap().scripts.split_off(2);

@@ -4,25 +4,22 @@ use std::rc::Rc;
 
 use gpui::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, Keystroke, Modifiers,
-    MouseButton, ParentElement as _, Pixels, Point, Render, ScrollDelta, ScrollEvent, Size,
-    Styled as _, VisualTestContext, Window, div, point, px,
+    MouseButton, ParentElement as _, Pixels, Render, ScrollDelta, ScrollEvent, Styled as _,
+    VisualTestContext, Window, div, point, px,
 };
 use hikari_i18n::I18n;
 use hikari_settings::{AutomationHotkey, HotkeyOverride, WindowId};
 use hikari_shell::{
-    CaptureRefusal, CrashFrame, CrashRecord, CrashScrubber, DialogControl, DialogMemoryStore,
-    DialogRequest, DialogResult, DialogValue, FileDialogRole, FileFilter, ForwardedLaunchQueue,
+    CaptureRefusal, CrashScrubber, FileDialogRole, FileFilter, ForwardedLaunchQueue,
     ForwardedRequest, HotkeyCapture, HotkeyWindow, I18nEntity, Keymap, LastDirMemory, MAX_TOASTS,
     ToastHandle, ToastHost, ToastHostEvent, ToastLevel, WindowRequest, WorkspaceEntity,
-    WorkspaceHandle, accel_of_portable, accepted_dialog_value, alias_of_legacy_name,
-    audio_default_hotkeys, cancel_answer, capture_hotkey, clamp_popup_origin, default_menu_bar,
-    diagnose_freeze, display_shortcut, ensure_default_extension, filter_matching_paths,
-    format_accel, format_crash_record, format_plugins_busy, format_selection_status,
-    hotkey_actions, hotkey_id_of, hotkey_name, hotkey_symbol, hotkey_window_of, is_ai_command,
-    is_app_link, is_question, is_retired_hotkey, launch_files, legacy_name_of, lyrics_filters,
-    main_default_hotkeys, parse_accel, parse_app_link, parse_crash_record, parse_file_url,
-    parse_legacy_script_hotkeys, parse_mnemonic, portable_keys, register_shell_window, same_dialog,
-    shown_keys, subtitles_filters, text_field_owns_key, text_filters,
+    WorkspaceHandle, accel_of_portable, alias_of_legacy_name, audio_default_hotkeys,
+    capture_hotkey, default_menu_bar, display_shortcut, ensure_default_extension,
+    filter_matching_paths, format_accel, format_selection_status, hotkey_actions, hotkey_id_of,
+    hotkey_name, hotkey_symbol, hotkey_window_of, is_ai_command, is_app_link, is_retired_hotkey,
+    launch_files, legacy_name_of, lyrics_filters, main_default_hotkeys, parse_accel,
+    parse_app_link, parse_file_url, parse_legacy_script_hotkeys, parse_mnemonic, portable_keys,
+    register_shell_window, shown_keys, subtitles_filters, text_field_owns_key, text_filters,
 };
 
 #[test]
@@ -129,7 +126,6 @@ fn accel_parsing_formatting_and_text_field_rules() {
 #[test]
 fn keymap_defaults_overrides_and_scope_resolution() {
     let mut keymap = Keymap::with_defaults();
-    assert!(keymap.binding_count() >= 150);
 
     let ctrl_t = parse_accel("Ctrl-T").unwrap();
     assert_eq!(
@@ -322,86 +318,6 @@ fn menu_bar_and_shell_fluent_ids_resolve_in_bundled_english() {
 
     assert_eq!(format_selection_status(&i18n, 1, 0), "1 line selected");
     assert!(format_selection_status(&i18n, 4, 2).contains("4"));
-    assert!(format_plugins_busy(&i18n, 1).contains("1"));
-    assert!(format_plugins_busy(&i18n, 3).contains("3"));
-}
-
-#[test]
-fn dialog_memory_and_popup_clamping() {
-    let req = DialogRequest {
-        controls: vec![
-            DialogControl {
-                kind: "intedit".to_owned(),
-                name: "count".to_owned(),
-                int_min: 1,
-                int_max: 10,
-                initial: DialogValue::Integer(2),
-                ..Default::default()
-            },
-            DialogControl {
-                kind: "dropdown".to_owned(),
-                name: "mode".to_owned(),
-                items: vec!["fast".to_owned(), "accurate".to_owned()],
-                initial: DialogValue::Text("fast".to_owned()),
-                ..Default::default()
-            },
-        ],
-        buttons: vec!["OK".to_owned(), "Cancel".to_owned()],
-        button_ids: vec!["ok".to_owned(), "cancel".to_owned()],
-    };
-
-    assert!(same_dialog(&req, &req));
-    assert!(!is_question(&req));
-    assert!(cancel_answer(&req, 1));
-    assert!(!cancel_answer(&req, 0));
-    assert_eq!(
-        accepted_dialog_value(&req.controls[0], &DialogValue::Integer(99)),
-        Some(DialogValue::Integer(10))
-    );
-    assert_eq!(
-        accepted_dialog_value(&req.controls[1], &DialogValue::Text("invalid".to_owned())),
-        None
-    );
-
-    let mut store = DialogMemoryStore::new();
-    let answer = DialogResult {
-        pressed: 0,
-        values: vec![
-            DialogValue::Integer(7),
-            DialogValue::Text("accurate".to_owned()),
-        ],
-    };
-    store.record("macro.demo", &req, &answer);
-
-    let prefilled = store.prefill("macro.demo", &req);
-    assert_eq!(prefilled.values[0], DialogValue::Integer(7));
-    assert_eq!(
-        prefilled.values[1],
-        DialogValue::Text("accurate".to_owned())
-    );
-
-    let mut changed_default = req.clone();
-    changed_default.controls[0].initial = DialogValue::Integer(5);
-    let safe = store.prefill("macro.demo", &changed_default);
-    assert_eq!(safe.values[0], DialogValue::Integer(5));
-    assert_eq!(safe.values[1], DialogValue::Text("accurate".to_owned()));
-
-    let clamped = clamp_popup_origin(
-        Point {
-            x: px(750.0),
-            y: px(550.0),
-        },
-        Size {
-            width: px(220.0),
-            height: px(160.0),
-        },
-        Size {
-            width: px(800.0),
-            height: px(600.0),
-        },
-    );
-    assert_eq!(clamped.x, px(576.0));
-    assert_eq!(clamped.y, px(436.0));
 }
 
 #[test]
@@ -438,7 +354,7 @@ fn file_filters_and_last_dir_memory() {
 }
 
 #[test]
-fn launch_args_app_links_and_crash_records() {
+fn launch_args_and_app_links() {
     assert!(is_app_link("hikarisub://plugin/install?id=foo"));
     assert!(is_app_link("HIKARISUB://settings/theme"));
     assert!(!is_app_link("https://example.com"));
@@ -461,6 +377,10 @@ fn launch_args_app_links_and_crash_records() {
         ("file:///tmp/ep.ass#t=10", "/tmp/ep.ass"),
         ("file:///tmp/ep.ass?x=/y", "/tmp/ep.ass"),
         ("file:///tmp/%23ep%3F.ass", "/tmp/#ep?.ass"),
+        (
+            "file:///tmp/a%20b/%E5%AD%97%E5%B9%95.ass",
+            "/tmp/a b/字幕.ass",
+        ),
     ] {
         assert_eq!(parse_file_url(url), Some(PathBuf::from(path)));
     }
@@ -497,36 +417,6 @@ fn launch_args_app_links_and_crash_records() {
     assert_eq!(drained.window_request, WindowRequest::New);
     assert!(drained.pick_folder);
     assert!(queue.is_empty());
-
-    let rec = CrashRecord {
-        version: "0.1.0-beta.7".to_owned(),
-        record_type: "freeze".to_owned(),
-        mechanism: "watchdog".to_owned(),
-        seconds: Some(12),
-        startup: true,
-        cpu_ms: Some(1500),
-        load: Some(2.25),
-        memory_stall_ms: Some(300),
-        memory_load: Some(92),
-        diagnosis: diagnose_freeze(12_000, Some(1500), Some(2.25), Some(300), Some(92))
-            .map(str::to_owned),
-        frames: vec![CrashFrame {
-            module: "hikarisub".to_owned(),
-            offset: 0x1234,
-            base: Some(0x1000),
-            debug_id: Some("11111111-2222-3333-4444-555555555555".to_owned()),
-        }],
-        render_frames: vec![CrashFrame {
-            module: "libgpui".to_owned(),
-            offset: 0x5678,
-            base: None,
-            debug_id: None,
-        }],
-    };
-    assert_eq!(rec.diagnosis.as_deref(), Some("starved"));
-    let text = format_crash_record(&rec);
-    let reparsed = parse_crash_record(&text).expect("crash record parses back");
-    assert_eq!(reparsed, rec);
 }
 
 #[test]
@@ -540,7 +430,7 @@ fn crash_scrubber_scrubs_known_texts_paths_names_and_quotes() {
                 "short".to_owned(),
             ]
         }),
-        Some(Box::new(|| vec![1, 1, 0])),
+        Box::new(|| vec![1, 1, 0]),
     );
 
     let scrubbed = scrubber.scrub(
@@ -555,23 +445,8 @@ fn crash_scrubber_scrubs_known_texts_paths_names_and_quotes() {
     assert!(scrubbed.contains("\u{2039}font\u{203A}"));
     assert!(scrubbed.contains("\u{2039}text\u{203A}"));
 
-    let mut unkeyed = CrashScrubber::new();
-    unkeyed.set_known_texts(
-        Box::new(|| {
-            vec![
-                "Kenta waits at the station, line 0.9".to_owned(),
-                "Other equal-length subtitle line 1.2".to_owned(),
-                "Kenta waits at the station, line 0.9".to_owned(),
-            ]
-        }),
-        None,
-    );
-    let out = unkeyed.scrub("notice: Kenta waits at the station, line 0.9");
-    assert!(!out.contains("Kenta waits"));
-    assert!(out.contains("\u{2039}text\u{203A}"));
-
-    let mut keyed_dups = CrashScrubber::new();
-    keyed_dups.set_known_texts(
+    let mut duplicated = CrashScrubber::new();
+    duplicated.set_known_texts(
         Box::new(|| {
             vec![
                 "alpha beta".to_owned(),
@@ -580,10 +455,10 @@ fn crash_scrubber_scrubs_known_texts_paths_names_and_quotes() {
                 "gamma delt".to_owned(),
             ]
         }),
-        Some(Box::new(|| vec![1])),
+        Box::new(|| vec![1]),
     );
     assert_eq!(
-        keyed_dups.scrub("said alpha beta and gamma delt"),
+        duplicated.scrub("said alpha beta and gamma delt"),
         "said \u{2039}text\u{203A} and \u{2039}text\u{203A}"
     );
 }

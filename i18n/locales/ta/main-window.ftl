@@ -77,8 +77,6 @@ main-window-recently-opened-videos = அண்மையில் திறந்
 
 main-window-recently-opened-keyframes = அண்மையில் திறந்த கீஃப்ரேம்கள்
 
-main-window-open-dummy-video-9e79762c = போலி வீடியோவைத் திற
-
 main-window-set-audio-position-to-video = வீடியோ நேரத்திற்கு ஆடியோ நிலையை அமை
 
 main-window-unload-video = வீடியோ ஏற்றம் நீக்கு
@@ -142,8 +140,6 @@ main-window-find-previous = முந்தையதைத் தேடு
 main-window-style-manager = பாணி மேலாளர் (&m)
 
 main-window-carries-each-selected-line-s = தேர்ந்தெடுத்த ஒவ்வொரு வரியின் நேரமிட்ட { $arg1 } ஐ அதே வேகத்தில் அதன் முழு கால அளவுக்கும் புறச்செருகுகிறது
-
-main-window-extrapolate-to-the-line = { $arg1 } ஐ வரி முழுவதற்கும் புறச்செருகு
 
 main-window-remove-from-the-layout = தளவமைப்பிலிருந்து அகற்று
 
@@ -362,10 +358,6 @@ main-window-applies-after-effects-motion-data = Mocha அல்லது Blender
 main-window-apply-motion-data = இயக்கத் தரவைப் பயன்படுத்து…
 
 main-window-applies-power-pin-tracking-data = தேர்ந்தெடுத்த வரிகளுக்கு Power-Pin கண்காணிப்புத் தரவைப் பயன்படுத்துகிறது (ஒரு சட்டகத்திற்கு ஒரு வரி)
-
-main-window-find-fade-1aa64c93 = மங்கலைக் கண்டறி
-
-main-window-track-colour-e0d91193 = வண்ணத்தைக் கண்காணி
 
 main-window-reload-video = வீடியோவை மீண்டும் ஏற்று
 
@@ -597,10 +589,6 @@ main-window-hikarisub-was-not-installed-because = தொகுப்பு ம�
 
 main-window-the-package-manager-could-not = தொகுப்பு மேலாளரால் HikariSub { $arg1 } ஐ நிறுவ முடியவில்லை (பிழை { $arg2 }). தொகுப்புக் கோப்பு: { $arg3 }.
 
-main-window-installer = நிறுவி
-
-main-window-portable = எடுத்துச்செல்லக்கூடியது
-
 main-window-update-downloaded = புதுப்பிப்பு பதிவிறக்கப்பட்டது: { $arg1 }
 
 main-window-hikarisub-is-ready-to-install = HikariSub { $arg1 } நிறுவத் தயாராக உள்ளது
@@ -644,8 +632,6 @@ main-window-don-t-ask-again = மீண்டும் கேட்காதே
 main-window-details = விவரங்கள்
 
 main-window-copy-details = விவரங்களை நகலெடு
-
-main-window-notices = அறிவிப்புகள்
 
 main-window-dismiss = நிராகரி
 
@@ -830,8 +816,6 @@ main-window-hotkeys-toml = hotkeys.toml: { $arg1 }
 main-window-fix-minor-errors-was-removed = சிறு பிழைகளைச் சரிசெய் அம்சம் அகற்றப்பட்டது. உங்கள் விதிகள் { $arg1 } இல் பயன்படுத்தப்படாமல் உள்ளன.
 
 main-window-times-the-active-line-to = எடுத்த புள்ளி தன் வண்ணத்தைத் தக்கவைக்கும் அடுத்தடுத்த சட்டகங்களுக்குச் செயலில் உள்ள வரியை நேரமிடுகிறது
-
-main-window-align-to-video-d03083a1 = வீடியோவுடன் சீரமை
 
 main-window-project = திட்டப்பணி
 

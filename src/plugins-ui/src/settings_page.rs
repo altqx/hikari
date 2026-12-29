@@ -26,7 +26,7 @@ use hikari_shell::{
 use hikari_theme::IconBridge;
 use serde_json::{Map, Value, json};
 
-use crate::manager::PluginManagerController;
+use crate::manager::installer_in;
 use crate::runtime::{ManagedPluginSnapshot, PluginRuntimeGlobal};
 use crate::wiring::COMMAND_PLUGINS;
 
@@ -196,7 +196,6 @@ impl Row {
             .collect()
     }
 
-    /// What `text`, typed into the row's field or into the field of its `item`, does to the value.
     fn typed(&self, item: Option<usize>, text: String) -> Typed {
         let value = match (self.setting.setting_type, item) {
             (SettingType::List, Some(index)) => {
@@ -476,7 +475,6 @@ impl PluginsSettingsPageView {
         })
     }
 
-    /// The row whose field has `key`, and the item the field is for when the row is a list.
     fn row_of_field(&self, key: &str, cx: &mut App) -> Option<(Row, Option<usize>)> {
         let (row_key, item) = match key.rsplit_once('#') {
             Some((row_key, item)) => (row_key, item.parse().ok()),
@@ -1149,15 +1147,13 @@ pub fn set_plugin_setting(
             .set(&owner, setting, &value);
     }
     let user_dir = rt.with_state(|st| st.user_dir.clone());
-    if let Some(installer) = PluginManagerController::new(user_dir, PLUGIN_API_VERSION).installer()
-    {
+    if let Some(installer) = installer_in(user_dir, PLUGIN_API_VERSION) {
         installer.set_setting(plugin, setting, value.clone())?;
     }
     rt.with_state_mut(|st, _| st.set_plugin_setting(plugin, setting.to_owned(), value));
     Ok(())
 }
 
-/// Registers the Settings › Plugins page (`order: 1150`, directly after Automation and before Shortcuts).
 pub struct PluginsSettingsPageRegistration;
 
 impl SettingsPageRegistration for PluginsSettingsPageRegistration {

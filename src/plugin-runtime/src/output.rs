@@ -6,7 +6,6 @@ use serde_json::{Value, json};
 use crate::backlog::{Backlog, Waiting};
 use crate::programs::{EventSinkFn, MAX_EVENT_CHUNK_BYTES, ProgramEncoding, ProgramEvent};
 
-/// What the smallest piece costs, so that many tiny ones fill the backlog too.
 const PIECE_OVERHEAD: usize = 512;
 
 /// Output of a program that its plugin hasn't taken yet. More of the same stream joins it until then.
@@ -89,7 +88,6 @@ impl ProgramEvent {
     }
 }
 
-/// Passes on what one process writes, both streams in the order they were read.
 pub(crate) struct ProcessOutput {
     pub(crate) plugin_id: String,
     pub(crate) encoding: ProgramEncoding,
@@ -117,7 +115,6 @@ impl ProcessOutput {
         }
     }
 
-    /// Blocks while the plugin has too much waiting.
     pub(crate) fn tell(&self, stream: &'static str, bytes: &[u8]) {
         if bytes.is_empty() {
             return;

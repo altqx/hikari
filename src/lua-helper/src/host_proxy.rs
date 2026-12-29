@@ -11,56 +11,12 @@ use std::ffi::c_void;
 use std::io::{ErrorKind, Read, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 const READ_CHUNK: usize = 1 << 16;
 const CLOCK_TICK_INTERVAL: Duration = Duration::from_millis(10);
-
-pub(crate) struct ReplySlot {
-    value: Mutex<Option<Result<Vec<u8>, Outcome>>>,
-    ready: Condvar,
-}
-
-impl ReplySlot {
-    fn new() -> Self {
-        Self {
-            value: Mutex::new(None),
-            ready: Condvar::new(),
-        }
-    }
-
-    pub(crate) fn complete(&self, res: Result<Vec<u8>, Outcome>) {
-        let mut slot = self.value.lock().unwrap_or_else(PoisonError::into_inner);
-        *slot = Some(res);
-        self.ready.notify_one();
-    }
-
-    fn take(&self) -> Result<Vec<u8>, Outcome> {
-        let mut slot = self.value.lock().unwrap_or_else(PoisonError::into_inner);
-        while slot.is_none() {
-            slot = self
-                .ready
-                .wait(slot)
-                .unwrap_or_else(PoisonError::into_inner);
-        }
-        slot.take().unwrap()
-    }
-}
-
-pub(crate) enum HostOp {
-    Progress(Vec<u8>),
-    ServiceCall {
-        payload: Vec<u8>,
-        reply: Arc<ReplySlot>,
-    },
-    Finish {
-        outcome: Outcome,
-        payload: Vec<u8>,
-    },
-}
 
 struct DirectFrame {
     header: Header,
@@ -475,7 +431,10 @@ pub(crate) fn run_direct_endpoint(
             started,
             clock_ms: ticker.clock(),
         });
-        let proxy = HostProxy::direct(Arc::clone(&direct), Arc::clone(&cancelled));
+        let proxy = HostProxy {
+            direct: Arc::clone(&direct),
+            cancelled: Arc::clone(&cancelled),
+        };
         let result = catch_unwind(AssertUnwindSafe(|| {
             if header.kind == kind::EVENT {
                 direct.finish(Outcome::Unsupported, &[]);
@@ -499,56 +458,14 @@ pub(crate) fn run_direct_endpoint(
 }
 
 #[derive(Clone)]
-struct ChannelProxy {
-    tx: Sender<HostOp>,
-    reply_slot: Arc<ReplySlot>,
-}
-
-#[derive(Clone)]
-enum ProxyTransport {
-    Channel(ChannelProxy),
-    Direct(Arc<DirectProxy>),
-}
-
-#[derive(Clone)]
 pub(crate) struct HostProxy {
-    transport: ProxyTransport,
+    direct: Arc<DirectProxy>,
     cancelled: Arc<AtomicBool>,
-    clock_ms: Arc<AtomicU32>,
 }
 
 impl HostProxy {
-    pub(crate) fn new(
-        tx: Sender<HostOp>,
-        cancelled: Arc<AtomicBool>,
-        clock_ms: Arc<AtomicU32>,
-    ) -> Self {
-        Self {
-            transport: ProxyTransport::Channel(ChannelProxy {
-                tx,
-                reply_slot: Arc::new(ReplySlot::new()),
-            }),
-            cancelled,
-            clock_ms,
-        }
-    }
-
-    fn direct(direct: Arc<DirectProxy>, cancelled: Arc<AtomicBool>) -> Self {
-        let clock_ms = Arc::clone(&direct.clock_ms);
-        Self {
-            transport: ProxyTransport::Direct(direct),
-            cancelled,
-            clock_ms,
-        }
-    }
-
     pub(crate) fn progress(&self, payload: Vec<u8>) {
-        match &self.transport {
-            ProxyTransport::Channel(ch) => {
-                let _ = ch.tx.send(HostOp::Progress(payload));
-            }
-            ProxyTransport::Direct(d) => d.send(kind::PROGRESS, &payload),
-        }
+        self.direct.send(kind::PROGRESS, &payload);
     }
 
     pub(crate) fn cancelled(&self) -> bool {
@@ -556,25 +473,12 @@ impl HostProxy {
     }
 
     pub(crate) fn clock_ptr(&self) -> *mut c_void {
-        self.clock_ms.as_ptr().cast::<c_void>()
+        self.direct.clock_ms.as_ptr().cast::<c_void>()
     }
 
     pub(crate) fn call_raw(&self, payload: Vec<u8>) -> Result<Vec<u8>, Outcome> {
-        match &self.transport {
-            ProxyTransport::Channel(ch) => {
-                ch.tx
-                    .send(HostOp::ServiceCall {
-                        payload,
-                        reply: Arc::clone(&ch.reply_slot),
-                    })
-                    .map_err(|_| Outcome::Cancelled)?;
-                ch.reply_slot.take()
-            }
-            ProxyTransport::Direct(d) => {
-                let raw = d.call_raw_with_prefix(&payload)?;
-                Ok(raw.get(8..).unwrap_or_default().to_vec())
-            }
-        }
+        let raw = self.direct.call_raw_with_prefix(&payload)?;
+        Ok(raw.get(8..).unwrap_or_default().to_vec())
     }
 
     pub(crate) fn ask_host_text_extents(
@@ -592,18 +496,8 @@ impl HostProxy {
         for field in style {
             w.str(field.as_bytes());
         }
-        let raw_buf;
-        let body: &[u8] = match &self.transport {
-            ProxyTransport::Channel(_) => {
-                raw_buf = self.call_raw(w.into_vec())?;
-                &raw_buf
-            }
-            ProxyTransport::Direct(d) => {
-                raw_buf = d.call_raw_with_prefix(w.as_slice())?;
-                raw_buf.get(8..).unwrap_or_default()
-            }
-        };
-        let Some(reply) = decode_host_reply(body) else {
+        let raw = self.direct.call_raw_with_prefix(w.as_slice())?;
+        let Some(reply) = decode_host_reply(raw.get(8..).unwrap_or_default()) else {
             return Err(Outcome::InvalidInput);
         };
         if reply.status == HostServiceStatus::Unavailable || reply.numbers.len() != 4 {
@@ -624,18 +518,8 @@ impl HostProxy {
         let mut w = Writer::new();
         w.i32(Service::Host as i32);
         encode_host_request_into(&mut w, &request);
-        let raw_buf;
-        let body: &[u8] = match &self.transport {
-            ProxyTransport::Channel(_) => {
-                raw_buf = self.call_raw(w.into_vec())?;
-                &raw_buf
-            }
-            ProxyTransport::Direct(d) => {
-                raw_buf = d.call_raw_with_prefix(w.as_slice())?;
-                raw_buf.get(8..).unwrap_or_default()
-            }
-        };
-        let Some(reply) = decode_host_reply(body) else {
+        let raw = self.direct.call_raw_with_prefix(w.as_slice())?;
+        let Some(reply) = decode_host_reply(raw.get(8..).unwrap_or_default()) else {
             return Err(Outcome::InvalidInput);
         };
         if reply.status == HostServiceStatus::Unavailable {
@@ -645,12 +529,7 @@ impl HostProxy {
     }
 
     pub(crate) fn finish(&self, outcome: Outcome, payload: Vec<u8>) {
-        match &self.transport {
-            ProxyTransport::Channel(ch) => {
-                let _ = ch.tx.send(HostOp::Finish { outcome, payload });
-            }
-            ProxyTransport::Direct(d) => d.finish(outcome, &payload),
-        }
+        self.direct.finish(outcome, &payload);
     }
 }
 

@@ -14,7 +14,6 @@ use crate::controller::InspectorModel;
 use crate::text::tr;
 use crate::widgets::{Pal, RADIUS};
 
-/// A texture node's picture in the Node panel.
 #[derive(Default)]
 pub(crate) struct TextureSwatch {
     drawn: Option<(Arc<TextureLook>, Arc<RenderImage>)>,

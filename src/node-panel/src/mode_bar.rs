@@ -36,11 +36,6 @@ enum Popover {
     Export(Vec<ProblemItem>),
 }
 
-#[derive(Clone, PartialEq, Eq, Hash)]
-enum BarField {
-    Seed,
-}
-
 struct RenameGraphDialogView {
     effects: Entity<NodeEffects>,
     opener_window: WindowId,
@@ -211,7 +206,7 @@ impl DialogContent for RenameGraphDialogView {
 pub struct NodeModeBarView {
     effects: Entity<NodeEffects>,
     focus: FocusHandle,
-    fields: FieldInputs<BarField>,
+    fields: FieldInputs<()>,
     menu: Option<Menu>,
     popover: Option<Popover>,
     rename_dialog: Option<(Entity<RenameGraphDialogView>, DialogWindowHandle)>,
@@ -260,23 +255,21 @@ impl NodeModeBarView {
 
     fn field_event(
         &mut self,
-        field: &BarField,
+        field: &(),
         event: &InputEvent,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match (field, event) {
-            (BarField::Seed, InputEvent::Change) => self.fields.mark_retyped(field),
-            (BarField::Seed, InputEvent::PressEnter { .. } | InputEvent::Blur) => {
-                self.finish_seed(cx);
-            }
+        match event {
+            InputEvent::Change => self.fields.mark_retyped(field),
+            InputEvent::PressEnter { .. } | InputEvent::Blur => self.finish_seed(cx),
             _ => return,
         }
         cx.notify();
     }
 
     fn finish_seed(&mut self, cx: &mut Context<Self>) {
-        let typed = self.fields.take_retyped(&BarField::Seed, cx);
+        let typed = self.fields.take_retyped(&(), cx);
         if let Some(n) = typed.and_then(|text| text.trim().parse::<i64>().ok())
             && n != self.effects.read(cx).controller().seed()
         {
@@ -289,13 +282,7 @@ impl NodeModeBarView {
 
     fn karaoke_lines(&self, n: usize, cx: &App) -> String {
         if self.effects.read(cx).controller().typesetting() {
-            if n == 1 {
-                tr(cx, "node-effects-1-selected-line")
-            } else {
-                tr_count(cx, "node-effects-selected-lines", n, &[])
-            }
-        } else if n == 1 {
-            tr(cx, "node-effects-1-karaoke-line")
+            tr_count(cx, "node-effects-selected-lines", n, &[])
         } else {
             tr_count(cx, "node-effects-karaoke-lines", n, &[])
         }
@@ -1126,7 +1113,7 @@ impl Render for NodeModeBarView {
                     );
             }
             let seed = self.fields.line(
-                &BarField::Seed,
+                &(),
                 FieldText {
                     text: self.effects.read(cx).controller().seed().to_string(),
                     ..FieldText::default()
@@ -1334,12 +1321,11 @@ impl Render for NodeModeBarView {
             .text_color(pal.text)
             .text_align_for(pal.dir)
             .track_focus(&self.focus)
-            .child(self.anchor_probe("bar", Anchor::TopLeft, cx))
             .capture_key_down(cx.listener(Self::menu_key))
             .on_key_down(cx.listener(Self::key_down))
             .child(row)
             .child(div().w_full().h(px(1.0)).bg(pal.line));
-        let notice = |text: String, dismiss: bool, this: &Self, cx: &mut Context<Self>| {
+        let notice = |text: String, dismiss: bool, cx: &mut Context<Self>| {
             let mut r = div()
                 .w_full()
                 .p(px(8.0))
@@ -1374,7 +1360,6 @@ impl Render for NodeModeBarView {
                     })),
                 );
             }
-            let _ = this;
             r
         };
         let mut shown_notice = false;
@@ -1382,7 +1367,6 @@ impl Render for NodeModeBarView {
             col = col.child(notice(
                 tr(cx, "node-effects-this-graph-was-saved-by"),
                 false,
-                self,
                 cx,
             ));
             shown_notice = true;
@@ -1390,7 +1374,6 @@ impl Render for NodeModeBarView {
             col = col.child(notice(
                 tr_count(cx, "node-effects-exported-template-line-s-text", lines, &[]),
                 true,
-                self,
                 cx,
             ));
             shown_notice = true;

@@ -22,7 +22,6 @@ pub const COMMAND_KARAOKE_APPLY_TEMPLATE: &str = "karaoke.apply_template";
 /// Global runtime backing `automation.run_macro` and `karaoke.apply_template` shell commands.
 pub struct AutomationCommandsGlobal {
     pub executor: Arc<AutomationMacroExecutor>,
-    pub default_templater: Option<PathBuf>,
 }
 
 impl Global for AutomationCommandsGlobal {}
@@ -46,16 +45,6 @@ fn document_for(
         .zip(cx.try_global::<WorkspaceHandle>())
         .and_then(|(window, workspace)| workspace.0.read(cx).active_session_in(window))
         .ok_or_else(|| CommandError::Execution(format!("{command_id} requires an active document")))
-}
-
-fn is_templater(script: &str, default_templater: Option<&Path>) -> bool {
-    is_builtin_script(script)
-        || default_templater.is_some_and(|templater| {
-            match (Path::new(script).canonicalize(), templater.canonicalize()) {
-                (Ok(script), Ok(templater)) => script == templater,
-                _ => Path::new(script) == templater,
-            }
-        })
 }
 
 fn check_templater_may_run(
@@ -107,21 +96,16 @@ fn dispatch_run_macro(
         (None, None) => MacroSelector::First,
     };
 
-    let (executor, runs_templater) = cx
+    let executor = cx
         .try_global::<AutomationCommandsGlobal>()
-        .map(|g| {
-            (
-                Arc::clone(&g.executor),
-                is_templater(script, g.default_templater.as_deref()),
-            )
-        })
+        .map(|g| Arc::clone(&g.executor))
         .ok_or_else(|| {
             CommandError::Execution("automation commands runtime is not installed".to_owned())
         })?;
     commit_pending_edits(cx);
     let session = document_for(COMMAND_AUTOMATION_RUN_MACRO, window, cx)?;
     let trust = lua_trust(cx);
-    if runs_templater {
+    if is_builtin_script(script) {
         check_templater_may_run(&trust, session.read(cx).session())?;
     }
     let summary = session
@@ -139,24 +123,18 @@ fn dispatch_apply_template(
     window: Option<&Window>,
     cx: &mut App,
 ) -> Result<Value, CommandError> {
-    let (executor, default_templater) = cx
+    let executor = cx
         .try_global::<AutomationCommandsGlobal>()
-        .map(|g| (Arc::clone(&g.executor), g.default_templater.clone()))
+        .map(|g| Arc::clone(&g.executor))
         .ok_or_else(|| {
             CommandError::Execution("automation commands runtime is not installed".to_owned())
         })?;
-    let script_path = match args
+    let script_path = args
         .get("script")
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
-    {
-        Some(path) => PathBuf::from(path),
-        None => default_templater.ok_or_else(|| {
-            CommandError::Execution(
-                "missing `script` path and no default karaoke templater configured".to_owned(),
-            )
-        })?,
-    };
+        .map(PathBuf::from)
+        .ok_or_else(|| CommandError::Execution("missing required `script` path".to_owned()))?;
     commit_pending_edits(cx);
     let session = document_for(COMMAND_KARAOKE_APPLY_TEMPLATE, window, cx)?;
     let trust = lua_trust(cx);
@@ -170,12 +148,7 @@ fn dispatch_apply_template(
 
 /// Installs [`AutomationCommandsGlobal`] wired to [`ServiceRegistryGlobal`] font/outline seams and
 /// registers `automation.run_macro` and `karaoke.apply_template` on [`CommandRegistry`].
-pub fn register_automation_commands(
-    helper_path: PathBuf,
-    shared_include: PathBuf,
-    default_templater: Option<PathBuf>,
-    cx: &mut App,
-) {
+pub fn register_automation_commands(helper_path: PathBuf, shared_include: PathBuf, cx: &mut App) {
     let (text_measure, glyph_outlines) = cx
         .try_global::<ServiceRegistryGlobal>()
         .map(|services| {
@@ -193,10 +166,7 @@ pub fn register_automation_commands(
             .with_glyph_outlines(glyph_outlines),
     );
     let executor_on_quit = Arc::clone(&executor);
-    cx.set_global(AutomationCommandsGlobal {
-        executor,
-        default_templater,
-    });
+    cx.set_global(AutomationCommandsGlobal { executor });
     cx.on_app_quit(move |_cx| {
         executor_on_quit.shutdown();
         async {}

@@ -45,7 +45,6 @@ enum Task {
     AskResolution(ScriptResolutionRequest, ResolutionReply),
 }
 
-/// Work a port asks for that needs the whole app, done once the router is finished.
 #[derive(Clone, Default)]
 struct Later(Rc<RefCell<Vec<Task>>>);
 
@@ -106,16 +105,12 @@ impl FilePickerPort for Later {
     fn pick(&mut self, request: FilePickerRequest, reply: PickReply) {
         self.add(Task::PickFiles(request, reply));
     }
-
-    fn withdraw(&mut self) {}
 }
 
 impl ScriptResolutionPort for Later {
     fn resolve(&mut self, request: ScriptResolutionRequest, reply: ResolutionReply) {
         self.add(Task::AskResolution(request, reply));
     }
-
-    fn withdraw(&mut self) {}
 }
 
 fn path_context(
@@ -161,7 +156,6 @@ impl MediaAnswers {
     }
 }
 
-/// A script's own English text in the app's language, from the catalogue kept for scripts.
 fn translated(source: &str, cx: &App) -> String {
     match cx.try_global::<I18nHandle>() {
         Some(i18n) => i18n.0.read(cx).gettext(source).into_owned(),
@@ -238,7 +232,6 @@ fn pick_files(request: FilePickerRequest, reply: PickReply, cx: &mut App) {
             filters,
             suggested_name: Some(request.file).filter(|name| !name.is_empty()),
             default_extension: None,
-            initial_dir: Some(folder.clone()),
         };
         backend.save_file(request, folder, title, cx, done);
     } else {
@@ -247,7 +240,6 @@ fn pick_files(request: FilePickerRequest, reply: PickReply, cx: &mut App) {
             prompt_ftl: request.title.into(),
             filters,
             multiple: request.mode == FilePickerMode::OpenMultiple,
-            initial_dir: Some(folder.clone()),
         };
         backend.open_files(request, folder, title, cx, done);
     }
@@ -302,7 +294,6 @@ impl AutomationRuntime {
         })
     }
 
-    /// Answers what a script asks the app for: video times, files, the clipboard, the editor.
     pub(super) fn serve(
         &mut self,
         request: &HostServiceRequest,

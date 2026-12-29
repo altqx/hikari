@@ -95,15 +95,7 @@ impl McpBridgeConfig {
 
 /// Relays one JSON-RPC message per line between `from_agent` and the app's local socket until the
 /// app closes it. The app closes it once it has answered everything sent before `from_agent` ended.
-pub fn relay_local(
-    endpoint: &McpEndpoint,
-    from_agent: impl Read + Send + 'static,
-    to_agent: impl Write,
-) -> Result<(), String> {
-    relay_local_with_config(endpoint, &McpBridgeConfig::default(), from_agent, to_agent)
-}
-
-/// Relays like [`relay_local`], sending an initial session configuration notification when set.
+/// Sends `config`, when set, as an initial session configuration notification.
 pub fn relay_local_with_config(
     endpoint: &McpEndpoint,
     config: &McpBridgeConfig,
@@ -128,24 +120,8 @@ pub fn relay_local_with_config(
     Ok(())
 }
 
-/// Relays like [`relay_local`], over the agent's private pipe `app`. A pipe has no half-close, so
-/// what is still unanswered when `from_agent` ends is dropped.
-pub fn relay_pipe(
-    app: Box<dyn PipeConnection>,
-    token: &str,
-    from_agent: impl Read + Send + 'static,
-    to_agent: impl Write,
-) -> Result<(), String> {
-    relay_pipe_with_config(
-        app,
-        token,
-        &McpBridgeConfig::default(),
-        from_agent,
-        to_agent,
-    )
-}
-
-/// Relays like [`relay_pipe`], sending an initial session configuration notification when set.
+/// Relays like [`relay_local_with_config`], over the agent's private pipe `app`. A pipe has no
+/// half-close, so what is still unanswered when `from_agent` ends is dropped.
 pub fn relay_pipe_with_config(
     app: Box<dyn PipeConnection>,
     token: &str,
@@ -173,24 +149,9 @@ pub fn relay_pipe_with_config(
     Ok(())
 }
 
-/// Relays like [`relay_local`], over the HTTP channel at `url`. A message waiting for its answer
-/// doesn't hold up the next one.
-pub fn relay_http(
-    url: &str,
-    token: &str,
-    from_agent: impl Read + Send + 'static,
-    to_agent: impl Write,
-) -> Result<(), String> {
-    relay_http_with_config(
-        url,
-        token,
-        &McpBridgeConfig::default(),
-        from_agent,
-        to_agent,
-    )
-}
-
-/// Relays like [`relay_http`], forwarding `config` as query parameters on each HTTP request.
+/// Relays like [`relay_local_with_config`], over the HTTP channel at `url`, forwarding `config` as
+/// query parameters on each HTTP request. A message waiting for its answer doesn't hold up the
+/// next one.
 pub fn relay_http_with_config(
     url: &str,
     token: &str,

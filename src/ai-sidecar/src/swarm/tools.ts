@@ -401,7 +401,6 @@ function parseList<T>(value: unknown, label: string, parse: (item: unknown) => T
     return value.map((item) => parse(item));
 }
 
-/** Sidecar-native coordinator & worker tools for `$swarm` orchestration. */
 export type SwarmUse = "read" | "change" | "create";
 
 const kUses: Record<string, SwarmUse> = {

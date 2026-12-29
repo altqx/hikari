@@ -21,7 +21,6 @@ hikari-media-protocol.workspace = true
 hikari-motion-data = { path = "../motion-data" }
 hikari-seams = { path = "../seams" }
 hikari-subtitle.workspace = true
-hikari-video-panel-fit = { path = "../video-panel-fit" }
 
 [[bin]]
 name = "hikari-failing-media-helper"

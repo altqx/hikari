@@ -1,8 +1,8 @@
 #![forbid(unsafe_code)]
 
 use hikari_automation::{
-    AUTOMATION_RESET_VERSION, AutomationResetOutcome, ResetDate, automation_reset_due,
-    native_scripts, recommended_script_specs, reinstall_plan, reset_automation_folder,
+    AUTOMATION_RESET_VERSION, AutomationResetOutcome, NATIVE_SCRIPTS, RECOMMENDED_SCRIPT_SPECS,
+    ResetDate, automation_reset_due, reinstall_plan, reset_automation_folder,
 };
 use hikari_hotkeys::{hotkey_id_of, hotkey_symbol};
 use hikari_settings::{OldAppFolders, UserFolder};
@@ -355,8 +355,8 @@ fn a_missing_or_corrupt_config_plans_nothing() {
 
 #[test]
 fn each_built_in_script_names_a_command() {
-    let natives = native_scripts();
-    let recommended = recommended_script_specs();
+    let natives = NATIVE_SCRIPTS;
+    let recommended = RECOMMENDED_SCRIPT_SPECS;
     assert!(!natives.is_empty());
     assert!(!recommended.is_empty());
 

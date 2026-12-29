@@ -68,16 +68,7 @@ impl MergeOutcome {
     }
 }
 
-/// Builds a timestamped local [`SyncPayload`] by diffing `current` against the last-sync `base`.
-pub fn build_local_payload(
-    base: &SyncPayload,
-    current: &BTreeMap<String, Value>,
-    now: u64,
-) -> SyncPayload {
-    build_local_payload_with(base, current, now, |_| false)
-}
-
-/// Builds a timestamped local [`SyncPayload`], carrying forward unknown base entries for which `preserve_unknown` returns `true`.
+/// Builds a timestamped local [`SyncPayload`] by diffing `current` against the last-sync `base`, carrying forward unknown base entries for which `preserve_unknown` returns `true`.
 pub fn build_local_payload_with(
     base: &SyncPayload,
     current: &BTreeMap<String, Value>,

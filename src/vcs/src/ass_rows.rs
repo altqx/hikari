@@ -227,8 +227,9 @@ impl Reader<'_> {
                 Record::Line(line) => {
                     let number = self.lines;
                     self.lines += 1;
+                    let span = line.view().span;
                     let line = line_snapshot_from_doc(self.text, line);
-                    (line_span(record), Some((number, line)))
+                    (span, Some((number, line)))
                 }
             };
             let text = &self.text[span.offset..span.end()];
@@ -266,13 +267,6 @@ impl Reader<'_> {
             text: self.text[span.offset..span.end()].to_vec(),
             line_end: self.text[span.end()..span.full_end()].to_vec(),
         }
-    }
-}
-
-fn line_span(record: &Record<SharedLine>) -> SourceSpan {
-    match record {
-        Record::Line(line) => line.view().span,
-        _ => SourceSpan::default(),
     }
 }
 

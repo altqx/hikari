@@ -182,7 +182,6 @@ fn is_rect_num_char(b: u8) -> bool {
     b.is_ascii_digit() || b == b'.' || b == b'-'
 }
 
-/// Matches `\(([0-9.-]+)[, ]*([0-9.-]+)[, ]*([0-9.-]+)[, ]*([0-9.-]+)`.
 fn match_rect_four(text: &str) -> Option<[i32; 4]> {
     let bytes = text.as_bytes();
     for start in 0..bytes.len() {
@@ -215,8 +214,6 @@ fn match_rect_four(text: &str) -> Option<[i32; 4]> {
     None
 }
 
-/// Finds the next match of `\\(i?clip)\(([^)]*)\)` in `text`, returning
-/// `(name_start, name_len, body_start, body_len)`.
 fn find_clip_call(text: &str) -> Option<(usize, usize, usize, usize)> {
     let bytes = text.as_bytes();
     let mut i = 0usize;
@@ -241,7 +238,6 @@ fn find_clip_call(text: &str) -> Option<(usize, usize, usize, usize)> {
     None
 }
 
-/// Matches `\\i?clip\(([0-9]+)[, ]*m`.
 fn match_draw_scale(text: &str) -> Option<i32> {
     let bytes = text.as_bytes();
     let mut i = 0usize;
@@ -493,22 +489,6 @@ impl RectangleClipTool {
             grabbed: -1,
             ..Self::default()
         }
-    }
-
-    pub const fn corner(&self, i: usize) -> PointF {
-        self.corner[i]
-    }
-
-    pub const fn shown(&self) -> bool {
-        self.show_clip
-    }
-
-    pub const fn inverse(&self) -> bool {
-        self.inv_clip
-    }
-
-    pub const fn grabbed(&self) -> i32 {
-        self.grabbed
     }
 
     pub fn hit_test(&mut self, pos: PointF, diff: bool, host: &dyn VisualHost) -> i32 {
@@ -1097,10 +1077,6 @@ impl VectorClipTool {
         &self.editor
     }
 
-    pub fn editor_mut(&mut self) -> &mut VectorEditor {
-        &mut self.editor
-    }
-
     pub fn frame(&self, host: &dyn VisualHost) -> VectorFrame {
         let v = host.view();
         VectorFrame {
@@ -1113,10 +1089,6 @@ impl VectorClipTool {
             zoom_scale: v.zoom_scale(),
             video_rect: v.video_rect(),
         }
-    }
-
-    pub const fn vector_scale(&self) -> i32 {
-        self.state.vector_scale
     }
 
     pub fn body(&self) -> String {

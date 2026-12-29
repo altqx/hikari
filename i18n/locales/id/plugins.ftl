@@ -40,8 +40,6 @@ plugins-the-package-is-signed-by = Paket ditandatangani oleh kunci yang tidak te
 
 plugins-the-signature-doesn-t-match = Tanda tangan tidak cocok dengan paket; paket mungkin telah dimodifikasi.
 
-plugins-the-signature-s-trusted-comment = Komentar tepercaya pada tanda tangan telah diubah setelah penandatanganan.
-
 plugins-the-minisig-file-beside-the = Berkas .minisig di sebelahnya bukan tanda tangan minisign yang valid.
 
 plugins-full-trust-it-may-show = Kepercayaan penuh: dapat menampilkan panel web sendiri di dalam HikariSub.
@@ -84,23 +82,9 @@ plugins-the-package-is-larger-than = Paket melebihi 1 MiB; agen tidak dapat mema
 
 plugins-hikarisub-can-t-read = HikariSub tidak dapat membaca { $arg1 }.
 
-plugins-there-is-no-user-folder = Tidak ada folder pengguna untuk menyimpan plugin.
-
-plugins-that-is-not-a-plugin = Bukan id plugin yang valid.
-
-plugins-hikari-plugin-json-isn-t = hikari-plugin.json tidak valid: { $arg1 }
-
-plugins-hikarisub-can-t-write = HikariSub tidak dapat menulis { $arg1 }.
-
-plugins-plugins-are-not-available = Plugin tidak tersedia.
-
 plugins-the-package-changed-after-the = Paket berubah setelah disetujui; pemasangan dibatalkan.
 
-plugins-the-plugin-changed-while-its = Plugin berubah saat pembaruannya diunduh.
-
 plugins-this-package-is-not-an = Paket ini adalah "{ $arg1 }", bukan pembaruan untuk "{ $arg2 }".
-
-plugins-choose-a-plugin-package-first = Pilih paket plugin terlebih dahulu.
 
 plugins-plugins = Plugin
 
@@ -386,8 +370,6 @@ plugins-it-stopped-unexpectedly = Berhenti tiba-tiba.
 
 plugins-it-was-force-stopped = Dihentikan paksa.
 
-plugins-can-t-start = Tidak dapat dimulai: { $arg1 }
-
 plugins-its-nodes-can-t-run = Simpulnya tidak dapat dijalankan: { $arg1 }
 
 plugins-node-code-unreadable = simpul "{ $arg1 }": tidak dapat membaca { $arg2 }
@@ -401,8 +383,6 @@ plugins-failed = "{ $arg1 }" gagal.
 plugins-its-handler-failed = Penangan { $arg1 } gagal: { $arg2 }
 
 plugins-the-plugin-stopped-unexpectedly-its = Plugin berhenti tiba-tiba. Plugin akan dimulai ulang saat perintah berikutnya dijalankan.
-
-plugins-force-stopped = Dihentikan paksa.
 
 plugins-the-plugin-isn-t-running = Plugin tidak sedang berjalan.
 
@@ -479,10 +459,6 @@ plugins-choose-folder = Pilih folder…
 plugins-save-a-file = { $arg1 }: simpan berkas
 
 plugins-choose-a-file = { $arg1 }: pilih berkas
-
-plugins-all-files = Semua berkas (*)
-
-plugins-hikarisub-closed-while-its-panel = HikariSub tertutup saat panelnya terbuka, sehingga panelnya tetap tertutup sampai Anda memilih Muat lagi.
 
 plugins-its-panel-couldn-t-load = Panelnya "{ $arg1 }" gagal dimuat: { $arg2 }
 
@@ -580,8 +556,6 @@ plugins-the-plugin-is-the-program = Plugin ini adalah program { $arg1 }, yang ti
 
 plugins-offers-mcp-servers-in-settings = Menawarkan server MCP di Pengaturan › AI, nonaktif sampai Anda menyalakannya: { $arg1 }
 
-plugins-text-71d2fba9 = { $arg1 } ({ $arg2 })
-
 plugins-the-plugin-isn-t-on = Plugin tidak aktif.
 
 plugins-colour-theme = Tema warna: { $arg1 }
@@ -636,8 +610,6 @@ plugins-unload-85f14665 = Lepas…
 
 plugins-its-manifest-now-says-the = Id manifes berubah menjadi "{ $arg1 }". Lepas lalu muat ulang foldernya.
 
-plugins-stopped-020af7ed = { $arg1 } berhenti: { $arg2 }
-
 plugins-theme-gone = "{ $theme }" dari { $plugin } tidak lagi tersedia; beralih ke { $instead }.
 
 plugins-icon-theme-gone = Ikon "{ $theme }" dari { $plugin } tidak lagi tersedia; menggunakan ikon bawaan HikariSub.
@@ -650,8 +622,6 @@ plugins-copy-192718eb = Salinan { $arg1 }
 
 plugins-can-t-write-the-theme = Tidak dapat menulis plugin tema ke { $arg1 }.
 
-plugins-takes-text = "{ $arg1 }" menerima teks
-
 plugins-no-system-keychain-to-keep = Tidak ada gantungan kunci sistem untuk menyimpannya
 
 plugins-couldn-t-keep-in-the = Tidak dapat menyimpan "{ $arg1 }" di gantungan kunci sistem
@@ -662,11 +632,7 @@ plugins-webview-restart-xwayland = Mulai ulang di XWayland
 
 plugins-webview-disabled-almalinux9 = Panel tampilan web dinonaktifkan di AlmaLinux 9.
 
-plugins-settings-ellipsis = Pengaturan…
-
 plugins-built-in-since = Bawaan sejak { $version }
-
-plugins-node-plugin-turned-off = Plugin { $name } ({ $id }) dinonaktifkan
 
 plugins-made-for-an-older-hikarisub = Dibuat untuk versi HikariSub lebih lama dan tidak kompatibel dengan versi ini. Pasang versi yang lebih baru.
 

@@ -39,7 +39,6 @@ const OVERDRAW: f32 = 400.0;
 const GAP: f32 = 8.0;
 const EDITOR_LINES: (usize, usize) = (2, 12);
 
-/// An answer being written by hand.
 struct Editing {
     conflict: usize,
     text: Entity<TextareaState>,
@@ -47,7 +46,6 @@ struct Editing {
     _changes: Subscription,
 }
 
-/// What the answers so far change in the current branch's version.
 struct AllChanges {
     changes: LineChanges,
     columns: Vec<Column>,
@@ -56,7 +54,6 @@ struct AllChanges {
     selected: Option<usize>,
 }
 
-/// The tab that answers one file's conflicts.
 pub(super) struct MergeView {
     source_control: Entity<SourceControl>,
     opened_in: WindowId,
@@ -65,7 +62,6 @@ pub(super) struct MergeView {
     answers: Vec<Option<MergeAnswer>>,
     current: usize,
     editing: Vec<Editing>,
-    /// The same conflict, with what something else wrote to the file since the tab opened.
     rewritten: Option<Arc<FileMerge>>,
     shows_all: bool,
     all: Option<AllChanges>,

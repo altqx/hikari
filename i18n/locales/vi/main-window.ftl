@@ -76,8 +76,6 @@ main-window-recently-opened-videos = Video mở gần đây
 
 main-window-recently-opened-keyframes = Khung hình chính mở gần đây
 
-main-window-open-dummy-video-9e79762c = Mở video giả lập
-
 main-window-set-audio-position-to-video = Đặt vị trí âm thanh theo thời gian video
 
 main-window-unload-video = Gỡ video
@@ -141,8 +139,6 @@ main-window-find-previous = Tìm trước đó
 main-window-style-manager = Trình quản lý k&iểu chữ
 
 main-window-carries-each-selected-line-s = Ngoại suy thẻ { $arg1 } có canh thời gian của từng dòng đã chọn ra toàn bộ thời lượng với cùng tốc độ
-
-main-window-extrapolate-to-the-line = Ngoại suy { $arg1 } ra toàn dòng
 
 main-window-remove-from-the-layout = Gỡ khỏi bố cục
 
@@ -357,10 +353,6 @@ main-window-applies-after-effects-motion-data = Áp dụng dữ liệu chuyển 
 main-window-apply-motion-data = Áp dụng dữ liệu chuyển động…
 
 main-window-applies-power-pin-tracking-data = Áp dụng dữ liệu theo dõi Power-Pin cho các dòng đã chọn (mỗi khung hình một dòng)
-
-main-window-find-fade-1aa64c93 = Tìm hiệu ứng mờ dần
-
-main-window-track-colour-e0d91193 = Theo dõi màu sắc
 
 main-window-reload-video = Tải lại video
 
@@ -590,10 +582,6 @@ main-window-hikarisub-was-not-installed-because = Chưa cài đặt HikariSub { 
 
 main-window-the-package-manager-could-not = Trình quản lý gói không thể cài đặt HikariSub { $arg1 } (lỗi { $arg2 }). Tệp gói: { $arg3 }.
 
-main-window-installer = trình cài đặt
-
-main-window-portable = bản di động
-
 main-window-update-downloaded = Đã tải bản cập nhật: { $arg1 }
 
 main-window-hikarisub-is-ready-to-install = HikariSub { $arg1 } đã sẵn sàng cài đặt
@@ -633,8 +621,6 @@ main-window-don-t-ask-again = Không hỏi lại
 main-window-details = Chi tiết
 
 main-window-copy-details = Sao chép chi tiết
-
-main-window-notices = Thông báo
 
 main-window-dismiss = Đóng
 
@@ -795,8 +781,6 @@ main-window-hotkeys-toml = hotkeys.toml: { $arg1 }
 main-window-fix-minor-errors-was-removed = Tính năng Sửa lỗi nhỏ đã bị loại bỏ. Các quy tắc của bạn vẫn nằm trong { $arg1 } và không được dùng nữa.
 
 main-window-times-the-active-line-to = Canh thời gian dòng hiện tại theo các khung hình liên tiếp nơi điểm đã chọn giữ nguyên màu sắc
-
-main-window-align-to-video-d03083a1 = Căn chỉnh theo video
 
 main-window-project = Dự án
 

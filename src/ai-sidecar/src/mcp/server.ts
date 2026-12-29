@@ -5,7 +5,7 @@ import type { JsonSchema } from "../tools/schema";
 import { ToolSet, type CallToolResult, type HikariCalls, type ToolCallContext, type ToolSource } from "../tools/toolset";
 import { httpStatus, McpError } from "./errors";
 import { Prompts } from "./prompts";
-import { Resources, type ClipResolver } from "./resources";
+import { Resources } from "./resources";
 import { kRelatedTaskMeta, TaskManager, type TaskRuntimeOptions } from "./tasks";
 
 export const kProtocolVersion = "2026-07-28";
@@ -80,10 +80,7 @@ export interface ServerInfo {
 }
 
 export interface McpServerOptions {
-    defaultConfig?: McpConfig;
-    prompts?: Prompts;
     tasks?: TaskRuntimeOptions;
-    clips?: ClipResolver;
     onNotify?: (connection: string, message: string) => void;
     externalMcp?: boolean;
 }
@@ -190,16 +187,6 @@ function parseGroups(value: unknown): string[] {
     return deduped;
 }
 
-function envConfig(): McpConfig {
-    const profile = process.env.HIKARI_MCP_PROFILE?.trim();
-    const groupsRaw = process.env.HIKARI_MCP_GROUPS?.trim();
-    const groups = groupsRaw ? [...new Set(groupsRaw.split(",").map((g) => g.trim()).filter(Boolean))].slice(0, kMaxGroups) : undefined;
-    return {
-        ...(profile ? { profile } : {}),
-        ...(groups && groups.length > 0 ? { groups } : {}),
-    };
-}
-
 function compactInputSchema(schema: JsonSchema, depth = 0): JsonSchema {
     const out: JsonSchema = {};
     for (const [key, value] of Object.entries(schema)) {
@@ -265,10 +252,8 @@ function capabilities(): Record<string, unknown> {
 export class McpServer {
     private readonly connections = new Map<string, Connection>();
     private readonly listeners = new Map<string, Set<(message: string) => void>>();
-    private readonly prompts: Prompts;
-    private readonly defaultConfig?: McpConfig;
+    private readonly prompts = new Prompts();
     private readonly taskOptions?: TaskRuntimeOptions;
-    private readonly clipResolver?: ClipResolver;
     private readonly onNotify?: (connection: string, message: string) => void;
     private readonly externalMcp: boolean;
 
@@ -277,10 +262,7 @@ export class McpServer {
         private readonly sources: () => readonly ToolSource[] = () => [],
         private readonly skillsFor: SkillsFor = (calls) => new Skills(calls),
         options: McpServerOptions = {}) {
-        this.prompts = options.prompts ?? new Prompts();
-        this.defaultConfig = options.defaultConfig;
         this.taskOptions = options.tasks;
-        this.clipResolver = options.clips;
         this.onNotify = options.onNotify;
         this.externalMcp = options.externalMcp === true;
     }
@@ -378,11 +360,8 @@ export class McpServer {
         for (const state of this.connections.values()) {
             for (const task of state.tasks.list().tasks) {
                 if (task.status === "working" || task.status === "input_required") {
-                    try {
-                        state.tasks.cancel(task.taskId);
-                        cancelled++;
-                    } catch {
-                    }
+                    state.tasks.cancel(task.taskId);
+                    cancelled++;
                 }
             }
             for (const controller of state.running.values())
@@ -397,28 +376,14 @@ export class McpServer {
             const calls = this.callsFor(name, () => state!.client);
             const tools = new ToolSet(calls, this.catalogue(), this.sources,
                 this.externalMcp ? { externalMcp: true } : undefined);
-            const defaults = this.defaultConfig ?? envConfig();
-            let profile: McpProfile = "progressive";
-            try {
-                profile = parseProfile(defaults.profile);
-            } catch {
-                profile = "progressive";
-            }
-            const extraGroups = new Set<string>();
-            if (Array.isArray(defaults.groups)) {
-                const valid = new Set(tools.availableGroups());
-                for (const group of defaults.groups)
-                    if (valid.has(group))
-                        extraGroups.add(group);
-            }
             const created: Connection = {
                 name,
                 calls,
                 tools,
-                resources: new Resources(calls, this.clipResolver),
+                resources: new Resources(calls),
                 tasks: new TaskManager((payload) => this.emit(created, payload), this.taskOptions),
-                profile,
-                extraGroups,
+                profile: "progressive",
+                extraGroups: new Set(),
                 activated: new Set(),
                 running: new Map(),
                 cancelled: new Set(),

@@ -199,11 +199,6 @@ fn tokenize_family(name: &str) -> Vec<String> {
     out
 }
 
-/// Normalizes a font family name into a canonical lowercase space-separated token key.
-pub fn normalize_family_key(name: &str) -> String {
-    tokenize_family(name).join(" ")
-}
-
 fn compact_key(tokens: &[String]) -> String {
     let mut out = String::new();
     for tok in tokens {

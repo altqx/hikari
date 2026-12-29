@@ -6,8 +6,6 @@ status-bar-lines-selected = { $arg1 } lines selected
 
 status-bar-hidden = ({ $arg1 } hidden)
 
-status-bar-time-elapsed = Time elapsed: { $arg1 }
-
 status-bar-video-zoom = Video zoom
 
 status-bar-video-duration = Video duration

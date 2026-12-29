@@ -12,16 +12,6 @@ pub trait AudioPcmSource: Send + Sync {
         self.sample_count().saturating_mul(1000) / rate
     }
     fn read_mono_i16(&self, start_sample: i64, out: &mut [i16]);
-    fn read_mono_f32(&self, start_sample: i64, out: &mut [f32]) {
-        if out.is_empty() {
-            return;
-        }
-        let mut tmp = vec![0i16; out.len()];
-        self.read_mono_i16(start_sample, &mut tmp);
-        for (dst, &src) in out.iter_mut().zip(tmp.iter()) {
-            *dst = f32::from(src) / 32768.0;
-        }
-    }
 }
 
 pub fn audio_scale_from_slider(position: i32) -> f32 {

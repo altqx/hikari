@@ -1,5 +1,3 @@
-#![forbid(unsafe_code)]
-
 use crate::recording_launcher::RecordingLauncher;
 use hikari_ai::sandbox::{Sandbox, SandboxLauncher, SandboxProfile};
 use hikari_ai::sidecar_host::*;

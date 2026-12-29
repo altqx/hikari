@@ -138,8 +138,6 @@ tracking-open-tracking-data = Mở dữ liệu theo dõi
 
 tracking-tracking-data-txt = Dữ liệu theo dõi (*.txt)
 
-tracking-all-files = Tất cả tệp (*)
-
 tracking-apply-motion-data = Áp dụng dữ liệu chuyển động
 
 tracking-motion-data = Dữ liệu chuyển động

@@ -122,8 +122,6 @@ documents-could-not-import-line-nothing = Não foi possível importar { $arg1 } 
 
 documents-could-not-import-nothing-was = Não foi possível importar { $arg1 }: { $arg2 }.
 
-documents-choose-where-to-save-the = Escolha onde salvar o documento sem título.
-
 documents-the-file-is-not-text-9da21eb4 = O arquivo não é um texto válido nessa codificação. Nada foi alterado.
 
 documents-the-frame-rate-in-settings = A taxa de quadros em Configurações › Conversão não é válida. Corrija-a e salve novamente.
@@ -326,8 +324,6 @@ documents-last-line-lasts-s = Duração da última linha (s)
 documents-choose-another-file = Escolher outro arquivo…
 
 documents-import = Importar
-
-documents-text = { $arg1 } ({ $arg2 })
 
 documents-could-not-be-saved-4243307c = Não foi possível salvar { $arg1 }: { $arg2 }
 

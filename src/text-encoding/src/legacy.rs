@@ -122,44 +122,15 @@ fn fold_crlf(bytes: &[u8]) -> Cow<'_, [u8]> {
     Cow::Owned(out)
 }
 
-fn wide_decode(name: &str, bytes: &[u8], platform: LegacyTextPlatform) -> Option<String> {
-    let little_by_default = platform == LegacyTextPlatform::Windows;
-    match name {
-        "UTF-16LE" => decode_utf16_strict(bytes.strip_prefix(&[0xFF, 0xFE]).unwrap_or(bytes), true),
-        "UTF-16BE" => {
-            decode_utf16_strict(bytes.strip_prefix(&[0xFE, 0xFF]).unwrap_or(bytes), false)
-        }
-        "UTF-32LE" => decode_utf32_strict(
-            bytes
-                .strip_prefix(&[0xFF, 0xFE, 0x00, 0x00])
-                .unwrap_or(bytes),
-            true,
-        ),
-        "UTF-32BE" => decode_utf32_strict(
-            bytes
-                .strip_prefix(&[0x00, 0x00, 0xFE, 0xFF])
-                .unwrap_or(bytes),
-            false,
-        ),
-        "UTF-32" => {
-            if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE, 0x00, 0x00]) {
-                decode_utf32_strict(rest, true)
-            } else if let Some(rest) = bytes.strip_prefix(&[0x00, 0x00, 0xFE, 0xFF]) {
-                decode_utf32_strict(rest, false)
-            } else {
-                decode_utf32_strict(bytes, little_by_default)
-            }
-        }
-        "UTF-16" => {
-            if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
-                decode_utf16_strict(rest, true)
-            } else if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
-                decode_utf16_strict(rest, false)
-            } else {
-                decode_utf16_strict(bytes, little_by_default)
-            }
-        }
-        _ => None,
+fn wide_decode(bytes: &[u8]) -> Option<String> {
+    if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE, 0x00, 0x00]) {
+        decode_utf32_strict(rest, true)
+    } else if let Some(rest) = bytes.strip_prefix(&[0x00, 0x00, 0xFE, 0xFF]) {
+        decode_utf32_strict(rest, false)
+    } else if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        decode_utf16_strict(rest, true)
+    } else {
+        decode_utf16_strict(bytes.strip_prefix(&[0xFE, 0xFF])?, false)
     }
 }
 
@@ -234,9 +205,7 @@ pub fn decode_legacy_text(bytes: &[u8], platform: LegacyTextPlatform) -> Option<
         let slice = if has_utf8_bom { &data[3..] } else { &data };
         std::str::from_utf8(slice).ok().map(str::to_owned)
     } else if wide {
-        wide_decode(&charset, &data, platform)
-    } else if charset.is_empty() {
-        std::str::from_utf8(&data).ok().map(str::to_owned)
+        wide_decode(&data)
     } else {
         decode_named(&charset, &data)
     }?;

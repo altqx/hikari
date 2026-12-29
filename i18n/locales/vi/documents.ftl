@@ -122,8 +122,6 @@ documents-could-not-import-line-nothing = Không thể nhập { $arg1 } (dòng {
 
 documents-could-not-import-nothing-was = Không thể nhập { $arg1 }: { $arg2 }.
 
-documents-choose-where-to-save-the = Chọn nơi lưu tài liệu chưa đặt tên.
-
 documents-the-file-is-not-text-9da21eb4 = Tệp không phải văn bản hợp lệ theo bảng mã đó. Không có gì thay đổi.
 
 documents-the-frame-rate-in-settings = Tốc độ khung hình trong Cài đặt › Chuyển đổi không hợp lệ. Hãy sửa rồi lưu lại.
@@ -305,8 +303,6 @@ documents-last-line-lasts-s = Thời lượng dòng cuối (giây)
 documents-choose-another-file = Chọn tệp khác…
 
 documents-import = Nhập
-
-documents-text = { $arg1 } ({ $arg2 })
 
 documents-could-not-be-saved-4243307c = Không thể lưu { $arg1 }: { $arg2 }
 

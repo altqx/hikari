@@ -36,31 +36,26 @@ impl From<serde_json::Error> for SnapshotError {
     }
 }
 
-/// Frame metadata captured alongside a GPUI debug accessibility tree.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-pub struct A11yFrameInfo {
-    #[serde(default)]
-    pub frame_number: u64,
-    #[serde(default)]
-    pub window_title: Option<String>,
-    #[serde(default)]
-    pub node_count: usize,
-    #[serde(default)]
-    pub tab_stop_count: usize,
-    #[serde(default)]
-    pub scale_factor: f32,
-}
-
 /// Owned data for one node in a parsed [`A11yTreeSnapshot`].
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct A11yNodeData {
-    pub id: String,
+    #[serde(default)]
     pub accesskit_id: String,
+    #[serde(default)]
     pub children: Vec<String>,
     pub element_id: Option<String>,
     pub view: Option<String>,
+    #[serde(default)]
     pub synthetic: bool,
+    #[serde(default)]
+    pub aria: A11yAriaData,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct A11yAriaData {
+    #[serde(default)]
     pub role: String,
+    #[serde(default, rename = "on_action")]
     pub actions: Vec<String>,
     pub label: Option<String>,
     pub description: Option<String>,
@@ -90,7 +85,6 @@ pub struct A11yNodeData {
 /// Borrowed view of one node inside an [`A11yTreeSnapshot`].
 #[derive(Clone, Copy, Debug)]
 pub struct A11yNodeView<'a> {
-    tree: &'a A11yTreeSnapshot,
     data: &'a A11yNodeData,
 }
 
@@ -99,39 +93,20 @@ impl<'a> A11yNodeView<'a> {
         self.data
     }
 
-    pub fn id(&self) -> &'a str {
-        &self.data.id
-    }
-
     pub fn accesskit_id(&self) -> &'a str {
         &self.data.accesskit_id
     }
 
     pub fn role(&self) -> &'a str {
-        &self.data.role
+        &self.data.aria.role
     }
 
     pub fn name(&self) -> Option<&'a str> {
-        self.data.label.as_deref()
-    }
-
-    pub fn description(&self) -> Option<&'a str> {
-        self.data.description.as_deref()
-    }
-
-    pub fn value(&self) -> Option<&'a str> {
-        self.data.value.as_deref()
-    }
-
-    pub fn children(&self) -> impl Iterator<Item = A11yNodeView<'a>> + 'a {
-        self.data
-            .children
-            .iter()
-            .filter_map(|child_id| self.tree.node(child_id))
+        self.data.aria.label.as_deref()
     }
 
     pub fn supports_action(&self, action: &str) -> bool {
-        self.data.actions.iter().any(|a| a == action)
+        self.data.aria.actions.iter().any(|a| a == action)
     }
 }
 
@@ -141,7 +116,6 @@ pub struct A11yTreeSnapshot {
     root: String,
     gpui_focus: Option<String>,
     active_descendant_focus: Option<String>,
-    frame: Option<A11yFrameInfo>,
     nodes: BTreeMap<String, A11yNodeData>,
 }
 
@@ -150,54 +124,8 @@ struct RawTree {
     root: Option<String>,
     gpui_focus: Option<String>,
     active_descendant_focus: Option<String>,
-    frame: Option<A11yFrameInfo>,
     #[serde(default)]
-    nodes: BTreeMap<String, RawNode>,
-}
-
-#[derive(Deserialize)]
-struct RawNode {
-    #[serde(default)]
-    accesskit_id: String,
-    #[serde(default)]
-    children: Vec<String>,
-    element_id: Option<String>,
-    view: Option<String>,
-    #[serde(default)]
-    synthetic: bool,
-    #[serde(default)]
-    aria: RawAria,
-}
-
-#[derive(Default, Deserialize)]
-struct RawAria {
-    #[serde(default)]
-    role: String,
-    #[serde(default)]
-    on_action: Vec<String>,
-    label: Option<String>,
-    description: Option<String>,
-    value: Option<String>,
-    keyboard_shortcut: Option<String>,
-    access_key: Option<String>,
-    placeholder: Option<String>,
-    tooltip: Option<String>,
-    role_description: Option<String>,
-    selected: Option<bool>,
-    expanded: Option<bool>,
-    toggled: Option<String>,
-    orientation: Option<String>,
-    numeric_value: Option<f64>,
-    min_numeric_value: Option<f64>,
-    max_numeric_value: Option<f64>,
-    numeric_value_step: Option<f64>,
-    level: Option<usize>,
-    position_in_set: Option<usize>,
-    size_of_set: Option<usize>,
-    row_index: Option<usize>,
-    column_index: Option<usize>,
-    row_count: Option<usize>,
-    column_count: Option<usize>,
+    nodes: BTreeMap<String, A11yNodeData>,
 }
 
 impl A11yTreeSnapshot {
@@ -205,65 +133,19 @@ impl A11yTreeSnapshot {
     pub fn parse_gpui_debug_json(json: &str) -> Result<Self, SnapshotError> {
         let raw: RawTree = serde_json::from_str(json)?;
         let root = raw.root.ok_or(SnapshotError::MissingRoot)?;
-        let mut nodes = BTreeMap::new();
-        for (id, node) in raw.nodes {
-            nodes.insert(
-                id.clone(),
-                A11yNodeData {
-                    id,
-                    accesskit_id: node.accesskit_id,
-                    children: node.children,
-                    element_id: node.element_id,
-                    view: node.view,
-                    synthetic: node.synthetic,
-                    role: node.aria.role,
-                    actions: node.aria.on_action,
-                    label: node.aria.label,
-                    description: node.aria.description,
-                    value: node.aria.value,
-                    keyboard_shortcut: node.aria.keyboard_shortcut,
-                    access_key: node.aria.access_key,
-                    placeholder: node.aria.placeholder,
-                    tooltip: node.aria.tooltip,
-                    role_description: node.aria.role_description,
-                    selected: node.aria.selected,
-                    expanded: node.aria.expanded,
-                    toggled: node.aria.toggled,
-                    orientation: node.aria.orientation,
-                    numeric_value: node.aria.numeric_value,
-                    min_numeric_value: node.aria.min_numeric_value,
-                    max_numeric_value: node.aria.max_numeric_value,
-                    numeric_value_step: node.aria.numeric_value_step,
-                    level: node.aria.level,
-                    position_in_set: node.aria.position_in_set,
-                    size_of_set: node.aria.size_of_set,
-                    row_index: node.aria.row_index,
-                    column_index: node.aria.column_index,
-                    row_count: node.aria.row_count,
-                    column_count: node.aria.column_count,
-                },
-            );
-        }
-        if !nodes.contains_key(&root) {
+        if !raw.nodes.contains_key(&root) {
             return Err(SnapshotError::UnknownRoot(root));
         }
         Ok(Self {
             root,
             gpui_focus: raw.gpui_focus,
             active_descendant_focus: raw.active_descendant_focus,
-            frame: raw.frame,
-            nodes,
+            nodes: raw.nodes,
         })
     }
 
-    pub fn frame(&self) -> Option<&A11yFrameInfo> {
-        self.frame.as_ref()
-    }
-
     pub fn node(&self, id: &str) -> Option<A11yNodeView<'_>> {
-        self.nodes
-            .get(id)
-            .map(|data| A11yNodeView { tree: self, data })
+        self.nodes.get(id).map(|data| A11yNodeView { data })
     }
 
     pub fn root(&self) -> A11yNodeView<'_> {
@@ -276,16 +158,6 @@ impl A11yTreeSnapshot {
             .as_deref()
             .and_then(|id| self.node(id))
             .or_else(|| self.gpui_focus.as_deref().and_then(|id| self.node(id)))
-    }
-
-    pub fn gpui_focus(&self) -> Option<A11yNodeView<'_>> {
-        self.gpui_focus.as_deref().and_then(|id| self.node(id))
-    }
-
-    pub fn active_descendant_focus(&self) -> Option<A11yNodeView<'_>> {
-        self.active_descendant_focus
-            .as_deref()
-            .and_then(|id| self.node(id))
     }
 
     /// Depth-first pre-order traversal starting from the window root.
@@ -318,44 +190,6 @@ impl A11yTreeSnapshot {
             .into_iter()
             .filter(|node| node.role() == role)
             .collect()
-    }
-
-    /// Formats a human-readable indented tree summary for test failure diagnostics.
-    pub fn describe_tree(&self) -> String {
-        let mut out = String::new();
-        self.describe_node(self.root(), 0, &mut out);
-        out
-    }
-
-    fn describe_node(&self, node: A11yNodeView<'_>, depth: usize, out: &mut String) {
-        for _ in 0..depth {
-            out.push_str("  ");
-        }
-        out.push_str(node.role());
-        if let Some(name) = node.name() {
-            out.push_str(" \"");
-            out.push_str(name);
-            out.push('"');
-        }
-        if let Some(desc) = node.description() {
-            out.push_str(" (");
-            out.push_str(desc);
-            out.push(')');
-        }
-        if node.data.selected == Some(true) {
-            out.push_str(" [selected]");
-        }
-        if let Some(expanded) = node.data.expanded {
-            out.push_str(if expanded {
-                " [expanded]"
-            } else {
-                " [collapsed]"
-            });
-        }
-        out.push('\n');
-        for child in node.children() {
-            self.describe_node(child, depth + 1, out);
-        }
     }
 }
 
@@ -420,7 +254,6 @@ mod tests {
     fn parses_gpui_debug_json_and_resolves_active_descendant_focus() {
         let tree = A11yTreeSnapshot::parse_gpui_debug_json(SAMPLE_JSON).unwrap();
         assert_eq!(tree.root().role(), "Window");
-        assert_eq!(tree.frame().unwrap().frame_number, 3);
         assert!(tree.has_node("Table", "Subtitle lines"));
         assert!(tree.has_node("ColumnHeader", "Text"));
 
@@ -428,15 +261,13 @@ mod tests {
         assert_eq!(focused.role(), "GridCell");
         assert_eq!(focused.name(), Some("line 5"));
         assert_eq!(focused.accesskit_id(), "9001");
-        assert_eq!(focused.data().row_index, Some(4));
-        assert_eq!(focused.data().column_index, Some(12));
-        assert_eq!(focused.data().selected, Some(true));
-        assert_eq!(focused.data().expanded, Some(false));
+        let aria = &focused.data().aria;
+        assert_eq!(aria.description.as_deref(), Some("5, Text"));
+        assert_eq!(aria.row_index, Some(4));
+        assert_eq!(aria.column_index, Some(12));
+        assert_eq!(aria.selected, Some(true));
+        assert_eq!(aria.expanded, Some(false));
         assert!(focused.supports_action("Expand"));
-
-        let desc = tree.describe_tree();
-        assert!(desc.contains("Table \"Subtitle lines\""));
-        assert!(desc.contains("GridCell \"line 5\" (5, Text) [selected] [collapsed]"));
     }
 
     #[test]

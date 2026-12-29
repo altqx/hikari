@@ -10,10 +10,6 @@ agent-markdown-md = Markdown (*.md)
 
 agent-the-thread-couldn-t-be = Không thể lưu luồng tại vị trí này.
 
-agent-agent-panel = Bảng Tác nhân
-
-agent-new-agent-thread = Luồng tác nhân mới
-
 agent-manual = Thủ công
 
 agent-full-access = Toàn quyền
@@ -220,8 +216,6 @@ agent-install-with-full-trust-title = Cài đặt với quyền tin cậy hoàn 
 
 agent-install-this-plugin = Cài đặt plugin này?
 
-agent-text-87606f5d = { $arg1 } { $arg2 } · { $arg3 }
-
 agent-full-trust-it-may-show = Tin cậy hoàn toàn: có thể hiển thị bảng web riêng bên trong HikariSub.
 
 agent-restricted-it-runs-in-the = Giới hạn: chạy trong hộp cát.
@@ -351,8 +345,6 @@ agent-more = +{ $count } nữa
 agent-more-attached-file-s = Thêm { $count } tệp đính kèm nữa
 
 agent-ask-or-type-to-attach = Nhập yêu cầu, gõ @ để đính kèm tệp, / để gọi lệnh
-
-agent-attach-a-file = Đính kèm tệp
 
 agent-delete-thread-039099ac = Xoá luồng…
 
@@ -490,10 +482,6 @@ agent-continue = Tiếp tục.
 agent-retry-the-turn = Thử lại lượt này
 
 agent-show-the-log = Hiện nhật ký
-
-agent-claude-code = Claude Code
-
-agent-codex = Codex
 
 agent-it-took-longer-than-30 = Quá thời gian chờ sau 30 giây.
 
@@ -841,22 +829,6 @@ agent-diff-keep = Giữ lại
 
 agent-diff-undo = Hoàn tác
 
-agent-visual-review-title = So sánh khung hình
-
-agent-visual-before = Trước
-
-agent-visual-after = Sau
-
-agent-visual-split = Chia đôi
-
-agent-visual-split-percent = { $percent }%
-
-agent-visual-split-less = Hẹp hơn
-
-agent-visual-split-more = Rộng hơn
-
-agent-visual-frame-unavailable = Không có bản xem trước khung hình
-
 agent-clip-preview-title = Đoạn xem trước đã ghép phụ đề
 
 agent-clip-open = Mở xem trước
@@ -870,8 +842,6 @@ agent-batch-edit-title = Sửa mã hàng loạt
 agent-batch-mode-script = Tập lệnh
 
 agent-batch-mode-hss = Bản vá HSS
-
-agent-batch-mode-apply = Sửa hàng loạt
 
 agent-batch-dry-run = Chạy thử
 
@@ -1146,8 +1116,6 @@ agent-workflows-new = Quy trình mới
 agent-workflows-slash-run = Chạy mẫu quy trình
 
 agent-workflows-slash-manage = Quản lý mẫu quy trình
-
-agent-workflows-empty-custom = Chưa lưu mẫu quy trình tuỳ chỉnh nào.
 
 agent-workflows-scope-builtin = Tích hợp sẵn
 

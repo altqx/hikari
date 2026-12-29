@@ -1,9 +1,5 @@
 quick-pick-quick-open-28fdaa47 = Quick Open…
 
-quick-pick-command-palette-48332595 = Command palette…
-
-quick-pick-clear-command-history = Clear command history
-
 quick-pick-no-matches = No matches
 
 quick-pick-back = Back

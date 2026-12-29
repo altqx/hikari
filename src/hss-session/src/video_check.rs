@@ -1,5 +1,3 @@
-//! The video a `.hss` was timed to, and what differs in another one.
-
 use crate::binding::HssBinding;
 use hikari_document::{DocumentSession, SubtitleDocument};
 use hikari_hss::{VideoCheck, parse_hss_number};

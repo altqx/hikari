@@ -55,19 +55,11 @@ impl OrderedJson {
         matches!(self, Self::Null)
     }
 
-    pub fn is_bool(&self) -> bool {
-        matches!(self, Self::Bool(_))
-    }
-
     pub fn as_bool(&self) -> Option<bool> {
         match self {
             Self::Bool(b) => Some(*b),
             _ => None,
         }
-    }
-
-    pub fn is_int(&self) -> bool {
-        matches!(self, Self::Int(_))
     }
 
     pub fn as_int(&self) -> Option<i64> {
@@ -82,14 +74,6 @@ impl OrderedJson {
             Self::String(s) => Some(s.as_str()),
             _ => None,
         }
-    }
-
-    pub fn is_string(&self) -> bool {
-        matches!(self, Self::String(_))
-    }
-
-    pub fn is_array(&self) -> bool {
-        matches!(self, Self::Array(_))
     }
 
     pub fn as_array(&self) -> Option<&[OrderedJson]> {

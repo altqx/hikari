@@ -49,11 +49,7 @@ audio-stop-playback = Parar reprodução
 
 audio-play-to-the-end = Reproduzir até o fim
 
-audio-in = Entrada
-
 audio-add-lead-in-to-the = Adicionar antecipação à linha ativa
-
-audio-out = Saída
 
 audio-add-lead-out-to-the = Adicionar prolongamento à linha ativa
 
@@ -93,8 +89,6 @@ audio-options-for-applying-changes = Opções para aplicar alterações
 audio-apply-changes-automatically = Aplicar alterações automaticamente
 
 audio-go-to-the-next-line = Ir para a próxima linha após aplicar
-
-audio-line-e74a3be3 = Linha
 
 audio-line-timing = Temporização de linha
 

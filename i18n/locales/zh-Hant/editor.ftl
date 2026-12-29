@@ -222,8 +222,6 @@ editor-no-unconfirmed-lines-found = 找不到未確認的字幕列
 
 editor-no-untranslated-lines-found = 找不到未翻譯的字幕列
 
-editor-active-line = { $arg1 }，目前列 { $arg2 }
-
 editor-enter-the-text-the-button = 輸入此按鈕要插入的文字
 
 editor-enter-the-tag-for-example = 輸入標籤，例如 \blur2

@@ -13,13 +13,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use hikari_ass::{SaveOptions, encode_ass};
+use hikari_ass::{SaveOptions, encode_ass, encode_srt};
 use hikari_matroska::{
-    AttachmentReadLimits, HelperMatroskaPort, MatroskaAttachment, MatroskaCodec, MatroskaError,
-    MatroskaFailure, MatroskaPacket, MatroskaPort, MatroskaSubtitles, MatroskaTrack,
-    matroska_document, matroska_line,
+    HelperMatroskaPort, MatroskaCodec, MatroskaError, MatroskaFailure, MatroskaLoadHooks,
+    MatroskaLoaded, MatroskaPacket, MatroskaPort, MatroskaSubtitleLoad, MatroskaSubtitles,
+    MatroskaTrack, matroska_document, matroska_line,
 };
 use hikari_video::overlay::{FontLease, RenderSnapshot};
+use serde_json::Value;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -162,23 +163,6 @@ fn subtitles(
     slot.borrow_mut().take().unwrap()
 }
 
-fn attachments(
-    port: &HelperMatroskaPort,
-    path: &str,
-) -> Result<Vec<MatroskaAttachment>, MatroskaError> {
-    let slot: Slot<Vec<MatroskaAttachment>> = Rc::new(RefCell::new(None));
-    let out = Rc::clone(&slot);
-    port.attachments(
-        path,
-        AttachmentReadLimits::default(),
-        Box::new(move |res| {
-            *out.borrow_mut() = Some(res);
-        }),
-    );
-    assert!(port.wait_until(TIMEOUT, || slot.borrow().is_some()));
-    slot.borrow_mut().take().unwrap()
-}
-
 fn outcome_of(res: &Result<MatroskaSubtitles, MatroskaError>) -> String {
     match res {
         Ok(_) => "read".to_owned(),
@@ -241,6 +225,222 @@ fn zlib_compressed_tracks_read_as_their_uncompressed_text() {
     }
 }
 
+fn observations() -> Vec<Value> {
+    let path = repo_root()
+        .join("tests/fixtures/legacy-observations/local-y9-demux-20261013/observations.jsonl");
+    let text = fs::read_to_string(&path).expect("read observations.jsonl");
+    text.lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| serde_json::from_str(l).expect("valid jsonl"))
+        .collect()
+}
+
+fn ops_of<'a>(case: &'a Value, kind: &str) -> Vec<&'a Value> {
+    case["ops"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|v| v["op"].as_str() == Some(kind))
+        .collect()
+}
+
+#[derive(Default)]
+struct CaptureState {
+    cannot_open: Option<String>,
+    no_tracks: bool,
+    labels: Option<Vec<Vec<u8>>>,
+    reading: bool,
+    progress: Vec<i32>,
+    loaded: Option<MatroskaLoaded>,
+    ended: Option<MatroskaFailure>,
+}
+
+#[test]
+fn replays_the_legacy_demux_probe() {
+    let cases = observations();
+    assert_eq!(cases.len(), 12);
+    let port = Rc::new(new_port());
+    let mut compared = 0usize;
+
+    for case in &cases {
+        if case["kind"].as_str() != Some("subs") {
+            continue;
+        }
+        let case_name = case["case"].as_str().unwrap();
+        let file_name = case["file"].as_str().unwrap();
+        let file_str = muxed_dir().join(file_name).to_string_lossy().into_owned();
+
+        let chooser = ops_of(case, "chooser");
+        let items = ops_of(case, "chooser-item");
+        let read_track = ops_of(case, "read-track");
+        let cancelled_read = case["result"].as_bool() == Some(false) && !read_track.is_empty();
+        let legacy_progress = ops_of(case, "progress");
+
+        let state = Rc::new(RefCell::new(CaptureState::default()));
+        let runner_slot: Rc<RefCell<Option<MatroskaSubtitleLoad<HelperMatroskaPort>>>> =
+            Rc::new(RefCell::new(None));
+
+        let s1 = Rc::clone(&state);
+        let s2 = Rc::clone(&state);
+        let s3 = Rc::clone(&state);
+        let s4 = Rc::clone(&state);
+        let s5 = Rc::clone(&state);
+        let s6 = Rc::clone(&state);
+        let s7 = Rc::clone(&state);
+
+        let r_choose = Rc::clone(&runner_slot);
+        let r_prog = Rc::clone(&runner_slot);
+        let wanted_row = read_track.first().and_then(|track| {
+            let prefix = format!("{} ", track["n"]);
+            items
+                .iter()
+                .position(|item| item["text"].as_str().unwrap().starts_with(&prefix))
+        });
+        let cancel_at = legacy_progress.len();
+
+        let hooks = MatroskaLoadHooks {
+            cannot_open: Some(Box::new(move |e| {
+                s1.borrow_mut().cannot_open = Some(e.to_owned());
+            })),
+            no_tracks: Some(Box::new(move || {
+                s2.borrow_mut().no_tracks = true;
+            })),
+            choose_track: Some(Box::new(move |labels| {
+                s3.borrow_mut().labels = Some(labels.to_vec());
+                let runner = r_choose.borrow().as_ref().unwrap().clone();
+                match wanted_row {
+                    Some(row) => runner.choose(row as isize),
+                    None => runner.cancel(),
+                }
+            })),
+            reading: Some(Box::new(move || {
+                s4.borrow_mut().reading = true;
+            })),
+            progress: Some(Box::new(move |pct| {
+                let len = {
+                    let mut st = s5.borrow_mut();
+                    st.progress.push(pct);
+                    st.progress.len()
+                };
+                if cancelled_read && len == cancel_at {
+                    let runner = r_prog.borrow().as_ref().unwrap().clone();
+                    runner.cancel();
+                }
+            })),
+            loaded: Some(Box::new(move |l| {
+                s6.borrow_mut().loaded = Some(l);
+            })),
+            ended: Some(Box::new(move |f| {
+                s7.borrow_mut().ended = Some(f);
+            })),
+        };
+
+        let run = MatroskaSubtitleLoad::new(Rc::clone(&port), hooks);
+        *runner_slot.borrow_mut() = Some(run.clone());
+        run.start(&file_str);
+        assert!(
+            port.wait_until(TIMEOUT, || {
+                let st = state.borrow();
+                st.loaded.is_some() || st.ended.is_some()
+            }),
+            "{case_name}"
+        );
+        runner_slot.borrow_mut().take();
+
+        let st = state.borrow();
+        let logs = ops_of(case, "log");
+        if case["open"].as_bool() != Some(true) {
+            assert_eq!(logs.len(), 1, "{case_name}");
+            let expected = logs[0]["text"]
+                .as_str()
+                .unwrap()
+                .replace(file_name, &file_str);
+            assert_eq!(
+                format!(
+                    "Indexing error occurred: {}",
+                    st.cannot_open.as_deref().unwrap()
+                ),
+                expected,
+                "{case_name}"
+            );
+            assert_eq!(st.ended, Some(MatroskaFailure::CannotOpen), "{case_name}");
+            compared += 1;
+            continue;
+        }
+        assert!(st.cannot_open.is_none(), "{case_name}");
+        assert!(logs.is_empty(), "{case_name}");
+
+        let messages = ops_of(case, "message");
+        assert_eq!(st.no_tracks, !messages.is_empty(), "{case_name}");
+        if !messages.is_empty() {
+            assert!(st.loaded.is_none(), "{case_name}");
+            compared += 1;
+            continue;
+        }
+
+        assert_eq!(st.labels.is_some(), !chooser.is_empty(), "{case_name}");
+        if let Some(labels) = &st.labels {
+            assert_eq!(labels.len(), items.len(), "{case_name}");
+            for (actual, expected) in labels.iter().zip(items.iter()) {
+                assert_eq!(
+                    std::str::from_utf8(actual).unwrap(),
+                    expected["text"].as_str().unwrap(),
+                    "{case_name}"
+                );
+            }
+        }
+        if read_track.is_empty() {
+            assert_eq!(st.ended, Some(MatroskaFailure::Cancelled), "{case_name}");
+            assert!(!st.reading, "{case_name}");
+            compared += 1;
+            continue;
+        }
+        assert!(st.reading, "{case_name}");
+        if cancelled_read {
+            assert_eq!(st.ended, Some(MatroskaFailure::Cancelled), "{case_name}");
+            assert!(st.loaded.is_none(), "{case_name}");
+            compared += 1;
+            continue;
+        }
+
+        let loaded = st.loaded.as_ref().expect(case_name);
+        assert_eq!(loaded.track as i64, read_track[0]["n"].as_i64().unwrap());
+        let expected_progress: Vec<i32> = legacy_progress
+            .iter()
+            .map(|p| p["n"].as_i64().unwrap() as i32)
+            .collect();
+        assert_eq!(st.progress, expected_progress, "{case_name}");
+
+        let expected_lines = ops_of(case, "line");
+        assert_eq!(
+            loaded.document.lines().count(),
+            expected_lines.len(),
+            "{case_name}"
+        );
+        let is_srt = loaded.subtitle_path.ends_with(".srt");
+        let saved = String::from_utf8(if is_srt {
+            encode_srt(loaded.document.parts())
+        } else {
+            encode_ass(loaded.document.parts(), SaveOptions::default())
+        })
+        .unwrap();
+        for op in expected_lines.into_iter().chain(ops_of(case, "style")) {
+            let parsed = op["parsed"].as_str().unwrap();
+            assert!(
+                saved.contains(parsed),
+                "{case_name}: missing {parsed:?} in {saved:?}"
+            );
+        }
+        for sinfo in case["sinfo"].as_array().unwrap() {
+            let key = sinfo[0].as_str().unwrap().as_bytes();
+            let value = sinfo[1].as_str().unwrap().as_bytes();
+            assert_eq!(loaded.document.script_info(key), Some(value), "{case_name}");
+        }
+        compared += 1;
+    }
+    assert_eq!(compared, 9);
+}
+
 #[test]
 fn packets_in_file_order_with_their_milliseconds() {
     let port = new_port();
@@ -282,56 +482,6 @@ fn packets_in_file_order_with_their_milliseconds() {
 }
 
 #[test]
-fn attachments_are_byte_identical() {
-    let port = new_port();
-    let file = media_fixtures::ebml::subs();
-    let list = attachments(&port, &fixture("subs")).expect("attachments");
-
-    let mut dump = Vec::new();
-    for x in &list {
-        dump.extend_from_slice(x.track.to_string().as_bytes());
-        dump.push(b'|');
-        dump.push(if x.has_filename { b'1' } else { b'0' });
-        dump.push(b'|');
-        dump.extend_from_slice(&x.filename);
-        dump.push(b'|');
-        dump.extend_from_slice(&x.mimetype);
-        dump.push(b'|');
-        dump.extend_from_slice(x.data.len().to_string().as_bytes());
-        dump.push(b'\n');
-    }
-    let expected_dump: &[u8] = b"\
-6|1|Fixture Sans.ttf|font/ttf|70000\n\
-7|1|dir/sub\\Nested.otf|application/vnd.ms-opentype|5000\n\
-8|1||font/otf|4000\n\
-9|1|..|application/x-truetype-font|3000\n\
-10|1|Za\xc5\xbc\xc3\xb3\xc5\x82\xc4\x87.ttf|font/ttf|2000\n\
-11|1|Caf\xe9.ttf|font/ttf|1000\n\
-13|1|dup.ttf|font/ttf|1500\n\
-14|1|dup.ttf|application/x-truetype-font|1600\n";
-    assert_eq!(dump, expected_dump);
-
-    let mut matched = 0usize;
-    for x in &list {
-        for (idx, f) in file.attachments.iter().enumerate() {
-            let expected_name: &[u8] = if idx == 5 {
-                b"Caf\xe9.ttf"
-            } else {
-                f.filename.as_bytes()
-            };
-            if expected_name == x.filename.as_slice()
-                && f.mimetype.as_bytes() == x.mimetype.as_slice()
-            {
-                assert_eq!(x.data.as_ref(), f.data.as_slice());
-                matched += 1;
-                break;
-            }
-        }
-    }
-    assert_eq!(matched, list.len());
-}
-
-#[test]
 fn one_track_and_no_tracks() {
     let port = new_port();
     let one = tracks(&port, &fixture("onesub")).expect("onesub tracks");
@@ -343,21 +493,14 @@ fn one_track_and_no_tracks() {
 
     let none = tracks(&port, &fixture("nosubs")).expect("nosubs tracks");
     assert_eq!(none.len(), 2);
-
-    let no_attachments = attachments(&port, &fixture("onesub")).expect("onesub attachments");
-    assert!(no_attachments.is_empty());
 }
 
 #[test]
 fn files_ffms2_cannot_open() {
     let port = new_port();
-    let missing_path = fixture("missing");
-    let missing = tracks(&port, &missing_path).unwrap_err();
+    let missing = tracks(&port, &fixture("missing")).unwrap_err();
     assert_eq!(missing.failure, MatroskaFailure::CannotOpen);
     assert!(!missing.text.is_empty());
-
-    let att_err = attachments(&port, &missing_path).unwrap_err();
-    assert_eq!(att_err.failure, MatroskaFailure::CannotOpen);
 
     let attachment_track = subtitles(&port, &fixture("subs"), 6, None).unwrap_err();
     assert_eq!(attachment_track.failure, MatroskaFailure::Failed);
@@ -468,8 +611,8 @@ fn helper_loss_resolves_the_request_and_the_next_starts_a_helper() {
         MatroskaFailure::HelperLost
     );
 
-    let again = attachments(&port, &subs_path).expect("attachments after restart");
-    assert_eq!(again.len(), 8);
+    let again = tracks(&port, &subs_path).expect("tracks after restart");
+    assert_eq!(again.len(), 6);
     assert!(port.helper_handle().expect("restarted host").session() > session);
 }
 

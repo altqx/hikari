@@ -79,14 +79,12 @@ pub struct LineHistory {
     pub end: HistoryEnd,
 }
 
-/// One version of a subtitle file.
 struct Version {
     bytes: Vec<u8>,
     lines: Vec<AssLineSnapshot>,
     ids: Option<Vec<HssId>>,
 }
 
-/// What a Line was in the version before.
 enum Before {
     Same(usize),
     Changed(usize, LineChange),
@@ -217,7 +215,6 @@ pub(crate) fn line_of_block(block: &HssBlock) -> Option<(HssId, AssLineSnapshot)
     }
 }
 
-/// Follows one Line back from `HEAD`.
 struct Trail<'a> {
     engine: &'a GitEngine,
     repo: &'a Path,

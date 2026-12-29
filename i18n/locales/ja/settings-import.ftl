@@ -112,8 +112,6 @@ settings-import-import-setting-s = { $count } 件の設定をインポート
 
 settings-import-close = 閉じる
 
-settings-import-to-import-of-changes-unchanged = 変更 { $arg2 } 件中 { $arg1 } 件をインポート、変更なし { $arg3 } 件、未解決 { $arg4 } 件、除外 { $arg5 } 件、廃止 { $arg6 } 件
-
 settings-import-nothing-to-import-was-found = インポートできる設定が見つかりませんでした。別のフォルダーを選択してください。
 
 settings-import-holds-no-legacy-settings-no = { $arg1 } に旧版の設定が見つかりません（「Config」または「Dictionary」フォルダーがありません）。

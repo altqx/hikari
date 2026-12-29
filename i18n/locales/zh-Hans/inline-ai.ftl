@@ -6,8 +6,6 @@ inline-ai-fix-spelling = 修正拼写
 
 inline-ai-translate = 翻译
 
-inline-ai-line-s-25057915 = { $arg1 }（{ $count } 行）
-
 inline-ai-synonym = 同义词
 
 inline-ai-ai-actions = AI 操作
@@ -49,8 +47,6 @@ inline-ai-translator = 翻译器
 inline-ai-reviewer = 审核器
 
 inline-ai-line-s-b7bd305a = { $arg1 } { $count } 行
-
-inline-ai-close = 关闭
 
 inline-ai-how-to-rewrite-for-example = 改写要求（例如：更口语化、更精简）
 

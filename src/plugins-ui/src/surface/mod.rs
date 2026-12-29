@@ -69,7 +69,6 @@ struct ColourEdit {
     alpha: bool,
 }
 
-/// Draws a plugin's widget tree with HikariSub's own controls, and sends what the user does.
 pub(crate) struct PluginSurface {
     tree: Option<Arc<Value>>,
     generation: u64,
@@ -78,7 +77,6 @@ pub(crate) struct PluginSurface {
     fields: HashMap<String, FieldState>,
     lists: HashMap<String, ListState>,
     drawings: HashMap<String, Rc<Drawing>>,
-    /// What the user set since the plugin last rendered.
     held: HashMap<String, Value>,
     pressed: Option<String>,
     colours: Option<(Entity<ColourPopover>, Subscription)>,
@@ -152,7 +150,6 @@ fn number_filter(typed: &str) -> FieldInput {
     }
 }
 
-/// The text a field shows for the plugin's value.
 fn given_text(node: &Value) -> String {
     let value = number(node, "value").unwrap_or_default();
     match text(node, "kind") {

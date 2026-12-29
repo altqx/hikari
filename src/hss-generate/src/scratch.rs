@@ -19,7 +19,6 @@ pub fn source_document(
     Ok(compiled_sources(blocks, ctx)?.0)
 }
 
-/// The data of every Line of the file, with its place in the file.
 #[derive(Default)]
 struct DataOfLines(OnceLock<HashMap<HssId, Vec<(usize, AssExtraDataEntry)>>>);
 
@@ -141,7 +140,6 @@ impl WholeFile {
     }
 }
 
-/// `text` with `instead` for each line break, which would end the Line in an ASS.
 pub(crate) fn on_one_line(text: &str, instead: &str) -> String {
     let text = text.replace("\r\n", "\n");
     text.replace(['\r', '\n'], instead)

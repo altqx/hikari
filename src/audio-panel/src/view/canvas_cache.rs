@@ -8,7 +8,7 @@ use gpui::{
 };
 use hikari_audio_core::{
     AudioDisplayOptions, AudioShape, AudioShapeAlign, AudioShapeFont, AudioShapeKind,
-    AudioVideoFrame, AudioView, KaraokeOverlayFn, WaveformColumns, legacy_ass_time, legacy_dashes,
+    AudioVideoFrame, AudioView, WaveformColumns, legacy_ass_time, legacy_dashes,
 };
 use hikari_theme::Colour;
 
@@ -209,7 +209,7 @@ fn paint_timescale(
                     "X00X"
                 };
                 let tw = cache.get_or_measure_width(AudioShapeFont::Scale, sample_text, || {
-                    let (font_px, weight) = crate::paint::shape_font_spec(AudioShapeFont::Scale);
+                    let (font_px, weight) = crate::paint::shape_font(AudioShapeFont::Scale);
                     let mut font = base_font.clone();
                     font.weight = weight;
                     let run = gpui::TextRun {
@@ -337,7 +337,7 @@ fn paint_timescale(
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct GridlinesSnapshot {
     pub(super) width: i32,
     pub(super) height: i32,
@@ -351,24 +351,6 @@ pub(super) struct GridlinesSnapshot {
     pub(super) keyframes_gen: u64,
     pub(super) keyframes_ms: Arc<[i32]>,
 }
-
-impl PartialEq for GridlinesSnapshot {
-    fn eq(&self, other: &Self) -> bool {
-        self.width == other.width
-            && self.height == other.height
-            && self.position == other.position
-            && self.samples == other.samples
-            && self.sample_rate == other.sample_rate
-            && self.draw_second_boundaries == other.draw_second_boundaries
-            && self.second_boundaries == other.second_boundaries
-            && self.draw_keyframes == other.draw_keyframes
-            && self.keyframe_colour == other.keyframe_colour
-            && self.keyframes_gen == other.keyframes_gen
-            && Arc::ptr_eq(&self.keyframes_ms, &other.keyframes_ms)
-    }
-}
-
-impl Eq for GridlinesSnapshot {}
 
 pub(super) struct AudioGridlinesView {
     snapshot: GridlinesSnapshot,
@@ -453,6 +435,22 @@ pub(super) fn second_boundary_xs(start: i64, width: i32, samples: i32, rate: i64
     xs
 }
 
+fn paint_rect(
+    window: &mut Window,
+    origin: gpui::Point<Pixels>,
+    (x, y): (f32, f32),
+    (w, h): (f32, f32),
+    colour: gpui::Rgba,
+) {
+    window.paint_quad(fill(
+        Bounds::new(
+            point(origin.x + px(x), origin.y + px(y)),
+            size(px(w), px(h)),
+        ),
+        colour,
+    ));
+}
+
 fn paint_gridlines(window: &mut Window, bounds: Bounds<Pixels>, snap: &GridlinesSnapshot) {
     let w = snap.width;
     let h = snap.height;
@@ -480,13 +478,7 @@ fn paint_gridlines(window: &mut Window, bounds: Bounds<Pixels>, snap: &Gridlines
                 for &(from, to) in &dashes {
                     let top = from.min(to);
                     let dh = (to - from).abs().max(1.0);
-                    window.paint_quad(fill(
-                        Bounds::new(
-                            point(origin.x + px(xf), origin.y + px(top)),
-                            size(px(1.0), px(dh)),
-                        ),
-                        sec_colour,
-                    ));
+                    paint_rect(window, origin, (xf, top), (1.0, dh), sec_colour);
                 }
             }
         }
@@ -627,7 +619,7 @@ impl WaveformImageCache {
             return None;
         }
         if self.key != Some(key) {
-            self.drop_images(window);
+            self.clear(window);
             self.key = Some(key);
             self.streak = 1;
             return None;
@@ -691,42 +683,27 @@ impl WaveformImageCache {
     }
 
     pub(super) fn clear(&mut self, window: &mut Window) {
-        self.drop_images(window);
-        self.key = None;
-        self.streak = 0;
+        for img in self.take_images() {
+            let _ = window.drop_image(img);
+        }
     }
 
     pub(super) fn take_images(&mut self) -> Vec<Arc<RenderImage>> {
         self.key = None;
         self.streak = 0;
-        let mut out = Vec::with_capacity(3);
-        if let Some(img) = self.normal.take() {
-            out.push(img);
-        }
-        if let Some(img) = self.selected.take() {
-            out.push(img);
-        }
-        if let Some(img) = self.inactive.take() {
-            out.push(img);
-        }
-        out
+        [
+            self.normal.take(),
+            self.selected.take(),
+            self.inactive.take(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
     }
 
     #[cfg(test)]
     pub(super) fn has_images(&self) -> bool {
         self.normal.is_some() || self.selected.is_some() || self.inactive.is_some()
-    }
-
-    fn drop_images(&mut self, window: &mut Window) {
-        if let Some(img) = self.normal.take() {
-            let _ = window.drop_image(img);
-        }
-        if let Some(img) = self.selected.take() {
-            let _ = window.drop_image(img);
-        }
-        if let Some(img) = self.inactive.take() {
-            let _ = window.drop_image(img);
-        }
     }
 
     #[cfg(test)]
@@ -942,42 +919,23 @@ pub(super) fn paint_waveform_layer(
                                     let min = (columns.min[i as usize] - 1) as f32;
                                     let top = peak.min(min);
                                     let ch = (min - peak).abs().max(1.0);
-                                    window.paint_quad(fill(
-                                        Bounds::new(
-                                            point(
-                                                origin.x + px(i as f32 - 0.5),
-                                                origin.y + px(top),
-                                            ),
-                                            size(px(1.0), px(ch)),
-                                        ),
+                                    paint_rect(
+                                        window,
+                                        origin,
+                                        (i as f32 - 0.5, top),
+                                        (1.0, ch),
                                         inactive_wave,
-                                    ));
+                                    );
                                 }
                             }
                         }
                     });
                 }
             }
-            window.paint_quad(fill(
-                Bounds::new(
-                    point(
-                        origin.x + px(shade_x1 as f32 + half - stroke * 0.5),
-                        origin.y,
-                    ),
-                    size(px(stroke), px(hf)),
-                ),
-                inactive_border,
-            ));
-            window.paint_quad(fill(
-                Bounds::new(
-                    point(
-                        origin.x + px(shade_x2 as f32 + half - stroke * 0.5),
-                        origin.y,
-                    ),
-                    size(px(stroke), px(hf)),
-                ),
-                inactive_border,
-            ));
+            for shade_x in [shade_x1, shade_x2] {
+                let left = shade_x as f32 + half - stroke * 0.5;
+                paint_rect(window, origin, (left, 0.0), (stroke, hf), inactive_border);
+            }
         }
     }
 }
@@ -1031,20 +989,6 @@ pub(super) fn compute_video_frame_overlay(
         curr: span(frame.start_ms, frame.next_ms),
         line_x: view.x_at_ms(i64::from(frame.start_ms)),
     })
-}
-
-pub(super) fn build_karaoke_shapes(
-    overlay: Option<&KaraokeOverlayFn>,
-    view: &AudioView,
-    line_start: i64,
-    text_width: &dyn Fn(AudioShapeFont, &str) -> i32,
-    options: &AudioDisplayOptions,
-) -> Vec<AudioShape> {
-    let mut out = Vec::new();
-    if let Some(overlay) = overlay {
-        overlay(&mut out, view, line_start, text_width, options);
-    }
-    out
 }
 
 pub(super) fn paint_foreground_overlay(
@@ -1126,22 +1070,9 @@ pub(super) fn paint_foreground_overlay(
         });
     }
 
-    let mut base_font = None;
-    let ensure_font = |base_font: &mut Option<gpui::Font>,
-                       window: &Window,
-                       cache: &mut AudioTextCache|
-     -> gpui::Font {
-        if let Some(font) = base_font.as_ref() {
-            return font.clone();
-        }
+    if data.modified || data.line_start > data.line_end {
         let font = window.text_style().font();
         cache.sync_window(window);
-        *base_font = Some(font.clone());
-        font
-    };
-
-    if data.modified || data.line_start > data.line_end {
-        let font = ensure_font(&mut base_font, window, cache);
         let shape = AudioShape {
             kind: AudioShapeKind::Text,
             colour: 0xFFFF_0000,
@@ -1173,7 +1104,8 @@ pub(super) fn paint_foreground_overlay(
             ),
             Colour(data.line_boundary_mark).to_gpui_rgba(),
         ));
-        let font = ensure_font(&mut base_font, window, cache);
+        let font = window.text_style().font();
+        cache.sync_window(window);
         let top = (h - 14 - 2) as f32;
         let left = (sel_mark - 150) as f32;
         let shape = AudioShape {
@@ -1197,34 +1129,10 @@ pub(super) fn paint_foreground_overlay(
         let r = (w - 1) as f32;
         let b = (h - 1) as f32;
         window.paint_layer(|window| {
-            window.paint_quad(fill(
-                Bounds::new(
-                    point(origin.x, origin.y - px(0.5)),
-                    size(px(r.max(1.0)), px(1.0)),
-                ),
-                border_c,
-            ));
-            window.paint_quad(fill(
-                Bounds::new(
-                    point(origin.x + px(r - 0.5), origin.y),
-                    size(px(1.0), px(b.max(1.0))),
-                ),
-                border_c,
-            ));
-            window.paint_quad(fill(
-                Bounds::new(
-                    point(origin.x, origin.y + px(b - 0.5)),
-                    size(px(r.max(1.0)), px(1.0)),
-                ),
-                border_c,
-            ));
-            window.paint_quad(fill(
-                Bounds::new(
-                    point(origin.x - px(0.5), origin.y),
-                    size(px(1.0), px(b.max(1.0))),
-                ),
-                border_c,
-            ));
+            paint_rect(window, origin, (0.0, -0.5), (r.max(1.0), 1.0), border_c);
+            paint_rect(window, origin, (r - 0.5, 0.0), (1.0, b.max(1.0)), border_c);
+            paint_rect(window, origin, (0.0, b - 0.5), (r.max(1.0), 1.0), border_c);
+            paint_rect(window, origin, (-0.5, 0.0), (1.0, b.max(1.0)), border_c);
         });
     }
 
@@ -1269,13 +1177,7 @@ fn paint_flags(
 
     let left = x.min(x + dx);
     let w = dx.abs().max(1.0);
-    window.paint_quad(fill(
-        Bounds::new(
-            point(origin.x + px(left), origin.y - px(0.5)),
-            size(px(w), px(1.0)),
-        ),
-        colour,
-    ));
+    paint_rect(window, origin, (left, -0.5), (w, 1.0), colour);
     let mut slanted_edge = PathBuilder::stroke(px(1.0));
     slanted_edge.move_to(point(origin.x + px(x), origin.y + px(h - 10.0)));
     slanted_edge.line_to(point(origin.x + px(x + dx), origin.y + px(h)));

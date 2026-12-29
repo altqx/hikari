@@ -65,16 +65,12 @@ matroska-mux-state-done-with-warnings = எச்சரிக்கைகளு�
 matroska-mux-state-failed = தோல்வியடைந்தது
 matroska-mux-state-cancelled = ரத்துசெய்யப்பட்டது
 matroska-mux-chapter-hidden = மறைக்கப்பட்டது
-matroska-mux-full = முழு மக்ஸ்
-matroska-mux-none-value = (எதுவுமில்லை)
 matroska-mux-field-name = பெயர்
 matroska-mux-field-language = மொழி
-matroska-mux-field-flags = கொடிகள்
 matroska-mux-flag-default = இயல்புநிலை
 matroska-mux-flag-forced = கட்டாயமானது
 matroska-mux-flag-commentary = வர்ணனை
 matroska-mux-select-track = பண்புகளைத் திருத்த ஒரு தடத்தைத் தேர்ந்தெடுக்கவும்
-matroska-mux-attachments-count = இணைப்புகள்
 matroska-mux-error-no-video = வீடியோ இல்லை
 matroska-mux-error-choose-output = வெளியீட்டுக் கோப்பைத் தேர்வுசெய்யவும்
 matroska-mux-error-output-replaces-input = வெளியீட்டுக் கோப்பு உள்ளீட்டுக் கோப்பை மேலெழுத முடியாது.
@@ -308,12 +304,6 @@ matroska-mux-video-summary = { $arg1 } · { $arg2 } வீடியோ வைக
 
 matroska-mux-video-audio-summary = { $arg1 } · { $arg2 } வீடியோ, { $arg3 } ஆடியோ ({ $arg4 }) வைக்கப்பட்டது
 
-matroska-mux-subtitles-summary =
-    { $count ->
-        [one] { $count } வசனத் தடம் · { $arg1 }
-       *[other] { $count } வசனத் தடங்கள் · { $arg1 }
-    }
-
 matroska-mux-chapters-from-hss =
     { $count ->
         [one] .hss இலிருந்து { $count } அத்தியாயம்
@@ -328,15 +318,11 @@ matroska-mux-chapters-from-video =
 
 matroska-mux-no-chapters = அத்தியாயங்கள் இல்லை
 
-matroska-mux-output-replaces-existing = { $arg1 } · உள்ளதை மாற்றும்
-
 matroska-mux-output-already-exists = { $arg1 } · ஏற்கெனவே உள்ளது
 
 matroska-mux-output-new-file = { $arg1 } · புதிய கோப்பு
 
 matroska-mux-error-hss-forbidden = .hss கோப்பை நேரடியாக இணைக்க முடியாது. தொகுக்கப்பட்ட ASS ஐ மக்ஸ் செய்ய அதை வசனத் தடமாகச் சேர்க்கவும்.
-
-matroska-mux-no-title = (தலைப்பு இல்லை)
 
 matroska-mux-window-title-of = MKV ஆக மக்ஸ் செய் · { $arg1 }
 matroska-mux-reading = { $file } ஐப் படிக்கிறது…

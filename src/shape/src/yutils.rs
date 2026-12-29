@@ -1,6 +1,7 @@
 use hikari_cmath_sys::ExactMaths;
 use std::f64::consts::PI;
 use std::fmt::Write;
+use std::iter::repeat_n;
 
 const FP_PRECISION: f64 = 1000.0;
 const MITER_LIMIT: f64 = 200.0;
@@ -132,61 +133,31 @@ fn append_lua_number(out: &mut String, value: f64) -> Result<()> {
     let _ = write!(&mut buf, "{abs:.13e}");
     let (mantissa, exp_str) = buf.split_once('e').ok_or(Unsupported)?;
     let exp: i32 = exp_str.parse().map_err(|_| Unsupported)?;
-    let mut digits = [0u8; 14];
-    let mut dlen = 0usize;
-    for b in mantissa.bytes() {
-        if b.is_ascii_digit() && dlen < 14 {
-            digits[dlen] = b;
-            dlen += 1;
-        }
-    }
-    while dlen > 1 && digits[dlen - 1] == b'0' {
-        dlen -= 1;
-    }
+    let all_digits = mantissa.replace('.', "");
+    let digits = all_digits.trim_end_matches('0');
     if (-4..14).contains(&exp) {
         if exp < 0 {
             out.push_str("0.");
-            for _ in 0..(-exp - 1) {
-                out.push('0');
-            }
-            for &b in &digits[..dlen] {
-                out.push(b as char);
-            }
+            out.extend(repeat_n('0', (-exp - 1) as usize));
+            out.push_str(digits);
         } else {
             let int_digits = (exp as usize) + 1;
-            if int_digits >= dlen {
-                for &b in &digits[..dlen] {
-                    out.push(b as char);
-                }
-                for _ in 0..(int_digits - dlen) {
-                    out.push('0');
-                }
+            if int_digits >= digits.len() {
+                out.push_str(digits);
+                out.extend(repeat_n('0', int_digits - digits.len()));
             } else {
-                for &b in &digits[..int_digits] {
-                    out.push(b as char);
-                }
+                out.push_str(&digits[..int_digits]);
                 out.push('.');
-                for &b in &digits[int_digits..dlen] {
-                    out.push(b as char);
-                }
+                out.push_str(&digits[int_digits..]);
             }
         }
     } else {
-        out.push(digits[0] as char);
-        if dlen > 1 {
+        out.push_str(&digits[..1]);
+        if digits.len() > 1 {
             out.push('.');
-            for &b in &digits[1..dlen] {
-                out.push(b as char);
-            }
+            out.push_str(&digits[1..]);
         }
-        out.push('e');
-        if exp >= 0 {
-            out.push('+');
-            let _ = write!(out, "{exp:02}");
-        } else {
-            out.push('-');
-            let _ = write!(out, "{:02}", -exp);
-        }
+        let _ = write!(out, "e{exp:+03}");
     }
     Ok(())
 }

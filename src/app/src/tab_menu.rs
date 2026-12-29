@@ -86,7 +86,6 @@ fn path_arg(args: &Value) -> Result<&str, CommandError> {
         .ok_or_else(|| CommandError::InvalidArgs("missing non-empty `path`".into()))
 }
 
-/// Asks about the changes in `tabs`, then closes them all or none.
 pub(crate) fn close_tabs(tabs: Vec<TabId>, wording: Wording, cx: &mut App) {
     after_review(
         move |cx| {
@@ -162,7 +161,6 @@ fn tab_title(ws: &WorkspaceEntity, tab: TabId, cx: &App) -> Option<String> {
     }
 }
 
-/// A row per window other than the tab's own, named after its current tab. Choosing one moves the tab there.
 pub(crate) fn other_window_rows(tab: TabId, cx: &App) -> Vec<MenuItem> {
     let Some(workspace) = cx.try_global::<WorkspaceHandle>() else {
         return Vec::new();
@@ -199,8 +197,6 @@ fn move_to_window_submenu(tab: TabId, cx: &App) -> MenuItem {
     }
 }
 
-/// Builds qt-final's `DocumentTabMenu` rows for a right-clicked tab or the empty tab strip of `window`.
-/// "Switch to" puts the chosen tab in the place of `first_visible`, so it can be seen.
 pub fn tab_menu_items(
     window: WindowId,
     tab: Option<TabId>,
@@ -335,7 +331,6 @@ pub fn tab_menu_items(
     items
 }
 
-/// Registers the `tabs.menu.*` commands used by [`tab_menu_items`].
 pub fn register_tab_menu_commands(cx: &mut App) {
     if !cx.has_global::<CommandRegistry>() {
         return;
@@ -551,7 +546,7 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(choose(&rows[0], cx), Some(third));
 
-        workspace.update(cx, |ws, cx| ws.move_document(document, first, cx));
+        workspace.update(cx, |ws, cx| ws.move_tab(document, first, usize::MAX, cx));
         assert_eq!(project_of(document, cx), None);
         assert_eq!(notices.borrow().len(), 1);
 

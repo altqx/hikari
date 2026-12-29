@@ -247,7 +247,6 @@ pub fn finished_ass_of(hss: &Path, cx: &App) -> Option<PathBuf> {
     Some(PathBuf::from(ass))
 }
 
-/// `wanted` as `document` can save it: an included style keeps the options its own file gives it.
 pub(crate) fn srv3_options_to_save(
     document: &SubtitleDocument,
     wanted: &[Srv3StyleOptions],

@@ -10,11 +10,9 @@ use std::path::{Path, PathBuf};
 const HONYA: &[u8] = b"Honya Project";
 const AUTOMATION_FOLDER: char = '$';
 
-/// A save into another folder than the one the file was opened from: its paths start somewhere else.
 pub(crate) struct Moved {
     opened: PathBuf,
     target: PathBuf,
-    /// The paths no relative path leads to, as between two drives.
     unreachable: Vec<String>,
 }
 
@@ -51,7 +49,6 @@ impl Moved {
         }
     }
 
-    /// The media paths that still read as they did in the opened file, but for the `placed` keys.
     pub(crate) fn fix_media(&mut self, media: &mut Media, shown: &Media, placed: &[Vec<u8>]) {
         for path in media.paths_kept_from(shown, placed) {
             self.fix(path);
@@ -68,7 +65,6 @@ impl Moved {
         }
     }
 
-    /// The paths no Document shows. `loaded` says which fonts and graphics it does hold.
     pub(crate) fn fix_file(&mut self, hss: &mut Draft, loaded: impl Fn(&str) -> bool) {
         let mut header = hss.header.clone();
         for include in &mut header.includes {

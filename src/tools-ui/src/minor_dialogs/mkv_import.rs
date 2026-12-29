@@ -35,7 +35,6 @@ pub struct MediaHelperPath(pub PathBuf);
 
 impl Global for MediaHelperPath {}
 
-/// The percentage and the tenths of a second the progress bar shows.
 type Progress = (i32, u128);
 
 #[derive(Default)]
@@ -49,8 +48,6 @@ struct Outcome {
     percent: i32,
 }
 
-/// The tab an import was started from. If it changed by the time the track is read, the track
-/// opens in a new tab, so nothing typed meanwhile is lost.
 #[derive(Clone, PartialEq)]
 struct Target {
     window: WindowId,
@@ -254,7 +251,6 @@ fn start(path: PathBuf, window: WindowId, new_tab: bool, cx: &mut App) {
     .detach();
 }
 
-/// Takes what the helper has sent and shows it; `false` once the import is over.
 fn advance(import: &Rc<Import>, cx: &mut App) -> bool {
     if is_shell_window_open(import.target.window, cx) {
         import.port.poll();
@@ -348,7 +344,6 @@ pub(super) fn cancel(cx: &mut App) {
     }
 }
 
-/// qt-final's `mkvProgress` bar, on the tab the import was started from.
 pub(super) fn progress_bar(window: WindowId, cx: &App) -> Vec<InlineBarSpec> {
     let Some(import) = running(cx) else {
         return Vec::new();

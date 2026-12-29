@@ -52,21 +52,6 @@ impl GridAnnouncementTracker {
             politeness: LivePoliteness::Polite,
         })
     }
-
-    /// Zero-allocation fast path: returns `None` immediately when `active` is `false`.
-    #[inline]
-    pub fn on_selection_update_if_active(
-        &mut self,
-        active: bool,
-        shown_selected: usize,
-        hidden_selected: usize,
-        format_selection: impl FnOnce(usize, usize) -> String,
-    ) -> Option<PendingAnnouncement> {
-        if !active {
-            return None;
-        }
-        self.on_selection_update(shown_selected, hidden_selected, format_selection)
-    }
 }
 
 #[cfg(test)]
@@ -106,20 +91,5 @@ mod tests {
                 politeness: LivePoliteness::Polite,
             })
         );
-    }
-
-    #[test]
-    fn inactive_path_does_not_call_formatter_or_mutate() {
-        let mut tracker = GridAnnouncementTracker::new();
-        let mut called = false;
-        let out = tracker.on_selection_update_if_active(false, 1, 0, |_, _| {
-            called = true;
-            "1 selected".into()
-        });
-        assert_eq!(out, None);
-        assert!(!called);
-
-        let active_out = tracker.on_selection_update_if_active(true, 1, 0, format_count);
-        assert_eq!(active_out.map(|a| a.text), Some(String::from("1 selected")));
     }
 }

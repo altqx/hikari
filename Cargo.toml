@@ -55,8 +55,6 @@ regex = "=1.13.2"
 resvg = { version = "=0.51.0", default-features = false }
 svgtypes = "=0.16.2"
 ring = "=0.17.14"
-rubato = "=5.1.0"
-rustfft = "=6.4.0"
 rustls = { version = "=0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "=0.8.5"
 rustls-pki-types = "=1.16.0"
@@ -89,7 +87,6 @@ hikari-accounts-ui = { path = "src/accounts-ui" }
 hikari-agent-catalog = { path = "src/agent-catalog" }
 hikari-ass = { path = "src/ass" }
 hikari-audio-core = { path = "src/audio-core" }
-hikari-audio-library = { path = "src/audio-library" }
 hikari-audio-output = { path = "src/audio-output" }
 hikari-automation = { path = "src/automation" }
 hikari-base64 = { path = "src/base64" }

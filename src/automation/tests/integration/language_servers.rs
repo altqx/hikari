@@ -3,11 +3,11 @@ use hikari_automation::{
     DiagnosticSeverity, HeldLanguageProblem, LanguageField, LanguageProblemFix,
     LanguageProblemsStore, LanguageRequest, LanguageServerConfig, LanguageServerLimits,
     LanguageServerState, LanguageServers, LanguageServersWiring, OpenDocument, ProblemEdit,
-    RegisteredLanguageServer, ServerScope, StoppedLanguageServer, TagHandling, blank_tags,
-    diagnostic_problems, quick_fix, server_text,
+    RegisteredLanguageServer, ServerScope, TagHandling, blank_tags, diagnostic_problems, quick_fix,
+    server_text,
 };
 use hikari_document::{DocumentSession, SubtitleDocument};
-use hikari_seams::{ProblemMarkersStore, ProcessHandle, StartedProcess};
+use hikari_seams::{ProcessHandle, StartedProcess};
 use hikari_subtitle::LineId;
 use serde_json::{Value as JsonValue, json};
 use std::io;
@@ -295,10 +295,6 @@ fn a_server_sees_the_document_and_its_diagnostics_become_problems() {
     assert_eq!(problems[1].problem.line, third_id);
     assert_eq!(problems[1].problem.from, Some(4));
 
-    let mut seam_store = ProblemMarkersStore::new();
-    env.problems.sync_into_seam_store(1, rev, &mut seam_store);
-    assert_eq!(seam_store.snapshot().total_count(), 2);
-
     assert!(wait_until(Duration::from_secs(10), || env.logged("init ") == 1));
     let init = env.first_logged("init ");
     assert!(
@@ -399,7 +395,7 @@ fn a_crashing_server_starts_again_three_times_then_stops() {
     }));
     assert_eq!(env.logged("init "), 4);
     assert_eq!(env.logged("Prose stopped: "), 4);
-    assert!(!ls.stopped_reason("tester", "prose").is_empty());
+    assert!(!ls.stopped("tester")[0].reason.is_empty());
     assert!(env.held().is_empty());
 
     ls.sync();
@@ -413,14 +409,9 @@ fn a_crashing_server_starts_again_three_times_then_stops() {
     assert!(env.state_changes.load(Ordering::SeqCst) > 0);
     let stopped = ls.stopped("tester");
     assert_eq!(stopped.len(), 1);
-    assert_eq!(
-        stopped[0],
-        StoppedLanguageServer {
-            server: "prose".to_owned(),
-            title: "Prose".to_owned(),
-            reason: ls.stopped_reason("tester", "prose"),
-        }
-    );
+    assert_eq!(stopped[0].server, "prose");
+    assert_eq!(stopped[0].title, "Prose");
+    assert!(!stopped[0].reason.is_empty());
     assert!(ls.stopped("other").is_empty());
 }
 

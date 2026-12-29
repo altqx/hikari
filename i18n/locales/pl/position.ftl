@@ -46,8 +46,6 @@ position-horizontally = Poziomo
 
 position-vertically = Pionowo
 
-position-active-line = Aktywnej linijki
-
 position-video-frame = Klatki wideo
 
 position-phantom = Fantom

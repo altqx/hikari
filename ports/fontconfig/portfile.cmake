@@ -7,8 +7,6 @@ vcpkg_from_gitlab(
     HEAD_REF master
     PATCHES
         no-etc-symlinks.patch
-        libintl.diff
-        fix-wasm-shared-memory-atomics.patch
         meson-1.9.patch # MUST KILL: drop once the vcpkg baseline's vcpkg-tool-meson reaches 1.11
 )
 
@@ -18,21 +16,13 @@ if("iconv" IN_LIST FEATURES)
 else()
     list(APPEND options "-Diconv=disabled")
 endif()
-if("nls" IN_LIST FEATURES)
-    list(APPEND options "-Dnls=enabled")
-else()
-    list(APPEND options "-Dnls=disabled")
-endif()
-if("tools" IN_LIST FEATURES)
-    list(APPEND options "-Dtools=enabled")
-else()
-    list(APPEND options "-Dtools=disabled")
-endif()
 
 vcpkg_configure_meson(
     SOURCE_PATH "${SOURCE_PATH}"
     OPTIONS
         ${options}
+        -Dnls=disabled
+        -Dtools=disabled
         -Ddoc=disabled
         -Dcache-build=disabled
         -Dxml-backend=expat
@@ -44,35 +34,13 @@ vcpkg_configure_meson(
 # https://www.freedesktop.org/software/fontconfig/fontconfig-user.html
 # Adding OPTIONS for e.g. baseconfig-dir etc. won't work since meson will try to install into those dirs!
 # Since adding OPTIONS does not work use a replacement in the generated config.h instead
-set(replacement "")
-if(VCPKG_TARGET_IS_WINDOWS)
-    set(replacement "**invalid-fontconfig-dir-do-not-use**")
-endif()
 set(configfile "${CURRENT_BUILDTREES_DIR}/${TARGET_TRIPLET}-rel/meson-config.h")
-vcpkg_replace_string("${configfile}" "${CURRENT_PACKAGES_DIR}" "${replacement}")
-if(NOT VCPKG_BUILD_TYPE)
-    set(configfile "${CURRENT_BUILDTREES_DIR}/${TARGET_TRIPLET}-dbg/meson-config.h")
-    vcpkg_replace_string("${configfile}" "${CURRENT_PACKAGES_DIR}/debug" "${replacement}")
-endif()
+vcpkg_replace_string("${configfile}" "${CURRENT_PACKAGES_DIR}" "")
 
 vcpkg_install_meson(ADD_BIN_TO_PATH)
 
 vcpkg_copy_pdbs()
-#Fix missing libintl static dependency
-if("nls" IN_LIST FEATURES AND VCPKG_TARGET_IS_WINDOWS AND NOT VCPKG_TARGET_IS_MINGW)
-    if(NOT VCPKG_BUILD_TYPE)
-        vcpkg_replace_string("${CURRENT_PACKAGES_DIR}/debug/lib/pkgconfig/fontconfig.pc" "-liconv" "-liconv -lintl" IGNORE_UNCHANGED)
-    endif()
-    vcpkg_replace_string("${CURRENT_PACKAGES_DIR}/lib/pkgconfig/fontconfig.pc" "-liconv" "-liconv -lintl" IGNORE_UNCHANGED)
-endif()
 vcpkg_fixup_pkgconfig()
-
-# Fix paths in debug pc file.
-if(NOT VCPKG_BUILD_TYPE)
-    set(fontconfig_pc_debug "${CURRENT_PACKAGES_DIR}/debug/lib/pkgconfig/fontconfig.pc")
-    vcpkg_replace_string("${fontconfig_pc_debug}" "/etc" "/../etc" REGEX)
-    vcpkg_replace_string("${fontconfig_pc_debug}" "/var" "/../var" REGEX)
-endif()
 
 # Make path to cache in fonts.conf relative
 set(_file "${CURRENT_PACKAGES_DIR}/etc/fonts/fonts.conf")
@@ -85,13 +53,4 @@ file(REMOVE_RECURSE "${CURRENT_PACKAGES_DIR}/debug/var"
                     "${CURRENT_PACKAGES_DIR}/debug/etc"
                     "${CURRENT_PACKAGES_DIR}/var")
 
-if("tools" IN_LIST FEATURES)
-    vcpkg_copy_tools(
-        TOOL_NAMES fc-match fc-cat fc-list fc-pattern fc-query fc-scan fc-cache fc-validate fc-conflist
-        AUTO_CLEAN
-    )
-endif()
-
-configure_file("${CMAKE_CURRENT_LIST_DIR}/vcpkg-cmake-wrapper.cmake.in" "${CURRENT_PACKAGES_DIR}/share/${PORT}/vcpkg-cmake-wrapper.cmake" @ONLY)
-file(INSTALL "${CMAKE_CURRENT_LIST_DIR}/usage" DESTINATION "${CURRENT_PACKAGES_DIR}/share/${PORT}")
 vcpkg_install_copyright(FILE_LIST "${SOURCE_PATH}/COPYING")

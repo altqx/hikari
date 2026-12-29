@@ -9,7 +9,6 @@ use hikari_video::fullscreen::{MonitorRect, fullscreen_monitor};
 
 use super::{APP_ID, DEFAULT_SIZE, is_wayland, monitors, screen_rect};
 
-/// Opens the video panel's full-screen window on the monitor it asks for.
 pub(super) fn install(cx: &mut App) {
     let opener = |monitor, panel: Entity<VideoPanelView>, main: &mut Window, cx: &mut App| {
         let index = monitor_for(monitor, main, cx).unwrap_or(0);
@@ -31,13 +30,10 @@ pub(super) fn install(cx: &mut App) {
     install_video_fullscreen_opener(Rc::new(opener), cx);
 }
 
-/// The monitors qt-final's full-screen context menu offers, primary first.
 pub(crate) fn monitor_count(cx: &App) -> usize {
     monitors(cx).len()
 }
 
-/// Qt's `VideoFullscreenController::monitorFor`: the monitor index for `monitor` (-1 the first,
-/// 0 the main window's, n that one), or `None` without monitors.
 pub(crate) fn monitor_for(monitor: i32, main: &Window, cx: &App) -> Option<usize> {
     let monitors = monitors(cx);
     if monitor == 0 && monitors.len() > 1 && is_wayland(cx) {
@@ -95,8 +91,6 @@ fn open<V: Render>(
     cx.open_window(options, build)
 }
 
-/// Qt's `place` for a shown full-screen video window: full screen on monitor `index`. False
-/// without that monitor.
 fn place(window: &mut Window, index: usize, cx: &App) -> bool {
     let Some(monitor) = monitors(cx).into_iter().nth(index).map(|m| m.id()) else {
         return false;

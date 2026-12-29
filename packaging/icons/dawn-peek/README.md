@@ -16,7 +16,7 @@ Each viewBox is trimmed tight to the art, with no padding. The app icon is opaqu
 
 ## Rasters
 
-`tools/icons/app_icons.py` writes every shipped raster from these masters: the Linux hicolor PNGs and scalable SVGs under `packaging/linux/icons/hicolor`, and the Windows `.ico` files in `assets/windows`, updating the stamp in `tools/icons/app_icons.json`. Run it after you change a master, and commit what it writes.
+`tools/icons/app_icons.py` writes every shipped raster from these masters: the Linux hicolor PNGs and scalable SVGs under `packaging/linux/icons/hicolor`, and the Windows `.ico` files in `assets/windows`. Run it after you change a master, and commit what it writes.
 
 The script centres each master on a square canvas, with the art edge to edge on its long axis. It renders the canvas at 2304 px and downsamples to each size. At 16–48 px, rendering directly at the target size makes the outer edge slightly heavier, because the stacked layers share that edge.
 

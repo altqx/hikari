@@ -17,9 +17,7 @@ pub use hikari_export as export;
 pub use live::LiveLines;
 pub use problem::{CompileFailure, Problem, ProblemKind};
 pub use semantic::{SemanticWarning, SemanticWarningKind};
-pub use syntax_hint::{
-    SyntaxHintContext, describe_problem_with_hint, source_excerpt, syntax_error_hint,
-};
+pub use syntax_hint::SyntaxHintContext;
 pub use tries::{Reroll, TriedLines, lines_alone, lines_of_source};
 
 use hikari_ass::load_ass;
@@ -82,8 +80,6 @@ pub struct ConfinedCompiled {
     pub ass: CompiledAss,
     pub language: Option<String>,
     pub text_layouts: std::collections::BTreeMap<Vec<u8>, TextLayout>,
-    pub warnings: Vec<Problem>,
-    pub semantic_warnings: Vec<SemanticWarning>,
 }
 
 fn is_compiler_warning(diag: &HssDiagnostic) -> bool {
@@ -107,21 +103,18 @@ pub fn compile_source_with_resolver(
     app_version: &str,
 ) -> Result<ConfinedCompiled, CompileFailure> {
     let parsed = parse_hss(source);
-    let (errors, mut warnings): (Vec<_>, Vec<_>) = parsed
+    let problems: Vec<Problem> = parsed
         .diagnostics
         .into_iter()
-        .partition(|d| d.severity == HssSeverity::Error);
-    if !errors.is_empty() || parsed.document.is_read_only() {
-        let reasons = parsed.document.read_only;
+        .filter(|d| d.severity == HssSeverity::Error)
+        .map(|d| Problem::in_file(file, source, d))
+        .collect();
+    if !problems.is_empty() || parsed.document.is_read_only() {
         return Err(CompileFailure::Refused {
-            problems: errors
-                .into_iter()
-                .map(|d| Problem::in_file(file, source, d))
-                .collect(),
-            reasons,
+            problems,
+            reasons: parsed.document.read_only,
         });
     }
-    warnings.retain(is_compiler_warning);
     let source_dir = source_folder(file, output);
     let options = CompileOptions {
         forced_only,
@@ -134,27 +127,17 @@ pub fn compile_source_with_resolver(
         source_folder: &source_dir,
         ..CompileOptions::default()
     };
-    let mut ass = compile_to_ass(&parsed.document, resolver, &NoopGeneratorProvider, &options)
+    let ass = compile_to_ass(&parsed.document, resolver, &NoopGeneratorProvider, &options)
         .map_err(|error| Problem::of_compile_error(file, source, error, &[], None))
         .map_err(|problem| CompileFailure::Refused {
             problems: vec![problem],
             reasons: Vec::new(),
         })?;
-    let mut problems: Vec<Problem> = warnings
-        .into_iter()
-        .chain(std::mem::take(&mut ass.diagnostics))
-        .map(|d| Problem::in_file(file, source, d))
-        .collect();
-    problems.dedup();
-    let semantic_warnings =
-        semantic::collect_warnings(file, source, &parsed.document, &ass.styles, &[], resolver);
     let layouts = text_layouts(&ass.styles);
     Ok(ConfinedCompiled {
         ass,
         language: parsed.document.header.language,
         text_layouts: layouts,
-        warnings: problems,
-        semantic_warnings,
     })
 }
 
@@ -268,7 +251,6 @@ pub fn finished_lines(
     read_back(setup, &document, Some(&files), ass, &options).unwrap_or_default()
 }
 
-/// The files a save would add, then the ones on disk.
 struct SourceFiles<'a> {
     added: &'a [AddedFile],
     disk: FsIncludeResolver,
@@ -349,7 +331,6 @@ fn compile_source(
     })
 }
 
-/// All or nothing: one block without its Lines refuses the whole file.
 fn compile_ass(
     job: &CompileJob<'_>,
     source: &[u8],
@@ -374,7 +355,6 @@ fn compile_ass(
     })
 }
 
-/// The file and its warnings, unless it has errors.
 fn parse_source(
     job: &CompileJob<'_>,
     source: &[u8],
@@ -398,7 +378,6 @@ fn parse_source(
     Ok((parsed.document, warnings))
 }
 
-/// The options of `job` without the files that go into the ASS.
 fn compile_options<'a>(job: &CompileJob<'a>) -> CompileOptions<'a> {
     let (include_sources, embed_fonts) = match job.target {
         Target::Ass {

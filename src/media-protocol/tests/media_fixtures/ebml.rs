@@ -614,7 +614,6 @@ pub fn write_mkv(kind: &str, out: &Path) {
     let (file, raw_names): (File, &[Option<&[u8]>]) = match kind {
         "subs" => (
             subs(),
-            // Index 5 carries non-UTF-8 Latin-1 bytes ("Caf\xe9.ttf") to test invalid attachment names.
             &[None, None, None, None, None, Some(b"Caf\xe9.ttf")],
         ),
         "onesub" => (one_sub(), &[]),

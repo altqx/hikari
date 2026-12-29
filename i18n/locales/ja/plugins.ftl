@@ -40,8 +40,6 @@ plugins-the-package-is-signed-by = マニフェストに記載されていない
 
 plugins-the-signature-doesn-t-match = 署名がパッケージと一致しません。改ざんされている可能性があります。
 
-plugins-the-signature-s-trusted-comment = 署名の trusted comment が署名後に変更されています。
-
 plugins-the-minisig-file-beside-the = 隣接する .minisig ファイルは有効な minisign 署名ではありません。
 
 plugins-full-trust-it-may-show = 完全な信頼：HikariSub 内に独自の Web パネルを表示できます。
@@ -84,23 +82,9 @@ plugins-the-package-is-larger-than = パッケージが 1 MiB を超えている
 
 plugins-hikarisub-can-t-read = { $arg1 } を読み込めませんでした。
 
-plugins-there-is-no-user-folder = プラグインを書き込むユーザーフォルダーがありません。
-
-plugins-that-is-not-a-plugin = 有効なプラグイン ID ではありません。
-
-plugins-hikari-plugin-json-isn-t = hikari-plugin.json が無効です：{ $arg1 }
-
-plugins-hikarisub-can-t-write = { $arg1 } に書き込めませんでした。
-
-plugins-plugins-are-not-available = プラグインは利用できません。
-
 plugins-the-package-changed-after-the = 承認後にパッケージが変更されたため、インストールを中止しました。
 
-plugins-the-plugin-changed-while-its = アップデートのダウンロード中にプラグインが変更されました。
-
 plugins-this-package-is-not-an = このパッケージは「{ $arg1 }」であり、「{ $arg2 }」のアップデートではありません。
-
-plugins-choose-a-plugin-package-first = 先にプラグインパッケージを選択してください。
 
 plugins-plugins = プラグイン
 
@@ -387,8 +371,6 @@ plugins-it-stopped-unexpectedly = 予期せず停止しました。
 
 plugins-it-was-force-stopped = 強制停止されました。
 
-plugins-can-t-start = 起動できません：{ $arg1 }
-
 plugins-its-nodes-can-t-run = ノードを実行できません：{ $arg1 }
 
 # $arg1: a node's id. $arg2: its code file in the plugin's folder. Shown inside "Its nodes can’t run: …".
@@ -404,8 +386,6 @@ plugins-failed = 「{ $arg1 }」に失敗しました。
 plugins-its-handler-failed = { $arg1 } ハンドラーでエラーが発生しました：{ $arg2 }
 
 plugins-the-plugin-stopped-unexpectedly-its = プラグインが予期せず停止しました。次のコマンド実行時に再起動します。
-
-plugins-force-stopped = 強制停止しました。
 
 plugins-the-plugin-isn-t-running = プラグインは実行されていません。
 
@@ -482,10 +462,6 @@ plugins-choose-folder = フォルダーを選択…
 plugins-save-a-file = { $arg1 }：ファイルを保存
 
 plugins-choose-a-file = { $arg1 }：ファイルを選択
-
-plugins-all-files = すべてのファイル (*)
-
-plugins-hikarisub-closed-while-its-panel = パネルを開いた状態で HikariSub が終了したため、「再読み込み」を選ぶまでパネルは閉じたままになります。
 
 plugins-its-panel-couldn-t-load = パネル「{ $arg1 }」を読み込めませんでした：{ $arg2 }
 
@@ -584,8 +560,6 @@ plugins-the-plugin-is-the-program = このプラグインは外部プログラ�
 
 plugins-offers-mcp-servers-in-settings = 「設定 › AI」に MCP サーバーを追加（有効にするまでオフ）：{ $arg1 }
 
-plugins-text-71d2fba9 = { $arg1 }（{ $arg2 }）
-
 plugins-the-plugin-isn-t-on = プラグインがオンになっていません。
 
 plugins-colour-theme = カラーテーマ：{ $arg1 }
@@ -641,8 +615,6 @@ plugins-unload-85f14665 = 読み込み解除…
 
 plugins-its-manifest-now-says-the = マニフェストの ID が「{ $arg1 }」に変わりました。一度読み込み解除してからフォルダーを読み込み直してください。
 
-plugins-stopped-020af7ed = { $arg1 } が停止しました：{ $arg2 }
-
 plugins-theme-gone = { $plugin } のテーマ「{ $theme }」は利用できなくなったため、{ $instead } に切り替えました。
 
 plugins-icon-theme-gone = { $plugin } のアイコン「{ $theme }」は利用できなくなったため、HikariSub の標準アイコンを使用します。
@@ -656,8 +628,6 @@ plugins-copy-192718eb = { $arg1 } のコピー
 
 plugins-can-t-write-the-theme = テーマプラグインを { $arg1 } に書き込めませんでした。
 
-plugins-takes-text = 「{ $arg1 }」はテキストを受け取ります
-
 plugins-no-system-keychain-to-keep = 保存先のシステムキーチェーンがありません
 
 plugins-couldn-t-keep-in-the = 「{ $arg1 }」をシステムキーチェーンに保存できませんでした
@@ -668,11 +638,7 @@ plugins-webview-restart-xwayland = XWayland で再起動
 
 plugins-webview-disabled-almalinux9 = AlmaLinux 9 では Web ビューパネルは無効になっています。
 
-plugins-settings-ellipsis = 設定…
-
 plugins-built-in-since = { $version } から内蔵
-
-plugins-node-plugin-turned-off = プラグイン { $name }（{ $id }）はオフになっています
 
 plugins-made-for-an-older-hikarisub = 古いバージョンの HikariSub 向けに作られており、このバージョンとは互換性がありません。新しいバージョンをインストールしてください。
 

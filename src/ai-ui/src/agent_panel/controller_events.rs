@@ -277,8 +277,7 @@ impl AgentPanelView {
         if dirty.current_changed {
             self.rewind_bar = None;
             self.double_escape.reset();
-            self.timeline
-                .update(cx, |tv, cx| tv.clear_visual_cache(Some(window), cx));
+            self.timeline.update(cx, |tv, _| tv.clip_meta_cache.clear());
             self.composer_view
                 .update(cx, |composer, cx| composer.clear_draft_state(cx));
         }

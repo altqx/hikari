@@ -32,8 +32,6 @@ impl PanelRegistration for AudioPanelRegistration {
             closable: true,
             floatable: true,
             allowed_in_sidebar: false,
-            show_in_view_menu: true,
-            toggle_command: Some(Cow::Borrowed("audio.toggle")),
         }
     }
 
@@ -66,18 +64,14 @@ mod tests {
     use std::collections::HashSet;
     use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
     use std::sync::{Arc, Mutex};
-    use std::time::Instant;
 
     use gpui::{AppContext, Context};
     use hikari_ass::load_ass;
     use hikari_audio_core::{
-        AudioMouse, AudioMouseButton, AudioMouseType, DisplayAudio, KaraokeMousePort,
-        ram_audio_store,
+        AudioMouse, AudioMouseButton, AudioMouseType, DisplayAudio, ram_audio_store,
     };
     use hikari_document::{ChangeState, DocumentSession, LineId, Selection, SubtitleDocument};
-    use hikari_shell::{
-        I18nEntity, PanelCatalog, PanelRegistrationStore, ShownLines, install_shell_globals,
-    };
+    use hikari_shell::{ShownLines, install_shell_globals};
     use hikari_test_support::{run_headless, viewport};
 
     use super::*;
@@ -103,84 +97,6 @@ mod tests {
         }
         audio.finish();
         audio
-    }
-
-    #[test]
-    fn audio_panel_registers_lazily_in_panel_registry() {
-        run_headless(|session| async move {
-            let shared = AudioPanelShared::default();
-            session.update(|cx| {
-                install_shell_globals(cx);
-                let store = cx.global_mut::<PanelRegistrationStore>();
-                register_audio_panel(store, shared.clone());
-                let desc = store
-                    .descriptor(AUDIO_PANEL_ID)
-                    .expect("audio panel registered");
-                assert_eq!(desc.name.as_ref(), AUDIO_PANEL_ID);
-                assert_eq!(desc.title_ftl.as_ref(), "audio-audio");
-                assert_eq!(desc.preferred_placement, DockPlacement::Center);
-            });
-            let win = session
-                .open_window(viewport(400, 180), |window, cx| {
-                    let catalog = PanelCatalog::new();
-                    assert!(catalog.get(AUDIO_PANEL_ID).is_none());
-                    let i18n = cx.new(|_| I18nEntity::bundled());
-                    let registration = cx
-                        .global::<PanelRegistrationStore>()
-                        .get(AUDIO_PANEL_ID)
-                        .cloned()
-                        .expect("audio panel registered");
-                    let entry = registration.build_entry(&i18n, window, cx);
-                    assert_eq!(entry.meta().name, AUDIO_PANEL_ID);
-                    catalog.insert(entry);
-                    assert!(catalog.get(AUDIO_PANEL_ID).is_some());
-                    cx.new(|cx| AudioPanelView::new(shared, cx))
-                })
-                .await?;
-            let frame = session.capture_frame(win)?;
-            assert_eq!((frame.width, frame.height), (400, 180));
-            Ok(())
-        })
-        .expect("headless panel registration");
-    }
-
-    #[test]
-    fn waveform_panel_renders_offscreen_pixels_and_synced_clock_cursor() {
-        run_headless(|session| async move {
-            let audio = sine_audio(48_000, 10);
-            let shared = AudioPanelShared {
-                audio: Arc::new(Mutex::new(Some(audio))),
-                ..AudioPanelShared::default()
-            };
-            shared.clock.lock().unwrap().seek_ms(1200, Instant::now());
-            let shared_for_win = shared.clone();
-            let win = session
-                .open_window(viewport(640, 200), |_, cx| {
-                    cx.new(|cx| {
-                        let mut view = AudioPanelView::new(shared_for_win, cx);
-                        view.set_selection_ms(500, 2500, cx);
-                        view
-                    })
-                })
-                .await?;
-            let frame = session.capture_frame(win)?;
-            assert_eq!((frame.width, frame.height), (640, 200));
-            let bg = frame.pixel(2, 40);
-            let mut non_bg = 0usize;
-            for y in 30..170 {
-                for x in 0..640 {
-                    if frame.pixel(x, y) != bg {
-                        non_bg += 1;
-                    }
-                }
-            }
-            assert!(
-                non_bg > 200,
-                "expected rendered waveform/selection/cursor pixels, got {non_bg}"
-            );
-            Ok(())
-        })
-        .expect("headless waveform render");
     }
 
     #[test]
@@ -384,7 +300,7 @@ Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\k100}ka{\\k100}ra
                         panel.handle_canvas_mouse(click, cx);
                     }
                     panel.set_selection_ms(1200, 2800, cx);
-                    assert!(panel.commit_current_timing(cx));
+                    assert!(panel.commit_timing(false, cx));
 
                     panel.set_audio(None, cx);
                     for click in clicks {
@@ -527,7 +443,7 @@ Dialogue: 0,0:00:03.00,0:00:05.00,Default,,0,0,0,,Next
                                 ..AudioMouse::default()
                             };
                             panel.handle_canvas_mouse(hover, cx).split_target
-                                && panel.karaoke().character() == 2
+                                && panel.karaoke().character == 2
                         })
                         .expect("a split point between the letters");
                     panel.handle_canvas_mouse(press(AudioMouseButton::Left, split_x, 10), cx);
@@ -693,7 +609,7 @@ Dialogue: 0,0:00:03.00,0:00:05.00,Default,,0,0,0,,Next
                     panel.set_karaoke_mode(true, cx);
                     assert!(panel.karaoke_mut().split_at(0, 2000, 1000));
                     assert!(panel.dispatch_audio_action("AUDIO_NEXT", cx));
-                    assert_eq!((active(), panel.karaoke().current()), (Some(ids[0]), 1));
+                    assert_eq!((active(), panel.karaoke().current), (Some(ids[0]), 1));
                     assert_eq!(
                         panel.last_play_range().map(|r| (r.start, r.count)),
                         Some((96_000, 48_000))
@@ -874,8 +790,6 @@ Dialogue: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,,dreams
 
             session.update(|cx| {
                 settings.update(cx, |s, cx| {
-                    s.set(ids::AUDIO_AUTO_FOCUS, SettingValue::Bool(false), cx)
-                        .unwrap();
                     s.set(ids::AUDIO_DEFAULT_DURATION, SettingValue::Int(2400), cx)
                         .unwrap();
                     s.set(
@@ -976,7 +890,6 @@ Dialogue: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,,dreams
             session.update_window(win, |view, _, cx| {
                 let entity = view.downcast::<AudioPanelView>().expect("AudioPanelView");
                 entity.update(cx, |panel, cx| {
-                    assert!(!panel.audio_settings().auto_focus);
                     assert_eq!(panel.audio_settings().default_duration_ms, 2400);
                     assert_eq!(panel.audio_settings().mark_play_time_ms, 600);
                     assert!(panel.audio_settings().karaoke_move_on_click);
@@ -1020,13 +933,13 @@ Dialogue: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,,dreams
 
                     panel.stop_playback(cx);
                     assert!(panel.step_active_line(1, cx));
-                    assert_eq!(panel.karaoke().current(), 2);
+                    assert_eq!(panel.karaoke().current, 2);
                     assert!(panel.step_active_line(1, cx));
                     assert!(!panel.shared().clock.lock().unwrap().is_playing());
                     assert!(panel.play_mode(PlayMode::Line, cx));
                     assert_eq!(panel.last_play_range().map(|r| r.count), Some(2400 * 48));
 
-                    assert!(panel.is_linked());
+                    assert!(panel.audio_settings().link);
                     assert!(
                         (panel.playback_volume() - f64::from(playback_volume_from_slider(68)))
                             .abs()
@@ -1034,8 +947,8 @@ Dialogue: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,,dreams
                     );
                     assert_eq!(panel.karaoke_tap().mode(), KaraokeTapMode::Press);
                     assert_eq!(
-                        panel.visible_panel_controls(),
-                        &["playAround".to_owned(), "syncVideo".to_owned()]
+                        panel.audio_settings().panel_controls,
+                        ["playAround".to_owned(), "syncVideo".to_owned()]
                     );
                     assert!(panel.play_around(cx));
                     assert_eq!(

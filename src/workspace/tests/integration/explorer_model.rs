@@ -176,7 +176,6 @@ fn all_files_shows_other_and_git_while_honoring_excludes() {
     assert!(row_named(&model, ".notes.ass").is_some());
     assert!(row_named(&model, ".git").is_none());
     model.set_all_files(true);
-    assert_eq!(model.filter_change_count(), 1);
     assert!(row_named(&model, "readme.md").is_some());
     assert!(row_named(&model, ".git").is_some());
     assert!(row_named(&model, "ep01.mkv.lwi").is_none());
@@ -194,9 +193,7 @@ fn folders_expand_and_collapse() {
     let fonts = row_named(&model, "fonts").unwrap();
     assert!(model.row_at(fonts).unwrap().expandable);
     assert!(!model.row_at(fonts).unwrap().expanded);
-    let before = model.row_insertion_count();
     model.toggle(fonts);
-    assert_eq!(model.row_insertion_count(), before + 1);
     assert_eq!(
         &names(&model)[fonts..fonts + 3],
         &["fonts", "  Font.ttf", "raws"]

@@ -75,7 +75,6 @@ pub enum HomeEvent {
     PluginMarketplace,
 }
 
-/// Plugins the Home card reports, as Qt's `HomePluginsCard` reads the plugin manager.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HomePluginsSummary {
     pub marketplace: bool,
@@ -87,8 +86,6 @@ pub struct HomePluginsSummary {
     pub asking_plugin: Option<String>,
 }
 
-/// Qt's `HomePage`: brand and version, the Quick-open field, the New / Open… / Open folder… /
-/// Open video… / More tiles, the news cards and Recent. It covers the dock while no document is open.
 pub struct HomePageView {
     version: String,
     whats_new: WhatsNewContent,
@@ -141,7 +138,6 @@ fn tr_with(id: &str, args: &FluentArgs<'_>, cx: &App) -> String {
     cx.global::<I18nHandle>().0.read(cx).format(id, args)
 }
 
-/// Qt's `MenuKeys.text`: the command's first shortcut with `-` between keys ("Ctrl-Shift-O").
 pub fn keys_for(command: &str, cx: &App) -> String {
     cx.try_global::<KeymapHandle>()
         .and_then(|k| k.0.read(cx).display_shortcut_for(command, None))

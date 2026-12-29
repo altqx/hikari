@@ -37,7 +37,6 @@ fn failure_text(notice: &InlineNotice, cx: &App) -> String {
     )
 }
 
-/// Tells the Log once about each AI translation that failed.
 #[derive(Default)]
 pub(crate) struct TranslationFailures {
     is_told: bool,
@@ -55,7 +54,6 @@ impl TranslationFailures {
     }
 }
 
-/// An AI translation's progress and result over the original text, as `TranslationRunState.qml`.
 pub(crate) struct TranslationRunView {
     controller: InlineAiController,
     layer: Entity<InlineAiLayer>,

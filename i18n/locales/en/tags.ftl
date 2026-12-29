@@ -1,13 +1,3 @@
-tags-changed-line-s =
-    { $count ->
-        [one] Changed { $count } line
-       *[other] Changed { $count } lines
-    }
-
-tags-no-line-changes-9f5a60aa = No line changes.
-
-tags-remove-tags-d6876eb9 = Remove tags…
-
 tags-remove-tags-a50d96fa = Remove tags
 
 tags-colour = Colour

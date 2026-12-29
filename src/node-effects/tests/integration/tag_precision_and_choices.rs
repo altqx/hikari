@@ -7,7 +7,7 @@ use hikari_document::SubtitleDocument;
 use hikari_node_effects::{
     FieldKind, NodeEffectOptions, ProblemSeverity, TagPrecision, format_tag_alpha,
     format_tag_colour, format_tag_int, format_tag_number, format_tag_value, graph_json,
-    node_catalogue, parse_graph, resolve_tag_decimals, run_node_effect, tag_default_decimals,
+    node_catalogue, parse_graph, resolve_tag_decimals, run_node_effect,
 };
 use hikari_seams::NodeColour;
 use hikari_seams::{TextExtents, TextMeasurePort, TextMeasureStyle};
@@ -49,28 +49,6 @@ fn load_en_nodes_ftl_keys() -> BTreeSet<String> {
 
 #[test]
 fn tag_precision_rounding_rules_and_edge_cases() {
-    assert_eq!(tag_default_decimals("pos"), Some(3));
-    assert_eq!(tag_default_decimals("org"), Some(3));
-    assert_eq!(tag_default_decimals("move"), Some(3));
-    assert_eq!(tag_default_decimals("clip"), Some(3));
-    assert_eq!(tag_default_decimals("fs"), Some(3));
-    assert_eq!(tag_default_decimals("fax"), Some(3));
-    assert_eq!(tag_default_decimals("fay"), Some(3));
-
-    assert_eq!(tag_default_decimals("shad"), Some(2));
-    assert_eq!(tag_default_decimals("bord"), Some(2));
-    assert_eq!(tag_default_decimals("blur"), Some(2));
-    assert_eq!(tag_default_decimals("fscx"), Some(2));
-    assert_eq!(tag_default_decimals("frz"), Some(2));
-    assert_eq!(tag_default_decimals("t"), Some(2));
-
-    assert_eq!(tag_default_decimals("alpha"), Some(0));
-    assert_eq!(tag_default_decimals("1c"), Some(0));
-    assert_eq!(tag_default_decimals("an"), Some(0));
-    assert_eq!(tag_default_decimals("k"), Some(0));
-    assert_eq!(tag_default_decimals("fad"), Some(0));
-    assert_eq!(tag_default_decimals("raw"), None);
-
     assert_eq!(format_tag_number(0.60369873046875, 2), "0.6");
     assert_eq!(format_tag_number(1.2345, 3), "1.235");
     assert_eq!(format_tag_number(1.500, 3), "1.5");

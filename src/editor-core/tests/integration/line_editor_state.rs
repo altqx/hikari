@@ -51,7 +51,7 @@ fn keystroke_updates_draft_syntax_and_measures_without_committing() {
     assert!(!editor.syntax_runs(EditorTextRole::Original).is_empty());
 
     let rev_before = session.revision();
-    assert!(editor.text_edited(&mut session, "{\\i1}hello{\\i0} world!", 22));
+    assert!(editor.text_edited(&mut session, "{\\i1}hello{\\i0} world!"));
     assert_eq!(session.revision(), rev_before);
     assert_eq!(editor.text(), "{\\i1}hello{\\i0} world!");
     assert_eq!(
@@ -59,7 +59,6 @@ fn keystroke_updates_draft_syntax_and_measures_without_committing() {
         Some(b"{\\i1}hello{\\i0} world!".as_slice())
     );
     assert!(editor.changed_since_active());
-    assert!(!editor.as_it_was_diffs(EditorTextRole::Original).is_empty());
 
     assert!(editor.commit(&mut session));
     assert_eq!(session.revision(), rev_before + 1);
@@ -77,7 +76,7 @@ fn typing_burst_folds_commits_within_one_second() {
     let gap = TYPING_BURST_GAP_MS;
     for (text, typed_ms, steps) in [("a", 0, 1), ("ab", gap, 1), ("abc", 2 * gap + 1, 2)] {
         editor.note_typed(start + Duration::from_millis(typed_ms));
-        assert!(editor.text_edited(&mut session, text, text.len()));
+        assert!(editor.text_edited(&mut session, text));
         assert!(editor.commit_typing(&mut session));
         assert_eq!(session.history_size(), steps_before + steps, "{text}");
     }
@@ -91,14 +90,14 @@ fn hidden_tags_mode_preserves_overrides_during_edits() {
     editor.set_show_tags(false, &session);
 
     assert_eq!(editor.text(), "hello world");
-    assert!(editor.text_edited(&mut session, "hello there", 11));
+    assert!(editor.text_edited(&mut session, "hello there"));
     assert_eq!(
         editor.raw_text(EditorTextRole::Original),
         "{\\i1}hello{\\i0} there"
     );
     assert_eq!(editor.text(), "hello there");
 
-    assert!(!editor.text_edited(&mut session, "hello {there", 7));
+    assert!(!editor.text_edited(&mut session, "hello {there"));
     assert_eq!(editor.text(), "hello there");
     assert_eq!(editor.attempted(), "hello {there");
     assert_eq!(
@@ -114,12 +113,12 @@ fn hidden_tags_mode_preserves_overrides_during_edits() {
 }
 
 #[test]
-fn tag_toggle_tag_button_and_font_colour_dialogs_work() {
+fn tag_toggle_tag_button_and_colour_dialog_work() {
     let mut session = sample_session();
     let mut editor = LineEditorState::new();
     editor.reload_from_session(&session);
 
-    assert!(editor.text_edited(&mut session, "abc", 3));
+    assert!(editor.text_edited(&mut session, "abc"));
     assert!(editor.commit(&mut session));
 
     assert!(editor.toggle_tag_in(&mut session, EditorTextRole::Original, 'b', 0, 3));
@@ -135,14 +134,13 @@ fn tag_toggle_tag_button_and_font_colour_dialogs_work() {
     ));
     assert_eq!(editor.text(), "{\\blur3\\b1}abc{\\blur0\\b0}");
 
-    let mut font = editor
-        .begin_font(&session, EditorTextRole::Original, 0, 0)
+    editor
+        .begin_colour(&session, 1, EditorTextRole::Original, 0, 0)
         .unwrap();
-    font.size = to_utf16("50");
-    assert!(editor.change_font(&mut session, &font));
-    assert!(editor.text().contains("\\fs50"));
+    assert!(editor.change_colour(&mut session, TagColour::rgba_ass(0, 255, 0, 0)));
+    assert!(editor.text().contains("\\1c&H00FF00&"));
     editor.end_dialog(&mut session, false);
-    assert!(!editor.text().contains("\\fs50"));
+    assert_eq!(editor.text(), "{\\blur3\\b1}abc{\\blur0\\b0}");
 
     let col = editor
         .begin_colour(&session, 1, EditorTextRole::Original, 0, 0)
@@ -221,9 +219,9 @@ fn hidden_tags_insertion_at_tag_boundary_does_not_underflow() {
     editor.set_show_tags(false, &session);
     assert_eq!(editor.translation_text(), "abc");
 
-    assert!(editor.translation_edited(&mut session, "aXbc", 2));
+    assert!(editor.translation_edited(&mut session, "aXbc"));
     assert_eq!(editor.translation_text(), "aXbc");
-    assert!(editor.translation_edited(&mut session, "aXbYc", 4));
+    assert!(editor.translation_edited(&mut session, "aXbYc"));
     assert_eq!(editor.translation_text(), "aXbYc");
 }
 
@@ -301,7 +299,7 @@ fn a_carried_translation_stays_with_its_own_line() {
     let mut editor = LineEditorState::new();
     editor.reload_from_session(&session);
 
-    assert!(editor.text_edited(&mut session, "{\\b1}Zwei{\\b0}", 0));
+    assert!(editor.text_edited(&mut session, "{\\b1}Zwei{\\b0}"));
     assert!(editor.commit(&mut session));
     let updated = ["{\\b1}Un{\\b0}", "{\\b1}Deux{\\b0}"];
     assert_eq!(translations(&session), updated);
@@ -359,7 +357,7 @@ fn leaving_a_line_writes_its_edit_or_stays_on_it() {
         ..Selection::default()
     });
     editor.reload_from_session(&session);
-    assert!(editor.text_edited(&mut session, "both", 4));
+    assert!(editor.text_edited(&mut session, "both"));
     assert!(editor.next_line(&mut session, true));
     let texts: Vec<_> = session
         .document()
@@ -479,7 +477,7 @@ fn cancelling_a_colour_for_several_lines_keeps_the_typed_draft() {
         });
         let mut editor = LineEditorState::new();
         editor.reload_from_session(&session);
-        assert!(editor.text_edited(&mut session, "typed", 5));
+        assert!(editor.text_edited(&mut session, "typed"));
         let step = session.history_cursor();
 
         let role = EditorTextRole::Original;

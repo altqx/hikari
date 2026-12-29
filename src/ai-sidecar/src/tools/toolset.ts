@@ -37,7 +37,6 @@ export interface SearchFailure {
     httpStatus: number;
 }
 
-/** MCP's CallToolResult, plus why the search service failed. */
 export interface CallToolResult {
     content: Content[];
     structuredContent?: Record<string, unknown>;
@@ -112,7 +111,6 @@ function notFoundHint(details: unknown): string {
     return kHints.not_found!;
 }
 
-/** An error as the model reads it: what happened and what to do next. */
 function worded(tool: string, error: unknown, catalogue: Catalogue): string {
     if (!(error instanceof RpcError))
         return `${tool} failed: ${error instanceof Error ? error.message : String(error)}`;
@@ -136,10 +134,8 @@ function words(query: string): string[] {
     return query.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 }
 
-/** A word in a tool's name counts for more than any number of words in its description. */
 const kNameWeight = 100;
 
-/** How many of `wanted` occur in `haystack`. */
 function score(wanted: string[], haystack: string): number {
     const lower = haystack.toLowerCase().replaceAll("_", " ");
     return wanted.filter((word) => lower.includes(word)).length;
@@ -160,7 +156,6 @@ function frame(result: VideoFrameResult): CallToolResult {
 
 type Rect = VideoFrameResult["crop"];
 
-/** `ink` grown on every side by a quarter of its longer side, and by 32 px at least. */
 function around(ink: Rect): Rect {
     const margin = Math.max(32, Math.ceil(Math.max(ink.width, ink.height) / 4));
     const x = Math.max(0, ink.x - margin), y = Math.max(0, ink.y - margin);
@@ -200,8 +195,6 @@ export interface ToolSetOptions {
     externalMcp?: boolean;
 }
 
-export type ToolSetFocusOptions = ToolSetOptions;
-
 /**
  * Hikari's tools for one conversation: the core tools, plus those search_tools found. Every call goes into HA1
  * through `_hikari/api.call`, which validates it and scopes it; errors come back as text for the model.
@@ -223,7 +216,6 @@ export class ToolSet {
         this.byName = new Map(this.entries.map((e) => [e.tool.name, e]));
     }
 
-    /** The tools to offer now, or `all` of them. */
     list(all = false): Tool[] {
         const search = this.catalogue.searchToolsTool(
             this.liveSources().map(({ group, description }) => ({ group, description })));
@@ -235,7 +227,6 @@ export class ToolSet {
         ];
     }
 
-    /** All valid group names (including `core` and live ToolSources). */
     availableGroups(): string[] {
         return [...new Set([
             ...this.entries.map((e) => e.group as string),

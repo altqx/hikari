@@ -155,10 +155,8 @@ pub struct HikariWebViewAbiV1 {
     create_child: Option<unsafe extern "C" fn(*const HikariCreateConfigV1, *const HikariCallbacksV1, HikariErrSink) -> *mut c_void>,
     destroy_child: Option<unsafe extern "C" fn(*mut c_void)>,
     set_bounds: Option<unsafe extern "C" fn(*mut c_void, HikariRect, HikariErrSink) -> u8>,
-    set_visible: Option<unsafe extern "C" fn(*mut c_void, u8, HikariErrSink) -> u8>,
     park_offscreen: Option<unsafe extern "C" fn(*mut c_void, HikariRect, HikariErrSink) -> u8>,
     evaluate_script: Option<unsafe extern "C" fn(*mut c_void, HikariSlice, HikariErrSink) -> u8>,
-    load_url: Option<unsafe extern "C" fn(*mut c_void, HikariSlice, HikariErrSink) -> u8>,
     focus: Option<unsafe extern "C" fn(*mut c_void, HikariErrSink) -> u8>,
     focus_parent: Option<unsafe extern "C" fn(*mut c_void, HikariErrSink) -> u8>,
     capture_snapshot: Option<unsafe extern "C" fn(*mut c_void, f32, HikariSnapshotSink)>,
@@ -180,7 +178,6 @@ unsafe extern "C" fn destroy_child(h: *mut c_void) {
     if let Some(d) = child.cbs.drop_ctx { d(child.cbs.ctx); }
 }
 unsafe extern "C" fn set_bounds(_h: *mut c_void, _r: HikariRect, _e: HikariErrSink) -> u8 { 1 }
-unsafe extern "C" fn set_visible(_h: *mut c_void, _v: u8, _e: HikariErrSink) -> u8 { 1 }
 unsafe extern "C" fn park_offscreen(_h: *mut c_void, _r: HikariRect, _e: HikariErrSink) -> u8 { 1 }
 unsafe extern "C" fn eval_js(_h: *mut c_void, js: HikariSlice, err: HikariErrSink) -> u8 {
     let bytes = if js.len == 0 { &[] } else { unsafe { std::slice::from_raw_parts(js.ptr, js.len) } };
@@ -194,7 +191,6 @@ unsafe extern "C" fn eval_js(_h: *mut c_void, js: HikariSlice, err: HikariErrSin
         0
     }
 }
-unsafe extern "C" fn load_url(_h: *mut c_void, _u: HikariSlice, _e: HikariErrSink) -> u8 { 1 }
 unsafe extern "C" fn focus(_h: *mut c_void, _e: HikariErrSink) -> u8 { 1 }
 unsafe extern "C" fn focus_parent(_h: *mut c_void, _e: HikariErrSink) -> u8 { 1 }
 unsafe extern "C" fn capture_snapshot(_h: *mut c_void, _s: f32, sink: HikariSnapshotSink) {
@@ -213,7 +209,7 @@ unsafe extern "C" fn finish_text_menu(_h: *mut c_void, _c: u32, _e: HikariErrSin
 static NAME: &[u8] = b"wry";
 static ABI: HikariWebViewAbiV1 = HikariWebViewAbiV1 {
     magic: 0x484B_5756,
-    abi_version: 3,
+    abi_version: 4,
     struct_size: size_of::<HikariWebViewAbiV1>() as u32,
     uses_https_scheme: 0,
     _reserved: [0; 3],
@@ -221,10 +217,8 @@ static ABI: HikariWebViewAbiV1 = HikariWebViewAbiV1 {
     create_child: Some(create_child),
     destroy_child: Some(destroy_child),
     set_bounds: Some(set_bounds),
-    set_visible: Some(set_visible),
     park_offscreen: Some(park_offscreen),
     evaluate_script: Some(eval_js),
-    load_url: Some(load_url),
     focus: Some(focus),
     focus_parent: Some(focus_parent),
     capture_snapshot: Some(capture_snapshot),
@@ -241,7 +235,6 @@ pub extern "C" fn hikari_webview_abi_v1() -> *const HikariWebViewAbiV1 { &ABI }
     );
 
     let backend = DynamicWebViewBackend::load_from_path(&ok_so).expect("load valid mock cdylib");
-    assert_eq!(backend.addon_name(), "wry");
     assert_eq!(backend.name(), "wry-addon");
     assert!(!backend.uses_https_scheme());
 
@@ -301,7 +294,6 @@ fn dlopen_loads_real_wry_cdylib_when_provided() {
     };
     let backend = DynamicWebViewBackend::load_from_path(Path::new(&path))
         .expect("real libhikari_webview.so should pass ABI validation");
-    assert_eq!(backend.addon_name(), "wry");
     assert_eq!(backend.name(), "wry-addon");
     assert!(!backend.uses_https_scheme());
     backend.pump_events();

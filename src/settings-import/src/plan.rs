@@ -3,9 +3,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use hikari_hotkeys::{
     AUDIO_COMMIT_ALT_ID, AUDIO_COMMIT_ID, AUDIO_NEXT_ID, FIRST_SCRIPT_HOTKEY_ID, Hotkey, HotkeyKey,
     HotkeyMap, HotkeyWindow, MacroProblem, alias_of_legacy_name, default_hotkey, hotkey_alias_of,
-    hotkey_id_of, hotkey_label_number, hotkey_lines, hotkey_symbol, hotkey_window_name,
-    imported_action_id, invalid_hotkey_key, load_default_hotkeys, portable_keys, qt_keys_of_accel,
-    read_hotkey_file, read_hotkey_lines_for_platform,
+    hotkey_id_of, hotkey_label_number, hotkey_lines, hotkey_symbol, imported_action_id,
+    invalid_hotkey_key, load_default_hotkeys, portable_keys, qt_keys_of_accel, read_hotkey_file,
+    read_hotkey_lines_for_platform,
 };
 use hikari_settings::migrations::{
     AUDIO_HOTKEYS_SETTING, AUTOMATION_HOTKEYS_SETTING, HOTKEYS_SETTING, grid_tags_mode_of_hide_tags,
@@ -595,10 +595,6 @@ pub fn build_plan(
     };
 
     let mut read_config_source = |s: &SourceFile, audio: bool| {
-        if s.bytes.len() > MAX_SOURCE_FILE_BYTES {
-            plan.rows.push(oversized_file_row(s));
-            return;
-        }
         let decoded = decode_settings_text(&s.bytes, options.read_by, options.interpretation);
         let Some(text) = decoded.text else {
             plan.ambiguous_encoding = plan.ambiguous_encoding || !decoded.evidence.utf8_bom;
@@ -913,10 +909,6 @@ pub fn build_plan(
     let mut audio_short = false;
 
     let mut read_hotkey_source = |s: &SourceFile, audio: bool| {
-        if s.bytes.len() > MAX_SOURCE_FILE_BYTES {
-            plan.rows.push(oversized_file_row(s));
-            return;
-        }
         let decoded = decode_settings_text(&s.bytes, options.read_by, options.interpretation);
         let Some(text) = decoded.text else {
             plan.ambiguous_encoding = plan.ambiguous_encoding || !decoded.evidence.utf8_bom;
@@ -1115,7 +1107,7 @@ pub fn build_plan(
         }
 
         row.id = format!("shortcut:{symbol}:{}", win.letter());
-        row.destination = format!("{symbol} ({})", hotkey_window_name(win));
+        row.destination = format!("{symbol} ({})", win.display_name());
         if let Some(retired) = retired_action_reason(id) {
             row.disposition = Disposition::Retired;
             row.note_ftl(retired);
@@ -1171,7 +1163,7 @@ pub fn build_plan(
                 id: format!("shortcut:{symbol}:{}", key.window.letter()),
                 source: path.to_owned(),
                 source_key: symbol.to_owned(),
-                destination: format!("{symbol} ({})", hotkey_window_name(key.window)),
+                destination: format!("{symbol} ({})", key.window.display_name()),
                 value: Some(SettingValue::Text(String::new())),
                 current: Some(SettingValue::Text(current_accel.clone())),
                 disposition: Disposition::Missing,
@@ -1214,204 +1206,189 @@ pub fn build_plan(
     let mut aegisub_command_of: BTreeMap<HotkeyKey, String> = BTreeMap::new();
 
     if let Some(aegisub) = find_source(SourceKind::AegisubHotkeys) {
-        if aegisub.bytes.len() > MAX_SOURCE_FILE_BYTES {
-            plan.rows.push(oversized_file_row(aegisub));
-        } else {
-            let decoded =
-                decode_settings_text(&aegisub.bytes, options.read_by, options.interpretation);
-            match decoded.text {
-                None => {
+        let decoded = decode_settings_text(&aegisub.bytes, options.read_by, options.interpretation);
+        match decoded.text {
+            None => {
+                plan.rows.push(make_file_row(
+                    aegisub,
+                    Disposition::Unresolved,
+                    String::new(),
+                    vec![RowNote::ftl("settings-import-note-file-not-text")],
+                ));
+            }
+            Some(text) => {
+                let file = read_aegisub_hotkey_file(&text);
+                if file.malformed {
                     plan.rows.push(make_file_row(
                         aegisub,
                         Disposition::Unresolved,
                         String::new(),
-                        vec![RowNote::ftl("settings-import-note-file-not-text")],
+                        vec![RowNote::ftl("settings-import-note-aegisub-invalid")],
                     ));
-                }
-                Some(text) => {
-                    let file = read_aegisub_hotkey_file(&text);
-                    if file.malformed {
-                        plan.rows.push(make_file_row(
-                            aegisub,
-                            Disposition::Unresolved,
-                            String::new(),
-                            vec![RowNote::ftl("settings-import-note-aegisub-invalid")],
-                        ));
-                    } else {
-                        plan.rows.push(make_file_row(
-                            aegisub,
-                            Disposition::Read,
-                            String::new(),
-                            vec![RowNote::ftl_with(
-                                "settings-import-note-aegisub-hotkeys",
-                                file.hotkeys.len(),
-                            )],
-                        ));
-                        const ORDER: &[&str] = &[
-                            "Audio",
-                            "Video",
-                            "Subtitle Grid",
-                            "Subtitle Edit Box",
-                            "Default",
-                            "Always",
-                        ];
-                        let rank = |h: &AegisubHotkey| {
-                            ORDER
-                                .iter()
-                                .position(|&ctx| ctx == h.context)
-                                .unwrap_or(ORDER.len())
+                } else {
+                    plan.rows.push(make_file_row(
+                        aegisub,
+                        Disposition::Read,
+                        String::new(),
+                        vec![RowNote::ftl_with(
+                            "settings-import-note-aegisub-hotkeys",
+                            file.hotkeys.len(),
+                        )],
+                    ));
+                    const ORDER: &[&str] = &[
+                        "Audio",
+                        "Video",
+                        "Subtitle Grid",
+                        "Subtitle Edit Box",
+                        "Default",
+                        "Always",
+                    ];
+                    let rank = |h: &AegisubHotkey| {
+                        ORDER
+                            .iter()
+                            .position(|&ctx| ctx == h.context)
+                            .unwrap_or(ORDER.len())
+                    };
+                    let mut hotkeys: Vec<&AegisubHotkey> = file.hotkeys.iter().collect();
+                    hotkeys.sort_by_key(|h| rank(h));
+                    let mut chords: BTreeMap<(HotkeyWindow, String), &AegisubHotkey> =
+                        BTreeMap::new();
+
+                    for h in hotkeys {
+                        let mut row = PlanRow {
+                            kind: RowKind::Shortcut,
+                            source: format!("{} › {}", aegisub.path, h.context),
+                            source_key: h.command.clone(),
+                            raw: h.keys.clone(),
+                            id: format!("aegisub:{}:{}:{}", h.context, h.command, h.keys),
+                            ..PlanRow::default()
                         };
-                        let mut hotkeys: Vec<&AegisubHotkey> = file.hotkeys.iter().collect();
-                        hotkeys.sort_by_key(|h| rank(h));
-                        let mut chords: BTreeMap<(HotkeyWindow, String), &AegisubHotkey> =
-                            BTreeMap::new();
-
-                        for h in hotkeys {
-                            let mut row = PlanRow {
-                                kind: RowKind::Shortcut,
-                                source: format!("{} › {}", aegisub.path, h.context),
-                                source_key: h.command.clone(),
-                                raw: h.keys.clone(),
-                                id: format!("aegisub:{}:{}:{}", h.context, h.command, h.keys),
-                                ..PlanRow::default()
+                        let Some(command) =
+                            aegisub_commands().iter().find(|c| c.command == h.command)
+                        else {
+                            row.disposition = Disposition::Unresolved;
+                            row.note_ftl("settings-import-note-no-command");
+                            plan.rows.push(row);
+                            continue;
+                        };
+                        if command.symbol.is_empty() {
+                            row.disposition = Disposition::Unresolved;
+                            row.note_ftl(command.reason);
+                            plan.rows.push(row);
+                            continue;
+                        }
+                        let id = hotkey_id_of(command.symbol).unwrap_or(0);
+                        let Some(window) = aegisub_window(&h.context, id) else {
+                            row.disposition = Disposition::Unresolved;
+                            row.note_ftl_with("settings-import-note-no-panel", &h.context);
+                            plan.rows.push(row);
+                            continue;
+                        };
+                        let accel = accel_of_aegisub_keys(&h.keys);
+                        if accel.is_empty() {
+                            row.disposition = Disposition::Unresolved;
+                            row.note_ftl_with("settings-import-note-no-such-key", &h.keys);
+                            plan.rows.push(row);
+                            continue;
+                        }
+                        let mut key = HotkeyKey { id, window };
+                        if let Some(first) = aegisub_command_of.get(&key) {
+                            let alternative = HotkeyKey {
+                                id: id - (AUDIO_COMMIT_ID - AUDIO_COMMIT_ALT_ID),
+                                window: HotkeyWindow::Audio,
                             };
-                            let Some(command) =
-                                aegisub_commands().iter().find(|c| c.command == h.command)
-                            else {
-                                row.disposition = Disposition::Unresolved;
-                                row.note_ftl("settings-import-note-no-command");
-                                plan.rows.push(row);
-                                continue;
-                            };
-                            if command.symbol.is_empty() {
-                                row.disposition = Disposition::Unresolved;
-                                row.note_ftl(command.reason);
-                                plan.rows.push(row);
-                                continue;
-                            }
-                            let id = hotkey_id_of(command.symbol).unwrap_or(0);
-                            let Some(window) = aegisub_window(&h.context, id) else {
-                                row.disposition = Disposition::Unresolved;
-                                row.note_ftl_with("settings-import-note-no-panel", &h.context);
-                                plan.rows.push(row);
-                                continue;
-                            };
-                            let accel = accel_of_aegisub_keys(&h.keys);
-                            if accel.is_empty() {
-                                row.disposition = Disposition::Unresolved;
-                                row.note_ftl_with("settings-import-note-no-such-key", &h.keys);
-                                plan.rows.push(row);
-                                continue;
-                            }
-                            let mut key = HotkeyKey { id, window };
-                            if let Some(first) = aegisub_command_of.get(&key) {
-                                let alternative = HotkeyKey {
-                                    id: id - (AUDIO_COMMIT_ID - AUDIO_COMMIT_ALT_ID),
-                                    window: HotkeyWindow::Audio,
-                                };
-                                if window == HotkeyWindow::Audio
-                                    && (AUDIO_COMMIT_ID..=AUDIO_NEXT_ID).contains(&id)
-                                    && !aegisub_command_of.contains_key(&alternative)
-                                {
-                                    key = alternative;
-                                } else {
-                                    row.disposition = Disposition::Superseded;
-                                    row.note_ftl_with("settings-import-note-one-key", first);
-                                    plan.rows.push(row);
-                                    continue;
-                                }
-                            }
-                            let chord = qt_keys_of_accel(&accel);
-                            if let Some(taken) = chords.get(&(key.window, chord.clone())) {
+                            if window == HotkeyWindow::Audio
+                                && (AUDIO_COMMIT_ID..=AUDIO_NEXT_ID).contains(&id)
+                                && !aegisub_command_of.contains_key(&alternative)
+                            {
+                                key = alternative;
+                            } else {
                                 row.disposition = Disposition::Superseded;
-                                row.note_ftl_with(
-                                    "settings-import-note-keys-taken",
-                                    format!("{} ({})", taken.command, taken.context),
-                                );
+                                row.note_ftl_with("settings-import-note-one-key", first);
                                 plan.rows.push(row);
                                 continue;
                             }
-                            chords.insert((key.window, chord), h);
-                            aegisub_command_of
-                                .insert(key, format!("{} ({}, {})", h.command, h.context, h.keys));
-                            imported_keys.insert(key, accel.clone());
-                            let symbol = hotkey_symbol(key.id).unwrap_or("");
-                            row.binding = Some(key);
-                            row.id = format!("shortcut:{symbol}:{}", key.window.letter());
-                            row.destination =
-                                format!("{symbol} ({})", hotkey_window_name(key.window));
-                            row.value = Some(SettingValue::Text(accel.clone()));
-                            let current = current_map
-                                .get(&key)
-                                .map(|hk| hk.accel.clone())
-                                .unwrap_or_default();
-                            row.current = Some(SettingValue::Text(current.clone()));
-                            if same_keys(&current, &accel) {
-                                row.disposition = Disposition::Unchanged;
-                            } else {
-                                row.disposition = Disposition::Change;
-                                propose(
-                                    &mut row,
-                                    current != default_hotkey(key),
-                                    options,
-                                    &identity,
-                                );
-                                shortcut_rows.push(plan.rows.len());
-                                aegisub_rows.insert(plan.rows.len());
-                            }
-                            plan.rows.push(row);
                         }
+                        let chord = qt_keys_of_accel(&accel);
+                        if let Some(taken) = chords.get(&(key.window, chord.clone())) {
+                            row.disposition = Disposition::Superseded;
+                            row.note_ftl_with(
+                                "settings-import-note-keys-taken",
+                                format!("{} ({})", taken.command, taken.context),
+                            );
+                            plan.rows.push(row);
+                            continue;
+                        }
+                        chords.insert((key.window, chord), h);
+                        aegisub_command_of
+                            .insert(key, format!("{} ({}, {})", h.command, h.context, h.keys));
+                        imported_keys.insert(key, accel.clone());
+                        let symbol = hotkey_symbol(key.id).unwrap_or("");
+                        row.binding = Some(key);
+                        row.id = format!("shortcut:{symbol}:{}", key.window.letter());
+                        row.destination = format!("{symbol} ({})", key.window.display_name());
+                        row.value = Some(SettingValue::Text(accel.clone()));
+                        let current = current_map
+                            .get(&key)
+                            .map(|hk| hk.accel.clone())
+                            .unwrap_or_default();
+                        row.current = Some(SettingValue::Text(current.clone()));
+                        if same_keys(&current, &accel) {
+                            row.disposition = Disposition::Unchanged;
+                        } else {
+                            row.disposition = Disposition::Change;
+                            propose(&mut row, current != default_hotkey(key), options, &identity);
+                            shortcut_rows.push(plan.rows.len());
+                            aegisub_rows.insert(plan.rows.len());
+                        }
+                        plan.rows.push(row);
+                    }
 
-                        let mut targets: BTreeSet<i32> = BTreeSet::new();
-                        for c in aegisub_commands() {
-                            if !c.symbol.is_empty()
-                                && let Some(cid) = hotkey_id_of(c.symbol)
-                            {
-                                targets.insert(cid);
-                            }
+                    let mut targets: BTreeSet<i32> = BTreeSet::new();
+                    for c in aegisub_commands() {
+                        if !c.symbol.is_empty()
+                            && let Some(cid) = hotkey_id_of(c.symbol)
+                        {
+                            targets.insert(cid);
                         }
-                        let mut defaults = HotkeyMap::new();
-                        load_default_hotkeys(&mut defaults, false);
-                        load_default_hotkeys(&mut defaults, true);
-                        for (key, _) in defaults {
-                            let command = if key.id < AUDIO_COMMIT_ID {
-                                key.id + (AUDIO_COMMIT_ID - AUDIO_COMMIT_ALT_ID)
-                            } else {
-                                key.id
-                            };
-                            if !targets.contains(&command) || aegisub_command_of.contains_key(&key)
-                            {
-                                continue;
-                            }
-                            let current = current_map
-                                .get(&key)
-                                .map(|hk| hk.accel.clone())
-                                .unwrap_or_default();
-                            if current.is_empty() {
-                                continue;
-                            }
-                            let symbol = hotkey_symbol(key.id).unwrap_or("");
-                            let row = PlanRow {
-                                kind: RowKind::Shortcut,
-                                binding: Some(key),
-                                id: format!("shortcut:{symbol}:{}", key.window.letter()),
-                                source: aegisub.path.clone(),
-                                source_key: symbol.to_owned(),
-                                destination: format!(
-                                    "{symbol} ({})",
-                                    hotkey_window_name(key.window)
-                                ),
-                                value: Some(SettingValue::Text(String::new())),
-                                current: Some(SettingValue::Text(current)),
-                                disposition: Disposition::Missing,
-                                notes: vec![RowNote::ftl("settings-import-note-aegisub-unbound")],
-                                selectable: true,
-                                proposed_import: false,
-                                ..PlanRow::default()
-                            };
-                            missing_rows.push(plan.rows.len());
-                            plan.rows.push(row);
+                    }
+                    let mut defaults = HotkeyMap::new();
+                    load_default_hotkeys(&mut defaults, false);
+                    load_default_hotkeys(&mut defaults, true);
+                    for (key, _) in defaults {
+                        let command = if key.id < AUDIO_COMMIT_ID {
+                            key.id + (AUDIO_COMMIT_ID - AUDIO_COMMIT_ALT_ID)
+                        } else {
+                            key.id
+                        };
+                        if !targets.contains(&command) || aegisub_command_of.contains_key(&key) {
+                            continue;
                         }
+                        let current = current_map
+                            .get(&key)
+                            .map(|hk| hk.accel.clone())
+                            .unwrap_or_default();
+                        if current.is_empty() {
+                            continue;
+                        }
+                        let symbol = hotkey_symbol(key.id).unwrap_or("");
+                        let row = PlanRow {
+                            kind: RowKind::Shortcut,
+                            binding: Some(key),
+                            id: format!("shortcut:{symbol}:{}", key.window.letter()),
+                            source: aegisub.path.clone(),
+                            source_key: symbol.to_owned(),
+                            destination: format!("{symbol} ({})", key.window.display_name()),
+                            value: Some(SettingValue::Text(String::new())),
+                            current: Some(SettingValue::Text(current)),
+                            disposition: Disposition::Missing,
+                            notes: vec![RowNote::ftl("settings-import-note-aegisub-unbound")],
+                            selectable: true,
+                            proposed_import: false,
+                            ..PlanRow::default()
+                        };
+                        missing_rows.push(plan.rows.len());
+                        plan.rows.push(row);
                     }
                 }
             }
@@ -1481,7 +1458,7 @@ pub fn build_plan(
                         id,
                         source: "hotkey.json".to_owned(),
                         source_key: holder.to_owned(),
-                        destination: format!("{holder} ({})", hotkey_window_name(key.window)),
+                        destination: format!("{holder} ({})", key.window.display_name()),
                         value: Some(SettingValue::Text(String::new())),
                         current: Some(SettingValue::Text(hotkey.accel.clone())),
                         disposition: Disposition::Change,
@@ -1548,15 +1525,6 @@ pub fn build_plan(
         BTreeMap::new();
     for s in sources {
         if s.kind != SourceKind::Dictionary {
-            continue;
-        }
-        if !is_safe_relative_path(&s.path) {
-            plan.rows.push(make_file_row(
-                s,
-                Disposition::Unresolved,
-                String::new(),
-                vec![RowNote::ftl_with("settings-import-cannot-read", &s.path)],
-            ));
             continue;
         }
         if s.bytes.len() > MAX_SOURCE_FILE_BYTES {

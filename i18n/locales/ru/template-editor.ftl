@@ -110,8 +110,6 @@ template-editor-code-for-each-furigana-syllable = Код для каждого �
 
 template-editor-from-a-preset-078db356 = Из пресета
 
-template-editor-1-line = 1 строка
-
 template-editor-lines =
     { $count ->
         [one] { $count } строка
@@ -122,8 +120,6 @@ template-editor-lines =
 
 template-editor-loop-the-line = Зациклить строку
 
-template-editor-1-template-line = 1 строка шаблона
-
 template-editor-template-lines =
     { $count ->
         [one] { $count } строка шаблона
@@ -132,8 +128,6 @@ template-editor-template-lines =
        *[other] { $count } строки шаблона
     }
 
-template-editor-1-code-line = 1 строка кода
-
 template-editor-code-lines =
     { $count ->
         [one] { $count } строка кода
@@ -141,8 +135,6 @@ template-editor-code-lines =
         [many] { $count } строк кода
        *[other] { $count } строки кода
     }
-
-template-editor-1-karaoke-line = 1 строка караоке
 
 template-editor-karaoke-lines =
     { $count ->
@@ -173,8 +165,6 @@ template-editor-template-lines-changed-since-the =
         [many] { $count } строк шаблона изменились после последнего применения; сгенерированные строки устарели.
        *[other] { $count } строки шаблона изменились после последнего применения; сгенерированные строки устарели.
     }
-
-template-editor-apply-to-every-karaoke-line = Применить ко всем строкам караоке
 
 template-editor-apply-to-the-selected-lines = Применить к выбранным строкам
 

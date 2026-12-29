@@ -20,7 +20,6 @@ pub fn file_title(workspace: &WorkspaceEntity, id: DocumentId) -> Option<String>
         .map(|name| name.to_string_lossy().into_owned())
 }
 
-/// qt-final's referenceOccurrences: every document but the reference, searched for the reference's active line.
 pub fn also_in(workspace: &WorkspaceEntity, cx: &App) -> Vec<AlsoInRow> {
     let Some(reference) = workspace.reference() else {
         return Vec::new();

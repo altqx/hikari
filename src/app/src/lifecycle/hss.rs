@@ -1,5 +1,3 @@
-//! Opens, saves and recovers `.hss` files.
-
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -33,7 +31,6 @@ pub(crate) fn load_hss(bytes: &[u8], path: &Path) -> Loaded {
     open_hss_file(bytes, path, nearest_project_root(path).as_deref())
 }
 
-/// An autosave's own files, then the ones beside the document it copied.
 struct RecoveredFiles<'a> {
     files: &'a [(String, Vec<u8>)],
     beside: Option<FsIncludeResolver>,
@@ -73,7 +70,6 @@ pub(super) fn load_recovered(content: &RecoveryContent) -> Option<Loaded> {
     Some(open_hss(&content.bytes, Some(source)))
 }
 
-/// Makes a document without a file the `.hss` or the `.ass` that `destination` names.
 pub(crate) fn settle_new_format(
     id: DocumentId,
     destination: &Path,
@@ -115,12 +111,10 @@ pub(crate) fn new_format(id: DocumentId, cx: &App) -> Option<NewFormat> {
     (parts.format == SubtitleFormat::Ass && parts.native.is_none()).then_some(NewFormat::Ass)
 }
 
-/// Why a `.hss` save wrote nothing.
 #[derive(Debug)]
 pub(crate) enum NotSaved {
     OtherFormat,
     Refused(HssSaveRefusal),
-    /// A font or graphic beside the file.
     File(PathBuf),
 }
 
@@ -221,7 +215,6 @@ fn first_of(list: &[String], count: usize, cx: &App) -> String {
     lines.join("\n")
 }
 
-/// `text` with the first of `list` for a notice, and the details its entry in the Log adds.
 fn with_list(text: SharedString, list: &[String], cx: &App) -> (SharedString, String) {
     let shown = format!("{text}\n{}", first_of(list, LISTED_IN_NOTICE, cx));
     let details = if list.len() > LISTED_IN_NOTICE {
@@ -249,7 +242,6 @@ fn notify(
     post_notice(cx, notice);
 }
 
-/// Tells the user what kept `document` from being written, and gives the message.
 pub(crate) fn tell_not_saved(
     id: DocumentId,
     document: &SubtitleDocument,
@@ -286,7 +278,6 @@ pub(crate) fn tell_not_saved(
     text
 }
 
-/// Names the Lines an edit left alone because an included file or a karaoke block holds them.
 pub(crate) fn install_lock_notices(cx: &mut App) {
     cx.observe_new(|_: &mut DocumentSessionEntity, _, cx| {
         cx.subscribe_self(|session, event: &DocumentSessionChanged, cx| {
@@ -332,7 +323,6 @@ struct ToldPaths(HashMap<DocumentId, HashSet<String>>);
 
 impl Global for ToldPaths {}
 
-/// Names the paths a save left out, each once for a document.
 pub(crate) fn tell_local_paths(
     id: DocumentId,
     target: &Path,
@@ -356,7 +346,6 @@ pub(crate) fn tell_local_paths(
     }
 }
 
-/// Names the files a save into another folder can't reach from there.
 pub(crate) fn tell_unreachable(id: DocumentId, target: &Path, moved: MovedPaths, cx: &mut App) {
     let folder = FsIncludeResolver::new(target, nearest_project_root(target).as_deref());
     let mut lost = moved.unreachable;

@@ -73,7 +73,6 @@ pub fn copy_effect(document: &SubtitleDocument, line: LineId) -> Option<CopiedEf
     })
 }
 
-/// Whether it is a graph for Lines that it names, whatever their style.
 fn names_its_lines(block: &HssBlock) -> bool {
     matches!(block, HssBlock::Graph(graph) if graph.scope().targets_lines())
 }
@@ -209,7 +208,6 @@ fn paste_block(
     Some(pasted)
 }
 
-/// The name the copied style gets in this file, and whether the file has it with the same templates and graphs.
 fn style_here(document: &SubtitleDocument, name: &str, makers: &[HssBlock]) -> (String, bool) {
     let hss = HssBinding::of(document).map(HssBinding::hss);
     let has_style = |name: &str| style_fields(document, name).is_some();
@@ -357,7 +355,6 @@ mod tests {
         document.lines().map(|line| line.id).collect()
     }
 
-    /// The saved file, which has to read back without a problem.
     fn saved(document: &SubtitleDocument) -> HssDocument {
         let save = HssBinding::of(document).unwrap().encode(document).unwrap();
         let read = hikari_hss::parse_hss(&save.bytes);

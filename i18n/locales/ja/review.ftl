@@ -18,8 +18,6 @@ review-new = 新規
 
 review-removed = 削除
 
-review-text = { $arg1 }: { $count }
-
 review-changed = 変更あり、{ $arg1 }
 
 review-new-file = 新規ファイル、{ $arg1 }
@@ -141,8 +139,6 @@ review-also-to-review = 他の確認待ち項目
 review-change-s = { $count } 件の変更
 
 review-go-to-tab = タブへ移動
-
-review-show-the-review-panel = レビューパネルを表示
 
 review-sub-agents = サブエージェント: { $arg1 }
 

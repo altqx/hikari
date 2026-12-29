@@ -422,8 +422,6 @@ options-open-video-from-the-context = Open video from the context menu in full s
 
 options-open-video-at-the-active = Open video at the active line’s time
 
-options-player = Player
-
 options-subtitles-on-video = Subtitles on video
 
 options-preview-subtitles-at = Preview subtitles at
@@ -445,8 +443,6 @@ options-decoding = Decoding
 options-decode-video-with-the-graphics-card = Decode video with the graphics card
 
 options-plays-large-videos-more-smoothly-turn = Improves playback of large videos. Turn off if the picture looks wrong or blank. Takes effect the next time a video opens.
-
-options-applies-when-the-video-opens = Takes effect the next time a video opens.
 
 options-preferred-audio = Preferred audio
 
@@ -874,8 +870,6 @@ options-hikarisub-makes-each-request-over = HikariSub sends requests over HTTPS 
 
 options-shortcuts-hotkeys-txt = Shortcuts (Hotkeys.txt)
 
-options-all-files = All files (*)
-
 options-import-legacy-shortcuts-a251f077 = Import legacy shortcuts
 
 options-vector-clip-smoothing = Vector clip smoothing
@@ -947,13 +941,6 @@ options-blue = Blue
 options-purple = Purple
 
 options-pink = Pink
-
-options-themes = Themes
-
-options-a-built-in-theme-could = Couldn’t read the built-in theme, so “Dark” is used instead.
-
-# A plugin's spelling dictionary: %1 is its title, %2 the plugin's name.
-options-text-a99d9f30 = { $arg1 } ({ $arg2 })
 
 options-put-dic-and-aff-files = Put .dic and .aff files in the “Dictionary” folder
 
@@ -1363,8 +1350,6 @@ options-not-offered-hikarisub-can-t = Unavailable: HikariSub can’t open a priv
 options-on-windows-this-agent-runs = On Windows, this agent runs with reduced permissions. It can still read your files and other apps’ saved passwords, but not HikariSub’s keys.
 
 options-is-older-than-the-oldest-031309b8 = { $arg1 } is older than the minimum version HikariSub supports ({ $arg2 }). Run this in a terminal:
-
-options-command = Command
 
 options-arguments = Arguments
 
@@ -1779,8 +1764,6 @@ options-a-project-can-t-set-0a50e93a = A project can’t set “{ $arg1 }”.
 options-project-toml-can-t-be = project.toml can’t be written.
 
 options-keep-the-layout-when-splitting = Keep the layout when splitting by karaoke syllables
-
-options-fit-video-panel-to-video = Fit video panel to video
 
 options-resize-the-video-panel-to-match = Resize the video panel to match the video aspect ratio.
 

@@ -825,18 +825,15 @@ sound
     answer(&dialog, "replace", cx);
     assert!(saved("w.forced.srt").contains("Second"));
 
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(dir.join("ep.hss"), dir.join("l.forced.srt")).expect("link");
-        dialog.update(cx, |d, cx| {
-            assert!(d.open_for_active_document(cx));
-            d.choose("srt", dir.join("l.srt").to_string_lossy(), cx);
-        });
-        run(&dialog, cx);
-        answer(&dialog, "replace", cx);
-        assert!(!dir.join("l.srt").exists());
-        assert_eq!(saved("ep.hss"), EPISODE);
-    }
+    std::os::unix::fs::symlink(dir.join("ep.hss"), dir.join("l.forced.srt")).expect("link");
+    dialog.update(cx, |d, cx| {
+        assert!(d.open_for_active_document(cx));
+        d.choose("srt", dir.join("l.srt").to_string_lossy(), cx);
+    });
+    run(&dialog, cx);
+    answer(&dialog, "replace", cx);
+    assert!(!dir.join("l.srt").exists());
+    assert_eq!(saved("ep.hss"), EPISODE);
 
     let tagged = EPISODE.replace("> First", "> {\\b1}{\\i1}First");
     let gradient = "\n[effect eeeeeeee] gradient\nsource: aaaaaaaa\nmode: by-line\n\

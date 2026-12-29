@@ -25,7 +25,6 @@ const UNDO_ALL: &str = "undo-all";
 
 pub(crate) struct EditorWords {
     pub(crate) clash_dialog: &'static str,
-    /// The list's name in the `workspace.saveTiers` setting.
     pub(crate) save_list: &'static str,
     pub(crate) copy_title: &'static str,
     pub(crate) move_title: &'static str,
@@ -34,7 +33,6 @@ pub(crate) struct EditorWords {
     pub(crate) restore: &'static str,
 }
 
-/// An editor of a list whose items are the user's own or, with a project open, the project's.
 pub(crate) trait TieredEditor: Sized + 'static {
     type Item: TieredItem + Clone;
     const WORDS: EditorWords;
@@ -42,7 +40,6 @@ pub(crate) trait TieredEditor: Sized + 'static {
     fn items(&self) -> &[Self::Item];
     fn selection(&self) -> i32;
     fn more_menu(&mut self) -> &mut MenuButton;
-    /// Asks about a refused name first; `false` while that question is open.
     fn name_settled(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool;
     fn add_to(&mut self, tier: Tier, window: &mut Window, cx: &mut Context<Self>);
     fn send(&mut self, transfer: TierTransfer, clash: &ClashChoice, cx: &mut Context<Self>);
@@ -89,7 +86,6 @@ fn clash_of<T: TieredItem + Clone>(items: &[T], at: usize) -> Option<ClashRow> {
     })
 }
 
-/// Copies or moves the selected item to the other tier, asking first when its name is taken there.
 fn transfer<V: TieredEditor>(
     editor: &mut V,
     transfer: TierTransfer,
@@ -151,7 +147,6 @@ fn transfer<V: TieredEditor>(
     });
 }
 
-/// The menu of the selected item, for a right click or the Menu key. Only with a project.
 pub(crate) fn open_tier_menu<V: TieredEditor>(
     editor: &V,
     at: Point<Pixels>,
@@ -203,7 +198,6 @@ fn more_menu_rows<V: TieredEditor>(
     rows
 }
 
-/// The ⋯ button under the list; `cell` keeps where it is drawn.
 pub(crate) fn more_button<V: TieredEditor>(
     id: &'static str,
     editor: &mut V,
@@ -238,7 +232,6 @@ pub(crate) fn more_button<V: TieredEditor>(
         .child(button)
 }
 
-/// qt-final's `TierSaveButton` for a new item. It remembers the chosen tier per list.
 pub(crate) fn new_item_button<V: TieredEditor>(
     id: &'static str,
     text: SharedString,

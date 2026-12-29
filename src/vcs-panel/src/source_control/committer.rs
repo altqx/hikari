@@ -16,7 +16,6 @@ use super::text::tr;
 pub(super) const COMMITTER_DIALOG: &str = "sourceControlCommitter";
 const LONGEST_LOOK: Duration = Duration::from_secs(5);
 
-/// Asks who is committing when Git doesn't know, and keeps the answer in the user's Git settings.
 pub(super) async fn name_committer(flow: &Flow, cx: &mut AsyncWindowContext) -> Result<(), Stop> {
     let Some(known) = flow.job(cx, GitEngine::missing_committer).await? else {
         return Ok(());
@@ -40,7 +39,6 @@ pub(super) async fn name_committer(flow: &Flow, cx: &mut AsyncWindowContext) -> 
         .await
 }
 
-/// The same, for a pull that may merge or rebase.
 pub(super) async fn name_committer_to_pull(
     flow: &Flow,
     cx: &mut AsyncWindowContext,

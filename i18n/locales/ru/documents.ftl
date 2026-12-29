@@ -122,8 +122,6 @@ documents-could-not-import-line-nothing = Не удалось импортиро
 
 documents-could-not-import-nothing-was = Не удалось импортировать { $arg1 }: { $arg2 }.
 
-documents-choose-where-to-save-the = Выберите, куда сохранить безымянный документ.
-
 documents-the-file-is-not-text-9da21eb4 = Файл не является корректным текстом в этой кодировке. Ничего не изменено.
 
 documents-the-frame-rate-in-settings = В разделе Настройки › Преобразование указана недопустимая частота кадров. Исправьте её и сохраните снова.
@@ -330,8 +328,6 @@ documents-last-line-lasts-s = Длительность последней стр
 documents-choose-another-file = Выбрать другой файл…
 
 documents-import = Импортировать
-
-documents-text = { $arg1 } ({ $arg2 })
 
 documents-could-not-be-saved-4243307c = Не удалось сохранить { $arg1 }: { $arg2 }
 

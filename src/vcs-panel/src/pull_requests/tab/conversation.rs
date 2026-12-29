@@ -18,7 +18,6 @@ use super::view::{PullRequestView, Section};
 use crate::source_control::{age, buttons, column, direction, one_line, tr, tr_args};
 
 const GAP: f32 = 8.0;
-/// The description over the events, and the checks and the reply under them.
 const AROUND_EVENTS: usize = 3;
 
 fn verdict_look(verdict: Verdict, cx: &App) -> (&'static str, &'static str, Colour) {

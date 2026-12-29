@@ -22,8 +22,6 @@ use crate::widgets::{BoundsCell, Palette, bounds_probe, row, tip_builder};
 
 const FARTHEST_COLOUR: i64 = 442;
 
-/// qt-final `FindFadeDialog`: finds where the point reaches and leaves its colour and writes that as
-/// `\fad`.
 struct FindFadeView {
     parts: SharedParts,
     tolerance: Entity<SpinBox>,

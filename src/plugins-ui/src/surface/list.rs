@@ -24,7 +24,6 @@ pub(crate) struct Row {
     icon: SharedString,
     muted: bool,
     depth: usize,
-    /// Whether the row is open, when it has rows of its own.
     open: Option<bool>,
 }
 
@@ -34,7 +33,6 @@ pub(crate) enum ListEvent {
     Activate,
 }
 
-/// What a `list` or `tree` keeps between two trees of the plugin.
 pub(crate) struct ListState {
     pub(crate) focus: FocusHandle,
     scroll: UniformListScrollHandle,
@@ -117,7 +115,6 @@ impl ListState {
         self.rows = None;
     }
 
-    /// The event a key on the list sends, as qt-final's list answers keys.
     pub(crate) fn key(&mut self, key: &str, node: &Value) -> Option<(ListEvent, SharedString)> {
         let rows = self.rows(node);
         let current = self.current(node, &rows);

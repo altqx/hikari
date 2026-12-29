@@ -18,7 +18,6 @@ const kPresetOf: Record<Wire, Preset> = {
 
 const kDroppedResponseHeaders = new Set(["content-encoding", "content-length", "transfer-encoding", "connection"]);
 
-/** Qt's side of the relay, played with fetch: the key goes where the placeholder is, or the header goes. */
 export class TestRelay implements Relay {
     key = kKey;
     sent: RelayRequest[] = [];
@@ -65,13 +64,11 @@ export class TestRelay implements Relay {
 
 type Message = Record<string, any>;
 
-/** Plays Qt's end of `_hikari/http.request` on a link: fetches through a TestRelay and feeds the notifications back. */
 export class RelayPlayer {
     private readonly running = new Map<number, AbortController>();
 
     constructor(private readonly feed: (message: unknown) => void, readonly relay = new TestRelay()) {}
 
-    /** Takes a message the sidecar sent if it belongs to the relay. */
     take(message: Message): void {
         if (message.method === Method.httpRequest)
             void this.run(message.id, message.params as HttpRequestParams);
@@ -152,7 +149,6 @@ export class Harness {
         return this.turn(this.service(wire, options.baseUrl), request, options);
     }
 
-    /** One completion on a service that lives across turns. */
     async turn(service: ProviderService, request: Request, options: { signal?: AbortSignal } = {}): Promise<Run> {
         const run: Run = { updates: [], text: () => run.updates.flatMap((u) => (u.kind === "text" ? [u.text] : [])).join("") };
         const stream = this.nextStream++;

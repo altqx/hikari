@@ -22,7 +22,6 @@ impl SettingsPageId {
     }
 }
 
-/// Active settings scope tab in the Settings window.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum SettingsTab {
     #[default]
@@ -66,7 +65,6 @@ pub struct SettingsPageMeta {
 /// section id (`page.section`), so that the page list can scroll to it.
 pub type SectionTops = Rc<RefCell<HashMap<Cow<'static, str>, Pixels>>>;
 
-/// Shared state passed to each registered settings page builder.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SettingsPageState {
     pub tab: SettingsTab,
@@ -108,7 +106,6 @@ struct RegisteredPage {
 
 type SectionBuilder = dyn Fn(&mut Window, &mut App) -> Option<AnyView>;
 
-/// Global registry of external settings pages consumed by the Settings UI crate.
 #[derive(Default)]
 pub struct SettingsPageRegistry {
     entries: HashMap<SettingsPageId, RegisteredPage>,
@@ -121,14 +118,6 @@ impl Global for SettingsPageRegistry {}
 impl SettingsPageRegistry {
     pub fn new() -> Self {
         Self::default()
-    }
-
-    pub fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
     }
 
     pub fn register<P: SettingsPageRegistration>(&mut self, page: P) {
@@ -177,10 +166,6 @@ impl SettingsPageRegistry {
         self.entries.contains_key(id)
     }
 
-    pub fn unregister(&mut self, id: &SettingsPageId) -> bool {
-        self.entries.remove(id).is_some()
-    }
-
     pub fn get(&self, id: &SettingsPageId) -> Option<&Arc<dyn SettingsPageRegistration>> {
         self.entries.get(id).map(|entry| &entry.page)
     }
@@ -189,7 +174,6 @@ impl SettingsPageRegistry {
         self.entries.get(id).map(|entry| entry.page.meta())
     }
 
-    /// Returns all registered page descriptors ordered by `(order, insertion_order)`.
     /// Pages whose [`SettingsPageRegistration::has_project_content`] is true, in [`Self::list`] order.
     pub fn with_project_content(&self, cx: &App) -> Vec<SettingsPageId> {
         self.list()
@@ -239,17 +223,6 @@ impl SettingsPageRegistry {
             .collect();
         items.sort_by_key(|(order, insertion_order, _)| (*order, *insertion_order));
         items.into_iter().map(|(_, _, meta)| meta).collect()
-    }
-
-    pub fn build(
-        &self,
-        id: &SettingsPageId,
-        state: Entity<SettingsPageState>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Option<AnyView> {
-        let page = self.entries.get(id)?.page.clone();
-        Some(page.build(state, window, cx))
     }
 
     /// Builds a registered page from the global [`SettingsPageRegistry`] without holding a global borrow.
@@ -321,7 +294,6 @@ pub struct SpellingChoices {
     pub grammar_version: &'static str,
 }
 
-/// Returns the current [`SpellingChoices`].
 pub type SpellingChoicesFn = dyn Fn(&App) -> SpellingChoices;
 
 /// Installed by the spelling UI so the Settings UI can list dictionaries and rule groups.

@@ -100,25 +100,13 @@ pub(crate) struct InstallerSnapshot {
     pub restart_requested: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct WhatsNewSnapshot {
     pub state: WhatsNewState,
     pub releases: Vec<ShownRelease>,
     pub since: String,
     pub more: usize,
     pub updated: bool,
-}
-
-impl Default for WhatsNewSnapshot {
-    fn default() -> Self {
-        Self {
-            state: WhatsNewState::Fetching,
-            releases: Vec::new(),
-            since: String::new(),
-            more: 0,
-            updated: false,
-        }
-    }
 }
 
 struct MirrorStorage {
@@ -215,15 +203,8 @@ impl WindowsHost for NativeWindowsHost {
         hikari_os_hooks::is_protected_from_user(install_dir)
     }
 
-    fn run_and_wait(
-        &self,
-        program: &str,
-        parameters: &str,
-        elevate: bool,
-        started: &mut dyn FnMut(),
-    ) -> ShellRun {
-        match hikari_os_hooks::run_hidden_and_wait(Path::new(program), parameters, elevate, started)
-        {
+    fn run_and_wait(&self, program: &str, parameters: &str, elevate: bool) -> ShellRun {
+        match hikari_os_hooks::run_hidden_and_wait(Path::new(program), parameters, elevate) {
             hikari_os_hooks::ShellRunOutcome::Declined => ShellRun::Declined,
             hikari_os_hooks::ShellRunOutcome::NotStarted => ShellRun::NotStarted,
             hikari_os_hooks::ShellRunOutcome::Exited(code) => ShellRun::Exited(code),
@@ -240,7 +221,7 @@ fn test_feed() -> Option<UpdateFeed> {
         .filter(|f| !f.is_empty())?;
     let keys = std::env::var("HIKARISUB_UPDATE_KEY")
         .ok()
-        .and_then(|key| hikari_minisign::PublicKey::parse(&key))
+        .and_then(|key| hikari_minisign::parse_public_key(&key))
         .into_iter()
         .collect();
     Some(UpdateFeed::local(feed, keys))
@@ -339,16 +320,11 @@ impl Worker {
                     self.downloading.store(true, Ordering::Relaxed);
                     let outcome = self.checker.download_offer();
                     self.downloading.store(false, Ordering::Relaxed);
-                    match outcome {
-                        DownloadOutcome::Failed { problem, report } => {
-                            if report {
-                                self.send(Event::Notice {
-                                    problem,
-                                    at_start: false,
-                                });
-                            }
-                        }
-                        DownloadOutcome::Ready | DownloadOutcome::Ignored => {}
+                    if let DownloadOutcome::Failed { problem } = outcome {
+                        self.send(Event::Notice {
+                            problem,
+                            at_start: false,
+                        });
                     }
                     self.installer();
                 }
@@ -371,11 +347,11 @@ impl Worker {
                     self.checker.open_release_page(&url);
                 }
                 Request::InstallAtExit(reply) => {
-                    let action = self.checker.installer_mut().install_at_exit(None);
+                    let action = self.checker.installer_mut().install_at_exit();
                     let _ = reply.send(action);
                 }
                 Request::InstallBusy(reply) => {
-                    let action = self.checker.installer_mut().install_at_exit(None);
+                    let action = self.checker.installer_mut().install_at_exit();
                     let _ = reply.unbounded_send(action);
                 }
             }
@@ -383,7 +359,6 @@ impl Worker {
     }
 }
 
-/// App-side mirror of `UpdateChecker`/`UpdateInstaller`/`WhatsNew`, which live on their own thread.
 pub(crate) struct UpdatesUi {
     requests: mpsc::Sender<Request>,
     pub version: String,
@@ -606,8 +581,6 @@ impl UpdatesUi {
         cx.notify();
     }
 
-    /// The step that hands the verified update to the installer once the app has closed.
-    /// It blocks for the hand-off like Qt's `installAtExit`.
     pub(crate) fn install_at_exit(&self) -> impl FnOnce() -> ExitAction + Send + 'static {
         let done = self.exit_action.clone();
         let is_ready = self.installer.state == InstallerState::Ready;
@@ -717,7 +690,6 @@ impl UpdatesUi {
     }
 }
 
-/// Commands behind the update-ready bar; the bar strip reads `app.update_bar` and dispatches the rest.
 pub(crate) fn register_bar_commands(cx: &mut App) {
     fn with_ui(
         cx: &mut App,
@@ -1478,7 +1450,7 @@ fn apply_update(version: &str, all_users: bool, arguments: &[String]) -> i32 {
                 Some(text)
             })
         },
-        stage_private_copy: Some(Box::new(|source: &Path, parent: &Path, asset: &str| {
+        stage_private_copy: Box::new(|source: &Path, parent: &Path, asset: &str| {
             let expected = hikari_updates::listed_sha256(&sums.borrow(), asset)?;
             let copy =
                 hikari_os_hooks::stage_private_verified_copy(source, parent, asset, &expected)
@@ -1486,7 +1458,7 @@ fn apply_update(version: &str, all_users: bool, arguments: &[String]) -> i32 {
             let pair = (copy.folder.clone(), copy.file.clone());
             staged.borrow_mut().push(copy);
             Some(pair)
-        })),
+        }),
         run: Box::new(|installer: &Path, arguments: &str| {
             let command_line = format!(
                 "{} {arguments}",

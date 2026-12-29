@@ -8,7 +8,6 @@ pub use encoding::lookup_encoding;
 pub use ffi::{HunspellBackend, hunspell_spelling_loader};
 pub use path::{normalize_lexical, windows_long_path};
 
-/// Returns a no-op loader when `hikari-hunspell` is compiled without the `vcpkg` feature.
 #[cfg(not(feature = "vcpkg"))]
 pub fn hunspell_spelling_loader() -> hikari_spelling::SpellingBackendLoader {
     std::sync::Arc::new(|_, _| None)

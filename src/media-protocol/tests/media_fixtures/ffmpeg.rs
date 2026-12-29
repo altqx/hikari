@@ -521,68 +521,32 @@ Dialogue: 1,0:00:01.23,0:00:01.73,Default,Actor,0,0,0,,Sign two\r\n"
         }
     }
 
-    match name {
-        "color601.mkv" => push_all(
+    let color = match name {
+        "color601.mkv" => Some(("smpte170m", "smpte170m", "smpte170m", "tv")),
+        "color709.mkv" | "keypoint.mkv" | "fade.mkv" => Some(("bt709", "bt709", "bt709", "tv")),
+        "color709full.mkv" => Some(("bt709", "bt709", "bt709", "pc")),
+        "colorhdr.mkv" => Some(("bt2020nc", "bt2020", "smpte2084", "tv")),
+        _ => None,
+    };
+    if let Some((space, primaries, trc, range)) = color {
+        let filter = format!(
+            "setparams=color_primaries={primaries}:color_trc={trc}:colorspace={space}:range={range}"
+        );
+        push_all(
             &mut args,
             &[
                 "-vf",
-                "setparams=color_primaries=smpte170m:color_trc=smpte170m:colorspace=smpte170m:range=tv",
+                &filter,
                 "-colorspace",
-                "smpte170m",
+                space,
                 "-color_primaries",
-                "smpte170m",
+                primaries,
                 "-color_trc",
-                "smpte170m",
+                trc,
                 "-color_range",
-                "tv",
+                range,
             ],
-        ),
-        "color709.mkv" | "keypoint.mkv" | "fade.mkv" => push_all(
-            &mut args,
-            &[
-                "-vf",
-                "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv",
-                "-colorspace",
-                "bt709",
-                "-color_primaries",
-                "bt709",
-                "-color_trc",
-                "bt709",
-                "-color_range",
-                "tv",
-            ],
-        ),
-        "color709full.mkv" => push_all(
-            &mut args,
-            &[
-                "-vf",
-                "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=pc",
-                "-colorspace",
-                "bt709",
-                "-color_primaries",
-                "bt709",
-                "-color_trc",
-                "bt709",
-                "-color_range",
-                "pc",
-            ],
-        ),
-        "colorhdr.mkv" => push_all(
-            &mut args,
-            &[
-                "-vf",
-                "setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc:range=tv",
-                "-colorspace",
-                "bt2020nc",
-                "-color_primaries",
-                "bt2020",
-                "-color_trc",
-                "smpte2084",
-                "-color_range",
-                "tv",
-            ],
-        ),
-        _ => {}
+        );
     }
 
     if has_audio {

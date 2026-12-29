@@ -25,7 +25,6 @@ const INDENT: f32 = 24.0;
 
 type ButtonBounds = Rc<Cell<Option<Bounds<Pixels>>>>;
 
-/// Adds the "Tag buttons" list to the Settings window's Line editor page.
 pub fn register_tag_button_settings(cx: &mut App) {
     if !cx.has_global::<SettingsPageRegistry>() {
         cx.set_global(SettingsPageRegistry::new());

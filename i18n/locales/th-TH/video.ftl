@@ -52,8 +52,6 @@ video-pause = หยุดชั่วคราว
 
 video-play = เล่น
 
-video-play-line = เล่นบรรทัด
-
 video-play-the-current-line = เล่นบรรทัดปัจจุบัน
 
 video-stop = หยุด
@@ -77,8 +75,6 @@ video-all-files = ไฟล์ทั้งหมด (*)
 video-frame-e9268061 = เฟรม { $arg1 } / { $arg2 }
 
 video-video-f9356318 = วิดีโอ ({ $arg1 })
-
-video-keyframes-file-txt-pass-stats = ไฟล์คีย์เฟรม (*.txt *.pass *.stats *.log)
 
 video-the-file-could-not-be = อ่านไฟล์ไม่ได้
 
@@ -155,8 +151,6 @@ video-zoom-level = ระดับการซูม
 
 video-unload-video = นำวิดีโอออก
 
-video-filters = ตัวกรอง
-
 video-move-video-to-the-selected = เลื่อนวิดีโอไปยังบรรทัดที่เลือก
 
 video-after-moving-play = หลังเลื่อนแล้วเล่น
@@ -200,8 +194,6 @@ video-seek-bar = แถบค้นหาตำแหน่ง
 
 # The full screen strip when no Line is at the current time
 video-no-line-at-this-time = ไม่มีบรรทัดในเวลานี้
-
-video-video-time = เวลาวิดีโอ, { $arg1 }
 
 video-leave-full-screen = ออกจากโหมดเต็มหน้าจอ
 
@@ -273,8 +265,6 @@ video-cancel = ยกเลิก
 
 video-volume = ระดับเสียง
 
-video-cannot-change-ycbcr-matrix = เปลี่ยนเมทริกซ์ YCbCr ไม่ได้
-
 video-invalid-keyframes-format = รูปแบบคีย์เฟรมไม่ถูกต้อง
 
 video-indexing-error-occurred = ข้อผิดพลาดในการสร้างดัชนี: { $arg1 }
@@ -294,15 +284,9 @@ video-invalid-fps-value = ค่า FPS ไม่ถูกต้อง
 
 video-no-video-open = ไม่ได้เปิดวิดีโอ
 
-video-opening-dummy-video = กำลังเปิดวิดีโอจำลอง…
-
 video-indexing = กำลังสร้างดัชนี { $arg1 }…
 
 video-video-unavailable = วิดีโอไม่พร้อมใช้งาน: { $arg1 }
-
-video-frame-of-9ef0ff38 = เฟรม { $arg1 } จาก { $arg2 }
-
-video-frame-of-f6f62625 = เฟรม { $arg1 } จาก { $arg2 } · { $arg3 }
 
 video-none = ไม่มี
 
@@ -326,10 +310,6 @@ video-frames = { $count } เฟรม ({ $arg1 })
 video-unknown = ไม่ทราบ
 
 video-rgb-bit = RGB, { $arg1 } บิต
-
-video-greyscale-bit = ระดับสีเทา, { $arg1 } บิต
-
-video-yuv-bit-18df449a = YUV, { $arg1 } บิต
 
 video-yuv-bit-572a8a9f = YUV { $arg1 }, { $arg2 } บิต
 

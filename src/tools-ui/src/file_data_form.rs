@@ -60,7 +60,6 @@ struct IncludeRow {
     _changed: Subscription,
 }
 
-/// Why the last file wasn't added.
 enum Refusal {
     Outside(PathBuf),
     Said(String),
@@ -71,7 +70,6 @@ pub(crate) struct FileDataChanges {
     includes: Option<(Vec<IncludeEntry>, PathBuf, Option<PathBuf>)>,
 }
 
-/// Why nothing was changed, with the error of the included file when it is one.
 pub(crate) struct NotChanged(pub Option<IncludeError>);
 
 impl FileDataChanges {
@@ -105,7 +103,6 @@ impl FileDataChanges {
     }
 }
 
-/// The parts of Script properties that only a `.hss` has.
 pub(crate) struct FileDataForm {
     file: Option<PathBuf>,
     project: Option<PathBuf>,
@@ -122,7 +119,6 @@ pub(crate) struct FileDataForm {
 }
 
 impl FileDataForm {
-    /// `None` for a Document of another format.
     pub fn new(
         session: Entity<DocumentSessionEntity>,
         file: Option<PathBuf>,
@@ -256,7 +252,6 @@ impl FileDataForm {
         }
     }
 
-    /// What the form asks to change in `document`.
     pub fn changes(&self, document: &SubtitleDocument, cx: &App) -> FileDataChanges {
         let (info, entries) = (self.info(cx), self.entries(cx));
         let held = HssBinding::of(document).map(HssBinding::episode_info);
@@ -280,7 +275,6 @@ impl FileDataForm {
             prompt_ftl: Cow::Borrowed("script-properties-add-file-title"),
             filters: vec![FileFilter::new("documents-hikarisub-source-hss", ["hss"])],
             multiple: false,
-            initial_dir: None,
         };
         let form = cx.weak_entity();
         let shown_in = window.window_handle();
@@ -714,7 +708,6 @@ fn rules_text(engine: u32, cx: &App) -> String {
     }
 }
 
-/// Copies `file` into `folder`, under a new name when another file has its name there.
 fn copy_into(file: &Path, folder: &Path) -> std::io::Result<PathBuf> {
     let bytes = std::fs::read(file)?;
     let part = |part: Option<&std::ffi::OsStr>| {

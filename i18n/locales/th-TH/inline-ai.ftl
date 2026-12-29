@@ -6,12 +6,6 @@ inline-ai-fix-spelling = แก้การสะกด
 
 inline-ai-translate = แปล
 
-inline-ai-line-s-25057915 =
-    { $count ->
-        [1] { $arg1 } (1 บรรทัด)
-       *[other] { $arg1 } ({ $count } บรรทัด)
-    }
-
 inline-ai-synonym = คำพ้องความหมาย
 
 inline-ai-ai-actions = คำสั่ง AI
@@ -61,8 +55,6 @@ inline-ai-line-s-b7bd305a =
         [1] { $arg1 } 1 บรรทัด
        *[other] { $arg1 } { $count } บรรทัด
     }
-
-inline-ai-close = ปิด
 
 inline-ai-how-to-rewrite-for-example = วิธีเขียนใหม่ (เช่น เป็นกันเองขึ้น กระชับลง)
 

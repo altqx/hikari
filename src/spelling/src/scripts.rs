@@ -1,6 +1,6 @@
 use std::fs::File;
 use std::io::{BufRead, BufReader};
-use std::ops::{BitOr, BitOrAssign};
+use std::ops::BitOrAssign;
 use std::path::Path;
 
 /// Writing scripts recognized for multi-dictionary spell-check routing.
@@ -104,36 +104,9 @@ impl From<Script> for Scripts {
     }
 }
 
-impl BitOr for Scripts {
-    type Output = Self;
-    fn bitor(self, rhs: Self) -> Self {
-        self.union(rhs)
-    }
-}
-
-impl BitOr<Script> for Scripts {
-    type Output = Self;
-    fn bitor(self, rhs: Script) -> Self {
-        self.union(Self::from_script(rhs))
-    }
-}
-
-impl BitOr for Script {
-    type Output = Scripts;
-    fn bitor(self, rhs: Script) -> Scripts {
-        Scripts::from_script(self).union(Scripts::from_script(rhs))
-    }
-}
-
 impl BitOrAssign<Script> for Scripts {
     fn bitor_assign(&mut self, rhs: Script) {
         self.0 |= rhs.bit();
-    }
-}
-
-impl BitOrAssign<Scripts> for Scripts {
-    fn bitor_assign(&mut self, rhs: Scripts) {
-        self.0 |= rhs.0;
     }
 }
 

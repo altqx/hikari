@@ -1,5 +1,3 @@
-use hikari_settings::{Settings, SettingsStorage, ids};
-
 pub const MAX_RECENT_COLOURS: usize = 32;
 pub const COMPACT_RECENT_COLOURS: usize = 16;
 pub const PALETTE_SIZE: usize = 16;
@@ -325,13 +323,6 @@ fn hex_to_i64(text: &str) -> Option<i64> {
         negative = bytes[i] == b'-';
         i += 1;
     }
-    if i + 2 < bytes.len()
-        && bytes[i] == b'0'
-        && (bytes[i + 1] == b'x' || bytes[i + 1] == b'X')
-        && hex_digit(bytes[i + 2]).is_some()
-    {
-        i += 2;
-    }
     let digits = i;
     let mut result: i64 = 0;
     while i < bytes.len()
@@ -482,13 +473,10 @@ pub fn parse_hex_or_ass_colour(text: &str) -> Option<TagColour> {
     None
 }
 
-/// Persisted recent-colour list and picker-click mode backed by [`hikari_settings::Settings`].
+/// Recent-colour list, newest first, read from and written to its setting's text.
 #[derive(Debug, Clone)]
 pub struct ColourPickerState {
     recent: Vec<TagColour>,
-    owner: Option<String>,
-    generation: u64,
-    switch_clicks_generation: u64,
 }
 
 impl Default for ColourPickerState {
@@ -501,46 +489,11 @@ impl ColourPickerState {
     pub fn new() -> Self {
         Self {
             recent: vec![TagColour::default(); MAX_RECENT_COLOURS],
-            owner: None,
-            generation: 0,
-            switch_clicks_generation: 0,
         }
-    }
-
-    pub fn load_from<S: SettingsStorage>(settings: &Settings<S>) -> Self {
-        let mut state = Self::new();
-        state.load_from_string(&settings.text(ids::COLOUR_PICKER_RECENT_COLOURS));
-        state
     }
 
     pub fn recent(&self) -> &[TagColour] {
         &self.recent
-    }
-
-    pub fn generation(&self) -> u64 {
-        self.generation
-    }
-
-    pub fn switch_clicks_generation(&self) -> u64 {
-        self.switch_clicks_generation
-    }
-
-    pub fn switch_clicks<S: SettingsStorage>(&self, settings: &Settings<S>) -> bool {
-        settings.boolean(ids::COLOUR_PICKER_SWITCH_CLICKS)
-    }
-
-    pub fn set_switch_clicks<S: SettingsStorage>(&mut self, settings: &mut Settings<S>, on: bool) {
-        let before = self.switch_clicks(settings);
-        let _ = settings.set(ids::COLOUR_PICKER_SWITCH_CLICKS, on);
-        if before != self.switch_clicks(settings) {
-            self.switch_clicks_generation += 1;
-        }
-    }
-
-    pub fn on_setting_changed(&mut self, setting_id: &str) {
-        if setting_id == ids::COLOUR_PICKER_SWITCH_CLICKS {
-            self.switch_clicks_generation += 1;
-        }
     }
 
     pub fn load_from_string(&mut self, text: &str) {
@@ -553,7 +506,6 @@ impl ColourPickerState {
         while self.recent.len() < MAX_RECENT_COLOURS {
             self.recent.push(TagColour::default());
         }
-        self.generation += 1;
     }
 
     pub fn store_to_string(&self) -> String {
@@ -571,65 +523,6 @@ impl ColourPickerState {
         }
         self.recent.insert(0, colour);
         self.recent.truncate(MAX_RECENT_COLOURS);
-        self.generation += 1;
         self.store_to_string()
-    }
-
-    pub fn add_recent<S: SettingsStorage>(
-        &mut self,
-        settings: &mut Settings<S>,
-        colour: TagColour,
-    ) {
-        if let Some(pos) = self.recent.iter().position(|&c| c == colour) {
-            self.recent.remove(pos);
-        }
-        self.recent.insert(0, colour);
-        self.recent.truncate(MAX_RECENT_COLOURS);
-        let _ = settings.set(ids::COLOUR_PICKER_RECENT_COLOURS, self.store_to_string());
-        self.generation += 1;
-    }
-
-    /// Updates recent colours from the simple popover: edits the option text directly until a modal picker opens.
-    pub fn add_recent_from_simple_picker<S: SettingsStorage>(
-        &mut self,
-        settings: &mut Settings<S>,
-        colour: TagColour,
-    ) {
-        if self.owner.is_some() {
-            self.add_recent(settings, colour);
-            return;
-        }
-        let colour_token = ass_colour_text(colour, true, false);
-        let mut tokens = vec![colour_token.clone()];
-        for token in settings
-            .text(ids::COLOUR_PICKER_RECENT_COLOURS)
-            .split(' ')
-            .filter(|s| !s.is_empty())
-        {
-            if !token.eq_ignore_ascii_case(&colour_token) && tokens.len() < MAX_RECENT_COLOURS {
-                tokens.push(token.to_owned());
-            }
-        }
-        let joined = tokens.join(" ");
-        let _ = settings.set(ids::COLOUR_PICKER_RECENT_COLOURS, joined.clone());
-        self.load_from_string(&joined);
-    }
-
-    pub fn opened<S: SettingsStorage>(&mut self, settings: &Settings<S>, owner: impl Into<String>) {
-        let owner = owner.into();
-        if self.owner.as_deref() != Some(owner.as_str()) {
-            self.load_from_string(&settings.text(ids::COLOUR_PICKER_RECENT_COLOURS));
-        }
-        self.owner = Some(owner);
-    }
-
-    pub fn settings_reset<S: SettingsStorage>(&mut self, settings: &Settings<S>) {
-        if self.owner.is_none() {
-            self.load_from_string(&settings.text(ids::COLOUR_PICKER_RECENT_COLOURS));
-        }
-    }
-
-    pub fn parse_text(text: &str) -> TagColour {
-        parse_ass_colour(text.trim())
     }
 }

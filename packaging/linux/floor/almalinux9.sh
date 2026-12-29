@@ -1,14 +1,8 @@
 #!/bin/sh
-# HikariSub's Linux build floor (installers spec 5.1): AlmaLinux 9
-# (glibc 2.34) with gcc-toolset-14. gcc-toolset links the C++ runtime parts
-# newer than the system libstdc++ statically, so the binaries need only the
-# system GLIBCXX_3.4.29, the same as the Qt SDK, and no libstdc++ is bundled.
-#
-# Run as root inside almalinux:9 (CI pins the image by digest). It installs
-# the declared host prerequisites, a pinned CMake and the packaging tools,
-# then prints the environment line to source:
-#
+# Sets up HikariSub's Linux build floor (glibc 2.34). Run as root in almalinux:9:
 #   packaging/linux/floor/almalinux9.sh && . /etc/profile.d/hikari-floor.sh
+# gcc-toolset links the C++ runtime parts newer than the system libstdc++ statically, so binaries need only
+# the system GLIBCXX_3.4.29.
 set -eu
 
 dnf -y -q install dnf-plugins-core epel-release >/dev/null
@@ -40,13 +34,10 @@ pkgs="gcc-toolset-14-gcc gcc-toolset-14-gcc-c++ gcc-toolset-14-binutils
       $extra_arch_pkgs python3 tar gzip zip unzip xz bzip2 patch diffutils findutils which file
       perl perl-IPC-Cmd perl-FindBin perl-File-Compare perl-File-Copy perl-Time-Piece perl-lib
       patchelf binutils zsync desktop-file-utils hunspell-en-US"
-# The system libraries the official Qt binaries and the app link against
-# (Qt Multimedia needs libpulse and libva; PortAudio needs ALSA).
 pkgs="$pkgs alsa-lib-devel pulseaudio-libs pulseaudio-libs-devel
       mesa-libGL-devel mesa-libEGL-devel libglvnd-devel libxkbcommon-devel libxkbcommon-x11
       wayland-devel fontconfig freetype dbus-libs libsecret-devel
       libX11-devel libXext libXrandr libdrm libva
-      xcb-util-cursor xcb-util-wm xcb-util-keysyms xcb-util-renderutil xcb-util-image
       libxcb libSM libICE"
 # shellcheck disable=SC2086
 dnf -y -q install $pkgs >/dev/null

@@ -46,8 +46,6 @@ position-horizontally = 水平方向に均等配置
 
 position-vertically = 垂直方向に均等配置
 
-position-active-line = 現在の行
-
 position-video-frame = 動画フレーム
 
 position-phantom = 基準外枠（Phantom）

@@ -67,7 +67,6 @@ fn status_colour(search: &SearchState, cx: &App) -> Rgba {
     }
 }
 
-/// The key field and what belongs to the search service it is for.
 pub(super) struct SearchKeyEntry {
     service: String,
     field: Option<SearchKeyField>,
@@ -96,15 +95,12 @@ impl SearchKeyEntry {
 }
 
 impl AiSettingsPageView {
-    /// The name of the search service that gets the web searches, when there is one.
     pub(super) fn search_service_in_use(&self, cx: &App) -> Option<SharedString> {
         let on = self.stored(setting_ids::AI_WEB_SEARCH, cx) == SettingValue::Bool(true);
         let service = &self.search_key.as_ref()?.service;
         (on && !service.is_empty()).then(|| service_name(service, cx))
     }
 
-    /// Empties the key field after a save or another choice of service, and looks up whether the
-    /// chosen service has a key.
     pub(super) fn sync_search_service(&mut self, cx: &Context<Self>) {
         if !self.ai_on() {
             self.search_key = None;

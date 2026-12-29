@@ -1,4 +1,4 @@
-// TypeScript types for HikariSub program plugins, generated from api.json by `hikarisub --export-docs`.
+// TypeScript types for the Hikari API, generated from api.json by `hikarisub --export-docs`.
 // Don't edit this file.
 
 /** JSON, as the Hikari API takes and gives it. */

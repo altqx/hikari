@@ -91,8 +91,6 @@ fn submenu_rows(cx: &App) -> Vec<MenuItem> {
         .collect()
 }
 
-/// Notes files that gained a destination (opened or saved as) since the last workspace change.
-/// A newly opened file waits for the tabs before it that still load, so the list keeps the order of the tabs.
 fn note_destinations(workspace: &Entity<WorkspaceEntity>, cx: &mut App) {
     let current: Vec<(DocumentId, PathBuf, bool)> = {
         let ws = workspace.read(cx);
@@ -132,7 +130,6 @@ fn note_destinations(workspace: &Entity<WorkspaceEntity>, cx: &mut App) {
     store(&files, cx);
 }
 
-/// Ctrl+click shows the file in its folder, as qt-final's `revealRecent`.
 fn open_recent(
     args: &Value,
     window: Option<&mut Window>,

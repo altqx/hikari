@@ -1,4 +1,4 @@
-use hikari_settings::{Hub, Settings, SettingsStorage, WindowId, ids};
+use hikari_settings::ids;
 
 /// ASS override tag whose preset cycle list is configured under `editing.cycleValues.*`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -13,19 +13,6 @@ pub enum CycleTagKind {
 }
 
 impl CycleTagKind {
-    pub const ALL: [Self; 6] = [
-        Self::Blur,
-        Self::Bord,
-        Self::Shad,
-        Self::Alpha,
-        Self::An,
-        Self::Fsp,
-    ];
-
-    pub const fn index(self) -> usize {
-        self as usize
-    }
-
     pub const fn setting_id(self) -> &'static str {
         match self {
             Self::Blur => ids::EDITING_CYCLE_VALUES_BLUR,
@@ -79,96 +66,19 @@ pub fn parse_cycle_values(raw: &str, tag: CycleTagKind) -> Vec<Vec<u8>> {
     }
 }
 
-/// Live-parsed cycle value lists for all six `editing.cycleValues.*` tags.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CycleValuesConfig {
-    lists: [Vec<Vec<u8>>; 6],
-}
-
-impl Default for CycleValuesConfig {
-    fn default() -> Self {
-        Self {
-            lists: [
-                CycleTagKind::Blur.default_values(),
-                CycleTagKind::Bord.default_values(),
-                CycleTagKind::Shad.default_values(),
-                CycleTagKind::Alpha.default_values(),
-                CycleTagKind::An.default_values(),
-                CycleTagKind::Fsp.default_values(),
-            ],
-        }
-    }
-}
-
-impl CycleValuesConfig {
-    /// Reads all six `editing.cycleValues.*` keys from profile [`Settings`].
-    pub fn from_settings<S: SettingsStorage>(settings: &Settings<S>) -> Self {
-        Self {
-            lists: CycleTagKind::ALL.map(|tag| {
-                let raw = settings.text(tag.setting_id());
-                parse_cycle_values(&raw, tag)
-            }),
-        }
-    }
-
-    /// Reads all six `editing.cycleValues.*` keys from [`Hub`] for `window`.
-    pub fn from_hub(hub: &Hub, window: WindowId) -> Self {
-        Self {
-            lists: CycleTagKind::ALL.map(|tag| {
-                let raw = hub.text(tag.setting_id(), window);
-                parse_cycle_values(&raw, tag)
-            }),
-        }
-    }
-
-    pub fn values(&self, tag: CycleTagKind) -> &[Vec<u8>] {
-        &self.lists[tag.index()]
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hikari_settings::{Defaults, SettingValue};
 
     #[test]
-    fn cycle_values_config_parses_all_six_keys_and_falls_back_when_blank() {
-        let mut hub = Hub::new(Defaults::default());
-        let win = WindowId(0);
-
-        let initial = CycleValuesConfig::from_hub(&hub, win);
-        for tag in CycleTagKind::ALL {
-            assert_eq!(initial.values(tag), tag.default_values().as_slice());
-        }
-
-        hub.set(
-            ids::EDITING_CYCLE_VALUES_BLUR,
-            SettingValue::Text(" 0.2 , , 1.5 , 4 ".into()),
-        )
-        .expect("set blur");
-        hub.set(
-            ids::EDITING_CYCLE_VALUES_ALPHA,
-            SettingValue::Text("  ,  ".into()),
-        )
-        .expect("set blank alpha");
-        hub.set(
-            ids::EDITING_CYCLE_VALUES_AN,
-            SettingValue::Text("2, 8".into()),
-        )
-        .expect("set an");
-
-        let updated = CycleValuesConfig::from_hub(&hub, win);
+    fn cycle_values_skip_blank_items_and_fall_back_when_all_are_blank() {
         assert_eq!(
-            updated.values(CycleTagKind::Blur),
-            &[b"0.2".to_vec(), b"1.5".to_vec(), b"4".to_vec()]
+            parse_cycle_values(" 0.2 , , 1.5 , 4 ", CycleTagKind::Blur),
+            [b"0.2".to_vec(), b"1.5".to_vec(), b"4".to_vec()]
         );
         assert_eq!(
-            updated.values(CycleTagKind::Alpha),
-            CycleTagKind::Alpha.default_values().as_slice()
-        );
-        assert_eq!(
-            updated.values(CycleTagKind::An),
-            &[b"2".to_vec(), b"8".to_vec()]
+            parse_cycle_values("  ,  ", CycleTagKind::Alpha),
+            CycleTagKind::Alpha.default_values()
         );
     }
 }

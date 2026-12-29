@@ -102,7 +102,7 @@ Primary-source verification of why this fits HikariSub cleanly:
    - If post-QW8 DHAT/PSS measurements show long-lived background worker threads still retaining unpurged `mimalloc` pages between idle ticks, evaluate switching the git dependency to `oven-sh/mimalloc` (`bun-dev3-v2`, also MIT) for `src/scavenger.c` — or testing Linux `override` once `libhikari_webview.so` isolation is verified.
 5. **Note on `#![forbid(unsafe_code)]` and `#[global_allocator]` tests:**
    - `origin/main:src/app/src/main.rs:1` has `#![forbid(unsafe_code)]`. `#[global_allocator]` on a safe `static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;` requires **zero `unsafe`**!
-   - Existing `#[global_allocator]` counting tests (`src/a11y-core/tests/inactive_zero_alloc.rs`, `src/audio-output/tests/no_alloc.rs`, `src/seams/tests/hot_path_alloc.rs`, `src/theme/tests/icon_hit_alloc.rs`) live in separate library test binaries, not `hikari-app`, so placing `#[global_allocator]` solely in `src/app/src/main.rs` (and optionally `src/lua-helper/src/main.rs` / `src/media-helper` — note LuaJIT manages its own GC64/mmap heap independently) causes zero conflicts.
+   - Existing `#[global_allocator]` counting tests (`src/a11y/tests/inactive_zero_alloc.rs`, `src/audio-output/tests/no_alloc.rs`, `src/seams/tests/hot_path_alloc.rs`, `src/theme/tests/icon_hit_alloc.rs`) live in separate library test binaries, not `hikari-app`, so placing `#[global_allocator]` solely in `src/app/src/main.rs` (and optionally `src/lua-helper/src/main.rs` / `src/media-helper` — note LuaJIT manages its own GC64/mmap heap independently) causes zero conflicts.
    - Do **not** enable `mimalloc` under `dhat` profiling builds (`cfg(not(feature = "dhat-heap"))`).
 
 ---

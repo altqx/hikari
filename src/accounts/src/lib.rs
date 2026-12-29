@@ -590,7 +590,7 @@ mod tests {
             .save_session(&SessionTokens::new(
                 "hka_live".to_owned(),
                 "hkr_live".to_owned(),
-                3600,
+                10,
                 profile,
             ))
             .unwrap();
@@ -604,7 +604,7 @@ mod tests {
         );
 
         let refresh_client = Arc::clone(&client);
-        let refresh_handle = thread::spawn(move || refresh_client.refresh_session());
+        let refresh_handle = thread::spawn(move || refresh_client.fetch_me());
         refresh_entered_rx.recv().unwrap();
 
         let signout_client = Arc::clone(&client);

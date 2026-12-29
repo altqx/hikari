@@ -3,7 +3,6 @@ use std::collections::HashMap;
 use hikari_document::{SharedLine, SubtitleDocument};
 use hikari_subtitle::{Record, Sections};
 
-/// How many Lines use each style, kept up from the parts of the file that changed.
 #[derive(Default)]
 pub(crate) struct StyleUse {
     counted: Option<Sections<SharedLine>>,
@@ -38,7 +37,6 @@ impl StyleUse {
         self.lines.get(style).copied().unwrap_or(0)
     }
 
-    /// Returns whether any count changed.
     pub(crate) fn follow(&mut self, document: Option<&SubtitleDocument>) -> bool {
         let before = std::mem::take(&mut self.counted);
         let Some(document) = document else {

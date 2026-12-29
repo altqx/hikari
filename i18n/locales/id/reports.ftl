@@ -172,6 +172,4 @@ reports-always-send-crash-reports-is-ed07951a = "Selalu kirim laporan eror fatal
 
 reports-always-send-crash-reports-is-4d175a72 = "Selalu kirim laporan eror fatal" sedang aktif. Berikut isi yang dikirim.
 
-reports-just-now = baru saja
-
 reports-crash-monitor-did-not-start = Pemantau eror fatal tidak dapat dimulai: { $reason }. Jika HikariSub mengalami eror fatal selama sesi ini, laporan mungkin tidak tersimpan.

@@ -25,7 +25,6 @@ const PROGRAMS: [(&str, &str); 4] = [
     ("agy", "Antigravity"),
 ];
 
-/// What the External agents section keeps besides the agents themselves.
 #[derive(Default)]
 pub(super) struct ExternalAgents {
     pub(super) codex_in_browser: bool,
@@ -195,7 +194,6 @@ fn agent_badge(agent: &AgentRow, cx: &App) -> Option<AnyElement> {
 }
 
 impl AiSettingsPageView {
-    /// Looks for the agents once AI is on, and keeps the section's clock running while it is.
     pub(super) fn sync_external_agents(&mut self, cx: &mut Context<Self>) {
         if !self.ai_on() {
             self.external = ExternalAgents::default();
@@ -223,7 +221,6 @@ impl AiSettingsPageView {
         ));
     }
 
-    /// Ends a running sign-in when Settings closes.
     pub(super) fn end_agent_sign_ins(&mut self) {
         if !self.controller.codex().state.is_empty() {
             self.controller.cancel_sign_in();

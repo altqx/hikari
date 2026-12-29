@@ -3,22 +3,14 @@ use crate::draw_thread::{DrawThread, Drawing, Of, Order as DrawOrder, RendererSe
 use crate::frame::{
     CpuPlanes, FramePool, FrameStorage, IndexedFrame, VideoDecodeError, VideoDecoder, VideoFrame,
 };
-use crate::overlay::{
-    FontLease, OverlayFrame, OverlaySize, RenderSnapshot, ScreenView, overlay_size_for,
-};
+use crate::overlay::{FontLease, OverlayFrame, RenderSnapshot, ScreenView, overlay_size_for};
 use crate::properties::{LegacyColourMatrix, MatrixInput};
-use crate::sources::{current_chapter, next_chapter, previous_chapter};
-use crate::subtitle_render::{
-    SubtitleDirtyRect, SubtitleRendererPort, dirty_rect_unite, render_overlay,
-};
+use crate::subtitle_render::{SubtitleRendererPort, render_overlay};
 use crate::timing::LegacyTimebase;
-use crate::view_model::SourceGeometry;
 use hikari_seams::{PlaybackClock, Timecodes, VideoMetadata};
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::sync::mpsc::Receiver;
-use std::sync::{Arc, Condvar, Mutex};
-use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug)]
@@ -41,44 +33,25 @@ enum SlotStage {
 /// The script and the time and size that an overlay was drawn from.
 type DrawnFrom = (u64, Drawing);
 
-/// Bounded lookahead ring (default 4 slots) holding decoded video frames and pre-rendered overlays.
 #[derive(Debug)]
 pub struct LookaheadRing {
     capacity: usize,
-    max_gpu_frames: usize,
-    gpu_frames: usize,
     slots: VecDeque<ReadySlot>,
 }
 
 impl LookaheadRing {
     pub const DEFAULT_CAPACITY: usize = 4;
-    pub const DEFAULT_MAX_GPU_FRAMES: usize = 4;
 
     pub fn new(capacity: usize) -> Self {
         let cap = capacity.max(1);
         Self {
             capacity: cap,
-            max_gpu_frames: Self::DEFAULT_MAX_GPU_FRAMES.min(cap),
-            gpu_frames: 0,
             slots: VecDeque::with_capacity(cap),
         }
     }
 
-    pub fn with_max_gpu_frames(mut self, max_gpu_frames: usize) -> Self {
-        self.max_gpu_frames = max_gpu_frames.max(1).min(self.capacity);
-        self
-    }
-
     pub fn capacity(&self) -> usize {
         self.capacity
-    }
-
-    pub fn max_gpu_frames(&self) -> usize {
-        self.max_gpu_frames
-    }
-
-    pub fn gpu_frame_count(&self) -> usize {
-        self.gpu_frames
     }
 
     pub fn len(&self) -> usize {
@@ -93,29 +66,11 @@ impl LookaheadRing {
         self.slots.len() >= self.capacity
     }
 
-    pub fn is_gpu_budget_full(&self) -> bool {
-        self.gpu_frames >= self.max_gpu_frames
-    }
-
     pub fn push(&mut self, slot: ReadySlot, pool: &mut FramePool) {
-        if slot.frame.is_gpu()
-            && self.gpu_frames >= self.max_gpu_frames
-            && let Some(pos) = self.slots.iter().position(|s| s.frame.is_gpu())
-            && let Some(evicted) = self.slots.remove(pos)
-        {
-            self.gpu_frames = self.gpu_frames.saturating_sub(1);
-            pool.recycle_frame(evicted.frame);
-        }
         if self.slots.len() >= self.capacity
             && let Some(evicted) = self.slots.pop_front()
         {
-            if evicted.frame.is_gpu() {
-                self.gpu_frames = self.gpu_frames.saturating_sub(1);
-            }
             pool.recycle_frame(evicted.frame);
-        }
-        if slot.frame.is_gpu() {
-            self.gpu_frames += 1;
         }
         self.slots.push_back(slot);
     }
@@ -134,9 +89,6 @@ impl LookaheadRing {
         let mut chosen: Option<ReadySlot> = None;
         for _ in 0..=newest {
             let popped = self.slots.pop_front().expect("non-empty");
-            if popped.frame.is_gpu() {
-                self.gpu_frames = self.gpu_frames.saturating_sub(1);
-            }
             if let Some(prev) = chosen.replace(popped) {
                 pool.recycle_frame(prev.frame);
             }
@@ -147,9 +99,6 @@ impl LookaheadRing {
     fn remove(&mut self, frame: i64, pool: &mut FramePool) {
         let at = self.slots.iter().position(|slot| slot.frame.index == frame);
         if let Some(slot) = at.and_then(|at| self.slots.remove(at)) {
-            if slot.frame.is_gpu() {
-                self.gpu_frames = self.gpu_frames.saturating_sub(1);
-            }
             pool.recycle_frame(slot.frame);
         }
     }
@@ -158,7 +107,6 @@ impl LookaheadRing {
         while let Some(slot) = self.slots.pop_front() {
             pool.recycle_frame(slot.frame);
         }
-        self.gpu_frames = 0;
     }
 }
 
@@ -176,11 +124,9 @@ pub struct VsyncDecision {
     pub frame_changed: bool,
 }
 
-/// Vsync-locked frame selector driven by `PlaybackClock` and `Timecodes` (no free-running sleep timer).
 #[derive(Clone, Debug, Default)]
 pub struct VsyncPresenter {
     last_frame: Option<i64>,
-    last_uploaded_sub_bounds: Option<SubtitleDirtyRect>,
 }
 
 impl VsyncPresenter {
@@ -194,7 +140,6 @@ impl VsyncPresenter {
 
     pub fn reset(&mut self) {
         self.last_frame = None;
-        self.last_uploaded_sub_bounds = None;
     }
 
     pub fn tick(
@@ -274,433 +219,12 @@ impl VsyncPresenter {
             frame_changed,
         })
     }
-
-    /// Computes the GPU upload dirty rect uniting the previously uploaded subtitle bounds with `next_bounds`.
-    pub fn record_subtitle_upload(
-        &mut self,
-        next_bounds: Option<SubtitleDirtyRect>,
-    ) -> Option<SubtitleDirtyRect> {
-        let upload = match (self.last_uploaded_sub_bounds, next_bounds) {
-            (Some(prev), Some(cur)) => Some(dirty_rect_unite(prev, cur)),
-            (Some(prev), None) => Some(prev),
-            (None, Some(cur)) => Some(cur),
-            (None, None) => None,
-        };
-        self.last_uploaded_sub_bounds = next_bounds;
-        upload
-    }
-}
-
-pub type FrameBuildFn = Box<dyn FnOnce(&mut FramePool) -> Option<Arc<IndexedFrame>> + Send>;
-
-pub struct PipelineInput {
-    pub start_us: i64,
-    pub end_us: Option<i64>,
-    pub build: FrameBuildFn,
-}
-
-#[derive(Clone, Debug)]
-pub struct PipelineOutput {
-    pub start_us: i64,
-    pub frame: Option<Arc<IndexedFrame>>,
-    pub overlay: Option<OverlayFrame>,
-    pub subtitles_generation: u64,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PipelineCounters {
-    pub ahead_planned: u64,
-    pub ahead_rendered: u64,
-    pub ahead_used: u64,
-    pub ahead_unused: u64,
-    pub ahead_withheld: u64,
-}
-
-#[derive(Clone, Debug)]
-struct CachedAhead {
-    time_us: i64,
-    size: OverlaySize,
-    subtitles_generation: u64,
-    overlay: OverlayFrame,
-}
-
-#[derive(Default)]
-struct PacePredictor {
-    last_start_us: Option<i64>,
-    last_step_us: Option<i64>,
-    last_guess_us: Option<i64>,
-    misses: u16,
-    recorded: u32,
-    withhold: bool,
-}
-
-impl PacePredictor {
-    fn matches(predicted: i64, actual: i64) -> bool {
-        (predicted - actual).abs() <= 1_500
-    }
-
-    fn record(&mut self, hit: bool) {
-        self.misses = (self.misses << 1) | u16::from(!hit);
-        self.recorded = (self.recorded + 1).min(16);
-        self.withhold = self.recorded > 0 && self.misses.count_ones() * 2 >= self.recorded.max(8);
-    }
-
-    fn observe(&mut self, actual_start_us: i64, cached_pred: Option<i64>) -> bool {
-        if let Some(prev) = self.last_start_us {
-            if actual_start_us <= prev {
-                *self = Self::default();
-            } else {
-                if let Some(guess) = self.last_guess_us {
-                    self.record(Self::matches(guess, actual_start_us));
-                }
-                self.last_step_us = Some(actual_start_us - prev);
-            }
-        }
-        self.last_start_us = Some(actual_start_us);
-        cached_pred.is_some_and(|pred| Self::matches(pred, actual_start_us))
-    }
-
-    fn predict_next(&mut self, start_us: i64, end_us: Option<i64>) -> Option<i64> {
-        let guess = if let Some(end) = end_us
-            && end > start_us
-        {
-            Some(end)
-        } else {
-            self.last_step_us.map(|step| start_us + step)
-        };
-        self.last_guess_us = guess;
-        if self.withhold { None } else { guess }
-    }
-}
-
-struct SharedState {
-    subtitles_generation: u64,
-    subtitles_enabled: bool,
-    screen: Option<ScreenView>,
-    pending_input: Option<PipelineInput>,
-    pending_output: Option<PipelineOutput>,
-    output_notified: bool,
-    counters: PipelineCounters,
-    stopped: bool,
-}
-
-type PostCallback = Arc<dyn Fn(Box<dyn FnOnce() + Send>) + Send + Sync>;
-type DeliverCallback = Arc<dyn Fn(PipelineOutput) + Send + Sync>;
-
-/// Asynchronous (or inline) video + subtitle presentation pipeline with latest-wins slots and 1-frame lookahead.
-pub struct PlaybackPipeline {
-    shared: Arc<(Mutex<SharedState>, Condvar)>,
-    alive: Arc<AtomicBool>,
-    inline_renderer: Option<Box<dyn SubtitleRendererPort>>,
-    inline_pool: FramePool,
-    deliver: Option<DeliverCallback>,
-    worker: Option<JoinHandle<()>>,
-}
-
-impl PlaybackPipeline {
-    /// Creates an inline pipeline that runs synchronously on the caller's thread.
-    pub fn inline<R, D>(renderer: R, deliver: D) -> Self
-    where
-        R: SubtitleRendererPort + 'static,
-        D: Fn(PipelineOutput) + Send + Sync + 'static,
-    {
-        Self {
-            shared: Arc::new((
-                Mutex::new(SharedState {
-                    subtitles_generation: 0,
-                    subtitles_enabled: false,
-                    screen: None,
-                    pending_input: None,
-                    pending_output: None,
-                    output_notified: false,
-                    counters: PipelineCounters::default(),
-                    stopped: false,
-                }),
-                Condvar::new(),
-            )),
-            alive: Arc::new(AtomicBool::new(true)),
-            inline_renderer: Some(Box::new(renderer)),
-            inline_pool: FramePool::default(),
-            deliver: Some(Arc::new(deliver)),
-            worker: None,
-        }
-    }
-
-    /// Creates a worker-backed pipeline; `post` schedules delivery callbacks on the owner's thread.
-    pub fn threaded<R, P, D>(mut renderer: R, post: P, deliver: D) -> Self
-    where
-        R: SubtitleRendererPort + 'static,
-        P: Fn(Box<dyn FnOnce() + Send>) + Send + Sync + 'static,
-        D: Fn(PipelineOutput) + Send + Sync + 'static,
-    {
-        let shared = Arc::new((
-            Mutex::new(SharedState {
-                subtitles_generation: 0,
-                subtitles_enabled: false,
-                screen: None,
-                pending_input: None,
-                pending_output: None,
-                output_notified: false,
-                counters: PipelineCounters::default(),
-                stopped: false,
-            }),
-            Condvar::new(),
-        ));
-        let alive = Arc::new(AtomicBool::new(true));
-        let deliver_arc: DeliverCallback = Arc::new(deliver);
-        let post_arc: PostCallback = Arc::new(post);
-
-        let worker_shared = Arc::clone(&shared);
-        let worker_alive = Arc::clone(&alive);
-        let worker_deliver = Arc::clone(&deliver_arc);
-        let worker_post = Arc::clone(&post_arc);
-
-        let handle = thread::spawn(move || {
-            let mut pool = FramePool::default();
-            let mut ahead: Option<CachedAhead> = None;
-            let mut predictor = PacePredictor::default();
-            let mut next_ahead_job: Option<(i64, OverlaySize, u64)> = None;
-
-            loop {
-                let (input, subs_gen, subs_enabled, screen) = {
-                    let (lock, cv) = &*worker_shared;
-                    let mut guard = lock.lock().expect("pipeline state lock");
-                    loop {
-                        if guard.stopped {
-                            return;
-                        }
-                        if let Some(inp) = guard.pending_input.take() {
-                            break (
-                                Some(inp),
-                                guard.subtitles_generation,
-                                guard.subtitles_enabled,
-                                guard.screen,
-                            );
-                        }
-                        if next_ahead_job.is_some() {
-                            break (
-                                None,
-                                guard.subtitles_generation,
-                                guard.subtitles_enabled,
-                                guard.screen,
-                            );
-                        }
-                        guard = cv.wait(guard).expect("pipeline condvar wait");
-                    }
-                };
-
-                if let Some(inp) = input {
-                    let frame = (inp.build)(&mut pool);
-                    let mut overlay = None;
-                    let mut predicted_next: Option<(i64, OverlaySize, u64)> = None;
-
-                    if let Some(ref f) = frame
-                        && subs_enabled
-                    {
-                        let size = overlay_size_for(f.width as i32, f.height as i32, screen);
-                        let cached = ahead.take();
-                        let pred_time = cached.as_ref().map(|c| c.time_us);
-                        let matched_time = predictor.observe(inp.start_us, pred_time);
-
-                        let reusable = cached.and_then(|c| {
-                            if matched_time && c.size == size && c.subtitles_generation == subs_gen
-                            {
-                                Some(c.overlay)
-                            } else {
-                                let (lock, _) = &*worker_shared;
-                                let mut g = lock.lock().expect("pipeline lock");
-                                g.counters.ahead_unused += 1;
-                                None
-                            }
-                        });
-
-                        if let Some(hit) = reusable {
-                            let (lock, _) = &*worker_shared;
-                            let mut g = lock.lock().expect("pipeline lock");
-                            g.counters.ahead_used += 1;
-                            overlay = Some(hit);
-                        } else if let Ok(drawn) = render_overlay(&mut renderer, inp.start_us, size)
-                        {
-                            overlay = Some(drawn);
-                        }
-
-                        if let Some(next_time) = predictor.predict_next(inp.start_us, inp.end_us) {
-                            let (lock, _) = &*worker_shared;
-                            let mut g = lock.lock().expect("pipeline lock");
-                            g.counters.ahead_planned += 1;
-                            predicted_next = Some((next_time, size, subs_gen));
-                        } else if predictor.withhold {
-                            let (lock, _) = &*worker_shared;
-                            let mut g = lock.lock().expect("pipeline lock");
-                            g.counters.ahead_withheld += 1;
-                        }
-                    } else {
-                        ahead = None;
-                    }
-
-                    let out = PipelineOutput {
-                        start_us: inp.start_us,
-                        frame,
-                        overlay,
-                        subtitles_generation: subs_gen,
-                    };
-
-                    let need_notify = {
-                        let (lock, _) = &*worker_shared;
-                        let mut g = lock.lock().expect("pipeline lock");
-                        if g.stopped {
-                            return;
-                        }
-                        g.pending_output = Some(out);
-                        if !g.output_notified {
-                            g.output_notified = true;
-                            true
-                        } else {
-                            false
-                        }
-                    };
-                    if need_notify {
-                        let sh = Arc::clone(&worker_shared);
-                        let al = Arc::clone(&worker_alive);
-                        let del = Arc::clone(&worker_deliver);
-                        worker_post(Box::new(move || {
-                            if !al.load(Ordering::Acquire) {
-                                return;
-                            }
-                            let maybe = {
-                                let (lock, _) = &*sh;
-                                let mut g = lock.lock().expect("pipeline lock");
-                                g.output_notified = false;
-                                if g.stopped {
-                                    None
-                                } else {
-                                    g.pending_output.take()
-                                }
-                            };
-                            if let Some(o) = maybe
-                                && al.load(Ordering::Acquire)
-                            {
-                                del(o);
-                            }
-                        }));
-                    }
-
-                    next_ahead_job = predicted_next;
-                } else if let Some((next_time, size, gen_at_plan)) = next_ahead_job.take() {
-                    let current_ok = {
-                        let (lock, _) = &*worker_shared;
-                        let g = lock.lock().expect("pipeline lock");
-                        !g.stopped
-                            && g.pending_input.is_none()
-                            && g.subtitles_enabled
-                            && g.subtitles_generation == gen_at_plan
-                    };
-                    if current_ok && let Ok(drawn) = render_overlay(&mut renderer, next_time, size)
-                    {
-                        ahead = Some(CachedAhead {
-                            time_us: next_time,
-                            size,
-                            subtitles_generation: gen_at_plan,
-                            overlay: drawn,
-                        });
-                        let (lock, _) = &*worker_shared;
-                        let mut g = lock.lock().expect("pipeline lock");
-                        g.counters.ahead_rendered += 1;
-                    } else {
-                        let (lock, _) = &*worker_shared;
-                        let mut g = lock.lock().expect("pipeline lock");
-                        g.counters.ahead_rendered += 1;
-                    }
-                }
-            }
-        });
-
-        Self {
-            shared,
-            alive,
-            inline_renderer: None,
-            inline_pool: FramePool::default(),
-            deliver: None,
-            worker: Some(handle),
-        }
-    }
-
-    pub fn set_subtitles(&self, generation: u64, enabled: bool) {
-        let (lock, cv) = &*self.shared;
-        let mut g = lock.lock().expect("pipeline lock");
-        g.subtitles_generation = generation;
-        g.subtitles_enabled = enabled;
-        cv.notify_one();
-    }
-
-    pub fn set_screen_size(&self, screen: Option<ScreenView>) {
-        let (lock, cv) = &*self.shared;
-        let mut g = lock.lock().expect("pipeline lock");
-        g.screen = screen;
-        cv.notify_one();
-    }
-
-    pub fn counters(&self) -> PipelineCounters {
-        let (lock, _) = &*self.shared;
-        lock.lock().expect("pipeline lock").counters
-    }
-
-    pub fn submit(&mut self, input: PipelineInput) {
-        if let Some(renderer) = self.inline_renderer.as_mut() {
-            let (subs_gen, subs_enabled, screen) = {
-                let (lock, _) = &*self.shared;
-                let g = lock.lock().expect("pipeline lock");
-                (g.subtitles_generation, g.subtitles_enabled, g.screen)
-            };
-            let frame = (input.build)(&mut self.inline_pool);
-            let overlay = if let Some(ref f) = frame
-                && subs_enabled
-            {
-                let size = overlay_size_for(f.width as i32, f.height as i32, screen);
-                render_overlay(renderer.as_mut(), input.start_us, size).ok()
-            } else {
-                None
-            };
-            if let Some(ref deliver) = self.deliver {
-                deliver(PipelineOutput {
-                    start_us: input.start_us,
-                    frame,
-                    overlay,
-                    subtitles_generation: subs_gen,
-                });
-            }
-            return;
-        }
-        let (lock, cv) = &*self.shared;
-        let mut g = lock.lock().expect("pipeline lock");
-        g.pending_input = Some(input);
-        cv.notify_one();
-    }
-}
-
-impl Drop for PlaybackPipeline {
-    fn drop(&mut self) {
-        self.alive.store(false, Ordering::Release);
-        {
-            let (lock, cv) = &*self.shared;
-            let mut g = lock.lock().expect("pipeline lock");
-            g.stopped = true;
-            g.pending_input = None;
-            g.pending_output = None;
-            cv.notify_all();
-        }
-        if let Some(handle) = self.worker.take() {
-            let _ = handle.join();
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SessionState {
     Closed,
-    Loading,
     Ready,
-    Failed,
 }
 
 /// How long a seek may hold the caller, so a quick one shows its picture at once.
@@ -782,15 +306,12 @@ impl OrderedPicture {
             height,
             stride,
             bgra: Arc::new(bgra),
-            ycbcr: None,
         })
     }
 }
 
-/// Core L0 video playback session coordinating a `VideoDecoder`, `SubtitleRendererPort`, `PlaybackClock`, and `LookaheadRing`.
 pub struct VideoSession {
     state: SessionState,
-    last_error: Option<String>,
     decoder: Option<DecoderSeat>,
     seeking: Option<i64>,
     seek_pauses: SeekPauses,
@@ -812,22 +333,15 @@ pub struct VideoSession {
     subtitles_enabled: bool,
     subtitle_generation: u64,
     seek_generation: u64,
-    play_epoch: u64,
     current_frame: i64,
     current_presented: Option<PresentedFrame>,
     pending_seek_frame: Option<i64>,
     failed_frame: Option<i64>,
     ended: bool,
-    indexing_done: i64,
-    indexing_total: i64,
-    indexing_cancelled: bool,
     replaced_timecodes: Option<Timecodes>,
-    audio_track: Option<i32>,
     document_matrix: String,
     applied_matrix: LegacyColourMatrix,
     player_colour: Option<MatrixInput>,
-    is_dummy: bool,
-    keeps_planes: bool,
     fonts: Vec<FontLease>,
     ass_bytes: Vec<u8>,
 }
@@ -836,7 +350,6 @@ impl VideoSession {
     pub fn new(now: Instant) -> Self {
         Self {
             state: SessionState::Closed,
-            last_error: None,
             decoder: None,
             seeking: None,
             seek_pauses: SeekPauses::default(),
@@ -857,22 +370,15 @@ impl VideoSession {
             subtitles_enabled: false,
             subtitle_generation: 0,
             seek_generation: 0,
-            play_epoch: 0,
             current_frame: 0,
             current_presented: None,
             pending_seek_frame: None,
             failed_frame: None,
             ended: false,
-            indexing_done: 0,
-            indexing_total: 0,
-            indexing_cancelled: false,
             replaced_timecodes: None,
-            audio_track: None,
             document_matrix: String::new(),
             applied_matrix: LegacyColourMatrix::default(),
             player_colour: None,
-            is_dummy: false,
-            keeps_planes: true,
             fonts: Vec::new(),
             ass_bytes: Vec::new(),
         }
@@ -908,10 +414,6 @@ impl VideoSession {
         self.state
     }
 
-    pub fn last_error(&self) -> Option<&str> {
-        self.last_error.as_deref()
-    }
-
     pub fn metadata(&self) -> Option<VideoMetadata> {
         self.decoder.as_ref().map(|d| d.metadata())
     }
@@ -943,7 +445,6 @@ impl VideoSession {
         self.current_frame
     }
 
-    /// Whether a seek still waits for its picture.
     pub fn is_seeking(&self) -> bool {
         self.seeking.is_some()
     }
@@ -971,21 +472,13 @@ impl VideoSession {
 
     fn drawing_of(&self, frame: &VideoFrame) -> Drawing {
         Drawing {
-            time_us: self.subtitle_time_us(frame.index).unwrap_or(frame.pts_us),
+            time_us: self.frame_start_us(frame.index).unwrap_or(frame.pts_us),
             size: overlay_size_for(frame.width as i32, frame.height as i32, self.screen),
         }
     }
 
     pub fn current_presented(&self) -> Option<&PresentedFrame> {
         self.current_presented.as_ref()
-    }
-
-    pub fn seek_generation(&self) -> u64 {
-        self.seek_generation
-    }
-
-    pub fn play_epoch(&self) -> u64 {
-        self.play_epoch
     }
 
     /// Whether playback reached the end of the video, until the next seek or Play.
@@ -997,88 +490,19 @@ impl VideoSession {
         self.failed_frame
     }
 
-    pub fn set_keeps_planes(&mut self, keeps: bool) {
-        self.keeps_planes = keeps;
-    }
-
-    pub fn keeps_planes(&self) -> bool {
-        self.keeps_planes
-    }
-
-    pub fn set_dummy(&mut self, is_dummy: bool) {
-        self.is_dummy = is_dummy;
-    }
-
-    pub fn is_dummy(&self) -> bool {
-        self.is_dummy
-    }
-
-    pub fn begin_loading(&mut self) {
-        self.state = SessionState::Loading;
-        self.indexing_done = 0;
-        self.indexing_total = 0;
-        self.indexing_cancelled = false;
-    }
-
-    pub fn report_indexing_progress(&mut self, done: i64, total: i64) -> bool {
-        self.indexing_done = done;
-        self.indexing_total = total;
-        !self.indexing_cancelled
-    }
-
-    pub fn cancel_indexing(&mut self) {
-        self.indexing_cancelled = true;
-    }
-
-    pub fn indexing_progress(&self) -> (i64, i64) {
-        (self.indexing_done, self.indexing_total)
-    }
-
-    pub fn set_audio_track(&mut self, track: Option<i32>) {
-        self.audio_track = track;
-    }
-
-    pub fn audio_track(&self) -> Option<i32> {
-        self.audio_track
-    }
-
     pub fn set_document_matrix(&mut self, matrix: &str) -> Option<MatrixInput> {
         self.document_matrix = matrix.to_owned();
         if self.decoder.is_some()
-            && let Some(change) = self.applied_matrix.set(matrix)
+            && let Some(input) = self.applied_matrix.set(matrix)
         {
-            self.player_colour = Some(change.input);
-            return Some(change.input);
+            self.player_colour = Some(input);
+            return Some(input);
         }
         None
     }
 
-    pub fn applied_matrix(&self) -> &LegacyColourMatrix {
-        &self.applied_matrix
-    }
-
     pub fn player_colour(&self) -> Option<MatrixInput> {
         self.player_colour
-    }
-
-    pub fn source_geometry(&self) -> Option<SourceGeometry> {
-        if let Some(meta) = self.metadata()
-            && meta.width > 0
-            && meta.height > 0
-        {
-            return Some(SourceGeometry {
-                width: meta.width,
-                height: meta.height,
-                sar_num: meta.sar_num,
-                sar_den: meta.sar_den,
-            });
-        }
-        self.current_presented.as_ref().map(|p| SourceGeometry {
-            width: p.frame.width as i32,
-            height: p.frame.height as i32,
-            sar_num: p.frame.sar_num,
-            sar_den: p.frame.sar_den,
-        })
     }
 
     pub fn set_replaced_timecodes(&mut self, timecodes: Option<Timecodes>) {
@@ -1132,7 +556,7 @@ impl VideoSession {
     }
 
     /// Presentation timestamp for subtitles (honors replaced timecodes when installed).
-    pub fn subtitle_time_us(&self, frame: i64) -> Option<i64> {
+    pub fn frame_start_us(&self, frame: i64) -> Option<i64> {
         if let Some(ref tc) = self.replaced_timecodes {
             return Self::timecode_ms_for(tc, frame).map(|ms| ms * 1_000);
         }
@@ -1148,10 +572,6 @@ impl VideoSession {
             return Some(us);
         }
         Self::timecode_ms_for(dec.timecodes(), frame).map(|ms| ms * 1_000)
-    }
-
-    pub fn frame_start_us(&self, frame: i64) -> Option<i64> {
-        self.subtitle_time_us(frame)
     }
 
     pub fn frame_at_us(&self, time_us: i64) -> Option<i64> {
@@ -1232,7 +652,6 @@ impl VideoSession {
         }
     }
 
-    /// Draws the shown frame's subtitles again.
     pub fn rerender_current_overlay(&mut self) {
         if self.draw_thread().is_some() {
             return self.draw_waiting_again();
@@ -1253,7 +672,7 @@ impl VideoSession {
         }) else {
             return;
         };
-        let sub_us = self.subtitle_time_us(frame_idx).unwrap_or(pts_us);
+        let sub_us = self.frame_start_us(frame_idx).unwrap_or(pts_us);
         if let Some(RendererSeat::Here(renderer)) = &mut self.renderer {
             let size = overlay_size_for(w, h, self.screen);
             if let Ok(ov) = render_overlay(renderer.as_mut(), sub_us, size)
@@ -1465,7 +884,6 @@ impl VideoSession {
             let _ = self.prepare_subtitles();
         }
         self.state = SessionState::Ready;
-        self.last_error = None;
         self.failed_frame = None;
         self.ended = false;
         self.refresh_applied_matrix();
@@ -1473,16 +891,9 @@ impl VideoSession {
         self.seek_frame(initial, now)
     }
 
-    pub fn fail_open(&mut self, message: impl Into<String>, now: Instant) {
-        self.close(now);
-        self.state = SessionState::Failed;
-        self.last_error = Some(message.into());
-    }
-
     pub fn close(&mut self, now: Instant) {
         self.stop_clock(now);
         self.clock.seek_us(0, now);
-        self.play_epoch = self.play_epoch.wrapping_add(1);
         self.seek_generation = self.seek_generation.wrapping_add(1);
         self.presenter.reset();
         self.seeking = None;
@@ -1532,11 +943,6 @@ impl VideoSession {
 
     pub fn pause(&mut self, now: Instant) {
         self.stop_clock(now);
-        self.play_epoch = self.play_epoch.wrapping_add(1);
-    }
-
-    pub fn set_rate(&mut self, rate: f64, now: Instant) {
-        self.clock.set_rate(rate, now);
     }
 
     /// Re-anchors playback on the audio output's position, so video follows the sound.
@@ -1551,37 +957,12 @@ impl VideoSession {
             .set_loop_range_us(range.map(|(s, e)| hikari_seams::PlaybackRangeUs::new(s, e)));
     }
 
-    /// Plays from `start_ms` to the last frame before `end_ms` (optionally looping).
-    pub fn play_line(&mut self, start_ms: i64, end_ms: i64, looped: bool, now: Instant) -> bool {
-        if self.state != SessionState::Ready {
-            return false;
-        }
-        let start_frame = self.frame_at_us(start_ms * 1_000).unwrap_or(0);
-        let end_frame = self.frame_before_end_ms(end_ms).unwrap_or(start_frame);
-        let start_us = self
-            .video_frame_start_us(start_frame)
-            .unwrap_or(start_ms * 1_000);
-        let end_us = self
-            .video_frame_start_us(end_frame)
-            .unwrap_or(end_ms * 1_000)
-            .max(start_us);
-        let _ = self.seek_frame(start_frame, now);
-        self.set_loop_range_us(if looped {
-            Some((start_us, end_us))
-        } else {
-            None
-        });
-        self.play(now)
-    }
-
     /// First frame shown at or after `start_ms` (a line's first frame).
     pub fn frame_at_or_after_ms(&self, start_ms: i64) -> Option<i64> {
         let start_us = start_ms.saturating_mul(1_000);
         let near = self.frame_at_us(start_us.saturating_sub(1))?;
-        (near..self.frame_count()).find(|&frame| {
-            self.subtitle_time_us(frame)
-                .is_some_and(|us| us >= start_us)
-        })
+        (near..self.frame_count())
+            .find(|&frame| self.frame_start_us(frame).is_some_and(|us| us >= start_us))
     }
 
     /// Frame starts as the legacy whole-millisecond timebase the timing commands use.
@@ -1590,10 +971,9 @@ impl VideoSession {
         LegacyTimebase::new(starts, fps)
     }
 
-    /// Frame start times (ms) and the nominal frame rate behind [`Self::legacy_timebase`].
     pub fn legacy_timebase_parts(&self) -> (Vec<i32>, f64) {
         let starts = (0..self.frame_count())
-            .filter_map(|frame| self.subtitle_time_us(frame))
+            .filter_map(|frame| self.frame_start_us(frame))
             .map(|us| i32::try_from(us / 1_000).unwrap_or(i32::MAX))
             .collect();
         let fps = self.metadata().map_or(0.0, |m| {
@@ -1614,111 +994,7 @@ impl VideoSession {
         tc.frame_at_ms_for(end_ms, true)
     }
 
-    pub fn seek_to_end_ms(&mut self, end_ms: i64, now: Instant) -> Result<(), VideoDecodeError> {
-        let target = self
-            .frame_before_end_ms(end_ms)
-            .ok_or(VideoDecodeError::NotOpen)?;
-        self.seek_frame(target, now)
-    }
-
-    /// Restarts from frame 0 and toggles play state (paused -> play from 0; playing -> pause at 0).
-    pub fn restart_toggled(&mut self, now: Instant) -> bool {
-        if self.state != SessionState::Ready {
-            return false;
-        }
-        let was_playing = self.is_playing();
-        if was_playing {
-            self.pause(now);
-            let _ = self.seek_frame(0, now);
-        } else {
-            let _ = self.seek_frame(0, now);
-            let _ = self.play(now);
-        }
-        true
-    }
-
-    /// Jumps by `delta` frames from the current playing frame while continuing playback.
-    pub fn jump_while_playing(&mut self, delta: i64, now: Instant) -> Result<(), VideoDecodeError> {
-        let was_playing = self.is_playing();
-        let target = self.current_frame().saturating_add(delta);
-        self.seek_frame(target, now)?;
-        if was_playing {
-            self.run_clock(now);
-        }
-        Ok(())
-    }
-
-    pub fn seek_chapter(
-        &mut self,
-        chapters_ms: &[i32],
-        prev_chap: &mut i32,
-        forward: bool,
-        now: Instant,
-    ) -> Option<i64> {
-        let cur_ms = (self.frame_start_us(self.current_frame())? / 1_000) as i32;
-        let next_idx = if forward {
-            next_chapter(chapters_ms, cur_ms, prev_chap)
-        } else {
-            previous_chapter(chapters_ms, cur_ms, prev_chap)
-        }?;
-        let next_ms = *chapters_ms.get(usize::try_from(next_idx).ok()?)?;
-        let target = self.frame_at_us(i64::from(next_ms) * 1_000)?;
-        self.seek_frame(target, now).ok()?;
-        Some(target)
-    }
-
-    pub fn current_chapter_index(&self, chapters_ms: &[i32]) -> Option<usize> {
-        let cur_ms = (self.frame_start_us(self.current_frame())? / 1_000) as i32;
-        let idx = current_chapter(chapters_ms, cur_ms);
-        usize::try_from(idx).ok()
-    }
-
-    /// Accepts an asynchronously rendered paused frame/overlay only if its `seek_generation` is still current.
-    pub fn accept_paused_result(
-        &mut self,
-        generation: u64,
-        frame: VideoFrame,
-        overlay: Option<OverlayFrame>,
-    ) -> bool {
-        if self.state != SessionState::Ready || generation != self.seek_generation {
-            self.pool.recycle_frame(frame);
-            return false;
-        }
-        self.current_frame = frame.index;
-        self.failed_frame = None;
-        self.ended = false;
-        if let Some(prev) = self.current_presented.replace(PresentedFrame {
-            generation,
-            frame,
-            overlay,
-        }) {
-            self.pool.recycle_frame(prev.frame);
-        }
-        true
-    }
-
-    /// Accepts an asynchronously rendered playing frame, dropping frames from before a pause/close or older than shown.
-    pub fn accept_playing_frame(
-        &mut self,
-        epoch: u64,
-        frame: VideoFrame,
-        overlay: Option<OverlayFrame>,
-    ) -> bool {
-        if self.state != SessionState::Ready || !self.is_playing() || epoch != self.play_epoch {
-            self.pool.recycle_frame(frame);
-            return false;
-        }
-        if let Some(ref cur) = self.current_presented
-            && frame.index < cur.frame.index
-        {
-            self.pool.recycle_frame(frame);
-            return false;
-        }
-        self.install_presented(frame, overlay);
-        true
-    }
-
-    /// Seeks to `frame` (clamped to `[0, frame_count - 1]`), or queues it while closed/loading.
+    /// Seeks to `frame` (clamped to `[0, frame_count - 1]`), or queues it while closed.
     /// On a decoder thread the picture may come later; the newest seek replaces the ones before it.
     pub fn seek_frame(&mut self, frame: i64, now: Instant) -> Result<(), VideoDecodeError> {
         self.seek_frame_within(SEEK_PATIENCE, frame, now)
@@ -1777,7 +1053,7 @@ impl VideoSession {
             FrameStorage::Cpu(picture) if picture.planes[0].is_some() => {
                 Some(std::mem::take(picture))
             }
-            FrameStorage::Cpu(_) | FrameStorage::Gpu(_) | FrameStorage::Lent(_) => None,
+            FrameStorage::Cpu(_) | FrameStorage::Lent(_) => None,
         }
     }
 
@@ -1939,26 +1215,6 @@ impl VideoSession {
         self.seek_frame_within(patience, target, now)
     }
 
-    /// Steps to the next or previous keyframe relative to `current_frame`.
-    pub fn step_keyframe(&mut self, forward: bool, now: Instant) -> Result<(), VideoDecodeError> {
-        let kfs = self.keyframes();
-        if kfs.is_empty() {
-            return self.step_frames(if forward { 1 } else { -1 }, now);
-        }
-        let cur = self.current_frame();
-        let target = if forward {
-            kfs.iter()
-                .copied()
-                .find(|&k| k > cur)
-                .unwrap_or_else(|| self.frame_count().saturating_sub(1))
-        } else {
-            kfs.iter().rev().copied().find(|&k| k < cur).unwrap_or(0)
-        };
-        self.stop_clock(now);
-        self.seek_frame(target, now)
-    }
-
-    /// Pre-decodes up to `ring.capacity()` frames ahead of `current_frame`.
     pub fn fill_lookahead(&mut self) -> Result<usize, VideoDecodeError> {
         let count = self.frame_count();
         if count <= 0 {
@@ -2139,7 +1395,7 @@ impl VideoSession {
         let decoder = self.decoder.as_mut().ok_or(VideoDecodeError::NotOpen)?;
         let VideoMetadata { width, height, .. } = decoder.metadata();
         let answer = decoder.picture(index);
-        let pts_us = self.subtitle_time_us(index).unwrap_or_default();
+        let pts_us = self.frame_start_us(index).unwrap_or_default();
         let size = overlay_size_for(width, height, None);
         let drawing = Drawing {
             time_us: pts_us,

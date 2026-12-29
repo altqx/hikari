@@ -282,7 +282,6 @@ pub(crate) struct WindowUi {
     pub(crate) style_rows: [StyleRows; 2],
 }
 
-/// What takes the Style manager away from the style being edited.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StyleStep {
     Choose {
@@ -742,7 +741,6 @@ impl StyleManagerView {
         });
     }
 
-    /// Takes `step` now, or once the user has answered what happens to a changed style.
     pub fn leave_for(&mut self, step: StyleStep, window: &mut Window, cx: &mut Context<Self>) {
         if self.ui.unsaved_step.is_some() || self.ui.pending_included.is_some() {
             return;
@@ -803,7 +801,6 @@ impl StyleManagerView {
         self.follow_active_document(window, cx);
     }
 
-    /// Shows the active document's styles once the edit in the earlier one is settled.
     pub fn follow_active_document(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let workspace = self.workspace.read(cx);
         if self.document == workspace.active_document()
@@ -992,7 +989,6 @@ impl StyleManagerView {
             || self.editor.active && self.editor.direction.is_some()
     }
 
-    /// The `style_field` bits that Apply writes to the edited styles.
     pub(crate) fn changed_fields(&self) -> u32 {
         let editor = &self.editor;
         editor.original.as_ref().map_or(0, |original| {
@@ -1634,7 +1630,6 @@ impl StyleManagerView {
         )
     }
 
-    /// Makes room for the catalogue row beside its tier chip, and the window wider by as much.
     fn widen_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Pixels {
         let shown = self.ui.sidebar_width.max(px(SIDEBAR_WIDTH));
         let row = self.catalogue_row_width(window, cx);
@@ -2860,7 +2855,6 @@ fn finding_fonts_line(scan: FontScan, cx: &App) -> impl IntoElement + use<> {
         }))
 }
 
-/// qt-final's editor grid: four `uniformCellWidths` columns, 12 px apart.
 struct GridCells {
     total: f32,
     cells: Option<Vec<(f32, f32)>>,
@@ -2977,9 +2971,7 @@ impl Render for StyleManagerView {
     }
 }
 
-/// What a caller asks the Style manager window to show, like qt-final `StyleManager.qml`'s
-/// `showFor`, `showAt`, `newDocumentStyle`, `editStyleAt`, `duplicateDocumentStyle` and
-/// `copyStyleToCatalog`. Rows are indexes into the active document's styles.
+/// Rows are indexes into the active document's styles.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StyleManagerRequest {
     ShowActiveLineStyle,
@@ -2990,11 +2982,9 @@ pub enum StyleManagerRequest {
     EditStyleNamed(String),
     DuplicateDocumentStyle(usize),
     CopyStyleToCatalog(usize),
-    /// Focuses the Cloud tier in the Style manager when signed in.
     ShowCloudTier,
 }
 
-/// Whether the open Style manager has a style in its editor.
 pub(crate) struct StyleManagerEditing(bool);
 
 impl Global for StyleManagerEditing {}
@@ -3011,8 +3001,6 @@ fn publish_editing(editing: bool, cx: &mut App) {
 }
 
 impl StyleManagerView {
-    /// Passively highlights and scrolls to an existing file style without stealing focus,
-    /// opening confirmation/create dialogs, or discarding unsaved edits.
     pub(crate) fn highlight_style_named(
         &mut self,
         name: &str,
@@ -3129,7 +3117,6 @@ pub fn focus_open_style_manager(style_name: &str, cx: &mut App) -> bool {
     false
 }
 
-/// Opens the Style manager window, or brings the open one forward, and shows `request` in it.
 pub fn request_style_manager(
     request: StyleManagerRequest,
     opener: Option<&mut Window>,
@@ -3146,13 +3133,6 @@ pub fn request_style_manager(
         return Ok(());
     }
     open_style_manager_with(request, opener, cx)
-}
-
-pub fn open_style_manager_window(
-    opener: Option<&mut Window>,
-    cx: &mut App,
-) -> Result<(), CommandError> {
-    request_style_manager(StyleManagerRequest::ShowActiveLineStyle, opener, cx)
 }
 
 fn open_style_manager_with(
@@ -3188,7 +3168,6 @@ fn open_style_manager_with(
     };
     open_dialog_window(spec, opener, cx, move |window, cx| {
         let mut view = StyleManagerView::new(dir, workspace, settings, i18n, cx);
-        view.set_visible(true, cx);
         cx.observe_self(|view, cx| publish_editing(view.editor.active, cx))
             .detach();
         cx.on_release(|_, cx| publish_editing(false, cx)).detach();

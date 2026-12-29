@@ -1,5 +1,3 @@
-//! `hikarisub compile`, which makes a subtitle file of a `.hss` without a window or a display.
-
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -55,7 +53,6 @@ const FORMATS: [(&str, ExportFormat); 5] = [
     ("srv3", ExportFormat::Srv3),
 ];
 
-/// How a compile ended. The numbers are the exit codes, as those of `hikarisub mux`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Ended {
     Done = 0,
@@ -181,7 +178,7 @@ fn compile_with_env(
             };
             if wanted.json {
                 let extra_sources =
-                    load_extra_sources_all(&ok.warnings, &ok.semantic_warnings, &wanted.input);
+                    load_extra_sources(&ok.warnings, &ok.semantic_warnings, &wanted.input);
                 let root_ctx = SyntaxHintContext::new(&ok.source);
                 let extra_ctxs = build_extra_contexts(&extra_sources);
                 let mut warnings: Vec<DiagnosticJson> = ok
@@ -211,21 +208,13 @@ fn compile_with_env(
                 };
             }
             let mut stderr = String::new();
-            if has_warnings {
-                let extra_sources =
-                    load_extra_sources_all(&ok.warnings, &ok.semantic_warnings, &wanted.input);
-                let root_ctx = SyntaxHintContext::new(&ok.source);
-                let extra_ctxs = build_extra_contexts(&extra_sources);
-                for warning in &ok.warnings {
-                    let ctx =
-                        context_for_file(&warning.file, &wanted.input, &root_ctx, &extra_ctxs);
-                    let line = format_warning_line(warning, ctx, use_english, cx);
-                    let _ = writeln!(stderr, "{line}");
-                }
-                for warning in &ok.semantic_warnings {
-                    let line = format_semantic_warning_line(warning, use_english, cx);
-                    let _ = writeln!(stderr, "{line}");
-                }
+            for warning in &ok.warnings {
+                let line = format_warning_line(warning, use_english, cx);
+                let _ = writeln!(stderr, "{line}");
+            }
+            for warning in &ok.semantic_warnings {
+                let line = format_semantic_warning_line(warning, use_english, cx);
+                let _ = writeln!(stderr, "{line}");
             }
             CommandOutput {
                 ended,
@@ -379,7 +368,6 @@ impl BadArguments {
 }
 
 impl Wanted {
-    /// Reads the arguments after `compile`. `None` when they ask for help.
     fn parse(args: &[String]) -> Result<Option<Self>, BadArguments> {
         let unknown = |argument: &str| BadArguments::Unknown(argument.to_owned());
         let missing = |after: &str| BadArguments::MissingAfter(after.to_owned());
@@ -601,14 +589,14 @@ impl Wanted {
         cx: &App,
     ) -> Vec<String> {
         let no_times = ProblemKind::Generator(GeneratorFailure::NoFrameTimes);
-        let extra_sources = load_extra_sources(problems, &self.input);
+        let extra_sources = load_extra_sources(problems, &[], &self.input);
         let root_ctx = SyntaxHintContext::new(source);
         let extra_ctxs = build_extra_contexts(&extra_sources);
 
         problems
             .iter()
             .map(|problem| {
-                let ctx = context_for_problem(problem, &self.input, &root_ctx, &extra_ctxs);
+                let ctx = context_for_file(&problem.file, &self.input, &root_ctx, &extra_ctxs);
                 let text = if problem.kind == no_times {
                     match NamedVideo::of(&open_saved_hss(source, &self.input), &self.input) {
                         Some(video) if english => format!(
@@ -679,14 +667,14 @@ impl Wanted {
                 "Couldn't write file. Any existing file is unchanged.".to_owned(),
             ),
             CompileError::Problems { problems, source } => {
-                let extra_sources = load_extra_sources(problems, &self.input);
+                let extra_sources = load_extra_sources(problems, &[], &self.input);
                 let root_ctx = SyntaxHintContext::new(source);
                 let extra_ctxs = build_extra_contexts(&extra_sources);
                 problems
                     .iter()
                     .map(|problem| {
                         let ctx =
-                            context_for_problem(problem, &self.input, &root_ctx, &extra_ctxs);
+                            context_for_file(&problem.file, &self.input, &root_ctx, &extra_ctxs);
                         diagnostic_json_of_problem(problem, "error", ctx)
                     })
                     .collect()
@@ -720,11 +708,7 @@ impl Wanted {
     }
 }
 
-fn load_extra_sources(problems: &[Problem], input: &Path) -> HashMap<PathBuf, Vec<u8>> {
-    load_extra_sources_all(problems, &[], input)
-}
-
-fn load_extra_sources_all(
+fn load_extra_sources(
     problems: &[Problem],
     semantic: &[SemanticWarning],
     input: &Path,
@@ -754,15 +738,6 @@ fn build_extra_contexts(
         .collect()
 }
 
-fn context_for_problem<'a>(
-    problem: &Problem,
-    input: &Path,
-    root_ctx: &'a SyntaxHintContext<'a>,
-    extra_ctxs: &'a HashMap<&'a Path, SyntaxHintContext<'a>>,
-) -> Option<&'a SyntaxHintContext<'a>> {
-    context_for_file(&problem.file, input, root_ctx, extra_ctxs)
-}
-
 fn context_for_file<'a>(
     file: &Path,
     input: &Path,
@@ -789,14 +764,9 @@ fn describe_with_context(
     }
 }
 
-fn format_warning_line(
-    warning: &Problem,
-    ctx: Option<&SyntaxHintContext<'_>>,
-    english: bool,
-    cx: &App,
-) -> String {
+fn format_warning_line(warning: &Problem, english: bool, cx: &App) -> String {
     if english {
-        let (_, text, _) = describe_with_context(warning, ctx);
+        let (_, text) = describe_problem(warning);
         format!("{}: Warning: {text}", place(warning))
     } else {
         let text = problem_text(&warning.kind, cx).to_string();

@@ -76,7 +76,6 @@ pub struct MacroMediaHandle(pub Rc<dyn MacroMediaSource>);
 
 impl Global for MacroMediaHandle {}
 
-/// Slow work a script asked for, begun once the router is finished with the request.
 pub(super) enum SlowRead {
     Frame {
         place: MediaPlace,
@@ -158,14 +157,6 @@ fn greatest_common_divisor(a: i32, b: i32) -> i32 {
 }
 
 impl MacroMediaPort for Media<'_> {
-    fn frame_from_ms(&self, ms: i64) -> Option<i64> {
-        Some(self.frame_times()?.frame_from_ms(ms))
-    }
-
-    fn ms_from_frame(&self, frame: i64) -> Option<i64> {
-        Some(self.frame_times()?.ms_from_frame(frame))
-    }
-
     fn frame_times(&self) -> Option<AegisubFrameTimes> {
         self.timeline(|timeline| {
             AegisubFrameTimes::from_frame_starts(frame_starts(timeline.timecodes()))

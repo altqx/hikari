@@ -158,9 +158,7 @@ pub(super) fn install_menu(cx: &mut App) {
 }
 
 pub(super) fn publish_navigation(cx: &mut App) {
-    let Some(reference) = cx.try_global::<ReferenceState>() else {
-        return;
-    };
+    let reference = cx.global::<ReferenceState>();
     let toolbars: Vec<_> = reference
         .toolbars
         .values()
@@ -172,7 +170,6 @@ pub(super) fn publish_navigation(cx: &mut App) {
     }
 }
 
-/// Names the reference file in the dock title and for screen readers.
 pub(super) fn publish_title(cx: &mut App) {
     let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) else {
         return;

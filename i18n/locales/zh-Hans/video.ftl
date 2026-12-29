@@ -52,8 +52,6 @@ video-pause = 暂停
 
 video-play = 播放
 
-video-play-line = 播放字幕行
-
 video-play-the-current-line = 播放当前行
 
 video-stop = 停止
@@ -77,8 +75,6 @@ video-all-files = 所有文件（*）
 video-frame-e9268061 = 第 { $arg1 } / { $arg2 } 帧
 
 video-video-f9356318 = 视频（{ $arg1 }）
-
-video-keyframes-file-txt-pass-stats = 关键帧文件（*.txt *.pass *.stats *.log）
 
 video-the-file-could-not-be = 无法读取该文件
 
@@ -155,8 +151,6 @@ video-zoom-level = 缩放比例
 
 video-unload-video = 卸载视频
 
-video-filters = 滤镜
-
 video-move-video-to-the-selected = 将视频跳转到所选行
 
 video-after-moving-play = 跳转后自动播放
@@ -200,8 +194,6 @@ video-seek-bar = 进度条
 
 # The full screen strip when no Line is at the current time
 video-no-line-at-this-time = 当前时间无字幕行
-
-video-video-time = 视频时间，{ $arg1 }
 
 video-leave-full-screen = 退出全屏
 
@@ -273,8 +265,6 @@ video-cancel = 取消
 
 video-volume = 音量
 
-video-cannot-change-ycbcr-matrix = 无法更改 YCbCr 矩阵
-
 video-invalid-keyframes-format = 无效的关键帧格式
 
 video-indexing-error-occurred = 索引出错：{ $arg1 }
@@ -294,15 +284,9 @@ video-invalid-fps-value = 无效的帧率值。
 
 video-no-video-open = 未打开视频
 
-video-opening-dummy-video = 正在打开空白视频…
-
 video-indexing = 正在索引 { $arg1 }…
 
 video-video-unavailable = 视频不可用：{ $arg1 }
-
-video-frame-of-9ef0ff38 = 第 { $arg1 } / { $arg2 } 帧
-
-video-frame-of-f6f62625 = 第 { $arg1 } / { $arg2 } 帧 · { $arg3 }
 
 video-none = 无
 
@@ -326,10 +310,6 @@ video-frames = { $count } 帧（{ $arg1 }）
 video-unknown = 未知
 
 video-rgb-bit = RGB，{ $arg1 } 位
-
-video-greyscale-bit = 灰度，{ $arg1 } 位
-
-video-yuv-bit-18df449a = YUV，{ $arg1 } 位
 
 video-yuv-bit-572a8a9f = YUV { $arg1 }，{ $arg2 } 位
 

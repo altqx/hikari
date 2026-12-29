@@ -8,29 +8,16 @@ use hikari_shell::controls::TierTransfer;
 use crate::catalogs::{FontCatalogsEntity, FontCatalogsEvent, FontsFromSubtitlesOutcome};
 use crate::tiered_catalogs::{CatalogKey, CatalogRow};
 
-/// Notice emitted by the Font Catalogs window or Fonts from Subtitles dialog.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CatalogWindowNotice {
-    pub text: String,
-}
-
-/// Controller state for the single-instance Font Catalogs manager window.
 pub struct FontCatalogWindowState {
-    visible: bool,
-    open_count: u64,
+    opened_before: bool,
     catalogs: Entity<FontCatalogsEntity>,
-    i18n: Option<Entity<I18nEntity>>,
     current_font: String,
     chosen: Option<CatalogKey>,
     _sub: Subscription,
 }
 
 impl FontCatalogWindowState {
-    pub fn new(
-        catalogs: Entity<FontCatalogsEntity>,
-        i18n: Option<Entity<I18nEntity>>,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(catalogs: Entity<FontCatalogsEntity>, cx: &mut Context<Self>) -> Self {
         let sub = cx.subscribe(&catalogs, |this, _, event: &FontCatalogsEvent, cx| {
             if matches!(event, FontCatalogsEvent::CatalogsChanged) {
                 this.keep_a_catalog_chosen(cx);
@@ -38,27 +25,16 @@ impl FontCatalogWindowState {
             cx.notify();
         });
         Self {
-            visible: false,
-            open_count: 0,
+            opened_before: false,
             catalogs,
-            i18n,
             current_font: String::new(),
             chosen: None,
             _sub: sub,
         }
     }
 
-    pub fn is_visible(&self) -> bool {
-        self.visible
-    }
-
     pub fn catalogs(&self) -> &Entity<FontCatalogsEntity> {
         &self.catalogs
-    }
-
-    /// Counts how many distinct window instances have been created (always 1 for single-instance).
-    pub fn window_instance_count(&self) -> u64 {
-        u64::from(self.open_count > 0)
     }
 
     pub fn current_font(&self) -> &str {
@@ -96,23 +72,18 @@ impl FontCatalogWindowState {
 
     pub fn open_for(&mut self, family: impl Into<String>, cx: &mut Context<Self>) {
         self.current_font = family.into();
-        if self.open_count == 0 {
+        if !self.opened_before {
             let catalogs = self.catalogs.read(cx);
             let holding = catalogs.catalogs_of(&self.current_font);
             self.chosen = holding.first().and_then(|name| catalogs.catalog_key(name));
         }
-        if !self.visible {
-            self.open_count = self.open_count.saturating_add(1);
-        }
-        self.visible = true;
+        self.opened_before = true;
         self.keep_a_catalog_chosen(cx);
         cx.notify();
     }
 
     pub fn close(&mut self, cx: &mut Context<Self>) {
-        self.visible = false;
         self.catalogs.update(cx, |cats, cx| cats.save_if_dirty(cx));
-        cx.notify();
     }
 
     pub fn choose(&mut self, key: CatalogKey, cx: &mut Context<Self>) {
@@ -207,36 +178,12 @@ impl FontCatalogWindowState {
             self.choose(key, cx);
         }
     }
-
-    pub fn status_text(&self, cx: &App) -> String {
-        let state = self.catalogs.read(cx).autosave_state().clone();
-        if state.failed {
-            self.tr("fonts-not-saved-the-safety-copy", cx)
-        } else {
-            state.status
-        }
-    }
-
-    pub fn is_status_visible(&self, cx: &App) -> bool {
-        !self.status_text(cx).is_empty()
-    }
-
-    fn tr(&self, id: &str, cx: &App) -> String {
-        if let Some(ref i18n) = self.i18n {
-            i18n.read(cx).get(id).into_owned()
-        } else {
-            I18n::bundled().get(id).into_owned()
-        }
-    }
 }
 
-/// Controller state for the "Add fonts from subtitles" dialog.
 pub struct FontsFromSubtitlesState {
-    visible: bool,
     catalogs: Entity<FontCatalogsEntity>,
     i18n: Option<Entity<I18nEntity>>,
     catalog_text: String,
-    catalog_input_focused: bool,
     all_open_files: bool,
     replace: bool,
     active_file_name: String,
@@ -246,11 +193,9 @@ pub struct FontsFromSubtitlesState {
 impl FontsFromSubtitlesState {
     pub fn new(catalogs: Entity<FontCatalogsEntity>, i18n: Option<Entity<I18nEntity>>) -> Self {
         Self {
-            visible: false,
             catalogs,
             i18n,
             catalog_text: String::new(),
-            catalog_input_focused: false,
             all_open_files: false,
             replace: false,
             active_file_name: String::new(),
@@ -258,16 +203,8 @@ impl FontsFromSubtitlesState {
         }
     }
 
-    pub fn is_visible(&self) -> bool {
-        self.visible
-    }
-
     pub fn catalog_text(&self) -> &str {
         &self.catalog_text
-    }
-
-    pub fn is_catalog_input_focused(&self) -> bool {
-        self.catalog_input_focused
     }
 
     pub fn all_open_files(&self) -> bool {
@@ -298,36 +235,12 @@ impl FontsFromSubtitlesState {
         self.open_file_count = open_file_count.max(1);
         self.all_open_files = false;
         self.replace = false;
-        self.catalog_input_focused = false;
-        self.visible = true;
-        cx.notify();
-    }
-
-    pub fn close(&mut self, cx: &mut Context<Self>) {
-        self.visible = false;
-        self.catalog_input_focused = false;
-        cx.notify();
-    }
-
-    /// Clicks the catalog combobox so subsequent keystrokes edit the catalog name.
-    pub fn click_catalog_box(&mut self, cx: &mut Context<Self>) {
-        self.catalog_input_focused = true;
         cx.notify();
     }
 
     pub fn set_catalog_text(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
         self.catalog_text = text.into();
         cx.notify();
-    }
-
-    /// Appends typed text when the catalog combobox has focus.
-    pub fn type_into_catalog_box(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
-        if !self.catalog_input_focused {
-            return false;
-        }
-        self.catalog_text.push_str(text);
-        cx.notify();
-        true
     }
 
     pub fn set_all_open_files(&mut self, all: bool, cx: &mut Context<Self>) {
@@ -371,15 +284,9 @@ impl FontsFromSubtitlesState {
         let name = self.catalog_text.clone();
         let all = self.all_open_files;
         let replace = self.replace;
-        let outcome = self.catalogs.update(cx, |cats, cx| {
+        self.catalogs.update(cx, |cats, cx| {
             cats.add_fonts_from_subtitles(&name, all, replace, cx)
-        });
-        if outcome.is_some() {
-            self.visible = false;
-            self.catalog_input_focused = false;
-            cx.notify();
-        }
-        outcome
+        })
     }
 
     fn tr_fmt(&self, id: &str, args: &FluentArgs<'_>, cx: &App) -> String {

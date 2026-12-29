@@ -229,8 +229,8 @@ describe("the sidecar", () => {
             expect(await waitFor(() => sent.some((m) => m.id === mine))).toBe(true);
             return sent.find((m) => m.id === mine)!;
         };
-        new Sidecar(peer, { buildId: "test", hikariApiVersion: 1, version: "0.0.0", packages: {} }, { relay });
-        return { ask };
+        const { tools } = new Sidecar(peer, { buildId: "test", hikariApiVersion: 1, version: "0.0.0", packages: {} }, { relay });
+        return { ask, tools };
     }
 
     test("_hikari/search.test searches once and answers the service's refusal as a provider error", async () => {
@@ -248,17 +248,17 @@ describe("the sidecar", () => {
 
     test("providers.set chooses the service the web tools search with", async () => {
         const relay = new SearchRelay({ [kSearchAnswers.exa[0]]: kSearchAnswers.exa[1] });
-        const { ask } = sidecar(relay);
+        const { ask, tools } = sidecar(relay);
         await ask(Method.initialize, { protocolVersion: kProtocolVersion, hikariApiVersion: 1, buildId: "test" });
-        const names = async () => (await ask(Method.toolsList, { all: true })).result.tools.map((t: { name: string }) => t.name);
-        expect(await names()).not.toContain("web_search");
+        const names = () => tools.list(true).map((t) => t.name);
+        expect(names()).not.toContain("web_search");
         expect((await ask(Method.providersSet, { providers: [], searchService: "exa" })).result).toBeNull();
-        expect(await names()).toContain("web_search");
-        const call = await ask(Method.toolsCall, { name: "web_search", arguments: { query: "aimer" } });
-        expect(call.result.isError).toBeUndefined();
+        expect(names()).toContain("web_search");
+        const answer = await tools.call("web_search", { query: "aimer" });
+        expect(answer.isError).toBeUndefined();
         expect(relay.sent[0]!.target).toEqual({ kind: "search", id: "exa" });
         expect((await ask(Method.providersSet, { providers: [], searchService: "bing" })).error.code).toBe(ErrorCode.invalidParams);
         await ask(Method.providersSet, { providers: [] });
-        expect(await names()).not.toContain("web_search");
+        expect(names()).not.toContain("web_search");
     });
 });

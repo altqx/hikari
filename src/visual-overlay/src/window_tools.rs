@@ -73,7 +73,6 @@ pub(crate) fn shell_of(window: &Window, cx: &App) -> Option<WindowId> {
     shell_window_of(window.window_handle().window_id(), cx)
 }
 
-/// The visual tools of the shell window that `window` belongs to.
 pub(crate) fn tools_of(window: &Window, cx: &App) -> Option<Entity<VisualToolsController>> {
     tools_in(shell_of(window, cx)?, cx)
 }

@@ -83,8 +83,6 @@ node-effects-more-outputs = 顯示多 { $count } 個輸出
 
 node-effects-fewer-outputs = 減少顯示輸出
 
-node-effects-insert-a-node-here-d7b7673c = 在此插入節點
-
 node-effects-this-file-has-no-node = 這份檔案尚未建立節點特效
 
 node-effects-this-graph-can-t-be = 無法讀取此節點圖
@@ -385,8 +383,6 @@ node-effects-no-values-this-node-didn = 無數值：此節點未在該列執行�
 # A node's timing beside "On line 46": "from the last run · 0.3 ms a line"; an Emit says how many lines it wrote
 node-effects-wrote-lines-in-on-the = 上次執行於 { $arg1 } 內產生 { $count } 列
 
-node-effects-1-line = 1 列
-
 node-effects-lines = { $count } 列
 
 node-effects-preview-on-the-video = 在影片上預覽
@@ -413,8 +409,6 @@ node-effects-no-preview-the-graph-has = 無法預覽：節點圖存在問題。
 node-effects-the-graph-writes-no-lines = 此節點圖對第 { $arg1 } 列未產生任何輸出。
 
 # Which karaoke lines the graph applies to: "24 karaoke lines, Default" or "24 karaoke lines, all styles"
-node-effects-1-karaoke-line = 1 筆卡拉OK 列
-
 node-effects-karaoke-lines = { $count } 筆卡拉OK 列
 
 node-effects-all-styles-3d46a9d8 = 所有樣式
@@ -441,8 +435,6 @@ node-effects-choose-all-8a2a5b8c = 全選 { $arg1 }
 node-effects-clear = 清除
 
 node-effects-use-the-grid-s-selection = 套用字幕清單的選取項目
-
-node-effects-1-selected-line = 已選取 1 列
 
 node-effects-selected-lines = 已選取 { $count } 列
 
@@ -499,8 +491,6 @@ node-effects-sources-chosen-line-s = 來源：已選取 { $count } 列
 node-effects-the-file-changed-while-applying = 套用期間檔案已變更，未寫入任何內容。
 
 node-effects-apply-again = 再次套用
-
-node-effects-apply-to-the-chosen-lines = 套用至已選取的字幕列
 
 node-effects-dismiss = 關閉
 

@@ -14,13 +14,8 @@ rendered subtitle bounds through libass.
   v0.5.1), built with MSVC and `NO_ZLIB` from the project's own solution,
   libass linked in statically.
 
-The legacy app shipped that DLL for Windows only, so ASSFoundation failed on
-Linux. A33-subinspector-linux (2026-10-05) builds it for Linux too:
-`src/helpers/lua/CMakeLists.txt` compiles these sources as
-`libSubInspector.so` against the rewrite's libass (`NO_ZLIB`, as the legacy
-build), exporting only the `si_*` functions, and stages it as
-`Include/SubInspector/Inspector/libSubInspector.so`, where requireffi finds
-it. Windows keeps the legacy DLL as it shipped.
+Windows ships that legacy DLL. Linux builds these sources as
+`libSubInspector.so` with `NO_ZLIB`, as the legacy build.
 
 v0.5.1 built its libass with a patch that turns off the rasterizer's
 approximated line scale (`deps/patches/0001-Don-t-use-approximation-in-rasterizer.patch`);

@@ -32,7 +32,6 @@ impl MediaError {
     }
 }
 
-/// Calls `FFMS_Init` once per process.
 pub fn init() {
     static INIT: Once = Once::new();
     // SAFETY: FFMS_Init takes no pointers, and Once runs it a single time.
@@ -387,7 +386,6 @@ pub struct FrameView<'a> {
     pub transfer: i32,
 }
 
-/// One borrowed plane from FFMS2.
 #[derive(Clone, Copy, Debug)]
 pub struct PlaneSlice<'a> {
     pub bytes: &'a [u8],
@@ -396,13 +394,10 @@ pub struct PlaneSlice<'a> {
     pub height: u32,
 }
 
-/// Borrowed native planar frame view directly from FFMS2 without swscale conversion.
 pub struct PlanarFrameView<'a> {
     pub planes: [Option<PlaneSlice<'a>>; 3],
     pub width: i32,
     pub height: i32,
-    pub encoded_width: i32,
-    pub encoded_height: i32,
     pub pixel_format: i32,
     pub encoded_pixel_format: i32,
     pub color_space: i32,
@@ -410,8 +405,6 @@ pub struct PlanarFrameView<'a> {
     pub primaries: i32,
     pub transfer: i32,
     pub bit_depth: i32,
-    pub chroma_shift_x: i32,
-    pub chroma_shift_y: i32,
     pub format_kind: i32,
 }
 
@@ -520,7 +513,6 @@ impl VideoSource {
         }
     }
 
-    /// Requests native planar YUV output (no swscale BGRA conversion) for subsequent frames.
     pub fn output_planar(&mut self, width: i32, height: i32) -> Result<(), MediaError> {
         let mut error = [0; ERROR_LEN];
         // SAFETY: self holds a live source; error is valid for the call.
@@ -540,7 +532,6 @@ impl VideoSource {
         }
     }
 
-    /// Resets FFMS2's output format override back to the stream's native encoded format.
     pub fn reset_output_format(&mut self) {
         // SAFETY: self holds a live source.
         unsafe { sys::hk_media_video_reset_output_format(self.0.as_ptr()) };
@@ -593,8 +584,6 @@ impl VideoSource {
             planes,
             width: out.width,
             height: out.height,
-            encoded_width: out.encoded_width,
-            encoded_height: out.encoded_height,
             pixel_format: out.pixel_format,
             encoded_pixel_format: out.encoded_pixel_format,
             color_space: out.color_space,
@@ -602,8 +591,6 @@ impl VideoSource {
             primaries: out.primaries,
             transfer: out.transfer,
             bit_depth: out.bit_depth,
-            chroma_shift_x: out.chroma_shift_x,
-            chroma_shift_y: out.chroma_shift_y,
             format_kind: out.format_kind,
         })
     }
@@ -678,7 +665,6 @@ pub enum Delay {
     FirstVideoTrack,
 }
 
-/// An FFMS2 audio source.
 pub struct AudioSource {
     audio: NonNull<sys::Audio>,
     frame_bytes: usize,

@@ -95,8 +95,6 @@ node-effects-more-outputs =
 
 node-effects-fewer-outputs = 출력 접기
 
-node-effects-insert-a-node-here-d7b7673c = 여기에 노드 삽입
-
 node-effects-this-file-has-no-node = 이 파일에 아직 노드 효과가 없습니다
 
 node-effects-this-graph-can-t-be = 이 그래프를 읽을 수 없습니다
@@ -401,8 +399,6 @@ node-effects-no-values-this-node-didn = 값 없음: 이 노드는 해당 줄에�
 # A node's timing beside "On line 46": "from the last run · 0.3 ms a line"; an Emit says how many lines it wrote
 node-effects-wrote-lines-in-on-the = 마지막 실행에서 { $arg1 } 만에 줄 { $count }개를 생성했습니다
 
-node-effects-1-line = 1줄
-
 node-effects-lines =
     { $count ->
         [0] 줄 없음
@@ -433,8 +429,6 @@ node-effects-no-preview-the-graph-has = 미리 보기 없음: 그래프에 문�
 node-effects-the-graph-writes-no-lines = 이 그래프는 { $arg1 }번 줄에서 출력을 생성하지 않습니다.
 
 # Which karaoke lines the graph applies to: "24 karaoke lines, Default" or "24 karaoke lines, all styles"
-node-effects-1-karaoke-line = 노래방 줄 1개
-
 node-effects-karaoke-lines =
     { $count ->
         [0] 노래방 줄 없음
@@ -469,8 +463,6 @@ node-effects-choose-all-8a2a5b8c = { $arg1 } 모두 지정
 node-effects-clear = 지우기
 
 node-effects-use-the-grid-s-selection = 자막 목록의 선택 사용
-
-node-effects-1-selected-line = 선택한 줄 1개
 
 node-effects-selected-lines =
     { $count ->
@@ -535,8 +527,6 @@ node-effects-sources-chosen-line-s = 원본: 지정한 줄 { $count }개
 node-effects-the-file-changed-while-applying = 적용하는 동안 파일이 변경되었습니다. 아무것도 기록되지 않았습니다.
 
 node-effects-apply-again = 다시 적용
-
-node-effects-apply-to-the-chosen-lines = 지정한 줄에 적용
 
 node-effects-dismiss = 닫기
 

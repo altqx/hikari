@@ -1,5 +1,5 @@
 use crate::text::replace;
-use hikari_document::{CommandRefusal, DocumentSession, DraftChange, InvalidCommitPolicy};
+use hikari_document::{CommandRefusal, DocumentSession, DraftChange};
 use hikari_subtitle::{Line, LineId};
 
 /// Applies a grammar suggestion over checked-text UTF-16 range `[start, end)` on `line`, committing
@@ -20,10 +20,7 @@ pub fn replace_grammar(
         return Err(CommandRefusal::ReadOnly);
     }
     let drafted = session.draft_line() == Some(line);
-    if drafted
-        && session.draft_problem().is_some()
-        && session.invalid_commit_policy() == InvalidCommitPolicy::Block
-    {
+    if drafted && session.draft_problem().is_some() {
         return Err(CommandRefusal::InvalidDraft);
     }
     let record: Line = if drafted {

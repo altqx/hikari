@@ -132,7 +132,7 @@ started by the application.
   PreciseTimer and DownloadManager (libcurl) as shared libraries and stages them under
   `Include/{BM,PT,DM}` (`src/helpers/lua/CMakeLists.txt:36-59, 85-98`). Its update feeds are JSON with
   `dependencyControlFeedFormatVersion`, `knownFeeds` and per-channel `files[]`, each with a `sha1`
-  (`Thirdparty/DependencyControl/DependencyControl.json`). Downloads are checked against that SHA-1
+  (the `DependencyControl.json` of torque/ffi-experiments). Downloads are checked against that SHA-1
   (`l0/DependencyControl/UpdateTask.moon:1026-1033`). Trust is a list of trusted and blocked feed URLs,
   with a `fetchUntrustedFeeds` policy of `always`, `never` or `prompt`
   (`l0/DependencyControl/FeedTrust.moon:14-15, 41-60`). **There are no signatures.**

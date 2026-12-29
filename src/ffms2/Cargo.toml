@@ -19,37 +19,22 @@ doctest = false
 
 [[bin]]
 name = "hikari-media-helper"
-path = "src/bin/hikari-media-helper.rs"
 required-features = ["vcpkg"]
 
 [[bin]]
 name = "hikari-media-helper-held"
-path = "src/bin/hikari-media-helper-held.rs"
 required-features = ["vcpkg"]
 
 [[test]]
 name = "ffms2"
-path = "tests/ffms2.rs"
 required-features = ["vcpkg"]
 
 [[test]]
 name = "video_decode"
-path = "tests/video_decode.rs"
 required-features = ["vcpkg"]
 
 [[test]]
 name = "matroska_tests"
-path = "tests/matroska_tests.rs"
-required-features = ["vcpkg"]
-
-[[test]]
-name = "presenter_integration"
-path = "tests/presenter_integration.rs"
-required-features = ["vcpkg"]
-
-[[test]]
-name = "indexed_source_tests"
-path = "tests/indexed_source_tests.rs"
 required-features = ["vcpkg"]
 
 [dependencies]
@@ -64,11 +49,11 @@ rayon = "=1.12.0"
 hikari-ass.workspace = true
 hikari-audio-output.workspace = true
 hikari-helper-framing.workspace = true
-hikari-helper-messages.workspace = true
 hikari-icon-cache.workspace = true
 hikari-libass = { path = "../libass" }
 hikari-matroska = { path = "../matroska" }
 hikari-perf.workspace = true
+serde_json.workspace = true
 
 [[bench]]
 name = "video_perf"

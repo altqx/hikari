@@ -1,6 +1,5 @@
-use crate::ai_review::{AiReview, ReviewTarget};
-use hikari_document::{CommandRefusal, ContentId, DocumentId, DocumentSession, SubtitleDocument};
-use std::collections::HashMap;
+use crate::ai_review::AiReview;
+use hikari_document::{ContentId, DocumentId, DocumentSession, SubtitleDocument};
 use std::sync::{Arc, Mutex, Weak};
 
 type Listener = dyn Fn() + Send + Sync;
@@ -8,26 +7,6 @@ type Listener = dyn Fn() + Send + Sync;
 /// Subscription guard that keeps a [`ReviewController`] listener registered until dropped.
 pub struct ReviewSubscription {
     _listener: Arc<Listener>,
-}
-
-/// Summary of one recorded change inside a review turn.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ReviewChangeSummary {
-    pub change: u64,
-    pub caller: String,
-    pub name: String,
-    pub waiting: usize,
-    pub total: usize,
-}
-
-/// Summary of one review turn for a document.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ReviewTurnSummary {
-    pub turn: u64,
-    pub number: usize,
-    pub caller: String,
-    pub label: String,
-    pub changes: Vec<ReviewChangeSummary>,
 }
 
 /// L0 view-model controller over [`AiReview`] with weak-referenced change listeners.
@@ -108,102 +87,6 @@ impl ReviewController {
     pub fn waiting(&self, document: DocumentId, session: &DocumentSession) -> usize {
         let review = self.review.lock().unwrap_or_else(|e| e.into_inner());
         review.pending(document, session).len()
-    }
-
-    pub fn turns(&self, document: DocumentId, session: &DocumentSession) -> Vec<ReviewTurnSummary> {
-        let review = self.review.lock().unwrap_or_else(|e| e.into_inner());
-        let mut waiting_by_change: HashMap<u64, usize> = HashMap::new();
-        for pending in review.pending(document, session) {
-            *waiting_by_change.entry(pending.change).or_insert(0) += 1;
-        }
-
-        let mut turns: Vec<ReviewTurnSummary> = Vec::new();
-        let mut index_by_turn: HashMap<u64, usize> = HashMap::new();
-        for change in review.changes(document) {
-            let summary = ReviewChangeSummary {
-                change: change.id,
-                caller: change.caller.clone(),
-                name: change.name.clone(),
-                waiting: waiting_by_change.get(&change.id).copied().unwrap_or(0),
-                total: change.items.len(),
-            };
-            if let Some(&idx) = index_by_turn.get(&change.turn) {
-                turns[idx].changes.push(summary);
-            } else {
-                let (number, caller, label) = review
-                    .turn(change.turn)
-                    .map(|t| (t.number, t.caller.clone(), t.label.clone()))
-                    .unwrap_or_else(|| (turns.len() + 1, change.caller.clone(), String::new()));
-                let idx = turns.len();
-                index_by_turn.insert(change.turn, idx);
-                turns.push(ReviewTurnSummary {
-                    turn: change.turn,
-                    number,
-                    caller,
-                    label,
-                    changes: vec![summary],
-                });
-            }
-        }
-        turns
-    }
-
-    pub fn keep(
-        &self,
-        document: DocumentId,
-        session: &DocumentSession,
-        change: Option<u64>,
-        item: Option<usize>,
-    ) {
-        {
-            let mut review = self.review.lock().unwrap_or_else(|e| e.into_inner());
-            review.keep(
-                document,
-                session,
-                ReviewTarget {
-                    change,
-                    item,
-                    line: None,
-                },
-            );
-        }
-        fire_listeners(&self.review_listeners);
-    }
-
-    pub fn undo(
-        &self,
-        document: DocumentId,
-        session: &mut DocumentSession,
-        change: Option<u64>,
-        item: Option<usize>,
-        force: bool,
-    ) -> Result<bool, CommandRefusal> {
-        let undone = {
-            let mut review = self.review.lock().unwrap_or_else(|e| e.into_inner());
-            review.undo(
-                document,
-                session,
-                ReviewTarget {
-                    change,
-                    item,
-                    line: None,
-                },
-                force,
-            )?
-        };
-        if undone {
-            fire_listeners(&self.review_listeners);
-            fire_listeners(&self.current_listeners);
-        }
-        Ok(undone)
-    }
-
-    pub fn forget(&self, document: DocumentId) {
-        {
-            let mut review = self.review.lock().unwrap_or_else(|e| e.into_inner());
-            review.forget(document);
-        }
-        fire_listeners(&self.review_listeners);
     }
 
     pub fn with_review<R>(&self, f: impl FnOnce(&AiReview) -> R) -> R {

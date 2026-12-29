@@ -14,12 +14,10 @@ pub(crate) fn same_line(a: &Line, b: &Line) -> bool {
     a.start.value == b.start.value && a.end.value == b.end.value && same_beyond_times(a, b)
 }
 
-/// As [`same_line`], for a Line another part of the file makes: whether it is filtered out isn't stored.
 pub(crate) fn same_locked_line(a: &Line, b: &Line) -> bool {
     a.start.value == b.start.value && a.end.value == b.end.value && same_fields(a, b)
 }
 
-/// Whether `read` is `line` as a changed block stores it, with times in whole milliseconds.
 pub(crate) fn kept_line(line: &Line, read: &Line) -> bool {
     let same_time = |a: DocumentTime, b: DocumentTime| format_hss_time(a) == format_hss_time(b);
     same_time(line.start.value, read.start.value)
@@ -27,18 +25,15 @@ pub(crate) fn kept_line(line: &Line, read: &Line) -> bool {
         && same_beyond_times(line, read)
 }
 
-/// A filtered Line stays one while its block is opened to look at it.
 fn is_filtered(line: &Line) -> bool {
     line.visibility != LineVisibility::Visible
 }
 
-/// A closed group hides its Lines, which `.hss` doesn't store.
 fn same_beyond_times(a: &Line, b: &Line) -> bool {
     (is_filtered(a) == is_filtered(b) || a.is_in_closed_group() || b.is_in_closed_group())
         && same_fields(a, b)
 }
 
-/// Leaves the groups out: they are compared by id.
 fn same_fields(a: &Line, b: &Line) -> bool {
     a.comment == b.comment
         && a.layer.value == b.layer.value
@@ -55,7 +50,6 @@ fn same_fields(a: &Line, b: &Line) -> bool {
         && same_extradata(a.extra(), b.extra())
 }
 
-/// Extradata has no order of its own.
 fn same_extradata(a: &[Extradata], b: &[Extradata]) -> bool {
     let sorted = |entries: &[Extradata]| {
         let mut out: Vec<(Vec<u8>, Vec<u8>)> = entries
@@ -98,7 +92,6 @@ fn line_extras(line: &Line) -> LineExtras {
     extras
 }
 
-/// Writes `data` into the `[ass]` block, leaving the entries that didn't change as they were written.
 pub(crate) fn reconcile_data(hss: &mut Draft, before: &LineData, data: LineData) {
     if *before == data {
         return;
@@ -151,7 +144,6 @@ pub(crate) fn reconcile_data(hss: &mut Draft, before: &LineData, data: LineData)
     hss.blocks.splice(at..(at + 1).min(hss.blocks.len()), block);
 }
 
-/// The `.hss` names of the styles a Document shows.
 pub(crate) struct StyleNames(HashMap<String, String>);
 
 impl StyleNames {
@@ -174,7 +166,6 @@ impl StyleNames {
     }
 }
 
-/// Writes the fields of `line` that differ from `shown`, the Line `block` gives, so the others keep their exact values.
 pub(crate) fn apply_line(
     block: &mut LineBlock,
     shown: &Line,
@@ -275,7 +266,6 @@ pub(crate) enum Slot<'a> {
     New(DraftBlock<'a>),
 }
 
-/// Lays the Line and karaoke blocks out in `order`, keeping every other block where it was.
 pub(crate) fn arrange_line_blocks<'a>(
     blocks: Vec<DraftBlock<'a>>,
     order: Vec<Slot<'a>>,

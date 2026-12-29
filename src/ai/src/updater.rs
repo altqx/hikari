@@ -4,7 +4,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -426,41 +426,25 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Decompresses a gzip stream up to `MAX_EXECUTABLE_BYTES`.
-pub fn gunzip_file(from: &Path, to: &Path) -> bool {
-    let Ok(in_bytes) = fs::read(from) else {
-        return false;
-    };
-    let mut decoder = GzDecoder::new(&in_bytes[..]);
+fn gunzip_executable(bytes: &[u8]) -> Option<Vec<u8>> {
     let mut out = Vec::new();
-    let mut buf = [0u8; 64 * 1024];
-    loop {
-        match decoder.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => {
-                if out.len() as u64 + n as u64 > MAX_EXECUTABLE_BYTES {
-                    return false;
-                }
-                out.extend_from_slice(&buf[..n]);
-            }
-            Err(_) => return false,
-        }
-    }
-    if out.is_empty() {
-        return false;
-    }
-    if let Some(parent) = to.parent()
-        && fs::create_dir_all(parent).is_err()
-    {
-        return false;
-    }
-    let written = fs::write(to, &out).is_ok();
+    GzDecoder::new(bytes)
+        .take(MAX_EXECUTABLE_BYTES + 1)
+        .read_to_end(&mut out)
+        .ok()?;
+    (!out.is_empty() && out.len() as u64 <= MAX_EXECUTABLE_BYTES).then_some(out)
+}
+
+fn write_executable(folder: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
+    let path = folder.join(name);
+    fs::create_dir_all(folder)?;
+    fs::write(&path, bytes)?;
     #[cfg(unix)]
-    if written {
+    {
         use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(to, fs::Permissions::from_mode(0o755));
+        let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o755));
     }
-    written
+    Ok(())
 }
 
 /// Strictly validates and unpacks a sidecar bundle ZIP containing only allowed JS/JSC files.
@@ -469,16 +453,11 @@ pub fn unzip_bundle(zip_bytes: &[u8], dest_dir: &Path) -> bool {
         return false;
     };
     let mut seen = BTreeSet::new();
-    let mut total_size: u64 = 0;
     for entry in &entries {
         if !ALLOWED_BUNDLE_FILES.contains(&entry.name.as_str()) {
             return false;
         }
         if !seen.insert(entry.name.clone()) {
-            return false;
-        }
-        total_size = total_size.saturating_add(entry.data.len() as u64);
-        if total_size > MAX_BUNDLE_UNPACKED_BYTES {
             return false;
         }
     }
@@ -923,19 +902,12 @@ impl AiSidecarUpdater {
             self.transport.plan_asset(before, total);
             let bytes = self.fetch_verified_asset(rt_asset)?;
             before += rt_asset.size;
-            let part = self.root.join("runtime.part");
-            let _ = fs::create_dir_all(&self.root);
-            if fs::write(&part, &bytes).is_err() {
-                let _ = fs::remove_file(&part);
-                return Err(SidecarDownloadError::Disk);
-            }
+            let executable = gunzip_executable(&bytes).ok_or(SidecarDownloadError::Unpack)?;
             let rt_tmp = self.runtime_dir(&release.runtime).with_extension("tmp");
             let _ = fs::remove_dir_all(&rt_tmp);
-            let ok = gunzip_file(&part, &rt_tmp.join(runtime_executable_name()));
-            let _ = fs::remove_file(&part);
-            if !ok {
+            if write_executable(&rt_tmp, runtime_executable_name(), &executable).is_err() {
                 let _ = fs::remove_dir_all(&rt_tmp);
-                return Err(SidecarDownloadError::Unpack);
+                return Err(SidecarDownloadError::Disk);
             }
             let rt_dir = self.runtime_dir(&release.runtime);
             let _ = fs::remove_dir_all(&rt_dir);

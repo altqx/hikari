@@ -23,7 +23,6 @@ pub const TOOLBAR_COMMANDS: [(&str, ReferenceAction); 5] = [
     (NEXT, ReferenceAction::StepMatch(1)),
 ];
 
-/// What the header row shows, read from [`ReferenceNavigation`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ToolbarState {
     pub linked: bool,
@@ -71,7 +70,6 @@ impl ToolbarState {
     }
 }
 
-/// The Reference header row: Independent/Linked, match status, nearest line, previous and next match.
 pub struct ReferenceToolbar {
     i18n: Entity<I18nEntity>,
     state: ToolbarState,

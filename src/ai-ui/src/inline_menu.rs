@@ -62,7 +62,6 @@ fn synonym_word(layer: &InlineAiLayer) -> Option<String> {
         .filter(|word| !word.is_empty())
 }
 
-/// The AI actions menu rows, in the order and with the enablement of InlineAiMenu.qml.
 fn menu_rows(layer: &InlineAiLayer, editor: bool, cx: &App) -> Vec<MenuItem> {
     let controller = layer.controller();
     if !controller.on() {
@@ -190,7 +189,6 @@ fn begin(
     });
 }
 
-/// Runs the menu row that `args` names, as [`menu_rows`] and [`synonym_rows`] write them.
 pub(crate) fn run_row(
     args: &Value,
     window: Option<&Window>,

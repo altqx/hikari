@@ -100,16 +100,6 @@ session-this-session-opens-files-on = このセッションは別のコンピュ
 
 session-names-files-on-opening-it = 「{ $arg1 }」は { $arg2 } 上のファイルを参照しています。開くとそのコンピューターへ接続します。
 
-session-subtitles = 字幕
-
-session-video = 動画
-
-session-audio = 音声
-
-session-keyframes = キーフレーム
-
-session-timecodes = タイムコード
-
 session-this-tab-s-subtitles-was = このタブの字幕ファイルが見つかりませんでした: { $arg1 }。
 
 session-this-tab-s-video-was = このタブの動画ファイルが見つかりませんでした: { $arg1 }。
@@ -123,8 +113,6 @@ session-this-tab-s-timecodes-file = このタブのタイムコードファイ�
 session-was-not-found = { $arg1 } が見つかりませんでした。
 
 session-find = 「{ $arg1 }」を探す
-
-session-subtitles-ass-ssa-srt-sub = 字幕 (*.ass *.ssa *.srt *.sub *.txt *.mpl)
 
 session-keyframes-file-txt-pass-stats = キーフレームファイル (*.txt *.pass *.stats *.log)
 

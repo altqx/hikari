@@ -1301,10 +1301,6 @@ export async function runSandboxedScript(
         };
 
         const onAbort = () => finish({ ok: false, error: "document_script was cancelled." });
-        if (options.signal?.aborted) {
-            finish({ ok: false, error: "document_script was cancelled." });
-            return;
-        }
         options.signal?.addEventListener("abort", onAbort, { once: true });
 
         timer = setTimeout(() => {

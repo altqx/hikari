@@ -1146,19 +1146,6 @@ impl WorkflowTemplateStore {
         }
     }
 
-    pub fn user_workflows_dir(&self) -> Option<PathBuf> {
-        self.user_root
-            .as_ref()
-            .map(|r| r.join(USER_WORKFLOWS_REL[0]).join(USER_WORKFLOWS_REL[1]))
-    }
-
-    pub fn project_workflows_dir(&self) -> Option<PathBuf> {
-        self.project_root.as_ref().map(|r| {
-            r.join(PROJECT_WORKFLOWS_REL[0])
-                .join(PROJECT_WORKFLOWS_REL[1])
-        })
-    }
-
     pub fn templates(&self) -> &[WorkflowTemplate] {
         &self.cached
     }

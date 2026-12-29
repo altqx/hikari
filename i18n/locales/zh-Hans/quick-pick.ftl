@@ -1,9 +1,5 @@
 quick-pick-quick-open-28fdaa47 = 快速打开…
 
-quick-pick-command-palette-48332595 = 命令面板…
-
-quick-pick-clear-command-history = 清除命令历史
-
 quick-pick-no-matches = 无匹配项
 
 quick-pick-back = 返回

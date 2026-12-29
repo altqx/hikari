@@ -974,7 +974,7 @@ describe("McpServer resources", () => {
         expect(templateUris).toContain("skill://{name}/{path}");
     });
 
-    test("reads live hikari:// workspace resources, hikari://spec/* docs and hikari://clips/{id}", async () => {
+    test("reads live hikari:// workspace resources and hikari://spec/* docs", async () => {
         const { send } = server({
             "hss.inspect": {
                 document: 1,
@@ -1032,10 +1032,6 @@ describe("McpServer resources", () => {
             "problems.list": { document: 1, revision: 5, problems: [] },
             "blocks.list": { revision: 5, total: 1, blocks: [{ id: null, kind: "style", name: "Default" }] },
             "selection.get": { document: 1, revision: 5, active: 1, selected: [1] },
-        }, [], {
-            clips: (id) => id === "qa-clip-1"
-                ? { uri: `hikari://clips/${id}`, mimeType: "video/mp4", blob: Buffer.from("mp4").toString("base64") }
-                : undefined,
         });
 
         const activeHss = await send(request(1, "resources/read", { uri: "hikari://document/hss" }));
@@ -1099,18 +1095,6 @@ describe("McpServer resources", () => {
             expect(res.reply.result.contents[0].mimeType).toBe("text/markdown");
             expect(res.reply.result.contents[0].text).toContain(needle);
         }
-
-        const clipOk = await send(request(12, "resources/read", { uri: "hikari://clips/qa-clip-1" }));
-        expect(clipOk.status).toBe(200);
-        expect(clipOk.reply.result.contents[0].mimeType).toBe("video/mp4");
-
-        const clipMissing = await send(request(13, "resources/read", { uri: "hikari://clips/absent-clip" }));
-        expect(clipMissing.status).toBe(404);
-        expect(clipMissing.reply.error).toEqual({
-            code: McpError.invalidParams,
-            message: "Resource not found",
-            data: { uri: "hikari://clips/absent-clip" },
-        });
     });
 
     test("reads hikari://fonts/active and serves structured font tool results", async () => {
@@ -1269,7 +1253,7 @@ describe("McpServer resources", () => {
         });
     });
 
-    test("lists and reads hikari://clips/{clipId} binary blobs and rejects traversal URIs", async () => {
+    test("lists and reads hikari://clips/{clipId} binary blobs and rejects traversal and absent URIs", async () => {
         const mp4Bytes = Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x6d, 0x70, 0x34, 0x32]);
         const wavBytes = Buffer.from("RIFF\x24\x00\x00\x00WAVEfmt ", "binary");
         const clip = {
@@ -1310,9 +1294,10 @@ describe("McpServer resources", () => {
         const readAudio = await send(request(31, "resources/read", { uri: audioClip.uri }));
         expect(readAudio.reply.result.contents).toEqual([{ uri: audioClip.uri, mimeType: "audio/wav", blob: audioClip.data }]);
 
-        for (const bad of ["hikari://clips/../../etc/passwd", "hikari://clips/-badid123", "hikari://clips/short"]) {
-            const rejected = await send(request(4, "resources/read", { uri: bad }));
-            expect(rejected.reply.error.code).toBe(McpError.invalidParams);
+        for (const uri of ["hikari://clips/../../etc/passwd", "hikari://clips/-badid123", "hikari://clips/short", "hikari://clips/absent-clip"]) {
+            const { status, reply } = await send(request(4, "resources/read", { uri }));
+            expect(status).toBe(404);
+            expect(reply.error).toEqual({ code: McpError.invalidParams, message: "Resource not found", data: { uri } });
         }
     });
 });

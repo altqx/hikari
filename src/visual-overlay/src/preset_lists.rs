@@ -99,7 +99,6 @@ impl PresetItem for AllTagsSetting {
     }
 }
 
-/// The user's and the open project's presets of one kind, with the list files they are saved to.
 pub(crate) struct PresetList<T> {
     user_file: Option<Arc<ListFile>>,
     project_file: Option<Arc<ListFile>>,
@@ -136,7 +135,6 @@ impl<T: PresetItem> PresetList<T> {
         self.project_file.is_some()
     }
 
-    /// Every preset, including the user's own that a project preset of the same name hides.
     pub(crate) fn tiered(&self) -> &[T] {
         &self.tiered
     }

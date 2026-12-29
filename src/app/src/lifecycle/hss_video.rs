@@ -1,5 +1,3 @@
-//! The bars over a `.hss` about its video: another one than it was timed to, or one outside the Project.
-
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::{self, ErrorKind};
@@ -38,16 +36,13 @@ type FilesOnThisComputer = BTreeMap<String, BTreeMap<String, String>>;
 
 #[derive(Default)]
 struct VideoBars {
-    /// The videos whose difference the user closed.
     accepted: HashSet<(DocumentId, String)>,
-    /// The videos that the last save couldn't name.
     left_out: HashMap<DocumentId, String>,
     store: Option<PathBuf>,
 }
 
 impl Global for VideoBars {}
 
-/// The open video of `id`, with what a `video-check` says about it.
 fn open_video(id: DocumentId, cx: &App) -> Option<(String, VideoCheck)> {
     let media = tab_media(id, cx)?;
     if media.video.is_empty() || is_dummy_media(&media.video) {
@@ -82,7 +77,6 @@ fn open_video(id: DocumentId, cx: &App) -> Option<(String, VideoCheck)> {
     Some((media.video.clone(), check))
 }
 
-/// Notes the first video that is opened with the shown `.hss`, for its next save.
 pub(crate) fn note_opened_video(cx: &mut App) {
     let Some(id) = media_document(cx) else {
         return;
@@ -175,7 +169,6 @@ fn local_video_bar(id: DocumentId, cx: &App) -> Option<InlineBarSpec> {
     })
 }
 
-/// The first bar about the video of `id` that applies.
 pub(super) fn bar(id: DocumentId, cx: &App) -> Option<InlineBarSpec> {
     let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
     let hss = HssBinding::of(workspace.session(id, cx)?.document())?;
@@ -219,7 +212,6 @@ fn write_files(store: &Path, files: &FilesOnThisComputer) -> io::Result<()> {
     write_file_atomically(store, &serde_json::to_vec_pretty(files)?, None)
 }
 
-/// Keeps the media files a save of `id` to `hss` had to leave out, and gives those the user should still hear of.
 pub(super) fn keep_on_this_computer(
     id: DocumentId,
     hss: &Path,
@@ -298,7 +290,6 @@ pub(super) fn keep_on_this_computer(
         .collect()
 }
 
-/// A copy of `document`, read from `hss`, with the media files this computer keeps for it.
 pub(crate) fn with_files_on_this_computer(
     document: &SubtitleDocument,
     hss: &Path,

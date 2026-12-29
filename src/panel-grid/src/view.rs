@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
@@ -13,20 +12,19 @@ use gpui::{
     anchored, deferred, div, fill, outline, point, prelude::*, px, relative, size,
 };
 use gpui_component::input::{InputEvent, InputState};
-use hikari_a11y::core::{LivePoliteness, ViewportWindow};
+use hikari_a11y::core::{GridAnnouncementTracker, LivePoliteness, ViewportWindow};
 use hikari_a11y::{
-    AnnouncementHost, AnnouncementHostHandle, TableA11yAction, VirtualTableA11yState,
-    attach_virtual_table_a11y,
+    AnnouncementHost, AnnouncementHostHandle, TableA11yAction, attach_virtual_table_a11y,
 };
 use hikari_dock::{BasePanel, DockPanelEntry, DockToolbarRoom, Panel, PanelEvent};
 use hikari_document::{CommandRefusal, DocumentId, DocumentSession, Selection, SubtitleDocument};
 use hikari_grid_core::{
     ComparisonKind, CurrentMisspell, FilterPredicate, FoldState as GridFoldState, GridColumn,
     GridSelection, GridTagsMode, HiddenBlockKind, LegacyTimebase, LineComparison, LineFilterModel,
-    LineTableModel, MadeRow, MarkColour, MinimapExternalMarks, OriginalColumns, PasteConversion,
-    ReviewMark, ReviewState, RowKind, RowMarkKind as ShownMark, ShowOnly, ShownRow,
-    SourceControlMark, SourceKind, column, copy_columns, filter_by, grow_prefix_end,
-    initial_prefix_end, label_slot, line_state, paste_columns, prefix_target_width,
+    LineTableModel, MadeRow, MarkColour, MinimapExternalMarks, OriginalColumns, ReviewMark,
+    ReviewState, RowKind, RowMarkKind as ShownMark, ShowOnly, ShownRow, SourceControlMark,
+    SourceKind, filter_by, grow_prefix_end, initial_prefix_end, label_slot, line_state,
+    prefix_target_width,
 };
 use hikari_hss_generate::uses_chance;
 use hikari_hss_session::{HssBinding, is_split_group, move_together};
@@ -57,8 +55,8 @@ use hikari_video::timing::lines_shown_on_video;
 use serde_json::{Value, json};
 
 use crate::a11y::{
-    GridA11yStrings, GridTableSource, column_from_a11y_key, format_grid_panel_description,
-    format_selection_announcement, with_bundled_i18n,
+    GridA11yStrings, GridTableSource, column_from_a11y_key, format_selection_announcement,
+    with_bundled_i18n,
 };
 
 use crate::added_words::added_words;
@@ -100,17 +98,13 @@ use crate::made_rows::{
 use crate::minimap::{MinimapState, ScrollbarMode};
 use crate::run_marks::unplaced_runs_rule;
 use crate::selection_facts::{SelectionFact, SelectionFacts, ShownLinesVersion};
-use crate::settings::{
-    GridFilterChanged, GridPreferences, SplitEveryPreference, format_column_widths,
-    format_split_every, touches_filter_setting,
-};
+use crate::settings::{GridPreferences, format_column_widths};
 use crate::tab_scroll::{GridTopRow, grid_scroll_position, record_grid_scroll_position};
 use crate::wheel::wheel_rows_distance;
 
 pub const PANEL_GRID: &str = "grid";
 const REVIEW_FILL_ALPHA: u8 = 56;
 
-/// The row number the pointer is on, and what is known about its Line.
 struct Rest {
     line: LineId,
     note: Option<SharedString>,
@@ -157,7 +151,6 @@ const CHAR_WIDTH_ESTIMATE: f32 = 7.5;
 // MUST KILL: a typical font's underline position, because gpui keeps the real one private
 const UNDERLINE_OFFSET_EM: f32 = 0.1;
 
-/// Click or double-click event emitted by [`GridView`] on a subtitle row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GridClickEvent {
     pub line_id: LineId,
@@ -228,7 +221,6 @@ pub const fn column_tooltip_ftl(col: GridColumn) -> Option<&'static str> {
     }
 }
 
-/// Core custom-GPUI-Element subtitle grid view backed by `hikari-grid-core`.
 pub struct GridView {
     pub model: LineTableModel,
     pub filter: LineFilterModel,
@@ -284,7 +276,7 @@ pub struct GridView {
     pub(crate) row_labels: RowLabels,
     own_menus: bool,
     muted_number_and_times: bool,
-    a11y_state: Entity<VirtualTableA11yState>,
+    selection_announcements: GridAnnouncementTracker,
     a11y_strings: Option<GridA11yStrings>,
     pub(crate) group_description: Option<GroupDescriptionEdit>,
     announcements: Option<Entity<AnnouncementHost>>,
@@ -305,12 +297,10 @@ pub struct GridView {
 impl EventEmitter<GridClickEvent> for GridView {}
 impl EventEmitter<GridActiveLineEvent> for GridView {}
 impl EventEmitter<GridToggleRequested> for GridView {}
-impl EventEmitter<GridFilterChanged> for GridView {}
 impl EventEmitter<GridMinBodySizeChanged> for GridView {}
 
 impl GridView {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let a11y_state = cx.new(|_| VirtualTableA11yState::new());
         let model = LineTableModel::new();
         let mut filter = LineFilterModel::new();
         filter.set_predicate(&model, Some(filter_of(ShowOnly::default())));
@@ -376,7 +366,7 @@ impl GridView {
             row_labels: RowLabels::default(),
             own_menus: true,
             muted_number_and_times: false,
-            a11y_state,
+            selection_announcements: GridAnnouncementTracker::new(),
             a11y_strings: None,
             group_description: None,
             announcements: None,
@@ -435,7 +425,7 @@ impl GridView {
         self.window = window;
         let snapshot = settings.read(cx);
         let initial = GridPreferences::from_settings(snapshot, window);
-        self.apply_preferences(initial, false, cx);
+        self.apply_preferences(initial, cx);
         let sub = cx.subscribe(&settings, move |this, entity, ev: &SettingsChanged, cx| {
             if this.pending_self_writes > 0 && !ev.full_reload {
                 this.pending_self_writes = this.pending_self_writes.saturating_sub(1);
@@ -445,27 +435,10 @@ impl GridView {
                 return;
             }
             let next = GridPreferences::from_settings(entity.read(cx), window);
-            let filter_event = if ev.full_reload {
-                this.prefs.filter_differs(&next)
-            } else {
-                touches_filter_setting(&ev.changed_ids) || this.prefs.filter_differs(&next)
-            };
-            this.apply_preferences(next, filter_event, cx);
+            this.apply_preferences(next, cx);
         });
         self.settings = Some(settings);
         self._settings_sub = Some(sub);
-    }
-
-    /// Applies all live Grid settings from `settings` for `window` into the model, layout, and cache.
-    pub fn sync_from_settings(
-        &mut self,
-        settings: &SettingsEntity,
-        window: WindowId,
-        cx: &mut Context<Self>,
-    ) {
-        let next = GridPreferences::from_settings(settings, window);
-        let emit_filter = self.prefs.filter_differs(&next);
-        self.apply_preferences(next, emit_filter, cx);
     }
 
     pub fn set_frame_timebase(&mut self, frames: Option<LegacyTimebase>, cx: &mut Context<Self>) {
@@ -483,12 +456,7 @@ impl GridView {
         self.set_frame_timebase(frames, cx);
     }
 
-    fn apply_preferences(
-        &mut self,
-        next: GridPreferences,
-        emit_filter: bool,
-        cx: &mut Context<Self>,
-    ) {
+    fn apply_preferences(&mut self, next: GridPreferences, cx: &mut Context<Self>) {
         if self.syncing_settings {
             return;
         }
@@ -530,9 +498,6 @@ impl GridView {
             self.clear_shaped_lines();
         }
         self.sync_from_model(cx);
-        if emit_filter {
-            cx.emit(GridFilterChanged);
-        }
         self.syncing_settings = false;
     }
 
@@ -586,123 +551,6 @@ impl GridView {
         self.prefs.filter_by
     }
 
-    pub fn align_to_video_frame(&self) -> bool {
-        self.prefs.align_to_video_frame
-    }
-
-    pub fn auto_select_lines_from_last_tab(&self) -> bool {
-        self.prefs.auto_select_lines_from_last_tab
-    }
-
-    pub fn load_sorted_subs(&self) -> bool {
-        self.prefs.load_sorted_subs
-    }
-
-    pub fn dont_center_active_line(&self) -> bool {
-        self.prefs.dont_center_active_line
-    }
-
-    pub fn split_every_preference(&self) -> SplitEveryPreference {
-        self.prefs.split_every
-    }
-
-    pub fn remember_split_every(&mut self, pref: SplitEveryPreference, cx: &mut Context<Self>) {
-        self.prefs.split_every = pref;
-        self.store_setting(
-            ids::GRID_SPLIT_EVERY,
-            SettingValue::Text(format_split_every(pref)),
-            cx,
-        );
-        cx.notify();
-    }
-
-    pub fn remember_copy_columns(
-        &mut self,
-        columns: u32,
-        tag_names: Option<&str>,
-        cx: &mut Context<Self>,
-    ) {
-        self.remember_clipboard_columns(false, columns, tag_names, cx);
-    }
-
-    pub fn remember_paste_columns(
-        &mut self,
-        columns: u32,
-        tag_names: Option<&str>,
-        cx: &mut Context<Self>,
-    ) {
-        self.remember_clipboard_columns(true, columns, tag_names, cx);
-    }
-
-    fn remember_clipboard_columns(
-        &mut self,
-        paste: bool,
-        columns: u32,
-        tag_names: Option<&str>,
-        cx: &mut Context<Self>,
-    ) {
-        let base = columns & !column::TAGS;
-        let tags = columns & column::TAGS;
-        if paste {
-            self.prefs.paste_columns = base;
-            self.prefs.paste_column_tags = tags;
-        } else {
-            self.prefs.copy_columns = base;
-            self.prefs.copy_column_tags = tags;
-        }
-        let mut batch = vec![
-            (
-                if paste {
-                    ids::GRID_PASTE_COLUMNS
-                } else {
-                    ids::GRID_COPY_COLUMNS
-                },
-                SettingValue::Int(i64::from(base)),
-            ),
-            (
-                if paste {
-                    ids::GRID_PASTE_COLUMN_TAGS
-                } else {
-                    ids::GRID_COPY_COLUMN_TAGS
-                },
-                SettingValue::Int(i64::from(tags)),
-            ),
-        ];
-        if (columns & column::NAMED_TAGS) != 0
-            && let Some(names) = tag_names
-        {
-            self.prefs.column_tag_names = names.to_owned();
-            batch.push((
-                ids::GRID_COLUMN_TAG_NAMES,
-                SettingValue::Text(names.to_owned()),
-            ));
-        }
-        self.store_settings_batch(batch, cx);
-        cx.notify();
-    }
-
-    pub fn copy_selected_columns(&self, session: &DocumentSession) -> Vec<u8> {
-        let tags = self.prefs.parsed_column_tag_names();
-        copy_columns(session, self.prefs.effective_copy_columns(), &tags)
-    }
-
-    pub fn paste_selected_columns(
-        &self,
-        session: &mut DocumentSession,
-        text: &[u8],
-        conversion: &PasteConversion,
-    ) -> Result<(), CommandRefusal> {
-        let tags = self.prefs.parsed_column_tag_names();
-        paste_columns(
-            session,
-            text,
-            self.prefs.effective_paste_columns(),
-            None,
-            conversion,
-            &tags,
-        )
-    }
-
     pub fn reset_column_widths(&mut self, cx: &mut Context<Self>) {
         self.layout.load_saved_widths(HashMap::new());
         self.recompute_layout();
@@ -748,28 +596,24 @@ impl GridView {
     pub fn set_filter_inverted(&mut self, on: bool, cx: &mut Context<Self>) {
         self.prefs.filter_inverted = on;
         self.store_setting(ids::GRID_FILTER_INVERTED, SettingValue::Bool(on), cx);
-        cx.emit(GridFilterChanged);
         cx.notify();
     }
 
     pub fn set_add_to_filter(&mut self, on: bool, cx: &mut Context<Self>) {
         self.prefs.add_to_filter = on;
         self.store_setting(ids::GRID_ADD_TO_FILTER, SettingValue::Bool(on), cx);
-        cx.emit(GridFilterChanged);
         cx.notify();
     }
 
     pub fn set_filter_after_load(&mut self, on: bool, cx: &mut Context<Self>) {
         self.prefs.filter_after_load = on;
         self.store_setting(ids::GRID_FILTER_AFTER_LOAD, SettingValue::Bool(on), cx);
-        cx.emit(GridFilterChanged);
         cx.notify();
     }
 
     pub fn set_ignore_filtering(&mut self, on: bool, cx: &mut Context<Self>) {
         self.prefs.ignore_filtering = on;
         self.store_setting(ids::GRID_IGNORE_FILTERING, SettingValue::Bool(on), cx);
-        cx.emit(GridFilterChanged);
         cx.notify();
     }
 
@@ -787,7 +631,6 @@ impl GridView {
         }
         let next = self.prefs.filter_by;
         self.store_setting(ids::GRID_FILTER_BY, SettingValue::Int(i64::from(next)), cx);
-        cx.emit(GridFilterChanged);
         cx.notify();
     }
 
@@ -814,7 +657,6 @@ impl GridView {
             ],
             cx,
         );
-        cx.emit(GridFilterChanged);
         cx.notify();
     }
 
@@ -882,14 +724,6 @@ impl GridView {
         self.announcements = Some(host);
     }
 
-    pub fn a11y_state(&self) -> &Entity<VirtualTableA11yState> {
-        &self.a11y_state
-    }
-
-    pub fn has_a11y_strings(&self) -> bool {
-        self.a11y_strings.is_some()
-    }
-
     pub(crate) fn origin_point(&self) -> Point<Pixels> {
         self.origin
     }
@@ -945,10 +779,6 @@ impl GridView {
         self.has_document
     }
 
-    pub fn geometry(&self) -> GridGeometry {
-        self.layout.geometry
-    }
-
     pub fn row_height(&self) -> f32 {
         self.layout.geometry.row_height
     }
@@ -982,44 +812,12 @@ impl GridView {
             .map_or("", |col| self.header_text_for(col))
     }
 
-    pub fn text_column(&self) -> Option<usize> {
-        self.layout.text_column_index()
-    }
-
     pub fn current_column(&self) -> usize {
         self.current_column
     }
 
-    pub fn content_x(&self) -> f32 {
-        self.layout.content_x
-    }
-
     pub fn content_y(&self) -> f32 {
         self.layout.content_y
-    }
-
-    pub fn content_width(&self) -> f32 {
-        self.layout.content_width()
-    }
-
-    pub fn content_height(&self) -> f32 {
-        self.layout.content_height(self.row_count())
-    }
-
-    pub fn viewport_width(&self) -> f32 {
-        self.layout.viewport_width()
-    }
-
-    pub fn viewport_height(&self) -> f32 {
-        self.layout.viewport_height()
-    }
-
-    pub fn vertical_scrollbar_shown(&self) -> bool {
-        self.layout.vertical_scrollbar_shown()
-    }
-
-    pub fn horizontal_scrollbar_shown(&self) -> bool {
-        self.layout.horizontal_scrollbar_shown()
     }
 
     pub fn last_painted_row_count(&self) -> usize {
@@ -1052,14 +850,6 @@ impl GridView {
 
     pub fn last_paint_ms(&self) -> f64 {
         self.last_paint_ms
-    }
-
-    pub fn hover_tooltip(&self) -> &str {
-        &self.hover_tooltip
-    }
-
-    pub fn hover_tooltip_cell(&self) -> Option<Bounds<Pixels>> {
-        self.hover_tooltip_cell
     }
 
     pub fn set_scrollbar_mode(&mut self, mode: ScrollbarMode, cx: &mut Context<Self>) {
@@ -1095,10 +885,6 @@ impl GridView {
         self.layout
             .geometry
             .row_at(y, self.layout.content_y, self.row_count())
-    }
-
-    pub fn column_at(&self, x: f32) -> Option<usize> {
-        self.layout.column_at(x)
     }
 
     pub fn cell_rect(&self, proxy_row: usize, vis_col: usize) -> Bounds<Pixels> {
@@ -1217,7 +1003,6 @@ impl GridView {
         )
     }
 
-    /// Builds a read-only [`GridTableSource`] snapshot for inspection or testing.
     pub fn a11y_source(&mut self, cx: &App) -> GridTableSource<'_> {
         self.ensure_a11y_strings(cx);
         self.a11y_source_from_cached()
@@ -1393,10 +1178,7 @@ impl GridView {
         self.clear_shaped_lines();
         self.hover_tooltip.clear();
         self.hover_tooltip_cell = None;
-        self.a11y_state.update(cx, |state, _| {
-            state.cache_mut().clear();
-            state.announcements_mut().reset();
-        });
+        self.selection_announcements.reset();
         self.recompute_layout();
         cx.notify();
     }
@@ -1601,23 +1383,6 @@ impl GridView {
         self.persist_column_widths(cx);
         cx.notify();
         Some(fitted)
-    }
-
-    pub fn drag_divider(&mut self, vis_col: usize, delta_x: f32, cx: &mut Context<Self>) -> bool {
-        let Some(&start_w) = self.layout.widths().get(vis_col) else {
-            return false;
-        };
-        if self
-            .layout
-            .resize_left_of_divider(vis_col, start_w + delta_x)
-        {
-            self.recompute_layout();
-            self.persist_column_widths(cx);
-            cx.notify();
-            true
-        } else {
-            false
-        }
     }
 
     pub fn update_hover(&mut self, local_x: f32, local_y: f32, cx: &mut Context<Self>) -> &str {
@@ -2157,7 +1922,6 @@ impl GridView {
         cx.stop_propagation();
     }
 
-    /// Whether a right-click on this row is about the rows chosen already.
     fn is_chosen(&self, proxy_row: usize) -> bool {
         let made = self.made_row_at(proxy_row);
         made == self.made.cursor()
@@ -2340,7 +2104,6 @@ impl GridView {
         })
     }
 
-    /// The review thread whose mark is at this point.
     fn review_thread_at(&self, x: f32, y: f32, cx: &App) -> Option<String> {
         let row = self.row_at(y)?;
         let column = self.layout.column_at(x)?;
@@ -2526,10 +2289,8 @@ impl GridView {
             document_id,
             selected_line_ids,
             selected_lines_preview,
-            active_line_id: selection.active,
             playhead_ms,
             anchor: Bounds::new(anchor_origin, size(px(180.0), px(22.0))),
-            from_editor: false,
         }
     }
 
@@ -2669,7 +2430,6 @@ impl GridView {
         }
     }
 
-    /// Folds or unfolds with Left and Right. True when the key did something.
     fn fold_with_key(&mut self, ks: &Keystroke, cx: &mut Context<Self>) -> bool {
         let foldable = match ks.key.as_str() {
             "left" => GridFoldState::Unfolded,
@@ -2843,10 +2603,6 @@ impl GridView {
                     self.toggle_made_run(first, cx);
                 }
             }
-            TableA11yAction::ScrollToNormalizedY(normalized_y) => {
-                let row = self.a11y_viewport().row_for_position(normalized_y);
-                self.scroll_to_top_row(row, cx);
-            }
         }
     }
 
@@ -2856,15 +2612,13 @@ impl GridView {
         }
         let shown = self.shown_selected_count();
         let hidden = self.hidden_selected_count();
-        let i18n = self.i18n.clone();
-        let announcement = self.a11y_state.update(cx, |state, cx| {
-            state
-                .announcements_mut()
-                .on_selection_update(shown, hidden, |s, h| match &i18n {
+        let i18n = &self.i18n;
+        let announcement =
+            self.selection_announcements
+                .on_selection_update(shown, hidden, |s, h| match i18n {
                     Some(entity) => format_selection_announcement(entity.read(cx).runtime(), s, h),
                     None => with_bundled_i18n(|rt| format_selection_announcement(rt, s, h)),
-                })
-        });
+                });
         if let Some(pending) = announcement
             && let Some(host) = self.announcements.clone()
         {
@@ -2997,13 +2751,10 @@ impl GridView {
         }
 
         self.ensure_a11y_strings(cx);
-        let a11y_state = self.a11y_state.clone();
         let weak = cx.entity().downgrade();
         let root = attach_virtual_table_a11y(
             root,
             window,
-            cx,
-            a11y_state,
             || self.a11y_source_from_cached(),
             move |action, window, cx| {
                 let _ = weak.update(cx, |view, cx| {
@@ -3657,8 +3408,7 @@ impl Element for SubtitleGridElement {
                     | (u8::from(quiet_ink == palette.text) << 2)
                     | (u8::from(untranslated) << 3)
                     | (u8::from(folded) << 4)
-                    | (u8::from(folded && selected) << 5)
-                    | (u8::from(is_group_header) << 6);
+                    | (u8::from(folded && selected) << 5);
 
                 let row_content_gen = if is_draft {
                     draft_gen
@@ -3686,8 +3436,6 @@ impl Element for SubtitleGridElement {
                         );
                     let ink_colour = if col == GridColumn::Number {
                         number_label_ink(label_bg, &theme.roles)
-                    } else if is_group_header && col == GridColumn::Text {
-                        palette.text
                     } else if muted_cell
                         || col == GridColumn::Status
                         || (col == GridColumn::Speaker
@@ -3711,14 +3459,14 @@ impl Element for SubtitleGridElement {
                         (&muted_font, muted_font_size, 3usize)
                     } else if untranslated_text {
                         (&italic_ui_font, font_size, 1usize)
-                    } else if (folded || is_group_header) && col == GridColumn::Text {
+                    } else if folded && col == GridColumn::Text {
                         (&folded_run_font, font_size, 2usize)
                     } else {
                         (&ui_font, font_size, 0usize)
                     };
                     let (indent, gutter) = match col {
                         GridColumn::Number => (qc_gutter, marks_gutter + karaoke_gutter),
-                        GridColumn::Text => (row_text_indent, label_room + group_pill_room),
+                        GridColumn::Text => (row_text_indent, label_room),
                         _ => (0.0, 0.0),
                     };
                     let room = widths[vis_col] - CELL_PAD_X * 2.0 - indent - gutter;
@@ -4454,14 +4202,7 @@ impl Element for SubtitleGridElement {
                         let text_x = col_x + CELL_PAD_X + indent;
                         let label = row.label.as_ref().filter(|_| col == GridColumn::Text);
                         let label_room = label.map_or(0.0, MadeLabel::room);
-                        let pill_room = if col == GridColumn::Text {
-                            row.group_count_pill
-                                .as_ref()
-                                .map_or(0.0, GroupCountPill::room)
-                        } else {
-                            0.0
-                        };
-                        let text_room = w - CELL_PAD_X * 2.0 - indent - label_room - pill_room;
+                        let text_room = w - CELL_PAD_X * 2.0 - indent - label_room;
                         if col == GridColumn::Text && row.fold != GridFoldState::NotRunFirst {
                             let folded = row.fold == GridFoldState::Folded;
                             paint_fold_arrow(window, cell_bounds, folded, palette.text);
@@ -4641,14 +4382,6 @@ impl Element for SubtitleGridElement {
 
                         if let Some(label) = label {
                             label.paint(cell_bounds, &palette, window, cx);
-                        }
-
-                        if col == GridColumn::Text
-                            && let Some(pill) = &row.group_count_pill
-                        {
-                            let title_width =
-                                row.cells.get(vis_col).map_or(0.0, |s| f32::from(s.width));
-                            pill.paint(cell_bounds, text_x, title_width, window, cx);
                         }
 
                         if col == GridColumn::Text && row.unplaced_runs {
@@ -5118,7 +4851,6 @@ fn uses_text_shape_cache(col: GridColumn) -> bool {
     )
 }
 
-/// What shaped cells hold besides their text; a change shapes them all again.
 #[derive(PartialEq)]
 struct ShapedLook {
     theme: ResolvedTheme,
@@ -5360,7 +5092,6 @@ fn bind_spelling(grid: &Entity<GridView>, cx: &mut App) {
     }
 }
 
-/// Dockable L3 Grid panel observing `WorkspaceHandle`, `MediaSessionHandle`, `ProblemsHandle`, and `ServiceRegistryGlobal`.
 pub struct GridPanelView {
     grid: Entity<GridView>,
     title: SharedString,
@@ -5511,10 +5242,6 @@ impl GridPanelView {
             }),
         );
 
-        subs.push(cx.subscribe(&grid, |this, _, _: &GridFilterChanged, cx| {
-            this.publish_selection_counts(cx);
-        }));
-
         subs.push(cx.subscribe(&grid, |this, _, event: &GridClickEvent, cx| {
             if this.publish_selection(cx)
                 && event.double_click
@@ -5657,22 +5384,6 @@ impl GridPanelView {
             cx.notify();
         }
         changed
-    }
-
-    /// Localized accessible description (`"Editing: <file>"` or `"No document open"`).
-    pub fn accessible_description(&self, cx: &App) -> SharedString {
-        let filename = cx.try_global::<WorkspaceHandle>().and_then(|ws| {
-            let ws = ws.0.read(cx);
-            let doc_id = ws.active_in(self.window)?;
-            ws.destination(doc_id)
-                .and_then(|p| p.file_name())
-                .map(|n| n.to_string_lossy().into_owned())
-        });
-        format_grid_panel_description(self.i18n.read(cx).runtime(), filename.as_deref())
-    }
-
-    pub fn title_text(&self) -> &SharedString {
-        &self.title
     }
 
     fn bind_session(
@@ -5975,7 +5686,6 @@ impl GridPanelView {
         }));
     }
 
-    /// Computes lines active at the player's reported frame (`PlayingFrameTests::featuresReadThePlayersFrameWhilePlaying`).
     fn sync_playing_frame(&mut self, media: &Entity<MediaSessionEntity>, cx: &mut Context<Self>) {
         if !self.in_active_window(cx) {
             return;
@@ -6566,14 +6276,12 @@ impl Panel for GridPanelView {
     }
 }
 
-/// [`PanelRegistration`] factory for the Grid panel registered by `hikari-app`.
 pub struct GridPanelRegistration;
 
 impl PanelRegistration for GridPanelRegistration {
     fn descriptor(&self) -> PanelDescriptor {
         let mut desc = PanelDescriptor::core_panel(PANEL_GRID, "grid-grid");
         desc.closable = false;
-        desc.toggle_command = Some(Cow::Borrowed("GLOBAL_SHOW_GRID"));
         desc
     }
 
@@ -6723,8 +6431,8 @@ mod prefix_shaping_tests {
         );
         let karaoke_raw =
             "{\\k30}ka{\\k25}ra{\\k40}o{\\k35}ke {\\k50}syl{\\k30}la{\\k45}bles ".repeat(12);
-        let karaoke_sym = format_grid_text(&karaoke_raw, GridTagsMode::ReplaceWithSymbol, "◆").0;
-        let karaoke_hide = format_grid_text(&karaoke_raw, GridTagsMode::Hide, "◆").0;
+        let karaoke_sym = format_grid_text(&karaoke_raw, GridTagsMode::ReplaceWithSymbol, "◆");
+        let karaoke_hide = format_grid_text(&karaoke_raw, GridTagsMode::Hide, "◆");
 
         let cases: &[(&str, &str, bool)] = &[
             ("long_latin", long_latin, false),
@@ -6967,7 +6675,7 @@ mod prefix_shaping_tests {
                 "visible spelling mark end x must match prefix shaping"
             );
             assert_eq!(
-                g.cache.is_truncated(&text_key_of(cx, rtl_id)),
+                g.cache.peek(&text_key_of(cx, rtl_id)).map(|(_, t)| t),
                 Some(false),
                 "RTL line must never be prefix-truncated"
             );
@@ -7036,7 +6744,7 @@ mod prefix_shaping_tests {
                 let g = grid.read(cx);
                 let shown = g.model.display_text(2, GridColumn::Text);
                 let key = text_key_of(cx, karaoke_id);
-                let truncated = g.cache.is_truncated(&key);
+                let truncated = g.cache.peek(&key).map(|(_, t)| t);
                 assert!(
                     truncated.is_some(),
                     "karaoke line must be cached in {mode:?} mode"
@@ -7160,26 +6868,7 @@ mod prefix_shaping_tests {
     }
 
     #[gpui::test]
-    fn grid_quick_actions_captures_exact_selection_without_invalidating_grid(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        use hikari_shell::{GRID_AI_QUICK_ACTIONS, QuickActionsHost};
-        use std::rc::Rc;
-        use std::sync::{Arc, Mutex};
-
-        struct RecordingQuickActions {
-            opened: Arc<Mutex<Vec<QuickActionContext>>>,
-        }
-
-        impl QuickActionsHost for RecordingQuickActions {
-            fn is_on(&self, _cx: &App) -> bool {
-                true
-            }
-            fn open(&self, context: QuickActionContext, _window: &mut Window, _cx: &mut App) {
-                self.opened.lock().expect("opened").push(context);
-            }
-        }
-
+    fn quick_action_context_captures_exact_selection(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| {
             gpui_component::init(cx);
             install_shell_globals(cx);
@@ -7201,17 +6890,8 @@ mod prefix_shaping_tests {
         let line0 = doc.lines().next().expect("line 0").id;
         let line2 = doc.lines().nth(2).expect("line 2").id;
 
-        let opened: Arc<Mutex<Vec<QuickActionContext>>> = Arc::new(Mutex::new(Vec::new()));
-        cx.update(|cx| {
-            cx.set_global(QuickActionsHandle(Rc::new(RecordingQuickActions {
-                opened: Arc::clone(&opened),
-            })));
-        });
-
         let grid = cx.new(GridView::new);
-        let grid_in_root = grid.clone();
-        let (_, vcx) = cx.add_window_view(move |_, _| TestRoot { grid: grid_in_root });
-        vcx.update(|_, cx| {
+        cx.update(|cx| {
             grid.update(cx, |g, gcx| {
                 g.set_document(doc.clone(), None, gcx);
                 let mut sel = Selection {
@@ -7223,56 +6903,11 @@ mod prefix_shaping_tests {
                 g.set_selection(sel, Some(line0), gcx);
             });
         });
-        vcx.update(|window, cx| window.draw(cx).clear(cx));
 
-        let notifies = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let notifies_cb = Arc::clone(&notifies);
-        let _obs = vcx.update(|_, cx| {
-            cx.observe(&grid, move |_, _| {
-                notifies_cb.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            })
-        });
-
-        vcx.update(|window, cx| {
-            let host = QuickActionsHandle::when_on(cx).expect("quick actions installed");
-            let ctx = grid.read(cx).build_quick_action_context(cx);
-            host.open(ctx, window, cx);
-        });
-
-        assert_eq!(
-            notifies.load(std::sync::atomic::Ordering::SeqCst),
-            0,
-            "opening quick actions must not invalidate GridView's retained cache"
-        );
-        let recorded = opened.lock().expect("opened");
-        assert_eq!(recorded.len(), 1);
-        assert_eq!(recorded[0].active_line_id, Some(line0));
-        assert!(recorded[0].selected_line_ids.contains(&line0));
-        assert!(recorded[0].selected_line_ids.contains(&line2));
-        assert!(!recorded[0].from_editor);
-
-        let i18n = hikari_i18n::I18n::bundled();
-        let menu = grid_row_menu(&i18n, 2, GridMenuToggles::default());
-        assert!(menu.iter().any(|item| matches!(
-            item,
-            hikari_shell::MenuItem::Command { command_id, .. } if command_id == GRID_AI_QUICK_ACTIONS
-        )));
-
-        let mut custom_keymap = hikari_shell::Keymap::with_defaults();
-        custom_keymap.set_binding(HotkeyWindow::Global, "GLOBAL_HELP", "Ctrl-K");
-        let ctrl_k = gpui::Keystroke::parse("ctrl-k").expect("ctrl-k");
-        assert_eq!(
-            custom_keymap.resolve_keystroke(HotkeyWindow::Grid, &ctrl_k, false, false),
-            Some("GLOBAL_HELP"),
-            "Global Ctrl-K binding must resolve under Grid scope so GridPanelView does not hijack it"
-        );
-        custom_keymap.clear_binding(HotkeyWindow::Global, "GLOBAL_HELP");
-        custom_keymap.set_binding(HotkeyWindow::Video, "VIDEO_PLAY_PAUSE", "Ctrl-K");
-        assert_eq!(
-            custom_keymap.resolve_keystroke(HotkeyWindow::Grid, &ctrl_k, false, false),
-            Some("VIDEO_PLAY_PAUSE"),
-            "Shared Video Ctrl-K binding must resolve under Grid scope so GridPanelView does not hijack it"
-        );
+        let context = cx.read(|cx| grid.read(cx).build_quick_action_context(cx));
+        assert_eq!(context.selected_line_ids.len(), 2);
+        assert!(context.selected_line_ids.contains(&line0));
+        assert!(context.selected_line_ids.contains(&line2));
     }
 
     #[gpui::test]

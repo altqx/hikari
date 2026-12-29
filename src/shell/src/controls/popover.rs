@@ -27,7 +27,6 @@ pub(crate) fn popover_is_open(cx: &App) -> bool {
         .is_some_and(|open| !open.stack.borrow().is_empty())
 }
 
-/// Counts as an open popover until it is dropped.
 struct PopoverLevel {
     level: u64,
     open: Rc<RefCell<Vec<u64>>>,
@@ -79,7 +78,6 @@ fn backdrop(id: ElementId, viewport: Size<Pixels>) -> Stateful<Div> {
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
-/// Covers a window whose popover is in a window of its own; a press on it runs `on_press`.
 pub(crate) fn popover_backdrop(
     id: impl Into<ElementId>,
     on_press: impl Fn(&mut App) + 'static,
@@ -97,7 +95,6 @@ pub(crate) fn popover_backdrop(
         .into_any_element()
 }
 
-/// A popover's panel: Enter keeps, Esc reverts.
 pub(crate) fn popover_panel(
     surface: Div,
     id: impl Into<ElementId>,

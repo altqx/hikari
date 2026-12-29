@@ -1,5 +1,3 @@
-//! Gives crash reports and issues the Log's last lines, without the user's file names and subtitles.
-
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -16,7 +14,6 @@ use crate::windows;
 
 const TAIL_DELAY: Duration = Duration::from_millis(500);
 
-/// What a report must not show: file names, and the text of the open Lines.
 #[derive(Default)]
 struct OpenWork {
     names: Vec<String>,
@@ -24,7 +21,6 @@ struct OpenWork {
     texts_key: Vec<u64>,
 }
 
-/// The open work now and before its last change. An entry can come right after its Line or document has gone.
 #[derive(Default)]
 struct LatestWork {
     now: OpenWork,
@@ -48,7 +44,7 @@ impl HiddenWork {
         reports.set_known(
             Box::new(move || both(&names, |work| &work.names)),
             Box::new(move || both(&texts, |work| &work.texts)),
-            Some(Box::new(move || both(&key, |work| &work.texts_key))),
+            Box::new(move || both(&key, |work| &work.texts_key)),
         );
     }
 
@@ -100,7 +96,6 @@ fn texts_key(workspace: &WorkspaceEntity, cx: &App) -> Vec<u64> {
     key
 }
 
-/// Each Line's text and translation, as they are and without their tags.
 fn texts(workspace: &WorkspaceEntity, cx: &App) -> Vec<String> {
     let mut texts = Vec::new();
     let sessions = workspace.open_documents().iter();

@@ -50,7 +50,6 @@ pub fn panel_stand_in(
     Some(view.into())
 }
 
-/// Says why a panel shows nothing of its plugin, and what the user can do about it.
 pub(crate) fn stand_in(
     status: &PanelStatus,
     plugin: &str,

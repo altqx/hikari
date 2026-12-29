@@ -8,7 +8,6 @@ use std::time::SystemTime;
 use hikari_document::DocumentSession;
 use hikari_settings::owned_file::replace_file;
 
-use crate::audio_box::AudioBox;
 use crate::display_audio::{DisplayAudio, is_being_written, is_cache_part_of};
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -20,12 +19,6 @@ pub enum SaveAudioError {
     TooLarge,
     InvalidTarget,
     Io(io::Error),
-}
-
-impl From<io::Error> for SaveAudioError {
-    fn from(err: io::Error) -> Self {
-        Self::Io(err)
-    }
 }
 
 fn normalize_for_compare(folder: &Path, path: &Path) -> PathBuf {
@@ -92,10 +85,6 @@ pub fn delete_old_audio_cache(folder: &Path, in_use: Option<&Path>, limit: i32) 
     removed
 }
 
-pub fn open_blank_audio(audio_box: &AudioBox) {
-    audio_box.open(AudioBox::DUMMY_NAME);
-}
-
 pub fn selected_lines_span_ms(session: &DocumentSession) -> Option<(i32, i32)> {
     let selected = &session.selection().selected;
     if selected.is_empty() {
@@ -119,10 +108,6 @@ pub fn selected_lines_span_ms(session: &DocumentSession) -> Option<(i32, i32)> {
     let start_i32 = i32::try_from(start_ms).ok()?;
     let end_i32 = i32::try_from(end_ms).ok()?;
     Some((start_i32, end_i32))
-}
-
-pub fn can_save_selected_audio(session: &DocumentSession, audio: Option<&DisplayAudio>) -> bool {
-    audio.is_some() && selected_lines_span_ms(session).is_some()
 }
 
 pub fn wav_bytes_16bit_mono(sample_rate: i32, samples: &[i16]) -> Result<Vec<u8>, SaveAudioError> {

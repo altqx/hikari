@@ -156,34 +156,20 @@ async function uploadGeminiMedia(
 ): Promise<UploadedGeminiFile> {
     const startUrl = uploadEndpoint(options.config.baseUrl);
     const displayName = part.fileHandle ?? `hikari-${part.type}`;
-    const startHeaders: [string, string][] = [
-        ["x-goog-api-key", kKeyPlaceholder],
-        ["x-goog-upload-protocol", "resumable"],
-        ["x-goog-upload-command", "start"],
-        ["x-goog-upload-header-content-type", part.mimeType],
-        ["content-type", "application/json"],
-    ];
-    const startBody = new TextEncoder().encode(JSON.stringify({ file: { display_name: displayName } }));
-
-    let rawUploadUrl: string | null = null;
-    if (options.relay && options.target) {
-        const started = await sendRelayRequest(options.relay, {
-            target: options.target,
-            method: "POST",
-            url: startUrl,
-            headers: startHeaders,
-            body: startBody,
-        }, signal);
-        rawUploadUrl = started.headers.get("x-goog-upload-url");
-    } else {
-        const started = await options.fetch(startUrl, {
-            method: "POST",
-            headers: Object.fromEntries(startHeaders),
-            body: startBody,
-            signal,
-        });
-        rawUploadUrl = started.headers.get("x-goog-upload-url");
-    }
+    const started = await sendRelayRequest(options.relay, {
+        target: options.target,
+        method: "POST",
+        url: startUrl,
+        headers: [
+            ["x-goog-api-key", kKeyPlaceholder],
+            ["x-goog-upload-protocol", "resumable"],
+            ["x-goog-upload-command", "start"],
+            ["x-goog-upload-header-content-type", part.mimeType],
+            ["content-type", "application/json"],
+        ],
+        body: new TextEncoder().encode(JSON.stringify({ file: { display_name: displayName } })),
+    }, signal);
+    const rawUploadUrl = started.headers.get("x-goog-upload-url");
     if (!rawUploadUrl)
         throw new ProviderError("malformed", "Gemini File API did not return x-goog-upload-url");
     const uploadUrl = validateGeminiUploadUrl(rawUploadUrl, options.config.baseUrl, startUrl);
@@ -196,8 +182,6 @@ async function uploadGeminiMedia(
     ];
     let uploadText: string;
     if (part.fileHandle) {
-        if (!options.relay || !options.target)
-            throw new ProviderError("rejected", "fileHandle upload requires an active relay target");
         const uploaded = await uploadRawFileHandle(options.relay, {
             target: options.target,
             method: "POST",
@@ -207,25 +191,14 @@ async function uploadGeminiMedia(
         }, signal);
         uploadText = uploaded.text;
     } else if (part.data) {
-        const bytes = new Uint8Array(Buffer.from(part.data, "base64"));
-        if (options.relay && options.target) {
-            const uploaded = await sendRelayRequest(options.relay, {
-                target: options.target,
-                method: "POST",
-                url: uploadUrl,
-                headers: uploadHeaders,
-                body: bytes,
-            }, signal);
-            uploadText = uploaded.text;
-        } else {
-            const uploaded = await options.fetch(uploadUrl, {
-                method: "POST",
-                headers: Object.fromEntries(uploadHeaders),
-                body: bytes,
-                signal,
-            });
-            uploadText = await uploaded.text();
-        }
+        const uploaded = await sendRelayRequest(options.relay, {
+            target: options.target,
+            method: "POST",
+            url: uploadUrl,
+            headers: uploadHeaders,
+            body: new Uint8Array(Buffer.from(part.data, "base64")),
+        }, signal);
+        uploadText = uploaded.text;
     } else {
         throw new ProviderError("rejected", `Gemini ${part.type} part needs data, fileHandle, or fileUri`);
     }
@@ -250,20 +223,13 @@ async function uploadGeminiMedia(
         if (now() >= deadline)
             throw new ProviderError("timeout", "Gemini File API media processing timed out");
         await sleep(kGeminiPollIntervalMs, signal);
-        const pollUrl = `${apiBase}/${name}`;
-        const polled = options.relay && options.target
-            ? (await sendRelayRequest(options.relay, {
-                target: options.target,
-                method: "GET",
-                url: pollUrl,
-                headers: [["x-goog-api-key", kKeyPlaceholder]],
-            }, signal)).text
-            : await (await options.fetch(pollUrl, {
-                method: "GET",
-                headers: { "x-goog-api-key": kKeyPlaceholder },
-                signal,
-            })).text();
-        const next = JSON.parse(polled || "{}") as { file?: Json };
+        const polled = await sendRelayRequest(options.relay, {
+            target: options.target,
+            method: "GET",
+            url: `${apiBase}/${name}`,
+            headers: [["x-goog-api-key", kKeyPlaceholder]],
+        }, signal);
+        const next = JSON.parse(polled.text || "{}") as { file?: Json };
         file = (next.file ?? next) as Json;
         state = typeof file.state === "string" ? file.state : "ACTIVE";
         if (typeof file.uri === "string" && file.uri)
@@ -281,22 +247,12 @@ async function uploadGeminiMedia(
 async function deleteGeminiFile(options: ClientOptions, fileName: string): Promise<void> {
     const safeName = validateGeminiFileName(fileName);
     const apiBase = options.config.baseUrl.replace(/\/+$/, "");
-    const url = `${apiBase}/${safeName}`;
-    const signal = AbortSignal.timeout(kGeminiDeleteTimeoutMs);
-    if (options.relay && options.target) {
-        await sendRelayRequest(options.relay, {
-            target: options.target,
-            method: "DELETE",
-            url,
-            headers: [["x-goog-api-key", kKeyPlaceholder]],
-        }, signal);
-    } else {
-        await options.fetch(url, {
-            method: "DELETE",
-            headers: { "x-goog-api-key": kKeyPlaceholder },
-            signal,
-        });
-    }
+    await sendRelayRequest(options.relay, {
+        target: options.target,
+        method: "DELETE",
+        url: `${apiBase}/${safeName}`,
+        headers: [["x-goog-api-key", kKeyPlaceholder]],
+    }, AbortSignal.timeout(kGeminiDeleteTimeoutMs));
 }
 
 /** Gemini's history: a tool result goes back as a `functionResponse` named after its call, ids kept. */

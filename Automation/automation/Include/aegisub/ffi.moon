@@ -23,13 +23,12 @@ char_ptr = ffi.typeof 'char *'
 
 -- Convert a const char * to a lua string, returning nil rather than crashing
 -- if it's NULL and freeing the input if it's non-const
-type(cdata) == char_ptr
 string = (cdata) ->
   return nil if cdata == nil
   str = ffi.string cdata
-  ffi.C.free cdata
+  if ffi.typeof(cdata) == char_ptr
+    ffi.C.free cdata
   str
-  
 
 err_buff = ffi.new 'char *[1]'
 

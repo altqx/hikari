@@ -25,7 +25,6 @@ hikari-theme.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
-gpui_platform.workspace = true
 hikari-test-support.workspace = true
 
 [lints]

@@ -9,29 +9,6 @@ use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-/// Win32 file/directory access right bitmasks used by [`is_protected`].
-pub const FILE_WRITE_DATA: u32 = 0x0002;
-pub const FILE_APPEND_DATA: u32 = 0x0004;
-pub const FILE_DELETE_CHILD: u32 = 0x0040;
-pub const DELETE: u32 = 0x0001_0000;
-pub const WRITE_DAC: u32 = 0x0004_0000;
-pub const WRITE_OWNER: u32 = 0x0008_0000;
-pub const FILE_GENERIC_READ: u32 = 0x0012_0089;
-pub const FILE_GENERIC_EXECUTE: u32 = 0x0012_00A0;
-pub const FILE_ADD_SUBDIRECTORY: u32 = 0x0004;
-
-const CHANGES_MASK: u32 =
-    FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_DELETE_CHILD | DELETE | WRITE_DAC | WRITE_OWNER;
-const REPLACES_MASK: u32 = FILE_DELETE_CHILD | DELETE | WRITE_DAC | WRITE_OWNER;
-
-/// Directory entry inspected when checking whether an install tree is protected from unprivileged writes.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TreeEntry {
-    pub name: String,
-    pub folder: bool,
-    pub reparse: bool,
-}
-
 /// Quotes one argument according to Windows `CommandLineToArgvW` rules.
 pub fn quote_windows_arg(argument: &str) -> String {
     let mut quoted = String::with_capacity(argument.len() + 2);
@@ -62,59 +39,6 @@ pub fn quote_windows_arg(argument: &str) -> String {
     quoted
 }
 
-/// Parses a Windows `CommandLineToArgvW`-quoted command line back into arguments.
-pub fn parse_windows_command_line(line: &str) -> Vec<String> {
-    let chars: Vec<char> = line.chars().collect();
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < chars.len() {
-        while i < chars.len() && (chars[i] == ' ' || chars[i] == '\t') {
-            i += 1;
-        }
-        if i >= chars.len() {
-            break;
-        }
-        let mut arg = String::new();
-        let mut in_quotes = false;
-        while i < chars.len() {
-            if !in_quotes && (chars[i] == ' ' || chars[i] == '\t') {
-                break;
-            }
-            if chars[i] == '\\' {
-                let mut slashes = 0;
-                while i < chars.len() && chars[i] == '\\' {
-                    slashes += 1;
-                    i += 1;
-                }
-                if i < chars.len() && chars[i] == '"' {
-                    for _ in 0..slashes / 2 {
-                        arg.push('\\');
-                    }
-                    if slashes % 2 == 1 {
-                        arg.push('"');
-                    } else {
-                        in_quotes = !in_quotes;
-                    }
-                    i += 1;
-                } else {
-                    for _ in 0..slashes {
-                        arg.push('\\');
-                    }
-                }
-            } else if chars[i] == '"' {
-                in_quotes = !in_quotes;
-                i += 1;
-            } else {
-                arg.push(chars[i]);
-                i += 1;
-            }
-        }
-        out.push(arg);
-    }
-    out
-}
-
-/// Formats the `--hikari-apply-update` argument string for `request`.
 pub fn command_line(request: &ApplyRequest) -> String {
     format!(
         "{APPLY_UPDATE_SWITCH} {} {} {} {}",
@@ -125,91 +49,11 @@ pub fn command_line(request: &ApplyRequest) -> String {
     )
 }
 
-fn tree_is_protected(
-    folder: &str,
-    rights_of: &dyn Fn(&str) -> Option<u32>,
-    list_of: &dyn Fn(&str) -> Option<Vec<TreeEntry>>,
-    depth: usize,
-) -> bool {
-    let Some(rights) = rights_of(folder) else {
-        return false;
-    };
-    if (rights & CHANGES_MASK) != 0 || depth > 32 {
-        return false;
-    }
-    let Some(entries) = list_of(folder) else {
-        return false;
-    };
-    for entry in entries {
-        if entry.reparse {
-            return false;
-        }
-        let path = format!("{folder}\\{}", entry.name);
-        if entry.folder {
-            if !tree_is_protected(&path, rights_of, list_of, depth + 1) {
-                return false;
-            }
-        } else {
-            let Some(file_rights) = rights_of(&path) else {
-                return false;
-            };
-            if (file_rights & CHANGES_MASK) != 0 {
-                return false;
-            }
-        }
-    }
-    true
-}
-
-/// Checks whether `install_dir` and all ancestors/descendants are protected from unprivileged modification.
-pub fn is_protected(
-    install_dir: &str,
-    rights_of: &dyn Fn(&str) -> Option<u32>,
-    list_of: &dyn Fn(&str) -> Option<Vec<TreeEntry>>,
-) -> bool {
-    let mut dir = install_dir;
-    while dir.len() > 3 && dir.ends_with('\\') {
-        dir = &dir[..dir.len() - 1];
-    }
-    let bytes = dir.as_bytes();
-    if bytes.len() < 4
-        || !bytes[0].is_ascii_alphabetic()
-        || bytes[1] != b':'
-        || bytes[2] != b'\\'
-        || dir.contains('/')
-        || dir.contains("\\\\")
-    {
-        return false;
-    }
-    for part in dir[3..].split('\\') {
-        if part == "." || part == ".." {
-            return false;
-        }
-    }
-    let mut pos = 2usize;
-    while pos < dir.len() {
-        let ancestor = if pos == 2 { &dir[..3] } else { &dir[..pos] };
-        let Some(rights) = rights_of(ancestor) else {
-            return false;
-        };
-        if (rights & REPLACES_MASK) != 0 {
-            return false;
-        }
-        match dir[pos + 1..].find('\\') {
-            Some(rel) => pos = pos + 1 + rel,
-            None => break,
-        }
-    }
-    tree_is_protected(dir, rights_of, list_of, 0)
-}
-
-/// Callback fetching `SHA256SUMS` text for a release version.
 pub type FetchSumsFn<'a> = Box<dyn Fn(&str) -> Option<String> + 'a>;
 
 /// Callback staging an installer into an admin-private folder, returning `(folder, file)`.
 pub type StageCopyFn<'a> = Box<dyn Fn(&Path, &Path, &str) -> Option<(PathBuf, PathBuf)> + 'a>;
 
-/// Callback launching a verified installer with command-line arguments.
 pub type RunInstallerFn<'a> = Box<dyn FnMut(&Path, &str) -> bool + 'a>;
 
 /// Injectable environment for [`apply`] so verification and staging are tested without UAC or network I/O.
@@ -221,7 +65,7 @@ pub struct ApplyEnv<'a> {
     /// Local filesystem path corresponding to `request.file` (defaults to `PathBuf::from(&request.file)`).
     pub source_override: Option<PathBuf>,
     pub fetch_sums: FetchSumsFn<'a>,
-    pub stage_private_copy: Option<StageCopyFn<'a>>,
+    pub stage_private_copy: StageCopyFn<'a>,
     pub run: RunInstallerFn<'a>,
 }
 
@@ -250,67 +94,11 @@ fn hash_file(path: &Path) -> Option<String> {
     Some(hex)
 }
 
-fn default_stage_copy(
-    source: &Path,
-    staging_parent: &Path,
-    asset: &str,
-) -> Option<(PathBuf, PathBuf)> {
-    let mut counter = 0u64;
-    let folder = loop {
-        counter += 1;
-        let candidate =
-            staging_parent.join(format!("HikariSub-update-{}-{counter}", std::process::id()));
-        match fs::create_dir(&candidate) {
-            Ok(()) => break candidate,
-            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists && counter < 32 => continue,
-            Err(_) => return None,
-        }
-    };
-    let staged = folder.join(asset);
-    let mut src = File::open(source).ok()?;
-    let mut dst = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&staged)
-        .ok()?;
-    let mut buf = [0u8; 64 * 1024];
-    let mut total: i64 = 0;
-    loop {
-        let n = match src.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => n,
-            Err(_) => {
-                let _ = fs::remove_file(&staged);
-                let _ = fs::remove_dir(&folder);
-                return None;
-            }
-        };
-        total = total.saturating_add(n as i64);
-        if total > MAX_PACKAGE_BYTES {
-            let _ = fs::remove_file(&staged);
-            let _ = fs::remove_dir(&folder);
-            return None;
-        }
-        if std::io::Write::write_all(&mut dst, &buf[..n]).is_err() {
-            let _ = fs::remove_file(&staged);
-            let _ = fs::remove_dir(&folder);
-            return None;
-        }
-    }
-    if dst.sync_all().is_err() {
-        let _ = fs::remove_file(&staged);
-        let _ = fs::remove_dir(&folder);
-        return None;
-    }
-    Some((folder, staged))
-}
-
-/// Verifies `request` against `SHA256SUMS`, optionally stages a private copy for all-users installs, and launches the installer.
+/// Verifies `request` against `SHA256SUMS`, stages a private copy for all-users installs, and launches the installer.
 pub fn apply(request: &ApplyRequest, env: &mut ApplyEnv<'_>) -> i32 {
     apply_for_arch(request, env, cfg!(target_arch = "aarch64"))
 }
 
-/// Verifies and launches the NSIS installer for the specified CPU architecture (`arm64` vs x64).
 pub fn apply_for_arch(request: &ApplyRequest, env: &mut ApplyEnv<'_>, arm64: bool) -> i32 {
     if check_install_version(&request.version, &env.installed) != InstallCheck::Ok {
         return APPLY_BAD_ARGUMENTS;
@@ -343,11 +131,7 @@ pub fn apply_for_arch(request: &ApplyRequest, env: &mut ApplyEnv<'_>, arm64: boo
             return APPLY_BAD_ARGUMENTS;
         }
         let parent = env.staging_parent.as_deref().unwrap();
-        let staged = match &env.stage_private_copy {
-            Some(hook) => hook(&source_path, parent, &asset),
-            None => default_stage_copy(&source_path, parent, &asset),
-        };
-        let Some((folder, file)) = staged else {
+        let Some((folder, file)) = (env.stage_private_copy)(&source_path, parent, &asset) else {
             return APPLY_FAILED;
         };
         staged_folder = Some(folder);
@@ -418,7 +202,7 @@ mod tests {
             staging_parent: None,
             source_override: Some(installer_file.clone()),
             fetch_sums: Box::new(move |_| Some(x64_only_sums.clone())),
-            stage_private_copy: None,
+            stage_private_copy: Box::new(|_, _, _| None),
             run: Box::new(|_, _| {
                 launched = true;
                 true
@@ -440,7 +224,7 @@ mod tests {
             staging_parent: None,
             source_override: Some(installer_file),
             fetch_sums: Box::new(move |_| Some(arm64_sums.clone())),
-            stage_private_copy: None,
+            stage_private_copy: Box::new(|_, _, _| None),
             run: Box::new(|_, args| {
                 launched_args = args.to_owned();
                 true

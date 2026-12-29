@@ -148,8 +148,8 @@ In priority order, for this app:
 - `tests/support/i18n/include/hikari/i18n/ts.h:2` and `:46` mirror "lupdate 6.11.2" output and numerus
   forms. lupdate 6.12 now preserves the existing line endings in `.ts` files [WN]. Re-check the mirror
   against 6.12's `ts.cpp`.
-- Fixtures that name 6.11.2 as data need no change: `tests/ui/crash_report_tests.cpp:799`,
-  `tests/application/whats_new_tests.cpp:32` and `tests/fixtures/github-releases/releases.json`.
+- Fixtures that name 6.11.2 as data need no change: `tests/ui/crash_report_tests.cpp:799` and
+  `tests/application/whats_new_tests.cpp:32`.
 
 ### 1.3 Documents that state the baseline
 

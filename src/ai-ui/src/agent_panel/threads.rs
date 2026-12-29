@@ -128,7 +128,6 @@ fn state_chip(thread: &ThreadListItem, roles: &Roles, cx: &App) -> Option<AnyEle
 #[derive(Debug, Clone, PartialEq)]
 enum RailRow {
     SectionHeader {
-        id: String,
         label: SharedString,
         count: usize,
         group_id: Option<String>,
@@ -200,28 +199,12 @@ impl ThreadRailView {
         rail
     }
 
-    pub fn scope(&self) -> ThreadScope {
-        self.scope
-    }
-
-    pub fn status_filter(&self) -> ThreadStatusFilter {
-        self.status_filter
-    }
-
-    pub fn kind_filter(&self) -> Option<ThreadKind> {
-        self.kind_filter
-    }
-
     pub fn render_count(&self) -> usize {
         self.render_count.get()
     }
 
     pub fn search_focus_handle(&self, cx: &App) -> FocusHandle {
         self.search.read(cx).focus_handle(cx)
-    }
-
-    pub fn search_query(&self) -> &str {
-        &self.search_query
     }
 
     pub(super) fn set_compact_drawer(&mut self, compact_drawer: bool, cx: &mut Context<Self>) {
@@ -289,16 +272,6 @@ impl ThreadRailView {
                     group_id: Some(id), ..
                 } => Some(id.clone()),
                 _ => None,
-            })
-            .collect()
-    }
-
-    pub fn filtered_threads(&self) -> Vec<ThreadListItem> {
-        self.rows
-            .iter()
-            .filter_map(|row| match row {
-                RailRow::Thread { item, .. } => Some((**item).clone()),
-                RailRow::SectionHeader { .. } => None,
             })
             .collect()
     }
@@ -373,7 +346,6 @@ impl ThreadRailView {
             kind: self.kind_filter,
             pinned,
             archived,
-            ..ThreadFilter::default()
         }
     }
 
@@ -443,7 +415,6 @@ impl ThreadRailView {
                 matching.iter().filter(|t| t.pinned).cloned().collect();
             if !pinned.is_empty() {
                 rows.push(RailRow::SectionHeader {
-                    id: "section:pinned".to_owned(),
                     label: tr_cx(cx, "agent-section-pinned"),
                     count: pinned.len(),
                     group_id: None,
@@ -477,7 +448,6 @@ impl ThreadRailView {
                 continue;
             }
             rows.push(RailRow::SectionHeader {
-                id: format!("group:{}", group.id),
                 label: SharedString::from(group.name.clone()),
                 count: members.len(),
                 group_id: Some(group.id.clone()),
@@ -505,7 +475,6 @@ impl ThreadRailView {
 
         if self.status_filter == ThreadStatusFilter::Archived && !remaining.is_empty() {
             rows.push(RailRow::SectionHeader {
-                id: "section:archived".to_owned(),
                 label: tr_cx(cx, "agent-section-archived"),
                 count: remaining.len(),
                 group_id: None,
@@ -522,20 +491,13 @@ impl ThreadRailView {
             for item in remaining {
                 let day = thread_day(&item, now, &zone);
                 if last_day.as_ref() != Some(&day) {
-                    let (id, label) = match &day {
-                        ThreadDay::Project => {
-                            ("day:project".to_owned(), tr_cx(cx, "agent-this-project"))
-                        }
-                        ThreadDay::Today => ("day:today".to_owned(), tr_cx(cx, "agent-today")),
-                        ThreadDay::Yesterday => {
-                            ("day:yesterday".to_owned(), tr_cx(cx, "agent-yesterday"))
-                        }
-                        ThreadDay::Date(iso) => {
-                            (format!("day:{iso}"), SharedString::from(iso.clone()))
-                        }
+                    let label = match &day {
+                        ThreadDay::Project => tr_cx(cx, "agent-this-project"),
+                        ThreadDay::Today => tr_cx(cx, "agent-today"),
+                        ThreadDay::Yesterday => tr_cx(cx, "agent-yesterday"),
+                        ThreadDay::Date(iso) => SharedString::from(iso.clone()),
                     };
                     rows.push(RailRow::SectionHeader {
-                        id,
                         label,
                         count: 0,
                         group_id: None,
@@ -692,12 +654,12 @@ impl ThreadRailView {
                 }
                 "rename" => {
                     let _ = panel.update(cx, |panel, cx| {
-                        panel.start_rename(&id, &title, window, cx);
+                        panel.open_rename_thread_dialog(&id, &title, window, cx);
                     });
                 }
                 "delete" => {
                     let _ = panel.update(cx, |panel, cx| {
-                        panel.request_delete_thread(&id, &title, window, cx);
+                        panel.open_delete_thread_dialog(&id, &title, window, cx);
                     });
                 }
                 "group:none" => {
@@ -710,7 +672,7 @@ impl ThreadRailView {
                 }
                 "group:create" => {
                     let _ = panel.update(cx, |panel, cx| {
-                        panel.start_create_group_for_thread(&id, window, cx);
+                        panel.open_create_group_dialog(&id, window, cx);
                     });
                 }
                 other => {
@@ -739,7 +701,6 @@ impl ThreadRailView {
                 group_id,
                 collapsed,
                 tucked,
-                ..
             } => {
                 let text = if count > 0 {
                     let mut args = FluentArgs::new();

@@ -1,6 +1,5 @@
 #![forbid(unsafe_code)]
 
-mod driver;
 mod platform;
 
 use std::any::Any;
@@ -16,11 +15,7 @@ use gpui::{
     Window, WindowBounds, WindowHandle, WindowOptions, point, px, size,
 };
 
-pub use driver::{CommandDriver, CommandRun};
-pub use hikari_perf::command::{
-    CommandRequest, CommandResponse, PERF_COMMAND_OUT_ENV, PERF_COMMANDS_ENV,
-};
-pub use platform::{OffscreenFrame, render_scene_rgba};
+pub use platform::OffscreenFrame;
 
 use platform::{CaptureSlot, OffscreenPlatform};
 
@@ -89,10 +84,6 @@ impl HeadlessSession {
             .borrow()
             .clone()
             .ok_or_else(|| gpui::private::anyhow::anyhow!("no offscreen frame was captured"))
-    }
-
-    pub fn draw_count(&self) -> usize {
-        *self.capture.draw_count.borrow()
     }
 }
 
@@ -170,7 +161,6 @@ pub fn viewport(width: u32, height: u32) -> Size<Pixels> {
 mod tests {
     use super::*;
     use gpui::{Context, div, prelude::*, rgb};
-    use serde_json::json;
 
     struct SplitColors {
         swapped: bool,
@@ -193,7 +183,7 @@ mod tests {
     }
 
     #[test]
-    fn offscreen_pixel_readback_captures_gpui_layout_and_command_updates() {
+    fn offscreen_pixel_readback_captures_gpui_layout_and_updates() {
         let result = run_headless(|session| async move {
             let root_slot: Rc<RefCell<Option<Entity<SplitColors>>>> = Rc::new(RefCell::new(None));
             let root_slot_init = Rc::clone(&root_slot);
@@ -210,28 +200,12 @@ mod tests {
             assert_pixel_near(before.pixel(8, 16), [255, 0, 0, 255], 2);
             assert_pixel_near(before.pixel(48, 16), [0, 0, 255, 255], 2);
 
-            let requests = vec![
-                CommandRequest::new("TEST_SWAP_COLORS").with_settle_frames(1),
-                CommandRequest::new("TEST_UNKNOWN"),
-            ];
-            let run = session.update_window(win, |_, window, cx| {
-                let mut driver = CommandDriver::new(|req, _win, cx| match req.id.as_str() {
-                    "TEST_SWAP_COLORS" => {
-                        let swapped = root.update(cx, |view, cx| {
-                            view.swapped = !view.swapped;
-                            cx.notify();
-                            view.swapped
-                        });
-                        Ok(json!({ "swapped": swapped }))
-                    }
-                    other => Err(format!("unknown command: {other}")),
+            session.update(|cx| {
+                root.update(cx, |view, cx| {
+                    view.swapped = true;
+                    cx.notify();
                 });
-                driver.run_script(&requests, Some(window), cx)
-            })?;
-            assert_eq!(run.responses.len(), 2);
-            assert!(run.responses[0].ok);
-            assert_eq!(run.responses[0].result, json!({ "swapped": true }));
-            assert!(!run.responses[1].ok);
+            });
 
             let after = session.capture_frame(win)?;
             assert_pixel_near(after.pixel(8, 16), [0, 0, 255, 255], 2);
@@ -239,31 +213,5 @@ mod tests {
             Ok(())
         });
         result.expect("headless offscreen readback test");
-    }
-
-    #[test]
-    fn windowless_command_driver_runs_without_gpu() {
-        let result = run_headless_no_gpu(|session| async move {
-            let mut count = 0usize;
-            let mut driver = CommandDriver::new(|req, window, _cx| {
-                assert!(window.is_none());
-                if req.id == "APP_PING" {
-                    count += 1;
-                    Ok(json!({ "count": count }))
-                } else {
-                    Err("unsupported".into())
-                }
-            });
-            let requests = vec![
-                CommandRequest::new("APP_PING"),
-                CommandRequest::new("APP_PING"),
-            ];
-            let run = session.update(|cx| driver.run_script(&requests, None, cx));
-            assert!(run.all_ok());
-            assert_eq!(run.responses.len(), 2);
-            assert_eq!(run.responses[1].result, json!({ "count": 2 }));
-            Ok(())
-        });
-        result.expect("windowless driver test");
     }
 }

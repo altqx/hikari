@@ -1,9 +1,5 @@
 quick-pick-quick-open-28fdaa47 = விரைவுத் திறப்பு…
 
-quick-pick-command-palette-48332595 = கட்டளைப் பலகை…
-
-quick-pick-clear-command-history = கட்டளை வரலாற்றை அழி
-
 quick-pick-no-matches = பொருத்தங்கள் இல்லை
 
 quick-pick-back = பின்செல்

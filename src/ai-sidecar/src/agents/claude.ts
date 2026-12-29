@@ -131,10 +131,6 @@ interface Turn {
     cancelled: boolean;
 }
 
-/**
- * A thread on the user's own `claude`, through the Claude Agent SDK: one long-running query, Claude's built-in tools
- * off, and only Hikari's tools allowed.
- */
 /** Claude's own sub-agent tool, named Task before Claude Code 2.1.63; Hikari's sub-agents replace it. */
 export const kNativeSubagentTools = ["Agent", "Task"];
 
@@ -154,15 +150,6 @@ export class ClaudeSession {
     constructor(readonly id: string, private readonly params: SessionNewParams, private readonly deps: ClaudeDeps) {
         this.model = params.model.model;
         this.effort = params.reasoningEffort;
-    }
-
-    /** What Claude last wrote on stderr, which the sidecar also logs. */
-    get stderrTail(): string {
-        return this.stderr;
-    }
-
-    get running(): boolean {
-        return this.turn !== undefined;
     }
 
     options(): Options {

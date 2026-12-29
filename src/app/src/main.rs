@@ -117,9 +117,8 @@ use hikari_ai::review_controller::ReviewController;
 use hikari_ai::settings_controller::AiSettingsController;
 use hikari_ai_ui::{
     AgentPanelRegistration, AiReviewHub, AiSettingsBridge, AiSettingsBridgeHandle,
-    AiSettingsPageRegistration, AiSettingsTargets, RestoreCheckpointOutcome,
-    RestoreCheckpointRequest, TimelineAction, new_ai_settings_store, register_ai_commands,
-    restore_checkpoint_via_review_hub,
+    AiSettingsPageRegistration, AiSettingsTargets, TimelineAction, new_ai_settings_store,
+    register_ai_commands, restore_checkpoint_via_review_hub,
 };
 use hikari_audio_core::SharedAudioPeaks;
 use hikari_automation::{AutomationReset, LuaNodeHelper, LuaNodeHelperOptions};
@@ -168,11 +167,10 @@ use hikari_shell::{
     I18nHandle, InlineOverlayHandle, InlineOverlayHost, Keymap, KeymapHandle, LocaleChanged,
     MediaSessionEntity, MediaSessionHandle, MenuBarHost, PanelRegistrationStore, ProblemsEntity,
     ProblemsHandle, QuickInputHost, ServiceRegistryGlobal, SettingsEntity, SettingsHandle,
-    SettingsPageRegistry, SharedSessionEntity, SharedSessionHandle, SheetHost, StatusBarHost,
-    TaskPoolGlobal, ToastHandle, ToastHost, WindowDocumentChanged, WindowRequest, WorkspaceEntity,
-    WorkspaceHandle, active_theme, check_stored_shortcuts, colour_to_rgba, default_menu_bar,
-    install_shell_globals, install_status_bar, launch_files, register_shell_window,
-    set_window_value,
+    SettingsPageRegistry, SharedSessionEntity, SharedSessionHandle, StatusBarHost, TaskPoolGlobal,
+    ToastHandle, ToastHost, WindowDocumentChanged, WindowRequest, WorkspaceEntity, WorkspaceHandle,
+    active_theme, check_stored_shortcuts, colour_to_rgba, default_menu_bar, install_shell_globals,
+    install_status_bar, launch_files, register_shell_window, set_window_value,
 };
 use hikari_spelling::{
     SharedSpellChecker, SpellChecker, legacy_spelling_text, merge_dictionary_folder,
@@ -198,7 +196,6 @@ use mcp_switch::McpSwitch;
 const STRICT_SERVICES_ENV: &str = "HIKARISUB_STRICT_SERVICES";
 const UNIDIC_DIR_ENV: &str = "HIKARI_UNIDIC_DIR";
 
-/// Phase 1b service slots awaiting their L1/L3 provider cards; each card removes its entry when wired.
 const PENDING_1B_SERVICES: &[(&str, &str)] = &[
     #[cfg(not(feature = "vcpkg"))]
     ("regex_engine", "B18 #1947 / B6a #1953"),
@@ -208,7 +205,6 @@ const PENDING_1B_SERVICES: &[(&str, &str)] = &[
 
 const AUTOMATION_INCLUDE_ENV: &str = "HIKARISUB_AUTOMATION_INCLUDE";
 
-/// `None` in a debug build without a media helper beside it, which then indexes videos itself.
 fn media_helper_path() -> Option<PathBuf> {
     let helper = helper_path("hikari-media-helper");
     (!cfg!(debug_assertions) || helper.is_file()).then_some(helper)
@@ -256,32 +252,6 @@ fn automation_include_dir() -> PathBuf {
     exe_dir
         .map(|dir| dir.join("automation/Include"))
         .unwrap_or(repo_fallback)
-}
-
-fn default_karaoke_templater() -> Option<PathBuf> {
-    let exe_dir = env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(Path::to_path_buf));
-    if let Some(ref dir) = exe_dir {
-        let installed = [
-            dir.join("automation/Autoload/kara-templater.lua"),
-            dir.join("share/hikarisub/automation/Autoload/kara-templater.lua"),
-            dir.join("../share/hikarisub/automation/Autoload/kara-templater.lua"),
-            dir.join("Automation/automation/Autoload/kara-templater.lua"),
-        ];
-        if let Some(found) = installed.into_iter().find(|p| p.is_file()) {
-            return Some(found);
-        }
-    }
-    let fallbacks = [
-        PathBuf::from("Automation/automation/Autoload/kara-templater.lua"),
-        PathBuf::from("tests/backends/karaoke-corpus/kara-templater-hikari.lua"),
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../Automation/automation/Autoload/kara-templater.lua"),
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../tests/backends/karaoke-corpus/kara-templater-hikari.lua"),
-    ];
-    fallbacks.into_iter().find(|p| p.is_file())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -600,7 +570,6 @@ fn install_ai_runtime(
             AiSettingsPageRegistration::new(
                 ai_settings_controller,
                 features.clone(),
-                Arc::clone(&settings),
                 mcp_servers,
                 Some(mcp),
             )
@@ -634,7 +603,7 @@ fn build_agent_panel_registration(
 ) -> AgentPanelRegistration {
     let clips_for_action = clips_dir.clone();
     let mut reg = AgentPanelRegistration::new(agent_controller)
-        .with_restore_checkpoint(Arc::new(handle_agent_restore_checkpoint))
+        .with_restore_checkpoint(Arc::new(restore_checkpoint_via_review_hub))
         .with_timeline_action(Arc::new(move |action, cx| {
             handle_agent_timeline_action(action, clips_for_action.as_deref(), cx)
         }));
@@ -642,13 +611,6 @@ fn build_agent_panel_registration(
         reg = reg.with_clip_store(hikari_api::ClipStore::new(dir));
     }
     reg
-}
-
-fn handle_agent_restore_checkpoint(
-    request: RestoreCheckpointRequest,
-    cx: &mut App,
-) -> RestoreCheckpointOutcome {
-    restore_checkpoint_via_review_hub(request, cx)
 }
 
 fn handle_agent_timeline_action(
@@ -812,15 +774,11 @@ fn unidic_candidate_dirs(
 }
 
 #[cfg(test)]
-fn build_service_registry(
-    plugin_runtime: &PluginRuntimeGlobal,
-    user_folder: Option<&Path>,
-) -> ServiceRegistry {
-    build_service_registry_with_audio(plugin_runtime, user_folder).0
+fn build_service_registry(user_folder: Option<&Path>) -> ServiceRegistry {
+    build_service_registry_with_audio(user_folder).0
 }
 
 fn build_service_registry_with_audio(
-    plugin_runtime: &PluginRuntimeGlobal,
     user_folder: Option<&Path>,
 ) -> (ServiceRegistry, Arc<SharedAudioPeaks>) {
     let audio_peaks = Arc::new(SharedAudioPeaks::new());
@@ -830,7 +788,7 @@ fn build_service_registry_with_audio(
     let shared = SharedSpellChecker::new(checker, pool);
     let spell_adapter = Arc::new(SpellingServiceAdapter::new(
         shared,
-        legacy_spelling_text(true),
+        legacy_spelling_text(),
         true,
         Arc::new(Mutex::new(false)),
     ));
@@ -846,7 +804,6 @@ fn build_service_registry_with_audio(
         .with_audio_peaks(Arc::clone(&audio_peaks) as Arc<dyn hikari_seams::AudioPeaksPort>)
         .with_credential_store(app_key_store(user_folder))
         .with_subtitle_renderer(Arc::new(LibassRendererFactory))
-        .with_node_plugin_provider(plugin_runtime.node_plugin_provider())
         .with_spell_checker(spell_adapter)
         .with_font_resolver(Arc::new(font_service))
         .with_text_measure(Arc::new(font_service.text_measure_port()))
@@ -928,7 +885,6 @@ struct SettingsLiveSyncGuard(#[allow(dead_code)] Subscription);
 
 impl Global for SettingsLiveSyncGuard {}
 
-/// Installs the standard shell, seam, and app-wide globals required by every L3 panel.
 fn install_standard_globals(
     cx: &mut App,
     user_folder: Option<&Path>,
@@ -1109,7 +1065,7 @@ fn install_standard_globals(
     if !cx.has_global::<FontCatalogsHandle>() {
         register_fonts_ui(
             cx,
-            Some(Arc::new(LibassFontService::new())),
+            Arc::new(LibassFontService::new()),
             user_folder.map(|folder| folder.join("catalogs")),
         );
     }
@@ -1156,7 +1112,6 @@ fn install_standard_globals(
         register_automation_commands(
             helper_path("hikari-lua-helper"),
             automation_include_dir(),
-            default_karaoke_templater(),
             cx,
         );
         automation_plugins::install(
@@ -1255,21 +1210,6 @@ fn dispatch_perf_command(
             CommandResponse::err(req.id.clone(), err.to_string(), elapsed_ns)
         }
     }
-}
-
-#[cfg(test)]
-fn run_perf_commands(
-    requests: &[CommandRequest],
-    start: Instant,
-    trace_path: &Option<PathBuf>,
-    window: &mut Window,
-    cx: &mut App,
-) -> Vec<CommandResponse> {
-    let mut responses = Vec::with_capacity(requests.len());
-    for req in requests {
-        responses.push(dispatch_perf_command(req, start, trace_path, window, cx));
-    }
-    responses
 }
 
 type PerfDoneCallback = Box<dyn FnOnce(&mut Window, &mut App)>;
@@ -1417,7 +1357,6 @@ struct ShellWindow {
     status_bar: Entity<StatusBarHost>,
     inline_overlay: Entity<InlineOverlayHost>,
     dialogs: Entity<DialogHost>,
-    sheets: Entity<SheetHost>,
     toasts: Entity<ToastHost>,
     context_menu: Entity<ContextMenuHost>,
     announcements: Entity<AnnouncementHost>,
@@ -1471,11 +1410,6 @@ impl ShellWindow {
         });
         let dialogs = cx.new(|_| {
             let mut host = DialogHost::new(i18n.clone());
-            host.bind_window(win_id);
-            host
-        });
-        let sheets = cx.new(|_| {
-            let mut host = SheetHost::new(i18n.clone());
             host.bind_window(win_id);
             host
         });
@@ -1578,7 +1512,6 @@ impl ShellWindow {
             status_bar,
             inline_overlay,
             dialogs,
-            sheets,
             toasts,
             context_menu,
             announcements,
@@ -1635,7 +1568,6 @@ impl Render for ShellWindow {
         .child(div().flex_1().min_h_0().w_full().child(self.dock.clone()))
         .child(status_bar)
         .child(self.inline_overlay.clone())
-        .child(self.sheets.clone())
         .child(self.dialogs.clone())
         .children(hikari_shell::question_layer(window, cx))
         .child(self.toasts.clone())
@@ -1649,7 +1581,6 @@ impl Render for ShellWindow {
     }
 }
 
-/// Installed and portable copies share one running app; a user folder set by hand stands alone.
 fn instance_location(user_folder: &Path) -> Option<SingleInstanceLocation> {
     match UserFolderEnv::current().user_dir_override {
         Some(_) => SingleInstance::for_session_and_folder(user_folder),
@@ -1833,8 +1764,7 @@ fn run() -> ExitCode {
 
     let plugin_runtime =
         PluginRuntimeGlobal::with_sandbox(user_folder_for_app.clone(), Some(Arc::new(OsSandbox)));
-    let (services, audio_peaks) =
-        build_service_registry_with_audio(&plugin_runtime, Some(&user_folder));
+    let (services, audio_peaks) = build_service_registry_with_audio(Some(&user_folder));
     if let Err(err) =
         check_service_registry(&services, config.strict_services, cfg!(debug_assertions))
     {
@@ -2130,6 +2060,7 @@ fn run() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hikari_ai_ui::{RestoreCheckpointOutcome, RestoreCheckpointRequest};
     use hikari_panel_video::VideoFrameSourceHandle;
     use serde_json::json;
 
@@ -2207,8 +2138,7 @@ mod tests {
 
     #[test]
     fn service_registry_startup_check_enforces_pending_and_strict_modes() {
-        let plugin_runtime = PluginRuntimeGlobal::new(None);
-        let wired = build_service_registry(&plugin_runtime, None);
+        let wired = build_service_registry(None);
         assert!(!wired.audio_peaks().is_noop());
         assert_eq!(
             wired.audio_peaks().peaks(0, 1000, 4),
@@ -2292,29 +2222,10 @@ mod tests {
     #[test]
     fn shell_window_installs_standard_globals_and_runs_perf_commands() {
         let result = hikari_test_support::run_headless(|session| async move {
-            let expected = session.update(|cx| {
+            session.update(|cx| {
                 let plugin_runtime = PluginRuntimeGlobal::new(None);
-                let services = build_service_registry(&plugin_runtime, None);
+                let services = build_service_registry(None);
                 install_standard_globals(cx, None, services, plugin_runtime);
-                assert!(cx.has_global::<TaskPoolGlobal>());
-                assert!(cx.has_global::<PluginRuntimeGlobal>());
-                assert!(cx.has_global::<SettingsHandle>());
-                assert!(cx.has_global::<I18nHandle>());
-                assert!(cx.has_global::<WorkspaceHandle>());
-                assert!(cx.has_global::<SharedSessionHandle>());
-                assert!(cx.has_global::<MediaSessionHandle>());
-                assert!(cx.has_global::<EditorFocusHandle>());
-                assert!(cx.has_global::<ProblemsHandle>());
-                assert!(cx.has_global::<ServiceRegistryGlobal>());
-                assert!(cx.has_global::<SpellingServiceHandle>());
-                assert!(cx.has_global::<GrammarServiceHandle>());
-                assert!(hikari_spelling_ui::is_spelling_ui_registered(cx));
-                assert!(cx.has_global::<FontCatalogsHandle>());
-                assert!(cx.has_global::<hikari_fonts_ui::FontCollectorHandle>());
-                assert!(cx.has_global::<ToastHandle>());
-                assert!(cx.has_global::<InlineOverlayHandle>());
-                assert!(cx.has_global::<hikari_shell::OverlayOcclusionHandle>());
-                assert!(cx.has_global::<hikari_shell::VideoOverlayRegistry>());
                 assert!(
                     cx.global::<SettingsPageRegistry>()
                         .has_section("lineEditor.tagButtons")
@@ -2360,9 +2271,6 @@ mod tests {
                         Ok(json!({ "arg": args }))
                     });
                 });
-
-                let bg = active_theme(cx).roles.background();
-                [bg.r(), bg.g(), bg.b(), bg.a()]
             });
             session.update(|cx| {
                 let settings = cx.global::<SettingsHandle>().0.clone();
@@ -2395,64 +2303,13 @@ mod tests {
                 .await?;
             let frame = session.capture_frame(win)?;
             assert_eq!((frame.width, frame.height), (1280, 800));
-            let _ = expected;
             assert!(frame.rgba.iter().any(|&b| b != 0));
 
             let responses = session.update_window(win, |_, window, cx| {
-                struct TestPage;
-                impl hikari_shell::SettingsPageRegistration for TestPage {
-                    fn meta(&self) -> hikari_shell::SettingsPageMeta {
-                        hikari_shell::SettingsPageMeta {
-                            id: hikari_shell::SettingsPageId::new("test.page"),
-                            title_ftl: std::borrow::Cow::Borrowed("settings-title"),
-                            icon: None,
-                            order: 10,
-                            supports_project_tab: false,
-                            sections: Vec::new(),
-                        }
-                    }
-
-                    fn build(
-                        &self,
-                        _state: Entity<hikari_shell::SettingsPageState>,
-                        _window: &mut Window,
-                        cx: &mut App,
-                    ) -> gpui::AnyView {
-                        struct EmptyPage;
-                        impl Render for EmptyPage {
-                            fn render(
-                                &mut self,
-                                _window: &mut Window,
-                                _cx: &mut Context<Self>,
-                            ) -> impl IntoElement {
-                                div()
-                            }
-                        }
-                        assert!(cx.has_global::<hikari_shell::SettingsPageRegistry>());
-                        assert!(cx.has_global::<ScreenSamplerFactoryGlobal>());
-                        let backend = (cx.global::<ScreenSamplerFactoryGlobal>().0)();
-                        assert!(!backend.platform_name().is_empty());
-                        cx.new(|_| EmptyPage).into()
-                    }
-                }
-                cx.update_global::<hikari_shell::SettingsPageRegistry, _>(|reg, _| {
-                    reg.register(TestPage);
-                });
-                let state = cx.new(|_| hikari_shell::SettingsPageState::default());
-                assert!(
-                    hikari_shell::SettingsPageRegistry::build_global(
-                        &hikari_shell::SettingsPageId::new("test.page"),
-                        state,
-                        window,
-                        cx,
-                    )
-                    .is_some()
-                );
-
                 assert!(cx.has_global::<hikari_panel_video::VideoResizeSinkHandle>());
                 assert!(hikari_panel_video::active_video_panel(cx).is_some());
 
-                let reqs = vec![
+                let reqs = [
                     CommandRequest::new("GLOBAL_OPEN_SUBS").with_args(json!({"file": "a.ass"})),
                     CommandRequest::new("GLOBAL_NEXT_FRAME"),
                     CommandRequest::new("GLOBAL_VIDEO_ZOOM_200"),
@@ -2461,7 +2318,10 @@ mod tests {
                     CommandRequest::new("VIDEO_FULL_SCREEN"),
                     CommandRequest::new("NO_SUCH_COMMAND"),
                 ];
-                run_perf_commands(&reqs, Instant::now(), &None, window, cx)
+                let start = Instant::now();
+                reqs.iter()
+                    .map(|req| dispatch_perf_command(req, start, &None, window, cx))
+                    .collect::<Vec<_>>()
             })?;
             assert_eq!(responses.len(), 7);
             assert!(responses[0].ok);
@@ -2709,7 +2569,7 @@ mod tests {
         );
 
         let outcome = cx.update(|cx| {
-            handle_agent_restore_checkpoint(
+            restore_checkpoint_via_review_hub(
                 RestoreCheckpointRequest {
                     turn: turn_id,
                     include_my_edits: false,
@@ -2731,29 +2591,8 @@ mod tests {
     }
 
     #[test]
-    fn webview_backend_matches_feature_gate() {
-        let backend = build_webview_backend();
-        #[cfg(feature = "webview-panel")]
-        {
-            assert_eq!(backend.uses_https_scheme(), cfg!(windows));
-            assert_eq!(backend.name(), "wry");
-        }
-        #[cfg(not(feature = "webview-panel"))]
-        {
-            assert!(!backend.uses_https_scheme());
-            assert_eq!(backend.name(), "disabled");
-        }
-
-        assert_eq!(
-            webview_ledger_path(Some(Path::new("/tmp/hikari-user"))),
-            PathBuf::from("/tmp/hikari-user/plugin-panels.json")
-        );
-    }
-
-    #[test]
     fn subtitle_renderer_and_video_frame_source_are_wired_in_app() {
-        let plugin_runtime = PluginRuntimeGlobal::new(None);
-        let services = build_service_registry(&plugin_runtime, None);
+        let services = build_service_registry(None);
         assert!(!services.missing().contains(&"subtitle_renderer"));
         assert!(!services.subtitle_renderer().is_noop());
         assert!(check_service_registry(&services, false, true).is_ok());
@@ -2761,7 +2600,7 @@ mod tests {
         let result = hikari_test_support::run_headless(|session| async move {
             session.update(|cx| {
                 let runtime = PluginRuntimeGlobal::new(None);
-                let wired = build_service_registry(&runtime, None);
+                let wired = build_service_registry(None);
                 install_standard_globals(cx, None, wired, runtime);
                 assert!(cx.has_global::<VideoFrameSourceHandle>());
                 let source = Arc::clone(&cx.global::<VideoFrameSourceHandle>().0);

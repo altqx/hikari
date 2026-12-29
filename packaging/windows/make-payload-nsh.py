@@ -6,10 +6,9 @@ builds, comes from the payload.nsh this script writes:
 
   HS_VERSION, HS_CODEBASE, HS_ARCH  the SemVer release version, "legacy" or "qt", and "x64" or "arm64"
   HS_VI_VERSION                  MAJOR.MINOR.PATCH.0 for the version resource
-  HS_PAYLOAD                     the staged payload folder
   HS_PAYLOAD_KB                  the payload size in KiB (EstimatedSize)
   HS_MANIFEST                    the install-manifest.txt written beside it
-  HS_ICON_IDS, HS_ICON_ID_<ext>  the file-type icon resource ids in HikariSub.exe
+  HS_ICON_ID_<ext>               the file-type icon resource ids in HikariSub.exe
   HS_INSTALLER_ICON              optional installer icon
   HS_PAYLOAD_FILES               a macro of SetOutPath/File lines, one per file
   HsIsPayloadPath / un.          functions: is $R0 a path of this payload?
@@ -142,11 +141,8 @@ def main() -> int:
         f"!define HS_CODEBASE {nsis_quote(args.codebase)}",
         f"!define HS_ARCH {nsis_quote(args.arch)}",
         f"!define HS_VI_VERSION \"{major}.{minor}.{patch}.0\"",
-        f"!define HS_PAYLOAD {nsis_quote(payload.as_posix())}",
         f"!define HS_PAYLOAD_KB {(total + 1023) // 1024}",
-        f"!define HS_PAYLOAD_FILE_COUNT {len(files)}",
         f"!define HS_MANIFEST {nsis_quote(manifest.as_posix())}",
-        "!define HS_ICON_IDS \"" + ",".join(f".{e}={i}" for e, i in FILE_TYPES) + "\"",
     ]
     lines += [f"!define HS_ICON_ID_{e} {i}" for e, i in FILE_TYPES]
     if args.icon:

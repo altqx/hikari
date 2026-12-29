@@ -125,7 +125,6 @@ fn selected_count(shell: WindowId, cx: &App) -> usize {
     session_in(shell, cx).map_or(0, |session| session.read(cx).selection().selected.len())
 }
 
-/// qt-final's Quick Open and command palette: one list whose typed prefix chooses what it searches.
 pub(crate) struct QuickOpen {
     shell: WindowId,
     pick: Entity<QuickPick>,
@@ -264,7 +263,6 @@ impl QuickOpen {
         self.fill(mode, query, entered, window, cx);
     }
 
-    /// Lists `mode` again when it is the one shown.
     fn rebuild(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
         if self.built == Some(mode) && self.pick.read(cx).is_open() {
             let text = self.pick.read(cx).text().to_owned();
@@ -518,7 +516,7 @@ fn apply_style(shell: WindowId, style: &str, cx: &mut App) {
                 return;
             }
             if session.selection().selected.len() > 1 {
-                session.commit_draft_to_selected(b"Editing multiple lines", false, None, None);
+                session.commit_draft_to_selected(b"Editing multiple lines", None, None);
             } else {
                 session.commit_draft();
             }

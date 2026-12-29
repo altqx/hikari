@@ -425,7 +425,6 @@ impl GettingStartedView {
         }
     }
 
-    /// Qt's `loadOutputDevices`: the devices listed off the UI thread, "Looking for devices…" until then.
     fn load_output_devices(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.devices_stale.swap(false, Ordering::Relaxed) && !self.devices_looking {
             return;
@@ -757,7 +756,6 @@ impl GettingStartedView {
         }
     }
 
-    /// Takes a number that is still being typed, as leaving the field would.
     fn take_typed_number(&mut self, cx: &mut Context<Self>) {
         let typed = self
             .autosave_files
@@ -808,8 +806,7 @@ impl GettingStartedView {
 const AUTOSAVE_FILES: &str = "autosave.maxFiles";
 const FEWEST_AUTOSAVE_FILES: i64 = 2;
 const MOST_AUTOSAVE_FILES: i64 = 1_000_000;
-/// Space around a page's controls, so its scroll area doesn't cut their focus frames.
-const FOCUS_ROOM: f32 = 3.0;
+const FOCUS_FRAME_ROOM: f32 = 3.0;
 const SCROLL_BAR_ROOM: f32 = 12.0;
 const AUDIO_OUTPUT_CHOICES: &str = "AUDIO_OUTPUT_CHOICES";
 const AUDIO_OUTPUTS_CHANGED: &str = "AUDIO_OUTPUTS_CHANGED";
@@ -1010,14 +1007,12 @@ impl GettingStartedView {
         setting: &'static str,
         label: String,
         checked: bool,
-        enabled: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         self.render_toggle(
             id,
             label,
             checked,
-            enabled,
             move |this, cx| {
                 let next = this.flag(setting) != Some(true);
                 this.put(setting, SettingValue::Bool(next), cx);
@@ -1031,7 +1026,6 @@ impl GettingStartedView {
         id: &'static str,
         label: String,
         checked: bool,
-        enabled: bool,
         toggle: impl Fn(&mut Self, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1043,7 +1037,6 @@ impl GettingStartedView {
             .child(
                 CheckBox::new(id, label)
                     .checked(checked)
-                    .disabled(!enabled)
                     .on_toggle(move |_, _, cx| {
                         let _ = view.update(cx, |this, cx| toggle(this, cx));
                     }),
@@ -1095,7 +1088,6 @@ struct OptionCard {
     chosen: bool,
 }
 
-/// How a [`GettingStartedView::card`] looks and is announced.
 struct Card {
     id: ElementId,
     name: String,
@@ -1680,14 +1672,12 @@ impl GettingStartedView {
                     "appearance.followSystem",
                     tr("getting-started-follow-system-theme", cx),
                     follow,
-                    true,
                     cx,
                 ))
                 .child(self.render_toggle(
                     "high-contrast",
                     tr("getting-started-high-contrast", cx),
                     high_contrast,
-                    true,
                     Self::toggle_high_contrast,
                     cx,
                 ))
@@ -1915,7 +1905,6 @@ impl GettingStartedView {
                             "editor.spellchecker",
                             tr("getting-started-check-spelling", cx),
                             spelling,
-                            true,
                             cx,
                         ))
                         .child(self.render_choice(
@@ -2057,14 +2046,7 @@ impl GettingStartedView {
                 .flex()
                 .flex_col()
                 .gap(px(2.0))
-                .child(this.render_check(
-                    id,
-                    setting,
-                    label,
-                    this.flag(setting) == Some(true),
-                    true,
-                    cx,
-                ))
+                .child(this.render_check(id, setting, label, this.flag(setting) == Some(true), cx))
                 .child(muted_text(hint, 12.0, cx).map(|d| margin_start(d, 28.0, cx)))
         };
         vec![
@@ -2711,7 +2693,7 @@ impl Render for GettingStartedView {
             .flex_col()
             .flex_1()
             .min_h_0()
-            .p(px(FOCUS_ROOM))
+            .p(px(FOCUS_FRAME_ROOM))
             .gap(px(14.0))
             .overflow_y_scroll()
             .track_scroll(scroll)
@@ -2766,7 +2748,7 @@ impl Render for GettingStartedView {
                             .flex_col()
                             .flex_1()
                             .min_h_0()
-                            .m(px(-FOCUS_ROOM))
+                            .m(px(-FOCUS_FRAME_ROOM))
                             .child(page)
                             .child(
                                 div()

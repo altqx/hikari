@@ -77,8 +77,6 @@ main-window-recently-opened-videos = Recently opened videos
 
 main-window-recently-opened-keyframes = Recently opened keyframes
 
-main-window-open-dummy-video-9e79762c = Open dummy video
-
 main-window-set-audio-position-to-video = Set audio position to video time
 
 main-window-unload-video = Unload video
@@ -142,8 +140,6 @@ main-window-find-previous = Find previous
 main-window-style-manager = Style &manager
 
 main-window-carries-each-selected-line-s = Extrapolates each selected line’s timed { $arg1 } across its full duration at the same speed
-
-main-window-extrapolate-to-the-line = Extrapolate { $arg1 } to the line
 
 main-window-remove-from-the-layout = Remove from the layout
 
@@ -345,10 +341,6 @@ main-window-applies-after-effects-motion-data = Applies After Effects motion dat
 main-window-apply-motion-data = Apply motion data…
 
 main-window-applies-power-pin-tracking-data = Applies Power-Pin tracking data to selected lines (one line per frame)
-
-main-window-find-fade-1aa64c93 = Find fade
-
-main-window-track-colour-e0d91193 = Track colour
 
 main-window-reload-video = Reload video
 
@@ -580,10 +572,6 @@ main-window-hikarisub-was-not-installed-because = HikariSub { $arg1 } wasn’t i
 
 main-window-the-package-manager-could-not = Package manager couldn’t install HikariSub { $arg1 } (error { $arg2 }). Package file: { $arg3 }.
 
-main-window-installer = installer
-
-main-window-portable = portable
-
 main-window-update-downloaded = Update downloaded: { $arg1 }
 
 main-window-hikarisub-is-ready-to-install = HikariSub { $arg1 } is ready to install
@@ -627,8 +615,6 @@ main-window-don-t-ask-again = Don’t ask again
 main-window-details = Details
 
 main-window-copy-details = Copy details
-
-main-window-notices = Notices
 
 main-window-dismiss = Dismiss
 
@@ -813,8 +799,6 @@ main-window-hotkeys-toml = hotkeys.toml: { $arg1 }
 main-window-fix-minor-errors-was-removed = Fix minor errors was removed. Your rules stay in { $arg1 }, unused.
 
 main-window-times-the-active-line-to = Times the active line to consecutive frames where a picked point keeps its colour
-
-main-window-align-to-video-d03083a1 = Align to video
 
 main-window-project = Project
 

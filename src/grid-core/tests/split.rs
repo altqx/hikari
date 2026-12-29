@@ -121,7 +121,6 @@ fn frames_and_midpoint_times() {
     assert_eq!(tb.end_time_for(2), 105);
     assert_eq!(tb.start_time_for(0), 0);
     assert_eq!(tb.ms_at(52), 2080);
-    assert_eq!(tb.clamp_frame(70), 49);
 }
 
 #[test]

@@ -50,12 +50,6 @@ hotkeys-quick-fix = Szybka poprawka
 
 hotkeys-repeat-last-ai-action = Powtórz ostatnią akcję AI
 
-hotkeys-this-shortcut-already-exists-for = Ten skrót jest już przypisany do „{ $arg1 }”.
-
-hotkeys-this-shortcut-already-exists-in-ac18e018 = Ten skrót jest już przypisany do „{ $arg1 }” w innych oknach.
-
-hotkeys-this-shortcut-already-exists-in-4ef15eff = Ten skrót jest już przypisany do „{ $arg1 }” w innym oknie.
-
 hotkeys-exit = Zakończ
 
 hotkeys-the-shortcut-of-view-all = Usunięto skrót { $arg1 } polecenia „Widok wszystko”. Układy widoku zostały wycofane; użyj przełącznika układów.
@@ -1102,8 +1096,6 @@ hotkeys-group-visual-tools = Narzędzia wizualne
 hotkeys-group-vector-clip-tools = Narzędzia wycinka wektorowego
 
 hotkeys-group-navigation = Nawigacja
-
-hotkeys-group-macros-and-plugins = Makra i wtyczki
 
 hotkeys-increase-text-size = Powiększ tekst
 

@@ -195,7 +195,6 @@ fn install_hosted<V: DialogContent>(
     }
 }
 
-/// Opens a dialog on the shared `DialogHost` over the main window, or raises it if open.
 pub(crate) fn open_hosted<V: DialogContent>(
     id: &'static str,
     cx: &mut App,
@@ -247,7 +246,6 @@ pub(crate) struct DialogSpec {
     pub activate: bool,
 }
 
-/// Opens a top-level dialog window centred over the main window, or raises the one already open.
 pub(crate) fn open_dialog<V: Render + 'static>(
     spec: DialogSpec,
     cx: &mut App,
@@ -399,7 +397,6 @@ pub(crate) fn primary_button(
         .on_click(on_click)
 }
 
-/// The dialog's default button; `focus` gets Tab focus when the dialog opens, so its ring shows and Enter clicks it.
 pub(crate) fn default_button(
     id: &'static str,
     label: SharedString,
@@ -471,7 +468,6 @@ pub(crate) fn check_box(
         .on_toggle(move |_, window, cx| on_toggle(window, cx))
 }
 
-/// Footer buttons in Qt's `DialogButtonBox` order for their roles.
 pub(crate) fn footer(buttons: Vec<(FooterRole, AnyElement)>) -> Vec<AnyElement> {
     let roles: Vec<FooterRole> = buttons.iter().map(|(role, _)| *role).collect();
     let mut slots: Vec<Option<AnyElement>> = buttons.into_iter().map(|(_, b)| Some(b)).collect();
@@ -489,14 +485,12 @@ pub(crate) fn section_label(text: SharedString, cx: &App) -> Div {
         .child(text)
 }
 
-/// A row that starts at the side the program language reads from.
 pub(crate) fn row(cx: &App) -> Div {
     div().flex().flex_row_for(program_direction(cx))
 }
 
 type Toggle = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// The header of qt-final's `FormSection`: Space, Enter and a click fold the section.
 #[derive(IntoElement)]
 pub(crate) struct SectionToggle {
     id: &'static str,
@@ -597,7 +591,6 @@ pub(crate) struct DialogChrome {
     pub buttons: Vec<AnyElement>,
 }
 
-/// Lays out a Qt `DialogWindow`: a 24 px padded body column (spacing 12) and a footer row.
 pub(crate) fn dialog_chrome(
     chrome: DialogChrome,
     focus: &FocusHandle,
@@ -665,12 +658,10 @@ pub(crate) fn dialog_chrome(
     controls::control_scope(div().size_full()).child(root)
 }
 
-/// A hosted dialog's body in the program font.
 pub(crate) fn body_text(content: Div) -> impl IntoElement {
     LabelLines(content)
 }
 
-/// The program font with every text, larger headings too, at its own font height as Qt lays it out.
 #[derive(IntoElement)]
 struct LabelLines(Div);
 
@@ -694,10 +685,6 @@ pub(crate) fn grow_window(height: f32, window: &mut Window, cx: &App) {
     if window.bounds().size.height < height {
         hikari_dock::resize_on_screen(window, size(width, height), cx);
     }
-}
-
-pub(crate) fn close_window(window: &mut Window) {
-    window.remove_window();
 }
 
 pub(crate) fn scroll_list(

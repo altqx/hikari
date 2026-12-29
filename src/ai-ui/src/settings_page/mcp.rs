@@ -56,7 +56,6 @@ impl Setup {
     }
 }
 
-/// What the page shows about HikariSub's own MCP server besides its settings.
 #[derive(Default)]
 pub(super) struct OwnMcp {
     offering: bool,
@@ -78,7 +77,6 @@ impl AiSettingsPageView {
         }
     }
 
-    /// Turns the server on once the component it waited for is there.
     pub(super) fn sync_own_mcp(&mut self, cx: &mut Context<Self>) {
         if !self.ai_on() {
             self.end_mcp_offer();

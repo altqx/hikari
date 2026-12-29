@@ -4,7 +4,6 @@ pub mod colour;
 pub mod commands;
 pub mod dialog_memory;
 mod filter_settings;
-pub mod hotkeys_ui;
 mod hss_templates;
 mod karaoke_report;
 mod macro_keys;
@@ -41,10 +40,6 @@ pub use dialog_memory::{
     filled_by_name, is_question, last_dialog_answer, named_dialog_values, safe_prefill,
 };
 pub use filter_settings::filter_settings_view;
-pub use hotkeys_ui::{
-    AutomationHotkeysController, HotkeyConflictInfo, MacroSettingsRow, MissingMacroHotkey,
-    SavedMacroHotkeyRecord,
-};
 pub use macro_keys::imported_macro_problems;
 pub use manager_view::{AutomationPanelRegistration, AutomationPanelView};
 pub use packages::{
@@ -52,10 +47,8 @@ pub use packages::{
     dependency_control_scripts,
 };
 pub use panel::{
-    AUTOMATION_PANEL_MIN_WIDTH, AutomationMenuChecker, AutomationPanelController,
-    MacroCheckOutcome, MacroCheckResult, MacroMenuNode, MacroRow, NarrowRowLayout,
-    PANEL_AUTOMATION, ScriptRow, ScriptRowState, automation_panel_meta, build_macro_menu_tree,
-    describe_macro_menu,
+    AutomationPanelController, MacroMenuNode, MacroRow, PANEL_AUTOMATION, ScriptRow,
+    ScriptRowState, build_macro_menu_tree,
 };
 pub use progress::{
     AutomationProgressController, DEFAULT_CARD_DELAY_MS, MAX_TASK_CHARS, MacroFinishKind,
@@ -73,12 +66,10 @@ pub use runtime::{
     NotStarted, ScriptAnswer, ScriptFailure, ScriptNotStarted, ScriptQuestion, edit_script,
 };
 pub use script_dialog::{
-    AegisubButtonReturn, AegisubDialogAnswer, ControlRowSpec, ControlState, DialogReply,
-    DialogShownOptions, GRID_MAX_CELLS, MnemonicTarget, ParsedMnemonicLabel,
-    ScriptDialogController, ScriptDialogHandle, ScriptDialogView, ScriptDialogViewEvent,
-    aegisub_dialog_answer, apply_button_id_map, format_float_shortest, is_button_id,
-    is_colour_kind, is_growing_kind, is_numeric_kind, open_script_dialog, parse_mnemonic_label,
-    validate_button_ids,
+    ControlRowSpec, ControlState, DialogReply, DialogShownOptions, GRID_MAX_CELLS, MnemonicTarget,
+    ParsedMnemonicLabel, ScriptDialogController, ScriptDialogHandle, ScriptDialogView,
+    ScriptDialogViewEvent, format_float_shortest, is_colour_kind, is_growing_kind, is_numeric_kind,
+    open_script_dialog, parse_mnemonic_label,
 };
 pub use template_badge::install_video_template_cover;
 pub use template_editor::{

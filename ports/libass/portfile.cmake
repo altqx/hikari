@@ -1,8 +1,3 @@
-# Owned libass port: the altqx/libass fork (upstream libass plus the perf
-# batch, the frame atlas, the event-index API and the font diagnostics the
-# collector uses), pinned at a master commit. The fork carries what used to be
-# this overlay's patches (the arm64 Windows assembly and the font diagnostics),
-# so there are none here. Optional dependencies stay explicit.
 vcpkg_from_git(
     OUT_SOURCE_PATH SOURCE_PATH
     URL https://github.com/altqx/libass.git

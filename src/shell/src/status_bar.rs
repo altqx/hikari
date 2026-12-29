@@ -6,12 +6,11 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use gpui::{
-    App, Bounds, Context, Div, ElementId, Entity, EventEmitter, FontFeatures, FontWeight, Global,
-    MouseButton, MouseDownEvent, Pixels, Render, SharedString, Subscription, Task, Window,
-    accesskit, canvas, div, prelude::*, px,
+    App, Bounds, Context, Div, ElementId, Entity, FontFeatures, FontWeight, Global, MouseButton,
+    MouseDownEvent, Pixels, Render, SharedString, Subscription, Task, Window, accesskit, canvas,
+    div, prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
-use hikari_document::{LoadHandle, LoadPhase, LoadProgress};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_settings::{SettingValue, WindowId as SettingsWindowId, ids};
 use hikari_theme::{
@@ -47,85 +46,10 @@ pub struct StatusSegment {
     pub warning: bool,
 }
 
-pub type CancelCallback = Arc<dyn Fn() + Send + Sync>;
-
-/// Active progress item displayed in the status bar's progress/cancel slot.
-pub struct ProgressSlot {
-    pub id: u64,
-    pub label: SharedString,
-    pub fraction: Option<f32>,
-    pub cancellable: bool,
-    pub cancelled: bool,
-    on_cancel: Option<CancelCallback>,
-    load_handle: Option<LoadHandle>,
-}
-
-impl ProgressSlot {
-    pub fn new(
-        id: u64,
-        label: impl Into<SharedString>,
-        fraction: Option<f32>,
-        on_cancel: Option<CancelCallback>,
-    ) -> Self {
-        Self {
-            id,
-            label: label.into(),
-            fraction: fraction.map(|f| f.clamp(0.0, 1.0)),
-            cancellable: on_cancel.is_some(),
-            cancelled: false,
-            on_cancel,
-            load_handle: None,
-        }
-    }
-
-    /// Creates a progress/cancel slot directly wired to a `hikari-document` [`LoadHandle`].
-    pub fn from_load_handle(id: u64, label: impl Into<SharedString>, handle: LoadHandle) -> Self {
-        let cancel_handle = handle.clone();
-        let progress = handle.progress();
-        Self {
-            id,
-            label: label.into(),
-            fraction: progress_fraction(progress),
-            cancellable: true,
-            cancelled: handle.is_cancelled(),
-            on_cancel: Some(Arc::new(move || cancel_handle.cancel())),
-            load_handle: Some(handle),
-        }
-    }
-
-    pub fn cancel(&mut self) -> bool {
-        if !self.cancellable || self.cancelled {
-            return false;
-        }
-        self.cancelled = true;
-        if let Some(cb) = &self.on_cancel {
-            cb();
-        }
-        true
-    }
-
-    /// Polls the attached [`LoadHandle`] and returns true if the fraction or terminal phase changed.
-    pub fn sync_load_handle(&mut self) -> Option<LoadPhase> {
-        let handle = self.load_handle.as_ref()?;
-        let prog = handle.progress();
-        self.fraction = progress_fraction(prog);
-        self.cancelled = handle.is_cancelled();
-        Some(prog.phase)
-    }
-}
-
 pub(crate) fn tabular_figures() -> FontFeatures {
     static TNUM: OnceLock<FontFeatures> = OnceLock::new();
     TNUM.get_or_init(|| FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)])))
         .clone()
-}
-
-fn progress_fraction(progress: LoadProgress) -> Option<f32> {
-    if progress.total_bytes == 0 && !matches!(progress.phase, LoadPhase::Done) {
-        None
-    } else {
-        Some(progress.fraction().clamp(0.0, 1.0))
-    }
 }
 
 /// Formats localized selection count using `status-bar.ftl` message IDs.
@@ -147,12 +71,6 @@ pub fn format_selection_status(i18n: &I18n, selected: usize, hidden: usize) -> S
         out.push_str(&i18n.format("status-bar-hidden", &args));
     }
     out
-}
-
-pub fn format_plugins_busy(i18n: &I18n, count: usize) -> String {
-    let mut args = FluentArgs::new();
-    args.set("count", FluentValue::from(count as i64));
-    i18n.format("status-bar-plugin-s-working", &args)
 }
 
 pub const STATUS_BAR_FIELD_COUNT: usize = 9;
@@ -260,15 +178,6 @@ fn format_duration_ms(ms: i64) -> String {
     format!("{hours:02}:{minutes:02}:{seconds:02}.{millis:03}")
 }
 
-fn format_ass_time_ms(ms: i64) -> String {
-    let cs = ms.max(0) / 10;
-    let hours = cs / 360_000;
-    let minutes = (cs / 6_000) % 60;
-    let seconds = (cs / 100) % 60;
-    let centis = cs % 100;
-    format!("{hours}:{minutes:02}:{seconds:02}.{centis:02}")
-}
-
 fn format_legacy_float(value: f32) -> String {
     let s = format!("{value:.3}");
     let trimmed = s.trim_end_matches('0').trim_end_matches('.');
@@ -290,7 +199,7 @@ fn path_file_name(path: &str) -> String {
         .unwrap_or(normalized)
 }
 
-/// Pure status-bar field formatting, mismatch tracking, tooltips, and elapsed progress formatting.
+/// Pure status-bar field formatting, mismatch tracking, and tooltips.
 pub struct StatusBarController;
 
 impl StatusBarController {
@@ -367,84 +276,6 @@ impl StatusBarController {
             i18n.get("status-bar-video-file-name").into_owned();
         tips
     }
-}
-
-pub type ProgressClock = Arc<dyn Fn() -> i64 + Send + Sync>;
-
-/// Formats timed progress messages in the first status-bar field (`status-bar-time-elapsed`).
-pub struct StatusBarProgress {
-    clock: ProgressClock,
-    start_ms: i64,
-    title: String,
-    status_text: String,
-    changes: usize,
-}
-
-impl Default for StatusBarProgress {
-    fn default() -> Self {
-        Self::new(Arc::new(|| 0))
-    }
-}
-
-impl StatusBarProgress {
-    pub fn new(clock: ProgressClock) -> Self {
-        Self {
-            clock,
-            start_ms: 0,
-            title: String::new(),
-            status_text: String::new(),
-            changes: 0,
-        }
-    }
-
-    pub fn status_text(&self) -> &str {
-        &self.status_text
-    }
-
-    pub fn change_count(&self) -> usize {
-        self.changes
-    }
-
-    pub fn set_status_text(&mut self, text: impl Into<String>) {
-        let next = text.into();
-        if self.status_text != next {
-            self.status_text = next;
-            self.changes += 1;
-        }
-    }
-
-    pub fn start(&mut self, title: &str, i18n: &I18n) {
-        self.start_ms = (self.clock)();
-        if title.is_empty() {
-            return;
-        }
-        self.title = title.to_owned();
-        let elapsed = ((self.clock)() - self.start_ms).max(0);
-        let text = format_elapsed_progress(&self.title, 0, elapsed, i18n);
-        self.set_status_text(text);
-    }
-
-    pub fn set_progress(&mut self, percent: i32, i18n: &I18n) {
-        let elapsed = ((self.clock)() - self.start_ms).max(0);
-        let text = format_elapsed_progress(&self.title, percent, elapsed, i18n);
-        self.set_status_text(text);
-    }
-
-    pub fn end(&mut self) {
-        self.set_status_text(String::new());
-    }
-}
-
-fn format_elapsed_progress(title: &str, percent: i32, elapsed_ms: i64, i18n: &I18n) -> String {
-    let mut args = FluentArgs::new();
-    args.set("arg1", FluentValue::from(format_ass_time_ms(elapsed_ms)));
-    let elapsed_str = i18n.format("status-bar-time-elapsed", &args);
-    format!("{title} {percent}%. {elapsed_str}")
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum StatusBarEvent {
-    ProgressCancelled(u64),
 }
 
 /// Toggles `item_id` in `statusBar.hiddenItems` and returns `true` when `item_id` is now hidden.
@@ -644,7 +475,7 @@ pub fn show_status_message_in(
     true
 }
 
-/// Bottom status bar host with left/right segments and a cancellable progress slot.
+/// Bottom status bar host with left/right segments.
 pub struct StatusBarHost {
     i18n: Entity<I18nEntity>,
     segments: Vec<StatusSegment>,
@@ -655,10 +486,7 @@ pub struct StatusBarHost {
     status_timecodes_file: String,
     has_status_inputs: bool,
     resolution_mismatch: bool,
-    progress: Option<ProgressSlot>,
-    next_progress_id: u64,
     cached_i18n_gen: u64,
-    cached_stop_label: SharedString,
     review_waiting: usize,
     actions: Vec<StatusAction>,
     plugin_items: Vec<PluginStatusItem>,
@@ -670,8 +498,6 @@ pub struct StatusBarHost {
     status_text_clear: Option<Task<()>>,
     _i18n_sub: Option<Subscription>,
 }
-
-impl EventEmitter<StatusBarEvent> for StatusBarHost {}
 
 impl StatusBarHost {
     pub fn new(i18n: Entity<I18nEntity>) -> Self {
@@ -685,10 +511,7 @@ impl StatusBarHost {
             status_timecodes_file: String::new(),
             has_status_inputs: false,
             resolution_mismatch: false,
-            progress: None,
-            next_progress_id: 1,
             cached_i18n_gen: 0,
-            cached_stop_label: SharedString::default(),
             review_waiting: 0,
             actions: Vec::new(),
             plugin_items: Vec::new(),
@@ -893,10 +716,6 @@ impl StatusBarHost {
         .children(self.working.iter().enumerate().map(row))
     }
 
-    pub fn plugin_items(&self) -> &[PluginStatusItem] {
-        &self.plugin_items
-    }
-
     fn open_plugin_items_menu(
         &mut self,
         position: gpui::Point<gpui::Pixels>,
@@ -918,14 +737,6 @@ impl StatusBarHost {
             })
             .collect();
         show_context_menu(window, cx, ContextMenuSpec::new(position, rows));
-    }
-
-    pub fn hidden_items(&self) -> &BTreeSet<String> {
-        &self.hidden_items
-    }
-
-    pub fn is_segment_hidden(&self, id: &str) -> bool {
-        self.hidden_items.contains(id)
     }
 
     /// Replaces the set of hidden status bar segment IDs (`statusBar.hiddenItems`) and repaints if changed.
@@ -960,15 +771,9 @@ impl StatusBarHost {
         if self.cached_i18n_gen == i18n_gen {
             return;
         }
-        let (stop_label, selection_text) = {
-            let entity = self.i18n.read(cx);
-            let stop = SharedString::from(entity.get("status-bar-stop").into_owned());
-            let selection = self.selection_counts.map(|(selected, hidden)| {
-                format_selection_status(entity.runtime(), selected, hidden)
-            });
-            (stop, selection)
-        };
-        self.cached_stop_label = stop_label;
+        let selection_text = self.selection_counts.map(|(selected, hidden)| {
+            format_selection_status(self.i18n.read(cx).runtime(), selected, hidden)
+        });
         self.cached_i18n_gen = i18n_gen;
         if let Some(text) = selection_text {
             if text.is_empty() {
@@ -1107,54 +912,32 @@ impl StatusBarHost {
                 &res_tip_args,
             );
 
-            Self::upsert_segment_raw(
-                segments,
-                "video_zoom",
-                zoom_text,
-                Some(SharedString::from(
-                    tips[StatusBarField::VideoZoom as usize].clone(),
-                )),
-                StatusAlignment::Right,
-                false,
-            );
-            Self::upsert_segment_raw(
-                segments,
-                "video_resolution",
-                vid_res_text,
-                Some(SharedString::from(res_tip)),
-                StatusAlignment::Right,
-                false,
-            );
-            Self::upsert_segment_raw(
-                segments,
-                "frames_per_second",
-                fps_text,
-                Some(SharedString::from(
-                    tips[StatusBarField::FramesPerSecond as usize].clone(),
-                )),
-                StatusAlignment::Right,
-                false,
-            );
-            Self::upsert_segment_raw(
-                segments,
-                "video_duration",
-                dur_text,
-                Some(SharedString::from(
-                    tips[StatusBarField::VideoDuration as usize].clone(),
-                )),
-                StatusAlignment::Right,
-                false,
-            );
-            Self::upsert_segment_raw(
-                segments,
-                "video_name",
-                fields.get(StatusBarField::VideoName).to_owned(),
-                Some(SharedString::from(
-                    tips[StatusBarField::VideoName as usize].clone(),
-                )),
-                StatusAlignment::Right,
-                false,
-            );
+            let name = fields.get(StatusBarField::VideoName).to_owned();
+            let tip = |field: StatusBarField| tips[field as usize].clone();
+            for (id, text, tip) in [
+                ("video_zoom", zoom_text, tip(StatusBarField::VideoZoom)),
+                ("video_resolution", vid_res_text, res_tip),
+                (
+                    "frames_per_second",
+                    fps_text,
+                    tip(StatusBarField::FramesPerSecond),
+                ),
+                (
+                    "video_duration",
+                    dur_text,
+                    tip(StatusBarField::VideoDuration),
+                ),
+                ("video_name", name, tip(StatusBarField::VideoName)),
+            ] {
+                Self::upsert_segment_raw(
+                    segments,
+                    id,
+                    text,
+                    Some(SharedString::from(tip)),
+                    StatusAlignment::Right,
+                    false,
+                );
+            }
         } else {
             segments.retain(|s| {
                 !matches!(
@@ -1229,10 +1012,6 @@ impl StatusBarHost {
             .map_or("", |s| s.text.as_ref())
     }
 
-    pub fn cached_stop_label(&self) -> &SharedString {
-        &self.cached_stop_label
-    }
-
     pub fn segments(&self) -> &[StatusSegment] {
         &self.segments
     }
@@ -1278,97 +1057,6 @@ impl StatusBarHost {
         }
         removed
     }
-
-    pub fn start_progress(
-        &mut self,
-        label: impl Into<SharedString>,
-        fraction: Option<f32>,
-        on_cancel: Option<CancelCallback>,
-        cx: &mut Context<Self>,
-    ) -> u64 {
-        let id = self.next_progress_id;
-        self.next_progress_id += 1;
-        self.progress = Some(ProgressSlot::new(id, label, fraction, on_cancel));
-        cx.notify();
-        id
-    }
-
-    pub fn attach_load_progress(
-        &mut self,
-        label: impl Into<SharedString>,
-        handle: LoadHandle,
-        cx: &mut Context<Self>,
-    ) -> u64 {
-        let id = self.next_progress_id;
-        self.next_progress_id += 1;
-        self.progress = Some(ProgressSlot::from_load_handle(id, label, handle));
-        cx.notify();
-        id
-    }
-
-    pub fn update_progress(
-        &mut self,
-        id: u64,
-        fraction: Option<f32>,
-        label: Option<SharedString>,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(slot) = self.progress.as_mut() else {
-            return;
-        };
-        if slot.id != id {
-            return;
-        }
-        slot.fraction = fraction.map(|f| f.clamp(0.0, 1.0));
-        if let Some(lbl) = label {
-            slot.label = lbl;
-        }
-        cx.notify();
-    }
-
-    pub fn sync_load_progress(&mut self, cx: &mut Context<Self>) {
-        let clear = if let Some(slot) = self.progress.as_mut() {
-            match slot.sync_load_handle() {
-                Some(LoadPhase::Done | LoadPhase::Cancelled | LoadPhase::Failed) => true,
-                Some(_) => {
-                    cx.notify();
-                    false
-                }
-                None => false,
-            }
-        } else {
-            false
-        };
-        if clear {
-            self.progress = None;
-            cx.notify();
-        }
-    }
-
-    pub fn clear_progress(&mut self, id: u64, cx: &mut Context<Self>) {
-        if self.progress.as_ref().is_some_and(|p| p.id == id) {
-            self.progress = None;
-            cx.notify();
-        }
-    }
-
-    pub fn progress(&self) -> Option<&ProgressSlot> {
-        self.progress.as_ref()
-    }
-
-    pub fn cancel_active_progress(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(slot) = self.progress.as_mut() else {
-            return false;
-        };
-        let id = slot.id;
-        if slot.cancel() {
-            cx.emit(StatusBarEvent::ProgressCancelled(id));
-            cx.notify();
-            true
-        } else {
-            false
-        }
-    }
 }
 
 /// qt-final's `StatusBar.implicitHeight`: 24 px, or taller when the program font needs it.
@@ -1397,7 +1085,6 @@ pub(crate) struct StatusBarPalette {
     pub(crate) danger_hover: Colour,
     pub(crate) danger_pressed: Colour,
     pub(crate) danger_border: Option<Colour>,
-    pub(crate) high_contrast: bool,
 }
 
 impl StatusBarPalette {
@@ -1450,7 +1137,6 @@ impl StatusBarPalette {
             danger_hover,
             danger_pressed,
             danger_border: high_contrast.then(|| roles.danger()),
-            high_contrast,
         }
     }
 }
@@ -1667,10 +1353,6 @@ impl Render for StatusBarHost {
         let text = colour_to_rgba(roles.text());
         let muted = colour_to_rgba(roles.muted());
         let warning = colour_to_rgba(roles.warning());
-        let accent = colour_to_rgba(roles.accent());
-        let control = colour_to_rgba(roles.control());
-        let hover_bg = colour_to_rgba(palette.hover);
-        let pressed_bg = colour_to_rgba(palette.pressed);
         let radius = px(ThemeMetrics::RADIUS);
 
         let mut left = div()
@@ -1805,7 +1487,6 @@ impl Render for StatusBarHost {
                     .text_color(muted)
                     .child(self.status_text.clone()),
             );
-            has_left_group = true;
         }
 
         right_segments.sort_by_key(|(idx, seg)| (right_rank(&seg.id), *idx));
@@ -1915,67 +1596,6 @@ impl Render for StatusBarHost {
                 row = row.child(plugin_field(ix, item, roles, palette, dir, window, cx));
             }
             right = right.child(row);
-        }
-
-        if let Some(slot) = &self.progress {
-            if has_left_group {
-                left = left.child(status_divider(palette.divider));
-            }
-            let stop_label = self.cached_stop_label.clone();
-            let fill_px = px(slot.fraction.unwrap_or(0.35) * 96.0);
-            let mut bar_track = div()
-                .id("hikari-status-progress")
-                .role(accesskit::Role::ProgressIndicator)
-                .aria_label(slot.label.clone())
-                .aria_min_numeric_value(0.0)
-                .aria_max_numeric_value(1.0)
-                .flex()
-                .flex_row_for(dir)
-                .w(px(96.0))
-                .h(px(6.0))
-                .rounded(px(3.0))
-                .bg(control)
-                .overflow_hidden()
-                .child(div().h_full().w(fill_px).bg(accent));
-            if let Some(frac) = slot.fraction {
-                bar_track = bar_track.aria_numeric_value(f64::from(frac));
-            }
-            let mut progress_box = div()
-                .flex()
-                .flex_row_for(dir)
-                .items_center()
-                .gap(px(ThemeMetrics::SPACING[1]))
-                .child(
-                    div()
-                        .font_features(tabular_figures())
-                        .text_color(text)
-                        .child(slot.label.clone()),
-                )
-                .child(bar_track);
-            if slot.cancellable && !slot.cancelled {
-                progress_box = progress_box.child(
-                    div()
-                        .id("hikari-status-stop")
-                        .a11y_button(stop_label.clone())
-                        .px(px(STATUS_PILL_PADDING_X))
-                        .py(px(STATUS_PILL_PADDING_Y))
-                        .rounded(radius)
-                        .font_weight(FontWeight::MEDIUM)
-                        .when(palette.high_contrast, |d| d.border_1().border_color(border))
-                        .text_color(text)
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(hover_bg))
-                        .active(move |s| s.bg(pressed_bg))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _: &MouseDownEvent, _window, cx| {
-                                this.cancel_active_progress(cx);
-                            }),
-                        )
-                        .child(stop_label),
-                );
-            }
-            left = left.child(progress_box);
         }
 
         let status_bar_label = self.i18n.read(cx).get("status-bar-status-bar").into_owned();

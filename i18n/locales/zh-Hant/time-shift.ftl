@@ -58,8 +58,6 @@ time-shift-shift = 位移
 
 time-shift-apply = 套用
 
-time-shift-apply-to-line-s = 套用至 { $count } 列
-
 time-shift-shift-line-s = 位移 { $count } 列
 
 time-shift-no-line-changes = 沒有字幕列變更
@@ -146,15 +144,7 @@ time-shift-after = 之後
 
 time-shift-start-within = 開始時間容許範圍
 
-time-shift-start-within-before = 開始時間容許範圍（之前）
-
-time-shift-start-within-after = 開始時間容許範圍（之後）
-
 time-shift-end-within = 結束時間容許範圍
-
-time-shift-end-within-before = 結束時間容許範圍（之前）
-
-time-shift-end-within-after = 結束時間容許範圍（之後）
 
 time-shift-needs-keyframes = 需要關鍵影格。
 

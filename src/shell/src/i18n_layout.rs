@@ -1,7 +1,6 @@
 use gpui::{App, Pixels, Styled};
 use unicode_bidi::{Direction, get_base_direction};
 
-use crate::overlays::SheetSide;
 use crate::seams_adapters::I18nHandle;
 
 /// The program language's direction; left-to-right before the languages load.
@@ -45,15 +44,6 @@ impl LayoutDirection {
         match self {
             Self::Ltr => "‹",
             Self::Rtl => "›",
-        }
-    }
-
-    /// Mirrors logical left/right slide-over sheets in RTL while leaving bottom sheets anchored.
-    pub const fn flip_sheet_side(self, side: SheetSide) -> SheetSide {
-        match (self, side) {
-            (Self::Rtl, SheetSide::Left) => SheetSide::Right,
-            (Self::Rtl, SheetSide::Right) => SheetSide::Left,
-            (_, other) => other,
         }
     }
 }

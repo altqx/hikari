@@ -6,8 +6,6 @@ status-bar-lines-selected = Đã chọn { $arg1 } dòng
 
 status-bar-hidden = ({ $arg1 } ẩn)
 
-status-bar-time-elapsed = Thời gian đã trôi qua: { $arg1 }
-
 status-bar-video-zoom = Thu phóng video
 
 status-bar-video-duration = Thời lượng video

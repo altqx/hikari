@@ -465,11 +465,6 @@ fn power_pin_text(frames: &[Corners], fps: f64, width: i32, height: i32) -> Vec<
     out.into_bytes()
 }
 
-pub fn write_power_pin(pin: &PowerPin) -> Vec<u8> {
-    let frames: Vec<Corners> = pin.frames.iter().map(corners_of).collect();
-    power_pin_text(&frames, pin.fps, pin.width, pin.height)
-}
-
 pub fn derive_power_pin_track(
     session: &DocumentSession,
     timebase: &LegacyTimebase,

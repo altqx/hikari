@@ -1,16 +1,4 @@
-text-swap-dialogue-alternatives = สลับบทสนทนาทางเลือก
-
 text-line-breaks = การขึ้นบรรทัด
-
-text-insert-balanced-break = แทรกการขึ้นบรรทัดแบบสมดุล
-
-text-move-break-left = ย้ายการขึ้นบรรทัดไปทางซ้าย
-
-text-move-break-right = ย้ายการขึ้นบรรทัดไปทางขวา
-
-text-remove-breaks = ลบการขึ้นบรรทัด
-
-text-wrap-only-at = ตัดบรรทัดเฉพาะที่ { $arg1 } ({ $arg2 })
 
 text-change-case = เปลี่ยนตัวพิมพ์
 

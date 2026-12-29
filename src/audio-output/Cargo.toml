@@ -1,6 +1,6 @@
 [package]
 name = "hikari-audio-output"
-description = "Lock-free audio output ring, clock engine, device routing, and cpal/rubato backend"
+description = "Lock-free audio output ring, clock engine, device routing, and cpal backend"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,8 +12,6 @@ layer = "L0"
 
 [dependencies]
 cpal.workspace = true
-hikari-task-pool.workspace = true
-rubato.workspace = true
 
 [lints]
 workspace = true

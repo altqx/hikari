@@ -10,11 +10,10 @@ pub mod scrub;
 pub use minidump::record_of_minidump;
 pub use modules::{Module, NamedFolders, debug_id};
 pub use record::{
-    CRASH_FORMAT_HEADER, CRASH_FREEZE_TYPE, CRASH_RUST_PANIC_TYPE, CRASH_SLOW_START_TYPE,
-    CrashFrame, CrashRecord, DIAGNOSIS_BLOCKED, DIAGNOSIS_BUSY, DIAGNOSIS_STARVED,
-    FREEZE_RENDER_THREAD_TYPE, FREEZE_TYPE, MAX_CRASH_FRAMES, RUST_PANIC_TYPE, SLOW_START_TYPE,
+    CRASH_FORMAT_HEADER, CrashFrame, CrashRecord, DIAGNOSIS_BLOCKED, DIAGNOSIS_BUSY,
+    DIAGNOSIS_STARVED, FREEZE_RENDER_THREAD_TYPE, FREEZE_TYPE, RUST_PANIC_TYPE, SLOW_START_TYPE,
     STRICT_MAX_FRAMES, diagnose_freeze, format_crash_record, freeze_fingerprint, is_debug_id,
-    parse_crash_record, parse_strict_crash_record, read_crash_record, write_crash_record,
+    parse_strict_crash_record, read_crash_record, write_crash_record,
 };
 pub use report::{
     Issue, IssueKind, IssueLink, LOG_CHARS, LOG_LINE_CHARS, LOG_LINES, MAX_LINK_LENGTH,

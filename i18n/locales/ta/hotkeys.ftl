@@ -50,12 +50,6 @@ hotkeys-quick-fix = விரைவுத் திருத்தம்
 
 hotkeys-repeat-last-ai-action = கடைசி AI செயலை மீண்டும் செய்
 
-hotkeys-this-shortcut-already-exists-for = இந்தக் குறுக்குவிசை ஏற்கெனவே “{ $arg1 }”-க்கு ஒதுக்கப்பட்டுள்ளது.
-
-hotkeys-this-shortcut-already-exists-in-ac18e018 = இந்தக் குறுக்குவிசை ஏற்கெனவே பிற சாளரங்களில் “{ $arg1 }”-க்கு ஒதுக்கப்பட்டுள்ளது.
-
-hotkeys-this-shortcut-already-exists-in-4ef15eff = இந்தக் குறுக்குவிசை ஏற்கெனவே வேறொரு சாளரத்தில் “{ $arg1 }”-க்கு ஒதுக்கப்பட்டுள்ளது.
-
 hotkeys-exit = வெளியேறு
 
 hotkeys-the-shortcut-of-view-all = “அனைத்தையும் காட்டு”-க்கான { $arg1 } குறுக்குவிசை அகற்றப்பட்டது. காட்சி அமைப்புகள் நிறுத்தப்பட்டன; அதற்குப் பதிலாகத் தளவமைப்பு மாற்றியைப் பயன்படுத்தவும்.
@@ -1083,8 +1077,6 @@ hotkeys-group-visual-tools = காட்சிக் கருவிகள்
 hotkeys-group-vector-clip-tools = திசையன் கிளிப் கருவிகள்
 
 hotkeys-group-navigation = வழிசெலுத்தல்
-
-hotkeys-group-macros-and-plugins = குறுநிரல்களும் செருகுநிரல்களும்
 
 hotkeys-increase-text-size = உரை அளவைப் பெரிதாக்கு
 

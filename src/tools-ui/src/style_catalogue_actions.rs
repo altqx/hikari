@@ -93,7 +93,6 @@ struct NewCatalogue {
     _changes: Subscription,
 }
 
-/// What the open style chooser is for.
 enum Choosing {
     FromCatalogue,
     FromFile {
@@ -108,7 +107,6 @@ struct ReviewTarget<'a> {
     label_key: &'static str,
 }
 
-/// The file and catalogue shown and the names of their styles.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct ListsKey {
     document: Option<DocumentId>,
@@ -178,7 +176,6 @@ impl StyleManagerView {
             .unwrap_or_default()
     }
 
-    /// Saves the shown catalogue, and says so when that fails.
     pub(crate) fn store_catalogue(&mut self, cx: &mut Context<Self>) {
         if !self.catalogs.save() {
             self.tell_unsaved(&self.catalog_name(), cx);
@@ -195,7 +192,6 @@ impl StyleManagerView {
         log_notice(cx, LogSeverity::Error, title, reason);
     }
 
-    /// Shows the first style of the catalogue chosen now, when a catalogue style was in the editor.
     fn catalogue_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.editor.active && self.editor.in_store {
             let first = self.shown_of(true, &[0], cx);
@@ -213,7 +209,7 @@ impl StyleManagerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.choose_catalog_in(name, tier, true, cx) {
+        if self.choose_catalog_in(name, tier, cx) {
             self.catalogue_shown(window, cx);
         } else if self.catalogs.unsaved() {
             self.tell_unsaved(&self.catalog_name(), cx);
@@ -560,8 +556,6 @@ impl StyleManagerView {
         cx.notify();
     }
 
-    /// Asks about the styles that clash, then hands `done` the answers. Tells the user, and copies
-    /// nothing, when a list changed since `since`.
     fn review_styles(
         &mut self,
         into_catalogue: bool,
@@ -815,7 +809,6 @@ impl StyleManagerView {
             prompt_ftl: title.into(),
             filters: vec![style_file_filter()],
             multiple: false,
-            initial_dir: Some(folder.clone()),
         };
         let since = self.lists_key(cx);
         let prompt = self.t(title, cx);
@@ -997,7 +990,6 @@ impl StyleManagerView {
         Some(popover.into_any_element())
     }
 
-    /// The popovers of the catalogue row and of loading styles.
     pub(crate) fn catalogue_popovers(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let chooser = self.ui.catalogue.chooser.as_ref();
         self.new_catalogue_popover(cx)
@@ -1010,7 +1002,6 @@ impl StyleManagerView {
         self.catalogs.has_project() && !self.catalogs.from_plugin() && !self.catalogs.in_cloud()
     }
 
-    /// The least the catalogue row takes with everything in it.
     pub(crate) fn catalogue_row_width(&self, window: &mut Window, cx: &mut App) -> Pixels {
         const HEADING_END: f32 = 8.0;
         const BUTTON: f32 = 24.0;
@@ -1248,7 +1239,6 @@ impl StyleManagerView {
             .into_any_element()
     }
 
-    /// Why the shown catalogue can't be changed or has a Cloud tier notice.
     pub(crate) fn catalogue_note(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let roles = active_theme(cx).roles;
         let muted = colour_to_rgba(roles.muted());

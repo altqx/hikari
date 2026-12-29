@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -221,7 +220,6 @@ fn the_wheel_changes_the_tool_and_a_point_pick_comes_first() {
             );
 
             let _pick_id = VideoOverlayRegistry::begin_point_pick_global(
-                Some(Cow::Borrowed("visual-tools-position")),
                 Box::new(move |pt, _| {
                     if pt.is_some() {
                         picked_cb.store(true, Ordering::Relaxed);

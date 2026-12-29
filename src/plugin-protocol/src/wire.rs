@@ -5,8 +5,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::PathBuf;
 
-pub const PROTOCOL_VERSION: u32 = 1;
-
 /// What one plugin may hold.
 pub const MAX_PLUGIN_MEMORY_BYTES: usize = 2 * 1024 * 1024 * 1024;
 
@@ -75,7 +73,6 @@ pub enum HostRequest {
         bytes_b64: String,
         filename: String,
     },
-    MemoryStats,
     Shutdown,
 }
 
@@ -239,17 +236,6 @@ pub fn encode_request_frame(
     encode(&header, &payload)
 }
 
-pub fn encode_cancel_frame(session: u64, run: u64, request: u64) -> Vec<u8> {
-    let header = Header {
-        kind: kind::CANCEL,
-        code: 0,
-        session,
-        run,
-        request,
-    };
-    encode(&header, &[]).expect("empty cancel frame fits MAX_PAYLOAD")
-}
-
 pub fn encode_reply_frame(req: Header, outcome: Outcome, reply: &HostReply) -> Option<Vec<u8>> {
     let payload = serde_json::to_vec(reply).ok()?;
     let header = Header {
@@ -268,7 +254,7 @@ mod tests {
     use hikari_helper_framing::Decoder;
 
     #[test]
-    fn request_and_cancel_frames_round_trip() {
+    fn request_frame_round_trips() {
         let req = HostRequest::RunCommand {
             plugin_id: "com.example.hello".into(),
             id: "greet".into(),
@@ -276,19 +262,13 @@ mod tests {
             context_json: "{}".into(),
         };
         let bytes = encode_request_frame(1, 2, 3, &req).unwrap();
-        let cancel = encode_cancel_frame(1, 2, 3);
         let mut decoder = Decoder::new();
         decoder.feed(&bytes);
-        decoder.feed(&cancel);
 
-        let f1 = decoder.take_frame().unwrap();
-        assert_eq!(f1.header.kind, kind::REQUEST);
-        assert_eq!(f1.header.request, 3);
-        let decoded: HostRequest = serde_json::from_slice(decoder.payload(&f1)).unwrap();
+        let frame = decoder.take_frame().unwrap();
+        assert_eq!(frame.header.kind, kind::REQUEST);
+        assert_eq!(frame.header.request, 3);
+        let decoded: HostRequest = serde_json::from_slice(decoder.payload(&frame)).unwrap();
         assert_eq!(decoded, req);
-
-        let f2 = decoder.take_frame().unwrap();
-        assert_eq!(f2.header.kind, kind::CANCEL);
-        assert_eq!(f2.header.request, 3);
     }
 }

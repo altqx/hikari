@@ -70,10 +70,6 @@ export-is-a-folder = „{ $arg1 }” jest folderem.
 
 export-enter-a-language-code-such = Wpisz kod języka, np. en lub pt-BR, albo zostaw puste.
 
-export-enter-a-frame-rate-between = Wpisz liczbę klatek na sekundę od 1 do 1000.
-
-export-choose-an-encoding-from-the = Wybierz kodowanie z listy.
-
 export-the-style-options-can-t = Nie można zapisać opcji stylów w tym pliku.
 
 export-is-the-open-file = „{ $arg1 }” jest obecnie otwarty. Użyj Plik › Zapisz, aby go zapisać, lub wybierz inną nazwę do eksportu.
@@ -85,8 +81,6 @@ export-is-a-link-to-hss = { $arg1 } wskazuje na plik .hss i nie można go nadpis
 export-only-an-ass-file-can = Tylko pliki .hss i ASS mogą być eksportowane jako ASS. Użyj Plik › Zapisz jako…, aby przekonwertować ten dokument.
 
 export-youtube-timed-text-couldn-t = Nie udało się wyeksportować napisów czasowych YouTube: { $arg1 }
-
-export-the-file-couldn-t-be = Nie udało się zapisać do { $arg1 }.
 
 export-couldn-t-write = Nie udało się zapisać { $arg1 }: { $arg2 }
 
@@ -333,10 +327,6 @@ export-browse = Przeglądaj…
 
 export-files = Pliki { $arg1 } (*.{ $arg2 })
 
-export-plain-text-dac92bc4 = zwykły tekst
-
-export-all-files = Wszystkie pliki (*)
-
 export-options = Opcje
 
 export-versions = Wersje
@@ -435,8 +425,6 @@ export-stopped-nothing-was-written = Zatrzymano. Nic nie zapisano.
 
 export-choose-another-folder = Wybierz inny folder…
 
-export-ok = OK
-
 export-choose-a-line-to-select = Wybierz linijkę, aby wyróżnić ją na liście napisów.
 
 export-saved-line-s-lost-something =
@@ -493,8 +481,6 @@ export-isn-t-running-so-it = { $arg1 } nie działa, więc nie może eksportować
 export-hide = Ukryj
 
 export-open = Otwórz
-
-export-saved-file = Zapisano { $arg1 }.
 
 export-hss-has-a-problem = Eksport nie powiódł się. Wiersz { $row } pliku { $file }: { $why }
 

@@ -464,12 +464,7 @@ impl IconBridge {
     }
 
     /// Resolves raw SVG bytes for `role` across active plugin themes, plugin own icons, and
-    /// built-in `assets/icons/*.svg`.
-    pub fn resolve_svg(&self, role: &str) -> Option<Cow<'static, [u8]>> {
-        self.resolve_drawing(role, role)
-    }
-
-    /// [`Self::resolve_svg`] in the drawing HikariSub has for `logical_size` px.
+    /// built-in `assets/icons/*.svg`, in the drawing HikariSub has for `logical_size` px.
     pub fn resolve_svg_at(&self, role: &str, logical_size: f32) -> Option<Cow<'static, [u8]>> {
         self.resolve_drawing(role, IconManifest::global().drawing(role, logical_size))
     }

@@ -8,8 +8,6 @@ fonts-manage = Kelola
 
 fonts-manages-font-catalogues = Mengelola katalog fon
 
-fonts-filter = Filter
-
 fonts-filters-fonts-to-those-containing = Menyaring fon yang memuat karakter ini
 
 fonts-add-fonts-from-subtitles-970d76e0 = Tambah fon dari subtitel
@@ -28,15 +26,11 @@ fonts-enter-a-name-for-the = Masukkan nama katalog.
 
 fonts-already-exists = "{ $arg1 }" sudah ada.
 
-fonts-rename-font-catalogue = Ubah nama katalog fon
-
 fonts-a-catalogue-named-already-exists = Katalog bernama "{ $arg1 }" sudah ada.
 
 fonts-merge-adds-the-fonts-of = Gabungkan akan menambahkan fon dari "{ $arg1 }" ke dalamnya. Ganti akan menghapus "{ $arg2 }" yang ada terlebih dulu.
 
 fonts-replace = Ganti
-
-fonts-delete-font-catalogue = Hapus katalog fon
 
 fonts-delete-the-catalogue = Hapus katalog "{ $arg1 }"?
 
@@ -104,10 +98,6 @@ fonts-load-from-a-file = Muat dari berkas
 
 fonts-this-project = Proyek ini
 
-fonts-copy-to-yours = Salin ke pribadi
-
-fonts-move-to-yours = Pindahkan ke pribadi
-
 fonts-hidden-by-the-project-s-bf5db5f2 = { $arg1 }, disembunyikan oleh salinan proyek
 
 fonts-hidden-by-the-project-s-122192d4 = Ditimpa oleh salinan proyek. Salin ke proyek untuk menggunakannya di sini.
@@ -145,10 +135,6 @@ fonts-ok = OK
 fonts-cancel = Batal
 
 fonts-merge = Gabungkan
-
-fonts-copy-to-project = Salin ke proyek
-
-fonts-move-to-project = Pindahkan ke proyek
 
 fonts-choose-font-catalogue-file = Pilih berkas katalog fon
 
@@ -362,8 +348,6 @@ fonts-selected-text = Teks terpilih
 
 fonts-line-text = Teks baris
 
-fonts-style-editor-sample = Contoh penyunting gaya
-
 fonts-no-catalogues-yet = Belum ada katalog
 
 fonts-new-catalogue-90b076cb = Katalog baru…
@@ -387,8 +371,6 @@ fonts-no-font-answers-this-name = Tidak ditemukan fon yang cocok.
 fonts-all-fonts = Semua fon
 
 fonts-without-catalogue = Tanpa katalog
-
-fonts-autosave = Simpan otomatis
 
 fonts-cannot-load-external-font-folder = Tidak dapat memuat folder fon eksternal
 
@@ -426,8 +408,6 @@ fonts-characters-were-drawn-by-the = Karakter "{ $arg1 }" memakai fon cadangan "
 
 fonts-cannot-get-the-contents-of = Tidak dapat membaca isi fon "{ $arg1 }".
 
-fonts-cannot-open-file = Tidak dapat membuka "{ $arg1 }".
-
 fonts-cannot-find-font-in-fonts = Tidak dapat menemukan fon "{ $arg1 }" di folder Fonts.
 
 fonts-cannot-copy-font = Tidak dapat menyalin fon "{ $arg1 }".
@@ -456,10 +436,6 @@ fonts-no-subtitles-loaded-load-subtitles = Tidak ada subtitel dimuat. Buka berka
 fonts-fonts-67d15136 = Fonts
 
 fonts-the-save-path-is-not = Jalur penyimpanan tidak valid.
-
-fonts-the-zip-file-already-exists = Berkas zip sudah ada. Timpa?
-
-fonts-confirmation = Konfirmasi
 
 fonts-found-font-56a2f6c0 = Fon "{ $arg1 }" ditemukan
 
@@ -544,18 +520,6 @@ fonts-cannot-retrieve-the-font-file = Tidak dapat membaca nama dan ukuran berkas
 
 fonts-retrieved-sizes-and-names-of = Memindai { $arg1 } fon dalam { $arg2 } ms.
 
-fonts-ready-to-attach-to-0c8b5b40 = Siap melampirkan { $arg1 } ke "{ $arg2 }".
-
-fonts-ready-to-add-to-the = Siap menambahkan { $arg1 } ke arsip "{ $arg2 }".
-
-fonts-ready-to-link-into-fc55a28b = Siap menautkan { $arg1 } ke "{ $arg2 }".
-
-fonts-ready-to-copy-to-590a50b5 = Siap menyalin { $arg1 } ke "{ $arg2 }".
-
-fonts-this-collection-is-incomplete-it-82a528b0 = Kumpulan ini tidak lengkap. Konfirmasi untuk tetap melampirkannya.
-
-fonts-this-collection-is-incomplete-it-4b1c8a9f = Kumpulan ini tidak lengkap. Konfirmasi untuk tetap menulisnya (hasil akan diberi label tidak lengkap).
-
 fonts-is-already-attached-and-was = Mempertahankan lampiran yang ada "{ $arg1 }".
 
 fonts-already-exists-in-the-folder = Mempertahankan berkas yang ada "{ $arg1 }".
@@ -571,10 +535,6 @@ fonts-this-video-is-not-an = Video ini bukan berkas MKV.
 fonts-cannot-open-mkv-file = Tidak dapat membuka berkas MKV
 
 fonts-loaded-mkv-file-does-not = Berkas MKV yang dimuat tidak memiliki fon terlampir.
-
-fonts-font-named = Fon bernama "{ $arg1 }".
-
-fonts-no-folder = (tanpa folder)
 
 fonts-saved-a-font-named = Fon "{ $arg1 }" tersimpan.
 

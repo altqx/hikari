@@ -104,16 +104,6 @@ session-this-session-opens-files-on = 이 세션은 다른 컴퓨터의 파일�
 
 session-names-files-on-opening-it = “{ $arg1 }”(은)는 { $arg2 }에 있는 파일을 참조합니다. 열면 해당 파일에 연결합니다.
 
-session-subtitles = 자막
-
-session-video = 영상
-
-session-audio = 소리
-
-session-keyframes = 키 프레임
-
-session-timecodes = 타임코드
-
 session-this-tab-s-subtitles-was = 이 탭의 자막 파일을 찾을 수 없습니다: { $arg1 }.
 
 session-this-tab-s-video-was = 이 탭의 영상 파일을 찾을 수 없습니다: { $arg1 }.
@@ -127,8 +117,6 @@ session-this-tab-s-timecodes-file = 이 탭의 타임코드 파일을 찾을 수
 session-was-not-found = { $arg1 }(을)를 찾을 수 없습니다.
 
 session-find = “{ $arg1 }” 찾기
-
-session-subtitles-ass-ssa-srt-sub = 자막 (*.ass *.ssa *.srt *.sub *.txt *.mpl)
 
 session-keyframes-file-txt-pass-stats = 키 프레임 파일 (*.txt *.pass *.stats *.log)
 

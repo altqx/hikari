@@ -14,7 +14,7 @@ use crate::geometry::Pt;
 use crate::graph_view::{NodeGraphView, PendingWire};
 use crate::state::NodeEffects;
 use crate::text::{tr, tr_args, tr_count};
-use crate::widgets::{Pal, alpha, code_spans, keycap, label};
+use crate::widgets::{Pal, code_spans, keycap, label};
 
 const CHIPS: &[(&str, &str, &[&str])] = &[
     ("all", "node-effects-all", &[]),
@@ -31,7 +31,6 @@ const CHIPS: &[(&str, &str, &[&str])] = &[
     ("plugins", "node-effects-plugins", &[]),
 ];
 
-/// What a key or click in the Add popup asks the canvas to do.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AddPopupAction {
     None,
@@ -84,7 +83,6 @@ impl Row {
 const PREVIEW_WIDTH: f32 = 240.0;
 const LEAST_WIDTH_WITH_PREVIEW: f64 = 400.0;
 
-/// The Add node popup of the Graph panel (`NodeAddPopup.qml`).
 pub struct AddPopup {
     pub at: Option<Pt>,
     pub from: Option<PendingWire>,
@@ -371,7 +369,6 @@ impl AddPopup {
         self.preview_scroll.scroll_to_item(0);
     }
 
-    /// Shift+Enter added a node: the popup stays for the next one, a step down and right.
     pub fn restart(&mut self, viewport: (f64, f64), effects: &Entity<NodeEffects>, cx: &App) {
         let base = self.at.unwrap_or((viewport.0 / 2.0, viewport.1 / 2.0));
         self.at = Some((base.0 + 24.0, base.1 + 24.0));
@@ -853,7 +850,6 @@ fn render_preview(
         card = card.child(div().h(px(4.0)));
         inner = inner.child(card);
     }
-    let _ = alpha;
     scroll_area(
         area,
         div()

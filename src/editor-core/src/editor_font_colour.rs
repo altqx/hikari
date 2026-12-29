@@ -67,10 +67,6 @@ fn alpha_of(mut alpha: Vec<u16>) -> u8 {
     to_long(&alpha, 16) as u8
 }
 
-fn hex2(value: u8) -> Vec<u16> {
-    to_utf16(&format!("{value:02X}"))
-}
-
 fn digit(n: i32) -> u16 {
     (b'0' as i32 + n) as u16
 }
@@ -382,24 +378,8 @@ pub fn change_colour(
         editor.set_position(y, y);
     }
     if actual.a != chosen.a {
-        let mut tag = vec![
-            u16::from(b'\\'),
-            digit(n),
-            u16::from(b'a'),
-            u16::from(b'&'),
-            u16::from(b'H'),
-        ];
-        tag.extend_from_slice(&hex2(chosen.a));
-        tag.push(u16::from(b'&'));
-        let mut reset = vec![
-            u16::from(b'\\'),
-            digit(n),
-            u16::from(b'a'),
-            u16::from(b'&'),
-            u16::from(b'H'),
-        ];
-        reset.extend_from_slice(&hex2(actual.a));
-        reset.push(u16::from(b'&'));
+        let tag = to_utf16(&format!("\\{n}a&H{:02X}&", chosen.a));
+        let reset = to_utf16(&format!("\\{n}a&H{:02X}&", actual.a));
         editor.put_tag_in_text(&tag, &reset, false);
     }
     let position = editor.position().0;
@@ -423,15 +403,7 @@ pub fn change_colour_in_line(
     if actual.a != chosen.a {
         let mut pat = vec![u16::from(b'('), digit(n)];
         pat.extend_from_slice(&to_utf16("a&|alpha.*)"));
-        let mut tag = vec![
-            u16::from(b'\\'),
-            digit(n),
-            u16::from(b'a'),
-            u16::from(b'&'),
-            u16::from(b'H'),
-        ];
-        tag.extend_from_slice(&hex2(chosen.a));
-        tag.push(u16::from(b'&'));
+        let tag = to_utf16(&format!("\\{n}a&H{:02X}&", chosen.a));
         text = put_tag_in_line(text, &pat, &tag);
     }
     text

@@ -2,12 +2,9 @@ use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::catalogs::{FontCatalogs, FontNameLower, compare_no_case, same_no_case};
-use crate::service::{
-    FontAttachment, FontReport, FontServiceEnvironment, FontServicePort, SelectionStage, SystemFace,
-};
+use crate::catalogs::FontCatalogs;
+use crate::service::{FontAttachment, FontReport, SelectionStage, SystemFace};
 
-/// Platform semantics used for filter-character decoding and directory reading.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FontListPlatform {
     Linux,
@@ -24,7 +21,6 @@ impl Default for FontListPlatform {
     }
 }
 
-/// Summary of how the renderer resolved a single family request for the font picker.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PickerResolutionKind {
     #[default]
@@ -50,7 +46,6 @@ pub struct FamilyCheck {
     pub shown_in: String,
 }
 
-/// Result of reading an external fonts directory.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ExternalFontsLoad {
     pub opened: bool,
@@ -61,50 +56,6 @@ fn lowered(s: &str, lower: &dyn Fn(char) -> char) -> String {
     s.chars().map(lower).collect()
 }
 
-fn has_no_case(list: &[String], name: &str, lower: &dyn Fn(char) -> char) -> bool {
-    list.iter().any(|f| same_no_case(f, name, lower))
-}
-
-fn sort_no_case(list: &mut [String], lower: &dyn Fn(char) -> char) {
-    list.sort_by(|a, b| compare_no_case(a, b, lower));
-}
-
-// MUST KILL: legacy incremental prefix cursor `k` is not reset between candidate fonts.
-fn partial_search(
-    fonts: &[String],
-    partial: &str,
-    lower: &dyn Fn(char) -> char,
-) -> (Option<usize>, usize) {
-    let pchars: Vec<char> = partial.chars().collect();
-    if pchars.is_empty() {
-        return (None, 0);
-    }
-    let mut k = 0usize;
-    let mut last_match = 0usize;
-    for (i, font) in fonts.iter().enumerate() {
-        let fchars: Vec<char> = font.chars().map(lower).collect();
-        if fchars.is_empty() || fchars[0] < pchars[0] {
-            continue;
-        }
-        while k < pchars.len() && k < fchars.len() {
-            if fchars[k] == pchars[k] {
-                k += 1;
-                last_match = i;
-                if k >= pchars.len() {
-                    return (Some(i), last_match);
-                }
-            } else if k > 0 && fchars[..k] != pchars[..k] {
-                return (None, last_match);
-            } else if fchars[k] > pchars[k] {
-                return (Some(i), last_match);
-            } else {
-                break;
-            }
-        }
-    }
-    (None, last_match)
-}
-
 /// Extracts filter characters following legacy platform surrogate handling.
 pub fn filter_characters(filter: &str, platform: FontListPlatform) -> Vec<char> {
     match platform {
@@ -113,139 +64,11 @@ pub fn filter_characters(filter: &str, platform: FontListPlatform) -> Vec<char> 
     }
 }
 
-/// Returns the primary display family name for `face`.
 pub fn listed_family(face: &SystemFace) -> &str {
     if !face.listed_family.is_empty() {
         &face.listed_family
     } else {
         face.families.first().map_or("", String::as_str)
-    }
-}
-
-/// Manages the cached system + external family lists and coverage-filtered subsets for the font picker.
-pub struct FontFamilies<'a> {
-    service: &'a dyn FontServicePort,
-    lower: FontNameLower,
-    platform: FontListPlatform,
-    environment: FontServiceEnvironment,
-    system_faces: Option<Vec<SystemFace>>,
-    all: Vec<String>,
-    filtered: Option<Vec<String>>,
-    filter: String,
-}
-
-impl<'a> FontFamilies<'a> {
-    pub fn new(
-        service: &'a dyn FontServicePort,
-        lower: FontNameLower,
-        platform: FontListPlatform,
-    ) -> Self {
-        Self {
-            service,
-            lower,
-            platform,
-            environment: FontServiceEnvironment::default(),
-            system_faces: None,
-            all: Vec::new(),
-            filtered: None,
-            filter: String::new(),
-        }
-    }
-
-    pub fn set_environment(&mut self, environment: FontServiceEnvironment) {
-        self.environment = environment;
-        self.all.clear();
-        self.filtered = None;
-    }
-
-    pub fn set_system_faces(&mut self, faces: Vec<SystemFace>) {
-        self.system_faces = Some(faces);
-        self.all.clear();
-        self.filtered = None;
-    }
-
-    fn picker_faces(&self) -> Vec<SystemFace> {
-        if let Some(scanned) = &self.system_faces
-            && self.environment.system_fonts
-        {
-            let mut ext_only = self.environment.clone();
-            ext_only.system_fonts = false;
-            let mut faces = scanned.clone();
-            faces.extend(self.service.picker_faces(&ext_only));
-            return faces;
-        }
-        self.service.picker_faces(&self.environment)
-    }
-
-    pub fn enumerate(&mut self) {
-        let faces = self.picker_faces();
-        let covers = if self.filtered.is_some() {
-            let chars = filter_characters(&self.filter, self.platform);
-            Some(self.service.faces_cover(&faces, &self.environment, &chars))
-        } else {
-            None
-        };
-        let mut all = Vec::new();
-        let mut filtered = Vec::new();
-        for (i, face) in faces.iter().enumerate() {
-            let name = listed_family(face);
-            if name.is_empty() {
-                continue;
-            }
-            if !has_no_case(&all, name, self.lower.as_ref()) {
-                all.push(name.to_owned());
-            }
-            if let Some(ref bits) = covers
-                && bits.get(i).copied().unwrap_or(false)
-                && !has_no_case(&filtered, name, self.lower.as_ref())
-            {
-                filtered.push(name.to_owned());
-            }
-        }
-        sort_no_case(&mut all, self.lower.as_ref());
-        self.all = all;
-        if self.filtered.is_some() {
-            sort_no_case(&mut filtered, self.lower.as_ref());
-            self.filtered = Some(filtered);
-        }
-    }
-
-    pub fn fonts(&mut self) -> &[String] {
-        if self.all.is_empty() {
-            self.enumerate();
-        }
-        &self.all
-    }
-
-    pub fn filtered_fonts(&mut self, filter: &str) -> &[String] {
-        self.filter = filter.to_owned();
-        if self.filtered.is_none() {
-            self.filtered = Some(Vec::new());
-            self.enumerate();
-        }
-        self.filtered.as_deref().unwrap_or(&[])
-    }
-
-    pub fn refilter(&mut self, filter: &str) {
-        self.filter = filter.to_owned();
-        if self.filtered.is_some() {
-            self.enumerate();
-        }
-    }
-
-    pub fn unreadable_external_fonts(&self) -> Vec<String> {
-        if self.environment.external_fonts.is_empty() {
-            return Vec::new();
-        }
-        let mut only_external = self.environment.clone();
-        only_external.system_fonts = false;
-        let faces = self.service.picker_faces(&only_external);
-        self.environment
-            .external_fonts
-            .iter()
-            .filter(|font| !faces.iter().any(|f| f.external_file == font.name))
-            .map(|font| font.name.clone())
-            .collect()
     }
 }
 
@@ -292,48 +115,6 @@ pub fn catalog_view(
         }
     }
     list
-}
-
-pub fn font_list_partial_index(
-    fonts: &[String],
-    partial: &str,
-    lower: &dyn Fn(char) -> char,
-) -> Option<usize> {
-    let select = |pos: usize| {
-        if fonts.is_empty() {
-            None
-        } else {
-            Some(pos.min(fonts.len() - 1))
-        }
-    };
-    if partial.is_empty() {
-        return select(0);
-    }
-    let (found, last_match) = partial_search(fonts, &lowered(partial, lower), lower);
-    select(found.unwrap_or(last_match))
-}
-
-pub fn font_list_name_index(
-    fonts: &[String],
-    name: &str,
-    lower: &dyn Fn(char) -> char,
-) -> Option<usize> {
-    if let Some(pos) = fonts.iter().position(|f| same_no_case(f, name, lower)) {
-        return Some(pos);
-    }
-    font_list_partial_index(fonts, name, lower)
-}
-
-pub fn catalog_list_partial_index(
-    fonts: &[String],
-    partial: &str,
-    lower: &dyn Fn(char) -> char,
-) -> usize {
-    if partial.is_empty() {
-        return 0;
-    }
-    let (found, last_match) = partial_search(fonts, &lowered(partial, lower), lower);
-    found.unwrap_or(last_match)
 }
 
 pub fn picker_resolution(report: &FontReport, at: usize) -> PickerResolution {

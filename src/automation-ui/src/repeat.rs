@@ -1,14 +1,12 @@
-use hikari_automation::{AutomationRegistry, MacroIdentity};
 use hikari_lua_protocol::{
     DialogControl, DialogRequest, DialogResult, DialogValue, DialogValueType, dialog_value_type,
     initial_dialog_result,
 };
-use hikari_settings::{Settings, SettingsStorage, ids};
 use serde_json::{Map, Value};
 
 use crate::dialog_memory::{
     LastDialogAnswer, NamedDialogValues, dialog_memory_key, filled_by_name, is_question,
-    named_dialog_values, replayed_answer, safe_prefill,
+    named_dialog_values, replayed_answer,
 };
 use crate::script_dialog::{parse_mnemonic_label, tr, tr_1, tr_2};
 
@@ -124,7 +122,6 @@ impl RecordedDialogAnswer {
         }
     }
 
-    /// The named values the user gave, as the API passes them on.
     pub fn json_values(&self) -> Map<String, Value> {
         let named = self.values.iter();
         named
@@ -142,7 +139,6 @@ impl RecordedDialogAnswer {
     }
 }
 
-/// The answer to one dialog, prepared by an API caller.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct GivenAnswer {
     /// The dialog it answers; without one, `controls` tell.
@@ -164,7 +160,6 @@ impl GivenAnswer {
     }
 }
 
-/// The answers for the dialogs of one run, in order.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct GivenAnswers {
     pub dialogs: Vec<GivenAnswer>,
@@ -206,7 +201,6 @@ pub struct LastMacroRun {
     pub script_path: String,
     pub ordinal: usize,
     pub macro_name: String,
-    pub alias: String,
     pub dialogs: Vec<RecordedDialogAnswer>,
 }
 
@@ -221,7 +215,6 @@ pub enum DialogReplayDecision {
     },
 }
 
-/// Manages "Repeat last run" and safe prefill of last answers.
 #[derive(Debug, Default)]
 pub struct AutomationRepeatController {
     last_run: Option<LastMacroRun>,
@@ -245,18 +238,12 @@ impl AutomationRepeatController {
         script_path: impl Into<String>,
         ordinal: usize,
         macro_name: impl Into<String>,
-        alias: impl Into<String>,
         dialogs: Vec<RecordedDialogAnswer>,
-        cancelled: bool,
     ) {
-        if cancelled {
-            return;
-        }
         self.last_run = Some(LastMacroRun {
             script_path: script_path.into(),
             ordinal,
             macro_name: macro_name.into(),
-            alias: alias.into(),
             dialogs,
         });
     }
@@ -284,12 +271,6 @@ impl AutomationRepeatController {
 
     pub fn repeated_notice_line() -> String {
         tr("automation-repeated-with-the-last-answers")
-    }
-
-    /// Re-resolves the recorded last macro after script reload using its legacy alias.
-    pub fn resolve_after_reload(&self, registry: &AutomationRegistry) -> Option<MacroIdentity> {
-        let run = self.last_run.as_ref()?;
-        registry.resolve(&run.alias, None).identity
     }
 
     /// Evaluates dialog step `step` during Repeat Last Run. `own` is the dialog's remembered answer,
@@ -335,30 +316,6 @@ impl AutomationRepeatController {
             changed: true,
         }
     }
-
-    /// Applies `automation.fillLastAnswers` prefill without clobbering script-computed dynamic defaults.
-    pub fn fill_last_answers_prefill(
-        request: &DialogRequest,
-        last: &LastDialogAnswer,
-    ) -> DialogResult {
-        safe_prefill(request, last)
-    }
-
-    /// Resets general settings while preserving dialog answer history and user dialog presets.
-    pub fn reset_settings_keeping_dialog_memory<S: SettingsStorage>(
-        settings: &mut Settings<S>,
-        reset_ids: &[&str],
-    ) {
-        let kept_answers = settings.list(ids::AUTOMATION_DIALOG_ANSWERS);
-        let kept_presets = settings.list(ids::AUTOMATION_DIALOG_PRESETS);
-        for id in reset_ids {
-            if *id != ids::AUTOMATION_DIALOG_ANSWERS && *id != ids::AUTOMATION_DIALOG_PRESETS {
-                settings.reset(id);
-            }
-        }
-        let _ = settings.set(ids::AUTOMATION_DIALOG_ANSWERS, kept_answers);
-        let _ = settings.set(ids::AUTOMATION_DIALOG_PRESETS, kept_presets);
-    }
 }
 
 fn button_index(request: &DialogRequest, label: &str) -> Option<i32> {
@@ -398,13 +355,11 @@ mod tests {
             "/work/a.lua",
             0,
             "Prefix",
-            "Script a.lua-0",
             vec![RecordedDialogAnswer::from_answer(
                 "/work/a.lua",
                 req.clone(),
                 answer.clone(),
             )],
-            false,
         );
         assert_eq!(
             repeat.replay_step(0, false, None, &req),

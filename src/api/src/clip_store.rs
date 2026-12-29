@@ -169,10 +169,6 @@ impl ClipStore {
         &self.root
     }
 
-    pub fn max_total_bytes(&self) -> u64 {
-        self.max_total_bytes
-    }
-
     fn ensure_root(&self) -> Result<PathBuf, ClipStoreError> {
         fs::create_dir_all(&self.root)
             .map_err(|e| ClipStoreError::Io(format!("{}: {e}", self.root.display())))?;

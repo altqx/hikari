@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use gpui::{Hsla, Rgba};
+use gpui::Hsla;
 use hikari_grid_core::{
     ComparisonKind, MarkColour, Rgb, RowMark, RowMarkKind as ShownMark, SpellMarksFn,
 };
@@ -33,19 +33,10 @@ pub fn colour_to_hsla(c: Colour) -> Hsla {
     c.to_hsla()
 }
 
-#[inline]
-pub fn colour_to_rgba(c: Colour) -> Rgba {
-    c.to_gpui_rgba()
-}
-
-/// Resolved GPUI colors for painting every Grid element role across Light, Dark, and High Contrast themes.
 #[derive(Debug, Clone, Copy)]
 pub struct GridPalette {
-    pub is_dark: bool,
     pub is_high_contrast: bool,
-    pub background: Colour,
     pub panel: Colour,
-    pub field: Colour,
     pub alternate: Colour,
     pub raised: Colour,
     pub line: Colour,
@@ -63,7 +54,6 @@ pub struct GridPalette {
     pub tag_ink: Colour,
     pub spell_wave: Colour,
     pub current_spell_fill: Colour,
-    pub playing_tint: Colour,
     pub group_header_bg: Colour,
     pub group_header_hover_bg: Colour,
     pub group_accent: Colour,
@@ -86,13 +76,6 @@ impl GridPalette {
             .content
             .syntax_colour(SyntaxRole::CurlyBraces)
             .unwrap_or_else(|| roles.accent());
-        let playing_tint = if is_high_contrast {
-            roles.panel()
-        } else {
-            theme
-                .tint_fill(roles.accent(), 0.14)
-                .composite(roles.field())
-        };
         let comment_ink = if is_high_contrast {
             roles.text()
         } else {
@@ -101,48 +84,21 @@ impl GridPalette {
         let comparison_selection = grid
             .comparison_selection
             .unwrap_or_else(|| roles.select().with_alpha(96));
-        let group_header_bg = if is_high_contrast {
-            roles.raised()
-        } else {
-            theme
-                .tint_fill(roles.accent(), if is_dark { 0.11 } else { 0.08 })
-                .composite(roles.raised())
+        let tint = |flat: Colour, dark: f32, light: f32, under: Colour| {
+            if is_high_contrast {
+                flat
+            } else {
+                theme
+                    .tint_fill(roles.accent(), if is_dark { dark } else { light })
+                    .composite(under)
+            }
         };
-        let group_header_hover_bg = if is_high_contrast {
-            roles.raised()
-        } else {
-            theme
-                .tint_fill(roles.accent(), if is_dark { 0.17 } else { 0.13 })
-                .composite(roles.raised())
-        };
-        let group_accent = if is_high_contrast {
-            roles.accent()
-        } else {
-            theme
-                .tint_fill(roles.accent(), if is_dark { 0.85 } else { 0.80 })
-                .composite(group_header_bg)
-        };
-        let group_rail = if is_high_contrast {
-            roles.line()
-        } else {
-            theme
-                .tint_fill(roles.accent(), if is_dark { 0.36 } else { 0.30 })
-                .composite(roles.panel())
-        };
-        let group_pill_bg = if is_high_contrast {
-            roles.panel()
-        } else {
-            theme
-                .tint_fill(roles.accent(), if is_dark { 0.22 } else { 0.15 })
-                .composite(group_header_bg)
-        };
-        let group_pill_border = if is_high_contrast {
-            roles.text()
-        } else {
-            theme
-                .tint_fill(roles.accent(), if is_dark { 0.42 } else { 0.35 })
-                .composite(group_header_bg)
-        };
+        let group_header_bg = tint(roles.raised(), 0.11, 0.08, roles.raised());
+        let group_header_hover_bg = tint(roles.raised(), 0.17, 0.13, roles.raised());
+        let group_accent = tint(roles.accent(), 0.85, 0.80, group_header_bg);
+        let group_rail = tint(roles.line(), 0.36, 0.30, roles.panel());
+        let group_pill_bg = tint(roles.panel(), 0.22, 0.15, group_header_bg);
+        let group_pill_border = tint(roles.text(), 0.42, 0.35, group_header_bg);
         let group_pill_ink = if is_high_contrast {
             roles.text()
         } else if roles.accent().contrast_ratio(group_pill_bg) >= 4.5 {
@@ -152,11 +108,8 @@ impl GridPalette {
         };
 
         Self {
-            is_dark,
             is_high_contrast,
-            background: roles.background(),
             panel: roles.panel(),
-            field: roles.field(),
             alternate: grid.alternate,
             raised: roles.raised(),
             line: roles.line(),
@@ -174,7 +127,6 @@ impl GridPalette {
             tag_ink,
             spell_wave: theme.content.spellcheck,
             current_spell_fill: theme.danger_fill(),
-            playing_tint,
             group_header_bg,
             group_header_hover_bg,
             group_accent,
@@ -182,19 +134,8 @@ impl GridPalette {
             group_pill_bg,
             group_pill_border,
             group_pill_ink,
-            labels: [
-                colour_to_rgb(grid.labels[0]),
-                colour_to_rgb(grid.labels[1]),
-                colour_to_rgb(grid.labels[2]),
-                colour_to_rgb(grid.labels[3]),
-            ],
-            comparison: [
-                colour_to_rgb(grid.comparison[0]),
-                colour_to_rgb(grid.comparison[1]),
-                colour_to_rgb(grid.comparison[2]),
-                colour_to_rgb(grid.comparison[3]),
-                colour_to_rgb(grid.comparison[4]),
-            ],
+            labels: grid.labels.map(colour_to_rgb),
+            comparison: grid.comparison.map(colour_to_rgb),
             comparison_selection,
         }
     }
@@ -210,7 +151,6 @@ impl GridPalette {
     }
 }
 
-/// Computes row background colour for comparison mode (`LineGridTest::comparisonBackgrounds`).
 pub fn comparison_background(
     kind: ComparisonKind,
     comment: bool,
@@ -232,8 +172,6 @@ pub fn comparison_background(
     }
 }
 
-/// Chooses the higher-contrast ink (`roles.field()` vs `roles.text()`) over a number-gutter label colour
-/// so digits always satisfy WCAG ≥ 4.5:1 (`LineGridTest::numberDigitsReadOnTheirLabel`).
 pub fn number_label_ink(label_bg: Rgb, roles: &Roles) -> Colour {
     let bg = rgb_to_colour(label_bg);
     if roles.field().contrast_ratio(bg) > roles.text().contrast_ratio(bg) {
@@ -254,8 +192,6 @@ const PROBLEM_SEVERITIES: [(ProblemSeverity, MarkColour, &str); 4] = [
     (ProblemSeverity::Hint, MarkColour::Muted, "grid-hint-s"),
 ];
 
-/// Converts a `hikari-seams` [`ProblemMarkersSnapshot`] + [`RowMarksSnapshot`] into Grid gutter marks
-/// matching `ProblemsUiTests::gridRowsMarkTheirWorstProblem`.
 pub fn collect_gutter_row_marks(
     problems: &ProblemMarkersSnapshot,
     external_marks: &RowMarksSnapshot,

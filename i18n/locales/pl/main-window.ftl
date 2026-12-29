@@ -77,8 +77,6 @@ main-window-recently-opened-videos = Ostatnio otwarte wideo
 
 main-window-recently-opened-keyframes = Ostatnio otwarte klatki kluczowe
 
-main-window-open-dummy-video-9e79762c = Otwórz atrapę wideo
-
 main-window-set-audio-position-to-video = Ustaw pozycję audio na czas wideo
 
 main-window-unload-video = Zamknij wideo
@@ -142,8 +140,6 @@ main-window-find-previous = Znajdź poprzedni
 main-window-style-manager = &Menedżer stylów
 
 main-window-carries-each-selected-line-s = Ekstrapoluje tag { $arg1 } z podanymi czasami w każdej zaznaczonej linijce na cały jej czas trwania z tą samą prędkością
-
-main-window-extrapolate-to-the-line = Ekstrapoluj { $arg1 } na linijkę
 
 main-window-remove-from-the-layout = Usuń z układu
 
@@ -363,10 +359,6 @@ main-window-applies-after-effects-motion-data = Stosuje dane ruchu After Effects
 main-window-apply-motion-data = Zastosuj dane ruchu…
 
 main-window-applies-power-pin-tracking-data = Stosuje dane śledzenia Power-Pin do zaznaczonych linijek (jedna linijka na klatkę)
-
-main-window-find-fade-1aa64c93 = Znajdź pojawianie i zanikanie
-
-main-window-track-colour-e0d91193 = Śledź kolor
 
 main-window-reload-video = Wczytaj ponownie wideo
 
@@ -598,10 +590,6 @@ main-window-hikarisub-was-not-installed-because = HikariSub { $arg1 } nie zosta�
 
 main-window-the-package-manager-could-not = Menedżer pakietów nie mógł zainstalować HikariSub { $arg1 } (błąd { $arg2 }). Plik pakietu: { $arg3 }.
 
-main-window-installer = instalator
-
-main-window-portable = wersja przenośna
-
 main-window-update-downloaded = Pobrano aktualizację: { $arg1 }
 
 main-window-hikarisub-is-ready-to-install = HikariSub { $arg1 } jest gotowy do instalacji
@@ -646,8 +634,6 @@ main-window-don-t-ask-again = Nie pytaj ponownie
 main-window-details = Szczegóły
 
 main-window-copy-details = Kopiuj szczegóły
-
-main-window-notices = Powiadomienia
 
 main-window-dismiss = Odrzuć
 
@@ -838,8 +824,6 @@ main-window-hotkeys-toml = hotkeys.toml: { $arg1 }
 main-window-fix-minor-errors-was-removed = Funkcja Popraw drobne błędy została usunięta. Twoje reguły pozostają w { $arg1 }, nieużywane.
 
 main-window-times-the-active-line-to = Ustawia czasy aktywnej linijki na kolejne klatki, w których wybrany punkt zachowuje swój kolor
-
-main-window-align-to-video-d03083a1 = Dopasuj do wideo
 
 main-window-project = Projekt
 

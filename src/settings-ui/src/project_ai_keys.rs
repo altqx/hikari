@@ -135,7 +135,6 @@ fn keys_state(project: &OpenProject, providers: &[ProjectKeyProvider]) -> KeysSt
     }
 }
 
-/// The Keys table as last read from the project's files.
 pub(crate) struct ProjectKeysPage {
     project: OpenProject,
     providers: Vec<ProjectKeyProvider>,
@@ -165,7 +164,6 @@ impl Field {
     }
 }
 
-/// Returns whether `project.toml` changed.
 fn apply_key_name(window: WindowId, id: &str, env: &str, entry: &str, cx: &mut App) -> bool {
     let Some(project) = window_project(window, cx) else {
         return false;
@@ -419,7 +417,6 @@ impl SettingsPanelView {
         }
     }
 
-    /// qt-final `ProjectAiKeysPage`: the Project › AI › Keys table, its bars and the credentials file.
     pub(crate) fn render_project_ai_keys(
         &mut self,
         window: &mut Window,

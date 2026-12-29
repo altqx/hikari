@@ -326,10 +326,6 @@ impl DatePicker {
         self.shortcuts = Some(shortcuts);
     }
 
-    pub fn is_open(&self) -> bool {
-        self.open
-    }
-
     pub fn field(&self) -> &Entity<InputState> {
         &self.field
     }

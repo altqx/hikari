@@ -66,3 +66,44 @@ pub fn resolve_project_key(
     }
     None
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn environment_comes_before_the_credentials_file_and_empty_values_dont_count() {
+        let credentials = BTreeMap::from([
+            ("openai".to_owned(), "from-file".to_owned()),
+            ("blank".to_owned(), String::new()),
+        ]);
+        let resolve = |env: &str, entry: &str, value: Option<&str>| {
+            let name = KeyName {
+                env: env.to_owned(),
+                entry: entry.to_owned(),
+            };
+            resolve_project_key(&name, |_| value.map(str::to_owned), &credentials)
+                .map(|found| (found.source, found.from, found.key))
+        };
+        let from_env = (
+            KeySource::Environment,
+            "OPENAI_API_KEY".to_owned(),
+            "from-env".to_owned(),
+        );
+        let from_file = (
+            KeySource::CredentialsFile,
+            "openai".to_owned(),
+            "from-file".to_owned(),
+        );
+
+        assert_eq!(
+            resolve("OPENAI_API_KEY", "openai", Some("from-env")),
+            Some(from_env)
+        );
+        assert_eq!(resolve("OPENAI_API_KEY", "openai", None), Some(from_file));
+        assert_eq!(resolve("EMPTY", "blank", Some("")), None);
+        assert_eq!(resolve("", "missing", None), None);
+        assert_eq!(resolve("", "", Some("x")), None);
+        assert_eq!(resolve("OPENAI_API_KEY", "", None), None);
+    }
+}

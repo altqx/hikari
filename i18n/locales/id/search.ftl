@@ -166,8 +166,6 @@ search-failed-to-find-match-for = Tidak dapat mencocokkan ekspresi reguler: { $a
 
 search-cannot-back-up = Tidak dapat mencadangkan { $arg1 }.
 
-search-cannot-open-file = Tidak dapat membuka berkas { $arg1 }.
-
 search-cannot-write-file-it-was = Tidak dapat menulis { $arg1 }; berkas dibiarkan utuh.
 
 search-file-has-bytes-it-would-lose = Tidak dapat mengganti di { $arg1 }: sebagian bita tidak dapat didekodekan dan ditulis kembali dengan aman. Berkas dibiarkan utuh.
@@ -175,5 +173,3 @@ search-file-has-bytes-it-would-lose = Tidak dapat mengganti di { $arg1 }: sebagi
 search-file-saved-as-utf-8 = { $arg1 } disimpan sebagai UTF-8 karena pengodean aslinya tidak dapat menampung teks baru.
 
 search-lines-locked = Melewati baris milik blok karaoke di { $arg1 }: { $arg2 }
-
-search-could-not-be-restored-its = Tidak dapat memulihkan { $arg1 }; cadangannya ada di { $arg2 }.

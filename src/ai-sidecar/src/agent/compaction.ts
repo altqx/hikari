@@ -1,18 +1,12 @@
 import type { CompactedUpdate } from "../protocol";
 import type { CompleteParams, Message, Part, ToolDefinition } from "../providers/types";
 
-/** The context window assumed when the catalogue doesn't say. */
 export const kDefaultContextTokens = 128_000;
-/** Automatic compaction starts at this share of the context window. */
 export const kCompactAt = 0.9;
-/** Stage 1 must bring the conversation under this share, or stage 2 runs. */
 export const kClearedTarget = 0.6;
-/** The longest summary stage 2 asks for. */
 export const kSummaryTokens = 8192;
 export const kCharsPerToken = 4;
-/** What an image counts for, since its base64 says little about its tokens. */
 const kImageTokens = 1600;
-/** How much of one tool call or result the summary request shows. */
 const kTranscriptPartChars = 2000;
 
 export const kSummaryHeading = "Summary of the conversation so far";

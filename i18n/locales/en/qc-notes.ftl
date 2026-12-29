@@ -127,8 +127,6 @@ qc-notes-import-notes-file-f0b2023f = Import notes file
 
 qc-notes-qc-notes-txt = QC notes (*.txt)
 
-qc-notes-all-files = All files (*)
-
 qc-notes-export-qc-notes = Export QC notes
 
 qc-notes-exported-note-s =
@@ -244,8 +242,6 @@ qc-notes-line-s-the-limit-is =
     }
 
 qc-notes-reading = Reading
-
-qc-notes-menu-item-disabled = { $arg1 } (off)
 
 qc-notes-notes-and-problems = Notes and problems
 

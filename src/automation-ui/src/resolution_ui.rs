@@ -40,7 +40,6 @@ struct Boxes {
     height: Entity<SpinBox>,
 }
 
-/// qt-final's `ScriptResolutionDialog`.
 pub struct ResolutionDialog {
     question: ResolutionQuestion,
     opener: Option<WindowId>,
@@ -52,7 +51,6 @@ pub struct ResolutionDialog {
     answered: Option<Answered>,
 }
 
-/// An open [`ResolutionDialog`].
 pub struct ResolutionDialogHandle {
     view: Entity<ResolutionDialog>,
     window: DialogWindowHandle,
@@ -200,7 +198,7 @@ impl ResolutionDialog {
     fn commit_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(boxes) = &self.boxes {
             for spin in [&boxes.width, &boxes.height] {
-                spin.update(cx, |spin, cx| spin.commit_text(window, cx));
+                spin.update(cx, |spin, cx| spin.commit(window, cx));
             }
         }
     }

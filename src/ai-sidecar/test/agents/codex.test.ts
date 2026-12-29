@@ -26,7 +26,6 @@ afterEach(() => {
         server.stop(true);
 });
 
-/** Qt's side: a tools channel for the session, and `codex app-server` pointed at it. */
 const kJoined = "You are Hikari AI.\n\nInstructions from the user's AGENTS.md:\n\nUse Oxford commas.\n\n" +
     "Instructions from this Project's AGENTS.md:\n\nKeep honorifics.";
 

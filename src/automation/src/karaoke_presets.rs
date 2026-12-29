@@ -1,4 +1,4 @@
-use crate::karaoke_templates::{Mode, document_mode};
+use crate::karaoke_templates::{Mode, decided_mode};
 use crate::template_preview::template_kind_of;
 use hikari_ass::load_ass;
 use hikari_document::SubtitleDocument;
@@ -46,7 +46,7 @@ pub fn read_karaoke_preset(bytes: &[u8]) -> Option<KaraokePreset> {
     if lines.is_empty() {
         return None;
     }
-    let kara_ok = document_mode(&doc, Mode::Stock) == Mode::KaraOK;
+    let kara_ok = decided_mode(&doc) == Some(Mode::KaraOK);
     Some(KaraokePreset {
         title,
         description,

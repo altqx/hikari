@@ -40,8 +40,6 @@ plugins-the-package-is-signed-by = Gói được ký bởi khoá không có tron
 
 plugins-the-signature-doesn-t-match = Chữ ký không khớp với gói; tệp có thể đã bị chỉnh sửa.
 
-plugins-the-signature-s-trusted-comment = Chú thích tin cậy của chữ ký đã bị thay đổi sau khi ký.
-
 plugins-the-minisig-file-beside-the = Tệp .minisig đi kèm không phải chữ ký minisign hợp lệ.
 
 plugins-full-trust-it-may-show = Tin cậy hoàn toàn: có thể hiển thị bảng web riêng bên trong HikariSub.
@@ -84,23 +82,9 @@ plugins-the-package-is-larger-than = Gói lớn hơn 1 MiB; tác nhân AI không
 
 plugins-hikarisub-can-t-read = HikariSub không thể đọc { $arg1 }.
 
-plugins-there-is-no-user-folder = Không có thư mục người dùng để ghi plugin vào.
-
-plugins-that-is-not-a-plugin = Không phải mã plugin hợp lệ.
-
-plugins-hikari-plugin-json-isn-t = hikari-plugin.json không hợp lệ: { $arg1 }
-
-plugins-hikarisub-can-t-write = HikariSub không thể ghi { $arg1 }.
-
-plugins-plugins-are-not-available = Plugin hiện không khả dụng.
-
 plugins-the-package-changed-after-the = Gói đã thay đổi sau khi chấp thuận; đã huỷ cài đặt.
 
-plugins-the-plugin-changed-while-its = Plugin đã thay đổi trong lúc tải bản cập nhật.
-
 plugins-this-package-is-not-an = Gói này là "{ $arg1 }", không phải bản cập nhật của "{ $arg2 }".
-
-plugins-choose-a-plugin-package-first = Hãy chọn một gói plugin trước.
 
 plugins-plugins = Plugin
 
@@ -386,8 +370,6 @@ plugins-it-stopped-unexpectedly = Plugin đã dừng đột ngột.
 
 plugins-it-was-force-stopped = Plugin đã bị buộc dừng.
 
-plugins-can-t-start = Không thể khởi động: { $arg1 }
-
 plugins-its-nodes-can-t-run = Các nút của plugin không thể chạy: { $arg1 }
 
 plugins-node-code-unreadable = nút "{ $arg1 }": không thể đọc { $arg2 }
@@ -401,8 +383,6 @@ plugins-failed = "{ $arg1 }" thất bại.
 plugins-its-handler-failed = Trình xử lý { $arg1 } bị lỗi: { $arg2 }
 
 plugins-the-plugin-stopped-unexpectedly-its = Plugin dừng đột ngột và sẽ tự khởi động lại ở lệnh tiếp theo.
-
-plugins-force-stopped = Đã buộc dừng.
 
 plugins-the-plugin-isn-t-running = Plugin hiện không chạy.
 
@@ -479,10 +459,6 @@ plugins-choose-folder = Chọn thư mục…
 plugins-save-a-file = { $arg1 }: lưu tệp
 
 plugins-choose-a-file = { $arg1 }: chọn tệp
-
-plugins-all-files = Tất cả tệp (*)
-
-plugins-hikarisub-closed-while-its-panel = HikariSub đã đóng trong lúc bảng của plugin đang mở, nên các bảng sẽ tạm đóng cho đến khi bạn chọn Tải lại.
 
 plugins-its-panel-couldn-t-load = Bảng "{ $arg1 }" không thể tải: { $arg2 }
 
@@ -580,8 +556,6 @@ plugins-the-plugin-is-the-program = Plugin chính là chương trình { $arg1 },
 
 plugins-offers-mcp-servers-in-settings = Cung cấp máy chủ MCP trong Cài đặt › AI, tắt cho đến khi bạn tự bật: { $arg1 }
 
-plugins-text-71d2fba9 = { $arg1 } ({ $arg2 })
-
 plugins-the-plugin-isn-t-on = Plugin chưa bật.
 
 plugins-colour-theme = Giao diện màu sắc: { $arg1 }
@@ -636,8 +610,6 @@ plugins-unload-85f14665 = Gỡ tải…
 
 plugins-its-manifest-now-says-the = Mã định danh trong tệp kê khai đã đổi thành "{ $arg1 }". Hãy gỡ tải rồi tải lại thư mục này.
 
-plugins-stopped-020af7ed = { $arg1 } đã dừng: { $arg2 }
-
 plugins-theme-gone = "{ $theme }" từ { $plugin } không còn khả dụng; đã chuyển sang { $instead }.
 
 plugins-icon-theme-gone = Bộ biểu tượng "{ $theme }" từ { $plugin } không còn khả dụng; đang dùng biểu tượng mặc định của HikariSub.
@@ -650,8 +622,6 @@ plugins-copy-192718eb = Bản sao { $arg1 }
 
 plugins-can-t-write-the-theme = Không thể ghi plugin giao diện tới { $arg1 }.
 
-plugins-takes-text = "{ $arg1 }" nhận văn bản
-
 plugins-no-system-keychain-to-keep = Không có chuỗi khoá hệ thống để lưu giữ
 
 plugins-couldn-t-keep-in-the = Không thể lưu "{ $arg1 }" vào chuỗi khoá hệ thống
@@ -662,11 +632,7 @@ plugins-webview-restart-xwayland = Khởi động lại bằng XWayland
 
 plugins-webview-disabled-almalinux9 = Bảng chế độ xem web bị tắt trên AlmaLinux 9.
 
-plugins-settings-ellipsis = Cài đặt…
-
 plugins-built-in-since = Tích hợp sẵn từ bản { $version }
-
-plugins-node-plugin-turned-off = Plugin { $name } ({ $id }) đang tắt
 
 plugins-made-for-an-older-hikarisub = Được tạo cho phiên bản HikariSub cũ hơn và không tương thích với bản này. Hãy cài phiên bản mới hơn.
 

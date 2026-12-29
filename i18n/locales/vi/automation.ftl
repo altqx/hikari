@@ -128,8 +128,6 @@ automation-open-in-panel = Mở trong bảng điều khiển
 
 automation-its-validation-did-not-let = Hàm kiểm tra của tập lệnh không cho phép chạy. Không có gì thay đổi.
 
-automation-progress = Tiến độ
-
 automation-is-read-only-until-the = { $arg1 } ở chế độ chỉ đọc cho đến khi macro kết thúc
 
 automation-log = Nhật ký
@@ -234,23 +232,15 @@ automation-copy = Sao chép
 
 automation-copy-the-lines-shown = Sao chép các dòng đang hiển thị
 
-automation-save-7c2d7de8 = Lưu…
-
 automation-save-the-lines-shown = Lưu các dòng đang hiển thị…
 
 automation-no-lines-match = Không có dòng nào khớp
 
 automation-nothing-logged-fd0c978b = Không có nhật ký
 
-automation-min-s = { $arg1 } phút { $arg2 } giây
-
 automation-save-the-run-s-log = Lưu nhật ký lượt chạy
 
 automation-log-files-log-txt = Tệp nhật ký (*.log *.txt)
-
-automation-folded = Đã thu gọn
-
-automation-unfolded = Đã mở rộng
 
 automation-stopped = Đã dừng
 
@@ -540,8 +530,6 @@ automation-karaoke = Karaoke
 
 automation-fixes-old-kfx-templates-so = Sửa các mẫu KFX cũ để Aegisub 3.5 cũng chạy được.
 
-automation-text-32671e7a = { $arg1 } · { $arg2 }
-
 automation-install-6948a562 = Cài đặt { $arg1 }
 
 automation-uninstall-9ed0f73a = Gỡ cài đặt { $arg1 }
@@ -583,5 +571,3 @@ automation-scripts-you-copied-in-by = Các tập lệnh bạn chép thủ công 
 automation-reinstall-script-s = Cài đặt lại { $count } tập lệnh
 
 automation-open-backup-folder = Mở thư mục sao lưu
-
-automation-run-the-last-macro-again = Chạy lại macro gần nhất

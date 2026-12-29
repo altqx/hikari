@@ -13,7 +13,6 @@ pub mod colour_popover;
 pub mod command_needs;
 pub mod commands;
 pub mod controls;
-pub mod crash_scrub;
 pub mod current_misspell;
 pub mod dialog_frame;
 pub mod dialog_open;
@@ -27,7 +26,7 @@ pub mod font_catalog_bar;
 pub mod font_checks;
 pub mod font_family_box;
 pub mod font_scan;
-pub mod fonts;
+mod fonts;
 pub mod framed_window;
 pub mod generated_lines;
 mod generator_failure;
@@ -98,7 +97,6 @@ pub mod video_cover;
 pub mod video_overlay;
 mod video_preview;
 pub mod video_still;
-pub mod wheel_scroll;
 pub mod widgets;
 pub mod window_frame;
 pub mod window_grammar;
@@ -129,13 +127,10 @@ pub use commands::{
     CommandError, CommandHandler, CommandId, CommandObserver, CommandRegistry, CommandVia,
     KeyDispatchContext, MenuRowExtras, note_command_use, on_command_use,
 };
-pub use crash_scrub::{CrashScrubber, NamesProvider, TextsKey, TextsKeyProvider, TextsProvider};
 pub use current_misspell::{CurrentMisspell, CurrentMisspellGlobal, set_current_misspell};
 pub use dialog_frame::{
-    DIALOG_DROP_PX, DIALOG_GRIP_PX, DIALOG_MARGIN_PX, DIALOG_UNBOUNDED_PX, DialogFocusedControl,
-    DialogFrameEvent, DialogFrameHost, DialogModality, IntMargins, IntPoint, IntRect, IntSize,
-    WrappedTextLayout, centred_dialog_rect, find_dialog_geometry, replace_dialog_geometry,
-    restored_dialog_rect,
+    DIALOG_DROP_PX, DIALOG_GRIP_PX, DIALOG_MARGIN_PX, IntMargins, IntPoint, IntRect, IntSize,
+    centred_dialog_rect, find_dialog_geometry, replace_dialog_geometry, restored_dialog_rect,
 };
 pub use dialog_open::{AppDialog, dialog_body, dialog_window_handle, show_dialog_window};
 pub use dynamic_menu::{
@@ -156,8 +151,7 @@ pub use file_dialog::{
     audio_filters, confirm_completed_name, ensure_default_extension, filter_matching_paths,
     is_video_extension, keyframes_filters, lyrics_filters, path_to_file_url, picker_folder,
     picker_start_folder, remember_picker_folder, session_load_filters, session_save_filters,
-    subtitles_filters, text_filters, timecodes_filters, video_file_patterns, video_filters,
-    with_picker_folder,
+    subtitles_filters, text_filters, timecodes_filters, video_filters, with_picker_folder,
 };
 pub use file_drop::{accept_file_drops, file_drop_area};
 pub use font_catalog_bar::{
@@ -165,10 +159,6 @@ pub use font_catalog_bar::{
     FontCatalogBarRegistry, build_font_catalog_bar, register_font_catalog_bar_provider,
 };
 pub use font_family_box::{FontFamilyBoxEvent, FontFamilyBoxState, FontFamilyBoxView};
-pub use fonts::{
-    BundledFont, FontLoadFailure, FontLoadReport, FontRegistry, collect_font_files,
-    is_supported_font_path,
-};
 pub use framed_window::{
     FramedView, FramedWindowSpec, WindowFrame, ask_before_close, dialog_top_margin,
     framed_dialog_size, new_dialog_size, open_framed_window, set_window_title, title_bar_height,
@@ -181,11 +171,12 @@ pub use generated_lines::{
 };
 pub use generator_failure::generator_failure_text;
 pub use guide::{
-    GUIDE_HOME_PATH, GUIDE_LINKS, GUIDE_SITE_URL, GuideLink, GuideSurface, guide_links, guide_page,
+    GUIDE_HOME_PATH, GUIDE_LINKS, GUIDE_SITE_URL, GuideLink, GuideSurface, guide_page,
     guide_surface_name, guide_url, has_guide_page, open_guide,
 };
 pub use header_tools::{HeaderTool, HeaderToolAction, HeaderTools, header_row};
 pub use held_key::{HeldKey, after_blur};
+pub use hikari_crash_report::CrashScrubber;
 pub use hikari_editor_core::TagColour;
 pub use hikari_theme::{
     DEFAULT_MONO_FONT_FAMILY, DEFAULT_UI_FONT_FALLBACKS, DEFAULT_UI_FONT_FAMILY,
@@ -193,9 +184,9 @@ pub use hikari_theme::{
     open_hikari_window, points_to_px,
 };
 pub use hotkey_capture::{
-    CustomCaptureValidator, HotkeyCaptureCallback, HotkeyCaptureConflict, HotkeyCaptureEvent,
-    HotkeyCaptureHandle, HotkeyCaptureMode, HotkeyCapturePopup, HotkeyCaptureRequest,
-    HotkeyClearCallback, HotkeyConflictCallback, split_key_parts,
+    HotkeyCaptureCallback, HotkeyCaptureConflict, HotkeyCaptureHandle, HotkeyCaptureMode,
+    HotkeyCapturePopup, HotkeyCaptureRequest, HotkeyClearCallback, HotkeyConflictCallback,
+    split_key_parts,
 };
 pub use hss_lua::{
     HssLua, RememberedLua, WaitingLua, allow_hss_lua, allow_hss_lua_codes, close_hss_lua_bar,
@@ -216,10 +207,7 @@ pub use inline_bars::{
     BarCommand, InlineBarAction, InlineBarProgress, InlineBarSources, InlineBarSpec,
     inline_bar_order, inline_bars, register_inline_bar_source,
 };
-pub use inline_overlay::{
-    InlineAnchorTarget, InlineOverlayEvent, InlineOverlayHost, InlineOverlayPlacement,
-    InlineOverlaySpec, compute_inline_overlay_bounds,
-};
+pub use inline_overlay::{InlineOverlayHost, InlineOverlaySpec, compute_inline_overlay_bounds};
 pub use key_router::{
     AUDIO_KEY_CONTEXT, EDITOR_KEY_CONTEXT, FULLSCREEN_BAR_COMMAND, GRID_KEY_CONTEXT,
     NODE_GRAPH_KEY_CONTEXT, OWN_ALT_LETTERS_CONTEXT, RECORDS_KEYS_CONTEXT,
@@ -229,21 +217,19 @@ pub use key_router::{
     move_focus_by_tab, route_shell_keys,
 };
 pub use keymap::{
-    CaptureRefusal, CommandsByKind, CustomShortcutKind, HotkeyBinding, HotkeyCapture, HotkeyKey,
-    HotkeyWindow, Keymap, KeymapChanged, KeymapEntity, KeymapHandle, LegacyMacroBinding,
-    ScriptCommandEntry, accel_of_portable, alias_of_legacy_name, audio_default_hotkeys,
-    capture_hotkey, capture_refusal_ftl, capture_refusal_text, check_stored_shortcuts,
-    display_shortcut, format_accel, hotkey_actions, hotkey_ftl_id, hotkey_id_of, hotkey_label,
-    hotkey_name, hotkey_symbol, hotkey_window_label, hotkey_window_of, hotkey_window_short_ftl_id,
+    CaptureRefusal, CustomShortcutKind, HotkeyCapture, HotkeyKey, HotkeyWindow, Keymap,
+    KeymapChanged, KeymapEntity, KeymapHandle, LegacyMacroBinding, ScriptCommandEntry,
+    accel_of_portable, alias_of_legacy_name, audio_default_hotkeys, capture_hotkey,
+    capture_refusal_ftl, capture_refusal_text, check_stored_shortcuts, display_shortcut,
+    format_accel, hotkey_actions, hotkey_ftl_id, hotkey_id_of, hotkey_label, hotkey_name,
+    hotkey_symbol, hotkey_window_label, hotkey_window_of, hotkey_window_short_ftl_id,
     is_ai_command, is_ai_command_id, is_retired_hotkey, legacy_name_of, main_default_hotkeys,
     open_button_shortcut_gesture, open_shortcut_gesture, parse_accel, parse_legacy_script_hotkeys,
     portable_keys, retired_hotkey_notice_ftl, shown_keys, text_field_owns_key,
 };
 pub use launch::{
-    APP_LINK_SCHEME, AppLinkHandler, AppLinkRouter, CRASH_FORMAT_HEADER, CRASH_FREEZE_TYPE,
-    CRASH_RUST_PANIC_TYPE, CRASH_SLOW_START_TYPE, CrashFrame, CrashRecord, DrainedLaunch,
-    ForwardedLaunchQueue, ForwardedRequest, ParsedAppLink, WindowRequest, diagnose_freeze,
-    format_crash_record, is_app_link, launch_files, parse_app_link, parse_crash_record,
+    APP_LINK_SCHEME, AppLinkHandler, AppLinkRouter, DrainedLaunch, ForwardedLaunchQueue,
+    ForwardedRequest, ParsedAppLink, WindowRequest, is_app_link, launch_files, parse_app_link,
     parse_file_url,
 };
 pub use line_jumps::{LineJump, LineJumpGlobal, show_line_in_grid};
@@ -274,14 +260,9 @@ pub use occlusion::{
 pub use overlays::{
     AdmitClose, ContextMenuEvent, ContextMenuHandler, ContextMenuHost, ContextMenuSpec,
     DialogAction, DialogButton, DialogButtonLook, DialogButtonRole, DialogButtonState,
-    DialogCallback, DialogContent, DialogControl, DialogHost, DialogHostEvent, DialogMemoryStore,
-    DialogRequest, DialogResult, DialogSpec, DialogValue, DialogValueType, DialogWindowHandle,
-    DialogWindowSpec, LastDialogAnswer, LoggedToast, MAX_DIALOG_MEMORY, MAX_TOASTS, Modality,
-    NamedDialogValues, SheetHost, SheetHostEvent, SheetSide, SheetSpec, ToastAction, ToastButton,
-    ToastHost, ToastHostEvent, ToastItem, ToastLevel, accepted_dialog_value, cancel_answer,
-    clamp_popup_origin, dialog_value_type, filled_by_name, initial_dialog_result,
-    is_modal_dialog_open, is_question, last_dialog_answer, named_dialog_values, open_dialog_window,
-    replayed_answer, safe_prefill, same_dialog,
+    DialogCallback, DialogContent, DialogHost, DialogSpec, DialogWindowHandle, DialogWindowSpec,
+    LoggedToast, MAX_TOASTS, Modality, ToastAction, ToastButton, ToastHost, ToastHostEvent,
+    ToastItem, ToastLevel, is_modal_dialog_open, open_dialog_window,
 };
 pub use panel::{
     DockPanelEntry, DockPanelMeta, DockPlacement, LayoutKind, LayoutStatus, PanelAction,
@@ -306,17 +287,14 @@ pub use pointer_focus::{
     watch_pointer,
 };
 pub use popup_kit::{
-    CalendarDate, ContextMenuFieldKind, InlineBarEvent, InlineBarHost, ListChooser,
-    ListChooserCallback, ListChooserRow, ListChooserSpec, MAX_VISIBLE_TOAST_STACK,
-    MESSAGE_BOX_DETAILS_MAX_HEIGHT_PX, MIN_TOOLTIP_TIMEOUT_MS, MessageBoxCallback, MessageBoxEvent,
-    MessageBoxOutcome, MessageBoxSpec, MessageBoxView, MessageChoice, MessageChoiceRole,
-    MessageHost, MessageHostCallback, NoticeSeverity, PopoverEvent, PopoverHost, PopoverMode,
-    StackedToast, ToastLogRecord, ToastStackEvent, ToastStackHost, ToolTipTiming, ask_message,
-    days_in_month, field_opens_context_menu, is_leap_year, is_question_open,
+    CalendarDate, MESSAGE_BOX_DETAILS_MAX_HEIGHT_PX, MessageBoxEvent, MessageBoxOutcome,
+    MessageBoxSpec, MessageBoxView, MessageChoice, MessageChoiceRole, MessageHost,
+    MessageHostCallback, NoticeSeverity, ask_message, days_in_month, is_leap_year,
+    is_question_open,
 };
 pub use popup_window::{
     PopupHold, PopupSide, PopupWindowSpec, close_on_focus_loss, hold_popups_open,
-    open_popup_window, popup_needs_window, popup_window_bounds, resize_popup_window,
+    open_popup_window, popup_window_bounds, resize_popup_window,
 };
 pub use preferences::{DEFAULT_TAB_TEXT_MAX_CHARS, ShellPreferences, effective_tab_text_max_chars};
 pub use projects::{
@@ -362,14 +340,13 @@ pub use slow_lines::{
 };
 pub use status_actions::StatusAction;
 pub use status_bar::{
-    AspectPair, CancelCallback, PluginStatusItem, PluginStatusTone, ProgressClock, ProgressSlot,
-    STATUS_BAR_FIELD_COUNT, STATUS_BAR_TOGGLE_ITEM, SourceGeometry, StatusAlignment,
-    StatusBarController, StatusBarEvent, StatusBarField, StatusBarFields, StatusBarHost,
-    StatusBarInputs, StatusBarProgress, StatusSegment, StopPlugin, WorkingPlugin,
-    format_plugins_busy, format_selection_status, hide_status_items, install_status_bar,
-    set_plugin_status_items, set_review_waiting, set_status_text, set_status_text_in,
-    set_working_plugins, show_status_message, show_status_message_in, source_aspect, status_bar_in,
-    status_bars, toggle_status_bar_item_visibility,
+    AspectPair, PluginStatusItem, PluginStatusTone, STATUS_BAR_FIELD_COUNT, STATUS_BAR_TOGGLE_ITEM,
+    SourceGeometry, StatusAlignment, StatusBarController, StatusBarField, StatusBarFields,
+    StatusBarHost, StatusBarInputs, StatusSegment, StopPlugin, WorkingPlugin,
+    format_selection_status, hide_status_items, install_status_bar, set_plugin_status_items,
+    set_review_waiting, set_status_text, set_status_text_in, set_working_plugins,
+    show_status_message, show_status_message_in, source_aspect, status_bar_in, status_bars,
+    toggle_status_bar_item_visibility,
 };
 pub use text_menu::{
     TEXT_MENU_ROW, TextMenu, TextMenuAction, TextMenuCapabilities, TextMenuInput, TextMenuRow,
@@ -402,20 +379,14 @@ pub use video_preview::{
     PreviewSource, VideoChange, document_on_video, document_on_video_without_makers,
     hide_from_video, maker_is_on_video, show_on_video,
 };
-pub use wheel_scroll::{
-    ScrollAxis, ScrollRoom, ScrollTarget, WHEEL_DELTAS_PER_STEP, WheelInput, WheelScrollRouter,
-    WheelSource, wheel_scroll_pixels,
-};
 pub use widgets::{
     BODY_TEXT_SIZE, InlineBarParts, InlineBarSeverity, OnBarClose, PushButtonKind, ToolButtonState,
     dialog_text_size, icon_tool_button, inline_bar, text_tooltip, tool_button_frame,
     type_role_size,
 };
 pub use window_frame::{
-    AltTapTracker, Desktop, DesktopEnvironment, FrameMode, FrameVisibility, TitleBarHit,
-    TitleBarLayout, TitleBarRegion, WindowFrameController, WindowFrameEvent, WindowFrameHints,
-    classify_desktop, current_desktop, frame_mode, granted_frame, resize_edges,
-    system_title_bar_by_default, uses_system_title_bar,
+    Desktop, DesktopEnvironment, FrameMode, classify_desktop, current_desktop, frame_mode,
+    granted_frame, resize_edges, system_title_bar_by_default, uses_system_title_bar,
 };
 pub use window_grammar::{
     GrammarMark, IgnoreGrammarGroupFn, LineGrammarFn, WindowGrammar, grammar_changed,
@@ -458,9 +429,6 @@ pub fn install_shell_globals(cx: &mut gpui::App) {
         let occlusion = cx.new(|_| OverlayOcclusion::new());
         cx.set_global(OverlayOcclusionHandle(occlusion));
     }
-    if !cx.has_global::<FontRegistry>() {
-        cx.set_global(FontRegistry::new());
-    }
     if !cx.has_global::<LastDirMemory>() {
         cx.set_global(LastDirMemory::new());
     }
@@ -475,9 +443,6 @@ pub fn install_shell_globals(cx: &mut gpui::App) {
     }
     if !cx.has_global::<ShellPreferences>() {
         cx.set_global(ShellPreferences::default());
-    }
-    if !cx.has_global::<DialogMemoryStore>() {
-        cx.set_global(DialogMemoryStore::new());
     }
     if !cx.has_global::<ProjectsHandle>() {
         let projects = cx.new(|_| ProjectsEntity::new());

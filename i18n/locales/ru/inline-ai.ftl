@@ -6,14 +6,6 @@ inline-ai-fix-spelling = Исправить орфографию
 
 inline-ai-translate = Перевести
 
-inline-ai-line-s-25057915 =
-    { $count ->
-        [one] { $arg1 } ({ $count } строка)
-        [few] { $arg1 } ({ $count } строки)
-        [many] { $arg1 } ({ $count } строк)
-       *[other] { $arg1 } ({ $count } строки)
-    }
-
 inline-ai-synonym = Синоним
 
 inline-ai-ai-actions = Действия ИИ
@@ -67,8 +59,6 @@ inline-ai-line-s-b7bd305a =
         [many] { $arg1 }: { $count } строк
        *[other] { $arg1 }: { $count } строки
     }
-
-inline-ai-close = Закрыть
 
 inline-ai-how-to-rewrite-for-example = Как переписать (например, менее формально, короче)
 

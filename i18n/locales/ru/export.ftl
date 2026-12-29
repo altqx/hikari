@@ -70,10 +70,6 @@ export-is-a-folder = «{ $arg1 }» — это папка.
 
 export-enter-a-language-code-such = Введите код языка, например ru или pt-BR, или оставьте пустым.
 
-export-enter-a-frame-rate-between = Введите частоту кадров от 1 до 1000.
-
-export-choose-an-encoding-from-the = Выберите кодировку из списка.
-
 export-the-style-options-can-t = Не удаётся сохранить параметры стилей в этом файле.
 
 export-is-the-open-file = Файл «{ $arg1 }» сейчас открыт. Используйте «Файл › Сохранить» для сохранения или выберите другое имя для экспорта.
@@ -85,8 +81,6 @@ export-is-a-link-to-hss = { $arg1 } ссылается на файл .hss и н�
 export-only-an-ass-file-can = Экспортировать в ASS можно только файлы .hss и ASS. Чтобы преобразовать этот документ, используйте «Файл › Сохранить как…».
 
 export-youtube-timed-text-couldn-t = Не удалось экспортировать субтитры YouTube: { $arg1 }
-
-export-the-file-couldn-t-be = Не удалось записать в { $arg1 }.
 
 export-couldn-t-write = Не удалось записать { $arg1 }: { $arg2 }
 
@@ -338,10 +332,6 @@ export-browse = Обзор…
 
 export-files = Файлы { $arg1 } (*.{ $arg2 })
 
-export-plain-text-dac92bc4 = обычный текст
-
-export-all-files = Все файлы (*)
-
 export-options = Параметры
 
 export-versions = Версии
@@ -442,8 +432,6 @@ export-stopped-nothing-was-written = Остановлено. Ничего не �
 
 export-choose-another-folder = Выбрать другую папку…
 
-export-ok = ОК
-
 export-choose-a-line-to-select = Выберите строку, чтобы выделить её в таблице.
 
 export-saved-line-s-lost-something =
@@ -505,8 +493,6 @@ export-isn-t-running-so-it = { $arg1 } не запущен, поэтому эк�
 export-hide = Скрыть
 
 export-open = Открыть
-
-export-saved-file = Сохранён файл { $arg1 }.
 
 export-hss-has-a-problem = Ошибка экспорта. Строка { $row } в { $file }: { $why }
 

@@ -128,8 +128,6 @@ automation-open-in-panel = เปิดในแผง
 
 automation-its-validation-did-not-let = การตรวจสอบของสคริปต์ไม่อนุญาตให้เรียกใช้ จึงไม่มีการเปลี่ยนแปลงใด ๆ
 
-automation-progress = ความคืบหน้า
-
 automation-is-read-only-until-the = { $arg1 } เป็นแบบอ่านอย่างเดียวจนกว่าแมโครจะทำงานเสร็จ
 
 automation-log = ล็อก
@@ -234,23 +232,15 @@ automation-copy = คัดลอก
 
 automation-copy-the-lines-shown = คัดลอกบรรทัดที่แสดง
 
-automation-save-7c2d7de8 = บันทึก…
-
 automation-save-the-lines-shown = บันทึกบรรทัดที่แสดง…
 
 automation-no-lines-match = ไม่มีบรรทัดที่ตรงกัน
 
 automation-nothing-logged-fd0c978b = ไม่มีล็อก
 
-automation-min-s = { $arg1 } นาที { $arg2 } วินาที
-
 automation-save-the-run-s-log = บันทึกล็อกของการเรียกใช้
 
 automation-log-files-log-txt = ไฟล์ล็อก (*.log *.txt)
-
-automation-folded = ยุบอยู่
-
-automation-unfolded = ขยายอยู่
 
 automation-stopped = หยุดแล้ว
 
@@ -548,8 +538,6 @@ automation-karaoke = คาราโอเกะ
 
 automation-fixes-old-kfx-templates-so = แก้เทมเพลต KFX รุ่นเก่าให้ Aegisub 3.5 เรียกใช้ได้ด้วย
 
-automation-text-32671e7a = { $arg1 } · { $arg2 }
-
 automation-install-6948a562 = ติดตั้ง { $arg1 }
 
 automation-uninstall-9ed0f73a = ถอนการติดตั้ง { $arg1 }
@@ -591,5 +579,3 @@ automation-scripts-you-copied-in-by = สคริปต์ที่คัดล
 automation-reinstall-script-s = ติดตั้งสคริปต์ใหม่ { $count } รายการ
 
 automation-open-backup-folder = เปิดโฟลเดอร์สำรอง
-
-automation-run-the-last-macro-again = เรียกใช้แมโครล่าสุดอีกครั้ง

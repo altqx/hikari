@@ -29,14 +29,11 @@ pub mod sync;
 mod typed_fields;
 
 pub use catalogue_text::catalogue_text;
-pub use dialog::{
-    ACCOUNT_SETTINGS_PAGE_ID, open_account_settings, open_settings_dialog, open_settings_page,
-    open_shortcut_settings,
-};
+pub use dialog::{open_settings_dialog, open_settings_page, open_shortcut_settings};
 pub use discord_page::{DiscordPreview, DiscordSettingsHost};
 pub use panel::{
-    SETTINGS_COMMAND_ID, SETTINGS_LINK_HOST, SETTINGS_PANEL_NAME, SettingsLinkTarget,
-    SettingsPanelRegistration, SettingsPanelView, VisibleSettingRow, register_settings_ui,
+    SETTINGS_COMMAND_ID, SETTINGS_LINK_HOST, SettingsPanelView, VisibleSettingRow,
+    register_settings_ui,
 };
 pub use project_ai_keys::{ProjectKeyProvider, ProjectKeyProviders};
 pub use renderers::{SubtitleRenderers, subtitle_renderers};
@@ -49,11 +46,10 @@ pub use sidebar::{
     SIDEBAR_ACTIVE_PILL_INSET_Y_PX, SIDEBAR_ACTIVE_PILL_WIDTH_PX, SIDEBAR_CHEVRON_GAP_PX,
     SIDEBAR_CHEVRON_WIDTH_PX, SIDEBAR_CHILD_INDENT_STEP_PX, SIDEBAR_ICON_GAP_PX,
     SIDEBAR_ICON_WIDTH_PX, SIDEBAR_PARENT_LABEL_X_PX, SIDEBAR_ROW_HEIGHT_PX,
-    SIDEBAR_ROW_INSET_X_PX, SIDEBAR_ROW_PAD_X_PX, SIDEBAR_ROW_PAD_Y_PX, SIDEBAR_ROW_RADIUS_PX,
-    SIDEBAR_WIDTH_PX, SidebarEntry, SidebarEntryKind, SidebarRowGeometry, build_sidebar_entries,
-    builtin_page_has_sections, builtin_page_order, compute_sidebar_geometry, parent_page_of,
+    SIDEBAR_ROW_INSET_X_PX, SIDEBAR_ROW_PAD_X_PX, SIDEBAR_ROW_RADIUS_PX, SIDEBAR_WIDTH_PX,
+    SidebarEntry, SidebarEntryKind, build_sidebar_entries, builtin_page_order, parent_page_of,
 };
 pub use sync::{
-    FontUpdateState, SystemColorScheme, apply_settings_to_app, apply_validated_settings,
-    install_settings_live_sync, resolve_theme_from_settings, title_bar_look,
+    FontUpdateState, SystemColorScheme, apply_settings_to_app, install_settings_live_sync,
+    resolve_theme_from_settings, title_bar_look,
 };

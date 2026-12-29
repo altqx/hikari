@@ -89,11 +89,6 @@ export function policyOf(term: GlossaryTerm): TermPolicy {
     return term.policy ?? (term.protected ? "hard_locked" : "preferred");
 }
 
-/** A controlled term an automatic write never changes. */
-export function isControlled(term: GlossaryTerm): boolean {
-    return term.protected === true || (term.policy !== undefined && term.policy !== null && term.policy !== "preferred");
-}
-
 function isTerm(value: unknown): value is GlossaryTerm {
     const t = value as Partial<GlossaryTerm> | null;
     return typeof t === "object" && t !== null && typeof t.jp_term === "string" && typeof t.translated_term === "string";
@@ -155,7 +150,6 @@ export interface NewCharacter {
     note?: string;
 }
 
-/** The project's reference material, and the additions a run makes to it. */
 export class ProjectReference {
     readonly terms: GlossaryTerm[];
     readonly characters: Character[];
@@ -194,7 +188,6 @@ export class ProjectReference {
         return this.characters.find((c) => normalized(c.jp_name) === key || (c.aliases ?? []).some((a) => normalized(a) === key));
     }
 
-    /** Adds only what isn't there yet; an existing entry, controlled or not, is never rewritten. */
     addTerm(term: NewTerm): boolean {
         if (!term.source.trim() || !term.target.trim() || this.term(term.source))
             return false;
@@ -216,7 +209,6 @@ export class ProjectReference {
         return true;
     }
 
-    /** The files the run's additions change, in Honya's format; a file whose data can't be read stays as it is. */
     changedFiles(): { name: ProjectFileName; data: string }[] {
         const changed: { name: ProjectFileName; data: string }[] = [];
         if (this.addedTerms > 0 && canRewrite(this.files["GLOSSARY.md"], "terms")) {

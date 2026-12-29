@@ -1,6 +1,6 @@
 [package]
 name = "hikari-i18n"
-description = "Fluent (.ftl) localisation bundles, stable ID assignment, and integrity checks"
+description = "Fluent (.ftl) localisation bundles and integrity checks"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

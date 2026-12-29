@@ -10,7 +10,7 @@ use hikari_shell::{
 use hikari_theme::ThemeMetrics;
 use hikari_vcs::RequestedBranch;
 use hikari_vcs::hosts::discussion::{Blocked, Discussion};
-use hikari_vcs::hosts::{GitHostClient as _, MergeMethod, PullRequestState};
+use hikari_vcs::hosts::{MergeMethod, PullRequestState};
 
 use super::super::state_glyph;
 use super::view::PullRequestView;

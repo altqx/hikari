@@ -99,10 +99,6 @@ pub const NATIVE_SCRIPTS: &[NativeScript] = &[
     },
 ];
 
-pub fn native_scripts() -> &'static [NativeScript] {
-    NATIVE_SCRIPTS
-}
-
 const ARCH_FEED: &str = "https://raw.githubusercontent.com/TypesettingTools/arch1t3cht-Aegisub-Scripts/main/DependencyControl.json";
 const ARCH_PROJECT: &str = "https://github.com/TypesettingTools/arch1t3cht-Aegisub-Scripts";
 
@@ -201,10 +197,6 @@ pub const RECOMMENDED_SCRIPT_SPECS: &[RecommendedScriptSpec] = &[
         feed: ARCH_FEED,
     },
 ];
-
-pub fn recommended_script_specs() -> &'static [RecommendedScriptSpec] {
-    RECOMMENDED_SCRIPT_SPECS
-}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ReinstallPlan {

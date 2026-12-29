@@ -144,7 +144,7 @@ fn variables_are_replaced_and_unknown_ones_placed() {
         Some(&vars),
         Some(&where_at),
         None,
-        |_| Evaluated::keep(),
+        |_| Evaluated::default(),
         |level, w, at, message| {
             reported.push(Reported {
                 level,

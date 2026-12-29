@@ -30,9 +30,6 @@ pub trait SpellingBackend: Send {
 pub type SpellingBackendLoader =
     Arc<dyn Fn(&Path, &Path) -> Option<Box<dyn SpellingBackend>> + Send + Sync>;
 
-/// Callback invoked whenever spell-checking state changes (dictionary loaded, toggled, or word list edited).
-pub type InvalidationHandler = Arc<dyn Fn(u64) + Send + Sync>;
-
 /// A dictionary contributed by a plugin, searched after configured folders.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PluginDictionary {
@@ -234,7 +231,6 @@ pub struct SpellChecker {
     opening: bool,
     configured_language: String,
     generation: Arc<AtomicU64>,
-    on_invalidated: Option<InvalidationHandler>,
     on_loaded: Option<Arc<dyn Fn() + Send + Sync>>,
     task_pool: Option<Arc<TaskPool>>,
 }
@@ -259,7 +255,6 @@ impl SpellChecker {
             opening: false,
             configured_language: String::new(),
             generation: Arc::new(AtomicU64::new(1)),
-            on_invalidated: None,
             on_loaded: None,
             task_pool: None,
         }
@@ -279,11 +274,6 @@ impl SpellChecker {
     /// Registers a callback invoked on the worker thread after each background dictionary loads.
     pub fn set_loaded_handler(&mut self, handler: impl Fn() + Send + Sync + 'static) {
         self.on_loaded = Some(Arc::new(handler));
-    }
-
-    /// Registers a callback invoked with the new monotonic generation whenever marks are invalidated.
-    pub fn set_invalidated_handler(&mut self, handler: impl Fn(u64) + Send + Sync + 'static) {
-        self.on_invalidated = Some(Arc::new(handler));
     }
 
     /// Sets plugin-provided dictionaries searched after configured folders; says whether they changed
@@ -311,20 +301,12 @@ impl SpellChecker {
         &self.folders[0]
     }
 
-    pub fn folders(&self) -> &[PathBuf] {
-        &self.folders
-    }
-
     pub fn user_dictionary(&self) -> PathBuf {
         self.folders[0].join(USER_WORDS)
     }
 
     pub fn generation(&self) -> u64 {
         self.generation.load(Ordering::Acquire)
-    }
-
-    pub fn is_enabled(&self) -> bool {
-        self.enabled
     }
 
     /// Symbol of the currently loaded primary dictionary, if any.
@@ -360,7 +342,13 @@ impl SpellChecker {
 
     /// Lists all available dictionary symbols across configured folders and plugin dictionaries.
     pub fn available_languages(&self) -> Vec<String> {
-        self.symbols()
+        let mut out = available_dictionaries_in_folders(&self.folders);
+        for plugin in &self.plugin_dictionaries {
+            if !out.iter().any(|s| s == &plugin.language) {
+                out.push(plugin.language.clone());
+            }
+        }
+        out
     }
 
     /// Loads `language` (or `en_US` when empty) as the primary dictionary, and registers the other
@@ -519,7 +507,6 @@ impl SpellChecker {
                 format,
                 &spelling.segment,
                 None,
-                None,
                 scratch,
                 out,
             );
@@ -539,7 +526,6 @@ impl SpellChecker {
                 any_pending |= pending;
                 ok
             }),
-            None,
             scratch,
             out,
         );
@@ -703,20 +689,7 @@ impl SpellChecker {
     }
 
     fn bump_generation(&self) {
-        let generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
-        if let Some(handler) = &self.on_invalidated {
-            handler(generation);
-        }
-    }
-
-    fn symbols(&self) -> Vec<String> {
-        let mut out = available_dictionaries_in_folders(&self.folders);
-        for plugin in &self.plugin_dictionaries {
-            if !out.iter().any(|s| s == &plugin.language) {
-                out.push(plugin.language.clone());
-            }
-        }
-        out
+        self.generation.fetch_add(1, Ordering::AcqRel);
     }
 
     fn ensure_pool(&mut self) -> Arc<TaskPool> {
@@ -737,7 +710,6 @@ impl SpellChecker {
         let project = self.project_words.clone();
         let generation = Arc::clone(&self.generation);
         let on_loaded = self.on_loaded.clone();
-        let on_invalidated = self.on_invalidated.clone();
 
         self.dictionaries[index].pending = Some(PendingLoad {
             slot,
@@ -752,12 +724,9 @@ impl SpellChecker {
                 *guard = Some(backend);
                 cv.notify_all();
             }
-            let next_generation = generation.fetch_add(1, Ordering::AcqRel) + 1;
+            generation.fetch_add(1, Ordering::AcqRel);
             if let Some(loaded) = on_loaded {
                 loaded();
-            }
-            if let Some(invalidated) = on_invalidated {
-                invalidated(next_generation);
             }
         });
     }
@@ -832,48 +801,21 @@ pub fn editor_marks(
     marks
 }
 
-/// Thread-safe shared wrapper around [`SpellChecker`] for UI services and off-UI-thread suggestions.
+/// Thread-safe shared wrapper around [`SpellChecker`] for UI services.
 #[derive(Clone)]
 pub struct SharedSpellChecker {
     inner: Arc<Mutex<SpellChecker>>,
-    pool: Arc<TaskPool>,
-    generation: Arc<AtomicU64>,
 }
 
 impl SharedSpellChecker {
     pub fn new(checker: SpellChecker, pool: Arc<TaskPool>) -> Self {
-        let checker = checker.with_task_pool(Arc::clone(&pool));
-        let generation = Arc::clone(&checker.generation);
         Self {
-            inner: Arc::new(Mutex::new(checker)),
-            pool,
-            generation,
+            inner: Arc::new(Mutex::new(checker.with_task_pool(pool))),
         }
-    }
-
-    pub fn generation(&self) -> u64 {
-        self.generation.load(Ordering::Acquire)
     }
 
     pub fn with_lock<R>(&self, f: impl FnOnce(&mut SpellChecker) -> R) -> R {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         f(&mut guard)
-    }
-
-    /// Computes spelling suggestions off the UI thread on the shared [`TaskPool`].
-    pub fn suggest_async(
-        &self,
-        word: String,
-        neighbours: Vec<String>,
-        on_done: impl FnOnce(Vec<String>) + Send + 'static,
-    ) {
-        let inner = Arc::clone(&self.inner);
-        self.pool.submit(move || {
-            let suggestions = {
-                let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
-                guard.suggestions(&word, &neighbours)
-            };
-            on_done(suggestions);
-        });
     }
 }

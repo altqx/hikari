@@ -9,16 +9,12 @@ use hikari_video::overlay::{
     FontLease, OverlayFrame, OverlayPixels, PixelOrder, PixelRect, RenderError, RenderSnapshot,
     blend_ass_bitmap_plain, overlay_bounds,
 };
-use hikari_video::selection::SubtitleRendererSelection;
 use hikari_video::subtitle_render::{
-    FontDiagnostic, SubtitleAtlas, SubtitleAtlasStatus, SubtitleRenderConfig, SubtitleRenderStatus,
-    SubtitleRendererPort, SubtitleSurface,
+    SubtitleRenderConfig, SubtitleRenderStatus, SubtitleRendererPort, SubtitleSurface,
 };
 use std::ffi::{CString, c_char, c_int};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, RwLock};
 use std::{fs, ptr, thread};
 
 static SYSTEM_FONTS: RwLock<()> = RwLock::new(());
@@ -858,62 +854,6 @@ fn overlapping_lines_stack_as_when_played_from_the_start() {
         .render_into(7_000, None, &mut s)
         .expect("seek render_into");
     assert_eq!(seek_rgba, played_rgba, "render_into seek matches playback");
-
-    let mut atlas_player = LibassRenderer::new();
-    atlas_player.configure(&cfg).expect("cfg");
-    atlas_player.set_script(&script_of(EVENTS)).expect("script");
-    let mut atlas_a = SubtitleAtlas::default();
-    for frame in 0..=175 {
-        atlas_player
-            .render_atlas_into(frame * 40, 256, 1, 2, &mut atlas_a)
-            .expect("play atlas");
-    }
-    let mut atlas_seeker = LibassRenderer::new();
-    atlas_seeker.configure(&cfg).expect("cfg");
-    atlas_seeker.set_script(&script_of(EVENTS)).expect("script");
-    let mut atlas_b = SubtitleAtlas::default();
-    atlas_seeker
-        .render_atlas_into(7_000, 256, 1, 2, &mut atlas_b)
-        .expect("seek atlas");
-    let atlas_quad_pixels = |atlas: &SubtitleAtlas| -> Vec<_> {
-        let stride = atlas.width as usize;
-        atlas
-            .quads
-            .iter()
-            .map(|q| {
-                let mut patch = Vec::with_capacity(q.width as usize * q.height as usize);
-                for row in 0..q.height as usize {
-                    let start = (q.src_y as usize + row) * stride + q.src_x as usize;
-                    patch.extend_from_slice(&atlas.r8_coverage[start..start + q.width as usize]);
-                }
-                (q.dst_x, q.dst_y, q.width, q.height, q.rgba, patch)
-            })
-            .collect()
-    };
-    assert_eq!(
-        atlas_quad_pixels(&atlas_b),
-        atlas_quad_pixels(&atlas_a),
-        "render_atlas_into seek matches playback"
-    );
-
-    let packed_seek = atlas_seeker
-        .with_packed_atlas(5_500, 256, 1, 2, |_, _, _, _, q| {
-            q.iter()
-                .map(|i| (i.dst_x, i.dst_y, i.w, i.h, i.color))
-                .collect::<Vec<_>>()
-        })
-        .expect("with_packed_atlas seek");
-    let packed_play = atlas_player
-        .with_packed_atlas(5_500, 256, 1, 2, |_, _, _, _, q| {
-            q.iter()
-                .map(|i| (i.dst_x, i.dst_y, i.w, i.h, i.color))
-                .collect::<Vec<_>>()
-        })
-        .expect("with_packed_atlas play");
-    assert_eq!(
-        packed_seek, packed_play,
-        "with_packed_atlas seek matches playback"
-    );
 }
 
 #[test]
@@ -1433,71 +1373,17 @@ fn the_scripts_own_fonts_are_not_extracted() {
     assert!(frame.empty, "adapter must not extract [Fonts]");
 }
 
-#[test]
-fn parses_while_the_shown_track_renders() {
-    let renderer = Arc::new(LibassRenderer::new());
-    renderer
-        .prepare_shared(snapshot(DRAWING_EVENT))
-        .expect("prepare");
-    renderer
-        .render_shared(1_000_000, 96, 64)
-        .expect("initial render");
-
-    let mut events = String::with_capacity(200_000 * 64);
-    for i in 0..200_000 {
-        let times = if i == 0 {
-            "0:00:10.00,0:00:11.00"
-        } else {
-            "1:00:00.00,1:00:01.00"
-        };
-        events.push_str(&format!(
-            "Dialogue: 0,{times},D,,0,0,0,,{{\\pos(10,10)}}line {i}\n"
-        ));
+fn counting_config() -> SubtitleRenderConfig {
+    SubtitleRenderConfig {
+        count_cost: true,
+        ..SubtitleRenderConfig::default()
     }
-    let large = snapshot(&events);
-
-    let started = Arc::new(AtomicBool::new(false));
-    let done = Arc::new(AtomicBool::new(false));
-    let r_parse = Arc::clone(&renderer);
-    let s_flag = Arc::clone(&started);
-    let d_flag = Arc::clone(&done);
-    let handle = thread::spawn(move || {
-        s_flag.store(true, Ordering::Release);
-        let t0 = Instant::now();
-        let res = r_parse.prepare_shared(large);
-        let elapsed = t0.elapsed();
-        d_flag.store(true, Ordering::Release);
-        (res, elapsed)
-    });
-
-    while !started.load(Ordering::Acquire) {
-        thread::yield_now();
-    }
-    let mut longest = Duration::ZERO;
-    let mut renders = 0usize;
-    while !done.load(Ordering::Acquire) {
-        let t0 = Instant::now();
-        let _frame = renderer.render_shared(1_000_000, 96, 64).expect("render");
-        let dt = t0.elapsed();
-        longest = longest.max(dt);
-        renders += 1;
-    }
-    let (prepared, preparing) = handle.join().expect("join");
-    assert!(prepared.is_ok());
-    assert!(
-        longest.as_secs_f64() * 4.0 < preparing.as_secs_f64(),
-        "render waited {:?} during {:?} prepare ({renders} renders)",
-        longest,
-        preparing
-    );
-    let after = renderer.render_shared(10_500_000, 96, 64).expect("after");
-    assert!(!after.empty);
 }
 
 #[test]
 fn frames_count_what_their_subtitles_cost() {
     let mut renderer = LibassRenderer::new();
-    renderer.set_count_cost(true);
+    renderer.configure(&counting_config()).expect("configure");
     let events = "\
         Dialogue: 0,0:00:01.00,0:00:03.00,D,,0,0,0,,{\\pos(10,10)}Hi\n\
         Dialogue: 0,0:00:01.00,0:00:03.00,D,,0,0,0,,{\\pos(10,30)\\blur2}Blur\n\
@@ -1528,7 +1414,7 @@ fn frames_count_what_their_subtitles_cost() {
     assert_eq!(text.cost.vector_clips, 0);
 
     let mut plain = LibassRenderer::new();
-    plain.set_count_cost(true);
+    plain.configure(&counting_config()).expect("configure");
     plain
         .prepare(snapshot(
             "Dialogue: 0,0:00:01.00,0:00:02.00,D,,0,0,0,,{\\pos(10,10)}Hi\n",
@@ -1551,7 +1437,7 @@ fn a_long_malformed_block_counts_in_one_pass() {
     }
     event.push_str("}Hi\n");
     let mut renderer = LibassRenderer::new();
-    renderer.set_count_cost(true);
+    renderer.configure(&counting_config()).expect("configure");
     renderer.prepare(snapshot(&event)).expect("prepare");
     let frame = renderer.render(1_500_000, 96, 64).expect("render");
     assert_eq!(frame.cost.events, 1);
@@ -1610,44 +1496,7 @@ fn a_screen_size_draws_the_video_sizes_layout_with_more_pixels() {
 }
 
 #[test]
-fn the_selection_draws_at_the_screen_size() {
-    let mut selection = SubtitleRendererSelection::new(LibassRenderer::new());
-    selection.prepare(snapshot(DRAWING_EVENT)).expect("prepare");
-    let frame = selection
-        .render_scaled(1_000_000, 192, 128, 96, 64)
-        .expect("render_scaled");
-    assert_eq!(frame.width, 192);
-    assert!(frame.cost.milliseconds >= 0.0);
-}
-
-#[test]
-fn the_selection_times_every_render() {
-    let mut selection = SubtitleRendererSelection::new(LibassRenderer::new());
-    let observed: Arc<Mutex<Vec<f64>>> = Arc::new(Mutex::new(Vec::new()));
-    let obs_cb = Arc::clone(&observed);
-    selection.observe_cost(move |ms| obs_cb.lock().expect("lock").push(ms));
-    selection
-        .prepare(snapshot(
-            "Dialogue: 0,0:00:01.00,0:00:03.00,D,,0,0,0,,{\\pos(10,10)\\blur3}Hi\n",
-        ))
-        .expect("prepare");
-    let drawn = selection.render(1_500_000, 96, 64).expect("drawn");
-    assert!(drawn.cost.milliseconds > 0.0);
-    assert!(!drawn.cost.counted);
-    assert_eq!(drawn.cost.events, 0);
-    assert_eq!(drawn.cost.count_milliseconds, 0.0);
-
-    selection.libass_mut().set_count_cost(true);
-    let frame = selection.render(1_600_000, 96, 64).expect("counted");
-    assert!(frame.cost.milliseconds >= 0.0);
-    assert!(frame.cost.counted);
-    assert_eq!(frame.cost.events, 1);
-    assert_eq!(frame.cost.blurred, 1);
-    assert_eq!(observed.lock().expect("lock").len(), 2);
-}
-
-#[test]
-fn zero_alloc_surface_atlas_and_font_diagnostics_work() {
+fn a_factory_renderer_draws_and_clears_the_surface() {
     use hikari_libass::renderer::LibassRendererFactory;
     use hikari_video::subtitle_render::{SubtitleRendererFactory, dirty_rect_is_empty};
 
@@ -1711,65 +1560,6 @@ fn zero_alloc_surface_atlas_and_font_diagnostics_work() {
         }
     );
     assert!(surface.rgba8_premul.iter().all(|&b| b == 0));
-
-    let mut diags: Vec<FontDiagnostic> = Vec::new();
-    renderer.font_diagnostics(&mut diags);
-    assert!(!diags.is_empty(), "expected ASS_FontDiagnostics entries");
-    assert!(diags.iter().any(|d| d.from_memory && d.missing_glyphs == 0));
-
-    let mut atlas = SubtitleAtlas::default();
-    let ast = renderer.render_atlas_into(1500, &mut atlas).expect("atlas");
-    match ast {
-        SubtitleAtlasStatus::Packed { quad_count, cost } => {
-            assert!(quad_count > 0);
-            assert_eq!(cost.expect("cost").events, 1);
-            assert!(!atlas.r8_coverage.is_empty());
-            assert_eq!(atlas.quads.len(), quad_count);
-            assert!(atlas.width > 0 && atlas.height > 0);
-        }
-        other => panic!("expected Packed, got {other:?}"),
-    }
-}
-
-#[test]
-fn frame_tools_render_crop_and_ink_bounds() {
-    let line_box =
-        "Dialogue: 0,0:00:00.00,0:00:02.00,D,,0,0,0,,{\\pos(4,4)\\p1}m 0 0 l 12 0 12 10 0 10\n";
-    let line_word = "Dialogue: 0,0:00:00.00,0:00:02.00,D,,0,0,0,,{\\pos(40,20)}A\n";
-
-    let mut renderer = LibassRenderer::new();
-    renderer.prepare(snapshot(line_box)).expect("prepare box");
-    let box_ov = renderer.render(1_000_000, 96, 64).expect("render box");
-    let box_bounds = overlay_bounds(&box_ov).expect("box ink");
-    assert!(box_bounds.x <= 4 && box_bounds.y <= 4);
-    assert!(box_bounds.x + box_bounds.width >= 14 && box_bounds.y + box_bounds.height >= 12);
-
-    let mut frame_bgra = vec![0u8; 96 * 64 * 4];
-    for y in 0..64usize {
-        for x in 0..96usize {
-            let off = (y * 96 + x) * 4;
-            frame_bgra[off] = x as u8;
-            frame_bgra[off + 2] = 25;
-            frame_bgra[off + 3] = 255;
-        }
-    }
-    hikari_libass::blend::composite_overlay(&box_ov, &mut frame_bgra, 96, 64, 96 * 4);
-
-    let mut crop = Vec::with_capacity(20 * 12 * 4);
-    for y in 3..15usize {
-        crop.extend_from_slice(&frame_bgra[(y * 96 + 2) * 4..(y * 96 + 22) * 4]);
-    }
-    assert_eq!(crop.len(), 20 * 12 * 4);
-    assert_eq!(
-        &crop[0..80],
-        &frame_bgra[(3 * 96 + 2) * 4..(3 * 96 + 22) * 4]
-    );
-
-    renderer.prepare(snapshot(line_word)).expect("prepare word");
-    let word_ov = renderer.render(1_000_000, 96, 64).expect("render word");
-    let word_bounds = overlay_bounds(&word_ov).expect("word ink");
-    assert!(word_bounds.x > 30);
-    assert!(overlay_bounds(&renderer.render(60_000_000, 96, 64).expect("empty")).is_none());
 }
 
 #[test]
@@ -1963,27 +1753,16 @@ fn atlas_dirty_bands_patch_incrementally_and_match_full_pack() {
         ..SubtitleRenderConfig::default()
     };
 
-    let mut incremental = LibassRenderer::new();
-    incremental.configure(&cfg).expect("cfg");
-    incremental.set_script(script.as_bytes()).expect("script");
+    let mut renderer = LibassRenderer::new();
+    renderer.configure(&cfg).expect("cfg");
+    renderer.set_script(script.as_bytes()).expect("script");
 
-    let mut view_renderer = LibassRenderer::new();
-    view_renderer.configure(&cfg).expect("cfg");
-    view_renderer.set_script(script.as_bytes()).expect("script");
-
-    let mut atlas = SubtitleAtlas::default();
     let mut gpu_shadow = Vec::<u8>::new();
     let mut gpu_dims = (0u32, 0u32, 0u32);
     let mut saw_partial_dirty_band = false;
 
     for &pts in &[500i64, 500, 1500, 2500] {
-        let status = incremental
-            .render_atlas_into(pts, 512, 1, 4, &mut atlas)
-            .expect("render_atlas_into");
-        let mut queried_bands = Vec::new();
-        incremental.atlas_dirty_bands(&mut queried_bands);
-
-        let full_pixels = view_renderer
+        let page_height = renderer
             .with_packed_atlas_view(pts, 512, 1, 4, |view| {
                 if !view.pixels_changed {
                     assert!(
@@ -2017,120 +1796,27 @@ fn atlas_dirty_bands_patch_incrementally_and_match_full_pack() {
                         "dirty-band GPU shadow diverged at pts={pts}"
                     );
                 }
-                (view.width, view.height * view.pages, view.pixels.to_vec())
+                view.height
             })
             .expect("with_packed_atlas_view");
 
-        if matches!(status, SubtitleAtlasStatus::Packed { .. }) {
-            assert_eq!(atlas.width, full_pixels.0);
-            assert_eq!(atlas.height, full_pixels.1);
-            assert_eq!(
-                atlas.r8_coverage, full_pixels.2,
-                "render_atlas_into incremental patch diverged at pts={pts}"
-            );
-            assert!(
-                queried_bands
-                    .iter()
-                    .all(|b| b.height > 0 && b.y + b.height <= full_pixels.1)
-            );
-        }
+        let mut queried_bands = Vec::new();
+        renderer.atlas_dirty_bands(&mut queried_bands);
+        assert!(
+            queried_bands
+                .iter()
+                .all(|b| b.height > 0 && b.y + b.height <= page_height)
+        );
     }
     assert!(
         saw_partial_dirty_band,
         "expected at least one partial incremental dirty band when static shape stays pinned"
     );
 
-    incremental.reset_atlas();
+    renderer.reset_atlas();
     let mut after_reset = Vec::new();
-    incremental.atlas_dirty_bands(&mut after_reset);
+    renderer.atlas_dirty_bands(&mut after_reset);
     assert!(after_reset.is_empty());
-
-    atlas.clear();
-    let repacked = incremental
-        .render_atlas_into(2500, 512, 1, 4, &mut atlas)
-        .expect("repack after reset_atlas at same pts");
-    assert!(
-        matches!(repacked, SubtitleAtlasStatus::Packed { quad_count, .. } if quad_count > 0),
-        "reset_atlas must force redraw at same pts, got {repacked:?}"
-    );
-    assert!(!atlas.r8_coverage.is_empty());
-    assert!(!atlas.quads.is_empty());
-
-    let expected_at_1500 = incremental
-        .with_packed_atlas_view(1500, 512, 1, 4, |view| {
-            (view.width, view.height * view.pages, view.pixels.to_vec())
-        })
-        .expect("with_packed_atlas_view before render_atlas_into");
-    atlas.clear();
-    let after_view = incremental
-        .render_atlas_into(1500, 512, 1, 4, &mut atlas)
-        .expect("render_atlas_into at same pts after with_packed_atlas_view");
-    assert!(
-        matches!(after_view, SubtitleAtlasStatus::Packed { quad_count, .. } if quad_count > 0),
-        "with_packed_atlas_view must force redraw on subsequent render_atlas_into, got {after_view:?}"
-    );
-    assert_eq!(atlas.width, expected_at_1500.0);
-    assert_eq!(atlas.height, expected_at_1500.1);
-    assert_eq!(atlas.r8_coverage, expected_at_1500.2);
-
-    let alt_script = concat!(
-        "[Script Info]\nScriptType: v4.00+\nPlayResX: 320\nPlayResY: 180\n\n",
-        "[V4+ Styles]\n",
-        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, ",
-        "BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, ",
-        "BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
-        "Style: D,sans-serif,20,&H0000FF00,&H000000FF,&H00000000,&H00000000,",
-        "0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1\n\n",
-        "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
-        "Dialogue: 0,0:00:00.00,0:00:05.00,D,,0,0,0,,{\\an7\\pos(8,8)\\p1}m 0 0 l 96 0 48 48 0 48{\\p0}\n",
-        "Dialogue: 0,0:00:00.00,0:00:05.00,D,,0,0,0,,{\\an7\\pos(120,8)\\p1}m 0 0 l 16 0 16 12 0 12{\\p0}\n",
-    );
-    let mut other = LibassRenderer::new();
-    other.configure(&cfg).expect("other cfg");
-    other
-        .set_script(alt_script.as_bytes())
-        .expect("other script");
-
-    let mut shared_scratch = SubtitleAtlas::default();
-    let _ = incremental
-        .render_atlas_into(500, 512, 1, 4, &mut shared_scratch)
-        .expect("r1 500");
-    let _ = other
-        .render_atlas_into(500, 512, 1, 4, &mut shared_scratch)
-        .expect("r2 500 overwrites shared scratch");
-    let _ = incremental
-        .render_atlas_into(2500, 512, 1, 4, &mut shared_scratch)
-        .expect("r1 2500 into shared scratch");
-    let mut ref_r1 = LibassRenderer::new();
-    ref_r1.configure(&cfg).expect("ref cfg");
-    ref_r1.set_script(script.as_bytes()).expect("ref script");
-    let mut ref_atlas = SubtitleAtlas::default();
-    let _ = ref_r1
-        .render_atlas_into(2500, 512, 1, 4, &mut ref_atlas)
-        .expect("ref 2500");
-    assert_eq!(
-        shared_scratch.r8_coverage.len(),
-        (shared_scratch.width * shared_scratch.height) as usize
-    );
-    let sample_quads = |a: &SubtitleAtlas| -> Vec<_> {
-        let stride = a.width as usize;
-        a.quads
-            .iter()
-            .map(|q| {
-                let mut patch = Vec::with_capacity(q.width as usize * q.height as usize);
-                for row in 0..q.height as usize {
-                    let start = (q.src_y as usize + row) * stride + q.src_x as usize;
-                    patch.extend_from_slice(&a.r8_coverage[start..start + q.width as usize]);
-                }
-                (q.dst_x, q.dst_y, q.width, q.height, q.rgba, patch)
-            })
-            .collect()
-    };
-    assert_eq!(
-        sample_quads(&shared_scratch),
-        sample_quads(&ref_atlas),
-        "shared scratch SubtitleAtlas across two renderers must never leave stale pixels or quads"
-    );
 
     let probe = hikari_libass::probe_fork_dependency_load().expect("fork probe");
     assert!(probe.library_version >= 0x0170_5050);

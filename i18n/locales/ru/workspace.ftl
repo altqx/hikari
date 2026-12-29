@@ -28,8 +28,6 @@ workspace-px = пикс.
 
 workspace-panel = Панель
 
-workspace-swap-side-bars = Поменять боковые панели местами
-
 workspace-dock-floating-panels-to-lock = Закрепите плавающие панели, чтобы заблокировать раскладку
 
 workspace-lock-layout = Заблокировать раскладку
@@ -94,21 +92,7 @@ workspace-it-was-written-by-a = он записан более новой вер
 
 workspace-its-format-is-not-known = формат не распознан
 
-workspace-it-names-panels-from-a = в нём указаны панели из более новой версии
-
-workspace-it-was-made-with = он создан в { $arg1 }
-
-workspace-it-names-an-unknown-panel = в нём указана неизвестная панель ({ $arg1 })
-
 workspace-it-holds-no-layout = в нём нет раскладки
-
-workspace-it-holds-no-classic-arrangement = в нём нет расположения «Classic»
-
-workspace-it-holds-more-windows-or = в нём больше окон или панелей, чем поддерживает HikariSub
-
-workspace-it-puts-a-floating-panel = плавающая панель помещена в несуществующее окно
-
-workspace-it-puts-a-panel-in = панель помещена в несуществующее окно
 
 workspace-the-docking-engine-could-not = системе закрепления панелей не удалось его восстановить
 

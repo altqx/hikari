@@ -4,76 +4,14 @@ use crate::scan::{
     right_case,
 };
 use crate::scripts::script_of;
-use crate::segment::{CaseMapping, SpellingText, is_sea_script};
-use hikari_document::{
-    Command, CommandRefusal, DocumentSession, DraftChange, InvalidCommitPolicy, Selection,
-    SubtitleDocument,
-};
-use hikari_subtitle::{Line, LineId, SharedLine};
+use crate::segment::{SpellingText, is_sea_script, lower_char};
+use hikari_document::{Command, CommandRefusal, DocumentSession, Selection, SubtitleDocument};
+use hikari_subtitle::{LineId, SharedLine};
 use std::collections::{BTreeSet, HashSet};
 
 /// True when `document` has `TLMode: Yes` in `[Script Info]`.
 pub fn spells_translation(document: &SubtitleDocument) -> bool {
     document.script_info(b"TLMode") == Some(b"Yes")
-}
-
-/// Replaces `misspell` in the line's draft (or committed text) and commits as one undo step.
-/// Returns the caret UTF-8 byte offset after the replacement.
-pub fn replace_in_editor(
-    session: &mut DocumentSession,
-    line: LineId,
-    translation: bool,
-    misspell: &Misspell,
-    replacement: &str,
-) -> Result<usize, CommandRefusal> {
-    if session.is_read_only() {
-        return Err(CommandRefusal::ReadOnly);
-    }
-    let drafted = session.draft_line() == Some(line);
-    if drafted
-        && session.draft_problem().is_some()
-        && session.invalid_commit_policy() == InvalidCommitPolicy::Block
-    {
-        return Err(CommandRefusal::InvalidDraft);
-    }
-    let record: Line = if drafted {
-        session.draft_record().ok_or(CommandRefusal::UnknownLine)?
-    } else {
-        session
-            .document()
-            .line(line)
-            .map(|l| (**l).clone())
-            .ok_or(CommandRefusal::UnknownLine)?
-    };
-    let raw_bytes = if translation {
-        record.translation()
-    } else {
-        &record.text
-    };
-    let format = session.document().parts().format;
-    let mut text = String::from_utf8_lossy(raw_bytes).into_owned();
-    let caret = replace_misspell(
-        &misspell.word,
-        replacement,
-        misspell.range.clone(),
-        format,
-        &mut text,
-    );
-    let mut change = DraftChange::default();
-    if translation {
-        change.translation = Some(text.into_bytes());
-    } else {
-        change.text = Some(text.into_bytes());
-    }
-    if !session.edit_draft(line, &change) {
-        return Err(CommandRefusal::Protected);
-    }
-    if !session.commit_draft_as(b"Correcting spelling errors in the text field")
-        && session.draft_line().is_some()
-    {
-        return Err(CommandRefusal::InvalidDraft);
-    }
-    Ok(caret)
 }
 
 /// Filtering options for [`SpellCheckWalk`].
@@ -129,13 +67,13 @@ fn line_text(document: &SubtitleDocument, row: usize) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
-fn same_no_case(a: &str, b: &str, cases: CaseMapping) -> bool {
+fn same_no_case(a: &str, b: &str) -> bool {
     let mut ia = a.chars();
     let mut ib = b.chars();
     loop {
         match (ia.next(), ib.next()) {
             (Some(ca), Some(cb)) => {
-                if cases.to_lower(ca) != cases.to_lower(cb) {
+                if lower_char(ca) != lower_char(cb) {
                     return false;
                 }
             }
@@ -370,8 +308,7 @@ impl SpellCheckWalk {
         if replacement.is_empty() || misspell.is_empty() {
             return Ok(WalkResult::Unchanged);
         }
-        let cases = self.spelling.cases;
-        let find: String = misspell.chars().map(|c| cases.to_lower(c)).collect();
+        let find: String = misspell.chars().map(lower_char).collect();
         let document = session.document();
         let format = document.parts().format;
         let translation_mode = spells_translation(document);
@@ -400,16 +337,16 @@ impl SpellCheckWalk {
                     Some(|w: &str| checker.check_word(w, true)),
                 )
                 .into_iter()
-                .filter(|item| same_no_case(&item.word, &find, cases))
+                .filter(|item| same_no_case(&item.word, &find))
                 .collect()
             } else {
-                find_misspells(&text, &find, format, &self.spelling.segment, cases)
+                find_misspells(&text, &find, format, &self.spelling.segment)
             };
             if found.is_empty() {
                 continue;
             }
             for item in found.iter().rev() {
-                let cased = right_case(replacement, &item.word, cases);
+                let cased = right_case(replacement, &item.word);
                 replace_misspell(&item.word, &cased, item.range.clone(), format, &mut text);
             }
             replaced_count += found.len();
@@ -493,10 +430,7 @@ impl SpellCheckWalk {
     }
 
     fn is_ignored(&self, word: &str) -> bool {
-        let cases = self.spelling.cases;
-        self.ignored
-            .iter()
-            .any(|item| same_no_case(item, word, cases))
+        self.ignored.iter().any(|item| same_no_case(item, word))
     }
 
     fn find_next_misspell(
@@ -547,7 +481,7 @@ impl SpellCheckWalk {
             }
             while self.last_misspell < self.errors.len() {
                 let word = &self.errors[self.last_misspell].word;
-                if options.ignore_upper_case && is_all_upper_case(word, self.spelling.cases) {
+                if options.ignore_upper_case && is_all_upper_case(word) {
                     self.last_misspell += 1;
                     continue;
                 }

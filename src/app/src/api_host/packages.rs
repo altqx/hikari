@@ -29,7 +29,6 @@ struct Wanted {
     approved: Option<String>,
 }
 
-/// Between the call that names a package and the one that answers with what came of it.
 #[derive(Default)]
 pub(super) struct PackageDesk {
     wanted: Option<Wanted>,
@@ -56,7 +55,6 @@ pub(crate) fn is_about_package(operation: &str) -> bool {
     matches!(operation, "plugins.review" | "plugins.install")
 }
 
-/// Calls the API twice: to learn which package is meant, and to answer once the background has dealt with it.
 pub(crate) async fn call_about_package(
     caller: Caller,
     operation: String,

@@ -1,7 +1,7 @@
 use gpui::{
-    App, AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
-    Global, IntoElement, ParentElement as _, Pixels, Render, ScrollHandle, SharedString,
-    Styled as _, Subscription, Window, div, px, size,
+    App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable, FontWeight, Global,
+    IntoElement, ParentElement as _, Pixels, Render, ScrollHandle, SharedString, Styled as _,
+    Subscription, Window, div, px, size,
 };
 use hikari_document::DocumentId;
 use hikari_i18n::{FluentArgs, FluentValue};
@@ -34,12 +34,6 @@ pub struct ResampleVideoMatrix(pub fn(&App) -> Option<String>);
 
 impl Global for ResampleVideoMatrix {}
 
-#[derive(Clone, Debug)]
-pub enum ResampleDialogEvent {
-    Applied,
-    Closed,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Aspect {
     Keep,
@@ -68,7 +62,6 @@ enum Spin {
     Bottom,
 }
 
-/// Resample Subtitles dialog matching qt-final `ResampleWindow.qml`.
 pub struct ResampleDialogView {
     focus_handle: FocusHandle,
     scroll: ScrollHandle,
@@ -92,8 +85,6 @@ pub struct ResampleDialogView {
     spins: [Entity<SpinBox>; 8],
     _subscriptions: Vec<Subscription>,
 }
-
-impl EventEmitter<ResampleDialogEvent> for ResampleDialogView {}
 
 impl Focusable for ResampleDialogView {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
@@ -152,7 +143,6 @@ impl ResampleDialogView {
                     if this.visible && this.document_id != event.current {
                         this.visible = false;
                         this.document_id = None;
-                        cx.emit(ResampleDialogEvent::Closed);
                         cx.notify();
                     }
                 }),
@@ -227,18 +217,6 @@ impl ResampleDialogView {
             spins,
             _subscriptions: subscriptions,
         }
-    }
-
-    pub fn is_visible(&self) -> bool {
-        self.visible
-    }
-
-    pub fn from_resolution(&self) -> Resolution {
-        self.from
-    }
-
-    pub fn to_resolution(&self) -> Resolution {
-        self.to
     }
 
     pub fn aspect(&self) -> Aspect {
@@ -359,7 +337,6 @@ impl ResampleDialogView {
 
     pub fn close(&mut self, cx: &mut Context<Self>) {
         self.visible = false;
-        cx.emit(ResampleDialogEvent::Closed);
         cx.notify();
     }
 
@@ -471,10 +448,6 @@ impl ResampleDialogView {
         (sx / sy - 1.0).abs() >= 0.01
     }
 
-    pub fn aspect_section_visible(&self) -> bool {
-        self.shape_differs()
-    }
-
     pub fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.same() {
             return false;
@@ -520,7 +493,6 @@ impl ResampleDialogView {
         let ok = change_resolution_with_notices(&session_entity, from, to, true, options, cx);
         if ok {
             self.visible = false;
-            cx.emit(ResampleDialogEvent::Applied);
             cx.notify();
         }
         ok

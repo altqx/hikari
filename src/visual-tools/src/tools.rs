@@ -2,9 +2,7 @@ use hikari_cmath_sys::ExactMaths;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use hikari_document::{
-    Command, CommandRefusal, DocumentSession, InvalidCommitPolicy, Selection, SubtitleDocument,
-};
+use hikari_document::{Command, CommandRefusal, DocumentSession, Selection, SubtitleDocument};
 use hikari_seams::{ShapeClipper, TextMeasurePort};
 use hikari_subtitle::{
     Chunked, DocumentParts, DocumentTime, Extradata, Line, LineId, Record, Section, SectionKind,
@@ -20,7 +18,6 @@ use crate::timebase::LegacyTimebase;
 use crate::view::{IntRect, PointF, VideoView};
 use crate::visual_gradient::{GradientRefusal, KeptGradient};
 
-pub const LEGACY_FAMILY_COUNT: usize = 11;
 pub const FAMILY_COUNT: usize = 14;
 pub const VALUE_LIMIT: f64 = 1e8;
 
@@ -200,29 +197,6 @@ pub fn family_of_hotkey(symbol: &str) -> Option<Family> {
         .map(|info| info.family)
 }
 
-pub fn vector_clip_option_of_hotkey(symbol: &str) -> Option<String> {
-    const MODES: [&str; 6] = [
-        "VIDEO_VECTOR_CLIP_DRAG",
-        "VIDEO_VECTOR_CLIP_LINE",
-        "VIDEO_VECTOR_CLIP_BEZIER",
-        "VIDEO_VECTOR_CLIP_BSPLINE",
-        "VIDEO_VECTOR_CLIP_POINT",
-        "VIDEO_VECTOR_CLIP_DELETE",
-    ];
-    for (i, mode) in MODES.iter().enumerate() {
-        if *mode == symbol {
-            return Some(format!("mode{i}"));
-        }
-    }
-    if symbol == "VIDEO_VECTOR_CLIP_FREEHAND" {
-        return Some("freehand".to_owned());
-    }
-    if symbol == "VIDEO_VECTOR_CLIP_INVERT" {
-        return Some("invert".to_owned());
-    }
-    None
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PointerKind {
     Enter,
@@ -329,6 +303,18 @@ pub struct NamedHandle {
     pub filled: bool,
 }
 
+impl NamedHandle {
+    pub(crate) const fn open(path: Vec<PointF>, reach: f32, name: i32) -> Self {
+        Self {
+            path,
+            reach,
+            name,
+            closed: false,
+            filled: false,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HandleColours {
     pub fill: u32,
@@ -414,6 +400,19 @@ impl Default for ToolValue {
             swatch: 0,
             marked: false,
             icon_role: String::new(),
+        }
+    }
+}
+
+impl ToolValue {
+    pub(crate) fn number(name: &str, label: &str, text: String, group: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            label: label.to_owned(),
+            text,
+            editable: true,
+            group: group.to_owned(),
+            ..Self::default()
         }
     }
 }
@@ -528,7 +527,6 @@ pub enum ToolNotice {
     CannotMeasureText(String),
     CannotAssignStyleTag { tag: String, value: String },
     CannotReadClipRectangle,
-    BadRange,
     DoubleMBlocked,
     EmptyDrawingResult,
     GradientProblem(crate::gradient::Problem),
@@ -718,35 +716,6 @@ impl Gesture {
         self.staged.get(&(line, translation)).map(Vec::as_slice)
     }
 
-    pub fn staged_key(&self) -> Vec<u8> {
-        let mut key = Vec::new();
-        let mut add = |id: LineId, kind: u8, text: &[u8]| {
-            key.extend_from_slice(id.0.to_string().as_bytes());
-            key.push(kind);
-            key.extend_from_slice(text);
-            key.push(0x1f);
-        };
-        for (&(id, tl), text) in &self.staged {
-            add(id, if tl { b't' } else { b's' }, text);
-        }
-        for (&id, copies) in &self.replacements {
-            for copy in copies {
-                let mut buf = Vec::new();
-                for time in [copy.start, copy.end] {
-                    if let Some(t) = time {
-                        buf.extend_from_slice(t.microseconds().to_string().as_bytes());
-                    } else {
-                        buf.push(b'-');
-                    }
-                }
-                buf.push(b' ');
-                buf.extend_from_slice(&copy.text);
-                add(id, b'r', &buf);
-            }
-        }
-        key
-    }
-
     pub fn apply_to(&self, document: &mut SubtitleDocument) {
         for (&id, copies) in &self.replacements {
             let _ = replace_line(document, id, copies, None);
@@ -914,9 +883,7 @@ impl Gesture {
         if let Some(draft_line) = session.draft_line()
             && touches.contains(&draft_line)
         {
-            if session.draft_problem().is_some()
-                && session.invalid_commit_policy() == InvalidCommitPolicy::Block
-            {
+            if session.draft_problem().is_some() {
                 return Err(CommandRefusal::InvalidDraft);
             }
             if !session.commit_draft() && session.draft_line().is_some() {

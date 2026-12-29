@@ -18,14 +18,6 @@ review-new = Новое
 
 review-removed = Удалено
 
-review-text =
-    { $count ->
-        [one] { $arg1 }: { $count }
-        [few] { $arg1 }: { $count }
-        [many] { $arg1 }: { $count }
-       *[other] { $arg1 }: { $count }
-    }
-
 review-changed = Изменено, { $arg1 }
 
 review-new-file = Новый файл, { $arg1 }
@@ -213,8 +205,6 @@ review-change-s =
     }
 
 review-go-to-tab = Перейти ко вкладке
-
-review-show-the-review-panel = Показать панель проверки
 
 review-sub-agents = Подагенты: { $arg1 }
 

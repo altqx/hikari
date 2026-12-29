@@ -1,5 +1,3 @@
-//! The notes that only a `.hss` keeps: every kind, on a Line, a time or the whole file.
-
 use hikari_hss::{HssId, NoteKind};
 use hikari_hss_session::{
     FileNote, FileNoteText, NoteFor, add_file_note, can_turn_into_note, edit_file_note,
@@ -17,7 +15,6 @@ const EDIT_STEP: &str = "Edit note";
 #[derive(Default)]
 pub(crate) struct FileNotes {
     list: Vec<FileNote>,
-    /// The Line that each note marks, with its row.
     lines: Vec<Option<(LineId, usize)>>,
     find_lines: QcNoteLines,
     read_from: Option<ReadKey>,
@@ -83,7 +80,6 @@ impl FileNotes {
         kinds.filter(|held| *held == kind).count()
     }
 
-    /// The open notes on each Line.
     pub(super) fn marks(&self) -> impl Iterator<Item = (LineId, &FileNote)> {
         let placed = self.lines.iter().zip(&self.list);
         placed
@@ -126,7 +122,6 @@ impl ProblemsPanelView {
         details.join(" · ")
     }
 
-    /// The shown notes with what they are sorted by.
     pub(super) fn file_note_entries(
         &self,
         hide_done: bool,
@@ -145,30 +140,22 @@ impl ProblemsPanelView {
             .map(|(index, (note, at))| {
                 let row = at.map_or(0, |(_, row)| row + 1);
                 let place = if row == 0 { usize::MAX } else { row };
-                let key = format!("file-note:{}", note.id.as_str());
                 let text = note.text.text_lines.join("\n");
                 let entry = ProblemListEntry {
-                    id: key.clone(),
-                    key,
+                    key: format!("file-note:{}", note.id.as_str()),
                     kind: ProblemEntryKind::Note,
                     line_id: at.map(|(line, _)| line),
-                    line_index: at.map(|(_, row)| row),
                     row,
                     severity: ProblemSeverity::Info,
                     source: QC_SOURCE.to_owned(),
-                    source_name: String::new(),
                     message: text.clone(),
                     text,
                     section: note.text.section.clone().unwrap_or_default(),
-                    fixes: Vec::new(),
-                    note_index: None,
                     ms: ms_of(note).unwrap_or_default(),
-                    time_text: String::new(),
                     done: note.text.done,
                     place: self.details(note, cx),
-                    file_problem: None,
                     file_note: Some(index),
-                    repairs: Vec::new(),
+                    ..Default::default()
                 };
                 ((place, 0, ms_of(note).unwrap_or(-1)), entry)
             })
@@ -324,7 +311,6 @@ impl ProblemsPanelView {
         done
     }
 
-    /// Runs the edits of one saved note as one undo step.
     fn as_one_step(
         &mut self,
         step: &str,

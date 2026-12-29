@@ -52,8 +52,6 @@ video-pause = Пауза
 
 video-play = Воспроизвести
 
-video-play-line = Воспроизвести строку
-
 video-play-the-current-line = Воспроизвести текущую строку
 
 video-stop = Остановить
@@ -75,8 +73,6 @@ video-all-files = Все файлы (*)
 video-frame-e9268061 = кадр { $arg1 } / { $arg2 }
 
 video-video-f9356318 = Видео ({ $arg1 })
-
-video-keyframes-file-txt-pass-stats = Файл ключевых кадров (*.txt *.pass *.stats *.log)
 
 video-the-file-could-not-be = не удалось прочитать файл
 
@@ -150,8 +146,6 @@ video-zoom-level = Уровень масштаба
 
 video-unload-video = Закрыть видео
 
-video-filters = Фильтры
-
 video-move-video-to-the-selected = Переходить к видео по выбранной строке
 
 video-after-moving-play = После перехода воспроизводить
@@ -191,8 +185,6 @@ video-press-esc-to-exit-full = Нажмите Esc для выхода из по�
 video-seek-bar = Полоса перемотки
 
 video-no-line-at-this-time = На это время нет строки
-
-video-video-time = Время видео, { $arg1 }
 
 video-leave-full-screen = Выйти из полноэкранного режима
 
@@ -258,8 +250,6 @@ video-cancel = Отмена
 
 video-volume = Громкость
 
-video-cannot-change-ycbcr-matrix = Не удалось изменить матрицу YCbCr
-
 video-invalid-keyframes-format = Неверный формат ключевых кадров
 
 video-indexing-error-occurred = Ошибка индексации: { $arg1 }
@@ -278,15 +268,9 @@ video-invalid-fps-value = Неверное значение FPS.
 
 video-no-video-open = Видео не открыто
 
-video-opening-dummy-video = Открытие фиктивного видео…
-
 video-indexing = Индексация { $arg1 }…
 
 video-video-unavailable = Видео недоступно: { $arg1 }
-
-video-frame-of-9ef0ff38 = Кадр { $arg1 } из { $arg2 }
-
-video-frame-of-f6f62625 = Кадр { $arg1 } из { $arg2 } · { $arg3 }
 
 video-none = Нет
 
@@ -315,10 +299,6 @@ video-frames =
 video-unknown = Неизвестно
 
 video-rgb-bit = RGB, { $arg1 } бит
-
-video-greyscale-bit = Оттенки серого, { $arg1 } бит
-
-video-yuv-bit-18df449a = YUV, { $arg1 } бит
 
 video-yuv-bit-572a8a9f = YUV { $arg1 }, { $arg2 } бит
 

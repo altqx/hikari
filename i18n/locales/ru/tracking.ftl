@@ -216,8 +216,6 @@ tracking-open-tracking-data = Открыть данные трекинга
 
 tracking-tracking-data-txt = Данные трекинга (*.txt)
 
-tracking-all-files = Все файлы (*)
-
 tracking-apply-motion-data = Применить данные движения
 
 tracking-motion-data = Данные движения

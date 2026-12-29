@@ -198,7 +198,6 @@ pub struct HonyaBibleEntry {
     pub conflict: bool,
 }
 
-/// Live Honya glossary, character bible, and deterministic audit projection for [`SwarmSnapshot`].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HonyaLiveSnapshot {
@@ -284,7 +283,6 @@ pub struct SwarmBudgetSnapshot {
     pub exceeded_reason: Option<String>,
 }
 
-/// Complete live state of one `$swarm` consumed by the GPUI Swarm UI (`AI-UI-6`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SwarmSnapshot {
@@ -458,7 +456,6 @@ pub enum SwarmCommand {
     },
 }
 
-/// Maintains live [`SwarmSnapshot`] projections by reducing incremental [`SwarmEvent`]s.
 #[derive(Debug, Default)]
 pub struct SwarmProjection {
     swarms: BTreeMap<String, SwarmSnapshot>,
@@ -477,14 +474,6 @@ impl SwarmProjection {
 
     pub fn is_empty(&self) -> bool {
         self.swarms.is_empty()
-    }
-
-    pub fn active_swarm_id(&self) -> Option<&str> {
-        self.active_swarm.as_deref()
-    }
-
-    pub fn set_active_swarm(&mut self, swarm_id: Option<String>) {
-        self.active_swarm = swarm_id;
     }
 
     pub fn snapshot(&self, swarm_id: &str) -> Option<&SwarmSnapshot> {
@@ -508,10 +497,6 @@ impl SwarmProjection {
             .values()
             .rev()
             .find(|snap| snap.session_id == session_id)
-    }
-
-    pub fn snapshots(&self) -> Vec<SwarmSnapshot> {
-        self.swarms.values().cloned().collect()
     }
 
     pub fn apply_event(&mut self, event: SwarmEvent) -> String {

@@ -128,7 +128,6 @@ fn choose_shortcuts_file(cx: &mut App) {
                 all_files_filter(),
             ],
             multiple: false,
-            initial_dir: Some(start.clone()),
         },
         start,
         title.into(),

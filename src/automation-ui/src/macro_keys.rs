@@ -1,11 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use gpui::{App, BorrowAppContext as _, Entity, Global};
-use hikari_automation::{
-    AliasProblem, AutomationRegistry, MacroIdentity, alias_of_legacy_name, script_file_name,
-};
+use hikari_automation::{AliasProblem, AutomationRegistry, MacroIdentity, script_file_name};
 use hikari_hotkeys::{
-    MacroProblem, RegisteredMacroCommand, UnusableMacro, is_plugin_command, legacy_name_of,
+    MacroProblem, RegisteredMacroCommand, UnusableMacro, alias_of_legacy_name, is_plugin_command,
+    legacy_name_of,
 };
 use hikari_lua_protocol::{ScriptState, ScriptStatus};
 use hikari_settings::AutomationHotkey;
@@ -15,14 +14,12 @@ use serde_json::json;
 use crate::runtime::{AutomationRuntime, AutomationRuntimeHandle};
 use crate::wiring::{runtime, script_guard};
 
-/// Shortcut ids whose commands are registered, so that a script's keys go free when it unloads.
 #[derive(Default)]
 struct BoundMacros(BTreeSet<String>);
 
 impl Global for BoundMacros {}
 
-/// The id qt-final saves a macro's shortcut under.
-pub(crate) fn shortcut_id(path: &str, ordinal: usize) -> String {
+pub(crate) fn saved_shortcut_id(path: &str, ordinal: usize) -> String {
     let ordinal = i32::try_from(ordinal).unwrap_or(i32::MAX);
     legacy_name_of(script_file_name(path), ordinal)
 }
@@ -81,14 +78,12 @@ fn imported_macro_problem(
     registry.resolve(alias, None).problem.map(problem_of)
 }
 
-/// Whether several loaded scripts share the file name, so a shortcut can't tell their macros apart.
 pub(crate) fn is_ambiguous(runtime: &Entity<AutomationRuntime>, path: &str, cx: &App) -> bool {
     let name = script_file_name(path);
     let loaded = runtime.read(cx).scripts().iter();
     loaded.filter(|s| script_file_name(&s.path) == name).count() > 1
 }
 
-/// Why the saved shortcut `saved` can't be used, and the macro a new one would be saved for.
 fn unusable(
     saved: &AutomationHotkey,
     registry: &AutomationRegistry,
@@ -109,7 +104,6 @@ fn unusable(
     })
 }
 
-/// Lists the loaded macros in the keymap, makes their shortcuts run them, and drops the others'.
 pub(crate) fn sync(handle: &Entity<AutomationRuntime>, cx: &mut App) {
     let Some(keymap) = keymap(cx) else {
         return;
@@ -158,7 +152,6 @@ pub(crate) fn sync(handle: &Entity<AutomationRuntime>, cx: &mut App) {
     keymap.update(cx, |keymap, cx| keymap.set_macros(commands, held_back, cx));
 }
 
-/// Gives the macro `id` the shortcut `accel`, taking it from its other users when `take`.
 pub(crate) fn assign(id: &str, accel: &str, take: bool, cx: &mut App) {
     let handle = cx.global::<AutomationRuntimeHandle>().0.clone();
     let Some(keymap) = keymap(cx) else {
@@ -179,7 +172,6 @@ pub(crate) fn clear(id: &str, cx: &mut App) {
     }
 }
 
-/// The macro's shortcut as shown, and as the keymap stores it.
 pub(crate) fn keys_of(id: &str, cx: &App) -> Option<(String, String)> {
     let keymap = keymap(cx)?;
     let keymap = keymap.read(cx);

@@ -15,7 +15,6 @@ name = "hikari_webview"
 crate-type = ["cdylib"]
 
 [features]
-default = []
 wry = ["dep:hikari-webview-addon-sys", "dep:hikari-webview-wry"]
 
 [dependencies]

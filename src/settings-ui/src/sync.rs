@@ -1,11 +1,10 @@
 use gpui::{App, Entity, Global, SharedString, Subscription, WindowAppearance};
 use gpui_component::Theme;
-use hikari_settings::{SettingValue, WindowId, ids};
+use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    CommandRegistry, DEFAULT_UI_FONT_FAMILY, DEFAULT_UI_FONT_POINTS, DialogMemoryStore,
-    FontRegistry, I18nEntity, I18nHandle, SettingsChanged, SettingsEntity, SettingsHandle,
-    ShellPreferences, ToastHandle, UiFont, WorkspaceHandle, hide_status_items, points_to_px,
-    set_active_theme, theme_pair_setting,
+    CommandRegistry, DEFAULT_UI_FONT_FAMILY, DEFAULT_UI_FONT_POINTS, I18nEntity, I18nHandle,
+    SettingsChanged, SettingsEntity, SettingsHandle, ShellPreferences, ToastHandle, UiFont,
+    WorkspaceHandle, hide_status_items, points_to_px, set_active_theme, theme_pair_setting,
 };
 use hikari_theme::{
     ColourTheme, IconBridge, PluginColourThemes, ResolvedTheme, ThemeType, colour_themes,
@@ -117,8 +116,6 @@ pub fn apply_settings_to_app(
         ai_off,
         tab_max,
         toasts_on,
-        fill_answers,
-        dialog_answers,
         hidden_status_items,
     ) = {
         let s = settings.read(cx);
@@ -129,8 +126,6 @@ pub fn apply_settings_to_app(
         let ai_off = s.boolean(ids::AI_OFF, WindowId(0));
         let tab_max = s.integer(ids::PROGRAM_TAB_TEXT_MAX_CHARS, WindowId(0));
         let toasts_on = s.boolean(ids::NOTICES_TOASTS, WindowId(0));
-        let fill_answers = s.boolean(ids::AUTOMATION_FILL_LAST_ANSWERS, WindowId(0));
-        let dialog_answers = s.list(ids::AUTOMATION_DIALOG_ANSWERS, WindowId(0));
         let hidden_status_items = s.list(ids::STATUS_BAR_HIDDEN_ITEMS, WindowId(0));
         (
             id,
@@ -142,8 +137,6 @@ pub fn apply_settings_to_app(
             ai_off,
             tab_max,
             toasts_on,
-            fill_answers,
-            dialog_answers,
             hidden_status_items,
         )
     };
@@ -155,7 +148,6 @@ pub fn apply_settings_to_app(
     apply_shell_preferences(settings, cx);
     apply_tab_text_max_chars(tab_max, cx);
     apply_toasts_enabled(toasts_on, cx);
-    apply_dialog_memory(fill_answers, Some(&dialog_answers), cx);
     apply_status_bar_hidden_items(&hidden_status_items, cx);
 
     if i18n.read(cx).language() != language {
@@ -202,9 +194,10 @@ fn apply_shell_preferences(settings: &Entity<SettingsEntity>, cx: &mut App) {
 fn apply_tab_text_max_chars(raw_chars: i64, cx: &mut App) {
     if let Some(handle) = cx.try_global::<WorkspaceHandle>() {
         let workspace = handle.0.clone();
-        workspace.update(cx, |ws, cx| {
-            let _ = ws.set_tab_text_max_chars(raw_chars, cx);
-        });
+        let changed = workspace.update(cx, |ws, cx| ws.set_tab_text_max_chars(raw_chars, cx));
+        if changed {
+            cx.refresh_windows();
+        }
     }
 }
 
@@ -220,17 +213,6 @@ fn apply_toasts_enabled(enabled: bool, cx: &mut App) {
 fn apply_status_bar_hidden_items(hidden: &[String], cx: &mut App) {
     let items = hidden.iter().filter(|id| !id.is_empty()).cloned().collect();
     hide_status_items(items, cx);
-}
-
-fn apply_dialog_memory(fill_last_answers: bool, rows: Option<&[String]>, cx: &mut App) {
-    if !cx.has_global::<DialogMemoryStore>() {
-        cx.set_global(DialogMemoryStore::new());
-    }
-    let store = cx.global_mut::<DialogMemoryStore>();
-    store.set_fill_last_answers(fill_last_answers);
-    if let Some(rows) = rows {
-        store.load_setting_rows(rows);
-    }
 }
 
 fn apply_font_to_gpui(family: SharedString, points: f32, force_bump: bool, cx: &mut App) {
@@ -251,16 +233,7 @@ fn apply_font_to_gpui(family: SharedString, points: f32, force_bump: bool, cx: &
         generation: next_gen,
     });
     UiFont::install(family, points, cx);
-    let UiFont {
-        family: drawn,
-        mono_family: mono,
-        ..
-    } = cx.global::<UiFont>().clone();
-    if cx.has_global::<FontRegistry>() {
-        let registry = cx.global_mut::<FontRegistry>();
-        registry.set_ui_family(Some(drawn.to_string()));
-        registry.set_mono_family(Some(mono.to_string()));
-    }
+    let drawn = cx.global::<UiFont>().family.clone();
     if cx.has_global::<Theme>() {
         Theme::update(cx, |theme| {
             theme.font_family = drawn;
@@ -289,11 +262,6 @@ fn is_shell_preference_id(id: &str) -> bool {
         ids::EDITOR_ALLOW_NUMPAD_HOTKEYS
             | ids::APPEARANCE_TITLE_BAR
             | ids::APPEARANCE_AI_SIDE_BAR
-            | ids::VIDEO_FIT_PANEL_TO_VIDEO
-            | ids::AUTOMATION_FILL_LAST_ANSWERS
-            | ids::NOTICES_HIDDEN_QUESTIONS
-            | ids::STATUS_BAR_HIDDEN_ITEMS
-            | ids::PROGRAM_TAB_TEXT_MAX_CHARS
             | ids::NOTICES_TOASTS
     )
 }
@@ -344,12 +312,6 @@ pub fn install_settings_live_sync(cx: &mut App) -> Subscription {
         let tab_max_changed =
             event.full_reload || event.changed_ids.contains(&ids::PROGRAM_TAB_TEXT_MAX_CHARS);
         let toasts_changed = event.full_reload || event.changed_ids.contains(&ids::NOTICES_TOASTS);
-        let fill_answers_changed = event.full_reload
-            || event
-                .changed_ids
-                .contains(&ids::AUTOMATION_FILL_LAST_ANSWERS);
-        let dialog_answers_changed =
-            event.full_reload || event.changed_ids.contains(&ids::AUTOMATION_DIALOG_ANSWERS);
         let status_bar_hidden_changed =
             event.full_reload || event.changed_ids.contains(&ids::STATUS_BAR_HIDDEN_ITEMS);
 
@@ -393,17 +355,6 @@ pub fn install_settings_live_sync(cx: &mut App) -> Subscription {
             let enabled = settings.read(cx).boolean(ids::NOTICES_TOASTS, WindowId(0));
             apply_toasts_enabled(enabled, cx);
         }
-        if fill_answers_changed || dialog_answers_changed {
-            let fill = settings
-                .read(cx)
-                .boolean(ids::AUTOMATION_FILL_LAST_ANSWERS, WindowId(0));
-            let rows = dialog_answers_changed.then(|| {
-                settings
-                    .read(cx)
-                    .list(ids::AUTOMATION_DIALOG_ANSWERS, WindowId(0))
-            });
-            apply_dialog_memory(fill, rows.as_deref(), cx);
-        }
         if status_bar_hidden_changed {
             let hidden = settings
                 .read(cx)
@@ -412,63 +363,6 @@ pub fn install_settings_live_sync(cx: &mut App) -> Subscription {
         }
     });
     Subscription::join(on_settings, on_themes)
-}
-
-/// Convenience helper for applying a batch of setting values on [`SettingsEntity`] with full
-/// validation and live notification.
-pub fn apply_validated_settings(
-    settings: &Entity<SettingsEntity>,
-    values: &std::collections::BTreeMap<String, SettingValue>,
-    reset_all: bool,
-    cx: &mut App,
-) -> Vec<&'static str> {
-    let mut written = Vec::new();
-    settings.update(cx, |entity, cx| {
-        if reset_all {
-            entity.reset_all(cx);
-        }
-        let mut batch: Vec<(String, SettingValue)> = Vec::new();
-        for (id, value) in values {
-            if hikari_settings::APPEARANCE_SETTINGS.contains(&id.as_str())
-                && !hikari_settings::valid_appearance_value(id, value)
-            {
-                continue;
-            }
-            if hikari_settings::GIVEN_HERE_ONLY.contains(&id.as_str()) {
-                let kept = entity.list(id, WindowId(0));
-                if let SettingValue::List(list) = value {
-                    let filtered: Vec<String> = list
-                        .iter()
-                        .filter(|trusted| kept.contains(trusted))
-                        .cloned()
-                        .collect();
-                    if filtered != kept {
-                        batch.push((id.clone(), SettingValue::List(filtered)));
-                    }
-                }
-                continue;
-            }
-            if id == "automation.dialogAnswers" {
-                if let SettingValue::List(list) = value
-                    && list.is_empty()
-                    && !entity.list(id, WindowId(0)).is_empty()
-                {
-                    batch.push((id.clone(), SettingValue::List(Vec::new())));
-                }
-                continue;
-            }
-            if entity.value(id, WindowId(0)) != *value {
-                batch.push((id.clone(), value.clone()));
-            }
-        }
-        for (id, _) in &batch {
-            if let Some(def) = hikari_settings::find_setting(id) {
-                written.push(def.id);
-            }
-        }
-        let _ = entity.apply_batch(batch, cx);
-    });
-    written
 }
 
 #[cfg(test)]

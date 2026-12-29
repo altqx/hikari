@@ -28,8 +28,6 @@ workspace-px = px
 
 workspace-panel = 面板
 
-workspace-swap-side-bars = 交換左右側邊欄
-
 workspace-dock-floating-panels-to-lock = 請先停駐所有浮動面板再鎖定版面配置
 
 workspace-lock-layout = 鎖定版面配置
@@ -94,21 +92,7 @@ workspace-it-was-written-by-a = 檔案由較新版本寫入
 
 workspace-its-format-is-not-known = 無法辨識檔案格式
 
-workspace-it-names-panels-from-a = 包含較新版本的面板
-
-workspace-it-was-made-with = 檔案由 { $arg1 } 建立
-
-workspace-it-names-an-unknown-panel = 包含未知面板（{ $arg1 }）
-
 workspace-it-holds-no-layout = 檔案中沒有版面配置資料
-
-workspace-it-holds-no-classic-arrangement = 檔案中沒有「經典」配置
-
-workspace-it-holds-more-windows-or = 包含的視窗或面板數量超過 HikariSub 支援上限
-
-workspace-it-puts-a-floating-panel = 將浮動面板配置在不存在的視窗中
-
-workspace-it-puts-a-panel-in = 將面板配置在不存在的視窗中
 
 workspace-the-docking-engine-could-not = 停駐引擎無法還原此配置
 

@@ -5,9 +5,8 @@ use hikari_document::{CommandRefusal, DocumentSession, Selection, SubtitleDocume
 use hikari_subtitle::{Line, LineId};
 use hikari_visual_tools::gradient::{Mode, Problem};
 use hikari_visual_tools::{
-    BatchPicker, FAMILY_COUNT, Family, Gesture, GradientTool, Key, PointF, Pointer, PointerButton,
-    PointerKind, SourceGeometry, ToolNotice, ValueEdit, VideoView, VisualHost, VisualTool,
-    family_of_hotkey, keys, make_visual_tool, rail_order,
+    BatchPicker, Gesture, GradientTool, Key, PointF, Pointer, PointerButton, PointerKind,
+    SourceGeometry, ToolNotice, ValueEdit, VideoView, VisualHost, VisualTool, keys,
 };
 
 fn load(text: &str) -> SubtitleDocument {
@@ -254,19 +253,6 @@ impl Fixture {
 }
 
 const SIGN: &str = "{\\pos(320,180)\\clip(100,100,300,200)}Sign";
-
-#[test]
-fn visual_gradient_comes_before_text_on_path_on_the_rail_and_is_chosen_by_its_command() {
-    assert_eq!(rail_order()[FAMILY_COUNT - 2], Family::Gradient);
-    assert_eq!(
-        family_of_hotkey("VIDEO_TOOL_GRADIENT"),
-        Some(Family::Gradient)
-    );
-    assert_eq!(
-        make_visual_tool(Family::Gradient).unwrap().family(),
-        Family::Gradient
-    );
-}
 
 #[test]
 fn visual_gradient_a_drag_previews_strips_that_enter_commits_as_one_step() {

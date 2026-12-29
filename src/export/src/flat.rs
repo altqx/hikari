@@ -331,9 +331,6 @@ impl<'a> Flattener<'a> {
     }
 
     fn style_named(&self, name: &[u8]) -> Option<&'a StyleValues> {
-        if name == b"Default" {
-            return self.default_style;
-        }
         self.styles.get(name).or(self.default_style)
     }
 
@@ -654,8 +651,7 @@ impl<'a> Run<'a> {
     fn take(&mut self) -> Option<Cow<'a, [u8]>> {
         let span = std::mem::replace(&mut self.span, 0..0);
         match self.owned.take() {
-            Some(owned) if !owned.is_empty() => Some(Cow::Owned(owned)),
-            Some(_) => None,
+            Some(owned) => Some(Cow::Owned(owned)),
             None if span.is_empty() => None,
             None => Some(Cow::Borrowed(&self.source[span])),
         }
@@ -666,9 +662,6 @@ fn flush_run<'a>(run: &mut Run<'a>, state: &mut FlattenState<'a>) {
     let Some(text) = run.take() else {
         return;
     };
-    if state.drawing {
-        return;
-    }
     if let Some(last) = state.rows.last_mut() {
         last.push(Piece {
             text,

@@ -15,7 +15,6 @@ use crate::state::{NodeEffects, NodeEffectsEvent};
 use crate::text::{shortcut_text, tr, tr_args, tr_count, wire_problem_text};
 use crate::widgets::{MenuEntry, MenuItem, Pal, popup_frame};
 
-/// What a canvas menu acts on.
 #[derive(Debug, Clone, PartialEq)]
 pub enum MenuContext {
     Nodes(Vec<String>),
@@ -29,7 +28,6 @@ pub enum MenuContext {
 pub struct PortInfo {
     pub node: String,
     pub name: String,
-    pub port_type: String,
     pub type_title_id: &'static str,
     pub input: bool,
     pub wired: bool,
@@ -39,7 +37,6 @@ pub struct PortInfo {
     pub shown: bool,
 }
 
-/// The port menu's Connect to… / Connect from… search popup.
 pub struct ConnectPopup {
     pub port: PortInfo,
     pub at: Pt,
@@ -299,7 +296,6 @@ pub fn entries(ctx: &MenuContext, view: &NodeGraphView, cx: &App) -> Vec<MenuEnt
     }
 }
 
-/// Runs the canvas menu row `id` for the context the menu opened on.
 pub fn pick(
     view: &mut NodeGraphView,
     id: &str,
@@ -624,7 +620,6 @@ pub fn render_connect(
     .into_any_element()
 }
 
-/// The From a preset menu (`NodePresetMenu.qml`).
 pub fn preset_entries(cx: &App) -> Vec<MenuEntry> {
     let mut out = vec![MenuEntry::Heading(tr(cx, "node-effects-for-karaoke-lines"))];
     for (i, title_id, about) in NodeEffectsController::presets() {
@@ -651,8 +646,6 @@ pub fn preset_entries(cx: &App) -> Vec<MenuEntry> {
     out
 }
 
-/// The From the library menu (`NodeLibraryMenu.qml`); `inserting` offers snippets instead of
-/// whole graphs and drops Manage library….
 pub fn library_entries(c: &NodeEffectsController, inserting: bool, cx: &App) -> Vec<MenuEntry> {
     let tiers = c.library();
     let graphs = |tier: &str| {
@@ -719,7 +712,6 @@ pub fn library_entries(c: &NodeEffectsController, inserting: bool, cx: &App) -> 
     out
 }
 
-/// Runs a row of the preset or library menu: a new graph from a preset, the library or a plugin.
 pub fn pick_graph_source(effects: &Entity<NodeEffects>, id: &str, cx: &mut App) {
     let preset = id
         .strip_prefix("preset:")

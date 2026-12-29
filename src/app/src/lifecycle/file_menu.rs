@@ -55,7 +55,6 @@ enum CloseKind {
     Command(Wording),
 }
 
-/// The `UnsavedChanges.qml` wording for a review another command asked for.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Wording {
     All,
@@ -80,20 +79,18 @@ struct WaitingSteps(VecDeque<Step>);
 
 impl Global for WaitingSteps {}
 
-/// The close whose chosen saves still run, by number: a cancelled one closes nothing when they end.
 struct SavingToClose(u64);
 
 impl Global for SavingToClose {}
 
 static NEXT_CLOSE: AtomicU64 = AtomicU64::new(1);
 
-/// The documents the user chose not to save, for when a close asks again about others.
 #[derive(Default)]
 struct NotToSave(Vec<DocumentId>);
 
 impl Global for NotToSave {}
 
-fn is_reviewing(cx: &App) -> bool {
+pub(crate) fn is_close_under_way(cx: &App) -> bool {
     cx.has_global::<PendingStep>()
         || cx.has_global::<SavingToClose>()
         || view_close::is_asking(cx)
@@ -101,14 +98,8 @@ fn is_reviewing(cx: &App) -> bool {
         || super::dialog_window::is_open(REVIEW, cx)
 }
 
-/// Whether a close waits for saves the user chose, or for an answer.
-pub(crate) fn is_close_under_way(cx: &App) -> bool {
-    is_reviewing(cx)
-}
-
-/// Runs `step` now, or once the open question about unsaved files is answered.
 pub(crate) fn after_review(step: impl FnOnce(&mut App) + 'static, cx: &mut App) {
-    if is_reviewing(cx) {
+    if is_close_under_way(cx) {
         let waiting = &mut cx.default_global::<WaitingSteps>().0;
         waiting.push_back(Box::new(step));
     } else {
@@ -118,7 +109,7 @@ pub(crate) fn after_review(step: impl FnOnce(&mut App) + 'static, cx: &mut App) 
 
 fn run_waiting(cx: &mut App) {
     cx.defer(|cx| {
-        while !is_reviewing(cx) {
+        while !is_close_under_way(cx) {
             let Some(step) = cx.default_global::<WaitingSteps>().0.pop_front() else {
                 return;
             };
@@ -127,7 +118,6 @@ fn run_waiting(cx: &mut App) {
     });
 }
 
-/// Runs `step` once no awaited save runs and no question about unsaved files is open.
 fn once_saved(
     awaited: impl Fn(&App) -> Awaited + 'static,
     step: impl FnOnce(&mut App) + 'static,
@@ -137,15 +127,13 @@ fn once_saved(
     if !are_over(&now, cx) {
         offer_to_close_anyway(now.clone(), cx);
         after_saves(now, move |cx| once_saved(awaited, step, cx), cx);
-    } else if is_reviewing(cx) {
+    } else if is_close_under_way(cx) {
         after_review(move |cx| once_saved(awaited, step, cx), cx);
     } else {
         step(cx);
     }
 }
 
-/// Asks about the listed documents with unsaved changes once their saves are over, then runs `then`; Cancel drops it.
-/// `listed` is asked again after every wait.
 pub(crate) fn review_then(
     listed: impl Fn(&App) -> Vec<DocumentId> + 'static,
     wording: Wording,
@@ -183,7 +171,6 @@ fn review_saved(
     }
 }
 
-/// [`review_then`] over the documents among `tabs`, after the view tabs among them agreed to close.
 pub(crate) fn review_tabs_then(
     tabs: impl Fn(&App) -> Vec<TabId> + 'static,
     wording: Wording,
@@ -203,7 +190,6 @@ pub(crate) fn review_tabs_then(
     }
 }
 
-/// Runs `then` once the view tabs agreed to close; a refusal is a cancelled close.
 fn ask_views(views: Vec<ViewTabId>, then: impl FnOnce(&mut App) + 'static, cx: &mut App) {
     let then = |cx: &mut App| {
         then(cx);
@@ -333,13 +319,11 @@ fn words(kind: CloseKind, n: usize, name: &str, cx: &App) -> Words {
     }
 }
 
-/// The open documents Save all writes.
 pub(super) fn edited_documents(cx: &mut App) -> Vec<Unsaved> {
     commit_pending_edits(cx);
     describe(&open_documents_where(is_edited, cx), cx)
 }
 
-/// The open documents a close asks about.
 fn unsaved_documents(cx: &mut App) -> Vec<Unsaved> {
     commit_pending_edits(cx);
     describe(&open_documents_where(would_lose_work, cx), cx)
@@ -465,7 +449,6 @@ fn chosen_save_is_over(saves: &RefCell<ChosenSaves>, cx: &mut App) {
     }
 }
 
-/// What `kind` would lose although the user chose to save.
 fn edited_while_saving(kind: CloseKind, choices: &[Choice], cx: &mut App) -> Vec<Unsaved> {
     let mut edited = unsaved_documents(cx);
     let listed = listed_documents(cx);
@@ -494,7 +477,6 @@ fn listed_documents(cx: &App) -> Vec<DocumentId> {
         .map_or_else(Vec::new, |pending| (pending.listed)(cx))
 }
 
-/// Closes without `documents`, unless another one that closes too has got unsaved work meanwhile.
 fn close_without_saving(kind: CloseKind, documents: Vec<Unsaved>, cx: &mut App) {
     let dropped = |doc| Choice {
         save: false,
@@ -551,7 +533,6 @@ fn run_pending_step(cx: &mut App) {
     }
 }
 
-/// Whether the question about unsaved files before a quit is open.
 pub(crate) fn is_quit_review_open(cx: &App) -> bool {
     open_question(cx) == Some(CloseKind::Quit)
 }
@@ -689,7 +670,6 @@ fn save_and_close(kind: CloseKind, choices: Vec<Choice>, cx: &mut App) {
     }
 }
 
-/// Ends the close with the question Save asks about a file whose encoding hasn't been chosen.
 fn ask_for_encoding_instead(id: DocumentId, cx: &mut App) {
     super::dialog_window::accept(REVIEW, cx);
     if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
@@ -752,7 +732,6 @@ fn resolve(kind: CloseKind, choices: Vec<Choice>, cx: &mut App) {
     );
 }
 
-/// Qt's single-document `MessageBox` question.
 struct CloseQuestion {
     default: FocusHandle,
     kind: CloseKind,
@@ -834,18 +813,15 @@ impl DialogContent for CloseQuestion {
     }
 }
 
-/// Qt's `closeReview` window for several unsaved documents.
 struct CloseReview {
     default: FocusHandle,
     scroll: ScrollHandle,
     kind: CloseKind,
     choices: Vec<Choice>,
     problem: SharedString,
-    /// Height the window has for `problem`; `None` until a window that opened with one is laid out.
     problem_room: Option<Pixels>,
 }
 
-/// Makes the window taller for a problem that came up while it was open.
 fn make_room_for_problem(
     review: &WeakEntity<CloseReview>,
     needed: Pixels,
@@ -1180,7 +1156,6 @@ fn open_review(kind: CloseKind, choices: Vec<Choice>, problem: SharedString, cx:
     });
 }
 
-/// Qt's "new" close: the editing target is dropped and an untitled document takes its place.
 fn replace_with_new(id: DocumentId, cx: &mut App) {
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return;
@@ -1221,7 +1196,6 @@ pub(super) fn documents_with_unsaved_work(cx: &mut App) -> Vec<DocumentId> {
     open_documents_where(would_lose_work, cx)
 }
 
-/// Qt's "session" review before a session replaces every open tab.
 pub(super) fn review_then_load_session(cx: &mut App) {
     request_close(CloseKind::Session, cx);
 }
@@ -1231,7 +1205,6 @@ fn is_document_open(id: DocumentId, cx: &App) -> bool {
     workspace.is_some_and(|ws| ws.session(id, cx).is_some())
 }
 
-/// Closing the last window quits, also when others closed while this close waited.
 fn kind_now(kind: CloseKind, cx: &App) -> CloseKind {
     match kind {
         CloseKind::Window(shell) if crate::windows::shells(cx) == [shell] => CloseKind::Quit,
@@ -1284,7 +1257,6 @@ fn awaited_by(kind: CloseKind, cx: &App) -> Awaited {
     }
 }
 
-/// Puts the close off while a save of what it closes runs, so that only what isn't saved is asked about.
 fn waits_for_saves(kind: CloseKind, cx: &mut App) -> bool {
     let awaited = awaited_by(kind, cx);
     let is_saved = are_over(&awaited, cx);
@@ -1307,7 +1279,6 @@ fn waits_for_saves(kind: CloseKind, cx: &mut App) -> bool {
     true
 }
 
-/// Closes, after asking about unsaved documents if there are any. Gives how many it asks about.
 fn close_documents(kind: CloseKind, cx: &mut App) -> usize {
     if waits_for_saves(kind, cx) {
         return 0;
@@ -1333,7 +1304,6 @@ fn close_documents(kind: CloseKind, cx: &mut App) -> usize {
     count
 }
 
-/// The documents closing `shell` asks about, a reference outside the tabs included.
 fn unsaved_documents_in(shell: WindowId, cx: &mut App) -> Vec<Unsaved> {
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return Vec::new();
@@ -1349,8 +1319,6 @@ fn unsaved_documents_in(shell: WindowId, cx: &mut App) -> Vec<Unsaved> {
     describe(&unsaved, cx)
 }
 
-/// Qt's `admitClose`: a window with unsaved documents asks before it closes. The last one quits, so
-/// it asks about every document; another one takes its own documents with it.
 pub(crate) fn admit_window_close(closing: gpui::WindowId, cx: &mut App) -> bool {
     let shell = if crate::windows::places(cx).len() > 1 {
         let Some(shell) = shell_window_of(closing, cx) else {

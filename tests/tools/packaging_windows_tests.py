@@ -230,7 +230,7 @@ class WindowsPackagingTests(unittest.TestCase):
             nsh = (nsis_out / "payload.nsh").read_text(encoding="utf-8")
             self.assertIn('!define HS_VERSION "0.1.0-beta.7"', nsh)
             self.assertIn('!define HS_ARCH "x64"', nsh)
-            self.assertIn('!define HS_ICON_IDS ".ass=109,.ssa=110,.srt=111,.sub=112,.hss=127"', nsh)
+            self.assertIn("!define HS_ICON_ID_hss 127", nsh)
             self.assertIn("HikariSub.exe", nsh)
             self.assertIn("hikari-media-helper.exe", nsh)
             self.assertIn("hikari-plugin-host.exe", nsh)

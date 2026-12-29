@@ -1,9 +1,6 @@
 use std::time::Duration;
 
-use gpui::{
-    AnyView, Global, WindowBounds, WindowDecorations, WindowId, WindowKind, WindowOptions, point,
-    rgba,
-};
+use gpui::{AnyView, Global, WindowId, rgba};
 use hikari_shell::{
     ContextMenuEvent, ContextMenuHost, DialogHost, adopt_window, move_focus_by_tab,
 };
@@ -13,7 +10,6 @@ use super::*;
 
 pub const FULLSCREEN_BAR_IDLE_MS: u64 = 2_000;
 
-/// Callback type for [`VideoFullscreenOpener`].
 pub type VideoFullscreenOpenerFn = Rc<dyn Fn(i32, Entity<VideoPanelView>, &mut Window, &mut App)>;
 
 /// Global hook opening the separate video full-screen window on `monitor` (`0` = main window's).
@@ -21,7 +17,6 @@ pub struct VideoFullscreenOpener(pub VideoFullscreenOpenerFn);
 
 impl Global for VideoFullscreenOpener {}
 
-/// Installs `opener` as the global [`VideoFullscreenOpener`].
 pub fn install_video_fullscreen_opener(opener: VideoFullscreenOpenerFn, cx: &mut App) {
     cx.set_global(VideoFullscreenOpener(opener));
 }
@@ -51,7 +46,6 @@ pub struct VideoFullscreenLeaveHandler(pub VideoFullscreenLeaveFn);
 
 impl Global for VideoFullscreenLeaveHandler {}
 
-/// Installs `handler` as the global [`VideoFullscreenLeaveHandler`].
 pub fn install_video_fullscreen_leave_handler(handler: VideoFullscreenLeaveFn, cx: &mut App) {
     cx.set_global(VideoFullscreenLeaveHandler(handler));
 }
@@ -248,7 +242,6 @@ impl Render for VideoFullscreenRoot {
     }
 }
 
-/// Shows the panel's full-screen window on `monitor`, unless it is there already.
 pub(super) fn show_on_monitor(
     monitor: i32,
     panel: Entity<VideoPanelView>,
@@ -258,7 +251,10 @@ pub(super) fn show_on_monitor(
     if !panel.read(cx).is_fullscreen() {
         return;
     }
-    let asked = main_window.and_then(|main_window| {
+    let opener = cx
+        .try_global::<VideoFullscreenOpener>()
+        .map(|h| Rc::clone(&h.0));
+    let asked = opener.zip(main_window).and_then(|(opener, main_window)| {
         let panel = panel.clone();
         main_window
             .update(cx, |_, window, cx| {
@@ -270,82 +266,13 @@ pub(super) fn show_on_monitor(
                     return;
                 }
                 panel.update(cx, |panel, _| panel.fullscreen_monitor = index);
-                open_fullscreen_window(monitor, panel, window, cx);
+                opener(monitor, panel, window, cx);
             })
             .ok()
     });
     if asked.is_none() && panel.read(cx).fullscreen_window.is_none() {
-        open_fallback_fullscreen_window(panel, None, cx);
+        panel.update(cx, |panel, cx| panel.exit_fullscreen_in_window(None, cx));
     }
-}
-
-pub(super) fn open_fullscreen_window(
-    monitor: i32,
-    panel: Entity<VideoPanelView>,
-    main_window: &mut Window,
-    cx: &mut App,
-) {
-    if let Some(opener) = cx
-        .try_global::<VideoFullscreenOpener>()
-        .map(|h| Rc::clone(&h.0))
-    {
-        opener(monitor, panel, main_window, cx);
-        return;
-    }
-    open_fallback_fullscreen_window(panel, Some(main_window), cx);
-}
-
-// MUST KILL: fallback until the app installs W19's opener (#2382)
-pub(super) fn open_fallback_fullscreen_window(
-    panel: Entity<VideoPanelView>,
-    main_window: Option<&Window>,
-    cx: &mut App,
-) {
-    let display = main_window
-        .and_then(|win| win.display(cx))
-        .or_else(|| cx.primary_display());
-    let bounds = display
-        .as_ref()
-        .map(|d| d.bounds())
-        .unwrap_or_else(|| Bounds::new(point(px(0.0), px(0.0)), size(px(1280.0), px(720.0))));
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Fullscreen(bounds)),
-        titlebar: None,
-        focus: true,
-        show: true,
-        kind: WindowKind::Normal,
-        is_movable: false,
-        is_resizable: false,
-        is_minimizable: false,
-        display_id: display.as_ref().map(|d| d.id()),
-        window_decorations: Some(WindowDecorations::Client),
-        inactive_frame_interval: None,
-        low_power_frame_interval: None,
-        thermal_frame_interval: None,
-        ..Default::default()
-    };
-    let panel_for_root = panel.clone();
-    let opening = cx.open_window(options, move |window, cx| {
-        video_fullscreen_root(panel_for_root, window, cx)
-    });
-    cx.spawn(async move |cx| match opening.await {
-        Ok(handle) => {
-            let any: AnyWindowHandle = handle.into();
-            cx.update(|cx| {
-                if panel.read(cx).is_fullscreen() {
-                    panel.update(cx, |p, _| p.set_fullscreen_window(any));
-                } else {
-                    let _ = any.update(cx, |_, win, _| win.remove_window());
-                }
-            });
-        }
-        Err(_) => {
-            cx.update(|cx| {
-                panel.update(cx, |p, cx| p.exit_fullscreen_in_window(None, cx));
-            });
-        }
-    })
-    .detach();
 }
 
 impl VideoPanelView {
@@ -567,7 +494,7 @@ impl VideoPanelView {
 mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use gpui::{Keystroke, TestAppContext};
+    use gpui::{Keystroke, TestAppContext, WindowBounds, WindowOptions, point};
     use hikari_settings::Defaults;
     use hikari_shell::{
         I18nHandle, SettingsEntity, VideoFullscreenRequest, WorkspaceEntity, command_window,
@@ -798,7 +725,6 @@ mod tests {
         let pick_flag = Arc::clone(&pick_cancelled);
         vcx.update(|_, cx| {
             let _ = VideoOverlayRegistry::begin_point_pick_global(
-                None,
                 Box::new(move |picked, _| {
                     if picked.is_none() {
                         pick_flag.store(true, Ordering::SeqCst);

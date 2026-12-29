@@ -7,92 +7,8 @@ use hikari_seams::{
     GlyphOutlinePort, GlyphStyle, TextExtents, TextMeasurePort, TextMeasureStyle, TextOutline,
 };
 
-use crate::sfnt::{face_covers_all, has_glyph, has_symbol_cmap, measure_face_extents};
+use crate::sfnt::{face_covers_all, measure_face_extents};
 use crate::text_outline::{FaceBytes, missing_characters, outline_face_text};
-
-/// Preview descriptor for displaying a family in the font list in its own face.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct FontFacePreview {
-    pub family: String,
-    pub sample: String,
-}
-
-/// Source providing font face bytes and optional script sample strings to [`FontFaces`].
-pub trait FontPreviewSource {
-    /// Returns `(bytes, face_index)` for `family` if the family is available.
-    fn lookup_face(&self, family: &str) -> Option<(Arc<[u8]>, u32)>;
-
-    /// Returns a non-Latin sample string if the font advertises a non-Latin writing system.
-    fn non_latin_sample(&self, _family: &str) -> Option<String> {
-        None
-    }
-
-    /// Returns `true` when the font declares Symbol as its only writing system.
-    fn is_symbol_only(&self, _family: &str) -> bool {
-        false
-    }
-}
-
-/// Cached resolver deciding whether each font family renders its own name, a sample, or falls back to the UI font.
-pub struct FontFaces {
-    cache: HashMap<String, FontFacePreview>,
-    revision: u64,
-}
-
-impl Default for FontFaces {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl FontFaces {
-    pub fn new() -> Self {
-        Self {
-            cache: HashMap::new(),
-            revision: 0,
-        }
-    }
-
-    pub fn lookups(&self) -> usize {
-        self.cache.len()
-    }
-
-    pub fn revision(&self) -> u64 {
-        self.revision
-    }
-
-    /// Clears all cached preview lookups and advances `revision`.
-    pub fn forget(&mut self) {
-        self.cache.clear();
-        self.revision = self.revision.wrapping_add(1);
-    }
-
-    /// Returns the cached [`FontFacePreview`] for `family`, inspecting its cmap on cache miss.
-    pub fn face(&mut self, family: &str, source: &dyn FontPreviewSource) -> FontFacePreview {
-        if let Some(found) = self.cache.get(family) {
-            return found.clone();
-        }
-        let mut out = FontFacePreview::default();
-        if !family.is_empty()
-            && let Some((bytes, index)) = source.lookup_face(family)
-        {
-            let symbol = has_symbol_cmap(&bytes, index) || source.is_symbol_only(family);
-            let draws_name = !symbol && family.chars().all(|ch| has_glyph(&bytes, index, ch));
-            if symbol {
-                if has_glyph(&bytes, index, 'A') {
-                    out.sample = "AaBbYyZz".to_owned();
-                }
-            } else if !draws_name && let Some(sample) = source.non_latin_sample(family) {
-                out.sample = sample;
-            }
-            if draws_name || !out.sample.is_empty() {
-                out.family = family.to_owned();
-            }
-        }
-        self.cache.insert(family.to_owned(), out.clone());
-        out
-    }
-}
 
 static SUBTITLE_FONTS_GENERATION: AtomicU64 = AtomicU64::new(1);
 
@@ -101,7 +17,6 @@ pub fn reload_subtitle_fonts() -> u64 {
     SUBTITLE_FONTS_GENERATION.fetch_add(1, Ordering::AcqRel) + 1
 }
 
-/// Returns the current global subtitle font generation.
 pub fn subtitle_fonts_generation() -> u64 {
     SUBTITLE_FONTS_GENERATION.load(Ordering::Acquire)
 }
@@ -196,7 +111,6 @@ fn scale_extents(base: UnscaledExtents, sx: f32, sy: f32) -> TextExtents {
     }
 }
 
-/// Face lookup callback resolving a [`GlyphStyle`] to SFNT bytes and face index.
 pub type GlyphFaceLookup = Arc<dyn Fn(&GlyphStyle) -> Option<FaceBytes> + Send + Sync>;
 
 /// Finds the faces that the renderer draws characters with that the style's own face lacks.
@@ -230,7 +144,7 @@ impl OutlineFaceCache {
 /// Pure-Rust SFNT text outliner implementing [`hikari_seams::GlyphOutlinePort`].
 ///
 /// Holds a bounded LRU cache of at most 32 open faces, cleared automatically when
-/// [`reload_subtitle_fonts`] advances or [`Self::fonts_changed`] is called.
+/// [`reload_subtitle_fonts`] advances.
 pub struct SfntGlyphOutlinePort {
     lookup: GlyphFaceLookup,
     fallback: Option<FallbackFaceLookup>,
@@ -255,17 +169,6 @@ impl SfntGlyphOutlinePort {
     ) -> Self {
         self.fallback = Some(Arc::new(fallback));
         self
-    }
-
-    pub fn open_faces(&self) -> usize {
-        self.cache.lock().map(|g| g.lru.len()).unwrap_or(0)
-    }
-
-    pub fn fonts_changed(&self) {
-        if let Ok(mut guard) = self.cache.lock() {
-            guard.lru.clear();
-            guard.generation = subtitle_fonts_generation();
-        }
     }
 
     fn known(&self, key: &OutlineKey, generation: u64) -> Option<OutlineFaces> {
@@ -323,8 +226,7 @@ impl GlyphOutlinePort for SfntGlyphOutlinePort {
     }
 }
 
-/// Unscaled text shaping callback backing [`CachedTextMeasurePort`].
-pub type TextShaper = Arc<dyn Fn(&TextMeasureStyle, &str) -> Option<TextExtents> + Send + Sync>;
+type TextShaper = Arc<dyn Fn(&TextMeasureStyle, &str) -> Option<TextExtents> + Send + Sync>;
 
 type TextCoverage = Arc<dyn Fn(&TextMeasureStyle, &str) -> bool + Send + Sync>;
 
@@ -335,7 +237,7 @@ type TextCoverage = Arc<dyn Fn(&TextMeasureStyle, &str) -> bool + Send + Sync>;
 /// [`reload_subtitle_fonts`] invalidates all ports immediately.
 pub struct CachedTextMeasurePort {
     shaper: TextShaper,
-    coverage: Option<TextCoverage>,
+    coverage: TextCoverage,
     cache: Arc<Mutex<MeasureCacheState>>,
 }
 
@@ -431,42 +333,20 @@ impl CachedTextMeasurePort {
     ) -> Self {
         let lookup = Arc::new(lookup);
         let covered = Arc::clone(&lookup);
-        let mut port = Self::with_cache(
-            cache,
-            Arc::new(move |style, text| {
+        Self {
+            shaper: Arc::new(move |style, text| {
                 let (bytes, index) = lookup(style)?;
                 measure_face_extents(&bytes, index, style, text)
             }),
-        );
-        port.coverage = Some(Arc::new(move |style, text| {
-            let characters: Vec<char> = text.chars().collect();
-            covered(style).is_some_and(|(bytes, index)| face_covers_all(&bytes, index, &characters))
-        }));
-        port
-    }
-
-    /// Creates a port backed by a custom unscaled shaper and an explicit cache instance.
-    pub fn with_shaper(shaper: TextShaper) -> Self {
-        Self::with_cache(Arc::clone(global_measure_cache()), shaper)
-    }
-
-    /// Creates a port with an isolated cache (useful for deterministic concurrent tests).
-    pub fn isolated(shaper: TextShaper) -> Self {
-        let cache = Arc::new(Mutex::new(MeasureCacheState::new(
-            subtitle_fonts_generation(),
-        )));
-        Self::with_cache(cache, shaper)
-    }
-
-    fn with_cache(cache: Arc<Mutex<MeasureCacheState>>, shaper: TextShaper) -> Self {
-        Self {
-            shaper,
-            coverage: None,
+            coverage: Arc::new(move |style, text| {
+                let characters: Vec<char> = text.chars().collect();
+                covered(style)
+                    .is_some_and(|(bytes, index)| face_covers_all(&bytes, index, &characters))
+            }),
             cache,
         }
     }
 
-    /// Clears the process-wide shared measurement cache and resets its shaped-call counter.
     pub fn clear_shared_cache() {
         if let Ok(mut guard) = global_measure_cache().lock() {
             guard.clear_entries(subtitle_fonts_generation());
@@ -474,7 +354,6 @@ impl CachedTextMeasurePort {
         }
     }
 
-    /// Number of uncached shaping invocations recorded by this port's backing cache.
     pub fn shaped_calls(&self) -> u64 {
         self.cache.lock().map_or(0, |guard| guard.shaped_calls)
     }
@@ -531,9 +410,7 @@ impl TextMeasurePort for CachedTextMeasurePort {
     }
 
     fn covers(&self, style: &TextMeasureStyle, text: &str) -> bool {
-        self.coverage
-            .as_ref()
-            .is_none_or(|coverage| coverage(style, text))
+        (self.coverage)(style, text)
     }
 
     fn measure_many(

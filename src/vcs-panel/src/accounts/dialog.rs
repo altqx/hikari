@@ -27,17 +27,10 @@ const WIDTH: f32 = 360.0;
 const GAP: f32 = 8.0;
 
 enum Step {
-    /// The token field, for a token.
     Ready,
     Starting,
-    Code {
-        shown: SignInCode,
-        until: Instant,
-    },
-    Browser {
-        address: String,
-    },
-    /// The site is asked whose token it is.
+    Code { shown: SignInCode, until: Instant },
+    Browser { address: String },
     Checking,
 }
 

@@ -424,11 +424,6 @@ impl LspConnection {
         Self { inner }
     }
 
-    pub fn running(&self) -> bool {
-        let st = self.inner.lock();
-        !st.done && st.child.is_some()
-    }
-
     pub fn request(&self, method: &str, params: JsonValue, answer: LspAnswer) -> i64 {
         let (id, rejected) = {
             let mut st = self.inner.lock();
@@ -473,51 +468,40 @@ impl LspConnection {
     }
 
     pub fn shutdown(&self) {
-        let (should_send, shutdown_ms, id) = {
+        let shutdown_ms = {
             let mut st = self.inner.lock();
             if st.done || st.stopping {
                 return;
             }
             st.stopping = true;
-            let id = st.next_id;
-            st.next_id += 1;
-            let weak = Arc::downgrade(&self.inner);
-            st.pending.insert(
-                id,
-                Box::new(move |_| {
-                    if let Some(inner) = weak.upgrade() {
-                        let mut msg = Map::new();
-                        msg.insert("method".to_owned(), JsonValue::String("exit".to_owned()));
-                        msg.insert("params".to_owned(), JsonValue::Null);
-                        inner.send(msg);
-                        inner.close_stdin();
-                    }
-                }),
-            );
-            (true, st.limits.shutdown_ms, id)
+            st.limits.shutdown_ms
         };
-        if should_send {
-            let mut msg = Map::new();
-            msg.insert("id".to_owned(), JsonValue::from(id));
-            msg.insert(
-                "method".to_owned(),
-                JsonValue::String("shutdown".to_owned()),
-            );
-            msg.insert("params".to_owned(), JsonValue::Null);
-            self.inner.send(msg);
+        let weak = Arc::downgrade(&self.inner);
+        self.request(
+            "shutdown",
+            JsonValue::Null,
+            Box::new(move |_| {
+                if let Some(inner) = weak.upgrade() {
+                    let mut msg = Map::new();
+                    msg.insert("method".to_owned(), JsonValue::String("exit".to_owned()));
+                    msg.insert("params".to_owned(), JsonValue::Null);
+                    inner.send(msg);
+                    inner.close_stdin();
+                }
+            }),
+        );
 
-            let weak = Arc::downgrade(&self.inner);
-            let _ = thread::Builder::new()
-                .name("hk-lsp-shutdown".to_owned())
-                .spawn(move || {
-                    thread::sleep(Duration::from_millis(shutdown_ms));
-                    if let Some(inner) = weak.upgrade()
-                        && !inner.lock().done
-                    {
-                        inner.kill_child();
-                    }
-                });
-        }
+        let weak = Arc::downgrade(&self.inner);
+        let _ = thread::Builder::new()
+            .name("hk-lsp-shutdown".to_owned())
+            .spawn(move || {
+                thread::sleep(Duration::from_millis(shutdown_ms));
+                if let Some(inner) = weak.upgrade()
+                    && !inner.lock().done
+                {
+                    inner.kill_child();
+                }
+            });
     }
 
     pub fn kill(&self) {

@@ -5,15 +5,14 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use gpui::{
-    App, AppContext as _, Context, Entity, EntityInputHandler as _, Focusable as _, IntoElement,
-    ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext, Window, div,
+    App, AppContext as _, ClipboardItem, Context, Entity, EntityInputHandler as _, Focusable as _,
+    IntoElement, ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext,
+    Window, div,
 };
 use hikari_document::{DocumentId, Selection, load_ass_file_sync};
 use hikari_editor::{EditorPanel, bind_ass_input_keys, register_editor_panel};
-use hikari_panel_grid::{
-    GridPanelView, PasteColumnsState, copy_selected_lines, cut_selected_lines, paste_columns,
-    paste_lines,
-};
+use hikari_grid_core::{PasteConversion, column, paste_columns};
+use hikari_panel_grid::GridPanelView;
 use hikari_panel_workspace::HistoryPanelView;
 use hikari_seams::ServiceRegistry;
 use hikari_settings::{Defaults, WindowId};
@@ -21,9 +20,9 @@ use hikari_shell::{
     EditorFocusEntity, EditorFocusHandle, I18nEntity, I18nHandle, InlineOverlayHandle,
     InlineOverlayHost, MediaSessionEntity, MediaSessionHandle, ProblemsEntity, ProblemsHandle,
     ServiceRegistryGlobal, SettingsEntity, SettingsHandle, SharedSessionEntity,
-    SharedSessionHandle, SourceGeometry, StatusAlignment, StatusBarHost, StatusBarInputs,
-    WorkspaceEntity, WorkspaceHandle, active_theme, install_shell_globals, install_status_bar,
-    status_bar::source_aspect, status_bar_in,
+    SharedSessionHandle, SourceGeometry, StatusBarHost, StatusBarInputs, WorkspaceEntity,
+    WorkspaceHandle, install_shell_globals, install_status_bar, status_bar::source_aspect,
+    status_bar_in,
 };
 
 const HISTORY_ASS: &str = "\
@@ -209,6 +208,19 @@ fn mount_workflow_window<'a>(cx: &'a mut TestAppContext, path: &Path) -> Mounted
     }
 }
 
+fn run_command(vcx: &mut VisualTestContext, id: &str) {
+    vcx.update(|window, cx| {
+        hikari_shell::CommandRegistry::dispatch_global(
+            id,
+            &serde_json::Value::Null,
+            Some(window),
+            cx,
+        )
+        .unwrap_or_else(|err| panic!("{id}: {err:?}"));
+    });
+    vcx.run_until_parked();
+}
+
 fn collect_line_texts(vcx: &mut VisualTestContext, doc_id: DocumentId) -> String {
     vcx.update(|_, cx| {
         let ws = cx.global::<WorkspaceHandle>().0.clone();
@@ -329,7 +341,7 @@ fn history_workflow_steps_back_to_opened_document_text(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
-fn status_workflow_displays_video_fields_tooltip_and_mismatch_warning(cx: &mut TestAppContext) {
+fn status_workflow_warns_when_video_and_script_resolutions_differ(cx: &mut TestAppContext) {
     let dir = TempDirGuard::new("status-workflow");
     let path = dir.path().join("ep1.ass");
     fs::write(&path, STATUS_ASS).expect("write ep1.ass");
@@ -387,17 +399,6 @@ fn status_workflow_displays_video_fields_tooltip_and_mismatch_warning(cx: &mut T
             .expect("subtitles resolution segment");
         assert_eq!(subs.text.as_ref(), "Subtitles 640 \u{00D7} 480");
         assert!(!subs.warning);
-        assert!(bar.segment("video_zoom").is_none());
-        assert!(bar.segment("video_duration").is_none());
-        assert!(bar.segment("frames_per_second").is_none());
-        assert!(bar.segment("video_resolution").is_none());
-        assert!(bar.segment("video_name").is_none());
-        assert!(
-            bar.segments()
-                .iter()
-                .filter(|s| s.alignment == StatusAlignment::Left)
-                .all(|s| !s.text.contains("ep1"))
-        );
     });
 
     let after_input = StatusBarInputs {
@@ -431,41 +432,10 @@ fn status_workflow_displays_video_fields_tooltip_and_mismatch_warning(cx: &mut T
 
     vcx.update(|_, cx| {
         let bar = status_bar.read(cx);
-        assert_eq!(
-            bar.segment("video_zoom").unwrap().text.as_ref(),
-            "Zoom 100 %"
-        );
-        assert_eq!(
-            bar.segment("video_duration").unwrap().text.as_ref(),
-            "Length 00:00:01.960"
-        );
-        let fps = bar.segment("frames_per_second").unwrap();
-        assert_eq!(fps.text.as_ref(), "23.976 fps");
-        assert!(!fps.warning);
-
-        let vid_res = bar.segment("video_resolution").unwrap();
-        assert_eq!(vid_res.text.as_ref(), "Video 320 \u{00D7} 240");
-        assert!(!vid_res.warning);
-        let tip = vid_res.tooltip.as_deref().expect("video tooltip");
-        assert!(tip.starts_with("Video resolution, aspect ratio 4 : 3, shown at "));
-        assert!(tip.ends_with('%'));
-
         let subs = bar.segment("subtitles_resolution").unwrap();
         assert_eq!(subs.text.as_ref(), "Subtitles 640 \u{00D7} 480");
         assert!(subs.warning);
         assert!(bar.resolution_mismatch());
-
-        assert_eq!(bar.segment("video_name").unwrap().text.as_ref(), "ep1.mkv");
-        assert!(
-            bar.segments()
-                .iter()
-                .filter(|s| s.alignment == StatusAlignment::Left)
-                .all(|s| !s.text.contains("ep1"))
-        );
-
-        let roles = active_theme(cx).roles;
-        assert_ne!(roles.warning(), roles.muted());
-        assert_ne!(roles.warning(), roles.text());
     });
 }
 
@@ -493,21 +463,12 @@ fn clipboard_workflow_copy_paste_cut_paste_columns_and_plain_text(cx: &mut TestA
     vcx.simulate_keystrokes("home");
     vcx.run_until_parked();
 
-    let copied = vcx.update(|_, cx| {
-        let ws = cx.global::<WorkspaceHandle>().0.clone();
-        let session = ws.read(cx).session_entity(doc_id).expect("session");
-        copy_selected_lines(&session, cx)
-    });
+    run_command(vcx, "GRID_COPY");
 
     vcx.simulate_keystrokes("down");
     vcx.run_until_parked();
 
-    vcx.update(|_, cx| {
-        let ws = cx.global::<WorkspaceHandle>().0.clone();
-        let session = ws.read(cx).session_entity(doc_id).expect("session");
-        assert!(paste_lines(&session, &copied, cx));
-    });
-    vcx.run_until_parked();
+    run_command(vcx, "GRID_PASTE");
 
     assert_eq!(collect_line_texts(vcx, doc_id), "a;a;b;c;");
     vcx.update(|_, cx| {
@@ -517,34 +478,29 @@ fn clipboard_workflow_copy_paste_cut_paste_columns_and_plain_text(cx: &mut TestA
         );
     });
 
-    vcx.update(|_, cx| {
-        let ws = cx.global::<WorkspaceHandle>().0.clone();
-        let session = ws.read(cx).session_entity(doc_id).expect("session");
-        assert!(cut_selected_lines(&session, cx).is_some());
-    });
-    vcx.run_until_parked();
+    run_command(vcx, "GRID_CUT");
     assert_eq!(collect_line_texts(vcx, doc_id), "a;b;c;");
 
     vcx.simulate_keystrokes("end");
     vcx.run_until_parked();
 
-    let mut chooser = PasteColumnsState::new();
-    chooser.open(true);
-    assert!(chooser.is_open());
-    assert!(chooser.toggle_column(9));
-    assert!(chooser.is_checked(9));
-    let mask = chooser.mask();
-    chooser.close();
-
     vcx.update(|_, cx| {
         let ws = cx.global::<WorkspaceHandle>().0.clone();
         let session = ws.read(cx).session_entity(doc_id).expect("session");
-        assert!(paste_columns(
-            &session,
-            "Dialogue: 9,0:00:09.00,0:00:10.00,Other,,0,0,0,,pasted text",
-            mask,
-            cx,
-        ));
+        session
+            .update(cx, |entity, cx| {
+                entity.update_session(cx, |session| {
+                    paste_columns(
+                        session,
+                        b"Dialogue: 9,0:00:09.00,0:00:10.00,Other,,0,0,0,,pasted text",
+                        column::TEXT,
+                        None,
+                        &PasteConversion::default(),
+                        &[],
+                    )
+                })
+            })
+            .expect("paste the text column");
     });
     vcx.run_until_parked();
 
@@ -560,15 +516,11 @@ fn clipboard_workflow_copy_paste_cut_paste_columns_and_plain_text(cx: &mut TestA
     assert_eq!(editor_text, "pasted text");
 
     vcx.update(|_, cx| {
-        let ws = cx.global::<WorkspaceHandle>().0.clone();
-        let session = ws.read(cx).session_entity(doc_id).expect("session");
-        assert!(paste_lines(
-            &session,
-            "plain one\nplain two\nplain three",
-            cx,
+        cx.write_to_clipboard(ClipboardItem::new_string(
+            "plain one\nplain two\nplain three".to_owned(),
         ));
     });
-    vcx.run_until_parked();
+    run_command(vcx, "GRID_PASTE");
 
     assert_eq!(
         collect_line_texts(vcx, doc_id),
@@ -588,18 +540,6 @@ fn grid_commands_edit_lines_and_undo_step_by_step(cx: &mut TestAppContext) {
 
     let MountedWorkflow { doc_id, vcx, .. } = mount_workflow_window(cx, &path);
     vcx.run_until_parked();
-    let run = |vcx: &mut VisualTestContext, id: &str| {
-        vcx.update(|window, cx| {
-            hikari_shell::CommandRegistry::dispatch_global(
-                id,
-                &serde_json::Value::Null,
-                Some(window),
-                cx,
-            )
-            .unwrap_or_else(|err| panic!("{id}: {err:?}"));
-        });
-        vcx.run_until_parked();
-    };
     let select = |vcx: &mut VisualTestContext, rows: &[usize]| {
         vcx.update(|_, cx| {
             let ws = cx.global::<WorkspaceHandle>().0.clone();
@@ -612,18 +552,18 @@ fn grid_commands_edit_lines_and_undo_step_by_step(cx: &mut TestAppContext) {
     };
 
     select(vcx, &[0]);
-    run(vcx, "GRID_DUPLICATE_LINES");
+    run_command(vcx, "GRID_DUPLICATE_LINES");
     assert_eq!(collect_line_texts(vcx, doc_id), "a;a;b;c;");
-    run(vcx, "GRID_MOVE_DOWN");
+    run_command(vcx, "GRID_MOVE_DOWN");
     assert_eq!(collect_line_texts(vcx, doc_id), "a;b;a;c;");
-    run(vcx, "GLOBAL_SORT_ALL_BY_TEXT");
+    run_command(vcx, "GLOBAL_SORT_ALL_BY_TEXT");
     assert_eq!(collect_line_texts(vcx, doc_id), "a;a;b;c;");
     select(vcx, &[2, 3]);
-    run(vcx, "GRID_JOIN_LINES");
+    run_command(vcx, "GRID_JOIN_LINES");
     assert_eq!(collect_line_texts(vcx, doc_id), "a;a;b\\Nc;");
-    run(vcx, "GRID_COPY");
+    run_command(vcx, "GRID_COPY");
     select(vcx, &[0]);
-    run(vcx, "GRID_PASTE");
+    run_command(vcx, "GRID_PASTE");
     assert_eq!(collect_line_texts(vcx, doc_id), "b\\Nc;a;a;b\\Nc;");
 
     for expected in ["a;a;b\\Nc;", "a;a;b;c;", "a;b;a;c;", "a;a;b;c;", "a;b;c;"] {

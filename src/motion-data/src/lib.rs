@@ -18,7 +18,7 @@ pub use motion_data::{
 pub use motion_fit::{
     ExtendAt, Extension, FitConfidence, PolynomialFit, extend_values, fit_polynomial,
 };
-pub use settings::{ExtendTrackingOptions, MotionSettings, extend_tracked_lines_with_settings};
+pub use settings::{ExtendTrackingOptions, MotionSettings};
 
 use std::fmt::Write;
 

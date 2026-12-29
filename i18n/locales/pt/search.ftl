@@ -198,8 +198,6 @@ search-failed-to-find-match-for = Não foi possível aplicar a expressão regula
 
 search-cannot-back-up = Não foi possível fazer backup de { $arg1 }.
 
-search-cannot-open-file = Não foi possível abrir o arquivo { $arg1 }.
-
 search-cannot-write-file-it-was = Não foi possível gravar { $arg1 }; o arquivo permaneceu inalterado.
 
 search-file-has-bytes-it-would-lose = Não foi possível substituir em { $arg1 }: alguns bytes não podem ser decodificados e regravados com segurança. O arquivo permaneceu inalterado.
@@ -207,5 +205,3 @@ search-file-has-bytes-it-would-lose = Não foi possível substituir em { $arg1 }
 search-file-saved-as-utf-8 = { $arg1 } foi salvo em UTF-8 porque a codificação original não comporta o novo texto.
 
 search-lines-locked = Linhas pertencentes a um bloco de karaokê ignoradas em { $arg1 }: { $arg2 }
-
-search-could-not-be-restored-its = Não foi possível restaurar { $arg1 }; o backup está em { $arg2 }.

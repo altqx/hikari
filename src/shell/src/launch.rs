@@ -5,12 +5,6 @@ use std::sync::Arc;
 use gpui::{App, Global};
 use serde::{Deserialize, Serialize};
 
-pub use hikari_crash_report::record::{
-    CRASH_FORMAT_HEADER, CRASH_FREEZE_TYPE, CRASH_RUST_PANIC_TYPE, CRASH_SLOW_START_TYPE,
-    CrashFrame, CrashRecord, MAX_CRASH_FRAMES, diagnose_freeze, format_crash_record,
-    parse_crash_record,
-};
-
 pub const APP_LINK_SCHEME: &str = "hikarisub:";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

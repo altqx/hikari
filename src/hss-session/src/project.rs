@@ -22,7 +22,6 @@ pub enum KaraokePart {
 }
 
 impl KaraokePart {
-    /// Its name in the places of generated Lines.
     pub(crate) fn word(self) -> &'static str {
         match self {
             Self::Kanji => "kanji",
@@ -31,36 +30,21 @@ impl KaraokePart {
     }
 }
 
-/// The block a Document's Line shows.
 #[derive(Debug, Clone)]
 pub(crate) struct Origin {
     pub id: HssId,
     pub kind: OriginKind,
-    /// The innermost group the Line shows in.
     pub group: Option<HssId>,
-    /// The Line as the file gave it.
     pub shown: Arc<Line>,
 }
 
-/// `block` is an index into the opened file's blocks.
 #[derive(Debug, Clone)]
 pub(crate) enum OriginKind {
-    Own {
-        block: usize,
-    },
-    /// `None` for a Line that wasn't karaoke in the opened file.
-    Karaoke {
-        block: Option<usize>,
-    },
+    Own { block: usize },
+    Karaoke { block: Option<usize> },
     KaraokePart(KaraokePart),
-    Included {
-        file: String,
-        shows: LineKind,
-    },
-    /// The Line that names a group. A group split in the file has one for each run.
-    Group {
-        block: usize,
-    },
+    Included { file: String, shows: LineKind },
+    Group { block: usize },
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -121,7 +105,6 @@ pub(crate) fn time_field(value: DocumentTime) -> TimeField {
     TimeField::empty(value)
 }
 
-/// The styles a Document shows: included ones in include order, overridden in place by the file's own.
 pub(crate) fn effective_styles(
     hss: &HssDocument,
     included: Option<&IncludedContent>,
@@ -218,7 +201,6 @@ pub(crate) fn karaoke_lines(kara: &KaraokeBlock) -> Vec<(Line, Option<KaraokePar
     out
 }
 
-/// The extradata of the file's own Lines that has no field in `.hss`.
 pub(crate) type LineData = HashMap<HssId, Vec<Extradata>>;
 
 pub(crate) fn line_data<'a>(blocks: impl Iterator<Item = &'a HssBlock>) -> LineData {
@@ -293,7 +275,6 @@ impl<'a> Groups<'a> {
         self.by_id.get(id).copied()
     }
 
-    /// The groups around a member of `innermost`, outermost first. One the file doesn't have ends the chain.
     pub(crate) fn chain(&self, innermost: Option<&HssId>) -> Vec<&'a HssId> {
         let mut chain: Vec<&HssId> = Vec::new();
         let mut next = innermost;
@@ -308,7 +289,6 @@ impl<'a> Groups<'a> {
         chain
     }
 
-    /// Moves to the groups around a member of `innermost` and gives the depth and source of each one entered.
     fn enter(
         &mut self,
         innermost: Option<&HssId>,

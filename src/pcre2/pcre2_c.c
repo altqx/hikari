@@ -28,7 +28,6 @@ static void write_error(char *buf, size_t cap, int errcode) {
 
 hikari_pcre2_code_t *hikari_pcre2_compile(const uint8_t *pattern,
                                           size_t pattern_len,
-                                          int syntax,
                                           uint32_t flags,
                                           char *err_buf,
                                           size_t err_cap,
@@ -53,32 +52,11 @@ hikari_pcre2_code_t *hikari_pcre2_compile(const uint8_t *pattern,
         options |= PCRE2_NO_AUTO_CAPTURE;
     }
 
-    pcre2_compile_context *ctx = pcre2_compile_context_create(NULL);
-    if (ctx == NULL) {
-        if (err_buf != NULL && err_cap > 0) {
-            const char *msg = "out of memory";
-            size_t len = strlen(msg);
-            if (len >= err_cap) {
-                len = err_cap - 1;
-            }
-            memcpy(err_buf, msg, len);
-            err_buf[len] = '\0';
-        }
-        return NULL;
-    }
-
-    if (syntax == HIKARI_PCRE2_SYNTAX_ECMASCRIPT) {
-        options |= PCRE2_ALT_BSUX | PCRE2_DOLLAR_ENDONLY | PCRE2_ALLOW_EMPTY_CLASS;
-        pcre2_set_compile_extra_options(ctx, PCRE2_EXTRA_ALT_BSUX);
-        pcre2_set_newline(ctx, PCRE2_NEWLINE_ANYCRLF);
-    }
-
     int errcode = 0;
     PCRE2_SIZE offset = 0;
     static const uint8_t empty = 0;
     const uint8_t *pat = (pattern != NULL) ? pattern : &empty;
-    pcre2_code *compiled = pcre2_compile(pat, pattern_len, options, &errcode, &offset, ctx);
-    pcre2_compile_context_free(ctx);
+    pcre2_code *compiled = pcre2_compile(pat, pattern_len, options, &errcode, &offset, NULL);
 
     if (compiled == NULL) {
         write_error(err_buf, err_cap, errcode);
@@ -159,15 +137,6 @@ int hikari_pcre2_match_with_data(const hikari_pcre2_code_t *code,
     if (match_flags & HIKARI_PCRE2_MATCH_ANCHORED_WHOLE) {
         options |= PCRE2_ANCHORED | PCRE2_ENDANCHORED;
     }
-    if (match_flags & HIKARI_PCRE2_MATCH_NOTBOL) {
-        options |= PCRE2_NOTBOL;
-    }
-    if (match_flags & HIKARI_PCRE2_MATCH_NOTEOL) {
-        options |= PCRE2_NOTEOL;
-    }
-    if (match_flags & HIKARI_PCRE2_MATCH_NOTEMPTY) {
-        options |= PCRE2_NOTEMPTY;
-    }
     int rc;
     if (code->has_jit && options == 0) {
         rc = pcre2_jit_match(code->code, subj, subject_len, start_offset, 0, mdata, NULL);
@@ -216,15 +185,4 @@ int hikari_pcre2_match_with_data(const hikari_pcre2_code_t *code,
         pcre2_match_data_free(mdata);
     }
     return (int)write_groups;
-}
-
-int hikari_pcre2_match(const hikari_pcre2_code_t *code,
-                       const uint8_t *subject,
-                       size_t subject_len,
-                       size_t start_offset,
-                       int match_flags,
-                       size_t *out_pairs,
-                       size_t out_group_cap) {
-    return hikari_pcre2_match_with_data(
-        code, NULL, subject, subject_len, start_offset, match_flags, out_pairs, out_group_cap);
 }

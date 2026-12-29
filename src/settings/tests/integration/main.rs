@@ -1,4 +1,3 @@
-mod apply_audit;
 mod catalogue;
 mod goldens;
 mod hotkey_import_and_store;

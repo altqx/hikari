@@ -25,7 +25,6 @@ const SPIN_WIDTH: f32 = 120.0;
 const MOST_CONTEXT_LINES: i64 = 5;
 const ROLES: [Role; 3] = [Role::Chat, Role::Translator, Role::Reviewer];
 
-/// The open form that adds an inline action, or edits the one at `editing`.
 pub(super) struct ActionEditor {
     editing: Option<usize>,
     name: Entity<InputState>,
@@ -83,7 +82,6 @@ fn can_save(action: &CustomInlineAction) -> bool {
     !action.name.is_empty() && (action.ask || !action.instruction.is_empty())
 }
 
-/// The fields below the list of actions.
 pub(super) struct InlineFields {
     translate_to: Entity<InputState>,
     context_lines: SettingSpinBox,

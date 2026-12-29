@@ -1,6 +1,6 @@
 [package]
 name = "hikari-vcs"
-description = "Git CLI engine, untrusted reader, porcelain v2 status, askpass bridge, and VCS API v1 operations"
+description = "Git CLI engine, untrusted reader, porcelain v2 status, and askpass bridge"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -13,9 +13,7 @@ use gpui::{
     Window, px, size,
 };
 use hikari_a11y::AnnouncementHostHandle;
-use hikari_dock::{
-    BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelInfo, PanelState,
-};
+use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelState};
 use hikari_document::{
     DocumentId, DocumentSession, LineId, Selection, SessionDiff, SessionGenerations,
 };
@@ -24,12 +22,12 @@ use hikari_seams::{EditorField, NoopRegexEngine, RegexEngine, TextOffsetSpace};
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
     ActiveDocumentChanged, ChooseStylesEvent, ChooseStylesPopover, DocumentSessionChanged,
-    DocumentSessionEntity, EditorFocusEntity, EditorFocusHandle, FileDialogOutcome, FileDialogRole,
-    FileDialogService, I18nEntity, LineSelection, LineText, LocaleChanged, LogNoticeRequest,
-    LogSeverity, OpenFolderRequest, PanelDescriptor, PanelRegistration, SearchHits,
-    ServiceRegistryGlobal, SettingsChanged, SettingsEntity, SettingsHandle, WorkspaceEntity,
-    WorkspaceHandle, dialog_host_for, line_selection, post_notice, set_search_hits,
-    shell_window_of, show_line_in_grid,
+    EditorFocusEntity, EditorFocusHandle, FileDialogOutcome, FileDialogRole, FileDialogService,
+    I18nEntity, LineSelection, LineText, LocaleChanged, LogNoticeRequest, LogSeverity,
+    OpenFolderRequest, PanelDescriptor, PanelRegistration, SearchHits, ServiceRegistryGlobal,
+    SettingsChanged, SettingsEntity, SettingsHandle, WorkspaceEntity, WorkspaceHandle,
+    dialog_host_for, line_selection, post_notice, set_search_hits, shell_window_of,
+    show_line_in_grid,
 };
 use hikari_subtitle::{LineVisibility, decode_styles};
 use hikari_tools::find_replace::{
@@ -39,7 +37,6 @@ use hikari_tools::find_replace::{
 };
 use hikari_tools::find_replace::{FindInText, FindMatchAt};
 use hikari_workspace::{LegacyDirFlags, legacy_dir};
-use serde_json::json;
 
 use crate::find_files::{FindFiles, is_regular_file};
 use crate::find_questions::{message_notice, question_dialog};
@@ -62,7 +59,6 @@ const REPLACE_PLACEHOLDER: &str = "search-replace-with";
 const TYPING_PAUSE: Duration = Duration::from_millis(150);
 
 pub const FIND_PANEL_NAME: &str = "search";
-pub const SEARCH_COMMAND_ID: &str = "GLOBAL_SEARCH";
 pub const FIND_REPLACE_COMMAND_ID: &str = "GLOBAL_FIND_REPLACE";
 pub const FIND_NEXT_COMMAND_ID: &str = "GLOBAL_FIND_NEXT";
 pub const FIND_PREVIOUS_COMMAND_ID: &str = "GLOBAL_FIND_PREVIOUS";
@@ -205,7 +201,6 @@ struct WorkspaceFindHost {
     destinations: Vec<(DocumentId, PathBuf)>,
     sessions: BTreeMap<DocumentId, DocumentSession>,
     taken_at: BTreeMap<DocumentId, SessionGenerations>,
-    dirty: BTreeSet<DocumentId>,
     shown_in_current: Option<HashSet<LineId>>,
     hidden_lines_count: bool,
     files: FindFiles,
@@ -277,7 +272,6 @@ impl WorkspaceFindHost {
             destinations,
             sessions,
             taken_at,
-            dirty: BTreeSet::new(),
             shown_in_current,
             hidden_lines_count,
             files: FindFiles::new(replace_backup_folder(cx)),
@@ -348,7 +342,6 @@ impl FindReplaceHost for WorkspaceFindHost {
     }
 
     fn session_mut(&mut self, id: DocumentId) -> Option<&mut DocumentSession> {
-        self.dirty.insert(id);
         self.sessions.get_mut(&id)
     }
 
@@ -407,10 +400,6 @@ impl FindReplaceHost for WorkspaceFindHost {
             field: editor_field_of_role(role, translating),
             utf16: start..end,
         });
-    }
-
-    fn changed(&mut self, document: DocumentId) {
-        self.dirty.insert(document);
     }
 
     fn list_files(
@@ -637,8 +626,6 @@ enum RecentField {
     Replace,
 }
 
-/// Interactive L3 GPUI Find & Replace sidebar panel backed by `hikari_tools::find_replace::FindReplace`
-/// and `ServiceRegistryGlobal::regex_engine()`.
 pub struct FindReplacePanelView {
     focus_handle: FocusHandle,
     workspace: Entity<WorkspaceEntity>,
@@ -1161,7 +1148,6 @@ impl FindReplacePanelView {
                 role: FileDialogRole::Custom("findFolder"),
                 prompt_ftl: title.into(),
                 multiple: false,
-                initial_dir: Some(initial.clone()),
             },
             initial,
             prompt.into(),
@@ -1439,7 +1425,6 @@ impl FindReplacePanelView {
         }
     }
 
-    /// Runs a search as the panel's buttons do, unless a question waits or the pattern is wrong.
     fn run(
         &mut self,
         cx: &mut Context<Self>,
@@ -1526,12 +1511,7 @@ impl BasePanel for FindReplacePanelView {
     }
 
     fn dump(&self, _: &App) -> PanelState {
-        let mut state = PanelState::new(FIND_PANEL_NAME);
-        state.info = PanelInfo::panel(json!({
-            "replace_shown": self.opts.replace_shown,
-            "options_shown": self.options_shown,
-        }));
-        state
+        PanelState::new(FIND_PANEL_NAME)
     }
 }
 
@@ -1549,7 +1529,6 @@ impl PanelRegistration for FindReplacePanelRegistration {
             icon: Some("search".into()),
             preferred_placement: DockPlacement::Right,
             minimum_body_hint: size(px(300.0), px(120.0)),
-            toggle_command: Some(SEARCH_COMMAND_ID.into()),
             ..PanelDescriptor::new(FIND_PANEL_NAME, "search-find")
         }
     }
@@ -1574,13 +1553,6 @@ impl PanelRegistration for FindReplacePanelRegistration {
         });
         DockPanelEntry::new(meta, entity)
     }
-}
-
-pub fn active_document_entity(
-    workspace: &Entity<WorkspaceEntity>,
-    cx: &App,
-) -> Option<Entity<DocumentSessionEntity>> {
-    workspace.read(cx).active_session_entity()
 }
 
 #[cfg(test)]
@@ -1628,7 +1600,6 @@ style: One
             destinations: Vec::new(),
             sessions: BTreeMap::new(),
             taken_at: BTreeMap::new(),
-            dirty: BTreeSet::new(),
             shown_in_current: None,
             hidden_lines_count: false,
             files: FindFiles::new(Some(backups.clone())),

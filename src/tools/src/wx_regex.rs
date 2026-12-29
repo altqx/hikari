@@ -1,6 +1,5 @@
 use hikari_seams::{
     CompiledRegex, RegexCompileError, RegexEngine, RegexFlags, RegexMatch, RegexMatchError,
-    RegexSyntax,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -342,7 +341,6 @@ pub fn convert_wx_pattern_with_flags(
         };
     }
     let flags = RegexFlags {
-        syntax: RegexSyntax::Pcre,
         case_insensitive: ignore_case,
         multiline: newline,
         dot_all: !newline,

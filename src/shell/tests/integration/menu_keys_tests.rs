@@ -817,7 +817,7 @@ fn a_question_asked_before_its_dialog_has_a_window_opens_over_the_dialog(cx: &mu
         let spec = DialogWindowSpec::new("settingsImport", "Import settings");
         open_dialog_window(window, cx, form, spec).expect("the window has a dialog host");
         question.update(cx, |question, cx| {
-            question.ask(MessageBoxSpec::default(), None, cx)
+            question.ask(MessageBoxSpec::default(), cx)
         });
     });
     vcx.run_until_parked();

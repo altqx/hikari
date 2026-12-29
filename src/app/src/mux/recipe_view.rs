@@ -144,7 +144,6 @@ impl MuxWindow {
             filters: vec![first.file_type()],
             suggested_name: Some(format!("{}.{}", self.script.stem(), first.ending())),
             default_extension: None,
-            initial_dir: None,
         };
         let start = self.script.output_folder(&video.file);
         let prompt = tr(cx, &request.prompt_ftl);
@@ -313,7 +312,6 @@ pub(super) fn choose_settings(done: FileDialogCallback, cx: &mut App) {
         prompt_ftl: Cow::Borrowed("matroska-mux-choose-settings"),
         filters: vec![FileFilter::new("matroska-mux-mtxcfg-files", ["mtxcfg"])],
         multiple: false,
-        initial_dir: None,
     };
     let prompt = tr(cx, &request.prompt_ftl);
     if let Some(dialogs) = dialogs(cx) {

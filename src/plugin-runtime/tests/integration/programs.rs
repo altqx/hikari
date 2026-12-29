@@ -152,8 +152,6 @@ impl ProgramsFixture {
             make_prog("args", &["args", "${setting:name}", "${package}"]),
             make_prog("lines", &["lines"]),
             make_prog("read", &["read"]),
-            make_prog("flood", &["flood"]),
-            make_prog("noisy", &["noisy"]),
             make_prog("count", &["count"]),
             make_prog("sleep", &["sleep"]),
             Program {
@@ -265,6 +263,13 @@ impl ProgramsFixture {
     }
 }
 
+fn request(program: &str) -> ProgramRunRequest {
+    ProgramRunRequest {
+        program: program.to_owned(),
+        ..Default::default()
+    }
+}
+
 #[test]
 fn run_answers_output_and_exit_code() {
     let f = ProgramsFixture::new("prog-echo");
@@ -289,10 +294,7 @@ fn run_answers_output_and_exit_code() {
 #[test]
 fn a_program_that_never_ends_logs_as_it_runs_and_stops_with_its_plugin() {
     let f = ProgramsFixture::new("prog-run-stop");
-    let sleep = ProgramRunRequest {
-        program: "sleep".to_owned(),
-        ..Default::default()
-    };
+    let sleep = request("sleep");
     thread::scope(|scope| {
         let run = scope.spawn(|| f.programs.run(&ProgramsFixture::caller(), &sleep));
         while f.log.lock().unwrap().is_empty() && !run.is_finished() {
@@ -357,37 +359,19 @@ fn programs_that_cant_run_here_are_unavailable() {
     let f = ProgramsFixture::new("prog-unavail");
     let plat_err = f
         .programs
-        .run(
-            &ProgramsFixture::caller(),
-            &ProgramRunRequest {
-                program: "elsewhere".to_owned(),
-                ..Default::default()
-            },
-        )
+        .run(&ProgramsFixture::caller(), &request("elsewhere"))
         .unwrap_err();
     assert_eq!(plat_err.reason(), Some("platform"));
 
     let dl_err = f
         .programs
-        .run(
-            &ProgramsFixture::caller(),
-            &ProgramRunRequest {
-                program: "downloaded".to_owned(),
-                ..Default::default()
-            },
-        )
+        .run(&ProgramsFixture::caller(), &request("downloaded"))
         .unwrap_err();
     assert_eq!(dl_err.reason(), Some("not_downloaded"));
 
     let unknown = f
         .programs
-        .run(
-            &ProgramsFixture::caller(),
-            &ProgramRunRequest {
-                program: "nope".to_owned(),
-                ..Default::default()
-            },
-        )
+        .run(&ProgramsFixture::caller(), &request("nope"))
         .unwrap_err();
     assert_eq!(unknown.code(), "not_found");
 }
@@ -431,32 +415,14 @@ fn only_plugins_with_the_permission_run_programs() {
         id: "plugin:tester".to_owned(),
         programs: false,
     };
-    let err = f
-        .programs
-        .run(
-            &without,
-            &ProgramRunRequest {
-                program: "echo".to_owned(),
-                ..Default::default()
-            },
-        )
-        .unwrap_err();
+    let err = f.programs.run(&without, &request("echo")).unwrap_err();
     assert_eq!(err.code(), "not_granted");
 
     let ai = ProgramCaller {
         id: "ai:chat".to_owned(),
         programs: true,
     };
-    let ai_err = f
-        .programs
-        .start(
-            &ai,
-            &ProgramRunRequest {
-                program: "echo".to_owned(),
-                ..Default::default()
-            },
-        )
-        .unwrap_err();
+    let ai_err = f.programs.start(&ai, &request("echo")).unwrap_err();
     assert_eq!(ai_err.code(), "not_granted");
 }
 
@@ -465,13 +431,7 @@ fn a_started_program_talks_through_events() {
     let f = ProgramsFixture::new("prog-events");
     let proc_id = f
         .programs
-        .start(
-            &ProgramsFixture::caller(),
-            &ProgramRunRequest {
-                program: "lines".to_owned(),
-                ..Default::default()
-            },
-        )
+        .start(&ProgramsFixture::caller(), &request("lines"))
         .expect("starts lines");
     let number = proc_id.strip_prefix('p').map(str::parse::<u32>);
     assert!(matches!(number, Some(Ok(_))), "the API refuses {proc_id}");
@@ -523,11 +483,7 @@ fn a_started_program_talks_through_events() {
 fn a_program_waits_for_a_slow_plugin_and_loses_nothing() {
     let f = ProgramsFixture::new("prog-slow-plugin");
     let caller = ProgramsFixture::caller();
-    let request = ProgramRunRequest {
-        program: "count".to_owned(),
-        ..Default::default()
-    };
-    let process = f.programs.start(&caller, &request).unwrap();
+    let process = f.programs.start(&caller, &request("count")).unwrap();
     let waiting = |events: &[ProgramEvent]| -> usize {
         let sizes = events.iter().map(|event| match event {
             ProgramEvent::Output { piece, .. } => piece.size(),
@@ -570,24 +526,12 @@ fn a_plugin_keeps_at_most_eight_running() {
     let f = ProgramsFixture::new("prog-limit8");
     for _ in 0..8 {
         f.programs
-            .start(
-                &ProgramsFixture::caller(),
-                &ProgramRunRequest {
-                    program: "sleep".to_owned(),
-                    ..Default::default()
-                },
-            )
+            .start(&ProgramsFixture::caller(), &request("sleep"))
             .expect("starts sleep");
     }
     let ninth = f
         .programs
-        .start(
-            &ProgramsFixture::caller(),
-            &ProgramRunRequest {
-                program: "sleep".to_owned(),
-                ..Default::default()
-            },
-        )
+        .start(&ProgramsFixture::caller(), &request("sleep"))
         .unwrap_err();
     assert_eq!(ninth.reason(), Some("too_many"));
     assert_eq!(f.programs.started("tester"), 8);
@@ -637,10 +581,7 @@ fn a_program_gets_only_its_own_folders_the_handed_files_and_declared_network() {
 fn nothing_starts_where_the_sandbox_cant_apply() {
     let f = ProgramsFixture::new("prog-no-sandbox");
     *f.launcher.missing.lock().unwrap() = "no Landlock".to_owned();
-    let request = ProgramRunRequest {
-        program: "echo".to_owned(),
-        ..Default::default()
-    };
+    let request = request("echo");
     let caller = ProgramsFixture::caller();
     let ran = f.programs.run(&caller, &request).unwrap_err();
     let started = f.programs.start(&caller, &request).unwrap_err();

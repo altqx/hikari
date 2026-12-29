@@ -91,8 +91,6 @@ qc-notes-import-notes-file-f0b2023f = 导入备注文件
 
 qc-notes-qc-notes-txt = QC 备注 (*.txt)
 
-qc-notes-all-files = 所有文件 (*)
-
 qc-notes-export-qc-notes = 导出 QC 备注
 
 qc-notes-exported-note-s = 已导出 { $count } 条备注。
@@ -184,8 +182,6 @@ qc-notes-line-has-characters-the-limit = 第 { $arg1 } 行有 { $arg2 } 个字�
 qc-notes-line-s-the-limit-is = 共 { $count } 行（上限：{ $arg1 }）。
 
 qc-notes-reading = 阅读速度
-
-qc-notes-menu-item-disabled = { $arg1 }（已关闭）
 
 qc-notes-notes-and-problems = 备注与问题
 

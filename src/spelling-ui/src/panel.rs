@@ -145,7 +145,6 @@ impl ToolbarFit {
     }
 }
 
-/// Active tab inside the Spellchecker dock panel (`Spelling` or `Grammar`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum CheckPanelMode {
     #[default]
@@ -153,7 +152,6 @@ pub enum CheckPanelMode {
     Grammar,
 }
 
-/// L3 GPUI Spellchecker & Grammar dock panel view.
 pub struct SpellCheckerPanel {
     i18n: Entity<I18nEntity>,
     spelling: Entity<SpellingServiceEntity>,
@@ -288,19 +286,6 @@ impl SpellCheckerPanel {
             self.replacement_text.clear();
             self.selected_suggestion = None;
         }
-    }
-
-    pub fn replacement_text(&self) -> &str {
-        &self.replacement_text
-    }
-
-    pub fn set_replacement_text(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
-        self.replacement_text = text.into();
-        cx.notify();
-    }
-
-    pub fn selected_suggestion(&self) -> Option<usize> {
-        self.selected_suggestion
     }
 }
 
@@ -562,13 +547,11 @@ impl SpellCheckerPanel {
         };
         let (Some(doc), Some(session)) = (doc, session) else {
             set_current_misspell(None, cx);
-            self.walk = Some(self.spelling.read(cx).walk_view_state(
-                None,
-                false,
-                false,
-                false,
-                self.i18n.read(cx).runtime(),
-            ));
+            self.walk = Some(
+                self.spelling
+                    .read(cx)
+                    .walk_view_state(None, self.i18n.read(cx).runtime()),
+            );
             cx.notify();
             return;
         };
@@ -606,13 +589,9 @@ impl SpellCheckerPanel {
         }
         let state = {
             let session = session.read(cx).session();
-            self.spelling.read(cx).walk_view_state(
-                Some(session),
-                false,
-                step.restarted,
-                step.unchanged,
-                self.i18n.read(cx).runtime(),
-            )
+            self.spelling
+                .read(cx)
+                .walk_view_state(Some(session), self.i18n.read(cx).runtime())
         };
         if words_of.is_some()
             && !changed
@@ -862,13 +841,9 @@ impl SpellCheckerPanel {
 
     fn render_empty(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let walk = self.walk.clone().unwrap_or_else(|| {
-            self.spelling.read(cx).walk_view_state(
-                None,
-                false,
-                false,
-                false,
-                self.i18n.read(cx).runtime(),
-            )
+            self.spelling
+                .read(cx)
+                .walk_view_state(None, self.i18n.read(cx).runtime())
         });
         let checking = self.checking;
         let finished = checking && walk.spelling_on && walk.has_dictionary;
@@ -1513,7 +1488,6 @@ pub(crate) fn post_rule_group_off(
     post_toast(ToastLevel::Info, title, text, vec![undo, settings], cx);
 }
 
-/// Registration adapter inserting [`SpellCheckerPanel`] into `hikari-shell` / `hikari-dock`.
 pub struct SpellCheckerPanelRegistration {
     spelling: Entity<SpellingServiceEntity>,
     grammar: Entity<GrammarServiceEntity>,
@@ -1534,7 +1508,6 @@ impl PanelRegistration for SpellCheckerPanelRegistration {
         desc.icon = Some(Cow::Borrowed("spellcheck"));
         desc.preferred_placement = DockPlacement::Right;
         desc.minimum_body_hint = size(px(428.0), px(114.0));
-        desc.toggle_command = Some(Cow::Borrowed(SPELL_CHECK_COMMAND_ID));
         desc
     }
 
@@ -1619,15 +1592,6 @@ pub fn register_spellchecker_panel(
             register_menu_commands(registry);
         });
     }
-}
-
-pub fn build_spellchecker_panel_for_test(
-    spelling: Entity<SpellingServiceEntity>,
-    grammar: Entity<GrammarServiceEntity>,
-    cx: &mut App,
-) -> Entity<SpellCheckerPanel> {
-    let i18n = cx.global::<I18nHandle>().0.clone();
-    cx.new(|cx| SpellCheckerPanel::new(i18n, spelling, grammar, cx))
 }
 
 #[cfg(test)]

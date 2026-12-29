@@ -172,6 +172,4 @@ reports-always-send-crash-reports-is-ed07951a = “충돌 보고서 항상 보�
 
 reports-always-send-crash-reports-is-4d175a72 = “충돌 보고서 항상 보내기”가 켜져 있습니다. 보낸 내용은 다음과 같습니다.
 
-reports-just-now = 방금 전
-
 reports-crash-monitor-did-not-start = 충돌 모니터를 시작하지 못했습니다: { $reason }. 이 세션 중 HikariSub이 충돌하면 충돌 보고서가 저장되지 않을 수 있습니다.

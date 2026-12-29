@@ -94,7 +94,6 @@ struct PickedSwatch {
     before: Option<u32>,
 }
 
-/// The colour picker of the table and the swatch it was last opened from.
 #[derive(Default)]
 pub(super) struct Srv3Colours {
     picker: Option<(Entity<ColourPopover>, Subscription)>,
@@ -116,7 +115,7 @@ fn control_enabled(row: &Srv3StyleRowState, control: usize) -> bool {
         KARAOKE => true,
         RESET => row.is_custom(),
         i if i < KARAOKE => row.has_shadow,
-        i => row.colour_enabled(COLOURS[i - FIRST_COLOUR].slot),
+        _ => row.options.karaoke,
     }
 }
 
@@ -474,7 +473,7 @@ impl ExportDialogView {
             slot, tip, name, ..
         } = COLOURS[column];
         let colour = row.colour(slot);
-        let enabled = !self.reported && row.colour_enabled(slot);
+        let enabled = !self.reported && row.options.karaoke;
         let focus = &self.srv3_focus[index].controls[FIRST_COLOUR + column];
         let (shown, tip) = match colour {
             Some(_) => {

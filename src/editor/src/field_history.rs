@@ -3,7 +3,6 @@ use std::ops::Range;
 use gpui::SharedString;
 use unicode_segmentation::UnicodeSegmentation as _;
 
-/// A field's text and its caret.
 type State = (SharedString, usize);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -12,8 +11,6 @@ enum Stroke {
     Deleted,
 }
 
-/// The undo steps of a one-row field: letters typed in a row are one step, and so are letters deleted
-/// in a row.
 #[derive(Default)]
 pub(crate) struct FieldHistory {
     undo: Vec<State>,
@@ -35,7 +32,6 @@ impl FieldHistory {
         !self.redo.is_empty()
     }
 
-    /// Keeps the text from before an input method started to replace `replaced`.
     pub(crate) fn compose(&mut self, before: State, replaced: Range<usize>) {
         self.composing.get_or_insert((before, replaced));
     }

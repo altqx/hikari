@@ -17,7 +17,6 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 type BySource = HashMap<HssId, Result<Vec<GeneratedAssLine>, GeneratorFailure>>;
 type OneGraph = Arc<OnceLock<Result<BySource, GeneratorFailure>>>;
 
-/// Each graph runs once for the whole file, as Apply does on an `.ass`.
 #[derive(Default)]
 struct Runs(Mutex<HashMap<HssId, OneGraph>>);
 
@@ -160,7 +159,6 @@ fn run(
     run_node_effect(&document, &block.name, style, graph, options)
 }
 
-/// Which of a karaoke block's Lines is its kanji or its translation.
 fn karaoke_parts(blocks: &[HssBlock], file: &WholeFile) -> HashMap<LineId, &'static str> {
     let mut left: HashMap<&HssId, Vec<&'static str>> = HashMap::new();
     for block in blocks {

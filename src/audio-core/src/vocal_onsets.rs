@@ -1,9 +1,5 @@
-use std::collections::HashMap;
 use std::f64::consts::PI;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
-
-use hikari_task_pool::TaskPool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::pcm::AudioPcmSource;
 use crate::spectrum::{SPECTRUM_DOUBLE_LENGTH, SPECTRUM_LINE_LENGTH, legacy_fft};
@@ -266,96 +262,6 @@ pub fn snap_to_onset(onsets_ms: &[i32], ms: i32, window_ms: i32, low_ms: i32, hi
     best
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-struct OnsetCacheKey {
-    serial: u64,
-    sample_rate: u32,
-    sample_count: i64,
-}
-
-pub struct OnsetService {
-    pool: Arc<TaskPool>,
-    generation: Arc<AtomicU64>,
-    cancel: Mutex<Arc<AtomicBool>>,
-    cache: Arc<Mutex<HashMap<OnsetCacheKey, Arc<[i32]>>>>,
-}
-
-impl OnsetService {
-    pub fn new(pool: Arc<TaskPool>) -> Self {
-        Self {
-            pool,
-            generation: Arc::new(AtomicU64::new(0)),
-            cancel: Mutex::new(Arc::new(AtomicBool::new(false))),
-            cache: Arc::new(Mutex::new(HashMap::new())),
-        }
-    }
-
-    pub fn cancel_current(&self) {
-        self.generation.fetch_add(1, Ordering::AcqRel);
-        let guard = self.cancel.lock().unwrap_or_else(|e| e.into_inner());
-        guard.store(true, Ordering::Release);
-    }
-
-    pub fn cached(&self, serial: u64, audio: &dyn AudioPcmSource) -> Option<Arc<[i32]>> {
-        let key = OnsetCacheKey {
-            serial,
-            sample_rate: audio.sample_rate(),
-            sample_count: audio.sample_count(),
-        };
-        self.cache
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(&key)
-            .cloned()
-    }
-
-    pub fn request<F>(&self, serial: u64, audio: Arc<dyn AudioPcmSource>, on_ready: F)
-    where
-        F: FnOnce(Option<Arc<[i32]>>) + Send + 'static,
-    {
-        let key = OnsetCacheKey {
-            serial,
-            sample_rate: audio.sample_rate(),
-            sample_count: audio.sample_count(),
-        };
-        if let Some(hit) = self
-            .cache
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(&key)
-            .cloned()
-        {
-            on_ready(Some(hit));
-            return;
-        }
-        let generation_id = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
-        let cancel_flag = Arc::new(AtomicBool::new(false));
-        {
-            let mut cur = self.cancel.lock().unwrap_or_else(|e| e.into_inner());
-            cur.store(true, Ordering::Release);
-            *cur = Arc::clone(&cancel_flag);
-        }
-        let generation = Arc::clone(&self.generation);
-        let cache = Arc::clone(&self.cache);
-        self.pool.submit(move || {
-            let detected = detect_vocal_onsets(audio.as_ref(), Some(&cancel_flag));
-            if generation.load(Ordering::Acquire) != generation_id {
-                on_ready(None);
-                return;
-            }
-            let result = detected.map(|v| {
-                let arc: Arc<[i32]> = Arc::from(v);
-                cache
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .insert(key, Arc::clone(&arc));
-                arc
-            });
-            on_ready(result);
-        });
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -534,26 +440,5 @@ mod tests {
         assert_eq!(snap_to_onset(&found, 1240, 100, 1210, i32::MAX), 1300);
         assert_eq!(snap_to_onset(&found, 1240, 100, i32::MIN, 1290), 1200);
         assert_eq!(snap_to_onset(&found, 1040, 100, 1010, 1190), 1040);
-    }
-
-    #[test]
-    fn onset_service_caches_on_task_pool() {
-        let pool = Arc::new(TaskPool::new(1));
-        let service = OnsetService::new(pool);
-        let mut track = Track::new(1500, 48_000);
-        track.add(Note {
-            start_ms: 400,
-            length_ms: 400,
-            f0: 262.0,
-            ..Default::default()
-        });
-        let audio: Arc<dyn AudioPcmSource> = Arc::new(track.audio());
-        let (tx, rx) = std::sync::mpsc::channel();
-        service.request(1, Arc::clone(&audio), move |res| {
-            let _ = tx.send(res);
-        });
-        let got = rx.recv().unwrap().expect("onsets");
-        assert_onsets(&got, &[400], 10);
-        assert_eq!(service.cached(1, audio.as_ref()), Some(got));
     }
 }

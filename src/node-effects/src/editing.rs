@@ -56,7 +56,6 @@ impl RefusedWire {
     }
 }
 
-/// Result of pasting a clipboard subgraph into a [`NodeGraph`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct PastedNodes {
     pub graph: NodeGraph,
@@ -199,7 +198,6 @@ pub fn with_node_on_wire(mut graph: NodeGraph, node: &str, wire: &GraphWire) -> 
     None
 }
 
-/// Returns `graph` with all wires connected to `node` removed while keeping the node itself.
 pub fn with_node_disconnected(mut graph: NodeGraph, node: &str) -> NodeGraph {
     graph
         .wires
@@ -392,7 +390,6 @@ pub fn nodes_in_frame(graph: &NodeGraph, frame: usize) -> Vec<String> {
         .collect()
 }
 
-/// Appends a frame to `graph`.
 pub fn with_frame(mut graph: NodeGraph, frame: GraphFrame) -> NodeGraph {
     graph.frames.push(frame);
     graph
@@ -423,7 +420,6 @@ pub fn with_frame_moved(graph: NodeGraph, frame: usize, dx: f64, dy: f64) -> Nod
     graph
 }
 
-/// Resizes and repositions `graph.frames[frame]`.
 pub fn with_frame_reshaped(
     mut graph: NodeGraph,
     frame: usize,
@@ -437,7 +433,6 @@ pub fn with_frame_reshaped(
     graph
 }
 
-/// Renames `graph.frames[frame]`.
 pub fn with_frame_renamed(
     mut graph: NodeGraph,
     frame: usize,
@@ -471,7 +466,6 @@ pub fn with_reroute(
     graph
 }
 
-/// Moves reroute `via[index]` on the wire feeding `to`.
 pub fn with_reroute_moved(
     mut graph: NodeGraph,
     to: &GraphEnd,
@@ -486,7 +480,6 @@ pub fn with_reroute_moved(
     graph
 }
 
-/// Removes reroute `via[index]` on the wire feeding `to`.
 pub fn without_reroute(mut graph: NodeGraph, to: &GraphEnd, index: usize) -> NodeGraph {
     if let Some(w) = wire_into_mut(&mut graph, to)
         && index < w.via.len()
@@ -496,7 +489,6 @@ pub fn without_reroute(mut graph: NodeGraph, to: &GraphEnd, index: usize) -> Nod
     graph
 }
 
-/// Sets `bypass` on each node in `nodes`.
 pub fn with_nodes_bypassed(mut graph: NodeGraph, nodes: &[String], bypass: bool) -> NodeGraph {
     for n in &mut graph.nodes {
         if nodes.iter().any(|id| id == &n.id) {
@@ -506,7 +498,6 @@ pub fn with_nodes_bypassed(mut graph: NodeGraph, nodes: &[String], bypass: bool)
     graph
 }
 
-/// Sets `collapsed` on each node in `nodes`.
 pub fn with_nodes_collapsed(mut graph: NodeGraph, nodes: &[String], collapsed: bool) -> NodeGraph {
     for n in &mut graph.nodes {
         if nodes.iter().any(|id| id == &n.id) {
@@ -961,7 +952,7 @@ fn run_on_graph_line<F>(
     change: F,
 ) -> Result<(), CommandRefusal>
 where
-    F: FnOnce(&mut SubtitleDocument) -> bool,
+    F: FnOnce(&mut SubtitleDocument, &SharedLine, &str) -> bool,
 {
     let touches = BTreeSet::from([graph_line_id]);
     let cmd = Command::new(
@@ -970,13 +961,13 @@ where
         touches,
         false,
         move |doc: &mut SubtitleDocument| {
-            let Some(existing) = doc.line(graph_line_id) else {
+            let Some(existing) = doc.line(graph_line_id).cloned() else {
                 return false;
             };
-            if graph_name_of(existing).is_none() {
+            let Some(name) = graph_name_of(&existing) else {
                 return false;
-            }
-            change(doc)
+            };
+            change(doc, &existing, &name)
         },
     );
     session.run(cmd)
@@ -1053,10 +1044,7 @@ pub fn edit_graph(
     if unchanged {
         return Ok(());
     }
-    run_on_graph_line(session, graph_line_id, "Edit graph", |doc| {
-        let Some(existing) = doc.line(graph_line_id) else {
-            return false;
-        };
+    run_on_graph_line(session, graph_line_id, "Edit graph", |doc, existing, _| {
         if existing.text == text {
             return true;
         }
@@ -1079,10 +1067,7 @@ pub fn set_graph_style(
         });
     }
     let style_bytes = style.as_bytes().to_vec();
-    run_on_graph_line(session, graph_line_id, "Edit graph", |doc| {
-        let Some(existing) = doc.line(graph_line_id) else {
-            return false;
-        };
+    run_on_graph_line(session, graph_line_id, "Edit graph", |doc, existing, _| {
         let mut updated: Line = (**existing).clone();
         updated.style = style_bytes.into();
         doc.replace_line(SharedLine::new(updated))
@@ -1105,20 +1090,14 @@ pub fn rename_graph(
     }
     let new_effect = format!("graph {name}").into_bytes();
     let new_gen_effect = generated_effect(name).into_bytes();
-    run_on_graph_line(session, graph_line_id, "Rename graph", |doc| {
-        let Some(existing) = doc.line(graph_line_id) else {
-            return false;
-        };
-        let Some(old_name) = graph_name_of(existing) else {
-            return false;
-        };
+    run_on_graph_line(session, graph_line_id, "Rename graph", |doc, line, old| {
         let generated_ids: Vec<LineId> = doc
             .lines()
-            .filter(|l| is_generated_by(l, &old_name))
+            .filter(|l| is_generated_by(l, old))
             .map(|l| l.id)
             .collect();
 
-        let mut updated: Line = (**existing).clone();
+        let mut updated: Line = (**line).clone();
         updated.effect = new_effect;
         let mut ok = doc.replace_line(SharedLine::new(updated));
         for id in generated_ids {
@@ -1140,14 +1119,8 @@ pub fn delete_graph(
     if graph_block(session.document(), graph_line_id).is_some() {
         return delete_block(session, graph_line_id);
     }
-    run_on_graph_line(session, graph_line_id, "Delete graph", |doc| {
-        let Some(existing) = doc.line(graph_line_id) else {
-            return false;
-        };
-        let Some(name) = graph_name_of(existing) else {
-            return false;
-        };
-        doc.remove_lines_if(|line| line.id == graph_line_id || is_generated_by(line, &name));
+    run_on_graph_line(session, graph_line_id, "Delete graph", |doc, _, name| {
+        doc.remove_lines_if(|line| line.id == graph_line_id || is_generated_by(line, name));
         true
     })
 }

@@ -40,8 +40,6 @@ plugins-the-package-is-signed-by = Pakiet jest podpisany kluczem niewymienionym 
 
 plugins-the-signature-doesn-t-match = Podpis nie pasuje do pakietu; mógł zostać zmodyfikowany.
 
-plugins-the-signature-s-trusted-comment = Zaufany komentarz podpisu został zmieniony po podpisaniu.
-
 plugins-the-minisig-file-beside-the = Sąsiedni plik .minisig nie jest poprawnym podpisem minisign.
 
 plugins-full-trust-it-may-show = Pełne zaufanie: może wyświetlać własne panele webowe w HikariSub.
@@ -84,23 +82,9 @@ plugins-the-package-is-larger-than = Pakiet przekracza 1 MiB; agenci nie mogą g
 
 plugins-hikarisub-can-t-read = HikariSub nie może odczytać { $arg1 }.
 
-plugins-there-is-no-user-folder = Brak folderu użytkownika do zapisania wtyczki.
-
-plugins-that-is-not-a-plugin = Nieprawidłowy identyfikator wtyczki.
-
-plugins-hikari-plugin-json-isn-t = hikari-plugin.json jest nieprawidłowy: { $arg1 }
-
-plugins-hikarisub-can-t-write = HikariSub nie może zapisać { $arg1 }.
-
-plugins-plugins-are-not-available = Wtyczki są niedostępne.
-
 plugins-the-package-changed-after-the = Pakiet zmienił się po zatwierdzeniu; instalacja została anulowana.
 
-plugins-the-plugin-changed-while-its = Wtyczka zmieniła się podczas pobierania aktualizacji.
-
 plugins-this-package-is-not-an = Ten pakiet to „{ $arg1 }”, a nie aktualizacja „{ $arg2 }”.
-
-plugins-choose-a-plugin-package-first = Najpierw wybierz pakiet wtyczki.
 
 plugins-plugins = Wtyczki
 
@@ -392,8 +376,6 @@ plugins-it-stopped-unexpectedly = Nieoczekiwanie się zatrzymała.
 
 plugins-it-was-force-stopped = Wymuszono jej zatrzymanie.
 
-plugins-can-t-start = Nie można uruchomić: { $arg1 }
-
 plugins-its-nodes-can-t-run = Jej węzły nie mogą działać: { $arg1 }
 
 # $arg1: a node's id. $arg2: its code file in the plugin's folder. Shown inside "Its nodes can’t run: …".
@@ -409,8 +391,6 @@ plugins-failed = „{ $arg1 }” nie powiodło się.
 plugins-its-handler-failed = Obsługa { $arg1 } nie powiodła się: { $arg2 }
 
 plugins-the-plugin-stopped-unexpectedly-its = Wtyczka niespodziewanie się zatrzymała. Uruchomi się ponownie przy następnym poleceniu.
-
-plugins-force-stopped = Wymuszono zatrzymanie.
 
 plugins-the-plugin-isn-t-running = Wtyczka nie działa.
 
@@ -487,10 +467,6 @@ plugins-choose-folder = Wybierz folder…
 plugins-save-a-file = { $arg1 }: zapisz plik
 
 plugins-choose-a-file = { $arg1 }: wybierz plik
-
-plugins-all-files = Wszystkie pliki (*)
-
-plugins-hikarisub-closed-while-its-panel = HikariSub zamknął się, gdy jej panel był otwarty, więc jej panele pozostaną zamknięte, dopóki nie wybierzesz Wczytaj ponownie.
 
 plugins-its-panel-couldn-t-load = Nie udało się wczytać jej panelu „{ $arg1 }”: { $arg2 }
 
@@ -589,8 +565,6 @@ plugins-the-plugin-is-the-program = Ta wtyczka to program { $arg1 }, który jest
 
 plugins-offers-mcp-servers-in-settings = Udostępnia serwery MCP w Ustawienia › AI, wyłączone, dopóki ich nie włączysz: { $arg1 }
 
-plugins-text-71d2fba9 = { $arg1 } ({ $arg2 })
-
 plugins-the-plugin-isn-t-on = Wtyczka jest wyłączona.
 
 plugins-colour-theme = Motyw kolorów: { $arg1 }
@@ -646,8 +620,6 @@ plugins-unload-85f14665 = Wyładuj…
 
 plugins-its-manifest-now-says-the = Identyfikator manifestu zmienił się na „{ $arg1 }”. Wyładuj i wczytaj folder ponownie.
 
-plugins-stopped-020af7ed = { $arg1 } zatrzymała się: { $arg2 }
-
 plugins-theme-gone = „{ $theme }” z wtyczki { $plugin } nie jest już dostępny; przełączono na { $instead }.
 
 plugins-icon-theme-gone = Ikony „{ $theme }” z wtyczki { $plugin } nie są już dostępne; używane są domyślne ikony HikariSub.
@@ -661,8 +633,6 @@ plugins-copy-192718eb = { $arg1 } (kopia)
 
 plugins-can-t-write-the-theme = Nie można zapisać wtyczki motywu w { $arg1 }.
 
-plugins-takes-text = „{ $arg1 }” przyjmuje tekst
-
 plugins-no-system-keychain-to-keep = Brak systemowego magazynu kluczy do zapisania tej wartości
 
 plugins-couldn-t-keep-in-the = Nie udało się zapisać „{ $arg1 }” w systemowym magazynie kluczy
@@ -673,11 +643,7 @@ plugins-webview-restart-xwayland = Uruchom ponownie w XWayland
 
 plugins-webview-disabled-almalinux9 = Panele webowe są wyłączone w systemie AlmaLinux 9.
 
-plugins-settings-ellipsis = Ustawienia…
-
 plugins-built-in-since = Wbudowane od wersji { $version }
-
-plugins-node-plugin-turned-off = Wtyczka { $name } ({ $id }) jest wyłączona
 
 plugins-made-for-an-older-hikarisub = Zbudowana dla starszej wersji HikariSub i niezgodna z tą wersją. Zainstaluj nowszą wersję.
 

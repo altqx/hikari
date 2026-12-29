@@ -4,7 +4,6 @@ use crate::providers::{
     cost_of, price_of,
 };
 use crate::requests::{AiRequests, TranslateSink, usage_of};
-use hikari_document::{Command, CommandRefusal, DocumentSession, LineId};
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, Weak};
@@ -36,7 +35,6 @@ pub enum InlineEnd {
 
 pub type SpendFn = Arc<dyn Fn(f64) + Send + Sync + 'static>;
 pub type CapFn = Arc<dyn Fn() -> bool + Send + Sync + 'static>;
-pub type LineDoneFn = Arc<dyn Fn(&InlineResult) + Send + Sync + 'static>;
 pub type LinesDoneFn = Arc<dyn Fn(&[InlineResult]) + Send + Sync + 'static>;
 pub type FinishedFn = Arc<dyn Fn(InlineEnd) + Send + Sync + 'static>;
 pub type ConfigFn = Arc<dyn Fn() -> Option<Config> + Send + Sync + 'static>;
@@ -46,7 +44,6 @@ pub struct InlineWiring<C: ConfigStore + Send + 'static, K: KeyStore + Send + 's
     pub config: Option<ConfigFn>,
     pub spend: Option<SpendFn>,
     pub over_daily_cap: Option<CapFn>,
-    pub line_done: Option<LineDoneFn>,
     pub lines_done: Option<LinesDoneFn>,
     pub finished: Option<FinishedFn>,
     pub parallel: usize,
@@ -60,7 +57,6 @@ impl<C: ConfigStore + Send + 'static, K: KeyStore + Send + 'static> Default for 
             config: None,
             spend: None,
             over_daily_cap: None,
-            line_done: None,
             lines_done: None,
             finished: None,
             parallel: 4,
@@ -81,49 +77,11 @@ pub fn inline_request(prepared: &Prepared) -> Value {
     })
 }
 
-/// Applies all changed [`InlineResult`] entries to `session` in a single undoable command.
-pub fn apply_inline_results(
-    session: &mut DocumentSession,
-    command_name: impl Into<Vec<u8>>,
-    results: &[InlineResult],
-) -> Result<usize, CommandRefusal> {
-    let mut updates: HashMap<LineId, Vec<u8>> = HashMap::new();
-    for res in results {
-        if res.error.is_none() && res.answer.outcome == Outcome::Changed {
-            updates.insert(LineId(res.key), res.answer.text.as_bytes().to_vec());
-        }
-    }
-    if updates.is_empty() {
-        return Ok(0);
-    }
-    let applied = updates.len();
-    let expected_revision = session.revision();
-    let touches: std::collections::BTreeSet<LineId> = updates.keys().copied().collect();
-    session.run(Command {
-        name: command_name.into(),
-        expected_revision,
-        touches,
-        keep_groups: false,
-        apply: move |doc: &mut hikari_document::SubtitleDocument| {
-            let changed = doc.update_lines(|line| {
-                let new_text = updates.remove(&line.id)?;
-                let mut next = (**line).clone();
-                next.text = new_text;
-                Some(hikari_subtitle::SharedLine::new(next))
-            });
-            changed > 0
-        },
-    })?;
-    Ok(applied)
-}
-
 struct InlineState {
     waiting: VecDeque<InlineJob>,
     running: HashMap<u64, StreamId>,
     prepared: HashMap<u64, Prepared>,
     model: Option<ModelRef>,
-    total: usize,
-    done: usize,
     cost: f64,
     cost_known: bool,
     ended: bool,
@@ -146,7 +104,6 @@ pub struct InlineRun<C: ConfigStore + Send + 'static, K: KeyStore + Send + 'stat
 
 impl<C: ConfigStore + Send + 'static, K: KeyStore + Send + 'static> InlineRun<C, K> {
     pub fn new(role: Role, jobs: Vec<InlineJob>, wiring: InlineWiring<C, K>) -> Self {
-        let total = jobs.len();
         Self {
             core: Arc::new(InlineCore {
                 role,
@@ -156,8 +113,6 @@ impl<C: ConfigStore + Send + 'static, K: KeyStore + Send + 'static> InlineRun<C,
                     running: HashMap::new(),
                     prepared: HashMap::new(),
                     model: None,
-                    total,
-                    done: 0,
                     cost: 0.0,
                     cost_known: true,
                     ended: false,
@@ -206,14 +161,6 @@ impl<C: ConfigStore + Send + 'static, K: KeyStore + Send + 'static> InlineRun<C,
             reqs.cancel(stream);
         }
         self.core.pump();
-    }
-
-    pub fn total(&self) -> usize {
-        self.core.state.lock().expect("inline mutex").total
-    }
-
-    pub fn done(&self) -> usize {
-        self.core.state.lock().expect("inline mutex").done
     }
 
     pub fn cost(&self) -> f64 {
@@ -341,18 +288,17 @@ impl<C: ConfigStore + Send + 'static, K: KeyStore + Send + 'static> InlineCore<C
             _ => return,
         };
 
-        let (prepared_opt, model_opt, was_stopping, cost_delta) = {
+        let (prepared_opt, was_stopping, cost_delta) = {
             let mut st = self.state.lock().expect("inline mutex");
             if st.ended {
                 return;
             }
             st.running.remove(&key);
             let prepared = st.prepared.remove(&key);
-            let model = st.model.clone();
             let mut delta = None;
             if let Some(fin) = &finished_ev {
                 let cfg = self.wiring.config.as_ref().and_then(|f| f());
-                let price = model.as_ref().and_then(|m| price_of(cfg.as_ref(), m));
+                let price = st.model.as_ref().and_then(|m| price_of(cfg.as_ref(), m));
                 if let Some(c) = cost_of(&fin.usage, price.as_ref()) {
                     st.cost += c;
                     delta = Some(c);
@@ -360,12 +306,8 @@ impl<C: ConfigStore + Send + 'static, K: KeyStore + Send + 'static> InlineCore<C
                     st.cost_known = false;
                 }
             }
-            if prepared.is_some() {
-                st.done += 1;
-            }
-            (prepared, model, st.stopping, delta)
+            (prepared, st.stopping, delta)
         };
-        let _ = model_opt;
 
         if let Some(c) = cost_delta
             && let Some(spend) = &self.wiring.spend
@@ -450,12 +392,6 @@ fn deliver_results<C: ConfigStore + Send + 'static, K: KeyStore + Send + 'static
     }
     if let Some(cb) = &wiring.lines_done {
         cb(batch);
-        return;
-    }
-    if let Some(cb) = &wiring.line_done {
-        for item in batch {
-            cb(item);
-        }
     }
 }
 
@@ -466,7 +402,6 @@ pub struct TranslationJob {
     pub start_ms: i64,
     pub end_ms: i64,
     pub actor: String,
-    pub style: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

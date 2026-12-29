@@ -222,8 +222,6 @@ editor-no-unconfirmed-lines-found = Tidak ada baris belum dikonfirmasi
 
 editor-no-untranslated-lines-found = Tidak ada baris yang belum diterjemahkan
 
-editor-active-line = { $arg1 }, baris aktif { $arg2 }
-
 editor-enter-the-text-the-button = Masukkan teks yang disisipkan tombol ini
 
 editor-enter-the-tag-for-example = Masukkan tag, misalnya \blur2

@@ -37,7 +37,6 @@ pub struct ExportReport {
     pub srv3_saved: String,
     pub also_saved: Vec<String>,
     pub lost: Vec<ExportLossGroup>,
-    pub lines_written: usize,
     pub nothing_lost: bool,
 }
 

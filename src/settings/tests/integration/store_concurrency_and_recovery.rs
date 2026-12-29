@@ -1,6 +1,5 @@
 use hikari_settings::{
-    Defaults, FileStorage, FileStore, SettingsStorage, SharedFileStorage, ids,
-    write_file_atomically,
+    Defaults, FileStorage, FileStore, SettingsStorage, ids, write_file_atomically,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -54,21 +53,6 @@ impl Drop for TempDir {
         }
         let _ = fs::remove_dir_all(&self.path);
     }
-}
-
-#[test]
-fn stores_on_one_folder_share_the_files() {
-    let tmp = TempDir::new("share-folder");
-    let file = tmp.path().join("settings.toml");
-    let a = SharedFileStorage::open(tmp.path());
-    let b = SharedFileStorage::open(tmp.path());
-
-    a.set(ids::AUDIO_VOLUME, 70i64).unwrap();
-    assert_eq!(b.integer(ids::AUDIO_VOLUME), 70);
-    assert!(!file.exists());
-    assert!(b.flush());
-    assert!(file.exists());
-    assert!(fs::read_to_string(&file).unwrap().contains("volume = 70"));
 }
 
 #[test]

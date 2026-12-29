@@ -28,7 +28,6 @@ use crate::background_save::{NotReplaced, Stop, digest, replace};
 use crate::document_commands::{save_target_of, window_of};
 use crate::line_generators::LineGenerators;
 
-/// `may_tell_players` is for the first save of a file that gets no `.ass` beside it.
 pub(crate) fn after_save(id: DocumentId, file: &Path, may_tell_players: bool, cx: &mut App) {
     hss_lua_saved(id, cx);
     if may_tell_players && !setting(ids::WORKSPACE_TOLD_HSS_PLAYERS, WindowId(0), cx) {
@@ -54,11 +53,9 @@ pub(crate) enum NoAss {
     WasEdited([u8; 20]),
     NotWritten,
     NotCompiled(CompileFailure),
-    /// A newer save makes it, or nobody waits for it any more.
     Stopped,
 }
 
-/// The user's edits in an ASS are baked or given up, so one save may replace this content of it.
 struct Settled {
     content: [u8; 20],
     baked: BTreeSet<HssId>,
@@ -241,22 +238,15 @@ pub(crate) fn tell_ass(id: DocumentId, file: &Path, written: Result<(), NoAss>, 
     if let NoAss::WasEdited(content) = &why {
         super::hss_finished::found_by_save(id, &ass_beside(file), *content, cx);
     }
-    let (text, details) = match &why {
-        NoAss::WasEdited(_) => (
-            tr_args(cx, "hss-ass-was-changed", &[("ass", ass.clone())]),
-            String::new(),
-        ),
-        NoAss::AnotherFile => (
-            tr_args(cx, "hss-ass-is-another-file", &[("ass", ass.clone())]),
-            String::new(),
-        ),
-        NoAss::NotWritten | NoAss::Stopped => (
-            tr_args(cx, "hss-ass-not-written", &[("ass", ass.clone())]),
-            String::new(),
-        ),
+    let text = match &why {
+        NoAss::WasEdited(_) => tr_args(cx, "hss-ass-was-changed", &[("ass", ass.clone())]),
+        NoAss::AnotherFile => tr_args(cx, "hss-ass-is-another-file", &[("ass", ass.clone())]),
+        NoAss::NotWritten | NoAss::Stopped => {
+            tr_args(cx, "hss-ass-not-written", &[("ass", ass.clone())])
+        }
         NoAss::NotCompiled(failure) => {
             eprintln!("making {ass}: {failure:?}");
-            (compile_problem(failure, &ass, cx), String::new())
+            compile_problem(failure, &ass, cx)
         }
     };
     let told = cx.default_global::<Told>().0.insert(id, text.clone());
@@ -268,8 +258,7 @@ pub(crate) fn tell_ass(id: DocumentId, file: &Path, written: Result<(), NoAss>, 
         "hss-saved-without-ass",
         &[("file", name_of(file)), ("ass", ass)],
     );
-    let mut notice =
-        LogNoticeRequest::new(LogSeverity::Warning, title.to_string(), text).details(details);
+    let mut notice = LogNoticeRequest::new(LogSeverity::Warning, title.to_string(), text);
     if matches!(why, NoAss::NotCompiled(_)) {
         notice = notice.action(
             "hss-bar-show-problems",

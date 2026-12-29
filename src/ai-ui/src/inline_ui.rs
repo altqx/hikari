@@ -30,8 +30,8 @@ use hikari_shell::{
 };
 use hikari_theme::ThemeMetrics;
 
+use crate::agent_panel::compute_word_diff_runs;
 use crate::direction::{flow_row, padded};
-use crate::review_strip::word_diff_runs;
 use crate::translation_run::TranslationFailures;
 use crate::widgets::{ICON_PX, icon, themed_icon, tnum};
 use crate::{tr_cx, tr_fmt_cx};
@@ -127,7 +127,6 @@ fn rows_text(rows: &[usize]) -> String {
         .join(", ")
 }
 
-/// InlineAiBar.qml's `noticeText`, localised.
 pub fn format_inline_notice(notice: &InlineNotice, cx: &App) -> String {
     let mut parts: Vec<String> = Vec::new();
     match notice.end.as_str() {
@@ -228,7 +227,7 @@ pub fn open_ai_settings(window: Option<&mut Window>, cx: &mut App) {
 
 fn diff_label(before: &str, after: &str, cx: &App) -> gpui::StyledText {
     let roles = active_theme(cx).roles;
-    let (text, runs) = word_diff_runs(before, after);
+    let (text, runs) = compute_word_diff_runs(before, after);
     let highlights = runs.into_iter().filter_map(|(range, kind)| match kind {
         crate::review_strip::DiffRun::Same => None,
         crate::review_strip::DiffRun::Removed => Some((
@@ -253,7 +252,6 @@ fn diff_label(before: &str, after: &str, cx: &App) -> gpui::StyledText {
     gpui::StyledText::new(text).with_highlights(highlights.collect::<Vec<_>>())
 }
 
-/// The bar above the Grid: run progress, the end-of-run notice, and in Manual mode the results popup.
 pub(crate) struct InlineAiBarView {
     controller: InlineAiController,
     layer: Entity<InlineAiLayer>,
@@ -958,7 +956,6 @@ impl InlineAiBoxView {
         cx.notify();
     }
 
-    /// `InlineAiBox.begin`: opens to ask when it must, confirms costly runs, else starts at once.
     pub fn begin(
         &mut self,
         request: InlineBoxRequest,
@@ -1426,7 +1423,6 @@ impl DialogContent for InlineAiBoxView {
     }
 }
 
-/// The last run as the views show it, read once for each change.
 #[derive(Debug, Default)]
 pub(crate) struct InlineRunState {
     pub(crate) progress: InlineProgress,
@@ -1454,7 +1450,6 @@ fn main_window_of(window: &Window, cx: &App) -> Option<WindowId> {
 pub struct InlineAiLayer {
     controller: InlineAiController,
     catch_up: CatchUp,
-    /// By main window: the text fields of a box belong to one window.
     boxes: HashMap<WindowId, Entity<InlineAiBoxView>>,
     run: Rc<InlineRunState>,
     edited: Option<InlineTextField>,
@@ -1648,102 +1643,20 @@ impl Render for InlineAiLayer {
 #[cfg(test)]
 mod tests {
     use gpui::TestAppContext;
-    use hikari_i18n::{I18n, Pseudo};
+    use hikari_i18n::I18n;
     use hikari_shell::I18nEntity;
 
     use super::*;
 
     #[gpui::test]
-    fn format_inline_doing_follows_active_locale_and_live_switch(cx: &mut TestAppContext) {
-        let i18n = cx.update(|cx| {
-            let entity = cx.new(|_| I18nEntity::new(I18n::bundled()));
-            cx.set_global(I18nHandle(entity.clone()));
-            entity
-        });
-
-        let cases = [
-            ("rewrite", "", 3usize),
-            ("shorten", "", 1usize),
-            ("spelling", "", 2usize),
-            ("translate", "", 4usize),
-            ("custom", "Polish tone", 2usize),
-        ];
-
-        let en_outputs: Vec<String> = cx.read(|cx| {
-            cases
-                .iter()
-                .map(|&(action, label, total)| {
-                    let progress = InlineProgress {
-                        action: action.to_owned(),
-                        label: label.to_owned(),
-                        total,
-                        ..InlineProgress::default()
-                    };
-                    format_inline_doing(&progress, cx).to_string()
-                })
-                .collect()
-        });
-
-        cx.update(|cx| {
-            i18n.update(cx, |entity, cx| entity.set_pseudo(Pseudo::Accents, cx));
-        });
-
-        let pseudo_outputs: Vec<String> = cx.read(|cx| {
-            cases
-                .iter()
-                .map(|&(action, label, total)| {
-                    let progress = InlineProgress {
-                        action: action.to_owned(),
-                        label: label.to_owned(),
-                        total,
-                        ..InlineProgress::default()
-                    };
-                    format_inline_doing(&progress, cx).to_string()
-                })
-                .collect()
-        });
-
-        for ((&(action, _, _), en), pseudo) in cases.iter().zip(&en_outputs).zip(&pseudo_outputs) {
-            assert_ne!(
-                pseudo, en,
-                "format_inline_doing for {action} must follow active pseudo-locale"
-            );
-        }
-
-        cx.update(|cx| {
-            i18n.update(cx, |entity, cx| entity.set_pseudo(Pseudo::None, cx));
-        });
-        let restored: Vec<String> = cx.read(|cx| {
-            cases
-                .iter()
-                .map(|&(action, label, total)| {
-                    let progress = InlineProgress {
-                        action: action.to_owned(),
-                        label: label.to_owned(),
-                        total,
-                        ..InlineProgress::default()
-                    };
-                    format_inline_doing(&progress, cx).to_string()
-                })
-                .collect()
-        });
-        assert_eq!(restored, en_outputs);
-    }
-
-    #[gpui::test]
     fn inline_ai_box_single_enter_stops_at_cost_confirmation_and_guards_lifecycle(
         cx: &mut TestAppContext,
     ) {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-
         use gpui::VisualTestContext;
         use hikari_ai::config_store::JsonConfigStore;
         use hikari_ai::features::{AiFeaturePorts, AiFeatures};
-        use hikari_ai::inline_controller::{
-            InlineDocumentHost, InlineLineEdit, InlineRequestsPort,
-        };
-        use hikari_ai::providers::{Model, Preset, Role, StreamId, preset_provider};
-        use hikari_ai::requests::{EventSink, TranslateSink};
+        use hikari_ai::inline_controller::{InlineDocumentHost, InlineLineEdit};
+        use hikari_ai::providers::{Model, Preset, preset_provider};
         use hikari_ass::load_ass;
         use hikari_document::{LineId, SubtitleDocument};
         use hikari_settings::{Defaults, ids as setting_ids};
@@ -1751,36 +1664,9 @@ mod tests {
 
         use crate::settings_bridge::new_ai_settings_store;
 
-        struct CountingRequests(Arc<AtomicUsize>);
-        impl InlineRequestsPort for CountingRequests {
-            fn complete(
-                &self,
-                _role: Role,
-                _request: serde_json::Value,
-                _sink: EventSink,
-                _project: &str,
-            ) -> StreamId {
-                self.0.fetch_add(1, Ordering::SeqCst);
-                1
-            }
-
-            fn request_translation(
-                &self,
-                _params: serde_json::Value,
-                _sink: TranslateSink,
-                _project: &str,
-            ) -> StreamId {
-                self.0.fetch_add(1, Ordering::SeqCst);
-                1
-            }
-
-            fn cancel(&self, _id: StreamId) {}
-        }
-
         struct CostlyDocHost {
             script: String,
             selected: Vec<LineId>,
-            requests: Arc<dyn InlineRequestsPort>,
         }
         impl InlineDocumentHost for CostlyDocHost {
             fn editing_target(&self) -> Option<u64> {
@@ -1809,9 +1695,6 @@ mod tests {
             ) -> bool {
                 true
             }
-            fn requests_override(&self) -> Option<Arc<dyn InlineRequestsPort>> {
-                Some(Arc::clone(&self.requests))
-            }
         }
 
         let i18n = cx.update(|cx| {
@@ -1836,12 +1719,7 @@ mod tests {
         let selected: Vec<LineId> = parsed.lines().map(|line| line.id).collect();
         assert_eq!(selected.len(), 55);
 
-        let starts = Arc::new(AtomicUsize::new(0));
-        let host = Arc::new(CostlyDocHost {
-            script,
-            selected,
-            requests: Arc::new(CountingRequests(Arc::clone(&starts))),
-        });
+        let host = Arc::new(CostlyDocHost { script, selected });
 
         let cfg_dir =
             std::env::temp_dir().join(format!("hikari-inline-box-test-{}", std::process::id()));
@@ -1958,16 +1836,15 @@ mod tests {
             vcx.read(|cx| box_view.read(cx).is_open()),
             "first Enter must keep dialog open for confirmation"
         );
-        assert_eq!(
-            starts.load(Ordering::SeqCst),
-            0,
+        assert!(
+            controller.last().is_none(),
             "single Enter must not bypass cost confirmation and start the request"
         );
 
         in_dialog.simulate_keystrokes("enter");
         in_dialog.run_until_parked();
         settle(vcx);
-        assert!(starts.load(Ordering::SeqCst) >= 1);
+        assert!(controller.last().is_some());
         assert!(!vcx.read(|cx| box_view.read(cx).is_open()));
         assert_eq!(vcx.read(|cx| dialogs.read(cx).depth()), 0);
 

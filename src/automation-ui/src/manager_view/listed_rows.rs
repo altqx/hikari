@@ -1,7 +1,6 @@
 use gpui::AnyElement;
-use hikari_settings::WindowId;
 use hikari_shell::controls::{Button, ToolButton};
-use hikari_shell::{KeymapHandle, display_shortcut, panel_window};
+use hikari_shell::{KeymapHandle, display_shortcut};
 
 use super::*;
 
@@ -9,14 +8,12 @@ const COMMAND_TRUST_PROJECT: &str = "project.trust";
 const OFFER_NAMED: usize = 8;
 const OFFER_TIP_PATHS: usize = 30;
 
-/// Why a Project's script isn't loaded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum HeldBack {
     Untrusted,
     NotApproved,
 }
 
-/// A saved shortcut that runs nothing with the scripts loaded now.
 #[derive(Debug, Clone)]
 pub(super) struct MissingMacro {
     pub(super) id: String,
@@ -128,10 +125,6 @@ impl AutomationPanelView {
             .into_any_element()
     }
 
-    pub(super) fn shell_window(window: &Window, cx: &App) -> WindowId {
-        panel_window(window, cx)
-    }
-
     fn tr_count(&self, id: &str, count: usize, first: Option<&str>, cx: &App) -> String {
         let mut args = FluentArgs::new();
         args.set("count", count as i64);
@@ -141,7 +134,6 @@ impl AutomationPanelView {
         self.i18n.read(cx).runtime().format(id, &args)
     }
 
-    /// The bar that offers to load the scripts the open subtitle file names.
     pub(super) fn render_offer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let offered = self.runtime.read(cx).offered_scripts(cx);
         if offered.is_empty() {
@@ -214,7 +206,6 @@ impl AutomationPanelView {
         )
     }
 
-    /// A Project's script that isn't loaded, with the button that lets it in.
     pub(super) fn render_held_back(
         &self,
         index: usize,

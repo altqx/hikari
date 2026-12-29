@@ -21,7 +21,6 @@ const NUMBER_WIDTH: f32 = 84.0;
 const TEXT_NUMBER_WIDTH: f32 = 44.0;
 const PADDING: f32 = 4.0;
 
-/// A column with one value of each Line. The number and the text have places of their own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in super::super) enum Column {
     Start,
@@ -88,7 +87,6 @@ impl Column {
     }
 }
 
-/// The columns that say something about at least one changed Line.
 pub(in super::super) fn columns(diff: &AssDiff) -> Vec<Column> {
     let changed = diff.lines.iter();
     let changed = changed.filter(|line| line.kind != LineDiffKind::Unchanged);
@@ -115,7 +113,6 @@ fn time(us: i64) -> String {
     )
 }
 
-/// `width` is for the program font at its first size. A larger font makes the cell wider.
 fn cell(width: f32, cx: &App) -> Div {
     let larger = (f32::from(body_text(cx)) / BODY_TEXT).max(1.0);
     div()
@@ -165,7 +162,6 @@ pub(in super::super) fn heading(name: &str, source_line: Option<usize>, cx: &App
         .children(source_line.map(|line| made_from(line, cx)))
 }
 
-/// Says which Line the changed generated Line is made from.
 pub(in super::super) fn made_from(source_line: usize, cx: &App) -> Div {
     let c = ControlColours::active(cx);
     let number = (source_line + 1).into();
@@ -318,7 +314,6 @@ fn became(line: &AssLineSnapshot, cx: &App) -> Div {
     div().text_color(rgba(c.accent)).child(tr(cx, id))
 }
 
-/// One version of a Line on its own, with what it changes in `was`.
 pub(in super::super) fn version(
     line: &AssLineSnapshot,
     was: Option<&AssLineSnapshot>,

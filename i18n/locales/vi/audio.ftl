@@ -48,11 +48,7 @@ audio-stop-playback = Dừng phát
 
 audio-play-to-the-end = Phát đến cuối
 
-audio-in = Mở đầu
-
 audio-add-lead-in-to-the = Thêm mở đầu cho dòng hiện tại
-
-audio-out = Kéo đuôi
 
 audio-add-lead-out-to-the = Thêm kéo đuôi cho dòng hiện tại
 
@@ -91,8 +87,6 @@ audio-options-for-applying-changes = Tuỳ chọn áp dụng thay đổi
 audio-apply-changes-automatically = Tự động áp dụng thay đổi
 
 audio-go-to-the-next-line = Chuyển sang dòng tiếp theo sau khi áp dụng
-
-audio-line-e74a3be3 = Dòng
 
 audio-line-timing = Canh thời gian dòng
 

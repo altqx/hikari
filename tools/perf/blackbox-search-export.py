@@ -11,10 +11,7 @@ Covers the five Search, Replace & Export black-box rows in docs/rewrite/perf.md:
 Emits JSON reports accepted directly by `tools/rewrite/generate_perf.py --apply-rust`,
 matching `tools/perf/blackbox-app.py`.
 
-Supports three execution modes plus `--self-test`:
-  - dry-run: generate/verify the 50k fixture and command/MCP payloads without launching the app.
-  - commands: drive `hikarisub` via `HIKARISUB_PERF_COMMANDS` / `HIKARISUB_PERF_COMMAND_OUT`.
-  - mcp: drive `hikarisub --mcp` (JSON-RPC over stdio) against a launched instance.
+Drives `hikarisub` via `HIKARISUB_PERF_COMMANDS` / `HIKARISUB_PERF_COMMAND_OUT`.
 """
 
 from __future__ import annotations
@@ -24,12 +21,10 @@ import json
 import math
 import os
 import platform
-import stat
 import statistics
 import subprocess
 import sys
 import tempfile
-import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -54,7 +49,6 @@ class WorkloadSpec:
     name: str
     qt_p95_ms: float
     default_samples: int
-    description: str
 
     @property
     def floor_ms(self) -> float:
@@ -70,31 +64,26 @@ WORKLOADS: dict[str, WorkloadSpec] = {
         name="blackbox.search.plain.50k",
         qt_p95_ms=recorded_qt_p95_ms("blackbox.search.plain.50k"),
         default_samples=50,
-        description="Plain substring lines.find matching 5,000 of 50,000 ASS lines",
     ),
     "blackbox.search.regex.50k": WorkloadSpec(
         name="blackbox.search.regex.50k",
         qt_p95_ms=recorded_qt_p95_ms("blackbox.search.regex.50k"),
         default_samples=50,
-        description="Regex lines.find matching 5,000 tagged ASS lines",
     ),
     "blackbox.replace.all.50k": WorkloadSpec(
         name="blackbox.replace.all.50k",
         qt_p95_ms=recorded_qt_p95_ms("blackbox.replace.all.50k"),
         default_samples=10,
-        description="Single-group replace across 5,000 of 50,000 lines with undo between runs",
     ),
     "blackbox.export.ass_filters.50k": WorkloadSpec(
         name="blackbox.export.ass_filters.50k",
         qt_p95_ms=recorded_qt_p95_ms("blackbox.export.ass_filters.50k"),
         default_samples=10,
-        description="Export 50k ASS script with Clean Tags + Fix Styles to scratch ASS",
     ),
     "blackbox.export.srt.50k": WorkloadSpec(
         name="blackbox.export.srt.50k",
         qt_p95_ms=recorded_qt_p95_ms("blackbox.export.srt.50k"),
         default_samples=10,
-        description="Export 50k ASS script to plain SRT in scratch dir",
     ),
 }
 
@@ -146,7 +135,7 @@ def mixed_text(i: int) -> str:
     return "".join(parts)
 
 
-def write_mixed_ass(path: Path, lines: int = DEFAULT_LINES) -> int:
+def write_mixed_ass(path: Path, lines: int) -> None:
     if path.is_symlink():
         raise ValueError(f"refusing symlink fixture path: {path}")
     header = (
@@ -160,19 +149,15 @@ def write_mixed_ass(path: Path, lines: int = DEFAULT_LINES) -> int:
         "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, "
         "Effect, Text\n"
     )
-    matched = 0
     with path.open("w", encoding="utf-8", newline="\n") as handle:
         handle.write(header)
         for i in range(lines):
             start = i * 1_000
             kind = "Comment" if i % 50 == 0 else "Dialogue"
-            if i % 10 == 0:
-                matched += 1
             handle.write(
                 f"{kind}: 0,{format_ass_timestamp(start)},{format_ass_timestamp(start + 900)},"
                 f"Default,,0,0,0,,{mixed_text(i)}\n"
             )
-    return matched
 
 
 def nearest_rank(values: list[float], pct: float) -> float:
@@ -304,37 +289,7 @@ def build_command_requests(
     return reqs
 
 
-class McpStdioClient:
-    """Minimal JSON-RPC 2.0 newline-delimited client for `hikarisub --mcp`."""
-
-    def __init__(self, proc: subprocess.Popen[str]) -> None:
-        self._proc = proc
-        self._next_id = 1
-
-    def call(self, tool: str, arguments: dict[str, Any]) -> tuple[dict[str, Any], float]:
-        assert self._proc.stdin is not None and self._proc.stdout is not None
-        req_id = self._next_id
-        self._next_id += 1
-        payload = {
-            "jsonrpc": "2.0",
-            "id": req_id,
-            "method": "tools/call",
-            "params": {"name": tool, "arguments": arguments},
-        }
-        start = time.perf_counter()
-        self._proc.stdin.write(json.dumps(payload) + "\n")
-        self._proc.stdin.flush()
-        line = self._proc.stdout.readline()
-        elapsed_ms = (time.perf_counter() - start) * 1000.0
-        if not line:
-            raise RuntimeError("MCP bridge closed stdout unexpectedly")
-        resp = json.loads(line)
-        if "error" in resp:
-            raise RuntimeError(f"MCP error calling {tool}: {resp['error']}")
-        return resp.get("result", {}), elapsed_ms
-
-
-def run_commands_mode(
+def run_workloads(
     app_bin: Path,
     fixture: Path,
     selected: list[str],
@@ -411,233 +366,6 @@ def run_commands_mode(
     return benchmarks
 
 
-def run_mcp_mode(
-    app_bin: Path,
-    fixture: Path,
-    selected: list[str],
-    samples_override: int | None,
-    warmup: int,
-    timeout_s: int,
-) -> list[dict[str, Any]]:
-    benchmarks: list[dict[str, Any]] = []
-    with tempfile.TemporaryDirectory(prefix="hikari-bb-mcp-") as tmp:
-        root = Path(tmp)
-        user_dir = root / "user"
-        user_dir.mkdir()
-        env = os.environ.copy()
-        env["HIKARISUB_USER_DIR"] = str(user_dir)
-
-        app_proc = subprocess.Popen(
-            [str(app_bin), "--no-single-instance", str(fixture)],
-            env=env,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-        mcp_proc: subprocess.Popen[str] | None = None
-        try:
-            mcp_proc = subprocess.Popen(
-                [str(app_bin), "--mcp"],
-                env=env,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-            )
-            client = McpStdioClient(mcp_proc)
-
-            for name in selected:
-                spec = WORKLOADS[name]
-                n_samples = samples_override or spec.default_samples
-                samples_ms: list[float] = []
-
-                if name == "blackbox.search.plain.50k":
-                    for i in range(warmup + n_samples):
-                        _, ms = client.call("lines.find", {"text": PLAIN_QUERY, "fields": []})
-                        if i >= warmup:
-                            samples_ms.append(ms)
-                elif name == "blackbox.search.regex.50k":
-                    for i in range(warmup + n_samples):
-                        _, ms = client.call("lines.find", {"regex": REGEX_QUERY, "fields": []})
-                        if i >= warmup:
-                            samples_ms.append(ms)
-                elif name == "blackbox.replace.all.50k":
-                    found, _ = client.call(
-                        "lines.find", {"text": PLAIN_QUERY, "fields": ["text"], "limit": 10_000}
-                    )
-                    rev = found.get("revision", 0)
-                    lines = found.get("lines", [])
-                    edits = [
-                        {
-                            "op": "set_line",
-                            "line": entry["id"],
-                            "fields": {
-                                "text": str(entry.get("text", "")).replace(
-                                    "with some text", "with bench text"
-                                )
-                            },
-                        }
-                        for entry in lines
-                    ]
-                    for i in range(warmup + n_samples):
-                        applied, ms = client.call(
-                            "document.apply",
-                            {"revision": rev, "name": "Replace all", "edits": edits},
-                        )
-                        rev = applied.get("revision", rev)
-                        if i >= warmup:
-                            samples_ms.append(ms)
-                        undone, _ = client.call("commands.run", {"command": "GLOBAL_UNDO"})
-                        rev = undone.get("revision", rev)
-                elif name in ("blackbox.export.ass_filters.50k", "blackbox.export.srt.50k"):
-                    ext = "ass" if name.endswith("ass_filters.50k") else "srt"
-                    filters = ["Clean Tags", "Fix Styles"] if ext == "ass" else []
-                    for i in range(warmup + n_samples):
-                        out_file = root / f"{name}-{i}.{ext}"
-                        _, ms = client.call(
-                            "commands.run",
-                            {
-                                "command": "GLOBAL_EXPORT",
-                                "args": {"path": str(out_file), "format": ext, "filters": filters},
-                            },
-                        )
-                        if i >= warmup:
-                            samples_ms.append(ms)
-                benchmarks.append(summarize_benchmark(spec, samples_ms))
-        finally:
-            for proc in (mcp_proc, app_proc):
-                if proc is not None and proc.poll() is None:
-                    proc.terminate()
-                    try:
-                        proc.wait(timeout=min(5, timeout_s))
-                    except subprocess.TimeoutExpired:
-                        proc.kill()
-    return benchmarks
-
-
-def run_dry_run(
-    fixture: Path | None,
-    lines: int,
-    selected: list[str],
-    samples_override: int | None,
-    warmup: int,
-) -> dict[str, Any]:
-    with tempfile.TemporaryDirectory(prefix="hikari-bb-dry-") as tmp:
-        root = Path(tmp)
-        target_fixture = fixture if fixture is not None else root / f"mixed-{lines}.ass"
-        if fixture is None:
-            matched_lines = write_mixed_ass(target_fixture, lines=lines)
-        else:
-            if target_fixture.is_symlink() or not target_fixture.is_file():
-                raise ValueError(f"invalid fixture file: {target_fixture}")
-            matched_lines = sum(
-                1
-                for line in target_fixture.read_text(encoding="utf-8").splitlines()
-                if PLAIN_QUERY in line
-            )
-        fixture_bytes = target_fixture.stat().st_size
-
-        planned = []
-        for name in selected:
-            spec = WORKLOADS[name]
-            n_samples = samples_override or spec.default_samples
-            reqs = build_command_requests(name, n_samples, warmup, root)
-            planned.append(
-                {
-                    "workload": name,
-                    "description": spec.description,
-                    "samples": n_samples,
-                    "warmup": warmup,
-                    "requests_planned": len(reqs),
-                    "qt_p95_ms": spec.qt_p95_ms,
-                    "floor_ms": round(spec.floor_ms, 2),
-                    "aim_ms": round(spec.aim_ms, 2),
-                }
-            )
-        return {
-            "mode": "dry-run",
-            "host": current_host(),
-            "fixture_lines": lines,
-            "fixture_bytes": fixture_bytes,
-            "matched_5k_lines": matched_lines,
-            "workloads": planned,
-        }
-
-
-def run_self_test() -> int:
-    stub_source = """#!/usr/bin/env python3
-import json, os, sys
-from pathlib import Path
-
-cmd_in = os.environ.get("HIKARISUB_PERF_COMMANDS")
-cmd_out = os.environ.get("HIKARISUB_PERF_COMMAND_OUT")
-if cmd_in and cmd_out:
-    out_lines = []
-    for raw in Path(cmd_in).read_text(encoding="utf-8").splitlines():
-        if not raw.strip():
-            continue
-        req = json.loads(raw)
-        if req["id"] == "GLOBAL_EXPORT_SUBS_AS":
-            res = {"bytes": 1024}
-        elif req.get("args", {}).get("replace_all"):
-            res = {"matches": 10, "replaced": 10}
-        else:
-            res = {"matches": 10, "replaced": 0}
-        out_lines.append(
-            json.dumps({"id": req["id"], "ok": True, "result": res, "elapsed_ns": 1_500_000})
-        )
-    Path(cmd_out).write_text("\\n".join(out_lines) + "\\n", encoding="utf-8")
-sys.exit(0)
-"""
-    with tempfile.TemporaryDirectory(prefix="hikari-bb-se-selftest-") as tmp:
-        root = Path(tmp)
-        stub = root / "hikarisub-stub"
-        stub.write_text(stub_source, encoding="utf-8")
-        stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
-
-        fixture = root / "mixed-100.ass"
-        matched = write_mixed_ass(fixture, lines=100)
-        assert matched == 10, f"expected 10 matched lines in 100-line fixture, got {matched}"
-
-        selected = list(WORKLOADS.keys())
-        benchmarks = run_commands_mode(stub, fixture, selected, samples_override=3, warmup=1, timeout_s=15)
-        report = {
-            "host": current_host(),
-            "calibrated": True,
-            "benchmarks": benchmarks,
-            "fresh": [],
-        }
-        out_file = root / "report.json"
-        out_file.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-        assert len(benchmarks) == 5
-        for row in benchmarks:
-            assert abs(row["p95"] - 1.5) < 0.01
-
-        gen = Path(__file__).resolve().parents[1] / "rewrite" / "generate_perf.py"
-        if gen.is_file():
-            proc = subprocess.run(
-                [
-                    sys.executable,
-                    "-B",
-                    str(gen),
-                    "--git-ref",
-                    "qt-final",
-                    "--apply-rust",
-                    str(out_file),
-                    "--summary-table",
-                ],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            if proc.returncode != 0:
-                raise RuntimeError(f"generate_perf.py rejected report: {proc.stderr}")
-            for name in selected:
-                assert f"`{name}`" in proc.stdout, f"missing {name} in generate_perf summary"
-    print("OK: blackbox-search-export.py self-test passed (5 workloads + generate_perf.py roundtrip)")
-    return 0
-
-
 def format_markdown_summary(benchmarks: list[dict[str, Any]]) -> str:
     lines = [
         "| Workload | Samples | p50 (ms) | p95 (ms) | Qt p95 (ms) | Floor (ms) | Aim (ms) | Status |",
@@ -655,16 +383,9 @@ def format_markdown_summary(benchmarks: list[dict[str, Any]]) -> str:
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Run or dry-run #1909 50k search, replace, and export black-box benchmarks."
+        description="Run #1909 50k search, replace, and export black-box benchmarks."
     )
-    parser.add_argument(
-        "--mode",
-        choices=("dry-run", "commands", "mcp"),
-        default="dry-run",
-        help="Execution mode (default: dry-run)",
-    )
-    parser.add_argument("--self-test", action="store_true", help="Run stub + generate_perf roundtrip self-test")
-    parser.add_argument("--app", type=Path, help="Path to hikarisub binary (required for commands/mcp)")
+    parser.add_argument("--app", type=Path, help="Path to hikarisub binary (required)")
     parser.add_argument("--fixture", type=Path, help="Existing ASS fixture path (otherwise generated)")
     parser.add_argument("--lines", type=int, default=DEFAULT_LINES, help="Lines in generated fixture")
     parser.add_argument(
@@ -681,8 +402,6 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(sys.argv[1:] if argv is None else argv)
-    if args.self_test:
-        return run_self_test()
     if args.lines <= 0:
         print("--lines must be positive", file=sys.stderr)
         return 2
@@ -702,28 +421,24 @@ def main(argv: list[str] | None = None) -> int:
     else:
         selected = list(WORKLOADS.keys())
 
-    if args.mode == "dry-run":
-        report = run_dry_run(args.fixture, args.lines, selected, args.samples, args.warmup)
-    else:
-        if args.app is None or not args.app.is_file():
-            print(f"--app must point to an executable hikarisub binary for --mode {args.mode}", file=sys.stderr)
+    if args.app is None or not args.app.is_file():
+        print("--app must point to an executable hikarisub binary", file=sys.stderr)
+        return 2
+    with tempfile.TemporaryDirectory(prefix="hikari-bb-fixture-") as tmp:
+        fixture_path = args.fixture
+        if fixture_path is None:
+            fixture_path = Path(tmp) / f"mixed-{args.lines}.ass"
+            write_mixed_ass(fixture_path, lines=args.lines)
+        elif fixture_path.is_symlink() or not fixture_path.is_file():
+            print(f"invalid fixture file: {fixture_path}", file=sys.stderr)
             return 2
-        with tempfile.TemporaryDirectory(prefix="hikari-bb-fixture-") as tmp:
-            fixture_path = args.fixture
-            if fixture_path is None:
-                fixture_path = Path(tmp) / f"mixed-{args.lines}.ass"
-                write_mixed_ass(fixture_path, lines=args.lines)
-            elif fixture_path.is_symlink() or not fixture_path.is_file():
-                print(f"invalid fixture file: {fixture_path}", file=sys.stderr)
-                return 2
-            runner = run_commands_mode if args.mode == "commands" else run_mcp_mode
-            benchmarks = runner(args.app, fixture_path, selected, args.samples, args.warmup, args.timeout)
-        report = {
-            "host": current_host(),
-            "calibrated": True,
-            "benchmarks": benchmarks,
-            "fresh": [],
-        }
+        benchmarks = run_workloads(args.app, fixture_path, selected, args.samples, args.warmup, args.timeout)
+    report = {
+        "host": current_host(),
+        "calibrated": True,
+        "benchmarks": benchmarks,
+        "fresh": [],
+    }
 
     if args.out is not None:
         if args.out.is_symlink():
@@ -732,8 +447,8 @@ def main(argv: list[str] | None = None) -> int:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
-    if args.summary and "benchmarks" in report:
-        print(format_markdown_summary(report["benchmarks"]))
+    if args.summary:
+        print(format_markdown_summary(benchmarks))
     else:
         print(json.dumps(report, indent=2))
     return 0

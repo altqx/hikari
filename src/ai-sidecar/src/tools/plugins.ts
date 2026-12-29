@@ -7,7 +7,6 @@ type Request = (method: string, params?: unknown, signal?: AbortSignal) => Promi
 
 const kGroup = "plugin_tools";
 
-/** The plugins' AI tools, as Qt lists them. Qt checks, gates and runs every call. */
 export class PluginTools {
     private tools: Tool[] = [];
 
@@ -27,12 +26,10 @@ export class PluginTools {
         return this.tools.some((t) => t.name === name && t.annotations.readOnlyHint);
     }
 
-    /** Every tool, called for `sessionId`. */
     source(sessionId: string): ToolSource {
         return this.sourceOf(() => this.tools, sessionId);
     }
 
-    /** The read-only tools only, for HikariSub's MCP server, which refuses writes. */
     readOnlySource(): ToolSource {
         return this.sourceOf(() => this.tools.filter((t) => t.annotations.readOnlyHint));
     }

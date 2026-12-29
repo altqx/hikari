@@ -13,7 +13,6 @@ use hikari_settings::{
 };
 use hikari_shell::{SettingsChanged, SettingsEntity};
 
-/// Every setting mirrored between GPUI's [`SettingsEntity`] and [`AiSettingsStore`].
 pub const AI_BRIDGED_SETTING_IDS: &[&str] = &[
     setting_ids::AI_AGENT_AUTO_COMPACT,
     setting_ids::AI_AGENT_COST_METER,
@@ -133,7 +132,6 @@ fn apply_outbound_batch(
     applied
 }
 
-/// AI runtime targets notified whenever mirrored settings change in [`SettingsEntity`].
 #[derive(Clone)]
 pub struct AiSettingsTargets {
     pub features: AiFeatures,
@@ -181,7 +179,6 @@ fn sync_from_entity(
     }
 }
 
-/// Bidirectional GPUI bridge keeping [`SettingsEntity`] and [`AiSettingsStore`] in sync.
 pub struct AiSettingsBridge {
     settings_entity: Entity<SettingsEntity>,
     ai_settings: Arc<Mutex<AiSettingsStore>>,
@@ -268,15 +265,6 @@ impl AiSettingsBridge {
             _flush_task: flush_task,
         }
     }
-
-    /// Synchronously drains queued outbound [`AiSettingsStore`] writes into [`SettingsEntity`].
-    pub fn flush_outbound(&self, cx: &mut App) -> usize {
-        let batch: Vec<_> = {
-            let mut q = self.outbound.lock().unwrap_or_else(PoisonError::into_inner);
-            q.pending.drain(..).collect()
-        };
-        apply_outbound_batch(&self.settings_entity, batch, cx)
-    }
 }
 
 impl Drop for AiSettingsBridge {
@@ -296,12 +284,10 @@ impl Drop for AiSettingsBridge {
     }
 }
 
-/// Global holder keeping [`AiSettingsBridge`] alive for the GPUI application.
 pub struct AiSettingsBridgeHandle(pub AiSettingsBridge);
 
 impl Global for AiSettingsBridgeHandle {}
 
-/// Flushes queued outbound AI settings writes through the global [`AiSettingsBridgeHandle`].
 pub fn flush_ai_settings_outbound(cx: &mut App) -> usize {
     let Some((settings_entity, outbound)) = cx
         .try_global::<AiSettingsBridgeHandle>()
@@ -426,7 +412,6 @@ mod tests {
             AiSettingsPageView::new(
                 page_state,
                 features.clone(),
-                Arc::clone(&ai_settings),
                 controller,
                 mcp_servers,
                 Some(Arc::clone(&mcp)),

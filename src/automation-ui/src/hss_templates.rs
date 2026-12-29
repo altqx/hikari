@@ -1,5 +1,3 @@
-//! The templates and karaoke of a `.hss` as the Lines of an `.ass`, for the Template editor.
-
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::convert::Infallible;
 
@@ -13,11 +11,8 @@ use hikari_hss_session::{HssBinding, edit_hss, insert_block};
 use hikari_lua_protocol::MacroSnapshot;
 use hikari_subtitle::{Chunked, Line, LineFields, LineId, Record, SectionKind, SharedLine};
 
-/// Above the ids that the Lines of a document reach.
-const FIRST_ID: u64 = 1 << 40;
+const FIRST_ID_ABOVE_DOCUMENT_LINES: u64 = 1 << 40;
 
-/// A session of its own that holds the templates as Comment Lines, before the karaoke Lines of the
-/// real one under their own ids. The editor works on it, and [`Self::write`] takes the edits over.
 pub(crate) struct HssTemplates {
     pub(crate) session: DocumentSession,
     rows: BTreeMap<LineId, Row>,
@@ -42,7 +37,6 @@ struct Seen {
     templater: TemplaterKind,
 }
 
-/// What a preview needs to make the Lines that a compile makes.
 #[derive(Clone, Default)]
 pub(crate) struct HssPreview {
     other_templaters: BTreeSet<u64>,
@@ -96,7 +90,7 @@ impl HssTemplates {
         Self {
             session: DocumentSession::new_empty_ass(),
             rows: BTreeMap::new(),
-            next_id: FIRST_ID,
+            next_id: FIRST_ID_ABOVE_DOCUMENT_LINES,
             seen: None,
             written_revision: 0,
         }
@@ -112,8 +106,6 @@ impl HssTemplates {
         self.rows.get(&line).is_some_and(|row| row.included)
     }
 
-    /// Takes over what changed in `real`, and answers whether anything did. The language of
-    /// `current` is the one the editor shows.
     pub(crate) fn follow(&mut self, real: &DocumentSession, current: Option<LineId>) -> bool {
         let Some(binding) = HssBinding::of(real.document()) else {
             return false;
@@ -279,8 +271,6 @@ impl HssTemplates {
         self.session.revision() != self.written_revision
     }
 
-    /// Writes the edits of [`Self::session`] into `real`, as one undo step. `false` when there were
-    /// none, or `real` didn't take them.
     pub(crate) fn write(&mut self, real: &mut DocumentSession) -> bool {
         if !self.has_edits() {
             return false;
@@ -409,7 +399,6 @@ struct Changed {
     switch: Switch,
 }
 
-/// The templates of one language go to another one.
 #[derive(Default, Clone, Copy)]
 struct Switch(Option<(TemplaterKind, TemplaterKind)>);
 

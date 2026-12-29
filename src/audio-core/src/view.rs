@@ -428,14 +428,6 @@ pub fn line_selection_with_duration(
     (start, start.saturating_add(default_duration_ms.max(0)))
 }
 
-pub fn legacy_line_selection(
-    lines: &[AudioLineSpan],
-    active: i32,
-    previous_active: i32,
-) -> (i32, i32) {
-    line_selection_with_duration(lines, active, previous_active, 5000)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -596,8 +588,14 @@ mod tests {
             vec![(0, 1000), (0, 0), (5000, 6000)]
         );
         assert!(legacy_inactive_lines(0, &lines, 2).is_empty());
-        assert_eq!(legacy_line_selection(&lines, 2, 0), (2000, 3000));
-        assert_eq!(legacy_line_selection(&lines, 3, 2), (3000, 8000));
-        assert_eq!(legacy_line_selection(&lines, 3, 0), (0, 5000));
+        assert_eq!(
+            line_selection_with_duration(&lines, 2, 0, 5000),
+            (2000, 3000)
+        );
+        assert_eq!(
+            line_selection_with_duration(&lines, 3, 2, 5000),
+            (3000, 8000)
+        );
+        assert_eq!(line_selection_with_duration(&lines, 3, 0, 5000), (0, 5000));
     }
 }

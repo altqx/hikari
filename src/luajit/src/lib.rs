@@ -201,14 +201,7 @@ mod runtime {
 
     fn open_re(lua: &Lua, (): ()) -> Result<Table> {
         let cast = begin_ffi_cast(lua, &["agi_re_match", "u32regex"])?;
-        let table = lua.create_table_with_capacity(0, 9)?;
-        bind_ffi_fn(
-            &cast,
-            &table,
-            "search",
-            "int * (*)(u32regex&, const char *, size_t, size_t)",
-            re_impl::regex_search as *mut c_void,
-        )?;
+        let table = lua.create_table_with_capacity(0, 8)?;
         bind_ffi_fn(
             &cast,
             &table,
@@ -229,13 +222,6 @@ mod runtime {
             "get_match",
             "int * (*)(agi_re_match&, size_t)",
             re_impl::regex_get_match as *mut c_void,
-        )?;
-        bind_ffi_fn(
-            &cast,
-            &table,
-            "replace",
-            "char * (*)(u32regex&, const char *, const char *, size_t, int)",
-            re_impl::regex_replace as *mut c_void,
         )?;
         bind_ffi_fn(
             &cast,

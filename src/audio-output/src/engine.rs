@@ -55,34 +55,18 @@ pub struct OutputStatus {
     pub device_lost: bool,
     pub callbacks: u64,
     pub frames_consumed: u64,
-    pub silence_frames: u64,
     pub underruns: u64,
-    pub discontinuities: u64,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum ClockDomain {
-    #[default]
-    StreamTime,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct ClockEstimate {
     pub valid: bool,
     pub epoch: u64,
-    pub domain: ClockDomain,
     pub frames_consumed: u64,
     pub ready_frames: u32,
-    pub buffer_frames: u32,
     pub dac_time_seconds: f64,
-    pub dac_time_derived: bool,
     pub stream_time_seconds: f64,
     pub monotonic_seconds: f64,
-    pub uncertainty_seconds: f64,
-    pub last_ready_end_dac_seconds: f64,
-    pub last_ready_stream_seconds: f64,
-    pub last_ready_monotonic_seconds: f64,
-    pub last_ready_frames_consumed: u64,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -133,9 +117,7 @@ pub struct OutputEngine {
 
     callbacks: AtomicU64,
     frames_consumed: AtomicU64,
-    silence_frames: AtomicU64,
     underruns: AtomicU64,
-    discontinuities: AtomicU64,
     buffer_seconds: AtomicU64,
 
     cb_flowing: AtomicBool,
@@ -144,26 +126,15 @@ pub struct OutputEngine {
     cb_previous_frames: AtomicUsize,
     cb_consumed: AtomicU64,
     cb_longest_buffer: AtomicU64,
-    cb_ready_end_dac: AtomicU64,
-    cb_ready_stream: AtomicU64,
-    cb_ready_monotonic: AtomicU64,
-    cb_ready_consumed: AtomicU64,
 
     seq: AtomicU64,
     snap_valid: AtomicBool,
     snap_epoch: AtomicU64,
     snap_frames: AtomicU64,
     snap_ready: AtomicU32,
-    snap_buffer: AtomicU32,
     snap_dac: AtomicU64,
-    snap_derived: AtomicBool,
     snap_stream: AtomicU64,
     snap_monotonic: AtomicU64,
-    snap_uncertainty: AtomicU64,
-    snap_ready_end_dac: AtomicU64,
-    snap_ready_stream: AtomicU64,
-    snap_ready_monotonic: AtomicU64,
-    snap_ready_consumed: AtomicU64,
 }
 
 impl OutputEngine {
@@ -179,9 +150,7 @@ impl OutputEngine {
             epoch: AtomicU64::new(0),
             callbacks: AtomicU64::new(0),
             frames_consumed: AtomicU64::new(0),
-            silence_frames: AtomicU64::new(0),
             underruns: AtomicU64::new(0),
-            discontinuities: AtomicU64::new(0),
             buffer_seconds: AtomicU64::new(0.0f64.to_bits()),
             cb_flowing: AtomicBool::new(false),
             cb_has_previous: AtomicBool::new(false),
@@ -189,25 +158,14 @@ impl OutputEngine {
             cb_previous_frames: AtomicUsize::new(0),
             cb_consumed: AtomicU64::new(0),
             cb_longest_buffer: AtomicU64::new(0.0f64.to_bits()),
-            cb_ready_end_dac: AtomicU64::new(0.0f64.to_bits()),
-            cb_ready_stream: AtomicU64::new(0.0f64.to_bits()),
-            cb_ready_monotonic: AtomicU64::new(0.0f64.to_bits()),
-            cb_ready_consumed: AtomicU64::new(0),
             seq: AtomicU64::new(0),
             snap_valid: AtomicBool::new(false),
             snap_epoch: AtomicU64::new(0),
             snap_frames: AtomicU64::new(0),
             snap_ready: AtomicU32::new(0),
-            snap_buffer: AtomicU32::new(0),
             snap_dac: AtomicU64::new(0.0f64.to_bits()),
-            snap_derived: AtomicBool::new(false),
             snap_stream: AtomicU64::new(0.0f64.to_bits()),
             snap_monotonic: AtomicU64::new(0.0f64.to_bits()),
-            snap_uncertainty: AtomicU64::new(0.0f64.to_bits()),
-            snap_ready_end_dac: AtomicU64::new(0.0f64.to_bits()),
-            snap_ready_stream: AtomicU64::new(0.0f64.to_bits()),
-            snap_ready_monotonic: AtomicU64::new(0.0f64.to_bits()),
-            snap_ready_consumed: AtomicU64::new(0),
         }
     }
 
@@ -237,7 +195,6 @@ impl OutputEngine {
             let expected = (prev_frames as f64) / rate;
             let gap = timing.stream_time - prev_stream - expected;
             if gap > (4.0 * expected).max(0.25) {
-                self.discontinuities.fetch_add(1, Ordering::Relaxed);
                 epoch_break = true;
             }
         }
@@ -253,41 +210,20 @@ impl OutputEngine {
             .store(frames > 0 && ready == frames, Ordering::Relaxed);
 
         let consumed = self.cb_consumed.load(Ordering::Relaxed);
-        let (dac_time_seconds, dac_time_derived, uncertainty_seconds) = if timing.dac_time > 0.0 {
-            (timing.dac_time, false, buffer_seconds)
+        let dac_time_seconds = if timing.dac_time > 0.0 {
+            timing.dac_time
         } else {
-            (
-                timing.stream_time + self.output_latency,
-                true,
-                buffer_seconds + self.output_latency,
-            )
+            timing.stream_time + self.output_latency
         };
-
-        if ready > 0 {
-            let end_dac = dac_time_seconds + (ready as f64) / rate;
-            store_f64(&self.cb_ready_end_dac, end_dac);
-            store_f64(&self.cb_ready_stream, timing.stream_time);
-            store_f64(&self.cb_ready_monotonic, timing.monotonic);
-            self.cb_ready_consumed
-                .store(consumed.saturating_add(ready as u64), Ordering::Relaxed);
-        }
 
         let estimate = ClockEstimate {
             valid: true,
             epoch: self.epoch.load(Ordering::Acquire),
-            domain: ClockDomain::StreamTime,
             frames_consumed: consumed,
             ready_frames: ready as u32,
-            buffer_frames: frames as u32,
             dac_time_seconds,
-            dac_time_derived,
             stream_time_seconds: timing.stream_time,
             monotonic_seconds: timing.monotonic,
-            uncertainty_seconds,
-            last_ready_end_dac_seconds: load_f64(&self.cb_ready_end_dac),
-            last_ready_stream_seconds: load_f64(&self.cb_ready_stream),
-            last_ready_monotonic_seconds: load_f64(&self.cb_ready_monotonic),
-            last_ready_frames_consumed: self.cb_ready_consumed.load(Ordering::Relaxed),
         };
         self.publish(&estimate);
 
@@ -301,8 +237,6 @@ impl OutputEngine {
             store_f64(&self.buffer_seconds, buffer_seconds);
         }
         self.frames_consumed.store(next_consumed, Ordering::Relaxed);
-        self.silence_frames
-            .fetch_add((frames - ready) as u64, Ordering::Relaxed);
         self.callbacks.fetch_add(1, Ordering::Release);
         true
     }
@@ -315,18 +249,9 @@ impl OutputEngine {
         self.snap_epoch.store(e.epoch, Ordering::Relaxed);
         self.snap_frames.store(e.frames_consumed, Ordering::Relaxed);
         self.snap_ready.store(e.ready_frames, Ordering::Relaxed);
-        self.snap_buffer.store(e.buffer_frames, Ordering::Relaxed);
         store_f64(&self.snap_dac, e.dac_time_seconds);
-        self.snap_derived
-            .store(e.dac_time_derived, Ordering::Relaxed);
         store_f64(&self.snap_stream, e.stream_time_seconds);
         store_f64(&self.snap_monotonic, e.monotonic_seconds);
-        store_f64(&self.snap_uncertainty, e.uncertainty_seconds);
-        store_f64(&self.snap_ready_end_dac, e.last_ready_end_dac_seconds);
-        store_f64(&self.snap_ready_stream, e.last_ready_stream_seconds);
-        store_f64(&self.snap_ready_monotonic, e.last_ready_monotonic_seconds);
-        self.snap_ready_consumed
-            .store(e.last_ready_frames_consumed, Ordering::Relaxed);
         self.seq.store(seq.wrapping_add(2), Ordering::Release);
     }
 
@@ -378,9 +303,7 @@ impl OutputEngine {
             running: self.running.load(Ordering::Acquire),
             device_lost: self.lost.load(Ordering::Acquire),
             frames_consumed: self.frames_consumed.load(Ordering::Relaxed),
-            silence_frames: self.silence_frames.load(Ordering::Relaxed),
             underruns: self.underruns.load(Ordering::Relaxed),
-            discontinuities: self.discontinuities.load(Ordering::Relaxed),
         }
     }
 
@@ -394,19 +317,11 @@ impl OutputEngine {
             let mut e = ClockEstimate {
                 valid: self.snap_valid.load(Ordering::Relaxed),
                 epoch: self.snap_epoch.load(Ordering::Relaxed),
-                domain: ClockDomain::StreamTime,
                 frames_consumed: self.snap_frames.load(Ordering::Relaxed),
                 ready_frames: self.snap_ready.load(Ordering::Relaxed),
-                buffer_frames: self.snap_buffer.load(Ordering::Relaxed),
                 dac_time_seconds: load_f64(&self.snap_dac),
-                dac_time_derived: self.snap_derived.load(Ordering::Relaxed),
                 stream_time_seconds: load_f64(&self.snap_stream),
                 monotonic_seconds: load_f64(&self.snap_monotonic),
-                uncertainty_seconds: load_f64(&self.snap_uncertainty),
-                last_ready_end_dac_seconds: load_f64(&self.snap_ready_end_dac),
-                last_ready_stream_seconds: load_f64(&self.snap_ready_stream),
-                last_ready_monotonic_seconds: load_f64(&self.snap_ready_monotonic),
-                last_ready_frames_consumed: self.snap_ready_consumed.load(Ordering::Relaxed),
             };
             fence(Ordering::Acquire);
             if self.seq.load(Ordering::Relaxed) != before {
@@ -494,12 +409,11 @@ mod tests {
         let s = engine.status();
         assert_eq!(s.callbacks, 1);
         assert_eq!(s.frames_consumed, 100);
-        assert_eq!(s.silence_frames, (FRAMES - 100) as u64);
         assert_eq!(s.underruns, 0);
     }
 
     #[test]
-    fn clock_is_an_estimate_with_its_uncertainty() {
+    fn clock_describes_the_last_callback() {
         let engine = OutputEngine::new(STEREO, 0.02, 0.1);
         engine.started();
         assert!(!engine.clock(10.0).valid);
@@ -509,14 +423,10 @@ mod tests {
         host.tick(false);
         let e = engine.clock(10.0 + BUFFER);
         assert!(e.valid);
-        assert_eq!(e.domain, ClockDomain::StreamTime);
         assert_eq!(e.frames_consumed, FRAMES as u64);
         assert_eq!(e.ready_frames, FRAMES as u32);
-        assert_eq!(e.buffer_frames, FRAMES as u32);
         assert!((e.stream_time_seconds - (10.0 + BUFFER)).abs() < 1e-12);
         assert!((e.dac_time_seconds - (10.0 + BUFFER + 0.05)).abs() < 1e-12);
-        assert!(!e.dac_time_derived);
-        assert!((e.uncertainty_seconds - BUFFER).abs() < 1e-12);
     }
 
     #[test]
@@ -535,9 +445,7 @@ mod tests {
         );
         let e = engine.clock(4.0);
         assert!(e.valid);
-        assert!(e.dac_time_derived);
         assert!((e.dac_time_seconds - 4.03).abs() < 1e-12);
-        assert!((e.uncertainty_seconds - (BUFFER + 0.03)).abs() < 1e-12);
     }
 
     #[test]

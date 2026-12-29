@@ -121,12 +121,11 @@ fn a_dev_plugin_and_the_installed_one_with_its_id_never_share_a_secret() {
 fn loading_reads_each_secret_once_and_fills_the_values() {
     let store = Arc::new(MemoryCredentialStore::default());
     store.put("plugin/com.example.kf/token", "s3cret");
-    let mut secrets = PluginSecrets::new(store);
+    let mut secrets = PluginSecrets::new(Arc::clone(&store) as Arc<dyn CredentialStore>);
     let m = secret_manifest();
     secrets.load(&installed(), &m);
-    assert_eq!(secrets.take_changes().len(), 1);
+    store.put("plugin/com.example.kf/token", "changed");
     secrets.load(&installed(), &m);
-    assert!(secrets.take_changes().is_empty());
 
     let mut base = Map::new();
     base.insert("size".to_owned(), json!(3));
@@ -154,7 +153,6 @@ fn setting_text_keeps_it_and_null_removes_it() {
     assert_eq!(secrets.text(&installed(), "key"), None);
 
     secrets.set(&installed(), "key", &json!("")).unwrap();
-    assert!(secrets.take_write_failures().is_empty());
 
     assert!(secrets.set(&installed(), "key", &json!(3)).is_err());
     assert_eq!(store.get_raw("plugin/com.example.kf/key"), None);
@@ -169,7 +167,6 @@ fn a_refused_write_brings_the_old_value_back_and_the_log_shows_neither_value() {
     store.set_fail_writes(true);
     assert!(secrets.set(&installed(), "token", &json!("new")).is_err());
     assert_eq!(secrets.text(&installed(), "token"), Some("old-value"));
-    assert_eq!(secrets.take_write_failures().len(), 1);
 
     store.set_fail_writes(false);
     let new = json!("new-value");
@@ -182,7 +179,6 @@ fn a_refused_write_brings_the_old_value_back_and_the_log_shows_neither_value() {
 #[test]
 fn without_a_keychain_setting_is_refused() {
     let mut secrets = PluginSecrets::new(Arc::new(NoopCredentialStore));
-    assert!(!secrets.has_keychain());
     assert!(secrets.set(&installed(), "token", &json!("abc")).is_err());
 }
 

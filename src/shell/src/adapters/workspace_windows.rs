@@ -80,21 +80,6 @@ impl WorkspaceEntity {
         true
     }
 
-    /// Moves the tab `id` to the end of `window`'s tabs and activates it there.
-    pub fn move_document(
-        &mut self,
-        id: DocumentId,
-        window: WindowId,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let index = if self.window_of(id) == Some(window) {
-            self.tab_index(id.into())
-        } else {
-            usize::MAX
-        };
-        self.move_tab(id, window, index, cx)
-    }
-
     /// Moves `tab` to place `index` among `window`'s tabs, or last, and activates it there.
     pub fn move_tab(
         &mut self,
@@ -374,7 +359,7 @@ mod tests {
 
             assert!(w.set_active(a, cx));
             assert_eq!((w.active_window(), w.active_in(SECOND)), (FIRST, Some(d)));
-            assert!(w.move_document(a, SECOND, cx));
+            assert!(w.move_tab(a, SECOND, usize::MAX, cx));
             assert_eq!(w.documents_in(SECOND).collect::<Vec<_>>(), vec![d, a]);
             assert_eq!(
                 (w.active_in(FIRST), w.active_in(SECOND)),
@@ -450,7 +435,7 @@ mod tests {
             w.reference = Some(reference);
 
             assert!(!w.set_active_in(SECOND, reference, cx));
-            assert!(!w.move_document(reference, FIRST, cx));
+            assert!(!w.move_tab(reference, FIRST, usize::MAX, cx));
             assert!(w.activate_window(SECOND, cx));
             assert!(!w.set_active(reference, cx));
 

@@ -18,8 +18,6 @@ review-new = Mới
 
 review-removed = Đã gỡ
 
-review-text = { $arg1 }: { $count }
-
 review-changed = Đã thay đổi, { $arg1 }
 
 review-new-file = Tệp mới, { $arg1 }
@@ -141,8 +139,6 @@ review-also-to-review = Cũng cần xem lại
 review-change-s = { $count } thay đổi
 
 review-go-to-tab = Đi tới thẻ
-
-review-show-the-review-panel = Hiện bảng Xem lại
 
 review-sub-agents = Tác nhân phụ: { $arg1 }
 

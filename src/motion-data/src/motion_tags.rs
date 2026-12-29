@@ -62,56 +62,6 @@ enum Kind {
     Drawing,
 }
 
-const ALL_KINDS: &[Kind] = &[
-    Kind::Other,
-    Kind::Comment,
-    Kind::Pos,
-    Kind::Org,
-    Kind::Move,
-    Kind::Fad,
-    Kind::Fade,
-    Kind::An,
-    Kind::RectClip,
-    Kind::RectIClip,
-    Kind::VectClip,
-    Kind::VectIClip,
-    Kind::T,
-    Kind::Karaoke,
-    Kind::Reset,
-    Kind::Fn,
-    Kind::Fs,
-    Kind::Fsp,
-    Kind::Fscx,
-    Kind::Fscy,
-    Kind::Frz,
-    Kind::Frx,
-    Kind::Fry,
-    Kind::Bord,
-    Kind::XBord,
-    Kind::YBord,
-    Kind::Shad,
-    Kind::XShad,
-    Kind::YShad,
-    Kind::Alpha,
-    Kind::A1,
-    Kind::A2,
-    Kind::A3,
-    Kind::A4,
-    Kind::C1,
-    Kind::C2,
-    Kind::C3,
-    Kind::C4,
-    Kind::Be,
-    Kind::Blur,
-    Kind::Fax,
-    Kind::Fay,
-    Kind::Bold,
-    Kind::Italic,
-    Kind::Underline,
-    Kind::Strike,
-    Kind::Drawing,
-];
-
 const NAMES: &[(&str, Kind)] = &[
     ("alpha", Kind::Alpha),
     ("iclip", Kind::VectIClip),
@@ -441,9 +391,6 @@ fn value_of(v: &TagView<'_>) -> Option<Value> {
     }
     if matches!(v.kind, Kind::RectClip | Kind::RectIClip) {
         let args = parse_numbers(inner(v.value))?;
-        if args.len() != 4 {
-            return None;
-        }
         return Some([args[0], args[1], args[2], args[3]]);
     }
     let n = leading_number(v.value)?;
@@ -1304,16 +1251,6 @@ fn apply_delta(setup: &Setup<'_>, pieces: &[Piece], f: &mut Frames) {
     }
 }
 
-fn state_of(p: &Props, setup: &Setup<'_>) -> BTreeMap<Kind, Value> {
-    let mut out = BTreeMap::new();
-    for &k in ALL_KINDS {
-        if let Some(v) = style_value(k, p, setup.res_x, setup.res_y) {
-            out.insert(k, v);
-        }
-    }
-    out
-}
-
 fn remember(state: &mut BTreeMap<Kind, Value>, k: Kind, v: Value) {
     state.insert(k, v);
     if k == Kind::Alpha {
@@ -1330,7 +1267,8 @@ pub(crate) struct FrameTime {
 }
 
 fn bake(pieces: &mut [Piece], line: &PreparedLine, setup: &Setup<'_>, time: &FrameTime) {
-    let mut state = state_of(&line.props, setup);
+    let mut props = &line.props;
+    let mut state = BTreeMap::new();
     for piece in pieces.iter_mut() {
         if !piece.block {
             continue;
@@ -1340,8 +1278,8 @@ fn bake(pieces: &mut [Piece], line: &PreparedLine, setup: &Setup<'_>, time: &Fra
             let tag_clone = piece.tags[i].clone();
             let v = view_tag(&tag_clone);
             if v.kind == Kind::Reset {
-                let props = setup.styles.get(v.value).unwrap_or(&line.props);
-                state = state_of(props, setup);
+                props = setup.styles.get(v.value).unwrap_or(&line.props);
+                state.clear();
                 i += 1;
                 continue;
             }
@@ -1384,7 +1322,11 @@ fn bake(pieces: &mut [Piece], line: &PreparedLine, setup: &Setup<'_>, time: &Fra
             }
             let mut baked = Vec::with_capacity(targets.len());
             for (k, ends) in targets {
-                let mut value = state.get(&k).copied().unwrap_or([0.0; 4]);
+                let mut value = state
+                    .get(&k)
+                    .copied()
+                    .or_else(|| style_value(k, props, setup.res_x, setup.res_y))
+                    .unwrap_or_default();
                 if linear >= 1.0 {
                     if let Some(&last) = ends.last() {
                         value = last;
@@ -1424,9 +1366,6 @@ fn scale_fades(pieces: &mut [Piece], delta: i64) {
     let Some(f) = fade else {
         return;
     };
-    if f.len() != 7 {
-        return;
-    }
     let [a1, a2, a3, t1, t2, t3, t4] = [f[0], f[1], f[2], f[3], f[4], f[5], f[6]];
     let d = delta as f64;
     let alpha = if d < t1 {
@@ -1564,9 +1503,6 @@ pub(crate) fn prepare_line(
             let Some(args) = parse_numbers(inner(v.value)) else {
                 continue;
             };
-            if args.len() != 2 {
-                continue;
-            }
             let (in_ms, out_ms) = (args[0], args[1]);
             if in_ms != in_ms.floor() || out_ms != out_ms.floor() || in_ms < 0.0 || out_ms < 0.0 {
                 continue;

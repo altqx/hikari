@@ -1,12 +1,8 @@
 use crate::lsp_connection::{LspCallbacks, LspConnection, LspFailure, LspLimits, METHOD_NOT_FOUND};
 use hikari_document::SubtitleDocument;
-use hikari_seams::{
-    EditorField, ProblemFix as SeamProblemFix, ProblemMarker, ProblemMarkersStore,
-    ProblemSeverity as SeamProblemSeverity, StartedProcess,
-};
+use hikari_seams::{EditorField, ProblemSeverity as SeamProblemSeverity, StartedProcess};
 use hikari_subtitle::{Line, LineId};
 use serde_json::{Map, Value as JsonValue, json};
-use std::borrow::Cow;
 use std::collections::{BTreeMap, VecDeque};
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -170,57 +166,6 @@ impl LanguageProblemsStore {
             }
         }
         out
-    }
-
-    pub fn sync_into_seam_store(
-        &self,
-        document: u64,
-        revision: u64,
-        target: &mut ProblemMarkersStore,
-    ) {
-        let data = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut by_source: BTreeMap<String, Vec<ProblemMarker>> = BTreeMap::new();
-        for ((source, doc, _), (_, list)) in &data.entries {
-            if *doc != document {
-                continue;
-            }
-            let entry = by_source.entry(source.clone()).or_default();
-            for p in list {
-                let text = String::from_utf8_lossy(&p.against);
-                let byte_range = match (p.from, p.to) {
-                    (Some(from), Some(to)) => Some(utf16_range_to_byte_range(&text, from, to)),
-                    _ => None,
-                };
-                let fixes = p
-                    .fixes
-                    .iter()
-                    .filter(|f| f.edits.len() == 1)
-                    .map(|f| SeamProblemFix {
-                        label: f.title.clone(),
-                        replacement: f.edits[0].text.clone(),
-                    })
-                    .collect();
-                entry.push(ProblemMarker {
-                    line: p.line,
-                    field: p.field.to_editor_field(),
-                    byte_range,
-                    severity: p.severity.to_seam(),
-                    code: Cow::Owned(p.code.clone()),
-                    message_ftl: Cow::Borrowed(""),
-                    fallback_text: p.message.clone(),
-                    source_name: None,
-                    fixes,
-                });
-            }
-        }
-        for source in data.names.keys() {
-            if !by_source.contains_key(source) {
-                target.clear_source(source, revision);
-            }
-        }
-        for (source, markers) in by_source {
-            target.replace_source(source, markers, revision);
-        }
     }
 }
 
@@ -398,30 +343,18 @@ pub fn utf16_len(text: &str) -> usize {
 }
 
 pub fn utf16_range_to_byte_range(text: &str, from: usize, to: usize) -> Range<usize> {
-    let mut u16_pos = 0usize;
-    let mut start_byte = text.len();
-    let mut end_byte = text.len();
-    let mut found_start = false;
-    let mut found_end = false;
-    for (byte_idx, ch) in text.char_indices() {
-        if !found_start && u16_pos >= from {
-            start_byte = byte_idx;
-            found_start = true;
-        }
-        if !found_end && u16_pos >= to {
-            end_byte = byte_idx;
-            found_end = true;
-            break;
-        }
-        u16_pos += ch.len_utf16();
-    }
-    if !found_start {
-        start_byte = text.len();
-    }
-    if !found_end {
-        end_byte = text.len();
-    }
-    start_byte..end_byte.max(start_byte)
+    let byte_at = |units: usize| {
+        let mut before = 0;
+        text.char_indices()
+            .find(|(_, ch)| {
+                let reached = before >= units;
+                before += ch.len_utf16();
+                reached
+            })
+            .map_or(text.len(), |(byte, _)| byte)
+    };
+    let start = byte_at(from);
+    start..byte_at(to).max(start)
 }
 
 /// Returns the UTF-16 code-unit ranges of override blocks (`{...}`) and ASS escapes (`\N`, `\n`, `\h`).
@@ -2142,15 +2075,6 @@ impl LanguageServers {
             .servers
             .get(&(owner.to_owned(), server.to_owned()))
             .map_or(LanguageServerState::Idle, |s| s.state)
-    }
-
-    pub fn stopped_reason(&self, owner: &str, server: &str) -> String {
-        self.shared
-            .lock()
-            .servers
-            .get(&(owner.to_owned(), server.to_owned()))
-            .map(|s| s.reason.clone())
-            .unwrap_or_default()
     }
 
     pub fn start_again(&self, owner: &str, server: &str) {

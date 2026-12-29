@@ -32,7 +32,6 @@ fn read(path: &Path, limit: u64) -> Result<String, ReadProblem> {
     Ok(String::from_utf8_lossy(bytes).into_owned())
 }
 
-/// Lets the user choose a tracking data file and gives `done` its text or the message to show.
 pub(crate) fn choose_tracking_file<V: 'static>(
     cx: &mut Context<V>,
     done: impl FnOnce(&mut V, Result<String, String>, &mut Context<V>) + 'static,
@@ -52,7 +51,6 @@ pub(crate) fn choose_tracking_file<V: 'static>(
                 all_files_filter(),
             ],
             multiple: false,
-            initial_dir: None,
         },
         PathBuf::new(),
         prompt,

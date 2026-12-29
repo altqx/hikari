@@ -360,7 +360,7 @@ pub struct OutputDeviceChoice {
 type LanguageLookup = Box<dyn Fn(&str) -> String>;
 type CaseInsensitiveEq = Box<dyn Fn(&str, &str) -> bool>;
 
-/// Choice lists and locale callbacks supplied when opening, committing, or refreshing the Options dialog.
+/// Choice lists and locale callbacks supplied when opening or committing the Options dialog.
 pub struct OptionsLists {
     pub language_tags: Vec<String>,
     pub language_names: Vec<String>,
@@ -422,13 +422,6 @@ pub fn options_conversion_fps() -> &'static [&'static str] {
     CONVERSION_FPS
 }
 
-pub fn options_page_id(page: OptionsPage) -> &'static str {
-    PAGE_IDS
-        .iter()
-        .find(|(p, _)| *p == page)
-        .map_or("", |(_, id)| *id)
-}
-
 pub fn options_page_of_id(id: &str) -> Option<OptionsPage> {
     PAGE_IDS.iter().find(|(_, s)| *s == id).map(|(p, _)| *p)
 }
@@ -481,9 +474,9 @@ fn find_string(lists: &OptionsLists, list: &[String], text: &str) -> i64 {
         .map_or(-1, |idx| idx as i64)
 }
 
-fn select(before: SettingValue, sel: i64, count: usize) -> SettingValue {
+fn select(sel: i64, count: usize) -> SettingValue {
     if sel >= count as i64 {
-        before
+        SettingValue::Int(-1)
     } else {
         SettingValue::Int(sel)
     }
@@ -528,7 +521,6 @@ fn zoom_text<S: SettingsStorage>(settings: &Settings<S>, id: &str) -> String {
 
 fn choice_list(lists: &OptionsLists, control: OptionsControl) -> &[String] {
     match control {
-        Language => &lists.language_names,
         Catalog => &lists.catalogs,
         _ => &lists.styles,
     }
@@ -542,19 +534,6 @@ fn external_fonts_path(mut path: String, lists: &OptionsLists) -> String {
         path.push(lists.path_separator);
     }
     path
-}
-
-/// Returns the configured style catalog name when it exists in `lists.catalogs` and differs from `current_catalog`.
-pub fn options_catalog_to_load<S: SettingsStorage>(
-    settings: &Settings<S>,
-    lists: &OptionsLists,
-) -> Option<String> {
-    let option = settings.text("convert.styleCatalog");
-    let sel = find_string(lists, &lists.catalogs, &option);
-    if sel >= 0 && lists.current_catalog != option {
-        return lists.catalogs.get(sel as usize).cloned();
-    }
-    None
 }
 
 /// Builds the initial control state when opening the Options dialog.
@@ -599,7 +578,7 @@ pub fn open_options_dialog<S: SettingsStorage>(
                     // MUST KILL: opening the dialog writes a setting
                     let _ = settings.set(id, sel);
                 }
-                state.insert(id.to_owned(), select(SettingValue::Int(-1), sel, b.entries));
+                state.insert(id.to_owned(), select(sel, b.entries));
             }
             Language => {
                 let stored = settings.text(id);
@@ -608,10 +587,7 @@ pub fn open_options_dialog<S: SettingsStorage>(
                     .as_ref()
                     .map_or_else(|| stored.clone(), |lookup| lookup(&stored));
                 let sel = find_string(lists, &lists.language_names, &display).max(0);
-                state.insert(
-                    id.to_owned(),
-                    select(SettingValue::Int(-1), sel, lists.language_names.len()),
-                );
+                state.insert(id.to_owned(), select(sel, lists.language_names.len()));
             }
             Dictionary => {
                 state.insert(
@@ -625,10 +601,7 @@ pub fn open_options_dialog<S: SettingsStorage>(
                     sel = find_string(lists, &lists.catalogs, &lists.current_catalog).max(0);
                     out.catalog_missing = true;
                 }
-                state.insert(
-                    id.to_owned(),
-                    select(SettingValue::Int(-1), sel, lists.catalogs.len()),
-                );
+                state.insert(id.to_owned(), select(sel, lists.catalogs.len()));
             }
             Style => {
                 let mut sel = find_string(lists, &lists.styles, &settings.text(id));
@@ -636,10 +609,7 @@ pub fn open_options_dialog<S: SettingsStorage>(
                     sel = 0;
                     out.style_missing = true;
                 }
-                state.insert(
-                    id.to_owned(),
-                    select(SettingValue::Int(-1), sel, lists.styles.len()),
-                );
+                state.insert(id.to_owned(), select(sel, lists.styles.len()));
             }
             OutputDevice => {
                 if lists.output_devices.is_empty() {
@@ -845,101 +815,4 @@ pub fn commit_options_dialog<S: SettingsStorage>(
         }
     }
     written
-}
-
-/// Refreshes control state after a reset, optionally restricted to a single [`OptionsPage`].
-pub fn refresh_options_dialog_after_reset<S: SettingsStorage>(
-    settings: &Settings<S>,
-    lists: &OptionsLists,
-    mut state: OptionsState,
-    page: Option<OptionsPage>,
-) -> OptionsState {
-    for b in BINDINGS {
-        if let Some(target_page) = page
-            && b.page != target_page
-        {
-            continue;
-        }
-        let id = b.setting;
-        match b.control {
-            Check => {
-                state.insert(id.to_owned(), SettingValue::Bool(settings.boolean(id)));
-            }
-            ComboText | Text => {
-                state.insert(id.to_owned(), SettingValue::Text(settings.text(id)));
-            }
-            ZoomText => {
-                state.insert(id.to_owned(), SettingValue::Text(zoom_text(settings, id)));
-            }
-            OutputDevice => {
-                if !state.contains_key(id) {
-                    continue;
-                }
-                let stored = settings.text(id);
-                let sel = lists
-                    .output_devices
-                    .iter()
-                    .position(|d| d.id == stored)
-                    .map_or(0, |idx| idx as i64);
-                state.insert(id.to_owned(), SettingValue::Int(sel));
-            }
-            Dictionary => {
-                state.insert(
-                    id.to_owned(),
-                    SettingValue::Int(dictionary_index(lists, &settings.text(id))),
-                );
-            }
-            Renderer => {
-                if !state.contains_key(id) {
-                    continue;
-                }
-                let sel = renderer_index(lists, &settings.text(id));
-                state.insert(id.to_owned(), SettingValue::Int(sel));
-            }
-            Language | Catalog | Style => {
-                // MUST KILL: reset selects the entry at the atoi of the stored text
-                let before = state.get(id).cloned().unwrap_or(SettingValue::Int(-1));
-                state.insert(
-                    id.to_owned(),
-                    select(
-                        before,
-                        legacy_atoi(&settings.text(id)),
-                        choice_list(lists, b.control).len(),
-                    ),
-                );
-            }
-            OptionsControl::IndexChoice => {
-                // MUST KILL: reset shows -1 for index choices, so OK writes -1
-                let value = if id == "video.moveToActiveLine" || id == "video.playAfterSelection" {
-                    settings.integer(id)
-                } else {
-                    -1
-                };
-                state.insert(id.to_owned(), SettingValue::Int(value));
-            }
-            OptionsControl::Font => {
-                state.insert(id.to_owned(), SettingValue::Text(settings.text(id)));
-                state.insert(
-                    b.size_setting.to_owned(),
-                    SettingValue::Int(legacy_atoi(&settings.text(b.size_setting))),
-                );
-            }
-            OptionsControl::Number => {
-                let n = legacy_atoi(&settings.text(id)).clamp(b.min, b.max);
-                state.insert(id.to_owned(), SettingValue::Int(n));
-            }
-        }
-    }
-    state
-}
-
-/// Updates the catalog choice and moves the style selection to index 0 when the new catalog has styles.
-pub fn choose_options_dialog_catalog(lists: &OptionsLists, state: &mut OptionsState, catalog: i64) {
-    state.insert(
-        "convert.styleCatalog".to_owned(),
-        SettingValue::Int(catalog),
-    );
-    if !lists.styles.is_empty() {
-        state.insert("convert.style".to_owned(), SettingValue::Int(0));
-    }
 }

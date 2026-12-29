@@ -8,8 +8,7 @@ use hikari_hss::{
 };
 use hikari_hss_compile::{
     CheckSeverity, CompileFailure, CompileJob, Compiled, ProblemKind, Reroll, SemanticWarningKind,
-    Target, check_source, compile_document, compile_file, describe_problem_with_hint,
-    export_source,
+    SyntaxHintContext, Target, check_source, compile_document, compile_file, export_source,
 };
 use hikari_hss_generate::{Generators, Inputs, Services};
 use hikari_hss_session::open_hss_file;
@@ -32,7 +31,6 @@ impl TextMeasurePort for Boxes {
     }
 }
 
-/// Runs every graph, and each makes no Lines.
 struct NoLines;
 
 impl GeneratorProvider for NoLines {
@@ -721,7 +719,8 @@ style: Default
     else {
         panic!("cross-file duplicate id must fail compilation");
     };
-    let (code, message, _) = describe_problem_with_hint(&problems[0], Some(DUP_ROOT.as_bytes()));
+    let (code, message, _) =
+        SyntaxHintContext::new(DUP_ROOT.as_bytes()).describe_problem(&problems[0]);
     assert_eq!(code, "include_duplicate_id");
     assert!(message.contains("aaaaaaaa"), "{message}");
     let cross_report = check_source(

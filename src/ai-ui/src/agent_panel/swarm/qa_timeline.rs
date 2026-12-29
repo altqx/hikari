@@ -126,10 +126,6 @@ impl SwarmQaTimelineState {
         self.fix_target.take().is_some()
     }
 
-    pub fn active_fix_target(&self) -> Option<(u64, usize)> {
-        self.fix_target.as_ref().map(|t| (t.seq, t.artifact_index))
-    }
-
     pub(super) fn submit_fix(
         &mut self,
         controller: &AgentController,
@@ -181,17 +177,6 @@ impl SwarmQaTimelineState {
                 note: None,
             },
         );
-    }
-
-    pub fn dispatch_request_fix(
-        controller: &AgentController,
-        swarm_id: &str,
-        seq: u64,
-        artifact_index: usize,
-        note: &str,
-    ) {
-        let _ =
-            controller.send_swarm_command(swarm_id, request_fix_command(seq, artifact_index, note));
     }
 
     pub fn render(

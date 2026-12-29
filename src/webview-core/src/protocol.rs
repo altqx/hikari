@@ -1,6 +1,5 @@
 use hikari_plugin_protocol::{
-    AssetError, PLUGIN_CSP, WebViewPanelSpec, is_same_origin_navigation, plugin_origin_url,
-    resolve_plugin_asset,
+    AssetError, PLUGIN_CSP, WebViewPanelSpec, is_same_origin_navigation, resolve_plugin_asset,
 };
 use std::cell::Cell;
 use std::path::Path;
@@ -30,10 +29,6 @@ impl ProtocolResponse {
     }
 }
 
-pub fn plugin_url(plugin_id: &str, path: &str, https_scheme: bool) -> String {
-    plugin_origin_url(plugin_id, path, https_scheme)
-}
-
 /// Keeps a web view on its plugin's own pages. The limits check page opens only as the first page.
 pub struct AllowedNavigation {
     plugin_id: String,
@@ -52,10 +47,6 @@ impl AllowedNavigation {
         let first = self.check_page_next.take();
         is_same_origin_navigation(&self.plugin_id, uri) || (first && is_check_page(uri))
     }
-}
-
-pub fn allow_new_window(_uri: &str) -> bool {
-    false
 }
 
 pub fn validate_panel_entry(spec: &WebViewPanelSpec) -> Result<(), String> {

@@ -70,10 +70,6 @@ export-is-a-folder = “{ $arg1 }” is a folder.
 
 export-enter-a-language-code-such = Enter a language code like en or pt-BR, or leave blank.
 
-export-enter-a-frame-rate-between = Enter a frame rate between 1 and 1000.
-
-export-choose-an-encoding-from-the = Choose an encoding from the list.
-
 export-the-style-options-can-t = Can’t save style options in this file.
 
 export-is-the-open-file = “{ $arg1 }” is currently open. Use File › Save to save it, or choose another name to export.
@@ -85,8 +81,6 @@ export-is-a-link-to-hss = { $arg1 } links to a .hss file and can’t be overwrit
 export-only-an-ass-file-can = Only .hss and ASS files can be exported as ASS. Use File › Save as… to convert this document.
 
 export-youtube-timed-text-couldn-t = Couldn’t export YouTube timed text: { $arg1 }
-
-export-the-file-couldn-t-be = Couldn’t write to { $arg1 }.
 
 export-couldn-t-write = Couldn’t write { $arg1 }: { $arg2 }
 
@@ -328,10 +322,6 @@ export-browse = Browse…
 
 export-files = { $arg1 } files (*.{ $arg2 })
 
-export-plain-text-dac92bc4 = plain text
-
-export-all-files = All files (*)
-
 export-options = Options
 
 export-versions = Versions
@@ -428,8 +418,6 @@ export-stopped-nothing-was-written = Stopped. Nothing was written.
 
 export-choose-another-folder = Choose another folder…
 
-export-ok = OK
-
 export-choose-a-line-to-select = Select a line to highlight it in the Grid.
 
 export-saved-line-s-lost-something =
@@ -481,8 +469,6 @@ export-isn-t-running-so-it = { $arg1 } isn’t running, so it can’t export.
 export-hide = Hide
 
 export-open = Open
-
-export-saved-file = Saved { $arg1 }.
 
 export-hss-has-a-problem = Export failed. Row { $row } of { $file }: { $why }
 

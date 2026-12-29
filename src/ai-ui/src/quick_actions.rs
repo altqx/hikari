@@ -13,9 +13,9 @@ use hikari_ai::workflows::{QuickActionDispatch, QuickActionPresetId};
 use hikari_i18n::FluentArgs;
 use hikari_shell::controls::{Button, TextField, push_button_focused, theme_icon};
 use hikari_shell::{
-    InlineAnchorTarget, InlineOverlayHandle, InlineOverlayPlacement, InlineOverlaySpec,
-    QUICK_ACTIONS_OVERLAY_ID, QuickActionContext, QuickActionsHandle, QuickActionsHost,
-    TAKES_ESCAPE_KEY_CONTEXT, active_theme, colour_to_rgba, show_panel,
+    InlineOverlayHandle, InlineOverlaySpec, QUICK_ACTIONS_OVERLAY_ID, QuickActionContext,
+    QuickActionsHandle, QuickActionsHost, TAKES_ESCAPE_KEY_CONTEXT, active_theme, colour_to_rgba,
+    show_panel,
 };
 use hikari_theme::{ThemeMetrics, TypeRole, UiFontStyled as _};
 
@@ -26,8 +26,6 @@ use crate::{tr_cx, tr_fmt_cx};
 
 const POPOVER_WIDTH_PX: f32 = 380.0;
 const POPOVER_HEIGHT_PX: f32 = 340.0;
-
-pub type QuickActionDismissCb = Rc<dyn Fn(&mut Window, &mut App)>;
 
 pub fn preset_label_id(preset: QuickActionPresetId) -> &'static str {
     match preset {
@@ -51,9 +49,6 @@ pub fn preset_detail_id(preset: QuickActionPresetId) -> &'static str {
     }
 }
 
-/// Floating compact inline command popover triggered by `Ctrl+K` / Grid right-click.
-/// Hosted inside [`hikari_shell::InlineOverlayHost`] outside the dock tree so Grid, Editor,
-/// and Agent panel `.cached(...)` views are never invalidated when opening, navigating, or closing.
 pub struct QuickActionPopoverView {
     controller: AgentController,
     context: QuickActionContext,
@@ -61,10 +56,8 @@ pub struct QuickActionPopoverView {
     previous_focus: Option<FocusHandle>,
     selected_index: usize,
     new_side_thread: bool,
-    editing_custom: bool,
     custom_input: Entity<InputState>,
     _custom_sub: Subscription,
-    on_dismiss: Option<QuickActionDismissCb>,
 }
 
 impl Focusable for QuickActionPopoverView {
@@ -101,43 +94,17 @@ impl QuickActionPopoverView {
             previous_focus,
             selected_index: 0,
             new_side_thread: false,
-            editing_custom: false,
             custom_input,
             _custom_sub,
-            on_dismiss: None,
         }
-    }
-
-    pub fn with_on_dismiss(mut self, cb: QuickActionDismissCb) -> Self {
-        self.on_dismiss = Some(cb);
-        self
-    }
-
-    pub fn context(&self) -> &QuickActionContext {
-        &self.context
-    }
-
-    pub fn selected_index(&self) -> usize {
-        self.selected_index
     }
 
     pub fn selected_preset(&self) -> QuickActionPresetId {
         QuickActionPresetId::ALL[self.selected_index.min(QuickActionPresetId::ALL.len() - 1)]
     }
 
-    pub fn new_side_thread(&self) -> bool {
-        self.new_side_thread
-    }
-
-    pub fn is_editing_custom(&self) -> bool {
-        self.editing_custom
-    }
-
-    pub fn set_side_thread(&mut self, side: bool, cx: &mut Context<Self>) {
-        if self.new_side_thread != side {
-            self.new_side_thread = side;
-            cx.notify();
-        }
+    fn editing_custom(&self) -> bool {
+        self.selected_preset() == QuickActionPresetId::CustomInstruction
     }
 
     pub fn toggle_side_thread(&mut self, cx: &mut Context<Self>) {
@@ -147,39 +114,21 @@ impl QuickActionPopoverView {
 
     pub fn select_next(&mut self, cx: &mut Context<Self>) {
         self.selected_index = (self.selected_index + 1) % QuickActionPresetId::ALL.len();
-        self.editing_custom = self.selected_preset() == QuickActionPresetId::CustomInstruction;
         cx.notify();
     }
 
     pub fn select_prev(&mut self, cx: &mut Context<Self>) {
         let len = QuickActionPresetId::ALL.len();
         self.selected_index = (self.selected_index + len - 1) % len;
-        self.editing_custom = self.selected_preset() == QuickActionPresetId::CustomInstruction;
         cx.notify();
     }
 
     pub fn select_index(&mut self, idx: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.selected_index = idx.min(QuickActionPresetId::ALL.len() - 1);
-        self.editing_custom = self.selected_preset() == QuickActionPresetId::CustomInstruction;
-        if self.editing_custom {
+        if self.editing_custom() {
             let input_focus = self.custom_input.focus_handle(cx);
             window.focus(&input_focus, cx);
         }
-        cx.notify();
-    }
-
-    pub fn set_custom_instruction(
-        &mut self,
-        text: impl Into<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.selected_index = QuickActionPresetId::ALL.len() - 1;
-        self.editing_custom = true;
-        let value = text.into();
-        self.custom_input.update(cx, |input, cx| {
-            input.set_value(value, window, cx);
-        });
         cx.notify();
     }
 
@@ -192,7 +141,6 @@ impl QuickActionPopoverView {
         let preset = self.selected_preset();
         let custom_text = self.custom_input.read(cx).value().to_string();
         if preset == QuickActionPresetId::CustomInstruction && custom_text.trim().is_empty() {
-            self.editing_custom = true;
             let input_focus = self.custom_input.focus_handle(cx);
             window.focus(&input_focus, cx);
             cx.notify();
@@ -226,9 +174,6 @@ impl QuickActionPopoverView {
         if result.is_ok() {
             self.close_overlay_only(cx);
             show_panel(PANEL_AGENT, cx);
-            if let Some(cb) = &self.on_dismiss {
-                cb(window, cx);
-            }
         }
         result
     }
@@ -258,9 +203,6 @@ impl QuickActionPopoverView {
         } else {
             self.previous_focus = None;
         }
-        if let Some(cb) = &self.on_dismiss {
-            cb(window, cx);
-        }
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -274,7 +216,7 @@ impl QuickActionPopoverView {
             }
             "down" if !m.modified() => {
                 self.select_next(cx);
-                if self.editing_custom {
+                if self.editing_custom() {
                     let focus = self.custom_input.focus_handle(cx);
                     window.focus(&focus, cx);
                 } else if input_focused {
@@ -284,7 +226,7 @@ impl QuickActionPopoverView {
             }
             "up" if !m.modified() => {
                 self.select_prev(cx);
-                if self.editing_custom {
+                if self.editing_custom() {
                     let focus = self.custom_input.focus_handle(cx);
                     window.focus(&focus, cx);
                 } else if input_focused {
@@ -452,30 +394,28 @@ impl Render for QuickActionPopoverView {
             rows.push(row);
         }
 
-        let custom_box = (self.editing_custom
-            || self.selected_preset() == QuickActionPresetId::CustomInstruction)
-            .then(|| {
-                flow_row(cx)
-                    .items_center()
-                    .gap(px(6.0))
-                    .px(px(10.0))
-                    .pt(px(4.0))
-                    .pb(px(6.0))
-                    .child(
-                        div().flex_1().min_w_0().child(
-                            TextField::new("quickActionCustomInput", &self.custom_input)
-                                .height(28.0)
-                                .aria_label(tr_cx(cx, "agent-quick-actions-custom")),
-                        ),
-                    )
-                    .child(
-                        Button::new("quickActionCustomRun", tr_cx(cx, "agent-quick-actions-run"))
-                            .primary()
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                let _ = this.dispatch_selected(false, window, cx);
-                            })),
-                    )
-            });
+        let custom_box = self.editing_custom().then(|| {
+            flow_row(cx)
+                .items_center()
+                .gap(px(6.0))
+                .px(px(10.0))
+                .pt(px(4.0))
+                .pb(px(6.0))
+                .child(
+                    div().flex_1().min_w_0().child(
+                        TextField::new("quickActionCustomInput", &self.custom_input)
+                            .height(28.0)
+                            .aria_label(tr_cx(cx, "agent-quick-actions-custom")),
+                    ),
+                )
+                .child(
+                    Button::new("quickActionCustomRun", tr_cx(cx, "agent-quick-actions-run"))
+                        .primary()
+                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            let _ = this.dispatch_selected(false, window, cx);
+                        })),
+                )
+        });
 
         let footer = div()
             .px(px(10.0))
@@ -529,19 +469,7 @@ impl QuickActionsHost for AppQuickActionsHost {
             return;
         };
         let previous_focus = window.focused(cx);
-        let anchor = match (context.from_editor, context.active_line_id) {
-            (true, Some(line)) => InlineAnchorTarget::EditBox {
-                line,
-                byte_offset: 0,
-                rect: context.anchor,
-            },
-            (false, Some(line)) => InlineAnchorTarget::GridRow {
-                line,
-                column: None,
-                rect: context.anchor,
-            },
-            _ => InlineAnchorTarget::ViewportRect(context.anchor),
-        };
+        let anchor = context.anchor;
         let controller = self.controller.clone();
         let popover = cx
             .new(|cx| QuickActionPopoverView::new(controller, context, previous_focus, window, cx));
@@ -551,9 +479,7 @@ impl QuickActionsHost for AppQuickActionsHost {
                 InlineOverlaySpec {
                     id: QUICK_ACTIONS_OVERLAY_ID.to_owned(),
                     anchor,
-                    placement: InlineOverlayPlacement::Auto,
                     preferred_size: size(px(POPOVER_WIDTH_PX), px(POPOVER_HEIGHT_PX)),
-                    dismissible_with_escape: true,
                     body: popover.into(),
                 },
                 cx,
@@ -563,8 +489,6 @@ impl QuickActionsHost for AppQuickActionsHost {
     }
 }
 
-/// Installs the global [`QuickActionsHandle`] backed by `agent` so Grid and Editor can trigger
-/// the floating `Ctrl+K` quick-action popover via `hikari-shell`.
 pub fn install_quick_actions(agent: AgentController, cx: &mut App) {
     cx.set_global(QuickActionsHandle(Rc::new(AppQuickActionsHost {
         controller: agent,

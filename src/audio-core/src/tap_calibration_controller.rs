@@ -1,7 +1,5 @@
 use std::sync::Arc;
 
-use hikari_settings::{SettingValue, Settings, SettingsStorage};
-
 use crate::display_audio::DisplayAudio;
 use crate::karaoke_tap::{
     CALIBRATION_BEATS, CALIBRATION_INTERVAL_MS, CALIBRATION_PRACTICE, LatencyCalibration,
@@ -10,7 +8,6 @@ use crate::karaoke_tap::{
 
 pub const CALIBRATION_BEEP_RATE: i32 = 48_000;
 pub const CALIBRATION_FIRST_BEEP_MS: i32 = 1000;
-pub const SETTING_TAP_LATENCY: &str = "audio.tapLatency";
 
 pub fn calibration_beats_ms() -> Vec<f64> {
     (0..CALIBRATION_BEATS)
@@ -52,8 +49,6 @@ pub struct TapCalibrationController {
     beat: i32,
     presses_ms: Vec<f64>,
     calibration: LatencyCalibration,
-    saved_latency_ms: i32,
-    draft_latency_ms: i32,
 }
 
 impl TapCalibrationController {
@@ -61,13 +56,11 @@ impl TapCalibrationController {
         Self::default()
     }
 
-    pub fn start(&mut self, saved_latency_ms: i32) {
+    pub fn start(&mut self) {
         self.calibrating = true;
         self.beat = 0;
         self.presses_ms.clear();
         self.calibration = LatencyCalibration::default();
-        self.saved_latency_ms = saved_latency_ms;
-        self.draft_latency_ms = saved_latency_ms;
     }
 
     pub fn tick(&mut self, position_ms: f64, playing: bool) -> bool {
@@ -96,38 +89,11 @@ impl TapCalibrationController {
             &self.presses_ms,
             CALIBRATION_PRACTICE,
         );
-        if self.calibration.enough {
-            self.draft_latency_ms = self.calibration.latency_ms;
-        }
         true
     }
 
     pub fn stop(&mut self) {
         self.calibrating = false;
-    }
-
-    pub fn set_manual_latency(&mut self, ms: i32) -> bool {
-        if self.calibrating {
-            return false;
-        }
-        self.draft_latency_ms = ms;
-        true
-    }
-
-    pub fn apply<S: SettingsStorage>(&mut self, settings: &mut Settings<S>) -> i32 {
-        self.calibrating = false;
-        self.saved_latency_ms = self.draft_latency_ms;
-        let _ = settings.set(
-            SETTING_TAP_LATENCY,
-            SettingValue::Int(i64::from(self.saved_latency_ms)),
-        );
-        self.saved_latency_ms
-    }
-
-    pub fn cancel(&mut self) -> i32 {
-        self.calibrating = false;
-        self.draft_latency_ms = self.saved_latency_ms;
-        self.saved_latency_ms
     }
 
     pub fn calibrating(&self) -> bool {
@@ -136,14 +102,6 @@ impl TapCalibrationController {
 
     pub fn beat(&self) -> i32 {
         self.beat
-    }
-
-    pub fn latency_ms(&self) -> i32 {
-        self.draft_latency_ms
-    }
-
-    pub fn saved_latency_ms(&self) -> i32 {
-        self.saved_latency_ms
     }
 
     pub fn calibration(&self) -> LatencyCalibration {
@@ -172,19 +130,16 @@ impl TapCalibrationController {
 
 #[cfg(test)]
 mod tests {
-    use hikari_settings::MemoryStorage;
-
     use super::*;
 
     #[test]
-    fn tap_calibration_computes_latency_and_persists_on_apply() {
-        let mut settings = Settings::new(MemoryStorage::default());
+    fn tap_calibration_computes_latency() {
         let mut ctrl = TapCalibrationController::new();
         let beats = calibration_beats_ms();
         assert_eq!(beats.len(), CALIBRATION_BEATS as usize);
         assert!(calibration_beeps().sample_count() > 0);
 
-        ctrl.start(settings.integer(SETTING_TAP_LATENCY) as i32);
+        ctrl.start();
         for (idx, &beat_ms) in beats.iter().enumerate() {
             ctrl.tick(beat_ms, true);
             let offset = if (idx as i32) < CALIBRATION_PRACTICE {
@@ -199,13 +154,6 @@ mod tests {
             ctrl.delays_ms().len(),
             (CALIBRATION_BEATS - CALIBRATION_PRACTICE) as usize
         );
-        assert_eq!(ctrl.latency_ms(), 45);
-
-        assert_eq!(ctrl.cancel(), 0);
-        assert_eq!(settings.integer(SETTING_TAP_LATENCY), 0);
-
-        ctrl.set_manual_latency(62);
-        assert_eq!(ctrl.apply(&mut settings), 62);
-        assert_eq!(settings.integer(SETTING_TAP_LATENCY), 62);
+        assert_eq!(ctrl.calibration().latency_ms, 45);
     }
 }

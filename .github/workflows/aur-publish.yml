@@ -54,7 +54,6 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      # The tag's own dependency map: the tar.gz was built from the tag.
       - name: Download and check the tar.gz
         env:
           VERSION: ${{ steps.tag.outputs.version }}

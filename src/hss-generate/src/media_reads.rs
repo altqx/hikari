@@ -3,7 +3,6 @@ use crate::motion::takes_video_frame_times;
 use hikari_hss::{EffectKind, GeneratorFile, GraphBlock, HssBlock, encode_block};
 use hikari_node_effects::{flatten_graph, parse_graph};
 
-/// Which parts of the open video and sound can change the Lines of a file.
 pub(crate) struct MediaReads {
     pub frame_times: bool,
     pub video_size: bool,
@@ -39,7 +38,6 @@ pub fn reads_frame_times(file: &GeneratorFile<'_>) -> bool {
 
 const HOST_NAMES: [&str; 2] = ["_G", "tenv"];
 
-/// Whether a template's Lua can get at `aegisub.video_size` and the like, which only these two names lead to.
 fn reaches_host_functions(block: &HssBlock) -> bool {
     match block {
         HssBlock::Template(_) => {
@@ -54,7 +52,6 @@ fn reaches_host_functions(block: &HssBlock) -> bool {
     }
 }
 
-/// Karaoke is measured wider or narrower when the video has another shape than the script resolution.
 fn widens(file: &GeneratorFile<'_>, (width, height): (u32, u32)) -> bool {
     let has_other_resolution = file.blocks.iter().any(|block| {
         let is_resolution = |line: &String| line.to_ascii_lowercase().contains("playres");

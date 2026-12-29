@@ -6,13 +6,13 @@ pub mod callbacks;
 pub mod harness;
 pub mod i18n;
 pub mod ipc;
-pub mod session;
 pub mod test_host;
 pub mod widget;
 pub mod widget_json;
 
-pub use hikari_plugin_host_sys::{load_or_compile_at, load_or_compile_component, wit};
+pub use hikari_plugin_host_sys::{load_or_compile_at, wit};
 
+use crate::callbacks::ServiceCallbacks;
 use crate::i18n::PluginCatalog;
 use crate::widget::validate_widget_tree;
 use crate::wit::hikari::plugin::types::{ApiError, InitContext, LogLevel, Tier};
@@ -65,87 +65,6 @@ fn memory_size(bytes: usize) -> String {
         format!("{} MB", bytes / MB)
     }
 }
-
-pub trait HostCallbacks: Send {
-    fn api_call(&mut self, _operation: &str, _params_json: &str) -> Result<String, ApiError> {
-        Err(ApiError {
-            code: "unsupported".into(),
-            message: "api.call not wired".into(),
-            data_json: None,
-        })
-    }
-
-    fn notify(&mut self, _level: LogLevel, _toast: bool, _text: &str) {}
-
-    fn setting_get(&mut self, _id: &str) -> Option<String> {
-        None
-    }
-
-    fn setting_set(&mut self, _id: &str, _value_json: &str) -> Result<(), String> {
-        Err("settings.set not wired".into())
-    }
-
-    fn subscribe(&mut self, _event: &str) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn panel_render(&mut self, _panel_id: &str, _tree: &WidgetTree) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn dialog_show(&mut self, _dialog_id: &str, _spec: &DialogSpec) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn dialog_ask(&mut self, _dialog_id: &str, _spec: &DialogSpec) -> Result<String, String> {
-        Err("dialog.ask not answered".into())
-    }
-
-    fn quick_pick(&mut self, _spec_json: &str) -> Result<String, String> {
-        Err("quick_pick not answered".into())
-    }
-
-    fn input_box(&mut self, _spec_json: &str) -> Result<String, String> {
-        Err("input_box not answered".into())
-    }
-
-    fn files_call(&mut self, _operation: &str, _params_json: &str) -> Result<String, String> {
-        Err("files capability denied".into())
-    }
-
-    fn net_call(&mut self, _operation: &str, _params_json: &str) -> Result<String, String> {
-        Err("net capability denied".into())
-    }
-
-    fn job_begin(&mut self, _id: u64, _title: &str, _cancellable: bool) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn job_progress(&mut self, _id: u64, _fraction: f64, _text: &str) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn job_cancelled(&mut self, _id: u64) -> bool {
-        false
-    }
-
-    fn edit_lock(&mut self) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn edit_unlock(&mut self) {}
-
-    fn timer_schedule(&mut self, _id: u64, _ms: u32, _repeating: bool) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn timer_cancel(&mut self, _id: u64) {}
-}
-
-#[derive(Default)]
-pub struct NoopCallbacks;
-
-impl HostCallbacks for NoopCallbacks {}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InvocationKind {
@@ -229,8 +148,6 @@ impl ResourceLimiter for PluginLimiter {
 #[derive(Clone, Debug, Default)]
 pub struct PluginPermissions {
     pub background: bool,
-    pub declared_commands: HashSet<String>,
-    pub declared_formats: HashSet<String>,
 }
 
 pub struct PluginState {
@@ -238,14 +155,13 @@ pub struct PluginState {
     table: ResourceTable,
     limiter: PluginLimiter,
     catalog: PluginCatalog,
-    callbacks: Box<dyn HostCallbacks>,
+    callbacks: ServiceCallbacks,
     permissions: PluginPermissions,
     invocation: InvocationKind,
     subscriptions: HashSet<String>,
     edit_locked: bool,
     next_job_id: u64,
     next_timer_id: u64,
-    rendered_panels: usize,
 }
 
 impl WasiView for PluginState {
@@ -375,7 +291,6 @@ impl wit::hikari::plugin::timers::Host for PluginState {
 impl wit::hikari::plugin::ui::Host for PluginState {
     fn panel_render(&mut self, panel_id: String, tree: WidgetTree) -> Result<(), String> {
         validate_widget_tree(&tree).map_err(|e| e.to_string())?;
-        self.rendered_panels += 1;
         self.callbacks.panel_render(&panel_id, &tree)
     }
 
@@ -433,14 +348,6 @@ impl SharedEngine {
         Component::from_file(&self.engine, wasm_path).map_err(|e| HostError::Compile(e.to_string()))
     }
 
-    pub fn load_or_compile(
-        &self,
-        wasm_path: &Path,
-        cache_dir: Option<&Path>,
-    ) -> Result<Component, HostError> {
-        load_or_compile_component(&self.engine, wasm_path, cache_dir).map_err(HostError::Compile)
-    }
-
     pub fn load_or_compile_at(
         &self,
         wasm_path: &Path,
@@ -455,7 +362,7 @@ impl SharedEngine {
         memory_cap_bytes: usize,
         catalog: PluginCatalog,
         permissions: PluginPermissions,
-        callbacks: Box<dyn HostCallbacks>,
+        callbacks: ServiceCallbacks,
     ) -> Result<PluginInstance, HostError> {
         let state = PluginState {
             // Empty WasiCtxBuilder grants zero ambient filesystem, environment, or network access.
@@ -470,7 +377,6 @@ impl SharedEngine {
             edit_locked: false,
             next_job_id: 0,
             next_timer_id: 0,
-            rendered_panels: 0,
         };
         let mut store = Store::new(&self.engine, state);
         store.limiter(|s| &mut s.limiter);
@@ -494,20 +400,8 @@ impl PluginInstance {
         self.store.set_epoch_deadline(1);
     }
 
-    pub fn callbacks_mut(&mut self) -> &mut dyn HostCallbacks {
-        &mut *self.store.data_mut().callbacks
-    }
-
     pub fn subscriptions(&self) -> &HashSet<String> {
         &self.store.data().subscriptions
-    }
-
-    pub fn peak_memory_bytes(&self) -> usize {
-        self.store.data().limiter.held_memory_bytes
-    }
-
-    pub fn rendered_panels(&self) -> usize {
-        self.store.data().rendered_panels
     }
 
     fn finish_call<T>(
@@ -652,73 +546,22 @@ fn classify_wasmtime_error(
     }
 }
 
-#[derive(Clone, Copy, Debug, Default)]
-pub struct ProcMemoryKb {
-    pub pss_kb: u64,
-    pub rss_kb: u64,
-    pub private_dirty_kb: u64,
-    pub vm_hwm_kb: u64,
-}
-
-#[cfg(target_os = "linux")]
-pub fn read_proc_memory_kb() -> ProcMemoryKb {
-    let mut mem = ProcMemoryKb::default();
-    if let Ok(rollup) = std::fs::read_to_string("/proc/self/smaps_rollup") {
-        for line in rollup.lines() {
-            if let Some(v) = parse_kb_line(line, "Pss:") {
-                mem.pss_kb = v;
-            } else if let Some(v) = parse_kb_line(line, "Rss:") {
-                mem.rss_kb = v;
-            } else if let Some(v) = parse_kb_line(line, "Private_Dirty:") {
-                mem.private_dirty_kb = v;
-            }
-        }
-    }
-    if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
-        for line in status.lines() {
-            if let Some(v) = parse_kb_line(line, "VmHWM:") {
-                mem.vm_hwm_kb = v;
-            }
-        }
-    }
-    mem
-}
-
-#[cfg(not(target_os = "linux"))]
-pub fn read_proc_memory_kb() -> ProcMemoryKb {
-    ProcMemoryKb::default()
-}
-
-#[cfg(target_os = "linux")]
-fn parse_kb_line(line: &str, prefix: &str) -> Option<u64> {
-    let rest = line.strip_prefix(prefix)?;
-    rest.split_whitespace().next()?.parse::<u64>().ok()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::callbacks::AnswerCalls;
     use crate::wit::hikari::plugin::{edit_lock, jobs, timers};
+    use hikari_plugin_protocol::rpc::PluginRpcError;
+    use hikari_plugin_protocol::wire::ServiceCall;
     use std::sync::{Arc, Mutex};
 
     #[derive(Default)]
-    struct RecordingCallbacks {
-        scheduled: Arc<Mutex<Vec<(u64, u32, bool)>>>,
-        jobs_begun: Arc<Mutex<Vec<(u64, String, bool)>>>,
-    }
+    struct RecordedCalls(Arc<Mutex<Vec<ServiceCall>>>);
 
-    impl HostCallbacks for RecordingCallbacks {
-        fn job_begin(&mut self, id: u64, title: &str, cancellable: bool) -> Result<(), String> {
-            self.jobs_begun
-                .lock()
-                .unwrap()
-                .push((id, title.to_owned(), cancellable));
-            Ok(())
-        }
-
-        fn timer_schedule(&mut self, id: u64, ms: u32, repeating: bool) -> Result<(), String> {
-            self.scheduled.lock().unwrap().push((id, ms, repeating));
-            Ok(())
+    impl AnswerCalls for RecordedCalls {
+        fn answer(&mut self, call: &ServiceCall) -> Result<String, PluginRpcError> {
+            self.0.lock().unwrap().push(call.clone());
+            Ok("{}".to_owned())
         }
     }
 
@@ -728,14 +571,13 @@ mod tests {
             table: ResourceTable::new(),
             limiter: PluginLimiter::new(8 * 1024 * 1024),
             catalog: PluginCatalog::default(),
-            callbacks: Box::new(RecordingCallbacks::default()),
+            callbacks: ServiceCallbacks(Box::new(RecordedCalls::default())),
             permissions,
             invocation,
             subscriptions: HashSet::new(),
             edit_locked: false,
             next_job_id: 0,
             next_timer_id: 0,
-            rendered_panels: 0,
         }
     }
 
@@ -779,25 +621,30 @@ mod tests {
         assert!(timers::Host::after(&mut denied, 100).is_err());
         assert!(timers::Host::every(&mut denied, 100).is_err());
 
-        let scheduled = Arc::new(Mutex::new(Vec::new()));
+        let calls = Arc::new(Mutex::new(Vec::new()));
         let mut allowed = make_state(
-            PluginPermissions {
-                background: true,
-                ..Default::default()
-            },
+            PluginPermissions { background: true },
             InvocationKind::Command,
         );
-        allowed.callbacks = Box::new(RecordingCallbacks {
-            scheduled: Arc::clone(&scheduled),
-            ..Default::default()
-        });
+        allowed.callbacks = ServiceCallbacks(Box::new(RecordedCalls(Arc::clone(&calls))));
         let t1 = timers::Host::after(&mut allowed, 10).unwrap();
         let t2 = timers::Host::every(&mut allowed, 25).unwrap();
         assert_eq!(t1, 1);
         assert_eq!(t2, 2);
         assert_eq!(
-            *scheduled.lock().unwrap(),
-            vec![(1, 100, false), (2, 100, true)]
+            *calls.lock().unwrap(),
+            vec![
+                ServiceCall::TimerSchedule {
+                    id: 1,
+                    ms: 100,
+                    repeating: false,
+                },
+                ServiceCall::TimerSchedule {
+                    id: 2,
+                    ms: 100,
+                    repeating: true,
+                },
+            ]
         );
     }
 

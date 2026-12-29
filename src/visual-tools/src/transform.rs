@@ -4,12 +4,12 @@ use hikari_document::SubtitleDocument;
 use hikari_seams::TextMeasurePort;
 use hikari_subtitle::{Line, LineId};
 
-use crate::format::{atof_str, atoi_str, parse_c_double};
+pub use crate::format::{atof_str as atof, atoi_str as atoi, parse_c_double as to_double};
 use crate::script::{
-    ScriptState, TextSize, additional_position, default_position as script_default_position,
-    edits_translation as script_edits_translation, end_ms, line_style as script_line_style,
-    line_text as script_line_text, start_ms, text_size as script_text_size, zeroit,
+    ScriptState, TextSize, additional_position, end_ms, line_style as script_line_style, start_ms,
+    text_size as script_text_size, zeroit,
 };
+pub use crate::script::{default_position, edits_translation, line_text};
 use crate::script_resolution::script_resolution;
 use crate::style::{StyleValues, decode_colour, decode_styles};
 use crate::timebase::LegacyTimebase;
@@ -94,18 +94,6 @@ pub fn getfloat(num: f32, format: &str) -> String {
 
 pub fn getfloat3(num: f32) -> String {
     getfloat(num, "5.3f")
-}
-
-pub fn to_double(text: &str) -> Option<f64> {
-    parse_c_double(text)
-}
-
-pub fn atof(text: &str) -> f64 {
-    atof_str(text)
-}
-
-pub fn atoi(text: &str) -> i32 {
-    atoi_str(text)
 }
 
 pub fn utf16_to_byte_index(text: &str, u16_pos: usize) -> usize {
@@ -315,46 +303,13 @@ fn search_backslash_pattern(pattern: TagPattern<'_>, text: &str) -> Option<(usiz
                     let len = rest.bytes().take_while(|&b| is_num_char(b)).count();
                     (len > 0).then_some((i + 1 + name.len(), len))
                 }),
-                TagPattern::FrzOpt => {
-                    let (prefix_len, rest) = if let Some(r) = after.strip_prefix("frz") {
-                        (3, r)
-                    } else if let Some(r) = after.strip_prefix("fr") {
-                        (2, r)
-                    } else {
-                        i += 1;
-                        continue;
-                    };
-                    let len = rest.bytes().take_while(|&b| is_num_char(b)).count();
-                    (len > 0).then_some((i + 1 + prefix_len, len))
-                }
-                TagPattern::DigitsTag(name) => after.strip_prefix(name).and_then(|rest| {
-                    let len = rest.bytes().take_while(u8::is_ascii_digit).count();
-                    (len > 0).then_some((i + 1 + name.len(), len))
-                }),
-                TagPattern::OrgOpen => after.strip_prefix("org(").and_then(|rest| {
-                    let len = rest.bytes().take_while(|&b| b != b')').count();
-                    (len > 0).then_some((i + 5, len))
-                }),
-                TagPattern::OrgClosed => after.strip_prefix("org(").and_then(|rest| {
-                    let close = rest.find(')')?;
-                    (close > 0).then_some((i + 5, close))
-                }),
-                TagPattern::ClipOpen => {
-                    if after.starts_with("clip") || after.starts_with("iclip") {
-                        let len = after.bytes().take_while(|&b| b != b')').count();
-                        (len > 0).then_some((i + 1, len))
-                    } else {
-                        None
-                    }
-                }
-                TagPattern::ClipClosed => {
-                    if after.starts_with("clip") || after.starts_with("iclip") {
-                        after.find(')').map(|close| (i + 1, close + 1))
-                    } else {
-                        None
-                    }
-                }
-                TagPattern::ClipMaskPrefix
+                TagPattern::FrzOpt
+                | TagPattern::DigitsTag(_)
+                | TagPattern::OrgOpen
+                | TagPattern::OrgClosed
+                | TagPattern::ClipOpen
+                | TagPattern::ClipClosed
+                | TagPattern::ClipMaskPrefix
                 | TagPattern::ClipAny
                 | TagPattern::VectorClip
                 | TagPattern::PosOrMove
@@ -904,14 +859,6 @@ impl<'a> Context<'a> {
     }
 }
 
-pub fn line_text(document: Option<&SubtitleDocument>, line: &Line) -> String {
-    script_line_text(document, line)
-}
-
-pub fn edits_translation(document: Option<&SubtitleDocument>, line: &Line) -> bool {
-    script_edits_translation(document, line)
-}
-
 pub fn default_style() -> StyleValues {
     StyleValues {
         name: b"Default".to_vec(),
@@ -946,22 +893,9 @@ pub fn line_style(ctx: &Context<'_>, name: &[u8]) -> StyleValues {
     ctx.styles.first().cloned().unwrap_or_else(default_style)
 }
 
-pub fn style_number(value: &[u8], initial: f64) -> f64 {
+pub fn style_number(value: &[u8]) -> f64 {
     let s = String::from_utf8_lossy(value);
-    to_double(&s).unwrap_or_else(|| {
-        let _ = initial;
-        f64::from(atoi(&s))
-    })
-}
-
-pub fn default_position(
-    line: &Line,
-    style: &StyleValues,
-    an: i32,
-    width: i32,
-    height: i32,
-) -> PointF {
-    script_default_position(line, style, an, width, height)
+    to_double(&s).unwrap_or_else(|| f64::from(atoi(&s)))
 }
 
 fn find_pos_move(text: &str) -> Option<(usize, usize, bool, &str)> {
@@ -1099,15 +1033,15 @@ pub fn posn_scale(
     let mode = i32::from(from_start);
     let fscx = if find.find_tag(TagPattern::NumberTag("fscx"), txt, mode) {
         find.get_double()
-            .unwrap_or_else(|| style_number(&current_style.scale_x, 100.0))
+            .unwrap_or_else(|| style_number(&current_style.scale_x))
     } else {
-        style_number(&current_style.scale_x, 100.0)
+        style_number(&current_style.scale_x)
     };
     let fscy = if find.find_tag(TagPattern::NumberTag("fscy"), txt, mode) {
         find.get_double()
-            .unwrap_or_else(|| style_number(&current_style.scale_y, 100.0))
+            .unwrap_or_else(|| style_number(&current_style.scale_y))
     } else {
-        style_number(&current_style.scale_y, 100.0)
+        style_number(&current_style.scale_y)
     };
     if let Some(sc) = scale {
         sc.x = (fscx / 100.0) as f32;

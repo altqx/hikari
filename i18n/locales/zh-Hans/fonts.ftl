@@ -8,8 +8,6 @@ fonts-manage = 管理
 
 fonts-manages-font-catalogues = 管理字体库
 
-fonts-filter = 筛选
-
 fonts-filters-fonts-to-those-containing = 仅显示包含这些字符的字体
 
 fonts-add-fonts-from-subtitles-970d76e0 = 从字幕添加字体
@@ -28,15 +26,11 @@ fonts-enter-a-name-for-the = 请输入字体库名称。
 
 fonts-already-exists = “{ $arg1 }”已存在。
 
-fonts-rename-font-catalogue = 重命名字体库
-
 fonts-a-catalogue-named-already-exists = 已存在名为“{ $arg1 }”的字体库。
 
 fonts-merge-adds-the-fonts-of = 选择“合并”会将“{ $arg1 }”中的字体加入其中；选择“替换”会先删除现有的“{ $arg2 }”。
 
 fonts-replace = 替换
-
-fonts-delete-font-catalogue = 删除字体库
 
 fonts-delete-the-catalogue = 是否删除字体库“{ $arg1 }”？
 
@@ -104,10 +98,6 @@ fonts-load-from-a-file = 从文件加载
 
 fonts-this-project = 当前项目
 
-fonts-copy-to-yours = 复制到个人
-
-fonts-move-to-yours = 移至个人
-
 fonts-hidden-by-the-project-s-bf5db5f2 = { $arg1 }，已被项目副本覆盖隐藏
 
 fonts-hidden-by-the-project-s-122192d4 = 已被项目副本覆盖。如需在此使用，请复制到当前项目。
@@ -145,10 +135,6 @@ fonts-ok = 确定
 fonts-cancel = 取消
 
 fonts-merge = 合并
-
-fonts-copy-to-project = 复制到项目
-
-fonts-move-to-project = 移至项目
 
 fonts-choose-font-catalogue-file = 选择字体库文件
 
@@ -362,8 +348,6 @@ fonts-selected-text = 选中文本
 
 fonts-line-text = 当前行文本
 
-fonts-style-editor-sample = 样式编辑器示例
-
 fonts-no-catalogues-yet = 暂无字体库
 
 fonts-new-catalogue-90b076cb = 新建字体库…
@@ -387,8 +371,6 @@ fonts-no-font-answers-this-name = 未找到匹配的字体。
 fonts-all-fonts = 全部字体
 
 fonts-without-catalogue = 未归类字体
-
-fonts-autosave = 自动保存
 
 fonts-cannot-load-external-font-folder = 无法加载外部字体文件夹
 
@@ -426,8 +408,6 @@ fonts-characters-were-drawn-by-the = 字符“{ $arg1 }”回退使用了字体�
 
 fonts-cannot-get-the-contents-of = 无法读取字体“{ $arg1 }”。
 
-fonts-cannot-open-file = 无法打开“{ $arg1 }”。
-
 fonts-cannot-find-font-in-fonts = 在 Fonts 文件夹中找不到字体“{ $arg1 }”。
 
 fonts-cannot-copy-font = 无法复制字体“{ $arg1 }”。
@@ -456,10 +436,6 @@ fonts-no-subtitles-loaded-load-subtitles = 未加载字幕。请打开字幕文�
 fonts-fonts-67d15136 = Fonts
 
 fonts-the-save-path-is-not = 保存路径无效。
-
-fonts-the-zip-file-already-exists = 该 zip 文件已存在。是否替换？
-
-fonts-confirmation = 确认
 
 fonts-found-font-56a2f6c0 = 找到字体“{ $arg1 }”
 
@@ -544,18 +520,6 @@ fonts-cannot-retrieve-the-font-file = 无法读取字体文件名与大小，已
 
 fonts-retrieved-sizes-and-names-of = 已扫描 { $arg1 } 个字体，耗时 { $arg2 } ms。
 
-fonts-ready-to-attach-to-0c8b5b40 = 准备将 { $arg1 } 附加到“{ $arg2 }”。
-
-fonts-ready-to-add-to-the = 准备将 { $arg1 } 添加到压缩包“{ $arg2 }”。
-
-fonts-ready-to-link-into-fc55a28b = 准备将 { $arg1 } 链接到“{ $arg2 }”。
-
-fonts-ready-to-copy-to-590a50b5 = 准备将 { $arg1 } 复制到“{ $arg2 }”。
-
-fonts-this-collection-is-incomplete-it-82a528b0 = 本次收集不完整，请确认是否仍然附加。
-
-fonts-this-collection-is-incomplete-it-4b1c8a9f = 本次收集不完整，请确认是否仍然写入（输出结果将被标记为不完整）。
-
 fonts-is-already-attached-and-was = 已保留现有附件“{ $arg1 }”。
 
 fonts-already-exists-in-the-folder = 已保留现有文件“{ $arg1 }”。
@@ -571,10 +535,6 @@ fonts-this-video-is-not-an = 此视频不是 MKV 文件。
 fonts-cannot-open-mkv-file = 无法打开 MKV 文件
 
 fonts-loaded-mkv-file-does-not = 已加载的 MKV 文件不包含内封字体。
-
-fonts-font-named = 字体“{ $arg1 }”。
-
-fonts-no-folder = （无文件夹）
 
 fonts-saved-a-font-named = 已保存字体“{ $arg1 }”。
 

@@ -213,10 +213,6 @@ impl Responder<'_> {
         self.ended
     }
 
-    pub fn session(&self) -> u64 {
-        self.header.session
-    }
-
     fn send(&mut self, kind: u16, payload: &[u8]) {
         let _ = self.send_checked(kind, 0, payload);
     }

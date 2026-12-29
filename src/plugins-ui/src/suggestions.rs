@@ -46,7 +46,6 @@ struct Provider {
     name: String,
 }
 
-/// The plugins that are on and that `answers` accepts, in the order they were installed.
 fn providers(answers: impl Fn(&Manifest) -> bool, cx: &App) -> Vec<Provider> {
     let Some(runtime) = cx.try_global::<PluginRuntimeGlobal>() else {
         return Vec::new();
@@ -96,8 +95,6 @@ struct Answers<T> {
     done: Option<AllAnswered<T>>,
 }
 
-/// Asks every provider at once. `done` gets the answers in the providers' order when all have
-/// answered; a plugin that is too late or can't answer counts as answered.
 fn ask_all<T: 'static>(
     providers: Vec<Provider>,
     ask: impl Fn() -> Ask,

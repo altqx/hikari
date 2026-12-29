@@ -65,16 +65,12 @@ matroska-mux-state-done-with-warnings = Done with warnings
 matroska-mux-state-failed = Failed
 matroska-mux-state-cancelled = Cancelled
 matroska-mux-chapter-hidden = Hidden
-matroska-mux-full = Full mux
-matroska-mux-none-value = (none)
 matroska-mux-field-name = Name
 matroska-mux-field-language = Language
-matroska-mux-field-flags = Flags
 matroska-mux-flag-default = Default
 matroska-mux-flag-forced = Forced
 matroska-mux-flag-commentary = Commentary
 matroska-mux-select-track = Select a track to edit its properties
-matroska-mux-attachments-count = Attachments
 matroska-mux-error-no-video = No video
 matroska-mux-error-choose-output = Choose an output file
 matroska-mux-error-output-replaces-input = Output file can’t overwrite an input file.
@@ -296,12 +292,6 @@ matroska-mux-video-summary = { $arg1 } · { $arg2 } video kept
 
 matroska-mux-video-audio-summary = { $arg1 } · { $arg2 } video, { $arg3 } audio ({ $arg4 }) kept
 
-matroska-mux-subtitles-summary =
-    { $count ->
-        [one] { $count } subtitle track · { $arg1 }
-       *[other] { $count } subtitle tracks · { $arg1 }
-    }
-
 matroska-mux-chapters-from-hss =
     { $count ->
         [one] { $count } chapter from .hss
@@ -316,15 +306,11 @@ matroska-mux-chapters-from-video =
 
 matroska-mux-no-chapters = No chapters
 
-matroska-mux-output-replaces-existing = { $arg1 } · replaces existing
-
 matroska-mux-output-already-exists = { $arg1 } · already exists
 
 matroska-mux-output-new-file = { $arg1 } · new file
 
 matroska-mux-error-hss-forbidden = Can’t attach a .hss file directly. Add it as a subtitle track to mux its compiled ASS.
-
-matroska-mux-no-title = (no title)
 
 matroska-mux-window-title-of = Mux to MKV · { $arg1 }
 matroska-mux-reading = Reading { $file }…

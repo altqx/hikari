@@ -31,7 +31,6 @@ fn format1(cx: &App, id: &'static str, args: &[(&'static str, String)]) -> Strin
         .unwrap_or_else(|| id.to_owned())
 }
 
-/// qt-final `PerspectiveTrackingWindow`: pastes or opens Power-Pin data and applies it to the selected lines.
 pub struct PerspectiveTrackingWindow {
     numbers: NumberBoxes<Self>,
     focus: FocusHandle,

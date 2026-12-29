@@ -138,11 +138,6 @@ function usageTokens(usage?: Partial<Usage>): { input: number; output: number } 
     };
 }
 
-/**
- * Coordinates one `$swarm` instance: monotonic `#seq` shared board, zero-cost sleeping workers,
- * `@mention` wakeup routing, concurrency capping, strict mode ceiling, live model switching,
- * aggregated budget enforcement, stall monitor, and global Emergency Stop All.
- */
 export class SwarmRuntime {
     readonly swarmId: string;
     readonly sessionId: string;
@@ -1156,46 +1151,19 @@ export class SwarmRuntime {
     }
 }
 
-/** Manages active swarms keyed by swarmId / coordinator sessionId. */
 export class SwarmManager {
     private readonly bySwarmId = new Map<string, SwarmRuntime>();
     private readonly bySessionId = new Map<string, SwarmRuntime>();
 
     constructor(
-        private readonly defaults: {
-            onEvent?: (event: SwarmEvent) => void;
-            cancelMcpTasks?: () => void;
-            runWorkerTurn?: WorkerTurnRunner;
-            onQueued?: (sessionId: string, swarmId: string, queued: QueuedWorker[]) => void;
-            reportToCoordinator?: (sessionId: string, text: string) => void;
-            clock?: SwarmClock;
-            maxActiveWorkers?: number;
-        } = {},
+        private readonly hooks: Pick<SwarmRuntimeOptions, "onEvent" | "cancelMcpTasks" | "runWorkerTurn" | "onQueued" | "reportToCoordinator">,
     ) {}
 
-    getOrCreate(options: Omit<SwarmRuntimeOptions, "onEvent" | "cancelMcpTasks"> & {
-        onEvent?: (event: SwarmEvent) => void;
-        cancelMcpTasks?: () => void;
-    }): SwarmRuntime {
+    getOrCreate(options: Omit<SwarmRuntimeOptions, "onEvent" | "cancelMcpTasks">): SwarmRuntime {
         const existing = this.bySessionId.get(options.sessionId);
         if (existing && existing.runState !== "stopped" && existing.runState !== "done")
             return existing;
-        const runtime = new SwarmRuntime({
-            clock: this.defaults.clock,
-            maxActiveWorkers: this.defaults.maxActiveWorkers,
-            runWorkerTurn: this.defaults.runWorkerTurn,
-            onQueued: this.defaults.onQueued,
-            reportToCoordinator: this.defaults.reportToCoordinator,
-            ...options,
-            onEvent: (event) => {
-                options.onEvent?.(event);
-                this.defaults.onEvent?.(event);
-            },
-            cancelMcpTasks: () => {
-                options.cancelMcpTasks?.();
-                this.defaults.cancelMcpTasks?.();
-            },
-        });
+        const runtime = new SwarmRuntime({ ...options, ...this.hooks });
         this.bySwarmId.set(runtime.swarmId, runtime);
         this.bySessionId.set(runtime.sessionId, runtime);
         return runtime;
@@ -1225,10 +1193,6 @@ export class SwarmManager {
             if (swarm.runState === "running" || swarm.runState === "paused")
                 swarm.stopAll(reason);
         }
-        this.defaults.cancelMcpTasks?.();
-    }
-
-    listSnapshots(): SwarmSnapshot[] {
-        return [...this.bySwarmId.values()].map((s) => s.snapshot());
+        this.hooks.cancelMcpTasks?.();
     }
 }

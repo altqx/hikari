@@ -23,7 +23,7 @@ use hikari_shell::{
 };
 use hikari_theme::{Colour, ThemeMetrics, TypeRole, UiFont, UiFontStyled as _};
 
-use super::bible_drawer::{BibleFilter, HonyaBibleDrawerState, HonyaLockCb};
+use super::bible_drawer::{BibleFilter, HonyaBibleDrawerState};
 use super::qa_timeline::{QaFilter, SwarmQaTimelineState};
 use super::{
     OutcomeWorkGroup, format_scope_badge, group_workers_by_outcome, keyboard_button,
@@ -136,10 +136,6 @@ impl SwarmOverviewView {
 
     pub fn set_timeline_action(&mut self, cb: TimelineActionCb) {
         self.timeline_action = Some(cb);
-    }
-
-    pub fn set_honya_lock_callback(&mut self, cb: HonyaLockCb) {
-        self.bible.set_lock_callback(cb);
     }
 
     pub fn render_count(&self) -> usize {
@@ -281,26 +277,6 @@ impl SwarmOverviewView {
             &snapshot.swarm_id,
             seq,
             artifact_index,
-        );
-        cx.notify();
-    }
-
-    pub fn request_fix_qa_entry(
-        &mut self,
-        seq: u64,
-        artifact_index: usize,
-        note: &str,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(snapshot) = &self.snapshot else {
-            return;
-        };
-        SwarmQaTimelineState::dispatch_request_fix(
-            &self.controller,
-            &snapshot.swarm_id,
-            seq,
-            artifact_index,
-            note,
         );
         cx.notify();
     }

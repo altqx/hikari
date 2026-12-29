@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -191,30 +191,16 @@ struct CloudStyleWire {
 }
 
 impl CloudStyleWire {
-    fn into_cloud_style(
-        self,
-        fallback_id: Option<&str>,
-        fallback_etag: Option<&str>,
-    ) -> CloudStyle {
+    fn into_cloud_style(self) -> CloudStyle {
         let style: StyleValues = self.style.into();
         let name = String::from_utf8_lossy(&style.name).into_owned();
         let font_names = extract_font_names(&style, &self.fonts);
-        let id = if self.id.is_empty() {
-            fallback_id.unwrap_or_default().to_owned()
-        } else {
-            self.id
-        };
-        let etag = if self.etag.is_empty() {
-            fallback_etag.map(normalize_etag).unwrap_or_default()
-        } else {
-            normalize_etag(&self.etag)
-        };
         CloudStyle {
-            id,
+            id: self.id,
             name,
             style,
             font_names,
-            etag,
+            etag: normalize_etag(&self.etag),
             updated_at: self.updated_at,
         }
     }
@@ -236,7 +222,7 @@ impl Serialize for CloudStyle {
 impl<'de> Deserialize<'de> for CloudStyle {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let wire = CloudStyleWire::deserialize(deserializer)?;
-        Ok(wire.into_cloud_style(None, None))
+        Ok(wire.into_cloud_style())
     }
 }
 
@@ -274,18 +260,8 @@ pub enum CloudStylesFetch {
     Updated(CloudStylesSnapshot),
 }
 
-/// Result of a conditional `GET /v1/styles/:style_id` request.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CloudStyleFetch {
-    NotModified,
-    Ok(Box<CloudStyle>),
-}
-
 #[derive(Debug, Deserialize)]
 struct ListCloudStylesResponse {
-    #[serde(default)]
-    #[allow(dead_code)]
-    count: u32,
     #[serde(default = "default_cloud_style_limit")]
     limit: u32,
     #[serde(default)]
@@ -448,14 +424,6 @@ impl CloudStyleStore {
         }
     }
 
-    pub fn client(&self) -> &Arc<AccountClient> {
-        &self.client
-    }
-
-    pub fn cache_dir(&self) -> Option<&Path> {
-        self.cache_dir.as_deref()
-    }
-
     pub fn cache_path(&self) -> Option<PathBuf> {
         self.cache_dir
             .as_ref()
@@ -510,12 +478,6 @@ impl CloudStyleStore {
         }
     }
 
-    /// Loads the cached Cloud styles snapshot from disk, if present and valid.
-    pub fn load_cache(&self) -> Option<CloudStylesSnapshot> {
-        let _guard = self.lock_cache();
-        self.load_cache_unlocked()
-    }
-
     /// Loads the cached Cloud styles snapshot only if it belongs to `account_id`, clearing any stale or unowned cache.
     pub fn load_cache_for(&self, account_id: &str) -> Option<CloudStylesSnapshot> {
         let _guard = self.lock_cache();
@@ -543,12 +505,6 @@ impl CloudStyleStore {
     fn session_matches(&self, expected_account_id: &str, expected_epoch: u64) -> bool {
         self.client.session_epoch() == expected_epoch
             && self.current_account_id().as_deref() == Some(expected_account_id)
-    }
-
-    /// Atomically persists a Cloud styles snapshot to the local cache directory.
-    pub fn save_cache(&self, snapshot: &CloudStylesSnapshot) -> std::io::Result<()> {
-        let _guard = self.lock_cache();
-        self.save_cache_unlocked(snapshot)
     }
 
     /// Removes the cached Cloud styles file from disk (called on sign-out).
@@ -589,7 +545,7 @@ impl CloudStyleStore {
                 let styles = parsed
                     .styles
                     .into_iter()
-                    .map(|wire| wire.into_cloud_style(None, None))
+                    .map(CloudStyleWire::into_cloud_style)
                     .collect();
                 let snapshot = CloudStylesSnapshot {
                     schema_version: CLOUD_STYLE_SCHEMA_VERSION,
@@ -607,38 +563,6 @@ impl CloudStyleStore {
                 Ok(CloudStylesFetch::Updated(snapshot))
             }
         }
-    }
-
-    /// Fetches a single Cloud style (`GET /v1/styles/:style_id`) with optional `If-None-Match`.
-    pub fn get(
-        &self,
-        style_id: &str,
-        if_none_match: Option<&str>,
-    ) -> Result<CloudStyleFetch, AccountError> {
-        validate_style_id(style_id)?;
-        let path = format!("/v1/styles/{style_id}");
-        match self.client.get_with_etag(&path, if_none_match)? {
-            ConditionalGet::NotModified => Ok(CloudStyleFetch::NotModified),
-            ConditionalGet::Ok(resource) => {
-                let wire: CloudStyleWire = serde_json::from_slice(&resource.body).map_err(|e| {
-                    AccountError::InvalidResponse(format!("invalid /v1/styles/:id JSON: {e}"))
-                })?;
-                Ok(CloudStyleFetch::Ok(Box::new(wire.into_cloud_style(
-                    Some(style_id),
-                    resource.etag.as_deref(),
-                ))))
-            }
-        }
-    }
-
-    /// Creates a new Cloud style under a freshly generated UUIDv4 (`PUT /v1/styles/:id` with `If-None-Match: *`).
-    pub fn create(
-        &self,
-        style: StyleValues,
-        additional_fonts: &[String],
-    ) -> Result<CloudStyle, AccountError> {
-        let id = generate_style_id()?;
-        self.create_with_id(&id, style, additional_fonts)
     }
 
     /// Creates a new Cloud style using a caller-provided UUIDv4 (`PUT /v1/styles/:id` with `If-None-Match: *`).
@@ -979,7 +903,7 @@ mod tests {
 
         let step = Arc::new(Mutex::new(0usize));
         let step_ref = Arc::clone(&step);
-        let server = MockServer::spawn(8, move |req| {
+        let server = MockServer::spawn(7, move |req| {
             let mut n = step_ref.lock().unwrap();
             *n += 1;
             assert_eq!(
@@ -1040,19 +964,7 @@ mod tests {
                     );
                     (304, vec![], Vec::new())
                 }
-                (4, "GET", p) if p == format!("/v1/styles/{style_id}") => (
-                    200,
-                    vec![("ETag", "\"etag-create-1\"".to_owned())],
-                    serde_json::to_vec(&json!({
-                        "id": style_id,
-                        "etag": "etag-create-1",
-                        "updated_at": 1766678401,
-                        "style": style_json_for_server,
-                        "fonts": ["Noto Sans JP", "Source Han Sans JP"]
-                    }))
-                    .unwrap(),
-                ),
-                (5, "PUT", p) if p == format!("/v1/styles/{style_id}") => {
+                (4, "PUT", p) if p == format!("/v1/styles/{style_id}") => {
                     assert_eq!(
                         req.headers.get("if-match").map(String::as_str),
                         Some("\"stale-etag\"")
@@ -1070,7 +982,7 @@ mod tests {
                         .unwrap(),
                     )
                 }
-                (6, "PUT", p) if p == format!("/v1/styles/{style_id}") => {
+                (5, "PUT", p) if p == format!("/v1/styles/{style_id}") => {
                     assert_eq!(
                         req.headers.get("if-match").map(String::as_str),
                         Some("\"etag-create-1\"")
@@ -1088,7 +1000,7 @@ mod tests {
                         .unwrap(),
                     )
                 }
-                (7, "PUT", p) if p == format!("/v1/styles/{cap_id}") => {
+                (6, "PUT", p) if p == format!("/v1/styles/{cap_id}") => {
                     assert_eq!(
                         req.headers.get("if-none-match").map(String::as_str),
                         Some("*")
@@ -1105,7 +1017,7 @@ mod tests {
                         .unwrap(),
                     )
                 }
-                (8, "DELETE", p) if p == format!("/v1/styles/{style_id}") => {
+                (7, "DELETE", p) if p == format!("/v1/styles/{style_id}") => {
                     assert_eq!(
                         req.headers.get("if-match").map(String::as_str),
                         Some("\"etag-update-2\"")
@@ -1159,12 +1071,6 @@ mod tests {
             CloudStylesFetch::NotModified
         );
 
-        let CloudStyleFetch::Ok(fetched) = store.get(style_id, None).unwrap() else {
-            panic!("expected Ok CloudStyle");
-        };
-        assert_eq!(fetched.id, style_id);
-        assert_eq!(fetched.etag, "etag-create-1");
-
         let mut edited = style.clone();
         edited.fontsize = b"52".to_vec();
         assert_eq!(
@@ -1182,7 +1088,7 @@ mod tests {
             .unwrap();
         assert_eq!(updated.etag, "etag-update-2");
         assert_eq!(updated.updated_at, 1766678500);
-        let cached_after_update = store.load_cache().unwrap();
+        let cached_after_update = store.load_cache_unlocked().unwrap();
         assert_eq!(cached_after_update.styles[0].style.fontsize, b"52");
         assert_eq!(cached_after_update.styles[0].etag, "etag-update-2");
 
@@ -1194,12 +1100,12 @@ mod tests {
         );
 
         store.delete(style_id, "etag-update-2").unwrap();
-        assert!(store.load_cache().unwrap().styles.is_empty());
+        assert!(store.load_cache_unlocked().unwrap().styles.is_empty());
         assert!(store.load_cache_for("acc-other").is_none());
         assert!(!store.cache_path().unwrap().exists());
 
         store.clear_cache();
-        assert!(store.load_cache().is_none());
+        assert!(store.load_cache_unlocked().is_none());
         assert!(!store.cache_path().unwrap().exists());
 
         server.finish();
@@ -1389,7 +1295,7 @@ mod tests {
             panic!("expected Updated");
         };
         assert_eq!(fetched.styles.len(), 1);
-        assert!(store.load_cache().is_none());
+        assert!(store.load_cache_unlocked().is_none());
         assert!(!store.cache_path().unwrap().exists());
 
         local_store
@@ -1416,7 +1322,7 @@ mod tests {
             limit: CLOUD_STYLE_LIMIT,
             styles: fetched.styles,
         };
-        store.save_cache(&legacy_snapshot).unwrap();
+        store.save_cache_unlocked(&legacy_snapshot).unwrap();
         assert!(store.cache_path().unwrap().exists());
         assert!(store.load_cache_for("acc-b").is_none());
         assert!(!store.cache_path().unwrap().exists());

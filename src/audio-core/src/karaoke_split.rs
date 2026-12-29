@@ -269,10 +269,6 @@ impl Hyphenation {
         out
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.patterns.is_empty()
-    }
-
     pub fn breaks(&self, word: &[u16]) -> Vec<usize> {
         const LEFT: usize = 2;
         const RIGHT: usize = 2;
@@ -828,17 +824,6 @@ fn split_word(
     }
 }
 
-pub fn karaoke_continues_grapheme(text: &[u16], at: usize) -> bool {
-    if at == 0 || at >= text.len() {
-        return false;
-    }
-    let mut start = 0;
-    while start < at {
-        start = grapheme_end(text, start);
-    }
-    start != at
-}
-
 pub fn karaoke_weight(text: &[u16], classes: &KaraokeCharClass) -> i32 {
     let mut weight = 0;
     each_unit(text, classes, |unit| {
@@ -917,38 +902,16 @@ mod tests {
 
     use super::*;
 
-    #[derive(Clone, Copy)]
-    struct Rules {
-        every_n: bool,
-        double_apart: bool,
-        hyphenate: bool,
-        thai: bool,
-    }
-
-    impl Default for Rules {
-        fn default() -> Self {
-            Self {
-                every_n: false,
-                double_apart: false,
-                hyphenate: true,
-                thai: false,
-            }
+    fn english_rules() -> KaraokeSplitRules<'static> {
+        KaraokeSplitRules {
+            hyphenation: Some(Hyphenation::english()),
+            ..KaraokeSplitRules::default()
         }
     }
 
-    fn syllables(text: &str, rules: Rules) -> String {
+    fn syllables(text: &str, rules: KaraokeSplitRules<'_>) -> String {
         let t = to_u16(text);
-        let split = KaraokeSplitRules {
-            every_n: rules.every_n,
-            double_consonant_apart: rules.double_apart,
-            hyphenation: if rules.hyphenate {
-                Some(Hyphenation::english())
-            } else {
-                None
-            },
-            thai_clusters: rules.thai,
-        };
-        let starts = karaoke_auto_split(&t, &split, &KaraokeCharClass::ascii());
+        let starts = karaoke_auto_split(&t, &rules, &KaraokeCharClass::ascii());
         let mut out = String::new();
         for i in 0..starts.len() {
             let end = starts.get(i + 1).copied().unwrap_or(t.len());
@@ -978,7 +941,7 @@ mod tests {
 
     #[test]
     fn romaji_splits_by_mora() {
-        let d = Rules::default();
+        let d = english_rules();
         assert_eq!(syllables("karaoke", d), "ka|ra|o|ke");
         assert_eq!(syllables("kyou wa", d), "kyo|u |wa");
         assert_eq!(syllables("shinjitsu", d), "shi|n|ji|tsu");
@@ -991,8 +954,8 @@ mod tests {
 
     #[test]
     fn the_n_option() {
-        let d = Rules::default();
-        let en = Rules { every_n: true, ..d };
+        let d = english_rules();
+        let en = KaraokeSplitRules { every_n: true, ..d };
         assert_eq!(syllables("konnichiwa", d), "ko|n|ni|chi|wa");
         assert_eq!(syllables("konnichiwa", en), "kon|ni|chi|wa");
         assert_eq!(syllables("shinjitsu", en), "shin|ji|tsu");
@@ -1004,9 +967,9 @@ mod tests {
 
     #[test]
     fn the_double_consonant_option() {
-        let d = Rules::default();
-        let da = Rules {
-            double_apart: true,
+        let d = english_rules();
+        let da = KaraokeSplitRules {
+            double_consonant_apart: true,
             ..d
         };
         assert_eq!(syllables("somatta", d), "so|mat|ta");
@@ -1021,7 +984,7 @@ mod tests {
 
     #[test]
     fn kana_splits_by_mora() {
-        let d = Rules::default();
+        let d = english_rules();
         assert_eq!(syllables("からおけ", d), "か|ら|お|け");
         assert_eq!(syllables("きょう", d), "きょ|う");
         assert_eq!(syllables("かヶう", d), "かヶ|う");
@@ -1034,7 +997,7 @@ mod tests {
 
     #[test]
     fn kanji_and_hangul_one_character_each() {
-        let d = Rules::default();
+        let d = english_rules();
         assert_eq!(syllables("\u{31350}\u{31351}", d), "\u{31350}|\u{31351}");
         assert_eq!(syllables("東京", d), "東|京");
         assert_eq!(syllables("사랑해", d), "사|랑|해");
@@ -1049,8 +1012,7 @@ mod tests {
 
     #[test]
     fn english_by_hyphenation() {
-        let d = Rules::default();
-        assert!(!Hyphenation::english().is_empty());
+        let d = english_rules();
         assert_eq!(
             Hyphenation::english().breaks(&to_u16("hyphenation")),
             vec![2, 6]
@@ -1073,8 +1035,8 @@ mod tests {
         assert_eq!(
             syllables(
                 "beautiful",
-                Rules {
-                    hyphenate: false,
+                KaraokeSplitRules {
+                    hyphenation: None,
                     ..d
                 }
             ),
@@ -1084,7 +1046,7 @@ mod tests {
 
     #[test]
     fn mixed_lines() {
-        let d = Rules::default();
+        let d = english_rules();
         assert_eq!(
             syllables("kimi wo love shiteru", d),
             "ki|mi |wo |love |shi|te|ru"
@@ -1116,7 +1078,7 @@ mod tests {
 
     #[test]
     fn spaces_punctuation_and_blocks() {
-        let d = Rules::default();
+        let d = english_rules();
         assert_eq!(syllables("sakura, sakura", d), "sa|ku|ra, |sa|ku|ra");
         assert_eq!(syllables("kimi \"ai\"", d), "ki|mi |\"a|i\"");
         assert_eq!(syllables("ka\\Nra", d), "ka\\N|ra");

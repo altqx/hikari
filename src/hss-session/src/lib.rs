@@ -13,7 +13,6 @@ mod effects;
 mod file_data;
 mod file_problems;
 mod follow;
-mod fs_includes;
 mod generated;
 mod includes;
 mod info;
@@ -70,11 +69,11 @@ pub use file_data::{
 };
 pub use file_problems::{FilePlace, FileProblem, FileProblemCause, FileProblems, NearestLine};
 pub use follow::{copied_effects, give_copy, paste_effects};
-pub use fs_includes::FsIncludeResolver;
 pub use generated::{
     BlockFailure, BlockLines, GeneratedView, MadeLines, SourceState, compiled_line_counts,
     with_generated_lines,
 };
+pub use hikari_hss::FsIncludeResolver;
 pub use hikari_subtitle::{LineDetails, LockReason};
 pub use includes::ChangedIncludes;
 pub use karaoke::{KaraokeEditError, edit_karaoke, karaoke_to_blocks};
@@ -86,11 +85,8 @@ pub use notes::{
     edit_file_note, remove_file_note, turn_into_note,
 };
 pub use project::{KaraokePart, shown_style_name};
-pub use rows::{
-    GeneratedLines, GeneratedRun, Generator, GridRowKind, HssRowKind, RowFacts, RowRef, RunPlace,
-    infer_ass_rows,
-};
-pub use save_as::{HSS_EXTENSION, SaveAsOffer, SaveAsRefusal, hss_save_as_path, save_as_offer};
+pub use rows::{GeneratedLines, Generator, HssRowKind, RowFacts, RunPlace};
+pub use save_as::{HSS_EXTENSION, hss_save_as_path};
 pub use shown_script::ShownScript;
 pub use slow::{QuickerChange, QuickerWay, SlowSource, SourcesAlone, replace_block};
 pub use split_groups::{SplitGroup, is_split_group, move_together, split_groups};

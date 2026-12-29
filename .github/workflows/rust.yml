@@ -240,8 +240,6 @@ jobs:
         with:
           path: out/sdk/vcpkg
           key: vcpkg-tool-v2-Linux-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
-          restore-keys: |
-            vcpkg-tool-Linux-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
 
       - name: Restore vcpkg binary cache (Ubuntu 26.04)
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -383,8 +381,6 @@ jobs:
         with:
           path: out/sdk/vcpkg
           key: vcpkg-tool-v2-Linux-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
-          restore-keys: |
-            vcpkg-tool-Linux-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
 
       - name: Restore vcpkg binary cache (Ubuntu 26.04)
         id: vcpkg-archives
@@ -558,8 +554,6 @@ jobs:
         with:
           path: out/sdk/vcpkg
           key: vcpkg-tool-v2-Linux-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
-          restore-keys: |
-            vcpkg-tool-Linux-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
 
       - name: Restore vcpkg binary cache (Ubuntu 26.04)
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -679,8 +673,6 @@ jobs:
         with:
           path: out/sdk/vcpkg
           key: vcpkg-tool-v2-Linux-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
-          restore-keys: |
-            vcpkg-tool-Linux-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
 
       - name: Normalize ownership of restored vcpkg tool cache
         run: |
@@ -880,8 +872,6 @@ jobs:
         with:
           path: out/sdk/vcpkg
           key: vcpkg-tool-v2-Windows-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
-          restore-keys: |
-            vcpkg-tool-Windows-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
 
       - name: Restore vcpkg binary cache (Windows 2025)
         id: vcpkg-archives
@@ -1057,8 +1047,6 @@ jobs:
         with:
           path: out/sdk/vcpkg
           key: vcpkg-tool-v2-Windows-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
-          restore-keys: |
-            vcpkg-tool-Windows-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
 
       - name: Restore vcpkg binary cache (Windows 2025)
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4

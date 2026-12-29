@@ -1,8 +1,8 @@
 use gpui::{App, Div, SharedString, div, prelude::*, px};
-use hikari_shell::LocaleDirectionExt as _;
+use hikari_shell::{GuideSurface, LocaleDirectionExt as _, open_guide};
 use hikari_visual_tools::{Family, family_info};
 
-use crate::dialogs::VisualToolGuideState;
+use crate::dialogs::{VisualToolGuideState, family_guide_id};
 use crate::rail::bound_keys;
 use crate::views::translate;
 use crate::widgets::Palette;
@@ -62,7 +62,6 @@ fn guide_keys(family: Family, tool_key: &str, cx: &App) -> Vec<(String, String)>
     out
 }
 
-/// Body of the qt-final `VisualToolGuide` popover: what the tool writes, how to use it, and its keys.
 pub(crate) fn render_guide(family: Family, cx: &App) -> Div {
     let p = Palette::of(cx);
     let state = VisualToolGuideState::for_family(family, cx);
@@ -145,7 +144,7 @@ pub(crate) fn render_guide(family: Family, cx: &App) -> Div {
             .cursor_pointer()
             .child(translate(cx, "visual-tools-more-in-the-guide"))
             .on_click(move |_, _, cx| {
-                VisualToolGuideState::for_family(family, cx).open_online_guide(cx);
+                open_guide(GuideSurface::Panel, family_guide_id(family), cx);
             }),
     )
 }

@@ -4,12 +4,10 @@ import { appendFileSync } from "node:fs";
 
 interface Script {
     reply?: string;
-    /** The reply's line reaches stdout in two writes, cut inside its first multibyte character. */
     splitReply?: boolean;
     calls?: { tool: string; arguments: unknown; waitForInterrupt?: boolean }[];
     /** A built-in file change, which Codex asks the client to approve first. */
     fileChange?: string;
-    /** The turn fails with this error after printing `stderr`. */
     fail?: { message: string; codexErrorInfo?: unknown; stderr?: string };
     /** Codex answers `turn/start` with this error. */
     refuse?: string;

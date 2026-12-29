@@ -16,14 +16,13 @@ use crate::settings::{Defaults, SetError};
 use crate::storage::{MemoryStorage, SettingsStorage};
 use crate::value::{SettingType, SettingValue};
 use hikari_hotkeys::{
-    Hotkey, HotkeyKey, HotkeyMap, HotkeyWindow, accel_of_qt_keys, hotkey_id_of, hotkey_lines,
+    Hotkey, HotkeyKey, HotkeyMap, HotkeyWindow, accel_of_portable, hotkey_id_of, hotkey_lines,
     hotkey_name, hotkey_symbol, load_default_hotkeys, qt_keys_of_accel, read_hotkey_lines,
 };
 use serde_json::{Map as JsonMap, Value as JsonValue};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 /// Supported format version for `settings.toml`, `hotkeys.toml`, and `state.json`.
 pub const FORMAT_VERSION: i64 = 1;
@@ -594,7 +593,7 @@ fn first_shortcut(node: &toml::Value) -> Option<&str> {
 
 fn hotkey_text(accel: &str) -> String {
     let keys = qt_keys_of_accel(accel);
-    if !keys.is_empty() && accel_of_qt_keys(&keys) == accel {
+    if !keys.is_empty() && accel_of_portable(&keys) == accel {
         keys
     } else {
         accel.to_owned()
@@ -602,7 +601,7 @@ fn hotkey_text(accel: &str) -> String {
 }
 
 fn accel_of_hotkey_text(text: &str) -> String {
-    let accel = accel_of_qt_keys(text);
+    let accel = accel_of_portable(text);
     if !accel.is_empty() && qt_keys_of_accel(&accel) == text {
         accel
     } else {
@@ -909,7 +908,6 @@ pub struct FileStorage {
     ini_unreadable: bool,
     pending_ini: Option<PathBuf>,
     converted: bool,
-    imported_ini_count: usize,
     file_problem: Option<String>,
     problems: Vec<FileProblem>,
     ignored: Vec<String>,
@@ -954,7 +952,6 @@ impl FileStorage {
             ini_unreadable: false,
             pending_ini: None,
             converted: false,
-            imported_ini_count: 0,
             file_problem: None,
             problems: Vec::new(),
             ignored: Vec::new(),
@@ -983,10 +980,6 @@ impl FileStorage {
 
     pub fn converted(&self) -> bool {
         self.converted
-    }
-
-    pub(crate) fn imported_ini_count(&self) -> usize {
-        self.imported_ini_count
     }
 
     pub fn file_problem(&self) -> Option<&str> {
@@ -1163,8 +1156,7 @@ impl FileStorage {
         if !settings_path.exists() && fs::symlink_metadata(&ini_path).is_ok() {
             match read_owned_file(&ini_path) {
                 Some(ini_text) => {
-                    self.imported_ini_count =
-                        apply_ini_into_storage(&ini_text, self.defaults, self);
+                    apply_ini_into_storage(&ini_text, self.defaults, self);
                     self.pending_ini = Some(ini_path);
                     self.mark_all_dirty();
                     let _ = self.flush();
@@ -1316,10 +1308,6 @@ impl FileStorage {
 
     /// Flushes every dirty file atomically to disk, merging concurrent on-disk edits.
     pub fn flush(&mut self) -> bool {
-        self.flush_with_permissions(None)
-    }
-
-    pub(crate) fn flush_with_permissions(&mut self, permissions_of: Option<&Path>) -> bool {
         if self.ini_unreadable || self.is_read_only {
             return false;
         }
@@ -1336,7 +1324,6 @@ impl FileStorage {
                 }
                 self.writable[file.index()] = true;
             }
-            let perm_src = permissions_of.or(Some(ini_path.as_path()));
             let mut created = Vec::new();
             for file in [
                 SettingsFile::Hotkeys,
@@ -1345,7 +1332,7 @@ impl FileStorage {
             ] {
                 let path = self.path(file);
                 let existed = path.exists();
-                if !self.write_file(file, perm_src) {
+                if !self.write_file(file, Some(&ini_path)) {
                     for p in created {
                         let _ = fs::remove_file(p);
                     }
@@ -1386,13 +1373,13 @@ impl FileStorage {
                         self.writable[file.index()] = true;
                     }
                 }
-                all_ok = self.write_file(file, permissions_of) && all_ok;
+                all_ok = self.write_file(file, None) && all_ok;
             }
         }
         all_ok
     }
 
-    pub(crate) fn mark_all_dirty(&mut self) {
+    fn mark_all_dirty(&mut self) {
         self.dirty = [true; 3];
     }
 
@@ -1710,7 +1697,7 @@ impl SettingsStorage for FileStorage {
 }
 
 /// Parses a `project.toml` file into a [`MemoryStorage`] suitable for [`Hub::open_window`] or
-/// [`LayeredStorage::set_project`](crate::LayeredStorage::set_project).
+/// [`Hub::set_project`].
 pub fn load_project_toml(text: &str) -> Result<MemoryStorage, ParseFailure> {
     let table = parse_toml_document(text, FORMAT_VERSION)?;
     let mut mem = MemoryStorage::default();
@@ -1794,10 +1781,6 @@ impl FileStore {
         &self.hub
     }
 
-    pub fn hub_mut(&mut self) -> &mut Hub {
-        &mut self.hub
-    }
-
     pub fn bind(
         &mut self,
         setting: &'static SettingDefinition,
@@ -1852,7 +1835,9 @@ impl FileStore {
         self.hub.set(id, value.clone())?;
         if let Some(setting) = find_setting(id) {
             let converted = convert(&value, setting.setting_type);
-            if converted == self.hub.defaults().value(setting) {
+            if converted == self.hub.defaults().value(setting)
+                && file_of(setting) != SettingsFile::Hotkeys
+            {
                 self.files.remove(setting);
             } else {
                 self.files.write(setting, converted);
@@ -1899,140 +1884,5 @@ impl FileStore {
 
     pub fn ignored(&self) -> &[String] {
         self.files.ignored()
-    }
-}
-
-fn canonical_folder_key(folder: &Path) -> PathBuf {
-    fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf())
-}
-
-fn shared_registry() -> &'static Mutex<HashMap<PathBuf, Weak<Mutex<FileStorage>>>> {
-    static REGISTRY: OnceLock<Mutex<HashMap<PathBuf, Weak<Mutex<FileStorage>>>>> = OnceLock::new();
-    REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-/// Process-wide shared handle to a folder's [`FileStorage`], keyed by canonical folder path.
-#[derive(Clone)]
-pub struct SharedFileStorage {
-    inner: Arc<Mutex<FileStorage>>,
-}
-
-impl SharedFileStorage {
-    pub fn open(folder: impl AsRef<Path>) -> Self {
-        Self::open_with_defaults(folder, Defaults::default())
-    }
-
-    pub fn open_with_defaults(folder: impl AsRef<Path>, defaults: Defaults) -> Self {
-        let folder = folder.as_ref();
-        let key = canonical_folder_key(folder);
-        {
-            let mut reg = shared_registry().lock().unwrap_or_else(|e| e.into_inner());
-            reg.retain(|_, weak| weak.strong_count() > 0);
-            if let Some(existing) = reg.get(&key).and_then(Weak::upgrade) {
-                return Self { inner: existing };
-            }
-        }
-        let opened = Arc::new(Mutex::new(FileStorage::open_with_defaults(
-            folder, defaults,
-        )));
-        let mut reg = shared_registry().lock().unwrap_or_else(|e| e.into_inner());
-        reg.retain(|_, weak| weak.strong_count() > 0);
-        if let Some(existing) = reg.get(&key).and_then(Weak::upgrade) {
-            return Self { inner: existing };
-        }
-        reg.insert(key, Arc::downgrade(&opened));
-        Self { inner: opened }
-    }
-
-    pub fn read_value(&self, id: &str) -> SettingValue {
-        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(def) = find_setting(id) else {
-            return SettingValue::Text(String::new());
-        };
-        guard.read(def).unwrap_or_else(|| guard.defaults.value(def))
-    }
-
-    pub fn integer(&self, id: &str) -> i64 {
-        match self.read_value(id) {
-            SettingValue::Int(n) => n,
-            other => match convert(&other, SettingType::Int) {
-                SettingValue::Int(n) => n,
-                _ => 0,
-            },
-        }
-    }
-
-    pub fn set(&self, id: &str, value: impl Into<SettingValue>) -> Result<(), SetError> {
-        let Some(def) = find_setting(id) else {
-            return Err(SetError::NotFound);
-        };
-        if def.disposition == SettingDisposition::Excluded {
-            return Err(SetError::Excluded);
-        }
-        let converted = convert(&value.into(), def.setting_type);
-        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if converted == guard.defaults.value(def) {
-            guard.remove(def);
-        } else {
-            guard.write(def, converted);
-        }
-        Ok(())
-    }
-
-    pub fn flush(&self) -> bool {
-        self.inner.lock().unwrap_or_else(|e| e.into_inner()).flush()
-    }
-
-    pub fn reload_settings(&self) -> Reloaded {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .reload_settings()
-    }
-
-    pub fn converted(&self) -> bool {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .converted()
-    }
-
-    pub fn file_problem(&self) -> Option<String> {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .file_problem()
-            .map(str::to_owned)
-    }
-
-    pub fn problems(&self) -> Vec<FileProblem> {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .problems()
-            .to_vec()
-    }
-}
-
-impl SettingsStorage for SharedFileStorage {
-    fn read(&self, setting: &SettingDefinition) -> Option<SettingValue> {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .read(setting)
-    }
-
-    fn write(&mut self, setting: &SettingDefinition, value: SettingValue) {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .write(setting, value);
-    }
-
-    fn remove(&mut self, setting: &SettingDefinition) {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(setting);
     }
 }

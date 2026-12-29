@@ -89,7 +89,7 @@ fn texts_as_the_app_gives_them(files: &[Vec<BenchLine>]) -> Vec<String> {
     out
 }
 
-fn run_mode(name: &str, keyed: bool) {
+fn run_workload(name: &str) {
     let files = open_files();
     let settings = Rc::new(RefCell::new(Settings::new(MemoryStorage::default())));
     let telemetry = NullTelemetry;
@@ -106,7 +106,7 @@ fn run_mode(name: &str, keyed: bool) {
             let files = Arc::clone(&files);
             Box::new(move || texts_as_the_app_gives_them(&files))
         },
-        keyed.then(|| Box::new(|| vec![1u64, 1, 0, 2, 1, 0, 3, 1, 0]) as _),
+        Box::new(|| vec![1, 1, 0, 2, 1, 0, 3, 1, 0]),
     );
 
     for i in 0..100 {
@@ -173,12 +173,8 @@ fn main() {
             only = args.next();
         }
     }
-    for (name, keyed) in [
-        ("app.crash_reports.notice_3x10k_lines_keyed", true),
-        ("app.crash_reports.notice_3x10k_lines_unkeyed", false),
-    ] {
-        if wants_workload(only.as_deref(), name) {
-            run_mode(name, keyed);
-        }
+    let name = "app.crash_reports.notice_3x10k_lines_keyed";
+    if wants_workload(only.as_deref(), name) {
+        run_workload(name);
     }
 }

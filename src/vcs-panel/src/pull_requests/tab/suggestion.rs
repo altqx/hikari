@@ -18,7 +18,6 @@ use crate::source_control::{tr, tr_name};
 
 const SUBTITLES: [&str; 3] = [".ass", ".ssa", ".hss"];
 
-/// A suggestion, and what it was made for.
 #[derive(Clone)]
 struct Suggested {
     path: String,

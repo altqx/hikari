@@ -8,8 +8,6 @@ fonts-manage = 관리
 
 fonts-manages-font-catalogues = 글꼴 목록을 관리합니다
 
-fonts-filter = 필터
-
 fonts-filters-fonts-to-those-containing = 입력한 글자가 포함된 글꼴만 표시합니다
 
 fonts-add-fonts-from-subtitles-970d76e0 = 자막에서 글꼴 추가
@@ -28,15 +26,11 @@ fonts-enter-a-name-for-the = 목록 이름을 입력하십시오.
 
 fonts-already-exists = “{ $arg1 }”(이)가 이미 있습니다.
 
-fonts-rename-font-catalogue = 글꼴 목록 이름 바꾸기
-
 fonts-a-catalogue-named-already-exists = 이름이 “{ $arg1 }”인 목록이 이미 있습니다.
 
 fonts-merge-adds-the-fonts-of = 병합하면 “{ $arg1 }”의 글꼴을 기존 목록에 추가합니다. 교체하면 기존 “{ $arg2 }”(을)를 먼저 삭제합니다.
 
 fonts-replace = 교체
-
-fonts-delete-font-catalogue = 글꼴 목록 삭제
 
 fonts-delete-the-catalogue = “{ $arg1 }” 목록을 삭제하시겠습니까?
 
@@ -112,10 +106,6 @@ fonts-load-from-a-file = 파일에서 불러오기
 
 fonts-this-project = 이 프로젝트
 
-fonts-copy-to-yours = 내 항목으로 복사
-
-fonts-move-to-yours = 내 항목으로 이동
-
 fonts-hidden-by-the-project-s-bf5db5f2 = { $arg1 }, 프로젝트 사본으로 가려짐
 
 fonts-hidden-by-the-project-s-122192d4 = 프로젝트 사본으로 재정의되었습니다. 여기서 사용하려면 프로젝트로 복사하십시오.
@@ -153,10 +143,6 @@ fonts-ok = 확인
 fonts-cancel = 취소
 
 fonts-merge = 병합
-
-fonts-copy-to-project = 프로젝트로 복사
-
-fonts-move-to-project = 프로젝트로 이동
 
 fonts-choose-font-catalogue-file = 글꼴 목록 파일 선택
 
@@ -398,8 +384,6 @@ fonts-selected-text = 선택한 텍스트
 
 fonts-line-text = 줄 텍스트
 
-fonts-style-editor-sample = 스타일 편집기 견본
-
 fonts-no-catalogues-yet = 아직 목록 없음
 
 fonts-new-catalogue-90b076cb = 새 목록…
@@ -423,8 +407,6 @@ fonts-no-font-answers-this-name = 일치하는 글꼴을 찾지 못했습니다.
 fonts-all-fonts = 모든 글꼴
 
 fonts-without-catalogue = 목록에 없는 글꼴
-
-fonts-autosave = 자동 저장
 
 fonts-cannot-load-external-font-folder = 외부 글꼴 폴더를 불러오지 못했습니다
 
@@ -462,8 +444,6 @@ fonts-characters-were-drawn-by-the = “{ $arg1 }” 문자가 대체 글꼴 “
 
 fonts-cannot-get-the-contents-of = “{ $arg1 }” 글꼴을 읽지 못했습니다.
 
-fonts-cannot-open-file = “{ $arg1 }”(을)를 열지 못했습니다.
-
 fonts-cannot-find-font-in-fonts = Fonts 폴더에서 “{ $arg1 }” 글꼴을 찾지 못했습니다.
 
 fonts-cannot-copy-font = “{ $arg1 }” 글꼴을 복사하지 못했습니다.
@@ -492,10 +472,6 @@ fonts-no-subtitles-loaded-load-subtitles = 불러온 자막이 없습니다. 자
 fonts-fonts-67d15136 = Fonts
 
 fonts-the-save-path-is-not = 잘못된 저장 경로입니다.
-
-fonts-the-zip-file-already-exists = Zip 파일이 이미 있습니다. 교체하시겠습니까?
-
-fonts-confirmation = 확인
 
 fonts-found-font-56a2f6c0 = 찾은 글꼴 “{ $arg1 }”
 
@@ -580,18 +556,6 @@ fonts-cannot-retrieve-the-font-file = 글꼴 파일 이름과 크기를 읽지 �
 
 fonts-retrieved-sizes-and-names-of = { $arg2 } ms 만에 글꼴 { $arg1 }개를 스캔했습니다.
 
-fonts-ready-to-attach-to-0c8b5b40 = { $arg1 }(을)를 “{ $arg2 }”에 첨부할 준비가 되었습니다.
-
-fonts-ready-to-add-to-the = { $arg1 }(을)를 압축 파일 “{ $arg2 }”에 추가할 준비가 되었습니다.
-
-fonts-ready-to-link-into-fc55a28b = { $arg1 }(을)를 “{ $arg2 }”에 링크할 준비가 되었습니다.
-
-fonts-ready-to-copy-to-590a50b5 = { $arg1 }(을)를 “{ $arg2 }”에 복사할 준비가 되었습니다.
-
-fonts-this-collection-is-incomplete-it-82a528b0 = 이 수집은 불완전합니다. 그래도 첨부하려면 확인하십시오.
-
-fonts-this-collection-is-incomplete-it-4b1c8a9f = 이 수집은 불완전합니다. 그래도 쓰려면 확인하십시오(출력이 불완전함으로 표시됩니다).
-
 fonts-is-already-attached-and-was = 기존 첨부 파일 “{ $arg1 }”(을)를 유지했습니다.
 
 fonts-already-exists-in-the-folder = 기존 파일 “{ $arg1 }”(을)를 유지했습니다.
@@ -607,10 +571,6 @@ fonts-this-video-is-not-an = 이 영상은 MKV 파일이 아닙니다.
 fonts-cannot-open-mkv-file = MKV 파일을 열지 못했습니다
 
 fonts-loaded-mkv-file-does-not = 불러온 MKV 파일에 첨부된 글꼴이 없습니다.
-
-fonts-font-named = 글꼴 이름: “{ $arg1 }”.
-
-fonts-no-folder = (폴더 없음)
 
 fonts-saved-a-font-named = “{ $arg1 }” 글꼴을 저장했습니다.
 

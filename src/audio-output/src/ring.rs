@@ -26,12 +26,6 @@ impl AudioRing {
         self.mask + 1
     }
 
-    pub fn readable(&self) -> usize {
-        let w = self.write.load(Ordering::Acquire);
-        let r = self.read.load(Ordering::Relaxed);
-        w.wrapping_sub(r)
-    }
-
     pub fn writable(&self) -> usize {
         let r = self.read.load(Ordering::Acquire);
         let w = self.write.load(Ordering::Relaxed);
@@ -104,7 +98,6 @@ mod tests {
         let data = ramp(200, 1.0);
         assert_eq!(ring.push(&data), 128);
         assert_eq!(ring.push(&data), 0);
-        assert_eq!(ring.readable(), 128);
         assert_eq!(ring.writable(), 0);
     }
 

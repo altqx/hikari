@@ -5,10 +5,9 @@ use std::rc::Rc;
 use crate::accel::same_chord;
 use crate::ids::{
     FIRST_SCRIPT_HOTKEY_ID, HotkeyKey, HotkeyWindow, VIDEO_5_SECONDS_BACKWARD_ID,
-    VIDEO_PLAY_PAUSE_ID, hotkey_name, hotkey_names, hotkey_order, hotkey_window_name,
-    hotkey_window_of, is_plugin_command,
+    VIDEO_PLAY_PAUSE_ID, hotkey_name, hotkey_names, hotkey_window_of, is_plugin_command,
 };
-use crate::map::{Hotkey, HotkeyMap, default_hotkey, default_hotkeys};
+use crate::map::{Hotkey, HotkeyMap, default_hotkey};
 
 /// Natural numeric-aware case-insensitive comparison (`"Macro 2"` before `"Macro 10"`).
 pub fn natural_cmp(a: &str, b: &str) -> Ordering {
@@ -167,7 +166,7 @@ fn add_conflict_name(scan: &mut ConflictScan, key: HotkeyKey, hotkey: &Hotkey) {
     }
     let cmd = report_name(key, hotkey);
     scan.names
-        .push_str(&format!("{} {}", hotkey_window_name(key.window), cmd));
+        .push_str(&format!("{} {}", key.window.display_name(), cmd));
     scan.commands.push(cmd);
     scan.holders.push(key);
 }
@@ -254,10 +253,6 @@ impl HotkeyList {
         &self.copy
     }
 
-    pub fn into_copy_map(self) -> HotkeyMap {
-        self.copy
-    }
-
     pub fn clear(&mut self) {
         self.history.clear();
         self.iter = 0;
@@ -301,7 +296,7 @@ impl HotkeyList {
                     place(id);
                 }
             }
-            for &id in hotkey_order(window) {
+            for &id in window.order() {
                 place(id);
             }
             for &id in named.keys() {
@@ -314,7 +309,7 @@ impl HotkeyList {
                 let key = HotkeyKey { id, window };
                 let accel = unlisted.remove(&key).map(|h| h.accel).unwrap_or_default();
                 let name = named[&id].to_owned();
-                let text = format!("{} {}", hotkey_window_name(window), name);
+                let text = format!("{} {}", window.display_name(), name);
                 self.append_row(text, name, accel, key);
             }
 
@@ -347,79 +342,13 @@ impl HotkeyList {
                 }
             });
             for (key, name, accel) in rest {
-                let text = format!("{} {}", hotkey_window_name(window), name);
+                let text = format!("{} {}", window.display_name(), name);
                 self.append_row(text, name, accel, key);
             }
         }
 
         self.history.push(self.rows.clone());
         self.sel = self.find_shown(0);
-    }
-
-    pub fn add_rows(&mut self, more: &HotkeyMap) {
-        let selected = self.sel.and_then(|idx| self.filtered.get(idx)).cloned();
-        for (&key, hotkey) in more {
-            let mut row = HotkeyListRow {
-                text: format!("{} {}", hotkey_window_name(key.window), hotkey.name),
-                text_modified: false,
-                name: hotkey.name.clone(),
-                accel: hotkey.accel.clone(),
-                key_modified: false,
-                key,
-                visible: 1,
-            };
-            let vis = self.shown_now(&row);
-            row.visible = u8::from(vis);
-            if !vis {
-                self.is_filtered = true;
-            }
-            let rc = Rc::new(row);
-            self.rows.push(Rc::clone(&rc));
-            for step in &mut self.history {
-                step.push(Rc::clone(&rc));
-            }
-        }
-        self.rebuild_filtered();
-        if let Some(sel_row) = selected
-            && let Some(pos) = self.filtered.iter().position(|r| Rc::ptr_eq(r, &sel_row))
-        {
-            self.sel = Some(pos);
-        }
-    }
-
-    pub fn remove_unchanged_rows(&mut self, gone: impl Fn(&HotkeyListRow) -> bool) {
-        let selected = self.sel.and_then(|idx| self.filtered.get(idx)).cloned();
-        let dropped: Vec<Rc<HotkeyListRow>> = self
-            .rows
-            .iter()
-            .filter(|row| {
-                gone(row)
-                    && self
-                        .history
-                        .iter()
-                        .all(|step| step.iter().any(|s| Rc::ptr_eq(s, row)))
-            })
-            .cloned()
-            .collect();
-        if dropped.is_empty() {
-            return;
-        }
-        for row in &dropped {
-            self.rows.retain(|r| !Rc::ptr_eq(r, row));
-            for step in &mut self.history {
-                step.retain(|r| !Rc::ptr_eq(r, row));
-            }
-        }
-        self.rebuild_filtered();
-        if let Some(sel_row) = selected
-            && let Some(pos) = self.filtered.iter().position(|r| Rc::ptr_eq(r, &sel_row))
-        {
-            self.sel = Some(pos);
-        } else if let Some(sel) = self.sel
-            && sel >= self.filtered.len()
-        {
-            self.sel = self.filtered.len().checked_sub(1);
-        }
     }
 
     pub fn row_count(&self) -> usize {
@@ -645,10 +574,6 @@ impl HotkeyList {
         self.rows.iter().position(|r| r.text == text)
     }
 
-    pub fn map_name(&self, index: usize) -> &str {
-        &self.rows[index].name
-    }
-
     pub fn map_offers_windows(&self, index: usize) -> bool {
         let name = &self.rows[index].name;
         !name.starts_with("Script") && !is_plugin_command(name)
@@ -755,7 +680,7 @@ impl HotkeyList {
                     }
                     let listed = format!(
                         "{} {}",
-                        hotkey_window_name(k.window),
+                        k.window.display_name(),
                         hotkey_name(k.id).unwrap_or("")
                     );
                     if let Some(other) = self.find(&listed) {
@@ -774,7 +699,7 @@ impl HotkeyList {
 
         let current = (*self.rows[index]).clone();
         if current.key.window != window {
-            let target_text = format!("{} {}", hotkey_window_name(window), current.name);
+            let target_text = format!("{} {}", window.display_name(), current.name);
             if let Some(other) = self.find(&target_text) {
                 self.update_row(other, |r| {
                     r.accel = accel.to_owned();
@@ -841,40 +766,6 @@ impl HotkeyList {
         self.modified = true;
         self.push_history();
         self.copy.insert(key, Hotkey { name, accel: def });
-        self.rerun_search();
-    }
-
-    pub fn reset_all(&mut self, live: &HotkeyMap) {
-        self.ensure_copy(live);
-        let mut changed = false;
-        for i in 0..self.rows.len() {
-            let key = self.rows[i].key;
-            let def = default_hotkey(key);
-            if self.rows[i].accel == def {
-                continue;
-            }
-            let visible = self.rows[i].visible;
-            let name = self.rows[i].name.clone();
-            self.update_row(i, |r| {
-                r.visible = visible;
-                r.accel = def.to_owned();
-                r.key_modified = true;
-                r.text_modified = true;
-            });
-            self.copy.insert(
-                key,
-                Hotkey {
-                    name,
-                    accel: def.to_owned(),
-                },
-            );
-            changed = true;
-        }
-        if !changed {
-            return;
-        }
-        self.modified = true;
-        self.push_history();
         self.rerun_search();
     }
 
@@ -1114,11 +1005,4 @@ pub fn map_hotkey_now(
     );
     out.changed = true;
     out
-}
-
-/// Helper returning whether a binding differs from [`default_hotkeys`].
-pub fn is_non_default_binding(key: HotkeyKey, accel: &str) -> bool {
-    let defaults = default_hotkeys();
-    let expected = defaults.get(&key).map_or("", |h| h.accel.as_str());
-    accel != expected
 }

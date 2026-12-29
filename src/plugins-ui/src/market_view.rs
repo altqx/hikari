@@ -144,7 +144,6 @@ pub(crate) fn text_padding(el: Div, start: f32, end: f32, dir: LayoutDirection) 
     el.pl(px(left)).pr(px(right))
 }
 
-/// The Marketplace view of the Plugins panel.
 pub(crate) struct MarketView {
     market: Entity<Marketplace>,
     search: Entity<InputState>,

@@ -124,8 +124,6 @@ settings-import-import-setting-s =
 
 settings-import-close = Закрыть
 
-settings-import-to-import-of-changes-unchanged = К импорту: { $arg1 } из { $arg2 } изм., без изменений: { $arg3 }, не определено: { $arg4 }, исключено: { $arg5 }, устарело: { $arg6 }
-
 settings-import-nothing-to-import-was-found = Не найдено настроек для импорта. Выберите другую папку.
 
 settings-import-holds-no-legacy-settings-no = В { $arg1 } не найдено настроек прежней версии (отсутствует папка «Config» или «Dictionary»).

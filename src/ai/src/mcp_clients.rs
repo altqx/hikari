@@ -171,25 +171,6 @@ impl McpServerEntry {
     }
 }
 
-pub fn mcp_servers_from_json(json: &Value) -> Vec<McpServerEntry> {
-    let mut out: Vec<McpServerEntry> = Vec::new();
-    let Some(arr) = json.as_array() else {
-        return out;
-    };
-    for item in arr {
-        if let Some(entry) = McpServerEntry::from_json(item)
-            && !out.iter().any(|e| e.id == entry.id)
-        {
-            out.push(entry);
-        }
-    }
-    out
-}
-
-pub fn mcp_servers_to_json(servers: &[McpServerEntry]) -> Value {
-    Value::Array(servers.iter().map(McpServerEntry::to_json).collect())
-}
-
 pub fn plugin_mcp_server_id(plugin: &str, server: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(format!("{plugin}/{server}").as_bytes());
@@ -524,7 +505,6 @@ pub struct McpServerStatus {
 /// Starts a plugin's MCP server, always in the plugin's sandbox: plugin id, server id.
 pub type PluginStartFn = Arc<dyn Fn(&str, &str) -> Result<StartedProcess, String> + Send + Sync>;
 
-/// Refuses the AI's calls to a stdio server that weren't admitted, and learns its tools.
 struct StdioGuard(Arc<Mutex<McpTraffic>>);
 
 impl AgentGuard for StdioGuard {
@@ -549,7 +529,6 @@ impl AgentGuard for StdioGuard {
     }
 }
 
-/// The name the sidecar starts a stdio server by.
 fn broker_name(server: &str) -> String {
     format!("mcp:{server}")
 }
@@ -635,7 +614,6 @@ impl<K: KeyStore + Send + 'static> McpClients<K> {
         }
     }
 
-    /// The number of this set of servers, when their secrets have to be read.
     fn replace_servers(&self, servers: Vec<McpServerEntry>) -> Option<u64> {
         let wanted = {
             let mut st = self.state.lock().expect("mcp clients mutex");
@@ -694,7 +672,6 @@ impl<K: KeyStore + Send + 'static> McpClients<K> {
         self.offer();
     }
 
-    /// Lets the sidecar start the stdio servers, then tells it which servers there are.
     fn offer(&self) {
         self.register_stdio();
         self.announce();
@@ -886,6 +863,7 @@ impl<K: KeyStore + Send + 'static> McpClients<K> {
                     (entry, traffic)
                 };
 
+                let entry = entry.filter(|_| !session.is_empty() && !tool.is_empty());
                 let (Some(entry), Some(arguments)) = (entry, arguments) else {
                     req.fail(
                         rpc::INVALID_PARAMS,
@@ -896,16 +874,6 @@ impl<K: KeyStore + Send + 'static> McpClients<K> {
                     );
                     return;
                 };
-                if session.is_empty() || tool.is_empty() {
-                    req.fail(
-                        rpc::INVALID_PARAMS,
-                        format!(
-                            "{MCP_SERVERS_ADMIT} needs a session, a known server, a tool and its arguments"
-                        ),
-                        Value::Null,
-                    );
-                    return;
-                }
                 let listed = traffic.lock().expect("traffic mutex").hints(&tool);
                 let Some(listed) = listed else {
                     req.fail(
@@ -1221,19 +1189,16 @@ mod tests {
             url: "https://mcp.example.test/rpc".to_owned(),
             ..McpServerEntry::default()
         };
-        let rows = json!([
-            valid_stdio.to_json(),
-            valid_http.to_json(),
-            { "id": "local", "name": "Duplicate", "transport": "stdio", "command": "x" },
-            { "id": "bad1", "name": "Missing cmd", "transport": "stdio" },
-            { "id": "bad2", "name": "Bad url", "transport": "http", "url": "not a url" },
-            { "id": "bad3", "name": "Unknown transport", "transport": "ws" },
-            "not-an-object"
-        ]);
-        let parsed = mcp_servers_from_json(&rows);
-        assert_eq!(parsed.len(), 2);
-        assert_eq!(parsed[0], valid_stdio);
-        assert_eq!(parsed[1], valid_http);
-        assert_eq!(mcp_servers_from_json(&mcp_servers_to_json(&parsed)), parsed);
+        for valid in [valid_stdio, valid_http] {
+            assert_eq!(McpServerEntry::from_json(&valid.to_json()), Some(valid));
+        }
+        for bad in [
+            json!({ "id": "bad1", "name": "Missing cmd", "transport": "stdio" }),
+            json!({ "id": "bad2", "name": "Bad url", "transport": "http", "url": "not a url" }),
+            json!({ "id": "bad3", "name": "Unknown transport", "transport": "ws" }),
+            json!("not-an-object"),
+        ] {
+            assert_eq!(McpServerEntry::from_json(&bad), None, "{bad}");
+        }
     }
 }

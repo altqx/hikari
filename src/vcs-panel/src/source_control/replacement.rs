@@ -60,7 +60,6 @@ pub fn commit_replacement(
     });
 }
 
-/// The way Git names `file`, which may be deleted, in the repository at `root`.
 fn path_in(root: &Path, file: &Path) -> Result<String, VcsFailure> {
     let in_root = || {
         let file = real_path(file.parent()?).join(file.file_name()?);

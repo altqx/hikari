@@ -77,8 +77,6 @@ main-window-recently-opened-videos = วิดีโอที่เพิ่ง�
 
 main-window-recently-opened-keyframes = คีย์เฟรมที่เพิ่งเปิด
 
-main-window-open-dummy-video-9e79762c = เปิดวิดีโอจำลอง
-
 main-window-set-audio-position-to-video = ตั้งตำแหน่งเสียงให้ตรงกับเวลาวิดีโอ
 
 main-window-unload-video = นำวิดีโอออก
@@ -142,8 +140,6 @@ main-window-find-previous = ค้นหาก่อนหน้า
 main-window-style-manager = &ตัวจัดการสไตล์
 
 main-window-carries-each-selected-line-s = ประมาณค่า { $arg1 } ที่กำหนดเวลาไว้ของแต่ละบรรทัดที่เลือกออกตลอดระยะเวลาด้วยความเร็วเท่าเดิม
-
-main-window-extrapolate-to-the-line = ประมาณค่า { $arg1 } นอกช่วงให้เต็มบรรทัด
 
 main-window-remove-from-the-layout = นำออกจากเค้าโครง
 
@@ -341,10 +337,6 @@ main-window-applies-after-effects-motion-data = ใช้ข้อมูลก�
 main-window-apply-motion-data = นำข้อมูลการเคลื่อนไหวไปใช้…
 
 main-window-applies-power-pin-tracking-data = ใช้ข้อมูลการติดตาม Power-Pin กับบรรทัดที่เลือก (หนึ่งบรรทัดต่อเฟรม)
-
-main-window-find-fade-1aa64c93 = หาการจาง
-
-main-window-track-colour-e0d91193 = ติดตามสี
 
 main-window-reload-video = โหลดวิดีโอใหม่
 
@@ -576,10 +568,6 @@ main-window-hikarisub-was-not-installed-because = ไม่ได้ติดต
 
 main-window-the-package-manager-could-not = ตัวจัดการแพ็กเกจติดตั้ง HikariSub { $arg1 } ไม่ได้ (ข้อผิดพลาด { $arg2 }) ไฟล์แพ็กเกจ: { $arg3 }
 
-main-window-installer = ตัวติดตั้ง
-
-main-window-portable = แบบพกพา
-
 main-window-update-downloaded = ดาวน์โหลดอัปเดตแล้ว: { $arg1 }
 
 main-window-hikarisub-is-ready-to-install = HikariSub { $arg1 } พร้อมติดตั้งแล้ว
@@ -619,8 +607,6 @@ main-window-don-t-ask-again = ไม่ต้องถามอีก
 main-window-details = รายละเอียด
 
 main-window-copy-details = คัดลอกรายละเอียด
-
-main-window-notices = การแจ้งเตือน
 
 main-window-dismiss = ปิดการแจ้งเตือน
 
@@ -781,8 +767,6 @@ main-window-hotkeys-toml = hotkeys.toml: { $arg1 }
 main-window-fix-minor-errors-was-removed = นำฟีเจอร์ “แก้ไขข้อผิดพลาดเล็กน้อย” ออกแล้ว กฎที่ตั้งไว้ยังอยู่ใน { $arg1 } โดยไม่ได้ใช้งาน
 
 main-window-times-the-active-line-to = จัดเวลาบรรทัดปัจจุบันให้ตรงกับเฟรมต่อเนื่องที่จุดที่เลือกยังคงสีเดิม
-
-main-window-align-to-video-d03083a1 = จัดให้ตรงกับวิดีโอ
 
 main-window-project = โปรเจกต์
 

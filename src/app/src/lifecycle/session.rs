@@ -22,7 +22,7 @@ use hikari_shell::{
     GeneratedLinesStore, LastDirMemory, OpenFileRequest, SaveFileRequest, SettingsHandle,
     ToastHandle, ToastLevel, UnseenSources, WorkspaceHandle, audio_filters, keyframes_filters,
     post_notice, remembered_unseen_sources, session_load_filters, session_save_filters,
-    shows_generated_lines, timecodes_filters, video_filters, window_project,
+    shell_window_handle, shows_generated_lines, timecodes_filters, video_filters, window_project,
 };
 use hikari_vcs_panel::RowMarksHandle;
 use hikari_video::sources::{is_dummy_video, parse_dummy_video};
@@ -53,7 +53,6 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
-/// One tab of qt-final's session JSON (`session_json.cpp`), in its key order.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct TabJson {
@@ -79,16 +78,12 @@ struct TabJson {
     active_line: i64,
     #[serde(default)]
     scroll: i64,
-    /// What the Grid marks changed rows against, when that isn't the last commit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     marks_since: Option<String>,
-    /// The tab shows the Lines that generated ones are made from.
     #[serde(default, skip_serializing_if = "is_false")]
     source_lines: bool,
-    /// The sources whose generated Lines the tab leaves out of the picture.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     unseen_sources: Vec<String>,
-    /// The one source whose generated Lines the tab has in the picture.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     only_source: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -244,7 +239,6 @@ fn read_json_session(text: &[u8], say: &Say) -> Result<SessionJson, ParseFailure
     serde_json::from_value(value).or_else(|_| fail("session-it-is-not-a-session"))
 }
 
-/// Reads a JSON session, or a legacy `.kls` / `LastSession.txt` one whose last tab is the active one.
 fn read_session(bytes: &[u8], say: &Say) -> Result<SessionJson, ParseFailure> {
     let text = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
     if text.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'{') {
@@ -307,7 +301,6 @@ fn notice(level: ToastLevel, title: &str, text: &str, cx: &mut App) {
     });
 }
 
-/// Qt's `convertLastSession`: a legacy `LastSession.txt` becomes last-session.json once.
 fn convert_last_session(target: &Path, cx: &mut App) {
     let legacy = target.with_file_name(LEGACY_LAST_SESSION);
     let mut unreadable = None;
@@ -343,7 +336,6 @@ struct LastSession {
     writable: bool,
 }
 
-/// Qt's `loadLastSession`: a file that can't be read is kept aside, or never written over.
 fn read_last_session(path: &Path, cx: &mut App) -> LastSession {
     let mut session = None;
     let load = load_owned_file(path, |text| {
@@ -393,7 +385,6 @@ fn write_session(path: &Path, session: &SessionJson) -> bool {
     hikari_document::atomic_write(target, &bytes, None).is_ok()
 }
 
-/// Saves of the last session that run off the UI thread. One that a newer save follows is skipped.
 #[derive(Default)]
 struct SessionSaves {
     newest: AtomicU64,
@@ -429,7 +420,6 @@ struct SessionState {
     unresolved: Vec<Unresolved>,
 }
 
-/// Qt's `UnresolvedRestore`: a file the restored session named that wasn't there.
 #[derive(Clone)]
 struct Unresolved {
     document: DocumentId,
@@ -437,7 +427,6 @@ struct Unresolved {
     path: String,
     active_line: i64,
     position: i64,
-    /// The file is being read, so nothing is asked about it yet.
     is_opening: bool,
 }
 
@@ -447,7 +436,6 @@ impl Global for SessionState {}
 enum OfferKind {
     Ask,
     Crash,
-    /// Autosaves are left although the last session closed properly.
     Copies,
 }
 
@@ -461,7 +449,6 @@ impl OfferKind {
     }
 }
 
-/// Qt's `StartupOffer` state, and whether the session can still be restored.
 #[derive(Clone, Copy)]
 struct Offer {
     kind: OfferKind,
@@ -471,8 +458,6 @@ struct Offer {
 
 const PLACE_KEYS: [&str; 4] = ["x", "y", "width", "height"];
 
-/// Qt's `SessionWindow` with the window's current place: the last normal geometry and the
-/// maximised flag, over the keys the window was restored with.
 fn with_place(record: &Value, place: &WindowPlace) -> Value {
     let mut fields = record.as_object().cloned().unwrap_or_default();
     for key in PLACE_KEYS {
@@ -514,7 +499,6 @@ fn place_of(record: &Value) -> WindowPlace {
     }
 }
 
-/// Every shell window in Qt's `sessionWindows` order, each keeping the keys it was restored with.
 fn window_records(cx: &App) -> Vec<Value> {
     let carried = cx
         .try_global::<SessionState>()
@@ -536,7 +520,6 @@ fn window_records(cx: &App) -> Vec<Value> {
         .collect()
 }
 
-/// Qt's `keepStoredDocuments` for windows: the stored windows take the current places.
 fn keep_stored_windows(current: &[Value], stored: Vec<Value>) -> Vec<Value> {
     let mut windows = stored;
     if windows.is_empty() {
@@ -551,7 +534,6 @@ fn keep_stored_windows(current: &[Value], stored: Vec<Value>) -> Vec<Value> {
     windows
 }
 
-/// Qt drops a lone window that has nothing to restore.
 fn without_empty_window(mut windows: Vec<Value>) -> Vec<Value> {
     let empty = |record: &Value| {
         record.as_object().is_none_or(|fields| {
@@ -566,7 +548,6 @@ fn without_empty_window(mut windows: Vec<Value>) -> Vec<Value> {
     windows
 }
 
-/// Keeps each tab in the window it was saved in, with the record of any such window that isn't open.
 fn keep_arrangement(session: &mut SessionJson, restored: &[Value]) {
     let window_of = |tab: &TabJson| tab.window.unwrap_or(0);
     let shown = session.tabs.iter().find(|t| t.active).map(window_of);
@@ -582,7 +563,6 @@ fn keep_arrangement(session: &mut SessionJson, restored: &[Value]) {
         .extend(restored.iter().take(used).skip(open).cloned());
 }
 
-/// Whether the window `tab` was saved in isn't open, so that the tab shows in another one for now.
 fn waits_for_its_window(tab: &TabJson, open_windows: usize) -> bool {
     tab.window
         .is_some_and(|window| window >= open_windows.max(1) as u64)
@@ -593,8 +573,6 @@ fn forget_arrangement(tab: &mut TabJson) {
     tab.current = false;
 }
 
-/// The media `document` is saved with: its own, or the file the restored session named and that is
-/// still missing.
 fn save_media(document: DocumentId, tab: &mut TabJson, unresolved: &[Unresolved], cx: &App) {
     let media = tab_media(document, cx).cloned().unwrap_or_default();
     let or_missing = |own: &str, kind: &str| {
@@ -623,7 +601,6 @@ fn active_row(document: DocumentId, cx: &App) -> Option<usize> {
     session.document().lines().position(|l| l.id == active)
 }
 
-/// The tab of a missing file, as long as nothing else is in it.
 fn reload_target(document: DocumentId, cx: &App) -> Option<ReloadTarget> {
     let ws = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
     let session = ws.session(document, cx)?;
@@ -653,8 +630,6 @@ pub(crate) fn select_row(document: DocumentId, row: i64, cx: &mut App) {
     });
 }
 
-/// The documents whose tabs the session lists, in its order. A tab whose file is only being opened
-/// isn't among them.
 fn session_documents(cx: &App) -> Vec<DocumentId> {
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.read(cx)) else {
         return Vec::new();
@@ -672,7 +647,6 @@ fn session_documents(cx: &App) -> Vec<DocumentId> {
     documents
 }
 
-/// The open tabs, each starting from the record it was loaded with.
 fn current_session(cx: &mut App) -> SessionJson {
     let windows = window_records(cx);
     let (program, carried, restored, unresolved) = cx
@@ -756,7 +730,6 @@ fn current_session(cx: &mut App) -> SessionJson {
     session
 }
 
-/// Qt's `saveLastSession`: an empty session from a run that never had tabs keeps the stored tabs.
 fn save_last_session(closing: bool, cx: &mut App) {
     if !cx.has_global::<SessionState>() {
         return;
@@ -784,7 +757,6 @@ fn save_last_session(closing: bool, cx: &mut App) {
     state.saves.save(path, session);
 }
 
-/// What the last-session file holds, or is about to.
 fn stored_session(cx: &App) -> Option<Arc<SessionJson>> {
     let state = cx.try_global::<SessionState>()?;
     let path = state.last_session.as_deref()?;
@@ -792,17 +764,14 @@ fn stored_session(cx: &App) -> Option<Arc<SessionJson>> {
     saved.or_else(|| read_session_at(path, cx).map(Arc::new))
 }
 
-/// Saves the session once the current update is over: it reads the panels, which may run this.
 pub(crate) fn save_last_session_soon(cx: &mut App) {
     cx.defer(|cx| save_last_session(false, cx));
 }
 
-/// Qt's `lastSessionSummary().names`: what the last-session file holds right now.
 pub(crate) fn last_session_names(cx: &App) -> Vec<String> {
     stored_session(cx).map(|s| s.names()).unwrap_or_default()
 }
 
-/// Qt's `StartupOffer.onHomeChanged`: leaving Home ends an offer that doesn't keep with documents.
 fn end_offer_off_home(has_documents: bool, cx: &mut App) {
     if !has_documents || !cx.has_global::<SessionState>() {
         return;
@@ -814,7 +783,6 @@ fn end_offer_off_home(has_documents: bool, cx: &mut App) {
     }
 }
 
-/// Qt's `reviewSession`: asks about unsaved documents, then the session replaces the open tabs.
 fn load(session: SessionJson, cx: &mut App) -> Value {
     let tabs = session.tabs.len();
     if cx.has_global::<SessionState>() {
@@ -835,7 +803,6 @@ fn load(session: SessionJson, cx: &mut App) -> Value {
     json!({ "tabs": tabs })
 }
 
-/// Runs once the unsaved-changes review let the pending session through.
 pub(super) fn apply_pending(cx: &mut App) {
     if !cx.has_global::<SessionState>() {
         return;
@@ -872,8 +839,6 @@ pub(super) fn apply_pending(cx: &mut App) {
     .detach();
 }
 
-/// Closes every tab and opens the session's, each in its own window if that is open. The first
-/// `to_place` windows were open before and move to their saved places.
 fn replace_tabs(session: SessionJson, to_place: usize, cx: &mut App) {
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return;
@@ -955,7 +920,7 @@ fn replace_tabs(session: SessionJson, to_place: usize, cx: &mut App) {
     }
     crate::banners::changed(cx);
     if shells.len() > 1
-        && let Some(front) = windows::handle_of(ws.read(cx).active_window(), cx)
+        && let Some(front) = shell_window_handle(ws.read(cx).active_window(), cx)
     {
         cx.defer(move |cx| {
             let _ = front.update(cx, |_, window, _| window.activate_window());
@@ -964,8 +929,6 @@ fn replace_tabs(session: SessionJson, to_place: usize, cx: &mut App) {
     save_last_session_soon(cx);
 }
 
-/// Opens `tab` in the active window with its media and layout. A tab whose file is there is added
-/// to `loading`, for [`load_subtitles`] to fill.
 fn open_saved_tab(tab: &TabJson, loading: &mut Vec<DocumentId>, cx: &mut App) -> DocumentId {
     let path = Path::new(&tab.subtitles);
     let is_there = !tab.subtitles.is_empty() && path.is_file();
@@ -991,7 +954,6 @@ fn open_saved_tab(tab: &TabJson, loading: &mut Vec<DocumentId>, cx: &mut App) ->
     id
 }
 
-/// Keeps the parts of `tab`'s record this version doesn't use, for when its file is saved again.
 fn carry(tab: TabJson, cx: &mut App) {
     if !tab.subtitles.is_empty() {
         let path = PathBuf::from(&tab.subtitles);
@@ -1007,7 +969,6 @@ fn media_exists(kind: &str, path: &str) -> bool {
     }
 }
 
-/// Gives a restored tab its media, to open when the tab is shown, and lists the files that are gone.
 fn restore_media(document: DocumentId, tab: &TabJson, cx: &mut App) {
     record_grid_scroll_position(document, usize::try_from(tab.scroll).unwrap_or(0), cx);
     let only = tab.only_source.as_ref();
@@ -1079,7 +1040,6 @@ enum Asked {
     ForThisFile,
 }
 
-/// Loads the file of a loading tab in the background.
 fn load_subtitles(document: DocumentId, asked: Asked, cx: &mut App) {
     let Some(target) = reload_target(document, cx) else {
         return;
@@ -1154,7 +1114,6 @@ fn file_name(path: impl AsRef<Path>) -> String {
         .into_owned()
 }
 
-/// Qt's `retryRestore`.
 fn retry_restore(row: usize, cx: &mut App) -> bool {
     let Some(entry) = cx
         .try_global::<SessionState>()
@@ -1217,7 +1176,6 @@ fn retry_restore(row: usize, cx: &mut App) -> bool {
     true
 }
 
-/// Qt's `relinkRestore`: the user finds the file, then it is retried from there.
 fn relink_restore(row: usize, cx: &mut App) -> Result<Value, CommandError> {
     let entry = cx
         .try_global::<SessionState>()
@@ -1247,7 +1205,6 @@ fn relink_restore(row: usize, cx: &mut App) -> Result<Value, CommandError> {
         prompt_ftl: Cow::Borrowed("session-find"),
         filters,
         multiple: false,
-        initial_dir: None,
     };
     let title = tr_args(cx, "session-find", &[("arg1", file_name(&entry.path))]);
     backend.open_files(
@@ -1280,7 +1237,6 @@ fn relink_restore(row: usize, cx: &mut App) -> Result<Value, CommandError> {
     Ok(json!({ "picker": true }))
 }
 
-/// Qt's `unresolvedBars`: one warning bar per missing file of the current tab, not closable.
 pub(crate) fn unresolved_bars(cx: &App) -> Value {
     let Some(state) = cx.try_global::<SessionState>() else {
         return json!([]);
@@ -1464,7 +1420,6 @@ fn load_session_from_file(cx: &mut App) -> Result<Value, CommandError> {
         prompt_ftl: Cow::Borrowed("session-load-session"),
         filters: session_load_filters(),
         multiple: false,
-        initial_dir: None,
     };
     let folder = session_folder(cx);
     let title = tr(cx, "session-load-session");
@@ -1498,7 +1453,6 @@ fn save_session_to_file(cx: &mut App) -> Result<Value, CommandError> {
         filters: session_save_filters(),
         suggested_name: None,
         default_extension: Some("hksession".to_owned()),
-        initial_dir: None,
     };
     let folder = session_folder(cx);
     let title = tr(cx, "session-save-session");
@@ -1521,11 +1475,9 @@ fn save_session_to_file(cx: &mut App) -> Result<Value, CommandError> {
     Ok(json!({ "picker": true }))
 }
 
-/// What saving a session to a chosen file runs into before it writes.
 #[derive(Debug, PartialEq)]
 enum SessionTarget {
     Write(PathBuf),
-    /// The chooser asked about another name than this one, and this one exists.
     AskReplace(PathBuf),
     ReadOnly,
 }
@@ -1614,7 +1566,6 @@ pub(super) fn observe_startup_offer<V: 'static>(
     cx.observe_global::<SessionState>(on_change)
 }
 
-/// Qt's `StartupOffer` text as JSON for the inline bar strip and Home card, or `null`.
 pub(crate) fn startup_offer(cx: &App) -> Value {
     let Some(state) = cx.try_global::<SessionState>() else {
         return Value::Null;
@@ -1861,7 +1812,6 @@ pub(crate) fn install(
     }
 }
 
-/// The main window's saved place. `windows::open` brings it back onto a screen.
 pub(crate) fn main_window_bounds(cx: &App) -> Option<WindowBounds> {
     let record = cx.try_global::<SessionState>()?.windows.first()?;
     let num = |key: &str| record.get(key).and_then(Value::as_f64).map(|v| v as f32);
@@ -1882,7 +1832,6 @@ pub(crate) fn main_window_bounds(cx: &App) -> Option<WindowBounds> {
     )
 }
 
-/// Qt's `startupSession` (load when "always restore") and `StartupOffer.begin`.
 pub(crate) fn started(cx: &mut App) {
     let Some(state) = cx.try_global::<SessionState>() else {
         return;
@@ -2204,7 +2153,7 @@ mod tests {
             let [_, b] = ws.documents_in(first).collect::<Vec<_>>()[..] else {
                 panic!("two tabs")
             };
-            workspace.update(cx, |ws, cx| ws.move_document(b, second, cx));
+            workspace.update(cx, |ws, cx| ws.move_tab(b, second, usize::MAX, cx));
             save_last_session(false, cx);
             let saved = saved_session(&file, cx).expect("saved session");
             let projects: Vec<_> = saved.windows.iter().map(|w| w.get("project")).collect();
@@ -2231,7 +2180,7 @@ mod tests {
             };
             workspace.update(cx, |ws, cx| {
                 for id in ws.documents_in(first).collect::<Vec<_>>() {
-                    ws.move_document(id, second, cx);
+                    ws.move_tab(id, second, usize::MAX, cx);
                 }
             });
             windows::remove(first, cx);
@@ -2607,13 +2556,9 @@ mod tests {
             Ok(session)
         );
 
-        let legacy = hikari_workspace::write_legacy_session(
-            "HikariSub v0.1.0-beta.7",
-            false,
-            &[hikari_workspace::SessionTab {
-                subtitles: "C:/subs/a.ass".into(),
-                ..Default::default()
-            }],
+        let legacy = concat!(
+            "[HikariSub v0.1.0-beta.7]\r\n",
+            "Tab: 0\r\nSubtitles: C:/subs/a.ass\r\nActive: 0\r\nScroll: 0\r\n",
         );
         let session = read_session(legacy.as_bytes(), &ids_only).expect("legacy");
         assert_eq!(session.closed, Some(false));

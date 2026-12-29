@@ -70,10 +70,6 @@ export-is-a-folder = "{ $arg1 }" é uma pasta.
 
 export-enter-a-language-code-such = Digite um código de idioma como en ou pt-BR, ou deixe em branco.
 
-export-enter-a-frame-rate-between = Digite uma taxa de quadros entre 1 e 1000.
-
-export-choose-an-encoding-from-the = Escolha uma codificação da lista.
-
 export-the-style-options-can-t = Não é possível salvar opções de estilo neste arquivo.
 
 export-is-the-open-file = "{ $arg1 }" está aberto no momento. Use Arquivo › Salvar para salvá-lo, ou escolha outro nome para exportar.
@@ -85,8 +81,6 @@ export-is-a-link-to-hss = { $arg1 } aponta para um arquivo .hss e não pode ser 
 export-only-an-ass-file-can = Apenas arquivos .hss e ASS podem ser exportados como ASS. Use Arquivo › Salvar como… para converter este documento.
 
 export-youtube-timed-text-couldn-t = Não foi possível exportar o texto temporizado do YouTube: { $arg1 }
-
-export-the-file-couldn-t-be = Não foi possível gravar em { $arg1 }.
 
 export-couldn-t-write = Não foi possível gravar { $arg1 }: { $arg2 }
 
@@ -333,10 +327,6 @@ export-browse = Procurar…
 
 export-files = Arquivos { $arg1 } (*.{ $arg2 })
 
-export-plain-text-dac92bc4 = texto simples
-
-export-all-files = Todos os arquivos (*)
-
 export-options = Opções
 
 export-versions = Versões
@@ -435,8 +425,6 @@ export-stopped-nothing-was-written = Interrompida. Nada foi gravado.
 
 export-choose-another-folder = Escolher outra pasta…
 
-export-ok = OK
-
 export-choose-a-line-to-select = Selecione uma linha para destacá-la na grade.
 
 export-saved-line-s-lost-something =
@@ -493,8 +481,6 @@ export-isn-t-running-so-it = { $arg1 } não está em execução, portanto não p
 export-hide = Ocultar
 
 export-open = Abrir
-
-export-saved-file = Salvo em { $arg1 }.
 
 export-hss-has-a-problem = Falha na exportação. Linha { $row } de { $file }: { $why }
 

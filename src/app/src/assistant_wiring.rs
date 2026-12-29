@@ -33,7 +33,6 @@ struct OriginalSyncHandle {
 
 impl Global for OriginalSyncHandle {}
 
-/// Keeps the Original panel shown while the active file is in Translation mode.
 pub fn bind_original_sync(shell: WindowId, cx: &mut App) {
     bind_layout_modes(shell, cx);
     let original_sync = cx.new(OriginalSync::new);
@@ -166,7 +165,6 @@ fn place_original(dock: &Entity<DockWorkspace>, on: bool, window: &mut Window, c
     }
 }
 
-/// Puts the Original panel back, or takes it away, after another arrangement replaced the panels.
 pub(crate) fn arrangement_swapped(shell: WindowId, cx: &mut App) {
     in_shell_window(shell, cx, move |dock, window, cx| {
         let on = translation_mode_on_in(shell, cx);
@@ -181,7 +179,6 @@ pub(crate) fn preset_chosen(preset: &str, shell: WindowId, cx: &mut App) {
     }
 }
 
-/// While `dock` shows its Original panel in Translation mode, its Line editor's original field sits in that panel.
 pub(crate) fn follow_original_panel(dock: &Entity<DockWorkspace>, cx: &mut App) {
     host_original_field(dock, cx);
     let area = dock.read(cx).dock_area().clone();
@@ -300,8 +297,6 @@ fn confirm_turn_off(window: Option<&Window>, cx: &mut App) -> bool {
     true
 }
 
-/// Registers `GLOBAL_TIMING_ASSISTANT` and the `GLOBAL_TRANSLATION_MODE` toggle, which need the
-/// main window's dock.
 pub fn register_assistant_commands(cx: &mut App) {
     if !cx.has_global::<CommandRegistry>() {
         return;
@@ -344,7 +339,7 @@ mod tests {
         hikari_test_support::run_headless_no_gpu(|session| async move {
             session.update(|cx| {
                 let plugin_runtime = PluginRuntimeGlobal::new(None);
-                let services = build_service_registry(&plugin_runtime, None);
+                let services = build_service_registry(None);
                 install_standard_globals(cx, None, services, plugin_runtime);
                 let source =
                     b"[Events]\nFormat: Start, End, Text\nDialogue: 0:00:01.00,0:00:02.00,Hi\n";

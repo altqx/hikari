@@ -95,9 +95,7 @@ pub struct HostCore {
     helper_name: String,
     pending: BTreeMap<u64, Pending>,
     pending_bytes: usize,
-    rejected_frames: usize,
     diagnostics: Vec<u8>,
-    dropped_diagnostic_bytes: usize,
     outgoing: Vec<u8>,
     close_stdin_after_flush: bool,
 }
@@ -113,9 +111,7 @@ impl HostCore {
             helper_name: String::new(),
             pending: BTreeMap::new(),
             pending_bytes: 0,
-            rejected_frames: 0,
             diagnostics: Vec::new(),
-            dropped_diagnostic_bytes: 0,
             outgoing: Vec::new(),
             close_stdin_after_flush: false,
         }
@@ -137,20 +133,12 @@ impl HostCore {
         &self.helper_name
     }
 
-    pub fn rejected_frames(&self) -> usize {
-        self.rejected_frames
-    }
-
     pub fn outstanding(&self) -> usize {
         self.pending.len()
     }
 
     pub fn diagnostics(&self) -> &[u8] {
         &self.diagnostics
-    }
-
-    pub fn dropped_diagnostic_bytes(&self) -> usize {
-        self.dropped_diagnostic_bytes
     }
 
     pub(crate) fn begin_start(&mut self) -> bool {
@@ -164,13 +152,11 @@ impl HostCore {
     pub(crate) fn push_diagnostics(&mut self, data: &[u8]) {
         let limit = self.limits.max_diagnostic_bytes;
         if limit == 0 {
-            self.dropped_diagnostic_bytes += data.len();
             return;
         }
         self.diagnostics.extend_from_slice(data);
         if self.diagnostics.len() > limit {
             let excess = self.diagnostics.len() - limit;
-            self.dropped_diagnostic_bytes += excess;
             self.diagnostics.drain(..excess);
         }
     }
@@ -297,7 +283,6 @@ impl HostCore {
     pub(crate) fn on_frame(&mut self, header: Header, payload: &[u8]) -> FrameAction {
         if self.state == State::Starting {
             if header.kind != kind::HELLO {
-                self.rejected_frames += 1;
                 return FrameAction::None;
             }
             self.helper_name = String::from_utf8_lossy(payload).into_owned();
@@ -343,24 +328,20 @@ impl HostCore {
             || !valid_kind
             || !self.pending.contains_key(&header.request)
         {
-            self.rejected_frames += 1;
             return FrameAction::None;
         }
 
         if header.kind == kind::SERVICE {
             if payload.len() < 8 {
-                self.rejected_frames += 1;
                 return FrameAction::None;
             }
             let mut reader = Reader::new(payload);
             let call = reader.i64() as u64;
             let entry = self.pending.get_mut(&header.request).expect("checked");
             if !entry.calls.insert(call) {
-                self.rejected_frames += 1;
                 return FrameAction::None;
             }
             let Some(handler) = entry.handler.take() else {
-                self.rejected_frames += 1;
                 return FrameAction::None;
             };
             return FrameAction::NonTerminal {

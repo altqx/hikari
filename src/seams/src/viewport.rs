@@ -1,4 +1,3 @@
-/// Two-dimensional point in logical pixels, video pixels, or ASS script coordinates.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Point2D {
     pub x: f64,
@@ -44,7 +43,6 @@ impl Rect2D {
     }
 }
 
-/// Coordinate frame shared between the video panel (B3) and visual-tool overlays (B4).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct VideoViewport {
     pub script_width: f64,
@@ -97,103 +95,9 @@ impl VideoViewport {
             && self.scale_factor > 0.0
     }
 
-    pub fn pixel_aspect_ratio(&self) -> f64 {
-        if self.sar_num > 0 && self.sar_den > 0 {
-            f64::from(self.sar_num) / f64::from(self.sar_den)
-        } else {
-            1.0
-        }
-    }
-
-    /// Scale from script X units to logical view pixels.
-    #[inline]
-    pub fn coeff_w(&self) -> f64 {
-        if self.is_valid() {
-            self.image_rect.width / self.script_width
-        } else {
-            0.0
-        }
-    }
-
-    /// Scale from script Y units to logical view pixels.
-    #[inline]
-    pub fn coeff_h(&self) -> f64 {
-        if self.is_valid() {
-            self.image_rect.height / self.script_height
-        } else {
-            0.0
-        }
-    }
-
-    #[inline]
-    pub fn zoom_percent(&self) -> f64 {
-        self.zoom * 100.0
-    }
-
-    #[inline]
-    pub fn display_scale(&self) -> f64 {
-        if self.video_width > 0 && self.image_rect.is_valid() {
-            self.image_rect.width / f64::from(self.video_width)
-        } else {
-            0.0
-        }
-    }
-
     #[inline]
     pub fn contains_video(&self, p: Point2D) -> bool {
         self.image_rect.is_valid() && self.image_rect.contains(p)
-    }
-
-    #[inline]
-    pub fn script_to_video(&self, p: Point2D) -> Option<Point2D> {
-        if !self.is_valid() {
-            return None;
-        }
-        Some(Point2D::new(
-            p.x * f64::from(self.video_width) / self.script_width,
-            p.y * f64::from(self.video_height) / self.script_height,
-        ))
-    }
-
-    #[inline]
-    pub fn video_to_script(&self, p: Point2D) -> Option<Point2D> {
-        if !self.is_valid() {
-            return None;
-        }
-        Some(Point2D::new(
-            p.x * self.script_width / f64::from(self.video_width),
-            p.y * self.script_height / f64::from(self.video_height),
-        ))
-    }
-
-    #[inline]
-    pub fn video_to_screen(&self, p: Point2D) -> Option<Point2D> {
-        if !self.is_valid() {
-            return None;
-        }
-        let sx = self.image_rect.x + p.x * self.image_rect.width / f64::from(self.video_width);
-        let sy = self.image_rect.y + p.y * self.image_rect.height / f64::from(self.video_height);
-        Some(Point2D::new(sx, sy))
-    }
-
-    #[inline]
-    pub fn screen_to_video(&self, p: Point2D) -> Option<Point2D> {
-        if !self.is_valid() {
-            return None;
-        }
-        let vx = (p.x - self.image_rect.x) * f64::from(self.video_width) / self.image_rect.width;
-        let vy = (p.y - self.image_rect.y) * f64::from(self.video_height) / self.image_rect.height;
-        Some(Point2D::new(vx, vy))
-    }
-
-    #[inline]
-    pub fn script_to_screen(&self, p: Point2D) -> Option<Point2D> {
-        if !self.is_valid() {
-            return None;
-        }
-        let sx = self.image_rect.x + p.x * self.image_rect.width / self.script_width;
-        let sy = self.image_rect.y + p.y * self.image_rect.height / self.script_height;
-        Some(Point2D::new(sx, sy))
     }
 
     #[inline]
@@ -204,44 +108,5 @@ impl VideoViewport {
         let sx = (p.x - self.image_rect.x) * self.script_width / self.image_rect.width;
         let sy = (p.y - self.image_rect.y) * self.script_height / self.image_rect.height;
         Some(Point2D::new(sx, sy))
-    }
-
-    #[inline]
-    pub fn script_to_view(&self, p: Point2D) -> Option<Point2D> {
-        self.script_to_screen(p)
-    }
-
-    #[inline]
-    pub fn view_to_script(&self, p: Point2D) -> Option<Point2D> {
-        self.screen_to_script(p)
-    }
-
-    #[inline]
-    pub fn script_to_stage(&self, p: Point2D) -> Option<Point2D> {
-        let s = self.script_to_screen(p)?;
-        Some(Point2D::new(
-            s.x - self.stage_rect.x,
-            s.y - self.stage_rect.y,
-        ))
-    }
-
-    #[inline]
-    pub fn stage_to_script(&self, p: Point2D) -> Option<Point2D> {
-        self.screen_to_script(Point2D::new(
-            p.x + self.stage_rect.x,
-            p.y + self.stage_rect.y,
-        ))
-    }
-
-    #[inline]
-    pub fn screen_to_device(&self, p: Point2D) -> Point2D {
-        let dpr = f64::from(self.scale_factor.max(f32::EPSILON));
-        Point2D::new(p.x * dpr, p.y * dpr)
-    }
-
-    #[inline]
-    pub fn device_to_screen(&self, p: Point2D) -> Point2D {
-        let dpr = f64::from(self.scale_factor.max(f32::EPSILON));
-        Point2D::new(p.x / dpr, p.y / dpr)
     }
 }

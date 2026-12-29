@@ -223,7 +223,6 @@ pub(super) fn font_error(why: &FontCheckError, cx: &App) -> SharedString {
     }
 }
 
-/// Why the tracks of the file called `name` weren't added.
 pub(super) fn not_added(why: &NotAdded, name: &str, cx: &App) -> SharedString {
     match why {
         NotAdded::Mux(why) => error(why, cx),
@@ -276,7 +275,6 @@ pub(super) fn flag_name(flag: TrackFlag) -> &'static str {
     }
 }
 
-/// How the fonts are, and whether that is a warning.
 pub(super) fn fonts(check: &FontCheck, ticks: &FontTicks, cx: &App) -> (SharedString, bool) {
     let problems = [
         ("matroska-mux-fonts-missing", check.missing.len()),
@@ -302,7 +300,6 @@ pub(super) fn fonts(check: &FontCheck, ticks: &FontTicks, cx: &App) -> (SharedSt
     }
 }
 
-/// What the plan doesn't have although the preset or the file asks for it.
 pub(super) fn left_out(preset: LeftOut, picks: &PicksLeftOut, cx: &App) -> Vec<SharedString> {
     let left_out = [
         (preset.options, "matroska-mux-preset-options-left-out"),
@@ -333,7 +330,6 @@ pub(super) fn left_out(preset: LeftOut, picks: &PicksLeftOut, cx: &App) -> Vec<S
     notes
 }
 
-/// What a `.hss` has that the mux doesn't.
 pub(super) fn hss_left_out(hss: Option<&FromHss>, cx: &App) -> Vec<SharedString> {
     let Some(hss) = hss else {
         return Vec::new();
@@ -370,7 +366,6 @@ pub(super) fn preset_unread(why: &PresetUnread, cx: &App) -> SharedString {
     }
 }
 
-/// Why an episode called `name` was not queued.
 pub(super) fn not_queued(why: &NotQueued, name: &str, cx: &App) -> SharedString {
     match why {
         NotQueued::NoVideo => tr(cx, "matroska-mux-not-queued-no-video"),
@@ -415,7 +410,6 @@ fn names(files: &[PathBuf]) -> String {
     names.join(", ")
 }
 
-/// What to say below the headline of a mux that ended.
 pub(super) fn notes_of(outcome: &MuxRunOutcome, cx: &App) -> Vec<SharedString> {
     let own = |lines: &[String]| -> Vec<SharedString> {
         lines.iter().cloned().map(SharedString::from).collect()

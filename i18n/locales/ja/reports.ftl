@@ -172,6 +172,4 @@ reports-always-send-crash-reports-is-ed07951a = 「常にクラッシュレポ�
 
 reports-always-send-crash-reports-is-4d175a72 = 「常にクラッシュレポートを送信」がオンになっています。送信された内容は次のとおりです。
 
-reports-just-now = たった今
-
 reports-crash-monitor-did-not-start = クラッシュ監視を開始できませんでした: { $reason }。このセッション中に HikariSub がクラッシュした場合、クラッシュレポートが保存されないことがあります。

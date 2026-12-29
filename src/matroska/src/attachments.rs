@@ -3,20 +3,27 @@ use std::io::{self, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::ebml::{
-    ID_ATTACHED_FILE, ID_ATTACHMENTS, ID_CLUSTER, ID_EBML, ID_FILE_DATA, ID_FILE_DESCRIPTION,
-    ID_FILE_MIME_TYPE, ID_FILE_NAME, ID_FILE_UID, ID_SEGMENT, ID_TRACK_ENTRY, ID_TRACKS,
-    cannot_open, read_uint, read_vint_id, read_vint_size,
-};
 use crate::port::{
     AttachmentBlob, AttachmentMeta, AttachmentReadLimits, AttachmentReader, MatroskaError,
     MatroskaFailure,
 };
 
+const ID_EBML: u32 = 0x1A45_DFA3;
+const ID_SEGMENT: u32 = 0x1853_8067;
 const ID_SEEK_HEAD: u32 = 0x114D_9B74;
 const ID_SEEK: u32 = 0x4DBB;
 const ID_SEEK_ID: u32 = 0x53AB;
 const ID_SEEK_POSITION: u32 = 0x53AC;
+const ID_TRACKS: u32 = 0x1654_AE6B;
+const ID_TRACK_ENTRY: u32 = 0xAE;
+const ID_ATTACHMENTS: u32 = 0x1941_A469;
+const ID_ATTACHED_FILE: u32 = 0x61A7;
+const ID_FILE_DESCRIPTION: u32 = 0x467E;
+const ID_FILE_NAME: u32 = 0x466E;
+const ID_FILE_MIME_TYPE: u32 = 0x4660;
+const ID_FILE_DATA: u32 = 0x465C;
+const ID_FILE_UID: u32 = 0x46AE;
+const ID_CLUSTER: u32 = 0x1F43_B675;
 
 const MAX_ELEMENTS: u32 = 1 << 20;
 const MAX_FIELD_BYTES: u64 = 64 << 10;
@@ -72,6 +79,63 @@ pub fn list_attachments<R: Read + Seek>(input: R) -> Result<Vec<AttachmentMeta>,
 fn open(path: &Path) -> Result<Container<BufReader<File>>, MatroskaError> {
     let file = File::open(path).map_err(|_| cannot_open(path))?;
     Container::new(BufReader::with_capacity(4 << 10, file)).map_err(|_| cannot_open(path))
+}
+
+fn cannot_open(path: &Path) -> MatroskaError {
+    MatroskaError::new(
+        MatroskaFailure::CannotOpen,
+        format!("Can't open '{}'", path.display()),
+    )
+}
+
+fn read_vint_id(data: &[u8], pos: usize) -> Option<(u32, usize)> {
+    let first = *data.get(pos)?;
+    if first == 0 {
+        return None;
+    }
+    let len = first.leading_zeros() as usize + 1;
+    if len > 4 || pos + len > data.len() {
+        return None;
+    }
+    let mut id = 0u32;
+    for &b in &data[pos..pos + len] {
+        id = (id << 8) | u32::from(b);
+    }
+    Some((id, pos + len))
+}
+
+fn read_vint_size(data: &[u8], pos: usize) -> Option<(Option<usize>, usize)> {
+    let first = *data.get(pos)?;
+    if first == 0 {
+        return None;
+    }
+    let len = first.leading_zeros() as usize + 1;
+    if len > 8 || pos + len > data.len() {
+        return None;
+    }
+    let mask = if len == 8 { 0 } else { (1u8 << (8 - len)) - 1 };
+    let mut val = u64::from(first & mask);
+    let mut all_ones = (first & mask) == mask;
+    for &b in &data[pos + 1..pos + len] {
+        val = (val << 8) | u64::from(b);
+        if b != 0xFF {
+            all_ones = false;
+        }
+    }
+    if all_ones {
+        Some((None, pos + len))
+    } else {
+        let size = usize::try_from(val).ok()?;
+        Some((Some(size), pos + len))
+    }
+}
+
+fn read_uint(bytes: &[u8]) -> u64 {
+    let mut v = 0u64;
+    for &b in bytes.iter().take(8) {
+        v = (v << 8) | u64::from(b);
+    }
+    v
 }
 
 #[derive(Debug)]
@@ -316,7 +380,6 @@ mod tests {
     use std::io::Cursor;
 
     use super::*;
-    use crate::ebml::parse_attachments_bytes;
 
     struct Counted {
         input: Cursor<Vec<u8>>,
@@ -377,23 +440,24 @@ mod tests {
 
     #[test]
     fn fonts_behind_the_video_are_read_without_reading_the_video() {
+        let wanted = [
+            (1, 7, "7.ttf", vec![1u8; 5000]),
+            (2, 9, "9.ttf", vec![2u8; 6000]),
+        ];
         for with_index in [true, false] {
-            let bytes = movie(with_index);
-            let whole = parse_attachments_bytes(&bytes, AttachmentReadLimits::default()).unwrap();
-            assert_eq!(whole.len(), 2);
             let mut container = Container::new(Counted {
-                input: Cursor::new(bytes),
+                input: Cursor::new(movie(with_index)),
                 read: 0,
             })
             .unwrap();
             let listed = container.attachments().unwrap();
-            assert_eq!(listed.len(), whole.len());
-            for (found, wanted) in listed.iter().zip(&whole) {
-                assert_eq!(found.meta.track, wanted.track);
-                assert_eq!(found.meta.uid, wanted.uid);
-                assert_eq!(found.meta.filename, wanted.filename);
-                let data = container.bytes(found.data, found.meta.size).unwrap();
-                assert_eq!(data[..], wanted.data[..]);
+            assert_eq!(listed.len(), wanted.len());
+            for (found, (track, uid, filename, data)) in listed.iter().zip(&wanted) {
+                assert_eq!(found.meta.track, *track);
+                assert_eq!(found.meta.uid, Some(*uid));
+                assert_eq!(found.meta.filename, filename.as_bytes());
+                let read = container.bytes(found.data, found.meta.size).unwrap();
+                assert_eq!(read, *data);
             }
             assert!(container.input.read < 13_000, "{}", container.input.read);
         }

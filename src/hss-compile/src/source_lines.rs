@@ -4,8 +4,6 @@ use hikari_hss_session::HssBinding;
 use hikari_subtitle::{DocumentParts, Line, LineId, Record, SharedLine};
 use std::collections::{BTreeSet, HashMap};
 
-/// Gives the Lines of `ass` the ids of the Lines of `document` they come from, by the block in `sources`,
-/// and the others new ids.
 #[derive(Default)]
 pub(crate) struct MadeLines {
     of_line: HashMap<LineId, Vec<LineId>>,

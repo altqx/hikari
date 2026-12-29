@@ -120,30 +120,10 @@ pub(crate) fn map_read_error(err: std::io::Error) -> LoadError {
     }
 }
 
-/// Reads `path` in 64 KiB chunks while checking `cancel` and publishing byte progress atomically.
-pub fn read_file_cancellable(
-    path: &Path,
-    cancel: &AtomicBool,
-    bytes_read: &AtomicU64,
-    total_bytes: &AtomicU64,
-    on_chunk: impl FnMut(u64, u64),
-) -> Result<Vec<u8>, LoadError> {
-    read_file_cancellable_bounded(
-        path,
-        MAX_SUBTITLE_LOAD_BYTES,
-        false,
-        cancel,
-        bytes_read,
-        total_bytes,
-        on_chunk,
-    )
-}
-
 /// Reads a regular file up to `max_bytes` in 64 KiB chunks while checking `cancel` and publishing byte progress.
 pub fn read_file_cancellable_bounded(
     path: &Path,
     max_bytes: u64,
-    reject_symlinks: bool,
     cancel: &AtomicBool,
     bytes_read: &AtomicU64,
     total_bytes: &AtomicU64,
@@ -152,16 +132,9 @@ pub fn read_file_cancellable_bounded(
     if cancel.load(Ordering::Relaxed) {
         return Err(LoadError::Cancelled);
     }
-    if reject_symlinks {
-        let sym = fs::symlink_metadata(path).map_err(map_read_error)?;
-        if sym.file_type().is_symlink() || !sym.is_file() {
-            return Err(LoadError::AccessDenied);
-        }
-    } else {
-        let pre = fs::metadata(path).map_err(map_read_error)?;
-        if !pre.is_file() {
-            return Err(LoadError::AccessDenied);
-        }
+    let pre = fs::metadata(path).map_err(map_read_error)?;
+    if !pre.is_file() {
+        return Err(LoadError::AccessDenied);
     }
     let mut file = File::open(path).map_err(map_read_error)?;
     let meta = file.metadata().map_err(map_read_error)?;

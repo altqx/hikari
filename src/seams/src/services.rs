@@ -6,8 +6,7 @@ use std::sync::Arc;
 use hikari_shape::Point;
 use hikari_subtitle::SubtitleFormat;
 
-/// Canonical names of every required service slot tracked by [`ServiceRegistry::missing`].
-pub const SERVICE_SLOTS: [&str; 12] = [
+pub const SERVICE_SLOTS: [&str; 11] = [
     "spell_checker",
     "subtitle_renderer",
     "shape_clipper",
@@ -17,12 +16,10 @@ pub const SERVICE_SLOTS: [&str; 12] = [
     "text_measure",
     "audio_peaks",
     "glyph_outlines",
-    "node_plugin_provider",
     "lua_node_executor",
     "credential_store",
 ];
 
-/// Error returned by an L1 or provider service implementation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ServiceError {
     Failed(String),
@@ -58,38 +55,31 @@ impl fmt::Display for ServiceError {
 
 impl std::error::Error for ServiceError {}
 
-/// Kind of underline mark emitted by [`SpellChecker::check_text_into`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SpellMarkKind {
     Misspelled,
     BracketError,
 }
 
-/// Underline mark inside a checked UTF-8 subtitle line.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SpellMark {
     pub range: Range<usize>,
     pub kind: SpellMarkKind,
 }
 
-/// Readiness result of [`SpellChecker::check_text_into`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SpellCheckStatus {
     Ready,
     Pending,
 }
 
-/// Custom dictionary scope for adding or removing words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SpellWordTier {
     User,
     Project,
 }
 
-/// Spell-checking service implemented by L1 `hikari-hunspell` (B7) and consumed by Grid (B1) and Edit box (B2).
-///
-/// All methods are thread-safe (`Send + Sync`). `set_language`, `available_languages`,
-/// `suggestions`, and `check_text_into(..., wait = true, ...)` may block on dictionary I/O or CPU
+/// `suggestions` and `check_text_into(..., wait = true, ...)` may block on dictionary I/O or CPU
 /// and must run off the UI thread. Calling `check_text_into(..., wait = false, ...)` is
 /// non-blocking and returns [`SpellCheckStatus::Pending`] while a dictionary loads.
 pub trait SpellChecker: Send + Sync + 'static {
@@ -98,8 +88,6 @@ pub trait SpellChecker: Send + Sync + 'static {
     }
 
     fn ready(&self) -> bool;
-
-    fn generation(&self) -> u64;
 
     fn check_word(&self, word: &str) -> bool;
 
@@ -117,13 +105,7 @@ pub trait SpellChecker: Send + Sync + 'static {
 
     fn add_word(&self, word: &str, tier: SpellWordTier) -> bool;
 
-    fn remove_word(&self, word: &str, tier: SpellWordTier) -> bool;
-
-    fn available_languages(&self) -> Vec<String>;
-
     fn active_language(&self) -> Option<String>;
-
-    fn set_language(&self, lang: &str) -> Result<(), ServiceError>;
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -136,10 +118,6 @@ impl SpellChecker for NoopSpellChecker {
 
     fn ready(&self) -> bool {
         false
-    }
-
-    fn generation(&self) -> u64 {
-        0
     }
 
     fn check_word(&self, _word: &str) -> bool {
@@ -165,24 +143,11 @@ impl SpellChecker for NoopSpellChecker {
         false
     }
 
-    fn remove_word(&self, _word: &str, _tier: SpellWordTier) -> bool {
-        false
-    }
-
-    fn available_languages(&self) -> Vec<String> {
-        Vec::new()
-    }
-
     fn active_language(&self) -> Option<String> {
         None
     }
-
-    fn set_language(&self, _lang: &str) -> Result<(), ServiceError> {
-        Ok(())
-    }
 }
 
-/// Sub-rectangle on a caller-owned premultiplied RGBA8 subtitle surface.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SubtitleDirtyRect {
     pub x: u32,
@@ -191,7 +156,6 @@ pub struct SubtitleDirtyRect {
     pub height: u32,
 }
 
-/// Optional per-frame complexity breakdown for `LibassRenderer` cost diagnostics.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SubtitleRenderCost {
     pub events: u32,
@@ -203,7 +167,6 @@ pub struct SubtitleRenderCost {
     pub count_ms: f64,
 }
 
-/// Outcome of rendering subtitles at a presentation timestamp into a caller-owned surface.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SubtitleRenderStatus {
     Unchanged,
@@ -218,22 +181,16 @@ pub enum SubtitleRenderStatus {
     },
 }
 
-/// Renderer configuration passed to [`SubtitleRenderer::configure`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct SubtitleRenderConfig {
     pub frame_width: u32,
     pub frame_height: u32,
     pub storage_width: u32,
     pub storage_height: u32,
-    pub par: f64,
     pub window: Option<SubtitleDirtyRect>,
     pub system_fonts: bool,
     pub default_family: Option<String>,
     pub count_cost: bool,
-    pub bitmap_cache_mib: u32,
-    pub glyph_cache_max: u32,
-    pub fonts_dir: Option<PathBuf>,
-    pub extra_font_dirs: Vec<PathBuf>,
 }
 
 impl Default for SubtitleRenderConfig {
@@ -243,15 +200,10 @@ impl Default for SubtitleRenderConfig {
             frame_height: 720,
             storage_width: 1280,
             storage_height: 720,
-            par: 1.0,
             window: None,
             system_fonts: true,
             default_family: None,
             count_cost: false,
-            bitmap_cache_mib: 64,
-            glyph_cache_max: 0,
-            fonts_dir: None,
-            extra_font_dirs: Vec::new(),
         }
     }
 }
@@ -264,67 +216,12 @@ pub struct SubtitleSurface<'a> {
     pub rgba8_premul: &'a mut [u8],
 }
 
-/// Single instanced glyph/bitmap quad packed by `ass_frame_pack_atlas`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct SubtitleAtlasQuad {
-    pub dst_x: i32,
-    pub dst_y: i32,
-    pub src_x: u16,
-    pub src_y: u16,
-    pub width: u16,
-    pub height: u16,
-    pub rgba: [u8; 4],
-}
-
-/// Caller-owned reusable scratch buffer for zero-allocation GPU atlas subtitle rendering.
-#[derive(Clone, Debug, Default)]
-pub struct SubtitleAtlas {
-    pub width: u32,
-    pub height: u32,
-    pub r8_coverage: Vec<u8>,
-    pub quads: Vec<SubtitleAtlasQuad>,
-}
-
-impl SubtitleAtlas {
-    pub fn clear(&mut self) {
-        self.width = 0;
-        self.height = 0;
-        self.r8_coverage.clear();
-        self.quads.clear();
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum SubtitleAtlasStatus {
-    Unchanged,
-    Empty,
-    Packed {
-        quad_count: usize,
-        cost: Option<SubtitleRenderCost>,
-    },
-}
-
-/// Font-resolution diagnostic reported by the altqx libass fork (`ASS_FontDiagnostics`).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct FontDiagnostic {
-    pub requested_family: String,
-    pub selected_family: String,
-    pub selected_path: Option<PathBuf>,
-    pub selected_index: i32,
-    pub weight: i32,
-    pub italic: bool,
-    pub from_memory: bool,
-    pub simulated_bold: bool,
-    pub simulated_italic: bool,
-    pub missing_glyphs: u32,
-}
-
-/// Stateful subtitle renderer instance implemented by L1 `hikari-libass` (B3).
+/// Stateful subtitle renderer instance.
 ///
-/// Owned exclusively by a single worker thread (`Send + 'static`). `configure`, `set_script`,
-/// `render_into`, and `render_atlas_into` may block on font resolution, shaping, and rasterization
-/// and must run off the UI thread. `render_into` and `render_atlas_into` write into caller-owned
-/// buffers with zero per-frame allocations in steady state.
+/// Owned exclusively by a single worker thread (`Send + 'static`). `configure`, `set_script`, and
+/// `render_into` may block on font resolution, shaping, and rasterization and must run off the UI
+/// thread. `render_into` writes into a caller-owned buffer with zero per-frame allocations in
+/// steady state.
 pub trait SubtitleRenderer: Send + 'static {
     fn configure(&mut self, cfg: &SubtitleRenderConfig) -> Result<(), ServiceError>;
 
@@ -334,26 +231,12 @@ pub trait SubtitleRenderer: Send + 'static {
 
     fn set_script(&mut self, ass_bytes: &[u8]) -> Result<(), ServiceError>;
 
-    fn notify_events_modified(&mut self) {}
-
     fn render_into(
         &mut self,
         pts_ms: i64,
         prev_dirty: Option<SubtitleDirtyRect>,
         surface: &mut SubtitleSurface<'_>,
     ) -> Result<SubtitleRenderStatus, ServiceError>;
-
-    fn render_atlas_into(
-        &mut self,
-        _pts_ms: i64,
-        _atlas: &mut SubtitleAtlas,
-    ) -> Result<SubtitleAtlasStatus, ServiceError> {
-        Err(ServiceError::unsupported(
-            "subtitle atlas rendering not supported by this backend",
-        ))
-    }
-
-    fn font_diagnostics(&self, out: &mut Vec<FontDiagnostic>);
 }
 
 /// Thread-safe factory creating independent [`SubtitleRenderer`] instances per video panel or export worker.
@@ -391,8 +274,6 @@ impl SubtitleRenderer for NoopSubtitleRenderer {
     ) -> Result<SubtitleRenderStatus, ServiceError> {
         Ok(SubtitleRenderStatus::Empty { cleared_rect: None })
     }
-
-    fn font_diagnostics(&self, _out: &mut Vec<FontDiagnostic>) {}
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -423,7 +304,7 @@ pub enum JoinType {
     Square,
 }
 
-/// Polygon boolean and offset engine implemented by B4 (`hikari-shape`) and consumed by visual tools.
+/// Polygon boolean and offset engine.
 ///
 /// Complex contours may be CPU-intensive; call off the UI thread for batch operations.
 pub trait ShapeClipper: Send + Sync + 'static {
@@ -466,15 +347,7 @@ impl ShapeClipper for NoopShapeClipper {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum RegexSyntax {
-    #[default]
-    Pcre,
-    EcmaScript,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RegexFlags {
-    pub syntax: RegexSyntax,
     pub case_insensitive: bool,
     pub multiline: bool,
     pub dot_all: bool,
@@ -537,13 +410,9 @@ impl std::error::Error for RegexMatchError {}
 /// Searching large documents may block on CPU; run multi-line scans off the UI thread.
 pub trait CompiledRegex: Send + Sync + 'static {
     fn find_at(&self, text: &str, start: usize) -> Result<Option<RegexMatch>, RegexMatchError>;
-
-    fn find_all(&self, text: &str, out: &mut Vec<RegexMatch>) -> Result<(), RegexMatchError>;
-
-    fn replace_all(&self, text: &str, replacement: &str) -> Result<String, RegexMatchError>;
 }
 
-/// Regular expression engine implemented by L1 `hikari-pcre2` (B18/B6a/B10).
+/// Regular expression engine.
 ///
 /// `compile` (including JIT compilation) may block on CPU and must be called off the UI thread.
 pub trait RegexEngine: Send + Sync + 'static {
@@ -578,7 +447,6 @@ impl RegexEngine for NoopRegexEngine {
     }
 }
 
-/// Single morphological token produced by [`MorphAnalyzer::tokenize`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MorphToken {
     pub surface: String,
@@ -588,7 +456,7 @@ pub struct MorphToken {
     pub range: Range<usize>,
 }
 
-/// Japanese morphological analyzer implemented by L1 `hikari-mecab` (B18/B5/B10).
+/// Japanese morphological analyzer.
 ///
 /// `tokenize` may load dictionaries or block on CPU; call off the UI thread.
 pub trait MorphAnalyzer: Send + Sync + 'static {
@@ -642,7 +510,6 @@ pub enum MemoryFontSource {
     ProjectFolder,
 }
 
-/// Immutable, SHA-256-deduplicated font payload shared between B7, B3 (`SubtitleRenderer`), and B9.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MemoryFont {
     pub name: String,
@@ -698,7 +565,7 @@ impl FontEnvironment {
     }
 }
 
-/// System font enumeration and lookup implemented by B7 (fontconfig / DirectWrite).
+/// System font enumeration and lookup.
 ///
 /// `list_faces` and `resolve` may block on font-cache scans and must run off the UI thread.
 pub trait FontResolver: Send + Sync + 'static {
@@ -728,7 +595,6 @@ impl FontResolver for NoopFontResolver {
     }
 }
 
-/// ASS style subset required to measure rendered text extents (`fx.text_measure.*`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextMeasureStyle {
     pub font_family: String,
@@ -798,7 +664,6 @@ impl Default for TextMeasureStyle {
     }
 }
 
-/// Measured text metrics matching Aegisub's `aegisub.text_extents` and visual tools (`B4`, `B10`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct TextExtents {
     pub width: f64,
@@ -807,7 +672,7 @@ pub struct TextExtents {
     pub ext_lead: f64,
 }
 
-/// Font-backed text measurement service implemented by B7 and consumed by B4 (Visual tools) and B10 (Automation).
+/// Font-backed text measurement service.
 ///
 /// `measure` and `measure_many` may touch font caches or shaping engines and may block; call off the UI thread for batches.
 pub trait TextMeasurePort: Send + Sync + 'static {
@@ -849,14 +714,13 @@ impl TextMeasurePort for NoopTextMeasurePort {
     }
 }
 
-/// Lowest and highest signed 16-bit PCM sample in each requested time slice (`audio.peaks`, B5 → B8 + B10).
+/// Lowest and highest signed 16-bit PCM sample in each requested time slice.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AudioPeakBuckets {
     pub min: Vec<i16>,
     pub max: Vec<i16>,
 }
 
-/// Why [`AudioPeaksPort::peaks`] could not return buckets for a time range.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AudioPeaksError {
     NoAudio,
@@ -878,7 +742,7 @@ impl fmt::Display for AudioPeaksError {
 
 impl std::error::Error for AudioPeaksError {}
 
-/// Read-only waveform peak query service implemented by Audio (B5) and consumed by Node Effects (B8) and Automation (B10).
+/// Read-only waveform peak query service.
 ///
 /// `peaks` may read cached peak tables or PCM stores and may block; call off the UI thread for batch queries.
 pub trait AudioPeaksPort: Send + Sync + 'static {
@@ -918,7 +782,6 @@ impl AudioPeaksPort for NoopAudioPeaksPort {
     }
 }
 
-/// Font style parameters for outlining UTF-8 text as ASS vector drawings (`drawings.text`, B7 → B8 + B4).
 #[derive(Clone, Debug, PartialEq)]
 pub struct GlyphStyle {
     pub family: String,
@@ -958,7 +821,7 @@ pub struct TextOutline {
     pub descent: f64,
 }
 
-/// Font-backed text outline service implemented by B7 (FreeType/HarfBuzz) and consumed by Node Effects (B8) and Visual Tools (B4).
+/// Font-backed text outline service.
 ///
 /// `outline` resolves fonts and traces glyph curves and may block; call off the UI thread.
 pub trait GlyphOutlinePort: Send + Sync + 'static {
@@ -982,16 +845,6 @@ impl GlyphOutlinePort for NoopGlyphOutlinePort {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum NodeParamValue {
-    Bool(bool),
-    Int(i64),
-    Float(f64),
-    Text(String),
-    Color([u8; 4]),
-    Json(String),
-}
-
 /// A port of a plugin's node, as its manifest declares it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NodePluginPort {
@@ -1001,7 +854,6 @@ pub struct NodePluginPort {
     pub fallback_json: Option<String>,
 }
 
-/// Plugin-provided node definition published by Plugins (B11) and consumed by Node Effects (B8).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NodePluginDescriptor {
     pub plugin: String,
@@ -1169,7 +1021,6 @@ impl Default for NodeValue {
 
 pub type NodeRows = Vec<Vec<NodeValue>>;
 
-/// Batch evaluation call sent by Node Effects (B8) to [`LuaNodeExecutor`] (B10).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct NodeCall {
     pub node: String,
@@ -1185,38 +1036,17 @@ pub struct NodeFailure {
     pub stops_run: bool,
 }
 
-/// Plugin node catalog provider decoupling Node Effects (B8) from Plugins (B11).
+/// Plugin node catalog provider.
 ///
 /// `list_nodes` reads cached plugin metadata and should not block.
 pub trait NodePluginProvider: Send + Sync + 'static {
-    fn is_noop(&self) -> bool {
-        false
-    }
-
     /// Reads every node's code from disk; call it again only when [`Self::generation`] changed.
     fn list_nodes(&self) -> NodePluginListing;
 
     fn generation(&self) -> u64;
 }
 
-#[derive(Clone, Copy, Debug, Default)]
-pub struct NoopNodePluginProvider;
-
-impl NodePluginProvider for NoopNodePluginProvider {
-    fn is_noop(&self) -> bool {
-        true
-    }
-
-    fn list_nodes(&self) -> NodePluginListing {
-        NodePluginListing::default()
-    }
-
-    fn generation(&self) -> u64 {
-        0
-    }
-}
-
-/// Lua node-effect executor implemented by Automation (B10) over `hikari-lua-helper` and consumed by Node Effects (B8).
+/// Lua node-effect executor.
 ///
 /// `run` crosses an IPC boundary to `hikari-lua-helper` and may block; always call off the UI thread.
 pub trait LuaNodeExecutor: Send + Sync + 'static {
@@ -1243,7 +1073,7 @@ impl LuaNodeExecutor for NoopLuaNodeExecutor {
     }
 }
 
-/// OS-backed secret storage shared by Source Control (B9), Plugins (B11), and AI (B13).
+/// OS-backed secret storage shared by Source Control, Plugins, and AI.
 ///
 /// `read`, `write`, and `remove` may block on Secret Service D-Bus or Win32 DPAPI I/O; call off the UI thread.
 pub trait CredentialStore: Send + Sync + 'static {
@@ -1302,7 +1132,6 @@ pub struct ServiceRegistry {
     text_measure: Arc<dyn TextMeasurePort>,
     audio_peaks: Arc<dyn AudioPeaksPort>,
     glyph_outlines: Arc<dyn GlyphOutlinePort>,
-    node_plugin_provider: Arc<dyn NodePluginProvider>,
     lua_node_executor: Arc<dyn LuaNodeExecutor>,
     credential_store: Arc<dyn CredentialStore>,
 }
@@ -1325,7 +1154,6 @@ impl ServiceRegistry {
             text_measure: Arc::new(NoopTextMeasurePort),
             audio_peaks: Arc::new(NoopAudioPeaksPort),
             glyph_outlines: Arc::new(NoopGlyphOutlinePort),
-            node_plugin_provider: Arc::new(NoopNodePluginProvider),
             lua_node_executor: Arc::new(NoopLuaNodeExecutor),
             credential_store: Arc::new(NoopCredentialStore),
         }
@@ -1361,9 +1189,6 @@ impl ServiceRegistry {
         if self.glyph_outlines.is_noop() {
             out.push("glyph_outlines");
         }
-        if self.node_plugin_provider.is_noop() {
-            out.push("node_plugin_provider");
-        }
         if self.lua_node_executor.is_noop() {
             out.push("lua_node_executor");
         }
@@ -1379,10 +1204,6 @@ impl ServiceRegistry {
             .into_iter()
             .filter(|slot| !allowed_pending.contains(slot))
             .collect()
-    }
-
-    pub fn is_complete(&self) -> bool {
-        self.missing().is_empty()
     }
 
     pub fn with_spell_checker(mut self, service: Arc<dyn SpellChecker>) -> Self {
@@ -1430,11 +1251,6 @@ impl ServiceRegistry {
         self
     }
 
-    pub fn with_node_plugin_provider(mut self, service: Arc<dyn NodePluginProvider>) -> Self {
-        self.node_plugin_provider = service;
-        self
-    }
-
     pub fn with_lua_node_executor(mut self, service: Arc<dyn LuaNodeExecutor>) -> Self {
         self.lua_node_executor = service;
         self
@@ -1443,54 +1259,6 @@ impl ServiceRegistry {
     pub fn with_credential_store(mut self, service: Arc<dyn CredentialStore>) -> Self {
         self.credential_store = service;
         self
-    }
-
-    pub fn set_spell_checker(&mut self, service: Arc<dyn SpellChecker>) {
-        self.spell_checker = service;
-    }
-
-    pub fn set_subtitle_renderer(&mut self, service: Arc<dyn SubtitleRendererFactory>) {
-        self.subtitle_renderer = service;
-    }
-
-    pub fn set_shape_clipper(&mut self, service: Arc<dyn ShapeClipper>) {
-        self.shape_clipper = service;
-    }
-
-    pub fn set_regex_engine(&mut self, service: Arc<dyn RegexEngine>) {
-        self.regex_engine = service;
-    }
-
-    pub fn set_morph_analyzer(&mut self, service: Arc<dyn MorphAnalyzer>) {
-        self.morph_analyzer = service;
-    }
-
-    pub fn set_font_resolver(&mut self, service: Arc<dyn FontResolver>) {
-        self.font_resolver = service;
-    }
-
-    pub fn set_text_measure(&mut self, service: Arc<dyn TextMeasurePort>) {
-        self.text_measure = service;
-    }
-
-    pub fn set_audio_peaks(&mut self, service: Arc<dyn AudioPeaksPort>) {
-        self.audio_peaks = service;
-    }
-
-    pub fn set_glyph_outlines(&mut self, service: Arc<dyn GlyphOutlinePort>) {
-        self.glyph_outlines = service;
-    }
-
-    pub fn set_node_plugin_provider(&mut self, service: Arc<dyn NodePluginProvider>) {
-        self.node_plugin_provider = service;
-    }
-
-    pub fn set_lua_node_executor(&mut self, service: Arc<dyn LuaNodeExecutor>) {
-        self.lua_node_executor = service;
-    }
-
-    pub fn set_credential_store(&mut self, service: Arc<dyn CredentialStore>) {
-        self.credential_store = service;
     }
 
     pub fn spell_checker(&self) -> &Arc<dyn SpellChecker> {
@@ -1527,10 +1295,6 @@ impl ServiceRegistry {
 
     pub fn glyph_outlines(&self) -> &Arc<dyn GlyphOutlinePort> {
         &self.glyph_outlines
-    }
-
-    pub fn node_plugin_provider(&self) -> &Arc<dyn NodePluginProvider> {
-        &self.node_plugin_provider
     }
 
     pub fn lua_node_executor(&self) -> &Arc<dyn LuaNodeExecutor> {

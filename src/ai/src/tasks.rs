@@ -21,8 +21,9 @@ pub struct TaskScope {
     pub lines: Vec<i64>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum TaskStatus {
+    #[default]
     Running,
     Done,
     Failed,
@@ -45,7 +46,7 @@ pub enum TaskRefusal {
     Stopped,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AgentTask {
     pub parent: String,
     pub id: String,
@@ -61,27 +62,6 @@ pub struct AgentTask {
     pub target: String,
     pub scope: Option<TaskScope>,
     pub swarm: Option<SwarmLease>,
-}
-
-impl Default for AgentTask {
-    fn default() -> Self {
-        Self {
-            parent: String::new(),
-            id: String::new(),
-            brief: String::new(),
-            role: String::new(),
-            client_request_id: String::new(),
-            parent_turn: 0,
-            document_title: String::new(),
-            lines: Vec::new(),
-            status: TaskStatus::Running,
-            stopped_for: String::new(),
-            summary: String::new(),
-            target: String::new(),
-            scope: None,
-            swarm: None,
-        }
-    }
 }
 
 #[derive(Debug, Clone)]

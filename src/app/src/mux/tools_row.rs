@@ -15,7 +15,6 @@ use super::window::dialogs;
 use super::{chosen_folder, find_tools, on_own_thread, text};
 use crate::lifecycle::dialog_window::{tr, tr_args};
 
-/// What the chosen folder has, looked for when Settings first shows it.
 #[derive(Default)]
 struct Found {
     folder: Option<PathBuf>,
@@ -119,7 +118,6 @@ pub(super) fn folder_request() -> OpenFolderRequest {
         role: FileDialogRole::Custom("mkvToolNix"),
         prompt_ftl: Cow::Borrowed("matroska-mux-choose-mkvtoolnix"),
         multiple: false,
-        initial_dir: None,
     }
 }
 

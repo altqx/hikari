@@ -60,7 +60,7 @@ Run in Winix VM window 6 via `spikes/build/winix-build.ps1` (`job-bffe52eab2b542
 
 Checked with `cargo-deny 0.22.2` against the four targets in `rust/deny.toml` (`x86_64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`, `aarch64-unknown-linux-gnu`, `aarch64-pc-windows-msvc`), with `multiple-versions = "deny"`, `multiple-versions-include-dev = true`, `include-dev = true`, and `yanked = "deny"`.
 
-The ready-to-adopt draft configuration is in [`build-deny.toml`](build-deny.toml) (leaving `rust/deny.toml` untouched until cutover). The old `cxx-qt` git source (`altqx/cxx-qt`) and its three `cxx-qt` skips (`codespan-reporting@0.11.1`, `unicode-width@0.1.14`; `syn@2.0.119` stays for GPUI) drop out when Qt/cxx-qt is removed.
+The root [`deny.toml`](../../../deny.toml) took over the skip lists at cutover. The old `cxx-qt` git source (`altqx/cxx-qt`) and its three `cxx-qt` skips (`codespan-reporting@0.11.1`, `unicode-width@0.1.14`; `syn@2.0.119` stays for GPUI) drop out when Qt/cxx-qt is removed.
 
 ### 1. `gpui = "=0.3.0"` + `gpui_platform = "=0.3.0"` alone (637 packages)
 
@@ -153,7 +153,7 @@ Measured on **sapphire** (uncalibrated, warm page cache). The GPUI spike ran und
 
 ## What Phase 1 should build
 
-1. **Adopt `docs/rewrite/spikes/build-deny.toml` at cutover:** move `rust/deny.toml` to the root workspace with the GPUI-only skip list (19 entries) or the GPUI + `gpui-kit` list (35 entries) depending on the docking spike's verdict, dropping the `altqx/cxx-qt` git source and its two non-`syn` skips. Re-audit whenever `gpui` or `gpui-kit` bumps so obsolete skips are removed rather than left stale.
+1. **Keep the root `deny.toml` current** (it took over the skip lists above at cutover). Re-audit whenever `gpui` or `gpui-kit` bumps so obsolete skips are removed rather than left stale.
 2. **Simplify the AlmaLinux 9 floor container (`packaging/linux/floor/almalinux9.sh`):** drop Qt, CMake, and Qt-only XCB/GL/Wayland packages; keep `gcc-toolset-14`, `pkgconf-pkg-config`, `libxcb-devel`, `libX11-devel`, `libxkbcommon{,-x11}-devel`, `wayland-devel`, `mesa-lib{EGL,GL}-devel`, `fontconfig-devel`, `freetype-devel`, plus only what the kept C libraries (FFmpeg/FFMS2, libass, LuaJIT, MeCab, PCRE2) need.
 3. **Keep strict two-phase offline CI:** run `cargo fetch --locked` once with network, then build with `CARGO_NET_OFFLINE=true cargo build --release --frozen` (and `--network=none` in the floor container). Keep `RUSTC_WRAPPER=` in local build units and mount only `registry/` + `git/` into containers so the host's `config.toml` cannot inject `kache`.
 4. **Watch `.gitignore` for `build/`:** root `.gitignore` line 247 ignores any folder named `build/`, which silently ignores `spikes/build/` (and would hide any `src/**/build/` directory) unless anchored to `/build/`. Anchor it at cutover.

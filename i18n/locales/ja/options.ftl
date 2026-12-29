@@ -418,8 +418,6 @@ options-open-video-from-the-context = フルスクリーン中の右クリック
 
 options-open-video-at-the-active = 動画を開いたときに現在の行の時刻へ移動
 
-options-player = プレーヤー
-
 options-subtitles-on-video = 動画上の字幕
 
 options-preview-subtitles-at = 字幕プレビューの解像度
@@ -441,8 +439,6 @@ options-decoding = デコード
 options-decode-video-with-the-graphics-card = グラフィックカードで動画をデコード
 
 options-plays-large-videos-more-smoothly-turn = 高解像度動画の再生を滑らかにします。映像が乱れたり真っ黒になったりする場合はオフにしてください。次に動画を開いたときに反映されます。
-
-options-applies-when-the-video-opens = 次に動画を開いたときに反映されます。
 
 options-preferred-audio = 優先する音声トラック
 
@@ -865,8 +861,6 @@ options-hikarisub-makes-each-request-over = インストール時に宣言され
 
 options-shortcuts-hotkeys-txt = ショートカット (Hotkeys.txt)
 
-options-all-files = すべてのファイル (*)
-
 options-import-legacy-shortcuts-a251f077 = 旧版のショートカットをインポート
 
 options-vector-clip-smoothing = ベクタークリップの滑らかさ
@@ -922,13 +916,6 @@ options-blue = 青
 options-purple = 紫
 
 options-pink = ピンク
-
-options-themes = テーマ
-
-options-a-built-in-theme-could = 組み込みテーマを読み込めなかったため、代わりに「ダーク」を使用します。
-
-# A plugin's spelling dictionary: %1 is its title, %2 the plugin's name.
-options-text-a99d9f30 = { $arg1 }（{ $arg2 }）
 
 options-put-dic-and-aff-files = .dic と .aff ファイルを「Dictionary」フォルダーに配置してください
 
@@ -1318,8 +1305,6 @@ options-not-offered-hikarisub-can-t = 利用不可: この環境では専用ツ�
 options-on-windows-this-agent-runs = Windows ではこのエージェントを制限付き権限で実行します。ファイルや他アプリの保存済みパスワードは読めますが、HikariSub のキーにはアクセスできません。
 
 options-is-older-than-the-oldest-031309b8 = { $arg1 } は HikariSub が対応する最小バージョン（{ $arg2 }）より古いです。ターミナルで次を実行してください:
-
-options-command = コマンド
 
 options-arguments = 引数
 
@@ -1726,8 +1711,6 @@ options-a-project-can-t-set-0a50e93a = プロジェクト側では「{ $arg1 }�
 options-project-toml-can-t-be = project.toml に書き込めません。
 
 options-keep-the-layout-when-splitting = カラオケ音節で分割するときレイアウトを維持
-
-options-fit-video-panel-to-video = 動画パネルを動画に合わせる
 
 options-resize-the-video-panel-to-match = 動画のアスペクト比に合わせて動画パネルのサイズを調整します。
 

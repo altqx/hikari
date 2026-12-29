@@ -576,26 +576,12 @@ fn find_missing(
 
 pub fn missing_text(manifest: &Manifest, english: &Catalog) -> Option<(String, String)> {
     let mut missing = None;
-    find_missing(&mut missing, &manifest.name, || "/name".into(), english);
-    find_missing(
-        &mut missing,
-        &manifest.description,
-        || "/description".into(),
-        english,
-    );
-    find_missing(
-        &mut missing,
-        &manifest.summary,
-        || "/summary".into(),
-        english,
-    );
+    let mut check = |text: &str, at: String| find_missing(&mut missing, text, || at, english);
+    check(&manifest.name, "/name".into());
+    check(&manifest.description, "/description".into());
+    check(&manifest.summary, "/summary".into());
     for (i, shot) in manifest.screenshots.iter().enumerate() {
-        find_missing(
-            &mut missing,
-            &shot.caption,
-            || format!("/screenshots/{i}/caption"),
-            english,
-        );
+        check(&shot.caption, format!("/screenshots/{i}/caption"));
     }
     for (opt, path) in [
         (
@@ -610,121 +596,60 @@ pub fn missing_text(manifest: &Manifest, english: &Catalog) -> Option<(String, S
         (&manifest.permissions.presence, "/permissions/presence"),
     ] {
         if let Some(s) = opt {
-            find_missing(&mut missing, s, || path.into(), english);
+            check(s, path.into());
         }
     }
-    find_missing(
-        &mut missing,
+    check(
         &manifest.permissions.network_reason,
-        || "/permissions/network/reason".into(),
-        english,
+        "/permissions/network/reason".into(),
     );
     for (i, f) in manifest.permissions.files.iter().enumerate() {
-        find_missing(
-            &mut missing,
-            &f.title,
-            || format!("/permissions/files/{i}/title"),
-            english,
-        );
-        find_missing(
-            &mut missing,
-            &f.reason,
-            || format!("/permissions/files/{i}/reason"),
-            english,
-        );
+        check(&f.title, format!("/permissions/files/{i}/title"));
+        check(&f.reason, format!("/permissions/files/{i}/reason"));
     }
     for (i, c) in manifest.commands.iter().enumerate() {
-        find_missing(
-            &mut missing,
-            &c.title,
-            || format!("/contributes/commands/{i}/title"),
-            english,
-        );
-        find_missing(
-            &mut missing,
-            &c.description,
-            || format!("/contributes/commands/{i}/description"),
-            english,
-        );
+        let at = format!("/contributes/commands/{i}");
+        check(&c.title, format!("{at}/title"));
+        check(&c.description, format!("{at}/description"));
     }
     for (i, p) in manifest.panels.iter().enumerate() {
-        find_missing(
-            &mut missing,
-            &p.title,
-            || format!("/contributes/panels/{i}/title"),
-            english,
-        );
+        check(&p.title, format!("/contributes/panels/{i}/title"));
     }
     for (i, s) in manifest.status_items.iter().enumerate() {
-        find_missing(
-            &mut missing,
-            &s.title,
-            || format!("/contributes/statusItems/{i}/title"),
-            english,
-        );
-        find_missing(
-            &mut missing,
-            &s.text,
-            || format!("/contributes/statusItems/{i}/text"),
-            english,
-        );
-        find_missing(
-            &mut missing,
-            &s.tooltip,
-            || format!("/contributes/statusItems/{i}/tooltip"),
-            english,
-        );
+        let at = format!("/contributes/statusItems/{i}");
+        check(&s.title, format!("{at}/title"));
+        check(&s.text, format!("{at}/text"));
+        check(&s.tooltip, format!("{at}/tooltip"));
     }
     for (i, s) in manifest.settings.iter().enumerate() {
-        find_missing(
-            &mut missing,
-            &s.title,
-            || format!("/contributes/settings/{i}/title"),
-            english,
-        );
+        let at = format!("/contributes/settings/{i}");
+        check(&s.title, format!("{at}/title"));
         if let Some(obj) = s.definition.as_object() {
             for field in ["description", "group", "deprecated"] {
                 if let Some(text) = obj.get(field).and_then(Value::as_str) {
-                    find_missing(
-                        &mut missing,
-                        text,
-                        || format!("/contributes/settings/{i}/{field}"),
-                        english,
-                    );
+                    check(text, format!("{at}/{field}"));
                 }
             }
             if let Some(words) = obj.get("keywords").and_then(Value::as_array) {
                 for (j, word) in words.iter().enumerate() {
                     if let Some(word) = word.as_str() {
-                        find_missing(
-                            &mut missing,
-                            word,
-                            || format!("/contributes/settings/{i}/keywords/{j}"),
-                            english,
-                        );
+                        check(word, format!("{at}/keywords/{j}"));
                     }
                 }
             }
             if let Some(opts) = obj.get("options").and_then(Value::as_array) {
                 for (j, opt) in opts.iter().enumerate() {
                     if let Some(t) = opt.get("title").and_then(Value::as_str) {
-                        find_missing(
-                            &mut missing,
-                            t,
-                            || format!("/contributes/settings/{i}/options/{j}/title"),
-                            english,
-                        );
+                        check(t, format!("{at}/options/{j}/title"));
                     }
                 }
             }
         }
     }
     for (i, t) in manifest.ai_tools.iter().enumerate() {
-        find_missing(
-            &mut missing,
+        check(
             &t.description,
-            || format!("/contributes/aiTools/{i}/description"),
-            english,
+            format!("/contributes/aiTools/{i}/description"),
         );
     }
     missing.or_else(|| missing_content_text(manifest, english))

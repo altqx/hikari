@@ -32,7 +32,6 @@ pub(crate) fn push_button(
     if primary { button.primary() } else { button }
 }
 
-/// qt-final's `IconButton`: `name` is its tooltip and what a screen reader says.
 pub(crate) fn icon_push_button(id: impl Into<ElementId>, role: &str, name: SharedString) -> Button {
     Button::new(id, "").icon(role.to_owned()).tooltip(name)
 }
@@ -101,7 +100,6 @@ impl InputsHome {
 
 type TextChanged<K, V> = fn(&mut V, K, String, &mut Context<V>);
 
-/// The text fields of the window `V`. What is typed goes to `changed`.
 pub(crate) struct TextBoxes<K, V> {
     home: InputsHome,
     boxes: HashMap<K, (Entity<InputState>, Subscription)>,
@@ -149,7 +147,6 @@ impl<K: Copy + Eq + Hash + 'static, V: 'static> TextBoxes<K, V> {
     }
 }
 
-/// Where data is pasted or typed as many lines of plain text.
 pub(crate) fn data_area(
     id: impl Into<ElementId>,
     state: &Entity<TextareaState>,

@@ -230,10 +230,6 @@ pub(crate) fn open_dialog_of<V: 'static>(id: &str, cx: &App) -> Option<FramedVie
     FramedView::in_window(window, cx)
 }
 
-pub fn close_dialog_window(window: &mut Window) {
-    window.remove_window();
-}
-
 /// Lays out a dialog body and footer like qt-final `DialogWindow.qml`, sizing the window height to
 /// the content so collapsible sections grow and shrink it.
 pub struct DialogLayout {

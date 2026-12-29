@@ -24,19 +24,23 @@ impl From<VcsFailure> for Stop {
     }
 }
 
-/// An action's texts: what it is doing while it runs, and what couldn't be done when it fails.
 #[derive(Clone, Copy)]
 pub(crate) struct Action {
     pub doing: &'static str,
     pub failed: &'static str,
-    /// Its Git may sign in with the user's accounts.
     pub reaches_server: bool,
 }
 
-/// Which repository an action works in.
+pub(super) const fn local(doing: &'static str, failed: &'static str) -> Action {
+    Action {
+        doing,
+        failed,
+        reaches_server: false,
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum Where<'a> {
-    /// The current one of this shell window.
     Window(WindowId),
     Root(&'a Path),
 }
@@ -50,7 +54,6 @@ impl Where<'_> {
     }
 }
 
-/// One action in one repository: its questions, its Git jobs, and its failure.
 pub(crate) struct Flow {
     pub source_control: Entity<SourceControl>,
     pub root: PathBuf,
@@ -132,12 +135,10 @@ impl Flow {
         })
     }
 
-    /// What the flow does from now on, for its texts.
     pub fn turn_to(&self, action: Action) {
         self.action.set(action);
     }
 
-    /// Starts `work`, and nothing else in the repository until it ends.
     pub fn start(
         within: (&Entity<SourceControl>, Where<'_>),
         action: Action,
@@ -162,7 +163,6 @@ impl Flow {
             .detach();
     }
 
-    /// Queues one quick `job`. More of them can follow before it ends.
     pub fn queue(
         within: (&Entity<SourceControl>, Where<'_>),
         action: Action,

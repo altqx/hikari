@@ -226,17 +226,10 @@ pub(crate) fn dispatch_operation(
         OpKind::MotionInspect => op_motion_inspect(host, caller, params),
         OpKind::MotionApplyTracking => op_motion_apply_tracking(api, host, caller, params),
         OpKind::NodeTraceImage => op_node_trace_image(api, host, caller, params),
-        OpKind::Delegate => {
-            if let Some(delegate) = host.delegate.as_deref_mut()
-                && let Some(result) = delegate.handle(op, caller, params)
-            {
-                return result;
-            }
-            fail(
-                errors::UNAVAILABLE,
-                format!("Operation \"{op}\" is not wired on this host."),
-            )
-        }
+        OpKind::Delegate => fail(
+            errors::UNAVAILABLE,
+            format!("Operation \"{op}\" is not wired on this host."),
+        ),
     }
 }
 

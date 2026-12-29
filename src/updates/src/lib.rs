@@ -10,27 +10,21 @@ pub mod markdown;
 pub mod signature;
 pub mod whats_new;
 
-pub use apply::{
-    ApplyEnv, DELETE, FILE_ADD_SUBDIRECTORY, FILE_APPEND_DATA, FILE_DELETE_CHILD,
-    FILE_GENERIC_EXECUTE, FILE_GENERIC_READ, FILE_WRITE_DATA, TreeEntry, WRITE_DAC, WRITE_OWNER,
-    apply, apply_for_arch, command_line, is_protected, parse_windows_command_line,
-    quote_windows_arg,
-};
+pub use apply::{ApplyEnv, apply, apply_for_arch, command_line, quote_windows_arg};
 pub use check::{
     APPLY_BAD_ARGUMENTS, APPLY_FAILED, APPLY_MISMATCH, APPLY_NO_SUMS, APPLY_OK,
     APPLY_UPDATE_SWITCH, ApplyRequest, InstallCheck, MANIFEST_ASSET, MAX_CANDIDATES,
     MAX_MANIFEST_BYTES, MAX_PACKAGE_BYTES, MAX_SUMS_BYTES, MAX_WHATS_NEW, ManifestFields,
-    ManifestPackageFields, ManifestResult, ManifestStatus, OfferKind, PluginTestArguments,
-    ReleaseAsset, ReleaseEntry, ReleasePackages, SUMS_NAME, StartupArguments, UPDATE_DAY_SECS,
-    UPDATE_WEEK_SECS, UpdateOffer, UpdatePackage, WhatsNewShown, WindowRequest,
-    appimage_staging_path, asset_name_for, automatic_check_due, check_install_version,
-    check_listed_sha256, choose_offer, choose_offer_for_arch, dotted_version_at_least,
-    download_deadline_ms, fallback_packages, find_newer_release, is_allowed_download_host,
+    ManifestPackageFields, ManifestResult, ManifestStatus, OfferKind, ReleaseAsset, ReleaseEntry,
+    ReleasePackages, SUMS_NAME, UPDATE_DAY_SECS, UPDATE_WEEK_SECS, UpdateOffer, UpdatePackage,
+    WhatsNewShown, appimage_staging_path, asset_name_for, automatic_check_due,
+    check_install_version, check_listed_sha256, choose_offer, choose_offer_for_arch,
+    dotted_version_at_least, download_deadline_ms, fallback_packages, is_allowed_download_host,
     is_plain_windows_path, is_prerelease, is_release_version, is_sha256_hex, is_valid_asset_name,
     is_valid_url_tag, listed_sha256, manifest_key_for_arch, manual_install_command,
-    nsis_update_arguments, offered_to, package_kind_label, parse_apply_arguments,
-    parse_startup_arguments, read_manifest, sums_url, update_candidates, update_copy_key,
-    whats_new_copy_key, whats_new_releases, whats_new_shown, whats_new_since,
+    nsis_update_arguments, offered_to, package_kind_label, parse_apply_arguments, read_manifest,
+    sums_url, update_candidates, update_copy_key, whats_new_copy_key, whats_new_releases,
+    whats_new_shown, whats_new_since,
 };
 pub use checker::{
     BoxedStorage, CheckEvent, OfferInfo, SkipReason, SkippedRelease, UpdateChecker, UpdateFeed,
@@ -40,7 +34,7 @@ pub use installer::{
     RevealCallback, ShellRun, UpdateEnvironment, UpdateInstaller, UpdateProblem, UpdateTransport,
     WindowsHost, default_cache_dir,
 };
-pub use markdown::{is_web_link, render_markdown};
+pub use markdown::is_web_link;
 pub use signature::{
     MANIFEST_SIGNATURE_ASSET, RELEASE_KEYS, SignatureProblem, release_keys,
     release_signature_problem, release_trusted_comment, signature_problem_text,

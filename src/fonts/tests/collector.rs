@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::io::Read;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 
 use flate2::read::DeflateDecoder;
 use hikari_fonts::{
@@ -46,58 +46,23 @@ impl OwnedTab {
     }
 }
 
+#[derive(Default)]
 struct MemoryOutput {
-    open_ok: bool,
-    fail_folder: bool,
-    failing: BTreeSet<String>,
     failing_links: BTreeSet<String>,
     written: Vec<String>,
     linked: Vec<(String, String)>,
     label_text: Option<String>,
     committed: bool,
     discarded: bool,
-    opened: bool,
-    commit_ok: bool,
-    cancel_after_put: Option<Arc<AtomicBool>>,
-}
-
-impl Default for MemoryOutput {
-    fn default() -> Self {
-        Self {
-            open_ok: true,
-            fail_folder: false,
-            failing: BTreeSet::new(),
-            failing_links: BTreeSet::new(),
-            written: Vec::new(),
-            linked: Vec::new(),
-            label_text: None,
-            committed: false,
-            discarded: false,
-            opened: false,
-            commit_ok: true,
-            cancel_after_put: None,
-        }
-    }
 }
 
 impl CollectorOutput for MemoryOutput {
     fn open(&mut self) -> bool {
-        self.opened = true;
-        self.open_ok
-    }
-
-    fn folder_failed(&self) -> bool {
-        self.fail_folder
+        true
     }
 
     fn put(&mut self, name: &str, _bytes: &[u8]) -> bool {
-        if self.failing.contains(name) {
-            return false;
-        }
         self.written.push(name.to_owned());
-        if let Some(flag) = &self.cancel_after_put {
-            flag.store(true, Ordering::Relaxed);
-        }
         true
     }
 
@@ -121,7 +86,7 @@ impl CollectorOutput for MemoryOutput {
 
     fn commit(&mut self) -> bool {
         self.committed = true;
-        self.commit_ok
+        true
     }
 
     fn discard(&mut self) {
@@ -269,7 +234,7 @@ fn real_faces_are_not_called_simulated() {
 #[test]
 fn check_mode_counts_families_and_warns_as_legacy() {
     let fonts = arial_and_times();
-    let mut collector = FontCollector::new(&fonts, None);
+    let collector = FontCollector::new(&fonts, None);
     let t0 = OwnedTab::new(
         0,
         build_ass_script(
@@ -301,7 +266,7 @@ fn check_mode_counts_families_and_warns_as_legacy() {
 #[test]
 fn each_used_face_is_listed_with_its_status_file_and_lines() {
     let fonts = arial_and_times();
-    let mut collector = FontCollector::new(&fonts, None);
+    let collector = FontCollector::new(&fonts, None);
     let t0 = OwnedTab::new(
         0,
         build_ass_script(
@@ -363,7 +328,7 @@ fn each_used_face_is_listed_with_its_status_file_and_lines() {
 #[test]
 fn copy_counts_files_and_writes_each_file_once() {
     let fonts = arial_and_times();
-    let mut collector = FontCollector::new(&fonts, None);
+    let collector = FontCollector::new(&fonts, None);
     let t0 = OwnedTab::new(
         0,
         build_ass_script(
@@ -384,7 +349,7 @@ fn copy_counts_files_and_writes_each_file_once() {
     assert!(review.complete());
 
     let mut out = MemoryOutput::default();
-    let res = collector.apply(&review, &mut out, false, None);
+    let res = collector.apply(&review, &mut out, None);
     assert_eq!(out.written, vec!["arial.ttf", "arialbd.ttf", "times.ttf"]);
     assert_eq!(res.found_count, 3);
     assert_eq!(res.not_copied_count, 0);
@@ -396,7 +361,7 @@ fn copy_counts_files_and_writes_each_file_once() {
 #[test]
 fn a_failed_link_is_counted_and_labelled() {
     let fonts = arial_and_times();
-    let mut collector = FontCollector::new(&fonts, None);
+    let collector = FontCollector::new(&fonts, None);
     let t0 = OwnedTab::new(
         0,
         build_ass_script(&["Default,Arial,0,0", "T,Times,0,0"], &["Default,a", "T,b"]),
@@ -412,7 +377,7 @@ fn a_failed_link_is_counted_and_labelled() {
         .expect("prepare");
     let mut out = MemoryOutput::default();
     out.failing_links.insert("times.ttf".to_owned());
-    let r = collector.apply(&review, &mut out, false, None);
+    let r = collector.apply(&review, &mut out, None);
     assert_eq!(r.linked_count, 1);
     assert_eq!(r.not_copied_count, 1);
     assert!(!r.complete);
@@ -442,7 +407,7 @@ fn a_font_inside_a_video_is_named_after_it_and_copied_where_others_are_linked() 
         0,
         build_ass_script(&["Default,Arial,0,0", "S,Sign,0,0"], &["Default,a", "S,b"]),
     );
-    let mut collector = FontCollector::new(&fonts, None);
+    let collector = FontCollector::new(&fonts, None);
     let link = CollectorAction::LinkToFolder;
     let review = collector
         .prepare(&[tab.as_doc()], link, None, vec![given], None)
@@ -451,7 +416,7 @@ fn a_font_inside_a_video_is_named_after_it_and_copied_where_others_are_linked() 
     assert_eq!(of_sign.expect("Sign").attachment, name);
 
     let mut out = MemoryOutput::default();
-    let result = collector.apply(&review, &mut out, false, None);
+    let result = collector.apply(&review, &mut out, None);
     assert_eq!(
         (result.linked_count, out.written),
         (1, vec!["sign.ttf".to_owned()])
@@ -461,7 +426,7 @@ fn a_font_inside_a_video_is_named_after_it_and_copied_where_others_are_linked() 
 #[test]
 fn cancellation_leaves_nothing_unlabelled() {
     let fonts = arial_and_times();
-    let mut collector = FontCollector::new(&fonts, None);
+    let collector = FontCollector::new(&fonts, None);
     let t0 = OwnedTab::new(0, build_ass_script(&["Default,Arial,0,0"], &["Default,a"]));
     let cancel = AtomicBool::new(true);
     let err = collector
@@ -479,7 +444,7 @@ fn cancellation_leaves_nothing_unlabelled() {
         .prepare(&[t0.as_doc()], CollectorAction::Zip, None, Vec::new(), None)
         .expect("prepare");
     let mut out = MemoryOutput::default();
-    let r = collector.apply(&review, &mut out, false, Some(&cancel));
+    let r = collector.apply(&review, &mut out, Some(&cancel));
     assert!(r.cancelled);
     assert!(!r.complete);
     assert!(out.discarded);
@@ -549,7 +514,7 @@ fn a_font_that_cannot_be_written_leaves_what_was_there() {
 #[test]
 fn keeping_existing_files_writes_only_the_missing_ones() {
     let fonts = arial_and_times();
-    let mut collector = FontCollector::new(&fonts, None);
+    let collector = FontCollector::new(&fonts, None);
     let tab = OwnedTab::new(
         0,
         build_ass_script(&["Default,Arial,0,0", "T,Times,0,0"], &["Default,a", "T,b"]),
@@ -570,7 +535,7 @@ fn keeping_existing_files_writes_only_the_missing_ones() {
     assert_eq!(existing, ["arial.ttf"]);
     review.files.retain(|f| !existing.contains(&f.name));
     let mut out = FolderCollectorOutput::new(dir.path());
-    let r = collector.apply(&review, &mut out, false, None);
+    let r = collector.apply(&review, &mut out, None);
 
     assert_eq!((r.found_count, r.complete), (1, true));
     assert_eq!(names_in(dir.path()), ["arial.ttf", "times.ttf"]);
@@ -589,7 +554,7 @@ fn keeping_existing_files_writes_only_the_missing_ones() {
 #[test]
 fn an_archive_is_replaced_only_once_the_new_one_is_whole() {
     let fonts = arial_and_times();
-    let mut collector = FontCollector::new(&fonts, None);
+    let collector = FontCollector::new(&fonts, None);
     let tab = OwnedTab::new(0, build_ass_script(&["Default,Arial,0,0"], &["Default,a"]));
     let review = collector
         .prepare(
@@ -606,16 +571,12 @@ fn an_archive_is_replaced_only_once_the_new_one_is_whole() {
 
     let stopped = AtomicBool::new(true);
     let mut out = ZipCollectorOutput::new(&archive);
-    assert!(
-        collector
-            .apply(&review, &mut out, false, Some(&stopped))
-            .cancelled
-    );
+    assert!(collector.apply(&review, &mut out, Some(&stopped)).cancelled);
     drop(out);
     assert_eq!(fs::read(&archive).expect("read old"), b"old");
 
     let mut out = ZipCollectorOutput::new(&archive);
-    assert!(collector.apply(&review, &mut out, false, None).written);
+    assert!(collector.apply(&review, &mut out, None).written);
     assert!(
         fs::read(&archive)
             .expect("read new")
@@ -627,7 +588,7 @@ fn an_archive_is_replaced_only_once_the_new_one_is_whole() {
 #[test]
 fn an_archive_that_cannot_be_written_is_not_reported_as_written() {
     let fonts = arial_and_times();
-    let mut collector = FontCollector::new(&fonts, None);
+    let collector = FontCollector::new(&fonts, None);
     let tab = OwnedTab::new(0, build_ass_script(&["Default,Arial,0,0"], &["Default,a"]));
     let review = collector
         .prepare(
@@ -642,7 +603,7 @@ fn an_archive_that_cannot_be_written_is_not_reported_as_written() {
     let taken = dir.path().join("fonts.zip");
     fs::create_dir(&taken).expect("make folder");
 
-    let r = collector.apply(&review, &mut ZipCollectorOutput::new(&taken), false, None);
+    let r = collector.apply(&review, &mut ZipCollectorOutput::new(&taken), None);
     assert!(!r.written && !r.complete);
     assert_eq!((r.found_count, r.not_copied_count), (0, 1));
     assert_eq!(

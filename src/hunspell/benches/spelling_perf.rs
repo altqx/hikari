@@ -185,12 +185,7 @@ fn once_ms(
 }
 
 fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .to_path_buf()
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
 struct Options {
@@ -281,7 +276,7 @@ fn main() -> ExitCode {
         .iter()
         .any(|w| wants_workload(opts.only.as_deref(), w))
     {
-        let spelling = legacy_spelling_text(true);
+        let spelling = legacy_spelling_text();
         let file = generate_lines(5000);
         let mut scratch = SpellScratch::new();
         let mut marks_buf = SpellMarks::default();

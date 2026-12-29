@@ -6,7 +6,6 @@ import { defaultAnnotations, tool, type Tool, type ToolAnnotations, type ToolOpt
 
 export { defaultAnnotations, tool, type Tool, type ToolAnnotations, type ToolOptions };
 
-/** The core tools are always offered; the others come through search_tools. */
 export const kGroups = {
     core: "Documents, lines, styles, selection, media info, files, commands.",
     typeset: "Typesetting: frames, ink bounds, colours, keyframes, tag solvers, render check.",
@@ -29,18 +28,13 @@ export type Group = keyof typeof kGroups;
 
 interface Placement {
     group: Group;
-    /** The tool's name when it isn't the operation's with "." as "_". */
     name?: string;
-    /** When the tool's answer isn't HA1's result as it is. */
     description?: string;
-    /** When the tool takes other parameters than HA1's. */
     params?: (schema: JsonSchema) => JsonSchema;
-    /** When the tool's structured result differs from HA1's raw result. */
     outputSchema?: JsonSchema;
     annotations?: Partial<Omit<ToolAnnotations, "readOnlyHint">>;
 }
 
-/** video.frame's parameters, less maxPixels, which the image budget sets, and with `full`. */
 function frameParams(schema: JsonSchema): JsonSchema {
     const { maxPixels: _, ...properties } = schema.properties as Record<string, JsonSchema>;
     return {
@@ -57,7 +51,6 @@ function frameParams(schema: JsonSchema): JsonSchema {
     };
 }
 
-/** Without `plugin`, which only names a package plugins.scaffold made. */
 function grantedPackageParams(schema: JsonSchema): JsonSchema {
     const { oneOf: _, ...rest } = schema;
     const { file } = schema.properties as Record<string, JsonSchema>;
@@ -70,7 +63,6 @@ function commitParams(schema: JsonSchema): JsonSchema {
     return { ...schema, properties };
 }
 
-/** Where each HA1 operation is offered. An operation added to HA1 is offered once it is placed here. */
 const kPlacements: Partial<Record<OperationName, Placement>> = {
     "documents.list": { group: "core" },
     "documents.get": { group: "core" },
@@ -259,12 +251,6 @@ const kPlacements: Partial<Record<OperationName, Placement>> = {
     "document.reload": { group: "workspace", annotations: { destructiveHint: false, idempotentHint: true } },
 };
 
-/**
- * Operations no tool offers as they are: search_commands wraps commands.list, read_skill the skills, the sidecar
- * knows the version, project.info answers for the window the user works in, not the thread's, and only a
- * translation run Qt approved writes the project files. video.frames answers raw pixel batches no model reads;
- * video.frame gives images. plugins.scaffold answers unavailable. The plugin-only operations refuse every other caller.
- */
 const kUnoffered: readonly OperationName[] = ["commands.list", "skills.list", "skills.read", "api.version", "project.info",
     "hss.inspect", "media.active",
     "translation.project_write", "video.frames", "automation.run_macro", "vcs.refs", "vcs.show", "marks.set",
@@ -278,7 +264,6 @@ const kUnoffered: readonly OperationName[] = ["commands.list", "skills.list", "s
 export interface Entry {
     tool: Tool;
     group: Group;
-    /** Absent for the tools the sidecar answers itself. */
     operation?: OperationName;
 }
 
@@ -291,7 +276,6 @@ interface Operation {
     result?: JsonSchema;
 }
 
-/** HA1's reference, as `api.json` holds it or the app sends it in `initialize`. */
 export interface Reference {
     version?: number;
     $defs: Record<string, JsonSchema>;
@@ -327,7 +311,6 @@ export interface ExtraGroup {
     description: string;
 }
 
-/** The tools one app offers: an operation that app's reference lacks is never offered. */
 export class Catalogue {
     readonly entries: readonly Entry[];
     private readonly operations: Map<string, Operation>;
@@ -345,12 +328,10 @@ export class Catalogue {
         this.entries = this.build();
     }
 
-    /** HA1's text with each operation it names given as the tool that offers it. */
     forModel(text: string): string {
         return text.replace(/\b[a-z]+(?:\.[a-z_]+)+\b/g, (name) => this.toolNames.get(name) ?? name);
     }
 
-    /** HA1's operations that no tool offers and that aren't meant to be left out. */
     unplacedOperations(): string[] {
         return [...this.operations.keys()].filter((name) =>
             !kPlacements[name as OperationName] && !kUnoffered.includes(name as OperationName));
@@ -374,7 +355,6 @@ export class Catalogue {
             [...this.operations.keys()].some((name) => kPlacements[name as OperationName]?.group === group));
     }
 
-    /** search_tools, listing the catalogue's searchable groups and then `extra`. */
     searchToolsTool(extra: readonly ExtraGroup[] = []): Tool {
         const all = [...this.searchable().map((group) => ({ group, description: kGroups[group] as string })), ...extra];
         const groups = all.map(({ group, description }) => `${group} (${description})`).join("; ");

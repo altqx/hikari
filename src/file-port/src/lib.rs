@@ -1,24 +1,13 @@
 #![forbid(unsafe_code)]
 
-//! Durable cancellable atomic file writes, write coordination, and folder reveal.
+//! Durable cancellable atomic file writes.
 
-pub mod coordinator;
-pub mod reveal;
-
-pub use coordinator::{FileWritePort, WriteCoordinator};
-pub use reveal::{
-    FileManagerBus, FolderRevealer, GdbusFileManagerBus, containing_folder, file_uri_for_path,
-    path_from_file_uri, select_in_folder_with,
-};
-
-use hikari_task_pool::TaskPool;
-use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -31,14 +20,6 @@ const ERROR_SHARING_VIOLATION: i32 = 32;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PermitId(pub u64);
 
-/// Logical document identifier tracked by [`WriteCoordinator`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct DocumentId(pub u64);
-
-/// Canonical destination path for a coordinated write.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct DestinationKey(pub PathBuf);
-
 /// Terminal outcome of an atomic file write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum WriteOutcome {
@@ -49,15 +30,6 @@ pub enum WriteOutcome {
     Failed,
 }
 
-/// Coordinated write completion published back to the caller.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct WriteResult {
-    pub document: DocumentId,
-    pub destination: DestinationKey,
-    pub revision: u64,
-    pub outcome: WriteOutcome,
-}
-
 /// Error returned by an injectable publish function during atomic replacement.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PublishError {
@@ -65,11 +37,10 @@ pub enum PublishError {
     Fatal,
 }
 
-pub type CompletionFn = Arc<dyn Fn(PermitId, WriteOutcome) + Send + Sync + 'static>;
 pub type BeforePublishFn = Arc<dyn Fn(PermitId) + Send + Sync + 'static>;
 pub type PublishFn = Arc<dyn Fn(&Path, &Path) -> Result<(), PublishError> + Send + Sync + 'static>;
 
-/// Configuration for [`FilePort`] and [`write_atomic`].
+/// Configuration for [`write_file`] and [`write_atomic`].
 #[derive(Clone)]
 pub struct WriteOptions {
     pub chunk_size: usize,
@@ -294,103 +265,6 @@ fn sync_folder_of(target: &Path) -> Durability {
 #[cfg(not(unix))]
 fn sync_folder_of(_: &Path) -> Durability {
     Durability::Confirmed
-}
-
-#[derive(Default)]
-struct PortState {
-    cancels: HashMap<PermitId, Arc<AtomicBool>>,
-    in_flight: usize,
-}
-
-/// Asynchronous durable file writer backed by a bounded [`TaskPool`].
-pub struct FilePort {
-    pool: Arc<TaskPool>,
-    completion: CompletionFn,
-    options: WriteOptions,
-    state: Arc<(Mutex<PortState>, Condvar)>,
-}
-
-impl FilePort {
-    pub fn new(completion: impl Fn(PermitId, WriteOutcome) + Send + Sync + 'static) -> Self {
-        Self::with_options(completion, WriteOptions::default())
-    }
-
-    pub fn with_options(
-        completion: impl Fn(PermitId, WriteOutcome) + Send + Sync + 'static,
-        options: WriteOptions,
-    ) -> Self {
-        Self::with_pool(Arc::new(TaskPool::new(2)), completion, options)
-    }
-
-    pub fn with_pool(
-        pool: Arc<TaskPool>,
-        completion: impl Fn(PermitId, WriteOutcome) + Send + Sync + 'static,
-        options: WriteOptions,
-    ) -> Self {
-        Self {
-            pool,
-            completion: Arc::new(completion),
-            options,
-            state: Arc::new((Mutex::new(PortState::default()), Condvar::new())),
-        }
-    }
-
-    pub fn start_write(&self, permit: PermitId, destination: &DestinationKey, bytes: Vec<u8>) {
-        let cancel = Arc::new(AtomicBool::new(false));
-        {
-            let mut guard = self.state.0.lock().unwrap_or_else(PoisonError::into_inner);
-            guard.cancels.insert(permit, Arc::clone(&cancel));
-            guard.in_flight += 1;
-        }
-        let path = destination.0.clone();
-        let completion = Arc::clone(&self.completion);
-        let options = self.options.clone();
-        let state = Arc::clone(&self.state);
-        self.pool.submit(move || {
-            let outcome = write_atomic(permit, &path, &bytes, &cancel, &options);
-            completion(permit, outcome);
-            let mut guard = state.0.lock().unwrap_or_else(PoisonError::into_inner);
-            guard.cancels.remove(&permit);
-            guard.in_flight -= 1;
-            if guard.in_flight == 0 {
-                state.1.notify_all();
-            }
-        });
-    }
-
-    pub fn request_cancel(&self, permit: PermitId) {
-        let guard = self.state.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(flag) = guard.cancels.get(&permit) {
-            flag.store(true, Ordering::Release);
-        }
-    }
-
-    pub fn wait_idle(&self) {
-        let mut guard = self.state.0.lock().unwrap_or_else(PoisonError::into_inner);
-        while guard.in_flight > 0 {
-            guard = self
-                .state
-                .1
-                .wait(guard)
-                .unwrap_or_else(PoisonError::into_inner);
-        }
-    }
-}
-
-impl FileWritePort for FilePort {
-    fn start_write(&self, permit: PermitId, destination: &DestinationKey, bytes: Vec<u8>) {
-        FilePort::start_write(self, permit, destination, bytes);
-    }
-
-    fn request_cancel(&self, permit: PermitId) {
-        FilePort::request_cancel(self, permit);
-    }
-}
-
-impl Drop for FilePort {
-    fn drop(&mut self) {
-        self.wait_idle();
-    }
 }
 
 #[cfg(test)]

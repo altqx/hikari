@@ -11,7 +11,6 @@ const PROGRESS_FLOOR_BYTES: usize = 1 << 20;
 pub(crate) type ProgressSink = Arc<dyn Fn(u64, u64) + Send + Sync>;
 pub(crate) type CancelCheck = Arc<dyn Fn() -> bool + Send + Sync>;
 
-/// Result of a conditional GET request.
 pub(crate) enum Conditional {
     NotModified,
     Body {
@@ -20,7 +19,6 @@ pub(crate) enum Conditional {
     },
 }
 
-/// HTTPS transport for the GitHub release feed: every redirect hop must stay on a release host.
 pub(crate) struct HttpsUpdateTransport {
     agent: LazyLock<ureq::Agent>,
     user_agent: String,
@@ -30,7 +28,6 @@ pub(crate) struct HttpsUpdateTransport {
 }
 
 impl HttpsUpdateTransport {
-    /// `test_feed`: the origin of a local test feed, whose URLs are taken as they are.
     pub(crate) fn new(
         version: &str,
         progress: Option<ProgressSink>,
@@ -45,7 +42,6 @@ impl HttpsUpdateTransport {
         }
     }
 
-    /// Sets a cancellation predicate polled before each request hop and response chunk.
     pub(crate) fn with_cancel(mut self, cancel: CancelCheck) -> Self {
         self.cancel = Some(cancel);
         self
@@ -55,7 +51,6 @@ impl HttpsUpdateTransport {
         self.cancel.as_ref().is_some_and(|check| check())
     }
 
-    /// Fetches `url` with an optional `If-None-Match` ETag, enforcing release-host redirects and size limits.
     pub(crate) fn fetch_conditional(
         &self,
         url: &str,

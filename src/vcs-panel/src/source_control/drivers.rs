@@ -21,7 +21,6 @@ const SET_UP: Action = Action {
 };
 
 impl Actions<'_> {
-    /// Asks, then lets Git merge and compare this repository's subtitles with HikariSub.
     pub fn set_up_drivers(&self, window: &Window, cx: &mut App) {
         let work = async move |flow: &Flow, cx: &mut AsyncWindowContext| {
             let program = driver_program(flow, cx)?;
@@ -47,7 +46,6 @@ impl Actions<'_> {
         Flow::start(self.within(), SET_UP, window, cx, work);
     }
 
-    /// Defines the drivers that `.gitattributes` already names for this clone.
     pub fn define_drivers(&self, window: &Window, cx: &mut App) {
         let work = async move |flow: &Flow, cx: &mut AsyncWindowContext| {
             let program = driver_program(flow, cx)?;

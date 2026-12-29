@@ -2,14 +2,14 @@
 
 HikariSub's UI icons are one in-house vector set ([K1](https://github.com/altqx/hikari/issues/204)), replacing legacy's PNG bitmaps (`HikariSub/Bitmaps`) and the placeholder glyphs and text labels HikariSub had before ([visual language](visual-language.md), "Icons, content and adaptive layout"). The user decided on 2026-10-05 that the set is drawn in house, covers UI icons only, follows the light or dark appearance live and has user-customizable colours per appearance.
 
-Out of scope: the application icon and the file-type icons (kept as they are), and controls Qt draws itself (check boxes, radio buttons, menu marks, list arrows, sliders, grippers). The manifest names every legacy bitmap the set does not replace and why. Legacy also drew its list arrows `arrow_list.png` and `arrowListDouble.png` as action images (the Style manager's move and transfer buttons, stylestore.cpp:56-88; the Line editor's Manage tag buttons MenuButton, MenuButton.cpp:21), so the set replaces them there (move-up, move-down, move-to-top, move-to-bottom, menu-more) while Qt keeps drawing the list arrows themselves.
+Out of scope: the application icon and the file-type icons (kept as they are), and controls Qt draws itself (check boxes, radio buttons, menu marks, list arrows, sliders, grippers). Legacy also drew its list arrows `arrow_list.png` and `arrowListDouble.png` as action images (the Style manager's move and transfer buttons, stylestore.cpp:56-88; the Line editor's Manage tag buttons MenuButton, MenuButton.cpp:21), so the set replaces them there (move-up, move-down, move-to-top, move-to-bottom, menu-more) while Qt keeps drawing the list arrows themselves.
 
 ## Files
 
 | Path | What |
 | --- | --- |
 | `src/ui/icons/<role>.svg` | One icon per role, the shipped source. |
-| `src/ui/icons/manifest.json` | Per role: file, label (the legacy tooltip or menu text, the default accessible name), whether it has an accent layer, whether it mirrors, the legacy bitmaps it replaces, the surfaces using it, and `pending` (the later card that places it) for a role whose surface does not exist yet; and `notReplaced`, the legacy bitmaps left out with the reason (retired commands among them: GLOBAL_VIDEO_INDEXING's FFMS2 Indexing.png). |
+| `src/ui/icons/manifest.json` | Per role: file, label (the legacy tooltip or menu text, the default accessible name), whether it has an accent layer, whether it mirrors and the surfaces using it. |
 | `tools/icons/draw_icons.py` | How the icons are drawn: shared motifs (page, floppy, film frame, note, badges) and the rules below, enforced when it writes the SVGs and the manifest. Change an icon or its manifest entry here and run it; never edit `src/ui/icons` by hand: `tools.draw-icons` fails when the checked-in files differ from the script's output. |
 | `tools/icons/contact_sheet.py` | The HTML contact sheet for review (`out/k1/index.html`), in the theme layer's four themes (it reads their colours from `src/ui/theme.cpp`); `HIKARI_ICON_SHEET_ROLES` limits it to those roles; `HIKARI_ICON_SHEET_32` adds the 32 px drawings and `HIKARI_ICON_SHEET_EMPTY_STATE` shows them in the empty state. |
 | `src/ui/Icon.qml`, `IconButton.qml`, `IconToolButton.qml` | The Icon item and the icon-only buttons. |

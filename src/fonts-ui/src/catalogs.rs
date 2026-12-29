@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::UnboundedReceiver;
@@ -17,7 +17,7 @@ use hikari_fonts::{
     FontServiceEnvironment, FontServicePort, LoadAction, LoadChoice, PickerResolution, RenameClash,
     SessionFonts, SystemFace, catalog_choices, catalog_view, compare_no_case, decode_catalog_bytes,
     external_faces, family_check, filter_characters, font_catalogs_autosave_file, listed_family,
-    load_external_fonts, memory_fonts, picker_resolution, scan, write_font_catalog_file,
+    load_external_fonts, memory_fonts, picker_resolution, scan,
 };
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_override_tags::{TokenKind, tokenize};
@@ -48,7 +48,6 @@ const DEFAULT_PREVIEW_TEXT: &str = "光 Hikari 日本";
 const MAX_CATALOG_FILE_BYTES: usize = 4 * 1024 * 1024;
 const AUTOSAVE_COPIES: usize = 3;
 
-/// Summary of a catalog file load before applying user clash choices.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CatalogLoadClash {
     pub name: String,
@@ -57,7 +56,6 @@ pub struct CatalogLoadClash {
     pub new_in_file_count: usize,
 }
 
-/// Preview produced before importing a font catalog file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CatalogLoadPreview {
     pub file_name: String,
@@ -67,7 +65,6 @@ pub struct CatalogLoadPreview {
     pub parsed: Vec<Catalog>,
 }
 
-/// What loading a catalogue file did.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CatalogLoadCounts {
     pub added: usize,
@@ -82,15 +79,6 @@ impl CatalogLoadCounts {
     }
 }
 
-/// Autosave state for the font catalogs manager.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct CatalogAutosaveState {
-    pub failed: bool,
-    pub status: String,
-    pub last_saved_slot: Option<usize>,
-}
-
-/// Outcome of adding fonts from open subtitles to a catalog.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FontsFromSubtitlesOutcome {
     pub catalog_name: String,
@@ -99,12 +87,10 @@ pub struct FontsFromSubtitlesOutcome {
     pub notice: LogNoticeRequest,
 }
 
-/// Snapshot of font-related settings observed by [`FontCatalogsEntity`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FontCatalogsSettings {
     pub external_directory: String,
     pub preview_text: String,
-    pub preview_at_screen_size: bool,
 }
 
 impl Default for FontCatalogsSettings {
@@ -112,12 +98,10 @@ impl Default for FontCatalogsSettings {
         Self {
             external_directory: String::new(),
             preview_text: DEFAULT_PREVIEW_TEXT.to_owned(),
-            preview_at_screen_size: false,
         }
     }
 }
 
-/// Events emitted by [`FontCatalogsEntity`].
 #[derive(Clone, Debug)]
 pub enum FontCatalogsEvent {
     CatalogsChanged,
@@ -131,10 +115,7 @@ pub enum FontCatalogsEvent {
         request_id: u64,
         results: BTreeMap<String, FamilyCheck>,
     },
-    PreviewChanged {
-        preview_key: u64,
-        sample_key: u64,
-    },
+    PreviewChanged,
 }
 
 struct ResolveJob {
@@ -230,14 +211,6 @@ impl FontWorker {
         }
     }
 
-    fn set_service(&self, service: Arc<dyn FontServicePort>) {
-        let (lock, cvar) = &*self.shared;
-        if let Ok(mut guard) = lock.lock() {
-            guard.service = service;
-            cvar.notify_all();
-        }
-    }
-
     fn enqueue_scan(&self, environment: FontServiceEnvironment) {
         self.enqueue_scan_job(environment, true);
     }
@@ -298,59 +271,6 @@ impl FontWorker {
         let guard = lock.lock().ok()?;
         let is_waiting = (guard.pending_scan.as_ref()).is_some_and(|job| job.installed);
         guard.scan.or(is_waiting.then(FontScan::default))
-    }
-
-    fn wait_scanned(&self, timeout: Duration) -> bool {
-        let (lock, cvar) = &*self.shared;
-        let deadline = Instant::now() + timeout;
-        let Ok(mut guard) = lock.lock() else {
-            return false;
-        };
-        while guard.scan_active || guard.pending_scan.is_some() {
-            let now = Instant::now();
-            if now >= deadline {
-                return false;
-            }
-            let (next, result) = match cvar.wait_timeout(guard, deadline - now) {
-                Ok(v) => v,
-                Err(_) => return false,
-            };
-            guard = next;
-            if result.timed_out() && (guard.scan_active || guard.pending_scan.is_some()) {
-                return false;
-            }
-        }
-        true
-    }
-
-    fn wait_resolved(&self, timeout: Duration) -> bool {
-        let (lock, cvar) = &*self.shared;
-        let deadline = Instant::now() + timeout;
-        let Ok(mut guard) = lock.lock() else {
-            return false;
-        };
-        while guard.resolve_active
-            || guard.pending_resolve.is_some()
-            || !guard.pending_checks.is_empty()
-        {
-            let now = Instant::now();
-            if now >= deadline {
-                return false;
-            }
-            let (next, result) = match cvar.wait_timeout(guard, deadline - now) {
-                Ok(v) => v,
-                Err(_) => return false,
-            };
-            guard = next;
-            if result.timed_out()
-                && (guard.resolve_active
-                    || guard.pending_resolve.is_some()
-                    || !guard.pending_checks.is_empty())
-            {
-                return false;
-            }
-        }
-        true
     }
 
     fn drain_outputs(&self) -> Vec<WorkerOutput> {
@@ -453,7 +373,6 @@ impl FontWorker {
                         .outputs
                         .push_back(WorkerOutput::ScanDone { installed, memory });
                 }
-                cvar.notify_all();
             }
         }
     }
@@ -512,7 +431,6 @@ impl FontWorker {
                             id: job.id,
                             resolution,
                         });
-                        cvar.notify_all();
                     }
                 }
                 NextJob::Check(service, job) => {
@@ -539,7 +457,6 @@ impl FontWorker {
                             id: job.id,
                             results,
                         });
-                        cvar.notify_all();
                     }
                 }
             }
@@ -569,7 +486,6 @@ impl Drop for FontWorker {
     }
 }
 
-/// GPUI entity coordinating font catalogs, system/external/attached faces, async scans, and family resolution.
 pub struct FontCatalogsEntity {
     catalog_dir: PathBuf,
     tiers: TieredCatalogs,
@@ -588,14 +504,10 @@ pub struct FontCatalogsEntity {
     project_fonts: Entity<ProjectFontsEntity>,
     video_fonts: Entity<VideoFontsEntity>,
     generation: u64,
-    preview_key: u64,
-    sample_key: u64,
     next_request_id: AtomicU64,
     settings_state: FontCatalogsSettings,
     autosave_next_slot: usize,
-    autosave_state: CatalogAutosaveState,
-    last_resolutions: HashMap<u64, PickerResolution>,
-    last_checks: HashMap<u64, BTreeMap<String, FamilyCheck>>,
+    last_autosave_saved: Option<bool>,
     i18n: Option<Entity<I18nEntity>>,
     workspace: Option<Entity<WorkspaceEntity>>,
     active_doc_sub: Option<Subscription>,
@@ -682,14 +594,10 @@ impl FontCatalogsEntity {
             project_fonts,
             video_fonts,
             generation: 0,
-            preview_key: 0,
-            sample_key: 0,
             next_request_id: AtomicU64::new(1),
             settings_state: FontCatalogsSettings::default(),
             autosave_next_slot: 0,
-            autosave_state: CatalogAutosaveState::default(),
-            last_resolutions: HashMap::new(),
-            last_checks: HashMap::new(),
+            last_autosave_saved: None,
             i18n,
             workspace: workspace.clone(),
             active_doc_sub: None,
@@ -757,62 +665,9 @@ impl FontCatalogsEntity {
         }
     }
 
-    pub fn catalog_dir(&self) -> &Path {
-        &self.catalog_dir
-    }
-
-    pub fn set_font_service(&mut self, service: Arc<dyn FontServicePort>, cx: &mut Context<Self>) {
-        self.service = Arc::clone(&service);
-        self.worker.set_service(service);
-        self.refresh_fonts_inner(false, cx);
-    }
-
-    pub fn is_dirty(&self) -> bool {
-        self.tiers.is_dirty()
-    }
-
-    pub fn generation(&self) -> u64 {
-        self.generation
-    }
-
-    pub fn preview_key(&self) -> u64 {
-        self.preview_key
-    }
-
-    pub fn sample_key(&self) -> u64 {
-        self.sample_key
-    }
-
-    pub fn preview_text(&self) -> &str {
-        &self.settings_state.preview_text
-    }
-
     /// Plain text used for character-coverage resolution after stripping ASS override blocks.
     pub fn resolved_preview_text(&self) -> String {
         strip_ass_tags(&self.settings_state.preview_text)
-    }
-
-    pub fn preview_at_screen_size(&self) -> bool {
-        self.settings_state.preview_at_screen_size
-    }
-
-    pub fn set_preview_text(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
-        let normalized = normalize_preview_text(&text.into());
-        if self.settings_state.preview_text == normalized {
-            return;
-        }
-        self.settings_state.preview_text = normalized;
-        self.preview_key += 1;
-        self.sample_key += 1;
-        cx.emit(FontCatalogsEvent::PreviewChanged {
-            preview_key: self.preview_key,
-            sample_key: self.sample_key,
-        });
-        cx.notify();
-    }
-
-    pub fn session_fonts(&self) -> &SessionFonts {
-        &self.session_fonts
     }
 
     pub fn environment(&self) -> FontServiceEnvironment {
@@ -862,12 +717,8 @@ impl FontCatalogsEntity {
             .collect()
     }
 
-    pub fn autosave_state(&self) -> &CatalogAutosaveState {
-        &self.autosave_state
-    }
-
-    pub fn faces(&self) -> &[SystemFace] {
-        &self.faces
+    pub fn last_autosave_saved(&self) -> Option<bool> {
+        self.last_autosave_saved
     }
 
     pub fn all_fonts(&self) -> Vec<String> {
@@ -976,20 +827,7 @@ impl FontCatalogsEntity {
         catalog_choices(self.catalogs().names(), &all_label, &without_label)
     }
 
-    pub fn catalog_view(
-        &self,
-        choice: usize,
-        characters: &str,
-        installed_override: Option<&[String]>,
-    ) -> Vec<String> {
-        let installed_owned;
-        let installed = match installed_override {
-            Some(list) => list,
-            None => {
-                installed_owned = self.families_matching_characters(characters);
-                &installed_owned
-            }
-        };
+    pub fn catalog_view(&self, choice: usize, installed: &[String]) -> Vec<String> {
         let value = choice
             .checked_sub(2)
             .and_then(|idx| self.catalogs().names().get(idx))
@@ -1322,38 +1160,17 @@ impl FontCatalogsEntity {
         self.tiers.finish().is_ok()
     }
 
-    pub fn autosave(&mut self, cx: &mut Context<Self>) -> bool {
+    fn autosave(&mut self, cx: &mut Context<Self>) {
         let dir = self.catalog_dir.join("autosave");
-        if fs::create_dir_all(&dir).is_err() {
-            self.autosave_state = CatalogAutosaveState {
-                failed: true,
-                status: String::new(),
-                last_saved_slot: None,
-            };
-            cx.notify();
-            return false;
-        }
-        let slot = self.autosave_next_slot % AUTOSAVE_COPIES;
+        let slot = self.autosave_next_slot;
         let path = dir.join(font_catalogs_autosave_file(slot as i32));
-        let text = self.tiers.mine().serialize();
-        if write_font_catalog_file(&path, &text) {
+        let saved = fs::create_dir_all(&dir).is_ok()
+            && fs::write(&path, self.tiers.mine().serialize()).is_ok();
+        if saved {
             self.autosave_next_slot = (slot + 1) % AUTOSAVE_COPIES;
-            self.autosave_state = CatalogAutosaveState {
-                failed: false,
-                status: self.tr("fonts-saved", cx),
-                last_saved_slot: Some(slot),
-            };
-            cx.notify();
-            true
-        } else {
-            self.autosave_state = CatalogAutosaveState {
-                failed: true,
-                status: String::new(),
-                last_saved_slot: None,
-            };
-            cx.notify();
-            false
         }
+        self.last_autosave_saved = Some(saved);
+        cx.notify();
     }
 
     /// Starts the first system font scan; once any scan has started this does nothing.
@@ -1391,24 +1208,13 @@ impl FontCatalogsEntity {
     }
 
     fn announce_fonts(&mut self, cx: &mut Context<Self>) {
-        self.sample_key += 1;
         cx.emit(FontCatalogsEvent::FontsChanged(self.generation));
-        cx.emit(FontCatalogsEvent::PreviewChanged {
-            preview_key: self.preview_key,
-            sample_key: self.sample_key,
-        });
         cx.notify();
     }
 
     /// The reading of the installed fonts, while it runs.
     pub fn scan(&self) -> Option<FontScan> {
         self.worker.scan()
-    }
-
-    pub fn wait_scanned(&mut self, timeout: Duration, cx: &mut Context<Self>) -> bool {
-        let done = self.worker.wait_scanned(timeout);
-        self.poll_worker(cx);
-        done
     }
 
     pub fn resolve_family(
@@ -1441,20 +1247,6 @@ impl FontCatalogsEntity {
         });
         self.poll_worker_while_busy(cx);
         id
-    }
-
-    pub fn wait_resolved(&mut self, timeout: Duration, cx: &mut Context<Self>) -> bool {
-        let done = self.worker.wait_resolved(timeout);
-        self.poll_worker(cx);
-        done
-    }
-
-    pub fn resolution_for(&self, request_id: u64) -> Option<&PickerResolution> {
-        self.last_resolutions.get(&request_id)
-    }
-
-    pub fn checked_families_for(&self, request_id: u64) -> Option<&BTreeMap<String, FamilyCheck>> {
-        self.last_checks.get(&request_id)
     }
 
     fn poll_worker_while_busy(&mut self, cx: &mut Context<Self>) {
@@ -1497,20 +1289,12 @@ impl FontCatalogsEntity {
                     cx.emit(FontCatalogsEvent::FacesUpdated);
                 }
                 WorkerOutput::Resolved { id, resolution } => {
-                    if self.last_resolutions.len() > 256 {
-                        self.last_resolutions.clear();
-                    }
-                    self.last_resolutions.insert(id, resolution.clone());
                     cx.emit(FontCatalogsEvent::ResolutionReady {
                         request_id: id,
                         resolution,
                     });
                 }
                 WorkerOutput::Checked { id, results } => {
-                    if self.last_checks.len() > 256 {
-                        self.last_checks.clear();
-                    }
-                    self.last_checks.insert(id, results.clone());
                     cx.emit(FontCatalogsEvent::FamiliesChecked {
                         request_id: id,
                         results,
@@ -1626,25 +1410,10 @@ impl FontCatalogsEntity {
         let ext_dir = store.text(ids::FONTS_EXTERNAL_DIRECTORY, WindowId(0));
         let preview_raw = store.text(ids::STYLES_PREVIEW_TEXT, WindowId(0));
         let preview_text = normalize_preview_text(&preview_raw);
-        let preview_at_screen = store.integer(ids::VIDEO_PREVIEW_SUBTITLES_AT, WindowId(0)) != 0;
 
-        let mut preview_changed = false;
         if self.settings_state.preview_text != preview_text {
             self.settings_state.preview_text = preview_text;
-            self.preview_key += 1;
-            self.sample_key += 1;
-            preview_changed = true;
-        }
-        if self.settings_state.preview_at_screen_size != preview_at_screen {
-            self.settings_state.preview_at_screen_size = preview_at_screen;
-            self.preview_key += 1;
-            preview_changed = true;
-        }
-        if preview_changed {
-            cx.emit(FontCatalogsEvent::PreviewChanged {
-                preview_key: self.preview_key,
-                sample_key: self.sample_key,
-            });
+            cx.emit(FontCatalogsEvent::PreviewChanged);
         }
 
         if self.settings_state.external_directory != ext_dir {

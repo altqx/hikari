@@ -254,16 +254,14 @@ fn macro_a_stale_result_changes_nothing() {
     edit_line_text(&mut session, l1, b"meanwhile").unwrap();
     let mut r = unchanged(&s);
     r.dialogues[1].text = "late".into();
-    let applied = apply_macro_result(&mut session, &s, &r, "Late", "");
-    let err = applied.unwrap_err();
-    assert_eq!(err.error, MacroApplyError::Refused);
-    assert_eq!(err.refusal, Some(CommandRefusal::StaleRevision));
+    assert_eq!(
+        apply_macro_result(&mut session, &s, &r, "Late", ""),
+        Err(CommandRefusal::StaleRevision)
+    );
     assert_eq!(texts(&session), vec!["meanwhile", "two", "three"]);
     assert_eq!(
-        apply_macro_result(&mut session, &s, &unchanged(&s), "Late", "")
-            .unwrap_err()
-            .refusal,
-        Some(CommandRefusal::StaleRevision)
+        apply_macro_result(&mut session, &s, &unchanged(&s), "Late", ""),
+        Err(CommandRefusal::StaleRevision)
     );
 }
 
@@ -273,8 +271,10 @@ fn macro_a_protected_reference_refuses_the_result() {
     let s = snapshot_for_macro(&mut reference).unwrap();
     let mut r = unchanged(&s);
     r.dialogues[0].text = "changed".into();
-    let err = apply_macro_result(&mut reference, &s, &r, "Edit", "").unwrap_err();
-    assert_eq!(err.refusal, Some(CommandRefusal::Protected));
+    assert_eq!(
+        apply_macro_result(&mut reference, &s, &r, "Edit", ""),
+        Err(CommandRefusal::Protected)
+    );
     assert_eq!(texts(&reference), vec!["one", "two", "three"]);
 }
 

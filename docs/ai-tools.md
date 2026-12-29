@@ -158,14 +158,7 @@ An unknown tool, arguments that aren't an object, or a lost link also come back 
 
 ## The link
 
-Qt calls the tools with two `_hikari/*` requests:
-
-| Method | Params | Result |
-| --- | --- | --- |
-| `_hikari/tools.list` | `{all?}` | `{tools}`: those offered now, or every tool with `all` |
-| `_hikari/tools.call` | `{name, arguments}` | MCP's `CallToolResult` |
-
-`list` and `call` have the shapes of MCP's `tools/list` and `tools/call`. The [MCP server](ai-mcp.md) and the agents ([AI7 #435](https://github.com/altqx/hikari/issues/435), [AI15 #443](https://github.com/altqx/hikari/issues/443)) serve the same `ToolSet`.
+The app has no request of its own for the tools. MCP clients and agents list and call them with MCP's `tools/list` and `tools/call`, inside `_hikari/mcp.message`. The [MCP server](ai-mcp.md) and the agents ([AI7 #435](https://github.com/altqx/hikari/issues/435), [AI15 #443](https://github.com/altqx/hikari/issues/443)) serve the same `ToolSet`.
 
 ## Tests
 
@@ -174,7 +167,6 @@ Qt calls the tools with two `_hikari/*` requests:
   - names fit every provider, the read and write marks are HA1's, and the schemas are self-contained;
   - searches, routing, the worded errors and the PNG frame run against a fake HA1;
   - `video_frame`'s default crop, its margin, `full`, and the image budgets;
-  - the two link methods;
   - each search service's requests, key headers, results and errors through a fake relay, and the `web` group appearing only while a service is chosen;
   - the up-front tool block within 5,000 tokens on every wire, for a thread and for a root thread with the sub-agent tools and 10 MCP servers.
 - `hikari_api_tests` (`karaoke_tests.cpp`) splits, snaps and times a fixture song through the tools, then checks it; it previews and applies a fake templater, and sends a fake aligner the Lines' words.

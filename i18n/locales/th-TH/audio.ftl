@@ -49,11 +49,7 @@ audio-stop-playback = หยุดเล่น
 
 audio-play-to-the-end = เล่นจนจบ
 
-audio-in = ช่วงนำ
-
 audio-add-lead-in-to-the = เพิ่มช่วงนำให้บรรทัดที่ใช้งาน
-
-audio-out = ช่วงต่อท้าย
 
 audio-add-lead-out-to-the = เพิ่มช่วงต่อท้ายให้บรรทัดที่ใช้งาน
 
@@ -93,8 +89,6 @@ audio-options-for-applying-changes = ตัวเลือกการใช้�
 audio-apply-changes-automatically = นำการเปลี่ยนแปลงไปใช้อัตโนมัติ
 
 audio-go-to-the-next-line = ไปบรรทัดถัดไปหลังนำไปใช้
-
-audio-line-e74a3be3 = บรรทัด
 
 audio-line-timing = การจัดเวลาบรรทัด
 

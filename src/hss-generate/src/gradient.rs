@@ -39,7 +39,6 @@ const BLENDS: [(&str, Blend); 2] = [("rgb", Blend::Rgb), ("hsl", Blend::Hsl)];
 
 type Field = fn(&mut GradientSpec) -> &mut f64;
 
-/// The settings that are one number, with what the tool allows.
 const NUMBERS: [(&str, Field, RangeInclusive<f64>); 8] = [
     ("skew", |spec| &mut spec.skew, -85.0..=85.0),
     ("strip", |spec| &mut spec.strip, 0.5..=4096.0),
@@ -213,7 +212,6 @@ fn points_text(points: &[Point]) -> String {
     numbers.map(number_text).collect::<Vec<_>>().join(" ")
 }
 
-/// Whether the gradient's mode reads a setting.
 fn reads(spec: &GradientSpec, key: &str) -> bool {
     let is_linear = matches!(spec.mode, Mode::Rect | Mode::Rotated | Mode::Skew);
     let is_strips = is_linear || spec.mode == Mode::ClipEdge;
@@ -234,7 +232,6 @@ fn reads(spec: &GradientSpec, key: &str) -> bool {
     }
 }
 
-/// The settings its mode reads, without those at their defaults, in the order the format lists them.
 fn fields(spec: &GradientSpec) -> Vec<(&'static str, Option<String>)> {
     let mut now = spec.clone();
     let mut initial = GradientSpec::default();
@@ -311,7 +308,6 @@ fn comments_of(item: &mut ExtraItem) -> &mut Vec<String> {
     }
 }
 
-/// What tells one setting from another: its key, and for the stops of a tag the tag too.
 fn setting(item: &ExtraItem) -> (&str, Option<&str>) {
     let tag = match item {
         ExtraItem::Field { key, value, .. } if key == "tag" => value.as_deref(),
@@ -350,7 +346,6 @@ fn failure(problem: GradientProblem, spec: &GradientSpec) -> GeneratorFailure {
     }
 }
 
-/// The Lines a gradient blends between. `None` when one is missing or there twice.
 fn stops<'a>(effect: &EffectBlock, ctx: &GeneratorContext<'a>) -> Option<Vec<&'a LineBlock>> {
     let mut seen = HashSet::new();
     let stop = |id: &HssId| {
@@ -545,7 +540,6 @@ mod tests {
         generators
     }
 
-    /// The tool's own way in: what it is told, then a drag across the text, then Apply.
     fn applied_on_ass(
         file: &HssDocument,
         options: &[(&str, i32)],

@@ -92,17 +92,10 @@ pub struct MatrixInput {
     pub color_range: i32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MatrixChange {
-    pub input: MatrixInput,
-    pub previous: String,
-}
-
 #[derive(Clone, Debug)]
 pub struct LegacyColourMatrix {
     color_space: i32,
     color_range: i32,
-    tagged: bool,
     applied: String,
     source: String,
 }
@@ -112,7 +105,6 @@ impl Default for LegacyColourMatrix {
         Self {
             color_space: ffms_colour::UNSPECIFIED,
             color_range: ffms_colour::RANGE_UNSPECIFIED,
-            tagged: false,
             applied: String::new(),
             source: String::new(),
         }
@@ -131,7 +123,6 @@ impl LegacyColourMatrix {
         self.color_space = color_space;
         self.color_range = color_range;
         let untagged = self.color_space == ffms_colour::UNSPECIFIED;
-        self.tagged = !untagged;
         if untagged {
             self.color_space = if width > 1024 || height >= 600 {
                 ffms_colour::BT709
@@ -160,11 +151,10 @@ impl LegacyColourMatrix {
         input
     }
 
-    pub fn set(&mut self, matrix: &str) -> Option<MatrixChange> {
+    pub fn set(&mut self, matrix: &str) -> Option<MatrixInput> {
         if matrix == self.applied {
             return None;
         }
-        let previous = self.applied.clone();
         let input = if matrix == self.source || (matrix != "TV.601" && matrix != "TV.709") {
             MatrixInput {
                 color_space: self.color_space,
@@ -179,11 +169,7 @@ impl LegacyColourMatrix {
             return None;
         };
         self.applied = matrix.to_owned();
-        Some(MatrixChange { input, previous })
-    }
-
-    pub fn revert(&mut self, change: &MatrixChange) {
-        self.applied = change.previous.clone();
+        Some(input)
     }
 
     pub fn applied(&self) -> &str {
@@ -192,18 +178,6 @@ impl LegacyColourMatrix {
 
     pub fn source(&self) -> &str {
         &self.source
-    }
-
-    pub const fn source_color_space(&self) -> i32 {
-        self.color_space
-    }
-
-    pub const fn source_color_range(&self) -> i32 {
-        self.color_range
-    }
-
-    pub const fn source_tagged(&self) -> bool {
-        self.tagged
     }
 }
 
@@ -745,7 +719,6 @@ pub fn set_layout_resolution(
     ))
 }
 
-/// Video-open check settings read fresh when a video opens (`#1698`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VideoOpenPolicy {
     pub dont_ask_for_bad_resolution: bool,
@@ -771,16 +744,6 @@ impl Default for VideoOpenPolicy {
     }
 }
 
-/// Resolution-mismatch prompt payload (Q582 combined layout-res checkbox, Q583 1% shape test).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ResolutionMismatchPrompt {
-    pub script: Resolution,
-    pub video: Resolution,
-    pub same_shape: bool,
-    pub include_layout_res_checkbox: bool,
-}
-
-/// Automatic script-info mutation chosen without asking when a video opens.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum VideoOpenAutoAction {
     SetMatrix(String),
@@ -788,10 +751,8 @@ pub enum VideoOpenAutoAction {
     SetLayoutResolution(Resolution),
 }
 
-/// User-facing prompt requested when a video opens.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum VideoOpenPrompt {
-    ResolutionMismatch(ResolutionMismatchPrompt),
     MissingMatrix {
         recommended: String,
     },
@@ -811,14 +772,12 @@ pub enum VideoOpenPrompt {
     },
 }
 
-/// Non-blocking warning toast/notice emitted when a video opens.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum VideoOpenWarning {
     UntaggedMatrix { assumed: String },
     HdrOrWideGamut,
 }
 
-/// Complete decision plan produced by [`evaluate_video_open_checks`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct VideoOpenPlan {
     pub auto_actions: Vec<VideoOpenAutoAction>,
@@ -826,17 +785,6 @@ pub struct VideoOpenPlan {
     pub warnings: Vec<VideoOpenWarning>,
 }
 
-/// Returns `true` when `script` and `video` share the same aspect ratio within 1% (Q583).
-pub fn resolutions_same_shape(script: Resolution, video: Resolution) -> bool {
-    if script.width <= 0 || script.height <= 0 || video.width <= 0 || video.height <= 0 {
-        return false;
-    }
-    let rx = f64::from(video.width) / f64::from(script.width);
-    let ry = f64::from(video.height) / f64::from(script.height);
-    ((rx / ry) - 1.0).abs() < 0.01
-}
-
-/// Evaluates all seven video-open property, resolution, matrix, and colour-warning settings.
 pub fn evaluate_video_open_checks(
     document: &SubtitleDocument,
     video: Resolution,
@@ -895,35 +843,15 @@ pub fn evaluate_video_open_checks(
     }
 
     let layout = check_layout_resolution(document, video, policy.layout_res_mismatch);
-    let mut combined_layout_checkbox = false;
-    if !policy.dont_ask_for_bad_resolution
-        && layout.play.width > 0
-        && layout.play.height > 0
-        && layout.play != video
-    {
-        combined_layout_checkbox = layout.question == LayoutQuestion::Missing
-            && policy.missing_layout_res == VideoPropertyAction::Ask;
-        plan.prompts.push(VideoOpenPrompt::ResolutionMismatch(
-            ResolutionMismatchPrompt {
-                script: layout.play,
-                video,
-                same_shape: resolutions_same_shape(layout.play, video),
-                include_layout_res_checkbox: combined_layout_checkbox,
-            },
-        ));
-    }
-
     match layout.question {
         LayoutQuestion::None => {}
         LayoutQuestion::Missing => match policy.missing_layout_res {
             VideoPropertyAction::Ignore => {}
             VideoPropertyAction::Ask => {
-                if !combined_layout_checkbox {
-                    plan.prompts.push(VideoOpenPrompt::MissingLayoutResolution {
-                        video,
-                        play: layout.play,
-                    });
-                }
+                plan.prompts.push(VideoOpenPrompt::MissingLayoutResolution {
+                    video,
+                    play: layout.play,
+                });
             }
             VideoPropertyAction::Set => plan
                 .auto_actions
@@ -945,7 +873,6 @@ pub fn evaluate_video_open_checks(
     plan
 }
 
-/// Applies the automatic actions in a [`VideoOpenPlan`] to `session`.
 pub fn apply_video_open_auto_actions(
     session: &mut DocumentSession,
     actions: &[VideoOpenAutoAction],
@@ -979,7 +906,7 @@ mod open_policy_tests {
     }
 
     #[test]
-    fn video_open_policy_combines_q582_layout_checkbox_and_respects_all_seven_settings() {
+    fn video_open_checks_ask_or_act_as_the_policy_says() {
         let doc = ass_doc("PlayResX: 1280\nPlayResY: 720\n");
         let hd_untagged_hdr = VideoColour {
             color_space: ffms_colour::UNSPECIFIED,
@@ -1009,15 +936,13 @@ mod open_policy_tests {
                 VideoOpenPrompt::MissingMatrix {
                     recommended: "TV.709".to_owned(),
                 },
-                VideoOpenPrompt::ResolutionMismatch(ResolutionMismatchPrompt {
-                    script: Resolution {
+                VideoOpenPrompt::MissingLayoutResolution {
+                    video,
+                    play: Resolution {
                         width: 1280,
                         height: 720,
                     },
-                    video,
-                    same_shape: true,
-                    include_layout_res_checkbox: true,
-                }),
+                },
             ]
         );
         assert!(ask_plan.auto_actions.is_empty());

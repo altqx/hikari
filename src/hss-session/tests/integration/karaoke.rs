@@ -275,7 +275,7 @@ fn the_line_editor_types_into_a_karaoke_block_and_splits_it_before_a_syllable() 
     editor.reload_from_session(&session);
     assert_eq!(editor.problem(), EditorProblem::None);
 
-    assert!(editor.text_edited(&mut session, "{\\k50}ka{\\k40}ra{\\k110}ra", 7));
+    assert!(editor.text_edited(&mut session, "{\\k50}ka{\\k40}ra{\\k110}ra"));
     assert!(editor.commit(&mut session));
     assert_eq!(saved(&session), file.replace("~ 0 ki", "~ 0 ka"));
     assert!(session.undo());
@@ -385,7 +385,7 @@ fn edit(file: &str, nth: usize) -> (DocumentSession, LineEditorState) {
 }
 
 fn retype(session: &mut DocumentSession, editor: &mut LineEditorState, text: &str) {
-    assert!(editor.text_edited(session, text, 0), "{text}");
+    assert!(editor.text_edited(session, text), "{text}");
     assert_eq!(editor.text(), text, "the field keeps what is typed");
 }
 
@@ -432,10 +432,12 @@ fn the_line_editor_edits_a_block_as_syllable_text() {
 fn a_split_in_the_line_editor_leaves_both_parts_their_syllables_and_times() {
     let role = EditorTextRole::Original;
     let (mut session, mut editor) = edit(FILE, 0);
-    assert!(!editor.can_split_here(role, 6), "inside a syllable");
+    let estimate = SplitTimeMode::Estimate;
+    assert!(
+        !editor.split_line_here(&mut session, role, 6, estimate),
+        "inside a syllable"
+    );
     for beside_the_separator in [8, 9] {
-        assert!(editor.can_split_here(role, beside_the_separator));
-        let estimate = SplitTimeMode::Estimate;
         assert!(editor.split_line_here(&mut session, role, beside_the_separator, estimate));
         let split = saved(&session);
         let first = "] 5 6\nstyle: Romaji\ntag: kf\n~ 20 a|あ\n  + 50 |し\n~ 80 ta\n";

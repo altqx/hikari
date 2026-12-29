@@ -17,7 +17,7 @@ use gpui::{
     RenderImage, SharedString, Task, Window,
 };
 use hikari_accounts::{
-    AccountClient, AccountError, AccountProfile, AccountState, AccountStatus, AccountSummary,
+    AccountClient, AccountError, AccountProfile, AccountState, AccountStatus,
     DEFAULT_LOOPBACK_TIMEOUT, DeleteTokenResponse, LoopbackAuthSession, SyncBadgeStatus,
 };
 use hikari_i18n::FluentArgs;
@@ -53,12 +53,9 @@ const MAX_AVATAR_DECODE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_AVATAR_RENDER_SIDE: u32 = 512;
 const MAX_CACHED_AVATAR_SIZES: usize = 8;
 
-/// Action callback invoked from the account menu or Settings › Account.
 pub type AccountActionCallback = Rc<dyn Fn(&mut Window, &mut App)>;
-/// Builder for an optional extension section embedded inside Settings › Account.
 pub type AccountSectionBuilder = Rc<dyn Fn(&mut Window, &mut App) -> AnyView>;
 
-/// Lifecycle events emitted by [`AccountController`] for sync, cloud styles, and clone consumers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AccountEvent {
     SignedIn(AccountProfile),
@@ -67,7 +64,6 @@ pub enum AccountEvent {
     AccountDeleted,
 }
 
-/// Optional UI extension hooks plugged in by Sync, Cloud styles, GitHub Clone, and Git sites streams.
 #[derive(Clone, Default)]
 pub struct AccountExtensions {
     pub on_sync_now: Option<AccountActionCallback>,
@@ -77,13 +73,11 @@ pub struct AccountExtensions {
     pub git_sites_section_builder: Option<AccountSectionBuilder>,
 }
 
-/// Global handle to the app-wide [`AccountController`].
 #[derive(Clone)]
 pub struct AccountHandle(pub Entity<AccountController>);
 
 impl Global for AccountHandle {}
 
-/// Observable GPUI controller owning [`AccountClient`], [`AccountState`], sign-in tasks, and hooks.
 pub struct AccountController {
     client: Arc<AccountClient>,
     state: AccountState,
@@ -127,10 +121,6 @@ impl AccountController {
 
     pub fn profile(&self) -> Option<&AccountProfile> {
         self.state.profile()
-    }
-
-    pub fn summary(&self) -> Option<&AccountSummary> {
-        self.state.summary()
     }
 
     /// Returns the avatar rasterized at the surface's device-pixel size (`logical_px * scale_factor`).
@@ -230,7 +220,6 @@ impl AccountController {
         }));
     }
 
-    /// Refreshes account profile, quota summary, and avatar from the accounts service.
     pub fn refresh_profile(&mut self, cx: &mut Context<Self>) {
         let generation = self.session_generation;
         let client = Arc::clone(&self.client);
@@ -274,7 +263,6 @@ impl AccountController {
         let session = match LoopbackAuthSession::bind_sign_in(self.client.base_url()) {
             Ok(session) => session,
             Err(err) => {
-                self.state.set_error(Some(err.to_string()));
                 push_error_toast("accounts-sign-in-failed", &err.to_string(), cx);
                 cx.notify();
                 return;
@@ -317,19 +305,12 @@ impl AccountController {
                     }
                     Err(err) => {
                         this.state.cancel_sign_in();
-                        this.state.set_error(Some(err.to_string()));
                         push_error_toast("accounts-sign-in-failed", &err.to_string(), cx);
                         cx.notify();
                     }
                 }
             });
         }));
-    }
-
-    pub fn open_browser_again(&self, cx: &mut App) {
-        if let AccountStatus::SigningIn { authorize_url } = self.state.status() {
-            cx.open_url(authorize_url);
-        }
     }
 
     pub fn authorize_url(&self) -> Option<String> {
@@ -348,7 +329,6 @@ impl AccountController {
         cx.notify();
     }
 
-    /// Revokes the session on the server, deletes local keychain tokens, and clears cached avatar.
     pub fn sign_out(&mut self, cx: &mut Context<Self>) {
         self.cancel_sign_in(cx);
         self.refresh_task = None;
@@ -370,13 +350,11 @@ impl AccountController {
         .detach();
     }
 
-    /// Downloads the decrypted JSON archive via `GET /v1/account/export`.
     pub fn download_export(&self, cx: &mut Context<Self>) -> Task<Result<Vec<u8>, AccountError>> {
         let client = Arc::clone(&self.client);
         cx.background_spawn(async move { client.export_account_data() })
     }
 
-    /// Requests a two-step confirmation token via `POST /v1/account/delete-token`.
     pub fn request_delete_token(
         &self,
         cx: &mut Context<Self>,
@@ -385,7 +363,6 @@ impl AccountController {
         cx.background_spawn(async move { client.request_delete_token() })
     }
 
-    /// Confirms permanent account deletion via `DELETE /v1/account` and clears local state.
     pub fn confirm_delete_account(
         &mut self,
         delete_token: String,
@@ -471,7 +448,6 @@ impl AccountController {
     }
 }
 
-/// Opens Settings › Account via `GLOBAL_SETTINGS`.
 pub fn open_manage_account(window: &mut Window, cx: &mut App) {
     let _ = CommandRegistry::dispatch_global(
         SETTINGS_COMMAND_ID,
@@ -481,7 +457,6 @@ pub fn open_manage_account(window: &mut Window, cx: &mut App) {
     );
 }
 
-/// Registers global account commands against [`CommandRegistry`].
 pub fn install_account_commands(cx: &mut App) {
     if !cx.has_global::<CommandRegistry>() {
         return;

@@ -7,21 +7,18 @@ use serde_json::Value;
 use crate::error::{VcsFailure, VcsProblem};
 use crate::hosts::sign_in::{HostSignIn, HostSignIns, Keep, api_header};
 use crate::hosts::{
-    HostAccount, HostInstance, HostKind, HttpRequest, HttpResponse, HttpTransport, SignInMethod,
+    HostInstance, HostKind, HttpRequest, HttpResponse, HttpTransport, SignInMethod,
     normalize_https_origin, percent_encode, validate_https_url,
 };
 
-/// Keychain service identifier used when storing Git host tokens in [`CredentialStore`].
 pub const HOST_CREDENTIAL_SERVICE: &str = "hikarisub.git-host";
 
-/// Probe outcome for an unknown Git host (Q853).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HostProbeResult {
     pub host: String,
     pub kind: HostKind,
     pub api_url: String,
     pub version: Option<String>,
-    pub requires_sign_in: bool,
 }
 
 /// Device-code authorization challenge returned by GitHub or GitLab (≥ 17.3).
@@ -98,7 +95,6 @@ impl fmt::Debug for TokenGrant {
     }
 }
 
-/// Polling state for a device-code flow.
 #[derive(Clone, PartialEq, Eq)]
 pub enum DevicePollStatus {
     Pending,
@@ -127,7 +123,6 @@ impl fmt::Debug for DevicePollStatus {
 pub struct PkceRequest {
     pub authorize_url: String,
     pub verifier: String,
-    pub challenge: String,
     pub state: String,
 }
 
@@ -136,7 +131,6 @@ impl fmt::Debug for PkceRequest {
         f.debug_struct("PkceRequest")
             .field("authorize_url", &self.authorize_url)
             .field("verifier", &"[redacted]")
-            .field("challenge", &self.challenge)
             .field("state", &self.state)
             .finish()
     }
@@ -149,64 +143,37 @@ pub fn probe_unknown_host(
 ) -> Result<Option<HostProbeResult>, VcsFailure> {
     let (base, host) = normalize_https_origin(scheme_and_host)?;
 
-    let gitlab_url = format!("{base}/api/v4/version");
-    if let Ok(resp) = transport.send(get_json(&gitlab_url)) {
-        if resp.status == 200
-            && let Ok(v) = serde_json::from_slice::<Value>(&resp.body)
-            && let Some(ver) = v.get("version").and_then(Value::as_str)
-        {
-            return Ok(Some(HostProbeResult {
-                host,
-                kind: HostKind::GitLab,
-                api_url: format!("{base}/api/v4"),
-                version: Some(ver.to_owned()),
-                requires_sign_in: false,
-            }));
-        }
-        if resp.status == 401 {
-            return Ok(Some(HostProbeResult {
-                host,
-                kind: HostKind::GitLab,
-                api_url: format!("{base}/api/v4"),
-                version: None,
-                requires_sign_in: true,
-            }));
+    let ask = |path: &str| {
+        let resp = transport.send(get_json(&format!("{base}{path}"))).ok()?;
+        let body = (resp.status == 200).then(|| serde_json::from_slice(&resp.body).ok());
+        Some((resp.status, body.flatten().unwrap_or(Value::Null)))
+    };
+    let found = |kind: HostKind, api: &str, version: Option<&str>| {
+        Ok(Some(HostProbeResult {
+            host: host.clone(),
+            kind,
+            api_url: format!("{base}{api}"),
+            version: version.map(str::to_owned),
+        }))
+    };
+
+    if let Some((status, v)) = ask("/api/v4/version") {
+        let version = v["version"].as_str();
+        if version.is_some() || status == 401 {
+            return found(HostKind::GitLab, "/api/v4", version);
         }
     }
-
-    let forgejo_url = format!("{base}/api/v1/version");
-    if let Ok(resp) = transport.send(get_json(&forgejo_url))
-        && resp.status == 200
-        && let Ok(v) = serde_json::from_slice::<Value>(&resp.body)
-        && let Some(ver) = v.get("version").and_then(Value::as_str)
+    if let Some((_, v)) = ask("/api/v1/version")
+        && let Some(version) = v["version"].as_str()
     {
-        return Ok(Some(HostProbeResult {
-            host,
-            kind: HostKind::Forgejo,
-            api_url: format!("{base}/api/v1"),
-            version: Some(ver.to_owned()),
-            requires_sign_in: false,
-        }));
+        return found(HostKind::Forgejo, "/api/v1", Some(version));
     }
-
-    let ghes_url = format!("{base}/api/v3/meta");
-    if let Ok(resp) = transport.send(get_json(&ghes_url))
-        && resp.status == 200
-        && let Ok(v) = serde_json::from_slice::<Value>(&resp.body)
+    if let Some((_, v)) = ask("/api/v3/meta")
         && (v.get("verifiable_password_authentication").is_some()
             || v.get("installed_version").is_some())
     {
-        let ver = v
-            .get("installed_version")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        return Ok(Some(HostProbeResult {
-            host,
-            kind: HostKind::GitHub,
-            api_url: format!("{base}/api/v3"),
-            version: ver,
-            requires_sign_in: false,
-        }));
+        let version = v["installed_version"].as_str();
+        return found(HostKind::GitHub, "/api/v3", version);
     }
 
     Ok(None)
@@ -221,7 +188,7 @@ pub fn sign_in(
     method: SignInMethod,
     keep: Keep,
     cancel: &AtomicBool,
-) -> Result<HostAccount, VcsFailure> {
+) -> Result<(), VcsFailure> {
     let username = fetch_authenticated_username(transport, instance, method, &grant.access_token)?;
     if cancel.load(Ordering::Relaxed) {
         return Err(VcsFailure::new(
@@ -229,17 +196,8 @@ pub fn sign_in(
             "The sign-in was cancelled.",
         ));
     }
-    let scopes = grant.scopes.clone();
-    let sign_in = HostSignIn::new(username.clone(), method, grant);
-    sign_ins.save(&instance.host, &sign_in, keep)?;
-    Ok(HostAccount {
-        host: instance.host.clone(),
-        kind: instance.kind,
-        api_url: instance.api_url.clone(),
-        username,
-        sign_in_method: method,
-        scopes,
-    })
+    let sign_in = HostSignIn::new(username, method, grant);
+    sign_ins.save(&instance.host, &sign_in, keep)
 }
 
 pub(crate) fn refresh_grant(
@@ -350,7 +308,6 @@ pub fn start_device_code(
     }))
 }
 
-/// Polls `token_endpoint` once for a pending device-code sign-in.
 pub fn poll_device_code(
     transport: &dyn HttpTransport,
     token_endpoint: &str,
@@ -416,12 +373,10 @@ pub fn build_pkce_request(
     Ok(PkceRequest {
         authorize_url,
         verifier,
-        challenge,
         state,
     })
 }
 
-/// Exchanges an OAuth PKCE authorization code for its tokens.
 pub fn exchange_pkce_code(
     transport: &dyn HttpTransport,
     token_endpoint: &str,

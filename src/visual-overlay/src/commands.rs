@@ -18,7 +18,6 @@ const VECTOR_CLIP_MODES: &[(&str, &str)] = &[
     ("VIDEO_VECTOR_CLIP_FREEHAND", "freehand"),
 ];
 
-/// The shell window that the command `id` acts on.
 pub(crate) fn shell_for(
     id: &str,
     window: Option<&Window>,
@@ -112,8 +111,6 @@ pub fn register_commands(cx: &mut App) {
             Ok(json!({ "opened": opened }))
         });
 
-        crate::shapes_window::register(reg);
-        crate::all_tags_window::register(reg);
         crate::blur_glow_window::register(reg);
         crate::motion_window::register(reg);
         crate::video_analysis::register(reg);

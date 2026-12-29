@@ -1,13 +1,3 @@
-tags-changed-line-s =
-    { $count ->
-        [one] { $count } வரி மாற்றப்பட்டது
-       *[other] { $count } வரிகள் மாற்றப்பட்டன
-    }
-
-tags-no-line-changes-9f5a60aa = எந்த வரியும் மாறவில்லை.
-
-tags-remove-tags-d6876eb9 = குறிச்சொற்களை நீக்கு…
-
 tags-remove-tags-a50d96fa = குறிச்சொற்களை நீக்கு
 
 tags-colour = வண்ணம்

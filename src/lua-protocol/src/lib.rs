@@ -532,11 +532,6 @@ pub use hikari_seams::{
     NodeRows, NodeTags, NodeValue, is_lua_node_type,
 };
 
-/// Runs a Lua node batch in the automation helper, once per Line for all its rows.
-pub trait LuaNodePort {
-    fn run(&mut self, call: &NodeCall) -> Result<NodeRows, NodeFailure>;
-}
-
 const MAX_PREALLOC: usize = 4096;
 const MAX_ZERO_PORT_ROWS: usize = 65_536;
 
@@ -605,7 +600,8 @@ pub fn decode_guard(reader: &mut Reader<'_>, payload_len: usize) -> Option<Optio
     }))
 }
 
-pub fn encode_info_into(writer: &mut Writer, info: &ScriptInfo) {
+pub fn encode_info(info: &ScriptInfo) -> Vec<u8> {
+    let mut writer = Writer::new();
     writer
         .str(info.name.as_bytes())
         .str(info.description.as_bytes())
@@ -632,11 +628,6 @@ pub fn encode_info_into(writer: &mut Writer, info: &ScriptInfo) {
             .u8(u8::from(f.has_config));
     }
     writer.i32(info.moon_compiled).i32(info.moon_cache_hits);
-}
-
-pub fn encode_info(info: &ScriptInfo) -> Vec<u8> {
-    let mut writer = Writer::new();
-    encode_info_into(&mut writer, info);
     writer.into_vec()
 }
 
@@ -779,7 +770,8 @@ pub fn decode_dialog_request(payload: &[u8]) -> Option<DialogRequest> {
     (reader.ok() && reader.at_end()).then_some(request)
 }
 
-pub fn encode_dialog_result_into(writer: &mut Writer, result: &DialogResult) {
+pub fn encode_dialog_result(result: &DialogResult) -> Vec<u8> {
+    let mut writer = Writer::new();
     writer.i32(result.pressed).i32(result.values.len() as i32);
     for value in &result.values {
         writer.u8(value.wire_tag());
@@ -799,11 +791,6 @@ pub fn encode_dialog_result_into(writer: &mut Writer, result: &DialogResult) {
             }
         }
     }
-}
-
-pub fn encode_dialog_result(result: &DialogResult) -> Vec<u8> {
-    let mut writer = Writer::new();
-    encode_dialog_result_into(&mut writer, result);
     writer.into_vec()
 }
 
@@ -1157,13 +1144,14 @@ pub fn decode_snapshot_lazy(reader: &mut Reader<'_>, payload_size: usize) -> Opt
     decode_snapshot_inner(reader, payload_size, true)
 }
 
-fn encode_macro_result_inner(writer: &mut Writer, result: &MacroResult, lazy_raw: bool) {
+pub fn encode_macro_result_lazy(result: &MacroResult) -> Vec<u8> {
+    let mut writer = Writer::new();
     write_lists(
-        writer,
+        &mut writer,
         &result.info,
         &result.styles,
         &result.dialogues,
-        lazy_raw,
+        true,
     );
     writer.u8(u8::from(result.selected.is_some()));
     if let Some(selected) = &result.selected {
@@ -1181,31 +1169,15 @@ fn encode_macro_result_inner(writer: &mut Writer, result: &MacroResult, lazy_raw
         .i32(result.undo_steps.len() as i32);
     for step in &result.undo_steps {
         writer.str(step.description.as_bytes());
-        write_lists(writer, &step.info, &step.styles, &step.dialogues, lazy_raw);
+        write_lists(&mut writer, &step.info, &step.styles, &step.dialogues, true);
     }
     writer.str(result.undo_description.as_bytes());
-}
-
-pub fn encode_macro_result_into(writer: &mut Writer, result: &MacroResult) {
-    encode_macro_result_inner(writer, result, false);
-}
-
-pub fn encode_macro_result(result: &MacroResult) -> Vec<u8> {
-    let mut writer = Writer::new();
-    encode_macro_result_inner(&mut writer, result, false);
     writer.into_vec()
 }
 
-/// Encodes a macro result treating an empty dialogue `raw` field as matching the rebuilt ASS text.
-pub fn encode_macro_result_lazy(result: &MacroResult) -> Vec<u8> {
-    let mut writer = Writer::new();
-    encode_macro_result_inner(&mut writer, result, true);
-    writer.into_vec()
-}
-
-fn decode_macro_result_inner(payload: &[u8], lazy_raw: bool) -> Option<MacroResult> {
+pub fn decode_macro_result_lazy(payload: &[u8]) -> Option<MacroResult> {
     let mut reader = Reader::new(payload);
-    let (info, styles, dialogues) = read_lists(&mut reader, payload.len(), lazy_raw)?;
+    let (info, styles, dialogues) = read_lists(&mut reader, payload.len(), true)?;
     let selected = if reader.u8() != 0 {
         let n = read_count(&mut reader, payload.len(), 4)?;
         let mut rows = Vec::with_capacity(n.min(MAX_PREALLOC));
@@ -1233,7 +1205,7 @@ fn decode_macro_result_inner(payload: &[u8], lazy_raw: bool) -> Option<MacroResu
         }
         let description = read_string(&mut reader);
         let (step_info, step_styles, step_dialogues) =
-            read_lists(&mut reader, payload.len(), lazy_raw)?;
+            read_lists(&mut reader, payload.len(), true)?;
         undo_steps.push(MacroUndoStep {
             description,
             info: step_info,
@@ -1256,16 +1228,8 @@ fn decode_macro_result_inner(payload: &[u8], lazy_raw: bool) -> Option<MacroResu
     })
 }
 
-pub fn decode_macro_result(payload: &[u8]) -> Option<MacroResult> {
-    decode_macro_result_inner(payload, false)
-}
-
-/// Decodes a macro result leaving `raw` empty for dialogues whose wire flag marks them as rebuilt.
-pub fn decode_macro_result_lazy(payload: &[u8]) -> Option<MacroResult> {
-    decode_macro_result_inner(payload, true)
-}
-
-pub fn encode_macro_checks_into(writer: &mut Writer, checks: &[MacroCheck]) {
+pub fn encode_macro_checks(checks: &[MacroCheck]) -> Vec<u8> {
+    let mut writer = Writer::new();
     writer.i32(checks.len() as i32);
     for check in checks {
         writer
@@ -1275,11 +1239,6 @@ pub fn encode_macro_checks_into(writer: &mut Writer, checks: &[MacroCheck]) {
             .u8(u8::from(check.active.is_some()))
             .u8(u8::from(check.active.unwrap_or(false)));
     }
-}
-
-pub fn encode_macro_checks(checks: &[MacroCheck]) -> Vec<u8> {
-    let mut writer = Writer::new();
-    encode_macro_checks_into(&mut writer, checks);
     writer.into_vec()
 }
 
@@ -1376,20 +1335,16 @@ pub fn decode_host_request(payload: &[u8]) -> Option<HostServiceRequest> {
     })
 }
 
-pub fn encode_host_reply_into(writer: &mut Writer, reply: &HostServiceReply) {
+pub fn encode_host_reply(reply: &HostServiceReply) -> Vec<u8> {
+    let mut writer = Writer::new();
     writer.i32(reply.status as i32);
-    write_integers(writer, &reply.integers);
+    write_integers(&mut writer, &reply.integers);
     writer.i32(reply.numbers.len() as i32);
     for &number in &reply.numbers {
         writer.f64(number);
     }
-    write_strings(writer, &reply.strings);
+    write_strings(&mut writer, &reply.strings);
     writer.bytes(&reply.pixels);
-}
-
-pub fn encode_host_reply(reply: &HostServiceReply) -> Vec<u8> {
-    let mut writer = Writer::new();
-    encode_host_reply_into(&mut writer, reply);
     writer.into_vec()
 }
 
@@ -1588,17 +1543,9 @@ pub fn decode_node_call(reader: &mut Reader<'_>, payload_size: usize) -> Option<
     })
 }
 
-pub fn encode_node_rows_into(
-    writer: &mut Writer,
-    rows: &[Vec<NodeValue>],
-    outputs: &[NodePortSpec],
-) {
-    write_rows(writer, rows, outputs);
-}
-
 pub fn encode_node_rows(rows: &[Vec<NodeValue>], outputs: &[NodePortSpec]) -> Vec<u8> {
     let mut writer = Writer::new();
-    encode_node_rows_into(&mut writer, rows, outputs);
+    write_rows(&mut writer, rows, outputs);
     writer.into_vec()
 }
 
@@ -1857,7 +1804,16 @@ mod tests {
                 value: "T2".into(),
             }],
             styles: vec![],
-            dialogues: vec![dialogue],
+            dialogues: vec![
+                MacroDialogueLine {
+                    raw: String::new(),
+                    ..dialogue.clone()
+                },
+                MacroDialogueLine {
+                    raw: "Dialogue: 2,0:00:01.00,0:00:02.50,Default,A,0001,0002,0003,fx,hi".into(),
+                    ..dialogue
+                },
+            ],
             selected: Some(vec![2]),
             active: Some(2),
             valid: true,
@@ -1872,7 +1828,7 @@ mod tests {
             undo_description: "final".into(),
         };
         assert_eq!(
-            decode_macro_result(&encode_macro_result(&mresult)),
+            decode_macro_result_lazy(&encode_macro_result_lazy(&mresult)),
             Some(mresult)
         );
 
@@ -1904,7 +1860,7 @@ mod tests {
         let mut huge_result = Writer::new();
         huge_result.i32(0).i32(0).i32(100_000);
         huge_result.bytes(&vec![0u8; 256]);
-        assert!(decode_macro_result(huge_result.as_slice()).is_none());
+        assert!(decode_macro_result_lazy(huge_result.as_slice()).is_none());
 
         let mut huge_numbers = Writer::new();
         huge_numbers.i32(0).i32(0).i32(100_000);

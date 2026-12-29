@@ -6,8 +6,6 @@ inline-ai-fix-spelling = スペル修正
 
 inline-ai-translate = 翻訳
 
-inline-ai-line-s-25057915 = { $arg1 }（{ $count } 行）
-
 inline-ai-synonym = 類義語
 
 inline-ai-ai-actions = AI アクション
@@ -49,8 +47,6 @@ inline-ai-translator = 翻訳者
 inline-ai-reviewer = レビュアー
 
 inline-ai-line-s-b7bd305a = { $arg1 } { $count } 行
-
-inline-ai-close = 閉じる
 
 inline-ai-how-to-rewrite-for-example = 書き換えの指示（例: 少しくだけた表現に、短めに）
 

@@ -1,4 +1,4 @@
-use hikari_webview_core::{MAX_SNAPSHOT_DIM, SnapshotDone, WebViewSnapshot};
+use hikari_webview_core::{SnapshotDone, WebViewSnapshot};
 
 #[cfg(any(target_os = "windows", test))]
 pub const MAX_SNAPSHOT_PNG_BYTES: usize = 16 * 1024 * 1024;
@@ -10,9 +10,6 @@ pub(crate) fn strip_cairo_stride_to_snapshot(
     stride: usize,
     raw: &[u8],
 ) -> Option<WebViewSnapshot> {
-    if width == 0 || height == 0 || width > MAX_SNAPSHOT_DIM || height > MAX_SNAPSHOT_DIM {
-        return None;
-    }
     let row_bytes = (width as usize).checked_mul(4)?;
     if stride < row_bytes {
         return None;
@@ -42,9 +39,6 @@ pub(crate) fn decode_png_to_snapshot(bytes: &[u8]) -> Option<WebViewSnapshot> {
         .ok()?
         .to_rgba8();
     let (w, h) = decoded.dimensions();
-    if w == 0 || h == 0 || w > MAX_SNAPSHOT_DIM || h > MAX_SNAPSHOT_DIM {
-        return None;
-    }
     let mut bgra = decoded.into_raw();
     for px in bgra.as_chunks_mut::<4>().0.iter_mut() {
         px.swap(0, 2);
@@ -60,7 +54,7 @@ pub(crate) fn capture_webkitgtk_snapshot(
     done: SnapshotDone,
 ) {
     use gtk::cairo;
-    use std::cell::RefCell;
+    use hikari_webview_core::MAX_SNAPSHOT_DIM;
     use std::time::Instant;
     use webkit2gtk::{SnapshotOptions, SnapshotRegion, WebViewExt};
     use wry::WebViewExtUnix;
@@ -68,16 +62,12 @@ pub(crate) fn capture_webkitgtk_snapshot(
     let started = Instant::now();
     let target_w = width.clamp(1, MAX_SNAPSHOT_DIM as i32);
     let target_h = height.clamp(1, MAX_SNAPSHOT_DIM as i32);
-    let done = RefCell::new(Some(done));
     let wk = webview.webview();
     wk.snapshot(
         SnapshotRegion::Visible,
         SnapshotOptions::NONE,
         None::<&gtk::gio::Cancellable>,
         move |res| {
-            let Some(cb) = done.borrow_mut().take() else {
-                return;
-            };
             let captured = res.ok().and_then(|surface| {
                 let mut img =
                     cairo::ImageSurface::create(cairo::Format::ARgb32, target_w, target_h).ok()?;
@@ -93,14 +83,14 @@ pub(crate) fn capture_webkitgtk_snapshot(
                 Some((w, h, stride, raw))
             });
             let Some((w, h, stride, raw)) = captured else {
-                cb(None, started.elapsed().as_micros() as u64);
+                done(None, started.elapsed().as_micros() as u64);
                 return;
             };
             let _ = std::thread::Builder::new()
                 .name("hk-wv-snap".into())
                 .spawn(move || {
                     let snapshot = strip_cairo_stride_to_snapshot(w, h, stride, &raw);
-                    cb(snapshot, started.elapsed().as_micros() as u64);
+                    done(snapshot, started.elapsed().as_micros() as u64);
                 });
         },
     );
@@ -108,7 +98,6 @@ pub(crate) fn capture_webkitgtk_snapshot(
 
 #[cfg(target_os = "windows")]
 pub(crate) fn capture_webview2_snapshot(webview: &wry::WebView, done: SnapshotDone) {
-    use std::sync::{Arc, Mutex};
     use std::time::Instant;
     use webview2_com::CapturePreviewCompletedHandler;
     use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG;
@@ -124,14 +113,10 @@ pub(crate) fn capture_webview2_snapshot(webview: &wry::WebView, done: SnapshotDo
         done(None, started.elapsed().as_micros() as u64);
         return;
     };
-    let done = Arc::new(Mutex::new(Some(done)));
     let stream_clone = stream.clone();
     let handler = CapturePreviewCompletedHandler::create(Box::new(move |hr| {
-        let Some(cb) = done.lock().ok().and_then(|mut g| g.take()) else {
-            return Ok(());
-        };
         if hr.is_err() {
-            cb(None, started.elapsed().as_micros() as u64);
+            done(None, started.elapsed().as_micros() as u64);
             return Ok(());
         }
         // SAFETY: `stream_clone` is our owned COM memory stream from `SHCreateMemStream`.
@@ -141,7 +126,7 @@ pub(crate) fn capture_webview2_snapshot(webview: &wry::WebView, done: SnapshotDo
                 .Seek(0, STREAM_SEEK_SET, Some(&mut new_pos as *mut u64))
                 .is_err()
             {
-                cb(None, started.elapsed().as_micros() as u64);
+                done(None, started.elapsed().as_micros() as u64);
                 return Ok(());
             }
             let mut out = Vec::new();
@@ -168,7 +153,7 @@ pub(crate) fn capture_webview2_snapshot(webview: &wry::WebView, done: SnapshotDo
             .name("hk-wv-snap".into())
             .spawn(move || {
                 let snapshot = decode_png_to_snapshot(&png_bytes);
-                cb(snapshot, started.elapsed().as_micros() as u64);
+                done(snapshot, started.elapsed().as_micros() as u64);
             });
         Ok(())
     }));

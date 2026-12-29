@@ -14,7 +14,6 @@ use serde_json::Value;
 use super::ports::AppCell;
 use super::{AfterCallQueue, AppApi, observe_changes};
 
-/// Commands that ran and that subscribers haven't been told about yet.
 #[derive(Clone, Default)]
 pub(super) struct RanCommands(Arc<Mutex<Vec<String>>>);
 
@@ -31,7 +30,6 @@ impl RanCommands {
     }
 }
 
-/// Announces the changes the commands made, then that they ran, as qt-final orders them.
 fn announce_ran(cx: &mut App) {
     let Some(state) = cx.try_global::<AppApi>() else {
         return;
@@ -68,7 +66,6 @@ pub(super) fn watch_commands(cx: &mut App) {
     .detach();
 }
 
-/// Runs `id` in the active main window, waiting for the window when it is being updated.
 pub(super) fn dispatch_in_main_window(id: &'static str, args: Value, cx: &mut App) {
     in_main_window(cx, move |window, cx| {
         let _ = CommandRegistry::dispatch_global(id, &args, window, cx);

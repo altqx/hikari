@@ -16,12 +16,5 @@ raw-window-handle.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
-[dev-dependencies]
-hikari-perf.workspace = true
-
-[[bench]]
-name = "webview_core_perf"
-harness = false
-
 [lints]
 workspace = true

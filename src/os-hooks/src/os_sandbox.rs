@@ -10,7 +10,7 @@ use hikari_seams::{
 };
 
 use crate::sandbox::{
-    ChildSetup, Coverage, Launcher, Network, OwnProfile, PipedChild, Profile, profile_name,
+    ChildSetup, Coverage, LUA_NODES_PROFILE_NAME, Launcher, Network, PipedChild, Profile,
     system_coverage,
 };
 
@@ -68,7 +68,7 @@ impl From<&SandboxProfile> for Profile {
 }
 
 fn launcher(profile: &SandboxProfile) -> Launcher {
-    Launcher::new(Some(profile.into()))
+    Launcher::new(profile.into())
 }
 
 /// The sandbox `hikari-lua-helper` runs Lua nodes in: its own folder and no network.
@@ -76,7 +76,7 @@ pub fn lua_node_sandbox(helper: &Path) -> Sandbox {
     let helper = std::path::absolute(helper).unwrap_or_else(|_| helper.to_path_buf());
     Sandbox {
         profile: SandboxProfile {
-            name: profile_name(OwnProfile::LuaNodes).to_owned(),
+            name: LUA_NODES_PROFILE_NAME.to_owned(),
             read_execute: helper
                 .parent()
                 .filter(|folder| !folder.as_os_str().is_empty())

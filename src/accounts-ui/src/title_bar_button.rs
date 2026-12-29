@@ -21,7 +21,6 @@ use crate::{
 const AVATAR_SIZE_PX: f32 = 22.0;
 const BUTTON_HEIGHT_PX: f32 = 26.0;
 
-/// Title-bar account button ("Sign in" / "Signing in…" / circular avatar) with anchored popover.
 pub struct AccountTitleBarButton {
     controller: Option<Entity<AccountController>>,
     bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -46,10 +45,6 @@ impl AccountTitleBarButton {
             menu_open: false,
             _subscription: subscription,
         }
-    }
-
-    pub fn is_menu_open(&self) -> bool {
-        self.menu_open
     }
 
     pub fn close_menu(&mut self, cx: &mut Context<Self>) {

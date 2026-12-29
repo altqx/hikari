@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Subscription, Task};
 use hikari_ai::ai_review::{
@@ -589,16 +589,12 @@ impl ReviewDisk for FsReviewDisk {
     }
 }
 
-fn changed_on_disk(
-    file: u64,
-    controller: &ReviewController,
-    disk: &Mutex<dyn ReviewDisk + Send>,
-) -> bool {
+fn changed_on_disk(file: u64, controller: &ReviewController) -> bool {
     let path = controller.with_review(|r| r.file(file).map(|file| file.path.clone()));
     let Some(path) = path else {
         return false;
     };
-    let now = disk.lock().unwrap_or_else(|e| e.into_inner()).read(&path);
+    let now = FsReviewDisk.read(&path);
     controller.with_review(|r| r.file(file).is_some_and(|file| file.before != now))
 }
 
@@ -657,7 +653,6 @@ pub enum ReviewHubAsk {
 pub struct AiReviewHub {
     controller: Arc<ReviewController>,
     features: AiFeatures,
-    disk: Arc<Mutex<dyn ReviewDisk + Send>>,
     marks: HashMap<DocumentId, DocumentMarks>,
     files: ReviewFileNotes,
     disk_check: Option<Task<()>>,
@@ -747,7 +742,6 @@ impl AiReviewHub {
         let mut hub = Self {
             controller,
             features,
-            disk: Arc::new(Mutex::new(FsReviewDisk)),
             marks: HashMap::new(),
             files: ReviewFileNotes::default(),
             disk_check: None,
@@ -774,10 +768,6 @@ impl AiReviewHub {
 
     pub fn take_pending_ask(&mut self) -> Option<ReviewHubAsk> {
         self.pending_ask.take()
-    }
-
-    pub fn set_disk(&mut self, disk: Arc<Mutex<dyn ReviewDisk + Send>>) {
-        self.disk = disk;
     }
 
     pub fn controller(&self) -> &Arc<ReviewController> {
@@ -880,9 +870,8 @@ impl AiReviewHub {
             return;
         }
         let controller = Arc::clone(&self.controller);
-        let disk = Arc::clone(&self.disk);
         let changed = cx.background_spawn(async move {
-            let is_changed = |id: &u64| changed_on_disk(*id, &controller, &disk);
+            let is_changed = |id: &u64| changed_on_disk(*id, &controller);
             waiting
                 .into_iter()
                 .filter(is_changed)
@@ -1011,11 +1000,9 @@ impl AiReviewHub {
 
     /// Whether every waiting file was written; the others stay in the review.
     pub fn keep_all_files(&mut self, cx: &mut Context<Self>) -> bool {
-        let stayed = {
-            let mut disk = self.disk.lock().unwrap_or_else(|e| e.into_inner());
-            self.controller
-                .with_review_mut(|r| r.keep_all_files(&mut DiskMut(&mut *disk), false))
-        };
+        let stayed = self
+            .controller
+            .with_review_mut(|r| r.keep_all_files(&mut FsReviewDisk, false));
         self.reread(cx);
         stayed.is_empty()
     }
@@ -1324,11 +1311,9 @@ impl AiReviewHub {
     }
 
     pub fn keep_file(&mut self, file: u64, force: bool, cx: &mut Context<Self>) -> KeptFile {
-        let result = {
-            let mut disk = self.disk.lock().unwrap_or_else(|e| e.into_inner());
-            self.controller
-                .with_review_mut(|r| r.keep_file(file, &mut DiskMut(&mut *disk), force))
-        };
+        let result = self
+            .controller
+            .with_review_mut(|r| r.keep_file(file, &mut FsReviewDisk, force));
         self.reread(cx);
         match result {
             KeepFileResult::Kept => KeptFile::Kept,
@@ -1357,9 +1342,8 @@ impl AiReviewHub {
                 .filter_map(|&id| Some((id, ws.session(id, cx)?)))
                 .collect(),
         );
-        let disk = self.disk.lock().unwrap_or_else(|e| e.into_inner());
         self.controller.with_review(|r| {
-            let files = r.checkpoint_files(turn, &DiskRef(&*disk));
+            let files = r.checkpoint_files(turn, &FsReviewDisk);
             ReviewCheckpoint {
                 documents: r
                     .checkpoint(turn, &sessions)
@@ -1385,14 +1369,12 @@ impl AiReviewHub {
         cx: &mut Context<Self>,
     ) -> bool {
         let files = {
-            let mut disk = self.disk.lock().unwrap_or_else(|e| e.into_inner());
             let files = self
                 .controller
-                .with_review(|r| r.checkpoint_files(turn, &DiskRef(&*disk)));
+                .with_review(|r| r.checkpoint_files(turn, &FsReviewDisk));
             if files.staged + files.kept > 0 {
-                self.controller.with_review_mut(|r| {
-                    r.restore_files(turn, &mut DiskMut(&mut *disk), force_files)
-                });
+                self.controller
+                    .with_review_mut(|r| r.restore_files(turn, &mut FsReviewDisk, force_files));
             }
             files.staged + files.kept
         };
@@ -1421,38 +1403,6 @@ impl AiReviewHub {
         }
         self.reread(cx);
         restored > 0 || files > 0
-    }
-}
-
-struct DiskRef<'a>(&'a (dyn ReviewDisk + Send));
-
-impl ReviewDisk for DiskRef<'_> {
-    fn read(&self, path: &str) -> Option<Vec<u8>> {
-        self.0.read(path)
-    }
-
-    fn write(&mut self, _path: &str, _bytes: &[u8]) -> bool {
-        false
-    }
-
-    fn remove(&mut self, _path: &str) -> bool {
-        false
-    }
-}
-
-struct DiskMut<'a>(&'a mut (dyn ReviewDisk + Send));
-
-impl ReviewDisk for DiskMut<'_> {
-    fn read(&self, path: &str) -> Option<Vec<u8>> {
-        self.0.read(path)
-    }
-
-    fn write(&mut self, path: &str, bytes: &[u8]) -> bool {
-        self.0.write(path, bytes)
-    }
-
-    fn remove(&mut self, path: &str) -> bool {
-        self.0.remove(path)
     }
 }
 
@@ -1485,6 +1435,7 @@ mod tests {
     use hikari_ass::load_ass;
     use hikari_document::{Command, SharedLine};
     use std::collections::BTreeSet;
+    use std::sync::Mutex;
 
     const SCRIPT: &[u8] = b"[Script Info]\nTitle: t\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,one\nDialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,two\nDialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,three\n";
 

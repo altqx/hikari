@@ -284,10 +284,6 @@ visual-tools-this-project = Этот проект
 
 visual-tools-yours-b3df9224 = Личные
 
-visual-tools-copy-to-yours = Копировать в личные
-
-visual-tools-move-to-yours = Переместить в личные
-
 visual-tools-yours-10a84507 = личные
 
 visual-tools-duplicate = Дублировать
@@ -334,10 +330,6 @@ visual-tools-redo-f18ba330 = Повторить
 
 visual-tools-redo-35cf688a = Повторить «{ $arg1 }»
 
-visual-tools-copy-to-project = Копировать в проект
-
-visual-tools-move-to-project = Переместить в проект
-
 visual-tools-restore-default-shapes-e0f0ed90 = Восстановить фигуры по умолчанию…
 
 visual-tools-tag = Тег
@@ -354,19 +346,13 @@ visual-tools-shapes = Фигуры
 
 visual-tools-delete-shape = Удалить фигуру
 
-visual-tools-preserve-aspect-ratio = Сохранять соотношение сторон
-
 visual-tools-shape-78dddf14 = Фигура
 
 visual-tools-replace = Заменить
 
-visual-tools-copy-video-position = Копировать позицию видео
-
 visual-tools-at-the-cursor = В позиции курсора
 
 visual-tools-at-the-start-of-the = В начале текста
-
-visual-tools-clip-rectangle-with-animation = Прямоугольная обрезка с анимацией { $arg1 }
 
 visual-tools-set-by-line-number = Задать по номеру строки
 
@@ -389,8 +375,6 @@ visual-tools-shape-c77811d1 = Фигура: { $arg1 }
 visual-tools-visual-tools = Визуальные инструменты
 
 visual-tools-more-tools = Ещё инструменты
-
-visual-tools-not-available-yet = { $arg1 } (пока недоступно)
 
 visual-tools-pick-selected-lines = Закрепить выделенные строки
 
@@ -421,28 +405,6 @@ visual-tools-last-change = Последнее изменение
 visual-tools-close = Закрыть
 
 visual-tools-change-a-value-to-redo = Измените значение, чтобы применить его вместо предыдущего шага
-
-visual-tools-position-pointer = Указатель позиции
-
-visual-tools-text-positioning = Позиционирование текста
-
-visual-tools-text-moving = Перемещение текста
-
-visual-tools-text-scaling = Масштабирование текста
-
-visual-tools-text-z-rotation = Вращение текста по оси Z
-
-visual-tools-text-x-y-rotation = Вращение текста по осям X / Y
-
-visual-tools-rectangle-clipping = Прямоугольная обрезка
-
-visual-tools-vector-clipping = Векторная обрезка
-
-visual-tools-vector-drawing = Векторный рисунок
-
-visual-tools-position-shifter = Сдвиг позиций
-
-visual-tools-hydra = Hydra
 
 visual-tools-pointer = Указатель
 
@@ -719,8 +681,6 @@ visual-tools-after-bottom = После, снизу
 visual-tools-after-centre = После, по центру
 
 visual-tools-after-top = После, сверху
-
-visual-tools-bad-range = Неверный диапазон
 
 visual-tools-before-bottom = До, снизу
 

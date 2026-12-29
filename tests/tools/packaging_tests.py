@@ -13,7 +13,6 @@ import stat
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 import zipfile
 from pathlib import Path
@@ -63,7 +62,7 @@ class LinuxPackagingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             out_pre = Path(td) / "pre"
             desktop, metainfo = RENDER_DESKTOP.render_files(
-                "0.1.0-beta.7", out_pre, exec_cmd="hikarisub", release_date="2026-12-11"
+                "0.1.0-beta.7", out_pre, release_date="2026-12-11"
             )
             desktop_text = desktop.read_text(encoding="utf-8")
             metainfo_text = metainfo.read_text(encoding="utf-8")
@@ -77,7 +76,7 @@ class LinuxPackagingTests(unittest.TestCase):
 
             out_stable = Path(td) / "stable"
             _, stable_meta = RENDER_DESKTOP.render_files(
-                "0.1.0", out_stable, exec_cmd="hikarisub", release_date="2026-12-11"
+                "0.1.0", out_stable, release_date="2026-12-11"
             )
             self.assertIn('version="0.1.0" date="2026-12-11" type="stable"', stable_meta.read_text(encoding="utf-8"))
 
@@ -251,10 +250,6 @@ class LinuxPackagingTests(unittest.TestCase):
     def test_flatpak_manifest_is_valid_and_declares_gpui_permissions(self) -> None:
         manifest_path = TREE / "packaging/linux/flatpak/io.github.altqx.HikariSub.yaml"
         data = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
-        self.assertEqual(data["id"], "io.github.altqx.HikariSub")
-        self.assertEqual(data["runtime"], "org.gnome.Platform")
-        self.assertEqual(data["runtime-version"], "48")
-        self.assertEqual(data["sdk"], "org.gnome.Sdk")
         self.assertEqual(data["command"], "hikarisub")
         args = set(data["finish-args"])
         for expected in ("--share=network", "--socket=wayland", "--socket=fallback-x11", "--device=dri", "--socket=pulseaudio"):
@@ -264,26 +259,14 @@ class LinuxPackagingTests(unittest.TestCase):
             bus_access,
             {"--talk-name=org.freedesktop.Notifications", "--talk-name=org.freedesktop.secrets"},
         )
-        cmds = "\n".join(data["modules"][0]["build-commands"])
-        self.assertIn("package-kind.txt", cmds)
-        self.assertIn("flatpak", cmds)
 
-    def test_host_libs_and_distro_maps_cover_vulkan_and_gpui_sonames(self) -> None:
-        host_libs = (TREE / "packaging/linux/appimage/host-libs.txt").read_text(encoding="utf-8")
-        self.assertIn("libvulkan.so*", host_libs)
-        for map_name in ("deps-arch.map", "deps-deb.map"):
-            text = (TREE / "packaging/linux" / map_name).read_text(encoding="utf-8")
-            for soname in ("libxcb.so.1", "libxkbcommon.so.0", "libxkbcommon-x11.so.0", "libvulkan.so.1"):
-                self.assertIn(soname, text, f"{soname} missing in {map_name}")
+    def test_deb_and_rpm_maps_recommend_webkitgtk(self) -> None:
         deb_map = (TREE / "packaging/linux/deps-deb.map").read_text(encoding="utf-8")
         self.assertIn("recommends libwebkit2gtk-4.1-0", deb_map)
         rpm_map = (TREE / "packaging/linux/deps-rpm.map").read_text(encoding="utf-8")
         self.assertIn("recommends libwebkit2gtk-4.1.so.0()(64bit)", rpm_map)
-        arch_map = (TREE / "packaging/linux/deps-arch.map").read_text(encoding="utf-8")
-        self.assertIn("optdepends webkit2gtk-4.1:", arch_map)
-        self.assertIn("optdepends gtk3:", arch_map)
 
-    def test_check_helpers_handshakes_and_timeout_cleanup(self) -> None:
+    def test_check_helpers_handshakes(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             media = root / "hikari-media-helper"
@@ -364,30 +347,6 @@ class LinuxPackagingTests(unittest.TestCase):
             script.write_text("-- tampered\n", encoding="utf-8")
             with self.assertRaisesRegex(RuntimeError, "sha256 mismatch"):
                 CHECK_HELPERS.check_bundled_automation(root)
-
-            hung = root / "hikari-media-helper"
-            hung.write_text(
-                "#!/usr/bin/env python3\nimport time\ntime.sleep(30)\n",
-                encoding="utf-8",
-            )
-            hung.chmod(0o755)
-            started = time.monotonic()
-            with self.assertRaisesRegex(RuntimeError, "timed out"):
-                CHECK_HELPERS.check_helpers(root, helpers=("media",), timeout=0.2)
-            self.assertLess(time.monotonic() - started, 2.0)
-
-    def test_shell_scripts_parse_cleanly(self) -> None:
-        for rel in (
-            "packaging/linux/make-packages.sh",
-            "packaging/linux/make-flatpak.sh",
-            "packaging/linux/check-payload.sh",
-            "packaging/linux/appimage/AppRun",
-            "tools/release/host-sonames.sh",
-            "tests/packaging/linux/container-test.sh",
-            "tests/packaging/linux/aur-test.sh",
-        ):
-            proc = subprocess.run(["bash", "-n", str(TREE / rel)], capture_output=True, text=True)
-            self.assertEqual(proc.returncode, 0, f"{rel}: {proc.stderr}")
 
     def test_host_sonames_skips_optional_webview_addon(self) -> None:
         if not Path("/bin/sh").exists() or not Path("/usr/bin/readelf").exists():

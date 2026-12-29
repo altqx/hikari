@@ -113,8 +113,6 @@ template-editor-code-for-each-furigana-syllable = ஒவ்வொரு ஃப�
 
 template-editor-from-a-preset-078db356 = முன்னமைவிலிருந்து
 
-template-editor-1-line = 1 வரி
-
 template-editor-lines =
     { $count ->
         [one] { $count } வரி
@@ -124,23 +122,17 @@ template-editor-lines =
 template-editor-loop-the-line = வரியைச் சுழற்சியாக இயக்கு
 
 # The Template editor's counts: "2 template lines · 1 code line · 18 karaoke lines"
-template-editor-1-template-line = 1 வார்ப்புரு வரி
-
 template-editor-template-lines =
     { $count ->
         [one] { $count } வார்ப்புரு வரி
        *[other] { $count } வார்ப்புரு வரிகள்
     }
 
-template-editor-1-code-line = 1 குறியீட்டு வரி
-
 template-editor-code-lines =
     { $count ->
         [one] { $count } குறியீட்டு வரி
        *[other] { $count } குறியீட்டு வரிகள்
     }
-
-template-editor-1-karaoke-line = 1 கரோக்கி வரி
 
 template-editor-karaoke-lines =
     { $count ->
@@ -167,8 +159,6 @@ template-editor-template-lines-changed-since-the =
         [one] கடைசியாகப் பயன்படுத்தியதிலிருந்து { $count } வார்ப்புரு வரி மாறியுள்ளது; உருவாக்கப்பட்ட வரிகள் காலாவதியானவை.
        *[other] கடைசியாகப் பயன்படுத்தியதிலிருந்து { $count } வார்ப்புரு வரிகள் மாறியுள்ளன; உருவாக்கப்பட்ட வரிகள் காலாவதியானவை.
     }
-
-template-editor-apply-to-every-karaoke-line = ஒவ்வொரு கரோக்கி வரிக்கும் பயன்படுத்து
 
 template-editor-apply-to-the-selected-lines = தேர்ந்தெடுத்த வரிகளுக்குப் பயன்படுத்து
 

@@ -350,7 +350,6 @@ pub fn menu_global_command_ids(menu_bar: &MenuBarModel) -> Vec<i32> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShortcutEditorRow {
     pub raw_index: usize,
-    pub shown_position: usize,
     pub text: String,
     pub name: String,
     pub accel: String,
@@ -367,16 +366,11 @@ pub struct ShortcutEditorRow {
 pub struct ShortcutsEditor {
     list: HotkeyList,
     live: HotkeyMap,
-    active: bool,
 }
 
 impl ShortcutsEditor {
     pub fn new() -> Self {
         Self::default()
-    }
-
-    pub fn is_active(&self) -> bool {
-        self.active
     }
 
     pub fn begin_options(&mut self, live: &HotkeyMap, menu_bar: &MenuBarModel) {
@@ -387,21 +381,6 @@ impl ShortcutsEditor {
             name_less: Some(Box::new(|a, b| natural_cmp(a, b) == Ordering::Less)),
         };
         self.list.build(&self.live, None, &order);
-        self.active = true;
-    }
-
-    pub fn add_script_rows(&mut self, extra: &HotkeyMap) {
-        if self.active {
-            self.list.add_rows(extra);
-        }
-    }
-
-    pub fn live_map(&self) -> &HotkeyMap {
-        &self.live
-    }
-
-    pub fn working_map(&self) -> &HotkeyMap {
-        self.list.copy_map()
     }
 
     pub fn list_filtered(&self) -> bool {
@@ -458,7 +437,6 @@ impl ShortcutsEditor {
                 let row = self.list.row(raw_index);
                 ShortcutEditorRow {
                     raw_index,
-                    shown_position: pos,
                     text: row.text.clone(),
                     name: row.name.clone(),
                     accel: row.accel.clone(),
@@ -498,14 +476,6 @@ impl ShortcutsEditor {
         self.list.row(raw_index)
     }
 
-    pub fn row_by_text(&self, text: &str) -> Option<ShortcutEditorRow> {
-        self.rows().into_iter().find(|row| row.text == text)
-    }
-
-    pub fn position_by_text(&self, text: &str) -> Option<usize> {
-        self.rows().into_iter().position(|row| row.text == text)
-    }
-
     pub fn selected(&self) -> Option<usize> {
         self.list
             .selection()
@@ -523,11 +493,6 @@ impl ShortcutsEditor {
     pub fn selected_row(&self) -> Option<ShortcutEditorRow> {
         let pos = self.selected()?;
         self.rows().into_iter().nth(pos)
-    }
-
-    pub fn selected_map_name(&self) -> Option<&str> {
-        let raw = self.selected_raw_index()?;
-        Some(self.list.map_name(raw))
     }
 
     pub fn selected_offers_windows(&self) -> bool {
@@ -565,14 +530,6 @@ impl ShortcutsEditor {
         true
     }
 
-    pub fn can_undo(&self) -> bool {
-        self.list.can_undo()
-    }
-
-    pub fn can_redo(&self) -> bool {
-        self.list.can_redo()
-    }
-
     pub fn undo(&mut self) -> bool {
         if !self.list.can_undo() {
             return false;
@@ -587,10 +544,6 @@ impl ShortcutsEditor {
         }
         self.list.redo();
         true
-    }
-
-    pub fn reset_all(&mut self) {
-        self.list.reset_all(&self.live);
     }
 
     pub fn commit(&mut self) -> Option<HotkeyMap> {

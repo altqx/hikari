@@ -14,9 +14,7 @@ pub mod kanji_timer_controller;
 pub mod karaoke_check_controller;
 pub mod karaoke_split;
 pub mod karaoke_tap;
-pub mod line_audition;
 pub mod lyrics_insert;
-pub mod output_routing;
 pub mod pcm;
 pub mod playback;
 pub mod port;
@@ -33,9 +31,8 @@ pub use audio_box::{
     index_file, index_name, legacy_accepted_streams, legacy_audio_track_choice, legacy_index_name,
 };
 pub use audio_files::{
-    SaveAudioError, can_save_selected_audio, delete_old_audio_cache, open_blank_audio,
-    save_selected_audio_wav, selected_lines_span_ms, wav_bytes_16bit_mono,
-    write_file_atomically_checked,
+    SaveAudioError, delete_old_audio_cache, save_selected_audio_wav, selected_lines_span_ms,
+    wav_bytes_16bit_mono, write_file_atomically_checked,
 };
 pub use audio_karaoke::{
     AudioKaraoke, AudioKaraokeMarks, KaraokeLine, KaraokeMeasure, karaoke_grapheme_prefix,
@@ -54,13 +51,12 @@ pub use box_player::{
 };
 pub use display_audio::{
     AudioPeakBuckets, AudioPeaksState, AudioPeaksTooLong, AudioStore, DisplayAudio,
-    SharedAudioCache, SharedAudioPeaks, WaveformColumns, WaveformPeaks, audio_peaks,
-    cached_audio_store, disk_audio_store, legacy_waveform, ram_audio_store,
+    SharedAudioPeaks, WaveformColumns, audio_peaks, cached_audio_store, disk_audio_store,
+    legacy_waveform, ram_audio_store,
 };
 pub use furigana::{
-    FuriganaRun, FuriganaSyllable, ReadingAnalyzer, ReadingWord, hiragana, is_kanji,
-    keep_typed_readings, morae, parse_syllable, run_syllables, split_reading, suggest_readings,
-    syllable_text,
+    FuriganaRun, FuriganaSyllable, ReadingAnalyzer, ReadingWord, hiragana, is_kanji, morae,
+    run_syllables, split_reading, suggest_readings, syllable_text,
 };
 pub use helper_client::HelperAudioClient;
 pub use kana::{KanaReading, is_kana, kana_readings, romaji_to_hiragana, to_hiragana};
@@ -83,7 +79,7 @@ pub use karaoke_check_controller::{
 };
 pub use karaoke_split::{
     Hyphenation, KARAOKE_AUTO_SPLIT_MOST, KaraokeCharClass, KaraokeSplitRules, ascii_punct,
-    ascii_space, ascii_symbol, karaoke_auto_split, karaoke_continues_grapheme, karaoke_weight,
+    ascii_space, ascii_symbol, karaoke_auto_split, karaoke_weight,
 };
 pub use karaoke_tap::{
     CALIBRATION_BEATS, CALIBRATION_INTERVAL_MS, CALIBRATION_MIN_COUNTED, CALIBRATION_PRACTICE,
@@ -91,54 +87,45 @@ pub use karaoke_tap::{
     REWIND_MS, TapEvent, TapResult, TapSpan, TapSyllable, TapSyllableState, TapTimed,
     calibrate_latency, tap_song_ms,
 };
-pub use line_audition::{
-    AuditionError, AuditionOutcome, AuditionReport, LineAudition, PcmStreamPort,
-};
 pub use lyrics_insert::add_lyrics_lines;
-pub use output_routing::{
-    AudioOutputController, SETTING_OUTPUT_DEVICE, SETTING_OUTPUT_DEVICE_NAME,
-};
 pub use pcm::{
     AudioPcmSource, apply_legacy_volume, audio_scale_from_slider, playback_volume_from_slider,
 };
 pub use playback::{
-    AudioPlayback, AudioPlayerPort, FollowedCursor, PlayMode, PlayRange, PlayRequest, Redraw,
-    STOP_AFTER_END_SAMPLES, follow_cursor, legacy_play_range, legacy_play_request,
+    FollowedCursor, PlayMode, PlayRange, PlayRequest, STOP_AFTER_END_SAMPLES, follow_cursor,
+    legacy_play_range, legacy_play_request,
 };
 pub use port::{
     AudioBlock, AudioFailure, AudioInfo, AudioStage, AudioTrack, BlockRead, DisplayAudioOpened,
-    DisplayAudioPort, IndexRequest, MediaProbe, PcmChunk, PcmStream, SampleFormat, SourceError,
-    SourceTimeline,
+    DisplayAudioPort, MediaProbe, SampleFormat, SourceError,
 };
 pub use scene::{
-    AudioDisplayOptions, AudioImage, AudioMarks, AudioShape, AudioShapeAlign, AudioShapeFont,
-    AudioShapeKind, KARAOKE_ROW_HEIGHT, KaraokeOverlayFn, READINGS_ROW_HEIGHT, audio_cursor,
-    audio_scene, legacy_ass_time, legacy_dashes,
+    AudioDisplayOptions, AudioShape, AudioShapeAlign, AudioShapeFont, AudioShapeKind,
+    KARAOKE_ROW_HEIGHT, KaraokeOverlayFn, READINGS_ROW_HEIGHT, audio_cursor, legacy_ass_time,
+    legacy_dashes,
 };
 pub use spectrum::{
-    AudioSpectrum, FrequencyPeaks, SPECTRUM_BACKGROUND_DEFAULT, SPECTRUM_DOUBLE_LENGTH,
-    SPECTRUM_ECHO_DEFAULT, SPECTRUM_INNER_DEFAULT, SPECTRUM_LINE_LENGTH, SpectrumCurve,
-    SpectrumLine, SpectrumTileEngine, legacy_fft, legacy_frequency_peaks, legacy_spectrum_line,
-    legacy_spectrum_line_into, legacy_spectrum_palette,
+    SPECTRUM_BACKGROUND_DEFAULT, SPECTRUM_DOUBLE_LENGTH, SPECTRUM_ECHO_DEFAULT,
+    SPECTRUM_INNER_DEFAULT, SPECTRUM_LINE_LENGTH, SpectrumCurve, SpectrumTileEngine, legacy_fft,
+    legacy_spectrum_palette,
 };
 pub use tap_calibration_controller::{
-    CALIBRATION_BEEP_RATE, CALIBRATION_FIRST_BEEP_MS, SETTING_TAP_LATENCY,
-    TapCalibrationController, calibration_beats_ms, calibration_beeps,
+    CALIBRATION_BEEP_RATE, CALIBRATION_FIRST_BEEP_MS, TapCalibrationController,
+    calibration_beats_ms, calibration_beeps,
 };
-pub use timebase::{AudioVideoFrame, LegacyTimebase, audio_video_frame};
+pub use timebase::AudioVideoFrame;
 pub use timing::{
     AudioAdjacent, AudioCommitOutcome, AudioCommitRequest, AudioFieldTime, AudioKaraokeMouse,
     AudioMouse, AudioMouseButton, AudioMouseResult, AudioMouseType, AudioSnapContext, AudioTiming,
-    AudioTimingOptions, AudioTimingSelection, KaraokeMousePort, KeepSyllablesFn, MicroDvdTime,
-    commit_audio_times, committed_audio_time, field_precision_time, legacy_add_lead,
-    legacy_boundary_snap, legacy_field_time, legacy_key_from_position_or_none, legacy_zero_it,
-    micro_dvd_field_time, micro_dvd_frame_time,
+    AudioTimingOptions, AudioTimingSelection, MicroDvdTime, commit_audio_times,
+    field_precision_time, legacy_add_lead, legacy_boundary_snap, legacy_field_time,
+    legacy_key_from_position_or_none, legacy_zero_it, micro_dvd_field_time, micro_dvd_frame_time,
 };
 pub use view::{
     AudioLineSpan, AudioView, Scrollbar, legacy_inactive_lines, legacy_key_from_position,
-    legacy_line_selection, line_selection_with_duration,
+    line_selection_with_duration,
 };
 pub use vocal_onsets::{
-    ONSET_HOP_MS, ONSET_MAX_MS, ONSET_MIN_GAP_MS, ONSET_SNAP_WINDOW_MS, OnsetService,
-    detect_vocal_onsets, snap_to_onset,
+    ONSET_HOP_MS, ONSET_MAX_MS, ONSET_MIN_GAP_MS, ONSET_SNAP_WINDOW_MS, detect_vocal_onsets,
+    snap_to_onset,
 };

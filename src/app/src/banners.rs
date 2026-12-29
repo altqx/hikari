@@ -21,7 +21,6 @@ use hikari_shell::{
 use serde_json::Value;
 
 const STARTUP_OFFER: &str = "app.startup_offer";
-/// Only the first window offers the restore, as in qt-final.
 const OFFERS_THE_RESTORE: WindowId = WindowId(0);
 const LAST_SESSION: &str = "app.last_session";
 const PROJECT_LAST_TABS: &str = "project.last_tabs";
@@ -40,7 +39,6 @@ const QUERY_BARS: [(u32, &str); 2] = [
     ),
 ];
 
-/// What each window's bars and Home card show.
 struct WindowBars {
     windows: HashMap<WindowId, Shown>,
     changes: Arc<AtomicU64>,
@@ -116,7 +114,6 @@ fn has_tabs(window: WindowId, cx: &App) -> bool {
         .is_some_and(|ws| ws.0.read(cx).tabs_in(window).next().is_some())
 }
 
-/// Draws the bars and the Home card of every window again.
 pub(crate) fn changed(cx: &mut App) {
     if let Some(bars) = cx.try_global::<WindowBars>() {
         bars.changes.fetch_add(1, Ordering::Relaxed);
@@ -331,7 +328,6 @@ fn documents_text(names: &[String], cx: &App) -> String {
     format!("{count} · {}", names_text(names, cx))
 }
 
-/// qt-final's `HomeContinueCard` for a crash or "ask" startup offer.
 pub fn home_continue(window: &Window, cx: &App) -> Option<HomeContinue> {
     let shell = shell_window_of(window.window_handle().window_id(), cx)?;
     let shown = shown(shell, cx)?;
@@ -403,7 +399,6 @@ pub fn home_continue(window: &Window, cx: &App) -> Option<HomeContinue> {
     })
 }
 
-/// qt-final's `HomeContinueCard` without an offer: the project's last tabs, else the last session.
 fn resume_continue(state: &Shown, cx: &App) -> Option<HomeContinue> {
     let i18n = cx.global::<I18nHandle>().0.read(cx);
     let restore_session = |label: &str, kind| {
@@ -449,7 +444,6 @@ fn resume_continue(state: &Shown, cx: &App) -> Option<HomeContinue> {
     })
 }
 
-/// qt-final's `Main.qml` header: every registered inline bar, stacked under the title row.
 pub struct BannerStrip {
     _language: Option<Subscription>,
 }

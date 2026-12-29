@@ -66,7 +66,6 @@ struct LockWaiter {
     until: Instant,
 }
 
-/// Lets one plugin at a time apply a group of edits.
 #[derive(Default)]
 struct EditTurn {
     holder: Option<String>,
@@ -74,7 +73,6 @@ struct EditTurn {
 }
 
 struct QueuedCommand {
-    /// The main window it was started in.
     window: WindowId,
     done: Option<CommandDone>,
 }
@@ -146,7 +144,6 @@ pub(crate) fn tell_panel_drawn(dock: String, cx: &mut App) {
     }
 }
 
-/// Ends the processes of plugins that are gone, off or replaced, and prepares those of new ones.
 pub(crate) fn sync_processes(wanted: &BTreeMap<String, HostLaunchConfig>, cx: &mut App) {
     let Some(processes) = cx.try_global::<PluginProcesses>() else {
         return;
@@ -295,7 +292,6 @@ pub(crate) struct PluginWork {
     pub still_working: bool,
 }
 
-/// What each plugin that isn't idle does now.
 pub(crate) fn plugins_at_work(cx: &App) -> Vec<(String, PluginWork)> {
     let Some(processes) = cx.try_global::<PluginProcesses>() else {
         return Vec::new();
@@ -321,7 +317,6 @@ pub(crate) fn plugin_load_error(plugin: &str, cx: &App) -> String {
     read_process(plugin, cx, |process| process.load_error().to_owned()).unwrap_or_default()
 }
 
-/// Whether the plugin works on something, or has work waiting.
 pub(crate) fn plugin_is_busy(plugin: &str, cx: &App) -> bool {
     read_process(plugin, cx, PluginProcess::is_busy).unwrap_or(false)
 }
@@ -345,7 +340,6 @@ pub fn queue_plugin_command(
     })
 }
 
-/// Queues a command as an AI tool that only reads, see [`PluginProcess::run_read_tool`].
 pub(crate) fn queue_read_tool(
     plugin: &str,
     command: &str,
@@ -382,7 +376,6 @@ fn queue_work(
     Ok(())
 }
 
-/// The main window a plugin works in: the one its running command or request was started in, else the one used last.
 pub(crate) fn window_of_work(plugin: &str, cx: &App) -> WindowId {
     let started_in = cx.try_global::<PluginProcesses>().and_then(|processes| {
         let ticket = processes.processes.get(plugin)?.running_ticket()?;
@@ -392,7 +385,6 @@ pub(crate) fn window_of_work(plugin: &str, cx: &App) -> WindowId {
     started_in.unwrap_or_else(|| active_settings_window(cx))
 }
 
-/// Asks a plugin for suggestions or for a file. `done` gets the answer, or why there is none.
 pub(crate) fn ask_plugin(
     plugin: &str,
     ask: Ask,
@@ -420,7 +412,6 @@ pub fn deliver_to_plugin(
     .unwrap_or(false)
 }
 
-/// Queues an event of a program the plugin started, see [`PluginProcess::deliver_program_event`].
 pub(crate) fn deliver_program_event(event: ProgramEvent, cx: &mut App) {
     let plugin = event.plugin_id().to_owned();
     with_process(&plugin, cx, |process, now| {
@@ -434,7 +425,6 @@ pub fn answer_plugin(call: &PluginCall, reply: &ServiceReply, cx: &mut App) {
     });
 }
 
-/// Whether the plugin that made `call` still runs and can take its answer.
 pub(crate) fn is_waiting(call: &PluginCall, cx: &App) -> bool {
     read_process(&call.plugin, cx, |process| process.is_waiting(call.call)).unwrap_or(false)
 }
@@ -976,7 +966,6 @@ mod tests {
 
     type Granted = Rc<RefCell<Vec<(PathBuf, bool)>>>;
 
-    /// Refuses writes to anything named `kept`.
     struct KeptFiles {
         files: Granted,
         folders: Granted,

@@ -25,7 +25,6 @@ pub const HTTP_REQUEST: &str = "_hikari/http.request";
 pub const HTTP_RESPONSE: &str = "_hikari/http.response";
 pub const HTTP_DATA: &str = "_hikari/http.data";
 pub const KEY_PLACEHOLDER: &str = "hikari-key";
-pub const NPM_REGISTRY: &str = "https://registry.npmjs.org";
 
 const CHUNK_BYTES: usize = 1 << 20;
 const FILE_STREAM_CHUNK_BYTES: usize = 64 * 1024;
@@ -78,6 +77,10 @@ pub struct ResolvedBodyFile {
 pub type BodyFileResolver = Arc<dyn Fn(&str) -> Result<ResolvedBodyFile, AiError> + Send + Sync>;
 pub type ExcludeGlobsFn = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
 
+fn rejected(detail: impl Into<String>) -> AiError {
+    AiError::with_detail(ErrorKind::Rejected, detail)
+}
+
 /// Resolves an opaque `ClipStore` handle to a strictly confined regular file path.
 pub fn clip_store_file_resolver(
     store: ClipStore,
@@ -87,35 +90,25 @@ pub fn clip_store_file_resolver(
     let cap = max_upload_bytes.min(MAX_SINGLE_CLIP_BYTES);
     Arc::new(move |handle: &str| {
         if !is_valid_clip_id(handle) {
-            return Err(AiError::with_detail(
-                ErrorKind::Rejected,
-                "invalid bodyFileHandle",
-            ));
+            return Err(rejected("invalid bodyFileHandle"));
         }
-        let (_meta, path) = store
-            .get(handle)
-            .map_err(|err| AiError::with_detail(ErrorKind::Rejected, err.to_string()))?;
-        let sym_meta = fs::symlink_metadata(&path)
-            .map_err(|_| AiError::with_detail(ErrorKind::Rejected, "clip file unavailable"))?;
+        let (_meta, path) = store.get(handle).map_err(|err| rejected(err.to_string()))?;
+        let sym_meta =
+            fs::symlink_metadata(&path).map_err(|_| rejected("clip file unavailable"))?;
         if sym_meta.file_type().is_symlink() || !sym_meta.file_type().is_file() {
-            return Err(AiError::with_detail(
-                ErrorKind::Rejected,
+            return Err(rejected(
                 "bodyFileHandle must reference a regular confined file",
             ));
         }
         let excludes = extra_excludes.as_ref().map(|f| f()).unwrap_or_default();
         if is_path_excluded(&path, Some(store.root()), &excludes) {
-            return Err(AiError::with_detail(
-                ErrorKind::Rejected,
-                "bodyFileHandle is excluded by ai.exclude",
-            ));
+            return Err(rejected("bodyFileHandle is excluded by ai.exclude"));
         }
         let size = sym_meta.len();
         if size > cap {
-            return Err(AiError::with_detail(
-                ErrorKind::Rejected,
-                format!("bodyFileHandle size {size} exceeds upload cap {cap}"),
-            ));
+            return Err(rejected(format!(
+                "bodyFileHandle size {size} exceeds upload cap {cap}"
+            )));
         }
         Ok(ResolvedBodyFile { path, size })
     })
@@ -152,8 +145,7 @@ impl RelayTarget {
 
 /// Builds a [`RelayTarget`] for a configured provider, opting into `bodyFileHandle` and Gemini's `/upload/.../files` prefix.
 pub fn relay_target_for_provider(provider: &Provider, key: String) -> Result<RelayTarget, AiError> {
-    let base = Url::parse(&provider.base_url)
-        .map_err(|_| AiError::with_detail(ErrorKind::Rejected, "invalid endpoint"))?;
+    let base = Url::parse(&provider.base_url).map_err(|_| rejected("invalid endpoint"))?;
     let mut target = RelayTarget::new(base.clone(), key);
     target.allow_body_file = true;
     if provider.preset == Preset::Gemini {
@@ -197,10 +189,10 @@ where
         let kind = target.get("kind").and_then(Value::as_str);
         let id = target.get("id").and_then(Value::as_str);
         if kind != Some("provider") {
-            return Err(AiError::with_detail(ErrorKind::Rejected, "unknown target"));
+            return Err(rejected("unknown target"));
         }
         let Some(id) = id else {
-            return Err(AiError::with_detail(ErrorKind::Rejected, "unknown target"));
+            return Err(rejected("unknown target"));
         };
         let mut guard = providers.lock().expect("providers mutex");
         let Some(provider) = guard.config().provider(id).cloned() else {
@@ -230,16 +222,10 @@ where
             .and_then(Value::as_str)
             .and_then(search_service_from_id);
         let Some(service) = service else {
-            return Err(AiError::with_detail(
-                ErrorKind::Rejected,
-                "search service not chosen",
-            ));
+            return Err(rejected("search service not chosen"));
         };
         let Some(allowed) = access(service) else {
-            return Err(AiError::with_detail(
-                ErrorKind::Rejected,
-                "search service not chosen",
-            ));
+            return Err(rejected("search service not chosen"));
         };
         let base = search_service_base(service);
         if let Some(typed) = allowed.typed_key {
@@ -602,11 +588,6 @@ impl HttpRelay {
         Self::new(targets, RelayNetwork::system())
     }
 
-    pub fn with_body_file_resolver(mut self, resolver: BodyFileResolver) -> Self {
-        self.body_files = Some(resolver);
-        self
-    }
-
     pub fn with_clip_store(
         mut self,
         store: ClipStore,
@@ -824,17 +805,11 @@ impl HttpRelay {
                         .iter()
                         .any(|extra| within_base(&raw_url, extra));
                 if !raw_allowed {
-                    fail_provider(AiError::with_detail(
-                        ErrorKind::Rejected,
-                        "invalid endpoint",
-                    ));
+                    fail_provider(rejected("invalid endpoint"));
                     return;
                 }
                 let Ok(parsed) = Url::parse(&raw_url) else {
-                    fail_provider(AiError::with_detail(
-                        ErrorKind::Rejected,
-                        "invalid endpoint",
-                    ));
+                    fail_provider(rejected("invalid endpoint"));
                     return;
                 };
                 parsed
@@ -847,17 +822,11 @@ impl HttpRelay {
                     .iter()
                     .any(|extra| within_base_url(&url, extra));
             if !is_web || !url_allowed {
-                fail_provider(AiError::with_detail(
-                    ErrorKind::Rejected,
-                    "invalid endpoint",
-                ));
+                fail_provider(rejected("invalid endpoint"));
                 return;
             }
             if destination.read_only && method != "GET" && method != "HEAD" {
-                fail_provider(AiError::with_detail(
-                    ErrorKind::Rejected,
-                    "read-only target",
-                ));
+                fail_provider(rejected("read-only target"));
                 return;
             }
             if body_file_spec.is_some()
@@ -865,16 +834,14 @@ impl HttpRelay {
                     || destination.read_only
                     || !matches!(method.as_str(), "POST" | "PUT" | "PATCH"))
             {
-                fail_provider(AiError::with_detail(
-                    ErrorKind::Rejected,
+                fail_provider(rejected(
                     "bodyFileHandle is only permitted on provider POST/PUT/PATCH requests",
                 ));
                 return;
             }
             if let Some(guard) = &destination.guard_body {
                 if body_file_spec.is_some() {
-                    fail_provider(AiError::with_detail(
-                        ErrorKind::Rejected,
+                    fail_provider(rejected(
                         "bodyFileHandle is not permitted on guarded targets",
                     ));
                     return;
@@ -882,17 +849,14 @@ impl HttpRelay {
                 if !req_body.is_empty()
                     && let Some(reason) = guard(&req_body)
                 {
-                    fail_provider(AiError::with_detail(ErrorKind::Rejected, reason));
+                    fail_provider(rejected(reason));
                     return;
                 }
             }
 
             let resolved_file = if let Some(spec) = body_file_spec {
                 let Some(resolver) = &body_files else {
-                    fail_provider(AiError::with_detail(
-                        ErrorKind::Rejected,
-                        "bodyFileHandle streaming is not configured",
-                    ));
+                    fail_provider(rejected("bodyFileHandle streaming is not configured"));
                     return;
                 };
                 match prepare_streamed_body_file(resolver.as_ref(), spec, max_upload_bytes) {
@@ -909,10 +873,7 @@ impl HttpRelay {
             let host_str = match url.host_str() {
                 Some(h) => h.to_owned(),
                 None => {
-                    fail_provider(AiError::with_detail(
-                        ErrorKind::Rejected,
-                        "invalid endpoint",
-                    ));
+                    fail_provider(rejected("invalid endpoint"));
                     return;
                 }
             };
@@ -1148,7 +1109,6 @@ struct BodyFileSpec {
 
 struct PreparedBodyFile {
     file: File,
-    offset: u64,
     length: u64,
     prefix: Vec<u8>,
     suffix: Vec<u8>,
@@ -1219,79 +1179,60 @@ fn prepare_streamed_body_file(
     max_upload_bytes: u64,
 ) -> Result<PreparedBodyFile, AiError> {
     if !is_valid_clip_id(&spec.handle) {
-        return Err(AiError::with_detail(
-            ErrorKind::Rejected,
-            "invalid bodyFileHandle",
-        ));
+        return Err(rejected("invalid bodyFileHandle"));
     }
     let resolved = resolver(&spec.handle)?;
-    let sym_meta = fs::symlink_metadata(&resolved.path)
-        .map_err(|_| AiError::with_detail(ErrorKind::Rejected, "clip file unavailable"))?;
+    let sym_meta =
+        fs::symlink_metadata(&resolved.path).map_err(|_| rejected("clip file unavailable"))?;
     if sym_meta.file_type().is_symlink() || !sym_meta.file_type().is_file() {
-        return Err(AiError::with_detail(
-            ErrorKind::Rejected,
+        return Err(rejected(
             "bodyFileHandle must reference a regular confined file",
         ));
     }
     let actual_size = sym_meta.len();
     if actual_size > max_upload_bytes || resolved.size > max_upload_bytes {
-        return Err(AiError::with_detail(
-            ErrorKind::Rejected,
-            format!("bodyFileHandle size {actual_size} exceeds upload cap {max_upload_bytes}"),
-        ));
+        return Err(rejected(format!(
+            "bodyFileHandle size {actual_size} exceeds upload cap {max_upload_bytes}"
+        )));
     }
     if spec.offset > actual_size {
-        return Err(AiError::with_detail(
-            ErrorKind::Rejected,
-            "bodyFileOffset exceeds file size",
-        ));
+        return Err(rejected("bodyFileOffset exceeds file size"));
     }
     let available = actual_size - spec.offset;
     let length = spec.length.unwrap_or(available);
     if length > available {
-        return Err(AiError::with_detail(
-            ErrorKind::Rejected,
-            "bodyFileLength exceeds remaining file size",
-        ));
+        return Err(rejected("bodyFileLength exceeds remaining file size"));
     }
     let total = (spec.prefix.len() as u64)
         .checked_add(length)
         .and_then(|v| v.checked_add(spec.suffix.len() as u64))
-        .ok_or_else(|| AiError::with_detail(ErrorKind::Rejected, "upload size overflow"))?;
+        .ok_or_else(|| rejected("upload size overflow"))?;
     if total > max_upload_bytes {
-        return Err(AiError::with_detail(
-            ErrorKind::Rejected,
-            format!("upload size {total} exceeds cap {max_upload_bytes}"),
-        ));
+        return Err(rejected(format!(
+            "upload size {total} exceeds cap {max_upload_bytes}"
+        )));
     }
     let mut file = open_body_file_nofollow(&resolved.path)
-        .map_err(|_| AiError::with_detail(ErrorKind::Rejected, "could not open clip file"))?;
+        .map_err(|_| rejected("could not open clip file"))?;
     let opened_meta = file
         .metadata()
-        .map_err(|_| AiError::with_detail(ErrorKind::Rejected, "clip file metadata unavailable"))?;
+        .map_err(|_| rejected("clip file metadata unavailable"))?;
     if !opened_meta.file_type().is_file() || opened_meta.len() < spec.offset + length {
-        return Err(AiError::with_detail(
-            ErrorKind::Rejected,
-            "clip file changed during open",
-        ));
+        return Err(rejected("clip file changed during open"));
     }
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt as _;
         if opened_meta.dev() != sym_meta.dev() || opened_meta.ino() != sym_meta.ino() {
-            return Err(AiError::with_detail(
-                ErrorKind::Rejected,
-                "clip file replaced during open",
-            ));
+            return Err(rejected("clip file replaced during open"));
         }
     }
     if spec.offset > 0 {
         file.seek(SeekFrom::Start(spec.offset))
-            .map_err(|_| AiError::with_detail(ErrorKind::Rejected, "clip file seek failed"))?;
+            .map_err(|_| rejected("clip file seek failed"))?;
     }
     Ok(PreparedBodyFile {
         file,
-        offset: spec.offset,
         length,
         prefix: spec.prefix,
         suffix: spec.suffix,
@@ -1300,56 +1241,43 @@ fn prepare_streamed_body_file(
 
 fn write_request_body<S: Write>(
     stream: &mut S,
-    body: RequestBody,
+    mut prepared: PreparedBodyFile,
     cancelled: &Arc<AtomicBool>,
     mask: &dyn Fn(&str) -> String,
 ) -> Result<(), AiError> {
-    match body {
-        RequestBody::Inline(bytes) => {
-            if !bytes.is_empty() {
-                stream
-                    .write_all(&bytes)
-                    .map_err(|e| AiError::with_detail(ErrorKind::Network, mask(&e.to_string())))?;
-            }
-            Ok(())
-        }
-        RequestBody::File(mut prepared) => {
-            if !prepared.prefix.is_empty() {
-                stream
-                    .write_all(&prepared.prefix)
-                    .map_err(|e| AiError::with_detail(ErrorKind::Network, mask(&e.to_string())))?;
-            }
-            let _ = prepared.offset;
-            let mut remaining = prepared.length;
-            let mut buf = [0u8; FILE_STREAM_CHUNK_BYTES];
-            while remaining > 0 {
-                if cancelled.load(Ordering::SeqCst) {
-                    return Err(AiError::new(ErrorKind::Cancelled));
-                }
-                let to_read = (buf.len() as u64).min(remaining) as usize;
-                let n = prepared
-                    .file
-                    .read(&mut buf[..to_read])
-                    .map_err(|e| AiError::with_detail(ErrorKind::Network, mask(&e.to_string())))?;
-                if n == 0 {
-                    return Err(AiError::with_detail(
-                        ErrorKind::Network,
-                        "clip file ended unexpectedly during upload",
-                    ));
-                }
-                stream
-                    .write_all(&buf[..n])
-                    .map_err(|e| AiError::with_detail(ErrorKind::Network, mask(&e.to_string())))?;
-                remaining -= n as u64;
-            }
-            if !prepared.suffix.is_empty() {
-                stream
-                    .write_all(&prepared.suffix)
-                    .map_err(|e| AiError::with_detail(ErrorKind::Network, mask(&e.to_string())))?;
-            }
-            Ok(())
-        }
+    if !prepared.prefix.is_empty() {
+        stream
+            .write_all(&prepared.prefix)
+            .map_err(|e| AiError::with_detail(ErrorKind::Network, mask(&e.to_string())))?;
     }
+    let mut remaining = prepared.length;
+    let mut buf = [0u8; FILE_STREAM_CHUNK_BYTES];
+    while remaining > 0 {
+        if cancelled.load(Ordering::SeqCst) {
+            return Err(AiError::new(ErrorKind::Cancelled));
+        }
+        let to_read = (buf.len() as u64).min(remaining) as usize;
+        let n = prepared
+            .file
+            .read(&mut buf[..to_read])
+            .map_err(|e| AiError::with_detail(ErrorKind::Network, mask(&e.to_string())))?;
+        if n == 0 {
+            return Err(AiError::with_detail(
+                ErrorKind::Network,
+                "clip file ended unexpectedly during upload",
+            ));
+        }
+        stream
+            .write_all(&buf[..n])
+            .map_err(|e| AiError::with_detail(ErrorKind::Network, mask(&e.to_string())))?;
+        remaining -= n as u64;
+    }
+    if !prepared.suffix.is_empty() {
+        stream
+            .write_all(&prepared.suffix)
+            .map_err(|e| AiError::with_detail(ErrorKind::Network, mask(&e.to_string())))?;
+    }
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1382,11 +1310,11 @@ fn drive_http_exchange<S: Read + Write>(
                 .and_then(|_| stream.flush())
                 .map_err(|e| AiError::with_detail(ErrorKind::Network, mask(&e.to_string())))?;
         }
-        body @ RequestBody::File(_) => {
+        RequestBody::File(prepared) => {
             stream
                 .write_all(request_head)
                 .map_err(|e| AiError::with_detail(ErrorKind::Network, mask(&e.to_string())))?;
-            write_request_body(stream, body, cancelled, &mask)?;
+            write_request_body(stream, prepared, cancelled, &mask)?;
             stream
                 .flush()
                 .map_err(|e| AiError::with_detail(ErrorKind::Network, mask(&e.to_string())))?;

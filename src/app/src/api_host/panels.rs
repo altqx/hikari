@@ -98,7 +98,6 @@ impl PanelHost for PanelsPort<'_, '_> {
     }
 }
 
-/// Follows the main window's panels, which are installed after the API.
 pub(super) fn watch_panels(cx: &mut App) {
     follow_panels(cx);
     cx.observe_global::<PanelEventsHandle>(follow_panels)

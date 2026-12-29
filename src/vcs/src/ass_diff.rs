@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, HashSet};
-use std::hash::{Hash, Hasher};
+use std::hash::Hash;
 
 use hikari_ass::{ass_line_text, load_ass};
 use hikari_hss::is_view_state_key;
@@ -27,55 +27,42 @@ pub struct AssLineSnapshot {
 
 impl AssLineSnapshot {
     pub fn semantic_eq(&self, other: &Self) -> bool {
-        self.comment == other.comment
-            && self.layer == other.layer
-            && self.start_us == other.start_us
-            && self.end_us == other.end_us
-            && self.style == other.style
-            && self.actor == other.actor
-            && self.margin_l == other.margin_l
-            && self.margin_r == other.margin_r
-            && self.margin_v == other.margin_v
-            && self.effect == other.effect
-            && self.text == other.text
+        self.semantic_key() == other.semantic_key()
+    }
+
+    fn semantic_key(&self) -> impl Eq + Hash + '_ {
+        (
+            self.comment,
+            self.layer,
+            self.start_us,
+            self.end_us,
+            self.style.as_str(),
+            self.actor.as_str(),
+            self.margin_l,
+            self.margin_r,
+            self.margin_v,
+            self.effect.as_str(),
+            self.text.as_str(),
+        )
     }
 
     pub fn changed_fields(&self, other: &Self) -> Vec<LineField> {
-        let mut fields = Vec::new();
-        if self.comment != other.comment {
-            fields.push(LineField::Comment);
-        }
-        if self.layer != other.layer {
-            fields.push(LineField::Layer);
-        }
-        if self.start_us != other.start_us {
-            fields.push(LineField::Start);
-        }
-        if self.end_us != other.end_us {
-            fields.push(LineField::End);
-        }
-        if self.style != other.style {
-            fields.push(LineField::Style);
-        }
-        if self.actor != other.actor {
-            fields.push(LineField::Actor);
-        }
-        if self.margin_l != other.margin_l {
-            fields.push(LineField::MarginL);
-        }
-        if self.margin_r != other.margin_r {
-            fields.push(LineField::MarginR);
-        }
-        if self.margin_v != other.margin_v {
-            fields.push(LineField::MarginV);
-        }
-        if self.effect != other.effect {
-            fields.push(LineField::Effect);
-        }
-        if self.text != other.text {
-            fields.push(LineField::Text);
-        }
-        fields
+        [
+            (self.comment != other.comment, LineField::Comment),
+            (self.layer != other.layer, LineField::Layer),
+            (self.start_us != other.start_us, LineField::Start),
+            (self.end_us != other.end_us, LineField::End),
+            (self.style != other.style, LineField::Style),
+            (self.actor != other.actor, LineField::Actor),
+            (self.margin_l != other.margin_l, LineField::MarginL),
+            (self.margin_r != other.margin_r, LineField::MarginR),
+            (self.margin_v != other.margin_v, LineField::MarginV),
+            (self.effect != other.effect, LineField::Effect),
+            (self.text != other.text, LineField::Text),
+        ]
+        .into_iter()
+        .filter_map(|(differs, field)| differs.then_some(field))
+        .collect()
     }
 
     /// Counts matching fields among `(start, end, style, text)` per Q875.
@@ -87,34 +74,6 @@ impl AssLineSnapshot {
     }
 }
 
-#[derive(Clone, Copy)]
-struct SemanticKey<'a>(&'a AssLineSnapshot);
-
-impl PartialEq for SemanticKey<'_> {
-    fn eq(&self, other: &Self) -> bool {
-        self.0.semantic_eq(other.0)
-    }
-}
-
-impl Eq for SemanticKey<'_> {}
-
-impl Hash for SemanticKey<'_> {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.0.comment.hash(state);
-        self.0.layer.hash(state);
-        self.0.start_us.hash(state);
-        self.0.end_us.hash(state);
-        self.0.style.hash(state);
-        self.0.actor.hash(state);
-        self.0.margin_l.hash(state);
-        self.0.margin_r.hash(state);
-        self.0.margin_v.hash(state);
-        self.0.effect.hash(state);
-        self.0.text.hash(state);
-    }
-}
-
-/// Which field on an ASS line changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum LineField {
     Comment,
@@ -130,7 +89,6 @@ pub enum LineField {
     Text,
 }
 
-/// Classification of one header or style change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ChangeKind {
     Added,
@@ -138,7 +96,6 @@ pub enum ChangeKind {
     Changed,
 }
 
-/// Difference for one key-value property in `[Script Info]` or another property section.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PropertyDiff {
     pub section: String,
@@ -150,7 +107,6 @@ pub struct PropertyDiff {
     pub new_value: Option<String>,
 }
 
-/// One changed field within a `[V4+ Styles]` / `[V4 Styles]` style definition.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StyleFieldDiff {
     pub field: String,
@@ -158,7 +114,6 @@ pub struct StyleFieldDiff {
     pub new_value: String,
 }
 
-/// Difference for one named style.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StyleDiff {
     pub section: String,
@@ -167,7 +122,6 @@ pub struct StyleDiff {
     pub changed_fields: Vec<StyleFieldDiff>,
 }
 
-/// Inline diff span inside an ASS dialogue text field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum TextDiffKind {
     Equal,
@@ -181,7 +135,6 @@ pub struct TextDiffSpan {
     pub text: String,
 }
 
-/// Per-Line diff entry kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum LineDiffKind {
     Unchanged,
@@ -190,7 +143,6 @@ pub enum LineDiffKind {
     Changed,
 }
 
-/// One row of a per-Line ASS diff.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LineDiffRow {
     pub kind: LineDiffKind,
@@ -202,7 +154,6 @@ pub struct LineDiffRow {
     pub text_spans: Vec<TextDiffSpan>,
 }
 
-/// Complete structured per-Line and header diff between two ASS documents.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AssDiff {
     pub properties: Vec<PropertyDiff>,
@@ -219,21 +170,12 @@ impl AssDiff {
                 .iter()
                 .any(|row| row.kind != LineDiffKind::Unchanged)
     }
-
-    pub fn changed_line_indices(&self) -> Vec<usize> {
-        self.lines
-            .iter()
-            .enumerate()
-            .filter_map(|(idx, row)| (row.kind != LineDiffKind::Unchanged).then_some(idx))
-            .collect()
-    }
 }
 
-/// Parsed view of an ASS document used by both diff and 3-way merge.
 #[derive(Debug, Clone)]
 pub(crate) struct ParsedAss {
     pub eol: &'static str,
-    pub property_sections: BTreeMap<String, Vec<(String, String, String)>>,
+    pub property_sections: BTreeMap<String, Vec<(String, String)>>,
     pub style_sections: BTreeMap<String, ParsedStyleSection>,
     pub lines: Vec<AssLineSnapshot>,
     pub line_spans: Vec<SourceSpan>,
@@ -244,8 +186,7 @@ pub(crate) struct ParsedAss {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ParsedStyleSection {
     pub format_fields: Vec<String>,
-    pub format_raw: Option<String>,
-    pub styles: Vec<(String, Vec<String>, String)>,
+    pub styles: Vec<(String, Vec<String>)>,
 }
 
 impl ParsedAss {
@@ -304,7 +245,7 @@ pub(crate) fn line_snapshot_from_doc(source: &[u8], line: &SharedLine) -> AssLin
 }
 
 fn extract_parsed_ass(doc: &DocumentParts<SharedLine>, eol: &'static str) -> ParsedAss {
-    let mut property_sections: BTreeMap<String, Vec<(String, String, String)>> = BTreeMap::new();
+    let mut property_sections: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
     let mut style_sections: BTreeMap<String, ParsedStyleSection> = BTreeMap::new();
     let mut lines = Vec::new();
     let mut line_spans = Vec::new();
@@ -341,11 +282,6 @@ fn extract_parsed_ass(doc: &DocumentParts<SharedLine>, eol: &'static str) -> Par
                                 .iter()
                                 .map(|f| String::from_utf8_lossy(f).trim().to_owned())
                                 .collect();
-                            entry.format_raw = Some(raw_span_string(
-                                &doc.source,
-                                fmt.span.offset,
-                                fmt.span.length,
-                            ));
                         }
                         Record::Style(st) => {
                             let name = String::from_utf8_lossy(&st.name).trim().to_owned();
@@ -354,8 +290,7 @@ fn extract_parsed_ass(doc: &DocumentParts<SharedLine>, eol: &'static str) -> Par
                                 .iter()
                                 .map(|f| String::from_utf8_lossy(f).trim().to_owned())
                                 .collect();
-                            let raw = raw_span_string(&doc.source, st.span.offset, st.span.length);
-                            entry.styles.push((name, fields, raw));
+                            entry.styles.push((name, fields));
                         }
                         _ => {}
                     }
@@ -370,8 +305,7 @@ fn extract_parsed_ass(doc: &DocumentParts<SharedLine>, eol: &'static str) -> Par
                             continue;
                         }
                         let v = String::from_utf8_lossy(&prop.value).trim().to_owned();
-                        let raw = raw_span_string(&doc.source, prop.span.offset, prop.span.length);
-                        entries.push((k, v, raw));
+                        entries.push((k, v));
                     }
                 }
             }
@@ -409,8 +343,8 @@ pub(crate) fn diff_parsed_ass(old: &ParsedAss, new: &ParsedAss) -> AssDiff {
 }
 
 fn diff_property_sections(
-    old: &BTreeMap<String, Vec<(String, String, String)>>,
-    new: &BTreeMap<String, Vec<(String, String, String)>>,
+    old: &BTreeMap<String, Vec<(String, String)>>,
+    new: &BTreeMap<String, Vec<(String, String)>>,
 ) -> Vec<PropertyDiff> {
     let mut diffs = Vec::new();
     let mut all_sections: Vec<&String> = old.keys().chain(new.keys()).collect();
@@ -422,13 +356,13 @@ fn diff_property_sections(
             .get(sec)
             .into_iter()
             .flatten()
-            .map(|(k, v, _)| (k.as_str(), v.as_str()))
+            .map(|(k, v)| (k.as_str(), v.as_str()))
             .collect();
         let new_map: BTreeMap<&str, &str> = new
             .get(sec)
             .into_iter()
             .flatten()
-            .map(|(k, v, _)| (k.as_str(), v.as_str()))
+            .map(|(k, v)| (k.as_str(), v.as_str()))
             .collect();
 
         for (k, old_v) in &old_map {
@@ -489,12 +423,12 @@ fn diff_style_sections(
         let old_map: BTreeMap<&str, &[String]> = old_sec
             .into_iter()
             .flat_map(|s| s.styles.iter())
-            .map(|(name, fields, _)| (name.as_str(), fields.as_slice()))
+            .map(|(name, fields)| (name.as_str(), fields.as_slice()))
             .collect();
         let new_map: BTreeMap<&str, &[String]> = new_sec
             .into_iter()
             .flat_map(|s| s.styles.iter())
-            .map(|(name, fields, _)| (name.as_str(), fields.as_slice()))
+            .map(|(name, fields)| (name.as_str(), fields.as_slice()))
             .collect();
 
         for (name, old_fields) in &old_map {
@@ -575,14 +509,14 @@ pub(crate) fn match_identical_lines(
     }
 
     if old_lo < old_hi && new_lo < new_hi {
-        let mut intern: FxHashMap<SemanticKey<'_>, u32> = FxHashMap::with_capacity_and_hasher(
+        let mut intern: FxHashMap<_, u32> = FxHashMap::with_capacity_and_hasher(
             (old_hi - old_lo).max(new_hi - new_lo),
             Default::default(),
         );
         let mut next_id = 0u32;
         let mut old_ids = Vec::with_capacity(old_hi - old_lo);
         for line in &old[old_lo..old_hi] {
-            let id = *intern.entry(SemanticKey(line)).or_insert_with(|| {
+            let id = *intern.entry(line.semantic_key()).or_insert_with(|| {
                 let id = next_id;
                 next_id += 1;
                 id
@@ -591,7 +525,7 @@ pub(crate) fn match_identical_lines(
         }
         let mut new_ids = Vec::with_capacity(new_hi - new_lo);
         for line in &new[new_lo..new_hi] {
-            let id = *intern.entry(SemanticKey(line)).or_insert_with(|| {
+            let id = *intern.entry(line.semantic_key()).or_insert_with(|| {
                 let id = next_id;
                 next_id += 1;
                 id
@@ -1342,7 +1276,6 @@ pub fn tokenize_ass_text(text: &str) -> Vec<&str> {
     tokens
 }
 
-/// Computes inline word/override-block diff spans between old and new ASS dialogue text.
 pub fn diff_ass_text(old: &str, new: &str) -> Vec<TextDiffSpan> {
     let a = tokenize_ass_text(old);
     let b = tokenize_ass_text(new);
@@ -1364,84 +1297,54 @@ pub fn diff_ass_text(old: &str, new: &str) -> Vec<TextDiffSpan> {
         });
     };
 
-    let mut a_lo = 0usize;
-    let mut a_hi = a.len();
-    let mut b_lo = 0usize;
-    let mut b_hi = b.len();
-
-    while a_lo < a_hi && b_lo < b_hi && a[a_lo] == b[b_lo] {
-        push(&mut spans, TextDiffKind::Equal, a[a_lo]);
-        a_lo += 1;
-        b_lo += 1;
-    }
-    while a_lo < a_hi && b_lo < b_hi && a[a_hi - 1] == b[b_hi - 1] {
-        a_hi -= 1;
-        b_hi -= 1;
-    }
-
-    if a_lo < a_hi && b_lo < b_hi {
-        let mut intern: FxHashMap<&str, u32> =
-            FxHashMap::with_capacity_and_hasher((a_hi - a_lo).max(b_hi - b_lo), Default::default());
-        let mut next_id = 0u32;
-        let a_ids: Vec<u32> = a[a_lo..a_hi]
-            .iter()
-            .map(|&tok| {
-                *intern.entry(tok).or_insert_with(|| {
-                    let id = next_id;
-                    next_id += 1;
-                    id
-                })
+    let mut intern: FxHashMap<&str, u32> =
+        FxHashMap::with_capacity_and_hasher(a.len().max(b.len()), Default::default());
+    let mut next_id = 0u32;
+    let a_ids: Vec<u32> = a
+        .iter()
+        .map(|&tok| {
+            *intern.entry(tok).or_insert_with(|| {
+                let id = next_id;
+                next_id += 1;
+                id
             })
-            .collect();
-        let b_ids: Vec<u32> = b[b_lo..b_hi]
-            .iter()
-            .map(|&tok| {
-                *intern.entry(tok).or_insert_with(|| {
-                    let id = next_id;
-                    next_id += 1;
-                    id
-                })
+        })
+        .collect();
+    let b_ids: Vec<u32> = b
+        .iter()
+        .map(|&tok| {
+            *intern.entry(tok).or_insert_with(|| {
+                let id = next_id;
+                next_id += 1;
+                id
             })
-            .collect();
+        })
+        .collect();
 
-        let mut matches = Vec::new();
-        let mut scratch = MyersScratch::default();
-        myers_lcs_u32(&a_ids, a_lo, &b_ids, b_lo, &mut scratch, &mut matches);
+    let mut matches = Vec::new();
+    let mut scratch = MyersScratch::default();
+    myers_lcs_u32(&a_ids, 0, &b_ids, 0, &mut scratch, &mut matches);
 
-        let mut cur_a = a_lo;
-        let mut cur_b = b_lo;
-        for (mi, mj) in matches {
-            while cur_a < mi {
-                push(&mut spans, TextDiffKind::Removed, a[cur_a]);
-                cur_a += 1;
-            }
-            while cur_b < mj {
-                push(&mut spans, TextDiffKind::Added, b[cur_b]);
-                cur_b += 1;
-            }
-            push(&mut spans, TextDiffKind::Equal, a[mi]);
-            cur_a = mi + 1;
-            cur_b = mj + 1;
-        }
-        while cur_a < a_hi {
+    let mut cur_a = 0;
+    let mut cur_b = 0;
+    for (mi, mj) in matches {
+        while cur_a < mi {
             push(&mut spans, TextDiffKind::Removed, a[cur_a]);
             cur_a += 1;
         }
-        while cur_b < b_hi {
+        while cur_b < mj {
             push(&mut spans, TextDiffKind::Added, b[cur_b]);
             cur_b += 1;
         }
-    } else {
-        for &tok in &a[a_lo..a_hi] {
-            push(&mut spans, TextDiffKind::Removed, tok);
-        }
-        for &tok in &b[b_lo..b_hi] {
-            push(&mut spans, TextDiffKind::Added, tok);
-        }
+        push(&mut spans, TextDiffKind::Equal, a[mi]);
+        cur_a = mi + 1;
+        cur_b = mj + 1;
     }
-
-    for &tok in &a[a_hi..] {
-        push(&mut spans, TextDiffKind::Equal, tok);
+    for &tok in &a[cur_a..] {
+        push(&mut spans, TextDiffKind::Removed, tok);
+    }
+    for &tok in &b[cur_b..] {
+        push(&mut spans, TextDiffKind::Added, tok);
     }
     spans
 }

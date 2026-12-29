@@ -37,7 +37,6 @@ fn tabular_figures() -> FontFeatures {
 
 pub(crate) type Importer = SettingsImportController<Settings<MemoryStorage>>;
 
-/// The importer reads a copy of the stored settings; what it stages takes effect at the next start.
 pub(crate) fn importer(
     user_folder: &Path,
     renderers: &[String],
@@ -62,7 +61,6 @@ pub(crate) fn importer(
     importer
 }
 
-/// qt-final's `SettingsImportReview`: the records read from the old settings, to tick or leave.
 pub(crate) struct ImportReview {
     importer: Importer,
     conflicts_only: bool,
@@ -90,7 +88,6 @@ impl ImportReview {
         &self.importer
     }
 
-    /// Reads the settings in `root`; on failure says why.
     pub(crate) fn choose(&mut self, root: &str, cx: &mut Context<Self>) -> ImportStatus {
         let read = self.importer.choose(root);
         self.reset(cx);
@@ -124,7 +121,6 @@ impl ImportReview {
         self.importer.import_chosen()
     }
 
-    /// Imports the chosen rows except the settings in `skip`.
     pub(crate) fn import_but(&mut self, skip: &BTreeSet<String>, cx: &mut Context<Self>) -> bool {
         cx.notify();
         self.importer.import_chosen_but(skip)

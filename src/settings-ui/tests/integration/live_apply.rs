@@ -3,15 +3,13 @@
 use std::collections::HashMap;
 
 use gpui::{App, AppContext as _, Subscription, TestAppContext};
-use hikari_settings::{Defaults, SettingValue, WindowId, apply_notice_ftl, ids};
+use hikari_settings::{Defaults, SettingValue, WindowId, ids};
 use hikari_settings_ui::{SettingsPanelView, SystemColorScheme, install_settings_live_sync};
 use hikari_shell::{
-    CommandAvailability, CommandRegistry, DialogControl, DialogHost, DialogMemoryStore,
-    DialogRequest, DialogResult, DialogSpec, DialogValue, HotkeyWindow, I18nEntity, I18nHandle,
-    KeyDispatchContext, Keymap, SettingsEntity, SettingsHandle, ShellPreferences, StatusAlignment,
-    StatusBarHost, ToastHandle, ToastHost, ToastLevel, WorkspaceEntity, WorkspaceHandle,
-    install_shell_globals, install_status_bar, parse_accel, status_bar_in,
-    toggle_status_bar_item_visibility,
+    CommandAvailability, CommandRegistry, HotkeyWindow, I18nEntity, I18nHandle, KeyDispatchContext,
+    Keymap, SettingsEntity, SettingsHandle, ShellPreferences, StatusAlignment, StatusBarHost,
+    ToastHandle, ToastHost, ToastLevel, WorkspaceEntity, WorkspaceHandle, install_shell_globals,
+    install_status_bar, parse_accel, status_bar_in, toggle_status_bar_item_visibility,
 };
 use hikari_theme::{IconBridge, PluginIconTheme};
 use serde_json::Value;
@@ -103,12 +101,10 @@ fn icon_theme_and_ai_off_apply_live_to_globals(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn toasts_hidden_questions_and_dialog_memory_apply_live(cx: &mut TestAppContext) {
+fn toasts_setting_applies_live(cx: &mut TestAppContext) {
     let _sub = cx.update(setup_live_env);
     let settings = cx.read(|cx| cx.global::<SettingsHandle>().0.clone());
     let toasts = cx.read(|cx| cx.global::<ToastHandle>().0.clone());
-    let i18n = cx.read(|cx| cx.global::<I18nHandle>().0.clone());
-    let dialogs = cx.new(|_| DialogHost::new(i18n));
 
     let shown_id = toasts.update(cx, |t, cx| t.push(ToastLevel::Info, "Saved", None, cx));
     assert_ne!(shown_id, 0);
@@ -121,115 +117,10 @@ fn toasts_hidden_questions_and_dialog_memory_apply_live(cx: &mut TestAppContext)
     assert_eq!(toasts.read_with(cx, |t, _| t.len()), 0);
     let suppressed = toasts.update(cx, |t, cx| t.push(ToastLevel::Info, "Hidden", None, cx));
     assert_eq!(suppressed, 0);
-
-    settings.update(cx, |s, cx| {
-        s.set(
-            ids::NOTICES_HIDDEN_QUESTIONS,
-            SettingValue::List(vec!["confirm-delete".to_owned()]),
-            cx,
-        )
-        .unwrap();
-    });
-    let opened = dialogs.update(cx, |host, cx| {
-        host.open_question(
-            DialogSpec::confirm("confirm-delete", "main-window-ok", "Delete?"),
-            cx,
-        )
-    });
-    assert!(!opened);
-    let other_opened = dialogs.update(cx, |host, cx| {
-        host.open_question(
-            DialogSpec::confirm("confirm-export", "main-window-ok", "Export?"),
-            cx,
-        )
-    });
-    assert!(other_opened);
-
-    let request = DialogRequest {
-        controls: vec![DialogControl {
-            kind: "intedit".to_owned(),
-            name: "blur".to_owned(),
-            initial: DialogValue::Integer(1),
-            int_min: 0,
-            int_max: 100,
-            ..DialogControl::default()
-        }],
-        buttons: vec!["OK".to_owned()],
-        button_ids: vec!["ok".to_owned()],
-    };
-    settings.update(cx, |s, cx| {
-        s.set(
-            ids::AUTOMATION_DIALOG_ANSWERS,
-            SettingValue::List(vec![
-                "blur-macro\t{\"sent\":{\"blur\":1},\"answered\":{\"blur\":5},\"button\":0}"
-                    .to_owned(),
-            ]),
-            cx,
-        )
-        .unwrap();
-    });
-    let default_disabled_prefill = cx.read(|cx| {
-        cx.global::<DialogMemoryStore>()
-            .prefill("blur-macro", &request)
-    });
-    assert_eq!(
-        default_disabled_prefill.values,
-        vec![DialogValue::Integer(1)]
-    );
-
-    settings.update(cx, |s, cx| {
-        s.set(
-            ids::AUTOMATION_FILL_LAST_ANSWERS,
-            SettingValue::Bool(true),
-            cx,
-        )
-        .unwrap();
-    });
-    let prefilled = cx.read(|cx| {
-        cx.global::<DialogMemoryStore>()
-            .prefill("blur-macro", &request)
-    });
-    assert_eq!(
-        prefilled,
-        DialogResult {
-            pressed: -1,
-            values: vec![DialogValue::Integer(5)],
-        }
-    );
-
-    settings.update(cx, |s, cx| {
-        s.set(
-            ids::AUTOMATION_FILL_LAST_ANSWERS,
-            SettingValue::Bool(false),
-            cx,
-        )
-        .unwrap();
-    });
-    let not_prefilled = cx.read(|cx| {
-        cx.global::<DialogMemoryStore>()
-            .prefill("blur-macro", &request)
-    });
-    assert_eq!(not_prefilled.values, vec![DialogValue::Integer(1)]);
-
-    settings.update(cx, |s, cx| {
-        s.set(
-            ids::AUTOMATION_FILL_LAST_ANSWERS,
-            SettingValue::Bool(true),
-            cx,
-        )
-        .unwrap();
-        s.set(
-            ids::AUTOMATION_DIALOG_ANSWERS,
-            SettingValue::List(Vec::new()),
-            cx,
-        )
-        .unwrap();
-    });
-    assert!(cx.read(|cx| cx.global::<DialogMemoryStore>().is_empty()));
 }
 
 #[gpui::test]
-fn shell_preferences_numpad_title_bar_and_fit_video_apply_live(cx: &mut TestAppContext) {
+fn shell_preferences_numpad_and_title_bar_apply_live(cx: &mut TestAppContext) {
     let _sub = cx.update(setup_live_env);
     let settings = cx.read(|cx| cx.global::<SettingsHandle>().0.clone());
 
@@ -263,8 +154,6 @@ fn shell_preferences_numpad_title_bar_and_fit_video_apply_live(cx: &mut TestAppC
             cx,
         )
         .unwrap();
-        s.set(ids::VIDEO_FIT_PANEL_TO_VIDEO, SettingValue::Bool(true), cx)
-            .unwrap();
     });
 
     let ctx_after =
@@ -282,8 +171,7 @@ fn shell_preferences_numpad_title_bar_and_fit_video_apply_live(cx: &mut TestAppC
 
     cx.read(|cx| {
         let prefs = cx.global::<ShellPreferences>();
-        assert!(prefs.uses_system_title_bar());
-        assert!(prefs.fit_panel_to_video);
+        assert_eq!(prefs.title_bar, "system");
     });
 }
 
@@ -293,31 +181,20 @@ fn rows_say_when_their_change_waits_for_the_next_open(cx: &mut TestAppContext) {
     let settings = cx.read(|cx| cx.global::<SettingsHandle>().0.clone());
     let i18n = cx.read(|cx| cx.global::<I18nHandle>().0.clone());
     let panel = cx.new(|cx| SettingsPanelView::new(settings, i18n, cx));
-    panel.update(cx, |view, cx| {
-        view.select_page("audio", cx);
+    let audio_rows = cx.read(|cx| panel.read(cx).rows_of_page("audio", cx));
+    let video_rows = cx.read(|cx| panel.read(cx).rows_of_page("video", cx));
+    let notice = cx.read(|cx| {
+        cx.global::<I18nHandle>()
+            .0
+            .read(cx)
+            .get("options-applies-when-the-audio-opens")
+            .into_owned()
     });
-    let mut rows = cx.read(|cx| panel.read(cx).visible_rows_for_active_page(cx));
-
-    panel.update(cx, |view, cx| {
-        view.select_page("video", cx);
-    });
-    let video_rows = cx.read(|cx| panel.read(cx).visible_rows_for_active_page(cx));
-    rows.extend(video_rows.iter().cloned());
-    let waiting: Vec<_> = rows
+    let delay = audio_rows
         .iter()
-        .filter_map(|row| Some((row, apply_notice_ftl(&row.id)?)))
-        .collect();
-    assert!(waiting.iter().any(|(row, _)| row.id == ids::AUDIO_DELAY));
-    for (row, notice) in waiting {
-        let notice = cx.read(|cx| {
-            cx.global::<I18nHandle>()
-                .0
-                .read(cx)
-                .get(notice)
-                .into_owned()
-        });
-        assert!(row.description.contains(&notice), "{}", row.id);
-    }
+        .find(|r| r.id == ids::AUDIO_DELAY)
+        .unwrap();
+    assert!(delay.description.contains(&notice));
     assert!(video_rows.iter().any(|r| r.id == ids::VIDEO_ZOOM_PERCENT));
     assert!(
         video_rows
@@ -359,7 +236,6 @@ fn status_bar_hidden_items_and_settings_page_apply_and_persist(cx: &mut TestAppC
 
     let now_hidden = cx.update(|cx| toggle_status_bar_item_visibility(&settings, "cps", cx));
     assert!(now_hidden);
-    assert!(cx.read(|cx| cx.global::<ShellPreferences>().is_status_item_hidden("cps")));
     assert_eq!(
         status_bar.read_with(cx, |host, _| {
             host.visible_segments()
@@ -372,7 +248,6 @@ fn status_bar_hidden_items_and_settings_page_apply_and_persist(cx: &mut TestAppC
 
     let still_hidden = cx.update(|cx| toggle_status_bar_item_visibility(&settings, "cps", cx));
     assert!(!still_hidden);
-    assert!(!cx.read(|cx| cx.global::<ShellPreferences>().is_status_item_hidden("cps")));
     assert_eq!(
         status_bar.read_with(cx, |host, _| host.visible_segments().len()),
         2

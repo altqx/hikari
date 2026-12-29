@@ -7,8 +7,6 @@ pub const DOCK_CUTOFF_TAB_WIDTH: f32 = 32.0;
 pub const DOCK_TAB_FADE_MAX_WIDTH: f32 = 20.0;
 pub const DOCK_TOOLBAR_SLOT_PADDING: f32 = 8.0;
 pub const DOCK_TOOLBAR_ROOM_MARGIN: f32 = 12.0;
-pub const DOCK_TAB_ICON_SIZE: f32 = 16.0;
-pub const DOCK_TAB_ICON_GAP: f32 = 4.0;
 
 /// Header width a panel's toolbar may use, set while the header calls its `title_suffix`.
 /// `title_suffix` must not read the `DockWorkspace`, which may be drawing at that moment.
@@ -27,29 +25,14 @@ pub enum HeaderMode {
 /// Optional inline toolbar attached to a panel's dock header.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ToolbarSpec {
-    pub id: SharedString,
     pub implicit_width: f32,
-    pub folded_width: Option<f32>,
 }
 
 impl ToolbarSpec {
-    pub fn new(id: impl Into<SharedString>, implicit_width: f32) -> Self {
+    pub fn new(implicit_width: f32) -> Self {
         Self {
-            id: id.into(),
             implicit_width: implicit_width.max(0.0),
-            folded_width: None,
         }
-    }
-
-    pub fn with_folded_width(mut self, folded_width: f32) -> Self {
-        self.folded_width = (folded_width > 0.0).then_some(folded_width);
-        self
-    }
-
-    pub fn least_width(&self) -> f32 {
-        self.folded_width
-            .filter(|&w| w > 0.0)
-            .unwrap_or(self.implicit_width)
     }
 }
 
@@ -61,10 +44,6 @@ pub struct PanelHeaderDescriptor {
 }
 
 impl PanelHeaderDescriptor {
-    pub fn title_only() -> Self {
-        Self::default()
-    }
-
     pub fn with_toolbar(toolbar: ToolbarSpec) -> Self {
         Self {
             prefer_tab_header: true,
@@ -78,7 +57,6 @@ impl PanelHeaderDescriptor {
 pub struct TabMeasurement {
     pub panel_name: String,
     pub title: SharedString,
-    pub icon: Option<SharedString>,
     pub label_width: f32,
 }
 
@@ -91,14 +69,8 @@ impl TabMeasurement {
         Self {
             panel_name: panel_name.into(),
             title: title.into(),
-            icon: None,
             label_width: label_width.max(0.0),
         }
-    }
-
-    pub fn with_icon(mut self, icon: impl Into<SharedString>) -> Self {
-        self.icon = Some(icon.into());
-        self
     }
 
     pub fn trailing_space(selected: bool) -> f32 {
@@ -109,16 +81,8 @@ impl TabMeasurement {
         }
     }
 
-    pub fn icon_space(&self) -> f32 {
-        if self.icon.is_some() {
-            DOCK_TAB_ICON_SIZE + DOCK_TAB_ICON_GAP
-        } else {
-            0.0
-        }
-    }
-
     pub fn natural_width(&self, selected: bool) -> f32 {
-        (10.0 + self.icon_space() + self.label_width + Self::trailing_space(selected)).ceil()
+        (10.0 + self.label_width + Self::trailing_space(selected)).ceil()
     }
 
     pub fn least_width(&self, selected: bool) -> f32 {
@@ -131,12 +95,9 @@ impl TabMeasurement {
 pub struct ComputedTab {
     pub panel_name: String,
     pub title: SharedString,
-    pub icon: Option<SharedString>,
     pub selected: bool,
     pub x: f32,
     pub width: f32,
-    pub natural_width: f32,
-    pub least_width: f32,
     pub cut_off: bool,
     pub fade_width: f32,
 }
@@ -145,15 +106,10 @@ pub struct ComputedTab {
 #[derive(Clone, Debug, PartialEq)]
 pub struct GroupHeaderLayout {
     pub mode: HeaderMode,
-    pub header_height: f32,
-    pub body_y: f32,
     pub menu_button_x: f32,
-    pub menu_button_width: f32,
-    pub menu_button_height: f32,
     pub toolbar_room: f32,
     pub toolbar_visible: bool,
     pub toolbar_width: f32,
-    pub toolbar_id: Option<SharedString>,
     pub tabs: Vec<ComputedTab>,
     pub selected_index: usize,
 }
@@ -217,13 +173,11 @@ pub fn compute_group_header_layout(
 
     let toolbar_room =
         (header_width - selected_natural - others_least - DOCK_TOOLBAR_ROOM_MARGIN).max(0.0);
-    let (toolbar_visible, toolbar_width, toolbar_id) = match (mode, &active_descriptor.toolbar) {
-        (HeaderMode::Tab, Some(toolbar)) if toolbar.least_width() <= toolbar_room => (
-            true,
-            toolbar.implicit_width.min(toolbar_room),
-            Some(toolbar.id.clone()),
-        ),
-        _ => (false, 0.0, None),
+    let (toolbar_visible, toolbar_width) = match (mode, &active_descriptor.toolbar) {
+        (HeaderMode::Tab, Some(toolbar)) if toolbar.implicit_width <= toolbar_room => {
+            (true, toolbar.implicit_width)
+        }
+        _ => (false, 0.0),
     };
     let slot_width = if toolbar_width > 0.0 {
         toolbar_width + DOCK_TOOLBAR_SLOT_PADDING
@@ -257,12 +211,9 @@ pub fn compute_group_header_layout(
         computed_tabs.push(ComputedTab {
             panel_name: tab.panel_name.clone(),
             title: tab.title.clone(),
-            icon: tab.icon.clone(),
             selected,
             x: cursor_x,
             width,
-            natural_width: natural,
-            least_width: least,
             cut_off,
             fade_width,
         });
@@ -279,15 +230,10 @@ pub fn compute_group_header_layout(
 
     GroupHeaderLayout {
         mode,
-        header_height: DOCK_HEADER_HEIGHT,
-        body_y: DOCK_HEADER_HEIGHT,
         menu_button_x,
-        menu_button_width: DOCK_MENU_BUTTON_SIZE,
-        menu_button_height: DOCK_MENU_BUTTON_SIZE,
         toolbar_room,
         toolbar_visible,
         toolbar_width,
-        toolbar_id,
         tabs: computed_tabs,
         selected_index,
     }
@@ -300,7 +246,6 @@ pub enum MenuTrigger {
     HeaderRightClick,
     MenuButtonKey,
     ContextMenuKey,
-    KeyboardContextMenu,
     SideBarIconContextMenu,
     FloatingWindowMenu,
 }
@@ -374,37 +319,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tab_header_propagates_panel_icon_and_reserves_icon_width() {
-        let plain = TabMeasurement::new("plugin.a", "Keyframes", 80.0);
-        let with_icon =
-            TabMeasurement::new("plugin.a", "Keyframes", 80.0).with_icon("file-keyframes");
-        assert_eq!(
-            with_icon.natural_width(true) - plain.natural_width(true),
-            DOCK_TAB_ICON_SIZE + DOCK_TAB_ICON_GAP
-        );
-        let layout = compute_group_header_layout(
-            &[
-                with_icon,
-                TabMeasurement::new("plugin.b", "Chains", 60.0).with_icon("rerun-macro"),
-            ],
-            0,
-            &PanelHeaderDescriptor::title_only(),
-            400.0,
-        );
-        assert_eq!(layout.mode, HeaderMode::Tab);
-        assert_eq!(layout.tabs[0].icon.as_deref(), Some("file-keyframes"));
-        assert_eq!(layout.tabs[1].icon.as_deref(), Some("rerun-macro"));
-        assert!(layout.tabs[0].width > plain.natural_width(true));
-    }
-
-    #[test]
     fn right_to_left_tabs_start_at_the_right_and_leave_the_toolbar_free() {
         let tabs = [
             TabMeasurement::new("video", "Video", 40.0),
             TabMeasurement::new("grid", "Grid", 30.0),
             TabMeasurement::new("log", "Log", 20.0),
         ];
-        let descriptor = PanelHeaderDescriptor::with_toolbar(ToolbarSpec::new("tools", 60.0));
+        let descriptor = PanelHeaderDescriptor::with_toolbar(ToolbarSpec::new(60.0));
         let ltr = compute_group_header_layout(&tabs, 1, &descriptor, 400.0);
         let mut rtl = ltr.clone();
         rtl.mirror_tabs(400.0);

@@ -141,27 +141,6 @@ impl AttachmentWindowModel {
         };
         self.choose(row, extend, toggle);
     }
-
-    pub fn clear_selection(&mut self) {
-        self.selected.clear();
-        self.anchor = None;
-    }
-
-    /// Removes the selected rows from `session` in one undo step and synchronizes the model.
-    pub fn remove_selected(&mut self, session: &mut DocumentSession) -> bool {
-        let rows = self.selected_rows();
-        let removed = remove_attachments(session, &rows);
-        self.sync(session);
-        removed
-    }
-}
-
-fn kind_of(fonts: bool) -> AttachmentKind {
-    if fonts {
-        AttachmentKind::Font
-    } else {
-        AttachmentKind::Graphic
-    }
 }
 
 fn read_attachment_file(path: &Path) -> Option<AttachmentFile> {
@@ -301,12 +280,6 @@ pub fn attach_loaded_files(
         },
     );
     session.run(command).is_ok()
-}
-
-/// Reads all `paths` and attaches them in a single undo step, failing without changes if any file is unreadable.
-pub fn attach_files(session: &mut DocumentSession, fonts: bool, paths: &[PathBuf]) -> bool {
-    load_attachment_files(paths)
-        .is_ok_and(|files| attach_loaded_files(session, kind_of(fonts), &files, false))
 }
 
 /// Removes attachments at `rows` (deduplicated, in descending order) in a single undo step.

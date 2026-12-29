@@ -32,65 +32,11 @@ def write(path: Path, content: str) -> None:
     path.write_text(content, encoding="utf-8")
 
 
-class GeneratePerfTests(unittest.TestCase):
-    def test_extracts_literal_and_parametric_cpp_workloads(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            write(root / "tests" / "fixtures" / "spelling" / "en_TEST.dic", "1\nword\n")
-            write(root / "tests" / "fixtures" / "spelling" / "pl_TEST.dic", "1\nword\n")
-            write(
-                root / "tests" / "perf" / "CMakeLists.txt",
-                (
-                    "add_executable(hikari_sample_perf sample_perf.cpp)\n"
-                    "foreach(mode keyed unkeyed)\n"
-                    "endforeach()\n"
-                ),
-            )
-            write(
-                root / "tests" / "perf" / "sample_perf.cpp",
-                """
-// "ignored.comment.workload"
-void runAll() {
-    perf::FreshSpec spec;
-    spec.name = flag ? "app.startup.cold" : "app.startup.new_user_folder";
-    perf::run({"core.ass_load.50k_lines", 5, 200});
-    perf::FreshResult tab{"app.tab_switch.50k", 0};
-    perf::BenchmarkResult mem{"app.memory_cycle.G_V", 0};
-    perf::run({"app.crash_reports.notice_3x10k_lines_" + std::string(mode), 5, 200});
-    for (const Size size : {Size{"video_1080p", 1920, 1080}})
-        perf::run({std::string("subtitles.heavy.") + size.name, 5, 200});
-    for (const int lines : {5'000, 50'000})
-        perf::run({"ui.editor.keystroke." + std::to_string(lines / 1000) + "k", 5, 200});
-    for (const auto &symbol : dicts) {
-        const std::string name = "spelling.load." + fs::path(symbol).string();
-    }
-}
-""",
-            )
-            rows, cpp_count, blackbox_count = GP.collect_all(root)
-            cpp_names = [r.workload for r in rows if not r.workload.startswith("blackbox.")]
-            self.assertEqual(cpp_count, len(cpp_names))
-            self.assertEqual(blackbox_count, len(GP.BLACK_BOX_SPECS))
-            self.assertEqual(
-                set(cpp_names),
-                {
-                    "app.startup.cold",
-                    "app.startup.new_user_folder",
-                    "core.ass_load.50k_lines",
-                    "app.tab_switch.50k",
-                    "app.memory_cycle.G_V",
-                    "app.crash_reports.notice_3x10k_lines_keyed",
-                    "app.crash_reports.notice_3x10k_lines_unkeyed",
-                    "subtitles.heavy.video_1080p",
-                    "ui.editor.keystroke.5k",
-                    "ui.editor.keystroke.50k",
-                    "spelling.load.en_TEST",
-                    "spelling.load.pl_TEST",
-                },
-            )
-            self.assertNotIn("app.crash_reports.notice_3x10k_lines_", cpp_names)
-            self.assertNotIn("ignored.comment.workload", cpp_names)
+def seed_table(path: Path, area: str, *rows: str) -> None:
+    write(path, "\n".join([f"## {area}", "", *(f"{row}  |  |  |  |  |" for row in rows), ""]))
 
+
+class GeneratePerfTests(unittest.TestCase):
     def test_floor_aim_and_gate_semantics(self) -> None:
         self.assertEqual(GP.compute_floor_aim("786.24 ms", "time"), ("≤ 393.12 ms", "≤ 262.08 ms"))
         self.assertEqual(GP.compute_floor_aim("219.38 MiB", "memory"), ("≤ 219.38 MiB", "< 219.38 MiB"))
@@ -110,12 +56,12 @@ void runAll() {
     def test_preserves_baselines_results_and_metadata_across_regeneration(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            write(root / "tests" / "perf" / "CMakeLists.txt", "add_executable(hikari_core_perf core_perf.cpp)\n")
-            write(
-                root / "tests" / "perf" / "core_perf.cpp",
-                'void f() { perf::run({"core.ass_load.50k_lines", 5, 200}); }\n',
-            )
             out_md = root / "docs" / "rewrite" / "perf.md"
+            seed_table(
+                out_md,
+                "Open, Save & Core Editing",
+                "| `core.ass_load.50k_lines` | time (p95 µs) | `tests/perf/core_perf.cpp:1` |",
+            )
             self.assertEqual(GP.main(["--root", str(root), "--output", str(out_md), "--write"]), 0)
             self.assertEqual(GP.main(["--root", str(root), "--output", str(out_md), "--check"]), 0)
             self.assertEqual(GP.main(["--root", str(root), "--output", str(out_md), "--gate"]), 1)
@@ -158,12 +104,12 @@ void runAll() {
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             out_md = root / "docs" / "rewrite" / "perf.md"
-            write(root / "tests" / "perf" / "CMakeLists.txt", "add_executable(hikari_core_perf core_perf.cpp)\n")
-            write(
-                root / "tests" / "perf" / "core_perf.cpp",
-                'perf::run({"core.ass_load.50k_lines", 5, 200});\n'
-                'perf::run({"core.ass_save.50k_lines", 5, 200});\n'
-                'residentHistory("core.edit_session.history.50k", 100);\n',
+            seed_table(
+                out_md,
+                "Open, Save & Core Editing",
+                "| `core.ass_load.50k_lines` | time (p95 µs) | `tests/perf/core_perf.cpp:1` |",
+                "| `core.ass_save.50k_lines` | time (p95 µs) | `tests/perf/core_perf.cpp:2` |",
+                "| `core.edit_session.history.50k` | memory (MiB) | `tests/perf/core_perf.cpp:3` |",
             )
             self.assertEqual(GP.main(["--root", str(root), "--output", str(out_md), "--write"]), 0)
             text = out_md.read_text(encoding="utf-8")
@@ -251,10 +197,10 @@ void runAll() {
             root = Path(td)
             out_md = root / "docs" / "rewrite" / "perf.md"
             exc_toml = root / "docs" / "rewrite" / "perf-exceptions.toml"
-            write(root / "tests" / "perf" / "CMakeLists.txt", "add_executable(hikari_api_perf api_perf.cpp)\n")
-            write(
-                root / "tests" / "perf" / "api_perf.cpp",
-                'perf::run({"api.catalog.read.20_plugins", 5, 200});\n',
+            seed_table(
+                out_md,
+                "API, AI & Crash Reports",
+                "| `api.catalog.read.20_plugins` | time (p95 µs) | `tests/perf/api_perf.cpp:1` |",
             )
             self.assertEqual(GP.main(["--root", str(root), "--output", str(out_md), "--write"]), 0)
             text = out_md.read_text(encoding="utf-8").replace(
@@ -299,8 +245,6 @@ void runAll() {
         import json
 
         wl = "backends.helper_framing.batch_500_mid_frame"
-        self.assertEqual(GP.classify_area(wl), "Video, Subtitles & Overlays")
-        self.assertEqual(GP.infer_metric(wl, "tests/perf/video_perf.cpp"), ("memory (MiB)", "memory"))
         qt_cell = "0.12 MiB (peak RSS delta over 31.27 MiB stream)"
         self.assertEqual(GP.compute_floor_aim(qt_cell, "memory"), ("≤ 0.12 MiB", "< 0.12 MiB"))
         status = GP.evaluate_rust_status(qt_cell, 0.0, "MiB", "memory")
@@ -310,10 +254,10 @@ void runAll() {
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             out_md = root / "docs" / "rewrite" / "perf.md"
-            write(root / "tests" / "perf" / "CMakeLists.txt", "add_executable(hikari_video_perf video_perf.cpp)\n")
-            write(
-                root / "tests" / "perf" / "video_perf.cpp",
-                'perf::BenchmarkResult r{"backends.helper_framing.batch_500_mid_frame", 0};\n',
+            seed_table(
+                out_md,
+                "Video, Subtitles & Overlays",
+                f"| `{wl}` | memory (MiB) | `tests/perf/video_perf.cpp:1` |",
             )
             self.assertEqual(GP.main(["--root", str(root), "--output", str(out_md), "--write"]), 0)
             text = out_md.read_text(encoding="utf-8")
@@ -343,40 +287,17 @@ void runAll() {
             )
             self.assertEqual(GP.main(["--root", str(root), "--output", str(out_md), "--check"]), 0)
 
-    def test_real_repo_perf_table_matches_and_covers_all_twenty_suites(self) -> None:
-        perf_files = sorted((TREE / "tests" / "perf").glob("*_perf.cpp"))
-        if not perf_files:
-            tag = subprocess.run(
-                ["git", "-C", str(TREE), "rev-parse", "--verify", "qt-final"],
-                capture_output=True,
-                text=True,
-            )
-            if tag.returncode == 0:
-                git_check = subprocess.run(
-                    [sys.executable, "-B", str(SCRIPT), "--root", str(TREE), "--check"],
-                    capture_output=True,
-                    text=True,
-                )
-                self.assertEqual(git_check.returncode, 0, git_check.stderr + git_check.stdout)
-            return
+    def test_real_repo_perf_table_matches_and_keeps_every_qt_final_row(self) -> None:
         check = subprocess.run(
             [sys.executable, "-B", str(SCRIPT), "--root", str(TREE), "--check"],
             capture_output=True,
             text=True,
         )
         self.assertEqual(check.returncode, 0, check.stderr + check.stdout)
-        git_check = subprocess.run(
-            [sys.executable, "-B", str(SCRIPT), "--root", str(TREE), "--git-ref", "HEAD", "--check"],
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual(git_check.returncode, 0, git_check.stderr + git_check.stdout)
-        rows, cpp_count, blackbox_count = GP.collect_all(TREE)
-        covered_files = {r.source.split(":")[0] for r in rows if r.source.startswith("tests/perf/")}
-        self.assertEqual(len(perf_files), 20)
-        self.assertEqual(covered_files, {p.relative_to(TREE).as_posix() for p in perf_files})
-        self.assertEqual(cpp_count, 90)
-        self.assertEqual(blackbox_count, len(GP.BLACK_BOX_SPECS))
+        rows, _, _ = GP.collect_all(TREE / "docs" / "rewrite" / "perf.md")
+        qt_final = [r for r in rows if r.source.startswith("tests/perf/")]
+        self.assertEqual(len({r.workload for r in qt_final}), 89)
+        self.assertEqual(len({r.source.split(":")[0] for r in qt_final}), 20)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 [package]
 name = "hikari-libass"
-description = "FFI bridge to the altqx libass fork and SIMD subtitle overlay kernels"
+description = "FFI bridge to the altqx libass fork and SIMD subtitle blend kernels"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,7 +11,6 @@ publish.workspace = true
 layer = "L1"
 
 [features]
-default = []
 vcpkg = []
 
 [dependencies]
@@ -45,6 +44,7 @@ required-features = ["vcpkg"]
 [[bench]]
 name = "subtitle_overlay_perf"
 harness = false
+required-features = ["vcpkg"]
 
 [lints]
 workspace = true

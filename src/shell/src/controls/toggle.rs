@@ -728,8 +728,6 @@ impl RenderOnce for SegmentedButtons {
     }
 }
 
-/// qt-final's cell width: the label at its wider weight, normal or semibold, plus 20, plus the
-/// icon and its 6 px spacing.
 fn segment_width(segment: &Segment, zoom: f32, window: &Window) -> f32 {
     let width = |weight| label_width(&segment.text, weight, window);
     let label = width(FontWeight::NORMAL).max(width(FontWeight::SEMIBOLD));
@@ -741,7 +739,6 @@ fn segment_width(segment: &Segment, zoom: f32, window: &Window) -> f32 {
     label + zoom * (20.0 + icon)
 }
 
-/// The whole pixels `text` takes in the window's current text style, at `weight`.
 pub(crate) fn label_width(text: &SharedString, weight: FontWeight, window: &Window) -> f32 {
     let style = window.text_style();
     let size = style.font_size.to_pixels(window.rem_size());

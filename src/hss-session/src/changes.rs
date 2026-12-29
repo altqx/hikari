@@ -14,7 +14,6 @@ use hikari_subtitle::LineId;
 use std::collections::HashSet;
 
 impl MadeLines {
-    /// The made Line `number` with the others its block made.
     fn made(&self, number: usize) -> Option<(&[GeneratedAssLine], usize)> {
         let mut left = number;
         for lines in self.calls.iter().filter_map(|call| call.lines.as_deref()) {
@@ -26,7 +25,6 @@ impl MadeLines {
         None
     }
 
-    /// The block that made the shown Line `index`.
     pub(crate) fn block_of(&self, index: usize) -> Option<&HssId> {
         let mut left = self.origins.get(index)?.made;
         let lines = |call: &BlockLines| call.lines.as_ref().map_or(0, Vec::len);
@@ -45,7 +43,6 @@ impl MadeLines {
     }
 }
 
-/// The changes of `source` that are in its Lines as `view` has them, so that baked Lines have them for good.
 pub(crate) fn changes_in_lines(
     binding: &HssBinding,
     view: &GeneratedView,
@@ -64,7 +61,6 @@ pub(crate) fn changes_in_lines(
         .collect()
 }
 
-/// The only one of `places` that is in the unit of `place`, as its Line is.
 fn only_in_unit_of(place: &MadePlace, places: &[Option<&MadePlace>]) -> Option<usize> {
     let is_it = |at: &usize| places[*at].is_some_and(|other| other.is_in_same_unit(place));
     let mut found = (0..places.len()).filter(is_it);
@@ -92,7 +88,6 @@ impl GeneratedView {
         moved.or(is_renamed.then_some(index))
     }
 
-    /// The place of each shown Line of `source`, which the shown Lines themselves don't have.
     fn places_of(&self, source: &HssId) -> Vec<Option<&MadePlace>> {
         let Some(made) = self.made.get(source) else {
             return Vec::new();
@@ -138,7 +133,6 @@ impl HssBinding {
     }
 }
 
-/// One generated Line of a source, ready to be changed.
 struct Target<'a> {
     line: LineId,
     source: HssId,
@@ -199,7 +193,6 @@ impl<'a> Target<'a> {
         laid.flatten().unwrap_or_else(|| made.clone())
     }
 
-    /// The change block that says `change`, in the place the Line has now.
     fn block(
         &self,
         document: &SubtitleDocument,

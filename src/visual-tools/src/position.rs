@@ -4,7 +4,7 @@ use hikari_subtitle::{Line, LineId};
 use crate::format::{atoi_str, float_text, time_text};
 use crate::script::{
     ScriptState, calc_move_position, change_text, draw_arrow, draw_circle, draw_cross,
-    draw_helper_line, draw_rect, edits_translation, end_ms, find_first_pos_or_move_tag,
+    draw_helper_line, draw_rect, edits_translation, end_ms, find_last_pos_or_move_tag,
     line_position, line_text, move_interval, move_times, posn_scale, replace_tag, script_line,
     start_ms, text_size, zeroit,
 };
@@ -52,10 +52,6 @@ static POSITION_ALIGNMENT_KEYS: [&str; 21] = [
     "position-align-after-bottom",
 ];
 
-pub fn position_alignment_keys() -> &'static [&'static str; 21] {
-    &POSITION_ALIGNMENT_KEYS
-}
-
 fn sub(a: PointF, b: PointF) -> PointF {
     PointF::new(a.x - b.x, a.y - b.y)
 }
@@ -82,14 +78,14 @@ fn staged_record(
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct PositionData {
-    pub line: LineId,
-    pub pos: PointF,
-    pub lastpos: PointF,
-    pub text_start: usize,
-    pub text_length: usize,
-    pub put_in_bracket: bool,
-    pub mov: Option<[f64; 4]>,
+struct PositionData {
+    line: LineId,
+    pos: PointF,
+    lastpos: PointF,
+    text_start: usize,
+    text_length: usize,
+    put_in_bracket: bool,
+    mov: Option<[f64; 4]>,
 }
 
 #[derive(Clone, Debug)]
@@ -172,10 +168,6 @@ impl PositionTool {
         Self::default()
     }
 
-    pub fn data(&self) -> &[PositionData] {
-        &self.data
-    }
-
     pub fn tool_value(&self) -> i32 {
         let mut result = self.an + 1;
         for (i, &on) in self.toggled.iter().enumerate() {
@@ -184,22 +176,6 @@ impl PositionTool {
             }
         }
         result
-    }
-
-    pub const fn rectangle_visible(&self) -> bool {
-        self.rectangle_visible
-    }
-
-    pub const fn rectangle(&self) -> &[PointF; 2] {
-        &self.rectangle
-    }
-
-    pub const fn alignment(&self) -> i32 {
-        self.alignment as i32
-    }
-
-    pub const fn line_alignment(&self) -> i32 {
-        self.cur_line_alignment as i32
     }
 
     pub fn apply_tool_value(&mut self, value: i32, host: &mut dyn VisualHost) {
@@ -754,34 +730,13 @@ impl VisualTool for PositionTool {
     }
 
     fn selected(&mut self, host: &mut dyn VisualHost) {
-        self.data.clear();
-        self.helper_x = 0;
-        self.helper_y = 0;
-        self.has_helper_line = false;
-        self.moving_helper_line = false;
-        self.firstmove = PointF::default();
-        self.axis = 0;
-        self.rectangle = [PointF::default(); 2];
-        self.text_size = PointF::default();
-        self.border = [PointF::default(); 2];
-        self.extlead = PointF::default();
-        self.drawing_position = PointF::default();
-        self.diffs = PointF::default();
-        self.cur_line_position = PointF::default();
-        self.has_rectangle = false;
-        self.has_x = false;
-        self.has_y = false;
-        self.rectangle_visible = false;
-        self.grabbed = -1;
-        self.alignment = 1;
-        self.cur_line_alignment = u8::MAX;
-        self.move_values = [0.0; 7];
-        self.in_gesture = false;
-        self.cancelled = false;
-        self.key_nudge = false;
-        self.data_from_staged = false;
-        self.dummy_commit = false;
-        self.skip_reset = false;
+        *self = Self {
+            toggled: self.toggled,
+            an: self.an,
+            value_edit: self.value_edit,
+            committed_revision: self.committed_revision,
+            ..Self::default()
+        };
         let tv = self.tool_value();
         self.change_tool(tv, true, host);
     }
@@ -964,13 +919,8 @@ impl VisualTool for PositionTool {
                 conv.y += beside.y - origin.y;
                 draw_cross(&mut out, conv, 0xFFFF_0000);
                 draw_rect(&mut out, conv, false, 5.0);
-                out.named.push(NamedHandle {
-                    path: vec![conv],
-                    reach: 7.0 * out.unit,
-                    name: 0,
-                    closed: false,
-                    filled: false,
-                });
+                out.named
+                    .push(NamedHandle::open(vec![conv], 7.0 * out.unit, 0));
                 nothing_to_show = false;
             }
         }
@@ -989,13 +939,11 @@ impl VisualTool for PositionTool {
         }
         if !nothing_to_show && self.has_helper_line {
             draw_helper_line(&mut out, self.helper_x, self.helper_y, host.view());
-            out.named.push(NamedHandle {
-                path: vec![PointF::new(self.helper_x as f32, self.helper_y as f32)],
-                reach: 6.0 * out.unit,
-                name: 1,
-                closed: false,
-                filled: false,
-            });
+            out.named.push(NamedHandle::open(
+                vec![PointF::new(self.helper_x as f32, self.helper_y as f32)],
+                6.0 * out.unit,
+                1,
+            ));
         }
         out
     }
@@ -1042,20 +990,8 @@ impl VisualTool for PositionTool {
             if d.line == active {
                 let out = host.view().view_to_script(d.pos);
                 return vec![
-                    ToolValue {
-                        name: "x".to_owned(),
-                        label: "X".to_owned(),
-                        text: float_text(out.x),
-                        editable: true,
-                        ..ToolValue::default()
-                    },
-                    ToolValue {
-                        name: "y".to_owned(),
-                        label: "Y".to_owned(),
-                        text: float_text(out.y),
-                        editable: true,
-                        ..ToolValue::default()
-                    },
+                    ToolValue::number("x", "X", float_text(out.x), ""),
+                    ToolValue::number("y", "Y", float_text(out.y), ""),
                 ];
             }
         }
@@ -1260,36 +1196,12 @@ impl MoveTool {
         Self::default()
     }
 
-    pub const fn from(&self) -> PointF {
-        self.from
-    }
-
-    pub const fn to(&self) -> PointF {
-        self.to
-    }
-
     pub const fn move_start(&self) -> i32 {
         self.move_start
     }
 
     pub const fn move_end(&self) -> i32 {
         self.move_end
-    }
-
-    pub const fn has_two_points(&self) -> bool {
-        self.has_line_to_move
-    }
-
-    pub const fn line_to_move_start(&self) -> PointF {
-        self.line_to_move_start
-    }
-
-    pub const fn line_to_move_end(&self) -> PointF {
-        self.line_to_move_end
-    }
-
-    pub fn set_two_points(&mut self, on: bool) {
-        self.has_line_to_move = on;
     }
 
     fn commit(&mut self, host: &mut dyn VisualHost) {
@@ -1477,7 +1389,7 @@ impl MoveTool {
                     None => before.clone(),
                 };
                 let mut txt = line_text(state.document, before);
-                let (in_bracket, px, py) = find_first_pos_or_move_tag(&txt);
+                let (in_bracket, px, py) = find_last_pos_or_move_tag(&txt);
                 let start_time = zeroit(start_ms(&edit_line));
                 let view = host.view();
                 let from = view.view_to_script(self.from);
@@ -1565,35 +1477,14 @@ impl VisualTool for MoveTool {
     }
 
     fn selected(&mut self, _host: &mut dyn VisualHost) {
-        self.from = PointF::default();
-        self.to = PointF::default();
-        self.last_from = PointF::default();
-        self.last_to = PointF::default();
-        self.firstmove = PointF::default();
-        self.lastmove = PointF::default();
-        self.move_distance = PointF::default();
-        self.move_start = 0;
-        self.move_end = 0;
-        self.kind = 0;
-        self.grabbed = -1;
-        self.diffs_x = 0;
-        self.diffs_y = 0;
-        self.axis = 0;
-        self.move_values = [0.0; 7];
-        self.helper_x = 0;
-        self.helper_y = 0;
-        self.has_helper_line = false;
-        self.moving_helper_line = false;
-        self.line_to_move_start = PointF::default();
-        self.line_to_move_end = PointF::default();
-        self.line_to_move_visibility = [false, false];
-        self.last_video_time = -1;
-        self.line_start_time = -1;
-        self.in_gesture = false;
-        self.cancelled = false;
-        self.key_nudge = false;
-        self.skip_reset = false;
-        self.committing = false;
+        *self = Self {
+            has_line_to_move: self.has_line_to_move,
+            value_edit: self.value_edit,
+            committed_revision: self.committed_revision,
+            committed_active: self.committed_active,
+            typed_times: self.typed_times,
+            ..Self::default()
+        };
     }
 
     fn reset(&mut self, host: &mut dyn VisualHost) {
@@ -1922,13 +1813,11 @@ impl VisualTool for MoveTool {
         let time = host.video_time_ms() as i32;
         if self.has_line_to_move && self.line_to_move_visibility[0] {
             draw_rect(&mut out, self.line_to_move_start, false, 5.0);
-            out.named.push(NamedHandle {
-                path: vec![self.line_to_move_start],
-                reach: 7.0 * out.unit,
-                name: 4,
-                closed: false,
-                filled: false,
-            });
+            out.named.push(NamedHandle::open(
+                vec![self.line_to_move_start],
+                7.0 * out.unit,
+                4,
+            ));
             if self.line_to_move_visibility[1] {
                 let end = draw_arrow(&mut out, self.line_to_move_start, self.line_to_move_end, 6);
                 out.lines.push(OverlayLine {
@@ -1938,24 +1827,20 @@ impl VisualTool for MoveTool {
                     argb: out.handles.border,
                 });
                 draw_circle(&mut out, self.line_to_move_end, false, 6.0);
-                out.named.push(NamedHandle {
-                    path: vec![self.line_to_move_end],
-                    reach: 8.0 * out.unit,
-                    name: 5,
-                    closed: false,
-                    filled: false,
-                });
+                out.named.push(NamedHandle::open(
+                    vec![self.line_to_move_end],
+                    8.0 * out.unit,
+                    5,
+                ));
             }
         }
         if self.has_helper_line {
             draw_helper_line(&mut out, self.helper_x, self.helper_y, host.view());
-            out.named.push(NamedHandle {
-                path: vec![PointF::new(self.helper_x as f32, self.helper_y as f32)],
-                reach: 6.0 * out.unit,
-                name: 6,
-                closed: false,
-                filled: false,
-            });
+            out.named.push(NamedHandle::open(
+                vec![PointF::new(self.helper_x as f32, self.helper_y as f32)],
+                6.0 * out.unit,
+                6,
+            ));
         }
         let end = draw_arrow(&mut out, self.from, self.to, 6);
         let tmpt = (time - self.move_start) as f32;
@@ -1982,34 +1867,17 @@ impl VisualTool for MoveTool {
         draw_rect(&mut out, self.from, false, 5.0);
         draw_circle(&mut out, self.to, false, 6.0);
         if !self.has_line_to_move {
-            out.named.push(NamedHandle {
-                path: vec![self.from, self.to],
-                reach: 4.0 * out.unit,
-                name: 2,
-                closed: false,
-                filled: false,
-            });
-            out.named.push(NamedHandle {
-                path: vec![dist],
-                reach: 8.0 * out.unit,
-                name: 3,
-                closed: false,
-                filled: false,
-            });
-            out.named.push(NamedHandle {
-                path: vec![self.from],
-                reach: 7.0 * out.unit,
-                name: 0,
-                closed: false,
-                filled: false,
-            });
-            out.named.push(NamedHandle {
-                path: vec![self.to],
-                reach: 8.0 * out.unit,
-                name: 1,
-                closed: false,
-                filled: false,
-            });
+            out.named.push(NamedHandle::open(
+                vec![self.from, self.to],
+                4.0 * out.unit,
+                2,
+            ));
+            out.named
+                .push(NamedHandle::open(vec![dist], 8.0 * out.unit, 3));
+            out.named
+                .push(NamedHandle::open(vec![self.from], 7.0 * out.unit, 0));
+            out.named
+                .push(NamedHandle::open(vec![self.to], 8.0 * out.unit, 1));
         }
         out
     }
@@ -2019,22 +1887,8 @@ impl VisualTool for MoveTool {
         let to = host.view().view_to_script(self.to);
         let start_time = Self::active_start(host);
         vec![
-            ToolValue {
-                name: "x1".to_owned(),
-                label: "X".to_owned(),
-                text: float_text(from.x),
-                editable: true,
-                group: "Start".to_owned(),
-                ..ToolValue::default()
-            },
-            ToolValue {
-                name: "y1".to_owned(),
-                label: "Y".to_owned(),
-                text: float_text(from.y),
-                editable: true,
-                group: "Start".to_owned(),
-                ..ToolValue::default()
-            },
+            ToolValue::number("x1", "X", float_text(from.x), "Start"),
+            ToolValue::number("y1", "Y", float_text(from.y), "Start"),
             ToolValue {
                 name: "t1".to_owned(),
                 label: "T".to_owned(),
@@ -2045,22 +1899,8 @@ impl VisualTool for MoveTool {
                 step: 10.0,
                 ..ToolValue::default()
             },
-            ToolValue {
-                name: "x2".to_owned(),
-                label: "X".to_owned(),
-                text: float_text(to.x),
-                editable: true,
-                group: "End".to_owned(),
-                ..ToolValue::default()
-            },
-            ToolValue {
-                name: "y2".to_owned(),
-                label: "Y".to_owned(),
-                text: float_text(to.y),
-                editable: true,
-                group: "End".to_owned(),
-                ..ToolValue::default()
-            },
+            ToolValue::number("x2", "X", float_text(to.x), "End"),
+            ToolValue::number("y2", "Y", float_text(to.y), "End"),
             ToolValue {
                 name: "t2".to_owned(),
                 label: "T".to_owned(),

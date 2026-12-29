@@ -10,14 +10,6 @@ tabs-close-e51898a3 = ปิด { $arg1 }
 
 tabs-open-new-tab = เปิดแท็บใหม่
 
-tabs-subtitles = คำบรรยาย
-
-tabs-video = วิดีโอ
-
-tabs-audio = เสียง
-
-tabs-keyframes = คีย์เฟรม
-
 tabs-new-tab = แท็บใหม่
 
 tabs-save = บันทึก

@@ -205,7 +205,6 @@ const MODES: [Mode; 12] = [
     ),
 ];
 
-/// The controls of the Discord section that live longer than one frame.
 pub(crate) struct DiscordViews {
     details: Entity<InputState>,
     state: Entity<InputState>,
@@ -247,7 +246,6 @@ fn at_most(limit: usize) -> impl Fn(&str) -> FieldInput {
     }
 }
 
-/// How far the preview moves down its column to stay in view while the rows scroll past.
 fn preview_shift(view_top: Pixels, rows: Extent, preview: Extent) -> Pixels {
     (view_top - rows.top)
         .min(rows.height - preview.height)
@@ -496,7 +494,6 @@ impl SettingsPanelView {
             )
     }
 
-    /// The name of the switch that keeps `{placeholder}` empty now.
     fn emptied_by(&self, placeholder: &str, cx: &App) -> Option<SharedString> {
         let (switch, name) = match placeholder {
             "mode" => (MODE, "options-the-mode"),

@@ -1,9 +1,8 @@
 #![forbid(unsafe_code)]
 
-//! The media helper: the 17 commands of `hikari-media-protocol` over a [`MediaBackend`], behind the helper endpoint.
+//! The media helper: the commands of `hikari-media-protocol` over a [`MediaBackend`], behind the helper endpoint.
 
 pub mod backend;
-pub mod batch;
 mod helper;
 pub mod index_file;
 pub mod shrink;

@@ -8,9 +8,9 @@ use hikari_shell::{
     ContextMenuSpec, DialogSpec, LocaleDirectionExt as _, MenuItem, panel_padding_px,
     show_context_menu,
 };
+use hikari_vcs::hosts::ReviewEvent;
 use hikari_vcs::hosts::discussion::{Discussion, TextLine};
 use hikari_vcs::hosts::review::{LineComment, NewReview, Unsent};
-use hikari_vcs::hosts::{GitHostClient as _, ReviewEvent};
 
 use super::view::{PullRequestView, text_area};
 use crate::source_control::{danger, direction, tr, tr_args};
@@ -19,14 +19,12 @@ pub(super) const NO_SITE: &str = "Nobody is signed in to this site.";
 
 const GAP: f32 = 8.0;
 
-/// A comment on a text line that isn't sent yet.
 pub(super) struct Draft {
     pub id: u64,
     pub path: String,
     pub old_path: Option<String>,
     pub line: TextLine,
     pub text: Entity<TextareaState>,
-    /// Still being written, so it doesn't go out with the review.
     pub is_open: bool,
     pub is_by_ai: bool,
 }

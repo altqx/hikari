@@ -46,8 +46,6 @@ position-horizontally = கிடைமட்டமாக
 
 position-vertically = செங்குத்தாக
 
-position-active-line = செயலில் உள்ள வரி
-
 position-video-frame = வீடியோ சட்டகம்
 
 position-phantom = மறைநகல்

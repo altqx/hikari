@@ -1,18 +1,5 @@
 use crate::checked::{ArithmeticError, Checked, Rounding, checked_add, checked_mul, mul_div};
-use crate::time::{
-    DocumentTime, FrameRate, MICROS_PER_SECOND, Provenance, Rational, VideoFrameIndex,
-};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TimelineDiagnosticKind {
-    NotStrictlyIncreasing,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TimelineDiagnostic {
-    pub kind: TimelineDiagnosticKind,
-    pub frame: VideoFrameIndex,
-}
+use crate::time::{DocumentTime, FrameRate, MICROS_PER_SECOND, Rational, VideoFrameIndex};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct FastDivU64 {
@@ -111,7 +98,6 @@ enum TimelineData {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FrameTimeline {
     data: TimelineData,
-    diagnostics: Vec<TimelineDiagnostic>,
 }
 
 #[inline]
@@ -143,48 +129,18 @@ impl FrameTimeline {
                 frame_count,
                 fast: ConstantFast::from_rate(rate),
             },
-            diagnostics: Vec::new(),
         }
     }
 
     pub fn indexed(starts: Vec<DocumentTime>, last_frame_end: Option<DocumentTime>) -> Self {
-        let mut diagnostics = Vec::new();
-        for i in 1..starts.len() {
-            if !(starts[i - 1] < starts[i]) {
-                diagnostics.push(TimelineDiagnostic {
-                    kind: TimelineDiagnosticKind::NotStrictlyIncreasing,
-                    frame: VideoFrameIndex::new(i as i64),
-                });
-            }
-        }
-        let ordered = diagnostics.is_empty();
+        let ordered = starts.windows(2).all(|pair| pair[0] < pair[1]);
         Self {
             data: TimelineData::Indexed {
                 starts,
                 last_frame_end,
                 ordered,
             },
-            diagnostics,
         }
-    }
-
-    pub fn provenance(&self) -> Provenance {
-        match &self.data {
-            TimelineData::Constant { rate, .. } => rate.provenance(),
-            TimelineData::Indexed {
-                starts, ordered, ..
-            } => {
-                if *ordered && !starts.is_empty() {
-                    Provenance::Exact
-                } else {
-                    Provenance::Estimated
-                }
-            }
-        }
-    }
-
-    pub fn diagnostics(&self) -> &[TimelineDiagnostic] {
-        &self.diagnostics
     }
 
     pub fn frame_count(&self) -> Option<i64> {
@@ -305,59 +261,6 @@ impl FrameTimeline {
                     }
                 }
                 Ok(VideoFrameIndex::new(index as i64))
-            }
-        }
-    }
-
-    /// Last frame with `B[i] < end`.
-    #[inline]
-    pub fn last_frame_starting_before(&self, end: DocumentTime) -> Checked<VideoFrameIndex> {
-        match &self.data {
-            TimelineData::Constant {
-                rate,
-                origin,
-                frame_count,
-                fast,
-            } => {
-                let rel = end.minus(*origin)?.microseconds();
-                if rel <= 0 {
-                    return Err(ArithmeticError::OutOfRange);
-                }
-                let first = if let Some(f) = fast
-                    && rel <= f.max_us_ceil
-                {
-                    let q = f.div.div((rel as u64) * f.num + (f.den - 1));
-                    i64::try_from(q).map_err(|_| ArithmeticError::Overflow)?
-                } else {
-                    frame_position(*rate, rel, Rounding::Ceil)?
-                };
-                let mut index = first - 1;
-                if let Some(count) = *frame_count
-                    && index >= count
-                {
-                    index = count - 1;
-                }
-                bounded(index, *frame_count)
-            }
-            TimelineData::Indexed {
-                starts, ordered, ..
-            } => {
-                let found = if *ordered {
-                    let pos = starts.partition_point(|&s| s < end);
-                    pos.checked_sub(1)
-                } else {
-                    let mut last = None;
-                    for (i, &s) in starts.iter().enumerate() {
-                        if s < end {
-                            last = Some(i);
-                        }
-                    }
-                    last
-                };
-                match found {
-                    Some(i) => Ok(VideoFrameIndex::new(i as i64)),
-                    None => Err(ArithmeticError::OutOfRange),
-                }
             }
         }
     }

@@ -1,14 +1,13 @@
 use std::collections::BTreeSet;
 
 use hikari_hotkeys::{
-    CaptureRefusal, CustomShortcutKind, FIRST_SCRIPT_HOTKEY_ID, GLOBAL_CLOSE_WINDOW_ID,
-    GLOBAL_QUIT_ID, GRID_FILTER_IGNORE_IN_ACTIONS_ID, Hotkey, HotkeyAnswer, HotkeyCapture,
-    HotkeyKey, HotkeyList, HotkeyListOrder, HotkeyMap, HotkeyPress, HotkeyWindow,
-    LEGACY_HOTKEY_ACTIONS, RawHotkeyKey, RegisteredMacroCommand, RegisteredPluginCommand,
-    SavedScriptBinding, ScriptShortcutRegistry, accel_of_qt_keys, capture_press, default_hotkey,
-    default_hotkeys, display_shortcut, hotkey_actions, hotkey_id_of, hotkey_lines, hotkey_name,
-    hotkey_symbol, hotkey_window_name, hotkey_window_of, map_hotkey_now_conflict, qt_keys_of_accel,
-    read_hotkey_lines, read_hotkey_lines_raw, text_field_owns_accel, wxk,
+    CustomShortcutKind, FIRST_SCRIPT_HOTKEY_ID, GLOBAL_CLOSE_WINDOW_ID, GLOBAL_QUIT_ID,
+    GRID_FILTER_IGNORE_IN_ACTIONS_ID, Hotkey, HotkeyAnswer, HotkeyKey, HotkeyList, HotkeyListOrder,
+    HotkeyMap, HotkeyWindow, LEGACY_HOTKEY_ACTIONS, RawHotkeyKey, RegisteredMacroCommand,
+    RegisteredPluginCommand, SavedScriptBinding, ScriptShortcutRegistry, accel_of_portable,
+    default_hotkey, default_hotkeys, display_shortcut, hotkey_actions, hotkey_id_of, hotkey_lines,
+    hotkey_name, hotkey_symbol, hotkey_window_of, map_hotkey_now_conflict, qt_keys_of_accel,
+    read_hotkey_lines, read_hotkey_lines_raw,
 };
 
 const SAVE_ID: i32 = 5000;
@@ -25,16 +24,6 @@ fn row_named<'a>(list: &'a HotkeyList, text: &str) -> &'a hikari_hotkeys::Hotkey
         .find(text)
         .unwrap_or_else(|| panic!("missing row {text:?}"));
     list.row(idx)
-}
-
-fn press(key: i32, alt: bool, ctrl: bool, shift: bool) -> HotkeyPress {
-    HotkeyPress {
-        key,
-        alt,
-        ctrl,
-        shift,
-        only_ctrl: ctrl && !alt && !shift,
-    }
 }
 
 #[test]
@@ -100,42 +89,6 @@ fn alt_f4_closes_the_window_and_exit_has_no_default() {
 }
 
 #[test]
-fn only_close_window_can_take_alt_f4() {
-    let alt_f4 = HotkeyPress {
-        key: wxk::F4,
-        alt: true,
-        ctrl: false,
-        shift: false,
-        only_ctrl: false,
-    };
-    let alt_shift_f4 = HotkeyPress {
-        key: wxk::F4,
-        alt: true,
-        ctrl: false,
-        shift: true,
-        only_ctrl: false,
-    };
-    assert_eq!(
-        capture_press(&alt_f4, HotkeyWindow::Global, GLOBAL_CLOSE_WINDOW_ID),
-        HotkeyCapture::Accepted("Alt-F4".to_owned())
-    );
-    assert_eq!(
-        capture_press(&alt_shift_f4, HotkeyWindow::Global, GLOBAL_CLOSE_WINDOW_ID),
-        HotkeyCapture::Accepted("Alt-Shift-F4".to_owned())
-    );
-    for command in [0, GLOBAL_QUIT_ID] {
-        assert_eq!(
-            capture_press(&alt_f4, HotkeyWindow::Global, command),
-            HotkeyCapture::Refused(CaptureRefusal::ReservedAltF4)
-        );
-    }
-    assert_eq!(
-        capture_press(&alt_f4, HotkeyWindow::Video, 2001),
-        HotkeyCapture::Refused(CaptureRefusal::ReservedAltF4)
-    );
-}
-
-#[test]
 fn types_follow_get_type() {
     assert_eq!(hotkey_window_of(1000), HotkeyWindow::Audio);
     assert_eq!(hotkey_window_of(1999), HotkeyWindow::Audio);
@@ -149,7 +102,7 @@ fn types_follow_get_type() {
         hotkey_window_of(FIRST_SCRIPT_HOTKEY_ID),
         HotkeyWindow::Global
     );
-    assert_eq!(hotkey_window_name(HotkeyWindow::Grid), "Subtitles");
+    assert_eq!(HotkeyWindow::Grid.display_name(), "Subtitles");
 }
 
 #[test]
@@ -302,17 +255,17 @@ fn accelerator_text_becomes_qt_sequences() {
     assert_eq!(qt_keys_of_accel("Num |"), "");
     assert_eq!(qt_keys_of_accel(""), "");
 
-    assert_eq!(accel_of_qt_keys("Ctrl+Shift+A"), "Ctrl-Shift-A");
-    assert_eq!(accel_of_qt_keys("Shift+Alt+Ctrl+A"), "Alt-Ctrl-Shift-A");
-    assert_eq!(accel_of_qt_keys("Return"), "Enter");
-    assert_eq!(accel_of_qt_keys("Num+Enter"), "Num Enter");
-    assert_eq!(accel_of_qt_keys("Num+0"), "Num 0");
-    assert_eq!(accel_of_qt_keys("Num++"), "Num +");
-    assert_eq!(accel_of_qt_keys("Ctrl++"), "Ctrl-+");
-    assert_eq!(accel_of_qt_keys("Shift+Del"), "Shift-Delete");
-    assert_eq!(accel_of_qt_keys("PgDown"), "PgDn");
+    assert_eq!(accel_of_portable("Ctrl+Shift+A"), "Ctrl-Shift-A");
+    assert_eq!(accel_of_portable("Shift+Alt+Ctrl+A"), "Alt-Ctrl-Shift-A");
+    assert_eq!(accel_of_portable("Return"), "Enter");
+    assert_eq!(accel_of_portable("Num+Enter"), "Num Enter");
+    assert_eq!(accel_of_portable("Num+0"), "Num 0");
+    assert_eq!(accel_of_portable("Num++"), "Num +");
+    assert_eq!(accel_of_portable("Ctrl++"), "Ctrl-+");
+    assert_eq!(accel_of_portable("Shift+Del"), "Shift-Delete");
+    assert_eq!(accel_of_portable("PgDown"), "PgDn");
     for stored in ["+", "Ctrl-+", "Num +", "Ctrl-Shift-Num +"] {
-        assert_eq!(accel_of_qt_keys(stored), stored);
+        assert_eq!(accel_of_portable(stored), stored);
     }
     for a in [
         "Ctrl-Shift-O",
@@ -324,201 +277,8 @@ fn accelerator_text_becomes_qt_sequences() {
         "F9",
         "Ctrl-PgUp",
     ] {
-        assert_eq!(accel_of_qt_keys(&qt_keys_of_accel(a)), a);
+        assert_eq!(accel_of_portable(&qt_keys_of_accel(a)), a);
     }
-}
-
-#[test]
-fn mapping_window_reads_keys_as_on_key_press() {
-    assert_eq!(
-        capture_press(
-            &press(wxk::SHIFT, false, false, true),
-            HotkeyWindow::Global,
-            0
-        ),
-        HotkeyCapture::Ignored
-    );
-    assert_eq!(
-        capture_press(
-            &press(wxk::CONTROL, false, true, false),
-            HotkeyWindow::Global,
-            0
-        ),
-        HotkeyCapture::Ignored
-    );
-    assert_eq!(
-        capture_press(
-            &press(b'K' as i32, true, true, true),
-            HotkeyWindow::Global,
-            0
-        ),
-        HotkeyCapture::Accepted("Alt-Ctrl-Shift-K".to_owned())
-    );
-    assert_eq!(
-        capture_press(
-            &press(b'K' as i32, false, false, false),
-            HotkeyWindow::Global,
-            0
-        ),
-        HotkeyCapture::Refused(CaptureRefusal::NeedsModifier)
-    );
-    assert_eq!(
-        capture_press(
-            &press(b'K' as i32, false, false, false),
-            HotkeyWindow::Editor,
-            0
-        ),
-        HotkeyCapture::Refused(CaptureRefusal::NeedsModifier)
-    );
-    assert_eq!(
-        capture_press(
-            &press(wxk::SPACE, false, false, false),
-            HotkeyWindow::Global,
-            0
-        ),
-        HotkeyCapture::Refused(CaptureRefusal::NeedsModifier)
-    );
-    assert_eq!(
-        capture_press(
-            &press(b'K' as i32, false, false, false),
-            HotkeyWindow::Video,
-            0
-        ),
-        HotkeyCapture::Accepted("K".to_owned())
-    );
-    assert_eq!(
-        capture_press(
-            &press(b'K' as i32, false, false, false),
-            HotkeyWindow::Grid,
-            0
-        ),
-        HotkeyCapture::Accepted("K".to_owned())
-    );
-    assert_eq!(
-        capture_press(
-            &press(wxk::F1 + 6, false, false, false),
-            HotkeyWindow::Global,
-            0
-        ),
-        HotkeyCapture::Accepted("F7".to_owned())
-    );
-    assert_eq!(
-        capture_press(
-            &press(wxk::NUMPAD0 + 3, false, false, false),
-            HotkeyWindow::Global,
-            0
-        ),
-        HotkeyCapture::Accepted("Num 3".to_owned())
-    );
-    assert_eq!(
-        capture_press(
-            &press(wxk::DELETE, false, false, false),
-            HotkeyWindow::Global,
-            0
-        ),
-        HotkeyCapture::Accepted("Delete".to_owned())
-    );
-    assert_eq!(
-        capture_press(
-            &press(wxk::RETURN, false, false, false),
-            HotkeyWindow::Editor,
-            0
-        ),
-        HotkeyCapture::Accepted("Enter".to_owned())
-    );
-    assert_eq!(
-        capture_press(
-            &press(b'V' as i32, false, true, false),
-            HotkeyWindow::Video,
-            0
-        ),
-        HotkeyCapture::Refused(CaptureRefusal::ReservedClipboard)
-    );
-    assert_eq!(
-        capture_press(
-            &press(b'Z' as i32, false, true, false),
-            HotkeyWindow::Grid,
-            0
-        ),
-        HotkeyCapture::Refused(CaptureRefusal::ReservedClipboard)
-    );
-    assert_eq!(
-        capture_press(
-            &press(b'V' as i32, false, true, true),
-            HotkeyWindow::Grid,
-            0
-        ),
-        HotkeyCapture::Accepted("Ctrl-Shift-V".to_owned())
-    );
-    assert_eq!(
-        capture_press(&press(wxk::F4, true, false, false), HotkeyWindow::Video, 0),
-        HotkeyCapture::Refused(CaptureRefusal::ReservedAltF4)
-    );
-    assert_eq!(
-        capture_press(&press(wxk::F4, true, true, false), HotkeyWindow::Video, 0),
-        HotkeyCapture::Accepted("Alt-Ctrl-F4".to_owned())
-    );
-    for ignored in [
-        press(wxk::ESCAPE, false, false, false),
-        press(b'#' as i32, false, true, false),
-        press(b'a' as i32, false, true, false),
-        press(0x0105, false, true, false),
-        press(wxk::HOME + 62, false, true, false),
-    ] {
-        assert_eq!(
-            capture_press(&ignored, HotkeyWindow::Video, 0),
-            HotkeyCapture::Ignored
-        );
-    }
-    assert_eq!(
-        capture_press(
-            &press(b';' as i32, false, false, false),
-            HotkeyWindow::Video,
-            0
-        ),
-        HotkeyCapture::Accepted(";".to_owned())
-    );
-    assert_eq!(
-        capture_press(
-            &press(b'`' as i32, false, true, false),
-            HotkeyWindow::Video,
-            0
-        ),
-        HotkeyCapture::Accepted("Ctrl-`".to_owned())
-    );
-}
-
-#[test]
-fn text_field_keeps_its_own_keys() {
-    for a in [
-        "Enter",
-        "Delete",
-        "Backspace",
-        "Ctrl-Backspace",
-        "Left",
-        "Shift-Up",
-        "Ctrl-Shift-Left",
-        "Ctrl-A",
-        "Ctrl-C",
-        "Ctrl-V",
-        "Ctrl-X",
-        "Shift-Ctrl-Right",
-    ] {
-        assert!(text_field_owns_accel(a, true), "{a}");
-    }
-    for a in [
-        "Ctrl-Enter",
-        "Shift-Enter",
-        "Ctrl-B",
-        "Alt-Down",
-        "Ctrl-Up",
-        "Num 1",
-        "Num Enter",
-    ] {
-        assert!(!text_field_owns_accel(a, true), "{a}");
-    }
-    assert!(text_field_owns_accel("Num 1", false));
-    assert!(!text_field_owns_accel("Ctrl-Num 1", false));
 }
 
 #[test]
@@ -728,14 +488,6 @@ fn script_shortcut_registry_handles_defaults_conflicts_tombstones_and_disabled_p
         .find(|e| e.id == "plugin.missing.old")
         .unwrap();
     assert!(missing.missing);
-
-    let grouped = reg.commands_by_kind();
-    assert!(!grouped.hotkeys.is_empty());
-    assert_eq!(grouped.macros, vec!["Script clean.lua-0"]);
-    assert_eq!(
-        grouped.plugin_commands,
-        vec!["plugin.hello.clashes_save", "plugin.hello.greet"]
-    );
 }
 
 #[test]

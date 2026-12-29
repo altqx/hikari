@@ -75,37 +75,6 @@ impl<'a> SyntaxHintContext<'a> {
     }
 }
 
-/// Inspects the 1-based `line` and surrounding block in `source` to return a specific English hint
-/// for a `.hss` syntax error, or `None` when no known pattern matches.
-pub fn syntax_error_hint(source: &[u8], line: usize, excerpt: &str) -> Option<String> {
-    if line == 0 {
-        return None;
-    }
-    SyntaxHintContext::new(source).hint_for_line(line, excerpt)
-}
-
-/// Returns `(code, english_message, optional_hint)` for `problem`, inspecting `source` when
-/// `problem.kind` is `HssDiagnosticKind::SyntaxError`.
-pub fn describe_problem_with_hint(
-    problem: &Problem,
-    source: Option<&[u8]>,
-) -> (&'static str, String, Option<String>) {
-    match source {
-        Some(bytes)
-            if matches!(
-                problem.kind,
-                ProblemKind::Source(HssDiagnosticKind::SyntaxError)
-            ) =>
-        {
-            SyntaxHintContext::new(bytes).describe_problem(problem)
-        }
-        _ => {
-            let (code, message) = normalized_problem(problem);
-            (code, message, None)
-        }
-    }
-}
-
 fn normalized_problem(problem: &Problem) -> (&'static str, String) {
     match &problem.kind {
         ProblemKind::File(IncludeError::DuplicateId {
@@ -121,14 +90,6 @@ fn normalized_problem(problem: &Problem) -> (&'static str, String) {
         ),
         _ => hikari_hss::describe_problem(problem),
     }
-}
-
-/// Returns the trimmed 1-based source line from `source`, truncated to 120 characters if needed.
-pub fn source_excerpt(source: &[u8], line: usize) -> Option<String> {
-    if line == 0 {
-        return None;
-    }
-    SyntaxHintContext::new(source).excerpt(line)
 }
 
 fn utf8_without_bom(source: &[u8]) -> Option<&str> {
@@ -204,7 +165,7 @@ fn precompute_line_meta<'a>(lines: &[&'a str]) -> Vec<LineMeta<'a>> {
             let head = lines[head_idx];
             if head.starts_with('@') {
                 EnclosingContext::Line { head_idx }
-            } else if let Some((kind, _, _)) = parse_named_head(head) {
+            } else if let Some(kind) = named_head_kind(head) {
                 EnclosingContext::Named { kind, head_idx }
             } else {
                 EnclosingContext::TopLevel { has_prior_block }
@@ -440,24 +401,13 @@ fn block_header_hint(raw_line: &str, context: EnclosingContext<'_>, idx: usize) 
     None
 }
 
-fn parse_named_head(text: &str) -> Option<(&str, Option<&str>, Option<&str>)> {
-    let rest = text.strip_prefix('[')?;
-    let close = rest.find(']')?;
-    let inside = &rest[..close];
-    let after = &rest[close + 1..];
-    let title = if after.is_empty() {
-        None
-    } else {
-        Some(after.strip_prefix(' ')?)
-    };
-    let (kind, label) = match inside.split_once(' ') {
-        Some((k, l)) => (k, Some(l)),
-        None => (inside, None),
-    };
-    if !is_valid_kind(kind) {
+fn named_head_kind(text: &str) -> Option<&str> {
+    let (inside, after) = text.strip_prefix('[')?.split_once(']')?;
+    if !after.is_empty() && !after.starts_with(' ') {
         return None;
     }
-    Some((kind, label, title))
+    let kind = inside.split_once(' ').map_or(inside, |(kind, _)| kind);
+    is_valid_kind(kind).then_some(kind)
 }
 
 fn is_valid_kind(s: &str) -> bool {
@@ -532,17 +482,15 @@ style: Default
         assert_eq!(diag.pos.line, 10);
 
         let problem = Problem::in_file(Path::new("OP2v1.hss"), source, diag.clone());
-        let (code, message, hint) = describe_problem_with_hint(&problem, Some(source));
+        let context = SyntaxHintContext::new(source);
+        let (code, message, hint) = context.describe_problem(&problem);
         assert_eq!(code, "syntax_error");
         assert_eq!(message, "Syntax error in .hss source.");
         assert_eq!(
             hint.as_deref(),
             Some("Highlight '+' must immediately follow a '~' syllable before a '/' word break.")
         );
-        assert_eq!(
-            source_excerpt(source, diag.pos.line).as_deref(),
-            Some("+ 53")
-        );
+        assert_eq!(context.excerpt(diag.pos.line).as_deref(), Some("+ 53"));
 
         let report = check_source(source, Path::new("OP2v1.hss"), None);
         assert!(!report.valid);
@@ -661,7 +609,8 @@ style: Default
                 .unwrap_or_else(|| {
                     panic!("{name}: expected SyntaxError in {:?}", parsed.diagnostics)
                 });
-            let actual = syntax_error_hint(source, diag.pos.line, &diag.excerpt);
+            let context = SyntaxHintContext::new(source);
+            let actual = context.hint_for_line(diag.pos.line, &diag.excerpt);
             assert_eq!(actual.as_deref(), expected, "{name}");
         }
     }

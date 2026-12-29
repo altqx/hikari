@@ -19,7 +19,6 @@ struct NextVideoFile(NextFileWalker);
 
 impl Global for NextVideoFile {}
 
-/// Asks whether to open the next (or previous) video in the folder, as `VIDEO_NEXT_FILE` does.
 pub(super) fn ask_to_walk(
     next: bool,
     window: Option<&mut Window>,
@@ -63,7 +62,6 @@ pub(super) fn ask_to_walk(
     }
 }
 
-/// Closes the question when another video opens while it is shown.
 pub(crate) fn withdraw_walk_question(cx: &mut App) {
     withdraw_question(QUESTION, cx);
 }
@@ -101,7 +99,6 @@ fn file_to_open(next: bool, cx: &mut App) -> Option<PathBuf> {
     }
 }
 
-/// The files beside the open video, or beside the most recent one, and that video.
 fn folder_of_current(cx: &App) -> Option<(Option<Vec<String>>, String)> {
     let current = current_video_path(cx).or_else(|| first_recent(ids::RECENT_VIDEO, cx))?;
     let current = current.to_string_lossy().into_owned();

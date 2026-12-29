@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 mod agent_tasks_tests;
 mod agent_threads_tests;
 mod ai_mcp_review_tests;

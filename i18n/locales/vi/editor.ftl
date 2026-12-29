@@ -222,8 +222,6 @@ editor-no-unconfirmed-lines-found = Không tìm thấy dòng nào chưa xác nh�
 
 editor-no-untranslated-lines-found = Không tìm thấy dòng nào chưa dịch
 
-editor-active-line = { $arg1 }, dòng hiện tại { $arg2 }
-
 editor-enter-the-text-the-button = Nhập văn bản nút này sẽ chèn
 
 editor-enter-the-tag-for-example = Nhập thẻ ASS, ví dụ \blur2

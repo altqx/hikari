@@ -105,7 +105,6 @@ impl StyleAction {
 }
 
 impl StylesPanelView {
-    /// Whether the Style manager leaves the file's styles free to change here.
     pub(crate) fn can_change(&self, cx: &App) -> bool {
         self.available && !style_manager_is_editing(cx)
     }

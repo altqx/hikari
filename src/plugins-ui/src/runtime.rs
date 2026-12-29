@@ -4,10 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use gpui::{App, Global};
-use hikari_hotkeys::{
-    CustomShortcutKind, HotkeyMap, HotkeyWindow, RegisteredPluginCommand, SavedScriptBinding,
-    ScriptCommandEntry, ScriptShortcutRegistry,
-};
+use hikari_hotkeys::RegisteredPluginCommand;
 use hikari_minisign::parse_public_key;
 use hikari_plugin_protocol::manifest::{
     DEFAULT_PANEL_ICON, Manifest, MinHikariVersion, Panel, PanelArea, PanelIcon, TrustTier,
@@ -49,18 +46,6 @@ impl RetiredBuiltInPlugin {
     }
 }
 
-/// Active status bar item contributed by a running plugin.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct StatusItemState {
-    pub plugin_id: String,
-    pub item_id: String,
-    pub text: String,
-    pub icon: Option<String>,
-    pub tooltip: String,
-    pub tone: String,
-    pub visible: bool,
-}
-
 /// Declarative widget panel registered by an enabled plugin.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DeclarativePanelState {
@@ -90,7 +75,6 @@ pub struct ManagedPluginSnapshot {
     pub id: String,
     pub name: String,
     pub version: String,
-    pub author: String,
     pub summary: String,
     pub icon_role: String,
     pub tier: TrustTier,
@@ -209,7 +193,6 @@ pub struct WindowProject {
 }
 
 impl WindowProject {
-    /// The plugins it turns on or off, or whose settings it changes.
     pub(crate) fn names(&self, plugin: &str) -> bool {
         let listed = self.plugins.enabled.iter().chain(&self.plugins.disabled);
         listed
@@ -217,7 +200,6 @@ impl WindowProject {
             .any(|id| id == plugin)
     }
 
-    /// Whether it has something to say about plugins but isn't trusted.
     pub(crate) fn is_locked(&self) -> bool {
         let named = &self.plugins;
         let names_none =
@@ -230,15 +212,11 @@ pub struct PluginRuntimeState {
     windows: BTreeMap<WindowId, Option<WindowProject>>,
     pub user_dir: Option<PathBuf>,
     pub launches: BTreeMap<String, HostLaunchConfig>,
-    pub shortcuts: ScriptShortcutRegistry,
-    pub built_in_hotkeys: HotkeyMap,
     pub plugins: BTreeMap<String, ManagedPluginSnapshot>,
-    pub status_items: BTreeMap<(String, String), StatusItemState>,
     pub widget_panels: BTreeMap<String, DeclarativePanelState>,
     pub webview_panels: BTreeMap<String, WebViewPanelSpec>,
     pub popups: PopupController,
     pub retired_built_ins: Vec<RetiredBuiltInPlugin>,
-    pub network_enabled: bool,
     being_replaced: BTreeMap<String, Option<ManagedPluginSnapshot>>,
 }
 
@@ -248,15 +226,11 @@ impl PluginRuntimeState {
             windows: BTreeMap::new(),
             user_dir,
             launches: BTreeMap::new(),
-            shortcuts: ScriptShortcutRegistry::new(),
-            built_in_hotkeys: HotkeyMap::new(),
             plugins: BTreeMap::new(),
-            status_items: BTreeMap::new(),
             widget_panels: BTreeMap::new(),
             webview_panels: BTreeMap::new(),
             popups: PopupController::new(),
             retired_built_ins: RetiredBuiltInPlugin::defaults(),
-            network_enabled: false,
             being_replaced: BTreeMap::new(),
         }
     }
@@ -308,8 +282,6 @@ impl PluginRuntimeState {
             .collect()
     }
 
-    /// Takes over what the Projects of all main windows say. Gives the plugins that start or stop by it, or `None` when
-    /// nothing changed.
     pub(crate) fn set_windows(
         &mut self,
         bridge: &PluginRegistryBridge,
@@ -337,7 +309,6 @@ impl PluginRuntimeState {
         Some(changed)
     }
 
-    /// Registers what a running plugin brings. One that is off keeps at most its nodes, which follow the user's switch.
     fn follow_switch(&mut self, bridge: &PluginRegistryBridge, plugin_id: &str) {
         let Some(plugin) = self.plugins.get(plugin_id) else {
             return;
@@ -345,13 +316,7 @@ impl PluginRuntimeState {
         let plugin = plugin.clone();
         let runs = self.runs(&plugin);
         if runs {
-            self.register_enabled_contributions(
-                bridge,
-                plugin_id,
-                &plugin.name,
-                &plugin.manifest,
-                &plugin.package_root,
-            );
+            bridge.upsert_manifest(plugin.manifest.clone(), plugin.package_root.clone());
         } else {
             self.unregister_plugin_contributions(bridge, plugin_id);
         }
@@ -360,7 +325,6 @@ impl PluginRuntimeState {
         } else if !runs && !plugin.manifest.nodes.is_empty() {
             bridge.keep_nodes(&plugin.manifest, plugin.package_root.clone());
         }
-        self.shortcuts.resolve(&self.built_in_hotkeys);
     }
 
     fn default_key_for(manifest: &Manifest, command_id: &str) -> Option<String> {
@@ -371,29 +335,6 @@ impl PluginRuntimeState {
             .map(|kb| kb.key.clone())
     }
 
-    fn register_enabled_contributions(
-        &mut self,
-        bridge: &PluginRegistryBridge,
-        plugin_id: &str,
-        plugin_name: &str,
-        manifest: &Manifest,
-        package_root: &Path,
-    ) {
-        bridge.upsert_manifest(manifest.clone(), package_root.to_path_buf());
-        for cmd in &manifest.commands {
-            let full_id = format!("plugin.{plugin_id}.{}", cmd.id);
-            let default_key = Self::default_key_for(manifest, &cmd.id);
-            self.shortcuts
-                .register_plugin_command(RegisteredPluginCommand {
-                    id: full_id,
-                    title: cmd.title.clone(),
-                    plugin_name: plugin_name.to_owned(),
-                    default_key,
-                });
-        }
-    }
-
-    /// Takes over the panels of an installed plugin, on or off, so that each keeps its place in the layout.
     fn register_panels(&mut self, plugin: &ManagedPluginSnapshot) {
         let (plugin_id, manifest) = (plugin.id.as_str(), &plugin.manifest);
         self.forget_panels(plugin_id);
@@ -485,8 +426,6 @@ impl PluginRuntimeState {
         plugin_id: &str,
     ) {
         bridge.remove_manifest(plugin_id);
-        let prefix = format!("plugin.{plugin_id}.");
-        self.shortcuts.unregister_plugin_commands(&prefix);
         self.forget_running(plugin_id);
     }
 
@@ -506,7 +445,6 @@ impl PluginRuntimeState {
 
     /// Drops what a plugin showed while it ran.
     pub fn forget_running(&mut self, plugin_id: &str) {
-        self.status_items.retain(|(pid, _), _| pid != plugin_id);
         for panel in self.widget_panels.values_mut() {
             if panel.plugin_id == plugin_id {
                 panel.values.clear();
@@ -525,7 +463,6 @@ impl PluginRuntimeState {
         self.launches.remove(plugin_id);
         let shown = self.plugins.remove(plugin_id);
         self.being_replaced.insert(plugin_id.to_owned(), shown);
-        self.shortcuts.resolve(&self.built_in_hotkeys);
         true
     }
 
@@ -580,15 +517,6 @@ impl PluginRuntimeState {
         true
     }
 
-    pub fn update_status_item(&mut self, entry: StatusItemState) {
-        let key = (entry.plugin_id.clone(), entry.item_id.clone());
-        if entry.visible {
-            self.status_items.insert(key, entry);
-        } else {
-            self.status_items.remove(&key);
-        }
-    }
-
     pub fn snapshot_from_installed(
         plugin_id: &str,
         installed: &InstalledPlugin,
@@ -614,7 +542,6 @@ impl PluginRuntimeState {
                 manifest.name.clone()
             },
             version: installed.version.clone(),
-            author: manifest.authors.first().cloned().unwrap_or_default(),
             summary: if manifest.summary.is_empty() {
                 manifest.description.clone()
             } else {
@@ -649,10 +576,7 @@ impl PluginRuntimeState {
     }
 }
 
-/// Process-wide GPUI global hosting the plugin state, `PluginRegistryBridge` and `ScriptShortcutRegistry`.
-///
-/// L4 `hikari-app` extracts `registry_bridge()` to wire `NodePluginProvider`
-/// with zero L3↔L3 coupling.
+/// Process-wide GPUI global hosting the plugin state and `PluginRegistryBridge`.
 #[derive(Clone)]
 pub struct PluginRuntimeGlobal {
     sandbox: Option<Arc<dyn SandboxLauncher>>,
@@ -686,8 +610,6 @@ impl PluginRuntimeGlobal {
         self.sandbox.clone()
     }
 
-    /// Returns the shared L0 bridge implementing `NodePluginProvider`
-    /// for L4 `hikari-app` service injection.
     pub fn registry_bridge(&self) -> Arc<PluginRegistryBridge> {
         Arc::clone(&self.bridge)
     }
@@ -718,45 +640,6 @@ impl PluginRuntimeGlobal {
     ) -> R {
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         f(&mut guard, &self.bridge)
-    }
-
-    pub fn set_built_in_hotkeys(&self, map: HotkeyMap) {
-        self.with_state_mut(|st, _| {
-            st.built_in_hotkeys = map;
-            st.shortcuts.resolve(&st.built_in_hotkeys);
-        });
-    }
-
-    pub fn load_saved_shortcuts(&self, saved: &[SavedScriptBinding]) {
-        self.with_state_mut(|st, _| {
-            st.shortcuts.load_saved(saved);
-            st.shortcuts.resolve(&st.built_in_hotkeys);
-        });
-    }
-
-    pub fn set_plugin_shortcut(&self, command_id: &str, shortcut: &str) {
-        self.with_state_mut(|st, _| {
-            st.shortcuts
-                .set_keys(command_id, HotkeyWindow::Global, shortcut);
-            st.shortcuts.resolve(&st.built_in_hotkeys);
-        });
-    }
-
-    pub fn clear_plugin_shortcut(&self, command_id: &str) {
-        self.with_state_mut(|st, _| {
-            st.shortcuts.clear_keys(command_id);
-            st.shortcuts.resolve(&st.built_in_hotkeys);
-        });
-    }
-
-    pub fn plugin_shortcut_entries(&self) -> Vec<ScriptCommandEntry> {
-        self.with_state(|st| {
-            st.shortcuts
-                .entries()
-                .into_iter()
-                .filter(|e| e.kind == CustomShortcutKind::Plugin)
-                .collect()
-        })
     }
 
     pub(crate) fn sync_all_plugin_shortcuts_to_keymap(&self, cx: &mut App) {

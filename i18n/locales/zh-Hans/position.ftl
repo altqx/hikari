@@ -46,8 +46,6 @@ position-horizontally = 水平分布
 
 position-vertically = 垂直分布
 
-position-active-line = 当前行
-
 position-video-frame = 视频画面
 
 position-phantom = 虚拟边界

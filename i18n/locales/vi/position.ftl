@@ -46,8 +46,6 @@ position-horizontally = Theo chiều ngang
 
 position-vertically = Theo chiều dọc
 
-position-active-line = Dòng hiện tại
-
 position-video-frame = Khung hình video
 
 position-phantom = Phantom

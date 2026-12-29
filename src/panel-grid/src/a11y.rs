@@ -190,10 +190,6 @@ impl VirtualTableSource for GridTableSource<'_> {
         self.view.key_at_row(visible_row).map(A11yLineKey)
     }
 
-    fn row_of_line(&self, line: A11yLineKey) -> Option<usize> {
-        self.view.row_of_key(line.0)
-    }
-
     fn cell_text(&self, visible_row: usize, visible_col: usize) -> String {
         self.view.cell_text(visible_row, visible_col)
     }
@@ -223,14 +219,6 @@ impl VirtualTableSource for GridTableSource<'_> {
             Some(ShownRow::Made(row)) => self.view.made.cursor() == Some(row),
             None => false,
         }
-    }
-
-    fn hidden_selected_count(&self) -> usize {
-        self.view.hidden_selected_count()
-    }
-
-    fn shown_selected_count(&self) -> usize {
-        self.view.shown_selected_count()
     }
 
     fn active_cell(&self) -> Option<(usize, usize)> {

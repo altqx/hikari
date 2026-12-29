@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 
 const MAX_LSP_CONTENT_LENGTH: usize = 16 * 1024 * 1024;
@@ -456,9 +456,13 @@ struct HarperClientInner {
 }
 
 impl HarperClientInner {
+    fn lock(&self) -> MutexGuard<'_, ClientState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn stop(&self) {
         let proc = {
-            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let mut st = self.lock();
             st.generation += 1;
             st.ready = false;
             st.checks.clear();
@@ -522,34 +526,19 @@ impl HarperClient {
         &self,
         handler: impl Fn(u64, Vec<GrammarFinding>) + Send + Sync + 'static,
     ) {
-        let mut st = self
-            .handle
-            .inner
-            .state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut st = self.handle.inner.lock();
         st.on_checked = Some(Arc::new(handler));
     }
 
     pub fn set_failed_handler(&self, handler: impl Fn(String) + Send + Sync + 'static) {
-        let mut st = self
-            .handle
-            .inner
-            .state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut st = self.handle.inner.lock();
         st.on_failed = Some(Arc::new(handler));
     }
 
     /// Updates `harper-ls` workspace/configuration settings; stops any running process so the next check restarts it.
     pub fn set_settings(&self, settings: Map<String, Value>) {
         let changed = {
-            let mut st = self
-                .handle
-                .inner
-                .state
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
+            let mut st = self.handle.inner.lock();
             if st.settings == settings {
                 false
             } else {
@@ -563,64 +552,26 @@ impl HarperClient {
     }
 
     pub fn settings(&self) -> Map<String, Value> {
-        let st = self
-            .handle
-            .inner
-            .state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        st.settings.clone()
+        self.handle.inner.lock().settings.clone()
     }
 
     pub fn running(&self) -> bool {
-        let st = self
-            .handle
-            .inner
-            .state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        st.process.is_some()
+        self.handle.inner.lock().process.is_some()
     }
 
     pub fn child_pid(&self) -> Option<u32> {
-        let st = self
-            .handle
-            .inner
-            .state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let st = self.handle.inner.lock();
         st.process.as_ref().map(|p| p.child.id())
     }
 
     pub fn starts(&self) -> usize {
-        let st = self
-            .handle
-            .inner
-            .state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        st.starts
-    }
-
-    pub fn open_texts(&self) -> usize {
-        let st = self
-            .handle
-            .inner
-            .state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        st.checks.values().filter(|c| c.opened).count()
+        self.handle.inner.lock().starts
     }
 
     /// Queues `text` for grammar checking, spawning `harper-ls` if not running. Returns its ticket ID.
     pub fn check(&self, text: impl Into<String>) -> u64 {
         let fail_cb = {
-            let mut st = self
-                .handle
-                .inner
-                .state
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
+            let mut st = self.handle.inner.lock();
             let ticket = st.next_ticket;
             st.next_ticket += 1;
             st.checks.insert(
@@ -650,12 +601,7 @@ impl HarperClient {
 
     /// Cancels an in-flight ticket and closes its document on `harper-ls` if already opened.
     pub fn cancel(&self, ticket: u64) {
-        let mut st = self
-            .handle
-            .inner
-            .state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut st = self.handle.inner.lock();
         if let Some(check) = st.checks.remove(&ticket)
             && check.opened
         {
@@ -713,8 +659,7 @@ impl HarperClient {
                                 let Some(shared) = weak.upgrade() else {
                                     break;
                                 };
-                                let mut guard =
-                                    shared.state.lock().unwrap_or_else(|e| e.into_inner());
+                                let mut guard = shared.lock();
                                 if guard.process.as_ref().map(|p| p.generation) != Some(generation)
                                 {
                                     break;
@@ -734,8 +679,7 @@ impl HarperClient {
                                 let Some(shared) = weak.upgrade() else {
                                     break;
                                 };
-                                let mut guard =
-                                    shared.state.lock().unwrap_or_else(|e| e.into_inner());
+                                let mut guard = shared.lock();
                                 if guard.process.as_ref().map(|p| p.generation) != Some(generation)
                                 {
                                     None
@@ -754,8 +698,7 @@ impl HarperClient {
                                 let Some(shared) = weak.upgrade() else {
                                     break;
                                 };
-                                let mut guard =
-                                    shared.state.lock().unwrap_or_else(|e| e.into_inner());
+                                let mut guard = shared.lock();
                                 if guard.process.as_ref().map(|p| p.generation) != Some(generation)
                                 {
                                     None

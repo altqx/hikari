@@ -206,7 +206,6 @@ fn paint_circle(
     }
 }
 
-/// qt-final's label font: bold, four points above the program font.
 pub(crate) struct LabelFont {
     font: gpui::Font,
     size: Pixels,

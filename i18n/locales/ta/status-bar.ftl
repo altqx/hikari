@@ -6,8 +6,6 @@ status-bar-lines-selected = { $arg1 } வரிகள் தேர்ந்த�
 
 status-bar-hidden = ({ $arg1 } மறைக்கப்பட்டன)
 
-status-bar-time-elapsed = கடந்த நேரம்: { $arg1 }
-
 status-bar-video-zoom = வீடியோ பெரிதாக்கம்
 
 status-bar-video-duration = வீடியோ கால அளவு

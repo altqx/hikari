@@ -13,7 +13,6 @@ use crate::text::tr;
 
 const MINIMAP_ROW: &str = "nodeGraphMinimap";
 
-/// Puts the Minimap row at the top of the Graph panel's ⋯ menu.
 pub(crate) fn register_graph_menu(cx: &mut App) {
     register_panel_menu(cx, PANEL_NODE_GRAPH, |cx| {
         let (has_graph, shown) = NodeEffects::active(cx).map_or((false, false), |effects| {
@@ -48,7 +47,6 @@ fn descriptor(
     d
 }
 
-/// The Graph panel of Node effects mode.
 pub struct NodeGraphRegistration;
 
 impl PanelRegistration for NodeGraphRegistration {
@@ -72,7 +70,6 @@ impl PanelRegistration for NodeGraphRegistration {
     }
 }
 
-/// The Node panel (inspector) of Node effects mode.
 pub struct NodeInspectorRegistration;
 
 impl PanelRegistration for NodeInspectorRegistration {
@@ -96,7 +93,6 @@ impl PanelRegistration for NodeInspectorRegistration {
     }
 }
 
-/// The Source lines panel of Node effects mode.
 pub struct NodeSourcesRegistration;
 
 impl PanelRegistration for NodeSourcesRegistration {

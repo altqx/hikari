@@ -78,15 +78,11 @@ styles-the-style-is-gone = Gaya tersebut sudah tidak ada.
 
 styles-apply-the-changes-to = Terapkan perubahan ke "{ $arg1 }"?
 
-styles-the-catalogue-is-shown-now = Sedang menampilkan katalog "{ $arg1 }"; perubahan diterapkan ke "{ $arg2 }".
-
 styles-discard = Buang
 
 styles-apply-the-changes-to-the = Terapkan perubahan ke { $count } gaya terpilih?
 
 styles-no-unused-styles = Tidak ada gaya tak terpakai
-
-styles-deleted-1-unused-style = 1 gaya tak terpakai dihapus
 
 styles-deleted-unused-styles = { $count } gaya tak terpakai dihapus
 
@@ -180,17 +176,7 @@ styles-filter-styles = Filter gaya
 
 styles-catalogue = Katalog
 
-styles-hidden-by-the-project-s-145959e1 = { $arg1 }, disembunyikan oleh salinan proyek
-
-styles-hidden-by-the-project-s-3d969639 = Disembunyikan oleh salinan proyek
-
-styles-this-project = Proyek ini
-
 styles-from-plugins = Dari plugin
-
-styles-copy-to-project = Salin ke proyek
-
-styles-move-to-project = Pindahkan ke proyek
 
 styles-hidden-by-the-project-s-3e498633 = Disembunyikan oleh salinan proyek. Salin ke proyek untuk menggunakannya di sana.
 
@@ -276,13 +262,7 @@ styles-copy-to-catalogue = Salin ke katalog
 
 styles-copy-to-this-file = Salin ke berkas ini
 
-styles-yours = Pribadi
-
 styles-new-catalogue = Katalog baru
-
-styles-copy-to-yours = Salin ke pribadi
-
-styles-move-to-yours = Pindahkan ke pribadi
 
 styles-finding-fonts = Mencari fon
 
@@ -316,10 +296,6 @@ styles-scale-x = Skala X
 
 styles-scale-y = Skala Y
 
-styles-border-width = Lebar garis tepi
-
-styles-shadow-distance = Jarak bayangan
-
 styles-angle-872de9d9 = Sudut
 
 styles-spacing-103be71b = Jarak huruf
@@ -327,8 +303,6 @@ styles-spacing-103be71b = Jarak huruf
 styles-border-type = Jenis garis tepi
 
 styles-alignment-bf989589 = Perataan
-
-styles-alignment-4bd75245 = Perataan { $arg1 }
 
 styles-top-left = Kiri atas
 
@@ -364,15 +338,9 @@ styles-text = { $arg1 } ({ $arg2 })
 
 styles-copy-of = Salinan { $arg1 }
 
-styles-the-document-has-no-styles = Dokumen tidak memiliki gaya untuk disunting.
-
-styles-the-catalogue-no-longer-exists = Katalog "{ $arg1 }" sudah tidak ada.
-
 styles-could-not-save-the-catalogue = Tidak dapat menyimpan katalog "{ $arg1 }".
 
 styles-could-not-delete-the-catalogue = Tidak dapat menghapus katalog "{ $arg1 }".
-
-styles-the-project-s-copy-hides = Disembunyikan oleh salinan proyek. Salin untuk menyunting.
 
 styles-style-named-already-exists = Gaya bernama "{ $arg1 }" sudah ada.
 
@@ -385,8 +353,6 @@ styles-styles-used-styles-deleted =
     { $arg2 }
 
 styles-line = Baris { $arg1 } · { $arg2 }
-
-styles-styles-aae0192b = Gaya
 
 styles-delete-unused-styles = Hapus gaya tak terpakai
 

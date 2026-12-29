@@ -4,39 +4,24 @@ use crate::check::{
 };
 use crate::checker::{UpdateChecker, UpdateFeed};
 use crate::installer::UpdateEnvironment;
-use crate::markdown::{is_web_link, render_markdown};
 use hikari_package_info::PackageKind;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-/// Maximum size accepted when reading or writing the What's New cache file.
 pub const MAX_WHATS_NEW_CACHE_BYTES: usize = 4 * 1024 * 1024;
 
-/// State of [`WhatsNew`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum WhatsNewState {
     Ready,
     None,
+    #[default]
     Fetching,
     Failed,
     Off,
 }
 
-impl WhatsNewState {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Ready => "ready",
-            Self::None => "none",
-            Self::Fetching => "fetching",
-            Self::Failed => "failed",
-            Self::Off => "off",
-        }
-    }
-}
-
-/// One release formatted for display in the What's New card/dialog.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShownRelease {
     pub version: String,
@@ -100,7 +85,7 @@ fn parse_iso_date(published: &str) -> String {
     }
 }
 
-/// Manages release-notes history, bounded cache persistence, and safe Markdown rendering for What's New.
+/// Manages release-notes history and bounded cache persistence for What's New.
 pub struct WhatsNew {
     cache_file: Option<PathBuf>,
     installed: String,
@@ -222,28 +207,6 @@ impl WhatsNew {
         } else {
             self.refresh_shown(checker.stable_only_applied());
         }
-    }
-
-    /// Renders release-notes Markdown into safe HTML without raw HTML or images.
-    pub fn render(markdown: &str, muted: &str, link: &str, code: &str) -> String {
-        render_markdown(markdown, muted, link, code)
-    }
-
-    /// Opens `url` via the environment callback only if it is an `http(s)` web link without userinfo.
-    pub fn open_link(url: &str, env: &UpdateEnvironment) -> bool {
-        if !is_web_link(url) {
-            return false;
-        }
-        env.open_url.as_ref().map(|open| open(url)).unwrap_or(false)
-    }
-
-    /// Opens the feed's full release-notes index page.
-    pub fn open_all_release_notes(feed: &UpdateFeed, env: &UpdateEnvironment) -> bool {
-        let url = Self::all_release_notes_url(feed);
-        env.open_url
-            .as_ref()
-            .map(|open| open(&url))
-            .unwrap_or(false)
     }
 
     /// Computes the full release-notes page URL for `feed`.

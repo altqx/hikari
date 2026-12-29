@@ -22,7 +22,6 @@ const ADD_WORD: &str = "editor.menu.addWord";
 const ADD_WORD_TO_PROJECT: &str = "editor.menu.addWordToProject";
 const SPELLCHECK: &str = "editor.menu.spellcheck";
 
-/// The rows that add `word`: with a project the dictionary used last comes first.
 fn add_word_rows(word: &str, tier: Option<Tier>, i18n: &I18n) -> Vec<MenuItem> {
     let row = |command: &'static str, text: &str| -> MenuItem {
         let mut args = FluentArgs::new();
@@ -54,7 +53,6 @@ pub struct LineMenuState {
     pub has_ai_actions: bool,
 }
 
-/// The `qt-final` Line editor / Original text menu (`tests/ui/context_menus.txt`, "Line editor text").
 pub fn line_editor_text_menu(
     state: &EditorContextMenuState,
     grammar_header: Option<MenuItem>,
@@ -265,7 +263,6 @@ impl EditorPanel {
         self.show_menu(anchor, items, window, cx);
     }
 
-    /// Opens the text menu (Undo … Select all) of the time, number, actor or effect field `field`.
     pub(crate) fn show_field_menu(
         &mut self,
         field: EditorFocusField,

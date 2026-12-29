@@ -10,10 +10,6 @@ agent-markdown-md = Markdown (*.md)
 
 agent-the-thread-couldn-t-be = Nie udało się tam zapisać wątku.
 
-agent-agent-panel = Panel agenta
-
-agent-new-agent-thread = Nowy wątek agenta
-
 agent-manual = Ręczny
 
 agent-full-access = Pełny dostęp
@@ -230,8 +226,6 @@ agent-install-with-full-trust-title = Zainstalować z pełnym zaufaniem?
 
 agent-install-this-plugin = Zainstalować tę wtyczkę?
 
-agent-text-87606f5d = { $arg1 } { $arg2 } · { $arg3 }
-
 agent-full-trust-it-may-show = Pełne zaufanie: może wyświetlać własne panele webowe wewnątrz HikariSub.
 
 agent-restricted-it-runs-in-the = Ograniczone: działa w piaskownicy.
@@ -396,8 +390,6 @@ agent-more-attached-file-s =
     }
 
 agent-ask-or-type-to-attach = Zapytaj albo wpisz @, aby załączyć plik, lub /, aby użyć poleceń
-
-agent-attach-a-file = Załącz plik
 
 agent-delete-thread-039099ac = Usuń wątek…
 
@@ -597,10 +589,6 @@ agent-continue = Kontynuuj.
 agent-retry-the-turn = Ponów turę
 
 agent-show-the-log = Pokaż dziennik
-
-agent-claude-code = Claude Code
-
-agent-codex = Codex
 
 agent-it-took-longer-than-30 = Przekroczono limit czasu 30 sekund.
 
@@ -978,22 +966,6 @@ agent-diff-keep = Zachowaj
 
 agent-diff-undo = Cofnij
 
-agent-visual-review-title = Porównanie klatek
-
-agent-visual-before = Przed
-
-agent-visual-after = Po
-
-agent-visual-split = Podział
-
-agent-visual-split-percent = { $percent }%
-
-agent-visual-split-less = Wężej
-
-agent-visual-split-more = Szerzej
-
-agent-visual-frame-unavailable = Podgląd klatki niedostępny
-
 agent-clip-preview-title = Wypalony klip podglądu
 
 agent-clip-open = Otwórz podgląd
@@ -1007,8 +979,6 @@ agent-batch-edit-title = Zbiorcza edycja kodu
 agent-batch-mode-script = Skrypt
 
 agent-batch-mode-hss = Łatka HSS
-
-agent-batch-mode-apply = Edycja zbiorcza
 
 agent-batch-dry-run = Próbne uruchomienie
 
@@ -1313,8 +1283,6 @@ agent-workflows-new = Nowy przepływ pracy
 agent-workflows-slash-run = Uruchom szablon przepływu pracy
 
 agent-workflows-slash-manage = Zarządzaj szablonami przepływów pracy
-
-agent-workflows-empty-custom = Nie zapisano jeszcze własnych szablonów przepływów pracy.
 
 agent-workflows-scope-builtin = Wbudowany
 

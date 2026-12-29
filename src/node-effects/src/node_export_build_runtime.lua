@@ -25,20 +25,6 @@ function hk_num(v)
   return s == "-0" and "0" or s
 end
 
-function hk_fnum(v)
-  if v ~= v or hk_abs(v) == hk_huge then
-    return "0"
-  end
-  local r = hk_floor(v * 1000 + 0.5) / 1000
-  if r == 0 then
-    return "0"
-  end
-  local s = hk_fmt("%.3f", r)
-  s = hk_gsub(s, "(%.%d-)0+$", "%1")
-  s = hk_gsub(s, "%.$", "")
-  return s == "-0" and "0" or s
-end
-
 function hk_tag_num(v, d)
   if v ~= v or hk_abs(v) == hk_huge then
     return "0"

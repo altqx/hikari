@@ -120,8 +120,6 @@ settings-import-import-setting-s =
 
 settings-import-close = Close
 
-settings-import-to-import-of-changes-unchanged = { $arg1 } to import of { $arg2 } changes, { $arg3 } unchanged, { $arg4 } unresolved, { $arg5 } excluded, { $arg6 } retired
-
 settings-import-nothing-to-import-was-found = Nothing found to import. Choose another folder.
 
 settings-import-holds-no-legacy-settings-no = No legacy settings found in { $arg1 } (missing “Config” or “Dictionary” folder).

@@ -1,13 +1,17 @@
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
 use gpui::{
-    App, AppContext as _, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext,
-    Window, point, px, size,
+    App, AppContext as _, Bounds, Entity, Modifiers, MouseButton, TestAppContext,
+    VisualTestContext, Window, WindowBounds, WindowOptions, point, px, size,
 };
 use hikari_ass::load_ass;
 use hikari_document::{Command, DocumentId, Selection, SubtitleDocument};
 use hikari_editor::{EditorPanel, register_editor_commands};
-use hikari_panel_video::{AspectChoice, VideoPanelView, register_video_panel};
+use hikari_panel_video::{
+    AspectChoice, VideoPanelView, install_video_fullscreen_opener, register_video_panel,
+    video_fullscreen_root,
+};
 use hikari_seams::{Point2D, ServiceRegistry};
 use hikari_settings::{Defaults, WindowId};
 use hikari_shell::{
@@ -290,6 +294,20 @@ fn letters_typed_in_a_full_screen_field_stay_out_of_the_video_shortcuts(cx: &mut
         gpui_component::init(cx);
         install_app(cx);
         register_video_panel(cx);
+        install_video_fullscreen_opener(
+            Rc::new(|_, panel, _, cx| {
+                let screen = Bounds::new(point(px(0.0), px(0.0)), size(px(1920.0), px(1080.0)));
+                let options = WindowOptions {
+                    window_bounds: Some(WindowBounds::Fullscreen(screen)),
+                    ..Default::default()
+                };
+                cx.open_window(options, |window, cx| {
+                    video_fullscreen_root(panel, window, cx)
+                })
+                .detach();
+            }),
+            cx,
+        );
         let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
         cx.set_global(SettingsHandle(settings));
         open_sign(sign(1920, 1080), cx);

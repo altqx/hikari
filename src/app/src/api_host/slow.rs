@@ -44,7 +44,6 @@ use serde_json::Value;
 use super::media::MuxFontWork;
 use crate::line_generators::LineGenerators;
 
-/// The renderer the video's subtitles are drawn with, and its fonts besides the installed ones.
 #[derive(Clone)]
 pub(super) struct TitleLook {
     pub(super) renderers: Arc<dyn SubtitleRendererFactory>,
@@ -62,7 +61,6 @@ impl PartialEq for TitleLook {
     }
 }
 
-/// A script drawn over frames, with each frame's start time in milliseconds.
 #[derive(Clone, PartialEq)]
 pub(super) struct Titles {
     pub(super) script: Arc<[u8]>,
@@ -70,7 +68,6 @@ pub(super) struct Titles {
     pub(super) look: TitleLook,
 }
 
-/// A video file, read with the colours playback reads it with.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct VideoFile {
     pub(super) path: PathBuf,
@@ -136,7 +133,6 @@ impl IncludeResolver for PreloadedIncludes {
     }
 }
 
-/// Work an operation waits for: slow work off the UI thread, or a script that runs.
 #[derive(Clone)]
 pub(super) enum Wanted {
     Video(VideoWork),
@@ -265,7 +261,6 @@ impl Wanted {
 #[derive(Clone)]
 pub(super) enum Done {
     Picture(Option<VideoFrameData>),
-    /// The pictures, or the first frame that could not be decoded.
     Small(Result<SmallFrames, u64>),
     Overlay(Option<OverlayFrame>),
     Onsets(Option<Vec<i32>>),
@@ -284,8 +279,6 @@ pub(super) enum Done {
     KaraokeTemplatePreview(TemplatePreviewOutcome),
 }
 
-/// Slow work for one API call: the call asks, stops at the first answer that isn't here yet, and
-/// runs again once it is.
 #[derive(Default)]
 pub(super) struct SlowWork {
     done: Vec<(Wanted, Done)>,
@@ -311,7 +304,6 @@ impl SlowWork {
         done.any(|(_, done)| matches!(done, Done::Macro(Ok(_))))
     }
 
-    /// The frame the video showed when the call began, however far playback is by now.
     pub(super) fn frame_shown(&mut self, now: impl FnOnce() -> u64) -> u64 {
         *self.frame_shown.get_or_insert_with(now)
     }
@@ -333,7 +325,6 @@ enum VideoJob {
     KeepOnly(Option<PathBuf>),
 }
 
-/// Does API calls' slow work: one thread decodes and draws, apart from playback's decoder.
 pub(super) struct Studio {
     decoders: Arc<dyn VideoDecoderFactory>,
     video: mpsc::Sender<VideoJob>,
@@ -761,7 +752,6 @@ impl Studio {
         jobs.extend(started);
     }
 
-    /// Ends the aligners that still run and waits until their work folders are gone.
     pub(super) fn end_aligners(&self) {
         self.quitting.store(true, Ordering::SeqCst);
         let aligners =
@@ -917,7 +907,6 @@ impl Desk {
         })
     }
 
-    /// The decoder for `video`; it is opened again to go back to the file's own colours.
     fn decoder(&mut self, video: &VideoFile) -> Option<&mut dyn VideoDecoder> {
         let usable = |open: &VideoFile| {
             open.path == video.path && (video.matrix.is_some() || open.matrix.is_none())

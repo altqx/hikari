@@ -14,10 +14,8 @@ use crate::workspace::{layout_least, middle_bounds, scaled_to};
 
 const LINE_WIDTH: Pixels = px(1.0);
 
-/// How far from a border the pointer still takes hold of it.
 const REACH: Pixels = px(5.0);
 
-/// The line between two neighbours of a split.
 #[derive(Clone)]
 struct Border {
     split: NodeId,
@@ -44,8 +42,6 @@ impl Border {
         )
     }
 
-    /// The split's sizes with the border moved `by`. The nearest neighbours give their room first,
-    /// each down to its least size.
     fn moved(&self, by: f32) -> Vec<f32> {
         let mut sizes = self.sizes.clone();
         let (grows, gives): (usize, Vec<usize>) = if by > 0.0 {
@@ -111,7 +107,6 @@ fn borders(
     }
 }
 
-/// Where borders of both directions meet, with every border that reaches there.
 fn crossings(borders: &[Border]) -> Vec<(Point<Pixels>, Vec<Border>)> {
     let along = |axis| borders.iter().filter(move |border| border.axis == axis);
     along(Axis::Horizontal)
@@ -233,8 +228,6 @@ fn set_sizes(
     });
 }
 
-/// Lies over `area`: dragging where borders cross moves them all, and a double-click on a border
-/// makes its two neighbours equally large.
 pub(crate) fn border_layer(
     area: &Entity<DockArea>,
     least: &HashMap<PanelId, Size<Pixels>>,
@@ -304,7 +297,6 @@ pub(crate) fn border_layer(
     )
 }
 
-/// Lies over a center overlay for the split borders touching panels shown beside it.
 pub(crate) fn exposed_border_layer(
     area: &Entity<DockArea>,
     least: &HashMap<PanelId, Size<Pixels>>,

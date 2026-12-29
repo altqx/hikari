@@ -19,7 +19,7 @@ use crate::commands::{CommandRegistry, CommandVia, note_command_use};
 use crate::controls::{HkTooltip as _, icon_element};
 use crate::dynamic_menu::fill_open_submenus;
 use crate::i18n_layout::LocaleDirectionExt as _;
-use crate::keymap::{HotkeyWindow, Keymap, KeymapHandle, open_shortcut_gesture};
+use crate::keymap::{HotkeyWindow, Keymap};
 use crate::menu_help::clear_menu_help;
 use crate::menu_hosts::register_menu_bar;
 use crate::menu_popup::{
@@ -32,14 +32,12 @@ use crate::occlusion::{
 };
 use crate::theme_bridge::{active_theme, colour_to_rgba};
 
-/// Foreground colours used to paint a single menu row's label and optional shortcut.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MenuRowColours {
     pub label: Rgba,
     pub shortcut: Rgba,
 }
 
-/// Snapshot of one rendered menu row's label, enabled state, and foreground colours.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RenderedMenuRow {
     pub label: SharedString,
@@ -216,7 +214,6 @@ impl MenuItem {
         }
     }
 
-    /// Sets a submenu row's right-hand detail text (qt-final `detailText`); other rows are returned unchanged.
     pub fn submenu_detail(mut self, text: impl Into<SharedString>) -> Self {
         if let Self::Submenu { detail, .. } = &mut self {
             *detail = Some(text.into());
@@ -224,7 +221,6 @@ impl MenuItem {
         self
     }
 
-    /// Sets a submenu row's icon role; other rows are returned unchanged.
     pub fn submenu_icon(mut self, role: impl Into<SharedString>) -> Self {
         if let Self::Submenu { icon, .. } = &mut self {
             *icon = Some(role.into());
@@ -232,7 +228,6 @@ impl MenuItem {
         self
     }
 
-    /// Sets whether a submenu row can open; other rows are returned unchanged.
     pub fn submenu_enabled(mut self, on: bool) -> Self {
         if let Self::Submenu { enabled, .. } = &mut self {
             *enabled = Some(on);
@@ -240,7 +235,6 @@ impl MenuItem {
         self
     }
 
-    /// Sets what a submenu row needs before it can open; other rows are returned unchanged.
     pub fn submenu_needs(mut self, on: &'static [Need]) -> Self {
         if let Self::Submenu { needs, .. } = &mut self {
             *needs = on;
@@ -248,7 +242,6 @@ impl MenuItem {
         self
     }
 
-    /// Shows a submenu row as a checkable row in state `on`; other rows are returned unchanged.
     pub fn submenu_checked(mut self, on: bool) -> Self {
         if let Self::Submenu { checked, .. } = &mut self {
             *checked = Some(on);
@@ -258,7 +251,7 @@ impl MenuItem {
 }
 
 /// A context-menu row with a literal label. `enabled` / `checked` override the command registry.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LiteralMenuItem {
     pub command_id: Cow<'static, str>,
     pub label: SharedString,
@@ -287,23 +280,7 @@ impl LiteralMenuItem {
         Self {
             command_id: command_id.into(),
             label: label.into(),
-            args: serde_json::Value::Null,
-            shortcut: None,
-            detail: None,
-            icon: None,
-            enabled: None,
-            checked: None,
-            radio: false,
-            strong: false,
-            danger: false,
-            help: None,
-            tooltip: None,
-            description: None,
-            gesture: None,
-            closes_menu: false,
-            toggles: false,
-            hides_icon_and_shortcut: false,
-            is_file_name: false,
+            ..Self::default()
         }
     }
 
@@ -439,15 +416,6 @@ impl MenuBarModel {
         Self { menus }
     }
 
-    pub fn find_menu(&self, id: &str) -> Option<&TopMenu> {
-        self.menus.iter().find(|m| m.id == id)
-    }
-
-    pub fn find_menu_mut(&mut self, id: &str) -> Option<&mut TopMenu> {
-        self.menus.iter_mut().find(|m| m.id == id)
-    }
-
-    /// Collects all Fluent IDs referenced by this menu tree (useful for verifying localization coverage).
     pub fn collect_fluent_ids<'a>(&'a self, out: &mut Vec<&'a str>) {
         for top in &self.menus {
             out.push(top.label_ftl.as_ref());
@@ -487,9 +455,6 @@ fn collect_item_ids<'a>(items: &'a [MenuItem], out: &mut Vec<&'a str>) {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MenuBarEvent {
-    CommandTriggered(String),
-    MenuOpened(usize),
-    MenuClosed,
     /// Down, Up, Enter or Space on trailing keyboard stop `k` (see [`MenuBarHost::set_trailing_stops`]);
     /// the bar has already left keyboard mode.
     TrailingStopActivated(usize),
@@ -619,7 +584,6 @@ enum OpenMenu {
     More(Vec<MenuItem>),
 }
 
-/// In-window GPUI menu bar host wired to [`I18nEntity`], [`CommandRegistry`], [`Keymap`], and [`hikari_theme::HikariTheme`].
 pub struct MenuBarHost {
     model: MenuBarModel,
     contributed: Vec<usize>,
@@ -697,11 +661,6 @@ impl MenuBarHost {
         &mut self.model
     }
 
-    pub fn set_keymap(&mut self, keymap: Keymap, cx: &mut Context<Self>) {
-        self.keymap = keymap;
-        cx.notify();
-    }
-
     pub fn open_menu_index(&self) -> Option<usize> {
         match self.open {
             Some(OpenMenu::Title { index, .. }) => Some(index),
@@ -761,7 +720,6 @@ impl MenuBarHost {
             rows,
             cx,
         );
-        cx.emit(MenuBarEvent::MenuOpened(index));
     }
 
     fn open_more(&mut self, cx: &mut Context<Self>) {
@@ -829,12 +787,10 @@ impl MenuBarHost {
             self.nav = MenuNav::default();
             release_global_occlusion(&mut self.occlusion_id, cx);
             clear_menu_help(cx);
-            cx.emit(MenuBarEvent::MenuClosed);
             cx.notify();
         }
     }
 
-    /// Closes any open menu and leaves keyboard mode.
     pub fn dismiss(&mut self, cx: &mut Context<Self>) {
         self.keyboard_stop = None;
         self.show_mnemonics = false;
@@ -887,12 +843,10 @@ impl MenuBarHost {
     }
 
     pub fn activate_mnemonic(&mut self, ch: char, cx: &mut Context<Self>) -> bool {
-        let idx = self
-            .i18n
-            .read(cx)
-            .runtime()
-            .pipe(|i18n| self.model.find_by_mnemonic(ch, i18n));
-        let Some(index) = idx else {
+        let Some(index) = self
+            .model
+            .find_by_mnemonic(ch, self.i18n.read(cx).runtime())
+        else {
             return false;
         };
         if index < self.unfolded {
@@ -1043,36 +997,6 @@ impl MenuBarHost {
         true
     }
 
-    pub fn display_shortcut_for_command(&self, command_id: &str, cx: &App) -> Option<String> {
-        cx.try_global::<KeymapHandle>()
-            .map_or(&self.keymap, |handle| handle.0.read(cx).keymap())
-            .display_shortcut_for(command_id, None)
-    }
-
-    pub fn click_command_item(
-        &mut self,
-        command_id: String,
-        shift_held: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if shift_held {
-            self.dismiss(cx);
-            let _ = open_shortcut_gesture(&command_id, window, cx);
-            return;
-        }
-        self.trigger_command(command_id, window, cx);
-    }
-
-    pub fn trigger_command(
-        &mut self,
-        command_id: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.trigger_with_args(command_id, serde_json::Value::Null, window, cx);
-    }
-
     fn trigger_with_args(
         &mut self,
         command_id: String,
@@ -1081,7 +1005,6 @@ impl MenuBarHost {
         cx: &mut Context<Self>,
     ) {
         self.dismiss(cx);
-        cx.emit(MenuBarEvent::CommandTriggered(command_id.clone()));
         note_command_use(&command_id, CommandVia::Pointer, cx);
         let _ = CommandRegistry::dispatch_global(&command_id, &args, Some(window), cx);
     }
@@ -1108,7 +1031,6 @@ impl MenuBarHost {
                 capture_shortcut(&item, modifiers, window, cx);
             }
             RowAction::Run { keep_open: true } => {
-                cx.emit(MenuBarEvent::CommandTriggered(command_id.clone()));
                 note_command_use(&command_id, CommandVia::Pointer, cx);
                 let _ = CommandRegistry::dispatch_global(
                     &command_id,
@@ -1366,14 +1288,6 @@ impl MenuPopupHost for MenuBarHost {
         }
     }
 }
-
-trait Pipe: Sized {
-    fn pipe<R>(self, f: impl FnOnce(Self) -> R) -> R {
-        f(self)
-    }
-}
-
-impl<T> Pipe for T {}
 
 fn watch_mouse(bar: &Entity<MenuBarHost>) -> impl IntoElement + use<> {
     let bar = bar.downgrade();

@@ -20,12 +20,7 @@ use crate::view::VideoPanelView;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StagePaintStats {
     pub video_paints: usize,
-    pub subtitle_paints: usize,
-    pub subtitle_skipped: usize,
     pub overlay_paints: usize,
-    pub last_video_generation: Option<u64>,
-    pub last_subtitle_generation: Option<u64>,
-    pub last_subtitle_dirty_rect: Option<[u32; 4]>,
     pub last_cursor: Option<CursorStyle>,
     pub cursor_hidden: bool,
 }
@@ -572,30 +567,20 @@ impl Element for VideoStageElement {
             });
 
             if let Some(video_frame) = self.input.video_frame.clone() {
-                let generation = video_frame.generation;
                 window.with_content_mask(mask, |window| {
                     window.paint_video_frame(image_bounds, VIDEO_SURFACE_ID, video_frame);
                 });
-                let mut shared = self.input.shared.borrow_mut();
-                shared.stats.video_paints += 1;
-                shared.stats.last_video_generation = Some(generation);
+                self.input.shared.borrow_mut().stats.video_paints += 1;
             }
 
             if let Some(subtitle_frame) = self.input.subtitle_frame.clone() {
                 let generation = subtitle_frame.generation;
-                let dirty = subtitle_frame.dirty_rect;
                 window.with_content_mask(mask, |window| {
                     window.paint_video_frame(image_bounds, SUBTITLE_SURFACE_ID, subtitle_frame);
                 });
                 if let Some(source) = &self.input.source {
                     source.on_subtitle_overlay_painted(generation);
                 }
-                let mut shared = self.input.shared.borrow_mut();
-                shared.stats.subtitle_paints += 1;
-                shared.stats.last_subtitle_generation = Some(generation);
-                shared.stats.last_subtitle_dirty_rect = dirty;
-            } else {
-                self.input.shared.borrow_mut().stats.subtitle_skipped += 1;
             }
         }
 
@@ -852,30 +837,11 @@ mod tests {
             install_shell_globals,
         };
 
-        struct CountingOverlay {
-            id: &'static str,
-            paints: Arc<AtomicUsize>,
-        }
-
-        impl VideoOverlay for CountingOverlay {
-            fn id(&self) -> &str {
-                self.id
-            }
-
-            fn paint(&mut self, _viewport: &VideoViewport, _window: &mut Window, _cx: &mut App) {
-                self.paints.fetch_add(1, Ordering::SeqCst);
-            }
-        }
-
         struct CountingTool {
             paints: Arc<AtomicUsize>,
         }
 
         impl VideoOverlay for CountingTool {
-            fn id(&self) -> &str {
-                "counting-tool"
-            }
-
             fn paint(&mut self, _viewport: &VideoViewport, _window: &mut Window, _cx: &mut App) {
                 self.paints.fetch_add(1, Ordering::SeqCst);
             }
@@ -953,7 +919,6 @@ mod tests {
         });
 
         let tool_paints = Arc::new(AtomicUsize::new(0));
-        let extra_overlay_paints = Arc::new(AtomicUsize::new(0));
         let sibling_renders = Rc::new(Cell::new(0usize));
         let mut video_slot = None;
 
@@ -994,7 +959,7 @@ mod tests {
         );
 
         vcx.update(|_, cx| {
-            VideoOverlayRegistry::begin_point_pick_global(None, Box::new(|_, _| {}), cx);
+            VideoOverlayRegistry::begin_point_pick_global(Box::new(|_, _| {}), cx);
         });
         vcx.update(|window, cx| window.draw(cx).clear(cx));
         assert_eq!(
@@ -1024,40 +989,6 @@ mod tests {
             Some(CursorStyle::PointingHand)
         );
         assert!(tool_paints.load(Ordering::SeqCst) >= 1);
-        assert_eq!(sibling_renders.get(), initial_sibling);
-
-        let paints_for_overlay = Arc::clone(&extra_overlay_paints);
-        vcx.update(|_, cx| {
-            cx.update_global::<VideoOverlayRegistry, _>(|reg, cx| {
-                reg.register_overlay(
-                    Box::new(CountingOverlay {
-                        id: "extra-overlay",
-                        paints: paints_for_overlay,
-                    }),
-                    cx,
-                );
-            });
-        });
-        vcx.update(|window, cx| window.draw(cx).clear(cx));
-        let painted_with_extra = extra_overlay_paints.load(Ordering::SeqCst);
-        assert!(painted_with_extra >= 1);
-        assert_eq!(sibling_renders.get(), initial_sibling);
-
-        let before_unregister = video.read_with(vcx, |v, _| v.paint_stats().overlay_paints);
-        vcx.update(|_, cx| {
-            cx.update_global::<VideoOverlayRegistry, _>(|reg, cx| {
-                assert!(reg.unregister_overlay("extra-overlay", cx));
-            });
-        });
-        vcx.update(|window, cx| window.draw(cx).clear(cx));
-        assert!(
-            video.read_with(vcx, |v, _| v.paint_stats().overlay_paints) > before_unregister,
-            "unregister_overlay must invalidate cached VideoPanelView"
-        );
-        assert_eq!(
-            extra_overlay_paints.load(Ordering::SeqCst),
-            painted_with_extra
-        );
         assert_eq!(sibling_renders.get(), initial_sibling);
     }
 }

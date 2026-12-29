@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { bunNotices, kMitText, section } from "../src/notices";
 
 export const kRoot = join(import.meta.dir, "..");
-/** The provider SDKs the bundle loads from hikari-ai-<name>.js beside it, on their first use. */
 export const kSdkEntries = ["anthropic", "gemini", "openai"] as const;
 export const kNoticesFile = join(kRoot, "NOTICES.txt");
 const kNeverShipped = "@anthropic-ai/claude-agent-sdk";
@@ -29,7 +28,6 @@ function packageOf(input: string): string | undefined {
     return name.startsWith("@") ? `${name}/${parts[at + 2]}` : name;
 }
 
-/** The npm packages the bundle holds, by name. */
 export function bundledPackages(meta: Metafile): string[] {
     const names = new Set<string>();
     for (const input of Object.keys(meta.inputs)) {
@@ -40,7 +38,6 @@ export function bundledPackages(meta: Metafile): string[] {
     return [...names].sort();
 }
 
-/** The inputs that come from a package HikariSub never ships. */
 export function forbiddenInputs(meta: Metafile): string[] {
     return Object.keys(meta.inputs).filter((input) => packageOf(input) === kNeverShipped);
 }
@@ -51,7 +48,6 @@ interface Manifest {
     author?: string | { name?: string };
 }
 
-/** The package's licence file, or for an MIT package that ships none, the MIT text credited to its author. */
 function licenceText(dir: string, manifest: Manifest): string {
     const file = readdirSync(dir).find((name) => /^(licen[cs]e|copying|notice)(\.|$)/i.test(name));
     if (file)
@@ -79,11 +75,9 @@ export function notices(packages: string[]): string {
     return text.replace(/\r\n?/g, "\n");
 }
 
-/** The files the runtime is built from, besides Bun itself. */
 export const kRuntimeInputs = ["src/runtime.ts", "src/notices.ts", "licenses/bun.md", "licenses/mit.txt",
     "licenses/lgpl-2.0.txt", "licenses/lgpl-2.1.txt"];
 
-/** The runtime's id: Bun's version and a digest of its other inputs, so a new runtime has a new id. */
 export function runtimeId(bunVersion: string): string {
     const digest = createHash("sha256");
     for (const input of kRuntimeInputs)

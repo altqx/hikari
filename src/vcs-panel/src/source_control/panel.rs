@@ -372,7 +372,6 @@ impl Focusable for SourceControlPanelView {
     }
 }
 
-/// The dock tracks the panel's own focus around the panel, so the list inside has another one.
 pub(crate) struct ListFocus {
     pub panel: FocusHandle,
     pub list: FocusHandle,
@@ -386,7 +385,6 @@ impl ListFocus {
         }
     }
 
-    /// Hands the panel's focus on to its list, and back when the list isn't shown any more.
     pub fn follow(&self, is_listed: bool, window: &mut Window, cx: &mut App) {
         let (from, to) = match is_listed {
             true => (&self.panel, &self.list),
@@ -995,50 +993,39 @@ impl SourceControlPanelView {
             .read(cx)
             .current(self.shell)
             .is_some_and(can_change);
+        let button = |id: &'static str,
+                      icon: &'static str,
+                      label,
+                      run: fn(&Actions<'_>, &Window, &mut App)| {
+            ToolButton::new((id, index), icon, tr(cx, label))
+                .no_focus()
+                .on_click(on_button(cx, move |this, window, cx| {
+                    run(&this.actions(), window, cx);
+                }))
+        };
         let actions =
             row_buttons(index, self.is_selected(index), cx).when(
                 can_change,
                 |actions| match section {
-                    Section::Staged => actions.child(
-                        ToolButton::new(
-                            ("unstage-all", index),
-                            "unstage",
-                            tr(cx, "source-control-unstage-all"),
-                        )
-                        .no_focus()
-                        .on_click(on_button(cx, |this, window, cx| {
-                            this.actions().unstage_all(window, cx);
-                        })),
-                    ),
+                    Section::Staged => actions.child(button(
+                        "unstage-all",
+                        "unstage",
+                        "source-control-unstage-all",
+                        |it, window, cx| it.unstage_all(window, cx),
+                    )),
                     Section::Changes => actions
-                        .child(
-                            ToolButton::new(
-                                ("discard-all", index),
-                                "discard",
-                                tr(cx, "source-control-discard-all"),
-                            )
-                            .no_focus()
-                            .on_click(on_button(
-                                cx,
-                                |this, window, cx| {
-                                    this.actions().discard_all(window, cx);
-                                },
-                            )),
-                        )
-                        .child(
-                            ToolButton::new(
-                                ("stage-all", index),
-                                "stage",
-                                tr(cx, "source-control-stage-all"),
-                            )
-                            .no_focus()
-                            .on_click(on_button(
-                                cx,
-                                |this, window, cx| {
-                                    this.actions().stage_all(window, cx);
-                                },
-                            )),
-                        ),
+                        .child(button(
+                            "discard-all",
+                            "discard",
+                            "source-control-discard-all",
+                            |it, window, cx| it.discard_all(window, cx),
+                        ))
+                        .child(button(
+                            "stage-all",
+                            "stage",
+                            "source-control-stage-all",
+                            |it, window, cx| it.stage_all(window, cx),
+                        )),
                     _ => actions,
                 },
             );

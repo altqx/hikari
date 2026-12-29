@@ -4,7 +4,6 @@ use std::time::{Duration, Instant};
 pub const MAX_WARNINGS_PER_MINUTE: usize = 20;
 pub const WARNING_WINDOW: Duration = Duration::from_secs(60);
 
-/// Sliding-window rate limiter capping a panel's logged warnings at `MAX_WARNINGS_PER_MINUTE`.
 #[derive(Debug, Clone, Default)]
 pub struct PanelWarningLimiter {
     recent: VecDeque<Instant>,

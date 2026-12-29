@@ -45,7 +45,6 @@ struct DocSnapshot {
     project: ProjectSnapshot,
 }
 
-/// What the Project of a Document's window says about translating.
 #[derive(Clone, Default)]
 struct ProjectSnapshot {
     folder: String,
@@ -66,7 +65,6 @@ fn locked(snapshot: &Mutex<Snapshot>) -> MutexGuard<'_, Snapshot> {
     snapshot.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// A Line's new fields, and the Line they were made for.
 struct QueuedEdit {
     made_for: SharedLine,
     edit: InlineLineEdit,
@@ -90,8 +88,6 @@ enum HostRequest {
     },
 }
 
-/// The inline controller's view of the workspace: a snapshot of the documents it works on, and
-/// writes queued back to the main thread, because the controller calls in from request threads.
 struct AppInlineHost {
     snapshot: SharedSnapshot,
     requests: UnboundedSender<HostRequest>,
@@ -287,7 +283,6 @@ fn document_snapshot(ws: &WorkspaceEntity, id: DocumentId, cx: &App) -> Option<D
     })
 }
 
-/// Takes the editing target as it is now, and drops the documents the last run doesn't need.
 fn catch_up(snapshot: &Mutex<Snapshot>, controller: &InlineAiController, cx: &App) {
     let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return;
@@ -308,7 +303,6 @@ fn catch_up(snapshot: &Mutex<Snapshot>, controller: &InlineAiController, cx: &Ap
     snapshot.target = target.map(|id| id.0);
 }
 
-/// Takes the Lines of a document the snapshot already holds, after they changed.
 fn follow_edits(snapshot: &Mutex<Snapshot>, document: DocumentId, cx: &App) {
     let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return;
@@ -321,8 +315,6 @@ fn follow_edits(snapshot: &Mutex<Snapshot>, document: DocumentId, cx: &App) {
     }
 }
 
-/// Which Lines of a queued write weren't written: `edited` ones no longer were as they were when
-/// the AI's answer was accepted, and `failed` ones the document refused.
 #[derive(Default)]
 struct NotWritten {
     edited: Vec<LineId>,
@@ -448,7 +440,6 @@ fn apply_request(
     }
 }
 
-/// The inline AI controller the settings bridge and the Repeat probe need.
 pub struct AiReviewWiring {
     controller: InlineAiController,
 }
@@ -464,8 +455,6 @@ impl AiReviewWiring {
     }
 }
 
-/// Creates the Review panel, the inline AI controller and its window layer, and applies the writes
-/// the controller queues.
 pub fn install_ai_review(
     features: AiFeatures,
     settings: Arc<Mutex<AiSettingsStore>>,
@@ -538,8 +527,6 @@ pub(crate) fn tab_reviews(hub: &Entity<AiReviewHub>, cx: &App) -> HashMap<Docume
         .collect()
 }
 
-/// While the window of `dock` shows its Original text panel, AI translations show there and not
-/// over its Grid.
 pub(crate) fn follow_original_panel(dock: &Entity<DockWorkspace>, cx: &mut App) {
     let area = dock.read(cx).dock_area().clone();
     let floating = dock.read(cx).floating_host().clone();

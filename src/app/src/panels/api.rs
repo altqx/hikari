@@ -16,7 +16,6 @@ use super::{
     in_shell_window, is_locked, is_plugin_panel, panels,
 };
 
-/// The panels the API names, in its order.
 const API_PANELS: [&str; 26] = [
     "Video",
     "Audio",
@@ -73,7 +72,6 @@ pub(super) fn install(cx: &mut App) {
     cx.set_global(PanelEventsHandle(events));
 }
 
-/// Reports the panels of `workspace` that open, close, float or dock.
 pub(super) fn follow(workspace: &Entity<DockWorkspace>, cx: &mut App) {
     let last = Rc::new(RefCell::new(panels_of(workspace, cx)));
     let changed = {
@@ -247,11 +245,11 @@ fn focused_panel(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hikari_shell::{GuideSurface, guide_links};
+    use hikari_shell::{GUIDE_LINKS, GuideSurface};
 
     #[test]
     fn api_panels_cover_every_documented_guide_panel() {
-        let missing: Vec<&str> = guide_links()
+        let missing: Vec<&str> = GUIDE_LINKS
             .iter()
             .filter(|link| link.kind == GuideSurface::Panel && !link.id.contains('.'))
             .map(|link| link.id)

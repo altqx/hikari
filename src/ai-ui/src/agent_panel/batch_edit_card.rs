@@ -19,14 +19,13 @@ use crate::direction::flow_row;
 use crate::review::AiReviewHub;
 use crate::{tr_cx, tr_fmt_cx};
 
-const TAG_BATCH_SCRIPT: u32 = 20;
+pub(super) const TAG_BATCH_SCRIPT: u32 = 20;
 const TAG_BATCH_DIFF: u32 = 21;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BatchEditMode {
     DocumentScript,
     HssPatch,
-    BatchApply,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -194,23 +193,13 @@ fn normalize_sample_rows(values: &[Value]) -> Vec<Value> {
 }
 
 pub fn parse_batch_edit_item(item: &Value) -> Option<BatchEditSpec> {
-    let kind = str_of(item, "kind");
-    let tool = str_of(item, "tool");
-    let mode = if kind == "batch_edit" {
-        match str_of(item, "mode") {
-            "hss.patch" | "hss_patch" => BatchEditMode::HssPatch,
-            "document_script" | "document.script" => BatchEditMode::DocumentScript,
-            _ => BatchEditMode::BatchApply,
-        }
-    } else if kind == "tool" {
-        match tool {
-            "document_script" | "document.script" => BatchEditMode::DocumentScript,
-            "hss.patch" | "hss_patch" => BatchEditMode::HssPatch,
-            "batch_edit" => BatchEditMode::BatchApply,
-            _ => return None,
-        }
-    } else {
+    if str_of(item, "kind") != "tool" {
         return None;
+    }
+    let mode = match str_of(item, "tool") {
+        "document_script" | "document.script" => BatchEditMode::DocumentScript,
+        "hss.patch" | "hss_patch" => BatchEditMode::HssPatch,
+        _ => return None,
     };
 
     let status = str_of(item, "status");
@@ -377,14 +366,6 @@ fn format_exec_time(ms: i64, cx: &App) -> SharedString {
 }
 
 impl TimelineView {
-    pub fn is_batch_edit_undone(&self, index: usize) -> bool {
-        self.batch_undone.contains(&index)
-    }
-
-    pub fn is_batch_script_expanded(&self, index: usize) -> bool {
-        self.expanded.contains(&(index, TAG_BATCH_SCRIPT))
-    }
-
     pub fn toggle_batch_script_expanded(&mut self, index: usize, cx: &mut Context<Self>) {
         self.timeline_unfolds = true;
         if !self.expanded.remove(&(index, TAG_BATCH_SCRIPT)) {
@@ -465,7 +446,6 @@ impl TimelineView {
         let mode_label = match spec.mode {
             BatchEditMode::DocumentScript => tr_cx(cx, "agent-batch-mode-script"),
             BatchEditMode::HssPatch => tr_cx(cx, "agent-batch-mode-hss"),
-            BatchEditMode::BatchApply => tr_cx(cx, "agent-batch-mode-apply"),
         };
 
         let title = if spec.title.is_empty() {

@@ -163,7 +163,6 @@ fn choose_translation_file(cx: &mut App) -> Result<(), CommandError> {
             ["hss", "ass", "srt", "sub", "txt"],
         )],
         multiple: false,
-        initial_dir: None,
     };
     backend.open_files(
         request,

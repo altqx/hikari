@@ -10,14 +10,6 @@ tabs-close-e51898a3 = Fechar { $arg1 }
 
 tabs-open-new-tab = Abrir nova aba
 
-tabs-subtitles = Legendas
-
-tabs-video = Vídeo
-
-tabs-audio = Áudio
-
-tabs-keyframes = Quadros-chave
-
 tabs-new-tab = Nova aba
 
 tabs-save = Salvar

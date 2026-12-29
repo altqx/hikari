@@ -1,5 +1,3 @@
-//! "Change only this line": one generated Line of an open `.hss` is made different, and its block stays.
-
 use std::rc::Rc;
 
 use gpui::{
@@ -142,7 +140,6 @@ fn undo_changes_of_active(open: &Open, cx: &mut App) {
     });
 }
 
-/// A change that was asked for while the Lines of the last edit were still being made.
 #[derive(Default)]
 struct Waiting {
     asked: Option<Asked>,
@@ -151,8 +148,6 @@ struct Waiting {
 
 impl Global for Waiting {}
 
-/// What the bar for a generated Line offers besides its source and Bake, with the text of the button: after a Delete the
-/// Line can only be left out.
 pub(super) fn offered_after(asked: &Value) -> (&'static str, &'static str) {
     let is = |name: &str, wanted: &str| asked.get(name).and_then(Value::as_str) == Some(wanted);
     match is("then", REMOVE_LINES) || is("key", "delete") {
@@ -163,7 +158,6 @@ pub(super) fn offered_after(asked: &Value) -> (&'static str, &'static str) {
 
 type Act = fn(&Open, Place, EditableLine, &mut App);
 
-/// What was asked for a generated Line, with the Lines as the user saw them then.
 struct Asked {
     place: Place,
     seen: GeneratedView,
@@ -228,7 +222,6 @@ fn act_after_waiting(id: DocumentId, cx: &mut App) {
     }
 }
 
-/// Whether Lines of `source` that can be changed are being made, or are now asked for.
 fn are_to_come(id: DocumentId, source: &HssId, cx: &mut App) -> bool {
     match current_generated_lines(id, cx) {
         Some(_) => make_to_change(id, source.clone(), cx),
@@ -236,7 +229,6 @@ fn are_to_come(id: DocumentId, source: &HssId, cx: &mut App) -> bool {
     }
 }
 
-/// The generated Lines as they are for the Document now, or none.
 fn view_now(open: &Open, cx: &App) -> GeneratedView {
     current_generated_lines(open.id, cx).unwrap_or_default()
 }
@@ -247,7 +239,6 @@ fn line_at(open: &Open, place: Place, cx: &App) -> Result<EditableLine, Generate
     editable_line(document, &view, place.source, place.index)
 }
 
-/// Does `act` with the Line at `place`. What was typed before is an edit of its own, as when the user leaves the Line.
 fn act_on(open: &Open, place: Place, act: Act, cx: &mut App) {
     let seen = generated_lines(open.id, cx).unwrap_or_default();
     open.session.update(cx, |session, cx| {
@@ -316,7 +307,6 @@ fn show_window(open: &Open, place: Place, line: EditableLine, cx: &mut App) {
     });
 }
 
-/// What the fields say, or `None` while one of them can't be used.
 struct Typed {
     text: String,
     start: Option<DocumentTime>,
@@ -355,7 +345,6 @@ impl ChangeGenerated {
         })
     }
 
-    /// The Document, while the Line is still the one that the window shows.
     fn open(&self, cx: &App) -> Option<Open> {
         let open = Open::of(self.place.document, cx)?;
         let line = line_at(&open, self.place, cx).ok()?;
@@ -504,13 +493,11 @@ impl DialogContent for ChangeGenerated {
     }
 }
 
-/// The last edit whose left-out changes the user heard of.
 #[derive(Default)]
 struct Told(u64);
 
 impl Global for Told {}
 
-/// Says that an edit took changes of generated Lines away with the Lines they were for.
 pub(crate) fn tell_left_out_changes(document: DocumentId, cx: &mut App) {
     let Some(open) = Open::of(document, cx) else {
         return;

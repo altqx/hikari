@@ -1,9 +1,7 @@
 use hikari_settings::{
-    ClashAction, ClashChoice, HasTierMark, NamedPreset, PresetsFile, Tier, TierMark, TierRule,
-    TieredName, TieredPresets, combine_tiers, hide_by_name, items_in, landing_name,
-    other_tier_clash, presets_of_rows, project_path_of, remember_save_tier, remembered_save_tier,
-    resolve_by_name, resolve_item, rows_of, send_to_other_tier, tier_clash_suggestion,
-    tier_from_text, tier_store, tier_text, visible_items, write_in_project,
+    ClashAction, ClashChoice, NamedPreset, PresetsFile, Tier, TieredName, TieredPresets,
+    hide_by_name, landing_name, presets_of_rows, project_path_of, remember_save_tier,
+    remembered_save_tier, resolve_by_name, rows_of, tier_from_text, tier_text, write_in_project,
 };
 use serde_json::{Map as JsonMap, Value as JsonValue, json};
 use std::fs;
@@ -128,139 +126,14 @@ fn landing_name_follows_the_clash_choice() {
 }
 
 #[test]
-fn user_only_stores_have_no_project_path() {
+fn a_store_has_a_project_path_only_while_a_project_is_open() {
     let root = Path::new("/show");
-    for id in [
-        "hotkeys",
-        "aiProviders",
-        "aiThreads",
-        "recentFiles",
-        "windowState",
-        "hunspellDictionaries",
-    ] {
-        let store = tier_store(id).unwrap_or_else(|| panic!("missing store {id}"));
-        assert_eq!(store.rule, None, "{id}");
-        assert_eq!(project_path_of(id, root), None, "{id}");
-    }
-    assert_eq!(
-        tier_store("styleCatalogs").and_then(|s| s.rule),
-        Some(TierRule::HiddenByName)
-    );
     assert_eq!(
         project_path_of("styleCatalogs", root),
         Some(root.join(".hikari/catalogs"))
     );
     assert_eq!(project_path_of("styleCatalogs", Path::new("")), None);
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Entry {
-    name: String,
-    value: i32,
-    mark: TierMark,
-}
-
-impl Entry {
-    fn new(name: &str, value: i32) -> Self {
-        Self {
-            name: name.to_owned(),
-            value,
-            mark: TierMark::default(),
-        }
-    }
-}
-
-impl HasTierMark for Entry {
-    fn tier_mark(&self) -> TierMark {
-        self.mark
-    }
-
-    fn tier_mark_mut(&mut self) -> &mut TierMark {
-        &mut self.mark
-    }
-}
-
-fn name_of(e: &Entry) -> &str {
-    &e.name
-}
-
-fn rename_to(e: &mut Entry, n: &str) {
-    e.name = n.to_owned();
-}
-
-fn same_ascii(a: &str, b: &str) -> bool {
-    a.eq_ignore_ascii_case(b)
-}
-
-fn listed(all: &[Entry]) -> Vec<String> {
-    all.iter()
-        .map(|e| {
-            let prefix = if e.mark.tier == Tier::Project {
-                "P:"
-            } else {
-                "M:"
-            };
-            let star = if e.mark.hidden { "*" } else { "" };
-            format!("{prefix}{}{star}", e.name)
-        })
-        .collect()
-}
-
-#[test]
-fn combine_marks_the_hidden_mine_items_ignoring_case() {
-    let all = combine_tiers(
-        vec![Entry::new("Logo", 1)],
-        vec![Entry::new("logo", 2), Entry::new("Arrow", 3)],
-        name_of,
-        same_ascii,
-    );
-    assert_eq!(listed(&all), vec!["P:Logo", "M:logo*", "M:Arrow"]);
-    assert_eq!(items_in(&all, Tier::Mine).len(), 2);
-    assert_eq!(items_in(&all, Tier::Project)[0].value, 1);
-    assert_eq!(resolve_item(&all, "LOGO", name_of, same_ascii), Some(0));
-    assert_eq!(resolve_item(&all, "arrow", name_of, same_ascii), Some(2));
-    assert_eq!(resolve_item(&all, "none", name_of, same_ascii), None);
-    assert_eq!(other_tier_clash(&all, 0, name_of, same_ascii), Some(1));
-    assert_eq!(other_tier_clash(&all, 2, name_of, same_ascii), None);
-    assert_eq!(visible_items(&all).len(), 2);
-}
-
-#[test]
-fn send_copies_and_moves_across_tiers() {
-    let mut all = combine_tiers(
-        vec![Entry::new("Logo", 1)],
-        vec![Entry::new("Arrow", 3)],
-        name_of,
-        same_ascii,
-    );
-    assert_eq!(
-        send_to_other_tier(
-            &mut all,
-            1,
-            &ClashChoice::default(),
-            false,
-            name_of,
-            rename_to,
-            same_ascii,
-        ),
-        Some(1)
-    );
-    assert_eq!(listed(&all), vec!["P:Logo", "P:Arrow", "M:Arrow*"]);
-
-    assert_eq!(
-        send_to_other_tier(
-            &mut all,
-            0,
-            &ClashChoice::default(),
-            true,
-            name_of,
-            rename_to,
-            same_ascii,
-        ),
-        Some(2)
-    );
-    assert_eq!(listed(&all), vec!["P:Arrow", "M:Arrow*", "M:Logo"]);
-    assert_eq!(all[2].value, 1);
+    assert_eq!(project_path_of("hotkeys", root), None);
 }
 
 fn preset_row(name: &str, values: JsonValue) -> String {
@@ -383,17 +256,6 @@ fn tiered_presets_round_trip_and_clash_handling() {
     );
     assert_eq!(tier_from_text(tier_text(Tier::Mine)), Some(Tier::Mine));
     assert_eq!(tier_from_text("other"), None);
-
-    let all = combine_tiers(
-        vec![Entry::new("Logo", 1)],
-        vec![Entry::new("logo", 2)],
-        name_of,
-        same_ascii,
-    );
-    assert_eq!(
-        tier_clash_suggestion(&all, &all[1], name_of, same_ascii),
-        "logo (2)"
-    );
 }
 
 #[test]

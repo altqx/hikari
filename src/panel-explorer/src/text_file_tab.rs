@@ -272,10 +272,6 @@ impl TextFileTab {
         }
     }
 
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-
     pub fn is_dirty(&self) -> bool {
         self.dirty
     }
@@ -284,16 +280,8 @@ impl TextFileTab {
         self.line_ending
     }
 
-    pub fn has_bom(&self) -> bool {
-        self.has_bom
-    }
-
     pub fn line_count(&self) -> usize {
         self.line_count
-    }
-
-    pub fn cursor_position(&self) -> (usize, usize) {
-        (self.cursor_line, self.cursor_col)
     }
 
     pub fn disk_modified(&self) -> Option<SystemTime> {

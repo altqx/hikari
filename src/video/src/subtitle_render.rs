@@ -1,9 +1,8 @@
 use crate::overlay::{OverlayFrame, OverlaySize, PixelRect, RenderError, RenderSnapshot};
 
 pub use hikari_seams::{
-    FontDiagnostic, ServiceError, SubtitleAtlas, SubtitleAtlasQuad, SubtitleAtlasStatus,
-    SubtitleDirtyRect, SubtitleRenderConfig, SubtitleRenderCost, SubtitleRenderStatus,
-    SubtitleRenderer, SubtitleRendererFactory, SubtitleSurface,
+    ServiceError, SubtitleDirtyRect, SubtitleRenderConfig, SubtitleRenderCost,
+    SubtitleRenderStatus, SubtitleRenderer, SubtitleRendererFactory, SubtitleSurface,
 };
 
 /// Subtitle renderer interface supporting full-frame, viewport-scaled, and zoomed-window renders.

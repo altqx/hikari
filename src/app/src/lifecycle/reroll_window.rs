@@ -1,5 +1,3 @@
-//! Reroll…: six tries of a source's generated Lines, as moving pictures to choose from.
-
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -42,7 +40,6 @@ const PICTURE: f32 = 240.0;
 const WIDEST_PICTURE: f32 = 360.0;
 const GAP: f32 = 12.0;
 
-/// What every try is compiled from, for other threads.
 #[derive(Clone)]
 struct Recipe {
     document: SubtitleDocument,

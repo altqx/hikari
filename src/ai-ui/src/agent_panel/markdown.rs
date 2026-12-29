@@ -37,7 +37,6 @@ pub enum MarkdownBlock {
     CodeBlock {
         language: Option<String>,
         code: String,
-        closed: bool,
     },
     HorizontalRule,
 }
@@ -70,10 +69,8 @@ pub fn parse_markdown(input: &str) -> Vec<MarkdownBlock> {
         if let Some((fence_char, fence_len, lang)) = parse_fence_open(trimmed) {
             i += 1;
             let mut code_lines = Vec::new();
-            let mut closed = false;
             while i < lines.len() {
                 if is_fence_close(lines[i].trim(), fence_char, fence_len) {
-                    closed = true;
                     i += 1;
                     break;
                 }
@@ -83,7 +80,6 @@ pub fn parse_markdown(input: &str) -> Vec<MarkdownBlock> {
             blocks.push(MarkdownBlock::CodeBlock {
                 language: lang,
                 code: code_lines.join("\n"),
-                closed,
             });
             continue;
         }
@@ -900,11 +896,9 @@ impl TimelineView {
                 }
                 table.into_any_element()
             }
-            MarkdownBlock::CodeBlock {
-                language,
-                code,
-                closed: _,
-            } => self.render_code_block(item_index, block_ix, language.as_deref(), &code, cx),
+            MarkdownBlock::CodeBlock { language, code } => {
+                self.render_code_block(item_index, block_ix, language.as_deref(), &code, cx)
+            }
             MarkdownBlock::HorizontalRule => div()
                 .w_full()
                 .h(px(1.0))
@@ -1264,16 +1258,10 @@ local t = '0:04:12.40'
             }]
         );
 
-        let MarkdownBlock::CodeBlock {
-            language,
-            code,
-            closed,
-        } = &blocks[5]
-        else {
+        let MarkdownBlock::CodeBlock { language, code } = &blocks[5] else {
             panic!("expected code block");
         };
         assert_eq!(language.as_deref(), Some("lua"));
-        assert!(*closed);
         assert!(code.contains("04:12.40 and L142 and #99"));
 
         let MarkdownBlock::Blockquote(quote) = &blocks[6] else {
@@ -1310,7 +1298,6 @@ local t = '0:04:12.40'
             vec![MarkdownBlock::CodeBlock {
                 language: Some("ass".into()),
                 code: "Dialogue: 0,0:00:01.00".into(),
-                closed: false,
             }]
         );
 

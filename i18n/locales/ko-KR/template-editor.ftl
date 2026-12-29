@@ -113,8 +113,6 @@ template-editor-code-for-each-furigana-syllable = 후리가나 음절별 코드
 
 template-editor-from-a-preset-078db356 = 프리셋에서
 
-template-editor-1-line = 1줄
-
 template-editor-lines =
     { $count ->
         [0] 0줄
@@ -124,23 +122,17 @@ template-editor-lines =
 template-editor-loop-the-line = 줄 반복 재생
 
 # The Template editor's counts: "2 template lines · 1 code line · 18 karaoke lines"
-template-editor-1-template-line = 템플릿 줄 1개
-
 template-editor-template-lines =
     { $count ->
         [0] 템플릿 줄 0개
        *[other] 템플릿 줄 { $count }개
     }
 
-template-editor-1-code-line = 코드 줄 1개
-
 template-editor-code-lines =
     { $count ->
         [0] 코드 줄 0개
        *[other] 코드 줄 { $count }개
     }
-
-template-editor-1-karaoke-line = 노래방 줄 1개
 
 template-editor-karaoke-lines =
     { $count ->
@@ -167,8 +159,6 @@ template-editor-template-lines-changed-since-the =
         [0] 마지막 적용 이후 변경된 템플릿 줄이 없습니다.
        *[other] 마지막 적용 이후 템플릿 줄 { $count }개가 변경되어 생성된 줄이 최신 상태가 아닙니다.
     }
-
-template-editor-apply-to-every-karaoke-line = 모든 노래방 줄에 적용
 
 template-editor-apply-to-the-selected-lines = 선택한 줄에 적용
 

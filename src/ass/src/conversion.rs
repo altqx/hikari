@@ -62,10 +62,7 @@ pub struct ConversionResult {
 }
 
 fn utf16_len(bytes: &[u8]) -> i64 {
-    match std::str::from_utf8(bytes) {
-        Ok(s) => s.encode_utf16().count() as i64,
-        Err(_) => String::from_utf8_lossy(bytes).encode_utf16().count() as i64,
-    }
+    String::from_utf8_lossy(bytes).encode_utf16().count() as i64
 }
 
 /// Converts `source` to `target`, preserving surviving `LineId`s when lines read back one-to-one.
@@ -120,7 +117,6 @@ pub fn convert_document_with_collate(
         .collect();
 
     let mut out: Vec<Item> = Vec::with_capacity(items.len());
-    let mut last_index: Option<usize> = None;
 
     for orig in &items {
         if target_type > LegacyFormat::Ass as i32
@@ -165,11 +161,10 @@ pub fn convert_document_with_collate(
         if (options.new_end_times && target_fmt != LegacyFormat::Tmp)
             || source_fmt == LegacyFormat::Tmp
         {
-            if let Some(prev) = last_index {
-                let last = &mut out[prev].d;
-                if last.end.ms > item.d.start.ms {
-                    last.end = item.d.start;
-                }
+            if let Some(last) = out.last_mut()
+                && last.d.end.ms > item.d.start.ms
+            {
+                last.d.end = item.d.start;
             }
             let length = utf16_len(&item.d.text);
             let mut new_end = i64::from(options.time_per_character).saturating_mul(length);
@@ -188,7 +183,6 @@ pub fn convert_document_with_collate(
             }
         }
         out.push(item);
-        last_index = Some(out.len() - 1);
     }
 
     let mut j = 0usize;
@@ -215,12 +209,7 @@ pub fn convert_document_with_collate(
                 .then_with(|| a.d.end.ms.cmp(&b.d.end.ms))
                 .then_with(|| collate(&a.d.text, &b.d.text))
         });
-        for (item, before_id) in out.iter().zip(before_ids.iter()) {
-            if item.id != *before_id {
-                report.reordered = true;
-                break;
-            }
-        }
+        report.reordered = out.iter().map(|item| item.id).ne(before_ids);
         let mut last = 0usize;
         let mut i = 1usize;
         while i < out.len() {

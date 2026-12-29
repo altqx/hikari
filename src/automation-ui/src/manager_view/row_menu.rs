@@ -11,7 +11,6 @@ use crate::macro_keys;
 
 const MACRO_MENU_INDENT: f32 = 40.0;
 
-/// Where the rows' menus open: a macro's row and a script's "More options" button, by row number.
 pub(super) type MenuAnchors = Rc<RefCell<BTreeMap<usize, Bounds<Pixels>>>>;
 
 pub(super) fn menu_anchor(anchors: &MenuAnchors, index: usize) -> impl IntoElement + use<> {
@@ -101,7 +100,7 @@ impl AutomationPanelView {
         cx: &mut Context<Self>,
     ) {
         self.current = Some(Current::Macro(path.to_owned(), ordinal));
-        let id = macro_keys::shortcut_id(path, ordinal);
+        let id = macro_keys::saved_shortcut_id(path, ordinal);
         let keys = macro_keys::keys_of(&id, cx).map(|(keys, _)| keys);
         let runnable = {
             let rt = self.runtime.read(cx);

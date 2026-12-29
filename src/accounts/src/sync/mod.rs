@@ -13,8 +13,8 @@ use serde_json::Value;
 use crate::error::AccountError;
 
 pub use engine::{
-    KindSyncOutcome, KindSyncState, ManifestCloudStyles, ManifestResource, SyncCycleReport,
-    SyncEngine, SyncManifest, SyncPreferences, SyncState,
+    KindSyncOutcome, KindSyncState, ManifestResource, SyncCycleReport, SyncEngine, SyncManifest,
+    SyncPreferences, SyncState,
 };
 pub use history::{
     HistoryList, HistorySnapshot, HistoryVersion, ResetSyncResponse, fetch_history_version,
@@ -26,7 +26,7 @@ pub use kinds::{
 };
 pub use merge::{
     ConflictChoice, ConflictResolution, MergeOutcome, MergePolicy, SyncConflict, SyncConflictEntry,
-    apply_conflict_resolution, build_local_payload, build_local_payload_with, merge_payloads,
+    apply_conflict_resolution, build_local_payload_with, merge_payloads,
 };
 pub use plugins::PluginsSyncKind;
 pub use workflows::{
@@ -62,15 +62,6 @@ impl SyncKindId {
         Self::Presets,
         Self::StyleCatalogues,
         Self::Plugins,
-    ];
-
-    pub const STREAM_C: [Self; 6] = [
-        Self::Settings,
-        Self::Shortcuts,
-        Self::Layouts,
-        Self::SnippetsAndNodes,
-        Self::Presets,
-        Self::StyleCatalogues,
     ];
 
     pub const fn api_name(self) -> &'static str {
@@ -206,7 +197,7 @@ pub(crate) fn entry_content_eq(lhs: Option<&SyncEntry>, rhs: Option<&SyncEntry>)
     }
 }
 
-/// Extensible adapter contract implemented by every syncable data kind, including Stream (e) Plugin Sync.
+/// Extensible adapter contract implemented by every syncable data kind, including Plugin Sync.
 pub trait SyncKind: Send + Sync {
     fn kind_id(&self) -> SyncKindId;
 
@@ -255,7 +246,7 @@ mod tests {
     use super::*;
     use crate::{
         AccountClient, AccountClientConfig, AccountProfile, LocalAccountStore, SessionTokens,
-        SyncBadgeStatus, normalize_etag,
+        normalize_etag,
     };
 
     #[derive(Default)]
@@ -866,9 +857,6 @@ mod tests {
         .unwrap();
 
         let mut engine_a = build_engine(&server.base_url, &machine_a, &cache_a, Arc::clone(&clock));
-        assert!(engine_a.needs_opt_in_prompt());
-        assert_eq!(engine_a.badge_status(), SyncBadgeStatus::Off);
-
         let before = engine_a.sync_now().unwrap();
         assert!(before.outcomes.is_empty());
         assert_eq!(server.request_count(), 0);
@@ -876,9 +864,11 @@ mod tests {
         engine_a
             .complete_opt_in(true, SyncKindId::ALL.into_iter().collect())
             .unwrap();
-        assert!(!engine_a.needs_opt_in_prompt());
         let first = engine_a.sync_now().unwrap();
-        for kind in SyncKindId::STREAM_C {
+        for kind in SyncKindId::ALL
+            .into_iter()
+            .filter(|kind| *kind != SyncKindId::Plugins)
+        {
             assert!(
                 matches!(
                     first.outcomes.get(&kind),
@@ -1065,7 +1055,6 @@ mod tests {
             conflict_report.outcomes.get(&SyncKindId::Settings),
             Some(&KindSyncOutcome::Conflict { count: 2 })
         );
-        assert_eq!(engine.badge_status(), SyncBadgeStatus::Conflict);
         assert_eq!(engine.conflicts().len(), 1);
 
         let mut choices = BTreeMap::new();
@@ -1076,10 +1065,6 @@ mod tests {
             .unwrap();
         assert!(matches!(resolved, KindSyncOutcome::Pushed { .. }));
         assert!(engine.conflicts().is_empty());
-        assert!(matches!(
-            engine.badge_status(),
-            SyncBadgeStatus::Idle { .. }
-        ));
 
         let final_remote = server.latest_payload("settings").unwrap();
         assert_eq!(

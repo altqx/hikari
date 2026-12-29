@@ -356,10 +356,6 @@ pub fn guide_surface_name(kind: GuideSurface) -> &'static str {
     }
 }
 
-pub fn guide_links() -> &'static [GuideLink] {
-    GUIDE_LINKS
-}
-
 pub fn guide_page(kind: GuideSurface, id: &str) -> Option<&'static str> {
     GUIDE_LINKS
         .iter()

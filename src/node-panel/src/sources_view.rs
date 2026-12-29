@@ -75,8 +75,6 @@ fn styles_of(rows: &[SourceLineRow]) -> Rc<[String]> {
         .collect()
 }
 
-/// The Source lines panel: the run's preview lines and the karaoke lines a graph applies to
-/// (`NodeSourceLines.qml`).
 pub struct NodeSourcesView {
     effects: Entity<NodeEffects>,
     focus: FocusHandle,
@@ -556,13 +554,6 @@ impl NodeSourcesView {
         let (all_rows, styles) = (&listed.all, &listed.styles);
         let rows = Rc::clone(&listed.shown);
 
-        let line_count = |n: usize| {
-            if n == 1 {
-                tr(cx, "node-effects-1-line")
-            } else {
-                tr_count(cx, "node-effects-lines", n, &[])
-            }
-        };
         let title = if !has_source || !trusted {
             tr(cx, "node-effects-preview")
         } else {
@@ -625,7 +616,7 @@ impl NodeSourcesView {
             head = head.child(div().font_features(tnum()).text_color(pal.muted).child(
                 SharedString::from(format!(
                     "{} · {}",
-                    line_count(preview_count),
+                    tr_count(cx, "node-effects-lines", preview_count, &[]),
                     tr_args(cx, "node-effects-ms-128e54c8", &[&ms])
                 )),
             ));
@@ -689,11 +680,7 @@ impl NodeSourcesView {
         let summary = if typesetting {
             tr_count(cx, "node-effects-chosen-line-s", chosen_count, &[])
         } else {
-            let lines = if all_rows.len() == 1 {
-                tr(cx, "node-effects-1-karaoke-line")
-            } else {
-                tr_count(cx, "node-effects-karaoke-lines", all_rows.len(), &[])
-            };
+            let lines = tr_count(cx, "node-effects-karaoke-lines", all_rows.len(), &[]);
             format!(
                 "{lines}, {}",
                 if all_styles {

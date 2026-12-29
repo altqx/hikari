@@ -98,21 +98,13 @@ template-editor-code-for-each-furigana-syllable = 逐假名注音音节代码
 
 template-editor-from-a-preset-078db356 = 从预设创建
 
-template-editor-1-line = 1 行
-
 template-editor-lines = { $count } 行
 
 template-editor-loop-the-line = 循环播放此行
 
-template-editor-1-template-line = 1 行模板行
-
 template-editor-template-lines = { $count } 行模板行
 
-template-editor-1-code-line = 1 行代码行
-
 template-editor-code-lines = { $count } 行代码行
-
-template-editor-1-karaoke-line = 1 行卡拉OK 行
 
 template-editor-karaoke-lines = { $count } 行卡拉OK 行
 
@@ -131,8 +123,6 @@ template-editor-no-preview-of-line-the = 无法预览第 { $arg1 } 行：有模�
 template-editor-line-changed-since-the-last = 第 { $arg1 } 行在上次应用后被修改，生成行已过时。
 
 template-editor-template-lines-changed-since-the = { $count } 行模板行在上次应用后被修改，生成行已过时。
-
-template-editor-apply-to-every-karaoke-line = 应用到全部卡拉OK 行
 
 template-editor-apply-to-the-selected-lines = 应用到已选行
 

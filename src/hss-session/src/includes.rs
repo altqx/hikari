@@ -98,7 +98,6 @@ impl ChangedIncludes {
     }
 }
 
-/// The styles `wanted` shows, each as `document` has it now, without the ones it removed, then its own new ones.
 fn style_slots(
     document: &SubtitleDocument,
     before: &[StyleRecord],
@@ -281,7 +280,6 @@ fn updated_markers(
     (new != old).then_some(new)
 }
 
-/// Puts the Lines of `included` before the Document's own, and gives where every Line then comes from.
 fn arrange_lines(
     document: &mut SubtitleDocument,
     before: &HssBinding,

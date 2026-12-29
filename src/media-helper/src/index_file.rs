@@ -63,18 +63,14 @@ pub fn write(index: &impl Index, index_file: &[u8]) -> bool {
 }
 
 /// When the index file can't be written: a temporary file for the audio box's helper to read.
-pub fn hand_off(index: &impl Index, handoff_file: &[u8]) -> bool {
+pub fn hand_off(index: &impl Index, handoff_file: &[u8]) {
     if handoff_file.is_empty() {
-        return false;
+        return;
     }
-    match index.write(handoff_file) {
-        Ok(()) => true,
-        Err(error) => {
-            eprintln!(
-                "Cannot hand the index over, error {} occurred",
-                String::from_utf8_lossy(&error.0)
-            );
-            false
-        }
+    if let Err(error) = index.write(handoff_file) {
+        eprintln!(
+            "Cannot hand the index over, error {} occurred",
+            String::from_utf8_lossy(&error.0)
+        );
     }
 }

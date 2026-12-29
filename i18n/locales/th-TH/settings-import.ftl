@@ -122,8 +122,6 @@ settings-import-import-setting-s =
 
 settings-import-close = ปิด
 
-settings-import-to-import-of-changes-unchanged = นำเข้า { $arg1 } จาก { $arg2 } การเปลี่ยนแปลง, ไม่เปลี่ยน { $arg3 }, ระบุไม่ได้ { $arg4 }, ไม่รวม { $arg5 }, เลิกใช้แล้ว { $arg6 }
-
 settings-import-nothing-to-import-was-found = ไม่พบรายการที่จะนำเข้า เลือกโฟลเดอร์อื่น
 
 settings-import-holds-no-legacy-settings-no = ไม่พบการตั้งค่ารุ่นเดิมใน { $arg1 } (ไม่มีโฟลเดอร์ “Config” หรือ “Dictionary”)

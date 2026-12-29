@@ -154,7 +154,6 @@ struct PosMoveMatch<'a> {
     args: &'a str,
 }
 
-/// Matches `\\(pos|move)\(([^)]+)\)` in `text` (first occurrence, outside or inside braces, matching legacy regex).
 fn find_pos_move(text: &str) -> Option<PosMoveMatch<'_>> {
     let bytes = text.as_bytes();
     let mut i = 0;
@@ -185,7 +184,6 @@ fn find_pos_move(text: &str) -> Option<PosMoveMatch<'_>> {
     None
 }
 
-/// Matches `\\an([0-9]+)` in `text`.
 fn find_an(text: &str) -> Option<&str> {
     let bytes = text.as_bytes();
     let mut i = 0;
@@ -1026,9 +1024,7 @@ pub fn replace_tag(
     change_text(text, replace_txt, in_bracket, x, y)
 }
 
-/// Finds the last `\move` or `\pos` tag in the leading override block (mode 1 of legacy `TagEditor::findTag`),
-/// skipping tags nested inside `\t(...)`, and returning `(in_bracket, x, y)` for [`replace_tag`].
-pub fn find_first_pos_or_move_tag(text: &str) -> (bool, isize, isize) {
+pub fn find_last_pos_or_move_tag(text: &str) -> (bool, isize, isize) {
     let bytes = text.as_bytes();
     if bytes.is_empty() || bytes[0] != b'{' {
         return (false, 0, 0);

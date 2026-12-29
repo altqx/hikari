@@ -11,7 +11,7 @@ import { McpServer, type ServerInfo } from "./mcp/server";
 import { ErrorCode, kProtocolVersion, kRequiredApiVersion, Method, type AgentModeId, type ApiCallParams, type InitializeParams,
     type InitializeResult, type McpClosedParams, type McpMessageParams, type McpServerConfig, type McpServersSetParams, type McpMessageResult, type McpVia,
     type SessionCloseParams, type SessionCompactParams, type SessionIdParams, type SessionModel, type SessionModelsResult, type SessionNewParams, type SessionPromptParams, type SessionSteerParams,
-    type ToolCallKind, type ToolsCallParams, type ToolsListParams, type UiFocusParams } from "./protocol";
+    type ToolCallKind, type UiFocusParams } from "./protocol";
 import { ProviderError } from "./providers/errors";
 import { LinkRelay, type Relay, relayFetch } from "./providers/relay";
 import { kSchemas } from "./providers/schema";
@@ -30,7 +30,6 @@ import { checkedTranslate, translate } from "./translate/run";
 
 const kChannelPrefix = "channel:";
 
-/** A sub-agent's calls retry a stale write inside its scope. */
 export function sessionCalls(calls: HikariCalls, params: SessionNewParams | undefined): HikariCalls {
     const task = params?.task;
     const scope = task?.scope ?? task?.swarm?.scope;
@@ -41,7 +40,6 @@ export interface Build {
     buildId: string;
     hikariApiVersion: number;
     version: string;
-    /** The bundled packages' versions. */
     packages: Record<string, string>;
 }
 
@@ -53,7 +51,6 @@ function isReference(value: unknown): value is Reference {
         && typeof $defs === "object" && $defs !== null;
 }
 
-/** Hikari's tools: every call goes into HA1's `Api::call` in Qt. */
 export class HikariApi implements HikariCalls {
     constructor(private readonly peer: Peer, private readonly via?: () => McpVia, private readonly session?: string) {}
 
@@ -128,7 +125,6 @@ function checkedPrompt<T extends SessionPromptParams | SessionSteerParams>(metho
     return p as unknown as T;
 }
 
-/** A provider's failure as its JSON-RPC error. */
 async function wire<T>(work: () => T | Promise<T>): Promise<T> {
     try {
         return await work();
@@ -141,7 +137,6 @@ async function wire<T>(work: () => T | Promise<T>): Promise<T> {
     }
 }
 
-/** How long a new session waits for the user's MCP servers before it starts without the slow ones. */
 const kMcpConnectWaitMs = 5000;
 
 function checkedServers(params: unknown): McpServerConfig[] {
@@ -156,7 +151,6 @@ function checkedServers(params: unknown): McpServerConfig[] {
 }
 
 export interface AgentOptions {
-    /** Where fetched agent SDKs are unpacked. */
     vendor?: string;
     claudeSdk?: () => Promise<ClaudeAgentSdk>;
 }
@@ -172,14 +166,12 @@ export class Sidecar {
     readonly mcpClients: McpClients;
     readonly pluginTools: PluginTools;
     readonly swarms: SwarmManager;
-    /** Each agent session's private tools channel, by connection. */
     private readonly channels = new Map<string, McpServer>();
     private readonly sessionModes = new Map<string, AgentModeId>();
     private readonly sessionModels = new Map<string, SessionModel>();
     private readonly swarmSessions = new Set<string>();
     private readonly claudeServers = new Map<string, McpServer>();
     private initialized = false;
-    /** Some session asked for tools, so a server added now connects at once. */
     private toolsWanted = false;
 
     private claudeSdk?: Promise<ClaudeAgentSdk>;
@@ -337,13 +329,6 @@ export class Sidecar {
         });
         this.handle(Method.searchTest, (params) => wire(() =>
             this.web.test(checked<{ service: SearchService }>(kSchemas.searchTestParams, params).service)));
-        this.handle(Method.toolsList, (params) => ({ tools: this.tools.list((params as ToolsListParams | null)?.all === true) }));
-        this.handle(Method.toolsCall, (params) => {
-            const p = (params ?? {}) as Partial<ToolsCallParams>;
-            if (typeof p.name !== "string")
-                throw new RpcError(ErrorCode.invalidParams, "_hikari/tools.call needs a tool name");
-            return this.tools.call(p.name, p.arguments);
-        });
         this.handle(Method.mcpMessage, (params): Promise<McpMessageResult> => {
             const p = (params ?? {}) as Partial<McpMessageParams>;
             if (typeof p.connection !== "string" || typeof p.text !== "string")
@@ -377,14 +362,6 @@ export class Sidecar {
             } catch (error) {
                 throw new RpcError(ErrorCode.invalidParams, error instanceof Error ? error.message : String(error));
             }
-        });
-        this.handle(Method.swarmSnapshot, (params) => {
-            const p = (params ?? {}) as { swarmId?: unknown; sessionId?: unknown };
-            if (typeof p.swarmId === "string")
-                return { snapshot: this.swarms.get(p.swarmId)?.snapshot() ?? null };
-            if (typeof p.sessionId === "string")
-                return { snapshot: this.swarms.forSession(p.sessionId)?.snapshot() ?? null };
-            return { snapshots: this.swarms.listSnapshots() };
         });
     }
 
@@ -447,7 +424,6 @@ export class Sidecar {
         return server;
     }
 
-    /** A `channel:<session>` connection is that session's agent, and its calls are the session's. */
     private mcpFor(connection: string, info: ServerInfo): McpServer {
         if (!connection.startsWith(kChannelPrefix))
             return this.mcp;
@@ -495,7 +471,6 @@ export class Sidecar {
         return this.tools.list(true).find((t) => t.name === tool)?.annotations.readOnlyHint ? "read" : "other";
     }
 
-    /** Registers a Qt request that only runs after `initialize`. */
     handle(method: string, handler: (params: unknown, signal: AbortSignal) => unknown): void {
         this.peer.onRequest(method, (params, signal) => {
             if (!this.initialized)

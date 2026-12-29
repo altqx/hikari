@@ -1,5 +1,3 @@
-//! Bake, Reroll and Remove for the generated Lines of an open `.hss`, and the Bake bar.
-
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
@@ -47,7 +45,6 @@ const BAKE_ASKED: &str = "hss.generated.bake_asked";
 const CLOSE_BAR: &str = "hss.generated.close_bar";
 const EDIT_SOURCE: &str = "hss.generated.edit_source";
 
-/// The key press that a generated Line refused.
 #[derive(Clone)]
 struct Asked {
     document: DocumentId,
@@ -94,7 +91,6 @@ pub(super) fn open_in(window: Option<&Window>, cx: &mut App) -> Result<Open, Com
     open.ok_or_else(|| CommandError::Execution("no active document".into()))
 }
 
-/// The first `most` chosen sources, those with a block that `wanted` takes.
 fn find_sources(
     open: &Open,
     cx: &App,
@@ -149,7 +145,6 @@ fn is_effect(block: &HssBlock) -> bool {
     matches!(block, HssBlock::Effect(_) | HssBlock::Motion(_))
 }
 
-/// The command that opens the tool of the active Line's block, which shows the block's settings.
 fn editor_of(open: &Open, cx: &App) -> Option<(&'static str, Value)> {
     let session = open.session.read(cx);
     let binding = HssBinding::of(session.document())?;
@@ -166,7 +161,6 @@ fn editor_of(open: &Open, cx: &App) -> Option<(&'static str, Value)> {
     }
 }
 
-/// Runs `edit` as one undo step called `name`.
 pub(super) fn change<T>(
     open: &Open,
     name: &str,
@@ -261,7 +255,6 @@ fn view_to_bake(open: &Open, cx: &App) -> GeneratedView {
 
 type Bake = Box<dyn FnOnce(&Open, &mut App) -> usize>;
 
-/// The bakes that were asked for while the Lines of a document's last edit were still being made.
 struct WaitingBakes {
     revision: u64,
     bakes: VecDeque<Bake>,
@@ -273,7 +266,6 @@ struct WaitingByDocument(HashMap<DocumentId, WaitingBakes>);
 
 impl Global for WaitingByDocument {}
 
-/// Bakes once the generated Lines are those of the document as it is now.
 fn bake_when_made(open: &Open, bake: Bake, cx: &mut App) -> Value {
     open.session.update(cx, |session, cx| {
         session.commit_pending_edits(cx);
@@ -385,7 +377,6 @@ pub(super) fn tell_baked(open: &Open, baked: &Baked, left: Option<SharedString>,
     tell_with_undo(open, title, left.unwrap_or_default(), cx);
 }
 
-/// Says that the last undo step was done, with a button that takes it back.
 pub(super) fn tell_with_undo(open: &Open, title: SharedString, text: SharedString, cx: &mut App) {
     let toasts = cx.try_global::<ToastHandle>();
     let Some(toasts) = toasts.map(|toasts| toasts.0.clone()) else {
@@ -512,7 +503,6 @@ pub(super) fn line_in(args: &Value) -> Result<LineId, CommandError> {
     line.ok_or_else(|| CommandError::Execution("no line".into()))
 }
 
-/// The text of the karaoke that a generated Line is made from, and where its syllable starts in it.
 fn syllable_in(open: &Open, source: LineId, index: usize, cx: &App) -> Option<(String, usize)> {
     let view = view_of(open, cx);
     let document = open.session.read(cx).document();
@@ -522,14 +512,11 @@ fn syllable_in(open: &Open, source: LineId, index: usize, cx: &App) -> Option<(S
     Some((text, *starts.get(syllable)?))
 }
 
-/// Where the Line editor shows a place in `text`, in UTF-16, while it still has that text.
 fn shown_caret(editor: &LineEditorState, (text, at): &(String, usize)) -> Option<usize> {
     let role = EditorTextRole::Original;
     (editor.stored_text(role) == text).then(|| editor.shown_place(role, &text[..*at]))
 }
 
-/// Makes the source of a generated Line the active Line, ready to type in. For karaoke the caret goes to the syllable
-/// that the Line is made for.
 fn edit_source(
     args: &Value,
     window: Option<&mut Window>,
@@ -632,7 +619,6 @@ fn bake_asked(window: Option<&mut Window>, cx: &mut App) -> Result<Value, Comman
     Ok(bake_when_made(&open, Box::new(bake), cx))
 }
 
-/// Does what the user was doing when the bar asked.
 fn go_on(asked: Asked, window: &mut Window, cx: &mut App) {
     if let Some(focus) = &asked.focus {
         window.focus(focus, cx);
@@ -671,7 +657,6 @@ pub(super) fn active_open(cx: &App) -> Option<Open> {
     Open::of(workspace.active_document()?, cx)
 }
 
-/// The open `.hss`, unless it can't be edited.
 pub(super) fn editable(cx: &App) -> Result<Open, CommandAvailability> {
     let Some(open) = active_open(cx) else {
         return Err(CommandAvailability::Disabled(None));

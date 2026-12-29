@@ -1,7 +1,8 @@
 use hikari_workspace::explorer::{
     ExplorerFilter, ExplorerGroup, FileKind, classify, file_shown, folder_shown, glob_matches,
-    group_by_name, natural_less, opens_as_media,
+    group_by_name, natural_cmp,
 };
+use std::cmp::Ordering;
 
 fn names_of<'a>(names: &[&'a str], group: &ExplorerGroup) -> Vec<&'a str> {
     let mut out = vec![names[group.lead]];
@@ -29,25 +30,22 @@ fn classifies_the_file_types_hikari_sub_uses() {
     assert_eq!(classify("readme.md"), FileKind::Other);
     assert_eq!(classify("ep01.lwi"), FileKind::Other);
     assert_eq!(classify("Makefile"), FileKind::Other);
-    assert!(opens_as_media(FileKind::Audio));
-    assert!(opens_as_media(FileKind::Keyframes));
-    assert!(!opens_as_media(FileKind::Subtitles));
-    assert!(!opens_as_media(FileKind::Fonts));
 }
 
 #[test]
 fn natural_order_reads_numbers_and_ignores_case() {
-    assert!(natural_less("ep2.ass", "ep10.ass"));
-    assert!(!natural_less("ep10.ass", "ep2.ass"));
-    assert!(natural_less("ep01.ass", "EP01.mkv"));
-    assert!(natural_less("Ep01.ass", "ep02.ass"));
-    assert!(natural_less("ep01.mkv", "ep01_keyframes.txt"));
-    assert!(natural_less("ep", "ep01"));
-    assert_ne!(
-        natural_less("ep1.ass", "ep01.ass"),
-        natural_less("ep01.ass", "ep1.ass")
-    );
-    assert!(!natural_less("a.ass", "a.ass"));
+    for (a, b) in [
+        ("ep2.ass", "ep10.ass"),
+        ("ep01.ass", "EP01.mkv"),
+        ("Ep01.ass", "ep02.ass"),
+        ("ep01.mkv", "ep01_keyframes.txt"),
+        ("ep", "ep01"),
+        ("ep01.ass", "ep1.ass"),
+    ] {
+        assert_eq!(natural_cmp(a, b), Ordering::Less, "{a} | {b}");
+        assert_eq!(natural_cmp(b, a), Ordering::Greater, "{b} | {a}");
+    }
+    assert_eq!(natural_cmp("a.ass", "a.ass"), Ordering::Equal);
 }
 
 #[test]

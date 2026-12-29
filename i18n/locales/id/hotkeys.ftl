@@ -50,12 +50,6 @@ hotkeys-quick-fix = Perbaikan cepat
 
 hotkeys-repeat-last-ai-action = Ulangi tindakan AI terakhir
 
-hotkeys-this-shortcut-already-exists-for = Pintasan ini sudah ditetapkan untuk "{ $arg1 }".
-
-hotkeys-this-shortcut-already-exists-in-ac18e018 = Pintasan ini sudah ditetapkan untuk "{ $arg1 }" di jendela lain.
-
-hotkeys-this-shortcut-already-exists-in-4ef15eff = Pintasan ini sudah ditetapkan untuk "{ $arg1 }" di jendela lain.
-
 hotkeys-exit = Keluar
 
 hotkeys-the-shortcut-of-view-all = Pintasan { $arg1 } untuk "Tampilkan semua" telah dihapus. Susunan tampilan sudah tidak digunakan; pakai pemilih tata letak.
@@ -1083,8 +1077,6 @@ hotkeys-group-visual-tools = Alat visual
 hotkeys-group-vector-clip-tools = Alat klip vektor
 
 hotkeys-group-navigation = Navigasi
-
-hotkeys-group-macros-and-plugins = Makro dan plugin
 
 hotkeys-increase-text-size = Perbesar ukuran teks
 

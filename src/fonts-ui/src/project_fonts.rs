@@ -168,7 +168,6 @@ mod tests {
     use std::rc::Rc;
 
     use gpui::{AppContext as _, Entity, TestAppContext};
-    use hikari_seams::NoopFontResolver;
     use hikari_shell::{OpenProject, WorkspaceEntity, WorkspaceHandle};
 
     use super::*;
@@ -219,8 +218,8 @@ mod tests {
             cx.set_global(ProjectsHandle(projects.clone()));
             let workspace = cx.new(|_| WorkspaceEntity::new());
             cx.set_global(WorkspaceHandle(workspace.clone()));
-            let service = FallbackFontService::new(Arc::new(NoopFontResolver));
-            register_fonts_ui(cx, Some(Arc::new(service)), Some(root.join("catalogs")));
+            let service = Arc::new(FallbackFontService);
+            register_fonts_ui(cx, service, Some(root.join("catalogs")));
             projects.update(cx, |p, cx| {
                 p.set_project(WindowId(0), Some(first), cx);
                 p.set_project(WindowId(1), Some(second), cx);

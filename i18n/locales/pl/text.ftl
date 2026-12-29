@@ -1,16 +1,4 @@
-text-swap-dialogue-alternatives = Zamień warianty dialogu
-
 text-line-breaks = Podziały wierszy
-
-text-insert-balanced-break = Wstaw zrównoważony podział
-
-text-move-break-left = Przesuń podział w lewo
-
-text-move-break-right = Przesuń podział w prawo
-
-text-remove-breaks = Usuń podziały
-
-text-wrap-only-at = Zawijaj tylko przy { $arg1 } ({ $arg2 })
 
 text-change-case = Zmień wielkość liter
 

@@ -289,17 +289,14 @@ impl<P: MatroskaPort + 'static> MatroskaSubtitleLoad<P> {
                 }
             }),
             Box::new(move |result| {
-                let (active, mkv_path, hooks) = {
+                let (mkv_path, hooks) = {
                     let mut inner = me_done.inner.borrow_mut();
                     if run != inner.run || inner.state != MatroskaLoadState::Reading {
                         return;
                     }
                     inner.state = MatroskaLoadState::Idle;
-                    (true, inner.path.clone(), Rc::clone(&inner.hooks))
+                    (inner.path.clone(), Rc::clone(&inner.hooks))
                 };
-                if !active {
-                    return;
-                }
                 match result {
                     Err(err) => {
                         if err.failure != MatroskaFailure::Cancelled && !err.text.is_empty() {

@@ -8,9 +8,7 @@ use hikari_subtitle::{
 use crate::legacy::{actor_markers, atoi};
 use crate::line_formats::tmp_time_text;
 use crate::srt::srt_time_text;
-use crate::text::{
-    eq_ignore_ascii_case, find, is_space, trim, trim_left, trim_right, wx_sub_string,
-};
+use crate::text::{find, is_space, trim, trim_left, trim_right, wx_sub_string};
 use crate::writer::{ass_line_text, ass_time_text};
 
 pub mod column {
@@ -58,7 +56,6 @@ pub(crate) enum LegacyFormat {
     Tmp = 3,
     Mdvd = 4,
     Mpl2 = 5,
-    Frame = 10,
 }
 
 impl LegacyFormat {
@@ -176,7 +173,7 @@ fn replace_delimited(
         if text[i] == open && text.len() - i > lead.len() {
             let candidate = &text[i + 1..i + 1 + lead.len()];
             let lead_ok = if icase {
-                eq_ignore_ascii_case(candidate, lead)
+                candidate.eq_ignore_ascii_case(lead)
             } else {
                 candidate == lead
             };
@@ -247,9 +244,7 @@ fn set_raw_time(t: &mut LegacyTime, raw_text: &[u8], form: LegacyFormat) {
         return;
     }
     let result = atoi(raw) as i32;
-    if form == LegacyFormat::Frame {
-        t.frame = i64::from(result);
-    } else if form == LegacyFormat::Mdvd {
+    if form == LegacyFormat::Mdvd {
         t.frame = i64::from(result);
         t.ms = i64::from(((result as f32) / 23.976f32 * 1000.0f32) as i32);
         if t.frame < 0 {
@@ -292,7 +287,7 @@ fn change_format(t: &mut LegacyTime, format: LegacyFormat, fps: f32) {
     if format == LegacyFormat::Ass {
         t.ms = (t.ms / 10) * 10;
     }
-    if format == LegacyFormat::Mdvd && t.form != LegacyFormat::Frame {
+    if format == LegacyFormat::Mdvd {
         let rate = if fps.is_finite() && fps > 0.0 {
             fps
         } else {
@@ -367,11 +362,7 @@ fn match_tmp(s: &[u8]) -> Option<(Vec<u8>, &[u8])> {
 pub(crate) fn set_raw(ldial: &[u8]) -> Dialogue {
     let mut d = Dialogue::default();
     if ldial.starts_with(b"Dialogue") || ldial.starts_with(b"Comment") {
-        let tokens: Vec<&[u8]> = if ldial.is_empty() {
-            Vec::new()
-        } else {
-            ldial.split(|&b| b == b',').collect()
-        };
+        let tokens: Vec<&[u8]> = ldial.split(|&b| b == b',').collect();
         if tokens.len() >= 9 {
             d.comment = !tokens[0].starts_with(b"Dialogue");
             let first = tokens[0];
@@ -383,7 +374,6 @@ pub(crate) fn set_raw(ldial: &[u8]) -> Dialogue {
             } else if let Some(eq) = first.iter().rposition(|&b| b == b'=') {
                 d.layer = atoi(&first[eq + 1..]);
             }
-            d.format = LegacyFormat::Ass;
             set_raw_time(&mut d.start, tokens[1], LegacyFormat::Ass);
             set_raw_time(&mut d.end, tokens[2], LegacyFormat::Ass);
             d.style = tokens[3].to_vec();
@@ -410,10 +400,6 @@ pub(crate) fn set_raw(ldial: &[u8]) -> Dialogue {
             return d;
         }
     }
-    d.layer = 0;
-    d.margin_left = 0;
-    d.margin_right = 0;
-    d.margin_vertical = 0;
     if find(ldial, b" --> ").is_some() {
         d.format = LegacyFormat::Srt;
         let space = ldial.iter().position(|&b| b == b' ').unwrap_or(ldial.len());
@@ -453,13 +439,10 @@ pub(crate) fn set_raw(ldial: &[u8]) -> Dialogue {
     {
         d.non_dialogue = true;
         d.comment = true;
-        d.style = b"Default".to_vec();
         d.text = trim_right(ldial).to_vec();
-        d.format = LegacyFormat::Ass;
         d.visibility = LineVisibility::Hidden;
     } else {
         d.format = LegacyFormat::Plain;
-        d.style = b"Default".to_vec();
         let mut text = ldial.to_vec();
         text.retain(|&b| b != b'\r');
         replace_all(&mut text, b"\n", b"\\N");

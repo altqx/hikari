@@ -173,8 +173,6 @@ spelling-failed-to-initialise-the-spellchecker = Não foi possível inicializar 
 # A dictionary's language and region code, as in English (US).
 spelling-text-57cffe9a = { $arg1 } ({ $arg2 })
 
-spelling-the-edited-line-cannot-be = Não foi possível aplicar a edição à linha atual.
-
 spelling-proper-nouns = Nomes próprios
 
 spelling-names-of-places-organisations-and = Nomes de lugares, organizações e produtos mantêm a capitalização padrão.

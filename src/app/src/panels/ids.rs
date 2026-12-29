@@ -56,7 +56,6 @@ pub(crate) fn icon(panel: &str) -> &'static str {
     }
 }
 
-/// The panels qt-final's layouts keep in one container with `panel`, so they take each other's space.
 pub(crate) fn shares_space_with(panel: &str) -> &'static [&'static str] {
     match panel {
         AUDIO => &[EDITOR, ORIGINAL, GRID],

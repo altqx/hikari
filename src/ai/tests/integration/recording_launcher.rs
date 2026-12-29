@@ -5,7 +5,6 @@ use hikari_ai::sandbox::{
 use std::io;
 use std::sync::Mutex;
 
-/// Stands in for the platform's sandbox: reports `coverage` and records what it was asked to confine.
 #[derive(Debug)]
 pub struct RecordingLauncher {
     pub coverage: SandboxCoverage,

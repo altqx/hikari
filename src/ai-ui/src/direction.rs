@@ -1,7 +1,6 @@
 use gpui::{App, Div, div, prelude::*, px};
 use hikari_shell::{LayoutDirection, LocaleDirectionExt as _, program_direction};
 
-/// A row that starts on the side the program language is read from.
 pub(crate) fn flow_row(cx: &App) -> Div {
     div().flex().flex_row_for(program_direction(cx))
 }

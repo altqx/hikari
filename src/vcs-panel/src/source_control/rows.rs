@@ -62,7 +62,6 @@ pub(super) enum Row {
     Stash(StashEntry),
 }
 
-/// What a row stands for, which stays the same when the list around it changes.
 pub(super) type RowKey = (Section, Option<String>);
 
 impl Row {

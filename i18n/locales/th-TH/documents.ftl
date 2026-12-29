@@ -122,8 +122,6 @@ documents-could-not-import-line-nothing = นำเข้า { $arg1 } ไม่
 
 documents-could-not-import-nothing-was = นำเข้า { $arg1 } ไม่ได้: { $arg2 }
 
-documents-choose-where-to-save-the = เลือกตำแหน่งสำหรับบันทึกเอกสารที่ไม่มีชื่อ
-
 documents-the-file-is-not-text-9da21eb4 = ไฟล์นี้ไม่ใช่ข้อความที่ถูกต้องในการเข้ารหัสนั้น ไม่มีการเปลี่ยนแปลงใดๆ
 
 documents-the-frame-rate-in-settings = อัตราเฟรมในการตั้งค่า › การแปลง ไม่ถูกต้อง แก้ไขแล้วบันทึกอีกครั้ง
@@ -326,8 +324,6 @@ documents-last-line-lasts-s = ความยาวบรรทัดสุด�
 documents-choose-another-file = เลือกไฟล์อื่น…
 
 documents-import = นำเข้า
-
-documents-text = { $arg1 } ({ $arg2 })
 
 documents-could-not-be-saved-4243307c = บันทึก { $arg1 } ไม่ได้: { $arg2 }
 

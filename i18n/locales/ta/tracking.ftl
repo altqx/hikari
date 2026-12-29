@@ -190,8 +190,6 @@ tracking-open-tracking-data = கண்காணிப்புத் தரவ�
 
 tracking-tracking-data-txt = கண்காணிப்புத் தரவு (*.txt)
 
-tracking-all-files = அனைத்துக் கோப்புகளும் (*)
-
 tracking-apply-motion-data = அசைவுத் தரவைப் பயன்படுத்து
 
 tracking-motion-data = அசைவுத் தரவு

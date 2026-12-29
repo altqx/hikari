@@ -168,8 +168,6 @@ search-failed-to-find-match-for = 정규식과 일치하는 항목을 찾지 못
 
 search-cannot-back-up = { $arg1 }(을)를 백업할 수 없습니다.
 
-search-cannot-open-file = 파일 { $arg1 }(을)를 열 수 없습니다.
-
 search-cannot-write-file-it-was = { $arg1 }에 쓸 수 없어 파일을 변경하지 않았습니다.
 
 search-file-has-bytes-it-would-lose = { $arg1 }에서 바꿀 수 없습니다: 일부 바이트를 안전하게 디코딩해 다시 쓸 수 없습니다. 파일을 변경하지 않았습니다.
@@ -177,5 +175,3 @@ search-file-has-bytes-it-would-lose = { $arg1 }에서 바꿀 수 없습니다: �
 search-file-saved-as-utf-8 = 원래 인코딩으로 새 텍스트를 저장할 수 없어 { $arg1 }(을)를 UTF-8로 저장했습니다.
 
 search-lines-locked = { $arg1 }에서 노래방 블록이 소유한 줄을 건너뛰었습니다: { $arg2 }
-
-search-could-not-be-restored-its = { $arg1 }(을)를 복원할 수 없습니다. 백업은 { $arg2 }에 있습니다.

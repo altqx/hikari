@@ -1,8 +1,6 @@
-#![forbid(unsafe_code)]
-
 use crate::recording_launcher::RecordingLauncher;
 use hikari_ai::broker::*;
-use hikari_ai::mcp_bridge::relay_http;
+use hikari_ai::mcp_bridge::{McpBridgeConfig, relay_http_with_config};
 use hikari_ai::sandbox::{ProcessStart, SandboxLauncher, SandboxProfile};
 use hikari_ai::sidecar_host::rpc;
 use serde_json::{Value, json};
@@ -40,7 +38,6 @@ fn temp_dir(tag: &str) -> PathBuf {
     p
 }
 
-/// A broker, and what it told the sidecar.
 struct Agents {
     broker: AgentBroker,
     told: Receiver<(String, Value)>,
@@ -92,7 +89,6 @@ impl Agents {
         self.send(process, &echo);
     }
 
-    /// The next line `process` printed for the sidecar.
     fn line(&self, process: u64) -> Value {
         loop {
             let mut unread = self.unread.lock().unwrap();
@@ -415,7 +411,8 @@ fn an_agents_tools_channel_is_its_own_and_its_token_stays_out_of_arguments_and_l
     let asks_channel = |url: &str, token: &str| {
         let mut answer = Vec::new();
         let ping: &[u8] = br#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
-        relay_http(url, token, ping, &mut answer).map(|()| String::from_utf8(answer).unwrap())
+        relay_http_with_config(url, token, &McpBridgeConfig::default(), ping, &mut answer)
+            .map(|()| String::from_utf8(answer).unwrap())
     };
     let session = json!({ "session": "t1", "args": ["--x"] });
     agents.start(2, "codex", session).unwrap();
@@ -459,7 +456,6 @@ fn broker_never_starts_a_sandboxed_agent_unconfined() {
         label: &'static str,
         launcher: Option<RecordingLauncher>,
         sandbox: Option<SandboxProfile>,
-        confined: bool,
         refused: Option<&'static str>,
     }
     let whole = || Some(RecordingLauncher::new(true, true, ""));
@@ -469,43 +465,25 @@ fn broker_never_starts_a_sandboxed_agent_unconfined() {
             label: "no launcher",
             launcher: None,
             sandbox: Some(profile.clone()),
-            confined: false,
             refused: Some("this app has none"),
         },
         Case {
             label: "whole sandbox",
             launcher: whole(),
             sandbox: Some(profile.clone()),
-            confined: true,
             refused: None,
         },
         Case {
             label: "partial sandbox is only a warning",
             launcher: partial(),
-            sandbox: Some(profile.clone()),
-            confined: false,
-            refused: None,
-        },
-        Case {
-            label: "partial sandbox for a confined agent",
-            launcher: partial(),
             sandbox: Some(profile),
-            confined: true,
-            refused: Some("no seccomp"),
+            refused: None,
         },
         Case {
             label: "low rights that couldn't be set up",
             launcher: partial(),
             sandbox: Some(low_rights),
-            confined: false,
             refused: Some("no seccomp"),
-        },
-        Case {
-            label: "confined without a profile",
-            launcher: whole(),
-            sandbox: None,
-            confined: true,
-            refused: Some("no profile"),
         },
     ];
     for case in cases {
@@ -519,7 +497,6 @@ fn broker_never_starts_a_sandboxed_agent_unconfined() {
             "agent",
             AgentSpec {
                 sandbox: case.sandbox.clone(),
-                confined: case.confined,
                 ..fake_agent()
             },
         );

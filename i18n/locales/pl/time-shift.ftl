@@ -58,13 +58,6 @@ time-shift-shift = Przesuń
 
 time-shift-apply = Zastosuj
 
-time-shift-apply-to-line-s =
-    { $count ->
-        [one] Zastosuj do { $count } linijki
-        [few] Zastosuj do { $count } linijek
-       *[other] Zastosuj do { $count } linijek
-    }
-
 time-shift-shift-line-s =
     { $count ->
         [one] Przesuń { $count } linijkę
@@ -196,15 +189,7 @@ time-shift-after = po
 
 time-shift-start-within = Początek w zakresie
 
-time-shift-start-within-before = Początek w zakresie, przed
-
-time-shift-start-within-after = Początek w zakresie, po
-
 time-shift-end-within = Koniec w zakresie
-
-time-shift-end-within-before = Koniec w zakresie, przed
-
-time-shift-end-within-after = Koniec w zakresie, po
 
 time-shift-needs-keyframes = Wymaga klatek kluczowych.
 

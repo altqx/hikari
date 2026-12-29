@@ -10,9 +10,6 @@ publish.workspace = true
 [package.metadata.hikari]
 layer = "L2"
 
-[features]
-test-support = ["gpui/test-support"]
-
 [dependencies]
 gpui.workspace = true
 hikari-a11y-core.workspace = true

@@ -31,7 +31,6 @@ struct PendingOffers(HashMap<DocumentId, AssociationOffer>);
 
 impl Global for PendingOffers {}
 
-/// Offers each opened subtitle file's associated media in the Video panel's bar, as qt-final does.
 pub fn install_media_association(cx: &mut App) {
     cx.set_global(PendingOffers::default());
     if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
@@ -62,7 +61,6 @@ pub fn install_media_association(cx: &mut App) {
     }
 }
 
-/// Offers the media `document` names, whether it has other media already or not.
 pub(crate) fn offer_associations(document: DocumentId, cx: &mut App) {
     cx.default_global::<PendingOffers>().0.remove(&document);
     let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
@@ -155,7 +153,6 @@ fn show_offer_in_panel(cx: &mut App) {
     }
 }
 
-/// Drops the shown tab's offer, as the user opens a video another way.
 pub(crate) fn withdraw_offer(cx: &mut App) {
     let withdrawn = active_document(cx)
         .and_then(|document| cx.default_global::<PendingOffers>().0.remove(&document));
@@ -361,7 +358,6 @@ fn load_into_hidden_tab(
     });
 }
 
-/// Applies the frame and width / height a subtitle file keeps for its video.
 pub(crate) fn show_saved_view(frame: Option<i64>, aspect: Option<f64>, cx: &mut App) {
     if let Some((panel, aspect)) = window_video_panel(cx).zip(aspect) {
         panel.update(cx, |panel, cx| {

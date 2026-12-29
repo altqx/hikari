@@ -144,8 +144,6 @@ qc-notes-import-notes-file-f0b2023f = Импорт файла заметок
 
 qc-notes-qc-notes-txt = Заметки QC (*.txt)
 
-qc-notes-all-files = Все файлы (*)
-
 qc-notes-export-qc-notes = Экспорт заметок QC
 
 qc-notes-exported-note-s =
@@ -273,8 +271,6 @@ qc-notes-line-s-the-limit-is =
     }
 
 qc-notes-reading = Чтение
-
-qc-notes-menu-item-disabled = { $arg1 } (выкл.)
 
 qc-notes-notes-and-problems = Заметки и проблемы
 

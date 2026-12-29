@@ -526,7 +526,6 @@ source-control-left-has-changes = в нём есть изменения
 source-control-left-has-unsaved-edits = в нём есть несохранённые правки
 source-control-left-failed = его не удалось заменить
 
-source-control-accounts = Учётные записи
 source-control-accounts-sites = Хостинги Git
 source-control-accounts-keywords = GitHub, GitLab, Codeberg, Forgejo, Gitea, вход, токен
 source-control-accounts-about = Ваши учётные записи на хостингах Git для клонирования, получения, отправки и запросов на слияние. Токены хранятся в системном хранилище паролей.

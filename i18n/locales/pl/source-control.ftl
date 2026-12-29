@@ -511,7 +511,6 @@ source-control-left-has-changes = ma zmiany
 source-control-left-has-unsaved-edits = ma niezapisane zmiany
 source-control-left-failed = nie udało się go zastąpić
 
-source-control-accounts = Konta
 source-control-accounts-sites = Serwisy Git
 source-control-accounts-keywords = GitHub, GitLab, Codeberg, Forgejo, Gitea, logowanie, token
 source-control-accounts-about = Twoje konta na serwerach Git, używane do klonowania, pobierania, wypychania i pull requestów. Tokeny pozostają w systemowym magazynie haseł.

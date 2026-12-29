@@ -64,7 +64,6 @@ fn missing_styles(names: &[Vec<u8>], i18n: &I18n) -> String {
     i18n.format("search-or", &args)
 }
 
-/// The question as qt-final asks it; `answered` runs once with the choice, Escape being Cancel.
 pub(crate) fn question_dialog(
     question: &FindQuestion,
     i18n: &I18n,

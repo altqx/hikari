@@ -294,17 +294,6 @@ pub fn macro_snapshot_of(doc: &SubtitleDocument, selection: &Selection) -> Macro
     snapshot
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MacroApplyError {
-    Refused,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MacroApplyFailure {
-    pub error: MacroApplyError,
-    pub refusal: Option<CommandRefusal>,
-}
-
 fn match_in_order<T: PartialEq>(before: &[T], after: &[T]) -> Vec<Option<usize>> {
     let mut from = Vec::with_capacity(after.len());
     let mut next = 0;
@@ -476,7 +465,7 @@ fn apply_lists_as_a_step(
     styles: &[MacroStyleLine],
     dialogues: &[MacroDialogueLine],
     command_name: String,
-) -> Result<bool, MacroApplyFailure> {
+) -> Result<bool, CommandRefusal> {
     let before: HashMap<u64, &MacroDialogueLine> =
         snapshot.dialogues.iter().map(|d| (d.id, d)).collect();
     let header_changed = info != snapshot.info || styles != snapshot.styles;
@@ -499,17 +488,14 @@ fn apply_lists_as_a_step(
 
     if !changed {
         if session.revision() != snapshot.revision {
-            return Err(MacroApplyFailure {
-                error: MacroApplyError::Refused,
-                refusal: Some(CommandRefusal::StaleRevision),
-            });
+            return Err(CommandRefusal::StaleRevision);
         }
         return Ok(false);
     }
 
     let touches: BTreeSet<LineId> = snapshot.dialogues.iter().map(|d| LineId(d.id)).collect();
     let expected_revision = snapshot.revision;
-    let run_result = session.run(Command::new(
+    session.run(Command::new(
         command_name.into_bytes(),
         expected_revision,
         touches,
@@ -548,15 +534,8 @@ fn apply_lists_as_a_step(
             mark_generated_lines(doc);
             true
         },
-    ));
-
-    match run_result {
-        Ok(()) => Ok(true),
-        Err(refusal) => Err(MacroApplyFailure {
-            error: MacroApplyError::Refused,
-            refusal: Some(refusal),
-        }),
-    }
+    ))?;
+    Ok(true)
 }
 
 pub fn apply_macro_result(
@@ -565,12 +544,9 @@ pub fn apply_macro_result(
     result: &MacroResult,
     name: &str,
     caller: &str,
-) -> Result<(), MacroApplyFailure> {
+) -> Result<(), CommandRefusal> {
     if !result.valid {
-        return Err(MacroApplyFailure {
-            error: MacroApplyError::Refused,
-            refusal: Some(CommandRefusal::Invalid),
-        });
+        return Err(CommandRefusal::Invalid);
     }
 
     let mut from = snapshot.clone();
@@ -581,7 +557,7 @@ pub fn apply_macro_result(
                           styles: &[MacroStyleLine],
                           dialogues: &[MacroDialogueLine],
                           description: &str|
-     -> Result<(), MacroApplyFailure> {
+     -> Result<(), CommandRefusal> {
         let info = storable_info(info);
         let styles = storable_styles(styles, &from.styles);
         let lines = storable_dialogues(dialogues, &from.dialogues);

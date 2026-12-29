@@ -14,7 +14,6 @@ pub struct WordSegment {
     pub start: usize,
     pub end: usize,
     pub letters: bool,
-    pub number: bool,
 }
 
 impl WordSegment {
@@ -27,55 +26,19 @@ impl WordSegment {
     }
 }
 
-/// One-character case mapping: ASCII (`"C"` locale) or full Unicode letters.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum CaseMapping {
-    #[default]
-    Ascii,
-    Unicode,
-}
-
-impl CaseMapping {
-    pub fn is_upper(self, c: char) -> bool {
-        match self {
-            Self::Ascii => c.is_ascii_uppercase(),
-            Self::Unicode => c.is_uppercase(),
-        }
-    }
-
-    pub fn to_upper(self, c: char) -> char {
-        match self {
-            Self::Ascii => c.to_ascii_uppercase(),
-            Self::Unicode => {
-                let mut iter = c.to_uppercase();
-                match (iter.next(), iter.next()) {
-                    (Some(single), None) => single,
-                    _ => c,
-                }
-            }
-        }
-    }
-
-    pub fn to_lower(self, c: char) -> char {
-        match self {
-            Self::Ascii => c.to_ascii_lowercase(),
-            Self::Unicode => {
-                let mut iter = c.to_lowercase();
-                match (iter.next(), iter.next()) {
-                    (Some(single), None) => single,
-                    _ => c,
-                }
-            }
-        }
+pub(crate) fn upper_char(c: char) -> char {
+    let mut iter = c.to_uppercase();
+    match (iter.next(), iter.next()) {
+        (Some(single), None) => single,
+        _ => c,
     }
 }
 
-/// Returns [`CaseMapping::Unicode`] when `every_letter` is true, else [`CaseMapping::Ascii`].
-pub const fn legacy_case_mapping(every_letter: bool) -> CaseMapping {
-    if every_letter {
-        CaseMapping::Unicode
-    } else {
-        CaseMapping::Ascii
+pub(crate) fn lower_char(c: char) -> char {
+    let mut iter = c.to_lowercase();
+    match (iter.next(), iter.next()) {
+        (Some(single), None) => single,
+        _ => c,
     }
 }
 
@@ -87,7 +50,6 @@ pub type CustomSegmenter = Arc<dyn Fn(&str, &mut Vec<WordSegment>) + Send + Sync
 pub enum WordSegmenter {
     #[default]
     Icu,
-    Ascii,
     Custom(CustomSegmenter),
 }
 
@@ -96,7 +58,6 @@ impl WordSegmenter {
         out.clear();
         match self {
             Self::Icu => icu_word_segments_into(text, out),
-            Self::Ascii => ascii_word_segments_into(text, out),
             Self::Custom(f) => f(text, out),
         }
     }
@@ -108,18 +69,16 @@ impl WordSegmenter {
     }
 }
 
-/// Combined word segmenter and case mapping used by spell checking and walks.
+/// Word segmenter used by spell checking and walks.
 #[derive(Clone, Default)]
 pub struct SpellingText {
     pub segment: WordSegmenter,
-    pub cases: CaseMapping,
 }
 
-/// Standard ICU-compatible word segmentation paired with [`legacy_case_mapping`].
-pub fn legacy_spelling_text(every_letter: bool) -> SpellingText {
+/// Standard ICU-compatible word segmentation.
+pub fn legacy_spelling_text() -> SpellingText {
     SpellingText {
         segment: WordSegmenter::Icu,
-        cases: legacy_case_mapping(every_letter),
     }
 }
 
@@ -165,17 +124,17 @@ fn mergeable_script(s: &str) -> Option<Script> {
     found
 }
 
-fn classify_icu_segment(seg: &str) -> (bool, bool) {
+fn is_icu_letter_segment(seg: &str) -> bool {
     // ICU assigns a mixed word its last rule's status: "abc123" is a number, "4ever" is letters.
     for ch in seg.chars().rev() {
         if ch.is_numeric() {
-            return (false, true);
+            return false;
         }
         if ch.is_alphabetic() && !is_sea_non_letter_mark(ch) {
-            return (true, false);
+            return true;
         }
     }
-    (false, false)
+    false
 }
 
 fn emit_sea_run(run: &str, run_start: usize, out: &mut Vec<WordSegment>) {
@@ -190,22 +149,18 @@ fn emit_sea_run(run: &str, run_start: usize, out: &mut Vec<WordSegment>) {
         if bp <= prev || bp > run.len() || graphemes.binary_search(&bp).is_err() {
             continue;
         }
-        let (letters, number) = classify_icu_segment(&run[prev..bp]);
         out.push(WordSegment {
             start: run_start + prev,
             end: run_start + bp,
-            letters,
-            number,
+            letters: is_icu_letter_segment(&run[prev..bp]),
         });
         prev = bp;
     }
     if prev < run.len() {
-        let (letters, number) = classify_icu_segment(&run[prev..]);
         out.push(WordSegment {
             start: run_start + prev,
             end: run_start + run.len(),
-            letters,
-            number,
+            letters: is_icu_letter_segment(&run[prev..]),
         });
     }
 }
@@ -258,7 +213,6 @@ pub fn icu_word_segments_into(text: &str, out: &mut Vec<WordSegment>) {
                 start,
                 end: etc_end,
                 letters: false,
-                number: false,
             });
             skip_until = etc_end;
             continue;
@@ -276,63 +230,20 @@ pub fn icu_word_segments_into(text: &str, out: &mut Vec<WordSegment>) {
                 start,
                 end,
                 letters: true,
-                number: false,
             });
             prev_han = true;
             continue;
         }
 
         prev_han = false;
-        let (letters, number) = classify_icu_segment(seg);
         out.push(WordSegment {
             start,
             end,
-            letters,
-            number,
+            letters: is_icu_letter_segment(seg),
         });
     }
 
     if let Some((_, run_start, run_end)) = sea_run {
         emit_sea_run(&text[run_start..run_end], run_start, out);
-    }
-}
-
-/// Splits `text` into ASCII alphanumeric runs (every other character is its own segment).
-pub fn ascii_word_segments_into(text: &str, out: &mut Vec<WordSegment>) {
-    out.clear();
-    let bytes = text.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        let ch = text[i..].chars().next().unwrap();
-        if ch.is_ascii_alphabetic() || ch.is_ascii_digit() {
-            let start = i;
-            let mut letters = false;
-            while i < bytes.len() {
-                let b = bytes[i];
-                if b.is_ascii_alphabetic() {
-                    letters = true;
-                    i += 1;
-                } else if b.is_ascii_digit() {
-                    i += 1;
-                } else {
-                    break;
-                }
-            }
-            out.push(WordSegment {
-                start,
-                end: i,
-                letters,
-                number: !letters,
-            });
-        } else {
-            let next = i + ch.len_utf8();
-            out.push(WordSegment {
-                start: i,
-                end: next,
-                letters: false,
-                number: false,
-            });
-            i = next;
-        }
     }
 }

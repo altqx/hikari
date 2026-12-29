@@ -78,7 +78,6 @@ actions!(
     ]
 );
 
-/// Registers default keybindings for [`AssTextInput`].
 pub fn bind_ass_input_keys(cx: &mut App) {
     let ctx = Some(ASS_TEXT_INPUT_CONTEXT);
     #[cfg(target_os = "macos")]
@@ -234,7 +233,6 @@ impl AssInputKind {
     }
 }
 
-/// An edit a [`AssInputKind::Masked`] input leaves to its owner.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MaskedKey {
     Type(String),
@@ -245,7 +243,6 @@ pub enum MaskedKey {
     Cut,
 }
 
-/// Events emitted by [`AssTextInput`] for [`crate::EditorPanel`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AssTextInputEvent {
     Masked(MaskedKey),
@@ -258,12 +255,7 @@ pub enum AssTextInputEvent {
         start_utf16: usize,
         end_utf16: usize,
     },
-    Commit {
-        advance: bool,
-    },
-    InsertLineBreak {
-        soft: bool,
-    },
+    Commit,
     TabStop {
         reverse: bool,
     },
@@ -276,7 +268,6 @@ pub enum AssTextInputEvent {
     Redo,
     ContextMenuRequested {
         offset_utf8: usize,
-        offset_utf16: usize,
         from_keyboard: bool,
     },
     DoubleClicked {
@@ -424,8 +415,6 @@ fn without_line_breaks<'a>(text: &'a str, line_break: &str) -> Cow<'a, str> {
     Cow::Owned(out)
 }
 
-/// The part of `text` on a row laid out in `paragraph`, up to where End puts the caret: before the
-/// last character of a wrapped row. `text` may have changed since it was laid out.
 fn row_in_text(
     text: &str,
     paragraph: Range<usize>,
@@ -450,7 +439,6 @@ fn has_shortcut(key: &'static str, window: &Window, cx: &App) -> bool {
     Keystroke::parse(key).is_ok_and(|key| command_of_key(&key, window, cx).is_some())
 }
 
-/// Multi-line ASS-aware text input with syntax highlighting, spell underlines, IME and AccessKit support.
 pub struct AssTextInput {
     focus_handle: FocusHandle,
     aria_label: SharedString,
@@ -660,19 +648,6 @@ impl AssTextInput {
         self.popup_open = open;
     }
 
-    pub fn expire_composition_guard(&mut self) {
-        self.last_composition_end = None;
-    }
-
-    pub fn click_position_for_utf8(&self, offset: usize) -> Option<Point<Pixels>> {
-        let bounds = self.last_bounds?;
-        let pos = self.position_for_utf8(offset)?;
-        Some(point(
-            bounds.left() + pos.x,
-            bounds.top() + pos.y + self.last_line_height * 0.5,
-        ))
-    }
-
     pub fn menu_capabilities(&self, cx: &App) -> TextMenuCapabilities {
         TextMenuCapabilities {
             read_only: self.read_only,
@@ -701,7 +676,6 @@ impl AssTextInput {
         }
     }
 
-    /// Shows `name` for the typed start of it, with the rest selected so that typing on replaces it.
     pub(crate) fn show_completion(&mut self, name: &str, window: &Window, cx: &mut Context<Self>) {
         let typed = self.content.len();
         self.double_clicked = None;
@@ -841,7 +815,6 @@ impl AssTextInput {
         }
         cx.emit(AssTextInputEvent::ContextMenuRequested {
             offset_utf8: offset,
-            offset_utf16: self.offset_to_utf16(offset),
             from_keyboard: false,
         });
     }
@@ -886,7 +859,6 @@ impl AssTextInput {
         ))
     }
 
-    /// Synchronizes displayed text and syntax runs from `LineEditorState` without emitting `Changed`.
     pub fn sync_from_state(
         &mut self,
         text: &str,
@@ -1165,7 +1137,6 @@ impl AssTextInput {
         self.index_for_local_point(point(position.x - bounds.left(), position.y - bounds.top()))
     }
 
-    /// The character under `position`, when it is on a row of the text.
     pub(crate) fn text_index_under(&self, position: Point<Pixels>) -> Option<usize> {
         let bounds = self.last_bounds?;
         let index = self.index_for_mouse_position(position);
@@ -1612,19 +1583,12 @@ impl AssTextInput {
             cx.emit(AssTextInputEvent::CompositionEnded);
             return;
         }
-        cx.emit(AssTextInputEvent::Commit { advance: true });
+        cx.emit(AssTextInputEvent::Commit);
     }
 
-    fn shift_enter(&mut self, _: &ShiftEnter, _: &mut Window, cx: &mut Context<Self>) {
-        if self.kind.single_row() {
-            return;
-        }
-        cx.emit(AssTextInputEvent::InsertLineBreak { soft: false });
-    }
+    fn shift_enter(&mut self, _: &ShiftEnter, _: &mut Window, _: &mut Context<Self>) {}
 
-    fn ctrl_enter(&mut self, _: &CtrlEnter, _: &mut Window, cx: &mut Context<Self>) {
-        cx.emit(AssTextInputEvent::Commit { advance: false });
-    }
+    fn ctrl_enter(&mut self, _: &CtrlEnter, _: &mut Window, _: &mut Context<Self>) {}
 
     fn tab(&mut self, _: &Tab, _: &mut Window, cx: &mut Context<Self>) {
         cx.emit(AssTextInputEvent::TabStop { reverse: false });
@@ -1643,10 +1607,8 @@ impl AssTextInput {
     }
 
     fn open_context_menu(&mut self, _: &OpenContextMenu, _: &mut Window, cx: &mut Context<Self>) {
-        let offset = self.cursor_utf8();
         cx.emit(AssTextInputEvent::ContextMenuRequested {
-            offset_utf8: offset,
-            offset_utf16: self.offset_to_utf16(offset),
+            offset_utf8: self.cursor_utf8(),
             from_keyboard: true,
         });
     }
@@ -1936,7 +1898,6 @@ fn syntax_colour(theme: &ResolvedTheme, role: SyntaxRole) -> Hsla {
     colour.to_hsla()
 }
 
-/// Builds contiguous GPUI [`TextRun`]s covering `text` by merging syntax roles, spell underlines, and IME preedit.
 pub fn build_text_runs(
     text: &str,
     base_font: &gpui::Font,

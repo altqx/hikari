@@ -49,11 +49,7 @@ audio-stop-playback = இயக்கத்தை நிறுத்து
 
 audio-play-to-the-end = இறுதிவரை இயக்கு
 
-audio-in = இன்
-
 audio-add-lead-in-to-the = செயலில் உள்ள வரிக்கு லீட்-இன் சேர்
-
-audio-out = அவுட்
 
 audio-add-lead-out-to-the = செயலில் உள்ள வரிக்கு லீட்-அவுட் சேர்
 
@@ -93,8 +89,6 @@ audio-options-for-applying-changes = மாற்றங்களைப் பய
 audio-apply-changes-automatically = மாற்றங்களைத் தானாகப் பயன்படுத்து
 
 audio-go-to-the-next-line = பயன்படுத்திய பின் அடுத்த வரிக்குச் செல்
-
-audio-line-e74a3be3 = வரி
 
 audio-line-timing = வரி நேரமிடல்
 

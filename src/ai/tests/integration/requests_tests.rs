@@ -1,5 +1,3 @@
-#![forbid(unsafe_code)]
-
 use hikari_ai::ApiCaller;
 use hikari_ai::http_relay::HttpRelay;
 use hikari_ai::providers::*;
@@ -303,16 +301,20 @@ fn ai_requests_whose_host_is_gone_still_answer() {
 #[test]
 fn ai_requests_refresh_catalogue_keeps_user_corrections() {
     let providers = make_providers("old/model");
-    providers.lock().unwrap().set_capabilities(
-        "oa",
-        "b/model",
-        Capabilities {
-            tools: false,
-            vision: true,
-            video: true,
-            ..Capabilities::default()
-        },
-    );
+    {
+        let mut guard = providers.lock().unwrap();
+        let mut corrected = guard.config().provider("oa").unwrap().clone();
+        corrected.capability_overrides.insert(
+            "b/model".to_owned(),
+            Capabilities {
+                tools: false,
+                vision: true,
+                video: true,
+                ..Capabilities::default()
+            },
+        );
+        guard.add(corrected, "sk-user-secret").unwrap();
+    }
     let (host, dir) = make_host("refresh");
     let weak = host.weak();
     let reqs = AiRequests::new(Arc::clone(&providers), Arc::new(move || Some(weak.clone())));

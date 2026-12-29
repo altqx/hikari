@@ -22,7 +22,6 @@ const LEAST_WIDTH: f32 = 180.0;
 const FILTER_HEIGHT: f32 = 24.0;
 const SCROLL_BAR_ROOM: f32 = 12.0;
 
-/// What a [`DropdownList`] shows.
 pub(super) struct ListContent {
     pub items: std::rc::Rc<[SharedString]>,
     pub selected: Option<usize>,
@@ -30,7 +29,6 @@ pub(super) struct ListContent {
     pub dir: LayoutDirection,
 }
 
-/// The open list of a [`ScriptDropdown`], in its own window.
 pub(super) struct DropdownList {
     owner: WeakEntity<ScriptDropdown>,
     host: AnyWindowHandle,
@@ -55,7 +53,6 @@ fn height_for(rows: usize, filter: bool, cx: &App) -> Pixels {
     px(row_height(cx) * rows as f32 + 2.0 * PADDING + filter)
 }
 
-/// The room a list of all `items` takes.
 pub(super) fn room_for(items: &[SharedString], window: &Window, cx: &App) -> Size<Pixels> {
     let text = f32::from(widest_text(items, FontWeight::NORMAL, window, cx));
     size(
@@ -64,12 +61,10 @@ pub(super) fn room_for(items: &[SharedString], window: &Window, cx: &App) -> Siz
     )
 }
 
-/// The height the list of `items` has under `filter`.
 pub(super) fn height_with(filter: &str, items: &[SharedString], cx: &App) -> Pixels {
     height_for(matching(items, filter).len(), has_filter(items), cx)
 }
 
-/// What a key adds to the filter.
 pub(super) fn filter_text(event: &KeyDownEvent) -> Option<&str> {
     typed(event).or_else(|| (event.keystroke.key == "space").then_some(" "))
 }

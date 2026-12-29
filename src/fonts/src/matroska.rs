@@ -4,48 +4,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use hikari_matroska::{
-    AttachmentBlob, AttachmentReadLimits, AttachmentReader, EbmlAttachmentReader,
-    MatroskaAttachment, MatroskaError,
+    AttachmentMeta, AttachmentReadLimits, AttachmentReader, EbmlAttachmentReader, MatroskaError,
 };
 
 use crate::collector::CollectorOutput;
 use crate::service::FontAttachment;
 
-/// Raw Matroska attachment metadata and payload handed in from L0 `hikari-matroska` / `hikari-media-helper`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MatroskaAttachmentInput {
-    pub track: i32,
-    pub has_filename: bool,
-    pub filename: Vec<u8>,
-    pub mimetype: Vec<u8>,
-    pub data: Arc<[u8]>,
-}
-
-impl From<&MatroskaAttachment> for MatroskaAttachmentInput {
-    fn from(value: &MatroskaAttachment) -> Self {
-        Self {
-            track: value.track,
-            has_filename: value.has_filename,
-            filename: value.filename.clone(),
-            mimetype: value.mimetype.clone(),
-            data: Arc::clone(&value.data),
-        }
-    }
-}
-
-impl From<AttachmentBlob> for MatroskaAttachmentInput {
-    fn from(value: AttachmentBlob) -> Self {
-        Self {
-            track: value.meta.track,
-            has_filename: value.meta.has_filename,
-            filename: value.meta.filename,
-            mimetype: value.meta.mimetype,
-            data: value.data,
-        }
-    }
-}
-
-/// Filtered and safely named font attachment extracted from an MKV container.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MatroskaFont {
     pub track: i32,
@@ -53,7 +17,6 @@ pub struct MatroskaFont {
     pub data: Arc<[u8]>,
 }
 
-/// Discovery state of MKV font attachments for one open tab.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MatroskaFontTabStatus {
     NotMkv,
@@ -62,7 +25,6 @@ pub enum MatroskaFontTabStatus {
     Fonts,
 }
 
-/// Per-tab MKV font batch passed to [`save_matroska_fonts`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MatroskaFontTab {
     pub video_path: String,
@@ -70,7 +32,6 @@ pub struct MatroskaFontTab {
     pub fonts: Vec<MatroskaFont>,
 }
 
-/// Per-tab result returned by [`save_matroska_fonts`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MatroskaFontsSaved {
     pub saved: Vec<bool>,
@@ -95,7 +56,7 @@ pub fn is_font_mimetype(mimetype: &[u8]) -> bool {
     )
 }
 
-fn attachment_name(a: &MatroskaAttachmentInput) -> String {
+fn attachment_name(a: &AttachmentMeta) -> String {
     let mut name = if a.has_filename && !a.filename.is_empty() {
         match std::str::from_utf8(&a.filename) {
             Ok(valid) => valid.to_owned(),
@@ -150,25 +111,6 @@ impl OwnNames {
         }
         own
     }
-}
-
-/// Filters `attachments` to font payloads and sanitizes each attachment's basename.
-pub fn matroska_fonts(attachments: &[MatroskaAttachmentInput]) -> Vec<MatroskaFont> {
-    let fonts = attachments.iter().filter(|a| is_font_mimetype(&a.mimetype));
-    OwnNames::default().give(fonts.map(|a| MatroskaFont {
-        track: a.track,
-        name: attachment_name(a),
-        data: Arc::clone(&a.data),
-    }))
-}
-
-/// Filters `hikari-matroska` attachments directly to sanitized [`MatroskaFont`] entries.
-pub fn matroska_fonts_from_attachments(attachments: &[MatroskaAttachment]) -> Vec<MatroskaFont> {
-    let inputs: Vec<_> = attachments
-        .iter()
-        .map(MatroskaAttachmentInput::from)
-        .collect();
-    matroska_fonts(&inputs)
 }
 
 /// Reads the fonts of every tab's video. A font that several videos hold is listed once, and names
@@ -257,11 +199,10 @@ fn read_fonts(
             read => read?,
         };
         remaining_bytes = remaining_bytes.saturating_sub(blob.data.len());
-        let input = MatroskaAttachmentInput::from(blob);
         fonts.push(MatroskaFont {
-            track: input.track,
-            name: attachment_name(&input),
-            data: input.data,
+            track: blob.meta.track,
+            name: attachment_name(&blob.meta),
+            data: blob.data,
         });
     }
     Ok(fonts)

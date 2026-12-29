@@ -3,7 +3,7 @@ use gpui::{
     IntoElement, LayoutId, ParentElement, Pixels, Position, SharedString, Style, Styled, Window,
     accesskit, div, px,
 };
-use hikari_a11y_core::{LivePoliteness, PendingAnnouncement};
+use hikari_a11y_core::LivePoliteness;
 
 /// Invisible element that exposes a screen-reader live region with a stable [`ElementId`].
 ///
@@ -108,8 +108,6 @@ impl Element for LiveRegion {
 pub struct AnnouncementHost {
     polite: Option<SharedString>,
     assertive: Option<SharedString>,
-    polite_gen: u64,
-    assertive_gen: u64,
 }
 
 impl AnnouncementHost {
@@ -123,7 +121,6 @@ impl AnnouncementHost {
             return;
         }
         self.polite = Some(message);
-        self.polite_gen += 1;
         cx.notify();
     }
 
@@ -133,51 +130,7 @@ impl AnnouncementHost {
             return;
         }
         self.assertive = Some(message);
-        self.assertive_gen += 1;
         cx.notify();
-    }
-
-    /// Zero-allocation no-op when `!window.is_a11y_active()`.
-    #[inline]
-    pub fn announce_if_active(
-        &mut self,
-        window: &Window,
-        build: impl FnOnce() -> Option<PendingAnnouncement>,
-        cx: &mut Context<Self>,
-    ) {
-        if !window.is_a11y_active() {
-            return;
-        }
-        if let Some(announcement) = build() {
-            match announcement.politeness {
-                LivePoliteness::Polite => self.announce_polite(announcement.text, cx),
-                LivePoliteness::Assertive => self.announce_assertive(announcement.text, cx),
-            }
-        }
-    }
-
-    pub fn clear(&mut self, cx: &mut Context<Self>) {
-        if self.polite.is_some() || self.assertive.is_some() {
-            self.polite = None;
-            self.assertive = None;
-            cx.notify();
-        }
-    }
-
-    pub fn last_polite(&self) -> Option<&SharedString> {
-        self.polite.as_ref()
-    }
-
-    pub fn last_assertive(&self) -> Option<&SharedString> {
-        self.assertive.as_ref()
-    }
-
-    pub fn polite_generation(&self) -> u64 {
-        self.polite_gen
-    }
-
-    pub fn assertive_generation(&self) -> u64 {
-        self.assertive_gen
     }
 
     /// Renders the pair of invisible live-region elements for this window.

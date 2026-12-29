@@ -25,7 +25,6 @@ afterEach(() => {
         server.stop(true);
 });
 
-/** Qt's side: a tools channel for the session, and a guard that names it in `session/new`. */
 function harness(answers: Partial<Record<OperationName, unknown>> = {}, env: Record<string, string> = {},
     system = "Be brief.", child?: ReturnType<typeof qtLink>, model = "") {
     const log = join(mkdtempSync(join(tmpdir(), "fake-acp-")), "log");

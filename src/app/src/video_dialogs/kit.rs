@@ -43,7 +43,6 @@ pub(crate) fn push_button(
     if primary { button.primary() } else { button }
 }
 
-/// Children keep their own width and stand where a line starts.
 pub(crate) fn column(gap: f32, dir: LayoutDirection) -> Div {
     let column = div().flex().flex_col().gap(px(gap)).text_align_for(dir);
     match dir {
@@ -52,7 +51,6 @@ pub(crate) fn column(gap: f32, dir: LayoutDirection) -> Div {
     }
 }
 
-/// Labels in a column as wide as the widest, each beside its field.
 pub(crate) fn form<const N: usize>(rows: [(SharedString, AnyElement); N], cx: &App) -> Div {
     let dir = program_direction(cx);
     let cells = rows.into_iter().flat_map(|(label, field)| {
@@ -80,7 +78,6 @@ pub(crate) fn note(text: impl Into<SharedString>, colour: Colour) -> Div {
     div().text_color(rgba(colour)).child(text.into())
 }
 
-/// A text field's state in the view `V`, which is drawn again when the text changes.
 pub(crate) fn text_input<V: 'static>(
     text: &str,
     window: &mut Window,

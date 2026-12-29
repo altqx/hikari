@@ -6,7 +6,7 @@ use gpui::{
 };
 use hikari_audio_core::{
     AudioFieldTime, AudioKaraoke, AudioKaraokeMouse, AudioMouse, AudioMouseButton,
-    AudioMouseResult, AudioMouseType, AudioSnapContext, AudioTimingSelection, KaraokeMousePort,
+    AudioMouseResult, AudioMouseType, AudioSnapContext, AudioTimingSelection,
     karaoke_label_measure,
 };
 use hikari_shell::{set_status_text, shown_session};
@@ -79,7 +79,7 @@ impl AudioPanelView {
                 .then(|| self.current_video_frame())
                 .flatten(),
         };
-        let shown_syllable = |k: &AudioKaraoke| (k.hover(), k.character(), k.current());
+        let shown_syllable = |k: &AudioKaraoke| (k.hover, k.character, k.current);
         let syllable_before = shown_syllable(&self.karaoke);
         let field = self.field_time(cx);
         let field_time = |ms: i32| field.map_or(ms, |field| field.at(ms));
@@ -384,7 +384,6 @@ impl AudioPanelView {
         cx.notify();
     }
 
-    /// Follows a drag that started on the waveform wherever the pointer goes in the window.
     pub(super) fn drag_tracker(&self, cx: &Context<Self>) -> AnyElement {
         let entity = cx.entity().downgrade();
         canvas(

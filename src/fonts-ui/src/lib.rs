@@ -23,38 +23,36 @@ use std::sync::atomic::AtomicBool;
 use gpui::{App, AppContext as _, BorrowAppContext as _, Entity, Global, Subscription};
 use hikari_fonts::{
     FontAttachment, FontCollection, FontError, FontReport, FontRequest, FontServiceEnvironment,
-    FontServicePort, NameMatch, ReimportCheck, RequestReport, ResolvedFace, SelectionStage,
-    SystemFace,
+    FontServicePort, ReimportCheck, RequestReport, SystemFace,
 };
-use hikari_seams::FontResolver;
 use hikari_shell::font_checks::{FontFamiliesWanted, FontFamilyChecks, FontFamilyChecksHandle};
 use hikari_shell::font_scan::FontScanHandle;
 use hikari_shell::{
-    CommandRegistry, EditboxSelection, I18nHandle, MediaSessionHandle, Need, ServiceRegistryGlobal,
-    SettingsHandle, WorkspaceHandle, editbox_selection,
+    CommandRegistry, EditboxSelection, I18nHandle, MediaSessionHandle, Need, SettingsHandle,
+    WorkspaceHandle, editbox_selection,
 };
 use hikari_subtitle::{AttachmentKind, Document, DocumentParts, Record, SharedLine};
 
 pub use catalog_bar_view::FontCatalogBarView;
-pub use catalog_window::{CatalogWindowNotice, FontCatalogWindowState, FontsFromSubtitlesState};
+pub use catalog_window::{FontCatalogWindowState, FontsFromSubtitlesState};
 pub use catalog_window_view::{
     FONT_CATALOGS_DIALOG_ID, FontCatalogWindowView, open_font_catalogs, start_new_font_catalog,
 };
 pub use catalogs::{
-    CatalogAutosaveState, CatalogLoadClash, CatalogLoadCounts, CatalogLoadPreview, FolderFonts,
-    FontCatalogsEntity, FontCatalogsEvent, FontCatalogsSettings, FontsFromSubtitlesOutcome,
+    CatalogLoadClash, CatalogLoadCounts, CatalogLoadPreview, FolderFonts, FontCatalogsEntity,
+    FontCatalogsEvent, FontCatalogsSettings, FontsFromSubtitlesOutcome,
 };
 pub use collector::{
     CollectorConflict, CollectorRowState, CollectorRowView, CollectorStage, CollectorStop,
-    FontCollectorEntity, FontCollectorEvent, GLOBAL_OPEN_FONT_COLLECTOR, OtherVideoRenderer,
+    FontCollectorEntity, GLOBAL_OPEN_FONT_COLLECTOR, OtherVideoRenderer,
 };
 pub use collector_view::{FONT_COLLECTOR_DIALOG_ID, FontCollectorView, open_font_collector};
 pub use from_subtitles_view::{
     FONTS_FROM_SUBTITLES_DIALOG_ID, FontsFromSubtitlesView, open_fonts_from_subtitles,
 };
 pub use picker::{
-    FONT_PICKER_DIALOG_ID, FontPickerEvent, FontPickerSampleSource, FontPickerState,
-    FontPickerView, open_font_picker,
+    FONT_PICKER_DIALOG_ID, FontPickerSampleSource, FontPickerState, FontPickerView,
+    open_font_picker,
 };
 pub use tiered_catalogs::{CatalogClash, CatalogKey, CatalogRow};
 
@@ -63,51 +61,35 @@ pub const EDITBOX_CHANGE_FONT: &str = "EDITBOX_CHANGE_FONT";
 const MAX_DECODED_ATTACHMENTS: usize = 256;
 const MAX_DECODED_ATTACHMENT_BYTES: usize = 64 * 1024 * 1024;
 
-/// Process-wide [`FontServicePort`] provided by L4 (`hikari-app`) or test harnesses.
 pub struct FontServiceGlobal(pub Arc<dyn FontServicePort>);
 
 impl Global for FontServiceGlobal {}
 
-/// App-wide handle to the live [`FontCatalogsEntity`].
 pub struct FontCatalogsHandle(pub Entity<FontCatalogsEntity>);
 
 impl Global for FontCatalogsHandle {}
 
-/// App-wide handle to the live [`FontCollectorEntity`].
 pub struct FontCollectorHandle(pub Entity<FontCollectorEntity>);
 
 impl Global for FontCollectorHandle {}
 
-/// App-wide handle to the Choose font [`FontPickerState`].
 pub struct FontPickerHandle(pub Entity<FontPickerState>);
 
 impl Global for FontPickerHandle {}
 
-/// App-wide handle to the Manage font catalogues [`FontCatalogWindowState`].
 pub struct FontCatalogWindowHandle(pub Entity<FontCatalogWindowState>);
 
 impl Global for FontCatalogWindowHandle {}
 
-/// App-wide handle to the Add fonts from subtitles [`FontsFromSubtitlesState`].
 pub struct FontsFromSubtitlesHandle(pub Entity<FontsFromSubtitlesState>);
 
 impl Global for FontsFromSubtitlesHandle {}
 
-/// Holds live settings/workspace subscriptions owned by `hikari-fonts-ui`.
 pub struct FontsUiSubscriptions(#[allow(dead_code)] Vec<Subscription>);
 
 impl Global for FontsUiSubscriptions {}
 
-/// Lightweight L3 fallback [`FontServicePort`] delegating face enumeration to `hikari_seams::FontResolver`.
-pub struct FallbackFontService {
-    resolver: Arc<dyn FontResolver>,
-}
-
-impl FallbackFontService {
-    pub fn new(resolver: Arc<dyn FontResolver>) -> Self {
-        Self { resolver }
-    }
-}
+pub struct FallbackFontService;
 
 impl FontServicePort for FallbackFontService {
     fn resolve(
@@ -115,89 +97,21 @@ impl FontServicePort for FallbackFontService {
         _environment: &FontServiceEnvironment,
         requests: &[FontRequest],
     ) -> Result<FontReport, FontError> {
-        let faces = self.resolver.list_faces();
-        let mut resolved_faces = Vec::new();
-        let mut reports = Vec::with_capacity(requests.len());
-        for req in requests {
-            let want = req.family.to_lowercase();
-            let found = faces.iter().find(|f| f.family.to_lowercase() == want);
-            match found {
-                Some(face) => {
-                    let idx = resolved_faces.len();
-                    resolved_faces.push(ResolvedFace {
-                        stage: SelectionStage::Requested,
-                        requested_family: req.family.clone(),
-                        bold: if req.bold { 700 } else { 400 },
-                        italic: i32::from(req.italic),
-                        face_index: i64::from(face.face_index),
-                        family_names: vec![face.family.clone()],
-                        name_match: NameMatch::Family,
-                        path: face
-                            .path
-                            .as_ref()
-                            .map(|p| p.to_string_lossy().into_owned())
-                            .unwrap_or_default(),
-                        emboldened: req.bold && face.weight < 600,
-                        italicized: req.italic && !face.italic,
-                        ..ResolvedFace::default()
-                    });
-                    reports.push(RequestReport {
-                        request: req.clone(),
-                        faces: vec![idx],
-                        requested_family_found: true,
-                        substituted: false,
-                        fallback_used: false,
-                        missing_glyphs: Vec::new(),
-                    });
-                }
-                None => {
-                    reports.push(RequestReport {
-                        request: req.clone(),
-                        ..RequestReport::default()
-                    });
-                }
-            }
-        }
+        let requests = requests
+            .iter()
+            .map(|request| RequestReport {
+                request: request.clone(),
+                ..RequestReport::default()
+            })
+            .collect();
         Ok(FontReport {
-            faces: resolved_faces,
-            requests: reports,
+            requests,
             ..FontReport::default()
         })
     }
 
     fn system_faces(&self) -> Vec<SystemFace> {
-        self.resolver
-            .list_faces()
-            .into_iter()
-            .map(|face| SystemFace {
-                families: vec![face.family.clone()],
-                listed_family: face.family,
-                style: face.style,
-                path: face
-                    .path
-                    .map(|p| p.to_string_lossy().into_owned())
-                    .unwrap_or_default(),
-                index: face.face_index as i32,
-                weight: i32::from(face.weight),
-                italic: face.italic,
-                ..SystemFace::default()
-            })
-            .collect()
-    }
-
-    fn picker_faces(&self, environment: &FontServiceEnvironment) -> Vec<SystemFace> {
-        let mut out = if environment.system_fonts {
-            self.system_faces()
-        } else {
-            Vec::new()
-        };
-        for ext in &environment.external_fonts {
-            out.extend(hikari_fonts::external_faces(ext));
-        }
-        for att in &environment.attachments {
-            out.extend(hikari_fonts::external_faces(att));
-        }
-        out
+        Vec::new()
     }
 
     fn faces_cover(
@@ -316,14 +230,6 @@ pub fn decode_document_font_attachments(parts: &DocumentParts<SharedLine>) -> Ve
     out
 }
 
-/// Decodes ASS `[Fonts]` attachments while also returning the exact names of all `[Fonts]` entries.
-pub fn document_font_attachment_names(parts: &DocumentParts<SharedLine>) -> Vec<String> {
-    decode_document_font_attachments(parts)
-        .into_iter()
-        .map(|a| a.name)
-        .collect()
-}
-
 fn trim_ascii_whitespace(bytes: &[u8]) -> &[u8] {
     let start = bytes
         .iter()
@@ -387,12 +293,6 @@ fn decode_ass_uuencode(encoded: &[u8], max_bytes: usize) -> Vec<u8> {
     out
 }
 
-/// Checks whether a parsed document uses the ASS format (which supports `[Fonts]` attachments).
-pub fn is_ass_document(parts: &DocumentParts<SharedLine>) -> bool {
-    parts.format == hikari_subtitle::SubtitleFormat::Ass
-}
-
-/// Returns the default ASS font values from the `[V4+ Styles]` entry matching `style_name`.
 pub fn style_font_values(
     doc: &Document<SharedLine>,
     style_name: &str,
@@ -468,23 +368,12 @@ fn show_font_scan(catalogs: &Entity<FontCatalogsEntity>, cx: &mut App) -> Subscr
     })
 }
 
-/// Installs [`FontServiceGlobal`], [`FontCatalogsHandle`], [`FontCollectorHandle`], and commands.
 pub fn register_fonts_ui(
     cx: &mut App,
-    service: Option<Arc<dyn FontServicePort>>,
+    service: Arc<dyn FontServicePort>,
     catalog_dir: Option<PathBuf>,
 ) {
-    let resolved_service: Arc<dyn FontServicePort> = match service {
-        Some(svc) => svc,
-        None => {
-            let resolver = cx
-                .try_global::<ServiceRegistryGlobal>()
-                .map(|g| Arc::clone(g.0.font_resolver()))
-                .unwrap_or_else(|| Arc::new(hikari_seams::NoopFontResolver));
-            Arc::new(FallbackFontService::new(resolver))
-        }
-    };
-    cx.set_global(FontServiceGlobal(Arc::clone(&resolved_service)));
+    cx.set_global(FontServiceGlobal(Arc::clone(&service)));
 
     let settings = cx.try_global::<SettingsHandle>().map(|g| g.0.clone());
     let i18n = cx.try_global::<I18nHandle>().map(|g| g.0.clone());
@@ -505,7 +394,7 @@ pub fn register_fonts_ui(
     let catalogs = cx.new(|cx| {
         FontCatalogsEntity::new(
             dir,
-            Arc::clone(&resolved_service),
+            Arc::clone(&service),
             settings.clone(),
             i18n.clone(),
             workspace.clone(),
@@ -517,7 +406,7 @@ pub fn register_fonts_ui(
 
     let collector = cx.new(|cx| {
         FontCollectorEntity::new(
-            resolved_service,
+            service,
             catalogs.clone(),
             settings.clone(),
             i18n.clone(),
@@ -533,8 +422,7 @@ pub fn register_fonts_ui(
     let picker =
         cx.new(|cx| FontPickerState::new(catalogs.clone(), workspace.clone(), i18n.clone(), cx));
     cx.set_global(FontPickerHandle(picker));
-    let catalog_window =
-        cx.new(|cx| FontCatalogWindowState::new(catalogs.clone(), i18n.clone(), cx));
+    let catalog_window = cx.new(|cx| FontCatalogWindowState::new(catalogs.clone(), cx));
     cx.set_global(FontCatalogWindowHandle(catalog_window));
     let from_subtitles = cx.new(|_| FontsFromSubtitlesState::new(catalogs.clone(), i18n.clone()));
     cx.set_global(FontsFromSubtitlesHandle(from_subtitles));

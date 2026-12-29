@@ -71,7 +71,7 @@ fn plugin_caller() -> Caller {
     }
 }
 
-struct SharedDocs {
+struct DirectDocs {
     order: Vec<DocumentId>,
     titles: BTreeMap<DocumentId, String>,
     paths: BTreeMap<DocumentId, Option<String>>,
@@ -81,7 +81,7 @@ struct SharedDocs {
     commits: usize,
 }
 
-impl SharedDocs {
+impl DirectDocs {
     fn new() -> Self {
         let mut s1 = DocumentSession::from_loaded(load_ass(ALPHA));
         s1.set_selection(Selection {
@@ -120,65 +120,52 @@ impl SharedDocs {
             self.target = self.order.first().copied();
         }
     }
-}
-
-struct DirectDocs {
-    docs: SharedDocs,
-}
-
-impl DirectDocs {
-    fn new() -> Self {
-        Self {
-            docs: SharedDocs::new(),
-        }
-    }
 
     fn target(&self) -> &DocumentSession {
-        let id = self.docs.target.unwrap();
-        self.docs.sessions.get(&id).unwrap()
+        let id = self.target.unwrap();
+        self.sessions.get(&id).unwrap()
     }
 
     fn session(&self, id: DocumentId) -> &DocumentSession {
-        self.docs.sessions.get(&id).unwrap()
+        self.sessions.get(&id).unwrap()
     }
 
     fn session_mut(&mut self, id: DocumentId) -> &mut DocumentSession {
-        self.docs.sessions.get_mut(&id).unwrap()
+        self.sessions.get_mut(&id).unwrap()
     }
 }
 
 impl DocumentHost for DirectDocs {
     fn documents(&self) -> Vec<WorkspaceDocument> {
-        self.docs
-            .order
+        self.order
             .iter()
             .map(|&id| WorkspaceDocument {
                 id,
-                title: self.docs.titles.get(&id).cloned().unwrap_or_default(),
-                path: self.docs.paths.get(&id).cloned().flatten(),
+                title: self.titles.get(&id).cloned().unwrap_or_default(),
+                path: self.paths.get(&id).cloned().flatten(),
                 plugin_format: None,
             })
             .collect()
     }
 
     fn editing_target(&self) -> Option<DocumentId> {
-        self.docs.target
+        self.target
     }
 
     fn reference(&self) -> Option<DocumentId> {
-        self.docs.reference
+        self.reference
     }
 
     fn session(&self, document: DocumentId) -> Option<&DocumentSession> {
-        self.docs.sessions.get(&document)
+        self.sessions.get(&document)
     }
 
     fn session_mut(&mut self, document: DocumentId) -> Option<&mut DocumentSession> {
-        self.docs.sessions.get_mut(&document)
+        self.sessions.get_mut(&document)
     }
 
     fn select(&mut self, document: DocumentId, selection: Selection) -> bool {
-        if let Some(s) = self.docs.sessions.get_mut(&document) {
+        if let Some(s) = self.sessions.get_mut(&document) {
             s.set_selection(selection);
             true
         } else {
@@ -187,7 +174,7 @@ impl DocumentHost for DirectDocs {
     }
 
     fn committed(&mut self, _document: DocumentId) {
-        self.docs.commits += 1;
+        self.commits += 1;
     }
 }
 
@@ -267,29 +254,12 @@ impl PanelHost for FakePanels {
         self.states.clone()
     }
 
-    fn set_open(&mut self, panel: &str, open: bool) -> bool {
-        for p in &mut self.states {
-            if p.id == panel {
-                p.open = open;
-                if !open {
-                    p.focused = false;
-                }
-                return true;
-            }
-        }
+    fn set_open(&mut self, _panel: &str, _open: bool) -> bool {
         false
     }
 
-    fn focus(&mut self, panel: &str) -> bool {
-        let mut found = false;
-        for p in &mut self.states {
-            p.focused = p.id == panel;
-            if p.focused {
-                p.open = true;
-                found = true;
-            }
-        }
-        found
+    fn focus(&mut self, _panel: &str) -> bool {
+        false
     }
 }
 
@@ -390,20 +360,6 @@ fn setting_value_to_json(val: &SettingValue) -> Value {
     }
 }
 
-fn json_to_setting_value(ty: SettingType, val: &Value) -> Option<SettingValue> {
-    match ty {
-        SettingType::Bool => val.as_bool().map(SettingValue::Bool),
-        SettingType::Int => val.as_i64().map(SettingValue::Int),
-        SettingType::String => val.as_str().map(|s| SettingValue::Text(s.to_owned())),
-        SettingType::StringList => val.as_array().and_then(|arr| {
-            arr.iter()
-                .map(|v| v.as_str().map(str::to_owned))
-                .collect::<Option<Vec<_>>>()
-                .map(SettingValue::List)
-        }),
-    }
-}
-
 fn scope_name(scope: SettingScope) -> &'static str {
     match scope {
         SettingScope::Profile => "profile",
@@ -424,7 +380,6 @@ fn type_name(ty: SettingType) -> &'static str {
 struct FakeSettings {
     settings: Settings<MemoryStorage>,
     plugin_settings: Vec<SettingInfo>,
-    opened: Vec<(String, bool)>,
 }
 
 impl Default for FakeSettings {
@@ -469,7 +424,6 @@ impl Default for FakeSettings {
                     user_only: false,
                 },
             ],
-            opened: Vec::new(),
         }
     }
 }
@@ -501,25 +455,11 @@ impl SettingsHost for FakeSettings {
             .collect()
     }
 
-    fn set(&mut self, key: &str, value: &Value) -> Result<(), SettingRefusal> {
-        if let Some(setting) = self.plugin_settings.iter_mut().find(|s| s.key == key) {
-            if setting.setting_type == "boolean" && !value.is_boolean() {
-                return Err(SettingRefusal::Invalid("expected boolean".to_owned()));
-            }
-            setting.value = value.clone();
-            return Ok(());
-        }
-        SETTING_DEFINITIONS
-            .iter()
-            .find(|def| def.id == key)
-            .and_then(|def| json_to_setting_value(def.setting_type, value))
-            .and_then(|value| self.settings.set(key, value).ok())
-            .ok_or(SettingRefusal::Refused)
+    fn set(&mut self, _key: &str, _value: &Value) -> Result<(), SettingRefusal> {
+        Err(SettingRefusal::Refused)
     }
 
-    fn open(&mut self, setting: &str, project: bool) {
-        self.opened.push((setting.to_owned(), project));
-    }
+    fn open(&mut self, _setting: &str, _project: bool) {}
 }
 
 #[derive(Clone, Debug)]
@@ -661,12 +601,10 @@ impl Harness {
     fn call(&mut self, caller: &Caller, op: &str, params: &Value) -> ApiResult {
         self.commands.can_undo = self
             .docs
-            .docs
             .target
-            .and_then(|id| self.docs.docs.sessions.get(&id))
+            .and_then(|id| self.docs.sessions.get(&id))
             .is_some_and(DocumentSession::can_undo);
         let ran_before = self.commands.ran.len();
-        let panels_before = self.panels.states.clone();
 
         let mut host = ApiHost {
             documents: Some(&mut self.docs),
@@ -683,8 +621,8 @@ impl Harness {
 
         if let Some(command) = self.commands.ran.get(ran_before).cloned() {
             if command == "GLOBAL_UNDO"
-                && let Some(target) = self.docs.docs.target
-                && let Some(session) = self.docs.docs.sessions.get_mut(&target)
+                && let Some(target) = self.docs.target
+                && let Some(session) = self.docs.sessions.get_mut(&target)
                 && session.undo()
             {
                 let mut host = ApiHost {
@@ -694,15 +632,6 @@ impl Harness {
                 self.api.document_changed(&mut host, target);
             }
             self.api.command_ran(&command, res.is_ok());
-        }
-        for before in panels_before {
-            if !self.panels.states.contains(&before) {
-                let host = ApiHost {
-                    panels: Some(&mut self.panels),
-                    ..Default::default()
-                };
-                self.api.panel_changed(&host, &before.id);
-            }
         }
 
         if let Ok(ref value) = res {
@@ -970,8 +899,8 @@ fn documents_without_a_host() {
 #[test]
 fn no_document_open() {
     let mut h = Harness::new();
-    h.docs.docs.remove(DocumentId(1));
-    h.docs.docs.remove(DocumentId(2));
+    h.docs.remove(DocumentId(1));
+    h.docs.remove(DocumentId(2));
     let err = h
         .call(&ai_caller(), "lines.list", &Value::Null)
         .unwrap_err();
@@ -1027,7 +956,7 @@ fn one_write_is_one_undo_step() {
         h.docs.target().history_steps().last().unwrap().name,
         b"Test AI: Batch"
     );
-    assert_eq!(h.docs.docs.commits, 1);
+    assert_eq!(h.docs.commits, 1);
     assert_ne!(document_text(h.docs.target()), before);
     h.call(
         &ai_caller(),
@@ -1046,7 +975,7 @@ fn one_write_is_one_undo_step() {
 #[test]
 fn a_reviewed_callers_write_waits_in_the_review_and_a_plugins_does_not() {
     let mut h = Harness::new();
-    let target = h.docs.docs.target.unwrap();
+    let target = h.docs.target.unwrap();
     let mut reviewed = ai_caller();
     reviewed.reviewed = true;
     let rev = h.docs.target().revision();
@@ -1125,7 +1054,7 @@ body:
     let path = folder.join("ep.hss");
     let mut h = Harness::new();
     let opened = open_hss_file(EPISODE.as_bytes(), &path, None);
-    let docs = &mut h.docs.docs;
+    let docs = &mut h.docs;
     (docs.sessions).insert(DocumentId(1), DocumentSession::from_loaded(opened));
     (docs.paths).insert(DocumentId(1), Some(path.to_string_lossy().into_owned()));
 

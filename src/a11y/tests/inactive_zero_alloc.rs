@@ -2,16 +2,11 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use gpui::{
-    AppContext as _, Context, Entity, IntoElement, Render, TestAppContext, Window, div, prelude::*,
-};
+use gpui::{Context, IntoElement, Render, TestAppContext, Window, div, prelude::*};
 use hikari_a11y::core::{
-    A11yColumnKey, A11yLineKey, FoldState, LivePoliteness, PendingAnnouncement, ViewportWindow,
-    VirtualTableSource,
+    A11yColumnKey, A11yLineKey, FoldState, ViewportWindow, VirtualTableSource,
 };
-use hikari_a11y::{
-    AnnouncementHost, TextRunsA11y, VirtualTableA11yState, attach_virtual_table_a11y,
-};
+use hikari_a11y::{TextRunsA11y, attach_virtual_table_a11y};
 
 struct CountingAllocator;
 
@@ -68,9 +63,6 @@ impl VirtualTableSource for PanicSource {
     fn line_key(&self, _: usize) -> Option<A11yLineKey> {
         None
     }
-    fn row_of_line(&self, _: A11yLineKey) -> Option<usize> {
-        None
-    }
     fn cell_text(&self, _: usize, _: usize) -> String {
         String::new()
     }
@@ -83,12 +75,6 @@ impl VirtualTableSource for PanicSource {
     fn is_row_selected(&self, _: usize) -> bool {
         false
     }
-    fn hidden_selected_count(&self) -> usize {
-        0
-    }
-    fn shown_selected_count(&self) -> usize {
-        0
-    }
     fn active_cell(&self) -> Option<(usize, usize)> {
         None
     }
@@ -100,10 +86,7 @@ impl VirtualTableSource for PanicSource {
     }
 }
 
-struct EmptyView {
-    state: Entity<VirtualTableA11yState>,
-    announcements: Entity<AnnouncementHost>,
-}
+struct EmptyView;
 
 impl Render for EmptyView {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -113,45 +96,21 @@ impl Render for EmptyView {
 
 #[gpui::test]
 fn gpui_bridge_inactive_fast_paths_allocate_nothing(cx: &mut TestAppContext) {
-    let (view, cx) = cx.add_window_view(|_, cx| EmptyView {
-        state: cx.new(|_| VirtualTableA11yState::new()),
-        announcements: cx.new(|_| AnnouncementHost::new()),
-    });
+    let (_, cx) = cx.add_window_view(|_, _| EmptyView);
 
-    cx.update(|window, cx| {
+    cx.update(|window, _| {
         assert!(!window.is_a11y_active());
-        let state = view.read(cx).state.clone();
-        let announcements = view.read(cx).announcements.clone();
         let mut container = div().id("grid");
 
         ALLOC_CALLS.store(0, Ordering::SeqCst);
         COUNTING.with(|c| c.set(true));
 
         for _ in 0..1_000 {
-            container = attach_virtual_table_a11y(
-                container,
-                window,
-                cx,
-                state.clone(),
-                || PanicSource,
-                |_, _, _| {},
-            );
+            container = attach_virtual_table_a11y(container, window, || PanicSource, |_, _, _| {});
             assert!(
                 TextRunsA11y::capture_if_active(window, || "Hello world", Some((0, 5)), |_| None)
                     .is_none()
             );
-            announcements.update(cx, |host, cx| {
-                host.announce_if_active(
-                    window,
-                    || {
-                        Some(PendingAnnouncement {
-                            text: String::from("1 selected"),
-                            politeness: LivePoliteness::Polite,
-                        })
-                    },
-                    cx,
-                );
-            });
         }
 
         COUNTING.with(|c| c.set(false));

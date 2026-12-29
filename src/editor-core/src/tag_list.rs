@@ -494,10 +494,6 @@ impl TagList {
         &self.keyword
     }
 
-    pub fn entry_shown(&self, entry: usize) -> bool {
-        self.shown.get(entry).copied().unwrap_or(false)
-    }
-
     pub fn count(&self) -> usize {
         self.shown.iter().filter(|&&on| on).count()
     }
@@ -607,13 +603,6 @@ impl TagList {
             return;
         }
         self.scroll += rows;
-        let shown = self.count() as isize;
-        let max_vis = TAG_LIST_MAX_VISIBLE as isize;
-        if self.scroll < 0 {
-            self.scroll = 0;
-        } else if self.scroll > shown - max_vis {
-            self.scroll = shown - max_vis;
-        }
         self.paint_clamp();
     }
 

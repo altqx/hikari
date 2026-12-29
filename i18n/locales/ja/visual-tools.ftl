@@ -245,10 +245,6 @@ visual-tools-this-project = このプロジェクト
 
 visual-tools-yours-b3df9224 = 個人
 
-visual-tools-copy-to-yours = 個人へコピー
-
-visual-tools-move-to-yours = 個人へ移動
-
 visual-tools-yours-10a84507 = 個人
 
 visual-tools-duplicate = 複製
@@ -296,10 +292,6 @@ visual-tools-redo-f18ba330 = やり直す
 
 visual-tools-redo-35cf688a = 「{ $arg1 }」をやり直す
 
-visual-tools-copy-to-project = プロジェクトへコピー
-
-visual-tools-move-to-project = プロジェクトへ移動
-
 visual-tools-restore-default-shapes-e0f0ed90 = 既定の図形に戻す…
 
 visual-tools-tag = タグ
@@ -316,19 +308,13 @@ visual-tools-shapes = 図形
 
 visual-tools-delete-shape = 図形を削除
 
-visual-tools-preserve-aspect-ratio = アスペクト比を維持
-
 visual-tools-shape-78dddf14 = 図形
 
 visual-tools-replace = 置換
 
-visual-tools-copy-video-position = 動画の座標をコピー
-
 visual-tools-at-the-cursor = カーソル位置
 
 visual-tools-at-the-start-of-the = テキストの先頭
-
-visual-tools-clip-rectangle-with-animation = { $arg1 } アニメーション付き矩形クリップ
 
 visual-tools-set-by-line-number = 行番号に応じて設定
 
@@ -351,8 +337,6 @@ visual-tools-shape-c77811d1 = 図形：{ $arg1 }
 visual-tools-visual-tools = ビジュアルツール
 
 visual-tools-more-tools = その他のツール
-
-visual-tools-not-available-yet = { $arg1 }（まだ利用できません）
 
 visual-tools-pick-selected-lines = 選択行をツール対象にする
 
@@ -384,28 +368,6 @@ visual-tools-last-change = 直前の変更
 visual-tools-close = 閉じる
 
 visual-tools-change-a-value-to-redo = 値を編集するとその操作をやり直して再適用
-
-visual-tools-position-pointer = 位置ポインター
-
-visual-tools-text-positioning = テキスト位置
-
-visual-tools-text-moving = テキスト移動
-
-visual-tools-text-scaling = テキスト拡大縮小
-
-visual-tools-text-z-rotation = テキスト Z 軸回転
-
-visual-tools-text-x-y-rotation = テキスト X / Y 軸回転
-
-visual-tools-rectangle-clipping = 矩形クリップ
-
-visual-tools-vector-clipping = ベクタークリップ
-
-visual-tools-vector-drawing = ベクター描画
-
-visual-tools-position-shifter = 一括位置移動
-
-visual-tools-hydra = Hydra
 
 # A visual tool's short name in the full-screen tool rail
 visual-tools-pointer = ポインター
@@ -708,8 +670,6 @@ visual-tools-after-bottom = 右下（外側）
 visual-tools-after-centre = 右中央（外側）
 
 visual-tools-after-top = 右上（外側）
-
-visual-tools-bad-range = 範囲が不正です
 
 visual-tools-before-bottom = 左下（外側）
 

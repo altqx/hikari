@@ -98,21 +98,13 @@ template-editor-code-for-each-furigana-syllable = 每個振假名音節的程式
 
 template-editor-from-a-preset-078db356 = 從預設集建立
 
-template-editor-1-line = 1 列
-
 template-editor-lines = { $count } 列
 
 template-editor-loop-the-line = 循環處理字幕列
 
-template-editor-1-template-line = 1 個範本列
-
 template-editor-template-lines = { $count } 個範本列
 
-template-editor-1-code-line = 1 個程式碼列
-
 template-editor-code-lines = { $count } 個程式碼列
-
-template-editor-1-karaoke-line = 1 個卡拉OK 列
 
 template-editor-karaoke-lines = { $count } 個卡拉OK 列
 
@@ -131,8 +123,6 @@ template-editor-no-preview-of-line-the = 無法預覽第 { $arg1 } 列：範本�
 template-editor-line-changed-since-the-last = 第 { $arg1 } 列自上次套用後已變更，產生列已過期。
 
 template-editor-template-lines-changed-since-the = 有 { $count } 個範本列自上次套用後已變更，產生列已過期。
-
-template-editor-apply-to-every-karaoke-line = 套用至所有卡拉OK 列
 
 template-editor-apply-to-the-selected-lines = 套用至選取列
 

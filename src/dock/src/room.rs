@@ -45,7 +45,6 @@ enum Border {
         mins: Vec<f32>,
         index: usize,
     },
-    /// The border of an open edge dock: the panel's own, or one next to the middle it is in.
     Dock {
         edge: DockPlacement,
         size: f32,
@@ -257,7 +256,6 @@ fn holds_node(node: &gpui_component::dock::PaneNode, target: NodeId) -> bool {
         }
 }
 
-/// Where `target` lies when `node` fills `room`.
 pub(crate) fn node_rect(
     node: &PaneNode,
     target: NodeId,

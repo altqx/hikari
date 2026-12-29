@@ -121,7 +121,6 @@ style: Default
 ~ 0 op
 ";
 
-/// Two Lines for each source, which tell the block, the seed and the source apart.
 struct Two;
 
 fn two(
@@ -212,7 +211,6 @@ fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
-/// The Lines that show, as the renderer gets them, and what each source made.
 fn compiled(doc: &SubtitleDocument) -> (Vec<String>, GeneratedView) {
     let source = parse_hss(&encode(doc).unwrap().bytes).document;
     let options = CompileOptions {

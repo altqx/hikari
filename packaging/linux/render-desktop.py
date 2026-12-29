@@ -52,32 +52,19 @@ def git_commit_date(repo_root: Path) -> str:
 def render_files(
     version: str,
     out_dir: Path,
-    exec_cmd: str = "hikarisub",
     release_date: str | None = None,
-    pkg_linux: Path = PKG_LINUX,
-    repo_root: Path = ROOT,
 ) -> tuple[Path, Path]:
     if not SEMVER_RE.fullmatch(version):
         raise ValueError(f"not a SemVer release version without build metadata: {version}")
-    date = release_date or git_commit_date(repo_root)
+    date = release_date or git_commit_date(ROOT)
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date):
         raise ValueError(f"invalid release date (expected YYYY-MM-DD): {date}")
 
-    mimetypes = collect_mimetypes(pkg_linux / "mime" / "hikarisub.xml")
+    mimetypes = collect_mimetypes(PKG_LINUX / "mime" / "hikarisub.xml")
     release_type = "development" if "-" in version else "stable"
-    actions = (
-        "Actions=open-folder;\n"
-        "\n"
-        "[Desktop Action open-folder]\n"
-        "Name=Open Folder…\n"
-        "Name[pl]=Otwórz folder…\n"
-        f"Exec={exec_cmd} --open-folder\n"
-    )
     replacements = {
         "@HIKARISUB_VERSION@": version,
-        "@HIKARISUB_DESKTOP_EXEC@": exec_cmd,
         "@HIKARISUB_DESKTOP_MIMETYPES@": mimetypes,
-        "@HIKARISUB_DESKTOP_ACTIONS@": actions,
         "@HIKARISUB_RELEASE_DATE@": date,
         "@HIKARISUB_RELEASE_TYPE@": release_type,
     }
@@ -85,7 +72,7 @@ def render_files(
     out_dir.mkdir(parents=True, exist_ok=True)
     outputs: list[Path] = []
     for name in ("io.github.altqx.HikariSub.desktop", "io.github.altqx.HikariSub.metainfo.xml"):
-        src = pkg_linux / f"{name}.in"
+        src = PKG_LINUX / f"{name}.in"
         text = src.read_text(encoding="utf-8")
         for key, value in replacements.items():
             text = text.replace(key, value)
@@ -102,10 +89,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", required=True)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--exec", dest="exec_cmd", default="hikarisub")
     parser.add_argument("--date", default=None)
     args = parser.parse_args(argv)
-    desktop, metainfo = render_files(args.version, args.out, args.exec_cmd, args.date)
+    desktop, metainfo = render_files(args.version, args.out, args.date)
     print(f"rendered {desktop.name} and {metainfo.name} for {args.version}")
     return 0
 

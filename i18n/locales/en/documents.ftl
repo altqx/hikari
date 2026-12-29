@@ -122,8 +122,6 @@ documents-could-not-import-line-nothing = Couldn’t import { $arg1 } (line { $a
 
 documents-could-not-import-nothing-was = Couldn’t import { $arg1 }: { $arg2 }.
 
-documents-choose-where-to-save-the = Choose where to save the untitled document.
-
 documents-the-file-is-not-text-9da21eb4 = The file isn’t valid text in that encoding. Nothing was changed.
 
 documents-the-frame-rate-in-settings = The frame rate in Settings › Conversion isn’t valid. Fix it and save again.
@@ -321,8 +319,6 @@ documents-last-line-lasts-s = Last line lasts (s)
 documents-choose-another-file = Choose another file…
 
 documents-import = Import
-
-documents-text = { $arg1 } ({ $arg2 })
 
 documents-could-not-be-saved-4243307c = Couldn’t save { $arg1 }: { $arg2 }
 

@@ -117,8 +117,6 @@ export type Part =
     | VideoReadCallOutput
     | ProviderState;
 
-export type ContentPart = Part;
-
 /**
  * An assistant message's content as the provider sent it, which goes back in its place on the same wire while the
  * request searches natively: the server tool parts Gemini needs back as they were, and Anthropic's search results

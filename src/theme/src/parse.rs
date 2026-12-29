@@ -374,59 +374,31 @@ pub fn parse(json: &str) -> Result<ThemeFile, ThemeProblem> {
             "syllableText",
         ],
     )?;
+    let required = |key: &str| require_colour(audio_obj, "/content/audio", key, true);
+    let optional = |key: &str| optional_colour(audio_obj, "/content/audio", key, true);
     let audio = AudioColours {
-        background: require_colour(audio_obj, "/content/audio", "background", true)?,
-        line_start: require_colour(audio_obj, "/content/audio", "lineStart", true)?,
-        line_end: require_colour(audio_obj, "/content/audio", "lineEnd", true)?,
-        inactive_boundary: require_colour(audio_obj, "/content/audio", "inactiveBoundary", true)?,
-        cursor: require_colour(audio_obj, "/content/audio", "cursor", true)?,
-        second_boundaries: require_colour(audio_obj, "/content/audio", "secondBoundaries", true)?,
-        keyframe: require_colour(audio_obj, "/content/audio", "keyframe", true)?,
-        selection_background: optional_colour(
-            audio_obj,
-            "/content/audio",
-            "selectionBackground",
-            true,
-        )?,
-        selection_modified: optional_colour(
-            audio_obj,
-            "/content/audio",
-            "selectionModified",
-            true,
-        )?,
-        inactive_background: require_colour(
-            audio_obj,
-            "/content/audio",
-            "inactiveBackground",
-            true,
-        )?,
-        waveform: require_colour(audio_obj, "/content/audio", "waveform", true)?,
-        waveform_inactive: require_colour(audio_obj, "/content/audio", "waveformInactive", true)?,
-        waveform_modified: require_colour(audio_obj, "/content/audio", "waveformModified", true)?,
-        waveform_selected: optional_colour(audio_obj, "/content/audio", "waveformSelected", true)?,
-        timescale_background: require_colour(
-            audio_obj,
-            "/content/audio",
-            "timescaleBackground",
-            true,
-        )?,
-        timescale_text: require_colour(audio_obj, "/content/audio", "timescaleText", true)?,
-        spectrum_background: require_colour(
-            audio_obj,
-            "/content/audio",
-            "spectrumBackground",
-            true,
-        )?,
-        spectrum_echo: require_colour(audio_obj, "/content/audio", "spectrumEcho", true)?,
-        spectrum_inner: require_colour(audio_obj, "/content/audio", "spectrumInner", true)?,
-        line_boundary_mark: require_colour(audio_obj, "/content/audio", "lineBoundaryMark", true)?,
-        syllable_boundaries: require_colour(
-            audio_obj,
-            "/content/audio",
-            "syllableBoundaries",
-            true,
-        )?,
-        syllable_text: require_colour(audio_obj, "/content/audio", "syllableText", true)?,
+        background: required("background")?,
+        line_start: required("lineStart")?,
+        line_end: required("lineEnd")?,
+        inactive_boundary: required("inactiveBoundary")?,
+        cursor: required("cursor")?,
+        second_boundaries: required("secondBoundaries")?,
+        keyframe: required("keyframe")?,
+        selection_background: optional("selectionBackground")?,
+        selection_modified: optional("selectionModified")?,
+        inactive_background: required("inactiveBackground")?,
+        waveform: required("waveform")?,
+        waveform_inactive: required("waveformInactive")?,
+        waveform_modified: required("waveformModified")?,
+        waveform_selected: optional("waveformSelected")?,
+        timescale_background: required("timescaleBackground")?,
+        timescale_text: required("timescaleText")?,
+        spectrum_background: required("spectrumBackground")?,
+        spectrum_echo: required("spectrumEcho")?,
+        spectrum_inner: required("spectrumInner")?,
+        line_boundary_mark: required("lineBoundaryMark")?,
+        syllable_boundaries: required("syllableBoundaries")?,
+        syllable_text: required("syllableText")?,
     };
 
     let visual_obj = require_object(content_obj, "/content", "visualTools")?;
@@ -490,6 +462,20 @@ pub fn default_accent(file: &ThemeFile) -> Option<&AccentChoice> {
                 .unwrap_or_else(|| Colour::readable_on(choice.accent))
                 == plain.roles.on_accent()
     })
+}
+
+pub fn accent_choice_for(accents: &[String], theme_id: &str, file: &ThemeFile) -> String {
+    let prefix = format!("{theme_id}=");
+    for entry in accents {
+        if let Some(id) = entry.strip_prefix(&prefix)
+            && file.accents.iter().any(|choice| choice.id == id)
+        {
+            return id.to_owned();
+        }
+    }
+    default_accent(file)
+        .map(|choice| choice.id.clone())
+        .unwrap_or_else(|| "green".to_owned())
 }
 
 /// Resolves all omitted optional roles, accent choice, and allowed `userColours` overrides.

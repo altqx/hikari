@@ -150,8 +150,7 @@ fn proc_mib(path: &str, key: &str) -> f64 {
 
 fn setup_globals(cx: &mut App, doc: SubtitleDocument) {
     install_shell_globals(cx);
-    let mut services = ServiceRegistry::new();
-    services.set_text_measure(Arc::new(FixedMeasure));
+    let services = ServiceRegistry::new().with_text_measure(Arc::new(FixedMeasure));
     cx.set_global(ServiceRegistryGlobal::new(services));
     let i18n = cx.new(|_| I18nEntity::bundled());
     cx.set_global(I18nHandle(i18n));

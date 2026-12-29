@@ -37,7 +37,6 @@ SIZES = [int(s) for s in os.environ.get("HIKARI_ICON_SHEET_SIZES", "16,32").spli
 
 
 def theme_colours():
-    """Each built-in theme's background, text and icon colours, from its theme file."""
     out = {}
     for aid, _ in APPEARANCES:
         with open(os.path.join(THEMES, aid + ".json"), encoding="utf-8") as f:
@@ -74,8 +73,6 @@ def rows_for(icon, before_dir):
         if before != svg:
             out.append(row(icon["role"], "before", before, "", " class=before"))
     meta = html.escape(icon["label"]) + (" &middot; mirrors in RTL" if icon["mirror"] else "")
-    if icon.get("pending"):
-        meta += " &middot; pending " + html.escape(icon["pending"])
     svg32 = open(os.path.join(ICONS, icon["size32"]), encoding="utf-8").read() if SHOW_32 else None
     out.append(row(icon["role"], meta, svg, ", ".join(icon["surfaces"]), svg32=svg32))
     return out
@@ -141,12 +138,10 @@ def main():
     css = []
     for aid, _ in APPEARANCES:
         c = colours[aid]
-        bg, fg = c["background"], c["text"]
         css.append(
             ".%(a)s{background:%(bg)s;color:%(n)s}.%(a)s .accent{color:%(ac)s}"
             ".%(a)s .off,.%(a)s .off .accent{color:%(dis)s}"
-            ".%(a)s .lbl{color:%(fg)s}"
-            % {"a": aid, "bg": bg, "fg": fg, "n": c["normal"], "ac": c["accent"],
+            % {"a": aid, "bg": c["background"], "n": c["normal"], "ac": c["accent"],
                "dis": c["disabled"]})
     rows = []
     count = 0
@@ -157,11 +152,6 @@ def main():
         for role in section["roles"]:
             rows.extend(rows_for(by_role[role], before_dir))
             count += 1
-    sheets = []
-    for aid, name in APPEARANCES:
-        for pct in (100, 150, 200):
-            png = "k1-%s-%d.png" % (aid, pct)
-            sheets.append('<a href="%s">%s %d%%</a>' % (png, name, pct))
     swatches = []
     for aid, name in APPEARANCES:
         items = "".join('<span class=chip><i style="background:%s"></i>%s %s</span>' % (
@@ -186,15 +176,13 @@ td.sw span.d32{padding-left:10px;border-left:1px solid currentColor}
 .meta{color:var(--muted);font-size:12px}
 .chip{display:inline-flex;align-items:center;margin-right:12px;font-family:ui-monospace,monospace;font-size:12px}
 .chip i{display:inline-block;width:12px;height:12px;margin-right:4px;border:1px solid var(--line)}
-.sheets a{margin-right:12px}
 .wrap{overflow-x:auto}
 %s
 </style></head><body>
 <h1>HikariSub icon set (K1)</h1>
 <p>%d icons drawn in house on a 16-unit grid (docs/ux/icons.md). Each appearance column shows the icon
 at %s px, then %s, in the theme layer's colours (Light and Dark
-with the default accent); the accent layer is the second colour. PNG sheets rendered by the
-application's Icon item: <span class=sheets>%s</span></p>
+with the default accent); the accent layer is the second colour.</p>
 %s
 <div class=wrap><table>
 <thead><tr><th>Role</th>%s<th>Surfaces</th></tr></thead>
@@ -204,7 +192,7 @@ application's Icon item: <span class=sheets>%s</span></p>
 </body></html>
 """ % ("".join(css), count, ", ".join(map(str, SIZES)),
        "the 32 px drawing after the line, then it disabled" if SHOW_32 else "disabled at 16 px",
-       " ".join(sheets), "".join(swatches),
+       "".join(swatches),
        "".join("<th>%s</th>" % name for _, name in APPEARANCES), "\n".join(rows))
     write(out, page)
 

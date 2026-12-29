@@ -21,8 +21,6 @@ pub struct MaskedTimeFieldState {
     pub text: String,
     pub sel_start: usize,
     pub sel_end: usize,
-    pub bells: u32,
-    pub typed_count: u32,
     pub modified: bool,
     drag: Option<TimeFieldDrag>,
     pressed_at: (i32, i32),
@@ -40,8 +38,6 @@ impl MaskedTimeFieldState {
             text: String::new(),
             sel_start: 0,
             sel_end: 0,
-            bells: 0,
-            typed_count: 0,
             modified: false,
             drag: None,
             pressed_at: (0, 0),
@@ -115,18 +111,13 @@ impl MaskedTimeFieldState {
         let mut buf = [0u16; 2];
         let units = ch.encode_utf16(&mut buf);
         if units.len() != 1 {
-            self.bells += 1;
             return false;
         }
         let edit = type_into_time_field(self.form, &self.state(), units[0]);
-        if edit.bell {
-            self.bells += 1;
-        }
         if edit.changed {
             self.text = to_utf8(&edit.state.text);
             self.sel_start = edit.state.selection_start;
             self.sel_end = edit.state.selection_end;
-            self.typed_count += 1;
             return true;
         }
         false
@@ -140,11 +131,7 @@ impl MaskedTimeFieldState {
         any
     }
 
-    pub fn backspace(&mut self, ctrl: bool) -> bool {
-        if ctrl && self.form != TimeFieldForm::Number {
-            self.bells += 1;
-            return false;
-        }
+    pub fn backspace(&mut self) -> bool {
         if self.form == TimeFieldForm::Number {
             let mut units = to_utf16(&self.text);
             let a = self.sel_start.min(self.sel_end).min(units.len());
@@ -154,7 +141,6 @@ impl MaskedTimeFieldState {
                 self.text = to_utf8(&units);
                 self.sel_start = a;
                 self.sel_end = a;
-                self.typed_count += 1;
                 return true;
             }
             if a == 0 {
@@ -164,19 +150,12 @@ impl MaskedTimeFieldState {
             self.text = to_utf8(&units);
             self.sel_start = a - 1;
             self.sel_end = a - 1;
-            self.typed_count += 1;
             return true;
         }
         let edit = backspace_time_field(&self.state());
-        if edit.bell {
-            self.bells += 1;
-        }
         self.text = to_utf8(&edit.state.text);
         self.sel_start = edit.state.selection_start;
         self.sel_end = edit.state.selection_end;
-        if edit.changed {
-            self.typed_count += 1;
-        }
         edit.changed
     }
 
@@ -192,7 +171,6 @@ impl MaskedTimeFieldState {
             self.text = to_utf8(&units);
             self.sel_start = a;
             self.sel_end = a;
-            self.typed_count += 1;
             return true;
         }
         if a >= units.len() {
@@ -200,21 +178,16 @@ impl MaskedTimeFieldState {
         }
         units.remove(a);
         self.text = to_utf8(&units);
-        self.typed_count += 1;
         true
     }
 
     pub fn paste(&mut self, pasted: &str) -> bool {
         let units = to_utf16(pasted);
         let edit = paste_into_time_field(self.form, &self.state(), &units);
-        if edit.bell {
-            self.bells += 1;
-        }
         if edit.changed {
             self.text = to_utf8(&edit.state.text);
             self.sel_start = edit.state.selection_start;
             self.sel_end = edit.state.selection_end;
-            self.typed_count += 1;
             return true;
         }
         false
@@ -225,10 +198,6 @@ impl MaskedTimeFieldState {
             self.select_all();
         }
         self.selected_text()
-    }
-
-    pub fn reject_unmasked_edit(&mut self) {
-        self.bells += 1;
     }
 
     pub fn wheel(&mut self, column: usize, notches: i32) -> Option<String> {
@@ -261,7 +230,6 @@ impl MaskedTimeFieldState {
         Some(s)
     }
 
-    /// Ends a right-button press/drag; returns `true` when no drag occurred (context menu should open).
     pub fn right_release(&mut self) -> bool {
         let had_drag = self.drag.take().is_some();
         let open_menu = had_drag && !self.dragged;
@@ -415,7 +383,6 @@ impl AlignmentPopoverState {
     }
 }
 
-/// Returns `(col, row)` in the 3×3 alignment grid (`7,8,9` top row, `4,5,6` middle, `1,2,3` bottom).
 pub fn alignment_cell_grid(alignment: i32) -> (usize, usize) {
     let clamped = alignment.clamp(1, 9) as usize;
     let col = (clamped - 1) % 3;
@@ -467,16 +434,6 @@ pub enum InspectorStep {
     Narrow,
 }
 
-impl InspectorStep {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Wide => "wide",
-            Self::Medium => "medium",
-            Self::Narrow => "narrow",
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum InspectorSlot {
     Start,
@@ -495,24 +452,6 @@ pub enum InspectorSlot {
 }
 
 impl InspectorSlot {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Start => "start",
-            Self::End => "end",
-            Self::Duration => "duration",
-            Self::Style => "style",
-            Self::Comment => "comment",
-            Self::Layer => "layer",
-            Self::Actor => "actor",
-            Self::Effect => "effect",
-            Self::Margins => "margins",
-            Self::Speaker => "speaker",
-            Self::Status => "status",
-            Self::Forced => "forced",
-            Self::Sound => "sound",
-        }
-    }
-
     pub fn smallest_width(self) -> f32 {
         match self {
             Self::Start | Self::End | Self::Duration => 112.0,
@@ -547,7 +486,6 @@ const ROW_SPACING: f32 = 6.0;
 pub const INSPECTOR_CONTROL_HEIGHT: f32 = 24.0;
 pub const INSPECTOR_CHROME_X: f32 = 2.0 * hikari_shell::PANEL_CONTENT_PADDING;
 
-/// Heights that follow the program font.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct InspectorHeights {
     pub text_field: f32,
@@ -567,19 +505,13 @@ impl Default for InspectorHeights {
 pub struct SlotPlacement {
     pub slot: InspectorSlot,
     pub row: usize,
-    pub x: f32,
     pub y: f32,
-    pub label_width: f32,
-    pub width: f32,
-    pub height: f32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct InspectorLayout {
     pub step: InspectorStep,
     pub wide_minimum: f32,
-    pub medium_minimum: f32,
-    pub narrow_minimum: f32,
     pub placements: Vec<SlotPlacement>,
     pub height: f32,
 }
@@ -652,8 +584,6 @@ const NARROW_DETAILS_ROWS: &[&[InspectorSlot]] = &[
 ];
 
 impl InspectorLayout {
-    /// Lays out the inspector for `available_width` with each slot's measured minimum width, and the Line details
-    /// below the other rows when the file keeps them.
     pub fn compute_with(
         available_width: f32,
         heights: InspectorHeights,
@@ -669,11 +599,6 @@ impl InspectorLayout {
         } else {
             NARROW_DETAILS_ROWS
         };
-        let narrow_minimum = rows_minimum(NARROW_ROWS, &smallest).max(if details {
-            rows_minimum(NARROW_DETAILS_ROWS, &smallest)
-        } else {
-            0.0
-        });
         let step = if available_width >= wide_minimum {
             InspectorStep::Wide
         } else if available_width >= medium_minimum {
@@ -686,7 +611,6 @@ impl InspectorLayout {
             InspectorStep::Medium => MEDIUM_ROWS,
             InspectorStep::Narrow => NARROW_ROWS,
         };
-        let row_width = available_width.max(narrow_minimum);
         let mut placements = Vec::with_capacity(9);
         let mut y = 0.0;
         for (row_idx, row) in rows.iter().chain(details_rows).enumerate() {
@@ -694,103 +618,25 @@ impl InspectorLayout {
                 .iter()
                 .map(|slot| slot.height(heights))
                 .fold(INSPECTOR_CONTROL_HEIGHT, f32::max);
-            let min_sum: f32 = row.iter().map(|&s| smallest(s)).sum();
-            let gaps = (row.len().saturating_sub(1) as f32) * SLOT_SPACING;
-            let extra = (row_width - min_sum - gaps).max(0.0);
-            let stretch_count = row
-                .iter()
-                .filter(|s| {
-                    matches!(
-                        s,
-                        InspectorSlot::Style | InspectorSlot::Actor | InspectorSlot::Effect
-                    )
-                })
-                .count();
-            let mut x = 0.0_f32;
-            for &slot in *row {
-                let mut w = smallest(slot);
-                if stretch_count > 0
-                    && matches!(
-                        slot,
-                        InspectorSlot::Style | InspectorSlot::Actor | InspectorSlot::Effect
-                    )
-                {
-                    let weight = if slot == InspectorSlot::Style && step == InspectorStep::Narrow {
-                        0.6
-                    } else if slot == InspectorSlot::Actor && step == InspectorStep::Narrow {
-                        0.4
-                    } else {
-                        1.0 / stretch_count as f32
-                    };
-                    w += extra * weight;
-                }
-                let label_width = if matches!(
-                    slot,
-                    InspectorSlot::Comment | InspectorSlot::Forced | InspectorSlot::Sound
-                ) {
-                    0.0
-                } else {
-                    38.0
-                };
-                placements.push(SlotPlacement {
-                    slot,
-                    row: row_idx,
-                    x,
-                    y,
-                    label_width,
-                    width: w,
-                    height: row_height,
-                });
-                x += w + SLOT_SPACING;
-            }
+            placements.extend(row.iter().map(|&slot| SlotPlacement {
+                slot,
+                row: row_idx,
+                y,
+            }));
             y += row_height + ROW_SPACING;
         }
         let height = y - ROW_SPACING;
         Self {
             step,
             wide_minimum,
-            medium_minimum,
-            narrow_minimum,
             placements,
             height,
         }
     }
 
-    pub fn row_orders(&self) -> Vec<String> {
-        let max_row = self.placements.iter().map(|p| p.row).max().unwrap_or(0);
-        let mut out = Vec::with_capacity(max_row + 1);
-        for r in 0..=max_row {
-            let mut slots: Vec<&SlotPlacement> =
-                self.placements.iter().filter(|p| p.row == r).collect();
-            slots.sort_by(|a, b| a.x.total_cmp(&b.x));
-            let joined: Vec<&str> = slots.into_iter().map(|p| p.slot.name()).collect();
-            out.push(joined.join(","));
-        }
-        out
-    }
-
     pub fn placement(&self, slot: InspectorSlot) -> Option<&SlotPlacement> {
         self.placements.iter().find(|p| p.slot == slot)
     }
-
-    pub fn minimum_panel_width(&self) -> f32 {
-        self.narrow_minimum + INSPECTOR_CHROME_X
-    }
-
-    pub fn minimum_panel_height(&self, translation_mode: bool, two_line_slot_height: f32) -> f32 {
-        let strip_h = 28.0;
-        let text_h = if translation_mode {
-            two_line_slot_height * 2.0 + 6.0
-        } else {
-            two_line_slot_height
-        };
-        let padding = 16.0;
-        self.height + strip_h + text_h + padding
-    }
-}
-
-pub fn inspector_label_font_pt(body_pt: f32) -> f32 {
-    (body_pt * 12.0 / 13.0).max(8.0)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -934,24 +780,6 @@ pub fn field_base_tooltip(i18n: &I18n, field: EditorFocusField) -> String {
         EditorFocusField::Sound => i18n.get("editor-line-sound-description").into_owned(),
         EditorFocusField::LineText => i18n.get("editor-line-text").into_owned(),
         EditorFocusField::TranslationText => i18n.get("editor-translated-text").into_owned(),
-    }
-}
-
-pub fn field_label_text(i18n: &I18n, slot: InspectorSlot) -> String {
-    match slot {
-        InspectorSlot::Start => i18n.get("editor-start").into_owned(),
-        InspectorSlot::End => i18n.get("editor-end").into_owned(),
-        InspectorSlot::Duration => i18n.get("editor-duration").into_owned(),
-        InspectorSlot::Style => i18n.get("editor-style").into_owned(),
-        InspectorSlot::Comment => i18n.get("editor-comment").into_owned(),
-        InspectorSlot::Layer => i18n.get("editor-layer").into_owned(),
-        InspectorSlot::Actor => i18n.get("editor-actor").into_owned(),
-        InspectorSlot::Effect => i18n.get("editor-effect").into_owned(),
-        InspectorSlot::Margins => i18n.get("editor-margins").into_owned(),
-        InspectorSlot::Speaker => i18n.get("grid-speaker").into_owned(),
-        InspectorSlot::Status => i18n.get("grid-status").into_owned(),
-        InspectorSlot::Forced => i18n.get("grid-forced").into_owned(),
-        InspectorSlot::Sound => i18n.get("grid-sound-description").into_owned(),
     }
 }
 

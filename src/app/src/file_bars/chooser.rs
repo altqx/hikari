@@ -18,14 +18,11 @@ const VISIBLE_ROWS: usize = 8;
 const LIST_WIDTH: f32 = 352.0;
 const TAKE: &str = "take";
 
-/// One row of qt-final's `ListChooser`: the text and an optional muted detail.
 pub(super) struct ChoiceRow {
     pub text: String,
     pub detail: String,
 }
 
-/// qt-final's `ListChooser` dialog: a line of text over a framed list, Enter or a double click
-/// takes the current row.
 struct ListChooser {
     text: String,
     rows: Vec<ChoiceRow>,
@@ -164,7 +161,6 @@ impl Render for ListChooser {
     }
 }
 
-/// What qt-final's `ListChooser.choose` is given.
 pub(super) struct Choice {
     pub title_ftl: &'static str,
     pub text: String,
@@ -172,7 +168,6 @@ pub(super) struct Choice {
     pub accept_ftl: &'static str,
 }
 
-/// Opens qt-final's `ListChooser` as a dialog; `done` gets the taken row, or `None` on Cancel.
 pub(super) fn choose(
     dialogs: Entity<DialogHost>,
     choice: Choice,

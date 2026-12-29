@@ -122,8 +122,6 @@ documents-could-not-import-line-nothing = 無法匯入 { $arg1 }（第 { $arg2 }
 
 documents-could-not-import-nothing-was = 無法匯入 { $arg1 }：{ $arg2 }。
 
-documents-choose-where-to-save-the = 請選擇未命名文件的儲存位置。
-
 documents-the-file-is-not-text-9da21eb4 = 該檔案並非該編碼的有效文字，未做任何變更。
 
 documents-the-frame-rate-in-settings = 「設定 › 轉換」中的影格率無效，請修正後再重新儲存。
@@ -301,8 +299,6 @@ documents-last-line-lasts-s = 最後一列持續時間（秒）
 documents-choose-another-file = 選擇其他檔案…
 
 documents-import = 匯入
-
-documents-text = { $arg1 }（{ $arg2 }）
 
 documents-could-not-be-saved-4243307c = 無法儲存 { $arg1 }：{ $arg2 }
 

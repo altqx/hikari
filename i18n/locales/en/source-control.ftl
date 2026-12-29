@@ -496,7 +496,6 @@ source-control-left-has-changes = it has changes
 source-control-left-has-unsaved-edits = it has unsaved edits
 source-control-left-failed = it couldn’t be replaced
 
-source-control-accounts = Accounts
 source-control-accounts-sites = Git sites
 source-control-accounts-keywords = GitHub, GitLab, Codeberg, Forgejo, Gitea, sign in, token
 source-control-accounts-about = Your accounts on Git hosts, used for cloning, pulling, pushing and pull requests. Tokens stay in your system password store.

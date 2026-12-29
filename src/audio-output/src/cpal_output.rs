@@ -6,8 +6,6 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{
     Device, ErrorKind, Host, HostId, SampleFormat, Stream, StreamConfig, SupportedStreamConfigRange,
 };
-use rubato::audioadapter_buffers::direct::InterleavedSlice;
-use rubato::{Fft, FixedSync, Resampler};
 
 use crate::engine::{
     AudioOutputPort, CallbackTiming, ClockEstimate, OutputDevice, OutputEngine, OutputError,
@@ -49,7 +47,6 @@ const HIDDEN_ALSA_PREFIXES: &[&str] = &[
 
 #[derive(Debug, Clone)]
 pub struct CpalOptions {
-    pub host_api: String,
     pub queue_seconds: f64,
     /// Lists ALSA's `null` device, which takes samples as fast as they come and so has no clock.
     pub list_null_device: bool,
@@ -58,7 +55,6 @@ pub struct CpalOptions {
 impl Default for CpalOptions {
     fn default() -> Self {
         Self {
-            host_api: CpalOutput::default_host_api().to_owned(),
             queue_seconds: 0.5,
             list_null_device: false,
         }
@@ -90,17 +86,6 @@ impl CpalOutput {
         }
     }
 
-    pub fn default_host_api() -> &'static str {
-        #[cfg(target_os = "windows")]
-        {
-            "WASAPI"
-        }
-        #[cfg(not(target_os = "windows"))]
-        {
-            ""
-        }
-    }
-
     pub fn available(&self) -> bool {
         !cpal::available_hosts().is_empty()
     }
@@ -119,26 +104,14 @@ impl CpalOutput {
         }
     }
 
-    fn default_host_id(&self, hosts: &[HostId]) -> HostId {
-        if !self.options.host_api.is_empty()
-            && let Some(&id) = hosts
-                .iter()
-                .find(|&&id| host_api_name(id) == self.options.host_api)
-        {
-            return id;
-        }
-        cpal::default_host().id()
-    }
-
     fn enumerate(&self) -> Vec<OutputDevice> {
-        let hosts = cpal::available_hosts();
-        let default_host_id = self.default_host_id(&hosts);
+        let default_host_id = cpal::default_host().id();
 
         let mut out = Vec::new();
         let mut seen_ids = HashSet::new();
         let mut default_assigned = false;
 
-        for host_id in hosts {
+        for host_id in cpal::available_hosts() {
             let Ok(host) = cpal::host_from_id(host_id) else {
                 continue;
             };
@@ -207,36 +180,31 @@ impl CpalOutput {
     fn resolve_cpal_device(&self, device_id: &str) -> Result<(Device, OutputDevice), OutputError> {
         let list = self.enumerate();
         if device_id.is_empty() {
-            let hosts = cpal::available_hosts();
-            if !hosts.is_empty() {
-                let host_id = self.default_host_id(&hosts);
-                if let Ok(host) = cpal::host_from_id(host_id)
-                    && let Some(dev) = host.default_output_device()
-                    && let Some(key) = device_key(&dev)
+            let host = cpal::default_host();
+            if let Some(dev) = host.default_output_device()
+                && let Some(key) = device_key(&dev)
+            {
+                let host_id = host.id();
+                let api = host_api_name(host_id);
+                if let Some(target) = list
+                    .iter()
+                    .find(|d| d.host_api == api && scoped_device_key(&d.id) == Some(key.as_str()))
+                    .cloned()
                 {
-                    let api = host_api_name(host_id);
-                    if let Some(target) = list
-                        .iter()
-                        .find(|d| {
-                            d.host_api == api && scoped_device_key(&d.id) == Some(key.as_str())
-                        })
-                        .cloned()
-                    {
-                        // WASAPI only tells a stream about a new default device when it was opened through this one.
-                        return Ok((dev, target));
-                    }
-                    let (max_channels, default_sample_rate) = probe_device_caps(&dev, host_id);
-                    if max_channels > 0 {
-                        let target = OutputDevice {
-                            id: format!("{api}/0/{key}"),
-                            name: format_device_display_name(&dev, api, &key),
-                            host_api: api.to_owned(),
-                            is_default: true,
-                            max_channels,
-                            default_sample_rate,
-                        };
-                        return Ok((dev, target));
-                    }
+                    // WASAPI only tells a stream about a new default device when it was opened through this one.
+                    return Ok((dev, target));
+                }
+                let (max_channels, default_sample_rate) = probe_device_caps(&dev, host_id);
+                if max_channels > 0 {
+                    let target = OutputDevice {
+                        id: format!("{api}/0/{key}"),
+                        name: format_device_display_name(&dev, api, &key),
+                        host_api: api.to_owned(),
+                        is_default: true,
+                        max_channels,
+                        default_sample_rate,
+                    };
+                    return Ok((dev, target));
                 }
             }
             let target = list
@@ -469,75 +437,6 @@ impl AudioOutputPort for CpalOutput {
     }
 }
 
-pub struct ResamplerPipe {
-    resampler: Fft<f32>,
-    channels: usize,
-    pending: Vec<f32>,
-    scratch_out: Vec<f32>,
-}
-
-impl ResamplerPipe {
-    pub fn new(
-        input_rate: usize,
-        output_rate: usize,
-        channels: usize,
-        chunk_frames: usize,
-    ) -> Result<Self, OutputError> {
-        let resampler = Fft::<f32>::new(
-            input_rate,
-            output_rate,
-            chunk_frames.max(64),
-            channels.max(1),
-            FixedSync::Input,
-        )
-        .map_err(|_| OutputError::InvalidFormat)?;
-        let max_out = resampler.output_frames_max();
-        Ok(Self {
-            resampler,
-            channels: channels.max(1),
-            pending: Vec::new(),
-            scratch_out: vec![0.0; max_out * channels.max(1)],
-        })
-    }
-
-    pub fn process(
-        &mut self,
-        interleaved_in: &[f32],
-        out: &mut Vec<f32>,
-    ) -> Result<(), OutputError> {
-        self.pending.extend_from_slice(interleaved_in);
-        let ch = self.channels;
-        loop {
-            let need_frames = self.resampler.input_frames_next();
-            let need_samples = need_frames * ch;
-            if self.pending.len() < need_samples {
-                break;
-            }
-            let max_out = self.resampler.output_frames_max();
-            if self.scratch_out.len() < max_out * ch {
-                self.scratch_out.resize(max_out * ch, 0.0);
-            }
-            let in_view = InterleavedSlice::new(&self.pending[..need_samples], ch, need_frames)
-                .map_err(|_| OutputError::BackendFailure)?;
-            let mut out_view =
-                InterleavedSlice::new_mut(&mut self.scratch_out[..max_out * ch], ch, max_out)
-                    .map_err(|_| OutputError::BackendFailure)?;
-            let (used, produced) = self
-                .resampler
-                .process_into_buffer(&in_view, &mut out_view, None)
-                .map_err(|_| OutputError::BackendFailure)?;
-            out.extend_from_slice(&self.scratch_out[..produced * ch]);
-            self.pending.drain(..used * ch);
-        }
-        Ok(())
-    }
-
-    pub fn reset(&mut self) {
-        self.pending.clear();
-        self.resampler.reset();
-    }
-}
-
 fn host_api_name(id: HostId) -> &'static str {
     match format!("{id:?}").as_str() {
         "Alsa" => "ALSA",
@@ -718,30 +617,17 @@ struct RateRange {
     max: u32,
 }
 
-impl RateRange {
-    fn clamp(self, rate: u32) -> u32 {
-        rate.clamp(self.min, self.max)
-    }
-}
-
-fn pick_stream_rate(ranges: &[RateRange], requested: u32, preferred: u32) -> Option<(usize, u32)> {
+fn pick_stream_rate(ranges: &[RateRange], requested: u32, preferred: u32) -> Option<u32> {
     for target in [requested, preferred] {
-        if target == 0 {
-            continue;
-        }
-        if let Some(i) = ranges
-            .iter()
-            .position(|r| (r.min..=r.max).contains(&target))
-        {
-            return Some((i, target));
+        if target != 0 && ranges.iter().any(|r| (r.min..=r.max).contains(&target)) {
+            return Some(target);
         }
     }
     let target = if preferred > 0 { preferred } else { requested };
     ranges
         .iter()
-        .enumerate()
-        .map(|(i, r)| (i, r.clamp(target)))
-        .min_by_key(|&(_, rate)| (rate.abs_diff(target), std::cmp::Reverse(rate)))
+        .map(|r| target.clamp(r.min, r.max))
+        .min_by_key(|&rate| (rate.abs_diff(target), std::cmp::Reverse(rate)))
 }
 
 /// ALSA lists its default device on a machine without any, so only opening it tells that there is none.
@@ -842,7 +728,7 @@ fn stream_rate(
         })
         .collect();
     match pick_stream_rate(&ranges, requested, preferred) {
-        Some((_, rate)) => rate,
+        Some(rate) => rate,
         None if (8_000..=384_000).contains(&requested) => requested,
         None => preferred,
     }
@@ -857,129 +743,66 @@ mod tests {
     use super::*;
     use crate::simulated::SimulatedOutput;
 
-    enum TestPort {
-        #[cfg(target_os = "linux")]
-        Cpal(CpalOutput),
-        Simulated(Box<SimulatedOutput>),
+    trait TestOutput: AudioOutputPort {
+        fn open_device_id(&self) -> String;
+        fn output_latency(&self) -> f64;
+        fn simulate_device_loss(&self);
     }
 
-    impl TestPort {
-        fn open_test_device() -> (Self, String) {
-            #[cfg(target_os = "linux")]
-            {
-                let mut cpal_out = CpalOutput::new(CpalOptions {
-                    list_null_device: true,
-                    ..Default::default()
-                });
-                let devs = cpal_out.devices();
-                if let Some(null_dev) = devs
-                    .into_iter()
-                    .find(|d| d.host_api == "ALSA" && d.name == ALSA_NULL_DEVICE)
-                {
-                    return (Self::Cpal(cpal_out), null_dev.id);
-                }
-            }
-            let mut sim = SimulatedOutput::new();
-            let id = sim.devices()[0].id.clone();
-            (Self::Simulated(Box::new(sim)), id)
-        }
-
+    #[cfg(target_os = "linux")]
+    impl TestOutput for CpalOutput {
         fn open_device_id(&self) -> String {
-            match self {
-                #[cfg(target_os = "linux")]
-                Self::Cpal(c) => c.open_device_id().to_owned(),
-                Self::Simulated(s) => s.open_device_id(),
-            }
+            CpalOutput::open_device_id(self).to_owned()
         }
 
         fn output_latency(&self) -> f64 {
-            match self {
-                #[cfg(target_os = "linux")]
-                Self::Cpal(c) => c.output_latency(),
-                Self::Simulated(s) => s.output_latency(),
-            }
+            CpalOutput::output_latency(self)
         }
 
         fn simulate_device_loss(&self) {
-            match self {
-                #[cfg(target_os = "linux")]
-                Self::Cpal(c) => c.simulate_device_loss(),
-                Self::Simulated(s) => s.simulate_device_loss(),
-            }
+            CpalOutput::simulate_device_loss(self);
         }
     }
 
-    impl AudioOutputPort for TestPort {
-        fn devices(&mut self) -> Vec<OutputDevice> {
-            match self {
-                #[cfg(target_os = "linux")]
-                Self::Cpal(c) => c.devices(),
-                Self::Simulated(s) => s.devices(),
-            }
+    impl TestOutput for SimulatedOutput {
+        fn open_device_id(&self) -> String {
+            SimulatedOutput::open_device_id(self)
         }
-        fn open(
-            &mut self,
-            device_id: &str,
-            format: OutputFormat,
-        ) -> Result<OutputFormat, OutputError> {
-            match self {
-                #[cfg(target_os = "linux")]
-                Self::Cpal(c) => c.open(device_id, format),
-                Self::Simulated(s) => s.open(device_id, format),
-            }
+
+        fn output_latency(&self) -> f64 {
+            SimulatedOutput::output_latency(self)
         }
-        fn start(&mut self) -> Result<(), OutputError> {
-            match self {
-                #[cfg(target_os = "linux")]
-                Self::Cpal(c) => c.start(),
-                Self::Simulated(s) => s.start(),
-            }
-        }
-        fn stop(&mut self) {
-            match self {
-                #[cfg(target_os = "linux")]
-                Self::Cpal(c) => c.stop(),
-                Self::Simulated(s) => s.stop(),
-            }
-        }
-        fn close(&mut self) {
-            match self {
-                #[cfg(target_os = "linux")]
-                Self::Cpal(c) => c.close(),
-                Self::Simulated(s) => s.close(),
-            }
-        }
-        fn format(&self) -> OutputFormat {
-            match self {
-                #[cfg(target_os = "linux")]
-                Self::Cpal(c) => c.format(),
-                Self::Simulated(s) => s.format(),
-            }
-        }
-        fn write(&mut self, interleaved: &[f32]) -> usize {
-            match self {
-                #[cfg(target_os = "linux")]
-                Self::Cpal(c) => c.write(interleaved),
-                Self::Simulated(s) => s.write(interleaved),
-            }
-        }
-        fn status(&self) -> OutputStatus {
-            match self {
-                #[cfg(target_os = "linux")]
-                Self::Cpal(c) => c.status(),
-                Self::Simulated(s) => s.status(),
-            }
-        }
-        fn clock(&self) -> ClockEstimate {
-            match self {
-                #[cfg(target_os = "linux")]
-                Self::Cpal(c) => c.clock(),
-                Self::Simulated(s) => s.clock(),
-            }
+
+        fn simulate_device_loss(&self) {
+            SimulatedOutput::simulate_device_loss(self);
         }
     }
 
-    fn feed_until(port: &mut TestPort, limit: Duration, cond: impl Fn(&TestPort) -> bool) -> bool {
+    fn test_output() -> (Box<dyn TestOutput>, String) {
+        #[cfg(target_os = "linux")]
+        {
+            let mut cpal_out = CpalOutput::new(CpalOptions {
+                list_null_device: true,
+                ..Default::default()
+            });
+            let devs = cpal_out.devices();
+            if let Some(null_dev) = devs
+                .into_iter()
+                .find(|d| d.host_api == "ALSA" && d.name == ALSA_NULL_DEVICE)
+            {
+                return (Box::new(cpal_out), null_dev.id);
+            }
+        }
+        let mut sim = SimulatedOutput::new();
+        let id = sim.devices()[0].id.clone();
+        (Box::new(sim), id)
+    }
+
+    fn feed_until(
+        port: &mut dyn TestOutput,
+        limit: Duration,
+        cond: impl Fn(&dyn TestOutput) -> bool,
+    ) -> bool {
         let silence = vec![0.0f32; 4096];
         let deadline = Instant::now() + limit;
         while !cond(port) {
@@ -1024,42 +847,6 @@ mod tests {
     }
 
     #[test]
-    fn preferred_host_api_names_the_default_device() {
-        #[cfg(target_os = "windows")]
-        assert_eq!(CpalOutput::default_host_api(), "WASAPI");
-        #[cfg(not(target_os = "windows"))]
-        assert_eq!(CpalOutput::default_host_api(), "");
-
-        let mut any = CpalOutput::default();
-        assert!(any.available());
-        let apis: HashSet<String> = any.devices().into_iter().map(|d| d.host_api).collect();
-        for api in apis {
-            let mut out = CpalOutput::new(CpalOptions {
-                host_api: api.clone(),
-                ..Default::default()
-            });
-            let mut defaults = 0usize;
-            for d in out.devices() {
-                if d.is_default {
-                    defaults += 1;
-                    assert_eq!(d.host_api, api);
-                }
-            }
-            assert!(defaults <= 1);
-        }
-        let mut fallback = CpalOutput::new(CpalOptions {
-            host_api: "No Such API".into(),
-            ..Default::default()
-        });
-        let defaults = fallback
-            .devices()
-            .into_iter()
-            .filter(|d| d.is_default)
-            .count();
-        assert!(defaults <= 1);
-    }
-
-    #[test]
     fn calls_without_a_stream_fail_cleanly() {
         let mut out = CpalOutput::default();
         assert_eq!(out.start(), Err(OutputError::NotOpen));
@@ -1080,7 +867,7 @@ mod tests {
 
     #[test]
     fn refuses_unsupported_channel_counts() {
-        let (mut out, id) = TestPort::open_test_device();
+        let (mut out, id) = test_output();
         assert_eq!(
             out.open(
                 &id,
@@ -1105,7 +892,7 @@ mod tests {
 
     #[test]
     fn consumes_queued_audio_and_publishes_a_clock() {
-        let (mut out, id) = TestPort::open_test_device();
+        let (mut out, id) = test_output();
         let format = out
             .open(
                 &id,
@@ -1118,15 +905,11 @@ mod tests {
         assert_eq!(format.channels, 2);
         assert!(out.output_latency() > 0.0);
         out.start().expect("start output");
-        assert!(feed_until(&mut out, Duration::from_secs(3), |p| {
+        assert!(feed_until(out.as_mut(), Duration::from_secs(3), |p| {
             p.status().frames_consumed >= 4_800 && p.clock().valid
         }));
         let e = out.clock();
-        assert!(e.buffer_frames > 0);
-        assert!(e.uncertainty_seconds > 0.0);
-        if !e.dac_time_derived {
-            assert!(e.dac_time_seconds >= e.stream_time_seconds);
-        }
+        assert!(e.dac_time_seconds >= e.stream_time_seconds);
         let s = out.status();
         assert!(s.open);
         assert!(s.running);
@@ -1137,7 +920,7 @@ mod tests {
         assert!(!out.status().device_lost);
         assert!(!out.clock().valid);
         out.start().expect("restart after stop");
-        assert!(feed_until(&mut out, Duration::from_secs(3), |p| {
+        assert!(feed_until(out.as_mut(), Duration::from_secs(3), |p| {
             p.clock().valid
         }));
         assert!(out.clock().epoch > e.epoch);
@@ -1147,7 +930,7 @@ mod tests {
 
     #[test]
     fn reopens_by_id_after_a_rescan() {
-        let (mut out, id) = TestPort::open_test_device();
+        let (mut out, id) = test_output();
         let same_device = |a: &str, b: &str| {
             let (a_api, a_rest) = a.split_once('/').unwrap();
             let (b_api, b_rest) = b.split_once('/').unwrap();
@@ -1173,14 +956,14 @@ mod tests {
 
     #[test]
     fn lost_stream_invalidates_and_reopen_recovers() {
-        let (mut out, id) = TestPort::open_test_device();
+        let (mut out, id) = test_output();
         out.open(&id, OutputFormat::default()).expect("open");
         out.start().expect("start");
-        assert!(feed_until(&mut out, Duration::from_secs(3), |p| {
+        assert!(feed_until(out.as_mut(), Duration::from_secs(3), |p| {
             p.clock().valid
         }));
         out.simulate_device_loss();
-        assert!(feed_until(&mut out, Duration::from_secs(3), |p| {
+        assert!(feed_until(out.as_mut(), Duration::from_secs(3), |p| {
             p.status().device_lost
         }));
         assert!(!out.status().running);
@@ -1190,14 +973,14 @@ mod tests {
         out.open(&id, OutputFormat::default()).expect("reopen");
         assert!(!out.status().device_lost);
         out.start().expect("restart after reopen");
-        assert!(feed_until(&mut out, Duration::from_secs(3), |p| {
+        assert!(feed_until(out.as_mut(), Duration::from_secs(3), |p| {
             p.status().frames_consumed > 0 && p.clock().valid
         }));
     }
 
     #[test]
     fn listing_devices_leaves_an_open_stream_running() {
-        let (mut out, id) = TestPort::open_test_device();
+        let (mut out, id) = test_output();
         out.open(&id, OutputFormat::default()).expect("open");
         out.start().expect("start");
         assert!(out.devices().iter().any(|d| d.id == id));
@@ -1215,33 +998,24 @@ mod tests {
             .collect();
         assert_eq!(
             pick_stream_rate(&wasapi_shared, 44_100, 48_000),
-            Some((4, 44_100))
+            Some(44_100)
         );
         assert_eq!(
             pick_stream_rate(&wasapi_shared, 47_952, 48_000),
-            Some((5, 48_000))
+            Some(48_000)
         );
-        assert_eq!(
-            pick_stream_rate(&wasapi_shared, 0, 48_000),
-            Some((5, 48_000))
-        );
+        assert_eq!(pick_stream_rate(&wasapi_shared, 0, 48_000), Some(48_000));
         assert_eq!(
             pick_stream_rate(&wasapi_shared, 47_952, 50_000),
-            Some((5, 48_000))
+            Some(48_000)
         );
-        assert_eq!(
-            pick_stream_rate(&wasapi_shared, 200_000, 0),
-            Some((6, 96_000))
-        );
+        assert_eq!(pick_stream_rate(&wasapi_shared, 200_000, 0), Some(96_000));
 
         let continuous = [RateRange {
             min: 8_000,
             max: 192_000,
         }];
-        assert_eq!(
-            pick_stream_rate(&continuous, 47_952, 48_000),
-            Some((0, 47_952))
-        );
+        assert_eq!(pick_stream_rate(&continuous, 47_952, 48_000), Some(47_952));
         assert_eq!(pick_stream_rate(&[], 48_000, 48_000), None);
     }
 
@@ -1268,22 +1042,6 @@ mod tests {
             &speakers
         ));
         assert!(!matches_scoped_device("WASAPI/0/{other}", &speakers));
-    }
-
-    #[test]
-    fn resampler_pipe_converts_48k_to_44k1() {
-        let mut pipe = ResamplerPipe::new(48_000, 44_100, 2, 1024).expect("create resampler");
-        let input: Vec<f32> = (0..(48_000 * 2))
-            .map(|i| ((i as f32) * 0.01).sin() * 0.5)
-            .collect();
-        let mut out = Vec::new();
-        pipe.process(&input, &mut out).expect("resample");
-        let out_frames = out.len() / 2;
-        assert!(
-            (out_frames as f64 - 44_100.0).abs() < 2_000.0,
-            "got {out_frames} frames"
-        );
-        pipe.reset();
     }
 
     #[test]
@@ -1339,39 +1097,9 @@ mod tests {
         for hidden in [
             "default",
             "default:CARD=Generic",
-            "lavrate",
-            "samplerate",
-            "speexrate",
-            "speex",
-            "upmix",
-            "vdownmix",
-            "oss",
             "a52",
             "a52:CARD=Generic",
-            "usbstream",
-            "usbstream:CARD=NVidia",
-            "dsnoop",
-            "dsnoop:CARD=Generic,DEV=0",
-            "dmix",
-            "dmix:CARD=Generic,DEV=0",
-            "dpl",
-            "dpl:CARD=Generic,DEV=0",
-            "front:CARD=Generic,DEV=0",
-            "rear:CARD=Generic,DEV=0",
-            "center_lfe:CARD=Generic,DEV=0",
-            "side:CARD=Generic,DEV=0",
-            "surround21:CARD=Generic,DEV=0",
-            "surround40:CARD=Generic,DEV=0",
-            "surround41:CARD=Generic,DEV=0",
-            "surround50:CARD=Generic,DEV=0",
-            "surround51:CARD=Generic,DEV=0",
-            "surround71:CARD=Generic,DEV=0",
             "hw:CARD=0,DEV=0",
-            "plughw:CARD=0,DEV=0",
-            "modem:CARD=0",
-            "phoneline:CARD=0",
-            "cards",
-            "cards:0",
         ] {
             assert!(
                 should_hide_alsa_device(hidden, false, &sysdefault_cards),

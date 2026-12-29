@@ -513,7 +513,6 @@ fn dev_bars(plugin: &str, window: &Window, cx: &App) -> Vec<AnyElement> {
     bars
 }
 
-/// The keys the plugin asked for that something else already uses.
 fn taken_shortcuts(plugin: &str, cx: &App) -> Vec<AnyElement> {
     let Some(keymap) = cx.try_global::<KeymapHandle>() else {
         return Vec::new();
@@ -653,7 +652,6 @@ impl PluginsPanelView {
         shown
     }
 
-    /// What waits for the user's decision about a plugin.
     fn bars(
         &self,
         plugin: &ManagedPluginSnapshot,

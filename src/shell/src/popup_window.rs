@@ -123,12 +123,6 @@ fn close_unless_held<V: 'static>(
     })
 }
 
-/// Whether `popup` plus 8 px margins doesn't fit in `host`.
-pub fn popup_needs_window(host: Size<Pixels>, popup: Size<Pixels>) -> bool {
-    host.width < popup.width + SCREEN_MARGIN * 2.0
-        || host.height < popup.height + SCREEN_MARGIN * 2.0
-}
-
 /// Where a popup window goes relative to its anchor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PopupSide {
@@ -427,11 +421,6 @@ mod tests {
                 "{case}"
             );
         }
-
-        let popup = size(px(200.0), px(150.0));
-        assert!(!popup_needs_window(size(px(216.0), px(166.0)), popup));
-        assert!(popup_needs_window(size(px(215.0), px(166.0)), popup));
-        assert!(popup_needs_window(size(px(216.0), px(165.0)), popup));
     }
     const LONG: Duration = Duration::from_secs(2);
 

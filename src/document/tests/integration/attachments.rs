@@ -1,11 +1,11 @@
 #![forbid(unsafe_code)]
 
-use hikari_ass::{load_ass, load_srt};
+use hikari_ass::{SaveOptions, encode_ass, load_ass, load_srt};
 use hikari_document::{
-    AttachmentWarning, AttachmentWindowModel, Document, DocumentSession, DocumentStore,
-    ExtractOutcome, LARGE_ATTACHMENT_BYTES, LARGE_TOTAL_BYTES, attach_files, attachment_file_path,
-    attachment_rows, can_attach, extract_attachment, load_ass_file_sync, load_attachment_files,
-    remove_attachments, safe_attachment_name,
+    AttachmentKind, AttachmentWarning, AttachmentWindowModel, Document, DocumentSession,
+    ExtractOutcome, LARGE_ATTACHMENT_BYTES, LARGE_TOTAL_BYTES, atomic_write, attach_loaded_files,
+    attachment_file_path, attachment_rows, can_attach, extract_attachment, load_ass_file_sync,
+    load_attachment_files, remove_attachments, safe_attachment_name,
 };
 use hikari_subtitle::encode_ass_attachment;
 use std::fs;
@@ -78,6 +78,11 @@ fn restricted_font_bytes() -> Vec<u8> {
     font
 }
 
+fn attach_files(session: &mut DocumentSession, kind: AttachmentKind, paths: &[PathBuf]) -> bool {
+    load_attachment_files(paths)
+        .is_ok_and(|files| attach_loaded_files(session, kind, &files, false))
+}
+
 fn attachment_warnings(
     session: &DocumentSession,
     fonts: bool,
@@ -110,62 +115,70 @@ fn row_names(session: &DocumentSession) -> Vec<String> {
 fn attaching_and_removing_are_undo_steps_that_save() {
     let dir = TempDir::new("undo-save");
     let script_path = write_script(dir.path(), "attach.ass");
-    let mut store = DocumentStore::new();
-    let doc_id = store
-        .activate(load_ass_file_sync(&script_path, None).unwrap())
-        .unwrap();
+    let mut session =
+        DocumentSession::from_loaded(load_ass_file_sync(&script_path, None).unwrap().loaded);
 
     let font = fixture("HikariAttachedTest.ttf");
     let png = fixture("red.png");
     let font_bytes = fs::read(&font).unwrap();
 
-    {
-        let session = store.session_mut(doc_id).unwrap();
-        assert!(can_attach(session));
-        assert!(attachment_rows(session).is_empty());
+    assert!(can_attach(&session));
+    assert!(attachment_rows(&session).is_empty());
 
-        assert!(attach_files(session, true, std::slice::from_ref(&font)));
-        assert!(attach_files(session, false, std::slice::from_ref(&png)));
-        assert_eq!(
-            row_names(session),
-            vec!["HikariAttachedTest_0.ttf", "red.png"]
-        );
-        let first = &attachment_rows(session)[0];
-        assert!(first.font);
-        assert_eq!(first.size, font_bytes.len());
+    assert!(attach_files(
+        &mut session,
+        AttachmentKind::Font,
+        std::slice::from_ref(&font)
+    ));
+    assert!(attach_files(
+        &mut session,
+        AttachmentKind::Graphic,
+        std::slice::from_ref(&png)
+    ));
+    assert_eq!(
+        row_names(&session),
+        vec!["HikariAttachedTest_0.ttf", "red.png"]
+    );
+    let first = &attachment_rows(&session)[0];
+    assert!(first.font);
+    assert_eq!(first.size, font_bytes.len());
 
-        let history = session.history_steps();
-        assert_eq!(history[history.len() - 2].name, b"Attach fonts");
-        assert_eq!(history[history.len() - 1].name, b"Attach graphics");
+    let history = session.history_steps();
+    assert_eq!(history[history.len() - 2].name, b"Attach fonts");
+    assert_eq!(history[history.len() - 1].name, b"Attach graphics");
 
-        assert!(session.undo());
-        assert_eq!(row_names(session), vec!["HikariAttachedTest_0.ttf"]);
-        assert!(session.redo());
-        assert!(remove_attachments(session, &[0]));
-        assert_eq!(
-            session.history_steps().last().unwrap().name,
-            b"Remove attachment"
-        );
-        assert_eq!(row_names(session), vec!["red.png"]);
+    assert!(session.undo());
+    assert_eq!(row_names(&session), vec!["HikariAttachedTest_0.ttf"]);
+    assert!(session.redo());
+    assert!(remove_attachments(&mut session, &[0]));
+    assert_eq!(
+        session.history_steps().last().unwrap().name,
+        b"Remove attachment"
+    );
+    assert_eq!(row_names(&session), vec!["red.png"]);
 
-        assert!(!attach_files(
-            session,
-            true,
-            &[dir.path().join("missing.ttf")]
-        ));
-        assert_eq!(attachment_rows(session).len(), 1);
+    assert!(!attach_files(
+        &mut session,
+        AttachmentKind::Font,
+        &[dir.path().join("missing.ttf")]
+    ));
+    assert_eq!(attachment_rows(&session).len(), 1);
 
-        assert!(attach_files(session, true, &[font.clone(), font.clone()]));
-        assert_eq!(attachment_rows(session).len(), 3);
-        assert!(remove_attachments(session, &[2, 0, 2]));
-        assert_eq!(row_names(session), vec!["HikariAttachedTest_0.ttf"]);
-        assert_eq!(
-            session.history_steps().last().unwrap().name,
-            b"Remove attachment"
-        );
-    }
+    assert!(attach_files(
+        &mut session,
+        AttachmentKind::Font,
+        &[font.clone(), font.clone()]
+    ));
+    assert_eq!(attachment_rows(&session).len(), 3);
+    assert!(remove_attachments(&mut session, &[2, 0, 2]));
+    assert_eq!(row_names(&session), vec!["HikariAttachedTest_0.ttf"]);
+    assert_eq!(
+        session.history_steps().last().unwrap().name,
+        b"Remove attachment"
+    );
 
-    store.save_sync(doc_id, None, None, false).unwrap();
+    let bytes = encode_ass(session.parts(), SaveOptions::default());
+    atomic_write(&script_path, &bytes, None).unwrap();
     let saved = fs::read_to_string(&script_path).unwrap();
     assert!(
         saved.contains("\n\n[Fonts]\nfontname: HikariAttachedTest_0.ttf\n")
@@ -174,27 +187,24 @@ fn attaching_and_removing_are_undo_steps_that_save() {
     );
     assert!(!saved.contains("[Graphics]"));
 
-    let mut reopened_store = DocumentStore::new();
-    let reopened_id = reopened_store
-        .activate(load_ass_file_sync(&script_path, None).unwrap())
-        .unwrap();
-    let reopened = reopened_store.session(reopened_id).unwrap();
-    assert_eq!(row_names(reopened), vec!["HikariAttachedTest_0.ttf"]);
+    let reopened =
+        DocumentSession::from_loaded(load_ass_file_sync(&script_path, None).unwrap().loaded);
+    assert_eq!(row_names(&reopened), vec!["HikariAttachedTest_0.ttf"]);
 
-    let out = attachment_file_path(dir.path(), reopened, 0).unwrap();
+    let out = attachment_file_path(dir.path(), &reopened, 0).unwrap();
     assert_eq!(out.file_name().unwrap(), "HikariAttachedTest_0.ttf");
     assert_eq!(
-        extract_attachment(reopened, 0, &out, false),
+        extract_attachment(&reopened, 0, &out, false),
         ExtractOutcome::Written
     );
     assert_eq!(fs::read(&out).unwrap(), font_bytes);
     assert_eq!(
-        extract_attachment(reopened, 0, &out, false),
+        extract_attachment(&reopened, 0, &out, false),
         ExtractOutcome::Exists
     );
     fs::write(&out, b"old").unwrap();
     assert_eq!(
-        extract_attachment(reopened, 0, &out, true),
+        extract_attachment(&reopened, 0, &out, true),
         ExtractOutcome::Written
     );
     assert_eq!(fs::read(&out).unwrap(), font_bytes);
@@ -253,7 +263,7 @@ fn other_formats_take_no_attachments() {
     assert!(!can_attach(&session));
     assert!(!attach_files(
         &mut session,
-        true,
+        AttachmentKind::Font,
         &[fixture("HikariAttachedTest.ttf")]
     ));
     assert!(attachment_rows(&session).is_empty());
@@ -265,7 +275,11 @@ fn the_window_lists_removes_and_follows_undo() {
     let script_path = write_script(dir.path(), "window.ass");
     let mut session =
         DocumentSession::from_loaded(load_ass_file_sync(&script_path, None).unwrap().loaded);
-    assert!(attach_files(&mut session, false, &[fixture("red.png")]));
+    assert!(attach_files(
+        &mut session,
+        AttachmentKind::Graphic,
+        &[fixture("red.png")]
+    ));
 
     let mut model = AttachmentWindowModel::from_session(&session);
     assert_eq!(model.rows().len(), 1);
@@ -278,7 +292,8 @@ fn the_window_lists_removes_and_follows_undo() {
     assert!(model.can_remove());
     assert!(model.can_extract());
 
-    assert!(model.remove_selected(&mut session));
+    assert!(remove_attachments(&mut session, &model.selected_rows()));
+    model.sync(&session);
     assert_eq!(model.rows().len(), 0);
     assert!(model.is_empty());
     assert!(!model.can_remove());
@@ -297,7 +312,11 @@ fn extract_refuses_directories_and_symlinks() {
     let script_path = write_script(dir.path(), "safety.ass");
     let mut session =
         DocumentSession::from_loaded(load_ass_file_sync(&script_path, None).unwrap().loaded);
-    assert!(attach_files(&mut session, false, &[fixture("red.png")]));
+    assert!(attach_files(
+        &mut session,
+        AttachmentKind::Graphic,
+        &[fixture("red.png")]
+    ));
 
     let subdir = dir.path().join("folder");
     fs::create_dir(&subdir).unwrap();

@@ -74,7 +74,6 @@ pub struct HikariFontMsgCtx {
 unsafe extern "C" {
     pub fn ass_library_init() -> *mut AssLibrary;
     pub fn ass_library_done(lib: *mut AssLibrary);
-    pub fn ass_library_version() -> c_int;
     pub fn ass_add_font(
         lib: *mut AssLibrary,
         name: *const c_char,

@@ -1,6 +1,4 @@
-use hikari_text_encoding::{
-    encode_utf8, encoding_label, reopen_encodings, suggested_encoding, utf8_from,
-};
+use hikari_text_encoding::{encode_utf8, suggested_encoding, utf8_from};
 
 const SHIFT_JIS: &[u8] =
     b"\x82\xb1\x82\xf1\x82\xc9\x82\xbf\x82\xcd\x81\x41\x90\xa2\x8a\x45\x81\x42\
@@ -9,17 +7,6 @@ const UTF8: &str = "こんにちは、世界。日本語の字幕です。";
 
 fn as_text(bytes: Option<Vec<u8>>) -> Option<String> {
     bytes.map(|b| String::from_utf8(b).expect("valid utf8"))
-}
-
-#[test]
-fn the_reopen_list_is_the_approved_seventeen() {
-    let list = reopen_encodings();
-    assert_eq!(list.len(), 17);
-    assert_eq!(list.first().unwrap().name, "UTF-8");
-    assert_eq!(list.last().unwrap().name, "KOI8-R");
-    assert_eq!(encoding_label("Shift_JIS"), "Shift-JIS");
-    assert_eq!(encoding_label("shift_jis"), "Shift-JIS");
-    assert_eq!(encoding_label("x-unknown"), "x-unknown");
 }
 
 #[test]

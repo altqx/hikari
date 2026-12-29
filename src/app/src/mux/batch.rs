@@ -38,13 +38,10 @@ const CRC_DIGITS: usize = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Episodes {
-    /// Every episode whose output isn't up to date.
     All,
-    /// Only the ones that were muxed before.
     Changed,
 }
 
-/// What an episode of the Project needs.
 pub(super) enum Looked {
     NoRecipe,
     NeverMade,
@@ -52,7 +49,6 @@ pub(super) enum Looked {
     ToMux(Box<Ready>),
 }
 
-/// A script with its video and the plan that its choices and the preset make.
 pub(super) struct Prepared {
     script: Script,
     video: Video,
@@ -64,7 +60,6 @@ pub(super) struct Prepared {
     attachments: BTreeMap<String, bool>,
 }
 
-/// A mux with its fonts, which only has to run.
 pub(super) struct Ready {
     pub plan: MuxPlan,
     pub script: Arc<Script>,
@@ -124,16 +119,12 @@ pub(super) struct Batch {
     pub preset: AllowedPreset,
     pub tools: MkvToolNixTools,
     pub fonts: Option<(Arc<dyn FontServicePort>, Vec<FontAttachment>)>,
-    /// Its [`Stop`](hikari_hss_generate::Stop) is the flag that cancels the batch.
     pub lines: SavedFileGenerators,
-    /// Files in an output's place that HikariSub didn't mux are replaced too.
     pub force: bool,
     pub made_twice: Vec<OutputPlaces>,
 }
 
 impl Batch {
-    /// Finds the outputs that more than one of `files` makes. None of them is muxed: which one
-    /// the user wants there isn't known.
     pub(super) fn compare_outputs(
         &mut self,
         files: impl IntoIterator<Item = PathBuf>,
@@ -196,8 +187,6 @@ impl Batch {
         Ok(Looked::ToMux(Box::new(ready)))
     }
 
-    /// The plan for `file` with `video`, or with the video that its choices name. `None` for a
-    /// `.hss` without lines, or without a recipe when it `needs_recipe`.
     pub(super) fn prepare(
         &self,
         file: &Path,
@@ -347,7 +336,6 @@ impl Batch {
         })
     }
 
-    /// The files that HikariSub muxed for this output, by part, with their input hashes.
     fn made_before(
         &self,
         plan: &MuxPlan,
@@ -374,7 +362,6 @@ impl Batch {
     }
 }
 
-/// Whether every part is there up to the highest that was made from the same as `plan`.
 fn is_up_to_date(made: &[(usize, Vec<String>)], plan: &MuxPlan) -> bool {
     let Some(now) = &plan.input_hash else {
         return false;
@@ -401,7 +388,6 @@ impl Prepared {
 }
 
 impl Ready {
-    /// Whether the fonts were checked and the tracks will look different.
     pub(super) fn fonts_differ(&self) -> bool {
         self.fonts.is_some() && self.proof.is_none()
     }
@@ -450,7 +436,6 @@ pub(super) fn is_cancelled(cancel: &AtomicBool) -> bool {
     cancel.load(Ordering::SeqCst)
 }
 
-/// The file an earlier mux put at `output`, whose name can hold the checksum it had then.
 fn made_before(output: &Path) -> Option<PathBuf> {
     let name = output.file_name()?.to_str()?;
     let Some((start, end)) = name.split_once(CRC_TOKEN) else {
@@ -483,7 +468,6 @@ mod tests {
     #[cfg(unix)]
     use crate::line_generators::LineGenerators;
 
-    /// Reads any video as the same one, and says when a mux starts.
     #[cfg(unix)]
     const FAKE_MKVMERGE: &str = r#"#!/bin/sh
 here=$(dirname "$0")
@@ -497,7 +481,6 @@ exit 2
   "tracks": [ { "id": 0, "type": "video", "codec": "HEVC", "properties": {} } ]
 }"#;
 
-    /// A folder with a video, and a batch that muxes in it.
     #[cfg(unix)]
     fn batch_in(name: &str, lines: SavedFileGenerators) -> (PathBuf, Batch) {
         use std::os::unix::fs::PermissionsExt as _;

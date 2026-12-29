@@ -142,7 +142,6 @@ impl Accounts {
         })
     }
 
-    /// Saves `instance` in place of the site that it was `made_from`.
     fn save(&mut self, instance: &HostInstance, made_from: Option<&str>, cx: &mut Context<Self>) {
         let replaced = [
             Some(&*instance.host),

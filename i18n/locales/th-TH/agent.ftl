@@ -10,10 +10,6 @@ agent-markdown-md = Markdown (*.md)
 
 agent-the-thread-couldn-t-be = บันทึกเธรดที่นั่นไม่ได้
 
-agent-agent-panel = แผงเอเจนต์
-
-agent-new-agent-thread = เธรดเอเจนต์ใหม่
-
 agent-manual = ด้วยตนเอง
 
 agent-full-access = สิทธิ์เต็ม
@@ -228,8 +224,6 @@ agent-install-with-full-trust-title = ติดตั้งแบบเชื่
 
 agent-install-this-plugin = ติดตั้งปลั๊กอินนี้หรือไม่
 
-agent-text-87606f5d = { $arg1 } { $arg2 } · { $arg3 }
-
 agent-full-trust-it-may-show = เชื่อถือเต็มรูปแบบ: แสดงแผงเว็บของตัวเองภายใน HikariSub ได้
 
 agent-restricted-it-runs-in-the = จำกัดสิทธิ์: ทำงานในแซนด์บ็อกซ์
@@ -387,8 +381,6 @@ agent-more-attached-file-s =
     }
 
 agent-ask-or-type-to-attach = ถาม หรือพิมพ์ @ เพื่อแนบไฟล์, / เพื่อใช้คำสั่ง
-
-agent-attach-a-file = แนบไฟล์
 
 agent-delete-thread-039099ac = ลบเธรด…
 
@@ -587,10 +579,6 @@ agent-continue = ทำต่อ
 agent-retry-the-turn = ลองรอบนี้อีกครั้ง
 
 agent-show-the-log = แสดงล็อก
-
-agent-claude-code = Claude Code
-
-agent-codex = Codex
 
 agent-it-took-longer-than-30 = หมดเวลาหลังผ่านไป 30 วินาที
 
@@ -962,22 +950,6 @@ agent-diff-keep = คงไว้
 
 agent-diff-undo = เลิกทำ
 
-agent-visual-review-title = เปรียบเทียบเฟรม
-
-agent-visual-before = ก่อน
-
-agent-visual-after = หลัง
-
-agent-visual-split = แบ่งครึ่ง
-
-agent-visual-split-percent = { $percent }%
-
-agent-visual-split-less = แคบลง
-
-agent-visual-split-more = กว้างขึ้น
-
-agent-visual-frame-unavailable = ไม่มีตัวอย่างเฟรม
-
 agent-clip-preview-title = คลิปตัวอย่างแบบฝังซับ
 
 agent-clip-open = เปิดตัวอย่าง
@@ -991,8 +963,6 @@ agent-batch-edit-title = แก้ไขโค้ดแบบกลุ่ม
 agent-batch-mode-script = สคริปต์
 
 agent-batch-mode-hss = แพตช์ HSS
-
-agent-batch-mode-apply = แก้ไขแบบกลุ่ม
 
 agent-batch-dry-run = ทดสอบการทำงาน
 
@@ -1291,8 +1261,6 @@ agent-workflows-new = เวิร์กโฟลว์ใหม่
 agent-workflows-slash-run = เรียกใช้เทมเพลตเวิร์กโฟลว์
 
 agent-workflows-slash-manage = จัดการเทมเพลตเวิร์กโฟลว์
-
-agent-workflows-empty-custom = ยังไม่มีเทมเพลตเวิร์กโฟลว์ที่บันทึกไว้
 
 agent-workflows-scope-builtin = ในตัว
 

@@ -22,13 +22,9 @@ enum Needs {
     Nothing,
     NewFolder,
     Repository,
-    /// A current document that Git shows as changed.
     ChangedDocument,
-    /// The rule asks more than the repository.
     Allowed(fn(&Actions<'_>, &App) -> bool),
-    /// The rule says what is in the way, as a Fluent id.
     Unblocked(fn(&Actions<'_>, &App) -> Option<&'static str>),
-    /// A repository that nothing else changes now and for which the rule holds.
     Idle(fn(&Repository, &SideBar<'_>) -> bool),
 }
 

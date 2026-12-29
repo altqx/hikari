@@ -8,8 +8,6 @@ fonts-manage = Gerenciar
 
 fonts-manages-font-catalogues = Gerencia catálogos de fontes
 
-fonts-filter = Filtro
-
 fonts-filters-fonts-to-those-containing = Filtra fontes que contêm estes caracteres
 
 fonts-add-fonts-from-subtitles-970d76e0 = Adicionar fontes das legendas
@@ -28,15 +26,11 @@ fonts-enter-a-name-for-the = Digite um nome para o catálogo.
 
 fonts-already-exists = "{ $arg1 }" já existe.
 
-fonts-rename-font-catalogue = Renomear catálogo de fontes
-
 fonts-a-catalogue-named-already-exists = Já existe um catálogo chamado "{ $arg1 }".
 
 fonts-merge-adds-the-fonts-of = Mesclar adiciona as fontes de "{ $arg1 }" a ele. Substituir exclui primeiro o "{ $arg2 }" existente.
 
 fonts-replace = Substituir
-
-fonts-delete-font-catalogue = Excluir catálogo de fontes
 
 fonts-delete-the-catalogue = Excluir o catálogo "{ $arg1 }"?
 
@@ -134,10 +128,6 @@ fonts-load-from-a-file = Carregar de um arquivo
 
 fonts-this-project = Este projeto
 
-fonts-copy-to-yours = Copiar para o seu
-
-fonts-move-to-yours = Mover para o seu
-
 fonts-hidden-by-the-project-s-bf5db5f2 = { $arg1 }, oculto pela cópia do projeto
 
 fonts-hidden-by-the-project-s-122192d4 = Substituído pela cópia do projeto. Copie-o para o projeto para usá-lo aqui.
@@ -175,10 +165,6 @@ fonts-ok = OK
 fonts-cancel = Cancelar
 
 fonts-merge = Mesclar
-
-fonts-copy-to-project = Copiar para o projeto
-
-fonts-move-to-project = Mover para o projeto
 
 fonts-choose-font-catalogue-file = Escolher arquivo de catálogo de fontes
 
@@ -467,8 +453,6 @@ fonts-selected-text = Texto selecionado
 
 fonts-line-text = Texto da linha
 
-fonts-style-editor-sample = Amostra do editor de estilos
-
 fonts-no-catalogues-yet = Ainda não há catálogos
 
 fonts-new-catalogue-90b076cb = Novo catálogo…
@@ -492,8 +476,6 @@ fonts-no-font-answers-this-name = Nenhuma fonte correspondente encontrada.
 fonts-all-fonts = Todas as fontes
 
 fonts-without-catalogue = Sem catálogo
-
-fonts-autosave = Salvamento automático
 
 fonts-cannot-load-external-font-folder = Não foi possível carregar a pasta de fontes externa
 
@@ -531,8 +513,6 @@ fonts-characters-were-drawn-by-the = Os caracteres "{ $arg1 }" recorreram à fon
 
 fonts-cannot-get-the-contents-of = Não foi possível ler a fonte "{ $arg1 }".
 
-fonts-cannot-open-file = Não foi possível abrir "{ $arg1 }".
-
 fonts-cannot-find-font-in-fonts = Não foi possível encontrar a fonte "{ $arg1 }" na pasta Fonts.
 
 fonts-cannot-copy-font = Não foi possível copiar a fonte "{ $arg1 }".
@@ -561,10 +541,6 @@ fonts-no-subtitles-loaded-load-subtitles = Nenhuma legenda carregada. Abra um ar
 fonts-fonts-67d15136 = Fonts
 
 fonts-the-save-path-is-not = Caminho de salvamento inválido.
-
-fonts-the-zip-file-already-exists = O arquivo zip já existe. Substituir?
-
-fonts-confirmation = Confirmação
 
 fonts-found-font-56a2f6c0 = Fonte "{ $arg1 }" encontrada
 
@@ -649,18 +625,6 @@ fonts-cannot-retrieve-the-font-file = Não foi possível ler os nomes e tamanhos
 
 fonts-retrieved-sizes-and-names-of = { $arg1 } fontes verificadas em { $arg2 } ms.
 
-fonts-ready-to-attach-to-0c8b5b40 = Pronto para anexar { $arg1 } a "{ $arg2 }".
-
-fonts-ready-to-add-to-the = Pronto para adicionar { $arg1 } ao arquivo zip "{ $arg2 }".
-
-fonts-ready-to-link-into-fc55a28b = Pronto para vincular { $arg1 } em "{ $arg2 }".
-
-fonts-ready-to-copy-to-590a50b5 = Pronto para copiar { $arg1 } para "{ $arg2 }".
-
-fonts-this-collection-is-incomplete-it-82a528b0 = Esta coleta está incompleta. Confirme para anexar mesmo assim.
-
-fonts-this-collection-is-incomplete-it-4b1c8a9f = Esta coleta está incompleta. Confirme para gravar mesmo assim (a saída será marcada como incompleta).
-
 fonts-is-already-attached-and-was = Anexo existente "{ $arg1 }" mantido.
 
 fonts-already-exists-in-the-folder = Arquivo existente "{ $arg1 }" mantido.
@@ -676,10 +640,6 @@ fonts-this-video-is-not-an = Este vídeo não é um arquivo MKV.
 fonts-cannot-open-mkv-file = Não foi possível abrir o arquivo MKV
 
 fonts-loaded-mkv-file-does-not = O arquivo MKV carregado não tem fontes anexadas.
-
-fonts-font-named = Fonte chamada "{ $arg1 }".
-
-fonts-no-folder = (sem pasta)
 
 fonts-saved-a-font-named = Fonte "{ $arg1 }" salva.
 

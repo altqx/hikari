@@ -90,8 +90,6 @@ styles-the-style-is-gone = Стиль больше не существует.
 
 styles-apply-the-changes-to = Применить изменения к «{ $arg1 }»?
 
-styles-the-catalogue-is-shown-now = Сейчас показан каталог «{ $arg1 }»; изменения применятся к «{ $arg2 }».
-
 styles-discard = Отбросить
 
 styles-apply-the-changes-to-the =
@@ -103,8 +101,6 @@ styles-apply-the-changes-to-the =
     }
 
 styles-no-unused-styles = Неиспользуемых стилей нет
-
-styles-deleted-1-unused-style = Удалён 1 неиспользуемый стиль
 
 styles-deleted-unused-styles =
     { $count ->
@@ -210,17 +206,7 @@ styles-filter-styles = Фильтровать стили
 
 styles-catalogue = Каталог
 
-styles-hidden-by-the-project-s-145959e1 = { $arg1 }, скрыт копией проекта
-
-styles-hidden-by-the-project-s-3d969639 = Скрыт копией проекта
-
-styles-this-project = Этот проект
-
 styles-from-plugins = Из плагинов
-
-styles-copy-to-project = Копировать в проект
-
-styles-move-to-project = Переместить в проект
 
 styles-hidden-by-the-project-s-3e498633 = Скрыт копией проекта. Скопируйте его в проект, чтобы использовать там.
 
@@ -318,13 +304,7 @@ styles-copy-to-catalogue = Копировать в каталог
 
 styles-copy-to-this-file = Копировать в этот файл
 
-styles-yours = Личные
-
 styles-new-catalogue = Новый каталог
-
-styles-copy-to-yours = Копировать в личные
-
-styles-move-to-yours = Переместить в личные
 
 styles-finding-fonts = Поиск шрифтов
 
@@ -376,10 +356,6 @@ styles-scale-x = Масштаб X
 
 styles-scale-y = Масштаб Y
 
-styles-border-width = Толщина контура
-
-styles-shadow-distance = Смещение тени
-
 styles-angle-872de9d9 = Угол
 
 styles-spacing-103be71b = Интервал
@@ -387,8 +363,6 @@ styles-spacing-103be71b = Интервал
 styles-border-type = Тип контура
 
 styles-alignment-bf989589 = Выравнивание
-
-styles-alignment-4bd75245 = Выравнивание { $arg1 }
 
 styles-top-left = Сверху слева
 
@@ -424,15 +398,9 @@ styles-text = { $arg1 } ({ $arg2 })
 
 styles-copy-of = Копия { $arg1 }
 
-styles-the-document-has-no-styles = В документе нет стилей для редактирования.
-
-styles-the-catalogue-no-longer-exists = Каталог «{ $arg1 }» больше не существует.
-
 styles-could-not-save-the-catalogue = Не удалось сохранить каталог «{ $arg1 }».
 
 styles-could-not-delete-the-catalogue = Не удалось удалить каталог «{ $arg1 }».
-
-styles-the-project-s-copy-hides = Скрыт копией проекта. Скопируйте его для редактирования.
 
 styles-style-named-already-exists = Стиль «{ $arg1 }» уже существует.
 
@@ -445,8 +413,6 @@ styles-styles-used-styles-deleted =
     { $arg2 }
 
 styles-line = Строка { $arg1 } · { $arg2 }
-
-styles-styles-aae0192b = Стили
 
 styles-delete-unused-styles = Удалить неиспользуемые стили
 

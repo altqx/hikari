@@ -6,12 +6,6 @@ inline-ai-fix-spelling = Fix spelling
 
 inline-ai-translate = Translate
 
-inline-ai-line-s-25057915 =
-    { $count ->
-        [one] { $arg1 } ({ $count } line)
-       *[other] { $arg1 } ({ $count } lines)
-    }
-
 inline-ai-synonym = Synonym
 
 inline-ai-ai-actions = AI actions
@@ -61,8 +55,6 @@ inline-ai-line-s-b7bd305a =
         [one] { $arg1 } { $count } line
        *[other] { $arg1 } { $count } lines
     }
-
-inline-ai-close = Close
 
 inline-ai-how-to-rewrite-for-example = How to rewrite (e.g. less formal, fewer words)
 

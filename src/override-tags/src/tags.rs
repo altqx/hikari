@@ -63,10 +63,7 @@ pub enum TagKind {
     Number,
     Colour,
     Alpha,
-    Point,
     Rect,
-    Transform,
-    Drawing,
     Other,
 }
 
@@ -137,36 +134,6 @@ impl TagName {
             Self::CapitalK => Some("K"),
             Self::C => Some("c"),
             Self::Unknown => None,
-        }
-    }
-
-    /// Coarse value kind of this tag (alias-aware via `canonical`).
-    pub const fn kind(self) -> TagKind {
-        match self.canonical() {
-            Self::Fs
-            | Self::Fsp
-            | Self::Fscx
-            | Self::Fscy
-            | Self::Frx
-            | Self::Fry
-            | Self::Frz
-            | Self::Fax
-            | Self::Fay
-            | Self::Bord
-            | Self::Xbord
-            | Self::Ybord
-            | Self::Shad
-            | Self::Xshad
-            | Self::Yshad
-            | Self::Blur
-            | Self::Be => TagKind::Number,
-            Self::C1 | Self::C2 | Self::C3 | Self::C4 => TagKind::Colour,
-            Self::Alpha | Self::A1 | Self::A2 | Self::A3 | Self::A4 => TagKind::Alpha,
-            Self::Pos | Self::Org => TagKind::Point,
-            Self::Clip | Self::Iclip => TagKind::Rect,
-            Self::T => TagKind::Transform,
-            Self::P | Self::Pbo => TagKind::Drawing,
-            _ => TagKind::Other,
         }
     }
 }

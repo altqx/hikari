@@ -85,7 +85,6 @@ impl MenuAnchor {
     }
 }
 
-/// Keyboard and hover state of one open menu and its open submenu chain.
 #[derive(Debug, Default)]
 pub struct MenuNav {
     path: Vec<usize>,
@@ -129,7 +128,6 @@ struct MenuGeometry {
     popups: Vec<Option<Bounds<Pixels>>>,
 }
 
-/// What a key press did to an open menu.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MenuKeyOutcome {
     Handled,
@@ -224,10 +222,6 @@ impl MenuNav {
 
     pub(crate) fn highlight_first(&mut self, root: &[MenuItem], cx: &App) {
         self.highlight_deepest(step_selectable(root, None, 1, cx));
-    }
-
-    pub fn depth(&self) -> usize {
-        self.path.len()
     }
 
     pub fn open_path(&self) -> &[usize] {
@@ -541,7 +535,6 @@ pub fn level_items<'a>(root: &'a [MenuItem], path: &[usize]) -> Option<&'a [Menu
     Some(items)
 }
 
-/// Visibility, enabled state and check style of one menu row.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MenuRowState {
     pub visible: bool,
@@ -769,7 +762,6 @@ fn click_row<V: MenuPopupHost>(
     }
 }
 
-/// Inputs to [`render_menu_popups`].
 pub struct MenuPopupProps<'a> {
     pub root: &'a [MenuItem],
     pub anchor: MenuAnchor,
@@ -951,6 +943,7 @@ fn label(i18n: &I18n, ftl_or_text: &str) -> (SharedString, Option<Range<usize>>)
     )
 }
 
+#[derive(Default)]
 struct RowContent {
     reason: Option<SharedString>,
     label: SharedString,
@@ -974,18 +967,12 @@ fn row_content(item: &MenuItem, painter: &RowPainter<'_>, i18n: &I18n) -> Option
         } => {
             let (label, mnemonic) = label(i18n, label_ftl);
             Some(RowContent {
-                reason: None,
                 label,
-                is_file_name: false,
                 mnemonic,
                 keys: painter.shortcut(command_id),
-                detail: None,
                 icon: menu_icon_role(command_id).map(SharedString::from),
-                strong: false,
-                danger: false,
-                description: None,
                 help: menu_help_text(command_id, i18n),
-                tooltip: None,
+                ..RowContent::default()
             })
         }
         MenuItem::Literal(lit) => {
@@ -1037,37 +1024,23 @@ fn row_content(item: &MenuItem, painter: &RowPainter<'_>, i18n: &I18n) -> Option
         } => {
             let (label, mnemonic) = label(i18n, label_ftl);
             Some(RowContent {
-                reason: None,
                 label,
-                is_file_name: false,
                 mnemonic,
-                keys: None,
                 detail: detail.clone(),
                 icon: icon
                     .clone()
                     .or_else(|| menu_icon_role(label_ftl).map(SharedString::from)),
-                strong: false,
-                danger: false,
-                description: None,
                 help: menu_help_text(label_ftl, i18n),
-                tooltip: None,
+                ..RowContent::default()
             })
         }
         MenuItem::LabelOnly { label_ftl } => {
             let (label, mnemonic) = label(i18n, label_ftl);
             Some(RowContent {
-                reason: None,
                 label,
-                is_file_name: false,
                 mnemonic,
-                keys: None,
-                detail: None,
                 icon: menu_icon_role(label_ftl).map(SharedString::from),
-                strong: false,
-                danger: false,
-                description: None,
-                help: None,
-                tooltip: None,
+                ..RowContent::default()
             })
         }
         MenuItem::Heading { .. } | MenuItem::Separator | MenuItem::View(_) => None,
@@ -1643,13 +1616,9 @@ pub(crate) fn literal_args(item: &MenuItem) -> serde_json::Value {
     }
 }
 
-/// What a click, Enter or Space on a row does, as qt-final's `ShellMenuItem`.
 pub(crate) enum RowAction {
     Capture,
-    /// Checkable rows keep the menu open (qt-final `keepsMenuOpen: checkable`).
-    Run {
-        keep_open: bool,
-    },
+    Run { keep_open: bool },
 }
 
 const CLOSING_CHECK_COMMANDS: &[&str] = &[

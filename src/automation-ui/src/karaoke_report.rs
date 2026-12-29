@@ -26,7 +26,6 @@ fn duration(i18n: &I18n, seconds: f64) -> String {
     }
 }
 
-/// What a templater run made, in one line for the status bar.
 pub(crate) fn summary(i18n: &I18n, report: &KaraokeReport) -> String {
     let mut summary = text(
         i18n,
@@ -49,7 +48,6 @@ pub(crate) fn summary(i18n: &I18n, report: &KaraokeReport) -> String {
     summary
 }
 
-/// The summary and the time each template took, slowest first, for the Log.
 pub(crate) fn details(i18n: &I18n, report: &KaraokeReport) -> String {
     let mut lines = vec![
         summary(i18n, report),

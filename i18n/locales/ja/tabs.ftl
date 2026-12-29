@@ -10,14 +10,6 @@ tabs-close-e51898a3 = { $arg1 } を閉じる
 
 tabs-open-new-tab = 新しいタブを開く
 
-tabs-subtitles = 字幕
-
-tabs-video = 動画
-
-tabs-audio = 音声
-
-tabs-keyframes = キーフレーム
-
 tabs-new-tab = 新しいタブ
 
 tabs-save = 保存

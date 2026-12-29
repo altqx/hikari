@@ -137,7 +137,6 @@ function searchFailure(service: SearchService, error: unknown): { searchFailure?
     return { searchFailure: { service, reason: e.kind === "rateLimited" ? "usedUp" : "key", httpStatus: e.httpStatus } };
 }
 
-/** `source` while `on` says so, and no tools otherwise. */
 export function whileOn(source: ToolSource, on: () => boolean): ToolSource {
     return {
         group: source.group,
@@ -199,7 +198,6 @@ function failure(message: string): CallToolResult {
     return { content: [{ type: "text", text: message }], isError: true };
 }
 
-/** Web search for providers without their own: the user's search service, reached through Qt's relay with its key. */
 export class WebSearch implements ToolSource {
     readonly group = "web";
     readonly description = "Web search and page reading.";
@@ -246,7 +244,6 @@ export class WebSearch implements ToolSource {
         }
     }
 
-    /** One search with `service`, which fails with the service's own error when its key or plan doesn't work. */
     async test(service: SearchService): Promise<null> {
         try {
             await kServices[service].search(relayFetch(this.relay, { kind: "search", id: service }), "HikariSub", 1);

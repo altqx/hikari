@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use hikari_ass::legacy::atoi;
 use hikari_document::SubtitleDocument;
 use hikari_override_tags::{
-    Colour, TagKind, TagName, TokenKind, arguments, format_alpha, format_colour, format_fixed,
-    parse_colour, parse_hex, parse_number, parse_transform, tokenize, tokenize_block,
+    Colour, TagKind, TokenKind, arguments, format_alpha, format_colour, format_fixed, parse_colour,
+    parse_hex, parse_number, parse_transform, tokenize, tokenize_block,
 };
 use hikari_subtitle::{Record, SectionKind, SubtitleFormat};
 
@@ -436,7 +436,7 @@ fn tag_kind(name: &str) -> TagKind {
         "clip" | "iclip" => TagKind::Rect,
         "fs" | "fsp" | "fscx" | "fscy" | "frz" | "frx" | "fry" | "fax" | "fay" | "blur" | "be"
         | "bord" | "xbord" | "ybord" | "shad" | "xshad" | "yshad" => TagKind::Number,
-        _ => TagName::Unknown.kind(),
+        _ => TagKind::Other,
     }
 }
 

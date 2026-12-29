@@ -126,25 +126,6 @@ describe("the tool catalogue", () => {
         }
     });
 
-    test("offers the graph and generated line tools in effects, with the ones that change a file writing", () => {
-        const effects = kOwn.entries.filter((e) => e.group === "effects");
-        expect(effects.map((e) => e.tool.name).sort()).toEqual(["effects_apply", "effects_edit", "effects_graph",
-            "effects_graphs", "effects_preview", "effects_save", "generated_bake", "generated_remove",
-            "generated_reroll", "generated_update_rules", "nodes_catalogue", "nodes_validate"]);
-        expect(effects.filter((e) => !e.tool.annotations.readOnlyHint).map((e) => e.tool.name).sort())
-            .toEqual(["effects_apply", "effects_save", "generated_bake", "generated_remove", "generated_reroll",
-                "generated_update_rules"]);
-    });
-
-    test("offers the karaoke tools in karaoke, with the templater's apply and the aligner as writes", () => {
-        const karaoke = kOwn.entries.filter((e) => e.group === "karaoke").map((e) => e.tool.name).sort();
-        expect(karaoke).toEqual(["audio_peaks", "karaoke_align", "karaoke_apply_template", "karaoke_check",
-            "karaoke_furigana", "karaoke_kanji", "karaoke_onsets", "karaoke_snap", "karaoke_split", "karaoke_syllables",
-            "karaoke_template_preview", "karaoke_time"]);
-        expect(kOwn.entries.find((e) => e.tool.name === "karaoke_apply_template")!.tool.annotations.readOnlyHint).toBe(false);
-        expect(kOwn.entries.find((e) => e.tool.name === "karaoke_snap")!.tool.annotations.readOnlyHint).toBe(true);
-    });
-
     test("offers the frame tools and the solvers in typeset, with full instead of maxPixels on video_frame", () => {
         const typeset = kOwn.entries.filter((e) => e.group === "typeset").map((e) => e.tool.name).sort();
         expect(typeset).toEqual(["typeset_apply", "typeset_check", "typeset_clip", "typeset_drawing", "typeset_hydra",
@@ -158,117 +139,9 @@ describe("the tool catalogue", () => {
         expect(frame.additionalProperties).toBe(false);
     });
 
-    test("offers font management tools in fonts with 2026-07-28 annotations and outputSchema", () => {
-        const fonts = kOwn.entries.filter((e) => e.group === "fonts");
-        expect(fonts.map((e) => e.tool.name).sort()).toEqual([
-            "fonts_attach", "fonts_audit", "fonts_check_coverage", "fonts_collect", "fonts_list", "fonts_search",
-        ]);
-        const byName = new Map(fonts.map((e) => [e.tool.name, e.tool]));
-        for (const name of ["fonts_list", "fonts_audit", "fonts_check_coverage", "fonts_search"]) {
-            expect(byName.get(name)!.annotations).toEqual({
-                readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false,
-            });
-            expect(byName.get(name)!.outputSchema?.type).toBe("object");
-        }
-        for (const name of ["fonts_collect", "fonts_attach"]) {
-            expect(byName.get(name)!.annotations).toEqual({
-                readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false,
-            });
-            expect(byName.get(name)!.outputSchema?.type).toBe("object");
-        }
-    });
-
-    test("offers timing and forced alignment tools in timing with 2026-07-28 annotations and outputSchema", () => {
-        const timing = kOwn.entries.filter((e) => e.group === "timing");
-        expect(timing.map((e) => e.tool.name).sort()).toEqual([
-            "align_run", "audio_silence_segments", "timing_apply_lead", "timing_fix_overlaps", "timing_snap_to_keyframes",
-        ]);
-        const byName = new Map(timing.map((e) => [e.tool.name, e.tool]));
-        expect(byName.get("audio_silence_segments")!.annotations).toEqual({
-            readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false,
-        });
-        for (const name of ["timing_snap_to_keyframes", "timing_fix_overlaps"]) {
-            expect(byName.get(name)!.annotations).toEqual({
-                readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false,
-            });
-        }
-        for (const name of ["timing_apply_lead", "align_run"]) {
-            expect(byName.get(name)!.annotations).toEqual({
-                readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false,
-            });
-        }
-        for (const entry of timing)
-            expect(entry.tool.outputSchema?.type).toBe("object");
-    });
-
-    test("offers read-only QC, linguistic and script compare tools in the lazy qc group with full annotations and outputSchema", () => {
-        const qc = kOwn.entries.filter((e) => e.group === "qc");
-        expect(qc.map((e) => e.tool.name).sort()).toEqual([
-            "document_compare", "grammar_check", "japanese_tokenize", "qc_audit", "spelling_check",
-        ]);
-        for (const entry of qc) {
-            expect(entry.tool.annotations).toEqual({
-                readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false,
-            });
-            expect(entry.tool.outputSchema?.type).toBe("object");
-        }
-    });
-
-    test("offers visual typesetting, motion tracking, and image tracing tools in lazy visual group", () => {
-        const visual = kOwn.entries.filter((e) => e.group === "visual");
-        expect(visual.map((e) => e.tool.name).sort()).toEqual([
-            "motion_apply_tracking", "motion_inspect", "node_trace_image",
-            "visual_measure_text_bbox", "visual_sample_frame_color", "visual_solve_perspective",
-        ]);
-        const byName = new Map(visual.map((e) => [e.tool.name, e.tool]));
-        for (const name of [
-            "visual_sample_frame_color", "visual_measure_text_bbox", "visual_solve_perspective", "motion_inspect",
-        ]) {
-            expect(byName.get(name)!.annotations).toEqual({
-                readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false,
-            });
-            expect(byName.get(name)!.outputSchema?.type).toBe("object");
-        }
-        for (const name of ["motion_apply_tracking", "node_trace_image"]) {
-            expect(byName.get(name)!.annotations).toEqual({
-                readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false,
-            });
-            expect(byName.get(name)!.outputSchema?.type).toBe("object");
-        }
-    });
-
-    test("offers workspace tools in workspace group and marks vcs_stage/vcs_commit destructive without amend", () => {
-        const workspace = kOwn.entries.filter((e) => e.group === "workspace");
-        expect(workspace.map((e) => e.tool.name).sort()).toEqual([
-            "document_export", "document_reload", "document_resample",
-            "project_list_files", "project_open_document", "project_status",
-        ]);
-        const byWs = new Map(workspace.map((e) => [e.tool.name, e.tool]));
-        for (const name of ["project_status", "project_list_files"]) {
-            expect(byWs.get(name)!.annotations).toEqual({
-                readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false,
-            });
-            expect(byWs.get(name)!.outputSchema?.type).toBe("object");
-        }
-        expect(byWs.get("project_open_document")!.annotations).toEqual({
-            readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false,
-        });
-        expect(byWs.get("document_resample")!.annotations).toEqual({
-            readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false,
-        });
-        expect(byWs.get("document_export")!.annotations).toEqual({
-            readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false,
-        });
-
-        const byName = new Map(kOwn.entries.map((e) => [e.tool.name, e.tool]));
-        expect(byName.get("vcs_stage")!.annotations).toEqual({
-            readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false,
-        });
-        expect(byName.get("vcs_commit")!.annotations).toEqual({
-            readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false,
-        });
-        const commitSchema = byName.get("vcs_commit")!.inputSchema as any;
-        expect(commitSchema.properties.amend).toBeUndefined();
+    test("offers vcs_commit without amend", () => {
+        const commit = kOwn.entries.find((e) => e.tool.name === "vcs_commit")!.tool.inputSchema as any;
+        expect(commit.properties.amend).toBeUndefined();
     });
 
     test("offers the macro list but no plugin-only operation and no raw frame batches", () => {

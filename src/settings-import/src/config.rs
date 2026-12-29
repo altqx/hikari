@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use hikari_hotkeys::hotkey_alias_of;
 
 use crate::tables::config_alias_of;
@@ -177,28 +175,6 @@ fn convert_config_line(token: String) -> (String, String) {
         converted = format!("{}\n}}", converted.replace(alias.delimiter, "\n\t"));
     }
     (converted, key)
-}
-
-/// Applies pre-0.9 `ConfigConverter` renames to `text`, writing `[progname]` as the header.
-pub fn convert_config_text(
-    text: &str,
-    progname: &str,
-    mut renames: Option<&mut BTreeMap<usize, String>>,
-) -> String {
-    let mut result = format!("[{progname}]\r\n");
-    let mut out_line = 2usize;
-    for (_, line) in strtok_lines(text, 1) {
-        let (converted, from) = convert_config_line(line);
-        if let Some(map) = renames.as_deref_mut()
-            && !from.is_empty()
-        {
-            map.insert(out_line, from);
-        }
-        out_line += converted.bytes().filter(|&b| b == b'\n').count() + 1;
-        result.push_str(&converted);
-        result.push('\n');
-    }
-    result
 }
 
 /// Parses a legacy `Config.txt` or `AudioConfig.txt` body as legacy `SetRawOptions` did.

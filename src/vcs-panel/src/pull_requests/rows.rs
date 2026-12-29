@@ -29,12 +29,10 @@ pub(super) enum Row {
         is_folded: bool,
     },
     PullRequest(Section, u64),
-    /// Makes a pull request of the current branch.
     Create,
     ShowMore,
 }
 
-/// The same row before and after a new read.
 pub(super) type RowKey = (Section, Option<u64>);
 
 impl Row {

@@ -59,7 +59,6 @@ struct Loaded {
     sha256: String,
 }
 
-/// The fonts and graphics as the file was opened.
 #[derive(Debug, Default)]
 pub(crate) struct Attachments {
     loaded: Vec<Loaded>,
@@ -88,9 +87,6 @@ fn sections(document: &SubtitleDocument) -> impl Iterator<Item = &Arc<Section<Sh
 }
 
 impl Attachments {
-    /// Reads the files the header names, from where includes may come, and attaches them to `document`.
-    ///
-    /// When `source` is unsaved, their entries leave the header, so that a save writes them like any added file.
     pub(crate) fn load(
         header: &mut HssHeader,
         source: Option<&IncludeSource<'_>>,
@@ -155,9 +151,6 @@ impl Attachments {
         self.loaded.iter().any(|loaded| loaded.entry.path == path)
     }
 
-    /// Writes the header's entries for the files `document` holds and gives the ones to add. Missing files keep theirs.
-    ///
-    /// After a move, an entry stays only when its path leads to the same bytes from the new folder.
     pub(crate) fn reconcile(
         &self,
         hss: &mut Draft,
@@ -229,7 +222,6 @@ impl Attachments {
     }
 }
 
-/// Whether `read_back` names the same files as `written`.
 pub(crate) fn lost_files(written: &HssHeader, read_back: &HssHeader) -> Option<UnsupportedEdit> {
     let kept = KINDS
         .iter()

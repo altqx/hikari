@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
-use std::path::{Component, Path, PathBuf};
+#[cfg(unix)]
+use std::path::Component;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
@@ -24,6 +26,9 @@ const VERSION_WINDOW: u32 = 2;
 const VERSION_OPTIONS: u32 = 3;
 const MAX_PAYLOAD_BYTES: usize = 1 << 20;
 const COMMIT_SIZE: usize = 5;
+const READ_TIMEOUT: Duration = Duration::from_millis(5_000);
+const MAX_COMMIT_WINDOW: Duration = Duration::from_millis(5_000);
+const MIN_RECEIPT_WAIT: Duration = Duration::from_millis(200);
 const HANDED_ON_MAX_BYTES: u64 = 1 << 20;
 /// How many starts may try to open one saved list.
 pub const HANDED_ON_MAX_TRIES: u32 = 2;
@@ -90,24 +95,6 @@ pub enum SingleInstanceRole {
     Alone,
 }
 
-/// Timeout parameters controlling the two-phase hand-off protocol.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SingleInstanceTimings {
-    pub read_timeout: Duration,
-    pub max_commit_window: Duration,
-    pub min_receipt_wait: Duration,
-}
-
-impl Default for SingleInstanceTimings {
-    fn default() -> Self {
-        Self {
-            read_timeout: Duration::from_millis(5_000),
-            max_commit_window: Duration::from_millis(5_000),
-            min_receipt_wait: Duration::from_millis(200),
-        }
-    }
-}
-
 /// Result of attempting to decode a framed hand-off request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DecodeStatus {
@@ -116,136 +103,7 @@ pub enum DecodeStatus {
     Malformed,
 }
 
-/// Returns `true` when `argument` is a `hikarisub:` application link.
-pub fn is_app_link(argument: &str) -> bool {
-    argument
-        .as_bytes()
-        .get(..10)
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"hikarisub:"))
-}
-
-/// Strips HikariSub's own startup switches, decodes `file:` URLs, preserves `hikarisub:` links,
-/// and resolves relative file paths against `working_dir`.
-pub fn launch_files(arguments: &[String], working_dir: &Path) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut i = 0;
-    let mut after_double_dash = false;
-    while i < arguments.len() {
-        let arg = &arguments[i];
-        i += 1;
-        if !after_double_dash {
-            if arg == "--" {
-                after_double_dash = true;
-                continue;
-            }
-            if arg == "--version"
-                || arg == "-n"
-                || arg == "--new-window"
-                || arg == "-r"
-                || arg == "--reuse-window"
-                || arg == "--open-folder"
-                || arg.starts_with("--hikari-health=")
-                || arg.starts_with("--hikari-updated-from=")
-                || arg.starts_with("--export-docs=")
-            {
-                continue;
-            }
-            if arg == "--export-docs" {
-                if i < arguments.len() {
-                    i += 1;
-                }
-                continue;
-            }
-            if arg == "--test-plugin" {
-                i = (i + 2).min(arguments.len());
-                continue;
-            }
-            if arg == "--hikari-apply-update" {
-                i = (i + 4).min(arguments.len());
-                continue;
-            }
-        }
-        if arg.is_empty() {
-            continue;
-        }
-        if is_app_link(arg) {
-            out.push(arg.clone());
-            continue;
-        }
-        let resolved_str = if arg
-            .as_bytes()
-            .get(..5)
-            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"file:"))
-        {
-            let Some(local) = decode_file_url(arg) else {
-                continue;
-            };
-            local
-        } else {
-            arg.clone()
-        };
-        let path = Path::new(&resolved_str);
-        let full = if path.is_absolute() {
-            clean_path(path)
-        } else {
-            clean_path(&working_dir.join(path))
-        };
-        out.push(full.to_string_lossy().into_owned());
-    }
-    out
-}
-
-fn decode_file_url(url: &str) -> Option<String> {
-    let rest = url.get(5..)?;
-    let rest = rest.split(['?', '#']).next().unwrap_or(rest);
-    let path_part = if let Some(after) = rest.strip_prefix("//") {
-        let slash = after.find('/')?;
-        let host = &after[..slash];
-        if !host.is_empty() && !host.eq_ignore_ascii_case("localhost") {
-            return None;
-        }
-        &after[slash..]
-    } else if rest.starts_with('/') {
-        rest
-    } else {
-        return None;
-    };
-    let decoded = percent_decode(path_part)?;
-    #[cfg(windows)]
-    {
-        let bytes = decoded.as_bytes();
-        if bytes.len() >= 3
-            && bytes[0] == b'/'
-            && bytes[1].is_ascii_alphabetic()
-            && bytes[2] == b':'
-        {
-            return Some(decoded[1..].to_owned());
-        }
-    }
-    Some(decoded)
-}
-
-fn percent_decode(input: &str) -> Option<String> {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            if i + 2 >= bytes.len() {
-                return None;
-            }
-            let hi = (bytes[i + 1] as char).to_digit(16)?;
-            let lo = (bytes[i + 2] as char).to_digit(16)?;
-            out.push(((hi << 4) | lo) as u8);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8(out).ok()
-}
-
+#[cfg(unix)]
 fn clean_path(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for comp in path.components() {
@@ -300,11 +158,6 @@ fn read_handed_on(file: &File, max_age_secs: i64) -> Vec<String> {
 
 /// Persists `files` into the handed-on queue at `path` (deduplicating against existing entries).
 pub fn save_handed_on(path: &Path, files: &[String]) -> bool {
-    save_handed_on_at(path, files, now_epoch_secs())
-}
-
-/// Persists `files` into `path` using an explicit Unix timestamp (seconds).
-pub fn save_handed_on_at(path: &Path, files: &[String], kept_secs: i64) -> bool {
     let mut kept = File::open(path)
         .map(|file| read_handed_on(&file, i64::MAX))
         .unwrap_or_default();
@@ -320,7 +173,7 @@ pub fn save_handed_on_at(path: &Path, files: &[String], kept_secs: i64) -> bool 
         return false;
     }
     let record = HandedOnFile {
-        kept_secs,
+        kept_secs: now_epoch_secs(),
         files: kept,
     };
     let Ok(bytes) = serde_json::to_vec(&record) else {
@@ -338,19 +191,8 @@ pub fn save_handed_on_at(path: &Path, files: &[String], kept_secs: i64) -> bool 
     }
     drop(out);
     if fs::rename(&tmp, path).is_err() {
-        #[cfg(windows)]
-        let replaced = if path.exists() {
-            let _ = fs::remove_file(path);
-            fs::rename(&tmp, path).is_ok()
-        } else {
-            false
-        };
-        #[cfg(not(windows))]
-        let replaced = false;
-        if !replaced {
-            let _ = fs::remove_file(&tmp);
-            return false;
-        }
+        let _ = fs::remove_file(&tmp);
+        return false;
     }
     true
 }
@@ -463,13 +305,6 @@ fn read_u32(slice: &[u8], cursor: &mut usize) -> Option<u32> {
     Some(u32::from_be_bytes(bytes))
 }
 
-fn read_i32(slice: &[u8], cursor: &mut usize) -> Option<i32> {
-    let end = cursor.checked_add(4)?;
-    let bytes: [u8; 4] = slice.get(*cursor..end)?.try_into().ok()?;
-    *cursor = end;
-    Some(i32::from_be_bytes(bytes))
-}
-
 fn read_str(slice: &[u8], cursor: &mut usize) -> Option<String> {
     let len = read_u32(slice, cursor)? as usize;
     let end = cursor.checked_add(len)?;
@@ -566,81 +401,56 @@ pub fn decode_request(buffer: &[u8]) -> DecodeStatus {
     if size > MAX_PAYLOAD_BYTES {
         return DecodeStatus::Malformed;
     }
-    let total = match header_len.checked_add(size) {
-        Some(t) => t,
-        None => return DecodeStatus::Malformed,
-    };
+    let total = header_len + size;
     if buffer.len() < total {
         return DecodeStatus::Incomplete;
     }
     if buffer.len() > total {
         return DecodeStatus::Malformed;
     }
-    let payload = &buffer[header_len..total];
+    decode_payload(&buffer[header_len..total])
+        .map_or(DecodeStatus::Malformed, DecodeStatus::Complete)
+}
+
+fn decode_payload(payload: &[u8]) -> Option<SingleInstanceRequest> {
     let mut cursor = 0usize;
-    let Some(version) = read_u32(payload, &mut cursor) else {
-        return DecodeStatus::Malformed;
-    };
-    let Some(file_count) = read_u32(payload, &mut cursor) else {
-        return DecodeStatus::Malformed;
-    };
+    let version = read_u32(payload, &mut cursor)?;
+    let file_count = read_u32(payload, &mut cursor)?;
     let mut files = Vec::with_capacity((file_count as usize).min(1024));
     for _ in 0..file_count {
-        let Some(f) = read_str(payload, &mut cursor) else {
-            return DecodeStatus::Malformed;
-        };
-        files.push(f);
+        files.push(read_str(payload, &mut cursor)?);
     }
-    let Some(activation_token) = read_str(payload, &mut cursor) else {
-        return DecodeStatus::Malformed;
-    };
+    let activation_token = read_str(payload, &mut cursor)?;
     let mut window = WindowRequest::Default;
     let mut pick_folder = false;
     match version {
         VERSION_BASIC => {}
         VERSION_WINDOW => {
-            let Some(raw) = read_i32(payload, &mut cursor) else {
-                return DecodeStatus::Malformed;
-            };
-            let Some(parsed) = WindowRequest::from_i32(raw) else {
-                return DecodeStatus::Malformed;
-            };
-            window = parsed;
+            window = WindowRequest::from_i32(read_u32(payload, &mut cursor)? as i32)?;
         }
         VERSION_OPTIONS => {
-            let Some(opt_count) = read_u32(payload, &mut cursor) else {
-                return DecodeStatus::Malformed;
-            };
-            for _ in 0..opt_count {
-                let Some(key) = read_str(payload, &mut cursor) else {
-                    return DecodeStatus::Malformed;
-                };
-                let Some(val) = read_str(payload, &mut cursor) else {
-                    return DecodeStatus::Malformed;
-                };
-                if key == "window" {
-                    let Ok(raw) = val.parse::<i32>() else {
-                        return DecodeStatus::Malformed;
-                    };
-                    let Some(parsed) = WindowRequest::from_i32(raw) else {
-                        return DecodeStatus::Malformed;
-                    };
-                    window = parsed;
-                } else if key == "pick-folder" {
-                    match val.as_str() {
-                        "0" => pick_folder = false,
-                        "1" => pick_folder = true,
-                        _ => return DecodeStatus::Malformed,
+            for _ in 0..read_u32(payload, &mut cursor)? {
+                let key = read_str(payload, &mut cursor)?;
+                let val = read_str(payload, &mut cursor)?;
+                match key.as_str() {
+                    "window" => window = WindowRequest::from_i32(val.parse().ok()?)?,
+                    "pick-folder" => {
+                        pick_folder = match val.as_str() {
+                            "0" => false,
+                            "1" => true,
+                            _ => return None,
+                        };
                     }
+                    _ => {}
                 }
             }
         }
-        _ => return DecodeStatus::Malformed,
+        _ => return None,
     }
     if cursor != payload.len() {
-        return DecodeStatus::Malformed;
+        return None;
     }
-    DecodeStatus::Complete(SingleInstanceRequest {
+    Some(SingleInstanceRequest {
         files,
         activation_token,
         window,
@@ -720,44 +530,9 @@ impl WaitingRequests {
     }
 }
 
-struct PauseGate {
-    paused: Mutex<bool>,
-    cv: Condvar,
-}
-
-impl PauseGate {
-    fn new() -> Self {
-        Self {
-            paused: Mutex::new(false),
-            cv: Condvar::new(),
-        }
-    }
-
-    fn set_paused(&self, paused: bool) {
-        let mut guard = self.paused.lock().unwrap_or_else(|e| e.into_inner());
-        *guard = paused;
-        if !paused {
-            self.cv.notify_all();
-        }
-    }
-
-    fn wait_while_paused(&self, stop: &AtomicBool) {
-        let mut guard = self.paused.lock().unwrap_or_else(|e| e.into_inner());
-        while *guard && !stop.load(Ordering::Acquire) {
-            let (next, _) = self
-                .cv
-                .wait_timeout(guard, Duration::from_millis(10))
-                .unwrap_or_else(|e| e.into_inner());
-            guard = next;
-        }
-    }
-}
-
 struct ServerState {
     stop: AtomicBool,
     listening: AtomicBool,
-    timings: SingleInstanceTimings,
-    pause: PauseGate,
     waiting: WaitingRequests,
     callback: Mutex<Option<RequestCallback>>,
     workers: Mutex<Vec<JoinHandle<()>>>,
@@ -781,7 +556,6 @@ impl ServerState {
 /// Single-instance coordinator with OS lock ownership, peer trust checks, and two-phase commit hand-off.
 pub struct SingleInstance {
     location: SingleInstanceLocation,
-    timings: SingleInstanceTimings,
     state: Arc<ServerState>,
     lock: Mutex<Option<platform::InstanceLock>>,
     accept_thread: Mutex<Option<JoinHandle<()>>>,
@@ -813,25 +587,16 @@ impl SingleInstance {
         platform::trusts_user_files()
     }
 
-    /// Creates a coordinator for `location` using default timings.
     pub fn new(location: SingleInstanceLocation) -> Self {
-        Self::with_timings(location, SingleInstanceTimings::default())
-    }
-
-    /// Creates a coordinator for `location` with custom protocol timings.
-    pub fn with_timings(location: SingleInstanceLocation, timings: SingleInstanceTimings) -> Self {
         let state = Arc::new(ServerState {
             stop: AtomicBool::new(false),
             listening: AtomicBool::new(false),
-            timings,
-            pause: PauseGate::new(),
             waiting: WaitingRequests::default(),
             callback: Mutex::new(None),
             workers: Mutex::new(Vec::new()),
         });
         Self {
             location,
-            timings,
             state,
             lock: Mutex::new(None),
             accept_thread: Mutex::new(None),
@@ -845,11 +610,6 @@ impl SingleInstance {
             .callback
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = Some(cb);
-    }
-
-    /// Pauses or resumes request/commit processing in the listener (used to test timeout and late-commit paths).
-    pub fn set_reads_paused(&self, paused: bool) {
-        self.state.pause.set_paused(paused);
     }
 
     /// Returns whether this instance is currently listening as the primary holder.
@@ -910,7 +670,6 @@ impl SingleInstance {
     pub fn release(&self) {
         self.state.stop.store(true, Ordering::Release);
         self.state.listening.store(false, Ordering::Release);
-        self.state.pause.set_paused(false);
         self.state.waiting.wake_all();
 
         let current_id = thread::current().id();
@@ -1004,8 +763,7 @@ impl SingleInstance {
         if conn.read_exact_timeout(&mut ack, left()).is_err() || ack[0] != HANDOFF_ACK {
             return false;
         }
-        let max_wait = self.timings.max_commit_window.saturating_mul(2);
-        let wait = left().clamp(self.timings.min_receipt_wait, max_wait);
+        let wait = left().clamp(MIN_RECEIPT_WAIT, MAX_COMMIT_WINDOW * 2);
         let commit = encode_commit(wait.as_millis().min(u32::MAX as u128) as u32);
         if conn.write_all_timeout(&commit, wait).is_err() {
             return false;
@@ -1060,10 +818,9 @@ fn handle_connection(mut stream: platform::ServerStream, state: Arc<ServerState>
     if !stream.verify_client() {
         return;
     }
-    let read_deadline = Instant::now() + state.timings.read_timeout;
+    let read_deadline = Instant::now() + READ_TIMEOUT;
     let mut buf = Vec::new();
     let request = loop {
-        state.pause.wait_while_paused(&state.stop);
         if state.stop.load(Ordering::Acquire) {
             return;
         }
@@ -1103,10 +860,9 @@ fn handle_connection(mut stream: platform::ServerStream, state: Arc<ServerState>
         return;
     }
 
-    let commit_deadline = acked_at + state.timings.max_commit_window;
+    let commit_deadline = acked_at + MAX_COMMIT_WINDOW;
     let mut commit_buf = Vec::with_capacity(COMMIT_SIZE + 1);
     while commit_buf.len() < COMMIT_SIZE {
-        state.pause.wait_while_paused(&state.stop);
         if state.stop.load(Ordering::Acquire) {
             return;
         }
@@ -1133,7 +889,6 @@ fn handle_connection(mut stream: platform::ServerStream, state: Arc<ServerState>
         }
     }
 
-    state.pause.wait_while_paused(&state.stop);
     if state.stop.load(Ordering::Acquire)
         || commit_buf.len() != COMMIT_SIZE
         || commit_buf[0] != HANDOFF_COMMIT
@@ -1142,13 +897,12 @@ fn handle_connection(mut stream: platform::ServerStream, state: Arc<ServerState>
     }
     let wait_ms = u32::from_be_bytes([commit_buf[1], commit_buf[2], commit_buf[3], commit_buf[4]]);
     let half_wait = Duration::from_millis(u64::from(wait_ms) / 2);
-    let window = half_wait.min(state.timings.max_commit_window);
+    let window = half_wait.min(MAX_COMMIT_WINDOW);
     if acked_at.elapsed() > window {
         return;
     }
 
-    let max_left = state.timings.max_commit_window.saturating_mul(2);
-    let left = Duration::from_millis(u64::from(wait_ms)).min(max_left);
+    let left = Duration::from_millis(u64::from(wait_ms)).min(MAX_COMMIT_WINDOW * 2);
     if !state.offer(request, acked_at + window) {
         return;
     }

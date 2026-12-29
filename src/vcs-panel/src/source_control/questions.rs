@@ -288,7 +288,6 @@ pub(super) fn remove_lock(root: &Path, cx: &App) -> DialogSpec {
     )
 }
 
-/// What else can be done with large files than to commit them.
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct LargeFileWays {
     /// Git goes on following a file it knows, whatever `.gitignore` says.
@@ -518,7 +517,6 @@ pub(super) fn branch_name(
 
 pub(super) const SIGN_IN_DIALOG: &str = "sourceControlSignIn";
 
-/// The fields that answer one sign-in prompt. Nothing keeps them after the dialog.
 pub(super) struct SignInFields {
     user: Option<Entity<InputState>>,
     secret: Entity<InputState>,

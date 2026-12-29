@@ -455,7 +455,7 @@ impl AgentPanelView {
                     self.show_thread(&forked, window, cx);
                 }
             }
-            "rename" => self.start_rename(&thread.id, &thread.title, window, cx),
+            "rename" => self.open_rename_thread_dialog(&thread.id, &thread.title, window, cx),
             "export" => self.export_thread(cx),
             "compact" => self.controller.compact(""),
             "from-summary" => {
@@ -467,7 +467,7 @@ impl AgentPanelView {
                 } else {
                     SharedString::from(thread.title)
                 };
-                self.request_delete_thread(&thread.id, &title, window, cx);
+                self.open_delete_thread_dialog(&thread.id, &title, window, cx);
             }
             _ => {}
         }

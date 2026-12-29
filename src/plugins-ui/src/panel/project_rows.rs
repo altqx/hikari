@@ -9,7 +9,6 @@ use crate::wiring::PluginsPanelRequest;
 
 const TRUST_PROJECT: &str = "project.trust";
 
-/// What the panel says about the Project of its window.
 #[derive(Default)]
 pub(super) struct ProjectNeeds {
     pub(super) is_locked: bool,

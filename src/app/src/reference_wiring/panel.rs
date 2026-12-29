@@ -66,9 +66,7 @@ fn follow_reference_session(cx: &mut App) {
             }
         })
     });
-    if cx.has_global::<ReferenceState>() {
-        cx.global_mut::<ReferenceState>().reference_session_sub = sub;
-    }
+    cx.global_mut::<ReferenceState>().reference_session_sub = sub;
 }
 
 fn show_reference_in(grid: &Entity<GridView>, cx: &mut App) {
@@ -109,7 +107,6 @@ fn reference_marks(cx: &App) -> Option<Arc<[LineComparison]>> {
     grid_comparison(reference, cx)
 }
 
-/// Repaints the reference's difference marks after a comparison started, changed or ended.
 pub(super) fn refresh_reference_marks(cx: &mut App) {
     let Some(session) = reference_session_entity(cx) else {
         return;
@@ -197,11 +194,9 @@ fn choose_occurrence(index: usize, cx: &mut App) {
         return;
     }
     follow_and_show(false, cx);
-    if cx.has_global::<ReferenceState>() {
-        cx.global_mut::<ReferenceState>()
-            .navigation
-            .choose(entry.occurrence.row);
-    }
+    cx.global_mut::<ReferenceState>()
+        .navigation
+        .choose(entry.occurrence.row);
     show_reference_row(entry.occurrence.row, cx);
     publish_navigation(cx);
 }
@@ -216,9 +211,7 @@ fn open_context_menu(
         .map(|ws| also_in(ws.read(cx), cx))
         .unwrap_or_default();
     let menu_items = context_menu(&rows, i18n, cx);
-    if cx.has_global::<ReferenceState>() {
-        cx.global_mut::<ReferenceState>().occurrences = rows;
-    }
+    cx.global_mut::<ReferenceState>().occurrences = rows;
     let items = menu_items
         .into_iter()
         .map(|item| match item {
@@ -292,24 +285,20 @@ fn run_action(
             refuse_reference_change(i18n, cx);
         }
         ReferenceAction::SetLinked(linked) => {
-            if cx.has_global::<ReferenceState>() {
-                let step = cx.update_global::<ReferenceState, _>(|state, cx| {
-                    with_linked_source(cx, |source| state.navigation.set_linked(linked, source))
-                });
-                if let Some(row) = step.show_row {
-                    show_reference_row(row, cx);
-                }
+            let step = cx.update_global::<ReferenceState, _>(|state, cx| {
+                with_linked_source(cx, |source| state.navigation.set_linked(linked, source))
+            });
+            if let Some(row) = step.show_row {
+                show_reference_row(row, cx);
             }
         }
         ReferenceAction::StepMatch(delta) => {
-            if cx.has_global::<ReferenceState>() {
-                let step = cx
-                    .global_mut::<ReferenceState>()
-                    .navigation
-                    .step_match(delta);
-                if let Some(row) = step.show_row {
-                    show_reference_row(row, cx);
-                }
+            let step = cx
+                .global_mut::<ReferenceState>()
+                .navigation
+                .step_match(delta);
+            if let Some(row) = step.show_row {
+                show_reference_row(row, cx);
             }
         }
         ReferenceAction::ShowNearest => {
@@ -401,9 +390,6 @@ pub(super) fn build_reference_panel(
     })
     .detach();
 
-    if !cx.has_global::<ReferenceState>() {
-        cx.set_global(ReferenceState::default());
-    }
     cx.global_mut::<ReferenceState>()
         .grids
         .insert(shell_window, grid.downgrade());

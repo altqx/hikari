@@ -40,7 +40,6 @@ pub trait TelemetrySink {
     fn begin_send_report(&mut self, events: ReportEvents) -> bool;
 }
 
-/// Severity of a log entry fed into [`CrashReports::entry_added`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LogSeverity {
     Info,
@@ -102,7 +101,6 @@ impl FreezeSendLimit {
     }
 }
 
-/// Result of opening a GitHub issue form from a crash report or Report Issue dialog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OpenIssueResult {
     pub complete: bool,
@@ -118,7 +116,6 @@ pub struct SendCompletion {
     pub automatic: bool,
 }
 
-/// Configuration for [`CrashReports`].
 pub struct CrashReportsConfig {
     pub crash_record: Option<PathBuf>,
     pub freeze_record: Option<PathBuf>,
@@ -153,7 +150,6 @@ impl Default for CrashReportsConfig {
     }
 }
 
-/// Manages crash/freeze detection, privacy scrubbing, pending report persistence, and issue export.
 pub struct CrashReports<S: SettingsStorage> {
     settings: Rc<RefCell<Settings<S>>>,
     config: CrashReportsConfig,
@@ -174,7 +170,6 @@ pub struct CrashReports<S: SettingsStorage> {
     in_flight: Option<Report>,
     sending_auto: bool,
     freeze_sends: FreezeSendLimit,
-    noticed_freezes: Vec<i32>,
 }
 
 impl<S: SettingsStorage> CrashReports<S> {
@@ -204,7 +199,6 @@ impl<S: SettingsStorage> CrashReports<S> {
             in_flight: None,
             sending_auto: false,
             freeze_sends: FreezeSendLimit::default(),
-            noticed_freezes: Vec::new(),
         };
         this.collect(telemetry);
         this
@@ -214,14 +208,10 @@ impl<S: SettingsStorage> CrashReports<S> {
         &mut self,
         names: NamesProvider,
         texts: TextsProvider,
-        texts_key: Option<TextsKeyProvider>,
+        texts_key: TextsKeyProvider,
     ) {
         self.scrubber.set_known_names(names);
         self.scrubber.set_known_texts(texts, texts_key);
-    }
-
-    pub fn cached_scrubber_text_count(&self) -> usize {
-        self.scrubber.cached_text_count()
     }
 
     pub fn set_current_file(&mut self, file: impl Fn() -> Option<PathBuf> + 'static) {
@@ -323,12 +313,7 @@ impl<S: SettingsStorage> CrashReports<S> {
         let auto_started = self.settings.borrow().boolean(ALWAYS_SEND_SETTING)
             && telemetry.can_send_reports()
             && self.send_auto(telemetry, "freeze");
-        if !auto_started {
-            self.noticed_freezes.push(seconds);
-            Some(seconds)
-        } else {
-            None
-        }
+        (!auto_started).then_some(seconds)
     }
 
     /// Resets `exception_sent` flags when usage data is switched off (because Analytics drops its queue).
@@ -379,10 +364,6 @@ impl<S: SettingsStorage> CrashReports<S> {
 
     pub fn note_limit() -> usize {
         NOTE_CHARS
-    }
-
-    pub fn noticed_freezes(&self) -> &[i32] {
-        &self.noticed_freezes
     }
 
     pub fn when(&self, source: &str) -> Option<i64> {
@@ -531,12 +512,8 @@ impl<S: SettingsStorage> CrashReports<S> {
         self.tail = bound_log(taken);
     }
 
-    /// Writes the current scrubbed log tail to disk inside its private folder.
-    pub fn write_tail(&self) -> bool {
-        self.tail_write().is_some_and(|write| write())
-    }
-
-    /// [`Self::write_tail`] as work for another thread. `None` when the tail isn't kept.
+    /// Writing the scrubbed log tail inside its private folder, as work for another thread.
+    /// `None` when the tail isn't kept.
     pub fn tail_write(&self) -> Option<impl FnOnce() -> bool + Send + use<S>> {
         let path = self.config.log_tail.clone()?;
         let body = self.tail.join("\n");

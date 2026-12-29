@@ -3,41 +3,16 @@ use std::collections::HashMap;
 use gpui::App;
 use hikari_document::DocumentSession;
 use hikari_grid_core::{
-    FilterSettings, GridColumn, GridTagsMode, ReadingLimits, SplitUnit, column, filter_by,
-    filter_lines,
+    FilterSettings, GridColumn, GridTagsMode, ReadingLimits, filter_by, filter_lines,
 };
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{SettingsEntity, SettingsHandle};
 use hikari_subtitle::SubtitleFormat;
-use serde_json::{Value, json};
 
 use crate::geometry::{MIN_COLUMN_WIDTH, MIN_TEXT_COLUMN_WIDTH};
 
 pub const MAX_SAVED_COLUMN_WIDTH: f32 = 4096.0;
-pub const DEFAULT_SPLIT_EVERY_COUNT: i32 = 10;
-pub const MAX_SPLIT_EVERY_COUNT: i32 = 100_000;
 
-/// Event emitted by [`crate::GridView`] whenever any of the six grid filter settings changes.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct GridFilterChanged;
-
-/// Saved configuration for the Split Every action (`grid.splitEvery`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SplitEveryPreference {
-    pub count: i32,
-    pub unit: SplitUnit,
-}
-
-impl Default for SplitEveryPreference {
-    fn default() -> Self {
-        Self {
-            count: DEFAULT_SPLIT_EVERY_COUNT,
-            unit: SplitUnit::Frames,
-        }
-    }
-}
-
-/// Maps the stored `grid.tagsMode` integer to [`GridTagsMode`].
 pub const fn grid_tags_mode_from_i64(raw: i64) -> GridTagsMode {
     match raw {
         1 => GridTagsMode::ReplaceWithSymbol,
@@ -46,7 +21,6 @@ pub const fn grid_tags_mode_from_i64(raw: i64) -> GridTagsMode {
     }
 }
 
-/// Maps a [`GridColumn`] to its persisted `grid.columnWidths` key.
 pub const fn column_width_key(col: GridColumn) -> &'static str {
     match col {
         GridColumn::Number => "number",
@@ -68,28 +42,6 @@ pub const fn column_width_key(col: GridColumn) -> &'static str {
     }
 }
 
-fn column_from_width_key(key: &str) -> Option<GridColumn> {
-    match key {
-        "number" => Some(GridColumn::Number),
-        "layer" => Some(GridColumn::Layer),
-        "start" => Some(GridColumn::Start),
-        "end" => Some(GridColumn::End),
-        "style" => Some(GridColumn::Style),
-        "actor" => Some(GridColumn::Actor),
-        "speaker" => Some(GridColumn::Speaker),
-        "marginLeft" => Some(GridColumn::MarginLeft),
-        "marginRight" => Some(GridColumn::MarginRight),
-        "marginVertical" => Some(GridColumn::MarginVertical),
-        "effect" => Some(GridColumn::Effect),
-        "status" => Some(GridColumn::Status),
-        "cps" => Some(GridColumn::Cps),
-        "wraps" => Some(GridColumn::Wraps),
-        "text" => Some(GridColumn::Text),
-        "translation" => Some(GridColumn::Translation),
-        _ => None,
-    }
-}
-
 /// Parses persisted `grid.columnWidths` entries (`"<key> <px>"`), skipping `Text` and invalid values.
 pub fn parse_column_widths(entries: &[String]) -> HashMap<GridColumn, f32> {
     let mut out = HashMap::new();
@@ -98,7 +50,10 @@ pub fn parse_column_widths(entries: &[String]) -> HashMap<GridColumn, f32> {
         let (Some(key), Some(raw_px), None) = (parts.next(), parts.next(), parts.next()) else {
             continue;
         };
-        let Some(col) = column_from_width_key(key) else {
+        let Some(col) = GridColumn::ALL
+            .into_iter()
+            .find(|&col| column_width_key(col) == key)
+        else {
             continue;
         };
         if col == GridColumn::Text {
@@ -120,7 +75,6 @@ pub fn parse_column_widths(entries: &[String]) -> HashMap<GridColumn, f32> {
     out
 }
 
-/// Formats saved column widths in deterministic [`GridColumn::ALL`] order for `grid.columnWidths`.
 pub fn format_column_widths(widths: &HashMap<GridColumn, f32>) -> Vec<String> {
     let mut out = Vec::with_capacity(widths.len());
     for col in GridColumn::ALL {
@@ -138,64 +92,6 @@ pub fn format_column_widths(widths: &HashMap<GridColumn, f32>) -> Vec<String> {
     out
 }
 
-/// Parses comma-separated override tag names from `grid.columnTagNames`, stripping leading `\`.
-pub fn parse_column_tag_names(raw: &str) -> Vec<Vec<u8>> {
-    let mut out = Vec::new();
-    for part in raw.split(',') {
-        let name = part.trim().trim_start_matches('\\');
-        if !name.is_empty() {
-            out.push(name.as_bytes().to_vec());
-        }
-    }
-    out
-}
-
-/// Parses the JSON payload of `grid.splitEvery`, falling back to `10 frames` on malformed input.
-pub fn parse_split_every(raw: &str) -> SplitEveryPreference {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return SplitEveryPreference::default();
-    }
-    let Ok(Value::Object(map)) = serde_json::from_str::<Value>(trimmed) else {
-        return SplitEveryPreference::default();
-    };
-    let count = map
-        .get("count")
-        .and_then(Value::as_i64)
-        .filter(|&n| n > 0)
-        .map(|n| n.clamp(1, i64::from(MAX_SPLIT_EVERY_COUNT)) as i32)
-        .unwrap_or(DEFAULT_SPLIT_EVERY_COUNT);
-    let unit = match map.get("unit").and_then(Value::as_str) {
-        Some("seconds") => SplitUnit::Seconds,
-        _ => SplitUnit::Frames,
-    };
-    SplitEveryPreference { count, unit }
-}
-
-/// Serializes [`SplitEveryPreference`] as the JSON string stored in `grid.splitEvery`.
-pub fn format_split_every(pref: SplitEveryPreference) -> String {
-    let count = pref.count.clamp(1, MAX_SPLIT_EVERY_COUNT);
-    let unit = match pref.unit {
-        SplitUnit::Seconds => "seconds",
-        SplitUnit::Frames => "frames",
-    };
-    json!({ "count": count, "unit": unit }).to_string()
-}
-
-pub(crate) const FILTER_SETTING_IDS: &[&str] = &[
-    ids::GRID_FILTER_INVERTED,
-    ids::GRID_ADD_TO_FILTER,
-    ids::GRID_FILTER_AFTER_LOAD,
-    ids::GRID_IGNORE_FILTERING,
-    ids::GRID_FILTER_STYLES,
-    ids::GRID_FILTER_BY,
-];
-
-pub(crate) fn touches_filter_setting(changed_ids: &[&str]) -> bool {
-    changed_ids.iter().any(|id| FILTER_SETTING_IDS.contains(id))
-}
-
-/// Snapshot of every live-applied Grid setting read from [`SettingsEntity`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GridPreferences {
     pub auto_hide_columns: bool,
@@ -219,23 +115,8 @@ pub struct GridPreferences {
     pub calc_spaces_and_punctuation_for_cps: bool,
     pub calc_spaces_and_punctuation_for_wraps: bool,
     pub change_active_on_selection: bool,
-    pub duplication_dont_change_selection: bool,
-    pub insert_start_offset: i64,
-    pub insert_end_offset: i64,
-    pub set_visible_line_after_full_screen: bool,
-    pub split_frames_bake_animations: bool,
-    pub split_karaoke_keep_layout: bool,
-    pub align_to_video_frame: bool,
-    pub auto_select_lines_from_last_tab: bool,
-    pub column_tag_names: String,
     pub column_widths: Vec<String>,
-    pub copy_columns: u32,
-    pub copy_column_tags: u32,
-    pub paste_columns: u32,
-    pub paste_column_tags: u32,
     pub dont_center_active_line: bool,
-    pub load_sorted_subs: bool,
-    pub split_every: SplitEveryPreference,
 }
 
 impl Default for GridPreferences {
@@ -263,23 +144,8 @@ impl Default for GridPreferences {
             calc_spaces_and_punctuation_for_cps: false,
             calc_spaces_and_punctuation_for_wraps: false,
             change_active_on_selection: true,
-            duplication_dont_change_selection: false,
-            insert_start_offset: 0,
-            insert_end_offset: 0,
-            set_visible_line_after_full_screen: false,
-            split_frames_bake_animations: true,
-            split_karaoke_keep_layout: false,
-            align_to_video_frame: false,
-            auto_select_lines_from_last_tab: false,
-            column_tag_names: String::new(),
             column_widths: Vec::new(),
-            copy_columns: 0,
-            copy_column_tags: 0,
-            paste_columns: 0,
-            paste_column_tags: 0,
             dont_center_active_line: false,
-            load_sorted_subs: false,
-            split_every: SplitEveryPreference::default(),
         }
     }
 }
@@ -299,28 +165,12 @@ pub fn filter_opened_file(window: WindowId, session: &mut DocumentSession, cx: &
 }
 
 impl GridPreferences {
-    /// Reads all live-applied Grid settings for `window`.
     pub fn from_settings(settings: &SettingsEntity, window: WindowId) -> Self {
-        let copy_columns = settings
-            .integer(ids::GRID_COPY_COLUMNS, window)
-            .clamp(0, u32::MAX as i64) as u32;
-        let copy_column_tags = (settings
-            .integer(ids::GRID_COPY_COLUMN_TAGS, window)
-            .clamp(0, u32::MAX as i64) as u32)
-            & column::TAGS;
-        let paste_columns = settings
-            .integer(ids::GRID_PASTE_COLUMNS, window)
-            .clamp(0, u32::MAX as i64) as u32;
-        let paste_column_tags = (settings
-            .integer(ids::GRID_PASTE_COLUMN_TAGS, window)
-            .clamp(0, u32::MAX as i64) as u32)
-            & column::TAGS;
+        let bits = |id| settings.integer(id, window).clamp(0, u32::MAX as i64) as u32;
         Self {
             auto_hide_columns: settings.boolean(ids::GRID_AUTO_HIDE_COLUMNS, window),
             fold_generated: settings.boolean(ids::GRID_FOLD_GENERATED, window),
-            hide_columns: settings
-                .integer(ids::GRID_HIDE_COLUMNS, window)
-                .clamp(0, u32::MAX as i64) as u32,
+            hide_columns: bits(ids::GRID_HIDE_COLUMNS),
             tags_mode: grid_tags_mode_from_i64(settings.integer(ids::GRID_TAGS_MODE, window)),
             tags_swap_character: settings.text(ids::GRID_TAGS_SWAP_CHARACTER, window),
             cps_warning: settings
@@ -339,37 +189,15 @@ impl GridPreferences {
             filter_after_load: settings.boolean(ids::GRID_FILTER_AFTER_LOAD, window),
             ignore_filtering: settings.boolean(ids::GRID_IGNORE_FILTERING, window),
             filter_styles: settings.list(ids::GRID_FILTER_STYLES, window),
-            filter_by: settings
-                .integer(ids::GRID_FILTER_BY, window)
-                .clamp(0, u32::MAX as i64) as u32,
+            filter_by: bits(ids::GRID_FILTER_BY),
             calc_spaces_and_punctuation_for_cps: settings
                 .boolean(ids::GRID_CALC_SPACES_AND_PUNCTUATION_FOR_CPS, window),
             calc_spaces_and_punctuation_for_wraps: settings
                 .boolean(ids::GRID_CALC_SPACES_AND_PUNCTUATION_FOR_WRAPS, window),
             change_active_on_selection: settings
                 .boolean(ids::GRID_CHANGE_ACTIVE_ON_SELECTION, window),
-            duplication_dont_change_selection: settings
-                .boolean(ids::GRID_DUPLICATION_DONT_CHANGE_SELECTION, window),
-            insert_start_offset: settings.integer(ids::GRID_INSERT_START_OFFSET, window),
-            insert_end_offset: settings.integer(ids::GRID_INSERT_END_OFFSET, window),
-            set_visible_line_after_full_screen: settings
-                .boolean(ids::GRID_SET_VISIBLE_LINE_AFTER_FULL_SCREEN, window),
-            split_frames_bake_animations: settings
-                .boolean(ids::GRID_SPLIT_FRAMES_BAKE_ANIMATIONS, window),
-            split_karaoke_keep_layout: settings
-                .boolean(ids::GRID_SPLIT_KARAOKE_KEEP_LAYOUT, window),
-            align_to_video_frame: settings.boolean(ids::GRID_ALIGN_TO_VIDEO_FRAME, window),
-            auto_select_lines_from_last_tab: settings
-                .boolean(ids::GRID_AUTO_SELECT_LINES_FROM_LAST_TAB, window),
-            column_tag_names: settings.text(ids::GRID_COLUMN_TAG_NAMES, window),
             column_widths: settings.list(ids::GRID_COLUMN_WIDTHS, window),
-            copy_columns,
-            copy_column_tags,
-            paste_columns,
-            paste_column_tags,
             dont_center_active_line: settings.boolean(ids::GRID_DONT_CENTER_ACTIVE_LINE, window),
-            load_sorted_subs: settings.boolean(ids::GRID_LOAD_SORTED_SUBS, window),
-            split_every: parse_split_every(&settings.text(ids::GRID_SPLIT_EVERY, window)),
         }
     }
 
@@ -397,27 +225,6 @@ impl GridPreferences {
 
     pub fn parsed_column_widths(&self) -> HashMap<GridColumn, f32> {
         parse_column_widths(&self.column_widths)
-    }
-
-    pub fn effective_copy_columns(&self) -> u32 {
-        (self.copy_columns & !column::TAGS) | (self.copy_column_tags & column::TAGS)
-    }
-
-    pub fn effective_paste_columns(&self) -> u32 {
-        (self.paste_columns & !column::TAGS) | (self.paste_column_tags & column::TAGS)
-    }
-
-    pub fn parsed_column_tag_names(&self) -> Vec<Vec<u8>> {
-        parse_column_tag_names(&self.column_tag_names)
-    }
-
-    pub(crate) fn filter_differs(&self, other: &Self) -> bool {
-        self.filter_inverted != other.filter_inverted
-            || self.add_to_filter != other.add_to_filter
-            || self.filter_after_load != other.filter_after_load
-            || self.ignore_filtering != other.ignore_filtering
-            || self.filter_styles != other.filter_styles
-            || self.filter_by != other.filter_by
     }
 
     pub(crate) fn display_differs(&self, other: &Self) -> bool {

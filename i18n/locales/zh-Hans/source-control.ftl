@@ -445,7 +445,6 @@ source-control-left-has-changes = 文件包含更改
 source-control-left-has-unsaved-edits = 文件有未保存的编辑
 source-control-left-failed = 无法替换该文件
 
-source-control-accounts = 账号
 source-control-accounts-sites = Git 托管平台
 source-control-accounts-keywords = GitHub, GitLab, Codeberg, Forgejo, Gitea, 登录, 令牌
 source-control-accounts-about = 你在各 Git 托管平台上的账号，用于克隆、拉取、推送及处理拉取请求。令牌保存在系统密码存储中。

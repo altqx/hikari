@@ -52,8 +52,6 @@ video-pause = Jeda
 
 video-play = Putar
 
-video-play-line = Putar baris
-
 video-play-the-current-line = Putar baris saat ini
 
 video-stop = Hentikan
@@ -75,8 +73,6 @@ video-all-files = Semua berkas (*)
 video-frame-e9268061 = bingkai { $arg1 } / { $arg2 }
 
 video-video-f9356318 = Video ({ $arg1 })
-
-video-keyframes-file-txt-pass-stats = Berkas bingkai kunci (*.txt *.pass *.stats *.log)
 
 video-the-file-could-not-be = berkas tidak dapat dibaca
 
@@ -150,8 +146,6 @@ video-zoom-level = Tingkat zum
 
 video-unload-video = Tutup video
 
-video-filters = Filter
-
 video-move-video-to-the-selected = Pindahkan video ke baris terpilih
 
 video-after-moving-play = Setelah berpindah, putar
@@ -191,8 +185,6 @@ video-press-esc-to-exit-full = Tekan Esc untuk keluar dari layar penuh
 video-seek-bar = Bilah geser waktu
 
 video-no-line-at-this-time = Tidak ada baris pada waktu ini
-
-video-video-time = Waktu video, { $arg1 }
 
 video-leave-full-screen = Keluar dari layar penuh
 
@@ -258,8 +250,6 @@ video-cancel = Batal
 
 video-volume = Volume
 
-video-cannot-change-ycbcr-matrix = Tidak dapat mengubah matriks YCbCr
-
 video-invalid-keyframes-format = Format bingkai kunci tidak valid
 
 video-indexing-error-occurred = Eror pengindeksan: { $arg1 }
@@ -278,15 +268,9 @@ video-invalid-fps-value = Nilai FPS tidak valid.
 
 video-no-video-open = Tidak ada video terbuka
 
-video-opening-dummy-video = Membuka video kosong…
-
 video-indexing = Mengindeks { $arg1 }…
 
 video-video-unavailable = Video tidak tersedia: { $arg1 }
-
-video-frame-of-9ef0ff38 = Bingkai { $arg1 } dari { $arg2 }
-
-video-frame-of-f6f62625 = Bingkai { $arg1 } dari { $arg2 } · { $arg3 }
 
 video-none = Tidak ada
 
@@ -309,10 +293,6 @@ video-frames = { $count } bingkai ({ $arg1 })
 video-unknown = Tidak diketahui
 
 video-rgb-bit = RGB, { $arg1 }-bit
-
-video-greyscale-bit = Skala abu-abu, { $arg1 }-bit
-
-video-yuv-bit-18df449a = YUV, { $arg1 }-bit
 
 video-yuv-bit-572a8a9f = YUV { $arg1 }, { $arg2 }-bit
 

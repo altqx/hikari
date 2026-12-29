@@ -10,14 +10,6 @@ tabs-close-e51898a3 = Đóng { $arg1 }
 
 tabs-open-new-tab = Mở thẻ mới
 
-tabs-subtitles = Phụ đề
-
-tabs-video = Video
-
-tabs-audio = Âm thanh
-
-tabs-keyframes = Khung hình chính
-
 tabs-new-tab = Thẻ mới
 
 tabs-save = Lưu

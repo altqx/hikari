@@ -296,10 +296,8 @@ mod tests {
             }),
             context_tokens: Some(200_000),
         }];
-        providers.add(p, secret).unwrap();
-        providers.set_capabilities(
-            "oa",
-            "gpt-5",
+        p.capability_overrides.insert(
+            "gpt-5".to_owned(),
             Capabilities {
                 tools: false,
                 vision: true,
@@ -307,6 +305,7 @@ mod tests {
                 ..Capabilities::default()
             },
         );
+        providers.add(p, secret).unwrap();
         providers.assign(Role::Translator, ModelRef::new("oa", "gpt-5"));
 
         let raw = fs::read_to_string(&path).expect("config written");

@@ -20,7 +20,6 @@ use crate::window_media::media_window;
 
 const TRACK_QUESTION: &str = "audio-track";
 
-/// Where audio is read and kept: the media helper program, and the user's cache folders.
 #[derive(Clone, Default)]
 pub struct AudioSources {
     pub helper: PathBuf,
@@ -33,7 +32,6 @@ pub struct AudioFolders {
     pub indices: PathBuf,
 }
 
-/// Audio being opened. Dropping it cancels.
 pub(crate) struct AudioOpen {
     _follow: Task<()>,
 }
@@ -63,7 +61,6 @@ enum BoxEvent {
     ChooseTrack(Vec<String>, ChooserAnswerFn),
 }
 
-/// Which audio track of a file to open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TrackToOpen {
     AskIfSeveral,
@@ -90,7 +87,6 @@ pub(crate) fn cache_settings(folders: Option<&AudioFolders>, cx: &App) -> AudioC
     settings
 }
 
-/// The languages whose audio track is opened without a question.
 pub(crate) fn accepted_streams(cx: &App) -> Vec<String> {
     cx.try_global::<SettingsHandle>()
         .map(|h| {
@@ -141,9 +137,6 @@ fn trim_cache(in_use: &Path, settings: &AudioCacheSettings) {
     }
 }
 
-/// Opens `path` in a media helper of its own. The last step is `Ready` or `Failed`.
-///
-/// `video_index` is the index of the video in `path`; its file stays until the audio is read.
 pub(crate) fn open_in_background(
     path: &Path,
     track: TrackToOpen,
@@ -299,7 +292,6 @@ fn open_in_background_with_port(
     AudioOpen { _follow: follow }
 }
 
-/// Follows audio that is read already, as if it had just been opened.
 pub(crate) fn share_in_background(
     audio: Arc<DisplayAudio>,
     track: i32,
@@ -312,7 +304,6 @@ pub(crate) fn share_in_background(
     }
 }
 
-/// Opens `path` and waits until all of it is read.
 pub(crate) fn open_and_wait(
     path: &Path,
     helper: &Path,
@@ -365,7 +356,6 @@ fn translated(id: &str, cx: &App) -> String {
         .unwrap_or_default()
 }
 
-/// Asks in `window` which of the audio tracks `rows` to open; `None` when the user picks none.
 pub(crate) fn ask_track(
     asker: &'static str,
     rows: Vec<String>,

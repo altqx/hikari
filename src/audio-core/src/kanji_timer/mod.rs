@@ -442,7 +442,6 @@ pub fn kanji_text(text: &[u16]) -> KanjiText {
     read_kanji_text(text, false)
 }
 
-/// With `groups_every_tag`, `tagged` has a group for each tag of a line without `#` too.
 fn read_kanji_text(text: &[u16], groups_every_tag: bool) -> KanjiText {
     let mut out = KanjiText::default();
     let mut tags: Vec<usize> = Vec::new();
@@ -1578,7 +1577,6 @@ pub fn kanji_output(
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 struct Work {
     linked: Vec<KanjiGroup>,
-    /// What `linked` was when the lines were read.
     opened: Vec<KanjiGroup>,
     selection: Option<KanjiGroup>,
     done: bool,
@@ -1649,12 +1647,6 @@ pub struct KanjiTimer {
     step_bytes: usize,
 }
 
-impl Default for KanjiTimer {
-    fn default() -> Self {
-        Self::new(KaraokeCharClass::default())
-    }
-}
-
 impl KanjiTimer {
     pub fn new(classes: KaraokeCharClass) -> Self {
         Self {
@@ -1703,16 +1695,8 @@ impl KanjiTimer {
         self.multi = on;
     }
 
-    pub fn multi(&self) -> bool {
-        self.multi
-    }
-
     pub fn set_furigana(&mut self, on: bool) {
         self.furigana = on;
-    }
-
-    pub fn furigana(&self) -> bool {
-        self.furigana
     }
 
     pub fn set_dictionary(&mut self, analyze: Option<OwnedReadingAnalyzer>) {
@@ -1743,7 +1727,7 @@ impl KanjiTimer {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         dict.entry(kanji.text.clone())
-            .or_insert_with(|| suggest_readings(&kanji.text, Some(analyze.as_ref())))
+            .or_insert_with(|| suggest_readings(&kanji.text, analyze.as_ref()))
             .clone()
     }
 
@@ -2744,13 +2728,10 @@ impl KanjiTimer {
             if pair.status != KanjiTimerStatus::Suggested {
                 continue;
             }
-            let before = self.touch(pair).clone();
-            let mut work = before.clone();
+            let mut work = self.touch(pair).clone();
             if self.accept_work(pair, &mut work, true) {
                 self.state.works.insert(Self::key_of(pair), work);
                 accepted += 1;
-            } else {
-                self.state.works.insert(Self::key_of(pair), before);
             }
         }
         if accepted == 0 {
@@ -2820,7 +2801,6 @@ impl KanjiTimer {
         out
     }
 
-    /// The Lines [`pending`](Self::pending) is about: the romaji and the kanji one of each pair.
     fn pending_pairs(&self) -> Vec<(LineId, LineId)> {
         let done = self.pairs.iter().filter(|pair| {
             pair.status == KanjiTimerStatus::Done

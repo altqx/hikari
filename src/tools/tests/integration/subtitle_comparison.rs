@@ -5,7 +5,7 @@ use hikari_document::SubtitleDocument;
 use hikari_subtitle::Line;
 use hikari_tools::subtitle_comparison::{
     ComparedDocument, ComparisonResult, LEGACY_TEXT_UNITS, LineComparison, MarkedRun, TextUnits,
-    compare_subtitles, compare_texts_u16, compare_texts_u32, compared_text, marked_run,
+    compare_elements, compare_subtitles, compared_text, marked_run,
 };
 
 const STYLES_HEADER: &str = "\
@@ -166,7 +166,7 @@ fn legacy_compare_texts<T: PartialEq>(
 fn equal_texts_match() {
     let mut x = LineComparison::default();
     let mut y = LineComparison::default();
-    compare_texts_u16(&mut x, &mut y, &u16s("same"), &u16s("same"));
+    compare_elements(&mut x, &mut y, &u16s("same"), &u16s("same"));
     assert!(!x.differences);
     assert!(!y.differences);
     assert!(x.marks.is_empty());
@@ -178,13 +178,13 @@ fn equal_texts_match() {
 fn offsets_are_utf16_code_units() {
     let mut x = LineComparison::default();
     let mut y = LineComparison::default();
-    compare_texts_u16(&mut x, &mut y, &u16s("a\u{1F600}b"), &u16s("ab"));
+    compare_elements(&mut x, &mut y, &u16s("a\u{1F600}b"), &u16s("ab"));
     assert_eq!(x.marks, vec![1, 1, 2]);
     assert_eq!(y.marks, vec![1]);
 
     let mut p = LineComparison::default();
     let mut q = LineComparison::default();
-    compare_texts_u16(&mut p, &mut q, &u16s("\u{1F600}"), &u16s("\u{1F601}"));
+    compare_elements(&mut p, &mut q, &u16s("\u{1F600}"), &u16s("\u{1F601}"));
     assert_eq!(p.marks, vec![1, 1, 1]);
 }
 
@@ -192,13 +192,13 @@ fn offsets_are_utf16_code_units() {
 fn offsets_are_code_points_on_the_linux_build() {
     let mut x = LineComparison::default();
     let mut y = LineComparison::default();
-    compare_texts_u32(&mut x, &mut y, &u32s("a\u{1F600}b"), &u32s("ab"));
+    compare_elements(&mut x, &mut y, &u32s("a\u{1F600}b"), &u32s("ab"));
     assert_eq!(x.marks, vec![1, 1, 1]);
     assert_eq!(y.marks, vec![1]);
 
     let mut p = LineComparison::default();
     let mut q = LineComparison::default();
-    compare_texts_u32(&mut p, &mut q, &u32s("\u{1F600}"), &u32s("\u{1F601}"));
+    compare_elements(&mut p, &mut q, &u32s("\u{1F600}"), &u32s("\u{1F601}"));
     assert_eq!(p.marks, vec![1, 0, 0]);
 }
 
@@ -314,7 +314,7 @@ fn agrees_with_the_legacy_transcription() {
             LineComparison::default(),
             LineComparison::default(),
         );
-        compare_texts_u16(&mut x, &mut y, &a, &b);
+        compare_elements(&mut x, &mut y, &a, &b);
         legacy_compare_texts(&mut lx, &mut ly, &a, &b);
         assert_eq!(x, lx);
         assert_eq!(y, ly);
@@ -331,7 +331,7 @@ fn agrees_with_the_legacy_transcription() {
             LineComparison::default(),
             LineComparison::default(),
         );
-        compare_texts_u32(&mut x, &mut y, &a, &b);
+        compare_elements(&mut x, &mut y, &a, &b);
         legacy_compare_texts(&mut lx, &mut ly, &a, &b);
         assert_eq!(x, lx);
         assert_eq!(y, ly);
@@ -380,7 +380,7 @@ fn large_lines_exceeding_diff_cell_cap_mark_different_without_oom() {
     let mut b = LineComparison::default();
     let first: Vec<u16> = vec![b'a' as u16; 3_000];
     let second: Vec<u16> = vec![b'b' as u16; 3_000];
-    compare_texts_u16(&mut a, &mut b, &first, &second);
+    compare_elements(&mut a, &mut b, &first, &second);
     assert!(a.differences);
     assert!(b.differences);
     assert_eq!(a.marks, vec![1]);

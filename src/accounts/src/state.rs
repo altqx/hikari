@@ -1,6 +1,6 @@
 use std::fmt;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
@@ -150,29 +150,22 @@ impl AvatarCache {
     }
 }
 
-type StatusListener = Box<dyn Fn(&AccountStatus) + Send + Sync>;
-
 /// Observable client-side state for the user's HikariSub account, avatar cache, and badges.
 pub struct AccountState {
     status: AccountStatus,
-    summary: Option<AccountSummary>,
     sync_status: SyncBadgeStatus,
     cloud_style_usage: Option<(u32, u32)>,
     avatar_bytes: Option<Vec<u8>>,
     avatar_cache: AvatarCache,
-    last_error: Option<String>,
-    listeners: Vec<StatusListener>,
 }
 
 impl fmt::Debug for AccountState {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("AccountState")
             .field("status", &self.status)
-            .field("summary", &self.summary)
             .field("sync_status", &self.sync_status)
             .field("cloud_style_usage", &self.cloud_style_usage)
             .field("has_avatar", &self.avatar_bytes.is_some())
-            .field("last_error", &self.last_error)
             .finish()
     }
 }
@@ -181,18 +174,11 @@ impl AccountState {
     pub fn new(cache_dir: Option<PathBuf>) -> Self {
         Self {
             status: AccountStatus::SignedOut,
-            summary: None,
             sync_status: SyncBadgeStatus::Off,
             cloud_style_usage: None,
             avatar_bytes: None,
             avatar_cache: AvatarCache::new(cache_dir),
-            last_error: None,
-            listeners: Vec::new(),
         }
-    }
-
-    pub fn cache_dir(&self) -> Option<&Path> {
-        self.avatar_cache.cache_dir.as_deref()
     }
 
     pub fn avatar_cache(&self) -> &AvatarCache {
@@ -214,14 +200,6 @@ impl AccountState {
         matches!(self.status, AccountStatus::SignedIn(_))
     }
 
-    pub fn is_signing_in(&self) -> bool {
-        matches!(self.status, AccountStatus::SigningIn { .. })
-    }
-
-    pub fn summary(&self) -> Option<&AccountSummary> {
-        self.summary.as_ref()
-    }
-
     pub fn sync_status(&self) -> SyncBadgeStatus {
         self.sync_status
     }
@@ -231,11 +209,7 @@ impl AccountState {
     }
 
     pub fn cloud_style_usage(&self) -> Option<(u32, u32)> {
-        self.cloud_style_usage.or_else(|| {
-            self.summary
-                .as_ref()
-                .map(|s| (s.cloud_style_count, s.cloud_style_limit))
-        })
+        self.cloud_style_usage
     }
 
     pub fn set_cloud_style_usage(&mut self, count: u32, limit: u32) {
@@ -246,43 +220,26 @@ impl AccountState {
         self.avatar_bytes.as_deref()
     }
 
-    pub fn last_error(&self) -> Option<&str> {
-        self.last_error.as_deref()
-    }
-
-    pub fn set_error(&mut self, error: Option<String>) {
-        self.last_error = error;
-    }
-
-    /// Registers a listener invoked whenever [`AccountStatus`] transitions.
-    pub fn on_status_change(&mut self, listener: impl Fn(&AccountStatus) + Send + Sync + 'static) {
-        self.listeners.push(Box::new(listener));
-    }
-
     pub fn begin_sign_in(&mut self, authorize_url: String) {
-        self.last_error = None;
-        self.set_status(AccountStatus::SigningIn { authorize_url });
+        self.status = AccountStatus::SigningIn { authorize_url };
     }
 
     pub fn cancel_sign_in(&mut self) {
         if matches!(self.status, AccountStatus::SigningIn { .. }) {
-            self.set_status(AccountStatus::SignedOut);
+            self.status = AccountStatus::SignedOut;
         }
     }
 
     pub fn complete_sign_in(&mut self, profile: AccountProfile) {
-        self.last_error = None;
         if self.avatar_bytes.is_none() {
             self.avatar_bytes = self.avatar_cache.load_cached();
         }
-        self.set_status(AccountStatus::SignedIn(profile));
+        self.status = AccountStatus::SignedIn(profile);
     }
 
     pub fn apply_summary(&mut self, summary: AccountSummary) {
         self.cloud_style_usage = Some((summary.cloud_style_count, summary.cloud_style_limit));
-        let profile = summary.account.clone();
-        self.summary = Some(summary);
-        self.set_status(AccountStatus::SignedIn(profile));
+        self.status = AccountStatus::SignedIn(summary.account);
     }
 
     pub fn set_avatar_bytes(&mut self, bytes: Vec<u8>) {
@@ -292,22 +249,10 @@ impl AccountState {
 
     /// Clears session state and removes cached account artifacts without touching local user files.
     pub fn sign_out_cleanup(&mut self) {
-        self.summary = None;
         self.sync_status = SyncBadgeStatus::Off;
         self.cloud_style_usage = None;
         self.avatar_bytes = None;
-        self.last_error = None;
         self.avatar_cache.clear();
-        self.set_status(AccountStatus::SignedOut);
-    }
-
-    fn set_status(&mut self, next: AccountStatus) {
-        if self.status == next {
-            return;
-        }
-        self.status = next;
-        for listener in &self.listeners {
-            listener(&self.status);
-        }
+        self.status = AccountStatus::SignedOut;
     }
 }

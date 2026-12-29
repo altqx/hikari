@@ -1,13 +1,11 @@
 use super::*;
 
-/// qt-final `ProjectWindows::keepTabs`: writes `window`'s tabs to `file`, for its project at `root`.
 pub(crate) fn keep(window: WindowId, root: &str, file: &Path, cx: &mut App) {
     if let Some(session) = tabs_in(window, root, cx) {
         write_session(file, &session);
     }
 }
 
-/// [`keep`] for an app that closes.
 pub(crate) fn keep_before_exit(window: WindowId, root: &str, file: PathBuf, cx: &mut App) {
     if let Some(session) = tabs_in(window, root, cx) {
         crate::background_writes::write(move || {
@@ -44,12 +42,10 @@ fn read(root: &str, file: &Path, cx: &App) -> Option<SessionJson> {
     (ours && !session.tabs.is_empty()).then_some(session)
 }
 
-/// The names of the tabs kept in `file` for the project at `root`.
 pub(crate) fn names(root: &str, file: &Path, cx: &App) -> Vec<String> {
     read(root, file, cx).map_or_else(Vec::new, |session| session.names())
 }
 
-/// qt-final `reopenProjectTabs`: opens the tabs kept in `file` in `window`, as a restored session does.
 pub(crate) fn reopen(window: WindowId, root: &str, file: &Path, cx: &mut App) -> usize {
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return 0;

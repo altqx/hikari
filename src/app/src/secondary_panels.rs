@@ -53,8 +53,6 @@ fn show(panel: &str, window: Option<&Window>, cx: &mut App) -> Result<Value, Com
     }
 }
 
-/// Opens the Explorer when `shell` gets a project and closes a docked one with the project, as
-/// qt-final's `followProject`.
 pub(crate) fn explorer_follows_project(shell: WindowId, cx: &mut App) {
     let has_project = window_project(shell, cx).is_some();
     in_shell_window(shell, cx, move |dock, window, cx| {

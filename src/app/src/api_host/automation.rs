@@ -99,7 +99,6 @@ fn runtime(cx: &App) -> Option<Entity<AutomationRuntime>> {
         .map(|runtime| runtime.0.clone())
 }
 
-/// Runs a macro and answers once it ended, or once it started when nobody `wait`s for it.
 pub(super) async fn run_macro(
     request: MacroRequest,
     wait: bool,
@@ -311,7 +310,6 @@ fn announce(run: &FinishedRun, cx: &mut App) {
     });
 }
 
-/// Announces the macros that ran, once there is something to run them.
 pub(super) fn watch_macros(cx: &mut App) {
     follow_macros(cx);
     cx.observe_global::<AutomationRuntimeHandle>(follow_macros)

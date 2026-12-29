@@ -138,8 +138,6 @@ tracking-open-tracking-data = 打开跟踪数据
 
 tracking-tracking-data-txt = 跟踪数据 (*.txt)
 
-tracking-all-files = 所有文件 (*)
-
 tracking-apply-motion-data = 应用运动数据
 
 tracking-motion-data = 运动数据

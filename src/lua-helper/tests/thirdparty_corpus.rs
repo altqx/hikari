@@ -148,12 +148,6 @@ impl FixtureVideo {
 }
 
 impl MacroMediaPort for FixtureVideo {
-    fn frame_from_ms(&self, _ms: i64) -> Option<i64> {
-        None
-    }
-    fn ms_from_frame(&self, _frame: i64) -> Option<i64> {
-        None
-    }
     fn frame_times(&self) -> Option<AegisubFrameTimes> {
         AegisubFrameTimes::from_frame_starts(self.starts.clone())
     }

@@ -1,17 +1,17 @@
 use hikari_spelling::{
     SpellMarkKind, WordSegment, WordSegmenter, check_text, check_text_and_brackets,
-    is_all_upper_case, legacy_case_mapping, legacy_spelling_text, right_case,
+    is_all_upper_case, legacy_spelling_text, right_case,
 };
 use hikari_subtitle::SubtitleFormat;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-fn words(text: &str) -> Vec<(&str, bool, bool)> {
-    legacy_spelling_text(false)
+fn words(text: &str) -> Vec<(&str, bool)> {
+    legacy_spelling_text()
         .segment
         .segment(text)
         .into_iter()
-        .map(|s| (&text[s.start..s.end], s.letters, s.number))
+        .map(|s| (&text[s.start..s.end], s.letters))
         .collect()
 }
 
@@ -20,34 +20,30 @@ fn follows_icu_word_rules() {
     assert_eq!(
         words("don't 3.14 abc123, 42!"),
         vec![
-            ("don't", true, false),
-            (" ", false, false),
-            ("3.14", false, true),
-            (" ", false, false),
-            ("abc123", false, true),
-            (",", false, false),
-            (" ", false, false),
-            ("42", false, true),
-            ("!", false, false),
+            ("don't", true),
+            (" ", false),
+            ("3.14", false),
+            (" ", false),
+            ("abc123", false),
+            (",", false),
+            (" ", false),
+            ("42", false),
+            ("!", false),
         ]
     );
-    assert_eq!(words("4ever"), vec![("4ever", true, false)]);
+    assert_eq!(words("4ever"), vec![("4ever", true)]);
 
     let pl = words("Zażółć 世界");
     assert_eq!(pl.len(), 3);
-    assert_eq!(pl[0], ("Zażółć", true, false));
-    assert_eq!(pl[2], ("世界", true, false));
+    assert_eq!(pl[0], ("Zażółć", true));
+    assert_eq!(pl[2], ("世界", true));
     assert_eq!(
         words("ภาษา สวัสดี"),
-        vec![
-            ("ภาษา", true, false),
-            (" ", false, false),
-            ("สวัสดี", true, false),
-        ]
+        vec![("ภาษา", true), (" ", false), ("สวัสดี", true)]
     );
 
     let gothic = "a \u{10330}\u{10331} b";
-    let segments = legacy_spelling_text(false).segment.segment(gothic);
+    let segments = legacy_spelling_text().segment.segment(gothic);
     assert_eq!(segments.len(), 5);
     assert_eq!(
         &gothic[segments[2].start..segments[2].end],
@@ -60,7 +56,7 @@ fn follows_icu_word_rules() {
 
 #[test]
 fn tag_aware_marks() {
-    let spelling = legacy_spelling_text(false);
+    let spelling = legacy_spelling_text();
     let dictionary = ["gęślą", "don't"];
     let text = r"{\i1}Zażółć{\i0} gęślą don't\Ndont {\p1}m 0 0{\p0}";
     let marks = check_text_and_brackets(
@@ -68,7 +64,6 @@ fn tag_aware_marks() {
         SubtitleFormat::Ass,
         &spelling.segment,
         Some(|w: &str| dictionary.contains(&w)),
-        None,
     );
     assert_eq!(marks.marks.len(), 2);
     assert_eq!(&text[marks.marks[0].range.clone()], "Zażółć");
@@ -78,29 +73,9 @@ fn tag_aware_marks() {
         SpellMarkKind::Bracket => panic!("expected misspell"),
     }
 
-    assert_eq!(right_case("żółw", "Zólw", spelling.cases), "żółw");
-    assert!(!is_all_upper_case("ŻÓŁW", spelling.cases));
-    let every_letter = legacy_spelling_text(true);
-    assert_eq!(right_case("żółw", "Zólw", every_letter.cases), "Żółw");
-    assert!(is_all_upper_case("ŻÓŁW", every_letter.cases));
-}
-
-#[test]
-fn follows_the_interface_language() {
-    let c = legacy_case_mapping(false);
-    assert_eq!(c.to_lower('A'), 'a');
-    assert_eq!(c.to_upper('z'), 'Z');
-    assert_eq!(c.to_lower('Ł'), 'Ł');
-    assert_eq!(c.to_upper('ł'), 'ł');
-    assert_eq!(c.to_lower('À'), 'À');
-    assert!(!c.is_upper('Ł'));
-    assert!(c.is_upper('Q'));
-
-    let e = legacy_case_mapping(true);
-    assert_eq!(e.to_lower('Ł'), 'ł');
-    assert_eq!(e.to_upper('ł'), 'Ł');
-    assert_eq!(e.to_lower('Σ'), 'σ');
-    assert!(e.is_upper('Ł'));
+    assert_eq!(right_case("żółw", "Zólw"), "Żółw");
+    assert_eq!(right_case("ŁΣ", "a"), "łσ");
+    assert!(is_all_upper_case("ŻÓŁW"));
 }
 
 fn thai_dict(words: &[&str]) -> impl FnMut(&str) -> bool {
@@ -113,13 +88,8 @@ fn misspell_words_and_slices<'a>(
     segmenter: &WordSegmenter,
     dict: &[&str],
 ) -> Vec<(String, &'a str)> {
-    let marks = check_text_and_brackets(
-        text,
-        SubtitleFormat::Ass,
-        segmenter,
-        Some(thai_dict(dict)),
-        None,
-    );
+    let marks =
+        check_text_and_brackets(text, SubtitleFormat::Ass, segmenter, Some(thai_dict(dict)));
     marks
         .marks
         .into_iter()
@@ -226,14 +196,14 @@ fn thai_spaceless_sentences_reconcile_without_false_positives() {
 
     let marks_line = "แน่ๆ เดิม ๆ กรุงเทพฯ ฯลฯ ๏๚๛ ฿๑๒๓";
     let mark_segs = words(marks_line);
-    assert!(mark_segs.contains(&("แน่", true, false)));
-    assert!(mark_segs.contains(&("ๆ", false, false)));
-    assert!(mark_segs.contains(&("กรุง", true, false)));
-    assert!(mark_segs.contains(&("เทพ", true, false)));
-    assert!(mark_segs.contains(&("ฯ", false, false)));
-    assert!(mark_segs.contains(&("ฯลฯ", false, false)));
-    assert!(mark_segs.contains(&("๑๒๓", false, true)));
-    assert!(!mark_segs.iter().any(|&(tok, letters, _)| {
+    assert!(mark_segs.contains(&("แน่", true)));
+    assert!(mark_segs.contains(&("ๆ", false)));
+    assert!(mark_segs.contains(&("กรุง", true)));
+    assert!(mark_segs.contains(&("เทพ", true)));
+    assert!(mark_segs.contains(&("ฯ", false)));
+    assert!(mark_segs.contains(&("ฯลฯ", false)));
+    assert!(mark_segs.contains(&("๑๒๓", false)));
+    assert!(!mark_segs.iter().any(|&(tok, letters)| {
         letters && matches!(tok, "ๆ" | "ฯ" | "ฯลฯ" | "๏" | "๚" | "๛" | "฿")
     }));
 }
@@ -311,7 +281,6 @@ fn thai_typos_and_dictionary_boundary_reconciliation_preserve_exact_ranges() {
                     start,
                     end,
                     letters: true,
-                    number: false,
                 });
                 cursor = end;
             }
@@ -323,7 +292,6 @@ fn thai_typos_and_dictionary_boundary_reconciliation_preserve_exact_ranges() {
         SubtitleFormat::Ass,
         &merged_seg,
         Some(thai_dict(&dict_no_maeng)),
-        None,
     );
     assert_eq!(split_marks.marks.len(), 2);
     assert_eq!(&mid_word_tagged[split_marks.marks[0].range.clone()], "แมง");
@@ -346,7 +314,6 @@ fn thai_typos_and_dictionary_boundary_reconciliation_preserve_exact_ranges() {
             start: 0,
             end: text.len(),
             letters: true,
-            number: false,
         });
     }));
     for merged_word in ["เพราะว่า", "ตัวนี้", "อยู่แล้ว", "แล้วล่ะ"]
@@ -400,13 +367,11 @@ fn thai_typos_and_dictionary_boundary_reconciliation_preserve_exact_ranges() {
             start: 0,
             end: a,
             letters: true,
-            number: false,
         });
         out.push(WordSegment {
             start: a,
             end: text.len(),
             letters: true,
-            number: false,
         });
     }));
     assert_eq!(
@@ -423,7 +388,6 @@ fn thai_typos_and_dictionary_boundary_reconciliation_preserve_exact_ranges() {
                 start,
                 end,
                 letters: true,
-                number: false,
             });
         }
     }));
@@ -440,11 +404,11 @@ fn thai_typos_and_dictionary_boundary_reconciliation_preserve_exact_ranges() {
     {
         let segs = words(sample);
         assert!(
-            segs.iter().any(|&(_, letters, _)| letters),
+            segs.iter().any(|&(_, letters)| letters),
             "expected letter segments for {sample:?}"
         );
         assert!(
-            segs.contains(&(mark, false, false)),
+            segs.contains(&(mark, false)),
             "expected {mark:?} to be non-letter punctuation in {segs:?}"
         );
     }

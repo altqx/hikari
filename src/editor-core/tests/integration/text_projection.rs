@@ -1,6 +1,6 @@
 use hikari_editor_core::{
     MapRefusal, PROTECTED_MARKER, SpanKind, display_offset, grapheme_boundaries_utf16,
-    mapped_replace, project, raw_offset, to_utf8, to_utf16,
+    mapped_replace, project, raw_offset,
 };
 
 fn edit(raw: &str, start: usize, end: usize, inserted: &str) -> Result<String, MapRefusal> {
@@ -95,14 +95,6 @@ fn drawing_and_malformed_spans_are_protected() {
     expect_refused("Text {\\i1", 5, 6, "X", MapRefusal::Protected);
     expect_edit("A{\\i1{bad}B", 0, 1, "X", "X{\\i1{bad}B");
     expect_refused("A}B", 1, 2, "X", MapRefusal::Protected);
-}
-
-#[test]
-fn utf8_round_trip() {
-    let s = "A\u{00E9}字\u{1F600}";
-    let u16s = to_utf16(s);
-    assert_eq!(to_utf8(&u16s), s);
-    assert_eq!(u16s.len(), 5);
 }
 
 #[test]

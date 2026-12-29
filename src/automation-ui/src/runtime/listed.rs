@@ -116,7 +116,6 @@ fn text(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
-/// The window whose open Project holds the file at `path`.
 fn project_window(path: &str, behind_drive: Option<BehindDrive>, cx: &App) -> Option<WindowId> {
     let (windows, roots): (Vec<_>, Vec<_>) = open_projects(cx)
         .into_iter()
@@ -153,7 +152,6 @@ impl AutomationRuntimeConfig {
 }
 
 impl Listed {
-    /// Makes `manager` load every script through the approvals.
     pub(super) fn new(config: &AutomationRuntimeConfig, manager: &mut AutomationManager) -> Self {
         let folders = config.folders();
         let behind_drive = config.behind_drive;
@@ -380,7 +378,6 @@ impl AutomationRuntime {
         self.refresh(cx);
     }
 
-    /// Remembers who loads or runs `script`: only the user is asked about the files it needs.
     pub(super) fn note_caller(&mut self, script: &str, caller: CommandCaller) {
         if caller == CommandCaller::Api {
             self.listed.started_by_api.insert(script.to_owned());
@@ -396,7 +393,6 @@ impl AutomationRuntime {
         }
     }
 
-    /// Asks about the files `script` was refused, once it failed for the user.
     pub(super) fn ended(&mut self, script: &str, failed: bool, cx: &mut Context<Self>) {
         let files = self.listed.refused.remove(script).unwrap_or_default();
         self.manager.reload_ended(script, !files.is_empty());
@@ -430,7 +426,6 @@ impl AutomationRuntime {
         }
     }
 
-    /// Asks once per Project opened, about every script and include file that isn't approved.
     fn ask_about_projects(&mut self, cx: &mut Context<Self>) {
         let projects = open_projects(cx);
         self.listed
@@ -563,7 +558,6 @@ impl AutomationRuntime {
         scripts
     }
 
-    /// Loads the scripts the active subtitle file names, asking first about those not approved.
     fn read_document(&mut self, again: bool, then: Option<Then>, cx: &mut Context<Self>) {
         let waiting = self.listed.questions.iter_mut();
         if let Some(asked) = waiting.rev().find(|asked| asked.document.is_some()) {
@@ -859,7 +853,6 @@ impl AutomationRuntime {
         reloaded
     }
 
-    /// Unloads scripts with the built-in templater's macros, saying so once per script.
     pub(super) fn drop_builtin_clashes(&mut self, cx: &App) {
         let ready = |s: &&ScriptStatus| s.state == ScriptState::Ready;
         let mut scripts = self.scripts.iter().filter(ready);
@@ -1274,7 +1267,7 @@ mod tests {
             values: Vec::new(),
         };
         let answer = RecordedDialogAnswer::from_answer("/a.lua", request, pressed_ok);
-        repeat.record_completed_run("/a.lua", 0, "Prefix", "a.lua-0", vec![answer], false);
+        repeat.record_completed_run("/a.lua", 0, "Prefix", vec![answer]);
         let (i18n, world, script, gen_before) = cx.update(|cx| {
             let i18n = cx.new(|_| I18nEntity::bundled());
             cx.set_global(I18nHandle(i18n.clone()));

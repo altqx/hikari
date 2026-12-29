@@ -7,7 +7,7 @@ use std::slice;
 pub const HIKARI_WEBVIEW_ABI_MAGIC: u32 = 0x484B_5756;
 
 /// Current C ABI version checked before any function pointer is invoked.
-pub const HIKARI_WEBVIEW_ABI_VERSION: u32 = 3;
+pub const HIKARI_WEBVIEW_ABI_VERSION: u32 = 4;
 
 /// Exported C symbol name looked up in `libhikari_webview.so`.
 pub const HIKARI_WEBVIEW_ABI_SYMBOL: &[u8] = b"hikari_webview_abi_v1\0";
@@ -24,13 +24,6 @@ pub struct HikariSlice {
 }
 
 impl HikariSlice {
-    pub const fn empty() -> Self {
-        Self {
-            ptr: std::ptr::null(),
-            len: 0,
-        }
-    }
-
     pub const fn from_bytes(bytes: &[u8]) -> Self {
         Self {
             ptr: bytes.as_ptr(),
@@ -143,8 +136,6 @@ pub type CreateChildFn = unsafe extern "C" fn(
 pub type DestroyChildFn = unsafe extern "C" fn(handle: *mut c_void);
 pub type SetBoundsFn =
     unsafe extern "C" fn(handle: *mut c_void, rect: HikariRect, err: HikariErrSink) -> u8;
-pub type SetVisibleFn =
-    unsafe extern "C" fn(handle: *mut c_void, visible: u8, err: HikariErrSink) -> u8;
 pub type ParkOffscreenFn =
     unsafe extern "C" fn(handle: *mut c_void, rect: HikariRect, err: HikariErrSink) -> u8;
 pub type CutOutFn = unsafe extern "C" fn(
@@ -179,10 +170,8 @@ pub struct HikariWebViewAbiV1 {
     pub create_child: Option<CreateChildFn>,
     pub destroy_child: Option<DestroyChildFn>,
     pub set_bounds: Option<SetBoundsFn>,
-    pub set_visible: Option<SetVisibleFn>,
     pub park_offscreen: Option<ParkOffscreenFn>,
     pub evaluate_script: Option<StringOpFn>,
-    pub load_url: Option<StringOpFn>,
     pub focus: Option<UnitOpFn>,
     pub focus_parent: Option<UnitOpFn>,
     pub capture_snapshot: Option<CaptureSnapshotFn>,
@@ -264,10 +253,8 @@ pub(crate) struct ValidatedVTable {
     pub(crate) create_child: CreateChildFn,
     pub(crate) destroy_child: DestroyChildFn,
     pub(crate) set_bounds: SetBoundsFn,
-    pub(crate) set_visible: SetVisibleFn,
     pub(crate) park_offscreen: ParkOffscreenFn,
     pub(crate) evaluate_script: StringOpFn,
-    pub(crate) load_url: StringOpFn,
     pub(crate) focus: UnitOpFn,
     pub(crate) focus_parent: UnitOpFn,
     pub(crate) capture_snapshot: CaptureSnapshotFn,
@@ -329,49 +316,27 @@ pub(crate) unsafe fn validate_abi_v1(
         return Err(AddonLoadError::InvalidBackendName);
     }
 
+    macro_rules! required {
+        ($slot:ident) => {
+            raw.$slot
+                .ok_or(AddonLoadError::MissingFunction(stringify!($slot)))?
+        };
+    }
     Ok(ValidatedVTable {
         addon_name,
         uses_https_scheme: raw.uses_https_scheme != 0,
-        create_child: raw
-            .create_child
-            .ok_or(AddonLoadError::MissingFunction("create_child"))?,
-        destroy_child: raw
-            .destroy_child
-            .ok_or(AddonLoadError::MissingFunction("destroy_child"))?,
-        set_bounds: raw
-            .set_bounds
-            .ok_or(AddonLoadError::MissingFunction("set_bounds"))?,
-        set_visible: raw
-            .set_visible
-            .ok_or(AddonLoadError::MissingFunction("set_visible"))?,
-        park_offscreen: raw
-            .park_offscreen
-            .ok_or(AddonLoadError::MissingFunction("park_offscreen"))?,
-        evaluate_script: raw
-            .evaluate_script
-            .ok_or(AddonLoadError::MissingFunction("evaluate_script"))?,
-        load_url: raw
-            .load_url
-            .ok_or(AddonLoadError::MissingFunction("load_url"))?,
-        focus: raw.focus.ok_or(AddonLoadError::MissingFunction("focus"))?,
-        focus_parent: raw
-            .focus_parent
-            .ok_or(AddonLoadError::MissingFunction("focus_parent"))?,
-        capture_snapshot: raw
-            .capture_snapshot
-            .ok_or(AddonLoadError::MissingFunction("capture_snapshot"))?,
-        close: raw.close.ok_or(AddonLoadError::MissingFunction("close"))?,
-        pump_events: raw
-            .pump_events
-            .ok_or(AddonLoadError::MissingFunction("pump_events"))?,
-        cut_out: raw
-            .cut_out
-            .ok_or(AddonLoadError::MissingFunction("cut_out"))?,
-        set_scale: raw
-            .set_scale
-            .ok_or(AddonLoadError::MissingFunction("set_scale"))?,
-        finish_text_menu: raw
-            .finish_text_menu
-            .ok_or(AddonLoadError::MissingFunction("finish_text_menu"))?,
+        create_child: required!(create_child),
+        destroy_child: required!(destroy_child),
+        set_bounds: required!(set_bounds),
+        park_offscreen: required!(park_offscreen),
+        evaluate_script: required!(evaluate_script),
+        focus: required!(focus),
+        focus_parent: required!(focus_parent),
+        capture_snapshot: required!(capture_snapshot),
+        close: required!(close),
+        pump_events: required!(pump_events),
+        cut_out: required!(cut_out),
+        set_scale: required!(set_scale),
+        finish_text_menu: required!(finish_text_menu),
     })
 }

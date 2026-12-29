@@ -1536,7 +1536,6 @@ impl MuxWindow {
             prompt_ftl: Cow::Borrowed("matroska-mux-choose-files"),
             filters,
             multiple,
-            initial_dir: None,
         };
         let video = self.video.as_ref().map(|video| video.file.as_path());
         let start = video.and_then(Path::parent);

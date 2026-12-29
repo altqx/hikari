@@ -117,33 +117,11 @@ pub struct CheckpointFiles {
     pub changed_since: Vec<String>,
 }
 
-/// Host lookup for open document sessions during checkpoint inspection and restore.
 pub trait ReviewSessions {
     fn session(&self, id: DocumentId) -> Option<&DocumentSession>;
     fn session_mut(&mut self, id: DocumentId) -> Option<&mut DocumentSession>;
 }
 
-impl ReviewSessions for BTreeMap<DocumentId, DocumentSession> {
-    fn session(&self, id: DocumentId) -> Option<&DocumentSession> {
-        self.get(&id)
-    }
-
-    fn session_mut(&mut self, id: DocumentId) -> Option<&mut DocumentSession> {
-        self.get_mut(&id)
-    }
-}
-
-impl ReviewSessions for HashMap<DocumentId, DocumentSession> {
-    fn session(&self, id: DocumentId) -> Option<&DocumentSession> {
-        self.get(&id)
-    }
-
-    fn session_mut(&mut self, id: DocumentId) -> Option<&mut DocumentSession> {
-        self.get_mut(&id)
-    }
-}
-
-/// Host disk port for reading, writing, and removing staged files.
 pub trait ReviewDisk {
     fn read(&self, path: &str) -> Option<Vec<u8>>;
     fn write(&mut self, path: &str, bytes: &[u8]) -> bool;
@@ -156,7 +134,6 @@ struct OpenTurn {
     last: Vec<(DocumentId, ContentId)>,
 }
 
-/// Tracks reviewed AI edits across open subtitle documents and staged workspace files.
 #[derive(Default)]
 pub struct AiReview {
     next_id: u64,
@@ -164,7 +141,6 @@ pub struct AiReview {
     changes: Vec<ReviewChange>,
     files: Vec<FileChange>,
     open: Vec<(String, OpenTurn)>,
-    files_changed: Option<Box<dyn FnMut() + Send>>,
 }
 
 impl AiReview {
@@ -175,12 +151,7 @@ impl AiReview {
             changes: Vec::new(),
             files: Vec::new(),
             open: Vec::new(),
-            files_changed: None,
         }
-    }
-
-    pub fn set_files_changed(&mut self, callback: Option<Box<dyn FnMut() + Send>>) {
-        self.files_changed = callback;
     }
 
     fn take_id(&mut self) -> u64 {
@@ -327,18 +298,6 @@ impl AiReview {
                 edited_since: live.edited_since,
             })
             .collect()
-    }
-
-    pub fn pending_lines(&self, document: DocumentId, session: &DocumentSession) -> usize {
-        let mut lines = BTreeSet::new();
-        for p in self.pending(document, session) {
-            if let Some(change) = self.change(p.change)
-                && change.items[p.item].kind == ItemKind::Line
-            {
-                lines.insert(change.items[p.item].line.0);
-            }
-        }
-        lines.len()
     }
 
     /// The history steps AI made in `document`, with the number of the turn a step began.
@@ -606,7 +565,6 @@ impl AiReview {
             undone: false,
             replaced_by: 0,
         });
-        self.notify_files_changed();
         id
     }
 
@@ -651,7 +609,6 @@ impl AiReview {
             return KeepFileResult::WriteFailed;
         }
         settle_file_chain(&mut self.files, idx, false);
-        self.notify_files_changed();
         KeepFileResult::Kept
     }
 
@@ -663,7 +620,6 @@ impl AiReview {
             return false;
         }
         settle_file_chain(&mut self.files, idx, true);
-        self.notify_files_changed();
         true
     }
 
@@ -756,7 +712,6 @@ impl AiReview {
                 }
             }
         }
-        self.notify_files_changed();
         stayed
     }
 
@@ -765,12 +720,6 @@ impl AiReview {
             open.turn
         } else {
             self.begin_turn(caller_id, caller_label, 0)
-        }
-    }
-
-    fn notify_files_changed(&mut self) {
-        if let Some(cb) = self.files_changed.as_mut() {
-            cb();
         }
     }
 

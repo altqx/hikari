@@ -12,7 +12,6 @@ use serde_json::json;
 use crate::installing::{install_dev_folder, no_user_folder, plugin_installer, tell_not_installed};
 use crate::wiring::tr;
 
-/// Writes the theme on screen as a new plugin in a folder under `parent`, and offers to load it.
 pub(crate) fn save_theme_copy(parent: PathBuf, cx: &mut App) {
     let Some(installer) = plugin_installer(cx) else {
         return tell_not_installed(Some(no_user_folder(cx)), cx);
@@ -79,8 +78,6 @@ fn slug_of(theme_id: &str) -> String {
     if slug.is_empty() { "theme" } else { slug }.to_owned()
 }
 
-/// Writes `theme` with every colour filled in as a data-only plugin whose id isn't `taken`. Gives
-/// its folder, or the folder that couldn't be written.
 pub(crate) fn write_theme_plugin(
     theme: &ColourTheme,
     title: &str,

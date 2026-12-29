@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::rc::Rc;
 
 use gpui::{
@@ -168,18 +167,8 @@ impl VideoOverlayOutcome {
 
 /// Overlay layer drawn on top of the Video panel canvas (B3) by sibling crates (such as B4 visual tools).
 pub trait VideoOverlay: Send + 'static {
-    fn id(&self) -> &str;
-
-    fn z_order(&self) -> i32 {
-        0
-    }
-
     fn is_enabled(&self) -> bool {
         true
-    }
-
-    fn hit_test(&self, _pos: Point2D, _viewport: &VideoViewport) -> bool {
-        false
     }
 
     /// Returns `true` when this overlay consumes wheel events at `pos` instead of Video zoom/pan.
@@ -266,8 +255,6 @@ pub trait VisualTool: VideoOverlay {
     fn activate(&mut self, _cx: &mut App) {}
 
     fn deactivate(&mut self, _cx: &mut App) {}
-
-    fn cancel(&mut self, _cx: &mut App) {}
 }
 
 /// Callback invoked once when a one-shot video point-pick finishes (`Some(script_point)`) or cancels (`None`).
@@ -276,13 +263,7 @@ pub type PointPickCallback = Box<dyn FnOnce(Option<Point2D>, &mut App) + 'static
 /// Pending one-shot video canvas point-pick request (for example from Node Effects B8).
 pub struct PointPickRequest {
     pub id: u64,
-    pub label_ftl: Option<Cow<'static, str>>,
     pub on_complete: PointPickCallback,
-}
-
-struct OverlaySlot {
-    overlay: Box<dyn VideoOverlay>,
-    insertion_order: usize,
 }
 
 struct OverlayRevision;
@@ -290,13 +271,11 @@ struct OverlayRevision;
 /// Global registry decoupling Video (B3) from Visual tools (B4) and point-pick callers (B8).
 #[derive(Default)]
 pub struct VideoOverlayRegistry {
-    overlays: Vec<OverlaySlot>,
     tools: Vec<Box<dyn VisualTool>>,
     active_tool: Option<String>,
     active_point_pick: Option<PointPickRequest>,
     suppress_post_pick_drag: bool,
     suppress_post_pick_double_click: bool,
-    next_order: usize,
     next_pick_id: u64,
     revision: Option<Entity<OverlayRevision>>,
 }
@@ -332,63 +311,10 @@ impl VideoOverlayRegistry {
         let _ = rev.read(cx);
     }
 
-    pub fn overlay_count(&self) -> usize {
-        self.overlays.len()
-    }
-
-    pub fn tool_count(&self) -> usize {
-        self.tools.len()
-    }
-
-    pub fn register_overlay(&mut self, overlay: Box<dyn VideoOverlay>, cx: &mut App) {
-        let id = overlay.id().to_owned();
-        self.overlays.retain(|slot| slot.overlay.id() != id);
-        let insertion_order = self.next_order;
-        self.next_order += 1;
-        self.overlays.push(OverlaySlot {
-            overlay,
-            insertion_order,
-        });
-        self.overlays
-            .sort_by_key(|slot| (slot.overlay.z_order(), slot.insertion_order));
-        self.notify_changed(cx);
-    }
-
-    pub fn unregister_overlay(&mut self, id: &str, cx: &mut App) -> bool {
-        let before = self.overlays.len();
-        self.overlays.retain(|slot| slot.overlay.id() != id);
-        let removed = self.overlays.len() != before;
-        if removed {
-            self.notify_changed(cx);
-        }
-        removed
-    }
-
-    pub fn overlay_ids(&self) -> Vec<&str> {
-        self.overlays.iter().map(|slot| slot.overlay.id()).collect()
-    }
-
     pub fn register_tool(&mut self, tool: Box<dyn VisualTool>) {
         let id = tool.tool_id().to_owned();
         self.tools.retain(|existing| existing.tool_id() != id);
         self.tools.push(tool);
-    }
-
-    pub fn unregister_tool(&mut self, tool_id: &str, cx: &mut App) -> bool {
-        if self.active_tool.as_deref() == Some(tool_id) {
-            self.set_active_tool(None, cx);
-        }
-        let before = self.tools.len();
-        self.tools.retain(|tool| tool.tool_id() != tool_id);
-        self.tools.len() != before
-    }
-
-    pub fn tool_ids(&self) -> Vec<&str> {
-        self.tools.iter().map(|tool| tool.tool_id()).collect()
-    }
-
-    pub fn active_tool_id(&self) -> Option<&str> {
-        self.active_tool.as_deref()
     }
 
     pub fn set_active_tool(&mut self, tool_id: Option<&str>, cx: &mut App) -> bool {
@@ -422,49 +348,9 @@ impl VideoOverlayRegistry {
         }
     }
 
-    pub fn cancel_active_tool(&mut self, cx: &mut App) -> bool {
-        if self.cancel_point_pick(cx) {
-            return true;
-        }
-        let Some(active_id) = self.active_tool.as_deref() else {
-            return false;
-        };
-        if let Some(tool) = self.tools.iter_mut().find(|t| t.tool_id() == active_id) {
-            tool.cancel(cx);
-            self.notify_changed(cx);
-            true
-        } else {
-            false
-        }
-    }
-
-    pub fn begin_point_pick(
-        &mut self,
-        label_ftl: Option<Cow<'static, str>>,
-        on_complete: PointPickCallback,
-        cx: &mut App,
-    ) -> u64 {
-        if let Some(prev) = self.active_point_pick.take() {
-            cx.defer(move |cx| (prev.on_complete)(None, cx));
-        }
-        self.next_pick_id = self.next_pick_id.wrapping_add(1).max(1);
-        let id = self.next_pick_id;
-        self.active_point_pick = Some(PointPickRequest {
-            id,
-            label_ftl,
-            on_complete,
-        });
-        self.notify_changed(cx);
-        id
-    }
-
     /// Starts a one-shot point-pick through the global [`VideoOverlayRegistry`], cancelling any prior
     /// pick synchronously after releasing the global borrow so callbacks may access the registry.
-    pub fn begin_point_pick_global(
-        label_ftl: Option<Cow<'static, str>>,
-        on_complete: PointPickCallback,
-        cx: &mut App,
-    ) -> Option<u64> {
+    pub fn begin_point_pick_global(on_complete: PointPickCallback, cx: &mut App) -> Option<u64> {
         if !cx.has_global::<Self>() {
             return None;
         }
@@ -472,11 +358,7 @@ impl VideoOverlayRegistry {
             let prev = reg.active_point_pick.take();
             reg.next_pick_id = reg.next_pick_id.wrapping_add(1).max(1);
             let id = reg.next_pick_id;
-            reg.active_point_pick = Some(PointPickRequest {
-                id,
-                label_ftl,
-                on_complete,
-            });
+            reg.active_point_pick = Some(PointPickRequest { id, on_complete });
             reg.notify_changed(cx);
             (prev, id)
         });
@@ -494,37 +376,12 @@ impl VideoOverlayRegistry {
         self.active_point_pick.as_ref().map(|req| req.id)
     }
 
-    pub fn active_point_pick_label_ftl(&self) -> Option<&str> {
-        self.active_point_pick
-            .as_ref()
-            .and_then(|req| req.label_ftl.as_deref())
-    }
-
     pub fn complete_point_pick(&mut self, point: Point2D, cx: &mut App) -> bool {
         let Some(req) = self.active_point_pick.take() else {
             return false;
         };
         self.notify_changed(cx);
         cx.defer(move |cx| (req.on_complete)(Some(point), cx));
-        true
-    }
-
-    /// Completes the active point-pick through the global [`VideoOverlayRegistry`] and runs its callback
-    /// synchronously after releasing the global borrow.
-    pub fn complete_point_pick_global(point: Point2D, cx: &mut App) -> bool {
-        if !cx.has_global::<Self>() {
-            return false;
-        }
-        let Some(req) = cx.update_global::<Self, _>(|reg, cx| {
-            let req = reg.active_point_pick.take();
-            if req.is_some() {
-                reg.notify_changed(cx);
-            }
-            req
-        }) else {
-            return false;
-        };
-        (req.on_complete)(Some(point), cx);
         true
     }
 
@@ -641,13 +498,10 @@ impl VideoOverlayRegistry {
         if let Some(active_id) = self.active_tool.as_deref()
             && let Some(tool) = self.tools.iter().find(|t| t.tool_id() == active_id)
             && tool.is_enabled()
-            && tool.takes_wheel(viewport, pos, mods, window, cx)
         {
-            return true;
+            return tool.takes_wheel(viewport, pos, mods, window, cx);
         }
-        self.overlays.iter().rev().any(|slot| {
-            slot.overlay.is_enabled() && slot.overlay.takes_wheel(viewport, pos, mods, window, cx)
-        })
+        false
     }
 
     pub fn dispatch_wheel(
@@ -664,14 +518,6 @@ impl VideoOverlayRegistry {
             let outcome = tool.handle_wheel(event, viewport, window, cx);
             if outcome.is_consumed() {
                 return outcome;
-            }
-        }
-        for slot in self.overlays.iter_mut().rev() {
-            if slot.overlay.is_enabled() {
-                let outcome = slot.overlay.handle_wheel(event, viewport, window, cx);
-                if outcome.is_consumed() {
-                    return outcome;
-                }
             }
         }
         VideoOverlayOutcome::Ignored
@@ -744,41 +590,16 @@ impl VideoOverlayRegistry {
             }
         }
 
-        let mut repaint = false;
         if let Some(active_id) = self.active_tool.as_deref()
             && let Some(tool) = self.tools.iter_mut().find(|t| t.tool_id() == active_id)
             && tool.is_enabled()
         {
-            let outcome = tool.handle_pointer(event, viewport, window, cx);
-            if outcome.is_consumed() {
-                return outcome;
-            }
-            repaint |= outcome.needs_repaint();
+            return tool.handle_pointer(event, viewport, window, cx);
         }
-
-        for slot in self.overlays.iter_mut().rev() {
-            if !slot.overlay.is_enabled() {
-                continue;
-            }
-            let outcome = slot.overlay.handle_pointer(event, viewport, window, cx);
-            if outcome.is_consumed() {
-                return outcome;
-            }
-            repaint |= outcome.needs_repaint();
-        }
-        if repaint {
-            VideoOverlayOutcome::NeedsRepaint
-        } else {
-            VideoOverlayOutcome::Ignored
-        }
+        VideoOverlayOutcome::Ignored
     }
 
     pub fn paint_all(&mut self, viewport: &VideoViewport, window: &mut Window, cx: &mut App) {
-        for slot in &mut self.overlays {
-            if slot.overlay.is_enabled() {
-                slot.overlay.paint(viewport, window, cx);
-            }
-        }
         if let Some(active_id) = self.active_tool.as_deref()
             && let Some(tool) = self.tools.iter_mut().find(|t| t.tool_id() == active_id)
             && tool.is_enabled()

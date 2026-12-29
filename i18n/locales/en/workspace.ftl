@@ -28,8 +28,6 @@ workspace-px = px
 
 workspace-panel = Panel
 
-workspace-swap-side-bars = Swap side bars
-
 workspace-dock-floating-panels-to-lock = Dock floating panels to lock the layout
 
 workspace-lock-layout = Lock layout
@@ -94,21 +92,7 @@ workspace-it-was-written-by-a = it was written by a newer version
 
 workspace-its-format-is-not-known = its format isn’t recognised
 
-workspace-it-names-panels-from-a = it names panels from a newer version
-
-workspace-it-was-made-with = it was made with { $arg1 }
-
-workspace-it-names-an-unknown-panel = it names an unknown panel ({ $arg1 })
-
 workspace-it-holds-no-layout = it holds no layout
-
-workspace-it-holds-no-classic-arrangement = it holds no “Classic” arrangement
-
-workspace-it-holds-more-windows-or = it holds more windows or panels than HikariSub has
-
-workspace-it-puts-a-floating-panel = it puts a floating panel in a window that does not exist
-
-workspace-it-puts-a-panel-in = it puts a panel in a window that does not exist
 
 workspace-the-docking-engine-could-not = the docking engine could not restore it
 

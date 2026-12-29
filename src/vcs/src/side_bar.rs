@@ -102,9 +102,6 @@ pub enum SideBarNotice {
     DriversMissing,
 }
 
-/// What `git status` calls the branch of a detached HEAD.
-const DETACHED: &str = "(detached)";
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommitAction {
     Commit,
@@ -147,7 +144,7 @@ impl SideBar<'_> {
             return Some(SideBarNotice::Operation { open, conflicts });
         }
         let drivers = &self.snapshot.drivers;
-        let is_missing = matches!(drivers, DriverSetupStatus::NeedsLocalConfig { .. });
+        let is_missing = matches!(drivers, DriverSetupStatus::NeedsLocalConfig);
         is_missing.then_some(SideBarNotice::DriversMissing)
     }
 
@@ -233,7 +230,7 @@ impl SideBar<'_> {
     /// The checked-out branch, unless HEAD is detached or has no commit to push.
     pub fn pushed_branch(&self) -> Option<&str> {
         let branch = &self.snapshot.status.branch;
-        let name = branch.head.as_deref().filter(|name| *name != DETACHED)?;
+        let name = branch.head.as_deref()?;
         let can_push = self.can_write()
             && branch.oid.is_some()
             && self.snapshot.operation.is_none()

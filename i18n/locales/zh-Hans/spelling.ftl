@@ -138,8 +138,6 @@ spelling-failed-to-initialise-the-spellchecker = 无法初始化拼写检查器�
 # A dictionary's language and region code, as in English (US).
 spelling-text-57cffe9a = { $arg1 }（{ $arg2 }）
 
-spelling-the-edited-line-cannot-be = 无法将修改应用到当前行。
-
 spelling-proper-nouns = 专有名词
 
 spelling-names-of-places-organisations-and = 地名、机构名和产品名保留标准大小写。

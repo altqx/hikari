@@ -122,8 +122,6 @@ documents-could-not-import-line-nothing = { $arg1 }-ஐ இறக்குமத
 
 documents-could-not-import-nothing-was = { $arg1 }-ஐ இறக்குமதி செய்ய முடியவில்லை: { $arg2 }.
 
-documents-choose-where-to-save-the = தலைப்பிடப்படாத ஆவணத்தைச் சேமிக்கும் இடத்தைத் தேர்ந்தெடுக்கவும்.
-
 documents-the-file-is-not-text-9da21eb4 = அந்தக் குறியாக்கத்தில் கோப்பு சரியான உரை அல்ல. எதுவும் மாற்றப்படவில்லை.
 
 documents-the-frame-rate-in-settings = அமைப்புகள் › மாற்றம் இல் உள்ள சட்டக வீதம் சரியில்லை. அதைச் சரிசெய்து மீண்டும் சேமிக்கவும்.
@@ -321,8 +319,6 @@ documents-last-line-lasts-s = கடைசி வரியின் கால �
 documents-choose-another-file = வேறு கோப்பைத் தேர்ந்தெடு…
 
 documents-import = இறக்குமதி
-
-documents-text = { $arg1 } ({ $arg2 })
 
 documents-could-not-be-saved-4243307c = { $arg1 }-ஐச் சேமிக்க முடியவில்லை: { $arg2 }
 

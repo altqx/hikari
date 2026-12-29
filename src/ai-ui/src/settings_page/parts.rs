@@ -69,7 +69,6 @@ pub(super) fn check_note(text: SharedString, cx: &App) -> Div {
     muted_text(NOTE_INSET, text, cx).mt(px(-5.0))
 }
 
-/// qt-final's `SettingsSection`: an optional rule, the bold title with its trailing item, the rows.
 pub(super) fn section(
     title: SharedString,
     ruled: bool,
@@ -97,7 +96,6 @@ pub(super) fn section(
         .child(rows.flex().flex_col().w_full().gap(px(8.0)))
 }
 
-/// qt-final's `SettingsRow`: the label over its control, highlighted under the mouse.
 pub(super) fn form_row(
     id: impl Into<ElementId>,
     label: impl IntoElement,
@@ -120,7 +118,6 @@ pub(super) fn form_row(
         .child(control)
 }
 
-/// `child` with its place in the window kept in `bounds`.
 pub(super) fn tracked(bounds: &Rc<Cell<Bounds<Pixels>>>, child: impl IntoElement) -> Div {
     let bounds = Rc::clone(bounds);
     div()
@@ -277,7 +274,6 @@ pub(super) fn sign_in_text(kind: &str, host: &str, cx: &App) -> SharedString {
     }
 }
 
-/// qt-final's text for a failed test, save, sign-in or download.
 pub(crate) fn failure_text(error: &str, http_status: i32, detail: &str, cx: &App) -> SharedString {
     let with_status = |id: &str| tr_arg(cx, id, &http_status.to_string());
     match error {

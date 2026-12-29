@@ -1,6 +1,6 @@
 [package]
 name = "hikari-os-hooks"
-description = "L1 OS hooks: single-instance IPC, crash capture, protocol channel isolation, Windows reveal, OS credentials, and private agent pipes"
+description = "L1 OS hooks: single-instance IPC, crash capture, OS credentials, and private agent pipes"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -23,8 +23,6 @@ crash-handler.workspace = true
 getrandom = "=0.4.4"
 hikari-crash-report = { path = "../crash-report" }
 hikari-editor-core = { path = "../editor-core" }
-hikari-helper-endpoint.workspace = true
-hikari-helper-framing.workspace = true
 hikari-seams.workspace = true
 minidumper.workspace = true
 serde.workspace = true
@@ -76,7 +74,6 @@ windows-sys = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
-hikari-helper-host.workspace = true
 hikari-plugin-protocol.workspace = true
 hikari-plugin-runtime = { path = "../plugin-runtime" }
 

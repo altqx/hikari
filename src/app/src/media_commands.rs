@@ -57,7 +57,6 @@ use crate::window_media::{
 
 type Handler = fn(&Value, Option<&mut Window>, &mut App) -> Result<Value, CommandError>;
 
-/// Registers the Video and Audio menu commands that open, reload, unload and walk media files.
 pub fn register_media_commands(cx: &mut App) {
     crate::media_tabs::install_media_tabs(cx);
     crate::video_follow::install_video_follow(cx);
@@ -256,7 +255,6 @@ fn save_selected_audio_command(cx: &mut App) -> Result<Value, CommandError> {
             filters: vec![FileFilter::new("audio-wav-audio-wav", ["wav"])],
             suggested_name: None,
             default_extension: Some("wav".into()),
-            initial_dir: None,
         },
         start,
         cx,
@@ -337,7 +335,6 @@ fn save_keyframes_command(cx: &mut App) -> Result<Value, CommandError> {
             ],
             suggested_name: None,
             default_extension: Some("txt".into()),
-            initial_dir: None,
         },
         start,
         cx,
@@ -590,7 +587,6 @@ pub(super) fn pick_file_from(
         prompt_ftl: Cow::Borrowed(prompt_ftl),
         filters,
         multiple: false,
-        initial_dir: None,
     };
     backend.open_files(
         request,
@@ -786,8 +782,6 @@ fn keep_keyframes_file(path: &Path, cx: &mut App) {
     });
 }
 
-/// Opens a keyframes file that was dropped or sent to the app. With neither video nor audio
-/// open, it waits for the next video.
 pub(crate) fn open_dropped_keyframes(path: PathBuf, cx: &mut App) {
     let path = media_path(path);
     if !video_is_shown(cx) && loaded_audio(cx).is_none() {
@@ -803,7 +797,6 @@ pub(crate) fn open_keyframes(path: PathBuf, cx: &mut App) {
     }
 }
 
-/// Shows the keyframes file of the shown document instead of its video's own keyframes.
 pub(crate) fn show_tab_keyframes(cx: &mut App) {
     let file = shown_media(cx).map(|media| media.keyframes.clone());
     let Some(file) = file.filter(|file| !file.is_empty()) else {
@@ -821,7 +814,6 @@ fn tell_invalid_keyframes(level: ToastLevel, cx: &mut App) {
     post_notice(level, title, problem, cx);
 }
 
-/// Why [`replace_keyframes`] kept the old keyframes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReplaceKeyframesError {
     NoVideo,
@@ -829,7 +821,6 @@ pub enum ReplaceKeyframesError {
     NotOpened,
 }
 
-/// Replaces the open video's keyframes. With `file`, writes them there first and opens that file.
 pub fn replace_keyframes(
     frames: &[i32],
     file: Option<&Path>,

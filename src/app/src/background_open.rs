@@ -92,7 +92,6 @@ pub struct OpenTarget {
 #[derive(Clone)]
 pub(crate) enum LoadedFile {
     Staged(Box<StagedOpen>),
-    /// Says why.
     Failed(String),
     Cancelled,
 }
@@ -111,7 +110,6 @@ type FileForTab = Box<dyn FnOnce(LoadedFile, &mut App)>;
 /// Gets the last document that opened; dropped when nothing did.
 type OpenedSender = Option<oneshot::Sender<DocumentId>>;
 
-/// The tab that waits for a file, until the file is shown in it.
 #[derive(Clone, Copy)]
 struct LoadingTab {
     document: DocumentId,
@@ -121,7 +119,6 @@ struct LoadingTab {
 
 struct OpenRequest {
     jobs: Vec<OpenJobId>,
-    /// Of each job.
     paths: Vec<PathBuf>,
     tabs: HashMap<OpenJobId, LoadingTab>,
     done: HashMap<OpenJobId, LoadedFile>,
@@ -145,12 +142,10 @@ struct StagedFiles {
     writes: u64,
 }
 
-/// Global GPUI handle for the desktop app's background subtitle open coordinator (#1664).
 pub struct BackgroundOpenHandle(pub Entity<BackgroundOpenService>);
 
 impl Global for BackgroundOpenHandle {}
 
-/// Coordinates off-thread subtitle loads, atomic `WorkspaceEntity` activation, and delayed progress toasts (#1664).
 pub struct BackgroundOpenService {
     coordinator: BackgroundOpenCoordinator,
     toast_sync: OpenToastSync,
@@ -200,22 +195,9 @@ impl BackgroundOpenService {
         }
     }
 
-    pub fn set_async_launch(&mut self, enabled: bool) {
-        self.async_launch = enabled;
-    }
-
-    pub fn async_launch(&self) -> bool {
-        self.async_launch
-    }
-
     #[cfg(test)]
     pub fn set_load_options(&mut self, options: hikari_document::BackgroundLoadOptions) {
         self.coordinator.set_load_options(options);
-    }
-
-    #[cfg(test)]
-    pub fn active_count(&self) -> usize {
-        self.coordinator.active_count()
     }
 
     fn worker_wake(&self) -> WakeFn {
@@ -250,24 +232,13 @@ impl BackgroundOpenService {
         self._toast_timer_task = Some(timer_task);
     }
 
-    /// Starts loading `path` off the UI thread on `TaskPoolGlobal`, returning immediately with its [`OpenJobId`].
     pub fn open_file(
         &mut self,
         path: PathBuf,
         entry_point: OpenEntryPoint,
         cx: &mut Context<Self>,
     ) -> OpenJobId {
-        self.open_file_at(path, entry_point, Instant::now(), cx)
-    }
-
-    pub fn open_file_at(
-        &mut self,
-        path: PathBuf,
-        entry_point: OpenEntryPoint,
-        now: Instant,
-        cx: &mut Context<Self>,
-    ) -> OpenJobId {
-        self.start(path, entry_point, None, now, cx)
+        self.start(path, entry_point, None, Instant::now(), cx)
     }
 
     fn start(
@@ -342,7 +313,6 @@ impl BackgroundOpenService {
         cx.defer(move |cx| done(file, cx));
     }
 
-    /// Loads `paths` off the UI thread and shows them together, in order, once all have loaded.
     pub fn open_files(
         &mut self,
         paths: Vec<PathBuf>,
@@ -375,7 +345,6 @@ impl BackgroundOpenService {
         jobs
     }
 
-    /// Cancels every in-flight background load and clears loading toasts (e.g. on app quit).
     pub fn cancel_all(&mut self, cx: &mut Context<Self>) {
         self.coordinator.cancel_all();
         self.requests.clear();
@@ -393,7 +362,6 @@ impl BackgroundOpenService {
         self.poll_at(Instant::now(), cx)
     }
 
-    /// Drains queued cancel requests and completed worker loads, activating loaded documents atomically and syncing toasts at `now`.
     pub fn poll_at(
         &mut self,
         now: Instant,
@@ -558,7 +526,6 @@ fn ask_plugins(
     import_file(path, candidates, problem, Box::new(done), cx);
 }
 
-/// Whether subtitles that were asked for are still loading.
 pub(crate) fn is_loading(cx: &App) -> bool {
     cx.try_global::<BackgroundOpenHandle>()
         .is_some_and(|handle| !handle.0.read(cx).requests.is_empty())
@@ -570,7 +537,6 @@ fn task_pool(cx: &App) -> Arc<TaskPool> {
         .unwrap_or_else(|| Arc::new(TaskPool::new(2)))
 }
 
-/// How the app reads every file it opens as a subtitle document.
 pub(crate) fn load_options() -> BackgroundLoadOptions {
     load_options_without(Vec::new())
 }
@@ -804,7 +770,6 @@ fn show_loaded(mut request: OpenRequest, cx: &mut App) {
     after_review(move |cx| place_files(files, target, opened, writes, cx), cx);
 }
 
-/// The window opened files go to.
 fn window_for(target: &OpenTarget, cx: &App) -> WindowId {
     let open = target.window.filter(|&w| is_shell_window_open(w, cx));
     open.unwrap_or_else(|| {
@@ -1014,7 +979,6 @@ pub(crate) fn open_subtitles_filters(cx: &App) -> Vec<FileFilter> {
     filters
 }
 
-/// Installs [`BackgroundOpenHandle`], registers `GLOBAL_OPEN_SUBS`, and cancels in-flight opens on app quit.
 pub fn install_background_open(cx: &mut App) {
     if !cx.has_global::<BackgroundOpenHandle>() {
         let entity = cx.new(BackgroundOpenService::new);
@@ -1082,7 +1046,6 @@ pub fn install_background_open(cx: &mut App) {
                     prompt_ftl: Cow::Borrowed("documents-open-subtitles"),
                     filters: open_subtitles_filters(cx),
                     multiple: false,
-                    initial_dir: None,
                 };
                 let Some(shell) = command_window(window.as_deref(), cx) else {
                     return Ok(serde_json::Value::Null);
@@ -1118,7 +1081,7 @@ pub fn install_background_open(cx: &mut App) {
 /// Enables or disables async dispatch for CLI/forwarded launch subtitle files (disabled for headless perf harnesses).
 pub fn set_async_launch(enabled: bool, cx: &mut App) {
     if let Some(handle) = cx.try_global::<BackgroundOpenHandle>().map(|h| h.0.clone()) {
-        handle.update(cx, |svc, _| svc.set_async_launch(enabled));
+        handle.update(cx, |svc, _| svc.async_launch = enabled);
     }
 }
 
@@ -1141,7 +1104,7 @@ pub fn open_subtitles(
     }
     if entry_point != OpenEntryPoint::CommandLine
         || !target.tab_videos.is_empty()
-        || handle.read(cx).async_launch()
+        || handle.read(cx).async_launch
     {
         handle.update(cx, |svc, cx| {
             svc.open_files(paths, entry_point, target, cx);
@@ -1300,7 +1263,7 @@ pub(crate) mod tests {
 
         let t0 = Instant::now();
         let slow_job = service.update(cx, |s, cx| {
-            s.open_file_at(slow_path.clone(), OpenEntryPoint::Explorer, t0, cx)
+            s.start(slow_path.clone(), OpenEntryPoint::Explorer, None, t0, cx)
         });
         entered_rx
             .recv_timeout(Duration::from_secs(5))
@@ -1335,7 +1298,10 @@ pub(crate) mod tests {
         });
 
         service.update(cx, |s, cx| s.cancel_all(cx));
-        assert_eq!(service.read_with(cx, |s, _| s.active_count()), 0);
+        assert_eq!(
+            service.read_with(cx, |s, _| s.coordinator.active_count()),
+            0
+        );
         toasts.read_with(cx, |h, _| assert!(h.is_empty()));
     }
 

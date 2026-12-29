@@ -445,7 +445,6 @@ source-control-left-has-changes = berkas memiliki perubahan
 source-control-left-has-unsaved-edits = berkas memiliki suntingan belum disimpan
 source-control-left-failed = berkas tidak dapat diganti
 
-source-control-accounts = Akun
 source-control-accounts-sites = Situs Git
 source-control-accounts-keywords = GitHub, GitLab, Codeberg, Forgejo, Gitea, masuk, token
 source-control-accounts-about = Akun Anda di host Git, digunakan untuk kloning, pull, push, dan permintaan tarik. Token disimpan di penyimpanan kata sandi sistem Anda.

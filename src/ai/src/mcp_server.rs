@@ -165,7 +165,6 @@ struct ServerInner {
     host: Option<WeakSidecarHost>,
     notify_id: Option<u64>,
     dropped: bool,
-    local_socket_name: String,
     local_stop: Option<Arc<AtomicBool>>,
     pipe: Option<Arc<dyn AgentPipe>>,
     http_port: u16,
@@ -196,7 +195,6 @@ impl McpServer {
                 host: None,
                 notify_id: None,
                 dropped: false,
-                local_socket_name: String::new(),
                 local_stop: None,
                 pipe: None,
                 http_port: 0,
@@ -214,14 +212,6 @@ impl McpServer {
 
     pub fn token(&self) -> String {
         self.inner.lock().expect("mcp server mutex").token.clone()
-    }
-
-    pub fn socket_name(&self) -> String {
-        self.inner
-            .lock()
-            .expect("mcp server mutex")
-            .local_socket_name
-            .clone()
     }
 
     pub fn http_port(&self) -> u16 {
@@ -314,7 +304,6 @@ impl McpServer {
                 if let Some(prev) = g.local_stop.take() {
                     prev.store(true, Ordering::SeqCst);
                 }
-                g.local_socket_name = socket_str.clone();
                 g.local_stop = Some(Arc::clone(&stop));
             }
 
@@ -364,7 +353,6 @@ impl McpServer {
                 if let Some(prev) = g.local_stop.take() {
                     prev.store(true, Ordering::SeqCst);
                 }
-                g.local_socket_name = socket_str.clone();
                 g.local_stop = Some(Arc::clone(&stop));
             }
             let inner = Arc::clone(&self.inner);
@@ -700,7 +688,6 @@ pub(crate) fn error_reply(text: &[u8], code: i32, message: &str) -> String {
 
 type Relayed = Box<dyn FnOnce() -> (Option<String>, u16) + Send>;
 
-/// Sends `text` to the sidecar at once, and gives what waits for its answer.
 fn relay(
     inner: &Arc<Mutex<ServerInner>>,
     sidecar_for: &SidecarFor,
@@ -762,7 +749,6 @@ fn relay(
     })
 }
 
-/// The next line that isn't empty, or nothing at the end or when it's over the size limit.
 fn next_message(from: &mut impl BufRead) -> Option<Vec<u8>> {
     loop {
         let mut line = Vec::new();
@@ -778,8 +764,6 @@ fn next_message(from: &mut impl BufRead) -> Option<Vec<u8>> {
     }
 }
 
-/// The first line a client sends, if it is no longer than a token of `length` bytes and comes in
-/// time.
 fn read_token(
     from: &mut impl BufRead,
     length: usize,
@@ -801,7 +785,6 @@ fn read_token(
     complete.then(|| (line.trim_ascii().to_vec(), closer))
 }
 
-/// Relays one client's messages until it leaves. Answers whether it sent the token.
 fn handle_local_stream(
     from: impl Read,
     to: impl Write + Send + 'static,
@@ -906,22 +889,52 @@ fn http_status_text(status: u16) -> &'static str {
     }
 }
 
-fn write_http_response(
-    stream: &mut TcpStream,
+struct HttpRequest<'a> {
+    method: &'a str,
+    path: &'a str,
+    query: Option<&'a str>,
+    headers: HashMap<String, String>,
+    body: Vec<u8>,
+}
+
+struct HttpResponse {
     status: u16,
-    body: &[u8],
-    keep_alive: bool,
+    body: Vec<u8>,
     is_json: bool,
-    extra: &str,
-) -> bool {
+    extra: String,
+}
+
+impl HttpResponse {
+    fn text(status: u16, body: &str) -> Self {
+        Self {
+            status,
+            body: body.as_bytes().to_vec(),
+            is_json: false,
+            extra: String::new(),
+        }
+    }
+
+    fn with_header(mut self, header: &str) -> Self {
+        self.extra.push_str(header);
+        self
+    }
+}
+
+fn write_http_response(stream: &mut TcpStream, response: &HttpResponse, keep_alive: bool) -> bool {
+    let HttpResponse {
+        status,
+        body,
+        is_json,
+        extra,
+    } = response;
     let conn = if keep_alive { "keep-alive" } else { "close" };
     let mut head = format!(
         "HTTP/1.1 {status} {}\r\nConnection: {conn}\r\nContent-Length: {}\r\n",
-        http_status_text(status),
+        http_status_text(*status),
         body.len()
     );
     if !body.is_empty() {
-        head.push_str(if is_json {
+        head.push_str(if *is_json {
             "Content-Type: application/json\r\n"
         } else {
             "Content-Type: text/plain; charset=utf-8\r\n"
@@ -952,6 +965,21 @@ fn handle_http_connection(
         id
     };
 
+    serve_http(&mut stream, port, &inner, &sidecar_for);
+
+    inner
+        .lock()
+        .expect("mcp server mutex")
+        .http_clients
+        .remove(&client_id);
+}
+
+fn serve_http(
+    stream: &mut TcpStream,
+    port: u16,
+    inner: &Arc<Mutex<ServerInner>>,
+    sidecar_for: &SidecarFor,
+) {
     let mut buf = Vec::new();
     let mut tmp = [0u8; 4096];
     let port_str = port.to_string();
@@ -962,23 +990,11 @@ fn handle_http_connection(
                 break pos;
             }
             if buf.len() > MAX_HEADER_BYTES {
-                write_http_response(&mut stream, 431, b"Headers too large", false, false, "");
-                inner
-                    .lock()
-                    .expect("mcp server mutex")
-                    .http_clients
-                    .remove(&client_id);
+                write_http_response(stream, &HttpResponse::text(431, "Headers too large"), false);
                 return;
             }
             match stream.read(&mut tmp) {
-                Ok(0) | Err(_) => {
-                    inner
-                        .lock()
-                        .expect("mcp server mutex")
-                        .http_clients
-                        .remove(&client_id);
-                    return;
-                }
+                Ok(0) | Err(_) => return,
                 Ok(n) => buf.extend_from_slice(&tmp[..n]),
             }
         };
@@ -986,12 +1002,12 @@ fn handle_http_connection(
         let head_str = String::from_utf8_lossy(&buf[..head_end]).into_owned();
         let mut lines = head_str.lines();
         let Some(req_line) = lines.next() else {
-            write_http_response(&mut stream, 400, b"Bad request line", false, false, "");
+            write_http_response(stream, &HttpResponse::text(400, "Bad request line"), false);
             break;
         };
         let parts: Vec<&str> = req_line.trim().split(' ').collect();
         if parts.len() != 3 {
-            write_http_response(&mut stream, 400, b"Bad request line", false, false, "");
+            write_http_response(stream, &HttpResponse::text(400, "Bad request line"), false);
             break;
         }
         let method = parts[0];
@@ -1016,18 +1032,12 @@ fn handle_http_connection(
             }
         }
         if bad_header {
-            write_http_response(&mut stream, 400, b"Bad header", false, false, "");
+            write_http_response(stream, &HttpResponse::text(400, "Bad header"), false);
             break;
         }
         if headers.contains_key("transfer-encoding") {
-            write_http_response(
-                &mut stream,
-                501,
-                b"Send the body with Content-Length",
-                false,
-                false,
-                "",
-            );
+            let refusal = HttpResponse::text(501, "Send the body with Content-Length");
+            write_http_response(stream, &refusal, false);
             break;
         }
         let content_length = match headers.get("content-length") {
@@ -1035,27 +1045,21 @@ fn handle_http_connection(
             Some(v) => match v.parse::<usize>() {
                 Ok(n) => n,
                 Err(_) => {
-                    write_http_response(&mut stream, 400, b"Bad Content-Length", false, false, "");
+                    let refusal = HttpResponse::text(400, "Bad Content-Length");
+                    write_http_response(stream, &refusal, false);
                     break;
                 }
             },
         };
         if content_length > MAX_MESSAGE_BYTES {
-            write_http_response(&mut stream, 413, b"Message too large", false, false, "");
+            write_http_response(stream, &HttpResponse::text(413, "Message too large"), false);
             break;
         }
 
         let body_start = head_end + 4;
         while buf.len() < body_start + content_length {
             match stream.read(&mut tmp) {
-                Ok(0) | Err(_) => {
-                    inner
-                        .lock()
-                        .expect("mcp server mutex")
-                        .http_clients
-                        .remove(&client_id);
-                    return;
-                }
+                Ok(0) | Err(_) => return,
                 Ok(n) => buf.extend_from_slice(&tmp[..n]),
             }
         }
@@ -1072,7 +1076,7 @@ fn handle_http_connection(
         let expected_h1 = format!("127.0.0.1:{port_str}");
         let expected_h2 = format!("localhost:{port_str}");
         if host != expected_h1 && host != expected_h2 {
-            write_http_response(&mut stream, 403, b"Unknown Host", false, false, "");
+            write_http_response(stream, &HttpResponse::text(403, "Unknown Host"), false);
             break;
         }
         if let Some(origin) = headers.get("origin")
@@ -1080,272 +1084,180 @@ fn handle_http_connection(
             && *origin != format!("http://127.0.0.1:{port_str}")
             && *origin != format!("http://localhost:{port_str}")
         {
-            write_http_response(&mut stream, 403, b"Unknown Origin", false, false, "");
+            write_http_response(stream, &HttpResponse::text(403, "Unknown Origin"), false);
             break;
         }
-        if path != "/mcp" {
-            if !write_http_response(&mut stream, 404, b"Not found", keep_alive, false, "")
-                || !keep_alive
-            {
-                break;
-            }
-            continue;
-        }
-        if method != "POST" && method != "DELETE" {
-            if !write_http_response(
-                &mut stream,
-                405,
-                b"Only POST or DELETE",
-                keep_alive,
-                false,
-                "Allow: POST, DELETE\r\n",
-            ) || !keep_alive
-            {
-                break;
-            }
-            continue;
-        }
-        let expected_token = inner.lock().expect("mcp server mutex").token.clone();
-        let auth = headers
-            .get("authorization")
-            .map(String::as_str)
-            .unwrap_or("");
-        let token_ok = auth
-            .strip_prefix("Bearer ")
-            .map(|t| same_secret(t.trim().as_bytes(), expected_token.as_bytes()))
-            .unwrap_or(false);
-        if !token_ok {
-            if !write_http_response(
-                &mut stream,
-                401,
-                b"Unauthorized",
-                keep_alive,
-                false,
-                "WWW-Authenticate: Bearer\r\n",
-            ) || !keep_alive
-            {
-                break;
-            }
-            continue;
-        }
 
-        if method == "DELETE" {
-            let Some(sid) = headers
-                .get("mcp-session-id")
-                .filter(|s| valid_session_id(s))
-            else {
-                if !write_http_response(
-                    &mut stream,
-                    400,
-                    b"Missing or invalid Mcp-Session-Id",
-                    keep_alive,
-                    false,
-                    "",
-                ) || !keep_alive
-                {
-                    break;
-                }
-                continue;
-            };
-            let (removed, host_opt, closed_conns) = {
-                let mut g = inner.lock().expect("mcp server mutex");
-                let mut closed = prune_http_sessions(&mut g, Instant::now());
-                let removed = g.channel.is_empty() && g.http_sessions.remove(sid).is_some();
-                if removed {
-                    closed.push(http_session_conn(sid));
-                }
-                (removed, g.host.clone(), closed)
-            };
-            if let Some(host) = host_opt {
-                for conn in closed_conns {
-                    host.notify(MCP_CLOSED, json!({ "connection": conn }));
-                }
-            }
-            let (status, msg): (u16, &[u8]) = if removed {
-                (200, b"")
-            } else {
-                (404, b"Unknown or expired Mcp-Session-Id")
-            };
-            if !write_http_response(&mut stream, status, msg, keep_alive, false, "") || !keep_alive
-            {
-                break;
-            }
-            continue;
-        }
-
-        let ct = headers
-            .get("content-type")
-            .map(|v| v.to_ascii_lowercase())
-            .unwrap_or_default();
-        if !ct.starts_with("application/json") {
-            if !write_http_response(
-                &mut stream,
-                415,
-                b"Send application/json",
-                keep_alive,
-                false,
-                "",
-            ) || !keep_alive
-            {
-                break;
-            }
-            continue;
-        }
-
-        let config = match query.map(parse_query_config).transpose() {
-            Ok(cfg) => cfg.flatten(),
-            Err(reason) => {
-                if !write_http_response(&mut stream, 400, reason.as_bytes(), keep_alive, false, "")
-                    || !keep_alive
-                {
-                    break;
-                }
-                continue;
-            }
+        let request = HttpRequest {
+            method,
+            path,
+            query,
+            headers,
+            body,
         };
-
-        let header_sid = headers.get("mcp-session-id").map(String::as_str);
-        if let Some(sid) = header_sid
-            && !valid_session_id(sid)
-        {
-            if !write_http_response(
-                &mut stream,
-                400,
-                b"Invalid Mcp-Session-Id",
-                keep_alive,
-                false,
-                "",
-            ) || !keep_alive
-            {
-                break;
-            }
-            continue;
-        }
-
-        let rpc_method = jsonrpc_method(&body);
-        let session_resolution = {
-            let mut g = inner.lock().expect("mcp server mutex");
-            let now = Instant::now();
-            let mut closed = prune_http_sessions(&mut g, now);
-            let host_opt = g.host.clone();
-            if !g.channel.is_empty() {
-                Ok((
-                    format!("channel:{}", g.channel),
-                    None,
-                    false,
-                    host_opt,
-                    closed,
-                ))
-            } else if let Some(sid) = header_sid {
-                if let Some(last_seen) = g.http_sessions.get_mut(sid) {
-                    *last_seen = now;
-                    Ok((
-                        http_session_conn(sid),
-                        Some(sid.to_owned()),
-                        false,
-                        host_opt,
-                        closed,
-                    ))
-                } else {
-                    Err((host_opt, closed))
-                }
-            } else if matches!(
-                rpc_method.as_deref(),
-                Some("initialize" | "server/discover")
-            ) {
-                if g.http_sessions.len() >= MAX_HTTP_SESSIONS
-                    && let Some(oldest) = g
-                        .http_sessions
-                        .iter()
-                        .min_by_key(|(_, ts)| **ts)
-                        .map(|(k, _)| k.clone())
-                {
-                    g.http_sessions.remove(&oldest);
-                    closed.push(http_session_conn(&oldest));
-                }
-                let sid = new_mcp_token()[..32].to_owned();
-                g.http_sessions.insert(sid.clone(), now);
-                Ok((http_session_conn(&sid), Some(sid), false, host_opt, closed))
-            } else {
-                let seq = g.next_id;
-                g.next_id += 1;
-                Ok((
-                    format!("http-ephemeral-{seq}"),
-                    None,
-                    true,
-                    host_opt,
-                    closed,
-                ))
-            }
-        };
-
-        let (conn_name, response_sid, ephemeral) = match session_resolution {
-            Ok((conn_name, response_sid, ephemeral, host_opt, closed_conns)) => {
-                if let Some(host) = host_opt {
-                    for conn in closed_conns {
-                        host.notify(MCP_CLOSED, json!({ "connection": conn }));
-                    }
-                }
-                (conn_name, response_sid, ephemeral)
-            }
-            Err((host_opt, closed_conns)) => {
-                if let Some(host) = host_opt {
-                    for conn in closed_conns {
-                        host.notify(MCP_CLOSED, json!({ "connection": conn }));
-                    }
-                }
-                if !write_http_response(
-                    &mut stream,
-                    404,
-                    b"Unknown or expired Mcp-Session-Id",
-                    keep_alive,
-                    false,
-                    "",
-                ) || !keep_alive
-                {
-                    break;
-                }
-                continue;
-            }
-        };
-
-        let mut mcp_headers = Map::new();
-        for (hdr, key) in [
-            ("mcp-protocol-version", "protocolVersion"),
-            ("mcp-method", "method"),
-            ("mcp-name", "name"),
-        ] {
-            if let Some(v) = headers.get(hdr)
-                && !v.is_empty()
-            {
-                mcp_headers.insert(key.to_owned(), json!(v));
-            }
-        }
-        let headers = Some(Value::Object(mcp_headers));
-        let (reply, status) = relay(&inner, &sidecar_for, &conn_name, &body, headers, config)();
-        if ephemeral && let Some(host) = inner.lock().expect("mcp server mutex").host.clone() {
-            host.notify(MCP_CLOSED, json!({ "connection": conn_name }));
-        }
-        let extra = match response_sid {
-            Some(sid) if status == 200 || status == 202 => format!("Mcp-Session-Id: {sid}\r\n"),
-            _ => String::new(),
-        };
-        let written = match reply {
-            Some(r) => {
-                write_http_response(&mut stream, status, r.as_bytes(), keep_alive, true, &extra)
-            }
-            None => write_http_response(&mut stream, 202, b"", keep_alive, false, &extra),
-        };
-        if !written || !keep_alive {
+        let response = answer_http(&request, inner, sidecar_for);
+        if !write_http_response(stream, &response, keep_alive) || !keep_alive {
             break;
         }
     }
+}
 
-    inner
-        .lock()
-        .expect("mcp server mutex")
-        .http_clients
-        .remove(&client_id);
+fn answer_http(
+    request: &HttpRequest,
+    inner: &Arc<Mutex<ServerInner>>,
+    sidecar_for: &SidecarFor,
+) -> HttpResponse {
+    let headers = &request.headers;
+    if request.path != "/mcp" {
+        return HttpResponse::text(404, "Not found");
+    }
+    if request.method != "POST" && request.method != "DELETE" {
+        return HttpResponse::text(405, "Only POST or DELETE")
+            .with_header("Allow: POST, DELETE\r\n");
+    }
+    let expected_token = inner.lock().expect("mcp server mutex").token.clone();
+    let auth = headers
+        .get("authorization")
+        .map(String::as_str)
+        .unwrap_or("");
+    let token_ok = auth
+        .strip_prefix("Bearer ")
+        .map(|t| same_secret(t.trim().as_bytes(), expected_token.as_bytes()))
+        .unwrap_or(false);
+    if !token_ok {
+        return HttpResponse::text(401, "Unauthorized").with_header("WWW-Authenticate: Bearer\r\n");
+    }
+
+    if request.method == "DELETE" {
+        let Some(sid) = headers
+            .get("mcp-session-id")
+            .filter(|s| valid_session_id(s))
+        else {
+            return HttpResponse::text(400, "Missing or invalid Mcp-Session-Id");
+        };
+        let (removed, host_opt, closed_conns) = {
+            let mut g = inner.lock().expect("mcp server mutex");
+            let mut closed = prune_http_sessions(&mut g, Instant::now());
+            let removed = g.channel.is_empty() && g.http_sessions.remove(sid).is_some();
+            if removed {
+                closed.push(http_session_conn(sid));
+            }
+            (removed, g.host.clone(), closed)
+        };
+        if let Some(host) = host_opt {
+            for conn in closed_conns {
+                host.notify(MCP_CLOSED, json!({ "connection": conn }));
+            }
+        }
+        return if removed {
+            HttpResponse::text(200, "")
+        } else {
+            HttpResponse::text(404, "Unknown or expired Mcp-Session-Id")
+        };
+    }
+
+    let ct = headers
+        .get("content-type")
+        .map(|v| v.to_ascii_lowercase())
+        .unwrap_or_default();
+    if !ct.starts_with("application/json") {
+        return HttpResponse::text(415, "Send application/json");
+    }
+
+    let config = match request.query.map(parse_query_config).transpose() {
+        Ok(cfg) => cfg.flatten(),
+        Err(reason) => return HttpResponse::text(400, reason),
+    };
+
+    let header_sid = headers.get("mcp-session-id").map(String::as_str);
+    if let Some(sid) = header_sid
+        && !valid_session_id(sid)
+    {
+        return HttpResponse::text(400, "Invalid Mcp-Session-Id");
+    }
+
+    let rpc_method = jsonrpc_method(&request.body);
+    let (session, host_opt, closed_conns) = {
+        let mut g = inner.lock().expect("mcp server mutex");
+        let now = Instant::now();
+        let mut closed = prune_http_sessions(&mut g, now);
+        let session = if !g.channel.is_empty() {
+            Some((format!("channel:{}", g.channel), None, false))
+        } else if let Some(sid) = header_sid {
+            g.http_sessions.get_mut(sid).map(|last_seen| {
+                *last_seen = now;
+                (http_session_conn(sid), Some(sid.to_owned()), false)
+            })
+        } else if matches!(
+            rpc_method.as_deref(),
+            Some("initialize" | "server/discover")
+        ) {
+            if g.http_sessions.len() >= MAX_HTTP_SESSIONS
+                && let Some(oldest) = g
+                    .http_sessions
+                    .iter()
+                    .min_by_key(|(_, ts)| **ts)
+                    .map(|(k, _)| k.clone())
+            {
+                g.http_sessions.remove(&oldest);
+                closed.push(http_session_conn(&oldest));
+            }
+            let sid = new_mcp_token()[..32].to_owned();
+            g.http_sessions.insert(sid.clone(), now);
+            Some((http_session_conn(&sid), Some(sid), false))
+        } else {
+            let seq = g.next_id;
+            g.next_id += 1;
+            Some((format!("http-ephemeral-{seq}"), None, true))
+        };
+        (session, g.host.clone(), closed)
+    };
+    if let Some(host) = host_opt {
+        for conn in closed_conns {
+            host.notify(MCP_CLOSED, json!({ "connection": conn }));
+        }
+    }
+    let Some((conn_name, response_sid, ephemeral)) = session else {
+        return HttpResponse::text(404, "Unknown or expired Mcp-Session-Id");
+    };
+
+    let mut mcp_headers = Map::new();
+    for (hdr, key) in [
+        ("mcp-protocol-version", "protocolVersion"),
+        ("mcp-method", "method"),
+        ("mcp-name", "name"),
+    ] {
+        if let Some(v) = headers.get(hdr)
+            && !v.is_empty()
+        {
+            mcp_headers.insert(key.to_owned(), json!(v));
+        }
+    }
+    let mcp_headers = Some(Value::Object(mcp_headers));
+    let (reply, status) = relay(
+        inner,
+        sidecar_for,
+        &conn_name,
+        &request.body,
+        mcp_headers,
+        config,
+    )();
+    if ephemeral && let Some(host) = inner.lock().expect("mcp server mutex").host.clone() {
+        host.notify(MCP_CLOSED, json!({ "connection": conn_name }));
+    }
+    let extra = match response_sid {
+        Some(sid) if status == 200 || status == 202 => format!("Mcp-Session-Id: {sid}\r\n"),
+        _ => String::new(),
+    };
+    match reply {
+        Some(reply) => HttpResponse {
+            status,
+            body: reply.into_bytes(),
+            is_json: true,
+            extra,
+        },
+        None => HttpResponse::text(202, "").with_header(&extra),
+    }
 }
 
 fn http_session_conn(session_id: &str) -> String {

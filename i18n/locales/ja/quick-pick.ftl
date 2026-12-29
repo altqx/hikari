@@ -1,9 +1,5 @@
 quick-pick-quick-open-28fdaa47 = クイックオープン…
 
-quick-pick-command-palette-48332595 = コマンドパレット…
-
-quick-pick-clear-command-history = コマンド履歴を消去
-
 quick-pick-no-matches = 一致する項目がありません
 
 quick-pick-back = 戻る

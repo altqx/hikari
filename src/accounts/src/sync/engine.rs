@@ -9,7 +9,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::client::{AccountClient, ConditionalGet, Precondition};
 use crate::error::AccountError;
-use crate::state::SyncBadgeStatus;
 use crate::store::unix_now;
 use crate::sync::history::{
     HistoryList, HistorySnapshot, ResetSyncResponse, fetch_history_version, list_history,
@@ -28,25 +27,8 @@ const SYNC_STATE_FILE: &str = "sync-state.json";
 pub struct ManifestResource {
     pub etag: String,
     pub version_id: String,
-    pub updated_at: u64,
     #[serde(default)]
     pub bytes: u64,
-}
-
-/// Cloud styles summary entry returned by `GET /v1/sync/manifest`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ManifestCloudStyles {
-    pub etag: String,
-    #[serde(default)]
-    pub count: u32,
-    #[serde(default = "default_cloud_limit")]
-    pub limit: u32,
-    #[serde(default)]
-    pub updated_at: u64,
-}
-
-const fn default_cloud_limit() -> u32 {
-    100
 }
 
 /// Server manifest returned by `GET /v1/sync/manifest`.
@@ -55,8 +37,6 @@ pub struct SyncManifest {
     pub sync_epoch: String,
     #[serde(default)]
     pub resources: BTreeMap<String, ManifestResource>,
-    #[serde(default)]
-    pub cloud_styles: Option<ManifestCloudStyles>,
 }
 
 /// Per-machine sync opt-in and enabled kind toggles (never synced across machines).
@@ -84,8 +64,6 @@ pub struct KindSyncState {
     pub etag: Option<String>,
     #[serde(default)]
     pub version_id: Option<String>,
-    #[serde(default)]
-    pub updated_at: Option<u64>,
     #[serde(default)]
     pub applied_epoch: Option<String>,
     #[serde(default)]
@@ -170,8 +148,6 @@ struct PutSyncResponse {
     etag: Option<String>,
     #[serde(default)]
     version_id: Option<String>,
-    #[serde(default)]
-    updated_at: Option<u64>,
 }
 
 fn read_local_payload(
@@ -299,13 +275,8 @@ impl SyncEngine {
         }
     }
 
-    /// Registers a [`SyncKind`] adapter (used by Stream (c) kinds and Stream (e) Plugin Sync).
     pub fn register_kind(&mut self, adapter: Arc<dyn SyncKind>) {
         self.kinds.insert(adapter.kind_id(), adapter);
-    }
-
-    pub fn registered_kinds(&self) -> Vec<SyncKindId> {
-        self.kinds.keys().copied().collect()
     }
 
     pub fn client(&self) -> &Arc<AccountClient> {
@@ -316,16 +287,8 @@ impl SyncEngine {
         &self.state
     }
 
-    pub fn state_path(&self) -> &Path {
-        &self.state_path
-    }
-
     pub fn preferences(&self) -> &SyncPreferences {
         &self.state.preferences
-    }
-
-    pub fn needs_opt_in_prompt(&self) -> bool {
-        !self.state.preferences.opt_in_completed
     }
 
     /// Records the user's one-time first sign-in opt-in decision (Q1005).
@@ -369,33 +332,12 @@ impl SyncEngine {
         self.persist()
     }
 
-    /// Returns all currently unresolved conflicts across synced kinds.
     pub fn conflicts(&self) -> Vec<SyncConflict> {
         self.state
             .kinds
             .values()
             .filter_map(|k| k.conflict.clone())
             .collect()
-    }
-
-    pub fn conflict_for(&self, kind: SyncKindId) -> Option<&SyncConflict> {
-        self.state
-            .kinds
-            .get(&kind)
-            .and_then(|k| k.conflict.as_ref())
-    }
-
-    /// Computes the high-level [`SyncBadgeStatus`] for the title bar and account menu.
-    pub fn badge_status(&self) -> SyncBadgeStatus {
-        if self.state.kinds.values().any(|k| k.conflict.is_some()) {
-            SyncBadgeStatus::Conflict
-        } else if !self.state.preferences.enabled {
-            SyncBadgeStatus::Off
-        } else {
-            SyncBadgeStatus::Idle {
-                last_synced_at: self.state.last_synced_at,
-            }
-        }
     }
 
     /// Runs a full manifest check + per-kind 3-way merge & ETag push cycle.
@@ -612,7 +554,6 @@ impl SyncEngine {
                     let entry = self.state.kinds.entry(kind).or_default();
                     entry.etag = pushed.etag.clone();
                     entry.version_id = pushed.version_id.clone();
-                    entry.updated_at = pushed.updated_at.or(Some(now));
                     entry.base = candidate;
                     entry.conflict = None;
                     entry.applied_epoch = self.state.sync_epoch.clone();
@@ -703,12 +644,10 @@ impl SyncEngine {
         Ok(KindSyncOutcome::Deferred412)
     }
 
-    /// Lists up to 20 server-side historical versions for `kind`.
     pub fn list_history(&self, kind: SyncKindId) -> Result<HistoryList, AccountError> {
         list_history(&self.client, kind)
     }
 
-    /// Fetches one historical snapshot for preview or comparison.
     pub fn fetch_history_version(
         &self,
         kind: SyncKindId,
@@ -772,7 +711,6 @@ impl SyncEngine {
                     let entry = self.state.kinds.entry(kind).or_default();
                     entry.etag = pushed.etag.clone();
                     entry.version_id = pushed.version_id.clone();
-                    entry.updated_at = pushed.updated_at.or(Some(now));
                     entry.base = restored;
                     entry.conflict = None;
                     entry.applied_epoch = self.state.sync_epoch.clone();
@@ -857,7 +795,6 @@ impl SyncEngine {
             let entry = self.state.kinds.entry(kind_id).or_default();
             entry.etag = pushed.etag;
             entry.version_id = pushed.version_id;
-            entry.updated_at = pushed.updated_at.or(Some(now));
             entry.applied_epoch = Some(resp.sync_epoch.clone());
             entry.base = baseline;
             entry.conflict = None;
@@ -967,7 +904,6 @@ impl SyncEngine {
                     }
                     entry.etag = remote_etag;
                     entry.version_id = remote_ver.clone();
-                    entry.updated_at = remote_meta.map(|m| m.updated_at).or(Some(now));
                     entry.applied_epoch = target_epoch.map(str::to_owned);
                     entry.base = remote_sanitized;
                     entry.conflict = None;
@@ -1078,7 +1014,6 @@ impl SyncEngine {
                 }
                 entry.etag = current_remote_etag;
                 entry.version_id = current_remote_version.clone();
-                entry.updated_at = remote_meta.map(|m| m.updated_at).or(Some(now));
                 entry.applied_epoch = target_epoch.map(str::to_owned);
                 entry.base = merged;
                 entry.conflict = None;
@@ -1113,7 +1048,6 @@ impl SyncEngine {
                     }
                     entry.etag = pushed.etag.clone();
                     entry.version_id = pushed.version_id.clone();
-                    entry.updated_at = pushed.updated_at.or(Some(now));
                     entry.applied_epoch = target_epoch.map(str::to_owned);
                     entry.base = merged;
                     entry.conflict = None;
@@ -1175,7 +1109,6 @@ impl SyncEngine {
             serde_json::from_slice::<PutSyncResponse>(&res.body).unwrap_or(PutSyncResponse {
                 etag: None,
                 version_id: None,
-                updated_at: None,
             });
         if parsed.etag.is_none() {
             parsed.etag = res.etag;

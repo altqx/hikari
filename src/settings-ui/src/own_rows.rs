@@ -50,7 +50,6 @@ const OPEN_USER_FOLDER: &str = "app.open_user_folder";
 
 static PACKAGE: LazyLock<PackageInfo> = LazyLock::new(detect_current_package_kind);
 
-/// The names offered by the style catalogue rows, and the styles of the chosen catalogue.
 pub(crate) struct StyleChoices {
     pub(crate) catalogues: Vec<String>,
     pub(crate) styles: Vec<String>,
@@ -84,7 +83,6 @@ impl SettingsPanelView {
         self.settings.read(cx).list(id, WindowId::YOURS)
     }
 
-    /// The section's rows, with `extra` drawn before the row of setting `before`, or last.
     pub(crate) fn rows_with(
         &mut self,
         rows: &[VisibleSettingRow],
@@ -184,7 +182,6 @@ impl SettingsPanelView {
         )
     }
 
-    /// Controls drawn after the row's own one.
     pub(crate) fn row_extras(&self, id: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
         let button = match id {
             ids::FONTS_EXTERNAL_DIRECTORY => Button::new(
@@ -224,7 +221,6 @@ impl SettingsPanelView {
                 role: FileDialogRole::Custom("fonts"),
                 prompt_ftl: "options-choose-external-font-folder".into(),
                 multiple: false,
-                initial_dir: Some(start.clone()),
             },
             start,
             title,
@@ -338,7 +334,6 @@ impl SettingsPanelView {
         self.render_frame(frame, vec![clear.into_any_element()], window, cx)
     }
 
-    /// Whether this copy of HikariSub shows the row at all.
     pub(crate) fn row_offered(&self, id: &str, cx: &App) -> bool {
         match id {
             ids::UPDATER_CHECK_FOR_STABLE => {
@@ -543,7 +538,6 @@ impl SettingsPanelView {
         )
     }
 
-    /// Two numbers on one line, in place of a row each.
     fn number_pair(
         &mut self,
         key: &'static str,
@@ -756,7 +750,6 @@ impl SettingsPanelView {
         )
     }
 
-    /// The style catalogues on disk and the styles of the one the conversion uses.
     pub(crate) fn load_style_choices(&mut self, cx: &App) {
         let chosen = self
             .settings
@@ -792,7 +785,6 @@ impl SettingsPanelView {
         });
     }
 
-    /// Follows a new catalogue with its first style, as qt-final's `chooseOptionsDialogCatalog` does.
     pub(crate) fn picked(&mut self, id: &str, cx: &mut Context<Self>) {
         if id != ids::CONVERT_STYLE_CATALOG {
             return;
@@ -807,7 +799,6 @@ impl SettingsPanelView {
         }
     }
 
-    /// One setting's row or a hand-made one: label or check box, "Changed", note, then controls.
     pub(crate) fn render_frame(
         &mut self,
         frame: RowFrame,

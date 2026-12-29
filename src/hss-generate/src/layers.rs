@@ -9,7 +9,6 @@ use hikari_visual_tools::{
     UnderBorder, apply_layer_plan, decode_colour, plan_layers,
 };
 
-/// Stands for the Line's own colour.
 const OWN_COLOUR: &str = "-";
 
 fn colour_text(colour: Option<Colour>) -> String {
@@ -191,7 +190,6 @@ fn failure(problem: LayerProblem) -> GeneratorFailure {
     }
 }
 
-/// The Lines under the source, then the source as the tool leaves it, which takes its place.
 pub(crate) fn lines(
     effect: &EffectBlock,
     source: &HssBlock,

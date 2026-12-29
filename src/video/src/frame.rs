@@ -170,43 +170,6 @@ impl ColorRange {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct YcbcrPlanes {
-    pub width: u32,
-    pub height: u32,
-    pub chroma_width: u32,
-    pub chroma_height: u32,
-    pub y_stride: usize,
-    pub u_stride: usize,
-    pub v_stride: usize,
-    pub y: Vec<u8>,
-    pub u: Vec<u8>,
-    pub v: Vec<u8>,
-    pub color_space: ColorSpace,
-    pub color_range: ColorRange,
-}
-
-impl YcbcrPlanes {
-    pub fn ensure_layout(
-        &mut self,
-        width: u32,
-        height: u32,
-        chroma_width: u32,
-        chroma_height: u32,
-    ) {
-        self.width = width;
-        self.height = height;
-        self.chroma_width = chroma_width;
-        self.chroma_height = chroma_height;
-        self.y_stride = width as usize;
-        self.u_stride = chroma_width as usize;
-        self.v_stride = chroma_width as usize;
-        self.y.resize(self.y_stride * height as usize, 0);
-        self.u.resize(self.u_stride * chroma_height as usize, 0);
-        self.v.resize(self.v_stride * chroma_height as usize, 0);
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlaneBuffer {
     pub bytes: Arc<Vec<u8>>,
@@ -285,43 +248,6 @@ impl ColorTransfer {
     }
 }
 
-#[non_exhaustive]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GpuTextureKind {
-    DmaBuf,
-    D3d11Texture2D,
-    DxgiSharedHandle,
-    IoSurface,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct GpuSurfaceInfo {
-    pub kind: GpuTextureKind,
-    pub coded_width: u32,
-    pub coded_height: u32,
-    pub crop_origin: (u32, u32),
-    pub plane_count: u8,
-    pub adapter_id: Option<u64>,
-    pub byte_estimate: usize,
-}
-
-/// Thread-safe RAII lease keeping a hardware-decoded GPU frame surface alive until
-/// all pipeline and GPU scene references drop.
-///
-/// # Contracts
-/// - **GPU in-flight lifetime:** Presenters must retain an `Arc<dyn GpuFrameLease>`
-///   clone until GPU command-buffer completion (not just until paint returns), or
-///   hardware decoder pools may overwrite in-flight surfaces.
-/// - **Blocking readback:** `download_cpu_planes` performs GPU-to-CPU readback and
-///   may block on GPU synchronisation; call it off the UI thread.
-pub trait GpuFrameLease: Send + Sync + fmt::Debug + 'static {
-    fn info(&self) -> GpuSurfaceInfo;
-
-    fn as_any(&self) -> &(dyn Any + Send + Sync);
-
-    fn download_cpu_planes(&self, pool: &mut FramePool) -> Result<CpuPlanes, VideoDecodeError>;
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CpuPlanes {
     pub planes: [Option<PlaneBuffer>; 3],
@@ -379,40 +305,25 @@ pub fn borrow_memory(
 #[derive(Clone, Debug)]
 pub enum FrameStorage {
     Cpu(CpuPlanes),
-    Gpu(Arc<dyn GpuFrameLease>),
     Lent(Arc<dyn LentMemory>),
 }
 
 impl FrameStorage {
-    pub fn is_gpu(&self) -> bool {
-        matches!(self, Self::Gpu(_))
-    }
-
     pub fn as_cpu(&self) -> Option<&CpuPlanes> {
         match self {
             Self::Cpu(cpu) => Some(cpu),
-            Self::Gpu(_) | Self::Lent(_) => None,
-        }
-    }
-
-    pub fn as_gpu(&self) -> Option<&Arc<dyn GpuFrameLease>> {
-        match self {
-            Self::Cpu(_) | Self::Lent(_) => None,
-            Self::Gpu(lease) => Some(lease),
+            Self::Lent(_) => None,
         }
     }
 
     pub fn estimated_bytes(&self) -> usize {
         match self {
             Self::Cpu(cpu) => cpu.pixel_bytes(),
-            Self::Gpu(lease) => lease.info().byte_estimate,
             Self::Lent(_) => 0,
         }
     }
 }
 
-/// Decoded video frame carrying backend-neutral colour metadata and either pooled
-/// CPU plane buffers or an RAII GPU surface lease (#1763).
 #[derive(Clone, Debug)]
 pub struct VideoFrame {
     pub index: i64,
@@ -432,37 +343,12 @@ pub struct VideoFrame {
 }
 
 impl VideoFrame {
-    pub fn is_gpu(&self) -> bool {
-        self.storage.is_gpu()
-    }
-
     pub fn as_cpu_planes(&self) -> Option<&CpuPlanes> {
         self.storage.as_cpu()
     }
 
-    pub fn as_gpu_lease(&self) -> Option<&Arc<dyn GpuFrameLease>> {
-        self.storage.as_gpu()
-    }
-
-    pub fn to_cpu_planes(&self, pool: &mut FramePool) -> Result<CpuPlanes, VideoDecodeError> {
-        match &self.storage {
-            FrameStorage::Cpu(cpu) => Ok(cpu.clone()),
-            FrameStorage::Gpu(lease) => lease.download_cpu_planes(pool),
-            FrameStorage::Lent(_) => Err(VideoDecodeError::UnsupportedFormat(
-                "lent memory can't be read".to_owned(),
-            )),
-        }
-    }
-
     pub fn pixel_bytes(&self) -> usize {
         self.storage.estimated_bytes()
-    }
-
-    pub fn with_color_override(&self, color_space: ColorSpace, color_range: ColorRange) -> Self {
-        let mut copy = self.clone();
-        copy.color_space = color_space;
-        copy.color_range = color_range;
-        copy
     }
 }
 
@@ -474,7 +360,6 @@ pub struct IndexedFrame {
     pub height: u32,
     pub stride: usize,
     pub bgra: Arc<Vec<u8>>,
-    pub ycbcr: Option<Arc<YcbcrPlanes>>,
 }
 
 /// Bounded pool that recycles `Arc<Vec<u8>>` frame buffers when no external holder remains.
@@ -501,12 +386,6 @@ impl FramePool {
             return buf;
         }
         vec![0u8; bytes]
-    }
-
-    pub fn take_uninit_zeroed(&mut self, bytes: usize) -> Vec<u8> {
-        let mut buf = self.take(bytes);
-        buf.fill(0);
-        buf
     }
 
     /// Reclaims `buf` into the pool if this is the sole `Arc` reference.
@@ -539,7 +418,7 @@ impl FramePool {
                 }
                 reclaimed
             }
-            FrameStorage::Gpu(_) | FrameStorage::Lent(_) => 0,
+            FrameStorage::Lent(_) => 0,
         }
     }
 

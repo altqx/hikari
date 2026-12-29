@@ -282,10 +282,6 @@ impl ComposerView {
             .unwrap_or(&[])
     }
 
-    pub fn selected_mention_index(&self) -> usize {
-        self.mention_popover.as_ref().map_or(0, |p| p.selected)
-    }
-
     pub fn sync_mention_trigger(
         &mut self,
         text: &str,

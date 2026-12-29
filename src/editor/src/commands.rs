@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{App, BorrowAppContext as _, Entity, Global, WeakEntity, Window};
-use hikari_editor_core::SplitTimeMode;
+use hikari_editor_core::{MAX_TAG_BUTTONS, SplitTimeMode};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, EDITOR_AI_MENU,
@@ -45,7 +45,7 @@ fn command_panel(
 
 fn register_panel_action(
     reg: &mut CommandRegistry,
-    id: &'static str,
+    id: &str,
     f: impl Fn(&mut EditorPanel, Option<&mut Window>, &mut gpui::Context<EditorPanel>) -> Value
     + Send
     + Sync
@@ -233,30 +233,9 @@ pub fn register_editor_commands(panel: Entity<EditorPanel>, cx: &mut App) {
             json!(p.reset_text_size(cx))
         });
 
-        let tag_button_ids: [&'static str; 20] = [
-            "EDITBOX_TAG_BUTTON1",
-            "EDITBOX_TAG_BUTTON2",
-            "EDITBOX_TAG_BUTTON3",
-            "EDITBOX_TAG_BUTTON4",
-            "EDITBOX_TAG_BUTTON5",
-            "EDITBOX_TAG_BUTTON6",
-            "EDITBOX_TAG_BUTTON7",
-            "EDITBOX_TAG_BUTTON8",
-            "EDITBOX_TAG_BUTTON9",
-            "EDITBOX_TAG_BUTTON10",
-            "EDITBOX_TAG_BUTTON11",
-            "EDITBOX_TAG_BUTTON12",
-            "EDITBOX_TAG_BUTTON13",
-            "EDITBOX_TAG_BUTTON14",
-            "EDITBOX_TAG_BUTTON15",
-            "EDITBOX_TAG_BUTTON16",
-            "EDITBOX_TAG_BUTTON17",
-            "EDITBOX_TAG_BUTTON18",
-            "EDITBOX_TAG_BUTTON19",
-            "EDITBOX_TAG_BUTTON20",
-        ];
-        for (idx, cmd_id) in tag_button_ids.into_iter().enumerate() {
-            register_panel_action(reg, cmd_id, move |p, w, cx| {
+        for idx in 0..MAX_TAG_BUTTONS {
+            let id = format!("EDITBOX_TAG_BUTTON{}", idx + 1);
+            register_panel_action(reg, &id, move |p, w, cx| {
                 json!(p.trigger_tag_button(idx, w.as_deref(), cx))
             });
         }
@@ -264,20 +243,10 @@ pub fn register_editor_commands(panel: Entity<EditorPanel>, cx: &mut App) {
         register_panel_action(reg, "EDITBOX_PLACE_NEXT_RUN", |p, w, cx| {
             json!(p.place_run_in_translation(0, w.as_deref(), cx))
         });
-        let place_run_ids: [&'static str; 9] = [
-            "EDITBOX_PLACE_RUN_1",
-            "EDITBOX_PLACE_RUN_2",
-            "EDITBOX_PLACE_RUN_3",
-            "EDITBOX_PLACE_RUN_4",
-            "EDITBOX_PLACE_RUN_5",
-            "EDITBOX_PLACE_RUN_6",
-            "EDITBOX_PLACE_RUN_7",
-            "EDITBOX_PLACE_RUN_8",
-            "EDITBOX_PLACE_RUN_9",
-        ];
-        for (idx, cmd_id) in place_run_ids.into_iter().enumerate() {
-            register_panel_action(reg, cmd_id, move |p, w, cx| {
-                json!(p.place_run_in_translation(idx + 1, w.as_deref(), cx))
+        for run in 1..=9 {
+            let id = format!("EDITBOX_PLACE_RUN_{run}");
+            register_panel_action(reg, &id, move |p, w, cx| {
+                json!(p.place_run_in_translation(run, w.as_deref(), cx))
             });
         }
 

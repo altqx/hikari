@@ -1,5 +1,4 @@
 use hikari_i18n::{FluentArgs, I18n};
-use hikari_theme::Colour;
 use hikari_video::overlay::RenderCost;
 
 /// The lines drawn over the video while "Render cost" is on.
@@ -48,55 +47,4 @@ pub fn format_video_timecode(ms: i64) -> String {
     let mins = (clamped / 60_000) % 60;
     let hours = clamped / 3_600_000;
     format!("{hours}:{mins:02}:{secs:02}.{cs:02}")
-}
-
-/// Live theme-tinted descriptor for a single transport button icon.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TransportIconDescriptor {
-    pub id: &'static str,
-    pub role: &'static str,
-    pub accessible_name: String,
-    pub tint: Colour,
-}
-
-/// Resolves the 5 transport button icons tinted with the current theme foreground `tint`.
-pub fn build_transport_icons(
-    playing: bool,
-    tint: Colour,
-    i18n: &I18n,
-) -> [TransportIconDescriptor; 5] {
-    [
-        TransportIconDescriptor {
-            id: "playPause",
-            role: if playing { "media-pause" } else { "media-play" },
-            accessible_name: i18n
-                .get(if playing { "video-pause" } else { "video-play" })
-                .into_owned(),
-            tint,
-        },
-        TransportIconDescriptor {
-            id: "playActualLine",
-            role: "play-line",
-            accessible_name: i18n.get("video-play-the-current-line").into_owned(),
-            tint,
-        },
-        TransportIconDescriptor {
-            id: "stopVideo",
-            role: "media-stop",
-            accessible_name: i18n.get("video-stop").into_owned(),
-            tint,
-        },
-        TransportIconDescriptor {
-            id: "previousFrame",
-            role: "frame-previous",
-            accessible_name: i18n.get("video-previous-frame").into_owned(),
-            tint,
-        },
-        TransportIconDescriptor {
-            id: "nextFrame",
-            role: "frame-next",
-            accessible_name: i18n.get("video-next-frame").into_owned(),
-            tint,
-        },
-    ]
 }

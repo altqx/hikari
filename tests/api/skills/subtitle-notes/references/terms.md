@@ -1,1 +1,0 @@
-Karaoke: timed syllables.

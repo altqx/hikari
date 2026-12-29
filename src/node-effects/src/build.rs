@@ -107,7 +107,6 @@ pub struct LinePlacement {
     pub raw_without_position: String,
 }
 
-/// Truncates milliseconds to ASS centiseconds (`(ms as i64 / 10) * 10`), matching `qt-final`.
 pub fn to_centiseconds_ms(ms: f64) -> i64 {
     if !ms.is_finite() {
         return 0;
@@ -541,8 +540,7 @@ pub fn format_built_line_with_moves(
     emit_tags: &str,
     emit_unit_text: &str,
     line: &LaidLine,
-    mut extents: Option<&mut ExtentsCache<'_>>,
-    extents_mutex: Option<&Mutex<ExtentsCache<'_>>>,
+    extents: &Mutex<ExtentsCache<'_>>,
     play_res_x: f64,
     play_res_y: f64,
     x_factor: f64,
@@ -568,15 +566,10 @@ pub fn format_built_line_with_moves(
             ""
         };
         if !text.is_empty() {
-            let measured = if let Some(m) = extents_mutex {
-                m.lock()
-                    .ok()
-                    .and_then(|mut guard| guard.measure(&line.style, text).extents)
-            } else if let Some(ext) = extents.as_deref_mut() {
-                ext.measure(&line.style, text).extents
-            } else {
-                None
-            };
+            let measured = extents
+                .lock()
+                .ok()
+                .and_then(|mut guard| guard.measure(&line.style, text).extents);
             if let Some(e) = measured {
                 metrics.push(PieceMetrics {
                     width: e.width * x_factor,
@@ -711,36 +704,18 @@ pub fn eval_move_path_expression(
         return Err(syntax);
     }
 
-    let mut inputs = vec![
-        NodePortSpec {
-            name: "t".to_owned(),
-            port_type: NodePortType::Number,
-        },
-        NodePortSpec {
-            name: "index".to_owned(),
-            port_type: NodePortType::Number,
-        },
-        NodePortSpec {
-            name: "count".to_owned(),
-            port_type: NodePortType::Number,
-        },
-    ];
+    let number = |name: &str| NodePortSpec {
+        name: name.to_owned(),
+        port_type: NodePortType::Number,
+    };
+    let mut inputs = Vec::from(["t", "index", "count"].map(number));
     for &(name, pt) in MOVE_UNIT_FIELDS {
         inputs.push(NodePortSpec {
             name: format!("_u_{name}"),
             port_type: port_type_to_protocol(pt),
         });
     }
-    let outputs = vec![
-        NodePortSpec {
-            name: "x".to_owned(),
-            port_type: NodePortType::Number,
-        },
-        NodePortSpec {
-            name: "y".to_owned(),
-            port_type: NodePortType::Number,
-        },
-    ];
+    let outputs = Vec::from(["x", "y"].map(number));
 
     let mut counts = Vec::with_capacity(pieces.len());
     let mut rows = Vec::new();

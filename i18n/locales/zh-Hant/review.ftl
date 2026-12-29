@@ -18,8 +18,6 @@ review-new = 新增
 
 review-removed = 已移除
 
-review-text = { $arg1 }：{ $count }
-
 review-changed = 已變更，{ $arg1 }
 
 review-new-file = 新檔案，{ $arg1 }
@@ -141,8 +139,6 @@ review-also-to-review = 其他待檢閱項目
 review-change-s = { $count } 項變更
 
 review-go-to-tab = 前往分頁
-
-review-show-the-review-panel = 顯示「檢閱」面板
 
 review-sub-agents = 子代理：{ $arg1 }
 

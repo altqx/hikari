@@ -7,7 +7,6 @@ use hikari_shell::{LogNoticeRequest, LogSeverity, log_line, post_notice};
 use crate::collector_view::{tr, tr_args};
 use crate::tiered_catalogs::{FileNews, NotSaved};
 
-/// Tells about catalogue files that were converted or damaged, as qt-final's `listFileReport` does.
 pub(crate) fn post_file_news(news: Vec<FileNews>, cx: &mut App) {
     let title = tr(cx, "main-window-settings");
     for item in news {

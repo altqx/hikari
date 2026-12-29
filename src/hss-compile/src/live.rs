@@ -121,7 +121,7 @@ impl LiveLines {
                     next.made.insert(id.clone(), made);
                     continue;
                 }
-                if have_places(&made.calls) {
+                if are_from_before_changes(&made.calls) {
                     let again = maker.make(&source, &Replay(&made.calls));
                     next.put(id, again.map_err(refused)?, state, Arc::clone(&made.calls));
                     next.made.insert(id.clone(), made.with_changes(&source));
@@ -258,7 +258,6 @@ impl LiveLines {
         Arc::make_mut(&mut self.view.sources).insert(id.clone(), state);
     }
 
-    /// A source that had no Lines of its own shows itself, unless its effect still has some at another source.
     fn show_if_nothing_else_does(&mut self, id: &HssId, effect: Option<&EffectBlock>) {
         let mut sources = effect.into_iter().flat_map(|effect| &effect.sources);
         let has_lines = |id| {
@@ -276,8 +275,7 @@ impl LiveLines {
     }
 }
 
-/// Without places the Lines are from a compiled ASS, where the changes they had then are in them.
-fn have_places(calls: &[BlockLines]) -> bool {
+fn are_from_before_changes(calls: &[BlockLines]) -> bool {
     let mut lines = calls
         .iter()
         .filter_map(|call| call.lines.as_ref())
@@ -319,8 +317,6 @@ impl MadeSource {
     }
 }
 
-/// What the last runs made, seen from the file as it is now. Those runs share few versions of the
-/// file, so each version is compared once.
 struct Known<'a> {
     made: &'a BTreeMap<HssId, MadeSource>,
     now: &'a Arc<LiveBlocks>,
@@ -471,7 +467,6 @@ impl GeneratorProvider for EachAlone<'_> {
     }
 }
 
-/// Gives again what each block gave before.
 struct Replay<'a>(&'a [BlockLines]);
 
 impl Replay<'_> {

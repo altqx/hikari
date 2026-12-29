@@ -10,10 +10,6 @@ agent-markdown-md = Markdown (*.md)
 
 agent-the-thread-couldn-t-be = இழையை அங்கே சேமிக்க முடியவில்லை.
 
-agent-agent-panel = முகவர் பலகம்
-
-agent-new-agent-thread = புதிய முகவர் இழை
-
 agent-manual = கைமுறை
 
 agent-full-access = முழு அணுகல்
@@ -228,8 +224,6 @@ agent-install-with-full-trust-title = முழு நம்பிக்கை�
 
 agent-install-this-plugin = இந்தச் செருகுநிரலை நிறுவவா?
 
-agent-text-87606f5d = { $arg1 } { $arg2 } · { $arg3 }
-
 agent-full-trust-it-may-show = முழு நம்பிக்கை: HikariSub உள்ளே தன் சொந்த இணையப் பலகங்களைக் காட்டலாம்.
 
 agent-restricted-it-runs-in-the = கட்டுப்படுத்தப்பட்டது: தனிமைப்படுத்தப்பட்ட சூழலில் இயங்கும்.
@@ -388,8 +382,6 @@ agent-more-attached-file-s =
 
 agent-ask-or-type-to-attach = கேளுங்கள், அல்லது கோப்பை இணைக்க @, கட்டளைகளுக்கு / தட்டச்சு செய்யவும்
 
-agent-attach-a-file = கோப்பை இணை
-
 agent-delete-thread-039099ac = இழையை நீக்கு…
 
 agent-delete-46175a0d = “{ $arg1 }”-ஐ நீக்கவா?
@@ -530,10 +522,6 @@ agent-continue = தொடர்.
 agent-retry-the-turn = சுற்றை மீண்டும் முயல்
 
 agent-show-the-log = பதிவைக் காட்டு
-
-agent-claude-code = Claude Code
-
-agent-codex = Codex
 
 agent-it-took-longer-than-30 = 30 விநாடிகளுக்குப் பிறகு நேரம் முடிந்தது.
 
@@ -905,22 +893,6 @@ agent-diff-keep = தக்கவை
 
 agent-diff-undo = செயல்தவிர்
 
-agent-visual-review-title = சட்டக ஒப்பீடு
-
-agent-visual-before = முன்பு
-
-agent-visual-after = பின்பு
-
-agent-visual-split = பிரிவு
-
-agent-visual-split-percent = { $percent }%
-
-agent-visual-split-less = குறுகிய
-
-agent-visual-split-more = அகலமான
-
-agent-visual-frame-unavailable = சட்டக முன்னோட்டம் கிடைக்கவில்லை
-
 agent-clip-preview-title = உட்பொதித்த முன்னோட்டத் துண்டு
 
 agent-clip-open = முன்னோட்டத்தைத் திற
@@ -934,8 +906,6 @@ agent-batch-edit-title = தொகுப்புக் குறியீட்
 agent-batch-mode-script = ச்கிரிப்ட்
 
 agent-batch-mode-hss = HSS ஒட்டு
-
-agent-batch-mode-apply = தொகுப்புத் திருத்தம்
 
 agent-batch-dry-run = சோதனை இயக்கம்
 
@@ -1234,8 +1204,6 @@ agent-workflows-new = புதிய பணிப்பாய்வு
 agent-workflows-slash-run = பணிப்பாய்வு வார்ப்புருவை இயக்கு
 
 agent-workflows-slash-manage = பணிப்பாய்வு வார்ப்புருக்களை நிர்வகி
-
-agent-workflows-empty-custom = தனிப்பயன் பணிப்பாய்வு வார்ப்புருக்கள் எதுவும் இன்னும் சேமிக்கப்படவில்லை.
 
 agent-workflows-scope-builtin = உள்ளமைந்தது
 

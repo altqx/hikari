@@ -10,10 +10,6 @@ agent-markdown-md = Markdown (*.md)
 
 agent-the-thread-couldn-t-be = Не удалось сохранить диалог в это расположение.
 
-agent-agent-panel = Панель агента
-
-agent-new-agent-thread = Новый диалог с агентом
-
 agent-manual = Ручной
 
 agent-full-access = Полный доступ
@@ -232,8 +228,6 @@ agent-install-with-full-trust-title = Установить с полным до�
 
 agent-install-this-plugin = Установить этот плагин?
 
-agent-text-87606f5d = { $arg1 } { $arg2 } · { $arg3 }
-
 agent-full-trust-it-may-show = Полное доверие: может открывать собственные веб-панели внутри HikariSub.
 
 agent-restricted-it-runs-in-the = Ограниченный режим: работает в песочнице.
@@ -406,8 +400,6 @@ agent-more-attached-file-s =
 
 agent-ask-or-type-to-attach = Спросите или введите @ для прикрепления файла, / для команд
 
-agent-attach-a-file = Прикрепить файл
-
 agent-delete-thread-039099ac = Удалить диалог…
 
 agent-delete-46175a0d = Удалить «{ $arg1 }»?
@@ -550,10 +542,6 @@ agent-continue = Продолжить.
 agent-retry-the-turn = Повторить шаг
 
 agent-show-the-log = Показать журнал
-
-agent-claude-code = Claude Code
-
-agent-codex = Codex
 
 agent-it-took-longer-than-30 = Истекло время ожидания (30 секунд).
 
@@ -937,22 +925,6 @@ agent-diff-keep = Оставить
 
 agent-diff-undo = Отменить
 
-agent-visual-review-title = Сравнение кадров
-
-agent-visual-before = До
-
-agent-visual-after = После
-
-agent-visual-split = Разделение
-
-agent-visual-split-percent = { $percent }%
-
-agent-visual-split-less = Уже
-
-agent-visual-split-more = Шире
-
-agent-visual-frame-unavailable = Предпросмотр кадра недоступен
-
 agent-clip-preview-title = Прожжённый клип предпросмотра
 
 agent-clip-open = Открыть предпросмотр
@@ -966,8 +938,6 @@ agent-batch-edit-title = Пакетное редактирование кодо�
 agent-batch-mode-script = Скрипт
 
 agent-batch-mode-hss = Патч HSS
-
-agent-batch-mode-apply = Пакетная правка
 
 agent-batch-dry-run = Пробный прогон
 
@@ -1278,8 +1248,6 @@ agent-workflows-new = Новый сценарий
 agent-workflows-slash-run = Запустить шаблон сценария
 
 agent-workflows-slash-manage = Управление шаблонами сценариев
-
-agent-workflows-empty-custom = Пользовательских шаблонов сценариев пока нет.
 
 agent-workflows-scope-builtin = Встроенные
 

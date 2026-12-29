@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
-use gpui::{App, Context, Entity, EventEmitter, Global};
+use gpui::{App, Context, Entity, Global};
 use hikari_ass::{SaveOptions, encode_ass};
 use hikari_document::{
     AttachmentFile, Command, CommandRefusal, DocumentId, LineId, SubtitleDocument,
@@ -35,7 +35,6 @@ pub const GLOBAL_OPEN_FONT_COLLECTOR: &str = "GLOBAL_OPEN_FONT_COLLECTOR";
 
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(50);
 
-/// Stage of the Font Collector dialog workflow.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CollectorStage {
     #[default]
@@ -68,14 +67,6 @@ pub struct CollectorRowView {
     pub simulated_bold: bool,
     pub simulated_italic: bool,
     pub first_use: Option<(DocumentId, LineId)>,
-}
-
-/// Events emitted by [`FontCollectorEntity`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum FontCollectorEvent {
-    Opened,
-    Closed,
-    StageChanged(CollectorStage),
 }
 
 /// Why [`FontCollectorEntity::start`] didn't start.
@@ -124,7 +115,6 @@ enum Written {
     Matroska(Vec<MatroskaFont>, MatroskaFontsSaved),
 }
 
-/// GPUI entity driving the Font Collector workflow (Check, Copy, Link, Zip, Attach, and MKV demux).
 pub struct FontCollectorEntity {
     visible: bool,
     stage: CollectorStage,
@@ -155,8 +145,6 @@ pub struct FontCollectorEntity {
     workspace: Option<Entity<WorkspaceEntity>>,
     media: Option<Entity<MediaSessionEntity>>,
 }
-
-impl EventEmitter<FontCollectorEvent> for FontCollectorEntity {}
 
 impl FontCollectorEntity {
     pub fn new(
@@ -199,14 +187,6 @@ impl FontCollectorEntity {
         };
         this.load_options(cx);
         this
-    }
-
-    pub fn set_font_service(&mut self, service: Arc<dyn FontServicePort>) {
-        self.service = service;
-    }
-
-    pub fn is_visible(&self) -> bool {
-        self.visible
     }
 
     pub fn stage(&self) -> CollectorStage {
@@ -322,14 +302,12 @@ impl FontCollectorEntity {
         self.visible = true;
         self.clear_run();
         self.output_folder = None;
-        cx.emit(FontCollectorEvent::Opened);
         cx.notify();
     }
 
     pub fn close(&mut self, cx: &mut Context<Self>) {
         self.visible = false;
         self.staged = None;
-        cx.emit(FontCollectorEvent::Closed);
         cx.notify();
     }
 
@@ -1044,7 +1022,6 @@ impl FontCollectorEntity {
 
     fn set_stage(&mut self, stage: CollectorStage, cx: &mut Context<Self>) {
         self.stage = stage;
-        cx.emit(FontCollectorEvent::StageChanged(stage));
         cx.notify();
     }
 
@@ -1171,8 +1148,7 @@ fn write(
 ) -> Written {
     match collected {
         Collected::Subtitles(review) => {
-            let result =
-                FontCollector::new(service, None).apply(&review, output, true, Some(cancel));
+            let result = FontCollector::new(service, None).apply(&review, output, Some(cancel));
             Written::Subtitles(review, result)
         }
         Collected::Matroska(tab) => {
@@ -1327,7 +1303,6 @@ mod tests {
     use std::fs;
 
     use gpui::{AppContext as _, TestAppContext};
-    use hikari_seams::NoopFontResolver;
 
     use super::*;
     use crate::FallbackFontService;
@@ -1341,8 +1316,7 @@ mod tests {
         fs::write(&asked, "asked").unwrap();
         fs::write(&other, "other").unwrap();
 
-        let service: Arc<dyn FontServicePort> =
-            Arc::new(FallbackFontService::new(Arc::new(NoopFontResolver)));
+        let service: Arc<dyn FontServicePort> = Arc::new(FallbackFontService);
         let collector = cx.update(|cx| {
             let catalogs = cx.new(|cx| {
                 let service = Arc::clone(&service);

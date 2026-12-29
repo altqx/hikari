@@ -36,7 +36,6 @@ svgtypes = { workspace = true }
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 hikari-helper-framing = { workspace = true }
-ring = { workspace = true }
 serde = { workspace = true }
 
 [lints]

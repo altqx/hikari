@@ -37,7 +37,6 @@ use super::with_i18n;
 use crate::media_commands::{ReplaceKeyframesError, replace_keyframes};
 use crate::video_source::LiveVideoFrameSource;
 
-/// The generated Lines that the picture of a `.hss` shows.
 pub(super) struct GeneratedInPicture {
     view: GeneratedView,
     unseen: BTreeSet<HssId>,
@@ -60,7 +59,6 @@ impl GeneratedInPicture {
     }
 }
 
-/// The open video, as API operations read it.
 #[derive(Clone)]
 pub(super) struct OpenVideo {
     live: Arc<LiveVideoFrameSource>,
@@ -167,7 +165,6 @@ impl OpenVideo {
         self.drawn(script, frames)
     }
 
-    /// One frame, with `script` drawn on it if given.
     pub(super) fn picture(&self, frame: u64, script: Option<Vec<u8>>) -> VideoWork {
         VideoWork::Picture {
             video: self.file(),
@@ -221,7 +218,6 @@ pub(super) struct MediaPort<'a> {
     pub(super) video: Option<OpenVideo>,
     pub(super) audio: Option<Arc<SharedAudioPeaks>>,
     audio_path: Option<PathBuf>,
-    /// The Document whose subtitles the video shows.
     pub(super) shown: Option<Shown>,
     pub(super) slow: &'a RefCell<SlowWork>,
     keyframes: OnceCell<Vec<i64>>,
@@ -478,10 +474,6 @@ impl MediaHost for MediaPort<'_> {
                 .max(from + 1)
                 .min(count);
             let slice = &raw[from..to];
-            if slice.is_empty() {
-                out.push(-96.0);
-                continue;
-            }
             let sum_sq: f64 = slice
                 .iter()
                 .map(|&s| {
@@ -490,11 +482,7 @@ impl MediaHost for MediaPort<'_> {
                 })
                 .sum();
             let rms = (sum_sq / slice.len() as f64).sqrt();
-            if rms <= 0.0 {
-                out.push(-96.0);
-            } else {
-                out.push((20.0 * rms.log10()).clamp(-96.0, 0.0));
-            }
+            out.push((20.0 * rms.log10()).clamp(-96.0, 0.0));
         }
         Some(out)
     }

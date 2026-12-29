@@ -16,8 +16,5 @@ hikari-subtitle.workspace = true
 hikari-tool-process.workspace = true
 serde_json.workspace = true
 
-[dev-dependencies]
-hikari-ass.workspace = true
-
 [lints]
 workspace = true

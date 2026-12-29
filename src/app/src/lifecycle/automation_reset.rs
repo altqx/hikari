@@ -34,8 +34,6 @@ const TEXT_AREA_INSET: f32 = 4.0;
 const IDLE_CHECK: Duration = Duration::from_millis(250);
 const RESET_ENV: &str = "HIKARISUB_AUTOMATION_RESET";
 
-/// Resets the automation folder once if the release that built in the karaoke templater is the
-/// first to start on it. Source builds leave it alone unless `HIKARISUB_AUTOMATION_RESET` is 1.
 pub(crate) fn reset(folder: &UserFolder, version: &str) -> AutomationReset {
     let asked = std::env::var(RESET_ENV).is_ok_and(|value| value == "1");
     if !automation_reset_due(asked || !cfg!(debug_assertions), version) {
@@ -44,7 +42,6 @@ pub(crate) fn reset(folder: &UserFolder, version: &str) -> AutomationReset {
     reset_automation_folder(folder.root(), ResetDate::today())
 }
 
-/// Tells the user about `reset` once nothing else is open.
 pub(super) fn show_when_idle(reset: AutomationReset, cx: &mut App) {
     if !matches!(
         reset.outcome,

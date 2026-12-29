@@ -77,8 +77,6 @@ main-window-recently-opened-videos = 最近開いた動画
 
 main-window-recently-opened-keyframes = 最近開いたキーフレーム
 
-main-window-open-dummy-video-9e79762c = ダミー動画を開く
-
 main-window-set-audio-position-to-video = 音声位置を動画時刻に合わせる
 
 main-window-unload-video = 動画を閉じる
@@ -142,8 +140,6 @@ main-window-find-previous = 前を検索
 main-window-style-manager = スタイルマネージャー(&M)
 
 main-window-carries-each-selected-line-s = 選択した各行の時刻指定付き { $arg1 } を同じ速度で行全体へ外挿します
-
-main-window-extrapolate-to-the-line = 行全体に { $arg1 } を外挿
 
 main-window-remove-from-the-layout = レイアウトから削除
 
@@ -341,10 +337,6 @@ main-window-applies-after-effects-motion-data = Mocha や Blender からの Afte
 main-window-apply-motion-data = モーションデータを適用…
 
 main-window-applies-power-pin-tracking-data = Power-Pin トラッキングデータを選択行に適用します（1 フレームにつき 1 行）
-
-main-window-find-fade-1aa64c93 = フェードを検出
-
-main-window-track-colour-e0d91193 = 色を追跡
 
 main-window-reload-video = 動画を再読み込み
 
@@ -576,10 +568,6 @@ main-window-hikarisub-was-not-installed-because = パッケージマネージャ
 
 main-window-the-package-manager-could-not = パッケージマネージャーが HikariSub { $arg1 } をインストールできませんでした（エラー { $arg2 }）。パッケージファイル: { $arg3 }。
 
-main-window-installer = インストーラー
-
-main-window-portable = ポータブル版
-
 main-window-update-downloaded = アップデートをダウンロードしました: { $arg1 }
 
 main-window-hikarisub-is-ready-to-install = HikariSub { $arg1 } をインストールできます
@@ -619,8 +607,6 @@ main-window-don-t-ask-again = 今後確認しない
 main-window-details = 詳細
 
 main-window-copy-details = 詳細をコピー
-
-main-window-notices = 通知
 
 main-window-dismiss = 閉じる
 
@@ -781,8 +767,6 @@ main-window-hotkeys-toml = hotkeys.toml: { $arg1 }
 main-window-fix-minor-errors-was-removed = 「軽微なエラーを修正」機能は廃止されました。ルールは { $arg1 } に未使用のまま残っています。
 
 main-window-times-the-active-line-to = 指定点の色が維持される連続フレームに現在の行のタイミングを合わせます
-
-main-window-align-to-video-d03083a1 = 動画に位置合わせ
 
 main-window-project = プロジェクト
 

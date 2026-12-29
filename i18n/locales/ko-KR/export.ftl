@@ -70,10 +70,6 @@ export-is-a-folder = “{ $arg1 }”은(는) 폴더입니다.
 
 export-enter-a-language-code-such = en 또는 pt-BR 같은 언어 코드를 입력하거나 비워 두십시오.
 
-export-enter-a-frame-rate-between = 1에서 1000 사이의 프레임 속도를 입력하십시오.
-
-export-choose-an-encoding-from-the = 목록에서 인코딩을 선택하십시오.
-
 export-the-style-options-can-t = 이 파일에는 스타일 옵션을 저장할 수 없습니다.
 
 export-is-the-open-file = “{ $arg1 }”은(는) 현재 열려 있습니다. 파일 › 저장을 사용하거나 내보낼 다른 이름을 선택하십시오.
@@ -85,8 +81,6 @@ export-is-a-link-to-hss = { $arg1 }은(는) .hss 파일에 연결되어 있어 �
 export-only-an-ass-file-can = .hss 및 ASS 파일만 ASS로 내보낼 수 있습니다. 이 문서를 변환하려면 파일 › 다른 이름으로 저장…을 사용하십시오.
 
 export-youtube-timed-text-couldn-t = YouTube 시간 지정 텍스트를 내보내지 못했습니다: { $arg1 }
-
-export-the-file-couldn-t-be = { $arg1 }에 쓰지 못했습니다.
 
 export-couldn-t-write = { $arg1 }(을)를 쓰지 못했습니다: { $arg2 }
 
@@ -328,10 +322,6 @@ export-browse = 찾아보기…
 
 export-files = { $arg1 } 파일 (*.{ $arg2 })
 
-export-plain-text-dac92bc4 = 일반 텍스트
-
-export-all-files = 모든 파일 (*)
-
 export-options = 옵션
 
 export-versions = 버전
@@ -428,8 +418,6 @@ export-stopped-nothing-was-written = 중지되었습니다. 아무것도 쓰지 
 
 export-choose-another-folder = 다른 폴더 선택…
 
-export-ok = 확인
-
 export-choose-a-line-to-select = 줄을 선택하면 자막 목록에서 강조 표시됩니다.
 
 export-saved-line-s-lost-something =
@@ -481,8 +469,6 @@ export-isn-t-running-so-it = { $arg1 }이(가) 실행 중이지 않아 내보낼
 export-hide = 숨기기
 
 export-open = 열기
-
-export-saved-file = { $arg1 }(을)를 저장했습니다.
 
 export-hss-has-a-problem = 내보내기에 실패했습니다. { $file }의 { $row }행: { $why }
 

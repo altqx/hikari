@@ -48,7 +48,6 @@ pub(crate) fn host_profile(
     }
 }
 
-/// The few variables a plugin process gets from HikariSub's own environment, with `temp` as its temporary folder.
 pub(crate) fn base_environment(temp: &Path) -> BTreeMap<String, String> {
     let mut environment = passed_on_environment();
     let temp = temp.to_string_lossy().into_owned();

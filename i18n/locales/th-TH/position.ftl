@@ -46,8 +46,6 @@ position-horizontally = แนวนอน
 
 position-vertically = แนวตั้ง
 
-position-active-line = บรรทัดที่ใช้งาน
-
 position-video-frame = เฟรมวิดีโอ
 
 position-phantom = แฟนทอม

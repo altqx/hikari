@@ -18,12 +18,6 @@ review-new = புதியது
 
 review-removed = அகற்றப்பட்டது
 
-review-text =
-    { $count ->
-        [one] { $arg1 }: { $count }
-       *[other] { $arg1 }: { $count }
-    }
-
 review-changed = மாற்றப்பட்டது, { $arg1 }
 
 review-new-file = புதிய கோப்பு, { $arg1 }
@@ -189,8 +183,6 @@ review-change-s =
     }
 
 review-go-to-tab = தாவலுக்குச் செல்
-
-review-show-the-review-panel = மதிப்பாய்வு பலகத்தைக் காட்டு
 
 review-sub-agents = துணை முகவர்கள்: { $arg1 }
 

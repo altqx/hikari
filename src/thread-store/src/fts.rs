@@ -3,32 +3,26 @@ use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
-use crate::{ThreadIndexRow, ThreadKind, WorkflowMode, is_valid_thread_id};
+use crate::{ThreadIndexRow, ThreadKind, is_valid_thread_id};
 
 pub const FTS_FILE: &str = "fts.json";
 const FTS_VERSION: u32 = 3;
 const MAX_TURN_TEXT_CHARS: usize = 2_000;
 const MAX_INDEXED_TURNS_PER_THREAD: usize = 256;
 const MAX_BODY_TOKENS_PER_THREAD: usize = 4_096;
-const MAX_GLOSSARY_CHARS: usize = 4_000;
 const EXCERPT_CHARS: usize = 120;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ThreadFilter {
     pub project: Option<String>,
-    pub group_id: Option<String>,
     pub kind: Option<ThreadKind>,
-    pub workflow_mode: Option<WorkflowMode>,
     pub pinned: Option<bool>,
     pub archived: Option<bool>,
-    pub unread: Option<bool>,
-    pub file: Option<String>,
-    pub include_subagents: bool,
 }
 
 impl ThreadFilter {
     pub fn matches(&self, row: &ThreadIndexRow) -> bool {
-        if !self.include_subagents && !row.task_json.is_empty() {
+        if !row.task_json.is_empty() {
             return false;
         }
         if let Some(ref project) = self.project
@@ -36,18 +30,8 @@ impl ThreadFilter {
         {
             return false;
         }
-        if let Some(ref group_id) = self.group_id
-            && row.group_id.as_deref() != Some(group_id.as_str())
-        {
-            return false;
-        }
         if let Some(kind) = self.kind
             && row.kind != kind
-        {
-            return false;
-        }
-        if let Some(workflow_mode) = self.workflow_mode
-            && row.workflow_mode != workflow_mode
         {
             return false;
         }
@@ -60,21 +44,6 @@ impl ThreadFilter {
             && row.archived != archived
         {
             return false;
-        }
-        if let Some(unread) = self.unread
-            && row.unread != unread
-        {
-            return false;
-        }
-        if let Some(ref file) = self.file {
-            let needle = normalize_text(file);
-            if !row
-                .files
-                .iter()
-                .any(|f| normalize_text(f).contains(&needle))
-            {
-                return false;
-            }
         }
         true
     }
@@ -106,12 +75,8 @@ struct FtsDoc {
     file_len: u64,
     file_mtime_secs: i64,
     file_mtime_nanos: u32,
-    #[serde(default)]
-    has_journal: bool,
     title_norm: String,
     files_norm: Vec<String>,
-    #[serde(default)]
-    glossary_norm: String,
     turns: Vec<TurnSnippet>,
     title_tokens: Vec<String>,
     file_tokens: Vec<String>,
@@ -298,79 +263,42 @@ fn clip_chars(text: &str, max_chars: usize) -> String {
     out.trim().to_owned()
 }
 
-fn append_fragment_capped(buf: &mut String, text: &str, max_chars: usize) {
+fn append_fragment(buf: &mut String, text: &str) {
     let trimmed = text.trim();
-    if trimmed.is_empty() || buf.chars().count() >= max_chars {
+    if trimmed.is_empty() || buf.chars().count() >= MAX_TURN_TEXT_CHARS {
         return;
     }
     if !buf.is_empty() {
         buf.push(' ');
     }
-    let remaining = max_chars.saturating_sub(buf.chars().count());
+    let remaining = MAX_TURN_TEXT_CHARS.saturating_sub(buf.chars().count());
     buf.push_str(&clip_chars(trimmed, remaining));
 }
 
-fn append_fragment(buf: &mut String, text: &str) {
-    append_fragment_capped(buf, text, MAX_TURN_TEXT_CHARS);
+fn append_keys(buf: &mut String, value: &Value, keys: &[&str]) {
+    for key in keys {
+        if let Some(text) = value.get(key).and_then(Value::as_str) {
+            append_fragment(buf, text);
+        }
+    }
 }
 
 fn extract_item_text(item: &Value, buf: &mut String) {
-    let Some(obj) = item.as_object() else {
-        return;
+    let kind = item.get("kind").and_then(Value::as_str).unwrap_or("");
+    let keys: &[&str] = match kind {
+        "tool" => &["name", "tool", "summary", "output"],
+        "script" => &["file", "name", "summary"],
+        "change" => &["name", "title"],
+        "proposal" => &["name", "summary"],
+        "compaction" => &["summary"],
+        _ => &["text"],
     };
-    let kind = obj.get("kind").and_then(Value::as_str).unwrap_or("");
-    match kind {
-        "user" | "text" => {
-            if let Some(t) = obj.get("text").and_then(Value::as_str) {
-                append_fragment(buf, t);
-            }
-        }
-        "tool" => {
-            for key in ["name", "tool", "summary", "output"] {
-                if let Some(t) = obj.get(key).and_then(Value::as_str) {
-                    append_fragment(buf, t);
-                }
-            }
-        }
-        "script" => {
-            for key in ["file", "name", "summary"] {
-                if let Some(t) = obj.get(key).and_then(Value::as_str) {
-                    append_fragment(buf, t);
-                }
-            }
-        }
-        "change" => {
-            for key in ["name", "title"] {
-                if let Some(t) = obj.get(key).and_then(Value::as_str) {
-                    append_fragment(buf, t);
-                }
-            }
-        }
-        "proposal" => {
-            for key in ["name", "summary"] {
-                if let Some(t) = obj.get(key).and_then(Value::as_str) {
-                    append_fragment(buf, t);
-                }
-            }
-            if let Some(rows) = obj.get("rows").and_then(Value::as_array) {
-                for row in rows {
-                    for key in ["before", "after", "what"] {
-                        if let Some(t) = row.get(key).and_then(Value::as_str) {
-                            append_fragment(buf, t);
-                        }
-                    }
-                }
-            }
-        }
-        "compaction" => {
-            if let Some(t) = obj.get("summary").and_then(Value::as_str) {
-                append_fragment(buf, t);
-            }
-        }
-        _ => {
-            if let Some(t) = obj.get("text").and_then(Value::as_str) {
-                append_fragment(buf, t);
-            }
+    append_keys(buf, item, keys);
+    if kind == "proposal"
+        && let Some(rows) = item.get("rows").and_then(Value::as_array)
+    {
+        for row in rows {
+            append_keys(buf, row, &["before", "after", "what"]);
         }
     }
 }
@@ -447,7 +375,7 @@ fn extract_turns(obj: &Map<String, Value>) -> Vec<TurnSnippet> {
     turns
 }
 
-fn build_doc(id: &str, value: &Value, stamp: (u64, i64, u32), has_journal: bool) -> Option<FtsDoc> {
+fn build_doc(id: &str, value: &Value, stamp: (u64, i64, u32)) -> Option<FtsDoc> {
     let obj = value.as_object()?;
     let title = obj.get("title").and_then(Value::as_str).unwrap_or("");
     let files: Vec<String> = obj
@@ -490,41 +418,14 @@ fn build_doc(id: &str, value: &Value, stamp: (u64, i64, u32), has_journal: bool)
             break;
         }
     }
-    let mut glossary_buf = String::new();
-    if let Some(glossary) = obj.get("glossary").and_then(Value::as_array) {
-        for entry in glossary {
-            if let Some(s) = entry.as_str() {
-                append_fragment_capped(&mut glossary_buf, s, MAX_GLOSSARY_CHARS);
-            } else if let Some(m) = entry.as_object() {
-                for key in ["source", "target", "term", "translation", "note"] {
-                    if let Some(s) = m.get(key).and_then(Value::as_str) {
-                        append_fragment_capped(&mut glossary_buf, s, MAX_GLOSSARY_CHARS);
-                    }
-                }
-            }
-        }
-    }
-    let glossary_norm = normalize_text(&glossary_buf);
-    if !glossary_norm.is_empty() && body_tokens.len() < MAX_BODY_TOKENS_PER_THREAD {
-        for tok in tokenize(&glossary_norm) {
-            if body_tokens.len() >= MAX_BODY_TOKENS_PER_THREAD {
-                break;
-            }
-            if body_seen.insert(tok.clone()) {
-                body_tokens.push(tok);
-            }
-        }
-    }
 
     Some(FtsDoc {
         id: id.to_owned(),
         file_len: stamp.0,
         file_mtime_secs: stamp.1,
         file_mtime_nanos: stamp.2,
-        has_journal,
         title_norm: normalize_text(title),
         files_norm,
-        glossary_norm,
         turns,
         title_tokens,
         file_tokens,
@@ -614,32 +515,17 @@ impl FtsIndex {
         }
     }
 
-    pub(crate) fn matches_stamp(
-        &self,
-        id: &str,
-        stamp: (u64, i64, u32),
-        has_journal: bool,
-    ) -> bool {
-        if has_journal {
-            return false;
-        }
+    pub(crate) fn matches_stamp(&self, id: &str, stamp: (u64, i64, u32)) -> bool {
         self.docs.get(id).is_some_and(|doc| {
-            !doc.has_journal
-                && doc.file_len == stamp.0
+            doc.file_len == stamp.0
                 && doc.file_mtime_secs == stamp.1
                 && doc.file_mtime_nanos == stamp.2
         })
     }
 
-    pub(crate) fn upsert_thread(
-        &mut self,
-        id: &str,
-        value: &Value,
-        stamp: (u64, i64, u32),
-        has_journal: bool,
-    ) {
+    pub(crate) fn upsert_thread(&mut self, id: &str, value: &Value, stamp: (u64, i64, u32)) {
         self.remove_thread(id);
-        if let Some(doc) = build_doc(id, value, stamp, has_journal) {
+        if let Some(doc) = build_doc(id, value, stamp) {
             self.insert_postings(&doc);
             self.docs.insert(id.to_owned(), doc);
             self.dirty = true;
@@ -774,11 +660,10 @@ impl FtsIndex {
             if verify_run && let Some(doc) = self.docs.get(&id) {
                 let in_title = doc.title_norm.contains(run);
                 let in_file = doc.files_norm.iter().any(|f| f.contains(run));
-                let in_body = doc.glossary_norm.contains(run)
-                    || doc
-                        .turns
-                        .iter()
-                        .any(|t| normalize_text(&t.text).contains(run));
+                let in_body = doc
+                    .turns
+                    .iter()
+                    .any(|t| normalize_text(&t.text).contains(run));
                 if !in_title && !in_file && !in_body {
                     continue;
                 }

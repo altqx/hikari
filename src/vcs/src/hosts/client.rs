@@ -3,15 +3,13 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use crate::error::{VcsFailure, VcsProblem};
-use crate::hosts::discussion::{Discussion, Thread};
 use crate::hosts::overview::PullRequestRow;
 use crate::hosts::read::{missing, text};
-use crate::hosts::review::{NewReview, Unsent};
 use crate::hosts::sign_in::{HostSignIn, HostSignIns};
 use crate::hosts::{
-    CheckItem, CreatePullRequest, CreatedPullRequest, GitHostClient, HostInstance, HostKind,
-    HttpRequest, HttpResponse, HttpTransport, MergeMethod, RemoteRepoRef, percent_encode,
-    validate_https_url, validate_path_segment,
+    CheckItem, CreatePullRequest, CreatedPullRequest, HostInstance, HostKind, HttpRequest,
+    HttpResponse, HttpTransport, RemoteRepoRef, percent_encode, validate_https_url,
+    validate_path_segment,
 };
 
 /// Unified GitHub / GitLab / Forgejo client over an [`HttpTransport`], signed in with [`HostSignIns`].
@@ -257,63 +255,24 @@ fn refusal(status: u16, body: &str) -> String {
     format!("{short} (HTTP {status})")
 }
 
-impl<T: HttpTransport> GitHostClient for RestHostClient<T> {
-    fn open_pull_requests(&self, repo: &RemoteRepoRef) -> Result<Vec<PullRequestRow>, VcsFailure> {
+impl<T: HttpTransport> RestHostClient<T> {
+    pub fn open_pull_requests(
+        &self,
+        repo: &RemoteRepoRef,
+    ) -> Result<Vec<PullRequestRow>, VcsFailure> {
         let overview = self.overview(repo, None, 1)?;
         Ok(overview.open_rows().cloned().collect())
     }
 
-    fn discussion(&self, repo: &RemoteRepoRef, number: u64) -> Result<Discussion, VcsFailure> {
-        self.read_discussion(repo, number)
-    }
-
-    fn comment(&self, repo: &RemoteRepoRef, number: u64, body: &str) -> Result<(), VcsFailure> {
-        self.send_comment(repo, number, body)
-    }
-
-    fn reply(
+    pub fn checks_of(
         &self,
         repo: &RemoteRepoRef,
-        number: u64,
-        thread: &Thread,
-        body: &str,
-    ) -> Result<(), VcsFailure> {
-        self.send_reply(repo, number, thread, body)
-    }
-
-    fn set_resolved(
-        &self,
-        repo: &RemoteRepoRef,
-        number: u64,
-        thread: &str,
-        is_resolved: bool,
-    ) -> Result<(), VcsFailure> {
-        self.resolve_thread(repo, number, thread, is_resolved)
-    }
-
-    fn submit_review(
-        &self,
-        repo: &RemoteRepoRef,
-        about: &Discussion,
-        review: &NewReview,
-    ) -> Result<Option<Unsent>, VcsFailure> {
-        self.send_review(repo, about, review)
-    }
-
-    fn merge(
-        &self,
-        repo: &RemoteRepoRef,
-        about: &Discussion,
-        method: MergeMethod,
-    ) -> Result<(), VcsFailure> {
-        self.merge_request(repo, about, method)
-    }
-
-    fn checks_of(&self, repo: &RemoteRepoRef, commit: &str) -> Result<Vec<CheckItem>, VcsFailure> {
+        commit: &str,
+    ) -> Result<Vec<CheckItem>, VcsFailure> {
         self.checks(repo, commit, None)
     }
 
-    fn run_failed_checks_again(
+    pub fn run_failed_checks_again(
         &self,
         repo: &RemoteRepoRef,
         commit: &str,
@@ -321,7 +280,7 @@ impl<T: HttpTransport> GitHostClient for RestHostClient<T> {
         self.run_failed_again(repo, &self.checks(repo, commit, None)?)
     }
 
-    fn create_pull_request(
+    pub fn create_pull_request(
         &self,
         repo: &RemoteRepoRef,
         req: &CreatePullRequest,

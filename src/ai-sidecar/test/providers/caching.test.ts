@@ -43,7 +43,6 @@ const kDone: Record<Wire, () => Reply> = {
 
 const json = (body: unknown): Reply => ({ contentType: "application/json", chunks: [JSON.stringify(body)] });
 
-/** Everything ahead of the conversation, as sent. */
 function prefixOf(wire: Wire, body: Json): unknown {
     switch (wire) {
     case "chat-completions":

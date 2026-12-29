@@ -1,5 +1,3 @@
-//! The finished `.ass` of an open `.hss`: its generated Lines are used again, and the bar over one that was edited.
-
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -39,11 +37,9 @@ struct EditedAss {
     content: [u8; 20],
     lines: Option<ReadLines>,
     is_closed: bool,
-    /// Its edits are in the `.hss`, until the user undoes that.
     is_baked: bool,
 }
 
-/// Lines from an `.ass`, with the content of the `.hss` that they were checked against.
 struct ReadLines {
     made_from: ContentId,
     lines: Arc<FinishedLines>,
@@ -58,7 +54,6 @@ pub(crate) struct FinishedAss {
 
 impl Global for FinishedAss {}
 
-/// Where the finished Lines of a `.hss` may be.
 pub(crate) struct FinishedFiles {
     hss: PathBuf,
     ass: Vec<PathBuf>,
@@ -184,7 +179,6 @@ pub(crate) fn set_found(id: DocumentId, found: Option<Found>, cx: &mut App) {
     }
 }
 
-/// A save found that `ass` was edited, and left it alone.
 pub(super) fn found_by_save(id: DocumentId, ass: &Path, content: [u8; 20], cx: &mut App) {
     let is_shown = edited(id, cx).is_some();
     let finished = cx.default_global::<FinishedAss>();
@@ -234,7 +228,6 @@ fn content_of(id: DocumentId, cx: &App) -> Option<ContentId> {
     session.draft_line().is_none().then(|| session.content_id())
 }
 
-/// The edited Lines, while the `.hss` is what they were made from.
 fn lines_to_bake(id: DocumentId, cx: &App) -> Option<Arc<FinishedLines>> {
     let read = known(id, cx)?.lines.as_ref()?;
     (content_of(id, cx) == Some(read.made_from)).then(|| Arc::clone(&read.lines))
@@ -244,7 +237,6 @@ fn known(id: DocumentId, cx: &App) -> Option<&EditedAss> {
     cx.try_global::<FinishedAss>()?.edited.get(&id)
 }
 
-/// The `.ass` whose edits aren't in the `.hss`.
 fn edited(id: DocumentId, cx: &App) -> Option<&EditedAss> {
     known(id, cx).filter(|known| !known.is_baked || lines_to_bake(id, cx).is_some())
 }
@@ -277,7 +269,6 @@ pub(crate) fn bar(id: DocumentId, cx: &App) -> Option<InlineBarSpec> {
     })
 }
 
-/// The edits aren't needed any more: the next save may replace the file.
 pub(crate) fn settle(id: DocumentId, baked: BTreeSet<HssId>, cx: &mut App) {
     let settled = cx.update_global::<FinishedAss, _>(|finished, _| {
         finished.lines.remove(&id);

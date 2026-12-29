@@ -20,10 +20,6 @@ export interface MonitorNudge {
 const kDefaultIntervalMs = 180_000;
 const kDefaultStallThresholdMs = 180_000;
 
-/**
- * Deterministic stall monitor: wakes on an injectable clock, inspects whether all live workers are parked
- * while unanswered `@mention`s or open tasks remain, and nudges the single member who can unstick the swarm.
- */
 export class SwarmMonitor {
     private readonly intervalMs: number;
     private readonly stallThresholdMs: number;

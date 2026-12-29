@@ -1,26 +1,5 @@
 use std::time::{Duration, Instant};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SeekFrame {
-    pub start_us: i64,
-    pub duration_us: i64,
-}
-
-/// Reports whether a decoded frame at `frame` satisfies a seek to `requested_us` from `previous_us`.
-pub fn answers_seek(frame: SeekFrame, requested_us: i64, previous_us: Option<i64>) -> bool {
-    let slack = frame.duration_us.saturating_add(1_000);
-    if frame.start_us < requested_us.saturating_sub(slack) {
-        return false;
-    }
-    if frame.start_us <= requested_us.saturating_add(slack) {
-        return true;
-    }
-    match previous_us {
-        None => true,
-        Some(prev) => requested_us >= prev || frame.start_us < prev,
-    }
-}
-
 /// Coalesces scrub-bar drag moves to at most one seek per `interval`, guaranteeing the release frame.
 #[derive(Clone, Copy, Debug)]
 pub struct SeekThrottle {
@@ -42,10 +21,6 @@ impl SeekThrottle {
             sent_at: None,
             waiting: None,
         }
-    }
-
-    pub const fn interval(&self) -> Duration {
-        self.interval
     }
 
     pub const fn waiting(&self) -> bool {

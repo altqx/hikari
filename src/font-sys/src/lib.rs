@@ -407,15 +407,3 @@ fn resolve_platform_family(family: &str) -> String {
 pub fn fontconfig_version() -> i32 {
     fontconfig::version()
 }
-
-/// Looks up a named `FC_GENERIC_FAMILY` constant in the linked Fontconfig library.
-#[cfg(all(feature = "vcpkg", not(windows)))]
-pub fn fontconfig_generic_family_constant(name: &str) -> Option<i32> {
-    fontconfig::generic_family_constant(name)
-}
-
-/// Evaluates an XML `<fontconfig>` match rule against a `genericfamily` constant and returns the first resulting family.
-#[cfg(all(feature = "vcpkg", not(windows)))]
-pub fn fontconfig_test_generic_rule(xml: &str, generic_family: &str) -> Option<String> {
-    fontconfig::test_generic_rule(xml, generic_family)
-}

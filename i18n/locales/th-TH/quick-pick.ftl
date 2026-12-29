@@ -1,9 +1,5 @@
 quick-pick-quick-open-28fdaa47 = เปิดด่วน…
 
-quick-pick-command-palette-48332595 = แผงคำสั่ง…
-
-quick-pick-clear-command-history = ล้างประวัติคำสั่ง
-
 quick-pick-no-matches = ไม่พบรายการที่ตรงกัน
 
 quick-pick-back = ย้อนกลับ

@@ -23,49 +23,6 @@ const PLATFORM_WINDOWS: u16 = 3;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FontParseError {
     TooManyFaces { count: u32, max_faces: u32 },
-    AllocationFailed { requested_bytes: usize },
-}
-
-fn try_reserve_vec<T>(len: usize) -> Result<Vec<T>, FontParseError> {
-    let mut out = Vec::new();
-    out.try_reserve_exact(len)
-        .map_err(|_| FontParseError::AllocationFailed {
-            requested_bytes: len.saturating_mul(std::mem::size_of::<T>()),
-        })?;
-    Ok(out)
-}
-
-fn try_decode_sfnt_name(platform_id: u16, raw: &[u8]) -> Result<String, FontParseError> {
-    let mut out = String::new();
-    if matches!(platform_id, PLATFORM_WINDOWS | PLATFORM_UNICODE) {
-        out.try_reserve_exact(raw.len() / 2)
-            .map_err(|_| FontParseError::AllocationFailed {
-                requested_bytes: raw.len() / 2,
-            })?;
-        let units = raw
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|&pair| u16::from_be_bytes(pair));
-        for decoded in char::decode_utf16(units) {
-            out.push(decoded.unwrap_or(char::REPLACEMENT_CHARACTER));
-        }
-    } else if let Ok(s) = std::str::from_utf8(raw) {
-        out.try_reserve_exact(s.len())
-            .map_err(|_| FontParseError::AllocationFailed {
-                requested_bytes: s.len(),
-            })?;
-        out.push_str(s);
-    } else {
-        out.try_reserve_exact(raw.len())
-            .map_err(|_| FontParseError::AllocationFailed {
-                requested_bytes: raw.len(),
-            })?;
-        for &b in raw {
-            out.push(b as char);
-        }
-    }
-    Ok(out)
 }
 
 fn raw_name_bytes<'a>(table: &Name<'a>, record: &NameRecord) -> Option<&'a [u8]> {
@@ -75,7 +32,20 @@ fn raw_name_bytes<'a>(table: &Name<'a>, record: &NameRecord) -> Option<&'a [u8]>
 }
 
 fn decode_sfnt_name(platform_id: u16, raw: &[u8]) -> String {
-    try_decode_sfnt_name(platform_id, raw).unwrap_or_default()
+    if matches!(platform_id, PLATFORM_WINDOWS | PLATFORM_UNICODE) {
+        let units = raw
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&pair| u16::from_be_bytes(pair));
+        char::decode_utf16(units)
+            .map(|unit| unit.unwrap_or(char::REPLACEMENT_CHARACTER))
+            .collect()
+    } else if let Ok(text) = std::str::from_utf8(raw) {
+        text.to_owned()
+    } else {
+        raw.iter().map(|&byte| byte as char).collect()
+    }
 }
 
 fn face_count(bytes: &[u8]) -> u32 {
@@ -128,9 +98,6 @@ pub fn font_names(bytes: &[u8]) -> Vec<String> {
         let Ok(name_table) = face.name() else {
             continue;
         };
-        let mut fallback_family: Option<String> = None;
-        let mut fallback_ps: Option<String> = None;
-
         for record in name_table.name_record() {
             if out.len() >= MAX_NAMES || records >= MAX_RECORDS || bytes_left == 0 {
                 break;
@@ -157,29 +124,9 @@ pub fn font_names(bytes: &[u8]) -> Vec<String> {
             if text.is_empty() {
                 continue;
             }
-            if name_id == StringId::FAMILY_NAME && fallback_family.is_none() {
-                fallback_family = Some(text.clone());
-            }
-            if name_id == StringId::POSTSCRIPT_NAME && fallback_ps.is_none() {
-                fallback_ps = Some(text.clone());
-            }
-            if out.len() < MAX_NAMES && seen.insert(text.clone()) {
+            if seen.insert(text.clone()) {
                 out.push(text);
             }
-        }
-        if let Some(fam) = fallback_family
-            && out.len() < MAX_NAMES
-            && take_budget(&mut bytes_left, fam.len())
-            && seen.insert(fam.clone())
-        {
-            out.push(fam);
-        }
-        if let Some(ps) = fallback_ps
-            && out.len() < MAX_NAMES
-            && take_budget(&mut bytes_left, ps.len())
-            && seen.insert(ps.clone())
-        {
-            out.push(ps);
         }
     }
 
@@ -238,7 +185,7 @@ pub fn read_face_names(bytes: &[u8], index: u32, requested: &str) -> (Vec<String
 }
 
 /// Fallibly lists every readable SFNT/TTC face from an external memory font attachment,
-/// rejecting collections whose untrusted face count exceeds `MAX_FACES` or cannot be reserved.
+/// rejecting collections whose untrusted face count exceeds `MAX_FACES`.
 pub fn try_external_faces(font: &FontAttachment) -> Result<Vec<SystemFace>, FontParseError> {
     if font.bytes.is_empty() {
         return Ok(Vec::new());
@@ -250,7 +197,7 @@ pub fn try_external_faces(font: &FontAttachment) -> Result<Vec<SystemFace>, Font
             max_faces: MAX_FACES,
         });
     }
-    let mut out = try_reserve_vec::<SystemFace>(count as usize)?;
+    let mut out = Vec::with_capacity(count as usize);
     let mut records = 0usize;
     let mut bytes_left = MAX_NAME_BYTES;
     for index in 0..count {
@@ -276,7 +223,7 @@ pub fn try_external_faces(font: &FontAttachment) -> Result<Vec<SystemFace>, Font
                 }
                 match record.name_id() {
                     StringId::FAMILY_NAME => {
-                        let text = try_decode_sfnt_name(record.platform_id(), raw)?;
+                        let text = decode_sfnt_name(record.platform_id(), raw);
                         if !text.is_empty() {
                             if record.platform_id() == PLATFORM_WINDOWS {
                                 win_families.push((record.language_id(), text.clone()));
@@ -287,19 +234,19 @@ pub fn try_external_faces(font: &FontAttachment) -> Result<Vec<SystemFace>, Font
                         }
                     }
                     StringId::TYPOGRAPHIC_FAMILY_NAME => {
-                        let text = try_decode_sfnt_name(record.platform_id(), raw)?;
+                        let text = decode_sfnt_name(record.platform_id(), raw);
                         if !text.is_empty() && !families.contains(&text) {
                             families.push(text);
                         }
                     }
                     StringId::SUBFAMILY_NAME if style.is_empty() => {
-                        let text = try_decode_sfnt_name(record.platform_id(), raw)?;
+                        let text = decode_sfnt_name(record.platform_id(), raw);
                         if !text.is_empty() {
                             style = text;
                         }
                     }
                     StringId::POSTSCRIPT_NAME if postscript_name.is_empty() => {
-                        let text = try_decode_sfnt_name(record.platform_id(), raw)?;
+                        let text = decode_sfnt_name(record.platform_id(), raw);
                         if !text.is_empty() {
                             postscript_name = text;
                         }
@@ -340,14 +287,7 @@ pub fn try_external_faces(font: &FontAttachment) -> Result<Vec<SystemFace>, Font
 
 /// Lists every readable SFNT/TTC face from an external memory font attachment (bounded by `MAX_FACES`).
 pub fn external_faces(font: &FontAttachment) -> Vec<SystemFace> {
-    if font.bytes.is_empty() {
-        return Vec::new();
-    }
-    match try_external_faces(font) {
-        Ok(faces) => faces,
-        Err(FontParseError::TooManyFaces { .. }) => Vec::new(),
-        Err(FontParseError::AllocationFailed { .. }) => Vec::new(),
-    }
+    try_external_faces(font).unwrap_or_default()
 }
 
 /// The face at `index`, whose low 16 bits count the faces of a collection. The high ones are
@@ -492,7 +432,7 @@ mod tests {
     use std::sync::Arc;
 
     #[test]
-    fn malicious_ttc_header_face_count_and_impossible_alloc_return_typed_errors() {
+    fn malicious_ttc_header_face_count_returns_a_typed_error() {
         let mut ttc = Vec::new();
         ttc.extend_from_slice(b"ttcf");
         ttc.extend_from_slice(&0x0001_0000u32.to_be_bytes());
@@ -510,13 +450,5 @@ mod tests {
             })
         );
         assert!(external_faces(&attachment).is_empty());
-
-        assert_eq!(
-            try_reserve_vec::<SystemFace>(usize::MAX / std::mem::size_of::<SystemFace>()),
-            Err(FontParseError::AllocationFailed {
-                requested_bytes: (usize::MAX / std::mem::size_of::<SystemFace>())
-                    .saturating_mul(std::mem::size_of::<SystemFace>()),
-            })
-        );
     }
 }

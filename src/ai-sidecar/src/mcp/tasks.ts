@@ -75,14 +75,9 @@ function isTerminal(status: McpTaskStatus): boolean {
     return status === "completed" || status === "failed" || status === "cancelled";
 }
 
-function unref(timer: ReturnType<typeof setTimeout>): ReturnType<typeof setTimeout> {
-    if (typeof timer === "object" && timer !== null && "unref" in timer && typeof timer.unref === "function")
-        timer.unref();
-    return timer;
-}
-
 function defaultSchedule(fn: () => void, ms: number): TimerHandle {
-    const timer = unref(setTimeout(fn, ms));
+    const timer = setTimeout(fn, ms);
+    timer.unref();
     return { cancel: () => clearTimeout(timer) };
 }
 

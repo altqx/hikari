@@ -78,15 +78,11 @@ styles-the-style-is-gone = 此樣式已不存在。
 
 styles-apply-the-changes-to = 要將變更套用至「{ $arg1 }」嗎？
 
-styles-the-catalogue-is-shown-now = 目前顯示的是目錄「{ $arg1 }」；變更會套用至「{ $arg2 }」。
-
 styles-discard = 捨棄
 
 styles-apply-the-changes-to-the = 要將變更套用至所選的 { $count } 個樣式嗎？
 
 styles-no-unused-styles = 沒有未使用的樣式
-
-styles-deleted-1-unused-style = 已刪除 1 個未使用的樣式
 
 styles-deleted-unused-styles = 已刪除 { $count } 個未使用的樣式
 
@@ -180,17 +176,7 @@ styles-filter-styles = 篩選樣式
 
 styles-catalogue = 目錄
 
-styles-hidden-by-the-project-s-145959e1 = { $arg1 }，已被專案副本隱藏
-
-styles-hidden-by-the-project-s-3d969639 = 已被專案副本隱藏
-
-styles-this-project = 此專案
-
 styles-from-plugins = 來自外掛程式
-
-styles-copy-to-project = 複製至專案
-
-styles-move-to-project = 移至專案
 
 styles-hidden-by-the-project-s-3e498633 = 已被專案副本隱藏。請先複製至專案才能在專案中使用。
 
@@ -276,13 +262,7 @@ styles-copy-to-catalogue = 複製至目錄
 
 styles-copy-to-this-file = 複製至此檔案
 
-styles-yours = 個人
-
 styles-new-catalogue = 新增目錄
-
-styles-copy-to-yours = 複製至個人
-
-styles-move-to-yours = 移至個人
 
 styles-finding-fonts = 正在搜尋字型
 
@@ -316,10 +296,6 @@ styles-scale-x = X 軸縮放
 
 styles-scale-y = Y 軸縮放
 
-styles-border-width = 邊框寬度
-
-styles-shadow-distance = 陰影距離
-
 styles-angle-872de9d9 = 角度
 
 styles-spacing-103be71b = 間距
@@ -327,8 +303,6 @@ styles-spacing-103be71b = 間距
 styles-border-type = 邊框類型
 
 styles-alignment-bf989589 = 對齊
-
-styles-alignment-4bd75245 = 對齊 { $arg1 }
 
 styles-top-left = 左上
 
@@ -365,15 +339,9 @@ styles-text = { $arg1 }（{ $arg2 }）
 
 styles-copy-of = { $arg1 } 的副本
 
-styles-the-document-has-no-styles = 此文件沒有可編輯的樣式。
-
-styles-the-catalogue-no-longer-exists = 目錄「{ $arg1 }」已不存在。
-
 styles-could-not-save-the-catalogue = 無法儲存目錄「{ $arg1 }」。
 
 styles-could-not-delete-the-catalogue = 無法刪除目錄「{ $arg1 }」。
-
-styles-the-project-s-copy-hides = 已被專案副本隱藏，請先複製後再編輯。
 
 styles-style-named-already-exists = 名為「{ $arg1 }」的樣式已存在。
 
@@ -386,8 +354,6 @@ styles-styles-used-styles-deleted =
     { $arg2 }
 
 styles-line = 第 { $arg1 } 列 · { $arg2 }
-
-styles-styles-aae0192b = 樣式
 
 styles-delete-unused-styles = 刪除未使用的樣式
 

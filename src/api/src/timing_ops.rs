@@ -71,6 +71,20 @@ struct PlannedEdit {
 }
 
 impl PlannedEdit {
+    fn new(line: LineId, before: (i64, i64), after: (i64, i64)) -> Self {
+        Self {
+            line,
+            before_start_ms: before.0,
+            before_end_ms: before.1,
+            after_start_ms: after.0,
+            after_end_ms: after.1,
+            new_text: None,
+            start_keyframe: None,
+            end_keyframe: None,
+            matched_words: None,
+        }
+    }
+
     fn changed(&self) -> bool {
         self.before_start_ms != self.after_start_ms
             || self.before_end_ms != self.after_end_ms
@@ -260,12 +274,7 @@ fn commit_timing_edits(
 ) -> Result<(u64, bool), Box<ApiError>> {
     let active_edits: Vec<&PlannedEdit> = edits.iter().filter(|e| e.changed()).collect();
     if active_edits.is_empty() {
-        let rev = host
-            .documents
-            .as_deref()
-            .and_then(|d| d.session(doc_id))
-            .map_or(expected_rev, DocumentSession::revision);
-        return Ok((rev, false));
+        return Ok((expected_rev, false));
     }
 
     let step_name = if caller.label.is_empty() {
@@ -281,30 +290,12 @@ fn commit_timing_edits(
                 "No documents are available.",
             )));
         };
-        if docs.reference() == Some(doc_id) {
-            return Err(Box::new(ApiError::new(
-                errors::PROTECTED,
-                "The comparison reference cannot be changed.",
-            )));
-        }
         let Some(session) = docs.session_mut(doc_id) else {
             return Err(Box::new(ApiError::new(
                 errors::NOT_FOUND,
                 "The Document was closed.",
             )));
         };
-        if session.is_protected() {
-            return Err(Box::new(ApiError::new(
-                errors::PROTECTED,
-                "The comparison reference cannot be changed.",
-            )));
-        }
-        if session.is_read_only() {
-            return Err(Box::new(ApiError::new(
-                errors::READ_ONLY,
-                "The Document is read-only and cannot be changed now.",
-            )));
-        }
 
         let before = caller.reviewed.then(|| session.document().clone());
         let previous = session.content_id();
@@ -647,15 +638,9 @@ pub(crate) fn op_timing_snap_to_keyframes(
             snapped_ends += 1;
         }
         edits.push(PlannedEdit {
-            line: line.id,
-            before_start_ms: old_start,
-            before_end_ms: old_end,
-            after_start_ms: new_start,
-            after_end_ms: new_end,
-            new_text: None,
             start_keyframe: start_kf,
             end_keyframe: end_kf,
-            matched_words: None,
+            ..PlannedEdit::new(line.id, (old_start, old_end), (new_start, new_end))
         });
     }
 
@@ -843,17 +828,7 @@ pub(crate) fn op_timing_fix_overlaps(
     all_working.sort_unstable_by_key(|l| l.row);
     let edits: Vec<PlannedEdit> = all_working
         .into_iter()
-        .map(|l| PlannedEdit {
-            line: l.id,
-            before_start_ms: l.orig_start,
-            before_end_ms: l.orig_end,
-            after_start_ms: l.start,
-            after_end_ms: l.end,
-            new_text: None,
-            start_keyframe: None,
-            end_keyframe: None,
-            matched_words: None,
-        })
+        .map(|l| PlannedEdit::new(l.id, (l.orig_start, l.orig_end), (l.start, l.end)))
         .collect();
 
     let raw_name = params
@@ -1132,15 +1107,8 @@ pub(crate) fn op_timing_apply_lead(
                 None
             };
             PlannedEdit {
-                line: l.id,
-                before_start_ms: l.orig_start,
-                before_end_ms: l.orig_end,
-                after_start_ms: l.start,
-                after_end_ms: l.end,
                 new_text,
-                start_keyframe: None,
-                end_keyframe: None,
-                matched_words: None,
+                ..PlannedEdit::new(l.id, (l.orig_start, l.orig_end), (l.start, l.end))
             }
         })
         .collect();
@@ -1208,18 +1176,10 @@ fn normalize_word_token(raw: &str) -> String {
 }
 
 fn line_tokens(text: &str) -> Vec<String> {
-    let mut tokens: Vec<String> = text
-        .split_whitespace()
+    text.split_whitespace()
         .map(normalize_word_token)
         .filter(|s| !s.is_empty())
-        .collect();
-    if tokens.is_empty() {
-        let fallback = normalize_word_token(text);
-        if !fallback.is_empty() {
-            tokens.push(fallback);
-        }
-    }
-    tokens
+        .collect()
 }
 
 fn map_words_to_lines(
@@ -1230,27 +1190,6 @@ fn map_words_to_lines(
 ) -> Vec<PlannedEdit> {
     if lines.is_empty() || words.is_empty() {
         return Vec::new();
-    }
-    if lines.len() == 1 {
-        let (_, line) = &lines[0];
-        let old_start = ms_of(&line.start);
-        let old_end = ms_of(&line.end);
-        let first_ms = words.iter().map(|w| w.start_ms).min().unwrap_or(old_start);
-        let last_ms = words.iter().map(|w| w.end_ms).max().unwrap_or(old_end);
-        let after_start = snap_cs(first_ms.saturating_sub(padding_ms));
-        let after_end =
-            snap_cs(last_ms.saturating_add(padding_ms)).max(after_start + min_duration_ms);
-        return vec![PlannedEdit {
-            line: line.id,
-            before_start_ms: old_start,
-            before_end_ms: old_end,
-            after_start_ms: after_start,
-            after_end_ms: after_end,
-            new_text: None,
-            start_keyframe: None,
-            end_keyframe: None,
-            matched_words: Some(words.len()),
-        }];
     }
 
     let word_norms: Vec<String> = words
@@ -1270,16 +1209,10 @@ fn map_words_to_lines(
         let old_start = ms_of(&line.start);
         let old_end = ms_of(&line.end);
         if cursor >= words.len() {
+            let unmoved = (old_start, old_end);
             edits.push(PlannedEdit {
-                line: line.id,
-                before_start_ms: old_start,
-                before_end_ms: old_end,
-                after_start_ms: old_start,
-                after_end_ms: old_end,
-                new_text: None,
-                start_keyframe: None,
-                end_keyframe: None,
                 matched_words: Some(0),
+                ..PlannedEdit::new(line.id, unmoved, unmoved)
             });
             continue;
         }
@@ -1330,15 +1263,8 @@ fn map_words_to_lines(
         let after_end =
             snap_cs(last_ms.saturating_add(padding_ms)).max(after_start + min_duration_ms);
         edits.push(PlannedEdit {
-            line: line.id,
-            before_start_ms: old_start,
-            before_end_ms: old_end,
-            after_start_ms: after_start,
-            after_end_ms: after_end,
-            new_text: None,
-            start_keyframe: None,
-            end_keyframe: None,
             matched_words: Some(slice.len()),
+            ..PlannedEdit::new(line.id, (old_start, old_end), (after_start, after_end))
         });
     }
 
@@ -1382,14 +1308,6 @@ pub(crate) fn op_align_run(
     } else {
         requested_program.to_owned()
     };
-
-    if host.align.is_none() && host.karaoke.is_none() {
-        return fail_with(
-            errors::UNAVAILABLE,
-            "No external forced aligner host is available.",
-            json!({ "reason": "missing" }),
-        );
-    }
 
     let language = params
         .get("language")

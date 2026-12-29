@@ -2,17 +2,15 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, AnyWindowHandle, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    KeyDownEvent, Pixels, Point, PromptButton, PromptLevel, PromptResponse, Render, ScrollHandle,
-    SharedString, Size, Subscription, Window, div, prelude::*, px,
+    AnyElement, AnyWindowHandle, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    KeyDownEvent, PromptButton, PromptLevel, PromptResponse, Render, ScrollHandle, SharedString,
+    Subscription, Window, div, prelude::*, px,
 };
-use hikari_i18n::FluentArgs;
-use hikari_settings::{WindowId as SettingsWindowId, ids};
 use hikari_theme::{TypeRole, UiFontStyled as _};
 
 use hikari_a11y::ControlA11yExt;
 
-use crate::adapters::{I18nEntity, SettingsChanged, SettingsEntity};
+use crate::adapters::I18nEntity;
 use crate::controls::{
     Button, ButtonKind, CONTROL_HEIGHT, CheckBox, ControlColours, DialogCard, FooterRole,
     ScrollBar, ToolButton, control_focus, control_scope, focus_as_tab, focus_outline, footer_order,
@@ -21,7 +19,6 @@ use crate::controls::{
 };
 use crate::i18n_layout::{LayoutDirection, LocaleDirectionExt as _, program_direction};
 use crate::menu_hosts::dialog_host_for;
-use crate::menu_placement::fit_menu_origin;
 use crate::overlays::{
     close_dialog_window, dialog_window_root, measure_then_open, message_window_options, when_open,
 };
@@ -32,10 +29,6 @@ const MESSAGE_BOX_ROWS_MAX_HEIGHT_PX: f32 = 280.0;
 /// Maximum height in logical pixels for expandable details in [`MessageBoxView`].
 pub const MESSAGE_BOX_DETAILS_MAX_HEIGHT_PX: f32 = 220.0;
 const MESSAGE_PREFERRED_WIDTH: f32 = 420.0;
-/// Maximum number of simultaneously visible toasts in [`ToastStackHost`].
-pub const MAX_VISIBLE_TOAST_STACK: usize = 3;
-/// Minimum tooltip timeout in milliseconds.
-pub const MIN_TOOLTIP_TIMEOUT_MS: u64 = 10_000;
 
 /// Severity level shared across message boxes, toasts, and inline bars.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -127,19 +120,13 @@ pub enum MessageBoxEvent {
     Finished(MessageBoxOutcome),
 }
 
-pub type MessageBoxCallback = Box<dyn FnOnce(MessageBoxOutcome) + 'static>;
 pub type MessageHostCallback =
     Box<dyn FnOnce(MessageBoxOutcome, &mut MessageHost, &mut Context<MessageHost>) + 'static>;
-
-struct ActiveMessage {
-    spec: MessageBoxSpec,
-    callback: Option<MessageBoxCallback>,
-}
 
 /// GPUI message box view enforcing named buttons, non-destructive defaults, and bounded details.
 pub struct MessageBoxView {
     i18n: Entity<I18nEntity>,
-    active: Option<ActiveMessage>,
+    active: Option<MessageBoxSpec>,
     details_expanded: bool,
     dont_ask_checked: bool,
     focus_handle: FocusHandle,
@@ -179,27 +166,15 @@ impl MessageBoxView {
     }
 
     pub fn spec(&self) -> Option<&MessageBoxSpec> {
-        self.active.as_ref().map(|a| &a.spec)
+        self.active.as_ref()
     }
 
     pub fn title(&self) -> Option<&str> {
         self.spec().map(|s| s.title.as_str())
     }
 
-    pub fn icon_role(&self) -> Option<&'static str> {
-        self.spec().map(|s| s.severity.icon_role())
-    }
-
-    pub fn details_expanded(&self) -> bool {
-        self.details_expanded
-    }
-
     pub fn dont_ask_visible(&self) -> bool {
         self.spec().is_some_and(|s| s.dont_ask)
-    }
-
-    pub fn dont_ask_checked(&self) -> bool {
-        self.dont_ask_checked
     }
 
     pub fn effective_choices(&self, cx: &gpui::App) -> Vec<MessageChoice> {
@@ -255,26 +230,9 @@ impl MessageBoxView {
             .or_else(|| self.default_choice_id(cx))
     }
 
-    /// Computes the bounded details viewport height (`<= 220 px`) for `line_height_px`.
-    pub fn details_scroll_height_px(&self, line_height_px: f32) -> f32 {
-        let Some(details) = self.spec().and_then(|s| s.details.as_deref()) else {
-            return 0.0;
-        };
-        if !self.details_expanded {
-            return 0.0;
-        }
-        let lines = details.lines().count().max(1) as f32;
-        (lines * line_height_px).min(MESSAGE_BOX_DETAILS_MAX_HEIGHT_PX)
-    }
-
-    pub fn ask(
-        &mut self,
-        spec: MessageBoxSpec,
-        callback: Option<MessageBoxCallback>,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn ask(&mut self, spec: MessageBoxSpec, cx: &mut Context<Self>) {
         self.dont_ask_checked = spec.dont_ask && spec.dont_ask_checked;
-        self.active = Some(ActiveMessage { spec, callback });
+        self.active = Some(spec);
         self.focus_pending = true;
         self.details_expanded = false;
         cx.notify();
@@ -295,9 +253,9 @@ impl MessageBoxView {
     }
 
     pub fn choose(&mut self, choice_id: &str, cx: &mut Context<Self>) -> bool {
-        let Some(active) = self.active.take() else {
+        if self.active.take().is_none() {
             return false;
-        };
+        }
         let outcome = MessageBoxOutcome {
             choice_id: choice_id.to_owned(),
             dont_ask_again: self.dont_ask_checked,
@@ -307,9 +265,6 @@ impl MessageBoxView {
         self.opening = false;
         if let Some(dialog) = self.window.take() {
             close_dialog_window(dialog, self.opener, "", cx);
-        }
-        if let Some(cb) = active.callback {
-            cb(outcome.clone());
         }
         cx.emit(MessageBoxEvent::Finished(outcome));
         cx.notify();
@@ -470,7 +425,7 @@ pub fn install_prompt_builder(cx: &mut gpui::App) {
         let ids = spec.choices.iter().map(|c| c.id.clone()).collect();
         let message = cx.new(|cx| {
             let mut view = MessageBoxView::new(i18n, cx);
-            view.ask(spec, None, cx);
+            view.ask(spec, cx);
             view
         });
         let prompt = cx.new(|cx| {
@@ -1003,10 +958,6 @@ impl MessageHost {
         &self.box_view
     }
 
-    pub fn queued_len(&self) -> usize {
-        self.queue.len()
-    }
-
     pub fn ask(
         &mut self,
         spec: MessageBoxSpec,
@@ -1027,875 +978,8 @@ impl MessageHost {
         self.presenting = true;
         self.active_callback = next.callback;
         self.box_view.update(cx, |view, cx| {
-            view.ask(next.spec, None, cx);
+            view.ask(next.spec, cx);
         });
-    }
-}
-
-/// Presentation mode chosen by [`PopoverHost`].
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum PopoverMode {
-    #[default]
-    InWindow,
-    Windowed,
-}
-
-/// Lifecycle events emitted by [`PopoverHost`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PopoverEvent {
-    Opened,
-    Kept,
-    Reverted,
-}
-
-/// Anchored popover host with flip-above placement, windowed fallback, child dropdowns, and toggle-close.
-pub struct PopoverHost {
-    opened: bool,
-    mode: PopoverMode,
-    anchor_id: Option<String>,
-    anchor_bounds: Option<Bounds<Pixels>>,
-    origin: Point<Pixels>,
-    size: Size<Pixels>,
-    child_list_open: bool,
-    focused_anchor_id: Option<String>,
-    focus_handle: FocusHandle,
-}
-
-impl EventEmitter<PopoverEvent> for PopoverHost {}
-
-impl Focusable for PopoverHost {
-    fn focus_handle(&self, _cx: &gpui::App) -> FocusHandle {
-        self.focus_handle.clone()
-    }
-}
-
-impl PopoverHost {
-    pub fn new(cx: &mut Context<Self>) -> Self {
-        Self {
-            opened: false,
-            mode: PopoverMode::InWindow,
-            anchor_id: None,
-            anchor_bounds: None,
-            origin: Point::default(),
-            size: Size::default(),
-            child_list_open: false,
-            focused_anchor_id: None,
-            focus_handle: cx.focus_handle(),
-        }
-    }
-
-    pub const fn is_open(&self) -> bool {
-        self.opened
-    }
-
-    pub const fn mode(&self) -> PopoverMode {
-        self.mode
-    }
-
-    pub const fn origin(&self) -> Point<Pixels> {
-        self.origin
-    }
-
-    pub const fn anchor_bounds(&self) -> Option<Bounds<Pixels>> {
-        self.anchor_bounds
-    }
-
-    pub const fn size(&self) -> Size<Pixels> {
-        self.size
-    }
-
-    pub const fn is_child_list_open(&self) -> bool {
-        self.child_list_open
-    }
-
-    pub fn focused_anchor_id(&self) -> Option<&str> {
-        self.focused_anchor_id.as_deref()
-    }
-
-    /// Opens the popover at `anchor` (or centered in `viewport` when `anchor` is `None`).
-    pub fn open_at(
-        &mut self,
-        anchor_id: Option<&str>,
-        anchor: Option<Bounds<Pixels>>,
-        viewport: Size<Pixels>,
-        content_size: Size<Pixels>,
-        cx: &mut Context<Self>,
-    ) {
-        if self.opened {
-            self.keep(cx);
-        }
-        self.anchor_id = anchor_id.map(str::to_owned);
-        self.anchor_bounds = anchor;
-        self.size = content_size;
-        self.child_list_open = false;
-
-        let vp_w = f32::from(viewport.width);
-        let vp_h = f32::from(viewport.height);
-        let content_w = f32::from(content_size.width);
-        let content_h = f32::from(content_size.height);
-
-        if let Some(a) = anchor {
-            let a_top = f32::from(a.origin.y);
-            let a_bottom = a_top + f32::from(a.size.height);
-            let fits_below = a_bottom + content_h <= vp_h;
-            let fits_above = a_top - content_h >= 0.0;
-            if content_w > vp_w || (!fits_below && !fits_above) {
-                self.mode = PopoverMode::Windowed;
-                self.origin = Point {
-                    x: a.origin.x,
-                    y: px(a_bottom),
-                };
-            } else {
-                self.mode = PopoverMode::InWindow;
-                let available = Bounds {
-                    origin: Point::default(),
-                    size: viewport,
-                };
-                self.origin = fit_menu_origin(
-                    available,
-                    a,
-                    Point {
-                        x: a.origin.x,
-                        y: px(a_bottom),
-                    },
-                    content_size,
-                );
-            }
-        } else {
-            self.mode = PopoverMode::InWindow;
-            self.origin = Point {
-                x: px((vp_w - content_w) / 2.0),
-                y: px(((vp_h - content_h) / 2.0).max(0.0)),
-            };
-        }
-
-        self.opened = true;
-        cx.emit(PopoverEvent::Opened);
-        cx.notify();
-    }
-
-    /// Handles a click on an anchor button: closes without reopening if this anchor owns the popover.
-    pub fn toggle_anchor(
-        &mut self,
-        anchor_id: &str,
-        anchor: Bounds<Pixels>,
-        viewport: Size<Pixels>,
-        content_size: Size<Pixels>,
-        cx: &mut Context<Self>,
-    ) {
-        if self.opened && self.anchor_id.as_deref() == Some(anchor_id) {
-            self.keep(cx);
-            return;
-        }
-        self.open_at(Some(anchor_id), Some(anchor), viewport, content_size, cx);
-    }
-
-    pub fn open_child_list(&mut self, cx: &mut Context<Self>) {
-        if self.opened {
-            self.child_list_open = true;
-            cx.notify();
-        }
-    }
-
-    /// Clicks outside both the popover and any open child dropdown list, closing both and keeping.
-    pub fn click_outside(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.opened {
-            return false;
-        }
-        self.child_list_open = false;
-        self.keep(cx)
-    }
-
-    pub fn keep(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.opened {
-            return false;
-        }
-        self.opened = false;
-        self.child_list_open = false;
-        self.focused_anchor_id = self.anchor_id.clone();
-        cx.emit(PopoverEvent::Kept);
-        cx.notify();
-        true
-    }
-
-    pub fn revert(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.opened {
-            return false;
-        }
-        self.opened = false;
-        self.child_list_open = false;
-        self.focused_anchor_id = self.anchor_id.clone();
-        cx.emit(PopoverEvent::Reverted);
-        cx.notify();
-        true
-    }
-}
-
-/// Control category checked for right-click context menu policy.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ContextMenuFieldKind {
-    PlainTextField,
-    SpinBox,
-}
-
-/// Returns whether right-clicking `kind` opens a text context menu (`false` for spin boxes).
-pub const fn field_opens_context_menu(kind: ContextMenuFieldKind) -> bool {
-    matches!(kind, ContextMenuFieldKind::PlainTextField)
-}
-
-/// Tooltip timing derived from the platform wake-up delay.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ToolTipTiming {
-    pub delay_ms: u64,
-    pub timeout_ms: u64,
-}
-
-impl ToolTipTiming {
-    pub const fn from_platform_delay(wake_up_delay_ms: u64) -> Self {
-        Self {
-            delay_ms: wake_up_delay_ms,
-            timeout_ms: MIN_TOOLTIP_TIMEOUT_MS,
-        }
-    }
-}
-
-/// Log record written for every toast posted to [`ToastStackHost`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ToastLogRecord {
-    pub id: u64,
-    pub severity: NoticeSeverity,
-    pub title: String,
-    pub body: String,
-}
-
-/// Visible toast entry inside [`ToastStackHost`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StackedToast {
-    pub id: u64,
-    pub severity: NoticeSeverity,
-    pub title: String,
-    pub body: String,
-    pub posted_at_ms: u64,
-}
-
-/// Events emitted by [`ToastStackHost`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ToastStackEvent {
-    OpenLogRequested { entry_index: usize },
-}
-
-/// Three-deep toast stack that evicts info before warnings/errors, folds overflow, and logs everything.
-pub struct ToastStackHost {
-    settings: Entity<SettingsEntity>,
-    i18n: Entity<I18nEntity>,
-    entries: Vec<StackedToast>,
-    log: Vec<ToastLogRecord>,
-    folded: usize,
-    fade_after_ms: u64,
-    next_id: u64,
-    _settings_sub: Subscription,
-}
-
-impl EventEmitter<ToastStackEvent> for ToastStackHost {}
-
-impl ToastStackHost {
-    pub fn new(
-        settings: Entity<SettingsEntity>,
-        i18n: Entity<I18nEntity>,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let sub = cx.subscribe(&settings, |this, settings, _: &SettingsChanged, cx| {
-            if !settings
-                .read(cx)
-                .boolean(ids::NOTICES_TOASTS, SettingsWindowId(0))
-            {
-                this.entries.clear();
-                this.folded = 0;
-                cx.notify();
-            }
-        });
-        Self {
-            settings,
-            i18n,
-            entries: Vec::new(),
-            log: Vec::new(),
-            folded: 0,
-            fade_after_ms: 4_000,
-            next_id: 1,
-            _settings_sub: sub,
-        }
-    }
-
-    pub fn set_fade_after_ms(&mut self, ms: u64) {
-        self.fade_after_ms = ms;
-    }
-
-    pub fn entries(&self) -> &[StackedToast] {
-        &self.entries
-    }
-
-    pub fn folded(&self) -> usize {
-        self.folded
-    }
-
-    pub fn more_banner_visible(&self) -> bool {
-        self.folded > 0
-    }
-
-    pub fn more_banner_label(&self, cx: &gpui::App) -> String {
-        let mut args = FluentArgs::new();
-        args.set("count", self.folded);
-        self.i18n
-            .read(cx)
-            .runtime()
-            .format("main-window-more-notice-s", &args)
-    }
-
-    pub fn log_records(&self) -> &[ToastLogRecord] {
-        &self.log
-    }
-
-    pub fn log_history_text(&self) -> String {
-        self.log
-            .iter()
-            .map(|r| {
-                if r.body.is_empty() {
-                    r.title.clone()
-                } else {
-                    format!("{}: {}", r.title, r.body)
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-    }
-
-    pub fn warning_count(&self) -> usize {
-        self.log
-            .iter()
-            .filter(|r| r.severity == NoticeSeverity::Warning)
-            .count()
-    }
-
-    pub fn error_count(&self) -> usize {
-        self.log
-            .iter()
-            .filter(|r| r.severity == NoticeSeverity::Error)
-            .count()
-    }
-
-    /// Posts a toast at `now_ms`, returning its id (`0` when `notices.toasts` is disabled).
-    pub fn post(
-        &mut self,
-        severity: NoticeSeverity,
-        title: impl Into<String>,
-        body: impl Into<String>,
-        now_ms: u64,
-        cx: &mut Context<Self>,
-    ) -> u64 {
-        let title = title.into();
-        let body = body.into();
-        let id = self.next_id;
-        self.next_id += 1;
-        self.log.push(ToastLogRecord {
-            id,
-            severity,
-            title: title.clone(),
-            body: body.clone(),
-        });
-
-        let enabled = self
-            .settings
-            .read(cx)
-            .boolean(ids::NOTICES_TOASTS, SettingsWindowId(0));
-        if !enabled {
-            return 0;
-        }
-
-        self.entries.insert(
-            0,
-            StackedToast {
-                id,
-                severity,
-                title,
-                body,
-                posted_at_ms: now_ms,
-            },
-        );
-        while self.entries.len() > MAX_VISIBLE_TOAST_STACK {
-            if let Some(oldest_info) = self
-                .entries
-                .iter()
-                .rposition(|e| e.severity == NoticeSeverity::Info)
-            {
-                self.entries.remove(oldest_info);
-            } else {
-                self.entries.pop();
-                self.folded += 1;
-            }
-        }
-        cx.notify();
-        id
-    }
-
-    pub fn dismiss(&mut self, id: u64, cx: &mut Context<Self>) -> bool {
-        let before = self.entries.len();
-        self.entries.retain(|e| e.id != id);
-        let removed = self.entries.len() != before;
-        if removed {
-            cx.notify();
-        }
-        removed
-    }
-
-    pub fn clear(&mut self, cx: &mut Context<Self>) {
-        self.entries.clear();
-        self.folded = 0;
-        cx.notify();
-    }
-
-    /// Opens the Log from the folded overflow banner and resets `folded` to zero.
-    pub fn open_log_from_more(&mut self, cx: &mut Context<Self>) {
-        self.folded = 0;
-        cx.emit(ToastStackEvent::OpenLogRequested { entry_index: 0 });
-        cx.notify();
-    }
-
-    /// Opens the Log focused on the newest logged entry from a toast's Details action.
-    pub fn open_log_for_details(&mut self, cx: &mut Context<Self>) {
-        let entry_index = self.log.len();
-        cx.emit(ToastStackEvent::OpenLogRequested { entry_index });
-        cx.notify();
-    }
-
-    /// Expires `Info` toasts older than `fade_after_ms`; warnings and errors remain until dismissed.
-    pub fn tick(&mut self, now_ms: u64, cx: &mut Context<Self>) -> usize {
-        let before = self.entries.len();
-        let fade_after = self.fade_after_ms;
-        self.entries.retain(|entry| {
-            entry.severity != NoticeSeverity::Info
-                || now_ms.saturating_sub(entry.posted_at_ms) < fade_after
-        });
-        let expired = before - self.entries.len();
-        if expired > 0 {
-            cx.notify();
-        }
-        expired
-    }
-}
-
-/// Events emitted by [`InlineBarHost`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum InlineBarEvent {
-    Closed,
-}
-
-/// Inline notification bar with severity icon role, optional action slot, and `closable` toggle.
-pub struct InlineBarHost {
-    severity: NoticeSeverity,
-    closable: bool,
-    action_id: Option<String>,
-    closed: bool,
-}
-
-impl EventEmitter<InlineBarEvent> for InlineBarHost {}
-
-impl InlineBarHost {
-    pub fn new(severity: NoticeSeverity, closable: bool, action_id: Option<String>) -> Self {
-        Self {
-            severity,
-            closable,
-            action_id,
-            closed: false,
-        }
-    }
-
-    pub const fn severity(&self) -> NoticeSeverity {
-        self.severity
-    }
-
-    pub const fn icon_role(&self) -> &'static str {
-        self.severity.icon_role()
-    }
-
-    pub fn set_severity(&mut self, severity: NoticeSeverity, cx: &mut Context<Self>) {
-        self.severity = severity;
-        cx.notify();
-    }
-
-    pub const fn closable(&self) -> bool {
-        self.closable
-    }
-
-    pub fn set_closable(&mut self, closable: bool, cx: &mut Context<Self>) {
-        self.closable = closable;
-        cx.notify();
-    }
-
-    pub const fn close_button_visible(&self) -> bool {
-        self.closable
-    }
-
-    pub fn action_id(&self) -> Option<&str> {
-        self.action_id.as_deref()
-    }
-
-    pub const fn is_closed(&self) -> bool {
-        self.closed
-    }
-
-    pub fn click_close(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.closable {
-            return false;
-        }
-        self.closed = true;
-        cx.emit(InlineBarEvent::Closed);
-        cx.notify();
-        true
-    }
-}
-
-/// One selectable row in [`ListChooser`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ListChooserRow {
-    pub text: String,
-    pub detail: Option<String>,
-}
-
-impl ListChooserRow {
-    pub fn simple(text: impl Into<String>) -> Self {
-        Self {
-            text: text.into(),
-            detail: None,
-        }
-    }
-
-    pub fn with_detail(text: impl Into<String>, detail: impl Into<String>) -> Self {
-        Self {
-            text: text.into(),
-            detail: Some(detail.into()),
-        }
-    }
-}
-
-/// Request specification for [`ListChooser::choose`].
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ListChooserSpec {
-    pub title: String,
-    pub text: Option<String>,
-    pub rows: Vec<ListChooserRow>,
-    pub accept_text: Option<String>,
-    pub anchored: bool,
-}
-
-pub type ListChooserCallback = Box<dyn FnOnce(Option<usize>) + 'static>;
-
-/// Single-row chooser rendered as an anchored popover or unanchored compact dialog with bounded list scroll.
-pub struct ListChooser {
-    i18n: Entity<I18nEntity>,
-    opened: bool,
-    in_popover: bool,
-    title: String,
-    text: Option<String>,
-    rows: Vec<ListChooserRow>,
-    accept_text: Option<String>,
-    current: usize,
-    callback: Option<ListChooserCallback>,
-    focus_handle: FocusHandle,
-    scroll: ScrollHandle,
-}
-
-impl Focusable for ListChooser {
-    fn focus_handle(&self, _cx: &gpui::App) -> FocusHandle {
-        self.focus_handle.clone()
-    }
-}
-
-impl ListChooser {
-    pub const ROW_HEIGHT_PX: f32 = 28.0;
-    pub const MAX_LIST_HEIGHT_PX: f32 = 8.0 * Self::ROW_HEIGHT_PX;
-    pub const COMPACT_LIST_WIDTH_PX: f32 = 352.0;
-
-    pub fn new(i18n: Entity<I18nEntity>, cx: &mut Context<Self>) -> Self {
-        Self {
-            i18n,
-            opened: false,
-            in_popover: false,
-            title: String::new(),
-            text: None,
-            rows: Vec::new(),
-            accept_text: None,
-            current: 0,
-            callback: None,
-            focus_handle: cx.focus_handle(),
-            scroll: ScrollHandle::new(),
-        }
-    }
-
-    pub const fn is_open(&self) -> bool {
-        self.opened
-    }
-
-    pub const fn in_popover(&self) -> bool {
-        self.in_popover
-    }
-
-    pub fn text(&self) -> Option<&str> {
-        self.text.as_deref()
-    }
-
-    pub fn accept_label(&self, cx: &gpui::App) -> String {
-        self.accept_text.clone().unwrap_or_else(|| {
-            self.i18n
-                .read(cx)
-                .runtime()
-                .get("main-window-ok")
-                .into_owned()
-        })
-    }
-
-    pub fn content_height_px(&self) -> f32 {
-        self.rows.len() as f32 * Self::ROW_HEIGHT_PX
-    }
-
-    pub fn list_height_px(&self) -> f32 {
-        self.content_height_px().min(Self::MAX_LIST_HEIGHT_PX)
-    }
-
-    pub fn scrollbar_visible(&self) -> bool {
-        self.content_height_px() > self.list_height_px()
-    }
-
-    pub fn choose(
-        &mut self,
-        spec: ListChooserSpec,
-        callback: Option<ListChooserCallback>,
-        cx: &mut Context<Self>,
-    ) {
-        self.title = spec.title;
-        self.text = spec.text;
-        self.rows = spec.rows;
-        self.accept_text = spec.accept_text;
-        self.in_popover = spec.anchored;
-        self.current = 0;
-        self.callback = callback;
-        self.opened = true;
-        cx.notify();
-    }
-
-    pub fn move_down(&mut self, cx: &mut Context<Self>) {
-        if !self.rows.is_empty() && self.current + 1 < self.rows.len() {
-            self.current += 1;
-            self.scroll.scroll_to_item(self.current);
-            cx.notify();
-        }
-    }
-
-    pub fn move_up(&mut self, cx: &mut Context<Self>) {
-        if self.current > 0 {
-            self.current -= 1;
-            self.scroll.scroll_to_item(self.current);
-            cx.notify();
-        }
-    }
-
-    pub fn pick(&mut self, index: usize, cx: &mut Context<Self>) -> bool {
-        if !self.opened || index >= self.rows.len() {
-            return false;
-        }
-        self.opened = false;
-        if let Some(cb) = self.callback.take() {
-            cb(Some(index));
-        }
-        cx.notify();
-        true
-    }
-
-    pub fn press_enter(&mut self, cx: &mut Context<Self>) -> bool {
-        self.pick(self.current, cx)
-    }
-
-    pub fn cancel(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.opened {
-            return false;
-        }
-        self.opened = false;
-        if let Some(cb) = self.callback.take() {
-            cb(None);
-        }
-        cx.notify();
-        true
-    }
-}
-
-impl Render for ListChooser {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if !self.opened {
-            return div().id("hikari-list-chooser");
-        }
-        let c = ControlColours::active(cx);
-        let framed = !self.in_popover;
-        let list_focused = self.focus_handle.is_focused(window);
-        let entity = cx.entity();
-        let mut list = div()
-            .id("hikari-list-chooser-list")
-            .role(gpui::accesskit::Role::List)
-            .aria_label(self.title.clone())
-            .h(px(self.list_height_px()))
-            .flex_1()
-            .min_w_0()
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            .flex()
-            .flex_col();
-        for (index, row) in self.rows.iter().enumerate() {
-            let highlighted = index == self.current;
-            let (ink, detail_ink) = if highlighted {
-                (c.on_accent, c.on_accent)
-            } else {
-                (c.text, c.muted)
-            };
-            let picker = entity.clone();
-            let in_popover = self.in_popover;
-            let mut item = div()
-                .id(("hikari-list-chooser-row", index))
-                .role(gpui::accesskit::Role::ListItem)
-                .aria_label(row.text.clone())
-                .flex_shrink_0()
-                .w_full()
-                .h(px(Self::ROW_HEIGHT_PX))
-                .px(px(6.0))
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(10.0))
-                .text_color(rgba(ink))
-                .on_click(move |event, _, cx| {
-                    picker.update(cx, |this, cx| {
-                        if in_popover || event.click_count() > 1 {
-                            this.pick(index, cx);
-                        } else {
-                            this.current = index;
-                            cx.notify();
-                        }
-                    });
-                })
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .child(row.text.clone()),
-                );
-            if highlighted {
-                item = item.bg(rgba(c.accent));
-            }
-            if let Some(detail) = &row.detail {
-                item = item.child(div().text_color(rgba(detail_ink)).child(detail.clone()));
-            }
-            list = list.child(item);
-        }
-        let mut frame = div().w(px(if framed {
-            Self::COMPACT_LIST_WIDTH_PX
-        } else {
-            200.0
-        }));
-        if framed {
-            frame = frame
-                .p(px(3.0))
-                .bg(rgba(c.field))
-                .border_1()
-                .border_color(rgba(if list_focused { c.focus } else { c.line }));
-        }
-        frame = frame.child(
-            div()
-                .flex()
-                .flex_row_for(program_direction(cx))
-                .child(list)
-                .when(self.scrollbar_visible(), |row| {
-                    row.child(
-                        ScrollBar::vertical("hikari-list-chooser-scroll", &self.scroll).always_on(),
-                    )
-                }),
-        );
-
-        let keys = cx.listener(|this, event: &KeyDownEvent, _window, cx| {
-            match event.keystroke.key.as_str() {
-                "down" => this.move_down(cx),
-                "up" => this.move_up(cx),
-                "enter" => {
-                    this.press_enter(cx);
-                }
-                "escape" => {
-                    this.cancel(cx);
-                }
-                _ => return,
-            }
-            cx.stop_propagation();
-        });
-        let surface = if framed {
-            let (accept, cancel_label) = (
-                self.accept_label(cx),
-                self.i18n
-                    .read(cx)
-                    .runtime()
-                    .get("main-window-cancel")
-                    .into_owned(),
-            );
-            let mut card = DialogCard::new("hikari-list-chooser-card", self.title.clone());
-            if let Some(text) = &self.text {
-                card = card.body(
-                    div()
-                        .mt(px(4.0))
-                        .type_role(TypeRole::DIALOG_TITLE, cx)
-                        .child(text.clone()),
-                );
-            }
-            let taker = entity.clone();
-            let canceller = entity.clone();
-            card.body(frame)
-                .button(
-                    Button::new("hikari-list-chooser-take", accept)
-                        .primary()
-                        .disabled(self.rows.is_empty())
-                        .on_click(move |_, _, cx| {
-                            taker.update(cx, |this, cx| {
-                                this.press_enter(cx);
-                            });
-                        }),
-                )
-                .button(
-                    Button::new("hikari-list-chooser-cancel", cancel_label).on_click(
-                        move |_, _, cx| {
-                            canceller.update(cx, |this, cx| {
-                                this.cancel(cx);
-                            });
-                        },
-                    ),
-                )
-                .into_any_element()
-        } else {
-            crate::controls::popover_surface(&c)
-                .p(px(4.0))
-                .child(frame)
-                .into_any_element()
-        };
-        control_scope(
-            div()
-                .id("hikari-list-chooser")
-                .track_focus(&self.focus_handle)
-                .absolute()
-                .inset_0()
-                .occlude()
-                .child(crate::covers_web_views())
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_color(rgba(c.text))
-                .on_key_down(keys)
-                .child(surface),
-        )
     }
 }
 
@@ -1919,26 +1003,6 @@ impl CalendarDate {
         Some(Self { year, month, day })
     }
 
-    pub const fn ymd_int(self) -> i32 {
-        self.year * 10_000 + self.month as i32 * 100 + self.day as i32
-    }
-
-    pub fn format_short(self) -> String {
-        format!("{:04}-{:02}-{:02}", self.year, self.month, self.day)
-    }
-
-    pub fn parse_short(raw: &str) -> Option<Self> {
-        let trimmed = raw.trim();
-        let mut parts = trimmed.split('-');
-        let y: i32 = parts.next()?.parse().ok()?;
-        let m: u8 = parts.next()?.parse().ok()?;
-        let d: u8 = parts.next()?.parse().ok()?;
-        if parts.next().is_some() {
-            return None;
-        }
-        Self::new(y, m, d)
-    }
-
     pub fn add_days(self, delta: i64) -> Self {
         let days = civil_to_days(self.year, self.month, self.day) + delta;
         let (year, month, day) = days_to_civil(days);
@@ -1948,10 +1012,6 @@ impl CalendarDate {
     /// Day of the week, 0 for Sunday.
     pub fn weekday(self) -> u8 {
         (civil_to_days(self.year, self.month, self.day) + 4).rem_euclid(7) as u8
-    }
-
-    pub fn back_days(self, days: u32) -> Self {
-        self.add_days(-(days as i64))
     }
 
     /// Moves `months` calendar months earlier, clamping day to the target month's end.

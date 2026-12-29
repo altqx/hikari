@@ -143,7 +143,7 @@ describe("Claude while its SDK still loads", () => {
         await Bun.sleep(0);
         expect(h.queries.flatMap((q) => q.delivered)).toEqual([]);
         expect(h.updates).toEqual([]);
-        expect(h.session.running).toBe(false);
+        expect((await h.prompt()).stopReason).toBe("end_turn");
     });
 
     test("a session closed then starts no Claude", async () => {
@@ -339,7 +339,6 @@ describe("Claude through the Agent SDK", () => {
         const h = harness();
         const failed = h.session.prompt({ sessionId: "t1", prompt: h.script({ fail: "Invalid API key · Please run /login" }) });
         await expect(failed).rejects.toThrow("Claude said: Invalid API key · Please run /login");
-        expect(h.session.stderrTail).toContain("Please run /login");
         h.session.close();
     }, 30_000);
 

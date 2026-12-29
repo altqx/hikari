@@ -1,6 +1,5 @@
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
-/// Bytes on their way between a plugin and its programs that the other side hasn't taken yet.
 #[derive(Debug)]
 pub(crate) struct Backlog {
     limit: usize,
@@ -8,7 +7,6 @@ pub(crate) struct Backlog {
     taken: Condvar,
 }
 
-/// Some of a [`Backlog`]; dropping it makes room for more.
 #[derive(Debug)]
 pub struct Waiting {
     backlog: Arc<Backlog>,
@@ -24,7 +22,6 @@ impl Backlog {
         })
     }
 
-    /// Blocks until `bytes` more fit. More than the limit fits only into an empty backlog.
     pub(crate) fn add(self: &Arc<Self>, bytes: usize) -> Waiting {
         let held = self.bytes.lock().unwrap_or_else(PoisonError::into_inner);
         let mut held = self

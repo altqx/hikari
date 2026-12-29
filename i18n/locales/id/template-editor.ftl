@@ -98,21 +98,13 @@ template-editor-code-for-each-furigana-syllable = Kode untuk tiap suku kata furi
 
 template-editor-from-a-preset-078db356 = Dari prasetel
 
-template-editor-1-line = 1 baris
-
 template-editor-lines = { $count } baris
 
 template-editor-loop-the-line = Ulangi baris
 
-template-editor-1-template-line = 1 baris templat
-
 template-editor-template-lines = { $count } baris templat
 
-template-editor-1-code-line = 1 baris kode
-
 template-editor-code-lines = { $count } baris kode
-
-template-editor-1-karaoke-line = 1 baris karaoke
 
 template-editor-karaoke-lines = { $count } baris karaoke
 
@@ -131,8 +123,6 @@ template-editor-no-preview-of-line-the = Tidak dapat menampilkan pratinjau baris
 template-editor-line-changed-since-the-last = Baris { $arg1 } berubah sejak terakhir diterapkan; baris hasil generasi sudah usang.
 
 template-editor-template-lines-changed-since-the = { $count } baris templat berubah sejak terakhir diterapkan; baris hasil generasi sudah usang.
-
-template-editor-apply-to-every-karaoke-line = Terapkan ke semua baris karaoke
 
 template-editor-apply-to-the-selected-lines = Terapkan ke baris terpilih
 

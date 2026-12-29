@@ -50,12 +50,6 @@ hotkeys-quick-fix = Sửa nhanh
 
 hotkeys-repeat-last-ai-action = Lặp lại thao tác AI gần nhất
 
-hotkeys-this-shortcut-already-exists-for = Phím tắt này đã được gán cho "{ $arg1 }".
-
-hotkeys-this-shortcut-already-exists-in-ac18e018 = Phím tắt này đã được gán cho "{ $arg1 }" trong các cửa sổ khác.
-
-hotkeys-this-shortcut-already-exists-in-4ef15eff = Phím tắt này đã được gán cho "{ $arg1 }" trong một cửa sổ khác.
-
 hotkeys-exit = Thoát
 
 hotkeys-the-shortcut-of-view-all = Đã gỡ phím tắt { $arg1 } của "Xem tất cả". Chế độ sắp xếp khung nhìn đã bỏ; hãy dùng bộ chuyển bố cục thay thế.
@@ -1101,8 +1095,6 @@ hotkeys-group-visual-tools = Công cụ trực quan
 hotkeys-group-vector-clip-tools = Công cụ cắt vectơ
 
 hotkeys-group-navigation = Điều hướng
-
-hotkeys-group-macros-and-plugins = Macro và plugin
 
 hotkeys-increase-text-size = Tăng cỡ chữ
 

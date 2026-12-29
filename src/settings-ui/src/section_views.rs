@@ -14,7 +14,6 @@ use crate::panel::{SettingsPanelView, VisibleSettingRow};
 use crate::qt_page::ROW_PAD_X;
 use crate::sidebar::parent_page_of;
 
-/// Sections [`SettingsPanelView::section_view`] draws, also when they have no setting rows.
 const OWN_SECTIONS: &[&str] = &[
     "appearance.theme",
     "appearance.accentColour",
@@ -54,7 +53,6 @@ pub(crate) fn has_own_view(section: &str, cx: &App) -> bool {
 }
 
 impl SettingsPanelView {
-    /// The section's own controls under its title, or `None` for one row per setting.
     pub(crate) fn section_view(
         &mut self,
         section: &str,
@@ -90,7 +88,6 @@ impl SettingsPanelView {
         })
     }
 
-    /// Whether the page leaves the section out, title included.
     pub(crate) fn section_hidden(&self, section: &str, cx: &App) -> bool {
         if self.tab(cx) == SettingsTab::Project {
             return false;
@@ -109,7 +106,6 @@ impl SettingsPanelView {
         settings.boolean(ids::AI_OFF, WindowId::YOURS)
     }
 
-    /// Takes the hidden rows and sections out of `found`. What was found in the sections of AI that is off leads to its switch.
     pub(crate) fn leave_out_hidden(&self, found: &mut CatalogueSearchResult, cx: &App) {
         for row in CATALOGUE_ROWS {
             if !self.row_offered(row.setting, cx) && found.settings.remove(row.setting) {
@@ -149,13 +145,12 @@ impl SettingsPanelView {
         Some(div().p(px(ROW_PAD_X)).child(view).into_any_element())
     }
 
-    /// The sections drawn on `page_id` for the current search, each with its setting rows.
     pub(crate) fn page_sections(
         &self,
         page_id: &str,
         cx: &App,
     ) -> Vec<(&'static str, Vec<VisibleSettingRow>)> {
-        let mut rows = self.rows_of_page(page_id, &self.modified, cx);
+        let mut rows = self.rows_of_page(page_id, cx);
         CATALOGUE_SECTIONS
             .iter()
             .map(|section| section.id)

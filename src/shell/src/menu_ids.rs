@@ -1,6 +1,3 @@
-//! Command ids behind the View > Layout and View > Panels rows and the panel `⋯` menu.
-//! qt-final drives these through QML actions with no hotkey id; the app registers handlers.
-
 pub const VIEW_LAYOUT_EDITING: &str = "VIEW_LAYOUT_EDITING";
 pub const VIEW_LAYOUT_TIMING: &str = "VIEW_LAYOUT_TIMING";
 pub const VIEW_LAYOUT_TRANSLATION: &str = "VIEW_LAYOUT_TRANSLATION";

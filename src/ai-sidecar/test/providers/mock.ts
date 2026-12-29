@@ -21,7 +21,6 @@ interface State {
     buffer: string;
 }
 
-/** A provider on 127.0.0.1 that answers each request with the next reply, one write per chunk. */
 export class MockProvider {
     readonly replies: Reply[] = [];
     readonly received: Received[] = [];
@@ -117,7 +116,6 @@ export function sse(event: string, data: unknown): string {
 
 export const data = (o: unknown) => sse("", o);
 
-/** Splits each chunk in two at an awkward byte, so lines arrive in pieces. */
 export function ragged(chunks: string[]): string[] {
     return chunks.flatMap((c) => {
         const at = Math.floor(c.length / 3);

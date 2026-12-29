@@ -1,6 +1,4 @@
-use hikari_automation::{
-    AutomationRun, AutomationRunLines, AutomationRuns, RunCutNotes, RunLineLevel,
-};
+use hikari_automation::{AutomationRun, AutomationRuns, RunCutNotes, RunLineLevel};
 
 use crate::script_dialog::tr;
 
@@ -44,7 +42,6 @@ pub enum MacroFinishKind {
     Failed,
     /// The document doesn't take the macro's changes.
     Refused,
-    /// The user force stopped it.
     Stopped,
     /// The script's helper ended.
     Lost,
@@ -53,10 +50,8 @@ pub enum MacroFinishKind {
     DocumentReloaded,
 }
 
-/// Manages the Automation progress notice/card lifecycle, macro-own-time delay budget, and run logs.
 pub struct AutomationProgressController {
     runs: AutomationRuns,
-    card_delay_ms: u64,
     active_run_id: Option<i32>,
     card_run_id: Option<i32>,
     card_state: ProgressCardState,
@@ -83,7 +78,6 @@ impl AutomationProgressController {
     pub fn new() -> Self {
         Self {
             runs: AutomationRuns::new(),
-            card_delay_ms: DEFAULT_CARD_DELAY_MS,
             active_run_id: None,
             card_run_id: None,
             card_state: ProgressCardState::Hidden,
@@ -113,14 +107,6 @@ impl AutomationProgressController {
         &mut self.runs
     }
 
-    pub fn set_card_delay_ms(&mut self, ms: u64) {
-        self.card_delay_ms = ms;
-    }
-
-    pub fn card_delay_ms(&self) -> u64 {
-        self.card_delay_ms
-    }
-
     pub fn running(&self) -> bool {
         self.active_run_id.is_some()
     }
@@ -131,10 +117,6 @@ impl AutomationProgressController {
 
     pub fn card_state(&self) -> ProgressCardState {
         self.card_state
-    }
-
-    pub fn card_state_str(&self) -> &'static str {
-        self.card_state.as_str()
     }
 
     pub fn card_text(&self) -> &str {
@@ -193,7 +175,6 @@ impl AutomationProgressController {
         self.problems
     }
 
-    /// Adds the app's own line to the run's log.
     pub fn note(&mut self, text: &str, level: RunLineLevel) {
         if let Some(id) = self.active_run_id {
             self.runs.note(id, text, level);
@@ -215,7 +196,7 @@ impl AutomationProgressController {
         }
         self.macro_elapsed_ms = self.macro_elapsed_ms.saturating_add(delta_ms);
         if self.card_state == ProgressCardState::Notice
-            && self.macro_elapsed_ms >= self.card_delay_ms
+            && self.macro_elapsed_ms >= DEFAULT_CARD_DELAY_MS
         {
             self.card_state = ProgressCardState::Running;
         }
@@ -249,7 +230,7 @@ impl AutomationProgressController {
         let Some(id) = self.active_run_id else {
             return;
         };
-        if self.runs.append(id, text, level).is_some() {
+        if self.runs.append(id, text, level) {
             self.had_output = true;
             if self.card_state == ProgressCardState::Notice {
                 self.card_state = ProgressCardState::Running;
@@ -345,18 +326,5 @@ impl AutomationProgressController {
 
     pub fn run(&self, id: i32) -> Option<&AutomationRun> {
         self.runs.run(id)
-    }
-
-    pub fn filtered_lines(
-        &self,
-        run_id: i32,
-        level_limit: i32,
-        filter: &str,
-    ) -> AutomationRunLines {
-        let mut lines = AutomationRunLines::new();
-        lines.set_run(&self.runs, run_id);
-        lines.set_level_limit(&self.runs, level_limit);
-        lines.set_filter_text(&self.runs, filter);
-        lines
     }
 }

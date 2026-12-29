@@ -12,6 +12,7 @@ use hikari_seams::{ProcessHandle, StartedProcess};
 use process::Launch;
 use std::ffi::OsString;
 use std::io::{ErrorKind, Read, Write};
+use std::ops::Deref;
 use std::process::Command;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle, ThreadId};
@@ -472,20 +473,12 @@ impl HelperHandle {
         self.inner.fail_now(true);
     }
 
-    pub fn rejected_frames(&self) -> usize {
-        self.inner.lock_state().core.rejected_frames()
-    }
-
     pub fn outstanding(&self) -> usize {
         self.inner.lock_state().core.outstanding()
     }
 
     pub fn diagnostics(&self) -> Vec<u8> {
         self.inner.lock_state().core.diagnostics().to_vec()
-    }
-
-    pub fn dropped_diagnostic_bytes(&self) -> usize {
-        self.inner.lock_state().core.dropped_diagnostic_bytes()
     }
 
     pub fn process_id(&self) -> u32 {
@@ -495,7 +488,7 @@ impl HelperHandle {
 
 /// Owns a helper child process speaking the HKRI protocol over stdin/stdout and diagnostics over stderr.
 pub struct HelperHost {
-    inner: Arc<HostInner>,
+    handle: HelperHandle,
 }
 
 impl HelperHost {
@@ -516,58 +509,58 @@ impl HelperHost {
     }
 
     fn launching(launch: Launch, protocol_version: u16, limits: Limits) -> Self {
-        Self {
-            inner: Arc::new(HostInner {
-                launch: Mutex::new(Some(launch)),
-                state: Mutex::new(Shared {
-                    core: HostCore::new(protocol_version, limits),
-                    stopping: false,
-                    write_closed: false,
-                    writer_inflight: false,
-                    lifecycle: None,
-                    process_id: 0,
-                    in_callback: 0,
-                    callback_thread: None,
-                }),
-                writer_ready: Condvar::new(),
-                state_changed: Condvar::new(),
-                callback_done: Condvar::new(),
-                stdin: Mutex::new(None),
-                child: Mutex::new(None),
-                stderr_thread: Mutex::new(None),
-                threads: Mutex::new(Vec::new()),
+        let inner = Arc::new(HostInner {
+            launch: Mutex::new(Some(launch)),
+            state: Mutex::new(Shared {
+                core: HostCore::new(protocol_version, limits),
+                stopping: false,
+                write_closed: false,
+                writer_inflight: false,
+                lifecycle: None,
+                process_id: 0,
+                in_callback: 0,
+                callback_thread: None,
             }),
+            writer_ready: Condvar::new(),
+            state_changed: Condvar::new(),
+            callback_done: Condvar::new(),
+            stdin: Mutex::new(None),
+            child: Mutex::new(None),
+            stderr_thread: Mutex::new(None),
+            threads: Mutex::new(Vec::new()),
+        });
+        Self {
+            handle: HelperHandle { inner },
         }
     }
 
     pub fn with_prepare(self, prepare: impl FnOnce(&mut Command)) -> Self {
-        if let Some(Launch::Program(command)) = self.inner.lock_launch().as_mut() {
+        if let Some(Launch::Program(command)) = self.handle.inner.lock_launch().as_mut() {
             prepare(command);
         }
         self
     }
 
     pub fn with_lifecycle(self, hook: impl Fn(HostEvent) + Send + Sync + 'static) -> Self {
-        self.inner.lock_state().lifecycle = Some(Arc::new(hook));
+        self.handle.inner.lock_state().lifecycle = Some(Arc::new(hook));
         self
     }
 
     pub fn handle(&self) -> HelperHandle {
-        HelperHandle {
-            inner: Arc::clone(&self.inner),
-        }
+        self.handle.clone()
     }
 
     pub fn start(&self) {
+        let inner = &self.handle.inner;
         let timeout = {
-            let mut guard = self.inner.lock_state();
+            let mut guard = inner.lock_state();
             if !guard.core.begin_start() {
                 return;
             }
             guard.core.limits().handshake_timeout
         };
 
-        let Some(launch) = self.inner.lock_launch().take() else {
+        let Some(launch) = inner.lock_launch().take() else {
             return;
         };
         let StartedProcess {
@@ -579,7 +572,7 @@ impl HelperHost {
             Ok(process) => process,
             Err(_) => {
                 let lifecycle = {
-                    let mut guard = self.inner.lock_state();
+                    let mut guard = inner.lock_state();
                     let (was_live, _) = guard.core.fail();
                     if was_live {
                         guard.lifecycle.clone()
@@ -589,7 +582,7 @@ impl HelperHost {
                 };
                 if let Some(cb) = lifecycle {
                     let handle = thread::spawn(move || cb(HostEvent::Lost));
-                    self.inner.push_thread(handle);
+                    inner.push_thread(handle);
                 }
                 return;
             }
@@ -597,105 +590,40 @@ impl HelperHost {
 
         let pid = handle.id();
 
-        *self
-            .inner
-            .child
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(handle);
-        self.inner.lock_state().process_id = pid;
+        *inner.child.lock().unwrap_or_else(PoisonError::into_inner) = Some(handle);
+        inner.lock_state().process_id = pid;
 
-        let stderr_inner = Arc::clone(&self.inner);
-        *self
-            .inner
+        let stderr_inner = Arc::clone(inner);
+        *inner
             .stderr_thread
             .lock()
             .unwrap_or_else(PoisonError::into_inner) =
             Some(thread::spawn(move || run_stderr(stderr_inner, stderr)));
 
-        *self
-            .inner
-            .stdin
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(stdin);
-        let writer_inner = Arc::clone(&self.inner);
-        self.inner
-            .push_thread(thread::spawn(move || run_writer(writer_inner)));
+        *inner.stdin.lock().unwrap_or_else(PoisonError::into_inner) = Some(stdin);
+        let writer_inner = Arc::clone(inner);
+        inner.push_thread(thread::spawn(move || run_writer(writer_inner)));
 
-        let stdout_inner = Arc::clone(&self.inner);
-        self.inner
-            .push_thread(thread::spawn(move || run_stdout(stdout_inner, stdout)));
+        let stdout_inner = Arc::clone(inner);
+        inner.push_thread(thread::spawn(move || run_stdout(stdout_inner, stdout)));
 
-        let watchdog_inner = Arc::clone(&self.inner);
-        self.inner.push_thread(thread::spawn(move || {
+        let watchdog_inner = Arc::clone(inner);
+        inner.push_thread(thread::spawn(move || {
             run_handshake_watchdog(watchdog_inner, timeout)
         }));
     }
+}
 
-    pub fn state(&self) -> State {
-        self.handle().state()
-    }
+impl Deref for HelperHost {
+    type Target = HelperHandle;
 
-    pub fn session(&self) -> u64 {
-        self.handle().session()
-    }
-
-    pub fn helper_name(&self) -> String {
-        self.handle().helper_name()
-    }
-
-    pub fn request(
-        &self,
-        run: u64,
-        payload: &[u8],
-        handler: impl FnMut(Result<Event, HostError>) + Send + 'static,
-    ) -> Result<u64, HostError> {
-        self.handle().request(run, payload, handler)
-    }
-
-    pub fn push(
-        &self,
-        run: u64,
-        payload: &[u8],
-        handler: impl FnMut(Result<Event, HostError>) + Send + 'static,
-    ) -> Result<u64, HostError> {
-        self.handle().push(run, payload, handler)
-    }
-
-    pub fn cancel(&self, request: u64) {
-        self.handle().cancel(request);
-    }
-
-    pub fn answer(&self, request: u64, call: u64, outcome: Outcome, payload: &[u8]) -> bool {
-        self.handle().answer(request, call, outcome, payload)
-    }
-
-    pub fn stop(&self) {
-        self.handle().stop();
-    }
-
-    pub fn rejected_frames(&self) -> usize {
-        self.handle().rejected_frames()
-    }
-
-    pub fn outstanding(&self) -> usize {
-        self.handle().outstanding()
-    }
-
-    pub fn diagnostics(&self) -> Vec<u8> {
-        self.handle().diagnostics()
-    }
-
-    pub fn dropped_diagnostic_bytes(&self) -> usize {
-        self.handle().dropped_diagnostic_bytes()
-    }
-
-    pub fn process_id(&self) -> u32 {
-        self.handle().process_id()
+    fn deref(&self) -> &HelperHandle {
+        &self.handle
     }
 }
 
 impl Drop for HelperHost {
     fn drop(&mut self) {
-        self.inner.shutdown_on_drop();
+        self.handle.inner.shutdown_on_drop();
     }
 }

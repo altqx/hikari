@@ -190,8 +190,6 @@ tracking-open-tracking-data = เปิดข้อมูลการติด�
 
 tracking-tracking-data-txt = ข้อมูลการติดตาม (*.txt)
 
-tracking-all-files = ไฟล์ทั้งหมด (*)
-
 tracking-apply-motion-data = นำข้อมูลการเคลื่อนไหวไปใช้
 
 tracking-motion-data = ข้อมูลการเคลื่อนไหว

@@ -84,7 +84,6 @@ pub struct FinishedRun {
     pub dialogs: Vec<RecordedDialogAnswer>,
 }
 
-/// Adds as much of `text` to a run's log as still fits.
 pub(super) fn add_to_log(log: &mut String, text: &str) {
     let room = AutomationRuns::MAX_CHARS.saturating_sub(log.len());
     log.push_str(&text[..text.floor_char_boundary(room)]);

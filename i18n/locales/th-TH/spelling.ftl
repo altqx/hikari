@@ -138,8 +138,6 @@ spelling-failed-to-initialise-the-spellchecker = เริ่มตัวตร�
 # A dictionary's language and region code, as in English (US).
 spelling-text-57cffe9a = { $arg1 } ({ $arg2 })
 
-spelling-the-edited-line-cannot-be = นำการแก้ไขไปใช้กับบรรทัดปัจจุบันไม่ได้
-
 spelling-proper-nouns = คำนามเฉพาะ
 
 spelling-names-of-places-organisations-and = ชื่อสถานที่ องค์กร และผลิตภัณฑ์ใช้ตัวพิมพ์ใหญ่ตามมาตรฐาน

@@ -31,7 +31,6 @@ use crate::panels::{PRESET_TYPESETTING, base_preset};
 const REFRESH: Duration = Duration::from_secs(1);
 const REVIEWING_AFTER_NOTE_MS: i64 = 5 * 60 * 1000;
 
-/// The agent whose turns count as "With the AI agent".
 pub(crate) struct PresenceAgent(pub AgentController);
 
 impl Global for PresenceAgent {}

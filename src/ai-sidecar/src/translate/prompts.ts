@@ -60,7 +60,6 @@ export function coherenceSystem(language: string, source?: string): string {
         `${kJsonOnly} Its shape: {"fixes": [{"id": 1, "text": "…", "reason": "…"}]}`;
 }
 
-/** The first JSON object in a model's answer, fenced or not. */
 export function jsonOf(text: string): Record<string, unknown> | undefined {
     const start = text.indexOf("{");
     const end = text.lastIndexOf("}");
@@ -90,7 +89,6 @@ export function strings<T extends string>(value: unknown, keys: readonly T[]): P
     });
 }
 
-/** `[{id, <field>}]` as a map from id to the field's text. */
 export function byId(value: unknown, field: string): Map<number, string> {
     const out = new Map<number, string>();
     if (!Array.isArray(value))

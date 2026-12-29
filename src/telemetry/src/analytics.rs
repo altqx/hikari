@@ -22,6 +22,9 @@ pub const MAX_EVENTS: usize = 1000;
 pub const MAX_BYTES: usize = 1024 * 1024;
 pub const MAX_BATCH_SIZE: usize = 100;
 pub const MAX_LAYOUT_CHANGES: usize = 20;
+pub const FIRST_FLUSH_MS: u64 = 60 * 1000;
+pub const FLUSH_INTERVAL_MS: u64 = 5 * 60 * 1000;
+const UI_FRAMEWORK_VERSION: &str = "0.3.0";
 
 pub const AI_VERSION_PROPERTIES: [&str; 5] = [
     "ai_component_version",
@@ -150,7 +153,6 @@ pub struct BatchRequest {
     pub body: Vec<u8>,
 }
 
-/// Result of posting one batch request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BatchResponse {
     Status(u16),
@@ -188,17 +190,12 @@ pub trait BatchTransport {
 pub type CommandValidator = Box<dyn Fn(&str) -> bool>;
 pub type AiVersionsProvider = Box<dyn Fn() -> Map<String, Value>>;
 
-/// Configuration for an [`Analytics`] instance.
 pub struct AnalyticsConfig {
     pub key: String,
-    pub endpoint: String,
     pub queue_file: Option<PathBuf>,
     pub version: String,
     pub os_version: String,
-    pub ui_framework_version: String,
     pub do_not_track: bool,
-    pub flush_interval_ms: u64,
-    pub first_flush_ms: u64,
     pub now_secs: Box<dyn Fn() -> i64>,
     pub command_validator: Option<CommandValidator>,
     pub ai_versions: Option<AiVersionsProvider>,
@@ -208,14 +205,10 @@ impl Default for AnalyticsConfig {
     fn default() -> Self {
         Self {
             key: String::new(),
-            endpoint: DEFAULT_ENDPOINT.to_owned(),
             queue_file: None,
             version: String::new(),
             os_version: String::from("other"),
-            ui_framework_version: String::from("0.3.0"),
             do_not_track: false,
-            flush_interval_ms: 5 * 60 * 1000,
-            first_flush_ms: 60 * 1000,
             now_secs: Box::new(system_now_secs),
             command_validator: None,
             ai_versions: None,
@@ -294,22 +287,12 @@ pub fn panel_id(dock: &str) -> Option<&'static str> {
 
 pub fn time_bucket(ms: i64) -> &'static str {
     const LIMITS: [i64; 7] = [250, 500, 1000, 2000, 5000, 15000, 60000];
-    for (index, &limit) in LIMITS.iter().enumerate() {
-        if ms < limit {
-            return TIME_BUCKETS[index];
-        }
-    }
-    TIME_BUCKETS[TIME_BUCKETS.len() - 1]
+    TIME_BUCKETS[LIMITS.partition_point(|&limit| limit <= ms)]
 }
 
 pub fn session_bucket(seconds: i64) -> &'static str {
     const LIMITS: [i64; 5] = [60, 300, 900, 3600, 3 * 3600];
-    for (index, &limit) in LIMITS.iter().enumerate() {
-        if seconds < limit {
-            return SESSION_BUCKETS[index];
-        }
-    }
-    SESSION_BUCKETS[SESSION_BUCKETS.len() - 1]
+    SESSION_BUCKETS[LIMITS.partition_point(|&limit| limit <= seconds)]
 }
 
 pub fn scale_bucket(scale: f64) -> &'static str {
@@ -338,17 +321,9 @@ pub fn screens_bucket(screens: i32) -> &'static str {
 
 pub fn frame_bucket(ms: f64) -> usize {
     const LIMITS: [f64; 5] = [8.0, 16.0, 33.0, 66.0, 200.0];
-    for (index, &limit) in LIMITS.iter().enumerate() {
-        if ms < limit {
-            return index;
-        }
-    }
-    5
+    LIMITS.partition_point(|&limit| limit <= ms)
 }
 
-/// Returns `path`'s file name when its bytes match a bundled script of that name in
-/// `manifest_path` (`sha256 Automation/...` per line), or `"kara-templater.lua"` for the
-/// built-in templater sentinel; `None` otherwise.
 fn bundled_script(path: &str, manifest_path: &Path) -> Option<String> {
     if path == BUILTIN_KARAOKE_TEMPLATER {
         return Some(String::from("kara-templater.lua"));
@@ -483,23 +458,11 @@ impl<S: SettingsStorage, T: BatchTransport> Analytics<S, T> {
         !self.config.key.is_empty()
     }
 
-    pub fn transport(&self) -> &T {
-        &self.transport
-    }
-
-    pub fn transport_mut(&mut self) -> &mut T {
-        &mut self.transport
-    }
-
     pub fn frame_counter(&self) -> FrameCounter {
         FrameCounter {
             counting: Arc::clone(&self.counting),
             buckets: Arc::clone(&self.frames),
         }
-    }
-
-    pub fn distinct_id(&self) -> String {
-        self.settings.borrow().text(ID_SETTING)
     }
 
     pub fn queued(&self) -> Vec<Value> {
@@ -562,15 +525,9 @@ impl<S: SettingsStorage, T: BatchTransport> Analytics<S, T> {
         true
     }
 
-    /// Sends `events` immediately in their own batch, even with usage data off (under a one-off ID).
-    pub fn send_report(&mut self, events: &[(String, Map<String, Value>)]) -> Option<bool> {
-        let request = self.begin_report(events)?;
-        let response = self.transport.post(request);
-        Some(self.finish_report(response))
-    }
-
-    /// The request [`Self::send_report`] posts; `None` without a key, with a report in flight or
-    /// when an event does not conform. Complete it with [`Self::finish_report`].
+    /// A request with `events` in their own batch, even with usage data off (under a one-off ID); `None`
+    /// without a key, with a report in flight or when an event does not conform. Complete it with
+    /// [`Self::finish_report`].
     pub fn begin_report(
         &mut self,
         events: &[(String, Map<String, Value>)],
@@ -733,10 +690,7 @@ impl<S: SettingsStorage, T: BatchTransport> Analytics<S, T> {
 
     pub fn media_opened(&mut self, video: bool, milliseconds: i64, ready: bool, kind: &str) {
         let mut props = Map::new();
-        props.insert(
-            "open_time".into(),
-            Value::String(time_bucket(milliseconds).to_owned()),
-        );
+        props.insert("open_time".into(), time_bucket(milliseconds).into());
         props.insert(
             "outcome".into(),
             Value::String(if ready { "ready" } else { "failed" }.to_owned()),
@@ -752,13 +706,6 @@ impl<S: SettingsStorage, T: BatchTransport> Analytics<S, T> {
         );
     }
 
-    pub fn frame_rendered(&self, milliseconds: f64) {
-        if !self.counting.load(Ordering::Relaxed) {
-            return;
-        }
-        self.frames[frame_bucket(milliseconds)].fetch_add(1, Ordering::Relaxed);
-    }
-
     pub fn ai_component_rolled_back(
         &mut self,
         failed_version: &str,
@@ -766,10 +713,7 @@ impl<S: SettingsStorage, T: BatchTransport> Analytics<S, T> {
         versions: &Map<String, Value>,
     ) {
         let mut props = conforming("ai_component_rolled_back", versions);
-        props.insert(
-            "ai_failed_version".into(),
-            Value::String(failed_version.to_owned()),
-        );
+        props.insert("ai_failed_version".into(), failed_version.into());
         props.insert("ai_failure".into(), Value::String(failure.to_owned()));
         self.capture("ai_component_rolled_back", props);
     }
@@ -807,29 +751,14 @@ impl<S: SettingsStorage, T: BatchTransport> Analytics<S, T> {
         props.insert("$os_version".into(), Value::String(os_version));
         props.insert("arch".into(), Value::String(arch_id().to_owned()));
         props.insert("package".into(), Value::String(facts.package.clone()));
-        props.insert(
-            "qt_version".into(),
-            Value::String(self.config.ui_framework_version.clone()),
-        );
+        props.insert("qt_version".into(), UI_FRAMEWORK_VERSION.into());
         props.insert("language".into(), Value::String(language.to_owned()));
-        props.insert(
-            "theme".into(),
-            Value::String(theme_id(&theme_code).to_owned()),
-        );
+        props.insert("theme".into(), theme_id(&theme_code).into());
         props.insert("theme_follows_system".into(), Value::Bool(follow_system));
         props.insert("layout".into(), Value::String(layout));
-        props.insert(
-            "screens".into(),
-            Value::String(screens_bucket(facts.screens).to_owned()),
-        );
-        props.insert(
-            "scale".into(),
-            Value::String(scale_bucket(facts.scale).to_owned()),
-        );
-        props.insert(
-            "startup_time".into(),
-            Value::String(time_bucket(facts.startup_ms).to_owned()),
-        );
+        props.insert("screens".into(), screens_bucket(facts.screens).into());
+        props.insert("scale".into(), scale_bucket(facts.scale).into());
+        props.insert("startup_time".into(), time_bucket(facts.startup_ms).into());
         self.capture("app_started", props);
     }
 
@@ -901,7 +830,7 @@ impl<S: SettingsStorage, T: BatchTransport> Analytics<S, T> {
 
     fn request(&self, body: Vec<u8>) -> BatchRequest {
         BatchRequest {
-            endpoint: self.config.endpoint.clone(),
+            endpoint: DEFAULT_ENDPOINT.to_owned(),
             user_agent: format!("HikariSub/{}", self.config.version),
             body,
         }
@@ -916,10 +845,7 @@ impl<S: SettingsStorage, T: BatchTransport> Analytics<S, T> {
             self.closed = true;
             let elapsed = ((self.config.now_secs)() - self.session_started_secs).max(0);
             let mut closed = Map::new();
-            closed.insert(
-                "session_length".into(),
-                Value::String(session_bucket(elapsed).to_owned()),
-            );
+            closed.insert("session_length".into(), session_bucket(elapsed).into());
             for (index, bucket) in FRAME_BUCKETS.iter().enumerate() {
                 closed.insert(
                     format!("render_frames_{bucket}"),

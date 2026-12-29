@@ -1,7 +1,6 @@
 use hikari_hss::{HssBlock, TemplateBlock};
 use hikari_node_effects::{flatten_graph, node_spec, parse_graph};
 
-/// Its seed only shifts the ones of the nodes under it.
 const BUILD: &str = "output.build";
 
 fn draws_random(template: &TemplateBlock) -> bool {

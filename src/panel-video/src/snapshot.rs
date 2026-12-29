@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 
 use image::{ColorType, ImageEncoder as _, codecs::png::PngEncoder};
 
-/// What a snapshot of the shown frame holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VideoSnapshotMode {
     RawVideo,

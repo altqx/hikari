@@ -38,7 +38,6 @@ use hikari_seams::{
     AudioPeaksPort, GlyphOutlinePort, LuaNodeExecutor, NodeCall, NodePortSpec, NodePortType,
     NodeValue, TextMeasurePort,
 };
-use hikari_settings::{MemoryStorage, Settings};
 use hikari_shell::{GuideSurface, guide_url};
 use hikari_subtitle::{Line, LineId, Record, SectionKind, SharedLine};
 use serde_json::{Map, Value};
@@ -55,7 +54,6 @@ use crate::field_values::{
 
 const RECENT_LIMIT: usize = 5;
 const COMPARE_HOLD_MS: i64 = 300;
-const EXPORT_FORMAT_KEY: &str = "nodeEffects.exportFormat";
 
 const PRESET_TEXT_IDS: &[(&str, &str, &str)] = &[
     (
@@ -249,7 +247,6 @@ impl Confirmation {
     }
 }
 
-/// Why a proposed graph or library name is refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NameProblem {
     Invalid,
@@ -267,7 +264,6 @@ impl NameProblem {
     }
 }
 
-/// Why a proposed wire between two ports is refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WireProblem {
     NoGraph,
@@ -282,7 +278,6 @@ pub struct GraphEntry {
     pub line: LineId,
     pub name: String,
     pub style: String,
-    pub readable: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -364,7 +359,6 @@ pub struct ConnectChoice {
     pub port_type: String,
 }
 
-/// One choice option in a Node inspector Choice dropdown (#1621).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FormChoiceItem {
     pub id: String,
@@ -382,7 +376,7 @@ pub struct FormTagRow {
     pub from_port: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct FormFieldRow {
     pub name: String,
     pub label: Option<String>,
@@ -415,7 +409,6 @@ pub struct FormFieldRow {
     pub idle: bool,
 }
 
-/// How a field is edited, where its kind and range don't say it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum FieldControl {
     #[default]
@@ -506,13 +499,6 @@ pub struct SourceLineRow {
     pub selected: bool,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct SourcesFilter {
-    pub style: String,
-    pub text: String,
-    pub chosen_only: bool,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LibraryTier {
     pub tier: String,
@@ -575,7 +561,6 @@ struct StoredChoiceState {
     missing: usize,
 }
 
-/// Pure hold-vs-toggle compare state machine matching `NodeCompareTests`.
 #[derive(Debug, Clone, Default)]
 pub struct CompareController {
     pub comparing_source: bool,
@@ -585,40 +570,35 @@ pub struct CompareController {
 }
 
 impl CompareController {
-    pub fn set_comparing(&mut self, on: bool, video_preview: bool) -> bool {
-        let next = on && video_preview;
-        if self.comparing_source == next {
-            return false;
-        }
-        self.comparing_source = next;
-        true
+    pub fn set_comparing(&mut self, on: bool, video_preview: bool) {
+        self.comparing_source = on && video_preview;
     }
 
-    pub fn key_pressed(&mut self, auto_repeat: bool, video_preview: bool, now_ms: i64) -> bool {
+    pub fn key_pressed(&mut self, auto_repeat: bool, video_preview: bool, now_ms: i64) {
         if auto_repeat || self.held || !video_preview {
-            return false;
+            return;
         }
         self.held = true;
         self.was_on = self.comparing_source;
         self.pressed_ms = now_ms;
-        self.set_comparing(true, video_preview)
+        self.set_comparing(true, video_preview);
     }
 
-    pub fn key_released(&mut self, auto_repeat: bool, video_preview: bool, now_ms: i64) -> bool {
+    pub fn key_released(&mut self, auto_repeat: bool, video_preview: bool, now_ms: i64) {
         if auto_repeat || !self.held {
-            return false;
+            return;
         }
         self.held = false;
         let held = now_ms.saturating_sub(self.pressed_ms) >= COMPARE_HOLD_MS;
-        self.set_comparing(if held { false } else { !self.was_on }, video_preview)
+        self.set_comparing(if held { false } else { !self.was_on }, video_preview);
     }
 
-    pub fn cancel_hold(&mut self, video_preview: bool) -> bool {
+    pub fn cancel_hold(&mut self, video_preview: bool) {
         if !self.held {
-            return false;
+            return;
         }
         self.held = false;
-        self.set_comparing(self.was_on, video_preview)
+        self.set_comparing(self.was_on, video_preview);
     }
 
     pub fn reset(&mut self) {
@@ -639,10 +619,8 @@ struct BackgroundApplyJob {
     handle: Option<thread::JoinHandle<()>>,
 }
 
-/// The Lua of one state of a session.
 type HssCodes = ((SessionSerial, u64), Arc<BTreeSet<LuaCodeId>>);
 
-/// One preview run on a copy of the document, for a background thread.
 pub struct PreviewJob {
     document: SubtitleDocument,
     new_document: bool,
@@ -736,7 +714,6 @@ pub type UrlOpener = Box<dyn Fn(&str) -> bool>;
 pub type LuaFactory = Box<dyn Fn() -> Arc<dyn LuaNodeExecutor>>;
 pub type ClockFn = Box<dyn Fn() -> i64>;
 
-/// Core controller for HikariSub's Node effects mode (port of `NodeEffectsController`).
 pub struct NodeEffectsController {
     editable: bool,
     shown: bool,
@@ -763,7 +740,6 @@ pub struct NodeEffectsController {
     audio_port: Option<(Arc<dyn AudioPeaksPort>, String)>,
     url_opener: Option<UrlOpener>,
     compare_clock: Option<ClockFn>,
-    settings: Option<Settings<MemoryStorage>>,
     i18n: Option<I18n>,
 
     seen_serial: Option<SessionSerial>,
@@ -863,7 +839,6 @@ impl NodeEffectsController {
             audio_port: None,
             url_opener: None,
             compare_clock: None,
-            settings: None,
             i18n: None,
             seen_serial: None,
             seen_revision: None,
@@ -923,10 +898,6 @@ impl NodeEffectsController {
 
     pub fn set_i18n(&mut self, i18n: I18n) {
         self.i18n = Some(i18n);
-    }
-
-    pub fn set_settings(&mut self, settings: Settings<MemoryStorage>) {
-        self.settings = Some(settings);
     }
 
     pub fn set_library_folder(&mut self, folder: PathBuf) {
@@ -1155,7 +1126,6 @@ impl NodeEffectsController {
                 line: g.line,
                 name: g.name.clone(),
                 style: g.style.clone(),
-                readable: g.graph.is_ok(),
             })
             .collect()
     }
@@ -1557,41 +1527,20 @@ impl NodeEffectsController {
     }
 
     pub fn sources(&self, doc: &SubtitleDocument) -> Vec<SourceLineRow> {
-        self.filtered_sources(doc, &SourcesFilter::default())
-    }
-
-    pub fn filtered_sources(
-        &self,
-        doc: &SubtitleDocument,
-        filter: &SourcesFilter,
-    ) -> Vec<SourceLineRow> {
         let cand_set: BTreeSet<LineId> = self.candidates.iter().copied().collect();
         let chosen_set: BTreeSet<LineId> = self.sources.iter().copied().collect();
-        let text_q = filter.text.trim().to_ascii_lowercase();
         let mut out = Vec::with_capacity(cand_set.len());
         for (row_idx, line) in doc.lines().enumerate() {
             if !cand_set.contains(&line.id) {
                 continue;
             }
-            let chosen = chosen_set.contains(&line.id);
-            if filter.chosen_only && !chosen {
-                continue;
-            }
-            let style = String::from_utf8_lossy(&line.style).into_owned();
-            if !filter.style.is_empty() && style != filter.style {
-                continue;
-            }
-            let text = strip_override_blocks(&String::from_utf8_lossy(&line.text));
-            if !text_q.is_empty() && !text.to_ascii_lowercase().contains(&text_q) {
-                continue;
-            }
             out.push(SourceLineRow {
                 line: line.id,
-                chosen,
+                chosen: chosen_set.contains(&line.id),
                 actor: String::from_utf8_lossy(&line.actor).into_owned(),
                 number: row_idx + 1,
-                text,
-                style,
+                text: strip_override_blocks(&String::from_utf8_lossy(&line.text)),
+                style: String::from_utf8_lossy(&line.style).into_owned(),
                 start_ms: line.start.value.microseconds() / 1_000,
                 end_ms: line.end.value.microseconds() / 1_000,
                 selected: self.source_selection.contains(&line.id),
@@ -2316,23 +2265,10 @@ impl NodeEffectsController {
         let Some(v) = self.view() else {
             return Vec::new();
         };
-        let rank = |s: &str| match s {
-            "error" => 3,
-            "info" => 1,
-            _ => 2,
-        };
         let mut problem_severity: BTreeMap<String, String> = BTreeMap::new();
         for p in self.problems() {
-            let sev = if p.severity.is_empty() {
-                "warning".to_owned()
-            } else {
-                p.severity
-            };
-            let replace = problem_severity
-                .get(&p.view_node)
-                .is_none_or(|cur| rank(&sev) > rank(cur));
-            if replace {
-                problem_severity.insert(p.view_node, sev);
+            if p.severity == "error" || !problem_severity.contains_key(&p.view_node) {
+                problem_severity.insert(p.view_node, p.severity);
             }
         }
 
@@ -3159,19 +3095,6 @@ impl NodeEffectsController {
         Some(id)
     }
 
-    pub fn move_node(&mut self, node_id: &str, x: f64, y: f64, session: &DocumentSession) {
-        let Some(mut v) = self.view() else {
-            return;
-        };
-        if let Some(n) = v.nodes.iter_mut().find(|n| n.id == node_id) {
-            if n.at == Some((x, y)) {
-                return;
-            }
-            n.at = Some((x, y));
-            self.edit_view(v, session);
-        }
-    }
-
     pub fn move_nodes(&mut self, ids: &[String], dx: f64, dy: f64, session: &DocumentSession) {
         let Some(v) = self.view() else {
             return;
@@ -3181,18 +3104,6 @@ impl NodeEffectsController {
         }
         let next = with_nodes_moved(v, ids, dx, dy);
         self.edit_view(next, session);
-    }
-
-    pub fn remove_node(&mut self, node_id: &str, session: &DocumentSession) {
-        let Some(v) = self.view() else {
-            return;
-        };
-        if !v.nodes.iter().any(|n| n.id == node_id) {
-            return;
-        }
-        let next = without_node(v, node_id);
-        self.edit_view(next, session);
-        self.selection.retain(|id| id != node_id);
     }
 
     pub fn remove_selected(&mut self, session: &mut DocumentSession) {
@@ -3308,34 +3219,6 @@ impl NodeEffectsController {
         if loose.wires.len() != before {
             self.edit_view(loose, session);
         }
-    }
-
-    pub fn place_node_on_wire(
-        &mut self,
-        node_id: &str,
-        from: (&str, &str),
-        to: (&str, &str),
-        session: &DocumentSession,
-    ) -> bool {
-        let Some(v) = self.view() else {
-            return false;
-        };
-        let wire = GraphWire {
-            from: GraphEnd {
-                node: from.0.to_owned(),
-                port: from.1.to_owned(),
-            },
-            to: GraphEnd {
-                node: to.0.to_owned(),
-                port: to.1.to_owned(),
-            },
-            via: Vec::new(),
-        };
-        let Some(put) = with_node_on_wire(v, node_id, &wire) else {
-            return false;
-        };
-        self.edit_view(put, session);
-        true
     }
 
     pub fn catalogue_entries(&self) -> Vec<CatalogueEntry> {
@@ -3901,25 +3784,6 @@ impl NodeEffectsController {
         }
     }
 
-    pub fn node_types_taking(&self, port_type: &str) -> Vec<String> {
-        let Some(from) = port_type_named(port_type) else {
-            return Vec::new();
-        };
-        let mut specs = node_catalogue().to_vec();
-        for p in plugin_nodes() {
-            specs.push(p.spec);
-        }
-        specs
-            .into_iter()
-            .filter(|s| {
-                s.inputs
-                    .iter()
-                    .any(|p| port_types_connect(from, p.port_type))
-            })
-            .map(|s| s.id)
-            .collect()
-    }
-
     pub fn inputs_taking(&self, port_type: &str) -> BTreeMap<String, String> {
         let mut out = BTreeMap::new();
         let Some(from) = port_type_named(port_type) else {
@@ -4482,12 +4346,6 @@ impl NodeEffectsController {
         true
     }
 
-    pub fn export_karaok(&self) -> bool {
-        self.settings
-            .as_ref()
-            .is_none_or(|s| s.text(EXPORT_FORMAT_KEY) != "stock")
-    }
-
     pub fn export_notice(&self) -> Option<usize> {
         self.export_notice
     }
@@ -4507,10 +4365,6 @@ impl NodeEffectsController {
                 exported: None,
             };
         };
-        if let Some(settings) = &mut self.settings {
-            let target = if karaok { "karaOK" } else { "stock" };
-            let _ = settings.set(EXPORT_FORMAT_KEY, target);
-        }
         let format = if karaok {
             TemplateFormat::KaraOK
         } else {

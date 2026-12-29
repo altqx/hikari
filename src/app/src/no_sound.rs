@@ -1,5 +1,3 @@
-//! Tells the user once that there is no sound, until sound plays again.
-
 use std::sync::{Arc, Weak};
 
 use gpui::{App, Global};
@@ -61,7 +59,6 @@ pub(crate) fn tell(failed: FailedPlay, cx: &mut App) {
     show(told, ToastLevel::Error, text, cx);
 }
 
-/// The chosen device `name` was disconnected and no other is left.
 pub(crate) fn tell_device_gone(name: &str, cx: &mut App) {
     if cx.default_global::<NoSound>().0.is_some() {
         return;
@@ -75,7 +72,6 @@ pub(crate) fn tell_device_gone(name: &str, cx: &mut App) {
     show(Told::DeviceGone, ToastLevel::Warning, text, cx);
 }
 
-/// Takes the notice back, as sound plays or another device was chosen.
 pub(crate) fn withdraw(cx: &mut App) {
     let Some(notice) = cx.default_global::<NoSound>().0.take() else {
         return;
@@ -148,7 +144,6 @@ mod tests {
 
     type Slot = Arc<Mutex<Option<Arc<DisplayAudio>>>>;
 
-    /// An output that is lost, and can't be opened, while `refuses` says why.
     struct Output {
         plays: SimulatedOutput,
         refuses: Arc<Mutex<Option<OutputError>>>,

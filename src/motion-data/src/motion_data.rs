@@ -187,7 +187,6 @@ impl Default for MotionOptions {
 pub enum MotionProblem {
     NoLines,
     Length,
-    NotTracked,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -218,20 +217,6 @@ pub struct ExtendedTrack {
     pub track: MotionTrack,
     pub before: Option<SeriesFits>,
     pub after: Option<SeriesFits>,
-}
-
-impl ExtendedTrack {
-    pub fn confidence(&self) -> FitConfidence {
-        let b = self
-            .before
-            .as_ref()
-            .map_or(FitConfidence::Good, worst_confidence);
-        let a = self
-            .after
-            .as_ref()
-            .map_or(FitConfidence::Good, worst_confidence);
-        b.max(a)
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -105,13 +105,11 @@ const PANEL_ORDER: &[&str] = &[
     ids::PLUGINS,
 ];
 
-/// The dock and the layout of one shell window.
 pub(crate) struct Panels {
     dock: Entity<DockWorkspace>,
     window: AnyWindowHandle,
     preset: String,
     saved_layout: Option<String>,
-    /// A layout name that nothing goes by yet: the plugin it comes with may still be loading.
     awaited_layout: Option<String>,
     saved: SavedLayouts,
     panel_notices: Vec<LayoutNotice>,
@@ -224,8 +222,6 @@ fn build_entry(
     catalog.get(name)
 }
 
-/// What each floating window draws over its panels: the edges that resize it, its menus and its
-/// dialogs.
 struct FloatOverlay {
     menu: Entity<ContextMenuHost>,
     dialogs: Entity<DialogHost>,
@@ -568,7 +564,6 @@ fn follow_restored_layout(
     .detach();
 }
 
-/// What the windows share. It is installed with the first one.
 fn install_shared(i18n: &Entity<I18nEntity>, cx: &mut App) {
     let shared = ShellPanels::new(i18n.clone(), user_folder(cx));
     cx.set_global(shared);
@@ -640,7 +635,6 @@ fn install_shared(i18n: &Entity<I18nEntity>, cx: &mut App) {
     .detach();
 }
 
-/// Saves the layout of `window`, which is about to close.
 pub(crate) fn save_closing(window: WindowId, cx: &mut App) {
     if windows(cx) == [window] {
         save_for_quit(cx);
@@ -649,7 +643,6 @@ pub(crate) fn save_closing(window: WindowId, cx: &mut App) {
     }
 }
 
-/// Saves the layout of a window that closed, then lets go of it. Its floating windows go with it.
 fn forget_window(window: WindowId, cx: &mut App) {
     save_closing(window, cx);
     tab_layouts::keep_shown(window, cx);
@@ -702,7 +695,6 @@ fn read_plugin_layouts(cx: &mut App) {
     cx.refresh_windows();
 }
 
-/// Reads the saved layouts again in every window but `writer`, which just wrote them.
 fn saved_layouts_written(writer: WindowId, cx: &mut App) {
     cx.update_global::<ShellPanels, _>(|shell, cx| {
         let i18n = shell.i18n.read(cx).runtime();
@@ -715,7 +707,6 @@ fn saved_layouts_written(writer: WindowId, cx: &mut App) {
 }
 
 impl Panels {
-    /// Names the layout that was just put in place.
     fn name_layout(&mut self, name: Option<String>) {
         self.awaited_layout = None;
         self.saved_layout = name;
@@ -807,7 +798,6 @@ fn subscribe(
     follow_notes_title(dock, cx);
 }
 
-/// The notes panel of a `.hss` has another title than that of the other formats.
 fn follow_notes_title(dock: &Entity<DockWorkspace>, cx: &mut App) {
     let Some(notes) = qc_notes_panel(cx) else {
         return;
@@ -850,7 +840,6 @@ pub(crate) fn current_preset(window: WindowId, cx: &App) -> Option<String> {
     panels(window, cx).map(|p| p.preset.clone())
 }
 
-/// The preset the active main window is in or started from.
 pub(crate) fn base_preset(cx: &App) -> String {
     current_preset(active_shell_window(cx), cx).unwrap_or_else(|| PRESET_EDITING.to_owned())
 }
@@ -863,7 +852,6 @@ pub(crate) fn in_node_effects(window: WindowId, cx: &App) -> bool {
     panels(window, cx).is_some_and(|p| p.before_node_effects.is_some())
 }
 
-/// Runs `f` with the dock of `shell` after the current update, unless that window closed.
 pub(crate) fn in_shell_window(
     shell: WindowId,
     cx: &mut App,
@@ -969,7 +957,6 @@ fn place_panel(dock: &Entity<DockWorkspace>, name: &str, window: &mut Window, cx
     });
 }
 
-/// The side bar a plugin's panel first opens in; one that belongs at the bottom opens in no side bar.
 fn plugin_side_bar(entry: &DockPanelEntry, bars: &SideBarFrameState) -> Option<SideBarEdge> {
     if !is_plugin_panel(entry.name()) {
         return None;
@@ -1159,7 +1146,6 @@ fn make_room_above_low_editor(
     }
 }
 
-/// The groups directly above `node` that hold one of `panels`, nearest first.
 fn groups_above(tree: &PaneTree, node: NodeId, panels: &[Option<PanelId>]) -> Vec<NodeId> {
     let holds = |child: &PaneNode| match child.kind() {
         PaneRef::Tabs { panels: held, .. } => held.iter().any(|id| panels.contains(&Some(*id))),
@@ -1185,7 +1171,6 @@ fn groups_above(tree: &PaneTree, node: NodeId, panels: &[Option<PanelId>]) -> Ve
         .collect()
 }
 
-/// Puts `panel` left of a whole column of groups, which are neighbours in one split, top to bottom.
 fn split_left_of_column(
     area: &mut DockArea,
     panel: PanelId,
@@ -1586,7 +1571,6 @@ fn close_unregistered_plugin_panel(
     dock.update(cx, |_, cx| cx.notify());
 }
 
-/// Closes a docked or floating panel. One in a side bar keeps its icon, as in qt-final.
 pub(crate) fn close_unless_in_side_bar(
     dock: &Entity<DockWorkspace>,
     name: &str,
@@ -1754,8 +1738,6 @@ fn install_qt_tree(
     true
 }
 
-/// Shows `arrangement`. The task ends when its floating windows are open; `false` when it could
-/// not be shown.
 fn install_arrangement(arrangement: Arrangement, window: &mut Window, cx: &mut App) -> Task<bool> {
     let Some(shell) = shell_of(window, cx) else {
         return Task::ready(false);
@@ -2379,32 +2361,21 @@ pub(crate) fn move_panel_to_placement(
             else {
                 return false;
             };
+            let split = |placement| InsertTarget::Split {
+                node: target_node,
+                placement,
+                size: None,
+            };
             let insert = match kind {
                 0 => InsertTarget::Tabs {
                     node: target_node,
                     ix: None,
                     activate: true,
                 },
-                1 => InsertTarget::Split {
-                    node: target_node,
-                    placement: Placement::Left,
-                    size: None,
-                },
-                2 => InsertTarget::Split {
-                    node: target_node,
-                    placement: Placement::Top,
-                    size: None,
-                },
-                3 => InsertTarget::Split {
-                    node: target_node,
-                    placement: Placement::Right,
-                    size: None,
-                },
-                _ => InsertTarget::Split {
-                    node: target_node,
-                    placement: Placement::Bottom,
-                    size: None,
-                },
+                1 => split(Placement::Left),
+                2 => split(Placement::Top),
+                3 => split(Placement::Right),
+                _ => split(Placement::Bottom),
             };
             area.update(cx, |area, cx| {
                 area.move_panel(panel_id, insert, window, cx);
@@ -2726,7 +2697,6 @@ fn shown_envelope(shell: WindowId, cx: &mut App) -> Option<WorkspaceEnvelope> {
     Some(envelope)
 }
 
-/// Saves the layout for the next start: the one of the window used last.
 fn save_for_quit(cx: &mut App) {
     let open = windows(cx);
     let active = active_shell_window(cx);
@@ -2847,7 +2817,7 @@ mod tests {
     ) -> gpui::Result<gpui::WindowHandle<ShellWindow>> {
         session.update(|cx| {
             let plugin_runtime = PluginRuntimeGlobal::new(None);
-            let services = build_service_registry(&plugin_runtime, None);
+            let services = build_service_registry(None);
             install_standard_globals(cx, None, services, plugin_runtime);
             let settings = cx.global::<SettingsHandle>().0.clone();
             settings.update(cx, |settings, cx| {
@@ -3307,7 +3277,7 @@ mod tests {
             workspace(&|ws, cx| {
                 let wide = load_ass(b"[Script Info]\nPlayResX: 1920\nPlayResY: 1080\n").document;
                 let id = ws.create_unsaved(Document::new(wide), cx);
-                ws.move_document(id, second, cx);
+                ws.move_tab(id, second, usize::MAX, cx);
             });
             settle().await;
 
@@ -3368,7 +3338,7 @@ mod tests {
 
             workspace(&|ws, cx| {
                 let moved = ws.active_in(first).expect("a tab");
-                ws.move_document(moved, second, cx);
+                ws.move_tab(moved, second, usize::MAX, cx);
             });
             settle().await;
             assert_eq!(

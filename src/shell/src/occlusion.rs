@@ -10,10 +10,9 @@ use gpui::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct OcclusionId(pub u64);
 
-/// Window-local area occluded by an open menu, dialog, sheet, or inline overlay.
+/// Window-local area occluded by an open menu, dialog, or inline overlay.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum OcclusionRegion {
-    Window,
     Rect(Bounds<Pixels>),
     /// A toast or tooltip. It covers only its own place.
     Notice(Bounds<Pixels>),
@@ -23,7 +22,6 @@ impl OcclusionRegion {
     #[inline]
     pub fn covers(self, rect: Bounds<Pixels>) -> bool {
         match self {
-            Self::Window => true,
             Self::Rect(bounds) => bounds.intersects(&rect),
             Self::Notice(_) => false,
         }
@@ -130,25 +128,6 @@ impl OverlayOcclusion {
             .collect();
         notices.sort_unstable_by_key(|(id, _)| *id);
         notices.into_iter().map(|(_, notice)| notice).collect()
-    }
-
-    pub fn active_count(&self, window_id: WindowId) -> usize {
-        self.entries
-            .values()
-            .filter(|entry| entry.window_id == window_id)
-            .count()
-    }
-
-    /// Removes all occlusion entries belonging to `window_id` (for example when a secondary window closes).
-    pub fn clear_window(&mut self, window_id: WindowId, cx: &mut Context<Self>) -> usize {
-        let before = self.entries.len();
-        self.entries.retain(|_, entry| entry.window_id != window_id);
-        let removed = before - self.entries.len();
-        if removed > 0 {
-            cx.emit(OverlayOcclusionEvent::Changed { window_id });
-            cx.notify();
-        }
-        removed
     }
 }
 

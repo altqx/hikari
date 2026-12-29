@@ -70,10 +70,6 @@ export-is-a-folder = "{ $arg1 }" adalah sebuah folder.
 
 export-enter-a-language-code-such = Masukkan kode bahasa seperti en atau pt-BR, atau kosongkan.
 
-export-enter-a-frame-rate-between = Masukkan laju bingkai antara 1 hingga 1000.
-
-export-choose-an-encoding-from-the = Pilih pengodean dari daftar.
-
 export-the-style-options-can-t = Tidak dapat menyimpan opsi gaya di berkas ini.
 
 export-is-the-open-file = "{ $arg1 }" sedang terbuka. Gunakan Berkas › Simpan untuk menyimpannya, atau pilih nama lain untuk mengekspor.
@@ -85,8 +81,6 @@ export-is-a-link-to-hss = { $arg1 } tertaut ke berkas .hss dan tidak dapat ditim
 export-only-an-ass-file-can = Hanya berkas .hss dan ASS yang dapat diekspor sebagai ASS. Gunakan Berkas › Simpan sebagai… untuk mengonversi dokumen ini.
 
 export-youtube-timed-text-couldn-t = Tidak dapat mengekspor teks berwaktu YouTube: { $arg1 }
-
-export-the-file-couldn-t-be = Tidak dapat menulis ke { $arg1 }.
 
 export-couldn-t-write = Tidak dapat menulis { $arg1 }: { $arg2 }
 
@@ -308,10 +302,6 @@ export-browse = Telusuri…
 
 export-files = Berkas { $arg1 } (*.{ $arg2 })
 
-export-plain-text-dac92bc4 = teks biasa
-
-export-all-files = Semua berkas (*)
-
 export-options = Opsi
 
 export-versions = Versi
@@ -400,8 +390,6 @@ export-stopped-nothing-was-written = Dihentikan. Tidak ada yang ditulis.
 
 export-choose-another-folder = Pilih folder lain…
 
-export-ok = OK
-
 export-choose-a-line-to-select = Pilih baris untuk menyorotnya di Daftar subtitel.
 
 export-saved-line-s-lost-something = Tersimpan. { $count } baris kehilangan fitur yang tidak didukung { $arg1 }.
@@ -433,8 +421,6 @@ export-isn-t-running-so-it = { $arg1 } sedang tidak berjalan sehingga tidak dapa
 export-hide = Sembunyikan
 
 export-open = Buka
-
-export-saved-file = Tersimpan { $arg1 }.
 
 export-hss-has-a-problem = Ekspor gagal. Baris { $row } pada { $file }: { $why }
 

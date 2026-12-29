@@ -7,7 +7,6 @@ use super::dialog_window::{tr, tr_args};
 use super::message_box::{DefaultButton, Message, Severity, ask};
 use crate::projects;
 
-/// Asks before `folder` is added to Settings › Trusted folders. Every button that offers trust comes here.
 pub(crate) fn ask_to_trust(folder: &Path, cx: &mut App) {
     if projects::trusted(folder, cx) {
         return;

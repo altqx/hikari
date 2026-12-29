@@ -34,10 +34,8 @@ pub enum GridToggleRequested {
     HiddenBlock(Option<usize>),
 }
 
-/// The interface language's words in the shown rows.
 #[derive(Default)]
 pub(crate) struct RowLabels {
-    /// "3 generated lines" by line count, for the runs shown so far.
     folded_runs: HashMap<usize, SharedString>,
     source: Option<SourceLabels>,
 }
@@ -396,7 +394,6 @@ pub(crate) fn paint_group_text_guides(
     }
 }
 
-/// Draws the hairline divider and compact strip indicator of a filter-hidden or revealed block at `border_y`.
 pub(crate) fn paint_block_mark(
     window: &mut Window,
     x: f32,
@@ -511,7 +508,6 @@ fn paint_chevron_stroke(
     }
 }
 
-/// The fold arrow with its middle at `cx`, `cy`.
 pub(crate) fn paint_arrow(window: &mut Window, cx: f32, cy: f32, folded: bool, ink: Colour) {
     paint_chevron_stroke(window, cx, cy, folded, 1.2, ink);
 }

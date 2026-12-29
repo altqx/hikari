@@ -3,14 +3,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use hikari_hotkeys::{
-    Hotkey, HotkeyImportDisposition, HotkeyKey, HotkeyMap, HotkeyWindow, VIDEO_PLAY_PAUSE_ID,
-    accel_of_qt_keys, build_legacy_hotkey_import_plan, default_hotkeys, hotkey_ftl_id,
-    hotkey_id_of, hotkey_lines, hotkey_name, read_hotkey_lines,
+    Hotkey, HotkeyKey, HotkeyMap, HotkeyWindow, VIDEO_PLAY_PAUSE_ID, accel_of_portable,
+    default_hotkeys, hotkey_ftl_id, hotkey_id_of, hotkey_lines, hotkey_name, read_hotkey_lines,
 };
 use hikari_i18n::I18n;
 use hikari_settings::{
-    AutomationHotkey, Defaults, FileStorage, FileStore, QtImportOptions, QtImportOutcome,
-    SettingValue, SettingsStorage, UserFolder, WindowId, find_setting, ids, import_qt_profile,
+    AutomationHotkey, FileStorage, SettingValue, SettingsStorage, find_setting, ids,
 };
 
 struct TempDir(PathBuf);
@@ -39,141 +37,8 @@ impl Drop for TempDir {
     }
 }
 
-const BUILD_HEADER: &str = "[Kainote v0.9.0.1500]\r\n";
-const HOTKEYS_PATH: &str = "Config/Hotkeys.txt";
-
 fn id_of(symbol: &str) -> i32 {
     hotkey_id_of(symbol).unwrap_or_else(|| panic!("missing hotkey symbol {symbol}"))
-}
-
-#[test]
-fn retired_conversion_shortcuts_are_dropped_with_a_notice() {
-    let text = format!(
-        "{BUILD_HEADER}\
-GLOBAL_CONVERT_TO_ASS G=F9\r\n\
-GLOBAL_CONVERT_TO_SRT G=F8\r\n\
-GLOBAL_CONVERT_TO_TMP G=Ctrl-F12\r\n\
-GLOBAL_CONVERT_TO_MDVD G=F10\r\n\
-GLOBAL_CONVERT_TO_MPL2 G=F11\r\n\
-GLOBAL_SAVE_SUBS G=Ctrl-S\r\n"
-    );
-    let plan = build_legacy_hotkey_import_plan(HOTKEYS_PATH, &text, &default_hotkeys(), true);
-    let ass = plan.row("shortcut:GLOBAL_CONVERT_TO_ASS:G").unwrap();
-    assert_eq!(ass.disposition, HotkeyImportDisposition::Retired);
-    assert!(ass.reason.contains("Save as"), "{}", ass.reason);
-    for symbol in [
-        "GLOBAL_CONVERT_TO_SRT",
-        "GLOBAL_CONVERT_TO_TMP",
-        "GLOBAL_CONVERT_TO_MDVD",
-        "GLOBAL_CONVERT_TO_MPL2",
-    ] {
-        let row = plan.row(&format!("shortcut:{symbol}:G")).unwrap();
-        assert_eq!(
-            row.disposition,
-            HotkeyImportDisposition::Retired,
-            "{symbol}"
-        );
-        assert!(row.reason.contains("Export as"), "{}", row.reason);
-    }
-    assert_ne!(
-        plan.row("shortcut:GLOBAL_SAVE_SUBS:G").unwrap().disposition,
-        HotkeyImportDisposition::Retired
-    );
-}
-
-#[test]
-fn short_hotkey_file_imports_its_valid_bindings() {
-    let text = format!(
-        "{BUILD_HEADER}\
-GLOBAL_SAVE_SUBS G=Ctrl-Alt-S\r\n\
-GRID_DUPLICATE_LINES S=Ctrl-D\r\n\
-NOT_AN_ACTION G=Ctrl-K\r\n\
-GLOBAL_UNDO G=\r\n"
-    );
-    let plan = build_legacy_hotkey_import_plan(HOTKEYS_PATH, &text, &default_hotkeys(), true);
-    let file = plan.row("file:Config/Hotkeys.txt").unwrap();
-    assert_eq!(file.disposition, HotkeyImportDisposition::Read);
-    assert!(file.reason.contains("C04-short-file"), "{}", file.reason);
-
-    let save = plan.row("shortcut:GLOBAL_SAVE_SUBS:G").unwrap();
-    assert_eq!(save.disposition, HotkeyImportDisposition::Change);
-    assert_eq!(save.current.as_deref(), Some("Ctrl-S"));
-    assert_eq!(save.value.as_deref(), Some("Ctrl-Alt-S"));
-    assert!(save.proposed_import);
-
-    let dup = plan.row("shortcut:GRID_DUPLICATE_LINES:S").unwrap();
-    assert_eq!(dup.disposition, HotkeyImportDisposition::Unchanged);
-
-    let unknown = plan.row("record:Config/Hotkeys.txt:4").unwrap();
-    assert_eq!(unknown.disposition, HotkeyImportDisposition::Unresolved);
-    assert_eq!(unknown.raw, "NOT_AN_ACTION G=Ctrl-K");
-
-    let blank = plan.row("record:Config/Hotkeys.txt:5").unwrap();
-    assert_eq!(blank.disposition, HotkeyImportDisposition::Unresolved);
-    assert!(
-        blank.reason.contains("no proof of unbinding"),
-        "{}",
-        blank.reason
-    );
-}
-
-#[test]
-fn empty_and_malformed_hotkey_files() {
-    let empty = build_legacy_hotkey_import_plan(HOTKEYS_PATH, "", &default_hotkeys(), true);
-    assert_eq!(
-        empty.row("file:Config/Hotkeys.txt").unwrap().disposition,
-        HotkeyImportDisposition::Unresolved
-    );
-    assert!(empty.rows.iter().all(|r| !r.proposed_import));
-
-    let no_header = build_legacy_hotkey_import_plan(
-        HOTKEYS_PATH,
-        "GLOBAL_SAVE_SUBS G=Ctrl-Alt-S\r\n",
-        &default_hotkeys(),
-        true,
-    );
-    assert_eq!(
-        no_header
-            .row("file:Config/Hotkeys.txt")
-            .unwrap()
-            .disposition,
-        HotkeyImportDisposition::Unresolved
-    );
-    assert_eq!(
-        no_header
-            .row("record:Config/Hotkeys.txt:1")
-            .unwrap()
-            .disposition,
-        HotkeyImportDisposition::Unresolved
-    );
-    assert!(no_header.rows.iter().all(|r| !r.proposed_import));
-
-    let mixed_text = format!(
-        "{BUILD_HEADER}\
-GLOBAL_SAVE_SUBS X=Ctrl-Alt-S\r\n\
-GLOBAL_UNDO G=Ctrl-Bogus\r\n\
-5000 S=Ctrl-Alt-W\r\n"
-    );
-    let mixed =
-        build_legacy_hotkey_import_plan(HOTKEYS_PATH, &mixed_text, &default_hotkeys(), true);
-    let bad_window = mixed.row("record:Config/Hotkeys.txt:2").unwrap();
-    assert_eq!(bad_window.disposition, HotkeyImportDisposition::Unresolved);
-    assert!(
-        bad_window.reason.contains("no window letter"),
-        "{}",
-        bad_window.reason
-    );
-    let invalid = mixed.row("shortcut:GLOBAL_UNDO:G").unwrap();
-    assert_eq!(invalid.disposition, HotkeyImportDisposition::Unresolved);
-    assert!(invalid.reason.contains("\"Bogus\""), "{}", invalid.reason);
-    assert_eq!(
-        mixed
-            .row("shortcut:GLOBAL_SAVE_SUBS:S")
-            .unwrap()
-            .value
-            .as_deref(),
-        Some("Ctrl-Alt-W")
-    );
 }
 
 #[test]
@@ -333,49 +198,9 @@ AUDIO_COMMIT_ALT = \"Ctrl+Alt+F6\"  # Commit alt\n",
         let bound = read
             .get(&HotkeyKey { id, window })
             .unwrap_or_else(|| panic!("missing {symbol}"));
-        assert_eq!(bound.accel, accel_of_qt_keys(keys), "{symbol}");
+        assert_eq!(bound.accel, accel_of_portable(keys), "{symbol}");
         assert_eq!(hotkey_name(id), Some(expected_name), "{symbol}");
     }
-}
-
-#[test]
-fn no_audio_shortcuts_stay_through_an_import() {
-    let tmp = TempDir::new("no-audio-shortcuts-import");
-    let source = tmp.path().join("source");
-    let target_root = tmp.path().join("target");
-    let target_cache = tmp.path().join("cache");
-    fs::create_dir_all(&source).unwrap();
-    fs::create_dir_all(&target_root).unwrap();
-
-    fs::write(
-        source.join("settings.toml"),
-        "version = 1\n\n[grid]\nfont = \"Arial\"\n",
-    )
-    .unwrap();
-    fs::write(
-        source.join("hotkeys.toml"),
-        "version = 1\n\n[global]\nGLOBAL_SAVE_SUBS = \"Ctrl+Alt+S\"\n",
-    )
-    .unwrap();
-
-    let audio_def = find_setting(ids::SHORTCUTS_AUDIO_HOTKEYS).unwrap();
-    {
-        let mut storage = FileStorage::open(&target_root);
-        storage.write(audio_def, SettingValue::List(Vec::new()));
-        assert!(storage.read(audio_def).is_some());
-        assert!(storage.flush());
-    }
-
-    let opts = QtImportOptions::new(source, UserFolder::new(target_root.clone(), target_cache));
-    let report = import_qt_profile(&opts);
-    assert_eq!(report.outcome, QtImportOutcome::Imported);
-
-    let reloaded = FileStore::open(&target_root, Defaults::default());
-    assert_eq!(reloaded.text(ids::GRID_FONT, WindowId(0)), "Arial");
-    assert_eq!(
-        reloaded.files().read(audio_def),
-        Some(SettingValue::List(Vec::new()))
-    );
 }
 
 #[test]
@@ -488,18 +313,10 @@ fn names_are_translated_in_their_contexts() {
     let mut bundled = I18n::bundled();
     assert_eq!(bundled.get(play_ftl).as_ref(), "Play or pause");
     assert_eq!(bundled.get("hotkeys-video").as_ref(), "Video");
-    assert_eq!(
-        bundled.get("visual-tools-position-pointer").as_ref(),
-        "Position pointer"
-    );
     assert_eq!(bundled.get("visual-tools-show-grid").as_ref(), "Show grid");
 
     assert!(bundled.set_language("pl"));
     assert_ne!(bundled.get(play_ftl).as_ref(), "Play or pause");
     assert_ne!(bundled.get("hotkeys-video").as_ref(), "Video");
-    assert_ne!(
-        bundled.get("visual-tools-position-pointer").as_ref(),
-        "Position pointer"
-    );
     assert_ne!(bundled.get("visual-tools-show-grid").as_ref(), "Show grid");
 }

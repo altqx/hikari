@@ -200,18 +200,6 @@ fn legacy_columns_and_measures() {
         ),
         None,
     );
-    assert_eq!(model.header_text(GridColumn::Layer), "L.");
-    assert_eq!(model.header_tooltip(GridColumn::Layer), Some("Layer"));
-    assert_eq!(
-        model.header_tooltip(GridColumn::MarginVertical),
-        Some("Vertical margin")
-    );
-    assert_eq!(
-        model.header_tooltip(GridColumn::Cps),
-        Some("Characters per second")
-    );
-    assert_eq!(model.header_tooltip(GridColumn::Start), None);
-    assert_eq!(model.header_tooltip(GridColumn::Number), None);
     assert_eq!(model.display_text(0, GridColumn::Layer), "3");
     assert_eq!(model.display_text(0, GridColumn::Start), "0:00:00.00");
     assert_eq!(model.display_text(0, GridColumn::MarginVertical), "3");
@@ -562,8 +550,8 @@ fn draft_text_edit_keeps_structure_filter_and_minimap_generations_stable() {
 
     let mut draft = (**doc.line(id1).unwrap()).clone();
     draft.text = b"alpha edited".to_vec();
-    let change = model.set_draft(Some(draft.clone()));
-    assert_eq!(change.changed_rows, vec![0]);
+    model.set_draft(Some(draft.clone()));
+    assert_eq!(model.last_updated_rows(), [0]);
     assert_eq!(model.display_text(0, GridColumn::Text), "alpha edited");
     assert_eq!(model.structure_generation(), struct_gen);
     assert_eq!(model.minimap_generation(), minimap_gen);

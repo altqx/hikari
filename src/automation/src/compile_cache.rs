@@ -86,14 +86,6 @@ impl CompileCache {
         }
     }
 
-    pub fn compiler_id(compiler_source: &str) -> String {
-        format!(
-            "{}-{:016x}",
-            compiler_source.len(),
-            fnv1a(compiler_source.as_bytes(), b"")
-        )
-    }
-
     fn entry_path(&self, file: &str) -> PathBuf {
         self.dir.join(format!(
             "{:016x}.compiled",

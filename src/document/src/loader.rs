@@ -32,7 +32,6 @@ const WAKE_STRIDE_BYTES: u64 = 256 * 1024;
 #[derive(Clone)]
 pub struct BackgroundLoadOptions {
     pub max_bytes: u64,
-    pub reject_symlinks: bool,
     pub lyrics_decoder: Option<LyricsDecodeFn>,
     pub import_hook: Option<ImportHookFn>,
 }
@@ -41,7 +40,6 @@ impl Default for BackgroundLoadOptions {
     fn default() -> Self {
         Self {
             max_bytes: MAX_SUBTITLE_LOAD_BYTES,
-            reject_symlinks: false,
             lyrics_decoder: None,
             import_hook: None,
         }
@@ -52,7 +50,6 @@ impl fmt::Debug for BackgroundLoadOptions {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("BackgroundLoadOptions")
             .field("max_bytes", &self.max_bytes)
-            .field("reject_symlinks", &self.reject_symlinks)
             .field("has_lyrics_decoder", &self.lyrics_decoder.is_some())
             .field("has_import_hook", &self.import_hook.is_some())
             .finish()
@@ -328,7 +325,6 @@ pub fn start_background_load_with_options(
         let bytes = match read_file_cancellable_bounded(
             &path,
             options.max_bytes,
-            options.reject_symlinks,
             &shared.cancel,
             &shared.bytes_processed,
             &shared.total_bytes,

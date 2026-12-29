@@ -19,13 +19,10 @@ use hikari_theme::{HikariTheme, IconBridge, UiFontStyled as _};
 use crate::chrome::{
     DockA11yShared, DockLabels, DockPalette, create_dock_area_accessible, focus_frame,
 };
-use crate::drag::{FloatingWindowMenuAction, ScaleSizeGuard};
 use crate::envelope::{FloatingPanelState, FloatingWindowState, SavedWindowBounds};
 use crate::error::DockError;
 use crate::focus::panel_initial_focus;
-use crate::geometry::{
-    ResizeEdges, ScreenRect, reachable_on_screens, resized_from, whole_on_screens,
-};
+use crate::geometry::{ScreenRect, reachable_on_screens, whole_on_screens};
 use crate::group_header::{
     FloatToggler, HeaderState, MenuRequester, TITLE_X, activates_control, header_text_size,
     window_move_strip,
@@ -50,13 +47,8 @@ use crate::workspace::whole_on;
 pub type FloatingKeyHandler =
     Arc<dyn Fn(&str, &KeyDownEvent, AnyWindowHandle, &mut Window, &mut App) -> bool + Send + Sync>;
 
-/// Drop-shadow margin (logical pixels) drawn around composited frameless floating windows.
-pub const FLOATING_SHADOW_PX: i32 = 8;
-
-/// The line around a floating window, inside its bounds.
 const FRAME_LINE: Pixels = px(1.0);
 
-/// `outer`, a window's bounds, without the shadow the window draws inside them.
 pub(crate) fn without_shadow(outer: Bounds<Pixels>, window: &Window) -> Bounds<Pixels> {
     let shadow = window_paddings(window);
     Bounds::from_corners(
@@ -65,7 +57,6 @@ pub(crate) fn without_shadow(outer: Bounds<Pixels>, window: &Window) -> Bounds<P
     )
 }
 
-/// The window bounds that show a frame at `frame`, with the shadow around it.
 pub(crate) fn with_shadow(frame: Bounds<Pixels>, window: &Window) -> Bounds<Pixels> {
     let shadow = window_paddings(window);
     Bounds::from_corners(
@@ -141,7 +132,6 @@ fn composites(window: &Window) -> bool {
     cfg!(target_os = "windows") || window_paddings(window) != Edges::default()
 }
 
-/// Grows a window opened at `frame` by the shadow it draws, which only the open window knows.
 fn make_room_for_shadow(
     window: &mut Window,
     frame: WindowBounds,
@@ -221,89 +211,6 @@ fn unlined_sides(window: &Window) -> Edges<bool> {
 /// Gap (logical pixels) between a floating header's title text and its menu button.
 pub const FLOATING_TITLE_GAP_PX: i32 = 4;
 
-/// Server-side window frame supplied by the platform window manager or Wayland compositor.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum SystemFrame {
-    #[default]
-    None,
-    Border,
-    TitleBar,
-}
-
-/// Determines which server-side frame a Wayland compositor provides from its advertised globals.
-pub fn server_side_frame(globals: &[&str]) -> SystemFrame {
-    let border_only = globals.iter().any(|g| {
-        matches!(
-            *g,
-            "hyprland_surface_manager_v1" | "hyprland_focus_grab_manager_v1"
-        )
-    });
-    if border_only {
-        SystemFrame::Border
-    } else {
-        SystemFrame::TitleBar
-    }
-}
-
-/// Computed chrome and frame geometry for one floating panel window.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FloatingChromeState {
-    pub compositing: bool,
-    pub system_frame: SystemFrame,
-    pub multi_group: bool,
-    pub tool_window: bool,
-    pub frameless: bool,
-    pub transparent_surface: bool,
-    pub shadow_px: i32,
-    pub content_inset_px: i32,
-    pub title_mode: bool,
-    pub system_title: bool,
-    pub outer_title_visible: bool,
-    pub inner_group_titles_visible: bool,
-    pub menu_button_visible: bool,
-    pub has_system_move_area: bool,
-}
-
-impl FloatingChromeState {
-    /// Computes floating window chrome parameters from compositing state, server-side frame, and
-    /// whether the floating window hosts multiple panel groups.
-    pub const fn compute(compositing: bool, system_frame: SystemFrame, multi_group: bool) -> Self {
-        let frameless = matches!(system_frame, SystemFrame::None);
-        let shadow_px = if compositing && frameless {
-            FLOATING_SHADOW_PX
-        } else {
-            0
-        };
-        let system_title = matches!(system_frame, SystemFrame::TitleBar);
-        Self {
-            compositing,
-            system_frame,
-            multi_group,
-            tool_window: true,
-            frameless,
-            transparent_surface: compositing && frameless,
-            shadow_px,
-            content_inset_px: shadow_px + 1,
-            title_mode: true,
-            system_title,
-            outer_title_visible: !system_title,
-            inner_group_titles_visible: multi_group,
-            menu_button_visible: true,
-            has_system_move_area: false,
-        }
-    }
-
-    /// Returns whether any server-side frame (`Border` or `TitleBar`) is active.
-    pub const fn has_system_frame(self) -> bool {
-        !matches!(self.system_frame, SystemFrame::None)
-    }
-
-    /// Right edge of the floating header's title text relative to `menu_button_x`.
-    pub const fn title_right_edge(self, menu_button_x: i32) -> i32 {
-        menu_button_x - FLOATING_TITLE_GAP_PX
-    }
-}
-
 /// Builds a view drawn over each floating window's content, such as the window's context-menu host.
 #[derive(Clone)]
 pub struct FloatingOverlay(pub Rc<FloatingOverlayFn>);
@@ -339,7 +246,6 @@ pub struct FloatingWindowRecord {
     pub area: Entity<DockArea>,
     pub last_bounds: SavedWindowBounds,
     panels: Vec<String>,
-    group_count: usize,
     header: Rc<HeaderState>,
     growing: bool,
 }
@@ -498,7 +404,7 @@ impl FloatingWindowView {
 impl Render for FloatingWindowView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = DockPalette::from_app(cx);
-        let (more_options, rtl, requester, expanded, system_title, title, primary_panel) = {
+        let (more_options, rtl, requester, expanded, title, primary_panel) = {
             let state = self.host.read(cx);
             *self.a11y.labels.borrow_mut() = state.config.labels.clone();
             self.a11y.header.rtl.set(state.config.rtl);
@@ -516,22 +422,12 @@ impl Render for FloatingWindowView {
                         .next()
                         .unwrap_or_default()
                 });
-            let title = if !state.config.labels.floating_window_prefix.is_empty() {
-                state.config.labels.floating_window_prefix.clone()
-            } else {
-                state
-                    .catalog
-                    .get(&primary)
-                    .map(|entry| entry.title())
-                    .unwrap_or_else(|| primary.clone().into())
-            };
             (
                 state.config.labels.more_options.clone(),
                 state.config.rtl,
                 state.menu_requester.clone(),
                 state.open_window_menu == Some(self.window_id),
-                state.window_system_title(self.window_id),
-                title,
+                state.config.labels.floating_window_prefix.clone(),
                 primary,
             )
         };
@@ -637,26 +533,24 @@ impl Render for FloatingWindowView {
                     .w_full()
                     .h(px(DOCK_HEADER_HEIGHT))
                     .bg(palette.panel)
-                    .when(!system_title, |header| {
-                        header.child(
-                            div()
-                                .absolute()
-                                .top_0()
-                                .h_full()
-                                .w(px(title_width))
-                                .flex()
-                                .items_center()
-                                .when(rtl, |d| d.right(px(TITLE_X)).justify_end())
-                                .when(!rtl, |d| d.left(px(TITLE_X)))
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .text_size(header_text_size(cx))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(palette.text)
-                                .child(title.clone()),
-                        )
-                    })
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .h_full()
+                            .w(px(title_width))
+                            .flex()
+                            .items_center()
+                            .when(rtl, |d| d.right(px(TITLE_X)).justify_end())
+                            .when(!rtl, |d| d.left(px(TITLE_X)))
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .text_size(header_text_size(cx))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(palette.text)
+                            .child(title.clone()),
+                    )
                     .child(window_move_strip(
                         "hikari-floating-move",
                         move_span,
@@ -749,10 +643,8 @@ impl Render for FloatingWindowView {
     }
 }
 
-/// Docks a panel that stopped floating.
 pub(crate) type DockHome = Rc<dyn Fn(&DockPanelEntry, &mut Window, &mut App)>;
 
-/// Hears which panels closed with their floating window.
 pub(crate) type FloatClosed = Rc<dyn Fn(Vec<String>, &mut App)>;
 
 /// Manages secondary `WindowKind::Floating` GPUI windows for torn-out panels belonging to one main window.
@@ -764,11 +656,7 @@ pub struct FloatingHost {
     entries: HashMap<String, FloatingEntry>,
     remembered_bounds: HashMap<String, SavedWindowBounds>,
     windows: HashMap<WindowId, FloatingWindowRecord>,
-    scale_guards: HashMap<String, ScaleSizeGuard>,
     key_handler: Option<FloatingKeyHandler>,
-    compositing: bool,
-    system_frame_overrides: HashMap<WindowId, SystemFrame>,
-    system_frame_changes: usize,
     pub(crate) menu_requester: Option<MenuRequester>,
     pub(crate) dock_home: Option<DockHome>,
     pub(crate) float_closed: Option<FloatClosed>,
@@ -796,11 +684,7 @@ impl FloatingHost {
             entries: HashMap::new(),
             remembered_bounds: HashMap::new(),
             windows: HashMap::new(),
-            scale_guards: HashMap::new(),
             key_handler: None,
-            compositing: true,
-            system_frame_overrides: HashMap::new(),
-            system_frame_changes: 0,
             menu_requester: None,
             dock_home: None,
             float_closed: None,
@@ -814,86 +698,16 @@ impl FloatingHost {
         }
     }
 
-    /// Sets whether desktop compositing is active for floating window drop shadows.
-    pub fn set_compositing(&mut self, compositing: bool, cx: &mut Context<Self>) {
-        if self.compositing != compositing {
-            self.compositing = compositing;
-            cx.notify();
-        }
-    }
-
-    pub fn compositing(&self) -> bool {
-        self.compositing
-    }
-
-    /// Sets or clears a server-side frame override for `window_id`.
-    pub fn set_window_system_frame(
-        &mut self,
-        window_id: WindowId,
-        frame: Option<SystemFrame>,
-        cx: &mut Context<Self>,
-    ) {
-        let prev = self.system_frame_overrides.get(&window_id).copied();
-        let next = frame.filter(|f| *f != SystemFrame::None);
-        if prev != next {
-            if let Some(f) = next {
-                self.system_frame_overrides.insert(window_id, f);
-            } else {
-                self.system_frame_overrides.remove(&window_id);
-            }
-            self.system_frame_changes += 1;
-            cx.notify();
-        }
-    }
-
-    pub fn system_frame_change_count(&self) -> usize {
-        self.system_frame_changes
-    }
-
-    pub fn main_window(&self) -> AnyWindowHandle {
-        self.main_window
-    }
-
     pub fn floating_window_record(&self, window_id: WindowId) -> Option<&FloatingWindowRecord> {
         self.windows.get(&window_id)
     }
 
-    /// Returns the computed chrome state for a floating (or main) window.
     pub(crate) fn window_header(&self, window_id: WindowId) -> Option<&HeaderState> {
         self.windows.get(&window_id).map(|record| &*record.header)
     }
 
-    pub fn window_chrome_state(&self, window_id: WindowId) -> FloatingChromeState {
-        let frame = self
-            .system_frame_overrides
-            .get(&window_id)
-            .copied()
-            .unwrap_or(SystemFrame::None);
-        let multi_group = self
-            .windows
-            .get(&window_id)
-            .is_some_and(|record| record.group_count > 1);
-        FloatingChromeState::compute(self.compositing, frame, multi_group)
-    }
-
-    pub fn window_shadow(&self, window_id: WindowId) -> i32 {
-        self.window_chrome_state(window_id).shadow_px
-    }
-
-    pub fn window_system_title(&self, window_id: WindowId) -> bool {
-        self.window_chrome_state(window_id).system_title
-    }
-
-    pub fn window_system_frame(&self, window_id: WindowId) -> bool {
-        self.window_chrome_state(window_id).has_system_frame()
-    }
-
     pub fn set_key_handler(&mut self, handler: Option<FloatingKeyHandler>) {
         self.key_handler = handler;
-    }
-
-    pub fn key_handler(&self) -> Option<FloatingKeyHandler> {
-        self.key_handler.clone()
     }
 
     pub fn set_labels(&mut self, labels: DockLabels, cx: &mut Context<Self>) {
@@ -901,19 +715,11 @@ impl FloatingHost {
         cx.notify();
     }
 
-    pub fn labels(&self) -> &DockLabels {
-        &self.config.labels
-    }
-
     pub fn set_rtl(&mut self, rtl: bool, cx: &mut Context<Self>) {
         if self.config.rtl != rtl {
             self.config.rtl = rtl;
             cx.notify();
         }
-    }
-
-    pub fn is_rtl(&self) -> bool {
-        self.config.rtl
     }
 
     pub fn is_floating(&self, panel_name: &str) -> bool {
@@ -940,21 +746,12 @@ impl FloatingHost {
         self.entries.get(panel_name).map(|entry| entry.window)
     }
 
-    pub fn floating_entry(&self, panel_name: &str) -> Option<&FloatingEntry> {
-        self.entries.get(panel_name)
-    }
-
     pub fn floating_names(&self) -> Vec<String> {
         let mut names: Vec<String> = self.entries.keys().cloned().collect();
         names.sort_unstable();
         names
     }
 
-    pub fn remembered_bounds(&self, panel_name: &str) -> Option<&SavedWindowBounds> {
-        self.remembered_bounds.get(panel_name)
-    }
-
-    /// The last bounds of every panel that floated and doesn't now.
     pub(crate) fn past_bounds(&self) -> BTreeMap<String, SavedWindowBounds> {
         self.remembered_bounds
             .iter()
@@ -1051,7 +848,6 @@ impl FloatingHost {
         };
         let area = record.area.read(cx);
         record.panels = area_panel_names(area, cx);
-        record.group_count = area_tab_group_count(area);
     }
 
     fn on_floating_area_changed(&mut self, win_id: WindowId, cx: &mut Context<Self>) {
@@ -1073,19 +869,6 @@ impl FloatingHost {
             });
         }
         cx.notify();
-    }
-
-    /// Tears `panel_name` out of `dock_area` into its own `WindowKind::Floating` GPUI window.
-    ///
-    /// Takes `window: &mut Window` directly because GPUI temporarily removes an active window
-    /// from `App::windows` during callbacks on that window.
-    pub fn tear_out(
-        host: Entity<Self>,
-        panel_name: &str,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Task<Result<AnyWindowHandle, DockError>> {
-        Self::tear_out_group(host, &[panel_name.to_owned()], 0, window, cx)
     }
 
     pub(crate) fn tear_out_group(
@@ -1184,7 +967,6 @@ impl FloatingHost {
                 .iter()
                 .filter_map(|name| {
                     let floating = host.entries.remove(name)?;
-                    host.scale_guards.remove(name);
                     let bounds = host
                         .remembered_bounds
                         .get(name)
@@ -1240,18 +1022,6 @@ impl FloatingHost {
         cx: &mut App,
     ) -> Task<Result<AnyWindowHandle, DockError>> {
         Self::open_floating_area(host, FloatingAreaInit::Layout(layout), panels, bounds, cx)
-    }
-
-    /// Opens a `WindowKind::Floating` window hosting `entry` directly (used by tear-out and restore).
-    pub fn open_floating_window(
-        host: Entity<Self>,
-        entry: DockPanelEntry,
-        last_placement: DockPlacement,
-        bounds: SavedWindowBounds,
-        cx: &mut App,
-    ) -> Task<Result<AnyWindowHandle, DockError>> {
-        let layout = DockLayout::tabs().panel_view(entry.panel_view(), cx);
-        Self::open_floating_layout(host, layout, vec![(entry, last_placement)], bounds, cx)
     }
 
     fn open_floating_area(
@@ -1339,7 +1109,7 @@ impl FloatingHost {
             });
 
             let area_id = format!("hikari-floating-area-{}", win_id.as_u64());
-            let (area, _skin, a11y) =
+            let (area, a11y) =
                 create_dock_area_accessible(area_id, None, catalog.clone(), labels, window, cx);
             {
                 let state = host_for_view.read(cx);
@@ -1444,13 +1214,7 @@ impl FloatingHost {
                 let actual_bounds = any_handle
                     .update(cx, |_, window, cx| saved_frame(window, cx))
                     .unwrap_or_else(|_| bounds.clone());
-                let (layout_panels, group_count) = {
-                    let area_ref = area.read(cx);
-                    (
-                        area_panel_names(area_ref, cx),
-                        area_tab_group_count(area_ref),
-                    )
-                };
+                let layout_panels = area_panel_names(area.read(cx), cx);
                 let growing = !frame_reached(any_handle, bounds.to_gpui(), cx);
                 host.update(cx, |host, cx| {
                     host.windows.insert(
@@ -1460,7 +1224,6 @@ impl FloatingHost {
                             area,
                             last_bounds: actual_bounds.clone(),
                             panels: layout_panels,
-                            group_count,
                             header,
                             growing,
                         },
@@ -1507,18 +1270,6 @@ impl FloatingHost {
         self.dock_back_internal(panel_name, Some(main_window), cx)
     }
 
-    /// Docks every currently floating panel back into `main_window`.
-    pub fn dock_all_in_window(
-        &mut self,
-        main_window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Result<(), DockError> {
-        for name in self.floating_names() {
-            self.dock_back_internal(&name, Some(main_window), cx)?;
-        }
-        Ok(())
-    }
-
     fn on_window_closing(
         &mut self,
         win_id: WindowId,
@@ -1532,7 +1283,6 @@ impl FloatingHost {
             .unwrap_or_default();
         for name in &panels {
             if let Some(floating) = self.entries.remove(name) {
-                self.scale_guards.remove(name);
                 self.remembered_bounds.insert(name.clone(), bounds.clone());
                 self.remove_from_window_record(win_id, name, &floating.entry, false, cx);
             }
@@ -1607,7 +1357,6 @@ impl FloatingHost {
         let Some(floating) = self.entries.remove(panel_name) else {
             return Ok(());
         };
-        self.scale_guards.remove(panel_name);
         let win_id = floating.window.window_id();
         let bounds = floating
             .window
@@ -1642,7 +1391,6 @@ impl FloatingHost {
 
     /// Closes all floating windows without re-inserting their panels into `dock_area`.
     pub fn close_all_without_docking(&mut self, cx: &mut Context<Self>) {
-        self.scale_guards.clear();
         self.open_window_menu = None;
         let drained_entries: Vec<FloatingEntry> =
             self.entries.drain().map(|(_, entry)| entry).collect();
@@ -1672,7 +1420,6 @@ impl FloatingHost {
         cx: &mut Context<Self>,
     ) -> Option<FloatingEntry> {
         let floating = self.entries.remove(panel_name)?;
-        self.scale_guards.remove(panel_name);
         let win = floating.window;
         let win_id = win.window_id();
         if let Ok(bounds) = win.update(cx, |_, window, cx| saved_frame(window, cx)) {
@@ -1697,83 +1444,6 @@ impl FloatingHost {
         let _ = window.update(cx, |_, window, cx| {
             area.update(cx, |area, cx| area.select_panel(panel_id, window, cx));
         });
-    }
-
-    /// Returns the current integer screen rectangle tracked for a floating panel.
-    pub fn floating_bounds(&self, panel_name: &str) -> Option<ScreenRect> {
-        let (x, y, w, h) = self.entries.get(panel_name)?.last_bounds.rect();
-        Some(ScreenRect::new(
-            x.round() as i32,
-            y.round() as i32,
-            w.round() as i32,
-            h.round() as i32,
-        ))
-    }
-
-    /// Updates the stored bounds for a floating panel (e.g. from test geometry or a resize grip).
-    pub fn set_floating_bounds(
-        &mut self,
-        panel_name: &str,
-        rect: ScreenRect,
-        cx: &mut Context<Self>,
-    ) -> Result<(), DockError> {
-        let win_id = self
-            .entries
-            .get(panel_name)
-            .ok_or_else(|| DockError::PanelNotFound(panel_name.to_string()))?
-            .window
-            .window_id();
-        let saved = SavedWindowBounds::Windowed {
-            x: rect.x as f32,
-            y: rect.y as f32,
-            width: rect.width as f32,
-            height: rect.height as f32,
-        };
-        if let Some(record) = self.windows.get_mut(&win_id) {
-            record.last_bounds = saved.clone();
-        }
-        for entry in self.entries.values_mut() {
-            if entry.window.window_id() == win_id {
-                entry.last_bounds = saved.clone();
-                self.remembered_bounds
-                    .insert(entry.panel_name.clone(), saved.clone());
-            }
-        }
-        cx.notify();
-        Ok(())
-    }
-
-    /// Resizes a floating panel by dragging `edges` by `(delta_x, delta_y)`, clamping at its minimum size.
-    pub fn resize_floating_panel(
-        &mut self,
-        panel_name: &str,
-        edges: ResizeEdges,
-        delta_x: i32,
-        delta_y: i32,
-        cx: &mut Context<Self>,
-    ) -> Result<ScreenRect, DockError> {
-        let entry = self
-            .entries
-            .get(panel_name)
-            .ok_or_else(|| DockError::PanelNotFound(panel_name.to_string()))?;
-        let (x, y, w, h) = entry.last_bounds.rect();
-        let current = ScreenRect::new(
-            x.round() as i32,
-            y.round() as i32,
-            w.round() as i32,
-            h.round() as i32,
-        );
-        let min_size = entry.entry.meta().min_size;
-        let resized = resized_from(
-            current,
-            edges,
-            delta_x,
-            delta_y,
-            f32::from(min_size.width).round() as i32,
-            f32::from(min_size.height).round() as i32,
-        );
-        self.set_floating_bounds(panel_name, resized, cx)?;
-        Ok(resized)
     }
 
     /// Adds `secondary` (docked or already floating) as a new tab in `primary`'s floating group.
@@ -1885,39 +1555,6 @@ impl FloatingHost {
             return record.panels.clone();
         }
         vec![panel_name.to_string()]
-    }
-
-    /// Returns the window-level menu items (`Dock`, separator, `Close`) for a multi-group floating window.
-    pub fn floating_window_menu_items(
-        &self,
-        panel_name: &str,
-    ) -> Vec<Option<FloatingWindowMenuAction>> {
-        if self.floating_group_panels(panel_name).len() > 1 {
-            vec![
-                Some(FloatingWindowMenuAction::Dock),
-                None,
-                Some(FloatingWindowMenuAction::Close),
-            ]
-        } else {
-            Vec::new()
-        }
-    }
-
-    /// Returns or initializes the [`ScaleSizeGuard`] preserving `panel_name`'s logical size across DPI changes.
-    pub fn scale_guard_mut(
-        &mut self,
-        panel_name: &str,
-        initial_scale: f64,
-        min_size: (i32, i32),
-    ) -> Option<&mut ScaleSizeGuard> {
-        let rect = self.floating_bounds(panel_name)?;
-        Some(
-            self.scale_guards
-                .entry(panel_name.to_string())
-                .or_insert_with(|| {
-                    ScaleSizeGuard::new((rect.width, rect.height), initial_scale, min_size)
-                }),
-        )
     }
 
     /// Captures live bounds, dock layout, and per-panel state for every open floating window.
@@ -2125,32 +1762,6 @@ pub fn opened_on_screen(bounds: Bounds<Pixels>, cx: &App) -> Bounds<Pixels> {
     }
 }
 
-/// Ensures a main window's initial bounds fit inside `available` so its title bar is never clipped off-screen.
-pub fn clamp_window_to_available(
-    desired: Bounds<Pixels>,
-    available: Bounds<Pixels>,
-) -> Bounds<Pixels> {
-    let min_w = px(240.0);
-    let min_h = px(160.0);
-    let width = desired
-        .size
-        .width
-        .clamp(min_w, available.size.width.max(min_w));
-    let height = desired
-        .size
-        .height
-        .clamp(min_h, available.size.height.max(min_h));
-    let max_x = (available.origin.x + available.size.width - width).max(available.origin.x);
-    let max_y = (available.origin.y + available.size.height - height).max(available.origin.y);
-    Bounds {
-        origin: gpui::Point {
-            x: desired.origin.x.clamp(available.origin.x, max_x),
-            y: desired.origin.y.clamp(available.origin.y, max_y),
-        },
-        size: gpui::Size { width, height },
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use gpui::{EventEmitter, FocusHandle, Focusable, TestAppContext, VisualTestContext};
@@ -2258,7 +1869,7 @@ mod tests {
                     entries.push(entry);
                 }
                 register_catalog_panels(&catalog, |_, _, _, _| None, cx);
-                let (dock_area, _) = crate::chrome::create_dock_area("main", None, window, cx);
+                let dock_area = crate::chrome::create_dock_area("main", None, window, cx);
                 let host = cx.new(|_| {
                     FloatingHost::new(
                         window.window_handle(),
@@ -2440,8 +2051,7 @@ mod tests {
             catalog.insert(entry_a.clone());
             catalog.insert(entry_b.clone());
             register_catalog_panels(&catalog, |_, _, _, _| None, cx);
-            let (dock_area, _) =
-                crate::chrome::create_dock_area("main-float-cache", None, window, cx);
+            let dock_area = crate::chrome::create_dock_area("main-float-cache", None, window, cx);
             let host = cx.new(|_| {
                 FloatingHost::new(
                     window.window_handle(),

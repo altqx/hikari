@@ -222,8 +222,6 @@ editor-no-unconfirmed-lines-found = உறுதிப்படுத்தப�
 
 editor-no-untranslated-lines-found = மொழிபெயர்க்கப்படாத வரிகள் எதுவும் கிடைக்கவில்லை
 
-editor-active-line = { $arg1 }, செயலில் உள்ள வரி { $arg2 }
-
 editor-enter-the-text-the-button = இந்தப் பொத்தான் செருகும் உரையை உள்ளிடவும்
 
 editor-enter-the-tag-for-example = குறிச்சொல்லை உள்ளிடவும், எடுத்துக்காட்டாக \blur2

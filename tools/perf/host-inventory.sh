@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Records a Linux performance host's inventory (docs/performance.md,
 # "Reference class and binding"): CPU, cores/threads, RAM, storage, GPU and
-# driver, displays, OS/kernel, compositor and session type, graphics/audio
-# backend and devices, power profile/governor, and the pinned software build
-# (git revision, compiler, Qt, FFmpeg, FFMS2, libass, PortAudio).
+# driver, displays, OS/kernel, compositor and session type, audio server and
+# devices, power profile/governor, and the pinned software build (git
+# revision, FFmpeg, FFMS2, libass and the font libraries).
 #
 #   tools/perf/host-inventory.sh [--build-dir DIR] [--out-dir DIR]
 #
@@ -110,19 +110,13 @@ session_json="$(jq -n --arg type "${XDG_SESSION_TYPE:-}" --arg desktop "${XDG_CU
     --arg wayland "${WAYLAND_DISPLAY:-}" --arg x11 "${DISPLAY:-}" --argjson compositor "$compositor" \
     '{type: $type, desktop: $desktop, waylandDisplay: $wayland, x11Display: $x11, compositor: $compositor}')"
 
-graphics_json="$(jq -n --arg qpa "${QT_QPA_PLATFORM:-}" --arg rhi "${QSG_RHI_BACKEND:-}" --arg wayland "${WAYLAND_DISPLAY:-}" \
-    '{qtPlatform: (if $qpa != "" then $qpa elif $wayland != "" then "wayland (default)" else "xcb (default)" end),
-      sceneGraphBackend: (if $rhi != "" then $rhi else "opengl (Qt default on Linux)" end),
-      environment: {QT_QPA_PLATFORM: $qpa, QSG_RHI_BACKEND: $rhi}}')"
 pipewire="$(have pactl && pactl info 2>/dev/null | sed -n 's/^Server Name: //p' | j || echo null)"
 default_sink="$(have pactl && pactl get-default-sink 2>/dev/null | j || echo null)"
 sinks='[]'
 have pactl && sinks="$(pactl -f json list sinks 2>/dev/null | jq '[.[] | {name, description, sampleSpec: .sample_specification, state}]' 2>/dev/null || echo '[]')"
 alsa_cards="$(s cat /proc/asound/cards | j)"
 audio_json="$(jq -n --argjson server "$pipewire" --argjson def "$default_sink" --argjson sinks "$sinks" --argjson cards "$alsa_cards" \
-    '{server: $server, defaultSink: $def, sinks: $sinks, alsaCards: $cards,
-      editorOutput: "PortAudio, ALSA host API (the Linux build links libasound only)",
-      generalPlayer: "Qt Multimedia (FFmpeg backend; PipeWire or PulseAudio audio sink)"}')"
+    '{server: $server, defaultSink: $def, sinks: $sinks, alsaCards: $cards}')"
 
 governors="$(cat /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor 2>/dev/null | sort | uniq -c | awk '{print $2 " x" $1}' | paste -sd ',' | j)"
 epp="$(cat /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference 2>/dev/null | sort -u | paste -sd ',' | j)"
@@ -143,33 +137,9 @@ power_json="$(jq -n --argjson profile "$profile" --argjson gov "$governors" --ar
       acNote: (if $supplies == null then "no battery or mains supply reported: a desktop on mains power" else null end),
       cpuTemperatureAtInventory: $temp}')"
 
-cache="$BUILD_DIR/CMakeCache.txt"
-cachev() { sed -n "s/^$1:[A-Z]*=//p" "$cache" 2>/dev/null | head -n 1; }
-SRC_DIR="$(cachev CMAKE_HOME_DIRECTORY)"
-[[ -n "$SRC_DIR" ]] || SRC_DIR="$ROOT"
-rev="$(git -C "$SRC_DIR" rev-parse HEAD 2>/dev/null)"
-dirty="$(git -C "$SRC_DIR" status --porcelain --untracked-files=no 2>/dev/null | wc -l)"
-built_at() { [[ -e "$1" ]] && date -r "$1" --iso-8601=seconds || true; }
-binaries="$(jq -n --arg app "$(built_at "$BUILD_DIR/src/app/hikarisub")" \
-    --arg helper "$(built_at "$BUILD_DIR/src/helpers/media/hikari-media-helper")" \
-    --arg core "$(built_at "$BUILD_DIR/tests/perf/hikari_core_perf")" --arg ui "$(built_at "$BUILD_DIR/tests/perf/hikari_ui_perf")" \
-    --arg head "$(git -C "$SRC_DIR" log -1 --format=%cI 2>/dev/null)" \
-    '{hikarisub: $app, mediaHelper: $helper, coreperf: $core, uiPerf: $ui, sourceHeadCommitted: $head}')"
-oldest="$(for f in src/app/hikarisub src/helpers/media/hikari-media-helper tests/perf/hikari_core_perf tests/perf/hikari_ui_perf; do
-    [[ -e "$BUILD_DIR/$f" ]] && date -r "$BUILD_DIR/$f" +%s; done | sort -n | head -n 1)"
-after_build='[]'
-[[ -n "$oldest" ]] && after_build="$(git -C "$SRC_DIR" log --since="@$oldest" --format='%h %cI %s' 2>/dev/null | jq -R -s 'split("\n") | map(select(length > 0))')"
-cxx="$(cachev CMAKE_CXX_COMPILER)"
-cxx_version="$(sed -n 's/^set(CMAKE_CXX_COMPILER_VERSION "\(.*\)")/\1/p' "$BUILD_DIR"/CMakeFiles/*/CMakeCXXCompiler.cmake 2>/dev/null | head -n 1)"
-gnu_version=""
-[[ -n "$cxx" && -x "$cxx" ]] && gnu_version="$("$cxx" -dM -E -x c++ /dev/null 2>/dev/null | sed -n 's/^#define __VERSION__ "\(.*\)"/\1/p')"
-qt_dir="$(cachev Qt6_DIR)"
-qt_version="$(grep -oE '[0-9]+\.[0-9]+\.[0-9]+' <<<"$qt_dir" | head -n 1)"
-qt_ffmpeg=""
-if [[ -n "$qt_dir" ]]; then
-    qt_lib="$(cd "$qt_dir/../.." 2>/dev/null && pwd)"
-    qt_ffmpeg="$(ls "$qt_lib"/libav*.so.*.*.* 2>/dev/null | xargs -r -n1 basename | sort | paste -sd ',')"
-fi
+rev="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null)"
+dirty="$(git -C "$ROOT" status --porcelain --untracked-files=no 2>/dev/null | wc -l)"
+head_committed="$(git -C "$ROOT" log -1 --format=%cI 2>/dev/null)"
 vcpkg_status="$BUILD_DIR/vcpkg_installed/vcpkg/status"
 ports='{}'
 if [[ -r "$vcpkg_status" ]]; then
@@ -186,19 +156,13 @@ if [[ -r "$vcpkg_status" ]]; then
           if (pkg != "" && $0 ~ /Status: install ok installed/) print pkg "\t" ver (pv != "" ? "#" pv : "") "\t" arch }' "$vcpkg_status" |
         jq -R -s '[split("\n")[] | select(length > 0) | split("\t") | {(.[0]): .[1]}] | add // {}')"
 fi
-fingerprint="$cpu_model|$logical|Linux $(uname -r)|gcc $gnu_version"
-build_json="$(jq -n --arg rev "$rev" --argjson dirty "${dirty:-0}" --arg dir "$BUILD_DIR" --arg src "$SRC_DIR" \
-    --argjson binaries "$binaries" --argjson afterBuild "$after_build" --arg type "$(cachev CMAKE_BUILD_TYPE)" \
-    --arg cxx "$cxx" --arg cxxv "$cxx_version" --arg gnuv "$gnu_version" --arg qt "$qt_version" --arg qtdir "$qt_dir" \
-    --arg qtff "$qt_ffmpeg" --argjson ports "$ports" --arg fp "$fingerprint" \
-    '{gitRevision: $rev, uncommittedFiles: $dirty, sourceTree: $src, buildTree: $dir, buildType: $type, binariesBuiltAt: $binaries,
-      commitsAfterOldestBinary: $afterBuild,
-      compiler: {path: $cxx, version: $cxxv, gnuVersion: $gnuv},
-      qt: {version: $qt, dir: $qtdir, multimediaFfmpegLibraries: $qtff},
-      ffmpeg: $ports.ffmpeg, ffms2: $ports["hikari-ffms2"], libass: $ports.libass, portaudio: $ports.portaudio,
+fingerprint="$cpu_model|$logical|Linux $(uname -r)"
+build_json="$(jq -n --arg rev "$rev" --argjson dirty "${dirty:-0}" --arg dir "$BUILD_DIR" --arg src "$ROOT" \
+    --arg head "$head_committed" --argjson ports "$ports" --arg fp "$fingerprint" \
+    '{gitRevision: $rev, headCommitted: $head, uncommittedFiles: $dirty, sourceTree: $src, buildTree: $dir,
+      ffmpeg: $ports.ffmpeg, ffms2: $ports["hikari-ffms2"], libass: $ports.libass,
       freetype: $ports.freetype, harfbuzz: $ports.harfbuzz, fribidi: $ports.fribidi, fontconfig: $ports.fontconfig,
-      luajit: $ports.luajit, kddockwidgets: $ports.kddockwidgets,
-      perfHarnessFingerprint: $fp}')"
+      luajit: $ports.luajit, perfHarnessFingerprint: $fp}')"
 
 class_json="$(jq -n --argjson cpu "$cpu_json" --argjson mem "$mem_json" --argjson st "$storage_json" --argjson gpu "$gpu_json" \
     --argjson disp "$displays" '
@@ -213,15 +177,15 @@ JSON="$OUT_DIR/$HOST.json"
 jq -n --arg host "$HOST" --arg at "$(date --iso-8601=seconds)" \
     --argjson cpu "$cpu_json" --argjson mem "$mem_json" --argjson storage "$storage_json" --argjson gpu "$gpu_json" \
     --argjson displays "$displays" --argjson os "$os_json" --argjson session "$session_json" \
-    --argjson graphics "$graphics_json" --argjson audio "$audio_json" --argjson power "$power_json" \
+    --argjson audio "$audio_json" --argjson power "$power_json" \
     --argjson build "$build_json" --argjson class "$class_json" \
     '{host: $host, recordedAt: $at, platform: "linux", cpu: $cpu, memory: $mem, storage: $storage, gpu: $gpu,
-      displays: $displays, os: $os, session: $session, graphicsBackend: $graphics, audio: $audio, power: $power,
+      displays: $displays, os: $os, session: $session, audio: $audio, power: $power,
       softwareBuild: $build, referenceClass: $class,
       calibration: {status: "uncalibrated",
                     note: "No measurement tooling calibration, presentation traces or A/V loopback capture are bound to this host; its harness results are observations."}}' >"$JSON"
 source "$ROOT/tools/perf/portable-paths.sh"
-portable_paths "$SRC_DIR" "$(cachev HIKARI_SDK_DIR)" "$JSON"
+portable_paths "$ROOT" "" "$JSON"
 
 MD="$OUT_DIR/$HOST.md"
 jq -r '
@@ -254,11 +218,8 @@ def yn: if . then "yes" else "**no**" end;
 "| --- | --- |",
 "| OS | \(.os.name) (build \(.os.build | v)), kernel \(.os.kernel) \(.os.arch) |",
 "| Session | \(.session.type) on \(.session.desktop); compositor \(.session.compositor.name // "?") \(.session.compositor.version // "") |",
-"| Qt graphics | platform \(.graphicsBackend.qtPlatform); scene graph \(.graphicsBackend.sceneGraphBackend) |",
 "| Audio server | \(.audio.server | v); default sink `\(.audio.defaultSink | v)` |",
 "| Audio sinks | \([.audio.sinks[] | "\(.description) (\(.sampleSpec))"] | join("; ")) |",
-"| Editor output | \(.audio.editorOutput) |",
-"| General player | \(.audio.generalPlayer) |",
 "| Power | profile \(.power.powerProfile | v); \(.power.scalingDriver | v) (\(.power.amdPstate | v)); governors \(.power.governors | v); EPP \(.power.energyPerformancePreference | v); boost \(.power.boost | v); \(.power.acNote // "AC online: \(.power.acOnline | v)") |",
 "| CPU temperature at inventory | \(.power.cpuTemperatureAtInventory | v) |",
 "",
@@ -266,16 +227,11 @@ def yn: if . then "yes" else "**no**" end;
 "",
 "| Item | Value |",
 "| --- | --- |",
-"| Git revision | `\(.softwareBuild.gitRevision)` in `\(.softwareBuild.sourceTree)` (\(.softwareBuild.uncommittedFiles) modified tracked files when recorded; HEAD committed \(.softwareBuild.binariesBuiltAt.sourceHeadCommitted)) |",
-"| Binaries built | hikarisub \(.softwareBuild.binariesBuiltAt.hikarisub | v); media helper \(.softwareBuild.binariesBuiltAt.mediaHelper | v); hikari_core_perf \(.softwareBuild.binariesBuiltAt.coreperf | v); hikari_ui_perf \(.softwareBuild.binariesBuiltAt.uiPerf | v) |",
-"| Commits newer than the oldest binary | \(.softwareBuild.commitsAfterOldestBinary | if length == 0 then "none: the binaries are at or after the revision" else join("; ") end) |",
-"| Build tree | `\(.softwareBuild.buildTree)` (\(.softwareBuild.buildType)) |",
-"| Compiler | \(.softwareBuild.compiler.path) = GCC \(.softwareBuild.compiler.gnuVersion) |",
-"| Qt | \(.softwareBuild.qt.version); Qt Multimedia FFmpeg: \(.softwareBuild.qt.multimediaFfmpegLibraries | v) |",
+"| Git revision | `\(.softwareBuild.gitRevision)` in `\(.softwareBuild.sourceTree)` (\(.softwareBuild.uncommittedFiles) modified tracked files when recorded; HEAD committed \(.softwareBuild.headCommitted)) |",
+"| Build tree | `\(.softwareBuild.buildTree)` |",
 "| FFmpeg (FFMS2 helper) | \(.softwareBuild.ffmpeg | v) |",
 "| FFMS2 | \(.softwareBuild.ffms2 | v) |",
 "| libass | \(.softwareBuild.libass | v) (FreeType \(.softwareBuild.freetype | v), HarfBuzz \(.softwareBuild.harfbuzz | v), FriBidi \(.softwareBuild.fribidi | v), Fontconfig \(.softwareBuild.fontconfig | v)) |",
-"| PortAudio | \(.softwareBuild.portaudio | v) |",
 "| Perf harness fingerprint | `\(.softwareBuild.perfHarnessFingerprint)` |",
 "",
 "## Against the reference class",

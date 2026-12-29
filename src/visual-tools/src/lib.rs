@@ -36,15 +36,12 @@ pub mod visual_gradient;
 pub mod visual_text_on_path;
 
 pub use all_tags::{
-    AllTagsChange, AllTagsSetPreview, AllTagsSlider, AllTagsTool, all_tags_set_preview,
-    key_matches_accelerator,
+    AllTagsChange, AllTagsSetPreview, AllTagsTool, all_tags_set_preview, key_matches_accelerator,
 };
 pub use all_tags_data::{
     ALL_TAGS_MAX_DIGITS, ALL_TAGS_NUMBER_LIMIT, AllTagsCheck, AllTagsEdition, AllTagsNumber,
-    AllTagsSetting, AllTagsStep, NumberField, all_tags_change_options,
-    all_tags_change_options_help, all_tags_kind, all_tags_names, all_tags_paste_mode,
-    all_tags_sections, all_tags_set_text, all_tags_value_names, default_all_tags,
-    default_all_tags_text, num_ctrl_text, parse_all_tags, write_all_tags,
+    AllTagsSetting, AllTagsStep, all_tags_kind, all_tags_names, all_tags_paste_mode,
+    all_tags_sections, all_tags_set_text, all_tags_value_names, default_all_tags, num_ctrl_text,
 };
 pub use clip::{RectangleClipTool, VectorClipTool};
 pub use clipper::HikariShapeClipper;
@@ -53,12 +50,11 @@ pub use crosshair::{
 };
 pub use drawing::DrawingTool;
 pub use format::{append_float_text, float_text, formatted_2dp, time_text};
-pub use frame_bake::{BakeFrame, RetimeWindow, bake_animations, retime_animations};
+pub use frame_bake::{BakeFrame, bake_animations};
 pub use layer_builders::{
     BuiltLayers, CoveredLine, GlowLayer, LayerOptions, LayerPart, LayerPlan, LayerProblem,
-    LayerSource, MAX_BUILT_LINES, MAX_GLOWS, MAX_SHADOW_STEPS, RepeatLayerError, UnderBorder,
-    apply_layer_plan, build_layer_stacks, build_layers, plan_layers,
-    repeat_layer_builders_from_settings,
+    LayerSource, MAX_BUILT_LINES, MAX_GLOWS, MAX_SHADOW_STEPS, UnderBorder, apply_layer_plan,
+    build_layer_stacks, build_layers, plan_layers,
 };
 pub use perspective::{
     BoxRect as PerspectiveBox, LineState as PerspectiveLineState, OrgMode, PLANE_KEY,
@@ -68,9 +64,9 @@ pub use perspective::{
 pub use perspective_tracking::{
     LineVisible, PowerPin, PowerPinFailure, PowerPinProblem, TrackedFrames, TrackingCheck,
     TrackingOptions, TrackingProblem, apply_tracking, check_tracking, derive_power_pin_track,
-    parse_power_pin, tracked_frames, write_power_pin,
+    parse_power_pin, tracked_frames,
 };
-pub use position::{MoveTool, PositionData, PositionTool, position_alignment_keys};
+pub use position::{MoveTool, PositionTool};
 pub use rotation::{RotationXYTool, RotationZTool, XYProjection, draw_xy_grid, project_xy};
 pub use scale::ScaleTool;
 pub use script::{
@@ -81,13 +77,12 @@ pub use script::{
     script_line, start_ms, text_size, zeroit,
 };
 pub use script_resolution::{
-    Resolution, SCRIPT_RESOLUTION_STEP, lacks_script_resolution, layout_resolution,
-    legacy_script_resolution, players_script_resolution, script_resolution, set_script_resolution,
-    stamp_script_resolution, suggested_script_resolution, written_script_resolution,
+    Resolution, lacks_script_resolution, players_script_resolution, script_resolution,
+    stamp_script_resolution, written_script_resolution,
 };
 pub use shape_presets::{
     ShapeNameCheck, ShapePreset, ShapesEdition, ShapesStep, default_shape_presets,
-    default_shape_presets_text, parse_shape_presets, shape_list_choices, write_shape_presets,
+    default_shape_presets_text, parse_shape_presets, shape_list_choices,
 };
 pub use shift::{PositionShifterTool, ShiftElement, shift_kind};
 pub use style::{Colour, StyleValues, decode_colour, decode_style, decode_styles, style_tag_value};
@@ -98,13 +93,13 @@ pub use tiers::{
 };
 pub use timebase::LegacyTimebase;
 pub use tools::{
-    BatchPicker, FAMILY_COUNT, Family, FamilyInfo, Gesture, HandleColours, Key,
-    LEGACY_FAMILY_COUNT, LastChange, LineWarning, NamedHandle, Overlay, OverlayCircle, OverlayLine,
-    OverlayPolygon, OverlayText, Pointer, PointerButton, PointerKind, PointerShape, PreviewLines,
-    Replacement, Segment, SegmentEdit, ToolNotice, ToolOption, ToolOptionKind, ToolValue,
-    VALUE_LIMIT, ValueEdit, VisualHost, VisualTool, edge_pointer_shape, families, family_info,
-    family_of_hotkey, is_arrow_key, keys, line_warning, named_handle_at, nudge_direction,
-    parse_value, rail_order, translation_mode, unit_of, vector_clip_option_of_hotkey,
+    BatchPicker, FAMILY_COUNT, Family, FamilyInfo, Gesture, HandleColours, Key, LastChange,
+    LineWarning, NamedHandle, Overlay, OverlayCircle, OverlayLine, OverlayPolygon, OverlayText,
+    Pointer, PointerButton, PointerKind, PointerShape, PreviewLines, Replacement, Segment,
+    SegmentEdit, ToolNotice, ToolOption, ToolOptionKind, ToolValue, VALUE_LIMIT, ValueEdit,
+    VisualHost, VisualTool, edge_pointer_shape, families, family_info, family_of_hotkey,
+    is_arrow_key, keys, line_warning, named_handle_at, nudge_direction, parse_value, rail_order,
+    translation_mode, unit_of,
 };
 pub use vector::{
     CLIP_POINT_FORMAT, DEFAULT_SMOOTHING, VectorCallbacks, VectorEditor, VectorFrame, VectorPoint,

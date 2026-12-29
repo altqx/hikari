@@ -1,5 +1,5 @@
 use hikari_video::frame::{
-    ColorRange, ColorSpace, IndexedFrame, PixelFormat, YcbcrPlanes, YuvMatrix, YuvSpace,
+    ColorRange, ColorSpace, IndexedFrame, PixelFormat, YuvMatrix, YuvSpace,
     yuv_row as yuv_row_scalar,
 };
 use std::sync::{Arc, OnceLock};
@@ -163,9 +163,9 @@ pub fn narrow_row(src_bytes: &[u8], dst: &mut [u8], count: usize, high_bits: boo
                 // SAFETY: AVX2 verified; `src_bytes` has at least `n * 2` bytes and `dst` has `n` bytes.
                 unsafe {
                     if high_bits {
-                        narrow_row_avx2::<true, false>(src_bytes.as_ptr(), dst.as_mut_ptr(), n);
+                        narrow_row_avx2::<true>(src_bytes.as_ptr(), dst.as_mut_ptr(), n);
                     } else {
-                        narrow_row_avx2::<false, false>(src_bytes.as_ptr(), dst.as_mut_ptr(), n);
+                        narrow_row_avx2::<false>(src_bytes.as_ptr(), dst.as_mut_ptr(), n);
                     }
                 }
                 return;
@@ -201,14 +201,14 @@ pub fn narrow_pairs(
                 // SAFETY: AVX2 verified; `src_bytes` has `n * 4` bytes and `first`/`second` have `n` bytes.
                 unsafe {
                     if high_bits {
-                        narrow_pairs_avx2::<true, false>(
+                        narrow_pairs_avx2::<true>(
                             src_bytes.as_ptr(),
                             first.as_mut_ptr(),
                             second.as_mut_ptr(),
                             n,
                         );
                     } else {
-                        narrow_pairs_avx2::<false, false>(
+                        narrow_pairs_avx2::<false>(
                             src_bytes.as_ptr(),
                             first.as_mut_ptr(),
                             second.as_mut_ptr(),
@@ -314,83 +314,6 @@ pub fn yuv_row_simd(m: YuvMatrix, y: &[u8], u: &[u8], v: &[u8], width: usize, ou
 }
 
 #[inline]
-fn narrow_row_dispatch(src: &[u8], dst: &mut [u8], count: usize, high_bits: bool, stream: bool) {
-    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-    {
-        if simd_level() >= 2 {
-            // SAFETY: AVX2 verified; caller checked `src.len() >= count * 2` and `dst.len() >= count`.
-            unsafe {
-                match (high_bits, stream) {
-                    (true, true) => {
-                        narrow_row_avx2::<true, true>(src.as_ptr(), dst.as_mut_ptr(), count);
-                    }
-                    (true, false) => {
-                        narrow_row_avx2::<true, false>(src.as_ptr(), dst.as_mut_ptr(), count);
-                    }
-                    (false, true) => {
-                        narrow_row_avx2::<false, true>(src.as_ptr(), dst.as_mut_ptr(), count);
-                    }
-                    (false, false) => {
-                        narrow_row_avx2::<false, false>(src.as_ptr(), dst.as_mut_ptr(), count);
-                    }
-                }
-            }
-            return;
-        }
-    }
-    let _ = stream;
-    narrow_row(src, dst, count, high_bits);
-}
-
-#[inline]
-fn narrow_pairs_dispatch(
-    src: &[u8],
-    first: &mut [u8],
-    second: &mut [u8],
-    pairs: usize,
-    high_bits: bool,
-    stream: bool,
-) {
-    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-    {
-        if simd_level() >= 2 {
-            // SAFETY: AVX2 verified; caller checked `src.len() >= pairs * 4` and `first`/`second.len() >= pairs`.
-            unsafe {
-                match (high_bits, stream) {
-                    (true, true) => narrow_pairs_avx2::<true, true>(
-                        src.as_ptr(),
-                        first.as_mut_ptr(),
-                        second.as_mut_ptr(),
-                        pairs,
-                    ),
-                    (true, false) => narrow_pairs_avx2::<true, false>(
-                        src.as_ptr(),
-                        first.as_mut_ptr(),
-                        second.as_mut_ptr(),
-                        pairs,
-                    ),
-                    (false, true) => narrow_pairs_avx2::<false, true>(
-                        src.as_ptr(),
-                        first.as_mut_ptr(),
-                        second.as_mut_ptr(),
-                        pairs,
-                    ),
-                    (false, false) => narrow_pairs_avx2::<false, false>(
-                        src.as_ptr(),
-                        first.as_mut_ptr(),
-                        second.as_mut_ptr(),
-                        pairs,
-                    ),
-                }
-            }
-            return;
-        }
-    }
-    let _ = stream;
-    narrow_pairs(src, first, second, pairs, high_bits);
-}
-
-#[inline]
 fn yuv_row_dispatch(
     m: YuvMatrix,
     y: &[u8],
@@ -460,223 +383,6 @@ fn sfence_if_stream(stream: bool) {
     }
     #[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
     let _ = stream;
-}
-
-/// Unpacks any supported 8-bit or 10/16-bit YUV raw video frame into 8-bit planar `YcbcrPlanes`.
-pub fn video_frame_to_ycbcr(src: &RawVideoFrame<'_>, out: &mut YcbcrPlanes) -> bool {
-    let Some(shape) = layout_shape(src.format) else {
-        return false;
-    };
-    if src.width == 0 || src.height == 0 {
-        return false;
-    }
-    let w = src.width as usize;
-    let h = src.height as usize;
-    let cw = w.div_ceil(2);
-    let ch_full = if shape.full_height_chroma {
-        h
-    } else {
-        h.div_ceil(2)
-    };
-    let y_bytes_per_row = if shape.wide_16 { w * 2 } else { w };
-    if src.strides[0] < y_bytes_per_row || src.planes[0].len() < src.strides[0] * h {
-        return false;
-    }
-    let ch = if shape.semi_planar {
-        let uv_bytes = if shape.wide_16 { cw * 4 } else { cw * 2 };
-        if src.strides[1] < uv_bytes {
-            return false;
-        }
-        let avail = src.planes[1].len() / src.strides[1];
-        if avail == 0 {
-            return false;
-        }
-        ch_full.min(avail)
-    } else {
-        let c_bytes = if shape.wide_16 { cw * 2 } else { cw };
-        if src.strides[1] < c_bytes || src.strides[2] < c_bytes {
-            return false;
-        }
-        let avail1 = src.planes[1].len() / src.strides[1];
-        let avail2 = src.planes[2].len() / src.strides[2];
-        let avail = avail1.min(avail2);
-        if avail == 0 {
-            return false;
-        }
-        ch_full.min(avail)
-    };
-
-    out.ensure_layout(src.width, src.height, cw as u32, ch_full as u32);
-    out.color_space = src.color_space;
-    out.color_range = src.color_range;
-
-    let Some(pixels) = w.checked_mul(h) else {
-        return false;
-    };
-    let stream_y = pixels >= STREAM_PIXEL_THRESHOLD;
-    let stream_uv = false;
-    let y_src = src.planes[0];
-    let y_stride = src.strides[0];
-
-    let process_y_band = |y0: usize, y_dst: &mut [u8]| {
-        let rows = y_dst.len() / w;
-        if rows == 0 {
-            return;
-        }
-        let y1 = y0 + rows;
-        if shape.wide_16 {
-            if y_stride == y_bytes_per_row {
-                let count_px = rows * w;
-                let s = &y_src[y0 * y_stride..y0 * y_stride + count_px * 2];
-                narrow_row_dispatch(s, y_dst, count_px, shape.high_bits, stream_y);
-            } else {
-                for local in 0..rows {
-                    let row = y0 + local;
-                    let s = &y_src[row * y_stride..row * y_stride + y_bytes_per_row];
-                    let d = &mut y_dst[local * w..(local + 1) * w];
-                    narrow_row_dispatch(s, d, w, shape.high_bits, stream_y);
-                }
-            }
-            sfence_if_stream(stream_y);
-        } else if y_stride == w {
-            y_dst.copy_from_slice(&y_src[y0 * y_stride..y1 * y_stride]);
-        } else {
-            for local in 0..rows {
-                let row = y0 + local;
-                y_dst[local * w..(local + 1) * w]
-                    .copy_from_slice(&y_src[row * y_stride..row * y_stride + w]);
-            }
-        }
-    };
-
-    let process_uv_band = |c0: usize, u_dst: &mut [u8], v_dst: &mut [u8]| {
-        let rows = u_dst.len() / cw;
-        if rows == 0 {
-            return;
-        }
-        if shape.semi_planar && shape.wide_16 && src.strides[1] == cw * 4 {
-            let total_pairs = rows * cw;
-            let s = &src.planes[1][c0 * src.strides[1]..c0 * src.strides[1] + total_pairs * 4];
-            if shape.swap_uv {
-                narrow_pairs_dispatch(s, v_dst, u_dst, total_pairs, shape.high_bits, stream_uv);
-            } else {
-                narrow_pairs_dispatch(s, u_dst, v_dst, total_pairs, shape.high_bits, stream_uv);
-            }
-        } else {
-            for local in 0..rows {
-                let row = c0 + local;
-                let du = &mut u_dst[local * cw..(local + 1) * cw];
-                let dv = &mut v_dst[local * cw..(local + 1) * cw];
-                if shape.semi_planar {
-                    let stride = src.strides[1];
-                    let s = &src.planes[1][row * stride..(row + 1) * stride];
-                    if shape.wide_16 {
-                        if shape.swap_uv {
-                            narrow_pairs_dispatch(s, dv, du, cw, shape.high_bits, stream_uv);
-                        } else {
-                            narrow_pairs_dispatch(s, du, dv, cw, shape.high_bits, stream_uv);
-                        }
-                    } else if shape.swap_uv {
-                        deinterleave_u8_pairs(s, dv, du, cw);
-                    } else {
-                        deinterleave_u8_pairs(s, du, dv, cw);
-                    }
-                } else {
-                    let (u_idx, v_idx) = if shape.swap_uv { (2, 1) } else { (1, 2) };
-                    let su = &src.planes[u_idx]
-                        [row * src.strides[u_idx]..(row + 1) * src.strides[u_idx]];
-                    let sv = &src.planes[v_idx]
-                        [row * src.strides[v_idx]..(row + 1) * src.strides[v_idx]];
-                    if shape.wide_16 {
-                        narrow_row_dispatch(su, du, cw, shape.high_bits, stream_uv);
-                        narrow_row_dispatch(sv, dv, cw, shape.high_bits, stream_uv);
-                    } else {
-                        du.copy_from_slice(&su[..cw]);
-                        dv.copy_from_slice(&sv[..cw]);
-                    }
-                }
-            }
-        }
-    };
-
-    let y_out = &mut out.y[..pixels];
-    let uv_len = cw * ch;
-    let u_out = &mut out.u[..uv_len];
-    let v_out = &mut out.v[..uv_len];
-
-    if pixels >= PARALLEL_PIXEL_THRESHOLD
-        && let Some(pool) = yuv_pool()
-    {
-        let total_threads = pool.current_num_threads() + 1;
-        let y_band_rows = h.div_ceil(total_threads).max(1);
-        let c_band_rows = ch.div_ceil(total_threads).max(1);
-        let y_chunk_bytes = y_band_rows * w;
-        let c_chunk_bytes = c_band_rows * cw;
-        let mut y_iter = y_out.chunks_mut(y_chunk_bytes);
-        let mut u_iter = u_out.chunks_mut(c_chunk_bytes);
-        let mut v_iter = v_out.chunks_mut(c_chunk_bytes);
-        if y_iter.len() == u_iter.len() {
-            let first = (y_iter.next(), u_iter.next(), v_iter.next());
-            let process_y = &process_y_band;
-            let process_uv = &process_uv_band;
-            pool.in_place_scope(|s| {
-                for (idx, ((y_dst, u_dst), v_dst)) in y_iter.zip(u_iter).zip(v_iter).enumerate() {
-                    let band_idx = idx + 1;
-                    s.spawn(move |_| {
-                        if band_idx % 2 == 0 {
-                            process_y(band_idx * y_band_rows, y_dst);
-                            process_uv(band_idx * c_band_rows, u_dst, v_dst);
-                        } else {
-                            process_uv(band_idx * c_band_rows, u_dst, v_dst);
-                            process_y(band_idx * y_band_rows, y_dst);
-                        }
-                    });
-                }
-                if let (Some(y_dst), Some(u_dst), Some(v_dst)) = first {
-                    process_y(0, y_dst);
-                    process_uv(0, u_dst, v_dst);
-                }
-            });
-        } else {
-            let first_y = y_iter.next();
-            let first_uv = (u_iter.next(), v_iter.next());
-            let process_y = &process_y_band;
-            let process_uv = &process_uv_band;
-            pool.in_place_scope(|s| {
-                for (idx, y_dst) in y_iter.enumerate() {
-                    let band_idx = idx + 1;
-                    s.spawn(move |_| {
-                        process_y(band_idx * y_band_rows, y_dst);
-                    });
-                }
-                for (idx, (u_dst, v_dst)) in u_iter.zip(v_iter).enumerate() {
-                    let band_idx = idx + 1;
-                    s.spawn(move |_| {
-                        process_uv(band_idx * c_band_rows, u_dst, v_dst);
-                    });
-                }
-                if let Some(y_dst) = first_y {
-                    process_y(0, y_dst);
-                }
-                if let (Some(u_dst), Some(v_dst)) = first_uv {
-                    process_uv(0, u_dst, v_dst);
-                }
-            });
-        }
-    } else {
-        process_y_band(0, y_out);
-        process_uv_band(0, u_out, v_out);
-    }
-
-    if ch < ch_full {
-        let last = (ch - 1) * cw;
-        for row in ch..ch_full {
-            let dst_off = row * cw;
-            out.u.copy_within(last..last + cw, dst_off);
-            out.v.copy_within(last..last + cw, dst_off);
-        }
-    }
-    true
 }
 
 /// Converts any supported raw video frame to BGRA8 directly row-by-row in L1 cache.
@@ -793,7 +499,7 @@ pub fn video_frame_to_bgra(
                 let y_line: &[u8] = if shape.wide_16 {
                     let s = &src.planes[0]
                         [row * src.strides[0]..row * src.strides[0] + y_bytes_per_row];
-                    narrow_row_dispatch(s, y_scratch, w, shape.high_bits, false);
+                    narrow_row(s, y_scratch, w, shape.high_bits);
                     y_scratch
                 } else {
                     &src.planes[0][row * src.strides[0]..row * src.strides[0] + w]
@@ -806,23 +512,9 @@ pub fn video_frame_to_bgra(
                                 &src.planes[1][crow * src.strides[1]..(crow + 1) * src.strides[1]];
                             if shape.wide_16 {
                                 if shape.swap_uv {
-                                    narrow_pairs_dispatch(
-                                        s,
-                                        v_scratch,
-                                        u_scratch,
-                                        cw,
-                                        shape.high_bits,
-                                        false,
-                                    );
+                                    narrow_pairs(s, v_scratch, u_scratch, cw, shape.high_bits);
                                 } else {
-                                    narrow_pairs_dispatch(
-                                        s,
-                                        u_scratch,
-                                        v_scratch,
-                                        cw,
-                                        shape.high_bits,
-                                        false,
-                                    );
+                                    narrow_pairs(s, u_scratch, v_scratch, cw, shape.high_bits);
                                 }
                             } else if shape.swap_uv {
                                 deinterleave_u8_pairs(s, v_scratch, u_scratch, cw);
@@ -834,8 +526,8 @@ pub fn video_frame_to_bgra(
                                 [crow * src.strides[u_idx]..(crow + 1) * src.strides[u_idx]];
                             let sv = &src.planes[v_idx]
                                 [crow * src.strides[v_idx]..(crow + 1) * src.strides[v_idx]];
-                            narrow_row_dispatch(su, u_scratch, cw, shape.high_bits, false);
-                            narrow_row_dispatch(sv, v_scratch, cw, shape.high_bits, false);
+                            narrow_row(su, u_scratch, cw, shape.high_bits);
+                            narrow_row(sv, v_scratch, cw, shape.high_bits);
                         }
                         loaded_chroma_row = Some(crow);
                     }
@@ -932,11 +624,7 @@ unsafe fn narrow_row_sse2(src: *const u8, dst: *mut u8, n: usize, high_bits: boo
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 #[target_feature(enable = "avx2")]
-unsafe fn narrow_row_avx2<const HIGH_BITS: bool, const STREAM: bool>(
-    src: *const u8,
-    dst: *mut u8,
-    n: usize,
-) {
+unsafe fn narrow_row_avx2<const HIGH_BITS: bool>(src: *const u8, dst: *mut u8, n: usize) {
     #[cfg(target_arch = "x86")]
     use std::arch::x86::*;
     #[cfg(target_arch = "x86_64")]
@@ -944,25 +632,8 @@ unsafe fn narrow_row_avx2<const HIGH_BITS: bool, const STREAM: bool>(
 
     let bias = _mm256_set1_epi16(if HIGH_BITS { 128 } else { 2 });
     let mut x = 0usize;
-    if STREAM && n >= 64 {
-        let misalign = (dst as usize) & 31;
-        if misalign != 0 {
-            let prefix = (32 - misalign).min(n);
-            // SAFETY: `prefix <= n` and `< 32`.
-            unsafe {
-                while x < prefix {
-                    let lo = *src.add(x * 2);
-                    let hi = *src.add(x * 2 + 1);
-                    *dst.add(x) = narrow_u16(u16::from_le_bytes([lo, hi]), HIGH_BITS);
-                    x += 1;
-                }
-            }
-        }
-    }
-    // SAFETY: `x <= n`, so `dst.add(x)` stays within the destination buffer.
-    let stream_aligned = STREAM && (unsafe { dst.add(x) } as usize).is_multiple_of(32);
     while x + 64 <= n {
-        // SAFETY: `x + 64 <= n`, so `src + 2*x` has 128 bytes and `dst + x` has 64 bytes (aligned if `stream_aligned`).
+        // SAFETY: `x + 64 <= n`, so `src + 2*x` has 128 bytes and `dst + x` has 64 bytes.
         unsafe {
             let a0 = _mm256_adds_epu16(_mm256_loadu_si256(src.add(x * 2) as *const __m256i), bias);
             let b0 = _mm256_adds_epu16(
@@ -994,13 +665,8 @@ unsafe fn narrow_row_avx2<const HIGH_BITS: bool, const STREAM: bool>(
             };
             let o0 = _mm256_permute4x64_epi64(_mm256_packus_epi16(na0, nb0), 0xD8);
             let o1 = _mm256_permute4x64_epi64(_mm256_packus_epi16(na1, nb1), 0xD8);
-            if stream_aligned {
-                _mm256_stream_si256(dst.add(x) as *mut __m256i, o0);
-                _mm256_stream_si256(dst.add(x + 32) as *mut __m256i, o1);
-            } else {
-                _mm256_storeu_si256(dst.add(x) as *mut __m256i, o0);
-                _mm256_storeu_si256(dst.add(x + 32) as *mut __m256i, o1);
-            }
+            _mm256_storeu_si256(dst.add(x) as *mut __m256i, o0);
+            _mm256_storeu_si256(dst.add(x + 32) as *mut __m256i, o1);
         }
         x += 64;
     }
@@ -1018,11 +684,7 @@ unsafe fn narrow_row_avx2<const HIGH_BITS: bool, const STREAM: bool>(
                 (_mm256_srli_epi16::<2>(a), _mm256_srli_epi16::<2>(b))
             };
             let ordered = _mm256_permute4x64_epi64(_mm256_packus_epi16(na, nb), 0xD8);
-            if stream_aligned {
-                _mm256_stream_si256(dst.add(x) as *mut __m256i, ordered);
-            } else {
-                _mm256_storeu_si256(dst.add(x) as *mut __m256i, ordered);
-            }
+            _mm256_storeu_si256(dst.add(x) as *mut __m256i, ordered);
         }
         x += 32;
     }
@@ -1095,7 +757,7 @@ unsafe fn narrow_pairs_sse2(
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 #[target_feature(enable = "avx2")]
-unsafe fn narrow_pairs_avx2<const HIGH_BITS: bool, const STREAM: bool>(
+unsafe fn narrow_pairs_avx2<const HIGH_BITS: bool>(
     src: *const u8,
     first: *mut u8,
     second: *mut u8,
@@ -1112,21 +774,6 @@ unsafe fn narrow_pairs_avx2<const HIGH_BITS: bool, const STREAM: bool>(
         7, 9, 11, 13, 15,
     );
     let mut x = 0usize;
-    if STREAM && pairs >= 64 {
-        let misalign = (first as usize) & 31;
-        if misalign != 0 && misalign == ((second as usize) & 31) {
-            let prefix = (32 - misalign).min(pairs);
-            // SAFETY: `prefix <= pairs` and `< 32`.
-            unsafe {
-                narrow_pairs_sse2(src, first, second, prefix, HIGH_BITS);
-            }
-            x = prefix;
-        }
-    }
-    // SAFETY: `x <= pairs`, so `first.add(x)` and `second.add(x)` stay in bounds.
-    let stream_u = STREAM && (unsafe { first.add(x) } as usize).is_multiple_of(32);
-    // SAFETY: `x <= pairs`, so `second.add(x)` stays in bounds.
-    let stream_v = STREAM && (unsafe { second.add(x) } as usize).is_multiple_of(32);
     while x + 32 <= pairs {
         // SAFETY: `x + 32 <= pairs`, so `src + 4*x` has 128 bytes and `first`/`second + x` have 32 bytes.
         unsafe {
@@ -1168,16 +815,8 @@ unsafe fn narrow_pairs_avx2<const HIGH_BITS: bool, const STREAM: bool>(
             ));
             let u32 = _mm256_permute2x128_si256(s0, s1, 0x20);
             let v32 = _mm256_permute2x128_si256(s0, s1, 0x31);
-            if stream_u {
-                _mm256_stream_si256(first.add(x) as *mut __m256i, u32);
-            } else {
-                _mm256_storeu_si256(first.add(x) as *mut __m256i, u32);
-            }
-            if stream_v {
-                _mm256_stream_si256(second.add(x) as *mut __m256i, v32);
-            } else {
-                _mm256_storeu_si256(second.add(x) as *mut __m256i, v32);
-            }
+            _mm256_storeu_si256(first.add(x) as *mut __m256i, u32);
+            _mm256_storeu_si256(second.add(x) as *mut __m256i, v32);
         }
         x += 32;
     }

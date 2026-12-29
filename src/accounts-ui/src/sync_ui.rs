@@ -131,7 +131,6 @@ struct EngineQueueState {
 struct EngineWorker {
     engine: Mutex<SyncEngine>,
     queue: Mutex<EngineQueueState>,
-    pending_kinds: Mutex<Vec<Arc<dyn SyncKind>>>,
 }
 
 impl EngineWorker {
@@ -142,15 +141,7 @@ impl EngineWorker {
                 pending: VecDeque::new(),
                 draining: false,
             }),
-            pending_kinds: Mutex::new(Vec::new()),
         }
-    }
-
-    fn register_kind(&self, adapter: Arc<dyn SyncKind>) {
-        self.pending_kinds
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(adapter);
     }
 
     fn enqueue(self: &Arc<Self>, op: impl FnOnce(&mut SyncEngine) + Send + 'static, cx: &App) {
@@ -181,16 +172,6 @@ impl EngineWorker {
                     }
                 };
                 let mut engine = worker.engine.lock().unwrap_or_else(PoisonError::into_inner);
-                let adapters = {
-                    let mut kinds = worker
-                        .pending_kinds
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner);
-                    std::mem::take(&mut *kinds)
-                };
-                for adapter in adapters {
-                    engine.register_kind(adapter);
-                }
                 next_op(&mut engine);
             }
         })
@@ -213,13 +194,11 @@ impl EngineWorker {
     }
 }
 
-/// Global handle to the app-wide [`SyncController`].
 #[derive(Clone)]
 pub struct SyncHandle(pub Entity<SyncController>);
 
 impl Global for SyncHandle {}
 
-/// Returns the global [`SyncController`] when installed.
 pub fn sync_controller(cx: &App) -> Option<Entity<SyncController>> {
     cx.try_global::<SyncHandle>().map(|h| h.0.clone())
 }
@@ -247,8 +226,6 @@ fn kinds_with_file_set_aside(cx: &App) -> Vec<SyncKindId> {
     .collect()
 }
 
-/// Installs [`SyncController`], registers the 6 Stream (c) adapters, wires account menu / Settings › Account
-/// hooks, and registers sync commands.
 pub fn install_sync_controller(
     account: Entity<AccountController>,
     user_root: PathBuf,
@@ -356,7 +333,6 @@ pub fn sync_conflict_banner_specs(_window: WindowId, cx: &App) -> Vec<InlineBarS
     }]
 }
 
-/// Observable GPUI controller wrapping [`SyncEngine`] for opt-in, sync ticks, conflicts, history, and reset.
 pub struct SyncController {
     account: Entity<AccountController>,
     client: Arc<AccountClient>,
@@ -448,9 +424,9 @@ impl SyncController {
         self.session_generation.load(Ordering::Acquire)
     }
 
-    /// Registers an additional [`SyncKind`] adapter (e.g. Stream (e) Plugin Sync).
-    pub fn register_kind(&self, adapter: Arc<dyn SyncKind>) {
-        self.worker.register_kind(adapter);
+    pub fn register_kind(&self, adapter: Arc<dyn SyncKind>, cx: &App) {
+        self.worker
+            .enqueue(move |engine| engine.register_kind(adapter), cx);
     }
 
     pub fn preferences(&self) -> &SyncPreferences {
@@ -499,7 +475,6 @@ impl SyncController {
         }
     }
 
-    /// Persists the user's one-time opt-in choice and triggers the initial sync when enabled.
     pub fn complete_opt_in(
         &mut self,
         enable: bool,
@@ -577,7 +552,6 @@ impl SyncController {
         }
     }
 
-    /// Triggers a background sync cycle.
     pub fn sync_now(&mut self, cx: &mut Context<Self>) {
         if self.syncing || !self.preferences.enabled || !self.is_signed_in(cx) {
             return;
@@ -634,7 +608,6 @@ impl SyncController {
         }));
     }
 
-    /// Resolves one kind's conflict via Keep-local, Keep-remote, or per-entry Compare choices.
     pub fn resolve_conflict(
         &mut self,
         kind: SyncKindId,
@@ -696,7 +669,6 @@ impl SyncController {
         }));
     }
 
-    /// Resolves every currently conflicted kind using either Keep-local or Keep-remote.
     pub fn resolve_all_conflicts(&mut self, keep_local: bool, cx: &mut Context<Self>) {
         if self.syncing || !self.is_signed_in(cx) {
             return;
@@ -769,7 +741,6 @@ impl SyncController {
         }));
     }
 
-    /// Resets remote sync state from this machine (`POST /v1/sync/reset` + fresh baseline upload).
     pub fn reset_sync(&mut self, cx: &mut Context<Self>) {
         if self.syncing || !self.is_signed_in(cx) {
             return;
@@ -910,7 +881,6 @@ impl SyncController {
         cx.spawn(async move |_, _| reply_rx.await.unwrap_or(Err(AccountError::Unauthorized)))
     }
 
-    /// Opens the first-time "Turn on sync?" modal dialog (all 7 kinds ticked by default).
     pub fn open_opt_in_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(handle) = &self.opt_in_dialog {
             if handle.is_open(cx) {
@@ -920,24 +890,10 @@ impl SyncController {
             self.opt_in_dialog = None;
         }
         let controller = cx.entity();
-        let view = cx.new(|_| SyncOptInDialog::new(controller.clone()));
+        let view = cx.new(|_| SyncOptInDialog::new(controller));
         let mut spec = DialogWindowSpec::titled("syncOptIn", "accounts-opt-in-title");
         spec.modality = Modality::Window;
         spec.smallest_width = Some(px(440.0));
-        let clear_accept = controller.downgrade();
-        spec.on_accept = Some(Rc::new(move |_, cx| {
-            let _ = clear_accept.update(cx, |this, cx| {
-                this.opt_in_dialog = None;
-                cx.notify();
-            });
-        }));
-        let clear_reject = controller.downgrade();
-        spec.on_reject = Some(Rc::new(move |_, cx| {
-            let _ = clear_reject.update(cx, |this, cx| {
-                this.opt_in_dialog = None;
-                cx.notify();
-            });
-        }));
         let handle = open_dialog_window(window, cx, view.clone(), spec);
         if let Some(handle) = handle {
             view.update(cx, |dialog, _| dialog.dialog = Some(handle.clone()));
@@ -945,7 +901,6 @@ impl SyncController {
         }
     }
 
-    /// Opens the side-by-side Compare modal for conflicted entries.
     pub fn open_compare_dialog(
         &mut self,
         kind: Option<SyncKindId>,
@@ -969,34 +924,19 @@ impl SyncController {
         let controller = cx.entity();
         let view = cx.new(|cx: &mut Context<SyncConflictCompareDialog>| {
             cx.observe(&controller, |_, _, cx| cx.notify()).detach();
-            SyncConflictCompareDialog::new(controller.clone(), conflict)
+            SyncConflictCompareDialog::new(controller, conflict)
         });
         let mut spec = DialogWindowSpec::titled("syncConflictCompare", "accounts-compare-title");
         spec.modality = Modality::Window;
         spec.resizable = true;
         spec.smallest_width = Some(px(688.0));
         spec.smallest_height = Some(px(440.0));
-        let clear_accept = controller.downgrade();
-        spec.on_accept = Some(Rc::new(move |_, cx| {
-            let _ = clear_accept.update(cx, |this, cx| {
-                this.compare_dialog = None;
-                cx.notify();
-            });
-        }));
-        let clear_reject = controller.downgrade();
-        spec.on_reject = Some(Rc::new(move |_, cx| {
-            let _ = clear_reject.update(cx, |this, cx| {
-                this.compare_dialog = None;
-                cx.notify();
-            });
-        }));
         if let Some(handle) = open_dialog_window(window, cx, view.clone(), spec) {
             view.update(cx, |dialog, _| dialog.dialog = Some(handle.clone()));
             self.compare_dialog = Some(handle);
         }
     }
 
-    /// Opens the 20-version server history drawer/dialog for inspecting and restoring snapshots.
     pub fn open_history_dialog(
         &mut self,
         initial_kind: SyncKindId,
@@ -1011,26 +951,12 @@ impl SyncController {
             self.history_dialog = None;
         }
         let controller = cx.entity();
-        let view = cx.new(|cx| SyncHistoryDialog::new(controller.clone(), initial_kind, cx));
+        let view = cx.new(|cx| SyncHistoryDialog::new(controller, initial_kind, cx));
         let mut spec = DialogWindowSpec::titled("syncHistory", "accounts-history-title");
         spec.modality = Modality::Window;
         spec.resizable = true;
         spec.smallest_width = Some(px(688.0));
         spec.smallest_height = Some(px(500.0));
-        let clear_accept = controller.downgrade();
-        spec.on_accept = Some(Rc::new(move |_, cx| {
-            let _ = clear_accept.update(cx, |this, cx| {
-                this.history_dialog = None;
-                cx.notify();
-            });
-        }));
-        let clear_reject = controller.downgrade();
-        spec.on_reject = Some(Rc::new(move |_, cx| {
-            let _ = clear_reject.update(cx, |this, cx| {
-                this.history_dialog = None;
-                cx.notify();
-            });
-        }));
         if let Some(handle) = open_dialog_window(window, cx, view.clone(), spec) {
             view.update(cx, |dialog, _| dialog.dialog = Some(handle.clone()));
             self.history_dialog = Some(handle);
@@ -1128,7 +1054,6 @@ impl SyncController {
     }
 }
 
-/// First-time "Turn on sync?" modal dialog with 7 checkboxes, all ticked by default (Q1005).
 pub struct SyncOptInDialog {
     controller: Entity<SyncController>,
     selected: BTreeSet<SyncKindId>,
@@ -1208,7 +1133,6 @@ impl DialogContent for SyncOptInDialog {
     }
 }
 
-/// Settings › Account sync section: master toggle, per-kind toggles, Sync now, History, Reset sync.
 pub struct SyncSettingsSection {
     controller: Entity<SyncController>,
     confirming_reset: bool,
@@ -1393,7 +1317,6 @@ impl Render for SyncSettingsSection {
     }
 }
 
-/// Side-by-side Compare modal for resolving conflicting keys in one synced kind.
 pub struct SyncConflictCompareDialog {
     controller: Entity<SyncController>,
     conflict: SyncConflict,
@@ -1628,7 +1551,6 @@ impl DialogContent for SyncConflictCompareDialog {
     }
 }
 
-/// 20-version server history drawer/dialog supporting preview and monotonic restore.
 pub struct SyncHistoryDialog {
     controller: Entity<SyncController>,
     selected_kind: SyncKindId,

@@ -655,38 +655,18 @@ fn chooses_the_lowest_degree_that_fits() {
 
 #[test]
 fn confidence_falls_past_the_rmse_thresholds() {
-    assert_eq!(
-        PolynomialFit {
+    for (rmse, expected) in [
+        (0.2, FitConfidence::Good),
+        (0.21, FitConfidence::Low),
+        (5.0, FitConfidence::Low),
+        (5.01, FitConfidence::VeryLow),
+    ] {
+        let fit = PolynomialFit {
             coefficients: vec![0.0],
-            rmse: 0.2
-        }
-        .confidence(),
-        FitConfidence::Good
-    );
-    assert_eq!(
-        PolynomialFit {
-            coefficients: vec![0.0],
-            rmse: 0.21
-        }
-        .confidence(),
-        FitConfidence::Low
-    );
-    assert_eq!(
-        PolynomialFit {
-            coefficients: vec![0.0],
-            rmse: 5.0
-        }
-        .confidence(),
-        FitConfidence::Low
-    );
-    assert_eq!(
-        PolynomialFit {
-            coefficients: vec![0.0],
-            rmse: 5.01
-        }
-        .confidence(),
-        FitConfidence::VeryLow
-    );
+            rmse,
+        };
+        assert_eq!(fit.confidence(), expected, "{rmse}");
+    }
 }
 
 #[test]
@@ -715,9 +695,10 @@ fn extend_track_fits_every_series_on_both_ends() {
     assert_near(*out.track.y.last().unwrap(), 110.0, 1e-9);
     assert_near(*out.track.scale_x.last().unwrap(), 100.0, 1e-9);
     assert_near(out.track.rotation[0], 4.0, 1e-9);
-    assert_eq!(out.confidence(), FitConfidence::Good);
     let before = out.before.as_ref().expect("before fits");
-    assert!(out.after.is_some());
+    let after = out.after.as_ref().expect("after fits");
+    assert_eq!(worst_confidence(before), FitConfidence::Good);
+    assert_eq!(worst_confidence(after), FitConfidence::Good);
     assert_eq!(before[0].degree(), 1);
 }
 

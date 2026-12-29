@@ -1275,7 +1275,7 @@ mod tests {
 
             ws.update(cx, |w, cx| {
                 let document = w.active_document().expect("open");
-                assert!(w.move_document(document, second, cx));
+                assert!(w.move_tab(document, second, usize::MAX, cx));
             });
             assert!(save(cx).contains("Title: Second"));
         });

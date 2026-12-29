@@ -54,7 +54,6 @@ fn level_names_width(size: Pixels, window: &Window) -> Pixels {
     LEVEL_NAMES.iter().map(width).fold(px(0.0), Pixels::max)
 }
 
-/// Shows a run's log in the Automation panel of the main window that `window` belongs to.
 pub(crate) fn open_run(
     run: i32,
     runtime: &Entity<AutomationRuntime>,
@@ -67,7 +66,6 @@ pub(crate) fn open_run(
     request_panel_in(shell, PANEL_AUTOMATION, PanelAction::Show, cx);
 }
 
-/// qt-final's `RunLogLine`: the time if asked for, the level or the app's own icon, and the text.
 pub(crate) fn run_log_line(
     index: usize,
     line: &AutomationRunLine,

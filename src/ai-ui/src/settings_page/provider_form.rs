@@ -24,7 +24,6 @@ const MONO_TEXT: f32 = 13.0;
 
 pub(super) struct ProviderFormClosed;
 
-/// The open form that adds a provider or edits a saved one.
 pub(super) struct ProviderFormView {
     controller: AiSettingsController,
     preset: &'static str,

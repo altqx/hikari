@@ -1,4 +1,3 @@
-use std::borrow::Borrow;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -91,11 +90,7 @@ fn points_to_px(points: f32) -> f32 {
     points * 4.0 / 3.0
 }
 
-pub(crate) fn shape_font_spec(font: AudioShapeFont) -> (f32, FontWeight) {
-    shape_font(font)
-}
-
-fn shape_font(font: AudioShapeFont) -> (f32, FontWeight) {
+pub(crate) fn shape_font(font: AudioShapeFont) -> (f32, FontWeight) {
     match font {
         AudioShapeFont::Scale => (points_to_px(BASE_FONT_PT - 1.0), FontWeight::NORMAL),
         AudioShapeFont::Cursor => (points_to_px(BASE_FONT_PT + 3.0), FontWeight::BOLD),
@@ -135,8 +130,7 @@ pub enum TextColourKey {
 struct TextEnv {
     base_font: Font,
     scale_factor_bits: u32,
-    text_system_ptr: usize,
-    text_system: Option<Weak<WindowTextSystem>>,
+    text_system: Weak<WindowTextSystem>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -182,7 +176,7 @@ impl Hash for dyn ShapedKeyRef + '_ {
     }
 }
 
-impl<'a> Borrow<dyn ShapedKeyRef + 'a> for ShapedKey {
+impl<'a> std::borrow::Borrow<dyn ShapedKeyRef + 'a> for ShapedKey {
     fn borrow(&self) -> &(dyn ShapedKeyRef + 'a) {
         self
     }
@@ -230,7 +224,7 @@ impl Hash for dyn WidthKeyRef + '_ {
     }
 }
 
-impl<'a> Borrow<dyn WidthKeyRef + 'a> for WidthKey {
+impl<'a> std::borrow::Borrow<dyn WidthKeyRef + 'a> for WidthKey {
     fn borrow(&self) -> &(dyn WidthKeyRef + 'a) {
         self
     }
@@ -282,7 +276,7 @@ impl<K: Clone + Eq + Hash, V> LruCache<K, V> {
 
     fn get<Q>(&mut self, key: &Q) -> Option<&V>
     where
-        K: Borrow<Q>,
+        K: std::borrow::Borrow<Q>,
         Q: Hash + Eq + ?Sized,
     {
         let &slot = self.index.get(key)?;
@@ -354,7 +348,6 @@ pub struct AudioTextCache {
     line_hits: u64,
     line_misses: u64,
     width_hits: u64,
-    width_misses: u64,
 }
 
 impl Default for AudioTextCache {
@@ -372,7 +365,6 @@ impl AudioTextCache {
             line_hits: 0,
             line_misses: 0,
             width_hits: 0,
-            width_misses: 0,
         }
     }
 
@@ -406,14 +398,6 @@ impl AudioTextCache {
         self.width_hits
     }
 
-    pub fn width_misses(&self) -> u64 {
-        self.width_misses
-    }
-
-    pub fn sync_env(&mut self, base_font: &Font, scale_factor: f32, text_system_ptr: usize) {
-        self.sync_env_with_system(base_font, scale_factor, text_system_ptr, None);
-    }
-
     pub fn sync_window(&mut self, window: &Window) {
         let base_font = window.text_style().font();
         self.sync_text_system(&base_font, window.scale_factor(), window.text_system());
@@ -425,39 +409,18 @@ impl AudioTextCache {
         scale_factor: f32,
         text_system: &Rc<WindowTextSystem>,
     ) {
-        self.sync_env_with_system(
-            base_font,
-            scale_factor,
-            Rc::as_ptr(text_system) as usize,
-            Some(text_system),
-        );
-    }
-
-    fn sync_env_with_system(
-        &mut self,
-        base_font: &Font,
-        scale_factor: f32,
-        text_system_ptr: usize,
-        text_system: Option<&Rc<WindowTextSystem>>,
-    ) {
         let scale_factor_bits = canonical_scale_bits(scale_factor);
         let unchanged = self.env.as_ref().is_some_and(|env| {
-            let same_system = match (text_system, env.text_system.as_ref()) {
-                (Some(current), Some(prev)) => {
-                    prev.strong_count() > 0 && std::ptr::eq(prev.as_ptr(), Rc::as_ptr(current))
-                }
-                (None, None) => env.text_system_ptr == text_system_ptr,
-                _ => false,
-            };
-            same_system && env.scale_factor_bits == scale_factor_bits && env.base_font == *base_font
+            std::ptr::eq(env.text_system.as_ptr(), Rc::as_ptr(text_system))
+                && env.scale_factor_bits == scale_factor_bits
+                && env.base_font == *base_font
         });
         if !unchanged {
             self.clear();
             self.env = Some(TextEnv {
                 base_font: base_font.clone(),
                 scale_factor_bits,
-                text_system_ptr,
-                text_system: text_system.map(Rc::downgrade),
+                text_system: Rc::downgrade(text_system),
             });
         }
     }
@@ -497,7 +460,6 @@ impl AudioTextCache {
             self.width_hits += 1;
             return width;
         }
-        self.width_misses += 1;
         let width = measure();
         let key = WidthKey {
             role: role_id,
@@ -570,37 +532,17 @@ pub(crate) fn paint_text_shape(
     base_font: &Font,
     cache: &mut AudioTextCache,
 ) {
-    paint_text(window, cx, origin, shape, base_font, Some(cache));
-}
-
-fn paint_text(
-    window: &mut Window,
-    cx: &mut App,
-    origin: Point<Pixels>,
-    shape: &AudioShape,
-    base_font: &Font,
-    mut cache: Option<&mut AudioTextCache>,
-) {
     if shape.text.is_empty() {
         return;
     }
     let (font_px, _) = shape_font(shape.font);
     let primary_colour: Hsla = Colour(shape.colour).to_gpui_rgba().into();
-    let line = match cache.as_deref_mut() {
-        Some(cache) => cache.get_or_shape_line(
-            shape.font,
-            TextColourKey::Rgba(shape.colour),
-            &shape.text,
-            || shape_audio_line(window, base_font, shape.font, &shape.text, primary_colour),
-        ),
-        None => Arc::new(shape_audio_line(
-            window,
-            base_font,
-            shape.font,
-            &shape.text,
-            primary_colour,
-        )),
-    };
+    let line = cache.get_or_shape_line(
+        shape.font,
+        TextColourKey::Rgba(shape.colour),
+        &shape.text,
+        || shape_audio_line(window, base_font, shape.font, &shape.text, primary_colour),
+    );
     let width = f32::from(line.width);
     let height = font_px * LINE_HEIGHT_FACTOR;
     let mut x = shape.x1;
@@ -616,21 +558,10 @@ fn paint_text(
     }
     let at = point(origin.x + px(x.round()), origin.y + px(y.round()));
     if shape.outlined {
-        let outline = match cache {
-            Some(cache) => cache.get_or_shape_line(
-                shape.font,
-                TextColourKey::BlackOutline,
-                &shape.text,
-                || shape_audio_line(window, base_font, shape.font, &shape.text, gpui::black()),
-            ),
-            None => Arc::new(shape_audio_line(
-                window,
-                base_font,
-                shape.font,
-                &shape.text,
-                gpui::black(),
-            )),
-        };
+        let outline =
+            cache.get_or_shape_line(shape.font, TextColourKey::BlackOutline, &shape.text, || {
+                shape_audio_line(window, base_font, shape.font, &shape.text, gpui::black())
+            });
         for dy in -1..=1 {
             for dx in -1..=1 {
                 if dx != 0 || dy != 0 {
@@ -643,12 +574,12 @@ fn paint_text(
     let _ = line.paint(at, px(height), TextAlign::Left, None, window, cx);
 }
 
-fn paint_audio_shapes_inner(
+pub fn paint_audio_shapes_cached(
     window: &mut Window,
     cx: &mut App,
     bounds: Bounds<Pixels>,
     shapes: &[AudioShape],
-    mut cache: Option<&mut AudioTextCache>,
+    cache: &mut AudioTextCache,
 ) {
     let origin = bounds.origin;
     let mut base_font: Option<Font> = None;
@@ -700,62 +631,19 @@ fn paint_audio_shapes_inner(
                     }
                 }
             }
-            AudioShapeKind::Triangle => {
-                if !shape.x3.is_finite() || !shape.y3.is_finite() {
-                    continue;
-                }
-                let mut builder = PathBuilder::fill();
-                builder.add_polygon(
-                    &[
-                        point(origin.x + px(shape.x1), origin.y + px(shape.y1)),
-                        point(origin.x + px(shape.x2), origin.y + px(shape.y2)),
-                        point(origin.x + px(shape.x3), origin.y + px(shape.y3)),
-                    ],
-                    true,
-                );
-                if let Ok(path) = builder.build() {
-                    window.paint_path(path, colour);
-                }
-            }
             AudioShapeKind::Text => {
                 let font = match &base_font {
                     Some(font) => font,
                     None => {
                         let font = window.text_style().font();
-                        if let Some(cache) = cache.as_deref_mut() {
-                            cache.sync_text_system(
-                                &font,
-                                window.scale_factor(),
-                                window.text_system(),
-                            );
-                        }
+                        cache.sync_text_system(&font, window.scale_factor(), window.text_system());
                         base_font.insert(font)
                     }
                 };
-                paint_text(window, cx, origin, shape, font, cache.as_deref_mut());
+                paint_text_shape(window, cx, origin, shape, font, cache);
             }
-            AudioShapeKind::Image => {}
         }
     }
-}
-
-pub fn paint_audio_shapes(
-    window: &mut Window,
-    cx: &mut App,
-    bounds: Bounds<Pixels>,
-    shapes: &[AudioShape],
-) {
-    paint_audio_shapes_inner(window, cx, bounds, shapes, None);
-}
-
-pub fn paint_audio_shapes_cached(
-    window: &mut Window,
-    cx: &mut App,
-    bounds: Bounds<Pixels>,
-    shapes: &[AudioShape],
-    cache: &mut AudioTextCache,
-) {
-    paint_audio_shapes_inner(window, cx, bounds, shapes, Some(cache));
 }
 
 #[cfg(test)]
@@ -771,11 +659,15 @@ mod tests {
         }
     }
 
-    #[test]
-    fn audio_text_cache_reuses_entries_evicts_lru_and_invalidates_on_env_change() {
+    #[gpui::test]
+    fn audio_text_cache_reuses_entries_evicts_lru_and_invalidates_on_env_change(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let system_a = Rc::new(WindowTextSystem::new(Arc::clone(cx.text_system())));
+        let system_b = Rc::new(WindowTextSystem::new(Arc::clone(cx.text_system())));
         let mut cache = AudioTextCache::new(3);
         let font_a = test_font("Inter");
-        cache.sync_env(&font_a, 1.0, 1);
+        cache.sync_text_system(&font_a, 1.0, &system_a);
 
         let shaped_calls = Cell::new(0u64);
         let shape = || {
@@ -857,7 +749,7 @@ mod tests {
         });
         assert_eq!((w1, w2, measure_calls, cache.width_hits()), (42, 42, 1, 1));
 
-        cache.sync_env(&font_a, 2.0, 1);
+        cache.sync_text_system(&font_a, 2.0, &system_a);
         assert!(cache.is_empty());
         let _ = cache.get_or_shape_line(
             AudioShapeFont::Scale,
@@ -868,7 +760,7 @@ mod tests {
         assert_eq!(shaped_calls.get(), 6);
 
         let font_b = test_font("Noto Sans");
-        cache.sync_env(&font_b, 2.0, 1);
+        cache.sync_text_system(&font_b, 2.0, &system_a);
         assert!(cache.is_empty());
         let _ = cache.get_or_measure_width(AudioShapeFont::Scale, "X0:00X", || {
             measure_calls += 1;
@@ -876,7 +768,7 @@ mod tests {
         });
         assert_eq!((measure_calls, cache.width_len()), (2, 1));
 
-        cache.sync_env(&font_b, 2.0, 2);
+        cache.sync_text_system(&font_b, 2.0, &system_b);
         assert!(cache.is_empty());
 
         assert_eq!(

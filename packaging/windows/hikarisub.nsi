@@ -30,9 +30,6 @@ SetCompressorDictSize 64
 !endif
 
 !include "${HS_PAYLOAD_NSH}"
-!ifndef HS_ARCH
-  !define HS_ARCH "x64"
-!endif
 
 !include MUI2.nsh
 !include LogicLib.nsh
@@ -875,10 +872,8 @@ Function HsParseArgs
   Pop $R0
 FunctionEnd
 
-; Reads an existing install of either scope.
 Function HsFindExisting
   Push $0
-  Push $1
   StrCpy $HsExistScope ""
   SetShellVarContext all
   ClearErrors
@@ -922,7 +917,6 @@ Function HsFindExisting
     ${EndIf}
   ${EndIf}
   SetShellVarContext current
-  Pop $1
   Pop $0
 FunctionEnd
 
@@ -939,7 +933,6 @@ Function HsCheckMachineDir
   ${EndIf}
 FunctionEnd
 
-; Sets the shell context and the default folder for $HsScope.
 Function HsApplyScope
   ${If} $HsScope == "machine"
     SetShellVarContext all
@@ -1024,7 +1017,6 @@ Function HsDropMadeMachineDir
   ${EndIf}
 FunctionEnd
 
-; Waits for HikariSub to exit before files are replaced.
 Function HsWaitForApp
   Push $0
   Push $1
@@ -1142,9 +1134,6 @@ Function HsSetShortcutAumid
   Pop $0
 FunctionEnd
 
-; ---------------------------------------------------------------------------
-; Sections
-
 Section "-Program files" SecCore
   SectionIn RO
   ; Again here: the folder page may have been skipped or changed.
@@ -1179,7 +1168,6 @@ Section "-Program files" SecCore
     Pop $0
   ${EndIf}
 
-  ; The package kind the app reads beside its executable.
   FileOpen $0 "$INSTDIR\package-kind.txt" w
   ${If} $HsScope == "machine"
     FileWrite $0 "nsis-machine"
@@ -1279,9 +1267,6 @@ Section "-Finish" SecFinish
   SetOutPath "$INSTDIR"
   File "/oname=install-manifest.txt" "${HS_MANIFEST}"
 SectionEnd
-
-; ---------------------------------------------------------------------------
-; Installer callbacks and pages
 
 ; Selects the optional components from a comma list in $9.
 Function HsSelectComponents
@@ -1474,7 +1459,6 @@ Function HsScopePageLeave
   ${EndIf}
   ${If} $HsScope == "machine"
   ${AndIf} $HsIsAdmin <> 1
-    ; Start an elevated copy for all users and leave.
     ${GetParameters} $R1
     StrCpy $R1 "/ALLUSERS /ELEVATED $R1"
     ${If} $HsDirArg != ""
@@ -1500,7 +1484,6 @@ Function HsScopePageLeave
 FunctionEnd
 
 Function HsDirectoryPagePre
-  ; An existing install is updated where it is.
   ${If} $HsExistScope != ""
   ${AndIf} $HsExistDir != ""
     Abort
@@ -1536,13 +1519,9 @@ Function HsDirectoryPageLeave
   ${EndIf}
 FunctionEnd
 
-; ---------------------------------------------------------------------------
-; Uninstaller
-
 Function un.onInit
   SetRegView 64
   SetShellVarContext current
-  StrCpy $HsUserLocalAppData $LOCALAPPDATA
   Call un.HsCheckAdmin
   ${GetParameters} $R0
   StrCpy $HsScope ""
@@ -1607,13 +1586,10 @@ Function un.onInit
 
   ${If} $HsScope == "machine"
     SetShellVarContext all
-  ${Else}
-    SetShellVarContext current
   ${EndIf}
 FunctionEnd
 
 Section "Uninstall"
-  ; Never while HikariSub runs.
   ${If} ${Silent}
     Call un.HsWaitAppGone
     ${If} $R9 = 1

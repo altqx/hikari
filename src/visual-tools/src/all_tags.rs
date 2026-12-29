@@ -5,16 +5,15 @@ use hikari_document::DocumentSession;
 use hikari_subtitle::{Line, LineId};
 
 use crate::all_tags_data::{
-    AllTagsSetting, all_tags_change_options, all_tags_kind::*, all_tags_names,
-    all_tags_paste_mode::*, all_tags_sections, all_tags_set_text, default_all_tags,
+    AllTagsSetting, all_tags_kind::*, all_tags_names, all_tags_paste_mode::*, all_tags_sections,
+    all_tags_set_text, default_all_tags,
 };
 use crate::script::{end_ms, start_ms, zeroit};
 use crate::style::{decode_colour, style_tag_value};
 use crate::tools::{
-    Family, Key, LastChange, LineWarning, NamedHandle, Overlay, OverlayLine, OverlayPolygon,
-    OverlayText, Pointer, PointerButton, PointerKind, PointerShape, ToolNotice, ToolOption,
-    ToolOptionKind, ToolValue, ValueEdit, VisualHost, VisualTool, family_info, line_warning,
-    parse_value, unit_of,
+    Family, Key, LastChange, LineWarning, NamedHandle, Overlay, OverlayPolygon, OverlayText,
+    Pointer, PointerButton, PointerKind, PointerShape, ToolNotice, ToolOption, ToolOptionKind,
+    ToolValue, ValueEdit, VisualHost, VisualTool, family_info, line_warning, parse_value, unit_of,
 };
 use crate::transform::{
     Context, FindData, TagFind, TagPattern, atoi, edits_translation, getfloat, line_box,
@@ -47,11 +46,6 @@ fn mid_u16(units: &[u16], first: usize, count: usize) -> String {
 fn mid3_i32(a: i32, b: i32, c: i32) -> i32 {
     let m = b.min(c);
     a.max(m)
-}
-
-fn mid3_f32(a: f32, b: f32, c: f32) -> f32 {
-    let m = if b < c { b } else { c };
-    if a > m { a } else { m }
 }
 
 fn ass_colour(text: &str) -> (i64, i64, i64) {
@@ -281,21 +275,11 @@ pub enum AllTagsChange {
     Gradient = 3,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct AllTagsSlider {
-    pub holding: bool,
-    pub thumb_value: f32,
-    pub first_thumb_value: f32,
-    pub last_thumb_value: f32,
-    pub left: f32,
-    pub right: f32,
-    pub bottom: f32,
-    pub top: f32,
-    pub x: f32,
-    pub y: f32,
-    pub thumb_state: i32,
-    pub on_thumb: bool,
-    pub on_slider: bool,
+#[derive(Clone, Copy, Debug, Default)]
+struct AllTagsSlider {
+    holding: bool,
+    thumb_value: f32,
+    first_thumb_value: f32,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -386,7 +370,6 @@ fn session_ptr_id(session: &DocumentSession) -> usize {
 pub struct AllTagsTool {
     list_selection: i32,
     list_mode: i32,
-    legacy_sliders: bool,
     fields: Fields,
     sample: Option<Fields>,
     base: [f32; 4],
@@ -397,8 +380,6 @@ pub struct AllTagsTool {
     outlines: RefCell<Option<Outlines>>,
     coeff_w: f32,
     coeff_h: f32,
-    // MUST KILL: video_width holds the video rectangle's right edge, not a width
-    video_width: i32,
     start: i32,
     end: i32,
     replace_tags_in_cursor_position: bool,
@@ -413,14 +394,9 @@ pub struct AllTagsTool {
     float_format: String,
     selected_tag: String,
     slider: [AllTagsSlider; 4],
-    rholding: bool,
     current_tag: i32,
-    slider_position_y: i32,
-    slider_position_diff: i32,
-    increase: i32,
     mode: i32,
     multiply_counter: f32,
-    last_tool: i32,
     tag_mode: i32,
 }
 
@@ -429,7 +405,6 @@ impl Default for AllTagsTool {
         Self {
             list_selection: 0,
             list_mode: PASTE_INSERT,
-            legacy_sliders: false,
             fields: Fields::default(),
             sample: None,
             base: [0.0; 4],
@@ -440,7 +415,6 @@ impl Default for AllTagsTool {
             outlines: RefCell::new(None),
             coeff_w: 1.0,
             coeff_h: 1.0,
-            video_width: 0,
             start: 0,
             end: 0,
             replace_tags_in_cursor_position: false,
@@ -455,14 +429,9 @@ impl Default for AllTagsTool {
             float_format: "5.3f".to_owned(),
             selected_tag: String::new(),
             slider: [AllTagsSlider::default(); 4],
-            rholding: false,
             current_tag: 0,
-            slider_position_y: -1,
-            slider_position_diff: 0,
-            increase: 70,
             mode: 0,
             multiply_counter: 0.0,
-            last_tool: -1,
             tag_mode: 0,
         }
     }
@@ -480,10 +449,6 @@ impl AllTagsTool {
             PASTE_MULTIPLY | PASTE_MULTIPLY_PLUS => AllTagsChange::Multiply,
             _ => AllTagsChange::Gradient,
         }
-    }
-
-    pub fn set_legacy_sliders(&mut self, on: bool) {
-        self.legacy_sliders = on;
     }
 
     pub const fn toggled(&self) -> i32 {
@@ -550,62 +515,6 @@ impl AllTagsTool {
         out
     }
 
-    pub fn actual_tag(&self) -> &AllTagsSetting {
-        &self.actual_tag
-    }
-
-    pub const fn current_tag(&self) -> i32 {
-        self.current_tag
-    }
-
-    pub const fn mode(&self) -> i32 {
-        self.mode
-    }
-
-    pub const fn tag_kind(&self) -> i32 {
-        self.tag_mode
-    }
-
-    pub const fn multiply_counter(&self) -> f32 {
-        self.multiply_counter
-    }
-
-    pub const fn slider_position_y(&self) -> i32 {
-        self.slider_position_y
-    }
-
-    pub const fn slider_position_diff(&self) -> i32 {
-        self.slider_position_diff
-    }
-
-    pub const fn right_holding(&self) -> bool {
-        self.rholding
-    }
-
-    pub fn selected_tag(&self) -> &str {
-        &self.selected_tag
-    }
-
-    pub fn float_format(&self) -> &str {
-        &self.float_format
-    }
-
-    pub const fn replace_tags_in_cursor_position(&self) -> bool {
-        self.replace_tags_in_cursor_position
-    }
-
-    pub const fn sliders(&self) -> &[AllTagsSlider; 4] {
-        &self.slider
-    }
-
-    pub const fn editor_caret(&self) -> (isize, isize) {
-        self.find.selection()
-    }
-
-    pub fn editor_text(&self) -> &str {
-        &self.editor_text
-    }
-
     fn tags<'a>(&'a self, host: &'a dyn VisualHost) -> &'a [AllTagsSetting] {
         if let Some(t) = host.all_tags_settings()
             && !t.is_empty()
@@ -618,14 +527,9 @@ impl AllTagsTool {
     fn take_view(&mut self, view: &VideoView) {
         self.coeff_w = view.coeff_w();
         self.coeff_h = view.coeff_h();
-        self.video_width = view.video_rect().right;
     }
 
     fn change_tool(&mut self, tool: i32, block_set_cur_visual: bool, host: &mut dyn VisualHost) {
-        // MUST KILL: last_tool is never assigned
-        if self.last_tool == tool {
-            return;
-        }
         self.mode = tool >> 20;
         self.replace_tags_in_cursor_position = self.mode == PASTE_INSERT;
         let curtag = tool << 12;
@@ -645,29 +549,6 @@ impl AllTagsTool {
         };
     }
 
-    fn setup_sliders_position(&mut self, position: i32) {
-        if self.slider_position_y == position && self.slider_position_y != -1 {
-            return;
-        }
-        self.slider_position_y = if self.slider_position_y == -1 {
-            40
-        } else {
-            position
-        };
-        let left = 30.0_f32;
-        let right = (self.video_width - 30) as f32;
-        let mut bottom = self.slider_position_y as f32;
-        let mut top = (self.slider_position_y - 6) as f32;
-        for s in &mut self.slider {
-            s.left = left;
-            s.top = top;
-            s.right = right;
-            s.bottom = bottom;
-            top += self.increase as f32;
-            bottom += self.increase as f32;
-        }
-    }
-
     fn set_cur_visual(&mut self, host: &mut dyn VisualHost) {
         let len = self.tags(host).len();
         if self.current_tag < 0 || (self.current_tag as usize) >= len {
@@ -676,8 +557,6 @@ impl AllTagsTool {
         let def = self.tags(host)[self.current_tag as usize].clone();
         self.actual_tag = def.clone();
         self.float_format = format!("5.{}f", self.actual_tag.digits_after_dot);
-        let pos_y = self.slider_position_y;
-        self.setup_sliders_position(pos_y);
         if self.mode >= PASTE_MULTIPLY && self.mode <= PASTE_MULTIPLY_PLUS {
             let n = usize::from(self.actual_tag.num_of_values).min(4);
             for i in 0..n {
@@ -882,49 +761,26 @@ impl AllTagsTool {
     }
 
     fn visual_value(&self, cur_value: &str) -> String {
-        let value = self.slider[0].thumb_value;
-        let value2 = self.slider[1].thumb_value;
-        let value3 = self.slider[2].thumb_value;
-        let value4 = self.slider[3].thumb_value;
-        let valuediff = self.diff_value(&self.slider[0]);
-        let valuediff2 = self.diff_value(&self.slider[1]);
-        let valuediff3 = self.diff_value(&self.slider[2]);
-        let valuediff4 = self.diff_value(&self.slider[3]);
-        let values = &self.actual_tag.values;
+        let diffs = self.slider.map(|slider| self.diff_value(&slider));
+        let factor = if self.mode > PASTE_MULTIPLY {
+            self.multiply_counter
+        } else {
+            1.0
+        };
+        let byte = |value: f32| hex_byte(mid3_i32(0, (f64::from(value) + 0.5) as i32, 255));
         if cur_value.is_empty() || self.mode == PASTE_MULTIPLY || self.mode == PASTE_INSERT {
-            let val1 = if self.mode >= PASTE_MULTIPLY {
-                values[0] + (self.multiply_counter * valuediff)
-            } else {
-                value
-            };
-            let val2 = if self.mode >= PASTE_MULTIPLY {
-                values[1] + (self.multiply_counter * valuediff2)
-            } else {
-                value2
-            };
-            let val3 = if self.mode >= PASTE_MULTIPLY {
-                values[2] + (self.multiply_counter * valuediff3)
-            } else {
-                value3
-            };
-            if (self.tag_mode & IS_HEX_ALPHA) != 0 {
-                format!(
-                    "&H{}&",
-                    hex_byte(mid3_i32(0, (f64::from(val1) + 0.5) as i32, 255))
-                )
-            } else if (self.tag_mode & IS_HEX_COLOUR) != 0 {
-                format!(
-                    "&H{}{}{}&",
-                    hex_byte(mid3_i32(0, (f64::from(val3) + 0.5) as i32, 255)),
-                    hex_byte(mid3_i32(0, (f64::from(val2) + 0.5) as i32, 255)),
-                    hex_byte(mid3_i32(0, (f64::from(val1) + 0.5) as i32, 255)),
-                )
-            } else if self.actual_tag.num_of_values > 1 {
-                let val4 = if self.mode >= PASTE_MULTIPLY {
-                    values[3] + (self.multiply_counter * valuediff4)
+            let [val1, val2, val3, val4]: [f32; 4] = std::array::from_fn(|i| {
+                if self.mode >= PASTE_MULTIPLY {
+                    self.actual_tag.values[i] + (self.multiply_counter * diffs[i])
                 } else {
-                    value4
-                };
+                    self.slider[i].thumb_value
+                }
+            });
+            if (self.tag_mode & IS_HEX_ALPHA) != 0 {
+                format!("&H{}&", byte(val1))
+            } else if (self.tag_mode & IS_HEX_COLOUR) != 0 {
+                format!("&H{}{}{}&", byte(val3), byte(val2), byte(val1))
+            } else if self.actual_tag.num_of_values > 1 {
                 let mut strval = format!(
                     "({},{}",
                     getfloat(val1, &self.float_format),
@@ -959,19 +815,8 @@ impl AllTagsTool {
             for (counter, raw) in strtok(inner, ',').into_iter().enumerate() {
                 let token = trim(raw);
                 if let Some(val) = to_double(token) {
-                    // MUST KILL: counter % 2 is never 2, so valuediff3 is dead
-                    let mut valdiff = if counter % 2 == 0 {
-                        valuediff
-                    } else if counter % 2 == 1 {
-                        valuediff2
-                    } else {
-                        valuediff3
-                    };
-                    if self.mode > PASTE_MULTIPLY {
-                        valdiff *= self.multiply_counter;
-                    }
                     strval.push_str(&getfloat(
-                        (val + f64::from(valdiff)) as f32,
+                        (val + f64::from(diffs[counter % 2] * factor)) as f32,
                         &self.float_format,
                     ));
                     strval.push(',');
@@ -993,45 +838,20 @@ impl AllTagsTool {
             }
             let mut strval = if (self.tag_mode & IS_HEX_ALPHA) != 0 {
                 let a = alpha_of(trimed, 0) as f32;
-                let vala = if self.mode > PASTE_MULTIPLY {
-                    a + (valuediff * self.multiply_counter)
-                } else {
-                    a + valuediff
-                };
-                format!(
-                    "&H{}&",
-                    hex_byte(mid3_i32(0, (f64::from(vala) + 0.5) as i32, 255))
-                )
+                format!("&H{}&", byte(a + diffs[0] * factor))
             } else if (self.tag_mode & IS_HEX_COLOUR) != 0 {
                 let (r, g, b) = ass_colour(trimed);
-                let valr = if self.mode > PASTE_MULTIPLY {
-                    r as f32 + (valuediff * self.multiply_counter)
-                } else {
-                    r as f32 + valuediff
-                };
-                let valg = if self.mode > PASTE_MULTIPLY {
-                    g as f32 + (valuediff2 * self.multiply_counter)
-                } else {
-                    g as f32 + valuediff2
-                };
-                let valb = if self.mode > PASTE_MULTIPLY {
-                    b as f32 + (valuediff3 * self.multiply_counter)
-                } else {
-                    b as f32 + valuediff3
-                };
                 format!(
                     "&H{}{}{}&",
-                    hex_byte(mid3_i32(0, (f64::from(valb) + 0.5) as i32, 255)),
-                    hex_byte(mid3_i32(0, (f64::from(valg) + 0.5) as i32, 255)),
-                    hex_byte(mid3_i32(0, (f64::from(valr) + 0.5) as i32, 255)),
+                    byte(b as f32 + diffs[2] * factor),
+                    byte(g as f32 + diffs[1] * factor),
+                    byte(r as f32 + diffs[0] * factor),
                 )
-            } else if let Some(mut val) = to_double(trimed) {
-                val += f64::from(if self.mode > PASTE_MULTIPLY {
-                    valuediff * self.multiply_counter
-                } else {
-                    valuediff
-                });
-                getfloat(val as f32, &self.float_format)
+            } else if let Some(val) = to_double(trimed) {
+                getfloat(
+                    (val + f64::from(diffs[0] * factor)) as f32,
+                    &self.float_format,
+                )
             } else {
                 has_end_bracket = false;
                 String::new()
@@ -1251,262 +1071,6 @@ impl AllTagsTool {
         }
         host.tool_changed();
         done
-    }
-
-    fn legacy_pointer(&mut self, event: &Pointer, host: &mut dyn VisualHost) {
-        let view = host.view().clone();
-        self.take_view(&view);
-        if matches!(event.kind, PointerKind::DoubleClick | PointerKind::Enter) {
-            return;
-        }
-        if self.mode >= PASTE_MULTIPLY {
-            self.multiply_counter = if self.mode == PASTE_GRADIENT_TEXT_DECREASE
-                || self.mode == PASTE_GRADIENT_LINE_DECREASE
-            {
-                1.0
-            } else {
-                0.0
-            };
-        }
-        let y = event.y as f32;
-        let right_down = event.kind == PointerKind::Press && event.button == PointerButton::Right;
-        let right_up = event.kind == PointerKind::Release && event.button == PointerButton::Right;
-        if self.rholding {
-            self.setup_sliders_position((y + self.slider_position_diff as f32) as i32);
-            host.tool_changed();
-            let n = usize::from(self.actual_tag.num_of_values).min(4);
-            for slider in self.slider.iter_mut().take(n) {
-                slider.on_thumb = false;
-                slider.on_slider = false;
-            }
-            if !right_up {
-                return;
-            }
-        }
-        if right_down {
-            self.slider_position_diff = (self.slider_position_y as f32 - y) as i32;
-            self.rholding = true;
-        }
-        if right_up {
-            self.rholding = false;
-        }
-        // MUST KILL: num_of_values re-read per slider; the first one's Shift+wheel can change the tag
-        let mut wheeled = [false; 4];
-        let mut i = 0usize;
-        while i < usize::from(self.actual_tag.num_of_values) && i < 4 {
-            wheeled[i] = self.slider_mouse(i, event, host);
-            i += 1;
-        }
-        if wheeled.iter().any(|&w| w) {
-            if self.several(host) {
-                self.set_visual(false, host);
-            } else {
-                self.set_visual(true, host);
-                self.set_visual(false, host);
-            }
-            for (idx, &w) in wheeled.iter().enumerate() {
-                if w {
-                    self.slider[idx].holding = false;
-                }
-            }
-        }
-    }
-
-    fn slider_mouse(&mut self, index: usize, event: &Pointer, host: &mut dyn VisualHost) -> bool {
-        let range = self.actual_tag.range_max - self.actual_tag.range_min;
-        if range <= 0.0 {
-            host.log(ToolNotice::BadRange);
-            return false;
-        }
-        let thumbposdiff = -self.actual_tag.range_min;
-        let slider_range = self.slider[index].right - self.slider[index].left;
-        let coeff = slider_range / range;
-        self.slider[index].x = event.x as f32;
-        self.slider[index].y = event.y as f32;
-        let shift = event.shift;
-        let left_down = event.kind == PointerKind::Press && event.button == PointerButton::Left;
-        let left_up = event.kind == PointerKind::Release && event.button == PointerButton::Left;
-
-        if event.kind == PointerKind::Wheel && event.wheel_steps != 0 {
-            if shift {
-                let step = event.wheel_steps;
-                let count = self.tags(host).len() as i32;
-                self.current_tag -= step;
-                if self.current_tag < 0 {
-                    self.current_tag = count - 1;
-                } else if self.current_tag >= count {
-                    self.current_tag = 0;
-                }
-                let mut tool = self.mode << 20;
-                tool += self.current_tag;
-                let mut selection = (tool << 12) >> 12;
-                if selection < 0 {
-                    selection = count - 1;
-                } else if selection >= count {
-                    selection = 0;
-                }
-                self.list_selection = selection;
-                self.change_tool(tool, false, host);
-                return false;
-            }
-            let rot = event.wheel_steps;
-            if self.mode != 2 {
-                self.slider[index].first_thumb_value = self.slider[index].thumb_value;
-            }
-            let stepped = if rot < 0 {
-                self.slider[index].thumb_value - self.actual_tag.step
-            } else {
-                self.slider[index].thumb_value + self.actual_tag.step
-            };
-            self.slider[index].thumb_value = mid3_f32(
-                self.actual_tag.range_min,
-                stepped,
-                self.actual_tag.range_max,
-            );
-            if self.slider[index].first_thumb_value != self.slider[index].thumb_value {
-                self.slider[index].on_thumb = true;
-                self.slider[index].on_slider = false;
-                // MUST KILL: holding doubles as "use this slider's value" in diff_value
-                self.slider[index].holding = true;
-                return true;
-            }
-            return false;
-        }
-
-        let s_left = self.slider[index].left;
-        let s_right = self.slider[index].right;
-        let s_top = self.slider[index].top;
-        let s_bottom = self.slider[index].bottom;
-        let thumbpos = ((self.slider[index].thumb_value + thumbposdiff) * coeff) + s_left;
-        let thumbleft = thumbpos - 4.0;
-        let thumbright = thumbpos + 4.0;
-        let thumbtop = s_top - 10.0;
-        let thumbbottom = s_bottom + 10.0;
-        let x = self.slider[index].x;
-        let y = self.slider[index].y;
-        if event.kind == PointerKind::Leave && self.slider[index].thumb_state != 0 {
-            self.slider[index].thumb_state = 0;
-            host.tool_changed();
-        }
-        if !self.slider[index].holding {
-            if (x < s_left - 5.0 || y < thumbtop || x > s_right + 5.0 || y > thumbbottom)
-                && (self.slider[index].thumb_state != 0
-                    || self.slider[index].on_slider
-                    || self.slider[index].on_thumb)
-            {
-                self.slider[index].thumb_state = 0;
-                self.slider[index].on_slider = false;
-                self.slider[index].on_thumb = false;
-                host.tool_changed();
-            }
-            self.slider[index].on_thumb = false;
-            self.slider[index].on_slider = false;
-            let button_event = left_down || left_up;
-            if x >= thumbleft && x <= thumbright && y >= thumbtop && y <= thumbbottom {
-                self.slider[index].on_thumb = true;
-                if !button_event && self.slider[index].thumb_state != 1 {
-                    self.slider[index].thumb_state = 1;
-                    host.tool_changed();
-                }
-            } else {
-                if y >= s_top - 5.0 && y <= s_bottom + 5.0 && x >= s_left && x <= s_right {
-                    self.slider[index].on_slider = true;
-                }
-                if !button_event {
-                    self.slider[index].thumb_state = 0;
-                    host.tool_changed();
-                }
-            }
-        }
-        if self.slider[index].holding {
-            let v = ((x - s_left) / coeff) - thumbposdiff;
-            self.slider[index].thumb_value =
-                mid3_f32(self.actual_tag.range_min, v, self.actual_tag.range_max);
-            if self.slider[index].last_thumb_value != self.slider[index].thumb_value && !shift {
-                self.set_visual(true, host);
-            }
-            self.slider[index].last_thumb_value = self.slider[index].thumb_value;
-        }
-        if left_down {
-            if self.mode != PASTE_MULTIPLY {
-                self.slider[index].first_thumb_value = self.slider[index].thumb_value;
-                self.slider[index].last_thumb_value = self.slider[index].thumb_value;
-            } else {
-                self.slider[index].last_thumb_value = self.slider[index].thumb_value;
-            }
-            if self.slider[index].on_thumb {
-                self.slider[index].thumb_state = 2;
-                host.tool_changed();
-                self.slider[index].holding = true;
-            } else if self.slider[index].on_slider {
-                self.slider[index].thumb_state = 1;
-                let v = ((x - s_left) / coeff) - thumbposdiff;
-                self.slider[index].thumb_value =
-                    mid3_f32(self.actual_tag.range_min, v, self.actual_tag.range_max);
-                self.slider[index].holding = true;
-                if self.several(host) {
-                    self.set_visual(false, host);
-                } else {
-                    self.set_visual(true, host);
-                    self.set_visual(false, host);
-                }
-                self.slider[index].holding = false;
-            }
-        }
-        if left_up && self.slider[index].holding {
-            self.slider[index].thumb_state = 0;
-            self.set_visual(false, host);
-            self.slider[index].holding = false;
-        }
-        false
-    }
-
-    fn legacy_key(&mut self, event: &Key, host: &mut dyn VisualHost) -> bool {
-        if event.release {
-            return false;
-        }
-        if !(self.actual_tag.tag == "fad" || (self.tag_mode & IS_T_ANIMATION) != 0) {
-            return false;
-        }
-        // MUST KILL: raw Line editor hotkey ids 3015/3016, no named constants
-        let hkeystart = key_matches_accelerator(event, host.editor_hotkey(3015));
-        let hkeyend = key_matches_accelerator(event, host.editor_hotkey(3016));
-        if !(hkeystart || hkeyend) {
-            return false;
-        }
-        let active = {
-            let ctx = Context::from_host(host, false);
-            if !host.view().has_video() {
-                None
-            } else {
-                ctx.active
-            }
-        };
-        let Some(active) = active else {
-            host.bell();
-            return true;
-        };
-        let vidtime = host.video_time_ms() as i32;
-        if vidtime < start_ms(&active) || vidtime > end_ms(&active) {
-            host.bell();
-            return true;
-        }
-        let diff = if hkeystart || (self.tag_mode & IS_T_ANIMATION) != 0 {
-            vidtime - zeroit(start_ms(&active))
-        } else {
-            (vidtime - zeroit(end_ms(&active))).abs()
-        };
-        let idx = usize::from(!hkeystart);
-        self.slider[idx].thumb_value = diff as f32;
-        self.slider[idx].holding = true;
-        if self.several(host) {
-            self.set_visual(false, host);
-        } else {
-            self.set_visual(true, host);
-            self.set_visual(false, host);
-        }
-        self.slider[idx].holding = false;
-        true
     }
 
     fn value_count(&self) -> usize {
@@ -1779,170 +1343,6 @@ impl AllTagsTool {
             host.cancel_gesture();
         }
     }
-
-    fn draw_slider(&self, out: &mut Overlay, host: &dyn VisualHost, s: &AllTagsSlider) {
-        let range = self.actual_tag.range_max - self.actual_tag.range_min;
-        let slider_range = s.right - s.left;
-        if range <= 0.0 || slider_range <= 0.0 || self.actual_tag.step <= 0.0 {
-            return;
-        }
-        let coeff = slider_range / range;
-        let step = self.actual_tag.step * coeff;
-        if step <= 0.0 {
-            return;
-        }
-        let thumbposdiff = -self.actual_tag.range_min;
-        let thumbtop = s.top - 7.0;
-        let thumbbottom = s.bottom + 7.0;
-        let fill: u32 = 0xAA12_1150;
-        let border: u32 = 0xFFBB_0000;
-        out.polygons.push(OverlayPolygon {
-            points: vec![
-                PointF::new(s.left, s.top),
-                PointF::new(s.right, s.top),
-                PointF::new(s.right, s.bottom),
-                PointF::new(s.left, s.bottom),
-            ],
-            fill,
-            border,
-            more: Vec::new(),
-            above: false,
-        });
-        out.named.push(NamedHandle {
-            path: vec![
-                PointF::new(s.left, s.top - 5.0),
-                PointF::new(s.right, s.top - 5.0),
-                PointF::new(s.right, s.bottom + 5.0),
-                PointF::new(s.left, s.bottom + 5.0),
-            ],
-            reach: 0.0,
-            name: 2,
-            closed: true,
-            filled: true,
-        });
-        let mut push_text =
-            |label: String, left: i32, top: i32, right: i32, bottom: i32, at_bottom: bool| {
-                let (w, h) = host.measure_label(&label);
-                let x = left + ((right - left) - w) / 2;
-                let y = if at_bottom { bottom - h } else { top };
-                out.texts.push(OverlayText {
-                    rect: IntRect::new(x, y, x + w, y + h),
-                    text: label,
-                    argb: 0xFFFF_FFFF,
-                    outline: true,
-                    pixel_size: 0,
-                });
-            };
-        let mut last_pos = 0.0_f32;
-        let mut j = 0i32;
-        let rightend = s.right + (step / 2.0);
-        let distance =
-            if self.actual_tag.range_max.abs() > 999.0 || self.actual_tag.range_min.abs() > 999.0 {
-                15.0
-            } else {
-                10.0
-            };
-        let mut i = s.left;
-        while i <= rightend {
-            if i - last_pos > distance {
-                out.lines.push(OverlayLine {
-                    from: PointF::new(i, s.top - 5.0),
-                    to: PointF::new(i, s.top + 10.0),
-                    width: 2.0,
-                    argb: 0xFFBB_0000,
-                });
-                last_pos = i;
-                let thumb_on_slider_value = ((i - s.left) / coeff) - thumbposdiff;
-                let ismod0 = j % 4 == 0;
-                if j % 4 == 2 || ismod0 {
-                    let left = i as i32 - 50;
-                    let right = i as i32 + 50;
-                    let top = if ismod0 {
-                        thumbbottom as i32 + 2
-                    } else {
-                        thumbtop as i32 - 54
-                    };
-                    let bottom = if ismod0 {
-                        thumbbottom as i32 + 54
-                    } else {
-                        thumbtop as i32 - 2
-                    };
-                    let fmt = if self.actual_tag.digits_after_dot > 0 {
-                        "5.1f"
-                    } else {
-                        "5.0f"
-                    };
-                    push_text(
-                        getfloat(thumb_on_slider_value, fmt),
-                        left,
-                        top,
-                        right,
-                        bottom,
-                        !ismod0,
-                    );
-                }
-                j += 1;
-            }
-            i += step;
-        }
-        let thumbpos = ((s.thumb_value + thumbposdiff) * coeff) + s.left;
-        let thumbleft = thumbpos - 4.0;
-        let thumbright = thumbpos + 4.0;
-        let refill: u32 = match s.thumb_state {
-            1 => 0xAACC_8748,
-            2 => 0xAAFC_E6B1,
-            _ => 0xAA12_1150,
-        };
-        out.polygons.push(OverlayPolygon {
-            points: vec![
-                PointF::new(thumbleft, thumbtop),
-                PointF::new(thumbright, thumbtop),
-                PointF::new(thumbright, thumbbottom),
-                PointF::new(thumbleft, thumbbottom),
-            ],
-            fill: refill,
-            border,
-            more: Vec::new(),
-            above: true,
-        });
-        out.named.push(NamedHandle {
-            path: vec![
-                PointF::new(thumbleft, s.top - 10.0),
-                PointF::new(thumbright, s.top - 10.0),
-                PointF::new(thumbright, s.bottom + 10.0),
-                PointF::new(thumbleft, s.bottom + 10.0),
-            ],
-            reach: 0.0,
-            name: 1,
-            closed: true,
-            filled: true,
-        });
-        if s.on_thumb {
-            push_text(
-                getfloat(s.thumb_value, &self.float_format),
-                thumbleft as i32 - 50,
-                thumbbottom as i32 + 10,
-                thumbright as i32 + 50,
-                thumbbottom as i32 + 50,
-                false,
-            );
-        }
-        if s.on_slider {
-            let v = mid3_f32(
-                self.actual_tag.range_min,
-                ((s.x - s.left) / coeff) - thumbposdiff,
-                self.actual_tag.range_max,
-            );
-            push_text(
-                getfloat(v, &self.float_format),
-                s.x as i32 - 50,
-                s.y as i32 + 20,
-                s.x as i32 + 50,
-                s.y as i32 + 70,
-                false,
-            );
-        }
-    }
 }
 
 impl VisualTool for AllTagsTool {
@@ -1976,13 +1376,11 @@ impl VisualTool for AllTagsTool {
     fn selected(&mut self, _host: &mut dyn VisualHost) {
         let selection = self.list_selection;
         let mode = self.list_mode;
-        let legacy = self.legacy_sliders;
         let fields = self.fields.clone();
         let marked = self.marked.clone();
         *self = Self::default();
         self.list_selection = selection;
         self.list_mode = mode;
-        self.legacy_sliders = legacy;
         self.fields = fields;
         self.marked = marked;
     }
@@ -2021,12 +1419,6 @@ impl VisualTool for AllTagsTool {
             });
             if !keep {
                 self.last = None;
-            }
-        }
-        for slider in &mut self.slider {
-            if slider.holding {
-                slider.holding = false;
-                slider.thumb_state = 0;
             }
         }
         self.find.set_several_lines(self.several(host));
@@ -2130,11 +1522,6 @@ impl VisualTool for AllTagsTool {
             }
             self.list_selection = value;
             self.list_mode = self.tags(host)[value as usize].tag_mode;
-        } else if name == "changeOption" {
-            if value < 0 || value >= all_tags_change_options().len() as i32 {
-                return false;
-            }
-            self.list_mode = value;
         } else if name == "change" {
             if !(0..=AllTagsChange::Gradient as i32).contains(&value) {
                 return false;
@@ -2195,9 +1582,6 @@ impl VisualTool for AllTagsTool {
     }
 
     fn values(&self, _host: &dyn VisualHost) -> Vec<ToolValue> {
-        if self.legacy_sliders {
-            return Vec::new();
-        }
         let f = self.sample.as_ref().unwrap_or(&self.fields);
         self.values_of(f, self.mode, &self.base, &self.marked_name(), true)
     }
@@ -2209,8 +1593,7 @@ impl VisualTool for AllTagsTool {
         host: &mut dyn VisualHost,
         edit: ValueEdit,
     ) -> bool {
-        if self.legacy_sliders
-            || (host.gesture().is_some() && self.sample.is_none())
+        if (host.gesture().is_some() && self.sample.is_none())
             || !host.view().has_video()
             || self.is_blocked(host)
         {
@@ -2267,9 +1650,6 @@ impl VisualTool for AllTagsTool {
 
     fn last_change(&self, host: &dyn VisualHost) -> Option<LastChange> {
         let last = self.last.as_ref()?;
-        if self.legacy_sliders {
-            return None;
-        }
         let definitions = self.tags(host);
         let tag = if last.tag >= 0 && (last.tag as usize) < definitions.len() {
             definitions[last.tag as usize].name.clone()
@@ -2344,10 +1724,6 @@ impl VisualTool for AllTagsTool {
     }
 
     fn pointer(&mut self, event: &Pointer, host: &mut dyn VisualHost) {
-        if self.legacy_sliders {
-            self.legacy_pointer(event, host);
-            return;
-        }
         let view = host.view().clone();
         self.take_view(&view);
         if matches!(event.kind, PointerKind::Leave | PointerKind::DoubleClick) {
@@ -2493,9 +1869,6 @@ impl VisualTool for AllTagsTool {
     }
 
     fn key(&mut self, event: &Key, host: &mut dyn VisualHost) -> bool {
-        if self.legacy_sliders {
-            return self.legacy_key(event, host);
-        }
         if event.release {
             return false;
         }
@@ -2552,13 +1925,6 @@ impl VisualTool for AllTagsTool {
     fn overlay(&self, host: &dyn VisualHost) -> Overlay {
         let mut out = Overlay::with_handles(host.handle_colours());
         out.unit = unit_of(host);
-        if self.legacy_sliders {
-            let n = usize::from(self.actual_tag.num_of_values).min(4);
-            for i in 0..n {
-                self.draw_slider(&mut out, host, &self.slider[i]);
-            }
-            return out;
-        }
         let session = host.session();
         let view = host.view();
         let time = host.video_time_ms();

@@ -14,9 +14,9 @@ use hikari_hss_session::HSS_EXTENSION;
 use hikari_settings::ids;
 use hikari_shell::controls::FooterRole;
 use hikari_shell::{
-    CommandError, CommandRegistry, DialogContent, DialogWindowSpec, FileDialogOutcome,
-    FileDialogRole, FileDialogService, FileFilter, LastDirMemory, Modality, SaveAnswer,
-    SaveFileRequest, SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle, all_files_filter,
+    CommandError, DialogContent, DialogWindowSpec, FileDialogOutcome, FileDialogRole,
+    FileDialogService, FileFilter, LastDirMemory, Modality, SaveAnswer, SaveFileRequest,
+    SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle, all_files_filter,
     document_settings_window, media_session_in, shell_window_handle,
 };
 use hikari_tools::script_properties::{ScriptInfoChange, script_info_changes};
@@ -44,7 +44,7 @@ use crate::document_commands::{
     save_within, tell_refused,
 };
 use crate::drive::ask_drive;
-use crate::file_bars::choose_encoding;
+use crate::file_bars::{self, accept_file_on_disk, choose_encoding, differs_on_disk};
 use crate::tab_media::tab_media;
 
 const DISK_QUESTION: &str = "diskSaveQuestion";
@@ -56,27 +56,8 @@ pub(super) type Then = Box<dyn FnOnce(&mut App)>;
 pub(super) type Answered = Box<dyn FnOnce(bool, &mut App)>;
 
 fn changed_on_disk(id: DocumentId, cx: &mut App) -> bool {
-    CommandRegistry::dispatch_global(
-        "documents.changed_on_disk",
-        &json!({ "document": id.0 }),
-        None,
-        cx,
-    )
-    .ok()
-    .and_then(|v| v.get("changed").and_then(serde_json::Value::as_bool))
-    .unwrap_or(false)
-}
-
-fn accept_file_on_disk(id: DocumentId, cx: &mut App) -> bool {
-    CommandRegistry::dispatch_global(
-        "documents.accept_file_on_disk",
-        &json!({ "document": id.0 }),
-        None,
-        cx,
-    )
-    .ok()
-    .and_then(|v| v.get("ok").and_then(serde_json::Value::as_bool))
-    .unwrap_or(false)
+    differs_on_disk(id, cx);
+    file_bars::changed_on_disk(id, cx)
 }
 
 pub(super) fn asks_over_disk(ids: &[DocumentId], cx: &mut App) -> bool {
@@ -132,8 +113,6 @@ pub(super) fn confirm_over_disk(ids: &[DocumentId], then: Then, cancelled: Then,
     );
 }
 
-/// Takes the changed files as known, so the save may write over them; tells the user when one
-/// can't be read.
 fn accept_files_on_disk(ids: Vec<DocumentId>, cx: &mut App) -> bool {
     let unread = ids
         .into_iter()
@@ -211,7 +190,6 @@ pub(super) fn ask_for_encoding(id: DocumentId, done: SaveAnswer, cx: &mut App) {
     );
 }
 
-/// `false` when the drive doesn't answer.
 pub(super) fn read_only(path: &Path, cx: &mut App) -> bool {
     let refuses_writes = |path: &Path| {
         path.exists()
@@ -225,7 +203,6 @@ pub(super) fn read_only(path: &Path, cx: &mut App) -> bool {
 
 pub(super) type Picked = Box<dyn FnOnce(Option<PathBuf>, &mut App)>;
 
-/// Qt's "Save “name” as" file chooser; `done` gets `None` when the user cancels.
 pub(super) fn pick_save_path(id: DocumentId, done: Picked, cx: &mut App) {
     let Some(backend) = cx
         .try_global::<FileDialogService>()
@@ -268,7 +245,6 @@ pub(super) fn pick_save_path(id: DocumentId, done: Picked, cx: &mut App) {
         filters: save_filters(id, format, cx),
         suggested_name: Some(format!("{suggested}.{extension}")),
         default_extension: None,
-        initial_dir: None,
     };
     backend.save_file(
         request,
@@ -300,7 +276,6 @@ pub(super) fn pick_save_path(id: DocumentId, done: Picked, cx: &mut App) {
     );
 }
 
-/// `path` with the extension of the format it is saved in.
 fn completed_target(id: DocumentId, format: SubtitleFormat, path: PathBuf, cx: &App) -> PathBuf {
     let names_a_new_file = ["ass", HSS_EXTENSION]
         .iter()
@@ -353,7 +328,6 @@ fn save_filters(id: DocumentId, format: SubtitleFormat, cx: &App) -> Vec<FileFil
     filters
 }
 
-/// The chooser asked about the name it saw, so a file under the completed name needs its own question.
 fn confirm_replacing(asks: bool, target: PathBuf, done: Picked, cx: &mut App) {
     if !asks {
         done(Some(target), cx);
@@ -449,7 +423,6 @@ pub(super) fn save_as(id: DocumentId, done: SaveAnswer, cx: &mut App) {
     );
 }
 
-/// `accepted` and `cancelled` halves of a question, of which only one runs.
 pub(super) fn either(
     accepted: impl FnOnce(SaveAnswer, &mut App) + 'static,
     done: SaveAnswer,
@@ -489,7 +462,6 @@ fn destination_read_only(id: DocumentId, cx: &mut App) -> bool {
     file_of(id, cx).is_some_and(|file| read_only(&file, cx))
 }
 
-/// The video that names the file, when "Save with the video's name" is on.
 fn video_to_name_after(id: DocumentId, cx: &App) -> Option<PathBuf> {
     let window = document_settings_window(id, cx);
     let on = cx.try_global::<SettingsHandle>().is_some_and(|s| {
@@ -583,7 +555,6 @@ fn ask_then_save(id: DocumentId, question: FirstQuestion, done: SaveAnswer, cx: 
     }
 }
 
-/// Saves `id`, asking what Save asks; `done` gets whether the file was written.
 pub(super) fn save_then(id: DocumentId, done: SaveAnswer, cx: &mut App) {
     match first_question(id, cx) {
         Some(question) => ask_then_save(id, question, done, cx),

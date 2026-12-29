@@ -133,7 +133,6 @@ impl ShownScript {
         script
     }
 
-    /// Forgets what was written for the sources whose generated Lines are others now.
     fn forget_changed(&mut self, composer: &Composer<'_>) {
         let view = composer.view;
         let is_same = Arc::ptr_eq(&self.lines, &view.lines)
@@ -162,7 +161,6 @@ impl ShownScript {
     }
 }
 
-/// `parts` without the empty line that ends its last section, so that more Lines can follow.
 fn encode_to_continue(parts: &Parts, options: SaveOptions) -> Vec<u8> {
     let mut script = encode_ass(parts, options);
     for newline in ["\n", "\r\n"] {
@@ -173,7 +171,6 @@ fn encode_to_continue(parts: &Parts, options: SaveOptions) -> Vec<u8> {
     script
 }
 
-/// Writes some Lines as [`encode_ass`] does in a whole file.
 struct OneChunk {
     parts: Parts,
     head: usize,

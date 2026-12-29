@@ -234,14 +234,14 @@ fn first_unknown_key<'a>(object: &'a Map<String, Value>, allowed: &[&str]) -> Op
         .map(String::as_str)
 }
 
+fn malformed(message: impl Into<String>) -> GraphProblem {
+    GraphProblem::new("", "", message)
+}
+
 fn node_of(value: &Value, index: usize) -> Result<GraphNode, GraphProblem> {
     let where_str = format!("nodes[{index}]");
     let Some(obj) = value.as_object() else {
-        return Err(GraphProblem::new(
-            "",
-            "",
-            format!("{where_str} is not an object"),
-        ));
+        return Err(malformed(format!("{where_str} is not an object")));
     };
     let id_val = obj.get("id");
     let name = id_val
@@ -258,7 +258,7 @@ fn node_of(value: &Value, index: usize) -> Result<GraphNode, GraphProblem> {
         ));
     }
     let Some(id) = id_val.and_then(Value::as_str) else {
-        return Err(GraphProblem::new("", "", format!("{where_str} has no id")));
+        return Err(malformed(format!("{where_str} has no id")));
     };
     let Some(node_type) = obj.get("type").and_then(Value::as_str) else {
         return Err(GraphProblem::new(name, "", "has no type"));
@@ -323,45 +323,27 @@ fn node_of(value: &Value, index: usize) -> Result<GraphNode, GraphProblem> {
 fn wire_of(value: &Value, index: usize) -> Result<GraphWire, GraphProblem> {
     let where_str = format!("wires[{index}]");
     let Some(obj) = value.as_object() else {
-        return Err(GraphProblem::new(
-            "",
-            "",
-            format!("{where_str} is not {{\"from\", \"to\"}}"),
-        ));
+        return Err(malformed(format!(
+            "{where_str} is not {{\"from\", \"to\"}}"
+        )));
     };
     if first_unknown_key(obj, &["from", "to", "via"]).is_some() {
-        return Err(GraphProblem::new(
-            "",
-            "",
-            format!("{where_str} is not {{\"from\", \"to\"}}"),
-        ));
+        return Err(malformed(format!(
+            "{where_str} is not {{\"from\", \"to\"}}"
+        )));
     }
     let a = obj.get("from").and_then(Value::as_str).and_then(end_of);
     let b = obj.get("to").and_then(Value::as_str).and_then(end_of);
     let (Some(from), Some(to)) = (a, b) else {
-        return Err(GraphProblem::new(
-            "",
-            "",
-            format!("{where_str} needs \"from\" and \"to\" as \"node.port\""),
-        ));
+        return Err(malformed(format!(
+            "{where_str} needs \"from\" and \"to\" as \"node.port\""
+        )));
     };
     let mut wire = GraphWire::new(from, to);
     if let Some(via) = obj.get("via") {
-        let Some(arr) = via.as_array() else {
-            return Err(GraphProblem::new(
-                "",
-                "",
-                format!("{where_str} has via that is not a list of [x, y]"),
-            ));
-        };
-        for point in arr {
-            let Some(pair) = pair_of(Some(point)) else {
-                return Err(GraphProblem::new(
-                    "",
-                    "",
-                    format!("{where_str} has via that is not a list of [x, y]"),
-                ));
-            };
+        let not_points = || malformed(format!("{where_str} has via that is not a list of [x, y]"));
+        for point in via.as_array().ok_or_else(not_points)? {
+            let pair = pair_of(Some(point)).ok_or_else(not_points)?;
             wire.via.push(pair);
         }
     }
@@ -371,36 +353,23 @@ fn wire_of(value: &Value, index: usize) -> Result<GraphWire, GraphProblem> {
 fn frame_of(value: &Value, index: usize) -> Result<GraphFrame, GraphProblem> {
     let where_str = format!("frames[{index}]");
     let Some(obj) = value.as_object() else {
-        return Err(GraphProblem::new(
-            "",
-            "",
-            format!("{where_str} is not {{\"title\", \"at\", \"size\"}}"),
-        ));
+        return Err(malformed(format!(
+            "{where_str} is not {{\"title\", \"at\", \"size\"}}"
+        )));
     };
     if first_unknown_key(obj, &["title", "at", "size"]).is_some() {
-        return Err(GraphProblem::new(
-            "",
-            "",
-            format!("{where_str} is not {{\"title\", \"at\", \"size\"}}"),
-        ));
+        return Err(malformed(format!(
+            "{where_str} is not {{\"title\", \"at\", \"size\"}}"
+        )));
     }
     let title = obj.get("title").and_then(Value::as_str);
     let at = pair_of(obj.get("at"));
-    let size = pair_of(obj.get("size"));
+    let size = pair_of(obj.get("size")).filter(|size| size.0 > 0.0 && size.1 > 0.0);
     let (Some(title), Some(at), Some(size)) = (title, at, size) else {
-        return Err(GraphProblem::new(
-            "",
-            "",
-            format!("{where_str} needs a title, \"at\" as [x, y] and \"size\" as [w, h] above 0"),
-        ));
+        return Err(malformed(format!(
+            "{where_str} needs a title, \"at\" as [x, y] and \"size\" as [w, h] above 0"
+        )));
     };
-    if size.0 <= 0.0 || size.1 <= 0.0 {
-        return Err(GraphProblem::new(
-            "",
-            "",
-            format!("{where_str} needs a title, \"at\" as [x, y] and \"size\" as [w, h] above 0"),
-        ));
-    }
     Ok(GraphFrame {
         title: title.to_owned(),
         at,
@@ -436,24 +405,18 @@ fn refs_json(refs: &[GraphLineRef]) -> Value {
 
 fn refs_of(value: &Value, key: &str) -> Result<Vec<GraphLineRef>, GraphProblem> {
     let Some(arr) = value.as_array() else {
-        return Err(GraphProblem::new("", "", format!("{key} is not a list")));
+        return Err(malformed(format!("{key} is not a list")));
     };
     let mut out = Vec::with_capacity(arr.len());
     for (i, item) in arr.iter().enumerate() {
         let where_str = format!("{key}[{i}]");
         let Some(obj) = item.as_object() else {
-            return Err(GraphProblem::new(
-                "",
-                "",
-                format!("{where_str} is not an object"),
-            ));
+            return Err(malformed(format!("{where_str} is not an object")));
         };
         if let Some(unknown) = first_unknown_key(obj, &["id", "start", "end", "style", "text"]) {
-            return Err(GraphProblem::new(
-                "",
-                "",
-                format!("{where_str} has an unknown key \"{unknown}\""),
-            ));
+            return Err(malformed(format!(
+                "{where_str} has an unknown key \"{unknown}\""
+            )));
         }
         let mut r = GraphLineRef::default();
         for (part, slot) in [
@@ -465,11 +428,7 @@ fn refs_of(value: &Value, key: &str) -> Result<Vec<GraphLineRef>, GraphProblem> 
         ] {
             if let Some(v) = obj.get(part) {
                 let Some(s) = v.as_str() else {
-                    return Err(GraphProblem::new(
-                        "",
-                        "",
-                        format!("{where_str}.{part} is not text"),
-                    ));
+                    return Err(malformed(format!("{where_str}.{part} is not text")));
                 };
                 *slot = Some(s.to_owned());
             }
@@ -574,7 +533,7 @@ pub fn graph_json(graph: &NodeGraph) -> Value {
 /// Parses a [`NodeGraph`] from a JSON value.
 pub fn graph_from_json(value: &Value) -> Result<NodeGraph, GraphProblem> {
     let Some(obj) = value.as_object() else {
-        return Err(GraphProblem::new("", "", "the graph is not a JSON object"));
+        return Err(malformed("the graph is not a JSON object"));
     };
     if let Some(unknown) = first_unknown_key(
         obj,
@@ -590,24 +549,20 @@ pub fn graph_from_json(value: &Value) -> Result<NodeGraph, GraphProblem> {
             "frames",
         ],
     ) {
-        return Err(GraphProblem::new(
-            "",
-            "",
-            format!("the graph has an unknown key \"{unknown}\""),
-        ));
+        return Err(malformed(format!(
+            "the graph has an unknown key \"{unknown}\""
+        )));
     }
     let Some(format_val) = obj.get("format").and_then(Value::as_i64) else {
-        return Err(GraphProblem::new("", "", "the graph has no format number"));
+        return Err(malformed("the graph has no format number"));
     };
     if format_val < 1 {
-        return Err(GraphProblem::new("", "", "the graph has no format number"));
+        return Err(malformed("the graph has no format number"));
     }
     if format_val > i64::from(NODE_GRAPH_FORMAT) {
-        return Err(GraphProblem::new(
-            "",
-            "",
-            format!("the graph needs a newer HikariSub (graph format {format_val})"),
-        ));
+        return Err(malformed(format!(
+            "the graph needs a newer HikariSub (graph format {format_val})"
+        )));
     }
     let mut graph = NodeGraph {
         format: format_val as i32,
@@ -615,17 +570,13 @@ pub fn graph_from_json(value: &Value) -> Result<NodeGraph, GraphProblem> {
     };
     if let Some(seed_val) = obj.get("seed") {
         let Some(seed) = seed_val.as_i64() else {
-            return Err(GraphProblem::new(
-                "",
-                "",
-                "the graph's seed is not an integer",
-            ));
+            return Err(malformed("the graph's seed is not an integer"));
         };
         graph.seed = seed;
     }
     if let Some(all_val) = obj.get("allStyles") {
         let Some(flag) = all_val.as_bool() else {
-            return Err(GraphProblem::new("", "", "allStyles is not true or false"));
+            return Err(malformed("allStyles is not true or false"));
         };
         graph.all_styles = flag;
     }
@@ -633,24 +584,18 @@ pub fn graph_from_json(value: &Value) -> Result<NodeGraph, GraphProblem> {
         match target_val.as_str() {
             Some("karaoke") => graph.target = GraphTarget::Karaoke,
             Some("lines") => graph.target = GraphTarget::Lines,
-            _ => {
-                return Err(GraphProblem::new(
-                    "",
-                    "",
-                    "target is not \"karaoke\" or \"lines\"",
-                ));
-            }
+            _ => return Err(malformed("target is not \"karaoke\" or \"lines\"")),
         }
     }
     let Some(nodes_arr) = obj.get("nodes").and_then(Value::as_array) else {
-        return Err(GraphProblem::new("", "", "the graph has no node list"));
+        return Err(malformed("the graph has no node list"));
     };
     for (i, item) in nodes_arr.iter().enumerate() {
         graph.nodes.push(node_of(item, i)?);
     }
     if let Some(wires_val) = obj.get("wires") {
         let Some(wires_arr) = wires_val.as_array() else {
-            return Err(GraphProblem::new("", "", "wires is not a list"));
+            return Err(malformed("wires is not a list"));
         };
         for (i, item) in wires_arr.iter().enumerate() {
             graph.wires.push(wire_of(item, i)?);
@@ -664,7 +609,7 @@ pub fn graph_from_json(value: &Value) -> Result<NodeGraph, GraphProblem> {
     }
     if let Some(frames_val) = obj.get("frames") {
         let Some(frames_arr) = frames_val.as_array() else {
-            return Err(GraphProblem::new("", "", "frames is not a list"));
+            return Err(malformed("frames is not a list"));
         };
         for (i, item) in frames_arr.iter().enumerate() {
             graph.frames.push(frame_of(item, i)?);
@@ -681,7 +626,7 @@ pub fn graph_text(graph: &NodeGraph) -> String {
 /// Parses a [`NodeGraph`] from JSON text.
 pub fn parse_graph(text: &str) -> Result<NodeGraph, GraphProblem> {
     let val: Value = serde_json::from_str(text)
-        .map_err(|e| GraphProblem::new("", "", format!("the graph is not JSON ({e})")))?;
+        .map_err(|e| malformed(format!("the graph is not JSON ({e})")))?;
     graph_from_json(&val)
 }
 

@@ -1,11 +1,12 @@
 use std::collections::BTreeSet;
 
 use hikari_document::{
-    Command, CommandRefusal, DocumentSession, DocumentTime, DraftChange, InvalidCommitPolicy, Line,
-    LineId, MARGIN_MAX, SharedLine, SubtitleDocument, SubtitleFormat,
+    Command, CommandRefusal, DocumentSession, DocumentTime, DraftChange, Line, LineId, MARGIN_MAX,
+    SharedLine, SubtitleDocument, SubtitleFormat,
 };
 use hikari_subtitle::FrameRate;
 
+use crate::audio_karaoke::{AudioKaraoke, karaoke_keep_syllables_utf8};
 use crate::scene::KARAOKE_ROW_HEIGHT;
 use crate::timebase::AudioVideoFrame;
 use crate::view::{AudioLineSpan, AudioView, legacy_key_from_position};
@@ -271,7 +272,6 @@ pub struct AudioMouseResult {
     pub seek_video_ms: Option<i32>,
     pub commit: Option<bool>,
     pub adjacent: AudioAdjacent,
-    pub mark_added: bool,
     pub play_end: Option<i64>,
     pub play_selection: bool,
     pub play_ms: Option<(i32, i32)>,
@@ -283,34 +283,9 @@ pub struct AudioMouseResult {
 
 pub type KaraokeMeasureFn<'a> = &'a dyn Fn(&[u16]) -> i32;
 
-pub trait KaraokeMousePort {
-    fn count(&self) -> i32;
-    fn times(&self) -> &[i32];
-    fn times_mut(&mut self) -> &mut [i32];
-    fn current(&self) -> i32;
-    fn set_current(&mut self, current: i32);
-    fn set_hover(&mut self, hover: i32);
-    fn hover(&self) -> i32;
-    fn character(&self) -> i32;
-    fn set_character(&mut self, character: i32);
-    fn boundary_at(&self, x: i32, view: &AudioView) -> i32;
-    fn syllable_at(&self, x: i32, view: &AudioView, start_ms: i32) -> i32;
-    fn syllable_times(&self, syllable: i32, start_ms: i32) -> (i32, i32);
-    fn join(&mut self, boundary: i32) -> bool;
-    fn split_point_at(
-        &self,
-        x: i32,
-        view: &AudioView,
-        start_ms: i32,
-        measure: Option<KaraokeMeasureFn<'_>>,
-    ) -> Option<(i32, i32)>;
-    fn split_syllable(&mut self, syllable: i32, character: i32, start_ms: i32) -> bool;
-    fn move_start(&mut self, from_ms: i32, to_ms: i32);
-}
-
 #[derive(Default)]
 pub struct AudioKaraokeMouse<'a> {
-    pub karaoke: Option<&'a mut dyn KaraokeMousePort>,
+    pub karaoke: Option<&'a mut AudioKaraoke>,
     pub move_on_click: bool,
     pub measure: Option<KaraokeMeasureFn<'a>>,
     pub field_time: Option<&'a dyn Fn(i32) -> i32>,
@@ -424,10 +399,6 @@ impl AudioTiming {
         self.holding
     }
 
-    pub fn grabbed(&self) -> i32 {
-        self.grabbed
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub fn mouse(
         &mut self,
@@ -476,7 +447,7 @@ impl AudioTiming {
             result.focus = true;
         }
         if let Some(karaoke) = kara.karaoke.as_deref_mut() {
-            karaoke.set_hover(-1);
+            karaoke.hover = -1;
         }
 
         if button_up && self.holding {
@@ -499,7 +470,7 @@ impl AudioTiming {
         if (self.hold == 0 && on_scale) || self.dragging_scale {
             result.size_cursor = Some(false);
             if right_down {
-                result.mark_added = self.set_mark(view.ms_at_x(x));
+                self.set_mark(view.ms_at_x(x));
                 result.redraw = true;
                 return result;
             }
@@ -524,7 +495,7 @@ impl AudioTiming {
         if !(event.ctrl && !event.alt && self.hold == 0) {
             let mut updated = false;
             if let Some(karaoke) = kara.karaoke.as_deref_mut() {
-                karaoke.set_character(-1);
+                karaoke.character = -1;
             }
             if self.hold == 0 {
                 self.grabbed = -1;
@@ -548,7 +519,7 @@ impl AudioTiming {
                     if self.grabbed < 0 {
                         let tmpsyl = karaoke.syllable_at(x as i32, view, selection.start_ms);
                         let has_syl = tmpsyl >= 0;
-                        let current = karaoke.current();
+                        let current = karaoke.current;
                         if kara.move_on_click
                             && has_syl
                             && !(tmpsyl < current - 1 || tmpsyl > current + 1)
@@ -561,7 +532,7 @@ impl AudioTiming {
                             };
                             self.hold = 5;
                         } else if left_down && tmpsyl >= 0 {
-                            karaoke.set_current(tmpsyl);
+                            karaoke.current = tmpsyl;
                             updated = true;
                         } else if (x - self.sel_end).abs() < 6 {
                             result.size_cursor = Some(true);
@@ -570,7 +541,7 @@ impl AudioTiming {
                                 self.hold = 2;
                             } else if right_down {
                                 let last = karaoke.times().len() as i32 - 1;
-                                karaoke.set_current(last);
+                                karaoke.current = last;
                                 self.grabbed = last;
                                 self.hold = 5;
                             }
@@ -601,12 +572,12 @@ impl AudioTiming {
                     if let Some((hover, ch)) =
                         karaoke.split_point_at(x as i32, view, selection.start_ms, kara.measure)
                     {
-                        karaoke.set_hover(hover);
-                        karaoke.set_character(ch);
+                        karaoke.hover = hover;
+                        karaoke.character = ch;
                         result.split_target = true;
                         let start_ft = apply_field_time(kara.field_time, selection.start_ms);
                         if left_down && karaoke.split_syllable(hover, ch, start_ft) {
-                            karaoke.set_current(hover);
+                            karaoke.current = hover;
                             result.commit = Some(false);
                             result.keep_view = true;
                         }
@@ -615,17 +586,17 @@ impl AudioTiming {
                             self.def_cursor = true;
                         }
                     } else if (x - self.sel_end).abs() < 6 {
-                        karaoke.set_hover(-1);
+                        karaoke.hover = -1;
                         result.size_cursor = Some(true);
                         self.def_cursor = false;
                         if button_down {
                             self.hold = 2;
                         }
                     } else {
-                        karaoke.set_hover(-1);
+                        karaoke.hover = -1;
                         let bx = karaoke.syllable_at(x as i32, view, selection.start_ms);
                         if left_down && bx >= 0 {
-                            karaoke.set_current(bx);
+                            karaoke.current = bx;
                             updated = true;
                         }
                         if !self.def_cursor {
@@ -648,7 +619,7 @@ impl AudioTiming {
                 }
             }
 
-            let valid_grab = |k: &Option<&mut dyn KaraokeMousePort>, grabbed: i32| -> bool {
+            let valid_grab = |k: &Option<&mut AudioKaraoke>, grabbed: i32| -> bool {
                 k.as_deref()
                     .is_some_and(|k| grabbed >= 0 && grabbed < k.count())
             };
@@ -691,7 +662,7 @@ impl AudioTiming {
                             next,
                         );
                         karaoke.times_mut()[g] = newpos.min(next).max(prev);
-                        karaoke.set_current(self.grabbed);
+                        karaoke.current = self.grabbed;
                     }
                     if self.hold == 1 && has_kara && !self.start_carries {
                         let from = apply_field_time(kara.field_time, self.start_origin);
@@ -847,7 +818,7 @@ impl AudioTiming {
             let syl = karaoke.syllable_at(x as i32, view, selection.start_ms);
             if syl >= 0 {
                 result.play_ms = Some(karaoke.syllable_times(syl, selection.start_ms));
-                karaoke.set_current(syl);
+                karaoke.current = syl;
                 result.redraw = true;
             }
         }
@@ -856,7 +827,7 @@ impl AudioTiming {
             result.focus = true;
             result.play_selection = true;
         }
-        if kara.karaoke.as_deref().is_some_and(|k| k.character() != -1) {
+        if kara.karaoke.as_deref().is_some_and(|k| k.character != -1) {
             result.hide_cursor = true;
         }
         result
@@ -984,12 +955,6 @@ impl AudioFieldTime {
     }
 }
 
-pub fn committed_audio_time(document: &SubtitleDocument, ms: i32) -> i32 {
-    AudioFieldTime::of(document).at(ms)
-}
-
-pub type KeepSyllablesFn<'a> = &'a dyn Fn(&[u8], i32, i32, i32) -> Option<Vec<u8>>;
-
 pub struct AudioCommitRequest<'a> {
     pub start_ms: i32,
     pub end_ms: i32,
@@ -998,11 +963,9 @@ pub struct AudioCommitRequest<'a> {
     pub holding: bool,
     pub adjacent: AudioAdjacent,
     pub karaoke_text: Option<Vec<u8>>,
-    pub duration: bool,
     pub step_name: Option<&'a str>,
     pub active_only: bool,
     pub append_duration_ms: i32,
-    pub keep_syllables: Option<KeepSyllablesFn<'a>>,
 }
 
 impl Default for AudioCommitRequest<'_> {
@@ -1015,11 +978,9 @@ impl Default for AudioCommitRequest<'_> {
             holding: false,
             adjacent: AudioAdjacent::None,
             karaoke_text: None,
-            duration: true,
             step_name: None,
             active_only: false,
             append_duration_ms: 5000,
-            keep_syllables: None,
         }
     }
 }
@@ -1110,13 +1071,7 @@ pub fn commit_audio_times(
         let from = time_ms(current.start.value) as i32;
         let to = time_ms(start) as i32;
         let end_ms = time_ms(current.end.value) as i32;
-        let keep = |bytes: &[u8]| -> Option<Vec<u8>> {
-            if let Some(keep_fn) = request.keep_syllables {
-                keep_fn(bytes, from, to, end_ms)
-            } else {
-                crate::audio_karaoke::karaoke_keep_syllables_utf8(bytes, from, to, end_ms)
-            }
-        };
+        let keep = |bytes: &[u8]| karaoke_keep_syllables_utf8(bytes, from, to, end_ms);
         if let Some(kept) = keep(&current.text) {
             fields.text = Some(kept);
         }
@@ -1210,9 +1165,7 @@ pub fn commit_audio_times(
     if let Some((draft_id, _)) = draft
         && draft_id == active
     {
-        if session.draft_problem().is_some()
-            && session.invalid_commit_policy() == InvalidCommitPolicy::Block
-        {
+        if session.draft_problem().is_some() {
             return Err(CommandRefusal::InvalidDraft);
         }
         record = session.draft_record();
@@ -1453,9 +1406,8 @@ mod tests {
 
     use super::*;
 
-    use crate::audio_karaoke::{AudioKaraoke, KaraokeLine};
+    use crate::audio_karaoke::KaraokeLine;
     use crate::karaoke_split::to_u16;
-    use crate::timebase::{LegacyTimebase, audio_video_frame};
 
     fn minute_view() -> AudioView {
         let mut view = AudioView::new();
@@ -1663,11 +1615,11 @@ mod tests {
 
     #[test]
     fn the_committed_time_is_the_one_the_field_keeps() {
-        assert_eq!(committed_audio_time(&load_doc("[Events]\n"), 999), 990);
+        assert_eq!(AudioFieldTime::of(&load_doc("[Events]\n")).at(999), 990);
         let document = load_microdvd_25(&[(25, 50, "text")]);
         assert_eq!(document.parts().format, SubtitleFormat::MicroDvd);
-        assert_eq!(committed_audio_time(&document, 1001), 1040);
-        assert_eq!(committed_audio_time(&document, 1000), 1000);
+        assert_eq!(AudioFieldTime::of(&document).at(1001), 1040);
+        assert_eq!(AudioFieldTime::of(&document).at(1000), 1000);
     }
 
     #[test]
@@ -1734,10 +1686,13 @@ mod tests {
     #[test]
     fn snaps_to_the_video_frame_middles_with_the_keyframes() {
         let mut f = TimingFixture::new();
-        f.video_frame = Some(audio_video_frame(
-            &LegacyTimebase::new(Vec::new(), 25.0),
-            75,
-        ));
+        f.video_frame = Some(AudioVideoFrame {
+            previous_ms: 2960,
+            start_ms: 3000,
+            next_ms: 3040,
+            start_snap_ms: 2985,
+            end_snap_ms: 3025,
+        });
         assert_eq!(
             legacy_boundary_snap(&f.snap_ctx(), 3300, 16, false, false, true),
             3300

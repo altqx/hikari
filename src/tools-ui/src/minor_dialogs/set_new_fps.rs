@@ -132,10 +132,6 @@ impl DialogBody for SetNewFpsWindow {
         tr(cx, "conversion-set-new-fps")
     }
 
-    fn natural_width(&self) -> f32 {
-        0.0
-    }
-
     fn default_button(&self, cx: &App) -> Option<FocusHandle> {
         ({
             let (old, new) = self.rates(cx);

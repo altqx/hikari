@@ -5,13 +5,13 @@ use std::fmt;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{App, Global, Keystroke, SharedString, Window};
+use gpui::{App, Global, SharedString, Window};
 use serde_json::{Value, json};
 
 use crate::adapters::{ViewTabId, run_view_command};
 use crate::app_log::{LogNoticeRequest, post_notice};
 use crate::keymap::{
-    HotkeyWindow, Keymap, hotkey_actions, hotkey_window_of, is_ai_command, is_retired_hotkey,
+    HotkeyWindow, hotkey_actions, hotkey_window_of, is_ai_command, is_retired_hotkey,
 };
 use crate::seams_adapters::WorkspaceHandle;
 use crate::shell_windows::shell_window_of;
@@ -127,10 +127,7 @@ pub struct CommandDescriptor {
     pub id: CommandId,
     pub legacy_id: Option<i32>,
     pub window: HotkeyWindow,
-    pub label_ftl: Option<Cow<'static, str>>,
-    pub tooltip_ftl: Option<Cow<'static, str>>,
     pub is_ai: bool,
-    pub checkable: bool,
 }
 
 impl CommandDescriptor {
@@ -139,10 +136,7 @@ impl CommandDescriptor {
             id: Cow::Borrowed(id),
             legacy_id: Some(legacy_id),
             window: hotkey_window_of(legacy_id),
-            label_ftl: None,
-            tooltip_ftl: None,
             is_ai: is_ai_command(id),
-            checkable: false,
         }
     }
 
@@ -153,10 +147,7 @@ impl CommandDescriptor {
             id,
             legacy_id: None,
             window,
-            label_ftl: None,
-            tooltip_ftl: None,
             is_ai,
-            checkable: false,
         }
     }
 }
@@ -218,7 +209,6 @@ fn view_command(id: &str, cx: &App) -> Option<(ViewTabId, bool)> {
         .view_command(id)
 }
 
-/// Central command registry with a headless dispatch hook for tests and automation.
 #[derive(Default)]
 pub struct CommandRegistry {
     commands: HashMap<String, RegisteredCommand>,
@@ -331,7 +321,6 @@ impl CommandRegistry {
 
     pub fn set_checked(&mut self, id: &str, probe: impl Fn(&App) -> bool + Send + Sync + 'static) {
         if let Some(entry) = self.commands.get_mut(id) {
-            entry.descriptor.checkable = true;
             entry.checked = Some(Arc::new(probe));
         }
     }
@@ -447,63 +436,6 @@ impl CommandRegistry {
         self.recent.borrow().iter().cloned().collect()
     }
 
-    /// Headless command dispatch hook agreed with F2 (`hikari-test-support` / `hikari-perf`).
-    pub fn dispatch_headless(
-        &self,
-        id: &str,
-        args: &Value,
-        window: Option<&mut Window>,
-        cx: &mut App,
-    ) -> Result<Value, CommandError> {
-        let Some(entry) = self.commands.get(id) else {
-            let err = Err(CommandError::NotFound(id.to_owned()));
-            self.notify_observers(id, args, &err);
-            return err;
-        };
-        match self.availability(id, cx) {
-            CommandAvailability::Enabled => {}
-            CommandAvailability::Disabled(reason_ftl) => {
-                let err = Err(CommandError::Disabled {
-                    id: id.to_owned(),
-                    reason_ftl,
-                });
-                self.notify_observers(id, args, &err);
-                return err;
-            }
-            CommandAvailability::Hidden => {
-                let err = Err(CommandError::Hidden(id.to_owned()));
-                self.notify_observers(id, args, &err);
-                return err;
-            }
-        }
-        if let Err(refused) = self.check_caller(id, cx) {
-            let err = Err(refused);
-            self.notify_observers(id, args, &err);
-            return err;
-        }
-        let Some(handler) = entry.handler_now(id, cx) else {
-            let err = Err(CommandError::NoHandler(id.to_owned()));
-            self.notify_observers(id, args, &err);
-            return err;
-        };
-
-        let result = handler(args, window, cx);
-        if result.is_ok() {
-            self.record_recent(id);
-        }
-        self.notify_observers(id, args, &result);
-        result
-    }
-
-    pub fn dispatch(
-        &self,
-        id: &str,
-        window: Option<&mut Window>,
-        cx: &mut App,
-    ) -> Result<Value, CommandError> {
-        self.dispatch_headless(id, &Value::Null, window, cx)
-    }
-
     /// Dispatches through the global [`CommandRegistry`] without holding an immutable borrow on `cx`.
     pub fn dispatch_global(
         id: &str,
@@ -589,40 +521,6 @@ impl CommandRegistry {
         result
     }
 
-    pub fn dispatch_keystroke(
-        &self,
-        keymap: &Keymap,
-        ks: &Keystroke,
-        key_ctx: KeyDispatchContext,
-        window: Option<&mut Window>,
-        cx: &mut App,
-    ) -> Option<Result<Value, CommandError>> {
-        let id = keymap.resolve_keystroke(
-            key_ctx.scope,
-            ks,
-            key_ctx.in_text_field,
-            key_ctx.allow_numpad_hotkeys,
-        )?;
-        Some(self.dispatch_headless(id, &Value::Null, window, cx))
-    }
-
-    /// Resolves `ks` through `keymap` and dispatches via the global [`CommandRegistry`].
-    pub fn dispatch_keystroke_global(
-        keymap: &Keymap,
-        ks: &Keystroke,
-        key_ctx: KeyDispatchContext,
-        window: Option<&mut Window>,
-        cx: &mut App,
-    ) -> Option<Result<Value, CommandError>> {
-        let id = keymap.resolve_keystroke(
-            key_ctx.scope,
-            ks,
-            key_ctx.in_text_field,
-            key_ctx.allow_numpad_hotkeys,
-        )?;
-        Some(Self::dispatch_global(id, &Value::Null, window, cx))
-    }
-
     fn record_recent(&self, id: &str) {
         let mut recent = self.recent.borrow_mut();
         if let Some(pos) = recent.iter().position(|item| item == id) {
@@ -635,14 +533,10 @@ impl CommandRegistry {
     }
 
     fn notify_observers(&self, id: &str, args: &Value, result: &Result<Value, CommandError>) {
-        for obs in &observers_clone(&self.observers) {
+        for obs in &self.observers {
             obs(id, args, result);
         }
     }
-}
-
-fn observers_clone(observers: &[CommandObserver]) -> Vec<CommandObserver> {
-    observers.to_vec()
 }
 
 /// How the user ran a command; code that dispatches one by itself reports nothing.

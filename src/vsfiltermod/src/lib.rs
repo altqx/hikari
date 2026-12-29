@@ -4,7 +4,7 @@
 #![forbid(unsafe_code)]
 
 use hikari_seams::{
-    FontDiagnostic, ServiceError, SubtitleDirtyRect, SubtitleRenderConfig, SubtitleRenderCost,
+    ServiceError, SubtitleDirtyRect, SubtitleRenderConfig, SubtitleRenderCost,
     SubtitleRenderStatus, SubtitleRenderer, SubtitleRendererFactory, SubtitleSurface,
 };
 use hikari_vsfiltermod_sys::{Instance, NativeRect, VsFilterMod};
@@ -218,8 +218,6 @@ impl SubtitleRenderer for VsFilterModRenderer {
             cost,
         })
     }
-
-    fn font_diagnostics(&self, _out: &mut Vec<FontDiagnostic>) {}
 }
 
 fn window_rect(window: Option<SubtitleDirtyRect>, width: u32, height: u32) -> NativeRect {

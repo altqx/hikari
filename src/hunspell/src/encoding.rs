@@ -4,7 +4,6 @@ use encoding_rs::{Encoding, UTF_8, WINDOWS_1252};
 #[cfg(feature = "vcpkg")]
 use std::ffi::c_char;
 
-/// Resolves a Hunspell `SET` encoding name to an `encoding_rs` [`Encoding`].
 pub fn lookup_encoding(name: &str) -> &'static Encoding {
     let trimmed = name.trim();
     let upper = trimmed.to_ascii_uppercase();
@@ -68,7 +67,6 @@ pub fn encode_cstr_into(
     }
 }
 
-/// Decodes dictionary-encoded suggestion bytes into a UTF-8 `String`.
 #[cfg(feature = "vcpkg")]
 pub fn decode_bytes(bytes: &[u8], encoding: &'static Encoding) -> String {
     if encoding == UTF_8 {

@@ -25,7 +25,6 @@ struct OpenList {
     filter: Rc<RefCell<String>>,
 }
 
-/// qt-final's script dialog drop-down: a combo box whose list filters as you type when it is long.
 pub struct ScriptDropdown {
     items: Rc<[SharedString]>,
     selected: Option<usize>,
@@ -45,7 +44,6 @@ impl Focusable for ScriptDropdown {
     }
 }
 
-/// The next of `rows` after `from` whose item starts with `letter`.
 pub(super) fn starting_with(
     items: &[SharedString],
     rows: &[usize],

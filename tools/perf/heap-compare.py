@@ -3,7 +3,7 @@
 
   tools/perf/heap-compare.py PR.tsv [--base BASE.tsv] [--base-note TEXT]
 
-Each TSV line is "<workload>\\t<peak bytes>", as tools/perf/heap-pass.sh writes them. Without --base the run is
+Each TSV line is "<workload>\\t<peak bytes>", as tools/perf/dhat-peaks.py writes them. Without --base the run is
 observe-only, and the summary's first line says so.
 """
 

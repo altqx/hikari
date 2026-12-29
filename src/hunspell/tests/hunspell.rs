@@ -10,12 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .to_path_buf()
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
 fn spelling_fixtures() -> PathBuf {
@@ -130,7 +125,7 @@ fn mixed_lines_mark_only_real_misspellings() {
         Some(hunspell_spelling_loader()),
     );
     assert_eq!(checker.initialize("en_TEST"), SpellStatus::Ready);
-    let spelling = legacy_spelling_text(false);
+    let spelling = legacy_spelling_text();
     let mut marked = |text: &str| -> Vec<String> {
         editor_marks(text, SubtitleFormat::Ass, &mut checker, &spelling, true)
             .marks
@@ -201,7 +196,7 @@ fn window_walk(input: &str, format: SubtitleFormat) -> Vec<(usize, usize, usize)
             .map(|l| String::from_utf8_lossy(&l.text).into_owned())
             .collect()
     };
-    let spelling = legacy_spelling_text(false);
+    let spelling = legacy_spelling_text();
     let mut out = Vec::new();
     for (row, line) in lines.iter().enumerate() {
         for m in check_text(

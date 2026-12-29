@@ -50,8 +50,6 @@ def encode_frame(
     run: int = 0,
     request: int = 0,
 ) -> bytes:
-    if len(payload) > MAX_PAYLOAD:
-        raise ValueError(f"payload length {len(payload)} exceeds {MAX_PAYLOAD}")
     return HEADER_STRUCT.pack(MAGIC, len(payload), kind, code, session, run, request) + payload
 
 
@@ -107,8 +105,6 @@ def _kill_process(proc: subprocess.Popen[bytes]) -> None:
 
 def _drain_stderr(proc: subprocess.Popen[bytes], timeout: float = 1.0) -> str:
     stream = proc.stderr
-    if stream is None:
-        return ""
     captured: list[bytes] = []
 
     def worker() -> None:
@@ -300,8 +296,6 @@ def check_bundled_automation(payload_dir: Path) -> str:
         if (
             not (rel.startswith("Automation/automation/") or DICTIONARY_RE.fullmatch(rel))
             or "\\" in rel
-            or rel.startswith("/")
-            or rel.endswith("/")
             or any(part in ("", ".", "..") for part in rel.split("/"))
         ):
             raise RuntimeError(f"bundled-files.sha256:{lineno}: unsafe path {rel!r}")

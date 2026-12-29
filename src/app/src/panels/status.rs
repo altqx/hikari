@@ -192,7 +192,6 @@ fn follow_video_panel(feed: &Rc<RefCell<Feed>>, cx: &mut App) {
     state.video_sub = sub;
 }
 
-/// Keeps the status bar of `window` in step with its document and video.
 pub(super) fn follow(window: WindowId, cx: &mut App) {
     let subs = subscriptions(window, cx);
     keep_while_open(window, subs, cx);
@@ -223,7 +222,7 @@ fn subscriptions(window: WindowId, cx: &mut App) -> Vec<Subscription> {
     if let Some(session) = session {
         let feed = feed.clone();
         subs.push(cx.subscribe(&session, move |_, diff, cx| {
-            if diff.document || diff.load {
+            if diff.document {
                 refresh(&feed, cx);
             }
         }));

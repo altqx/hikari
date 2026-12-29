@@ -377,8 +377,6 @@ fn gettext_matches_qt_final_semantics() {
         Cow::Borrowed("%d element")
     ));
     assert!(matches!(i18n.gettext(""), Cow::Borrowed("")));
-    assert_eq!(i18n.gettext_bytes(b"\xffbad"), "");
-    assert_eq!(i18n.gettext_bytes(b"\xed\xa0\x80"), "");
     assert_eq!(i18n.gettext("Search bar\0x"), "Search bar\0x");
     assert!(matches!(i18n.gettext("&File"), Cow::Borrowed("&Plik")));
     assert!(matches!(
@@ -486,18 +484,6 @@ fn directory_catalog_handles_rtl_fallback_and_errors() {
 }
 
 #[test]
-fn translations_of_collects_distinct_non_english_translations() {
-    let i18n = I18n::bundled();
-    let translations = i18n.translations_of(&["options-language"]);
-    assert!(
-        translations.contains(&"Język".to_string()),
-        "{translations:?}"
-    );
-    assert!(!translations.contains(&"Language".to_string()));
-    assert!(translations.len() >= 2, "{translations:?}");
-}
-
-#[test]
 fn fast_path_matches_fluent_bundle_for_all_locales_and_counts() {
     use fluent_bundle::{FluentBundle, FluentResource};
     use unic_langid::LanguageIdentifier;
@@ -577,102 +563,4 @@ plural-no-zero =
             }
         }
     }
-}
-
-#[test]
-#[ignore]
-fn bench_wall_time() {
-    use std::hint::black_box;
-    use std::time::Instant;
-
-    let t0 = Instant::now();
-    let mut i18n = I18n::bundled();
-    let cold_en = t0.elapsed();
-
-    let t1 = Instant::now();
-    assert!(i18n.set_language("pl"));
-    let cold_pl = t1.elapsed();
-
-    let t_gt = Instant::now();
-    let _ = black_box(i18n.gettext("Search bar"));
-    let cold_gettext_pl = t_gt.elapsed();
-
-    let switch_iters = 100_000u32;
-    let t_sw = Instant::now();
-    for i in 0..switch_iters {
-        black_box(i18n.set_language(if i & 1 == 0 { "en" } else { "pl" }));
-    }
-    let cached_switch_ns = t_sw.elapsed().as_nanos() as f64 / switch_iters as f64;
-    assert!(i18n.set_language("pl"));
-
-    let iters = 1_000_000usize;
-
-    let t_hit = Instant::now();
-    let mut acc = 0usize;
-    for _ in 0..iters {
-        acc += i18n.get(black_box("audio-horizontal-stretching")).len();
-    }
-    black_box(acc);
-    let hit_ns = t_hit.elapsed().as_nanos() as f64 / iters as f64;
-
-    let t_fb = Instant::now();
-    acc = 0;
-    for _ in 0..iters {
-        acc += i18n.get(black_box("styles-copy")).len();
-    }
-    black_box(acc);
-    let fb_ns = t_fb.elapsed().as_nanos() as f64 / iters as f64;
-
-    let mut args = FluentArgs::with_capacity(2);
-    let mut scratch = String::with_capacity(64);
-    let t_arg = Instant::now();
-    acc = 0;
-    for i in 0..iters {
-        args.set("arg1", if i & 1 == 0 { "Default" } else { "Signs" });
-        i18n.format_into(black_box("styles-copy-of"), &args, &mut scratch);
-        acc += scratch.len();
-    }
-    black_box(acc);
-    let arg_ns = t_arg.elapsed().as_nanos() as f64 / iters as f64;
-
-    const COUNTS: [i64; 6] = [0, 1, 2, 5, 12, 22];
-    let t_pl = Instant::now();
-    acc = 0;
-    for i in 0..iters {
-        args.set("count", COUNTS[i % COUNTS.len()]);
-        i18n.format_into(black_box("spelling-remove-word-s"), &args, &mut scratch);
-        acc += scratch.len();
-    }
-    black_box(acc);
-    let plural_ns = t_pl.elapsed().as_nanos() as f64 / iters as f64;
-
-    let t_g = Instant::now();
-    acc = 0;
-    for _ in 0..iters {
-        acc += i18n.gettext(black_box("Search bar")).len();
-    }
-    black_box(acc);
-    let gettext_ns = t_g.elapsed().as_nanos() as f64 / iters as f64;
-
-    eprintln!(
-        "hikari-i18n release bench:\n\
-         - cold bundled() (en):       {:.3} ms\n\
-         - cold set_language(pl):     {:.3} ms\n\
-         - cold gettext(pl) index:    {:.3} ms\n\
-         - cached switch en<->pl:     {:.1} ns/op\n\
-         - get() pl hit (Cow::Borrowed):     {:.1} ns/op\n\
-         - get() pl->en fallback (Borrowed): {:.1} ns/op\n\
-         - format_into() string arg scratch: {:.1} ns/op\n\
-         - format_into() pl plural scratch:  {:.1} ns/op\n\
-         - gettext() pl hit (Cow::Borrowed): {:.1} ns/op",
-        cold_en.as_secs_f64() * 1e3,
-        cold_pl.as_secs_f64() * 1e3,
-        cold_gettext_pl.as_secs_f64() * 1e3,
-        cached_switch_ns,
-        hit_ns,
-        fb_ns,
-        arg_ns,
-        plural_ns,
-        gettext_ns,
-    );
 }

@@ -33,7 +33,6 @@ pub enum Interpretation {
 pub struct TextEvidence {
     pub utf8_bom: bool,
     pub utf16_bom: bool,
-    pub valid_utf8: bool,
     pub decoded: bool,
     pub crlf: bool,
     pub interpretation: String,
@@ -123,7 +122,6 @@ pub fn decode_settings_text(
         out.evidence.utf8_bom = true;
         let body = fold_bytes(rest, read_by, &mut out.evidence.crlf);
         if let Ok(text) = String::from_utf8(body) {
-            out.evidence.valid_utf8 = true;
             out.evidence.interpretation = "UTF-8".to_owned();
             out.text = Some(text);
         }
@@ -145,7 +143,6 @@ pub fn decode_settings_text(
         let body = fold_bytes(bytes, read_by, &mut out.evidence.crlf);
         match String::from_utf8(body) {
             Ok(text) => {
-                out.evidence.valid_utf8 = true;
                 out.evidence.interpretation = "UTF-8".to_owned();
                 out.text = Some(text);
             }

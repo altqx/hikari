@@ -1067,15 +1067,7 @@ fn builtin_style() -> &'static StyleValues {
     })
 }
 
-struct StyleIndex<'a> {
-    decoded: &'a DecodedStyles,
-}
-
-impl<'a> StyleIndex<'a> {
-    fn new(decoded: &'a DecodedStyles) -> Self {
-        Self { decoded }
-    }
-
+impl DecodedStyles {
     fn find_idx(&self, mut name: &[u8]) -> Option<usize> {
         while let Some(rest) = name.strip_prefix(b"*") {
             name = rest;
@@ -1086,32 +1078,32 @@ impl<'a> StyleIndex<'a> {
         } else {
             name
         };
-        if let Some(&idx) = self.decoded.last.get(lookup) {
+        if let Some(&idx) = self.last.get(lookup) {
             return Some(idx);
         }
-        self.decoded.last.get(b"Default".as_slice()).copied()
+        self.last.get(b"Default".as_slice()).copied()
     }
 
-    fn find(&self, name: &[u8]) -> Option<&'a StyleValues> {
-        self.find_idx(name).map(|i| &self.decoded.all[i])
+    fn find(&self, name: &[u8]) -> Option<&StyleValues> {
+        self.find_idx(name).map(|i| &self.all[i])
     }
 
-    fn line(&self, name: &[u8]) -> &'a StyleValues {
+    fn line(&self, name: &[u8]) -> &StyleValues {
         self.find(name).unwrap_or_else(|| builtin_style())
     }
 
     fn idx_too_large(&self, idx: Option<usize>) -> bool {
-        idx.is_some_and(|i| self.decoded.oversized.contains(&i))
+        idx.is_some_and(|i| self.oversized.contains(&i))
     }
 
-    fn reset_target(&self, name: &str) -> Option<(&'a StyleValues, Option<usize>)> {
+    fn reset_target(&self, name: &str) -> Option<(&StyleValues, Option<usize>)> {
         let name = trim_end(name);
         if name.is_empty() {
             return None;
         }
         let wanted = name.as_bytes();
-        if let Some(&idx) = self.decoded.last.get(wanted) {
-            return Some((&self.decoded.all[idx], Some(idx)));
+        if let Some(&idx) = self.last.get(wanted) {
+            return Some((&self.all[idx], Some(idx)));
         }
         if wanted == b"Default" {
             return Some((builtin_style(), None));
@@ -1359,7 +1351,7 @@ fn drawing_bounds(code: &str) -> Option<[f64; 4]> {
 
 fn measure_box(
     reader: &Reader<'_>,
-    styles: &StyleIndex<'_>,
+    styles: &DecodedStyles,
     line: &Line,
     text: &str,
     style: &StyleValues,
@@ -1404,12 +1396,11 @@ fn measure_box(
         current = reset;
         builtin = idx.is_none();
     }
-    let style_spacing =
-        || fmt(transform::style_number(&current.spacing, 0.0).max(0.0), 4).into_bytes();
+    let style_spacing = || fmt(transform::style_number(&current.spacing).max(0.0), 4).into_bytes();
     let mut s = current.clone();
     s.spacing = style_spacing();
-    let mut size = transform::style_number(&current.fontsize, 0.0);
-    let style_scale_x = transform::style_number(&current.scale_x, 100.0).max(0.0);
+    let mut size = transform::style_number(&current.fontsize);
+    let style_scale_x = transform::style_number(&current.scale_x).max(0.0);
     let mut scale_x = style_scale_x;
     for tag in &lead.tags[from..] {
         let n = number(tag.value);
@@ -1456,7 +1447,7 @@ fn measure_box(
                 size = if val > 0.0 {
                     val
                 } else {
-                    transform::style_number(&current.fontsize, 0.0)
+                    transform::style_number(&current.fontsize)
                 };
             }
             "fn" => {
@@ -1573,7 +1564,7 @@ fn measure_box(
         let trimmed = piece.trim_matches(' ').to_owned();
         *piece = trimmed;
     }
-    let spaced = transform::style_number(&s.spacing, 0.0) != 0.0;
+    let spaced = transform::style_number(&s.spacing) != 0.0;
     let mut all = String::new();
     for piece in &lines {
         if spaced && piece.chars().any(|c| c as u32 > 0xFFFF) {
@@ -1607,7 +1598,7 @@ fn measure_box(
             if own != 0 {
                 own as f64
             } else {
-                transform::style_number(style_margin, 0.0)
+                transform::style_number(style_margin)
             }
         };
         let room = f64::from(reader.width)
@@ -1657,7 +1648,7 @@ fn scrolls(line: &Line) -> bool {
     e.iter().filter(|&&b| b == b';').count() >= 3
 }
 
-fn styles_too_large(reader: &Reader<'_>, styles: &StyleIndex<'_>, line: &Line) -> bool {
+fn styles_too_large(reader: &Reader<'_>, styles: &DecodedStyles, line: &Line) -> bool {
     if styles.idx_too_large(styles.find_idx(&line.style)) {
         return true;
     }
@@ -1674,7 +1665,7 @@ fn styles_too_large(reader: &Reader<'_>, styles: &StyleIndex<'_>, line: &Line) -
 
 fn stack_offset(
     reader: &Reader<'_>,
-    styles: &StyleIndex<'_>,
+    styles: &DecodedStyles,
     line: &Line,
     t: &Transform,
     b: &BoxRect,
@@ -1787,12 +1778,12 @@ fn stack_offset(
     Some(fit(&mut used, mine, t.an))
 }
 
-fn read_tags_in(reader: &Reader<'_>, styles: &StyleIndex<'_>, line: &Line) -> LineState {
+fn read_tags_in(reader: &Reader<'_>, styles: &DecodedStyles, line: &Line) -> LineState {
     let text = transform::line_text(reader.document, line);
     let style = styles.line(&line.style);
     let mut out = LineState::default();
     let t = &mut out.transform;
-    t.an = transform::style_number(&style.alignment, 2.0) as i32;
+    t.an = transform::style_number(&style.alignment) as i32;
     if !(1..=9).contains(&t.an) {
         t.an = 2;
     }
@@ -1801,11 +1792,11 @@ fn read_tags_in(reader: &Reader<'_>, styles: &StyleIndex<'_>, line: &Line) -> Li
         t.fry = 0.0;
         t.fax = 0.0;
         t.fay = 0.0;
-        t.frz = transform::style_number(&st.angle, 0.0);
-        t.fscx = transform::style_number(&st.scale_x, 100.0).max(0.0);
-        t.fscy = transform::style_number(&st.scale_y, 100.0).max(0.0);
-        let bord = transform::style_number(&st.outline_width, 0.0).max(0.0) as f32;
-        let shad = transform::style_number(&st.shadow, 0.0).max(0.0) as f32;
+        t.frz = transform::style_number(&st.angle);
+        t.fscx = transform::style_number(&st.scale_x).max(0.0);
+        t.fscy = transform::style_number(&st.scale_y).max(0.0);
+        let bord = transform::style_number(&st.outline_width).max(0.0) as f32;
+        let shad = transform::style_number(&st.shadow).max(0.0) as f32;
         t.bord = PointF::new(bord, bord);
         t.shad = PointF::new(shad, shad);
     };
@@ -1887,19 +1878,19 @@ fn read_tags_in(reader: &Reader<'_>, styles: &StyleIndex<'_>, line: &Line) -> Li
     }
     for tag in &lead.tags[from..] {
         if tag.name == "fsc" {
-            t.fscx = transform::style_number(&current.scale_x, 100.0).max(0.0);
-            t.fscy = transform::style_number(&current.scale_y, 100.0).max(0.0);
+            t.fscx = transform::style_number(&current.scale_x).max(0.0);
+            t.fscy = transform::style_number(&current.scale_y).max(0.0);
             continue;
         }
         let mut v = match number(tag.value) {
             Some(v) => v,
             None => match tag.name {
                 "frx" | "fry" | "fax" | "fay" => 0.0,
-                "frz" | "fr" => transform::style_number(&current.angle, 0.0),
-                "fscx" => transform::style_number(&current.scale_x, 100.0),
-                "fscy" => transform::style_number(&current.scale_y, 100.0),
-                "bord" | "xbord" | "ybord" => transform::style_number(&current.outline_width, 0.0),
-                "shad" | "xshad" | "yshad" => transform::style_number(&current.shadow, 0.0),
+                "frz" | "fr" => transform::style_number(&current.angle),
+                "fscx" => transform::style_number(&current.scale_x),
+                "fscy" => transform::style_number(&current.scale_y),
+                "bord" | "xbord" | "ybord" => transform::style_number(&current.outline_width),
+                "shad" | "xshad" | "yshad" => transform::style_number(&current.shadow),
                 _ => continue,
             },
         };
@@ -1979,8 +1970,7 @@ pub fn read_tags_host(host: &dyn VisualHost, line: &Line) -> LineState {
 }
 
 pub fn read_tags(reader: &Reader<'_>, line: &Line, cache: &mut StyleCache) -> LineState {
-    let decoded = cache.get(reader);
-    read_tags_in(reader, &StyleIndex::new(&decoded), line)
+    read_tags_in(reader, &cache.get(reader), line)
 }
 
 pub fn read_line_host(host: &dyn VisualHost, line: &Line) -> Option<LineState> {
@@ -2001,8 +1991,7 @@ pub fn read_line(reader: &Reader<'_>, line: &Line, cache: &mut StyleCache) -> Op
     if scrolls(line) || !budget.parse(reader.document, line) {
         return None;
     }
-    let decoded = cache.get(reader);
-    let styles = StyleIndex::new(&decoded);
+    let styles = cache.get(reader);
     if styles_too_large(reader, &styles, line) {
         return None;
     }
@@ -2141,26 +2130,26 @@ pub fn write_transform(
         "fscx",
         t.fscx,
         2,
-        transform::style_number(&style.scale_x, 100.0).max(0.0),
+        transform::style_number(&style.scale_x).max(0.0),
     );
     put(
         &mut tags,
         "fscy",
         t.fscy,
         2,
-        transform::style_number(&style.scale_y, 100.0).max(0.0),
+        transform::style_number(&style.scale_y).max(0.0),
     );
     put(
         &mut tags,
         "frz",
         t.frz,
         4,
-        transform::style_number(&style.angle, 0.0),
+        transform::style_number(&style.angle),
     );
     put(&mut tags, "frx", t.frx, 4, 0.0);
     put(&mut tags, "fry", t.fry, 4, 0.0);
-    let bord = transform::style_number(&style.outline_width, 0.0).max(0.0);
-    let shad = transform::style_number(&style.shadow, 0.0).max(0.0);
+    let bord = transform::style_number(&style.outline_width).max(0.0);
+    let shad = transform::style_number(&style.shadow).max(0.0);
     put(&mut tags, "xbord", f64::from(t.bord.x), 2, bord);
     put(&mut tags, "ybord", f64::from(t.bord.y), 2, bord);
     put(&mut tags, "xshad", f64::from(t.shad.x), 2, shad);
@@ -2215,8 +2204,7 @@ pub fn write_transform_line(
     line: &Line,
     t: &Transform,
 ) -> String {
-    let decoded = cache.get(reader);
-    let styles = StyleIndex::new(&decoded);
+    let styles = cache.get(reader);
     write_transform(
         &transform::line_text(reader.document, line),
         t,
@@ -2471,42 +2459,6 @@ impl PerspectiveTool {
         }
     }
 
-    pub fn has_quad(&self) -> bool {
-        self.read.borrow().valid
-    }
-
-    pub fn inner(&self) -> Quad {
-        self.read.borrow().inner
-    }
-
-    pub fn outer(&self) -> Quad {
-        self.read.borrow().outer()
-    }
-
-    pub fn transform(&self) -> Transform {
-        self.read.borrow().state.transform
-    }
-
-    pub fn plane_shown(&self) -> bool {
-        self.plane
-    }
-
-    pub fn outer_locked(&self) -> bool {
-        self.lock
-    }
-
-    pub fn grid_shown(&self) -> bool {
-        self.grid
-    }
-
-    pub fn org_mode(&self) -> OrgMode {
-        self.org_mode
-    }
-
-    pub fn selected_corner(&self) -> i32 {
-        self.selected
-    }
-
     fn start_quad(&self, outer_quad: bool) -> Quad {
         if !outer_quad {
             return self.start_inner;
@@ -2621,8 +2573,7 @@ impl PerspectiveTool {
         let too_large = {
             let mut read = self.read.borrow_mut();
             with_host_reader(host, |r| {
-                let decoded = read.styles.get(r);
-                let styles = StyleIndex::new(&decoded);
+                let styles = read.styles.get(r);
                 host.gesture().is_some_and(|g| {
                     g.targets().iter().any(|&id| {
                         g.before(id)
@@ -2646,8 +2597,7 @@ impl PerspectiveTool {
             let mut read = self.read.borrow_mut();
             let base_t = read.state.transform;
             with_host_reader(host, |r| {
-                let decoded = read.styles.get(r);
-                let styles = StyleIndex::new(&decoded);
+                let styles = read.styles.get(r);
                 let g = host.gesture().unwrap();
                 let mut out = Vec::with_capacity(g.targets().len());
                 for &id in g.targets() {
@@ -2773,8 +2723,7 @@ impl PerspectiveTool {
             return true;
         }
         with_host_reader(host, |r| {
-            let decoded = styles_cache.get(r);
-            let styles = StyleIndex::new(&decoded);
+            let styles = styles_cache.get(r);
             for &id in g.targets() {
                 if self.line == Some(id) {
                     continue;
@@ -2938,13 +2887,7 @@ impl PerspectiveTool {
             c1 = PointF::new(-d1.x / (d2.x - d1.x), -d1.y / (d2.y - d1.y));
             c2 = PointF::new((1.0 - d1.x) / (d2.x - d1.x), (1.0 - d1.y) / (d2.y - d1.y));
             let mut r = self.read.borrow_mut();
-            if !(c1.x < c2.x && c1.y < c2.y)
-                || !c1.x.is_finite()
-                || !c1.y.is_finite()
-                || !c2.x.is_finite()
-                || !c2.y.is_finite()
-                || !plane_holds(&r.inner, c1, c2)
-            {
+            if !plane_holds(&r.inner, c1, c2) {
                 return false;
             }
             r.c1 = c1;
@@ -2952,14 +2895,6 @@ impl PerspectiveTool {
             return true;
         } else if self.plane && is_outer {
             inner = sub_quad(&changed, c1, c2);
-        }
-        if !(c1.x < c2.x && c1.y < c2.y)
-            || !c1.x.is_finite()
-            || !c1.y.is_finite()
-            || !c2.x.is_finite()
-            || !c2.y.is_finite()
-        {
-            return false;
         }
         let (keep_c1, keep_c2) = {
             let mut r = self.read.borrow_mut();
@@ -3126,12 +3061,7 @@ impl VisualTool for PerspectiveTool {
                 r.valid = convex(&inner);
                 r.read = Self::read_at(host);
             }
-            if new_line
-                || (self.drag == Drag::None
-                    && !self.value_edit
-                    && !self.key_edit
-                    && host.gesture().is_none())
-            {
+            if new_line || host.gesture().is_none() {
                 r.restore_plane(&active, self.line);
             }
             if self.plane && host.gesture().is_none() {

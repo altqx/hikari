@@ -12,11 +12,11 @@ use hikari_shell::{
     VideoOverlayOutcome, VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind,
     VideoWheelEvent, command_window, text_field_owns_key,
 };
-use hikari_subtitle::{Line, LineId, SubtitleFormat};
+use hikari_subtitle::{LineId, SubtitleFormat};
 use hikari_visual_tools::{
     AllTagsSetting, Family, Key, LastChange, LineWarning, Overlay, PointF, Pointer, PointerButton,
     PointerKind, PointerShape, Renamed, Segment, SegmentEdit, ShapePreset, ToolOption, ToolValue,
-    ValueEdit, VideoView, VisualHost as _, VisualTool as LogicVisualTool, copy_coordinates_text,
+    ValueEdit, VisualHost as _, VisualTool as LogicVisualTool, copy_coordinates_text,
     default_all_tags, family_info, keys, line_warning, make_visual_tool, rail_order,
 };
 use hikari_workspace::list_files::ListFile;
@@ -30,7 +30,6 @@ use crate::paint::{paint_overlay, pointer_shape_to_cursor, sync_video_view};
 use crate::preset_lists::PresetList;
 use crate::window_tools::{reload_lists_except, tools_in, tools_of, visual_tools};
 
-/// The id of a visual tool [`Family`] in command results.
 pub const fn family_tool_id(family: Family) -> &'static str {
     match family {
         Family::Crosshair => "visual.crosshair",
@@ -50,13 +49,11 @@ pub const fn family_tool_id(family: Family) -> &'static str {
     }
 }
 
-/// Event emitted by [`VisualToolsController`] when the active tool, options, values, or overlay change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VisualToolsChanged {
     pub family: Family,
 }
 
-/// Tools that are not active, kept so each still has its options when it is chosen again.
 #[derive(Default)]
 struct ToolShelf(BTreeMap<Family, Box<dyn LogicVisualTool>>);
 
@@ -93,7 +90,6 @@ fn new_name(name: &str, renamed: &[Renamed]) -> String {
     })
 }
 
-/// What the active tool last read, so it reads again when any of it changes.
 #[derive(Default, PartialEq, Eq)]
 struct SeenLine {
     session: Option<EntityId>,
@@ -124,7 +120,6 @@ impl SeenLine {
     }
 }
 
-/// Stateful GPUI controller bridging `hikari-visual-tools` to `hikari-shell` and the video canvas.
 pub struct VisualToolsController {
     family: Family,
     tool: Box<dyn LogicVisualTool>,
@@ -141,7 +136,6 @@ pub struct VisualToolsController {
     pointer_on_stage: bool,
     pointer_in_picture: bool,
     last_pointer: Option<(i32, i32)>,
-    last_copied_coords: Option<String>,
     seen: SeenLine,
     last_video_time_ms: i64,
     was_blocked: bool,
@@ -172,7 +166,6 @@ impl VisualToolsController {
             pointer_on_stage: false,
             pointer_in_picture: false,
             last_pointer: None,
-            last_copied_coords: None,
             seen: SeenLine::default(),
             last_video_time_ms: 0,
             was_blocked: false,
@@ -183,14 +176,6 @@ impl VisualToolsController {
 
     pub fn shell(&self) -> WindowId {
         self.host.shell
-    }
-
-    pub fn handle_scale(&self) -> f32 {
-        self.host.handle_scale
-    }
-
-    pub fn warnings_off(&self) -> bool {
-        self.host.warnings_off
     }
 
     /// Subscribes to `settings` so `video.handleSize`, `video.vectorClipSmoothing`,
@@ -287,14 +272,6 @@ impl VisualToolsController {
         self.family
     }
 
-    pub fn video_view(&self) -> &VideoView {
-        &self.host.view
-    }
-
-    pub fn last_copied_coords(&self) -> Option<&str> {
-        self.last_copied_coords.as_deref()
-    }
-
     pub fn rail_enabled(&self, cx: &App) -> bool {
         session_supports_visual_tools(self.shell(), cx)
     }
@@ -314,14 +291,6 @@ impl VisualToolsController {
             return CursorStyle::Arrow;
         }
         pointer_shape_to_cursor(self.host.pointer_shape)
-    }
-
-    pub fn pointer_in_picture(&self) -> bool {
-        self.pointer_in_picture
-    }
-
-    pub fn picked_lines(&self) -> &[LineId] {
-        self.host.picker.picked()
     }
 
     pub fn batch_count(&self) -> usize {
@@ -419,14 +388,6 @@ impl VisualToolsController {
             Some(shown) => targets.iter().filter(|&&id| shown(id)).count(),
             None => targets.len(),
         }
-    }
-
-    pub fn freehand_smoothing(&self, family: Family) -> Option<i32> {
-        self.host.freehand_smoothing.get(&family).copied()
-    }
-
-    pub fn set_freehand_smoothing(&mut self, family: Family, smoothing: i32) {
-        self.host.freehand_smoothing.insert(family, smoothing);
     }
 
     /// Every shape preset, including the user's own that a project preset of the same name hides.
@@ -639,11 +600,6 @@ impl VisualToolsController {
         self.host.video_time_ms
     }
 
-    pub fn preview_lines(&mut self, cx: &mut Context<Self>) -> Vec<Line> {
-        let bridge = VisualHostBridge::new(&mut self.host, cx);
-        self.tool.preview_lines(&bridge)
-    }
-
     pub fn warning(&mut self, cx: &mut Context<Self>) -> LineWarning {
         self.sync_session(cx);
         if self.host.warnings_off {
@@ -653,7 +609,6 @@ impl VisualToolsController {
         compute_warning(self.family, self.tool.as_ref(), &bridge)
     }
 
-    /// Synchronizes controller state with active session format, selection, and video time.
     pub fn sync_session(&mut self, cx: &mut Context<Self>) {
         if !self.rail_enabled(cx)
             && self.family != Family::Crosshair
@@ -809,33 +764,6 @@ impl VisualToolsController {
         self.family
     }
 
-    pub fn reset(&mut self, cx: &mut Context<Self>) {
-        let mut bridge = VisualHostBridge::new(&mut self.host, cx);
-        self.tool.reset(&mut bridge);
-        bridge.flush_preview(Some(self.tool.as_ref()));
-        self.host.dirty_overlay = true;
-        cx.emit(VisualToolsChanged {
-            family: self.family,
-        });
-        cx.notify();
-    }
-
-    pub fn cancel(&mut self, cx: &mut Context<Self>) {
-        let mut bridge = VisualHostBridge::new(&mut self.host, cx);
-        bridge.cancel_gesture();
-        self.tool.reset(&mut bridge);
-        bridge.flush_preview(Some(self.tool.as_ref()));
-        self.left_down = false;
-        self.right_down = false;
-        self.middle_down = false;
-        self.host.dirty_overlay = true;
-        cx.emit(VisualToolsChanged {
-            family: self.family,
-        });
-        cx.notify();
-    }
-
-    /// Handles Escape: cancels an active gesture or pending multi-step tool state without creating a history step.
     pub fn escape(&mut self, cx: &mut Context<Self>) -> bool {
         let had_gesture = self.host.gesture.is_some();
         let handled = {
@@ -891,15 +819,6 @@ impl VisualToolsController {
             if let Some(window) = window {
                 window.defer(cx, |window, cx| {
                     crate::shapes_window::open_shapes_editor(window, cx);
-                });
-            } else if crate::fullscreen_typesetting::is_active(self.shell(), cx) {
-                let shell = self.shell();
-                cx.defer(move |cx| {
-                    crate::fullscreen_typesetting::open_tool(
-                        shell,
-                        crate::fullscreen_typesetting::FullscreenToolKind::Shapes,
-                        cx,
-                    );
                 });
             }
             cx.emit(VisualToolsChanged {
@@ -1311,7 +1230,6 @@ impl VisualToolsController {
             .or(cursor.map(on_stage))?;
         let copied = copy_coordinates_text(view, x, y);
         cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
-        self.last_copied_coords = Some(copied.clone());
         Some(copied)
     }
 
@@ -1411,26 +1329,8 @@ fn keeps_its_work_while_zooming(family: Family) -> bool {
     )
 }
 
-/// Makes `family` the active visual tool of the shell window `shell`.
 pub fn activate_family(shell: WindowId, family: Family, cx: &mut App) {
     visual_tools(shell, cx).update(cx, |tools, cx| tools.select_family(family, cx));
-}
-
-/// Focus and hover context supplied when routing a keystroke to visual tool hotkeys and arrow nudge.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct VisualKeyContext {
-    pub video_focused: bool,
-    pub video_hovered: bool,
-    pub in_text_field: bool,
-    pub allow_numpad_hotkeys: bool,
-}
-
-/// Outcome of routing a key press through visual tool arrow nudge and `HotkeyWindow::Video` tool hotkeys.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum VisualKeyOutcome {
-    Ignored,
-    Consumed,
-    ConsumedAndFocusVideo,
 }
 
 fn is_plain_text_key(ks: &Keystroke) -> bool {
@@ -1481,36 +1381,27 @@ fn is_visual_tool_hotkey(action: &str) -> bool {
         )
 }
 
-/// Routes a key press to active visual-tool Escape, arrow nudge, or `VIDEO_TOOL_*` hotkeys in video scope.
 pub fn dispatch_visual_key_press(
     keymap: &Keymap,
     ks: &Keystroke,
-    ctx: VisualKeyContext,
+    in_text_field: bool,
     viewport: &VideoViewport,
     window: Option<&mut Window>,
     cx: &mut App,
-) -> VisualKeyOutcome {
+) -> bool {
     if ks.key.eq_ignore_ascii_case("escape") {
         if VideoOverlayRegistry::cancel_point_pick_global(cx) {
-            return VisualKeyOutcome::Consumed;
+            return true;
         }
         let tools = command_window(window.as_deref(), cx).and_then(|shell| tools_in(shell, cx));
-        if tools.is_some_and(|tools| tools.update(cx, |tools, cx| tools.escape(cx))) {
-            return VisualKeyOutcome::Consumed;
-        }
-        return VisualKeyOutcome::Ignored;
+        return tools.is_some_and(|tools| tools.update(cx, |tools, cx| tools.escape(cx)));
     }
 
-    if ctx.in_text_field
-        && (is_plain_text_key(ks) || text_field_owns_key(ks, ctx.allow_numpad_hotkeys))
-    {
-        return VisualKeyOutcome::Ignored;
-    }
-    if !ctx.video_focused && !ctx.video_hovered {
-        return VisualKeyOutcome::Ignored;
+    if in_text_field && (is_plain_text_key(ks) || text_field_owns_key(ks, false)) {
+        return false;
     }
 
-    if !ctx.in_text_field
+    if !in_text_field
         && let Some(vkey) = gpui_keystroke_to_visual_key(ks, false)
         && let Some(shell) = command_window(window.as_deref(), cx)
         && let Some(tools) = tools_in(shell, cx)
@@ -1520,31 +1411,16 @@ pub fn dispatch_visual_key_press(
             ctrl.takes_key(&vkey) && ctrl.handle_key(&vkey, ctrl_cx)
         });
         if consumed {
-            return VisualKeyOutcome::Consumed;
+            return true;
         }
     }
 
-    let Some(action) = keymap.resolve_keystroke(
-        HotkeyWindow::Video,
-        ks,
-        ctx.in_text_field,
-        ctx.allow_numpad_hotkeys,
-    ) else {
-        return VisualKeyOutcome::Ignored;
+    let Some(action) = keymap.resolve_keystroke(HotkeyWindow::Video, ks, in_text_field, false)
+    else {
+        return false;
     };
-    if !is_visual_tool_hotkey(action) {
-        return VisualKeyOutcome::Ignored;
-    }
-    let result = CommandRegistry::dispatch_global(action, &Value::Null, window, cx);
-    if result.is_ok() {
-        if ctx.video_focused {
-            VisualKeyOutcome::Consumed
-        } else {
-            VisualKeyOutcome::ConsumedAndFocusVideo
-        }
-    } else {
-        VisualKeyOutcome::Ignored
-    }
+    is_visual_tool_hotkey(action)
+        && CommandRegistry::dispatch_global(action, &Value::Null, window, cx).is_ok()
 }
 
 /// Delivers a key release to the active visual tool even if hover left the video panel mid-nudge.
@@ -1660,12 +1536,10 @@ Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Brama
                 });
 
                 let ctrl = visual_tools(WindowId(0), cx);
-                assert!((ctrl.read(cx).handle_scale() - 1.0).abs() < f32::EPSILON);
-                assert_eq!(
-                    ctrl.read(cx).freehand_smoothing(Family::VectorClip),
-                    Some(45)
-                );
-                assert_eq!(ctrl.read(cx).freehand_smoothing(Family::Drawing), Some(45));
+                let host = &ctrl.read(cx).host;
+                assert!((host.handle_scale - 1.0).abs() < f32::EPSILON);
+                assert_eq!(host.freehand_smoothing[&Family::VectorClip], 45);
+                assert_eq!(host.freehand_smoothing[&Family::Drawing], 45);
 
                 settings.update(cx, |s, cx| {
                     s.set(ids::VIDEO_HANDLE_SIZE, SettingValue::Int(250), cx)
@@ -1680,12 +1554,10 @@ Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Brama
             session.update(|cx| {
                 let settings = cx.global::<SettingsHandle>().0.clone();
                 let ctrl = visual_tools(WindowId(0), cx);
-                assert!((ctrl.read(cx).handle_scale() - 2.5).abs() < f32::EPSILON);
-                assert_eq!(
-                    ctrl.read(cx).freehand_smoothing(Family::VectorClip),
-                    Some(72)
-                );
-                assert_eq!(ctrl.read(cx).freehand_smoothing(Family::Drawing), Some(18));
+                let host = &ctrl.read(cx).host;
+                assert!((host.handle_scale - 2.5).abs() < f32::EPSILON);
+                assert_eq!(host.freehand_smoothing[&Family::VectorClip], 72);
+                assert_eq!(host.freehand_smoothing[&Family::Drawing], 18);
 
                 activate_family(WindowId(0), Family::VectorClip, cx);
                 let vc_val = ctrl.update(cx, |c, cx| {
@@ -1765,8 +1637,8 @@ Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Brama
             session.update(|cx| {
                 let settings = cx.global::<SettingsHandle>().0.clone();
                 let ctrl = visual_tools(WindowId(0), cx);
-                assert!((ctrl.read(cx).handle_scale() - 0.5).abs() < f32::EPSILON);
-                assert!(!ctrl.read(cx).warnings_off());
+                assert!((ctrl.read(cx).host.handle_scale - 0.5).abs() < f32::EPSILON);
+                assert!(!ctrl.read(cx).host.warnings_off);
                 let media_handle = cx.global::<MediaSessionHandle>().0.clone();
                 media_handle.update(cx, |m, cx| {
                     m.set_video(
@@ -1811,7 +1683,7 @@ Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Brama
 
             session.update(|cx| {
                 let ctrl = visual_tools(WindowId(0), cx);
-                assert!(ctrl.read(cx).warnings_off());
+                assert!(ctrl.read(cx).host.warnings_off);
                 assert_eq!(
                     ctrl.update(cx, |c, cx| c.warning(cx)),
                     super::LineWarning::None

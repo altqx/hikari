@@ -41,7 +41,6 @@ impl PlaybackRangeUs {
     }
 }
 
-/// Shared monotonic playback clock in microsecond precision, decoupled from video and audio panels.
 #[derive(Clone, Copy, Debug)]
 pub struct PlaybackClock {
     anchor_pts_us: i64,
@@ -49,7 +48,6 @@ pub struct PlaybackClock {
     rate: f64,
     playing: bool,
     loop_range_us: Option<PlaybackRangeUs>,
-    audio_offset_us: i64,
     generation: u64,
 }
 
@@ -61,7 +59,6 @@ impl PlaybackClock {
             rate: 1.0,
             playing: false,
             loop_range_us: None,
-            audio_offset_us: 0,
             generation: 1,
         }
     }
@@ -72,10 +69,6 @@ impl PlaybackClock {
 
     pub const fn anchor_ms(&self) -> i64 {
         self.anchor_pts_us / 1_000
-    }
-
-    pub const fn anchor_instant(&self) -> Instant {
-        self.anchor_instant
     }
 
     pub const fn rate(&self) -> f64 {
@@ -90,15 +83,10 @@ impl PlaybackClock {
         self.loop_range_us
     }
 
-    pub const fn audio_offset_us(&self) -> i64 {
-        self.audio_offset_us
-    }
-
     pub const fn generation(&self) -> u64 {
         self.generation
     }
 
-    /// Computes the current playback position in microseconds without allocating.
     #[inline]
     pub fn position_us(&self, now: Instant) -> i64 {
         let base = if self.playing {
@@ -111,9 +99,7 @@ impl PlaybackClock {
             } else {
                 0
             };
-            self.anchor_pts_us
-                .saturating_add(delta)
-                .saturating_add(self.audio_offset_us)
+            self.anchor_pts_us.saturating_add(delta)
         } else {
             self.anchor_pts_us
         };
@@ -131,7 +117,6 @@ impl PlaybackClock {
         clamped
     }
 
-    /// Computes the current playback position in milliseconds without allocating.
     #[inline]
     pub fn position_ms(&self, now: Instant) -> i64 {
         self.position_us(now) / 1_000
@@ -145,7 +130,6 @@ impl PlaybackClock {
     pub fn seek_us(&mut self, pts_us: i64, now: Instant) {
         self.anchor_pts_us = pts_us.max(0);
         self.anchor_instant = now;
-        self.audio_offset_us = 0;
         self.bump();
     }
 
@@ -156,7 +140,6 @@ impl PlaybackClock {
     pub fn play_us(&mut self, at_pts_us: i64, now: Instant) {
         self.anchor_pts_us = at_pts_us.max(0);
         self.anchor_instant = now;
-        self.audio_offset_us = 0;
         self.playing = true;
         self.bump();
     }
@@ -170,7 +153,6 @@ impl PlaybackClock {
             return;
         }
         self.anchor_instant = now;
-        self.audio_offset_us = 0;
         self.playing = true;
         self.bump();
     }
@@ -181,7 +163,6 @@ impl PlaybackClock {
         }
         self.anchor_pts_us = self.position_us(now);
         self.anchor_instant = now;
-        self.audio_offset_us = 0;
         self.playing = false;
         self.bump();
     }
@@ -197,7 +178,6 @@ impl PlaybackClock {
         }
         self.anchor_pts_us = self.position_us(now);
         self.anchor_instant = now;
-        self.audio_offset_us = 0;
         self.rate = clamped;
         self.bump();
     }
@@ -219,24 +199,11 @@ impl PlaybackClock {
     pub fn sync_audio_master_us(&mut self, audio_pts_us: i64, now: Instant) {
         self.anchor_pts_us = audio_pts_us.max(0);
         self.anchor_instant = now;
-        self.audio_offset_us = 0;
         self.bump();
     }
 
     pub fn sync_audio_master_ms(&mut self, audio_pts_ms: i64, now: Instant) {
         self.sync_audio_master_us(audio_pts_ms.saturating_mul(1_000), now);
-    }
-
-    pub fn set_audio_offset_us(&mut self, offset_us: i64) {
-        if self.audio_offset_us == offset_us {
-            return;
-        }
-        self.audio_offset_us = offset_us;
-        self.bump();
-    }
-
-    pub fn set_audio_offset_ms(&mut self, offset_ms: i64) {
-        self.set_audio_offset_us(offset_ms.saturating_mul(1_000));
     }
 
     fn bump(&mut self) {

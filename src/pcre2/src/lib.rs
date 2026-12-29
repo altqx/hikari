@@ -4,16 +4,12 @@
 mod imp {
     use hikari_seams::{
         CompiledRegex, RegexCompileError, RegexEngine, RegexFlags, RegexMatch, RegexMatchError,
-        RegexSyntax,
     };
     use std::cell::RefCell;
     use std::ffi::{CStr, c_char, c_int};
     use std::ops::Range;
     use std::ptr;
     use std::sync::Arc;
-
-    const SYNTAX_PCRE: c_int = 0;
-    const SYNTAX_ECMASCRIPT: c_int = 1;
 
     const FLAG_CASELESS: u32 = 1 << 0;
     const FLAG_MULTILINE: u32 = 1 << 1;
@@ -23,9 +19,6 @@ mod imp {
     const FLAG_NO_AUTO_CAPTURE: u32 = 1 << 5;
 
     const MATCH_ANCHORED_WHOLE: c_int = 1 << 0;
-    const MATCH_NOTBOL: c_int = 1 << 1;
-    const MATCH_NOTEOL: c_int = 1 << 2;
-    const MATCH_NOTEMPTY: c_int = 1 << 3;
 
     const NO_MATCH: c_int = 0;
     const ERR_MATCH_LIMIT: c_int = -1;
@@ -46,7 +39,6 @@ mod imp {
         fn hikari_pcre2_compile(
             pattern: *const u8,
             pattern_len: usize,
-            syntax: c_int,
             flags: u32,
             err_buf: *mut c_char,
             err_cap: usize,
@@ -115,30 +107,6 @@ mod imp {
         pub no_auto_capture: bool,
     }
 
-    /// Match-time boundary flags for [`Pcre2Pattern::search_bytes_with_options`].
-    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-    pub struct Pcre2MatchOptions {
-        pub not_bol: bool,
-        pub not_eol: bool,
-        pub not_empty: bool,
-    }
-
-    impl Pcre2MatchOptions {
-        fn to_bits(self) -> c_int {
-            let mut bits = 0;
-            if self.not_bol {
-                bits |= MATCH_NOTBOL;
-            }
-            if self.not_eol {
-                bits |= MATCH_NOTEOL;
-            }
-            if self.not_empty {
-                bits |= MATCH_NOTEMPTY;
-            }
-            bits
-        }
-    }
-
     struct RawCode(*mut HikariPcre2Code);
 
     // SAFETY: Compiled PCRE2 bytecode is immutable after `hikari_pcre2_compile`; each match uses its own match data.
@@ -170,10 +138,6 @@ mod imp {
             flags: RegexFlags,
             extra: Pcre2ExtraOptions,
         ) -> Result<Self, RegexCompileError> {
-            let syntax = match flags.syntax {
-                RegexSyntax::Pcre => SYNTAX_PCRE,
-                RegexSyntax::EcmaScript => SYNTAX_ECMASCRIPT,
-            };
             let mut mask = 0u32;
             if flags.case_insensitive {
                 mask |= FLAG_CASELESS;
@@ -201,7 +165,6 @@ mod imp {
                 hikari_pcre2_compile(
                     pattern.as_ptr(),
                     pattern.len(),
-                    syntax,
                     mask,
                     err_buf.as_mut_ptr(),
                     err_buf.len(),
@@ -362,22 +325,10 @@ mod imp {
             self.run(subject, from, 0)
         }
 
-        /// Searches `subject` starting at byte offset `from` with boundary match flags.
-        pub fn search_bytes_with_options(
-            &self,
-            subject: &[u8],
-            from: usize,
-            options: Pcre2MatchOptions,
-        ) -> Result<Option<RegexMatch>, RegexMatchError> {
-            self.run(subject, from, options.to_bits())
-        }
-
-        /// Matches the entire UTF-8 string.
         pub fn match_str(&self, subject: &str) -> Result<Option<RegexMatch>, RegexMatchError> {
             self.match_bytes(subject.as_bytes())
         }
 
-        /// Searches `subject` starting at byte offset `from`.
         pub fn search_str(
             &self,
             subject: &str,
@@ -385,68 +336,14 @@ mod imp {
         ) -> Result<Option<RegexMatch>, RegexMatchError> {
             self.search_bytes(subject.as_bytes(), from)
         }
-
-        /// Replaces only the first match in `subject` with literal `replacement`.
-        pub fn replace_first(
-            &self,
-            subject: &str,
-            replacement: &str,
-        ) -> Result<String, RegexMatchError> {
-            let Some(found) = self.search_str(subject, 0)? else {
-                return Ok(subject.to_owned());
-            };
-            let mut out = String::with_capacity(subject.len() + replacement.len());
-            out.push_str(&subject[..found.range.start]);
-            out.push_str(replacement);
-            out.push_str(&subject[found.range.end..]);
-            Ok(out)
-        }
     }
 
     impl CompiledRegex for Pcre2Pattern {
         fn find_at(&self, text: &str, start: usize) -> Result<Option<RegexMatch>, RegexMatchError> {
             self.search_str(text, start)
         }
-
-        fn find_all(&self, text: &str, out: &mut Vec<RegexMatch>) -> Result<(), RegexMatchError> {
-            let mut pos = 0usize;
-            while pos <= text.len() {
-                let Some(found) = self.search_str(text, pos)? else {
-                    break;
-                };
-                let next_pos = if found.range.start == found.range.end {
-                    match text[found.range.end..].chars().next() {
-                        Some(ch) => found.range.end + ch.len_utf8(),
-                        None => text.len() + 1,
-                    }
-                } else {
-                    found.range.end
-                };
-                out.push(found);
-                pos = next_pos;
-            }
-            Ok(())
-        }
-
-        fn replace_all(&self, text: &str, replacement: &str) -> Result<String, RegexMatchError> {
-            let mut matches = Vec::new();
-            self.find_all(text, &mut matches)?;
-            if matches.is_empty() {
-                return Ok(text.to_owned());
-            }
-            let mut out = String::with_capacity(text.len());
-            let mut last = 0usize;
-            for found in matches {
-                out.push_str(&text[last..found.range.start]);
-                out.push_str(replacement);
-                last = found.range.end;
-            }
-            out.push_str(&text[last..]);
-            Ok(out)
-        }
     }
 
-    /// PCRE2 implementation of [`hikari_seams::RegexEngine`].
     #[derive(Clone, Copy, Debug, Default)]
     pub struct Pcre2Engine;
 
@@ -471,7 +368,6 @@ mod imp {
 mod imp {
     use hikari_seams::{CompiledRegex, RegexCompileError, RegexEngine, RegexFlags};
 
-    /// Stub engine compiled when the `vcpkg` feature is disabled.
     #[derive(Clone, Copy, Debug, Default)]
     pub struct Pcre2Engine;
 
@@ -501,4 +397,4 @@ mod imp {
 
 pub use imp::Pcre2Engine;
 #[cfg(feature = "vcpkg")]
-pub use imp::{Pcre2ExtraOptions, Pcre2MatchOptions, Pcre2Pattern};
+pub use imp::{Pcre2ExtraOptions, Pcre2Pattern};

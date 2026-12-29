@@ -1,5 +1,3 @@
-#![forbid(unsafe_code)]
-
 use hikari_ai::broker::{AGENT_OUTPUT, AGENT_START, AgentBroker};
 use hikari_ai::http_relay::{HTTP_DATA, HttpRelay, RelayExchange, RelayTargets};
 use hikari_ai::mcp_clients::*;
@@ -36,7 +34,6 @@ fn fake_bin() -> String {
     env!("CARGO_BIN_EXE_fake_ai_sidecar").to_owned()
 }
 
-/// Starts a stdio server as the sidecar does, with what the server then prints.
 pub(crate) fn start_mcp_server(
     broker: &AgentBroker,
     server: &str,

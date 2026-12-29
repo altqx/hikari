@@ -1,9 +1,6 @@
-use crate::blend::{ClippedBitmap, blend_path, clear_and_blend_bands_ex, overlay_pool};
+use crate::blend::{ClippedBitmap, blend_path, clear_and_blend_bands, overlay_pool};
 use crate::stacking::{ReplayPlan, StackingState};
-use crate::sys::{
-    self, ASS_Event, ASS_FontDiagnostics, ASS_FontSelection, ASS_Image, ASS_Library, ASS_Renderer,
-    ASS_Track,
-};
+use crate::sys::{self, ASS_Event, ASS_Image, ASS_Library, ASS_Renderer, ASS_Track};
 use hikari_fonts::subtitle_fonts_generation;
 use hikari_seams::{ServiceError, SubtitleRenderer, SubtitleRendererFactory};
 use hikari_video::overlay::{
@@ -11,13 +8,10 @@ use hikari_video::overlay::{
     RenderCost, RenderError, RenderSnapshot,
 };
 use hikari_video::subtitle_render::{
-    FontDiagnostic, SubtitleAtlas, SubtitleAtlasQuad, SubtitleAtlasStatus, SubtitleDirtyRect,
-    SubtitleRenderConfig, SubtitleRenderCost, SubtitleRenderStatus, SubtitleRendererPort,
-    SubtitleSurface, dirty_rect_is_empty, dirty_rect_unite,
+    SubtitleDirtyRect, SubtitleRenderConfig, SubtitleRenderCost, SubtitleRenderStatus,
+    SubtitleRendererPort, SubtitleSurface, dirty_rect_is_empty, dirty_rect_unite,
 };
-use std::collections::HashMap;
-use std::ffi::{CStr, CString, c_char, c_int, c_long, c_uint, c_void};
-use std::path::PathBuf;
+use std::ffi::{CStr, CString, c_char, c_int, c_uint, c_void};
 use std::ptr::{self, NonNull};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -26,7 +20,8 @@ use std::time::Instant;
 const MAX_DIMENSION: i32 = 16_384;
 const MAX_CACHED_TRACKS: usize = 3;
 const MAX_TRACK_BYTES: usize = 128 << 20;
-const DEFAULT_BITMAP_CACHE_MIB: c_int = 128;
+const BITMAP_CACHE_MIB: c_int = 64;
+const GLYPH_CACHE_MAX: c_int = 0;
 const MAX_SURFACE_SLOTS: usize = 16;
 const DISPATCH_LARGE_FRAME_PIXELS: usize = 1920 * 1080 + 1;
 const DISPATCH_MIN_JOBS: c_uint = 4;
@@ -172,152 +167,16 @@ fn script_hash(data: &[u8]) -> u64 {
     h ^ (h >> 32)
 }
 
-#[derive(Default)]
-struct DiagnosticsState {
-    entries: Vec<FontDiagnostic>,
-    uid_to_index: HashMap<i32, usize>,
-}
-
-unsafe extern "C" fn on_font_selected(data: *mut c_void, sel: *const ASS_FontSelection) {
-    if data.is_null() || sel.is_null() {
-        return;
-    }
-    // SAFETY: `data` points to `DiagnosticsState` owned by `Engine` and `sel` is valid for the callback.
-    let (state, sel) = unsafe { (&mut *data.cast::<DiagnosticsState>(), &*sel) };
-    let cstr_opt = |p: *const c_char| -> Option<String> {
-        if p.is_null() {
-            None
-        } else {
-            // SAFETY: libass guarantees NUL-terminated strings for the callback duration.
-            Some(unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned())
-        }
-    };
-    let requested = cstr_opt(sel.requested_family).unwrap_or_default();
-    let selected = cstr_opt(sel.display_name)
-        .or_else(|| cstr_opt(sel.postscript_name))
-        .unwrap_or_default();
-    let path = cstr_opt(sel.path).map(PathBuf::from);
-    let idx = state.entries.len();
-    state.entries.push(FontDiagnostic {
-        requested_family: requested,
-        selected_family: selected,
-        selected_path: path,
-        selected_index: sel.index,
-        weight: if sel.bold != 0 { 700 } else { 400 },
-        italic: sel.italic != 0,
-        from_memory: sel.embedded != 0,
-        simulated_bold: false,
-        simulated_italic: false,
-        missing_glyphs: 0,
-    });
-    if sel.uid >= 0 {
-        state.uid_to_index.insert(sel.uid, idx);
-    }
-}
-
-unsafe extern "C" fn on_face_opened(
-    data: *mut c_void,
-    uid: c_int,
-    face_index: c_long,
-    _num_faces: c_long,
-    _postscript_name: *const c_char,
-    _n_coords: c_int,
-    _coords: *const f64,
-) {
-    if data.is_null() {
-        return;
-    }
-    // SAFETY: `data` points to `DiagnosticsState` owned by `Engine`.
-    let state = unsafe { &mut *data.cast::<DiagnosticsState>() };
-    if let Some(&idx) = state.uid_to_index.get(&uid)
-        && let Some(entry) = state.entries.get_mut(idx)
-    {
-        // c_long is i32 on Windows LLP64 and i64 on Unix LP64.
-        #[allow(clippy::unnecessary_cast)]
-        {
-            entry.selected_index = face_index as i32;
-        }
-    }
-}
-
-unsafe extern "C" fn on_glyph_simulated(
-    data: *mut c_void,
-    uid: c_int,
-    _glyph_index: c_uint,
-    embolden: c_int,
-    italicize: c_int,
-) {
-    if data.is_null() {
-        return;
-    }
-    // SAFETY: `data` points to `DiagnosticsState` owned by `Engine`.
-    let state = unsafe { &mut *data.cast::<DiagnosticsState>() };
-    if let Some(&idx) = state.uid_to_index.get(&uid)
-        && let Some(entry) = state.entries.get_mut(idx)
-    {
-        if embolden != 0 {
-            entry.simulated_bold = true;
-        }
-        if italicize != 0 {
-            entry.simulated_italic = true;
-        }
-    }
-}
-
-unsafe extern "C" fn on_glyph_missing(
-    data: *mut c_void,
-    _code: u32,
-    family: *const c_char,
-    bold: c_uint,
-    italic: c_uint,
-) {
-    if data.is_null() {
-        return;
-    }
-    // SAFETY: `data` points to `DiagnosticsState` owned by `Engine`.
-    let state = unsafe { &mut *data.cast::<DiagnosticsState>() };
-    let fam = if family.is_null() {
-        String::new()
-    } else {
-        // SAFETY: libass guarantees NUL-terminated family string for callback duration.
-        unsafe { CStr::from_ptr(family) }
-            .to_string_lossy()
-            .into_owned()
-    };
-    if let Some(entry) = state
-        .entries
-        .iter_mut()
-        .rev()
-        .find(|e| e.requested_family == fam)
-    {
-        entry.missing_glyphs = entry.missing_glyphs.saturating_add(1);
-    } else {
-        state.entries.push(FontDiagnostic {
-            requested_family: fam,
-            selected_family: String::new(),
-            selected_path: None,
-            selected_index: 0,
-            weight: if bold != 0 { 700 } else { 400 },
-            italic: italic != 0,
-            from_memory: false,
-            simulated_bold: false,
-            simulated_italic: false,
-            missing_glyphs: 1,
-        });
-    }
-}
-
 #[derive(PartialEq, Eq)]
 struct FontKey {
     leases: Vec<(String, usize)>,
     default_family: String,
     system_fonts: bool,
     reloads: u64,
-    fonts_dir: Option<PathBuf>,
 }
 
 impl FontKey {
-    fn from_snapshot(snapshot: &RenderSnapshot, fonts_dir: Option<&PathBuf>) -> Self {
+    fn from_snapshot(snapshot: &RenderSnapshot) -> Self {
         let leases = snapshot
             .fonts
             .iter()
@@ -328,7 +187,6 @@ impl FontKey {
             default_family: snapshot.default_family.clone(),
             system_fonts: snapshot.system_fonts,
             reloads: subtitle_fonts_generation(),
-            fonts_dir: fonts_dir.cloned(),
         }
     }
 }
@@ -425,7 +283,6 @@ impl Drop for ReplayTrackGuard<'_> {
 struct Engine {
     library: NonNull<ASS_Library>,
     renderer: NonNull<ASS_Renderer>,
-    diagnostics: Box<DiagnosticsState>,
     dispatch_hints: Box<DispatchHints>,
     last_draw_end: Option<Instant>,
     key: FontKey,
@@ -437,47 +294,21 @@ struct Engine {
     frame_height: i32,
     storage_width: i32,
     storage_height: i32,
-    par: f64,
-    bitmap_cache_mib: c_int,
-    glyph_cache_max: c_int,
 }
 
 // SAFETY: libass library/renderer/tracks are only accessed under `LibassRenderer`'s locks (or `&mut self`).
 unsafe impl Send for Engine {}
 
 impl Engine {
-    fn new(
-        snapshot: &RenderSnapshot,
-        fonts_dir: Option<&PathBuf>,
-        bitmap_cache_mib: c_int,
-        glyph_cache_max: c_int,
-    ) -> Result<Self, RenderError> {
-        let key = FontKey::from_snapshot(snapshot, fonts_dir);
+    fn new(snapshot: &RenderSnapshot) -> Result<Self, RenderError> {
+        let key = FontKey::from_snapshot(snapshot);
         // SAFETY: `ass_library_init` allocates an independent library context.
         let lib =
             NonNull::new(unsafe { sys::ass_library_init() }).ok_or(RenderError::BackendFailure)?;
-        let mut diagnostics = Box::new(DiagnosticsState::default());
-        // SAFETY: `lib` is valid and `diagnostics` stays heap-pinned inside `Engine` until `Drop`.
+        // SAFETY: `lib` is valid and `Engine` keeps every font lease alive until `Drop`.
         unsafe {
             sys::hikari_libass_silence_logs(lib.as_ptr());
             sys::ass_set_extract_fonts(lib.as_ptr(), 0);
-            if let Some(dir) = fonts_dir
-                && let Ok(c_dir) = CString::new(dir.to_string_lossy().as_bytes())
-            {
-                sys::ass_set_fonts_dir(lib.as_ptr(), c_dir.as_ptr());
-            }
-            let cbs = ASS_FontDiagnostics {
-                version: sys::ASS_FONT_DIAGNOSTICS_VERSION,
-                selected: Some(on_font_selected),
-                face_opened: Some(on_face_opened),
-                glyph_simulated: Some(on_glyph_simulated),
-                glyph_missing: Some(on_glyph_missing),
-            };
-            sys::ass_set_font_diagnostics(
-                lib.as_ptr(),
-                &cbs,
-                ptr::from_mut(diagnostics.as_mut()).cast::<c_void>(),
-            );
             for lease in &snapshot.fonts {
                 if let Ok(c_name) = CString::new(lease.family.as_bytes()) {
                     sys::ass_add_font(
@@ -494,10 +325,7 @@ impl Engine {
             Some(r) => r,
             None => {
                 // SAFETY: clean up `lib` on renderer init failure.
-                unsafe {
-                    sys::ass_set_font_diagnostics(lib.as_ptr(), ptr::null(), ptr::null_mut());
-                    sys::ass_library_done(lib.as_ptr());
-                }
+                unsafe { sys::ass_library_done(lib.as_ptr()) };
                 return Err(RenderError::BackendFailure);
             }
         };
@@ -521,7 +349,7 @@ impl Engine {
                 Some(dispatch_frame),
                 ptr::from_mut(dispatch_hints.as_mut()).cast::<c_void>(),
             );
-            sys::ass_set_cache_limits(renderer.as_ptr(), glyph_cache_max, bitmap_cache_mib);
+            sys::ass_set_cache_limits(renderer.as_ptr(), GLYPH_CACHE_MAX, BITMAP_CACHE_MIB);
             sys::ass_set_fonts(
                 renderer.as_ptr(),
                 ptr::null(),
@@ -534,7 +362,6 @@ impl Engine {
         Ok(Self {
             library: lib,
             renderer,
-            diagnostics,
             dispatch_hints,
             last_draw_end: None,
             key,
@@ -546,9 +373,6 @@ impl Engine {
             frame_height: 0,
             storage_width: 0,
             storage_height: 0,
-            par: 1.0,
-            bitmap_cache_mib,
-            glyph_cache_max,
         })
     }
 
@@ -683,19 +507,11 @@ impl Engine {
         (images, replayed, allow_parallel)
     }
 
-    fn ensure_sizes(
-        &mut self,
-        frame_w: i32,
-        frame_h: i32,
-        storage_w: i32,
-        storage_h: i32,
-        par: f64,
-    ) {
+    fn ensure_sizes(&mut self, frame_w: i32, frame_h: i32, storage_w: i32, storage_h: i32) {
         let resized = frame_w != self.frame_width
             || frame_h != self.frame_height
             || storage_w != self.storage_width
-            || storage_h != self.storage_height
-            || (par - self.par).abs() > f64::EPSILON;
+            || storage_h != self.storage_height;
         if resized {
             for track in &mut self.tracks {
                 track.stacking.reset_placed();
@@ -713,21 +529,13 @@ impl Engine {
             self.storage_width = storage_w;
             self.storage_height = storage_h;
         }
-        if (par - self.par).abs() > f64::EPSILON {
-            // SAFETY: `self.renderer` is valid.
-            unsafe { sys::ass_set_pixel_aspect(self.renderer.as_ptr(), par) };
-            self.par = par;
-        }
     }
 }
 
 impl Drop for Engine {
     fn drop(&mut self) {
-        // SAFETY: `Engine` exclusively owns its tracks, renderer, and library; unregister diagnostics first.
-        unsafe {
-            sys::ass_set_frame_dispatch(self.renderer.as_ptr(), None, ptr::null_mut());
-            sys::ass_set_font_diagnostics(self.library.as_ptr(), ptr::null(), ptr::null_mut());
-        }
+        // SAFETY: `Engine` exclusively owns its renderer.
+        unsafe { sys::ass_set_frame_dispatch(self.renderer.as_ptr(), None, ptr::null_mut()) };
         self.tracks.clear();
         // SAFETY: tracks are freed before the renderer and library.
         unsafe {
@@ -763,7 +571,6 @@ struct ValidatedAtlas<'a> {
     width: u32,
     height: u32,
     pages: u32,
-    total_height: u32,
     pixels: &'a [u8],
     instances: &'a [sys::ASS_AtlasInstance],
     pixels_changed: bool,
@@ -789,9 +596,6 @@ fn validate_packed_atlas(
     let width = packed.width as u32;
     let height = packed.height as u32;
     let pages = packed.n_pages as u32;
-    let total_height = height
-        .checked_mul(pages)
-        .ok_or(RenderError::BackendFailure)?;
     let width_usize = usize::try_from(width).map_err(|_| RenderError::BackendFailure)?;
     let height_usize = usize::try_from(height).map_err(|_| RenderError::BackendFailure)?;
     let pages_usize = usize::try_from(pages).map_err(|_| RenderError::BackendFailure)?;
@@ -815,7 +619,6 @@ fn validate_packed_atlas(
         width,
         height,
         pages,
-        total_height,
         pixels,
         instances,
         pixels_changed: packed.pixels_changed != 0,
@@ -872,9 +675,6 @@ fn read_dirty_bands(
     if total_usize <= stack.len() {
         return push_all_checked(&stack[..total_usize], out);
     }
-    let Ok(cap) = c_int::try_from(total_usize) else {
-        return false;
-    };
     let mut heap = vec![
         sys::ASS_AtlasDirtyBand {
             page: 0,
@@ -884,7 +684,7 @@ fn read_dirty_bands(
         total_usize
     ];
     // SAFETY: `renderer` is valid under lock and `heap` has `total_usize` writable entries.
-    let written = unsafe { sys::ass_frame_atlas_dirty_bands(renderer, heap.as_mut_ptr(), cap) };
+    let written = unsafe { sys::ass_frame_atlas_dirty_bands(renderer, heap.as_mut_ptr(), total) };
     if written != total {
         return false;
     }
@@ -915,7 +715,6 @@ struct SharedState {
     window: PixelRect,
     config: SubtitleRenderConfig,
     memory_fonts: Vec<FontLease>,
-    last_script: Vec<u8>,
     prev_boxes: Vec<PixelRect>,
     surface_slots: Vec<SurfaceSlot>,
     clipped_images: Vec<ClippedBitmap>,
@@ -929,7 +728,6 @@ struct SharedState {
 pub struct LibassRenderer {
     prepare_lock: Mutex<()>,
     state: Mutex<SharedState>,
-    count_cost: AtomicBool,
 }
 
 impl Default for LibassRenderer {
@@ -951,7 +749,6 @@ impl LibassRenderer {
                 window: PixelRect::EMPTY,
                 config: SubtitleRenderConfig::default(),
                 memory_fonts: Vec::new(),
-                last_script: Vec::new(),
                 prev_boxes: Vec::new(),
                 surface_slots: Vec::new(),
                 clipped_images: Vec::new(),
@@ -959,12 +756,7 @@ impl LibassRenderer {
                 atlas_dirty_bands: Vec::new(),
                 last_render_pooled: false,
             }),
-            count_cost: AtomicBool::new(false),
         }
-    }
-
-    pub fn set_count_cost(&self, on: bool) {
-        self.count_cost.store(on, Ordering::Relaxed);
     }
 
     pub fn parsed_tracks(&self) -> usize {
@@ -980,14 +772,6 @@ impl LibassRenderer {
             .map_or(0, |e| e.renderer.as_ptr() as usize)
     }
 
-    pub fn font_diagnostics(&self, out: &mut Vec<FontDiagnostic>) {
-        let guard = self.state.lock().expect("libass state lock");
-        out.clear();
-        if let Some(engine) = &guard.engine {
-            out.extend(engine.diagnostics.entries.iter().cloned());
-        }
-    }
-
     /// Prepares a new render snapshot, parsing the script outside the render lock when the
     /// engine's font setup is unchanged so active renders do not stall.
     pub fn prepare_shared(&self, snapshot: RenderSnapshot) -> Result<u64, RenderError> {
@@ -995,10 +779,9 @@ impl LibassRenderer {
         let size = snapshot.script.len();
         let hash = script_hash(&snapshot.script);
 
-        let (fonts_dir, bitmap_cache_mib, glyph_cache_max, parse_lib) = {
+        let parse_lib = {
             let mut guard = self.state.lock().expect("libass state lock");
-            let fonts_dir = guard.config.fonts_dir.clone();
-            let key = FontKey::from_snapshot(&snapshot, fonts_dir.as_ref());
+            let key = FontKey::from_snapshot(&snapshot);
             if let Some(engine) = guard.engine.as_mut()
                 && engine.key == key
             {
@@ -1007,29 +790,14 @@ impl LibassRenderer {
                     guard.generation += 1;
                     return Ok(guard.generation);
                 }
-                (
-                    fonts_dir,
-                    engine.bitmap_cache_mib,
-                    engine.glyph_cache_max,
-                    Some(engine.library),
-                )
+                Some(engine.library)
             } else {
-                (
-                    fonts_dir,
-                    guard.config.bitmap_cache_mib.max(1) as c_int,
-                    guard.config.glyph_cache_max as c_int,
-                    None,
-                )
+                None
             }
         };
 
         let mut fresh_engine = if parse_lib.is_none() {
-            Some(Box::new(Engine::new(
-                &snapshot,
-                fonts_dir.as_ref(),
-                bitmap_cache_mib,
-                glyph_cache_max,
-            )?))
+            Some(Box::new(Engine::new(&snapshot)?))
         } else {
             None
         };
@@ -1141,14 +909,13 @@ impl LibassRenderer {
             return Err(RenderError::InvalidSize);
         }
 
-        let par = guard.config.par;
         let ms = time_us / 1000;
-        let count_enabled = self.count_cost.load(Ordering::Relaxed) || guard.config.count_cost;
+        let count_enabled = guard.config.count_cost;
         let mut change: c_int = 0;
 
         let (images, replayed, allow_parallel, cost) = {
             let engine = guard.engine.as_mut().expect("engine present");
-            engine.ensure_sizes(width, height, video_width, video_height, par);
+            engine.ensure_sizes(width, height, video_width, video_height);
             let (images, replayed, allow_parallel) = engine.draw(ms, &mut change);
             let track = engine.current().expect("track present");
             let mut cost = RenderCost::default();
@@ -1246,7 +1013,7 @@ impl LibassRenderer {
             // SAFETY: `images` (and every `ClippedBitmap::src_ptr`) stays valid under `self.state`
             // until the next `ass_render_frame`, and all rects were clipped to `drawn`.
             unsafe {
-                clear_and_blend_bands_ex(
+                clear_and_blend_bands(
                     pixels,
                     stride,
                     drawn.width as usize,
@@ -1284,7 +1051,6 @@ impl LibassRenderer {
 
     pub fn configure(&mut self, cfg: &SubtitleRenderConfig) -> Result<(), RenderError> {
         let mut guard = self.state.lock().expect("libass state lock");
-        let prev_cache = (guard.config.bitmap_cache_mib, guard.config.glyph_cache_max);
         let prev_geometry = (
             guard.config.frame_width,
             guard.config.frame_height,
@@ -1302,20 +1068,6 @@ impl LibassRenderer {
         ) != prev_geometry
         {
             guard.surface_slots.clear();
-        }
-        if let Some(engine) = guard.engine.as_mut()
-            && (cfg.bitmap_cache_mib, cfg.glyph_cache_max) != prev_cache
-        {
-            let bm = if cfg.bitmap_cache_mib == 0 {
-                DEFAULT_BITMAP_CACHE_MIB
-            } else {
-                cfg.bitmap_cache_mib as c_int
-            };
-            let gm = cfg.glyph_cache_max as c_int;
-            // SAFETY: `engine.renderer` is valid under lock.
-            unsafe { sys::ass_set_cache_limits(engine.renderer.as_ptr(), gm, bm) };
-            engine.bitmap_cache_mib = bm;
-            engine.glyph_cache_max = gm;
         }
         guard.redraw = true;
         Ok(())
@@ -1336,9 +1088,7 @@ impl LibassRenderer {
 
     pub fn set_script(&mut self, ass_bytes: &[u8]) -> Result<(), RenderError> {
         let (fonts, default_family, system_fonts) = {
-            let mut guard = self.state.lock().expect("libass state lock");
-            guard.last_script.clear();
-            guard.last_script.extend_from_slice(ass_bytes);
+            let guard = self.state.lock().expect("libass state lock");
             (
                 guard.memory_fonts.clone(),
                 guard.config.default_family.clone().unwrap_or_default(),
@@ -1445,14 +1195,13 @@ impl LibassRenderer {
         if surface.width < drawn.width as u32 || surface.height < drawn.height as u32 {
             return Err(RenderError::InvalidSize);
         }
-        let par = guard.config.par;
-        let count_enabled = self.count_cost.load(Ordering::Relaxed) || guard.config.count_cost;
+        let count_enabled = guard.config.count_cost;
         let mut change: c_int = 0;
 
         guard.last_render_pooled = false;
         let (images, replayed, allow_parallel, cost_opt) = {
             let engine = guard.engine.as_mut().expect("engine present");
-            engine.ensure_sizes(fw, fh, sw, sh, par);
+            engine.ensure_sizes(fw, fh, sw, sh);
             let (images, replayed, allow_parallel) = engine.draw(pts_ms, &mut change);
             let track = engine.current().expect("track present");
             let cost_opt = if count_enabled {
@@ -1543,7 +1292,7 @@ impl LibassRenderer {
         // SAFETY: `images` (and every `ClippedBitmap::src_ptr`) stays valid under `self.state`
         // until the next `ass_render_frame`, and all rects were clipped within `surface`.
         unsafe {
-            clear_and_blend_bands_ex(
+            clear_and_blend_bands(
                 surface.rgba8_premul,
                 surface.stride_bytes,
                 surface.width as usize,
@@ -1579,140 +1328,6 @@ impl LibassRenderer {
             drawn_bounds,
             upload_rect,
             image_count,
-            cost,
-        })
-    }
-
-    /// Zero-allocation atlas packing via the altqx libass `ass_frame_pack_atlas` extension.
-    pub fn render_atlas_into(
-        &mut self,
-        pts_ms: i64,
-        max_size: i32,
-        padding: i32,
-        max_pages: i32,
-        atlas: &mut SubtitleAtlas,
-    ) -> Result<SubtitleAtlasStatus, RenderError> {
-        let mut guard = self.state.lock().expect("libass state lock");
-        let cfg_w = guard.config.frame_width as i32;
-        let cfg_h = guard.config.frame_height as i32;
-        let stor_w = if guard.config.storage_width > 0 {
-            guard.config.storage_width as i32
-        } else {
-            cfg_w
-        };
-        let stor_h = if guard.config.storage_height > 0 {
-            guard.config.storage_height as i32
-        } else {
-            cfg_h
-        };
-        let invalid = |w: i32, h: i32| w <= 0 || h <= 0 || w > MAX_DIMENSION || h > MAX_DIMENSION;
-        if guard.engine.as_ref().and_then(|e| e.current()).is_none() {
-            return Err(RenderError::NoSnapshot);
-        }
-        if invalid(cfg_w, cfg_h) || invalid(stor_w, stor_h) {
-            return Err(RenderError::InvalidSize);
-        }
-        let started = Instant::now();
-        let par = guard.config.par;
-        let force_redraw = guard.redraw;
-        let count_enabled = self.count_cost.load(Ordering::Relaxed) || guard.config.count_cost;
-        guard.last_render_pooled = false;
-        let mut change: c_int = 0;
-
-        let engine = guard.engine.as_mut().expect("engine present");
-        engine.ensure_sizes(cfg_w, cfg_h, stor_w, stor_h, par);
-        let (images, replayed, _allow_parallel) = engine.draw(pts_ms, &mut change);
-        if change == 0 && !force_redraw && !replayed {
-            return Ok(SubtitleAtlasStatus::Unchanged);
-        }
-        let track = engine.current().expect("track present");
-        let cost_opt = if count_enabled {
-            let c_start = Instant::now();
-            let mut c = RenderCost::default();
-            // SAFETY: `track` and `images` are valid for this render.
-            unsafe { count_render_cost(&mut c, &*track.as_ptr(), pts_ms, images) };
-            Some(SubtitleRenderCost {
-                events: c.events.max(0) as u32,
-                images: c.images.max(0) as u32,
-                area: c.area.max(0) as u64,
-                blurred: c.blurred.max(0) as u32,
-                vector_clips: c.vector_clips.max(0) as u32,
-                render_ms: 0.0,
-                count_ms: c_start.elapsed().as_secs_f64() * 1000.0,
-            })
-        } else {
-            None
-        };
-        guard.redraw = false;
-
-        let state = &mut *guard;
-        let renderer_ptr = state
-            .engine
-            .as_mut()
-            .expect("engine present")
-            .renderer
-            .as_ptr();
-        // SAFETY: `renderer_ptr` and `images` are valid under lock.
-        let packed = unsafe {
-            sys::ass_frame_pack_atlas(renderer_ptr, images, max_size, padding, max_pages)
-        };
-        if packed.is_null() {
-            state.atlas_dirty_bands.clear();
-            return Err(RenderError::BackendFailure);
-        }
-        // SAFETY: `packed` is non-null and owned by `renderer_ptr` until next atlas/renderer call.
-        let packed = unsafe { &*packed };
-        let Some(valid) = validate_packed_atlas(packed)? else {
-            atlas.clear();
-            state.atlas_dirty_bands.clear();
-            return Ok(SubtitleAtlasStatus::Empty);
-        };
-        if !read_dirty_bands(
-            renderer_ptr,
-            Some((valid.pages, valid.height)),
-            &mut state.atlas_dirty_bands,
-        ) && valid.pixels_changed
-        {
-            state
-                .atlas_dirty_bands
-                .extend((0..valid.pages).map(|page| AtlasDirtyBand {
-                    page,
-                    y: 0,
-                    height: valid.height,
-                }));
-        }
-        atlas.width = valid.width;
-        atlas.height = valid.total_height;
-        atlas.r8_coverage.clear();
-        atlas.r8_coverage.extend_from_slice(valid.pixels);
-        atlas.quads.clear();
-        atlas.quads.extend(valid.instances.iter().map(|i| {
-            let src_y = i
-                .page
-                .checked_mul(packed.height)
-                .and_then(|base| base.checked_add(i.atlas_y))
-                .and_then(|y| u16::try_from(y).ok())
-                .unwrap_or(0);
-            let r = ((i.color >> 24) & 0xff) as u8;
-            let g = ((i.color >> 16) & 0xff) as u8;
-            let b = ((i.color >> 8) & 0xff) as u8;
-            let a = 255u8.saturating_sub((i.color & 0xff) as u8);
-            SubtitleAtlasQuad {
-                dst_x: i.dst_x,
-                dst_y: i.dst_y,
-                src_x: u16::try_from(i.atlas_x).unwrap_or(0),
-                src_y,
-                width: u16::try_from(i.w).unwrap_or(0),
-                height: u16::try_from(i.h).unwrap_or(0),
-                rgba: [r, g, b, a],
-            }
-        }));
-        let cost = cost_opt.map(|mut c| {
-            c.render_ms = (started.elapsed().as_secs_f64() * 1000.0 - c.count_ms).max(0.0);
-            c
-        });
-        Ok(SubtitleAtlasStatus::Packed {
-            quad_count: valid.instances.len(),
             cost,
         })
     }
@@ -1767,13 +1382,12 @@ impl LibassRenderer {
         if invalid(cfg_w, cfg_h) || invalid(stor_w, stor_h) {
             return Err(RenderError::InvalidSize);
         }
-        let par = guard.config.par;
         let mut change: c_int = 0;
         guard.last_render_pooled = false;
         guard.redraw = true;
         let state = &mut *guard;
         let engine = state.engine.as_mut().expect("engine present");
-        engine.ensure_sizes(cfg_w, cfg_h, stor_w, stor_h, par);
+        engine.ensure_sizes(cfg_w, cfg_h, stor_w, stor_h);
         let (images, _replayed, _allow_parallel) = engine.draw(pts_ms, &mut change);
         let renderer_ptr = engine.renderer.as_ptr();
         // SAFETY: `renderer_ptr` and `images` are valid under lock.
@@ -1828,27 +1442,6 @@ impl LibassRenderer {
             }
         };
         Ok(f(&view))
-    }
-
-    /// Packs the active frame into libass's internal R8 atlas and borrows the pages and quads
-    /// directly without copying the R8 volume.
-    pub fn with_packed_atlas<R>(
-        &mut self,
-        pts_ms: i64,
-        max_size: i32,
-        padding: i32,
-        max_pages: i32,
-        f: impl FnOnce(u32, u32, u32, &[u8], &[sys::ASS_AtlasInstance]) -> R,
-    ) -> Result<R, RenderError> {
-        self.with_packed_atlas_view(pts_ms, max_size, padding, max_pages, |view| {
-            f(
-                view.width,
-                view.height,
-                view.pages,
-                view.pixels,
-                view.instances,
-            )
-        })
     }
 }
 
@@ -2139,10 +1732,6 @@ impl SubtitleRenderer for LibassRenderer {
         LibassRenderer::set_script(self, ass_bytes).map_err(render_error_to_service)
     }
 
-    fn notify_events_modified(&mut self) {
-        LibassRenderer::notify_events_modified(self, 0);
-    }
-
     fn render_into(
         &mut self,
         pts_ms: i64,
@@ -2151,19 +1740,6 @@ impl SubtitleRenderer for LibassRenderer {
     ) -> Result<SubtitleRenderStatus, ServiceError> {
         LibassRenderer::render_into(self, pts_ms, prev_dirty, surface)
             .map_err(render_error_to_service)
-    }
-
-    fn render_atlas_into(
-        &mut self,
-        pts_ms: i64,
-        atlas: &mut SubtitleAtlas,
-    ) -> Result<SubtitleAtlasStatus, ServiceError> {
-        LibassRenderer::render_atlas_into(self, pts_ms, 2048, 1, 4, atlas)
-            .map_err(render_error_to_service)
-    }
-
-    fn font_diagnostics(&self, out: &mut Vec<FontDiagnostic>) {
-        LibassRenderer::font_diagnostics(self, out);
     }
 }
 

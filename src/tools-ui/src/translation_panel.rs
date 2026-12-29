@@ -335,7 +335,6 @@ impl PanelRegistration for OriginalTextPanelRegistration {
             preferred_placement: DockPlacement::Bottom,
             minimum_body_hint: size(px(160.0), px(60.0)),
             allowed_in_sidebar: true,
-            show_in_view_menu: false,
             ..PanelDescriptor::new(ORIGINAL_PANEL_NAME, "translation-original-text-5067599a")
         }
     }

@@ -5,7 +5,7 @@ use hikari_helper_framing::{MAX_PAYLOAD, Outcome, kind};
 use hikari_helper_host::{Event, HelperHost, HostError, HostEvent, Limits, State};
 use hikari_helper_messages::Writer;
 use hikari_lua_protocol::{
-    Command, LuaNodePort, NodeCall, NodeFailure, NodeRows, PROTOCOL_VERSION, decode_node_rows,
+    Command, NodeCall, NodeFailure, NodeRows, PROTOCOL_VERSION, decode_node_rows,
     encode_node_call_into,
 };
 use hikari_seams::{
@@ -102,7 +102,7 @@ impl Inner {
             .time_limit
             .clamp(MIN_LUA_TIMEOUT, MAX_LUA_TIMEOUT)
             .max(Duration::from_secs(5));
-        let deadline = Instant::now().checked_add(ready_limit);
+        let deadline = Instant::now() + ready_limit;
         let mut guard = self
             .lifecycle
             .0
@@ -134,25 +134,19 @@ impl Inner {
                     }
                 };
             }
-            let wait = match deadline {
-                Some(limit) => {
-                    let remaining = limit.saturating_duration_since(Instant::now());
-                    if remaining.is_zero() {
-                        drop(guard);
-                        self.stop_host();
-                        return Err(NodeFailure {
-                            message: "the Lua helper stopped".to_owned(),
-                            stops_run: true,
-                        });
-                    }
-                    remaining
-                }
-                None => ready_limit,
-            };
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                drop(guard);
+                self.stop_host();
+                return Err(NodeFailure {
+                    message: "the Lua helper stopped".to_owned(),
+                    stops_run: true,
+                });
+            }
             let (g, _) = self
                 .lifecycle
                 .1
-                .wait_timeout(guard, wait)
+                .wait_timeout(guard, remaining)
                 .unwrap_or_else(PoisonError::into_inner);
             guard = g;
         }
@@ -214,30 +208,24 @@ impl Inner {
             .options
             .time_limit
             .clamp(MIN_LUA_TIMEOUT, MAX_LUA_TIMEOUT);
-        let deadline = Instant::now().checked_add(limit);
+        let deadline = Instant::now() + limit;
         let mut guard = done.0.lock().unwrap_or_else(PoisonError::into_inner);
         let finished = loop {
             if let Some(ev) = guard.take() {
                 break Some(ev);
             }
-            let wait = match deadline {
-                Some(dl) => {
-                    let remaining = dl.saturating_duration_since(Instant::now());
-                    if remaining.is_zero() {
-                        let (g, _) = done
-                            .1
-                            .wait_timeout(guard, Duration::from_millis(50))
-                            .unwrap_or_else(PoisonError::into_inner);
-                        guard = g;
-                        break guard.take();
-                    }
-                    remaining
-                }
-                None => limit,
-            };
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                let (g, _) = done
+                    .1
+                    .wait_timeout(guard, Duration::from_millis(50))
+                    .unwrap_or_else(PoisonError::into_inner);
+                guard = g;
+                break guard.take();
+            }
             let (g, _) = done
                 .1
-                .wait_timeout(guard, wait)
+                .wait_timeout(guard, remaining)
                 .unwrap_or_else(PoisonError::into_inner);
             guard = g;
         };
@@ -330,13 +318,6 @@ impl LuaNodeHelper {
         self.pid.load(Ordering::Relaxed)
     }
 
-    pub fn stop(&self) {
-        self.inner
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .stop_host();
-    }
-
     pub fn set_time_limit(&self, limit: Duration) {
         self.inner
             .lock()
@@ -350,11 +331,5 @@ impl LuaNodeExecutor for LuaNodeHelper {
     fn run(&self, call: &NodeCall) -> Result<NodeRows, NodeFailure> {
         let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         guard.run_batch(call, &self.starts)
-    }
-}
-
-impl LuaNodePort for LuaNodeHelper {
-    fn run(&mut self, call: &NodeCall) -> Result<NodeRows, NodeFailure> {
-        LuaNodeExecutor::run(self, call)
     }
 }

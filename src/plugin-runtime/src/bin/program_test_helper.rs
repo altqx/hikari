@@ -47,17 +47,6 @@ fn main() -> ExitCode {
                 Err(_) => ExitCode::from(2),
             }
         }
-        "flood" => {
-            let chunk = vec![b'x'; 64 * 1024];
-            let mut out = io::stdout().lock();
-            for _ in 0..32 {
-                if out.write_all(&chunk).is_err() {
-                    break;
-                }
-            }
-            let _ = out.flush();
-            ExitCode::SUCCESS
-        }
         "count" => {
             let mut out = io::stdout().lock();
             for line in 0..66 * 1024 {
@@ -66,14 +55,6 @@ fn main() -> ExitCode {
                 }
             }
             let _ = out.flush();
-            ExitCode::SUCCESS
-        }
-        "noisy" => {
-            let mut err = io::stderr().lock();
-            for i in 0..50 {
-                let _ = writeln!(err, "line {i}");
-            }
-            let _ = err.flush();
             ExitCode::SUCCESS
         }
         "sleep" => {

@@ -17,5 +17,4 @@ vcpkg_cmake_configure(
         "-DFFMS2_ADDITIONAL_SOURCE=${ADDITIONAL_SOURCE}"
 )
 vcpkg_cmake_install()
-vcpkg_cmake_config_fixup(PACKAGE_NAME HikariFFMS2 CONFIG_PATH lib/cmake/HikariFFMS2)
 vcpkg_install_copyright(FILE_LIST "${SOURCE_PATH}/COPYING" "${ADDITIONAL_SOURCE}")

@@ -145,7 +145,6 @@ gpui_platform.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
-hikari-panel-tabs = { path = "../panel-tabs" }
 hikari-test-support.workspace = true
 
 [[bench]]

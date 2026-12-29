@@ -7,20 +7,17 @@ use hikari_grid_core::{
     without_override_blocks,
 };
 use hikari_hss::{EffectKind, HssBlock, HssId, KaraokeBlock, NoteKind};
-use hikari_hss_session::{HssBinding, HssRowKind, KaraokePart, RowRef};
+use hikari_hss_session::{HssBinding, HssRowKind, KaraokePart};
 use hikari_subtitle::{Line, LineId};
 
-/// What the `.hss` behind `document` says about its Lines, or `None` for every other format.
 pub(crate) fn source_rows(document: &SubtitleDocument) -> Option<SourceRows> {
     let binding = HssBinding::of(document)?;
     let notes = open_notes(&binding.hss().blocks);
     let tools = source_tools(&binding.hss().blocks);
     let mut rows = HashMap::new();
     let mut last_block: Option<LineId> = None;
-    for facts in binding.rows(document, None) {
-        let RowRef::Line(line) = facts.row else {
-            continue;
-        };
+    for facts in binding.rows(document) {
+        let line = facts.line;
         let id = binding.hss_id(line);
         let kind = match facts.kind {
             HssRowKind::KaraokeBlock => {
@@ -58,7 +55,6 @@ pub(crate) fn source_rows(document: &SubtitleDocument) -> Option<SourceRows> {
     Some(Arc::new(rows))
 }
 
-/// The syllables of the karaoke block that `line` shows or is a part of, as it is typed now.
 pub(crate) fn typed_syllables(
     document: &SubtitleDocument,
     line: &Line,
@@ -70,7 +66,6 @@ pub(crate) fn typed_syllables(
         .map(strip_syllables)
 }
 
-/// True when only blocks that say nothing about the Lines differ, such as chapters and mux tracks.
 pub(crate) fn same_source_rows(before: &SubtitleDocument, after: &SubtitleDocument) -> bool {
     let (Some(old), Some(new)) = (HssBinding::of(before), HssBinding::of(after)) else {
         return false;
@@ -97,7 +92,6 @@ fn line_blocks(binding: &HssBinding) -> impl Iterator<Item = &HssBlock> {
     })
 }
 
-/// Open notes by the block they are about. QC notes reach the Grid with the Document's own.
 fn open_notes(blocks: &[HssBlock]) -> HashMap<&HssId, Vec<SourceNote>> {
     let mut notes: HashMap<&HssId, Vec<SourceNote>> = HashMap::new();
     for block in blocks {
@@ -115,7 +109,6 @@ fn open_notes(blocks: &[HssBlock]) -> HashMap<&HssId, Vec<SourceNote>> {
     notes
 }
 
-/// The tool that makes Lines from each source; the first one when there are more.
 fn source_tools(blocks: &[HssBlock]) -> HashMap<&HssId, SourceTool> {
     let mut tools = HashMap::new();
     for block in blocks {

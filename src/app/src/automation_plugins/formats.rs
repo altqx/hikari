@@ -26,7 +26,6 @@ use crate::lifecycle::{tr, tr_args, video_frame_ms};
 
 const LARGEST_FILE: u64 = 48 * 1024 * 1024;
 
-/// The plugin formats that files were read or written with.
 #[derive(Default)]
 struct FileFormats(HashMap<PathBuf, String>);
 
@@ -41,7 +40,6 @@ pub(crate) fn set_file_format(path: &Path, format: Option<String>, cx: &mut App)
     };
 }
 
-/// The id of the plugin format the document's file holds.
 pub(crate) fn document_format(document: DocumentId, cx: &App) -> Option<String> {
     let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
     file_format(workspace.destination(document)?, cx)
@@ -63,7 +61,6 @@ fn exporting_formats(cx: &App) -> Vec<PluginFormat> {
     formats
 }
 
-/// The format of the document's file, while its plugin can write it.
 pub(crate) fn writable_format(document: DocumentId, cx: &App) -> Option<PluginFormat> {
     let id = document_format(document, cx)?;
     let mut formats = exporting_formats(cx).into_iter();
@@ -85,7 +82,6 @@ pub(crate) fn open_filters(cx: &App) -> Vec<FileFilter> {
     importing_formats(cx).iter().map(filter_of).collect()
 }
 
-/// The filters for saving `document`, with its own plugin format apart from the others.
 pub(crate) fn save_filters(
     document: DocumentId,
     cx: &App,
@@ -133,7 +129,6 @@ fn saves_without_plugins(extension: &str) -> bool {
         })
 }
 
-/// The extensions plugins open, besides those HikariSub opens itself.
 pub(crate) fn plugin_extensions(cx: &App) -> Vec<String> {
     let formats = importing_formats(cx).into_iter();
     let mut extensions: Vec<String> = formats
@@ -311,7 +306,6 @@ pub(crate) fn format_to_save(
         .map(|format| format.id)
 }
 
-/// The document as an exporter gets it.
 struct Copied {
     json: String,
     lines: usize,
@@ -425,7 +419,6 @@ pub(crate) fn bytes_to_save(
     .detach();
 }
 
-/// Adds the plugins' formats to Export as.
 pub(super) fn install(cx: &mut App) {
     cx.set_global(PluginExports {
         formats: |cx| {

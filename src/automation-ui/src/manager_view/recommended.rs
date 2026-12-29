@@ -6,7 +6,7 @@ use gpui::{
     SharedString, Subscription, Window, div, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
-use hikari_automation::{RecommendedScriptSpec, recommended_script_specs};
+use hikari_automation::{RECOMMENDED_SCRIPT_SPECS, RecommendedScriptSpec};
 use hikari_shell::controls::{
     BusyIcon, Button, ControlColours, HkTooltip as _, LinkButton, ScrollBar, TextField, ToolButton,
     focus_outline, rgba, tab_focused,
@@ -34,7 +34,6 @@ enum Row {
     Script(&'static RecommendedScriptSpec),
 }
 
-/// The scripts that DependencyControl can install for the user.
 pub(super) struct RecommendedView {
     runtime: Entity<AutomationRuntime>,
     i18n: Entity<I18nEntity>,
@@ -124,7 +123,7 @@ impl RecommendedView {
     fn rows(&self, cx: &App) -> Vec<Row> {
         let filter = self.filter.read(cx).value().trim().to_lowercase();
         let has = |text: &str| text.to_lowercase().contains(&filter);
-        let matching = recommended_script_specs().iter().filter(|script| {
+        let matching = RECOMMENDED_SCRIPT_SPECS.iter().filter(|script| {
             filter.is_empty()
                 || has(script.name)
                 || has(&self.tr(script.line_ftl_id, cx))

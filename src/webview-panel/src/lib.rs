@@ -1,7 +1,5 @@
 #![forbid(unsafe_code)]
 
-//! L3 GPUI panel hosting full-trust plugin web views over `hikari-webview-core` and `OverlayOcclusion`.
-
 mod page_plugin;
 mod view;
 
@@ -9,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use gpui::{App, BorrowAppContext as _, Global, Img, Pixels, RenderImage, Window};
-use hikari_dock::{DockPanelEntry, DockPlacement, PanelCatalog};
+use hikari_dock::DockPlacement;
 use hikari_plugin_protocol::{PanelArea, PluginApiBridge, WebViewPanelSpec};
 use hikari_shell::PanelRegistrationStore;
 use hikari_theme::{Colour, IconBridge, ResolvedTheme, plugin_icon_role};
@@ -24,8 +22,6 @@ pub use page_plugin::{
 };
 pub use view::{WebViewPanelRegistration, WebViewPanelView};
 
-/// Shared runtime installed by `hikari-app` (L4) supplying the L1 web view backend,
-/// L0 plugin RPC bridge, and `plugin-panels.json` crash-hold ledger.
 pub struct WebViewRuntime {
     pub backend: Arc<dyn WebViewBackend>,
     pub bridge: Arc<dyn PluginApiBridge>,
@@ -82,30 +78,12 @@ pub fn install_webview_runtime(
     warning
 }
 
-/// Registers one full-trust plugin web view panel lazily in [`PanelRegistrationStore`].
 pub fn register_webview_panel(spec: WebViewPanelSpec, cx: &mut App) {
     if cx.has_global::<PanelRegistrationStore>() {
         cx.update_global::<PanelRegistrationStore, _>(|store, _| {
             store.register(WebViewPanelRegistration::new(spec));
         });
     }
-}
-
-/// Unregisters a plugin web view panel from [`PanelRegistrationStore`] and removes its
-/// live body from [`PanelCatalog`] so the OS web view tears down cleanly.
-pub fn unregister_webview_panel(
-    dock_id: &str,
-    catalog: Option<&PanelCatalog>,
-    cx: &mut App,
-) -> Option<DockPanelEntry> {
-    if !cx.has_global::<PanelRegistrationStore>() {
-        return catalog.and_then(|c| c.remove(dock_id));
-    }
-    cx.update_global::<PanelRegistrationStore, _>(|store, _| {
-        let removed = catalog.and_then(|c| store.remove_from_catalog(c, dock_id));
-        store.unregister(dock_id);
-        removed
-    })
 }
 
 pub fn panel_placement(area: PanelArea) -> DockPlacement {

@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use hikari_ai::updater::{
     CHANNEL_MANIFEST, CHANNEL_TAG, ChannelTransport, ChannelVerifier, FetchOutcome,
 };
-use hikari_minisign::PublicKey;
+use hikari_minisign::{PublicKey, parse_public_key};
 use hikari_updates::{release_keys, release_signature_problem, signature_problem_text};
 
 use crate::update_transport::{
@@ -13,14 +13,12 @@ use crate::update_transport::{
 
 const GITHUB_DOWNLOAD_BASE: &str = "https://github.com/altqx/hikari/releases/download/";
 
-/// Download base, optional local-feed origin, and signing keys for the AI channel.
 pub(crate) struct AiChannelSource {
     pub(crate) base: String,
     pub(crate) test_origin: Option<String>,
     pub(crate) keys: Vec<PublicKey>,
 }
 
-/// Returns the AI channel source, defaulting to GitHub releases.
 // MUST KILL: a debug-only feed override; qt-final only points SidecarSource::local at a feed in tests.
 pub(crate) fn channel_source() -> AiChannelSource {
     if cfg!(debug_assertions)
@@ -37,7 +35,7 @@ pub(crate) fn channel_source() -> AiChannelSource {
         };
         let keys = std::env::var("HIKARISUB_AI_CHANNEL_KEY")
             .ok()
-            .and_then(|key| PublicKey::parse(&key))
+            .and_then(|key| parse_public_key(&key))
             .into_iter()
             .collect();
         return AiChannelSource {
@@ -53,7 +51,6 @@ pub(crate) fn channel_source() -> AiChannelSource {
     }
 }
 
-/// HTTPS transport for AI sidecar channel manifests, signatures, and assets.
 pub(crate) struct AiChannelTransport {
     https: HttpsUpdateTransport,
     base: String,
@@ -75,17 +72,13 @@ impl DownloadPlan {
 }
 
 impl AiChannelTransport {
-    /// Creates a channel transport backed by `source` with optional progress and cancellation hooks.
     pub(crate) fn new(
         version: &str,
         progress: Option<ProgressSink>,
         source: &AiChannelSource,
         cancel: Option<CancelCheck>,
     ) -> Self {
-        let mut base = source.base.clone();
-        if !base.ends_with('/') {
-            base.push('/');
-        }
+        let base = source.base.clone();
         let plan = Arc::new(DownloadPlan::default());
         let planned = Arc::clone(&plan);
         let progress = progress.map(|report| {
@@ -124,13 +117,11 @@ impl ChannelTransport for AiChannelTransport {
     }
 }
 
-/// Minisign verifier for signed AI channel manifests.
 pub(crate) struct AiChannelVerifier {
     keys: Vec<PublicKey>,
 }
 
 impl AiChannelVerifier {
-    /// Creates a verifier trusting `keys`.
     pub(crate) fn new(keys: Vec<PublicKey>) -> Self {
         Self { keys }
     }
@@ -175,7 +166,7 @@ mod tests {
         )
         .as_bytes();
 
-        let key = PublicKey::parse(PUBLIC_KEY).expect("valid test public key");
+        let key = parse_public_key(PUBLIC_KEY).expect("valid test public key");
         let verifier = AiChannelVerifier::new(vec![key]);
         let release_verifier = AiChannelVerifier::new(release_keys());
 

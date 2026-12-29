@@ -3,7 +3,6 @@ import { Peer } from "../../src/rpc";
 
 export type Answer = unknown | { error: { code: string; message: string; data?: unknown } };
 
-/** Qt's end of the link: answers `_hikari/api.call` from `answers`, each operation's in turn. */
 export function qtLink(answers: Record<string, Answer[]>) {
     const calls: { operation: string; params?: unknown; session?: string }[] = [];
     let peer: Peer;

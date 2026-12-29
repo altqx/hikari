@@ -127,7 +127,7 @@ fn dispatch_in(
     cx: &mut App,
 ) -> Result<Value, CommandError> {
     make_current(shell, cx);
-    match crate::windows::handle_of(shell, cx) {
+    match hikari_shell::shell_window_handle(shell, cx) {
         Some(handle) => handle
             .update(cx, |_, window, cx| {
                 CommandRegistry::dispatch_global(command, args, Some(window), cx)
@@ -293,7 +293,6 @@ fn ask_and_open_video(path: PathBuf, shell: WindowId, cx: &mut App) {
     );
 }
 
-/// Opens the file chosen in File › Open subtitles, as qt-final's `openChosenSubtitles`.
 pub(crate) fn open_chosen_subtitles(path: PathBuf, shell: WindowId, cx: &mut App) {
     let has_extension = |wanted| {
         path.extension()
@@ -445,7 +444,6 @@ fn run_plan(plan: OpenPlan, origin: Origin, shell: WindowId, cx: &mut App) {
     }
 }
 
-/// Opens files dropped on `window`, routed like qt-final's `openDropped`.
 pub fn open_dropped(paths: &[PathBuf], window: &mut Window, cx: &mut App) {
     let Some(shell) = command_window(Some(window), cx) else {
         return;
@@ -527,7 +525,6 @@ pub fn open_queued(into: Queued, window: &mut Window, cx: &mut App) {
     });
 }
 
-/// Registers `app.open_video_file`, which opens a video after qt-final's question about its subtitles.
 pub fn install_file_io(cx: &mut App) {
     if !cx.has_global::<CommandRegistry>() {
         return;

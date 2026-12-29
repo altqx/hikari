@@ -79,7 +79,6 @@ pub(crate) struct KeptInFolder<'a> {
 }
 
 impl<'a> KeptInFolder<'a> {
-    /// `None` when the caller isn't an AI.
     pub(crate) fn new(
         host: &'a ApiHost<'_>,
         caller: &Caller,
@@ -139,7 +138,6 @@ impl<'a> KeptInFolder<'a> {
     }
 }
 
-/// Whether the caller could read `file` with files.read.
 pub(crate) fn may_read(api: &Api, host: &ApiHost<'_>, caller: &Caller, file: &Path) -> bool {
     let Ok(real) = std::fs::canonicalize(file) else {
         return false;
@@ -177,7 +175,6 @@ fn is_media_file(path: &str) -> bool {
     is_video_extension(&extension) || AUDIO_EXTENSIONS.contains(&extension.as_str())
 }
 
-/// The file a call names: a granted `file`, or a `path` inside a granted `folder`, which grants it.
 fn named(
     api: &mut Api,
     host: &ApiHost<'_>,
@@ -463,8 +460,6 @@ pub fn check_write_place(
     open_place(host, caller, path, name).map(|_| ())
 }
 
-/// Resolves an optional media input file named by `file_key` or (`folder_key`, `path_key`),
-/// strictly confined to granted files/folders and respecting `ai.exclude`.
 pub(crate) fn resolve_granted_media_input(
     api: &mut Api,
     host: &ApiHost<'_>,
@@ -520,8 +515,6 @@ pub(crate) fn resolve_granted_media_input(
     }
 }
 
-/// Resolves an output file inside a granted folder, enforcing writability, confinement,
-/// `ai.exclude`, symlink safety, and guarded app/project places.
 pub(crate) fn resolve_confined_output(
     api: &Api,
     host: &ApiHost<'_>,
@@ -578,8 +571,6 @@ pub(crate) fn resolve_confined_output(
     Ok((real, rel_path.to_owned()))
 }
 
-/// Refuses `path` to an operation that writes it without a review. An AI caller can't replace what a
-/// file already holds that way.
 pub(crate) fn check_unreviewed_write(
     host: &ApiHost<'_>,
     caller: &Caller,
@@ -606,8 +597,6 @@ pub(crate) fn check_unreviewed_write(
     Ok(())
 }
 
-/// How every operation writes a file: AI callers' bytes wait in the review, and plugins never reach
-/// a place the app reads settings or runs code from.
 pub(crate) fn write_or_stage(
     host: &mut ApiHost<'_>,
     caller: &Caller,

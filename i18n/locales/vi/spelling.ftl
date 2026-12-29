@@ -134,8 +134,6 @@ spelling-failed-to-initialise-the-spellchecker = Không thể khởi tạo trìn
 
 spelling-text-57cffe9a = { $arg1 } ({ $arg2 })
 
-spelling-the-edited-line-cannot-be = Không thể áp dụng chỉnh sửa vào dòng hiện tại.
-
 spelling-proper-nouns = Danh từ riêng
 
 spelling-names-of-places-organisations-and = Tên địa danh, tổ chức và sản phẩm giữ cách viết hoa chuẩn.

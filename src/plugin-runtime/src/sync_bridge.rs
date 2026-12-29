@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use hikari_plugin_protocol::install_link::is_plugin_id;
-use hikari_plugin_protocol::manifest::{Manifest, TrustTier, parse_manifest, setting_refusal};
+use hikari_plugin_protocol::manifest::{Manifest, parse_manifest, setting_refusal};
 use hikari_plugin_protocol::registry::{DEV_PREFIX, Registry, Source, load_registry};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -51,22 +51,6 @@ const fn default_auto_update() -> bool {
     true
 }
 
-/// Elevated capability categories requested by a plugin manifest.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum PluginCapability {
-    Unrestricted,
-    AllDocuments,
-    Network,
-    FileGrants,
-    VcsRead,
-    VcsWrite,
-    Hosts,
-    Background,
-    Programs,
-    Presence,
-    McpServers,
-}
-
 /// A synced marketplace plugin not yet installed locally, queued for explicit user trust approval.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PendingSyncedPlugin {
@@ -97,7 +81,6 @@ pub struct InstalledPluginSyncUpdate {
 pub struct PluginSyncDiff {
     pub pending_approval: Vec<PendingSyncedPlugin>,
     pub remote_file_plugins: Vec<InformationalFilePlugin>,
-    pub local_file_plugins: Vec<InformationalFilePlugin>,
     pub updates: Vec<InstalledPluginSyncUpdate>,
     pub uninstall_marketplace_ids: Vec<String>,
 }
@@ -106,16 +89,7 @@ pub struct PluginSyncDiff {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AppliedPluginSyncChanges {
     pub changed_installed_ids: BTreeSet<String>,
-    pub pending_uninstall_ids: BTreeSet<String>,
     pub state_changed: bool,
-}
-
-impl AppliedPluginSyncChanges {
-    pub fn is_empty(&self) -> bool {
-        self.changed_installed_ids.is_empty()
-            && self.pending_uninstall_ids.is_empty()
-            && !self.state_changed
-    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -182,11 +156,6 @@ fn read_non_dev_manifest(folders: &PluginFolders, id: &str, api_version: i64) ->
     (manifest.id == id).then_some(manifest)
 }
 
-/// Returns whether `id` is a valid reverse-DNS plugin identifier with no path traversal.
-pub fn is_valid_synced_plugin_id(id: &str) -> bool {
-    is_plugin_id(id)
-}
-
 /// Returns whether `version` is a safe semver-like version string.
 pub fn is_valid_synced_version(version: &str) -> bool {
     if version.is_empty() || version.len() > MAX_VERSION_LEN || version.contains("..") {
@@ -251,7 +220,7 @@ fn is_valid_setting_key(key: &str) -> bool {
 
 /// Fail-closed validation for an untrusted remote plugin sync entry.
 pub fn validate_synced_plugin_entry(id: &str, value: &Value) -> Option<SyncedPluginEntry> {
-    if !is_valid_synced_plugin_id(id) {
+    if !is_plugin_id(id) {
         return None;
     }
     let obj = value.as_object()?;
@@ -312,50 +281,6 @@ pub fn validate_synced_plugin_entry(id: &str, value: &Value) -> Option<SyncedPlu
     })
 }
 
-/// Lists elevated capabilities requested by `manifest`.
-pub fn manifest_requested_capabilities(manifest: &Manifest) -> Vec<PluginCapability> {
-    let mut caps = Vec::new();
-    if manifest.tier == TrustTier::Unrestricted {
-        caps.push(PluginCapability::Unrestricted);
-    }
-    if manifest.permissions.all_documents.is_some() {
-        caps.push(PluginCapability::AllDocuments);
-    }
-    if !manifest.permissions.network_hosts.is_empty() {
-        caps.push(PluginCapability::Network);
-    }
-    if !manifest.permissions.files.is_empty() {
-        caps.push(PluginCapability::FileGrants);
-    }
-    if manifest.permissions.vcs_read.is_some() {
-        caps.push(PluginCapability::VcsRead);
-    }
-    if manifest.permissions.vcs_write.is_some() {
-        caps.push(PluginCapability::VcsWrite);
-    }
-    if manifest.permissions.hosts.is_some() {
-        caps.push(PluginCapability::Hosts);
-    }
-    if manifest.permissions.background.is_some() {
-        caps.push(PluginCapability::Background);
-    }
-    if manifest.permissions.programs.is_some() || !manifest.programs.is_empty() {
-        caps.push(PluginCapability::Programs);
-    }
-    if manifest.permissions.presence.is_some() {
-        caps.push(PluginCapability::Presence);
-    }
-    if !manifest.mcp_servers.is_empty() {
-        caps.push(PluginCapability::McpServers);
-    }
-    caps
-}
-
-/// Returns whether `manifest` requests any elevated permissions beyond a plain Restricted sandbox.
-pub fn manifest_has_elevated_permissions(manifest: &Manifest) -> bool {
-    !manifest_requested_capabilities(manifest).is_empty()
-}
-
 /// Filters `raw_settings` through `manifest.settings`, keeping only declared non-secret valid values.
 pub fn filter_non_secret_settings(
     manifest: &Manifest,
@@ -413,22 +338,8 @@ pub fn compute_plugin_sync_diff(
 ) -> PluginSyncDiff {
     let mut diff = PluginSyncDiff::default();
 
-    for (id, installed) in local_registry {
-        if installed.source == Source::File {
-            let name = local_manifests
-                .get(id)
-                .map_or_else(|| id.clone(), |m| m.name.clone());
-            diff.local_file_plugins.push(InformationalFilePlugin {
-                id: id.clone(),
-                name,
-                version: installed.version.clone(),
-                enabled: installed.enabled,
-            });
-        }
-    }
-
     for (id, entry) in remote_active {
-        if !is_valid_synced_plugin_id(id) {
+        if !is_plugin_id(id) {
             continue;
         }
         match entry.source {
@@ -484,7 +395,7 @@ pub fn compute_plugin_sync_diff(
     }
 
     for id in remote_removed {
-        if !is_valid_synced_plugin_id(id) || remote_active.contains_key(id) {
+        if !is_plugin_id(id) || remote_active.contains_key(id) {
             continue;
         }
         if let Some(installed) = local_registry.get(id)
@@ -619,7 +530,7 @@ impl PluginSyncBridge {
         let mut out = BTreeMap::new();
         let mut unreadable = BTreeSet::new();
         for (id, installed) in &registry {
-            if !is_valid_synced_plugin_id(id)
+            if !is_plugin_id(id)
                 || installed.source == Source::Dev
                 || pending_uninstalls.contains(id)
             {
@@ -746,25 +657,12 @@ impl PluginSyncBridge {
             changed_installed.insert(update.id.clone());
         }
 
-        let deferred_uninstalls: BTreeSet<String> =
-            diff.uninstall_marketplace_ids.iter().cloned().collect();
-
         let (snapshot_to_save, clear_gen, seq) = {
             let mut st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-            for id in remote_removed {
-                st.pending_approval.remove(id);
-                st.skipped.remove(id);
-                st.remote_file_plugins.remove(id);
-            }
-            for id in local_registry.keys() {
-                st.pending_approval.remove(id);
-                st.skipped.remove(id);
-                st.remote_file_plugins.remove(id);
-            }
             st.pending_uninstalls
                 .retain(|id| local_registry.contains_key(id) && !remote_active.contains_key(id));
             st.pending_uninstalls
-                .extend(deferred_uninstalls.iter().cloned());
+                .extend(diff.uninstall_marketplace_ids.iter().cloned());
 
             let mut next_pending = BTreeMap::new();
             for pending in &diff.pending_approval {
@@ -780,7 +678,8 @@ impl PluginSyncBridge {
                 .map(|item| (item.id.clone(), item.clone()))
                 .collect();
 
-            st.skipped.retain(|id| remote_active.contains_key(id));
+            st.skipped
+                .retain(|id| remote_active.contains_key(id) && !local_registry.contains_key(id));
             let clear_gen = self.clear_generation.load(Ordering::Acquire);
             let seq = self.persist_seq.fetch_add(1, Ordering::SeqCst) + 1;
             (st.clone(), clear_gen, seq)
@@ -794,27 +693,10 @@ impl PluginSyncBridge {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
             changes.changed_installed_ids.extend(changed_installed);
-            changes.pending_uninstall_ids.extend(deferred_uninstalls);
             changes.state_changed = true;
         }
         self.revision.fetch_add(1, Ordering::Release);
         Ok(diff)
-    }
-
-    /// Completes an explicitly approved marketplace plugin installation after signature and permission review.
-    pub fn complete_approved_install(
-        &self,
-        installer: &Installer,
-        review: &InstallReview,
-        listing: &Listing,
-        approved_retrust: bool,
-        synced: &SyncedPluginEntry,
-    ) -> Result<(), String> {
-        verify_synced_install_review(review, listing)?;
-        installer.install(review, approved_retrust)?;
-        apply_post_install_synced_choices(installer, &review.package.manifest, synced)?;
-        self.mark_installed_approved(&review.package.manifest.id)?;
-        Ok(())
     }
 
     pub fn pending_approvals(&self) -> Vec<PendingSyncedPlugin> {
@@ -865,7 +747,7 @@ impl PluginSyncBridge {
         let (snapshot, clear_gen, seq) = {
             let mut st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             st.pending_approval.remove(id);
-            if is_valid_synced_plugin_id(id) {
+            if is_plugin_id(id) {
                 st.skipped.insert(id.to_owned());
             }
             let clear_gen = self.clear_generation.load(Ordering::Acquire);
@@ -927,7 +809,6 @@ impl PluginSyncBridge {
                 .applied_changes
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            changes.pending_uninstall_ids.clear();
             changes.state_changed = true;
         }
         self.revision.fetch_add(1, Ordering::Release);
@@ -953,31 +834,6 @@ impl PluginSyncBridge {
         let token = self.clear_in_memory_state();
         self.remove_persisted_state_file(token);
     }
-}
-
-/// Reads locally file-installed non-dev plugins (read-only informational list).
-pub fn read_local_file_plugins(
-    user_root: &Path,
-    api_version: i64,
-) -> Result<Vec<InformationalFilePlugin>, String> {
-    let folders = plugin_folders_for_user_root(user_root);
-    let registry = load_non_dev_registry(&folders)?;
-    let mut out = Vec::new();
-    for (id, installed) in &registry {
-        if installed.source != Source::File {
-            continue;
-        }
-        let name = read_non_dev_manifest(&folders, id, api_version)
-            .map(|m| m.name)
-            .unwrap_or_else(|| id.clone());
-        out.push(InformationalFilePlugin {
-            id: id.clone(),
-            name,
-            version: installed.version.clone(),
-            enabled: installed.enabled,
-        });
-    }
-    Ok(out)
 }
 
 #[cfg(test)]
@@ -1306,8 +1162,6 @@ mod tests {
         assert_eq!(diff.pending_approval[0].id, missing_market);
         assert_eq!(diff.remote_file_plugins.len(), 1);
         assert_eq!(diff.remote_file_plugins[0].id, missing_file);
-        assert_eq!(diff.local_file_plugins.len(), 1);
-        assert_eq!(diff.local_file_plugins[0].id, FILE_ID);
 
         let updated = &reg[MARKET_ID];
         assert!(!updated.enabled);
@@ -1598,11 +1452,6 @@ mod tests {
         let review = installer
             .review_listed(files.clone(), &listing, &listing.versions[0], false)
             .unwrap();
-        assert!(manifest_has_elevated_permissions(&review.package.manifest));
-        assert_eq!(
-            manifest_requested_capabilities(&review.package.manifest),
-            vec![PluginCapability::Network]
-        );
 
         let mut wrong_key_listing = listing.clone();
         wrong_key_listing.public_key.key = [99; 32];
@@ -1620,9 +1469,10 @@ mod tests {
                 ("token".to_owned(), json!("secret-should-drop")),
             ]),
         };
-        bridge
-            .complete_approved_install(&installer, &review, &listing, false, &synced)
-            .unwrap();
+        verify_synced_install_review(&review, &listing).unwrap();
+        installer.install(&review, false).unwrap();
+        apply_post_install_synced_choices(&installer, &review.package.manifest, &synced).unwrap();
+        bridge.mark_installed_approved(MARKET_ID).unwrap();
 
         let installed = &installer.registry().unwrap()[MARKET_ID];
         assert_eq!(installed.source, Source::Marketplace);

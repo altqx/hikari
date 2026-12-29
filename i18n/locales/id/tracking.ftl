@@ -138,8 +138,6 @@ tracking-open-tracking-data = Buka data pelacakan
 
 tracking-tracking-data-txt = Data pelacakan (*.txt)
 
-tracking-all-files = Semua berkas (*)
-
 tracking-apply-motion-data = Terapkan data gerak
 
 tracking-motion-data = Data gerak

@@ -1,10 +1,9 @@
 use crate::registry::{AutomationRegistry, RegisteredScript, is_builtin_script};
 use crate::script_approval::{LoadPermission, content_sha256};
 use crate::script_host::{
-    DialogHandler, LuaScriptHost, RunOutcome, ScriptHostEvent, ScriptHostState, ServiceHandler,
+    DialogHandler, LuaScriptHost, ScriptHostEvent, ScriptHostState, ServiceHandler,
 };
-use hikari_lua_protocol::{DialogRequest, MacroSnapshot, ScriptState, ScriptStatus};
-use hikari_settings::{SettingType, SettingValue, Settings, SettingsStorage, convert, ids};
+use hikari_lua_protocol::{MacroSnapshot, ScriptState, ScriptStatus};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -17,8 +16,6 @@ pub type IncludesFor = Arc<dyn Fn(&str) -> String + Send + Sync + 'static>;
 /// Whether a script may load now; [`ScriptApprovals`](crate::ScriptApprovals) has the rule.
 pub type PermissionFor = Arc<dyn Fn(&str) -> LoadPermission + Send + Sync + 'static>;
 pub type ManagerObserver = Arc<dyn Fn() + Send + Sync + 'static>;
-pub type RunFinishedHook = Arc<dyn Fn(&str, RunOutcome, &str) + Send + Sync + 'static>;
-pub type LogHook = Arc<dyn Fn(&str, &str, i32) + Send + Sync + 'static>;
 
 struct ScriptEntry {
     host: Arc<LuaScriptHost>,
@@ -76,8 +73,6 @@ pub struct AutomationManager {
     entries: BTreeMap<String, ScriptEntry>,
     registry: AutomationRegistry,
     observer: Option<ManagerObserver>,
-    run_finished: Option<RunFinishedHook>,
-    log_hook: Option<LogHook>,
     dialog_handler: Option<DialogHandler>,
     service_handler: Option<ServiceHandler>,
     grace_ms: u64,
@@ -98,8 +93,6 @@ impl AutomationManager {
             entries: BTreeMap::new(),
             registry: AutomationRegistry::default(),
             observer: None,
-            run_finished: None,
-            log_hook: None,
             dialog_handler: None,
             service_handler: None,
             grace_ms: 3000,
@@ -119,14 +112,6 @@ impl AutomationManager {
 
     pub fn set_observer(&mut self, observer: ManagerObserver) {
         self.observer = Some(observer);
-    }
-
-    pub fn set_run_finished_hook(&mut self, hook: RunFinishedHook) {
-        self.run_finished = Some(hook);
-    }
-
-    pub fn set_log_hook(&mut self, hook: LogHook) {
-        self.log_hook = Some(hook);
     }
 
     pub fn set_dialog_handler(&mut self, handler: Option<DialogHandler>) {
@@ -183,36 +168,6 @@ impl AutomationManager {
         }
     }
 
-    /// Reads `automation.traceLevel` from `settings` and applies it live.
-    pub fn sync_trace_level<S: SettingsStorage>(&mut self, settings: &Settings<S>) {
-        let raw = settings.integer(ids::AUTOMATION_TRACE_LEVEL);
-        let level = raw.clamp(i64::from(MIN_TRACE_LEVEL), i64::from(MAX_TRACE_LEVEL)) as i32;
-        self.set_trace_level(level);
-    }
-
-    /// Applies `automation.traceLevel` when `id` matches; returns `true` when handled.
-    pub fn setting_changed<S: SettingsStorage>(
-        &mut self,
-        id: &str,
-        settings: &Settings<S>,
-    ) -> bool {
-        if id != ids::AUTOMATION_TRACE_LEVEL {
-            return false;
-        }
-        self.sync_trace_level(settings);
-        true
-    }
-
-    /// Applies a `SettingValue` delivered by `Hub::bind` for `automation.traceLevel`.
-    pub fn apply_trace_level_value(&mut self, value: &SettingValue) -> bool {
-        let SettingValue::Int(raw) = convert(value, SettingType::Int) else {
-            return false;
-        };
-        let level = raw.clamp(i64::from(MIN_TRACE_LEVEL), i64::from(MAX_TRACE_LEVEL)) as i32;
-        self.set_trace_level(level);
-        true
-    }
-
     pub fn drain_events(&self) -> Vec<(String, ScriptHostEvent)> {
         std::mem::take(&mut *self.events.lock().unwrap_or_else(PoisonError::into_inner))
     }
@@ -244,22 +199,7 @@ impl AutomationManager {
         let path_owned = path.to_owned();
         let events = Arc::clone(&self.events);
         let observer = self.observer.clone();
-        let run_finished = self.run_finished.clone();
-        let log_hook = self.log_hook.clone();
         host.set_listener(Arc::new(move |ev| {
-            match &ev {
-                ScriptHostEvent::Finished { outcome, message } => {
-                    if let Some(cb) = &run_finished {
-                        cb(&path_owned, *outcome, message);
-                    }
-                }
-                ScriptHostEvent::Logged { text, level } => {
-                    if let Some(cb) = &log_hook {
-                        cb(&path_owned, text, *level);
-                    }
-                }
-                _ => {}
-            }
             events
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
@@ -406,32 +346,6 @@ impl AutomationManager {
         entry.host.validate(ordinal, snapshot)
     }
 
-    pub fn run_filter(
-        &self,
-        path: &str,
-        filter_index: i32,
-        snapshot: &MacroSnapshot,
-        settings: &DialogRequest,
-    ) -> bool {
-        if self.shutting_down || self.busy() {
-            return false;
-        }
-        let Some(entry) = self.entries.get(path) else {
-            return false;
-        };
-        entry.host.run_filter(filter_index, snapshot, settings)
-    }
-
-    pub fn filter_config(&self, path: &str, filter_index: i32, snapshot: &MacroSnapshot) -> bool {
-        if self.shutting_down || self.busy() {
-            return false;
-        }
-        let Some(entry) = self.entries.get(path) else {
-            return false;
-        };
-        entry.host.filter_config(filter_index, snapshot)
-    }
-
     pub fn check(&self, path: &str, snapshot: &MacroSnapshot, budget: Duration) -> bool {
         if self.shutting_down {
             return false;
@@ -533,50 +447,5 @@ impl Drop for AutomationManager {
         for entry in self.entries.values() {
             entry.host.terminate();
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use hikari_settings::{Defaults, Hub, MemoryStorage, WindowId, find_setting};
-    use std::cell::RefCell;
-    use std::rc::Rc;
-
-    #[test]
-    fn trace_level_syncs_clamps_and_reloads_via_settings_and_hub() {
-        let mut settings = Settings::new(MemoryStorage::default());
-        let mut manager = AutomationManager::new("/nonexistent/hikari-lua-helper", "");
-        assert_eq!(manager.trace_level(), 3);
-
-        settings.set(ids::AUTOMATION_TRACE_LEVEL, 5_i64).unwrap();
-        assert!(manager.setting_changed(ids::AUTOMATION_TRACE_LEVEL, &settings));
-        assert_eq!(manager.trace_level(), 5);
-        assert!(!manager.setting_changed(ids::AUTOMATION_RUN_LOG_TIMES, &settings));
-
-        settings.set(ids::AUTOMATION_TRACE_LEVEL, 99_i64).unwrap();
-        manager.sync_trace_level(&settings);
-        assert_eq!(manager.trace_level(), MAX_TRACE_LEVEL);
-
-        settings.set(ids::AUTOMATION_TRACE_LEVEL, -4_i64).unwrap();
-        manager.sync_trace_level(&settings);
-        assert_eq!(manager.trace_level(), MIN_TRACE_LEVEL);
-
-        let manager_rc = Rc::new(RefCell::new(manager));
-        let mut hub = Hub::new(Defaults::default());
-        let w = WindowId(1);
-        hub.open_window(w, None, false);
-        let target = Rc::clone(&manager_rc);
-        hub.bind(
-            find_setting(ids::AUTOMATION_TRACE_LEVEL).unwrap(),
-            w,
-            move |val| {
-                target.borrow_mut().apply_trace_level_value(val);
-            },
-        );
-        hub.set(ids::AUTOMATION_TRACE_LEVEL, 4_i64).unwrap();
-        assert_eq!(manager_rc.borrow().trace_level(), 4);
-        hub.reset(ids::AUTOMATION_TRACE_LEVEL);
-        assert_eq!(manager_rc.borrow().trace_level(), 3);
     }
 }

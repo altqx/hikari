@@ -122,8 +122,6 @@ settings-import-import-setting-s =
 
 settings-import-close = Fechar
 
-settings-import-to-import-of-changes-unchanged = { $arg1 } a importar de { $arg2 } alterações, { $arg3 } inalteradas, { $arg4 } não resolvidas, { $arg5 } excluídas, { $arg6 } descontinuadas
-
 settings-import-nothing-to-import-was-found = Nada encontrado para importar. Escolha outra pasta.
 
 settings-import-holds-no-legacy-settings-no = Nenhuma configuração da versão anterior encontrada em { $arg1 } (faltam as pastas "Config" ou "Dictionary").

@@ -1,5 +1,4 @@
-//! `hikarisub convert`, which converts an `.ass` file to `.hss` without a window or a display.
-
+use std::fmt::Display;
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf, absolute};
@@ -198,6 +197,10 @@ impl CliError {
             message: message.into(),
         }
     }
+
+    fn at(code: &'static str, path: &Path, why: impl Display) -> Self {
+        Self::new(code, format!("{}: {why}", path.display()))
+    }
 }
 
 struct ResolvedPath {
@@ -287,40 +290,35 @@ impl Wanted {
         let output_target = SaveTarget::of(&resolved_output.path);
 
         if output_target == input_target {
-            return Err(CliError::new(
+            return Err(CliError::at(
                 "same_file",
-                format!(
-                    "{}: output path must not overwrite the input file",
-                    self.output.display()
-                ),
+                &self.output,
+                "output path must not overwrite the input file",
             ));
         }
         if fs::metadata(&resolved_output.path).is_ok_and(|meta| meta.is_dir()) {
-            return Err(CliError::new(
+            return Err(CliError::at(
                 "io_error",
-                format!("{}: output path is a directory", self.output.display()),
+                &self.output,
+                "output path is a directory",
             ));
         }
         if !self.force
             && (resolved_output.dangling_symlink
                 || fs::symlink_metadata(&resolved_output.path).is_ok())
         {
-            return Err(CliError::new(
+            return Err(CliError::at(
                 "output_exists",
-                format!(
-                    "{}: output file already exists (pass --force to overwrite)",
-                    self.output.display()
-                ),
+                &self.output,
+                "output file already exists (pass --force to overwrite)",
             ));
         }
 
         let out_dir = resolved_output.path.parent().ok_or_else(|| {
-            CliError::new(
+            CliError::at(
                 "io_error",
-                format!(
-                    "{}: output path has no parent directory",
-                    self.output.display()
-                ),
+                &self.output,
+                "output path has no parent directory",
             )
         })?;
 
@@ -329,30 +327,24 @@ impl Wanted {
                 let resolved_styles = normalize_and_resolve(styles_path, "invalid_styles_path")?;
                 let styles_target = SaveTarget::of(&resolved_styles.path);
                 if styles_target == input_target {
-                    return Err(CliError::new(
+                    return Err(CliError::at(
                         "same_file",
-                        format!(
-                            "{}: styles output path must not overwrite the input file",
-                            styles_path.display()
-                        ),
+                        styles_path,
+                        "styles output path must not overwrite the input file",
                     ));
                 }
                 if styles_target == output_target {
-                    return Err(CliError::new(
+                    return Err(CliError::at(
                         "same_file",
-                        format!(
-                            "{}: styles output path must not match the main output file",
-                            styles_path.display()
-                        ),
+                        styles_path,
+                        "styles output path must not match the main output file",
                     ));
                 }
                 if fs::metadata(&resolved_styles.path).is_ok_and(|meta| meta.is_dir()) {
-                    return Err(CliError::new(
+                    return Err(CliError::at(
                         "invalid_styles_path",
-                        format!(
-                            "{}: styles output path is a directory",
-                            styles_path.display()
-                        ),
+                        styles_path,
+                        "styles output path is a directory",
                     ));
                 }
                 let rel = compute_styles_include(
@@ -431,33 +423,21 @@ impl Wanted {
 }
 
 fn read_input_bytes(resolved_path: &Path, display_path: &Path) -> Result<Vec<u8>, CliError> {
-    let mut file = File::open(resolved_path).map_err(|err| {
-        CliError::new(
-            "io_error",
-            format!("{}: cannot open input: {err}", display_path.display()),
-        )
-    })?;
-    let meta = file.metadata().map_err(|err| {
-        CliError::new(
-            "io_error",
-            format!("{}: cannot stat input: {err}", display_path.display()),
-        )
-    })?;
+    let io_error = |why: String| CliError::at("io_error", display_path, why);
+    let mut file =
+        File::open(resolved_path).map_err(|err| io_error(format!("cannot open input: {err}")))?;
+    let meta = file
+        .metadata()
+        .map_err(|err| io_error(format!("cannot stat input: {err}")))?;
     if !meta.is_file() {
-        return Err(CliError::new(
-            "io_error",
-            format!(
-                "{}: input path is not a regular file",
-                display_path.display()
-            ),
-        ));
+        return Err(io_error("input path is not a regular file".to_owned()));
     }
     if meta.len() > MAX_SUBTITLE_INPUT_BYTES as u64 {
-        return Err(CliError::new(
+        return Err(CliError::at(
             "input_too_large",
+            display_path,
             format!(
-                "{}: input is {} bytes, exceeding limit of {MAX_SUBTITLE_INPUT_BYTES} bytes",
-                display_path.display(),
+                "input is {} bytes, exceeding limit of {MAX_SUBTITLE_INPUT_BYTES} bytes",
                 meta.len()
             ),
         ));
@@ -467,22 +447,13 @@ fn read_input_bytes(resolved_path: &Path, display_path: &Path) -> Result<Vec<u8>
     file.by_ref()
         .take(limit)
         .read_to_end(&mut bytes)
-        .map_err(|err| {
-            CliError::new(
-                "io_error",
-                format!("{}: failed reading input: {err}", display_path.display()),
-            )
-        })?;
+        .map_err(|err| io_error(format!("failed reading input: {err}")))?;
     Ok(bytes)
 }
 
 fn write_output_file(path: &Path, bytes: &[u8]) -> Result<(), CliError> {
-    atomic_write(path, bytes, None).map_err(|err| {
-        CliError::new(
-            "io_error",
-            format!("{}: failed writing output: {err:?}", path.display()),
-        )
-    })?;
+    atomic_write(path, bytes, None)
+        .map_err(|err| CliError::at("io_error", path, format!("failed writing output: {err:?}")))?;
     Ok(())
 }
 
@@ -496,17 +467,14 @@ fn resolve_with_hops(
     hops: usize,
 ) -> Result<ResolvedPath, CliError> {
     if hops > MAX_SYMLINK_HOPS {
-        return Err(CliError::new(
+        return Err(CliError::at(
             error_code,
-            format!("{}: too many symbolic link levels", path.display()),
+            path,
+            "too many symbolic link levels",
         ));
     }
-    let abs = absolute(path).map_err(|err| {
-        CliError::new(
-            error_code,
-            format!("{}: invalid path: {err}", path.display()),
-        )
-    })?;
+    let abs = absolute(path)
+        .map_err(|err| CliError::at(error_code, path, format!("invalid path: {err}")))?;
     let mut resolved = PathBuf::new();
     let mut dangling_symlink = false;
     let components: Vec<Component<'_>> = abs.components().collect();
@@ -530,10 +498,7 @@ fn resolve_with_hops(
                     .is_ok_and(|meta| meta.file_type().is_symlink())
                 {
                     let target = fs::read_link(&resolved).map_err(|err| {
-                        CliError::new(
-                            error_code,
-                            format!("{}: unreadable symbolic link: {err}", path.display()),
-                        )
+                        CliError::at(error_code, path, format!("unreadable symbolic link: {err}"))
                     })?;
                     let mut next = if target.is_absolute() {
                         target
@@ -570,33 +535,22 @@ fn compute_styles_include(
         .and_then(|root| normalize_and_resolve(&root, "invalid_styles_path").ok())
         .map(|resolved| resolved.path);
     let allowed_root = project.as_deref().unwrap_or(out_dir);
+    let invalid = |why: String| CliError::at("invalid_styles_path", styles_display, why);
     if !styles_resolved.starts_with(allowed_root) {
-        return Err(CliError::new(
-            "invalid_styles_path",
-            format!(
-                "{}: extracted styles file must reside inside {}",
-                styles_display.display(),
-                allowed_root.display()
-            ),
-        ));
+        return Err(invalid(format!(
+            "extracted styles file must reside inside {}",
+            allowed_root.display()
+        )));
     }
     let rel = relative_file_path(out_dir, styles_resolved).ok_or_else(|| {
-        CliError::new(
-            "invalid_styles_path",
-            format!(
-                "{}: cannot compute relative include path from {}",
-                styles_display.display(),
-                out_dir.display()
-            ),
-        )
+        invalid(format!(
+            "cannot compute relative include path from {}",
+            out_dir.display()
+        ))
     })?;
     if rel.is_empty() || (project.is_none() && rel.starts_with("..")) {
-        return Err(CliError::new(
-            "invalid_styles_path",
-            format!(
-                "{}: extracted styles path escapes output folder",
-                styles_display.display()
-            ),
+        return Err(invalid(
+            "extracted styles path escapes output folder".to_owned(),
         ));
     }
     Ok(rel)
@@ -638,59 +592,46 @@ fn resolve_attachment_path(
 }
 
 fn map_convert_error(input: &Path, err: HeadlessConvertError) -> CliError {
-    match err {
-        HeadlessConvertError::Load(SubtitleLoadError::InputTooLarge { bytes, max_bytes }) => {
-            CliError::new(
-                "input_too_large",
-                format!(
-                    "{}: input is {bytes} bytes, exceeding limit of {max_bytes} bytes",
-                    input.display()
-                ),
-            )
-        }
-        HeadlessConvertError::Load(SubtitleLoadError::AllocationFailed { .. }) => CliError::new(
-            "convert_failed",
-            format!("{}: failed allocating buffer for input", input.display()),
+    let (code, why) = match err {
+        HeadlessConvertError::Load(SubtitleLoadError::InputTooLarge { bytes, max_bytes }) => (
+            "input_too_large",
+            format!("input is {bytes} bytes, exceeding limit of {max_bytes} bytes"),
         ),
-        HeadlessConvertError::UnsupportedEncoding => CliError::new(
+        HeadlessConvertError::Load(SubtitleLoadError::AllocationFailed { .. }) => (
+            "convert_failed",
+            "failed allocating buffer for input".to_owned(),
+        ),
+        HeadlessConvertError::UnsupportedEncoding => (
             "unsupported_encoding",
-            format!(
-                "{}: input uses an unsupported text encoding (convert to UTF-8 first)",
-                input.display()
-            ),
+            "input uses an unsupported text encoding (convert to UTF-8 first)".to_owned(),
         ),
-        HeadlessConvertError::InvalidUtf8 => CliError::new(
+        HeadlessConvertError::InvalidUtf8 => (
             "invalid_utf8",
-            format!(
-                "{}: input contains invalid UTF-8 bytes (convert to UTF-8 first)",
-                input.display()
-            ),
+            "input contains invalid UTF-8 bytes (convert to UTF-8 first)".to_owned(),
         ),
-        HeadlessConvertError::Convert(ConvertError::NotAss) => CliError::new(
-            "not_ass",
-            format!("{}: input is not a convertible .ass file", input.display()),
-        ),
-        HeadlessConvertError::Convert(ConvertError::IdGeneration(err)) => CliError::new(
+        HeadlessConvertError::Convert(ConvertError::NotAss) => {
+            ("not_ass", "input is not a convertible .ass file".to_owned())
+        }
+        HeadlessConvertError::Convert(ConvertError::IdGeneration(err)) => (
             "convert_failed",
-            format!("{}: failed generating block IDs: {err}", input.display()),
+            format!("failed generating block IDs: {err}"),
         ),
-        HeadlessConvertError::Save(refusal) => CliError::new(
-            "save_refused",
-            format!("{}: {}", input.display(), refusal_summary(&refusal)),
-        ),
-        HeadlessConvertError::InvalidIncludePath(path) => CliError::new(
-            "invalid_styles_path",
-            format!("{path}: invalid include path"),
-        ),
-        HeadlessConvertError::InvalidOutput(diagnostics) => CliError::new(
+        HeadlessConvertError::Save(refusal) => ("save_refused", refusal_summary(&refusal)),
+        HeadlessConvertError::InvalidIncludePath(path) => {
+            return CliError::new(
+                "invalid_styles_path",
+                format!("{path}: invalid include path"),
+            );
+        }
+        HeadlessConvertError::InvalidOutput(diagnostics) => (
             "invalid_output",
             format!(
-                "{}: generated .hss failed validation ({} diagnostics)",
-                input.display(),
+                "generated .hss failed validation ({} diagnostics)",
                 diagnostics.len()
             ),
         ),
-    }
+    };
+    CliError::at(code, input, why)
 }
 
 fn refusal_summary(refusal: &HssSaveRefusal) -> String {

@@ -19,7 +19,6 @@ use crate::kept_files::ProjectList;
 use crate::marks::RowMarks;
 use crate::registry::{ApiResult, Caller};
 
-/// Minimal workspace view exposed to API operations.
 #[derive(Clone, Debug)]
 pub struct WorkspaceDocument {
     pub id: DocumentId,
@@ -588,14 +587,12 @@ pub trait TypesetHost {
     fn measure(&self) -> hikari_visual_tools::PerspectiveTextMeasure<'_>;
 }
 
-/// Payload of an attached motion track exposed to `motion.*` operations.
 #[derive(Clone, Debug, PartialEq)]
 pub enum MotionTrackKind {
     AfterEffects(hikari_motion_data::Track),
     PowerPin(hikari_visual_tools::PowerPin),
 }
 
-/// A motion track attached to a document or confined workspace folder.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AttachedMotionTrack {
     pub id: String,
@@ -605,7 +602,6 @@ pub struct AttachedMotionTrack {
     pub kind: MotionTrackKind,
 }
 
-/// Host-provided motion tracks for `motion.inspect` and `motion.apply_tracking`.
 pub trait MotionHost {
     fn tracks(
         &self,
@@ -616,7 +612,6 @@ pub trait MotionHost {
     }
 }
 
-/// Host-provided font discovery and confined project font directories for `fonts.*` operations.
 pub trait FontHost {
     fn service(&self) -> Option<&dyn FontServicePort> {
         None
@@ -631,7 +626,6 @@ pub trait FontHost {
     }
 }
 
-/// Failure loading or selecting a spell-checking dictionary for `spelling.check`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SpellingHostError {
     Unavailable(String),
@@ -641,7 +635,6 @@ pub enum SpellingHostError {
     },
 }
 
-/// Host-provided Hunspell / spelling checker access for `spelling.check`.
 pub trait SpellingHost {
     fn active_language(&self) -> Option<String>;
 
@@ -653,7 +646,6 @@ pub trait SpellingHost {
     ) -> Result<Arc<dyn SpellChecker>, SpellingHostError>;
 }
 
-/// Failure running grammar analysis for `grammar.check`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GrammarHostError {
     Unavailable(String),
@@ -661,7 +653,6 @@ pub enum GrammarHostError {
     Failed(String),
 }
 
-/// Host-provided Harper grammar checking access for `grammar.check`.
 pub trait GrammarHost {
     fn dialect(&self) -> Option<String> {
         None
@@ -712,7 +703,6 @@ pub trait KaraokeTemplaterHost {
     fn preview(&mut self, snapshot: &hikari_lua_protocol::MacroSnapshot) -> TemplatePreviewOutcome;
 }
 
-/// Host-provided external forced-alignment service for `align.run`.
 pub trait AlignHost {
     fn available_programs(&self) -> Vec<String> {
         Vec::new()
@@ -894,13 +884,6 @@ pub trait MediaMuxHost {
     }
 }
 
-/// Extension handler for domain-specific operation groups wired by L4/domain crates
-/// (video/audio media, automation/macros, karaoke, typeset, node effects).
-pub trait OperationDelegate {
-    fn handle(&mut self, operation: &str, caller: &Caller, params: &Value) -> Option<ApiResult>;
-}
-
-/// Outcome of asking the host workspace to open a confined subtitle file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OpenDocumentOutcome {
     /// Tab is open and active (either newly opened or already open).
@@ -909,12 +892,12 @@ pub enum OpenDocumentOutcome {
         already_open: bool,
     },
     /// Opening was queued asynchronously on the host UI.
-    Queued { path: String },
-    /// Opening failed or was refused by the host.
+    Queued {
+        path: String,
+    },
     Failed(String),
 }
 
-/// Outcome of asking the host workspace to reload an open document from disk.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReloadDocumentOutcome {
     Reloaded {
@@ -936,7 +919,6 @@ pub enum ReloadDocumentOutcome {
     Failed(String),
 }
 
-/// Host port for switching tabs, opening confined subtitle documents, and reloading from disk.
 pub trait WorkspaceHost {
     fn activate_document(&mut self, document: DocumentId) -> bool;
     fn open_file(&mut self, path: &Path) -> OpenDocumentOutcome;
@@ -952,7 +934,6 @@ pub trait WorkspaceHost {
     }
 }
 
-/// Request to evaluate `.hss` generator blocks when trusted.
 pub struct HssTemplateEvalRequest<'a> {
     pub document: Option<DocumentId>,
     pub source: &'a [u8],
@@ -961,7 +942,6 @@ pub struct HssTemplateEvalRequest<'a> {
     pub resolver: &'a dyn hikari_hss::IncludeResolver,
 }
 
-/// Outcome of trusted `.hss` template/generator evaluation for `hss.check`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HssTemplateEvalOutcome {
     Evaluated {
@@ -973,7 +953,6 @@ pub enum HssTemplateEvalOutcome {
     Untrusted,
 }
 
-/// Outcome of previewing `.hss` `[template]` output for one karaoke source line.
 #[derive(Clone, Debug)]
 pub enum HssTemplatePreviewOutcome {
     Lines(Vec<hikari_subtitle::Line>),
@@ -981,7 +960,6 @@ pub enum HssTemplatePreviewOutcome {
     Failed(String),
 }
 
-/// Host port for trusted `.hss` `[template]` and generator evaluation.
 pub trait HssTemplateHost {
     /// Evaluates `.hss` generator blocks when trusted; returns `None` while slow work runs.
     fn evaluate_templates(
@@ -1065,5 +1043,4 @@ pub struct ApiHost<'a> {
     pub problems: Option<&'a mut Problems>,
     pub marks: Option<&'a mut RowMarks>,
     pub regex: Option<&'a dyn RegexEngine>,
-    pub delegate: Option<&'a mut dyn OperationDelegate>,
 }

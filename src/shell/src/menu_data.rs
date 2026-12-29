@@ -574,20 +574,10 @@ pub fn default_menu_bar() -> MenuBarModel {
                 MenuItem::submenu(
                     "view-layout",
                     "main-window-layout",
-                    vec![
-                        MenuItem::label_only("automation-editing"),
-                        MenuItem::label_only("options-timing"),
-                        MenuItem::label_only("main-window-translation"),
-                        MenuItem::label_only("automation-typesetting"),
-                        MenuItem::label_only("audio-karaoke"),
-                        MenuItem::Separator,
-                        MenuItem::label_only("workspace-save-layout-as-6ca35613"),
-                        MenuItem::label_only("workspace-reset-this-layout"),
-                        MenuItem::label_only("workspace-restore-the-previous-layout"),
-                        MenuItem::label_only("workspace-manage-layouts"),
-                        MenuItem::Separator,
-                        MenuItem::command("GLOBAL_TOGGLE_LOCK_LAYOUT", "hotkeys-lock-layout"),
-                    ],
+                    vec![MenuItem::command(
+                        "GLOBAL_TOGGLE_LOCK_LAYOUT",
+                        "hotkeys-lock-layout",
+                    )],
                 ),
                 MenuItem::Separator,
                 MenuItem::command("GLOBAL_TOGGLE_LEFT_SIDE_BAR", "workspace-left-side-bar"),
@@ -599,16 +589,7 @@ pub fn default_menu_bar() -> MenuBarModel {
                     "view-panels",
                     "main-window-panels",
                     vec![
-                        MenuItem::submenu(
-                            "view-panels-video",
-                            "video-video-86a80ffa",
-                            vec![
-                                MenuItem::label_only("main-window-show"),
-                                MenuItem::label_only("main-window-float"),
-                                MenuItem::Separator,
-                                MenuItem::label_only("main-window-close"),
-                            ],
-                        ),
+                        MenuItem::submenu("view-panels-video", "video-video-86a80ffa", vec![]),
                         MenuItem::submenu("view-panels-audio", "audio-audio", vec![]),
                         MenuItem::submenu("view-panels-grid", "getting-started-grid", vec![]),
                         MenuItem::submenu(

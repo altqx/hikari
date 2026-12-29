@@ -67,10 +67,6 @@ impl BuiltinTheme {
         }
     }
 
-    pub fn from_id(id: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|b| b.id() == id)
-    }
-
     pub const fn of_type(theme_type: ThemeType) -> Self {
         match theme_type {
             ThemeType::Light => Self::Light,
@@ -196,10 +192,6 @@ impl Roles {
         Self { values }
     }
 
-    pub const fn as_array(&self) -> &[Colour; ROLE_COUNT] {
-        &self.values
-    }
-
     pub const fn get(&self, role: ThemeRole) -> Colour {
         self.values[role.index()]
     }
@@ -288,15 +280,6 @@ pub struct AccentChoice {
     pub accent: Colour,
     pub on_accent: Option<Colour>,
     pub select: Colour,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[repr(usize)]
-pub enum GridLabel {
-    Normal = 0,
-    Modified = 1,
-    Saved = 2,
-    Doubtful = 3,
 }
 
 pub const GRID_LABEL_NAMES: [&str; 4] = ["normal", "modified", "saved", "doubtful"];
@@ -481,7 +464,6 @@ impl ThemeMetrics {
     pub const SMALL_CONTROL_HEIGHT: f32 = 22.0;
     pub const HEADER_HEIGHT: f32 = 30.0;
     pub const TITLE_BAR_HEIGHT: f32 = 36.0;
-    pub const DIALOG_TITLE_BAR_HEIGHT: f32 = 32.0;
     pub const STATUS_BAR_HEIGHT: f32 = 24.0;
     pub const GRID_ROW_HEIGHT: f32 = 22.0;
     pub const GRID_HEADER_HEIGHT: f32 = 24.0;

@@ -417,8 +417,6 @@ options-open-video-from-the-context = 從右鍵功能表開啟影片時直接進
 
 options-open-video-at-the-active = 開啟影片時直接跳至目前列的時間
 
-options-player = 播放器
-
 options-subtitles-on-video = 影片字幕顯示
 
 options-preview-subtitles-at = 字幕預覽解析度
@@ -440,8 +438,6 @@ options-decoding = 解碼
 options-decode-video-with-the-graphics-card = 使用顯示卡硬體解碼影片
 
 options-plays-large-videos-more-smoothly-turn = 可提升大型影片播放流暢度；若畫面異常或黑屏請關閉。將於下次開啟影片時生效。
-
-options-applies-when-the-video-opens = 將於下次開啟影片時生效。
 
 options-preferred-audio = 偏好音訊引擎
 
@@ -864,8 +860,6 @@ options-hikarisub-makes-each-request-over = HikariSub 僅透過 HTTPS 向安裝�
 
 options-shortcuts-hotkeys-txt = 快速鍵 (Hotkeys.txt)
 
-options-all-files = 所有檔案 (*)
-
 options-import-legacy-shortcuts-a251f077 = 匯入舊版快速鍵
 
 options-vector-clip-smoothing = 向量裁切平滑度
@@ -921,13 +915,6 @@ options-blue = 藍
 options-purple = 紫
 
 options-pink = 粉紅
-
-options-themes = 主題
-
-options-a-built-in-theme-could = 無法讀取內建主題，已改用「深色」。
-
-# A plugin's spelling dictionary: %1 is its title, %2 the plugin's name.
-options-text-a99d9f30 = { $arg1 }（{ $arg2 }）
 
 options-put-dic-and-aff-files = 請將 .dic 與 .aff 檔案放入「Dictionary」資料夾
 
@@ -1317,8 +1304,6 @@ options-not-offered-hikarisub-can-t = 無法提供：HikariSub 無法在此系�
 options-on-windows-this-agent-runs = 在 Windows 上，此代理以降低的權限執行，仍可讀取您的檔案及其他應用程式儲存的密碼，但無法讀取 HikariSub 的金鑰。
 
 options-is-older-than-the-oldest-031309b8 = { $arg1 } 低於 HikariSub 支援的最低版本（{ $arg2 }），請在終端機執行：
-
-options-command = 指令
 
 options-arguments = 參數
 
@@ -1725,8 +1710,6 @@ options-a-project-can-t-set-0a50e93a = 專案無法設定「{ $arg1 }」。
 options-project-toml-can-t-be = 無法寫入 project.toml。
 
 options-keep-the-layout-when-splitting = 依卡拉OK 音節分割時維持排版位置
-
-options-fit-video-panel-to-video = 使影片面板符合影片比例
 
 options-resize-the-video-panel-to-match = 調整影片面板大小以配合影片長寬比。
 

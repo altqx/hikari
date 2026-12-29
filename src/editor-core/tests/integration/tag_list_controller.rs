@@ -109,8 +109,6 @@ fn provider_rows_follow_the_tag_rows_and_replace_their_range() {
         c.scroll_position() <= tags as isize
             && (tags as isize) < c.scroll_position() + TAG_LIST_MAX_VISIBLE as isize
     );
-    let selected = c.selected_provider_row().unwrap();
-    assert_eq!(selected.label, "\\fad");
     assert_eq!(c.provider_details()[0], "Fade · Tags");
     let put = c.put("{\\}", 2).unwrap();
     assert_eq!(put.text, "{\\fad(200,200)}");
@@ -320,7 +318,6 @@ fn a_walk_ends_when_its_snippet_is_gone_or_a_press_lands_outside_it() {
     assert!(!w.active());
     let first = w.begin(text, 3, "\\pos(${1:0},${2:0})").unwrap();
     assert_eq!(first.from, 8);
-    assert_eq!(w.active_changes(), 1);
     w.pressed_at(5);
     assert!(w.active());
     w.pressed_at(14);

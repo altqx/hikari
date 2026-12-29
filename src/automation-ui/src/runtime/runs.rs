@@ -5,9 +5,9 @@ use std::time::Duration;
 
 use gpui::{App, Context, Entity};
 use hikari_automation::{
-    AutomationManager, MacroApplyFailure, RunLineLevel, RunOutcome, ScriptHostState,
-    apply_macro_result, dependency_validations, macro_snapshot_of, read_karaoke_report,
-    script_file_name, set_staged_script_resolution, snapshot_for_macro,
+    AutomationManager, RunLineLevel, RunOutcome, ScriptHostState, apply_macro_result,
+    dependency_validations, macro_snapshot_of, read_karaoke_report, script_file_name,
+    set_staged_script_resolution, snapshot_for_macro,
 };
 use hikari_document::CommandRefusal;
 use hikari_lua_protocol::MacroResult;
@@ -24,10 +24,10 @@ use crate::progress::MacroFinishKind;
 
 const REPORT_SHOWN_FOR: Duration = Duration::from_secs(10);
 
-fn refusal_text(failure: &MacroApplyFailure) -> &'static str {
-    match failure.refusal {
-        Some(CommandRefusal::StaleRevision) => "automation-the-document-changed-while-the",
-        Some(CommandRefusal::Protected) => "automation-the-protected-reference-can-t",
+fn refusal_text(refusal: CommandRefusal) -> &'static str {
+    match refusal {
+        CommandRefusal::StaleRevision => "automation-the-document-changed-while-the",
+        CommandRefusal::Protected => "automation-the-protected-reference-can-t",
         _ => "automation-the-macro-s-changes-could",
     }
 }
@@ -39,7 +39,6 @@ fn set_locked(session: &Entity<DocumentSessionEntity>, locked: bool, cx: &mut Ap
     });
 }
 
-/// Starts the next validation of `run`, or the macro itself once every one has agreed.
 fn start_step(manager: &AutomationManager, run: &mut ActiveRun) -> bool {
     while let Some(validation) = run.validations.get(run.step) {
         let ready = manager
@@ -269,14 +268,11 @@ impl AutomationRuntime {
         if matches!(outcome, RunOutcome::Ok | RunOutcome::Failed)
             && !run.cancelled_at_dialog.load(Ordering::SeqCst)
         {
-            let alias = format!("{}:{}", script_file_name(&run.path), run.ordinal);
             self.repeat.record_completed_run(
                 run.path.clone(),
                 run.ordinal,
                 run.macro_name.clone(),
-                alias,
                 dialogs.clone(),
-                false,
             );
         }
         let id = self.progress.run_id();
@@ -329,8 +325,8 @@ impl AutomationRuntime {
                 apply_macro_result(s, &run.snapshot, result, &run.macro_name, "")
             })
         });
-        if let Err(failure) = applied {
-            return (MacroFinishKind::Refused, tr(cx, refusal_text(&failure)));
+        if let Err(refusal) = applied {
+            return (MacroFinishKind::Refused, tr(cx, refusal_text(refusal)));
         }
         let Some(report) = read_karaoke_report(&result.report) else {
             return (MacroFinishKind::Applied, String::new());

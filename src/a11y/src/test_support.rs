@@ -1,7 +1,7 @@
 use gpui::VisualTestContext;
 use hikari_a11y_core::A11yTreeSnapshot;
 
-pub use crate::capture_tree_from_window;
+use crate::capture_tree_from_window;
 
 /// Activates accessibility on the test window and pumps a frame so the tree populates.
 pub fn activate_a11y(cx: &mut VisualTestContext) {

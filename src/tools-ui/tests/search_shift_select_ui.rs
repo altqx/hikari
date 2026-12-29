@@ -9,7 +9,6 @@ use std::time::Duration;
 use common::{open_ass_in_workspace, setup_env, temp_dir};
 use gpui::{App, AppContext as _, TestAppContext, VisualTestContext};
 use hikari_document::{LineId, Selection};
-use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
     CommandAvailability, CommandRegistry, FramedView, SearchHitsGlobal, WorkspaceHandle,
@@ -316,89 +315,6 @@ fn marked_matches_follow_the_selection_only_when_the_search_does(cx: &mut TestAp
     assert_eq!(marked(cx), Some([ids[0]].into()));
     change(cx, &|panel, cx| panel.set_find_text("", cx));
     assert_eq!(marked(cx), None);
-}
-
-#[gpui::test]
-fn wrap_styles_show_their_translation(cx: &mut TestAppContext) {
-    let dir = temp_dir("wrap-styles-i18n");
-    let cat_dir = dir.join("styles");
-    let (settings, i18n, dialog) = cx.update(|cx| {
-        let env = setup_env(cx, cat_dir.clone());
-        env.i18n.update(cx, |entity, cx| {
-            entity.bind_settings(&env.settings, WindowId(0), cx);
-        });
-        open_ass_in_workspace(&env.workspace, &dir, "wrap.ass", K_EPISODE, cx);
-        let dialog = cx.new(|cx| {
-            let mut d =
-                ScriptPropertiesDialogView::new(env.workspace.clone(), env.settings.clone(), cx);
-            assert!(d.open_for_active_document(cx));
-            d
-        });
-        assert_eq!(
-            dialog.read(cx).wrap_style_label(1, cx).as_deref(),
-            Some("1: End-of-line wrapping, only \\N breaks")
-        );
-        assert_eq!(
-            dialog.read(cx).wrap_style_label(2, cx).as_deref(),
-            Some("2: No wrapping, both \\n and \\N break")
-        );
-        (env.settings, env.i18n, dialog)
-    });
-
-    for (tag, expected_lang) in [
-        ("pl", "pl"),
-        ("ko_KR", "ko-KR"),
-        ("th_TH", "th-TH"),
-        ("ta", "ta"),
-    ] {
-        cx.update(|cx| {
-            settings.update(cx, |s, cx| {
-                s.set(ids::PROGRAM_LANGUAGE, tag, cx).expect("set language");
-            });
-        });
-        cx.run_until_parked();
-        cx.update(|cx| {
-            assert_eq!(i18n.read(cx).language(), expected_lang);
-            let mut expected_i18n = I18n::bundled();
-            assert!(expected_i18n.set_language(tag));
-            let mut one_args = FluentArgs::new();
-            one_args.set("arg1", FluentValue::from("\\N"));
-            let mut two_args = FluentArgs::new();
-            two_args.set("arg1", FluentValue::from("\\n"));
-            two_args.set("arg2", FluentValue::from("\\N"));
-            let expected_one =
-                expected_i18n.format("script-properties-1-end-of-line-wrapping", &one_args);
-            let expected_two =
-                expected_i18n.format("script-properties-2-no-wrapping-both-and", &two_args);
-            assert!(!expected_one.is_empty() && !expected_two.is_empty());
-            assert_eq!(
-                dialog.read(cx).wrap_style_label(1, cx).as_deref(),
-                Some(expected_one.as_str())
-            );
-            assert_eq!(
-                dialog.read(cx).wrap_style_label(2, cx).as_deref(),
-                Some(expected_two.as_str())
-            );
-        });
-    }
-
-    cx.update(|cx| {
-        settings.update(cx, |s, cx| {
-            s.set(ids::PROGRAM_LANGUAGE, "en", cx)
-                .expect("reset language");
-        });
-    });
-    cx.run_until_parked();
-    cx.update(|cx| {
-        assert_eq!(
-            dialog.read(cx).wrap_style_label(1, cx).as_deref(),
-            Some("1: End-of-line wrapping, only \\N breaks")
-        );
-        assert_eq!(
-            dialog.read(cx).wrap_style_label(2, cx).as_deref(),
-            Some("2: No wrapping, both \\n and \\N break")
-        );
-    });
 }
 
 #[gpui::test]
@@ -938,7 +854,11 @@ fn leaving_a_changed_style_waits_for_the_answer_and_touches_only_its_own_file(
                     )
                 });
                 let other = view.update(cx, |view, cx| {
-                    view.add_to_store(&[1], &Default::default(), cx);
+                    let copy_sign = StyleStep::CopyAcross {
+                        to: CopyTarget::Catalogue,
+                        row: Some(1),
+                    };
+                    view.leave_for(copy_sign, window, cx);
                     view.begin_edit(false, 0, cx).expect("style to edit");
                     view.editor_mut().draft.fontsize = b"60".to_vec();
                     if step == StyleStep::FollowDocument {

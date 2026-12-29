@@ -269,7 +269,6 @@ pub fn darker(colour: Colour, factor: f32) -> Colour {
     Colour::from_rgba(to(r), to(g), to(b), colour.a())
 }
 
-/// Fusion's `highlightedOutline` for the accent: 25 % darker, or lightness 160 while brighter.
 pub(crate) fn highlighted_outline(accent: Colour) -> Colour {
     const LIGHTNESS: f32 = 160.0;
     let dark = darker(accent, 1.25);
@@ -306,7 +305,6 @@ pub fn pressed_button_colour(button: Colour) -> Colour {
     )
 }
 
-/// Fusion's `buttonOutline`.
 pub(crate) fn button_outline(colours: &ControlColours, highlighted: bool, enabled: bool) -> Colour {
     if !enabled {
         darker(darker(colours.panel, 1.4), 1.0 / 1.15)
@@ -352,26 +350,6 @@ pub fn focus_outline(radius: f32, border: f32, colours: &ControlColours) -> Div 
         .rounded(px(if radius > 0.0 { radius + 1.0 } else { 0.0 }))
         .border_1()
         .border_color(rgba(colours.focus))
-}
-
-/// Soft two-layer elevation shadow for popovers and floating cards.
-pub fn popover_shadow() -> Vec<BoxShadow> {
-    vec![
-        BoxShadow {
-            color: Hsla::from(rgba(with_opacity(Colour::BLACK, 0.12))),
-            offset: point(px(0.0), px(2.0)),
-            blur_radius: px(6.0),
-            spread_radius: px(0.0),
-            inset: false,
-        },
-        BoxShadow {
-            color: Hsla::from(rgba(with_opacity(Colour::BLACK, 0.22))),
-            offset: point(px(0.0), px(8.0)),
-            blur_radius: px(24.0),
-            spread_radius: px(-4.0),
-            inset: false,
-        },
-    ]
 }
 
 /// Soft drop shadow behind tooltips and floating surfaces.

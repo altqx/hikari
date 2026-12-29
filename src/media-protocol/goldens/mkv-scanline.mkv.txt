@@ -3,17 +3,9 @@
 fixture mkv-scanline.mkv <235111 fnv1a:1a82c4c59ad03cda>
 > Probe path="$FIXTURE"
 < Terminal Ok hasVideo=0 tracks=[0]
-> Chapters path="$FIXTURE"
-< Terminal Ok chapters=[0]
 > SubtitleTracks path="$FIXTURE"
 < Terminal Ok tracks=[1]
     track=0 name="Thai Karaoke" language="tha" codec="ass"
-> Attachments path="$FIXTURE"
-< Terminal Ok count=0
-> Frame index=0
-< Terminal InvalidInput text="not open"
-> Open path="$FIXTURE" audioTrack=-2 indexFile="" handoffFile="" decodeThreads=1 batchThreads=1
-< Terminal Unsupported stage=5 text="no video track"
 > Subtitles path="$FIXTURE" track=0
 < Progress x8 fnv1a:b4d27e5b0545c0e6 last start=5731 total=8000
 < Terminal Ok extradata=<562 fnv1a:a9fef16314b1af33> packets=[8]
@@ -38,11 +30,5 @@ fixture mkv-scanline.mkv <235111 fnv1a:1a82c4c59ad03cda>
     start=5731 duration=2000 line="1,0,Opening TH,,0,0,0,,next line"
 > Close
 < Terminal Ok
-> Frame index=0
-< Terminal InvalidInput text="not open"
-> Audio start=0 count=1
-< Terminal InvalidInput text="not open"
-> PcmNext maxFrames=1
-< Terminal InvalidInput text="no PCM session"
 > DisplayRead start=0 frames=1 decode=1 fresh=1
 < Terminal InvalidInput stage=5 text="not open"

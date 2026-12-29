@@ -261,7 +261,6 @@ pub const UNREAD_SETTINGS: &[&str] = &[
 mod tests {
     use super::*;
     use crate::definitions::SETTING_DEFINITIONS;
-    use crate::files::{SettingsFile, file_of};
 
     #[test]
     fn syncable_classification_enforces_never_sync_boundaries() {
@@ -338,12 +337,6 @@ mod tests {
 
         for def in SETTING_DEFINITIONS {
             if def.syncable() {
-                assert_ne!(def.disposition, SettingDisposition::Excluded);
-                assert_eq!(file_of(def), SettingsFile::Settings);
-                assert!(!matches!(
-                    def.access,
-                    SettingAccess::UserOnly(SettingGuard::Trust)
-                ));
                 assert!(!def.id.starts_with("ai."));
                 assert!(!def.id.starts_with("trust."));
                 assert!(!def.id.starts_with("recent."));

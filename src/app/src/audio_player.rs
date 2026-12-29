@@ -63,7 +63,6 @@ struct Heard {
     live: bool,
 }
 
-/// What the output thread tells the app.
 #[derive(Debug)]
 pub(crate) enum SoundEvent {
     ChosenDeviceLost,
@@ -79,7 +78,6 @@ pub(crate) struct FailedPlay {
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct AskedPlay {
-    /// The audio of the open file; `None` for a short sound of the app's own.
     pub(crate) audio: Option<Weak<DisplayAudio>>,
     pub(crate) was_asked: bool,
 }
@@ -102,7 +100,6 @@ struct ControlShared {
 pub struct AudioControl {
     jobs: Mutex<Sender<Job>>,
     shared: Arc<ControlShared>,
-    /// The audio of the window that played last.
     heard_audio: Arc<Mutex<AudioSlot>>,
     asked_play: Arc<Mutex<AskedPlay>>,
 }
@@ -301,7 +298,7 @@ impl AudioControl {
         self.run_started(generation, move |player| {
             remember(&asked_play, None, true);
             player.set_volume(volume);
-            player.play_clip(Some(clip));
+            player.play_clip(clip);
         });
         generation
     }
@@ -358,8 +355,6 @@ impl AudioControl {
     }
 }
 
-/// A shell window's use of the one sound output: it plays its own audio, and what another window
-/// plays is neither its to stop nor its position.
 struct WindowSound {
     control: Arc<AudioControl>,
     audio: AudioSlot,
@@ -510,7 +505,6 @@ pub fn install_audio_player(cx: &mut App) {
     register_output_commands(cx);
 }
 
-/// Lets the window's video and Audio panel play its audio, once there is an output.
 pub(crate) fn add_window_sound(cx: &mut App) {
     let Some(state) = cx.try_global::<AudioOutputState>() else {
         return;
@@ -535,14 +529,12 @@ pub(crate) fn add_window_sound(cx: &mut App) {
     publish_window_sound(cx);
 }
 
-/// Stops what a closed window was playing.
 pub(crate) fn silence(window: WindowId, cx: &App) {
     if let Some(sound) = window_value::<Arc<WindowSound>>(window, cx) {
         sound.stop();
     }
 }
 
-/// Makes the active window's sound the one Audio panels built for no window play with.
 pub(crate) fn publish_window_sound(cx: &mut App) {
     let sound = window_value::<Arc<WindowSound>>(active_shell_window(cx), cx).map(Arc::clone);
     if let Some(sound) = sound {
@@ -603,7 +595,6 @@ fn follow_chosen_device(cx: &mut App) {
     }
 }
 
-/// Plays the sound of `audio` again in the window that has it: with its video when that plays.
 pub(crate) fn play_again(audio: &Weak<DisplayAudio>, cx: &mut App) {
     let has_it = |window: &WindowId| {
         window_value::<Arc<WindowSound>>(*window, cx).is_some_and(|sound| sound.has_audio(audio))
@@ -716,7 +707,6 @@ fn device_name_of(choice: &OutputDeviceChoice) -> String {
     }
 }
 
-/// Returns whether a new listing started.
 fn list_devices_in_background(cx: &mut App) -> bool {
     let Some(state) = cx.try_global::<AudioOutputState>() else {
         return false;
@@ -860,7 +850,7 @@ pub fn play_test_sound(device_name: String, cx: &mut App) {
         player.stop();
         player.set_output_device(device_name);
         player.switch_output();
-        player.play_clip(Some(played));
+        player.play_clip(played);
         player.set_output_device(configured);
     });
     let test = {

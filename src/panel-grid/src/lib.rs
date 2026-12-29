@@ -26,13 +26,10 @@ mod wheel;
 
 pub use a11y::{GridTableSource, format_grid_panel_description};
 pub use cache::{DEFAULT_SHAPE_CACHE_CAPACITY, ShapeCache, ShapeKey};
-pub use clipboard::{
-    PASTE_COLUMN_BITS, PASTE_COLUMN_COUNT, PasteColumnsState, copy_selected_lines,
-    cut_selected_lines, paste_columns, paste_lines,
-};
+pub use clipboard::copy_selected_lines;
 pub use colors::{
-    GridPalette, collect_gutter_row_marks, colour_to_hsla, colour_to_rgb, colour_to_rgba,
-    comparison_background, number_label_ink, rgb_to_colour, rgb_to_hsla, spell_marks_adapter,
+    GridPalette, collect_gutter_row_marks, colour_to_hsla, colour_to_rgb, comparison_background,
+    number_label_ink, rgb_to_colour, rgb_to_hsla, spell_marks_adapter,
 };
 pub use commands::{
     RowNotes, column_menu_items, grid_action_lines, grid_ignores_filter_in_actions,
@@ -48,10 +45,8 @@ pub use geometry::{
 pub use made_rows::{ASK_BAKE, CHANGE_MADE_LINE};
 pub use minimap::{MinimapState, ScrollbarMode};
 pub use settings::{
-    DEFAULT_SPLIT_EVERY_COUNT, GridFilterChanged, GridPreferences, MAX_SAVED_COLUMN_WIDTH,
-    MAX_SPLIT_EVERY_COUNT, SplitEveryPreference, column_width_key, filter_opened_file,
-    format_column_widths, format_split_every, grid_tags_mode_from_i64, parse_column_tag_names,
-    parse_column_widths, parse_split_every,
+    GridPreferences, MAX_SAVED_COLUMN_WIDTH, column_width_key, filter_opened_file,
+    format_column_widths, grid_tags_mode_from_i64, parse_column_widths,
 };
 pub use tab_scroll::{GridTopRow, grid_scroll_position, record_grid_scroll_position};
 pub use view::{

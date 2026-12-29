@@ -17,8 +17,8 @@ use hikari_shell::{
     CommandVia, SettingsChanged, SettingsHandle, active_shell_window, on_command_use,
 };
 use hikari_telemetry::{
-    Analytics, AnalyticsConfig, BatchRequest, BatchResponse, BatchTransport, StartFacts,
-    do_not_track,
+    Analytics, AnalyticsConfig, BatchRequest, BatchResponse, BatchTransport, FIRST_FLUSH_MS,
+    FLUSH_INTERVAL_MS, StartFacts, do_not_track,
 };
 use hikari_video::sources::is_dummy_video;
 use serde_json::{Map, Value};
@@ -193,8 +193,8 @@ pub(crate) fn install(version: &str, cx: &mut App) {
         ai_versions: crate::ai_updates::versions(cx),
         ..AnalyticsConfig::default()
     };
-    let first_flush = Duration::from_millis(config.first_flush_ms);
-    let interval = Duration::from_millis(config.flush_interval_ms);
+    let first_flush = Duration::from_millis(FIRST_FLUSH_MS);
+    let interval = Duration::from_millis(FLUSH_INTERVAL_MS);
     let analytics = Analytics::new(
         Rc::clone(&settings),
         config,

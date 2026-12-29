@@ -15,7 +15,6 @@ fn ai_on_start(settings: &SettingsEntity) -> bool {
         == AiSideBarEdge::Start
 }
 
-/// Swaps the side bars when Settings puts the AI side bar on the other edge.
 pub(super) fn follow_setting(cx: &mut App) {
     let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) else {
         return;
@@ -57,8 +56,6 @@ pub(super) fn follow_setting(cx: &mut App) {
     .detach();
 }
 
-/// The saved side bars, and whether they are to be saved again. Side bars from before Source control
-/// and Plugins gain both once, unless `docked` says the panel has another place.
 pub(super) fn read(
     defaults: SideBarFrameState,
     docked: impl Fn(&str) -> bool,

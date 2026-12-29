@@ -50,8 +50,6 @@ pub(super) fn active_line_number(shell: WindowId, cx: &App) -> Option<usize> {
 }
 
 impl VideoPanelView {
-    /// Makes a readout a button that a click or Space presses and Tab reaches; a click leaves the
-    /// focus where it is.
     pub(super) fn readout_button(
         &self,
         readout: Stateful<gpui::Div>,

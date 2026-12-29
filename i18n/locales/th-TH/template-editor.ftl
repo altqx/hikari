@@ -113,8 +113,6 @@ template-editor-code-for-each-furigana-syllable = โค้ดสำหรับ
 
 template-editor-from-a-preset-078db356 = จากพรีเซ็ต
 
-template-editor-1-line = 1 บรรทัด
-
 template-editor-lines =
     { $count ->
         [1] 1 บรรทัด
@@ -124,23 +122,17 @@ template-editor-lines =
 template-editor-loop-the-line = เล่นบรรทัดวนซ้ำ
 
 # The Template editor's counts: "2 template lines · 1 code line · 18 karaoke lines"
-template-editor-1-template-line = บรรทัดเทมเพลต 1 บรรทัด
-
 template-editor-template-lines =
     { $count ->
         [1] บรรทัดเทมเพลต 1 บรรทัด
        *[other] บรรทัดเทมเพลต { $count } บรรทัด
     }
 
-template-editor-1-code-line = บรรทัดโค้ด 1 บรรทัด
-
 template-editor-code-lines =
     { $count ->
         [1] บรรทัดโค้ด 1 บรรทัด
        *[other] บรรทัดโค้ด { $count } บรรทัด
     }
-
-template-editor-1-karaoke-line = บรรทัดคาราโอเกะ 1 บรรทัด
 
 template-editor-karaoke-lines =
     { $count ->
@@ -167,8 +159,6 @@ template-editor-template-lines-changed-since-the =
         [1] บรรทัดเทมเพลต 1 บรรทัดเปลี่ยนไปตั้งแต่การนำไปใช้ครั้งล่าสุด บรรทัดที่สร้างขึ้นจึงล้าสมัย
        *[other] บรรทัดเทมเพลต { $count } บรรทัดเปลี่ยนไปตั้งแต่การนำไปใช้ครั้งล่าสุด บรรทัดที่สร้างขึ้นจึงล้าสมัย
     }
-
-template-editor-apply-to-every-karaoke-line = นำไปใช้กับทุกบรรทัดคาราโอเกะ
 
 template-editor-apply-to-the-selected-lines = นำไปใช้กับบรรทัดที่เลือก
 

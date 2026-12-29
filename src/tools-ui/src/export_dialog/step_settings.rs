@@ -93,7 +93,6 @@ pub(super) fn is_constant(settings: &ExportStepSettings) -> bool {
     words(settings, "output") == Some("constant")
 }
 
-/// Digits with at most four before and six after one decimal separator.
 pub(super) fn rate_input(typed: &str) -> FieldInput {
     let (whole, part) = typed.split_once(['.', ',']).unwrap_or((typed, ""));
     let digits = |text: &str, most: usize| {
@@ -126,7 +125,6 @@ impl Drop for StopOnDrop {
     }
 }
 
-/// The question to a script for the settings that are open; dropping it stops the script.
 pub(super) struct ScriptQuestion {
     id: String,
     number: u64,

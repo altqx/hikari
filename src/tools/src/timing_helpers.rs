@@ -44,12 +44,6 @@ pub struct TimingSuggestion {
     pub linked_end_before: i32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TimeSpanMs {
-    pub start_ms: i32,
-    pub end_ms: i32,
-}
-
 fn commit_pending(session: &mut DocumentSession) {
     if session.draft_line().is_some() {
         session.commit_draft();
@@ -540,27 +534,4 @@ pub fn accept_timing(
     }
     retime(session, b"Timing assistant", &times)?;
     Ok(())
-}
-
-pub fn selected_lines_span(session: &DocumentSession) -> Option<TimeSpanMs> {
-    let selected = &session.selection().selected;
-    let mut span: Option<TimeSpanMs> = None;
-    for l in session.document().lines() {
-        if !selected.contains(&l.id) {
-            continue;
-        }
-        let start = ms_of(l.start.value);
-        let end = ms_of(l.end.value);
-        span = Some(match span {
-            Some(cur) => TimeSpanMs {
-                start_ms: cur.start_ms.min(start),
-                end_ms: cur.end_ms.max(end),
-            },
-            None => TimeSpanMs {
-                start_ms: start,
-                end_ms: end,
-            },
-        });
-    }
-    span.filter(|s| s.end_ms > s.start_ms)
 }

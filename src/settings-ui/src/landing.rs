@@ -53,7 +53,6 @@ impl RowFocus {
     }
 }
 
-/// The lit row; `count` starts the fade again when a link leads to the same row twice.
 pub(crate) struct Flash {
     setting: String,
     count: usize,
@@ -131,7 +130,6 @@ impl SettingsPanelView {
         }
     }
 
-    /// Scrolls to the row of `setting`, or to the section of that name; false when no page has it.
     pub(crate) fn go_to_setting(&mut self, setting: &str, cx: &mut Context<Self>) -> bool {
         let section = catalogue_section_of(setting);
         let page = catalogue_page_of(setting);
@@ -166,7 +164,6 @@ impl SettingsPanelView {
         true
     }
 
-    /// Lights up the row scrolled to, focuses its first control and reads its name out.
     pub(crate) fn land_on_row(
         &mut self,
         setting: &str,
@@ -210,7 +207,6 @@ impl SettingsPanelView {
         focus
     }
 
-    /// The key of the row that holds the focus.
     pub(crate) fn focused_row(&self, window: &Window, cx: &App) -> Option<&str> {
         self.row_focus
             .iter()
@@ -224,7 +220,6 @@ impl SettingsPanelView {
                 .is_some_and(|menu| menu.read(cx).is_open())
     }
 
-    /// Whether the row's ⋯ button is drawn.
     pub(crate) fn row_in_use(&self, key: &str, window: &Window, cx: &App) -> bool {
         self.hovered_row.as_deref() == Some(key)
             || self
@@ -234,7 +229,6 @@ impl SettingsPanelView {
             || self.row_menu_open(key, window, cx)
     }
 
-    /// A setting row on either tab: its light under the pointer and after a link, around `body`.
     pub(crate) fn render_row_around(
         &mut self,
         key: String,
@@ -274,7 +268,6 @@ impl SettingsPanelView {
             .into_any_element()
     }
 
-    /// Puts `text` into the search field and searches for it.
     pub(crate) fn show_search(&mut self, text: &str, cx: &mut Context<Self>) {
         self.search_text_due = Some(text.to_owned());
         self.set_search_query(text, cx);

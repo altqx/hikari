@@ -132,10 +132,6 @@ const TAG_NAMES: &[&str] = &[
     "kf", "ko", "kt", "a", "b", "c", "i", "k", "K", "p", "q", "r", "s", "t", "u",
 ];
 
-fn u16_lit(s: &str) -> Vec<u16> {
-    to_utf16(s)
-}
-
 fn eq_ascii(s: &[u16], lit: &str) -> bool {
     s.len() == lit.len() && s.iter().zip(lit.bytes()).all(|(&a, b)| a == u16::from(b))
 }
@@ -183,7 +179,7 @@ fn is_word_unit(c: u16) -> bool {
 fn tag_name(s: &[u16]) -> Vec<u16> {
     for &name in TAG_NAMES {
         if starts_with_ascii(s, name) {
-            return u16_lit(name);
+            return to_utf16(name);
         }
     }
     let end = s
@@ -376,106 +372,30 @@ struct Effect {
 }
 
 fn effect_of(name: &[u16]) -> Effect {
-    if eq_ascii(name, "i") || eq_ascii(name, "u") || eq_ascii(name, "s") {
-        return Effect {
-            kind: Kind::Flag,
-            components: vec![name.to_vec()],
-        };
-    }
-    if eq_ascii(name, "b") {
-        return Effect {
-            kind: Kind::Bold,
-            components: vec![name.to_vec()],
-        };
-    }
-    if eq_ascii(name, "c") || eq_ascii(name, "1c") {
-        return Effect {
-            kind: Kind::Colour,
-            components: vec![u16_lit("1c")],
-        };
-    }
-    if eq_ascii(name, "2c") || eq_ascii(name, "3c") || eq_ascii(name, "4c") {
-        return Effect {
-            kind: Kind::Colour,
-            components: vec![name.to_vec()],
-        };
-    }
-    if eq_ascii(name, "alpha") {
-        return Effect {
-            kind: Kind::Alpha,
-            components: vec![u16_lit("1a"), u16_lit("2a"), u16_lit("3a"), u16_lit("4a")],
-        };
-    }
-    if eq_ascii(name, "1a") || eq_ascii(name, "2a") || eq_ascii(name, "3a") || eq_ascii(name, "4a")
-    {
-        return Effect {
-            kind: Kind::Alpha,
-            components: vec![name.to_vec()],
-        };
-    }
-    if eq_ascii(name, "fn") {
-        return Effect {
-            kind: Kind::Text,
-            components: vec![name.to_vec()],
-        };
-    }
-    if eq_ascii(name, "fr") || eq_ascii(name, "frz") {
-        return Effect {
-            kind: Kind::Number,
-            components: vec![u16_lit("frz")],
-        };
-    }
-    if eq_ascii(name, "bord") {
-        return Effect {
-            kind: Kind::Number,
-            components: vec![u16_lit("xbord"), u16_lit("ybord")],
-        };
-    }
-    if eq_ascii(name, "shad") {
-        return Effect {
-            kind: Kind::Number,
-            components: vec![u16_lit("xshad"), u16_lit("yshad")],
-        };
-    }
-    if eq_ascii(name, "fsc") {
-        return Effect {
-            kind: Kind::Number,
-            components: vec![u16_lit("fscx"), u16_lit("fscy")],
-        };
-    }
-    if eq_ascii(name, "fe") {
-        return Effect {
-            kind: Kind::Integer,
-            components: vec![name.to_vec()],
-        };
-    }
-    if [
-        "fs", "fscx", "fscy", "fsp", "frx", "fry", "fax", "fay", "be", "blur", "xbord", "ybord",
-        "xshad", "yshad",
-    ]
-    .iter()
-    .any(|&n| eq_ascii(name, n))
-    {
-        return Effect {
-            kind: Kind::Number,
-            components: vec![name.to_vec()],
-        };
-    }
-    if eq_ascii(name, "t") {
-        return Effect {
-            kind: Kind::Transform,
-            components: vec![name.to_vec()],
-        };
-    }
-    if eq_ascii(name, "r") {
-        return Effect {
-            kind: Kind::Reset,
-            components: Vec::new(),
-        };
-    }
+    let name = to_utf8(name);
+    let own = [name.as_str()];
+    let (kind, components): (Kind, &[&str]) = match name.as_str() {
+        "i" | "u" | "s" => (Kind::Flag, &own),
+        "b" => (Kind::Bold, &own),
+        "c" | "1c" => (Kind::Colour, &["1c"]),
+        "2c" | "3c" | "4c" => (Kind::Colour, &own),
+        "alpha" => (Kind::Alpha, &["1a", "2a", "3a", "4a"]),
+        "1a" | "2a" | "3a" | "4a" => (Kind::Alpha, &own),
+        "fn" => (Kind::Text, &own),
+        "fr" | "frz" => (Kind::Number, &["frz"]),
+        "bord" => (Kind::Number, &["xbord", "ybord"]),
+        "shad" => (Kind::Number, &["xshad", "yshad"]),
+        "fsc" => (Kind::Number, &["fscx", "fscy"]),
+        "fe" => (Kind::Integer, &own),
+        "fs" | "fscx" | "fscy" | "fsp" | "frx" | "fry" | "fax" | "fay" | "be" | "blur"
+        | "xbord" | "ybord" | "xshad" | "yshad" => (Kind::Number, &own),
+        "t" => (Kind::Transform, &own),
+        "r" => (Kind::Reset, &[]),
+        _ => (Kind::None, &[]),
+    };
     Effect {
-        kind: Kind::None,
-        components: Vec::new(),
+        kind,
+        components: components.iter().map(|&c| to_utf16(c)).collect(),
     }
 }
 
@@ -494,7 +414,7 @@ fn trimmed_u16(s: &[u16]) -> Vec<u16> {
 }
 
 fn hex_u16(value: u32, digits: usize) -> Vec<u16> {
-    u16_lit(&format!("{value:0digits$X}"))
+    to_utf16(&format!("{value:0digits$X}"))
 }
 
 fn argument_of(mut args: &[u16]) -> &[u16] {
@@ -561,14 +481,8 @@ fn decimal_of(text: &[u16]) -> f64 {
     let negative = skip_sign(text, &mut i);
     let mut s = String::new();
     let mut point = false;
-    let mut magnitude: i64 = 0;
-    let mut significant = false;
     while i < text.len() && (is_digit(text[i]) || (text[i] == u16::from(b'.') && !point)) {
         point = point || text[i] == u16::from(b'.');
-        significant = significant || (text[i] != u16::from(b'0') && text[i] != u16::from(b'.'));
-        if is_digit(text[i]) && (if point { !significant } else { significant }) {
-            magnitude += if point { -1 } else { 1 };
-        }
         s.push(text[i] as u8 as char);
         i += 1;
     }
@@ -582,20 +496,14 @@ fn decimal_of(text: &[u16]) -> f64 {
             e += 1;
         }
         if e < text.len() && is_digit(text[e]) {
-            let mut exponent: i64 = 0;
             s.push_str(if minus { "e-" } else { "e" });
             while e < text.len() && is_digit(text[e]) {
-                exponent = (exponent * 10 + i64::from(text[e] - u16::from(b'0'))).min(100_000);
                 s.push(text[e] as u8 as char);
                 e += 1;
             }
-            magnitude += if minus { -exponent } else { exponent };
         }
     }
-    let mut n = s.parse::<f64>().unwrap_or(0.0);
-    if n.is_infinite() {
-        n = if magnitude > 0 { f64::INFINITY } else { 0.0 };
-    }
+    let n = s.parse::<f64>().unwrap_or(0.0);
     if n == 0.0 {
         return 0.0;
     }
@@ -604,7 +512,7 @@ fn decimal_of(text: &[u16]) -> f64 {
 
 fn format_number(v: f64) -> Vec<u16> {
     let v = if v == 0.0 { 0.0 } else { v };
-    u16_lit(&format!("{v}"))
+    to_utf16(&format!("{v}"))
 }
 
 fn normalised(kind: Kind, args: &[u16]) -> Vec<u16> {
@@ -613,9 +521,9 @@ fn normalised(kind: Kind, args: &[u16]) -> Vec<u16> {
         Kind::Flag | Kind::Bold => {
             let n = integer_of(arg);
             if kind == Kind::Flag || n == 0 || n == 1 {
-                u16_lit(if n != 0 { "1" } else { "0" })
+                to_utf16(if n != 0 { "1" } else { "0" })
             } else {
-                u16_lit(&n.to_string())
+                to_utf16(&n.to_string())
             }
         }
         Kind::Colour | Kind::Alpha => {
@@ -654,7 +562,7 @@ fn normalised(kind: Kind, args: &[u16]) -> Vec<u16> {
                 hex_u16(n & 0xFF, 2)
             }
         }
-        Kind::Integer => u16_lit(&integer_of(arg).to_string()),
+        Kind::Integer => to_utf16(&integer_of(arg).to_string()),
         Kind::Number => format_number(decimal_of(arg)),
         Kind::None | Kind::Text | Kind::Transform | Kind::Reset => trimmed_u16(arg),
     }
@@ -701,12 +609,12 @@ fn clamped(name: &[u16], value: Vec<u16>) -> Vec<u16> {
 
 fn font_size_after(state: &TagState, defaults: &TagState, args: &[u16]) -> Option<Vec<u16>> {
     let arg = argument_of(args);
-    let style_size = value_in(defaults, &u16_lit("fs"));
+    let style_size = value_in(defaults, &to_utf16("fs"));
     let mut size = decimal_of(arg);
     if let Some(&first) = arg.first()
         && (first == u16::from(b'+') || first == u16::from(b'-'))
     {
-        let current = value_in(state, &u16_lit("fs"));
+        let current = value_in(state, &to_utf16("fs"));
         if current.is_empty() {
             return None;
         }
@@ -736,7 +644,7 @@ fn defaults_for(style: Option<&StyleValues>) -> TagState {
         ("fscx", "100"),
         ("fscy", "100"),
     ] {
-        d.insert(u16_lit(k), u16_lit(v));
+        d.insert(to_utf16(k), to_utf16(v));
     }
     let Some(style) = style else {
         return d;
@@ -772,12 +680,12 @@ fn defaults_for(style: Option<&StyleValues>) -> TagState {
         }
         let norm = normalised(kind, &to_utf16(&value));
         for &comp in components {
-            d.insert(u16_lit(comp), norm.clone());
+            d.insert(to_utf16(comp), norm.clone());
         }
     }
     if !style.encoding.is_empty() {
         d.insert(
-            u16_lit("fe"),
+            to_utf16("fe"),
             normalised(Kind::Integer, &to_utf16(&style.encoding)),
         );
     }
@@ -883,12 +791,12 @@ fn split_clip_transform(tag: &Tag) -> Option<(Vec<u16>, Tag)> {
     new_args.extend_from_slice(times);
     new_args.extend_from_slice(&rest);
     new_args.push(u16::from(b')'));
-    let mut new_text = u16_lit("\\t");
+    let mut new_text = to_utf16("\\t");
     new_text.extend_from_slice(&new_args);
     glyphs.args = new_args;
     glyphs.text = new_text;
 
-    let mut hoisted = u16_lit("\\t(");
+    let mut hoisted = to_utf16("\\t(");
     hoisted.extend_from_slice(times);
     hoisted.extend_from_slice(&clip);
     hoisted.push(u16::from(b')'));
@@ -923,7 +831,7 @@ fn apply_tag(
             };
             *state = found.cloned().unwrap_or_else(|| defaults.clone());
             if found.is_some() {
-                state.insert(u16_lit("r"), style);
+                state.insert(to_utf16("r"), style);
             }
             copied += units_of(state);
             for component in state.keys() {
@@ -934,7 +842,7 @@ fn apply_tag(
             if is_empty_transform(tag) {
                 return 0;
             }
-            let t_key = u16_lit("t");
+            let t_key = to_utf16("t");
             let prev = state.get(&t_key).map_or(String::new(), |v| to_utf8(v));
             let mut count: u64 = 0;
             let mut hash: u64 = 1_469_598_103_934_665_603;
@@ -949,17 +857,17 @@ fn apply_tag(
             for &unit in &tag.text {
                 hash = (hash ^ u64::from(unit)).wrapping_mul(1_099_511_628_211);
             }
-            state.insert(t_key, u16_lit(&format!("{}|{hash}", count + 1)));
+            state.insert(t_key, to_utf16(&format!("{}|{hash}", count + 1)));
         }
         _ => {
             let base = state
-                .get(&u16_lit("r"))
+                .get(&to_utf16("r"))
                 .and_then(|name| named.get(name))
                 .unwrap_or(defaults);
             if eq_ascii(&tag.name, "fs") {
                 let next = font_size_after(state, base, &tag.args)
                     .unwrap_or_else(|| argument_of(&tag.args).to_vec());
-                state.insert(u16_lit("fs"), next);
+                state.insert(to_utf16("fs"), next);
             } else {
                 let styles = eq_ascii(&tag.name, "fsc")
                     || (eq_ascii(&tag.name, "fn") && eq_ascii(argument_of(&tag.args), "0"));
@@ -1113,7 +1021,7 @@ fn transition(tags: &OriginalTags, from: i32, to: i32, at_end: bool) -> Vec<u16>
     }
     let mut parts: Vec<TransitionPart> = Vec::new();
 
-    let t_key = u16_lit("t");
+    let t_key = to_utf16("t");
     for component in &components {
         if transition_value_of(tags, f, component) == transition_value_of(tags, t, component) {
             continue;
@@ -1224,7 +1132,7 @@ fn transition(tags: &OriginalTags, from: i32, to: i32, at_end: bool) -> Vec<u16>
     for k in state.keys().chain(target.keys()) {
         all.insert(k.clone());
     }
-    let r_key = u16_lit("r");
+    let r_key = to_utf16("r");
     for component in all {
         let value = value_in(&target, &component);
         if component == t_key || component == r_key || value_in(&state, &component) == value {
@@ -1239,7 +1147,7 @@ fn transition(tags: &OriginalTags, from: i32, to: i32, at_end: bool) -> Vec<u16>
                 Kind::Colour | Kind::Alpha => {
                     setter.push(u16::from(b'\\'));
                     setter.extend_from_slice(&component);
-                    setter.extend_from_slice(&u16_lit("&H"));
+                    setter.extend_from_slice(&to_utf16("&H"));
                     setter.extend_from_slice(value);
                     setter.push(u16::from(b'&'));
                 }
@@ -1306,7 +1214,7 @@ fn last_setter(
 }
 
 fn transforms_to(history: &History, last: TagSetter, from: usize, work: &mut usize) -> TagSetter {
-    let t_key = u16_lit("t");
+    let t_key = to_utf16("t");
     let Some(assignments) = history.get(&t_key) else {
         return last;
     };
@@ -1367,7 +1275,7 @@ where
             let mut tag = vec![u16::from(b'\\')];
             tag.extend_from_slice(component);
             if effect.kind == Kind::Alpha && !value.is_empty() {
-                tag.extend_from_slice(&u16_lit("&H"));
+                tag.extend_from_slice(&to_utf16("&H"));
                 tag.extend_from_slice(value);
                 tag.push(u16::from(b'&'));
             } else {
@@ -1602,9 +1510,9 @@ pub fn read_original_tags(
 
     let proj = project(&to_utf8(original));
     let proj_u16 = to_utf16(&proj.text);
-    let t_key = u16_lit("t");
-    let fs_key = u16_lit("fs");
-    let r_key = u16_lit("r");
+    let t_key = to_utf16("t");
+    let fs_key = to_utf16("fs");
+    let r_key = to_utf16("r");
 
     for group in groups_of(&segments) {
         let first_seg = &segments[group.first];
@@ -1650,7 +1558,7 @@ pub fn read_original_tags(
                     if let Some(&first_ch) = arg.first()
                         && (first_ch == u16::from(b'+') || first_ch == u16::from(b'-'))
                     {
-                        let mut abs_tag = u16_lit("\\fs");
+                        let mut abs_tag = to_utf16("\\fs");
                         abs_tag.extend_from_slice(value);
                         open.tag = abs_tag;
                     }
@@ -1966,7 +1874,7 @@ pub fn read_translation(
 
     let mut under = labels.clone();
     for &group in &groups {
-        if under[group.first] != -1 || segments[group.first].differs.is_empty() {
+        if under[group.first] != -1 {
             continue;
         }
         let differs = &segments[group.first].differs;
@@ -2079,9 +1987,6 @@ pub fn read_translation(
         let mut next = 0usize;
         for &group in &groups {
             let differs = &segments[group.first].differs;
-            if differs.is_empty() {
-                continue;
-            }
             let mut label = -1i32;
             if next < order.len()
                 && let Some(run) = run_at(tags, order[next])
@@ -2323,27 +2228,6 @@ pub fn next_unplaced_run(tags: &OriginalTags, placements: &[RunPlacement]) -> i3
         }
     }
     0
-}
-
-/// Returns the first run setting `property` (`"i"`, `"b"`, `"u"`), preferring unplaced ones, or `0`.
-pub fn run_with_property(
-    tags: &OriginalTags,
-    placements: &[RunPlacement],
-    property: &[u16],
-) -> i32 {
-    let mut placed = 0;
-    for run in &tags.runs {
-        if !run.differs.contains_key(property) {
-            continue;
-        }
-        if !is_placed(placements, run.number) {
-            return run.number;
-        }
-        if placed == 0 {
-            placed = run.number;
-        }
-    }
-    placed
 }
 
 /// Suggests placements for unplaced runs whose text appears once as a whole word outside placements.

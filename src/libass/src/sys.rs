@@ -1,10 +1,9 @@
 #![allow(non_camel_case_types)]
 
-use std::ffi::{c_char, c_double, c_int, c_long, c_longlong, c_uchar, c_uint, c_void};
+use std::ffi::{c_char, c_double, c_int, c_longlong, c_uchar, c_uint, c_void};
 
 pub const ASS_FONTPROVIDER_NONE: c_int = 0;
 pub const ASS_FONTPROVIDER_AUTODETECT: c_int = 1;
-pub const ASS_FONT_DIAGNOSTICS_VERSION: c_int = 1;
 
 #[repr(C)]
 pub struct ASS_Library {
@@ -90,43 +89,6 @@ pub struct ASS_Image {
 }
 
 #[repr(C)]
-pub struct ASS_FontSelection {
-    pub stage: c_int,
-    pub requested_family: *const c_char,
-    pub bold: c_uint,
-    pub italic: c_uint,
-    pub code: u32,
-    pub path: *const c_char,
-    pub display_name: *const c_char,
-    pub postscript_name: *const c_char,
-    pub index: c_int,
-    pub uid: c_int,
-    pub embedded: c_int,
-    pub read: Option<unsafe extern "C" fn(*mut c_void, *mut c_uchar, usize, usize) -> usize>,
-    pub read_data: *mut c_void,
-}
-
-#[repr(C)]
-pub struct ASS_FontDiagnostics {
-    pub version: c_int,
-    pub selected: Option<unsafe extern "C" fn(*mut c_void, *const ASS_FontSelection)>,
-    pub face_opened: Option<
-        unsafe extern "C" fn(
-            *mut c_void,
-            c_int,
-            c_long,
-            c_long,
-            *const c_char,
-            c_int,
-            *const c_double,
-        ),
-    >,
-    pub glyph_simulated: Option<unsafe extern "C" fn(*mut c_void, c_int, c_uint, c_int, c_int)>,
-    pub glyph_missing:
-        Option<unsafe extern "C" fn(*mut c_void, u32, *const c_char, c_uint, c_uint)>,
-}
-
-#[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ASS_AtlasInstance {
     pub dst_x: i32,
@@ -168,18 +130,11 @@ unsafe extern "C" {
     pub fn ass_library_init() -> *mut ASS_Library;
     pub fn ass_library_done(priv_: *mut ASS_Library);
     pub fn ass_set_extract_fonts(priv_: *mut ASS_Library, extract: c_int);
-    pub fn ass_set_fonts_dir(priv_: *mut ASS_Library, fonts_dir: *const c_char);
     pub fn ass_add_font(
         library: *mut ASS_Library,
         name: *const c_char,
         data: *const c_char,
         data_size: c_int,
-    );
-    pub fn ass_clear_fonts(library: *mut ASS_Library);
-    pub fn ass_set_font_diagnostics(
-        priv_: *mut ASS_Library,
-        callbacks: *const ASS_FontDiagnostics,
-        data: *mut c_void,
     );
     pub fn ass_renderer_init(priv_: *mut ASS_Library) -> *mut ASS_Renderer;
     pub fn ass_renderer_done(priv_: *mut ASS_Renderer);
@@ -190,7 +145,6 @@ unsafe extern "C" {
     );
     pub fn ass_set_frame_size(priv_: *mut ASS_Renderer, w: c_int, h: c_int);
     pub fn ass_set_storage_size(priv_: *mut ASS_Renderer, w: c_int, h: c_int);
-    pub fn ass_set_pixel_aspect(priv_: *mut ASS_Renderer, par: c_double);
     pub fn ass_set_cache_limits(priv_: *mut ASS_Renderer, glyph_max: c_int, bitmap_max_size: c_int);
     pub fn ass_set_fonts(
         priv_: *mut ASS_Renderer,

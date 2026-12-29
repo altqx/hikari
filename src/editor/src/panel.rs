@@ -11,15 +11,16 @@ use hikari_dock::{
     BasePanel, DockPanelEntry, DockPlacement, DockWorkspace, Panel, PanelEvent, PanelInfo,
     PanelState,
 };
-use hikari_document::{DocumentId, DocumentSession, SaveOptions};
+use hikari_document::{DocumentSession, SaveOptions};
 use hikari_editor_core::{
-    CycleTagKind, CycleValuesConfig, EditorOptions, EditorTextRole, LegacyTimebase,
-    LineEditorState, MarginSlot, PluginSnippet, ReadingLimits, STATUS_CHOICES, SplitTimeMode,
-    TagButton, TagButtonType, TagListOptions, TagRunInfo, TimeFieldRole, status_message,
-    step_text_editor_font_size, text_editor_preferences_from_hub, utf16_range_to_utf8,
+    EditorOptions, EditorTextRole, LegacyTimebase, LineEditorState, MarginSlot, PluginSnippet,
+    ReadingLimits, STATUS_CHOICES, SplitTimeMode, TagButton, TagListOptions, TagRunInfo,
+    TimeFieldRole, normalize_text_editor_font_size, status_message, step_text_editor_font_size,
+    utf16_range_to_utf8,
 };
 use hikari_seams::{EditorField, EditorFocusRequest, SpellMark, TextOffsetSpace};
 use hikari_settings::{WindowId, ids};
+use hikari_shell::colour_popover::{ColourPickerOptions, ColourPopover, ColourPopoverEvent};
 use hikari_shell::controls::{completion, mark_focused_as_tab, next_starting_with, tab_focused};
 use hikari_shell::line_advance::note_line_advanced;
 use hikari_shell::{
@@ -39,23 +40,17 @@ use hikari_subtitle::{DetailsChange, LineId, SubtitleFormat};
 use serde_json::json;
 
 use crate::ass_input::{AssInputKind, AssTextInput, AssTextInputEvent, MaskedKey};
-use crate::colour_popover::{ColourPickerOptions, ColourPopover, ColourPopoverEvent};
 use crate::fields::{
     AlignmentPopoverState, DraggedField, EditorFocusField, INSPECTOR_CHROME_X, InspectorHeights,
-    InspectorLayout, InspectorSlot, MaskedTimeFieldState, NumberFieldState, alignment_icon_role,
-    alignment_tooltip, editor_problem_text, editor_tab_order, field_base_tooltip, margin_hint_text,
+    InspectorLayout, InspectorSlot, MaskedTimeFieldState, NumberFieldState, alignment_tooltip,
+    editor_problem_text, editor_tab_order, field_base_tooltip, margin_hint_text,
     pending_field_text,
 };
 use crate::grammar::ShownGrammar;
 use crate::problem_marks::ProblemMark;
-use crate::remove_tags_options::{
-    RememberedRemoveTagsOptions, load_remove_tags_options,
-    save_remove_tags_options as persist_remove_tags_options,
-};
 use crate::suggestions::PointerRested;
 use crate::tag_buttons::{
     TagButtonEditorEvent, TagButtonEditorPopover, TagButtonsModel, can_move_visual,
-    visual_button_indices,
 };
 use crate::tag_popup::{TagListPopup, TagListPopupEvent, TagListView, selected_announcement};
 use crate::text_menu::{EditorContextMenuState, FixSuggestions, check_spelling_label};
@@ -64,7 +59,6 @@ mod tag_button_menu;
 mod view;
 
 pub const EDITOR_PANEL_NAME: &str = "Editor";
-pub const TAG_LIST_OVERLAY_ID: &str = "editor.tag_list";
 const TAG_LIST_OPTION: &str = "editor.tag_list.option";
 
 fn editor_options_from_entity(settings: &SettingsEntity, window: WindowId) -> EditorOptions {
@@ -127,7 +121,6 @@ pub struct WritesWhileTyping(pub Box<dyn Fn(&App) -> bool>);
 
 impl Global for WritesWhileTyping {}
 
-/// L3 GPUI subtitle line editor panel wired to `hikari-editor-core` and `hikari-shell` seams.
 pub struct EditorPanel {
     focus_handle: FocusHandle,
     controls_focus: FocusHandle,
@@ -139,15 +132,9 @@ pub struct EditorPanel {
     pub(crate) state: LineEditorState,
     show_tags_pref: bool,
     show_frames_pref: bool,
-    cycle_values: CycleValuesConfig,
-    remove_tags_options: RememberedRemoveTagsOptions,
-    translation_source_language: String,
-    translation_target_language: String,
     active_role: EditorTextRole,
     original_panel_shown: bool,
     host_window: AnyWindowHandle,
-    hide_original_on_video: bool,
-    translation_glossary: String,
     original_input: Entity<AssTextInput>,
     translation_input: Entity<AssTextInput>,
     review_strip: Option<AnyView>,
@@ -169,8 +156,6 @@ pub struct EditorPanel {
     speaker_edit_text: String,
     status_names: Vec<String>,
     effect_edit_text: String,
-    actor_dropdown_open: bool,
-    effect_dropdown_open: bool,
     folded_groups: [bool; 4],
     time_inputs: [Entity<AssTextInput>; 3],
     number_inputs: [Entity<AssTextInput>; 4],
@@ -191,7 +176,6 @@ pub struct EditorPanel {
     slot_minimums: Vec<(InspectorSlot, f32)>,
     inspector_heights: InspectorHeights,
     panel_width: f32,
-    panel_height: f32,
     last_focus_seq: u64,
     _session_sub: Option<Subscription>,
     _subscriptions: Vec<Subscription>,
@@ -299,15 +283,9 @@ impl EditorPanel {
             state: LineEditorState::new(),
             show_tags_pref: true,
             show_frames_pref: false,
-            cycle_values: CycleValuesConfig::default(),
-            remove_tags_options: RememberedRemoveTagsOptions::default(),
-            translation_source_language: String::new(),
-            translation_target_language: String::new(),
             active_role: EditorTextRole::Original,
             original_panel_shown: false,
             host_window: window.window_handle(),
-            hide_original_on_video: false,
-            translation_glossary: String::new(),
             original_input: original_input.clone(),
             translation_input: translation_input.clone(),
             review_strip: None,
@@ -338,8 +316,6 @@ impl EditorPanel {
             speaker_edit_text: String::new(),
             status_names: status_names(&i18n, cx),
             effect_edit_text: String::new(),
-            actor_dropdown_open: false,
-            effect_dropdown_open: false,
             folded_groups: [false; 4],
             time_inputs: time_inputs.clone(),
             number_inputs: number_inputs.clone(),
@@ -360,7 +336,6 @@ impl EditorPanel {
             slot_minimums: Vec::new(),
             inspector_heights: InspectorHeights::default(),
             panel_width: 900.0,
-            panel_height: 220.0,
             last_focus_seq: 0,
             _session_sub: None,
             _subscriptions: Vec::new(),
@@ -437,25 +412,13 @@ impl EditorPanel {
                 } = event
                 {
                     let _ = match editing_index {
-                        Some(idx) => this.tag_buttons.replace(
-                            *idx,
-                            button.name.clone(),
-                            button.tag.clone(),
-                            button.kind,
-                            button.icon.clone(),
-                            &this.settings,
-                            cx,
-                        ),
+                        Some(idx) => {
+                            this.tag_buttons
+                                .replace(*idx, button.clone(), &this.settings, cx)
+                        }
                         None => this
                             .tag_buttons
-                            .add(
-                                button.name.clone(),
-                                button.tag.clone(),
-                                button.kind,
-                                button.icon.clone(),
-                                &this.settings,
-                                cx,
-                            )
+                            .add(button.clone(), &this.settings, cx)
                             .map(|_| ()),
                     };
                     cx.notify();
@@ -663,37 +626,8 @@ impl EditorPanel {
         &self.translation_input
     }
 
-    pub fn tag_buttons(&self) -> &TagButtonsModel {
-        &self.tag_buttons
-    }
-
-    pub fn tag_button_popover(&self) -> &Entity<TagButtonEditorPopover> {
-        &self.tag_button_popover
-    }
-
-    pub fn colour_popover(&self) -> &Entity<ColourPopover> {
-        &self.colour_popover
-    }
-
-    pub fn tag_list_popup(&self) -> &Entity<TagListPopup> {
-        &self.tag_list_popup
-    }
-
     pub fn context_menu(&self) -> &EditorContextMenuState {
         &self.context_menu
-    }
-
-    pub fn close_context_menu(&mut self, cx: &mut Context<Self>) {
-        self.context_menu.close();
-        cx.notify();
-    }
-
-    pub fn fix_suggestions(&self) -> Option<&FixSuggestions> {
-        self.fix_suggestions.as_ref()
-    }
-
-    pub fn spell_marks(&self, role: EditorTextRole) -> &[SpellMark] {
-        &self.spell_marks[role.index()]
     }
 
     fn follow_plugin_snippets(&mut self, cx: &mut Context<Self>) {
@@ -1061,8 +995,6 @@ impl EditorPanel {
             spelling_toggle_visible,
             spelling_toggle_label: check_spelling_label(i18n),
             spelling_toggle_checked,
-            has_installed_languages_submenu: false,
-            text_rows_separator_visible: true,
             text_rows,
         };
         cx.notify();
@@ -1255,10 +1187,6 @@ impl EditorPanel {
         cx.notify();
     }
 
-    pub fn video_text(&self) -> &str {
-        self.state.video_text()
-    }
-
     pub fn tag_runs(&self, cx: &App) -> Vec<TagRunInfo> {
         let Some(entity) = self.active_session.as_ref() else {
             return Vec::new();
@@ -1362,11 +1290,6 @@ impl EditorPanel {
         ok
     }
 
-    pub fn can_split_here(&self, role: EditorTextRole, cx: &App) -> bool {
-        let caret = self.input_for(role).read(cx).cursor_utf16();
-        self.state.can_split_here(role, caret)
-    }
-
     pub fn split_line_here(
         &mut self,
         role: EditorTextRole,
@@ -1402,76 +1325,6 @@ impl EditorPanel {
         self.state.translation_mode() && self.original_panel_shown
     }
 
-    pub fn hide_original_on_video(&self) -> bool {
-        self.hide_original_on_video
-    }
-
-    pub fn translation_glossary(&self) -> &str {
-        &self.translation_glossary
-    }
-
-    pub fn cycle_values(&self) -> &CycleValuesConfig {
-        &self.cycle_values
-    }
-
-    pub fn cycle_values_for(&self, tag: CycleTagKind) -> &[Vec<u8>] {
-        self.cycle_values.values(tag)
-    }
-
-    pub fn remove_tags_options(&self) -> RememberedRemoveTagsOptions {
-        self.remove_tags_options
-    }
-
-    pub fn save_remove_tags_options(
-        &mut self,
-        value: RememberedRemoveTagsOptions,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        self.remove_tags_options = value;
-        let saved = persist_remove_tags_options(&self.settings, &value, cx);
-        cx.notify();
-        saved
-    }
-
-    pub fn translation_source_language(&self) -> &str {
-        &self.translation_source_language
-    }
-
-    pub fn translation_target_language(&self) -> &str {
-        &self.translation_target_language
-    }
-
-    pub fn add_tag_button(
-        &mut self,
-        name: String,
-        tag: String,
-        kind: TagButtonType,
-        icon: String,
-        cx: &mut Context<Self>,
-    ) -> Result<usize, hikari_editor_core::TagButtonProblem> {
-        let res = self
-            .tag_buttons
-            .add(name, tag, kind, icon, &self.settings, cx);
-        cx.notify();
-        res
-    }
-
-    pub fn edit_tag_button(
-        &mut self,
-        index: usize,
-        name: String,
-        tag: String,
-        kind: TagButtonType,
-        icon: String,
-        cx: &mut Context<Self>,
-    ) -> Result<(), hikari_editor_core::TagButtonProblem> {
-        let res = self
-            .tag_buttons
-            .replace(index, name, tag, kind, icon, &self.settings, cx);
-        cx.notify();
-        res
-    }
-
     pub fn remove_tag_button(&mut self, index: usize, cx: &mut Context<Self>) -> bool {
         let ok = self.tag_buttons.remove(index, &self.settings, cx);
         cx.notify();
@@ -1495,11 +1348,6 @@ impl EditorPanel {
     pub fn can_move_tag_button_visual(&self, index: usize, cx: &App) -> (bool, bool) {
         let rtl = self.i18n.read(cx).right_to_left();
         can_move_visual(index, self.tag_buttons.count(), rtl)
-    }
-
-    pub fn visual_tag_button_order(&self, cx: &App) -> Vec<usize> {
-        let rtl = self.i18n.read(cx).right_to_left();
-        visual_button_indices(self.tag_buttons.count(), rtl)
     }
 
     pub fn open_add_tag_button_popover(
@@ -1946,9 +1794,6 @@ impl EditorPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !event.keystroke.is_modifier_key() {
-            hikari_shell::note_manual_user_input(hikari_shell::ManualInputSurface::Editor, cx);
-        }
         let ks = &event.keystroke;
         let m = ks.modifiers;
         #[cfg(target_os = "macos")]
@@ -1977,76 +1822,28 @@ impl EditorPanel {
     }
 
     fn run_shortcut(&mut self, action: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        match action {
-            "EDITBOX_SPLIT_LINE" => {
-                self.split_line(Some(window), cx);
-                true
-            }
-            "EDITBOX_FIND_NEXT_UNTRANSLATED" => {
-                self.find_next_untranslated(cx);
-                true
-            }
-            "EDITBOX_SET_DOUBTFUL" => {
-                self.toggle_unconfirmed_and_advance(cx);
-                true
-            }
-            "EDITBOX_FIND_NEXT_DOUBTFUL" => {
-                self.find_next_unconfirmed(cx);
-                true
-            }
-            "EDITBOX_COMMIT" => {
-                self.commit(false, cx);
-                true
-            }
-            "EDITBOX_COMMIT_GO_NEXT_LINE" => {
-                self.commit(true, cx);
-                true
-            }
-            "EDITBOX_INSERT_BOLD" => {
-                self.toggle_format_tag('b', Some(window), cx);
-                true
-            }
-            "EDITBOX_INSERT_ITALIC" => {
-                self.toggle_format_tag('i', Some(window), cx);
-                true
-            }
-            "EDITBOX_CHANGE_UNDERLINE" => {
-                self.toggle_format_tag('u', Some(window), cx);
-                true
-            }
-            "EDITBOX_CHANGE_STRIKEOUT" => {
-                self.toggle_format_tag('s', Some(window), cx);
-                true
-            }
-            "EDITBOX_CHANGE_COLOR_PRIMARY" => {
-                self.open_colour_dialog(1, cx);
-                true
-            }
-            "EDITBOX_CHANGE_COLOR_SECONDARY" => {
-                self.open_colour_dialog(2, cx);
-                true
-            }
-            "EDITBOX_CHANGE_COLOR_OUTLINE" => {
-                self.open_colour_dialog(3, cx);
-                true
-            }
-            "EDITBOX_CHANGE_COLOR_SHADOW" => {
-                self.open_colour_dialog(4, cx);
-                true
-            }
-            "EDITBOX_REVERT_LINE" => {
-                self.revert_line(cx);
-                true
-            }
+        let _ = match action {
+            "EDITBOX_SPLIT_LINE" => self.split_line(Some(window), cx),
+            "EDITBOX_FIND_NEXT_UNTRANSLATED" => self.find_next_untranslated(cx),
+            "EDITBOX_SET_DOUBTFUL" => self.toggle_unconfirmed_and_advance(cx),
+            "EDITBOX_FIND_NEXT_DOUBTFUL" => self.find_next_unconfirmed(cx),
+            "EDITBOX_COMMIT" => self.commit(false, cx),
+            "EDITBOX_COMMIT_GO_NEXT_LINE" => self.commit(true, cx),
+            "EDITBOX_INSERT_BOLD" => self.toggle_format_tag('b', Some(window), cx),
+            "EDITBOX_INSERT_ITALIC" => self.toggle_format_tag('i', Some(window), cx),
+            "EDITBOX_CHANGE_UNDERLINE" => self.toggle_format_tag('u', Some(window), cx),
+            "EDITBOX_CHANGE_STRIKEOUT" => self.toggle_format_tag('s', Some(window), cx),
+            "EDITBOX_CHANGE_COLOR_PRIMARY" => self.open_colour_dialog(1, cx),
+            "EDITBOX_CHANGE_COLOR_SECONDARY" => self.open_colour_dialog(2, cx),
+            "EDITBOX_CHANGE_COLOR_OUTLINE" => self.open_colour_dialog(3, cx),
+            "EDITBOX_CHANGE_COLOR_SHADOW" => self.open_colour_dialog(4, cx),
+            "EDITBOX_REVERT_LINE" => self.revert_line(cx),
             "EDITBOX_SHOW_AS_IT_WAS" => {
                 let next = !self.state.show_as_it_was();
                 self.set_show_as_it_was(next, cx);
                 true
             }
-            "EDITBOX_PASTE_ALL_TO_TRANSLATION" => {
-                self.paste_all_to_translation(cx);
-                true
-            }
+            "EDITBOX_PASTE_ALL_TO_TRANSLATION" => self.paste_all_to_translation(cx),
             "EDITBOX_TRIGGER_COMPLETION" => {
                 self.trigger_completion(cx);
                 true
@@ -2059,30 +1856,20 @@ impl EditorPanel {
                 self.step_text_size(-1, cx);
                 true
             }
-            "EDITBOX_TEXT_SIZE_RESET" => {
-                self.reset_text_size(cx);
-                true
-            }
-            "EDITBOX_START_DIFFERENCE" | "EDITBOX_END_DIFFERENCE" => {
-                self.insert_time_difference(action == "EDITBOX_END_DIFFERENCE", Some(window), cx);
-                true
-            }
-            "EDITBOX_PLACE_NEXT_RUN" => {
-                self.place_run_in_translation(0, Some(window), cx);
-                true
-            }
+            "EDITBOX_TEXT_SIZE_RESET" => self.reset_text_size(cx),
+            "EDITBOX_START_DIFFERENCE" => self.insert_time_difference(false, Some(window), cx),
+            "EDITBOX_END_DIFFERENCE" => self.insert_time_difference(true, Some(window), cx),
+            "EDITBOX_PLACE_NEXT_RUN" => self.place_run_in_translation(0, Some(window), cx),
             other => {
                 if let Some(num) = other.strip_prefix("EDITBOX_PLACE_RUN_")
                     && let Ok(n) = num.parse::<usize>()
                 {
-                    self.place_run_in_translation(n, Some(window), cx);
-                    true
+                    self.place_run_in_translation(n, Some(window), cx)
                 } else if let Some(num) = other.strip_prefix("EDITBOX_TAG_BUTTON")
                     && let Ok(one_based) = num.parse::<usize>()
                     && one_based >= 1
                 {
-                    self.trigger_tag_button(one_based - 1, Some(window), cx);
-                    true
+                    self.trigger_tag_button(one_based - 1, Some(window), cx)
                 } else if cx
                     .try_global::<CommandRegistry>()
                     .is_some_and(|registry| registry.has_handler(other))
@@ -2098,10 +1885,11 @@ impl EditorPanel {
                     });
                     true
                 } else {
-                    false
+                    return false;
                 }
             }
-        }
+        };
+        true
     }
 
     fn control_key(
@@ -2203,7 +1991,6 @@ impl EditorPanel {
         ok
     }
 
-    /// Dispatches `"style.edit"` for the active line's style without coupling to B6b Style Editor.
     pub fn request_edit_style(&self, window: Option<&mut Window>, cx: &mut Context<Self>) -> bool {
         if !self.state.has_line() {
             return false;
@@ -2352,24 +2139,8 @@ impl EditorPanel {
         &self.time_fields[role as usize]
     }
 
-    pub fn time_field_mut(&mut self, role: TimeFieldRole) -> &mut MaskedTimeFieldState {
-        &mut self.time_fields[role as usize]
-    }
-
     pub fn number_field(&self, role: usize) -> &NumberFieldState {
         &self.number_fields[role.min(3)]
-    }
-
-    pub fn number_field_mut(&mut self, role: usize) -> &mut NumberFieldState {
-        &mut self.number_fields[role.min(3)]
-    }
-
-    pub fn alignment_popover(&self) -> AlignmentPopoverState {
-        self.alignment_popover
-    }
-
-    pub fn alignment_icon_role(&self) -> String {
-        alignment_icon_role(self.state.alignment(), self.state.alignment_mixed())
     }
 
     pub fn alignment_tooltip(&self, cx: &App) -> String {
@@ -2697,7 +2468,7 @@ impl EditorPanel {
                         self.type_into_time_field(role, text, cx);
                     }
                     MaskedKey::Backspace => {
-                        self.backspace_time_field(role, false, cx);
+                        self.backspace_time_field(role, cx);
                     }
                     MaskedKey::Delete => {
                         self.delete_in_time_field(role, cx);
@@ -2945,13 +2716,8 @@ impl EditorPanel {
         changed
     }
 
-    pub fn backspace_time_field(
-        &mut self,
-        role: TimeFieldRole,
-        ctrl: bool,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let changed = self.time_fields[role as usize].backspace(ctrl);
+    pub fn backspace_time_field(&mut self, role: TimeFieldRole, cx: &mut Context<Self>) -> bool {
+        let changed = self.time_fields[role as usize].backspace();
         if changed {
             self.notify_time_typed(role, cx);
         }
@@ -2980,11 +2746,6 @@ impl EditorPanel {
         }
         cx.notify();
         changed
-    }
-
-    pub fn reject_unmasked_time_edit(&mut self, role: TimeFieldRole, cx: &mut Context<Self>) {
-        self.time_fields[role as usize].reject_unmasked_edit();
-        cx.notify();
     }
 
     fn notify_time_typed(&mut self, role: TimeFieldRole, cx: &mut Context<Self>) {
@@ -3268,7 +3029,7 @@ impl EditorPanel {
         self.state.clear_typing_steps();
         let state = &mut self.state;
         let ok = session_entity.update(cx, |doc, cx| {
-            doc.update_session(cx, |session| state.apply_changes(session))
+            doc.update_session(cx, |session| state.commit(session))
         });
         self.sync_inputs(cx);
         cx.notify();
@@ -3288,14 +3049,6 @@ impl EditorPanel {
         ok
     }
 
-    pub fn actor_edit_text(&self) -> &str {
-        &self.actor_edit_text
-    }
-
-    pub fn effect_edit_text(&self) -> &str {
-        &self.effect_edit_text
-    }
-
     pub fn set_actor_edit_text(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
         let ok = self.set_actor(text, cx);
         self.actor_edit_text = self.state.actor().to_owned();
@@ -3306,29 +3059,6 @@ impl EditorPanel {
         let ok = self.set_effect(text, cx);
         self.effect_edit_text = self.state.effect().to_owned();
         ok
-    }
-
-    pub fn click_combo_arrow(&mut self, field: EditorFocusField, cx: &mut Context<Self>) {
-        match field {
-            EditorFocusField::Actor => {
-                self.actor_dropdown_open = !self.actor_dropdown_open;
-                self.focused_field = EditorFocusField::Actor;
-            }
-            EditorFocusField::Effect => {
-                self.effect_dropdown_open = !self.effect_dropdown_open;
-                self.focused_field = EditorFocusField::Effect;
-            }
-            _ => {}
-        }
-        cx.notify();
-    }
-
-    pub fn combo_dropdown_open(&self, field: EditorFocusField) -> bool {
-        match field {
-            EditorFocusField::Actor => self.actor_dropdown_open,
-            EditorFocusField::Effect => self.effect_dropdown_open,
-            _ => false,
-        }
     }
 
     pub fn open_alignment_popover(&mut self, by_hover: bool, cx: &mut Context<Self>) {
@@ -3406,7 +3136,6 @@ impl EditorPanel {
         self.focused_field == field && tab_focused(&self.controls_focus, window, cx)
     }
 
-    /// Whether the extra Speaker/Status/Forced/Sound details row is shown in the inspector.
     pub fn shows_details_row(&self) -> bool {
         self.state.keeps_details()
             && (self.state.translation_mode()
@@ -3506,18 +3235,6 @@ impl EditorPanel {
             .collect()
     }
 
-    pub fn set_panel_size(&mut self, width: f32, height: f32, cx: &mut Context<Self>) {
-        let min_w = self.inspector_layout().minimum_panel_width();
-        self.panel_width = width.max(min_w);
-        let min_h = self.minimum_panel_height();
-        self.panel_height = height.max(min_h);
-        cx.notify();
-    }
-
-    pub fn panel_size(&self) -> (f32, f32) {
-        (self.panel_width, self.panel_height)
-    }
-
     pub fn inspector_layout(&self) -> InspectorLayout {
         self.inspector_layout_at(self.panel_width)
     }
@@ -3531,44 +3248,6 @@ impl EditorPanel {
                 .find(|(measured, _)| *measured == slot)
                 .map_or_else(|| slot.smallest_width(), |(_, width)| *width)
         })
-    }
-
-    pub fn minimum_panel_height(&self) -> f32 {
-        let layout = self.inspector_layout();
-        layout.minimum_panel_height(self.state.translation_mode(), 48.0)
-    }
-
-    pub fn field_is_warning(&self, field: EditorFocusField) -> bool {
-        match field {
-            EditorFocusField::Start => {
-                self.state.start_warning()
-                    || self.state.time_modified(TimeFieldRole::Start)
-                    || self.time_fields[TimeFieldRole::Start as usize].modified
-            }
-            EditorFocusField::End => {
-                self.state.end_warning()
-                    || self.state.time_modified(TimeFieldRole::End)
-                    || self.time_fields[TimeFieldRole::End as usize].modified
-            }
-            EditorFocusField::Duration => {
-                self.state.duration_warning()
-                    || self.state.time_modified(TimeFieldRole::Duration)
-                    || self.time_fields[TimeFieldRole::Duration as usize].modified
-            }
-            EditorFocusField::Layer => {
-                self.state.number_modified(0) || self.number_fields[0].modified
-            }
-            EditorFocusField::MarginLeft => {
-                self.state.number_modified(1) || self.number_fields[1].modified
-            }
-            EditorFocusField::MarginRight => {
-                self.state.number_modified(2) || self.number_fields[2].modified
-            }
-            EditorFocusField::MarginVertical => {
-                self.state.number_modified(3) || self.number_fields[3].modified
-            }
-            _ => false,
-        }
     }
 
     pub fn field_pending(&self, field: EditorFocusField) -> bool {
@@ -3654,52 +3333,25 @@ impl EditorPanel {
         let mouse_form = self.state.time_ctrl_form();
         let frames = self.state.frames_shown();
 
-        let dur = self
-            .state
-            .stepped_time_text(TimeFieldRole::Duration)
-            .unwrap_or_else(|| self.state.duration_text())
-            .to_owned();
-        let start = self
-            .state
-            .stepped_time_text(TimeFieldRole::Start)
-            .unwrap_or_else(|| self.state.start_text())
-            .to_owned();
-        let end = self
-            .state
-            .stepped_time_text(TimeFieldRole::End)
-            .unwrap_or_else(|| self.state.end_text())
-            .to_owned();
-        self.time_fields[TimeFieldRole::Duration as usize]
-            .sync_from_value(&dur, form, mouse_form, frames);
-        self.time_fields[TimeFieldRole::Start as usize]
-            .sync_from_value(&start, form, mouse_form, frames);
-        self.time_fields[TimeFieldRole::End as usize]
-            .sync_from_value(&end, form, mouse_form, frames);
+        for (role, stored) in [
+            (TimeFieldRole::Duration, self.state.duration_text()),
+            (TimeFieldRole::Start, self.state.start_text()),
+            (TimeFieldRole::End, self.state.end_text()),
+        ] {
+            let text = self.state.stepped_time_text(role).unwrap_or(stored);
+            self.time_fields[role as usize].sync_from_value(text, form, mouse_form, frames);
+        }
 
-        let layer = self
-            .state
-            .stepped_number_text(0)
-            .unwrap_or_else(|| self.state.layer_text())
-            .to_owned();
-        let ml = self
-            .state
-            .stepped_number_text(1)
-            .unwrap_or_else(|| self.state.margin_text(MarginSlot::Left))
-            .to_owned();
-        let mr = self
-            .state
-            .stepped_number_text(2)
-            .unwrap_or_else(|| self.state.margin_text(MarginSlot::Right))
-            .to_owned();
-        let mv = self
-            .state
-            .stepped_number_text(3)
-            .unwrap_or_else(|| self.state.margin_text(MarginSlot::Vertical))
-            .to_owned();
-        self.number_fields[0].sync_from_value(&layer);
-        self.number_fields[1].sync_from_value(&ml);
-        self.number_fields[2].sync_from_value(&mr);
-        self.number_fields[3].sync_from_value(&mv);
+        let stored_numbers = [
+            self.state.layer_text(),
+            self.state.margin_text(MarginSlot::Left),
+            self.state.margin_text(MarginSlot::Right),
+            self.state.margin_text(MarginSlot::Vertical),
+        ];
+        for (index, stored) in stored_numbers.into_iter().enumerate() {
+            let text = self.state.stepped_number_text(index).unwrap_or(stored);
+            self.number_fields[index].sync_from_value(text);
+        }
         self.actor_edit_text = self.state.actor().to_owned();
         self.effect_edit_text = self.state.effect().to_owned();
         let speaker = self.state.details().speaker.clone();
@@ -3830,10 +3482,8 @@ impl EditorPanel {
             let state = &mut self.state;
             let _ = session_entity.update(cx, |doc, cx| {
                 doc.update_session(cx, |session| match role {
-                    EditorTextRole::Original => state.text_edited(session, &put.text, put.caret),
-                    EditorTextRole::Translation => {
-                        state.translation_edited(session, &put.text, put.caret)
-                    }
+                    EditorTextRole::Original => state.text_edited(session, &put.text),
+                    EditorTextRole::Translation => state.translation_edited(session, &put.text),
                 })
             });
             self.sync_inputs(cx);
@@ -3912,11 +3562,9 @@ impl EditorPanel {
                 let state = &mut self.state;
                 let edited = session_entity.update(cx, |doc, cx| {
                     doc.update_session(cx, |session| match role {
-                        EditorTextRole::Original => {
-                            state.text_edited(session, &effective_text, effective_caret)
-                        }
+                        EditorTextRole::Original => state.text_edited(session, &effective_text),
                         EditorTextRole::Translation => {
-                            state.translation_edited(session, &effective_text, effective_caret)
+                            state.translation_edited(session, &effective_text)
                         }
                     })
                 });
@@ -3996,9 +3644,7 @@ impl EditorPanel {
                     self.close_tag_list(cx);
                 }
             }
-            AssTextInputEvent::Commit { advance: false }
-            | AssTextInputEvent::InsertLineBreak { .. } => {}
-            AssTextInputEvent::Commit { advance: true } => {
+            AssTextInputEvent::Commit => {
                 if self.state.tag_list().popup_shown() {
                     self.accept_tag_list_row(window, cx);
                 } else {
@@ -4067,7 +3713,6 @@ impl EditorPanel {
             AssTextInputEvent::ContextMenuRequested {
                 offset_utf8,
                 from_keyboard,
-                ..
             } => {
                 self.open_context_menu_for(role, *offset_utf8, *from_keyboard, window, cx);
                 if self.context_menu.open {
@@ -4118,11 +3763,7 @@ impl EditorPanel {
         }
         self.last_focus_seq = req.seq;
         let workspace = cx.global::<WorkspaceHandle>().0.read(cx);
-        let target = match req.document_id {
-            Some(document) => workspace.window_of(DocumentId(document)),
-            None => Some(workspace.active_window()),
-        };
-        if target != Some(self.settings_window) {
+        if workspace.active_window() != self.settings_window {
             return;
         }
         if let Some(line_id) = req.line
@@ -4165,9 +3806,6 @@ impl EditorPanel {
                 view.select_utf8(0..len, Some(window), cx);
             } else if let Some(range) = &req.byte_range {
                 match req.space {
-                    TextOffsetSpace::DisplayUtf8 => {
-                        view.select_utf8(range.clone(), Some(window), cx);
-                    }
                     TextOffsetSpace::RawUtf16 => {
                         let shown = raw_utf16.unwrap_or_else(|| range.clone());
                         view.select_utf16(shown.start, shown.end, Some(window), cx);
@@ -4218,9 +3856,11 @@ impl EditorPanel {
     }
 
     pub fn step_text_size(&mut self, steps: i32, cx: &mut Context<Self>) -> i32 {
-        let current =
-            text_editor_preferences_from_hub(self.settings.read(cx).hub(), self.settings_window)
-                .font_size;
+        let current = normalize_text_editor_font_size(
+            self.settings
+                .read(cx)
+                .integer(ids::TEXT_EDITOR_FONT_SIZE, self.settings_window),
+        );
         let fallback = UiFont::current(cx).points;
         let next = step_text_editor_font_size(current, fallback, steps);
         if steps != 0 && current != Some(next) {
@@ -4253,7 +3893,6 @@ impl EditorPanel {
             show_as_it_was,
             move_tags,
             hide_original_on_video,
-            translation_glossary,
             tag_list_opts,
             editor_font_size,
         ) = {
@@ -4263,7 +3902,6 @@ impl EditorPanel {
             let bits = settings
                 .integer(ids::TEXT_EDITOR_TAG_LIST_OPTIONS, self.settings_window)
                 .clamp(0, 7) as u8;
-            let text_prefs = text_editor_preferences_from_hub(settings.hub(), self.settings_window);
             (
                 editor_options_from_entity(settings, self.settings_window),
                 !settings.boolean(ids::EDITOR_HIDE_TAGS, self.settings_window),
@@ -4277,9 +3915,10 @@ impl EditorPanel {
                     ids::TRANSLATION_HIDE_ORIGINAL_ON_VIDEO,
                     self.settings_window,
                 ),
-                settings.text(ids::TRANSLATION_GLOSSARY, self.settings_window),
                 TagListOptions::from_bits(bits),
-                text_prefs.font_size,
+                normalize_text_editor_font_size(
+                    settings.integer(ids::TEXT_EDITOR_FONT_SIZE, self.settings_window),
+                ),
             )
         };
         self.original_input.update(cx, |input, cx| {
@@ -4290,8 +3929,6 @@ impl EditorPanel {
         });
         self.show_tags_pref = show_tags;
         self.show_frames_pref = show_frames;
-        self.hide_original_on_video = hide_original_on_video;
-        self.translation_glossary = translation_glossary;
         if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
             workspace.update(cx, |ws, _| {
                 let mut save = ws.save_options();
@@ -4304,7 +3941,6 @@ impl EditorPanel {
         }
         self.state.set_show_as_it_was(show_as_it_was);
         self.state.set_move_tags(move_tags);
-        self.sync_b2_settings(cx);
         self.state.tag_list_mut().set_options(tag_list_opts);
         if let Some(session_entity) = self.active_session.clone() {
             let doc = session_entity.read(cx);
@@ -4314,15 +3950,6 @@ impl EditorPanel {
         } else {
             self.state.set_options(options, None);
         }
-    }
-
-    fn sync_b2_settings(&mut self, cx: &App) {
-        let settings = self.settings.read(cx);
-        let win = self.settings_window;
-        self.cycle_values = CycleValuesConfig::from_hub(settings.hub(), win);
-        self.remove_tags_options = load_remove_tags_options(settings, win);
-        self.translation_source_language = settings.text(ids::TRANSLATION_SOURCE_LANGUAGE, win);
-        self.translation_target_language = settings.text(ids::TRANSLATION_TARGET_LANGUAGE, win);
     }
 
     fn sync_timebase_from_media(&mut self, cx: &mut Context<Self>) {
@@ -4614,10 +4241,8 @@ impl EditorPanel {
             document_id,
             selected_line_ids,
             selected_lines_preview,
-            active_line_id,
             playhead_ms,
             anchor,
-            from_editor: true,
         }
     }
 
@@ -4802,7 +4427,6 @@ fn report_body_minimum(shell: WindowId, minimum: Size<Pixels>, cx: &mut App) -> 
     true
 }
 
-/// Lazy [`PanelRegistration`] factory registering the `"Editor"` core panel with `hikari-shell`.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct EditorPanelRegistration;
 
@@ -4817,8 +4441,6 @@ impl PanelRegistration for EditorPanelRegistration {
             closable: true,
             floatable: true,
             allowed_in_sidebar: false,
-            show_in_view_menu: true,
-            toggle_command: Some(Cow::Borrowed("GLOBAL_EDITOR")),
         }
     }
 
@@ -4835,7 +4457,6 @@ impl PanelRegistration for EditorPanelRegistration {
     }
 }
 
-/// Registers [`EditorPanelRegistration`] in [`PanelRegistrationStore`].
 pub fn register_editor_panel(cx: &mut App) {
     if !cx.has_global::<PanelRegistrationStore>() {
         cx.set_global(PanelRegistrationStore::new());

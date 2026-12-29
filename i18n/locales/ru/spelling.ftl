@@ -176,8 +176,6 @@ spelling-failed-to-initialise-the-spellchecker = Не удалось иници�
 
 spelling-text-57cffe9a = { $arg1 } ({ $arg2 })
 
-spelling-the-edited-line-cannot-be = Не удалось применить правку к текущей строке.
-
 spelling-proper-nouns = Имена собственные
 
 spelling-names-of-places-organisations-and = Названия мест, организаций и продуктов сохраняют стандартное написание с заглавной буквы.

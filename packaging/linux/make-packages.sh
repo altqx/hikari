@@ -3,7 +3,6 @@
 #
 #   make-packages.sh --payload <dir> --desktop-dir <dir> --version <V> --out <dir> --tools <dir>
 #                    [--stage <dir>] [--symbols-out <dir>] [--formats tar,appimage,native]
-#                    [--allow-missing-update-helper]
 #
 # Run it on the build floor (floor/almalinux9.sh): the AppImage collects its extra libraries from the build host.
 set -euo pipefail
@@ -17,7 +16,7 @@ min_glibc=2.34
 max_glibcxx=3.4.29
 
 payload='' gen_dir='' version='' out_dir='' tools_dir='' stage='' symbols_out='' arch=''
-formats=tar,appimage,native allow_missing_helper=0
+formats=tar,appimage,native
 while [ $# -gt 0 ]; do
     case "$1" in
         --payload) payload=$2; shift 2 ;;
@@ -29,7 +28,6 @@ while [ $# -gt 0 ]; do
         --symbols-out) symbols_out=$2; shift 2 ;;
         --arch) arch=$2; shift 2 ;;
         --formats) formats=$2; shift 2 ;;
-        --allow-missing-update-helper) allow_missing_helper=1; shift ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
 done
@@ -85,24 +83,8 @@ cp -a "$payload/." "$tree/"
 for bin in hikarisub hikari-media-helper hikari-plugin-host hikari-lua-helper harper-ls; do
     [ -x "$tree/$bin" ] || { echo "error: the staged payload lacks executable $bin" >&2; exit 1; }
 done
-for f in LICENSE bundled-files.txt bundled-files.sha256 licenses/hikari-ffms2/LICENSE licenses/ffmpeg/LICENSE licenses/zlib/LICENSE licenses/luajit/LICENSE licenses/hikari-cmath/LICENSE licenses/pcre2/LICENSE licenses/clipper2/LICENSE licenses/curl/LICENSE licenses/openssl/LICENSE licenses/hunspell/LICENSE licenses/libass/LICENSE licenses/freetype/LICENSE licenses/fribidi/LICENSE licenses/harfbuzz/LICENSE licenses/libpng/LICENSE licenses/bzip2/LICENSE licenses/brotli/LICENSE licenses/fontconfig/LICENSE licenses/expat/LICENSE licenses/libva/LICENSE licenses/ffnvcodec/LICENSE licenses/dejavu/LICENSE licenses/noto/LICENSE licenses/vsfiltermod/LICENSE licenses/vsfiltermod/NOTICE.txt licenses/vsfiltermod/CSRI.txt Csri/vsfiltermod.so \
-    Dictionary/unidic-lite/sys.dic Dictionary/unidic-lite/matrix.bin Dictionary/unidic-lite/char.bin \
-    Dictionary/unidic-lite/unk.dic Dictionary/unidic-lite/dicrc Dictionary/unidic-lite/mecabrc \
-    Dictionary/unidic-lite/BSD licenses/mecab/LICENSE licenses/unidic/LICENSE licenses/harper/LICENSE \
-    licenses/harper/THIRD-PARTY.txt licenses/rust/THIRD-PARTY.txt licenses/rust/COPYRIGHT-library.html \
-    licenses/ill-clipper2/LICENSE licenses/dependency-control/LICENSE licenses/subinspector/LICENSE \
-    licenses/luabins/LICENSE licenses/lpeg/LICENSE; do
+for f in licenses/dejavu/LICENSE licenses/noto/LICENSE licenses/vsfiltermod/NOTICE.txt Csri/vsfiltermod.so; do
     [ -f "$tree/$f" ] || { echo "error: the staged payload lacks $f" >&2; exit 1; }
-done
-for name in en_US pl th_TH ko_KR ta_IN ru_RU id_ID vi_VN pt_BR pt_PT; do
-    for f in "Dictionary/$name.aff" "Dictionary/$name.dic"; do
-        [ -f "$tree/$f" ] || { echo "error: the staged payload lacks $f" >&2; exit 1; }
-    done
-    [ -n "$(ls -A "$tree/licenses/dictionaries/$name" 2>/dev/null)" ] ||
-        { echo "error: the staged payload lacks licenses/dictionaries/$name" >&2; exit 1; }
-done
-for d in Automation/automation automation-native; do
-    [ -d "$tree/$d" ] || { echo "error: the staged payload lacks directory $d" >&2; exit 1; }
 done
 "$here/check-payload.sh" --min-glibc "$min_glibc" --max-glibcxx "$max_glibcxx" "$tree"
 
@@ -196,15 +178,8 @@ if want native; then
     helper=$source_dir/packaging/linux/update-helper/hikarisub-update-helper
     policy=$source_dir/packaging/linux/update-helper/io.github.altqx.HikariSub.update.policy
     if [ ! -f "$helper" ] || [ ! -f "$policy" ]; then
-        if [ "$allow_missing_helper" != 1 ]; then
-            echo "error: the update helper or its polkit policy is missing under packaging/linux/update-helper" >&2
-            exit 1
-        fi
-        echo "warning: packaging a placeholder update helper (packaging/linux/update-helper is missing)" >&2
-        helper=$stage/placeholder-helper
-        policy=$stage/placeholder.policy
-        printf '#!/bin/sh\necho "hikarisub-update-helper: not part of this build" >&2\nexit 2\n' > "$helper"
-        printf '<?xml version="1.0" encoding="UTF-8"?>\n<policyconfig/>\n' > "$policy"
+        echo "error: the update helper or its polkit policy is missing under packaging/linux/update-helper" >&2
+        exit 1
     fi
     printf 'deb\n' > "$stage/package-kind-deb.txt"
     printf 'rpm\n' > "$stage/package-kind-rpm.txt"

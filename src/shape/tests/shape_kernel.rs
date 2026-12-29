@@ -1,7 +1,5 @@
 use hikari_shape::yutils::{self, Matrix, OutlineMode};
-use hikari_shape::{
-    CombineOp, JoinType, Point, combine, offset, read_drawing, shifted, write_drawing,
-};
+use hikari_shape::{CombineOp, JoinType, Point, combine, offset, read_drawing, write_drawing};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -289,16 +287,5 @@ fn geometry_writes_short_drawings() {
             2
         ),
         "m 0 0 l 10.5 0 10.13 0"
-    );
-    assert_eq!(
-        write_drawing(
-            &shifted(
-                vec![vec![Point { x: 1.0, y: 1.0 }, Point { x: 2.0, y: 2.0 }]],
-                1.0,
-                -1.0
-            ),
-            2
-        ),
-        "m 2 0 l 3 1"
     );
 }

@@ -97,12 +97,6 @@ pub struct ModelPickerRequest {
     pub settings_row: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ModelPickerRowKind {
-    Heading,
-    Item,
-}
-
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ModelPickerItem {
     pub id: String,
@@ -120,13 +114,6 @@ pub struct ModelPickerItem {
     pub badges: Vec<ModelCapabilityBadge>,
     pub context_tokens: Option<i64>,
     pub supports_effort: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ModelPickerRow {
-    pub kind: ModelPickerRowKind,
-    pub label: String,
-    pub item: Option<ModelPickerItem>,
 }
 
 const NO_REASON: &str = " ";
@@ -397,45 +384,6 @@ pub fn model_picker_items(request: &ModelPickerRequest) -> Vec<ModelPickerItem> 
     builder.items
 }
 
-/// Filters [`model_picker_items`] preserving group order and inserting group heading rows.
-pub fn filter_model_picker_rows(items: &[ModelPickerItem], filter: &str) -> Vec<ModelPickerRow> {
-    let trimmed = filter.trim();
-    let mut rows = Vec::new();
-    let mut active_group = String::new();
-    for item in items {
-        let matches_badge = item.badges.iter().any(|badge| {
-            badge
-                .search_keywords()
-                .iter()
-                .any(|kw| fuzzy_matches(trimmed, kw))
-        });
-        let keep = trimmed.is_empty()
-            || item.always_show
-            || matches_badge
-            || fuzzy_matches(trimmed, &item.label)
-            || (!item.description.is_empty() && fuzzy_matches(trimmed, &item.description));
-        if !keep {
-            continue;
-        }
-        if !item.group.is_empty() && item.group != active_group {
-            active_group = item.group.clone();
-            rows.push(ModelPickerRow {
-                kind: ModelPickerRowKind::Heading,
-                label: active_group.clone(),
-                item: None,
-            });
-        } else if item.group.is_empty() {
-            active_group.clear();
-        }
-        rows.push(ModelPickerRow {
-            kind: ModelPickerRowKind::Item,
-            label: item.label.clone(),
-            item: Some(item.clone()),
-        });
-    }
-    rows
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -504,17 +452,19 @@ mod tests {
         }
     }
 
-    fn shown(items: &[ModelPickerItem], filter: &str) -> Vec<String> {
-        filter_model_picker_rows(items, filter)
-            .into_iter()
-            .map(|r| {
-                if r.kind == ModelPickerRowKind::Heading {
-                    format!("# {}", r.label)
-                } else {
-                    r.label
+    fn shown(items: &[ModelPickerItem]) -> Vec<String> {
+        let mut rows = Vec::new();
+        let mut group = "";
+        for item in items {
+            if item.group != group {
+                group = &item.group;
+                if !group.is_empty() {
+                    rows.push(format!("# {group}"));
                 }
-            })
-            .collect()
+            }
+            rows.push(item.label.clone());
+        }
+        rows
     }
 
     fn by_id<'a>(items: &'a [ModelPickerItem], id: &str) -> Option<&'a ModelPickerItem> {
@@ -525,7 +475,7 @@ mod tests {
     fn model_picker_agents_then_providers_and_settings_last() {
         let items = model_picker_items(&sample_request());
         assert_eq!(
-            shown(&items, ""),
+            shown(&items),
             vec![
                 "# Claude Code",
                 "Agent default",
@@ -573,7 +523,7 @@ mod tests {
         ];
         let items = model_picker_items(&r);
         assert_eq!(
-            &shown(&items, "")[..5],
+            &shown(&items)[..5],
             [
                 "# Recent",
                 "Opus",
@@ -599,32 +549,22 @@ mod tests {
         assert!(by_id(&items, "recent\tgone\tx").is_none());
 
         r.filter = "opus".to_owned();
-        assert_eq!(
-            shown(&model_picker_items(&r), &r.filter),
-            vec!["# Claude Code", "Opus"]
-        );
+        let items = model_picker_items(&r);
+        assert!(!items.iter().any(|item| item.id.starts_with("recent\t")));
+        assert!(by_id(&items, "agent:claude\topus").is_some());
     }
 
     #[test]
-    fn model_picker_typing_matches_name_id_and_provider_keeping_groups() {
+    fn model_picker_typing_a_providers_name_keeps_its_whole_group() {
         let mut r = sample_request();
-        r.filter = "sonnet".to_owned();
-        assert_eq!(
-            shown(&model_picker_items(&r), &r.filter),
-            vec!["# Anthropic", "Sonnet 4", "# OpenRouter", "Sonnet 4"]
-        );
-        r.filter = "anthropic/".to_owned();
-        assert_eq!(
-            shown(&model_picker_items(&r), &r.filter),
-            vec!["# OpenRouter", "Sonnet 4"]
-        );
         r.filter = "openrouter".to_owned();
-        assert_eq!(
-            shown(&model_picker_items(&r), &r.filter),
-            vec!["# OpenRouter", "Sonnet 4"]
-        );
-        r.filter = "zzz".to_owned();
-        assert!(shown(&model_picker_items(&r), &r.filter).is_empty());
+        let items = model_picker_items(&r);
+        let kept: Vec<&str> = items
+            .iter()
+            .filter(|item| item.always_show)
+            .map(|item| item.id.as_str())
+            .collect();
+        assert_eq!(kept, ["or\tsonnet-4"]);
     }
 
     #[test]
@@ -634,7 +574,7 @@ mod tests {
         r.groups[1].blocked_row = "ai.provider.anthropic".to_owned();
         let items = model_picker_items(&r);
         assert_eq!(
-            &shown(&items, "")[3..5],
+            &shown(&items)[3..5],
             ["# Anthropic", "Add a key for Anthropic…"]
         );
         let blocked = by_id(&items, "blocked\tanthropic").unwrap();
@@ -650,7 +590,7 @@ mod tests {
         r.groups[0].loading = true;
         let items = model_picker_items(&r);
         assert_eq!(
-            &shown(&items, "")[..3],
+            &shown(&items)[..3],
             ["# Claude Code", "Agent default", "Loading models…"]
         );
         assert!(
@@ -665,7 +605,7 @@ mod tests {
         r.groups[0].failure = Some("It took longer than 30 seconds.".to_owned());
         let items = model_picker_items(&r);
         assert_eq!(
-            &shown(&items, "")[..5],
+            &shown(&items)[..5],
             [
                 "# Claude Code",
                 "Agent default",
@@ -693,7 +633,7 @@ mod tests {
         r.current.clear();
         let items = model_picker_items(&r);
         assert_eq!(
-            shown(&items, ""),
+            shown(&items),
             vec![
                 "Same as chat",
                 "# Anthropic",
@@ -709,7 +649,7 @@ mod tests {
     }
 
     #[test]
-    fn capability_badges_derive_and_filter_models() {
+    fn capability_badges_derive_from_the_models_capabilities() {
         let mut r = sample_request();
         r.groups[1].models[0].capabilities = Capabilities {
             tools: true,
@@ -747,7 +687,5 @@ mod tests {
                 ModelCapabilityBadge::Fast,
             ]
         );
-        assert_eq!(shown(&items, "video"), vec!["# OpenRouter", "Sonnet 4"]);
-        assert_eq!(shown(&items, "reasoning"), vec!["# Anthropic", "Sonnet 4"]);
     }
 }

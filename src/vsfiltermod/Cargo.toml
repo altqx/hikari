@@ -19,7 +19,6 @@ fork-library = []
 
 [[test]]
 name = "integration"
-path = "tests/integration/main.rs"
 required-features = ["fork-library"]
 
 [lints]

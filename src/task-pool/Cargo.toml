@@ -1,6 +1,6 @@
 [package]
 name = "hikari-task-pool"
-description = "Shared worker thread pool with caller-participating parallel_for"
+description = "Shared worker thread pool"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

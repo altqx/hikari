@@ -3,18 +3,15 @@ use std::hint::black_box;
 use gungraun::prelude::*;
 use hikari_ass::{Loaded, SaveOptions, encode_ass, load_ass};
 use hikari_bench::{
-    ae_motion_data, aegisub_keyframes, framed_stream, json_lines_burst, long_json_line, mixed_ass,
-    mixed_ass_with_fonts, resample_ass, shift_times_ass, tagged_lines, tlmode_ass,
+    ae_motion_data, aegisub_keyframes, framed_stream, mixed_ass, mixed_ass_with_fonts,
+    resample_ass, shift_times_ass, tagged_lines, tlmode_ass,
 };
 use hikari_document::{DocumentSession, LineId, Selection};
-use hikari_helper_framing::{Decoder, LineFramer};
+use hikari_helper_framing::Decoder;
 use hikari_i18n::{FluentArgs, I18n};
-use hikari_icon_cache::{DEFAULT_MAX_BYTES, IconCache, KeyParams, Rgb, rasterize_svg};
+use hikari_icon_cache::{Rgb, rasterize_svg};
 use hikari_motion_data::Track;
-use hikari_shape::{
-    CombineOp, DrawingScratch, FlatContours, JoinType, Point, combine, offset,
-    read_drawing_flat_into, write_flat_drawing_into,
-};
+use hikari_shape::{CombineOp, JoinType, Point, combine, offset, read_drawing, write_drawing};
 use hikari_subtitle::{DocumentTime, FrameRate, FrameTimeline, Provenance};
 use hikari_tools::resample::{Edges, resize_subtitles};
 use hikari_tools::{LegacyTimebase, ShiftContext, ShiftPlan, ShiftTimesSettings, plan_shift};
@@ -141,32 +138,6 @@ fn helper_framing_decode(stream: Vec<u8>) -> usize {
 }
 
 #[library_benchmark]
-#[bench::line_4mib_64k_chunks(args = (4 << 20), setup = long_json_line)]
-fn line_framer_chunked_long_line(stream: Vec<u8>) -> usize {
-    let mut framer = LineFramer::new(96 << 20);
-    let mut bytes = 0;
-    for chunk in black_box(&stream).chunks(64 * 1024) {
-        framer.feed(chunk);
-        while let Some(line) = framer.take_line() {
-            bytes += framer.line(&line).len();
-        }
-    }
-    black_box(bytes)
-}
-
-#[library_benchmark]
-#[bench::lines_20k_burst(args = (20_000), setup = json_lines_burst)]
-fn line_framer_burst_short_lines(stream: Vec<u8>) -> usize {
-    let mut framer = LineFramer::new(96 << 20);
-    framer.feed(black_box(&stream));
-    let mut bytes = 0;
-    while let Some(line) = framer.take_line() {
-        bytes += framer.line(&line).len();
-    }
-    black_box(bytes)
-}
-
-#[library_benchmark]
 #[bench::styled_10k_lines(args = (10_000), setup = tagged_lines)]
 fn override_tags_tokenize(lines: Vec<String>) -> usize {
     let mut tokens = Vec::new();
@@ -198,21 +169,6 @@ fn sample_icon_svg() -> Vec<u8> {
     br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 3.5h8.5l2.5 2.5v7.5h-11z"/><g id="accent"><path d="M5 13.5v-4h6v4"/></g></svg>"#.to_vec()
 }
 
-fn warmed_icon_cache() -> (IconCache, KeyParams) {
-    let cache = IconCache::new(DEFAULT_MAX_BYTES);
-    let params = KeyParams {
-        colour: Rgb::from_u32(0x1e2329),
-        accent: Rgb::from_u32(0x145c4c),
-        width: 32,
-        height: 32,
-        mirrored: false,
-    };
-    let mut out = vec![0u8; 32 * 32 * 4];
-    let svg = sample_icon_svg();
-    let _ = cache.render_and_insert_into("save-as", params, &svg, &mut out);
-    (cache, params)
-}
-
 #[library_benchmark]
 #[bench::save_as_16px(setup = sample_icon_svg)]
 fn icon_rasterize_miss_16px(svg: Vec<u8>) -> usize {
@@ -241,20 +197,6 @@ fn icon_rasterize_miss(svg: Vec<u8>) -> usize {
     )
     .expect("valid sample svg");
     black_box(bytes.len())
-}
-
-#[library_benchmark]
-#[bench::save_as_32px_x100(setup = warmed_icon_cache)]
-fn icon_cache_hit(input: (IconCache, KeyParams)) -> usize {
-    let (cache, params) = input;
-    let mut out = vec![0u8; 32 * 32 * 4];
-    let mut hits = 0usize;
-    for _ in 0..100 {
-        if cache.lookup_into("save-as", params, black_box(&mut out)) {
-            hits += 1;
-        }
-    }
-    black_box(hits)
 }
 
 fn i18n_pl() -> I18n {
@@ -407,14 +349,12 @@ fn sample_shape_pair() -> (Vec<Vec<Point>>, Vec<Vec<Point>>) {
 #[library_benchmark]
 #[bench::curved_50_contours(setup = sample_curved_drawing)]
 fn shape_drawing_parse_flatten_write(drawing: Vec<u8>) -> usize {
-    let mut scratch = DrawingScratch::new();
-    let mut flat = FlatContours::default();
-    let mut out = String::new();
+    let mut written = 0;
     for _ in 0..10 {
-        read_drawing_flat_into(black_box(&drawing), 0.25, &mut scratch, &mut flat);
-        write_flat_drawing_into(&flat.points, &flat.lengths, 2, &mut out);
+        let contours = read_drawing(black_box(&drawing), 0.25);
+        written = black_box(write_drawing(&contours, 2)).len();
     }
-    black_box(out.len())
+    written
 }
 
 #[library_benchmark]
@@ -549,22 +489,11 @@ library_benchmark_group!(
     benchmarks = [edit_session_commit, edit_session_undo_redo]
 );
 library_benchmark_group!(name = keyframes, benchmarks = keyframes_parse);
-library_benchmark_group!(
-    name = helper_framing,
-    benchmarks = [
-        helper_framing_decode,
-        line_framer_chunked_long_line,
-        line_framer_burst_short_lines
-    ]
-);
+library_benchmark_group!(name = helper_framing, benchmarks = helper_framing_decode);
 library_benchmark_group!(name = override_tags, benchmarks = override_tags_tokenize);
 library_benchmark_group!(
     name = icon_cache,
-    benchmarks = [
-        icon_rasterize_miss_16px,
-        icon_rasterize_miss,
-        icon_cache_hit
-    ]
+    benchmarks = [icon_rasterize_miss_16px, icon_rasterize_miss]
 );
 library_benchmark_group!(
     name = motion_data,

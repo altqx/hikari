@@ -138,8 +138,6 @@ tracking-open-tracking-data = トラッキングデータを開く
 
 tracking-tracking-data-txt = トラッキングデータ (*.txt)
 
-tracking-all-files = すべてのファイル (*)
-
 tracking-apply-motion-data = モーションデータを適用
 
 tracking-motion-data = モーションデータ

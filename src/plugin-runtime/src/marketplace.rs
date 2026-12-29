@@ -45,10 +45,6 @@ fn index_schema() -> &'static LoadedSchema {
     })
 }
 
-pub fn marketplace_index_schema() -> &'static str {
-    MARKETPLACE_INDEX_SCHEMA
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OfficialAuthor {
     pub handle: String,
@@ -700,8 +696,4 @@ pub fn save_highest_serial(file: &Path, serial: i64) -> bool {
         return false;
     }
     fs::rename(partial_path, file).is_ok()
-}
-
-pub fn install_link_id(link: &str) -> Option<String> {
-    hikari_plugin_protocol::install_link::install_link_id(link)
 }

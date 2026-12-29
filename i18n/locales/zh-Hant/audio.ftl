@@ -49,11 +49,7 @@ audio-stop-playback = 停止播放
 
 audio-play-to-the-end = 播放至結尾
 
-audio-in = 前置
-
 audio-add-lead-in-to-the = 為目前列加入前置延伸
-
-audio-out = 後置
 
 audio-add-lead-out-to-the = 為目前列加入後置延伸
 
@@ -93,8 +89,6 @@ audio-options-for-applying-changes = 套用變更選項
 audio-apply-changes-automatically = 自動套用變更
 
 audio-go-to-the-next-line = 套用後前往下一列
-
-audio-line-e74a3be3 = 字幕列
 
 audio-line-timing = 字幕列時間軸
 

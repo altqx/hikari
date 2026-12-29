@@ -209,7 +209,6 @@ impl SourceControlApp for AppAround {
             prompt_ftl: prompt.into(),
             filters: Vec::new(),
             multiple: false,
-            initial_dir: None,
         };
         backend.open_files(
             request,
@@ -307,7 +306,6 @@ fn follow_tabs(source_control: &Entity<SourceControl>, cx: &mut App) {
     });
 }
 
-/// Shows each window its own repository in its status bar and side bars.
 fn show_status(source_control: &Entity<SourceControl>, cx: &mut App) {
     let windows: Vec<WindowId> = source_control.read(cx).windows().collect();
     for window in windows {
@@ -334,7 +332,6 @@ pub(crate) fn follow_files(cx: &mut App) {
     }
 }
 
-/// Looks for new commits and pull requests.
 pub(crate) fn window_got_focus(cx: &mut App) {
     let Some(source_control) = cx
         .try_global::<SourceControlHandle>()
@@ -428,13 +425,11 @@ fn install_accounts(hosts: Hosts, cx: &mut App) -> Entity<Accounts> {
     accounts
 }
 
-/// The Git that the Windows package has beside the program.
 fn bundled_git() -> Option<PathBuf> {
     let program = env::current_exe().ok().filter(|_| cfg!(windows))?;
     Some(program.parent()?.join("git/cmd/git.exe"))
 }
 
-/// Installs the Source control panel and keeps it on the open project, documents and settings.
 pub(crate) fn install(
     credentials: Arc<dyn CredentialStore>,
     user_folder: Option<&Path>,

@@ -43,7 +43,6 @@ export const Method = {
     sessionClose: "_hikari/session.close",
     sessionCompact: "_hikari/session.compact",
     sessionModels: "_hikari/session.models",
-    requestPermission: "session/request_permission",
     providersSet: "_hikari/providers.set",
     modelsList: "_hikari/models.list",
     conversationEnd: "_hikari/conversation.end",
@@ -52,7 +51,6 @@ export const Method = {
     translateProgress: "_hikari/translate.progress",
     searchTest: "_hikari/search.test",
     apiCall: "_hikari/api.call",
-    apiSubscribe: "_hikari/api.subscribe",
     httpRequest: "_hikari/http.request",
     httpResponse: "_hikari/http.response",
     httpData: "_hikari/http.data",
@@ -62,8 +60,6 @@ export const Method = {
     agentKill: "_hikari/agent.kill",
     agentOutput: "_hikari/agent.output",
     agentExit: "_hikari/agent.exit",
-    toolsList: "_hikari/tools.list",
-    toolsCall: "_hikari/tools.call",
     mcpMessage: "_hikari/mcp.message",
     mcpClosed: "_hikari/mcp.closed",
     mcpNotify: "_hikari/mcp.notify",
@@ -83,7 +79,6 @@ export const Method = {
     swarmTurnStop: "_hikari/swarm.turn_stop",
     swarmReport: "_hikari/swarm.report",
     swarmQueued: "_hikari/swarm.queued",
-    swarmSnapshot: "_hikari/swarm.snapshot",
     uiFocus: "_hikari/ui.focus",
 } as const;
 
@@ -198,36 +193,7 @@ export interface SwarmTurnResult {
     costUsd: number;
 }
 
-export type TargetRef = { agent: string } | { providerId: string; model: string };
-
 export type AgentModeId = "manual" | "auto" | "full";
-
-export interface TaskCapabilitiesResult {
-    targets: { target: TargetRef; label: string }[];
-    running: number;
-    limit: number;
-    mode: AgentModeId;
-}
-
-export interface TaskRequestParams {
-    sessionId: string;
-    task: string;
-    title?: string;
-    role?: string;
-    target?: TargetRef;
-    mode?: AgentModeId;
-    scope: Scope;
-    clientRequestId?: string;
-}
-
-export interface TaskIdParams {
-    sessionId: string;
-    taskId: string;
-}
-
-export interface TaskWaitParams extends TaskIdParams {
-    timeoutMs: number;
-}
 
 export type TaskStatus = "running" | "needs_you" | "done" | "failed" | "stopped" | "interrupted";
 
@@ -308,11 +274,6 @@ export interface SessionCompactResult {
 export interface AgentModelInfo {
     id: string;
     name: string;
-}
-
-/** Starts the agent session if needed and lists the models the agent offers. */
-export interface SessionModelsParams {
-    sessionId: string;
 }
 
 export interface SessionModelsResult {
@@ -423,23 +384,8 @@ export interface McpMessageResult {
     notifications?: string[];
 }
 
-export interface McpNotifyParams {
-    connection: string;
-    text: string;
-}
-
 export interface McpClosedParams {
     connection: string;
-}
-
-export interface ToolsListParams {
-    /** Every tool, the searchable groups' too; otherwise only those offered now. */
-    all?: boolean;
-}
-
-export interface ToolsCallParams {
-    name: string;
-    arguments?: unknown;
 }
 
 export interface CancelRequestParams {
@@ -549,10 +495,6 @@ export interface PluginToolConfig {
     description: string;
     inputSchema: Record<string, unknown>;
     readOnly: boolean;
-}
-
-export interface PluginToolsSetParams {
-    tools: PluginToolConfig[];
 }
 
 /** Qt checks the arguments, gates the call for the session, runs it as the plugin and answers its return value. */

@@ -205,7 +205,7 @@ impl EditorPanel {
 
         if active[3] && shown > 3 {
             strip = strip.child(rule(&theme));
-            for idx in visual_button_indices(self.tag_buttons.count(), false) {
+            for idx in 0..self.tag_buttons.count() {
                 let Some(button) = self.tag_buttons.button(idx) else {
                     continue;
                 };

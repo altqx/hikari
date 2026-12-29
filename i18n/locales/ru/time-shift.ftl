@@ -58,14 +58,6 @@ time-shift-shift = Сдвинуть
 
 time-shift-apply = Применить
 
-time-shift-apply-to-line-s =
-    { $count ->
-        [one] Применить к { $count } строке
-        [few] Применить к { $count } строкам
-        [many] Применить к { $count } строкам
-       *[other] Применить к { $count } строкам
-    }
-
 time-shift-shift-line-s =
     { $count ->
         [one] Сдвинуть { $count } строку
@@ -206,15 +198,7 @@ time-shift-after = после
 
 time-shift-start-within = Начало в пределах
 
-time-shift-start-within-before = Начало в пределах, до
-
-time-shift-start-within-after = Начало в пределах, после
-
 time-shift-end-within = Конец в пределах
-
-time-shift-end-within-before = Конец в пределах, до
-
-time-shift-end-within-after = Конец в пределах, после
 
 time-shift-needs-keyframes = Требуются ключевые кадры.
 

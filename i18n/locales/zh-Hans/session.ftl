@@ -100,16 +100,6 @@ session-this-session-opens-files-on = 此会话引用了另一台计算机上的
 
 session-names-files-on-opening-it = “{ $arg1 }”引用了 { $arg2 } 上的文件。打开此会话将会连接到该计算机。
 
-session-subtitles = 字幕
-
-session-video = 视频
-
-session-audio = 音频
-
-session-keyframes = 关键帧
-
-session-timecodes = 时间码
-
 session-this-tab-s-subtitles-was = 未找到此标签页的字幕文件：{ $arg1 }。
 
 session-this-tab-s-video-was = 未找到此标签页的视频文件：{ $arg1 }。
@@ -123,8 +113,6 @@ session-this-tab-s-timecodes-file = 未找到此标签页的时间码文件：{ 
 session-was-not-found = 找不到 { $arg1 }。
 
 session-find = 查找“{ $arg1 }”
-
-session-subtitles-ass-ssa-srt-sub = 字幕文件 (*.ass *.ssa *.srt *.sub *.txt *.mpl)
 
 session-keyframes-file-txt-pass-stats = 关键帧文件 (*.txt *.pass *.stats *.log)
 

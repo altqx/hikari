@@ -6,13 +6,6 @@ inline-ai-fix-spelling = Popraw pisownię
 
 inline-ai-translate = Przetłumacz
 
-inline-ai-line-s-25057915 =
-    { $count ->
-        [one] { $arg1 } ({ $count } linijka)
-        [few] { $arg1 } ({ $count } linijki)
-       *[other] { $arg1 } ({ $count } linijek)
-    }
-
 inline-ai-synonym = Synonim
 
 inline-ai-ai-actions = Akcje AI
@@ -64,8 +57,6 @@ inline-ai-line-s-b7bd305a =
         [few] { $arg1 }: { $count } linijki
        *[other] { $arg1 }: { $count } linijek
     }
-
-inline-ai-close = Zamknij
 
 inline-ai-how-to-rewrite-for-example = Jak przepisać (np. mniej formalnie, krócej)
 

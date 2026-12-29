@@ -180,7 +180,6 @@ fn setting_check(i18n: &I18n, ftl: &str, setting: &str, on: bool) -> MenuItem {
         .into()
 }
 
-/// The `qt-final` Grid row menu (`tests/ui/context_menus.txt`, section "Grid").
 pub fn grid_row_menu(i18n: &I18n, selected: usize, toggles: GridMenuToggles) -> Vec<MenuItem> {
     use MenuItem as M;
     let align_radio = |ftl: &str, video: bool| -> MenuItem {

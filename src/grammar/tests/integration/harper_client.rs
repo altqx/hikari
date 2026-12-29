@@ -2,7 +2,7 @@ use hikari_grammar::{GrammarFinding, HarperClient, utf16_to_byte};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -46,10 +46,6 @@ fn find_harper_ls() -> Option<PathBuf> {
                 return Some(cand);
             }
         }
-    }
-    let dev_cache = Path::new("/home/altq/Work/harper31-cmakefetch.g3P1/harper-ls-3.1.0/harper-ls");
-    if dev_cache.is_file() {
-        return Some(dev_cache.to_path_buf());
     }
     if std::env::var_os("HIKARI_REQUIRE_HARPER_LS").is_some() {
         panic!("HIKARI_REQUIRE_HARPER_LS is set but harper-ls was not found");

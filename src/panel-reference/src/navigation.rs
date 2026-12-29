@@ -10,14 +10,12 @@ pub struct LinkedSource<'a> {
     pub comparison: Option<&'a dyn ReferenceComparison>,
 }
 
-/// What the app does after a navigation change.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct NavigationStep {
     pub changed: bool,
     pub show_row: Option<usize>,
 }
 
-/// Independent or Linked navigation of the reference grid, following qt-final's Application.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct ReferenceNavigation {
     linked: bool,
@@ -159,7 +157,6 @@ impl ReferenceNavigation {
         self.linked_from = None;
     }
 
-    /// qt-final's comparedReferenceRow: the reference row matched to the editing grid's `document_row`.
     pub fn compared_reference_row(
         &self,
         source: &LinkedSource<'_>,

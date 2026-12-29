@@ -78,10 +78,6 @@ impl DoubleEscapeTracker {
     pub fn reset(&mut self) {
         self.last_press_ms = None;
     }
-
-    pub fn is_armed(&self) -> bool {
-        self.last_press_ms.is_some()
-    }
 }
 
 pub(super) fn default_clock_ms() -> u64 {
@@ -171,10 +167,6 @@ fn error_label_id(error: RewindError) -> &'static str {
 impl AgentPanelView {
     pub fn is_rewind_bar_open(&self) -> bool {
         self.rewind_bar.is_some()
-    }
-
-    pub fn rewind_bar_scope(&self) -> Option<RewindScope> {
-        self.rewind_bar.as_ref().map(|bar| bar.scope)
     }
 
     pub fn set_rewind_scope(&mut self, scope: RewindScope, cx: &mut Context<Self>) {
@@ -593,15 +585,12 @@ mod tests {
     fn double_escape_tracker_triggers_only_within_window_and_resets_after_fire_or_reset() {
         let mut tracker = DoubleEscapeTracker::new(500);
         assert!(!tracker.record_press(1000));
-        assert!(tracker.is_armed());
         assert!(!tracker.record_press(1501));
-        assert!(tracker.is_armed());
         assert!(tracker.record_press(2001));
-        assert!(!tracker.is_armed());
+        assert!(!tracker.record_press(2100));
 
         assert!(!tracker.record_press(3000));
         tracker.reset();
-        assert!(!tracker.is_armed());
         assert!(!tracker.record_press(3100));
         assert!(tracker.record_press(3400));
     }

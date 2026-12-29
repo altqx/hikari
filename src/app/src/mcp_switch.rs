@@ -7,7 +7,6 @@ use hikari_ai::mcp_bridge::{
 use hikari_ai::mcp_server::{McpEndpoint, mcp_endpoint_file, read_mcp_endpoint};
 use hikari_settings::UserFolder;
 
-/// `--mcp` and the private channel of the agent session that started it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct McpSwitch {
     pub(crate) on: bool,
@@ -18,7 +17,6 @@ pub(crate) struct McpSwitch {
 }
 
 impl McpSwitch {
-    /// Takes `argument`, and answers whether it used the `value` after it.
     pub(crate) fn take(&mut self, argument: &str, value: Option<&String>) -> bool {
         let slot = match argument {
             "--channel" => &mut self.channel,

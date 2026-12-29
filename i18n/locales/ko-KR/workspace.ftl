@@ -28,8 +28,6 @@ workspace-px = px
 
 workspace-panel = 패널
 
-workspace-swap-side-bars = 사이드바 맞바꾸기
-
 workspace-dock-floating-panels-to-lock = 레이아웃을 잠그려면 떠 있는 패널을 도킹하십시오
 
 workspace-lock-layout = 레이아웃 잠그기
@@ -94,21 +92,7 @@ workspace-it-was-written-by-a = 더 새로운 버전에서 작성됨
 
 workspace-its-format-is-not-known = 형식을 알 수 없음
 
-workspace-it-names-panels-from-a = 더 새로운 버전의 패널이 포함됨
-
-workspace-it-was-made-with = { $arg1 }에서 만들어짐
-
-workspace-it-names-an-unknown-panel = 알 수 없는 패널이 포함됨 ({ $arg1 })
-
 workspace-it-holds-no-layout = 레이아웃이 없음
-
-workspace-it-holds-no-classic-arrangement = “클래식” 배치가 없음
-
-workspace-it-holds-more-windows-or = HikariSub에 있는 것보다 창이나 패널이 많음
-
-workspace-it-puts-a-floating-panel = 존재하지 않는 창에 떠 있는 패널을 배치함
-
-workspace-it-puts-a-panel-in = 존재하지 않는 창에 패널을 배치함
 
 workspace-the-docking-engine-could-not = 도킹 엔진이 복원하지 못함
 

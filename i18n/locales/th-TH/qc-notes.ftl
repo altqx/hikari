@@ -127,8 +127,6 @@ qc-notes-import-notes-file-f0b2023f = นำเข้าไฟล์โน้ต
 
 qc-notes-qc-notes-txt = โน้ต QC (*.txt)
 
-qc-notes-all-files = ทุกไฟล์ (*)
-
 qc-notes-export-qc-notes = ส่งออกโน้ต QC
 
 qc-notes-exported-note-s =
@@ -244,8 +242,6 @@ qc-notes-line-s-the-limit-is =
     }
 
 qc-notes-reading = การอ่าน
-
-qc-notes-menu-item-disabled = { $arg1 } (ปิดอยู่)
 
 qc-notes-notes-and-problems = โน้ตและปัญหา
 

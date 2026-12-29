@@ -32,7 +32,7 @@ Q1005–Q1008, Q1030:
   - karaoke, template, shift-times, postprocessor and dialog presets;
   - personal style catalogues (`catalogs/`, Yours tier);
   - plugins: installed plugin list, on/off state and non-secret plugin settings.
-- **What never syncs (Q1006):** secrets (AI keys, plugin secrets, Host tokens, account tokens), settings marked "this machine only" (including `GIVEN_HERE_ONLY` trust lists `trust.folders` and `trust.hssLua`, device selections, local paths and `privacy.usageDataId`), recent files (`recent.*`), and session/window state (`state.json`, open tabs, autosaves, dialog memory).
+- **What never syncs (Q1006):** secrets (AI keys, plugin secrets, Host tokens, account tokens), settings marked "this machine only" (including the trust lists `trust.folders` and `trust.hssLua`, device selections, local paths and `privacy.usageDataId`), recent files (`recent.*`), and session/window state (`state.json`, open tabs, autosaves, dialog memory).
 - **Plugin trust is never bypassed (Q1008, Q1030, amends [ADR 0028](0028-the-plugin-marketplace.md)).** Missing marketplace plugins download from the signed marketplace index (`marketplace.hikarisub.org`). Author key pinning, minisign verification, revocation checks and permission prompts always run on every machine. Restricted plugins requesting no extra permissions install automatically after signature and key-pin verification; plugins requesting permissions, full trust, or a changed author key pause for user approval in the normal install review before enabling. File-installed (Unverified) plugins are listed in the synced inventory as read-only entries and are never uploaded or auto-installed.
 
 ## Cloud styles

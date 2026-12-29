@@ -1,8 +1,6 @@
 use std::fs::{self, File};
-use std::io::{self, BufRead, BufReader, Read, Write};
-use std::net::TcpStream;
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 #[cfg(not(windows))]
 use sha2::{Digest, Sha256};
@@ -243,24 +241,9 @@ pub fn setup_running() -> bool {
     platform::setup_running(SETUP_MUTEX_NAME)
 }
 
-/// Returns `true` when a named setup mutex is currently held.
-pub fn named_setup_running(mutex_name: &str) -> bool {
-    platform::setup_running(mutex_name)
-}
-
 /// Signals the Windows installer event requesting a relaunch after setup finishes.
 pub fn ask_start_after_setup() -> bool {
     platform::ask_start_after_setup(START_AFTER_SETUP_EVENT)
-}
-
-/// Signals a named start-after-setup event (Windows).
-pub fn ask_start_after_named_setup(event_name: &str) -> bool {
-    platform::ask_start_after_setup(event_name)
-}
-
-/// Holds a named Windows mutex for `hold_ms` milliseconds (used by integration tests).
-pub fn hold_setup_mutex_for_test(mutex_name: &str, hold_ms: u64) -> bool {
-    platform::hold_setup_mutex_for_test(mutex_name, hold_ms)
 }
 
 /// Holds [`RUNNING_MUTEX_NAME`] until the process ends, so setup waits for this HikariSub to quit (Windows).
@@ -277,14 +260,9 @@ pub enum ShellRunOutcome {
     Exited(i32),
 }
 
-/// Starts `program` hidden (through UAC's `runas` when `elevate`), calls `started`, then waits for it to end.
-pub fn run_hidden_and_wait(
-    program: &Path,
-    parameters: &str,
-    elevate: bool,
-    started: &mut dyn FnMut(),
-) -> ShellRunOutcome {
-    platform::run_hidden_and_wait(program, parameters, elevate, started)
+/// Starts `program` hidden (through UAC's `runas` when `elevate`), then waits for it to end.
+pub fn run_hidden_and_wait(program: &Path, parameters: &str, elevate: bool) -> ShellRunOutcome {
+    platform::run_hidden_and_wait(program, parameters, elevate)
 }
 
 /// Starts `installer` with the full `command_line` and waits until setup holds its mutex or ends, at most 10 seconds.
@@ -302,85 +280,14 @@ pub fn windows_version() -> Option<String> {
     platform::windows_version()
 }
 
-#[cfg(windows)]
-pub use platform::{OwnedNamedEvent, OwnedNamedMutex};
-
 /// Fetches `url` enforcing `allowed` on every redirect hop (maximum 6 hops) and `limit` bytes.
+#[cfg(windows)]
 pub fn fetch_https_with_policy(
     url: &str,
     allowed: &dyn Fn(&str) -> bool,
     limit: usize,
 ) -> Option<Vec<u8>> {
     platform::fetch_https_with_policy(url, allowed, limit)
-}
-
-/// Fetches a plain loopback HTTP URL enforcing `allowed` on every redirect hop (maximum 6 hops) and `limit` bytes.
-pub fn fetch_http_loopback_with_policy(
-    url: &str,
-    allowed: &dyn Fn(&str) -> bool,
-    limit: usize,
-) -> Option<Vec<u8>> {
-    let mut next = url.to_owned();
-    for _ in 0..6 {
-        if !allowed(&next) {
-            return None;
-        }
-        let rest = next.strip_prefix("http://")?;
-        let (authority, path) = match rest.find('/') {
-            Some(pos) => (&rest[..pos], &rest[pos..]),
-            None => (rest, "/"),
-        };
-        let (host, port) = match authority.split_once(':') {
-            Some((h, p)) => (h, p.parse::<u16>().ok()?),
-            None => (authority, 80),
-        };
-        if host != "127.0.0.1" && host != "localhost" {
-            return None;
-        }
-        let mut stream = TcpStream::connect((host, port)).ok()?;
-        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-        let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
-        let req = format!("GET {path} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n\r\n");
-        stream.write_all(req.as_bytes()).ok()?;
-        let mut reader = BufReader::new(stream);
-        let mut status_line = String::new();
-        reader.read_line(&mut status_line).ok()?;
-        let status: u16 = status_line.split_whitespace().nth(1)?.parse().ok()?;
-        let mut location: Option<String> = None;
-        loop {
-            let mut line = String::new();
-            let n = reader.read_line(&mut line).ok()?;
-            if n == 0 || line == "\r\n" || line == "\n" {
-                break;
-            }
-            if let Some((name, val)) = line.split_once(':')
-                && name.trim().eq_ignore_ascii_case("location")
-            {
-                location = Some(val.trim().to_owned());
-            }
-        }
-        if matches!(status, 301 | 302 | 303 | 307 | 308) {
-            let loc = location?;
-            if loc.is_empty() || loc.len() > 16_384 {
-                return None;
-            }
-            next = loc;
-            continue;
-        }
-        if status != 200 {
-            return None;
-        }
-        let mut body = Vec::new();
-        reader
-            .take((limit as u64).saturating_add(1))
-            .read_to_end(&mut body)
-            .ok()?;
-        if body.len() > limit {
-            return None;
-        }
-        return Some(body);
-    }
-    None
 }
 
 fn random_hex_16() -> io::Result<String> {
@@ -424,7 +331,7 @@ fn sha256_hex_reader<R: Read>(reader: &mut R) -> io::Result<String> {
 
 #[cfg(not(windows))]
 mod platform {
-    use super::{fetch_http_loopback_with_policy, random_hex_16, sha256_hex_reader};
+    use super::{random_hex_16, sha256_hex_reader};
     use std::fs::{self, File};
     use std::io;
     use std::os::unix::fs::PermissionsExt;
@@ -500,15 +407,10 @@ mod platform {
         false
     }
 
-    pub fn hold_setup_mutex_for_test(_mutex_name: &str, _hold_ms: u64) -> bool {
-        false
-    }
-
     pub fn run_hidden_and_wait(
         _program: &Path,
         _parameters: &str,
         _elevate: bool,
-        _started: &mut dyn FnMut(),
     ) -> super::ShellRunOutcome {
         super::ShellRunOutcome::NotStarted
     }
@@ -526,14 +428,6 @@ mod platform {
     pub fn windows_version() -> Option<String> {
         None
     }
-
-    pub fn fetch_https_with_policy(
-        url: &str,
-        allowed: &dyn Fn(&str) -> bool,
-        limit: usize,
-    ) -> Option<Vec<u8>> {
-        fetch_http_loopback_with_policy(url, allowed, limit)
-    }
 }
 
 #[cfg(windows)]
@@ -547,8 +441,6 @@ mod platform {
     use std::os::windows::ffi::OsStrExt;
     use std::path::{Path, PathBuf};
     use std::ptr;
-    use std::thread;
-    use std::time::Duration;
     use windows_sys::Win32::Foundation::{
         CloseHandle, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_NO_MORE_FILES, ERROR_SUCCESS,
         GENERIC_READ, GetLastError, HANDLE, INVALID_HANDLE_VALUE, LocalFree,
@@ -591,7 +483,7 @@ mod platform {
     use windows_sys::Win32::System::SystemServices::MAXIMUM_ALLOWED;
     use windows_sys::Win32::System::Threading::{
         CreateMutexW, EVENT_MODIFY_STATE, GetCurrentProcess, OpenEventW, OpenMutexW,
-        OpenProcessToken, ReleaseMutex, SYNCHRONIZATION_ACCESS_RIGHTS, SetEvent,
+        OpenProcessToken, SYNCHRONIZATION_ACCESS_RIGHTS, SetEvent,
     };
 
     const SYNCHRONIZE_RIGHT: SYNCHRONIZATION_ACCESS_RIGHTS = 0x0010_0000;
@@ -964,27 +856,10 @@ mod platform {
         }
     }
 
-    pub fn hold_setup_mutex_for_test(mutex_name: &str, hold_ms: u64) -> bool {
-        let name_w = wide_str(mutex_name);
-        // SAFETY: Creating and initially owning named test mutex.
-        let handle = unsafe { CreateMutexW(ptr::null(), 1, name_w.as_ptr()) };
-        if handle.is_null() {
-            return false;
-        }
-        thread::sleep(Duration::from_millis(hold_ms));
-        // SAFETY: Releasing and closing owned test mutex.
-        unsafe {
-            ReleaseMutex(handle);
-            CloseHandle(handle);
-        }
-        true
-    }
-
     pub fn run_hidden_and_wait(
         program: &Path,
         parameters: &str,
         elevate: bool,
-        started: &mut dyn FnMut(),
     ) -> super::ShellRunOutcome {
         use windows_sys::Win32::Foundation::{ERROR_CANCELLED, WAIT_OBJECT_0};
         use windows_sys::Win32::System::Threading::{
@@ -1017,7 +892,6 @@ mod platform {
                 super::ShellRunOutcome::NotStarted
             };
         }
-        started();
         let mut code: u32 = super::APPLY_FAILED_CODE;
         // SAFETY: `hProcess` is an owned process handle from SEE_MASK_NOCLOSEPROCESS.
         unsafe {
@@ -1116,65 +990,6 @@ mod platform {
             "{}.{}.{}",
             info.dwMajorVersion, info.dwMinorVersion, info.dwBuildNumber
         ))
-    }
-
-    pub struct OwnedNamedMutex(HANDLE);
-
-    impl OwnedNamedMutex {
-        pub fn create(name: &str) -> Option<Self> {
-            let name_w = wide_str(name);
-            // SAFETY: Creating initially owned named mutex for test verification.
-            let handle = unsafe { CreateMutexW(ptr::null(), 1, name_w.as_ptr()) };
-            if handle.is_null() {
-                None
-            } else {
-                Some(Self(handle))
-            }
-        }
-    }
-
-    impl Drop for OwnedNamedMutex {
-        fn drop(&mut self) {
-            if !self.0.is_null() {
-                // SAFETY: Releasing and closing owned test mutex handle.
-                unsafe {
-                    ReleaseMutex(self.0);
-                    CloseHandle(self.0);
-                }
-            }
-        }
-    }
-
-    pub struct OwnedNamedEvent(HANDLE);
-
-    impl OwnedNamedEvent {
-        pub fn create(name: &str) -> Option<Self> {
-            use windows_sys::Win32::System::Threading::CreateEventW;
-            let name_w = wide_str(name);
-            // SAFETY: Creating manual-reset unsignaled named event for test verification.
-            let handle = unsafe { CreateEventW(ptr::null(), 1, 0, name_w.as_ptr()) };
-            if handle.is_null() {
-                None
-            } else {
-                Some(Self(handle))
-            }
-        }
-
-        pub fn is_signaled(&self) -> bool {
-            use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
-            use windows_sys::Win32::System::Threading::WaitForSingleObject;
-            // SAFETY: Non-blocking wait check on owned event handle.
-            unsafe { WaitForSingleObject(self.0, 0) == WAIT_OBJECT_0 }
-        }
-    }
-
-    impl Drop for OwnedNamedEvent {
-        fn drop(&mut self) {
-            if !self.0.is_null() {
-                // SAFETY: Closing owned test event handle.
-                unsafe { CloseHandle(self.0) };
-            }
-        }
     }
 
     struct WinHttpHandle(*mut core::ffi::c_void);

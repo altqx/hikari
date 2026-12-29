@@ -1,11 +1,11 @@
 use crate::compaction::apply_compaction;
 use crate::mentions::queued_attachments_to_prompt_parts;
 use crate::policy::{
-    AgentMode, Decision, Risk, agent_mode_from_id, agent_mode_id, agent_mode_rank, allowance_key,
-    always_ask, asks_permission, decide, decide_mcp, is_change, is_git_change, is_staging,
-    judge_request, judge_verdict, string_at, user_only_setting,
+    AgentMode, Decision, MCP_CALL_OPERATION, PLUGIN_TOOL_OPERATION, Risk, agent_mode_from_id,
+    agent_mode_id, agent_mode_rank, allowance_key, always_ask, asks_permission, decide, decide_mcp,
+    is_change, is_git_change, is_staging, judge_request, judge_verdict, string_at,
+    user_only_setting,
 };
-pub use crate::policy::{MCP_CALL_OPERATION, PLUGIN_TOOL_OPERATION};
 use crate::providers::{
     AiError, Capabilities, Config, ConfigStore, ErrorKind, KeyStore, Model, ModelRef, Preset,
     ReasoningEffort, Role, SearchService, StreamEvent, StreamId, context_window_of, cost_of,
@@ -1008,9 +1008,6 @@ impl AgentThreads {
             cb(&session, hint.with_default_worker(canonical_worker));
         }
     }
-    pub fn handle_session_update(&self, params: &Value) {
-        self.session_update(params);
-    }
 
     pub fn begin_session_stream(&self, id: &str) -> bool {
         let cb = {
@@ -1183,18 +1180,6 @@ impl AgentThreads {
             .threads
             .get(id)
             .map(|t| t.queued_messages.clone())
-            .unwrap_or_default()
-    }
-
-    pub fn queued(&self, id: &str) -> String {
-        self.state
-            .inner
-            .lock()
-            .expect("threads")
-            .threads
-            .get(id)
-            .and_then(|t| t.queued_messages.first())
-            .map(|m| m.text.clone())
             .unwrap_or_default()
     }
 
@@ -1409,23 +1394,6 @@ impl AgentThreads {
             .collect()
     }
 
-    pub fn turn_info_for_review_turn(
-        &self,
-        thread_id: &str,
-        review_turn: u64,
-    ) -> Option<RewindTurnInfo> {
-        if review_turn == 0 {
-            return None;
-        }
-        self.rewindable_turns(thread_id)
-            .into_iter()
-            .find(|info| info.review_turn == review_turn)
-    }
-
-    pub fn latest_rewindable_turn(&self, thread_id: &str) -> Option<RewindTurnInfo> {
-        self.rewindable_turns(thread_id).pop()
-    }
-
     /// Truncates `thread_id` back to the state immediately before `turn_index`, returning that turn's prompt.
     pub fn rewind_before_turn(
         &self,
@@ -1637,19 +1605,9 @@ impl AgentThreads {
         self.mutate_group(group_id, |g| g.name = name).is_some()
     }
 
-    pub fn set_group_collapsed(&self, group_id: &str, collapsed: bool) -> bool {
-        self.mutate_group(group_id, |g| g.collapsed = collapsed)
-            .is_some()
-    }
-
     pub fn toggle_group_collapsed(&self, group_id: &str) -> Option<bool> {
         self.mutate_group(group_id, |g| g.collapsed = !g.collapsed)
             .map(|g| g.collapsed)
-    }
-
-    pub fn set_group_auto_tuck(&self, group_id: &str, auto_tuck: bool) -> bool {
-        self.mutate_group(group_id, |g| g.auto_tuck = auto_tuck)
-            .is_some()
     }
 
     fn mutate_group(
@@ -2059,7 +2017,7 @@ impl AgentThreads {
     }
 
     pub fn send(&self, id: &str, text: impl Into<String>) {
-        self.send_with_parts(id, text, Vec::new());
+        self.send_with_attachments(id, text, Vec::new(), QueuedMessageMode::Queue);
     }
 
     fn enqueue_if_running(
@@ -2115,18 +2073,6 @@ impl AgentThreads {
         }
         if let Err((text, attachments)) = self.enqueue_if_running(id, text, attachments, mode) {
             let extra_parts = queued_attachments_to_prompt_parts(&attachments);
-            self.start_turn(id, text, extra_parts);
-        }
-    }
-
-    pub fn send_with_parts(&self, id: &str, text: impl Into<String>, extra_parts: Vec<Value>) {
-        let text = text.into();
-        if text.is_empty() && extra_parts.is_empty() {
-            return;
-        }
-        if let Err((text, _)) =
-            self.enqueue_if_running(id, text, Vec::new(), QueuedMessageMode::Queue)
-        {
             self.start_turn(id, text, extra_parts);
         }
     }
@@ -2999,7 +2945,7 @@ impl AgentThreads {
             let weak_upd = Arc::downgrade(&self.state);
             candidate.on_session_update(Some(Arc::new(move |_method, params| {
                 if let Some(state) = weak_upd.upgrade() {
-                    AgentThreads { state }.session_update(params);
+                    AgentThreads { state }.handle_session_update(params);
                 }
             })));
             let weak_swarm = Arc::downgrade(&self.state);
@@ -3749,7 +3695,7 @@ impl AgentThreads {
         }
     }
 
-    fn session_update(&self, params: &Value) {
+    pub fn handle_session_update(&self, params: &Value) {
         let session_id = string_at(params, "sessionId").to_owned();
         let Some(update) = params.get("update").filter(|v| v.is_object()) else {
             return;
@@ -3874,27 +3820,6 @@ impl AgentThreads {
                         } else {
                             UpdateEmit::Full
                         }
-                    }
-                }
-                "thinking_done" => {
-                    let t = inner.threads.get_mut(&session_id).expect("thread");
-                    let explicit = update.get("durationMs").and_then(Value::as_i64);
-                    if let Some(last) = t.items.last_mut()
-                        && matches!(
-                            string_at(last, "kind"),
-                            "thought" | "thinking" | "reasoning"
-                        )
-                        && let Some(obj) = last.as_object_mut()
-                    {
-                        let ms = explicit.unwrap_or_else(|| {
-                            obj.get("startedAt")
-                                .and_then(Value::as_i64)
-                                .map_or(0, |started| (now - started).max(0))
-                        });
-                        obj.insert("durationMs".to_owned(), json!(ms.max(0)));
-                        UpdateEmit::Full
-                    } else {
-                        UpdateEmit::None
                     }
                 }
                 "tool_call" => {
@@ -5352,7 +5277,7 @@ impl AgentThreads {
     fn add_usage(&self, thread_id: &str, usage_json: &Value, context: bool) {
         let usage = usage_of(usage_json);
         let cfg = self.config();
-        let (model, should_cost) = {
+        let model = {
             let mut inner = self.state.inner.lock().expect("threads");
             if let Some(turn) = inner.worker_turns.get_mut(thread_id) {
                 turn.input_tokens += usage.input_tokens;
@@ -5364,12 +5289,8 @@ impl AgentThreads {
             if context {
                 t.context_tokens = usage.input_tokens + usage.output_tokens;
             }
-            let snap = t.clone();
-            (self.model_of_thread(&snap), true)
+            self.model_of_thread(t)
         };
-        if !should_cost {
-            return;
-        }
         let cost = model
             .as_ref()
             .and_then(|m| cost_of(&usage, price_of(cfg.as_ref(), m).as_ref()));
@@ -6740,7 +6661,6 @@ mod tests {
             .expect("push m3");
 
         assert!(m1.id < m2.id && m2.id < m3.id);
-        assert_eq!(threads.queued(&id), "Check L10-L40 CPS");
         assert_eq!(threads.queued_messages(&id).len(), 3);
 
         assert!(threads.reorder_queued(&id, m3.id, 0));
@@ -6752,7 +6672,6 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![m3.id, m1.id, m2.id]
         );
-        assert_eq!(threads.queued(&id), "Run final QC pass");
 
         assert!(threads.set_queued_mode(&id, m1.id, QueuedMessageMode::Steer));
         let removed = threads.remove_queued(&id, m2.id).expect("remove m2");
@@ -6842,7 +6761,6 @@ mod tests {
         let hits = threads.search(
             "結界",
             &ThreadFilter {
-                group_id: Some(gid.clone()),
                 kind: Some(ThreadKind::Honya),
                 ..ThreadFilter::default()
             },
@@ -7040,12 +6958,6 @@ mod tests {
         let turns = threads.rewindable_turns("rewind01");
         assert_eq!(turns.len(), 2);
         assert_eq!(turns[1].review_turn, 12);
-        assert_eq!(
-            threads
-                .turn_info_for_review_turn("rewind01", 12)
-                .map(|t| t.turn_index),
-            Some(1)
-        );
         assert_eq!(
             threads.rewind_before_turn("rewind01", 5),
             Err(RewindError::MissingTurn)

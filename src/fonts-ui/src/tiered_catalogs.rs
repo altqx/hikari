@@ -472,10 +472,6 @@ impl TieredCatalogs {
         written.map(|()| Some(landed))
     }
 
-    pub fn is_dirty(&self) -> bool {
-        self.mine.dirty || self.project.as_ref().is_some_and(|p| p.store.dirty)
-    }
-
     /// Writes both tiers, as far as they changed.
     pub fn save(&mut self) -> Result<(), NotSaved> {
         let mine = self.mine.save();

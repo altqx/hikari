@@ -1,5 +1,3 @@
-//! Opens the Mux window for the active Document, once the Lines of a `.hss` are made.
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -23,7 +21,6 @@ use crate::line_generators::LineGenerators;
 
 const BEFORE_TOAST: Duration = Duration::from_millis(300);
 
-/// The active Document as it was when the user asked for the window, unsaved edits included.
 pub(super) struct ActiveDocument {
     open: SubtitleDocument,
     title: String,
@@ -40,7 +37,6 @@ struct Opening {
 
 impl Global for Opening {}
 
-/// Ends the run that a window waits for, so that it doesn't open.
 fn end(cx: &mut App) {
     let opening = std::mem::take(cx.default_global::<Opening>());
     opening.stop.stop();
@@ -91,7 +87,6 @@ impl ActiveDocument {
         Script::of_hss(&self.open, self.title, self.file, generators)
     }
 
-    /// Opens the window now for an `.ass`, and for a `.hss` when its Lines are made.
     pub(super) fn open_window(
         self,
         presets: PresetList,
@@ -117,7 +112,6 @@ impl ActiveDocument {
         Ok(json!({ "opened": false }))
     }
 
-    /// Makes the Lines on another thread. `then` isn't called when the user cancels.
     fn make_script(
         mut self,
         then: impl FnOnce(Result<Script, NotCopied>, &mut App) + 'static,

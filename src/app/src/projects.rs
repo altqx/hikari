@@ -56,7 +56,6 @@ struct Projects {
 
 impl Global for Projects {}
 
-/// qt-final `Main.qml`'s projectTrustBar, projectKeyValuesBar and projectOfferBar for one window.
 #[derive(Default)]
 struct BarState {
     trust: Option<String>,
@@ -66,7 +65,6 @@ struct BarState {
     offer: Option<(PathBuf, String)>,
 }
 
-/// The project bars a window shows now, with their text ready.
 #[derive(Default, Debug, PartialEq)]
 pub(crate) struct ProjectBars {
     pub trust: Option<String>,
@@ -281,7 +279,6 @@ fn store_recent(cx: &mut App) {
     }
 }
 
-/// Binds `root` to `window`: the shell's project registry, its settings' project tier and the recent list.
 fn bind(window: WindowId, root: &Path, cx: &mut App) {
     if cfg!(windows) {
         adopt_saved_tabs(root, cx);
@@ -319,7 +316,6 @@ fn refresh_bars(window: WindowId, root: &Path, file: &ProjectFile, cx: &mut App)
     });
 }
 
-/// Reads the project's files again after an edit.
 fn reload(window: WindowId, cx: &mut App) {
     let Some(root) = projects(cx).and_then(|p| p.read(cx).root(window).map(Path::to_path_buf))
     else {
@@ -331,7 +327,6 @@ fn reload(window: WindowId, cx: &mut App) {
     }
 }
 
-/// qt-final `projectTrustReasons`: why an untrusted project wants trust.
 fn trust_reasons(root: &Path, file: &ProjectFile) -> (bool, bool) {
     let scripts = root.join(".hikari").join("automation").is_dir() || file.has_table("plugins");
     let (credentials, _) = ProjectCredentials::new(root).keys();
@@ -371,7 +366,6 @@ fn trust_text(root: &Path, file: &ProjectFile, cx: &App) -> Option<String> {
     })
 }
 
-/// Adds `folder` to Settings › Trusted folders.
 pub(crate) fn trust(folder: &Path, cx: &mut App) {
     let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) else {
         return;
@@ -387,7 +381,6 @@ pub(crate) fn trust(folder: &Path, cx: &mut App) {
     });
 }
 
-/// Applies a change of Settings › Trusted folders to the open projects.
 fn follow_trust(cx: &mut App) {
     let Some(registry) = projects(cx) else {
         return;
@@ -418,7 +411,6 @@ fn unbind(window: WindowId, cx: &mut App) {
     }
 }
 
-/// qt-final `applySession`: the project a session saved for `window`, or none if its folder is gone.
 pub(crate) fn restore_project(window: WindowId, folder: &str, cx: &mut App) {
     if !cx.has_global::<Projects>() {
         return;
@@ -436,7 +428,6 @@ fn window_documents(window: WindowId, cx: &App) -> Vec<DocumentId> {
     workspace(cx).map_or_else(Vec::new, |ws| ws.read(cx).documents_in(window).collect())
 }
 
-/// qt-final `windowEmpty`: no project, and no tab or one untouched new tab.
 fn window_empty(window: WindowId, cx: &App) -> bool {
     if projects(cx).is_some_and(|p| p.read(cx).root(window).is_some()) {
         return false;
@@ -461,7 +452,7 @@ fn window_empty(window: WindowId, cx: &App) -> bool {
 }
 
 pub(crate) fn activate(window: WindowId, cx: &mut App) {
-    if let Some(handle) = crate::windows::handle_of(window, cx) {
+    if let Some(handle) = hikari_shell::shell_window_handle(window, cx) {
         let _ = handle.update(cx, |_, window, _| window.activate_window());
     }
 }
@@ -511,7 +502,6 @@ fn pick_folder(window: WindowId, cx: &mut App) {
     });
 }
 
-/// Where the last project folder was picked.
 pub(crate) fn picker_folder(cx: &App) -> PathBuf {
     let remembered = cx.try_global::<SettingsHandle>().and_then(|s| {
         s.0.read(cx).file_store().map(|store| {
@@ -540,7 +530,6 @@ pub(crate) fn choose_folder(
             role: FileDialogRole::Project,
             prompt_ftl: prompt.into(),
             multiple: false,
-            initial_dir: Some(initial.clone()),
         },
         initial,
         text.into(),
@@ -617,7 +606,6 @@ fn keep_tabs(window: WindowId, root: &Path, cx: &mut App) {
     }
 }
 
-/// Keeps the tabs of every open project when the app closes, for Home's "Reopen last tabs".
 pub(crate) fn keep_open_tabs(cx: &mut App) {
     let Some(projects) = projects(cx) else {
         return;
@@ -634,7 +622,6 @@ pub(crate) fn keep_open_tabs(cx: &mut App) {
     }
 }
 
-/// qt-final `projectLastTabs`: the root and file of the kept tabs, only while the window has no tabs.
 fn last_tabs(window: WindowId, cx: &App) -> Option<(PathBuf, PathBuf)> {
     let root = projects(cx)?.read(cx).root(window)?.to_path_buf();
     if !window_documents(window, cx).is_empty() {
@@ -682,7 +669,6 @@ pub(crate) fn forget_window(window: WindowId, cx: &mut App) {
     cx.global_mut::<Projects>().bars.remove(&window);
 }
 
-/// qt-final `reviewCloseProject`: the unsaved-changes review over the window's tabs, then `closeProject`.
 fn close_project(window: WindowId, cx: &mut App) -> Result<Value, CommandError> {
     if projects(cx).is_none_or(|p| p.read(cx).root(window).is_none()) {
         return Ok(json!({ "closed": false }));
@@ -892,7 +878,6 @@ fn register_bar_sources(cx: &mut App) {
     );
 }
 
-/// qt-final `offerProjectFor`: a file inside a trusted project opens that project; otherwise the window offers it.
 fn offer_project_for(doc: DocumentId, path: &Path, cx: &mut App) {
     let Some(registry) = projects(cx) else {
         return;
@@ -965,7 +950,6 @@ fn note_documents(ws: &Entity<WorkspaceEntity>, cx: &mut App) {
     }
 }
 
-/// qt-final `tabJoinedProject`: a tab moved into the window of another Project.
 fn say_joined_project(from: WindowId, to: WindowId, cx: &mut App) {
     let Some(joined) = window_project(to, cx) else {
         return;
@@ -1018,7 +1002,6 @@ fn refresh_titles(cx: &mut App) {
     }
 }
 
-/// Installs File › Open folder… and Close project, the recent projects list and project-tier binding.
 pub(crate) fn install(user_folder: Option<&Path>, cx: &mut App) {
     let mut recent = RecentFiles::new();
     if let Some(settings) = cx.try_global::<SettingsHandle>() {
@@ -1088,7 +1071,6 @@ fn take_launch_folders(cx: &mut App) -> (Vec<PathBuf>, bool, WindowRequest) {
     )
 }
 
-/// Opens the folders given at launch as `window`'s project.
 /// Call before the window's views drain the launch queue.
 pub(crate) fn open_launch_folders(window: WindowId, cx: &mut App) {
     if !cx.has_global::<Projects>() {

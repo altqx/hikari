@@ -79,9 +79,9 @@ pub use host::{
     HssTemplateEvalRequest, HssTemplateHost, HssTemplatePreviewOutcome, KaraokeHost,
     KaraokeTemplaterHost, KeyframesHost, LuaRun, LuaScript, LuaStart, MacroInfo, MacroRequest,
     MacroStart, MediaHost, MediaInspectRequest, MediaMuxHost, MediaStreamInfo, MotionHost,
-    MotionTrackKind, MuxJobSpec, OpenDocumentOutcome, OperationDelegate, OverlayFrame, PanelHost,
-    PanelState, PixelRect, PluginCommandInfo, PluginFile, PluginHost, PluginReview, PluginRun,
-    PluginState, PresenceHost, ProgramCall, ProgramFile, ProgramHost, ProjectHost, ProjectState,
+    MotionTrackKind, MuxJobSpec, OpenDocumentOutcome, OverlayFrame, PanelHost, PanelState,
+    PixelRect, PluginCommandInfo, PluginFile, PluginHost, PluginReview, PluginRun, PluginState,
+    PresenceHost, ProgramCall, ProgramFile, ProgramHost, ProjectHost, ProjectState,
     ReloadDocumentOutcome, RenderHost, SettingInfo, SettingRefusal, SettingsHost, SmallFrames,
     SpellingHost, SpellingHostError, StagedFile, StatusItemChange, StatusItemSet,
     TemplatePreviewOutcome, TranslationHost, TypesetHost, VideoFrameData, VideoFrameRequest,
@@ -90,7 +90,6 @@ pub use host::{
 pub use kept_files::{Kept, KeptFiles, ProjectList};
 pub use marks::{MOST_MARKS_PER_DOCUMENT, RowMark, RowMarks, ShownMark};
 pub use media_ops::composite_overlay;
-pub use nodes::{NodeCatalogue, NodePort, NodeType, node_catalogue};
 pub use ordered_json::OrderedJson;
 pub use reference::{
     FROZEN_REFERENCE_JSON, api_reference, lua_annotations, reference_markdown, typescript_types,

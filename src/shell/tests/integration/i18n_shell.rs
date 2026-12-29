@@ -12,7 +12,7 @@ use hikari_i18n::{I18n, Pseudo};
 use hikari_shell::keymap_data::HOTKEY_NAMES;
 use hikari_shell::{
     DialogContent, DialogHost, DialogSpec, DialogWindowSpec, I18nEntity, Keymap, LocaleChanged,
-    LogNoticeRequest, LogPost, LogSeverity, MenuBarHost, MenuItem, SheetHost, StatusBarHost,
+    LogNoticeRequest, LogPost, LogSeverity, MenuBarHost, MenuItem, StatusBarHost,
     assert_pseudo_localized, default_menu_bar, hotkey_ftl_id, hotkey_label, install_shell_globals,
     is_pseudo_localized, open_dialog_window, parse_mnemonic, set_app_log_sink,
 };
@@ -104,34 +104,20 @@ fn pseudolocalized_shell_chrome_and_hotkeys_leave_no_source_text() {
     ));
 
     let dock_labels = DockLabels::from_i18n(&i18n);
-    shown.push((
-        "dock.dock_back".to_owned(),
-        dock_labels.dock_back.to_string(),
-    ));
-    shown.push((
-        "dock.float_panel".to_owned(),
-        dock_labels.float_panel.to_string(),
-    ));
-    shown.push((
-        "dock.empty_sidebar".to_owned(),
-        dock_labels.empty_sidebar.to_string(),
-    ));
-    shown.push((
-        "dock.floating_window_prefix".to_owned(),
-        dock_labels.floating_window_prefix.to_string(),
-    ));
-    shown.push((
-        "dock.more_options".to_owned(),
-        dock_labels.more_options.to_string(),
-    ));
-    shown.push((
-        "dock.left_sidebar".to_owned(),
-        dock_labels.left_sidebar.to_string(),
-    ));
-    shown.push((
-        "dock.right_sidebar".to_owned(),
-        dock_labels.right_sidebar.to_string(),
-    ));
+    for (name, label) in [
+        ("dock.dock_back", &dock_labels.dock_back),
+        ("dock.float_panel", &dock_labels.float_panel),
+        ("dock.empty_sidebar", &dock_labels.empty_sidebar),
+        (
+            "dock.floating_window_prefix",
+            &dock_labels.floating_window_prefix,
+        ),
+        ("dock.more_options", &dock_labels.more_options),
+        ("dock.left_sidebar", &dock_labels.left_sidebar),
+        ("dock.right_sidebar", &dock_labels.right_sidebar),
+    ] {
+        shown.push((name.to_owned(), label.to_string()));
+    }
 
     for &(id, _) in HOTKEY_NAMES {
         let label = hotkey_label(id, &i18n)
@@ -200,7 +186,6 @@ fn hotkey_ftl_ids_match_every_hotkey_name_in_english() {
 struct ShellI18nRoot {
     menu_bar: Entity<MenuBarHost>,
     status_bar: Entity<StatusBarHost>,
-    sheets: Entity<SheetHost>,
 }
 
 impl Render for ShellI18nRoot {
@@ -213,7 +198,6 @@ impl Render for ShellI18nRoot {
             .justify_between()
             .child(self.menu_bar.clone())
             .child(self.status_bar.clone())
-            .child(self.sheets.clone())
     }
 }
 
@@ -437,54 +421,6 @@ fn dialogs_size_after_a_switch_as_at_start() {
 }
 
 #[test]
-fn semantic_contexts_show_the_catalog_on_surfaces() {
-    let en = I18n::bundled();
-    let mut pl = I18n::bundled();
-    assert!(pl.set_language("pl"));
-    assert_eq!(pl.language(), "pl");
-
-    assert_eq!(pl.get("documents-untitled").as_ref(), "Bez nazwy");
-    assert_eq!(pl.get("main-window-file").as_ref(), "&Plik");
-
-    let context_samples: [(&str, &str); 9] = [
-        ("MainWindow", "main-window-start-time"),
-        ("Audio", "audio-play"),
-        ("Video", "video-aspect-ratio-ba72cf54"),
-        ("Editor", "editor-text-position"),
-        ("Grid", "grid-grid"),
-        ("TimeShift", "time-shift-shift-by"),
-        ("Options", "options-interface-theme"),
-        ("Styles", "styles-style-manager"),
-        ("Documents", "documents-untitled"),
-    ];
-    for (context, key) in context_samples {
-        let english = en.get(key);
-        let polish = pl.get(key);
-        assert_ne!(
-            english.as_ref(),
-            key,
-            "missing English key {key} for context {context}"
-        );
-        assert_ne!(
-            polish.as_ref(),
-            key,
-            "missing Polish key {key} for context {context}"
-        );
-        assert_ne!(
-            polish.as_ref(),
-            english.as_ref(),
-            "Polish translation for {context} ({key}) fell back to English {english:?}"
-        );
-    }
-
-    assert_eq!(pl.gettext("Search bar").as_ref(), "Pasek szukania");
-    assert_eq!(
-        pl.gettext("no such legacy key").as_ref(),
-        "no such legacy key"
-    );
-}
-
-#[test]
 fn pseudolocalized_window_leaves_no_source_text() {
     let result = hikari_test_support::run_headless_no_gpu(|session| async move {
         let i18n_slot: Rc<RefCell<Option<Entity<I18nEntity>>>> = Rc::new(RefCell::new(None));
@@ -504,17 +440,14 @@ fn pseudolocalized_window_leaves_no_source_text() {
                 let status_bar = cx.new(|cx| {
                     let mut host = StatusBarHost::new(i18n.clone());
                     host.set_selection_counts(2, 1, cx);
-                    host.start_progress("loading", Some(0.5), Some(Arc::new(|| {})), cx);
                     host
                 });
-                let sheets = cx.new(|_| SheetHost::new(i18n.clone()));
                 *i18n_init.borrow_mut() = Some(i18n);
                 *menu_init.borrow_mut() = Some(menu_bar.clone());
                 *status_init.borrow_mut() = Some(status_bar.clone());
                 cx.new(|_| ShellI18nRoot {
                     menu_bar,
                     status_bar,
-                    sheets,
                 })
             })
             .await?;
@@ -534,10 +467,6 @@ fn pseudolocalized_window_leaves_no_source_text() {
             for (idx, lbl) in menu_bar.read(cx).cached_top_labels().iter().enumerate() {
                 shown.push((format!("window.menu.top.{idx}"), lbl.to_string()));
             }
-            shown.push((
-                "window.status.stop".to_owned(),
-                status_bar.read(cx).cached_stop_label().to_string(),
-            ));
             shown.push((
                 "window.status.selection".to_owned(),
                 status_bar.read(cx).selection_status_text().to_owned(),

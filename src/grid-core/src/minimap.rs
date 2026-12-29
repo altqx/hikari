@@ -5,7 +5,6 @@ use hikari_subtitle::LineId;
 use crate::made_rows::ShownRow;
 use crate::model::{LineFilterModel, LineTableModel, RowKind};
 
-/// Source-control diff status for a Grid row (#1562 / #1667 hook).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum SourceControlMark {
     #[default]
@@ -16,7 +15,6 @@ pub enum SourceControlMark {
     ReviewThread,
 }
 
-/// Optional per-row decorations fed into the minimap without coupling to sibling panels.
 #[derive(Debug, Clone, Default)]
 pub struct MinimapExternalMarks {
     pub source_control: HashMap<LineId, SourceControlMark>,
@@ -24,7 +22,6 @@ pub struct MinimapExternalMarks {
     pub search_hits: HashSet<LineId>,
 }
 
-/// Aggregated flags for one vertical pixel bucket in the Grid minimap (#1667).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct MinimapBucket {
     pub has_dialogue: bool,

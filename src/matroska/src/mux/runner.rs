@@ -386,7 +386,7 @@ fn refuse_without_space(plan: &MuxPlan, partial: &Path) -> Result<(), MuxError> 
 /// A file counts whole only when it holds little besides its tracks and the size of everything
 /// left out of it is known.
 fn least_output_bytes(plan: &MuxPlan) -> u64 {
-    if plan.split_or_option().is_some_and(keeps_only_some) {
+    if plan.split_expression().is_some_and(keeps_only_some) {
         return 0;
     }
     let is_from_video =
