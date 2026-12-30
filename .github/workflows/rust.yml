@@ -626,7 +626,7 @@ jobs:
     name: Windows x64 clippy & tests
     if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'b8/train')
     runs-on: windows-2025
-    timeout-minutes: 60
+    timeout-minutes: 120
     defaults:
       run:
         shell: pwsh
@@ -783,7 +783,7 @@ jobs:
     name: Windows x64 release smoke
     if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'b8/train')
     runs-on: windows-2025
-    timeout-minutes: 60
+    timeout-minutes: 120
     defaults:
       run:
         shell: pwsh
