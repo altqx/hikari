@@ -1614,7 +1614,7 @@ mod platform {
             })?;
             let sddl = format!("D:P(A;;GA;;;{sid})");
             let sddl_w = wide(&sddl);
-            let pipe_w = wide(&pipe_path(server));
+            let pipe_w = wide(pipe_path(server));
             let pending = create_pipe_instance(&pipe_w, &sddl_w)?;
             Ok(Self {
                 pipe_w,
@@ -1743,7 +1743,7 @@ mod platform {
 
     impl ClientStream {
         pub fn connect(server: &str, timeout: Duration) -> io::Result<Self> {
-            let path_w = wide(&pipe_path(server));
+            let path_w = wide(pipe_path(server));
             let deadline = Instant::now() + timeout;
             loop {
                 // SAFETY: Opening existing named pipe for overlapped read/write.
