@@ -1,5 +1,3 @@
-whats-new-hikarisub-s-new-look = HikariSub 全新界面
-
 whats-new-a-quieter-look = 更沉静的视觉体验
 
 whats-new-calmer-colours-document-tabs-in = 更柔和的配色、标题栏文档标签页，以及全新的主页。
@@ -15,8 +13,6 @@ whats-new-search-finds-any-setting-and = 支持搜索任意设置项，修改后
 whats-new-more-from-plugins = 更强大的插件生态
 
 whats-new-plugins-can-add-formats-themes = 插件可用任意语言编写，扩展字幕格式、主题、图标、布局、样式库和词典。
-
-whats-new-a-source-line-and-the = 源字幕行与生成行
 
 whats-new-faster-and-lighter-on-memory = 更轻快、更省内存
 

@@ -237,11 +237,6 @@ const COMPONENTS: &[(&str, &str, &str)] = &[
         "José João de Almeida, Rui Vilela and Alberto Simões (Universidade do Minho)",
         "GPL 2 or later, LGPL 2.1, MPL 1.1 or BSD",
     ),
-    (
-        "Sprite Fright",
-        "Blender Foundation | studio.blender.org",
-        "CC BY 4.0",
-    ),
 ];
 
 const SOURCES: &[(&str, &str, &str)] = &[

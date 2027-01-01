@@ -76,7 +76,7 @@ A heading row: **Recent** in 13.5 semibold, the **Files | Projects** segmented c
 
 A card with a header row: the `whats-new` glyph, **New in 0.1.0-beta.6** (the running version) and a close button (×, quiet, "Close until the next version"). Then come:
 
-- **the picture:** 108 high, 12 in from the sides, radius 4, with a caption in white with a dark halo at the bottom centre;
+- **the picture:** 108 high, 12 in from the sides, radius 6, with no text on it. The built-in light and High contrast white themes show the light art; the other built-in themes and every custom theme show the dark art;
 - **up to four items**, each the `accent` glyph at 16, the name in semibold and one sentence in `muted`, separated by 1-unit `line`s;
 - **All that's new** (quiet, small), which opens the release notes ([WhatsNew](../../src/app/include/hikari/app/whats_new.h): the cached list when there is one, otherwise `openAllReleaseNotes()`).
 
@@ -158,11 +158,11 @@ They are read: `session.restore`, `recent.*`, `ai.off`, `plugins.checkUpdates`, 
 
 ## What's New content
 
-- **Where.** `assets/whats-new/<version>.toml`, with its picture next to it (`<version>.jpg`, 600 × 216, at most 150 KB). Both are compiled into the app: list a new file in `BUNDLED_RELEASES` in `src/panel-home/src/home_page.rs`. The file has `caption`, `picture`, `credit`, and up to four `[[item]]`s, each with `icon` (an icon role), `name` and `text`.
+- **Where.** `assets/whats-new/<version>.toml`. It is compiled into the app: list a new file in `BUNDLED_RELEASES` in `src/panel-home/src/home_page.rs`. The file has up to four `[[item]]`s, each with `icon` (an icon role), `name` and `text`.
 - **Which file.** A version uses its own file, or the newest older one when it has none, so a bugfix release can ship without a new file.
 - **Who writes it.** The release thread drafts the file with the release notes: the intro's new features become the items, in the same words, one sentence each. DS checks the wording and the icon roles. It lands in the release's last feature PR or a small PR before the tag.
-- **The picture.** A screenshot of the first item, taken under vx11 from the app with test fixtures or Sprite Fright (CC BY 4.0). With Sprite Fright, `credit` reads "Sprite Fright © Blender Foundation | studio.blender.org, CC BY 4.0". The credit is the picture's tooltip and accessible description, and it is also listed in About › Credits.
-- **Translations.** Each `name`, `text` and `caption` is also in `i18n/locales/en/whats-new.ftl`, with its id in `WHATS_NEW_IDS`, so they follow [the translations rule](../localisation.md).
+- **The picture.** `assets/whats-new/light.jpg` and `dark.jpg` (888 × 320), the same for every version. They are crops of the "Hikari sunrise" splash art without its wordmark. The vector masters are in the history: `git show 4a7c7fd36^:src/app/windows/splash/splash-dark.svg` and `splash-light.svg`. The art is HikariSub's own, under the project's licence.
+- **Translations.** Each `name` and `text` is also in `i18n/locales/en/whats-new.ftl`, with its id in `WHATS_NEW_IDS`, so they follow [the translations rule](../localisation.md).
 
 ## Implementing
 

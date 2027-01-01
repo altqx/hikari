@@ -1,5 +1,3 @@
-whats-new-hikarisub-s-new-look = Nowy wygląd HikariSub
-
 whats-new-a-quieter-look = Spokojniejszy wygląd
 
 whats-new-calmer-colours-document-tabs-in = Spokojniejsze kolory, zakładki dokumentów na pasku tytułu i nowa strona główna.
@@ -15,8 +13,6 @@ whats-new-search-finds-any-setting-and = Wyszukaj dowolne ustawienie; zmiany dzi
 whats-new-more-from-plugins = Więcej z wtyczek
 
 whats-new-plugins-can-add-formats-themes = Wtyczki mogą dodawać formaty, motywy, ikony, układy, katalogi stylów i słowniki, i można je pisać w dowolnym języku.
-
-whats-new-a-source-line-and-the = Linijki źródłowe i wygenerowane linijki
 
 whats-new-faster-and-lighter-on-memory = Szybciej i lżej
 

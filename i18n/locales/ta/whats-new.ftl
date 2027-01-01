@@ -1,5 +1,3 @@
-whats-new-hikarisub-s-new-look = HikariSub இன் புதிய தோற்றம்
-
 whats-new-a-quieter-look = அமைதியான தோற்றம்
 
 whats-new-calmer-colours-document-tabs-in = அமைதியான வண்ணங்கள், தலைப்புப் பட்டியில் ஆவணத் தாவல்கள் மற்றும் புதிய முகப்புப் பக்கம்.
@@ -15,8 +13,6 @@ whats-new-search-finds-any-setting-and = எந்த அமைப்பைய�
 whats-new-more-from-plugins = செருகுநிரல்களால் இன்னும் அதிகம்
 
 whats-new-plugins-can-add-formats-themes = செருகுநிரல்கள் வடிவங்கள், கருப்பொருள்கள், படவுருக்கள், தளவமைப்புகள், பாணிப் பட்டியல்கள் மற்றும் அகராதிகளைச் சேர்க்கலாம்; எந்த மொழியிலும் எழுதலாம்.
-
-whats-new-a-source-line-and-the = மூல வரிகளும் உருவாக்கப்பட்ட வரிகளும்
 
 whats-new-faster-and-lighter-on-memory = வேகமும் குறைந்த நினைவகமும்
 

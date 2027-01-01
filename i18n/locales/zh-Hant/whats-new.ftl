@@ -1,5 +1,3 @@
-whats-new-hikarisub-s-new-look = HikariSub 全新介面
-
 whats-new-a-quieter-look = 更沉靜的視覺風格
 
 whats-new-calmer-colours-document-tabs-in = 更柔和的配色、標題列中的文件分頁，以及全新的首頁。
@@ -15,8 +13,6 @@ whats-new-search-finds-any-setting-and = 可即時搜尋任意設定，變更會
 whats-new-more-from-plugins = 更強大的外掛程式能力
 
 whats-new-plugins-can-add-formats-themes = 外掛程式可使用任意語言開發，擴充格式、主題、圖示、版面配置、樣式目錄與字典。
-
-whats-new-a-source-line-and-the = 原始列與產生列
 
 whats-new-faster-and-lighter-on-memory = 更快速、更省記憶體
 

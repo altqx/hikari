@@ -1,5 +1,3 @@
-whats-new-hikarisub-s-new-look = Diện mạo mới của HikariSub
-
 whats-new-a-quieter-look = Giao diện dịu mắt hơn
 
 whats-new-calmer-colours-document-tabs-in = Bảng màu nhẹ nhàng hơn, thẻ tài liệu nằm ngay trên thanh tiêu đề và trang chủ mới.
@@ -15,8 +13,6 @@ whats-new-search-finds-any-setting-and = Tìm nhanh mọi tuỳ chọn và áp d
 whats-new-more-from-plugins = Mở rộng mạnh mẽ với plugin
 
 whats-new-plugins-can-add-formats-themes = Plugin có thể bổ sung định dạng, giao diện, biểu tượng, bố cục, danh mục kiểu chữ và từ điển bằng bất kỳ ngôn ngữ lập trình nào.
-
-whats-new-a-source-line-and-the = Dòng nguồn và dòng tạo tự động
 
 whats-new-faster-and-lighter-on-memory = Nhanh hơn và nhẹ RAM hơn
 

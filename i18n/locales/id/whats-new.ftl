@@ -1,5 +1,3 @@
-whats-new-hikarisub-s-new-look = Tampilan baru HikariSub
-
 whats-new-a-quieter-look = Tampilan lebih tenang
 
 whats-new-calmer-colours-document-tabs-in = Warna yang lebih tenang, tab dokumen di bilah judul, dan halaman Beranda baru.
@@ -15,8 +13,6 @@ whats-new-search-finds-any-setting-and = Cari pengaturan apa saja; perubahan lan
 whats-new-more-from-plugins = Lebih banyak dari plugin
 
 whats-new-plugins-can-add-formats-themes = Plugin dapat menambahkan format, tema, ikon, tata letak, katalog gaya, dan kamus, ditulis dalam bahasa apa pun.
-
-whats-new-a-source-line-and-the = Baris sumber dan baris hasil generasi
 
 whats-new-faster-and-lighter-on-memory = Lebih cepat dan lebih ringan
 

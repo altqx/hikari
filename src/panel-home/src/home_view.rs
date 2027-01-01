@@ -5,8 +5,8 @@ use gpui::{
     AnyElement, App, Bounds, Context, EventEmitter, FocusHandle, Focusable, FontWeight,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Pixels,
     Render, ScrollHandle, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
-    Subscription, TextRun, Window, accesskit, canvas, div, font, img, linear_color_stop,
-    linear_gradient, prelude::FluentBuilder as _, px,
+    Subscription, TextRun, Window, accesskit, canvas, div, font, img, prelude::FluentBuilder as _,
+    px,
 };
 use hikari_i18n::FluentArgs;
 use hikari_settings::{SettingValue, WindowId, ids};
@@ -21,7 +21,7 @@ use hikari_shell::{
     I18nHandle, KeymapHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _,
     SettingsHandle, active_theme, colour_to_rgba, dispatch_or_log, set_setting, text_tooltip,
 };
-use hikari_theme::{ThemeMetrics, TypeRole, UiFont, UiFontStyled as _};
+use hikari_theme::{HikariTheme, ThemeMetrics, TypeRole, UiFont, UiFontStyled as _};
 use serde_json::Value;
 
 mod recent;
@@ -29,7 +29,7 @@ mod recent;
 use recent::RecentState;
 
 use crate::continue_card::{HomeContinue, render_continue_card};
-use crate::home_page::{WhatsNewContent, WhatsNewItem};
+use crate::home_page::{WhatsNewContent, WhatsNewItem, whats_new_picture};
 
 const WIDE_PAGE: f32 = 1120.0;
 const NARROW_BELOW: f32 = 1000.0;
@@ -804,15 +804,13 @@ impl HomePageView {
         let mut args = FluentArgs::new();
         args.set("arg1", self.version.clone());
         let heading = tr_with("home-new-in", &args, cx);
-        let picture = scroll.is_none().then(|| self.whats_new.picture()).flatten();
-        let (caption, items) = {
+        let picture = scroll
+            .is_none()
+            .then(|| whats_new_picture(&cx.global::<HikariTheme>().id));
+        let items = {
             let i18n = cx.global::<I18nHandle>().0.read(cx);
-            (
-                self.whats_new.caption(i18n.runtime()),
-                self.whats_new.items(i18n.runtime()),
-            )
+            self.whats_new.items(i18n.runtime())
         };
-        let credit = self.whats_new.credit().to_owned();
         let mut column = news_column(NEWS_ITEM_GAP).child(self.card_heading(
             "whats-new",
             heading.clone(),
@@ -826,14 +824,6 @@ impl HomePageView {
         if let Some(picture) = picture {
             column = column.child(
                 div()
-                    .id("home-whats-new-picture")
-                    .role(accesskit::Role::Image)
-                    .aria_label(caption.clone())
-                    .when(!credit.is_empty(), |d| {
-                        d.aria_description(credit.clone())
-                            .tooltip(text_tooltip(credit))
-                    })
-                    .relative()
                     .flex_none()
                     .w_full()
                     .h(px(108.0))
@@ -844,32 +834,6 @@ impl HomePageView {
                             .size_full()
                             .rounded(px(6.0))
                             .object_fit(gpui::ObjectFit::Cover),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .bottom_0()
-                            .left_0()
-                            .right_0()
-                            .h(px(40.0))
-                            .rounded_b(px(6.0))
-                            .bg(linear_gradient(
-                                180.0,
-                                linear_color_stop(gpui::rgba(0x0000_0000), 0.0),
-                                linear_color_stop(gpui::rgba(0x0000_00A8), 1.0),
-                            )),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .bottom(px(6.0))
-                            .left_0()
-                            .right_0()
-                            .flex()
-                            .justify_center()
-                            .type_role(SMALL, cx)
-                            .text_color(gpui::white())
-                            .child(caption),
                     ),
             );
         }
