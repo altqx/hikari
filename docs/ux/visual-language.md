@@ -397,13 +397,13 @@ Buttons are 34 × 34 with 20-unit glyphs, unboxed, the same glyphs as the panel'
 
 ## The resolution question
 
-When a video opens with a size different from the subtitles' script resolution (`Application::checkResolution`, `askResolutionMismatch` in `src/ui/Main.qml`), the question is a window on DG1's frame titled "Open video", modal to the main window. It replaces the four-button message box. The behaviour of each choice is unchanged (`matchVideoResolution`, `src/application/resample.cpp`) apart from the two decisions below.
+When a video opens with a size different from the subtitles' script resolution, a bar under the tabs says so, with Resample, Keep as is and More options… ([resample.md](resample.md), [ADR 0042](../adr/0042-the-document-stays-in-reach.md)). **More options…** opens this comparison window, on DG1's frame, titled "Open video". It doesn't block the editor, and it closes when its question no longer applies.
 
 **Layout.**
 
 - **The lead:** the information icon, then the case in one bold line and the numbers in `muted` under it, then "Choose how the subtitles fit it." At the trailing side, a small frame titled "As made, on a W × H video".
 - **The choices:** one card per choice in a two-column grid. Each card holds a preview frame, a radio button with the name, and one line saying what the choice does to the subtitles. The selected card has a 2-unit `accent` boundary on `select`.
-- **The footer:** "Don’t ask again" at the leading edge, and the default button at the trailing edge, named after the selected choice ("Resample", "Keep as is", …). Esc is Keep as is.
+- **The footer:** "Don’t ask again" at the leading edge, and the default button at the trailing edge, named after the selected choice ("Resample", "Keep as is", …). Esc goes back to the bar without an answer.
 
 **The case line** names the case plainly. Two sizes are the same shape when their ratios differ by less than 1 % (Q583, below).
 
