@@ -1609,7 +1609,12 @@ impl DockWorkspace {
     }
 
     fn focus_a_panel_if_none(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if window.focused(cx).is_none() {
+        if window.focused(cx).is_some() {
+            return;
+        }
+        if let Some(overlay) = &self.center_overlay {
+            window.focus(&overlay.focus, cx);
+        } else {
             self.focus_main_panel(window, cx);
         }
     }
@@ -2849,6 +2854,18 @@ pub(crate) mod tests {
         cover(vcx, false);
         assert!(field_focused(vcx, "Editor"));
         cover(vcx, true);
+        vcx.update(|window, _| window.activate_window());
+        vcx.deactivate_window();
+        vcx.update(|window, cx| {
+            window.blur(cx);
+            window.activate_window();
+        });
+        vcx.run_until_parked();
+        let covering = overlay.read_with(vcx, |overlay, _| overlay.focus.clone());
+        assert!(
+            vcx.update(|window, _| covering.is_focused(window)),
+            "keys must not go to a panel behind the overlay"
+        );
         let overlay_field = overlay.read_with(vcx, |overlay, _| overlay.field.clone());
         vcx.update(|window, cx| window.focus(&overlay_field, cx));
         vcx.run_until_parked();
