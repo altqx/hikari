@@ -1,0 +1,13 @@
+{
+  "en": {
+    "title": "Try the new HikariSub 0.1 release candidate",
+    "highlights": [
+      "Over 400 bugs fixed after a full code review, including several that could lose subtitle text or overwrite files.",
+      "Tools stay beside your subtitles in panels instead of dialogs, and most actions offer Undo instead of asking first.",
+      "12 interface languages, 10 bundled dictionaries, and Thai and Southeast Asian spellchecking.",
+      "Built-in Git, MKV muxing, .hss source files, and large MKV subtitle tracks up to 512 MiB.",
+      "Optional accounts sync settings, styles and plugins; opt-in Hikari AI helps with translation, review and QA."
+    ],
+    "note": "This is a release candidate. It installs over 0.0.x and only reads its settings, so you can go back by reinstalling 0.0.x at any time."
+  }
+}

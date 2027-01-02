@@ -15,7 +15,7 @@
 </picture>
 <p align="center"><sub><i>Sprite Fright</i> © Blender Foundation, <a href="https://studio.blender.org/films/sprite-fright/">studio.blender.org</a>, CC BY 4.0 · Subtitles: Wikimedia Commons TimedText contributors, CC BY-SA 4.0</sub></p>
 
-The `main` branch holds HikariSub 0.1 (currently `0.1.0-rc.6`, rewritten in Rust on GPUI). The latest published release is [0.1.0-rc.5](https://github.com/altqx/hikari/releases/tag/v0.1.0-rc.5). The wxWidgets app it replaces, [HikariSub legacy](https://github.com/altqx/hikari/tree/legacy) (0.0.x), is still maintained.
+The `main` branch holds HikariSub 0.1 (currently `0.1.0-rc.7`, rewritten in Rust on GPUI). The latest published release is [0.1.0-rc.7](https://github.com/altqx/hikari/releases/tag/v0.1.0-rc.7). The wxWidgets app it replaces, [HikariSub legacy](https://github.com/altqx/hikari/tree/legacy) (0.0.x), is still maintained.
 
 ## Features
 
@@ -146,6 +146,8 @@ The `main` branch holds HikariSub 0.1 (currently `0.1.0-rc.6`, rewritten in Rust
 - The Explorer panel opens, renames, trashes and adds subtitle files in the Project.
 - Multiple windows, each with its own Document tabs, panels, layout, video and audio. Sessions restore every window.
 - Side bars at the window's edges: AI on the left, tools on the right.
+- Tools stay beside the document: Export as, Attachments, Chapters, Kanji timer, Select lines and Remove tags are panels, and a question about an opened video waits in a bar. Actions that one step can take back run at once, with Undo in the notice ([ADR 0042](docs/adr/0042-the-document-stays-in-reach.md)).
+- Reopen closed tabs with `Ctrl+Shift+T`, at their place and line.
 - Five built-in layouts and your own saved ones, which you can lock. A tab's layout is also kept in the ASS file.
 - Optional [HikariSub account](docs/accounts.md): sign in with GitHub for opt-in Settings Sync (settings, shortcuts, layouts, snippets, node library, presets, personal Style catalogues and plugins with per-machine approval), up to 100 Cloud styles in the Style manager, and browsing or cloning your GitHub repositories. Tokens stay in the local non-roaming OS keychain, and everything works offline without an account.
 
@@ -160,7 +162,7 @@ The `main` branch holds HikariSub 0.1 (currently `0.1.0-rc.6`, rewritten in Rust
 
 - [HikariSub Source Files](docs/formats/hss.md) (`.hss`): plain-text files built to diff and merge in Git. They store Lines, Styles, Line groups, notes, Karaoke blocks, templates, Node effects, Effect blocks, motion data, Chapters, editions and Mux recipes. Generated Lines update live as you edit, with per-line `[change]` overrides, `include:` for shared Styles or series files, Reroll and Bake.
 - Opens `.hss`, ASS, SSA, SRT, MicroDVD, MPL2, TMPlayer, TTML, YouTube timed text (srv3) and plain text. Saving as ASS lists what changes first.
-- Exports a copy as ASS, SRT, WebVTT, YouTube SBV, plain text, MicroDVD, MPL2, TMPlayer, TTML (IMSC1), DFXP or srv3, with a report of what each format can't carry.
+- The Export as panel writes a copy as ASS, SRT, WebVTT, YouTube SBV, plain text, MicroDVD, MPL2, TMPlayer, TTML (IMSC1), DFXP or srv3, with a report of what each format can't carry.
 - Imports word-timed lyrics (enhanced LRC, TTML, and decoded KRC and QRC) as karaoke Lines.
 - Loads subtitle tracks from MKV files, compressed ones included, and extracts their attached fonts for live preview.
 - Autosaves with an autosave browser, Session restore and crash recovery.
@@ -171,7 +173,7 @@ The `main` branch holds HikariSub 0.1 (currently `0.1.0-rc.6`, rewritten in Rust
 ### MKV muxing and chapters
 
 - **File > Mux to MKV…** ([docs/ux/mkv-mux.md](docs/ux/mkv-mux.md)) muxes video, compiled `.hss` or `.ass` subtitles, Chapters, attachments and collected fonts into one MKV, using Simple or Advanced views. Supports optional font subsetting, deterministic output, post-mux read-back checks, in-place header edits (`mkvpropedit`), Project templates, MKVToolNix `.mtxcfg` import, a persistent Mux queue and `hikarisub mux` on the command line.
-- Chapters panel and editor with Matroska editions, nested Chapters, per-language names and frame-snapped times.
+- Chapters are edited in the Chapters panel, with Matroska editions, nested Chapters, per-language names and frame-snapped times.
 - MKVToolNix is bundled on Windows; Linux uses the system installation.
 
 ### Editing
@@ -216,8 +218,8 @@ The `main` branch holds HikariSub 0.1 (currently `0.1.0-rc.6`, rewritten in Rust
 - Auto split by language, Thai included.
 - Tap to time with playback from 25% to 100% speed without changing pitch.
 - Syllable boundaries snap to vocal onsets.
-- Kanji timer copies syllable timing from romaji Lines onto kanji Lines.
-- Check karaoke lists timing problems.
+- The Kanji timer panel copies syllable timing from romaji Lines onto kanji Lines.
+- Check karaoke lists timing problems in the Problems panel.
 - Built-in karaoke templater supporting karaOK templates, with ten presets and the `ln.kara` library.
 - [Node effects](docs/node-effects.md) build karaoke and typesetting effects as a node graph, with procedural textures (noise, patterns, cells, texture levels) and `textures.image` raster image tracing into ASS vector drawings. Preview live on the video or export as template Lines.
 
@@ -238,7 +240,7 @@ Position, positioning in a rectangle, move, scale, Z rotation, X/Y rotation, per
 - Automation 4 on LuaJIT and MoonScript, implementing Aegisub 3.5.1's Lua API plus additions from arch1t3cht's fork.
 - Each script runs in its own helper process outside the editor.
 - Bundled DependencyControl (with its native modules) and Aegisub-Motion.
-- Automation panel with macro shortcuts, script dialogs with presets, repeat last run, and a per-run progress card and log.
+- Automation panel with macro shortcuts, script dialogs with presets that leave the main window usable, repeat last run, and a per-run progress card and log.
 - Sandboxed WebAssembly plugins from the Plugin marketplace or a `.hikariplugin` file, signed with minisign, supporting themes, icons, commands, panels, dialogs, Node effects and plugin AI tools. Synced marketplace plugins that request extra permissions or full trust wait for per-machine approval.
 - The [Hikari API](https://hikarisub.org/en/docs/plugins/api-reference) for plugin authors: commands, panels, dialogs, Node effect nodes, long jobs, undo steps, Grid row marks, video frames, Keyframes and Git.
 
@@ -246,7 +248,7 @@ Position, positioning in a rectangle, move, scale, Z rotation, X/Y rotation, per
 
 ## Download
 
-Get the latest published release ([0.1.0-rc.3](https://github.com/altqx/hikari/releases/tag/v0.1.0-rc.3)) on the [releases page](https://github.com/altqx/hikari/releases):
+Get the latest published release ([0.1.0-rc.7](https://github.com/altqx/hikari/releases/tag/v0.1.0-rc.7)) on the [releases page](https://github.com/altqx/hikari/releases):
 
 | System | Download |
 | --- | --- |
@@ -283,7 +285,7 @@ HikariSub checks for updates only when you choose **Help > Check for updates**, 
 
 ## Build from source
 
-HikariSub `0.1.0-rc.6` is a Cargo workspace at the repository root (`Cargo.toml`, crates under `src/`), pinned to the Rust toolchain in [`rust-toolchain.toml`](rust-toolchain.toml):
+HikariSub `0.1.0-rc.7` is a Cargo workspace at the repository root (`Cargo.toml`, crates under `src/`), pinned to the Rust toolchain in [`rust-toolchain.toml`](rust-toolchain.toml):
 
 ```bash
 git clone https://github.com/altqx/hikari.git
