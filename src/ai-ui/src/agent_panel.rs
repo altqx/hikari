@@ -298,8 +298,6 @@ pub struct AgentPanelView {
     side_rail_open: bool,
     inspector_open: bool,
     thread_search: Entity<InputState>,
-    rename_thread_dialog: Option<(Entity<popups::NamePromptDialogView>, DialogWindowHandle)>,
-    create_group_dialog: Option<(Entity<popups::NamePromptDialogView>, DialogWindowHandle)>,
     delete_thread_dialog: Option<(Entity<popups::DeleteThreadDialogView>, DialogWindowHandle)>,
     model_picker: Entity<ModelPickerView>,
     model_picker_refreshes: Cell<usize>,
@@ -495,8 +493,6 @@ impl AgentPanelView {
             side_rail_open: true,
             inspector_open: false,
             thread_search,
-            rename_thread_dialog: None,
-            create_group_dialog: None,
             delete_thread_dialog: None,
             model_picker,
             model_picker_refreshes: Cell::new(0),
@@ -534,8 +530,6 @@ impl AgentPanelView {
     fn has_modal_dialog_open(&self, cx: &App) -> bool {
         dialog_is_open(&self.full_access_dialog, cx)
             || dialog_is_open(&self.delete_thread_dialog, cx)
-            || dialog_is_open(&self.rename_thread_dialog, cx)
-            || dialog_is_open(&self.create_group_dialog, cx)
     }
 
     fn close_all_dialogs(&mut self, cx: &mut App) {
@@ -1006,8 +1000,6 @@ impl AgentPanelView {
 
     fn dismiss_open_modal_dialog(&mut self, cx: &mut App) -> bool {
         let mut closed = reject_dialog(&mut self.full_access_dialog, cx);
-        closed |= reject_dialog(&mut self.rename_thread_dialog, cx);
-        closed |= reject_dialog(&mut self.create_group_dialog, cx);
         closed |= reject_dialog(&mut self.delete_thread_dialog, cx);
         closed
     }
@@ -5365,98 +5357,35 @@ mod tests {
         assert_eq!(vcx.read(|cx| panel.read(cx).current_mode()), "full");
         assert!(controller.full_access_warned());
 
-        vcx.update(|window, cx| {
-            panel.update(cx, |p, cx| {
-                p.open_rename_thread_dialog(&thread_id, "Original title", window, cx);
-                p.open_rename_thread_dialog(&thread_id, "Original title", window, cx);
+        let rename = |vcx: &mut VisualTestContext, typed: &str| {
+            vcx.update(|window, cx| {
+                panel.update(cx, |p, cx| {
+                    if !p.is_threads_list_open() {
+                        p.toggle_threads_list(window, cx);
+                    }
+                    p.rename_thread(&thread_id, "Original title", window, cx);
+                });
             });
-        });
-        settle(vcx);
-        assert_eq!(vcx.read(|cx| dialogs.read(cx).depth()), 1);
-        assert_eq!(
-            vcx.read(|cx| dialogs.read(cx).top_id().map(str::to_owned)),
-            Some("agentRenameThread".to_owned())
-        );
-        vcx.update(|_, cx| {
-            assert!(dialogs.update(cx, |host, cx| host.dismiss_escape(cx)));
-        });
-        settle(vcx);
-        assert_eq!(controller.thread().expect("thread").title, "Original title");
+            settle(vcx);
+            vcx.simulate_keystrokes(typed);
+            settle(vcx);
+            controller.thread().expect("thread").title
+        };
+        assert_eq!(rename(vcx, "x escape"), "Original title");
+        assert_eq!(rename(vcx, "backspace enter"), "Original title");
+        assert_eq!(rename(vcx, "escape"), "Original title");
+        assert_eq!(rename(vcx, "e p 5 enter"), "ep5");
 
-        vcx.update(|window, cx| {
-            panel.update(cx, |p, cx| {
-                p.open_rename_thread_dialog(&thread_id, "Original title", window, cx);
-            });
-        });
-        settle(vcx);
-        let rename_dialog = vcx.read(|cx| {
-            panel
-                .read(cx)
-                .rename_thread_dialog
-                .as_ref()
-                .expect("rename dialog open")
-                .0
-                .clone()
-        });
-        vcx.update(|window, cx| {
-            rename_dialog.update(cx, |d, cx| {
-                d.set_draft("Renamed Episode 5".to_owned(), window, cx);
-                d.commit(cx);
-            });
-        });
-        settle(vcx);
-        assert_eq!(vcx.read(|cx| dialogs.read(cx).depth()), 0);
-        assert_eq!(
-            controller.thread().expect("thread").title,
-            "Renamed Episode 5"
-        );
-
-        vcx.update(|window, cx| {
-            panel.update(cx, |p, cx| {
-                p.open_create_group_dialog(&thread_id, window, cx);
-                p.open_create_group_dialog(&thread_id, window, cx);
-            });
-        });
-        settle(vcx);
-        assert_eq!(vcx.read(|cx| dialogs.read(cx).depth()), 1);
-        assert_eq!(
-            vcx.read(|cx| dialogs.read(cx).top_id().map(str::to_owned)),
-            Some("agentCreateGroup".to_owned())
-        );
-        let group_dialog = vcx.read(|cx| {
-            panel
-                .read(cx)
-                .create_group_dialog
-                .as_ref()
-                .expect("create group dialog open")
-                .0
-                .clone()
-        });
-        let group_window = vcx.read(|cx| dialogs.read(cx).dialog_windows()[0]);
-        let mut in_group_dialog = VisualTestContext::from_window(group_window, vcx);
-        in_group_dialog.run_until_parked();
-        in_group_dialog.update(|window, cx| {
-            group_dialog.update(cx, |d, cx| {
-                d.set_draft("Episode 05".to_owned(), window, cx);
-            });
-        });
-        in_group_dialog.simulate_keystrokes("enter");
-        in_group_dialog.run_until_parked();
         vcx.update(|_, cx| {
-            group_dialog.update(cx, |d, cx| d.commit(cx));
+            panel.update(cx, |p, cx| {
+                p.apply_create_group(&thread_id, "Episode 05", cx)
+            });
         });
-        settle(vcx);
-        assert_eq!(vcx.read(|cx| dialogs.read(cx).depth()), 0);
         let matching_groups: Vec<_> = controller
             .groups()
             .into_iter()
             .filter(|g| g.name == "Episode 05")
             .collect();
-        assert_eq!(
-            matching_groups.len(),
-            1,
-            "Enter or double-commit in NamePromptDialogView must create exactly one group"
-        );
         let group_id = matching_groups[0].id.clone();
         assert_eq!(
             controller
