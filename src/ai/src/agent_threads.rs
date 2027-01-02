@@ -256,6 +256,10 @@ impl Run {
             finishing: false,
         }
     }
+
+    fn is_over(&self) -> bool {
+        self.finishing || !self.stopped_for.is_empty()
+    }
 }
 
 struct TaskWait {
@@ -3969,7 +3973,7 @@ impl AgentThreads {
     fn has_stopped(&self, session: &str) -> bool {
         let inner = self.state.inner.lock().expect("threads");
         let run = inner.runs.get(session);
-        run.is_none_or(|run| !run.stopped_for.is_empty())
+        run.is_none_or(Run::is_over)
     }
 
     fn gate_now(
@@ -3991,10 +3995,7 @@ impl AgentThreads {
                 return;
             };
             let caller = self.caller_of(&inner, t);
-            let run_stopped = inner
-                .runs
-                .get(session)
-                .is_none_or(|r| !r.stopped_for.is_empty());
+            let run_stopped = inner.runs.get(session).is_none_or(Run::is_over);
             (t.clone(), caller, run_stopped)
         };
 
@@ -4367,10 +4368,7 @@ impl AgentThreads {
                     let inner = threads.state.inner.lock().expect("threads");
                     (
                         inner.threads.get(&id).cloned(),
-                        inner
-                            .runs
-                            .get(&id)
-                            .is_none_or(|r| !r.stopped_for.is_empty()),
+                        inner.runs.get(&id).is_none_or(Run::is_over),
                     )
                 };
                 let Some(t) = t_opt else {
@@ -4440,10 +4438,6 @@ impl AgentThreads {
                 return;
             }
         };
-        if settled.is_some() && self.has_stopped(&thread.id) {
-            admit(Err(turn_stopped()));
-            return;
-        }
         let params = settled.as_ref().map_or(params, |settled| &settled.params);
         let tool_label = if operation == MCP_CALL_OPERATION {
             format!(
@@ -4811,6 +4805,11 @@ impl AgentThreads {
         let now = self.now_ms();
         let (ask_id, snap, cb_changed, cb_asked) = {
             let mut inner = self.state.inner.lock().expect("threads");
+            if inner.runs.get(thread_id).is_none_or(Run::is_over) {
+                drop(inner);
+                admit(Err(turn_stopped()));
+                return;
+            }
             let id = inner.next_ask;
             inner.next_ask += 1;
             ask.id = id;
