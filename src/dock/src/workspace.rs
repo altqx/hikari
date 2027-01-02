@@ -59,6 +59,11 @@ pub enum DockWorkspaceEvent {
         can_move_left: bool,
         can_move_right: bool,
     },
+    /// The "»" button of a side bar was pressed, whose strip has no room for `hidden`.
+    HiddenPanelsRequested {
+        hidden: Vec<String>,
+        button: Bounds<Pixels>,
+    },
     SideBarsChanged,
     /// Dragged panels were docked, maybe into a floating window.
     PanelsDropped,
@@ -1914,6 +1919,7 @@ impl Render for DockWorkspace {
         let ws = cx.entity();
         let ws_for_menu = cx.entity();
         let ws_for_grip = cx.entity();
+        let ws_for_more = cx.entity();
         let callbacks = SideBarCallbacks {
             on_click_icon: Rc::new(move |edge, name, window, cx| {
                 ws.update(cx, |this, cx| {
@@ -1938,6 +1944,11 @@ impl Render for DockWorkspace {
                         button,
                         cx,
                     );
+                });
+            }),
+            on_more: Rc::new(move |hidden, button, _, cx| {
+                ws_for_more.update(cx, |_, cx| {
+                    cx.emit(DockWorkspaceEvent::HiddenPanelsRequested { hidden, button });
                 });
             }),
         };

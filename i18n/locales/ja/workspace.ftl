@@ -2,6 +2,8 @@ workspace-more-options = その他のオプション
 
 workspace-panels = パネル
 
+workspace-more-panels = その他のパネル
+
 workspace-dock = ドッキング
 
 workspace-close = 閉じる

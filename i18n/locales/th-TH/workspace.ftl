@@ -2,6 +2,8 @@ workspace-more-options = ตัวเลือกเพิ่มเติม
 
 workspace-panels = แผง
 
+workspace-more-panels = แผงเพิ่มเติม
+
 workspace-dock = ยึดติด
 
 workspace-close = ปิด

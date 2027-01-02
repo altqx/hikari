@@ -2,6 +2,8 @@ workspace-more-options = Tuỳ chọn khác
 
 workspace-panels = Bảng điều khiển
 
+workspace-more-panels = Bảng điều khiển khác
+
 workspace-dock = Gắn neo
 
 workspace-close = Đóng

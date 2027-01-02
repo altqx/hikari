@@ -778,6 +778,9 @@ fn subscribe(
             *window,
             cx,
         ),
+        DockWorkspaceEvent::HiddenPanelsRequested { hidden, button } => {
+            menu::open_hidden_panels(shell, hidden, *button, cx)
+        }
         DockWorkspaceEvent::SideBarsChanged | DockWorkspaceEvent::PanelsDropped => {
             schedule_save(shell, cx)
         }

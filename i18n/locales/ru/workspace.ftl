@@ -2,6 +2,8 @@ workspace-more-options = Ещё параметры
 
 workspace-panels = Панели
 
+workspace-more-panels = Ещё панели
+
 workspace-dock = Закрепить
 
 workspace-close = Закрыть

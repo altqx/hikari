@@ -2,6 +2,8 @@ workspace-more-options = மேலும் விருப்பங்கள்
 
 workspace-panels = பலகங்கள்
 
+workspace-more-panels = மேலும் பலகங்கள்
+
 workspace-dock = பொருத்து
 
 workspace-close = மூடு

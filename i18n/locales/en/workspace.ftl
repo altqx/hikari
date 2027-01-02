@@ -2,6 +2,8 @@ workspace-more-options = More options
 
 workspace-panels = Panels
 
+workspace-more-panels = More panels
+
 workspace-dock = Dock
 
 workspace-close = Close

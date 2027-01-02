@@ -2,6 +2,8 @@ workspace-more-options = 옵션 더 보기
 
 workspace-panels = 패널
 
+workspace-more-panels = 패널 더 보기
+
 workspace-dock = 도킹
 
 workspace-close = 닫기

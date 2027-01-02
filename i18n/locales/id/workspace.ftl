@@ -2,6 +2,8 @@ workspace-more-options = Opsi lainnya
 
 workspace-panels = Panel
 
+workspace-more-panels = Panel lainnya
+
 workspace-dock = Sematkan
 
 workspace-close = Tutup

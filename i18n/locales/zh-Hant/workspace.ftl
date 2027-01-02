@@ -2,6 +2,8 @@ workspace-more-options = 更多選項
 
 workspace-panels = 面板
 
+workspace-more-panels = 更多面板
+
 workspace-dock = 停駐
 
 workspace-close = 關閉
