@@ -306,14 +306,20 @@ fn an_export_holds_the_unfinished_line_and_saves_its_options_only_once_written(
     session.read_with(cx, |session, _| {
         assert!(srv3_style_options(session.document()).is_empty());
     });
+    session.update(cx, |s, cx| {
+        s.edit_draft_text(line, b"typed while it asked".to_vec(), cx)
+    });
     answer(&dialog, "replace", cx);
     session.read_with(cx, |session, _| {
         assert_eq!(srv3_style_options(session.document()).len(), 1);
         assert_eq!(session.document().line(line), before.line(line));
-        assert_eq!(session.draft_text(), Some(b"still typing".as_slice()));
+        assert_eq!(
+            session.draft_text(),
+            Some(b"typed while it asked".as_slice())
+        );
     });
     let written = fs::read_to_string(&target).expect("read the export");
-    assert!(written.contains("still typing"), "{written}");
+    assert!(written.contains("typed while it asked"), "{written}");
 }
 
 #[gpui::test]
@@ -868,7 +874,6 @@ sound
 fn an_export_keeps_to_its_document_as_it_was_when_it_started(cx: &mut TestAppContext) {
     let dir = temp_dir("export-snapshot");
     let target = dir.join("episode.srt");
-    fs::write(&target, "earlier").expect("write an earlier export");
     let plain = K_SUBTITLES
         .split("Comment:")
         .next()
@@ -883,7 +888,7 @@ fn an_export_keeps_to_its_document_as_it_was_when_it_started(cx: &mut TestAppCon
         });
         (dialog, env.workspace, id)
     });
-    run(&dialog, cx);
+    dialog.update(cx, |d, cx| d.run_export(cx));
     cx.update(|cx| {
         let session = workspace.read(cx).session_entity(id).expect("open");
         session.update(cx, |session, cx| {
@@ -892,7 +897,7 @@ fn an_export_keeps_to_its_document_as_it_was_when_it_started(cx: &mut TestAppCon
             assert!(session.commit_draft(cx));
         });
     });
-    answer(&dialog, "replace", cx);
+    cx.run_until_parked();
     let written = fs::read_to_string(&target).expect("read the export");
     assert!(
         written.contains("first") && !written.contains("changed"),

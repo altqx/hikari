@@ -585,7 +585,6 @@ pub struct ExportForm {
     shown_file: PathBuf,
 
     question: Option<ExportQuestion>,
-    asked_job: Option<Box<ExportJob>>,
     question_focus: FocusHandle,
     question_takes_focus: bool,
     problem: String,
@@ -659,7 +658,6 @@ impl ExportForm {
             hss_choices: HssChoices::default(),
             shown_file: PathBuf::new(),
             question: None,
-            asked_job: None,
             question_focus: cx.focus_handle(),
             question_takes_focus: false,
             problem: String::new(),
@@ -948,7 +946,6 @@ impl ExportForm {
         move_form(before, document, cx);
         self.reported = false;
         self.question = None;
-        self.asked_job = None;
         self.before_export.outcome.clear();
         self.watch_session(cx);
         self.take_shown_lines_while_active(cx);
@@ -1245,7 +1242,6 @@ impl ExportForm {
 
     pub fn answer_question(&mut self, answer: &str, cx: &mut Context<Self>) {
         let Some(q) = self.question.take() else {
-            self.asked_job = None;
             return;
         };
         let mut consent = q.consent;
@@ -1255,19 +1251,11 @@ impl ExportForm {
             }
             (ExportQuestionKind::UnencodableChars, "write") => consent.write_unencodable = true,
             _ => {
-                self.asked_job = None;
                 cx.notify();
                 return;
             }
         }
-        match self.asked_job.take() {
-            Some(mut job) => {
-                job.consent = consent;
-                self.start(*job, cx);
-                cx.notify();
-            }
-            None => self.export_with(consent, cx),
-        }
+        self.export_with(consent, cx);
     }
 
     pub fn click_loss_row(&mut self, row_index: usize, cx: &mut Context<Self>) -> bool {
@@ -1420,7 +1408,6 @@ impl ExportForm {
         self.reported = false;
         self.stopped = false;
         self.question = None;
-        self.asked_job = None;
         self.problem.clear();
         self.show_problems = false;
         self.write_failed = false;
@@ -1583,12 +1570,10 @@ impl ExportForm {
                 self.show_problems = false;
             }
             ExportOutcome::Unencodable(characters) => {
-                self.ask_about_characters(job.encoding, &characters, job.consent.clone(), cx);
-                self.asked_job = Some(Box::new(job));
+                self.ask_about_characters(job.encoding, &characters, job.consent, cx);
             }
             ExportOutcome::AskReplace(replaced) => {
-                self.ask_to_replace(replaced, job.consent.clone(), cx);
-                self.asked_job = Some(Box::new(job));
+                self.ask_to_replace(replaced, job.consent, cx);
             }
             ExportOutcome::WriteFailed {
                 file,
