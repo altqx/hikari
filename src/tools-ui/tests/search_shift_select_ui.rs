@@ -1201,7 +1201,6 @@ fn every_dialog_command_opens_one_window_and_brings_it_back(cx: &mut TestAppCont
         session.update(cx, |s, cx| s.set_selection(opened, cx));
     });
     for command in [
-        EXPORT_COMMAND_ID,
         SCRIPT_PROPERTIES_COMMAND_ID,
         RESAMPLE_COMMAND_ID,
         STYLE_MANAGER_COMMAND_ID,

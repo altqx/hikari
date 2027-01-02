@@ -19,7 +19,7 @@ use hikari_shell::{
 use hikari_tools::export_steps::{ExportStep, ExportStepSettings, ExportStepValue};
 use serde_json::{Map, Value, json};
 
-use super::ExportDialogView;
+use super::ExportForm;
 use super::before_export::{text, text_1};
 
 const SAVE_TIER_LIST: &str = "exportRecipes";
@@ -56,7 +56,7 @@ pub(super) enum EditResult {
     Failed,
 }
 
-type EditDone = Box<dyn FnOnce(&mut ExportDialogView, EditResult, &mut Context<ExportDialogView>)>;
+type EditDone = Box<dyn FnOnce(&mut ExportForm, EditResult, &mut Context<ExportForm>)>;
 
 struct ProjectList {
     presets: Vec<NamedPreset>,
@@ -132,14 +132,18 @@ impl RecipeStore {
     }
 }
 
-impl ExportDialogView {
+impl ExportForm {
     pub(super) fn load_recipes(&mut self, project: PathBuf, cx: &mut Context<Self>) {
-        self.recipes = RecipeStore {
-            project,
-            working: self.recipes.working,
-            queue: std::mem::take(&mut self.recipes.queue),
-            ..RecipeStore::default()
-        };
+        if self.recipes.project != project {
+            self.recipes = RecipeStore {
+                project,
+                working: self.recipes.working,
+                queue: std::mem::take(&mut self.recipes.queue),
+                ..RecipeStore::default()
+            };
+        } else if self.recipes.working {
+            return;
+        }
         self.read_own_recipes(cx);
         if self.recipes.has_project() {
             self.queue_project_work(None, cx);
@@ -318,9 +322,9 @@ pub(super) enum RecipePopover {
     },
 }
 
-type WindowAction = fn(&mut ExportDialogView, &mut Context<ExportDialogView>);
+type WindowAction = fn(&mut ExportForm, &mut Context<ExportForm>);
 
-impl ExportDialogView {
+impl ExportForm {
     pub(super) fn open_save_recipe(
         &mut self,
         button: Bounds<Pixels>,

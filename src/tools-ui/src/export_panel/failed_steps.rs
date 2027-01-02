@@ -1,4 +1,4 @@
-use gpui::{Context, FontWeight, IntoElement, Pixels, SharedString, Window, div, prelude::*, px};
+use gpui::{Context, IntoElement, SharedString, div, prelude::*, px};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_shell::controls::Button;
 use hikari_shell::{
@@ -8,9 +8,9 @@ use hikari_tools::export_steps::{
     ExportStepOutcome, ExportStepProblem, ExportStepState, KARAOKE_TEMPLATE_STEP,
 };
 
-use super::ExportDialogView;
+use super::ExportForm;
 use super::report::titled_panel;
-use crate::qt_controls::{icon, mono_font_family, role_px, text_width_at};
+use crate::qt_controls::{icon, mono_font_family, role_px};
 
 const ROW_HEIGHT: f32 = 22.0;
 const ICON: f32 = 16.0;
@@ -49,8 +49,8 @@ fn what_happened(step: &ExportStepOutcome, i18n: &I18n) -> String {
     i18n.get(key).into_owned()
 }
 
-impl ExportDialogView {
-    fn failed_step(&self) -> Option<&ExportStepOutcome> {
+impl ExportForm {
+    pub(super) fn failed_step(&self) -> Option<&ExportStepOutcome> {
         (self.before_export.outcome.iter()).find(|step| step.state == ExportStepState::Failed)
     }
 
@@ -67,7 +67,6 @@ impl ExportDialogView {
 
     pub(super) fn failed_steps_panel(
         &self,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
         let failed = self.failed_step()?;
@@ -88,20 +87,12 @@ impl ExportDialogView {
             .flat()
             .disabled(self.exporting())
             .on_click(cx.listener(|this, _, _, cx| this.turn_off_failed_step_and_retry(cx)));
-        let names = (self.before_export.outcome.iter())
-            .map(|step| {
-                let name = step.name.clone().into();
-                text_width_at(&name, FontWeight::NORMAL, small, window, cx)
-            })
-            .fold(px(0.0), Pixels::max)
-            .ceil();
         let row = || {
             div()
                 .min_h(px(ROW_HEIGHT))
                 .px(px(12.0))
                 .flex()
                 .flex_row_for(dir)
-                .items_center()
                 .gap(px(8.0))
                 .text_size(small)
         };
@@ -126,22 +117,21 @@ impl ExportDialogView {
                             .flex_none()
                             .children(sign.map(|(role, ink)| icon(role, ICON, ink))),
                     )
-                    .child(div().w(names).flex_none().child(step.name.clone()))
                     .child(
-                        div()
-                            .id(SharedString::from(format!(
-                                "before-export-outcome-{}",
-                                step.id
-                            )))
-                            .flex_1()
-                            .min_w_0()
-                            .max_h(px(SCRIPT_ERROR_HEIGHT))
-                            .overflow_y_scroll()
-                            .text_color(colour_to_rgba(ink))
-                            .when(failed && !step.error.is_empty(), |text| {
-                                text.font_family(mono_font_family(cx))
-                            })
-                            .child(text),
+                        div().flex_1().min_w_0().child(step.name.clone()).child(
+                            div()
+                                .id(SharedString::from(format!(
+                                    "before-export-outcome-{}",
+                                    step.id
+                                )))
+                                .max_h(px(SCRIPT_ERROR_HEIGHT))
+                                .overflow_y_scroll()
+                                .text_color(colour_to_rgba(ink))
+                                .when(failed && !step.error.is_empty(), |text| {
+                                    text.font_family(mono_font_family(cx))
+                                })
+                                .child(text),
+                        ),
                     )
             })
             .collect();
@@ -158,7 +148,7 @@ impl ExportDialogView {
                 row()
                     .text_color(muted)
                     .child(div().size(px(ICON)).flex_none())
-                    .child(not_written),
+                    .child(div().flex_1().min_w_0().child(not_written)),
             )
             .child(
                 div()

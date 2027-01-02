@@ -185,6 +185,7 @@ These stay as they are:
 - **Remove tags** is a panel, as its preview follows the selection: see [Remove tags](remove-tags.md).
 - **Attachments** is a panel, as it lists what the document holds now: see [Attachments](attachments.md).
 - **Kanji timer** is a panel, as it follows the lines of the file: see [Kanji timer](kanji-timer.md).
+- **Export as** is a panel, as it follows the active tab: see [Export as](exporting-mode.md#export-as).
 - **Choose styles** stays, because it previews live.
 - Automation macros' own dialogs (Aegisub's `aegisub.dialog`) stay windows, for compatibility. They don't block the main window: see [A script's dialog](../automation.md#a-scripts-dialog).
 

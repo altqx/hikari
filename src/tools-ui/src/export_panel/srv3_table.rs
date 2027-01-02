@@ -1,9 +1,9 @@
 use std::collections::BTreeSet;
 
 use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, FocusHandle, FontWeight,
-    IntoElement, KeyDownEvent, ParentElement as _, PathBuilder, SharedString, Styled as _,
-    Subscription, Window, accesskit, canvas, div, point, prelude::*, px,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, FocusHandle, IntoElement,
+    KeyDownEvent, ParentElement as _, PathBuilder, SharedString, Styled as _, Subscription, Window,
+    accesskit, canvas, div, point, prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt as _;
 use hikari_document::{LineId, SubtitleDocument};
@@ -26,13 +26,10 @@ use hikari_shell::{
 use hikari_subtitle::decode_styles;
 
 use super::before_export::text as t;
-use super::{ExportDialogView, Srv3ColourSlot, Srv3StyleRowState, Srv3StyleUse, format_hex_rgb};
-use crate::qt_controls::{CONTROL_HEIGHT, POPUP_RADIUS, RADIUS, icon, role_px};
+use super::{ExportForm, Srv3ColourSlot, Srv3StyleRowState, Srv3StyleUse, format_hex_rgb};
+use crate::qt_controls::{CONTROL_HEIGHT, POPUP_RADIUS, RADIUS, role_px};
 use crate::shift_parts::BoundsCell;
 
-const SHADOW_WIDTH: f32 = 220.0;
-const KARAOKE_WIDTH: f32 = 62.0;
-const COLOURS_WIDTH: f32 = 102.0;
 const SWATCH_WIDTH: f32 = 30.0;
 
 const SHADOWS: [(u8, &str, &str); 4] = [
@@ -44,7 +41,6 @@ const SHADOWS: [(u8, &str, &str); 4] = [
 
 struct ColourColumn {
     slot: Srv3ColourSlot,
-    icon: &'static str,
     tip: &'static str,
     name: &'static str,
 }
@@ -52,19 +48,16 @@ struct ColourColumn {
 const COLOURS: [ColourColumn; 3] = [
     ColourColumn {
         slot: Srv3ColourSlot::Text,
-        icon: "colour-primary",
         tip: "export-current-word-text",
         name: "export-current-word-text-colour-for",
     },
     ColourColumn {
         slot: Srv3ColourSlot::Outline,
-        icon: "colour-outline",
         tip: "export-current-word-outline",
         name: "export-current-word-outline-colour-for",
     },
     ColourColumn {
         slot: Srv3ColourSlot::Shadow,
-        icon: "colour-shadow",
         tip: "export-current-word-shadow",
         name: "export-current-word-shadow-colour-for",
     },
@@ -174,7 +167,7 @@ fn t_for(key: &str, value: impl Into<FluentValue<'static>>, cx: &App) -> SharedS
     crate::with_app_i18n(cx, |i| i.format(key, &args)).into()
 }
 
-impl ExportDialogView {
+impl ExportForm {
     pub(super) fn follow_styles(&mut self, cx: &mut Context<Self>) {
         let Some(session) = self.target_session(cx) else {
             return;
@@ -204,11 +197,13 @@ impl ExportDialogView {
     }
 
     pub(super) fn srv3_table(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let dir = program_direction(cx);
         let c = ControlColours::active(cx);
-        let rows: Vec<_> = (0..self.srv3_rows.len())
+        let shown: Vec<_> = (0..self.srv3_rows.len())
             .filter(|index| self.srv3_row_visible(*index))
-            .map(|index| self.srv3_row(index, window, cx))
+            .collect();
+        let first = shown.first().copied().unwrap_or_default();
+        let rows: Vec<_> = (shown.into_iter())
+            .map(|index| self.srv3_row(index, first, window, cx))
             .collect();
         div()
             .id("exportSrv3Styles")
@@ -221,7 +216,6 @@ impl ExportDialogView {
             .rounded(px(POPUP_RADIUS))
             .border_1()
             .border_color(colour_to_rgba(c.line))
-            .child(srv3_header(&c, cx))
             .children(rows)
             .children(
                 (self.srv3_colours.picker.as_ref())
@@ -231,7 +225,6 @@ impl ExportDialogView {
                 div()
                     .relative()
                     .p(px(8.0))
-                    .ps_for(dir, px(12.0))
                     .text_size(role_px(TypeRole::SMALL, cx))
                     .text_color(colour_to_rgba(c.muted))
                     .child(rule(&c).top(px(-1.0)))
@@ -244,14 +237,20 @@ impl ExportDialogView {
         let weak = cx.entity().downgrade();
         let label = t_for("export-show-all-styles", self.srv3_rows.len() as i64, cx);
         CheckBox::new("exportSrv3All", label)
+            .wrap()
             .checked(self.srv3_show_all)
-            .disabled(self.reported)
             .on_toggle(move |on, _, cx| {
                 let _ = weak.update(cx, |this, cx| this.set_srv3_show_all(on, cx));
             })
     }
 
-    fn srv3_row(&self, index: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn srv3_row(
+        &self,
+        index: usize,
+        first: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let dir = program_direction(cx);
         let c = ControlColours::active(cx);
         let row = &self.srv3_rows[index];
@@ -267,9 +266,11 @@ impl ExportDialogView {
                 let bit = *bit;
                 let mut button = Button::new(("exportSrv3Shadow", index * 8 + i), t(text, cx))
                     .aria_label(t_for(aria, row.style_name.clone(), cx))
-                    .min_width(52.0)
+                    .min_width(0.0)
+                    .side_padding(2.0)
+                    .elide()
                     .checked(row.options.shadows & bit != 0)
-                    .disabled(self.reported || !row.has_shadow)
+                    .disabled(!row.has_shadow)
                     .track_focus(focus)
                     .on_click(
                         cx.listener(move |this, _, _, cx| this.toggle_srv3_shadow(index, bit, cx)),
@@ -281,15 +282,14 @@ impl ExportDialogView {
                         cx,
                     ));
                 }
-                div().w(px(52.0)).flex().flex_col().child(button)
+                div().flex_1().min_w_0().flex().flex_col().child(button)
             })
             .collect::<Vec<_>>();
 
         let weak = cx.entity().downgrade();
-        let karaoke = CheckBox::new(("exportSrv3Karaoke", index), "")
+        let karaoke = CheckBox::new(("exportSrv3Karaoke", index), t("export-karaoke", cx))
             .aria_label(t_for("export-karaoke-for", row.style_name.clone(), cx))
             .checked(row.options.karaoke)
-            .disabled(self.reported)
             .track_focus(&focus[KARAOKE])
             .on_toggle(move |_, _, cx| {
                 let _ = weak.update(cx, |this, cx| this.toggle_srv3_karaoke(index, cx));
@@ -301,7 +301,6 @@ impl ExportDialogView {
                 "restore-default",
                 t_for("export-reset", row.style_name.clone(), cx),
             )
-            .disabled(self.reported)
             .track_focus(&focus[RESET])
             .on_click(cx.listener(move |this, _, _, cx| this.reset_srv3_row(index, cx)))
         });
@@ -349,41 +348,35 @@ impl ExportDialogView {
                     }),
             );
 
+        let line = || div().flex().flex_row_for(dir).items_center().gap(px(6.0));
         div()
             .id(("exportSrv3Row", index))
             .role(accesskit::Role::Row)
             .relative()
-            .min_h(px(CONTROL_HEIGHT + 8.0))
-            .ps_for(dir, px(12.0))
-            .pe_for(dir, px(4.0))
+            .p(px(8.0))
             .flex()
-            .flex_row_for(dir)
-            .items_center()
-            .gap(px(12.0))
+            .flex_col()
+            .gap(px(4.0))
             .when(has_focus, |d| d.bg(colour_to_rgba(c.select)))
-            .child(rule(&c).top_0())
-            .child(style)
+            .when(index != first, |d| d.child(rule(&c).top_0()))
             .child(
-                div()
-                    .w(px(SHADOW_WIDTH))
-                    .flex_none()
-                    .flex()
-                    .flex_row_for(dir)
+                line()
+                    .min_h(px(CONTROL_HEIGHT))
+                    .child(style)
+                    .children(reset),
+            )
+            .child(
+                line()
                     .gap(px(3.0))
                     .text_size(role_px(TypeRole::SMALL, cx))
                     .children(shadows),
             )
-            .child(div().w(px(KARAOKE_WIDTH)).flex_none().child(karaoke))
             .child(
-                div()
-                    .w(px(COLOURS_WIDTH))
-                    .flex_none()
-                    .flex()
-                    .flex_row_for(dir)
-                    .gap(px(6.0))
+                line()
+                    .flex_wrap()
+                    .child(div().flex_1().child(karaoke))
                     .children(swatches),
             )
-            .child(div().size(px(CONTROL_HEIGHT)).flex_none().children(reset))
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                 let delta = match event.keystroke.key.as_str() {
                     "left" => -1,
@@ -499,7 +492,7 @@ impl ExportDialogView {
             slot, tip, name, ..
         } = COLOURS[column];
         let colour = row.colour(slot);
-        let enabled = !self.reported && row.options.karaoke;
+        let enabled = row.options.karaoke;
         let focus = &self.srv3_focus[index].controls[FIRST_COLOUR + column];
         let (shown, tip) = match colour {
             Some(_) => {
@@ -525,6 +518,7 @@ impl ExportDialogView {
             (div().id(id).a11y_button(name), false)
         };
         let swatch = button
+            .debug_selector(|| format!("exportSrv3Colour{column}"))
             .w(px(SWATCH_WIDTH))
             .h(px(CONTROL_HEIGHT))
             .rounded(px(RADIUS))
@@ -605,54 +599,6 @@ fn one_line() -> gpui::Div {
         .text_ellipsis()
 }
 
-fn srv3_header(c: &ControlColours, cx: &App) -> gpui::Div {
-    let dir = program_direction(cx);
-    div()
-        .h(px(CONTROL_HEIGHT))
-        .ps_for(dir, px(12.0))
-        .pe_for(dir, px(4.0))
-        .flex()
-        .flex_row_for(dir)
-        .items_center()
-        .gap(px(12.0))
-        .text_size(role_px(TypeRole::CAPTION, cx))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(colour_to_rgba(c.muted))
-        .child(div().flex_1().child(t("export-style", cx)))
-        .child(
-            div()
-                .w(px(SHADOW_WIDTH))
-                .flex_none()
-                .child(t("export-shadow", cx)),
-        )
-        .child(
-            div()
-                .w(px(KARAOKE_WIDTH))
-                .flex_none()
-                .child(t("export-karaoke", cx)),
-        )
-        .child(
-            div()
-                .w(px(COLOURS_WIDTH))
-                .flex_none()
-                .flex()
-                .flex_row_for(dir)
-                .gap(px(6.0))
-                .children(COLOURS.iter().enumerate().map(|(i, column)| {
-                    let cell = div()
-                        .id(("exportSrv3Header", i))
-                        .w(px(SWATCH_WIDTH))
-                        .h(px(16.0))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(icon(column.icon, 14.0, c.text));
-                    with_tooltip(cell, Some(t(column.tip, cx)))
-                })),
-        )
-        .child(div().w(px(CONTROL_HEIGHT)).flex_none())
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
@@ -661,7 +607,7 @@ mod tests {
     use hikari_document::SubtitleDocument;
 
     use super::rows_of;
-    use crate::export_dialog::Srv3StyleUse;
+    use crate::export_panel::Srv3StyleUse;
 
     const SCRIPT: &str = "[Script Info]\nScriptType: v4.00+\n\n\
         [V4+ Styles]\n\

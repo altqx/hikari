@@ -410,8 +410,6 @@ export-formatting-colours-and-positions-are = Formatting, colours and positions 
 
 export-before-export-d72ce99d = Before export
 
-export-closing-the-window-keeps-it = Closing this window won’t stop the export.
-
 export-stop = Stop
 
 export-stopped-nothing-was-written = Stopped. Nothing was written.
@@ -458,9 +456,9 @@ export-line-67acc0fb = Line { $arg1 }: { $arg2 }
 
 export-export = Export
 
-export-show-the-file = Show the file
+export-show-in-folder = Show in folder
 
-export-close = Close
+export-show-the-report = Show report
 
 export-couldn-t-export-this-file = { $arg1 } couldn’t export this file: { $arg2 }
 

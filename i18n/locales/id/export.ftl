@@ -382,8 +382,6 @@ export-formatting-colours-and-positions-are = Pemformatan, warna, dan posisi tid
 
 export-before-export-d72ce99d = Sebelum ekspor
 
-export-closing-the-window-keeps-it = Menutup jendela ini tidak menghentikan ekspor.
-
 export-stop = Hentikan
 
 export-stopped-nothing-was-written = Dihentikan. Tidak ada yang ditulis.
@@ -410,9 +408,9 @@ export-line-67acc0fb = Baris { $arg1 }: { $arg2 }
 
 export-export = Ekspor
 
-export-show-the-file = Tampilkan berkas
+export-show-in-folder = Tampilkan di folder
 
-export-close = Tutup
+export-show-the-report = Tampilkan laporan
 
 export-couldn-t-export-this-file = { $arg1 } tidak dapat mengekspor berkas ini: { $arg2 }
 

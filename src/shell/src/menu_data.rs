@@ -673,6 +673,7 @@ pub fn default_menu_bar() -> MenuBarModel {
                             "source-control-pull-requests-title",
                             vec![],
                         ),
+                        MenuItem::submenu("view-panels-export", "export-export-as", vec![]),
                         MenuItem::submenu(
                             "view-panels-chapters",
                             "matroska-mux-chapters-title",

@@ -61,10 +61,12 @@ its result in a toast titled "Import legacy hotkeys": info with how many binding
 skipped (the skipped ones, with their keys, under Details), an error when the file cannot be read. The AUR
 notice (UpdateAurNotice.qml) is gone: an AUR install's release opens the update window (PU7-aur-command).
 
-Written files tell it in a toast since 2027-01: Export as, when nothing was lost, with **Show the file**, and
-Attachments' Extract, with the count and **Show the folder**. Extract's question about a file that exists
-offers Replace, Replace all (when more files are waiting) and Skip; files it couldn’t write are an error notice, no longer
-a box. The [Attachments panel](attachments.md)’s Remove tells its count with Undo, and a dropped file that is no font or
+Written files tell it in a toast since 2027-01: Export as, with **Show in folder** (and **Show report** when
+lines lost something while another tab or panel hides it), and Attachments' Extract, with the count and **Show
+the folder**. Extract's question about a file that exists offers Replace, Replace all (when more files are
+waiting) and Skip; files it couldn’t write are an error notice, no longer a box. Export as asks in its panel
+whether to replace a file it didn't write, and a problem that comes up out of sight posts a notice with **Open**.
+The [Attachments panel](attachments.md)’s Remove tells its count with Undo, and a dropped file that is no font or
 image is named in a warning.
 
 The document stays in reach ([ADR 0042](../adr/0042-the-document-stays-in-reach.md)): Source control's

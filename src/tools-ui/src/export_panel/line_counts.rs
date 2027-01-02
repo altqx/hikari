@@ -6,7 +6,7 @@ use hikari_shell::{GeneratedLinesChanged, GeneratedLinesStore, ShownLines, gener
 use hikari_subtitle::LineId;
 use std::collections::HashMap;
 
-use super::ExportDialogView;
+use super::ExportForm;
 use super::versions::MarkedLines;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,7 +29,7 @@ pub(super) struct LineCounts {
 }
 
 impl LineCounts {
-    pub(super) fn new(cx: &mut Context<ExportDialogView>) -> Self {
+    pub(super) fn new(cx: &mut Context<ExportForm>) -> Self {
         let shown = cx.observe_global::<ShownLines>(|this, cx| {
             this.line_counts.counted = None;
             this.styles_changed = true;
@@ -37,7 +37,7 @@ impl LineCounts {
         });
         let generated = GeneratedLinesStore::global(cx);
         let generated = cx.subscribe(&generated, |this, _, event: &GeneratedLinesChanged, cx| {
-            if this.document_id == Some(event.document) {
+            if this.document_id == event.document {
                 this.line_counts.counted = None;
                 cx.notify();
             }
@@ -63,7 +63,7 @@ impl LineCounts {
     }
 }
 
-impl ExportDialogView {
+impl ExportForm {
     pub(super) fn count_lines(&mut self, cx: &mut Context<Self>) -> (usize, usize, usize) {
         let Some(entity) = self.target_session(cx) else {
             return (0, 0, 0);
@@ -75,13 +75,13 @@ impl ExportDialogView {
             Counted {
                 session: session.serial(),
                 document: session.generations().document,
-                grid_shows_it: self.document_id == self.workspace.read(cx).active_document(),
+                grid_shows_it: self.is_active(cx),
                 comments,
             }
         };
         if self.line_counts.counted != Some(now) {
             self.take_shown_lines_while_active(cx);
-            let view = self.document_id.and_then(|id| generated_lines(id, cx));
+            let view = generated_lines(self.document_id, cx);
             let document = entity.read(cx).document();
             self.line_counts.compiled =
                 view.map(|view| compiled_line_counts(document, &view, comments));

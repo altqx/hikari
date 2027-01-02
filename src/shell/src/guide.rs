@@ -224,6 +224,11 @@ pub const GUIDE_LINKS: &[GuideLink] = &[
     },
     GuideLink {
         kind: GuideSurface::Panel,
+        id: "Export",
+        path: "/en/docs/basics/export",
+    },
+    GuideLink {
+        kind: GuideSurface::Panel,
         id: "MuxQueue",
         path: "/en/docs/basics/muxing-and-chapters",
     },
@@ -251,11 +256,6 @@ pub const GUIDE_LINKS: &[GuideLink] = &[
         kind: GuideSurface::Window,
         id: "dummyVideo",
         path: "/en/docs/basics/video",
-    },
-    GuideLink {
-        kind: GuideSurface::Window,
-        id: "export",
-        path: "/en/docs/basics/export",
     },
     GuideLink {
         kind: GuideSurface::Window,

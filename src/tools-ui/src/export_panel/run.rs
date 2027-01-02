@@ -17,7 +17,7 @@ use hikari_tools::export_steps::{
 use crate::hss_export::{HssExport, HssNotExported, HssVersion, set_compiled_srv3_options};
 
 use super::{
-    ExportConsent, ExportWriteError, encode_text_for_export, format_takes_encoding,
+    ExportConsent, ExportWriteError, WrittenFile, encode_text_for_export, format_takes_encoding,
     keep_step_lines, write_export,
 };
 
@@ -102,7 +102,7 @@ pub(super) enum ExportOutcome {
     WriteFailed {
         file: PathBuf,
         error: ExportWriteError,
-        written: Vec<PathBuf>,
+        written: Vec<WrittenFile>,
     },
     Written(Vec<WrittenExport>),
 }
@@ -113,6 +113,8 @@ pub(super) struct WrittenExport {
     pub result: ExportResult,
     pub steps: Vec<ExportStepOutcome>,
     pub is_finished_ass: bool,
+    /// How the file was left, once it is written.
+    pub written: Option<WrittenFile>,
 }
 
 struct Made {
@@ -161,8 +163,9 @@ impl ExportJob {
         if !unencodable.is_empty() && !self.consent.write_unencodable {
             return ExportOutcome::Unencodable(unencodable.into_iter().collect());
         }
-        let is_asked = |file: &PathBuf| file.exists() && !self.consent.replace.contains(file);
-        let replaced: Vec<PathBuf> = self.files().filter(is_asked).collect();
+        let replaced: Vec<PathBuf> = (self.files())
+            .filter(|file| self.consent.must_ask_about(file))
+            .collect();
         if !replaced.is_empty() {
             return ExportOutcome::AskReplace(replaced);
         }
@@ -170,14 +173,18 @@ impl ExportJob {
             return ExportOutcome::Stopped;
         }
         let mut written: Vec<WrittenExport> = Vec::new();
-        for Made { export, bytes, .. } in made {
+        for Made {
+            mut export, bytes, ..
+        } in made
+        {
             if let Err(error) = write_export(&export.file, &bytes) {
                 return ExportOutcome::WriteFailed {
                     file: export.file,
                     error,
-                    written: written.into_iter().map(|it| it.file).collect(),
+                    written: written.into_iter().filter_map(|it| it.written).collect(),
                 };
             }
+            export.written = WrittenFile::now(&export.file);
             written.push(export);
         }
         ExportOutcome::Written(written)
@@ -242,6 +249,7 @@ impl ExportJob {
                 result,
                 steps,
                 is_finished_ass: is_ass_of_hss && !is_changed && version == HssVersion::Everything,
+                written: None,
             },
             bytes,
             unencodable,
