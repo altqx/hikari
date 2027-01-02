@@ -32,6 +32,10 @@ tabs-close-tabs-to-the-right = 關閉右側分頁
 
 tabs-close-all-tabs-78c4326d = 關閉所有分頁
 
+tabs-reopen-closed-tab = 重新開啟關閉的分頁
+
+tabs-closed-file-is-gone = 「{ $name }」已不在磁碟上，無法重新開啟它的分頁。
+
 tabs-subtitle-comparison = 字幕比對
 
 tabs-compare-by-times = 依時間比對

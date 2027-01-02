@@ -930,6 +930,8 @@ hotkeys-resample-subtitles = 重采样分辨率…
 
 hotkeys-close-tab = 关闭标签页
 
+hotkeys-reopen-closed-tab = 重新打开关闭的标签页
+
 hotkeys-go-to-next-frame = 下一帧
 
 hotkeys-open-audio = 打开音频…

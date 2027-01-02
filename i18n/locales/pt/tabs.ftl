@@ -32,6 +32,10 @@ tabs-close-tabs-to-the-right = Fechar abas à direita
 
 tabs-close-all-tabs-78c4326d = Fechar todas as abas
 
+tabs-reopen-closed-tab = Reabrir aba fechada
+
+tabs-closed-file-is-gone = “{ $name }” não está mais no disco, então a aba não pode ser reaberta.
+
 tabs-subtitle-comparison = Comparação de legendas
 
 tabs-compare-by-times = Comparar por tempos

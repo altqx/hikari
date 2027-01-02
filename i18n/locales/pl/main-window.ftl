@@ -851,6 +851,8 @@ main-window-open-subtitles = &Otwórz napisy…
 
 main-window-close-tab = &Zamknij zakładkę
 
+main-window-reopen-closed-tab = Otwórz po&nownie zamkniętą zakładkę
+
 main-window-save-a-ll = Zapisz &wszystko
 
 main-window-save-translation = Zapisz &tłumaczenie…
@@ -1022,6 +1024,8 @@ main-window-load-the-last-session = Wczytaj ostatnią sesję
 main-window-empties-the-editor-and-starts = Czyści edytor i rozpoczyna nowy dokument
 
 main-window-closes-the-current-tab = Zamyka bieżącą zakładkę
+
+main-window-opens-the-last-closed-tab = Otwiera ponownie plik ostatnio zamkniętej zakładki
 
 main-window-closes-this-window-s-tabs = Zamyka zakładki tego okna i jego projekt
 

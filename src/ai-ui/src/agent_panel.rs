@@ -13,7 +13,9 @@ use gpui::{
     relative, rems, size,
 };
 use gpui_component::input::{Enter as InputEnter, InputEvent, InputState, TextareaState};
-use hikari_ai::agent_controller::{AgentController, AgentPickerText, AttachedDoc};
+use hikari_ai::agent_controller::{
+    AgentController, AgentPickerText, AttachedDoc, RemovedConversation,
+};
 use hikari_ai::mentions::ContextAttachment;
 use hikari_ai::model_picker::ModelPickerItem;
 use hikari_ai::providers::ReasoningEffort;
@@ -1026,8 +1028,17 @@ impl AgentPanelView {
         cx.notify();
     }
 
-    pub(super) fn apply_delete_thread(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.controller.remove(id);
+    pub(super) fn apply_delete_thread(
+        &mut self,
+        id: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<RemovedConversation> {
+        let removed = self.controller.remove(id);
+        self.sync_threads(cx);
+        removed
+    }
+
+    pub(super) fn sync_threads(&mut self, cx: &mut Context<Self>) {
         self.thread_rail
             .update(cx, |rail, cx| rail.sync_from_controller(cx));
         cx.notify();
@@ -5290,6 +5301,53 @@ mod tests {
         let after_pseudo_renders =
             vcx.read(|cx| agent.read(cx).composer_sub_view().read(cx).render_count());
         assert!(after_pseudo_renders > after_pl_renders);
+    }
+
+    #[gpui::test]
+    fn deleting_a_thread_asks_only_when_a_notice_cannot_offer_undo(cx: &mut TestAppContext) {
+        use hikari_shell::{ShellPreferences, ToastHost};
+
+        let toasts = cx.update(|cx| {
+            hikari_dock::init(cx);
+            ensure_theme_initialized(cx);
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            let toasts = cx.new(|_| ToastHost::new(i18n));
+            cx.set_global(ToastHandle(toasts.clone()));
+            cx.set_global(ShellPreferences::default());
+            toasts
+        });
+        let temp = TempDir::new("agent-delete-undo");
+        let host = Arc::new(TestHost::new(Some("/shows/ep05")));
+        let controller = build_ready_controller(host, temp.0.clone(), cx);
+        let id = controller.new_thread().expect("thread");
+        controller.rename(&id, "Kept");
+        let (panel, dialogs, vcx) = open_panel_with_dialogs(&controller, cx);
+        let delete = |vcx: &mut VisualTestContext| {
+            vcx.update(|window, cx| {
+                panel.update(cx, |p, cx| p.delete_thread(&id, "Kept", window, cx));
+            });
+            settle_dialogs(vcx);
+        };
+
+        delete(vcx);
+        assert_eq!(vcx.read(|cx| dialogs.read(cx).depth()), 0);
+        assert!(controller.threads().iter().all(|t| t.id != id));
+        let undo = toasts.read_with(vcx, |host, _| {
+            let notice = host
+                .toasts_in(hikari_settings::WindowId(0))
+                .last()
+                .expect("a notice");
+            notice.actions[0].action.clone().expect("Undo")
+        });
+        vcx.update(|_, cx| undo(cx));
+        vcx.run_until_parked();
+        assert_eq!(controller.current(), id);
+        assert_eq!(controller.thread().expect("thread").title, "Kept");
+
+        vcx.update(|_, cx| cx.global_mut::<ShellPreferences>().toasts_enabled = false);
+        delete(vcx);
+        assert_eq!(vcx.read(|cx| dialogs.read(cx).depth()), 1);
+        assert!(controller.threads().iter().any(|t| t.id == id));
     }
 
     #[gpui::test]

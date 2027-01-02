@@ -194,7 +194,7 @@ impl WorkspaceEntity {
                 tabs.insert(at, new_tab);
             }
         });
-        self.close(old, cx)
+        self.discard(old, cx)
     }
 
     /// Closes `window`'s documents and activates `heir` if `window` was active, unless some have
@@ -233,6 +233,7 @@ impl WorkspaceEntity {
             self.document_windows.remove(id);
         }
         self.views.retain(|_, tab| tab.window != window);
+        self.closed.retain(|tab| tab.window != window);
         let views: Vec<ViewTabId> = self.views.keys().copied().collect();
         self.edit_tabs(|tabs| {
             tabs.retain(|tab| match tab {

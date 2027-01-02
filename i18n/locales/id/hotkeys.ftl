@@ -930,6 +930,8 @@ hotkeys-resample-subtitles = Sesuaikan ulang resolusi…
 
 hotkeys-close-tab = Tutup tab
 
+hotkeys-reopen-closed-tab = Buka kembali tab tertutup
+
 hotkeys-go-to-next-frame = Buka bingkai berikutnya
 
 hotkeys-open-audio = Buka audio…

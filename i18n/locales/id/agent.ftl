@@ -346,11 +346,13 @@ agent-more-attached-file-s = { $count } berkas terlampir lainnya
 
 agent-ask-or-type-to-attach = Tanyakan, atau ketik @ untuk melampirkan berkas, / untuk perintah
 
-agent-delete-thread-039099ac = Hapus utas…
-
 agent-delete-46175a0d = Hapus "{ $arg1 }"?
 
 agent-its-messages-are-deleted-changes = Menghapus pesan utas ini. Suntingan subtitel tetap ada di dokumen dan Tinjauan.
+
+agent-thread-deleted = Pesan utas ini telah dihapus. Suntingan subtitel tetap ada di dokumen dan Tinjauan.
+
+agent-thread-not-put-back = Utas tidak dapat dikembalikan.
 
 agent-default-for-new-threads = Bawaan untuk utas baru
 

@@ -1,5 +1,6 @@
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Div, ElementId, FocusHandle, IntoElement,
@@ -10,8 +11,9 @@ use hikari_ai::thread::WorkflowMode;
 use hikari_i18n::FluentArgs;
 use hikari_shell::controls::{Button, CheckBox, FooterRole, footer_buttons, theme_icon};
 use hikari_shell::{
-    DialogContent, DialogWindowHandle, DialogWindowSpec, InputRequest, Modality, active_theme,
-    ask_for, colour_to_rgba, command_window, dialog_body, open_dialog_window,
+    DialogContent, DialogWindowHandle, DialogWindowSpec, InputRequest, LogSeverity, Modality,
+    ShellPreferences, ToastAction, ToastButton, ToastHandle, ToastLevel, active_theme, ask_for,
+    colour_to_rgba, command_window, dialog_body, log_notice, open_dialog_window,
 };
 use hikari_theme::{ThemeMetrics, TypeRole, UiFontStyled};
 
@@ -235,6 +237,13 @@ impl DialogContent for DeleteThreadDialogView {
     }
 }
 
+fn shows_notices(cx: &App) -> bool {
+    let toasts = cx.try_global::<ToastHandle>();
+    let preferences = cx.try_global::<ShellPreferences>();
+    toasts.is_some_and(|toasts| toasts.0.read(cx).is_enabled())
+        && preferences.is_none_or(|preferences| preferences.toasts_enabled)
+}
+
 impl AgentPanelView {
     pub(super) fn open_full_access_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((_, handle)) = &self.full_access_dialog
@@ -286,6 +295,45 @@ impl AgentPanelView {
             self.full_access_dialog = Some((view, handle));
         }
         cx.notify();
+    }
+
+    pub(super) fn delete_thread(
+        &mut self,
+        id: &str,
+        title: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let can_undo = shows_notices(cx) && self.controller.can_restore_after_removal(id);
+        if !can_undo {
+            self.open_delete_thread_dialog(id, title, window, cx);
+            return;
+        }
+        let Some(removed) = self.apply_delete_thread(id, cx) else {
+            return;
+        };
+        let (controller, panel) = (self.controller.clone(), cx.entity().downgrade());
+        let removed = Mutex::new(Some(removed));
+        let undo: ToastAction = Arc::new(move |cx: &mut App| {
+            let Some(removed) = removed.lock().ok().and_then(|mut held| held.take()) else {
+                return;
+            };
+            if !controller.restore(removed) {
+                let title = tr_cx(cx, "agent-delete-thread-6dda65d4");
+                let text = tr_cx(cx, "agent-thread-not-put-back");
+                log_notice(cx, LogSeverity::Warning, title, text);
+            }
+            let _ = panel.update(cx, |panel, cx| panel.sync_threads(cx));
+        });
+        let title = tr_cx(cx, "agent-delete-thread-6dda65d4");
+        let text = tr_cx(cx, "agent-thread-deleted");
+        let undo = ToastButton::new("main-window-undo-from-notice", Some(undo));
+        if let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) {
+            toasts.update(cx, |host, cx| {
+                host.push_notice_with_actions(ToastLevel::Success, title, text, vec![undo], cx);
+            });
+        }
+        self.focus_panel(window, cx);
     }
 
     pub(super) fn open_delete_thread_dialog(

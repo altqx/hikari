@@ -930,6 +930,8 @@ hotkeys-resample-subtitles = வசன வரிகளை மறுமாதி�
 
 hotkeys-close-tab = தாவலை மூடு
 
+hotkeys-reopen-closed-tab = மூடிய தாவலை மீண்டும் திற
+
 hotkeys-go-to-next-frame = அடுத்த சட்டகத்திற்குச் செல்
 
 hotkeys-open-audio = ஆடியோவைத் திற…

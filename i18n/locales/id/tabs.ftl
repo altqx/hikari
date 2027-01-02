@@ -32,6 +32,10 @@ tabs-close-tabs-to-the-right = Tutup tab di sebelah kanan
 
 tabs-close-all-tabs-78c4326d = Tutup semua tab
 
+tabs-reopen-closed-tab = Buka kembali tab tertutup
+
+tabs-closed-file-is-gone = “{ $name }” sudah tidak ada di disk, jadi tabnya tidak dapat dibuka kembali.
+
 tabs-subtitle-comparison = Perbandingan subtitel
 
 tabs-compare-by-times = Bandingkan menurut waktu

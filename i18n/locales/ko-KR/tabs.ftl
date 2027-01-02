@@ -32,6 +32,10 @@ tabs-close-tabs-to-the-right = 오른쪽 탭 닫기
 
 tabs-close-all-tabs-78c4326d = 모든 탭 닫기
 
+tabs-reopen-closed-tab = 닫은 탭 다시 열기
+
+tabs-closed-file-is-gone = “{ $name }” 파일이 디스크에 더 이상 없어 탭을 다시 열 수 없습니다.
+
 tabs-subtitle-comparison = 자막 비교
 
 tabs-compare-by-times = 시간으로 비교

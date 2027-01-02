@@ -32,6 +32,10 @@ tabs-close-tabs-to-the-right = Закрыть вкладки справа
 
 tabs-close-all-tabs-78c4326d = Закрыть все вкладки
 
+tabs-reopen-closed-tab = Открыть закрытую вкладку
+
+tabs-closed-file-is-gone = Файла «{ $name }» больше нет на диске, поэтому его вкладку нельзя открыть снова.
+
 tabs-subtitle-comparison = Сравнение субтитров
 
 tabs-compare-by-times = Сравнить по времени

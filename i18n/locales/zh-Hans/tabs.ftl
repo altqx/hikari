@@ -32,6 +32,10 @@ tabs-close-tabs-to-the-right = 关闭右侧标签页
 
 tabs-close-all-tabs-78c4326d = 关闭全部标签页
 
+tabs-reopen-closed-tab = 重新打开关闭的标签页
+
+tabs-closed-file-is-gone = “{ $name }”已不在磁盘上，无法重新打开它的标签页。
+
 tabs-subtitle-comparison = 字幕对比
 
 tabs-compare-by-times = 按时间对比

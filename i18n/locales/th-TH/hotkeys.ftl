@@ -931,6 +931,8 @@ hotkeys-resample-subtitles = เปลี่ยนความละเอีย
 
 hotkeys-close-tab = ปิดแท็บ
 
+hotkeys-reopen-closed-tab = เปิดแท็บที่ปิดไปอีกครั้ง
+
 hotkeys-go-to-next-frame = ไปยังเฟรมถัดไป
 
 hotkeys-open-audio = เปิดเสียง…

@@ -1076,6 +1076,10 @@ pub const HOTKEY_ACTIONS: &[HotkeyActionDef] = &[
         id: 5357,
     },
     HotkeyActionDef {
+        symbol: "GLOBAL_REOPEN_CLOSED_TAB",
+        id: 5424,
+    },
+    HotkeyActionDef {
         symbol: "GLOBAL_REOPEN_WITH_ENCODING",
         id: 5371,
     },
@@ -2676,6 +2680,7 @@ pub const HOTKEY_NAMES: &[(i32, &str)] = &[
     (5421, "Paste the effect on the selected lines"),
     (5422, "Reroll with previews…"),
     (5423, "Next subtitle renderer"),
+    (5424, "Reopen closed tab"),
     (6001, "Add node…"),
     (6002, "Copy"),
     (6003, "Cut"),
@@ -2725,6 +2730,12 @@ pub const MAIN_DEFAULTS: &[HotkeyDefaultDef] = &[
         window: HotkeyWindow::Global,
         name: "Close tab",
         accel: "Ctrl-W",
+    },
+    HotkeyDefaultDef {
+        id: 5424,
+        window: HotkeyWindow::Global,
+        name: "Reopen closed tab",
+        accel: "Ctrl-Shift-T",
     },
     HotkeyDefaultDef {
         id: 5408,
@@ -4228,6 +4239,7 @@ pub const HOTKEY_FTL_IDS: &[(i32, &str)] = &[
     (5421, "hotkeys-paste-line-effect"),
     (5422, "hotkeys-reroll-with-previews"),
     (5423, "hotkeys-next-subtitle-renderer"),
+    (5424, "hotkeys-reopen-closed-tab"),
     (6001, "hotkeys-add-node"),
     (6002, "hotkeys-copy"),
     (6003, "hotkeys-cut"),

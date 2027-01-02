@@ -826,6 +826,8 @@ main-window-open-subtitles = &Open subtitles…
 
 main-window-close-tab = &Close tab
 
+main-window-reopen-closed-tab = Reo&pen closed tab
+
 main-window-save-a-ll = Save a&ll
 
 main-window-save-translation = Save &translation…
@@ -997,6 +999,8 @@ main-window-load-the-last-session = Load the last session
 main-window-empties-the-editor-and-starts = Empties the editor and starts a new document
 
 main-window-closes-the-current-tab = Closes the current tab
+
+main-window-opens-the-last-closed-tab = Opens the file of the last closed tab again
 
 main-window-closes-this-window-s-tabs = Closes this window’s tabs and its project
 

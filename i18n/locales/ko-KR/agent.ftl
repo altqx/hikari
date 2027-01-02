@@ -382,11 +382,13 @@ agent-more-attached-file-s =
 
 agent-ask-or-type-to-attach = 질문하거나 @로 파일 첨부, /로 명령 입력
 
-agent-delete-thread-039099ac = 스레드 삭제…
-
 agent-delete-46175a0d = “{ $arg1 }”(을)를 삭제하시겠습니까?
 
 agent-its-messages-are-deleted-changes = 이 스레드의 메시지를 삭제합니다. 자막 편집 내용은 문서와 검토에 유지됩니다.
+
+agent-thread-deleted = 이 스레드의 메시지를 삭제했습니다. 자막 편집 내용은 문서와 검토에 유지됩니다.
+
+agent-thread-not-put-back = 스레드를 되돌리지 못했습니다.
 
 agent-default-for-new-threads = 새 스레드 기본값
 

@@ -346,11 +346,13 @@ agent-more-attached-file-s = Thêm { $count } tệp đính kèm nữa
 
 agent-ask-or-type-to-attach = Nhập yêu cầu, gõ @ để đính kèm tệp, / để gọi lệnh
 
-agent-delete-thread-039099ac = Xoá luồng…
-
 agent-delete-46175a0d = Xoá "{ $arg1 }"?
 
 agent-its-messages-are-deleted-changes = Xoá các tin nhắn của luồng này. Các chỉnh sửa phụ đề vẫn giữ nguyên trong tài liệu và mục Xem lại.
+
+agent-thread-deleted = Đã xoá các tin nhắn của luồng này. Các chỉnh sửa phụ đề vẫn giữ nguyên trong tài liệu và mục Xem lại.
+
+agent-thread-not-put-back = Không thể khôi phục luồng.
 
 agent-default-for-new-threads = Mặc định cho luồng mới
 

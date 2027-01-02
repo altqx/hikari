@@ -930,6 +930,8 @@ hotkeys-resample-subtitles = 重新取樣字幕解析度…
 
 hotkeys-close-tab = 關閉分頁
 
+hotkeys-reopen-closed-tab = 重新開啟關閉的分頁
+
 hotkeys-go-to-next-frame = 前進至下一影格
 
 hotkeys-open-audio = 開啟音訊…

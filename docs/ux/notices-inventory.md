@@ -68,8 +68,10 @@ offers Replace, Replace all (when more files are waiting) and Skip.
 The document stays in reach ([ADR 0042](../adr/0042-the-document-stays-in-reach.md)): Source control's
 “Drivers are set up” box is a notice, a warning when something was left undone. Undoing a commit that isn't
 pushed and merging a branch no longer ask; their notice offers Undo. Moving a file to the trash from the
-Explorer no longer asks; a folder still does. Deleting an Agent thread keeps its question, because a deleted
-thread can't be put back exactly.
+Explorer no longer asks; a folder still does. Deleting an Agent thread posts a notice with Undo, which doesn't
+name the thread, because the Log would keep the name. It still asks while the thread's turn runs, when it has a
+swarm, and when notices aren't shown as toasts ([ai-agent.md](../ai-agent.md)). Reopen closed tab warns in a
+notice when the file is gone.
 
 ## B. Messages that pop the Log window up (49 call-site groups)
 

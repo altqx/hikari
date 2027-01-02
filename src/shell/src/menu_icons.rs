@@ -145,6 +145,7 @@ const MENU_ICON_ROLES: &[(&str, &str)] = &[
     ("GLOBAL_REMOVE_TAGS", "remove-tags"),
     ("GLOBAL_REMOVE_TEXT", "clear"),
     ("GLOBAL_REMOVE_TEXT_KEEP_TAGS", "clear"),
+    ("GLOBAL_REOPEN_CLOSED_TAB", "last-session"),
     ("GLOBAL_REOPEN_WITH_ENCODING", "refresh"),
     ("GLOBAL_REPEAT_AI_ACTION", "repeat-run"),
     ("GLOBAL_REROLL_ALL_GENERATED_LINES", "refresh"),

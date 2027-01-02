@@ -32,6 +32,10 @@ tabs-close-tabs-to-the-right = ปิดแท็บทางขวา
 
 tabs-close-all-tabs-78c4326d = ปิดแท็บทั้งหมด
 
+tabs-reopen-closed-tab = เปิดแท็บที่ปิดไปอีกครั้ง
+
+tabs-closed-file-is-gone = ไม่มี “{ $name }” ในดิสก์แล้ว จึงเปิดแท็บนี้อีกครั้งไม่ได้
+
 tabs-subtitle-comparison = การเปรียบเทียบคำบรรยาย
 
 tabs-compare-by-times = เปรียบเทียบตามเวลา

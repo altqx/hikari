@@ -794,6 +794,8 @@ main-window-open-subtitles = 打开字幕(&O)…
 
 main-window-close-tab = 关闭标签页(&C)
 
+main-window-reopen-closed-tab = 重新打开关闭的标签页(&P)
+
 main-window-save-a-ll = 全部保存(&L)
 
 main-window-save-translation = 保存译文(&T)…
@@ -965,6 +967,8 @@ main-window-load-the-last-session = 加载上次会话
 main-window-empties-the-editor-and-starts = 清空编辑器并新建文档
 
 main-window-closes-the-current-tab = 关闭当前标签页
+
+main-window-opens-the-last-closed-tab = 重新打开上次关闭的标签页的文件
 
 main-window-closes-this-window-s-tabs = 关闭此窗口的所有标签页及项目
 
