@@ -346,11 +346,13 @@ agent-more-attached-file-s = 他 { $count } 個の添付ファイル
 
 agent-ask-or-type-to-attach = 質問を入力（@ でファイル添付、/ でコマンド）
 
-agent-delete-thread-039099ac = スレッドを削除…
-
 agent-delete-46175a0d = 「{ $arg1 }」を削除しますか？
 
 agent-its-messages-are-deleted-changes = このスレッドのメッセージを削除します。字幕への編集内容はドキュメントとレビューに残ります。
+
+agent-thread-deleted = このスレッドのメッセージを削除しました。字幕への編集内容はドキュメントとレビューに残ります。
+
+agent-thread-not-put-back = スレッドを元に戻せませんでした。
 
 agent-default-for-new-threads = 新規スレッドの既定
 

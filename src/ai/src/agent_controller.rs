@@ -11,7 +11,7 @@ use url::Url;
 
 use crate::agent_threads::{
     AgentAnswer, AgentDefaults, AgentModelsFailure, AgentModelsFailureKind, AgentModelsResult,
-    AgentRequestsPort, AgentThreads, AgentWiring, RewindError, RewindTurnInfo,
+    AgentRequestsPort, AgentThreads, AgentWiring, RemovedThread, RewindError, RewindTurnInfo,
 };
 use crate::cited_answer::site_of;
 use crate::features::{AcpAgent, AiFeatures, AiSettingsStore};
@@ -292,6 +292,14 @@ struct Callbacks {
     on_settings_changed: Vec<VoidCb>,
     on_workflows_changed: Vec<VoidCb>,
     on_asked: Vec<AskedCb>,
+}
+
+/// A deleted thread, held only in memory until it is put back or dropped.
+pub struct RemovedConversation {
+    id: String,
+    thread: RemovedThread,
+    attached: Option<Vec<u64>>,
+    was_current: bool,
 }
 
 struct ControllerState {
@@ -1807,14 +1815,47 @@ impl AgentController {
         }
     }
 
-    pub fn remove(&self, id: &str) {
-        {
+    /// Whether [`Self::restore`] can put the thread back after [`Self::remove`]: a turn or a
+    /// swarm ends with its thread.
+    pub fn can_restore_after_removal(&self, id: &str) -> bool {
+        let has_swarm = {
+            let st = self.state.lock().expect("agent ctrl");
+            st.swarm_projection.snapshot_for_session(id).is_some()
+        };
+        !has_swarm && self.engine().is_some_and(|t| !t.family_running(id))
+    }
+
+    /// Deletes the thread from memory and from disk. Only what this gives back still holds it.
+    pub fn remove(&self, id: &str) -> Option<RemovedConversation> {
+        let threads = self.engine()?;
+        let (attached, was_current) = {
             let mut st = self.state.lock().expect("agent ctrl");
-            st.attached.remove(id);
+            (st.attached.remove(id), st.current == id)
+        };
+        Some(RemovedConversation {
+            id: id.to_owned(),
+            thread: threads.remove(id),
+            attached,
+            was_current,
+        })
+    }
+
+    /// Puts a removed thread back, and shows it again when no other thread took its place.
+    pub fn restore(&self, removed: RemovedConversation) -> bool {
+        let Some(threads) = self.engine() else {
+            return false;
+        };
+        if !threads.restore(removed.thread) {
+            return false;
         }
-        if let Some(threads) = self.engine() {
-            threads.remove(id);
+        if let Some(attached) = removed.attached {
+            let mut st = self.state.lock().expect("agent ctrl");
+            st.attached.insert(removed.id.clone(), attached);
         }
+        if removed.was_current && self.current().is_empty() {
+            self.select(removed.id);
+        }
+        true
     }
 
     pub fn send(&self, text: &str) {

@@ -346,11 +346,13 @@ agent-more-attached-file-s = 另有 { $count } 个附加文件
 
 agent-ask-or-type-to-attach = 提问，或输入 @ 附加文件，输入 / 使用命令
 
-agent-delete-thread-039099ac = 删除对话…
-
 agent-delete-46175a0d = 删除“{ $arg1 }”？
 
 agent-its-messages-are-deleted-changes = 将删除此对话中的所有消息，但字幕修改会保留在文档与“审查”中。
+
+agent-thread-deleted = 已删除此对话中的所有消息。字幕修改会保留在文档与“审查”中。
+
+agent-thread-not-put-back = 无法恢复此对话。
 
 agent-default-for-new-threads = 设为新建对话默认
 

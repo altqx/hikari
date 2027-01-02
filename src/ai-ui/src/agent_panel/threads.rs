@@ -696,7 +696,7 @@ impl ThreadRailView {
                 .closes_menu()
                 .into(),
             MenuItem::Separator,
-            MenuItem::literal("delete", tr_cx(cx, "agent-delete-thread-039099ac"))
+            MenuItem::literal("delete", tr_cx(cx, "agent-delete-thread-6dda65d4"))
                 .icon("delete")
                 .danger()
                 .enabled(true)
@@ -741,7 +741,7 @@ impl ThreadRailView {
                 }
                 "delete" => {
                     let _ = panel.update(cx, |panel, cx| {
-                        panel.open_delete_thread_dialog(&id, &title, window, cx);
+                        panel.delete_thread(&id, &title, window, cx);
                     });
                 }
                 "group:none" => {

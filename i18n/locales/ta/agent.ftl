@@ -382,11 +382,13 @@ agent-more-attached-file-s =
 
 agent-ask-or-type-to-attach = கேளுங்கள், அல்லது கோப்பை இணைக்க @, கட்டளைகளுக்கு / தட்டச்சு செய்யவும்
 
-agent-delete-thread-039099ac = இழையை நீக்கு…
-
 agent-delete-46175a0d = “{ $arg1 }”-ஐ நீக்கவா?
 
 agent-its-messages-are-deleted-changes = இந்த இழையின் செய்திகளை நீக்கும். வசன வரித் திருத்தங்கள் உங்கள் ஆவணத்திலும் மதிப்பாய்விலும் இருக்கும்.
+
+agent-thread-deleted = இந்த இழையின் செய்திகள் நீக்கப்பட்டன. வசன வரித் திருத்தங்கள் உங்கள் ஆவணத்திலும் மதிப்பாய்விலும் இருக்கும்.
+
+agent-thread-not-put-back = இழையை மீட்டெடுக்க முடியவில்லை.
 
 agent-default-for-new-threads = புதிய இழைகளுக்கான இயல்புநிலை
 

@@ -419,7 +419,7 @@ impl AgentPanelView {
                 .enabled(can_compact && !thread.running)
                 .into(),
             MenuItem::Separator,
-            row("delete", "delete", "agent-delete-thread-039099ac").into(),
+            row("delete", "delete", "agent-delete-thread-6dda65d4").into(),
         ];
         let mut spec = ContextMenuSpec::new(anchor, rows);
         if let Some(below) = below {
@@ -452,7 +452,7 @@ impl AgentPanelView {
                 } else {
                     SharedString::from(thread.title)
                 };
-                self.open_delete_thread_dialog(&thread.id, &title, window, cx);
+                self.delete_thread(&thread.id, &title, window, cx);
             }
             _ => {}
         }

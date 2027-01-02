@@ -400,11 +400,13 @@ agent-more-attached-file-s =
 
 agent-ask-or-type-to-attach = Спросите или введите @ для прикрепления файла, / для команд
 
-agent-delete-thread-039099ac = Удалить диалог…
-
 agent-delete-46175a0d = Удалить «{ $arg1 }»?
 
 agent-its-messages-are-deleted-changes = Удаляет сообщения этого диалога. Правки субтитров останутся в документе и разделе «Проверка».
+
+agent-thread-deleted = Сообщения этого диалога удалены. Правки субтитров останутся в документе и разделе «Проверка».
+
+agent-thread-not-put-back = Не удалось вернуть диалог.
 
 agent-default-for-new-threads = По умолчанию для новых диалогов
 

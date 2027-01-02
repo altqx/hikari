@@ -391,11 +391,13 @@ agent-more-attached-file-s =
 
 agent-ask-or-type-to-attach = Zapytaj albo wpisz @, aby załączyć plik, lub /, aby użyć poleceń
 
-agent-delete-thread-039099ac = Usuń wątek…
-
 agent-delete-46175a0d = Usunąć „{ $arg1 }”?
 
 agent-its-messages-are-deleted-changes = Usuwa wiadomości z tego wątku. Zmiany w napisach pozostają w dokumencie i Przeglądzie.
+
+agent-thread-deleted = Usunięto wiadomości z tego wątku. Zmiany w napisach pozostają w dokumencie i Przeglądzie.
+
+agent-thread-not-put-back = Nie udało się przywrócić wątku.
 
 agent-default-for-new-threads = Domyślny dla nowych wątków
 

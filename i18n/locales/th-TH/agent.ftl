@@ -382,11 +382,13 @@ agent-more-attached-file-s =
 
 agent-ask-or-type-to-attach = ถาม หรือพิมพ์ @ เพื่อแนบไฟล์, / เพื่อใช้คำสั่ง
 
-agent-delete-thread-039099ac = ลบเธรด…
-
 agent-delete-46175a0d = ลบ “{ $arg1 }” หรือไม่
 
 agent-its-messages-are-deleted-changes = ลบข้อความในเธรดนี้ การแก้ไขคำบรรยายจะยังคงอยู่ในเอกสารและการตรวจทาน
+
+agent-thread-deleted = ลบข้อความในเธรดนี้แล้ว การแก้ไขคำบรรยายจะยังคงอยู่ในเอกสารและการตรวจทาน
+
+agent-thread-not-put-back = นำเธรดกลับมาไม่ได้
 
 agent-default-for-new-threads = ค่าเริ่มต้นสำหรับเธรดใหม่
 
