@@ -1,21 +1,30 @@
+use std::cell::Cell;
 use std::collections::BTreeSet;
+use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::accesskit::Role;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Context, ElementId, FocusHandle, Focusable, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
+    AnyElement, App, AppContext as _, Context, ElementId, Entity, EventEmitter, FocusHandle,
+    Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render,
+    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
+    Window, div, px, size,
 };
-use hikari_document::{DocumentId, LineId};
+use hikari_dock::{
+    BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelInfo, PanelState,
+};
+use hikari_document::LineId;
 use hikari_editor_core::tag_cleanup::{
     BlockScope, CleanupOptions, TagCleanupOptions, TagFamilies, TagFamily, apply,
 };
 use hikari_i18n::FluentValue;
 use hikari_settings::{WindowId, ids};
-use hikari_shell::controls::ComboBox;
+use hikari_shell::controls::{CheckBox, ScrollBar};
 use hikari_shell::{
-    DialogContent, DocumentSessionChanged, LocaleDirectionExt as _, program_direction, set_setting,
+    I18nEntity, I18nHandle, LocaleChanged, LocaleDirectionExt as _, PanelAction, PanelDescriptor,
+    PanelRegistration, ShownLines, WorkspaceHandle, panel_padding_px, post_undo_notice,
+    program_direction, request_panel_in, set_setting,
 };
 use hikari_theme::{TypeRole, UiFont, UiFontStyled as _};
 use hikari_tools::tag_removal::{
@@ -24,13 +33,26 @@ use hikari_tools::tag_removal::{
 use serde_json::{Map, Value, json};
 
 use super::kit::{
-    self, DialogBody, Palette, body_column, button, checkbox, combo, flat_button, heading, label,
-    list_bar, list_frame, mirrored_row, tr, tr_args,
+    self, Palette, body_column, button, checkbox, combo, flat_button, heading, label, list_bar,
+    list_frame, mirrored_row, tr, tr_args,
 };
 use super::{active_session, setting_text};
+use crate::shift_parts::measure_width;
+use crate::shift_times_panel::focus_grid;
+use crate::timing_assistant::text_width;
+use crate::timing_postprocessor_panel::settings_window;
 
-const DIALOG_ID: &str = "removeTags";
+pub const REMOVE_TAGS_PANEL_NAME: &str = "RemoveTags";
+const TITLE: &str = "tags-remove-tags-a50d96fa";
 const PREVIEW_ROWS: usize = 200;
+const REFRESH_DELAY: Duration = Duration::from_millis(120);
+const GAP: f32 = 8.0;
+const COLUMN_GAP: f32 = 12.0;
+const MOST_COLUMNS: usize = 4;
+const WIDE: f32 = 640.0;
+const WIDE_FORM: f32 = 420.0;
+const LEAST_FORM: f32 = 160.0;
+const LEAST_PREVIEW: f32 = 120.0;
 
 const FAMILIES: [(TagFamily, &str, &str); 22] = [
     (TagFamily::Colour, "tags-colour", "\\c \\1c \\2c \\3c \\4c"),
@@ -100,10 +122,8 @@ const CLEANUPS: [(Cleanup, &str, &str); 5] = [
 
 const SCOPES: [&str; 3] = ["all", "start", "inline"];
 
-pub(super) fn open(shell: WindowId, cx: &mut App) {
-    kit::open_dialog(DIALOG_ID, true, shell, cx, move |_, cx| {
-        RemoveTagsDialog::new(shell, cx)
-    });
+pub(super) fn show(shell: WindowId, cx: &mut App) {
+    request_panel_in(shell, REMOVE_TAGS_PANEL_NAME, PanelAction::Show, cx);
 }
 
 #[derive(Default)]
@@ -114,21 +134,24 @@ struct Preview {
     more: usize,
 }
 
-struct RemoveTagsDialog {
+struct RemoveTagsPanel {
     shell: WindowId,
     focus: FocusHandle,
+    form_scroll: ScrollHandle,
     preview_scroll: ScrollHandle,
-    lines_focus: FocusHandle,
-    document: Option<DocumentId>,
+    width: Rc<Cell<f32>>,
     families: BTreeSet<usize>,
     cleanup: BTreeSet<&'static str>,
     whole_file: bool,
     scope: usize,
     preview: Preview,
-    _session_sub: Option<Subscription>,
+    stale: bool,
+    refreshing: Option<Task<()>>,
+    session: Option<Subscription>,
+    _subs: Vec<Subscription>,
 }
 
-impl RemoveTagsDialog {
+impl RemoveTagsPanel {
     fn new(shell: WindowId, cx: &mut Context<Self>) -> Self {
         let remembered: Map<String, Value> =
             serde_json::from_str(&setting_text(ids::TAGS_REMOVE_OPTIONS, shell, cx))
@@ -161,27 +184,61 @@ impl RemoveTagsDialog {
             .and_then(Value::as_str)
             .and_then(|s| SCOPES.iter().position(|x| *x == s))
             .unwrap_or(0);
-        let active = active_session(shell, cx);
-        let sub = active.as_ref().map(|(_, entity)| {
-            cx.subscribe(entity, |this, _, _: &DocumentSessionChanged, cx| {
-                this.refresh(cx);
-            })
-        });
+        let mut subs = vec![cx.observe_global::<ShownLines>(Self::schedule)];
+        if let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) {
+            subs.push(cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
+        }
+        if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
+            subs.push(cx.observe(&workspace, |this, _, cx| {
+                this.watch_session(cx);
+                this.schedule(cx);
+            }));
+        }
         let mut this = Self {
             shell,
             focus: cx.focus_handle(),
+            form_scroll: ScrollHandle::new(),
             preview_scroll: ScrollHandle::new(),
-            lines_focus: cx.focus_handle().tab_stop(true),
-            document: active.map(|(id, _)| id),
+            width: Rc::default(),
             families,
             cleanup,
             whole_file,
             scope,
             preview: Preview::default(),
-            _session_sub: sub,
+            stale: true,
+            refreshing: None,
+            session: None,
+            _subs: subs,
         };
-        this.refresh(cx);
+        this.watch_session(cx);
         this
+    }
+
+    fn watch_session(&mut self, cx: &mut Context<Self>) {
+        let session = active_session(self.shell, cx);
+        self.session =
+            session.map(|(_, session)| cx.observe(&session, |this, _, cx| this.schedule(cx)));
+    }
+
+    fn schedule(&mut self, cx: &mut Context<Self>) {
+        self.stale = true;
+        self.refreshing = None;
+        cx.notify();
+    }
+
+    fn refresh_when_shown(&mut self, cx: &mut Context<Self>) {
+        if !self.stale || self.refreshing.is_some() {
+            return;
+        }
+        self.refreshing = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(REFRESH_DELAY).await;
+            let _ = this.update(cx, |this, cx| this.refresh(cx));
+        }));
+    }
+
+    fn options_changed(&mut self, cx: &mut Context<Self>) {
+        self.remember(cx);
+        self.refresh(cx);
     }
 
     fn options(&self) -> TagCleanupOptions {
@@ -216,11 +273,12 @@ impl RemoveTagsDialog {
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.stale = false;
+        self.refreshing = None;
         let options = self.options();
         let lines = self.lines();
         let shown = crate::shown_lines(cx).map(|lines| move |id: LineId| lines.contains(&id));
         let changes = active_session(self.shell, cx)
-            .filter(|(id, _)| Some(*id) == self.document)
             .map(|(_, entity)| {
                 tag_removal_changes_with(
                     entity.read(cx).session(),
@@ -267,51 +325,56 @@ impl RemoveTagsDialog {
     }
 
     fn apply(&mut self, cx: &mut Context<Self>) {
+        self.refresh(cx);
+        let Some((_, session)) = active_session(self.shell, cx) else {
+            return;
+        };
         if self.changes() == 0 {
             return;
         }
-        let Some((id, entity)) = active_session(self.shell, cx) else {
-            return;
-        };
-        if Some(id) != self.document {
-            return;
-        }
+        let told = self.counts("tags-lines-changed", cx).join(" · ");
         let options = self.options();
         let lines = self.lines();
         let shown = crate::shown_lines(cx).map(|lines| move |id: LineId| lines.contains(&id));
-        let done = entity.update(cx, |s, cx| {
-            s.update_session(cx, |session| {
-                remove_tags_with(
-                    session,
-                    lines,
-                    options.cleanup.delete_empty_lines,
-                    shown.as_ref().map(|shown| shown as &dyn Fn(LineId) -> bool),
-                    |text| clean(text, options),
-                )
-            })
+        let done = kit::run_edit(TITLE, kit::NOTHING_CHANGED, &session, cx, |session| {
+            remove_tags_with(
+                session,
+                lines,
+                options.cleanup.delete_empty_lines,
+                shown.as_ref().map(|shown| shown as &dyn Fn(LineId) -> bool),
+                |text| clean(text, options),
+            )
+            .map(|_| ())
         });
-        self.remember(cx);
-        if done.is_ok() {
-            kit::finish(DIALOG_ID, self.shell, true, cx);
+        if done {
+            post_undo_notice(&session, tr(cx, TITLE), told, cx);
         }
+        self.refresh(cx);
+    }
+
+    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let held = &event.keystroke.modifiers;
+        match event.keystroke.key.as_str() {
+            "enter" if held.control && !held.shift && !held.alt => self.apply(cx),
+            "escape" if !held.modified() => focus_grid(window, cx),
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+
+    fn counts(&self, changed: &str, cx: &App) -> Vec<String> {
+        [
+            (changed, self.preview.changed),
+            ("tags-deleted-e9409ff6", self.preview.deleted),
+        ]
+        .into_iter()
+        .filter(|(_, count)| *count > 0)
+        .map(|(id, count)| tr_args(cx, id, &[("count", FluentValue::from(count))]))
+        .collect()
     }
 
     fn summary(&self, cx: &App) -> String {
-        let mut parts = Vec::new();
-        if self.preview.changed > 0 {
-            parts.push(tr_args(
-                cx,
-                "tags-line-s-change",
-                &[("count", FluentValue::from(self.preview.changed))],
-            ));
-        }
-        if self.preview.deleted > 0 {
-            parts.push(tr_args(
-                cx,
-                "tags-deleted-e9409ff6",
-                &[("count", FluentValue::from(self.preview.deleted))],
-            ));
-        }
+        let mut parts = self.counts("tags-line-s-change", cx);
         if self.preview.more > 0 {
             parts.push(tr_args(
                 cx,
@@ -322,8 +385,37 @@ impl RemoveTagsDialog {
         parts.join(" · ")
     }
 
-    fn family_grid(&self, cx: &mut Context<Self>) -> AnyElement {
-        let mut columns: Vec<Vec<AnyElement>> = (0..4).map(|_| Vec::new()).collect();
+    fn columns<'a>(
+        &self,
+        labels: impl Iterator<Item = &'a str>,
+        window: &Window,
+        cx: &App,
+    ) -> Vec<Vec<AnyElement>> {
+        let widest = labels
+            .map(|label| CheckBox::natural_width(&tr(cx, label), window))
+            .fold(1.0, f32::max);
+        let width = self.form_width() - 2.0 * f32::from(panel_padding_px());
+        let fitting = ((width + COLUMN_GAP) / (widest + COLUMN_GAP)) as usize;
+        let count = fitting.clamp(1, MOST_COLUMNS);
+        (0..count).map(|_| Vec::new()).collect()
+    }
+
+    fn is_wide(&self) -> bool {
+        self.width.get() >= WIDE
+    }
+
+    fn form_width(&self) -> f32 {
+        if self.is_wide() {
+            WIDE_FORM
+        } else {
+            self.width.get()
+        }
+    }
+
+    fn family_grid(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let labels = FAMILIES.iter().map(|(_, label, _)| *label);
+        let mut columns = self.columns(labels, window, cx);
+        let count = columns.len();
         for (i, (_, name_id, tags)) in FAMILIES.iter().enumerate() {
             let tags: SharedString = if tags.is_empty() {
                 tr(cx, "tags-any-tag-not-listed")
@@ -341,14 +433,14 @@ impl RemoveTagsDialog {
                     } else {
                         this.families.remove(&i);
                     }
-                    this.refresh(cx);
+                    this.options_changed(cx);
                 }),
             )
             .tooltip(tags);
-            columns[i % 4].push(box_.into_any_element());
+            columns[i % count].push(box_.into_any_element());
         }
         mirrored_row(cx)
-            .gap(px(12.0))
+            .gap(px(COLUMN_GAP))
             .children(
                 columns
                     .into_iter()
@@ -357,8 +449,10 @@ impl RemoveTagsDialog {
             .into_any_element()
     }
 
-    fn cleanup_grid(&self, cx: &mut Context<Self>) -> AnyElement {
-        let mut columns: Vec<Vec<AnyElement>> = (0..3).map(|_| Vec::new()).collect();
+    fn cleanup_grid(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let labels = CLEANUPS.iter().map(|(_, _, label)| *label);
+        let mut columns = self.columns(labels, window, cx);
+        let count = columns.len();
         for (i, (_, key, name_id)) in CLEANUPS.iter().enumerate() {
             let key: &'static str = key;
             let help: Option<String> = match key {
@@ -395,14 +489,14 @@ impl RemoveTagsDialog {
                     } else {
                         this.cleanup.remove(key);
                     }
-                    this.refresh(cx);
+                    this.options_changed(cx);
                 }),
             )
             .when_some(help, |d, help| d.tooltip(help));
-            columns[i % 3].push(box_.into_any_element());
+            columns[i % count].push(box_.into_any_element());
         }
         mirrored_row(cx)
-            .gap(px(12.0))
+            .gap(px(COLUMN_GAP))
             .children(
                 columns
                     .into_iter()
@@ -484,7 +578,8 @@ impl RemoveTagsDialog {
         });
         list_frame(cx)
             .rounded(px(4.0))
-            .h(px(150.0))
+            .flex_1()
+            .min_h_0()
             .relative()
             .child(
                 div()
@@ -517,68 +612,40 @@ fn clean(text: &[u8], options: TagCleanupOptions) -> Vec<u8> {
     apply(&String::from_utf8_lossy(text), options).into_bytes()
 }
 
-impl Focusable for RemoveTagsDialog {
+impl EventEmitter<PanelEvent> for RemoveTagsPanel {}
+
+impl Focusable for RemoveTagsPanel {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
     }
 }
 
-impl DialogBody for RemoveTagsDialog {
-    fn title(&self, cx: &App) -> SharedString {
-        tr(cx, "tags-remove-tags-a50d96fa")
+impl BasePanel for RemoveTagsPanel {
+    fn panel_name(&self) -> &'static str {
+        REMOVE_TAGS_PANEL_NAME
     }
 
-    fn natural_width(&self) -> f32 {
-        688.0
-    }
-
-    fn initial_focus(&self, _cx: &App) -> Option<FocusHandle> {
-        Some(self.lines_focus.clone())
-    }
-
-    fn press_enter(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        self.apply(cx);
+    fn dump(&self, _: &App) -> PanelState {
+        let mut state = PanelState::new(REMOVE_TAGS_PANEL_NAME);
+        state.info = PanelInfo::panel(Value::Null);
+        state
     }
 }
 
-impl DialogContent for RemoveTagsDialog {
-    fn leading_actions(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let p = Palette::of(cx);
-        vec![
-            div()
-                .text_color(p.muted)
-                .type_role(TypeRole::SMALL, cx)
-                .child(self.summary(cx))
-                .into_any_element(),
-        ]
-    }
-
-    fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let shell = self.shell;
-        let changes = self.changes();
-        vec![
-            button(
-                "removeTagsApply",
-                tr(cx, "tags-remove"),
-                true,
-                changes > 0,
-                cx.listener(|this, _, _, cx| this.apply(cx)),
-            )
-            .into_any_element(),
-            button(
-                "removeTagsCancel",
-                tr(cx, "tags-cancel"),
-                false,
-                true,
-                move |_, _, cx| kit::finish(DIALOG_ID, shell, false, cx),
-            )
-            .into_any_element(),
-        ]
+impl Panel for RemoveTagsPanel {
+    fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        tr(cx, TITLE)
     }
 }
 
-impl Render for RemoveTagsDialog {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl RemoveTagsPanel {
+    fn choices(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
+        let captions = ["tags-lines", "tags-blocks"].map(|key| tr(cx, key));
+        let caption_width = captions
+            .iter()
+            .map(|caption| f32::from(text_width(window, caption, false, cx)))
+            .fold(0.0, f32::max);
+        let [lines, blocks] = captions;
         let lines_items = [
             tr(cx, "tags-selected-lines"),
             tr(cx, "tags-whole-file-without-comment-lines"),
@@ -588,75 +655,245 @@ impl Render for RemoveTagsDialog {
             tr(cx, "tags-start-block"),
             tr(cx, "tags-inline-blocks"),
         ];
+        let lines_box = combo(
+            "removeTagsLines",
+            lines.clone(),
+            &lines_items,
+            Some(usize::from(self.whole_file)),
+            None,
+            cx.listener(|this, index: &usize, _, cx| {
+                this.whole_file = *index == 1;
+                this.options_changed(cx);
+            }),
+        );
+        let blocks_box = combo(
+            "removeTagsBlocks",
+            blocks.clone(),
+            &block_items,
+            Some(self.scope),
+            None,
+            cx.listener(|this, index: &usize, _, cx| {
+                this.scope = *index;
+                this.options_changed(cx);
+            }),
+        );
+        let row = |caption: SharedString, field: gpui::Div| {
+            mirrored_row(cx)
+                .items_center()
+                .gap(px(GAP))
+                .child(label(caption).w(px(caption_width)))
+                .child(field)
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(GAP))
+            .child(row(lines, lines_box))
+            .child(row(blocks, blocks_box))
+    }
+
+    fn tags_heading(&self, cx: &mut Context<Self>) -> gpui::Div {
         let all_on = self.families.len() == FAMILIES.len();
-        let lines_dialog = cx.entity().downgrade();
-        let selectors = mirrored_row(cx)
+        let toggle = if all_on {
+            "tags-clear"
+        } else {
+            "tags-select-all"
+        };
+        mirrored_row(cx)
             .items_center()
-            .gap(px(8.0))
-            .child(label(tr(cx, "tags-lines")))
-            .child(
-                div().w(px(250.0)).flex_none().child(
-                    ComboBox::new(
-                        "removeTagsLines",
-                        lines_items.to_vec(),
-                        Some(usize::from(self.whole_file)),
-                    )
-                    .aria_label(tr(cx, "tags-lines"))
-                    .track_focus(&self.lines_focus)
-                    .on_select(move |index, _, cx| {
-                        let _ = lines_dialog.update(cx, |this, cx| {
-                            this.whole_file = index == 1;
-                            this.refresh(cx);
-                        });
-                    }),
-                ),
-            )
-            .child(div().w(px(8.0)))
-            .child(label(tr(cx, "tags-blocks")))
-            .child(combo(
-                "removeTagsBlocks",
-                tr(cx, "tags-blocks"),
-                &block_items,
-                Some(self.scope),
-                Some(160.0),
-                cx.listener(|this, index: &usize, _, cx| {
-                    this.scope = *index;
-                    this.refresh(cx);
-                }),
-            ));
-        let tags_heading = mirrored_row(cx)
-            .items_center()
-            .gap(px(8.0))
+            .gap(px(GAP))
             .child(heading(tr(cx, "tags-tags")))
             .child(div().flex_1())
             .child(flat_button(
                 "removeTagsAll",
-                if all_on {
-                    tr(cx, "tags-clear")
-                } else {
-                    tr(cx, "tags-select-all")
-                },
+                tr(cx, toggle),
                 cx.listener(move |this, _, _, cx| {
                     this.families = if all_on {
                         BTreeSet::new()
                     } else {
                         (0..FAMILIES.len()).collect()
                     };
-                    this.refresh(cx);
+                    this.options_changed(cx);
                 }),
-            ));
-        let body = body_column(cx)
-            .child(selectors)
-            .child(tags_heading)
-            .child(self.family_grid(cx))
+            ))
+    }
+
+    fn form(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
+        let content = body_column(cx)
+            .p(panel_padding_px())
+            .child(self.choices(window, cx))
+            .child(self.tags_heading(cx))
+            .child(self.family_grid(window, cx))
             .child(heading(tr(cx, "tags-clean-up")))
-            .child(self.cleanup_grid(cx))
-            .child(self.preview_list(cx));
+            .child(self.cleanup_grid(window, cx));
         div()
-            .track_focus(&self.focus)
-            .w(px(self.body_width()))
+            .relative()
             .flex()
             .flex_col()
+            .child(
+                div()
+                    .id("removeTagsForm")
+                    .min_h_0()
+                    .overflow_x_hidden()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.form_scroll)
+                    .child(content),
+            )
+            .child(ScrollBar::vertical("removeTagsFormBar", &self.form_scroll).at_edge())
+    }
+
+    fn footer(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let changes = self.changes();
+        let count = [("count", FluentValue::from(changes))];
+        mirrored_row(cx)
+            .flex_none()
+            .items_center()
+            .gap(px(GAP))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_color(Palette::of(cx).muted)
+                    .type_role(TypeRole::SMALL, cx)
+                    .child(self.summary(cx)),
+            )
+            .child(button(
+                "removeTagsApply",
+                tr_args(cx, "tags-change-line-s", &count),
+                true,
+                changes > 0,
+                cx.listener(|this, _, _, cx| this.apply(cx)),
+            ))
+    }
+}
+
+impl Render for RemoveTagsPanel {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.refresh_when_shown(cx);
+        let p = Palette::of(cx);
+        let dir = program_direction(cx);
+        let form = self.form(window, cx);
+        let preview = div()
+            .flex_1()
+            .min_w_0()
+            .min_h(px(LEAST_PREVIEW))
+            .flex()
+            .flex_col()
+            .gap(px(GAP))
+            .p(panel_padding_px())
+            .child(self.preview_list(cx))
+            .child(self.footer(cx));
+        let body = div().size_full().flex().text_align_for(dir);
+        let body = if self.is_wide() {
+            body.flex_row_for(dir)
+                .child(form.w(px(WIDE_FORM)).h_full().flex_shrink_0())
+                .child(div().w(px(1.0)).h_full().flex_shrink_0().bg(p.line))
+                .child(preview.h_full())
+        } else {
+            body.flex_col()
+                .child(form.w_full().min_h(px(LEAST_FORM)))
+                .child(preview.w_full())
+        };
+        div()
+            .id("remove-tags")
+            .key_context("RemoveTags")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::on_key))
+            .relative()
+            .size_full()
+            .text_color(p.text)
+            .child(measure_width(&self.width, cx))
             .child(body)
+    }
+}
+
+pub struct RemoveTagsPanelRegistration;
+
+impl PanelRegistration for RemoveTagsPanelRegistration {
+    fn descriptor(&self) -> PanelDescriptor {
+        PanelDescriptor {
+            icon: Some("remove-tags".into()),
+            preferred_placement: DockPlacement::Right,
+            minimum_body_hint: size(px(280.0), px(280.0)),
+            ..PanelDescriptor::new(REMOVE_TAGS_PANEL_NAME, TITLE)
+        }
+    }
+
+    fn build_entry(
+        &self,
+        i18n: &Entity<I18nEntity>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> DockPanelEntry {
+        let shell = settings_window(window, cx);
+        let meta = self.descriptor().to_dock_meta(i18n.read(cx).runtime());
+        let panel = cx.new(|cx| RemoveTagsPanel::new(shell, cx));
+        DockPanelEntry::new(meta, panel)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{Empty, TestAppContext};
+    use hikari_ass::load_ass;
+    use hikari_document::{Selection, SubtitleDocument};
+    use hikari_shell::{WorkspaceEntity, install_shell_globals};
+
+    use super::*;
+
+    const LINES: &[u8] = b"[Events]\n\
+        Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\b1}one\n\
+        Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,{\\b1}two\n";
+
+    #[gpui::test]
+    fn each_press_changes_the_lines_selected_by_then_in_one_step(cx: &mut TestAppContext) {
+        const SHELL: WindowId = WindowId(0);
+        let session = cx.update(|cx| {
+            install_shell_globals(cx);
+            let workspace = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(workspace.clone()));
+            let document = SubtitleDocument::new(load_ass(LINES).document);
+            workspace.update(cx, |ws, cx| {
+                let id = ws.create_unsaved_in(SHELL, document, cx);
+                ws.session_entity(id).expect("open")
+            })
+        });
+        let window = cx.add_window(|_, _| Empty);
+        let panel = window
+            .update(cx, |_, _, cx| cx.new(|cx| RemoveTagsPanel::new(SHELL, cx)))
+            .expect("window");
+        let lines: Vec<LineId> = session.read_with(cx, |session, _| {
+            session.document().lines().map(|line| line.id).collect()
+        });
+        let select = |line: LineId, cx: &mut TestAppContext| {
+            let selection = Selection {
+                selected: [line].into(),
+                active: Some(line),
+                ..Selection::default()
+            };
+            session.update(cx, |session, cx| session.set_selection(selection, cx));
+        };
+        let texts = |cx: &mut TestAppContext| -> Vec<String> {
+            session.read_with(cx, |session, _| {
+                let lines = session.document().lines();
+                lines
+                    .map(|line| String::from_utf8_lossy(&line.text).into_owned())
+                    .collect()
+            })
+        };
+        panel.update(cx, |panel, _| {
+            panel.families = (0..FAMILIES.len()).collect()
+        });
+
+        select(lines[1], cx);
+        panel.update(cx, |panel, cx| panel.apply(cx));
+        assert_eq!(texts(cx), ["{\\b1}one", "two"]);
+
+        select(lines[0], cx);
+        panel.update(cx, |panel, cx| panel.apply(cx));
+        assert_eq!(texts(cx), ["one", "two"]);
+
+        session.update(cx, |session, cx| session.undo(cx));
+        assert_eq!(texts(cx), ["{\\b1}one", "two"]);
     }
 }

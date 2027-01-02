@@ -24,6 +24,7 @@ use serde_json::{Value, json};
 pub(crate) use kit::{NOTHING_CHANGED, accepted, run_edit};
 pub use lyrics_import::lyrics_problem_text;
 pub use mkv_import::{MediaHelperPath, begin_mkv_import};
+pub use remove_tags::{REMOVE_TAGS_PANEL_NAME, RemoveTagsPanelRegistration};
 pub(crate) use text_import::choose_file;
 
 pub const SPLIT_EVERY_COMMAND_ID: &str = "GRID_SPLIT_EVERY_N";
@@ -150,7 +151,7 @@ pub fn register_minor_dialogs(cx: &mut App) {
         ),
         (
             REMOVE_TAGS_COMMAND_ID,
-            remove_tags::open,
+            remove_tags::show,
             require_open_document,
         ),
         (

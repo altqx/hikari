@@ -103,7 +103,8 @@ pub use find_replace_panel::{
 };
 pub use hikari_shell::{ShownLines, shown_lines};
 pub use minor_dialogs::{
-    MediaHelperPath, begin_mkv_import, lyrics_problem_text, register_minor_dialogs,
+    MediaHelperPath, REMOVE_TAGS_PANEL_NAME, begin_mkv_import, lyrics_problem_text,
+    register_minor_dialogs,
 };
 pub use problems_panel::{
     ADD_QC_NOTE_COMMAND_ID, CaretQuickFix, EFFECTS_SOURCE, EffectsProblemsSource,
@@ -568,6 +569,7 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
         cx.update_global::<PanelRegistrationStore, _>(|store, _| {
             store.register(FindReplacePanelRegistration);
             store.register(ShiftTimesPanelRegistration);
+            store.register(minor_dialogs::RemoveTagsPanelRegistration);
             store.register(TimingPostprocessorPanelRegistration);
             store.register(StyleManagerPanelRegistration);
             store.register(ProblemsPanelRegistration);

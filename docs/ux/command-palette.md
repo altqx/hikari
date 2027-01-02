@@ -180,6 +180,7 @@ These stay as they are:
 - **The visual tag picker** stays a popover at the all-tags tool.
 - **Jump to** stays in place in the transport row ([video-controls.md](video-controls.md#jump-to)); `@` reuses its grammar.
 - **Save layout as** and **Split every** stay dialogs, because each asks for two things at once.
+- **Remove tags** is a panel, as its preview follows the selection: see [Remove tags](remove-tags.md).
 - **Choose styles** stays, because it previews live.
 - Automation macros' own dialogs (Aegisub's `aegisub.dialog`) stay windows, for compatibility.
 

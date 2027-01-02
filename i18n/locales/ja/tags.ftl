@@ -98,10 +98,14 @@ tags-no-line-changes-2e08c4d7 = 変更なし
 
 tags-line-s-change = { $count } 行を変更
 
+tags-change-line-s =
+    { $count ->
+        [0] 行を変更
+       *[other] { $count } 行を変更
+    }
+
+tags-lines-changed = { $count } 行を変更しました
+
 tags-deleted-e9409ff6 = { $count } 行を削除
 
 tags-first-shown = 先頭 { $count } 件を表示
-
-tags-remove = 削除
-
-tags-cancel = キャンセル

@@ -98,10 +98,14 @@ tags-no-line-changes-2e08c4d7 = 沒有字幕列變更
 
 tags-line-s-change = { $count } 列將變更
 
+tags-change-line-s =
+    { $count ->
+        [0] 變更字幕列
+       *[other] 變更 { $count } 列
+    }
+
+tags-lines-changed = 已變更 { $count } 列
+
 tags-deleted-e9409ff6 = 刪除 { $count } 列
 
 tags-first-shown = 僅顯示前 { $count } 列
-
-tags-remove = 移除
-
-tags-cancel = 取消

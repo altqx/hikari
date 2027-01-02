@@ -17,7 +17,8 @@ pub(crate) use hikari_plugins_ui::PANEL_PLUGINS as PLUGINS;
 use hikari_shell::HotkeyWindow;
 pub(crate) use hikari_spelling_ui::SPELLCHECKER_PANEL_NAME as SPELLCHECKER;
 pub(crate) use hikari_tools_ui::{
-    FIND_PANEL_NAME as SEARCH, PROBLEMS_PANEL_NAME as QC_NOTES, SHIFT_TIMES_PANEL_NAME as TIMING,
+    FIND_PANEL_NAME as SEARCH, PROBLEMS_PANEL_NAME as QC_NOTES,
+    REMOVE_TAGS_PANEL_NAME as REMOVE_TAGS, SHIFT_TIMES_PANEL_NAME as TIMING,
     STYLE_MANAGER_PANEL_NAME as STYLES,
 };
 pub(crate) use hikari_vcs_panel::{
@@ -36,6 +37,7 @@ pub(crate) fn icon(panel: &str) -> &'static str {
         SEARCH => "search",
         TIMING => "timing-assistant",
         POSTPROCESSOR => "timing-postprocessor",
+        REMOVE_TAGS => "remove-tags",
         HISTORY => "history",
         STYLES => "styles",
         QC_NOTES => "qc-notes",
@@ -86,7 +88,7 @@ pub(crate) const TOOLS_SIDE_BAR: [&str; 11] = [
     PLUGINS,
 ];
 
-pub(crate) const MINIMUM_BODIES: [(&str, f32, f32); 18] = [
+pub(crate) const MINIMUM_BODIES: [(&str, f32, f32); 19] = [
     (GRID, 240.0, 66.0),
     (REFERENCE, 240.0, 66.0),
     (LOG, 440.0, 76.0),
@@ -97,6 +99,7 @@ pub(crate) const MINIMUM_BODIES: [(&str, f32, f32); 18] = [
     (HISTORY, 220.0, 160.0),
     (TIMING, 280.0, 160.0),
     (POSTPROCESSOR, 280.0, 160.0),
+    (REMOVE_TAGS, 280.0, 280.0),
     (QC_NOTES, 300.0, 220.0),
     (TEMPLATE, 360.0, 260.0),
     (AUTOMATION, 240.0, 160.0),

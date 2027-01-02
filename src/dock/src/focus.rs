@@ -11,6 +11,7 @@ const PANEL_CYCLE_ORDER: &[&str] = &[
     "Reference",
     "timing",
     "Postprocessor",
+    "RemoveTags",
     "History",
     "search",
     "hikari.automation",
