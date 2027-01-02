@@ -130,6 +130,10 @@ automation-its-validation-did-not-let = Validasi skrip tidak mengizinkannya berj
 
 automation-is-read-only-until-the = { $arg1 } hanya bisa dibaca sampai makro selesai
 
+automation-waits-for-your-answer = “{ $arg1 }” menunggu jawaban Anda di dialognya. Anda tetap bisa melihat-lihat; subtitel tidak bisa diedit sampai makro selesai.
+
+automation-show-dialog = Tampilkan dialog
+
 automation-log = Log
 
 automation-loading-a-script-runs-its = Memuat skrip akan menjalankan kodenya.

@@ -65,7 +65,7 @@ use packages::ActiveTask;
 use requested::add_to_log;
 pub use requested::{FinishedRun, MacroOutcome, MacroRequest, NotStarted};
 pub use services::MediaAnswers;
-use services::{ServiceMemory, is_measuring};
+use services::{HeldAnswers, ServiceMemory, is_measuring};
 
 const CARD_TICK: Duration = Duration::from_millis(250);
 const MACRO_CHECK_BUDGET: Duration = Duration::from_millis(500);
@@ -236,6 +236,7 @@ struct ActiveRun {
     active: String,
     resolution: Option<Resolution>,
     declined: bool,
+    held: Option<HeldAnswers>,
 }
 
 pub(crate) enum TemplaterRunEnd {
@@ -1077,6 +1078,7 @@ impl AutomationRuntime {
             record(result.clone());
             reply(result);
         });
+        self.hold_answers(cx);
         let mut controller = ScriptDialogController::new();
         let geometry_source = format!("{source}\n{title}");
         controller.set_memory(memory);
@@ -1098,8 +1100,13 @@ impl AutomationRuntime {
             None => cx.new(|_| I18nEntity::bundled()),
         };
         let this = cx.entity().downgrade();
+        let shell = self
+            .run
+            .as_ref()
+            .and_then(|run| run.document)
+            .map(|document| MediaPlace::of_document(document, cx).window);
         cx.defer(move |cx| {
-            let opened = open_script_dialog(controller, i18n, cx);
+            let opened = open_script_dialog(controller, shell, i18n, cx);
             this.update(cx, |rt, cx| {
                 let Some(handle) = opened else {
                     rt.progress.leave_dialog();
@@ -1111,17 +1118,31 @@ impl AutomationRuntime {
                     answered(result, cx);
                     rt.dialog = None;
                     rt.progress.leave_dialog();
+                    cx.emit(AutomationRuntimeEvent::Changed);
                     cx.notify();
                 })
                 .detach();
                 if rt.running() {
                     rt.dialog = Some(handle);
+                    cx.emit(AutomationRuntimeEvent::Changed);
                 } else {
                     handle.withdraw(cx);
                 }
             })
             .ok();
         });
+    }
+
+    /// The macro whose dialog is open, when it runs on `document`.
+    pub(crate) fn asking_about(&self, document: DocumentId) -> Option<&str> {
+        let run = self.run.as_ref()?;
+        (self.dialog.is_some() && run.document == Some(document)).then_some(&run.macro_name)
+    }
+
+    pub(crate) fn show_dialog(&self, cx: &mut App) {
+        if let Some(dialog) = &self.dialog {
+            dialog.raise(cx);
+        }
     }
 
     fn close_dialog(&mut self, cx: &mut Context<Self>) {

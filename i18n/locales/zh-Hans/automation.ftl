@@ -130,6 +130,10 @@ automation-its-validation-did-not-let = 脚本校验未通过，未能运行。�
 
 automation-is-read-only-until-the = 宏运行结束前 { $arg1 } 为只读状态
 
+automation-waits-for-your-answer = “{ $arg1 }”正在对话框中等待你的回答。你可以继续浏览，但宏运行结束前无法编辑字幕。
+
+automation-show-dialog = 显示对话框
+
 automation-log = 日志
 
 automation-loading-a-script-runs-its = 加载脚本会立即执行其代码。

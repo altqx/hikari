@@ -130,6 +130,10 @@ automation-its-validation-did-not-let = 指令碼的驗證機制阻止了執行�
 
 automation-is-read-only-until-the = 在巨集結束前，{ $arg1 } 為唯讀狀態
 
+automation-waits-for-your-answer = 「{ $arg1 }」正在對話方塊中等待你的回答。你可以繼續瀏覽，但在巨集結束前無法編輯字幕。
+
+automation-show-dialog = 顯示對話方塊
+
 automation-log = 記錄
 
 automation-loading-a-script-runs-its = 載入指令碼時會執行其程式碼。

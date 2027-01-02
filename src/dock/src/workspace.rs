@@ -1417,6 +1417,16 @@ impl DockWorkspace {
         node_rect(tree.root(), tree.find_panel_node(panel)?, middle)
     }
 
+    /// Where the docked panel with the keyboard focus is in the main window.
+    pub(crate) fn focused_panel_bounds(&self, window: &Window, cx: &App) -> Option<Bounds<Pixels>> {
+        if window.window_handle().window_id() != self.main_window_id {
+            return None;
+        }
+        let panel = self.focused_panel_or_header(window, cx)?;
+        let group = self.docked_group(&panel, cx)?;
+        Some(group + self.dock_area.read(cx).bounds().origin)
+    }
+
     fn cover(&self, cx: &App) -> Option<Cover> {
         let middle = Bounds::new(Point::default(), self.middle_size.get());
         let mut covered = middle;

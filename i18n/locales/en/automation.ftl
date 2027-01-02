@@ -150,6 +150,10 @@ automation-its-validation-did-not-let = The script’s validation prevented it f
 
 automation-is-read-only-until-the = { $arg1 } is read-only until the macro ends
 
+automation-waits-for-your-answer = “{ $arg1 }” waits for your answer in its dialog. You can look around; the subtitles can’t be edited until the macro ends.
+
+automation-show-dialog = Show dialog
+
 automation-log = Log
 
 automation-loading-a-script-runs-its = Loading a script runs its code.

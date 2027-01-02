@@ -15,6 +15,7 @@ use gpui_component::Sizable as _;
 use gpui_component::input::{
     Enter, IndentInline, InputEvent, InputState, OutdentInline, Textarea, TextareaState,
 };
+use hikari_dock::focused_panel_bounds_in;
 use hikari_editor_core::TagColour;
 use hikari_lua_protocol::{DialogResult, DialogValueType, dialog_value_type};
 use hikari_settings::{
@@ -30,9 +31,9 @@ use hikari_shell::{
     ClashAction, ClashReviewSpec, ClashRow, ColourPickerOptions, ColourPopover, ColourPopoverEvent,
     ContextMenuSpec, DialogContent, DialogHost, DialogWindowHandle, DialogWindowSpec, I18nEntity,
     LayoutDirection, LiteralMenuItem, LocaleChanged, LocaleDirectionExt as _, MenuItem,
-    MessageBoxEvent, MessageBoxSpec, MessageBoxView, MessageChoice, MessageChoiceRole, Modality,
+    MessageBoxEvent, MessageBoxSpec, MessageBoxView, MessageChoice, MessageChoiceRole,
     NoticeSeverity, SettingsHandle, context_menu_for, open_clash_review, open_dialog_window,
-    parse_mnemonic, show_context_menu,
+    parse_mnemonic, shell_window_of, show_context_menu,
 };
 use hikari_theme::UiFont;
 use serde_json::json;
@@ -160,6 +161,10 @@ impl ScriptDialogHandle {
         self.window.reject(cx);
     }
 
+    pub fn raise(&self, cx: &mut App) {
+        self.window.raise(cx);
+    }
+
     /// Closes the dialog without answering its script.
     pub fn withdraw(&self, cx: &mut App) {
         self.view.update(cx, |view, _| view.controller.withdraw());
@@ -167,20 +172,28 @@ impl ScriptDialogHandle {
     }
 }
 
-/// Opens `controller`'s dialog over the active window; without a window that can show dialogs the
+/// Opens `controller`'s dialog over the active window, or a window of `shell` when the active one
+/// isn't. The window stays usable. Without a window that can show dialogs the
 /// script gets the answer of a closed one.
 pub fn open_script_dialog(
     controller: ScriptDialogController,
+    shell: Option<SettingsWindow>,
     i18n: Entity<I18nEntity>,
     cx: &mut App,
 ) -> Option<ScriptDialogHandle> {
     let view = cx.new(|cx| ScriptDialogView::new(controller, i18n, cx));
     let spec = view.read(cx).window_spec(view.downgrade());
-    let windows: Vec<_> = cx.active_window().into_iter().chain(cx.windows()).collect();
+    let mut windows: Vec<_> = cx.active_window().into_iter().chain(cx.windows()).collect();
+    if shell.is_some() {
+        windows.sort_by_key(|window| shell_window_of(window.window_id(), cx) != shell);
+    }
     let window = windows.into_iter().find_map(|candidate| {
         candidate
             .update(cx, |_, window, cx| {
-                let opened = open_dialog_window(window, cx, view.clone(), spec.clone())?;
+                let mut spec = spec.clone();
+                spec.beside =
+                    focused_panel_bounds_in(window, cx).map(|panel| panel + window.bounds().origin);
+                let opened = open_dialog_window(window, cx, view.clone(), spec)?;
                 let opener = window.window_handle().window_id();
                 view.update(cx, |view, _| {
                     view.opener = Some(opener);
@@ -362,7 +375,6 @@ impl ScriptDialogView {
             self.controller.title().to_owned(),
         );
         spec.guide_id = Some("automation".to_owned());
-        spec.modality = Modality::Window;
         spec.resizable = true;
         spec.default_button = self.buttons.get(self.controller.enter_button()).cloned();
         let enter = this.clone();
@@ -1864,9 +1876,10 @@ mod tests {
         let (_, main) = cx.add_window_view(|_, _| DialogHost::new(host_i18n));
         let dialog = main
             .cx
-            .update(|cx| open_script_dialog(two_row_dialog(&items), i18n, cx))
+            .update(|cx| open_script_dialog(two_row_dialog(&items), None, i18n, cx))
             .expect("the window has a dialog host");
         main.run_until_parked();
+        assert!(!main.update(|_, cx| hikari_shell::is_modal_dialog_open(cx)));
         let own = main.update(|_, cx| dialog.window.window(cx)).expect("open");
         let mut in_dialog = VisualTestContext::from_window(own, main);
         in_dialog.update(|window, cx| {

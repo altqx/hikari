@@ -107,9 +107,29 @@ impl SlowRead {
     }
 }
 
+/// What the user can change by looking around while a script's dialog is open, as it was when the
+/// dialog opened. Aegisub's dialogs block its window, so its scripts never see it change.
+pub(super) struct HeldMedia {
+    timeline: Option<MediaTimeline>,
+    audio_selection: Option<(i64, i64)>,
+    setup: VideoSetup,
+}
+
+impl HeldMedia {
+    pub(super) fn read(place: MediaPlace, cx: &App) -> Self {
+        let now = Media::new(place, cx);
+        Self {
+            timeline: now.timeline(|timeline| Some(timeline.clone())),
+            audio_selection: now.audio_selection(),
+            setup: now.video_setup(),
+        }
+    }
+}
+
 pub(super) struct Media<'a> {
     cx: &'a App,
     place: MediaPlace,
+    held: Option<&'a HeldMedia>,
     pub(super) slow: Option<SlowRead>,
 }
 
@@ -118,16 +138,42 @@ impl<'a> Media<'a> {
         Self {
             cx,
             place,
+            held: None,
             slow: None,
         }
     }
 
+    pub(super) fn holding(mut self, held: Option<&'a HeldMedia>) -> Self {
+        self.held = held;
+        self
+    }
+
+    /// Whether the window still has the media open that the script began with.
+    fn is_still_open(&self) -> bool {
+        let Some(held) = self.held else {
+            return true;
+        };
+        let opened = |timeline: &MediaTimeline| {
+            let [video, audio] = [timeline.video_path(), timeline.audio_path()];
+            [video, audio].map(|path| path.map(Path::to_path_buf))
+        };
+        let now = media_session_in(self.place.window, self.cx)
+            .map(|media| opened(media.read(self.cx).timeline()));
+        now == held.timeline.as_ref().map(opened)
+    }
+
     pub(super) fn timeline<R>(&self, read: impl FnOnce(&MediaTimeline) -> Option<R>) -> Option<R> {
+        if let Some(held) = self.held {
+            return read(held.timeline.as_ref()?);
+        }
         let media = media_session_in(self.place.window, self.cx)?;
         read(media.read(self.cx).timeline())
     }
 
     fn video_setup(&self) -> VideoSetup {
+        if let Some(held) = self.held {
+            return held.setup.clone();
+        }
         self.cx
             .try_global::<MacroMediaHandle>()
             .map(|source| source.0.video_setup(self.place, self.cx))
@@ -184,6 +230,9 @@ impl MacroMediaPort for Media<'_> {
     }
 
     fn frame(&mut self, number: i64, with_subtitles: bool, reply: FrameReply) {
+        if !self.is_still_open() {
+            return reply(None);
+        }
         self.slow = Some(SlowRead::Frame {
             place: self.place,
             number,
@@ -193,6 +242,9 @@ impl MacroMediaPort for Media<'_> {
     }
 
     fn audio_selection(&self) -> Option<(i64, i64)> {
+        if let Some(held) = self.held {
+            return held.audio_selection;
+        }
         self.timeline(|timeline| timeline.audio_path().map(|_| ()))?;
         let session = self.place.session(self.cx)?;
         let active = session.selection().active?;
@@ -228,6 +280,9 @@ impl MacroMediaPort for Media<'_> {
     }
 
     fn peak_audio(&self) -> PeakAudio {
+        if !self.is_still_open() {
+            return PeakAudio::None;
+        }
         let source = self.cx.try_global::<MacroMediaHandle>();
         source.map_or(PeakAudio::None, |source| {
             source.0.sound(self.place, self.cx)

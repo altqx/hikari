@@ -24,8 +24,8 @@ use crate::controls::{
     control_scope, floating_surface, focus_as_tab, footer_order, push_button_focused, rgba,
 };
 use crate::dialog_frame::{
-    DIALOG_MARGIN_PX, IntMargins, IntRect, IntSize, centred_dialog_rect, find_dialog_geometry,
-    replace_dialog_geometry, restored_dialog_rect,
+    DIALOG_MARGIN_PX, IntMargins, IntRect, IntSize, centred_dialog_rect, dialog_rect_beside,
+    find_dialog_geometry, replace_dialog_geometry, restored_dialog_rect,
 };
 use crate::dynamic_menu::fill_open_submenus;
 use crate::guide::{GuideSurface, has_guide_page, open_guide};
@@ -330,6 +330,8 @@ pub struct DialogWindowSpec {
     /// How far below its natural size a resizable dialog without `smallest_*` may shrink, as Qt's
     /// `Layout.minimumHeight` below `Layout.preferredHeight`.
     pub shrink: Size<Pixels>,
+    /// A place on the screen the dialog opens beside, when it has no remembered place.
+    pub beside: Option<Bounds<Pixels>>,
     pub initial_focus: Option<FocusHandle>,
     /// Focuses `initial_focus` without Tab's reason, as qt-final dialogs that call a bare
     /// `forceActiveFocus()` after `open()` do, so it draws no focus ring.
@@ -363,6 +365,7 @@ impl DialogWindowSpec {
             smallest_width: None,
             smallest_height: None,
             shrink: Size::default(),
+            beside: None,
             initial_focus: None,
             plain_initial_focus: false,
             default_button: None,
@@ -425,6 +428,7 @@ struct DialogFacts {
     smallest_width: Option<Pixels>,
     smallest_height: Option<Pixels>,
     shrink: Size<Pixels>,
+    beside: Option<Bounds<Pixels>>,
 }
 
 enum Outcome {
@@ -476,6 +480,7 @@ impl OpenDialog {
                 smallest_width: spec.smallest_width,
                 smallest_height: spec.smallest_height,
                 shrink: spec.shrink,
+                beside: spec.beside,
             },
         }
     }
@@ -1139,8 +1144,9 @@ fn saved_dialog_rows(cx: &gpui::App) -> Option<(Entity<SettingsEntity>, Vec<Stri
     Some((settings, rows))
 }
 
-/// qt-final's `DialogPlacement::place`: a remembered rect still on a screen, else centred 20 px
-/// below the opener's centre; on Wayland the compositor places it and only the size is ours.
+/// qt-final's `DialogPlacement::place`: a remembered rect still on a screen, else beside
+/// `facts.beside`, else centred 20 px below the opener's centre; on Wayland the compositor places it
+/// and only the size is ours.
 fn place_dialog(facts: &DialogFacts, measured: &Measured, cx: &gpui::App) -> Placed {
     let natural = int_size(measured.natural);
     let below = |natural: i32, shrink: Pixels| (natural - f32::from(shrink).floor() as i32).max(0);
@@ -1167,20 +1173,26 @@ fn place_dialog(facts: &DialogFacts, measured: &Measured, cx: &gpui::App) -> Pla
         .then(|| saved_dialog_rows(cx))
         .flatten()
         .and_then(|(_, rows)| find_dialog_geometry(&rows, &facts.dialog_id));
-    let centred = centred_dialog_rect(
-        int_rect(measured.opener),
-        natural.expanded_to(minimum),
-        area,
-        IntMargins::default(),
-    );
+    let size_wanted = natural.expanded_to(minimum);
+    let first = facts
+        .beside
+        .and_then(|near| dialog_rect_beside(int_rect(near), size_wanted, area))
+        .unwrap_or_else(|| {
+            centred_dialog_rect(
+                int_rect(measured.opener),
+                size_wanted,
+                area,
+                IntMargins::default(),
+            )
+        });
     let rect = if is_wayland() {
         let size = match saved {
             Some(saved) if facts.resizable => {
                 saved.size().expanded_to(minimum).bounded_to(area.size())
             }
-            _ => centred.size(),
+            _ => first.size(),
         };
-        IntRect::from_point_size(centred.origin(), size)
+        IntRect::from_point_size(first.origin(), size)
     } else {
         let screens: Vec<IntRect> = cx
             .displays()
@@ -1198,7 +1210,7 @@ fn place_dialog(facts: &DialogFacts, measured: &Measured, cx: &gpui::App) -> Pla
                     IntMargins::default(),
                 )
             })
-            .unwrap_or(centred)
+            .unwrap_or(first)
     };
     Placed {
         bounds: pixel_rect(rect),

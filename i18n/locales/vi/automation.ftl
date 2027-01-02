@@ -130,6 +130,10 @@ automation-its-validation-did-not-let = Hàm kiểm tra của tập lệnh khôn
 
 automation-is-read-only-until-the = { $arg1 } ở chế độ chỉ đọc cho đến khi macro kết thúc
 
+automation-waits-for-your-answer = “{ $arg1 }” đang chờ câu trả lời trong hộp thoại của nó. Bạn vẫn xem được, nhưng không thể sửa phụ đề cho đến khi macro kết thúc.
+
+automation-show-dialog = Hiện hộp thoại
+
 automation-log = Nhật ký
 
 automation-loading-a-script-runs-its = Tải tập lệnh sẽ chạy mã của nó.

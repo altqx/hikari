@@ -155,6 +155,10 @@ automation-its-validation-did-not-let = A validação do script impediu a execu�
 
 automation-is-read-only-until-the = { $arg1 } fica somente leitura até a macro terminar
 
+automation-waits-for-your-answer = “{ $arg1 }” aguarda sua resposta na caixa de diálogo. Você pode navegar, mas as legendas não podem ser editadas até a macro terminar.
+
+automation-show-dialog = Mostrar caixa de diálogo
+
 automation-log = Registro
 
 automation-loading-a-script-runs-its = Carregar um script executa o código dele.

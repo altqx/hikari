@@ -18,6 +18,7 @@ pub mod inline_bar_order {
     pub const PROJECT_KEY_VALUES: u32 = 50;
     pub const PROJECT_OFFER: u32 = 60;
     pub const MKV_PROGRESS: u32 = 70;
+    pub const SCRIPT_DIALOG: u32 = 75;
     pub const DISK_CHANGE: u32 = 80;
     pub const ENCODING: u32 = 90;
     pub const HSS_FILE: u32 = 95;
