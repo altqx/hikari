@@ -94,7 +94,8 @@ pub(crate) const TOOLS_SIDE_BAR: [&str; 12] = [
     PLUGINS,
 ];
 
-pub(crate) const BESIDE_FIND: [&str; 4] = [SELECT_LINES, REMOVE_TAGS, ATTACHMENTS, EXPORT];
+pub(crate) const BESIDE_FIND: [&str; 5] =
+    [SELECT_LINES, REMOVE_TAGS, ATTACHMENTS, EXPORT, CHAPTERS];
 
 pub(crate) const MINIMUM_BODIES: [(&str, f32, f32); 23] = [
     (GRID, 240.0, 66.0),
