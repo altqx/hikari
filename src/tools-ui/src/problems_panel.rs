@@ -12,8 +12,8 @@ use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, ClickEvent, Context, Div, ElementId,
     Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Global, InteractiveElement as _,
     IntoElement, KeyDownEvent, ListAlignment, ListState, MouseButton, ParentElement as _, Pixels,
-    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window,
-    canvas, div, list, px, size,
+    Render, RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
+    Task, Window, canvas, div, list, px, size,
 };
 use hikari_ass::MAX_TEXT_IMPORT_SIZE;
 use hikari_dock::{
@@ -30,8 +30,8 @@ use hikari_node_effects::{bypass_passes, bypassed_nodes, graph_name_of, parse_gr
 use hikari_seams::{EditorField, ProblemMarker, TextOffsetSpace};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::controls::{
-    Button, CheckBox, ControlColours, ScrollBar, Tab, TabBar, ToolButton, label_height, over, rgba,
-    with_opacity,
+    Button, CheckBox, ControlColours, ScrollBar, Tab, TabBar, ToolButton, focus_outline,
+    label_height, over, pressable, rgba, with_opacity,
 };
 use hikari_shell::status_bar::tabular_figures;
 use hikari_shell::{
@@ -39,11 +39,11 @@ use hikari_shell::{
     DocumentSessionEntity, EditedCaret, EditorFocusEntity, EmptyStateView, GeneratedLinesChanged,
     GeneratedLinesReady, GeneratedLinesStore, I18nEntity, I18nHandle, LocaleChanged,
     LocaleDirectionExt as _, LogNoticeRequest, LogSeverity, MediaSessionHandle, MenuItem,
-    MessageBoxSpec, MessageChoice, MessageChoiceRole, MessageHost, NoticeSeverity, PanelDescriptor,
-    PanelHost, PanelRegistration, ProblemsEntity, ProblemsHandle, SettingsChanged, SettingsEntity,
+    MessageBoxSpec, MessageChoice, MessageChoiceRole, MessageHost, PanelDescriptor, PanelHost,
+    PanelRegistration, ProblemsEntity, ProblemsHandle, SettingsChanged, SettingsEntity,
     SettingsHandle, WorkspaceChanged, WorkspaceEntity, WorkspaceHandle, active_shell_window,
     active_theme, edited_caret, file_drop_area, panel_padding_px, panel_statuses, post_notice,
-    show_context_menu, show_line_in_grid, show_panel,
+    post_undo_notice, program_direction, show_context_menu, show_line_in_grid, show_panel,
 };
 use hikari_subtitle::{Line, SubtitleFormat};
 use hikari_theme::{Colour, TypeRole, UiFontStyled as _};
@@ -64,9 +64,10 @@ use crate::file_problems::{
     FILE_SOURCE, open_in_text_editor, place_text, rows_view, sentence, severity_of,
 };
 use crate::qc_notes_panel::{
-    QcEditing, QcEditorEvent, QcEditorText, QcModel, QcNoteEditor, QcRow, ReadKey,
+    ChipPress, QcEditing, QcEditorEvent, QcEditorText, QcModel, QcNoteEditor, QcRow, ReadKey,
     choose_notes_file, filter_chip, save_notes_file, toggle_listener,
 };
+use crate::refused_edit_key;
 
 mod file_notes;
 mod made_problems;
@@ -102,6 +103,114 @@ pub(super) struct PillChipSpec {
     pub(super) count: Option<SharedString>,
     pub(super) on: bool,
     pub(super) dot: Option<Colour>,
+}
+
+#[derive(IntoElement)]
+pub(super) struct PillChip {
+    spec: PillChipSpec,
+    on_press: ChipPress,
+}
+
+impl PillChip {
+    pub(super) fn new(
+        spec: PillChipSpec,
+        on_press: impl Fn(&(), &mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            spec,
+            on_press: Box::new(on_press),
+        }
+    }
+}
+
+impl RenderOnce for PillChip {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let spec = self.spec;
+        let c = ControlColours::active(cx);
+        let dir = program_direction(cx);
+        let base = if spec.on { c.select } else { c.raised };
+        let hover = over(c.hover, Some(base));
+        let pressed = over(c.pressed, Some(base));
+        let active_border = spec.dot.unwrap_or(c.accent);
+        let border = if spec.on {
+            active_border
+        } else if c.high_contrast {
+            c.line
+        } else {
+            with_opacity(c.line, 0.9)
+        };
+        let hover_border = if spec.on {
+            active_border
+        } else if c.high_contrast {
+            c.text
+        } else {
+            c.field_border_hover()
+        };
+        let a11y_label: SharedString = match &spec.count {
+            Some(count) => format!("{} {count}", spec.label).into(),
+            None => spec.label.clone(),
+        };
+        let count_bg = (!c.high_contrast)
+            .then(|| rgba(with_opacity(c.text, if spec.on { 0.12 } else { 0.08 })));
+        let count_ink = rgba(if spec.on { c.text } else { c.muted });
+        let chip = div()
+            .id(spec.id.clone())
+            .role(Role::Button)
+            .aria_label(a11y_label)
+            .aria_toggled(spec.on.into())
+            .relative()
+            .flex()
+            .flex_row_for(dir)
+            .items_center()
+            .gap(px(5.0))
+            .min_h(px(CHIP_HEIGHT))
+            .py(px(2.0))
+            .px(px(8.0))
+            .rounded_full()
+            .bg(rgba(base))
+            .border_1()
+            .border_color(rgba(border))
+            .cursor_pointer()
+            .hover(move |s| s.bg(rgba(hover)).border_color(rgba(hover_border)))
+            .active(move |s| s.bg(rgba(pressed)))
+            .when_some(spec.dot, |d, dot| {
+                d.child(div().size(px(6.0)).flex_none().rounded_full().bg(rgba(dot)))
+            })
+            .child(
+                div()
+                    .max_w(px(180.0))
+                    .truncate()
+                    .type_role(TypeRole::SMALL, cx)
+                    .when(spec.on, |d| d.font_weight(FontWeight::SEMIBOLD))
+                    .text_color(rgba(c.text))
+                    .child(spec.label),
+            )
+            .when_some(spec.count, |d, count| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .px(px(5.0))
+                        .rounded_full()
+                        .when_some(count_bg, |pill, bg| pill.bg(bg))
+                        .type_role(TypeRole::SMALL, cx)
+                        .font_features(tabular_figures())
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(count_ink)
+                        .child(count),
+                )
+            });
+        let on_press = self.on_press;
+        let (chip, ringed) = pressable(
+            &spec.id,
+            chip,
+            move |window, cx| on_press(&(), window, cx),
+            window,
+            cx,
+        );
+        chip.when(ringed, |chip| {
+            chip.child(focus_outline(CHIP_HEIGHT / 2.0, 1.0, &c))
+        })
+    }
 }
 
 fn fix_menu_row(title: String, source_name: String, fix: usize) -> MenuItem {
@@ -203,10 +312,7 @@ pub fn qc_notes_menu_rows() -> Vec<MenuItem> {
             "qc-notes-mark-all-as-not-done",
         ),
         MenuItem::Separator,
-        MenuItem::command(
-            QC_DELETE_ALL_COMMAND_ID,
-            "qc-notes-delete-all-notes-969363af",
-        ),
+        MenuItem::command(QC_DELETE_ALL_COMMAND_ID, "qc-notes-delete-all-notes"),
     ]
 }
 
@@ -2065,41 +2171,21 @@ impl ProblemsPanelView {
 
     pub(crate) fn delete_all_qc_notes(&mut self, cx: &mut Context<Self>) {
         self.refresh_qc(cx);
-        let spec = MessageBoxSpec {
-            title: self
-                .tr("qc-notes-delete-all-notes-72d7184f", cx)
-                .to_string(),
-            text: self.tr_count("qc-notes-delete-all-qc-note-s", self.qc.total(), cx),
-            detail: Some(self.tr("qc-notes-undo-brings-them-back", cx).to_string()),
-            severity: NoticeSeverity::Warning,
-            choices: vec![
-                MessageChoice::new(
-                    "delete",
-                    self.tr("qc-notes-delete-all", cx).to_string(),
-                    MessageChoiceRole::Destructive,
-                    false,
-                ),
-                MessageChoice::new(
-                    "cancel",
-                    self.tr("qc-notes-cancel", cx).to_string(),
-                    MessageChoiceRole::Reject,
-                    true,
-                ),
-            ],
-            ..Default::default()
+        let Some((_, session)) = self.active_document(cx) else {
+            return;
         };
-        let panel = cx.entity().downgrade();
-        self.qc_messages.update(cx, |host, cx| {
-            host.ask(
-                spec,
-                Some(Box::new(move |outcome, _, cx| {
-                    if outcome.choice_id == "delete" {
-                        let _ = panel.update(cx, |p, cx| p.remove_all_qc_notes(cx));
-                    }
-                })),
-                cx,
-            )
-        });
+        let count = self.qc.total();
+        if !self.remove_all_qc_notes(cx) {
+            if let Some(reason) = refused_edit_key(session.read(cx).session()) {
+                self.say(self.tr(reason, cx), cx);
+            }
+            return;
+        }
+        if count > 0 {
+            let title = self.tr("qc-notes-delete-all-notes", cx);
+            let text = self.tr_count("qc-notes-deleted-qc-note-s", count, cx);
+            post_undo_notice(&session, title, text, cx);
+        }
     }
 
     pub fn mark_all_qc_notes_not_done(&mut self, cx: &mut Context<Self>) -> bool {
@@ -2743,90 +2829,9 @@ impl ProblemsPanelView {
             .font_features(tabular_figures())
     }
 
-    pub(super) fn pill_filter_chip(
-        &self,
-        spec: PillChipSpec,
-        c: &ControlColours,
-        cx: &App,
-        on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> impl IntoElement {
-        let dir = self.i18n.read(cx).direction();
-        let base = if spec.on { c.select } else { c.raised };
-        let hover = over(c.hover, Some(base));
-        let pressed = over(c.pressed, Some(base));
-        let active_border = spec.dot.unwrap_or(c.accent);
-        let border = if spec.on {
-            active_border
-        } else if c.high_contrast {
-            c.line
-        } else {
-            with_opacity(c.line, 0.9)
-        };
-        let hover_border = if spec.on {
-            active_border
-        } else if c.high_contrast {
-            c.text
-        } else {
-            c.field_border_hover()
-        };
-        let a11y_label: SharedString = match &spec.count {
-            Some(count) => format!("{} {count}", spec.label).into(),
-            None => spec.label.clone(),
-        };
-        let count_bg = (!c.high_contrast)
-            .then(|| rgba(with_opacity(c.text, if spec.on { 0.12 } else { 0.08 })));
-        let count_ink = rgba(if spec.on { c.text } else { c.muted });
-        div()
-            .id(spec.id)
-            .role(Role::Button)
-            .aria_label(a11y_label)
-            .aria_toggled(spec.on.into())
-            .flex()
-            .flex_row_for(dir)
-            .items_center()
-            .gap(px(5.0))
-            .min_h(px(CHIP_HEIGHT))
-            .py(px(2.0))
-            .px(px(8.0))
-            .rounded_full()
-            .bg(rgba(base))
-            .border_1()
-            .border_color(rgba(border))
-            .cursor_pointer()
-            .hover(move |s| s.bg(rgba(hover)).border_color(rgba(hover_border)))
-            .active(move |s| s.bg(rgba(pressed)))
-            .on_click(on_click)
-            .when_some(spec.dot, |d, dot| {
-                d.child(div().size(px(6.0)).flex_none().rounded_full().bg(rgba(dot)))
-            })
-            .child(
-                div()
-                    .max_w(px(180.0))
-                    .truncate()
-                    .type_role(TypeRole::SMALL, cx)
-                    .when(spec.on, |d| d.font_weight(FontWeight::SEMIBOLD))
-                    .text_color(rgba(c.text))
-                    .child(spec.label),
-            )
-            .when_some(spec.count, |d, count| {
-                d.child(
-                    div()
-                        .flex_none()
-                        .px(px(5.0))
-                        .rounded_full()
-                        .when_some(count_bg, |pill, bg| pill.bg(bg))
-                        .type_role(TypeRole::SMALL, cx)
-                        .font_features(tabular_figures())
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(count_ink)
-                        .child(count),
-                )
-            })
-    }
-
     fn severity_chips(&self, c: &ControlColours, cx: &mut Context<Self>) -> Div {
         let listed = self.listed(cx);
-        let mut row = self.chip_row(cx).child(self.pill_filter_chip(
+        let mut row = self.chip_row(cx).child(PillChip::new(
             PillChipSpec {
                 id: "problemsSeverityAll".into(),
                 label: self.tr("qc-notes-all", cx),
@@ -2834,8 +2839,6 @@ impl ProblemsPanelView {
                 on: self.severity_filter.is_none(),
                 dot: None,
             },
-            c,
-            cx,
             cx.listener(|this, _, _, cx| this.set_severity_filter(None, cx)),
         ));
         for chip in &listed.severities {
@@ -2850,7 +2853,7 @@ impl ProblemsPanelView {
             );
             let on = self.severity_filter.map(severity_id) == Some(chip.id);
             let id = chip.id;
-            row = row.child(self.pill_filter_chip(
+            row = row.child(PillChip::new(
                 PillChipSpec {
                     id: ElementId::from((ElementId::from("problemsSeverity"), id)),
                     label: name,
@@ -2858,8 +2861,6 @@ impl ProblemsPanelView {
                     on,
                     dot: Some(severity_ink(id, c)),
                 },
-                c,
-                cx,
                 cx.listener(move |this, _, _, cx| {
                     this.set_severity_filter((!on).then_some(id), cx)
                 }),
@@ -2868,9 +2869,9 @@ impl ProblemsPanelView {
         row
     }
 
-    fn source_chips(&self, c: &ControlColours, cx: &mut Context<Self>) -> Div {
+    fn source_chips(&self, cx: &mut Context<Self>) -> Div {
         let listed = self.listed(cx);
-        let mut row = self.chip_row(cx).child(self.pill_filter_chip(
+        let mut row = self.chip_row(cx).child(PillChip::new(
             PillChipSpec {
                 id: "problemsSourceAll".into(),
                 label: self.tr("qc-notes-all-sources", cx),
@@ -2878,14 +2879,12 @@ impl ProblemsPanelView {
                 on: self.source_filter.is_none(),
                 dot: None,
             },
-            c,
-            cx,
             cx.listener(|this, _, _, cx| this.set_source_filter(None, cx)),
         ));
         for chip in &listed.sources {
             let on = self.source_filter.as_deref() == Some(chip.id.as_str());
             let id = chip.id.clone();
-            row = row.child(self.pill_filter_chip(
+            row = row.child(PillChip::new(
                 PillChipSpec {
                     id: ElementId::from((ElementId::from("problemsSource"), chip.id.clone())),
                     label: chip.name.clone().into(),
@@ -2893,8 +2892,6 @@ impl ProblemsPanelView {
                     on,
                     dot: None,
                 },
-                c,
-                cx,
                 cx.listener(move |this, _, _, cx| {
                     this.set_source_filter((!on).then_some(id.as_str()), cx)
                 }),
@@ -3638,11 +3635,11 @@ impl Render for ProblemsPanelView {
         if problem_count > 0 {
             root = root
                 .child(self.severity_chips(&c, cx))
-                .child(self.source_chips(&c, cx));
+                .child(self.source_chips(cx));
         }
         let has_kinds = page == Some(Page::Notes);
         if has_kinds && total > 0 {
-            root = root.child(self.kind_chips(&c, cx));
+            root = root.child(self.kind_chips(cx));
         }
         let shows_sections = if has_kinds {
             self.note_kind == Some(NoteKind::Qc)

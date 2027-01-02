@@ -28,8 +28,6 @@ qc-notes-export-notes = 메모 내보내기…
 
 qc-notes-mark-all-as-not-done = 모두 완료 안 됨으로 표시
 
-qc-notes-delete-all-notes-969363af = 모든 메모 삭제…
-
 # disambiguation: A problem's message, then its source
 qc-notes-text-c10c16c0 = { $arg1 } · { $arg2 }
 
@@ -109,17 +107,9 @@ qc-notes-cancel = 취소
 
 qc-notes-could-not-be-read = { $arg1 }(을)를 읽지 못했습니다: { $arg2 }
 
-qc-notes-delete-all-notes-72d7184f = 모든 메모 삭제
+qc-notes-delete-all-notes = 모든 메모 삭제
 
-qc-notes-delete-all-qc-note-s =
-    { $count ->
-        [0] 이 파일에서 삭제할 QC 메모가 없습니다.
-       *[other] 이 파일에서 QC 메모 { $count }개를 모두 삭제하시겠습니까?
-    }
-
-qc-notes-undo-brings-them-back = 이 작업은 실행 취소할 수 있습니다.
-
-qc-notes-delete-all = 모두 삭제
+qc-notes-deleted-qc-note-s = QC 메모 { $count }개를 삭제했습니다.
 
 qc-notes-no-quick-fixes = 빠른 수정 없음
 

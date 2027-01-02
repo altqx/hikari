@@ -95,3 +95,5 @@ Found on the way: the Style manager's message box kept "Status of deleted styles
 commit errors (A7); its errors are titled "New style" and "Save style" now. `font_catalogs_controller.cpp:393`
 says legacy logged "Cannot add external font file" silently, but the hook at application.cpp:814 logs it as a
 notice; NT1 keeps that (a warning toast titled "Font catalogs").
+
+Since [ADR 0042](../adr/0042-the-document-stays-in-reach.md), two questions are notices with Undo: **Delete all notes** ("Deleted %1 QC notes.") and the Shift times and Timing postprocessor panels' **Delete preset** ("Deleted the preset “%1”."). Delete preset still asks while notices as toasts are off. An invalid regular expression in Select lines shows under its field instead of as a notice.

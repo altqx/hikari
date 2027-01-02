@@ -28,8 +28,6 @@ qc-notes-export-notes = Ekspor catatan…
 
 qc-notes-mark-all-as-not-done = Tandai semua belum selesai
 
-qc-notes-delete-all-notes-969363af = Hapus semua catatan…
-
 # disambiguation: A problem's message, then its source
 qc-notes-text-c10c16c0 = { $arg1 } · { $arg2 }
 
@@ -77,13 +75,9 @@ qc-notes-cancel = Batal
 
 qc-notes-could-not-be-read = Tidak dapat membaca { $arg1 }: { $arg2 }
 
-qc-notes-delete-all-notes-72d7184f = Hapus semua catatan
+qc-notes-delete-all-notes = Hapus semua catatan
 
-qc-notes-delete-all-qc-note-s = Hapus semua { $count } catatan QC dari berkas ini?
-
-qc-notes-undo-brings-them-back = Tindakan ini dapat diurungkan.
-
-qc-notes-delete-all = Hapus semua
+qc-notes-deleted-qc-note-s = { $count } catatan QC dihapus.
 
 qc-notes-no-quick-fixes = Tidak ada perbaikan cepat
 

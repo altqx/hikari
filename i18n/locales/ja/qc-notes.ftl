@@ -28,8 +28,6 @@ qc-notes-export-notes = メモを書き出し…
 
 qc-notes-mark-all-as-not-done = すべて未完了にする
 
-qc-notes-delete-all-notes-969363af = すべてのメモを削除…
-
 # disambiguation: A problem's message, then its source
 qc-notes-text-c10c16c0 = { $arg1 } · { $arg2 }
 
@@ -77,13 +75,9 @@ qc-notes-cancel = キャンセル
 
 qc-notes-could-not-be-read = { $arg1 } を読み込めませんでした: { $arg2 }
 
-qc-notes-delete-all-notes-72d7184f = すべてのメモを削除
+qc-notes-delete-all-notes = すべてのメモを削除
 
-qc-notes-delete-all-qc-note-s = このファイルから { $count } 件の QC メモをすべて削除しますか？
-
-qc-notes-undo-brings-them-back = 元に戻せます。
-
-qc-notes-delete-all = すべて削除
+qc-notes-deleted-qc-note-s = { $count } 件の QC メモを削除しました。
 
 qc-notes-no-quick-fixes = クイックフィックスはありません
 

@@ -28,8 +28,6 @@ qc-notes-export-notes = 导出备注…
 
 qc-notes-mark-all-as-not-done = 全部标记为未完成
 
-qc-notes-delete-all-notes-969363af = 删除所有备注…
-
 # disambiguation: A problem's message, then its source
 qc-notes-text-c10c16c0 = { $arg1 } · { $arg2 }
 
@@ -77,13 +75,9 @@ qc-notes-cancel = 取消
 
 qc-notes-could-not-be-read = 无法读取 { $arg1 }：{ $arg2 }
 
-qc-notes-delete-all-notes-72d7184f = 删除所有备注
+qc-notes-delete-all-notes = 删除所有备注
 
-qc-notes-delete-all-qc-note-s = 确定要从此文件中删除全部 { $count } 条 QC 备注吗？
-
-qc-notes-undo-brings-them-back = 此操作可撤销。
-
-qc-notes-delete-all = 全部删除
+qc-notes-deleted-qc-note-s = 已删除 { $count } 条 QC 备注。
 
 qc-notes-no-quick-fixes = 无快速修复
 

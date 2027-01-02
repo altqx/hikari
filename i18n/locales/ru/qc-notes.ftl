@@ -28,8 +28,6 @@ qc-notes-export-notes = Экспортировать заметки…
 
 qc-notes-mark-all-as-not-done = Отметить все как невыполненные
 
-qc-notes-delete-all-notes-969363af = Удалить все заметки…
-
 qc-notes-text-c10c16c0 = { $arg1 } · { $arg2 }
 
 qc-notes-add-qc-note = Добавить заметку QC…
@@ -124,19 +122,9 @@ qc-notes-cancel = Отмена
 
 qc-notes-could-not-be-read = Не удалось прочитать { $arg1 }: { $arg2 }
 
-qc-notes-delete-all-notes-72d7184f = Удалить все заметки
+qc-notes-delete-all-notes = Удалить все заметки
 
-qc-notes-delete-all-qc-note-s =
-    { $count ->
-        [one] Удалить { $count } заметку QC из этого файла?
-        [few] Удалить все { $count } заметки QC из этого файла?
-        [many] Удалить все { $count } заметок QC из этого файла?
-       *[other] Удалить все { $count } заметки QC из этого файла?
-    }
-
-qc-notes-undo-brings-them-back = Это действие можно отменить.
-
-qc-notes-delete-all = Удалить все
+qc-notes-deleted-qc-note-s = Удалено заметок QC: { $count }.
 
 qc-notes-no-quick-fixes = Нет быстрых исправлений
 

@@ -28,8 +28,6 @@ qc-notes-export-notes = குறிப்புகளை ஏற்றுமத�
 
 qc-notes-mark-all-as-not-done = அனைத்தையும் முடியாதவை எனக் குறி
 
-qc-notes-delete-all-notes-969363af = எல்லாக் குறிப்புகளையும் நீக்கு…
-
 # disambiguation: A problem's message, then its source
 qc-notes-text-c10c16c0 = { $arg1 } · { $arg2 }
 
@@ -109,17 +107,13 @@ qc-notes-cancel = ரத்துசெய்
 
 qc-notes-could-not-be-read = { $arg1 }-ஐப் படிக்க முடியவில்லை: { $arg2 }
 
-qc-notes-delete-all-notes-72d7184f = எல்லாக் குறிப்புகளையும் நீக்கு
+qc-notes-delete-all-notes = எல்லாக் குறிப்புகளையும் நீக்கு
 
-qc-notes-delete-all-qc-note-s =
+qc-notes-deleted-qc-note-s =
     { $count ->
-        [one] இந்தக் கோப்பிலிருந்து { $count } QC குறிப்பை நீக்கவா?
-       *[other] இந்தக் கோப்பிலிருந்து எல்லா { $count } QC குறிப்புகளையும் நீக்கவா?
+        [one] { $count } QC குறிப்பு நீக்கப்பட்டது.
+       *[other] { $count } QC குறிப்புகள் நீக்கப்பட்டன.
     }
-
-qc-notes-undo-brings-them-back = இதைச் செயல்தவிர்க்கலாம்.
-
-qc-notes-delete-all = அனைத்தையும் நீக்கு
 
 qc-notes-no-quick-fixes = விரைவுத் திருத்தங்கள் இல்லை
 

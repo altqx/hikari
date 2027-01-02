@@ -28,8 +28,6 @@ qc-notes-export-notes = 匯出備註…
 
 qc-notes-mark-all-as-not-done = 全部標記為未完成
 
-qc-notes-delete-all-notes-969363af = 刪除所有備註…
-
 # disambiguation: A problem's message, then its source
 qc-notes-text-c10c16c0 = { $arg1 } · { $arg2 }
 
@@ -77,13 +75,9 @@ qc-notes-cancel = 取消
 
 qc-notes-could-not-be-read = 無法讀取 { $arg1 }：{ $arg2 }
 
-qc-notes-delete-all-notes-72d7184f = 刪除所有備註
+qc-notes-delete-all-notes = 刪除所有備註
 
-qc-notes-delete-all-qc-note-s = 要從這份檔案刪除全部 { $count } 則 QC 備註嗎？
-
-qc-notes-undo-brings-them-back = 此動作可以復原。
-
-qc-notes-delete-all = 全部刪除
+qc-notes-deleted-qc-note-s = 已刪除 { $count } 則 QC 備註。
 
 qc-notes-no-quick-fixes = 沒有快速修正
 
