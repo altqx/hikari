@@ -21,7 +21,7 @@ pub use atomic::{
     read_file_cancellable_bounded,
 };
 pub use attachments::{
-    AttachmentFile, AttachmentRow, AttachmentWarning, AttachmentWindowModel, ExtractOutcome,
+    AttachmentFile, AttachmentList, AttachmentRow, AttachmentWarning, ExtractOutcome,
     LARGE_ATTACHMENT_BYTES, LARGE_TOTAL_BYTES, MAX_ATTACHMENT_BYTES, attach_loaded_files,
     attachment_file_path, attachment_rows, attachment_warnings, attachment_warnings_for_files,
     can_attach, extract_attachment, load_attachment_files, remove_attachments,

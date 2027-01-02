@@ -8,6 +8,8 @@ attachments-attachments-67eef1e3 = Anexos
 
 attachments-could-not-read-nothing-was = Não foi possível ler "{ $arg1 }". Nada foi anexado.
 
+attachments-not-fonts-or-images = Não foi possível anexar { $arg1 }. Somente fontes e imagens podem ser anexadas.
+
 attachments-attachments-22ca1048 = Anexos…
 
 attachments-lists-the-fonts-and-graphics = Lista as fontes e imagens anexadas às legendas
@@ -32,6 +34,12 @@ attachments-extracted =
        *[other] { $count } anexos extraídos
     }
 
+attachments-removed =
+    { $count ->
+        [one] { $count } anexo removido
+       *[other] { $count } anexos removidos
+    }
+
 attachments-show-the-folder = Mostrar a pasta
 
 attachments-already-exists-replace-it = "{ $arg1 }" já existe. Substituir?
@@ -41,12 +49,6 @@ attachments-replace = Substituir
 attachments-replace-all = Substituir todos
 
 attachments-skip = Ignorar
-
-attachments-name = Nome
-
-attachments-type = Tipo
-
-attachments-size = Tamanho
 
 attachments-these-subtitles-have-no-attachments = Estas legendas não têm anexos.
 
@@ -58,6 +60,8 @@ attachments-graphic = Imagem
 
 attachments-attached-fonts-are-used-to = Fontes anexadas acompanham o arquivo e renderizam suas legendas. Extrair salva uma cópia sem alterar as legendas.
 
+attachments-drop-files-here = Você também pode soltar arquivos de fonte e imagem aqui.
+
 attachments-attach-font = Anexar fonte…
 
 attachments-attach-graphic = Anexar imagem…
@@ -65,8 +69,6 @@ attachments-attach-graphic = Anexar imagem…
 attachments-extract-f61e919d = Extrair…
 
 attachments-remove = Remover
-
-attachments-close = Fechar
 
 attachments-font-files-ttf-ttc-otf = Arquivos de fonte (*.ttf *.ttc *.otf *.otc)
 

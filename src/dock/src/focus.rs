@@ -12,6 +12,7 @@ const PANEL_CYCLE_ORDER: &[&str] = &[
     "timing",
     "Postprocessor",
     "RemoveTags",
+    "Attachments",
     "History",
     "search",
     "SelectLines",

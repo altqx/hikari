@@ -16,7 +16,7 @@ use super::{
     in_shell_window, is_locked, is_plugin_panel, panels,
 };
 
-const API_PANELS: [&str; 28] = [
+const API_PANELS: [&str; 29] = [
     "Video",
     "Audio",
     "Original",
@@ -45,6 +45,7 @@ const API_PANELS: [&str; 28] = [
     "MuxQueue",
     "SelectLines",
     "RemoveTags",
+    "Attachments",
 ];
 
 fn api_place(rust_name: &str) -> Option<usize> {

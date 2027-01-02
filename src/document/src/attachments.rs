@@ -1,8 +1,8 @@
 use crate::atomic::atomic_write;
-use crate::session::{Command, DocumentSession, SubtitleDocument};
+use crate::session::{Command, DocumentSession};
 use hikari_subtitle::{
-    AttachmentKind, SubtitleFormat, attachment_bytes, attachment_name, attachments,
-    embedding_restricted, names_windows_device,
+    AttachedFontSections, AttachmentKind, SharedLine, SubtitleFormat, attachment_bytes,
+    attachment_name, attachments, embedding_restricted, names_windows_device,
 };
 use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions};
@@ -49,19 +49,21 @@ pub enum ExtractOutcome {
     Failed,
 }
 
-/// View model for the attachments list window, tracking rows, selection, and action availability.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AttachmentWindowModel {
+/// The attachments listed in a panel: rows, selection, and action availability.
+#[derive(Debug, Clone)]
+pub struct AttachmentList {
+    sections: Option<AttachedFontSections<SharedLine>>,
     rows: Vec<AttachmentRow>,
     selected: BTreeSet<usize>,
     anchor: Option<usize>,
     can_attach: bool,
 }
 
-impl AttachmentWindowModel {
+impl AttachmentList {
     /// Builds a model synchronized with `session`.
     pub fn from_session(session: &DocumentSession) -> Self {
         Self {
+            sections: AttachedFontSections::with_graphics(session.parts()),
             rows: attachment_rows(session),
             selected: BTreeSet::new(),
             anchor: None,
@@ -69,13 +71,26 @@ impl AttachmentWindowModel {
         }
     }
 
-    /// Refreshes rows and capabilities from `session`, dropping any selection indices that no longer exist.
+    /// Refreshes rows and capabilities from `session`. The selection stays on the attachments it was on.
     pub fn sync(&mut self, session: &DocumentSession) {
-        self.rows = attachment_rows(session);
         self.can_attach = can_attach(session);
-        let len = self.rows.len();
-        self.selected.retain(|&idx| idx < len);
-        self.anchor = self.anchor.filter(|&idx| idx < len);
+        let sections = AttachedFontSections::with_graphics(session.parts());
+        if sections == self.sections {
+            return;
+        }
+        self.sections = sections;
+        let before = std::mem::replace(&mut self.rows, attachment_rows(session));
+        let mut unclaimed: Vec<Option<&AttachmentRow>> = self.rows.iter().map(Some).collect();
+        let moved: Vec<Option<usize>> = before
+            .iter()
+            .map(|row| {
+                let now = unclaimed.iter().position(|other| *other == Some(row))?;
+                unclaimed[now] = None;
+                Some(now)
+            })
+            .collect();
+        self.selected = self.selected.iter().filter_map(|&row| moved[row]).collect();
+        self.anchor = self.anchor.and_then(|row| moved[row]);
     }
 
     pub fn rows(&self) -> &[AttachmentRow] {
@@ -128,6 +143,10 @@ impl AttachmentWindowModel {
         }
     }
 
+    pub fn select_all(&mut self) {
+        self.selected = (0..self.rows.len()).collect();
+    }
+
     /// Moves one row up or down from the anchor, as [`Self::choose`].
     pub fn step(&mut self, down: bool, extend: bool, toggle: bool) {
         let row = match (self.anchor, down) {
@@ -156,15 +175,6 @@ fn read_attachment_file(path: &Path) -> Option<AttachmentFile> {
         return None;
     }
     Some(AttachmentFile { name, bytes })
-}
-
-fn remove_named(document: &mut SubtitleDocument, kind: AttachmentKind, name: &[u8]) {
-    let listed = attachments(document.parts());
-    for (idx, item) in listed.iter().enumerate().rev() {
-        if item.kind == kind && item.name.as_slice() == name {
-            document.remove_attachment(idx);
-        }
-    }
 }
 
 /// Returns whether `session` can accept ASS attachments in its current state.
@@ -230,49 +240,55 @@ pub fn load_attachment_files(paths: &[PathBuf]) -> Result<Vec<AttachmentFile>, S
         .collect()
 }
 
-/// Returns size and licence warnings for attaching `files` to `session`.
+/// Returns size and licence warnings for attaching `fonts` and `graphics` to `session`.
 pub fn attachment_warnings(
     session: &DocumentSession,
-    fonts: bool,
-    files: &[AttachmentFile],
+    fonts: &[AttachmentFile],
+    graphics: &[AttachmentFile],
 ) -> Vec<AttachmentWarning> {
     let attached = attachment_rows(session)
         .into_iter()
-        .fold(0u64, |acc, row| acc.saturating_add(row.size as u64));
-    attachment_warnings_for_files(fonts, attached, files)
+        .map(|row| row.size as u64);
+    let attached: u64 = attached.sum();
+    let font_bytes: u64 = fonts.iter().map(|file| file.bytes.len() as u64).sum();
+    let mut warnings = attachment_warnings_for_files(true, attached, fonts);
+    warnings.retain(|warning| !matches!(warning, AttachmentWarning::LargeTotal { .. }));
+    warnings.extend(attachment_warnings_for_files(
+        false,
+        attached + font_bytes,
+        graphics,
+    ));
+    warnings
 }
 
-/// Attaches preloaded files to `session` in a single undo step.
+/// Attaches `fonts` and `graphics` to `session` in a single undo step.
 pub fn attach_loaded_files(
     session: &mut DocumentSession,
-    kind: AttachmentKind,
-    files: &[AttachmentFile],
-    replace_same_name: bool,
+    fonts: &[AttachmentFile],
+    graphics: &[AttachmentFile],
 ) -> bool {
-    if files.is_empty() || !can_attach(session) {
+    let step_name: &[u8] = match (fonts.is_empty(), graphics.is_empty()) {
+        (true, true) => return false,
+        (false, true) => b"Attach fonts",
+        (true, false) => b"Attach graphics",
+        (false, false) => b"Attach files",
+    };
+    if !can_attach(session) {
         return false;
     }
-    let step_name: &[u8] = if kind == AttachmentKind::Font {
-        b"Attach fonts"
-    } else {
-        b"Attach graphics"
-    };
+    let fonts = fonts.iter().map(|file| (AttachmentKind::Font, file));
+    let graphics = graphics.iter().map(|file| (AttachmentKind::Graphic, file));
+    let mut files = fonts.chain(graphics);
     let command = Command::new(
         step_name,
         session.revision(),
         BTreeSet::new(),
         false,
         |doc| {
-            for file in files {
+            files.all(|(kind, file)| {
                 let name = attachment_name(kind, file.name.as_bytes());
-                if replace_same_name {
-                    remove_named(doc, kind, &name);
-                }
-                if !doc.add_attachment(kind, &name, &file.bytes) {
-                    return false;
-                }
-            }
-            true
+                doc.add_attachment(kind, &name, &file.bytes)
+            })
         },
     );
     session.run(command).is_ok()

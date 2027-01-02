@@ -63,7 +63,9 @@ notice (UpdateAurNotice.qml) is gone: an AUR install's release opens the update 
 
 Written files tell it in a toast since 2027-01: Export as, when nothing was lost, with **Show the file**, and
 Attachments' Extract, with the count and **Show the folder**. Extract's question about a file that exists
-offers Replace, Replace all (when more files are waiting) and Skip.
+offers Replace, Replace all (when more files are waiting) and Skip; files it couldn’t write are an error notice, no longer
+a box. The [Attachments panel](attachments.md)’s Remove tells its count with Undo, and a dropped file that is no font or
+image is named in a warning.
 
 The document stays in reach ([ADR 0042](../adr/0042-the-document-stays-in-reach.md)): Source control's
 “Drivers are set up” box is a notice, a warning when something was left undone. Undoing a commit that isn't

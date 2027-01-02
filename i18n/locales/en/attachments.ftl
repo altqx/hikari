@@ -8,6 +8,8 @@ attachments-attachments-67eef1e3 = Attachments
 
 attachments-could-not-read-nothing-was = Couldn’t read “{ $arg1 }”. Nothing was attached.
 
+attachments-not-fonts-or-images = Couldn’t attach { $arg1 }. Only fonts and images can be attached.
+
 attachments-attachments-22ca1048 = Attachments…
 
 attachments-lists-the-fonts-and-graphics = Lists the fonts and graphics attached to the subtitles
@@ -32,6 +34,12 @@ attachments-extracted =
        *[other] Extracted { $count } attachments
     }
 
+attachments-removed =
+    { $count ->
+        [one] Removed { $count } attachment
+       *[other] Removed { $count } attachments
+    }
+
 attachments-show-the-folder = Show the folder
 
 attachments-already-exists-replace-it = “{ $arg1 }” already exists. Replace it?
@@ -41,12 +49,6 @@ attachments-replace = Replace
 attachments-replace-all = Replace all
 
 attachments-skip = Skip
-
-attachments-name = Name
-
-attachments-type = Type
-
-attachments-size = Size
 
 attachments-these-subtitles-have-no-attachments = These subtitles have no attachments.
 
@@ -58,6 +60,8 @@ attachments-graphic = Graphic
 
 attachments-attached-fonts-are-used-to = Attached fonts travel with the file and render its subtitles. Extracting writes a copy without changing the subtitles.
 
+attachments-drop-files-here = You can also drop font and image files here.
+
 attachments-attach-font = Attach font…
 
 attachments-attach-graphic = Attach graphic…
@@ -65,8 +69,6 @@ attachments-attach-graphic = Attach graphic…
 attachments-extract-f61e919d = Extract…
 
 attachments-remove = Remove
-
-attachments-close = Close
 
 attachments-font-files-ttf-ttc-otf = Font files (*.ttf *.ttc *.otf *.otc)
 
