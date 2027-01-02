@@ -1,48 +1,16 @@
-karaoke-syllable = அசை { $arg1 }
-
-karaoke-syllables = அசைகள் { $arg1 }
-
-karaoke-unclosed-syllable = மூடப்படாத அசை
-
 karaoke-a-karaoke-tag-has-no = ஒரு கரோக்கி குறிச்சொல்லுக்குக் கால அளவு இல்லை, அல்லது அதன் மேலெழுதல் தொகுதி மூடப்படவில்லை
-
-karaoke-not-read-by-the-audio = ஆடியோ திருத்தியால் படிக்கப்படவில்லை
 
 karaoke-no-karaoke-tag-s-duration = எந்தக் கரோக்கி குறிச்சொல்லும் எண் கால அளவுடன் (\k50 போன்றவை) தொடங்கவில்லை, எனவே ஆடியோ திருத்தி வரியை மீண்டும் பிரிக்கிறது
 
-karaoke-other-syllables-in-the-audio = ஆடியோ திருத்தியில் வேறு அசைகள்
-
 karaoke-the-audio-editor-splits-at = ஆடியோ திருத்தி ஒவ்வொரு \k குறிச்சொல்லிலும் பிரித்து அதன் கால அளவை வேறுவிதமாகப் படிக்கிறது; எனவே \keep, \kfo50 அல்லது \k(50) போன்ற குறிச்சொற்கள் இயக்கத்துடன் பொருந்தாது
-
-karaoke-syllables-don-t-match-the = அசைகள் வரியுடன் பொருந்தவில்லை
 
 karaoke-the-syllables-last-s-the = அசைகளின் மொத்தம் { $arg1 } s; வரி { $arg2 } s
 
-karaoke-zero-length-syllable = பூஜ்ஜிய நீள அசை
+karaoke-zero-length-syllables = பூஜ்ஜிய நீள அசைகள்: { $arg1 }
 
-karaoke-syllable-outside-the-line = வரிக்கு வெளியே உள்ள அசை
+karaoke-syllables-outside-the-line = வரிக்கு வெளியே உள்ள அசைகள்: { $arg1 }
 
 karaoke-no-karaoke-problems-found = கரோக்கி சிக்கல்கள் எதுவும் இல்லை
-
-karaoke-karaoke-problems = கரோக்கி சிக்கல்கள்
-
-karaoke-line-0fc660c8 = வரி
-
-karaoke-check = சரிபார்ப்பு
-
-karaoke-detail = விவரம்
-
-karaoke-line-f27821f9 = வரி { $arg1 }: { $arg2 }. { $arg3 }
-
-karaoke-1-more-problem-not-listed = மேலும் 1 சிக்கல் பட்டியலிடப்படவில்லை; இவற்றைச் சரிசெய்து மீண்டும் சரிபார்க்கவும்
-
-karaoke-more-problems-not-listed-fix =
-    { $count ->
-        [one] மேலும் { $count } சிக்கல் பட்டியலிடப்படவில்லை; இவற்றைச் சரிசெய்து மீண்டும் சரிபார்க்கவும்
-       *[other] மேலும் { $count } சிக்கல்கள் பட்டியலிடப்படவில்லை; இவற்றைச் சரிசெய்து மீண்டும் சரிபார்க்கவும்
-    }
-
-karaoke-re-check = மீண்டும் சரிபார்
 
 karaoke-close = மூடு
 
@@ -191,5 +159,3 @@ karaoke-ctrl-z = Ctrl+Z
 karaoke-undo = செயல்தவிர்
 
 karaoke-accept-all-suggestions = எல்லாப் பரிந்துரைகளையும் ஏற்றுக்கொள்
-
-karaoke-check-karaoke = கரோக்கியைச் சரிபார்

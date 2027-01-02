@@ -1,44 +1,16 @@
-karaoke-syllable = Suku kata { $arg1 }
-
-karaoke-syllables = Suku kata { $arg1 }
-
-karaoke-unclosed-syllable = Suku kata tidak tertutup
-
 karaoke-a-karaoke-tag-has-no = Tag karaoke tidak memiliki durasi atau blok tag-nya tidak tertutup
-
-karaoke-not-read-by-the-audio = Tidak dibaca oleh penyunting audio
 
 karaoke-no-karaoke-tag-s-duration = Tidak ada tag karaoke yang dimulai dengan durasi angka (seperti \k50), sehingga penyunting audio membagi baris ini lagi
 
-karaoke-other-syllables-in-the-audio = Suku kata lain di penyunting audio
-
 karaoke-the-audio-editor-splits-at = Penyunting audio memisahkan di setiap tag \k dan mengurai durasinya secara berbeda, sehingga tag seperti \keep, \kfo50, atau \k(50) tidak akan cocok dengan pemutaran
-
-karaoke-syllables-don-t-match-the = Suku kata tidak cocok dengan durasi baris
 
 karaoke-the-syllables-last-s-the = Total suku kata { $arg1 } s; durasi baris { $arg2 } s
 
-karaoke-zero-length-syllable = Suku kata berdurasi nol
+karaoke-zero-length-syllables = Suku kata berdurasi nol: { $arg1 }
 
-karaoke-syllable-outside-the-line = Suku kata di luar rentang baris
+karaoke-syllables-outside-the-line = Suku kata di luar rentang baris: { $arg1 }
 
 karaoke-no-karaoke-problems-found = Tidak ditemukan masalah karaoke
-
-karaoke-karaoke-problems = Masalah karaoke
-
-karaoke-line-0fc660c8 = Baris
-
-karaoke-check = Pemeriksaan
-
-karaoke-detail = Detail
-
-karaoke-line-f27821f9 = Baris { $arg1 }: { $arg2 }. { $arg3 }
-
-karaoke-1-more-problem-not-listed = 1 masalah lagi tidak ditampilkan; perbaiki ini lalu periksa lagi
-
-karaoke-more-problems-not-listed-fix = { $count } masalah lagi tidak ditampilkan; perbaiki ini lalu periksa lagi
-
-karaoke-re-check = Periksa lagi
 
 karaoke-close = Tutup
 
@@ -183,5 +155,3 @@ karaoke-ctrl-z = Ctrl+Z
 karaoke-undo = urungkan
 
 karaoke-accept-all-suggestions = Terima semua saran
-
-karaoke-check-karaoke = Periksa karaoke

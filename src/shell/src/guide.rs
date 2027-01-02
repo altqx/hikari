@@ -279,11 +279,6 @@ pub const GUIDE_LINKS: &[GuideLink] = &[
     },
     GuideLink {
         kind: GuideSurface::Window,
-        id: "karaokeCheck",
-        path: "/en/docs/karaoke/karaoke-check",
-    },
-    GuideLink {
-        kind: GuideSurface::Window,
         id: "manageLayouts",
         path: "/en/docs/customize/layouts",
     },

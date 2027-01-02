@@ -70,10 +70,12 @@ use crate::qc_notes_panel::{
 use crate::refused_edit_key;
 
 mod file_notes;
+mod karaoke;
 mod made_problems;
 
 use file_notes::kind_id;
 pub(crate) use file_notes::{FileNotes, turn_comment_into_note, turn_into_note_availability};
+use karaoke::{KARAOKE_SOURCE, KaraokeProblemsSource};
 use made_problems::include_repairs;
 
 pub const PROBLEMS_PANEL_NAME: &str = "qc_notes";
@@ -82,6 +84,8 @@ pub const NEXT_QC_NOTE_COMMAND_ID: &str = "GLOBAL_NEXT_QC_NOTE";
 pub const PREVIOUS_QC_NOTE_COMMAND_ID: &str = "GLOBAL_PREVIOUS_QC_NOTE";
 pub const ADD_QC_NOTE_COMMAND_ID: &str = "GLOBAL_ADD_QC_NOTE";
 pub const QUICK_FIX_COMMAND_ID: &str = "GLOBAL_QUICK_FIX";
+/// Shows the Karaoke source's problems alone.
+pub const CHECK_KARAOKE_COMMAND_ID: &str = "GLOBAL_CHECK_KARAOKE";
 /// Shows the Problems page of a `.hss`, or the whole panel for the other formats.
 pub const SHOW_PROBLEMS_COMMAND_ID: &str = "app.hss.show_problems";
 pub const TURN_INTO_NOTE_COMMAND_ID: &str = "qc_notes.turn_into_note";
@@ -1124,6 +1128,7 @@ pub struct ProblemsPanelView {
     store: Problems,
     reading: ReadingProblemsSource,
     effects: EffectsProblemsSource,
+    karaoke: KaraokeProblemsSource,
     page: Page,
     file: Option<(DocumentId, FileProblems)>,
     severity_filter: Option<ProblemSeverity>,
@@ -1187,6 +1192,7 @@ impl ProblemsPanelView {
         let _i18n_sub = cx.subscribe(&i18n, |this, _, _: &LocaleChanged, cx| {
             this.reading.invalidate_cache();
             this.effects.invalidate_cache();
+            this.karaoke.invalidate_cache();
             this.listed.take();
             this.sync_sources(cx);
         });
@@ -1233,6 +1239,7 @@ impl ProblemsPanelView {
             store,
             reading,
             effects: EffectsProblemsSource::new(),
+            karaoke: KaraokeProblemsSource::default(),
             page: Page::Notes,
             file: None,
             severity_filter: None,
@@ -1298,7 +1305,7 @@ impl ProblemsPanelView {
                 })
             });
         }
-        self.sync_effects(&sessions, cx);
+        self.sync_marked_sources(&sessions, cx);
         self.project_active(cx);
         self.read_file_problems(cx);
         self.refresh_qc(cx);
@@ -1314,13 +1321,18 @@ impl ProblemsPanelView {
             .collect()
     }
 
-    fn sync_effects(&mut self, sessions: &[(DocumentId, Entity<DocumentSessionEntity>)], cx: &App) {
+    fn sync_marked_sources(
+        &mut self,
+        sessions: &[(DocumentId, Entity<DocumentSessionEntity>)],
+        cx: &App,
+    ) {
         let open: Vec<(DocumentId, &DocumentSession)> = sessions
             .iter()
             .map(|(id, session)| (*id, session.read(cx).session()))
             .collect();
-        self.effects
-            .sync_with(&open, &mut self.store, self.i18n.read(cx).runtime());
+        let i18n = self.i18n.read(cx).runtime();
+        self.effects.sync_with(&open, &mut self.store, i18n);
+        self.karaoke.sync_with(&open, &mut self.store, i18n);
     }
 
     fn publish_qc_marks(&self, cx: &mut App) {
@@ -1383,7 +1395,7 @@ impl ProblemsPanelView {
             .collect();
         let i18n = self.i18n.read(cx).runtime();
         self.reading.sync_with(&refs, &mut self.store, i18n);
-        self.sync_effects(&sessions, cx);
+        self.sync_marked_sources(&sessions, cx);
         self.project_active(cx);
     }
 
@@ -1540,6 +1552,25 @@ impl ProblemsPanelView {
         self.scroll_to_chosen = true;
         self.focus_handle.focus(window, cx);
         self.list_wants_focus = true;
+    }
+
+    /// Shows the karaoke problems alone, or that there are none.
+    pub(crate) fn show_karaoke_problems(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sync_sources_quietly(cx);
+        self.read_file_problems(cx);
+        self.turn_to(Page::Problems, cx);
+        self.severity_filter = None;
+        self.source_filter = Some(KARAOKE_SOURCE.to_owned());
+        self.chosen_key = self.listed(cx).entries.first().map(|it| it.key.clone());
+        self.scroll_to_chosen = true;
+        self.focus_handle.focus(window, cx);
+        self.list_wants_focus = true;
+    }
+
+    fn has_no_karaoke_problems(&self, cx: &App) -> bool {
+        self.source_filter.as_deref() == Some(KARAOKE_SOURCE)
+            && self.active_document(cx).is_some()
+            && self.listed(cx).entries.is_empty()
     }
 
     fn listed_from(&self, cx: &App) -> ListedFrom {
@@ -1724,6 +1755,17 @@ impl ProblemsPanelView {
                         ..Default::default()
                     },
                 ));
+            });
+        }
+
+        if from.source.as_deref() == Some(KARAOKE_SOURCE)
+            && from.page != Some(Page::Notes)
+            && !sources.iter().any(|chip| chip.id == KARAOKE_SOURCE)
+        {
+            sources.push(SourceCountChip {
+                id: KARAOKE_SOURCE.to_owned(),
+                name: self.i18n.read(cx).get("audio-karaoke").into_owned(),
+                count: 0,
             });
         }
 
@@ -2441,6 +2483,9 @@ impl ProblemsPanelView {
     }
 
     fn is_listed(&self, cx: &App) -> bool {
+        if self.has_no_karaoke_problems(cx) {
+            return false;
+        }
         let has_notes = self.page() != Some(Page::Problems) && self.notes_total() > 0;
         has_notes || self.listed(cx).problems > 0
     }
@@ -3318,8 +3363,8 @@ impl ProblemsPanelView {
         div().flex_1().min_h_0().child(empty)
     }
 
-    fn no_problems(&self, cx: &App) -> Div {
-        let empty = EmptyStateView::new(self.tr("qc-notes-no-problems", cx)).with_icon("qc-notes");
+    fn no_problems(&self, text: &str, cx: &App) -> Div {
+        let empty = EmptyStateView::new(self.tr(text, cx)).with_icon("qc-notes");
         div().flex_1().min_h_0().child(empty)
     }
 
@@ -3632,7 +3677,7 @@ impl Render for ProblemsPanelView {
             root = root.child(editor);
         }
 
-        if problem_count > 0 {
+        if problem_count > 0 || self.has_no_karaoke_problems(cx) {
             root = root
                 .child(self.severity_chips(&c, cx))
                 .child(self.source_chips(cx));
@@ -3687,8 +3732,10 @@ impl Render for ProblemsPanelView {
                             .child(ScrollBar::vertical("qcNotesListBar", &self.list)),
                     ),
             );
+        } else if self.has_no_karaoke_problems(cx) {
+            root = root.child(self.no_problems("karaoke-no-karaoke-problems-found", cx));
         } else if !shows_notes {
-            root = root.child(self.no_problems(cx));
+            root = root.child(self.no_problems("qc-notes-no-problems", cx));
         } else if self.qc_editing != QcEditing::New {
             root = root.child(self.empty_state(has_document, can_keep, editable, cx));
         }
@@ -4186,6 +4233,46 @@ section: Timing
             });
             assert_eq!(written(cx), FILE);
         });
+    }
+
+    #[gpui::test]
+    fn checking_karaoke_lists_only_lines_with_karaoke_tags(cx: &mut TestAppContext) {
+        let file = "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+            Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\i1\\keep}Plain {\\an8}line\n\
+            Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\k50}ka{\\k0}ra\n";
+        let staged = StagedOpen {
+            path: "ep.ass".into(),
+            loaded: hikari_ass::load_ass(file.as_bytes()),
+            file_bytes: file.as_bytes().to_vec(),
+            replaces: None,
+        };
+        let (panel, workspace) = panel_of(staged, cx);
+        let window = cx.add_window(|_, _| Empty);
+        let check = |cx: &mut TestAppContext| {
+            window
+                .update(cx, |_, window, cx| {
+                    panel.update(cx, |panel, cx| {
+                        panel.show_karaoke_problems(window, cx);
+                        let listed = panel.listed(cx);
+                        let rows: Vec<usize> = listed.entries.iter().map(|it| it.row).collect();
+                        (rows, panel.has_no_karaoke_problems(cx))
+                    })
+                })
+                .unwrap()
+        };
+        assert_eq!(check(cx), (vec![2, 2], false));
+
+        cx.update(|cx| {
+            let session = workspace.read(cx).active_session_entity().unwrap();
+            session.update(cx, |session, cx| {
+                let line = session.document().lines().nth(1).unwrap().id;
+                session.edit_draft_text(line, "{\\k50}ka{\\k50}ra".into(), cx);
+                session.commit_draft(cx);
+            });
+        });
+        assert_eq!(check(cx), (Vec::new(), true));
+        panel.update(cx, |panel, cx| panel.drop_stale_filters(cx));
+        assert!(panel.read_with(cx, |panel, cx| panel.has_no_karaoke_problems(cx)));
     }
 
     #[gpui::test]

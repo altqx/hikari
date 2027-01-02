@@ -106,9 +106,9 @@ pub use minor_dialogs::{
     MediaHelperPath, begin_mkv_import, lyrics_problem_text, register_minor_dialogs,
 };
 pub use problems_panel::{
-    ADD_QC_NOTE_COMMAND_ID, CaretQuickFix, EFFECTS_SOURCE, EffectsProblemsSource,
-    PROBLEMS_PANEL_NAME, ProblemEntryKind, ProblemListEntry, ProblemsPanelRegistration,
-    ProblemsPanelView, QC_DELETE_ALL_COMMAND_ID, QC_EXPORT_COMMAND_ID,
+    ADD_QC_NOTE_COMMAND_ID, CHECK_KARAOKE_COMMAND_ID, CaretQuickFix, EFFECTS_SOURCE,
+    EffectsProblemsSource, PROBLEMS_PANEL_NAME, ProblemEntryKind, ProblemListEntry,
+    ProblemsPanelRegistration, ProblemsPanelView, QC_DELETE_ALL_COMMAND_ID, QC_EXPORT_COMMAND_ID,
     QC_IMPORT_CLIPBOARD_COMMAND_ID, QC_IMPORT_COMMAND_ID, QC_MARK_ALL_NOT_DONE_COMMAND_ID,
     READING_SOURCE, ReadingProblemsSettings, ReadingProblemsSource, SHOW_PROBLEMS_COMMAND_ID,
     SeverityCountChip, SourceCountChip, TURN_INTO_NOTE_COMMAND_ID, apply_problem_fix,
@@ -648,6 +648,13 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
                 });
                 Ok(json!({ "panel": PROBLEMS_PANEL_NAME }))
             });
+            reg.register_handler(CHECK_KARAOKE_COMMAND_ID, |_args, _window, cx| {
+                problems_panel::in_shown_qc_notes_panel(cx, |panel, window, cx| {
+                    panel.show_karaoke_problems(window, cx);
+                });
+                Ok(json!({ "panel": PROBLEMS_PANEL_NAME }))
+            });
+            reg.set_needs(CHECK_KARAOKE_COMMAND_ID, &[Need::Document]);
             reg.register(CommandDescriptor::custom(
                 TURN_INTO_NOTE_COMMAND_ID,
                 HotkeyWindow::Global,

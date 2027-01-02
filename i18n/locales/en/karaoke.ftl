@@ -1,48 +1,16 @@
-karaoke-syllable = Syllable { $arg1 }
-
-karaoke-syllables = Syllables { $arg1 }
-
-karaoke-unclosed-syllable = Unclosed syllable
-
 karaoke-a-karaoke-tag-has-no = A karaoke tag is missing a duration or has an unclosed override block
-
-karaoke-not-read-by-the-audio = Not read by the audio editor
 
 karaoke-no-karaoke-tag-s-duration = No karaoke tag starts with a numeric duration (such as \k50), so the audio editor splits the line again
 
-karaoke-other-syllables-in-the-audio = Other syllables in the audio editor
-
 karaoke-the-audio-editor-splits-at = The audio editor splits at every \k tag and parses its duration differently, so tags like \keep, \kfo50 or \k(50) won’t match playback
-
-karaoke-syllables-don-t-match-the = Syllables don’t match the line
 
 karaoke-the-syllables-last-s-the = Syllables total { $arg1 } s; the line is { $arg2 } s
 
-karaoke-zero-length-syllable = Zero-length syllable
+karaoke-zero-length-syllables = Zero-length syllables: { $arg1 }
 
-karaoke-syllable-outside-the-line = Syllable outside the line
+karaoke-syllables-outside-the-line = Syllables outside the line: { $arg1 }
 
 karaoke-no-karaoke-problems-found = No karaoke problems found
-
-karaoke-karaoke-problems = Karaoke problems
-
-karaoke-line-0fc660c8 = Line
-
-karaoke-check = Check
-
-karaoke-detail = Detail
-
-karaoke-line-f27821f9 = Line { $arg1 }: { $arg2 }. { $arg3 }
-
-karaoke-1-more-problem-not-listed = 1 more problem not listed; fix these and check again
-
-karaoke-more-problems-not-listed-fix =
-    { $count ->
-        [one] { $count } more problem not listed; fix these and check again
-       *[other] { $count } more problems not listed; fix these and check again
-    }
-
-karaoke-re-check = Re-check
 
 karaoke-close = Close
 
@@ -191,5 +159,3 @@ karaoke-ctrl-z = Ctrl+Z
 karaoke-undo = undo
 
 karaoke-accept-all-suggestions = Accept all suggestions
-
-karaoke-check-karaoke = Check karaoke

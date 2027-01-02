@@ -30,7 +30,7 @@ pub use extradata::{
 pub use generator::with_generator_comment;
 pub use karaoke_checks::{
     KaraokeCheck, KaraokeProblem, KaraokeProblemKind, LISTED_PROBLEMS, LISTED_SYLLABLES,
-    check_karaoke, check_karaoke_default,
+    check_karaoke, check_karaoke_default, karaoke_line_problems,
 };
 pub use line_formats::{apply_frame_rate, encode_line_format, load_line_formats, tmp_time_text};
 pub use reader::{

@@ -1,49 +1,16 @@
-karaoke-syllable = Sílaba { $arg1 }
-
-karaoke-syllables = Sílabas { $arg1 }
-
-karaoke-unclosed-syllable = Sílaba não fechada
-
 karaoke-a-karaoke-tag-has-no = Uma tag de karaokê está sem duração ou tem um bloco de tags não fechado
-
-karaoke-not-read-by-the-audio = Não lida pelo editor de áudio
 
 karaoke-no-karaoke-tag-s-duration = Nenhuma tag de karaokê começa com uma duração numérica (como \k50), então o editor de áudio divide a linha novamente
 
-karaoke-other-syllables-in-the-audio = Outras sílabas no editor de áudio
-
 karaoke-the-audio-editor-splits-at = O editor de áudio divide em toda tag \k e interpreta a duração de modo diferente, então tags como \keep, \kfo50 ou \k(50) não vão coincidir com a reprodução
-
-karaoke-syllables-don-t-match-the = As sílabas não batem com a linha
 
 karaoke-the-syllables-last-s-the = As sílabas somam { $arg1 } s; a linha tem { $arg2 } s
 
-karaoke-zero-length-syllable = Sílaba com duração zero
+karaoke-zero-length-syllables = Sílabas com duração zero: { $arg1 }
 
-karaoke-syllable-outside-the-line = Sílaba fora da linha
+karaoke-syllables-outside-the-line = Sílabas fora da linha: { $arg1 }
 
 karaoke-no-karaoke-problems-found = Nenhum problema de karaokê encontrado
-
-karaoke-karaoke-problems = Problemas de karaokê
-
-karaoke-line-0fc660c8 = Linha
-
-karaoke-check = Verificação
-
-karaoke-detail = Detalhe
-
-karaoke-line-f27821f9 = Linha { $arg1 }: { $arg2 }. { $arg3 }
-
-karaoke-1-more-problem-not-listed = Mais 1 problema não listado; corrija estes e verifique novamente
-
-karaoke-more-problems-not-listed-fix =
-    { $count ->
-        [0] Nenhum outro problema não listado; corrija estes e verifique novamente
-        [one] Mais { $count } problema não listado; corrija estes e verifique novamente
-       *[other] Mais { $count } problemas não listados; corrija estes e verifique novamente
-    }
-
-karaoke-re-check = Verificar novamente
 
 karaoke-close = Fechar
 
@@ -193,5 +160,3 @@ karaoke-ctrl-z = Ctrl+Z
 karaoke-undo = desfazer
 
 karaoke-accept-all-suggestions = Aceitar todas as sugestões
-
-karaoke-check-karaoke = Verificar karaokê

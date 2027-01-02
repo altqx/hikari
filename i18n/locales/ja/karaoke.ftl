@@ -1,44 +1,16 @@
-karaoke-syllable = 音節 { $arg1 }
-
-karaoke-syllables = 音節 { $arg1 }
-
-karaoke-unclosed-syllable = 閉じていない音節
-
 karaoke-a-karaoke-tag-has-no = カラオケタグに長さが指定されていないか、タグブロックが閉じていません
-
-karaoke-not-read-by-the-audio = 音声エディターで読み取られません
 
 karaoke-no-karaoke-tag-s-duration = 数値の長さで始まるカラオケタグ（\k50 など）がないため、音声エディターがこの行を再度分割します
 
-karaoke-other-syllables-in-the-audio = 音声エディターで別の音節として扱われます
-
 karaoke-the-audio-editor-splits-at = 音声エディターはすべての \k タグで分割し長さを別方式で解釈するため、\keep や \kfo50、\k(50) のようなタグは再生と一致しません
-
-karaoke-syllables-don-t-match-the = 音節の合計が行の長さと一致しません
 
 karaoke-the-syllables-last-s-the = 音節の合計は { $arg1 } 秒、行の長さは { $arg2 } 秒です
 
-karaoke-zero-length-syllable = 長さ 0 の音節
+karaoke-zero-length-syllables = 長さ 0 の音節: { $arg1 }
 
-karaoke-syllable-outside-the-line = 行の範囲外の音節
+karaoke-syllables-outside-the-line = 行の範囲外の音節: { $arg1 }
 
 karaoke-no-karaoke-problems-found = カラオケの問題は見つかりませんでした
-
-karaoke-karaoke-problems = カラオケの問題
-
-karaoke-line-0fc660c8 = 行
-
-karaoke-check = 項目
-
-karaoke-detail = 詳細
-
-karaoke-line-f27821f9 = { $arg1 } 行目：{ $arg2 }。{ $arg3 }
-
-karaoke-1-more-problem-not-listed = 他に 1 件の問題があります。これらを修正して再チェックしてください
-
-karaoke-more-problems-not-listed-fix = 他に { $count } 件の問題があります。これらを修正して再チェックしてください
-
-karaoke-re-check = 再チェック
 
 karaoke-close = 閉じる
 
@@ -183,5 +155,3 @@ karaoke-ctrl-z = Ctrl+Z
 karaoke-undo = 元に戻す
 
 karaoke-accept-all-suggestions = すべての候補を採用
-
-karaoke-check-karaoke = カラオケをチェック
