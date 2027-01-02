@@ -16,7 +16,6 @@ pub const ICON_BUTTON_SIZE: f32 = 24.0;
 pub const ICON_SIZE: f32 = 16.0;
 pub const TRANSPORT_MIN_HEIGHT: f32 = 34.0;
 pub const SEEK_SLIDER_HEIGHT: f32 = 20.0;
-pub const VOLUME_SLIDER_WIDTH: f32 = 110.0;
 pub const CONTROLS_SPACING: f32 = 2.0;
 
 const HANDLE_SIZE: f32 = 12.0;

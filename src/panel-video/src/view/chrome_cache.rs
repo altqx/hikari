@@ -7,23 +7,20 @@ use gpui::{
     StyleRefinement, Styled as _, WeakEntity, Window, div, px,
 };
 use hikari_shell::controls::{ValueHandler, accessible_slider};
-use hikari_shell::widgets::icon;
+use hikari_shell::shared_volume::{VOLUME_STEP, set_shared_volume};
 use hikari_shell::{I18nEntity, LayoutDirection, LocaleDirectionExt as _, active_theme};
 use hikari_theme::ThemeRole;
 
-use super::{SliderDrag, VOLUME_MIN_STEPS, VideoPanelView, volume_slider_ratio};
+use super::{LOUDEST, SliderDrag, VideoPanelView};
 use crate::transport::{
-    CONTROLS_SPACING, ICON_BUTTON_SIZE, SliderBounds, TransportPalette, VOLUME_SLIDER_WIDTH,
-    icon_button, slider, tool_separator,
+    CONTROLS_SPACING, ICON_BUTTON_SIZE, SliderBounds, TransportPalette, icon_button, slider,
+    tool_separator,
 };
 
 const SEPARATOR_WIDTH: f32 = 14.0;
-const VOLUME_ICON_SIZE: f32 = 16.0;
-const VOLUME_GAP: f32 = 2.0;
 
 pub(super) const TRANSPORT_BUTTONS_WIDTH: f32 =
     5.0 * ICON_BUTTON_SIZE + SEPARATOR_WIDTH + 5.0 * CONTROLS_SPACING;
-pub(super) const VOLUME_CONTROL_WIDTH: f32 = VOLUME_ICON_SIZE + VOLUME_GAP + VOLUME_SLIDER_WIDTH;
 
 pub(super) fn cached_style(width: f32) -> StyleRefinement {
     let mut style = StyleRefinement {
@@ -211,76 +208,9 @@ impl Render for VideoTransportButtonsView {
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct VolumeControlSnapshot {
     pub(super) has_video: bool,
-    pub(super) muted: bool,
-    pub(super) volume_steps: i32,
+    pub(super) volume: i32,
     pub(super) dragging: bool,
     pub(super) dir: LayoutDirection,
-    pub(super) locale_gen: u64,
-    pub(super) palette: PaletteKey,
-}
-
-pub(super) struct VideoVolumeView {
-    panel: WeakEntity<VideoPanelView>,
-    i18n: gpui::Entity<I18nEntity>,
-    bounds: SliderBounds,
-    snapshot: VolumeControlSnapshot,
-    render_count: u64,
-}
-
-impl VideoVolumeView {
-    pub(super) fn new(
-        panel: WeakEntity<VideoPanelView>,
-        i18n: gpui::Entity<I18nEntity>,
-        bounds: SliderBounds,
-    ) -> Self {
-        Self {
-            panel,
-            i18n,
-            bounds,
-            snapshot: VolumeControlSnapshot::default(),
-            render_count: 0,
-        }
-    }
-
-    pub(super) fn snapshot(&self) -> VolumeControlSnapshot {
-        self.snapshot
-    }
-
-    pub(super) fn replace_snapshot(&mut self, next: VolumeControlSnapshot) {
-        self.snapshot = next;
-    }
-
-    #[cfg(test)]
-    pub(super) fn render_count(&self) -> u64 {
-        self.render_count
-    }
-}
-
-impl Render for VideoVolumeView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.render_count += 1;
-        let snap = self.snapshot;
-        let pal = TransportPalette::from_app(cx);
-        let role = if snap.muted { "volume-muted" } else { "volume" };
-        let label = SharedString::from(self.i18n.read(cx).get("video-volume").into_owned());
-        let panel = self.panel.clone();
-        let track = volume_track(panel, snap, &self.bounds, VOLUME_SLIDER_WIDTH, label, &pal);
-        div()
-            .size_full()
-            .flex()
-            .flex_row_for(snap.dir)
-            .items_center()
-            .gap(px(VOLUME_GAP))
-            .children(icon(
-                role,
-                VOLUME_ICON_SIZE,
-                pal.ink(snap.has_video),
-                pal.accent_colour,
-                window,
-                cx,
-            ))
-            .child(track)
-    }
 }
 
 pub(super) fn volume_track(
@@ -291,23 +221,15 @@ pub(super) fn volume_track(
     label: SharedString,
     pal: &TransportPalette,
 ) -> Stateful<Div> {
-    let steps = if snap.muted {
-        VOLUME_MIN_STEPS
-    } else {
-        snap.volume_steps
-    };
     let on_change = snap.has_video.then(|| {
-        let panel = panel.clone();
-        Rc::new(move |value: f64, _: &mut Window, cx: &mut App| {
-            let _ = panel.update(cx, |this, cx| {
-                this.change_volume(Some(value as i32), cx);
-            });
+        Rc::new(|value: f64, _: &mut Window, cx: &mut App| {
+            set_shared_volume(value as i32, cx);
         }) as ValueHandler
     });
     let track = accessible_slider(
         slider(
             "video-volume",
-            volume_slider_ratio(steps),
+            snap.volume as f32 / LOUDEST,
             snap.has_video,
             snap.dragging,
             bounds,
@@ -316,9 +238,9 @@ pub(super) fn volume_track(
         )
         .w(px(width))
         .h(px(ICON_BUTTON_SIZE)),
-        f64::from(steps),
-        (f64::from(VOLUME_MIN_STEPS), 0.0),
-        1.0,
+        f64::from(snap.volume),
+        (0.0, f64::from(LOUDEST)),
+        f64::from(VOLUME_STEP),
         on_change,
     )
     .aria_label(label);

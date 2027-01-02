@@ -14,6 +14,7 @@ use gpui::{
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_ass::ass_time_text;
+use hikari_audio_core::playback_volume_from_slider;
 use hikari_dock::{
     BasePanel, DockPanelEntry, DockPanelMeta, DockPlacement, Panel, PanelEvent, PanelInfo,
     PanelState,
@@ -24,6 +25,10 @@ use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::controls::{
     Button, CheckBox, ControlColours, HkTooltip as _, ProgressBar, focus_outline, tab_focused,
     with_tooltip_content,
+};
+use hikari_shell::shared_volume::{
+    Muted, VOLUME_STEP, changes_shared_volume, is_muted, set_muted, set_shared_volume,
+    shared_volume,
 };
 use hikari_shell::widgets::icon;
 use hikari_shell::{
@@ -48,7 +53,6 @@ use hikari_video::fullscreen::{
 use hikari_video::properties::{LayoutResMismatch, VideoOpenPolicy, VideoPropertyAction};
 use hikari_video::seek::SeekThrottle;
 use hikari_video::timing::VideoFollow;
-use hikari_video::view_model::{video_volume_gain, video_volume_key_step, video_volume_wheel_step};
 use hikari_video_panel_fit::{Size as FitSize, SnapAxis, has_no_bars};
 use hikari_visual_tools::ScrollAction;
 use hikari_workspace::RecentFiles;
@@ -89,8 +93,7 @@ use chapter_marks::ChapterMarksCache;
 pub use chapter_marks::{ChapterMark, mark_chapters};
 use chrome_cache::{
     FrameReadoutCache, PaletteKey, TRANSPORT_BUTTONS_WIDTH, TransportButtonsSnapshot,
-    VOLUME_CONTROL_WIDTH, VideoTransportButtonsView, VideoVolumeView, VolumeControlSnapshot,
-    cached_style, transport_button,
+    VideoTransportButtonsView, VolumeControlSnapshot, cached_style, transport_button,
 };
 use fullscreen_overlays::FullscreenHint;
 pub use fullscreen_strip::OUTPUT_MENU_COMMAND;
@@ -199,18 +202,19 @@ pub fn video_open_policy_from_settings(settings: &hikari_shell::SettingsEntity) 
     }
 }
 
-const VOLUME_MIN_STEPS: i32 = -86;
+const LOUDEST: f32 = 100.0;
 
-fn volume_steps_from_setting(value: i64) -> i32 {
-    value.clamp(i64::from(VOLUME_MIN_STEPS), 0) as i32
+/// The gain a video plays at when nothing is being dragged.
+pub fn playback_gain(cx: &App) -> f32 {
+    heard_gain(shared_volume(cx), cx)
 }
 
-fn volume_slider_ratio(steps: i32) -> f32 {
-    (steps - VOLUME_MIN_STEPS) as f32 / -VOLUME_MIN_STEPS as f32
-}
-
-fn volume_steps_at_ratio(ratio: f32) -> i32 {
-    (ratio.clamp(0.0, 1.0) * -VOLUME_MIN_STEPS as f32).round() as i32 + VOLUME_MIN_STEPS
+fn heard_gain(volume: i32, cx: &App) -> f32 {
+    if is_muted(cx) {
+        0.0
+    } else {
+        playback_volume_from_slider(volume)
+    }
 }
 
 /// Texts of the association offer bar (qt-final `VideoController::setOffer`); an empty label hides
@@ -330,9 +334,7 @@ pub struct VideoPanelView {
     held_back_steps: i64,
     seek_is_slow: bool,
     pts_ms: i64,
-    volume: f32,
-    volume_steps: i32,
-    muted: bool,
+    dragged_volume: Option<i32>,
     middle_drag_anchor: Option<Point2D>,
     stage_grab: bool,
     stage_hovered: bool,
@@ -359,9 +361,7 @@ pub struct VideoPanelView {
     locale_gen: u64,
     keymap_gen: u64,
     transport_buttons_view: Entity<VideoTransportButtonsView>,
-    volume_view: Entity<VideoVolumeView>,
     transport_buttons_render_gen: u64,
-    volume_render_gen: u64,
     frame_readout_cache: FrameReadoutCache,
     chapter_marks_cache: ChapterMarksCache,
     _subscriptions: Vec<Subscription>,
@@ -409,22 +409,26 @@ impl VideoPanelView {
             }),
         );
 
+        subscriptions.push(cx.observe_global::<Muted>(Self::apply_volume));
+
         let (
             scroll_settings,
             fullscreen_settings,
             pause_on_click,
             show_progress_bar,
             initial_render_cost_visible,
-            initial_volume_steps,
         ) = if let Some(settings_handle) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
             subscriptions.push(cx.subscribe(
                 &settings_handle,
                 |this, entity, event: &SettingsChanged, cx| {
+                    if event.full_reload || changes_shared_volume(&event.changed_ids) {
+                        this.apply_volume(cx);
+                    }
                     if event.is_only_about("audio.") {
                         return;
                     }
                     let s = entity.read(cx);
-                    this.sync_from_settings(s, cx);
+                    this.sync_from_settings(s);
                     cx.notify();
                 },
             ));
@@ -436,7 +440,6 @@ impl VideoPanelView {
                 s.boolean(ids::VIDEO_PAUSE_ON_CLICK, win),
                 s.boolean(ids::VIDEO_PROGRESS_BAR, win),
                 s.boolean(ids::VIDEO_RENDER_COST, win),
-                volume_steps_from_setting(s.integer(ids::VIDEO_VOLUME, win)),
             )
         } else {
             (
@@ -445,7 +448,6 @@ impl VideoPanelView {
                 false,
                 true,
                 false,
-                0,
             )
         };
 
@@ -532,8 +534,6 @@ impl VideoPanelView {
         let panel_weak = cx.weak_entity();
         let transport_buttons_view =
             cx.new(|_| VideoTransportButtonsView::new(panel_weak.clone(), i18n.clone()));
-        let volume_view =
-            cx.new(|_| VideoVolumeView::new(panel_weak, i18n.clone(), volume_bounds.clone()));
 
         Self {
             shell,
@@ -584,9 +584,7 @@ impl VideoPanelView {
             held_back_steps: 0,
             seek_is_slow: false,
             pts_ms: 0,
-            volume: video_volume_gain(initial_volume_steps) as f32,
-            volume_steps: initial_volume_steps,
-            muted: false,
+            dragged_volume: None,
             middle_drag_anchor: None,
             stage_grab: false,
             stage_hovered: false,
@@ -613,9 +611,7 @@ impl VideoPanelView {
             locale_gen: 0,
             keymap_gen: 0,
             transport_buttons_view,
-            volume_view,
             transport_buttons_render_gen: 0,
-            volume_render_gen: 0,
             frame_readout_cache: FrameReadoutCache::default(),
             chapter_marks_cache: ChapterMarksCache::default(),
             _subscriptions: subscriptions,
@@ -635,23 +631,15 @@ impl VideoPanelView {
         self.local_source = None;
     }
 
-    fn sync_from_settings(&mut self, settings: &hikari_shell::SettingsEntity, cx: &App) {
+    fn sync_from_settings(&mut self, settings: &hikari_shell::SettingsEntity) {
         let prev_snap = self.scroll_settings.snap_enabled();
         let prev_always_fit = self.scroll_settings.always_fit;
-        let prev_volume = self.volume;
         let win = WindowId(0);
         self.scroll_settings = VideoScrollSettings::from_settings(settings);
         self.fullscreen_settings = FullscreenSettings::from_settings(settings);
         self.pause_on_click = settings.boolean(ids::VIDEO_PAUSE_ON_CLICK, win);
         self.show_progress_bar = settings.boolean(ids::VIDEO_PROGRESS_BAR, win);
         self.render_cost_shown = settings.boolean(ids::VIDEO_RENDER_COST, win);
-        self.volume_steps = volume_steps_from_setting(settings.integer(ids::VIDEO_VOLUME, win));
-        self.volume = video_volume_gain(self.volume_steps) as f32;
-        if (self.volume - prev_volume).abs() > f32::EPSILON
-            && let Some(source) = self.active_source(cx)
-        {
-            source.on_volume_changed(self.heard_volume());
-        }
         if (!prev_snap && self.scroll_settings.snap_enabled())
             || (!prev_always_fit && self.scroll_settings.always_fit)
         {
@@ -821,37 +809,14 @@ impl VideoPanelView {
         self.current_frame
     }
 
-    pub fn volume(&self) -> f32 {
-        self.volume
+    pub fn volume(&self, cx: &App) -> i32 {
+        self.dragged_volume.unwrap_or_else(|| shared_volume(cx))
     }
 
-    pub fn volume_steps(&self) -> i32 {
-        self.volume_steps
-    }
-
-    pub fn step_volume_key(&mut self, up: bool, cx: &mut Context<Self>) -> bool {
-        if !self.has_video(cx) {
-            return false;
+    pub fn step_volume(&mut self, steps: i32, cx: &mut Context<Self>) {
+        if steps != 0 {
+            set_shared_volume(shared_volume(cx) + steps * VOLUME_STEP, cx);
         }
-        let next = video_volume_key_step(self.volume_steps, up);
-        self.change_volume(next, cx)
-    }
-
-    pub fn step_volume_wheel(&mut self, steps: i32, cx: &mut Context<Self>) -> bool {
-        if steps == 0 || !self.has_video(cx) {
-            return false;
-        }
-        let next = video_volume_wheel_step(self.volume_steps, steps);
-        self.change_volume(next, cx)
-    }
-
-    fn change_volume(&mut self, steps: Option<i32>, cx: &mut Context<Self>) -> bool {
-        let Some(steps) = steps else {
-            return false;
-        };
-        self.set_volume_steps(steps, cx);
-        set_integer(ids::VIDEO_VOLUME, i64::from(steps), cx);
-        true
     }
 
     pub fn zoom_readout_text(&self, cx: &App) -> String {
@@ -1755,10 +1720,10 @@ impl VideoPanelView {
             "VIDEO_MINUTE_FORWARD" => self.seek_delta_ms(60_000, cx),
             "VIDEO_MINUTE_BACKWARD" => self.seek_delta_ms(-60_000, cx),
             "VIDEO_VOLUME_PLUS" => {
-                self.step_volume_key(true, cx);
+                self.step_volume(1, cx);
             }
             "VIDEO_VOLUME_MINUS" => {
-                self.step_volume_key(false, cx);
+                self.step_volume(-1, cx);
             }
             "VIDEO_FULL_SCREEN" => self.toggle_fullscreen_in_window(window, cx),
             "video.menu.openEditor" => {
@@ -1965,35 +1930,11 @@ impl VideoPanelView {
         });
     }
 
-    pub fn set_volume(&mut self, volume: f32, cx: &mut Context<Self>) {
-        self.volume = volume.clamp(0.0, 1.0);
-        self.muted = false;
-        self.apply_volume(cx);
-    }
-
-    fn set_volume_steps(&mut self, steps: i32, cx: &mut Context<Self>) {
-        self.volume_steps = steps;
-        self.set_volume(video_volume_gain(steps) as f32, cx);
-    }
-
-    pub fn is_muted(&self) -> bool {
-        self.muted
-    }
-
-    pub fn toggle_mute(&mut self, cx: &mut Context<Self>) {
-        self.muted = !self.muted;
-        self.apply_volume(cx);
-    }
-
     fn apply_volume(&mut self, cx: &mut Context<Self>) {
         if let Some(source) = self.active_source(cx) {
-            source.on_volume_changed(self.heard_volume());
+            source.on_volume_changed(heard_gain(self.volume(cx), cx));
         }
         cx.notify();
-    }
-
-    fn heard_volume(&self) -> f32 {
-        if self.muted { 0.0 } else { self.volume }
     }
 
     /// Runs one vsync poll against the active [`VideoFrameSource`] using
@@ -2689,8 +2630,8 @@ impl VideoPanelView {
         let steps = whole_notches(&mut self.wheel_rest, wheel_notches(ev).1);
         if self.is_zoom_mode(cx) {
             self.zoom_frame_wheel(steps, cx);
-        } else if self.fullscreen || !ev.modifiers.control {
-            self.step_volume_wheel(steps, cx);
+        } else if self.fullscreen {
+            self.step_volume(steps, cx);
         }
     }
 
@@ -3198,21 +3139,6 @@ impl VideoPanelView {
                     .cached(cached_style(TRANSPORT_BUTTONS_WIDTH)),
             );
 
-        let volume_snap = self.volume_snapshot(has_video, cx);
-        if self.volume_view.read(cx).snapshot() != volume_snap {
-            self.volume_view
-                .update(cx, |v, _| v.replace_snapshot(volume_snap));
-            self.volume_render_gen = self.volume_render_gen.wrapping_add(1);
-        }
-        let volume_host = div()
-            .id(("video-volume-host", self.volume_render_gen))
-            .flex_shrink_0()
-            .child(
-                self.volume_view
-                    .clone()
-                    .cached(cached_style(VOLUME_CONTROL_WIDTH)),
-            );
-
         let mut transport = div()
             .on_children_prepainted(self.min_body_reporter(cx))
             .id("video-transport")
@@ -3289,7 +3215,6 @@ impl VideoPanelView {
         if has_video {
             transport = transport.child(self.render_zoom_readout(pal, pal.text, window, cx));
         }
-        transport = transport.child(volume_host);
 
         div()
             .id("video-controls")
@@ -3582,12 +3507,9 @@ impl VideoPanelView {
     fn volume_snapshot(&self, has_video: bool, cx: &App) -> VolumeControlSnapshot {
         VolumeControlSnapshot {
             has_video,
-            muted: self.muted,
-            volume_steps: self.volume_steps,
+            volume: if is_muted(cx) { 0 } else { self.volume(cx) },
             dragging: self.slider_drag == Some(SliderDrag::Volume),
             dir: program_direction(cx),
-            locale_gen: self.locale_gen,
-            palette: PaletteKey::from_app(cx),
         }
     }
 
@@ -3613,7 +3535,9 @@ impl VideoPanelView {
             }
             Some(SliderDrag::Volume) => {
                 if let Some(ratio) = self.volume_bounds.ratio_at(x) {
-                    self.set_volume_steps(volume_steps_at_ratio(ratio), cx);
+                    set_muted(false, cx);
+                    self.dragged_volume = Some((ratio * LOUDEST).round().max(1.0) as i32);
+                    self.apply_volume(cx);
                 }
             }
             None => return,
@@ -3626,8 +3550,9 @@ impl VideoPanelView {
             return;
         }
         self.apply_slider_drag(x, cx);
-        if self.slider_drag.take() == Some(SliderDrag::Volume) {
-            set_integer(ids::VIDEO_VOLUME, i64::from(self.volume_steps), cx);
+        self.slider_drag = None;
+        if let Some(volume) = self.dragged_volume.take() {
+            set_shared_volume(volume, cx);
         }
         cx.notify();
     }
@@ -3783,9 +3708,9 @@ mod tests {
 
     use gpui::{
         AnyView, App, AppContext as _, Bounds, Context, EmptyView, Entity, IntoElement, Modifiers,
-        MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput, Render, ScrollDelta, ScrollEvent,
-        Styled as _, TestAppContext, VisualTestContext, Window, WindowBounds, WindowOptions, div,
-        point, px, size,
+        MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput, Render, Styled as _,
+        TestAppContext, VisualTestContext, Window, WindowBounds, WindowOptions, div, point, px,
+        size,
     };
     use hikari_settings::{Defaults, SettingValue, WindowId, ids};
     use hikari_shell::{
@@ -3798,8 +3723,8 @@ mod tests {
     use hikari_visual_tools::ZoomModel;
 
     use super::{
-        STEP_PAUSE, VideoPanelView, install_video_fullscreen_opener, video_fullscreen_root,
-        video_volume_gain,
+        STEP_PAUSE, VideoPanelView, install_video_fullscreen_opener, is_muted,
+        playback_volume_from_slider, set_muted, video_fullscreen_root,
     };
     use crate::fit::{ResizeContext, VideoResizeSink, install_video_resize_sink};
     use crate::source::{VideoFrameSource, VideoSourceMeta};
@@ -4255,30 +4180,6 @@ mod tests {
     }
 
     #[gpui::test]
-    fn slow_scrolling_over_the_controls_adds_up_to_a_volume_step(cx: &mut TestAppContext) {
-        let (_, view, vcx) = setup_video_panel_window(cx);
-        view.update(vcx, |v, cx| {
-            v.set_frame_source(Some(Arc::new(RecordingSource::new())), cx);
-        });
-        vcx.run_until_parked();
-        let over_controls = view
-            .read_with(vcx, |v, _| v.seek_bounds.bounds())
-            .expect("the seek bar is drawn")
-            .center();
-        let start = view.read_with(vcx, |v, _| v.volume_steps());
-        let mut scrolled = Vec::new();
-        for _ in 0..4 {
-            vcx.simulate_event(ScrollEvent {
-                position: over_controls,
-                delta: ScrollDelta::Pixels(point(px(0.0), px(-10.0))),
-                ..Default::default()
-            });
-            scrolled.push(view.read_with(vcx, |v, _| v.volume_steps()) < start);
-        }
-        assert_eq!(scrolled, [false, false, false, true]);
-    }
-
-    #[gpui::test]
     fn fullscreen_settings_apply_live_and_on_entry(cx: &mut TestAppContext) {
         let (settings, view, vcx) = setup_video_panel_window(cx);
         vcx.update(|_, cx| {
@@ -4379,8 +4280,7 @@ mod tests {
                 .unwrap();
             s.set(ids::VIDEO_PAUSE_ON_CLICK, SettingValue::Bool(true), cx)
                 .unwrap();
-            s.set(ids::VIDEO_VOLUME, SettingValue::Int(-40), cx)
-                .unwrap();
+            s.set(ids::AUDIO_VOLUME, SettingValue::Int(40), cx).unwrap();
             s.set(ids::VIDEO_ZOOM_MODEL, SettingValue::Int(1), cx)
                 .unwrap();
         });
@@ -4389,8 +4289,6 @@ mod tests {
         view.read_with(vcx, |v, _| {
             assert_eq!(v.zoom(), 1.0);
             assert!(v.pause_on_click());
-            assert_eq!(v.volume_steps(), -40);
-            assert!((f64::from(v.volume()) - video_volume_gain(-40)).abs() < 1e-6);
             assert_eq!(v.scroll_settings().model, ZoomModel::Legacy);
         });
         assert_eq!(
@@ -4399,28 +4297,26 @@ mod tests {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .as_slice(),
-            &[video_volume_gain(-40) as f32]
+            &[playback_volume_from_slider(40)]
         );
-        view.update(vcx, |v, cx| v.toggle_mute(cx));
-        for steps in [-30, -40] {
+        vcx.update(|_, cx| set_muted(true, cx));
+        for volume in [70, 40] {
             settings.update(vcx, |s, cx| {
-                s.set(ids::VIDEO_VOLUME, SettingValue::Int(steps), cx)
+                s.set(ids::AUDIO_VOLUME, SettingValue::Int(volume), cx)
                     .unwrap();
             });
             vcx.run_until_parked();
             assert_eq!(source.volumes.lock().unwrap().last(), Some(&0.0));
         }
         view.update(vcx, |v, cx| {
-            v.toggle_mute(cx);
             assert!(v.toggle_zoom_mode(cx));
             assert!(v.is_zoom_mode(cx) && (v.zoom() - 2.0).abs() < 1e-3);
             assert!(v.toggle_zoom_mode(cx) && !v.is_zoom_mode(cx));
-            v.toggle_mute(cx);
             assert!(v.execute_video_action("VIDEO_VOLUME_PLUS", None, cx));
-            assert!(!v.is_muted());
+            assert!(!is_muted(cx));
         });
         settings.read_with(vcx, |s, _| {
-            assert_eq!(s.integer(ids::VIDEO_VOLUME, WindowId(0)), -38);
+            assert_eq!(s.integer(ids::AUDIO_VOLUME, WindowId(0)), 45);
         });
 
         view.update(vcx, |v, cx| {
@@ -4612,7 +4508,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn playback_frames_keep_transport_and_volume_cached_and_skip_viewport_callback(
+    fn playback_frames_keep_transport_cached_and_skip_viewport_callback(
         cx: &mut gpui::TestAppContext,
     ) {
         use std::sync::atomic::{AtomicUsize, Ordering};
@@ -4679,15 +4575,13 @@ mod tests {
             view.read_with(vcx, |v, cx| {
                 (
                     v.transport_buttons_view.read(cx).render_count(),
-                    v.volume_view.read(cx).render_count(),
                     source.viewport_callbacks.load(Ordering::SeqCst),
                 )
             })
         };
 
-        let (base_buttons, base_volume, base_vp) = read_counts(vcx);
+        let (base_buttons, base_vp) = read_counts(vcx);
         assert!(base_buttons >= 1);
-        assert!(base_volume >= 1);
         assert!(base_vp >= 1);
 
         for frame in 6..12 {
@@ -4698,14 +4592,10 @@ mod tests {
             });
             vcx.run_until_parked();
         }
-        let (after_frames_buttons, after_frames_volume, after_frames_vp) = read_counts(vcx);
+        let (after_frames_buttons, after_frames_vp) = read_counts(vcx);
         assert_eq!(
             after_frames_buttons, base_buttons,
             "mid-stream playback frames must not re-render cached transport buttons"
-        );
-        assert_eq!(
-            after_frames_volume, base_volume,
-            "mid-stream playback frames must not re-render cached volume control"
         );
         assert_eq!(
             after_frames_vp, base_vp,
@@ -4714,19 +4604,12 @@ mod tests {
 
         view.update(vcx, |v, cx| v.toggle_play_pause_opt(None, cx));
         vcx.run_until_parked();
-        let (after_play_buttons, after_play_volume, _) = read_counts(vcx);
+        let (after_play_buttons, _) = read_counts(vcx);
         assert_eq!(after_play_buttons, after_frames_buttons + 1);
-        assert_eq!(after_play_volume, after_frames_volume);
-
-        view.update(vcx, |v, cx| v.toggle_mute(cx));
-        vcx.run_until_parked();
-        let (after_mute_buttons, after_mute_volume, _) = read_counts(vcx);
-        assert_eq!(after_mute_buttons, after_play_buttons);
-        assert_eq!(after_mute_volume, after_play_volume + 1);
 
         vcx.simulate_resize(size(px(900.0), px(560.0)));
         vcx.run_until_parked();
-        let (_, _, after_resize_vp) = read_counts(vcx);
+        let (_, after_resize_vp) = read_counts(vcx);
         assert!(
             after_resize_vp > after_frames_vp,
             "actual viewport resize must still notify source.on_viewport_changed"

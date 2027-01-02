@@ -82,6 +82,7 @@ pub mod seams_adapters;
 pub mod search_hits;
 pub mod settings_file_sync;
 pub mod settings_page;
+pub mod shared_volume;
 pub mod shell_windows;
 pub mod shown_lines;
 pub mod slow_lines;

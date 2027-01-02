@@ -179,7 +179,6 @@ pub const VIDEO_INDEX: &str = "video.index";
 pub const VIDEO_PAUSE_ON_CLICK: &str = "video.pauseOnClick";
 pub const VIDEO_PROGRESS_BAR: &str = "video.progressBar";
 pub const RECENT_VIDEO: &str = "recent.video";
-pub const VIDEO_VOLUME: &str = "video.volume";
 pub const WORKSPACE_VIDEO_WINDOW_SIZE: &str = "workspace.videoWindowSize";
 pub const VIDEO_VISUAL_WARNINGS_OFF: &str = "video.visualWarningsOff";
 pub const VIDEO_ZOOM_PERCENT: &str = "video.zoomPercent";
@@ -643,7 +642,6 @@ pub const ALL_IDS: &[&str] = &[
     VIDEO_PAUSE_ON_CLICK,
     VIDEO_PROGRESS_BAR,
     RECENT_VIDEO,
-    VIDEO_VOLUME,
     WORKSPACE_VIDEO_WINDOW_SIZE,
     VIDEO_VISUAL_WARNINGS_OFF,
     VIDEO_ZOOM_PERCENT,

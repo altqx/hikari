@@ -172,6 +172,8 @@ settings-import-note-updater = HikariSub’s own default is used instead
 
 settings-import-note-editor-always = The editor is always shown; layouts replace its switch
 
+settings-import-note-one-volume = The video plays at the audio volume now, so its own volume was left out
+
 settings-import-note-layouts = Layout presets and saved layouts replace the View arrangements
 
 settings-import-note-old-name = An old name that the legacy version no longer read

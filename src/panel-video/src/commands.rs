@@ -155,13 +155,13 @@ pub fn register_video_commands(cx: &mut App) {
             });
         }
 
-        for (id, up) in [("VIDEO_VOLUME_PLUS", true), ("VIDEO_VOLUME_MINUS", false)] {
+        for (id, steps) in [("VIDEO_VOLUME_PLUS", 1), ("VIDEO_VOLUME_MINUS", -1)] {
             reg.register_handler(id, move |_args, window, cx| {
                 let panel = panel_for(window.as_deref(), cx);
                 with_video(id, panel, cx, |view, cx| {
                     let volume = view.update(cx, |v, cx| {
-                        v.step_volume_key(up, cx);
-                        v.volume_steps()
+                        v.step_volume(steps, cx);
+                        v.volume(cx)
                     });
                     Ok(json!({ "volume": volume }))
                 })

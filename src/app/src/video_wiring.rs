@@ -22,7 +22,7 @@ use hikari_panel_grid::grid_action_lines;
 use hikari_panel_video::{
     AspectChoice, FullscreenLeave, PANEL_VIDEO, VideoFrameSource, VideoFrameSourceHandle,
     VideoMonitors, VideoSourceMeta, install_video_frame_source,
-    install_video_fullscreen_leave_handler,
+    install_video_fullscreen_leave_handler, playback_gain,
 };
 use hikari_seams::SubtitleRendererFactory;
 use hikari_settings::{SettingValue, WindowId, ids};
@@ -448,6 +448,7 @@ pub(crate) fn add_window_video(cx: &mut App) {
         Arc::clone(&services.subtitles),
     ));
     live.report_frame_times(Arc::clone(&services.frame_times));
+    live.on_volume_changed(playback_gain(cx));
     for (name, factory) in &services.other_subtitles {
         live.add_subtitle_provider(name, Arc::clone(factory));
     }

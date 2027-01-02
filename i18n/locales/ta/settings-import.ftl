@@ -172,6 +172,8 @@ settings-import-note-updater = பதிலாக HikariSub-இன் இயல�
 
 settings-import-note-editor-always = திருத்தி எப்போதும் காட்டப்படும்; அதன் நிலைமாற்றிக்குப் பதிலாகத் தளவமைப்புகள் உள்ளன
 
+settings-import-note-one-volume = வீடியோ இப்போது ஆடியோவின் ஒலியளவில் இயங்குகிறது; அதனால் அதன் தனி ஒலியளவு விடப்பட்டது
+
 settings-import-note-layouts = காட்சி அமைவுகளுக்குப் பதிலாக முன்னமைந்த, சேமித்த தளவமைப்புகள் உள்ளன
 
 settings-import-note-old-name = பழைய பதிப்பே படிப்பதை நிறுத்திய பழைய பெயர்

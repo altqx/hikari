@@ -381,7 +381,7 @@ impl VideoPanelView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let (role, text) = if self.muted {
+        let (role, text) = if is_muted(cx) {
             ("volume-muted", self.t("video-unmute", cx))
         } else {
             ("volume", self.t("video-mute", cx))
@@ -409,10 +409,10 @@ impl VideoPanelView {
         button
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _: &MouseDownEvent, _window, cx| {
+                |_: &MouseDownEvent, _window: &mut Window, cx: &mut App| {
                     cx.stop_propagation();
-                    this.toggle_mute(cx);
-                }),
+                    set_muted(!is_muted(cx), cx);
+                },
             )
             .on_mouse_up(
                 MouseButton::Right,
@@ -431,7 +431,7 @@ impl VideoPanelView {
             .on_scroll(cx.listener(|this, ev: &ScrollEvent, _window, cx| {
                 cx.stop_propagation();
                 let steps = whole_notches(&mut this.wheel_rest, wheel_notches(ev).1);
-                this.step_volume_wheel(steps, cx);
+                this.step_volume(steps, cx);
             }))
     }
 

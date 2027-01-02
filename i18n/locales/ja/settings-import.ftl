@@ -164,6 +164,8 @@ settings-import-note-updater = 代わりに HikariSub の既定値を使用し�
 
 settings-import-note-editor-always = エディターは常に表示されます。切り替えはレイアウトで行います
 
+settings-import-note-one-volume = 動画は音声の音量で再生されるため、動画専用の音量は読み込みませんでした
+
 settings-import-note-layouts = 表示の配置は、レイアウトのプリセットと保存済みレイアウトに置き換わりました
 
 settings-import-note-old-name = 旧版でもすでに読み込まれなくなっていた古い名前です

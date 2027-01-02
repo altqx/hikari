@@ -176,7 +176,6 @@ video.index	VIDEO_INDEX	Bool	profile	Mapped	0	bool:true	0	0	Anyone
 video.pauseOnClick	VIDEO_PAUSE_ON_CLICK	Bool	profile	Mapped	0	bool:false	0	0	Anyone
 video.progressBar	VIDEO_PROGRESS_BAR	Bool	profile	Mapped	0	bool:true	0	0	Anyone
 recent.video	VIDEO_RECENT_FILES	StringList	profile	Mapped	0	list0:	0	0	Anyone
-video.volume	VIDEO_VOLUME	Int	profile	Mapped	0	int:0	0	0	Anyone
 workspace.videoWindowSize	VIDEO_WINDOW_SIZE	String	workspace	Mapped	0	str:500\,350	0	0	Anyone
 video.visualWarningsOff	VIDEO_VISUAL_WARNINGS_OFF	Bool	profile	Mapped	0	bool:false	0	0	Warnings
 video.zoomPercent	VIDEO_ZOOM_PERCENT	Int	profile	Mapped	0	int:0	0	0	Anyone

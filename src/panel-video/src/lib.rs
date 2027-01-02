@@ -30,6 +30,6 @@ pub use view::{
     ProjectViewState, VideoFullscreenLeaveFn, VideoFullscreenLeaveHandler, VideoFullscreenOpener,
     VideoFullscreenOpenerFn, VideoFullscreenRoot, VideoIndexing, VideoMonitors,
     VideoPanelRegistration, VideoPanelView, install_video_fullscreen_leave_handler,
-    install_video_fullscreen_opener, mark_chapters, register_video_panel, video_fullscreen_root,
-    video_open_policy_from_settings,
+    install_video_fullscreen_opener, mark_chapters, playback_gain, register_video_panel,
+    video_fullscreen_root, video_open_policy_from_settings,
 };

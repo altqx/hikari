@@ -1,28 +1,6 @@
 use crate::frame::IndexedFrame;
 use crate::overlay::OverlayFrame;
 
-pub fn video_volume_key_step(volume: i32, up: bool) -> Option<i32> {
-    let pos = volume + if up { 2 } else { -2 };
-    let ok = if up { pos < 1 } else { pos > -91 };
-    ok.then_some(pos)
-}
-
-pub fn video_volume_wheel_step(volume: i32, steps: i32) -> Option<i32> {
-    let mut pos = volume + steps * 3;
-    if pos + 3 > 0 {
-        pos = 0;
-    }
-    if pos - 3 < -86 {
-        pos = -86;
-    }
-    (-86..=0).contains(&pos).then_some(pos)
-}
-
-pub fn video_volume_gain(volume: i32) -> f64 {
-    let db = -f64::from(volume * volume) / 100.0;
-    10.0_f64.powf(db / 20.0)
-}
-
 pub fn aspect_slider_value(aspect_ratio: f32) -> i32 {
     (aspect_ratio * 700_000.0) as i32
 }

@@ -374,7 +374,7 @@ Dock chrome (headers, tab bars) keeps MuseScore 4's form under D3 ([#207](https:
 - the transport buttons (previous frame, play/pause, next frame, play line, stop), 24 × 24 tool buttons, 2 apart;
 - the timecode in the 20-unit monospace role, in `text` (direction C's);
 - the frame number in `muted` monospace ("frame 5146 / 15116");
-- at the trailing end: the zoom readout ("Fit", "200 %"), then volume and its slider.
+- at the trailing end: the zoom readout ("Fit", "200 %"). The volume is the Audio panel's.
 
 The time is also the Jump to field, and the row's content and behaviour are in [video-controls.md](video-controls.md) (#1206).
 

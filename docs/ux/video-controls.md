@@ -17,7 +17,9 @@ One row, 34 high, under the seek bar. Left to right:
 2. Play line · Stop.
 3. **The time**: the 20-unit monospace timecode.
 4. The frame, in `muted` monospace ("frame 5146 / 15116").
-5. At the trailing end: **the zoom readout**, then volume and its slider.
+5. At the trailing end: **the zoom readout**.
+
+There is **one volume**, the Audio panel's (its speaker button, `audio.volume`), and the video plays at it. Volume up and Volume down change it, and so does the speaker in full screen, where the Audio panel can't be reached. Mute, in the speaker button's menu and in full screen, silences both, and any volume change turns it off.
 
 The buttons are 24 × 24 tool buttons, icon only, with their names on hover. The row stays minimal (Q611): previous/next line, loop the line, playback speed and aspect ratio aren't added. **Change aspect ratio…** opens one popover from the Video menu, its shortcut and the video's context menu: under the video, or under the pointer from the context menu. The video follows the slider; Esc puts the ratio back, and Enter or a press outside keeps it.
 

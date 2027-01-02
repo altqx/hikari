@@ -421,7 +421,7 @@ fn lists_save_after_the_settings_were_written() {
         let dir = TempDir::new("after_settings");
         dir.write(spec.legacy, spec.fixture);
         let mut settings = FileStore::open(dir.path(), Defaults::default());
-        settings.set(ids::VIDEO_VOLUME, 41).expect("setting");
+        settings.set(ids::AUDIO_VOLUME, 41).expect("setting");
         assert!(settings.flush());
 
         let file = open(&dir, &spec, None);

@@ -7,26 +7,14 @@ use hikari_video::fullscreen::{
     fullscreen_pointer_hidden, fullscreen_progress_bar, fullscreen_progress_text,
     fullscreen_strip_reserved, next_fullscreen_bar_mode,
 };
-use hikari_video::view_model::{
-    aspect_from_slider, aspect_label_number, aspect_slider_value, video_volume_gain,
-    video_volume_key_step, video_volume_wheel_step,
-};
+use hikari_video::view_model::{aspect_from_slider, aspect_label_number, aspect_slider_value};
 
 #[test]
-fn video_aspect_and_volume_controls() {
+fn video_aspect_controls() {
     let ar = 9.0_f32 / 16.0_f32;
     let slider = aspect_slider_value(ar);
     assert!((aspect_from_slider(slider) - ar).abs() < 1e-5);
     assert_eq!(aspect_label_number(ar).trim(), "1.778");
-
-    assert_eq!(video_volume_key_step(0, true), None);
-    assert_eq!(video_volume_key_step(0, false), Some(-2));
-    assert_eq!(video_volume_key_step(-88, false), Some(-90));
-    assert_eq!(video_volume_key_step(-90, false), None);
-    assert_eq!(video_volume_wheel_step(-2, 1), Some(0));
-    assert_eq!(video_volume_wheel_step(-84, -1), Some(-86));
-    assert!((video_volume_gain(0) - 1.0).abs() < 1e-9);
-    assert!(video_volume_gain(-20) < 1.0);
 }
 
 #[test]

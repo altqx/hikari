@@ -2160,7 +2160,7 @@ impl VideoFrameSource for LiveVideoFrameSource {
     }
 
     fn on_volume_changed(&self, volume: f32) {
-        let volume = volume.clamp(0.0, 1.0);
+        let volume = volume.max(0.0);
         let playing = {
             let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             s.volume = volume;
