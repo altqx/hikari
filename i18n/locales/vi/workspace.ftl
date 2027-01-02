@@ -176,6 +176,10 @@ workspace-delete-the-layout = Xoá bố cục "{ $arg1 }"?
 
 workspace-tabs-that-use-it-keep = Các thẻ đang dùng bố cục này vẫn giữ cách sắp xếp bảng hiện tại.
 
+workspace-layout-deleted = Đã xoá bố cục "{ $arg1 }"
+
+workspace-layout-not-restored = Không thể khôi phục bố cục
+
 workspace-move-layout = Di chuyển bố cục
 
 workspace-copy-layout = Sao chép bố cục

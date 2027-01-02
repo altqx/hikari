@@ -177,6 +177,10 @@ workspace-delete-the-layout = Usunąć układ „{ $arg1 }”?
 
 workspace-tabs-that-use-it-keep = Zakładki, które go używają, zachowają bieżące rozmieszczenie paneli.
 
+workspace-layout-deleted = Usunięto układ „{ $arg1 }”
+
+workspace-layout-not-restored = Nie udało się przywrócić układu
+
 workspace-move-layout = Przenieś układ
 
 workspace-copy-layout = Kopiuj układ

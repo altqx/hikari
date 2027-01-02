@@ -177,6 +177,10 @@ workspace-delete-the-layout = ลบเค้าโครง “{ $arg1 }” ห
 
 workspace-tabs-that-use-it-keep = แท็บที่ใช้เค้าโครงนี้จะคงการจัดวางแผงปัจจุบันไว้
 
+workspace-layout-deleted = ลบเค้าโครง “{ $arg1 }” แล้ว
+
+workspace-layout-not-restored = กู้คืนเค้าโครงไม่สำเร็จ
+
 workspace-move-layout = ย้ายเค้าโครง
 
 workspace-copy-layout = คัดลอกเค้าโครง

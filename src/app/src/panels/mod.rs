@@ -61,7 +61,9 @@ pub(crate) use layout::{
     PRESET_EDITING, PRESET_KARAOKE, PRESET_TIMING, PRESET_TRANSLATION, PRESET_TYPESETTING,
 };
 use layout_files::LayoutSave;
-use saved::{Arrangement, LayoutNotice, QtFloat, QtNode, SavedLayoutRow, SavedLayouts};
+use saved::{
+    Arrangement, DeletedLayout, LayoutNotice, QtFloat, QtNode, SavedLayoutRow, SavedLayouts,
+};
 
 const LAYOUT_FILE: &str = "layout.json";
 const LAYOUT_BACKUP_FILE: &str = "layout-previous.json";
@@ -688,8 +690,7 @@ fn read_plugin_layouts(cx: &mut App) {
         let i18n = shell.i18n.read(cx).runtime();
         for panels in shell.windows.values_mut() {
             panels.saved.set_plugin_layouts(&content.layouts, i18n);
-            panels.saved_layout = panels.saved_layout.take().or(panels.awaited_layout.take());
-            panels.keep_known_layout();
+            panels.return_to_awaited_layout();
         }
     });
     cx.refresh_windows();
@@ -710,6 +711,11 @@ impl Panels {
     fn name_layout(&mut self, name: Option<String>) {
         self.awaited_layout = None;
         self.saved_layout = name;
+        self.keep_known_layout();
+    }
+
+    fn return_to_awaited_layout(&mut self) {
+        self.saved_layout = self.saved_layout.take().or(self.awaited_layout.take());
         self.keep_known_layout();
     }
 
@@ -2098,16 +2104,38 @@ pub(crate) fn rename_saved_layout(
     true
 }
 
-pub(crate) fn delete_saved_layout(window: WindowId, tier: Tier, name: &str, cx: &mut App) -> bool {
-    let Some(panels) = panels_mut(window, cx) else {
-        return false;
-    };
-    if !panels.saved.remove(tier, name) {
-        return false;
-    }
+pub(crate) fn delete_saved_layout(
+    window: WindowId,
+    tier: Tier,
+    name: &str,
+    cx: &mut App,
+) -> Option<DeletedLayout> {
+    let panels = panels_mut(window, cx)?;
+    let deleted = panels.saved.remove(tier, name)?;
     panels.keep_known_layout();
     saved_layouts_written(window, cx);
     schedule_save(window, cx);
+    Some(deleted)
+}
+
+pub(crate) fn restore_saved_layout(deleted: &DeletedLayout, cx: &mut App) -> bool {
+    let writer = cx.update_global::<ShellPanels, _>(|shell, _| {
+        let mut windows = shell.windows.iter_mut();
+        let (id, panels) = windows.find(|(_, panels)| panels.saved.holds_file_of(deleted))?;
+        panels.saved.put_back(deleted).then_some(*id)
+    });
+    let Some(writer) = writer else {
+        return false;
+    };
+    saved_layouts_written(writer, cx);
+    let shell = cx.global_mut::<ShellPanels>();
+    for panels in shell.windows.values_mut() {
+        panels.return_to_awaited_layout();
+    }
+    let windows: Vec<WindowId> = shell.windows.keys().copied().collect();
+    for window in windows {
+        schedule_save(window, cx);
+    }
     true
 }
 
@@ -3136,6 +3164,16 @@ mod tests {
                     assert!(names.iter().all(|name| written.contains(name)));
                 }
                 assert_eq!(current_saved_layout(second, cx), None);
+
+                let current = |cx: &App| [first, second].map(|w| current_saved_layout(w, cx));
+                let mine = [Some("Mine".to_owned()), None];
+                assert_eq!(current(cx), mine);
+                let deleted = delete_saved_layout(second, Tier::Mine, "Mine", cx).unwrap();
+                assert_eq!(current(cx), [None, None]);
+                assert!(restore_saved_layout(&deleted, cx));
+                assert_eq!(current(cx), mine);
+                let restored = fs::read_to_string(user_folder.join("layouts.json")).unwrap();
+                assert_eq!(restored, written);
             });
 
             workspace(&|ws, cx| {

@@ -177,6 +177,10 @@ workspace-delete-the-layout = Hapus tata letak "{ $arg1 }"?
 
 workspace-tabs-that-use-it-keep = Tab yang memakainya tetap mempertahankan susunan panel saat ini.
 
+workspace-layout-deleted = Tata letak "{ $arg1 }" dihapus
+
+workspace-layout-not-restored = Tidak dapat memulihkan tata letak
+
 workspace-move-layout = Pindahkan tata letak
 
 workspace-copy-layout = Salin tata letak

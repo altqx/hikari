@@ -177,6 +177,10 @@ workspace-delete-the-layout = レイアウト「{ $arg1 }」を削除します�
 
 workspace-tabs-that-use-it-keep = 使用中のタブは現在のパネル配置をそのまま維持します。
 
+workspace-layout-deleted = レイアウト「{ $arg1 }」を削除しました
+
+workspace-layout-not-restored = レイアウトを復元できませんでした
+
 workspace-move-layout = レイアウトを移動
 
 workspace-copy-layout = レイアウトをコピー

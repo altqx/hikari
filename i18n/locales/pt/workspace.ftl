@@ -177,6 +177,10 @@ workspace-delete-the-layout = Excluir o layout "{ $arg1 }"?
 
 workspace-tabs-that-use-it-keep = As abas que o usam mantêm a organização atual dos painéis.
 
+workspace-layout-deleted = Layout "{ $arg1 }" excluído
+
+workspace-layout-not-restored = Não foi possível restaurar o layout
+
 workspace-move-layout = Mover layout
 
 workspace-copy-layout = Copiar layout

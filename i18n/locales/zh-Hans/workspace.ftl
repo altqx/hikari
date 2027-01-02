@@ -177,6 +177,10 @@ workspace-delete-the-layout = 是否删除布局“{ $arg1 }”？
 
 workspace-tabs-that-use-it-keep = 正在使用该布局的标签页将保留当前的面板排列。
 
+workspace-layout-deleted = 已删除布局“{ $arg1 }”
+
+workspace-layout-not-restored = 无法恢复布局
+
 workspace-move-layout = 移动布局
 
 workspace-copy-layout = 复制布局

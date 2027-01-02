@@ -574,8 +574,8 @@ impl TierFile {
         true
     }
 
-    fn remove(&mut self, name: &str) -> bool {
-        self.index(name).map(|ix| self.records.remove(ix)).is_some()
+    fn remove(&mut self, name: &str) -> Option<(usize, Map<String, Value>)> {
+        self.index(name).map(|ix| (ix, self.records.remove(ix)))
     }
 
     fn free_name(&self, base: &str) -> String {
@@ -626,6 +626,20 @@ impl SavedLayoutRow {
 
     pub(crate) fn can_apply(&self) -> bool {
         !self.hidden && self.problem.is_none()
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct DeletedLayout {
+    tier: Tier,
+    path: Option<PathBuf>,
+    index: usize,
+    record: Map<String, Value>,
+}
+
+impl DeletedLayout {
+    pub(crate) fn name(&self) -> &str {
+        record_name(&self.record).unwrap_or_default()
     }
 }
 
@@ -844,8 +858,43 @@ impl SavedLayouts {
         self.edit(tier, |file| file.rename(from, to))
     }
 
-    pub(crate) fn remove(&mut self, tier: Tier, name: &str) -> bool {
-        self.edit(tier, |file| file.remove(name))
+    pub(crate) fn remove(&mut self, tier: Tier, name: &str) -> Option<DeletedLayout> {
+        let path = self.tier_path(tier).map(Path::to_path_buf);
+        let mut removed = None;
+        let is_removed = self.edit(tier, |file| {
+            removed = file.remove(name);
+            removed.is_some()
+        });
+        let (index, record) = removed.filter(|_| is_removed)?;
+        Some(DeletedLayout {
+            tier,
+            path,
+            index,
+            record,
+        })
+    }
+
+    fn tier_path(&self, tier: Tier) -> Option<&Path> {
+        match tier {
+            Tier::Project => self.project.as_ref().map(|(path, _)| path.as_path()),
+            Tier::Mine => self.mine_path.as_deref(),
+        }
+    }
+
+    pub(crate) fn holds_file_of(&self, deleted: &DeletedLayout) -> bool {
+        self.tier(deleted.tier).is_some() && self.tier_path(deleted.tier) == deleted.path.as_deref()
+    }
+
+    pub(crate) fn put_back(&mut self, deleted: &DeletedLayout) -> bool {
+        self.holds_file_of(deleted)
+            && self.edit(deleted.tier, |file| {
+                let is_free = file.index(deleted.name()).is_none();
+                if is_free {
+                    let at = deleted.index.min(file.records.len());
+                    file.records.insert(at, deleted.record.clone());
+                }
+                is_free
+            })
     }
 
     pub(crate) fn clash(&self, name: &str, from: Tier) -> Option<String> {
@@ -885,7 +934,7 @@ impl SavedLayouts {
         if !sent {
             return None;
         }
-        if moves && !self.remove(from, name) {
+        if moves && self.remove(from, name).is_none() {
             self.edit(to, |file| {
                 file.records = before;
                 true
@@ -1144,7 +1193,7 @@ pub(super) mod tests {
 
         let mut renamed = reread;
         assert!(renamed.rename("Wide grid", "Tall grid"));
-        assert!(renamed.remove("mine"));
+        assert!(renamed.remove("mine").is_some());
         assert_eq!(renamed.names().collect::<Vec<_>>(), ["Tall grid"]);
         assert!(matches!(
             renamed.arrangement("Tall grid"),
@@ -1307,8 +1356,19 @@ pub(super) mod tests {
                 .iter()
                 .any(|row| row.tier() == Some(Tier::Mine) && row.name == "wide" && !row.hidden)
         );
-        assert!(layouts.remove(Tier::Mine, "WIDE"));
+        let before = fs::read_to_string(user_dir.join(SAVED_LAYOUTS_FILE)).expect("written");
+        let deleted = layouts.remove(Tier::Mine, "WIDE").expect("deleted");
         assert_eq!(layouts.named_in(Tier::Mine, "wide"), None);
+        assert!(layouts.put_back(&deleted));
+        let after = fs::read_to_string(user_dir.join(SAVED_LAYOUTS_FILE)).expect("written");
+        assert_eq!(after, before);
+        assert!(!layouts.put_back(&deleted), "its name is taken");
+        let deleted = layouts.remove(Tier::Project, "Theater").expect("deleted");
+        layouts.set_project_root(Some(&user_dir), &i18n);
+        assert!(!layouts.put_back(&deleted), "another Project is open");
+        layouts.set_project_root(Some(&project_dir), &i18n);
+        assert!(layouts.put_back(&deleted));
+        assert!(layouts.remove(Tier::Mine, "wide").is_some());
 
         let rename = |new_name: &str| ClashChoice {
             action: ClashAction::Rename,
