@@ -175,6 +175,19 @@ Thai support by Jibrill: the fixes from Jibrill's Aegisub scripts, carried over 
 - BezierToText places clusters, not code points ([TH2-bezier-clusters](compatibility-decisions.md#th2-bezier-clusters)).
 - "Letter spacing to positioned clusters…" (`fsp-to-pos.lua`, from Jibrill's "Fsp for thai char" 1.2) replaces `\fsp` with one `\pos` Line per cluster, so renderers can't space a mark away from its base. The spacing comes from the dialog or from the Line: its Style's spacing, then each `\fsp`. Lines wrap at the margins unless WrapStyle is 2. `\pos` and `\an` in the Line set the anchor. Each Line gets `\fsp0` when the Style has spacing. The original Line becomes a comment. Lines with `\move` or a drawing are left alone and logged. Unlike 1.2, it doesn't decompose ำ (Q140), keeps `\fn`, `\r` and `\b` resets, and treats `\n` as a space outside WrapStyle 2.
 
+## A script's dialog
+
+`aegisub.dialog.display` opens a window that leaves the main window usable. The script still waits for its answer, as in Aegisub.
+
+- **Looking works.** While the dialog is open the user can scroll and select in the Grid, seek and play, zoom, and switch tabs.
+- **Edits are held.** The target Document is read-only for the whole run. A bar under the tabs says which macro waits and why nothing can be edited, with a button that brings the dialog to the front. Other Documents stay editable.
+- **The script sees no difference.** Its lines and selection are the snapshot taken when the macro started. From its first dialog on, the run is also told the video frame, timecodes, zoom, audio selection and Line editor selection of the moment that dialog opened, because Aegisub's dialogs block its window. A selection the script sets itself is kept. When the window shows other media by then, frames and audio peaks are unavailable, as with no video open.
+- **The selection afterwards** is the one the script returns, else the one the user made meanwhile.
+- **Place.** A dialog opens where it was last closed, kept for each macro and set of controls and moved onto a screen that is there. The first time it opens beside the focused panel without covering it, else over the middle of the window. On Wayland the compositor places it.
+- **Keys.** In the dialog, Enter presses its default button and Esc closes it. Keys in the main window go to the main window.
+
+The question for a missing script resolution still blocks, because its answer changes the Document's layout.
+
 ## Accepted cancellation and transaction policy (2026-09-29)
 
 altqx settled the remaining host choices in a live review, closing [Choose how automation dialogs render in QML](https://github.com/altqx/hikari/issues/33).

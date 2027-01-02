@@ -134,6 +134,11 @@ pub const GUIDE_LINKS: &[GuideLink] = &[
     },
     GuideLink {
         kind: GuideSurface::Panel,
+        id: "KanjiTimer",
+        path: "/en/docs/karaoke/kanji-timer",
+    },
+    GuideLink {
+        kind: GuideSurface::Panel,
         id: "Automation",
         path: "/en/docs/automation/automation-panel",
     },
@@ -276,11 +281,6 @@ pub const GUIDE_LINKS: &[GuideLink] = &[
         kind: GuideSurface::Window,
         id: "hotkeyCapture",
         path: "/en/docs/customize/hotkeys",
-    },
-    GuideLink {
-        kind: GuideSurface::Window,
-        id: "kanjiTimer",
-        path: "/en/docs/karaoke/kanji-timer",
     },
     GuideLink {
         kind: GuideSurface::Window,

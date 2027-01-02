@@ -150,6 +150,10 @@ automation-its-validation-did-not-let = ச்கிரிப்டின் ச
 
 automation-is-read-only-until-the = குறுநிரல் முடியும் வரை { $arg1 } படிக்க மட்டும்
 
+automation-waits-for-your-answer = “{ $arg1 }” அதன் உரையாடலில் உங்கள் பதிலுக்காகக் காத்திருக்கிறது. நீங்கள் பார்வையிடலாம்; குறுநிரல் முடியும் வரை வசன வரிகளைத் திருத்த முடியாது.
+
+automation-show-dialog = உரையாடலைக் காட்டு
+
 automation-log = பதிவு
 
 automation-loading-a-script-runs-its = ச்கிரிப்டை ஏற்றினால் அதன் குறியீடு இயங்கும்.

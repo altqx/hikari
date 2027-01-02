@@ -88,7 +88,7 @@ const PANELS: [(&str, &str); 13] = [
     ("spellchecker", "spellchecker"),
 ];
 
-const DIALOGS: [&str; 40] = [
+const DIALOGS: [&str; 39] = [
     "about",
     "alignToVideo",
     "allTagsEdition",
@@ -105,7 +105,6 @@ const DIALOGS: [&str; 40] = [
     "gettingStarted",
     "history",
     "hotkeyCapture",
-    "kanjiTimer",
     "extendTracking",
     "findFade",
     "manageLayouts",

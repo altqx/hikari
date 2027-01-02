@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use hikari_ass::ass_time_text;
-use hikari_document::{CommandRefusal, DocumentSession};
+use hikari_document::{CommandRefusal, DocumentSession, LineId};
 use hikari_subtitle::decode_styles;
 
 use crate::kana::{is_kana, romaji_to_hiragana};
@@ -18,7 +18,7 @@ pub const SETTING_KANJI_TIMER_SUGGEST: &str = "audio.kanjiTimerSuggest";
 pub const SETTING_KANJI_TIMER_MULTI: &str = "audio.kanjiTimerMulti";
 pub const SETTING_KANJI_TIMER_FURIGANA: &str = "audio.kanjiTimerFurigana";
 
-/// The switches in the Kanji timer window, each kept in its `audio.kanjiTimer*` setting.
+/// The switches in the Kanji timer panel, each kept in its `audio.kanjiTimer*` setting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KanjiTimerOptions {
     pub suggest: bool,
@@ -150,30 +150,8 @@ fn contains_ascii_ignore_case(haystack: &str, needle: &str) -> bool {
         .contains(&needle.to_ascii_lowercase())
 }
 
-fn pending_count(timer: &KanjiTimer) -> usize {
-    timer.pending().len() + timer.pending_skips().len()
-}
-
-fn read_timer_lines(timer: &mut KanjiTimer, styles: [&String; 2], session: &DocumentSession) {
-    let [romaji, kanji] = styles.map(|style| style.as_bytes());
-    let (romaji, kanji) = kanji_timer_lines(session.document(), romaji, kanji);
-    timer.set_lines(romaji, kanji);
-}
-
-fn write_pending(
-    timer: &mut KanjiTimer,
-    styles: [&String; 2],
-    session: &mut DocumentSession,
-) -> Result<(), CommandRefusal> {
-    apply_kanji_timer(timer, session)?;
-    timer.applied();
-    read_timer_lines(timer, styles, session);
-    Ok(())
-}
-
 pub struct KanjiTimerController {
     options: KanjiTimerOptions,
-    open: bool,
     document_id: u64,
     styles: Vec<String>,
     romaji_style: String,
@@ -190,7 +168,6 @@ impl KanjiTimerController {
     pub fn new(dictionary_factory: Option<DictionaryFactory>) -> Self {
         Self {
             options: KanjiTimerOptions::default(),
-            open: false,
             document_id: 0,
             styles: Vec::new(),
             romaji_style: String::new(),
@@ -202,26 +179,6 @@ impl KanjiTimerController {
             dictionary_loaded: false,
             dictionary: None,
         }
-    }
-
-    pub fn is_open(&self) -> bool {
-        self.open
-    }
-
-    pub fn open(&mut self, document_id: u64, session: &DocumentSession) {
-        self.open = true;
-        self.read_lines(document_id, session);
-    }
-
-    pub fn close(&mut self) {
-        self.open = false;
-    }
-
-    pub fn document_edited(&mut self, document_id: u64, session: &DocumentSession) {
-        if !self.open {
-            return;
-        }
-        self.read_lines(document_id, session);
     }
 
     pub fn options(&self) -> KanjiTimerOptions {
@@ -274,8 +231,10 @@ impl KanjiTimerController {
         }
         self.romaji_style = romaji.to_owned();
         self.kanji_style = kanji.to_owned();
-        self.timer = None;
-        self.read_lines(document_id, session);
+        if let Some(timer) = &mut self.timer {
+            timer.forget_steps();
+        }
+        self.follow(document_id, session);
     }
 
     fn ensure_dictionary_loaded(&mut self) {
@@ -365,7 +324,8 @@ impl KanjiTimerController {
         }
     }
 
-    fn read_lines(&mut self, document_id: u64, session: &DocumentSession) {
+    /// Reads the styles and lines of `document_id`, and keeps what was matched in the one before it.
+    pub fn follow(&mut self, document_id: u64, session: &DocumentSession) {
         if document_id != self.document_id {
             if self.document_id != 0 {
                 self.kept.insert(
@@ -399,18 +359,15 @@ impl KanjiTimerController {
             .map(|s| String::from_utf8_lossy(&s.name).into_owned())
             .collect();
         if !self.styles.contains(&self.romaji_style) || !self.styles.contains(&self.kanji_style) {
-            self.timer = None;
             self.guess_styles(session);
         }
         self.problem = KanjiTimerProblem::None;
         if self.styles.is_empty() {
-            self.problem = KanjiTimerProblem::NoStyles;
-            self.timer = None;
+            self.show_no_pairs(KanjiTimerProblem::NoStyles);
             return;
         }
         if self.romaji_style == self.kanji_style {
-            self.problem = KanjiTimerProblem::SameStyle;
-            self.timer = None;
+            self.show_no_pairs(KanjiTimerProblem::SameStyle);
             return;
         }
         let (romaji, kanji) = kanji_timer_lines(
@@ -419,8 +376,7 @@ impl KanjiTimerController {
             self.kanji_style.as_bytes(),
         );
         if romaji.is_empty() {
-            self.problem = KanjiTimerProblem::NoKaraoke;
-            self.timer = None;
+            self.show_no_pairs(KanjiTimerProblem::NoKaraoke);
             return;
         }
         if self.timer.is_none() {
@@ -431,6 +387,13 @@ impl KanjiTimerController {
         self.configure_active_timer();
         if let Some(timer) = &mut self.timer {
             timer.set_lines(romaji, kanji);
+        }
+    }
+
+    fn show_no_pairs(&mut self, problem: KanjiTimerProblem) {
+        self.problem = problem;
+        if let Some(timer) = &mut self.timer {
+            timer.set_lines(Vec::new(), Vec::new());
         }
     }
 
@@ -479,10 +442,6 @@ impl KanjiTimerController {
 
     pub fn current(&self) -> isize {
         self.timer.as_ref().map_or(-1, KanjiTimer::current)
-    }
-
-    pub fn pending(&self) -> usize {
-        self.timer.as_ref().map_or(0, pending_count)
     }
 
     pub fn can_undo(&self) -> bool {
@@ -738,28 +697,16 @@ impl KanjiTimerController {
         self.timer.as_mut().is_some_and(KanjiTimer::unlink)
     }
 
-    pub fn enter(&mut self) -> bool {
-        self.timer.as_mut().is_some_and(KanjiTimer::enter)
+    pub fn previous_pair(&mut self) -> bool {
+        self.timer.as_mut().is_some_and(KanjiTimer::previous_pair)
     }
 
-    pub fn accept_line(&mut self) -> bool {
-        self.timer.as_mut().is_some_and(KanjiTimer::accept_line)
+    pub fn next_pair(&mut self) -> bool {
+        self.timer.as_mut().is_some_and(KanjiTimer::next_pair)
     }
 
-    pub fn skip_romaji(&mut self) -> bool {
-        self.timer.as_mut().is_some_and(KanjiTimer::skip_romaji)
-    }
-
-    pub fn skip_kanji(&mut self) -> bool {
-        self.timer.as_mut().is_some_and(KanjiTimer::skip_kanji)
-    }
-
-    pub fn pair_again(&mut self, pair: isize) -> bool {
-        self.timer.as_mut().is_some_and(|t| t.pair_again(pair))
-    }
-
-    pub fn previous(&mut self) -> bool {
-        self.timer.as_mut().is_some_and(KanjiTimer::previous)
+    pub fn choose_line(&mut self, line: LineId) -> bool {
+        self.timer.as_mut().is_some_and(|t| t.choose_line(line))
     }
 
     pub fn choose(&mut self, pair: isize) -> bool {
@@ -795,74 +742,33 @@ impl KanjiTimerController {
             .is_some_and(|t| t.click_character(character))
     }
 
-    pub fn accept_all(&mut self) -> i32 {
-        self.timer
-            .as_mut()
-            .map_or(0, KanjiTimer::accept_all_suggestions)
-    }
-
-    pub fn apply(
+    /// Runs `step`, and writes what it finished to the document as one undo step. Returns how many
+    /// lines were timed. A refusal takes `step` back, so nothing matched is lost.
+    pub fn write(
         &mut self,
         document_id: u64,
         session: &mut DocumentSession,
-    ) -> Result<bool, CommandRefusal> {
-        if document_id != self.document_id {
-            return Ok(false);
-        }
+        step: impl FnOnce(&mut KanjiTimer) -> bool,
+    ) -> Result<usize, CommandRefusal> {
         let Some(timer) = &mut self.timer else {
-            return Ok(false);
+            return Ok(0);
         };
-        if !timer.has_pending() {
-            return Ok(true);
+        if document_id != self.document_id || !step(timer) || !timer.has_pending() {
+            return Ok(0);
         }
-        let styles = [&self.romaji_style, &self.kanji_style];
-        write_pending(timer, styles, session)?;
-        Ok(true)
-    }
-
-    pub fn discard(&mut self, document_id: u64, session: &DocumentSession) {
-        self.timer = None;
-        self.read_lines(document_id, session);
-    }
-
-    fn kept_or_current(&self, document_id: u64) -> Option<&KanjiTimer> {
-        if document_id == self.document_id {
-            return self.timer.as_ref();
+        let lines = timer.pending().len();
+        if let Err(refusal) = apply_kanji_timer(timer, session) {
+            timer.take_back();
+            return Err(refusal);
         }
-        self.kept.get(&document_id)?.timer.as_ref()
-    }
-
-    /// Lines of `document_id` that are done but not in its subtitles yet, open window or not.
-    pub fn pending_for(&self, document_id: u64) -> usize {
-        self.kept_or_current(document_id).map_or(0, pending_count)
-    }
-
-    /// Writes `document_id`'s pending timing before a save on close.
-    pub fn apply_to(
-        &mut self,
-        document_id: u64,
-        session: &mut DocumentSession,
-    ) -> Result<(), CommandRefusal> {
-        if document_id == self.document_id {
-            self.read_lines(document_id, session);
-            return if self.pending() == 0 {
-                Ok(())
-            } else {
-                self.apply(document_id, session).map(|_| ())
-            };
-        }
-        let Some(kept) = self.kept.get_mut(&document_id) else {
-            return Ok(());
-        };
-        let Some(timer) = &mut kept.timer else {
-            return Ok(());
-        };
-        let styles = [&kept.romaji_style, &kept.kanji_style];
-        read_timer_lines(timer, styles, session);
-        if timer.has_pending() {
-            write_pending(timer, styles, session)?;
-        }
-        Ok(())
+        timer.applied();
+        let (romaji, kanji) = kanji_timer_lines(
+            session.document(),
+            self.romaji_style.as_bytes(),
+            self.kanji_style.as_bytes(),
+        );
+        timer.set_lines(romaji, kanji);
+        Ok(lines)
     }
 
     /// Drops what is kept for a closed document.
@@ -901,7 +807,7 @@ Dialogue: 0,0:00:01.00,0:00:02.00,Kanji,,0,0,0,,\u{98a8}\n";
             false,
         );
         let mut ctrl = KanjiTimerController::new(None);
-        ctrl.open(1, &session);
+        ctrl.follow(1, &session);
         assert_eq!(ctrl.problem(), KanjiTimerProblem::None);
         assert_eq!(ctrl.romaji_style(), "Romaji");
         assert_eq!(ctrl.kanji_style(), "Kanji");
@@ -914,14 +820,8 @@ Dialogue: 0,0:00:01.00,0:00:02.00,Kanji,,0,0,0,,\u{98a8}\n";
         assert!(ctrl.no_dictionary());
         ctrl.set_options(KanjiTimerOptions::default());
 
-        assert!(ctrl.accept_line());
-        assert_eq!(ctrl.pending(), 1);
-        let other = DocumentSession::new_empty_ass();
-        ctrl.document_edited(2, &other);
-        assert_eq!((ctrl.pending(), ctrl.pending_for(1)), (0, 1));
-        ctrl.apply_to(1, &mut session).expect("apply the other tab");
-        assert_eq!(ctrl.pending_for(1), 0);
-        ctrl.document_edited(1, &session);
+        let timed = ctrl.write(1, &mut session, KanjiTimer::accept_line);
+        assert_eq!(timed.expect("it is written"), 1);
         let kanji_line = session
             .document()
             .lines()
@@ -931,8 +831,71 @@ Dialogue: 0,0:00:01.00,0:00:02.00,Kanji,,0,0,0,,\u{98a8}\n";
             String::from_utf8_lossy(&kanji_line.text),
             "{\\k100}\u{98a8}"
         );
-        assert_eq!(ctrl.pending(), 0);
         assert!(ctrl.pair_window().expect("window").result_tokens.len() <= 241);
+    }
+
+    #[test]
+    fn matched_groups_outlive_changes_to_the_document() {
+        const LINES: &str = "[V4+ Styles]\nFormat: Name, Fontname, Fontsize\n\
+Style: Romaji,Arial,20\nStyle: Kanji,Arial,20\nStyle: Other,Arial,20\n\n\
+[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+Dialogue: 0,0:00:01.00,0:00:03.00,Romaji,,0,0,0,,{\\k50}ka{\\k50}ze {\\k30}no{\\k70}ne\n\
+Dialogue: 0,0:00:03.00,0:00:04.00,Romaji,,0,0,0,,{\\k50}ka{\\k50}ze\n\
+Dialogue: 0,0:00:01.00,0:00:03.00,Kanji,,0,0,0,,\u{98a8}\u{306e}\u{97f3}\n\
+Dialogue: 0,0:00:03.00,0:00:04.00,Kanji,,0,0,0,,\u{98a8}\n";
+        let document = SubtitleDocument::new(load_ass(LINES.as_bytes()).document);
+        let mut session = DocumentSession::new(document, false);
+        let ids: Vec<LineId> = session.document().lines().map(|line| line.id).collect();
+        let retype = |session: &mut DocumentSession, line: LineId, text: &str| {
+            assert!(session.edit_draft_text(line, text.as_bytes().to_vec()));
+            assert!(session.commit_draft());
+        };
+        let linked = |ctrl: &KanjiTimerController| -> Vec<(usize, usize)> {
+            let view = ctrl.timer.as_ref().and_then(KanjiTimer::view);
+            let groups = view.expect("a pair").linked;
+            groups.iter().map(|g| (g.syllables, g.characters)).collect()
+        };
+        let mut ctrl = KanjiTimerController::new(None);
+        ctrl.follow(1, &session);
+        assert!(ctrl.link() && ctrl.link());
+        let before_accept = [(2, 1), (1, 1)];
+        assert_eq!(linked(&ctrl), before_accept);
+
+        retype(
+            &mut session,
+            ids[0],
+            "{\\k40}ka{\\k60}ze {\\k30}no{\\k70}ne",
+        );
+        ctrl.follow(1, &session);
+        assert_eq!(linked(&ctrl), before_accept, "another length");
+        retype(&mut session, ids[2], "\u{98a8}\u{306e}\u{6b4c}");
+        ctrl.follow(1, &session);
+        assert_eq!(linked(&ctrl), before_accept, "a kanji after them");
+        ctrl.set_styles("Romaji", "Other", 1, &session);
+        ctrl.set_styles("Romaji", "Kanji", 1, &session);
+        ctrl.follow(2, &DocumentSession::new_empty_ass());
+        ctrl.follow(1, &session);
+        assert_eq!(linked(&ctrl), before_accept, "another style and tab");
+
+        session.set_read_only(true);
+        let refused = ctrl.write(1, &mut session, KanjiTimer::accept_line);
+        assert_eq!(refused, Err(CommandRefusal::ReadOnly));
+        assert_eq!(linked(&ctrl), before_accept, "a refused edit");
+        assert!(!ctrl.can_redo());
+        session.set_read_only(false);
+
+        let timed = ctrl.write(1, &mut session, KanjiTimer::accept_line);
+        assert_eq!(timed, Ok(1));
+        assert_eq!(ctrl.current(), 1);
+        assert!(session.undo());
+        ctrl.follow(1, &session);
+        assert_eq!(ctrl.current(), 0);
+        assert_eq!(linked(&ctrl), before_accept, "an undone line");
+
+        let steps = session.history_cursor();
+        let timed = ctrl.write(1, &mut session, |timer| timer.accept_all_suggestions() > 0);
+        assert_eq!(timed, Ok(2));
+        assert_eq!(session.history_cursor(), steps + 1);
     }
 
     #[test]
@@ -955,9 +918,9 @@ Dialogue: 0,0:00:01.00,0:00:03.00,Kanji,,0,0,0,,\u{98a8}\u{306e}\u{97f3}\n"
                 multi: true,
                 ..KanjiTimerOptions::default()
             });
-            ctrl.open(1, &session);
-            assert!(ctrl.accept_line());
-            ctrl.apply(1, &mut session).expect("it applies");
+            ctrl.follow(1, &session);
+            let timed = ctrl.write(1, &mut session, KanjiTimer::accept_line);
+            assert_eq!(timed.expect("it applies"), 1);
             let kanji = session.document().lines().find(|l| l.style == b"Kanji");
             let text = String::from_utf8_lossy(&kanji.expect("kanji line").text).into_owned();
             (text, session)
@@ -990,7 +953,7 @@ Dialogue: 0,0:00:01.00,0:00:03.00,Kanji,,0,0,0,,\u{98a8}\u{306e}\u{97f3}\n"
             let loaded = hikari_hss_session::open_hss(file.as_bytes(), None);
             let session = DocumentSession::new(SubtitleDocument::new(loaded.document), false);
             let mut ctrl = KanjiTimerController::new(None);
-            ctrl.open(1, &session);
+            ctrl.follow(1, &session);
             let timer = ctrl.timer.as_ref().expect("a timer");
             let view = timer.view().expect("a pair");
             let groups = |groups: &[KanjiGroup]| -> Vec<(usize, usize)> {

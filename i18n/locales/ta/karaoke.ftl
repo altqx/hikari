@@ -12,31 +12,9 @@ karaoke-syllables-outside-the-line = வரிக்கு வெளியே �
 
 karaoke-no-karaoke-problems-found = கரோக்கி சிக்கல்கள் எதுவும் இல்லை
 
-karaoke-close = மூடு
-
 karaoke-kanji-timer = காஞ்சி நேரமிடுபவர்
 
-karaoke-the-kanji-timing-could-not = காஞ்சி நேரமிடலைப் பயன்படுத்த முடியவில்லை.
-
-karaoke-the-subtitles-are-read-only = வசன வரிகள் படிக்க மட்டுமே.
-
-karaoke-apply-the-kanji-timing-of =
-    { $count ->
-        [one] { $count } வரியின் காஞ்சி நேரமிடலைப் பயன்படுத்தவா?
-       *[other] { $count } வரிகளின் காஞ்சி நேரமிடலைப் பயன்படுத்தவா?
-    }
-
-karaoke-they-are-done-but-not = இந்த வரிகள் நேரமிடப்பட்டுவிட்டன, ஆனால் இன்னும் வசன வரிகளில் எழுதப்படவில்லை.
-
-karaoke-apply = பயன்படுத்து
-
-karaoke-discard = கைவிடு
-
-karaoke-cancel = ரத்துசெய்
-
 karaoke-suggested = பரிந்துரைக்கப்பட்டது
-
-karaoke-done = முடிந்தது
 
 karaoke-applied = பயன்படுத்தப்பட்டது
 
@@ -150,6 +128,12 @@ karaoke-backspace = Backspace
 
 karaoke-unlink-1be38c36 = பிரி
 
+karaoke-page-up = PgUp
+
+karaoke-page-down = PgDn
+
+karaoke-other-lines = பிற வரிகள்
+
 karaoke-ctrl-enter = Ctrl+Enter
 
 karaoke-accept-line-b292db58 = வரியை ஏற்றுக்கொள்
@@ -158,4 +142,14 @@ karaoke-ctrl-z = Ctrl+Z
 
 karaoke-undo = செயல்தவிர்
 
-karaoke-accept-all-suggestions = எல்லாப் பரிந்துரைகளையும் ஏற்றுக்கொள்
+karaoke-accept-suggestions =
+    { $count ->
+        [one] { $count } பரிந்துரையை ஏற்றுக்கொள்
+       *[other] { $count } பரிந்துரைகளை ஏற்றுக்கொள்
+    }
+
+karaoke-lines-timed =
+    { $count ->
+        [one] { $count } வரி நேரமிடப்பட்டது
+       *[other] { $count } வரிகள் நேரமிடப்பட்டன
+    }

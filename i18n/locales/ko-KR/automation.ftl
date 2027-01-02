@@ -130,6 +130,10 @@ automation-its-validation-did-not-let = 유효성 검사에서 실행을 허용�
 
 automation-is-read-only-until-the = 매크로가 끝날 때까지 { $arg1 }(은)는 읽기 전용입니다
 
+automation-waits-for-your-answer = “{ $arg1 }” 매크로가 대화 상자에서 답을 기다리고 있습니다. 둘러볼 수는 있지만 매크로가 끝날 때까지 자막을 편집할 수 없습니다.
+
+automation-show-dialog = 대화 상자 표시
+
 automation-log = 로그
 
 automation-loading-a-script-runs-its = 스크립트를 불러오면 해당 코드가 실행됩니다.

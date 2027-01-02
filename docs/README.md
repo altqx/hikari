@@ -55,6 +55,7 @@ This is HikariSub's specification, on the `main` branch (`0.1.0-beta.7`, the nat
 | Find panel | One Find panel with a Replace toggle, folded options and a Search in scope; a live count, Find previous, and wrapping without asking ([#597](https://github.com/altqx/hikari/issues/597)) | [Find](ux/find.md) |
 | Remove tags | A panel with a live preview of the selected lines and a button that says how many change | [Remove tags](ux/remove-tags.md) |
 | Attachments | A panel of the fonts and graphics in the ASS file: attach, drop, extract, and remove with Undo | [Attachments](ux/attachments.md) |
+| Kanji timer | A panel beside the Grid that follows the file; each accepted line is one undo step | [Kanji timer](ux/kanji-timer.md) |
 | Shift times and Timing postprocessor | Two panels with presets, a live preview, and an Apply that names its effect in one undo step; rules that can't run say why ([#598](https://github.com/altqx/hikari/issues/598)) | [Shift times](ux/shift-times.md) |
 | Resample subtitles | Fit the subtitles to another resolution: keep, stretch, letterbox or crop, edges by hand, and a YCbCr matrix whose colours convert in the same step ([#1215](https://github.com/altqx/hikari/issues/1215)) | [Resample subtitles](ux/resample.md) |
 | QC notes | A native Note Browser: QC notes kept in the .ass as Script Info keys, added, edited, marked done and imported from Note Browser or mpvQC files in undoable steps, with Next / Previous and a flag on the lines they mark ([#577](https://github.com/altqx/hikari/issues/577)) | [QC notes](ux/qc-notes.md) |

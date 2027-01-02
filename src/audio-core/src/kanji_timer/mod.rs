@@ -1567,12 +1567,91 @@ struct Work {
 }
 
 impl Work {
+    fn is_about(&self, romaji: &KanjiTimerLine, kanji: &KanjiTimerLine) -> bool {
+        self.romaji_text == romaji.text && self.kanji_text == kanji.text
+    }
+
     fn select(&mut self, selection: Option<KanjiGroup>) {
         self.selection = selection;
         self.done = false;
         self.applied = false;
         self.changed = false;
     }
+}
+
+/// Takes the groups from the lines' own tags, or else those of `old` that still fit the new texts.
+fn work_on_changed_lines(old: &Work, romaji: &KanjiTimerLine, kanji_line: &KanjiTimerLine) -> Work {
+    let has_spans = !kanji_line.spans.is_empty();
+    let is_kept = old.applied && has_spans;
+    let had = !is_kept
+        && (old.done || old.applied || (!old.linked.is_empty() && old.linked != old.opened));
+    let mut work = Work {
+        changed: had,
+        romaji_text: romaji.text.clone(),
+        kanji_text: kanji_line.text.clone(),
+        ..Work::default()
+    };
+    let kanji = read_kanji_text(&kanji_line.text, has_spans);
+    for reading in &kanji.readings {
+        work.typed
+            .insert((reading.begin, reading.end), reading.text.clone());
+    }
+    let mut tagged = kanji.tagged.clone();
+    let syllables = kanji_syllables(&romaji.text, romaji.start_ms, romaji.end_ms);
+    if has_spans {
+        let mut spans = kanji_line.spans.iter();
+        for group in &mut tagged {
+            group.syllables = spans.by_ref().take(group.syllables).sum();
+        }
+        if syllables_in(&tagged) <= syllables.len() {
+            work.applied = !had && syllables_in(&tagged) == syllables.len();
+            work.linked = tagged;
+        }
+    } else if !tagged.is_empty() && syllables_in(&tagged) == syllables.len() {
+        work.linked = tagged;
+    }
+    work.opened.clone_from(&work.linked);
+    if had && work.linked.is_empty() {
+        let old_syllables = kanji_syllables(&old.romaji_text, romaji.start_ms, romaji.end_ms);
+        let same_syllables = same_from_start(&old_syllables, &syllables, |s| &s.text);
+        let old_kanji = kanji_text(&old.kanji_text);
+        let same_units = same_from_start(&old_kanji.units, &kanji.units, |u| &u.text);
+        let (mut sung, mut written) = (0, 0);
+        let fits = old.linked.iter().take_while(|group| {
+            sung += group.syllables;
+            written += group.characters;
+            sung <= same_syllables && written <= same_units
+        });
+        work.linked = fits.copied().collect();
+        if work.linked.len() == old.linked.len() {
+            work.selection = old.selection;
+            work.changed = old.done || old.applied;
+        }
+    }
+    keep_typed_readings(old, &kanji, &mut work.typed);
+    work
+}
+
+fn keep_typed_readings(old: &Work, kanji: &KanjiText, typed: &mut KanjiTyped) {
+    if old.typed.is_empty() {
+        return;
+    }
+    let old_kanji = kanji_text(&old.kanji_text);
+    let same_units = same_from_start(&old_kanji.units, &kanji.units, |u| &u.text);
+    for (&(begin, end), text) in &old.typed {
+        let came_from_the_line = old_kanji
+            .readings
+            .iter()
+            .any(|r| (r.begin, r.end) == (begin, end) && r.text == *text);
+        if end <= same_units && !came_from_the_line {
+            typed.insert((begin, end), text.clone());
+        }
+    }
+}
+
+fn same_from_start<T>(old: &[T], new: &[T], text: fn(&T) -> &Vec<u16>) -> usize {
+    let pairs = old.iter().zip(new);
+    pairs.take_while(|(a, b)| text(a) == text(b)).count()
 }
 
 #[derive(Clone, Copy)]
@@ -1628,6 +1707,12 @@ fn resize(value: &mut usize, by: isize, left: usize) -> bool {
     true
 }
 
+/// What a pair's [`Work`] was before and after its timing went into the document.
+struct Written {
+    before: Work,
+    after: Work,
+}
+
 struct CleanCacheEntry {
     romaji_text: Vec<u16>,
     start_ms: i32,
@@ -1649,6 +1734,9 @@ pub struct KanjiTimer {
     romaji: Vec<KanjiTimerLine>,
     kanji: Vec<KanjiTimerLine>,
     state: State,
+    accepted_from: BTreeMap<Key, Work>,
+    written: BTreeMap<Key, Written>,
+    taken_back: Option<Key>,
     pairs: Vec<KanjiTimerPair>,
     current: isize,
     open: Option<Step>,
@@ -1671,6 +1759,9 @@ impl KanjiTimer {
             romaji: Vec::new(),
             kanji: Vec::new(),
             state: State::default(),
+            accepted_from: BTreeMap::new(),
+            written: BTreeMap::new(),
+            taken_back: None,
             pairs: Vec::new(),
             current: -1,
             open: None,
@@ -1802,41 +1893,33 @@ impl KanjiTimer {
         let key = Self::key_of(pair);
         let romaji = pair.romaji.as_ref().expect("pair has romaji");
         let kanji_line = pair.kanji.as_ref().expect("pair has kanji");
-        let work = self.state.works.entry(key).or_default();
-        if work.romaji_text != romaji.text || work.kanji_text != kanji_line.text {
-            let is_kept = work.applied && !kanji_line.spans.is_empty();
-            let had = !is_kept
-                && (work.done
-                    || work.applied
-                    || (!work.linked.is_empty() && work.linked != work.opened));
-            *work = Work {
-                changed: had,
-                romaji_text: romaji.text.clone(),
-                kanji_text: kanji_line.text.clone(),
-                ..Work::default()
+        let known = self.state.works.get(&key);
+        if known.is_none_or(|work| !work.is_about(romaji, kanji_line)) {
+            let old = known.cloned().unwrap_or_default();
+            let work = match self.work_from_history(key, romaji, kanji_line) {
+                Some(work) => work,
+                None => work_on_changed_lines(&old, romaji, kanji_line),
             };
-            let kanji = read_kanji_text(&kanji_line.text, !kanji_line.spans.is_empty());
-            for reading in &kanji.readings {
-                work.typed
-                    .insert((reading.begin, reading.end), reading.text.clone());
-            }
-            let mut tagged = kanji.tagged;
-            let syllables = kanji_syllables(&romaji.text, romaji.start_ms, romaji.end_ms).len();
-            if !kanji_line.spans.is_empty() {
-                let mut spans = kanji_line.spans.iter();
-                for group in &mut tagged {
-                    group.syllables = spans.by_ref().take(group.syllables).sum();
-                }
-                if syllables_in(&tagged) <= syllables {
-                    work.applied = !had && syllables_in(&tagged) == syllables;
-                    work.linked = tagged;
-                }
-            } else if !tagged.is_empty() && syllables_in(&tagged) == syllables {
-                work.linked = tagged;
-            }
-            work.opened.clone_from(&work.linked);
+            self.state.works.insert(key, work);
         }
-        work
+        self.state.works.get_mut(&key).expect("just inserted")
+    }
+
+    fn work_from_history(
+        &mut self,
+        key: Key,
+        romaji: &KanjiTimerLine,
+        kanji: &KanjiTimerLine,
+    ) -> Option<Work> {
+        let written = self.written.get(&key)?;
+        if written.before.is_about(romaji, kanji) {
+            self.taken_back.get_or_insert(key);
+            return Some(written.before.clone());
+        }
+        written
+            .after
+            .is_about(romaji, kanji)
+            .then(|| written.after.clone())
     }
 
     // MUST KILL: touch is work_for that also records the Work for the open step
@@ -2072,6 +2155,9 @@ impl KanjiTimer {
             };
         }
         self.pairs = pairs;
+        if let Some(pair) = self.taken_back.take() {
+            self.state.current = Some(pair);
+        }
         self.current = -1;
         for (p, pair) in self.pairs.iter().enumerate() {
             if self.state.current == Some(Self::key_of(pair)) {
@@ -2428,11 +2514,13 @@ impl KanjiTimer {
         self.begin();
         let at = self.current;
         let pair = self.pairs[at as usize].clone();
-        let mut work = self.touch(&pair).clone();
+        let before = self.touch(&pair).clone();
+        let mut work = before.clone();
         if !self.accept_work(&pair, &mut work, all) {
             self.rollback();
             return false;
         }
+        self.accepted_from.insert(Self::key_of(&pair), before);
         self.state.works.insert(Self::key_of(&pair), work);
         self.derive();
         self.move_on_from(at);
@@ -2555,16 +2643,30 @@ impl KanjiTimer {
         true
     }
 
-    pub fn previous(&mut self) -> bool {
-        let mut p = self.current - 1;
-        while p >= 0 {
-            let pair = &self.pairs[p as usize];
-            if pair.romaji.is_some() && pair.kanji.is_some() {
-                return self.choose(p);
-            }
-            p -= 1;
-        }
-        false
+    /// Goes to the pair that `line` is in.
+    pub fn choose_line(&mut self, line: LineId) -> bool {
+        let is_it = |side: &Option<KanjiTimerLine>| side.as_ref().is_some_and(|l| l.id == line);
+        let pair = self
+            .pairs
+            .iter()
+            .position(|pair| is_it(&pair.romaji) || is_it(&pair.kanji));
+        pair.is_some_and(|pair| self.choose(pair as isize))
+    }
+
+    pub fn previous_pair(&mut self) -> bool {
+        let before = (0..self.current).rev().find(|&pair| self.is_whole(pair));
+        before.is_some_and(|pair| self.choose(pair))
+    }
+
+    pub fn next_pair(&mut self) -> bool {
+        let count = self.pairs.len() as isize;
+        let after = (self.current + 1..count).find(|&pair| self.is_whole(pair));
+        after.is_some_and(|pair| self.choose(pair))
+    }
+
+    fn is_whole(&self, pair: isize) -> bool {
+        let pair = &self.pairs[pair as usize];
+        pair.romaji.is_some() && pair.kanji.is_some()
     }
 
     pub fn skip_romaji(&mut self) -> bool {
@@ -2624,8 +2726,10 @@ impl KanjiTimer {
             if pair.status != KanjiTimerStatus::Suggested {
                 continue;
             }
-            let mut work = self.touch(pair).clone();
+            let before = self.touch(pair).clone();
+            let mut work = before.clone();
             if self.accept_work(pair, &mut work, true) {
+                self.accepted_from.insert(Self::key_of(pair), before);
                 self.state.works.insert(Self::key_of(pair), work);
                 accepted += 1;
             }
@@ -2758,10 +2862,27 @@ impl KanjiTimer {
             }
             work.done = false;
             work.applied = true;
+            let after = work.clone();
+            if let Some(before) = self.accepted_from.remove(&key) {
+                self.written.insert(key, Written { before, after });
+            }
         }
+        self.accepted_from.clear();
+        self.forget_steps();
+    }
+
+    pub fn forget_steps(&mut self) {
         self.steps.clear();
         self.step_bytes = 0;
         self.undo = 0;
+    }
+
+    /// Undoes the newest step for good.
+    pub fn take_back(&mut self) {
+        if self.undo() {
+            let dropped = self.steps.drain(self.undo..).map(|step| step.bytes).sum();
+            self.step_bytes = self.step_bytes.saturating_sub(dropped);
+        }
     }
 }
 

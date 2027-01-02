@@ -206,6 +206,31 @@ pub fn centred_dialog_rect(
     )
 }
 
+/// A rect beside `near` that covers none of it, inside `available`: on its right, else on its left,
+/// above or below. `None` when no side has the room.
+pub fn dialog_rect_beside(near: IntRect, size: IntSize, available: IntRect) -> Option<IntRect> {
+    let area = available.margins_removed(IntMargins::uniform(DIALOG_MARGIN_PX));
+    let middle = near.x + (near.width - size.width) / 2;
+    let places = [
+        (near.right_exclusive() + DIALOG_MARGIN_PX, near.y),
+        (near.x - DIALOG_MARGIN_PX - size.width, near.y),
+        (middle, near.y - DIALOG_MARGIN_PX - size.height),
+        (middle, near.bottom_exclusive() + DIALOG_MARGIN_PX),
+    ];
+    places.into_iter().find_map(|(x, y)| {
+        let wanted = IntRect::new(x, y, size.width, size.height);
+        let at = clamp_inside(wanted, area);
+        let placed = IntRect::from_point_size(at, size);
+        let fits = placed.right_exclusive() <= area.right_exclusive()
+            && placed.bottom_exclusive() <= area.bottom_exclusive();
+        let is_clear = placed.x >= near.right_exclusive()
+            || placed.right_exclusive() <= near.x
+            || placed.y >= near.bottom_exclusive()
+            || placed.bottom_exclusive() <= near.y;
+        (fits && is_clear).then_some(placed)
+    })
+}
+
 /// Validates and clamps a remembered dialog `saved` rect against available `screens`.
 pub fn restored_dialog_rect(
     saved: IntRect,
@@ -307,4 +332,24 @@ pub fn replace_dialog_geometry(mut rows: Vec<String>, id: &str, geometry: IntRec
     }
     rows.push(encoded);
     rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_dialog_opens_beside_the_panel_or_not_at_all() {
+        let screen = IntRect::new(0, 0, 1920, 1080);
+        let dialog = IntSize::new(500, 400);
+        for (panel, expected) in [
+            (IntRect::new(0, 500, 1200, 500), Some((1220, 500))),
+            (IntRect::new(800, 700, 1120, 380), Some((280, 660))),
+            (IntRect::new(0, 540, 1920, 540), Some((710, 120))),
+            (IntRect::new(0, 0, 1920, 1080), None),
+        ] {
+            let placed = dialog_rect_beside(panel, dialog, screen);
+            assert_eq!(placed.map(|at| (at.x, at.y)), expected, "{panel:?}");
+        }
+    }
 }

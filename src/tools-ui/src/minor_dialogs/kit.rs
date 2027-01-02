@@ -16,7 +16,7 @@ use hikari_shell::controls::{
 };
 pub(crate) use hikari_shell::tr;
 use hikari_shell::{
-    AdmitClose, DialogContent, DialogWindowHandle, DialogWindowSpec, DocumentSessionEntity,
+    DialogContent, DialogWindowHandle, DialogWindowSpec, DocumentSessionEntity,
     LocaleDirectionExt as _, LogSeverity, Modality, active_theme, colour_to_rgba, log_notice,
     open_dialog_window, program_direction, shell_window_of,
 };
@@ -120,31 +120,16 @@ pub(crate) trait DialogBody: DialogContent + Focusable {
     fn natural_width(&self) -> f32 {
         0.0
     }
-    fn resizable(&self) -> bool {
-        false
-    }
     fn body_width(&self) -> f32 {
         self.natural_width() - 2.0 * BODY_MARGIN
     }
     fn initial_focus(&self, _cx: &App) -> Option<FocusHandle> {
         None
     }
-    fn plain_initial_focus(&self) -> bool {
-        false
-    }
     fn default_button(&self, _cx: &App) -> Option<FocusHandle> {
         None
     }
     fn press_enter(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {}
-    fn closed(&mut self, _cx: &mut App) {}
-    /// qt-final's `onClosing`, under the rules of `DialogWindowSpec::admit_close`. The answer can
-    /// be asked for while the dialog updates itself, so it may use the dialog only from `cx.defer`.
-    fn admit_close(&self, _cx: &Context<Self>) -> Option<AdmitClose> {
-        None
-    }
-    fn shrink_height(&self) -> f32 {
-        0.0
-    }
 }
 
 #[derive(Default)]
@@ -225,21 +210,15 @@ fn open_deferred<V: DialogBody + 'static>(
                 None => {
                     let build = build.take().expect("dialog builder called once");
                     let view = cx.new(|cx| build(window, cx));
-                    cx.observe_release(&view, |view, cx| view.closed(cx))
-                        .detach();
                     let v = view.read(cx);
                     let mut spec = DialogWindowSpec::new(id, v.title(cx));
-                    spec.resizable = v.resizable();
                     spec.initial_focus = v.initial_focus(cx);
-                    spec.plain_initial_focus = v.plain_initial_focus();
                     spec.default_button = v.default_button(cx);
                     spec.modality = if modal {
                         Modality::Window
                     } else {
                         Modality::None
                     };
-                    spec.shrink.height = px(v.shrink_height());
-                    spec.admit_close = view.update(cx, |view, cx| view.admit_close(cx));
                     let enter_view = view.downgrade();
                     spec.on_enter = Some(Rc::new(move |window, cx| {
                         let _ = enter_view.update(cx, |view, cx| view.press_enter(window, cx));

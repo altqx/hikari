@@ -132,6 +132,7 @@ notice; NT1 keeps that (a warning toast titled "Font catalogs").
 | Close all tabs? | None. The tabs of the window close, and only unsaved work is asked about |
 | Open the next / previous video in this folder? | The video opens; a toast titled "Next file" or "Previous file" names it, or says there is none |
 | Turn off Translation mode? | Toast "Translation mode turned off" with Undo |
+| Apply the kanji timing of %1 lines? | None. An accepted line is written at once; toast "Kanji timer", "%1 lines timed", with Undo |
 | Update the rules? | Toast "Rules updated" with Undo |
 | Import chapters: Keep both / Replace | Both are kept; toast "Added N chapters" with Replace and Undo |
 | Chapters added. Delete the source lines? | The same toast, with Delete lines |

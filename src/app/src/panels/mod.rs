@@ -76,6 +76,9 @@ const REFERENCE_HEIGHT: f32 = 160.0;
 const SPELLCHECKER_HEIGHT: f32 = 200.0;
 const BOTTOM_DOCK_HEIGHT: f32 = 180.0;
 const TAB_GROUP_LEAST: f32 = 100.0;
+const KANJI_TIMER_WIDTH: f32 = 560.0;
+const KANJI_TIMER_LEAST_WIDTH: f32 = 420.0;
+const KANJI_TIMER_HEIGHT: f32 = 300.0;
 
 const PANEL_ORDER: &[&str] = &[
     ids::VIDEO,
@@ -88,6 +91,7 @@ const PANEL_ORDER: &[&str] = &[
     ids::POSTPROCESSOR,
     ids::REMOVE_TAGS,
     ids::ATTACHMENTS,
+    ids::KANJI_TIMER,
     ids::HISTORY,
     ids::SEARCH,
     ids::SELECT_LINES,
@@ -1079,6 +1083,22 @@ fn open_at_first_place(
                         giver: None,
                     }),
                 }
+            } else if name == ids::KANJI_TIMER {
+                let beside_grid = grid_node.and_then(|node| {
+                    let half = node_rect(tree.root(), node, middle)?.size.width / 2.0;
+                    let wanted = f32::from(half).min(KANJI_TIMER_WIDTH);
+                    (wanted >= KANJI_TIMER_LEAST_WIDTH).then_some((node, wanted))
+                });
+                let (node, side, wanted) = match beside_grid {
+                    Some((grid, width)) => (grid, Placement::Right, width),
+                    None => (tree.root().id(), Placement::Bottom, KANJI_TIMER_HEIGHT),
+                };
+                FirstPlace::Beside(Slot {
+                    node,
+                    side,
+                    wanted,
+                    giver: None,
+                })
             } else if plugin_area == Some(DockPlacement::Left) {
                 FirstPlace::Beside(Slot {
                     node: tree.root().id(),

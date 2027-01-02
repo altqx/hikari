@@ -160,6 +160,10 @@ automation-its-validation-did-not-let = Проверка скрипта не п�
 
 automation-is-read-only-until-the = { $arg1 } доступен только для чтения до завершения макроса
 
+automation-waits-for-your-answer = «{ $arg1 }» ждёт ответа в своём диалоге. Просматривать можно, но редактировать субтитры нельзя до завершения макроса.
+
+automation-show-dialog = Показать диалог
+
 automation-log = Журнал
 
 automation-loading-a-script-runs-its = Загрузка скрипта выполняет его код.

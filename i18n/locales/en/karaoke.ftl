@@ -12,31 +12,9 @@ karaoke-syllables-outside-the-line = Syllables outside the line: { $arg1 }
 
 karaoke-no-karaoke-problems-found = No karaoke problems found
 
-karaoke-close = Close
-
 karaoke-kanji-timer = Kanji timer
 
-karaoke-the-kanji-timing-could-not = Could not apply kanji timing.
-
-karaoke-the-subtitles-are-read-only = The subtitles are read-only.
-
-karaoke-apply-the-kanji-timing-of =
-    { $count ->
-        [one] Apply the kanji timing of { $count } line?
-       *[other] Apply the kanji timing of { $count } lines?
-    }
-
-karaoke-they-are-done-but-not = These lines are timed but haven’t been written to the subtitles yet.
-
-karaoke-apply = Apply
-
-karaoke-discard = Discard
-
-karaoke-cancel = Cancel
-
 karaoke-suggested = Suggested
-
-karaoke-done = Done
 
 karaoke-applied = Applied
 
@@ -150,6 +128,12 @@ karaoke-backspace = Backspace
 
 karaoke-unlink-1be38c36 = unlink
 
+karaoke-page-up = PgUp
+
+karaoke-page-down = PgDn
+
+karaoke-other-lines = other lines
+
 karaoke-ctrl-enter = Ctrl+Enter
 
 karaoke-accept-line-b292db58 = accept line
@@ -158,4 +142,14 @@ karaoke-ctrl-z = Ctrl+Z
 
 karaoke-undo = undo
 
-karaoke-accept-all-suggestions = Accept all suggestions
+karaoke-accept-suggestions =
+    { $count ->
+        [one] Accept { $count } suggestion
+       *[other] Accept { $count } suggestions
+    }
+
+karaoke-lines-timed =
+    { $count ->
+        [one] { $count } line timed
+       *[other] { $count } lines timed
+    }

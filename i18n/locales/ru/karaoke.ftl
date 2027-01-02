@@ -12,33 +12,9 @@ karaoke-syllables-outside-the-line = Слоги за пределами стро
 
 karaoke-no-karaoke-problems-found = Проблем караоке не найдено
 
-karaoke-close = Закрыть
-
 karaoke-kanji-timer = Таймер кандзи
 
-karaoke-the-kanji-timing-could-not = Не удалось применить тайминг кандзи.
-
-karaoke-the-subtitles-are-read-only = Субтитры открыты только для чтения.
-
-karaoke-apply-the-kanji-timing-of =
-    { $count ->
-        [one] Применить тайминг кандзи для { $count } строки?
-        [few] Применить тайминг кандзи для { $count } строк?
-        [many] Применить тайминг кандзи для { $count } строк?
-       *[other] Применить тайминг кандзи для { $count } строк?
-    }
-
-karaoke-they-are-done-but-not = Тайминг для этих строк готов, но ещё не записан в субтитры.
-
-karaoke-apply = Применить
-
-karaoke-discard = Отбросить
-
-karaoke-cancel = Отмена
-
 karaoke-suggested = Предложено
-
-karaoke-done = Готово
 
 karaoke-applied = Применено
 
@@ -152,6 +128,12 @@ karaoke-backspace = Backspace
 
 karaoke-unlink-1be38c36 = разорвать связь
 
+karaoke-page-up = PgUp
+
+karaoke-page-down = PgDn
+
+karaoke-other-lines = другие строки
+
 karaoke-ctrl-enter = Ctrl+Enter
 
 karaoke-accept-line-b292db58 = принять строку
@@ -160,4 +142,18 @@ karaoke-ctrl-z = Ctrl+Z
 
 karaoke-undo = отменить
 
-karaoke-accept-all-suggestions = Принять все предложения
+karaoke-accept-suggestions =
+    { $count ->
+        [one] Принять { $count } предложение
+        [few] Принять { $count } предложения
+        [many] Принять { $count } предложений
+       *[other] Принять { $count } предложения
+    }
+
+karaoke-lines-timed =
+    { $count ->
+        [one] Тайминг задан для { $count } строки
+        [few] Тайминг задан для { $count } строк
+        [many] Тайминг задан для { $count } строк
+       *[other] Тайминг задан для { $count } строки
+    }

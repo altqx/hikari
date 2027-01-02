@@ -136,7 +136,8 @@ pub use commands::{
 pub use current_misspell::{CurrentMisspell, CurrentMisspellGlobal, set_current_misspell};
 pub use dialog_frame::{
     DIALOG_DROP_PX, DIALOG_GRIP_PX, DIALOG_MARGIN_PX, IntMargins, IntPoint, IntRect, IntSize,
-    centred_dialog_rect, find_dialog_geometry, replace_dialog_geometry, restored_dialog_rect,
+    centred_dialog_rect, dialog_rect_beside, find_dialog_geometry, replace_dialog_geometry,
+    restored_dialog_rect,
 };
 pub use dialog_open::{AppDialog, dialog_body, dialog_window_handle, show_dialog_window};
 pub use dynamic_menu::{

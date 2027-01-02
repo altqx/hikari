@@ -624,6 +624,7 @@ pub fn default_menu_bar() -> MenuBarModel {
                             "tags-remove-tags-a50d96fa",
                             vec![],
                         ),
+                        MenuItem::submenu("view-panels-kanji-timer", "karaoke-kanji-timer", vec![]),
                         MenuItem::submenu(
                             "view-panels-attachments",
                             "attachments-attachments-67eef1e3",

@@ -155,6 +155,10 @@ automation-its-validation-did-not-let = Walidacja skryptu nie pozwoliła na jego
 
 automation-is-read-only-until-the = { $arg1 } jest tylko do odczytu do zakończenia makra
 
+automation-waits-for-your-answer = „{ $arg1 }” czeka na odpowiedź w swoim oknie dialogowym. Możesz przeglądać, ale napisów nie można edytować do zakończenia makra.
+
+automation-show-dialog = Pokaż okno dialogowe
+
 automation-log = Dziennik
 
 automation-loading-a-script-runs-its = Wczytanie skryptu uruchamia jego kod.

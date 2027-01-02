@@ -12,7 +12,7 @@ use hikari_automation::{
     ScriptResolutionPort, ScriptResolutionRequest, ServiceHandler, ServiceReply,
     lacks_script_resolution, layout_resolution, script_file_name,
 };
-use hikari_document::SubtitleFormat;
+use hikari_document::{LineId, SubtitleFormat};
 use hikari_lua_protocol::{HostService, HostServiceReply, HostServiceRequest};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
@@ -21,7 +21,7 @@ use hikari_shell::{
     active_shell_window, line_selection, select_in_line, status_bar_in, status_bars,
 };
 
-use super::media::{Media, MediaPlace, path_text};
+use super::media::{HeldMedia, Media, MediaPlace, path_text};
 use super::{AutomationRuntime, AutomationRuntimeConfig};
 use crate::resolution_ui::{ResolutionAnswer, ResolutionQuestion, open_resolution_question};
 
@@ -40,7 +40,7 @@ pub(super) fn is_measuring(service: HostService) -> bool {
 
 enum Task {
     ShowStatus(String),
-    SelectInEditor(WindowId, LineSpan),
+    SelectInEditor(WindowId, (i64, i64)),
     PickFiles(FilePickerRequest, PickReply),
     AskResolution(ScriptResolutionRequest, ResolutionReply),
 }
@@ -71,23 +71,37 @@ impl ClipboardPort for Clipboard<'_> {
     }
 }
 
+/// What a run's script is told of the app from its first dialog on, however the user looks around.
+pub(super) struct HeldAnswers {
+    media: HeldMedia,
+    active: Option<LineId>,
+    /// `None` while the script's own newest selection shows in the line editor.
+    in_editor: Option<Option<(i64, i64)>>,
+}
+
+fn editor_selection(window: WindowId, cx: &App) -> Option<(i64, i64)> {
+    let shown = line_selection(window, LineText::Edited, cx)?.shown_utf16;
+    Some((shown.start.try_into().ok()?, shown.end.try_into().ok()?))
+}
+
 struct Editor<'a> {
     cx: &'a App,
     place: MediaPlace,
+    held: Option<&'a HeldAnswers>,
     later: Later,
 }
 
 impl EditorPort for Editor<'_> {
     fn selection(&self) -> Option<(i64, i64)> {
-        let shown = line_selection(self.place.window, LineText::Edited, self.cx)?.shown_utf16;
-        Some((shown.start.try_into().ok()?, shown.end.try_into().ok()?))
+        self.held
+            .and_then(|held| held.in_editor)
+            .unwrap_or_else(|| editor_selection(self.place.window, self.cx))
     }
 
     fn set_selection(&mut self, start: i64, end: i64) {
-        let at = |offset: i64| usize::try_from(offset).unwrap_or(0);
-        let shown = LineSpan::Shown(at(start.min(end))..at(start.max(end)));
+        let [from, to] = [start.min(end), start.max(end)].map(|at| at.max(0));
         self.later
-            .add(Task::SelectInEditor(self.place.window, shown));
+            .add(Task::SelectInEditor(self.place.window, (from, to)));
     }
 
     fn modified(&self) -> bool {
@@ -302,13 +316,15 @@ impl AutomationRuntime {
     ) {
         let later = Later::default();
         let place = self.run_place(cx);
+        let held = self.run.as_ref().and_then(|run| run.held.as_ref());
         let slow = {
             let app: &App = cx;
-            let mut media = Media::new(place, app);
+            let mut media = Media::new(place, app).holding(held.map(|held| &held.media));
             let mut clipboard = Clipboard(app);
             let mut editor = Editor {
                 cx: app,
                 place,
+                held,
                 later: later.clone(),
             };
             let (mut picker, mut resolution) = (later.clone(), later.clone());
@@ -330,9 +346,7 @@ impl AutomationRuntime {
         for task in later.0.take() {
             match task {
                 Task::ShowStatus(text) => show_status(&text, cx),
-                Task::SelectInEditor(window, span) => {
-                    select_in_line(window, LineText::Edited, span, cx);
-                }
+                Task::SelectInEditor(window, span) => self.select_in_editor(window, span, cx),
                 Task::PickFiles(request, reply) => {
                     let reply = self.pausing_the_clock(reply, cx);
                     pick_files(request, reply, cx);
@@ -340,6 +354,46 @@ impl AutomationRuntime {
                 Task::AskResolution(request, reply) => self.resolve_resolution(request, reply, cx),
             }
         }
+    }
+
+    /// Keeps what the script reads of the app as it is now, before the user may look around.
+    pub(super) fn hold_answers(&mut self, cx: &App) {
+        let place = self.run_place(cx);
+        let Some(run) = self.run.as_mut() else {
+            return;
+        };
+        let held = run.held.get_or_insert_with(|| HeldAnswers {
+            media: HeldMedia::read(place, cx),
+            active: place
+                .session(cx)
+                .and_then(|session| session.selection().active),
+            in_editor: None,
+        });
+        held.in_editor
+            .get_or_insert_with(|| editor_selection(place.window, cx));
+    }
+
+    fn select_in_editor(
+        &mut self,
+        window: WindowId,
+        (from, to): (i64, i64),
+        cx: &mut Context<Self>,
+    ) {
+        let place = self.run_place(cx);
+        let active = place
+            .session(cx)
+            .and_then(|session| session.selection().active);
+        let is_shown = MediaPlace::of_window(window, cx).document == place.document;
+        if let Some(held) = self.run.as_mut().and_then(|run| run.held.as_mut()) {
+            if !is_shown || active != held.active {
+                held.in_editor = Some(Some((from, to)));
+                return;
+            }
+            held.in_editor = None;
+        }
+        let at = |offset: i64| usize::try_from(offset).unwrap_or(0);
+        let shown = LineSpan::Shown(at(from)..at(to));
+        select_in_line(window, LineText::Edited, shown, cx);
     }
 
     fn run_place(&self, cx: &App) -> MediaPlace {
@@ -373,7 +427,8 @@ impl AutomationRuntime {
         reply: ResolutionReply,
         cx: &mut Context<Self>,
     ) {
-        let media = Media::new(self.run_place(cx), cx);
+        let held = self.run.as_ref().and_then(|run| run.held.as_ref());
+        let media = Media::new(self.run_place(cx), cx).holding(held.map(|held| &held.media));
         let session = self.run.as_ref().and_then(|run| run.session.upgrade());
         let layout = session.and_then(|session| {
             let document = session.read(cx).session().document();
@@ -614,6 +669,54 @@ mod tests {
         ask(&runtime, HostService::ClipboardSet, "copied", &[], cx).expect("set");
         let held = ask(&runtime, HostService::ClipboardGet, "", &[], cx);
         assert_eq!(held.expect("read").strings, ["copied"]);
+    }
+
+    #[gpui::test]
+    fn looking_around_during_a_dialog_leaves_the_scripts_answers_alone(cx: &mut TestAppContext) {
+        let place = MediaPlace {
+            window: WindowId(0),
+            document: None,
+        };
+        let open = |path: &'static str, fps: i64, cx: &mut App| {
+            let media = cx.global::<MediaSessionHandle>().0.clone();
+            media.update(cx, |media, cx| {
+                let video = VideoMetadata {
+                    width: 1920,
+                    height: 1080,
+                    frame_count: 250,
+                    ..VideoMetadata::default()
+                };
+                let timecodes = Timecodes::cfr(fps, 1, 250);
+                media.set_video(Some(path.into()), video, timecodes, vec![0], cx);
+            });
+        };
+        cx.update(|cx| {
+            let media = cx.new(|_| MediaSessionEntity::new());
+            cx.set_global(MediaSessionHandle(media.clone()));
+            cx.set_global(MacroMediaHandle(Rc::new(OpenMedia)));
+            open("/v/ep1.mkv", 25, cx);
+            media.update(cx, |media, cx| media.set_current_frame(Some(10), cx));
+            let held = HeldMedia::read(place, cx);
+            media.update(cx, |media, cx| media.set_current_frame(Some(99), cx));
+
+            let shown = |held, cx: &App| {
+                let project = Media::new(place, cx).holding(held).project();
+                project.expect("a video is open").video_frame_shown
+            };
+            assert_eq!((shown(None, cx), shown(Some(&held), cx)), (99, 10));
+
+            let before = Media::new(place, cx).frame_times();
+            let reads_a_frame = |cx: &App| {
+                let mut media = Media::new(place, cx).holding(Some(&held));
+                media.frame(3, false, Box::new(|_| {}));
+                media.slow.is_some()
+            };
+            assert!(reads_a_frame(cx));
+            open("/v/ep2.mkv", 50, cx);
+            assert!(!reads_a_frame(cx), "another tab's video");
+            let times = Media::new(place, cx).holding(Some(&held)).frame_times();
+            assert_eq!(times, before);
+        });
     }
 
     #[test]

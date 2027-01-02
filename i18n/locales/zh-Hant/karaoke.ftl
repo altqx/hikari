@@ -12,27 +12,9 @@ karaoke-syllables-outside-the-line = 超出字幕列時間範圍的音節：{ $a
 
 karaoke-no-karaoke-problems-found = 未發現卡拉OK 問題
 
-karaoke-close = 關閉
-
 karaoke-kanji-timer = 漢字對時器
 
-karaoke-the-kanji-timing-could-not = 無法套用漢字時間軸。
-
-karaoke-the-subtitles-are-read-only = 字幕為唯讀狀態。
-
-karaoke-apply-the-kanji-timing-of = 要套用 { $count } 列的漢字時間軸嗎？
-
-karaoke-they-are-done-but-not = 這些字幕列已完成對時，但尚未寫入字幕中。
-
-karaoke-apply = 套用
-
-karaoke-discard = 捨棄
-
-karaoke-cancel = 取消
-
 karaoke-suggested = 建議
-
-karaoke-done = 完成
 
 karaoke-applied = 已套用
 
@@ -146,6 +128,12 @@ karaoke-backspace = Backspace
 
 karaoke-unlink-1be38c36 = 取消連結
 
+karaoke-page-up = PgUp
+
+karaoke-page-down = PgDn
+
+karaoke-other-lines = 其他列
+
 karaoke-ctrl-enter = Ctrl+Enter
 
 karaoke-accept-line-b292db58 = 接受此列
@@ -154,4 +142,6 @@ karaoke-ctrl-z = Ctrl+Z
 
 karaoke-undo = 復原
 
-karaoke-accept-all-suggestions = 全部採用建議
+karaoke-accept-suggestions = 採用 { $count } 項建議
+
+karaoke-lines-timed = 已為 { $count } 列對時

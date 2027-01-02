@@ -1,4 +1,6 @@
-use gpui::{App, FocusHandle, Global, WeakEntity, WeakFocusHandle, Window, WindowId};
+use gpui::{
+    App, Bounds, FocusHandle, Global, Pixels, WeakEntity, WeakFocusHandle, Window, WindowId,
+};
 
 use crate::workspace::DockWorkspace;
 
@@ -13,6 +15,7 @@ const PANEL_CYCLE_ORDER: &[&str] = &[
     "Postprocessor",
     "RemoveTags",
     "Attachments",
+    "KanjiTimer",
     "History",
     "search",
     "SelectLines",
@@ -121,6 +124,12 @@ pub fn cycle_panels_in(window: &Window, reverse: bool, cx: &mut App) -> bool {
 pub fn focused_panel_in(window: &Window, cx: &App) -> Option<String> {
     let workspace = workspace_for_window(window.window_handle().window_id(), cx)?;
     workspace.read(cx).focused_panel_or_header(window, cx)
+}
+
+/// Where the focused panel of `window` is in it, when the panel is docked.
+pub fn focused_panel_bounds_in(window: &Window, cx: &App) -> Option<Bounds<Pixels>> {
+    let workspace = workspace_for_window(window.window_handle().window_id(), cx)?;
+    workspace.read(cx).focused_panel_bounds(window, cx)
 }
 
 /// Whether the keyboard focus is in the panels of `window`, or in what covers them.

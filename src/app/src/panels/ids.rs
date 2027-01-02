@@ -18,9 +18,9 @@ use hikari_shell::HotkeyWindow;
 pub(crate) use hikari_spelling_ui::SPELLCHECKER_PANEL_NAME as SPELLCHECKER;
 pub(crate) use hikari_tools_ui::{
     ATTACHMENTS_PANEL_NAME as ATTACHMENTS, FIND_PANEL_NAME as SEARCH,
-    PROBLEMS_PANEL_NAME as QC_NOTES, REMOVE_TAGS_PANEL_NAME as REMOVE_TAGS,
-    SELECT_LINES_PANEL_NAME as SELECT_LINES, SHIFT_TIMES_PANEL_NAME as TIMING,
-    STYLE_MANAGER_PANEL_NAME as STYLES,
+    KANJI_TIMER_PANEL_NAME as KANJI_TIMER, PROBLEMS_PANEL_NAME as QC_NOTES,
+    REMOVE_TAGS_PANEL_NAME as REMOVE_TAGS, SELECT_LINES_PANEL_NAME as SELECT_LINES,
+    SHIFT_TIMES_PANEL_NAME as TIMING, STYLE_MANAGER_PANEL_NAME as STYLES,
 };
 pub(crate) use hikari_vcs_panel::{
     PANEL_PULL_REQUESTS as PULL_REQUESTS, PANEL_SOURCE_CONTROL as SOURCE_CONTROL,
@@ -41,6 +41,7 @@ pub(crate) fn icon(panel: &str) -> &'static str {
         POSTPROCESSOR => "timing-postprocessor",
         REMOVE_TAGS => "remove-tags",
         ATTACHMENTS => "attach",
+        KANJI_TIMER => "kanji-timer",
         HISTORY => "history",
         STYLES => "styles",
         QC_NOTES => "qc-notes",
@@ -94,7 +95,7 @@ pub(crate) const TOOLS_SIDE_BAR: [&str; 12] = [
 
 pub(crate) const BESIDE_FIND: [&str; 3] = [SELECT_LINES, REMOVE_TAGS, ATTACHMENTS];
 
-pub(crate) const MINIMUM_BODIES: [(&str, f32, f32); 21] = [
+pub(crate) const MINIMUM_BODIES: [(&str, f32, f32); 22] = [
     (GRID, 240.0, 66.0),
     (REFERENCE, 240.0, 66.0),
     (LOG, 440.0, 76.0),
@@ -108,6 +109,7 @@ pub(crate) const MINIMUM_BODIES: [(&str, f32, f32); 21] = [
     (POSTPROCESSOR, 280.0, 160.0),
     (REMOVE_TAGS, 280.0, 280.0),
     (ATTACHMENTS, 220.0, 160.0),
+    (KANJI_TIMER, 280.0, 240.0),
     (QC_NOTES, 300.0, 220.0),
     (TEMPLATE, 360.0, 260.0),
     (AUTOMATION, 240.0, 160.0),
