@@ -241,41 +241,7 @@ jobs:
           path: signing
 
       - name: Upload the assets, then the manifest
-        run: |
-          set -euo pipefail
-          if ! gh release view ai-channel > /dev/null 2>&1; then
-            gh release create ai-channel --target "$GITHUB_SHA" --latest=false --title "HikariSub AI components" \
-              --notes ""
-          fi
-          assets=$(gh release view ai-channel --json assets --jq '.assets[].name')
-          if grep -qxF hikari-ai-update.json <<< "$assets"; then
-            mkdir published
-            gh release download ai-channel --dir published --pattern hikari-ai-update.json
-            published=$(jq -r .version published/hikari-ai-update.json)
-            newest=$(printf '%s\n%s\n' "$published" "$VERSION" | sort -V | tail -n 1)
-            if [[ "$newest" == "$published" ]] && ! cmp -s published/hikari-ai-update.json signing/hikari-ai-update.json; then
-              echo "::error::ai-v$VERSION is not newer than the published ai-v$published."
-              exit 1
-            fi
-          fi
-          reads_back() {
-            local got
-            got=$(gh release view ai-channel --json assets --jq ".assets[] | select(.name == \"$1\") | .digest")
-            [[ "$got" == "sha256:$(sha256sum < "$2" | cut -d' ' -f1)" ]]
-          }
-          mapfile -t uploads < signing/uploads.txt
-          for name in "${uploads[@]}"; do
-            reads_back "$name" "built/$name" || gh release upload ai-channel "built/$name" --clobber
-          done
-          gh release upload ai-channel signing/hikari-ai-update.json signing/hikari-ai-update.json.minisig --clobber
-          for name in "${uploads[@]}" hikari-ai-update.json hikari-ai-update.json.minisig; do
-            file=built/$name
-            [[ -f "$file" ]] || file=signing/$name
-            if ! reads_back "$name" "$file"; then
-              echo "::error::$name does not read back as uploaded."
-              exit 1
-            fi
-          done
+        run: tools/release/publish-ai-channel.sh "$VERSION" built signing
 
       - name: Tag ai-v${{ needs.version.outputs.version }} and add its notes
         run: |
