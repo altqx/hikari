@@ -28,13 +28,16 @@ mod shift_times_state;
 mod style_catalogue_actions;
 mod style_catalogues;
 mod style_choice;
+mod style_deletion;
 mod style_direction;
 mod style_edit_request;
 mod style_following;
 mod style_included;
 mod style_list_actions;
+mod style_live;
 pub mod style_manager_panel;
 pub mod style_manager_window;
+mod style_popover;
 pub(crate) mod style_row;
 mod style_rows;
 mod style_still;
@@ -562,6 +565,7 @@ type QcMenuCommand = (
 
 pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
     cx.set_global(style_manager_window::StyleCatalogDir(style_catalog_dir));
+    hikari_shell::register_style_popover_provider(style_popover::LineStylePopovers, cx);
     cx.set_global(hikari_shell::NewFileStylesSource(
         style_catalogues::new_file_styles,
     ));

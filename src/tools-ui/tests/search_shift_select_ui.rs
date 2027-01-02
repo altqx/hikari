@@ -4,13 +4,20 @@ mod common;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::Duration;
 
 use common::{TestEnv, framed, open_ass_in_workspace, setup_env, temp_dir};
-use gpui::{App, AppContext as _, Context, TestAppContext, VisualTestContext};
-use hikari_document::{LineId, Selection};
+use gpui::{
+    AnyView, App, AppContext as _, Context, IntoElement, ParentElement as _, Render, Styled as _,
+    TestAppContext, VisualTestContext, Window, div,
+};
+use hikari_document::{DocumentId, LineId, Selection};
 use hikari_settings::{SettingValue, WindowId, ids};
-use hikari_shell::{CommandAvailability, CommandRegistry, SearchHitsGlobal, WorkspaceHandle};
+use hikari_shell::{
+    CommandAvailability, CommandRegistry, SearchHitsGlobal, ShellPreferences, StylePopoverRequest,
+    ToastHandle, WorkspaceHandle, build_style_popover, style_drafts,
+};
 use hikari_subtitle::StyleValues;
 use hikari_tools::find_replace::{
     FindAnswer, FindLines, FindReplaceSettings, FindScope, find_replace_options,
@@ -914,6 +921,189 @@ fn several_styles_change_together_and_keep_what_was_not_changed(cx: &mut TestApp
             assert_eq!(view.editor().draft.name, b"Sign", "the style that is left");
         });
     });
+}
+
+#[gpui::test]
+fn a_deleted_catalogue_style_comes_back_after_the_manager_closed(cx: &mut TestAppContext) {
+    let dir = temp_dir("style-catalogue-undo");
+    let env = cx.update(|cx| setup_env(cx, dir.join("styles")));
+    let cx = cx.add_empty_window();
+    cx.update(|window, cx| {
+        open_ass_in_workspace(&env.workspace, &dir, "a.ass", &two_style_script("48"), cx);
+        let manager = |cx: &mut App| cx.new(|cx| style_manager(dir.join("styles"), &env, cx));
+        let view = manager(cx);
+        view.update(cx, |view, cx| {
+            let copy_main = StyleStep::CopyAcross {
+                to: CopyTarget::Catalogue,
+                row: Some(0),
+            };
+            view.leave_for(copy_main, window, cx);
+            view.begin_edit(true, 0, cx).expect("Default");
+            view.delete_selected(true, window, cx);
+        });
+        assert_eq!(view.read(cx).store_styles(), ["Main"]);
+        drop(view);
+
+        let toasts = cx.global::<ToastHandle>().0.clone();
+        let notice = toasts.read(cx).toasts_in(WindowId(0)).last();
+        let undo = notice.and_then(|notice| notice.actions[0].action.clone());
+        undo.expect("an Undo button")(cx);
+        let view = manager(cx);
+        assert_eq!(view.read(cx).store_styles(), ["Default", "Main"]);
+
+        cx.global_mut::<ShellPreferences>().toasts_enabled = false;
+        view.update(cx, |view, cx| {
+            view.begin_edit(true, 0, cx).expect("Default");
+            view.delete_selected(true, window, cx);
+            let message = "nothing goes for good before the answer";
+            assert_eq!(view.store_styles(), ["Default", "Main"], "{message}");
+        });
+    });
+}
+
+struct PopoverHost(Option<AnyView>);
+
+impl Render for PopoverHost {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().children(self.0.clone())
+    }
+}
+
+#[gpui::test]
+fn the_line_style_popover_shows_a_change_before_it_keeps_it_as_one_step(cx: &mut TestAppContext) {
+    let dir = temp_dir("style-popover");
+    let env = cx.update(|cx| {
+        gpui_component::init(cx);
+        setup_env(cx, dir.join("styles"))
+    });
+    let (host, cx) = cx.add_window_view(|_, _| PopoverHost(None));
+    let script = two_style_script("48");
+    let open = |name: &str, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| open_ass_in_workspace(&env.workspace, &dir, name, &script, cx).0)
+    };
+    let file = open("popover.ass", cx);
+    let session = cx.update(|_, cx| env.workspace.read(cx).session_entity(file));
+    let session = session.expect("open");
+    let state = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let session = session.read(cx).session();
+            let size = document_styles(session).expect("ASS")[0].fontsize.clone();
+            (String::from_utf8(size).unwrap(), session.history_cursor())
+        })
+    };
+    let drafts = |document: DocumentId, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let drafts = style_drafts(document, cx).iter();
+            let sizes = drafts.map(|draft| String::from_utf8(draft.style.fontsize.clone()));
+            sizes.collect::<Result<Vec<_>, _>>().unwrap()
+        })
+    };
+    let type_size = |size: &str, cx: &mut VisualTestContext| {
+        let closed = host.downgrade();
+        let request = StylePopoverRequest {
+            session: session.clone(),
+            style: "Main".into(),
+            anchor: None,
+            on_close: Rc::new(move |cx| {
+                let _ = closed.update(cx, |host, cx| {
+                    host.0 = None;
+                    cx.notify();
+                });
+            }),
+        };
+        let popover = cx.update(|window, cx| build_style_popover(request, window, cx));
+        host.update(cx, |host, cx| {
+            host.0 = Some(popover.expect("a popover"));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        cx.simulate_keystrokes("tab ctrl-a");
+        cx.simulate_input(size);
+        cx.run_until_parked();
+    };
+    let is_open = |cx: &mut VisualTestContext| host.read_with(cx, |host, _| host.0.is_some());
+    let (_, start) = state(cx);
+
+    type_size("60", cx);
+    assert_eq!(drafts(file, cx), ["60"]);
+    assert_eq!(state(cx), ("48".into(), start), "only shown so far");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(state(cx), ("60".into(), start + 1));
+    assert!(!is_open(cx) && drafts(file, cx).is_empty());
+
+    type_size("70", cx);
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert_eq!(state(cx), ("60".into(), start + 1));
+    assert!(!is_open(cx) && drafts(file, cx).is_empty());
+
+    type_size("x", cx);
+    assert_eq!(drafts(file, cx), ["60"], "the picture keeps a usable size");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(is_open(cx), "a refused change keeps the form");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+
+    type_size("80", cx);
+    open("other.ass", cx);
+    cx.run_until_parked();
+    assert_eq!(state(cx), ("80".into(), start + 2), "kept in its own file");
+    assert!(!is_open(cx) && drafts(file, cx).is_empty());
+}
+
+#[gpui::test]
+fn styles_edited_together_are_drafts_only_while_the_manager_holds_them(cx: &mut TestAppContext) {
+    let dir = temp_dir("style-drafts");
+    let env = cx.update(|cx| setup_env(cx, dir.join("styles")));
+    let cx = cx.add_empty_window();
+    let script = two_style_script("48");
+    let file =
+        cx.update(|_, cx| open_ass_in_workspace(&env.workspace, &dir, "drafts.ass", &script, cx).0);
+    let drafts = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let drafts = style_drafts(file, cx).iter();
+            let drafts = drafts.map(|d| (d.style.fontsize.clone(), d.style.shadow.clone()));
+            drafts.collect::<Vec<_>>()
+        })
+    };
+    let edited = [
+        (b"48".to_vec(), b"7".to_vec()),
+        (b"30".to_vec(), b"7".to_vec()),
+    ];
+    let both = StyleStep::Choose {
+        store: false,
+        rows: vec![0, 1],
+        name_focus: false,
+    };
+    let edit = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            let view = cx.new(|cx| style_manager(dir.join("own"), &env, cx));
+            view.update(cx, |view, cx| {
+                view.follow_active_document(window, cx);
+                view.leave_for(both.clone(), window, cx);
+                view.editor_mut().draft.shadow = b"7".to_vec();
+                cx.notify();
+            });
+            view
+        })
+    };
+
+    let view = edit(cx);
+    assert_eq!(drafts(cx), edited);
+    view.update_in(cx, |view, window, cx| {
+        view.leave_for(StyleStep::DeleteUnused, window, cx);
+        view.answer_unsaved(Some("discard"), window, cx);
+    });
+    assert_eq!(drafts(cx), []);
+    drop(view);
+
+    let view = edit(cx);
+    assert_eq!(drafts(cx).len(), 1, "Sign was unused");
+    cx.update(|_, _| drop(view));
+    cx.run_until_parked();
+    assert_eq!(drafts(cx), [], "closed");
 }
 
 #[gpui::test]

@@ -554,6 +554,7 @@ impl EditorPanel {
                         self.is_tabbed_to(EditorFocusField::StyleEdit, window, cx),
                         |el| el.child(tool_focus_outline(cx)),
                     )
+                    .child(record_bounds(&self.anchors.style_edit))
                     .on_click(cx.listener(
                         |this, _: &ClickEvent, window, cx| {
                             this.request_edit_style(Some(window), cx);

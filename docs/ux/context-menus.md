@@ -916,7 +916,7 @@ Right-click a style (Menu key and Shift+F10 already work); the panel's overflow 
 - New style… (add; new)
 - Edit style… (edit; was “Edit…”)
 - Duplicate (duplicate)
-- Copy to the catalog… (copy-to-storage)
+- Copy to catalogue (copy-to-storage)
 - ──
 - Style manager (styles; was “Open in Style manager”)
 - ──

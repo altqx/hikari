@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use gpui::{
     AnyView, AnyWindowHandle, App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable,
@@ -30,11 +31,11 @@ use hikari_shell::{
     LiteralMenuItem, LocaleChanged, MediaSessionChanged, MediaSessionHandle, PanelDescriptor,
     PanelRegistration, PanelRegistrationStore, PluginContent, ProblemsChanged, ProblemsHandle,
     QuickActionContext, QuickActionsHandle, SettingsChanged, SettingsEntity, SettingsHandle,
-    ShellPreferences, TextMenuAction, TextMenuCapabilities, TypingStep, UiFont,
-    WindowDocumentChanged, WindowGrammar, WindowSpelling, WorkspaceHandle, active_theme,
-    build_text_menu_rows, clipboard_has_text, colour_to_rgba, line_suggestions, menu_is_open,
-    menu_took_press, plugin_content, register_typing_history, shared_session, shell_window_of,
-    show_context_menu, window_spell_checker,
+    ShellPreferences, StylePopoverRequest, TextMenuAction, TextMenuCapabilities, TypingStep,
+    UiFont, WindowDocumentChanged, WindowGrammar, WindowSpelling, WorkspaceHandle, active_theme,
+    build_style_popover, build_text_menu_rows, clipboard_has_text, colour_to_rgba,
+    line_suggestions, menu_is_open, menu_took_press, plugin_content, register_typing_history,
+    shared_session, shell_window_of, show_context_menu, window_spell_checker,
 };
 use hikari_subtitle::{DetailsChange, LineId, SubtitleFormat};
 use serde_json::json;
@@ -140,6 +141,7 @@ pub struct EditorPanel {
     review_strip: Option<AnyView>,
     tag_buttons: TagButtonsModel,
     tag_button_popover: Entity<TagButtonEditorPopover>,
+    style_popover: Option<AnyView>,
     colour_popover: Entity<ColourPopover>,
     tag_list_popup: Entity<TagListPopup>,
     spell_marks: [Vec<SpellMark>; 2],
@@ -291,6 +293,7 @@ impl EditorPanel {
             review_strip: None,
             tag_buttons: TagButtonsModel::new(),
             tag_button_popover: tag_button_popover.clone(),
+            style_popover: None,
             colour_popover: colour_popover.clone(),
             tag_list_popup: tag_list_popup.clone(),
             spell_marks: [Vec::new(), Vec::new()],
@@ -1673,6 +1676,9 @@ impl EditorPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.style_popover.is_some() {
+            return;
+        }
         let ks = &event.keystroke;
         let m = ks.modifiers;
         #[cfg(target_os = "macos")]
@@ -1867,12 +1873,53 @@ impl EditorPanel {
         ok
     }
 
-    pub fn request_edit_style(&self, window: Option<&mut Window>, cx: &mut Context<Self>) -> bool {
+    /// Opens the Line's Style beside its button, or in the Style manager when it needs the whole of
+    /// it. `window` is the one that draws this panel.
+    pub fn request_edit_style(
+        &mut self,
+        mut window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.style_popover.is_some() || !self.state.has_line() {
+            return false;
+        }
+        if let Some(window) = window.as_deref_mut()
+            && let Some(popover) = self.build_style_popover(window, cx)
+        {
+            self.style_popover = Some(popover);
+            cx.notify();
+            return true;
+        }
+        self.open_style_manager(window, cx)
+    }
+
+    pub(crate) fn open_style_manager(
+        &self,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if !self.state.has_line() {
             return false;
         }
         let args = json!({ "style": self.state.style() });
         CommandRegistry::dispatch_global("style.edit", &args, window, cx).is_ok()
+    }
+
+    fn build_style_popover(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyView> {
+        let session = self.active_session.clone()?;
+        let panel = cx.weak_entity();
+        let request = StylePopoverRequest {
+            session,
+            style: self.state.style().to_owned(),
+            anchor: self.anchors.style_edit.get(),
+            on_close: Rc::new(move |cx| {
+                let _ = panel.update(cx, |this, cx| {
+                    this.style_popover = None;
+                    cx.notify();
+                });
+            }),
+        };
+        build_style_popover(request, window, cx)
     }
 
     pub fn set_time_field(
