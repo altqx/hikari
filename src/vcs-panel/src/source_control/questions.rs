@@ -8,7 +8,7 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState};
 use hikari_shell::controls::{ControlColours, FieldError, TextField, rgba};
 use hikari_shell::{DialogButton, DialogButtonLook, DialogButtonRole, DialogSpec};
-use hikari_vcs::{BranchNameProblem, LargeFile, LocalBranch, branch_name_problem};
+use hikari_vcs::LargeFile;
 
 use super::app::UnsavedDocument;
 use super::sign_in::press_in_dialog;
@@ -158,12 +158,6 @@ pub(super) fn set_up_drivers(lines: &[String], cx: &App) -> DialogSpec {
         ])
 }
 
-pub(super) fn drivers_are_set_up(outcome: String) -> DialogSpec {
-    DialogSpec::new("sourceControlQuestion", "source-control-drivers-title")
-        .message(outcome)
-        .buttons(vec![DialogButton::ok()])
-}
-
 pub(super) fn drop_stash(message: &str, cx: &App) -> DialogSpec {
     danger(
         "source-control-drop-stash-title",
@@ -188,8 +182,12 @@ pub(super) fn delete_unmerged_branch(name: &str, cx: &App) -> DialogSpec {
     )
 }
 
-pub(super) fn undo_commit(published_on: Option<&str>, cx: &App) -> DialogSpec {
+pub(super) fn undo_commit(published_on: Option<&str>, has_staged: bool, cx: &App) -> DialogSpec {
     let mut message = tr(cx, "source-control-undo-commit-question").to_string();
+    if has_staged {
+        message.push_str("\n\n");
+        message.push_str(&tr(cx, "source-control-undo-commit-joins-staged"));
+    }
     if let Some(upstream) = published_on {
         message.push_str("\n\n");
         message.push_str(&tr_name(cx, "source-control-commit-is-published", upstream));
@@ -209,10 +207,12 @@ pub(super) fn amend_published(upstream: &str, cx: &App) -> DialogSpec {
     )
 }
 
-pub(super) fn merge(name: &str, into: &str, cx: &App) -> DialogSpec {
+pub(super) fn merge_over_changes(name: &str, into: &str, cx: &App) -> DialogSpec {
     let names = [("name", name.into()), ("into", into.into())];
+    let question = tr_args(cx, "source-control-merge-question", names);
+    let risk = tr(cx, "source-control-merge-over-changes");
     DialogSpec::new("sourceControlQuestion", "source-control-merge-title")
-        .message(tr_args(cx, "source-control-merge-question", names))
+        .message(format!("{question}\n\n{risk}"))
         .buttons(vec![
             button(GO, "source-control-merge-now", DialogButtonRole::Primary),
             DialogButton::cancel(),
@@ -386,8 +386,6 @@ pub(super) fn start_repository(gitignore: &str, cx: &App) -> DialogSpec {
         ])
 }
 
-const NAME_DIALOG: &str = "sourceControlBranchName";
-
 pub(super) struct Accepted;
 
 pub(super) fn form<V: EventEmitter<Accepted> + Render>(
@@ -416,99 +414,6 @@ pub(super) fn form<V: EventEmitter<Accepted> + Render>(
             })
         })
         .default_button(GO)
-}
-
-pub(super) struct BranchName {
-    field: Entity<InputState>,
-    old_name: SharedString,
-    branches: Vec<LocalBranch>,
-}
-
-impl EventEmitter<Accepted> for BranchName {}
-
-impl BranchName {
-    pub fn text(&self, cx: &App) -> String {
-        self.field.read(cx).value().trim().to_owned()
-    }
-
-    fn is_new(&self, cx: &App) -> bool {
-        *self.text(cx) != *self.old_name
-    }
-
-    fn problem(&self, cx: &App) -> Option<BranchNameProblem> {
-        let is_new = self.is_new(cx);
-        let problem = || branch_name_problem(&self.text(cx), &self.branches);
-        is_new.then(problem).flatten()
-    }
-
-    fn can_accept(&self, cx: &App) -> bool {
-        self.is_new(cx) && self.problem(cx).is_none()
-    }
-}
-
-impl Render for BranchName {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let problem = match self.problem(cx) {
-            Some(BranchNameProblem::NotAllowed) => {
-                Some(tr(cx, "source-control-branch-name-not-allowed"))
-            }
-            Some(BranchNameProblem::Taken) => Some(tr_name(
-                cx,
-                "source-control-branch-name-taken",
-                &self.text(cx),
-            )),
-            Some(BranchNameProblem::Empty) | None => None,
-        };
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(6.0))
-            .w(px(FIELD_WIDTH))
-            .child(
-                TextField::new("branch-name", &self.field)
-                    .aria_label(tr(cx, "source-control-branch-name"))
-                    .error(problem.is_some()),
-            )
-            .children(problem.map(|problem| FieldError::new("branch-name-problem", problem)))
-    }
-}
-
-pub(super) fn branch_name(
-    title: &'static str,
-    accept: &'static str,
-    name: &str,
-    branches: Vec<LocalBranch>,
-    window: &mut Window,
-    cx: &mut App,
-) -> (DialogSpec, Entity<BranchName>) {
-    let name = SharedString::from(name.to_owned());
-    let body = cx.new(|cx| {
-        let field = cx.new(|cx| InputState::new(window, cx).default_value(name.clone()));
-        cx.subscribe(
-            &field,
-            |this: &mut BranchName, _, event: &InputEvent, cx| match event {
-                InputEvent::Change => {
-                    cx.notify();
-                    cx.refresh_windows();
-                }
-                InputEvent::PressEnter { .. } if this.can_accept(cx) => cx.emit(Accepted),
-                _ => {}
-            },
-        )
-        .detach();
-        BranchName {
-            field,
-            old_name: name,
-            branches,
-        }
-    });
-    let field = body.read(cx).field.clone();
-    field.update(cx, |field, cx| {
-        field.select_all(window, cx);
-    });
-    let spec = DialogSpec::new(NAME_DIALOG, title).initial_focus(field.read(cx).focus_handle(cx));
-    let spec = form(spec, &body, accept, BranchName::can_accept, window, cx);
-    (spec, body)
 }
 
 pub(super) const SIGN_IN_DIALOG: &str = "sourceControlSignIn";

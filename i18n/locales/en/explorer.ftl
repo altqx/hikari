@@ -10,8 +10,6 @@ explorer-move-to-the-trash-fc3ba86b = Move to trash…
 
 explorer-move-the-folder-and-everything = Move “{ $arg1 }” and its contents to the trash?
 
-explorer-move-to-the-trash-8a417c12 = Move “{ $arg1 }” to the trash?
-
 explorer-cancel = Cancel
 
 explorer-new-subtitle-file-name = New subtitle file name
@@ -59,6 +57,8 @@ explorer-is-already-in-this-folder = “{ $arg1 }” already exists in this fold
 explorer-couldn-t-rename = Couldn’t rename “{ $arg1 }”.
 
 explorer-couldn-t-move-to-the = Couldn’t move “{ $arg1 }” to the trash.
+
+explorer-moved-to-the-trash = Moved “{ $arg1 }” to the system trash.
 
 explorer-couldn-t-create = Couldn’t create “{ $arg1 }”.
 

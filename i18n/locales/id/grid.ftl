@@ -198,6 +198,12 @@ grid-status-final = Final
 # The menu with a line's speaker, status, forced and sound description marks, in .hss files
 grid-line-details = Detail baris
 
+grid-set-style = Atur gaya
+
+grid-set-style-ask = Atur gaya…
+
+grid-show-notes = Tampilkan catatan
+
 grid-speaker-ask = Pembicara…
 
 grid-set-speaker = Atur pembicara

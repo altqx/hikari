@@ -7,6 +7,8 @@ use hikari_editor_core::{SyllableText, display_offset, project};
 use hikari_seams::EditorField;
 use hikari_settings::WindowId;
 
+use crate::menu_bar::MenuItem;
+
 /// The caret of the line editor's edited text field.
 #[derive(Clone, Debug)]
 pub struct EditedCaret {
@@ -65,6 +67,20 @@ impl Global for EditedCaretSource {}
 pub fn edited_caret(window: &Window, cx: &App) -> Option<EditedCaret> {
     let source = cx.try_global::<EditedCaretSource>()?.0.clone();
     source(window, cx)
+}
+
+pub type CaretFixRowsFn = dyn Fn(&EditedCaret, &mut App) -> Vec<MenuItem>;
+
+/// Makes the menu rows of [`caret_fix_rows`]; the problems panel installs it.
+#[derive(Clone)]
+pub struct CaretFixRows(pub Rc<CaretFixRowsFn>);
+
+impl Global for CaretFixRows {}
+
+/// Menu rows that apply the quick fixes of the problems at `caret`.
+pub fn caret_fix_rows(caret: &EditedCaret, cx: &mut App) -> Vec<MenuItem> {
+    let rows = cx.try_global::<CaretFixRows>().map(|rows| rows.0.clone());
+    rows.map(|rows| rows(caret, cx)).unwrap_or_default()
 }
 
 /// Which of the line's two texts a selection belongs to.

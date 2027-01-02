@@ -198,6 +198,12 @@ grid-status-final = 完了
 # The menu with a line's speaker, status, forced and sound description marks, in .hss files
 grid-line-details = 行の詳細
 
+grid-set-style = スタイルを設定
+
+grid-set-style-ask = スタイルを設定…
+
+grid-show-notes = メモを表示
+
 grid-speaker-ask = 話者…
 
 grid-set-speaker = 話者を設定

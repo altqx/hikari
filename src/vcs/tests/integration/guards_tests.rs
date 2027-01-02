@@ -4,8 +4,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::{fs, io};
 
 use hikari_vcs::{
-    FileStatus, GitEngine, LARGE_FILE_BYTES, LargeFile, RefName, StagedAgain, StashedWork,
-    TrustMode, VcsPort as _, VcsProblem, branch_name_problem, starter_gitignore,
+    FileStatus, FilesGoBack, GitEngine, LARGE_FILE_BYTES, LargeFile, RefName, StagedAgain,
+    StashedWork, TrustMode, VcsPort as _, VcsProblem, branch_name_problem, starter_gitignore,
 };
 
 use crate::git_engine_tests::configure_repo_identity;
@@ -497,6 +497,47 @@ fn commits_that_no_branch_has_are_counted_before_leaving_them() {
     assert_eq!(git.commits_on_no_branch(root), Ok(1));
     git.create_branch(root, "kept", None).unwrap();
     assert_eq!(git.commits_on_no_branch(root), Ok(0));
+}
+
+#[test]
+fn an_undone_commit_and_a_merge_go_back_exactly_or_not_at_all() {
+    let repo = Repo::new();
+    let (git, root) = (&repo.engine, &repo.root);
+    repo.write("a.txt", "one");
+    repo.commit(&["a.txt"]);
+    let first = git.head_place(root).unwrap();
+    git.undo_last_commit(root).unwrap();
+    let unborn = git.head_place(root).unwrap();
+    assert_eq!(unborn.commit, None);
+    let commit = first.commit.clone().unwrap();
+    git.go_back(root, &unborn, &commit, FilesGoBack::No)
+        .unwrap();
+    assert_eq!(git.head_place(root).unwrap(), first);
+    assert!(git.status(root).unwrap().entries.is_empty());
+
+    repo.git(&["switch", "-q", "-c", "signs"]);
+    repo.write("a.txt", "two");
+    repo.commit(&["a.txt"]);
+    repo.git(&["switch", "-q", "-"]);
+    git.merge(root, RefName::Branch("signs")).unwrap();
+    let merged = git.head_place(root).unwrap();
+
+    repo.write("a.txt", "three");
+    git.go_back(root, &merged, &commit, FilesGoBack::Yes)
+        .unwrap_err();
+    assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap(), "three");
+    repo.write("a.txt", "two");
+    repo.write("b.txt", "staged");
+    repo.git(&["add", "b.txt"]);
+    let staged = git.go_back(root, &merged, &commit, FilesGoBack::Yes);
+    assert_eq!(staged.unwrap_err().problem, VcsProblem::ChangedMeanwhile);
+    repo.git(&["rm", "-q", "-f", "b.txt"]);
+    let elsewhere = git.go_back(root, &first, &commit, FilesGoBack::Yes);
+    assert_eq!(elsewhere.unwrap_err().problem, VcsProblem::ChangedMeanwhile);
+    git.go_back(root, &merged, &commit, FilesGoBack::Yes)
+        .unwrap();
+    assert_eq!(git.head_place(root).unwrap(), first);
+    assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap(), "one");
 }
 
 #[test]

@@ -31,7 +31,7 @@ The line on screen at the note's time; with several, the one that starts latest.
 
 ## In the Grid
 
-Lines with notes carry a flag in the number column, which widens while any line has one. The current note's flag is filled. Hovering the number lists the notes ("0:03:24 TLC: …"), and the row's accessible text adds "2 QC notes". The flags follow the panel's section and Hide done.
+Lines with notes carry a flag in the number column, which widens while any line has one. The current note's flag is filled. Hovering the number lists the notes ("0:03:24 TLC: …"), and the row's accessible text adds "2 QC notes". The flags follow the panel's section and Hide done. Clicking a flag, or Show notes in the row's menu, opens the panel on the line's first note.
 
 ## Adding and editing
 

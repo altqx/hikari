@@ -198,6 +198,12 @@ grid-status-final = 定稿
 # The menu with a line's speaker, status, forced and sound description marks, in .hss files
 grid-line-details = 字幕列詳細資訊
 
+grid-set-style = 設定樣式
+
+grid-set-style-ask = 設定樣式…
+
+grid-show-notes = 顯示備註
+
 grid-speaker-ask = 說話者…
 
 grid-set-speaker = 設定說話者

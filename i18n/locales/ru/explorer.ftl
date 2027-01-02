@@ -10,8 +10,6 @@ explorer-move-to-the-trash-fc3ba86b = Переместить в корзину�
 
 explorer-move-the-folder-and-everything = Переместить папку «{ $arg1 }» со всем содержимым в корзину?
 
-explorer-move-to-the-trash-8a417c12 = Переместить «{ $arg1 }» в корзину?
-
 explorer-cancel = Отмена
 
 explorer-new-subtitle-file-name = Имя нового файла субтитров
@@ -59,6 +57,8 @@ explorer-is-already-in-this-folder = «{ $arg1 }» уже есть в этой �
 explorer-couldn-t-rename = Не удалось переименовать «{ $arg1 }».
 
 explorer-couldn-t-move-to-the = Не удалось переместить «{ $arg1 }» в корзину.
+
+explorer-moved-to-the-trash = «{ $arg1 }» перемещён в системную корзину.
 
 explorer-couldn-t-create = Не удалось создать «{ $arg1 }».
 

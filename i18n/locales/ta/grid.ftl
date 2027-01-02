@@ -222,6 +222,12 @@ grid-status-final = இறுதி
 
 grid-line-details = வரி விவரங்கள்
 
+grid-set-style = பாணியை அமை
+
+grid-set-style-ask = பாணியை அமை…
+
+grid-show-notes = குறிப்புகளைக் காட்டு
+
 grid-speaker-ask = பேசுபவர்…
 
 grid-set-speaker = பேசுபவரை அமை

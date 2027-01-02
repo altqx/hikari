@@ -239,6 +239,12 @@ grid-status-final = Финал
 
 grid-line-details = Сведения о строке
 
+grid-set-style = Задать стиль
+
+grid-set-style-ask = Задать стиль…
+
+grid-show-notes = Показать заметки
+
 grid-speaker-ask = Говорящий…
 
 grid-set-speaker = Задать говорящего

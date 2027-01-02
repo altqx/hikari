@@ -10,8 +10,6 @@ explorer-move-to-the-trash-fc3ba86b = Pindahkan ke tempat sampah…
 
 explorer-move-the-folder-and-everything = Pindahkan "{ $arg1 }" beserta isinya ke tempat sampah?
 
-explorer-move-to-the-trash-8a417c12 = Pindahkan "{ $arg1 }" ke tempat sampah?
-
 explorer-cancel = Batal
 
 explorer-new-subtitle-file-name = Nama berkas subtitel baru
@@ -59,6 +57,8 @@ explorer-is-already-in-this-folder = "{ $arg1 }" sudah ada di folder ini.
 explorer-couldn-t-rename = Tidak dapat mengubah nama "{ $arg1 }".
 
 explorer-couldn-t-move-to-the = Tidak dapat memindahkan "{ $arg1 }" ke tempat sampah.
+
+explorer-moved-to-the-trash = "{ $arg1 }" dipindahkan ke tempat sampah sistem.
 
 explorer-couldn-t-create = Tidak dapat membuat "{ $arg1 }".
 

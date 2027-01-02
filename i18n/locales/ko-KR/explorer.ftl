@@ -10,8 +10,6 @@ explorer-move-to-the-trash-fc3ba86b = 휴지통으로 이동…
 
 explorer-move-the-folder-and-everything = “{ $arg1 }” 폴더와 그 안의 모든 항목을 휴지통으로 이동하시겠습니까?
 
-explorer-move-to-the-trash-8a417c12 = “{ $arg1 }”(을)를 휴지통으로 이동하시겠습니까?
-
 explorer-cancel = 취소
 
 explorer-new-subtitle-file-name = 새 자막 파일 이름
@@ -59,6 +57,8 @@ explorer-is-already-in-this-folder = 이 폴더에 “{ $arg1 }”(이)가 이�
 explorer-couldn-t-rename = “{ $arg1 }”의 이름을 바꾸지 못했습니다.
 
 explorer-couldn-t-move-to-the = “{ $arg1 }”(을)를 휴지통으로 이동하지 못했습니다.
+
+explorer-moved-to-the-trash = “{ $arg1 }”(을)를 시스템 휴지통으로 이동했습니다.
 
 explorer-couldn-t-create = “{ $arg1 }”(을)를 만들지 못했습니다.
 

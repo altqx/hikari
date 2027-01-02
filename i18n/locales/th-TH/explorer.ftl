@@ -10,8 +10,6 @@ explorer-move-to-the-trash-fc3ba86b = ย้ายไปถังขยะ…
 
 explorer-move-the-folder-and-everything = ย้าย “{ $arg1 }” และเนื้อหาภายในทั้งหมดไปถังขยะหรือไม่?
 
-explorer-move-to-the-trash-8a417c12 = ย้าย “{ $arg1 }” ไปถังขยะหรือไม่?
-
 explorer-cancel = ยกเลิก
 
 explorer-new-subtitle-file-name = ชื่อไฟล์คำบรรยายใหม่
@@ -59,6 +57,8 @@ explorer-is-already-in-this-folder = มี “{ $arg1 }” อยู่ใน�
 explorer-couldn-t-rename = เปลี่ยนชื่อ “{ $arg1 }” ไม่ได้
 
 explorer-couldn-t-move-to-the = ย้าย “{ $arg1 }” ไปถังขยะไม่ได้
+
+explorer-moved-to-the-trash = ย้าย “{ $arg1 }” ไปถังขยะของระบบแล้ว
 
 explorer-couldn-t-create = สร้าง “{ $arg1 }” ไม่ได้
 

@@ -27,6 +27,7 @@ mod sync;
 mod tests;
 mod text;
 mod thread_work;
+mod way_back;
 mod write_message;
 
 pub(crate) use actions::Actions;

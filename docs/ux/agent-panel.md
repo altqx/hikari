@@ -10,7 +10,7 @@ Q756. The left side bar, full height, 420 wide, as today's build; the right side
 
 ## The header
 
-The threads list button, the thread's title in semibold, the mode as a small badge ("Auto", `line` edge, `muted` text), the thread ⋯ and New thread.
+The threads list button, the thread's title in semibold, the mode as a small badge ("Auto", `line` edge, `muted` text), the thread ⋯ and New thread. Rename turns the thread's title in the list into a field; with the list closed it asks in the input box at the top of the window, as New group does.
 
 ## The timeline
 

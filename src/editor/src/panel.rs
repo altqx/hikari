@@ -3538,7 +3538,7 @@ impl EditorPanel {
             } => {
                 self.open_context_menu_for(role, *offset_utf8, *from_keyboard, window, cx);
                 if self.context_menu.open {
-                    self.show_text_menu(role, *from_keyboard, window, cx);
+                    self.show_text_menu(role, *offset_utf8, *from_keyboard, window, cx);
                 }
             }
             AssTextInputEvent::DoubleClicked {

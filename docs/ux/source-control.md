@@ -45,7 +45,7 @@ From top to bottom:
    - **Merge conflicts**, only during a merge. A row opens the [Merge tab](#the-merge-tab) for a subtitle file, and the text with its markers for any other file. Its action is **Mark resolved**.
    - **Staged changes**, with **Unstage all**.
    - **Changes**, with **Stage all** and **Discard all…**. New files are here too, marked U.
-5. **Branches** (folded at first): local branches, the current one in semibold, each with its ahead and behind. Then **Remote branches** ▸ and **Tags** ▸. Right-click: Switch to, New branch from here…, Merge into the current branch…, Rename…, Delete….
+5. **Branches** (folded at first): local branches, the current one in semibold, each with its ahead and behind. Then **Remote branches** ▸ and **Tags** ▸. Right-click: Switch to, New branch from here…, Merge into the current branch, Rename…, Delete….
 6. **Stashes** (folded, hidden when there are none): each with its message and age. Right-click: Apply, Pop, Show changes (which asks for the file when there is more than one), Drop….
 
 **A file row** is 24 high: the file's glyph, its name, its folder in `muted`, and its status letter at the trailing end, coloured. M is `accent`, A and U are `success`, D is `danger`, R is `accent`, and C (conflict) is `warning`. Hovering shows three tool buttons: **Open changes**, **Open file**, and **Stage** or **Unstage**. Changes rows add **Discard…**. A click opens the [Changes tab](#the-changes-tab), except on a conflict; a double-click opens the file. Right-click adds Open changes, Stage, Unstage, Discard…, Add to .gitignore, Copy path, and Reveal in the explorer, for a file inside the Project. When the Explorer hides the file, it shows the folder.
@@ -251,7 +251,9 @@ The pull request's whole view (Q836):
 
 Q843:
 
-- **Discard and reset ask.** "Discard changes to 3 files? This can't be undone." with **Discard** as a danger button, never the default. New files go to the system trash, not away for good. Undo the last commit asks too, and keeps its changes staged.
+- **Discard and reset ask.** "Discard changes to 3 files? This can't be undone." with **Discard** as a danger button, never the default. New files go to the system trash, not away for good.
+- **Undo the last commit and Merge into the current branch act at once.** A notice names the commit the branch was at, and its **Undo** goes back there, unless the branch has moved, changes were staged since, or uncommitted work would be lost. Undoing a commit keeps its changes staged. It asks first when the commit is already pushed or other changes are staged; a merge asks first when there are uncommitted changes.
+- **Branch names** are typed in the input box at the top of the window, which says why a name can't be used.
 - **A rejected push** says that the remote branch has other commits and offers **Pull, then push**. **Force push (with lease)…** is offered only there, asks once more, and runs `--force-with-lease --force-if-includes`, so commits that somebody pushed and this branch never held stay. It's never offered for the branch that the remote itself calls its default, or when the remote names none.
 - **Unsaved work before a pull, switch, merge or stash.** If a tab in the Repository has unsaved changes, a dialog lists them and asks, each time: **Save and continue**, **Stash and continue** (saves, stashes those files with the rest, and pops them back after the switch, as Git allows), or **Cancel**. Tabs whose files change on disk reload afterwards.
   For a stash, and for aborting a merge or rebase, only **Save and continue** and **Cancel** are offered. If the stashed changes don't fit the branch switched to, they stay in the newest stash and the app says so. It says so again when the Repository opens the next time and they are still there.
@@ -293,7 +295,7 @@ Q855:
   - `.gitattributes` lines that name the `hikarisub` drivers for `.hss` and `.ass` files (`merge=hikarisub diff=hikarisub`; [hss.md](../formats/hss.md#git)) and [keep their line endings](#line-endings);
   - this clone's `.git/config` definition of the merge driver, which runs this HikariSub without a window and merges per Line as the [Merge tab](#the-merge-tab) does. On conflicts it leaves Git's markers around the conflicting Lines only.
 
-  The same opt-in also defines a diff driver, so `git diff` in a terminal shows changes per Line. The `.gitattributes` change is committed alone, with the message "Merge subtitle files with HikariSub". If `.gitattributes` already had changes, it isn't committed, and the app says so. The opt-in waits while a merge or rebase is open. In an AppImage, `.git/config` names the AppImage file itself. The Flatpak doesn't offer the drivers, because Git outside it can't start HikariSub.
+  The same opt-in also defines a diff driver, so `git diff` in a terminal shows changes per Line. The `.gitattributes` change is committed alone, with the message "Merge subtitle files with HikariSub". If `.gitattributes` already had changes, it isn't committed, and the notice at the end says so. The opt-in waits while a merge or rebase is open. In an AppImage, `.git/config` names the AppImage file itself. The Flatpak doesn't offer the drivers, because Git outside it can't start HikariSub.
 - **One-click setup.** A clone whose `.gitattributes` names the driver, but whose `.git/config` doesn't define it (or points at a HikariSub that no longer exists), gets the driver bar: "This repository merges subtitles with HikariSub. Set it up for this clone." with **Set up**. Setup writes only `.git/config`.
 - **The Merge tab doesn't need the driver.** It reads the index stages, so conflicts in the app work with or without it.
 

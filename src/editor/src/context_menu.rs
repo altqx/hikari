@@ -1,11 +1,11 @@
 use gpui::{Context, Pixels, Point, Window};
 use hikari_editor_core::{EditorTextRole, utf16_range_to_utf8};
 use hikari_i18n::{FluentArgs, I18n};
-use hikari_seams::SpellWordTier;
+use hikari_seams::{EditorField, SpellWordTier};
 use hikari_settings::{Tier, ids};
 use hikari_shell::{
     ContextMenuSpec, EDITOR_AI_SUBMENU, HotkeyWindow, LiteralMenuItem, LogNoticeRequest,
-    LogSeverity, MenuContributions, MenuItem, TEXT_MENU_ROW, add_spelling_word,
+    LogSeverity, MenuContributions, MenuItem, TEXT_MENU_ROW, add_spelling_word, caret_fix_rows,
     change_case_submenu, dictionary_tier, ignore_grammar_group, line_breaks_submenu, post_notice,
     remember_dictionary_tier, show_context_menu, text_menu_action, text_menu_items,
 };
@@ -56,13 +56,19 @@ pub struct LineMenuState {
 pub fn line_editor_text_menu(
     state: &EditorContextMenuState,
     grammar_header: Option<MenuItem>,
+    quick_fixes: Vec<MenuItem>,
     word: Option<&str>,
     dictionary: Option<Tier>,
     line: LineMenuState,
     i18n: &I18n,
 ) -> Vec<MenuItem> {
     use MenuItem as M;
-    let mut items: Vec<MenuItem> = grammar_header.into_iter().collect();
+    let mut items = quick_fixes;
+    if !items.is_empty() {
+        items.push(M::Separator);
+    }
+    let fixes_end = items.len();
+    items.extend(grammar_header);
     items.extend(
         state
             .spelling_suggestions
@@ -96,7 +102,7 @@ pub fn line_editor_text_menu(
     if let Some(word) = word {
         items.extend(add_word_rows(word, dictionary, i18n));
     }
-    if !items.is_empty() {
+    if items.len() > fixes_end {
         items.push(M::Separator);
     }
     items.extend(text_menu_items(&state.text_rows));
@@ -175,11 +181,13 @@ impl EditorPanel {
     pub(crate) fn show_text_menu(
         &mut self,
         role: EditorTextRole,
+        offset_utf8: usize,
         from_keyboard: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.offer_text_to_ai(cx);
+        let quick_fixes = self.quick_fix_rows(role, offset_utf8, window, cx);
         let input = self.input_for(role).read(cx);
         let anchor: Point<Pixels> = if from_keyboard {
             input
@@ -207,6 +215,7 @@ impl EditorPanel {
         let mut items = line_editor_text_menu(
             &state,
             header,
+            quick_fixes,
             word.as_deref(),
             dictionary_tier(self.settings_window, cx),
             LineMenuState {
@@ -218,6 +227,31 @@ impl EditorPanel {
         );
         items.extend(MenuContributions::rows("lineEditor.context", cx));
         self.show_menu(anchor, items, window, cx);
+    }
+
+    fn quick_fix_rows(
+        &self,
+        role: EditorTextRole,
+        offset_utf8: usize,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<MenuItem> {
+        let text = self.input_for(role).read(cx).content();
+        let Some(before) = text.get(..offset_utf8) else {
+            return Vec::new();
+        };
+        let offset_utf16 = before.encode_utf16().count();
+        let field = match role {
+            EditorTextRole::Original => EditorField::Text,
+            EditorTextRole::Translation => EditorField::Translation,
+        };
+        self.edited_caret(window, cx)
+            .filter(|caret| caret.field == field)
+            .map(|mut caret| {
+                caret.offset_utf16 = offset_utf16;
+                caret_fix_rows(&caret, cx)
+            })
+            .unwrap_or_default()
     }
 
     pub(crate) fn show_field_menu(
