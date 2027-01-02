@@ -21,7 +21,7 @@ use hikari_ai::mentions::{
 use hikari_ai::thread::{QueuedMessage, QueuedMessageMode, WorkflowMode};
 use hikari_i18n::FluentArgs;
 use hikari_shell::controls::{
-    BODY_TEXT, Button, ControlColours, ToolButton, ToolFill, floating_surface, focus_outline, rgba,
+    Button, ControlColours, ToolButton, ToolFill, floating_surface, focus_outline, rgba,
     tab_focused, theme_icon, tinted_icon, with_opacity, with_tooltip,
 };
 use hikari_shell::{
@@ -537,7 +537,7 @@ impl ComposerView {
             .flex()
             .flex_col()
             .text_align_for(program_direction(cx))
-            .text_size(px(BODY_TEXT))
+            .type_role(TypeRole::BODY, cx)
             .text_color(rgba(c.text))
             .when(!c.high_contrast, |d| {
                 d.shadow(vec![BoxShadow {
@@ -1094,7 +1094,7 @@ impl Render for ComposerView {
             };
             div()
                 .px(px(COMPOSER_TEXT_INSET))
-                .text_size(px(BODY_TEXT))
+                .type_role(TypeRole::BODY, cx)
                 .line_height(COMPOSER_LINE_HEIGHT)
                 .text_color(colour_to_rgba(ink))
                 .child(effective_placeholder.clone())
@@ -1108,7 +1108,7 @@ impl Render for ComposerView {
             .when(shows_hint, |field| field.h(relative(1.0)).items_start())
             .px(px(0.0))
             .py(px(0.0))
-            .text_size(px(BODY_TEXT))
+            .type_role(TypeRole::BODY, cx)
             .selection_colors(
                 colour_to_rgba(roles.accent()),
                 colour_to_rgba(roles.on_accent()),
