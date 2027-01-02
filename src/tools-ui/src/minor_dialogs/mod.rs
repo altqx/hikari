@@ -16,10 +16,11 @@ use hikari_settings::WindowId;
 use hikari_shell::{
     CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, DocumentSessionEntity,
     HotkeyWindow, MediaSessionHandle, SettingsHandle, WorkspaceHandle, inline_bar_order,
-    register_inline_bar_source, register_unapplied_work, require_command_window,
+    register_inline_bar_source, require_command_window,
 };
 use serde_json::{Value, json};
 
+pub use kanji_timer::{KANJI_TIMER_PANEL_NAME, KanjiTimerPanelRegistration};
 pub(crate) use kit::{NOTHING_CHANGED, accepted, run_edit};
 pub use lyrics_import::lyrics_problem_text;
 pub use mkv_import::{MediaHelperPath, begin_mkv_import};
@@ -119,7 +120,6 @@ pub fn register_minor_dialogs(cx: &mut App) {
     if !cx.has_global::<CommandRegistry>() {
         return;
     }
-    register_unapplied_work(kanji_timer::AcceptedTiming, cx);
     type Opener = (
         &'static str,
         fn(WindowId, &mut App),
@@ -154,7 +154,7 @@ pub fn register_minor_dialogs(cx: &mut App) {
         ),
         (
             KANJI_TIMER_COMMAND_ID,
-            kanji_timer::open,
+            kanji_timer::show,
             require_open_document,
         ),
     ];

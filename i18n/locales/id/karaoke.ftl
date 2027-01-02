@@ -12,27 +12,9 @@ karaoke-syllables-outside-the-line = Suku kata di luar rentang baris: { $arg1 }
 
 karaoke-no-karaoke-problems-found = Tidak ditemukan masalah karaoke
 
-karaoke-close = Tutup
-
 karaoke-kanji-timer = Pengatur waktu kanji
 
-karaoke-the-kanji-timing-could-not = Tidak dapat menerapkan pengaturan waktu kanji.
-
-karaoke-the-subtitles-are-read-only = Subtitel bersifat hanya baca.
-
-karaoke-apply-the-kanji-timing-of = Terapkan pengaturan waktu kanji untuk { $count } baris?
-
-karaoke-they-are-done-but-not = Baris-baris ini sudah diatur waktunya tetapi belum ditulis ke subtitel.
-
-karaoke-apply = Terapkan
-
-karaoke-discard = Buang
-
-karaoke-cancel = Batal
-
 karaoke-suggested = Disarankan
-
-karaoke-done = Selesai
 
 karaoke-applied = Diterapkan
 
@@ -146,6 +128,12 @@ karaoke-backspace = Backspace
 
 karaoke-unlink-1be38c36 = putuskan
 
+karaoke-page-up = PgUp
+
+karaoke-page-down = PgDn
+
+karaoke-other-lines = baris lain
+
 karaoke-ctrl-enter = Ctrl+Enter
 
 karaoke-accept-line-b292db58 = terima baris
@@ -154,4 +142,6 @@ karaoke-ctrl-z = Ctrl+Z
 
 karaoke-undo = urungkan
 
-karaoke-accept-all-suggestions = Terima semua saran
+karaoke-accept-suggestions = Terima { $count } saran
+
+karaoke-lines-timed = { $count } baris diatur waktunya

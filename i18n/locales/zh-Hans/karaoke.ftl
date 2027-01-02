@@ -12,27 +12,9 @@ karaoke-syllables-outside-the-line = 超出字幕行时间范围的音节：{ $a
 
 karaoke-no-karaoke-problems-found = 未发现卡拉OK 问题
 
-karaoke-close = 关闭
-
 karaoke-kanji-timer = 汉字打轴器
 
-karaoke-the-kanji-timing-could-not = 无法应用汉字时间轴。
-
-karaoke-the-subtitles-are-read-only = 字幕为只读状态。
-
-karaoke-apply-the-kanji-timing-of = 应用这 { $count } 行的汉字时间轴？
-
-karaoke-they-are-done-but-not = 这些字幕行已完成打轴，但尚未写入字幕文档。
-
-karaoke-apply = 应用
-
-karaoke-discard = 放弃
-
-karaoke-cancel = 取消
-
 karaoke-suggested = 已推荐
-
-karaoke-done = 已完成
 
 karaoke-applied = 已应用
 
@@ -146,6 +128,12 @@ karaoke-backspace = Backspace
 
 karaoke-unlink-1be38c36 = 取消关联
 
+karaoke-page-up = PgUp
+
+karaoke-page-down = PgDn
+
+karaoke-other-lines = 其他行
+
 karaoke-ctrl-enter = Ctrl+Enter
 
 karaoke-accept-line-b292db58 = 确认本行
@@ -154,4 +142,6 @@ karaoke-ctrl-z = Ctrl+Z
 
 karaoke-undo = 撤销
 
-karaoke-accept-all-suggestions = 全部采用建议
+karaoke-accept-suggestions = 采用 { $count } 条建议
+
+karaoke-lines-timed = 已为 { $count } 行打轴

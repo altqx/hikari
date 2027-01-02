@@ -12,27 +12,9 @@ karaoke-syllables-outside-the-line = 行の範囲外の音節: { $arg1 }
 
 karaoke-no-karaoke-problems-found = カラオケの問題は見つかりませんでした
 
-karaoke-close = 閉じる
-
 karaoke-kanji-timer = 漢字タイマー
 
-karaoke-the-kanji-timing-could-not = 漢字タイミングを適用できませんでした。
-
-karaoke-the-subtitles-are-read-only = 字幕は読み取り専用です。
-
-karaoke-apply-the-kanji-timing-of = { $count } 行分の漢字タイミングを適用しますか？
-
-karaoke-they-are-done-but-not = これらの行はタイミング設定済みですが、まだ字幕に書き込まれていません。
-
-karaoke-apply = 適用
-
-karaoke-discard = 破棄
-
-karaoke-cancel = キャンセル
-
 karaoke-suggested = 候補あり
-
-karaoke-done = 完了
 
 karaoke-applied = 適用済み
 
@@ -146,6 +128,12 @@ karaoke-backspace = Backspace
 
 karaoke-unlink-1be38c36 = 連結解除
 
+karaoke-page-up = PgUp
+
+karaoke-page-down = PgDn
+
+karaoke-other-lines = ほかの行
+
 karaoke-ctrl-enter = Ctrl+Enter
 
 karaoke-accept-line-b292db58 = この行を確定
@@ -154,4 +142,6 @@ karaoke-ctrl-z = Ctrl+Z
 
 karaoke-undo = 元に戻す
 
-karaoke-accept-all-suggestions = すべての候補を採用
+karaoke-accept-suggestions = { $count } 件の候補を採用
+
+karaoke-lines-timed = { $count } 行のタイミングを設定しました

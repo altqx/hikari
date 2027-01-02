@@ -12,31 +12,9 @@ karaoke-syllables-outside-the-line = พยางค์ที่อยู่น�
 
 karaoke-no-karaoke-problems-found = ไม่พบปัญหาคาราโอเกะ
 
-karaoke-close = ปิด
-
 karaoke-kanji-timer = ตัวจัดเวลาคันจิ
 
-karaoke-the-kanji-timing-could-not = ไม่สามารถนำการจัดเวลาคันจิไปใช้ได้
-
-karaoke-the-subtitles-are-read-only = คำบรรยายเป็นแบบอ่านอย่างเดียว
-
-karaoke-apply-the-kanji-timing-of =
-    { $count ->
-        [1] นำการจัดเวลาคันจิของ 1 บรรทัดไปใช้หรือไม่?
-       *[other] นำการจัดเวลาคันจิของ { $count } บรรทัดไปใช้หรือไม่?
-    }
-
-karaoke-they-are-done-but-not = บรรทัดเหล่านี้จัดเวลาเสร็จแล้วแต่ยังไม่ได้เขียนลงในคำบรรยาย
-
-karaoke-apply = นำไปใช้
-
-karaoke-discard = ละทิ้ง
-
-karaoke-cancel = ยกเลิก
-
 karaoke-suggested = แนะนำ
-
-karaoke-done = เสร็จแล้ว
 
 karaoke-applied = นำไปใช้แล้ว
 
@@ -150,6 +128,12 @@ karaoke-backspace = Backspace
 
 karaoke-unlink-1be38c36 = ยกเลิกการเชื่อม
 
+karaoke-page-up = PgUp
+
+karaoke-page-down = PgDn
+
+karaoke-other-lines = บรรทัดอื่น
+
 karaoke-ctrl-enter = Ctrl+Enter
 
 karaoke-accept-line-b292db58 = ยอมรับบรรทัด
@@ -158,4 +142,6 @@ karaoke-ctrl-z = Ctrl+Z
 
 karaoke-undo = เลิกทำ
 
-karaoke-accept-all-suggestions = ยอมรับคำแนะนำทั้งหมด
+karaoke-accept-suggestions = ยอมรับคำแนะนำ { $count } รายการ
+
+karaoke-lines-timed = จัดเวลาแล้ว { $count } บรรทัด

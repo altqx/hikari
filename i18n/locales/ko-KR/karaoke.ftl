@@ -12,31 +12,9 @@ karaoke-syllables-outside-the-line = 줄 밖의 음절: { $arg1 }
 
 karaoke-no-karaoke-problems-found = 노래방 문제가 없습니다
 
-karaoke-close = 닫기
-
 karaoke-kanji-timer = 한자 타이머
 
-karaoke-the-kanji-timing-could-not = 한자 타이밍을 적용하지 못했습니다.
-
-karaoke-the-subtitles-are-read-only = 자막이 읽기 전용입니다.
-
-karaoke-apply-the-kanji-timing-of =
-    { $count ->
-        [0] 적용할 한자 타이밍이 없습니다.
-       *[other] { $count }줄의 한자 타이밍을 적용하시겠습니까?
-    }
-
-karaoke-they-are-done-but-not = 타이밍은 끝났지만 아직 자막에 반영되지 않았습니다.
-
-karaoke-apply = 적용
-
-karaoke-discard = 버리기
-
-karaoke-cancel = 취소
-
 karaoke-suggested = 제안됨
-
-karaoke-done = 완료
 
 karaoke-applied = 적용됨
 
@@ -150,6 +128,12 @@ karaoke-backspace = Backspace
 
 karaoke-unlink-1be38c36 = 연결 해제
 
+karaoke-page-up = PgUp
+
+karaoke-page-down = PgDn
+
+karaoke-other-lines = 다른 줄
+
 karaoke-ctrl-enter = Ctrl+Enter
 
 karaoke-accept-line-b292db58 = 줄 수락
@@ -158,4 +142,6 @@ karaoke-ctrl-z = Ctrl+Z
 
 karaoke-undo = 실행 취소
 
-karaoke-accept-all-suggestions = 모든 제안 수락
+karaoke-accept-suggestions = 제안 { $count }개 수락
+
+karaoke-lines-timed = { $count }줄의 타이밍을 설정했습니다

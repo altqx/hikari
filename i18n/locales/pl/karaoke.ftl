@@ -12,32 +12,9 @@ karaoke-syllables-outside-the-line = Sylaby poza linijką: { $arg1 }
 
 karaoke-no-karaoke-problems-found = Nie znaleziono problemów z karaoke
 
-karaoke-close = Zamknij
-
 karaoke-kanji-timer = Timer kanji
 
-karaoke-the-kanji-timing-could-not = Nie można zastosować timingu kanji.
-
-karaoke-the-subtitles-are-read-only = Napisy są tylko do odczytu.
-
-karaoke-apply-the-kanji-timing-of =
-    { $count ->
-        [one] Zastosować timing kanji dla { $count } linijki?
-        [few] Zastosować timing kanji dla { $count } linijek?
-       *[other] Zastosować timing kanji dla { $count } linijek?
-    }
-
-karaoke-they-are-done-but-not = Te linijki mają już timing, ale nie zostały jeszcze zapisane w napisach.
-
-karaoke-apply = Zastosuj
-
-karaoke-discard = Odrzuć
-
-karaoke-cancel = Anuluj
-
 karaoke-suggested = Sugestia
-
-karaoke-done = Gotowe
 
 karaoke-applied = Zastosowano
 
@@ -151,6 +128,12 @@ karaoke-backspace = Backspace
 
 karaoke-unlink-1be38c36 = rozłącz
 
+karaoke-page-up = PgUp
+
+karaoke-page-down = PgDn
+
+karaoke-other-lines = inne linijki
+
 karaoke-ctrl-enter = Ctrl+Enter
 
 karaoke-accept-line-b292db58 = akceptuj linijkę
@@ -159,4 +142,18 @@ karaoke-ctrl-z = Ctrl+Z
 
 karaoke-undo = cofnij
 
-karaoke-accept-all-suggestions = Akceptuj wszystkie sugestie
+karaoke-accept-suggestions =
+    { $count ->
+        [one] Akceptuj { $count } sugestię
+        [few] Akceptuj { $count } sugestie
+        [many] Akceptuj { $count } sugestii
+       *[other] Akceptuj { $count } sugestii
+    }
+
+karaoke-lines-timed =
+    { $count ->
+        [one] Ustawiono timing { $count } linijki
+        [few] Ustawiono timing { $count } linijek
+        [many] Ustawiono timing { $count } linijek
+       *[other] Ustawiono timing { $count } linijki
+    }

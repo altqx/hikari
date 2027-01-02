@@ -12,27 +12,9 @@ karaoke-syllables-outside-the-line = Âm tiết vượt quá thời lượng dò
 
 karaoke-no-karaoke-problems-found = Không tìm thấy sự cố karaoke nào
 
-karaoke-close = Đóng
-
 karaoke-kanji-timer = Công cụ canh kanji
 
-karaoke-the-kanji-timing-could-not = Không thể áp dụng canh thời gian kanji.
-
-karaoke-the-subtitles-are-read-only = Phụ đề đang ở chế độ chỉ đọc.
-
-karaoke-apply-the-kanji-timing-of = Áp dụng canh thời gian kanji cho { $count } dòng?
-
-karaoke-they-are-done-but-not = Các dòng này đã canh xong nhưng chưa ghi vào phụ đề.
-
-karaoke-apply = Áp dụng
-
-karaoke-discard = Huỷ bỏ
-
-karaoke-cancel = Huỷ
-
 karaoke-suggested = Đã gợi ý
-
-karaoke-done = Xong
 
 karaoke-applied = Đã áp dụng
 
@@ -146,6 +128,12 @@ karaoke-backspace = Backspace
 
 karaoke-unlink-1be38c36 = bỏ liên kết
 
+karaoke-page-up = PgUp
+
+karaoke-page-down = PgDn
+
+karaoke-other-lines = dòng khác
+
 karaoke-ctrl-enter = Ctrl+Enter
 
 karaoke-accept-line-b292db58 = chấp nhận dòng
@@ -154,4 +142,6 @@ karaoke-ctrl-z = Ctrl+Z
 
 karaoke-undo = hoàn tác
 
-karaoke-accept-all-suggestions = Chấp nhận tất cả gợi ý
+karaoke-accept-suggestions = Chấp nhận { $count } gợi ý
+
+karaoke-lines-timed = Đã canh thời gian { $count } dòng
