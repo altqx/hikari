@@ -1,14 +1,11 @@
-use std::borrow::Cow;
 use std::path::Path;
 
 use gpui::{App, BorrowAppContext as _, ClipboardItem, Entity, Window};
 use hikari_document::DocumentId;
-use hikari_i18n::FluentArgs;
 use hikari_settings::WindowId;
 use hikari_shell::{
-    CommandError, CommandRegistry, DialogButton, DialogButtonRole, DialogSpec, I18nHandle,
-    KeymapHandle, LiteralMenuItem, MenuItem, TabId, ViewTabId, WorkspaceEntity, WorkspaceHandle,
-    command_dialog_host, command_window, other_shell_windows,
+    CommandError, CommandRegistry, I18nHandle, KeymapHandle, LiteralMenuItem, MenuItem, TabId,
+    ViewTabId, WorkspaceEntity, WorkspaceHandle, command_window, other_shell_windows,
 };
 use serde_json::{Value, json};
 
@@ -107,50 +104,13 @@ fn close_now(tabs: Vec<TabId>, cx: &mut App) {
     }
 }
 
-fn confirm_close_all(window: Option<&Window>, cx: &mut App) -> Result<Value, CommandError> {
-    let count = workspace(cx)?.read(cx).tabs().len();
-    if count == 0 {
-        return Ok(Value::Null);
-    }
-    let (message, detail) = {
-        let i18n = cx.global::<I18nHandle>().0.read(cx);
-        let prompt = if count == 1 {
-            i18n.get("tabs-close-the-tab").into_owned()
-        } else {
-            let mut args = FluentArgs::new();
-            args.set("count", count as i64);
-            i18n.format("tabs-close-all-tabs-6e2e37c9", &args)
-        };
-        (
-            prompt,
-            i18n.get("tabs-you-are-asked-about-unsaved").into_owned(),
-        )
-    };
-    let spec = DialogSpec::new("closeAllTabs", "tabs-close-all-tabs-78c4326d")
-        .message(message)
-        .detail(detail)
-        .buttons(vec![
-            DialogButton {
-                id: Cow::Borrowed("close"),
-                label_ftl: Cow::Borrowed("tabs-close-all-tabs-78c4326d"),
-                role: DialogButtonRole::Primary,
-            },
-            DialogButton {
-                id: Cow::Borrowed("cancel"),
-                label_ftl: Cow::Borrowed("tabs-cancel"),
-                role: DialogButtonRole::Cancel,
-            },
-        ])
-        .default_button("cancel")
-        .on_close(|button, cx| {
-            if button == Some("close") {
-                let tabs = workspace(cx).map(|ws| ws.read(cx).tabs().to_vec());
-                close_tabs(tabs.unwrap_or_default(), Wording::All, cx);
-            }
-        });
-    let dialogs = command_dialog_host(window, cx)
+fn close_all_in(window: Option<&Window>, cx: &mut App) -> Result<Value, CommandError> {
+    let shell = command_window(window, cx)
         .ok_or_else(|| CommandError::Execution("the main window is not open".into()))?;
-    dialogs.update(cx, |dialogs, cx| dialogs.open(spec, cx));
+    let tabs: Vec<TabId> = workspace(cx)?.read(cx).tabs_in(shell).collect();
+    if !tabs.is_empty() {
+        close_tabs(tabs, Wording::All, cx);
+    }
     Ok(Value::Null)
 }
 
@@ -384,7 +344,7 @@ pub fn register_tab_menu_commands(cx: &mut App) {
             Ok(Value::Null)
         });
         reg.register_handler(CLOSE_ALL_CMD, |_, window, cx| {
-            confirm_close_all(window.as_deref(), cx)
+            close_all_in(window.as_deref(), cx)
         });
     });
 }
@@ -399,9 +359,9 @@ mod tests {
         TestAppContext,
     };
     use hikari_shell::{
-        DialogHost, I18nEntity, LogNoticeRequest, LogPost, LogSeverity, OpenProject,
-        ProjectsHandle, TabView, ViewTabState, document_project, install_shell_globals,
-        open_view_tab, register_shell_window, set_app_log_sink,
+        I18nEntity, LogNoticeRequest, LogPost, LogSeverity, OpenProject, ProjectsHandle, TabView,
+        ViewTabState, document_project, install_shell_globals, open_view_tab,
+        register_shell_window, set_app_log_sink,
     };
 
     use super::*;
@@ -444,35 +404,37 @@ mod tests {
     }
 
     #[gpui::test]
-    fn close_all_asks_in_the_window_the_command_came_from(cx: &mut TestAppContext) {
-        let i18n = cx.update(|cx| {
+    fn close_all_closes_only_the_tabs_of_the_window_it_came_from(cx: &mut TestAppContext) {
+        let workspace = cx.update(|cx| {
             install_shell_globals(cx);
             let i18n = cx.new(|_| I18nEntity::bundled());
-            cx.set_global(I18nHandle(i18n.clone()));
+            cx.set_global(I18nHandle(i18n));
             let workspace = cx.new(|_| WorkspaceEntity::new());
-            workspace.update(cx, |ws, cx| ws.create_new(cx));
-            cx.set_global(WorkspaceHandle(workspace));
+            cx.set_global(WorkspaceHandle(workspace.clone()));
             register_tab_menu_commands(cx);
-            i18n
+            workspace
         });
         let windows = [(); 2].map(|_| {
-            cx.add_window(|window, cx| {
-                register_shell_window(window, cx);
-                let mut host = DialogHost::new(i18n.clone());
-                host.bind_window(window.window_handle().window_id());
-                host
-            })
+            let window = cx.add_window(|_, _| Empty);
+            let shell = window
+                .update(cx, |_, window, cx| register_shell_window(window, cx))
+                .expect("open");
+            workspace.update(cx, |ws, cx| {
+                ws.create_new_in(shell, cx);
+                ws.create_new_in(shell, cx);
+            });
+            (window, shell)
         });
+        let (second, _) = windows[1];
+        cx.update_window(second.into(), |_, window, cx| {
+            CommandRegistry::dispatch_global(CLOSE_ALL_CMD, &Value::Null, Some(window), cx)
+        })
+        .expect("open")
+        .expect("runs");
         cx.run_until_parked();
-        for (at, asked) in [(0, [1, 0]), (1, [1, 1])] {
-            cx.update_window(windows[at].into(), |_, window, cx| {
-                CommandRegistry::dispatch_global(CLOSE_ALL_CMD, &Value::Null, Some(window), cx)
-            })
-            .expect("open")
-            .expect("runs");
-            let depths = windows.map(|w| w.read_with(cx, |host, _| host.depth()).expect("open"));
-            assert_eq!(depths, asked);
-        }
+        let left =
+            windows.map(|(_, shell)| workspace.read_with(cx, |ws, _| ws.tabs_in(shell).count()));
+        assert_eq!(left, [2, 0]);
     }
 
     #[gpui::test]

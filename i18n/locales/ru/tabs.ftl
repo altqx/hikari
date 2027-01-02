@@ -48,20 +48,6 @@ tabs-compare = Сравнить
 
 tabs-turn-off-comparison = Выключить сравнение
 
-tabs-close-the-tab = Закрыть вкладку?
-
-tabs-close-all-tabs-6e2e37c9 =
-    { $count ->
-        [one] Закрыть { $count } вкладку?
-        [few] Закрыть все { $count } вкладки?
-        [many] Закрыть все { $count } вкладок?
-       *[other] Закрыть все { $count } вкладки?
-    }
-
-tabs-you-are-asked-about-unsaved = При наличии несохранённых изменений программа спросит о сохранении.
-
-tabs-cancel = Отмена
-
 tabs-open-video = Открыть видео
 
 tabs-open-with-the-video = Открыть «{ $arg1 }» вместе с видео?

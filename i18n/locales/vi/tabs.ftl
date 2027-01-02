@@ -48,14 +48,6 @@ tabs-compare = So sánh
 
 tabs-turn-off-comparison = Tắt so sánh
 
-tabs-close-the-tab = Đóng thẻ này?
-
-tabs-close-all-tabs-6e2e37c9 = Đóng tất cả { $count } thẻ?
-
-tabs-you-are-asked-about-unsaved = Bạn sẽ được hỏi lưu nếu có thay đổi chưa lưu.
-
-tabs-cancel = Huỷ
-
 tabs-open-video = Mở video
 
 tabs-open-with-the-video = Mở "{ $arg1 }" cùng với video?

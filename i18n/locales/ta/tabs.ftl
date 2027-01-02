@@ -48,18 +48,6 @@ tabs-compare = ஒப்பிடு
 
 tabs-turn-off-comparison = ஒப்பீட்டை முடக்கு
 
-tabs-close-the-tab = தாவலை மூடவா?
-
-tabs-close-all-tabs-6e2e37c9 =
-    { $count ->
-        [one] { $count } தாவலை மூடவா?
-       *[other] எல்லா { $count } தாவல்களையும் மூடவா?
-    }
-
-tabs-you-are-asked-about-unsaved = சேமிக்கப்படாத மாற்றங்களைச் சேமிக்கக் கேட்கப்படும்.
-
-tabs-cancel = ரத்துசெய்
-
 tabs-open-video = வீடியோவைத் திற
 
 tabs-open-with-the-video = வீடியோவுடன் “{ $arg1 }” ஐயும் திறக்கவா?

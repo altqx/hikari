@@ -48,19 +48,6 @@ tabs-compare = Comparar
 
 tabs-turn-off-comparison = Desativar comparação
 
-tabs-close-the-tab = Fechar aba?
-
-tabs-close-all-tabs-6e2e37c9 =
-    { $count ->
-        [0] Fechar todas as abas?
-        [one] Fechar { $count } aba?
-       *[other] Fechar todas as { $count } abas?
-    }
-
-tabs-you-are-asked-about-unsaved = Você será avisado para salvar qualquer alteração não salva.
-
-tabs-cancel = Cancelar
-
 tabs-open-video = Abrir vídeo
 
 tabs-open-with-the-video = Abrir "{ $arg1 }" junto com o vídeo?

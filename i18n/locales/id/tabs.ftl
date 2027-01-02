@@ -48,14 +48,6 @@ tabs-compare = Bandingkan
 
 tabs-turn-off-comparison = Nonaktifkan perbandingan
 
-tabs-close-the-tab = Tutup tab?
-
-tabs-close-all-tabs-6e2e37c9 = Tutup { $count } tab?
-
-tabs-you-are-asked-about-unsaved = Anda akan diminta menyimpan perubahan yang belum disimpan.
-
-tabs-cancel = Batal
-
 tabs-open-video = Buka video
 
 tabs-open-with-the-video = Buka "{ $arg1 }" bersama video?

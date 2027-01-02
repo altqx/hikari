@@ -48,19 +48,6 @@ tabs-compare = Porównaj
 
 tabs-turn-off-comparison = Wyłącz porównanie
 
-tabs-close-the-tab = Zamknąć zakładkę?
-
-tabs-close-all-tabs-6e2e37c9 =
-    { $count ->
-        [one] Zamknąć { $count } zakładkę?
-        [few] Zamknąć wszystkie { $count } zakładki?
-       *[other] Zamknąć wszystkie { $count } zakładek?
-    }
-
-tabs-you-are-asked-about-unsaved = Pojawi się pytanie o zapisanie niezapisanych zmian.
-
-tabs-cancel = Anuluj
-
 tabs-open-video = Otwórz wideo
 
 tabs-open-with-the-video = Otworzyć „{ $arg1 }” razem z wideo?

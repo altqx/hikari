@@ -48,14 +48,6 @@ tabs-compare = 对比
 
 tabs-turn-off-comparison = 关闭对比
 
-tabs-close-the-tab = 关闭此标签页？
-
-tabs-close-all-tabs-6e2e37c9 = 关闭全部 { $count } 个标签页？
-
-tabs-you-are-asked-about-unsaved = 关闭前会提示保存未保存的更改。
-
-tabs-cancel = 取消
-
 tabs-open-video = 打开视频
 
 tabs-open-with-the-video = 与视频一同打开“{ $arg1 }”？

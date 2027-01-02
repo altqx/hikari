@@ -48,14 +48,6 @@ tabs-compare = 比較
 
 tabs-turn-off-comparison = 比較を終了
 
-tabs-close-the-tab = タブを閉じますか？
-
-tabs-close-all-tabs-6e2e37c9 = { $count } 個のタブをすべて閉じますか？
-
-tabs-you-are-asked-about-unsaved = 未保存の変更がある場合は保存するか確認します。
-
-tabs-cancel = キャンセル
-
 tabs-open-video = 動画を開く
 
 tabs-open-with-the-video = 動画と一緒に「{ $arg1 }」を開きますか？

@@ -48,14 +48,6 @@ tabs-compare = 比對
 
 tabs-turn-off-comparison = 關閉比對
 
-tabs-close-the-tab = 要關閉此分頁嗎？
-
-tabs-close-all-tabs-6e2e37c9 = 要關閉全部 { $count } 個分頁嗎？
-
-tabs-you-are-asked-about-unsaved = 關閉前會詢問是否儲存尚未儲存的變更。
-
-tabs-cancel = 取消
-
 tabs-open-video = 開啟影片
 
 tabs-open-with-the-video = 要隨影片一同開啟「{ $arg1 }」嗎？
