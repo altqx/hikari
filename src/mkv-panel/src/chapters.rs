@@ -1,7 +1,7 @@
 use std::collections::{BTreeSet, HashSet};
 
 use gpui::{App, Entity};
-use hikari_document::{Command, CommandRefusal, NativeSource};
+use hikari_document::{Command, CommandRefusal, DocumentSession, NativeSource};
 use hikari_hss_mux::{ChaptersRefusal, chapters_of, set_chapters};
 use hikari_hss_session::{HssBinding, HssEditError, edit_hss};
 use hikari_matroska::mux::chapters::{ChapterAtom, ChapterDisplay, ChapterEdition, ChapterSet};
@@ -68,7 +68,7 @@ pub fn nearest_ms(ns: u64) -> i64 {
     i64::try_from(ms).unwrap_or(i64::MAX)
 }
 
-fn default_edition(chapters: &ChapterSet) -> Option<usize> {
+pub(crate) fn default_edition(chapters: &ChapterSet) -> Option<usize> {
     let marked = chapters.editions.iter().position(|edition| edition.default);
     marked.or((!chapters.editions.is_empty()).then_some(0))
 }
@@ -314,35 +314,6 @@ pub(crate) fn find(chapters: &mut ChapterSet, uid: u64) -> Option<(&mut Vec<Chap
     editions.find_map(|edition| siblings_of(&mut edition.atoms, uid))
 }
 
-/// Deletes the chapter and the ones nested in it.
-pub fn delete_chapter(chapters: &mut ChapterSet, uid: u64) {
-    if let Some((atoms, at)) = find(chapters, uid) {
-        atoms.remove(at);
-    }
-}
-
-/// Changes the name that the panel shows. An empty one removes it.
-pub fn rename_chapter(chapters: &mut ChapterSet, uid: u64, name: &str, language: &str) {
-    let Some((atoms, at)) = find(chapters, uid) else {
-        return;
-    };
-    let names = &mut atoms[at].displays;
-    match (names.first_mut(), name.trim()) {
-        (Some(_), "") => {
-            names.remove(0);
-        }
-        (None, "") => {}
-        (Some(first), name) => first.title = name.to_owned(),
-        (None, name) => names.push(named(name.to_owned(), language)),
-    }
-}
-
-pub fn set_chapter_hidden(chapters: &mut ChapterSet, uid: u64, hidden: bool) {
-    if let Some((atoms, at)) = find(chapters, uid) {
-        atoms[at].hidden = hidden;
-    }
-}
-
 pub fn can_hold_chapters(session: &DocumentSessionEntity) -> bool {
     HssBinding::of(session.document()).is_some()
 }
@@ -379,48 +350,59 @@ pub fn change_chapters(
     cx: &mut App,
 ) -> Result<(), ChaptersNotChanged> {
     session.update(cx, |session, cx| {
-        let before = chapters_in(session).ok_or(ChaptersNotChanged::NotHss)?;
-        let mut wanted = before.clone();
-        change(&mut wanted);
-        if wanted == before {
-            return Ok(());
-        }
-        keep_in_time_order(&mut wanted);
-        let mut refused = None;
-        let revision = session.session().revision();
-        let command = Command::new(
-            name.as_bytes().to_vec(),
-            revision,
-            BTreeSet::new(),
-            true,
-            |document| match edit_hss(document, |hss| set_chapters(hss, &wanted)) {
-                Ok(()) => true,
-                Err(why) => {
-                    refused = Some(why);
-                    false
-                }
-            },
-        );
-        let run = session.run(command, cx);
-        match (refused, run) {
-            (Some(HssEditError::ReadOnly), _) => Err(ChaptersNotChanged::ReadOnly),
-            (Some(why), _) => Err(ChaptersNotChanged::Refused(why)),
-            (None, Err(CommandRefusal::ReadOnly | CommandRefusal::Protected)) => {
-                Err(ChaptersNotChanged::ReadOnly)
-            }
-            (None, Err(why)) => Err(ChaptersNotChanged::NotRun(why)),
-            (None, Ok(())) => Ok(()),
-        }
+        session.update_session(cx, |session| change_chapters_of(session, name, change))
     })
+}
+
+/// [`change_chapters`] inside an update of the document.
+pub(crate) fn change_chapters_of(
+    session: &mut DocumentSession,
+    name: &str,
+    change: impl FnOnce(&mut ChapterSet),
+) -> Result<(), ChaptersNotChanged> {
+    let binding = HssBinding::of(session.document()).ok_or(ChaptersNotChanged::NotHss)?;
+    let before = chapters_of(binding.hss());
+    let mut wanted = before.clone();
+    change(&mut wanted);
+    if wanted == before {
+        return Ok(());
+    }
+    keep_in_time_order(&mut wanted);
+    let mut refused = None;
+    let revision = session.revision();
+    let command = Command::new(
+        name.as_bytes().to_vec(),
+        revision,
+        BTreeSet::new(),
+        true,
+        |document| match edit_hss(document, |hss| set_chapters(hss, &wanted)) {
+            Ok(()) => true,
+            Err(why) => {
+                refused = Some(why);
+                false
+            }
+        },
+    );
+    let run = session.run(command);
+    match (refused, run) {
+        (Some(HssEditError::ReadOnly), _) => Err(ChaptersNotChanged::ReadOnly),
+        (Some(why), _) => Err(ChaptersNotChanged::Refused(why)),
+        (None, Err(CommandRefusal::ReadOnly | CommandRefusal::Protected)) => {
+            Err(ChaptersNotChanged::ReadOnly)
+        }
+        (None, Err(why)) => Err(ChaptersNotChanged::NotRun(why)),
+        (None, Ok(())) => Ok(()),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use gpui::AppContext as _;
-    use hikari_document::{DocumentSession, SubtitleDocument};
+    use hikari_document::SubtitleDocument;
     use hikari_hss_session::open_hss;
 
     use super::*;
+    use crate::chapter_tree::{Place, delete_at, rename};
 
     const SOURCE: &str = "HikariSub Source 1\nseed: q4m7d2xa\nlanguage: pl\n\n\
         [style Default]\nfont: 72 Arial\n\n@aaaaaaaa 1 2\nstyle: Default\n> Own\n\n\
@@ -459,8 +441,10 @@ mod tests {
                 });
                 assert_eq!(with_intro, [intro.clone(), opening, verse.clone()]);
 
-                let uid = |set: &ChapterSet, row: usize| chapter_rows(set)[row].uid.unwrap();
-                let renamed = change(&|set| rename_chapter(set, uid(set, 1), " Czołówka ", "pl"));
+                let place = |set: &ChapterSet, row: usize| {
+                    Place::Chapter(chapter_rows(set)[row].uid.unwrap())
+                };
+                let renamed = change(&|set| rename(set, place(set, 1), " Czołówka ", "pl"));
                 let opening = (90_000, 0, "Czołówka".to_owned());
                 assert_eq!(renamed, [intro.clone(), opening, verse]);
                 let names = chapters_in(session.read(cx)).unwrap();
@@ -470,8 +454,8 @@ mod tests {
                     &session,
                     "Chapters",
                     |set| {
-                        let opening = uid(set, 1);
-                        delete_chapter(set, opening);
+                        let opening = place(set, 1);
+                        delete_at(set, opening);
                     },
                     cx,
                 )

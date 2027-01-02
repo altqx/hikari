@@ -22,6 +22,7 @@ use hikari_mkv_panel::chapters::{
     all_chapter_rows, change_chapters, chapter_rows, chapters_in, drop_empty_names, join_chapters,
     names_language, replace_chapters, replaced_by, snap_times,
 };
+use hikari_mkv_panel::frames::{first_shown, frame_start, nearest_end, nearest_start};
 use hikari_mkv_panel::{EDIT_CHAPTERS_COMMAND, PANEL_CHAPTERS, chapters_not_changed};
 use hikari_seams::MediaTimeline;
 use hikari_settings::WindowId;
@@ -31,8 +32,7 @@ use hikari_shell::{
     DialogButtonRole, DialogSpec, DocumentSessionEntity, FileDialogOutcome, FileDialogRole,
     FileDialogService, FileFilter, HotkeyWindow, I18nHandle, LocaleDirectionExt as _, LogSeverity,
     MenuItem, OpenFileRequest, ToastAction, ToastButton, ToastHandle, ToastLevel, command_window,
-    log_notice, media_session_in, program_direction, register_panel_menu, show_dialog, undo_button,
-    undo_if_newest,
+    log_notice, program_direction, register_panel_menu, show_dialog, undo_button, undo_if_newest,
 };
 use hikari_text_encoding::{suggested_encoding, utf8_from};
 use serde_json::Value;
@@ -40,12 +40,16 @@ use serde_json::Value;
 use super::{can_add, has_chapters_file, session_in, tr};
 use crate::mux::{chosen_folder, error_text, find_tools, on_own_thread};
 use crate::panels::in_shell_window;
-use crate::window_media::{for_window, window_session};
+use crate::window_media::{for_window, media_window, window_session};
 
 const FROM_FILE: &str = "chapters.import_file";
 const FROM_VIDEO: &str = "chapters.from_video";
 const FROM_LINES: &str = "chapters.from_lines";
 const EVERY_MINUTES: &str = "chapters.every_minutes";
+const RENUMBER: &str = "chapters.renumber";
+const SHIFT: &str = "chapters.shift_times";
+const SNAP: &str = "chapters.snap_to_frames";
+const ADD_EDITION: &str = "chapters.add_edition";
 
 const LARGEST_FILE: u64 = 4 * 1024 * 1024;
 const MOST_CHAPTERS: usize = 1000;
@@ -56,12 +60,12 @@ const NS_PER_MS: u64 = 1_000_000;
 type Run = fn(WindowId, Entity<DocumentSessionEntity>, &mut App);
 type Available = fn(&App) -> CommandAvailability;
 
-const ROWS: [(&str, &str, &str, Run, Available); 5] = [
+const ROWS: [(&str, &str, &str, Run, Available); 9] = [
     (
         EDIT_CHAPTERS_COMMAND,
         "matroska-mux-edit-chapters",
         "edit",
-        super::editor::open,
+        hikari_mkv_panel::edit_chapters,
         has_chapters_file,
     ),
     (
@@ -92,7 +96,59 @@ const ROWS: [(&str, &str, &str, Run, Available); 5] = [
         ask_for_interval,
         can_add,
     ),
+    (
+        RENUMBER,
+        "matroska-chapters-renumber",
+        "edit",
+        hikari_mkv_panel::renumber_names,
+        has_chapters,
+    ),
+    (
+        SHIFT,
+        "matroska-chapters-shift",
+        "shift-times",
+        hikari_mkv_panel::shift_times,
+        has_chapters,
+    ),
+    (
+        SNAP,
+        "matroska-chapters-snap",
+        "",
+        hikari_mkv_panel::snap_to_frames,
+        can_snap,
+    ),
+    (
+        ADD_EDITION,
+        "matroska-add-edition",
+        "add",
+        hikari_mkv_panel::add_edition,
+        can_add_edition,
+    ),
 ];
+
+fn has_chapters(cx: &App) -> CommandAvailability {
+    let session = session_in(media_window(cx), cx);
+    let set = session.and_then(|session| chapters_in(session.read(cx)));
+    match set {
+        Some(set) if set.is_empty() => CommandAvailability::Disabled(None),
+        _ => has_chapters_file(cx),
+    }
+}
+
+fn can_snap(cx: &App) -> CommandAvailability {
+    match has_chapters(cx) {
+        CommandAvailability::Enabled => can_add(cx),
+        why_not => why_not,
+    }
+}
+
+fn can_add_edition(cx: &App) -> CommandAvailability {
+    let session = session_in(media_window(cx), cx);
+    match session {
+        Some(session) if !hikari_mkv_panel::takes_an_edition(session.read(cx)) => has_chapters(cx),
+        _ => has_chapters_file(cx),
+    }
+}
 
 pub(super) fn install(cx: &mut App) {
     cx.update_global::<CommandRegistry, _>(|registry, _| {
@@ -119,7 +175,11 @@ pub(super) fn install(cx: &mut App) {
             };
             item.into()
         };
-        ROWS.map(row).into()
+        let (imports, tools) = ROWS[1..].split_at(4);
+        let mut rows: Vec<MenuItem> = imports.iter().copied().map(row).collect();
+        rows.push(MenuItem::Separator);
+        rows.extend(tools.iter().copied().map(row));
+        rows
     });
 }
 
@@ -290,40 +350,6 @@ fn from_marked_lines(_: WindowId, session: Entity<DocumentSessionEntity>, cx: &m
     bring_in(&session, set, lines, cx);
 }
 
-fn frame_start(timeline: &MediaTimeline, ms: i64) -> Option<i64> {
-    let frame = timeline.frame_at_ms(ms)?;
-    let (start, end) = timeline.frame_bounds_ms(frame)?;
-    let is_last = frame + 1 >= timeline.timecodes().frame_count();
-    let after_the_video = is_last && ms >= end;
-    (!after_the_video).then_some(start)
-}
-
-fn first_shown(timeline: &MediaTimeline, ms: i64) -> Option<i64> {
-    let start = frame_start(timeline, ms)?;
-    if start >= ms {
-        return Some(start);
-    }
-    let next = timeline.ms_at_frame(timeline.frame_at_ms(ms)? + 1);
-    next.filter(|&next| next >= ms).or(Some(start))
-}
-
-pub(super) fn nearest_start(timeline: &MediaTimeline, ms: i64) -> Option<i64> {
-    let start = frame_start(timeline, ms)?;
-    if ms - start <= 1 {
-        return Some(ms);
-    }
-    let next = first_shown(timeline, ms).filter(|next| (ms..=ms + 1).contains(next));
-    next.or(Some(start))
-}
-
-pub(super) fn nearest_end(timeline: &MediaTimeline, ms: i64) -> Option<i64> {
-    let (_, end) = timeline.frame_bounds_ms(timeline.frame_at_ms(ms)?)?;
-    if (ms..=ms + 1).contains(&end) {
-        return Some(end);
-    }
-    nearest_start(timeline, ms)
-}
-
 fn snap_to_frames(
     set: &mut ChapterSet,
     start_of: fn(&MediaTimeline, i64) -> Option<i64>,
@@ -337,11 +363,6 @@ fn snap_to_frames(
             |ms| nearest_end(timeline, ms),
         );
     }
-}
-
-pub(super) fn video_timeline_in(window: WindowId, cx: &App) -> Option<MediaTimeline> {
-    let timeline = media_session_in(window, cx)?.read(cx).timeline();
-    timeline.video().map(|_| timeline.clone())
 }
 
 struct IntervalForm {
@@ -671,7 +692,7 @@ fn lines_now_chapters(
     lines.map(|line| line.id).collect()
 }
 
-pub(super) fn counted(id: &str, count: usize, cx: &App) -> String {
+fn counted(id: &str, count: usize, cx: &App) -> String {
     let mut args = FluentArgs::new();
     args.set("count", count);
     let i18n = cx.global::<I18nHandle>().0.read(cx).runtime();
@@ -684,7 +705,6 @@ mod tests {
     use hikari_document::{DocumentSession, SubtitleDocument};
     use hikari_hss_session::open_hss;
     use hikari_mkv_panel::chapters::add_chapter;
-    use hikari_seams::Timecodes;
     use hikari_shell::{I18nEntity, ToastHost};
 
     use super::*;
@@ -796,31 +816,5 @@ mod tests {
         assert_eq!(read(latin2), [(1_000, "\u{141}\u{f3}d\u{17a}".to_owned())]);
         let no_time = xml.replace("00:01:30.090000000", "00:01:30,090");
         assert!(parse_chapter_file(no_time.as_bytes(), "pl").is_err());
-    }
-
-    #[test]
-    fn a_marked_line_gets_its_first_frame_and_a_file_its_own() {
-        let mut timeline = MediaTimeline::new();
-        timeline.set_timecodes(Timecodes::cfr(25, 1, 100));
-        let starts = |ms| {
-            [first_shown, nearest_start, frame_start].map(|start| start(&timeline, ms).unwrap())
-        };
-        assert_eq!(starts(60), [80, 40, 40]);
-        assert_eq!(starts(80), [80, 80, 80]);
-        assert_eq!(starts(79), [80, 80, 40]);
-        assert_eq!(starts(81), [120, 81, 80]);
-        assert_eq!(starts(3_990), [3_960, 3_960, 3_960]);
-        assert_eq!(nearest_end(&timeline, 3_999), Some(4_000));
-        assert_eq!(nearest_end(&timeline, 3_998), Some(3_960));
-        assert_eq!(nearest_end(&timeline, 60), Some(40));
-        for start in [first_shown, nearest_start, frame_start] {
-            assert_eq!(start(&timeline, 4_000), None);
-            assert_eq!(start(&timeline, 720_000), None);
-        }
-
-        timeline.set_timecodes(Timecodes::cfr(24_000, 1_001, 100));
-        for start in [42, 83, 125, 167] {
-            assert_eq!(nearest_start(&timeline, start), Some(start));
-        }
     }
 }

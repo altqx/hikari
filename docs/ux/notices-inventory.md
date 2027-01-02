@@ -138,6 +138,8 @@ notice; NT1 keeps that (a warning toast titled "Font catalogs").
 | Update the rules? | Toast "Rules updated" with Undo |
 | Import chapters: Keep both / Replace | Both are kept; toast "Added N chapters" with Replace and Undo |
 | Chapters added. Delete the source lines? | The same toast, with Delete lines |
+| Delete this edition with its N chapters? | Toast "Deleted the edition “X”" with Undo. Deleting a chapter says so the same way |
+| Save chapter changes? / The file’s chapters changed. Overwrite them? | None. Each change in the Chapters panel is an undo step of its own |
 | Delete the layout “X”? | Toast "Deleted the layout “X”" with Undo, which puts back the same record in the same place. With toasts off the question stays |
 | Reopen with encoding (a dialog with a list) | A quick pick. A tab with unsaved changes still asks: Reopen / Cancel |
 
