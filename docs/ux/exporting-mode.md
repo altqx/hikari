@@ -22,7 +22,7 @@ A panel, beside Find in its side bar the first time it opens ([ADR 0042](../adr/
 - when nothing was lost, one sentence on [`success` at 14 %](visual-language.md#semantic-appearance-tokens) instead;
 - the notes about skipped Lines, steps and other files, then **Show in folder** (quiet).
 
-A notice also says how it went, with **Show in folder**. When Lines lost something and the panel shows another Document or is hidden, the notice has **Show report** too. A problem or a question that comes up out of sight posts a notice with **Open**.
+When the panel shows another Document or is hidden, a notice says how it went, with **Show in folder**, and **Show report** when Lines lost something. A notice over the panel would only repeat the report and cover **Export**. A problem or a question that comes up out of sight posts a notice with **Open**.
 
 A write that fails shows, above the button, the `notice-warning` glyph in `danger`, the reason ("Couldn't write sprite-fright.en.srt: the folder is read-only."), **Choose another folder…** and **Details**, which opens the full path and reason in place; Export stays.
 

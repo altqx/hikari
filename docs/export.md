@@ -110,7 +110,7 @@ Open subtitles accepts `.ytt` and `.srv3` files (filter **YouTube timed text**).
 - **Goldens:** `tests/fixtures/import/srv3/golden` holds YTSubConverter's ASS for every export golden and for the files in `inputs/`; `regenerate.sh` writes them too.
 
 ## The report
-Export as is a panel that follows the active Document ([Exporting](ux/exporting-mode.md#export-as)). An export writes the Lines as they were when it started, whatever changes meanwhile. When it stops to ask, the answer starts it again with the Lines as they are then. The report then lists every Line that lost or had something approximated, with its grid row; choosing a row selects that Line in the exported document. A notice offers **Show in folder**. The kinds (`core::ExportLoss`):
+Export as is a panel that follows the active Document ([Exporting](ux/exporting-mode.md#export-as)). An export writes the Lines as they were when it started, whatever changes meanwhile. When it stops to ask, the answer starts it again with the Lines as they are then. The report then lists every Line that lost or had something approximated, with its grid row; choosing a row selects that Line in the exported document. The report offers **Show in folder**; so does a notice, when the panel is out of sight. The kinds (`core::ExportLoss`):
 
 | Kind | When |
 |---|---|

@@ -22,7 +22,11 @@ impl ExportForm {
         )
     }
 
+    /// Says what was written while another tab or panel hides the report.
     pub(super) fn tell_written(&self, cx: &mut Context<Self>) {
+        if self.is_seen(cx) {
+            return;
+        }
         let file = self.shown_file.clone();
         let (level, title, text) = if self.report.lost.is_empty() {
             let title = t("export-export-as", cx).to_string();
@@ -36,7 +40,7 @@ impl ExportForm {
             "export-show-in-folder",
             Some(Arc::new(move |cx: &mut App| cx.reveal_path(&file))),
         )];
-        if level == ToastLevel::Warning && !self.is_seen(cx) && self.target_session(cx).is_some() {
+        if level == ToastLevel::Warning && self.target_session(cx).is_some() {
             buttons.push(self.open_button("export-show-the-report"));
         }
         post(level, title, text, buttons, cx);
