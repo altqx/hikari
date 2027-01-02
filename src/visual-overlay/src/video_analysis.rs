@@ -5,9 +5,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, AppContext as _, Context, Entity, EntityId, Global, RenderImage, Rgba, SharedString, Task,
+    App, AppContext as _, Context, Entity, Global, RenderImage, Rgba, SharedString, Task,
+    WeakEntity,
 };
-use hikari_document::SubtitleDocument;
+use hikari_document::{DocumentSession, SubtitleDocument};
 use hikari_motion_data::Track as MotionTrack;
 use hikari_settings::WindowId;
 use hikari_shell::{
@@ -26,8 +27,9 @@ use hikari_video::frame::{VideoDecoder, VideoDecoderFactory, packed_bgra};
 use serde_json::json;
 
 use crate::commands::shell_for;
-use crate::host::{editable_session_entity, line_texts};
+use crate::host::line_texts;
 use crate::motion_window::{clipboard_text, tr, when_video_and_editing};
+use crate::read_lines::{LineTool, ReadLines, Standing, Wanted, watch_lines};
 use crate::views::translate;
 
 mod fade_chart;
@@ -72,6 +74,20 @@ impl Mode {
         match self {
             Self::TrackColour => "video-track-colour",
             Self::FindFade => "video-find-fade",
+        }
+    }
+
+    const fn wanted(self) -> Wanted {
+        match self {
+            Self::TrackColour => Wanted::Selected,
+            Self::FindFade => Wanted::Active,
+        }
+    }
+
+    const fn preview_in(self, shell: WindowId) -> PreviewSource {
+        match self {
+            Self::TrackColour => PreviewSource::TrackColour(shell),
+            Self::FindFade => PreviewSource::FindFade(shell),
         }
     }
 
@@ -172,10 +188,33 @@ fn key_rgba(c: KeyColour) -> Rgba {
 
 pub(crate) type SharedDecoder = Arc<Mutex<Box<dyn VideoDecoder>>>;
 
+#[derive(Clone, Copy, PartialEq)]
+struct Choices {
+    point: FramePoint,
+    colour_options: ColourTrackOptions,
+    fade_options: FadeOptions,
+    follows_track: bool,
+}
+
+/// What the tool reads from the document and the video before it decodes a frame.
+struct Reading {
+    lines: ReadLines,
+    path: PathBuf,
+    factory: Arc<dyn VideoDecoderFactory>,
+    times: AegisubFrameTimes,
+    current: i64,
+    frame_size: (i32, i32),
+    line_number: usize,
+    analysed: Vec<AnalysedLine>,
+    frames: Vec<i64>,
+    clip: Option<FramePoint>,
+}
+
 struct VideoAnalysis {
-    shell: WindowId,
     mode: Mode,
-    session: EntityId,
+    lines: ReadLines,
+    path: PathBuf,
+    factory: Arc<dyn VideoDecoderFactory>,
     times: AegisubFrameTimes,
     current: i64,
     frame_size: (i32, i32),
@@ -184,59 +223,92 @@ struct VideoAnalysis {
     point: FramePoint,
     point_from_clip: bool,
     line_number: usize,
-    lines: Vec<AnalysedLine>,
+    analysed: Vec<AnalysedLine>,
     frames: Vec<i64>,
     colours: BTreeMap<i64, Option<KeyColour>>,
     track: Option<MotionTrack>,
     colour_options: ColourTrackOptions,
     fade_options: FadeOptions,
+    opened_with: Option<Choices>,
     fade: FadeTimes,
     reading: bool,
     frames_read: usize,
     generation: u64,
     problem: Option<Problem>,
     preview: Vec<(LineId, Vec<u8>)>,
-    preview_shown: bool,
+    shown_in: Option<WindowId>,
     result: String,
     _loader: Option<Task<()>>,
     _debounce: Option<Task<()>>,
     _reader: Option<Task<()>>,
 }
 
+impl LineTool for VideoAnalysis {
+    fn lines(&mut self) -> &mut ReadLines {
+        &mut self.lines
+    }
+
+    fn lines_moved(&mut self, cx: &mut Context<Self>) {
+        let document = self.lines.snapshot().document();
+        let row = self.analysed.first().and_then(|line| document.row(line.id));
+        self.line_number = row.map_or(self.line_number, |row| row + 1);
+        self.recompute(cx);
+    }
+
+    fn read_again(&mut self, cx: &mut Context<Self>) {
+        let same_video = self.lines.standing(cx) != Standing::OtherVideo;
+        let kept = self.current;
+        let Some(lines) = self.lines.read_again(cx) else {
+            return;
+        };
+        let read = read(self.mode, lines, same_video.then_some(kept), cx);
+        self.take_or_tell(read, cx);
+    }
+
+    fn use_selected(&mut self, cx: &mut Context<Self>) {
+        if let Some(lines) = self.lines.read_selected(cx) {
+            let read = read(self.mode, lines, None, cx);
+            self.take_or_tell(read, cx);
+        }
+    }
+
+    fn dismiss(&mut self, cx: &mut Context<Self>) {
+        self.close(cx);
+        if let Some(open) = dialog_window_handle(self.mode.dialog_id(), cx) {
+            open.reject(cx);
+        }
+    }
+}
+
 impl VideoAnalysis {
-    fn new(
-        shell: WindowId,
-        mode: Mode,
-        session: EntityId,
-        times: AegisubFrameTimes,
-        lines: Vec<AnalysedLine>,
-        frames: Vec<i64>,
-    ) -> Self {
+    fn new(mode: Mode, reading: Reading) -> Self {
         Self {
-            shell,
             mode,
-            session,
-            times,
-            current: 0,
-            frame_size: (0, 0),
+            lines: reading.lines,
+            path: reading.path,
+            factory: reading.factory,
+            times: reading.times,
+            current: reading.current,
+            frame_size: reading.frame_size,
             decoder: None,
             still: None,
             point: FramePoint::default(),
             point_from_clip: false,
-            line_number: 0,
-            lines,
-            frames,
+            line_number: reading.line_number,
+            analysed: reading.analysed,
+            frames: reading.frames,
             colours: BTreeMap::new(),
             track: None,
             colour_options: ColourTrackOptions::default(),
             fade_options: FadeOptions::default(),
+            opened_with: None,
             fade: FadeTimes::default(),
             reading: false,
             frames_read: 0,
             generation: 0,
             problem: None,
             preview: Vec::new(),
-            preview_shown: false,
+            shown_in: None,
             result: String::new(),
             _loader: None,
             _debounce: None,
@@ -244,13 +316,86 @@ impl VideoAnalysis {
         }
     }
 
-    fn load_still(
-        path: PathBuf,
-        factory: Arc<dyn VideoDecoderFactory>,
-        frame: i64,
-        cx: &mut Context<Self>,
-    ) -> Task<()> {
-        cx.spawn(async move |this, cx| {
+    fn choices(&self) -> Choices {
+        Choices {
+            point: self.point,
+            colour_options: self.colour_options,
+            fade_options: self.fade_options,
+            follows_track: self.track.is_some(),
+        }
+    }
+
+    fn set_point(&mut self, point: FramePoint) {
+        let (width, height) = self.frame_size;
+        self.point = FramePoint {
+            x: point.x.clamp(0, (width - 1).max(0)),
+            y: point.y.clamp(0, (height - 1).max(0)),
+        };
+    }
+
+    fn take(&mut self, reading: Reading, cx: &mut Context<Self>) {
+        self.stop_work();
+        self.hide_preview(cx);
+        let clip = reading.clip;
+        *self = Self {
+            point: self.point,
+            track: self.track.take(),
+            colour_options: self.colour_options,
+            fade_options: self.fade_options,
+            opened_with: self.opened_with,
+            generation: self.generation,
+            ..Self::new(self.mode, reading)
+        };
+        self.point_from_clip = clip.is_some();
+        self.set_point(clip.unwrap_or(self.point));
+        let first = self.analysed.first().map(|line| line.frames.count);
+        let fits = |track: &MotionTrack| Some(i64::from(track.frames())) == first;
+        if self.track.as_ref().is_some_and(|track| !fits(track)) {
+            self.track = None;
+            self.problem = Some(Problem::TrackLength);
+        }
+        watch_lines(self, cx);
+        self.load_still(cx);
+    }
+
+    fn take_or_tell(&mut self, read: Result<Reading, Problem>, cx: &mut Context<Self>) {
+        match read {
+            Ok(reading) => self.take(reading, cx),
+            Err(problem) => {
+                self.problem = Some(problem);
+                cx.notify();
+            }
+        }
+    }
+
+    /// Takes the selection when the user changed nothing here since the tool opened.
+    fn opened_again(&mut self, cx: &mut Context<Self>) {
+        if self.opened_with == Some(self.choices()) && self.lines.others_selected(cx) {
+            self.use_selected(cx);
+            self.opened_with = Some(self.choices());
+        }
+    }
+
+    fn use_current_frame(&mut self, cx: &mut Context<Self>) {
+        let Some(frame) = shown_frame(self.lines.shell(), cx)
+            .filter(|_| self.lines.standing(cx) == Standing::AsRead)
+        else {
+            return;
+        };
+        if self.mode == Mode::FindFade && !is_in_line(frame, &self.analysed) {
+            self.problem = Some(Problem::OutsideLine);
+            cx.notify();
+            return;
+        }
+        self.problem = None;
+        self.current = frame;
+        self.load_still(cx);
+    }
+
+    fn load_still(&mut self, cx: &mut Context<Self>) {
+        self.still = None;
+        let (path, factory, frame) = (self.path.clone(), self.factory.clone(), self.current);
+        self._loader = Some(cx.spawn(async move |this, cx| {
             let exec = cx.background_executor().clone();
             let loaded = exec
                 .spawn(async move {
@@ -266,7 +411,8 @@ impl VideoAnalysis {
                 }
                 None => w.stop(Problem::DecodeFailed, cx),
             });
-        })
+        }));
+        self.recompute(cx);
     }
 
     fn set_still(
@@ -288,8 +434,14 @@ impl VideoAnalysis {
             width: width as i32,
             height: height as i32,
         });
-        let point = self.point;
-        self.pick(point.x, point.y, cx);
+        if self.colours.is_empty() && !self.reading {
+            let point = self.point;
+            self.pick(point.x, point.y, cx);
+        } else if self.track.is_some() {
+            self.read_frames(cx);
+        } else {
+            self.recompute(cx);
+        }
     }
 
     fn ready(&self) -> bool {
@@ -335,7 +487,7 @@ impl VideoAnalysis {
     }
 
     fn path(&self) -> PointPath {
-        match (&self.track, self.lines.first()) {
+        match (&self.track, self.analysed.first()) {
             (Some(track), Some(line)) => {
                 PointPath::tracked(self.point, track.clone(), line.frames.first, self.current)
             }
@@ -411,9 +563,9 @@ impl VideoAnalysis {
         if !self.reading
             && self.ready()
             && has_every_colour
-            && let Some(entity) = editable_session_entity(self.shell, cx)
+            && self.lines.standing(cx) == Standing::AsRead
         {
-            let document = entity.read(cx).document();
+            let document = self.lines.snapshot().document();
             match self.mode {
                 Mode::TrackColour => self.preview = self.tracked_texts(document),
                 Mode::FindFade => match self.faded_text(document) {
@@ -436,7 +588,7 @@ impl VideoAnalysis {
     fn tracked_texts(&self, document: &SubtitleDocument) -> Vec<(LineId, Vec<u8>)> {
         let options = &self.colour_options;
         let mut texts = Vec::new();
-        for l in self.lines.iter().filter(|l| l.frames.count > 0) {
+        for l in self.analysed.iter().filter(|l| l.frames.count > 0) {
             let Some(line) = document.line(l.id) else {
                 continue;
             };
@@ -460,7 +612,7 @@ impl VideoAnalysis {
         document: &SubtitleDocument,
     ) -> Result<Option<(FadeTimes, LineId, Vec<u8>)>, FadeProblem> {
         let Some((l, line)) = self
-            .lines
+            .analysed
             .first()
             .and_then(|l| Some((l, document.line(l.id)?)))
         else {
@@ -495,27 +647,32 @@ impl VideoAnalysis {
     }
 
     fn fade_index(&self, frame: Option<i64>) -> Option<usize> {
-        usize::try_from(frame? - self.lines.first()?.frames.first).ok()
+        usize::try_from(frame? - self.analysed.first()?.frames.first).ok()
     }
 
     fn show_preview(&mut self, cx: &mut App) {
-        if self.preview.is_empty() {
-            if std::mem::take(&mut self.preview_shown) {
-                hide_from_video(PreviewSource::VideoAnalysis(self.shell), cx);
-            }
-            return;
-        }
-        let Some(session) = editable_session_entity(self.shell, cx) else {
+        let Some(session) = self.lines.session().filter(|_| !self.preview.is_empty()) else {
+            self.hide_preview(cx);
             return;
         };
-        self.preview_shown = true;
+        let shell = self.lines.shell();
+        self.shown_in = Some(shell);
         let change = line_texts(self.preview.clone());
-        show_on_video(
-            PreviewSource::VideoAnalysis(self.shell),
-            &session,
-            change,
-            cx,
-        );
+        show_on_video(self.mode.preview_in(shell), &session, change, cx);
+    }
+
+    fn hide_preview(&mut self, cx: &mut App) {
+        if let Some(shell) = self.shown_in.take() {
+            hide_from_video(self.mode.preview_in(shell), cx);
+        }
+    }
+
+    fn stop_work(&mut self) {
+        self.generation += 1;
+        self.reading = false;
+        self._loader = None;
+        self._debounce = None;
+        self._reader = None;
     }
 
     fn stop(&mut self, problem: Problem, cx: &mut Context<Self>) {
@@ -526,7 +683,7 @@ impl VideoAnalysis {
     }
 
     fn set_follow(&mut self, on: bool, cx: &mut Context<Self>) {
-        if on == self.track.is_some() || self.lines.is_empty() {
+        if on == self.track.is_some() || self.analysed.is_empty() {
             return;
         }
         self.track = None;
@@ -537,7 +694,7 @@ impl VideoAnalysis {
                 cx.notify();
                 return;
             };
-            if i64::from(track.frames()) != self.lines[0].frames.count {
+            if i64::from(track.frames()) != self.analysed[0].frames.count {
                 self.problem = Some(Problem::TrackLength);
                 cx.notify();
                 return;
@@ -571,22 +728,18 @@ impl VideoAnalysis {
         if !self.can_apply() {
             return false;
         }
-        let Some(entity) =
-            editable_session_entity(self.shell, cx).filter(|e| e.entity_id() == self.session)
-        else {
-            self.stop(Problem::ReadOnly, cx);
-            return false;
-        };
-        entity.update(cx, |e, ecx| e.commit_draft(ecx));
+        let standing = self.lines.settle(cx);
         self.recompute(cx);
+        if standing == Standing::ReadOnly {
+            self.stop(Problem::ReadOnly, cx);
+        }
         let texts = self.preview.clone();
         if texts.is_empty() {
             return false;
         }
-        let name = self.mode.undo_name();
-        let done = entity.update(cx, |e, ecx| {
-            e.update_session(ecx, |s| replace_texts(s, name, &texts).is_ok())
-        });
+        let (name, title) = (self.mode.undo_name(), translate(cx, self.mode.title()));
+        let write = |session: &mut DocumentSession| replace_texts(session, name, &texts);
+        let done = matches!(self.lines.write(title, cx, write), Some(Ok(())));
         if !done {
             self.stop(Problem::ReadOnly, cx);
         }
@@ -594,63 +747,84 @@ impl VideoAnalysis {
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
-        self.generation += 1;
-        self.reading = false;
-        self._loader = None;
-        self._debounce = None;
-        self._reader = None;
+        self.lines.stop_watching();
+        self.stop_work();
         self.preview.clear();
-        self.show_preview(cx);
-        cx.set_global(KeptChoices {
-            point: self.point,
-            colour_options: self.colour_options,
-            fade_options: self.fade_options,
-        });
+        self.hide_preview(cx);
+        let mut kept = cx.try_global::<KeptChoices>().copied().unwrap_or_default();
+        kept.point = self.point;
+        match self.mode {
+            Mode::TrackColour => kept.colour_options = self.colour_options,
+            Mode::FindFade => kept.fade_options = self.fade_options,
+        }
+        cx.set_global(kept);
     }
+}
+
+pub(crate) fn shown_frame(shell: WindowId, cx: &App) -> Option<i64> {
+    let media = media_session_in(shell, cx)?.read(cx);
+    let timecodes = media.timeline().timecodes();
+    media
+        .current_frame()
+        .or_else(|| timecodes.frame_at_ms(media.position_ms(Instant::now())))
+}
+
+fn is_in_line(frame: i64, analysed: &[AnalysedLine]) -> bool {
+    analysed.first().is_some_and(|line| {
+        (line.frames.first..=line.frames.first + line.frames.count).contains(&frame)
+    })
 }
 
 fn open(shell: WindowId, mode: Mode, cx: &mut App) -> Result<Entity<VideoAnalysis>, Problem> {
     let media = media_session_in(shell, cx).ok_or(Problem::NoVideo)?;
-    let (path, frame_size, current, starts) = {
-        let m = media.read(cx);
-        let timeline = m.timeline();
-        let (Some(video), Some(path)) = (timeline.video(), timeline.video_path()) else {
-            return Err(Problem::NoVideo);
+    let lines = ReadLines::read(shell, mode.wanted(), cx).ok_or(Problem::NoLine)?;
+    let lines = lines.on_video(cx).for_any_window();
+    let reading = read(mode, lines, None, cx)?;
+    let kept = cx.try_global::<KeptChoices>().copied().unwrap_or_default();
+    media.update(cx, |m, mcx| {
+        m.pause(Instant::now(), mcx);
+    });
+    Ok(cx.new(|cx| {
+        cx.on_release(|this: &mut VideoAnalysis, cx| this.hide_preview(cx))
+            .detach();
+        let clip = reading.clip;
+        let mut analysis = VideoAnalysis {
+            point_from_clip: clip.is_some(),
+            colour_options: kept.colour_options,
+            fade_options: kept.fade_options,
+            ..VideoAnalysis::new(mode, reading)
         };
+        analysis.set_point(clip.unwrap_or(kept.point));
+        analysis.opened_with = Some(analysis.choices());
+        watch_lines(&mut analysis, cx);
+        analysis.load_still(cx);
+        analysis
+    }))
+}
+
+/// Reads `lines` for an analysis at the frame `kept`, or at the one the video shows when there is
+/// none or it isn't in the line.
+fn read(mode: Mode, lines: ReadLines, kept: Option<i64>, cx: &App) -> Result<Reading, Problem> {
+    let video = || {
+        let media = media_session_in(lines.shell(), cx)?.read(cx);
+        let timeline = media.timeline();
+        let (video, path) = timeline.video().zip(timeline.video_path())?;
         let timecodes = timeline.timecodes();
-        let current = m
-            .current_frame()
-            .or_else(|| timecodes.frame_at_ms(m.position_ms(Instant::now())))
-            .ok_or(Problem::NoVideo)?;
         let count = timecodes.frame_count().min(4_000_000);
         let starts: Option<Vec<i64>> = (0..count).map(|f| timecodes.ms_at_frame(f)).collect();
+        let times = AegisubFrameTimes::from_frame_starts(starts?)?;
+        let factory = cx.try_global::<AnalysisDecoders>()?.0.clone();
         let size = (video.width, video.height);
-        (
-            path.to_path_buf(),
-            size,
-            current,
-            starts.unwrap_or_default(),
-        )
+        Some((path.to_path_buf(), factory, times, size, count))
     };
-    let factory = cx
-        .try_global::<AnalysisDecoders>()
-        .map(|d| d.0.clone())
-        .ok_or(Problem::NoVideo)?;
-    let frame_count = starts.len() as i64;
-    let times = AegisubFrameTimes::from_frame_starts(starts).ok_or(Problem::NoVideo)?;
-    let entity = editable_session_entity(shell, cx).ok_or(Problem::NoLine)?;
-    let session = entity.read(cx).session();
-    let active = session.selection().active.ok_or(Problem::NoLine)?;
-    let mut lines: Vec<AnalysedLine> = Vec::new();
+    let (path, factory, times, frame_size, frame_count) = video().ok_or(Problem::NoVideo)?;
+    let session = lines.snapshot();
+    let active = session.selection().active;
+    let mut analysed: Vec<AnalysedLine> = Vec::new();
     let mut line_number = 0;
     let mut clip = None;
     for (index, line) in session.document().lines().enumerate() {
-        let is_active = line.id == active;
-        let wanted = match mode {
-            Mode::TrackColour => session.selection().selected.contains(&line.id),
-            Mode::FindFade => is_active,
-        };
-        if !wanted {
+        if !session.selection().selected.contains(&line.id) {
             continue;
         }
         let start_ms = line.start.value.microseconds() / 1000;
@@ -661,42 +835,40 @@ fn open(shell: WindowId, mode: Mode, cx: &mut App) -> Result<Entity<VideoAnalysi
             start_ms,
             end_ms,
         };
-        if is_active {
+        if Some(line.id) == active {
             line_number = index + 1;
-            lines.insert(0, item);
+            analysed.insert(0, item);
         } else {
-            lines.push(item);
+            analysed.push(item);
         }
         if mode == Mode::FindFade {
             clip = point_clip(&String::from_utf8_lossy(&line.text));
         }
     }
-    let first = lines.first().ok_or(Problem::NoLine)?.frames;
-    let frames = match mode {
-        Mode::TrackColour => frames_of(&lines, 0, frame_count),
-        Mode::FindFade => {
-            if !(first.first..=first.first + first.count).contains(&current) {
-                return Err(Problem::OutsideLine);
-            }
-            frames_of(&lines, 1, frame_count)
-        }
-    };
-    let session = entity.entity_id();
-    let kept = cx.try_global::<KeptChoices>().copied().unwrap_or_default();
-    media.update(cx, |m, mcx| {
-        m.pause(Instant::now(), mcx);
-    });
-    Ok(cx.new(|cx| VideoAnalysis {
+    if analysed.is_empty() {
+        return Err(Problem::NoLine);
+    }
+    let fits = |frame: &i64| mode == Mode::TrackColour || is_in_line(*frame, &analysed);
+    let current = kept.filter(fits).map_or_else(
+        || {
+            let shown = shown_frame(lines.shell(), cx).ok_or(Problem::NoVideo)?;
+            Some(shown).filter(fits).ok_or(Problem::OutsideLine)
+        },
+        Ok,
+    )?;
+    let past_end = i64::from(mode == Mode::FindFade);
+    Ok(Reading {
+        frames: frames_of(&analysed, past_end, frame_count),
+        lines,
+        path,
+        factory,
+        times,
         current,
         frame_size,
-        point: clip.unwrap_or(kept.point),
-        point_from_clip: clip.is_some(),
         line_number,
-        colour_options: kept.colour_options,
-        fade_options: kept.fade_options,
-        _loader: Some(VideoAnalysis::load_still(path, factory, current, cx)),
-        ..VideoAnalysis::new(shell, mode, session, times, lines, frames)
-    }))
+        analysed,
+        clip,
+    })
 }
 
 fn frames_of(lines: &[AnalysedLine], past_end: i64, frame_count: i64) -> Vec<i64> {
@@ -713,7 +885,7 @@ fn frames_of(lines: &[AnalysedLine], past_end: i64, frame_count: i64) -> Vec<i64
 fn dialog_spec(analysis: &Entity<VideoAnalysis>, cx: &App) -> DialogWindowSpec {
     let mode = analysis.read(cx).mode;
     let mut spec = DialogWindowSpec::new(mode.dialog_id(), translate(cx, mode.title()));
-    spec.modality = Modality::Window;
+    spec.modality = Modality::None;
     spec.resizable = true;
     let closed = analysis.clone();
     let close: DialogAction = Rc::new(move |_, cx| closed.update(cx, VideoAnalysis::close));
@@ -722,12 +894,29 @@ fn dialog_spec(analysis: &Entity<VideoAnalysis>, cx: &App) -> DialogWindowSpec {
     spec
 }
 
+#[derive(Default)]
+struct OpenAnalyses(BTreeMap<&'static str, WeakEntity<VideoAnalysis>>);
+
+impl Global for OpenAnalyses {}
+
 fn raise_open(mode: Mode, cx: &mut App) -> bool {
-    let open = dialog_window_handle(mode.dialog_id(), cx);
-    if let Some(open) = &open {
-        open.raise(cx);
+    let Some(open) = dialog_window_handle(mode.dialog_id(), cx) else {
+        return false;
+    };
+    let analyses = cx.try_global::<OpenAnalyses>();
+    let analysis = analyses.and_then(|all| all.0.get(mode.dialog_id())?.upgrade());
+    if let Some(analysis) = analysis {
+        analysis.update(cx, VideoAnalysis::opened_again);
     }
-    open.is_some()
+    open.raise(cx);
+    true
+}
+
+fn note_open(analysis: &Entity<VideoAnalysis>, cx: &mut App) {
+    let id = analysis.read(cx).mode.dialog_id();
+    cx.default_global::<OpenAnalyses>()
+        .0
+        .insert(id, analysis.downgrade());
 }
 
 fn problem_text(problem: Problem, mode: Mode, cx: &App) -> SharedString {
@@ -754,84 +943,189 @@ pub(crate) fn register(reg: &mut CommandRegistry) {
 
 #[cfg(test)]
 mod tests {
+    use gpui::TestAppContext;
     use hikari_ass::load_ass;
-    use hikari_document::Selection;
-    use hikari_shell::{WorkspaceEntity, WorkspaceHandle, install_shell_globals};
+    use hikari_document::{DocumentId, Selection};
+    use hikari_shell::{DocumentSessionEntity, document_on_video};
+    use hikari_video::frame::VideoDecodeError;
 
     use super::*;
 
     const SCRIPT: &str = "[Script Info]\nScriptType: v4.00+\n\n[Events]\n\
         Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
-        Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,old\n";
+        Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,old\n\
+        Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,next\n";
 
-    #[test]
-    fn applying_keeps_text_still_being_typed() {
-        hikari_test_support::run_headless_no_gpu(|session| async move {
-            session.update(|cx| {
-                install_shell_globals(cx);
-                let workspace = cx.new(|_| WorkspaceEntity::new());
-                cx.set_global(WorkspaceHandle(workspace.clone()));
-                let red = KeyColour { r: 255, g: 0, b: 0 };
-                for (mode, count, frames, written) in [
-                    (Mode::TrackColour, 1, 0..=0, "{\\c&H0000FF&}typed"),
-                    (Mode::FindFade, 10, 0..=10, "{\\fad(200,300)}typed"),
-                ] {
-                    let document = SubtitleDocument::new(load_ass(SCRIPT.as_bytes()).document);
-                    let line = document.lines().next().expect("line").id;
-                    let id = workspace.update(cx, |ws, cx| ws.create_unsaved(document, cx));
-                    let entity = workspace.read(cx).session_entity(id).expect("session");
-                    entity.update(cx, |e, cx| {
-                        e.set_selection(Selection::single(line), cx);
-                        e.edit_draft_text(line, b"typed".to_vec(), cx);
-                    });
-                    let read = AnalysedLine {
-                        id: line,
-                        frames: LineFrames { first: 0, count },
-                        start_ms: 0,
-                        end_ms: 1000,
-                    };
-                    let shown = |frame: &i64| count == 1 || (2..8).contains(frame);
-                    let colours = frames
-                        .clone()
-                        .map(|f| (f, Some(if shown(&f) { red } else { KeyColour::default() })));
-                    let pixel = image::RgbaImage::new(1, 1);
-                    let analysis = cx.new(|_| VideoAnalysis {
-                        current: 5,
-                        still: Some(Still {
-                            image: Arc::new(RenderImage::new(vec![image::Frame::new(pixel)])),
-                            bgra: vec![0, 0, 255, 255],
-                            width: 1,
-                            height: 1,
-                        }),
-                        colours: colours.collect(),
-                        ..VideoAnalysis::new(
-                            WindowId(0),
-                            mode,
-                            entity.entity_id(),
-                            AegisubFrameTimes::from_frame_starts(
-                                (0..11).map(|f| f * 100).collect(),
-                            )
-                            .expect("times"),
-                            vec![read],
-                            frames.collect(),
-                        )
-                    });
-                    analysis.update(cx, |analysis, cx| {
-                        let (unread, colour) = analysis.colours.pop_last().expect("colours");
-                        analysis.recompute(cx);
-                        assert!(!analysis.can_apply());
-                        analysis.colours.insert(unread, colour);
-                        analysis.recompute(cx);
-                        assert!(analysis.result.ends_with("old"));
-                        assert!(analysis.apply(cx));
-                    });
-                    let document = entity.read(cx).document();
-                    let text = String::from_utf8_lossy(&document.line(line).expect("line").text);
-                    assert_eq!(text, written);
-                }
-            });
-            Ok(())
+    const RED: KeyColour = KeyColour { r: 255, g: 0, b: 0 };
+
+    struct NoDecoder;
+
+    impl VideoDecoderFactory for NoDecoder {
+        fn open(&self, _: &std::path::Path) -> Result<Box<dyn VideoDecoder>, VideoDecodeError> {
+            unimplemented!("the test gives the colours")
+        }
+    }
+
+    fn new_tab(
+        workspace: &Entity<hikari_shell::WorkspaceEntity>,
+        cx: &mut App,
+    ) -> (DocumentId, Entity<DocumentSessionEntity>, [LineId; 2]) {
+        let document = SubtitleDocument::new(load_ass(SCRIPT.as_bytes()).document);
+        let mut ids = document.lines().map(|line| line.id);
+        let lines = [ids.next().expect("line"), ids.next().expect("line")];
+        drop(ids);
+        let id = workspace.update(cx, |ws, cx| ws.create_unsaved(document, cx));
+        let entity = workspace.read(cx).session_entity(id).expect("session");
+        entity.update(cx, |e, cx| e.set_selection(Selection::single(lines[0]), cx));
+        (id, entity, lines)
+    }
+
+    /// The tool on the active line, with every frame read.
+    fn analysis(
+        mode: Mode,
+        count: i64,
+        colour: impl Fn(i64) -> KeyColour,
+        cx: &mut App,
+    ) -> Entity<VideoAnalysis> {
+        let lines = ReadLines::read(WindowId(0), mode.wanted(), cx).expect("lines");
+        let id = lines.snapshot().selection().active.expect("line");
+        let frames: Vec<i64> = (0..count + i64::from(mode == Mode::FindFade)).collect();
+        let reading = Reading {
+            lines,
+            path: PathBuf::new(),
+            factory: Arc::new(NoDecoder),
+            times: AegisubFrameTimes::from_frame_starts((0..11).map(|f| f * 100).collect())
+                .expect("times"),
+            current: 5,
+            frame_size: (1, 1),
+            line_number: 1,
+            analysed: vec![AnalysedLine {
+                id,
+                frames: LineFrames { first: 0, count },
+                start_ms: 0,
+                end_ms: 1000,
+            }],
+            frames: frames.clone(),
+            clip: None,
+        };
+        let pixel = image::RgbaImage::new(1, 1);
+        cx.new(|cx| {
+            let mut analysis = VideoAnalysis {
+                still: Some(Still {
+                    image: Arc::new(RenderImage::new(vec![image::Frame::new(pixel)])),
+                    bgra: vec![0, 0, 255, 255],
+                    width: 1,
+                    height: 1,
+                }),
+                colours: frames.into_iter().map(|f| (f, Some(colour(f)))).collect(),
+                ..VideoAnalysis::new(mode, reading)
+            };
+            watch_lines(&mut analysis, cx);
+            analysis.recompute(cx);
+            analysis
         })
-        .expect("headless test");
+    }
+
+    fn text(session: &Entity<DocumentSessionEntity>, line: LineId, cx: &App) -> String {
+        let line = session.read(cx).document().line(line).expect("line");
+        String::from_utf8_lossy(&line.text).into_owned()
+    }
+
+    #[gpui::test]
+    fn applying_keeps_text_still_being_typed(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let workspace = crate::open_test_shell(cx);
+            for (mode, count, written) in [
+                (Mode::TrackColour, 1, "{\\c&H0000FF&}typed"),
+                (Mode::FindFade, 10, "{\\fad(200,300)}typed"),
+            ] {
+                let (_, session, [line, _]) = new_tab(&workspace, cx);
+                let shown = |frame: i64| count == 1 || (2..8).contains(&frame);
+                let colour = |f| if shown(f) { RED } else { KeyColour::default() };
+                let analysis = analysis(mode, count, colour, cx);
+                session.update(cx, |e, cx| e.edit_draft_text(line, b"typed".to_vec(), cx));
+                analysis.update(cx, |analysis, cx| {
+                    let (unread, colour) = analysis.colours.pop_last().expect("colours");
+                    analysis.recompute(cx);
+                    assert!(!analysis.can_apply());
+                    analysis.colours.insert(unread, colour);
+                    analysis.recompute(cx);
+                    assert!(analysis.result.ends_with("old"));
+                    assert!(analysis.apply(cx));
+                });
+                assert_eq!(text(&session, line, cx), written);
+            }
+        });
+    }
+
+    #[gpui::test]
+    fn an_open_tool_writes_only_to_the_lines_it_read(cx: &mut TestAppContext) {
+        let workspace = cx.update(crate::open_test_shell);
+        let (first, session, [line, next]) = cx.update(|cx| new_tab(&workspace, cx));
+        let tool = cx.update(|cx| analysis(Mode::TrackColour, 1, |_| RED, cx));
+        let on_video = |cx: &mut TestAppContext| {
+            cx.update(|cx| {
+                let document = session.read(cx).document().clone();
+                let shown = document_on_video(first, document, cx);
+                String::from_utf8_lossy(&shown.line(line).expect("line").text).into_owned()
+            })
+        };
+        let apply = |cx: &mut TestAppContext| tool.update(cx, VideoAnalysis::apply);
+        assert_eq!(on_video(cx), "{\\c&H0000FF&}old");
+
+        let (_, other, [same_id, _]) = cx.update(|cx| new_tab(&workspace, cx));
+        cx.run_until_parked();
+        assert_eq!(same_id, line);
+        assert_eq!(on_video(cx), "old");
+        assert!(!apply(cx));
+        assert!(tool.read_with(cx, |tool, cx| tool.lines.can_finish(cx)));
+        cx.read(|cx| assert_eq!(text(&other, line, cx), "old"));
+
+        workspace.update(cx, |ws, cx| ws.set_active(first, cx));
+        cx.run_until_parked();
+        assert_eq!(on_video(cx), "{\\c&H0000FF&}old");
+
+        session.update(cx, |session, cx| {
+            session.edit_draft_text(line, b"edited".to_vec(), cx);
+            session.set_selection(Selection::single(next), cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(on_video(cx), "{\\c&H0000FF&}edited");
+
+        let retime = |ms: i64, cx: &mut TestAppContext| {
+            session.update(cx, |session, cx| {
+                let end = hikari_subtitle::DocumentTime::from_microseconds(ms * 1000);
+                let change = hikari_document::DraftChange {
+                    end: Some(end),
+                    ..Default::default()
+                };
+                session.edit_draft(line, &change, cx);
+                session.commit_draft(cx);
+            });
+            cx.run_until_parked();
+        };
+        retime(500, cx);
+        assert!(!tool.read_with(cx, |tool, cx| tool.lines.can_finish(cx)));
+        assert_eq!(on_video(cx), "edited");
+        assert!(!apply(cx));
+        retime(1000, cx);
+
+        let (steps, selection) = session.read_with(cx, |session, _| {
+            let session = session.session();
+            (session.history_cursor(), session.selection().clone())
+        });
+        assert_eq!(selection.selected, Selection::single(next).selected);
+        assert!(apply(cx));
+        session.read_with(cx, |session, _| {
+            assert_eq!(session.session().history_cursor(), steps + 1);
+            assert_eq!(*session.selection(), selection);
+            let line = session.document().line(line).expect("line");
+            assert_eq!(line.text, b"{\\c&H0000FF&}edited");
+        });
+
+        tool.update(cx, |tool, _| tool.reading = true);
+        workspace.update(cx, |ws, cx| ws.close(first, cx));
+        cx.run_until_parked();
+        assert!(!tool.read_with(cx, |tool, _| tool.reading || tool.shown_in.is_some()));
     }
 }

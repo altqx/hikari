@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, ClipboardItem, Context, Div, Entity, EntityId, FocusHandle,
-    Focusable, IntoElement, Render, SharedString, Subscription, Window, div, prelude::*, px,
+    AnyElement, App, AppContext as _, ClipboardItem, Context, Div, Entity, FocusHandle, Focusable,
+    IntoElement, Render, SharedString, Subscription, Window, div, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, TextareaState};
 use hikari_document::{DocumentSession, Selection};
@@ -31,15 +31,20 @@ use crate::commands::shell_for;
 use crate::dialog_kit::{
     Choices, DialogHandle, InputsHome, Number, NumberBoxes, accept_dialog, check_box, combo_box,
     data_area, footer_note, icon_push_button, on_enter, push_button, reject_dialog,
-    reject_when_session_changes,
 };
 use crate::grid_lines::ShownLines;
 use crate::host::{commit_typed_text, editable_session_entity};
+use crate::read_lines::{
+    LineTool, ReadLines, Standing, Wanted, current_frame_button, lines_bar, use_selected_button,
+    watch_lines,
+};
 use crate::tracking_file::choose_tracking_file;
 use crate::typeset_commands::when_editing;
 use crate::views::translate;
 use crate::widgets::{Palette, column, icon, row};
-use crate::window_tools::{ToolDialog, active_shell, open_dialog, shell_of, show_tool_dialog};
+use crate::window_tools::{
+    ToolDialog, active_shell, open_dialog, set_view_in, shell_of, show_tool_dialog, view_in,
+};
 
 pub(crate) fn tr(
     cx: &App,
@@ -80,11 +85,11 @@ pub(crate) fn motion_times(shell: WindowId, cx: &App) -> Option<FrameTimes> {
     FrameTimes::from_frame_starts(frame_starts(shell, cx)?)
 }
 
-pub(crate) fn lines_label(shell: WindowId, session: &DocumentSession, cx: &App) -> String {
-    let filter = ShownLines::now(shell, cx);
+/// Names the selected lines of `session`.
+pub(crate) fn lines_label(session: &DocumentSession, cx: &App) -> String {
     let (mut first, mut last) = (0, 0);
     for (row, line) in session.document().lines().enumerate() {
-        if !session.selection().selected.contains(&line.id) || !filter.contains(line.id) {
+        if !session.selection().selected.contains(&line.id) {
             continue;
         }
         if first == 0 {
@@ -413,36 +418,46 @@ impl DataField {
 }
 
 struct Opening {
-    shell: WindowId,
-    session: EntityId,
+    lines: ReadLines,
     times: FrameTimes,
     frames: i32,
     first_frame: i64,
-    lines: String,
-    current_frame: Option<i64>,
+    label: String,
 }
 
-fn opening(shell: WindowId, cx: &App) -> Option<Opening> {
-    let entity = editable_session_entity(shell, cx)?;
-    let times = motion_times(shell, cx)?;
-    let session = entity.read(cx).session();
-    let filter = ShownLines::now(shell, cx);
-    let shown = |id| filter.contains(id);
-    let check = check_motion(session, &times, 0, Some(&shown));
+fn opening(lines: ReadLines, cx: &App) -> Option<Opening> {
+    let times = motion_times(lines.shell(), cx)?;
+    let session = lines.snapshot();
+    let check = check_motion(session, &times, 0, None);
     if check.problem == Some(MotionProblem::NoLines) || check.frames <= 0 {
         return None;
     }
-    let current_frame =
-        media_session_in(shell, cx).and_then(|media| media.read(cx).current_frame());
     Some(Opening {
-        shell,
-        session: entity.entity_id(),
         frames: check.frames,
         first_frame: check.first_frame,
-        lines: lines_label(shell, session, cx),
+        label: lines_label(session, cx),
         times,
-        current_frame,
+        lines,
     })
+}
+
+impl Opening {
+    fn read(shell: WindowId, cx: &mut App) -> Option<Self> {
+        let lines = ReadLines::read(shell, Wanted::Shown, cx)?.on_video(cx);
+        opening(lines, cx)
+    }
+
+    fn is_as_read(&self, cx: &App) -> bool {
+        self.lines.standing(cx) == Standing::AsRead
+    }
+
+    /// The frame the video shows, counted from 1 at the first line's start.
+    fn shown_frame(&self, cx: &App) -> Option<i32> {
+        let media = media_session_in(self.lines.shell(), cx)?;
+        let index = media.read(cx).current_frame()? - self.first_frame;
+        let index = i32::try_from(index).ok()?;
+        (0..self.frames).contains(&index).then_some(index + 1)
+    }
 }
 
 fn frames_label(o: &Opening, cx: &App) -> String {
@@ -451,7 +466,7 @@ fn frames_label(o: &Opening, cx: &App) -> String {
         "tracking-frames-3b0f5b9f",
         None,
         &[
-            ("arg1", o.lines.clone()),
+            ("arg1", o.label.clone()),
             ("arg2", o.first_frame.to_string()),
             (
                 "arg3",
@@ -481,7 +496,17 @@ pub struct MotionDataWindow {
     o: MotionSettings,
     data_start: i32,
     failure: String,
-    _workspace: Option<Subscription>,
+    opened_with: Option<MotionChoices>,
+}
+
+#[derive(Clone, PartialEq)]
+struct MotionChoices {
+    main: String,
+    clip: String,
+    relative_frame: i32,
+    position: bool,
+    o: MotionSettings,
+    data_start: i32,
 }
 
 impl Focusable for MotionDataWindow {
@@ -504,7 +529,140 @@ impl DataFields for MotionDataWindow {
     }
 }
 
+impl LineTool for MotionDataWindow {
+    fn lines(&mut self) -> &mut ReadLines {
+        &mut self.at.lines
+    }
+
+    fn lines_moved(&mut self, cx: &mut Context<Self>) {
+        self.failure.clear();
+        self.at.label = lines_label(self.at.lines.snapshot(), cx);
+    }
+
+    fn read_again(&mut self, cx: &mut Context<Self>) {
+        let lines = self.at.lines.read_again(cx);
+        self.take_lines(lines, cx);
+    }
+
+    fn use_selected(&mut self, cx: &mut Context<Self>) {
+        let lines = self.at.lines.read_selected(cx);
+        self.take_lines(lines, cx);
+    }
+
+    fn dismiss(&mut self, cx: &mut Context<Self>) {
+        reject_dialog(&self.handle, cx);
+    }
+}
+
 impl MotionDataWindow {
+    /// Fills in the motion the selected Line has, or the clipboard's.
+    fn opened(shell: WindowId, edit: bool, handle: DialogHandle, cx: &mut App) -> Option<Self> {
+        commit_typed_text(shell, cx);
+        let clipboard = clipboard_text(cx);
+        let has_data = hikari_motion_data::parse(clipboard.as_bytes()).is_some();
+        let motion = editable_session_entity(shell, cx)
+            .filter(|_| edit || !has_data)
+            .and_then(|entity| selected_motion(entity.read(cx).session()));
+        if let Some(motion) = &motion {
+            select_followers(shell, motion, cx);
+        }
+        let at = Opening::read(shell, cx)?;
+        let mut o = MotionSettings::from_json(&settings_text(ids::TRACKING_MOTION_OPTIONS, cx));
+        let text = |track| String::from_utf8_lossy(&hikari_motion_data::write(track)).into_owned();
+        let mut data = if has_data { clipboard } else { String::new() };
+        let mut clip_data = String::new();
+        let mut relative_frame = at.shown_frame(cx).unwrap_or(1);
+        if let Some(motion) = &motion {
+            o = o.with_motion_options(&motion.options);
+            data = text(&motion.track);
+            clip_data = motion
+                .options
+                .clip_track
+                .as_ref()
+                .map_or_else(String::new, text);
+            relative_frame = motion.options.main.relative_frame;
+        }
+        let mut window = Self {
+            numbers: NumberBoxes::default(),
+            focus: cx.focus_handle(),
+            apply_focus: cx.focus_handle().tab_stop(true),
+            handle,
+            main: DataField::with(data),
+            clip: DataField::with(clip_data),
+            relative_frame,
+            position: o.x || o.y,
+            o: MotionSettings {
+                x: o.x || !o.y,
+                y: o.y || !o.x,
+                ..o
+            },
+            data_start: 1,
+            failure: String::new(),
+            opened_with: None,
+            at,
+        };
+        window.opened_with = Some(window.choices());
+        Some(window)
+    }
+
+    fn choices(&self) -> MotionChoices {
+        MotionChoices {
+            main: self.main.text.clone(),
+            clip: self.clip.text.clone(),
+            relative_frame: self.relative_frame,
+            position: self.position,
+            o: self.o,
+            data_start: self.data_start,
+        }
+    }
+
+    /// Takes the selection when the user changed nothing here since the window opened.
+    fn opened_again(&mut self, edit: bool, cx: &mut Context<Self>) {
+        if self.opened_with != Some(self.choices()) || !self.at.lines.others_selected(cx) {
+            return;
+        }
+        let Some(new) = Self::opened(self.at.lines.shell(), edit, self.handle.clone(), cx) else {
+            return;
+        };
+        self.at = new.at;
+        self.main.text = new.main.text;
+        self.clip.text = new.clip.text;
+        self.relative_frame = new.relative_frame;
+        self.position = new.position;
+        self.o = new.o;
+        self.data_start = new.data_start;
+        self.opened_with = new.opened_with;
+        self.failure.clear();
+        watch_lines(self, cx);
+        cx.notify();
+    }
+
+    fn take_lines(&mut self, lines: Option<ReadLines>, cx: &mut Context<Self>) {
+        self.failure.clear();
+        if let Some(at) = lines.and_then(|lines| opening(lines, cx)) {
+            self.at = at;
+            self.relative_frame = self.relative_frame.clamp(1, self.at.frames);
+            watch_lines(self, cx);
+        } else {
+            self.failure = translate(cx, "tracking-select-the-lines-to-track").to_string();
+        }
+        cx.notify();
+    }
+
+    fn use_current_frame(&mut self, cx: &mut Context<Self>) {
+        self.failure.clear();
+        if let Some(frame) = self.at.shown_frame(cx) {
+            self.relative_frame = frame;
+        } else {
+            self.failure = translate(cx, "tracking-the-video-is-on-no-frame").to_string();
+        }
+        cx.notify();
+    }
+
+    fn can_apply(&self, cx: &App) -> bool {
+        self.at.is_as_read(cx) && self.status(cx).main.can_apply
+    }
+
     fn settings(&self) -> MotionSettings {
         MotionSettings {
             x: self.position && self.o.x,
@@ -544,9 +702,6 @@ impl MotionDataWindow {
                 None,
             );
         }
-        let Some(entity) = editable_session_entity(self.at.shell, cx) else {
-            return finish(Status::idle(), Kind::Idle, String::new(), None);
-        };
         let Some(track) = hikari_motion_data::parse(self.main.text.as_bytes()) else {
             return finish(
                 Status::new(
@@ -560,14 +715,7 @@ impl MotionDataWindow {
             );
         };
         let count = track.frames();
-        let filter = ShownLines::now(self.at.shell, cx);
-        let shown = |id| filter.contains(id);
-        let check = check_motion(
-            entity.read(cx).session(),
-            &self.at.times,
-            count,
-            Some(&shown),
-        );
+        let check = check_motion(self.at.lines.snapshot(), &self.at.times, count, None);
         if check.problem == Some(MotionProblem::NoLines) {
             return finish(
                 Status::new(
@@ -742,14 +890,11 @@ impl MotionDataWindow {
         for (changed, value) in self.numbers.typed(cx) {
             changed(self, value, cx);
         }
-        if !self.status(cx).main.can_apply {
+        self.at.lines.settle(cx);
+        if !self.can_apply(cx) {
+            cx.notify();
             return;
         }
-        let Some(entity) =
-            editable_session_entity(self.at.shell, cx).filter(|e| e.entity_id() == self.at.session)
-        else {
-            return;
-        };
         let Some(mut track) = hikari_motion_data::parse(self.main.text.as_bytes()) else {
             self.failure = translate(cx, "tracking-this-isn-t-motion-data-6850763b").to_string();
             cx.notify();
@@ -765,13 +910,11 @@ impl MotionDataWindow {
             };
             clip = Some(parsed);
         }
-        let filter = ShownLines::now(self.at.shell, cx);
-        let shown = |id| filter.contains(id);
         let settings = self.settings();
         let mut options = settings.to_motion_options(self.relative_frame);
         let start = self.data_start();
         if start > 0 {
-            let check = check_motion(entity.read(cx).session(), &self.at.times, 0, Some(&shown));
+            let check = check_motion(self.at.lines.snapshot(), &self.at.times, 0, None);
             let before = start - 1;
             let after = check.frames - track.frames() - before;
             if track.frames() < check.frames && after >= 0 {
@@ -784,12 +927,11 @@ impl MotionDataWindow {
             options.clip = options.main.clone();
         }
         let times = self.at.times.clone();
-        let result = entity.update(cx, |e, ecx| {
-            e.update_session(ecx, |s| {
-                set_motion(s, &times, &track, &options, Some(&shown))
-            })
+        let title = translate(cx, "tracking-apply-motion-data");
+        let result = self.at.lines.write(title, cx, |session| {
+            set_motion(session, &times, &track, &options, None)
         });
-        if let Err(refusal) = result {
+        if let Some(Err(refusal)) = result {
             let why = match refusal {
                 MotionRefusal::OtherGenerator => "hss-effect-other-generator",
                 MotionRefusal::Command(_) => "tracking-the-data-doesn-t-cover",
@@ -803,6 +945,7 @@ impl MotionDataWindow {
     }
 
     fn set_relative_frame(&mut self, frame: i32, cx: &mut Context<Self>) {
+        self.failure.clear();
         self.relative_frame = frame.clamp(1, self.at.frames.max(1));
         cx.notify();
     }
@@ -892,6 +1035,12 @@ impl Render for MotionDataWindow {
                             ))),
                     ),
             )
+            .child(indented(4.0).child(current_frame_button(
+                self.at.is_as_read(cx),
+                &cx.weak_entity(),
+                Self::use_current_frame,
+                cx,
+            )))
             .child(rule(&p))
             .child(heading(translate(cx, "tracking-follow"), &p, cx))
             .child(
@@ -1104,24 +1253,31 @@ impl Render for MotionDataWindow {
             );
         }
 
-        div()
+        column(10.0, dir)
             .id("motion-data")
             .track_focus(&self.focus)
-            .flex()
-            .flex_row_for(dir)
-            .gap(px(24.0))
-            .child(left)
-            .child(right)
+            .children(lines_bar(&self.at.lines, &cx.weak_entity(), window, cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_row_for(dir)
+                    .gap(px(24.0))
+                    .child(left)
+                    .child(right),
+            )
     }
 }
 
 impl DialogContent for MotionDataWindow {
     fn leading_actions(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        vec![footer_note(frames_label(&self.at, cx), cx)]
+        vec![
+            footer_note(frames_label(&self.at, cx), cx),
+            use_selected_button(&self.at.lines, &cx.weak_entity(), cx),
+        ]
     }
 
     fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let enabled = self.status(cx).main.can_apply;
+        let enabled = self.can_apply(cx);
         let apply = push_button(
             "motion-data-apply",
             translate(cx, "tracking-apply"),
@@ -1161,61 +1317,24 @@ pub fn open_motion_data(window: &mut Window, edit: bool, cx: &mut App) -> bool {
         return false;
     };
     if let Some(open) = open_dialog(shell, ToolDialog::MotionData, cx) {
+        if let Some(view) = view_in::<MotionDataWindow>(shell, cx) {
+            view.update(cx, |this, cx| this.opened_again(edit, cx));
+        }
         open.raise(cx);
         return true;
     }
-    commit_typed_text(shell, cx);
-    let clipboard = clipboard_text(cx);
-    let has_data = hikari_motion_data::parse(clipboard.as_bytes()).is_some();
-    let motion = editable_session_entity(shell, cx)
-        .filter(|_| edit || !has_data)
-        .and_then(|entity| selected_motion(entity.read(cx).session()));
-    if let Some(motion) = &motion {
-        select_followers(shell, motion, cx);
-    }
-    let Some(at) = opening(shell, cx) else {
+    let handle: DialogHandle = Rc::default();
+    let Some(view) = MotionDataWindow::opened(shell, edit, handle.clone(), cx) else {
         return false;
     };
-    let mut o = MotionSettings::from_json(&settings_text(ids::TRACKING_MOTION_OPTIONS, cx));
-    let text = |track| String::from_utf8_lossy(&hikari_motion_data::write(track)).into_owned();
-    let mut data = if has_data { clipboard } else { String::new() };
-    let mut clip_data = String::new();
-    let mut relative_frame = at
-        .current_frame
-        .filter(|f| *f >= at.first_frame && *f < at.first_frame + i64::from(at.frames))
-        .map_or(1, |f| (f - at.first_frame + 1) as i32);
-    if let Some(motion) = &motion {
-        o = o.with_motion_options(&motion.options);
-        data = text(&motion.track);
-        clip_data = motion
-            .options
-            .clip_track
-            .as_ref()
-            .map_or_else(String::new, text);
-        relative_frame = motion.options.main.relative_frame;
-    }
-    let handle: DialogHandle = Rc::default();
-    let view = cx.new(|cx| MotionDataWindow {
-        numbers: NumberBoxes::default(),
-        focus: cx.focus_handle(),
-        apply_focus: cx.focus_handle().tab_stop(true),
-        handle: handle.clone(),
-        main: DataField::with(data),
-        clip: DataField::with(clip_data),
-        relative_frame,
-        position: o.x || o.y,
-        o: MotionSettings {
-            x: o.x || !o.y,
-            y: o.y || !o.x,
-            ..o
-        },
-        data_start: 1,
-        failure: String::new(),
-        _workspace: reject_when_session_changes(at.shell, at.session, &handle, cx),
-        at,
+    let view = cx.new(|cx| {
+        let mut view = view;
+        watch_lines(&mut view, cx);
+        view
     });
+    set_view_in(shell, view.downgrade(), cx);
     let mut spec = DialogWindowSpec::new("motionData", translate(cx, "tracking-apply-motion-data"));
-    spec.modality = Modality::Window;
+    spec.modality = Modality::None;
     spec.resizable = false;
     spec.initial_focus = Some(view.read(cx).focus.clone());
     spec.default_button = Some(view.read(cx).apply_focus.clone());
@@ -1235,7 +1354,7 @@ pub struct ExtendTrackingWindow {
     after: bool,
     origin: bool,
     failure: String,
-    _workspace: Option<Subscription>,
+    opened_with: ExtendTrackingOptions,
 }
 
 impl Focusable for ExtendTrackingWindow {
@@ -1244,7 +1363,56 @@ impl Focusable for ExtendTrackingWindow {
     }
 }
 
+impl LineTool for ExtendTrackingWindow {
+    fn lines(&mut self) -> &mut ReadLines {
+        &mut self.at.lines
+    }
+
+    fn lines_moved(&mut self, cx: &mut Context<Self>) {
+        self.failure.clear();
+        self.at.label = lines_label(self.at.lines.snapshot(), cx);
+    }
+
+    fn read_again(&mut self, cx: &mut Context<Self>) {
+        let lines = self.at.lines.read_again(cx);
+        self.take_lines(lines, cx);
+    }
+
+    fn use_selected(&mut self, cx: &mut Context<Self>) {
+        let lines = self.at.lines.read_selected(cx);
+        self.take_lines(lines, cx);
+    }
+
+    fn dismiss(&mut self, cx: &mut Context<Self>) {
+        reject_dialog(&self.handle, cx);
+    }
+}
+
 impl ExtendTrackingWindow {
+    fn choices(&self) -> ExtendTrackingOptions {
+        ExtendTrackingOptions {
+            frames: self.frames,
+            after: self.after,
+            origin: self.origin,
+        }
+    }
+
+    fn take_lines(&mut self, lines: Option<ReadLines>, cx: &mut Context<Self>) {
+        self.failure.clear();
+        if let Some(at) = lines.and_then(|lines| opening(lines, cx)) {
+            self.at = at;
+            watch_lines(self, cx);
+        } else {
+            let id = "tracking-select-two-or-more-lines-4fb3b220";
+            self.failure = translate(cx, id).to_string();
+        }
+        cx.notify();
+    }
+
+    fn can_extend(&self, cx: &App) -> bool {
+        self.at.is_as_read(cx) && self.status(cx).can_apply
+    }
+
     fn extend_at(&self) -> ExtendAt {
         if self.after {
             ExtendAt::End
@@ -1253,32 +1421,17 @@ impl ExtendTrackingWindow {
         }
     }
 
-    fn extension(&self, cx: &App) -> Option<Result<MotionExtension, ExtendFailure>> {
-        let entity = editable_session_entity(self.at.shell, cx)?;
-        let filter = ShownLines::now(self.at.shell, cx);
-        let shown = |id| filter.contains(id);
-        let session = entity.read(cx).session();
-        let at = self.extend_at();
-        check_extend_motion(session, &self.at.times, self.frames, at, Some(&shown))
+    fn extension(&self) -> Option<Result<MotionExtension, ExtendFailure>> {
+        let (session, at) = (self.at.lines.snapshot(), self.extend_at());
+        check_extend_motion(session, &self.at.times, self.frames, at, None)
     }
 
     fn status(&self, cx: &App) -> Status {
-        let Some(entity) = editable_session_entity(self.at.shell, cx) else {
-            return Status::idle();
-        };
-        let session = entity.read(cx).session();
-        let filter = ShownLines::now(self.at.shell, cx);
-        let shown = |id| filter.contains(id);
-        let extension = self.extension(cx);
+        let session = self.at.lines.snapshot();
+        let extension = self.extension();
         let checked = match &extension {
             Some(extension) => extension.clone().map(|extension| extension.fits),
-            None => check_extend(
-                session,
-                &self.at.times,
-                self.frames,
-                self.extend_at(),
-                Some(&shown),
-            ),
+            None => check_extend(session, &self.at.times, self.frames, self.extend_at(), None),
         };
         let fits = match checked {
             Ok(fits) => fits,
@@ -1293,7 +1446,7 @@ impl ExtendTrackingWindow {
         let selected = session
             .document()
             .lines()
-            .filter(|l| session.selection().selected.contains(&l.id) && shown(l.id) && !l.comment)
+            .filter(|l| session.selection().selected.contains(&l.id) && !l.comment)
             .count();
         let (over, count) = match &extension {
             Some(Ok(extension)) => (
@@ -1333,36 +1486,25 @@ impl ExtendTrackingWindow {
         for (changed, value) in self.numbers.typed(cx) {
             changed(self, value, cx);
         }
-        if !self.status(cx).can_apply {
+        self.at.lines.settle(cx);
+        if !self.can_extend(cx) {
+            cx.notify();
             return;
         }
-        let Some(entity) =
-            editable_session_entity(self.at.shell, cx).filter(|e| e.entity_id() == self.at.session)
-        else {
-            return;
-        };
         let times = self.at.times.clone();
-        let filter = ShownLines::now(self.at.shell, cx);
-        let shown = |id| filter.contains(id);
         let (frames, at, origin) = (self.frames, self.extend_at(), self.origin);
-        let result = entity.update(cx, |e, ecx| {
-            e.update_session(ecx, |s| {
-                extend_motion(s, &times, frames, at, Some(&shown)).unwrap_or_else(|| {
-                    extend_tracked_lines(s, &times, frames, at, origin, Some(&shown)).map(|_| ())
-                })
+        let title = translate(cx, "tracking-extend-tracked-lines");
+        let result = self.at.lines.write(title, cx, |session| {
+            extend_motion(session, &times, frames, at, None).unwrap_or_else(|| {
+                extend_tracked_lines(session, &times, frames, at, origin, None).map(|_| ())
             })
         });
-        if let Err(failure) = result {
+        if let Some(Err(failure)) = result {
             self.failure = extend_problem_text(failure, frames, cx);
             cx.notify();
             return;
         }
-        let saved = ExtendTrackingOptions {
-            frames,
-            after: self.after,
-            origin,
-        };
-        save_setting(ids::TRACKING_EXTEND_OPTIONS, saved.to_json(), cx);
+        save_setting(ids::TRACKING_EXTEND_OPTIONS, self.choices().to_json(), cx);
         accept_dialog(&self.handle, cx);
     }
 
@@ -1380,7 +1522,7 @@ impl Render for ExtendTrackingWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let status = self.status(cx);
         let block_origin = self
-            .extension(cx)
+            .extension()
             .map(|extension| extension.is_ok_and(|e| e.origin));
         let (kind, text) = if self.failure.is_empty() {
             (status.kind, status.text.clone())
@@ -1414,7 +1556,9 @@ impl Render for ExtendTrackingWindow {
         column(10.0, dir)
             .id("extend-tracking")
             .track_focus(&self.focus)
-            .w(px(380.0))
+            .w_full()
+            .min_w(px(380.0))
+            .children(lines_bar(&self.at.lines, &cx.weak_entity(), window, cx))
             .child(
                 row(6.0, dir)
                     .child(
@@ -1450,11 +1594,14 @@ impl Render for ExtendTrackingWindow {
 
 impl DialogContent for ExtendTrackingWindow {
     fn leading_actions(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        vec![footer_note(frames_label(&self.at, cx), cx)]
+        vec![
+            footer_note(frames_label(&self.at, cx), cx),
+            use_selected_button(&self.at.lines, &cx.weak_entity(), cx),
+        ]
     }
 
     fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let enabled = self.status(cx).can_apply;
+        let enabled = self.can_extend(cx);
         let extend = push_button(
             "extend-tracking-apply",
             translate(cx, "tracking-extend"),
@@ -1482,33 +1629,44 @@ pub fn open_extend_tracking(window: &mut Window, cx: &mut App) -> bool {
         return false;
     };
     if let Some(open) = open_dialog(shell, ToolDialog::ExtendTracking, cx) {
+        if let Some(view) = view_in::<ExtendTrackingWindow>(shell, cx) {
+            view.update(cx, |this, cx| {
+                if this.choices() == this.opened_with && this.at.lines.others_selected(cx) {
+                    this.use_selected(cx);
+                }
+            });
+        }
         open.raise(cx);
         return true;
     }
-    commit_typed_text(shell, cx);
-    let Some(at) = opening(shell, cx) else {
+    let Some(at) = Opening::read(shell, cx) else {
         return false;
     };
     let o = ExtendTrackingOptions::from_json(&settings_text(ids::TRACKING_EXTEND_OPTIONS, cx));
     let handle: DialogHandle = Rc::default();
-    let view = cx.new(|cx| ExtendTrackingWindow {
-        numbers: NumberBoxes::default(),
-        focus: cx.focus_handle(),
-        took_first_focus: false,
-        extend_focus: cx.focus_handle().tab_stop(true),
-        handle: handle.clone(),
-        frames: o.frames,
-        after: o.after,
-        origin: o.origin,
-        failure: String::new(),
-        _workspace: reject_when_session_changes(at.shell, at.session, &handle, cx),
-        at,
+    let view = cx.new(|cx| {
+        let mut view = ExtendTrackingWindow {
+            numbers: NumberBoxes::default(),
+            focus: cx.focus_handle(),
+            took_first_focus: false,
+            extend_focus: cx.focus_handle().tab_stop(true),
+            handle: handle.clone(),
+            frames: o.frames,
+            after: o.after,
+            origin: o.origin,
+            failure: String::new(),
+            opened_with: o,
+            at,
+        };
+        watch_lines(&mut view, cx);
+        view
     });
+    set_view_in(shell, view.downgrade(), cx);
     let mut spec = DialogWindowSpec::new(
         "extendTracking",
         translate(cx, "tracking-extend-tracked-lines"),
     );
-    spec.modality = Modality::Window;
+    spec.modality = Modality::None;
     spec.resizable = false;
     spec.initial_focus = Some(view.read(cx).focus.clone());
     spec.default_button = Some(view.read(cx).extend_focus.clone());

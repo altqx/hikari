@@ -20,6 +20,7 @@ pub mod overlay;
 pub mod paint;
 mod preset_lists;
 mod rail;
+mod read_lines;
 mod shapes_window;
 mod style_picker;
 mod tiered_editor;

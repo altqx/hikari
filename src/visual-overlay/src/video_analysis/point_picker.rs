@@ -19,6 +19,7 @@ use hikari_video::analysis::{FramePoint, KeyColour};
 use super::{Mode, VideoAnalysis, key_rgba, problem_text};
 use crate::dialog_kit::sync_spin;
 use crate::motion_window::tr;
+use crate::read_lines::{Standing, current_frame_button, lines_bar, use_selected_button};
 use crate::views::translate;
 use crate::widgets::{BoundsCell, Palette, bounds_probe, fit, fitted_picture, row};
 
@@ -224,7 +225,9 @@ impl SharedParts {
         let analysis = self.analysis.read(cx);
         let (point, ready) = (analysis.point, analysis.ready());
         let result = SharedString::from(analysis.result.clone());
-        for (spin, value) in [(&self.x, point.x), (&self.y, point.y)] {
+        let (width, height) = analysis.frame_size;
+        for (spin, value, size) in [(&self.x, point.x, width), (&self.y, point.y, height)] {
+            spin.update(cx, |spin, _| spin.set_max(i64::from(size.max(1) - 1)));
             sync_spin(spin, i64::from(value), ready, window, cx);
         }
         if self.result.read(cx).value() != result {
@@ -256,9 +259,15 @@ impl SharedParts {
             .flex_col()
             .gap(px(12.0))
             .child(
-                div()
-                    .text_color(Palette::of(cx).muted)
-                    .child(SharedString::from(self.summary(cx))),
+                row(12.0, program_direction(cx))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_color(Palette::of(cx).muted)
+                            .child(SharedString::from(self.summary(cx))),
+                    )
+                    .child(self.use_current_frame(cx)),
             )
             .child(
                 div()
@@ -274,7 +283,7 @@ impl SharedParts {
 
     fn summary(&self, cx: &App) -> String {
         let analysis = self.analysis.read(cx);
-        let lines = &analysis.lines;
+        let lines = &analysis.analysed;
         let start = ass_time_text(lines.iter().map(|l| l.start_ms).min().unwrap_or(0));
         let end = ass_time_text(lines.iter().map(|l| l.end_ms).max().unwrap_or(0));
         match analysis.mode {
@@ -335,6 +344,23 @@ impl SharedParts {
         let analysis = self.analysis.read(cx);
         let text = problem_text(analysis.problem?, analysis.mode, cx);
         Some(FieldError::new("video-analysis-problem", text))
+    }
+
+    fn use_current_frame(&self, cx: &App) -> AnyElement {
+        let analysis = self.analysis.read(cx);
+        let enabled = analysis.lines.standing(cx) == Standing::AsRead;
+        let tool = self.analysis.downgrade();
+        current_frame_button(enabled, &tool, VideoAnalysis::use_current_frame, cx)
+    }
+
+    pub fn use_selected(&self, cx: &App) -> AnyElement {
+        let lines = &self.analysis.read(cx).lines;
+        use_selected_button(lines, &self.analysis.downgrade(), cx)
+    }
+
+    pub fn lines_bar(&self, window: &Window, cx: &App) -> Option<Div> {
+        let lines = &self.analysis.read(cx).lines;
+        lines_bar(lines, &self.analysis.downgrade(), window, cx)
     }
 
     pub fn progress(&self, cx: &App) -> AnyElement {

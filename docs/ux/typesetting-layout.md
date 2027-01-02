@@ -24,6 +24,10 @@ Q720. When a tool other than the crosshair is on, one 34-unit row sits under the
 
 Labels drag to change their field's value, as today. The tool rail keeps its icons with names on hover.
 
+## Tracking and analysis windows
+
+Track colour, Find fade, Apply motion data, Extend tracked lines, Apply Power-Pin data, Align to video, Blur and glow layers and Interpolate across lines float over this layout without blocking it. The Video panel, the Grid and the Line editor stay usable, and **Use the selected lines** moves a window to what is selected now ([visual-tools.md](../visual-tools.md#windows-beside-the-document)).
+
 ## Into full screen
 
 Q721. The Video panel's header has a 24-unit **Full screen typesetting** button beside its title, with the `fullscreen` glyph. It opens #1208's mode with the current tool and Line.

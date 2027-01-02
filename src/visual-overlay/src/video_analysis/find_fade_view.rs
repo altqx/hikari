@@ -13,9 +13,8 @@ use hikari_video::analysis::{FadeOptions, KeyColour};
 
 use super::fade_chart::FadeChart;
 use super::point_picker::{NATURAL_WIDTH, SPIN_WIDTH, SharedParts, bold, swatch};
-use super::{Mode, VideoAnalysis, colour_name, open, problem_text, raise_open};
+use super::{Mode, VideoAnalysis, colour_name, note_open, open, problem_text, raise_open};
 use crate::dialog_kit::sync_spin;
-use crate::host::commit_typed_text;
 use crate::motion_window::tr;
 use crate::views::translate;
 use crate::widgets::{BoundsCell, Palette, bounds_probe, row, tip_builder};
@@ -192,7 +191,7 @@ impl FindFadeView {
 }
 
 impl Render for FindFadeView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::of(cx);
         let result = row(8.0, program_direction(cx))
             .child(bold(translate(cx, "video-result")))
@@ -203,7 +202,8 @@ impl Render for FindFadeView {
             .child(self.options(&p, cx))
             .child(self.chart(&p, cx))
             .child(result)
-            .children(self.parts.problem(cx));
+            .children(self.parts.problem(cx))
+            .children(self.parts.lines_bar(window, cx));
         dialog_body(NATURAL_WIDTH, body)
     }
 }
@@ -216,7 +216,7 @@ impl AppDialog for FindFadeView {
 
 impl DialogContent for FindFadeView {
     fn leading_actions(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        vec![self.parts.progress(cx)]
+        vec![self.parts.progress(cx), self.parts.use_selected(cx)]
     }
 
     fn buttons(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -230,8 +230,8 @@ pub fn open_find_fade(shell: WindowId, cx: &mut App) -> Result<(), SharedString>
     if raise_open(mode, cx) {
         return Ok(());
     }
-    commit_typed_text(shell, cx);
     let analysis = open(shell, mode, cx).map_err(|problem| problem_text(problem, mode, cx))?;
+    note_open(&analysis, cx);
     let mut spec = super::dialog_spec(&analysis, cx);
     spec.shrink = size(px(0.0), px(115.0));
     show_dialog_window(

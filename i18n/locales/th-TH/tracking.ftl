@@ -58,6 +58,24 @@ tracking-the-plane-is-saved-with = ระนาบจะถูกบันทึ
 
 tracking-frames-3b0f5b9f = { $arg1 } · เฟรม { $arg2 }–{ $arg3 }
 
+tracking-the-lines-changed = บรรทัดเหล่านี้เปลี่ยนไปหลังจากอ่านแล้ว
+
+tracking-the-lines-are-gone = ไม่มีบรรทัดเหล่านี้ในเอกสารแล้ว
+
+tracking-the-video-changed = วิดีโอเปลี่ยนไปหลังจากอ่านบรรทัดเหล่านี้
+
+tracking-the-lines-are-in-another-tab = บรรทัดเหล่านี้อยู่ในแท็บที่ไม่ได้แสดงอยู่
+
+tracking-read-the-lines-again = อ่านบรรทัดอีกครั้ง
+
+tracking-use-the-selected-lines = ใช้บรรทัดที่เลือก
+
+tracking-use-the-current-frame = ใช้เฟรมปัจจุบัน
+
+tracking-the-video-is-on-no-frame = วิดีโอไม่ได้อยู่ที่เฟรมของบรรทัดเหล่านี้
+
+tracking-applied-to-line-s = ใช้กับ { $count } บรรทัดแล้ว
+
 tracking-apply = นำไปใช้
 
 tracking-cancel = ยกเลิก

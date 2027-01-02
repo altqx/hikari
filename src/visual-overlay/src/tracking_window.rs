@@ -14,11 +14,16 @@ use crate::dialog_kit::{
     on_enter, push_button, reject_dialog,
 };
 use crate::dialogs::PerspectiveTrackingDialogState;
-use crate::host::commit_typed_text;
 use crate::motion_window::{DataField, DataFieldView, DataFields, tr};
+use crate::read_lines::{
+    LineTool, ReadLines, Standing, current_frame_button, lines_bar, use_selected_button,
+    watch_lines,
+};
 use crate::views::translate;
 use crate::widgets::{Palette, column, row};
-use crate::window_tools::{ToolDialog, open_dialog, shell_of, show_tool_dialog};
+use crate::window_tools::{
+    ToolDialog, open_dialog, set_view_in, shell_of, show_tool_dialog, view_in,
+};
 
 pub struct PerspectiveTrackingWindow {
     numbers: NumberBoxes<Self>,
@@ -27,6 +32,39 @@ pub struct PerspectiveTrackingWindow {
     handle: DialogHandle,
     state: PerspectiveTrackingDialogState,
     data: DataField,
+    opened_with: Option<PowerPinChoices>,
+}
+
+#[derive(PartialEq)]
+struct PowerPinChoices {
+    data: String,
+    relative_frame: i32,
+    org_mode: OrgMode,
+    flags: [bool; 3],
+}
+
+impl LineTool for PerspectiveTrackingWindow {
+    fn lines(&mut self) -> &mut ReadLines {
+        &mut self.state.reading
+    }
+
+    fn lines_moved(&mut self, cx: &mut Context<Self>) {
+        self.state.lines_moved(cx);
+    }
+
+    fn read_again(&mut self, cx: &mut Context<Self>) {
+        let lines = self.state.reading.read_again(cx);
+        self.take_lines(lines, cx);
+    }
+
+    fn use_selected(&mut self, cx: &mut Context<Self>) {
+        let lines = self.state.reading.read_selected(cx);
+        self.take_lines(lines, cx);
+    }
+
+    fn dismiss(&mut self, cx: &mut Context<Self>) {
+        reject_dialog(&self.handle, cx);
+    }
 }
 
 impl DataFields for PerspectiveTrackingWindow {
@@ -46,6 +84,46 @@ impl Focusable for PerspectiveTrackingWindow {
 }
 
 impl PerspectiveTrackingWindow {
+    fn choices(&self) -> PowerPinChoices {
+        PowerPinChoices {
+            data: self.state.data.clone(),
+            relative_frame: self.state.relative_frame,
+            org_mode: self.state.org_mode,
+            flags: [
+                self.state.fit_flat,
+                self.state.move_clips,
+                self.state.scale_borders,
+            ],
+        }
+    }
+
+    fn take_lines(&mut self, lines: Option<ReadLines>, cx: &mut Context<Self>) {
+        if lines.is_some_and(|lines| self.state.take_lines(lines, cx)) {
+            watch_lines(self, cx);
+        }
+        cx.notify();
+    }
+
+    /// Takes the selection when the user changed nothing here since the window opened.
+    fn opened_again(&mut self, cx: &mut Context<Self>) {
+        if self.opened_with != Some(self.choices()) || !self.state.reading.others_selected(cx) {
+            return;
+        }
+        let shell = self.state.reading.shell();
+        if let Some(state) = PerspectiveTrackingDialogState::open(shell, cx) {
+            self.data.text.clone_from(&state.data);
+            self.state = state;
+            self.opened_with = Some(self.choices());
+            watch_lines(self, cx);
+            cx.notify();
+        }
+    }
+
+    fn use_current_frame(&mut self, cx: &mut Context<Self>) {
+        self.state.use_current_frame(cx);
+        cx.notify();
+    }
+
     fn set_relative_frame(&mut self, frame: i32, cx: &mut Context<Self>) {
         self.state.relative_frame = frame.clamp(1, self.state.frame_count.max(1));
         self.state.revalidate(cx);
@@ -158,6 +236,12 @@ impl Render for PerspectiveTrackingWindow {
                             })),
                     ),
             )
+            .child(row(0.0, dir).child(current_frame_button(
+                self.state.reading.standing(cx) == Standing::AsRead,
+                &cx.weak_entity(),
+                Self::use_current_frame,
+                cx,
+            )))
             .child(div().w_full().h(px(1.0)).bg(p.line))
             .child(check_box(
                 "perspective-tracking-fit-flat",
@@ -197,14 +281,23 @@ impl Render for PerspectiveTrackingWindow {
                     .child(translate(cx, "tracking-the-plane-is-saved-with")),
             );
 
-        div()
+        column(10.0, dir)
             .id("perspective-tracking")
             .track_focus(&self.focus)
-            .flex()
-            .flex_row_for(dir)
-            .gap(px(24.0))
-            .child(data)
-            .child(options)
+            .children(lines_bar(
+                &self.state.reading,
+                &cx.weak_entity(),
+                window,
+                cx,
+            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_row_for(dir)
+                    .gap(px(24.0))
+                    .child(data)
+                    .child(options),
+            )
     }
 }
 
@@ -221,18 +314,22 @@ impl DialogContent for PerspectiveTrackingWindow {
                 ("arg3", (self.state.first_frame + frames - 1).to_string()),
             ],
         );
-        vec![footer_note(text, cx)]
+        vec![
+            footer_note(text, cx),
+            use_selected_button(&self.state.reading, &cx.weak_entity(), cx),
+        ]
     }
 
     fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let can_apply = self.state.can_apply(cx);
         let apply = push_button(
             "perspective-tracking-apply",
             translate(cx, "tracking-apply"),
             true,
-            self.state.status().can_apply,
+            can_apply,
         )
         .track_focus(&self.apply_focus);
-        let apply = if self.state.status().can_apply {
+        let apply = if can_apply {
             apply.on_click(cx.listener(|this, _, _, cx| this.apply(cx)))
         } else {
             apply
@@ -254,29 +351,37 @@ pub fn open_perspective_tracking(window: &mut Window, cx: &mut App) -> bool {
         return false;
     };
     if let Some(open) = open_dialog(shell, ToolDialog::PerspectiveTracking, cx) {
+        if let Some(view) = view_in::<PerspectiveTrackingWindow>(shell, cx) {
+            view.update(cx, PerspectiveTrackingWindow::opened_again);
+        }
         open.raise(cx);
         return true;
     }
-    commit_typed_text(shell, cx);
-    let mut state = PerspectiveTrackingDialogState::new(shell);
-    if !state.open_from_clipboard(cx) {
+    let Some(state) = PerspectiveTrackingDialogState::open(shell, cx) else {
         return false;
-    }
+    };
     let data = DataField::with(state.data.clone());
     let handle: DialogHandle = Rc::default();
-    let view = cx.new(|cx| PerspectiveTrackingWindow {
-        numbers: NumberBoxes::default(),
-        focus: cx.focus_handle(),
-        apply_focus: cx.focus_handle().tab_stop(true),
-        handle: handle.clone(),
-        state,
-        data,
+    let view = cx.new(|cx| {
+        let mut view = PerspectiveTrackingWindow {
+            numbers: NumberBoxes::default(),
+            focus: cx.focus_handle(),
+            apply_focus: cx.focus_handle().tab_stop(true),
+            handle: handle.clone(),
+            state,
+            data,
+            opened_with: None,
+        };
+        view.opened_with = Some(view.choices());
+        watch_lines(&mut view, cx);
+        view
     });
+    set_view_in(shell, view.downgrade(), cx);
     let mut spec = DialogWindowSpec::new(
         "perspectiveTracking",
         translate(cx, "tracking-apply-power-pin-data"),
     );
-    spec.modality = Modality::Window;
+    spec.modality = Modality::None;
     spec.resizable = false;
     spec.initial_focus = Some(view.read(cx).focus.clone());
     spec.default_button = Some(view.read(cx).apply_focus.clone());

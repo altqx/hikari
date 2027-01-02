@@ -15,8 +15,7 @@ use hikari_shell::{
 use hikari_video::analysis::{ColourTrackOptions, KeyColour};
 
 use super::point_picker::{NATURAL_WIDTH, SharedParts, bold, swatch};
-use super::{Mode, VideoAnalysis, hex, key_rgba, open, problem_text, raise_open};
-use crate::host::commit_typed_text;
+use super::{Mode, VideoAnalysis, hex, key_rgba, note_open, open, problem_text, raise_open};
 use crate::motion_window::tr;
 use crate::views::translate;
 use crate::widgets::{Palette, row};
@@ -273,7 +272,7 @@ impl TrackColourView {
             .border_1()
             .border_color(p.line)
             .overflow_hidden();
-        if let Some(line) = analysis.lines.first().filter(|_| !analysis.reading) {
+        if let Some(line) = analysis.analysed.first().filter(|_| !analysis.reading) {
             for frame in line.frames.first..line.frames.first + line.frames.count {
                 let colour = analysis.colours.get(&frame).copied().flatten();
                 strip = strip.child(
@@ -305,7 +304,7 @@ fn set_target(options: &mut ColourTrackOptions, index: usize, on: bool) {
 }
 
 impl Render for TrackColourView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::of(cx);
         let analysis = self.parts.analysis.read(cx);
         let ready = analysis.ready();
@@ -355,7 +354,8 @@ impl Render for TrackColourView {
                 self.parts.result_field(cx).into_any_element(),
                 cx,
             ))
-            .children(self.parts.problem(cx));
+            .children(self.parts.problem(cx))
+            .children(self.parts.lines_bar(window, cx));
         let ends_width = if alpha {
             self.ends_width.get()
         } else {
@@ -373,7 +373,7 @@ impl AppDialog for TrackColourView {
 
 impl DialogContent for TrackColourView {
     fn leading_actions(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        vec![self.parts.progress(cx)]
+        vec![self.parts.progress(cx), self.parts.use_selected(cx)]
     }
 
     fn buttons(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -407,8 +407,8 @@ pub fn open_track_colour(shell: WindowId, cx: &mut App) -> Result<(), SharedStri
     if raise_open(mode, cx) {
         return Ok(());
     }
-    commit_typed_text(shell, cx);
     let analysis = open(shell, mode, cx).map_err(|problem| problem_text(problem, mode, cx))?;
+    note_open(&analysis, cx);
     let mut spec = super::dialog_spec(&analysis, cx);
     spec.shrink = size(px(0.0), px(115.0));
     show_dialog_window(

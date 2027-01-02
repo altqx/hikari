@@ -4,8 +4,8 @@ use std::hash::Hash;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, Div, ElementId, Entity, EntityId, FocusHandle, Focusable as _,
-    SharedString, Stateful, Subscription, Window, WindowId, div, prelude::*, px,
+    AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, Focusable as _, SharedString,
+    Stateful, Subscription, Window, WindowId, div, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState, Textarea, TextareaState};
 pub(crate) use hikari_shell::controls::push_button;
@@ -15,10 +15,9 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     DialogAction, DialogButton, DialogButtonRole, DialogSpec, DialogWindowHandle, NoticeSeverity,
-    TextMenu, WorkspaceHandle, dialog_text_size, show_dialog,
+    TextMenu, dialog_text_size, show_dialog,
 };
 
-use crate::host::editable_session_entity;
 use crate::motion_window::tr;
 use crate::views::translate;
 use crate::widgets::Palette;
@@ -35,21 +34,6 @@ pub(crate) fn reject_dialog(handle: &DialogHandle, cx: &mut App) {
     if let Some(handle) = handle.borrow().clone() {
         handle.reject(cx);
     }
-}
-
-pub(crate) fn reject_when_session_changes<V: 'static>(
-    shell: hikari_settings::WindowId,
-    session: EntityId,
-    handle: &DialogHandle,
-    cx: &mut Context<V>,
-) -> Option<Subscription> {
-    let workspace = cx.try_global::<WorkspaceHandle>()?.0.clone();
-    let handle = handle.clone();
-    Some(cx.observe(&workspace, move |_, _, cx| {
-        if editable_session_entity(shell, cx).map(|e| e.entity_id()) != Some(session) {
-            reject_dialog(&handle, cx);
-        }
-    }))
 }
 
 pub(crate) fn on_enter<V: 'static>(
@@ -456,23 +440,28 @@ mod tests {
         });
         cx.run_until_parked();
 
-        let dialog = cx.new(|_| FramesDialog {
-            numbers: NumberBoxes::default(),
-            frames: 5,
-            applied: None,
-        });
-        let entered = dialog.clone();
-        let mut spec = DialogWindowSpec::new("frames", "Frames");
-        spec.on_enter = Some(Rc::new(move |_, cx| {
-            entered.update(cx, |dialog, cx| dialog.apply(cx));
-        }));
-        let opened = opener
-            .update(cx, |_, window, cx| {
-                open_dialog_window(window, cx, dialog.clone(), spec)
-            })
-            .expect("opener")
-            .expect("dialog");
-        cx.run_until_parked();
+        let open = |cx: &mut TestAppContext| {
+            let dialog = cx.new(|_| FramesDialog {
+                numbers: NumberBoxes::default(),
+                frames: 5,
+                applied: None,
+            });
+            let entered = dialog.clone();
+            let mut spec = DialogWindowSpec::new("frames", "Frames");
+            spec.on_enter = Some(Rc::new(move |_, cx| {
+                entered.update(cx, |dialog, cx| dialog.apply(cx));
+            }));
+            let opened = opener
+                .update(cx, |_, window, cx| {
+                    open_dialog_window(window, cx, dialog.clone(), spec)
+                })
+                .expect("opener")
+                .expect("dialog");
+            cx.run_until_parked();
+            (dialog, opened)
+        };
+        let (dialog, opened) = open(cx);
+        let (newer, _) = open(cx);
 
         let window = cx.update(|cx| opened.window(cx)).expect("dialog window");
         let cx = &mut VisualTestContext::from_window(window, cx);
@@ -484,5 +473,6 @@ mod tests {
         cx.simulate_input("20");
         cx.simulate_keystrokes("enter");
         assert_eq!(dialog.read_with(cx, |dialog, _| dialog.applied), Some(20));
+        assert_eq!(newer.read_with(cx, |dialog, _| dialog.applied), None);
     }
 }

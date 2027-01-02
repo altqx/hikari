@@ -58,6 +58,28 @@ tracking-the-plane-is-saved-with = The plane is saved with each line, for the Pe
 
 tracking-frames-3b0f5b9f = { $arg1 } · frames { $arg2 }–{ $arg3 }
 
+tracking-the-lines-changed = These lines changed after they were read.
+
+tracking-the-lines-are-gone = These lines are no longer in the document.
+
+tracking-the-video-changed = The video changed after these lines were read.
+
+tracking-the-lines-are-in-another-tab = These lines are in a tab that isn’t shown.
+
+tracking-read-the-lines-again = Read the lines again
+
+tracking-use-the-selected-lines = Use the selected lines
+
+tracking-use-the-current-frame = Use the current frame
+
+tracking-the-video-is-on-no-frame = The video isn’t on a frame of these lines.
+
+tracking-applied-to-line-s =
+    { $count ->
+        [one] Applied to { $count } line.
+       *[other] Applied to { $count } lines.
+    }
+
 tracking-apply = Apply
 
 tracking-cancel = Cancel

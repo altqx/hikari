@@ -79,6 +79,8 @@ There are no tours and no walkthroughs (Q578).
 - With both open, the inspector shows the one opened last; × on it shows the other.
 - Esc, like ×, closes the dialog. Leaving full screen with a dialog open moves it back into its window.
 
+**Tracking and analysis windows.** Track colour, Find fade, Apply motion data, Extend tracked lines, Apply Power-Pin data, Align to video, Blur and glow layers and Interpolate across lines open as windows over full screen and block nothing: the rail, the frame, the seek bar and the line box keep working. What they do when the lines, the tab or the video change is in [visual-tools.md](../visual-tools.md#windows-beside-the-document).
+
 ## The line box
 
 Under the frame:
