@@ -19,12 +19,6 @@ translation-choose-subtitle-file = வசனக் கோப்பைத் த�
 
 translation-subtitle-files-ass-srt-sub = வசனக் கோப்புகள் (*.hss *.ass *.srt *.sub *.txt)
 
-translation-translation-matching-options = மொழிபெயர்ப்புப் பொருத்த விருப்பங்கள்
-
-translation-original-the-text = அசல்: நேரமிடப்பட்ட வரிகள். ஒட்டப்பட்ட மொழிபெயர்ப்பு இவற்றுடன் பொருத்தப்பட்டு, பின்னர் அசல் வரிகள் நீக்கப்படும்.
-
-translation-translation-the-text = மொழிபெயர்ப்பு: ஒட்டப்பட்ட வரிகள்; அசலுடன் ஒத்துப்போக வரி வரியாக நகர்த்தப்படும்.
-
 translation-original = அசல்
 
 translation-add-line = வரியைச் சேர்
@@ -40,8 +34,6 @@ translation-joins-the-selected-line-with-15047200 = தேர்ந்தெட�
 translation-deletes-the-selected-line-the-44dab858 = தேர்ந்தெடுத்த வரியை நீக்கி அசல் வரிகளை மேலே நகர்த்துகிறது.
 
 translation-deletes-the-selected-line-the-9eb70e2e = தேர்ந்தெடுத்த வரியை நீக்கி மொழிபெயர்ப்பு வரிகளை மேலே நகர்த்துகிறது.
-
-translation-close = மூடு
 
 translation-join-lines = வரிகளை இணை
 

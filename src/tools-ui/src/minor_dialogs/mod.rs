@@ -21,7 +21,7 @@ use hikari_shell::{
 };
 use serde_json::{Value, json};
 
-pub(crate) use kit::accepted;
+pub(crate) use kit::{NOTHING_CHANGED, accepted, run_edit};
 pub use lyrics_import::lyrics_problem_text;
 pub use mkv_import::{MediaHelperPath, begin_mkv_import};
 pub(crate) use text_import::choose_file;

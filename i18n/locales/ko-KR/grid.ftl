@@ -110,7 +110,7 @@ grid-convert-aegisub-folds-to-line = Aegisub 접기를 줄 그룹으로 변환
 
 grid-select-lines-visible-on-video = 영상에 보이는 줄 선택
 
-grid-translation-matching = 번역 맞추기…
+grid-translation-matching = 번역 맞추기
 
 grid-delete-line-s =
     { $count ->

@@ -110,7 +110,7 @@ grid-convert-aegisub-folds-to-line = Aegisub மடிப்புகளை வ�
 
 grid-select-lines-visible-on-video = வீடியோவில் தெரியும் வரிகளைத் தேர்ந்தெடு
 
-grid-translation-matching = மொழிபெயர்ப்புப் பொருத்தம்…
+grid-translation-matching = மொழிபெயர்ப்புப் பொருத்தம்
 
 grid-delete-line-s =
     { $count ->

@@ -106,7 +106,7 @@ grid-convert-aegisub-folds-to-line = Konversi lipatan Aegisub ke grup baris
 
 grid-select-lines-visible-on-video = Pilih baris yang terlihat di video
 
-grid-translation-matching = Pencocokan terjemahan…
+grid-translation-matching = Pencocokan terjemahan
 
 grid-delete-line-s = Hapus { $count } baris
 

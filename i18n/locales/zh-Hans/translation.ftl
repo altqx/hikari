@@ -19,12 +19,6 @@ translation-choose-subtitle-file = 选择字幕文件
 
 translation-subtitle-files-ass-srt-sub = 字幕文件 (*.hss *.ass *.srt *.sub *.txt)
 
-translation-translation-matching-options = 译文匹配选项
-
-translation-original-the-text = 原文：已打轴的字幕行。粘贴的译文将与这些行逐一匹配，随后删除原文行。
-
-translation-translation-the-text = 译文：粘贴的字幕行，逐行移位以与原文对齐。
-
 translation-original = 原文
 
 translation-add-line = 添加行
@@ -40,8 +34,6 @@ translation-joins-the-selected-line-with-15047200 = 将选中行与下一行合�
 translation-deletes-the-selected-line-the-44dab858 = 删除选中行，并将原文行上移。
 
 translation-deletes-the-selected-line-the-9eb70e2e = 删除选中行，并将译文行上移。
-
-translation-close = 关闭
 
 translation-join-lines = 合并行
 

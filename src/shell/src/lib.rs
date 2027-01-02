@@ -353,9 +353,9 @@ pub use status_bar::{
     show_status_message_in, status_bar_in, status_bars, toggle_status_bar_item_visibility,
 };
 pub use text_menu::{
-    TEXT_MENU_ROW, TextMenu, TextMenuAction, TextMenuCapabilities, TextMenuInput, TextMenuRow,
-    build_text_menu_rows, change_case_submenu, clipboard_has_text, line_breaks_submenu,
-    text_menu_action, text_menu_items, text_menu_spec, with_text_menu,
+    TEXT_MENU_ROW, TRANSLATION_MATCHING_SUBMENU, TextMenu, TextMenuAction, TextMenuCapabilities,
+    TextMenuInput, TextMenuRow, build_text_menu_rows, change_case_submenu, clipboard_has_text,
+    line_breaks_submenu, text_menu_action, text_menu_items, text_menu_spec, with_text_menu,
 };
 pub use theme_bridge::{
     active_theme, builtin_theme_title, colour_to_rgba, ensure_theme_initialized, set_active_theme,

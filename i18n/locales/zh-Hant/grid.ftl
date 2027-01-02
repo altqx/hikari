@@ -106,7 +106,7 @@ grid-convert-aegisub-folds-to-line = 將 Aegisub 摺疊轉換為字幕列群組
 
 grid-select-lines-visible-on-video = 選取影片目前顯示的字幕列
 
-grid-translation-matching = 譯文對應…
+grid-translation-matching = 譯文對應
 
 grid-delete-line-s = 刪除 { $count } 列
 

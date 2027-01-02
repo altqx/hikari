@@ -113,7 +113,7 @@ grid-convert-aegisub-folds-to-line = Преобразовать свёртки A
 
 grid-select-lines-visible-on-video = Выбрать строки, видимые на видео
 
-grid-translation-matching = Сопоставление перевода…
+grid-translation-matching = Сопоставление перевода
 
 grid-delete-line-s =
     { $count ->

@@ -110,7 +110,7 @@ grid-convert-aegisub-folds-to-line = Convert Aegisub folds to line groups
 
 grid-select-lines-visible-on-video = Select lines visible on video
 
-grid-translation-matching = Translation matching…
+grid-translation-matching = Translation matching
 
 grid-delete-line-s =
     { $count ->

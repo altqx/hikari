@@ -111,7 +111,7 @@ grid-convert-aegisub-folds-to-line = Konwertuj zwinięcia Aegisub na grupy linij
 
 grid-select-lines-visible-on-video = Zaznacz linijki widoczne na wideo
 
-grid-translation-matching = Dopasowywanie tłumaczenia…
+grid-translation-matching = Dopasowywanie tłumaczenia
 
 grid-delete-line-s =
     { $count ->

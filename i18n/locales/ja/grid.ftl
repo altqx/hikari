@@ -106,7 +106,7 @@ grid-convert-aegisub-folds-to-line = Aegisub の折りたたみを行グルー�
 
 grid-select-lines-visible-on-video = 動画に表示中の行を選択
 
-grid-translation-matching = 翻訳の対応付け…
+grid-translation-matching = 翻訳の対応付け
 
 grid-delete-line-s = { $count } 行を削除
 

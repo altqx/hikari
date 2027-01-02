@@ -106,7 +106,7 @@ grid-convert-aegisub-folds-to-line = 将 Aegisub 折叠转换为行分组
 
 grid-select-lines-visible-on-video = 选中当前视频画面可见的行
 
-grid-translation-matching = 译文匹配…
+grid-translation-matching = 译文匹配
 
 grid-delete-line-s = 删除 { $count } 行
 

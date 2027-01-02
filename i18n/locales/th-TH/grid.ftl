@@ -110,7 +110,7 @@ grid-convert-aegisub-folds-to-line = แปลงส่วนยุบของ 
 
 grid-select-lines-visible-on-video = เลือกบรรทัดที่ปรากฏในวิดีโอ
 
-grid-translation-matching = การจับคู่การแปล…
+grid-translation-matching = การจับคู่การแปล
 
 grid-delete-line-s =
     { $count ->

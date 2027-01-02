@@ -149,8 +149,8 @@ pub use timing_postprocessor_panel::{
     TimingPostprocessorPanelRegistration, open_timing_assistant, run_timing_postprocessor,
 };
 pub use translation_matching::{
-    PASTE_TRANSLATION_COMMAND_ID, TRANSLATION_MATCHING_COMMAND_ID, TranslationMatchingView,
-    can_shift_translation, paste_translation_file, shift_translation,
+    PASTE_TRANSLATION_COMMAND_ID, TRANSLATION_MATCHING_COMMAND_ID, can_shift_translation,
+    paste_translation_file, shift_translation,
 };
 pub use translation_panel::{
     ORIGINAL_PANEL_NAME, OriginalTextPanelRegistration, OriginalTextPanelView,
@@ -575,6 +575,7 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
         });
     }
 
+    translation_matching::register_translation_matching_menu(cx);
     problems_panel::ensure_qc_notes_panel(cx);
     hikari_shell::register_panel_menu(cx, PROBLEMS_PANEL_NAME, |_| qc_notes_menu_rows());
 

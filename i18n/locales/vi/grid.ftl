@@ -106,7 +106,7 @@ grid-convert-aegisub-folds-to-line = Chuyển nếp gấp Aegisub thành nhóm d
 
 grid-select-lines-visible-on-video = Chọn các dòng đang hiển thị trên video
 
-grid-translation-matching = Khớp bản dịch…
+grid-translation-matching = Khớp bản dịch
 
 grid-delete-line-s = Xoá { $count } dòng
 

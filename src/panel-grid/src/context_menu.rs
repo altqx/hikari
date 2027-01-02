@@ -2,7 +2,7 @@ use hikari_hss::{EffectKind, HssBlock};
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_shell::{
     GRID_AI_QUICK_ACTIONS, GRID_AI_SUBMENU, LiteralMenuItem, MenuItem, TOGGLE_GENERATED_IN_PICTURE,
-    change_case_submenu, line_breaks_submenu,
+    TRANSLATION_MATCHING_SUBMENU, change_case_submenu, line_breaks_submenu,
 };
 use hikari_subtitle::LineId;
 
@@ -22,6 +22,7 @@ pub const TEMPLATE_GALLERY: &str = "GRID_TEMPLATE_GALLERY";
 pub const COPY_EFFECT: &str = "GRID_COPY_LINE_EFFECT";
 pub const PASTE_EFFECT: &str = "GRID_PASTE_LINE_EFFECT";
 pub const UNDO_GENERATED_CHANGES: &str = "hss.generated.undo_changes";
+pub const TRANSLATION_MATCHING: &str = "GRID_TRANSLATION_DIALOG";
 pub const TOGGLE_SETTING: &str = "grid.menu.toggleSetting";
 pub const SET_SETTING: &str = "grid.menu.setSetting";
 pub const GROUP_SELECT: &str = "grid.menu.group.select";
@@ -159,6 +160,7 @@ pub struct GridMenuToggles {
     /// The active Line is karaoke of the open `.hss` itself.
     pub is_hss_karaoke: bool,
     pub can_paste_effect: bool,
+    pub can_match_translation: bool,
 }
 
 pub(crate) fn counted(i18n: &I18n, id: &str, count: usize) -> String {
@@ -454,7 +456,16 @@ pub fn grid_row_menu(i18n: &I18n, selected: usize, toggles: GridMenuToggles) -> 
             "grid-select-lines-visible-on-video",
         ),
         M::command("GRID_SHOW_PREVIEW", "grid-show-subtitles-preview"),
-        M::command("GRID_TRANSLATION_DIALOG", "grid-translation-matching"),
+        M::submenu(
+            TRANSLATION_MATCHING_SUBMENU,
+            "grid-translation-matching",
+            vec![M::command(
+                TRANSLATION_MATCHING,
+                "grid-translation-matching",
+            )],
+        )
+        .submenu_icon("translation-shift")
+        .submenu_enabled(toggles.can_match_translation),
     ]);
     items.extend(toggles.line_details.map(|ticks| details_menu(i18n, ticks)));
     items.push(M::command(

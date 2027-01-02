@@ -19,12 +19,6 @@ translation-choose-subtitle-file = Choose subtitle file
 
 translation-subtitle-files-ass-srt-sub = Subtitle files (*.hss *.ass *.srt *.sub *.txt)
 
-translation-translation-matching-options = Translation matching options
-
-translation-original-the-text = Original: the timed lines. The pasted translation is matched to them, then the original lines are deleted.
-
-translation-translation-the-text = Translation: the pasted lines, shifted line by line to align with the original.
-
 translation-original = Original
 
 translation-add-line = Add line
@@ -40,8 +34,6 @@ translation-joins-the-selected-line-with-15047200 = Joins the selected line with
 translation-deletes-the-selected-line-the-44dab858 = Deletes the selected line and shifts original lines up.
 
 translation-deletes-the-selected-line-the-9eb70e2e = Deletes the selected line and shifts translation lines up.
-
-translation-close = Close
 
 translation-join-lines = Join lines
 

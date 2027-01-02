@@ -19,12 +19,6 @@ translation-choose-subtitle-file = เลือกไฟล์คำบรรย
 
 translation-subtitle-files-ass-srt-sub = ไฟล์คำบรรยาย (*.hss *.ass *.srt *.sub *.txt)
 
-translation-translation-matching-options = ตัวเลือกการจับคู่การแปล
-
-translation-original-the-text = ต้นฉบับ: บรรทัดที่จัดเวลาแล้ว ข้อความแปลที่วางจะถูกจับคู่กับบรรทัดเหล่านี้ จากนั้นบรรทัดต้นฉบับจะถูกลบ
-
-translation-translation-the-text = ข้อความแปล: บรรทัดที่วาง ซึ่งจะเลื่อนทีละบรรทัดเพื่อให้ตรงกับต้นฉบับ
-
 translation-original = ต้นฉบับ
 
 translation-add-line = เพิ่มบรรทัด
@@ -40,8 +34,6 @@ translation-joins-the-selected-line-with-15047200 = รวมบรรทัด�
 translation-deletes-the-selected-line-the-44dab858 = ลบบรรทัดที่เลือกและเลื่อนบรรทัดต้นฉบับขึ้น
 
 translation-deletes-the-selected-line-the-9eb70e2e = ลบบรรทัดที่เลือกและเลื่อนบรรทัดข้อความแปลขึ้น
-
-translation-close = ปิด
 
 translation-join-lines = รวมบรรทัด
 
