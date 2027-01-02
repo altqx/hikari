@@ -308,6 +308,7 @@ source-control-delete-anyway = Excluir mesmo assim
 source-control-undo-commit-title = Desfazer o último commit
 source-control-undo-commit-question = Desfazer o último commit? As alterações dele permanecem em stage.
 source-control-undo-commit-joins-staged = Elas ficarão em stage junto com o que você já colocou em stage.
+source-control-commit-undone-title = Último commit desfeito
 source-control-commit-undone = As alterações dele estão em stage. O Git ainda guarda o commit como { $commit }.
 source-control-undo-commit-now = Desfazer o commit
 source-control-amend-title = Emendar o último commit

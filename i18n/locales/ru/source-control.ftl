@@ -322,6 +322,7 @@ source-control-delete-anyway = Всё равно удалить
 source-control-undo-commit-title = Отменить последний коммит
 source-control-undo-commit-question = Отменить последний коммит? Его изменения останутся в индексе.
 source-control-undo-commit-joins-staged = Они окажутся в индексе вместе с уже проиндексированными изменениями.
+source-control-commit-undone-title = Последний коммит отменён
 source-control-commit-undone = Его изменения остались в индексе. Git всё ещё хранит этот коммит как { $commit }.
 source-control-undo-commit-now = Отменить коммит
 source-control-amend-title = Дополнить последний коммит

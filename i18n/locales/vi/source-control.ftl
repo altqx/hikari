@@ -265,6 +265,7 @@ source-control-delete-anyway = Vẫn xoá
 source-control-undo-commit-title = Hoàn tác commit gần nhất
 source-control-undo-commit-question = Hoàn tác commit gần nhất? Các thay đổi vẫn được giữ trong vùng đệm.
 source-control-undo-commit-joins-staged = Chúng sẽ nằm trong vùng đệm cùng với các thay đổi đã có ở đó.
+source-control-commit-undone-title = Đã hoàn tác commit gần nhất
 source-control-commit-undone = Các thay đổi vẫn nằm trong vùng đệm. Git vẫn giữ commit này là { $commit }.
 source-control-undo-commit-now = Hoàn tác commit
 source-control-amend-title = Sửa commit gần nhất

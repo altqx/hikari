@@ -269,6 +269,7 @@ source-control-delete-anyway = 그래도 삭제
 source-control-undo-commit-title = 마지막 커밋 실행 취소
 source-control-undo-commit-question = 마지막 커밋을 실행 취소하시겠습니까? 변경 사항은 스테이징된 상태로 유지됩니다.
 source-control-undo-commit-joins-staged = 이미 스테이징한 변경 사항과 함께 스테이징됩니다.
+source-control-commit-undone-title = 마지막 커밋을 실행 취소했습니다
 source-control-commit-undone = 변경 사항은 스테이징되어 있습니다. 커밋은 Git에 { $commit }(으)로 남아 있습니다.
 source-control-undo-commit-now = 커밋 실행 취소
 source-control-amend-title = 마지막 커밋 수정

@@ -269,6 +269,7 @@ source-control-delete-anyway = ลบต่อไป
 source-control-undo-commit-title = เลิกทำคอมมิตล่าสุด
 source-control-undo-commit-question = เลิกทำคอมมิตล่าสุดหรือไม่? การเปลี่ยนแปลงของคอมมิตจะยังคงสเตจอยู่
 source-control-undo-commit-joins-staged = การเปลี่ยนแปลงเหล่านี้จะถูกสเตจรวมกับรายการที่คุณสเตจไว้แล้ว
+source-control-commit-undone-title = เลิกทำคอมมิตล่าสุดแล้ว
 source-control-commit-undone = การเปลี่ยนแปลงของคอมมิตยังสเตจอยู่ Git ยังเก็บคอมมิตนี้ไว้เป็น { $commit }
 source-control-undo-commit-now = เลิกทำคอมมิต
 source-control-amend-title = แก้ไขคอมมิตล่าสุด

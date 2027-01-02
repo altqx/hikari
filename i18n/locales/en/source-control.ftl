@@ -300,6 +300,7 @@ source-control-delete-anyway = Delete anyway
 source-control-undo-commit-title = Undo the last commit
 source-control-undo-commit-question = Undo the last commit? Its changes stay staged.
 source-control-undo-commit-joins-staged = They’ll be staged together with what you’ve already staged.
+source-control-commit-undone-title = Last commit undone
 source-control-commit-undone = Its changes are staged. Git still has the commit as { $commit }.
 source-control-undo-commit-now = Undo the commit
 source-control-amend-title = Amend the last commit

@@ -265,6 +265,7 @@ source-control-delete-anyway = このまま削除
 source-control-undo-commit-title = 直前のコミットを取り消す
 source-control-undo-commit-question = 直前のコミットを取り消しますか？変更はステージ済みのまま残ります。
 source-control-undo-commit-joins-staged = すでにステージ済みの変更と一緒にステージされます。
+source-control-commit-undone-title = 直前のコミットを取り消しました
 source-control-commit-undone = 変更はステージ済みです。コミットは { $commit } として Git に残っています。
 source-control-undo-commit-now = コミットを取り消す
 source-control-amend-title = 直前のコミットを修正

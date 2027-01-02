@@ -311,6 +311,7 @@ source-control-delete-anyway = Usuń mimo to
 source-control-undo-commit-title = Cofnij ostatni commit
 source-control-undo-commit-question = Cofnąć ostatni commit? Jego zmiany pozostaną przygotowane.
 source-control-undo-commit-joins-staged = Zostaną przygotowane razem z tym, co już masz przygotowane.
+source-control-commit-undone-title = Cofnięto ostatni commit
 source-control-commit-undone = Jego zmiany są przygotowane. Git nadal przechowuje ten commit jako { $commit }.
 source-control-undo-commit-now = Cofnij commit
 source-control-amend-title = Popraw ostatni commit

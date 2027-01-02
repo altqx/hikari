@@ -265,6 +265,7 @@ source-control-delete-anyway = 強制刪除
 source-control-undo-commit-title = 復原上一次提交
 source-control-undo-commit-question = 要復原上一次提交嗎？其中的變更會保留在暫存區。
 source-control-undo-commit-joins-staged = 這些變更會與您已暫存的內容一起暫存。
+source-control-commit-undone-title = 已復原上一次提交
 source-control-commit-undone = 其中的變更已暫存。Git 仍以 { $commit } 保留該提交。
 source-control-undo-commit-now = 復原提交
 source-control-amend-title = 修正上一次提交

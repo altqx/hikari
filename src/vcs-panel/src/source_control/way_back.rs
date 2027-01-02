@@ -30,7 +30,7 @@ pub(super) fn head_moved_by(
 }
 
 pub(super) fn tell_undone_commit(flow: &Flow, moved: HeadMove, cx: &mut AsyncWindowContext) {
-    let title = "source-control-undo-commit-title";
+    let title = "source-control-commit-undone-title";
     tell(flow, moved, FilesGoBack::No, title, cx, |commit, cx| {
         tr_args(
             cx,

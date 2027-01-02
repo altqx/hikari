@@ -265,6 +265,7 @@ source-control-delete-anyway = 仍要删除
 source-control-undo-commit-title = 撤销上次提交
 source-control-undo-commit-question = 撤销上次提交？其更改将保持暂存状态。
 source-control-undo-commit-joins-staged = 这些更改将与您已暂存的内容一起暂存。
+source-control-commit-undone-title = 已撤销上次提交
 source-control-commit-undone = 其更改已暂存。Git 仍以 { $commit } 保留该提交。
 source-control-undo-commit-now = 撤销提交
 source-control-amend-title = 修改上次提交

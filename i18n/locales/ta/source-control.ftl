@@ -300,6 +300,7 @@ source-control-delete-anyway = எப்படியும் நீக்கு
 source-control-undo-commit-title = கடைசி கமிட்டைச் செயல்தவிர்
 source-control-undo-commit-question = கடைசி கமிட்டைச் செயல்தவிர்க்கவா? அதன் மாற்றங்கள் ஆயத்தப்படுத்திய நிலையிலேயே இருக்கும்.
 source-control-undo-commit-joins-staged = நீங்கள் ஏற்கெனவே ஆயத்தப்படுத்தியவற்றுடன் சேர்த்து அவையும் ஆயத்தப்படுத்தப்படும்.
+source-control-commit-undone-title = கடைசி கமிட் செயல்தவிர்க்கப்பட்டது
 source-control-commit-undone = அதன் மாற்றங்கள் ஆயத்தப்படுத்திய நிலையில் உள்ளன. Git இன்னும் அந்தக் கமிட்டை { $commit } என வைத்துள்ளது.
 source-control-undo-commit-now = கமிட்டைச் செயல்தவிர்
 source-control-amend-title = கடைசி கமிட்டைத் திருத்தி அமை

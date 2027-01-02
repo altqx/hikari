@@ -265,6 +265,7 @@ source-control-delete-anyway = Tetap hapus
 source-control-undo-commit-title = Urungkan komit terakhir
 source-control-undo-commit-question = Urungkan komit terakhir? Perubahannya tetap dalam status disiapkan.
 source-control-undo-commit-joins-staged = Perubahannya akan disiapkan bersama yang sudah Anda siapkan.
+source-control-commit-undone-title = Komit terakhir diurungkan
 source-control-commit-undone = Perubahannya dalam status disiapkan. Git masih menyimpan komit ini sebagai { $commit }.
 source-control-undo-commit-now = Urungkan komit
 source-control-amend-title = Ubah komit terakhir
