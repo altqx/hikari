@@ -194,6 +194,12 @@ grid-status-final = Hoàn thiện
 
 grid-line-details = Chi tiết dòng
 
+grid-set-style = Đặt kiểu chữ
+
+grid-set-style-ask = Đặt kiểu chữ…
+
+grid-show-notes = Xem ghi chú
+
 grid-speaker-ask = Người nói…
 
 grid-set-speaker = Đặt người nói

@@ -15,6 +15,7 @@ use crate::doc_ext::{
     insert_shared_before, mark_line_changed, ms, ms_of, select_all_ids, select_only,
     without_blocks, zero_it,
 };
+use crate::line_details::selected_lines;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InsertWhere {
@@ -586,6 +587,32 @@ pub fn swap_lines(session: &mut DocumentSession) -> Result<(), CommandRefusal> {
     };
     session.set_selection(selection);
     Ok(())
+}
+
+/// Gives every selected Line the style `style` in one step.
+pub fn set_style(
+    session: &mut DocumentSession,
+    style: &[u8],
+    visible: Option<&dyn Fn(LineId) -> bool>,
+) -> Result<(), CommandRefusal> {
+    let lines: BTreeSet<LineId> = selected_lines(session, visible)
+        .filter(|line| *line.style != *style)
+        .map(|line| line.id)
+        .collect();
+    if lines.is_empty() {
+        return Ok(());
+    }
+    session.run_on_unlocked(Command::new(
+        b"Set style",
+        session.revision(),
+        lines.clone(),
+        true,
+        |document| {
+            lines
+                .iter()
+                .all(|&line| edit_line(document, line, |line| line.style = style.into()))
+        },
+    ))
 }
 
 struct LineTree {

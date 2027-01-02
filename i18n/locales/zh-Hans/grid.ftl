@@ -198,6 +198,12 @@ grid-status-final = 定稿
 # The menu with a line's speaker, status, forced and sound description marks, in .hss files
 grid-line-details = 行详情
 
+grid-set-style = 设置样式
+
+grid-set-style-ask = 设置样式…
+
+grid-show-notes = 显示备注
+
 grid-speaker-ask = 发言人…
 
 grid-set-speaker = 设置发言人

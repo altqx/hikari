@@ -25,7 +25,8 @@ use hikari_shell::{
     CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, DocumentSessionEntity,
     GRID_AI_MENU, GRID_AI_QUICK_ACTIONS, HotkeyWindow, I18nHandle, LogNoticeRequest, LogSeverity,
     MediaSessionHandle, MenuItem, QuickActionsHandle, ServiceRegistryGlobal, SettingsHandle,
-    WorkspaceHandle, active_session_entity, log_notice, register_panel_menu, show_status_message,
+    WorkspaceHandle, active_session_entity, log_notice, register_panel_menu,
+    register_submenu_provider, show_status_message,
 };
 use hikari_subtitle::{LineId, LineVisibility, Record, SubtitleFormat};
 use hikari_tools::text_commands::{self, TextCommand, TextServices};
@@ -35,6 +36,7 @@ use crate::context_menu::counted;
 use crate::line_details::show_only_menu;
 use crate::made_rows::{BakeFor, asks_to_bake};
 use crate::selection_facts::SelectionFact;
+use crate::set_style::{SET_STYLE, style_rows};
 use crate::video_commands::{select_visible_lines, snap_to_keyframe};
 use crate::view::{GridView, PANEL_GRID, has_aegisub_folds};
 
@@ -343,7 +345,7 @@ const TAG_MODES: [(&str, GridTagsMode); 3] = [
 ];
 
 #[derive(Clone, Copy)]
-enum Need {
+pub(crate) enum Need {
     Session,
     Selection,
     Video,
@@ -583,7 +585,16 @@ fn register(
     need: Need,
     run: impl Fn(&mut App) -> Result<Value, CommandError> + Send + Sync + 'static,
 ) {
-    reg.register_handler(id, move |_args, _window, cx| run(cx));
+    register_with_args(reg, id, need, move |_args, cx| run(cx));
+}
+
+pub(crate) fn register_with_args(
+    reg: &mut CommandRegistry,
+    id: &'static str,
+    need: Need,
+    run: impl Fn(&Value, &mut App) -> Result<Value, CommandError> + Send + Sync + 'static,
+) {
+    reg.register_handler(id, move |args, _window, cx| run(args, cx));
     reg.set_availability(id, move |cx| available(need, cx));
 }
 
@@ -734,9 +745,11 @@ pub fn register_grid_commands(window: WindowId, grid: WeakEntity<GridView>, cx: 
     grids.retain(|_, grid| grid.upgrade().is_some());
     grids.insert(window, grid);
     register_panel_menu(cx, PANEL_GRID, grid_panel_menu_items);
+    register_submenu_provider(cx, SET_STYLE, style_rows);
     cx.update_global::<CommandRegistry, _>(|reg, _| {
         use Need::{Selection, Session, Video};
         crate::line_details::register(reg);
+        crate::set_style::register(reg);
         for id in CHANGES_CHOSEN_LINES {
             reg.set_ask_first(id, move |window, cx| {
                 active_grid(cx)

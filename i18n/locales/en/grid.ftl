@@ -226,6 +226,12 @@ grid-status-final = Final
 # The menu with a line's speaker, status, forced and sound description marks, in .hss files
 grid-line-details = Line details
 
+grid-set-style = Set style
+
+grid-set-style-ask = Set style…
+
+grid-show-notes = Show notes
+
 grid-speaker-ask = Speaker…
 
 grid-set-speaker = Set speaker

@@ -226,6 +226,12 @@ grid-status-final = ฉบับสมบูรณ์
 # The menu with a line's speaker, status, forced and sound description marks, in .hss files
 grid-line-details = รายละเอียดบรรทัด
 
+grid-set-style = ตั้งสไตล์
+
+grid-set-style-ask = ตั้งสไตล์…
+
+grid-show-notes = แสดงโน้ต
+
 grid-speaker-ask = ผู้พูดบท…
 
 grid-set-speaker = ตั้งค่าผู้พูดบท

@@ -210,6 +210,12 @@ grid-status-final = 최종
 # The menu with a line's speaker, status, forced and sound description marks, in .hss files
 grid-line-details = 줄 세부 정보
 
+grid-set-style = 스타일 설정
+
+grid-set-style-ask = 스타일 설정…
+
+grid-show-notes = 메모 보기
+
 grid-speaker-ask = 화자…
 
 grid-set-speaker = 화자 설정
