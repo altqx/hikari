@@ -37,6 +37,7 @@ use crate::chapters::{
 pub const PANEL_CHAPTERS: &str = "Chapters";
 pub const ADD_CHAPTER_COMMAND: &str = "VIDEO_ADD_CHAPTER";
 pub const EDIT_CHAPTERS_COMMAND: &str = "chapters.edit";
+const CONVERT_TO_HSS_COMMAND: &str = "GLOBAL_CONVERT_TO_HSS";
 
 const ROW_HEIGHT: f32 = 26.0;
 const NESTED_INDENT: f32 = 16.0;
@@ -568,6 +569,11 @@ impl Render for ChaptersPanelView {
             Some(rows) if !rows.is_empty() => None,
             _ => Some("matroska-mux-chapters-empty"),
         };
+        let convert = (self.rows.is_none() && self.session.is_some()).then(|| {
+            Button::new("chapters-convert-to-hss", self.t("hss-offer-convert", cx))
+                .icon("convert-to-hss")
+                .on_click(|_: &ClickEvent, window, cx| run(CONVERT_TO_HSS_COMMAND, window, cx))
+        });
         let body = match empty {
             Some(text) => div()
                 .flex_1()
@@ -575,7 +581,11 @@ impl Render for ChaptersPanelView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(EmptyStateView::new(self.t(text, cx)).with_icon("chapters"))
+                .child(
+                    EmptyStateView::new(self.t(text, cx))
+                        .with_icon("chapters")
+                        .when_some(convert, EmptyStateView::with_button),
+                )
                 .into_any_element(),
             None => {
                 let rows: Vec<_> = self

@@ -106,7 +106,7 @@ Q924, Q931–Q933:
   Chapters in an included `.hss` are dropped, with a note in Problems.
 - **Times** (Q933). With a video loaded, a chapter snaps to the start of its frame and is stored as the millisecond-rounded time mkvmerge writes for that frame. Variable frame rate goes through the timecodes. There is no 1 ms early shift.
 - **On the seek bar**, each chapter of the default edition is a 1-unit tick in `muted`, with its name as the tooltip, as in [video-controls.md](video-controls.md).
-- **The Chapters panel** (panel 23) lists the default edition's chapters flat in the Simple sense: time, name, and the hidden glyph. A double-click seeks; **Add chapter here** (Video 2047) adds one at the current frame.
+- **The Chapters panel** (panel 23) lists the default edition's chapters flat in the Simple sense: time, name, and the hidden glyph. A double-click seeks; **Add chapter here** (Video 2047) adds one at the current frame. In a file that isn't a `.hss`, the empty panel has **Convert to .hss…**.
 
 ### The chapter editor
 
