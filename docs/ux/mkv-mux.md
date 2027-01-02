@@ -110,7 +110,7 @@ Q924, Q931–Q933:
 
 ### The Chapters panel
 
-Panel 23 is where chapters are edited ([ADR 0042](../adr/0042-the-document-stays-in-reach.md)). Every change goes to the document at once, as one undo step; there is nothing to apply. **Edit chapters…** in the Mux window and the `chapters.edit` command show the panel with a chapter selected: the one selected before, the one the video is in, or the first. In a file that isn't a `.hss`, the panel says so and has **Convert to .hss…**.
+Panel 23 is where chapters are edited ([ADR 0042](../adr/0042-the-document-stays-in-reach.md)). Every change goes to the document at once, as one undo step; there is nothing to apply. It opens beside Find the first time. **Edit chapters…** in the Mux window and the `chapters.edit` command show the panel with a chapter selected: the one selected before, the one the video is in, or the first. In a file that isn't a `.hss`, the panel says so and has **Convert to .hss…**.
 
 - **The list** is a tree with the start, the end when any chapter has one, the name, a warning glyph with a fault's reason read out, and the hidden glyph. Editions are rows when the file has more than one.
 - **Editing in place.** A double-click on a name or time edits it. F2 edits the name; Tab and Shift+Tab go on to the start and the end. Enter or leaving the field keeps it, and Esc takes it back. A value that can't be used stays in its field with the reason below, and isn't applied. Undo and Save keep what is being typed first.
