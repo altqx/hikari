@@ -3,7 +3,7 @@
 use crate::io::TempDir;
 use hikari_ass::{SaveOptions, encode_ass, load_ass, load_srt};
 use hikari_document::{
-    AttachmentKind, AttachmentWarning, AttachmentWindowModel, Document, DocumentSession,
+    AttachmentFile, AttachmentKind, AttachmentList, AttachmentWarning, Document, DocumentSession,
     ExtractOutcome, LARGE_ATTACHMENT_BYTES, LARGE_TOTAL_BYTES, atomic_write, attach_loaded_files,
     attachment_file_path, attachment_rows, can_attach, extract_attachment, load_ass_file_sync,
     load_attachment_files, remove_attachments, safe_attachment_name,
@@ -54,8 +54,10 @@ fn restricted_font_bytes() -> Vec<u8> {
 }
 
 fn attach_files(session: &mut DocumentSession, kind: AttachmentKind, paths: &[PathBuf]) -> bool {
-    load_attachment_files(paths)
-        .is_ok_and(|files| attach_loaded_files(session, kind, &files, false))
+    load_attachment_files(paths).is_ok_and(|files| match kind {
+        AttachmentKind::Font => attach_loaded_files(session, &files, &[]),
+        AttachmentKind::Graphic => attach_loaded_files(session, &[], &files),
+    })
 }
 
 fn attachment_warnings(
@@ -64,7 +66,12 @@ fn attachment_warnings(
     paths: &[PathBuf],
 ) -> Vec<AttachmentWarning> {
     let files = load_attachment_files(paths).unwrap();
-    hikari_document::attachment_warnings(session, fonts, &files)
+    let (fonts, graphics) = if fonts {
+        (files, vec![])
+    } else {
+        (vec![], files)
+    };
+    hikari_document::attachment_warnings(session, &fonts, &graphics)
 }
 
 fn session_with_graphics(files: &[(&str, &[u8])]) -> DocumentSession {
@@ -256,7 +263,7 @@ fn the_window_lists_removes_and_follows_undo() {
         &[fixture("red.png")]
     ));
 
-    let mut model = AttachmentWindowModel::from_session(&session);
+    let mut model = AttachmentList::from_session(&session);
     assert_eq!(model.rows().len(), 1);
     assert_eq!(model.rows()[0].name, "red.png");
     assert!(!model.is_empty());
@@ -279,6 +286,45 @@ fn the_window_lists_removes_and_follows_undo() {
     assert_eq!(model.rows().len(), 1);
     assert_eq!(model.rows()[0].name, "red.png");
     assert!(model.can_attach());
+}
+
+#[test]
+fn the_selection_stays_on_its_attachments_when_others_come_and_go() {
+    let mut session =
+        session_with_graphics(&[("a", b"1"), ("b", b"2"), ("same", b"3"), ("same", b"3")]);
+    let mut list = AttachmentList::from_session(&session);
+    list.choose(1, false, false);
+    list.choose(3, false, true);
+    assert!(remove_attachments(&mut session, &[0]));
+    list.sync(&session);
+    assert_eq!(list.selected_rows(), [0, 2]);
+    assert!(remove_attachments(&mut session, &[0]));
+    list.sync(&session);
+    assert_eq!(list.selected_rows(), [1]);
+}
+
+#[test]
+fn fonts_and_graphics_dropped_together_are_one_step() {
+    let mut session = session_with_graphics(&[("a.png", b"1")]);
+    let file = |name: &str| AttachmentFile {
+        name: name.to_owned(),
+        bytes: b"bytes".to_vec(),
+    };
+    assert!(attach_loaded_files(
+        &mut session,
+        &[file("Sans.ttf")],
+        &[file("b.png")]
+    ));
+    let names = |session: &DocumentSession| -> Vec<(String, bool)> {
+        let rows = hikari_document::attachment_rows(session).into_iter();
+        rows.map(|row| (row.name, row.font)).collect()
+    };
+    let mut added = names(&session);
+    added.sort();
+    let expected = [("Sans_0.ttf", true), ("a.png", false), ("b.png", false)];
+    assert_eq!(added, expected.map(|(name, font)| (name.to_owned(), font)));
+    assert!(session.undo());
+    assert_eq!(names(&session), [("a.png".to_owned(), false)]);
 }
 
 #[test]
@@ -321,7 +367,7 @@ fn extract_refuses_directories_and_symlinks() {
 #[test]
 fn rows_are_chosen_like_qt_final() {
     let session = session_with_graphics(&[("a", b"1"), ("b", b"2"), ("c", b"3"), ("d", b"4")]);
-    let mut model = AttachmentWindowModel::from_session(&session);
+    let mut model = AttachmentList::from_session(&session);
     let (shift, ctrl) = (true, true);
 
     model.choose(1, false, false);

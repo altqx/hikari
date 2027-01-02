@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-pub mod attachments_window;
+pub mod attachments_panel;
 pub mod cloud_styles;
 pub mod dialog_window;
 pub mod export_dialog;
@@ -87,6 +87,7 @@ pub(crate) fn refused_edit_key(session: &DocumentSession) -> Option<&'static str
     })
 }
 
+pub use attachments_panel::ATTACHMENTS_PANEL_NAME;
 pub use export_dialog::{
     BeforeExportState, EXPORT_COMMAND_ID, EXPORT_FORMATS, ExportDialogView, ExportFormatMeta,
     ExportFrameTimes, ExportLineScope, ExportLossGroup, ExportQuestion, ExportQuestionKind,
@@ -577,6 +578,7 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
             store.register(SelectLinesPanelRegistration);
             store.register(ShiftTimesPanelRegistration);
             store.register(minor_dialogs::RemoveTagsPanelRegistration);
+            store.register(attachments_panel::AttachmentsPanelRegistration);
             store.register(TimingPostprocessorPanelRegistration);
             store.register(StyleManagerPanelRegistration);
             store.register(ProblemsPanelRegistration);
@@ -800,6 +802,6 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
             });
             reg.set_needs(CLEAN_STYLES_COMMAND_ID, &[Need::Document]);
         });
-        attachments_window::register_attachments_command(cx);
+        attachments_panel::register_attachments_command(cx);
     }
 }

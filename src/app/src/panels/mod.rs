@@ -87,6 +87,7 @@ const PANEL_ORDER: &[&str] = &[
     ids::TIMING,
     ids::POSTPROCESSOR,
     ids::REMOVE_TAGS,
+    ids::ATTACHMENTS,
     ids::HISTORY,
     ids::SEARCH,
     ids::SELECT_LINES,

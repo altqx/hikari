@@ -625,6 +625,11 @@ pub fn default_menu_bar() -> MenuBarModel {
                             vec![],
                         ),
                         MenuItem::submenu(
+                            "view-panels-attachments",
+                            "attachments-attachments-67eef1e3",
+                            vec![],
+                        ),
+                        MenuItem::submenu(
                             "view-panels-history",
                             "main-window-history-ad218f7e",
                             vec![],
