@@ -95,3 +95,18 @@ Found on the way: the Style manager's message box kept "Status of deleted styles
 commit errors (A7); its errors are titled "New style" and "Save style" now. `font_catalogs_controller.cpp:393`
 says legacy logged "Cannot add external font file" silently, but the hook at application.cpp:814 logs it as a
 notice; NT1 keeps that (a warning toast titled "Font catalogs").
+
+## C. Questions that became notices (2027-01-02)
+
+[ADR 0042](../adr/0042-the-document-stays-in-reach.md): what one undo step takes back runs at once and a toast offers Undo.
+
+| Question before | Now |
+|---|---|
+| Close all tabs? | None. The tabs of the window close, and only unsaved work is asked about |
+| Open the next / previous video in this folder? | The video opens; a toast titled "Next file" or "Previous file" names it, or says there is none |
+| Turn off Translation mode? | Toast "Translation mode turned off" with Undo |
+| Update the rules? | Toast "Rules updated" with Undo |
+| Import chapters: Keep both / Replace | Both are kept; toast "Added N chapters" with Replace and Undo |
+| Chapters added. Delete the source lines? | The same toast, with Delete lines |
+| Delete the layout “X”? | Toast "Deleted the layout “X”" with Undo, which puts back the same record in the same place. With toasts off the question stays |
+| Reopen with encoding (a dialog with a list) | A quick pick. A tab with unsaved changes still asks: Reopen / Cancel |
