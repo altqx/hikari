@@ -51,7 +51,7 @@ The tab order is the fold toggle, the find field, Match case, Regular expression
 
 Edit › Select lines… (`GLOBAL_OPEN_SELECT_LINES`) shows the **Select lines** panel and puts the caret in its search text. Its dock id is `SelectLines`, and it sits beside Find in the side bar. A side bar saved before the panel existed gains it the first time the command runs.
 
-- **Search:** the text, With or Without, Contains · Exact match · Regular expressions, Match case, the field (In), Dialogue and Comments, and what to do with the selection. The styles button fills in an expression for the chosen styles.
+- **Search:** the text, With or Without, Match (a list: Contains, Exact match, Regular expressions), Match case, the field (In), Dialogue and Comments, and what to do with the selection. The styles button fills in an expression for the chosen styles.
 - **Then** says what happens to the lines: Do nothing, Copy, Cut, Move to beginning, Move to end, Set as comment or Delete.
 - **The count** ("12 lines match") follows the search, the document and the lines the Grid shows.
 - **The button** names what it will do and to how many lines: "Select 12 lines", "Delete 12 lines". It is disabled when nothing would happen. With more than one document open, a second button does the same in all tabs, with its own count, and leaves the reference alone.

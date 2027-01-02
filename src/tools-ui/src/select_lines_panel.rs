@@ -617,7 +617,7 @@ impl SelectLinesPanel {
         current: T,
         set: fn(&mut Self, T, &mut Context<Self>),
         cx: &Context<Self>,
-    ) -> AnyElement {
+    ) -> ComboBox {
         let panel = cx.weak_entity();
         let names = choices.iter().map(|(_, key)| text(key, cx)).collect();
         ComboBox::new(id, names, Some(index_of(choices, current)))
@@ -625,7 +625,6 @@ impl SelectLinesPanel {
             .on_select(move |index, _, cx| {
                 let _ = panel.update(cx, |this, cx| set(this, choices[index].0, cx));
             })
-            .into_any_element()
     }
 
     fn check_box(
@@ -740,20 +739,16 @@ impl SelectLinesPanel {
                 });
             }
         });
-        let match_kind = SegmentedButtons::new(
-            "selectMatch",
-            MATCHES
-                .iter()
-                .map(|(_, key)| Segment::new(text(key, cx)))
-                .collect(),
-            index_of(&MATCHES, self.opts.match_kind),
-        )
-        .aria_label(text("select-lines-match", cx))
-        .wraps_labels()
-        .disabled(overlaps)
-        .on_activate(move |index, _, cx| {
-            let _ = panel.update(cx, |this, cx| this.set_match_kind(MATCHES[index].0, cx));
-        });
+        let match_kind = self
+            .choice(
+                "selectMatch",
+                "select-lines-match",
+                &MATCHES,
+                self.opts.match_kind,
+                Self::set_match_kind,
+                cx,
+            )
+            .disabled(overlaps);
         let match_case = self
             .check_box(
                 "selectMatchCase",
@@ -821,10 +816,10 @@ impl SelectLinesPanel {
                 side_by_side().child(match_case).into_any_element(),
                 cx,
             ))
-            .child(row(Some(LABELS[2]), field, cx))
+            .child(row(Some(LABELS[2]), field.into_any_element(), cx))
             .child(row(Some(LABELS[3]), lines.into_any_element(), cx))
-            .child(row(Some(LABELS[4]), mode, cx))
-            .child(row(Some(LABELS[5]), action, cx))
+            .child(row(Some(LABELS[4]), mode.into_any_element(), cx))
+            .child(row(Some(LABELS[5]), action.into_any_element(), cx))
     }
 
     fn footer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
