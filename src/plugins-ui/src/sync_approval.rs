@@ -18,7 +18,7 @@ use hikari_plugin_runtime::sync_bridge::{
 };
 use hikari_shell::controls::Button;
 use hikari_shell::{LocaleDirectionExt as _, ToastLevel, program_direction};
-use hikari_theme::ThemeMetrics;
+use hikari_theme::{ThemeMetrics, TypeRole, UiFontStyled as _};
 
 use crate::installing::{
     change_files, download_problem_text, localized, no_user_folder, plugin_installer,
@@ -647,9 +647,9 @@ fn inspect_pending_in_index(id: &str, index: Option<&MarketIndex>, cx: &App) -> 
     }
 }
 
-fn small_text(text: String, colour: Rgba) -> Div {
+fn small_text(text: String, colour: Rgba, cx: &App) -> Div {
     div()
-        .text_size(px(12.0))
+        .type_role(TypeRole::SMALL, cx)
         .text_color(colour)
         .child(SharedString::from(text))
 }
@@ -705,7 +705,7 @@ pub(crate) fn sync_approval_section(_window: &mut Window, cx: &App) -> Option<An
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(SharedString::from(heading)),
             )
-            .child(small_text(subtitle, c.muted));
+            .child(small_text(subtitle, c.muted, cx));
 
         for (idx, item) in pending.into_iter().enumerate() {
             let id = item.id.clone();
@@ -828,16 +828,16 @@ pub(crate) fn sync_approval_section(_window: &mut Window, cx: &App) -> Option<An
                         )
                         .child(
                             div()
-                                .text_size(px(11.0))
+                                .type_role(TypeRole::CAPTION, cx)
                                 .text_color(c.muted)
                                 .child(SharedString::from(id.clone())),
                         ),
                 )
-                .child(small_text(source_text, c.muted))
-                .child(small_text(perm_text, perm_colour));
+                .child(small_text(source_text, c.muted, cx))
+                .child(small_text(perm_text, perm_colour, cx));
 
             if let Some((_, err)) = last_error.as_ref().filter(|(eid, _)| eid == &id) {
-                row = row.child(small_text(err.clone(), c.danger));
+                row = row.child(small_text(err.clone(), c.danger, cx));
             }
 
             row = row.child(
@@ -874,11 +874,11 @@ pub(crate) fn sync_approval_section(_window: &mut Window, cx: &App) -> Option<An
                     .text_color(c.muted)
                     .child(SharedString::from(heading)),
             )
-            .child(small_text(subtitle, c.muted));
+            .child(small_text(subtitle, c.muted, cx));
 
         for item in remote_files {
             let label = format!("{} {} ({})", item.name, item.version, item.id);
-            card = card.child(small_text(label, c.muted).truncate());
+            card = card.child(small_text(label, c.muted, cx).truncate());
         }
         container = container.child(card);
     }
@@ -895,7 +895,7 @@ pub(crate) fn local_file_sync_note(plugin: &ManagedPluginSnapshot, cx: &App) -> 
         return None;
     }
     let note = tr(cx, "plugins-sync-local-file-note", &[]);
-    Some(small_text(note, Colours::active(cx).muted).into_any_element())
+    Some(small_text(note, Colours::active(cx).muted, cx).into_any_element())
 }
 
 #[cfg(test)]
