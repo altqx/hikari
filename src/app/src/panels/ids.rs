@@ -90,7 +90,7 @@ pub(crate) const TOOLS_SIDE_BAR: [&str; 12] = [
     PLUGINS,
 ];
 
-pub(crate) const MINIMUM_BODIES: [(&str, f32, f32); 19] = [
+pub(crate) const MINIMUM_BODIES: [(&str, f32, f32); 20] = [
     (GRID, 240.0, 66.0),
     (REFERENCE, 240.0, 66.0),
     (LOG, 440.0, 76.0),

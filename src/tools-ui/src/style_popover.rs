@@ -229,7 +229,7 @@ impl StyleManagerView {
                 .flex_col()
                 .gap(px(4.0))
                 .child(labels)
-                .child(fields.items_center())
+                .child(fields)
                 .into_any_element()
         };
         let mut out = vec![
@@ -268,7 +268,7 @@ impl StyleManagerView {
                 ),
                 (
                     2,
-                    self.field_label("styles-border-8b15f1bb", style_field::OUTLINE, cx),
+                    self.field_label("styles-border-colour", style_field::OUTLINE, cx),
                 ),
             ]),
             grid.row(vec![

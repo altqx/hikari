@@ -60,6 +60,8 @@ styles-strikethrough = Gạch ngang
 
 styles-border-8b15f1bb = Viền
 
+styles-border-colour = Màu viền
+
 styles-shadow-8c38fec2 = Bóng
 
 styles-opaque-box = Hộp đặc

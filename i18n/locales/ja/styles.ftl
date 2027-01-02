@@ -60,6 +60,8 @@ styles-strikethrough = 取り消し線
 
 styles-border-8b15f1bb = 縁取り
 
+styles-border-colour = 縁取り色
+
 styles-shadow-8c38fec2 = 影
 
 styles-opaque-box = 不透明ボックス

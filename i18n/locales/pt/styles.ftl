@@ -70,6 +70,8 @@ styles-strikethrough = Tachado
 
 styles-border-8b15f1bb = Borda
 
+styles-border-colour = Cor da borda
+
 styles-shadow-8c38fec2 = Sombra
 
 styles-opaque-box = Caixa opaca

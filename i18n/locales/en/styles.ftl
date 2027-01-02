@@ -68,6 +68,8 @@ styles-strikethrough = Strikethrough
 
 styles-border-8b15f1bb = Border
 
+styles-border-colour = Border colour
+
 styles-shadow-8c38fec2 = Shadow
 
 styles-opaque-box = Opaque box

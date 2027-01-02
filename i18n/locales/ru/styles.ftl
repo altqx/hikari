@@ -72,6 +72,8 @@ styles-strikethrough = Зачёркнутый
 
 styles-border-8b15f1bb = Контур
 
+styles-border-colour = Цвет контура
+
 styles-shadow-8c38fec2 = Тень
 
 styles-opaque-box = Непрозрачная рамка

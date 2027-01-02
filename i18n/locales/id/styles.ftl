@@ -60,6 +60,8 @@ styles-strikethrough = Coret
 
 styles-border-8b15f1bb = Garis tepi
 
+styles-border-colour = Warna garis tepi
+
 styles-shadow-8c38fec2 = Bayangan
 
 styles-opaque-box = Kotak buram

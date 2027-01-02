@@ -68,6 +68,8 @@ styles-strikethrough = ขีดฆ่า
 
 styles-border-8b15f1bb = ขอบ
 
+styles-border-colour = สีเส้นขอบ
+
 styles-shadow-8c38fec2 = เงา
 
 styles-opaque-box = กล่องทึบแสง

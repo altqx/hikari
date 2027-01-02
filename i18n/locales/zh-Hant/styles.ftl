@@ -60,6 +60,8 @@ styles-strikethrough = 刪除線
 
 styles-border-8b15f1bb = 邊框
 
+styles-border-colour = 邊框色彩
+
 styles-shadow-8c38fec2 = 陰影
 
 styles-opaque-box = 不透明方框

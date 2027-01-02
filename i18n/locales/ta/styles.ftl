@@ -68,6 +68,8 @@ styles-strikethrough = அடித்தல்
 
 styles-border-8b15f1bb = எல்லை
 
+styles-border-colour = எல்லை நிறம்
+
 styles-shadow-8c38fec2 = நிழல்
 
 styles-opaque-box = ஒளிபுகா பெட்டி

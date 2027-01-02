@@ -12,7 +12,7 @@ use super::{
     current_preset, current_saved_layout, dock, i18n, ids, is_locked, registered, saved_layout_rows,
 };
 
-const PANEL_SUBMENUS: [(&str, &str); 27] = [
+const PANEL_SUBMENUS: [(&str, &str); 28] = [
     ("view-panels-video", ids::VIDEO),
     ("view-panels-audio", ids::AUDIO),
     ("view-panels-grid", ids::GRID),

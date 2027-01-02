@@ -68,6 +68,8 @@ styles-strikethrough = 취소선
 
 styles-border-8b15f1bb = 테두리
 
+styles-border-colour = 테두리 색상
+
 styles-shadow-8c38fec2 = 그림자
 
 styles-opaque-box = 불투명 상자

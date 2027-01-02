@@ -70,6 +70,8 @@ styles-strikethrough = Przekreślenie
 
 styles-border-8b15f1bb = Obwódka
 
+styles-border-colour = Kolor obwódki
+
 styles-shadow-8c38fec2 = Cień
 
 styles-opaque-box = Nieprzezroczyste tło
