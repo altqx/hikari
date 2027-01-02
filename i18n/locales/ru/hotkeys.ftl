@@ -960,7 +960,7 @@ hotkeys-copy-line-effect = Копировать эффект строки
 hotkeys-paste-line-effect = Вставить эффект на выбранные строки
 hotkeys-bake-all-generated-lines = Запечь все сгенерированные строки
 hotkeys-reroll-all-generated-lines = Пересчитать все сгенерированные строки
-hotkeys-update-generated-line-rules = Обновить правила сгенерированных строк…
+hotkeys-update-generated-line-rules = Обновить правила сгенерированных строк
 hotkeys-show-generated-lines = Показывать сгенерированные строки
 
 hotkeys-template-gallery = Шаблоны караоке…

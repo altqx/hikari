@@ -484,9 +484,9 @@ hss-hide-in-the-preview = 미리 보기에서 숨기기
 
 hss-update-rules = 규칙 업데이트
 
-hss-update-rules-title = 규칙을 업데이트하시겠습니까?
+hss-rules-updated = 규칙을 업데이트했습니다
 
-hss-update-rules-text = 생성된 줄이 약간 달라질 수 있습니다. 실행 취소할 수 있습니다.
+hss-rules-updated-text = 생성된 줄이 약간 달라 보일 수 있습니다.
 
 hss-generated-included = 굽지 않음: { $line }번 줄은 포함된 파일에서 왔습니다. 해당 파일에서 구우십시오.
 

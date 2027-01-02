@@ -289,7 +289,7 @@ main-window-copies-what-makes-the-lines = Копирует эффект или �
 main-window-gives-the-selected-lines = Заменяет эффекты выбранных строк скопированным
 main-window-bake-all = &Запечь все
 main-window-reroll-all = Пе&ресчитать все
-main-window-update-rules = &Обновить правила…
+main-window-update-rules = &Обновить правила
 
 main-window-run-templates = Запустить &шаблоны
 main-window-bakes-every-generated-line = Преобразует все сгенерированные строки в обычные редактируемые и отключает их перегенерацию

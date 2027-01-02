@@ -484,9 +484,9 @@ hss-hide-in-the-preview = ซ่อนในตัวอย่าง
 
 hss-update-rules = อัปเดตกฎ
 
-hss-update-rules-title = อัปเดตกฎหรือไม่?
+hss-rules-updated = อัปเดตกฎแล้ว
 
-hss-update-rules-text = บรรทัดที่สร้างขึ้นอาจเปลี่ยนไปเล็กน้อย สามารถเลิกทำได้
+hss-rules-updated-text = บรรทัดที่สร้างขึ้นอาจดูต่างไปเล็กน้อย
 
 hss-generated-included = ไม่ได้ตรึง: บรรทัด { $line } มาจากไฟล์ที่รวมเข้ามา ให้ตรึงในไฟล์นั้น
 

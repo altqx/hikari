@@ -296,7 +296,7 @@ main-window-bake-all = &Cố định tất cả
 
 main-window-reroll-all = Tạo lại &ngẫu nhiên tất cả
 
-main-window-update-rules = Cập nhật &quy tắc…
+main-window-update-rules = Cập nhật &quy tắc
 
 main-window-run-templates = Chạy &mẫu
 

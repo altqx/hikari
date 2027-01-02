@@ -961,7 +961,7 @@ hotkeys-copy-line-effect = வரியின் விளைவை நகலெ
 hotkeys-paste-line-effect = தேர்ந்தெடுத்த வரிகளில் விளைவை ஒட்டு
 hotkeys-bake-all-generated-lines = அனைத்து உருவாக்கப்பட்ட வரிகளையும் நிலைப்படுத்து
 hotkeys-reroll-all-generated-lines = அனைத்து உருவாக்கப்பட்ட வரிகளையும் மீண்டும் உருவாக்கு
-hotkeys-update-generated-line-rules = உருவாக்கப்பட்ட வரிகளின் விதிகளைப் புதுப்பி…
+hotkeys-update-generated-line-rules = உருவாக்கப்பட்ட வரிகளின் விதிகளைப் புதுப்பி
 hotkeys-show-generated-lines = உருவாக்கப்பட்ட வரிகளைக் காட்டு
 
 hotkeys-template-gallery = கரோக்கி வார்ப்புருக்கள்…

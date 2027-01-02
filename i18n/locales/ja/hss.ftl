@@ -465,9 +465,9 @@ hss-hide-in-the-preview = プレビューで隠す
 
 hss-update-rules = ルールを更新
 
-hss-update-rules-title = ルールを更新しますか？
+hss-rules-updated = ルールを更新しました
 
-hss-update-rules-text = 生成行の見た目がわずかに変わることがあります。この操作は元に戻せます。
+hss-rules-updated-text = 生成行の見た目がわずかに変わることがあります。
 
 hss-generated-included = ベイクされませんでした。{ $line } 行目は取り込まれたファイル由来です。取り込み元のファイルでベイクしてください。
 

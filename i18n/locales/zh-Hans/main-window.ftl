@@ -283,7 +283,7 @@ main-window-copies-what-makes-the-lines = 复制当前行的特效或运动，�
 main-window-gives-the-selected-lines = 将已选行的特效替换为已复制的特效
 main-window-bake-all = 全部烘焙(&B)
 main-window-reroll-all = 全部重新随机(&R)
-main-window-update-rules = 更新规则(&U)…
+main-window-update-rules = 更新规则(&U)
 
 main-window-run-templates = 运行模板(&T)
 main-window-bakes-every-generated-line = 将所有生成行转为可编辑的普通行，并停止其源行继续生成

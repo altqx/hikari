@@ -297,7 +297,7 @@ main-window-bake-all = 모두 굽기[&B]
 
 main-window-reroll-all = 모두 다시 뽑기[&R]
 
-main-window-update-rules = 규칙 업데이트…[&U]
+main-window-update-rules = 규칙 업데이트[&U]
 
 main-window-run-templates = 템플릿 실행[&T]
 

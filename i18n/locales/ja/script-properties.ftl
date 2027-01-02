@@ -128,4 +128,4 @@ script-properties-rules-version = HikariSub { $version } のルールを使っ�
 
 script-properties-rules-level = ルールレベル { $level } を使っています。更新するまで、新しいバージョンでもこのルールを維持します。
 
-script-properties-update-rules = ルールを更新…
+script-properties-update-rules = ルールを更新

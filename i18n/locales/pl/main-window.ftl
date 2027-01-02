@@ -302,7 +302,7 @@ main-window-bake-all = &Utrwal wszystko
 
 main-window-reroll-all = &Wylosuj wszystko ponownie
 
-main-window-update-rules = Zaktualizuj &reguły…
+main-window-update-rules = Zaktualizuj &reguły
 
 main-window-run-templates = Uruchom &szablony
 

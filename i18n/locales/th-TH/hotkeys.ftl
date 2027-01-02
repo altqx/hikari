@@ -975,7 +975,7 @@ hotkeys-bake-all-generated-lines = ตรึงบรรทัดที่สร
 
 hotkeys-reroll-all-generated-lines = สุ่มบรรทัดที่สร้างขึ้นทั้งหมดใหม่
 
-hotkeys-update-generated-line-rules = อัปเดตกฎของบรรทัดที่สร้างขึ้น…
+hotkeys-update-generated-line-rules = อัปเดตกฎของบรรทัดที่สร้างขึ้น
 
 hotkeys-show-generated-lines = แสดงบรรทัดที่สร้างขึ้น
 

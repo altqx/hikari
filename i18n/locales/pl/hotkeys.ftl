@@ -975,7 +975,7 @@ hotkeys-bake-all-generated-lines = Utrwal wszystkie wygenerowane linijki
 
 hotkeys-reroll-all-generated-lines = Wylosuj ponownie wszystkie wygenerowane linijki
 
-hotkeys-update-generated-line-rules = Aktualizuj reguły wygenerowanych linijek…
+hotkeys-update-generated-line-rules = Aktualizuj reguły wygenerowanych linijek
 
 hotkeys-show-generated-lines = Pokaż wygenerowane linijki
 

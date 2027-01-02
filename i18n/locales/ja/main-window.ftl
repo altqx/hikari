@@ -283,7 +283,7 @@ main-window-copies-what-makes-the-lines = 現在の行のエフェクトやモ�
 main-window-gives-the-selected-lines = 選択行のエフェクトをコピーしたエフェクトで置き換えます
 main-window-bake-all = すべてベイク(&B)
 main-window-reroll-all = すべてリロール(&R)
-main-window-update-rules = ルールを更新(&U)…
+main-window-update-rules = ルールを更新(&U)
 
 main-window-run-templates = テンプレートを実行(&T)
 main-window-bakes-every-generated-line = すべての生成行を編集可能な通常行に変換し、元のソースからの再生成を止めます

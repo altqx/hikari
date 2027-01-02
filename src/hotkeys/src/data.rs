@@ -2669,7 +2669,7 @@ pub const HOTKEY_NAMES: &[(i32, &str)] = &[
     (5404, "Edit the line’s effect…"),
     (5405, "Bake all generated lines"),
     (5406, "Reroll all generated lines"),
-    (5407, "Update the rules of generated lines…"),
+    (5407, "Update the rules of generated lines"),
     (5408, "Show generated lines"),
     (5411, "Karaoke templates…"),
     (5420, "Copy the line’s effect"),

@@ -288,7 +288,7 @@ main-window-copies-what-makes-the-lines = Copia o efeito ou movimento da linha a
 main-window-gives-the-selected-lines = Substitui os efeitos das linhas selecionadas pelo efeito copiado
 main-window-bake-all = &Fixar tudo
 main-window-reroll-all = &Sortear tudo novamente
-main-window-update-rules = &Atualizar regras…
+main-window-update-rules = &Atualizar regras
 
 main-window-run-templates = Executar &modelos
 main-window-bakes-every-generated-line = Transforma todas as linhas geradas em linhas editáveis e impede que sua origem volte a gerá-las

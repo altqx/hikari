@@ -465,9 +465,9 @@ hss-hide-in-the-preview = 在预览中隐藏
 
 hss-update-rules = 更新规则
 
-hss-update-rules-title = 更新规则级别？
+hss-rules-updated = 已更新规则
 
-hss-update-rules-text = 生成行可能会略有变化，操作可撤销。
+hss-rules-updated-text = 生成行的外观可能会略有变化。
 
 hss-generated-included = 未烘焙：第 { $line } 行来自引入文件，请在该文件中烘焙。
 

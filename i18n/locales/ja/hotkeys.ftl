@@ -961,7 +961,7 @@ hotkeys-copy-line-effect = 行のエフェクトをコピー
 hotkeys-paste-line-effect = 選択行にエフェクトを貼り付け
 hotkeys-bake-all-generated-lines = すべての生成行をベイク
 hotkeys-reroll-all-generated-lines = すべての生成行をリロール
-hotkeys-update-generated-line-rules = 生成行のルールを更新…
+hotkeys-update-generated-line-rules = 生成行のルールを更新
 hotkeys-show-generated-lines = 生成行を表示
 
 hotkeys-template-gallery = カラオケテンプレート…

@@ -545,9 +545,9 @@ hss-hide-in-the-preview = Hide in the preview
 
 hss-update-rules = Update rules
 
-hss-update-rules-title = Update the rules?
+hss-rules-updated = Rules updated
 
-hss-update-rules-text = Generated lines may change slightly. You can undo this.
+hss-rules-updated-text = Generated lines may look slightly different.
 
 hss-generated-included = Not baked: line { $line } comes from an included file. Bake it in that file.
 

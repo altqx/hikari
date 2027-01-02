@@ -961,7 +961,7 @@ hotkeys-copy-line-effect = Copiar efeito da linha
 hotkeys-paste-line-effect = Colar efeito nas linhas selecionadas
 hotkeys-bake-all-generated-lines = Fixar todas as linhas geradas
 hotkeys-reroll-all-generated-lines = Sortear novamente todas as linhas geradas
-hotkeys-update-generated-line-rules = Atualizar regras das linhas geradas…
+hotkeys-update-generated-line-rules = Atualizar regras das linhas geradas
 hotkeys-show-generated-lines = Mostrar linhas geradas
 
 hotkeys-template-gallery = Modelos de karaokê…

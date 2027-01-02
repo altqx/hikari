@@ -974,7 +974,7 @@ hotkeys-bake-all-generated-lines = Cố định tất cả dòng tạo tự đ�
 
 hotkeys-reroll-all-generated-lines = Tạo lại ngẫu nhiên tất cả dòng tạo tự động
 
-hotkeys-update-generated-line-rules = Cập nhật quy tắc cho dòng tạo tự động…
+hotkeys-update-generated-line-rules = Cập nhật quy tắc cho dòng tạo tự động
 
 hotkeys-show-generated-lines = Hiện dòng tạo tự động
 

@@ -81,7 +81,7 @@ All are today's shared bar under the tabs. The `.hss` takes one place in the str
 - **Script properties** gets three parts:
   - **Episode and languages:** Episode, Language, Source language.
   - **Included files:** a list with each file's name, what it holds and **Start later by** (a time, which can be negative); **Add file…**, **Remove**, ↑, ↓, and **Open op.hss**. Only files inside the project folder can be added; for another one the dialog says "Included files must be in the project folder." and offers **Copy it here**.
-  - **Generated lines:** "Made with the rules of HikariSub 0.1. A newer version keeps using them, so nothing changes by itself." **Update rules…** asks "Update the rules? Generated lines may look a little different. You can undo this."
+  - **Generated lines:** "Made with the rules of HikariSub 0.1. A newer version keeps using them, so nothing changes by itself." **Update rules** does it at once, as one undo step. Its toast says "Rules updated" and "Generated lines may look slightly different.", with **Undo**.
 - **The Style editor** gets **Text direction**: Automatic, Left to right or Right to left, and ☐ **Vertical text**.
 - **Included styles** are in the Style editor's list with their file's name in `muted`. Changing one asks: "Change it for every file that uses series-styles.hss, or only here?" **Only in this file** (primary) · **In series-styles.hss** · **Cancel**.
 
@@ -102,7 +102,7 @@ All are today's shared bar under the tabs. The `.hss` takes one place in the str
   - It takes the place of a Line's own effect or motion. The toast says "Pasted the effect on 3 lines", how many had another, and **Undo**. Changes to single generated Lines of the replaced effect go with it.
   - Motion goes only on Lines whose every frame the track covers. Effects go on ordinary Lines, templates on karaoke. A Line that a graph names keeps that graph. The toast counts the Lines left out and why.
   - Karaoke takes the copied style. A file without it gets the style, its templates and its graphs. A file whose own style of that name has other templates gets the copy as "OP 2", so its other karaoke stays as it is.
-- **Subtitles › Generated lines ›** Show generated lines (a tick, Ctrl+Shift+L), Bake all, Reroll all, Update rules…, Run templates. The switch only changes the view; each of the others is one undo step, so Bake all doesn't ask. Its toast says "Baked 97 lines" with **Undo**.
+- **Subtitles › Generated lines ›** Show generated lines (a tick, Ctrl+Shift+L), Bake all, Reroll all, Update rules, Run templates. The switch only changes the view; each of the others is one undo step, so none of them asks. Its toast says "Baked 97 lines" with **Undo**.
 - **Progress:** they are made in the background. The fold says "Making 79 lines…"; after a second a task toast shows with **Cancel**. The earlier result stays in the picture until the new one is ready.
 - **An error** shows on the fold, "Couldn't make lines · gradient needs two points", and in Problems. Enter or a click on it opens Problems.
 

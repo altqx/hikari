@@ -301,7 +301,7 @@ main-window-bake-all = அனைத்தையும் நிலைப்ப�
 
 main-window-reroll-all = அனைத்தையும் மறுசுழற்று (&r)
 
-main-window-update-rules = விதிகளைப் புதுப்பி… (&u)
+main-window-update-rules = விதிகளைப் புதுப்பி (&u)
 
 main-window-run-templates = வார்ப்புருக்களை இயக்கு (&t)
 

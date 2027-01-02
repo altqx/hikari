@@ -961,7 +961,7 @@ hotkeys-copy-line-effect = Salin efek baris
 hotkeys-paste-line-effect = Tempel efek ke baris terpilih
 hotkeys-bake-all-generated-lines = Patenkan semua baris hasil generasi
 hotkeys-reroll-all-generated-lines = Acak ulang semua baris hasil generasi
-hotkeys-update-generated-line-rules = Perbarui aturan baris hasil generasi…
+hotkeys-update-generated-line-rules = Perbarui aturan baris hasil generasi
 hotkeys-show-generated-lines = Tampilkan baris hasil generasi
 
 hotkeys-template-gallery = Templat karaoke…

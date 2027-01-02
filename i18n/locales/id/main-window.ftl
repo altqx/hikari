@@ -283,7 +283,7 @@ main-window-copies-what-makes-the-lines = Menyalin efek atau gerakan baris aktif
 main-window-gives-the-selected-lines = Mengganti efek baris terpilih dengan efek yang disalin
 main-window-bake-all = &Patenkan semua
 main-window-reroll-all = &Acak ulang semua
-main-window-update-rules = Perbarui &aturan…
+main-window-update-rules = Perbarui &aturan
 
 main-window-run-templates = Jalankan &templat
 main-window-bakes-every-generated-line = Mengubah setiap baris hasil generasi menjadi baris biasa dan menghentikan regenerasi sumbernya

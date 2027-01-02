@@ -283,7 +283,7 @@ main-window-copies-what-makes-the-lines = 複製目前列的特效或動態，�
 main-window-gives-the-selected-lines = 以已複製的特效取代選取列的特效
 main-window-bake-all = 全部烘焙(&B)
 main-window-reroll-all = 全部重新隨機(&R)
-main-window-update-rules = 更新規則(&U)…
+main-window-update-rules = 更新規則(&U)
 
 main-window-run-templates = 執行範本(&T)
 main-window-bakes-every-generated-line = 將所有產生列轉為可編輯的一般字幕列，並停止其來源自動重新產生

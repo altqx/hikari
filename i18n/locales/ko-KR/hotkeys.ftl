@@ -975,7 +975,7 @@ hotkeys-bake-all-generated-lines = 생성된 줄 모두 굽기
 
 hotkeys-reroll-all-generated-lines = 생성된 줄 모두 다시 생성
 
-hotkeys-update-generated-line-rules = 생성된 줄의 규칙 업데이트…
+hotkeys-update-generated-line-rules = 생성된 줄의 규칙 업데이트
 
 hotkeys-show-generated-lines = 생성된 줄 표시
 

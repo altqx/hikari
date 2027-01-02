@@ -283,7 +283,7 @@ main-window-copies-what-makes-the-lines = คัดลอกเอฟเฟก�
 main-window-gives-the-selected-lines = แทนที่เอฟเฟกต์ของบรรทัดที่เลือกด้วยเอฟเฟกต์ที่คัดลอกไว้
 main-window-bake-all = &ตรึงทั้งหมด
 main-window-reroll-all = &สุ่มใหม่ทั้งหมด
-main-window-update-rules = &อัปเดตกฎ…
+main-window-update-rules = &อัปเดตกฎ
 
 main-window-run-templates = เรียกใช้&เทมเพลต
 main-window-bakes-every-generated-line = แปลงบรรทัดที่สร้างขึ้นทั้งหมดเป็นบรรทัดปกติที่แก้ไขได้และหยุดการสร้างซ้ำจากต้นทาง

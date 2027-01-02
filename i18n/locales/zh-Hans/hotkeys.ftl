@@ -961,7 +961,7 @@ hotkeys-copy-line-effect = 复制字幕行特效
 hotkeys-paste-line-effect = 将特效粘贴到已选行
 hotkeys-bake-all-generated-lines = 烘焙全部生成行
 hotkeys-reroll-all-generated-lines = 重新随机全部生成行
-hotkeys-update-generated-line-rules = 更新生成行规则…
+hotkeys-update-generated-line-rules = 更新生成行规则
 hotkeys-show-generated-lines = 显示生成行
 
 hotkeys-template-gallery = 卡拉OK 模板…

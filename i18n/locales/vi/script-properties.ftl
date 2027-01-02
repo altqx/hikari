@@ -128,4 +128,4 @@ script-properties-rules-version = Đang dùng quy tắc HikariSub { $version }. 
 
 script-properties-rules-level = Đang dùng mức quy tắc { $level }. Các phiên bản mới hơn sẽ giữ quy tắc này cho đến khi bạn cập nhật.
 
-script-properties-update-rules = Cập nhật quy tắc…
+script-properties-update-rules = Cập nhật quy tắc
