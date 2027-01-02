@@ -967,7 +967,10 @@ fn place_panel(dock: &Entity<DockWorkspace>, name: &str, window: &mut Window, cx
 
 fn joins_find_in_its_side_bar(dock: &Entity<DockWorkspace>, name: &str, cx: &mut App) -> bool {
     let workspace = dock.read(cx);
-    if name != ids::SELECT_LINES || workspace.is_locked(cx) || workspace.remembers_place(name) {
+    if !ids::BESIDE_FIND.contains(&name)
+        || workspace.is_locked(cx)
+        || workspace.remembers_place(name)
+    {
         return false;
     }
     let mut side_bars = workspace.sidebars().clone();
