@@ -158,27 +158,24 @@ matroska-chapters-names-help = { "{n}" } is the chapter’s number.
 matroska-chapters-add = Add
 matroska-chapters-not-read = Couldn’t read the chapters
 matroska-no-chapters-found = No chapters found
-matroska-chapters-already-here = Import chapters
-matroska-file-has-chapters =
+matroska-chapters-added =
     { $count ->
-        [one] This file already has { $count } chapter.
-       *[other] This file already has { $count } chapters.
+        [one] Added { $count } chapter
+       *[other] Added { $count } chapters
     }
-matroska-default-edition-has-chapters =
+matroska-chapters-kept =
     { $count ->
-        [one] The default edition already has { $count } chapter. Other editions stay as they are.
-       *[other] The default edition already has { $count } chapters. Other editions stay as they are.
+        [one] The { $count } chapter already here was kept.
+       *[other] The { $count } chapters already here were kept.
     }
-matroska-chapters-keep-both = Keep both
+matroska-chapters-source-lines =
+    { $count ->
+        [one] Its { $count } source line is still in the file.
+       *[other] Their { $count } source lines are still in the file.
+    }
 matroska-chapters-in-another-edition = Chapters are stored in another edition. Open Edit chapters to view them.
 matroska-chapters-replace = Replace
-matroska-chapters-delete-marked-lines =
-    { $count ->
-        [one] Chapter added. Delete the { $count } source line?
-       *[other] Chapters added. Delete the { $count } source lines?
-    }
 matroska-delete-lines = Delete lines
-matroska-keep-lines = Keep lines
 matroska-edit-chapters-title = Edit chapters
 matroska-edit-chapters-title-of = Edit chapters · { $name }
 matroska-edition-number = Edition { $arg1 }

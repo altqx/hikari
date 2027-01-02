@@ -166,27 +166,12 @@ matroska-chapters-names-help = { "{n}" } คือหมายเลขบท
 matroska-chapters-add = เพิ่ม
 matroska-chapters-not-read = อ่านบทไม่ได้
 matroska-no-chapters-found = ไม่พบบท
-matroska-chapters-already-here = นำเข้าบท
-matroska-file-has-chapters =
-    { $count ->
-        [1] ไฟล์นี้มีอยู่แล้ว 1 บท
-       *[other] ไฟล์นี้มีอยู่แล้ว { $count } บท
-    }
-matroska-default-edition-has-chapters =
-    { $count ->
-        [1] ชุดบทเริ่มต้นมีอยู่แล้ว 1 บท ชุดบทอื่นจะคงไว้ตามเดิม
-       *[other] ชุดบทเริ่มต้นมีอยู่แล้ว { $count } บท ชุดบทอื่นจะคงไว้ตามเดิม
-    }
-matroska-chapters-keep-both = เก็บไว้ทั้งคู่
+matroska-chapters-added = เพิ่มแล้ว { $count } บท
+matroska-chapters-kept = เก็บ { $count } บทที่มีอยู่แล้วไว้
+matroska-chapters-source-lines = บรรทัดต้นทาง { $count } บรรทัดยังอยู่ในไฟล์
 matroska-chapters-in-another-edition = บทถูกเก็บไว้ในชุดบทอื่น เปิดแก้ไขบทเพื่อดู
 matroska-chapters-replace = แทนที่
-matroska-chapters-delete-marked-lines =
-    { $count ->
-        [1] เพิ่มบทแล้ว ลบบรรทัดต้นทาง 1 บรรทัดหรือไม่?
-       *[other] เพิ่มบทแล้ว ลบบรรทัดต้นทาง { $count } บรรทัดหรือไม่?
-    }
 matroska-delete-lines = ลบบรรทัด
-matroska-keep-lines = เก็บบรรทัดไว้
 matroska-edit-chapters-title = แก้ไขบท
 matroska-edit-chapters-title-of = แก้ไขบท · { $name }
 matroska-edition-number = ชุดบทที่ { $arg1 }

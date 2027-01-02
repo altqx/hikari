@@ -168,33 +168,30 @@ matroska-chapters-names-help = { "{n}" } — номер главы.
 matroska-chapters-add = Добавить
 matroska-chapters-not-read = Не удалось прочитать главы
 matroska-no-chapters-found = Главы не найдены
-matroska-chapters-already-here = Импортировать главы
-matroska-file-has-chapters =
+matroska-chapters-added =
     { $count ->
-        [one] В этом файле уже есть { $count } глава.
-        [few] В этом файле уже есть { $count } главы.
-        [many] В этом файле уже есть { $count } глав.
-       *[other] В этом файле уже есть { $count } главы.
+        [one] Добавлена { $count } глава
+        [few] Добавлены { $count } главы
+        [many] Добавлено { $count } глав
+       *[other] Добавлено { $count } главы
     }
-matroska-default-edition-has-chapters =
+matroska-chapters-kept =
     { $count ->
-        [one] В издании по умолчанию уже есть { $count } глава. Остальные издания останутся без изменений.
-        [few] В издании по умолчанию уже есть { $count } главы. Остальные издания останутся без изменений.
-        [many] В издании по умолчанию уже есть { $count } глав. Остальные издания останутся без изменений.
-       *[other] В издании по умолчанию уже есть { $count } главы. Остальные издания останутся без изменений.
+        [one] Сохранена { $count } уже имевшаяся глава.
+        [few] Сохранены { $count } уже имевшиеся главы.
+        [many] Сохранено { $count } уже имевшихся глав.
+       *[other] Сохранено { $count } уже имевшейся главы.
     }
-matroska-chapters-keep-both = Оставить оба
+matroska-chapters-source-lines =
+    { $count ->
+        [one] В файле осталась { $count } исходная строка.
+        [few] В файле остались { $count } исходные строки.
+        [many] В файле осталось { $count } исходных строк.
+       *[other] В файле осталось { $count } исходной строки.
+    }
 matroska-chapters-in-another-edition = Главы хранятся в другом издании. Откройте «Редактировать главы», чтобы посмотреть их.
 matroska-chapters-replace = Заменить
-matroska-chapters-delete-marked-lines =
-    { $count ->
-        [one] Глава добавлена. Удалить { $count } исходную строку?
-        [few] Главы добавлены. Удалить { $count } исходные строки?
-        [many] Главы добавлены. Удалить { $count } исходных строк?
-       *[other] Главы добавлены. Удалить { $count } исходные строки?
-    }
 matroska-delete-lines = Удалить строки
-matroska-keep-lines = Оставить строки
 matroska-edit-chapters-title = Редактировать главы
 matroska-edit-chapters-title-of = Редактировать главы · { $name }
 matroska-edition-number = Издание { $arg1 }

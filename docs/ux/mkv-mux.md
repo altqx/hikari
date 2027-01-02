@@ -100,10 +100,11 @@ Q924, Q931–Q933:
 - **Making chapters** in a `.hss` (Q931). The Chapters panel's ⋯ and the chapter editor's **Add from ▾** have:
   - **Import chapter file…** (Matroska XML or OGM text);
   - **From the video**, which copies the video's chapters in, with their editions;
-  - **From Lines marked as chapters**, which reads Lines whose Effect is `chapter` or `chptr`, named by the text after the marker or the Line's text, and offers to delete those Lines;
+  - **From Lines marked as chapters**, which reads Lines whose Effect is `chapter` or `chptr`, named by the text after the marker or the Line's text; the notice has **Delete lines** for those Lines;
   - **Every N minutes…**, a generator with a name pattern ("Chapter {n}").
 
   Chapters in an included `.hss` are dropped, with a note in Problems.
+- **Chapters already there.** An import joins them as one undo step, and leaves out a chapter that starts where one is already. The notice says how many were added, kept and left out, with **Replace** (the new ones in place of the default edition's, or of all editions when the import has several) and **Undo**. Both do nothing once the file has a newer step. With toasts off, delete the old chapters in **Edit chapters…** to replace them.
 - **Times** (Q933). With a video loaded, a chapter snaps to the start of its frame and is stored as the millisecond-rounded time mkvmerge writes for that frame. Variable frame rate goes through the timecodes. There is no 1 ms early shift.
 - **On the seek bar**, each chapter of the default edition is a 1-unit tick in `muted`, with its name as the tooltip, as in [video-controls.md](video-controls.md).
 - **The Chapters panel** (panel 23) lists the default edition's chapters flat in the Simple sense: time, name, and the hidden glyph. A double-click seeks; **Add chapter here** (Video 2047) adds one at the current frame.

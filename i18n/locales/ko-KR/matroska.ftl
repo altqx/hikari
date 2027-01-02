@@ -158,27 +158,12 @@ matroska-chapters-names-help = { "{n}" }(은)는 챕터 번호입니다.
 matroska-chapters-add = 추가
 matroska-chapters-not-read = 챕터를 읽지 못했습니다
 matroska-no-chapters-found = 챕터를 찾지 못했습니다
-matroska-chapters-already-here = 챕터 가져오기
-matroska-file-has-chapters =
-    { $count ->
-        [0] 이 파일에 챕터가 없습니다.
-       *[other] 이 파일에는 이미 챕터 { $count }개가 있습니다.
-    }
-matroska-default-edition-has-chapters =
-    { $count ->
-        [0] 기본 에디션에 챕터가 없습니다. 다른 에디션은 그대로 유지됩니다.
-       *[other] 기본 에디션에 이미 챕터 { $count }개가 있습니다. 다른 에디션은 그대로 유지됩니다.
-    }
-matroska-chapters-keep-both = 둘 다 유지
+matroska-chapters-added = 챕터 { $count }개를 추가했습니다
+matroska-chapters-kept = 기존 챕터 { $count }개는 그대로 두었습니다.
+matroska-chapters-source-lines = 원본 줄 { $count }개는 파일에 남아 있습니다.
 matroska-chapters-in-another-edition = 챕터가 다른 에디션에 저장되어 있습니다. 보려면 챕터 편집을 여십시오.
 matroska-chapters-replace = 교체
-matroska-chapters-delete-marked-lines =
-    { $count ->
-        [1] 챕터를 추가했습니다. 원본 줄 { $count }개를 삭제하시겠습니까?
-       *[other] 챕터를 추가했습니다. 원본 줄 { $count }개를 삭제하시겠습니까?
-    }
 matroska-delete-lines = 줄 삭제
-matroska-keep-lines = 줄 유지
 matroska-edit-chapters-title = 챕터 편집
 matroska-edit-chapters-title-of = 챕터 편집 · { $name }
 matroska-edition-number = 에디션 { $arg1 }

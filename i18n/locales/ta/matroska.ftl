@@ -170,27 +170,24 @@ matroska-chapters-names-help = { "{n}" } என்பது அத்திய�
 matroska-chapters-add = சேர்
 matroska-chapters-not-read = அத்தியாயங்களைப் படிக்க முடியவில்லை
 matroska-no-chapters-found = அத்தியாயங்கள் எதுவும் கிடைக்கவில்லை
-matroska-chapters-already-here = அத்தியாயங்களை இறக்குமதி செய்
-matroska-file-has-chapters =
+matroska-chapters-added =
     { $count ->
-        [one] இந்தக் கோப்பில் ஏற்கெனவே { $count } அத்தியாயம் உள்ளது.
-       *[other] இந்தக் கோப்பில் ஏற்கெனவே { $count } அத்தியாயங்கள் உள்ளன.
+        [one] { $count } அத்தியாயம் சேர்க்கப்பட்டது
+       *[other] { $count } அத்தியாயங்கள் சேர்க்கப்பட்டன
     }
-matroska-default-edition-has-chapters =
+matroska-chapters-kept =
     { $count ->
-        [one] இயல்புநிலை பதிப்பில் ஏற்கெனவே { $count } அத்தியாயம் உள்ளது. பிற பதிப்புகள் அப்படியே இருக்கும்.
-       *[other] இயல்புநிலை பதிப்பில் ஏற்கெனவே { $count } அத்தியாயங்கள் உள்ளன. பிற பதிப்புகள் அப்படியே இருக்கும்.
+        [one] ஏற்கெனவே இருந்த { $count } அத்தியாயம் வைத்திருக்கப்பட்டது.
+       *[other] ஏற்கெனவே இருந்த { $count } அத்தியாயங்கள் வைத்திருக்கப்பட்டன.
     }
-matroska-chapters-keep-both = இரண்டையும் வை
+matroska-chapters-source-lines =
+    { $count ->
+        [one] { $count } மூல வரி இன்னும் கோப்பில் உள்ளது.
+       *[other] { $count } மூல வரிகள் இன்னும் கோப்பில் உள்ளன.
+    }
 matroska-chapters-in-another-edition = அத்தியாயங்கள் வேறொரு பதிப்பில் சேமிக்கப்பட்டுள்ளன. அவற்றைக் காண அத்தியாயங்களைத் திருத்து என்பதைத் திறக்கவும்.
 matroska-chapters-replace = மாற்று
-matroska-chapters-delete-marked-lines =
-    { $count ->
-        [one] அத்தியாயம் சேர்க்கப்பட்டது. { $count } மூல வரியை நீக்கவா?
-       *[other] அத்தியாயங்கள் சேர்க்கப்பட்டன. { $count } மூல வரிகளை நீக்கவா?
-    }
 matroska-delete-lines = வரிகளை நீக்கு
-matroska-keep-lines = வரிகளை வை
 matroska-edit-chapters-title = அத்தியாயங்களைத் திருத்து
 matroska-edit-chapters-title-of = அத்தியாயங்களைத் திருத்து · { $name }
 matroska-edition-number = பதிப்பு { $arg1 }

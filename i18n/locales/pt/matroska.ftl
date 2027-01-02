@@ -173,30 +173,24 @@ matroska-chapters-names-help = { "{n}" } é o número do capítulo.
 matroska-chapters-add = Adicionar
 matroska-chapters-not-read = Não foi possível ler os capítulos
 matroska-no-chapters-found = Nenhum capítulo encontrado
-matroska-chapters-already-here = Importar capítulos
-matroska-file-has-chapters =
+matroska-chapters-added =
     { $count ->
-        [0] Este arquivo já tem 0 capítulos.
-        [one] Este arquivo já tem { $count } capítulo.
-       *[other] Este arquivo já tem { $count } capítulos.
+        [one] { $count } capítulo adicionado
+       *[other] { $count } capítulos adicionados
     }
-matroska-default-edition-has-chapters =
+matroska-chapters-kept =
     { $count ->
-        [0] A edição padrão já tem 0 capítulos. Outras edições permanecem como estão.
-        [one] A edição padrão já tem { $count } capítulo. Outras edições permanecem como estão.
-       *[other] A edição padrão já tem { $count } capítulos. Outras edições permanecem como estão.
+        [one] O { $count } capítulo já existente foi mantido.
+       *[other] Os { $count } capítulos já existentes foram mantidos.
     }
-matroska-chapters-keep-both = Manter ambos
+matroska-chapters-source-lines =
+    { $count ->
+        [one] { $count } linha de origem continua no arquivo.
+       *[other] { $count } linhas de origem continuam no arquivo.
+    }
 matroska-chapters-in-another-edition = Os capítulos estão armazenados em outra edição. Abra Editar capítulos para vê-los.
 matroska-chapters-replace = Substituir
-matroska-chapters-delete-marked-lines =
-    { $count ->
-        [0] Capítulos adicionados. Excluir as 0 linhas de origem?
-        [one] Capítulo adicionado. Excluir a { $count } linha de origem?
-       *[other] Capítulos adicionados. Excluir as { $count } linhas de origem?
-    }
 matroska-delete-lines = Excluir linhas
-matroska-keep-lines = Manter linhas
 matroska-edit-chapters-title = Editar capítulos
 matroska-edit-chapters-title-of = Editar capítulos · { $name }
 matroska-edition-number = Edição { $arg1 }

@@ -178,30 +178,27 @@ matroska-chapters-names-help = { "{n}" } to numer rozdziału.
 matroska-chapters-add = Dodaj
 matroska-chapters-not-read = Nie udało się odczytać rozdziałów
 matroska-no-chapters-found = Nie znaleziono rozdziałów
-matroska-chapters-already-here = Importuj rozdziały
-matroska-file-has-chapters =
+matroska-chapters-added =
     { $count ->
-        [one] Ten plik ma już { $count } rozdział.
-        [few] Ten plik ma już { $count } rozdziały.
-       *[other] Ten plik ma już { $count } rozdziałów.
+        [one] Dodano { $count } rozdział
+        [few] Dodano { $count } rozdziały
+       *[other] Dodano { $count } rozdziałów
     }
-matroska-default-edition-has-chapters =
+matroska-chapters-kept =
     { $count ->
-        [one] Domyślna edycja ma już { $count } rozdział. Pozostałe edycje pozostaną bez zmian.
-        [few] Domyślna edycja ma już { $count } rozdziały. Pozostałe edycje pozostaną bez zmian.
-       *[other] Domyślna edycja ma już { $count } rozdziałów. Pozostałe edycje pozostaną bez zmian.
+        [one] Zachowano { $count } istniejący już rozdział.
+        [few] Zachowano { $count } istniejące już rozdziały.
+       *[other] Zachowano { $count } istniejących już rozdziałów.
     }
-matroska-chapters-keep-both = Zachowaj oba
+matroska-chapters-source-lines =
+    { $count ->
+        [one] W pliku pozostała { $count } linijka źródłowa.
+        [few] W pliku pozostały { $count } linijki źródłowe.
+       *[other] W pliku pozostało { $count } linijek źródłowych.
+    }
 matroska-chapters-in-another-edition = Rozdziały są zapisane w innej edycji. Otwórz Edytuj rozdziały, aby je zobaczyć.
 matroska-chapters-replace = Zastąp
-matroska-chapters-delete-marked-lines =
-    { $count ->
-        [one] Dodano rozdział. Usunąć { $count } linijkę źródłową?
-        [few] Dodano rozdziały. Usunąć { $count } linijki źródłowe?
-       *[other] Dodano rozdziały. Usunąć { $count } linijek źródłowych?
-    }
 matroska-delete-lines = Usuń linijki
-matroska-keep-lines = Zachowaj linijki
 matroska-edit-chapters-title = Edytuj rozdziały
 matroska-edit-chapters-title-of = Edytuj rozdziały · { $name }
 matroska-edition-number = Edycja { $arg1 }
