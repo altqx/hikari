@@ -2,6 +2,8 @@ workspace-more-options = Ещё параметры
 
 workspace-panels = Панели
 
+workspace-more-panels = Ещё панели
+
 workspace-dock = Закрепить
 
 workspace-close = Закрыть
@@ -175,6 +177,10 @@ workspace-delete-layout = Удалить раскладку
 workspace-delete-the-layout = Удалить раскладку «{ $arg1 }»?
 
 workspace-tabs-that-use-it-keep = Вкладки, использующие её, сохранят текущее расположение панелей.
+
+workspace-layout-deleted = Раскладка «{ $arg1 }» удалена
+
+workspace-layout-not-restored = Не удалось восстановить раскладку
 
 workspace-move-layout = Переместить раскладку
 

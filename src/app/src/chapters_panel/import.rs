@@ -22,6 +22,7 @@ use hikari_mkv_panel::chapters::{
     all_chapter_rows, change_chapters, chapter_rows, chapters_in, drop_empty_names, join_chapters,
     names_language, replace_chapters, replaced_by, snap_times,
 };
+use hikari_mkv_panel::frames::{first_shown, frame_start, nearest_end, nearest_start};
 use hikari_mkv_panel::{EDIT_CHAPTERS_COMMAND, PANEL_CHAPTERS, chapters_not_changed};
 use hikari_seams::MediaTimeline;
 use hikari_settings::WindowId;
@@ -30,8 +31,8 @@ use hikari_shell::{
     CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, DialogButton,
     DialogButtonRole, DialogSpec, DocumentSessionEntity, FileDialogOutcome, FileDialogRole,
     FileDialogService, FileFilter, HotkeyWindow, I18nHandle, LocaleDirectionExt as _, LogSeverity,
-    MenuItem, OpenFileRequest, command_window, log_notice, media_session_in, program_direction,
-    register_panel_menu, show_dialog,
+    MenuItem, OpenFileRequest, ToastAction, ToastButton, ToastHandle, ToastLevel, command_window,
+    log_notice, program_direction, register_panel_menu, show_dialog, undo_button, undo_if_newest,
 };
 use hikari_text_encoding::{suggested_encoding, utf8_from};
 use serde_json::Value;
@@ -39,12 +40,16 @@ use serde_json::Value;
 use super::{can_add, has_chapters_file, session_in, tr};
 use crate::mux::{chosen_folder, error_text, find_tools, on_own_thread};
 use crate::panels::in_shell_window;
-use crate::window_media::{for_window, window_session};
+use crate::window_media::{for_window, media_window, window_session};
 
 const FROM_FILE: &str = "chapters.import_file";
 const FROM_VIDEO: &str = "chapters.from_video";
 const FROM_LINES: &str = "chapters.from_lines";
 const EVERY_MINUTES: &str = "chapters.every_minutes";
+const RENUMBER: &str = "chapters.renumber";
+const SHIFT: &str = "chapters.shift_times";
+const SNAP: &str = "chapters.snap_to_frames";
+const ADD_EDITION: &str = "chapters.add_edition";
 
 const LARGEST_FILE: u64 = 4 * 1024 * 1024;
 const MOST_CHAPTERS: usize = 1000;
@@ -55,12 +60,12 @@ const NS_PER_MS: u64 = 1_000_000;
 type Run = fn(WindowId, Entity<DocumentSessionEntity>, &mut App);
 type Available = fn(&App) -> CommandAvailability;
 
-const ROWS: [(&str, &str, &str, Run, Available); 5] = [
+const ROWS: [(&str, &str, &str, Run, Available); 9] = [
     (
         EDIT_CHAPTERS_COMMAND,
         "matroska-mux-edit-chapters",
         "edit",
-        super::editor::open,
+        hikari_mkv_panel::edit_chapters,
         has_chapters_file,
     ),
     (
@@ -91,7 +96,59 @@ const ROWS: [(&str, &str, &str, Run, Available); 5] = [
         ask_for_interval,
         can_add,
     ),
+    (
+        RENUMBER,
+        "matroska-chapters-renumber",
+        "edit",
+        hikari_mkv_panel::renumber_names,
+        has_chapters,
+    ),
+    (
+        SHIFT,
+        "matroska-chapters-shift",
+        "shift-times",
+        hikari_mkv_panel::shift_times,
+        has_chapters,
+    ),
+    (
+        SNAP,
+        "matroska-chapters-snap",
+        "",
+        hikari_mkv_panel::snap_to_frames,
+        can_snap,
+    ),
+    (
+        ADD_EDITION,
+        "matroska-add-edition",
+        "add",
+        hikari_mkv_panel::add_edition,
+        can_add_edition,
+    ),
 ];
+
+fn has_chapters(cx: &App) -> CommandAvailability {
+    let session = session_in(media_window(cx), cx);
+    let set = session.and_then(|session| chapters_in(session.read(cx)));
+    match set {
+        Some(set) if set.is_empty() => CommandAvailability::Disabled(None),
+        _ => has_chapters_file(cx),
+    }
+}
+
+fn can_snap(cx: &App) -> CommandAvailability {
+    match has_chapters(cx) {
+        CommandAvailability::Enabled => can_add(cx),
+        why_not => why_not,
+    }
+}
+
+fn can_add_edition(cx: &App) -> CommandAvailability {
+    let session = session_in(media_window(cx), cx);
+    match session {
+        Some(session) if !hikari_mkv_panel::takes_an_edition(session.read(cx)) => has_chapters(cx),
+        _ => has_chapters_file(cx),
+    }
+}
 
 pub(super) fn install(cx: &mut App) {
     cx.update_global::<CommandRegistry, _>(|registry, _| {
@@ -118,7 +175,11 @@ pub(super) fn install(cx: &mut App) {
             };
             item.into()
         };
-        ROWS.map(row).into()
+        let (imports, tools) = ROWS[1..].split_at(4);
+        let mut rows: Vec<MenuItem> = imports.iter().copied().map(row).collect();
+        rows.push(MenuItem::Separator);
+        rows.extend(tools.iter().copied().map(row));
+        rows
     });
 }
 
@@ -257,7 +318,7 @@ struct MarkedLine {
     name: Option<String>,
 }
 
-fn from_marked_lines(window: WindowId, session: Entity<DocumentSessionEntity>, cx: &mut App) {
+fn from_marked_lines(_: WindowId, session: Entity<DocumentSessionEntity>, cx: &mut App) {
     let open = session.read(cx);
     let language = names_language(open);
     let own_line = |id: LineId| {
@@ -286,41 +347,7 @@ fn from_marked_lines(window: WindowId, session: Entity<DocumentSessionEntity>, c
             (_, None) => {}
         }
     }
-    bring_in(window, session, set, lines, cx);
-}
-
-fn frame_start(timeline: &MediaTimeline, ms: i64) -> Option<i64> {
-    let frame = timeline.frame_at_ms(ms)?;
-    let (start, end) = timeline.frame_bounds_ms(frame)?;
-    let is_last = frame + 1 >= timeline.timecodes().frame_count();
-    let after_the_video = is_last && ms >= end;
-    (!after_the_video).then_some(start)
-}
-
-fn first_shown(timeline: &MediaTimeline, ms: i64) -> Option<i64> {
-    let start = frame_start(timeline, ms)?;
-    if start >= ms {
-        return Some(start);
-    }
-    let next = timeline.ms_at_frame(timeline.frame_at_ms(ms)? + 1);
-    next.filter(|&next| next >= ms).or(Some(start))
-}
-
-pub(super) fn nearest_start(timeline: &MediaTimeline, ms: i64) -> Option<i64> {
-    let start = frame_start(timeline, ms)?;
-    if ms - start <= 1 {
-        return Some(ms);
-    }
-    let next = first_shown(timeline, ms).filter(|next| (ms..=ms + 1).contains(next));
-    next.or(Some(start))
-}
-
-pub(super) fn nearest_end(timeline: &MediaTimeline, ms: i64) -> Option<i64> {
-    let (_, end) = timeline.frame_bounds_ms(timeline.frame_at_ms(ms)?)?;
-    if (ms..=ms + 1).contains(&end) {
-        return Some(end);
-    }
-    nearest_start(timeline, ms)
+    bring_in(&session, set, lines, cx);
 }
 
 fn snap_to_frames(
@@ -336,11 +363,6 @@ fn snap_to_frames(
             |ms| nearest_end(timeline, ms),
         );
     }
-}
-
-pub(super) fn video_timeline_in(window: WindowId, cx: &App) -> Option<MediaTimeline> {
-    let timeline = media_session_in(window, cx)?.read(cx).timeline();
-    timeline.video().map(|_| timeline.clone())
 }
 
 struct IntervalForm {
@@ -452,7 +474,7 @@ fn every_minutes(
         let language = names_language(session.read(cx));
         let mut set = chapters_every_interval(length, interval, names, &language);
         snap_to_frames(&mut set, frame_start, cx);
-        bring_in(window, session, set, Vec::new(), cx);
+        bring_in(&session, set, Vec::new(), cx);
     });
 }
 
@@ -497,7 +519,7 @@ fn bring_in_when_read(
                     for_window(window, cx, |cx| {
                         snap_to_frames(&mut set, nearest_start, cx);
                     });
-                    bring_in(window, session, set, Vec::new(), cx);
+                    bring_in(&session, set, Vec::new(), cx);
                 }
                 Err(why) => {
                     let (title, why) = (tr("matroska-chapters-not-read", cx), error_text(&why, cx));
@@ -510,8 +532,7 @@ fn bring_in_when_read(
 }
 
 fn bring_in(
-    window: WindowId,
-    session: Entity<DocumentSessionEntity>,
+    session: &Entity<DocumentSessionEntity>,
     mut set: ChapterSet,
     lines: Vec<MarkedLine>,
     cx: &mut App,
@@ -522,49 +543,10 @@ fn bring_in(
         log_notice(cx, LogSeverity::Info, title, "");
         return;
     }
-    if refuse_too_many(&set, cx) {
-        return;
+    let imported = Arc::new(Imported { set, lines });
+    if !refuse_too_many(&imported.set, cx) {
+        put_in(session, &imported, Place::BesideTheOthers, cx);
     }
-    let open = chapters_in(session.read(cx)).unwrap_or_default();
-    let replaced = replaced_by(&open, &set);
-    let replace = |open: &ChapterSet, set| (replace_chapters(open, set), 0);
-    if replaced.chapters == 0 {
-        put_in(window, &session, |open| replace(open, set), lines, cx);
-        return;
-    }
-    let message = if replaced.others_stay {
-        "matroska-default-edition-has-chapters"
-    } else {
-        "matroska-file-has-chapters"
-    };
-    let message = counted(message, replaced.chapters, cx);
-    in_shell_window(window, cx, move |_, gpui_window, cx| {
-        let spec = DialogSpec::new("chaptersJoin", "matroska-chapters-already-here")
-            .message(message)
-            .buttons(vec![
-                button(
-                    "join",
-                    "matroska-chapters-keep-both",
-                    DialogButtonRole::Primary,
-                ),
-                button(
-                    "replace",
-                    "matroska-chapters-replace",
-                    DialogButtonRole::Danger,
-                ),
-                button("cancel", "matroska-cancel", DialogButtonRole::Cancel),
-            ])
-            .on_close(move |button, cx| match button {
-                Some("join") => {
-                    put_in(window, &session, |open| join_chapters(open, set), lines, cx);
-                }
-                Some("replace") => {
-                    put_in(window, &session, |open| replace(open, set), lines, cx);
-                }
-                _ => {}
-            });
-        show_dialog(gpui_window, cx, spec);
-    });
 }
 
 fn refuse_too_many(set: &ChapterSet, cx: &mut App) -> bool {
@@ -577,73 +559,140 @@ fn refuse_too_many(set: &ChapterSet, cx: &mut App) -> bool {
     too_many
 }
 
-fn put_in(
-    window: WindowId,
-    session: &Entity<DocumentSessionEntity>,
-    change: impl FnOnce(&ChapterSet) -> (ChapterSet, usize),
+struct Imported {
+    set: ChapterSet,
     lines: Vec<MarkedLine>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Place {
+    BesideTheOthers,
+    InsteadOfTheOthers,
+}
+
+fn put_in(
+    session: &Entity<DocumentSessionEntity>,
+    imported: &Arc<Imported>,
+    place: Place,
     cx: &mut App,
 ) {
     let open = chapters_in(session.read(cx)).unwrap_or_default();
-    let (set, left_out) = change(&open);
+    let more = imported.set.clone();
+    let kept = match place {
+        Place::BesideTheOthers => replaced_by(&open, &more).chapters,
+        Place::InsteadOfTheOthers => 0,
+    };
+    let (set, left_out) = if kept > 0 {
+        join_chapters(&open, more)
+    } else {
+        (replace_chapters(&open, more), 0)
+    };
     if refuse_too_many(&set, cx) {
         return;
     }
-    let only_in_others = set != open && chapter_rows(&set) == chapter_rows(&open);
+    let is_changed = set != open;
+    let only_in_others = is_changed && chapter_rows(&set) == chapter_rows(&open);
     let name = tr("matroska-import-chapters", cx);
     if let Err(why) = change_chapters(session, &name, |open| *open = set, cx) {
         chapters_not_changed(&why, cx);
         return;
     }
-    if left_out > 0 {
-        let title = counted("matroska-chapters-left-out", left_out, cx);
-        log_notice(cx, LogSeverity::Info, title, "");
-    }
+    let added = all_chapter_rows(&imported.set).len() - left_out;
+    let source_lines = lines_now_chapters(session, imported, cx).len();
+    let told = [
+        ("matroska-chapters-kept", kept),
+        ("matroska-chapters-left-out", left_out),
+        ("matroska-chapters-source-lines", source_lines),
+    ];
+    let told = told.into_iter().filter(|(_, count)| *count > 0);
+    let mut told: Vec<String> = told.map(|(id, count)| counted(id, count, cx)).collect();
     if only_in_others {
-        let title = tr("matroska-chapters-in-another-edition", cx);
-        log_notice(cx, LogSeverity::Info, title, "");
+        told.push(tr("matroska-chapters-in-another-edition", cx).to_string());
     }
+    let title = if added > 0 {
+        counted("matroska-chapters-added", added, cx).into()
+    } else {
+        name
+    };
+    let mut buttons = Vec::new();
+    if kept > 0 {
+        buttons.push(replace_button(session, imported, is_changed, cx));
+    }
+    if source_lines > 0 {
+        buttons.push(delete_lines_button(session, imported));
+    }
+    if is_changed {
+        buttons.push(undo_button(session, cx));
+    }
+    if let Some(toasts) = cx
+        .try_global::<ToastHandle>()
+        .map(|toasts| toasts.0.clone())
+    {
+        toasts.update(cx, |toasts, cx| {
+            let level = ToastLevel::Success;
+            toasts.push_notice_with_actions(level, title, told.join(" "), buttons, cx);
+        });
+    }
+}
+
+fn replace_button(
+    session: &Entity<DocumentSessionEntity>,
+    imported: &Arc<Imported>,
+    has_step: bool,
+    cx: &App,
+) -> ToastButton {
+    let step = session.read(cx).session().content_id();
+    let (session, imported) = (session.downgrade(), Arc::clone(imported));
+    let replace: ToastAction = Arc::new(move |cx: &mut App| {
+        let Some(session) = session.upgrade() else {
+            return;
+        };
+        let is_as_it_was = if has_step {
+            undo_if_newest(&session, step, cx)
+        } else {
+            session.read(cx).session().content_id() == step
+        };
+        if is_as_it_was {
+            put_in(&session, &imported, Place::InsteadOfTheOthers, cx);
+        }
+    });
+    ToastButton::new("matroska-chapters-replace", Some(replace))
+}
+
+fn delete_lines_button(
+    session: &Entity<DocumentSessionEntity>,
+    imported: &Arc<Imported>,
+) -> ToastButton {
+    let (session, imported) = (session.downgrade(), Arc::clone(imported));
+    let delete: ToastAction = Arc::new(move |cx: &mut App| {
+        let Some(session) = session.upgrade() else {
+            return;
+        };
+        let lines = lines_now_chapters(&session, &imported, cx);
+        if !lines.is_empty() {
+            let name = tr("matroska-delete-lines", cx);
+            super::delete_lines(&session, &name, &lines, cx);
+        }
+    });
+    ToastButton::new("matroska-delete-lines", Some(delete))
+}
+
+fn lines_now_chapters(
+    session: &Entity<DocumentSessionEntity>,
+    imported: &Imported,
+    cx: &App,
+) -> Vec<LineId> {
     let now = chapters_in(session.read(cx)).unwrap_or_default();
     let now = all_chapter_rows(&now);
-    let is_a_chapter = |line: &MarkedLine| {
+    let is_a_chapter = |line: &&MarkedLine| {
         let mut rows = now.iter();
         rows.any(|row| row.start_ms == line.start_ms && row.name == line.name)
     };
-    let lines: Vec<LineId> = lines
-        .into_iter()
-        .filter(is_a_chapter)
-        .map(|line| line.id)
-        .collect();
-    if !lines.is_empty() {
-        offer_to_delete(window, session.clone(), lines, cx);
-    }
+    let lines = imported.lines.iter().filter(is_a_chapter);
+    lines.map(|line| line.id).collect()
 }
 
-fn offer_to_delete(
-    window: WindowId,
-    session: Entity<DocumentSessionEntity>,
-    lines: Vec<LineId>,
-    cx: &mut App,
-) {
-    let message = counted("matroska-chapters-delete-marked-lines", lines.len(), cx);
-    in_shell_window(window, cx, move |_, gpui_window, cx| {
-        let spec = DialogSpec::new("chapterLines", "matroska-chapters-from-marked-lines")
-            .message(message)
-            .buttons(vec![
-                button("delete", "matroska-delete-lines", DialogButtonRole::Danger),
-                button("keep", "matroska-keep-lines", DialogButtonRole::Cancel),
-            ])
-            .on_close(move |button, cx| {
-                if button == Some("delete") {
-                    let name = tr("matroska-delete-lines", cx);
-                    super::delete_lines(&session, &name, &lines, cx);
-                }
-            });
-        show_dialog(gpui_window, cx, spec);
-    });
-}
-
-pub(super) fn counted(id: &str, count: usize, cx: &App) -> String {
+fn counted(id: &str, count: usize, cx: &App) -> String {
     let mut args = FluentArgs::new();
     args.set("count", count);
     let i18n = cx.global::<I18nHandle>().0.read(cx).runtime();
@@ -652,9 +701,90 @@ pub(super) fn counted(id: &str, count: usize, cx: &App) -> String {
 
 #[cfg(test)]
 mod tests {
-    use hikari_seams::Timecodes;
+    use gpui::TestAppContext;
+    use hikari_document::{DocumentSession, SubtitleDocument};
+    use hikari_hss_session::open_hss;
+    use hikari_mkv_panel::chapters::add_chapter;
+    use hikari_shell::{I18nEntity, ToastHost};
 
     use super::*;
+
+    #[gpui::test]
+    fn an_import_joins_and_its_notice_replaces_undoes_and_deletes_lines(cx: &mut TestAppContext) {
+        const SOURCE: &str = "HikariSub Source 1\n\n[style Default]\nfont: 72 Arial\n\n\
+            @aaaaaaaa 1 2\nstyle: Default\n> Own\n\n@bbbbbbbb 3 4\nstyle: Default\n> Other\n\n\
+            [chapter gggggggg] 1:30\nname: Old\n";
+        let (session, toasts) = cx.update(|cx| {
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            cx.set_global(I18nHandle(i18n.clone()));
+            let toasts = cx.new(|_| ToastHost::new(i18n));
+            cx.set_global(ToastHandle(toasts.clone()));
+            let document = open_hss(SOURCE.as_bytes(), None).document;
+            let session = DocumentSession::new(SubtitleDocument::new(document), false);
+            (cx.new(|_| DocumentSessionEntity::new(session)), toasts)
+        });
+        let import = |cx: &mut TestAppContext| {
+            cx.update(|cx| {
+                let mut set = ChapterSet::default();
+                add_chapter(&mut set, 1_000, "New".to_owned(), "und");
+                let line = session.read(cx).document().lines().next().expect("a line");
+                let marked = MarkedLine {
+                    id: line.id,
+                    start_ms: 1_000,
+                    name: Some("New".to_owned()),
+                };
+                bring_in(&session, set, vec![marked], cx);
+            });
+        };
+        let press = |label: &str, cx: &mut TestAppContext| {
+            let (id, index) = toasts.read_with(cx, |toasts, _| {
+                let id = (1..)
+                    .take(20)
+                    .filter(|id| toasts.toast(*id).is_some())
+                    .last();
+                let id = id.expect("a notice");
+                let buttons = &toasts.toast(id).expect("a notice").actions;
+                let index = buttons.iter().position(|button| button.label_ftl == label);
+                (id, index.expect("the button"))
+            });
+            toasts.update(cx, |toasts, cx| toasts.trigger(id, index, cx));
+            cx.run_until_parked();
+        };
+        let held = |cx: &mut TestAppContext| {
+            session.read_with(cx, |session, _| {
+                let rows = chapter_rows(&chapters_in(session).expect("a .hss"));
+                let names: Vec<_> = rows.into_iter().filter_map(|row| row.name).collect();
+                (names.join(" "), session.document().lines().count())
+            })
+        };
+        let is = |names: &str, lines: usize| (names.to_owned(), lines);
+        const UNDO: &str = "main-window-undo-from-notice";
+        const REPLACE: &str = "matroska-chapters-replace";
+
+        import(cx);
+        assert_eq!(held(cx), is("New Old", 2));
+        press(REPLACE, cx);
+        assert_eq!(held(cx), is("New", 2));
+        press(UNDO, cx);
+        assert_eq!(held(cx), is("Old", 2));
+
+        import(cx);
+        press("matroska-delete-lines", cx);
+        assert_eq!(held(cx), is("New Old", 1));
+        session.update(cx, |session, cx| {
+            session.undo(cx);
+            session.undo(cx)
+        });
+
+        import(cx);
+        session.update(cx, |session, cx| {
+            let line = session.document().lines().next().expect("a line").id;
+            session.edit_draft_text(line, b"Typed since".to_vec(), cx);
+            session.commit_draft(cx);
+        });
+        press(REPLACE, cx);
+        assert_eq!(held(cx), is("New Old", 2), "a newer step is kept");
+    }
 
     #[test]
     fn a_chapter_file_is_read_as_xml_or_ogm_text_in_its_own_encoding() {
@@ -686,31 +816,5 @@ mod tests {
         assert_eq!(read(latin2), [(1_000, "\u{141}\u{f3}d\u{17a}".to_owned())]);
         let no_time = xml.replace("00:01:30.090000000", "00:01:30,090");
         assert!(parse_chapter_file(no_time.as_bytes(), "pl").is_err());
-    }
-
-    #[test]
-    fn a_marked_line_gets_its_first_frame_and_a_file_its_own() {
-        let mut timeline = MediaTimeline::new();
-        timeline.set_timecodes(Timecodes::cfr(25, 1, 100));
-        let starts = |ms| {
-            [first_shown, nearest_start, frame_start].map(|start| start(&timeline, ms).unwrap())
-        };
-        assert_eq!(starts(60), [80, 40, 40]);
-        assert_eq!(starts(80), [80, 80, 80]);
-        assert_eq!(starts(79), [80, 80, 40]);
-        assert_eq!(starts(81), [120, 81, 80]);
-        assert_eq!(starts(3_990), [3_960, 3_960, 3_960]);
-        assert_eq!(nearest_end(&timeline, 3_999), Some(4_000));
-        assert_eq!(nearest_end(&timeline, 3_998), Some(3_960));
-        assert_eq!(nearest_end(&timeline, 60), Some(40));
-        for start in [first_shown, nearest_start, frame_start] {
-            assert_eq!(start(&timeline, 4_000), None);
-            assert_eq!(start(&timeline, 720_000), None);
-        }
-
-        timeline.set_timecodes(Timecodes::cfr(24_000, 1_001, 100));
-        for start in [42, 83, 125, 167] {
-            assert_eq!(nearest_start(&timeline, start), Some(start));
-        }
     }
 }

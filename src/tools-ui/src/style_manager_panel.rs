@@ -5,7 +5,7 @@ use gpui::{
 };
 use hikari_accounts::cloud_styles::extra_font_names;
 use hikari_dock::{DockPanelEntry, DockPlacement};
-use hikari_document::DocumentId;
+use hikari_document::{CommandRefusal, DocumentId, DocumentSession};
 use hikari_hss::TextDirection;
 use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_settings::{WindowId, ids};
@@ -14,7 +14,7 @@ use hikari_shell::font_scan::FontScanHandle;
 use hikari_shell::{
     DocumentSessionEntity, I18nEntity, LocaleChanged, PanelDescriptor, PanelRegistration,
     PluginContent, ProjectChanged, ProjectsHandle, SettingsChanged, SettingsEntity, SettingsHandle,
-    ToastLevel, WorkspaceEntity, WorkspaceHandle, plugin_content,
+    StyleDrafts, ToastLevel, WorkspaceEntity, WorkspaceHandle, plugin_content,
 };
 use hikari_subtitle::{Colour, StyleValues};
 use hikari_tools::style_manager::{
@@ -173,6 +173,38 @@ impl StyleEditorState {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct StyleSet<'a> {
+    pub(crate) styles: &'a [StyleValues],
+    pub(crate) origin: &'a [Option<usize>],
+    pub(crate) rename: Option<(Vec<u8>, Vec<u8>)>,
+    pub(crate) copy: Option<(Vec<u8>, Vec<u8>)>,
+    pub(crate) direction: Option<(Vec<Vec<u8>>, TextDirection)>,
+}
+
+pub(crate) fn write_document_styles(
+    session: &mut DocumentSession,
+    set: StyleSet<'_>,
+) -> Result<(), CommandRefusal> {
+    let began = session.begin_transaction("Style editing");
+    if !began && set.direction.is_some() {
+        return Err(CommandRefusal::Invalid);
+    }
+    let written = set_document_styles(session, set.styles, set.origin, set.rename, set.copy)
+        .and_then(|()| match set.direction {
+            Some((names, direction)) if !choose_direction(session, &names, direction) => {
+                Err(CommandRefusal::Invalid)
+            }
+            _ => Ok(()),
+        });
+    if began && written.is_ok() {
+        session.commit_transaction();
+    } else if began {
+        session.rollback_transaction();
+    }
+    written
+}
+
 pub struct StyleManagerView {
     focus_handle: FocusHandle,
     pub(crate) workspace: Entity<WorkspaceEntity>,
@@ -268,6 +300,12 @@ impl StyleManagerView {
                 state.slots(),
             );
         }
+        cx.observe_self(Self::publish_drafts).detach();
+        let editor = cx.entity_id();
+        cx.on_release(move |_, cx| {
+            StyleDrafts::global(cx).update(cx, |drafts, cx| drafts.publish(editor, None, cx));
+        })
+        .detach();
         Self {
             focus_handle: cx.focus_handle(),
             workspace,
@@ -758,28 +796,18 @@ impl StyleManagerView {
         };
         let refused = crate::refused_edit_key(session_entity.read(cx).session())
             .map(|key| self.i18n.read(cx).get(key).into_owned());
-        session_entity.update(cx, |ent, cx| {
-            ent.update_session(cx, |session| {
-                let began = session.begin_transaction("Style editing");
-                if !began && direction.is_some() {
-                    return Err(refused.unwrap_or_default());
-                }
-                let set = set_document_styles(session, &styles, &origin, rename, copy)
-                    .map_err(|refusal| refused.unwrap_or_else(|| format!("{refusal:?}")))
-                    .and_then(|()| match direction {
-                        Some(chosen) if !choose_direction(session, &named, chosen) => {
-                            Err("direction".to_owned())
-                        }
-                        _ => Ok(()),
-                    });
-                if began && set.is_ok() {
-                    session.commit_transaction();
-                } else if began {
-                    session.rollback_transaction();
-                }
-                set
+        let set = StyleSet {
+            styles: &styles,
+            origin: &origin,
+            rename,
+            copy,
+            direction: direction.map(|direction| (named, direction)),
+        };
+        session_entity
+            .update(cx, |ent, cx| {
+                ent.update_session(cx, |session| write_document_styles(session, set))
             })
-        })?;
+            .map_err(|refusal| refused.unwrap_or_else(|| format!("{refusal:?}")))?;
         self.editor.direction = None;
         self.see_document(cx);
         self.editor.row = Some(row);

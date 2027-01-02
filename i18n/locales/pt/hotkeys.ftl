@@ -198,6 +198,10 @@ hotkeys-19th-tag-button = 19º botão de tag
 
 hotkeys-20th-tag-button = 20º botão de tag
 
+hotkeys-tag-button-named = Botão de tag { $arg1 }: { $arg2 }
+
+hotkeys-tag-button-not-made = Botão de tag { $arg1 } (ainda não adicionado)
+
 hotkeys-copy-columns = Copiar colunas
 
 hotkeys-duplicate-lines = Duplicar linhas
@@ -926,6 +930,8 @@ hotkeys-resample-subtitles = Reamostrar resolução…
 
 hotkeys-close-tab = Fechar aba
 
+hotkeys-reopen-closed-tab = Reabrir aba fechada
+
 hotkeys-go-to-next-frame = Ir para o próximo quadro
 
 hotkeys-open-audio = Abrir áudio…
@@ -961,7 +967,7 @@ hotkeys-copy-line-effect = Copiar efeito da linha
 hotkeys-paste-line-effect = Colar efeito nas linhas selecionadas
 hotkeys-bake-all-generated-lines = Fixar todas as linhas geradas
 hotkeys-reroll-all-generated-lines = Sortear novamente todas as linhas geradas
-hotkeys-update-generated-line-rules = Atualizar regras das linhas geradas…
+hotkeys-update-generated-line-rules = Atualizar regras das linhas geradas
 hotkeys-show-generated-lines = Mostrar linhas geradas
 
 hotkeys-template-gallery = Modelos de karaokê…

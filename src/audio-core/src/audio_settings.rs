@@ -430,7 +430,7 @@ mod tests {
         );
         assert!(TimingKeysEverywhere::Always.allows_other_panels(false));
         assert!(touches_audio_setting(&[ids::AUDIO_AUTO_FOCUS], false));
-        assert!(!touches_audio_setting(&[ids::VIDEO_VOLUME], false));
+        assert!(!touches_audio_setting(&[ids::VIDEO_ZOOM_PERCENT], false));
         assert!(touches_audio_setting(&[], true));
     }
 }

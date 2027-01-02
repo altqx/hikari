@@ -35,6 +35,7 @@ pub fn retired_option_reason(legacy_key: &str) -> Option<&'static str> {
     match legacy_key {
         "TOOLBAR_IDS" | "TOOLBAR_ALIGNMENT" => Some("settings-import-note-no-toolbar"),
         "UPDATER_CHECK_FOR_STABLE" => Some("settings-import-note-updater"),
+        "VIDEO_VOLUME" => Some("settings-import-note-one-volume"),
         "EDITOR_ON" => Some("settings-import-note-editor-always"),
         _ => None,
     }

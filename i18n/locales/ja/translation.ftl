@@ -19,12 +19,6 @@ translation-choose-subtitle-file = 字幕ファイルを選択
 
 translation-subtitle-files-ass-srt-sub = 字幕ファイル (*.hss *.ass *.srt *.sub *.txt)
 
-translation-translation-matching-options = 翻訳の対応付けオプション
-
-translation-original-the-text = 原文: タイミング設定済みの行です。貼り付けた訳文を対応付けたあと、原文の行を削除します。
-
-translation-translation-the-text = 訳文: 貼り付けた行を 1 行ずつずらして原文に合わせます。
-
 translation-original = 原文
 
 translation-add-line = 行を追加
@@ -40,8 +34,6 @@ translation-joins-the-selected-line-with-15047200 = 選択行を次の行と結�
 translation-deletes-the-selected-line-the-44dab858 = 選択行を削除し、原文の行を上にずらします。
 
 translation-deletes-the-selected-line-the-9eb70e2e = 選択行を削除し、訳文の行を上にずらします。
-
-translation-close = 閉じる
 
 translation-join-lines = 行を結合
 
@@ -81,13 +73,9 @@ translation-turn-on = オンにする
 
 translation-not-now = あとで
 
-translation-turn-off-translation-mode = 翻訳モードをオフにしますか？
+translation-turned-off = 翻訳モードをオフにしました
 
-translation-each-translated-line-keeps-its = 翻訳済みの各行では訳文を残し、原文を削除します。
-
-translation-turn-off = オフにする
-
-translation-keep-it-on = オンのままにする
+translation-translated-text-kept = 翻訳済みの行には訳文だけを残し、原文は削除しました。
 
 translation-italic = 斜体
 

@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{
     App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable as _,
@@ -17,18 +18,19 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     ClashAction, ClashReviewSpec, ClashRow, DialogButton, DialogButtonLook, DialogButtonRole,
-    DialogSpec, I18nEntity, ShowFocusedContextMenu, dialog_host_for, dialog_text_size,
+    DialogSpec, I18nEntity, LogSeverity, ShellPreferences, ShowFocusedContextMenu, ToastAction,
+    ToastButton, ToastHandle, ToastLevel, dialog_host_for, dialog_text_size, log_notice,
     open_clash_review, record_bounds, remember_tier, remembered_tier, show_context_menu,
-    show_dialog,
+    show_dialog, tr,
 };
 use hikari_theme::{HikariTheme, IconBridge};
 
-use super::saved::{LayoutSource, SavedLayoutRow, same_name, with_arg};
+use super::saved::{DeletedLayout, LayoutSource, SavedLayoutRow, same_name, with_arg};
 use super::{
     current_saved_layout, delete_saved_layout, dock, i18n, ids, in_shell_window, is_locked,
     move_panel_to_placement, panel_entries, panel_size, rename_saved_layout, resize_panel_to,
-    save_layout_as, saved_layout_clash, saved_layout_in, saved_layout_problem, saved_layout_rows,
-    shell_of, transfer_saved_layout,
+    restore_saved_layout, save_layout_as, saved_layout_clash, saved_layout_in,
+    saved_layout_problem, saved_layout_rows, shell_of, transfer_saved_layout,
 };
 
 const LABEL_WIDTH: f32 = 56.0;
@@ -675,7 +677,7 @@ impl ManageLayoutsBody {
         cx.refresh_windows();
     }
 
-    fn ask_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(current) = self.selected_row(cx) else {
             return;
         };
@@ -683,6 +685,11 @@ impl ManageLayoutsBody {
             return;
         };
         let name = current.name;
+        let dialog_win = window.window_handle().window_id();
+        if shows_notices(cx) {
+            self.remove_row(tier, &name, dialog_win, cx);
+            return;
+        }
         let message = {
             let i18n = self.i18n.read(cx);
             let question = with_arg(i18n.runtime(), "workspace-delete-the-layout", name.clone());
@@ -690,7 +697,6 @@ impl ManageLayoutsBody {
             SharedString::from(format!("{question}\n{detail}"))
         };
         let entity = cx.entity().downgrade();
-        let dialog_win = window.window_handle().window_id();
         let spec = DialogSpec::new(DELETE_DIALOG_ID, "workspace-delete-layout")
             .message(message)
             .buttons(vec![
@@ -716,6 +722,32 @@ impl ManageLayoutsBody {
         show_dialog(window, cx, spec);
     }
 
+    fn offer_to_restore(&self, deleted: DeletedLayout, cx: &mut Context<Self>) {
+        let i18n = self.i18n.read(cx);
+        let title = with_arg(
+            i18n.runtime(),
+            "workspace-layout-deleted",
+            deleted.name().to_owned(),
+        );
+        let text = i18n.get("workspace-tabs-that-use-it-keep").into_owned();
+        let undo: ToastAction = Arc::new(move |cx: &mut App| {
+            if !restore_saved_layout(&deleted, cx) {
+                let title = tr(cx, "workspace-layout-not-restored");
+                log_notice(cx, LogSeverity::Warning, title, "");
+            }
+        });
+        let undo = ToastButton::new("main-window-undo-from-notice", Some(undo));
+        if let Some(toasts) = cx
+            .try_global::<ToastHandle>()
+            .map(|toasts| toasts.0.clone())
+        {
+            toasts.update(cx, |toasts, cx| {
+                let level = ToastLevel::Success;
+                toasts.push_notice_with_actions(level, title, text, vec![undo], cx);
+            });
+        }
+    }
+
     fn remove_row(
         &mut self,
         tier: Tier,
@@ -730,9 +762,10 @@ impl ManageLayoutsBody {
         else {
             return;
         };
-        if !delete_saved_layout(self.shell, tier, name, cx) {
+        let Some(deleted) = delete_saved_layout(self.shell, tier, name, cx) else {
             return;
-        }
+        };
+        self.offer_to_restore(deleted, cx);
         let remaining = saved_layout_rows(self.shell, cx).0;
         if remaining.is_empty() {
             self.current_index = None;
@@ -751,6 +784,13 @@ impl ManageLayoutsBody {
     }
 }
 
+fn shows_notices(cx: &App) -> bool {
+    let toasts = cx.try_global::<ToastHandle>();
+    let preferences = cx.try_global::<ShellPreferences>();
+    toasts.is_some_and(|toasts| toasts.0.read(cx).is_enabled())
+        && preferences.is_none_or(|preferences| preferences.toasts_enabled)
+}
+
 impl Render for ManageLayoutsBody {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (rows, has_project) = saved_layout_rows(self.shell, cx);
@@ -766,8 +806,11 @@ impl Render for ManageLayoutsBody {
         );
         let more_label = SharedString::from(i18n.get("workspace-more-options").into_owned());
         let rename_label = SharedString::from(i18n.get("workspace-rename").into_owned());
-        let rename_tip = SharedString::from(format!("{rename_label} (F2)"));
+        let keyed =
+            |label: &SharedString, key: &str| SharedString::from(format!("{label} ({key})"));
+        let rename_tip = keyed(&rename_label, "F2");
         let delete_label = SharedString::from(i18n.get("workspace-delete").into_owned());
+        let delete_tip = keyed(&delete_label, "Del");
         let name_label = SharedString::from(i18n.get("workspace-name").into_owned());
         let problem = self.problem(cx);
 
@@ -805,7 +848,7 @@ impl Render for ManageLayoutsBody {
                     "home" => this.select(0, cx),
                     "end" => this.select(len - 1, cx),
                     "f2" => this.start_rename(window, cx),
-                    "delete" => this.ask_delete(window, cx),
+                    "delete" => this.delete(window, cx),
                     _ => return,
                 }
                 cx.stop_propagation();
@@ -969,18 +1012,12 @@ impl Render for ManageLayoutsBody {
                                 })),
                         )
                         .child(
-                            ToolButton::new(
-                                "manage-layouts-delete",
-                                "delete",
-                                delete_label.clone(),
-                            )
-                            .no_focus()
-                            .on_click(cx.listener(
-                                |this, _, window, cx| {
+                            ToolButton::new("manage-layouts-delete", "delete", delete_tip.clone())
+                                .no_focus()
+                                .on_click(cx.listener(|this, _, window, cx| {
                                     cx.stop_propagation();
-                                    this.ask_delete(window, cx);
-                                },
-                            )),
+                                    this.delete(window, cx);
+                                })),
                         );
                 }
             }

@@ -14,6 +14,8 @@ conversion-new-fps = 新しい FPS
 
 conversion-every-start-and-end-time = すべての開始時刻・終了時刻 × { $arg1 }
 
+conversion-example-line = { $row } 行目: { $before } → { $after }
+
 conversion-change-fps = FPS を変更
 
 conversion-keep-as-is = そのまま維持
@@ -73,6 +75,12 @@ conversion-sign = 看板
 conversion-also-set-the-layout-resolution = レイアウト解像度も動画に合わせる（{ $arg1 } × { $arg2 }）
 
 conversion-don-t-ask-again = 次回から確認しない
+
+conversion-more-options = その他のオプション…
+
+conversion-the-subtitles-now-fit = 字幕を動画（{ $arg1 } × { $arg2 }）に合わせました。
+
+conversion-the-script-resolution-is-now = スクリプト解像度を { $arg1 } × { $arg2 } に変更しました。
 
 conversion-text-keeps-its-proportions-positions = テキストの縦横比を保ち、位置を新しい画面に合わせます。
 

@@ -68,6 +68,8 @@ styles-strikethrough = Strikethrough
 
 styles-border-8b15f1bb = Border
 
+styles-border-colour = Border colour
+
 styles-shadow-8c38fec2 = Shadow
 
 styles-opaque-box = Opaque box
@@ -101,6 +103,35 @@ styles-deleted-unused-styles =
         [one] Deleted { $count } unused style
        *[other] Deleted { $count } unused styles
     }
+
+styles-deleted-style = Deleted the style “{ $arg1 }”
+
+styles-deleted-styles =
+    { $count ->
+        [one] Deleted { $count } style
+       *[other] Deleted { $count } styles
+    }
+
+styles-used-by-lines =
+    { $count ->
+        [0] No line used it.
+        [one] Used by { $count } line.
+       *[other] Used by { $count } lines.
+    }
+
+styles-from-the-catalogue-named = From the catalogue “{ $arg1 }”.
+
+styles-delete-the-style = Delete the style “{ $arg1 }”?
+
+styles-delete-the-styles =
+    { $count ->
+        [one] Delete { $count } style?
+       *[other] Delete { $count } styles?
+    }
+
+styles-this-can-t-be-undone = This can’t be undone.
+
+styles-changed-nothing-deleted = The styles changed while this question was open. Nothing was deleted.
 
 styles-every-style-is-used-by = Every style is in use.
 
@@ -142,6 +173,8 @@ styles-its-styles-go-with-it =
 
 styles-a-style-needs-a-name = Enter a style name.
 
+styles-enter-a-number = Enter a number for “{ $arg1 }”.
+
 styles-the-catalogue-already-has-a = The catalogue already has a style named “{ $arg1 }”.
 
 styles-this-file-already-has-a = This file already has a style named “{ $arg1 }”.
@@ -175,6 +208,8 @@ styles-catalogue-styles = Catalogue styles
 styles-styles-in-this-file = Styles in this file
 
 styles-changes-not-applied = Changes not applied
+
+styles-apply-or-revert-first = Apply or revert this style’s changes in the Style manager first.
 
 styles-duplicate = Duplicate
 
@@ -379,6 +414,10 @@ styles-text = { $arg1 } ({ $arg2 })
 
 styles-copy-of = Copy of { $arg1 }
 
+styles-duplicated-style = Duplicated the style “{ $arg1 }”
+
+styles-the-copy-is-named = The copy is named “{ $arg1 }”.
+
 styles-could-not-save-the-catalogue = Could not save the catalogue “{ $arg1 }”.
 
 styles-could-not-delete-the-catalogue = Could not delete the catalogue “{ $arg1 }”.
@@ -425,9 +464,9 @@ styles-new-style-83e5cf73 = New style…
 
 styles-edit-style-478f8bcc = Edit style…
 
-styles-select-lines-with-this-style = Select lines with this style
+styles-open-in-style-manager = Open in Style manager
 
-styles-copy-to-the-catalogue = Copy to the catalogue…
+styles-select-lines-with-this-style = Select lines with this style
 
 # The style step's foot line: %1 the highlighted style, %2 the active Line's number, %3 the next Line's
 styles-enter-applies-to-line-and = Enter applies “{ $arg1 }” to line { $arg2 } and advances to { $arg3 }.

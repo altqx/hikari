@@ -10,8 +10,6 @@ explorer-move-to-the-trash-fc3ba86b = Mover para a lixeira…
 
 explorer-move-the-folder-and-everything = Mover "{ $arg1 }" e seu conteúdo para a lixeira?
 
-explorer-move-to-the-trash-8a417c12 = Mover "{ $arg1 }" para a lixeira?
-
 explorer-cancel = Cancelar
 
 explorer-new-subtitle-file-name = Nome do novo arquivo de legendas
@@ -59,6 +57,8 @@ explorer-is-already-in-this-folder = "{ $arg1 }" já existe nesta pasta.
 explorer-couldn-t-rename = Não foi possível renomear "{ $arg1 }".
 
 explorer-couldn-t-move-to-the = Não foi possível mover "{ $arg1 }" para a lixeira.
+
+explorer-moved-to-the-trash = "{ $arg1 }" foi movido para a lixeira do sistema.
 
 explorer-couldn-t-create = Não foi possível criar "{ $arg1 }".
 

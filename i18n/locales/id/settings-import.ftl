@@ -164,6 +164,8 @@ settings-import-note-updater = Nilai bawaan HikariSub yang dipakai
 
 settings-import-note-editor-always = Editor selalu ditampilkan; tata letak menggantikan sakelarnya
 
+settings-import-note-one-volume = Video kini memakai volume audio, jadi volumenya sendiri tidak diimpor
+
 settings-import-note-layouts = Prasetel dan tata letak tersimpan menggantikan susunan Tampilan
 
 settings-import-note-old-name = Nama lama yang sudah tidak dibaca oleh versi lama

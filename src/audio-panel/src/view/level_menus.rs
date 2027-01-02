@@ -5,6 +5,7 @@ use gpui::{
 use hikari_audio_core::audio_scale_from_slider;
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::controls::Slider;
+use hikari_shell::shared_volume::{VOLUME_STEP, is_muted, set_muted};
 use hikari_shell::status_bar::tabular_figures;
 use hikari_shell::{CommandError, CommandRegistry, MenuItem, SettingsHandle, update_context_menu};
 use hikari_theme::{TypeRole, UiFontStyled};
@@ -16,6 +17,7 @@ use super::{AudioMenu, AudioPanelView, SCROLLBAR_THICKNESS, active_audio_panel};
 use crate::buttons;
 
 const CMD_LINK: &str = "audio.link_sliders";
+const CMD_MUTE: &str = "audio.mute";
 const CMD_RESET_ZOOM: &str = "audio.reset_zoom";
 const CMD_OUTPUT_DEVICE: &str = "audio.output_device";
 const OUTPUT_CHOICES: &str = "AUDIO_OUTPUT_CHOICES";
@@ -29,7 +31,6 @@ const ROW_SPACING: f32 = 10.0;
 const LABEL_WIDTH: f32 = 76.0;
 const READOUT_WIDTH: f32 = 44.0;
 const HINT_LEFT: f32 = ROW_MARGIN + LABEL_WIDTH + ROW_SPACING;
-const VOLUME_STEP: i32 = 5;
 const ROTATION_PER_NOTCH: f32 = 120.0;
 /// gpui reports three lines for one notch of a mouse wheel.
 const ROTATION_PER_LINE: f32 = ROTATION_PER_NOTCH / 3.0;
@@ -432,9 +433,13 @@ impl AudioPanelView {
     }
 
     pub(super) fn output_menu_rows(&self, refresh: bool, cx: &mut Context<Self>) -> Vec<MenuItem> {
+        self.register_mute_command(cx);
         let mut rows = vec![
             Self::level_row(Row::Volume, cx),
             Self::level_row(Row::LinkedNote, cx),
+            MenuItem::from(
+                MenuItem::literal(CMD_MUTE, self.tr("video-mute", cx)).icon("volume-muted"),
+            ),
             Self::level_row(Row::Speed, cx),
             Self::level_row(Row::SpeedHint, cx),
             Self::level_row(Row::OutputHeading, cx),
@@ -491,23 +496,45 @@ impl AudioPanelView {
     }
 
     fn register_link_command(&self, cx: &mut Context<Self>) {
+        self.register_check_row(
+            CMD_LINK,
+            |panel, cx| panel.set_linked(!panel.audio_settings.link, cx),
+            |panel, _| panel.audio_settings.link,
+            cx,
+        );
+    }
+
+    fn register_mute_command(&self, cx: &mut Context<Self>) {
+        self.register_check_row(
+            CMD_MUTE,
+            |_, cx| set_muted(!is_muted(cx), cx),
+            |_, cx| is_muted(cx),
+            cx,
+        );
+    }
+
+    fn register_check_row(
+        &self,
+        id: &'static str,
+        toggle: fn(&mut Self, &mut Context<Self>),
+        is_on: fn(&Self, &App) -> bool,
+        cx: &mut Context<Self>,
+    ) {
         if !cx.has_global::<CommandRegistry>() {
             return;
         }
         let run = cx.entity().downgrade();
         let check = cx.entity().downgrade();
         cx.update_global::<CommandRegistry, _>(|reg, _| {
-            reg.register_handler(CMD_LINK, move |_args, _window, cx| {
-                run.update(cx, |panel, cx| {
-                    panel.set_linked(!panel.audio_settings.link, cx);
-                })
-                .map_err(|_| CommandError::Execution("audio panel closed".to_owned()))?;
+            reg.register_handler(id, move |_args, _window, cx| {
+                run.update(cx, toggle)
+                    .map_err(|_| CommandError::Execution("audio panel closed".to_owned()))?;
                 Ok(Value::Null)
             });
-            reg.set_checked(CMD_LINK, move |cx| {
+            reg.set_checked(id, move |cx| {
                 check
                     .upgrade()
-                    .is_some_and(|panel| panel.read(cx).audio_settings.link)
+                    .is_some_and(|panel| is_on(panel.read(cx), cx))
             });
         });
     }
@@ -642,6 +669,7 @@ impl AudioPanelView {
     }
 
     pub(super) fn set_volume(&mut self, value: i32, cx: &mut Context<Self>) {
+        set_muted(false, cx);
         self.audio_settings.volume = value;
         self.store_level(ids::AUDIO_VOLUME, value, cx);
         if self.audio_settings.link {
@@ -664,7 +692,11 @@ impl AudioPanelView {
     }
 
     pub(super) fn push_volume(&mut self, cx: &App) {
-        self.playback_volume = self.audio_settings.playback_volume();
+        self.playback_volume = if is_muted(cx) {
+            0.0
+        } else {
+            self.audio_settings.playback_volume()
+        };
         if let Some(player) = self.player(cx) {
             player.set_volume(self.playback_volume);
         }

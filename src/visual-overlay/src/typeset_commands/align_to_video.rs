@@ -26,13 +26,18 @@ use hikari_video::frame::{VideoDecoder, VideoDecoderFactory, packed_bgra};
 use crate::dialog_kit::{
     DialogHandle, Number, NumberBoxes, accept_dialog, on_enter, push_button, reject_dialog,
 };
-use crate::host::editable_session_entity;
-use crate::video_analysis::{AnalysisDecoders, SharedDecoder, colour_name, hex};
+use crate::read_lines::{
+    LineTool, ReadLines, Standing, Wanted, current_frame_button, lines_bar, use_selected_button,
+    watch_lines,
+};
+use crate::video_analysis::{AnalysisDecoders, SharedDecoder, colour_name, hex, shown_frame};
 use crate::views::{translate, translate_count};
 use crate::widgets::{
     BoundsCell, Palette, bounds_probe, column, fit, fitted_picture, row, tip_builder,
 };
-use crate::window_tools::{ToolDialog, open_dialog, shell_of, show_tool_dialog};
+use crate::window_tools::{
+    ToolDialog, open_dialog, set_view_in, shell_of, show_tool_dialog, view_in,
+};
 
 const SPIN_WIDTH: f32 = 120.0;
 
@@ -75,17 +80,6 @@ impl Still {
     }
 }
 
-fn has_video(shell: WindowId, cx: &App) -> bool {
-    media_session_in(shell, cx).is_some_and(|media| media.read(cx).timeline().video().is_some())
-}
-
-fn video_timebase(shell: WindowId, cx: &App) -> Option<LegacyTimebase> {
-    let media = media_session_in(shell, cx)?;
-    let timeline = media.read(cx).timeline();
-    timeline.video()?;
-    LegacyTimebase::from_frame_starts(timeline.timecodes())
-}
-
 fn tolerance(cx: &App) -> i32 {
     cx.try_global::<SettingsHandle>().map_or(0, |h| {
         h.0.read(cx)
@@ -110,15 +104,34 @@ fn set_tolerance(value: i32, cx: &mut App) {
     }
 }
 
+struct SearchedVideo {
+    path: PathBuf,
+    factory: Arc<dyn VideoDecoderFactory>,
+    timebase: LegacyTimebase,
+    frame_count: i32,
+}
+
+impl SearchedVideo {
+    fn of(shell: WindowId, cx: &App) -> Option<Self> {
+        let media = media_session_in(shell, cx)?.read(cx);
+        let timeline = media.timeline();
+        timeline.video()?;
+        Some(Self {
+            path: timeline.video_path()?.to_path_buf(),
+            factory: cx.try_global::<AnalysisDecoders>()?.0.clone(),
+            timebase: LegacyTimebase::from_frame_starts(timeline.timecodes())?,
+            frame_count: i32::try_from(timeline.timecodes().frame_count()).unwrap_or(i32::MAX),
+        })
+    }
+}
+
 pub struct AlignToVideoWindow {
     numbers: NumberBoxes<Self>,
-    shell: WindowId,
+    lines: ReadLines,
     focus: FocusHandle,
     align_focus: FocusHandle,
     handle: DialogHandle,
-    path: PathBuf,
-    factory: Arc<dyn VideoDecoderFactory>,
-    frame_count: i32,
+    video: SearchedVideo,
     decoder: Option<SharedDecoder>,
     still: Option<Still>,
     still_cell: BoundsCell,
@@ -136,12 +149,79 @@ impl Focusable for AlignToVideoWindow {
     }
 }
 
+impl LineTool for AlignToVideoWindow {
+    fn lines(&mut self) -> &mut ReadLines {
+        &mut self.lines
+    }
+
+    fn lines_moved(&mut self, _cx: &mut Context<Self>) {}
+
+    fn read_again(&mut self, cx: &mut Context<Self>) {
+        let same_video = self.lines.standing(cx) != Standing::OtherVideo;
+        if let Some(lines) = self.lines.read_again(cx) {
+            self.take_lines(lines, same_video, cx);
+        }
+    }
+
+    fn use_selected(&mut self, cx: &mut Context<Self>) {
+        let same_video = self.lines.standing(cx) == Standing::AsRead;
+        if let Some(lines) = self.lines.read_selected(cx) {
+            self.take_lines(lines, same_video, cx);
+        }
+    }
+
+    fn dismiss(&mut self, cx: &mut Context<Self>) {
+        self.reject(cx);
+    }
+}
+
 impl AlignToVideoWindow {
+    fn take_lines(&mut self, lines: ReadLines, same_video: bool, cx: &mut Context<Self>) {
+        let shell = lines.shell();
+        let other_video = (!same_video)
+            .then(|| SearchedVideo::of(shell, cx).zip(shown_frame(shell, cx)))
+            .flatten();
+        if other_video.is_none() && !same_video {
+            self.stop(Problem::NoVideo, cx);
+            return;
+        }
+        if self.searching() {
+            self.cancel_search();
+        }
+        self.problem = None;
+        self.lines = lines;
+        watch_lines(self, cx);
+        if let Some((video, frame)) = other_video {
+            self.video = video;
+            self.still = None;
+            self.load_still(frame, cx);
+        }
+        cx.notify();
+    }
+
+    /// Takes the active line when the user changed nothing here since the window opened.
+    fn opened_again(&mut self, current: Option<i64>, cx: &mut Context<Self>) {
+        let untouched = (self.point.x, self.point.y) == (0, 0) && !self.searching();
+        if untouched && self.lines.others_selected(cx) {
+            self.use_selected(cx);
+            if let Some(frame) = current {
+                self.load_still(frame, cx);
+            }
+        }
+    }
+
+    fn use_current_frame(&mut self, cx: &mut Context<Self>) {
+        if let Some(frame) = shown_frame(self.lines.shell(), cx) {
+            self.problem = None;
+            self.load_still(frame, cx);
+        }
+    }
+
     fn load_still(&mut self, frame: i64, cx: &mut Context<Self>) {
         self.generation += 1;
         let generation = self.generation;
-        let path = self.path.clone();
-        let factory = self.factory.clone();
+        let path = self.video.path.clone();
+        let factory = self.video.factory.clone();
         self._task = Some(cx.spawn(async move |this, cx| {
             let exec = cx.background_executor().clone();
             let loaded = exec
@@ -228,22 +308,20 @@ impl AlignToVideoWindow {
         reject_dialog(&self.handle, cx);
     }
 
+    fn can_pick(&self) -> bool {
+        self.ready() && !self.searching()
+    }
+
+    fn can_align(&self, cx: &App) -> bool {
+        self.can_pick() && self.lines.standing(cx) == Standing::AsRead
+    }
+
     fn align(&mut self, cx: &mut Context<Self>) {
-        if !self.ready() || self.searching() {
+        if !self.can_align(cx) {
             return;
         }
         for (changed, value) in self.numbers.typed(cx) {
             changed(self, value, cx);
-        }
-        if !has_video(self.shell, cx) {
-            self.stop(Problem::NoVideo, cx);
-            return;
-        }
-        if editable_session_entity(self.shell, cx)
-            .is_none_or(|e| e.read(cx).session().selection().active.is_none())
-        {
-            self.stop(Problem::NoLine, cx);
-            return;
         }
         self.point.tolerance = tolerance(cx);
         let Some(still) = self.still.as_ref() else {
@@ -255,7 +333,7 @@ impl AlignToVideoWindow {
         self.shape = Some(shape);
         self.problem = None;
         self.generation += 1;
-        self.search = Some(AlignSearch::new(still.index, self.frame_count));
+        self.search = Some(AlignSearch::new(still.index, self.video.frame_count));
         cx.notify();
         self.search_frames(cx);
     }
@@ -330,29 +408,22 @@ impl AlignToVideoWindow {
         let Some(search) = self.search.take() else {
             return;
         };
-        let (Some(timebase), Some(entity)) = (
-            video_timebase(self.shell, cx),
-            editable_session_entity(self.shell, cx),
-        ) else {
-            let problem = if has_video(self.shell, cx) {
-                Problem::NoLine
-            } else {
-                Problem::NoVideo
-            };
-            self.stop(problem, cx);
+        self.lines.settle(cx);
+        if !self.lines.can_finish(cx) {
+            cx.notify();
             return;
-        };
-        let done = entity.update(cx, |doc, dcx| {
-            doc.update_session(dcx, |session| {
-                align_active_line(session, &timebase, search.first(), search.last())
-            })
+        }
+        let timebase = &self.video.timebase;
+        let title = translate(cx, "video-align-to-video");
+        let done = self.lines.write(title, cx, |session| {
+            align_active_line(session, timebase, search.first(), search.last())
         });
         match done {
-            Ok(()) => accept_dialog(&self.handle, cx),
-            Err(CommandRefusal::ReadOnly | CommandRefusal::Protected) => {
+            Some(Ok(())) => accept_dialog(&self.handle, cx),
+            Some(Err(CommandRefusal::ReadOnly | CommandRefusal::Protected)) => {
                 self.stop(Problem::ReadOnly, cx)
             }
-            Err(_) => self.stop(Problem::NoLine, cx),
+            Some(Err(_)) | None => self.stop(Problem::NoLine, cx),
         }
     }
 
@@ -369,7 +440,7 @@ impl AlignToVideoWindow {
         let ks = &ev.keystroke;
         let step = if ks.modifiers.shift { 10 } else { 1 };
         let (x, y) = (self.point.x, self.point.y);
-        let picking = self.ready() && !self.searching();
+        let picking = self.can_pick();
         match ks.key.as_str() {
             "left" if picking => self.pick(x - step, y, cx),
             "right" if picking => self.pick(x + step, y, cx),
@@ -384,8 +455,7 @@ impl AlignToVideoWindow {
 impl Render for AlignToVideoWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::of(cx);
-        let ready = self.ready();
-        let picking = ready && !self.searching();
+        let picking = self.can_pick();
 
         let mut still_box = div()
             .id("align-to-video-still")
@@ -570,11 +640,22 @@ impl Render for AlignToVideoWindow {
             .gap(px(12.0))
             .text_align_for(dir)
             .child(
-                div()
-                    .text_color(p.muted)
+                row(12.0, dir)
                     .w_0()
                     .min_w_full()
-                    .child(translate(cx, "video-click-a-point-that-keeps")),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_color(p.muted)
+                            .child(translate(cx, "video-click-a-point-that-keeps")),
+                    )
+                    .child(current_frame_button(
+                        self.lines.standing(cx) == Standing::AsRead && !self.searching(),
+                        &cx.weak_entity(),
+                        Self::use_current_frame,
+                        cx,
+                    )),
             )
             .child(
                 div()
@@ -610,21 +691,25 @@ impl Render for AlignToVideoWindow {
                     .child(translate(cx, problem.ftl())),
             );
         }
-        body
+        body.children(lines_bar(&self.lines, &cx.weak_entity(), window, cx))
     }
 }
 
 impl DialogContent for AlignToVideoWindow {
+    fn leading_actions(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        vec![use_selected_button(&self.lines, &cx.weak_entity(), cx)]
+    }
+
     fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let picking = self.ready() && !self.searching();
+        let can_align = self.can_align(cx);
         let align = push_button(
             "align-to-video-align",
             translate(cx, "video-align"),
             true,
-            picking,
+            can_align,
         )
         .track_focus(&self.align_focus);
-        let align = if picking {
+        let align = if can_align {
             align.on_click(cx.listener(|this, _, _, cx| this.align(cx)))
         } else {
             align
@@ -645,58 +730,53 @@ fn open_with(current: Option<i64>, window: &mut Window, cx: &mut App) -> Result<
         return Ok(false);
     };
     if let Some(open) = open_dialog(shell, ToolDialog::AlignToVideo, cx) {
+        if let Some(view) = view_in::<AlignToVideoWindow>(shell, cx) {
+            view.update(cx, |this, cx| this.opened_again(current, cx));
+        }
         open.raise(cx);
         return Ok(true);
     }
     let current = current.ok_or(Problem::NoVideo)?;
     let media = media_session_in(shell, cx).ok_or(Problem::NoVideo)?;
-    let (path, frame_count) = {
-        let tl = media.read(cx).timeline();
-        let (Some(_), Some(path)) = (tl.video(), tl.video_path()) else {
-            return Err(Problem::NoVideo);
-        };
-        (path.to_path_buf(), tl.timecodes().frame_count())
-    };
-    let factory = cx
-        .try_global::<AnalysisDecoders>()
-        .map(|d| d.0.clone())
-        .ok_or(Problem::NoVideo)?;
-    if editable_session_entity(shell, cx)
-        .is_none_or(|e| e.read(cx).session().selection().active.is_none())
-    {
-        return Err(Problem::NoLine);
-    }
+    let video = SearchedVideo::of(shell, cx).ok_or(Problem::NoVideo)?;
+    let lines = ReadLines::read(shell, Wanted::Active, cx)
+        .filter(|lines| lines.snapshot().selection().active.is_some())
+        .ok_or(Problem::NoLine)?
+        .on_video(cx);
     media.update(cx, |m, mcx| {
         m.pause(Instant::now(), mcx);
     });
     let handle: DialogHandle = Rc::default();
-    let view = cx.new(|cx| AlignToVideoWindow {
-        numbers: NumberBoxes::default(),
-        shell,
-        focus: cx.focus_handle(),
-        align_focus: cx.focus_handle().tab_stop(true),
-        handle: handle.clone(),
-        path,
-        factory,
-        frame_count: i32::try_from(frame_count).unwrap_or(i32::MAX),
-        decoder: None,
-        still: None,
-        still_cell: Rc::new(Cell::new(Bounds::default())),
-        point: KeyPoint {
-            x: 0,
-            y: 0,
-            colour: KeyColour::default(),
-            tolerance: 0,
-        },
-        shape: None,
-        search: None,
-        generation: 0,
-        problem: None,
-        _task: None,
+    let view = cx.new(|cx| {
+        let mut view = AlignToVideoWindow {
+            numbers: NumberBoxes::default(),
+            lines,
+            focus: cx.focus_handle(),
+            align_focus: cx.focus_handle().tab_stop(true),
+            handle: handle.clone(),
+            video,
+            decoder: None,
+            still: None,
+            still_cell: Rc::new(Cell::new(Bounds::default())),
+            point: KeyPoint {
+                x: 0,
+                y: 0,
+                colour: KeyColour::default(),
+                tolerance: 0,
+            },
+            shape: None,
+            search: None,
+            generation: 0,
+            problem: None,
+            _task: None,
+        };
+        watch_lines(&mut view, cx);
+        view
     });
+    set_view_in(shell, view.downgrade(), cx);
     let reject = view.downgrade();
     let mut spec = DialogWindowSpec::new("alignToVideo", translate(cx, "video-align-to-video"));
-    spec.modality = Modality::Window;
+    spec.modality = Modality::None;
     spec.resizable = true;
     spec.smallest_width = Some(px(887.0));
     spec.smallest_height = Some(px(486.0));

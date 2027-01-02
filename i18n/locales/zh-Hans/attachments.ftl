@@ -8,6 +8,8 @@ attachments-attachments-67eef1e3 = 附件
 
 attachments-could-not-read-nothing-was = 无法读取“{ $arg1 }”，未添加任何附件。
 
+attachments-not-fonts-or-images = 无法附加 { $arg1 }。只能附加字体和图像。
+
 attachments-attachments-22ca1048 = 附件…
 
 attachments-lists-the-fonts-and-graphics = 列出附加到字幕中的字体和图像
@@ -26,15 +28,19 @@ attachments-extract-50747070 = 提取
 
 attachments-could-not-write = 无法写入 { $arg1 }。
 
+attachments-extracted = 已提取 { $count } 个附件
+
+attachments-removed = 已移除 { $count } 个附件
+
+attachments-show-the-folder = 显示文件夹
+
 attachments-already-exists-replace-it = “{ $arg1 }”已存在。是否替换？
 
 attachments-replace = 替换
 
-attachments-name = 名称
+attachments-replace-all = 全部替换
 
-attachments-type = 类型
-
-attachments-size = 大小
+attachments-skip = 跳过
 
 attachments-these-subtitles-have-no-attachments = 当前字幕没有附件。
 
@@ -46,6 +52,8 @@ attachments-graphic = 图像
 
 attachments-attached-fonts-are-used-to = 附加的字体会随字幕文件保存并用于渲染字幕。提取操作会另存一份副本，不会修改原字幕。
 
+attachments-drop-files-here = 也可以将字体和图像文件拖放到此处。
+
 attachments-attach-font = 附加字体…
 
 attachments-attach-graphic = 附加图像…
@@ -53,8 +61,6 @@ attachments-attach-graphic = 附加图像…
 attachments-extract-f61e919d = 提取…
 
 attachments-remove = 移除
-
-attachments-close = 关闭
 
 attachments-font-files-ttf-ttc-otf = 字体文件 (*.ttf *.ttc *.otf *.otc)
 

@@ -34,7 +34,7 @@ The Timing dock's Shift / Post processor switch becomes two panels, **Shift time
 - Each panel previews the run on the right when it is wide (640 pixels for Shift times, 560 for the postprocessor) and below its choices when it is narrow. The preview follows every change of a value, the document, the selection, the video frame and the audio mark.
 - **The status** reads "Changes N lines", or for the postprocessor "Changes N of M lines · N lead-in · N lead-out · N gaps closed · N snapped". It says "No line changes" when nothing would move, and the refusal ("No styles selected for time shifting") when the run cannot start. Screen readers hear it announced.
 - **The rows** are the selected lines in the run, or the first lines that change when none are selected, up to eight, with "N more lines change." under them. Each row shows the line number, the old and new start and end, and the text (Shift times) or the rules that moved it ("lead-in · snapped end", or "no change"). Its accessible name reads all of that.
-- **Apply** names its effect: "Shift 214 lines", "Apply to 31 lines". It is disabled when nothing would change or the run is refused. The note beside it names the undo step: "One undo step: “Shift times”" or "“Timing postprocessor”".
+- **Apply** names its effect: "Shift 214 lines", "Apply to 31 lines". The postprocessor's Apply and its Ctrl+Enter belong to the rules and their list of changes; the Assistant page has neither. It is disabled when nothing would change or the run is refused. The note beside it names the undo step: "One undo step: “Shift times”" or "“Timing postprocessor”".
 - **Keys:** Ctrl+Enter applies from any field. Esc goes back to the Grid.
 
 ## Timing assistant
@@ -65,7 +65,7 @@ Each says why and offers one command:
 
 ## Presets
 
-- Each panel has its own presets: a combo box reading "Preset: name" ("Preset: last used" when the values have changed since a preset was applied), and a ⋯ menu with Save as preset…, Rename preset… and Delete preset…. Saving over a name replaces it after saying so.
+- Each panel has its own presets: a combo box reading "Preset: name" ("Preset: last used" when the values have changed since a preset was applied), and a ⋯ menu with Save as preset…, Rename preset… and Delete preset. Saving over a name replaces it after saying so. Delete preset deletes at once, and the notice's Undo puts the preset back in its place and tier, chosen again if its values still are. With “Show notices as toasts” off it asks first, because Ctrl+Z doesn't bring a preset back.
 - The postprocessor's menu also has **Use in the Timing layout**. The preset it marks shows "(Timing default)" and is applied whenever the Timing layout is chosen.
 - Settings: `shiftTimes.presets` and `postprocessor.presets` hold one JSON object `{"name", "values"}` per preset; `shiftTimes.preset`, `postprocessor.preset` and `postprocessor.timingPreset` name the current and Timing presets; `postprocessor.whichLines` and `postprocessor.styles` are the postprocessor's Lines.
 - **Project tier:** while the window has a Project, its `.hikari/presets.toml` holds the Project's presets in the same form, and a Project preset hides the user's preset of the same name ([Project tiers](../project-tiers.md)).

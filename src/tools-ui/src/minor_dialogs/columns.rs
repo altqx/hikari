@@ -198,25 +198,25 @@ impl ColumnsWindow {
         let bits = shown_choice(self.chosen, &self.rows);
         let tags = tag_name_list(&names);
         if self.paste {
+            let title = "grid-paste-columns";
             let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
-                kit::finish(DIALOG_ID, self.shell, false, cx);
+                kit::say_refused(title, "grid-the-clipboard-has-no-text", cx);
                 return;
             };
             let shown = crate::shown_lines(cx).map(|lines| move |id: LineId| lines.contains(&id));
-            session
-                .update(cx, |s, cx| {
-                    s.update_session(cx, |session| {
-                        paste_columns(
-                            session,
-                            text.as_bytes(),
-                            bits,
-                            shown.as_ref().map(|shown| shown as &dyn Fn(LineId) -> bool),
-                            &PasteConversion::default(),
-                            &tags,
-                        )
-                    })
-                })
-                .ok();
+            let pasted = kit::run_edit(title, kit::NOTHING_CHANGED, &session, cx, |session| {
+                paste_columns(
+                    session,
+                    text.as_bytes(),
+                    bits,
+                    shown.as_ref().map(|shown| shown as &dyn Fn(LineId) -> bool),
+                    &PasteConversion::default(),
+                    &tags,
+                )
+            });
+            if !pasted {
+                return;
+            }
         } else {
             let copied = {
                 let session = session.read(cx).session();

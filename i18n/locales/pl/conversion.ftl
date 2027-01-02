@@ -14,6 +14,8 @@ conversion-new-fps = Nowy FPS
 
 conversion-every-start-and-end-time = Każdy czas początkowy i końcowy × { $arg1 }
 
+conversion-example-line = Linijka { $row }: { $before } → { $after }
+
 conversion-change-fps = Zmień FPS
 
 conversion-keep-as-is = Pozostaw bez zmian
@@ -73,6 +75,12 @@ conversion-sign = Napis ekranowy
 conversion-also-set-the-layout-resolution = Ustaw też rozdzielczość układu na rozdzielczość wideo ({ $arg1 } × { $arg2 })
 
 conversion-don-t-ask-again = Nie pytaj ponownie
+
+conversion-more-options = Więcej opcji…
+
+conversion-the-subtitles-now-fit = Napisy pasują teraz do wideo { $arg1 } × { $arg2 }.
+
+conversion-the-script-resolution-is-now = Rozdzielczość skryptu to teraz { $arg1 } × { $arg2 }.
 
 conversion-text-keeps-its-proportions-positions = Tekst zachowuje proporcje. Pozycje podążają za nowym obrazem.
 

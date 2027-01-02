@@ -68,6 +68,8 @@ styles-strikethrough = 취소선
 
 styles-border-8b15f1bb = 테두리
 
+styles-border-colour = 테두리 색상
+
 styles-shadow-8c38fec2 = 그림자
 
 styles-opaque-box = 불투명 상자
@@ -101,6 +103,26 @@ styles-deleted-unused-styles =
         [0] 삭제된 스타일 없음
        *[other] 사용하지 않는 스타일 { $count }개 삭제됨
     }
+
+styles-deleted-style = “{ $arg1 }” 스타일 삭제됨
+
+styles-deleted-styles = 스타일 { $count }개 삭제됨
+
+styles-used-by-lines =
+    { $count ->
+        [0] 사용하던 줄이 없습니다.
+       *[other] { $count }줄에서 사용하고 있었습니다.
+    }
+
+styles-from-the-catalogue-named = “{ $arg1 }” 목록에서 삭제했습니다.
+
+styles-delete-the-style = “{ $arg1 }” 스타일을 삭제하시겠습니까?
+
+styles-delete-the-styles = 스타일 { $count }개를 삭제하시겠습니까?
+
+styles-this-can-t-be-undone = 이 작업은 실행 취소할 수 없습니다.
+
+styles-changed-nothing-deleted = 이 질문이 열려 있는 동안 스타일이 변경되었습니다. 아무것도 삭제하지 않았습니다.
 
 styles-every-style-is-used-by = 모든 스타일이 사용 중입니다.
 
@@ -142,6 +164,8 @@ styles-its-styles-go-with-it =
 
 styles-a-style-needs-a-name = 스타일 이름을 입력하십시오.
 
+styles-enter-a-number = “{ $arg1 }” 값을 숫자로 입력하십시오.
+
 styles-the-catalogue-already-has-a = 목록에 “{ $arg1 }” 스타일이 이미 있습니다.
 
 styles-this-file-already-has-a = 이 파일에 “{ $arg1 }” 스타일이 이미 있습니다.
@@ -175,6 +199,8 @@ styles-catalogue-styles = 목록 스타일
 styles-styles-in-this-file = 이 파일의 스타일
 
 styles-changes-not-applied = 변경 사항이 적용되지 않음
+
+styles-apply-or-revert-first = 먼저 스타일 관리에서 이 스타일의 변경 사항을 적용하거나 되돌리십시오.
 
 styles-duplicate = 복제
 
@@ -379,6 +405,10 @@ styles-text = { $arg1 } ({ $arg2 })
 
 styles-copy-of = { $arg1 }의 사본
 
+styles-duplicated-style = “{ $arg1 }” 스타일 복제됨
+
+styles-the-copy-is-named = 사본의 이름은 “{ $arg1 }”입니다.
+
 styles-could-not-save-the-catalogue = “{ $arg1 }” 목록을 저장하지 못했습니다.
 
 styles-could-not-delete-the-catalogue = “{ $arg1 }” 목록을 삭제하지 못했습니다.
@@ -425,9 +455,9 @@ styles-new-style-83e5cf73 = 새 스타일…
 
 styles-edit-style-478f8bcc = 스타일 편집…
 
-styles-select-lines-with-this-style = 이 스타일을 사용하는 줄 선택
+styles-open-in-style-manager = 스타일 관리에서 열기
 
-styles-copy-to-the-catalogue = 목록으로 복사…
+styles-select-lines-with-this-style = 이 스타일을 사용하는 줄 선택
 
 # The style step's foot line: %1 the highlighted style, %2 the active Line's number, %3 the next Line's
 styles-enter-applies-to-line-and = Enter를 누르면 { $arg2 }번 줄에 “{ $arg1 }”(을)를 적용하고 { $arg3 }번 줄로 이동합니다.

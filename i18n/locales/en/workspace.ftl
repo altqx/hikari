@@ -2,6 +2,8 @@ workspace-more-options = More options
 
 workspace-panels = Panels
 
+workspace-more-panels = More panels
+
 workspace-dock = Dock
 
 workspace-close = Close
@@ -176,6 +178,10 @@ workspace-delete-layout = Delete layout
 workspace-delete-the-layout = Delete the layout “{ $arg1 }”?
 
 workspace-tabs-that-use-it-keep = Tabs using it keep their current panel arrangement.
+
+workspace-layout-deleted = Deleted the layout “{ $arg1 }”
+
+workspace-layout-not-restored = Couldn’t restore the layout
 
 workspace-move-layout = Move layout
 

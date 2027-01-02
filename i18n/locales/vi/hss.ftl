@@ -388,7 +388,6 @@ hss-gallery-step = Áp dụng mẫu karaoke
 
 hss-generated-remove = Gỡ hiệu ứng
 
-hss-generated-undo = Hoàn tác
 
 hss-change-line = Chỉ sửa dòng này
 
@@ -466,9 +465,9 @@ hss-hide-in-the-preview = Ẩn trong bản xem trước
 
 hss-update-rules = Cập nhật quy tắc
 
-hss-update-rules-title = Cập nhật quy tắc?
+hss-rules-updated = Đã cập nhật quy tắc
 
-hss-update-rules-text = Các dòng tạo tự động có thể thay đổi đôi chút. Bạn có thể hoàn tác.
+hss-rules-updated-text = Các dòng tạo tự động có thể trông hơi khác.
 
 hss-generated-included = Chưa cố định: dòng { $line } đến từ tệp được nhúng. Hãy cố định trong tệp đó.
 

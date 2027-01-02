@@ -287,7 +287,7 @@ main-window-copies-what-makes-the-lines = Copies the active line’s effect or m
 main-window-gives-the-selected-lines = Replaces the selected lines’ effects with the copied one
 main-window-bake-all = &Bake all
 main-window-reroll-all = &Reroll all
-main-window-update-rules = &Update rules…
+main-window-update-rules = &Update rules
 
 main-window-run-templates = Run &templates
 main-window-bakes-every-generated-line = Turns every generated line into an editable line and stops its source from regenerating
@@ -419,6 +419,12 @@ main-window-the-video-is-and-the = The video is { $arg1 } and the subtitles’ l
 main-window-their-aspect-ratios-differ-set = Their aspect ratios differ. Set the layout resolution to the video’s?
 
 main-window-this-is-usually-fine-if = This is usually fine. If you haven’t formatted the subtitles yet and plan to typeset on this video, set the layout resolution to match the video.
+
+main-window-the-ycbcr-matrix-is-now = The YCbCr matrix is now { $arg1 }.
+
+main-window-the-colours-were-converted = The colours were converted and the YCbCr matrix is now { $arg1 }.
+
+main-window-the-layout-resolution-is-now = The layout resolution is now { $arg1 }.
 
 main-window-inserts-a-hard-space-at = Inserts a hard space ({ $arg1 }) at the cursor in the line editor
 
@@ -820,6 +826,8 @@ main-window-open-subtitles = &Open subtitles…
 
 main-window-close-tab = &Close tab
 
+main-window-reopen-closed-tab = Reo&pen closed tab
+
 main-window-save-a-ll = Save a&ll
 
 main-window-save-translation = Save &translation…
@@ -991,6 +999,8 @@ main-window-load-the-last-session = Load the last session
 main-window-empties-the-editor-and-starts = Empties the editor and starts a new document
 
 main-window-closes-the-current-tab = Closes the current tab
+
+main-window-opens-the-last-closed-tab = Opens the file of the last closed tab again
 
 main-window-closes-this-window-s-tabs = Closes this window’s tabs and its project
 
@@ -1219,3 +1229,4 @@ main-window-could-not-open-its-window =
     HikariSub couldn’t open its window.
 
     { $error }
+main-window-undo-from-notice = Undo

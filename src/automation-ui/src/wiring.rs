@@ -11,13 +11,14 @@ use hikari_automation::{RecommendedScriptSpec, measure_service_handler, script_f
 use hikari_lua_protocol::ScriptState;
 use hikari_settings::WindowId;
 use hikari_shell::{
-    CommandAvailability, CommandCaller, CommandError, CommandRegistry, FileDialogOutcome,
-    FileDialogRole, FileDialogService, FileFilter, I18nHandle, KeymapChanged, KeymapHandle,
-    MenuContributions, MenuItem, MenuOpenHooks, MenuRowExtras, MessageBoxSpec, MessageChoice,
-    MessageChoiceRole, NoticeSeverity, OpenFileRequest, PanelRegistrationStore, ProjectChanged,
-    ProjectsHandle, ServiceRegistryGlobal, ToastAction, ToastButton, ToastHandle, ToastLevel,
-    ask_message, is_question_open, next_shell_window, register_panel_menu, shell_window_handle,
-    tr_args,
+    BarCommand, CommandAvailability, CommandCaller, CommandError, CommandRegistry,
+    FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter, I18nHandle, InlineBarAction,
+    InlineBarSeverity, InlineBarSpec, KeymapChanged, KeymapHandle, MenuContributions, MenuItem,
+    MenuOpenHooks, MenuRowExtras, MessageBoxSpec, MessageChoice, MessageChoiceRole, NoticeSeverity,
+    OpenFileRequest, PanelRegistrationStore, ProjectChanged, ProjectsHandle, PushButtonKind,
+    ServiceRegistryGlobal, ToastAction, ToastButton, ToastHandle, ToastLevel, WorkspaceHandle,
+    ask_message, inline_bar_order, is_question_open, next_shell_window, register_inline_bar_source,
+    register_panel_menu, shell_window_handle, tr_args,
 };
 use serde_json::{Value, json};
 
@@ -40,6 +41,7 @@ pub const COMMAND_CANCEL_MACRO: &str = "GLOBAL_AUTOMATION_CANCEL_MACRO";
 pub const COMMAND_SHOW_PANEL: &str = "GLOBAL_AUTOMATION_SHOW_PANEL";
 /// Opens the macros' rows in Settings; the app registers it because it owns the Settings window.
 pub const COMMAND_SHORTCUTS_IN_SETTINGS: &str = "automation.shortcuts_in_settings";
+const COMMAND_SHOW_SCRIPT_DIALOG: &str = "automation.show_script_dialog";
 const COMMAND_CLEAR_RUNS: &str = "automation.clear_runs";
 pub const MACRO_COMMAND_PREFIX: &str = "automation.macro:";
 const ASK_AGAIN: Duration = Duration::from_millis(250);
@@ -70,6 +72,7 @@ pub fn register_automation_runtime(
     register_panel_menu(cx, PANEL_AUTOMATION, panel_rows);
 
     pin_progress_card(&runtime, cx);
+    register_inline_bar_source(inline_bar_order::SCRIPT_DIALOG, waiting_script_bar, cx);
     cx.subscribe(
         &runtime,
         move |runtime, event: &AutomationRuntimeEvent, cx| {
@@ -340,6 +343,39 @@ fn take_answer(
     runtime.update(cx, |rt, cx| rt.answer_question(question.id, answer, cx));
 }
 
+/// Says why the document can't be edited while its script waits for an answer.
+fn waiting_script_bar(window: WindowId, cx: &App) -> Vec<InlineBarSpec> {
+    let document = cx
+        .try_global::<WorkspaceHandle>()
+        .and_then(|workspace| workspace.0.read(cx).active_in(window));
+    let asking = document.and_then(|document| {
+        let runtime = cx.try_global::<AutomationRuntimeHandle>()?.0.read(cx);
+        runtime.asking_about(document)
+    });
+    let Some(macro_name) = asking else {
+        return Vec::new();
+    };
+    vec![InlineBarSpec {
+        key: "scriptDialog".into(),
+        severity: InlineBarSeverity::Info,
+        icon_role: None,
+        text: tr(
+            cx,
+            "automation-waits-for-your-answer",
+            &[("arg1", macro_name.to_owned())],
+        ),
+        progress: None,
+        actions: vec![InlineBarAction {
+            icon_role: None,
+            label: tr(cx, "automation-show-dialog", &[]),
+            kind: PushButtonKind::Normal,
+            enabled: true,
+            command: BarCommand::new(COMMAND_SHOW_SCRIPT_DIALOG),
+        }],
+        close: None,
+    }]
+}
+
 fn pin_progress_card(runtime: &Entity<AutomationRuntime>, cx: &mut App) {
     let Some(toasts) = cx.try_global::<ToastHandle>().map(|t| t.0.clone()) else {
         return;
@@ -455,6 +491,11 @@ fn register_commands(show_panel: ShowPanelHook, cx: &mut App) {
         );
         registry.register_handler(COMMAND_CANCEL_MACRO, |_, _, cx| {
             runtime(cx)?.update(cx, |rt, cx| rt.cancel_run(cx));
+            Ok(Value::Null)
+        });
+        registry.register_handler(COMMAND_SHOW_SCRIPT_DIALOG, |_, _, cx| {
+            let runtime = runtime(cx)?;
+            cx.defer(move |cx| runtime.update(cx, |rt, cx| rt.show_dialog(cx)));
             Ok(Value::Null)
         });
         registry.register_handler(COMMAND_CLEAR_RUNS, |_, _, cx| {

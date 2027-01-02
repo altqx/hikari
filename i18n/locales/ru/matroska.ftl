@@ -50,7 +50,6 @@ matroska-mux-retry = Повторить
 matroska-mux-edit = Изменить
 matroska-mux-show-log = Показать журнал
 matroska-mux-chapters-empty = В этом файле нет глав
-matroska-mux-add-chapter-here = Добавить главу здесь
 matroska-mux-edit-chapters = Редактировать главы…
 matroska-mux-tab-output = Вывод
 matroska-mux-tab-attachments = Вложения
@@ -64,6 +63,7 @@ matroska-mux-state-done = Готово
 matroska-mux-state-done-with-warnings = Готово с предупреждениями
 matroska-mux-state-failed = Ошибка
 matroska-mux-state-cancelled = Отменено
+matroska-mux-state-held = Редактируется
 matroska-mux-chapter-hidden = Скрыта
 matroska-mux-field-name = Название
 matroska-mux-field-language = Язык
@@ -137,9 +137,26 @@ matroska-mux-chapter-number = Глава { $arg1 }
 matroska-add-chapter = Добавить главу
 matroska-go-to-chapter = Перейти к главе
 matroska-rename-chapter = Переименовать главу
+matroska-rename-edition = Переименовать издание
+matroska-edit-chapter-start = Изменить время начала
+matroska-edit-chapter-end = Изменить время конца
+matroska-edit-chapter-names = Изменить названия главы
+matroska-chapter-start-to-video = Задать начало по времени видео
 matroska-hide-chapter = Скрыть главу
 matroska-show-chapter = Показать главу
+matroska-change-chapter-settings = Изменить параметры главы
+matroska-change-edition-settings = Изменить параметры издания
 matroska-delete-chapter = Удалить главу
+matroska-delete-edition = Удалить издание
+matroska-deleted-chapter = Глава «{ $name }» удалена
+matroska-deleted-edition = Издание «{ $name }» удалено
+matroska-deleted-with-chapters =
+    { $count ->
+        [one] Также удалена { $count } вложенная глава.
+        [few] Также удалены { $count } вложенные главы.
+        [many] Также удалено { $count } вложенных глав.
+       *[other] Также удалено { $count } вложенной главы.
+    }
 matroska-chapter-name = Название главы
 matroska-chapter-starts-here-already = На этом кадре уже начинается глава.
 matroska-chapters-not-changed = Не удалось изменить главы
@@ -168,35 +185,30 @@ matroska-chapters-names-help = { "{n}" } — номер главы.
 matroska-chapters-add = Добавить
 matroska-chapters-not-read = Не удалось прочитать главы
 matroska-no-chapters-found = Главы не найдены
-matroska-chapters-already-here = Импортировать главы
-matroska-file-has-chapters =
+matroska-chapters-added =
     { $count ->
-        [one] В этом файле уже есть { $count } глава.
-        [few] В этом файле уже есть { $count } главы.
-        [many] В этом файле уже есть { $count } глав.
-       *[other] В этом файле уже есть { $count } главы.
+        [one] Добавлена { $count } глава
+        [few] Добавлены { $count } главы
+        [many] Добавлено { $count } глав
+       *[other] Добавлено { $count } главы
     }
-matroska-default-edition-has-chapters =
+matroska-chapters-kept =
     { $count ->
-        [one] В издании по умолчанию уже есть { $count } глава. Остальные издания останутся без изменений.
-        [few] В издании по умолчанию уже есть { $count } главы. Остальные издания останутся без изменений.
-        [many] В издании по умолчанию уже есть { $count } глав. Остальные издания останутся без изменений.
-       *[other] В издании по умолчанию уже есть { $count } главы. Остальные издания останутся без изменений.
+        [one] Сохранена { $count } уже имевшаяся глава.
+        [few] Сохранены { $count } уже имевшиеся главы.
+        [many] Сохранено { $count } уже имевшихся глав.
+       *[other] Сохранено { $count } уже имевшейся главы.
     }
-matroska-chapters-keep-both = Оставить оба
-matroska-chapters-in-another-edition = Главы хранятся в другом издании. Откройте «Редактировать главы», чтобы посмотреть их.
+matroska-chapters-source-lines =
+    { $count ->
+        [one] В файле осталась { $count } исходная строка.
+        [few] В файле остались { $count } исходные строки.
+        [many] В файле осталось { $count } исходных строк.
+       *[other] В файле осталось { $count } исходной строки.
+    }
+matroska-chapters-in-another-edition = Новые главы находятся в другом издании.
 matroska-chapters-replace = Заменить
-matroska-chapters-delete-marked-lines =
-    { $count ->
-        [one] Глава добавлена. Удалить { $count } исходную строку?
-        [few] Главы добавлены. Удалить { $count } исходные строки?
-        [many] Главы добавлены. Удалить { $count } исходных строк?
-       *[other] Главы добавлены. Удалить { $count } исходные строки?
-    }
 matroska-delete-lines = Удалить строки
-matroska-keep-lines = Оставить строки
-matroska-edit-chapters-title = Редактировать главы
-matroska-edit-chapters-title-of = Редактировать главы · { $name }
 matroska-edition-number = Издание { $arg1 }
 matroska-edition-default = По умолчанию
 matroska-edition-ordered = Упорядоченное
@@ -206,35 +218,25 @@ matroska-chapter-enabled = Включена
 matroska-add-edition = Добавить издание
 matroska-nest-chapter = Вложить
 matroska-move-chapter-out = Вынести наружу
-matroska-delete = Удалить
+matroska-move-chapter = Переместить главу
+matroska-move-chapter-up = Переместить вверх
+matroska-move-chapter-down = Переместить вниз
+matroska-move-chapter-to-edition = Переместить в издание
 matroska-add-language = Добавить язык
 matroska-remove-language = Удалить
 matroska-chapters-renumber = Перенумеровать названия…
+matroska-renumber-chapters = Перенумеровать названия
 matroska-chapters-shift = Сдвинуть время…
+matroska-shift-chapters = Сдвинуть время
 matroska-chapters-snap = Привязать к кадрам
-matroska-chapters-shift-by = Сдвинуть на
 matroska-chapters-shift-help = Сдвигает главы во всех изданиях. Укажите отрицательное значение для сдвига раньше.
 matroska-chapters-shift-too-far = Часть глав упрётся в 0:00 и пересечётся.
 matroska-chapters-renumber-help = Переименовывает главы в выбранном издании. Используйте { "{n}" } для номера главы.
-matroska-chapters-apply = Применить
-matroska-chapters-save = Сохранить
-matroska-chapters-discard = Отбросить
-matroska-chapters-save-changes = Сохранить изменения глав?
-matroska-chapters-delete-edition =
-    { $count ->
-        [one] Удалить это издание вместе с { $count } главой?
-        [few] Удалить это издание вместе с { $count } главами?
-        [many] Удалить это издание вместе с { $count } главами?
-       *[other] Удалить это издание вместе с { $count } главами?
-    }
-matroska-show-chapter-fault = Показать
 matroska-chapter-time-not-read = Используйте формат 0:01:30.090.
 matroska-chapter-language-not-read = Для каждого названия нужен код языка, например ru или pt-BR.
 matroska-chapter-ends-before-start = Каждая глава должна заканчиваться позже своего начала.
 matroska-chapter-needs-end = Каждой главе в упорядоченном издании нужно время окончания.
 matroska-chapter-two-names = У двух названий указан один и тот же язык.
-matroska-chapters-file-closed = Этот файл закрыт, поэтому его главы нельзя сохранить.
-matroska-chapters-changed-since = Главы файла изменились на диске. Перезаписать их вашими изменениями?
 
 matroska-mux-preset = Пресет
 matroska-mux-preset-this-project = Этот проект

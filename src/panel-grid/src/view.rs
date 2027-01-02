@@ -72,8 +72,8 @@ use crate::commands::{RowNotes, active_grid, active_window};
 use crate::comparison_source::{GridComparisonTables, grid_comparison};
 use crate::context_menu::{
     self, GeneratedMenu, GeneratorKind, GridMenuToggles, KEEP_AI_CHANGE, LINE_HISTORY,
-    OPEN_INCLUDE, OPEN_REVIEW_THREAD, PASTE_EFFECT, TURN_INTO_NOTE, grid_group_menu, grid_row_menu,
-    open_include_row,
+    OPEN_INCLUDE, PASTE_EFFECT, TRANSLATION_MATCHING, TURN_INTO_NOTE, grid_group_menu,
+    grid_row_menu, open_include_row,
 };
 use crate::folds::{
     GridToggleRequested, GroupCountPill, RowLabels, paint_block_mark, paint_fold_arrow,
@@ -98,6 +98,7 @@ use crate::made_rows::{
 use crate::minimap::{MinimapState, ScrollbarMode};
 use crate::run_marks::unplaced_runs_rule;
 use crate::selection_facts::{SelectionFact, SelectionFacts, ShownLinesVersion};
+use crate::set_style::StyleChoice;
 use crate::settings::{GridPreferences, format_column_widths};
 use crate::tab_scroll::{GridTopRow, grid_scroll_position, record_grid_scroll_position};
 use crate::wheel::wheel_rows_distance;
@@ -1950,6 +1951,7 @@ impl GridView {
                 commands.availability(command, cx) == CommandAvailability::Enabled
             })
         };
+        let active = self.model.selection().active;
         let toggles = GridMenuToggles {
             bake_animations: self.menu_bool(ids::GRID_SPLIT_FRAMES_BAKE_ANIMATIONS, cx),
             keep_layout: self.menu_bool(ids::GRID_SPLIT_KARAOKE_KEEP_LAYOUT, cx),
@@ -1971,11 +1973,18 @@ impl GridView {
                 .model
                 .selection()
                 .active
-                .is_some_and(|line| Self::review_thread_on(line, cx).is_some()),
+                .is_some_and(|line| Self::review_thread_on(line, cx)),
+            problem_on: active.filter(|&line| Self::has_problem(line, cx)),
+            note_on: active.filter(|&line| self.has_note(line)),
+            style_choice: self
+                .own_session(cx)
+                .filter(|_| self.made.cursor().is_none())
+                .and_then(|session| StyleChoice::of_file(session.read(cx).session())),
             has_ai_change: can_run(KEEP_AI_CHANGE),
             generated: self.generated_menu(cx),
             is_hss_karaoke: self.is_on_hss_karaoke(cx),
             can_paste_effect: can_run(PASTE_EFFECT),
+            can_match_translation: can_run(TRANSLATION_MATCHING),
         };
         let selected = self.selected_count();
         let mut items = self.slow_line_rows(self.model.selection().active, slow_line_menu, cx);
@@ -2075,29 +2084,6 @@ impl GridView {
             let spec = grid.menu_spec(anchor, items, cx);
             show_context_menu(window, cx, spec);
         });
-    }
-
-    fn review_thread_on(line: LineId, cx: &App) -> Option<String> {
-        let problems = cx.try_global::<ProblemsHandle>()?.0.read(cx);
-        let mut marks = problems.marks_for_line(line).iter();
-        marks.find_map(|mark| match &mark.kind {
-            RowMarkKind::ReviewThread { thread_id } => Some(thread_id.clone()),
-            _ => None,
-        })
-    }
-
-    fn review_thread_at(&self, x: f32, y: f32, cx: &App) -> Option<String> {
-        let row = self.row_at(y)?;
-        let column = self.layout.column_at(x)?;
-        if self.layout.column(column) != Some(GridColumn::Number) {
-            return None;
-        }
-        let cell = self.layout.cell_rect(row, column);
-        let marks_start = f32::from(cell.right()) - self.layout.marks_gutter();
-        let line = self.model.line_at(self.filter.source_row(row)?)?;
-        (x >= marks_start)
-            .then(|| Self::review_thread_on(line, cx))
-            .flatten()
     }
 
     pub(crate) fn own_session(&self, cx: &App) -> Option<Entity<DocumentSessionEntity>> {
@@ -2296,15 +2282,12 @@ impl GridView {
             self.show_slow_menu(source, event.position, window, cx);
             return;
         }
-        if let Some(thread) = self
-            .review_thread_at(x, y, cx)
+        if let Some((line, mark)) = self
+            .mark_at(x, y, cx)
             .filter(|_| !event.modifiers.modified() && !double_click)
         {
-            window.defer(cx, move |window, cx| {
-                let args = json!({ "thread": thread });
-                let _ =
-                    CommandRegistry::dispatch_global(OPEN_REVIEW_THREAD, &args, Some(window), cx);
-            });
+            let (command, args) = mark.opens(line);
+            run_after_press(command, args, window, cx);
         }
         if self
             .handle_press_at(x, y, event.modifiers, double_click, window, cx)
@@ -6166,7 +6149,7 @@ mod prefix_shaping_tests {
     use hikari_ass::load_ass;
     use hikari_document::Document;
     use hikari_grid_core::format_grid_text;
-    use hikari_shell::install_shell_globals;
+    use hikari_shell::{ContextMenuHost, Keymap, WorkspaceEntity, install_shell_globals};
 
     struct TestRoot {
         grid: Entity<GridView>,
@@ -6726,6 +6709,36 @@ mod prefix_shaping_tests {
             *surfaces.lock().expect("surfaces"),
             vec![ManualInputSurface::Grid]
         );
+    }
+
+    #[gpui::test]
+    fn the_row_menu_opens_while_its_grid_runs_the_commands(cx: &mut gpui::TestAppContext) {
+        let shell = WindowId(0);
+        let grid = cx.new(GridView::new);
+        let i18n = cx.update(|cx| {
+            gpui_component::init(cx);
+            install_shell_globals(cx);
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            let workspace = cx.new(|_| WorkspaceEntity::new());
+            workspace.update(cx, |workspace, cx| workspace.create_new(cx));
+            cx.set_global(WorkspaceHandle(workspace));
+            crate::register_grid_commands(shell, grid.downgrade(), cx);
+            i18n
+        });
+        let window = cx.add_window(|window, _| {
+            let mut menus = ContextMenuHost::new(i18n, Keymap::with_defaults());
+            menus.bind_window(window.window_handle().window_id());
+            menus
+        });
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            grid.update(cx, |grid, cx| {
+                grid.show_row_menu(Point::default(), window, cx);
+            });
+        })
+        .expect("open");
+        let is_open = window.read_with(cx, |menus, _| menus.is_open());
+        assert!(is_open.expect("open"));
     }
 
     #[gpui::test]

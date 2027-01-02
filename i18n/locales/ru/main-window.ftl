@@ -289,7 +289,7 @@ main-window-copies-what-makes-the-lines = Копирует эффект или �
 main-window-gives-the-selected-lines = Заменяет эффекты выбранных строк скопированным
 main-window-bake-all = &Запечь все
 main-window-reroll-all = Пе&ресчитать все
-main-window-update-rules = &Обновить правила…
+main-window-update-rules = &Обновить правила
 
 main-window-run-templates = Запустить &шаблоны
 main-window-bakes-every-generated-line = Преобразует все сгенерированные строки в обычные редактируемые и отключает их перегенерацию
@@ -419,6 +419,12 @@ main-window-the-video-is-and-the = Разрешение видео — { $arg1 }
 main-window-their-aspect-ratios-differ-set = Их соотношения сторон различаются. Задать разрешение раскладки как у видео?
 
 main-window-this-is-usually-fine-if = Обычно это нормально. Если вы ещё не оформляли субтитры и планируете тайпсеттинг на этом видео, задайте разрешение раскладки по видео.
+
+main-window-the-ycbcr-matrix-is-now = Матрица YCbCr теперь { $arg1 }.
+
+main-window-the-colours-were-converted = Цвета преобразованы, матрица YCbCr теперь { $arg1 }.
+
+main-window-the-layout-resolution-is-now = Разрешение раскладки теперь { $arg1 }.
 
 main-window-inserts-a-hard-space-at = Вставляет неразрывный пробел ({ $arg1 }) в позиции курсора в редакторе строки
 
@@ -834,6 +840,8 @@ main-window-open-subtitles = &Открыть субтитры…
 
 main-window-close-tab = &Закрыть вкладку
 
+main-window-reopen-closed-tab = О&ткрыть закрытую вкладку
+
 main-window-save-a-ll = Сохранить &всё
 
 main-window-save-translation = Сохранить &перевод…
@@ -1005,6 +1013,8 @@ main-window-load-the-last-session = Загружать последний сеа
 main-window-empties-the-editor-and-starts = Очищает редактор и создаёт новый документ
 
 main-window-closes-the-current-tab = Закрывает текущую вкладку
+
+main-window-opens-the-last-closed-tab = Снова открывает файл последней закрытой вкладки
 
 main-window-closes-this-window-s-tabs = Закрывает вкладки этого окна и его проект
 
@@ -1234,3 +1244,4 @@ main-window-could-not-open-its-window =
     HikariSub не смог открыть окно.
 
     { $error }
+main-window-undo-from-notice = Отменить

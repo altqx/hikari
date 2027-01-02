@@ -32,6 +32,10 @@ tabs-close-tabs-to-the-right = Tutup tab di sebelah kanan
 
 tabs-close-all-tabs-78c4326d = Tutup semua tab
 
+tabs-reopen-closed-tab = Buka kembali tab tertutup
+
+tabs-closed-file-is-gone = “{ $name }” sudah tidak ada di disk, jadi tabnya tidak dapat dibuka kembali.
+
 tabs-subtitle-comparison = Perbandingan subtitel
 
 tabs-compare-by-times = Bandingkan menurut waktu
@@ -48,21 +52,7 @@ tabs-compare = Bandingkan
 
 tabs-turn-off-comparison = Nonaktifkan perbandingan
 
-tabs-close-the-tab = Tutup tab?
-
-tabs-close-all-tabs-6e2e37c9 = Tutup { $count } tab?
-
-tabs-you-are-asked-about-unsaved = Anda akan diminta menyimpan perubahan yang belum disimpan.
-
-tabs-cancel = Batal
-
-tabs-open-video = Buka video
-
 tabs-open-with-the-video = Buka "{ $arg1 }" bersama video?
-
-tabs-it-is-next-to-and = Ditemukan di sebelah { $arg1 } dengan nama yang cocok.
-
-tabs-open-both = Buka keduanya
 
 tabs-video-only = Video saja
 

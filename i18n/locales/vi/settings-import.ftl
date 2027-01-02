@@ -164,6 +164,8 @@ settings-import-note-updater = Dùng giá trị mặc định của HikariSub
 
 settings-import-note-editor-always = Trình soạn thảo luôn hiển thị; bố cục thay cho nút bật tắt
 
+settings-import-note-one-volume = Video giờ phát theo âm lượng của âm thanh, nên âm lượng riêng của nó đã được bỏ qua
+
 settings-import-note-layouts = Bố cục dựng sẵn và bố cục đã lưu thay cho các kiểu sắp xếp trong Xem
 
 settings-import-note-old-name = Tên cũ mà phiên bản cũ đã không còn đọc

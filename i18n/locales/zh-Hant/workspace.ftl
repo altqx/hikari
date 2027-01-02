@@ -2,6 +2,8 @@ workspace-more-options = 更多選項
 
 workspace-panels = 面板
 
+workspace-more-panels = 更多面板
+
 workspace-dock = 停駐
 
 workspace-close = 關閉
@@ -176,6 +178,10 @@ workspace-delete-layout = 刪除版面配置
 workspace-delete-the-layout = 要刪除版面配置「{ $arg1 }」嗎？
 
 workspace-tabs-that-use-it-keep = 使用此配置的分頁會保留目前的面板排列。
+
+workspace-layout-deleted = 已刪除版面配置「{ $arg1 }」
+
+workspace-layout-not-restored = 無法還原版面配置
 
 workspace-move-layout = 移動版面配置
 

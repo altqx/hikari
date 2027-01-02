@@ -22,6 +22,10 @@ The detailed outcome also records approved G56-contiguity and J56-selected-only-
 
 Provide raw ASS and tag-hidden display without modifying authoritative source text. The prototype's stripping regex is fixture code: production display must use the defined ASS interpretation and invalidate cached text when the line or display mode changes. Preserve correct shaping and clipping for Arabic/Hebrew, CJK, combining marks, emoji and mixed-direction text. UI direction must not reorder source text, timestamps or document data.
 
+Every mark in the number column leads to what it marks: a click on a problem's bar opens the Problems panel on that line, a note's flag opens the note, and a review thread's bar opens the thread. The row's menu has the same commands for the keyboard.
+
+**Set style** in the row's menu gives the selected lines one of the file's styles as one undo step. With more than 20 styles it opens a searchable list instead of a submenu.
+
 Retain selected/current/comment and other applicable row-state cues. Colours need accompanying accessible state names and non-colour distinctions; define precedence when states overlap. Column sizing, scrolling, hit testing, focus indicators and header interaction must agree at fractional scaling and when columns are hidden. Dense presentation must not make commands available only through hover or a pointer.
 
 ## Required accessibility follow-up

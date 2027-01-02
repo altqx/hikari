@@ -198,6 +198,10 @@ hotkeys-19th-tag-button = 第 19 个标签按钮
 
 hotkeys-20th-tag-button = 第 20 个标签按钮
 
+hotkeys-tag-button-named = 标签按钮 { $arg1 }：{ $arg2 }
+
+hotkeys-tag-button-not-made = 标签按钮 { $arg1 }（尚未添加）
+
 hotkeys-copy-columns = 复制列
 
 hotkeys-duplicate-lines = 复制行
@@ -926,6 +930,8 @@ hotkeys-resample-subtitles = 重采样分辨率…
 
 hotkeys-close-tab = 关闭标签页
 
+hotkeys-reopen-closed-tab = 重新打开关闭的标签页
+
 hotkeys-go-to-next-frame = 下一帧
 
 hotkeys-open-audio = 打开音频…
@@ -961,7 +967,7 @@ hotkeys-copy-line-effect = 复制字幕行特效
 hotkeys-paste-line-effect = 将特效粘贴到已选行
 hotkeys-bake-all-generated-lines = 烘焙全部生成行
 hotkeys-reroll-all-generated-lines = 重新随机全部生成行
-hotkeys-update-generated-line-rules = 更新生成行规则…
+hotkeys-update-generated-line-rules = 更新生成行规则
 hotkeys-show-generated-lines = 显示生成行
 
 hotkeys-template-gallery = 卡拉OK 模板…

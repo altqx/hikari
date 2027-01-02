@@ -76,6 +76,7 @@ pub fn default_menu_bar() -> MenuBarModel {
                     "main-window-remove-subtitles-from-the-editor",
                 ),
                 MenuItem::command("GLOBAL_CLOSE_PAGE", "main-window-close-tab"),
+                MenuItem::command("GLOBAL_REOPEN_CLOSED_TAB", "main-window-reopen-closed-tab"),
                 MenuItem::command("GLOBAL_CLOSE_PROJECT", "main-window-close-pro-ject"),
                 MenuItem::Separator,
                 MenuItem::command("GLOBAL_SETTINGS", "main-window-setti-ngs"),
@@ -619,11 +620,27 @@ pub fn default_menu_bar() -> MenuBarModel {
                             vec![],
                         ),
                         MenuItem::submenu(
+                            "view-panels-remove-tags",
+                            "tags-remove-tags-a50d96fa",
+                            vec![],
+                        ),
+                        MenuItem::submenu("view-panels-kanji-timer", "karaoke-kanji-timer", vec![]),
+                        MenuItem::submenu(
+                            "view-panels-attachments",
+                            "attachments-attachments-67eef1e3",
+                            vec![],
+                        ),
+                        MenuItem::submenu(
                             "view-panels-history",
                             "main-window-history-ad218f7e",
                             vec![],
                         ),
                         MenuItem::submenu("view-panels-find", "search-find", vec![]),
+                        MenuItem::submenu(
+                            "view-panels-select-lines",
+                            "select-lines-select-lines",
+                            vec![],
+                        ),
                         MenuItem::submenu(
                             "view-panels-spellchecker",
                             "spelling-spellchecker",
@@ -656,6 +673,7 @@ pub fn default_menu_bar() -> MenuBarModel {
                             "source-control-pull-requests-title",
                             vec![],
                         ),
+                        MenuItem::submenu("view-panels-export", "export-export-as", vec![]),
                         MenuItem::submenu(
                             "view-panels-chapters",
                             "matroska-mux-chapters-title",

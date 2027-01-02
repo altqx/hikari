@@ -2,6 +2,8 @@ workspace-more-options = Tuỳ chọn khác
 
 workspace-panels = Bảng điều khiển
 
+workspace-more-panels = Bảng điều khiển khác
+
 workspace-dock = Gắn neo
 
 workspace-close = Đóng
@@ -175,6 +177,10 @@ workspace-delete-layout = Xoá bố cục
 workspace-delete-the-layout = Xoá bố cục "{ $arg1 }"?
 
 workspace-tabs-that-use-it-keep = Các thẻ đang dùng bố cục này vẫn giữ cách sắp xếp bảng hiện tại.
+
+workspace-layout-deleted = Đã xoá bố cục "{ $arg1 }"
+
+workspace-layout-not-restored = Không thể khôi phục bố cục
 
 workspace-move-layout = Di chuyển bố cục
 

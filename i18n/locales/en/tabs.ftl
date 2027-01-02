@@ -32,6 +32,11 @@ tabs-close-tabs-to-the-right = Close tabs to the right
 
 tabs-close-all-tabs-78c4326d = Close all tabs
 
+tabs-reopen-closed-tab = Reopen closed tab
+
+# $name is a file name
+tabs-closed-file-is-gone = “{ $name }” isn’t on the disk any more, so its tab can’t be reopened.
+
 tabs-subtitle-comparison = Subtitle comparison
 
 tabs-compare-by-times = Compare by times
@@ -48,25 +53,7 @@ tabs-compare = Compare
 
 tabs-turn-off-comparison = Turn off comparison
 
-tabs-close-the-tab = Close tab?
-
-tabs-close-all-tabs-6e2e37c9 =
-    { $count ->
-        [one] Close { $count } tab?
-       *[other] Close all { $count } tabs?
-    }
-
-tabs-you-are-asked-about-unsaved = You’ll be prompted to save any unsaved changes.
-
-tabs-cancel = Cancel
-
-tabs-open-video = Open video
-
 tabs-open-with-the-video = Open “{ $arg1 }” with the video?
-
-tabs-it-is-next-to-and = Found next to { $arg1 } with a matching name.
-
-tabs-open-both = Open both
 
 tabs-video-only = Video only
 

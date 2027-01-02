@@ -44,6 +44,10 @@ grid-copy-columns = Kopiuj kolumny
 
 grid-paste-columns = Wklej kolumny
 
+grid-select-a-line-first = Najpierw zaznacz co najmniej jedną linijkę
+
+grid-the-clipboard-has-no-text = W schowku nie ma tekstu do wklejenia
+
 grid-delete-text = Usuń tekst
 
 grid-before = Przed
@@ -107,7 +111,7 @@ grid-convert-aegisub-folds-to-line = Konwertuj zwinięcia Aegisub na grupy linij
 
 grid-select-lines-visible-on-video = Zaznacz linijki widoczne na wideo
 
-grid-translation-matching = Dopasowywanie tłumaczenia…
+grid-translation-matching = Dopasowywanie tłumaczenia
 
 grid-delete-line-s =
     { $count ->
@@ -233,11 +237,19 @@ grid-status-final = Gotowa
 # The menu with a line's speaker, status, forced and sound description marks, in .hss files
 grid-line-details = Szczegóły linijki
 
+grid-set-style = Ustaw styl
+
+grid-set-style-ask = Ustaw styl…
+
+grid-show-notes = Pokaż notatki
+
 grid-speaker-ask = Mówca…
 
-grid-set-speaker = Ustaw mówcę
+grid-line-speaker = Kto wypowiada zaznaczone linijki
 
-grid-line-speaker = Kto wypowiada zaznaczone linijki. Pozostaw puste, aby użyć aktora.
+grid-new-speaker = Nowy mówca…
+
+grid-uses-the-actor = Używa aktora
 
 # A subtitle that is shown even with subtitles turned off
 grid-forced = Wymuszona
@@ -400,6 +412,8 @@ grid-seconds = Sekundy
 grid-unit = Jednostka
 
 grid-frames-need-a-video = Wymaga otwartego wideo.
+
+grid-no-line-is-longer-than-a-piece = Żadna zaznaczona linijka nie jest dłuższa niż jeden fragment.
 
 grid-save-audio-of-selected-lines = Zapisz audio zaznaczonych linijek…
 

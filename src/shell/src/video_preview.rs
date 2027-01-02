@@ -14,7 +14,8 @@ use crate::shell_windows::media_session_in;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PreviewSource {
     VisualTool(WindowId),
-    VideoAnalysis(WindowId),
+    TrackColour(WindowId),
+    FindFade(WindowId),
     Layers(WindowId),
     NodeEffects(WindowId),
     TemplateEditor(WindowId),
@@ -25,7 +26,8 @@ impl PreviewSource {
     const fn window(self) -> WindowId {
         match self {
             Self::VisualTool(window)
-            | Self::VideoAnalysis(window)
+            | Self::TrackColour(window)
+            | Self::FindFade(window)
             | Self::Layers(window)
             | Self::NodeEffects(window)
             | Self::TemplateEditor(window)

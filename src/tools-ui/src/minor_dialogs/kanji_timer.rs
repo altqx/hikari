@@ -1,5 +1,4 @@
 use std::cell::Cell;
-use std::collections::BTreeMap;
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -7,40 +6,49 @@ use std::sync::Arc;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, BorderStyle, Bounds, ContentMask, Context, Div, Entity,
-    FocusHandle, Focusable, FontWeight, Global, HighlightStyle, Hsla, InteractiveElement as _,
-    IntoElement, KeyDownEvent, ParentElement as _, PathBuilder, Pixels, Render, ScrollHandle,
-    ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _, StyledText,
-    Subscription, UniformListScrollHandle, Window, accesskit::Role, canvas, div, point, px,
-    uniform_list,
+    EventEmitter, FocusHandle, Focusable, FontWeight, HighlightStyle, Hsla,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, PathBuilder, Pixels,
+    Render, ScrollHandle, ScrollStrategy, SharedString, StatefulInteractiveElement as _,
+    Styled as _, StyledText, Subscription, UniformListScrollHandle, Window, accesskit::Role,
+    canvas, div, point, px, size, uniform_list,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_audio_core::{
     DictionaryFactory, KanjiGroupKind, KanjiPairRow, KanjiPairWindow, KanjiSelectionDetail,
-    KanjiTimerController, KanjiTimerOptions, KanjiTimerProblem, KanjiTimerStatus, KanjiWindowGroup,
-    KanjiWindowSyllable, OwnedReadingAnalyzer, ReadingWord, SETTING_KANJI_TIMER_FURIGANA,
-    SETTING_KANJI_TIMER_MULTI, SETTING_KANJI_TIMER_SUGGEST,
+    KanjiTimer, KanjiTimerController, KanjiTimerOptions, KanjiTimerProblem, KanjiTimerStatus,
+    KanjiWindowGroup, KanjiWindowSyllable, OwnedReadingAnalyzer, ReadingWord,
+    SETTING_KANJI_TIMER_FURIGANA, SETTING_KANJI_TIMER_MULTI, SETTING_KANJI_TIMER_SUGGEST,
 };
-use hikari_document::DocumentId;
+use hikari_dock::{
+    BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelInfo, PanelState,
+};
+use hikari_document::{DocumentId, LineId};
 use hikari_i18n::FluentValue;
 use hikari_settings::WindowId;
-use hikari_shell::controls::{ComboBox, ScrollBar, TextField, ToolButton};
+use hikari_shell::controls::{Button, ComboBox, ScrollBar, TextField, ToolButton};
 use hikari_shell::{
-    AdmitClose, DialogContent, DocumentSessionChanged, I18nHandle, LocaleDirectionExt as _,
-    MessageBoxSpec, MessageChoice, MessageChoiceRole, MessageHost, NoticeSeverity,
-    ServiceRegistryGlobal, SettingsHandle, UnappliedWork, WindowDocumentChanged, WorkspaceChanged,
-    WorkspaceHandle, colour_to_rgba, program_direction, set_setting,
+    DocumentSessionChanged, DocumentSessionEntity, I18nEntity, I18nHandle, LocaleChanged,
+    LocaleDirectionExt as _, PanelAction, PanelDescriptor, PanelRegistration,
+    ServiceRegistryGlobal, SettingsHandle, ToastHandle, ToastLevel, WindowDocumentChanged,
+    WorkspaceChanged, WorkspaceHandle, colour_to_rgba, panel_padding_px, program_direction,
+    request_panel_in, set_setting, undo_button,
 };
 use hikari_theme::{Colour, TypeRole, UiFont, UiFontStyled as _};
+use serde_json::Value;
 
 use super::active_session;
-use super::kit::{self, DialogBody, Palette, button, label, list_frame, mirrored_row, tr, tr_args};
+use super::kit::{self, Palette, button, label, list_frame, mirrored_row, tr, tr_args};
+use crate::shift_parts::{measure_width, rule_line};
+use crate::shift_times_panel::focus_grid;
+use crate::timing_postprocessor_panel::settings_window;
 
-const DIALOG_ID: &str = "kanjiTimer";
-const LIST_WIDTH: f32 = 300.0;
-const LIST_HEIGHT: f32 = 380.0;
-const PAIR_LEAST_WIDTH: f32 = 420.0;
-const PAIR_LEAST_HEIGHT: f32 = 270.0;
-const STRIP_MARGIN: f32 = 12.0;
+pub const KANJI_TIMER_PANEL_NAME: &str = "KanjiTimer";
+const TITLE: &str = "karaoke-kanji-timer";
+const WIDE: f32 = 720.0;
+const LIST_WIDTH: f32 = 260.0;
+const LEAST_LIST_HEIGHT: f32 = 180.0;
+const GAP: f32 = 8.0;
+const STRIP_MARGIN: f32 = 8.0;
 const SYLLABLE_HEIGHT: f32 = 40.0;
 const KANJI_HEIGHT: f32 = 44.0;
 const KANJI_HEIGHT_WITH_READING: f32 = 58.0;
@@ -50,16 +58,6 @@ const KANJI_TEXT: TypeRole = TypeRole::new(22.0, FontWeight::NORMAL);
 const PAIR_KANJI_TEXT: TypeRole = TypeRole::new(14.0, FontWeight::NORMAL);
 const TYPED_READING: TypeRole = TypeRole::new(11.0, FontWeight::BOLD);
 const KEYCAP: TypeRole = TypeRole::pixel_factor(0.8, FontWeight::BOLD);
-
-struct KanjiTimerModel {
-    controller: KanjiTimerController,
-    _workspace: Option<Subscription>,
-}
-
-#[derive(Default)]
-struct KanjiTimers(BTreeMap<WindowId, Entity<KanjiTimerModel>>);
-
-impl Global for KanjiTimers {}
 
 fn dictionary(cx: &App) -> Option<DictionaryFactory> {
     let analyzer = Arc::clone(cx.try_global::<ServiceRegistryGlobal>()?.morph_analyzer());
@@ -83,76 +81,6 @@ fn dictionary(cx: &App) -> Option<DictionaryFactory> {
     }))
 }
 
-fn model(shell: WindowId, cx: &mut App) -> Entity<KanjiTimerModel> {
-    if let Some(model) = cx.default_global::<KanjiTimers>().0.get(&shell) {
-        return model.clone();
-    }
-    let workspace = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone());
-    let controller = KanjiTimerController::new(dictionary(cx));
-    let model = cx.new(|cx| KanjiTimerModel {
-        controller,
-        _workspace: workspace.map(|workspace| {
-            cx.subscribe(
-                &workspace,
-                |this: &mut KanjiTimerModel, _, event: &WorkspaceChanged, cx| {
-                    if let WorkspaceChanged::Closed(id) = event {
-                        this.controller.forget(id.0);
-                        cx.notify();
-                    }
-                },
-            )
-        }),
-    });
-    let timers = &mut cx.default_global::<KanjiTimers>().0;
-    timers.insert(shell, model.clone());
-    model
-}
-
-fn models(cx: &App) -> Vec<Entity<KanjiTimerModel>> {
-    cx.try_global::<KanjiTimers>()
-        .map(|timers| timers.0.values().cloned().collect())
-        .unwrap_or_default()
-}
-
-pub(super) struct AcceptedTiming;
-
-impl UnappliedWork for AcceptedTiming {
-    fn has_pending(&self, document: DocumentId, cx: &App) -> bool {
-        models(cx)
-            .iter()
-            .any(|model| model.read(cx).controller.pending_for(document.0) > 0)
-    }
-
-    fn apply(&self, document: DocumentId, cx: &mut App) -> bool {
-        let Some(session) = cx
-            .try_global::<WorkspaceHandle>()
-            .and_then(|h| h.0.read(cx).session_entity(document))
-        else {
-            return false;
-        };
-        models(cx).into_iter().all(|model| {
-            model.update(cx, |model, cx| {
-                let applied = session.update(cx, |entity, cx| {
-                    entity.update_session(cx, |session| {
-                        model.controller.apply_to(document.0, session)
-                    })
-                });
-                cx.notify();
-                applied.is_ok()
-            })
-        })
-    }
-
-    fn discard(&self, document: DocumentId, cx: &mut App) {
-        for model in models(cx) {
-            model.update(cx, |model, cx| {
-                model.controller.forget(document.0);
-                cx.notify();
-            });
-        }
-    }
-}
-
 fn saved_options(shell: WindowId, cx: &App) -> KanjiTimerOptions {
     let Some(settings) = cx.try_global::<SettingsHandle>() else {
         return KanjiTimerOptions::default();
@@ -166,160 +94,261 @@ fn saved_options(shell: WindowId, cx: &App) -> KanjiTimerOptions {
     }
 }
 
-pub(super) fn open(shell: WindowId, cx: &mut App) {
-    kit::open_dialog(DIALOG_ID, false, shell, cx, move |window, cx| {
-        KanjiTimerDialog::new(shell, window, cx)
-    });
+pub(super) fn show(shell: WindowId, cx: &mut App) {
+    request_panel_in(shell, KANJI_TIMER_PANEL_NAME, PanelAction::Show, cx);
 }
 
-struct KanjiTimerDialog {
+struct KanjiTimerPanel {
     shell: WindowId,
-    model: Entity<KanjiTimerModel>,
+    focus: FocusHandle,
     strip: FocusHandle,
+    controller: KanjiTimerController,
     reading: Entity<InputState>,
     shown_reading: String,
     over_rest: bool,
-    close_answered: Rc<Cell<bool>>,
-    messages: Entity<MessageHost>,
+    width: Rc<Cell<f32>>,
+    scroll: ScrollHandle,
     pair_scroll: UniformListScrollHandle,
     group_scroll: ScrollHandle,
+    lines_changed: bool,
+    followed_line: Option<LineId>,
+    notice: Option<u64>,
     session: Option<(DocumentId, Subscription)>,
     _subs: Vec<Subscription>,
 }
 
-impl KanjiTimerDialog {
+impl KanjiTimerPanel {
     fn new(shell: WindowId, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let model = model(shell, cx);
-        let options = saved_options(shell, cx);
-        let session = active_session(shell, cx);
-        model.update(cx, |model, cx| {
-            model.controller.set_options(options);
-            if let Some((id, session)) = &session {
-                model.controller.open(id.0, session.read(cx).session());
-            }
-        });
         let reading = kit::new_input("", Some(tr(cx, "karaoke-no-furigana")), window, cx);
-        let i18n = cx.global::<I18nHandle>().0.clone();
-        let mut subs = vec![
-            cx.observe(&model, |_, _, cx| cx.notify()),
-            cx.subscribe_in(
-                &reading,
-                window,
-                |this, _, event: &InputEvent, window, cx| match event {
-                    InputEvent::PressEnter { .. } => this.act(window, cx, |_| {}),
-                    InputEvent::Blur => this.commit_reading(window, cx),
-                    _ => {}
-                },
-            ),
-        ];
+        let mut subs = vec![cx.subscribe_in(
+            &reading,
+            window,
+            |this, _, event: &InputEvent, window, cx| match event {
+                InputEvent::PressEnter { .. } => this.act(window, cx, |_| false),
+                InputEvent::Blur => this.commit_reading(window, cx),
+                _ => {}
+            },
+        )];
+        if let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) {
+            subs.push(cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
+        }
         if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
             subs.push(
                 cx.subscribe(&workspace, |this, _, event: &WindowDocumentChanged, cx| {
                     if event.window == this.shell {
-                        this.follow(cx);
+                        this.watch_session(cx);
+                    }
+                }),
+            );
+            subs.push(
+                cx.subscribe(&workspace, |this, _, event: &WorkspaceChanged, cx| {
+                    if let WorkspaceChanged::Closed(id) = event {
+                        this.controller.forget(id.0);
+                        cx.notify();
                     }
                 }),
             );
         }
         let mut this = Self {
             shell,
-            model,
+            focus: cx.focus_handle(),
             strip: cx.focus_handle().tab_stop(true),
+            controller: KanjiTimerController::new(dictionary(cx)),
             reading,
             shown_reading: String::new(),
             over_rest: false,
-            close_answered: Rc::default(),
-            messages: cx.new(|cx| MessageHost::new(i18n, cx)),
+            width: Rc::default(),
+            scroll: ScrollHandle::new(),
             pair_scroll: UniformListScrollHandle::new(),
             group_scroll: ScrollHandle::new(),
+            lines_changed: true,
+            followed_line: None,
+            notice: None,
             session: None,
             _subs: subs,
         };
-        this.follow(cx);
+        this.watch_session(cx);
         this
     }
 
-    fn follow(&mut self, cx: &mut Context<Self>) {
-        let Some((id, session)) = active_session(self.shell, cx) else {
-            self.session = None;
-            cx.notify();
-            return;
-        };
-        self.model.update(cx, |model, cx| {
-            model
-                .controller
-                .document_edited(id.0, session.read(cx).session());
-        });
-        if self.session.as_ref().is_none_or(|(open, _)| *open != id) {
-            let sub = cx.subscribe(&session, |this, _, event: &DocumentSessionChanged, cx| {
-                if event.diff.document {
-                    this.follow(cx);
+    fn watch_session(&mut self, cx: &mut Context<Self>) {
+        let open = active_session(self.shell, cx);
+        if open.as_ref().map(|(id, _)| *id) != self.session.as_ref().map(|(id, _)| *id) {
+            self.followed_line = None;
+        }
+        self.session = open.map(|(id, session)| {
+            let changes = cx.subscribe(&session, |this, _, event: &DocumentSessionChanged, cx| {
+                this.lines_changed |= event.diff.document;
+                if event.diff.document || event.diff.selection {
+                    cx.notify();
                 }
             });
-            self.session = Some((id, sub));
-        }
+            (id, changes)
+        });
+        self.lines_changed = true;
         cx.notify();
     }
 
-    fn reading_in_field(&self, cx: &App) -> Option<String> {
-        let controller = &self.model.read(cx).controller;
-        if !controller.options().furigana {
+    /// Takes in what changed in the document and the line the user went to.
+    fn catch_up(&mut self, cx: &App) {
+        let Some((id, session)) = active_session(self.shell, cx) else {
+            return;
+        };
+        let session = session.read(cx).session();
+        let active = session.selection().active;
+        if !self.lines_changed && active == self.followed_line {
+            return;
+        }
+        self.take_typed_reading(cx);
+        if std::mem::take(&mut self.lines_changed) {
+            self.controller.set_options(saved_options(self.shell, cx));
+            self.controller.follow(id.0, session);
+        }
+        if active != self.followed_line {
+            self.followed_line = active;
+            if let Some(line) = active {
+                self.controller.choose_line(line);
+            }
+        }
+        self.reveal();
+    }
+
+    fn reading_in_field(&self) -> Option<String> {
+        if !self.controller.options().furigana {
             return None;
         }
-        let pair = controller.pair_window()?;
+        let pair = self.controller.pair_window()?;
         if !pair.no_kanji_left.is_empty() {
             return None;
         }
         Some(pair.detail?.furigana?.reading)
     }
 
-    fn commit_reading(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.reading_in_field(cx).is_none() {
-            return;
-        }
+    fn take_typed_reading(&mut self, cx: &App) {
         let typed = kit::input_text(&self.reading, cx);
-        if typed != self.shown_reading {
-            self.model.update(cx, |model, cx| {
-                model.controller.set_reading(&typed);
-                cx.notify();
-            });
+        if typed != self.shown_reading && self.reading_in_field().is_some() {
+            self.controller.set_reading(&typed);
+            self.shown_reading = typed;
         }
+    }
+
+    fn commit_reading(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.take_typed_reading(cx);
         self.show_reading(window, cx);
     }
 
     fn show_reading(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let reading = self.reading_in_field(cx).unwrap_or_default();
+        let reading = self.reading_in_field().unwrap_or_default();
         self.shown_reading.clone_from(&reading);
         if kit::input_text(&self.reading, cx) != reading {
             self.reading
                 .update(cx, |state, cx| state.set_value(reading, window, cx));
         }
-    }
-
-    fn act<R>(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-        command: impl FnOnce(&mut KanjiTimerController) -> R,
-    ) {
-        self.commit_reading(window, cx);
-        self.strip.focus(window, cx);
-        self.model.update(cx, |model, cx| {
-            command(&mut model.controller);
-            cx.notify();
-        });
-        self.show_reading(window, cx);
-        self.reveal(cx);
         cx.notify();
     }
 
-    fn reveal(&self, cx: &App) {
-        let controller = &self.model.read(cx).controller;
-        if let Ok(current) = usize::try_from(controller.current()) {
+    fn act(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        command: impl FnOnce(&mut KanjiTimerController) -> bool,
+    ) {
+        self.catch_up(cx);
+        self.take_typed_reading(cx);
+        command(&mut self.controller);
+        self.back_to_strip(window, cx);
+    }
+
+    fn back_to_strip(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.strip.focus(window, cx);
+        self.show_reading(window, cx);
+        self.reveal();
+    }
+
+    /// Runs `step` of the matching, and puts the lines it finished into the document.
+    fn write(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        step: impl FnOnce(&mut KanjiTimer) -> bool,
+    ) {
+        let Some((id, session)) = active_session(self.shell, cx) else {
+            return;
+        };
+        session.update(cx, |session, cx| {
+            session.commit_pending_edits(cx);
+            session.commit_draft(cx);
+        });
+        self.lines_changed = true;
+        self.catch_up(cx);
+        self.take_typed_reading(cx);
+        let written = session.update(cx, |session, cx| {
+            session.update_session(cx, |session| self.controller.write(id.0, session, step))
+        });
+        match written {
+            Ok(0) => {}
+            Ok(lines) => self.tell_timed(lines, &session, cx),
+            Err(refusal) => {
+                kit::accepted(Err(refusal), TITLE, &session, cx);
+            }
+        }
+        self.followed_line = session.read(cx).session().selection().active;
+        self.back_to_strip(window, cx);
+    }
+
+    /// Shows one notice at a time, because only the newest step's Undo works.
+    fn tell_timed(
+        &mut self,
+        lines: usize,
+        session: &Entity<DocumentSessionEntity>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) else {
+            return;
+        };
+        let undo = undo_button(session, cx);
+        let text = tr_args(
+            cx,
+            "karaoke-lines-timed",
+            &[("count", FluentValue::from(lines))],
+        );
+        let title = tr(cx, TITLE);
+        let earlier = self.notice.take();
+        self.notice = Some(toasts.update(cx, |host, cx| {
+            if let Some(earlier) = earlier {
+                host.dismiss(earlier, cx);
+            }
+            host.push_notice_with_actions(ToastLevel::Success, title, text, vec![undo], cx)
+        }));
+    }
+
+    fn undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.act(window, cx, |_| false);
+        if !self.controller.undo()
+            && let Some((_, session)) = active_session(self.shell, cx)
+        {
+            session.update(cx, |session, cx| session.undo(cx));
+        }
+        self.back_to_strip(window, cx);
+    }
+
+    fn redo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.act(window, cx, |_| false);
+        if !self.controller.redo()
+            && !self.controller.can_undo()
+            && let Some((_, session)) = active_session(self.shell, cx)
+        {
+            session.update(cx, |session, cx| session.redo(cx));
+        }
+        self.back_to_strip(window, cx);
+    }
+
+    fn reveal(&self) {
+        if let Ok(current) = usize::try_from(self.controller.current()) {
             self.pair_scroll
                 .scroll_to_item(current, ScrollStrategy::Nearest);
         }
-        let Some(pair) = controller.pair_window() else {
+        let Some(pair) = self.controller.pair_window() else {
             return;
         };
         let current = pair
@@ -333,150 +362,69 @@ impl KanjiTimerDialog {
 
     fn set_option(&mut self, id: &'static str, on: bool, cx: &mut Context<Self>) {
         set_setting(id, on, cx);
-        let options = saved_options(self.shell, cx);
-        self.model.update(cx, |model, cx| {
-            model.controller.set_options(options);
-            cx.notify();
-        });
+        self.take_typed_reading(cx);
+        self.controller.set_options(saved_options(self.shell, cx));
+        cx.notify();
     }
 
     fn set_styles(&mut self, romaji: &str, kanji: &str, cx: &mut Context<Self>) {
         let Some((id, session)) = active_session(self.shell, cx) else {
             return;
         };
-        let controller = &self.model.read(cx).controller;
-        let is_change = romaji != controller.romaji_style() || kanji != controller.kanji_style();
-        let pending = controller.pending();
-        if is_change && pending > 0 {
-            let this = cx.weak_entity();
-            let (romaji, kanji) = (romaji.to_owned(), kanji.to_owned());
-            self.ask_pending(
-                pending,
-                move |cx| {
-                    let _ = this.update(cx, |this, cx| this.set_styles(&romaji, &kanji, cx));
-                },
-                cx,
-            );
-            return;
+        self.take_typed_reading(cx);
+        let session = session.read(cx).session();
+        self.controller.set_styles(romaji, kanji, id.0, session);
+        if let Some(line) = self.followed_line {
+            self.controller.choose_line(line);
         }
-        self.model.update(cx, |model, cx| {
-            model
-                .controller
-                .set_styles(romaji, kanji, id.0, session.read(cx).session());
-            cx.notify();
-        });
-    }
-
-    fn apply(&mut self, cx: &mut Context<Self>) -> bool {
-        let applied = active_session(self.shell, cx).is_some_and(|(id, session)| {
-            self.model.update(cx, |model, cx| {
-                let applied = session.update(cx, |entity, cx| {
-                    entity.update_session(cx, |session| model.controller.apply(id.0, session))
-                });
-                cx.notify();
-                matches!(applied, Ok(true))
-            })
-        });
-        if !applied {
-            let spec = MessageBoxSpec {
-                title: self.title(cx).to_string(),
-                text: tr(cx, "karaoke-the-kanji-timing-could-not").to_string(),
-                detail: Some(tr(cx, "karaoke-the-subtitles-are-read-only").to_string()),
-                severity: NoticeSeverity::Error,
-                ..MessageBoxSpec::default()
-            };
-            self.messages
-                .update(cx, |host, cx| host.ask(spec, None, cx));
-        }
-        applied
-    }
-
-    fn ask_pending(
-        &mut self,
-        pending: usize,
-        settled: impl FnOnce(&mut App) + 'static,
-        cx: &mut Context<Self>,
-    ) {
-        let choice = |id: &str, text: &str, role, is_default| {
-            MessageChoice::new(id, tr(cx, text).to_string(), role, is_default)
-        };
-        let spec = MessageBoxSpec {
-            title: self.title(cx).to_string(),
-            text: tr_args(
-                cx,
-                "karaoke-apply-the-kanji-timing-of",
-                &[("count", FluentValue::from(pending))],
-            ),
-            detail: Some(tr(cx, "karaoke-they-are-done-but-not").to_string()),
-            severity: NoticeSeverity::Warning,
-            choices: vec![
-                choice("apply", "karaoke-apply", MessageChoiceRole::Accept, true),
-                choice(
-                    "discard",
-                    "karaoke-discard",
-                    MessageChoiceRole::Destructive,
-                    false,
-                ),
-                choice("cancel", "karaoke-cancel", MessageChoiceRole::Reject, false),
-            ],
-            ..MessageBoxSpec::default()
-        };
-        let this = cx.weak_entity();
-        self.messages.update(cx, |host, cx| {
-            host.ask(
-                spec,
-                Some(Box::new(move |outcome, _, cx| {
-                    cx.defer(move |cx| {
-                        let is_settled = this
-                            .update(cx, |this, cx| this.settle_pending(&outcome.choice_id, cx))
-                            .unwrap_or(false);
-                        if is_settled {
-                            settled(cx);
-                        }
-                    });
-                })),
-                cx,
-            );
-        });
-    }
-
-    fn settle_pending(&mut self, choice: &str, cx: &mut Context<Self>) -> bool {
-        match choice {
-            "apply" => self.apply(cx),
-            "discard" => {
-                if let Some((id, session)) = active_session(self.shell, cx) {
-                    self.model.update(cx, |model, cx| {
-                        model.controller.discard(id.0, session.read(cx).session());
-                        cx.notify();
-                    });
-                }
-                true
-            }
-            _ => false,
-        }
+        cx.notify();
     }
 
     fn strip_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.strip.is_focused(window) {
+        let held = event.keystroke.modifiers;
+        let key = event.keystroke.key.as_str();
+        let command = held.secondary(cx) && !held.alt;
+        if command {
+            match key {
+                "enter" => self.write(window, cx, KanjiTimer::accept_line),
+                "z" if held.shift => self.redo(window, cx),
+                "z" => self.undo(window, cx),
+                "y" => self.redo(window, cx),
+                _ => return,
+            }
+            cx.stop_propagation();
             return;
         }
-        let modifiers = event.keystroke.modifiers;
-        let command = modifiers.secondary(cx);
-        let run: fn(&mut KanjiTimerController) -> bool = match event.keystroke.key.as_str() {
+        if held.modified() {
+            return;
+        }
+        let run: fn(&mut KanjiTimerController) -> bool = match key {
             "up" => KanjiTimerController::grow_syllables,
             "down" => KanjiTimerController::shrink_syllables,
             "right" => KanjiTimerController::grow_characters,
             "left" => KanjiTimerController::shrink_characters,
-            "enter" if command => KanjiTimerController::accept_line,
-            "enter" => KanjiTimerController::enter,
             "backspace" => KanjiTimerController::unlink,
-            "z" if command && modifiers.shift => KanjiTimerController::redo,
-            "z" if command => KanjiTimerController::undo,
-            "y" if command => KanjiTimerController::redo,
+            "pageup" => KanjiTimerController::previous_pair,
+            "pagedown" => KanjiTimerController::next_pair,
+            "enter" => {
+                self.write(window, cx, KanjiTimer::enter);
+                cx.stop_propagation();
+                return;
+            }
             _ => return,
         };
         cx.stop_propagation();
         self.act(window, cx, run);
+    }
+
+    fn panel_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.focus.is_focused(window) && self.controller.pair_window().is_some() {
+            self.strip_key(event, window, cx);
+        }
+        if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
+            focus_grid(window, cx);
+            cx.stop_propagation();
+        }
     }
 
     fn status_text(row: &KanjiPairRow, working: bool, cx: &App) -> SharedString {
@@ -497,8 +445,7 @@ impl KanjiTimerDialog {
             match row.status {
                 KanjiTimerStatus::Suggested => "karaoke-suggested",
                 KanjiTimerStatus::Check => "karaoke-check",
-                KanjiTimerStatus::Done => "karaoke-done",
-                KanjiTimerStatus::Applied => "karaoke-applied",
+                KanjiTimerStatus::Done | KanjiTimerStatus::Applied => "karaoke-applied",
                 KanjiTimerStatus::Changed => "karaoke-changed",
                 KanjiTimerStatus::NoKanji => "karaoke-no-kanji-line-5df2a0cb",
                 KanjiTimerStatus::NoRomaji => "karaoke-no-romaji-line-9d27fa00",
@@ -538,7 +485,7 @@ impl KanjiTimerDialog {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = Palette::of(cx);
-        let current = usize::try_from(self.model.read(cx).controller.current()) == Ok(index);
+        let current = usize::try_from(self.controller.current()) == Ok(index);
         let working = current
             && row.groups.is_some()
             && !matches!(
@@ -547,8 +494,7 @@ impl KanjiTimerDialog {
             );
         let (icon, tint) = match row.status {
             _ if working => (None, p.roles.text()),
-            KanjiTimerStatus::Done => (Some("commit"), p.roles.success()),
-            KanjiTimerStatus::Applied => (Some("commit"), p.roles.muted()),
+            KanjiTimerStatus::Done | KanjiTimerStatus::Applied => (Some("commit"), p.roles.muted()),
             KanjiTimerStatus::Check => (Some("notice-warning"), p.roles.warning()),
             KanjiTimerStatus::Changed => (Some("refresh"), p.roles.warning()),
             _ => (None, p.roles.muted()),
@@ -669,7 +615,7 @@ impl KanjiTimerDialog {
                             tr(cx, "karaoke-pair-again"),
                             cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
-                                this.act(window, cx, |timer| timer.pair_again(index as isize));
+                                this.write(window, cx, |timer| timer.pair_again(index as isize));
                             }),
                         )),
                 )
@@ -678,7 +624,7 @@ impl KanjiTimerDialog {
     }
 
     fn render_styles(&self, cx: &mut Context<Self>) -> Div {
-        let controller = &self.model.read(cx).controller;
+        let controller = &self.controller;
         let options = controller.options();
         let romaji = controller.romaji_style().to_owned();
         let kanji = controller.kanji_style().to_owned();
@@ -718,17 +664,24 @@ impl KanjiTimerDialog {
                 }),
             )
         };
-        div()
+        let styled = |caption: &str, combo: ComboBox| {
+            mirrored_row(cx)
+                .flex_1()
+                .min_w(px(180.0))
+                .max_w(px(260.0))
+                .items_center()
+                .gap(px(GAP))
+                .child(label(tr(cx, caption)))
+                .child(div().flex_1().min_w_0().child(combo))
+        };
+        mirrored_row(cx)
             .w_full()
-            .flex()
-            .flex_row_for(program_direction(cx))
+            .flex_none()
+            .flex_wrap()
             .items_center()
-            .gap(px(8.0))
-            .child(label(tr(cx, "karaoke-romaji-eaf98cd8")))
-            .child(div().w(px(180.0)).flex_none().child(romaji_combo))
-            .child(label(tr(cx, "karaoke-kanji-e4729446")).ms_for(program_direction(cx), px(12.0)))
-            .child(div().w(px(180.0)).flex_none().child(kanji_combo))
-            .child(div().flex_1())
+            .gap(px(GAP))
+            .child(styled("karaoke-romaji-eaf98cd8", romaji_combo))
+            .child(styled("karaoke-kanji-e4729446", kanji_combo))
             .child(switch(
                 "kanjiSuggest",
                 "karaoke-suggest-groupings",
@@ -757,15 +710,11 @@ impl KanjiTimerDialog {
 
     fn render_pairs(&self, cx: &mut Context<Self>) -> Div {
         let p = Palette::of(cx);
-        let controller = &self.model.read(cx).controller;
+        let controller = &self.controller;
         let problem = controller.problem();
         let romaji_style = controller.romaji_style().to_owned();
         let pairs = Rc::new(controller.pairs());
-        let frame = list_frame(cx)
-            .w(px(LIST_WIDTH))
-            .h_full()
-            .flex_none()
-            .relative();
+        let frame = list_frame(cx).w_full().flex_1().min_h_0().relative();
         if pairs.is_empty() {
             let text: SharedString = match problem {
                 KanjiTimerProblem::NoKaraoke => tr_args(
@@ -809,7 +758,8 @@ impl KanjiTimerDialog {
                     .id("kanjiPairList")
                     .role(Role::List)
                     .aria_label(tr(cx, "karaoke-line-pairs"))
-                    .size_full()
+                    .absolute()
+                    .inset_0()
                     .child(rows),
             )
             .child(
@@ -910,9 +860,7 @@ impl KanjiTimerDialog {
                     .when(!blank, |d| d.cursor_pointer())
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.act(window, cx, |timer| {
-                            if let (false, Some(last)) = (blank, last_character) {
-                                timer.click_character(last);
-                            }
+                            last_character.is_some_and(|last| !blank && timer.click_character(last))
                         });
                     }))
                     .children(reading)
@@ -1061,6 +1009,7 @@ impl KanjiTimerDialog {
         };
         let earlier = scrolled > px(0.0) || pair.earlier > 0;
         let later = pair.later > 0 || more > px(1.0);
+        let has_keys = self.strip.is_focused(window) || self.focus.is_focused(window);
         div()
             .id("kanjiStrip")
             .track_focus(&self.strip)
@@ -1095,7 +1044,7 @@ impl KanjiTimerDialog {
             )
             .when(earlier, |d| d.child(chevron(points_left).left_0()))
             .when(later, |d| d.child(chevron(points_right).right_0()))
-            .when(self.strip.is_focused(window), |d| {
+            .when(has_keys, |d| {
                 d.child(
                     div()
                         .absolute()
@@ -1223,94 +1172,104 @@ impl KanjiTimerDialog {
             })
     }
 
+    fn command(
+        id: &'static str,
+        text: &str,
+        enabled: bool,
+        run: fn(&mut KanjiTimerController) -> bool,
+        cx: &mut Context<Self>,
+    ) -> Button {
+        let run = cx.listener(move |this: &mut Self, _, window, cx| this.act(window, cx, run));
+        button(id, tr(cx, text), false, enabled, run)
+    }
+
+    fn writing_command(
+        id: &'static str,
+        text: &str,
+        primary: bool,
+        enabled: bool,
+        step: fn(&mut KanjiTimer) -> bool,
+        cx: &mut Context<Self>,
+    ) -> Button {
+        let write = cx.listener(move |this: &mut Self, _, window, cx| this.write(window, cx, step));
+        button(id, tr(cx, text), primary, enabled, write)
+    }
+
     fn render_commands(&self, pair: &KanjiPairWindow, cx: &mut Context<Self>) -> Div {
-        let p = Palette::of(cx);
-        let command = |id: &'static str,
-                       text: &str,
-                       enabled: bool,
-                       run: fn(&mut KanjiTimerController) -> bool| {
-            button(
-                id,
-                tr(cx, text),
-                false,
-                enabled,
-                cx.listener(move |this: &mut Self, _, window, cx| this.act(window, cx, run)),
-            )
-        };
-        let room = Rc::new(Cell::new(px(0.0)));
-        let given = Rc::clone(&room);
-        div()
-            .relative()
+        let line = Palette::of(cx).line;
+        mirrored_row(cx)
             .w_full()
-            .flex()
-            .flex_row_for(program_direction(cx))
-            .child(
-                canvas(
-                    move |bounds, _, _| given.set(bounds.size.width),
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .inset_0(),
-            )
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.0))
+            .child(Self::command(
+                "kanjiLink",
+                "karaoke-link-df83109a",
+                true,
+                KanjiTimerController::link,
+                cx,
+            ))
+            .child(Self::command(
+                "kanjiUnlink",
+                "karaoke-unlink-d1bbe0ec",
+                pair.can_unlink,
+                KanjiTimerController::unlink,
+                cx,
+            ))
             .child(
                 div()
-                    .relative()
                     .flex_none()
-                    .min_w_full()
-                    .flex()
-                    .flex_row_for(program_direction(cx))
-                    .items_center()
-                    .gap(px(6.0))
-                    .child(grow_window_to_fit(room))
-                    .child(command(
-                        "kanjiLink",
-                        "karaoke-link-df83109a",
-                        true,
-                        KanjiTimerController::link,
-                    ))
-                    .child(command(
-                        "kanjiUnlink",
-                        "karaoke-unlink-d1bbe0ec",
-                        pair.can_unlink,
-                        KanjiTimerController::unlink,
-                    ))
-                    .child(
-                        div()
-                            .flex_none()
-                            .mx(px(4.0))
-                            .w(px(1.0))
-                            .h(px(20.0))
-                            .bg(p.line),
-                    )
-                    .child(command(
-                        "kanjiSkipRomaji",
-                        "karaoke-skip-romaji-line",
-                        true,
-                        KanjiTimerController::skip_romaji,
-                    ))
-                    .child(command(
-                        "kanjiSkipKanji",
-                        "karaoke-skip-kanji-line",
-                        true,
-                        KanjiTimerController::skip_kanji,
-                    ))
-                    .child(div().flex_1())
-                    .child(
-                        command(
-                            "kanjiPrevious",
-                            "karaoke-previous",
-                            pair.can_previous,
-                            KanjiTimerController::previous,
-                        )
-                        .icon("chevron-left"),
-                    )
-                    .child(command(
-                        "kanjiAcceptLine",
-                        "karaoke-accept-line-a802b488",
-                        pair.can_accept,
-                        KanjiTimerController::accept_line,
-                    )),
+                    .mx(px(4.0))
+                    .w(px(1.0))
+                    .h(px(20.0))
+                    .bg(line),
             )
+            .child(Self::writing_command(
+                "kanjiSkipRomaji",
+                "karaoke-skip-romaji-line",
+                false,
+                true,
+                KanjiTimer::skip_romaji,
+                cx,
+            ))
+            .child(Self::writing_command(
+                "kanjiSkipKanji",
+                "karaoke-skip-kanji-line",
+                false,
+                true,
+                KanjiTimer::skip_kanji,
+                cx,
+            ))
+    }
+
+    fn footer(&self, pair: &KanjiPairWindow, cx: &mut Context<Self>) -> Div {
+        let dir = program_direction(cx);
+        let buttons = div()
+            .flex()
+            .flex_row_for(dir)
+            .justify_end_for(dir)
+            .gap(px(6.0))
+            .px(panel_padding_px())
+            .py(px(8.0))
+            .child(
+                Self::command(
+                    "kanjiPrevious",
+                    "karaoke-previous",
+                    pair.can_previous,
+                    KanjiTimerController::previous_pair,
+                    cx,
+                )
+                .icon("chevron-left"),
+            )
+            .child(Self::writing_command(
+                "kanjiAcceptLine",
+                "karaoke-accept-line-a802b488",
+                true,
+                pair.can_accept,
+                KanjiTimer::accept_line,
+                cx,
+            ));
+        div().flex_none().child(rule_line(cx)).child(buttons)
     }
 
     fn render_result(&self, pair: &KanjiPairWindow, cx: &App) -> Div {
@@ -1380,16 +1339,10 @@ impl KanjiTimerDialog {
 
     fn render_pair(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let p = Palette::of(cx);
-        let column = div()
-            .flex_1()
-            .min_w(px(PAIR_LEAST_WIDTH))
-            .flex()
-            .flex_col()
-            .gap(px(10.0));
-        let controller = &self.model.read(cx).controller;
-        let furigana = controller.options().furigana;
-        let problem = controller.problem();
-        let Some(pair) = controller.pair_window() else {
+        let column = div().flex().flex_col().gap(px(GAP));
+        let furigana = self.controller.options().furigana;
+        let problem = self.controller.problem();
+        let Some(pair) = self.controller.pair_window() else {
             let text = if problem == KanjiTimerProblem::None {
                 tr(cx, "karaoke-no-pair-with-both-lines")
             } else {
@@ -1400,6 +1353,7 @@ impl KanjiTimerDialog {
                     .relative()
                     .w_full()
                     .flex_1()
+                    .min_h(px(LEAST_LIST_HEIGHT))
                     .child(empty_notes(p.muted).child(text)),
             );
         };
@@ -1472,22 +1426,6 @@ fn dictionary_note(text: SharedString, small: bool, p: &Palette, window: &Window
         .when(small, |d| d.type_role(TypeRole::SMALL, cx))
         .child(kit::icon("dictionary", 14.0, p.roles.muted(), window, cx))
         .child(text)
-}
-
-fn grow_window_to_fit(room: Rc<Cell<Pixels>>) -> impl IntoElement {
-    canvas(
-        move |bounds, window, cx| {
-            let missing = bounds.size.width - room.get();
-            if missing >= px(1.0) {
-                let mut size = window.viewport_size();
-                size.width += missing.ceil();
-                hikari_dock::resize_on_screen(window, size, cx);
-            }
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .inset_0()
 }
 
 fn cell(kind: KanjiGroupKind, blank: bool, p: &Palette) -> Div {
@@ -1617,6 +1555,9 @@ fn key_hints(p: &Palette, cx: &App) -> Div {
         hint("karaoke-link-94cc1e9f"),
         named("karaoke-backspace"),
         hint("karaoke-unlink-1be38c36"),
+        named("karaoke-page-up"),
+        named("karaoke-page-down"),
+        hint("karaoke-other-lines"),
         named("karaoke-ctrl-enter"),
         hint("karaoke-accept-line-b292db58"),
         named("karaoke-ctrl-z"),
@@ -1631,134 +1572,46 @@ fn key_hints(p: &Palette, cx: &App) -> Div {
         .children(hints)
 }
 
-impl Focusable for KanjiTimerDialog {
+impl EventEmitter<PanelEvent> for KanjiTimerPanel {}
+
+impl Focusable for KanjiTimerPanel {
     fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.strip.clone()
+        self.focus.clone()
     }
 }
 
-impl DialogBody for KanjiTimerDialog {
-    fn title(&self, cx: &App) -> SharedString {
-        tr(cx, "karaoke-kanji-timer")
+impl BasePanel for KanjiTimerPanel {
+    fn panel_name(&self) -> &'static str {
+        KANJI_TIMER_PANEL_NAME
     }
 
-    fn resizable(&self) -> bool {
-        true
-    }
-
-    fn shrink_height(&self) -> f32 {
-        LIST_HEIGHT - PAIR_LEAST_HEIGHT
-    }
-
-    fn initial_focus(&self, _cx: &App) -> Option<FocusHandle> {
-        Some(self.strip.clone())
-    }
-
-    fn plain_initial_focus(&self) -> bool {
-        true
-    }
-
-    fn admit_close(&self, cx: &Context<Self>) -> Option<AdmitClose> {
-        let this = cx.weak_entity();
-        let model = self.model.clone();
-        let answered = self.close_answered.clone();
-        let shell = self.shell;
-        Some(Rc::new(move |cx| {
-            let pending = model.read(cx).controller.pending();
-            if answered.take() || pending == 0 {
-                return true;
-            }
-            let this = this.clone();
-            let answered = answered.clone();
-            let close = move |cx: &mut App| {
-                answered.set(true);
-                kit::finish(DIALOG_ID, shell, false, cx);
-            };
-            cx.defer(move |cx| {
-                let _ = this.update(cx, |this, cx| this.ask_pending(pending, close, cx));
-            });
-            false
-        }))
-    }
-
-    fn closed(&mut self, cx: &mut App) {
-        self.model.update(cx, |model, _| model.controller.close());
+    fn dump(&self, _: &App) -> PanelState {
+        let mut state = PanelState::new(KANJI_TIMER_PANEL_NAME);
+        state.info = PanelInfo::panel(Value::Null);
+        state
     }
 }
 
-impl DialogContent for KanjiTimerDialog {
-    fn leading_actions(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let controller = &self.model.read(cx).controller;
-        let suggested = controller.problem() == KanjiTimerProblem::None
-            && controller
-                .pairs()
-                .iter()
-                .any(|pair| pair.status == KanjiTimerStatus::Suggested);
-        vec![
-            button(
-                "kanjiAcceptAll",
-                tr(cx, "karaoke-accept-all-suggestions"),
-                false,
-                suggested,
-                cx.listener(|this, _, window, cx| {
-                    this.act(window, cx, KanjiTimerController::accept_all);
-                }),
-            )
-            .into_any_element(),
-        ]
-    }
-
-    fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let pending = self.model.read(cx).controller.pending();
-        let this = cx.weak_entity();
-        let shell = self.shell;
-        vec![
-            button(
-                "kanjiApply",
-                tr(cx, "karaoke-apply"),
-                true,
-                pending > 0,
-                cx.listener(|this, _, window, cx| {
-                    this.commit_reading(window, cx);
-                    this.apply(cx);
-                }),
-            )
-            .into_any_element(),
-            button(
-                "kanjiClose",
-                tr(cx, "karaoke-close"),
-                false,
-                true,
-                move |_, window, cx| {
-                    let _ = this.update(cx, |this, cx| this.commit_reading(window, cx));
-                    kit::finish(DIALOG_ID, shell, false, cx);
-                },
-            )
-            .into_any_element(),
-        ]
+impl Panel for KanjiTimerPanel {
+    fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        tr(cx, TITLE)
     }
 }
 
-impl Render for KanjiTimerDialog {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let shown = self.reading_in_field(cx).unwrap_or_default();
-        if shown != self.shown_reading && !self.reading.focus_handle(cx).is_focused(window) {
-            self.show_reading(window, cx);
-        }
+impl KanjiTimerPanel {
+    fn notes(&self, window: &Window, cx: &App) -> Vec<Div> {
         let p = Palette::of(cx);
-        let controller = &self.model.read(cx).controller;
-        let no_dictionary = controller.no_dictionary();
-        let same_style = controller.problem() == KanjiTimerProblem::SameStyle;
-        let dictionary = no_dictionary.then(|| {
-            div().w_full().flex().justify_end().child(dictionary_note(
+        let dictionary = self.controller.no_dictionary().then(|| {
+            dictionary_note(
                 tr(cx, "karaoke-no-reading-dictionary-readings-come"),
                 false,
                 &p,
                 window,
                 cx,
-            ))
+            )
         });
-        let same = same_style.then(|| {
+        let is_same_style = self.controller.problem() == KanjiTimerProblem::SameStyle;
+        let same_style = is_same_style.then(|| {
             mirrored_row(cx)
                 .items_center()
                 .gap(px(6.0))
@@ -1772,29 +1625,140 @@ impl Render for KanjiTimerDialog {
                 ))
                 .child(tr(cx, "karaoke-choose-two-different-styles"))
         });
+        dictionary.into_iter().chain(same_style).collect()
+    }
+
+    fn accept_suggestions(&self, cx: &mut Context<Self>) -> Div {
+        let pairs = self.controller.pairs();
+        let suggested = pairs
+            .iter()
+            .filter(|pair| pair.status == KanjiTimerStatus::Suggested)
+            .count();
+        let text = tr_args(
+            cx,
+            "karaoke-accept-suggestions",
+            &[("count", FluentValue::from(suggested))],
+        );
+        mirrored_row(cx).flex_none().child(button(
+            "kanjiAcceptAll",
+            text,
+            false,
+            suggested > 0,
+            cx.listener(|this, _, window, cx| {
+                this.write(window, cx, |timer| timer.accept_all_suggestions() > 0);
+            }),
+        ))
+    }
+}
+
+impl Render for KanjiTimerPanel {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.catch_up(cx);
+        let shown = self.reading_in_field().unwrap_or_default();
+        if shown != self.shown_reading && !self.reading.focus_handle(cx).is_focused(window) {
+            self.show_reading(window, cx);
+        }
+        let p = Palette::of(cx);
+        let dir = program_direction(cx);
+        let is_wide = self.width.get() >= WIDE;
         let styles = self.render_styles(cx);
-        let pairs = self.render_pairs(cx);
+        let notes = self.notes(window, cx);
+        let pairs = div()
+            .flex()
+            .flex_col()
+            .gap(px(GAP))
+            .child(self.render_pairs(cx))
+            .child(self.accept_suggestions(cx));
+        let footer = self
+            .controller
+            .pair_window()
+            .map(|pair| self.footer(&pair, cx));
         let pair = self.render_pair(window, cx);
-        kit::body_column(cx)
-            .min_w_full()
-            .h_full()
-            .child(styles)
-            .children(dictionary)
-            .children(same)
+        let matching = div()
+            .w_full()
+            .flex_grow_1()
+            .flex_shrink_0()
+            .flex()
+            .gap(px(GAP));
+        let matching = if is_wide {
+            matching
+                .min_h(px(LEAST_LIST_HEIGHT))
+                .flex_row_for(dir)
+                .child(pairs.w(px(LIST_WIDTH)).flex_none())
+                .child(pair.flex_1().min_w_0())
+        } else {
+            matching
+                .flex_col()
+                .child(pair.w_full().flex_none())
+                .child(pairs.w_full().flex_grow_1().min_h(px(LEAST_LIST_HEIGHT)))
+        };
+        div()
+            .id("kanji-timer")
+            .key_context("KanjiTimer")
+            .track_focus(&self.focus)
+            .role(Role::Group)
+            .aria_label(tr(cx, TITLE))
+            .aria_description(tr(cx, "karaoke-up-and-down-syllables-right"))
+            .on_key_down(cx.listener(Self::panel_key))
+            .size_full()
+            .flex()
+            .flex_col()
+            .text_color(p.text)
             .child(
                 div()
-                    .w_full()
-                    .flex_grow_1()
-                    .flex_shrink_1()
-                    .flex_basis(px(LIST_HEIGHT))
+                    .relative()
+                    .flex_1()
                     .min_h_0()
-                    .flex()
-                    .flex_row_for(program_direction(cx))
-                    .gap(px(16.0))
-                    .child(pairs)
-                    .child(pair),
+                    .child(measure_width(&self.width, cx))
+                    .child(
+                        div()
+                            .id("kanjiScroll")
+                            .size_full()
+                            .overflow_x_hidden()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
+                            .child(
+                                div()
+                                    .w_full()
+                                    .min_h_full()
+                                    .p(panel_padding_px())
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(GAP))
+                                    .text_align_for(dir)
+                                    .child(styles)
+                                    .children(notes)
+                                    .child(matching),
+                            ),
+                    )
+                    .child(ScrollBar::vertical("kanjiScrollBar", &self.scroll).at_edge()),
             )
-            .child(self.messages.read(cx).box_view().clone())
+            .children(footer)
+    }
+}
+
+pub struct KanjiTimerPanelRegistration;
+
+impl PanelRegistration for KanjiTimerPanelRegistration {
+    fn descriptor(&self) -> PanelDescriptor {
+        PanelDescriptor {
+            icon: Some("kanji-timer".into()),
+            preferred_placement: DockPlacement::Bottom,
+            minimum_body_hint: size(px(280.0), px(240.0)),
+            ..PanelDescriptor::new(KANJI_TIMER_PANEL_NAME, TITLE)
+        }
+    }
+
+    fn build_entry(
+        &self,
+        i18n: &Entity<I18nEntity>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> DockPanelEntry {
+        let shell = settings_window(window, cx);
+        let meta = self.descriptor().to_dock_meta(i18n.read(cx).runtime());
+        let panel = cx.new(|cx| KanjiTimerPanel::new(shell, window, cx));
+        DockPanelEntry::new(meta, panel)
     }
 }
 
@@ -1802,63 +1766,85 @@ impl Render for KanjiTimerDialog {
 mod tests {
     use gpui::{Empty, TestAppContext};
     use hikari_ass::load_ass;
-    use hikari_document::SubtitleDocument;
-    use hikari_shell::{I18nEntity, WorkspaceEntity, install_shell_globals};
+    use hikari_document::{Selection, SubtitleDocument};
+    use hikari_shell::{WorkspaceEntity, install_shell_globals};
 
     use super::*;
 
     const TIMED: &str = "[V4+ Styles]\nFormat: Name, Fontname, Fontsize\n\
-Style: Romaji,Arial,20\nStyle: Kanji,Arial,20\nStyle: Other,Arial,20\n\n\
+Style: Romaji,Arial,20\nStyle: Kanji,Arial,20\n\n\
 [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
 Dialogue: 0,0:00:01.00,0:00:02.00,Romaji,,0,0,0,,{\\k50}ka{\\k50}ze\n\
-Dialogue: 0,0:00:01.00,0:00:02.00,Kanji,,0,0,0,,\u{98a8}\n";
+Dialogue: 0,0:00:02.00,0:00:03.00,Romaji,,0,0,0,,{\\k50}ka{\\k50}ze\n\
+Dialogue: 0,0:00:01.00,0:00:02.00,Kanji,,0,0,0,,\u{98a8}\n\
+Dialogue: 0,0:00:02.00,0:00:03.00,Kanji,,0,0,0,,\u{98a8}\n";
 
     #[gpui::test]
-    fn another_style_is_taken_only_after_the_accepted_timing_is_settled(cx: &mut TestAppContext) {
+    fn an_accepted_line_is_one_step_beside_edits_made_in_the_grid(cx: &mut TestAppContext) {
         const SHELL: WindowId = WindowId(0);
-        let workspace = cx.update(|cx| {
+        let session = cx.update(|cx| {
             install_shell_globals(cx);
             let i18n = cx.new(|_| I18nEntity::bundled());
             cx.set_global(I18nHandle(i18n));
             let workspace = cx.new(|_| WorkspaceEntity::new());
             cx.set_global(WorkspaceHandle(workspace.clone()));
-            workspace
+            let document = SubtitleDocument::new(load_ass(TIMED.as_bytes()).document);
+            workspace.update(cx, |ws, cx| {
+                let id = ws.create_unsaved_in(SHELL, document, cx);
+                ws.session_entity(id).expect("open")
+            })
         });
-        let document = SubtitleDocument::new(load_ass(TIMED.as_bytes()).document);
-        let id = workspace.update(cx, |ws, cx| ws.create_unsaved_in(SHELL, document, cx));
         let window = cx.add_window(|_, _| Empty);
-        let dialog = window
+        let panel = window
             .update(cx, |_, window, cx| {
-                cx.new(|cx| KanjiTimerDialog::new(SHELL, window, cx))
+                cx.new(|cx| KanjiTimerPanel::new(SHELL, window, cx))
             })
             .expect("window");
-        let model = dialog.read_with(cx, |dialog, _| dialog.model.clone());
-        assert!(model.update(cx, |model, _| model.controller.accept_line()));
-
-        let mut take_other_style = |answer: &str| {
-            dialog.update(cx, |dialog, cx| dialog.set_styles("Romaji", "Other", cx));
-            let question =
-                dialog.read_with(cx, |dialog, cx| dialog.messages.read(cx).box_view().clone());
-            assert!(question.update(cx, |question, cx| question.choose(answer, cx)));
-            cx.run_until_parked();
-            let timer = model.read_with(cx, |model, _| {
-                let controller = &model.controller;
-                (controller.kanji_style().to_owned(), controller.pending())
-            });
-            let kanji = workspace.read_with(cx, |ws, cx| {
-                let session = ws.session(id, cx).expect("open");
-                let line = session.document().lines().nth(1).expect("kanji line");
-                String::from_utf8_lossy(&line.text).into_owned()
-            });
-            (timer, kanji)
+        let lines: Vec<LineId> = session.read_with(cx, |session, _| {
+            session.document().lines().map(|line| line.id).collect()
+        });
+        let kanji = |cx: &mut TestAppContext| -> Vec<String> {
+            session.read_with(cx, |session, _| {
+                let lines = session.document().lines().skip(2);
+                lines
+                    .map(|line| String::from_utf8_lossy(&line.text).into_owned())
+                    .collect()
+            })
         };
-        assert_eq!(
-            take_other_style("cancel"),
-            (("Kanji".to_owned(), 1), "\u{98a8}".to_owned())
-        );
-        assert_eq!(
-            take_other_style("apply"),
-            (("Other".to_owned(), 0), "{\\k100}\u{98a8}".to_owned())
-        );
+        let in_panel = |cx: &mut TestAppContext,
+                        run: fn(
+            &mut KanjiTimerPanel,
+            &mut Window,
+            &mut Context<KanjiTimerPanel>,
+        )| {
+            window
+                .update(cx, |_, window, cx| {
+                    panel.update(cx, |panel, cx| run(panel, window, cx));
+                })
+                .expect("window");
+            cx.run_until_parked();
+        };
+        let accept = |cx: &mut TestAppContext| {
+            in_panel(cx, |panel, window, cx| {
+                panel.write(window, cx, KanjiTimer::accept_line);
+            });
+        };
+
+        session.update(cx, |session, cx| {
+            let second = Selection {
+                selected: [lines[1]].into(),
+                active: Some(lines[1]),
+                ..Selection::default()
+            };
+            session.set_selection(second, cx);
+            session.edit_draft_text(lines[3], "\u{98a8}\u{97f3}".into(), cx);
+        });
+        accept(cx);
+        assert_eq!(kanji(cx), ["\u{98a8}", "{\\k50}\u{98a8}{\\k50}\u{97f3}"]);
+
+        in_panel(cx, KanjiTimerPanel::undo);
+        assert_eq!(kanji(cx), ["\u{98a8}", "\u{98a8}\u{97f3}"]);
+        in_panel(cx, KanjiTimerPanel::redo);
+        assert_eq!(kanji(cx), ["\u{98a8}", "{\\k50}\u{98a8}{\\k50}\u{97f3}"]);
     }
 }

@@ -198,6 +198,10 @@ hotkeys-19th-tag-button = 19வது குறிச்சொல் பொத�
 
 hotkeys-20th-tag-button = 20வது குறிச்சொல் பொத்தான்
 
+hotkeys-tag-button-named = குறிச்சொல் பொத்தான் { $arg1 }: { $arg2 }
+
+hotkeys-tag-button-not-made = குறிச்சொல் பொத்தான் { $arg1 } (இன்னும் சேர்க்கப்படவில்லை)
+
 hotkeys-copy-columns = நெடுவரிசைகளை நகலெடு
 
 hotkeys-duplicate-lines = வரிகளை நகலாக்கு
@@ -926,6 +930,8 @@ hotkeys-resample-subtitles = வசன வரிகளை மறுமாதி�
 
 hotkeys-close-tab = தாவலை மூடு
 
+hotkeys-reopen-closed-tab = மூடிய தாவலை மீண்டும் திற
+
 hotkeys-go-to-next-frame = அடுத்த சட்டகத்திற்குச் செல்
 
 hotkeys-open-audio = ஆடியோவைத் திற…
@@ -961,7 +967,7 @@ hotkeys-copy-line-effect = வரியின் விளைவை நகலெ
 hotkeys-paste-line-effect = தேர்ந்தெடுத்த வரிகளில் விளைவை ஒட்டு
 hotkeys-bake-all-generated-lines = அனைத்து உருவாக்கப்பட்ட வரிகளையும் நிலைப்படுத்து
 hotkeys-reroll-all-generated-lines = அனைத்து உருவாக்கப்பட்ட வரிகளையும் மீண்டும் உருவாக்கு
-hotkeys-update-generated-line-rules = உருவாக்கப்பட்ட வரிகளின் விதிகளைப் புதுப்பி…
+hotkeys-update-generated-line-rules = உருவாக்கப்பட்ட வரிகளின் விதிகளைப் புதுப்பி
 hotkeys-show-generated-lines = உருவாக்கப்பட்ட வரிகளைக் காட்டு
 
 hotkeys-template-gallery = கரோக்கி வார்ப்புருக்கள்…

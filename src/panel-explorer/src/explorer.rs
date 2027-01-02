@@ -7,9 +7,9 @@ use futures::StreamExt as _;
 use futures::channel::mpsc;
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, ClipboardItem, Context, Div, Entity,
-    EventEmitter, FocusHandle, Focusable, FontWeight, Global, KeyDownEvent, ListAlignment,
-    ListState, MouseButton, MouseDownEvent, Pixels, Point, Render, SharedString, Subscription,
-    Task, WeakEntity, Window, accesskit, div, prelude::*, px, size,
+    EventEmitter, FocusHandle, Focusable, Global, KeyDownEvent, ListAlignment, ListState,
+    MouseButton, MouseDownEvent, Pixels, Point, Render, SharedString, Subscription, Task,
+    WeakEntity, Window, accesskit, div, prelude::*, px, size,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, DockToolbarRoom, Panel, PanelEvent};
@@ -163,7 +163,6 @@ pub struct ExplorerInlineEdit {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ExplorerTrashPrompt {
     pub path: PathBuf,
-    pub is_folder: bool,
     pub message: String,
 }
 
@@ -226,6 +225,7 @@ pub struct ExplorerPanelController {
     i18n: I18n,
     inline_edit: Option<ExplorerInlineEdit>,
     trash_prompt: Option<ExplorerTrashPrompt>,
+    trashed: Option<PathBuf>,
     problem: Option<String>,
     clipboard: Option<ExplorerClipboard>,
 }
@@ -241,6 +241,7 @@ impl ExplorerPanelController {
             i18n,
             inline_edit: None,
             trash_prompt: None,
+            trashed: None,
             problem: None,
             clipboard: None,
         }
@@ -367,7 +368,7 @@ impl ExplorerPanelController {
                     "explorerMenuNewSubtitleFile",
                 ),
             ];
-            items.extend(self.row_edit_items());
+            items.extend(self.row_edit_items("explorer-move-to-the-trash-fc3ba86b"));
             return items;
         }
         let subtitles = entry.kind == ExplorerRowKind::Subtitles;
@@ -403,7 +404,7 @@ impl ExplorerPanelController {
             self.ftl_item("explorer-new-file-menu", "explorerMenuNewFile"),
             self.ftl_item("explorer-new-folder-menu", "explorerMenuNewFolder"),
         ]);
-        items.extend(self.row_edit_items());
+        items.extend(self.row_edit_items(TRASH_FTL));
         items
     }
 
@@ -428,7 +429,7 @@ impl ExplorerPanelController {
         )
     }
 
-    fn row_edit_items(&self) -> Vec<ExplorerMenuItem> {
+    fn row_edit_items(&self, trash_label: &str) -> Vec<ExplorerMenuItem> {
         let mut items = vec![
             ExplorerMenuItem::separator(),
             self.ftl_item("explorer-cut", "explorerMenuCut"),
@@ -437,7 +438,7 @@ impl ExplorerPanelController {
             self.ftl_item("explorer-duplicate", "explorerMenuDuplicate"),
             ExplorerMenuItem::separator(),
             self.ftl_item("explorer-rename", "explorerMenuRename"),
-            self.ftl_item("explorer-move-to-the-trash-fc3ba86b", "explorerMenuTrash"),
+            self.ftl_item(trash_label, "explorerMenuTrash"),
             ExplorerMenuItem::separator(),
         ];
         items.extend(self.path_items());
@@ -811,47 +812,49 @@ impl ExplorerPanelController {
         true
     }
 
+    /// Moves the file at `row` to the trash, or asks first when the row is a folder.
     pub fn request_trash(&mut self, row: usize) -> bool {
         let Some(entry) = self.model.row_at(row).cloned() else {
             return false;
         };
-        if entry.kind == ExplorerRowKind::ProjectSettings {
-            return false;
+        match entry.kind {
+            ExplorerRowKind::ProjectSettings => false,
+            ExplorerRowKind::Folder => {
+                let message =
+                    self.about_name("explorer-move-the-folder-and-everything", &entry.path);
+                self.trash_prompt = Some(ExplorerTrashPrompt {
+                    path: entry.path,
+                    message,
+                });
+                true
+            }
+            _ => self.trash(&entry.path).is_ok(),
         }
-        let is_folder = entry.kind == ExplorerRowKind::Folder;
-        let mut args = FluentArgs::new();
-        args.set("arg1", entry.name.as_str());
-        let message = if is_folder {
-            self.i18n
-                .format("explorer-move-the-folder-and-everything", &args)
-        } else {
-            self.i18n
-                .format("explorer-move-to-the-trash-8a417c12", &args)
-        };
-        self.trash_prompt = Some(ExplorerTrashPrompt {
-            path: entry.path,
-            is_folder,
-            message,
-        });
-        true
     }
 
     /// Answers the pending trash confirmation prompt (`confirm = true` trashes, `false` cancels).
     pub fn answer_trash_prompt(&mut self, confirm: bool) -> Result<bool, ExplorerOpError> {
-        let Some(prompt) = self.trash_prompt.take() else {
-            return Ok(false);
-        };
-        if !confirm {
-            return Ok(false);
+        match self.trash_prompt.take().filter(|_| confirm) {
+            Some(prompt) => self.trash(&prompt.path).map(|()| true),
+            None => Ok(false),
         }
-        let moved = self.model.move_to_trash(&prompt.path);
-        self.problem = moved.is_err().then(|| {
-            let name = prompt.path.file_name().unwrap_or_default();
-            let mut args = FluentArgs::new();
-            args.set("arg1", name.to_string_lossy());
-            self.i18n.format("explorer-couldn-t-move-to-the", &args)
-        });
-        moved.map(|()| true)
+    }
+
+    fn trash(&mut self, path: &Path) -> Result<(), ExplorerOpError> {
+        let moved = self.model.move_to_trash(path);
+        self.problem = None;
+        match moved {
+            Ok(()) => self.trashed = Some(path.to_path_buf()),
+            Err(_) => self.problem = Some(self.about_name("explorer-couldn-t-move-to-the", path)),
+        }
+        moved
+    }
+
+    fn about_name(&self, id: &str, path: &Path) -> String {
+        let mut args = FluentArgs::new();
+        let name = path.file_name().unwrap_or_default();
+        args.set("arg1", name.to_string_lossy());
+        self.i18n.format(id, &args)
     }
 
     /// The name in the inline field changed to `text`.
@@ -1547,7 +1550,7 @@ impl ExplorerPanelView {
         }
         window.focus(&self.focus_handle, cx);
         self.open_name_field(window, cx);
-        self.ask_about_trash(window, cx);
+        self.settle_trash(window, cx);
         cx.notify();
     }
 
@@ -1720,7 +1723,7 @@ impl ExplorerPanelView {
         if let Some(k) = key {
             self.controller.handle_list_key(k);
             self.open_name_field(window, cx);
-            self.ask_about_trash(window, cx);
+            self.settle_trash(window, cx);
             cx.stop_propagation();
             cx.notify();
         }
@@ -1901,8 +1904,7 @@ impl ExplorerPanelView {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .type_role(TypeRole::SMALL_STRONG, cx)
                         .text_color(colour_to_rgba(dec.colour(&roles)))
                         .child(badge)
                         .into_any_element()
@@ -2045,6 +2047,23 @@ impl ExplorerPanelView {
         });
     }
 
+    fn settle_trash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.tell_trashed(cx);
+        self.ask_about_trash(window, cx);
+    }
+
+    fn tell_trashed(&mut self, cx: &mut Context<Self>) {
+        if let Some(path) = self.controller.trashed.take() {
+            let (title, text) = (
+                self.controller.i18n.get(TRASH_FTL).into_owned(),
+                self.controller
+                    .about_name("explorer-moved-to-the-trash", &path),
+            );
+            self.schedule_git_status_refresh(false, cx);
+            post_notice(cx, LogNoticeRequest::new(LogSeverity::Info, title, text));
+        }
+    }
+
     fn ask_about_trash(&self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(prompt) = self.controller.trash_prompt() else {
             return;
@@ -2064,13 +2083,12 @@ impl ExplorerPanelView {
                     role: DialogButtonRole::Cancel,
                 },
             ])
-            .default_button("trash")
+            .default_button("cancel")
             .on_close(move |button, cx| {
                 let trash = button == Some("trash");
                 let _ = explorer.update(cx, |view, cx| {
-                    let _ = view.controller.answer_trash_prompt(trash);
-                    if trash {
-                        view.schedule_git_status_refresh(false, cx);
+                    if let Ok(true) = view.controller.answer_trash_prompt(trash) {
+                        view.tell_trashed(cx);
                     }
                     cx.notify();
                 });
@@ -2590,6 +2608,7 @@ impl PanelRegistration for ExplorerPanelRegistration {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::sync::Arc;
 
     use gpui::AppContext as _;
     use hikari_i18n::I18n;
@@ -2600,6 +2619,7 @@ mod tests {
 
     use super::{ExplorerPanelController, ExplorerPanelView, FolderChange};
     use crate::test_dir::temp_dir;
+    use hikari_workspace::explorer_model::ExplorerOpError;
 
     #[test]
     fn explorer_view_follows_changed_excludes_and_language() {
@@ -2717,9 +2737,53 @@ mod tests {
     }
 
     #[test]
+    fn a_file_goes_to_the_trash_at_once_and_a_folder_only_after_a_yes() {
+        let dir = temp_dir("trash");
+        let bin = temp_dir("trash-bin");
+        fs::create_dir(dir.join("signs")).unwrap();
+        fs::write(dir.join("ep01.ass"), b"").unwrap();
+        fs::write(dir.join("ep02.ass"), b"").unwrap();
+        let mut controller = ExplorerPanelController::new(
+            Settings::with_defaults(MemoryStorage::default(), Defaults::default()),
+            I18n::bundled(),
+        );
+        assert!(controller.open_project(&dir));
+        let trash = bin.clone();
+        controller
+            .model_mut()
+            .set_trash_handler(Arc::new(move |path| {
+                if path.ends_with("ep02.ass") {
+                    return Err(ExplorerOpError::TrashFailed);
+                }
+                fs::rename(path, trash.join(path.file_name().unwrap())).unwrap();
+                Ok(())
+            }));
+        let trash = |controller: &mut ExplorerPanelController, name: &str| {
+            let row = controller.row_by_name(name).unwrap();
+            controller.request_trash(row)
+        };
+
+        assert!(trash(&mut controller, "ep01.ass"));
+        assert!(controller.trash_prompt().is_none());
+        assert!(bin.join("ep01.ass").is_file());
+
+        assert!(!trash(&mut controller, "ep02.ass"));
+        assert!(controller.problem().is_some());
+        assert!(dir.join("ep02.ass").is_file());
+
+        for answer in [false, true] {
+            assert!(trash(&mut controller, "signs"));
+            assert!(dir.join("signs").is_dir());
+            assert_eq!(controller.answer_trash_prompt(answer), Ok(answer));
+        }
+        assert!(bin.join("signs").is_dir());
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&bin);
+    }
+
+    #[test]
     fn controller_clipboard_inline_edits_and_context_menu_workflows() {
         use super::{ExplorerClipboard, ExplorerKey, ExplorerOpenOutcome, row_icon};
-        use hikari_workspace::explorer_model::ExplorerOpError;
 
         let dir = temp_dir("ops");
         fs::write(dir.join("ep01.ass"), b"").unwrap();

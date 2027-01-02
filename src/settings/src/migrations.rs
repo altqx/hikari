@@ -227,6 +227,7 @@ pub const RETIRED_SETTINGS: &[&str] = &[
     "icons.highContrast.accent",
     "icons.highContrast.active",
     "icons.highContrast.disabled",
+    "video.volume",
     "workspace.editorOn",
 ];
 

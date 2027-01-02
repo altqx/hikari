@@ -18,7 +18,6 @@ node-effects-node = Węzeł
 
 node-effects-source-lines = Linijki źródłowe
 
-node-effects-undo = Cofnij
 
 node-effects-select-the-lines-a-typesetting = Zaznacz linijki, na których uruchomić graf typesettingu.
 

@@ -44,6 +44,10 @@ grid-copy-columns = நெடுவரிசைகளை நகலெடு
 
 grid-paste-columns = நெடுவரிசைகளை ஒட்டு
 
+grid-select-a-line-first = முதலில் ஒன்று அல்லது அதற்கு மேற்பட்ட வரிகளைத் தேர்ந்தெடுக்கவும்
+
+grid-the-clipboard-has-no-text = ஒட்டுவதற்கு இடைநிலைப்பலகையில் உரை இல்லை
+
 grid-delete-text = உரையை நீக்கு
 
 grid-before = முன்
@@ -106,7 +110,7 @@ grid-convert-aegisub-folds-to-line = Aegisub மடிப்புகளை வ�
 
 grid-select-lines-visible-on-video = வீடியோவில் தெரியும் வரிகளைத் தேர்ந்தெடு
 
-grid-translation-matching = மொழிபெயர்ப்புப் பொருத்தம்…
+grid-translation-matching = மொழிபெயர்ப்புப் பொருத்தம்
 
 grid-delete-line-s =
     { $count ->
@@ -222,11 +226,19 @@ grid-status-final = இறுதி
 
 grid-line-details = வரி விவரங்கள்
 
+grid-set-style = பாணியை அமை
+
+grid-set-style-ask = பாணியை அமை…
+
+grid-show-notes = குறிப்புகளைக் காட்டு
+
 grid-speaker-ask = பேசுபவர்…
 
-grid-set-speaker = பேசுபவரை அமை
+grid-line-speaker = தேர்ந்தெடுத்த வரிகளைப் பேசுபவர்
 
-grid-line-speaker = தேர்ந்தெடுத்த வரிகளைப் பேசுபவர். நடிகரைப் பயன்படுத்தக் காலியாக விடவும்.
+grid-new-speaker = புதிய பேசுபவர்…
+
+grid-uses-the-actor = நடிகரைப் பயன்படுத்தும்
 
 grid-forced = கட்டாயமானது
 
@@ -375,6 +387,8 @@ grid-seconds = வினாடிகள்
 grid-unit = அலகு
 
 grid-frames-need-a-video = திறந்த வீடியோ தேவை.
+
+grid-no-line-is-longer-than-a-piece = தேர்ந்தெடுத்த எந்த வரியும் ஒரு துண்டை விட நீளமாக இல்லை.
 
 grid-save-audio-of-selected-lines = தேர்ந்தெடுத்த வரிகளின் ஆடியோவைச் சேமி…
 

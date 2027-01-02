@@ -50,7 +50,6 @@ matroska-mux-retry = Tentar novamente
 matroska-mux-edit = Editar
 matroska-mux-show-log = Mostrar registro
 matroska-mux-chapters-empty = Este arquivo não tem capítulos
-matroska-mux-add-chapter-here = Adicionar capítulo aqui
 matroska-mux-edit-chapters = Editar capítulos…
 matroska-mux-tab-output = Saída
 matroska-mux-tab-attachments = Anexos
@@ -64,6 +63,7 @@ matroska-mux-state-done = Concluído
 matroska-mux-state-done-with-warnings = Concluído com avisos
 matroska-mux-state-failed = Falhou
 matroska-mux-state-cancelled = Cancelado
+matroska-mux-state-held = Em edição
 matroska-mux-chapter-hidden = Oculto
 matroska-mux-field-name = Nome
 matroska-mux-field-language = Idioma
@@ -143,9 +143,24 @@ matroska-mux-chapter-number = Capítulo { $arg1 }
 matroska-add-chapter = Adicionar capítulo
 matroska-go-to-chapter = Ir para o capítulo
 matroska-rename-chapter = Renomear capítulo
+matroska-rename-edition = Renomear edição
+matroska-edit-chapter-start = Editar tempo inicial
+matroska-edit-chapter-end = Editar tempo final
+matroska-edit-chapter-names = Editar nomes do capítulo
+matroska-chapter-start-to-video = Definir início no tempo do vídeo
 matroska-hide-chapter = Ocultar capítulo
 matroska-show-chapter = Mostrar capítulo
+matroska-change-chapter-settings = Alterar configurações do capítulo
+matroska-change-edition-settings = Alterar configurações da edição
 matroska-delete-chapter = Excluir capítulo
+matroska-delete-edition = Excluir edição
+matroska-deleted-chapter = Capítulo "{ $name }" excluído
+matroska-deleted-edition = Edição "{ $name }" excluída
+matroska-deleted-with-chapters =
+    { $count ->
+        [one] O { $count } capítulo contido também foi excluído.
+       *[other] Os { $count } capítulos contidos também foram excluídos.
+    }
 matroska-chapter-name = Nome do capítulo
 matroska-chapter-starts-here-already = Já existe um capítulo começando neste quadro.
 matroska-chapters-not-changed = Não foi possível alterar os capítulos
@@ -173,32 +188,24 @@ matroska-chapters-names-help = { "{n}" } é o número do capítulo.
 matroska-chapters-add = Adicionar
 matroska-chapters-not-read = Não foi possível ler os capítulos
 matroska-no-chapters-found = Nenhum capítulo encontrado
-matroska-chapters-already-here = Importar capítulos
-matroska-file-has-chapters =
+matroska-chapters-added =
     { $count ->
-        [0] Este arquivo já tem 0 capítulos.
-        [one] Este arquivo já tem { $count } capítulo.
-       *[other] Este arquivo já tem { $count } capítulos.
+        [one] { $count } capítulo adicionado
+       *[other] { $count } capítulos adicionados
     }
-matroska-default-edition-has-chapters =
+matroska-chapters-kept =
     { $count ->
-        [0] A edição padrão já tem 0 capítulos. Outras edições permanecem como estão.
-        [one] A edição padrão já tem { $count } capítulo. Outras edições permanecem como estão.
-       *[other] A edição padrão já tem { $count } capítulos. Outras edições permanecem como estão.
+        [one] O { $count } capítulo já existente foi mantido.
+       *[other] Os { $count } capítulos já existentes foram mantidos.
     }
-matroska-chapters-keep-both = Manter ambos
-matroska-chapters-in-another-edition = Os capítulos estão armazenados em outra edição. Abra Editar capítulos para vê-los.
+matroska-chapters-source-lines =
+    { $count ->
+        [one] { $count } linha de origem continua no arquivo.
+       *[other] { $count } linhas de origem continuam no arquivo.
+    }
+matroska-chapters-in-another-edition = Os novos capítulos estão em outra edição.
 matroska-chapters-replace = Substituir
-matroska-chapters-delete-marked-lines =
-    { $count ->
-        [0] Capítulos adicionados. Excluir as 0 linhas de origem?
-        [one] Capítulo adicionado. Excluir a { $count } linha de origem?
-       *[other] Capítulos adicionados. Excluir as { $count } linhas de origem?
-    }
 matroska-delete-lines = Excluir linhas
-matroska-keep-lines = Manter linhas
-matroska-edit-chapters-title = Editar capítulos
-matroska-edit-chapters-title-of = Editar capítulos · { $name }
 matroska-edition-number = Edição { $arg1 }
 matroska-edition-default = Padrão
 matroska-edition-ordered = Ordenada
@@ -208,34 +215,25 @@ matroska-chapter-enabled = Ativado
 matroska-add-edition = Adicionar edição
 matroska-nest-chapter = Aninhar
 matroska-move-chapter-out = Desaninhar
-matroska-delete = Excluir
+matroska-move-chapter = Mover capítulo
+matroska-move-chapter-up = Mover para cima
+matroska-move-chapter-down = Mover para baixo
+matroska-move-chapter-to-edition = Mover para a edição
 matroska-add-language = Adicionar idioma
 matroska-remove-language = Remover
 matroska-chapters-renumber = Renumerar nomes…
+matroska-renumber-chapters = Renumerar nomes
 matroska-chapters-shift = Deslocar tempos…
+matroska-shift-chapters = Deslocar tempos
 matroska-chapters-snap = Encaixar nos quadros
-matroska-chapters-shift-by = Deslocar por
 matroska-chapters-shift-help = Desloca capítulos em todas as edições. Use um valor negativo para deslocar mais cedo.
 matroska-chapters-shift-too-far = Alguns capítulos ficariam travados em 0:00 e se sobreporiam.
 matroska-chapters-renumber-help = Renomeia os capítulos na edição selecionada. Use { "{n}" } para o número do capítulo.
-matroska-chapters-apply = Aplicar
-matroska-chapters-save = Salvar
-matroska-chapters-discard = Descartar
-matroska-chapters-save-changes = Salvar alterações nos capítulos?
-matroska-chapters-delete-edition =
-    { $count ->
-        [0] Excluir esta edição com seus 0 capítulos?
-        [one] Excluir esta edição com seu { $count } capítulo?
-       *[other] Excluir esta edição com seus { $count } capítulos?
-    }
-matroska-show-chapter-fault = Mostrar
 matroska-chapter-time-not-read = Use o formato 0:01:30.090.
 matroska-chapter-language-not-read = Cada nome precisa de um código de idioma, como en ou pt-BR.
 matroska-chapter-ends-before-start = Cada capítulo precisa terminar depois de começar.
 matroska-chapter-needs-end = Cada capítulo em uma edição ordenada precisa de um tempo final.
 matroska-chapter-two-names = Dois nomes têm o mesmo idioma.
-matroska-chapters-file-closed = Este arquivo está fechado, portanto seus capítulos não podem ser salvos.
-matroska-chapters-changed-since = Os capítulos do arquivo mudaram no disco. Sobrescrever com suas alterações?
 
 matroska-mux-preset = Predefinição
 matroska-mux-preset-this-project = Este projeto

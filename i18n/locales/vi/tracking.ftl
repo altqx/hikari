@@ -46,6 +46,24 @@ tracking-the-plane-is-saved-with = Mặt phẳng được lưu kèm từng dòng
 
 tracking-frames-3b0f5b9f = { $arg1 } · khung hình { $arg2 }–{ $arg3 }
 
+tracking-the-lines-changed = Các dòng này đã thay đổi sau khi đọc.
+
+tracking-the-lines-are-gone = Các dòng này không còn trong tài liệu.
+
+tracking-the-video-changed = Video đã thay đổi sau khi đọc các dòng này.
+
+tracking-the-lines-are-in-another-tab = Các dòng này nằm trong thẻ không được hiển thị.
+
+tracking-read-the-lines-again = Đọc lại các dòng
+
+tracking-use-the-selected-lines = Dùng các dòng đã chọn
+
+tracking-use-the-current-frame = Dùng khung hình hiện tại
+
+tracking-the-video-is-on-no-frame = Video không ở khung hình nào của các dòng này.
+
+tracking-applied-to-line-s = Đã áp dụng cho { $count } dòng.
+
 tracking-apply = Áp dụng
 
 tracking-cancel = Huỷ

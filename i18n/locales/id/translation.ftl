@@ -19,12 +19,6 @@ translation-choose-subtitle-file = Pilih berkas subtitel
 
 translation-subtitle-files-ass-srt-sub = Berkas subtitel (*.hss *.ass *.srt *.sub *.txt)
 
-translation-translation-matching-options = Opsi pencocokan terjemahan
-
-translation-original-the-text = Asli: baris yang sudah diatur waktunya. Terjemahan yang ditempel dicocokkan ke baris ini, lalu baris asli dihapus.
-
-translation-translation-the-text = Terjemahan: baris yang ditempel, digeser satu per satu agar sejajar dengan teks asli.
-
 translation-original = Asli
 
 translation-add-line = Tambah baris
@@ -40,8 +34,6 @@ translation-joins-the-selected-line-with-15047200 = Menggabungkan baris terpilih
 translation-deletes-the-selected-line-the-44dab858 = Menghapus baris terpilih dan menggeser baris asli ke atas.
 
 translation-deletes-the-selected-line-the-9eb70e2e = Menghapus baris terpilih dan menggeser baris terjemahan ke atas.
-
-translation-close = Tutup
 
 translation-join-lines = Gabungkan baris
 
@@ -81,13 +73,9 @@ translation-turn-on = Aktifkan
 
 translation-not-now = Nanti saja
 
-translation-turn-off-translation-mode = Nonaktifkan mode terjemahan?
+translation-turned-off = Mode terjemahan dinonaktifkan
 
-translation-each-translated-line-keeps-its = Menyimpan teks Terjemahan di setiap baris yang sudah diterjemahkan dan menghapus Teks aslinya.
-
-translation-turn-off = Nonaktifkan
-
-translation-keep-it-on = Biarkan aktif
+translation-translated-text-kept = Baris yang sudah diterjemahkan hanya menyimpan teks Terjemahan. Teks aslinya dihapus.
 
 translation-italic = Miring
 

@@ -410,8 +410,6 @@ export-formatting-colours-and-positions-are = ไม่คงการจัด�
 
 export-before-export-d72ce99d = ก่อนส่งออก
 
-export-closing-the-window-keeps-it = การปิดหน้าต่างนี้จะไม่หยุดการส่งออก
-
 export-stop = หยุด
 
 export-stopped-nothing-was-written = หยุดแล้ว ไม่ได้เขียนสิ่งใด
@@ -458,9 +456,9 @@ export-line-67acc0fb = บรรทัด { $arg1 }: { $arg2 }
 
 export-export = ส่งออก
 
-export-show-the-file = แสดงไฟล์
+export-show-in-folder = แสดงในโฟลเดอร์
 
-export-close = ปิด
+export-show-the-report = แสดงรายงาน
 
 export-couldn-t-export-this-file = { $arg1 } ส่งออกไฟล์นี้ไม่ได้: { $arg2 }
 

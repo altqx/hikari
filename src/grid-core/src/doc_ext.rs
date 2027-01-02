@@ -50,7 +50,8 @@ pub(crate) fn mark_line_changed(doc: &mut SubtitleDocument, id: LineId, version:
     edit_line_versioned(doc, id, version, |_| {})
 }
 
-pub(crate) fn style_names(doc: &SubtitleDocument) -> Vec<Vec<u8>> {
+/// The names of the file's styles, in order.
+pub fn style_names(doc: &SubtitleDocument) -> Vec<Vec<u8>> {
     let mut names = Vec::new();
     for section in doc.parts().sections.iter() {
         for record in section.records.iter() {

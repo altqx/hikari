@@ -210,7 +210,6 @@ pub static SETTING_DEFINITIONS: &[SettingDefinition] = &[
     setting("video.pauseOnClick", "VIDEO_PAUSE_ON_CLICK", SettingType::Bool, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Bool(false), Anyone),
     setting("video.progressBar", "VIDEO_PROGRESS_BAR", SettingType::Bool, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Bool(true), Anyone),
     setting("recent.video", "VIDEO_RECENT_FILES", SettingType::StringList, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::List(&[]), Anyone),
-    setting("video.volume", "VIDEO_VOLUME", SettingType::Int, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Int(0), Anyone),
     setting("workspace.videoWindowSize", "VIDEO_WINDOW_SIZE", SettingType::String, SettingScope::Workspace, SettingDisposition::Mapped, false, DefaultValue::Text("500,350"), Anyone),
     setting("video.visualWarningsOff", "VIDEO_VISUAL_WARNINGS_OFF", SettingType::Bool, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Bool(false), UserOnly(Warnings)),
     setting("video.zoomPercent", "VIDEO_ZOOM_PERCENT", SettingType::Int, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Int(0), Anyone),

@@ -19,16 +19,16 @@ use hikari_ai::inline_controller::{
 };
 use hikari_i18n::FluentArgs;
 use hikari_shell::controls::{
-    BODY_TEXT, Button, CheckBox, ControlColours, EditableComboBox, FieldLook, FooterRole,
-    HkTooltip as _, ProgressBar, ScrollBar, ToolButton, control_focus, control_scope, field_frame,
-    footer_buttons, rgba, tab_focused, theme_icon, tinted_icon,
+    Button, CheckBox, ControlColours, EditableComboBox, FieldLook, FooterRole, HkTooltip as _,
+    ProgressBar, ScrollBar, ToolButton, control_focus, control_scope, field_frame, footer_buttons,
+    rgba, tab_focused, theme_icon, tinted_icon,
 };
 use hikari_shell::{
     CommandRegistry, DialogContent, DialogWindowHandle, DialogWindowSpec, I18nHandle,
     LocaleChanged, Modality, TextMenu, active_theme, colour_to_rgba, command_window, dialog_body,
     escape_is_free, open_dialog_window, shell_window_handle, shell_window_of,
 };
-use hikari_theme::ThemeMetrics;
+use hikari_theme::{ThemeMetrics, TypeRole, UiFontStyled as _};
 
 use crate::direction::{flow_row, padded};
 use crate::review_strip::diff_text;
@@ -1136,7 +1136,7 @@ impl InlineAiBoxView {
             .appearance(false)
             .aria_label(tr_cx(cx, "inline-ai-instruction"))
             .size_full()
-            .text_size(px(BODY_TEXT))
+            .type_role(TypeRole::BODY, cx)
             .text_color(rgba(c.text))
             .selection_colors(rgba(c.accent), rgba(c.on_accent));
         menu.attach(field_frame(look, &c), cx)

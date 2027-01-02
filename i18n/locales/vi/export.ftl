@@ -382,8 +382,6 @@ export-formatting-colours-and-positions-are = Định dạng, màu sắc và v�
 
 export-before-export-d72ce99d = Trước khi xuất
 
-export-closing-the-window-keeps-it = Đóng cửa sổ này sẽ không dừng quá trình xuất.
-
 export-stop = Dừng
 
 export-stopped-nothing-was-written = Đã dừng. Chưa có gì được ghi.
@@ -410,9 +408,9 @@ export-line-67acc0fb = Dòng { $arg1 }: { $arg2 }
 
 export-export = Xuất
 
-export-show-the-file = Hiện tệp
+export-show-in-folder = Hiển thị trong thư mục
 
-export-close = Đóng
+export-show-the-report = Hiện báo cáo
 
 export-couldn-t-export-this-file = { $arg1 } không thể xuất tệp này: { $arg2 }
 

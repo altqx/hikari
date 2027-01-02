@@ -3,17 +3,14 @@ use std::time::Instant;
 
 use gpui::{
     Anchor, AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    FontWeight, KeyDownEvent, Pixels, Point, SharedString, Subscription, Window, WindowId,
-    accesskit, anchored, deferred, div, point, prelude::*, px,
+    FontWeight, KeyDownEvent, Pixels, Point, SharedString, Subscription, Window, accesskit,
+    anchored, deferred, div, point, prelude::*, px,
 };
-use gpui_component::input::{Enter as InputEnter, InputEvent, InputState};
-use hikari_shell::controls::{
-    Button, ComboBox, FooterRole, TextField, control_scope, footer_buttons, int_input,
-};
+use gpui_component::input::InputEvent;
+use hikari_shell::controls::{ComboBox, TextField, control_scope, int_input};
 use hikari_shell::{
-    CommandRegistry, DialogContent, DialogWindowHandle, DialogWindowSpec, LocaleDirectionExt as _,
-    MessageBoxSpec, MessageChoice, MessageChoiceRole, MessageHost, Modality, NoticeSeverity,
-    dialog_body, open_dialog_window, program_direction,
+    CommandRegistry, InputRequest, LocaleDirectionExt as _, MessageBoxSpec, MessageChoice,
+    MessageChoiceRole, MessageHost, NoticeSeverity, ask_for, command_window, program_direction,
 };
 
 use crate::controller::ProblemItem;
@@ -28,174 +25,10 @@ use crate::widgets::{
     tool_button,
 };
 
-const RENAME_DIALOG_ID: &str = "nodeRenameGraph";
-const RENAME_DIALOG_WIDTH: f32 = 380.0;
-
 #[derive(Debug, Clone, PartialEq)]
 enum Popover {
     Problems,
     Export(Vec<ProblemItem>),
-}
-
-struct RenameGraphDialogView {
-    effects: Entity<NodeEffects>,
-    opener_window: WindowId,
-    fields_window: Option<WindowId>,
-    draft: String,
-    input: Option<Entity<InputState>>,
-    _input_sub: Option<Subscription>,
-    committed: bool,
-    dialog: Option<DialogWindowHandle>,
-}
-
-impl RenameGraphDialogView {
-    fn current_value(&self, cx: &App) -> String {
-        self.input
-            .as_ref()
-            .map(|i| i.read(cx).value().to_string())
-            .unwrap_or_else(|| self.draft.clone())
-    }
-
-    fn problem(&self, cx: &App) -> String {
-        let value = self.current_value(cx);
-        let c = self.effects.read(cx).controller();
-        if value == c.name() {
-            String::new()
-        } else {
-            c.graph_name_problem(&value)
-                .map(|p| tr(cx, p.message_id()))
-                .unwrap_or_default()
-        }
-    }
-
-    fn ensure_input(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
-        let here = window.window_handle().window_id();
-        if self.fields_window == Some(here)
-            && let Some(input) = &self.input
-        {
-            return input.clone();
-        }
-        let value = self.current_value(cx);
-        let input = cx.new(|cx| InputState::new(window, cx));
-        input.update(cx, |i, cx| i.set_value(value, window, cx));
-        let sub = cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, _, cx| match ev {
-            InputEvent::Change => {
-                if let Some(input) = &this.input {
-                    this.draft = input.read(cx).value().to_string();
-                }
-                cx.notify();
-            }
-            InputEvent::PressEnter { .. } => this.commit(cx),
-            _ => {}
-        });
-        self.fields_window = Some(here);
-        self.input = Some(input.clone());
-        self._input_sub = Some(sub);
-        if here != self.opener_window {
-            let focus_input = input.clone();
-            window.defer(cx, move |window, cx| {
-                focus_input.update(cx, |i, cx| {
-                    i.select_all(window, cx);
-                    i.focus(window, cx);
-                });
-            });
-        }
-        input
-    }
-
-    fn commit(&mut self, cx: &mut Context<Self>) {
-        if self.committed {
-            return;
-        }
-        if !self.problem(cx).is_empty() {
-            return;
-        }
-        self.committed = true;
-        let text = self.current_value(cx);
-        let current = self.effects.read(cx).controller().name();
-        if text != current {
-            self.effects.update(cx, |e, cx| {
-                e.edit(cx, |c, s| c.rename_graph(&text, s));
-            });
-        }
-        if let Some(dialog) = self.dialog.take() {
-            cx.defer(move |cx| dialog.accept(cx));
-        }
-    }
-
-    fn cancel(&mut self, cx: &mut Context<Self>) {
-        if self.committed {
-            return;
-        }
-        self.committed = true;
-        if let Some(dialog) = self.dialog.take() {
-            cx.defer(move |cx| dialog.reject(cx));
-        }
-    }
-}
-
-impl Render for RenameGraphDialogView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let pal = Pal::of(cx);
-        let input = self.ensure_input(window, cx);
-        let problem = self.problem(cx);
-        let error = !problem.is_empty();
-        let line = if error {
-            problem
-        } else {
-            tr(cx, "node-effects-graph-name")
-        };
-        let field = TextField::new("node-rename-field", &input)
-            .error(error)
-            .height(28.0)
-            .aria_label(tr(cx, "node-effects-graph-name"));
-        let body = div()
-            .id("node-rename-graph")
-            .on_action(|_: &InputEnter, _, _| {})
-            .text_align_for(pal.dir)
-            .flex()
-            .flex_col()
-            .gap(px(6.0))
-            .child(field)
-            .child(
-                div()
-                    .flex()
-                    .flex_row_for(pal.dir)
-                    .items_center()
-                    .gap(px(6.0))
-                    .text_size(px(12.0))
-                    .line_height(px(17.0))
-                    .text_color(if error { pal.danger } else { pal.muted })
-                    .child(if error {
-                        icon("notice-error", 16.0, pal.danger, pal.danger, window, cx)
-                    } else {
-                        div().into_any_element()
-                    })
-                    .child(div().flex_1().min_w_0().child(SharedString::from(line))),
-            );
-        dialog_body(RENAME_DIALOG_WIDTH, body)
-    }
-}
-
-impl DialogContent for RenameGraphDialogView {
-    fn buttons(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let invalid = !self.problem(cx).is_empty();
-        let cancel = Button::new("node-rename-cancel", tr(cx, "node-effects-cancel"))
-            .on_click(cx.listener(|this, _, _, cx| this.cancel(cx)))
-            .into_any_element();
-        let confirm = Button::new(
-            "node-rename-confirm",
-            tr(cx, "node-effects-rename-6e69cb43"),
-        )
-        .primary()
-        .disabled(invalid)
-        .on_click(cx.listener(|this, _, _, cx| this.commit(cx)))
-        .into_any_element();
-        footer_buttons(vec![
-            (FooterRole::Reject, cancel),
-            (FooterRole::Accept, confirm),
-        ])
-    }
 }
 
 /// The bar over the dock area in Node effects mode: graph, style, seed, sources, problems and
@@ -207,7 +40,6 @@ pub struct NodeModeBarView {
     fields: FieldInputs<()>,
     menu: Option<Menu>,
     popover: Option<Popover>,
-    rename_dialog: Option<(Entity<RenameGraphDialogView>, DialogWindowHandle)>,
     keyboard_before: Option<FocusHandle>,
     messages: Entity<MessageHost>,
     anchors: std::collections::HashMap<&'static str, Point<Pixels>>,
@@ -220,25 +52,50 @@ fn save_graph(effects: &Entity<NodeEffects>, tier: &str, cx: &mut App) {
     });
 }
 
+fn rename_graph(effects: &Entity<NodeEffects>, window: &Window, cx: &mut App) {
+    let problem_in = effects.downgrade();
+    let check = move |name: &str, cx: &App| {
+        let effects = problem_in.upgrade()?;
+        let controller = effects.read(cx).controller();
+        if name == controller.name() {
+            return None;
+        }
+        let problem = controller.graph_name_problem(name)?;
+        Some(tr(cx, problem.message_id()))
+    };
+    let request = InputRequest {
+        asker: "nodeRenameGraph",
+        title: tr(cx, "node-effects-rename-6e69cb43"),
+        prompt: tr(cx, "node-effects-graph-name"),
+        value: effects.read(cx).controller().name(),
+        check: Some(Rc::new(check)),
+        window: command_window(Some(window), cx),
+    };
+    let effects = effects.downgrade();
+    let done = move |name: Option<String>, cx: &mut App| {
+        let Some(name) = name else {
+            return;
+        };
+        let _ = effects.update(cx, |effects, cx| {
+            if name != effects.controller().name() {
+                effects.edit(cx, |c, s| c.rename_graph(&name, s));
+            }
+        });
+    };
+    ask_for(request, done, cx);
+}
+
 impl NodeModeBarView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let effects = NodeEffects::of(window, cx);
         let focus = cx.focus_handle();
-        let subscriptions = vec![
-            cx.observe(&effects, |_, _, cx| cx.notify()),
-            cx.on_release(|this: &mut Self, cx| {
-                if let Some((_, dialog)) = this.rename_dialog.take() {
-                    dialog.reject(cx);
-                }
-            }),
-        ];
+        let subscriptions = vec![cx.observe(&effects, |_, _, cx| cx.notify())];
         Self {
             effects,
             focus,
             fields: FieldInputs::default(),
             menu: None,
             popover: None,
-            rename_dialog: None,
             keyboard_before: None,
             messages: message_host(cx),
             anchors: std::collections::HashMap::new(),
@@ -440,7 +297,7 @@ impl NodeModeBarView {
                 });
             }
             "rename" => {
-                self.open_rename_dialog(window, cx);
+                rename_graph(&effects, window, cx);
             }
             "duplicate" => {
                 effects.update(cx, |e, cx| {
@@ -543,57 +400,6 @@ impl NodeModeBarView {
                 cx,
             );
         });
-    }
-
-    pub fn open_rename_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some((_, handle)) = &self.rename_dialog
-            && handle.is_open(cx)
-        {
-            handle.raise(cx);
-            return;
-        }
-        self.rename_dialog = None;
-        let current = self.effects.read(cx).controller().name();
-        let opener_window = window.window_handle().window_id();
-        let view = cx.new(|_| RenameGraphDialogView {
-            effects: self.effects.clone(),
-            opener_window,
-            fields_window: None,
-            draft: current,
-            input: None,
-            _input_sub: None,
-            committed: false,
-            dialog: None,
-        });
-        let mut spec = DialogWindowSpec::titled(RENAME_DIALOG_ID, "node-effects-rename-6e69cb43");
-        spec.modality = Modality::Window;
-        let enter_view = view.downgrade();
-        spec.on_enter = Some(Rc::new(move |_, cx| {
-            let _ = enter_view.update(cx, |this, cx| this.commit(cx));
-        }));
-        let bar = cx.entity().downgrade();
-        let clear = |view: gpui::WeakEntity<RenameGraphDialogView>| {
-            let bar = bar.clone();
-            Rc::new(move |_: &mut Window, cx: &mut App| {
-                let _ = bar.update(cx, |this, cx| {
-                    if this
-                        .rename_dialog
-                        .as_ref()
-                        .is_some_and(|(v, _)| Some(v) == view.upgrade().as_ref())
-                    {
-                        this.rename_dialog = None;
-                        cx.notify();
-                    }
-                });
-            })
-        };
-        spec.on_accept = Some(clear(view.downgrade()));
-        spec.on_reject = Some(clear(view.downgrade()));
-        if let Some(handle) = open_dialog_window(window, cx, view.clone(), spec) {
-            view.update(cx, |this, _| this.dialog = Some(handle.clone()));
-            self.rename_dialog = Some((view, handle));
-        }
-        cx.notify();
     }
 
     fn open_menu(
@@ -1390,147 +1196,62 @@ impl Render for NodeModeBarView {
 #[cfg(test)]
 mod tests {
     use gpui::{TestAppContext, VisualTestContext};
-    use hikari_i18n::I18n;
     use hikari_settings::WindowId as SettingsWindowId;
     use hikari_shell::{
-        DialogHost, I18nEntity, I18nHandle, WorkspaceEntity, WorkspaceHandle,
-        ensure_theme_initialized, register_shell_window,
+        QuickInputHost, WorkspaceEntity, WorkspaceHandle, install_shell_globals,
+        register_shell_window,
     };
 
     use super::*;
 
     #[gpui::test]
-    fn rename_graph_dialog_opens_native_window_validates_and_commits_once(cx: &mut TestAppContext) {
+    fn a_graph_keeps_its_name_until_a_valid_one_is_typed(cx: &mut TestAppContext) {
         struct Host {
             bar: Entity<NodeModeBarView>,
-            dialogs: Entity<DialogHost>,
+            input: Entity<QuickInputHost>,
         }
         impl Render for Host {
             fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
                 div()
                     .size_full()
                     .child(self.bar.clone())
-                    .child(self.dialogs.clone())
+                    .child(self.input.clone())
             }
         }
 
         let workspace = cx.new(|_| WorkspaceEntity::new());
-        let i18n = cx.update(|cx| {
+        cx.update(|cx| {
             gpui_component::init(cx);
-            ensure_theme_initialized(cx);
+            install_shell_globals(cx);
             cx.set_global(WorkspaceHandle(workspace.clone()));
-            let entity = cx.new(|_| I18nEntity::new(I18n::bundled()));
-            cx.set_global(I18nHandle(entity.clone()));
-            entity
         });
         workspace.update(cx, |w, cx| w.create_new_in(SettingsWindowId(0), cx));
         let (root, vcx) = cx.add_window_view(|window, cx| {
-            register_shell_window(window, cx);
+            let shell = register_shell_window(window, cx);
             Host {
                 bar: cx.new(|cx| NodeModeBarView::new(window, cx)),
-                dialogs: cx.new(|_| DialogHost::new(i18n.clone())),
+                input: cx.new(|cx| QuickInputHost::new(shell, |_, _| 0.0, window, cx)),
             }
         });
-        let (bar, dialogs) = vcx.read(|cx| {
-            let r = root.read(cx);
-            (r.bar.clone(), r.dialogs.clone())
-        });
+        let bar = vcx.read(|cx| root.read(cx).bar.clone());
         let effects = vcx.read(|cx| bar.read(cx).effects.clone());
-        let settle = |vcx: &mut VisualTestContext| {
-            vcx.run_until_parked();
-            vcx.update(|window, cx| window.draw(cx).clear(cx));
-            vcx.run_until_parked();
-        };
-        settle(vcx);
-
         effects.update(vcx, |e, cx| {
             e.set_mode(true, cx);
             assert_eq!(e.edit(cx, |c, s| c.new_graph(s)), Some(true));
         });
-        let initial_name = vcx.read(|cx| effects.read(cx).controller().name());
-
-        vcx.update(|window, cx| {
-            bar.update(cx, |b, cx| {
-                b.open_rename_dialog(window, cx);
-                b.open_rename_dialog(window, cx);
+        let name = |vcx: &VisualTestContext| vcx.read(|cx| effects.read(cx).controller().name());
+        let first = name(vcx);
+        let rename = |vcx: &mut VisualTestContext, keys: &str| {
+            vcx.update(|window, cx| {
+                bar.update(cx, |bar, cx| bar.pick("rename", window, cx));
             });
-        });
-        settle(vcx);
-        assert_eq!(vcx.read(|cx| dialogs.read(cx).depth()), 1);
-        assert_eq!(
-            vcx.read(|cx| dialogs.read(cx).top_id().map(str::to_owned)),
-            Some(RENAME_DIALOG_ID.to_owned())
-        );
-
-        let first_win = vcx.read(|cx| dialogs.read(cx).dialog_windows()[0]);
-        let mut in_first = VisualTestContext::from_window(first_win, vcx);
-        in_first.run_until_parked();
-        in_first.simulate_keystrokes("escape");
-        in_first.run_until_parked();
-        settle(vcx);
-        assert_eq!(vcx.read(|cx| dialogs.read(cx).depth()), 0);
-        assert!(vcx.read(|cx| bar.read(cx).rename_dialog.is_none()));
-        assert_eq!(
-            vcx.read(|cx| effects.read(cx).controller().name()),
-            initial_name
-        );
-
-        vcx.update(|window, cx| {
-            bar.update(cx, |b, cx| b.open_rename_dialog(window, cx));
-        });
-        settle(vcx);
-        let dialog_view = vcx.read(|cx| {
-            bar.read(cx)
-                .rename_dialog
-                .as_ref()
-                .expect("rename dialog open")
-                .0
-                .clone()
-        });
-        let dialog_win = vcx.read(|cx| dialogs.read(cx).dialog_windows()[0]);
-        let mut in_dialog = VisualTestContext::from_window(dialog_win, vcx);
-        in_dialog.run_until_parked();
-        in_dialog.update(|window, cx| window.draw(cx).clear(cx));
-        in_dialog.run_until_parked();
-
-        in_dialog.update(|window, cx| {
-            dialog_view.update(cx, |d, cx| {
-                if let Some(input) = &d.input {
-                    input.update(cx, |i, cx| i.set_value(String::new(), window, cx));
-                }
-                d.draft.clear();
-                assert!(!d.problem(cx).is_empty());
-                d.commit(cx);
-            });
-        });
-        settle(vcx);
-        assert_eq!(
-            vcx.read(|cx| dialogs.read(cx).depth()),
-            1,
-            "invalid empty graph name must keep dialog open"
-        );
-
-        in_dialog.update(|window, cx| {
-            dialog_view.update(cx, |d, cx| {
-                d.draft = "Opening Glow".to_owned();
-                if let Some(input) = &d.input {
-                    input.update(cx, |i, cx| {
-                        i.set_value("Opening Glow".to_owned(), window, cx);
-                        i.focus(window, cx);
-                    });
-                }
-            });
-        });
-        in_dialog.update(|window, cx| window.draw(cx).clear(cx));
-        in_dialog.run_until_parked();
-        in_dialog.simulate_keystrokes("enter");
-        in_dialog.run_until_parked();
-        settle(vcx);
-        assert_eq!(vcx.read(|cx| dialogs.read(cx).depth()), 0);
-        assert!(vcx.read(|cx| bar.read(cx).rename_dialog.is_none()));
-        assert_eq!(
-            vcx.read(|cx| effects.read(cx).controller().name()),
-            "Opening Glow"
-        );
+            vcx.run_until_parked();
+            vcx.simulate_keystrokes(keys);
+            vcx.run_until_parked();
+            name(vcx)
+        };
+        assert_eq!(rename(vcx, "ctrl-a g l o w escape"), first);
+        assert_eq!(rename(vcx, "ctrl-a backspace enter escape"), first);
+        assert_eq!(rename(vcx, "ctrl-a backspace enter g l o w enter"), "glow");
     }
 }

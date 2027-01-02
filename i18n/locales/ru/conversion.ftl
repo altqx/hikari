@@ -14,6 +14,8 @@ conversion-new-fps = Новый FPS
 
 conversion-every-start-and-end-time = Каждое время начала и окончания × { $arg1 }
 
+conversion-example-line = Строка { $row }: { $before } → { $after }
+
 conversion-change-fps = Изменить FPS
 
 conversion-keep-as-is = Оставить как есть
@@ -73,6 +75,12 @@ conversion-sign = Надпись
 conversion-also-set-the-layout-resolution = Также задать разрешение вёрстки равным видео ({ $arg1 } × { $arg2 })
 
 conversion-don-t-ask-again = Больше не спрашивать
+
+conversion-more-options = Дополнительные параметры…
+
+conversion-the-subtitles-now-fit = Субтитры теперь соответствуют видео: { $arg1 } × { $arg2 }.
+
+conversion-the-script-resolution-is-now = Разрешение скрипта теперь { $arg1 } × { $arg2 }.
 
 conversion-text-keeps-its-proportions-positions = Текст сохраняет пропорции. Позиции подстраиваются под новый кадр.
 

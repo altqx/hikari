@@ -10,8 +10,6 @@ explorer-move-to-the-trash-fc3ba86b = குப்பைக்கு நகர�
 
 explorer-move-the-folder-and-everything = “{ $arg1 }” மற்றும் அதன் உள்ளடக்கங்களைக் குப்பைக்கு நகர்த்தவா?
 
-explorer-move-to-the-trash-8a417c12 = “{ $arg1 }” ஐக் குப்பைக்கு நகர்த்தவா?
-
 explorer-cancel = ரத்துசெய்
 
 explorer-new-subtitle-file-name = புதிய வசனக் கோப்புப் பெயர்
@@ -59,6 +57,8 @@ explorer-is-already-in-this-folder = “{ $arg1 }” இந்தக் கோ�
 explorer-couldn-t-rename = “{ $arg1 }” ஐ மறுபெயரிட முடியவில்லை.
 
 explorer-couldn-t-move-to-the = “{ $arg1 }” ஐக் குப்பைக்கு நகர்த்த முடியவில்லை.
+
+explorer-moved-to-the-trash = “{ $arg1 }” கணினியின் குப்பைக்கு நகர்த்தப்பட்டது.
 
 explorer-couldn-t-create = “{ $arg1 }” ஐ உருவாக்க முடியவில்லை.
 

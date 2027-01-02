@@ -198,6 +198,10 @@ hotkeys-19th-tag-button = Przycisk tagu 19
 
 hotkeys-20th-tag-button = Przycisk tagu 20
 
+hotkeys-tag-button-named = Przycisk tagu { $arg1 }: { $arg2 }
+
+hotkeys-tag-button-not-made = Przycisk tagu { $arg1 } (jeszcze nie dodano)
+
 hotkeys-copy-columns = Kopiuj kolumny
 
 hotkeys-duplicate-lines = Duplikuj linijki
@@ -927,6 +931,8 @@ hotkeys-resample-subtitles = Przeskaluj napisy…
 
 hotkeys-close-tab = Zamknij zakładkę
 
+hotkeys-reopen-closed-tab = Otwórz ponownie zamkniętą zakładkę
+
 hotkeys-go-to-next-frame = Przejdź do następnej klatki
 
 hotkeys-open-audio = Otwórz audio…
@@ -975,7 +981,7 @@ hotkeys-bake-all-generated-lines = Utrwal wszystkie wygenerowane linijki
 
 hotkeys-reroll-all-generated-lines = Wylosuj ponownie wszystkie wygenerowane linijki
 
-hotkeys-update-generated-line-rules = Aktualizuj reguły wygenerowanych linijek…
+hotkeys-update-generated-line-rules = Aktualizuj reguły wygenerowanych linijek
 
 hotkeys-show-generated-lines = Pokaż wygenerowane linijki
 

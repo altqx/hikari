@@ -58,6 +58,12 @@ time-shift-shift = Shift
 
 time-shift-apply = Apply
 
+time-shift-apply-to-line-s =
+    { $count ->
+        [one] Apply to { $count } line
+       *[other] Apply to { $count } lines
+    }
+
 time-shift-shift-line-s =
     { $count ->
         [one] Shift { $count } line
@@ -226,9 +232,11 @@ time-shift-you-already-have-a-preset = You already have a preset named “{ $arg
 
 time-shift-copy = Copy
 
-time-shift-delete-preset-949189bf = Delete preset
+time-shift-delete-preset = Delete preset
 
 time-shift-delete-the-preset = Delete the preset “{ $arg1 }”?
+
+time-shift-deleted-the-preset = Deleted the preset “{ $arg1 }”.
 
 time-shift-delete = Delete
 
@@ -255,8 +263,6 @@ time-shift-rename-preset-7b656bc6 = Rename preset…
 time-shift-copy-to-yours = Copy to yours
 
 time-shift-move-to-yours = Move to yours
-
-time-shift-delete-preset-224b8dc3 = Delete preset…
 
 time-shift-copy-to-project = Copy to project
 

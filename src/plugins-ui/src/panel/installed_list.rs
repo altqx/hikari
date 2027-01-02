@@ -14,6 +14,7 @@ use hikari_plugin_protocol::manifest::TrustTier;
 use hikari_plugin_runtime::process::ProcessState;
 use hikari_shell::controls::{CheckBox, ScrollBar, TextField, with_tooltip};
 use hikari_shell::{EmptyStateView, LocaleDirectionExt as _, program_direction};
+use hikari_theme::{TypeRole, UiFontStyled as _};
 
 use super::{PluginsPanelView, set_enabled};
 use crate::controller::{PluginsTab, SelectedPluginTarget};
@@ -359,7 +360,7 @@ impl PluginsPanelView {
             };
             div()
                 .flex_none()
-                .text_size(px(12.0))
+                .type_role(TypeRole::SMALL, cx)
                 .text_color(colour)
                 .child(text.clone())
         });
@@ -417,7 +418,7 @@ impl PluginsPanelView {
                 div().flex_1().min_w_0().child(title).child(
                     div()
                         .truncate()
-                        .text_size(px(12.0))
+                        .type_role(TypeRole::SMALL, cx)
                         .text_color(c.muted)
                         .child(row.trust.clone()),
                 ),

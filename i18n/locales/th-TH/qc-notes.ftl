@@ -28,8 +28,6 @@ qc-notes-export-notes = ส่งออกโน้ต…
 
 qc-notes-mark-all-as-not-done = ทำเครื่องหมายทั้งหมดว่ายังไม่เสร็จ
 
-qc-notes-delete-all-notes-969363af = ลบโน้ตทั้งหมด…
-
 # disambiguation: A problem's message, then its source
 qc-notes-text-c10c16c0 = { $arg1 } · { $arg2 }
 
@@ -109,17 +107,9 @@ qc-notes-cancel = ยกเลิก
 
 qc-notes-could-not-be-read = อ่าน { $arg1 } ไม่ได้: { $arg2 }
 
-qc-notes-delete-all-notes-72d7184f = ลบโน้ตทั้งหมด
+qc-notes-delete-all-notes = ลบโน้ตทั้งหมด
 
-qc-notes-delete-all-qc-note-s =
-    { $count ->
-        [1] ลบโน้ต QC 1 รายการออกจากไฟล์นี้หรือไม่
-       *[other] ลบโน้ต QC ทั้งหมด { $count } รายการออกจากไฟล์นี้หรือไม่
-    }
-
-qc-notes-undo-brings-them-back = สามารถเลิกทำได้
-
-qc-notes-delete-all = ลบทั้งหมด
+qc-notes-deleted-qc-note-s = ลบโน้ต QC { $count } รายการแล้ว
 
 qc-notes-no-quick-fixes = ไม่มีการแก้ไขด่วน
 

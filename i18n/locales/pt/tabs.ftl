@@ -32,6 +32,10 @@ tabs-close-tabs-to-the-right = Fechar abas à direita
 
 tabs-close-all-tabs-78c4326d = Fechar todas as abas
 
+tabs-reopen-closed-tab = Reabrir aba fechada
+
+tabs-closed-file-is-gone = “{ $name }” não está mais no disco, então a aba não pode ser reaberta.
+
 tabs-subtitle-comparison = Comparação de legendas
 
 tabs-compare-by-times = Comparar por tempos
@@ -48,26 +52,7 @@ tabs-compare = Comparar
 
 tabs-turn-off-comparison = Desativar comparação
 
-tabs-close-the-tab = Fechar aba?
-
-tabs-close-all-tabs-6e2e37c9 =
-    { $count ->
-        [0] Fechar todas as abas?
-        [one] Fechar { $count } aba?
-       *[other] Fechar todas as { $count } abas?
-    }
-
-tabs-you-are-asked-about-unsaved = Você será avisado para salvar qualquer alteração não salva.
-
-tabs-cancel = Cancelar
-
-tabs-open-video = Abrir vídeo
-
 tabs-open-with-the-video = Abrir "{ $arg1 }" junto com o vídeo?
-
-tabs-it-is-next-to-and = Encontrado ao lado de { $arg1 } com nome correspondente.
-
-tabs-open-both = Abrir ambos
 
 tabs-video-only = Somente vídeo
 

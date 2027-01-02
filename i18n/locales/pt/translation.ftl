@@ -19,12 +19,6 @@ translation-choose-subtitle-file = Escolher arquivo de legendas
 
 translation-subtitle-files-ass-srt-sub = Arquivos de legendas (*.hss *.ass *.srt *.sub *.txt)
 
-translation-translation-matching-options = Opções de correspondência de tradução
-
-translation-original-the-text = Original: as linhas temporizadas. A tradução colada é alinhada a elas e depois as linhas originais são excluídas.
-
-translation-translation-the-text = Tradução: as linhas coladas, deslocadas linha a linha para alinhar com o original.
-
 translation-original = Original
 
 translation-add-line = Adicionar linha
@@ -40,8 +34,6 @@ translation-joins-the-selected-line-with-15047200 = Une a linha selecionada com 
 translation-deletes-the-selected-line-the-44dab858 = Exclui a linha selecionada e desloca as linhas originais para cima.
 
 translation-deletes-the-selected-line-the-9eb70e2e = Exclui a linha selecionada e desloca as linhas da tradução para cima.
-
-translation-close = Fechar
 
 translation-join-lines = Unir linhas
 
@@ -81,13 +73,9 @@ translation-turn-on = Ativar
 
 translation-not-now = Agora não
 
-translation-turn-off-translation-mode = Desativar o modo de tradução?
+translation-turned-off = Modo de tradução desativado
 
-translation-each-translated-line-keeps-its = Mantém a Tradução em cada linha traduzida e exclui o Texto original.
-
-translation-turn-off = Desativar
-
-translation-keep-it-on = Manter ativado
+translation-translated-text-kept = As linhas traduzidas mantêm apenas a Tradução. O Texto original foi excluído.
 
 translation-italic = Itálico
 

@@ -28,7 +28,7 @@ use hikari_tools::style_manager::{
     style_clashes, style_field, styles_in_file,
 };
 
-use crate::attachments_window::start_folder;
+use crate::attachments_panel::start_folder;
 use crate::qt_controls::{RADIUS, icon, role_px, text_width};
 use crate::style_manager_panel::StyleManagerView;
 use crate::style_manager_window::{StyleStep, text};

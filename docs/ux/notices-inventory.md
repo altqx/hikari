@@ -39,7 +39,7 @@ ce0c6740e. The PU cards follow the same rule for the popups they move.
 | A24 | ui/FontCatalogWindow.qml info | Info | Enter a name for the new catalog | warning | yes | message box | Manage font catalogs (PU3: gone; New and Rename say an empty name inline in their popovers) |
 | A25 | ui/FontCollectorDialog.qml message | none | Start refusals | warning / error | yes | message box | Collect fonts |
 | A26 | ui/SettingsDialog.qml warningDialog | Warning | The selected %1 for conversion does not exist… | warning | yes | toast | Settings |
-| A27 | ui/SelectLinesDialog.qml result | Select (Close + OK) | %1 lines selected. … | info | yes | toast | Select lines |
+| A27 | tools-ui/select_lines_panel.rs say_done | Select lines | Deleted %1 lines. / %1 lines selected. … | success | no | toast, with Undo when a document changed | Select lines |
 | A28 | ui/SearchTool.qml question, kind 0 | Confirmation / Find and Replace | Could not find… / Replaced %1 times. | info | yes (shared) | toast | Find / Replace all |
 | A29 | same, kind 0 | none | Search path is invalid | error | yes (shared) | message box | Find in files |
 
@@ -51,12 +51,31 @@ PU6 ([#308](https://github.com/altqx/hikari/issues/308)) moved the questions of 
 Collect fonts' "The zip file already exists, delete it?" (Yes / No, titled "Confirmation") is a message box
 titled "Collect fonts" with Replace / Cancel (PU6-font-collector-replace), and "Incompatible resolution"
 (Change / Do not change / Disable warning) a message box titled "Open video" with its choices as buttons and
-"Don't ask again" (PU6-resolution-question). A3 and A4 come from the Spellchecker panel (PU6-spellchecker-panel).
+"Don't ask again" (PU6-resolution-question). Since [ADR 0042](../adr/0042-the-document-stays-in-reach.md)
+the questions a video raises when it opens, and the offer of the subtitles next to it, are a bar under the tabs
+([resample.md](resample.md#when-a-video-opens)); an answer that changes the Document posts a notice titled
+"Open video" with Undo. A3 and A4 come from the Spellchecker panel (PU6-spellchecker-panel).
 
 PU7 ([#309](https://github.com/altqx/hikari/issues/309)): Settings > General > Legacy's Import legacy hotkeys… tells
 its result in a toast titled "Import legacy hotkeys": info with how many bindings were added, kept and
 skipped (the skipped ones, with their keys, under Details), an error when the file cannot be read. The AUR
 notice (UpdateAurNotice.qml) is gone: an AUR install's release opens the update window (PU7-aur-command).
+
+Written files tell it in a toast since 2027-01: Export as, while another tab or panel hides it,
+with **Show in folder** (and **Show report** when lines lost something), and Attachments' Extract, with the count and **Show
+the folder**. Extract's question about a file that exists offers Replace, Replace all (when more files are
+waiting) and Skip; files it couldn’t write are an error notice, no longer a box. Export as asks in its panel
+whether to replace a file it didn't write, and a problem that comes up out of sight posts a notice with **Open**.
+The [Attachments panel](attachments.md)’s Remove tells its count with Undo, and a dropped file that is no font or
+image is named in a warning.
+
+The document stays in reach ([ADR 0042](../adr/0042-the-document-stays-in-reach.md)): Source control's
+“Drivers are set up” box is a notice, a warning when something was left undone. Undoing a commit that isn't
+pushed and merging a branch no longer ask; their notice offers Undo. Moving a file to the trash from the
+Explorer no longer asks; a folder still does. Deleting an Agent thread posts a notice with Undo, which doesn't
+name the thread, because the Log would keep the name. It still asks while the thread's turn runs, when it has a
+swarm, and when notices aren't shown as toasts ([ai-agent.md](../ai-agent.md)). Reopen closed tab warns in a
+notice when the file is gone.
 
 ## B. Messages that pop the Log window up (49 call-site groups)
 
@@ -91,7 +110,37 @@ marks the data-loss or stopped-open errors, which the owner kept as toasts (erro
 | L47 | font_catalogs_controller.cpp:334 | For adding fonts to catalog, click "Manage" first… | warning | Font catalogs |
 | L48–L49 | font_catalogs_controller.cpp:387, 397 | Cannot load external font folder / file | warning | Font catalogs |
 
+Since [ADR 0042](../adr/0042-the-document-stays-in-reach.md) the Styles panel and the Style manager also post these:
+
+| When | Text | Kind | Title |
+| --- | --- | --- | --- |
+| A file's styles deleted | Used by %1 lines. | success, with Undo | Deleted the style “%1” / Deleted %1 styles |
+| A file's style duplicated | The copy is named “%1”. | success, with Undo | Duplicated the style “%1” |
+| Catalogue styles deleted | From the catalogue “%1”. | success, with Undo | Deleted the style “%1” / Deleted %1 styles |
+| Cloud styles deleted, or catalogue styles while toasts are off | Delete the style “%1”? This can’t be undone. | question | Delete |
+| The styles changed behind that question | The styles changed while this question was open. Nothing was deleted. | warning | Delete |
+
 Found on the way: the Style manager's message box kept "Status of deleted styles" as its title for later
 commit errors (A7); its errors are titled "New style" and "Save style" now. `font_catalogs_controller.cpp:393`
 says legacy logged "Cannot add external font file" silently, but the hook at application.cpp:814 logs it as a
 notice; NT1 keeps that (a warning toast titled "Font catalogs").
+
+## C. Questions that became notices (2027-01-02)
+
+[ADR 0042](../adr/0042-the-document-stays-in-reach.md): what one undo step takes back runs at once and a toast offers Undo.
+
+| Question before | Now |
+|---|---|
+| Close all tabs? | None. The tabs of the window close, and only unsaved work is asked about |
+| Open the next / previous video in this folder? | The video opens; a toast titled "Next file" or "Previous file" names it, or says there is none |
+| Turn off Translation mode? | Toast "Translation mode turned off" with Undo |
+| Apply the kanji timing of %1 lines? | None. An accepted line is written at once; toast "Kanji timer", "%1 lines timed", with Undo |
+| Update the rules? | Toast "Rules updated" with Undo |
+| Import chapters: Keep both / Replace | Both are kept; toast "Added N chapters" with Replace and Undo |
+| Chapters added. Delete the source lines? | The same toast, with Delete lines |
+| Delete this edition with its N chapters? | Toast "Deleted the edition “X”" with Undo. Deleting a chapter says so the same way |
+| Save chapter changes? / The file’s chapters changed. Overwrite them? | None. Each change in the Chapters panel is an undo step of its own |
+| Delete the layout “X”? | Toast "Deleted the layout “X”" with Undo, which puts back the same record in the same place. With toasts off the question stays |
+| Reopen with encoding (a dialog with a list) | A quick pick. A tab with unsaved changes still asks: Reopen / Cancel |
+
+Since [ADR 0042](../adr/0042-the-document-stays-in-reach.md), two questions are notices with Undo: **Delete all notes** ("Deleted %1 QC notes.") and the Shift times and Timing postprocessor panels' **Delete preset** ("Deleted the preset “%1”."). Delete preset still asks while notices as toasts are off. An invalid regular expression in Select lines shows under its field instead of as a notice.

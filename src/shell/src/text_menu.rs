@@ -204,6 +204,9 @@ pub fn text_menu_items(rows: &[TextMenuRow]) -> Vec<MenuItem> {
     items
 }
 
+/// The Grid menu's submenu of moves that match a pasted translation to its lines.
+pub const TRANSLATION_MATCHING_SUBMENU: &str = "grid-translation-matching";
+
 pub fn line_breaks_submenu() -> MenuItem {
     use MenuItem as M;
     M::submenu(

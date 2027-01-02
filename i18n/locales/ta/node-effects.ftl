@@ -18,7 +18,6 @@ node-effects-node = கணு
 
 node-effects-source-lines = மூல வரிகள்
 
-node-effects-undo = செயல்தவிர்
 
 node-effects-select-the-lines-a-typesetting = டைப்செட்டிங் கிராஃபை இயக்க வேண்டிய வரிகளைத் தேர்ந்தெடுக்கவும்.
 

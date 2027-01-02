@@ -140,4 +140,4 @@ script-properties-rules-version = Используются правила Hikari
 
 script-properties-rules-level = Используется уровень правил { $level }. Новые версии сохраняют эти правила, пока вы их не обновите.
 
-script-properties-update-rules = Обновить правила…
+script-properties-update-rules = Обновить правила

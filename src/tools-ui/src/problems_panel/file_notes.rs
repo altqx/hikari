@@ -162,13 +162,13 @@ impl ProblemsPanelView {
             .collect()
     }
 
-    pub(super) fn kind_chips(&self, c: &ControlColours, cx: &mut Context<Self>) -> Div {
+    pub(super) fn kind_chips(&self, cx: &mut Context<Self>) -> Div {
         const KINDS: [(NoteKind, &str, &str); 3] = [
             (NoteKind::Note, "noteKindNotes", "qc-notes-notes"),
             (NoteKind::Qc, "noteKindQc", "qc-notes-kind-qc"),
             (NoteKind::Review, "noteKindReview", "qc-notes-kind-review"),
         ];
-        let mut row = self.chip_row(cx).child(self.pill_filter_chip(
+        let mut row = self.chip_row(cx).child(PillChip::new(
             PillChipSpec {
                 id: "noteKindAll".into(),
                 label: self.tr("qc-notes-all", cx),
@@ -176,13 +176,11 @@ impl ProblemsPanelView {
                 on: self.note_kind.is_none(),
                 dot: None,
             },
-            c,
-            cx,
             cx.listener(|this, _, _, cx| this.show_kind(None, cx)),
         ));
         for (kind, id, name) in KINDS {
             let on = self.note_kind == Some(kind);
-            row = row.child(self.pill_filter_chip(
+            row = row.child(PillChip::new(
                 PillChipSpec {
                     id: id.into(),
                     label: self.tr(name, cx),
@@ -190,8 +188,6 @@ impl ProblemsPanelView {
                     on,
                     dot: None,
                 },
-                c,
-                cx,
                 cx.listener(move |this, _, _, cx| this.show_kind((!on).then_some(kind), cx)),
             ));
         }

@@ -198,6 +198,10 @@ hotkeys-19th-tag-button = 第 19 個標籤按鈕
 
 hotkeys-20th-tag-button = 第 20 個標籤按鈕
 
+hotkeys-tag-button-named = 標籤按鈕 { $arg1 }：{ $arg2 }
+
+hotkeys-tag-button-not-made = 標籤按鈕 { $arg1 }（尚未新增）
+
 hotkeys-copy-columns = 複製欄位
 
 hotkeys-duplicate-lines = 建立字幕列副本
@@ -926,6 +930,8 @@ hotkeys-resample-subtitles = 重新取樣字幕解析度…
 
 hotkeys-close-tab = 關閉分頁
 
+hotkeys-reopen-closed-tab = 重新開啟關閉的分頁
+
 hotkeys-go-to-next-frame = 前進至下一影格
 
 hotkeys-open-audio = 開啟音訊…
@@ -961,7 +967,7 @@ hotkeys-copy-line-effect = 複製字幕列的特效
 hotkeys-paste-line-effect = 將特效貼上至選取列
 hotkeys-bake-all-generated-lines = 烘焙所有產生列
 hotkeys-reroll-all-generated-lines = 重新隨機所有產生列
-hotkeys-update-generated-line-rules = 更新產生列規則…
+hotkeys-update-generated-line-rules = 更新產生列規則
 hotkeys-show-generated-lines = 顯示產生列
 
 hotkeys-template-gallery = 卡拉OK 範本…

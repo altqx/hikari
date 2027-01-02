@@ -14,6 +14,8 @@ conversion-new-fps = New FPS
 
 conversion-every-start-and-end-time = Every start and end time × { $arg1 }
 
+conversion-example-line = Line { $row }: { $before } → { $after }
+
 conversion-change-fps = Change FPS
 
 conversion-keep-as-is = Keep as is
@@ -73,6 +75,12 @@ conversion-sign = Sign
 conversion-also-set-the-layout-resolution = Also set the layout resolution to the video’s ({ $arg1 } × { $arg2 })
 
 conversion-don-t-ask-again = Don’t ask again
+
+conversion-more-options = More options…
+
+conversion-the-subtitles-now-fit = The subtitles now fit the video, { $arg1 } × { $arg2 }.
+
+conversion-the-script-resolution-is-now = The script resolution is now { $arg1 } × { $arg2 }.
 
 conversion-text-keeps-its-proportions-positions = Text keeps its proportions. Positions follow the new picture.
 

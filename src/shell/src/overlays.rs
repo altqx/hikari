@@ -24,8 +24,8 @@ use crate::controls::{
     control_scope, floating_surface, focus_as_tab, footer_order, push_button_focused, rgba,
 };
 use crate::dialog_frame::{
-    DIALOG_MARGIN_PX, IntMargins, IntRect, IntSize, centred_dialog_rect, find_dialog_geometry,
-    replace_dialog_geometry, restored_dialog_rect,
+    DIALOG_MARGIN_PX, IntMargins, IntRect, IntSize, centred_dialog_rect, dialog_rect_beside,
+    find_dialog_geometry, replace_dialog_geometry, restored_dialog_rect,
 };
 use crate::dynamic_menu::fill_open_submenus;
 use crate::guide::{GuideSurface, has_guide_page, open_guide};
@@ -330,6 +330,8 @@ pub struct DialogWindowSpec {
     /// How far below its natural size a resizable dialog without `smallest_*` may shrink, as Qt's
     /// `Layout.minimumHeight` below `Layout.preferredHeight`.
     pub shrink: Size<Pixels>,
+    /// A place on the screen the dialog opens beside, when it has no remembered place.
+    pub beside: Option<Bounds<Pixels>>,
     pub initial_focus: Option<FocusHandle>,
     /// Focuses `initial_focus` without Tab's reason, as qt-final dialogs that call a bare
     /// `forceActiveFocus()` after `open()` do, so it draws no focus ring.
@@ -363,6 +365,7 @@ impl DialogWindowSpec {
             smallest_width: None,
             smallest_height: None,
             shrink: Size::default(),
+            beside: None,
             initial_focus: None,
             plain_initial_focus: false,
             default_button: None,
@@ -425,6 +428,7 @@ struct DialogFacts {
     smallest_width: Option<Pixels>,
     smallest_height: Option<Pixels>,
     shrink: Size<Pixels>,
+    beside: Option<Bounds<Pixels>>,
 }
 
 enum Outcome {
@@ -476,6 +480,7 @@ impl OpenDialog {
                 smallest_width: spec.smallest_width,
                 smallest_height: spec.smallest_height,
                 shrink: spec.shrink,
+                beside: spec.beside,
             },
         }
     }
@@ -694,8 +699,11 @@ impl DialogHost {
         self.stack.iter().position(|d| d.serial == serial)
     }
 
-    fn is_top(&self, serial: u64) -> bool {
-        self.stack.last().is_some_and(|d| d.serial == serial)
+    /// Whether no modal dialog opened after this one.
+    fn takes_keys(&self, serial: u64) -> bool {
+        let blocks = |dialog: &OpenDialog| dialog.facts().modality != Modality::None;
+        self.position(serial)
+            .is_some_and(|index| !self.stack[index + 1..].iter().any(blocks))
     }
 
     /// Closes the top dialog as if `button_id` was pressed; `None` dismisses it.
@@ -756,10 +764,16 @@ impl DialogHost {
 
     /// Enter on the top dialog: its default button, as qt-final's `DialogWindow.enter()`.
     pub fn press_enter(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(top) = self.stack.last() else {
+        let top = self.stack.last().map(|top| top.serial);
+        top.is_some_and(|top| self.press_enter_in(top, cx))
+    }
+
+    fn press_enter_in(&mut self, serial: u64, cx: &mut Context<Self>) -> bool {
+        let Some(index) = self.position(serial) else {
             return false;
         };
-        match &top.body {
+        let dialog = &self.stack[index];
+        match &dialog.body {
             DialogBody::Spec { spec, .. } => {
                 let Some(id) = spec
                     .default_index(cx)
@@ -767,10 +781,10 @@ impl DialogHost {
                 else {
                     return false;
                 };
-                self.choose(Some(&id), cx)
+                self.finish(serial, Outcome::Button(Some(id)), cx)
             }
             DialogBody::View { spec, .. } => {
-                let (Some(action), Some(window)) = (spec.on_enter.clone(), top.window) else {
+                let (Some(action), Some(window)) = (spec.on_enter.clone(), dialog.window) else {
                     return false;
                 };
                 cx.defer(move |cx| {
@@ -787,13 +801,17 @@ impl DialogHost {
     }
 
     pub fn dismiss_escape(&mut self, cx: &mut Context<Self>) -> bool {
-        match self.stack.last() {
-            Some(top) if top.facts().closable => {
-                self.finish(top.serial, Outcome::Reject, cx);
-                true
-            }
-            _ => false,
+        let top = self.stack.last().map(|top| top.serial);
+        top.is_some_and(|top| self.dismiss(top, cx))
+    }
+
+    fn dismiss(&mut self, serial: u64, cx: &mut Context<Self>) -> bool {
+        let index = self.position(serial);
+        let closable = index.is_some_and(|index| self.stack[index].facts().closable);
+        if closable {
+            self.finish(serial, Outcome::Reject, cx);
         }
+        closable
     }
 
     fn title(&self, index: usize, cx: &gpui::App) -> SharedString {
@@ -1002,12 +1020,12 @@ impl DialogHost {
                         return;
                     }
                     let handled = keys.update(cx, |this, cx| {
-                        if !this.is_top(serial) {
+                        if !this.takes_keys(serial) {
                             return false;
                         }
                         match key {
-                            "escape" => this.dismiss_escape(cx),
-                            "enter" => this.press_enter(cx),
+                            "escape" => this.dismiss(serial, cx),
+                            "enter" => this.press_enter_in(serial, cx),
                             _ => false,
                         }
                     });
@@ -1126,8 +1144,9 @@ fn saved_dialog_rows(cx: &gpui::App) -> Option<(Entity<SettingsEntity>, Vec<Stri
     Some((settings, rows))
 }
 
-/// qt-final's `DialogPlacement::place`: a remembered rect still on a screen, else centred 20 px
-/// below the opener's centre; on Wayland the compositor places it and only the size is ours.
+/// qt-final's `DialogPlacement::place`: a remembered rect still on a screen, else beside
+/// `facts.beside`, else centred 20 px below the opener's centre; on Wayland the compositor places it
+/// and only the size is ours.
 fn place_dialog(facts: &DialogFacts, measured: &Measured, cx: &gpui::App) -> Placed {
     let natural = int_size(measured.natural);
     let below = |natural: i32, shrink: Pixels| (natural - f32::from(shrink).floor() as i32).max(0);
@@ -1154,20 +1173,26 @@ fn place_dialog(facts: &DialogFacts, measured: &Measured, cx: &gpui::App) -> Pla
         .then(|| saved_dialog_rows(cx))
         .flatten()
         .and_then(|(_, rows)| find_dialog_geometry(&rows, &facts.dialog_id));
-    let centred = centred_dialog_rect(
-        int_rect(measured.opener),
-        natural.expanded_to(minimum),
-        area,
-        IntMargins::default(),
-    );
+    let size_wanted = natural.expanded_to(minimum);
+    let first = facts
+        .beside
+        .and_then(|near| dialog_rect_beside(int_rect(near), size_wanted, area))
+        .unwrap_or_else(|| {
+            centred_dialog_rect(
+                int_rect(measured.opener),
+                size_wanted,
+                area,
+                IntMargins::default(),
+            )
+        });
     let rect = if is_wayland() {
         let size = match saved {
             Some(saved) if facts.resizable => {
                 saved.size().expanded_to(minimum).bounded_to(area.size())
             }
-            _ => centred.size(),
+            _ => first.size(),
         };
-        IntRect::from_point_size(centred.origin(), size)
+        IntRect::from_point_size(first.origin(), size)
     } else {
         let screens: Vec<IntRect> = cx
             .displays()
@@ -1185,7 +1210,7 @@ fn place_dialog(facts: &DialogFacts, measured: &Measured, cx: &gpui::App) -> Pla
                     IntMargins::default(),
                 )
             })
-            .unwrap_or(centred)
+            .unwrap_or(first)
     };
     Placed {
         bounds: pixel_rect(rect),
@@ -1571,6 +1596,7 @@ struct WindowNotices {
     folded: usize,
     drawn: bool,
     closed: Vec<FocusHandle>,
+    focused: Option<u64>,
     focus_outside: Option<WeakFocusHandle>,
 }
 
@@ -1912,18 +1938,32 @@ impl ToastHost {
         cx: &mut Context<Self>,
     ) {
         let holds_focus = |notice: &FocusHandle| notice.contains_focused(window, cx);
-        let is_in_a_notice = self
+        let focused = self
             .toasts_in(shown_in)
-            .any(|toast| holds_focus(&toast.focus));
+            .find(|toast| holds_focus(&toast.focus))
+            .map(|toast| toast.id);
         let notices = self.windows.entry(shown_in).or_default();
+        let was_focused = std::mem::replace(&mut notices.focused, focused);
         if notices.closed.drain(..).any(|notice| holds_focus(&notice)) {
             let outside = notices.focus_outside.as_ref().and_then(|f| f.upgrade());
             if let Some(outside) = outside.filter(|outside| outside.is_rendered(window)) {
                 window.focus(&outside, cx);
             }
-        } else if !is_in_a_notice {
+        } else if focused.is_none() {
             notices.focus_outside = window.focused(cx).map(|focus| focus.downgrade());
         }
+        if was_focused != focused {
+            let left = self.toasts.iter_mut().find(|t| Some(t.id) == was_focused);
+            if let Some(left) = left {
+                left.restart_fade(Instant::now());
+            }
+            self.schedule_prune(cx);
+        }
+    }
+
+    fn is_being_read(&self, toast: &ToastItem) -> bool {
+        let focused = self.windows.get(&toast.window).and_then(|w| w.focused);
+        self.hovered == Some(toast.id) || focused == Some(toast.id)
     }
 
     fn is_fade_held(&self, toast: &ToastItem, cx: &App) -> bool {
@@ -1942,7 +1982,7 @@ impl ToastHost {
         let next = self
             .toasts
             .iter()
-            .filter(|toast| self.hovered != Some(toast.id))
+            .filter(|toast| !self.is_being_read(toast))
             .filter_map(|toast| {
                 let left = toast.expires_at?.saturating_duration_since(Instant::now());
                 Some(if self.is_fade_held(toast, cx) {
@@ -2014,7 +2054,7 @@ impl ToastHost {
         let mut removed = 0;
         let mut idx = 0;
         while idx < self.toasts.len() {
-            if self.hovered != Some(self.toasts[idx].id)
+            if !self.is_being_read(&self.toasts[idx])
                 && self.toasts[idx].expires_at.is_some_and(|exp| now >= exp)
             {
                 self.close_at(idx, cx);

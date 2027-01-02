@@ -410,8 +410,6 @@ export-formatting-colours-and-positions-are = 서식, 색상 및 위치는 유�
 
 export-before-export-d72ce99d = 내보내기 전
 
-export-closing-the-window-keeps-it = 이 창을 닫아도 내보내기는 중지되지 않습니다.
-
 export-stop = 중지
 
 export-stopped-nothing-was-written = 중지되었습니다. 아무것도 쓰지 않았습니다.
@@ -458,9 +456,9 @@ export-line-67acc0fb = { $arg1 }번 줄: { $arg2 }
 
 export-export = 내보내기
 
-export-show-the-file = 파일 보기
+export-show-in-folder = 폴더에서 보기
 
-export-close = 닫기
+export-show-the-report = 보고서 보기
 
 export-couldn-t-export-this-file = { $arg1 }에서 이 파일을 내보내지 못했습니다: { $arg2 }
 

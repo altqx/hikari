@@ -174,6 +174,8 @@ settings-import-note-updater = ใช้ค่าเริ่มต้นขอ�
 
 settings-import-note-editor-always = ตัวแก้ไขแสดงอยู่เสมอ โดยใช้เลย์เอาต์แทนสวิตช์เดิม
 
+settings-import-note-one-volume = ตอนนี้วิดีโอใช้ระดับเสียงเดียวกับเสียง จึงไม่ได้นำเข้าระดับเสียงแยกของวิดีโอ
+
 settings-import-note-layouts = ใช้เลย์เอาต์สำเร็จรูปและเลย์เอาต์ที่บันทึกไว้แทนการจัดมุมมองเดิม
 
 settings-import-note-old-name = ชื่อเก่าที่รุ่นเดิมเลิกอ่านแล้ว

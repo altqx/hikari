@@ -64,11 +64,33 @@ select-lines-set-as-comment = Đặt làm ghi chú
 
 select-lines-delete = Xoá
 
-select-lines-select-in-all-tabs = Chọn trong tất cả thẻ
+select-lines-all-tabs = Tất cả thẻ: { $arg1 }
 
-select-lines-close = Đóng
+select-lines-line-s-match =
+    { $count ->
+        [0] Không có dòng nào khớp
+       *[other] { $count } dòng khớp
+    }
 
-select-lines-invalid-regular-expression = Biểu thức chính quy không hợp lệ "{ $arg1 }": { $arg2 }
+select-lines-select-line-s = Chọn { $count } dòng
+
+select-lines-add-line-s = Thêm { $count } dòng vào vùng chọn
+
+select-lines-deselect-line-s = Bỏ chọn { $count } dòng
+
+select-lines-keep-line-s-selected = Giữ { $count } dòng được chọn
+
+select-lines-copy-line-s = Sao chép { $count } dòng
+
+select-lines-cut-line-s = Cắt { $count } dòng
+
+select-lines-move-line-s-to-beginning = Chuyển { $count } dòng lên đầu
+
+select-lines-move-line-s-to-end = Chuyển { $count } dòng xuống cuối
+
+select-lines-comment-line-s = Đặt { $count } dòng làm ghi chú
+
+select-lines-delete-line-s = Xoá { $count } dòng
 
 select-lines-failed-to-find-match-for = Không khớp được biểu thức chính quy: { $arg1 }
 
@@ -77,6 +99,18 @@ select-lines-lines-selected = Đã chọn { $arg1 } dòng.
 select-lines-lines-added-to-selection = Đã thêm { $arg1 } dòng vào vùng chọn.
 
 select-lines-lines-deselected = Đã bỏ chọn { $arg1 } dòng.
+
+select-lines-copied-line-s = Đã sao chép { $count } dòng.
+
+select-lines-cut-line-s-done = Đã cắt { $count } dòng.
+
+select-lines-moved-line-s-to-beginning = Đã chuyển { $count } dòng lên đầu.
+
+select-lines-moved-line-s-to-end = Đã chuyển { $count } dòng xuống cuối.
+
+select-lines-commented-line-s = Đã đặt { $count } dòng làm ghi chú.
+
+select-lines-deleted-line-s = Đã xoá { $count } dòng.
 
 select-lines-overlapping-lines = Các dòng chồng chéo thời gian
 

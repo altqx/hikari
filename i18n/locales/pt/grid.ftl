@@ -44,6 +44,10 @@ grid-copy-columns = Copiar colunas
 
 grid-paste-columns = Colar colunas
 
+grid-select-a-line-first = Selecione uma ou mais linhas primeiro
+
+grid-the-clipboard-has-no-text = A área de transferência não tem texto para colar
+
 grid-delete-text = Excluir texto
 
 grid-before = Antes
@@ -107,7 +111,7 @@ grid-convert-aegisub-folds-to-line = Converter dobras do Aegisub em grupos de li
 
 grid-select-lines-visible-on-video = Selecionar linhas visíveis no vídeo
 
-grid-translation-matching = Correspondência de tradução…
+grid-translation-matching = Correspondência de tradução
 
 grid-delete-line-s =
     { $count ->
@@ -233,11 +237,19 @@ grid-status-final = Final
 # The menu with a line's speaker, status, forced and sound description marks, in .hss files
 grid-line-details = Detalhes da linha
 
+grid-set-style = Definir estilo
+
+grid-set-style-ask = Definir estilo…
+
+grid-show-notes = Mostrar notas
+
 grid-speaker-ask = Falante…
 
-grid-set-speaker = Definir falante
+grid-line-speaker = Quem fala nas linhas selecionadas
 
-grid-line-speaker = Quem fala nas linhas selecionadas. Deixe em branco para usar o ator.
+grid-new-speaker = Novo falante…
+
+grid-uses-the-actor = Usa o ator
 
 # A subtitle that is shown even with subtitles turned off
 grid-forced = Forçada
@@ -400,6 +412,8 @@ grid-seconds = Segundos
 grid-unit = Unidade
 
 grid-frames-need-a-video = Requer um vídeo aberto.
+
+grid-no-line-is-longer-than-a-piece = Nenhuma linha selecionada é mais longa que um trecho.
 
 grid-save-audio-of-selected-lines = Salvar áudio das linhas selecionadas…
 

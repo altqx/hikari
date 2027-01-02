@@ -64,11 +64,74 @@ select-lines-set-as-comment = Definir como comentário
 
 select-lines-delete = Excluir
 
-select-lines-select-in-all-tabs = Selecionar em todas as abas
+select-lines-all-tabs = Todas as abas: { $arg1 }
 
-select-lines-close = Fechar
+select-lines-line-s-match =
+    { $count ->
+        [0] Nenhuma linha corresponde
+        [one] { $count } linha corresponde
+       *[other] { $count } linhas correspondem
+    }
 
-select-lines-invalid-regular-expression = Expressão regular inválida "{ $arg1 }": { $arg2 }
+select-lines-select-line-s =
+    { $count ->
+        [one] Selecionar { $count } linha
+       *[other] Selecionar { $count } linhas
+    }
+
+select-lines-add-line-s =
+    { $count ->
+        [one] Adicionar { $count } linha à seleção
+       *[other] Adicionar { $count } linhas à seleção
+    }
+
+select-lines-deselect-line-s =
+    { $count ->
+        [one] Desmarcar { $count } linha
+       *[other] Desmarcar { $count } linhas
+    }
+
+select-lines-keep-line-s-selected =
+    { $count ->
+        [one] Manter { $count } linha selecionada
+       *[other] Manter { $count } linhas selecionadas
+    }
+
+select-lines-copy-line-s =
+    { $count ->
+        [one] Copiar { $count } linha
+       *[other] Copiar { $count } linhas
+    }
+
+select-lines-cut-line-s =
+    { $count ->
+        [one] Recortar { $count } linha
+       *[other] Recortar { $count } linhas
+    }
+
+select-lines-move-line-s-to-beginning =
+    { $count ->
+        [one] Mover { $count } linha para o início
+       *[other] Mover { $count } linhas para o início
+    }
+
+select-lines-move-line-s-to-end =
+    { $count ->
+        [one] Mover { $count } linha para o fim
+       *[other] Mover { $count } linhas para o fim
+    }
+
+select-lines-comment-line-s =
+    { $count ->
+        [one] Definir { $count } linha como comentário
+       *[other] Definir { $count } linhas como comentários
+    }
+
+select-lines-delete-line-s =
+    { $count ->
+        [one] Excluir { $count } linha
+       *[other] Excluir { $count } linhas
+    }
 
 select-lines-failed-to-find-match-for = Não foi possível aplicar a expressão regular: { $arg1 }
 
@@ -77,6 +140,42 @@ select-lines-lines-selected = { $arg1 } linhas selecionadas.
 select-lines-lines-added-to-selection = { $arg1 } linhas adicionadas à seleção.
 
 select-lines-lines-deselected = { $arg1 } linhas desmarcadas.
+
+select-lines-copied-line-s =
+    { $count ->
+        [one] { $count } linha copiada.
+       *[other] { $count } linhas copiadas.
+    }
+
+select-lines-cut-line-s-done =
+    { $count ->
+        [one] { $count } linha recortada.
+       *[other] { $count } linhas recortadas.
+    }
+
+select-lines-moved-line-s-to-beginning =
+    { $count ->
+        [one] { $count } linha movida para o início.
+       *[other] { $count } linhas movidas para o início.
+    }
+
+select-lines-moved-line-s-to-end =
+    { $count ->
+        [one] { $count } linha movida para o fim.
+       *[other] { $count } linhas movidas para o fim.
+    }
+
+select-lines-commented-line-s =
+    { $count ->
+        [one] { $count } linha definida como comentário.
+       *[other] { $count } linhas definidas como comentários.
+    }
+
+select-lines-deleted-line-s =
+    { $count ->
+        [one] { $count } linha excluída.
+       *[other] { $count } linhas excluídas.
+    }
 
 select-lines-overlapping-lines = Linhas sobrepostas
 

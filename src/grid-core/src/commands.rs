@@ -15,6 +15,7 @@ use crate::doc_ext::{
     insert_shared_before, mark_line_changed, ms, ms_of, select_all_ids, select_only,
     without_blocks, zero_it,
 };
+use crate::line_details::selected_lines;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InsertWhere {
@@ -588,6 +589,32 @@ pub fn swap_lines(session: &mut DocumentSession) -> Result<(), CommandRefusal> {
     Ok(())
 }
 
+/// Gives every selected Line the style `style` in one step.
+pub fn set_style(
+    session: &mut DocumentSession,
+    style: &[u8],
+    visible: Option<&dyn Fn(LineId) -> bool>,
+) -> Result<(), CommandRefusal> {
+    let lines: BTreeSet<LineId> = selected_lines(session, visible)
+        .filter(|line| *line.style != *style)
+        .map(|line| line.id)
+        .collect();
+    if lines.is_empty() {
+        return Ok(());
+    }
+    session.run_on_unlocked(Command::new(
+        b"Set style",
+        session.revision(),
+        lines.clone(),
+        true,
+        |document| {
+            lines
+                .iter()
+                .all(|&line| edit_line(document, line, |line| line.style = style.into()))
+        },
+    ))
+}
+
 struct LineTree {
     parent: Vec<usize>,
     span_end: Vec<usize>,
@@ -1024,6 +1051,11 @@ pub fn set_fps_from_video(
     })
 }
 
+/// Where a time in milliseconds lands when the subtitles go from `old_fps` to `new_fps`.
+pub fn time_at_new_fps(ms: i64, old_fps: f64, new_fps: f64) -> i64 {
+    i64::from((ms as f64 * (old_fps / new_fps)) as i32)
+}
+
 pub fn set_new_fps(
     session: &mut DocumentSession,
     old_fps: f64,
@@ -1032,8 +1064,7 @@ pub fn set_new_fps(
     if !old_fps.is_finite() || !new_fps.is_finite() || old_fps <= 0.0 || new_fps <= 0.0 {
         return Err(CommandRefusal::Invalid);
     }
-    let ratio = old_fps / new_fps;
     retime_all(session, b"Setting custom FPS", move |t| {
-        i64::from((t as f64 * ratio) as i32)
+        time_at_new_fps(t, old_fps, new_fps)
     })
 }

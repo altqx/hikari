@@ -172,6 +172,8 @@ settings-import-note-updater = 대신 HikariSub의 기본값을 사용합니다
 
 settings-import-note-editor-always = 편집기는 항상 표시되며, 레이아웃이 표시 전환을 대신합니다
 
+settings-import-note-one-volume = 이제 동영상이 오디오 볼륨으로 재생되므로 동영상 전용 볼륨은 가져오지 않았습니다
+
 settings-import-note-layouts = 레이아웃 프리셋과 저장된 레이아웃이 보기 배치를 대신합니다
 
 settings-import-note-old-name = 이전 버전에서도 더 이상 읽지 않던 옛 이름입니다

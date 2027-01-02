@@ -14,6 +14,8 @@ conversion-new-fps = FPS mới
 
 conversion-every-start-and-end-time = Mọi thời gian bắt đầu và kết thúc × { $arg1 }
 
+conversion-example-line = Dòng { $row }: { $before } → { $after }
+
 conversion-change-fps = Đổi FPS
 
 conversion-keep-as-is = Giữ nguyên
@@ -73,6 +75,12 @@ conversion-sign = Biển hiệu
 conversion-also-set-the-layout-resolution = Đồng thời đặt độ phân giải bố cục theo video ({ $arg1 } × { $arg2 })
 
 conversion-don-t-ask-again = Không hỏi lại
+
+conversion-more-options = Tuỳ chọn khác…
+
+conversion-the-subtitles-now-fit = Phụ đề hiện đã khớp với video, { $arg1 } × { $arg2 }.
+
+conversion-the-script-resolution-is-now = Độ phân giải kịch bản hiện là { $arg1 } × { $arg2 }.
 
 conversion-text-keeps-its-proportions-positions = Chữ giữ nguyên tỷ lệ. Vị trí tự điều chỉnh theo khung hình mới.
 

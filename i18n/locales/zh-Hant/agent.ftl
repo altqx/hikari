@@ -346,11 +346,13 @@ agent-more-attached-file-s = 另有 { $count } 個附加檔案
 
 agent-ask-or-type-to-attach = 輸入問題，輸入 @ 附加檔案，或輸入 / 使用命令
 
-agent-delete-thread-039099ac = 刪除對話串…
-
 agent-delete-46175a0d = 要刪除「{ $arg1 }」嗎？
 
 agent-its-messages-are-deleted-changes = 會刪除此對話串的所有訊息。字幕編輯仍會保留在您的文件與審閱清單中。
+
+agent-thread-deleted = 已刪除此對話串的所有訊息。字幕編輯仍會保留在您的文件與審閱清單中。
+
+agent-thread-not-put-back = 無法還原此對話串。
 
 agent-default-for-new-threads = 新對話串預設值
 

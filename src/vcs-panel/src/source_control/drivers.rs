@@ -1,8 +1,8 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use gpui::{App, AsyncWindowContext, Window};
-use hikari_shell::{LogSeverity, show_dialog};
+use gpui::{App, AsyncWindowContext, SharedString, Window};
+use hikari_shell::{LogNoticeRequest, LogSeverity, post_notice};
 use hikari_vcs::{
     AttributesCommit, DriversInstalled, GitEngine, LeftBecause, LeftFile,
     install_gitattributes_and_drivers, install_local_drivers,
@@ -37,9 +37,15 @@ impl Actions<'_> {
                     install_gitattributes_and_drivers(git, root, &program, &has_unsaved_edits)
                 })
                 .await?;
-            let _ = cx.update(|window, cx| {
-                let spec = questions::drivers_are_set_up(outcome(&done, cx));
-                show_dialog(window, cx, spec);
+            let _ = cx.update(|_, cx| {
+                let title = tr(cx, "source-control-drivers-title");
+                let parts = outcome(&done, cx);
+                let severity = match parts.len() {
+                    1 => LogSeverity::Info,
+                    _ => LogSeverity::Warning,
+                };
+                let text = parts.join("\n\n");
+                post_notice(cx, LogNoticeRequest::new(severity, title, text));
             });
             Ok(())
         };
@@ -70,7 +76,7 @@ fn driver_program(flow: &Flow, cx: &mut AsyncWindowContext) -> Result<PathBuf, S
     })
 }
 
-fn outcome(done: &DriversInstalled, cx: &App) -> String {
+fn outcome(done: &DriversInstalled, cx: &App) -> Vec<SharedString> {
     let mut parts = vec![tr(cx, "source-control-drivers-done")];
     match &done.commit {
         AttributesCommit::NotNeeded | AttributesCommit::Done => {}
@@ -104,8 +110,7 @@ fn outcome(done: &DriversInstalled, cx: &App) -> String {
             [("reason", reason.into())],
         ));
     }
-    let parts: Vec<&str> = parts.iter().map(|part| &**part).collect();
-    parts.join("\n\n")
+    parts
 }
 
 fn left_file(file: &LeftFile, cx: &App) -> String {

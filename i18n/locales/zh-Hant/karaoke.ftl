@@ -1,66 +1,20 @@
-karaoke-syllable = 音節 { $arg1 }
-
-karaoke-syllables = 音節 { $arg1 }
-
-karaoke-unclosed-syllable = 未閉合的音節
-
 karaoke-a-karaoke-tag-has-no = 卡拉OK 標籤缺少持續時間，或標籤區塊未閉合
-
-karaoke-not-read-by-the-audio = 音訊編輯器無法讀取
 
 karaoke-no-karaoke-tag-s-duration = 沒有以數字持續時間開頭的卡拉OK 標籤（例如 \k50），音訊編輯器會重新分割此列
 
-karaoke-other-syllables-in-the-audio = 音訊編輯器中的音節不一致
-
 karaoke-the-audio-editor-splits-at = 音訊編輯器會在每個 \k 標籤處分割並採用不同的時間解析方式，因此像 \keep、\kfo50 或 \k(50) 這類標籤會與播放結果不符
-
-karaoke-syllables-don-t-match-the = 音節總長度與字幕列不符
 
 karaoke-the-syllables-last-s-the = 音節總計 { $arg1 } s，字幕列長度為 { $arg2 } s
 
-karaoke-zero-length-syllable = 零長度音節
+karaoke-zero-length-syllables = 零長度音節：{ $arg1 }
 
-karaoke-syllable-outside-the-line = 音節超出字幕列時間範圍
+karaoke-syllables-outside-the-line = 超出字幕列時間範圍的音節：{ $arg1 }
 
 karaoke-no-karaoke-problems-found = 未發現卡拉OK 問題
 
-karaoke-karaoke-problems = 卡拉OK 問題
-
-karaoke-line-0fc660c8 = 字幕列
-
-karaoke-check = 檢查項目
-
-karaoke-detail = 詳細內容
-
-karaoke-line-f27821f9 = 第 { $arg1 } 列：{ $arg2 }。{ $arg3 }
-
-karaoke-1-more-problem-not-listed = 另有 1 個問題未列出，請先修正這些問題後再重新檢查
-
-karaoke-more-problems-not-listed-fix = 另有 { $count } 個問題未列出，請先修正這些問題後再重新檢查
-
-karaoke-re-check = 重新檢查
-
-karaoke-close = 關閉
-
 karaoke-kanji-timer = 漢字對時器
 
-karaoke-the-kanji-timing-could-not = 無法套用漢字時間軸。
-
-karaoke-the-subtitles-are-read-only = 字幕為唯讀狀態。
-
-karaoke-apply-the-kanji-timing-of = 要套用 { $count } 列的漢字時間軸嗎？
-
-karaoke-they-are-done-but-not = 這些字幕列已完成對時，但尚未寫入字幕中。
-
-karaoke-apply = 套用
-
-karaoke-discard = 捨棄
-
-karaoke-cancel = 取消
-
 karaoke-suggested = 建議
-
-karaoke-done = 完成
 
 karaoke-applied = 已套用
 
@@ -174,6 +128,12 @@ karaoke-backspace = Backspace
 
 karaoke-unlink-1be38c36 = 取消連結
 
+karaoke-page-up = PgUp
+
+karaoke-page-down = PgDn
+
+karaoke-other-lines = 其他列
+
 karaoke-ctrl-enter = Ctrl+Enter
 
 karaoke-accept-line-b292db58 = 接受此列
@@ -182,6 +142,6 @@ karaoke-ctrl-z = Ctrl+Z
 
 karaoke-undo = 復原
 
-karaoke-accept-all-suggestions = 全部採用建議
+karaoke-accept-suggestions = 採用 { $count } 項建議
 
-karaoke-check-karaoke = 檢查卡拉OK
+karaoke-lines-timed = 已為 { $count } 列對時

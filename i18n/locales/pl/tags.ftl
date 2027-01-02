@@ -103,6 +103,21 @@ tags-line-s-change =
        *[other] Zmienia się { $count } linijek
     }
 
+tags-change-line-s =
+    { $count ->
+        [0] Zmień linijki
+        [one] Zmień { $count } linijkę
+        [few] Zmień { $count } linijki
+       *[other] Zmień { $count } linijek
+    }
+
+tags-lines-changed =
+    { $count ->
+        [one] Zmieniono { $count } linijkę
+        [few] Zmieniono { $count } linijki
+       *[other] Zmieniono { $count } linijek
+    }
+
 tags-deleted-e9409ff6 =
     { $count ->
         [one] { $count } usunięta
@@ -116,7 +131,3 @@ tags-first-shown =
         [few] pokazano pierwsze { $count }
        *[other] pokazano pierwszych { $count }
     }
-
-tags-remove = Usuń
-
-tags-cancel = Anuluj

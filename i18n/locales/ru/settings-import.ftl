@@ -176,6 +176,8 @@ settings-import-note-updater = Вместо этого используется 
 
 settings-import-note-editor-always = Редактор показан всегда; его переключатель заменили макеты
 
+settings-import-note-one-volume = Видео теперь использует громкость аудио, поэтому его отдельная громкость пропущена
+
 settings-import-note-layouts = Готовые и сохранённые макеты заменили варианты вида
 
 settings-import-note-old-name = Старое имя, которое прежняя версия уже не читала

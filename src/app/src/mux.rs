@@ -44,7 +44,6 @@ mod fonts;
 mod hashes;
 mod hss;
 mod in_place_view;
-mod languages;
 mod opening;
 mod picks;
 mod presets;
@@ -66,9 +65,6 @@ use presets::{AllowedPreset, PresetList};
 use window::{MuxWindow, Start};
 
 pub(crate) use cli::{fonts_of, install as install_for_command, run as run_cli};
-pub(crate) use languages::language_box;
-#[cfg(test)]
-pub(crate) use languages::pick_language;
 pub(crate) use queue::install as install_queue;
 
 const COMMAND: &str = "GLOBAL_MUX_TO_MKV";
@@ -264,6 +260,15 @@ impl Script {
         document: Option<PathBuf>,
     ) -> std::io::Result<Self> {
         let (bytes, fonts) = apart_from_fonts(subtitles);
+        Self::write_bytes(&bytes, fonts, title, document)
+    }
+
+    fn write_bytes(
+        ass: &[u8],
+        fonts: Vec<FontAttachment>,
+        title: String,
+        document: Option<PathBuf>,
+    ) -> std::io::Result<Self> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let number = NEXT.fetch_add(1, Ordering::Relaxed);
         let name = format!("hikarisub-mux-window-{}-{number}", std::process::id());
@@ -277,7 +282,7 @@ impl Script {
             document,
             hss: None,
         };
-        fs::write(&script.ass, bytes)?;
+        fs::write(&script.ass, ass)?;
         Ok(script)
     }
 

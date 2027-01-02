@@ -23,9 +23,8 @@ use hikari_shell::{
     BarCommand, CommandAvailability, CommandError, CommandRegistry, DocumentSessionEntity,
     GeneratedLinesChanged, GeneratedLinesReady, GeneratedLinesStore, InlineBarAction,
     InlineBarSeverity, InlineBarSpec, LogNoticeRequest, LogSeverity, PanelAction, PushButtonKind,
-    ToastButton, ToastHandle, ToastLevel, WorkspaceHandle, command_window, current_generated_lines,
-    escape_is_free, generated_lines, inline_bar_order, register_inline_bar_source, request_panel,
-    shell_window_of,
+    WorkspaceHandle, command_window, current_generated_lines, escape_is_free, generated_lines,
+    inline_bar_order, post_undo_notice, register_inline_bar_source, request_panel, shell_window_of,
 };
 use hikari_subtitle::LineId;
 use serde_json::{Value, json};
@@ -35,7 +34,6 @@ use crate::generated_lines::{is_being_made, typed_source};
 
 use super::change_generated::offered_after;
 use super::dialog_window::{tr, tr_args, tr_count};
-use super::message_box::{DefaultButton, Message, Severity, ask};
 
 const BAKE_ALL: &str = "GLOBAL_BAKE_ALL_GENERATED_LINES";
 const REROLL_ALL: &str = "GLOBAL_REROLL_ALL_GENERATED_LINES";
@@ -373,49 +371,19 @@ pub(super) fn counted(count: usize) -> i64 {
 
 pub(super) fn tell_baked(open: &Open, baked: &Baked, left: Option<SharedString>, cx: &mut App) {
     let title = tr_count(cx, "hss-baked-lines", counted(baked.line_count()), &[]);
-    tell_with_undo(open, title, left.unwrap_or_default(), cx);
+    post_undo_notice(&open.session, title, left.unwrap_or_default(), cx);
 }
 
-pub(super) fn tell_with_undo(open: &Open, title: SharedString, text: SharedString, cx: &mut App) {
-    let toasts = cx.try_global::<ToastHandle>();
-    let Some(toasts) = toasts.map(|toasts| toasts.0.clone()) else {
-        return;
-    };
-    let step = open.session.read(cx).session().history_cursor();
-    let session = open.session.downgrade();
-    let undo = ToastButton::new(
-        "hss-generated-undo",
-        Some(Arc::new(move |cx: &mut App| {
-            let _ = session.update(cx, |session, cx| {
-                if session.session().history_cursor() == step {
-                    session.undo(cx);
-                }
-            });
-        })),
-    );
-    toasts.update(cx, |host, cx| {
-        host.push_notice_with_actions(ToastLevel::Success, title, text, vec![undo], cx);
-    });
-}
-
-fn ask_to_update_rules(open: Open, cx: &mut App) {
-    let question = Message {
-        id: "hssUpdateRules",
-        severity: Severity::Info,
-        title: tr(cx, "hss-update-rules-title"),
-        text: tr(cx, "hss-update-rules-text"),
-        detail: Vec::new(),
-        accept: tr(cx, "hss-update-rules"),
-        reject: Some(tr(cx, "documents-cancel")),
-        default: DefaultButton::Accept,
-        destructive: false,
-    };
-    let answered = move |update: bool, cx: &mut App| {
-        if update {
-            change(&open, "hss-update-rules-title", cx, update_rules);
-        }
-    };
-    ask(question, Box::new(answered), cx);
+fn update_rules_of(open: &Open, cx: &mut App) -> bool {
+    let is_updated = change(open, "hss-update-rules", cx, update_rules).is_some();
+    if is_updated {
+        let (title, text) = (
+            tr(cx, "hss-rules-updated"),
+            tr(cx, "hss-rules-updated-text"),
+        );
+        post_undo_notice(&open.session, title, text, cx);
+    }
+    is_updated
 }
 
 fn asked_in(window: WindowId, cx: &App) -> Option<&Asked> {
@@ -747,8 +715,7 @@ pub(super) fn register(cx: &mut App) {
         });
         reg.register_handler(UPDATE_RULES, |_, window, cx| {
             let open = open_in(window.as_deref(), cx)?;
-            ask_to_update_rules(open, cx);
-            Ok(json!({ "question": true }))
+            Ok(json!({ "updated": update_rules_of(&open, cx) }))
         });
         super::change_generated::register(reg);
         reg.register_handler(ASK_BAKE, ask_bake);

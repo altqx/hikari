@@ -2,6 +2,8 @@ workspace-more-options = Mais opções
 
 workspace-panels = Painéis
 
+workspace-more-panels = Mais painéis
+
 workspace-dock = Encaixar
 
 workspace-close = Fechar
@@ -176,6 +178,10 @@ workspace-delete-layout = Excluir layout
 workspace-delete-the-layout = Excluir o layout "{ $arg1 }"?
 
 workspace-tabs-that-use-it-keep = As abas que o usam mantêm a organização atual dos painéis.
+
+workspace-layout-deleted = Layout "{ $arg1 }" excluído
+
+workspace-layout-not-restored = Não foi possível restaurar o layout
 
 workspace-move-layout = Mover layout
 

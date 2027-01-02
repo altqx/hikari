@@ -1,66 +1,20 @@
-karaoke-syllable = Âm tiết { $arg1 }
-
-karaoke-syllables = Âm tiết { $arg1 }
-
-karaoke-unclosed-syllable = Âm tiết chưa đóng ngoặc
-
 karaoke-a-karaoke-tag-has-no = Thẻ karaoke thiếu thời lượng hoặc có khối thẻ lệnh chưa đóng ngoặc
-
-karaoke-not-read-by-the-audio = Trình chỉnh sửa âm thanh không đọc được
 
 karaoke-no-karaoke-tag-s-duration = Không có thẻ karaoke nào bắt đầu bằng thời lượng số (như \k50), nên trình chỉnh sửa âm thanh sẽ tự chia lại dòng
 
-karaoke-other-syllables-in-the-audio = Âm tiết lệch trong trình chỉnh sửa âm thanh
-
 karaoke-the-audio-editor-splits-at = Trình chỉnh sửa âm thanh tách tại mọi thẻ \k và đọc thời lượng theo cách khác, nên các thẻ như \keep, \kfo50 hoặc \k(50) sẽ không khớp khi phát lại
-
-karaoke-syllables-don-t-match-the = Tổng âm tiết không khớp thời lượng dòng
 
 karaoke-the-syllables-last-s-the = Tổng thời lượng âm tiết là { $arg1 } s; dòng dài { $arg2 } s
 
-karaoke-zero-length-syllable = Âm tiết có thời lượng bằng 0
+karaoke-zero-length-syllables = Âm tiết có thời lượng bằng 0: { $arg1 }
 
-karaoke-syllable-outside-the-line = Âm tiết vượt quá thời lượng dòng
+karaoke-syllables-outside-the-line = Âm tiết vượt quá thời lượng dòng: { $arg1 }
 
 karaoke-no-karaoke-problems-found = Không tìm thấy sự cố karaoke nào
 
-karaoke-karaoke-problems = Sự cố karaoke
-
-karaoke-line-0fc660c8 = Dòng
-
-karaoke-check = Mục kiểm tra
-
-karaoke-detail = Chi tiết
-
-karaoke-line-f27821f9 = Dòng { $arg1 }: { $arg2 }. { $arg3 }
-
-karaoke-1-more-problem-not-listed = Còn 1 sự cố nữa chưa liệt kê; hãy sửa các mục trên rồi kiểm tra lại
-
-karaoke-more-problems-not-listed-fix = Còn { $count } sự cố nữa chưa liệt kê; hãy sửa các mục trên rồi kiểm tra lại
-
-karaoke-re-check = Kiểm tra lại
-
-karaoke-close = Đóng
-
 karaoke-kanji-timer = Công cụ canh kanji
 
-karaoke-the-kanji-timing-could-not = Không thể áp dụng canh thời gian kanji.
-
-karaoke-the-subtitles-are-read-only = Phụ đề đang ở chế độ chỉ đọc.
-
-karaoke-apply-the-kanji-timing-of = Áp dụng canh thời gian kanji cho { $count } dòng?
-
-karaoke-they-are-done-but-not = Các dòng này đã canh xong nhưng chưa ghi vào phụ đề.
-
-karaoke-apply = Áp dụng
-
-karaoke-discard = Huỷ bỏ
-
-karaoke-cancel = Huỷ
-
 karaoke-suggested = Đã gợi ý
-
-karaoke-done = Xong
 
 karaoke-applied = Đã áp dụng
 
@@ -174,6 +128,12 @@ karaoke-backspace = Backspace
 
 karaoke-unlink-1be38c36 = bỏ liên kết
 
+karaoke-page-up = PgUp
+
+karaoke-page-down = PgDn
+
+karaoke-other-lines = dòng khác
+
 karaoke-ctrl-enter = Ctrl+Enter
 
 karaoke-accept-line-b292db58 = chấp nhận dòng
@@ -182,6 +142,6 @@ karaoke-ctrl-z = Ctrl+Z
 
 karaoke-undo = hoàn tác
 
-karaoke-accept-all-suggestions = Chấp nhận tất cả gợi ý
+karaoke-accept-suggestions = Chấp nhận { $count } gợi ý
 
-karaoke-check-karaoke = Kiểm tra karaoke
+karaoke-lines-timed = Đã canh thời gian { $count } dòng

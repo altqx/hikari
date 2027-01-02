@@ -398,7 +398,7 @@ impl TimingPostprocessorPanel {
         let keys = &event.keystroke;
         let held = &keys.modifiers;
         match keys.key.as_str() {
-            "enter" if held.control && !held.shift && !held.alt => {
+            "enter" if held.control && !held.shift && !held.alt && self.page != Page::Assistant => {
                 self.refresh(cx);
                 if self.changed() > 0 {
                     let _ = self.apply(cx);
@@ -722,6 +722,12 @@ impl TimingPostprocessorPanel {
     fn footer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let c = ControlColours::active(cx);
         let step = text("time-shift-timing-postprocessor", cx).to_string();
+        let changed = self.changed();
+        let label = if changed == 0 {
+            text("time-shift-apply", cx)
+        } else {
+            count_text("time-shift-apply-to-line-s", changed, cx)
+        };
         let message = self.message.clone().map(|message| {
             div()
                 .mx(px(MARGIN))
@@ -750,9 +756,9 @@ impl TimingPostprocessorPanel {
                             .child(text_with("time-shift-one-undo-step", step, cx)),
                     )
                     .child(
-                        Button::new("postprocessor-apply", text("time-shift-apply", cx))
+                        Button::new("postprocessor-apply", label)
                             .primary()
-                            .disabled(self.changed() == 0)
+                            .disabled(changed == 0)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 let _ = this.apply(cx);
                             })),
@@ -869,7 +875,7 @@ impl Render for TimingPostprocessorPanel {
             .relative()
             .child(measure_width(&self.width, cx))
             .child(page)
-            .child(self.footer(cx))
+            .children((self.page != Page::Assistant).then(|| self.footer(cx)))
     }
 }
 

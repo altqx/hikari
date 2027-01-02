@@ -82,11 +82,14 @@ pub mod seams_adapters;
 pub mod search_hits;
 pub mod settings_file_sync;
 pub mod settings_page;
+pub mod shared_volume;
 pub mod shell_windows;
 pub mod shown_lines;
 pub mod slow_lines;
 mod status_actions;
 pub mod status_bar;
+pub mod style_drafts;
+pub mod style_popover;
 pub mod style_preview;
 pub mod text_menu;
 pub mod theme_bridge;
@@ -94,6 +97,7 @@ pub mod timing_keys;
 pub mod typed_document;
 pub mod typing_history;
 pub mod unapplied_work;
+pub mod undo_notice;
 pub mod user_interaction;
 pub mod video_cover;
 pub mod video_overlay;
@@ -132,7 +136,8 @@ pub use commands::{
 pub use current_misspell::{CurrentMisspell, CurrentMisspellGlobal, set_current_misspell};
 pub use dialog_frame::{
     DIALOG_DROP_PX, DIALOG_GRIP_PX, DIALOG_MARGIN_PX, IntMargins, IntPoint, IntRect, IntSize,
-    centred_dialog_rect, find_dialog_geometry, replace_dialog_geometry, restored_dialog_rect,
+    centred_dialog_rect, dialog_rect_beside, find_dialog_geometry, replace_dialog_geometry,
+    restored_dialog_rect,
 };
 pub use dialog_open::{AppDialog, dialog_body, dialog_window_handle, show_dialog_window};
 pub use dynamic_menu::{
@@ -143,8 +148,9 @@ pub use editbox_selection::{
     EditboxSelection, EditboxSelectionFn, EditboxSelectionSource, editbox_selection,
 };
 pub use edited_caret::{
-    EditedCaret, EditedCaretFn, EditedCaretSource, LineSelection, LineSelectionPort, LineSpan,
-    LineText, ReadLineSelectionFn, SelectInLineFn, edited_caret, line_selection, select_in_line,
+    CaretFixRows, CaretFixRowsFn, EditedCaret, EditedCaretFn, EditedCaretSource, LineSelection,
+    LineSelectionPort, LineSpan, LineText, ReadLineSelectionFn, SelectInLineFn, caret_fix_rows,
+    edited_caret, line_selection, select_in_line,
 };
 pub use file_dialog::{
     AUDIO_EXTENSIONS, FileDialogBackend, FileDialogCallback, FileDialogOutcome, FileDialogRole,
@@ -222,12 +228,13 @@ pub use keymap::{
     CaptureRefusal, CustomShortcutKind, HotkeyCapture, HotkeyKey, HotkeyWindow, Keymap,
     KeymapChanged, KeymapEntity, KeymapHandle, LegacyMacroBinding, ScriptCommandEntry,
     accel_of_portable, alias_of_legacy_name, audio_default_hotkeys, capture_hotkey,
-    capture_refusal_ftl, capture_refusal_text, check_stored_shortcuts, display_shortcut,
-    format_accel, hotkey_actions, hotkey_ftl_id, hotkey_id_of, hotkey_label, hotkey_name,
-    hotkey_symbol, hotkey_window_label, hotkey_window_of, hotkey_window_short_ftl_id,
-    is_ai_command, is_ai_command_id, is_retired_hotkey, legacy_name_of, main_default_hotkeys,
-    open_button_shortcut_gesture, open_shortcut_gesture, parse_accel, parse_legacy_script_hotkeys,
-    portable_keys, retired_hotkey_notice_ftl, shown_keys, text_field_owns_key,
+    capture_refusal_ftl, capture_refusal_text, check_stored_shortcuts, command_label,
+    display_shortcut, format_accel, has_tag_button, hotkey_actions, hotkey_ftl_id, hotkey_id_of,
+    hotkey_label, hotkey_name, hotkey_symbol, hotkey_window_label, hotkey_window_of,
+    hotkey_window_short_ftl_id, is_ai_command, is_ai_command_id, is_retired_hotkey, legacy_name_of,
+    main_default_hotkeys, open_button_shortcut_gesture, open_shortcut_gesture, parse_accel,
+    parse_legacy_script_hotkeys, portable_keys, retired_hotkey_notice_ftl, shown_keys,
+    text_field_owns_key,
 };
 pub use launch::{
     APP_LINK_SCHEME, AppLinkHandler, AppLinkRouter, DrainedLaunch, ForwardedLaunchQueue,
@@ -351,10 +358,17 @@ pub use status_bar::{
     set_status_text, set_status_text_in, set_working_plugins, show_status_message,
     show_status_message_in, status_bar_in, status_bars, toggle_status_bar_item_visibility,
 };
+pub use style_drafts::{
+    StyleDraft, StyleDrafts, StyleDraftsChanged, style_drafts, with_style_drafts,
+};
+pub use style_popover::{
+    StylePopoverClosed, StylePopoverProvider, StylePopoverRequest, build_style_popover,
+    register_style_popover_provider,
+};
 pub use text_menu::{
-    TEXT_MENU_ROW, TextMenu, TextMenuAction, TextMenuCapabilities, TextMenuInput, TextMenuRow,
-    build_text_menu_rows, change_case_submenu, clipboard_has_text, line_breaks_submenu,
-    text_menu_action, text_menu_items, text_menu_spec, with_text_menu,
+    TEXT_MENU_ROW, TRANSLATION_MATCHING_SUBMENU, TextMenu, TextMenuAction, TextMenuCapabilities,
+    TextMenuInput, TextMenuRow, build_text_menu_rows, change_case_submenu, clipboard_has_text,
+    line_breaks_submenu, text_menu_action, text_menu_items, text_menu_spec, with_text_menu,
 };
 pub use theme_bridge::{
     active_theme, builtin_theme_title, colour_to_rgba, ensure_theme_initialized, set_active_theme,
@@ -367,6 +381,7 @@ pub use unapplied_work::{
     UnappliedWork, apply_unapplied_work, discard_unapplied_work, has_unapplied_work,
     register_unapplied_work,
 };
+pub use undo_notice::{post_undo_notice, undo_button, undo_if_newest};
 pub use user_interaction::{
     ManualInputHook, ManualInputObserver, ManualInputSurface, note_manual_user_input,
     register_manual_user_input_observer,

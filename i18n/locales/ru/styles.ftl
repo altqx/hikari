@@ -72,6 +72,8 @@ styles-strikethrough = Зачёркнутый
 
 styles-border-8b15f1bb = Контур
 
+styles-border-colour = Цвет контура
+
 styles-shadow-8c38fec2 = Тень
 
 styles-opaque-box = Непрозрачная рамка
@@ -109,6 +111,41 @@ styles-deleted-unused-styles =
         [many] Удалено { $count } неиспользуемых стилей
        *[other] Удалено { $count } неиспользуемого стиля
     }
+
+styles-deleted-style = Стиль «{ $arg1 }» удалён
+
+styles-deleted-styles =
+    { $count ->
+        [one] Удалён { $count } стиль
+        [few] Удалено { $count } стиля
+        [many] Удалено { $count } стилей
+       *[other] Удалено { $count } стиля
+    }
+
+styles-used-by-lines =
+    { $count ->
+        [0] Не использовался ни в одной строке.
+        [one] Использовался в { $count } строке.
+        [few] Использовался в { $count } строках.
+        [many] Использовался в { $count } строках.
+       *[other] Использовался в { $count } строках.
+    }
+
+styles-from-the-catalogue-named = Из каталога «{ $arg1 }».
+
+styles-delete-the-style = Удалить стиль «{ $arg1 }»?
+
+styles-delete-the-styles =
+    { $count ->
+        [one] Удалить { $count } стиль?
+        [few] Удалить { $count } стиля?
+        [many] Удалить { $count } стилей?
+       *[other] Удалить { $count } стиля?
+    }
+
+styles-this-can-t-be-undone = Это действие нельзя отменить.
+
+styles-changed-nothing-deleted = Пока вопрос был открыт, стили изменились. Ничего не удалено.
 
 styles-every-style-is-used-by = Все стили используются.
 
@@ -152,6 +189,8 @@ styles-its-styles-go-with-it =
 
 styles-a-style-needs-a-name = Введите название стиля.
 
+styles-enter-a-number = Введите число в поле «{ $arg1 }».
+
 styles-the-catalogue-already-has-a = В каталоге уже есть стиль «{ $arg1 }».
 
 styles-this-file-already-has-a = В этом файле уже есть стиль «{ $arg1 }».
@@ -185,6 +224,8 @@ styles-catalogue-styles = Стили каталога
 styles-styles-in-this-file = Стили в этом файле
 
 styles-changes-not-applied = Изменения не применены
+
+styles-apply-or-revert-first = Сначала примените или отмените изменения этого стиля в Менеджере стилей.
 
 styles-duplicate = Дублировать
 
@@ -398,6 +439,10 @@ styles-text = { $arg1 } ({ $arg2 })
 
 styles-copy-of = Копия { $arg1 }
 
+styles-duplicated-style = Стиль «{ $arg1 }» продублирован
+
+styles-the-copy-is-named = Копия называется «{ $arg1 }».
+
 styles-could-not-save-the-catalogue = Не удалось сохранить каталог «{ $arg1 }».
 
 styles-could-not-delete-the-catalogue = Не удалось удалить каталог «{ $arg1 }».
@@ -446,9 +491,9 @@ styles-new-style-83e5cf73 = Новый стиль…
 
 styles-edit-style-478f8bcc = Редактировать стиль…
 
-styles-select-lines-with-this-style = Выделить строки с этим стилем
+styles-open-in-style-manager = Открыть в Менеджере стилей
 
-styles-copy-to-the-catalogue = Копировать в каталог…
+styles-select-lines-with-this-style = Выделить строки с этим стилем
 
 styles-enter-applies-to-line-and = Enter применит «{ $arg1 }» к строке { $arg2 } и перейдёт к { $arg3 }.
 

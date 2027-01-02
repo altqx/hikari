@@ -13,8 +13,8 @@ use crate::controls::{Button, ComboBox, Popover, control_scope, icon_element};
 use crate::i18n_layout::LocaleDirectionExt as _;
 use crate::key_router::RECORDS_KEYS_CONTEXT;
 use crate::keymap::{
-    HotkeyCapture, HotkeyWindow, PressDetails, capture_hotkey, capture_refusal_text,
-    display_shortcut, hotkey_label, hotkey_name, hotkey_symbol, pressed_keystroke,
+    HotkeyCapture, HotkeyWindow, PressDetails, capture_hotkey, capture_refusal_text, command_label,
+    display_shortcut, hotkey_name, hotkey_symbol, pressed_keystroke,
 };
 use crate::overlays::{
     DialogContent, DialogWindowHandle, DialogWindowSpec, Modality, open_dialog_window,
@@ -286,8 +286,7 @@ impl HotkeyCapturePopup {
     ) {
         let action_name = {
             let i18n = self.i18n.read(cx);
-            hotkey_label(command_id, i18n.runtime())
-                .map(|s| s.into_owned())
+            command_label(command_id, i18n.runtime(), cx)
                 .or_else(|| hotkey_name(command_id).map(str::to_owned))
                 .or_else(|| hotkey_symbol(command_id).map(str::to_owned))
                 .unwrap_or_else(|| command_id.to_string())

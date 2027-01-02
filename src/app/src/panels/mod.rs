@@ -61,7 +61,9 @@ pub(crate) use layout::{
     PRESET_EDITING, PRESET_KARAOKE, PRESET_TIMING, PRESET_TRANSLATION, PRESET_TYPESETTING,
 };
 use layout_files::LayoutSave;
-use saved::{Arrangement, LayoutNotice, QtFloat, QtNode, SavedLayoutRow, SavedLayouts};
+use saved::{
+    Arrangement, DeletedLayout, LayoutNotice, QtFloat, QtNode, SavedLayoutRow, SavedLayouts,
+};
 
 const LAYOUT_FILE: &str = "layout.json";
 const LAYOUT_BACKUP_FILE: &str = "layout-previous.json";
@@ -74,6 +76,9 @@ const REFERENCE_HEIGHT: f32 = 160.0;
 const SPELLCHECKER_HEIGHT: f32 = 200.0;
 const BOTTOM_DOCK_HEIGHT: f32 = 180.0;
 const TAB_GROUP_LEAST: f32 = 100.0;
+const KANJI_TIMER_WIDTH: f32 = 560.0;
+const KANJI_TIMER_LEAST_WIDTH: f32 = 420.0;
+const KANJI_TIMER_HEIGHT: f32 = 300.0;
 
 const PANEL_ORDER: &[&str] = &[
     ids::VIDEO,
@@ -84,8 +89,12 @@ const PANEL_ORDER: &[&str] = &[
     ids::REFERENCE,
     ids::TIMING,
     ids::POSTPROCESSOR,
+    ids::REMOVE_TAGS,
+    ids::ATTACHMENTS,
+    ids::KANJI_TIMER,
     ids::HISTORY,
     ids::SEARCH,
+    ids::SELECT_LINES,
     ids::AUTOMATION,
     ids::SPELLCHECKER,
     ids::LOG,
@@ -100,6 +109,7 @@ const PANEL_ORDER: &[&str] = &[
     ids::EXPLORER,
     ids::SOURCE_CONTROL,
     ids::PULL_REQUESTS,
+    ids::EXPORT,
     ids::CHAPTERS,
     ids::MUX_QUEUE,
     ids::PLUGINS,
@@ -688,8 +698,7 @@ fn read_plugin_layouts(cx: &mut App) {
         let i18n = shell.i18n.read(cx).runtime();
         for panels in shell.windows.values_mut() {
             panels.saved.set_plugin_layouts(&content.layouts, i18n);
-            panels.saved_layout = panels.saved_layout.take().or(panels.awaited_layout.take());
-            panels.keep_known_layout();
+            panels.return_to_awaited_layout();
         }
     });
     cx.refresh_windows();
@@ -710,6 +719,11 @@ impl Panels {
     fn name_layout(&mut self, name: Option<String>) {
         self.awaited_layout = None;
         self.saved_layout = name;
+        self.keep_known_layout();
+    }
+
+    fn return_to_awaited_layout(&mut self) {
+        self.saved_layout = self.saved_layout.take().or(self.awaited_layout.take());
         self.keep_known_layout();
     }
 
@@ -770,6 +784,9 @@ fn subscribe(
             *window,
             cx,
         ),
+        DockWorkspaceEvent::HiddenPanelsRequested { hidden, button } => {
+            menu::open_hidden_panels(shell, hidden, *button, cx)
+        }
         DockWorkspaceEvent::SideBarsChanged | DockWorkspaceEvent::PanelsDropped => {
             schedule_save(shell, cx)
         }
@@ -944,7 +961,7 @@ fn place_panel(dock: &Entity<DockWorkspace>, name: &str, window: &mut Window, cx
             dock.update(cx, |dock, cx| {
                 let _ = dock.move_panel_to_sidebar(name, edge, window, cx);
             });
-        } else {
+        } else if !joins_find_in_its_side_bar(dock, name, cx) {
             DockWorkspace::dock_in_place(dock, &entry, window, cx);
         }
     }
@@ -955,6 +972,25 @@ fn place_panel(dock: &Entity<DockWorkspace>, name: &str, window: &mut Window, cx
             .clone()
             .update(cx, |host, cx| host.keep_on_screen(cx));
     });
+}
+
+fn joins_find_in_its_side_bar(dock: &Entity<DockWorkspace>, name: &str, cx: &mut App) -> bool {
+    let workspace = dock.read(cx);
+    if !ids::BESIDE_FIND.contains(&name)
+        || workspace.is_locked(cx)
+        || workspace.remembers_place(name)
+    {
+        return false;
+    }
+    let mut side_bars = workspace.sidebars().clone();
+    let Some(edge) = side_bars.contains_panel(ids::SEARCH) else {
+        return false;
+    };
+    let panels = &mut side_bars.slot_mut(edge).panels;
+    let find = panels.iter().position(|panel| panel == ids::SEARCH);
+    panels.insert(find.map_or(0, |find| find + 1), name.to_owned());
+    dock.update(cx, |dock, cx| dock.set_sidebars(side_bars, cx));
+    true
 }
 
 fn plugin_side_bar(entry: &DockPanelEntry, bars: &SideBarFrameState) -> Option<SideBarEdge> {
@@ -1048,6 +1084,22 @@ fn open_at_first_place(
                         giver: None,
                     }),
                 }
+            } else if name == ids::KANJI_TIMER {
+                let beside_grid = grid_node.and_then(|node| {
+                    let half = node_rect(tree.root(), node, middle)?.size.width / 2.0;
+                    let wanted = f32::from(half).min(KANJI_TIMER_WIDTH);
+                    (wanted >= KANJI_TIMER_LEAST_WIDTH).then_some((node, wanted))
+                });
+                let (node, side, wanted) = match beside_grid {
+                    Some((grid, width)) => (grid, Placement::Right, width),
+                    None => (tree.root().id(), Placement::Bottom, KANJI_TIMER_HEIGHT),
+                };
+                FirstPlace::Beside(Slot {
+                    node,
+                    side,
+                    wanted,
+                    giver: None,
+                })
             } else if plugin_area == Some(DockPlacement::Left) {
                 FirstPlace::Beside(Slot {
                     node: tree.root().id(),
@@ -2098,16 +2150,38 @@ pub(crate) fn rename_saved_layout(
     true
 }
 
-pub(crate) fn delete_saved_layout(window: WindowId, tier: Tier, name: &str, cx: &mut App) -> bool {
-    let Some(panels) = panels_mut(window, cx) else {
-        return false;
-    };
-    if !panels.saved.remove(tier, name) {
-        return false;
-    }
+pub(crate) fn delete_saved_layout(
+    window: WindowId,
+    tier: Tier,
+    name: &str,
+    cx: &mut App,
+) -> Option<DeletedLayout> {
+    let panels = panels_mut(window, cx)?;
+    let deleted = panels.saved.remove(tier, name)?;
     panels.keep_known_layout();
     saved_layouts_written(window, cx);
     schedule_save(window, cx);
+    Some(deleted)
+}
+
+pub(crate) fn restore_saved_layout(deleted: &DeletedLayout, cx: &mut App) -> bool {
+    let writer = cx.update_global::<ShellPanels, _>(|shell, _| {
+        let mut windows = shell.windows.iter_mut();
+        let (id, panels) = windows.find(|(_, panels)| panels.saved.holds_file_of(deleted))?;
+        panels.saved.put_back(deleted).then_some(*id)
+    });
+    let Some(writer) = writer else {
+        return false;
+    };
+    saved_layouts_written(writer, cx);
+    let shell = cx.global_mut::<ShellPanels>();
+    for panels in shell.windows.values_mut() {
+        panels.return_to_awaited_layout();
+    }
+    let windows: Vec<WindowId> = shell.windows.keys().copied().collect();
+    for window in windows {
+        schedule_save(window, cx);
+    }
     true
 }
 
@@ -3136,6 +3210,16 @@ mod tests {
                     assert!(names.iter().all(|name| written.contains(name)));
                 }
                 assert_eq!(current_saved_layout(second, cx), None);
+
+                let current = |cx: &App| [first, second].map(|w| current_saved_layout(w, cx));
+                let mine = [Some("Mine".to_owned()), None];
+                assert_eq!(current(cx), mine);
+                let deleted = delete_saved_layout(second, Tier::Mine, "Mine", cx).unwrap();
+                assert_eq!(current(cx), [None, None]);
+                assert!(restore_saved_layout(&deleted, cx));
+                assert_eq!(current(cx), mine);
+                let restored = fs::read_to_string(user_folder.join("layouts.json")).unwrap();
+                assert_eq!(restored, written);
             });
 
             workspace(&|ws, cx| {

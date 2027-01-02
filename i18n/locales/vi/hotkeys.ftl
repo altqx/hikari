@@ -198,6 +198,10 @@ hotkeys-19th-tag-button = Nút thẻ thứ 19
 
 hotkeys-20th-tag-button = Nút thẻ thứ 20
 
+hotkeys-tag-button-named = Nút thẻ { $arg1 }: { $arg2 }
+
+hotkeys-tag-button-not-made = Nút thẻ { $arg1 } (chưa thêm)
+
 hotkeys-copy-columns = Sao chép cột
 
 hotkeys-duplicate-lines = Nhân bản dòng
@@ -926,6 +930,8 @@ hotkeys-resample-subtitles = Lấy mẫu lại độ phân giải…
 
 hotkeys-close-tab = Đóng thẻ
 
+hotkeys-reopen-closed-tab = Mở lại thẻ đã đóng
+
 hotkeys-go-to-next-frame = Đi tới khung hình tiếp theo
 
 hotkeys-open-audio = Mở âm thanh…
@@ -974,7 +980,7 @@ hotkeys-bake-all-generated-lines = Cố định tất cả dòng tạo tự đ�
 
 hotkeys-reroll-all-generated-lines = Tạo lại ngẫu nhiên tất cả dòng tạo tự động
 
-hotkeys-update-generated-line-rules = Cập nhật quy tắc cho dòng tạo tự động…
+hotkeys-update-generated-line-rules = Cập nhật quy tắc cho dòng tạo tự động
 
 hotkeys-show-generated-lines = Hiện dòng tạo tự động
 

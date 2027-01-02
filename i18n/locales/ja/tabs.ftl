@@ -32,6 +32,10 @@ tabs-close-tabs-to-the-right = 右側のタブを閉じる
 
 tabs-close-all-tabs-78c4326d = すべてのタブを閉じる
 
+tabs-reopen-closed-tab = 閉じたタブを開き直す
+
+tabs-closed-file-is-gone = 「{ $name }」はディスクにもうないため、タブを開き直せません。
+
 tabs-subtitle-comparison = 字幕の比較
 
 tabs-compare-by-times = 時刻で比較
@@ -48,21 +52,7 @@ tabs-compare = 比較
 
 tabs-turn-off-comparison = 比較を終了
 
-tabs-close-the-tab = タブを閉じますか？
-
-tabs-close-all-tabs-6e2e37c9 = { $count } 個のタブをすべて閉じますか？
-
-tabs-you-are-asked-about-unsaved = 未保存の変更がある場合は保存するか確認します。
-
-tabs-cancel = キャンセル
-
-tabs-open-video = 動画を開く
-
 tabs-open-with-the-video = 動画と一緒に「{ $arg1 }」を開きますか？
-
-tabs-it-is-next-to-and = { $arg1 } と同じフォルダーに同名のファイルが見つかりました。
-
-tabs-open-both = 両方開く
 
 tabs-video-only = 動画のみ開く
 

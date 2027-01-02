@@ -2,6 +2,8 @@ workspace-more-options = மேலும் விருப்பங்கள்
 
 workspace-panels = பலகங்கள்
 
+workspace-more-panels = மேலும் பலகங்கள்
+
 workspace-dock = பொருத்து
 
 workspace-close = மூடு
@@ -176,6 +178,10 @@ workspace-delete-layout = தளவமைப்பை நீக்கு
 workspace-delete-the-layout = “{ $arg1 }” தளவமைப்பை நீக்கவா?
 
 workspace-tabs-that-use-it-keep = இதைப் பயன்படுத்தும் தாவல்கள் அவற்றின் தற்போதைய பலக அமைப்பைத் தக்கவைக்கும்.
+
+workspace-layout-deleted = “{ $arg1 }” தளவமைப்பு நீக்கப்பட்டது
+
+workspace-layout-not-restored = தளவமைப்பை மீட்டெடுக்க முடியவில்லை
 
 workspace-move-layout = தளவமைப்பை நகர்த்து
 

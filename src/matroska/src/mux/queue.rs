@@ -45,6 +45,9 @@ pub struct MuxJob {
     #[serde(default)]
     pub confined: Option<Confined>,
     pub state: MuxJobState,
+    /// Whether the user has it open to edit. It doesn't start until they are done.
+    #[serde(skip)]
+    pub held: bool,
     #[serde(skip)]
     pub progress: Option<u8>,
     /// What the user should know about how it ended, in their language.
@@ -110,6 +113,27 @@ pub struct MuxQueue {
 }
 
 impl MuxJob {
+    fn pending(id: u64, job: NewMuxJob) -> Self {
+        Self {
+            id,
+            label: job.label,
+            places: OutputPlaces::of(&job.plan),
+            plan: job.plan,
+            replaces: job.replaces,
+            replaces_outputs_of: job.replaces_outputs_of,
+            confined: job.confined,
+            state: MuxJobState::Pending,
+            held: false,
+            progress: None,
+            notes: Vec::new(),
+            written: None,
+        }
+    }
+
+    pub fn is_finished(&self) -> bool {
+        !self.held && !self.state.is_active()
+    }
+
     pub fn end(&mut self, state: MuxJobState, notes: &[String], written: Option<PathBuf>) {
         self.state = state;
         self.progress = None;
@@ -140,19 +164,21 @@ impl MuxQueue {
 
     /// Adds a pending job with an id from [`new_id`](Self::new_id).
     pub fn add(&mut self, id: u64, job: NewMuxJob) {
-        self.jobs.push(MuxJob {
-            id,
-            label: job.label,
-            places: OutputPlaces::of(&job.plan),
-            plan: job.plan,
-            replaces: job.replaces,
-            replaces_outputs_of: job.replaces_outputs_of,
-            confined: job.confined,
-            state: MuxJobState::Pending,
-            progress: None,
-            notes: Vec::new(),
-            written: None,
-        });
+        self.jobs.push(MuxJob::pending(id, job));
+    }
+
+    /// Puts an edited job in the place of job `old`, or after the jobs whose outputs it replaces.
+    pub fn replace(&mut self, old: u64, id: u64, job: NewMuxJob) {
+        let place = self.jobs.iter().position(|job| job.id == old);
+        let waits_for_others = !job.replaces_outputs_of.is_empty();
+        let job = MuxJob::pending(id, job);
+        match place {
+            Some(place) if !waits_for_others => self.jobs[place] = job,
+            _ => {
+                self.jobs.retain(|job| job.id != old);
+                self.jobs.push(job);
+            }
+        }
     }
 
     pub fn job(&self, id: u64) -> Option<&MuxJob> {
@@ -207,7 +233,8 @@ impl MuxQueue {
         })
     }
 
-    /// The next job to start while `at_once` may run, passing over one whose output is being written.
+    /// The next job to start while `at_once` may run, passing over a held one, and one whose output
+    /// is being written or comes after a held one's.
     pub fn next_to_start(&self, at_once: usize) -> Option<u64> {
         let running = || {
             self.jobs
@@ -217,12 +244,16 @@ impl MuxQueue {
         if running().count() >= at_once {
             return None;
         }
-        let is_free = |job: &&MuxJob| running().all(|other| !other.places.meet(&job.places));
-        self.jobs
-            .iter()
-            .filter(|job| job.state == MuxJobState::Pending)
-            .find(is_free)
-            .map(|job| job.id)
+        let waiting = || {
+            let jobs = self.jobs.iter().enumerate();
+            jobs.filter(|(_, job)| job.state == MuxJobState::Pending)
+        };
+        let is_free = |(place, job): &(usize, &MuxJob)| {
+            let held = waiting().filter(|(held, other)| other.held && held < place);
+            let mut before = running().chain(held.map(|(_, other)| other));
+            !job.held && before.all(|other| !other.places.meet(&job.places))
+        };
+        waiting().find(is_free).map(|(_, job)| job.id)
     }
 
     /// Puts a failed or cancelled job back in line.
@@ -238,6 +269,22 @@ impl MuxQueue {
         true
     }
 
+    /// Keeps a job that isn't running from starting, and gives it to edit.
+    pub fn hold(&mut self, id: u64) -> Option<&MuxJob> {
+        let job = self.job_mut(id)?;
+        if job.state == MuxJobState::Running {
+            return None;
+        }
+        job.held = true;
+        Some(job)
+    }
+
+    pub fn release(&mut self, id: u64) {
+        if let Some(job) = self.job_mut(id) {
+            job.held = false;
+        }
+    }
+
     /// Takes a job that isn't running out of the queue.
     pub fn take(&mut self, id: u64) -> Option<MuxJob> {
         let is_it = |job: &MuxJob| job.id == id && job.state != MuxJobState::Running;
@@ -245,11 +292,11 @@ impl MuxQueue {
         Some(self.jobs.remove(place))
     }
 
-    /// Removes every job that ended, and tells which.
+    /// Removes every job that ended and isn't held, and tells which.
     pub fn clear_finished(&mut self) -> Vec<u64> {
-        let ended = self.jobs.iter().filter(|job| !job.state.is_active());
+        let ended = self.jobs.iter().filter(|job| job.is_finished());
         let ended: Vec<u64> = ended.map(|job| job.id).collect();
-        self.jobs.retain(|job| job.state.is_active());
+        self.jobs.retain(|job| !job.is_finished());
         ended
     }
 
@@ -437,6 +484,40 @@ mod tests {
         assert_eq!(queue.clear_finished(), [2]);
         assert_eq!(queue.take(1).unwrap().label, "a.mkv");
         assert_eq!(queue.active_count(), 1);
+    }
+
+    #[test]
+    fn a_job_being_edited_waits_in_its_place_until_it_is_replaced_or_let_go() {
+        let job = |output: &str, after: &[u64]| NewMuxJob {
+            plan: plan(output),
+            replaces_outputs_of: after.to_vec(),
+            ..NewMuxJob::default()
+        };
+        let ids = |queue: &MuxQueue| queue.jobs.iter().map(|job| job.id).collect::<Vec<_>>();
+        let mut queue = MuxQueue::default();
+        queue.add(1, job("a.mkv", &[]));
+        queue.add(2, job("a.mkv", &[1]));
+        queue.add(3, job("b.mkv", &[]));
+        let before = queue.clone();
+
+        assert_eq!(queue.hold(1).unwrap().plan, plan("a.mkv"));
+        assert_eq!(queue.next_to_start(1), Some(3));
+        queue.release(1);
+        assert_eq!(queue, before);
+        assert_eq!(queue.next_to_start(1), Some(1));
+
+        queue.hold(1);
+        queue.replace(1, 4, job("c.mkv", &[]));
+        assert_eq!(ids(&queue), [4, 2, 3]);
+        assert_eq!(queue.next_to_start(1), Some(4));
+        queue.replace(4, 5, job("a.mkv", &[2]));
+        assert_eq!(ids(&queue), [2, 3, 5]);
+
+        queue.job_mut(3).unwrap().state = MuxJobState::Failed;
+        queue.hold(3);
+        assert!(queue.clear_finished().is_empty());
+        queue.job_mut(2).unwrap().state = MuxJobState::Running;
+        assert!(queue.hold(2).is_none());
     }
 
     #[test]

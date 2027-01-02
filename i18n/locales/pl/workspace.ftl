@@ -2,6 +2,8 @@ workspace-more-options = Więcej opcji
 
 workspace-panels = Panele
 
+workspace-more-panels = Więcej paneli
+
 workspace-dock = Zadokuj
 
 workspace-close = Zamknij
@@ -176,6 +178,10 @@ workspace-delete-layout = Usuń układ
 workspace-delete-the-layout = Usunąć układ „{ $arg1 }”?
 
 workspace-tabs-that-use-it-keep = Zakładki, które go używają, zachowają bieżące rozmieszczenie paneli.
+
+workspace-layout-deleted = Usunięto układ „{ $arg1 }”
+
+workspace-layout-not-restored = Nie udało się przywrócić układu
 
 workspace-move-layout = Przenieś układ
 

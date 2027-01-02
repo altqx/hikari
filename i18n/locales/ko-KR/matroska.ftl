@@ -50,7 +50,6 @@ matroska-mux-retry = 다시 시도
 matroska-mux-edit = 편집
 matroska-mux-show-log = 로그 표시
 matroska-mux-chapters-empty = 이 파일에 챕터가 없습니다
-matroska-mux-add-chapter-here = 여기에 챕터 추가
 matroska-mux-edit-chapters = 챕터 편집…
 matroska-mux-tab-output = 출력
 matroska-mux-tab-attachments = 첨부 파일
@@ -64,6 +63,7 @@ matroska-mux-state-done = 완료
 matroska-mux-state-done-with-warnings = 완료(경고 있음)
 matroska-mux-state-failed = 실패
 matroska-mux-state-cancelled = 취소됨
+matroska-mux-state-held = 편집 중
 matroska-mux-chapter-hidden = 숨김
 matroska-mux-field-name = 이름
 matroska-mux-field-language = 언어
@@ -129,9 +129,20 @@ matroska-mux-chapter-number = 챕터 { $arg1 }
 matroska-add-chapter = 챕터 추가
 matroska-go-to-chapter = 챕터로 이동
 matroska-rename-chapter = 챕터 이름 바꾸기
+matroska-rename-edition = 에디션 이름 바꾸기
+matroska-edit-chapter-start = 시작 시간 편집
+matroska-edit-chapter-end = 종료 시간 편집
+matroska-edit-chapter-names = 챕터 이름 편집
+matroska-chapter-start-to-video = 시작을 영상 시간으로 설정
 matroska-hide-chapter = 챕터 숨기기
 matroska-show-chapter = 챕터 표시
+matroska-change-chapter-settings = 챕터 설정 변경
+matroska-change-edition-settings = 에디션 설정 변경
 matroska-delete-chapter = 챕터 삭제
+matroska-delete-edition = 에디션 삭제
+matroska-deleted-chapter = “{ $name }” 챕터 삭제됨
+matroska-deleted-edition = “{ $name }” 에디션 삭제됨
+matroska-deleted-with-chapters = 그 안의 챕터 { $count }개도 삭제했습니다.
 matroska-chapter-name = 챕터 이름
 matroska-chapter-starts-here-already = 이 프레임에서 시작하는 챕터가 이미 있습니다.
 matroska-chapters-not-changed = 챕터를 변경하지 못했습니다
@@ -158,29 +169,12 @@ matroska-chapters-names-help = { "{n}" }(은)는 챕터 번호입니다.
 matroska-chapters-add = 추가
 matroska-chapters-not-read = 챕터를 읽지 못했습니다
 matroska-no-chapters-found = 챕터를 찾지 못했습니다
-matroska-chapters-already-here = 챕터 가져오기
-matroska-file-has-chapters =
-    { $count ->
-        [0] 이 파일에 챕터가 없습니다.
-       *[other] 이 파일에는 이미 챕터 { $count }개가 있습니다.
-    }
-matroska-default-edition-has-chapters =
-    { $count ->
-        [0] 기본 에디션에 챕터가 없습니다. 다른 에디션은 그대로 유지됩니다.
-       *[other] 기본 에디션에 이미 챕터 { $count }개가 있습니다. 다른 에디션은 그대로 유지됩니다.
-    }
-matroska-chapters-keep-both = 둘 다 유지
-matroska-chapters-in-another-edition = 챕터가 다른 에디션에 저장되어 있습니다. 보려면 챕터 편집을 여십시오.
+matroska-chapters-added = 챕터 { $count }개를 추가했습니다
+matroska-chapters-kept = 기존 챕터 { $count }개는 그대로 두었습니다.
+matroska-chapters-source-lines = 원본 줄 { $count }개는 파일에 남아 있습니다.
+matroska-chapters-in-another-edition = 새 챕터는 다른 에디션에 있습니다.
 matroska-chapters-replace = 교체
-matroska-chapters-delete-marked-lines =
-    { $count ->
-        [1] 챕터를 추가했습니다. 원본 줄 { $count }개를 삭제하시겠습니까?
-       *[other] 챕터를 추가했습니다. 원본 줄 { $count }개를 삭제하시겠습니까?
-    }
 matroska-delete-lines = 줄 삭제
-matroska-keep-lines = 줄 유지
-matroska-edit-chapters-title = 챕터 편집
-matroska-edit-chapters-title-of = 챕터 편집 · { $name }
 matroska-edition-number = 에디션 { $arg1 }
 matroska-edition-default = 기본
 matroska-edition-ordered = 순서 지정
@@ -190,33 +184,25 @@ matroska-chapter-enabled = 사용
 matroska-add-edition = 에디션 추가
 matroska-nest-chapter = 하위로 넣기
 matroska-move-chapter-out = 상위로 꺼내기
-matroska-delete = 삭제
+matroska-move-chapter = 챕터 이동
+matroska-move-chapter-up = 위로 이동
+matroska-move-chapter-down = 아래로 이동
+matroska-move-chapter-to-edition = 에디션으로 이동
 matroska-add-language = 언어 추가
 matroska-remove-language = 제거
 matroska-chapters-renumber = 이름 번호 다시 매기기…
+matroska-renumber-chapters = 이름 번호 다시 매기기
 matroska-chapters-shift = 시간 이동…
+matroska-shift-chapters = 시간 이동
 matroska-chapters-snap = 프레임에 맞추기
-matroska-chapters-shift-by = 이동량
 matroska-chapters-shift-help = 모든 에디션의 챕터 시간을 이동합니다. 앞당기려면 음수를 입력하십시오.
 matroska-chapters-shift-too-far = 일부 챕터가 0:00에 고정되어 서로 겹치게 됩니다.
 matroska-chapters-renumber-help = 선택한 에디션의 챕터 이름을 다시 매깁니다. 챕터 번호 자리에 { "{n}" }(을)를 사용하십시오.
-matroska-chapters-apply = 적용
-matroska-chapters-save = 저장
-matroska-chapters-discard = 버리기
-matroska-chapters-save-changes = 챕터 변경 사항을 저장하시겠습니까?
-matroska-chapters-delete-edition =
-    { $count ->
-        [0] 이 에디션을 삭제하시겠습니까?
-       *[other] 챕터 { $count }개가 포함된 이 에디션을 삭제하시겠습니까?
-    }
-matroska-show-chapter-fault = 표시
 matroska-chapter-time-not-read = 0:01:30.090 형식을 사용하십시오.
 matroska-chapter-language-not-read = 각 이름에는 en 또는 pt-BR 같은 언어 태그가 필요합니다.
 matroska-chapter-ends-before-start = 각 챕터의 종료 시간은 시작 시간보다 뒤여야 합니다.
 matroska-chapter-needs-end = 순서 지정 에디션의 모든 챕터에는 종료 시간이 필요합니다.
 matroska-chapter-two-names = 두 이름이 같은 언어를 사용합니다.
-matroska-chapters-file-closed = 파일이 닫혀 있어 챕터를 저장할 수 없습니다.
-matroska-chapters-changed-since = 디스크에서 파일의 챕터가 변경되었습니다. 내 변경 사항으로 덮어쓰시겠습니까?
 
 matroska-mux-preset = 프리셋
 matroska-mux-preset-this-project = 이 프로젝트

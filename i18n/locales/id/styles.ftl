@@ -60,6 +60,8 @@ styles-strikethrough = Coret
 
 styles-border-8b15f1bb = Garis tepi
 
+styles-border-colour = Warna garis tepi
+
 styles-shadow-8c38fec2 = Bayangan
 
 styles-opaque-box = Kotak buram
@@ -85,6 +87,26 @@ styles-apply-the-changes-to-the = Terapkan perubahan ke { $count } gaya terpilih
 styles-no-unused-styles = Tidak ada gaya tak terpakai
 
 styles-deleted-unused-styles = { $count } gaya tak terpakai dihapus
+
+styles-deleted-style = Gaya "{ $arg1 }" dihapus
+
+styles-deleted-styles = { $count } gaya dihapus
+
+styles-used-by-lines =
+    { $count ->
+        [0] Tidak digunakan oleh baris mana pun.
+       *[other] Tadinya digunakan oleh { $count } baris.
+    }
+
+styles-from-the-catalogue-named = Dari katalog "{ $arg1 }".
+
+styles-delete-the-style = Hapus gaya "{ $arg1 }"?
+
+styles-delete-the-styles = Hapus { $count } gaya?
+
+styles-this-can-t-be-undone = Tindakan ini tidak dapat diurungkan.
+
+styles-changed-nothing-deleted = Gaya berubah saat pertanyaan ini terbuka. Tidak ada yang dihapus.
 
 styles-every-style-is-used-by = Semua gaya sedang digunakan.
 
@@ -122,6 +144,8 @@ styles-its-styles-go-with-it = { $count } gaya di dalamnya juga akan dihapus. Ti
 
 styles-a-style-needs-a-name = Masukkan nama gaya.
 
+styles-enter-a-number = Masukkan angka untuk "{ $arg1 }".
+
 styles-the-catalogue-already-has-a = Katalog sudah memiliki gaya bernama "{ $arg1 }".
 
 styles-this-file-already-has-a = Berkas ini sudah memiliki gaya bernama "{ $arg1 }".
@@ -155,6 +179,8 @@ styles-catalogue-styles = Gaya katalog
 styles-styles-in-this-file = Gaya di berkas ini
 
 styles-changes-not-applied = Perubahan tidak diterapkan
+
+styles-apply-or-revert-first = Terapkan atau kembalikan dahulu perubahan gaya ini di Pengelola gaya.
 
 styles-duplicate = Duplikat
 
@@ -338,6 +364,10 @@ styles-text = { $arg1 } ({ $arg2 })
 
 styles-copy-of = Salinan { $arg1 }
 
+styles-duplicated-style = Gaya "{ $arg1 }" diduplikasi
+
+styles-the-copy-is-named = Salinannya bernama "{ $arg1 }".
+
 styles-could-not-save-the-catalogue = Tidak dapat menyimpan katalog "{ $arg1 }".
 
 styles-could-not-delete-the-catalogue = Tidak dapat menghapus katalog "{ $arg1 }".
@@ -380,9 +410,9 @@ styles-new-style-83e5cf73 = Gaya baru…
 
 styles-edit-style-478f8bcc = Sunting gaya…
 
-styles-select-lines-with-this-style = Pilih baris dengan gaya ini
+styles-open-in-style-manager = Buka di Pengelola gaya
 
-styles-copy-to-the-catalogue = Salin ke katalog…
+styles-select-lines-with-this-style = Pilih baris dengan gaya ini
 
 styles-enter-applies-to-line-and = Enter menerapkan "{ $arg1 }" ke baris { $arg2 } dan lanjut ke { $arg3 }.
 

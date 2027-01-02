@@ -301,7 +301,7 @@ main-window-bake-all = அனைத்தையும் நிலைப்ப�
 
 main-window-reroll-all = அனைத்தையும் மறுசுழற்று (&r)
 
-main-window-update-rules = விதிகளைப் புதுப்பி… (&u)
+main-window-update-rules = விதிகளைப் புதுப்பி (&u)
 
 main-window-run-templates = வார்ப்புருக்களை இயக்கு (&t)
 
@@ -436,6 +436,12 @@ main-window-the-video-is-and-the = வீடியோ { $arg1 }, வசன வ�
 main-window-their-aspect-ratios-differ-set = அவற்றின் தோற்ற விகிதங்கள் வேறுபடுகின்றன. தளவமைப்புத் தெளிவுத்திறனை வீடியோவினுடையதற்கு அமைக்கவா?
 
 main-window-this-is-usually-fine-if = இது பொதுவாகச் சிக்கலில்லை. வசன வரிகளை இன்னும் வடிவமைக்காமல் இந்த வீடியோவில் டைப்செட் செய்யத் திட்டமிட்டிருந்தால், வீடியோவுடன் பொருந்தும்படி தளவமைப்புத் தெளிவுத்திறனை அமைக்கவும்.
+
+main-window-the-ycbcr-matrix-is-now = YCbCr மேட்ரிக்ச் இப்போது { $arg1 }.
+
+main-window-the-colours-were-converted = வண்ணங்கள் மாற்றப்பட்டன; YCbCr மேட்ரிக்ச் இப்போது { $arg1 }.
+
+main-window-the-layout-resolution-is-now = தளவமைப்புத் தெளிவுத்திறன் இப்போது { $arg1 }.
 
 main-window-inserts-a-hard-space-at = வரி திருத்தியில் கர்சரில் நிலையான இடைவெளியை ({ $arg1 }) செருகுகிறது
 
@@ -837,6 +843,8 @@ main-window-open-subtitles = வசன வரிகளைத் திற… (&o
 
 main-window-close-tab = தாவலை மூடு (&c)
 
+main-window-reopen-closed-tab = மூடிய தாவலை மீண்டும் திற (&p)
+
 main-window-save-a-ll = அனைத்தையும் சேமி (&l)
 
 main-window-save-translation = மொழிபெயர்ப்பைச் சேமி… (&t)
@@ -1008,6 +1016,8 @@ main-window-load-the-last-session = கடைசி அமர்வை ஏற்
 main-window-empties-the-editor-and-starts = திருத்தியைக் காலியாக்கிப் புதிய ஆவணத்தைத் தொடங்குகிறது
 
 main-window-closes-the-current-tab = தற்போதைய தாவலை மூடுகிறது
+
+main-window-opens-the-last-closed-tab = கடைசியாக மூடிய தாவலின் கோப்பை மீண்டும் திறக்கிறது
 
 main-window-closes-this-window-s-tabs = இந்தச் சாளரத்தின் தாவல்களையும் அதன் திட்டப்பணியையும் மூடுகிறது
 
@@ -1236,3 +1246,4 @@ main-window-could-not-open-its-window =
     HikariSub தன் சாளரத்தைத் திறக்க முடியவில்லை.
 
     { $error }
+main-window-undo-from-notice = செயல்தவிர்

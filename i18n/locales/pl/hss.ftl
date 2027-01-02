@@ -479,7 +479,6 @@ hss-gallery-step = Zastosuj szablony karaoke
 
 hss-generated-remove = Usuń efekt
 
-hss-generated-undo = Cofnij
 
 hss-change-line = Zmień tylko tę linijkę
 
@@ -585,9 +584,9 @@ hss-hide-in-the-preview = Ukryj w podglądzie
 
 hss-update-rules = Zaktualizuj reguły
 
-hss-update-rules-title = Zaktualizować reguły?
+hss-rules-updated = Zaktualizowano reguły
 
-hss-update-rules-text = Wygenerowane linijki mogą się nieznacznie zmienić. Tę operację można cofnąć.
+hss-rules-updated-text = Wygenerowane linijki mogą wyglądać nieco inaczej.
 
 hss-generated-included = Nie utrwalono: linijka { $line } pochodzi z dołączonego pliku. Utrwal ją w tamtym pliku.
 

@@ -1,7 +1,5 @@
 video-reset = รีเซ็ต
 
-video-ok = ตกลง
-
 video-aspect-ratio-ba72cf54 = อัตราส่วนภาพ
 
 video-taller = สูงขึ้น
@@ -328,9 +326,9 @@ video-event-s-bitmap-s-mpx = { $arg1 } อีเวนต์, { $arg2 } บิ�
 # Over the video: of the shown events, %1 use  lur or  e and %2 a drawing clip or iclip
 video-with-blur-with-a-vector = มีเบลอ { $arg1 } รายการ, มีคลิปเวกเตอร์ { $arg2 } รายการ
 
-video-open-the-next-video-in = เปิดวิดีโอถัดไปในโฟลเดอร์นี้หรือไม่?
+video-no-next-video = ไม่มีวิดีโอถัดไปในโฟลเดอร์นี้
 
-video-open-the-previous-video-in = เปิดวิดีโอก่อนหน้าในโฟลเดอร์นี้หรือไม่?
+video-no-previous-video = ไม่มีวิดีโอก่อนหน้าในโฟลเดอร์นี้
 
 video-open = เปิด
 

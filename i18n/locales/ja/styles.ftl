@@ -60,6 +60,8 @@ styles-strikethrough = 取り消し線
 
 styles-border-8b15f1bb = 縁取り
 
+styles-border-colour = 縁取り色
+
 styles-shadow-8c38fec2 = 影
 
 styles-opaque-box = 不透明ボックス
@@ -85,6 +87,26 @@ styles-apply-the-changes-to-the = 選択した { $count } 件のスタイルに�
 styles-no-unused-styles = 未使用のスタイルはありません
 
 styles-deleted-unused-styles = 未使用のスタイルを { $count } 件削除しました
+
+styles-deleted-style = スタイル「{ $arg1 }」を削除しました
+
+styles-deleted-styles = スタイルを { $count } 件削除しました
+
+styles-used-by-lines =
+    { $count ->
+        [0] 使用していた行はありません。
+       *[other] { $count } 行で使用していました。
+    }
+
+styles-from-the-catalogue-named = カタログ「{ $arg1 }」から削除しました。
+
+styles-delete-the-style = スタイル「{ $arg1 }」を削除しますか？
+
+styles-delete-the-styles = { $count } 件のスタイルを削除しますか？
+
+styles-this-can-t-be-undone = この操作は元に戻せません。
+
+styles-changed-nothing-deleted = この確認を開いている間にスタイルが変更されたため、何も削除されませんでした。
 
 styles-every-style-is-used-by = すべてのスタイルが使用されています。
 
@@ -122,6 +144,8 @@ styles-its-styles-go-with-it = 含まれている { $count } 件のスタイル�
 
 styles-a-style-needs-a-name = スタイル名を入力してください。
 
+styles-enter-a-number = 「{ $arg1 }」に数値を入力してください。
+
 styles-the-catalogue-already-has-a = このカタログにはすでに「{ $arg1 }」というスタイルがあります。
 
 styles-this-file-already-has-a = このファイルにはすでに「{ $arg1 }」というスタイルがあります。
@@ -155,6 +179,8 @@ styles-catalogue-styles = カタログのスタイル
 styles-styles-in-this-file = このファイルのスタイル
 
 styles-changes-not-applied = 変更は適用されませんでした
+
+styles-apply-or-revert-first = 先にスタイルマネージャーで、このスタイルの変更を適用するか元に戻してください。
 
 styles-duplicate = 複製
 
@@ -339,6 +365,10 @@ styles-text = { $arg1 }（{ $arg2 }）
 
 styles-copy-of = { $arg1 } のコピー
 
+styles-duplicated-style = スタイル「{ $arg1 }」を複製しました
+
+styles-the-copy-is-named = コピーの名前は「{ $arg1 }」です。
+
 styles-could-not-save-the-catalogue = カタログ「{ $arg1 }」を保存できませんでした。
 
 styles-could-not-delete-the-catalogue = カタログ「{ $arg1 }」を削除できませんでした。
@@ -381,9 +411,9 @@ styles-new-style-83e5cf73 = 新規スタイル…
 
 styles-edit-style-478f8bcc = スタイルを編集…
 
-styles-select-lines-with-this-style = このスタイルを使用している行を選択
+styles-open-in-style-manager = スタイルマネージャーで開く
 
-styles-copy-to-the-catalogue = カタログへコピー…
+styles-select-lines-with-this-style = このスタイルを使用している行を選択
 
 # The style step's foot line: %1 the highlighted style, %2 the active Line's number, %3 the next Line's
 styles-enter-applies-to-line-and = Enter で「{ $arg1 }」を { $arg2 } 行目に適用し、{ $arg3 } 行目へ進みます。

@@ -2,10 +2,10 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, DispatchPhase, Div, ElementId, Entity, FontWeight, Hsla,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, ScrollEvent,
-    SharedString, Size, Stateful, TextRun, WeakEntity, Window, anchored, canvas, deferred, div,
-    point, prelude::*, px, size, svg,
+    AnyElement, AnyView, App, Bounds, ClickEvent, DispatchPhase, Div, ElementId, Entity,
+    FontWeight, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder,
+    Pixels, ScrollEvent, SharedString, Size, Stateful, TextRun, WeakEntity, Window, anchored,
+    canvas, deferred, div, point, prelude::*, px, size, svg,
 };
 use hikari_a11y::ControlA11yExt as _;
 use hikari_editor_core::{
@@ -107,6 +107,7 @@ const FORMAT_TAGS: [(char, &str, &str, &str); 4] = [
 #[derive(Default, Clone)]
 pub(super) struct Anchors {
     pub style: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pub style_edit: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub actor: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub effect: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub speaker: Rc<Cell<Option<Bounds<Pixels>>>>,

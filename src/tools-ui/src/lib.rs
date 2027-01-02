@@ -1,11 +1,12 @@
 #![forbid(unsafe_code)]
 
-pub mod attachments_window;
+pub mod attachments_panel;
 pub mod cloud_styles;
 pub mod dialog_window;
-pub mod export_dialog;
+pub mod export_panel;
 pub mod external_problems;
 mod file_data_form;
+mod file_notice;
 mod file_problems;
 mod find_files;
 mod find_questions;
@@ -19,7 +20,7 @@ pub mod qt_controls;
 pub mod resample_dialog;
 mod resolution_change;
 pub mod script_properties_dialog;
-pub mod select_lines_dialog;
+pub mod select_lines_panel;
 pub mod shared_problems;
 mod shift_parts;
 pub mod shift_times_panel;
@@ -27,13 +28,16 @@ mod shift_times_state;
 mod style_catalogue_actions;
 mod style_catalogues;
 mod style_choice;
+mod style_deletion;
 mod style_direction;
 mod style_edit_request;
 mod style_following;
 mod style_included;
 mod style_list_actions;
+mod style_live;
 pub mod style_manager_panel;
 pub mod style_manager_window;
+mod style_popover;
 pub(crate) mod style_row;
 mod style_rows;
 mod style_still;
@@ -47,6 +51,7 @@ pub mod translation_matching;
 pub mod translation_panel;
 
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -58,9 +63,9 @@ use hikari_hss::{has_changed_generated_lines, without_source_stamp};
 use hikari_seams::{NoopRegexEngine, RegexEngine};
 pub(crate) use hikari_shell::with_i18n as with_app_i18n;
 use hikari_shell::{
-    CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, HotkeyWindow, Need,
-    PanelRegistrationStore, ServiceRegistryGlobal, WorkspaceHandle, commit_pending_edits,
-    needs_met,
+    CaretFixRows, CommandAvailability, CommandDescriptor, CommandError, CommandRegistry,
+    HotkeyWindow, Need, PanelRegistrationStore, ServiceRegistryGlobal, WorkspaceHandle,
+    commit_pending_edits, needs_met,
 };
 use hikari_subtitle::SubtitleFormat;
 use hikari_tools::export_steps::{
@@ -82,15 +87,16 @@ pub(crate) fn refused_edit_key(session: &DocumentSession) -> Option<&'static str
     })
 }
 
-pub use export_dialog::{
-    BeforeExportState, EXPORT_COMMAND_ID, EXPORT_FORMATS, ExportDialogView, ExportFormatMeta,
-    ExportFrameTimes, ExportLineScope, ExportLossGroup, ExportQuestion, ExportQuestionKind,
-    ExportReport, ExportScripts, ExportVideoFps, LoadedExportScripts, PluginExport,
-    PluginExportDone, PluginExportFormat, PluginExported, PluginExports, ScriptSettingsRequest,
-    Srv3ColourSlot, Srv3StyleRowState, Srv3StyleUse, encode_text_for_export,
-    export_filters_to_save, format_meta, format_meta_by_id, format_takes_encoding,
-    format_uses_frames, is_ttml_format, is_valid_language_tag, loss_description_with,
-    loss_kind_label_with, open_export_window,
+pub use attachments_panel::ATTACHMENTS_PANEL_NAME;
+pub use export_panel::{
+    BeforeExportState, EXPORT_COMMAND_ID, EXPORT_FORMATS, EXPORT_PANEL_NAME, ExportForm,
+    ExportFormatMeta, ExportFrameTimes, ExportLineScope, ExportLossGroup, ExportPanel,
+    ExportPanelRegistration, ExportQuestion, ExportQuestionKind, ExportReport, ExportScripts,
+    ExportVideoFps, LoadedExportScripts, PluginExport, PluginExportDone, PluginExportFormat,
+    PluginExported, PluginExports, ScriptSettingsRequest, Srv3ColourSlot, Srv3StyleRowState,
+    Srv3StyleUse, encode_text_for_export, export_filters_to_save, format_meta, format_meta_by_id,
+    format_takes_encoding, format_uses_frames, is_ttml_format, is_valid_language_tag,
+    loss_description_with, loss_kind_label_with, open_export_panel,
 };
 pub use external_problems::{
     ExternalProblems, ExternalProblemsChanged, ExternalSet, ExternalSetKey, external_problems,
@@ -103,12 +109,13 @@ pub use find_replace_panel::{
 };
 pub use hikari_shell::{ShownLines, shown_lines};
 pub use minor_dialogs::{
-    MediaHelperPath, begin_mkv_import, lyrics_problem_text, register_minor_dialogs,
+    KANJI_TIMER_PANEL_NAME, MediaHelperPath, REMOVE_TAGS_PANEL_NAME, begin_mkv_import,
+    lyrics_problem_text, register_minor_dialogs,
 };
 pub use problems_panel::{
-    ADD_QC_NOTE_COMMAND_ID, CaretQuickFix, EFFECTS_SOURCE, EffectsProblemsSource,
-    PROBLEMS_PANEL_NAME, ProblemEntryKind, ProblemListEntry, ProblemsPanelRegistration,
-    ProblemsPanelView, QC_DELETE_ALL_COMMAND_ID, QC_EXPORT_COMMAND_ID,
+    ADD_QC_NOTE_COMMAND_ID, CHECK_KARAOKE_COMMAND_ID, CaretQuickFix, EFFECTS_SOURCE,
+    EffectsProblemsSource, PROBLEMS_PANEL_NAME, ProblemEntryKind, ProblemListEntry,
+    ProblemsPanelRegistration, ProblemsPanelView, QC_DELETE_ALL_COMMAND_ID, QC_EXPORT_COMMAND_ID,
     QC_IMPORT_CLIPBOARD_COMMAND_ID, QC_IMPORT_COMMAND_ID, QC_MARK_ALL_NOT_DONE_COMMAND_ID,
     READING_SOURCE, ReadingProblemsSettings, ReadingProblemsSource, SHOW_PROBLEMS_COMMAND_ID,
     SeverityCountChip, SourceCountChip, TURN_INTO_NOTE_COMMAND_ID, apply_problem_fix,
@@ -122,9 +129,9 @@ pub use resolution_change::change_resolution_with_notices;
 pub use script_properties_dialog::{
     SCRIPT_PROPERTIES_COMMAND_ID, ScriptPropertiesDialogView, open_script_properties_window,
 };
-pub use select_lines_dialog::{
-    SELECT_LINES_COMMAND_ID, SelectLinesDialogView, open_select_lines_window,
-    select_lines_with_style,
+pub use select_lines_panel::{
+    SELECT_LINES_COMMAND_ID, SELECT_LINES_PANEL_NAME, SelectLinesPanel,
+    SelectLinesPanelRegistration, open_select_lines, select_lines_with_style,
 };
 pub use shared_problems::{SharedProblems, SharedProblemsChanged, shared_problems};
 pub use shift_times_panel::{
@@ -149,8 +156,8 @@ pub use timing_postprocessor_panel::{
     TimingPostprocessorPanelRegistration, open_timing_assistant, run_timing_postprocessor,
 };
 pub use translation_matching::{
-    PASTE_TRANSLATION_COMMAND_ID, TRANSLATION_MATCHING_COMMAND_ID, TranslationMatchingView,
-    can_shift_translation, paste_translation_file, shift_translation,
+    PASTE_TRANSLATION_COMMAND_ID, TRANSLATION_MATCHING_COMMAND_ID, can_shift_translation,
+    paste_translation_file, shift_translation,
 };
 pub use translation_panel::{
     ORIGINAL_PANEL_NAME, OriginalTextPanelRegistration, OriginalTextPanelView,
@@ -466,10 +473,10 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
         let own = (ws.active_document())
             .filter(|_| target.format == ExportFormat::Ass || hss.is_some())
             .and_then(|id| ws.destination(id));
-        if let Some(reason) = export_dialog::kept_file_text(&dest, own, cx) {
+        if let Some(reason) = export_panel::kept_file_text(&dest, own, cx) {
             return Err(CommandError::Execution(reason));
         }
-        let document = export_dialog::document_with_draft(session_entity.read(cx));
+        let document = export_panel::document_with_draft(session_entity.read(cx));
         let options = ExportOptions {
             lines: scope.lines(&session_entity, cx),
             ..Default::default()
@@ -499,7 +506,7 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
         }
         let cancel = AtomicBool::new(false);
         let ctx = ExportStepsContext {
-            timecodes: export_dialog::export_frame_times(cx),
+            timecodes: export_panel::export_frame_times(cx),
             filters: None,
             started: None,
         };
@@ -521,20 +528,20 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
                 ran_steps.push(step.name.clone());
             }
         }
-        export_dialog::keep_step_lines(&mut options.lines, &before, &steps_result.document);
+        export_panel::keep_step_lines(&mut options.lines, &before, &steps_result.document);
         working_doc = steps_result.document;
     }
 
     let exported = export_document(&working_doc, target.format, &options);
     if !exported.refusal.is_empty() {
-        let reason = export_dialog::refusal_text(&exported.refusal, cx);
+        let reason = export_panel::refusal_text(&exported.refusal, cx);
         return Err(CommandError::Execution(reason));
     }
     let mut bytes = exported.bytes;
     if is_ass_of_hss && has_changed_generated_lines(&bytes) {
         bytes = without_source_stamp(&bytes);
     }
-    export_dialog::write_export(&dest, &bytes)
+    export_panel::write_export(&dest, &bytes)
         .map_err(|err| CommandError::Execution(err.text(&dest, cx)))?;
 
     Ok(json!({
@@ -561,13 +568,19 @@ type QcMenuCommand = (
 
 pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
     cx.set_global(style_manager_window::StyleCatalogDir(style_catalog_dir));
+    hikari_shell::register_style_popover_provider(style_popover::LineStylePopovers, cx);
     cx.set_global(hikari_shell::NewFileStylesSource(
         style_catalogues::new_file_styles,
     ));
     if cx.has_global::<PanelRegistrationStore>() {
         cx.update_global::<PanelRegistrationStore, _>(|store, _| {
             store.register(FindReplacePanelRegistration);
+            store.register(SelectLinesPanelRegistration);
             store.register(ShiftTimesPanelRegistration);
+            store.register(minor_dialogs::RemoveTagsPanelRegistration);
+            store.register(attachments_panel::AttachmentsPanelRegistration);
+            store.register(minor_dialogs::KanjiTimerPanelRegistration);
+            store.register(ExportPanelRegistration);
             store.register(TimingPostprocessorPanelRegistration);
             store.register(StyleManagerPanelRegistration);
             store.register(ProblemsPanelRegistration);
@@ -575,7 +588,9 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
         });
     }
 
+    translation_matching::register_translation_matching_menu(cx);
     problems_panel::ensure_qc_notes_panel(cx);
+    cx.set_global(CaretFixRows(Rc::new(problems_panel::caret_fix_menu_rows)));
     hikari_shell::register_panel_menu(cx, PROBLEMS_PANEL_NAME, |_| qc_notes_menu_rows());
 
     if cx.has_global::<CommandRegistry>() {
@@ -607,10 +622,10 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
             translation_panel::register_translation_mode_state(reg);
             translation_matching::register_translation_matching_commands(reg);
 
-            reg.register_handler(EXPORT_COMMAND_ID, |args, window, cx| {
+            reg.register_handler(EXPORT_COMMAND_ID, |args, _window, cx| {
                 if is_empty_command_args(args) {
-                    open_export_window(window, cx)?;
-                    return Ok(json!({ "dialog": "export" }));
+                    open_export_panel(cx)?;
+                    return Ok(json!({ "panel": EXPORT_PANEL_NAME }));
                 }
                 run_export_command(args, cx)
             });
@@ -619,6 +634,12 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
             reg.register_handler(FIND_REPLACE_COMMAND_ID, |args, _window, cx| {
                 run_find_replace_command(args, cx)
             });
+
+            reg.register_handler(SELECT_LINES_COMMAND_ID, |_args, _window, cx| {
+                open_select_lines(cx)?;
+                Ok(json!({ "panel": SELECT_LINES_PANEL_NAME }))
+            });
+            reg.set_needs(SELECT_LINES_COMMAND_ID, &[Need::ActiveLine]);
 
             reg.register_handler(ADD_QC_NOTE_COMMAND_ID, |args, _window, cx| {
                 let ms = args.get("ms").and_then(Value::as_i64);
@@ -643,11 +664,24 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
                 }
                 let line = args.get("line").and_then(Value::as_u64).map(LineId);
                 let block = args.get("block").and_then(Value::as_str).map(str::to_owned);
-                problems_panel::in_shown_qc_notes_panel(cx, move |panel, window, cx| {
-                    panel.show_problems(line, block.as_deref(), window, cx);
+                let notes_on =
+                    line.filter(|_| args.get("notes").and_then(Value::as_bool) == Some(true));
+                problems_panel::in_shown_qc_notes_panel(
+                    cx,
+                    move |panel, window, cx| match notes_on {
+                        Some(line) => panel.show_notes(line, window, cx),
+                        None => panel.show_problems(line, block.as_deref(), window, cx),
+                    },
+                );
+                Ok(json!({ "panel": PROBLEMS_PANEL_NAME }))
+            });
+            reg.register_handler(CHECK_KARAOKE_COMMAND_ID, |_args, _window, cx| {
+                problems_panel::in_shown_qc_notes_panel(cx, |panel, window, cx| {
+                    panel.show_karaoke_problems(window, cx);
                 });
                 Ok(json!({ "panel": PROBLEMS_PANEL_NAME }))
             });
+            reg.set_needs(CHECK_KARAOKE_COMMAND_ID, &[Need::Document]);
             reg.register(CommandDescriptor::custom(
                 TURN_INTO_NOTE_COMMAND_ID,
                 HotkeyWindow::Global,
@@ -669,7 +703,12 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
                 });
                 reg.set_availability(cmd, require_open_document);
             }
-            reg.register_handler(problems_panel::QUICK_FIX_COMMAND_ID, |_args, window, cx| {
+            reg.register_handler(problems_panel::QUICK_FIX_COMMAND_ID, |args, window, cx| {
+                let fix = args.get("fix").and_then(Value::as_u64);
+                if let Some((problem, fix)) = args.get("problem").and_then(Value::as_str).zip(fix) {
+                    problems_panel::apply_chosen_fix(problem, fix as usize, cx);
+                    return Ok(json!({ "handled": true }));
+                }
                 let Some(window) = window else {
                     return Err(CommandError::WindowRequired(
                         problems_panel::QUICK_FIX_COMMAND_ID.into(),
@@ -725,13 +764,7 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
             }
 
             type DialogOpener = fn(Option<&mut gpui::Window>, &mut App) -> Result<(), CommandError>;
-            let dialogs: [(&str, &str, &'static [Need], DialogOpener); 3] = [
-                (
-                    SELECT_LINES_COMMAND_ID,
-                    "select_lines",
-                    &[Need::ActiveLine],
-                    open_select_lines_window,
-                ),
+            let dialogs: [(&str, &str, &'static [Need], DialogOpener); 2] = [
                 (
                     SCRIPT_PROPERTIES_COMMAND_ID,
                     "script_properties",
@@ -771,6 +804,6 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
             });
             reg.set_needs(CLEAN_STYLES_COMMAND_ID, &[Need::Document]);
         });
-        attachments_window::register_attachments_command(cx);
+        attachments_panel::register_attachments_command(cx);
     }
 }

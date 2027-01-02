@@ -103,6 +103,14 @@ tags-line-s-change =
        *[other] เปลี่ยน { $count } บรรทัด
     }
 
+tags-change-line-s =
+    { $count ->
+        [0] เปลี่ยนบรรทัด
+       *[other] เปลี่ยน { $count } บรรทัด
+    }
+
+tags-lines-changed = เปลี่ยนแล้ว { $count } บรรทัด
+
 tags-deleted-e9409ff6 =
     { $count ->
         [0] ไม่มีรายการที่ลบ
@@ -115,7 +123,3 @@ tags-first-shown =
         [1] แสดง 1 บรรทัดแรก
        *[other] แสดง { $count } บรรทัดแรก
     }
-
-tags-remove = ลบ
-
-tags-cancel = ยกเลิก

@@ -1,7 +1,5 @@
 video-reset = リセット
 
-video-ok = OK
-
 video-aspect-ratio-ba72cf54 = アスペクト比
 
 video-taller = 縦長
@@ -328,9 +326,9 @@ video-event-s-bitmap-s-mpx = { $arg1 } イベント、{ $arg2 } ビットマッ�
 # Over the video: of the shown events, %1 use  lur or  e and %2 a drawing clip or iclip
 video-with-blur-with-a-vector = ぼかし使用 { $arg1 } 件、ベクタークリップ使用 { $arg2 } 件
 
-video-open-the-next-video-in = このフォルダー内の次の動画を開きますか？
+video-no-next-video = このフォルダーに次の動画はありません。
 
-video-open-the-previous-video-in = このフォルダー内の前の動画を開きますか？
+video-no-previous-video = このフォルダーに前の動画はありません。
 
 video-open = 開く
 

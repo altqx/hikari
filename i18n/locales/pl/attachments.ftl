@@ -8,6 +8,8 @@ attachments-attachments-67eef1e3 = Załączniki
 
 attachments-could-not-read-nothing-was = Nie udało się odczytać „{ $arg1 }”. Nic nie załączono.
 
+attachments-not-fonts-or-images = Nie udało się załączyć { $arg1 }. Załączać można tylko czcionki i obrazy.
+
 attachments-attachments-22ca1048 = Załączniki…
 
 attachments-lists-the-fonts-and-graphics = Wyświetla czcionki i grafiki załączone do napisów
@@ -26,15 +28,29 @@ attachments-extract-50747070 = Wyodrębnij
 
 attachments-could-not-write = Nie udało się zapisać { $arg1 }.
 
+attachments-extracted =
+    { $count ->
+        [one] Wyodrębniono { $count } załącznik
+        [few] Wyodrębniono { $count } załączniki
+       *[other] Wyodrębniono { $count } załączników
+    }
+
+attachments-removed =
+    { $count ->
+        [one] Usunięto { $count } załącznik
+        [few] Usunięto { $count } załączniki
+       *[other] Usunięto { $count } załączników
+    }
+
+attachments-show-the-folder = Pokaż folder
+
 attachments-already-exists-replace-it = „{ $arg1 }” już istnieje. Zastąpić?
 
 attachments-replace = Zastąp
 
-attachments-name = Nazwa
+attachments-replace-all = Zastąp wszystkie
 
-attachments-type = Typ
-
-attachments-size = Rozmiar
+attachments-skip = Pomiń
 
 attachments-these-subtitles-have-no-attachments = Te napisy nie mają załączników.
 
@@ -46,6 +62,8 @@ attachments-graphic = Grafika
 
 attachments-attached-fonts-are-used-to = Załączone czcionki są zapisywane w pliku i renderują jego napisy. Wyodrębnienie zapisuje kopię bez zmiany napisów.
 
+attachments-drop-files-here = Możesz też upuścić tutaj pliki czcionek i obrazów.
+
 attachments-attach-font = Załącz czcionkę…
 
 attachments-attach-graphic = Załącz grafikę…
@@ -53,8 +71,6 @@ attachments-attach-graphic = Załącz grafikę…
 attachments-extract-f61e919d = Wyodrębnij…
 
 attachments-remove = Usuń
-
-attachments-close = Zamknij
 
 attachments-font-files-ttf-ttc-otf = Pliki czcionek (*.ttf *.ttc *.otf *.otc)
 

@@ -22,7 +22,7 @@ use hikari_shell::{
     SettingsPageRegistration, SettingsPageState, SettingsSectionMeta, SettingsTab, active_theme,
     colour_to_rgba,
 };
-use hikari_theme::IconBridge;
+use hikari_theme::{IconBridge, TypeRole, UiFontStyled as _};
 use serde_json::{Map, Value, json};
 
 use crate::runtime::{ManagedPluginSnapshot, PluginRuntimeGlobal};
@@ -911,7 +911,12 @@ impl PluginsSettingsPageView {
             .child(header);
         let note = row.note();
         if !note.is_empty() {
-            column = column.child(div().text_size(px(12.0)).text_color(muted).child(note));
+            column = column.child(
+                div()
+                    .type_role(TypeRole::SMALL, cx)
+                    .text_color(muted)
+                    .child(note),
+            );
         }
         if let Some(elsewhere) = self.elsewhere(row, cx) {
             let (label, target) = match elsewhere {
@@ -923,7 +928,7 @@ impl PluginsSettingsPageView {
             };
             let mut note = div()
                 .id(part_id("settingElsewhere", &key))
-                .text_size(px(12.0))
+                .type_role(TypeRole::SMALL, cx)
                 .text_color(muted)
                 .child(label);
             if let Some(target) = target {

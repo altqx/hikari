@@ -50,7 +50,6 @@ matroska-mux-retry = மீண்டும் முயல்
 matroska-mux-edit = திருத்து
 matroska-mux-show-log = பதிவைக் காட்டு
 matroska-mux-chapters-empty = இந்தக் கோப்பில் அத்தியாயங்கள் இல்லை
-matroska-mux-add-chapter-here = இங்கே அத்தியாயத்தைச் சேர்
 matroska-mux-edit-chapters = அத்தியாயங்களைத் திருத்து…
 matroska-mux-tab-output = வெளியீடு
 matroska-mux-tab-attachments = இணைப்புகள்
@@ -64,6 +63,7 @@ matroska-mux-state-done = முடிந்தது
 matroska-mux-state-done-with-warnings = எச்சரிக்கைகளுடன் முடிந்தது
 matroska-mux-state-failed = தோல்வியடைந்தது
 matroska-mux-state-cancelled = ரத்துசெய்யப்பட்டது
+matroska-mux-state-held = திருத்தப்படுகிறது
 matroska-mux-chapter-hidden = மறைக்கப்பட்டது
 matroska-mux-field-name = பெயர்
 matroska-mux-field-language = மொழி
@@ -137,9 +137,24 @@ matroska-mux-chapter-number = அத்தியாயம் { $arg1 }
 matroska-add-chapter = அத்தியாயத்தைச் சேர்
 matroska-go-to-chapter = அத்தியாயத்திற்குச் செல்
 matroska-rename-chapter = அத்தியாயத்தை மறுபெயரிடு
+matroska-rename-edition = பதிப்பை மறுபெயரிடு
+matroska-edit-chapter-start = தொடக்க நேரத்தைத் திருத்து
+matroska-edit-chapter-end = முடிவு நேரத்தைத் திருத்து
+matroska-edit-chapter-names = அத்தியாயப் பெயர்களைத் திருத்து
+matroska-chapter-start-to-video = தொடக்கத்தை வீடியோ நேரத்திற்கு அமை
 matroska-hide-chapter = அத்தியாயத்தை மறை
 matroska-show-chapter = அத்தியாயத்தைக் காட்டு
+matroska-change-chapter-settings = அத்தியாய அமைப்புகளை மாற்று
+matroska-change-edition-settings = பதிப்பு அமைப்புகளை மாற்று
 matroska-delete-chapter = அத்தியாயத்தை நீக்கு
+matroska-delete-edition = பதிப்பை நீக்கு
+matroska-deleted-chapter = “{ $name }” அத்தியாயம் நீக்கப்பட்டது
+matroska-deleted-edition = “{ $name }” பதிப்பு நீக்கப்பட்டது
+matroska-deleted-with-chapters =
+    { $count ->
+        [one] அதிலிருந்த { $count } அத்தியாயமும் நீக்கப்பட்டது.
+       *[other] அதிலிருந்த { $count } அத்தியாயங்களும் நீக்கப்பட்டன.
+    }
 matroska-chapter-name = அத்தியாயப் பெயர்
 matroska-chapter-starts-here-already = இந்தச் சட்டகத்தில் ஏற்கெனவே ஓர் அத்தியாயம் தொடங்குகிறது.
 matroska-chapters-not-changed = அத்தியாயங்களை மாற்ற முடியவில்லை
@@ -170,29 +185,24 @@ matroska-chapters-names-help = { "{n}" } என்பது அத்திய�
 matroska-chapters-add = சேர்
 matroska-chapters-not-read = அத்தியாயங்களைப் படிக்க முடியவில்லை
 matroska-no-chapters-found = அத்தியாயங்கள் எதுவும் கிடைக்கவில்லை
-matroska-chapters-already-here = அத்தியாயங்களை இறக்குமதி செய்
-matroska-file-has-chapters =
+matroska-chapters-added =
     { $count ->
-        [one] இந்தக் கோப்பில் ஏற்கெனவே { $count } அத்தியாயம் உள்ளது.
-       *[other] இந்தக் கோப்பில் ஏற்கெனவே { $count } அத்தியாயங்கள் உள்ளன.
+        [one] { $count } அத்தியாயம் சேர்க்கப்பட்டது
+       *[other] { $count } அத்தியாயங்கள் சேர்க்கப்பட்டன
     }
-matroska-default-edition-has-chapters =
+matroska-chapters-kept =
     { $count ->
-        [one] இயல்புநிலை பதிப்பில் ஏற்கெனவே { $count } அத்தியாயம் உள்ளது. பிற பதிப்புகள் அப்படியே இருக்கும்.
-       *[other] இயல்புநிலை பதிப்பில் ஏற்கெனவே { $count } அத்தியாயங்கள் உள்ளன. பிற பதிப்புகள் அப்படியே இருக்கும்.
+        [one] ஏற்கெனவே இருந்த { $count } அத்தியாயம் வைத்திருக்கப்பட்டது.
+       *[other] ஏற்கெனவே இருந்த { $count } அத்தியாயங்கள் வைத்திருக்கப்பட்டன.
     }
-matroska-chapters-keep-both = இரண்டையும் வை
-matroska-chapters-in-another-edition = அத்தியாயங்கள் வேறொரு பதிப்பில் சேமிக்கப்பட்டுள்ளன. அவற்றைக் காண அத்தியாயங்களைத் திருத்து என்பதைத் திறக்கவும்.
+matroska-chapters-source-lines =
+    { $count ->
+        [one] { $count } மூல வரி இன்னும் கோப்பில் உள்ளது.
+       *[other] { $count } மூல வரிகள் இன்னும் கோப்பில் உள்ளன.
+    }
+matroska-chapters-in-another-edition = புதிய அத்தியாயங்கள் வேறொரு பதிப்பில் உள்ளன.
 matroska-chapters-replace = மாற்று
-matroska-chapters-delete-marked-lines =
-    { $count ->
-        [one] அத்தியாயம் சேர்க்கப்பட்டது. { $count } மூல வரியை நீக்கவா?
-       *[other] அத்தியாயங்கள் சேர்க்கப்பட்டன. { $count } மூல வரிகளை நீக்கவா?
-    }
 matroska-delete-lines = வரிகளை நீக்கு
-matroska-keep-lines = வரிகளை வை
-matroska-edit-chapters-title = அத்தியாயங்களைத் திருத்து
-matroska-edit-chapters-title-of = அத்தியாயங்களைத் திருத்து · { $name }
 matroska-edition-number = பதிப்பு { $arg1 }
 matroska-edition-default = இயல்புநிலை
 matroska-edition-ordered = வரிசைப்படுத்தப்பட்டது
@@ -202,33 +212,25 @@ matroska-chapter-enabled = இயக்கப்பட்டது
 matroska-add-edition = பதிப்பைச் சேர்
 matroska-nest-chapter = உள்ளமை
 matroska-move-chapter-out = வெளியே நகர்த்து
-matroska-delete = நீக்கு
+matroska-move-chapter = அத்தியாயத்தை நகர்த்து
+matroska-move-chapter-up = மேலே நகர்த்து
+matroska-move-chapter-down = கீழே நகர்த்து
+matroska-move-chapter-to-edition = பதிப்புக்கு நகர்த்து
 matroska-add-language = மொழியைச் சேர்
 matroska-remove-language = அகற்று
 matroska-chapters-renumber = பெயர்களை மீண்டும் எண்ணிடு…
+matroska-renumber-chapters = பெயர்களை மீண்டும் எண்ணிடு
 matroska-chapters-shift = நேரங்களை நகர்த்து…
+matroska-shift-chapters = நேரங்களை நகர்த்து
 matroska-chapters-snap = சட்டகங்களுக்கு ஒட்டிப் பொருத்து
-matroska-chapters-shift-by = நகர்த்தும் அளவு
 matroska-chapters-shift-help = எல்லாப் பதிப்புகளிலும் அத்தியாயங்களை நகர்த்தும். முன்னதாக நகர்த்த எதிர்மறை மதிப்பைப் பயன்படுத்தவும்.
 matroska-chapters-shift-too-far = சில அத்தியாயங்கள் 0:00 இல் நின்று மேற்பொருந்தும்.
 matroska-chapters-renumber-help = தேர்ந்தெடுத்த பதிப்பில் உள்ள அத்தியாயங்களை மறுபெயரிடும். அத்தியாய எண்ணிற்கு { "{n}" } ஐப் பயன்படுத்தவும்.
-matroska-chapters-apply = பயன்படுத்து
-matroska-chapters-save = சேமி
-matroska-chapters-discard = கைவிடு
-matroska-chapters-save-changes = அத்தியாய மாற்றங்களைச் சேமிக்கவா?
-matroska-chapters-delete-edition =
-    { $count ->
-        [one] இந்தப் பதிப்பை அதன் { $count } அத்தியாயத்துடன் நீக்கவா?
-       *[other] இந்தப் பதிப்பை அதன் { $count } அத்தியாயங்களுடன் நீக்கவா?
-    }
-matroska-show-chapter-fault = காட்டு
 matroska-chapter-time-not-read = 0:01:30.090 வடிவத்தைப் பயன்படுத்தவும்.
 matroska-chapter-language-not-read = ஒவ்வொரு பெயருக்கும் en அல்லது pt-BR போன்ற மொழிக் குறிச்சொல் தேவை.
 matroska-chapter-ends-before-start = ஒவ்வொரு அத்தியாயமும் தொடங்கிய பிறகே முடிய வேண்டும்.
 matroska-chapter-needs-end = வரிசைப்படுத்தப்பட்ட பதிப்பில் ஒவ்வொரு அத்தியாயத்திற்கும் முடிவு நேரம் தேவை.
 matroska-chapter-two-names = இரு பெயர்கள் ஒரே மொழியைக் கொண்டுள்ளன.
-matroska-chapters-file-closed = இந்தக் கோப்பு மூடப்பட்டதால் அதன் அத்தியாயங்களைச் சேமிக்க முடியாது.
-matroska-chapters-changed-since = கோப்பின் அத்தியாயங்கள் வட்டில் மாறியுள்ளன. உங்கள் மாற்றங்களால் அவற்றை மேலெழுதவா?
 
 matroska-mux-preset = முன்னமைவு
 matroska-mux-preset-this-project = இந்தத் திட்டப்பணி

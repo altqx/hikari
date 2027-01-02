@@ -1,7 +1,5 @@
 video-reset = Redefinir
 
-video-ok = OK
-
 video-aspect-ratio-ba72cf54 = Proporção
 
 video-taller = Mais alto
@@ -333,9 +331,9 @@ video-event-s-bitmap-s-mpx = { $arg1 } evento(s), { $arg2 } bitmap(s), { $arg3 }
 # Over the video: of the shown events, %1 use  lur or  e and %2 a drawing clip or iclip
 video-with-blur-with-a-vector = { $arg1 } com desfoque, { $arg2 } com recorte vetorial
 
-video-open-the-next-video-in = Abrir o próximo vídeo nesta pasta?
+video-no-next-video = Não há próximo vídeo nesta pasta.
 
-video-open-the-previous-video-in = Abrir o vídeo anterior nesta pasta?
+video-no-previous-video = Não há vídeo anterior nesta pasta.
 
 video-open = Abrir
 

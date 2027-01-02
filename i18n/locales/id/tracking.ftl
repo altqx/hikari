@@ -46,6 +46,24 @@ tracking-the-plane-is-saved-with = Bidang disimpan bersama tiap baris untuk alat
 
 tracking-frames-3b0f5b9f = { $arg1 } · bingkai { $arg2 }–{ $arg3 }
 
+tracking-the-lines-changed = Baris ini berubah setelah dibaca.
+
+tracking-the-lines-are-gone = Baris ini tidak lagi ada di dokumen.
+
+tracking-the-video-changed = Video berubah setelah baris ini dibaca.
+
+tracking-the-lines-are-in-another-tab = Baris ini ada di tab yang tidak sedang ditampilkan.
+
+tracking-read-the-lines-again = Baca ulang baris
+
+tracking-use-the-selected-lines = Gunakan baris terpilih
+
+tracking-use-the-current-frame = Gunakan bingkai saat ini
+
+tracking-the-video-is-on-no-frame = Video tidak berada pada bingkai baris ini.
+
+tracking-applied-to-line-s = Diterapkan ke { $count } baris.
+
 tracking-apply = Terapkan
 
 tracking-cancel = Batal

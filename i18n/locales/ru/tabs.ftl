@@ -32,6 +32,10 @@ tabs-close-tabs-to-the-right = Закрыть вкладки справа
 
 tabs-close-all-tabs-78c4326d = Закрыть все вкладки
 
+tabs-reopen-closed-tab = Открыть закрытую вкладку
+
+tabs-closed-file-is-gone = Файла «{ $name }» больше нет на диске, поэтому его вкладку нельзя открыть снова.
+
 tabs-subtitle-comparison = Сравнение субтитров
 
 tabs-compare-by-times = Сравнить по времени
@@ -48,27 +52,7 @@ tabs-compare = Сравнить
 
 tabs-turn-off-comparison = Выключить сравнение
 
-tabs-close-the-tab = Закрыть вкладку?
-
-tabs-close-all-tabs-6e2e37c9 =
-    { $count ->
-        [one] Закрыть { $count } вкладку?
-        [few] Закрыть все { $count } вкладки?
-        [many] Закрыть все { $count } вкладок?
-       *[other] Закрыть все { $count } вкладки?
-    }
-
-tabs-you-are-asked-about-unsaved = При наличии несохранённых изменений программа спросит о сохранении.
-
-tabs-cancel = Отмена
-
-tabs-open-video = Открыть видео
-
 tabs-open-with-the-video = Открыть «{ $arg1 }» вместе с видео?
-
-tabs-it-is-next-to-and = Найдено рядом с «{ $arg1 }» с совпадающим именем.
-
-tabs-open-both = Открыть оба
 
 tabs-video-only = Только видео
 

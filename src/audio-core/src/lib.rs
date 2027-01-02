@@ -11,7 +11,6 @@ pub mod helper_client;
 pub mod kana;
 pub mod kanji_timer;
 pub mod kanji_timer_controller;
-pub mod karaoke_check_controller;
 pub mod karaoke_split;
 pub mod karaoke_tap;
 pub mod lyrics_insert;
@@ -73,9 +72,6 @@ pub use kanji_timer_controller::{
     KanjiTimerOptions, KanjiTimerProblem, KanjiWindowGroup, KanjiWindowSyllable,
     SETTING_KANJI_TIMER_FURIGANA, SETTING_KANJI_TIMER_MULTI, SETTING_KANJI_TIMER_SUGGEST,
     SHOWN_GROUPS,
-};
-pub use karaoke_check_controller::{
-    KaraokeCheckReport, KaraokeCheckRow, check_session_karaoke, show_karaoke_line,
 };
 pub use karaoke_split::{
     Hyphenation, KARAOKE_AUTO_SPLIT_MOST, KaraokeCharClass, KaraokeSplitRules, ascii_punct,

@@ -8,6 +8,7 @@ use gpui::{
     ScrollHandle, SharedString, Styled as _, Window, div, px,
 };
 use gpui_component::input::InputState;
+use hikari_document::{CommandRefusal, DocumentSession};
 use hikari_settings::WindowId;
 use hikari_shell::controls::{
     Button, CheckBox, ComboBox, EditableComboBox, FieldError, ScrollBar, Segment, SegmentedButtons,
@@ -15,8 +16,9 @@ use hikari_shell::controls::{
 };
 pub(crate) use hikari_shell::tr;
 use hikari_shell::{
-    AdmitClose, DialogContent, DialogWindowHandle, DialogWindowSpec, LocaleDirectionExt as _,
-    Modality, active_theme, colour_to_rgba, open_dialog_window, program_direction, shell_window_of,
+    DialogContent, DialogWindowHandle, DialogWindowSpec, DocumentSessionEntity,
+    LocaleDirectionExt as _, LogSeverity, Modality, active_theme, colour_to_rgba, log_notice,
+    open_dialog_window, program_direction, shell_window_of,
 };
 use hikari_theme::{Colour, Roles, TypeRole, UiFont, UiFontStyled as _};
 
@@ -26,6 +28,51 @@ pub(crate) const DEMI_BOLD: FontWeight = FontWeight::SEMIBOLD;
 
 pub(crate) fn tr_args(cx: &App, id: &str, args: &[(&str, hikari_i18n::FluentValue<'_>)]) -> String {
     hikari_shell::tr_args(cx, id, args)
+}
+
+pub(crate) const NOTHING_CHANGED: &str = "grid-nothing-was-changed";
+
+pub(crate) fn say_refused(title: &str, reason: &str, cx: &mut App) {
+    let (title, reason) = (tr(cx, title), tr(cx, reason));
+    log_notice(cx, LogSeverity::Error, title, reason);
+}
+
+/// Whether the edit went through; says why when it didn't.
+pub(crate) fn accepted(
+    done: Result<(), CommandRefusal>,
+    title: &str,
+    session: &Entity<DocumentSessionEntity>,
+    cx: &mut App,
+) -> bool {
+    let Err(refusal) = done else {
+        return true;
+    };
+    let document_named_the_lines = refusal == CommandRefusal::LockedLines;
+    if !document_named_the_lines {
+        let reason = crate::refused_edit_key(session.read(cx).session());
+        say_refused(title, reason.unwrap_or(NOTHING_CHANGED), cx);
+    }
+    false
+}
+
+/// Runs `edit`; says why when it is refused, or `unchanged` when it has nothing to do.
+pub(crate) fn run_edit(
+    title: &str,
+    unchanged: &str,
+    session: &Entity<DocumentSessionEntity>,
+    cx: &mut App,
+    edit: impl FnOnce(&mut DocumentSession) -> Result<(), CommandRefusal>,
+) -> bool {
+    let before = session.read(cx).session().revision();
+    let done = session.update(cx, |session, cx| session.update_session(cx, edit));
+    if !accepted(done, title, session, cx) {
+        return false;
+    }
+    let changed = session.read(cx).session().revision() != before;
+    if !changed {
+        say_refused(title, unchanged, cx);
+    }
+    changed
 }
 
 #[derive(Clone, Copy)]
@@ -73,31 +120,16 @@ pub(crate) trait DialogBody: DialogContent + Focusable {
     fn natural_width(&self) -> f32 {
         0.0
     }
-    fn resizable(&self) -> bool {
-        false
-    }
     fn body_width(&self) -> f32 {
         self.natural_width() - 2.0 * BODY_MARGIN
     }
     fn initial_focus(&self, _cx: &App) -> Option<FocusHandle> {
         None
     }
-    fn plain_initial_focus(&self) -> bool {
-        false
-    }
     fn default_button(&self, _cx: &App) -> Option<FocusHandle> {
         None
     }
     fn press_enter(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {}
-    fn closed(&mut self, _cx: &mut App) {}
-    /// qt-final's `onClosing`, under the rules of `DialogWindowSpec::admit_close`. The answer can
-    /// be asked for while the dialog updates itself, so it may use the dialog only from `cx.defer`.
-    fn admit_close(&self, _cx: &Context<Self>) -> Option<AdmitClose> {
-        None
-    }
-    fn shrink_height(&self) -> f32 {
-        0.0
-    }
 }
 
 #[derive(Default)]
@@ -178,21 +210,15 @@ fn open_deferred<V: DialogBody + 'static>(
                 None => {
                     let build = build.take().expect("dialog builder called once");
                     let view = cx.new(|cx| build(window, cx));
-                    cx.observe_release(&view, |view, cx| view.closed(cx))
-                        .detach();
                     let v = view.read(cx);
                     let mut spec = DialogWindowSpec::new(id, v.title(cx));
-                    spec.resizable = v.resizable();
                     spec.initial_focus = v.initial_focus(cx);
-                    spec.plain_initial_focus = v.plain_initial_focus();
                     spec.default_button = v.default_button(cx);
                     spec.modality = if modal {
                         Modality::Window
                     } else {
                         Modality::None
                     };
-                    spec.shrink.height = px(v.shrink_height());
-                    spec.admit_close = view.update(cx, |view, cx| view.admit_close(cx));
                     let enter_view = view.downgrade();
                     spec.on_enter = Some(Rc::new(move |window, cx| {
                         let _ = enter_view.update(cx, |view, cx| view.press_enter(window, cx));

@@ -388,7 +388,6 @@ hss-gallery-step = 套用卡拉OK 範本
 
 hss-generated-remove = 移除特效
 
-hss-generated-undo = 復原
 
 hss-change-line = 僅修改此列
 
@@ -466,9 +465,9 @@ hss-hide-in-the-preview = 在預覽中隱藏
 
 hss-update-rules = 更新規則
 
-hss-update-rules-title = 要更新規則嗎？
+hss-rules-updated = 已更新規則
 
-hss-update-rules-text = 產生列可能會略有變化，此操作可復原。
+hss-rules-updated-text = 產生列的外觀可能會略有變化。
 
 hss-generated-included = 未烘焙：第 { $line } 列來自引入的檔案，請在該檔案中烘焙。
 

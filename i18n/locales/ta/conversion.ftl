@@ -14,6 +14,8 @@ conversion-new-fps = புதிய FPS
 
 conversion-every-start-and-end-time = ஒவ்வொரு தொடக்க, இறுதி நேரமும் × { $arg1 }
 
+conversion-example-line = வரி { $row }: { $before } → { $after }
+
 conversion-change-fps = FPS-ஐ மாற்று
 
 conversion-keep-as-is = அப்படியே வை
@@ -73,6 +75,12 @@ conversion-sign = குறி
 conversion-also-set-the-layout-resolution = தளவமைப்புத் தெளிவுத்திறனையும் வீடியோவுடையதாக ({ $arg1 } × { $arg2 }) அமை
 
 conversion-don-t-ask-again = மீண்டும் கேட்காதே
+
+conversion-more-options = மேலும் விருப்பங்கள்…
+
+conversion-the-subtitles-now-fit = வசன வரிகள் இப்போது வீடியோவுக்குப் பொருந்துகின்றன, { $arg1 } × { $arg2 }.
+
+conversion-the-script-resolution-is-now = ச்கிரிப்ட் தெளிவுத்திறன் இப்போது { $arg1 } × { $arg2 }.
 
 conversion-text-keeps-its-proportions-positions = உரை தன் விகிதங்களைத் தக்கவைக்கும். நிலைகள் புதிய படத்தைப் பின்பற்றும்.
 

@@ -302,7 +302,7 @@ main-window-bake-all = &Utrwal wszystko
 
 main-window-reroll-all = &Wylosuj wszystko ponownie
 
-main-window-update-rules = Zaktualizuj &reguły…
+main-window-update-rules = Zaktualizuj &reguły
 
 main-window-run-templates = Uruchom &szablony
 
@@ -437,6 +437,12 @@ main-window-the-video-is-and-the = Wideo ma rozdzielczość { $arg1 }, a rozdzie
 main-window-their-aspect-ratios-differ-set = Ich proporcje obrazu się różnią. Ustawić rozdzielczość układu jak w wideo?
 
 main-window-this-is-usually-fine-if = Zwykle nie stanowi to problemu. Jeśli napisy nie są jeszcze sformatowane i planujesz typesetting na tym wideo, dopasuj rozdzielczość układu do wideo.
+
+main-window-the-ycbcr-matrix-is-now = Macierz YCbCr to teraz { $arg1 }.
+
+main-window-the-colours-were-converted = Przekonwertowano kolory, a macierz YCbCr to teraz { $arg1 }.
+
+main-window-the-layout-resolution-is-now = Rozdzielczość układu to teraz { $arg1 }.
 
 main-window-inserts-a-hard-space-at = Wstawia twardą spację ({ $arg1 }) w miejscu kursora w edytorze linijki
 
@@ -845,6 +851,8 @@ main-window-open-subtitles = &Otwórz napisy…
 
 main-window-close-tab = &Zamknij zakładkę
 
+main-window-reopen-closed-tab = Otwórz po&nownie zamkniętą zakładkę
+
 main-window-save-a-ll = Zapisz &wszystko
 
 main-window-save-translation = Zapisz &tłumaczenie…
@@ -1016,6 +1024,8 @@ main-window-load-the-last-session = Wczytaj ostatnią sesję
 main-window-empties-the-editor-and-starts = Czyści edytor i rozpoczyna nowy dokument
 
 main-window-closes-the-current-tab = Zamyka bieżącą zakładkę
+
+main-window-opens-the-last-closed-tab = Otwiera ponownie plik ostatnio zamkniętej zakładki
 
 main-window-closes-this-window-s-tabs = Zamyka zakładki tego okna i jego projekt
 
@@ -1245,3 +1255,4 @@ main-window-could-not-open-its-window =
     HikariSub nie mógł otworzyć swojego okna.
 
     { $error }
+main-window-undo-from-notice = Cofnij

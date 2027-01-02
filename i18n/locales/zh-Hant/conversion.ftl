@@ -14,6 +14,8 @@ conversion-new-fps = 新 FPS
 
 conversion-every-start-and-end-time = 所有開始與結束時間 × { $arg1 }
 
+conversion-example-line = 第 { $row } 列：{ $before } → { $after }
+
 conversion-change-fps = 變更 FPS
 
 conversion-keep-as-is = 保持原樣
@@ -73,6 +75,12 @@ conversion-sign = 螢幕字
 conversion-also-set-the-layout-resolution = 同時將版面解析度設為影片解析度（{ $arg1 } × { $arg2 }）
 
 conversion-don-t-ask-again = 不再詢問
+
+conversion-more-options = 更多選項…
+
+conversion-the-subtitles-now-fit = 字幕現已符合影片（{ $arg1 } × { $arg2 }）。
+
+conversion-the-script-resolution-is-now = 指令碼解析度現為 { $arg1 } × { $arg2 }。
 
 conversion-text-keeps-its-proportions-positions = 文字保持原比例，座標配合新畫面調整。
 

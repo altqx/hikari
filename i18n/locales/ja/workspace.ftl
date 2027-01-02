@@ -2,6 +2,8 @@ workspace-more-options = その他のオプション
 
 workspace-panels = パネル
 
+workspace-more-panels = その他のパネル
+
 workspace-dock = ドッキング
 
 workspace-close = 閉じる
@@ -176,6 +178,10 @@ workspace-delete-layout = レイアウトを削除
 workspace-delete-the-layout = レイアウト「{ $arg1 }」を削除しますか？
 
 workspace-tabs-that-use-it-keep = 使用中のタブは現在のパネル配置をそのまま維持します。
+
+workspace-layout-deleted = レイアウト「{ $arg1 }」を削除しました
+
+workspace-layout-not-restored = レイアウトを復元できませんでした
 
 workspace-move-layout = レイアウトを移動
 

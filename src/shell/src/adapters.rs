@@ -26,12 +26,14 @@ use crate::app_log::{LogSeverity, notice as log_notice};
 use crate::i18n_layout::LayoutDirection;
 use crate::{I18nHandle, SettingsHandle};
 
+mod workspace_closed;
 mod workspace_loading;
 mod workspace_reference;
 mod workspace_reload;
 mod workspace_tabs;
 mod workspace_windows;
 
+use workspace_closed::ClosedTab;
 pub(crate) use workspace_tabs::run_view_command;
 use workspace_tabs::{ShownView, ViewTab};
 pub use workspace_tabs::{
@@ -45,6 +47,13 @@ pub struct SettingsChanged {
 }
 
 impl SettingsChanged {
+    pub fn touches_tag_buttons(&self) -> bool {
+        self.full_reload
+            || self.changed_ids.iter().any(|id| {
+                *id == ids::EDITOR_TAG_BUTTONS || ids::EDITOR_TAG_BUTTON_SLOTS.contains(id)
+            })
+    }
+
     pub fn is_only_about(&self, prefix: &str) -> bool {
         !self.full_reload
             && !self.changed_ids.is_empty()
@@ -1190,6 +1199,7 @@ pub struct WorkspaceEntity {
     opened_file_hook: Option<OpenedFileHook>,
     titles: HashMap<DocumentId, String>,
     loading: HashSet<DocumentId>,
+    closed: Vec<ClosedTab>,
 }
 
 /// Builds a document's `[Aegisub Project Garbage]` edits for a save to the given destination. The
@@ -1270,6 +1280,7 @@ impl WorkspaceEntity {
             opened_file_hook: None,
             titles: HashMap::new(),
             loading: HashSet::new(),
+            closed: Vec::new(),
         }
     }
 
@@ -1718,6 +1729,11 @@ impl WorkspaceEntity {
     }
 
     pub fn close(&mut self, id: DocumentId, cx: &mut Context<Self>) -> bool {
+        self.remember_closed(id, cx);
+        self.discard(id, cx)
+    }
+
+    fn discard(&mut self, id: DocumentId, cx: &mut Context<Self>) -> bool {
         if self.sessions.remove(&id).is_none() {
             return false;
         }

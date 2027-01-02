@@ -391,11 +391,13 @@ agent-more-attached-file-s =
 
 agent-ask-or-type-to-attach = Pergunte, ou digite @ para anexar um arquivo, / para comandos
 
-agent-delete-thread-039099ac = Excluir conversa…
-
 agent-delete-46175a0d = Excluir "{ $arg1 }"?
 
 agent-its-messages-are-deleted-changes = Exclui as mensagens desta conversa. As edições nas legendas permanecem no documento e em Revisão.
+
+agent-thread-deleted = As mensagens desta conversa foram excluídas. As edições nas legendas permanecem no documento e em Revisão.
+
+agent-thread-not-put-back = Não foi possível restaurar a conversa.
 
 agent-default-for-new-threads = Padrão para novas conversas
 

@@ -283,7 +283,7 @@ main-window-copies-what-makes-the-lines = 現在の行のエフェクトやモ�
 main-window-gives-the-selected-lines = 選択行のエフェクトをコピーしたエフェクトで置き換えます
 main-window-bake-all = すべてベイク(&B)
 main-window-reroll-all = すべてリロール(&R)
-main-window-update-rules = ルールを更新(&U)…
+main-window-update-rules = ルールを更新(&U)
 
 main-window-run-templates = テンプレートを実行(&T)
 main-window-bakes-every-generated-line = すべての生成行を編集可能な通常行に変換し、元のソースからの再生成を止めます
@@ -415,6 +415,12 @@ main-window-the-video-is-and-the = 動画は { $arg1 }、字幕のレイアウ�
 main-window-their-aspect-ratios-differ-set = アスペクト比が異なります。レイアウト解像度を動画に合わせますか？
 
 main-window-this-is-usually-fine-if = 通常はこのままで問題ありません。まだ書式を設定しておらずこの動画でタイプセットする場合は、レイアウト解像度を動画に合わせてください。
+
+main-window-the-ycbcr-matrix-is-now = YCbCr マトリクスを { $arg1 } に設定しました。
+
+main-window-the-colours-were-converted = 色を変換し、YCbCr マトリクスを { $arg1 } に設定しました。
+
+main-window-the-layout-resolution-is-now = レイアウト解像度を { $arg1 } に設定しました。
 
 main-window-inserts-a-hard-space-at = 行エディターのカーソル位置にノーブレークスペース（{ $arg1 }）を挿入します
 
@@ -788,6 +794,8 @@ main-window-open-subtitles = 字幕を開く(&O)…
 
 main-window-close-tab = タブを閉じる(&C)
 
+main-window-reopen-closed-tab = 閉じたタブを開き直す(&P)
+
 main-window-save-a-ll = すべて保存(&L)
 
 main-window-save-translation = 訳文を保存(&T)…
@@ -959,6 +967,8 @@ main-window-load-the-last-session = 前回のセッションを読み込む
 main-window-empties-the-editor-and-starts = エディターを空にして新しいドキュメントを始めます
 
 main-window-closes-the-current-tab = 現在のタブを閉じます
+
+main-window-opens-the-last-closed-tab = 最後に閉じたタブのファイルをもう一度開きます
 
 main-window-closes-this-window-s-tabs = このウィンドウのタブとプロジェクトを閉じます
 
@@ -1183,3 +1193,4 @@ main-window-could-not-open-its-window =
     HikariSub のウィンドウを開けませんでした。
 
     { $error }
+main-window-undo-from-notice = 元に戻す

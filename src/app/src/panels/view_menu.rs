@@ -12,7 +12,7 @@ use super::{
     current_preset, current_saved_layout, dock, i18n, ids, is_locked, registered, saved_layout_rows,
 };
 
-const PANEL_SUBMENUS: [(&str, &str); 26] = [
+const PANEL_SUBMENUS: [(&str, &str); 31] = [
     ("view-panels-video", ids::VIDEO),
     ("view-panels-audio", ids::AUDIO),
     ("view-panels-grid", ids::GRID),
@@ -21,8 +21,12 @@ const PANEL_SUBMENUS: [(&str, &str); 26] = [
     ("view-panels-reference", ids::REFERENCE),
     ("view-panels-shift-times", ids::TIMING),
     ("view-panels-timing-postprocessor", ids::POSTPROCESSOR),
+    ("view-panels-remove-tags", ids::REMOVE_TAGS),
+    ("view-panels-attachments", ids::ATTACHMENTS),
+    ("view-panels-kanji-timer", ids::KANJI_TIMER),
     ("view-panels-history", ids::HISTORY),
     ("view-panels-find", ids::SEARCH),
+    ("view-panels-select-lines", ids::SELECT_LINES),
     ("view-panels-spellchecker", ids::SPELLCHECKER),
     ("view-panels-styles", ids::STYLES),
     ("view-panels-problems", ids::QC_NOTES),
@@ -31,6 +35,7 @@ const PANEL_SUBMENUS: [(&str, &str); 26] = [
     ("view-panels-explorer", ids::EXPLORER),
     ("view-panels-source-control", ids::SOURCE_CONTROL),
     ("view-panels-pull-requests", ids::PULL_REQUESTS),
+    ("view-panels-export", ids::EXPORT),
     ("view-panels-chapters", ids::CHAPTERS),
     ("view-panels-mux-queue", ids::MUX_QUEUE),
     ("view-panels-log", ids::LOG),

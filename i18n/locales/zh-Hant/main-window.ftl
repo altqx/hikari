@@ -283,7 +283,7 @@ main-window-copies-what-makes-the-lines = 複製目前列的特效或動態，�
 main-window-gives-the-selected-lines = 以已複製的特效取代選取列的特效
 main-window-bake-all = 全部烘焙(&B)
 main-window-reroll-all = 全部重新隨機(&R)
-main-window-update-rules = 更新規則(&U)…
+main-window-update-rules = 更新規則(&U)
 
 main-window-run-templates = 執行範本(&T)
 main-window-bakes-every-generated-line = 將所有產生列轉為可編輯的一般字幕列，並停止其來源自動重新產生
@@ -415,6 +415,12 @@ main-window-the-video-is-and-the = 影片解析度為 { $arg1 }，而字幕的�
 main-window-their-aspect-ratios-differ-set = 兩者長寬比不同。要將版面解析度設為影片解析度嗎？
 
 main-window-this-is-usually-fine-if = 這通常不會造成問題。若字幕尚未排版且準備在此影片上進行特效排版，請將版面解析度設為與影片一致。
+
+main-window-the-ycbcr-matrix-is-now = YCbCr 色彩矩陣現為 { $arg1 }。
+
+main-window-the-colours-were-converted = 色彩已轉換，YCbCr 色彩矩陣現為 { $arg1 }。
+
+main-window-the-layout-resolution-is-now = 版面解析度現為 { $arg1 }。
 
 main-window-inserts-a-hard-space-at = 在字幕列編輯器游標處插入不換行空格（{ $arg1 }）
 
@@ -788,6 +794,8 @@ main-window-open-subtitles = 開啟字幕(&O)…
 
 main-window-close-tab = 關閉分頁(&C)
 
+main-window-reopen-closed-tab = 重新開啟關閉的分頁(&P)
+
 main-window-save-a-ll = 全部儲存(&L)
 
 main-window-save-translation = 儲存譯文(&T)…
@@ -959,6 +967,8 @@ main-window-load-the-last-session = 載入上次工作階段
 main-window-empties-the-editor-and-starts = 清空編輯器並建立新文件
 
 main-window-closes-the-current-tab = 關閉目前分頁
+
+main-window-opens-the-last-closed-tab = 重新開啟上次關閉的分頁的檔案
 
 main-window-closes-this-window-s-tabs = 關閉此視窗的所有分頁與專案
 
@@ -1183,3 +1193,4 @@ main-window-could-not-open-its-window =
     HikariSub 無法開啟視窗。
 
     { $error }
+main-window-undo-from-notice = 復原

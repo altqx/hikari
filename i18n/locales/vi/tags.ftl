@@ -98,10 +98,14 @@ tags-no-line-changes-2e08c4d7 = Không có dòng nào thay đổi
 
 tags-line-s-change = { $count } dòng thay đổi
 
+tags-change-line-s =
+    { $count ->
+        [0] Thay đổi dòng
+       *[other] Thay đổi { $count } dòng
+    }
+
+tags-lines-changed = Đã thay đổi { $count } dòng
+
 tags-deleted-e9409ff6 = đã xoá { $count }
 
 tags-first-shown = hiển thị { $count } dòng đầu
-
-tags-remove = Xoá
-
-tags-cancel = Huỷ

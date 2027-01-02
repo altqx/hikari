@@ -58,6 +58,12 @@ time-shift-shift = Deslocar
 
 time-shift-apply = Aplicar
 
+time-shift-apply-to-line-s =
+    { $count ->
+        [one] Aplicar a { $count } linha
+       *[other] Aplicar a { $count } linhas
+    }
+
 time-shift-shift-line-s =
     { $count ->
         [0] Deslocar 0 linhas
@@ -236,9 +242,11 @@ time-shift-you-already-have-a-preset = Você já tem uma predefinição chamada 
 
 time-shift-copy = Copiar
 
-time-shift-delete-preset-949189bf = Excluir predefinição
+time-shift-delete-preset = Excluir predefinição
 
 time-shift-delete-the-preset = Excluir a predefinição "{ $arg1 }"?
+
+time-shift-deleted-the-preset = A predefinição "{ $arg1 }" foi excluída.
 
 time-shift-delete = Excluir
 
@@ -265,8 +273,6 @@ time-shift-rename-preset-7b656bc6 = Renomear predefinição…
 time-shift-copy-to-yours = Copiar para o seu
 
 time-shift-move-to-yours = Mover para o seu
-
-time-shift-delete-preset-224b8dc3 = Excluir predefinição…
 
 time-shift-copy-to-project = Copiar para o projeto
 

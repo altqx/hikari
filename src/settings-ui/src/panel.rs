@@ -36,29 +36,6 @@ const LEGACY_ACCOUNTS_PAGE_ID: &str = "accounts";
 const LEGACY_ACCOUNTS_SITES_SECTION_ID: &str = "accounts.sites";
 const ACCOUNT_GIT_SITES_SECTION_ID: &str = "account.git_sites";
 
-const TAG_BUTTON_SLOT_IDS: [&str; 20] = [
-    ids::EDITOR_TAG_BUTTON1,
-    ids::EDITOR_TAG_BUTTON2,
-    ids::EDITOR_TAG_BUTTON3,
-    ids::EDITOR_TAG_BUTTON4,
-    ids::EDITOR_TAG_BUTTON5,
-    ids::EDITOR_TAG_BUTTON6,
-    ids::EDITOR_TAG_BUTTON7,
-    ids::EDITOR_TAG_BUTTON8,
-    ids::EDITOR_TAG_BUTTON9,
-    ids::EDITOR_TAG_BUTTON10,
-    ids::EDITOR_TAG_BUTTON11,
-    ids::EDITOR_TAG_BUTTON12,
-    ids::EDITOR_TAG_BUTTON13,
-    ids::EDITOR_TAG_BUTTON14,
-    ids::EDITOR_TAG_BUTTON15,
-    ids::EDITOR_TAG_BUTTON16,
-    ids::EDITOR_TAG_BUTTON17,
-    ids::EDITOR_TAG_BUTTON18,
-    ids::EDITOR_TAG_BUTTON19,
-    ids::EDITOR_TAG_BUTTON20,
-];
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VisibleSettingRow {
     pub id: String,
@@ -476,7 +453,7 @@ impl SettingsPanelView {
             if !to_reset.contains(&ids::EDITOR_TAG_BUTTONS) {
                 to_reset.push(ids::EDITOR_TAG_BUTTONS);
             }
-            for slot in TAG_BUTTON_SLOT_IDS {
+            for slot in ids::EDITOR_TAG_BUTTON_SLOTS {
                 if !to_reset.contains(&slot) {
                     to_reset.push(slot);
                 }

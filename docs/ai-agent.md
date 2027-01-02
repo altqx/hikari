@@ -62,6 +62,7 @@ AI22 ([#730](https://github.com/altqx/hikari/issues/730)): a thread hands parts 
 
 - **The tools.** A root thread's session gets `delegate: true`, which offers the `agent` group: `agent_capabilities`, `agent_delegate {task, title?, role?, target?, mode?, wait?, timeoutMs?, scope: {document, lines?}, clientRequestId?}`, `agent_task_status` and `agent_task_cancel`. Hikari's loop offers them from the start, and `search_tools` finds them by name without moving them out of the cached prefix ([tools](ai-tools.md#the-tools)); Claude Code through its in-process MCP server and Codex and ACP agents through their `channel:<session>` server. Claude Code's own Agent and Task tools are off, and Codex starts with `features.multi_agent` and `features.multi_agent_v2` off.
 - **A child** is a thread saved with `task: {parent, id, brief, scope, status, …}`. Its session gets `task: {parent, taskId, scope}` and a `system` that names the Document and Lines it may change and says it can't delegate. Its first item is the brief, marked as written by the agent. Children aren't in the threads list; deleting the parent deletes them.
+- **Deleting a thread** takes it and its children off the disk at once. The notice's Undo puts them back from memory, with their messages, group, place and settings; once the notice closes or HikariSub quits, nothing is left of them. It asks first when Undo couldn't put the thread back: a turn of it or of a child is running, it has a swarm, or notices aren't shown as toasts.
 - **Qt checks every request**, whatever the sidecar asks. It refuses with error -32020 and `data.code`:
 
 | Code | When |
@@ -227,7 +228,7 @@ AI17 ([#445](https://github.com/altqx/hikari/issues/445), owner Q406–Q412). An
 
 The Agent panel is panel 14. With AI off it shows only the "AI is off" card with **Turn on AI** ([Agent panel](ux/agent-panel.md#panel-states)), and its commands, Show Agent panel (5252) and New agent thread (5253), are gone. Neither has a default key. It opens as a tab beside the Review panel, or right of the Grid.
 
-- **Header:** the threads list, the thread's title, a Full access badge, the thread ⋯ (Rename thread…, Export as Markdown… | Compact thread, New thread from summary | Delete thread…) and New thread. Right-click a row in the threads list, or press the Menu key on it, for the same menu. Right-click an answer for Copy and Select all. The Mode menu is a one-of-n choice. The model button opens the [model picker](ux/agent-panel.md#the-model-picker).
+- **Header:** the threads list, the thread's title, a Full access badge, the thread ⋯ (Rename thread…, Export as Markdown… | Compact thread, New thread from summary | Delete thread) and New thread. Right-click a row in the threads list, or press the Menu key on it, for the same menu. Right-click an answer for Copy and Select all. The Mode menu is a one-of-n choice. The model button opens the [model picker](ux/agent-panel.md#the-model-picker).
 - **The threads list** shows the active window's Project threads first, under "This project", and then the others by day.
 - **A banner** above the timeline says "This project’s AGENTS.md instructions are on" when the open thread's Project has a non-empty `AGENTS.md`. Its Open button opens the file in the system editor.
 - **With nothing to choose**, no provider model and no agent, it says so and opens Settings › AI.

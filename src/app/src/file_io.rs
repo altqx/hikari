@@ -24,6 +24,7 @@ use crate::media_tabs::{
 };
 use crate::tab_media::{MediaFile, tab_media_paths, update_tab_media};
 use crate::video_open::{VideoAudio, open_video_then};
+use crate::video_questions::offer_subtitles;
 use crate::window_media::{default_window_state, for_window, set_window_state};
 
 const OPEN_VIDEO_FILE: &str = "app.open_video_file";
@@ -228,7 +229,7 @@ fn is_audio_only(path: &Path) -> bool {
         .is_some_and(|ext| AUDIO_EXTENSIONS.contains(&ext.as_str()) && !is_video_extension(&ext))
 }
 
-fn open_with_subtitles(
+pub(crate) fn open_with_subtitles(
     subtitles: PathBuf,
     path: PathBuf,
     full_screen: bool,
@@ -255,7 +256,7 @@ fn subtitles_beside(video: &Path, shell: WindowId, cx: &App) -> Option<PathBuf> 
 /// A dropped or launched video opens with its subtitles unasked when videos start in full screen.
 fn open_single_video(path: PathBuf, shell: WindowId, cx: &mut App) {
     if !starts_full_screen(shell, cx) {
-        ask_and_open_video(path, shell, cx);
+        open_video_and_offer_subtitles(path, shell, cx);
         return;
     }
     match subtitles_beside(&path, shell, cx) {
@@ -264,25 +265,13 @@ fn open_single_video(path: PathBuf, shell: WindowId, cx: &mut App) {
     }
 }
 
-fn ask_and_open_video(path: PathBuf, shell: WindowId, cx: &mut App) {
+fn open_video_and_offer_subtitles(path: PathBuf, shell: WindowId, cx: &mut App) {
     let Some(subtitles) = subtitles_beside(&path, shell, cx) else {
         open_video(path, false, shell, cx);
         return;
     };
-    let files = (subtitles.clone(), path.clone());
-    crate::lifecycle::ask_open_both(
-        &subtitles,
-        &path,
-        move |both, cx| {
-            let (subtitles, video) = files;
-            if both {
-                open_with_subtitles(subtitles, video, false, shell, cx);
-            } else {
-                open_video(video, false, shell, cx);
-            }
-        },
-        cx,
-    );
+    open_video(path.clone(), false, shell, cx);
+    offer_subtitles(subtitles, path, shell, cx);
 }
 
 pub(crate) fn open_chosen_subtitles(path: PathBuf, shell: WindowId, cx: &mut App) {
@@ -295,7 +284,7 @@ pub(crate) fn open_chosen_subtitles(path: PathBuf, shell: WindowId, cx: &mut App
         return;
     }
     if has_extension("ogm") {
-        ask_and_open_video(path, shell, cx);
+        open_video_and_offer_subtitles(path, shell, cx);
         return;
     }
     let target = OpenTarget {
@@ -535,7 +524,7 @@ pub fn install_file_io(cx: &mut App) {
                 return Ok(Value::Null);
             };
             let opening = json!({ "path": file });
-            cx.defer(move |cx| ask_and_open_video(file, shell, cx));
+            cx.defer(move |cx| open_video_and_offer_subtitles(file, shell, cx));
             Ok(opening)
         });
     });

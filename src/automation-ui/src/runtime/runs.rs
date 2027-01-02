@@ -108,6 +108,7 @@ impl AutomationRuntime {
             active: path.to_owned(),
             resolution: None,
             declined: false,
+            held: None,
         };
         set_locked(&session, true, cx);
         for validation in &run.validations {

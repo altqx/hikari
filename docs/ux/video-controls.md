@@ -4,7 +4,7 @@ The transport row under the video, and the commands around it ([#1206](https://g
 
 The owner chose the row from a board on 2026-11-17 ("yes to all lgtm", Q611–Q617 on tracking [#1209](https://github.com/altqx/hikari/issues/1209)). The rows the Aegisub parity audit added to #1206 (Q585) are part of it. Earlier decisions also apply:
 
-- Previous/next file leave the row (Q569). They stay in the Video menu, the video's context menu and on `,` and `.` (`VIDEO_PREVIOUS_FILE`, `VIDEO_NEXT_FILE`).
+- Previous/next file leave the row (Q569). They stay in the Video menu, the video's context menu and on `,` and `.` (`VIDEO_PREVIOUS_FILE`, `VIDEO_NEXT_FILE`). They open the file at once, and a toast names it once it shows. With no other video that way, the toast says so and the video starts again.
 - Nothing is added that the owner didn't pick (Q570).
 
 The row, its commands and full screen's copy of it are built in `VideoTimeField.qml`, `VideoZoomReadout.qml` and the Video panel in `Main.qml`. Previous and next file have rows in the Video menu and the video's context menu.
@@ -17,9 +17,11 @@ One row, 34 high, under the seek bar. Left to right:
 2. Play line · Stop.
 3. **The time**: the 20-unit monospace timecode.
 4. The frame, in `muted` monospace ("frame 5146 / 15116").
-5. At the trailing end: **the zoom readout**, then volume and its slider.
+5. At the trailing end: **the zoom readout**.
 
-The buttons are 24 × 24 tool buttons, icon only, with their names on hover. The row stays minimal (Q611): previous/next line, loop the line, playback speed and aspect ratio aren't added.
+There is **one volume**, the Audio panel's (its speaker button, `audio.volume`), and the video plays at it. Volume up and Volume down change it, and so does the speaker in full screen, where the Audio panel can't be reached. Mute, in the speaker button's menu and in full screen, silences both, and any volume change turns it off.
+
+The buttons are 24 × 24 tool buttons, icon only, with their names on hover. The row stays minimal (Q611): previous/next line, loop the line, playback speed and aspect ratio aren't added. **Change aspect ratio…** opens one popover from the Video menu, its shortcut and the video's context menu: under the video, or under the pointer from the context menu. The video follows the slider; Esc puts the ratio back, and Enter or a press outside keeps it.
 
 The log-like readout line above today's row goes ("00:01:02,750; 1506; 0; 0 ms, -3580 ms", `VideoController::times`). Its parts move:
 

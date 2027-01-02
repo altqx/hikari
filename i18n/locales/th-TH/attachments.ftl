@@ -8,6 +8,8 @@ attachments-attachments-67eef1e3 = ไฟล์แนบ
 
 attachments-could-not-read-nothing-was = อ่าน “{ $arg1 }” ไม่ได้ จึงไม่ได้แนบสิ่งใด
 
+attachments-not-fonts-or-images = แนบ { $arg1 } ไม่ได้ แนบได้เฉพาะแบบอักษรและภาพเท่านั้น
+
 attachments-attachments-22ca1048 = ไฟล์แนบ…
 
 attachments-lists-the-fonts-and-graphics = แสดงรายการแบบอักษรและภาพกราฟิกที่แนบกับคำบรรยาย
@@ -26,15 +28,19 @@ attachments-extract-50747070 = แยกออก
 
 attachments-could-not-write = เขียน { $arg1 } ไม่ได้
 
+attachments-extracted = แยกไฟล์แนบออกแล้ว { $count } ไฟล์
+
+attachments-removed = นำไฟล์แนบออกแล้ว { $count } ไฟล์
+
+attachments-show-the-folder = แสดงโฟลเดอร์
+
 attachments-already-exists-replace-it = มี “{ $arg1 }” อยู่แล้ว ต้องการแทนที่หรือไม่
 
 attachments-replace = แทนที่
 
-attachments-name = ชื่อ
+attachments-replace-all = แทนที่ทั้งหมด
 
-attachments-type = ประเภท
-
-attachments-size = ขนาด
+attachments-skip = ข้าม
 
 attachments-these-subtitles-have-no-attachments = คำบรรยายนี้ไม่มีไฟล์แนบ
 
@@ -46,6 +52,8 @@ attachments-graphic = ภาพกราฟิก
 
 attachments-attached-fonts-are-used-to = แบบอักษรที่แนบจะติดไปกับไฟล์และใช้แสดงผลคำบรรยาย การแยกออกจะเขียนสำเนาโดยไม่เปลี่ยนแปลงคำบรรยาย
 
+attachments-drop-files-here = คุณลากไฟล์แบบอักษรและไฟล์ภาพมาวางที่นี่ได้ด้วย
+
 attachments-attach-font = แนบแบบอักษร…
 
 attachments-attach-graphic = แนบภาพกราฟิก…
@@ -53,8 +61,6 @@ attachments-attach-graphic = แนบภาพกราฟิก…
 attachments-extract-f61e919d = แยกออก…
 
 attachments-remove = นำออก
-
-attachments-close = ปิด
 
 attachments-font-files-ttf-ttc-otf = ไฟล์แบบอักษร (*.ttf *.ttc *.otf *.otc)
 

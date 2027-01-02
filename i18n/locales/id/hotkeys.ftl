@@ -198,6 +198,10 @@ hotkeys-19th-tag-button = Tombol tag ke-19
 
 hotkeys-20th-tag-button = Tombol tag ke-20
 
+hotkeys-tag-button-named = Tombol tag { $arg1 }: { $arg2 }
+
+hotkeys-tag-button-not-made = Tombol tag { $arg1 } (belum ditambahkan)
+
 hotkeys-copy-columns = Salin kolom
 
 hotkeys-duplicate-lines = Duplikat baris
@@ -926,6 +930,8 @@ hotkeys-resample-subtitles = Sesuaikan ulang resolusi…
 
 hotkeys-close-tab = Tutup tab
 
+hotkeys-reopen-closed-tab = Buka kembali tab tertutup
+
 hotkeys-go-to-next-frame = Buka bingkai berikutnya
 
 hotkeys-open-audio = Buka audio…
@@ -961,7 +967,7 @@ hotkeys-copy-line-effect = Salin efek baris
 hotkeys-paste-line-effect = Tempel efek ke baris terpilih
 hotkeys-bake-all-generated-lines = Patenkan semua baris hasil generasi
 hotkeys-reroll-all-generated-lines = Acak ulang semua baris hasil generasi
-hotkeys-update-generated-line-rules = Perbarui aturan baris hasil generasi…
+hotkeys-update-generated-line-rules = Perbarui aturan baris hasil generasi
 hotkeys-show-generated-lines = Tampilkan baris hasil generasi
 
 hotkeys-template-gallery = Templat karaoke…

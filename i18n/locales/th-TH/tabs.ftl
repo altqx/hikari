@@ -32,6 +32,10 @@ tabs-close-tabs-to-the-right = ปิดแท็บทางขวา
 
 tabs-close-all-tabs-78c4326d = ปิดแท็บทั้งหมด
 
+tabs-reopen-closed-tab = เปิดแท็บที่ปิดไปอีกครั้ง
+
+tabs-closed-file-is-gone = ไม่มี “{ $name }” ในดิสก์แล้ว จึงเปิดแท็บนี้อีกครั้งไม่ได้
+
 tabs-subtitle-comparison = การเปรียบเทียบคำบรรยาย
 
 tabs-compare-by-times = เปรียบเทียบตามเวลา
@@ -48,25 +52,7 @@ tabs-compare = เปรียบเทียบ
 
 tabs-turn-off-comparison = ปิดการเปรียบเทียบ
 
-tabs-close-the-tab = ปิดแท็บหรือไม่?
-
-tabs-close-all-tabs-6e2e37c9 =
-    { $count ->
-        [1] ปิด { $count } แท็บหรือไม่?
-       *[other] ปิดทั้ง { $count } แท็บหรือไม่?
-    }
-
-tabs-you-are-asked-about-unsaved = ระบบจะถามให้บันทึกการเปลี่ยนแปลงที่ยังไม่ได้บันทึก
-
-tabs-cancel = ยกเลิก
-
-tabs-open-video = เปิดวิดีโอ
-
 tabs-open-with-the-video = เปิด “{ $arg1 }” พร้อมวิดีโอหรือไม่?
-
-tabs-it-is-next-to-and = พบอยู่ถัดจาก { $arg1 } โดยมีชื่อตรงกัน
-
-tabs-open-both = เปิดทั้งสอง
 
 tabs-video-only = วิดีโอเท่านั้น
 

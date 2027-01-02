@@ -28,8 +28,6 @@ qc-notes-export-notes = Xuất ghi chú…
 
 qc-notes-mark-all-as-not-done = Đánh dấu tất cả chưa xong
 
-qc-notes-delete-all-notes-969363af = Xoá tất cả ghi chú…
-
 qc-notes-text-c10c16c0 = { $arg1 } · { $arg2 }
 
 qc-notes-add-qc-note = Thêm ghi chú QC…
@@ -76,13 +74,9 @@ qc-notes-cancel = Huỷ
 
 qc-notes-could-not-be-read = Không thể đọc { $arg1 }: { $arg2 }
 
-qc-notes-delete-all-notes-72d7184f = Xoá tất cả ghi chú
+qc-notes-delete-all-notes = Xoá tất cả ghi chú
 
-qc-notes-delete-all-qc-note-s = Xoá toàn bộ { $count } ghi chú QC khỏi tệp này?
-
-qc-notes-undo-brings-them-back = Bạn có thể hoàn tác thao tác này.
-
-qc-notes-delete-all = Xoá tất cả
+qc-notes-deleted-qc-note-s = Đã xoá { $count } ghi chú QC.
 
 qc-notes-no-quick-fixes = Không có cách sửa nhanh
 

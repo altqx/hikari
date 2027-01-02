@@ -61,6 +61,28 @@ tracking-the-plane-is-saved-with = O plano é salvo com cada linha, para a ferra
 
 tracking-frames-3b0f5b9f = { $arg1 } · quadros { $arg2 }–{ $arg3 }
 
+tracking-the-lines-changed = Estas linhas mudaram depois de serem lidas.
+
+tracking-the-lines-are-gone = Estas linhas não estão mais no documento.
+
+tracking-the-video-changed = O vídeo mudou depois que estas linhas foram lidas.
+
+tracking-the-lines-are-in-another-tab = Estas linhas estão em uma aba que não está visível.
+
+tracking-read-the-lines-again = Ler as linhas novamente
+
+tracking-use-the-selected-lines = Usar as linhas selecionadas
+
+tracking-use-the-current-frame = Usar o quadro atual
+
+tracking-the-video-is-on-no-frame = O vídeo não está em um quadro destas linhas.
+
+tracking-applied-to-line-s =
+    { $count ->
+        [one] Aplicado a { $count } linha.
+       *[other] Aplicado a { $count } linhas.
+    }
+
 tracking-apply = Aplicar
 
 tracking-cancel = Cancelar

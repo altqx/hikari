@@ -98,10 +98,14 @@ tags-no-line-changes-2e08c4d7 = 无字幕行更改
 
 tags-line-s-change = 将修改 { $count } 行
 
+tags-change-line-s =
+    { $count ->
+        [0] 更改字幕行
+       *[other] 更改 { $count } 行
+    }
+
+tags-lines-changed = 已更改 { $count } 行
+
 tags-deleted-e9409ff6 = 删除 { $count } 行
 
 tags-first-shown = 仅显示前 { $count } 行
-
-tags-remove = 移除
-
-tags-cancel = 取消

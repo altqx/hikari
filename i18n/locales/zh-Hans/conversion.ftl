@@ -14,6 +14,8 @@ conversion-new-fps = 新帧率
 
 conversion-every-start-and-end-time = 每个开始和结束时间 × { $arg1 }
 
+conversion-example-line = 第 { $row } 行：{ $before } → { $after }
+
 conversion-change-fps = 更改帧率
 
 conversion-keep-as-is = 保持原样
@@ -73,6 +75,12 @@ conversion-sign = 屏幕字
 conversion-also-set-the-layout-resolution = 同时将排版分辨率设为视频分辨率（{ $arg1 } × { $arg2 }）
 
 conversion-don-t-ask-again = 不再询问
+
+conversion-more-options = 更多选项…
+
+conversion-the-subtitles-now-fit = 字幕现已适配视频（{ $arg1 } × { $arg2 }）。
+
+conversion-the-script-resolution-is-now = 脚本分辨率现为 { $arg1 } × { $arg2 }。
 
 conversion-text-keeps-its-proportions-positions = 文本保持原有比例，坐标随新画面缩放。
 

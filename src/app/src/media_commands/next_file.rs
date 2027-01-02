@@ -1,82 +1,44 @@
 use std::path::{Path, PathBuf};
 
-use gpui::{App, BorrowAppContext as _, Global, Window};
+use gpui::{App, BorrowAppContext as _, Global, SharedString};
 use hikari_settings::ids;
-use hikari_shell::{
-    CommandError, MessageBoxSpec, MessageChoice, MessageChoiceRole, ask_hidable, withdraw_question,
-};
+use hikari_shell::{CommandError, ToastLevel};
 use hikari_video::sources::{NextFileStep, NextFileWalker, is_dummy_video};
 use hikari_workspace::explorer::natural_cmp;
 use serde_json::{Value, json};
 
-use super::{current_video_path, first_recent, translate};
-use crate::video_open::open_video;
-use crate::window_media::{for_window, media_window, window_video_panel};
-
-const QUESTION: &str = "videoFileWalk";
+use super::{current_video_path, first_recent, post_notice, translate};
+use crate::video_open::{VideoAudio, open_video_then};
+use crate::window_media::window_video_panel;
 
 #[derive(Default)]
 struct NextVideoFile(NextFileWalker);
 
 impl Global for NextVideoFile {}
 
-pub(super) fn ask_to_walk(
-    next: bool,
-    window: Option<&mut Window>,
-    cx: &mut App,
-) -> Result<Value, CommandError> {
-    let over = window_video_panel(cx)
-        .and_then(|panel| panel.read(cx).fullscreen_window())
-        .or_else(|| window.map(|window| window.window_handle()));
-    let (title, text) = if next {
-        ("video-next-file", "video-open-the-next-video-in")
-    } else {
-        ("video-previous-file", "video-open-the-previous-video-in")
-    };
-    let file = file_to_open(next, cx);
-    let name = file.as_deref().and_then(Path::file_name);
-    let choice = |id: &str, text: &str, role, is_default| {
-        MessageChoice::new(id, translate(text, cx), role, is_default)
-    };
-    let spec = MessageBoxSpec {
-        title: translate(title, cx).into(),
-        text: translate(text, cx).into(),
-        detail: name.map(|name| name.to_string_lossy().into_owned()),
-        choices: vec![
-            choice("open", "video-open", MessageChoiceRole::Accept, true),
-            choice("cancel", "video-cancel", MessageChoiceRole::Reject, false),
-        ],
-        ..Default::default()
-    };
-    let shell = media_window(cx);
-    let asked = ask_hidable(QUESTION, over, spec, cx, move |choice, cx| {
-        for_window(shell, cx, |cx| {
-            if choice == "open" && file_to_open(next, cx) == file {
-                walk(next, cx);
-            }
-        });
-    });
-    if asked {
-        Ok(json!({ "asked": true }))
-    } else {
-        Err(CommandError::Execution("no window can ask".into()))
-    }
-}
-
-pub(crate) fn withdraw_walk_question(cx: &mut App) {
-    withdraw_question(QUESTION, cx);
-}
-
-fn walk(next: bool, cx: &mut App) {
+pub(super) fn walk(next: bool, cx: &mut App) -> Result<Value, CommandError> {
     let Some((listing, current)) = folder_of_current(cx) else {
-        return;
+        return Ok(Value::Null);
     };
     let step = cx.update_default_global(|walker: &mut NextVideoFile, _| {
         walker.0.step(listing, &current, next)
     });
+    let (title, no_more) = if next {
+        ("video-next-file", "video-no-next-video")
+    } else {
+        ("video-previous-file", "video-no-previous-video")
+    };
     match step {
-        NextFileStep::Open(path) => open_video(PathBuf::from(path), cx),
+        NextFileStep::Open(path) => {
+            let path = PathBuf::from(path);
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let name = SharedString::from(name.into_owned());
+            let opened = move |_, cx: &mut App| tell(title, name, cx);
+            open_video_then(path, VideoAudio::Own, opened, cx);
+            Ok(json!({ "opening": true }))
+        }
         NextFileStep::Restart => {
+            tell(title, translate(no_more, cx), cx);
             if let Some(panel) = window_video_panel(cx) {
                 let dummy = is_dummy_video(&current);
                 panel.update(cx, |panel, cx| {
@@ -87,17 +49,13 @@ fn walk(next: bool, cx: &mut App) {
                     }
                 });
             }
+            Ok(json!({ "opening": false }))
         }
     }
 }
 
-fn file_to_open(next: bool, cx: &mut App) -> Option<PathBuf> {
-    let (listing, current) = folder_of_current(cx)?;
-    let mut walker = cx.default_global::<NextVideoFile>().0.clone();
-    match walker.step(listing, &current, next) {
-        NextFileStep::Open(path) => Some(PathBuf::from(path)),
-        NextFileStep::Restart => None,
-    }
+fn tell(title: &str, text: SharedString, cx: &mut App) {
+    post_notice(ToastLevel::Info, translate(title, cx), text, cx);
 }
 
 fn folder_of_current(cx: &App) -> Option<(Option<Vec<String>>, String)> {

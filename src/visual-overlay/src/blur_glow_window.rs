@@ -3,9 +3,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Entity, EntityId, FocusHandle,
-    Focusable, IntoElement, MouseButton, Pixels, Render, Rgba, SharedString, Stateful,
-    Subscription, Task, Window, div, prelude::*, px, rgb,
+    AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Entity, FocusHandle, Focusable,
+    IntoElement, MouseButton, Pixels, Render, Rgba, SharedString, Stateful, Subscription, Task,
+    Window, div, prelude::*, px, rgb,
 };
 use hikari_a11y::ControlA11yExt as _;
 use hikari_document::DocumentSession;
@@ -22,8 +22,8 @@ use hikari_shell::controls::{
 use hikari_shell::{
     ColourPickerOptions, ColourPopover, ColourPopoverEvent, CommandRegistry, DialogContent,
     DialogWindowSpec, I18nHandle, LocaleDirectionExt as _, Modality, PreviewSource, SettingsHandle,
-    TagColour, ToastHandle, ToastLevel, VideoChange, WorkspaceHandle, colour_to_rgba, dialog_body,
-    dialog_text_size, hide_from_video, show_on_video,
+    TagColour, ToastHandle, ToastLevel, VideoChange, colour_to_rgba, dialog_body, dialog_text_size,
+    hide_from_video, show_on_video,
 };
 use hikari_subtitle::LineId;
 use hikari_theme::ThemeMetrics;
@@ -38,9 +38,8 @@ use crate::dialog_kit::{
     DialogHandle, TextBoxes, accept_dialog, check_box, flipping, icon_push_button, on_enter,
     push_button, reject_dialog,
 };
-use crate::grid_lines::ShownLines;
-use crate::host::{commit_typed_text, editable_session_entity};
 use crate::motion_window::tr;
+use crate::read_lines::{LineTool, ReadLines, Standing, Wanted, lines_bar, watch_lines};
 use crate::typeset_commands::when_editing;
 use crate::views::translate;
 use crate::widgets::{BoundsCell, Palette, bounds_probe, column, icon, row, tip_builder};
@@ -171,9 +170,7 @@ impl Form {
         Self::from_json(&serde_json::from_str(&options.to_settings_json()).unwrap_or_default())
     }
 
-    fn of_selected_block(shell: WindowId, cx: &App) -> Option<Self> {
-        let entity = editable_session_entity(shell, cx)?;
-        let session = entity.read(cx).session();
+    fn of_selected_block(session: &DocumentSession) -> Option<Self> {
         let selection = session.selection();
         let active = selection
             .active
@@ -375,19 +372,8 @@ fn plan_text(plan: &LayerPlan, cx: &App) -> String {
     text
 }
 
-fn check_layers(shell: WindowId, o: &LayerOptions, cx: &App) -> Status {
-    let Some(entity) = editable_session_entity(shell, cx) else {
-        return Status::new(StatusKind::Idle, String::new(), false);
-    };
-    let filter = ShownLines::now(shell, cx);
-    let shown = |id| filter.contains(id);
-    let session = entity.read(cx).session();
-    match plan_layers(
-        session.document(),
-        &session.selection().selected,
-        o,
-        Some(&shown),
-    ) {
+fn check_layers(session: &DocumentSession, o: &LayerOptions, cx: &App) -> Status {
+    match plan_layers(session.document(), &session.selection().selected, o, None) {
         Err(problem) => Status::new(StatusKind::Error, problem_text(problem, cx), false),
         Ok(plan) if plan.sources.is_empty() => {
             Status::new(StatusKind::Error, plan_text(&plan, cx), false)
@@ -421,13 +407,11 @@ fn check_layers(shell: WindowId, o: &LayerOptions, cx: &App) -> Status {
     }
 }
 
-fn preview_change(shell: WindowId, o: LayerOptions, session: &DocumentSession) -> VideoChange {
+fn preview_change(o: LayerOptions, session: &DocumentSession) -> VideoChange {
     let selected = session.selection().selected.clone();
-    Rc::new(move |document, cx| {
-        let filter = ShownLines::now(shell, cx);
-        let shown = |id| filter.contains(id);
+    Rc::new(move |document, _| {
         let mut changed = document.clone();
-        if let Ok(plan) = plan_layers(document, &selected, &o, Some(&shown)) {
+        if let Ok(plan) = plan_layers(document, &selected, &o, None) {
             let _ = apply_layer_plan(&mut changed, &plan);
         }
         changed
@@ -441,46 +425,38 @@ enum BuildFailure {
     Refused,
 }
 
-fn build_layers_now(shell: WindowId, o: &LayerOptions, cx: &mut App) -> Result<usize, String> {
-    let Some(entity) = editable_session_entity(shell, cx) else {
-        return Err(translate(cx, "layers-the-layers-can-t-be").to_string());
-    };
-    let filter = ShownLines::now(shell, cx);
-    let result = entity.update(cx, |doc, dcx| {
-        doc.update_session(dcx, |session| -> Result<usize, BuildFailure> {
-            let shown = |id| filter.contains(id);
-            let plan = plan_layers(
-                session.document(),
-                &session.selection().selected,
-                o,
-                Some(&shown),
-            )
-            .map_err(BuildFailure::Problem)?;
-            if plan.sources.is_empty() {
-                return Err(BuildFailure::Empty(plan));
-            }
-            if HssBinding::of(session.document()).is_some() {
-                let items = layer_items(o);
-                let lines = planned_lines(&plan);
-                let name = "Blur and glow layers";
-                return apply_effect(session, name, &lines, &EffectKind::Layers, &items)
-                    .map(|()| plan.built)
-                    .map_err(|why| match why {
-                        HssEditError::Edit(refusal) => BuildFailure::Effect(refusal),
-                        _ => BuildFailure::Refused,
-                    });
-            }
-            let before = session.document().lines().count();
-            build_layer_stacks(session, o, Some(&shown)).map_err(|_| BuildFailure::Refused)?;
-            Ok(session.document().lines().count().saturating_sub(before))
+fn build_layers(session: &mut DocumentSession, o: &LayerOptions) -> Result<usize, BuildFailure> {
+    let selected = &session.selection().selected;
+    let plan = plan_layers(session.document(), selected, o, None).map_err(BuildFailure::Problem)?;
+    if plan.sources.is_empty() {
+        return Err(BuildFailure::Empty(plan));
+    }
+    if HssBinding::of(session.document()).is_some() {
+        let (items, lines) = (layer_items(o), planned_lines(&plan));
+        let name = "Blur and glow layers";
+        return apply_effect(session, name, &lines, &EffectKind::Layers, &items)
+            .map(|()| plan.built)
+            .map_err(|why| match why {
+                HssEditError::Edit(refusal) => BuildFailure::Effect(refusal),
+                _ => BuildFailure::Refused,
+            });
+    }
+    let before = session.document().lines().count();
+    build_layer_stacks(session, o, None).map_err(|_| BuildFailure::Refused)?;
+    Ok(session.document().lines().count().saturating_sub(before))
+}
+
+fn build_on(lines: &ReadLines, o: &LayerOptions, cx: &mut App) -> Result<usize, String> {
+    let title = translate(cx, "layers-blur-and-glow-layers");
+    let built = lines.write(title, cx, |session| build_layers(session, o));
+    built
+        .unwrap_or(Err(BuildFailure::Refused))
+        .map_err(|failure| match failure {
+            BuildFailure::Problem(p) => problem_text(p, cx),
+            BuildFailure::Empty(plan) => plan_text(&plan, cx),
+            BuildFailure::Effect(refusal) => refusal_text(&refusal, cx),
+            BuildFailure::Refused => translate(cx, "layers-the-layers-can-t-be").to_string(),
         })
-    });
-    result.map_err(|failure| match failure {
-        BuildFailure::Problem(p) => problem_text(p, cx),
-        BuildFailure::Empty(plan) => plan_text(&plan, cx),
-        BuildFailure::Effect(refusal) => refusal_text(&refusal, cx),
-        BuildFailure::Refused => translate(cx, "layers-the-layers-can-t-be").to_string(),
-    })
 }
 
 fn save_options(form: &Form, cx: &mut App) {
@@ -503,20 +479,15 @@ fn saved_form(cx: &App) -> Option<Map<String, Value>> {
     serde_json::from_str(&saved).ok()
 }
 
-fn repeat_blur_and_glow(shell: WindowId, cx: &mut App) -> (bool, String) {
+fn repeat_blur_and_glow(shell: WindowId, cx: &mut App) -> Result<String, String> {
     let Some(saved) = saved_form(cx) else {
-        return (
-            false,
-            translate(cx, "layers-build-layers-once-from-blur").to_string(),
-        );
+        return Err(translate(cx, "layers-build-layers-once-from-blur").to_string());
     };
-    match build_layers_now(shell, &Form::from_json(&saved).options(), cx) {
-        Ok(built) => (
-            true,
-            tr(cx, "layers-built-layer-line-s", Some(built as i64), &[]),
-        ),
-        Err(failure) => (false, failure),
-    }
+    let Some(lines) = ReadLines::read(shell, Wanted::Shown, cx) else {
+        return Err(translate(cx, "layers-the-layers-can-t-be").to_string());
+    };
+    let built = build_on(&lines, &Form::from_json(&saved).options(), cx)?;
+    Ok(tr(cx, "layers-built-layer-line-s", Some(built as i64), &[]))
 }
 
 pub(crate) fn toast(ok: bool, text: String, cx: &mut App) {
@@ -570,12 +541,11 @@ struct ColourEdit {
 type StatusKey = (String, u64, BTreeSet<LineId>);
 
 pub struct BlurGlowWindow {
-    shell: WindowId,
+    lines: ReadLines,
     focus: FocusHandle,
     build_focus: FocusHandle,
     handle: DialogHandle,
     form: Form,
-    document: Option<EntityId>,
     failure: String,
     preview: bool,
     preview_shown: bool,
@@ -588,44 +558,54 @@ pub struct BlurGlowWindow {
     _subscriptions: Vec<Subscription>,
 }
 
+impl LineTool for BlurGlowWindow {
+    const FOLLOWS_SELECTION: bool = true;
+
+    fn lines(&mut self) -> &mut ReadLines {
+        &mut self.lines
+    }
+
+    fn lines_moved(&mut self, cx: &mut Context<Self>) {
+        self.lines.follow_selection(cx);
+        self.changed(cx);
+    }
+
+    fn read_again(&mut self, cx: &mut Context<Self>) {
+        self.lines_moved(cx);
+    }
+
+    fn use_selected(&mut self, cx: &mut Context<Self>) {
+        if let Some(lines) = self.lines.read_selected(cx) {
+            self.take_lines(lines, cx);
+        }
+    }
+
+    fn dismiss(&mut self, cx: &mut Context<Self>) {
+        self.reject(cx);
+    }
+}
+
 impl Focusable for BlurGlowWindow {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
         self.focus.clone()
     }
 }
 
-fn active_document(shell: WindowId, cx: &App) -> Option<EntityId> {
-    editable_session_entity(shell, cx).map(|e| e.entity_id())
-}
-
 impl BlurGlowWindow {
-    fn new(shell: WindowId, handle: DialogHandle, cx: &mut Context<Self>) -> Self {
-        let mut subscriptions = Vec::new();
-        if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
-            subscriptions.push(cx.observe(&workspace, move |this, _, cx| {
-                if this.document != active_document(shell, cx) {
-                    this.reject(cx);
-                    return;
-                }
-                this.changed(cx);
-            }));
-        }
-        if let Some(session) = editable_session_entity(shell, cx) {
-            subscriptions.push(cx.observe(&session, |this, _, cx| this.changed(cx)));
-        }
-        subscriptions.push(cx.on_release(|this, cx| {
+    fn new(lines: ReadLines, handle: DialogHandle, cx: &mut Context<Self>) -> Self {
+        cx.on_release(|this, cx| {
             if this.preview_shown {
-                hide_from_video(PreviewSource::Layers(this.shell), cx);
+                hide_from_video(this.source(), cx);
             }
-        }));
-        let form = Form::of_selected_block(shell, cx);
+        })
+        .detach();
+        let form = Form::of_selected_block(lines.snapshot());
         let mut this = Self {
-            shell,
+            lines,
             focus: cx.focus_handle(),
             build_focus: cx.focus_handle().tab_stop(true),
             handle,
             form: form.unwrap_or_else(|| Form::remembered(cx)),
-            document: active_document(shell, cx),
             failure: String::new(),
             preview: true,
             preview_shown: false,
@@ -642,14 +622,25 @@ impl BlurGlowWindow {
             picker: None,
             status: None,
             preview_task: None,
-            _subscriptions: subscriptions,
+            _subscriptions: Vec::new(),
         };
+        watch_lines(&mut this, cx);
         this.schedule_preview(cx);
         this
     }
 
+    fn source(&self) -> PreviewSource {
+        PreviewSource::Layers(self.lines.shell())
+    }
+
+    fn take_lines(&mut self, lines: ReadLines, cx: &mut Context<Self>) {
+        self.lines = lines;
+        watch_lines(self, cx);
+        self.edited(cx);
+    }
+
     fn show_selected_block(&mut self, cx: &mut Context<Self>) {
-        if let Some(form) = Form::of_selected_block(self.shell, cx) {
+        if let Some(form) = Form::of_selected_block(self.lines.snapshot()) {
             self.drop_colour_edit(cx);
             self.form = form;
             self.edited(cx);
@@ -657,23 +648,21 @@ impl BlurGlowWindow {
     }
 
     fn status(&mut self, cx: &App) -> Status {
-        let session = editable_session_entity(self.shell, cx);
+        if self.lines.standing(cx) != Standing::AsRead {
+            return Status::new(StatusKind::Idle, String::new(), false);
+        }
+        let session = self.lines.snapshot();
         let key = (
             self.form.to_json().to_string(),
-            session
-                .as_ref()
-                .map_or(0, |e| e.read(cx).session().revision()),
-            session
-                .as_ref()
-                .map(|e| e.read(cx).session().selection().selected.clone())
-                .unwrap_or_default(),
+            session.revision(),
+            session.selection().selected.clone(),
         );
         if let Some((cached, status)) = &self.status
             && *cached == key
         {
             return status.clone();
         }
-        let status = check_layers(self.shell, &self.form.options(), cx);
+        let status = check_layers(session, &self.form.options(), cx);
         self.status = Some((key, status.clone()));
         status
     }
@@ -703,17 +692,16 @@ impl BlurGlowWindow {
         }
         if self.preview
             && self.status(cx).can_apply
-            && let Some(session) = editable_session_entity(self.shell, cx)
+            && let Some(session) = self.lines.session()
         {
-            let change =
-                preview_change(self.shell, self.form.options(), session.read(cx).session());
-            show_on_video(PreviewSource::Layers(self.shell), &session, change, cx);
+            let change = preview_change(self.form.options(), self.lines.snapshot());
+            show_on_video(self.source(), &session, change, cx);
             self.preview_shown = true;
             return;
         }
         if self.preview_shown {
             self.preview_shown = false;
-            hide_from_video(PreviewSource::Layers(self.shell), cx);
+            hide_from_video(self.source(), cx);
         }
     }
 
@@ -727,22 +715,25 @@ impl BlurGlowWindow {
         self.preview_task = None;
         if self.preview_shown {
             self.preview_shown = false;
-            hide_from_video(PreviewSource::Layers(self.shell), cx);
+            hide_from_video(self.source(), cx);
         }
         reject_dialog(&self.handle, cx);
     }
 
     fn build(&mut self, cx: &mut Context<Self>) {
-        if !self.status(cx).can_apply || self.document != active_document(self.shell, cx) {
+        self.lines.settle(cx);
+        self.lines.follow_selection(cx);
+        if !self.status(cx).can_apply {
+            cx.notify();
             return;
         }
         self.preview_task = None;
         let held = self.preview_shown;
         if held {
             self.preview_shown = false;
-            hide_from_video(PreviewSource::Layers(self.shell), cx);
+            hide_from_video(self.source(), cx);
         }
-        match build_layers_now(self.shell, &self.form.options(), cx) {
+        match build_on(&self.lines, &self.form.options(), cx) {
             Ok(_) => {
                 save_options(&self.form, cx);
                 self.accept(cx);
@@ -1491,6 +1482,7 @@ impl Render for BlurGlowWindow {
         let root = div()
             .id("blur-and-glow-layers")
             .track_focus(&self.focus)
+            .children(lines_bar(&self.lines, &cx.weak_entity(), window, cx))
             .child(dialog_body(470.0, body));
         root.children(self.picker.clone())
     }
@@ -1535,16 +1527,21 @@ pub(crate) fn open_blur_and_glow(window: &mut Window, cx: &mut App) -> bool {
     let Some(shell) = shell_of(window, cx) else {
         return false;
     };
+    let Some(lines) = ReadLines::read(shell, Wanted::Shown, cx) else {
+        return false;
+    };
     if let Some(open) = open_dialog(shell, ToolDialog::BlurAndGlow, cx) {
         if let Some(view) = view_in::<BlurGlowWindow>(shell, cx) {
-            view.update(cx, |this, cx| this.show_selected_block(cx));
+            view.update(cx, |this, cx| {
+                this.take_lines(lines, cx);
+                this.show_selected_block(cx);
+            });
         }
         open.raise(cx);
         return true;
     }
     let handle: DialogHandle = Rc::default();
-    commit_typed_text(shell, cx);
-    let view = cx.new(|cx| BlurGlowWindow::new(shell, handle.clone(), cx));
+    let view = cx.new(|cx| BlurGlowWindow::new(lines, handle.clone(), cx));
     set_view_in(shell, view.downgrade(), cx);
     let mut spec = DialogWindowSpec::titled("blurAndGlowLayers", "layers-blur-and-glow-layers");
     spec.modality = Modality::None;
@@ -1568,8 +1565,12 @@ pub(crate) fn register(reg: &mut CommandRegistry) {
     });
     reg.register_handler("GLOBAL_BLUR_AND_GLOW_LAYERS_REPEAT", |_args, window, cx| {
         let shell = shell_for("GLOBAL_BLUR_AND_GLOW_LAYERS_REPEAT", window.as_deref(), cx)?;
-        let (ok, text) = repeat_blur_and_glow(shell, cx);
-        toast(ok, text.clone(), cx);
+        let repeated = repeat_blur_and_glow(shell, cx);
+        let ok = repeated.is_ok();
+        let text = repeated.unwrap_or_else(|failure| {
+            toast(false, failure.clone(), cx);
+            failure
+        });
         Ok(json!({ "ok": ok, "text": text }))
     });
     for id in [

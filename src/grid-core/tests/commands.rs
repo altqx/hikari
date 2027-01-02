@@ -8,7 +8,7 @@ use common::{load, select, texts};
 use hikari_document::{CommandRefusal, DocumentSession, Selection};
 use hikari_grid_core::{
     InsertWhere, JoinKind, can_move_lines, delete_lines, duplicate_lines, insert_line, join_lines,
-    move_lines,
+    move_lines, set_style,
 };
 use hikari_subtitle::{DocumentTime, LineId};
 
@@ -130,6 +130,25 @@ fn commands_are_refused_on_a_read_only_target() {
         CommandRefusal::ReadOnly
     );
     assert_eq!(texts(&session).len(), 3);
+}
+
+#[test]
+fn a_style_goes_to_the_shown_selected_lines_in_one_step() {
+    let mut session = DocumentSession::new(load(THREE), false);
+    let (a, b, c) = (LineId(1), LineId(2), LineId(3));
+    let styles = |session: &DocumentSession| -> Vec<String> {
+        let lines = session.document().lines();
+        lines
+            .map(|line| String::from_utf8_lossy(&line.style).into_owned())
+            .collect()
+    };
+    select(&mut session, &[a, b, c], a);
+    let before = session.history_size();
+    set_style(&mut session, b"Sign", Some(&|id| id != c)).unwrap();
+    assert_eq!(styles(&session), ["Sign", "Sign", "Default"]);
+    assert_eq!(session.history_size(), before + 1);
+    session.undo();
+    assert_eq!(styles(&session), ["Default", "Sign", "Default"]);
 }
 
 #[test]

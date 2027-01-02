@@ -24,8 +24,8 @@ use hikari_shell::keymap_data::{
 use hikari_shell::{
     HotkeyCaptureConflict, HotkeyCaptureMode, HotkeyCapturePopup, HotkeyCaptureRequest,
     HotkeyWindow, I18nEntity, KeymapChanged, KeymapHandle, LayoutDirection,
-    LocaleDirectionExt as _, SettingsHandle, TypeRole, UiFont, UiFontStyled as _,
-    alias_of_legacy_name, default_menu_bar, hotkey_label, hotkey_window_label, legacy_name_of,
+    LocaleDirectionExt as _, SettingsChanged, SettingsHandle, TypeRole, UiFont, UiFontStyled as _,
+    alias_of_legacy_name, command_label, default_menu_bar, hotkey_window_label, legacy_name_of,
 };
 
 use crate::shortcuts::{
@@ -301,6 +301,15 @@ impl ShortcutsPageView {
                 }
             }));
         }
+        if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
+            subscriptions.push(
+                cx.subscribe(&settings, |this, _, change: &SettingsChanged, cx| {
+                    if change.touches_tag_buttons() {
+                        this.restart(cx);
+                    }
+                }),
+            );
+        }
         let mut page = Self {
             i18n,
             focus: cx.focus_handle().tab_stop(true),
@@ -367,7 +376,7 @@ impl ShortcutsPageView {
         self.names = Rc::new(ShortcutNames {
             commands: hotkey_names()
                 .keys()
-                .filter_map(|&id| Some((id, hotkey_label(id, i18n.runtime())?.into_owned())))
+                .filter_map(|&id| Some((id, command_label(id, i18n.runtime(), cx)?)))
                 .collect(),
             areas: HotkeyWindow::ALL
                 .into_iter()

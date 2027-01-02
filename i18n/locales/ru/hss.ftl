@@ -484,7 +484,6 @@ hss-gallery-step = Применить шаблоны караоке
 
 hss-generated-remove = Удалить эффект
 
-hss-generated-undo = Отменить
 
 hss-change-line = Изменить только эту строку
 
@@ -586,9 +585,9 @@ hss-hide-in-the-preview = Скрыть в предпросмотре
 
 hss-update-rules = Обновить правила
 
-hss-update-rules-title = Обновить уровень правил?
+hss-rules-updated = Правила обновлены
 
-hss-update-rules-text = Сгенерированные строки могут слегка измениться. Это действие можно отменить.
+hss-rules-updated-text = Сгенерированные строки могут выглядеть немного иначе.
 
 hss-generated-included = Не запечено: строка { $line } взята из подключённого файла. Запеките её в том файле.
 

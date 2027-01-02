@@ -1,13 +1,19 @@
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 
+use futures::channel::oneshot;
 use gpui::{App, AppContext as _, AsyncWindowContext, Entity, Window};
 use hikari_settings::WindowId;
-use hikari_shell::{DialogSpec, LogSeverity, PickRequest, QuickPickItem, pick_from, show_dialog};
+use hikari_shell::{
+    DialogSpec, InputRequest, LogSeverity, PickRequest, QuickPickItem, ask_for, command_window,
+    pick_from, show_dialog,
+};
 use hikari_vcs::{
-    ChangedPart, CommitAction, Compared, FileChange, FileMerge, GitEngine, HssDiffRow,
-    LARGE_FILE_BYTES, LargeFile, RefName, RequestedBranch, RequestedFile, StagedAgain, StashEntry,
-    StashedWork, TextHunk, VcsFailure, VcsProblem, starter_gitignore,
+    BranchNameProblem, ChangeGroups, ChangedPart, CommitAction, Compared, FileChange, FileMerge,
+    FileStatus, FileStatusKind, GitEngine, HssDiffRow, LARGE_FILE_BYTES, LargeFile, RefName,
+    RequestedBranch, RequestedFile, StagedAgain, StashEntry, StashedWork, TextHunk, VcsFailure,
+    VcsProblem, branch_name_problem, starter_gitignore,
 };
 
 use super::app::UnsavedDocument;
@@ -20,7 +26,8 @@ use super::questions::{self, LargeFileWays};
 use super::rows::Section;
 use super::service::{Repository, SourceControl};
 use super::sync::{PUSH, push};
-use super::text::tr;
+use super::text::{tr, tr_name};
+use super::way_back::{head_moved_by, tell_merged, tell_undone_commit};
 use crate::pull_requests::{main_remote, open_pull_request, pull_requests};
 
 const GITIGNORE: &str = ".gitignore";
@@ -343,11 +350,24 @@ impl<'a> Actions<'a> {
         };
         let published_on = bar.last_commit_is_on().map(str::to_owned);
         let work = async move |flow: &Flow, cx: &mut AsyncWindowContext| {
-            ask(cx, |_, cx| {
-                questions::undo_commit(published_on.as_deref(), cx)
-            })
-            .await?;
-            flow.job(cx, GitEngine::undo_last_commit).await
+            let has_staged = flow
+                .job(cx, |git, root| {
+                    Ok(!ChangeGroups::new(&git.status(root)?).staged.is_empty())
+                })
+                .await?;
+            if published_on.is_some() || has_staged {
+                ask(cx, |_, cx| {
+                    questions::undo_commit(published_on.as_deref(), has_staged, cx)
+                })
+                .await?;
+            }
+            let moved = flow
+                .job(cx, |git, root| {
+                    head_moved_by(git, root, GitEngine::undo_last_commit)
+                })
+                .await?;
+            tell_undone_commit(flow, moved, cx);
+            Ok(())
         };
         Flow::start(self.within(), UNDO_COMMIT, window, cx, work);
     }
@@ -525,11 +545,10 @@ impl<'a> Actions<'a> {
     pub(super) fn new_branch(&self, from: Option<PickedRef>, window: &Window, cx: &mut App) {
         let work = async move |flow: &Flow, cx: &mut AsyncWindowContext| {
             let title = "source-control-new-branch-title";
-            let accept = "source-control-new-branch-now";
             if from.is_some() {
                 keep_loose_commits(flow, cx).await?;
             }
-            let name = ask_branch_name(flow, cx, title, accept, "").await?;
+            let name = ask_branch_name(flow, cx, title, "").await?;
             change_files(flow, cx, move |git, root| {
                 git.create_branch(root, &name, from.as_ref().map(PickedRef::for_git))?;
                 git.switch_branch(root, &name)
@@ -542,8 +561,7 @@ impl<'a> Actions<'a> {
     pub fn rename_branch(&self, name: String, window: &Window, cx: &mut App) {
         let work = async move |flow: &Flow, cx: &mut AsyncWindowContext| {
             let title = "source-control-rename-branch-title";
-            let accept = "source-control-rename-branch-now";
-            let new_name = ask_branch_name(flow, cx, title, accept, &name).await?;
+            let new_name = ask_branch_name(flow, cx, title, &name).await?;
             flow.job(cx, move |git, root| {
                 git.rename_branch(root, &name, &new_name)
             })
@@ -578,9 +596,32 @@ impl<'a> Actions<'a> {
             return;
         };
         let work = async move |flow: &Flow, cx: &mut AsyncWindowContext| {
-            ask(cx, |_, cx| questions::merge(from.name(), &into, cx)).await?;
+            let has_changes = flow
+                .job(cx, |git, root| {
+                    let entries = git.status(root)?.entries;
+                    let is_tracked = |entry: &FileStatus| {
+                        !matches!(
+                            entry.kind,
+                            FileStatusKind::Untracked | FileStatusKind::Ignored
+                        )
+                    };
+                    Ok(entries.iter().any(is_tracked))
+                })
+                .await?;
+            if has_changes {
+                ask(cx, |_, cx| {
+                    questions::merge_over_changes(from.name(), &into, cx)
+                })
+                .await?;
+            }
             name_committer(flow, cx).await?;
-            change_files(flow, cx, move |git, root| git.merge(root, from.for_git())).await
+            let name = from.name().to_owned();
+            let moved = change_files(flow, cx, move |git, root| {
+                head_moved_by(git, root, |git, root| git.merge(root, from.for_git()))
+            })
+            .await?;
+            tell_merged(flow, moved, &name, &into, cx);
+            Ok(())
         };
         Flow::start(self.within(), MERGE, window, cx, work);
     }
@@ -836,8 +877,7 @@ async fn keep_loose_commits(flow: &Flow, cx: &mut AsyncWindowContext) -> Result<
         return Ok(());
     }
     let title = "source-control-new-branch-title";
-    let accept = "source-control-new-branch-now";
-    let name = ask_branch_name(flow, cx, title, accept, "").await?;
+    let name = ask_branch_name(flow, cx, title, "").await?;
     flow.job(cx, move |git, root| git.create_branch(root, &name, None))
         .await
 }
@@ -874,11 +914,11 @@ async fn save_unsaved(
     Ok(answer == questions::STASH)
 }
 
-pub(super) async fn change_files(
+pub(super) async fn change_files<T: Send + 'static>(
     flow: &Flow,
     cx: &mut AsyncWindowContext,
-    work: impl FnOnce(&GitEngine, &Path) -> Result<(), VcsFailure> + Send + 'static,
-) -> Result<(), Stop> {
+    work: impl FnOnce(&GitEngine, &Path) -> Result<T, VcsFailure> + Send + 'static,
+) -> Result<T, Stop> {
     if !save_unsaved(flow, cx, Unsaved::AllOrStash).await? {
         return flow.job(cx, work).await;
     }
@@ -887,7 +927,12 @@ pub(super) async fn change_files(
         .map_err(|_| Stop::ByUser)?;
     let (result, stashed) = flow
         .job(cx, move |git, root| {
-            Ok(git.with_changes_stashed(root, &message, |git| work(git, root)))
+            let mut made = None;
+            let (result, stashed) = git.with_changes_stashed(root, &message, |git| {
+                made = Some(work(git, root)?);
+                Ok(())
+            });
+            Ok((result.map(|()| made), stashed))
         })
         .await?;
     match stashed {
@@ -900,34 +945,53 @@ pub(super) async fn change_files(
         StashedWork::PutBack(staged) => say_whether_staged(cx, staged),
         StashedWork::Nothing => {}
     }
-    Ok(result?)
+    result?.ok_or(Stop::ByUser)
 }
 
 async fn ask_branch_name(
     flow: &Flow,
     cx: &mut AsyncWindowContext,
     title: &'static str,
-    accept: &'static str,
-    name: &str,
+    old_name: &str,
 ) -> Result<String, Stop> {
-    let mut asked = None;
     let branches = flow.source_control.read_with(cx, |it, _| {
         let snapshot = it.repository(&flow.root)?.snapshot.as_ref()?;
         Some(snapshot.branches.clone())
     });
-    ask(cx, |window, cx| {
-        let (spec, body) = questions::branch_name(
-            title,
-            accept,
-            name,
-            branches.unwrap_or_default(),
-            window,
-            cx,
-        );
-        asked = Some(body);
-        spec
-    })
-    .await?;
-    let name = asked.map(|body| body.read_with(cx, |body, cx| body.text(cx)));
-    name.ok_or(Stop::ByUser)
+    let branches = branches.unwrap_or_default();
+    let keeps = old_name.to_owned();
+    let check = move |name: &str, cx: &App| {
+        let name = name.trim();
+        if name == keeps && !name.is_empty() {
+            return None;
+        }
+        let problem = match branch_name_problem(name, &branches)? {
+            BranchNameProblem::NotAllowed => tr(cx, "source-control-branch-name-not-allowed"),
+            BranchNameProblem::Taken => tr_name(cx, "source-control-branch-name-taken", name),
+            BranchNameProblem::Empty => tr(cx, "explorer-type-a-name"),
+        };
+        Some(problem.to_string())
+    };
+    let (answer, answered) = oneshot::channel();
+    let asked = cx.update(|window, cx| {
+        let request = InputRequest {
+            asker: "branch-name",
+            title: tr(cx, title).to_string(),
+            prompt: tr(cx, "source-control-branch-name").to_string(),
+            value: old_name.to_owned(),
+            check: Some(Rc::new(check)),
+            window: command_window(Some(window), cx),
+        };
+        let done = move |name: Option<String>, _: &mut App| {
+            let _ = answer.send(name);
+        };
+        ask_for(request, done, cx);
+    });
+    asked.map_err(|_| Stop::ByUser)?;
+    let name = answered.await.ok().flatten().unwrap_or_default();
+    let name = name.trim();
+    if name.is_empty() || name == old_name {
+        return Err(Stop::ByUser);
+    }
+    Ok(name.to_owned())
 }

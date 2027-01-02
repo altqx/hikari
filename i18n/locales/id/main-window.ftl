@@ -283,7 +283,7 @@ main-window-copies-what-makes-the-lines = Menyalin efek atau gerakan baris aktif
 main-window-gives-the-selected-lines = Mengganti efek baris terpilih dengan efek yang disalin
 main-window-bake-all = &Patenkan semua
 main-window-reroll-all = &Acak ulang semua
-main-window-update-rules = Perbarui &aturan…
+main-window-update-rules = Perbarui &aturan
 
 main-window-run-templates = Jalankan &templat
 main-window-bakes-every-generated-line = Mengubah setiap baris hasil generasi menjadi baris biasa dan menghentikan regenerasi sumbernya
@@ -415,6 +415,12 @@ main-window-the-video-is-and-the = Resolusi video adalah { $arg1 }, sedangkan re
 main-window-their-aspect-ratios-differ-set = Rasio aspeknya berbeda. Atur resolusi tata letak mengikuti video?
 
 main-window-this-is-usually-fine-if = Biasanya tidak masalah. Jika Anda belum memformat subtitel dan berencana melakukan typesetting pada video ini, samakan resolusi tata letak dengan video.
+
+main-window-the-ycbcr-matrix-is-now = Matriks YCbCr sekarang { $arg1 }.
+
+main-window-the-colours-were-converted = Warna telah dikonversi dan matriks YCbCr sekarang { $arg1 }.
+
+main-window-the-layout-resolution-is-now = Resolusi tata letak sekarang { $arg1 }.
 
 main-window-inserts-a-hard-space-at = Menyisipkan spasi tak terputus ({ $arg1 }) di posisi kursor penyunting baris
 
@@ -788,6 +794,8 @@ main-window-open-subtitles = &Buka subtitel…
 
 main-window-close-tab = &Tutup tab
 
+main-window-reopen-closed-tab = Buka kemba&li tab tertutup
+
 main-window-save-a-ll = Simpan se&mua
 
 main-window-save-translation = Simpan &terjemahan…
@@ -959,6 +967,8 @@ main-window-load-the-last-session = Muat sesi terakhir
 main-window-empties-the-editor-and-starts = Mengosongkan penyunting dan memulai dokumen baru
 
 main-window-closes-the-current-tab = Menutup tab saat ini
+
+main-window-opens-the-last-closed-tab = Membuka lagi berkas dari tab yang terakhir ditutup
 
 main-window-closes-this-window-s-tabs = Menutup tab jendela ini beserta proyeknya
 
@@ -1183,3 +1193,4 @@ main-window-could-not-open-its-window =
     HikariSub tidak dapat membuka jendelanya.
 
     { $error }
+main-window-undo-from-notice = Urungkan

@@ -29,7 +29,7 @@ Q713. Restyled; what it does is in [Shift times](shift-times.md) (#598):
 - the preset choice and its ⋯ menu, then **Lines** (Selected lines (6), All lines);
 - four rules, each a check box with its fields indented under it: Lead-in (Start earlier by), Lead-out (End later by), Close small gaps, Snap to keyframes (Within);
 - **"6 lines change"** in semibold, **Show changes** at the trailing end, then the first three changes in monospace ("46 0:03:34.30 → 0:03:39.97", "→ kf" when snapped);
-- at the bottom: "One undo step: “Timing postprocessor”" in `muted` and **Apply** as the primary button.
+- at the bottom: "One undo step: “Timing postprocessor”" in `muted` and **Apply to 6 lines** as the primary button. The Timing assistant page has no Apply.
 
 Show changes opens the full list in the panel. It replaces today's Preview / Assistant segmented group and the switches.
 

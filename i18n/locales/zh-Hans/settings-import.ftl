@@ -164,6 +164,8 @@ settings-import-note-updater = 改用 HikariSub 自身的默认值
 
 settings-import-note-editor-always = 编辑器始终显示，其开关由布局取代
 
+settings-import-note-one-volume = 视频现在使用音频的音量播放，因此未导入其单独的音量
+
 settings-import-note-layouts = 视图排列已由预设布局和已保存的布局取代
 
 settings-import-note-old-name = 旧版也已不再读取的旧名称

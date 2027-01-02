@@ -19,6 +19,7 @@ use hikari_tools::script_properties::matrix_names;
 use hikari_tools::script_resolution::Resolution;
 
 use crate::dialog_window::{DialogLayout, DialogWindowSpec, open_dialog_window};
+use crate::minor_dialogs::accepted;
 use crate::qt_controls::{FormSection, label, role_px, text_width};
 use crate::resolution_change::change_resolution_with_notices;
 use crate::with_app_i18n;
@@ -490,7 +491,8 @@ impl ResampleDialogView {
             frame_height,
             ..ResampleOptions::default()
         };
-        let ok = change_resolution_with_notices(&session_entity, from, to, true, options, cx);
+        let done = change_resolution_with_notices(&session_entity, from, to, true, options, cx);
+        let ok = accepted(done, "conversion-resample-subtitles", &session_entity, cx);
         if ok {
             self.visible = false;
             cx.notify();

@@ -26,10 +26,11 @@ pub const MIDDLE_MIN_WIDTH: f32 = 1500.0;
 pub const BOTH_SIDEBARS_THRESHOLD: f32 = SIDEBAR_DEFAULT_WIDTH * 2.0 + MIDDLE_MIN_WIDTH;
 pub const SIDEBAR_STRIP_HEIGHT: f32 = 30.0;
 pub const SIDEBAR_ICON_SIZE: f32 = 24.0;
-pub const SIDEBAR_ICON_GAP: f32 = 4.0;
+pub const SIDEBAR_ICON_GAP: f32 = 8.0;
 pub const SIDEBAR_STRIP_MARGIN: f32 = 4.0;
 const ICON_PITCH: f32 = SIDEBAR_ICON_SIZE + SIDEBAR_ICON_GAP;
 pub const SIDEBAR_TOOLBAR_GAP: f32 = 8.0;
+const MORE_PANELS: &str = "more panels";
 const DRAGGED_ICON_OPACITY: f32 = 0.35;
 const DROP_LINE_HEIGHT: f32 = 22.0;
 
@@ -67,56 +68,73 @@ pub fn both_side_bars_fit(screen_width: f32, middle_least: f32) -> bool {
 #[derive(Clone, Debug, PartialEq)]
 pub struct SideBarStripIconLayout {
     pub panel_name: String,
+    pub panel_index: usize,
     pub x: f32,
     pub width: f32,
 }
 
-/// Resolved single-row geometry for a side-bar strip: panel icons, the room left for the active
-/// panel's toolbar, and the trailing options menu button.
+/// Resolved single-row geometry for a side-bar strip: the panel icons that fit, the panels behind
+/// the "»" button at `more_x`, the room left for the active panel's toolbar, and the trailing
+/// options menu button.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SideBarStripLayout {
     pub strip_width: f32,
     pub icons: Vec<SideBarStripIconLayout>,
+    pub hidden: Vec<String>,
+    pub more_x: f32,
     pub menu_button_x: f32,
     pub menu_button_visible: bool,
     pub toolbar_room: f32,
 }
 
-fn icon_pitch(count: usize, strip_width: f32) -> f32 {
-    let room = strip_width - DOCK_MENU_BUTTON_SIZE - 3.0 * SIDEBAR_STRIP_MARGIN;
-    let gaps = count.saturating_sub(1).max(1) as f32;
-    let without_narrowing = (room - SIDEBAR_ICON_SIZE) / gaps;
-    let pitch = if without_narrowing >= SIDEBAR_ICON_SIZE {
-        without_narrowing
-    } else {
-        room / count.max(1) as f32
-    };
-    pitch.clamp(1.0, ICON_PITCH)
+fn icon_room(strip_width: f32) -> f32 {
+    strip_width - DOCK_MENU_BUTTON_SIZE - 3.0 * SIDEBAR_STRIP_MARGIN
 }
 
-fn icon_width(pitch: f32) -> f32 {
-    pitch.min(SIDEBAR_ICON_SIZE)
+/// The indexes of the panels whose icons show: all, or the first that fit beside the "»" button.
+/// The active panel takes the last place when its own is hidden.
+fn shown_icons(count: usize, active: Option<usize>, strip_width: f32) -> Vec<usize> {
+    let room = icon_room(strip_width);
+    if count as f32 * ICON_PITCH - SIDEBAR_ICON_GAP <= room {
+        return (0..count).collect();
+    }
+    let fit = ((room - SIDEBAR_ICON_SIZE) / ICON_PITCH).max(1.0) as usize;
+    let mut shown: Vec<usize> = (0..fit).collect();
+    if let Some(active) = active.filter(|active| *active >= fit) {
+        shown[fit - 1] = active;
+    }
+    shown
 }
 
 /// Computes icon, toolbar-room, and menu-button geometry for a side-bar header strip of `strip_width`.
 pub fn compute_sidebar_strip_layout(
     panel_names: &[String],
+    active: Option<&str>,
     strip_width: f32,
 ) -> SideBarStripLayout {
     let strip_width = strip_width.max(0.0);
-    let pitch = icon_pitch(panel_names.len(), strip_width);
-    let icons: Vec<_> = panel_names
+    let active = active.and_then(|active| panel_names.iter().position(|name| name == active));
+    let shown = shown_icons(panel_names.len(), active, strip_width);
+    let icons: Vec<_> = shown
         .iter()
         .enumerate()
-        .map(|(ix, name)| SideBarStripIconLayout {
-            panel_name: name.clone(),
-            x: SIDEBAR_STRIP_MARGIN + ix as f32 * pitch,
-            width: icon_width(pitch),
+        .map(|(place, &panel_index)| SideBarStripIconLayout {
+            panel_name: panel_names[panel_index].clone(),
+            panel_index,
+            x: SIDEBAR_STRIP_MARGIN + place as f32 * ICON_PITCH,
+            width: SIDEBAR_ICON_SIZE,
         })
         .collect();
-    let icons_right = icons
-        .last()
-        .map_or(SIDEBAR_STRIP_MARGIN, |icon| icon.x + icon.width);
+    let hidden: Vec<String> = (0..panel_names.len())
+        .filter(|index| !shown.contains(index))
+        .map(|index| panel_names[index].clone())
+        .collect();
+    let more_x = SIDEBAR_STRIP_MARGIN + icons.len() as f32 * ICON_PITCH;
+    let icons_right = if hidden.is_empty() {
+        (more_x - SIDEBAR_ICON_GAP).max(SIDEBAR_STRIP_MARGIN)
+    } else {
+        more_x + SIDEBAR_ICON_SIZE
+    };
 
     let menu_button_visible = !panel_names.is_empty();
     let menu_button_x = (strip_width - SIDEBAR_STRIP_MARGIN - DOCK_MENU_BUTTON_SIZE).max(0.0);
@@ -126,6 +144,8 @@ pub fn compute_sidebar_strip_layout(
     SideBarStripLayout {
         strip_width,
         icons,
+        hidden,
+        more_x,
         menu_button_x,
         menu_button_visible,
         toolbar_room,
@@ -433,12 +453,21 @@ impl SideBarFrameState {
                 } else {
                     at.x - strip.left()
                 };
-                let last = self.slot(edge).panels.len();
-                let pitch = icon_pitch(last, f32::from(strip.size.width));
-                let place = (f32::from(from_start) - SIDEBAR_STRIP_MARGIN) / pitch;
-                strip
-                    .contains(&at)
-                    .then(|| (edge, (place.round().max(0.0) as usize).min(last)))
+                if !strip.contains(&at) {
+                    return None;
+                }
+                let slot = self.slot(edge);
+                let width = f32::from(strip.size.width);
+                let layout =
+                    compute_sidebar_strip_layout(&slot.panels, slot.active.as_deref(), width);
+                let place = (f32::from(from_start) - SIDEBAR_STRIP_MARGIN) / ICON_PITCH;
+                let place = place.round().max(0.0) as usize;
+                let index = match (layout.icons.get(place), layout.icons.last()) {
+                    (Some(icon), _) => icon.panel_index,
+                    (None, Some(last)) => last.panel_index + 1,
+                    (None, None) => 0,
+                };
+                Some((edge, index))
             })
     }
 
@@ -555,8 +584,11 @@ impl SideBarFrameState {
             return div().id(closed_id).w(px(0.0)).into_any_element();
         }
 
-        let strip_layout =
-            compute_sidebar_strip_layout(&slot.panels, rendered_width.max(SIDEBAR_MIN_WIDTH));
+        let strip_layout = compute_sidebar_strip_layout(
+            &slot.panels,
+            slot.active.as_deref(),
+            rendered_width.max(SIDEBAR_MIN_WIDTH),
+        );
         let toolbar = slot
             .active
             .as_deref()
@@ -579,6 +611,7 @@ impl SideBarFrameState {
         let SideBarCallbacks {
             on_click_icon,
             on_menu,
+            on_more,
         } = callbacks;
 
         let strip_bounds = header
@@ -600,16 +633,22 @@ impl SideBarFrameState {
         let shown_ix = slot
             .active
             .as_ref()
-            .and_then(|active| slot.panels.iter().position(|name| name == active))
+            .and_then(|active| {
+                let icons = &mut strip_layout.icons.iter();
+                icons.position(|icon| icon.panel_name == *active)
+            })
             .unwrap_or(0);
         let shown_title = slot
             .active
             .as_deref()
             .and_then(|name| catalog.get(name))
             .map(|entry| entry.title());
-        let icon_focus: Rc<[FocusHandle]> = slot
-            .panels
+        let more = (!strip_layout.hidden.is_empty()).then_some(MORE_PANELS);
+        let icon_focus: Rc<[FocusHandle]> = strip_layout
+            .icons
             .iter()
+            .map(|icon| icon.panel_name.as_str())
+            .chain(more)
             .enumerate()
             .map(|(ix, name)| {
                 let stops = &header.side_bar_stops;
@@ -619,7 +658,6 @@ impl SideBarFrameState {
         let menu_focus = header.side_bar_stops.handle(owner, None, true, window, cx);
         let by_keyboard = window.last_input_was_keyboard();
 
-        let pitch = icon_pitch(slot.panels.len(), strip_layout.strip_width);
         let mut icons = h_flex()
             .id(("hikari-sb-tabs", edge_ix))
             .role(accesskit::Role::TabList)
@@ -627,14 +665,15 @@ impl SideBarFrameState {
             .aria_size_of_set(slot.panels.len())
             .absolute()
             .top(px((SIDEBAR_STRIP_HEIGHT - SIDEBAR_ICON_SIZE) / 2.0))
-            .gap(px(pitch - icon_width(pitch)))
+            .gap(px(SIDEBAR_ICON_GAP))
             .items_center();
         icons = if self.rtl {
             icons.right(px(SIDEBAR_STRIP_MARGIN)).flex_row_reverse()
         } else {
             icons.left(px(SIDEBAR_STRIP_MARGIN))
         };
-        for (ix, name) in slot.panels.iter().enumerate() {
+        for (ix, placed) in strip_layout.icons.iter().enumerate() {
+            let name = &placed.panel_name;
             let meta = meta_of(name);
             let title = meta
                 .as_ref()
@@ -664,12 +703,7 @@ impl SideBarFrameState {
             let name_for_click = name.clone();
             let name_for_menu = name.clone();
             let name_for_key = name.clone();
-            let icon_bounds = bounds_in_strip(
-                true,
-                strip_layout.icons[ix].x,
-                strip_layout.icons[ix].width,
-                SIDEBAR_ICON_SIZE,
-            );
+            let icon_bounds = bounds_in_strip(true, placed.x, placed.width, SIDEBAR_ICON_SIZE);
             let click = on_click_icon.clone();
             let menu = on_menu.clone();
             let menu_key = on_menu.clone();
@@ -677,14 +711,14 @@ impl SideBarFrameState {
             let drag_icon = SideBarIcon(name.clone());
             icons = icons.child(
                 div()
-                    .id(("hikari-sb-tab", edge_ix * 256 + ix))
+                    .id(("hikari-sb-tab", edge_ix * 256 + placed.panel_index))
                     .role(accesskit::Role::Tab)
                     .aria_label(label.clone())
                     .aria_selected(is_active)
-                    .aria_position_in_set(ix)
+                    .aria_position_in_set(placed.panel_index)
                     .track_focus(&icon_focus[ix])
                     .flex_none()
-                    .w(px(strip_layout.icons[ix].width))
+                    .w(px(placed.width))
                     .h(px(SIDEBAR_ICON_SIZE))
                     .flex()
                     .items_center()
@@ -740,10 +774,70 @@ impl SideBarFrameState {
             );
         }
 
+        let more_button = icon_focus.get(strip_layout.icons.len()).map(|focus| {
+            let hidden = strip_layout.hidden.clone();
+            let bounds = bounds_in_strip(
+                true,
+                strip_layout.more_x,
+                SIDEBAR_ICON_SIZE,
+                SIDEBAR_ICON_SIZE,
+            );
+            let waiting: usize = {
+                let badges = header.badges.borrow();
+                hidden.iter().filter_map(|name| badges.get(name)).sum()
+            };
+            let icon = bridge.zip(theme).and_then(|(bridge, theme)| {
+                let roles = &theme.resolved.roles;
+                bridge.icon_element(
+                    "menu-more",
+                    px(16.0),
+                    roles.text(),
+                    roles.accent(),
+                    self.rtl,
+                    window,
+                )
+            });
+            div()
+                .id(("hikari-sb-more", edge_ix))
+                .role(accesskit::Role::Button)
+                .aria_label(labels.more_panels.clone())
+                .track_focus(focus)
+                .absolute()
+                .top(px((SIDEBAR_STRIP_HEIGHT - SIDEBAR_ICON_SIZE) / 2.0))
+                .map(|button| {
+                    if rtl {
+                        button.right(px(strip_layout.more_x))
+                    } else {
+                        button.left(px(strip_layout.more_x))
+                    }
+                })
+                .size(px(SIDEBAR_ICON_SIZE))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(palette.radius)
+                .hover(|s| s.bg(palette.hover))
+                .map(|button| with_dock_tooltip(button, labels.more_panels.clone(), cx))
+                .children(icon)
+                .when(waiting > 0, |button| {
+                    button.child(count_badge(waiting, rtl, &palette))
+                })
+                .when(by_keyboard && focus.is_focused(window), |button| {
+                    button.child(focus_frame(&palette))
+                })
+                .on_click(move |_, window, cx| on_more(hidden.clone(), bounds, window, cx))
+        });
+
         let menu_icon = panel_menu_icon(self.rtl, window, cx);
         let drop_index = drag
             .and_then(|drag| drag.over)
-            .and_then(|(over, index)| (over == edge).then_some(index));
+            .and_then(|(over, index)| (over == edge).then_some(index))
+            .map(|index| {
+                let icons = &mut strip_layout.icons.iter();
+                icons
+                    .position(|icon| icon.panel_index >= index)
+                    .unwrap_or(strip_layout.icons.len())
+            });
         let mut strip = div()
             .id(("hikari-sb-strip", edge_ix))
             .relative()
@@ -777,8 +871,11 @@ impl SideBarFrameState {
                 .size_full(),
             )
             .child(icons)
+            .children(more_button)
             .children(drop_index.map(|index| {
-                let start = px(SIDEBAR_STRIP_MARGIN + index as f32 * pitch - 3.0);
+                let start = px(SIDEBAR_STRIP_MARGIN + index as f32 * ICON_PITCH
+                    - SIDEBAR_ICON_GAP / 2.0
+                    - 1.0);
                 div()
                     .absolute()
                     .top(px((SIDEBAR_STRIP_HEIGHT - DROP_LINE_HEIGHT) / 2.0))
@@ -1039,10 +1136,13 @@ type IconClick = Rc<dyn Fn(SideBarEdge, String, &mut Window, &mut App)>;
 type MenuOpen = Rc<dyn Fn(String, Point<Pixels>, Option<Bounds<Pixels>>, &mut Window, &mut App)>;
 pub(crate) type GripDown = Rc<dyn Fn(SideBarEdge, Point<Pixels>, &mut Window, &mut App)>;
 
+pub(crate) type MoreOpen = Rc<dyn Fn(Vec<String>, Bounds<Pixels>, &mut Window, &mut App)>;
+
 #[derive(Clone)]
 pub(crate) struct SideBarCallbacks {
     pub(crate) on_click_icon: IconClick,
     pub(crate) on_menu: MenuOpen,
+    pub(crate) on_more: MoreOpen,
 }
 
 #[cfg(test)]
@@ -1050,40 +1150,57 @@ mod tests {
     use super::*;
 
     #[test]
-    fn icons_end_before_the_menu_button_and_drops_land_between_them() {
+    fn icons_that_do_not_fit_go_behind_a_button_and_drops_land_between_the_shown_ones() {
         let names: Vec<String> = (0..20).map(|ix| format!("panel{ix}")).collect();
         for strip_width in [SIDEBAR_MIN_WIDTH, SIDEBAR_DEFAULT_WIDTH, 600.0] {
             for count in 1..=names.len() {
-                let case = format!("{count} icons in {strip_width} px");
-                let layout = compute_sidebar_strip_layout(&names[..count], strip_width);
-                let icons = &layout.icons;
-                for pair in icons.windows(2) {
-                    assert!(pair[0].x + pair[0].width <= pair[1].x + 0.01, "{case}");
-                }
-                let last = &icons[count - 1];
-                let end = layout.menu_button_x - SIDEBAR_STRIP_MARGIN;
-                assert!(last.x + last.width <= end + 0.01, "{case}");
+                for active in [0, count - 1] {
+                    let case = format!("{count} icons in {strip_width} px, {active} active");
+                    let active = names[active].as_str();
+                    let layout =
+                        compute_sidebar_strip_layout(&names[..count], Some(active), strip_width);
+                    let icons = &layout.icons;
+                    for pair in icons.windows(2) {
+                        let gap = pair[1].x - pair[0].x - pair[0].width;
+                        assert!(gap >= SIDEBAR_ICON_GAP, "{case}");
+                    }
+                    assert!(icons.iter().any(|icon| icon.panel_name == active), "{case}");
+                    assert_eq!(icons.len() + layout.hidden.len(), count, "{case}");
+                    let last = icons.last().expect("an icon");
+                    let icons_end = if layout.hidden.is_empty() {
+                        last.x + last.width
+                    } else {
+                        assert!(layout.more_x - last.x >= ICON_PITCH, "{case}");
+                        layout.more_x + SIDEBAR_ICON_SIZE
+                    };
+                    let end = layout.menu_button_x - SIDEBAR_STRIP_MARGIN;
+                    assert!(icons_end <= end, "{case}");
 
-                let mut bars = SideBarFrameState::with_defaults(&[], &[], 2400.0);
-                bars.left.panels = names[..count].to_vec();
-                bars.left.open = true;
-                let header = HeaderState::default();
-                let strip = Bounds::new(
-                    point(px(0.0), px(0.0)),
-                    size(px(strip_width), px(SIDEBAR_STRIP_HEIGHT)),
-                );
-                let owner = SideBarEdge::Left.owner();
-                header.side_bar_strips.borrow_mut().insert(owner, strip);
-                for (ix, icon) in icons.iter().enumerate() {
-                    let target = bars.drop_target(point(px(icon.x), px(15.0)), &header);
-                    assert_eq!(target, Some((SideBarEdge::Left, ix)), "{case}");
+                    let mut bars = SideBarFrameState::with_defaults(&[], &[], 2400.0);
+                    bars.left.panels = names[..count].to_vec();
+                    bars.left.active = Some(active.to_owned());
+                    bars.left.open = true;
+                    let header = HeaderState::default();
+                    let strip = Bounds::new(
+                        point(px(0.0), px(0.0)),
+                        size(px(strip_width), px(SIDEBAR_STRIP_HEIGHT)),
+                    );
+                    let owner = SideBarEdge::Left.owner();
+                    header.side_bar_strips.borrow_mut().insert(owner, strip);
+                    for icon in icons {
+                        let target = bars.drop_target(point(px(icon.x), px(15.0)), &header);
+                        assert_eq!(
+                            target,
+                            Some((SideBarEdge::Left, icon.panel_index)),
+                            "{case}"
+                        );
+                    }
                 }
             }
         }
-        let few = compute_sidebar_strip_layout(&names[..7], SIDEBAR_DEFAULT_WIDTH);
-        assert_eq!((few.icons[6].x, few.icons[6].width), (172.0, 24.0));
-        let twelve = compute_sidebar_strip_layout(&names[..12], SIDEBAR_DEFAULT_WIDTH);
-        assert_eq!((twelve.icons[11].x, twelve.icons[11].width), (268.0, 24.0));
+        let narrow = compute_sidebar_strip_layout(&names, Some("panel17"), SIDEBAR_MIN_WIDTH);
+        assert_eq!(narrow.icons.last().unwrap().panel_name, "panel17");
+        assert_eq!(narrow.hidden.last().unwrap(), "panel19");
     }
 
     #[gpui::test]
@@ -1167,6 +1284,7 @@ mod tests {
                 let callbacks = SideBarCallbacks {
                     on_click_icon: Rc::new(|_, _, _, _| {}),
                     on_menu: Rc::new(|_, _, _, _, _| {}),
+                    on_more: Rc::new(|_, _, _, _| {}),
                 };
                 let sb = self.sidebars.render_edge_with_options(
                     SideBarEdge::Left,

@@ -297,7 +297,7 @@ main-window-bake-all = 모두 굽기[&B]
 
 main-window-reroll-all = 모두 다시 뽑기[&R]
 
-main-window-update-rules = 규칙 업데이트…[&U]
+main-window-update-rules = 규칙 업데이트[&U]
 
 main-window-run-templates = 템플릿 실행[&T]
 
@@ -432,6 +432,12 @@ main-window-the-video-is-and-the = 영상 해상도는 { $arg1 }이고 자막의
 main-window-their-aspect-ratios-differ-set = 가로 세로 비율이 다릅니다. 레이아웃 해상도를 영상 값으로 설정하시겠습니까?
 
 main-window-this-is-usually-fine-if = 대개는 문제없습니다. 아직 자막 서식을 지정하지 않았고 이 영상에서 식자를 할 예정이라면 레이아웃 해상도를 영상에 맞추십시오.
+
+main-window-the-ycbcr-matrix-is-now = YCbCr 매트릭스가 이제 { $arg1 }입니다.
+
+main-window-the-colours-were-converted = 색상을 변환했으며 YCbCr 매트릭스가 이제 { $arg1 }입니다.
+
+main-window-the-layout-resolution-is-now = 레이아웃 해상도가 이제 { $arg1 }입니다.
 
 main-window-inserts-a-hard-space-at = 줄 편집기의 커서 위치에 고정 공백({ $arg1 })을 삽입합니다
 
@@ -805,6 +811,8 @@ main-window-open-subtitles = 자막 열기…[&O]
 
 main-window-close-tab = 탭 닫기[&C]
 
+main-window-reopen-closed-tab = 닫은 탭 다시 열기[&P]
+
 main-window-save-a-ll = 모두 저장[&L]
 
 main-window-save-translation = 번역본 저장…[&T]
@@ -976,6 +984,8 @@ main-window-load-the-last-session = 마지막 세션 불러오기
 main-window-empties-the-editor-and-starts = 편집기를 비우고 새 문서를 시작합니다
 
 main-window-closes-the-current-tab = 현재 탭을 닫습니다
+
+main-window-opens-the-last-closed-tab = 마지막으로 닫은 탭의 파일을 다시 엽니다
 
 main-window-closes-this-window-s-tabs = 이 창의 탭과 프로젝트를 닫습니다
 
@@ -1200,3 +1210,4 @@ main-window-could-not-open-its-window =
     HikariSub 창을 열지 못했습니다.
 
     { $error }
+main-window-undo-from-notice = 실행 취소

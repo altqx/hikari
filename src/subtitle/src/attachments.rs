@@ -44,7 +44,7 @@ pub struct AttachmentInfo {
     pub decoded_size: usize,
 }
 
-/// The sections with a Document's attached fonts, shared with that Document. Equal when an edit changed
+/// The sections with a Document's attached fonts, or all its attachments, shared with that Document. Equal when an edit changed
 /// none of them, which is known without reading them.
 #[derive(Debug, Clone)]
 pub struct AttachedFontSections<L: Clone = Line> {
@@ -54,16 +54,24 @@ pub struct AttachedFontSections<L: Clone = Line> {
 
 impl<L: Clone> AttachedFontSections<L> {
     pub fn of(document: &DocumentParts<L>) -> Option<Self> {
-        let mut in_fonts = false;
+        Self::of_kinds(document, &[AttachmentKind::Font])
+    }
+
+    pub fn with_graphics(document: &DocumentParts<L>) -> Option<Self> {
+        Self::of_kinds(document, &[AttachmentKind::Font, AttachmentKind::Graphic])
+    }
+
+    fn of_kinds(document: &DocumentParts<L>, kinds: &[AttachmentKind]) -> Option<Self> {
+        let mut is_wanted = false;
         let sections: Vec<_> = document
             .sections
             .iter()
             .filter(|section| {
-                in_fonts = match AttachmentKind::of_section(section.kind) {
-                    Some(kind) => kind == AttachmentKind::Font,
-                    None => in_fonts && section.continues_attachment(),
+                is_wanted = match AttachmentKind::of_section(section.kind) {
+                    Some(kind) => kinds.contains(&kind),
+                    None => is_wanted && section.continues_attachment(),
                 };
-                in_fonts
+                is_wanted
             })
             .map(Arc::clone)
             .collect();

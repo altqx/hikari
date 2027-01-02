@@ -18,7 +18,6 @@ node-effects-node = Нода
 
 node-effects-source-lines = Исходные строки
 
-node-effects-undo = Отменить
 
 node-effects-select-the-lines-a-typesetting = Выберите строки, к которым нужно применить граф тайпсеттинга.
 

@@ -64,11 +64,33 @@ select-lines-set-as-comment = 设为注释
 
 select-lines-delete = 删除
 
-select-lines-select-in-all-tabs = 在所有标签页中选择
+select-lines-all-tabs = 所有标签页：{ $arg1 }
 
-select-lines-close = 关闭
+select-lines-line-s-match =
+    { $count ->
+        [0] 没有匹配的行
+       *[other] 匹配 { $count } 行
+    }
 
-select-lines-invalid-regular-expression = 无效的正则表达式“{ $arg1 }”：{ $arg2 }
+select-lines-select-line-s = 选择 { $count } 行
+
+select-lines-add-line-s = 向选区添加 { $count } 行
+
+select-lines-deselect-line-s = 取消选择 { $count } 行
+
+select-lines-keep-line-s-selected = 保留选择 { $count } 行
+
+select-lines-copy-line-s = 复制 { $count } 行
+
+select-lines-cut-line-s = 剪切 { $count } 行
+
+select-lines-move-line-s-to-beginning = 将 { $count } 行移至开头
+
+select-lines-move-line-s-to-end = 将 { $count } 行移至末尾
+
+select-lines-comment-line-s = 将 { $count } 行设为注释
+
+select-lines-delete-line-s = 删除 { $count } 行
 
 select-lines-failed-to-find-match-for = 无法匹配正则表达式：{ $arg1 }
 
@@ -77,6 +99,18 @@ select-lines-lines-selected = 已选择 { $arg1 } 行。
 select-lines-lines-added-to-selection = 已向选区添加 { $arg1 } 行。
 
 select-lines-lines-deselected = 已取消选择 { $arg1 } 行。
+
+select-lines-copied-line-s = 已复制 { $count } 行。
+
+select-lines-cut-line-s-done = 已剪切 { $count } 行。
+
+select-lines-moved-line-s-to-beginning = 已将 { $count } 行移至开头。
+
+select-lines-moved-line-s-to-end = 已将 { $count } 行移至末尾。
+
+select-lines-commented-line-s = 已将 { $count } 行设为注释。
+
+select-lines-deleted-line-s = 已删除 { $count } 行。
 
 select-lines-overlapping-lines = 重叠行
 

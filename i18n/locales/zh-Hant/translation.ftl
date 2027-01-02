@@ -19,12 +19,6 @@ translation-choose-subtitle-file = 選擇字幕檔案
 
 translation-subtitle-files-ass-srt-sub = 字幕檔案 (*.hss *.ass *.srt *.sub *.txt)
 
-translation-translation-matching-options = 譯文對應選項
-
-translation-original-the-text = 原文：已對時的字幕列。貼上的譯文會與之對齊，隨後刪除原字幕列。
-
-translation-translation-the-text = 譯文：貼上的文字，可逐列調整位移以對齊原文。
-
 translation-original = 原文
 
 translation-add-line = 新增字幕列
@@ -40,8 +34,6 @@ translation-joins-the-selected-line-with-15047200 = 將選取列與下一列合�
 translation-deletes-the-selected-line-the-44dab858 = 刪除選取列，並將原文列往上移。
 
 translation-deletes-the-selected-line-the-9eb70e2e = 刪除選取列，並將譯文列往上移。
-
-translation-close = 關閉
 
 translation-join-lines = 合併字幕列
 
@@ -81,13 +73,9 @@ translation-turn-on = 開啟
 
 translation-not-now = 稍後再說
 
-translation-turn-off-translation-mode = 要關閉翻譯模式嗎？
+translation-turned-off = 已關閉翻譯模式
 
-translation-each-translated-line-keeps-its = 每列已翻譯的字幕將保留譯文並刪除原文。
-
-translation-turn-off = 關閉
-
-translation-keep-it-on = 保持開啟
+translation-translated-text-kept = 已翻譯的字幕列僅保留譯文，原文已刪除。
 
 translation-italic = 斜體
 

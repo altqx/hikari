@@ -64,11 +64,33 @@ select-lines-set-as-comment = ตั้งเป็นความคิดเ�
 
 select-lines-delete = ลบ
 
-select-lines-select-in-all-tabs = เลือกในทุกแท็บ
+select-lines-all-tabs = ทุกแท็บ: { $arg1 }
 
-select-lines-close = ปิด
+select-lines-line-s-match =
+    { $count ->
+        [0] ไม่มีบรรทัดที่ตรงกัน
+       *[other] ตรงกัน { $count } บรรทัด
+    }
 
-select-lines-invalid-regular-expression = นิพจน์ทั่วไป “{ $arg1 }” ไม่ถูกต้อง: { $arg2 }
+select-lines-select-line-s = เลือก { $count } บรรทัด
+
+select-lines-add-line-s = เพิ่ม { $count } บรรทัดในส่วนที่เลือก
+
+select-lines-deselect-line-s = ยกเลิกการเลือก { $count } บรรทัด
+
+select-lines-keep-line-s-selected = คงการเลือกไว้ { $count } บรรทัด
+
+select-lines-copy-line-s = คัดลอก { $count } บรรทัด
+
+select-lines-cut-line-s = ตัด { $count } บรรทัด
+
+select-lines-move-line-s-to-beginning = ย้าย { $count } บรรทัดไปจุดเริ่มต้น
+
+select-lines-move-line-s-to-end = ย้าย { $count } บรรทัดไปจุดสิ้นสุด
+
+select-lines-comment-line-s = ตั้ง { $count } บรรทัดเป็นความคิดเห็น
+
+select-lines-delete-line-s = ลบ { $count } บรรทัด
 
 select-lines-failed-to-find-match-for = จับคู่นิพจน์ทั่วไปไม่ได้: { $arg1 }
 
@@ -77,6 +99,18 @@ select-lines-lines-selected = เลือกแล้ว { $arg1 } บรรท
 select-lines-lines-added-to-selection = เพิ่ม { $arg1 } บรรทัดในส่วนที่เลือกแล้ว
 
 select-lines-lines-deselected = ยกเลิกการเลือก { $arg1 } บรรทัดแล้ว
+
+select-lines-copied-line-s = คัดลอก { $count } บรรทัดแล้ว
+
+select-lines-cut-line-s-done = ตัด { $count } บรรทัดแล้ว
+
+select-lines-moved-line-s-to-beginning = ย้าย { $count } บรรทัดไปจุดเริ่มต้นแล้ว
+
+select-lines-moved-line-s-to-end = ย้าย { $count } บรรทัดไปจุดสิ้นสุดแล้ว
+
+select-lines-commented-line-s = ตั้ง { $count } บรรทัดเป็นความคิดเห็นแล้ว
+
+select-lines-deleted-line-s = ลบ { $count } บรรทัดแล้ว
 
 select-lines-overlapping-lines = บรรทัดที่ซ้อนกัน
 

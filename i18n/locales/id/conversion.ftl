@@ -14,6 +14,8 @@ conversion-new-fps = FPS baru
 
 conversion-every-start-and-end-time = Setiap waktu mulai dan selesai × { $arg1 }
 
+conversion-example-line = Baris { $row }: { $before } → { $after }
+
 conversion-change-fps = Ubah FPS
 
 conversion-keep-as-is = Biarkan apa adanya
@@ -73,6 +75,12 @@ conversion-sign = Tanda
 conversion-also-set-the-layout-resolution = Atur juga resolusi tata letak mengikuti video ({ $arg1 } × { $arg2 })
 
 conversion-don-t-ask-again = Jangan tanyakan lagi
+
+conversion-more-options = Opsi lainnya…
+
+conversion-the-subtitles-now-fit = Subtitel kini pas dengan video, { $arg1 } × { $arg2 }.
+
+conversion-the-script-resolution-is-now = Resolusi skrip sekarang { $arg1 } × { $arg2 }.
 
 conversion-text-keeps-its-proportions-positions = Proporsi teks terjaga. Posisi mengikuti gambar baru.
 

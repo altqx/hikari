@@ -46,3 +46,16 @@ One panel, **Find**, replaces the Search dock's three tabs (Find, Replace and In
 | Esc | Back to the Line editor; the panel stays open |
 
 The tab order is the fold toggle, the find field, Match case, Regular expression, Find previous, Find next, Find all, Options, the replace field, Replace, Replace all, the options from top to bottom, the results, Check all, Uncheck all, and Replace checked.
+
+# Select lines panel
+
+Edit › Select lines… (`GLOBAL_OPEN_SELECT_LINES`) shows the **Select lines** panel and puts the caret in its search text. Its dock id is `SelectLines`, and it sits beside Find in the side bar. A side bar saved before the panel existed gains it the first time the command runs.
+
+- **Search:** the text, With or Without, Match (a list: Contains, Exact match, Regular expressions), Match case, the field (In), Dialogue and Comments, and what to do with the selection. The styles button fills in an expression for the chosen styles.
+- **Then** says what happens to the lines: Do nothing, Copy, Cut, Move to beginning, Move to end, Set as comment or Delete.
+- **The count** ("12 lines match") follows the search, the document and the lines the Grid shows.
+- **The button** names what it will do and to how many lines: "Select 12 lines", "Delete 12 lines". It is disabled when nothing would happen. With more than one document open, a second button does the same in all tabs, with its own count, and leaves the reference alone.
+- **Cut and Delete are never remembered.** Opening the panel puts Then back to Do nothing, and the saved options never hold them.
+- **A notice** says what was done, with Undo when a document changed. Undo from "All tabs" takes back the step in each document whose newest step it still is.
+- **Regular expression errors** show under the search text. An invalid expression leaves the selection alone.
+- **Keys:** Enter in the search text, or Ctrl+Enter anywhere in the panel, presses the button. Esc goes back to the Grid.

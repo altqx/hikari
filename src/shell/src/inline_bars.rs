@@ -18,10 +18,12 @@ pub mod inline_bar_order {
     pub const PROJECT_KEY_VALUES: u32 = 50;
     pub const PROJECT_OFFER: u32 = 60;
     pub const MKV_PROGRESS: u32 = 70;
+    pub const SCRIPT_DIALOG: u32 = 75;
     pub const DISK_CHANGE: u32 = 80;
     pub const ENCODING: u32 = 90;
     pub const HSS_FILE: u32 = 95;
     pub const UNRESOLVED_RESTORES: u32 = 100;
+    pub const VIDEO_QUESTION: u32 = 105;
     pub const HSS_OFFER: u32 = 110;
 }
 
@@ -115,14 +117,17 @@ pub fn register_inline_bar_source(
     sources.insert(at, (order, Rc::new(source)));
 }
 
-/// Every bar of the shell window `window`, in strip order.
+/// Every bar of the shell window `window`, in strip order. The `.hss` offer waits until no other bar
+/// shows.
 pub fn inline_bars(window: WindowId, cx: &App) -> Vec<InlineBarSpec> {
     let Some(sources) = cx.try_global::<InlineBarSources>() else {
         return Vec::new();
     };
-    let sources: Vec<InlineBarSource> = sources.sources.iter().map(|(_, s)| s.clone()).collect();
-    sources
-        .iter()
-        .flat_map(|source| source(window, cx))
-        .collect()
+    let mut bars = Vec::new();
+    for (order, source) in &sources.sources {
+        if *order < inline_bar_order::HSS_OFFER || bars.is_empty() {
+            bars.extend(source(window, cx));
+        }
+    }
+    bars
 }

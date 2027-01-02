@@ -14,7 +14,7 @@ use hikari_shell::{
     EmptyStateView, LayoutDirection, LocaleDirectionExt as _, active_theme, colour_to_rgba,
     program_direction,
 };
-use hikari_theme::{IconBridge, IconColours, ThemeMetrics};
+use hikari_theme::{IconBridge, IconColours, ThemeMetrics, TypeRole, UiFontStyled as _};
 
 use crate::installing::text;
 use crate::manifest_text::say;
@@ -102,7 +102,12 @@ pub(crate) fn badge(
         .items_center()
         .gap(px(3.0))
         .children(icon(role, 12.0, window, cx))
-        .child(div().text_size(px(11.0)).text_color(colour).child(label))
+        .child(
+            div()
+                .type_role(TypeRole::CAPTION, cx)
+                .text_color(colour)
+                .child(label),
+        )
         .into_any_element()
 }
 
@@ -318,7 +323,7 @@ impl MarketView {
                 div().flex_1().min_w_0().child(title).child(
                     div()
                         .truncate()
-                        .text_size(px(12.0))
+                        .type_role(TypeRole::SMALL, cx)
                         .text_color(c.muted)
                         .child(listing.summary.clone()),
                 ),
@@ -326,7 +331,7 @@ impl MarketView {
             .children(state.map(|state| {
                 div()
                     .flex_none()
-                    .text_size(px(12.0))
+                    .type_role(TypeRole::SMALL, cx)
                     .text_color(c.muted)
                     .child(t(cx, state, &[]))
             }))

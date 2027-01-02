@@ -21,15 +21,15 @@ use crate::audio_track_menu::set_video_tracks;
 use crate::audio_wiring::main_dock;
 use crate::lifecycle::telemetry;
 use crate::media_association::withdraw_offer;
-use crate::media_commands::next_file::withdraw_walk_question;
 use crate::media_commands::{
     close_timecodes, open_audio_with_track, post_notice, translate, translate_args,
 };
 use crate::media_tabs::{
-    asked_video_not_shown, document_for_media, is_dummy_media, media_path, restore_tab_video,
-    shown_media, update_shown_media, video_asked,
+    asked_video_not_shown, document_for_media, is_dummy_media, media_document, media_path,
+    restore_tab_video, shown_media, update_shown_media, video_asked,
 };
 use crate::tab_media::TabMedia;
+use crate::video_questions::{close_outdated_comparison, forget_answers};
 use crate::video_source::LiveVideoFrameSource;
 use crate::video_wiring::{ensure_video_panel_visible, live_video, show_opened_video};
 use crate::window_media::{
@@ -315,6 +315,7 @@ impl VideoRequest {
         }
         if self.opened_for == OpenedFor::User {
             close_shown_video(cx);
+            forget_video_answers(cx);
             show_video_panel(cx);
         }
     }
@@ -503,7 +504,13 @@ pub fn close_shown_video(cx: &mut App) {
             view.stop_playback(cx);
         });
     }
-    withdraw_walk_question(cx);
+    close_outdated_comparison(cx);
+}
+
+pub(crate) fn forget_video_answers(cx: &mut App) {
+    if let Some(document) = media_document(cx) {
+        forget_answers(document, cx);
+    }
 }
 
 fn tell_not_opened(error: &VideoDecodeError, cx: &mut App) {

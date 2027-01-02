@@ -87,6 +87,8 @@ pub struct OpenTarget {
     pub tab_videos: Vec<PathBuf>,
     /// The row of the last file to select.
     pub row: Option<i64>,
+    /// The place the opened file's tab takes among the window's tabs; last without one.
+    pub tab_index: Option<usize>,
 }
 
 #[derive(Clone)]
@@ -708,7 +710,12 @@ fn show_loading_tabs(service: &Entity<BackgroundOpenService>, jobs: &[OpenJobId]
         last = Some(document);
     }
     if let Some(last) = last {
-        ws.update(cx, |ws, cx| ws.set_active(last, cx));
+        ws.update(cx, |ws, cx| {
+            ws.set_active(last, cx);
+            if let Some(index) = target.tab_index {
+                ws.move_tab(last, window, index, cx);
+            }
+        });
     }
     service.update(cx, |service, _| {
         if let Some(request) = service.requests.iter_mut().find(|r| asked(r)) {
@@ -883,7 +890,12 @@ fn show_staged(staged: StagedFiles, cx: &mut App) {
     }
     if let Some(id) = last {
         if !had_loading_tab {
-            ws.update(cx, |w, cx| w.set_active(id, cx));
+            ws.update(cx, |w, cx| {
+                w.set_active(id, cx);
+                if let Some(index) = staged.target.tab_index {
+                    w.move_tab(id, staged.window, index, cx);
+                }
+            });
         }
         if let Some(row) = staged.target.row {
             select_row(id, row, cx);

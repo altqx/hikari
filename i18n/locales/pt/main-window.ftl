@@ -288,7 +288,7 @@ main-window-copies-what-makes-the-lines = Copia o efeito ou movimento da linha a
 main-window-gives-the-selected-lines = Substitui os efeitos das linhas selecionadas pelo efeito copiado
 main-window-bake-all = &Fixar tudo
 main-window-reroll-all = &Sortear tudo novamente
-main-window-update-rules = &Atualizar regras…
+main-window-update-rules = &Atualizar regras
 
 main-window-run-templates = Executar &modelos
 main-window-bakes-every-generated-line = Transforma todas as linhas geradas em linhas editáveis e impede que sua origem volte a gerá-las
@@ -420,6 +420,12 @@ main-window-the-video-is-and-the = O vídeo está em { $arg1 } e a resolução d
 main-window-their-aspect-ratios-differ-set = As proporções são diferentes. Definir a resolução do layout igual à do vídeo?
 
 main-window-this-is-usually-fine-if = Normalmente não há problema. Se você ainda não formatou as legendas e pretende fazer typesetting neste vídeo, ajuste a resolução do layout para coincidir com a do vídeo.
+
+main-window-the-ycbcr-matrix-is-now = A matriz YCbCr agora é { $arg1 }.
+
+main-window-the-colours-were-converted = As cores foram convertidas e a matriz YCbCr agora é { $arg1 }.
+
+main-window-the-layout-resolution-is-now = A resolução do layout agora é { $arg1 }.
 
 main-window-inserts-a-hard-space-at = Insere um espaço rígido ({ $arg1 }) na posição do cursor no editor de linha
 
@@ -828,6 +834,8 @@ main-window-open-subtitles = &Abrir legendas…
 
 main-window-close-tab = &Fechar aba
 
+main-window-reopen-closed-tab = Rea&brir aba fechada
+
 main-window-save-a-ll = Salvar &tudo
 
 main-window-save-translation = Salvar &tradução…
@@ -999,6 +1007,8 @@ main-window-load-the-last-session = Carregar a última sessão
 main-window-empties-the-editor-and-starts = Limpa o editor e inicia um novo documento
 
 main-window-closes-the-current-tab = Fecha a aba atual
+
+main-window-opens-the-last-closed-tab = Abre de novo o arquivo da última aba fechada
 
 main-window-closes-this-window-s-tabs = Fecha as abas desta janela e o projeto dela
 
@@ -1228,3 +1238,4 @@ main-window-could-not-open-its-window =
     O HikariSub não conseguiu abrir a janela.
 
     { $error }
+main-window-undo-from-notice = Desfazer

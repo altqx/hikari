@@ -1,7 +1,5 @@
 video-reset = 재설정
 
-video-ok = 확인
-
 video-aspect-ratio-ba72cf54 = 가로 세로 비율
 
 video-taller = 세로로 길게
@@ -328,9 +326,9 @@ video-event-s-bitmap-s-mpx = 이벤트 { $arg1 }개, 비트맵 { $arg2 }개, { $
 # Over the video: of the shown events, %1 use  lur or  e and %2 a drawing clip or iclip
 video-with-blur-with-a-vector = 흐림 { $arg1 }개, 벡터 클립 { $arg2 }개
 
-video-open-the-next-video-in = 이 폴더의 다음 영상을 여시겠습니까?
+video-no-next-video = 이 폴더에 다음 비디오가 없습니다.
 
-video-open-the-previous-video-in = 이 폴더의 이전 영상을 여시겠습니까?
+video-no-previous-video = 이 폴더에 이전 비디오가 없습니다.
 
 video-open = 열기
 

@@ -8,6 +8,8 @@ attachments-attachments-67eef1e3 = இணைப்புகள்
 
 attachments-could-not-read-nothing-was = “{ $arg1 }”-ஐப் படிக்க முடியவில்லை. எதுவும் இணைக்கப்படவில்லை.
 
+attachments-not-fonts-or-images = { $arg1 } கோப்பை இணைக்க முடியவில்லை. எழுத்துருக்களையும் படங்களையும் மட்டுமே இணைக்கலாம்.
+
 attachments-attachments-22ca1048 = இணைப்புகள்…
 
 attachments-lists-the-fonts-and-graphics = வசன வரிகளுடன் இணைக்கப்பட்ட எழுத்துருக்களையும் படங்களையும் பட்டியலிடுகிறது
@@ -26,15 +28,27 @@ attachments-extract-50747070 = பிரித்தெடு
 
 attachments-could-not-write = { $arg1 }-ஐ எழுத முடியவில்லை.
 
+attachments-extracted =
+    { $count ->
+        [one] { $count } இணைப்பு பிரித்தெடுக்கப்பட்டது
+       *[other] { $count } இணைப்புகள் பிரித்தெடுக்கப்பட்டன
+    }
+
+attachments-removed =
+    { $count ->
+        [one] { $count } இணைப்பு நீக்கப்பட்டது
+       *[other] { $count } இணைப்புகள் நீக்கப்பட்டன
+    }
+
+attachments-show-the-folder = கோப்புறையைக் காட்டு
+
 attachments-already-exists-replace-it = “{ $arg1 }” ஏற்கெனவே உள்ளது. அதை மாற்றவா?
 
 attachments-replace = மாற்று
 
-attachments-name = பெயர்
+attachments-replace-all = அனைத்தையும் மாற்று
 
-attachments-type = வகை
-
-attachments-size = அளவு
+attachments-skip = தவிர்
 
 attachments-these-subtitles-have-no-attachments = இந்த வசன வரிகளில் இணைப்புகள் இல்லை.
 
@@ -46,6 +60,8 @@ attachments-graphic = படம்
 
 attachments-attached-fonts-are-used-to = இணைக்கப்பட்ட எழுத்துருக்கள் கோப்புடனே சென்று அதன் வசன வரிகளை வரையப் பயன்படுகின்றன. பிரித்தெடுத்தால் வசன வரிகளை மாற்றாமல் ஒரு நகல் எழுதப்படும்.
 
+attachments-drop-files-here = எழுத்துரு மற்றும் படக் கோப்புகளை இங்கே இழுத்தும் விடலாம்.
+
 attachments-attach-font = எழுத்துருவை இணை…
 
 attachments-attach-graphic = படத்தை இணை…
@@ -53,8 +69,6 @@ attachments-attach-graphic = படத்தை இணை…
 attachments-extract-f61e919d = பிரித்தெடு…
 
 attachments-remove = நீக்கு
-
-attachments-close = மூடு
 
 attachments-font-files-ttf-ttc-otf = எழுத்துருக் கோப்புகள் (*.ttf *.ttc *.otf *.otc)
 

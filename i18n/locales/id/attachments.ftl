@@ -8,6 +8,8 @@ attachments-attachments-67eef1e3 = Lampiran
 
 attachments-could-not-read-nothing-was = Tidak dapat membaca "{ $arg1 }". Tidak ada yang dilampirkan.
 
+attachments-not-fonts-or-images = Tidak dapat melampirkan { $arg1 }. Hanya fon dan gambar yang dapat dilampirkan.
+
 attachments-attachments-22ca1048 = Lampiran…
 
 attachments-lists-the-fonts-and-graphics = Menampilkan daftar fon dan gambar yang dilampirkan ke subtitel
@@ -26,15 +28,19 @@ attachments-extract-50747070 = Ekstrak
 
 attachments-could-not-write = Tidak dapat menulis { $arg1 }.
 
+attachments-extracted = { $count } lampiran diekstrak
+
+attachments-removed = { $count } lampiran dihapus
+
+attachments-show-the-folder = Tampilkan folder
+
 attachments-already-exists-replace-it = "{ $arg1 }" sudah ada. Timpa?
 
 attachments-replace = Timpa
 
-attachments-name = Nama
+attachments-replace-all = Timpa semua
 
-attachments-type = Jenis
-
-attachments-size = Ukuran
+attachments-skip = Lewati
 
 attachments-these-subtitles-have-no-attachments = Subtitel ini tidak memiliki lampiran.
 
@@ -46,6 +52,8 @@ attachments-graphic = Gambar
 
 attachments-attached-fonts-are-used-to = Fon terlampir ikut tersimpan bersama berkas untuk merender subtitelnya. Mengekstrak akan menyimpan salinan tanpa mengubah subtitel.
 
+attachments-drop-files-here = Anda juga dapat menjatuhkan berkas fon dan gambar di sini.
+
 attachments-attach-font = Lampirkan fon…
 
 attachments-attach-graphic = Lampirkan gambar…
@@ -53,8 +61,6 @@ attachments-attach-graphic = Lampirkan gambar…
 attachments-extract-f61e919d = Ekstrak…
 
 attachments-remove = Hapus
-
-attachments-close = Tutup
 
 attachments-font-files-ttf-ttc-otf = Berkas fon (*.ttf *.ttc *.otf *.otc)
 

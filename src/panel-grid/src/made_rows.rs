@@ -42,7 +42,7 @@ const UNDO_CHANGE: &str = "hss.generated.undo_change";
 /// Opens the window that changes one generated Line, with the arguments of [`ASK_BAKE`].
 pub const CHANGE_MADE_LINE: &str = "hss.generated.change_line";
 const LEAVE_MADE_LINE_OUT: &str = "hss.generated.leave_out";
-const SHOW_PROBLEMS: &str = "app.hss.show_problems";
+pub(crate) const SHOW_PROBLEMS: &str = "app.hss.show_problems";
 const ASK_ABOUT_LUA: &str = "app.hss.ask_about_lua";
 const EDIT_TEMPLATE: &str = "app.hss.edit_template";
 const MADE_LINE_ALPHA: u8 = 153;

@@ -19,11 +19,11 @@ use hikari_shell::{
     CommandAvailability, CommandRegistry, DocumentSessionChanged, DocumentSessionEntity,
     DraftFlushHook, HssLua, I18nHandle, LocaleChanged, LuaTrustGlobal, MediaSessionChanged,
     MediaSessionEntity, MediaSessionHandle, PluginContent, PointPickCallback, PreviewSource,
-    ProjectsHandle, ServiceRegistryGlobal, SettingsChanged, SettingsHandle, ToastAction,
-    ToastButton, ToastHandle, ToastLevel, VideoChange, VideoOverlayRegistry, WindowDocumentChanged,
-    WorkspaceChanged, WorkspaceHandle, active_shell_window, allow_hss_lua_codes, command_window,
-    document_project, hide_from_video, hss_lua_permission, lua_trust, lua_trust_given,
-    media_session_in, plugin_content, register_panel_commands, shell_window_of, show_on_video,
+    ProjectsHandle, ServiceRegistryGlobal, SettingsChanged, SettingsHandle, ToastHandle,
+    ToastLevel, VideoChange, VideoOverlayRegistry, WindowDocumentChanged, WorkspaceChanged,
+    WorkspaceHandle, active_shell_window, allow_hss_lua_codes, command_window, document_project,
+    hide_from_video, hss_lua_permission, lua_trust, lua_trust_given, media_session_in,
+    plugin_content, register_panel_commands, shell_window_of, show_on_video, undo_button,
 };
 use hikari_subtitle::LineId;
 
@@ -814,25 +814,13 @@ impl NodeEffects {
             .undoable()
             .then(|| self.session.clone())
             .flatten()
-            .map(|session| {
-                let step = session.read(cx).session().history_cursor();
-                let session = session.downgrade();
-                Arc::new(move |cx: &mut App| {
-                    let _ = session.update(cx, |s, cx| {
-                        if s.session().history_cursor() == step {
-                            s.undo(cx);
-                        }
-                    });
-                }) as ToastAction
-            });
+            .map(|session| undo_button(&session, cx));
         let level = match done {
             Confirmation::NotSavedToLibrary { .. } => ToastLevel::Error,
             _ => ToastLevel::Info,
         };
         let title = tr(cx, "node-effects-node-effects");
-        let actions = undo
-            .map(|run| vec![ToastButton::new("node-effects-undo", Some(run))])
-            .unwrap_or_default();
+        let actions = undo.into_iter().collect();
         toasts.update(cx, |t, cx| {
             t.push_notice_with_actions(level, title, message, actions, cx);
         });

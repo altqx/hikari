@@ -59,6 +59,11 @@ pub enum DockWorkspaceEvent {
         can_move_left: bool,
         can_move_right: bool,
     },
+    /// The "»" button of a side bar was pressed, whose strip has no room for `hidden`.
+    HiddenPanelsRequested {
+        hidden: Vec<String>,
+        button: Bounds<Pixels>,
+    },
     SideBarsChanged,
     /// Dragged panels were docked, maybe into a floating window.
     PanelsDropped,
@@ -1417,6 +1422,16 @@ impl DockWorkspace {
         node_rect(tree.root(), tree.find_panel_node(panel)?, middle)
     }
 
+    /// Where the docked panel with the keyboard focus is in the main window.
+    pub(crate) fn focused_panel_bounds(&self, window: &Window, cx: &App) -> Option<Bounds<Pixels>> {
+        if window.window_handle().window_id() != self.main_window_id {
+            return None;
+        }
+        let panel = self.focused_panel_or_header(window, cx)?;
+        let group = self.docked_group(&panel, cx)?;
+        Some(group + self.dock_area.read(cx).bounds().origin)
+    }
+
     fn cover(&self, cx: &App) -> Option<Cover> {
         let middle = Bounds::new(Point::default(), self.middle_size.get());
         let mut covered = middle;
@@ -1609,7 +1624,12 @@ impl DockWorkspace {
     }
 
     fn focus_a_panel_if_none(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if window.focused(cx).is_none() {
+        if window.focused(cx).is_some() {
+            return;
+        }
+        if let Some(overlay) = &self.center_overlay {
+            window.focus(&overlay.focus, cx);
+        } else {
             self.focus_main_panel(window, cx);
         }
     }
@@ -1909,6 +1929,7 @@ impl Render for DockWorkspace {
         let ws = cx.entity();
         let ws_for_menu = cx.entity();
         let ws_for_grip = cx.entity();
+        let ws_for_more = cx.entity();
         let callbacks = SideBarCallbacks {
             on_click_icon: Rc::new(move |edge, name, window, cx| {
                 ws.update(cx, |this, cx| {
@@ -1933,6 +1954,11 @@ impl Render for DockWorkspace {
                         button,
                         cx,
                     );
+                });
+            }),
+            on_more: Rc::new(move |hidden, button, _, cx| {
+                ws_for_more.update(cx, |_, cx| {
+                    cx.emit(DockWorkspaceEvent::HiddenPanelsRequested { hidden, button });
                 });
             }),
         };
@@ -2849,6 +2875,18 @@ pub(crate) mod tests {
         cover(vcx, false);
         assert!(field_focused(vcx, "Editor"));
         cover(vcx, true);
+        vcx.update(|window, _| window.activate_window());
+        vcx.deactivate_window();
+        vcx.update(|window, cx| {
+            window.blur(cx);
+            window.activate_window();
+        });
+        vcx.run_until_parked();
+        let covering = overlay.read_with(vcx, |overlay, _| overlay.focus.clone());
+        assert!(
+            vcx.update(|window, _| covering.is_focused(window)),
+            "keys must not go to a panel behind the overlay"
+        );
         let overlay_field = overlay.read_with(vcx, |overlay, _| overlay.field.clone());
         vcx.update(|window, cx| window.focus(&overlay_field, cx));
         vcx.run_until_parked();

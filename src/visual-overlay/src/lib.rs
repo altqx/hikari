@@ -20,6 +20,7 @@ pub mod overlay;
 pub mod paint;
 mod preset_lists;
 mod rail;
+mod read_lines;
 mod shapes_window;
 mod style_picker;
 mod tiered_editor;
@@ -34,7 +35,8 @@ mod window_tools;
 
 pub use bar::VisualSubBar;
 pub use chrome::{
-    VisualPointerReadout, VisualStageOverlay, close_stage_popover, show_stage_popover,
+    VisualPointerReadout, VisualStageOverlay, close_stage_popover, has_stage_popover,
+    show_stage_popover,
 };
 pub use commands::register_commands;
 pub use controller::{

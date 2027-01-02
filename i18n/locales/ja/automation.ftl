@@ -130,6 +130,10 @@ automation-its-validation-did-not-let = スクリプトの検証条件を満た�
 
 automation-is-read-only-until-the = マクロの実行が終わるまで { $arg1 } は読み取り専用です
 
+automation-waits-for-your-answer = 「{ $arg1 }」がダイアログで回答を待っています。閲覧はできますが、マクロが終わるまで字幕は編集できません。
+
+automation-show-dialog = ダイアログを表示
+
 automation-log = ログ
 
 automation-loading-a-script-runs-its = スクリプトを読み込むとそのコードが実行されます。

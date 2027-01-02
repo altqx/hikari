@@ -18,7 +18,6 @@ node-effects-node = Nó
 
 node-effects-source-lines = Linhas de origem
 
-node-effects-undo = Desfazer
 
 node-effects-select-the-lines-a-typesetting = Selecione as linhas para executar um grafo de typesetting.
 

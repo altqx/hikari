@@ -30,6 +30,7 @@ use hikari_i18n::FluentArgs;
 use hikari_seams::{AudioMetadata, MediaTimeline, PlaybackClock};
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::line_advance::note_line_advanced;
+use hikari_shell::shared_volume::{Muted, is_muted};
 use hikari_shell::{
     CommandError, CommandRegistry, ContextMenuEvent, ContextMenuSpec, EmptyStateView, HotkeyWindow,
     I18nEntity, I18nHandle, KeymapChanged, KeymapHandle, LocaleChanged, MenuItem, PanelCommands,
@@ -371,6 +372,7 @@ pub struct AudioPanelView {
     scroll_drag: Option<f32>,
     _i18n_sub: Subscription,
     _release_sub: Subscription,
+    _muted_sub: Subscription,
     _playing_sub: Subscription,
     _chrome_sync_sub: Subscription,
     _settings_sub: Option<Subscription>,
@@ -543,6 +545,10 @@ impl AudioPanelView {
         i18n: Entity<I18nEntity>,
         cx: &mut Context<Self>,
     ) -> Self {
+        let _muted_sub = cx.observe_global::<Muted>(|this, cx| {
+            this.push_volume(cx);
+            cx.notify();
+        });
         let _playing_sub = cx.observe_global::<PlayingWindow>(|this, cx| {
             if is_playback_taken(this.shell, cx) {
                 this.give_up_playback(cx);
@@ -690,6 +696,7 @@ impl AudioPanelView {
             scroll_drag: None,
             _i18n_sub,
             _release_sub,
+            _muted_sub,
             _playing_sub,
             _chrome_sync_sub,
             _settings_sub: None,
@@ -2829,7 +2836,11 @@ impl AudioPanelView {
         }
     }
 
-    fn build_button_row_snapshot(&self, open_menu: Option<AudioMenu>) -> ButtonRowSnapshot {
+    fn build_button_row_snapshot(
+        &self,
+        open_menu: Option<AudioMenu>,
+        cx: &App,
+    ) -> ButtonRowSnapshot {
         ButtonRowSnapshot {
             panel_controls: self.audio_settings.panel_controls.clone(),
             play_around: self.audio_settings.play_around.clone(),
@@ -2844,6 +2855,7 @@ impl AudioPanelView {
             speech_spectrum: self.audio_settings.spectrum_curve == SpectrumCurve::Speech,
             samples_percent: self.view.samples_percent().clamp(1, 100),
             effective_volume: self.audio_settings.effective_volume(),
+            muted: is_muted(cx),
             speed_percent: self.audio_settings.speed_percent,
             output_device: self.output_device_label.clone(),
             open_menu,
@@ -2868,7 +2880,7 @@ impl AudioPanelView {
         }
 
         let open_menu = self.open_menu_for_chrome(window, cx);
-        let next = self.build_button_row_snapshot(open_menu);
+        let next = self.build_button_row_snapshot(open_menu, cx);
         if self.button_row_view.read(cx).snapshot() != &next {
             self.button_row_view
                 .update(cx, |view, cx| view.sync(next, cx));
@@ -2897,7 +2909,7 @@ impl AudioPanelView {
         }
 
         let open_menu = self.open_menu_for_chrome(window.into(), cx);
-        let next = self.build_button_row_snapshot(open_menu);
+        let next = self.build_button_row_snapshot(open_menu, cx);
         if self.button_row_view.read(cx).snapshot() != &next
             && self
                 .button_row_view

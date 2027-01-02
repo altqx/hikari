@@ -44,6 +44,10 @@ grid-copy-columns = Копировать столбцы
 
 grid-paste-columns = Вставить столбцы
 
+grid-select-a-line-first = Сначала выделите одну или несколько строк
+
+grid-the-clipboard-has-no-text = В буфере обмена нет текста для вставки
+
 grid-delete-text = Удалить текст
 
 grid-before = До
@@ -109,7 +113,7 @@ grid-convert-aegisub-folds-to-line = Преобразовать свёртки A
 
 grid-select-lines-visible-on-video = Выбрать строки, видимые на видео
 
-grid-translation-matching = Сопоставление перевода…
+grid-translation-matching = Сопоставление перевода
 
 grid-delete-line-s =
     { $count ->
@@ -239,11 +243,19 @@ grid-status-final = Финал
 
 grid-line-details = Сведения о строке
 
+grid-set-style = Задать стиль
+
+grid-set-style-ask = Задать стиль…
+
+grid-show-notes = Показать заметки
+
 grid-speaker-ask = Говорящий…
 
-grid-set-speaker = Задать говорящего
+grid-line-speaker = Кто произносит выбранные строки
 
-grid-line-speaker = Кто произносит выбранные строки. Оставьте пустым, чтобы использовать персонажа.
+grid-new-speaker = Новый говорящий…
+
+grid-uses-the-actor = Использует персонажа
 
 grid-forced = Принудительная
 
@@ -402,6 +414,8 @@ grid-seconds = Секунд
 grid-unit = Единица
 
 grid-frames-need-a-video = Требуется открытое видео.
+
+grid-no-line-is-longer-than-a-piece = Среди выделенных строк нет строк длиннее одного отрезка.
 
 grid-save-audio-of-selected-lines = Сохранить аудио выбранных строк…
 

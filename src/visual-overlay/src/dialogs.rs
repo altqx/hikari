@@ -16,7 +16,8 @@ use hikari_visual_tools::{
 use crate::controller::VisualToolsController;
 use crate::grid_lines::ShownLines;
 use crate::host::{commit_typed_text, editable_session_entity, session_supports_visual_tools};
-use crate::motion_window::{Kind, Status, general, tr};
+use crate::motion_window::{Kind, Status, general, lines_label, tr};
+use crate::read_lines::{ReadLines, Standing, Wanted};
 use crate::views::{family_tooltip_ftl, translate, translate_count};
 
 pub const fn family_guide_id(family: Family) -> &'static str {
@@ -38,9 +39,10 @@ pub const fn family_guide_id(family: Family) -> &'static str {
     }
 }
 
-#[derive(Clone, Debug)]
 pub struct PerspectiveTrackingDialogState {
-    shell: WindowId,
+    pub(crate) reading: ReadLines,
+    timebase: LegacyTimebase,
+    video: (i32, i32),
     pub data: String,
     pub fit_flat: bool,
     pub move_clips: bool,
@@ -53,38 +55,20 @@ pub struct PerspectiveTrackingDialogState {
     pub lines: String,
 }
 
-impl PerspectiveTrackingDialogState {
-    pub fn new(shell: WindowId) -> Self {
-        Self {
-            shell,
-            data: String::new(),
-            fit_flat: true,
-            move_clips: true,
-            scale_borders: true,
-            org_mode: OrgMode::Keep,
-            relative_frame: 1,
-            status: Status::idle(),
-            frame_count: 0,
-            first_frame: 0,
-            lines: String::new(),
-        }
-    }
-}
-
-fn shown_frame_of(shell: WindowId, frames: TrackedFrames, cx: &App) -> i32 {
+fn shown_frame_of(shell: WindowId, frames: TrackedFrames, cx: &App) -> Option<i32> {
     media_session_in(shell, cx)
         .and_then(|media| media.read(cx).current_frame())
         .and_then(|frame| i32::try_from(frame - i64::from(frames.first)).ok())
         .filter(|index| (0..frames.count).contains(index))
-        .map_or(1, |index| index + 1)
+        .map(|index| index + 1)
 }
 
-fn active_line_is_flat(session: &DocumentSession, shown: &ShownLines) -> bool {
+fn active_line_is_flat(session: &DocumentSession) -> bool {
     let selection = session.selection();
     let document = session.document();
     let Some(line) = selection
         .active
-        .filter(|id| selection.selected.contains(id) && shown.contains(*id))
+        .filter(|id| selection.selected.contains(id))
         .and_then(|id| document.line(id))
     else {
         return true;
@@ -119,53 +103,94 @@ fn exact_timebase_from_timecodes(tc: &Timecodes) -> LegacyTimebase {
 }
 
 impl PerspectiveTrackingDialogState {
-    fn frames_to_track(shell: WindowId, cx: &App) -> Option<TrackedFrames> {
+    /// Opens the tool and fills in the clipboard's Power-Pin data when it has as many frames as the
+    /// selected lines.
+    pub(crate) fn open(shell: WindowId, cx: &mut App) -> Option<Self> {
         if !session_supports_visual_tools(shell, cx) {
             return None;
         }
-        let media = media_session_in(shell, cx)?.read(cx);
+        let lines = ReadLines::read(shell, Wanted::Shown, cx)?.on_video(cx);
+        let mut state = Self::of(lines, cx)?;
+        state.fit_flat = active_line_is_flat(state.reading.snapshot());
+        state.data = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .filter(|text| {
+                parse_power_pin(text.as_bytes())
+                    .is_some_and(|pin| pin.frames.len() as i64 == i64::from(state.frame_count))
+            })
+            .unwrap_or_default();
+        state.revalidate(cx);
+        Some(state)
+    }
+
+    fn of(reading: ReadLines, cx: &App) -> Option<Self> {
+        let media = media_session_in(reading.shell(), cx)?.read(cx);
         let video = media.timeline().video()?;
         if video.width <= 0 || video.height <= 0 || video.frame_count <= 0 {
             return None;
         }
         let timebase = exact_timebase_from_timecodes(media.timeline().timecodes());
-        let session_ent = editable_session_entity(shell, cx)?;
-        let filter = ShownLines::now(shell, cx);
-        let shown = |id| filter.contains(id);
-        Some(
-            tracked_frames(session_ent.read(cx).session(), &timebase, Some(&shown))
-                .unwrap_or_default(),
-        )
+        let session = reading.snapshot();
+        let frames = tracked_frames(session, &timebase, None).unwrap_or_default();
+        Some(Self {
+            data: String::new(),
+            fit_flat: true,
+            move_clips: true,
+            scale_borders: true,
+            org_mode: OrgMode::Keep,
+            relative_frame: shown_frame_of(reading.shell(), frames, cx).unwrap_or(1),
+            status: Status::idle(),
+            frame_count: frames.count,
+            first_frame: frames.first,
+            lines: lines_label(session, cx),
+            timebase,
+            video: (video.width, video.height),
+            reading,
+        })
     }
 
-    /// Opens the dialog and fills in the Power-Pin data of `clipboard_text` when it has as many
-    /// frames as the selected lines.
-    pub fn open_with_clipboard_text(&mut self, clipboard_text: Option<&str>, cx: &App) -> bool {
-        let Some(frames) = Self::frames_to_track(self.shell, cx) else {
+    /// Works on `lines` from now on, with the choices made for the earlier ones.
+    pub(crate) fn take_lines(&mut self, lines: ReadLines, cx: &App) -> bool {
+        let Some(new) = Self::of(lines, cx) else {
             return false;
         };
-        self.frame_count = frames.count;
-        self.first_frame = frames.first;
-        self.relative_frame = shown_frame_of(self.shell, frames, cx);
-        if let Some(entity) = editable_session_entity(self.shell, cx) {
-            let session = entity.read(cx).session();
-            self.lines = crate::motion_window::lines_label(self.shell, session, cx);
-            self.fit_flat = active_line_is_flat(session, &ShownLines::now(self.shell, cx));
-        }
-        self.data = clipboard_text
-            .filter(|text| {
-                parse_power_pin(text.as_bytes())
-                    .is_some_and(|pin| pin.frames.len() as i64 == i64::from(frames.count))
-            })
-            .unwrap_or_default()
-            .to_owned();
+        *self = Self {
+            data: std::mem::take(&mut self.data),
+            fit_flat: self.fit_flat,
+            move_clips: self.move_clips,
+            scale_borders: self.scale_borders,
+            org_mode: self.org_mode,
+            relative_frame: self.relative_frame.clamp(1, new.frame_count.max(1)),
+            ..new
+        };
         self.revalidate(cx);
         true
     }
 
-    pub fn open_from_clipboard(&mut self, cx: &App) -> bool {
-        let clip_text = cx.read_from_clipboard().and_then(|item| item.text());
-        self.open_with_clipboard_text(clip_text.as_deref(), cx)
+    /// The lines say something else, at the same times.
+    pub(crate) fn lines_moved(&mut self, cx: &App) {
+        self.lines = lines_label(self.reading.snapshot(), cx);
+        self.revalidate(cx);
+    }
+
+    /// Makes the data relative to the frame the video shows.
+    pub(crate) fn use_current_frame(&mut self, cx: &App) {
+        let frames = TrackedFrames {
+            first: self.first_frame,
+            count: self.frame_count,
+        };
+        let shown = shown_frame_of(self.reading.shell(), frames, cx);
+        self.relative_frame = shown.unwrap_or(self.relative_frame);
+        self.revalidate(cx);
+        if shown.is_none() {
+            let text = translate(cx, "tracking-the-video-is-on-no-frame");
+            self.status = Status::new(Kind::Error, text, self.status.can_apply);
+        }
+    }
+
+    pub(crate) fn can_apply(&self, cx: &App) -> bool {
+        self.status.can_apply && self.reading.standing(cx) == Standing::AsRead
     }
 
     pub fn set_data(&mut self, data: impl Into<String>, cx: &App) {
@@ -187,25 +212,15 @@ impl PerspectiveTrackingDialogState {
             let text = translate(cx, "tracking-paste-the-power-pin-data");
             return Status::new(Kind::Idle, text, false);
         }
-        let media = media_session_in(self.shell, cx);
-        let media = media.as_ref().map(|media| media.read(cx));
-        let Some((media, video)) = media.and_then(|m| Some((m, m.timeline().video()?))) else {
-            return error(translate(cx, "tracking-open-a-video-first-tracking").to_string());
-        };
-        let Some(session) = editable_session_entity(self.shell, cx) else {
-            return Status::idle();
-        };
         let Some(pin) = parse_power_pin(self.data.as_bytes()) else {
             return error(translate(cx, "tracking-this-isn-t-power-pin").to_string());
         };
-        let timebase = exact_timebase_from_timecodes(media.timeline().timecodes());
-        let filter = ShownLines::now(self.shell, cx);
         let check = check_tracking(
-            session.read(cx).session(),
-            &timebase,
+            self.reading.snapshot(),
+            &self.timebase,
             &pin,
             self.relative_frame,
-            Some(&|id| filter.contains(id)),
+            None,
         );
         let count = Some(pin.frames.len() as i64);
         let first = check.frames.first.to_string();
@@ -240,8 +255,8 @@ impl PerspectiveTrackingDialogState {
                 None,
                 &[("arg1", check.row.to_string()), ("arg2", relative)],
             )),
-            None if sized && (pin.width != video.width || pin.height != video.height) => {
-                let [width, height] = size(video.width, video.height);
+            None if sized && (pin.width, pin.height) != self.video => {
+                let [width, height] = size(self.video.0, self.video.1);
                 let text = tr(
                     cx,
                     "tracking-tracked-at-but-the-video",
@@ -282,39 +297,22 @@ impl PerspectiveTrackingDialogState {
         }
     }
 
-    /// Applies the parsed Power-Pin data to the active session in one `"Perspective tracking"` undo step.
+    /// Applies the parsed Power-Pin data to the lines it read in one `"Perspective tracking"` undo step.
     pub fn apply(&mut self, cx: &mut App) -> bool {
-        commit_typed_text(self.shell, cx);
+        self.reading.settle(cx);
         self.revalidate(cx);
-        if !self.status.can_apply {
+        if !self.can_apply(cx) {
             return false;
         }
         let Some(pin) = parse_power_pin(self.data.as_bytes()) else {
             return false;
-        };
-        let Some(session_ent) = editable_session_entity(self.shell, cx) else {
-            return false;
-        };
-        let Some(media) = media_session_in(self.shell, cx) else {
-            return false;
-        };
-        let (video_width, video_height, timebase) = {
-            let media = media.read(cx);
-            let Some(video) = media.timeline().video() else {
-                return false;
-            };
-            (
-                video.width,
-                video.height,
-                exact_timebase_from_timecodes(media.timeline().timecodes()),
-            )
         };
         let text_measure = cx
             .try_global::<ServiceRegistryGlobal>()
             .map(|reg| Arc::clone(reg.text_measure()))
             .filter(|tm| !tm.is_noop());
 
-        let fonts = session_fonts(self.shell, cx);
+        let fonts = session_fonts(self.reading.shell(), cx);
         let leased = |name: &str| fonts.has_face_named(name);
         let falls_back = |font: &str, bold: bool, italic: bool, text: &str| {
             text_measure
@@ -328,8 +326,8 @@ impl PerspectiveTrackingDialogState {
             fit_flat: self.fit_flat,
             move_clips: self.move_clips,
             scale_borders: self.scale_borders,
-            video_width,
-            video_height,
+            video_width: self.video.0,
+            video_height: self.video.1,
             measure: PerspectiveTextMeasure {
                 port: text_measure.as_deref(),
                 leased: Some(&leased),
@@ -337,14 +335,11 @@ impl PerspectiveTrackingDialogState {
             },
         };
 
-        let filter = ShownLines::now(self.shell, cx);
-        let shown = |id| filter.contains(id);
-        let result = session_ent.update(cx, |doc_ent, doc_cx| {
-            doc_ent.update_session(doc_cx, |session| {
-                apply_tracking(session, &timebase, &pin, &opts, Some(&shown))
-            })
+        let title = translate(cx, "tracking-apply-power-pin-data");
+        let result = self.reading.write(title, cx, |session| {
+            apply_tracking(session, &self.timebase, &pin, &opts, None)
         });
-        if result.is_ok() {
+        if matches!(result, Some(Ok(()))) {
             true
         } else {
             let text = translate(cx, "tracking-a-line-can-t-be");

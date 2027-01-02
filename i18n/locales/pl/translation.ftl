@@ -19,12 +19,6 @@ translation-choose-subtitle-file = Wybierz plik napisów
 
 translation-subtitle-files-ass-srt-sub = Pliki napisów (*.hss *.ass *.srt *.sub *.txt)
 
-translation-translation-matching-options = Opcje dopasowywania tłumaczenia
-
-translation-original-the-text = Tekst oryginalny: linijki z timingiem. Wklejone tłumaczenie jest do nich dopasowywane, po czym linijki oryginalne są usuwane.
-
-translation-translation-the-text = Tekst tłumaczenia: wklejone linijki, przesuwane linijka po linijce, aby dopasować je do oryginału.
-
 translation-original = Oryginał
 
 translation-add-line = Dodaj linijkę
@@ -40,8 +34,6 @@ translation-joins-the-selected-line-with-15047200 = Łączy zaznaczoną linijkę
 translation-deletes-the-selected-line-the-44dab858 = Usuwa zaznaczoną linijkę i przesuwa linijki oryginału w górę.
 
 translation-deletes-the-selected-line-the-9eb70e2e = Usuwa zaznaczoną linijkę i przesuwa linijki tłumaczenia w górę.
-
-translation-close = Zamknij
 
 translation-join-lines = Złącz linijki
 
@@ -81,13 +73,9 @@ translation-turn-on = Włącz
 
 translation-not-now = Nie teraz
 
-translation-turn-off-translation-mode = Wyłączyć tryb tłumaczenia?
+translation-turned-off = Wyłączono tryb tłumaczenia
 
-translation-each-translated-line-keeps-its = Zachowuje tekst tłumaczenia w każdej przetłumaczonej linijce i usuwa jej tekst oryginalny.
-
-translation-turn-off = Wyłącz
-
-translation-keep-it-on = Pozostaw włączony
+translation-translated-text-kept = W przetłumaczonych linijkach pozostał tylko tekst tłumaczenia. Ich tekst oryginalny usunięto.
 
 translation-italic = Kursywa
 

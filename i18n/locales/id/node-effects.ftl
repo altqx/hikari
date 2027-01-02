@@ -18,7 +18,6 @@ node-effects-node = Simpul
 
 node-effects-source-lines = Baris sumber
 
-node-effects-undo = Urungkan
 
 node-effects-select-the-lines-a-typesetting = Pilih baris untuk menjalankan grafik typesetting.
 

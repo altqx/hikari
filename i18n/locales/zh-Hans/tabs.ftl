@@ -32,6 +32,10 @@ tabs-close-tabs-to-the-right = 关闭右侧标签页
 
 tabs-close-all-tabs-78c4326d = 关闭全部标签页
 
+tabs-reopen-closed-tab = 重新打开关闭的标签页
+
+tabs-closed-file-is-gone = “{ $name }”已不在磁盘上，无法重新打开它的标签页。
+
 tabs-subtitle-comparison = 字幕对比
 
 tabs-compare-by-times = 按时间对比
@@ -48,21 +52,7 @@ tabs-compare = 对比
 
 tabs-turn-off-comparison = 关闭对比
 
-tabs-close-the-tab = 关闭此标签页？
-
-tabs-close-all-tabs-6e2e37c9 = 关闭全部 { $count } 个标签页？
-
-tabs-you-are-asked-about-unsaved = 关闭前会提示保存未保存的更改。
-
-tabs-cancel = 取消
-
-tabs-open-video = 打开视频
-
 tabs-open-with-the-video = 与视频一同打开“{ $arg1 }”？
-
-tabs-it-is-next-to-and = 在 { $arg1 } 同目录下找到同名文件。
-
-tabs-open-both = 全部打开
 
 tabs-video-only = 仅打开视频
 

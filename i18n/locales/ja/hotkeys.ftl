@@ -198,6 +198,10 @@ hotkeys-19th-tag-button = タグボタン 19
 
 hotkeys-20th-tag-button = タグボタン 20
 
+hotkeys-tag-button-named = タグボタン { $arg1 }: { $arg2 }
+
+hotkeys-tag-button-not-made = タグボタン { $arg1 }（未追加）
+
 hotkeys-copy-columns = 列をコピー
 
 hotkeys-duplicate-lines = 行を複製
@@ -926,6 +930,8 @@ hotkeys-resample-subtitles = 解像度のリサンプル…
 
 hotkeys-close-tab = タブを閉じる
 
+hotkeys-reopen-closed-tab = 閉じたタブを開き直す
+
 hotkeys-go-to-next-frame = 次のフレームへ移動
 
 hotkeys-open-audio = 音声を開く…
@@ -961,7 +967,7 @@ hotkeys-copy-line-effect = 行のエフェクトをコピー
 hotkeys-paste-line-effect = 選択行にエフェクトを貼り付け
 hotkeys-bake-all-generated-lines = すべての生成行をベイク
 hotkeys-reroll-all-generated-lines = すべての生成行をリロール
-hotkeys-update-generated-line-rules = 生成行のルールを更新…
+hotkeys-update-generated-line-rules = 生成行のルールを更新
 hotkeys-show-generated-lines = 生成行を表示
 
 hotkeys-template-gallery = カラオケテンプレート…

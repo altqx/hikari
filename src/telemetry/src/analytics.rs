@@ -88,12 +88,10 @@ const PANELS: [(&str, &str); 13] = [
     ("spellchecker", "spellchecker"),
 ];
 
-const DIALOGS: [&str; 46] = [
+const DIALOGS: [&str; 39] = [
     "about",
     "alignToVideo",
     "allTagsEdition",
-    "aspectRatio",
-    "attachments",
     "autosaves",
     "columns",
     "crashReport",
@@ -107,11 +105,8 @@ const DIALOGS: [&str; 46] = [
     "gettingStarted",
     "history",
     "hotkeyCapture",
-    "kanjiTimer",
-    "karaokeCheck",
     "extendTracking",
     "findFade",
-    "listChooser",
     "manageLayouts",
     "motionData",
     "movePanel",
@@ -121,7 +116,6 @@ const DIALOGS: [&str; 46] = [
     "saveLayout",
     "scriptInfoOnSave",
     "scriptProperties",
-    "selectLines",
     "setNewFps",
     "settings",
     "settingsImport",
@@ -130,7 +124,6 @@ const DIALOGS: [&str; 46] = [
     "styleClashes",
     "styleManager",
     "trackColour",
-    "translationShift",
     "unsavedChanges",
     "updateAvailable",
     "videoDetails",

@@ -54,7 +54,7 @@ MKVToolNix's Multiplexer model, with every option (Q921, Q947):
 - **Tabs** under the tree and panel: **Output**, **Attachments** and **Chapters**.
   - **Output:** destination, title, global tags file, segment info and segment UID, splitting (size, duration, timestamps, parts, frames, chapters), linking (previous and next UID), WebM mode, stop after the video ends, and **Additional mkvmerge options**, which the recipe keeps (Q947). mkvmerge numbers the parts of a split output (`ep04-001.mkv`), the checks before and after the mux look at every part, and a template doesn't keep the split. An empty choice (`split:`, `append:`) turns off what the series file sets. mkvmerge puts a subtitle line that crosses a cut only in the part where it starts; with `parts:`, a line that starts in a gap is in none.
   - **Attachments:** "From the inputs" and "Added", each row with a tick, name, MIME type, description and size. **Add attachment…** takes any file but a `.hss`, which it refuses: "A .hss can't go in the MKV. Add it as subtitles to mux its compiled ASS." Fonts the [font check](#fonts) adds show the `tag-font` glyph and "for subtitles".
-  - **Chapters:** the [chapter picker](#chapters) and **Edit chapters…** to open the [chapter editor](#the-chapter-editor).
+  - **Chapters:** the [chapter picker](#chapters) and **Edit chapters…** to show the [Chapters panel](#the-chapters-panel).
 - **Edit this file in place…** is in the Output tab ([Edit in place](#edit-in-place)).
 
 ### Existing tracks
@@ -97,25 +97,39 @@ Q924, Q931–Q933:
 
   It starts on `.hss` chapters when there are some, then the video's, then None. A plain `.ass` Document has no `.hss` chapters, so that choice is off with "Convert to .hss to keep chapters with the subtitles".
 - **`.hss` chapters** are `[chapter]` and `[edition]` blocks ([hss.md](../formats/hss.md#chapter-id-start)), with the full Matroska model (Q932): editions (default, hidden, ordered), nesting, names per language, and the hidden and enabled flags. Linked segments are a Future card.
-- **Making chapters** in a `.hss` (Q931). The Chapters panel's ⋯ and the chapter editor's **Add from ▾** have:
+- **Making chapters** in a `.hss` (Q931). The Chapters panel's ⋯ has:
   - **Import chapter file…** (Matroska XML or OGM text);
   - **From the video**, which copies the video's chapters in, with their editions;
-  - **From Lines marked as chapters**, which reads Lines whose Effect is `chapter` or `chptr`, named by the text after the marker or the Line's text, and offers to delete those Lines;
+  - **From Lines marked as chapters**, which reads Lines whose Effect is `chapter` or `chptr`, named by the text after the marker or the Line's text; the notice has **Delete lines** for those Lines;
   - **Every N minutes…**, a generator with a name pattern ("Chapter {n}").
 
   Chapters in an included `.hss` are dropped, with a note in Problems.
+- **Chapters already there.** An import joins them as one undo step, and leaves out a chapter that starts where one is already. The notice says how many were added, kept and left out, with **Replace** (the new ones in place of the default edition's, or of all editions when the import has several) and **Undo**. Both do nothing once the file has a newer step. With toasts off, delete the old chapters in the Chapters panel to replace them.
 - **Times** (Q933). With a video loaded, a chapter snaps to the start of its frame and is stored as the millisecond-rounded time mkvmerge writes for that frame. Variable frame rate goes through the timecodes. There is no 1 ms early shift.
 - **On the seek bar**, each chapter of the default edition is a 1-unit tick in `muted`, with its name as the tooltip, as in [video-controls.md](video-controls.md).
-- **The Chapters panel** (panel 23) lists the default edition's chapters flat in the Simple sense: time, name, and the hidden glyph. A double-click seeks; **Add chapter here** (Video 2047) adds one at the current frame.
 
-### The chapter editor
+### The Chapters panel
 
-Opened by **Edit chapters…** from the Chapters panel or the Mux window's Chapters step and tab:
+Panel 23 is where chapters are edited ([ADR 0042](../adr/0042-the-document-stays-in-reach.md)). Every change goes to the document at once, as one undo step; there is nothing to apply. It opens beside Find the first time. **Edit chapters…** in the Mux window and the `chapters.edit` command show the panel with a chapter selected: the one selected before, the one the video is in, or the first. In a file that isn't a `.hss`, the panel says so and has **Convert to .hss…**.
 
-- a tree of editions and their chapters, with drag to nest and reorder;
-- for the selected edition: **Default**, **Hidden**, **Ordered**, and its names;
-- for the selected chapter: start, end (optional), **Hidden**, **Enabled**, and a names table with one row per language ([BCP 47](#languages)) and **Add language**;
-- ⋯: **Renumber names…**, **Shift times…**, **Snap to frames**.
+- **The list** is a tree with the start, the end when any chapter has one, the name, a warning glyph with a fault's reason read out, and the hidden glyph. Editions are rows when the file has more than one.
+- **Editing in place.** A double-click on a name or time edits it. F2 edits the name; Tab and Shift+Tab go on to the start and the end. Enter or leaving the field keeps it, and Esc takes it back. A value that can't be used stays in its field with the reason below, and isn't applied. Undo and Save keep what is being typed first.
+- **The buttons** are **Add chapter** (at the video's frame in the selected chapter's edition or parent, or a second after the selected chapter without a video), **Set start to video time**, **Go to chapter** and **Delete chapter**. **Add chapter here** (Video 2047) adds to the default edition.
+- **The details** below the list take up to half the panel. For the selected chapter: **Hidden**, **Enabled** and a name per language ([BCP 47](#languages)) with **Add language**. For its edition: **Default**, **Hidden**, **Ordered** and its names. An edition made ordered gives each chapter without an end the next one's start, and the last one the video's end.
+- **Moving.** Drag a chapter onto another chapter or an edition, or use the row's menu: **Nest**, **Move out**, **Move to edition ▸**, and **Move up** and **Move down** in an ordered edition. Other editions stay in time order.
+- **Deleting** is at once, with the chapters inside; a toast names what went and has **Undo**.
+- **⋯** has the imports above, then **Renumber names…** and **Shift times…** (both ask in the input box), **Snap to frames** and **Add edition**.
+
+| Key | In the list |
+|---|---|
+| Up, Down, Home, End | Select |
+| Enter | Go to the chapter |
+| F2 | Edit the name |
+| Insert | Add a chapter |
+| Delete | Delete |
+| Alt+Right, Alt+Left | Nest, move out (the other way round in a right-to-left layout) |
+| Alt+Up, Alt+Down | Move in an ordered edition |
+| Shift+F10, Menu | The row's menu |
 
 ## Languages
 
@@ -174,11 +188,11 @@ Q923, Q937, with the owner's change that there is no separate mux file:
 Q925, Q928, Q938:
 
 - **The Mux queue** is a side bar panel (panel 22), in the tools side bar after Source control. Its strip tab has a badge with the number of pending and running jobs.
-- **Rows:** the output name, the source in `muted`, a progress bar while running, and the state with its glyph: Pending, Running, Done, Done with warnings (`warning`), Failed (`danger`), Cancelled (`muted`).
-- **Per row:** **Cancel** while pending or running; **Retry** after Failed or Cancelled; **Edit**, which takes the job back into the Mux window and out of the queue; **Show in folder**; **Show log** (mkvmerge's output and the check's report).
+- **Rows:** the output name, the source in `muted`, a progress bar while running, and the state with its glyph: Pending, Running, Done, Done with warnings (`warning`), Failed (`danger`), Cancelled (`muted`), Being edited.
+- **Per row:** **Cancel** while pending or running; **Retry** after Failed or Cancelled; **Edit**, which opens the job in the Mux window. The job stays in its place and waits, with any later one that writes the same file, until **Add to queue** replaces it or the window closes, which leaves it as it was; **Show in folder**; **Show log** (mkvmerge's output and the check's report).
 - **One job at a time** by default. **Settings › Conversion › Muxing › Jobs at once** takes 1–4.
 - **Saved across restarts** in the User folder. A job that was running starts again as Pending.
-- **Header:** **Mux all** and **Mux changed**, the Mux all episodes and Mux changed episodes commands (Q928), then ⋯ with **Clear finished**, which removes every job that ended. A line under it says what the last run queued: "Mux changed episodes: 3 queued · 9 up to date, skipped".
+- **Header:** **Mux all** and **Mux changed**, the Mux all episodes and Mux changed episodes commands (Q928), then ⋯ with **Clear finished**, which removes every job that ended, but not one that is being edited. A line under it says what the last run queued: "Mux changed episodes: 3 queued · 9 up to date, skipped".
   - **Mux all episodes** queues every `.hss` in the Project that has a recipe, its own or included. It skips outputs that are up to date.
   - **Mux changed episodes** queues only the ones whose inputs changed since their output was made. An episode without an output isn't queued.
   - Both read the saved files. A file in the output's place, or in the place of any part of a split one, that HikariSub didn't mux is never replaced. An episode without a video, whose picked tracks or series file are gone, whose effects don't run here, or that makes the same file as another episode, isn't queued; the Log says why. It also names the open episodes with unsaved edits, which weren't muxed. When the Project's file or its preset can't be read, nothing is queued.
@@ -280,7 +294,7 @@ Owner addition after Q949. **Import MKVToolNix settings…** (Global 5399, and a
 
 | `.mtxcfg` | Kept as |
 | --- | --- |
-| `chapters` (a file), `chapterLanguage`, `chapterCharacterSet`, `chapterDelay`, `chapterStretchBy`, `chapterCueNameFormat` | `--chapters …` and its options, and the chapter picker set to **None**. The chapter editor imports the file as `[chapter]` blocks |
+| `chapters` (a file), `chapterLanguage`, `chapterCharacterSet`, `chapterDelay`, `chapterStretchBy`, `chapterCueNameFormat` | `--chapters …` and its options, and the chapter picker set to **None**. The Chapters panel imports the file as `[chapter]` blocks |
 | `chapterGenerationMode`, `chapterGenerationNameTemplate`, `chapterGenerationInterval` | `--generate-chapters …` and `--generate-chapters-name-template …` |
 | `chapterTitleNumber`, `audioEmphasis` | Not kept |
 | `appendedFiles` | The video's are `append:` files. Those of another file aren't kept |

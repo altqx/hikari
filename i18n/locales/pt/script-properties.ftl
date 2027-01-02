@@ -138,4 +138,4 @@ script-properties-rules-version = Usa regras do HikariSub { $version }. Versões
 
 script-properties-rules-level = Usa o nível de regras { $level }. Versões mais novas mantêm estas regras até você atualizá-las.
 
-script-properties-update-rules = Atualizar regras…
+script-properties-update-rules = Atualizar regras

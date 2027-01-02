@@ -174,6 +174,8 @@ settings-import-note-updater = Zamiast tego używana jest wartość domyślna Hi
 
 settings-import-note-editor-always = Edytor jest zawsze widoczny; jego przełącznik zastąpiły układy
 
+settings-import-note-one-volume = Wideo używa teraz głośności dźwięku, więc pominięto jego osobną głośność
+
 settings-import-note-layouts = Gotowe i zapisane układy zastąpiły ustawienia widoku
 
 settings-import-note-old-name = Dawna nazwa, której starsza wersja już nie odczytywała

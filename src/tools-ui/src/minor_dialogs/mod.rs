@@ -1,6 +1,5 @@
 mod columns;
 mod kanji_timer;
-mod karaoke_check;
 mod kit;
 mod line_speaker;
 mod lyrics_import;
@@ -17,18 +16,20 @@ use hikari_settings::WindowId;
 use hikari_shell::{
     CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, DocumentSessionEntity,
     HotkeyWindow, MediaSessionHandle, SettingsHandle, WorkspaceHandle, inline_bar_order,
-    register_inline_bar_source, register_unapplied_work, require_command_window,
+    register_inline_bar_source, require_command_window,
 };
 use serde_json::{Value, json};
 
+pub use kanji_timer::{KANJI_TIMER_PANEL_NAME, KanjiTimerPanelRegistration};
+pub(crate) use kit::{NOTHING_CHANGED, accepted, run_edit, say_refused};
 pub use lyrics_import::lyrics_problem_text;
 pub use mkv_import::{MediaHelperPath, begin_mkv_import};
+pub use remove_tags::{REMOVE_TAGS_PANEL_NAME, RemoveTagsPanelRegistration};
 pub(crate) use text_import::choose_file;
 
 pub const SPLIT_EVERY_COMMAND_ID: &str = "GRID_SPLIT_EVERY_N";
 pub const LINE_SPEAKER_COMMAND_ID: &str = "grid.line_speaker";
 pub const REMOVE_TAGS_COMMAND_ID: &str = "GLOBAL_REMOVE_TAGS";
-pub const CHECK_KARAOKE_COMMAND_ID: &str = "GLOBAL_CHECK_KARAOKE";
 pub const KANJI_TIMER_COMMAND_ID: &str = "GLOBAL_KANJI_TIMER";
 pub const IMPORT_TEXT_COMMAND_ID: &str = "GLOBAL_IMPORT_TEXT";
 pub const IMPORT_LYRICS_COMMAND_ID: &str = "GLOBAL_IMPORT_LYRICS";
@@ -80,7 +81,7 @@ fn require_selection(cx: &App) -> CommandAvailability {
     if active_shell(cx).and_then(selected).unwrap_or(false) {
         CommandAvailability::Enabled
     } else {
-        CommandAvailability::Disabled(Some("no-selection"))
+        CommandAvailability::Disabled(Some("grid-select-a-line-first"))
     }
 }
 
@@ -88,7 +89,20 @@ fn require_open_document(cx: &App) -> CommandAvailability {
     if active_shell(cx).is_some_and(|shell| active_session(shell, cx).is_some()) {
         CommandAvailability::Enabled
     } else {
-        CommandAvailability::Disabled(Some("no-open-document"))
+        CommandAvailability::Disabled(Some("main-window-open-a-file-first"))
+    }
+}
+
+fn require_text_to_paste(cx: &App) -> CommandAvailability {
+    let has_text = cx
+        .read_from_clipboard()
+        .and_then(|item| item.text())
+        .is_some_and(|text| !text.trim().is_empty());
+    match require_selection(cx) {
+        CommandAvailability::Enabled if !has_text => {
+            CommandAvailability::Disabled(Some("grid-the-clipboard-has-no-text"))
+        }
+        availability => availability,
     }
 }
 
@@ -106,13 +120,12 @@ pub fn register_minor_dialogs(cx: &mut App) {
     if !cx.has_global::<CommandRegistry>() {
         return;
     }
-    register_unapplied_work(kanji_timer::AcceptedTiming, cx);
     type Opener = (
         &'static str,
         fn(WindowId, &mut App),
         fn(&App) -> CommandAvailability,
     );
-    let openers: [Opener; 8] = [
+    let openers: [Opener; 7] = [
         (
             COPY_COLUMNS_COMMAND_ID,
             columns::open_copy,
@@ -121,18 +134,14 @@ pub fn register_minor_dialogs(cx: &mut App) {
         (
             PASTE_COLUMNS_COMMAND_ID,
             columns::open_paste,
-            require_open_document,
+            require_text_to_paste,
         ),
         (
             SET_NEW_FPS_COMMAND_ID,
             set_new_fps::open,
             require_open_document,
         ),
-        (
-            SPLIT_EVERY_COMMAND_ID,
-            split_every::open,
-            require_open_document,
-        ),
+        (SPLIT_EVERY_COMMAND_ID, split_every::open, require_selection),
         (
             LINE_SPEAKER_COMMAND_ID,
             line_speaker::open,
@@ -140,17 +149,12 @@ pub fn register_minor_dialogs(cx: &mut App) {
         ),
         (
             REMOVE_TAGS_COMMAND_ID,
-            remove_tags::open,
-            require_open_document,
-        ),
-        (
-            CHECK_KARAOKE_COMMAND_ID,
-            karaoke_check::open,
+            remove_tags::show,
             require_open_document,
         ),
         (
             KANJI_TIMER_COMMAND_ID,
-            kanji_timer::open,
+            kanji_timer::show,
             require_open_document,
         ),
     ];

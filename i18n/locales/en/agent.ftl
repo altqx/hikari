@@ -382,11 +382,13 @@ agent-more-attached-file-s =
 
 agent-ask-or-type-to-attach = Ask, or type @ to attach a file, / for commands
 
-agent-delete-thread-039099ac = Delete thread…
-
 agent-delete-46175a0d = Delete “{ $arg1 }”?
 
 agent-its-messages-are-deleted-changes = Deletes this thread’s messages. Subtitle edits stay in your document and Review.
+
+agent-thread-deleted = Deleted the thread’s messages. Subtitle edits stay in your document and Review.
+
+agent-thread-not-put-back = The thread couldn’t be put back.
 
 agent-default-for-new-threads = Default for new threads
 

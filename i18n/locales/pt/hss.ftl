@@ -479,7 +479,6 @@ hss-gallery-step = Aplicar modelos de karaokê
 
 hss-generated-remove = Remover efeito
 
-hss-generated-undo = Desfazer
 
 hss-change-line = Alterar só esta linha
 
@@ -585,9 +584,9 @@ hss-hide-in-the-preview = Ocultar na prévia
 
 hss-update-rules = Atualizar regras
 
-hss-update-rules-title = Atualizar as regras?
+hss-rules-updated = Regras atualizadas
 
-hss-update-rules-text = As linhas geradas podem mudar ligeiramente. Você pode desfazer esta ação.
+hss-rules-updated-text = As linhas geradas podem ficar ligeiramente diferentes.
 
 hss-generated-included = Não fixada: a linha { $line } vem de um arquivo incluído. Fixe-a naquele arquivo.
 

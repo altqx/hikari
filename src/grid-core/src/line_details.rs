@@ -41,7 +41,7 @@ pub fn speakers(document: &SubtitleDocument) -> Vec<String> {
     names.into_iter().collect()
 }
 
-fn selected_lines<'a>(
+pub(crate) fn selected_lines<'a>(
     session: &'a DocumentSession,
     visible: Option<&'a dyn Fn(LineId) -> bool>,
 ) -> impl Iterator<Item = &'a Line> {

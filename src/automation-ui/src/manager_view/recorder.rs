@@ -250,7 +250,7 @@ impl AutomationPanelView {
     fn holders(&self, id: &str, accel: &str, cx: &App) -> Vec<String> {
         cx.try_global::<KeymapHandle>().map_or_else(Vec::new, |h| {
             let i18n = self.i18n.read(cx).runtime();
-            h.0.read(cx).holders_of(accel, id, i18n)
+            h.0.read(cx).holders_of(accel, id, i18n, cx)
         })
     }
 
@@ -492,7 +492,7 @@ impl AutomationPanelView {
 
     fn built_in_holder(&self, accel: &str, cx: &App) -> Option<String> {
         let keymap = cx.try_global::<KeymapHandle>()?.0.read(cx);
-        keymap.built_in_holder(accel, self.i18n.read(cx).runtime())
+        keymap.built_in_holder(accel, self.i18n.read(cx).runtime(), cx)
     }
 
     pub(super) fn render_keys_note(

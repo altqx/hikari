@@ -130,6 +130,10 @@ automation-its-validation-did-not-let = การตรวจสอบของ�
 
 automation-is-read-only-until-the = { $arg1 } เป็นแบบอ่านอย่างเดียวจนกว่าแมโครจะทำงานเสร็จ
 
+automation-waits-for-your-answer = “{ $arg1 }” กำลังรอคำตอบในกล่องโต้ตอบ คุณยังดูส่วนต่าง ๆ ได้ แต่แก้ไขคำบรรยายไม่ได้จนกว่าแมโครจะทำงานเสร็จ
+
+automation-show-dialog = แสดงกล่องโต้ตอบ
+
 automation-log = ล็อก
 
 automation-loading-a-script-runs-its = การโหลดสคริปต์จะเรียกใช้โค้ดของสคริปต์นั้น

@@ -1,76 +1,20 @@
-karaoke-syllable = Sílaba { $arg1 }
-
-karaoke-syllables = Sílabas { $arg1 }
-
-karaoke-unclosed-syllable = Sílaba não fechada
-
 karaoke-a-karaoke-tag-has-no = Uma tag de karaokê está sem duração ou tem um bloco de tags não fechado
-
-karaoke-not-read-by-the-audio = Não lida pelo editor de áudio
 
 karaoke-no-karaoke-tag-s-duration = Nenhuma tag de karaokê começa com uma duração numérica (como \k50), então o editor de áudio divide a linha novamente
 
-karaoke-other-syllables-in-the-audio = Outras sílabas no editor de áudio
-
 karaoke-the-audio-editor-splits-at = O editor de áudio divide em toda tag \k e interpreta a duração de modo diferente, então tags como \keep, \kfo50 ou \k(50) não vão coincidir com a reprodução
-
-karaoke-syllables-don-t-match-the = As sílabas não batem com a linha
 
 karaoke-the-syllables-last-s-the = As sílabas somam { $arg1 } s; a linha tem { $arg2 } s
 
-karaoke-zero-length-syllable = Sílaba com duração zero
+karaoke-zero-length-syllables = Sílabas com duração zero: { $arg1 }
 
-karaoke-syllable-outside-the-line = Sílaba fora da linha
+karaoke-syllables-outside-the-line = Sílabas fora da linha: { $arg1 }
 
 karaoke-no-karaoke-problems-found = Nenhum problema de karaokê encontrado
 
-karaoke-karaoke-problems = Problemas de karaokê
-
-karaoke-line-0fc660c8 = Linha
-
-karaoke-check = Verificação
-
-karaoke-detail = Detalhe
-
-karaoke-line-f27821f9 = Linha { $arg1 }: { $arg2 }. { $arg3 }
-
-karaoke-1-more-problem-not-listed = Mais 1 problema não listado; corrija estes e verifique novamente
-
-karaoke-more-problems-not-listed-fix =
-    { $count ->
-        [0] Nenhum outro problema não listado; corrija estes e verifique novamente
-        [one] Mais { $count } problema não listado; corrija estes e verifique novamente
-       *[other] Mais { $count } problemas não listados; corrija estes e verifique novamente
-    }
-
-karaoke-re-check = Verificar novamente
-
-karaoke-close = Fechar
-
 karaoke-kanji-timer = Temporizador de kanji
 
-karaoke-the-kanji-timing-could-not = Não foi possível aplicar a temporização de kanji.
-
-karaoke-the-subtitles-are-read-only = As legendas são somente leitura.
-
-karaoke-apply-the-kanji-timing-of =
-    { $count ->
-        [0] Aplicar a temporização de kanji de 0 linhas?
-        [one] Aplicar a temporização de kanji de { $count } linha?
-       *[other] Aplicar a temporização de kanji de { $count } linhas?
-    }
-
-karaoke-they-are-done-but-not = Essas linhas estão temporizadas, mas ainda não foram gravadas nas legendas.
-
-karaoke-apply = Aplicar
-
-karaoke-discard = Descartar
-
-karaoke-cancel = Cancelar
-
 karaoke-suggested = Sugerida
-
-karaoke-done = Concluída
 
 karaoke-applied = Aplicada
 
@@ -184,6 +128,12 @@ karaoke-backspace = Backspace
 
 karaoke-unlink-1be38c36 = desvincular
 
+karaoke-page-up = PgUp
+
+karaoke-page-down = PgDn
+
+karaoke-other-lines = outras linhas
+
 karaoke-ctrl-enter = Ctrl+Enter
 
 karaoke-accept-line-b292db58 = aceitar linha
@@ -192,6 +142,14 @@ karaoke-ctrl-z = Ctrl+Z
 
 karaoke-undo = desfazer
 
-karaoke-accept-all-suggestions = Aceitar todas as sugestões
+karaoke-accept-suggestions =
+    { $count ->
+        [one] Aceitar { $count } sugestão
+       *[other] Aceitar { $count } sugestões
+    }
 
-karaoke-check-karaoke = Verificar karaokê
+karaoke-lines-timed =
+    { $count ->
+        [one] { $count } linha temporizada
+       *[other] { $count } linhas temporizadas
+    }

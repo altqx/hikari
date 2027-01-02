@@ -289,100 +289,101 @@ pub fn check_karaoke<L: Borrow<Line> + Clone + LinePayload>(
     limit: usize,
 ) -> KaraokeCheck {
     let mut check = KaraokeCheck::default();
-    let mut add = |problem: KaraokeProblem| {
-        if check.problems.len() < limit {
-            check.problems.push(problem);
-        } else {
-            check.unlisted += 1;
-        }
-    };
-
     for (row, entry) in document.lines().enumerate() {
-        let line = entry.borrow();
-        if is_template_line(line) {
-            continue;
-        }
-        let duration =
-            line.end.value.microseconds() / 1000 - line.start.value.microseconds() / 1000;
-        let mut total = 0i64;
-        let mut count = 0usize;
-        let mut zero = KaraokeProblem::new(line.id, row, KaraokeProblemKind::ZeroLength);
-        let mut outside = KaraokeProblem::new(line.id, row, KaraokeProblemKind::OutsideLine);
-
-        let text: &[u8] = if line.translation().is_empty() {
-            &line.text
-        } else {
-            line.translation()
-        };
-        let editor_reads = audio_editor_reads(text);
-        let after_last_close = memchr::memrchr(b'}', text).map_or(0, |pos| pos + 1);
-        let editor_slice = memchr::memchr(b'{', &text[after_last_close..])
-            .map(|off| after_last_close + off)
-            .filter(|&open| has_karaoke_tag(&text[open..]))
-            .map_or(text, |open| &text[..open]);
-        let mut editor = EditorSyllables::new(editor_slice);
-        let mut editor_only = false;
-
-        let unclosed = syllables_of(text, |syllable| {
-            if editor_reads && !editor_only {
-                let read = editor.next();
-                editor_only = read.is_none() || syllable.is_some_and(|s| read != Some(s));
+        for problem in karaoke_line_problems(entry.borrow(), row) {
+            if check.problems.len() < limit {
+                check.problems.push(problem);
+            } else {
+                check.unlisted += 1;
             }
-            let Some(length) = syllable else {
-                return;
-            };
-            let start = total;
-            total = total.saturating_add(length);
-            count += 1;
-            if length == 0 {
-                zero.note_syllable(count);
-            }
-            if length < 0 || start < 0 || total < 0 || start > duration || total > duration {
-                outside.note_syllable(count);
-            }
-        });
-
-        editor_only = editor_only || (editor_reads && (count == 0 || editor.next().is_some()));
-        if count == 0 && !unclosed && !editor_only {
-            continue;
-        }
-        if unclosed {
-            add(KaraokeProblem::new(
-                line.id,
-                row,
-                KaraokeProblemKind::Unclosed,
-            ));
-        }
-        if count > 0 && !editor_reads {
-            add(KaraokeProblem::new(
-                line.id,
-                row,
-                KaraokeProblemKind::NotForAudioEditor,
-            ));
-        }
-        if editor_only {
-            add(KaraokeProblem::new(
-                line.id,
-                row,
-                KaraokeProblemKind::EditorOnly,
-            ));
-        }
-        if count > 0 && total != duration {
-            let mut problem =
-                KaraokeProblem::new(line.id, row, KaraokeProblemKind::TotalNotDuration);
-            problem.total_ms = total;
-            problem.duration_ms = duration;
-            add(problem);
-        }
-        if zero.syllable_count > 0 {
-            add(zero);
-        }
-        if outside.syllable_count > 0 {
-            add(outside);
         }
     }
-
     check
+}
+
+/// The problems of one Line, none for a template Line or one without karaoke tags.
+pub fn karaoke_line_problems(line: &Line, row: usize) -> Vec<KaraokeProblem> {
+    let mut found = Vec::new();
+    if is_template_line(line) {
+        return found;
+    }
+    let duration = line.end.value.microseconds() / 1000 - line.start.value.microseconds() / 1000;
+    let mut total = 0i64;
+    let mut count = 0usize;
+    let mut zero = KaraokeProblem::new(line.id, row, KaraokeProblemKind::ZeroLength);
+    let mut outside = KaraokeProblem::new(line.id, row, KaraokeProblemKind::OutsideLine);
+
+    let text: &[u8] = if line.translation().is_empty() {
+        &line.text
+    } else {
+        line.translation()
+    };
+    let editor_reads = audio_editor_reads(text);
+    let after_last_close = memchr::memrchr(b'}', text).map_or(0, |pos| pos + 1);
+    let editor_slice = memchr::memchr(b'{', &text[after_last_close..])
+        .map(|off| after_last_close + off)
+        .filter(|&open| has_karaoke_tag(&text[open..]))
+        .map_or(text, |open| &text[..open]);
+    let mut editor = EditorSyllables::new(editor_slice);
+    let mut editor_only = false;
+
+    let unclosed = syllables_of(text, |syllable| {
+        if editor_reads && !editor_only {
+            let read = editor.next();
+            editor_only = read.is_none() || syllable.is_some_and(|s| read != Some(s));
+        }
+        let Some(length) = syllable else {
+            return;
+        };
+        let start = total;
+        total = total.saturating_add(length);
+        count += 1;
+        if length == 0 {
+            zero.note_syllable(count);
+        }
+        if length < 0 || start < 0 || total < 0 || start > duration || total > duration {
+            outside.note_syllable(count);
+        }
+    });
+
+    editor_only = editor_only || (editor_reads && (count == 0 || editor.next().is_some()));
+    if count == 0 && !unclosed && !editor_only {
+        return found;
+    }
+    if unclosed {
+        found.push(KaraokeProblem::new(
+            line.id,
+            row,
+            KaraokeProblemKind::Unclosed,
+        ));
+    }
+    if count > 0 && !editor_reads {
+        found.push(KaraokeProblem::new(
+            line.id,
+            row,
+            KaraokeProblemKind::NotForAudioEditor,
+        ));
+    }
+    if editor_only {
+        found.push(KaraokeProblem::new(
+            line.id,
+            row,
+            KaraokeProblemKind::EditorOnly,
+        ));
+    }
+    if count > 0 && total != duration {
+        let mut problem = KaraokeProblem::new(line.id, row, KaraokeProblemKind::TotalNotDuration);
+        problem.total_ms = total;
+        problem.duration_ms = duration;
+        found.push(problem);
+    }
+    if zero.syllable_count > 0 {
+        found.push(zero);
+    }
+    if outside.syllable_count > 0 {
+        found.push(outside);
+    }
+    found
 }
 
 #[cfg(test)]

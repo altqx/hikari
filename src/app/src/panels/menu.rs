@@ -10,6 +10,7 @@ use hikari_shell::menu_ids::{
 use hikari_shell::{
     ContextMenuSpec, MenuItem, panel_menu_handler, panel_menu_rows, show_context_menu,
 };
+use serde_json::json;
 
 use super::{dock, ids, in_shell_window, panels_mut};
 
@@ -167,6 +168,45 @@ pub(super) fn open_panel_menu(
             show_context_menu(window, cx, spec);
         }),
     }
+}
+
+const SHOW_HIDDEN_PANEL: &str = "hikari.panels.showHidden";
+
+pub(super) fn open_hidden_panels(
+    shell: WindowId,
+    hidden: &[String],
+    button: Bounds<Pixels>,
+    cx: &mut App,
+) {
+    let Some(dock) = dock(shell, cx) else {
+        return;
+    };
+    let items = hidden
+        .iter()
+        .filter_map(|name| {
+            let meta = dock.read(cx).panel_meta(name)?;
+            let mut row = MenuItem::literal(SHOW_HIDDEN_PANEL, meta.title.clone())
+                .args(json!(name))
+                .enabled(true);
+            if let Some(icon) = &meta.icon {
+                row = row.icon(icon.clone());
+            }
+            Some(row.into())
+        })
+        .collect();
+    let spec = ContextMenuSpec::new(button.bottom_left(), items)
+        .below(button)
+        .on_activate(move |_, args, _, cx| {
+            if let Some(name) = args.as_str().map(str::to_owned) {
+                in_shell_window(shell, cx, move |dock, window, cx| {
+                    super::show_panel(dock, &name, window, cx);
+                });
+            }
+            true
+        });
+    in_shell_window(shell, cx, move |_, window, cx| {
+        show_context_menu(window, cx, spec);
+    });
 }
 
 fn set_menu_target(shell: WindowId, name: &str, cx: &mut App) {

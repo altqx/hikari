@@ -18,12 +18,6 @@ translation-choose-subtitle-file = Chọn tệp phụ đề
 
 translation-subtitle-files-ass-srt-sub = Tệp phụ đề (*.hss *.ass *.srt *.sub *.txt)
 
-translation-translation-matching-options = Tuỳ chọn khớp bản dịch
-
-translation-original-the-text = Văn bản gốc: các dòng đã canh thời gian. Bản dịch dán vào sẽ khớp theo các dòng này, sau đó các dòng gốc bị xoá.
-
-translation-translation-the-text = Bản dịch: các dòng được dán vào, dịch chuyển từng dòng để khớp với văn bản gốc.
-
 translation-original = Bản gốc
 
 translation-add-line = Thêm dòng
@@ -39,8 +33,6 @@ translation-joins-the-selected-line-with-15047200 = Ghép dòng đang chọn v�
 translation-deletes-the-selected-line-the-44dab858 = Xoá dòng đang chọn và đẩy các dòng gốc lên.
 
 translation-deletes-the-selected-line-the-9eb70e2e = Xoá dòng đang chọn và đẩy các dòng bản dịch lên.
-
-translation-close = Đóng
 
 translation-join-lines = Ghép dòng
 
@@ -80,13 +72,9 @@ translation-turn-on = Bật
 
 translation-not-now = Để sau
 
-translation-turn-off-translation-mode = Tắt Chế độ dịch?
+translation-turned-off = Đã tắt Chế độ dịch
 
-translation-each-translated-line-keeps-its = Giữ lại Bản dịch trên mỗi dòng đã dịch và xoá Văn bản gốc.
-
-translation-turn-off = Tắt
-
-translation-keep-it-on = Giữ bật
+translation-translated-text-kept = Các dòng đã dịch chỉ giữ lại Bản dịch. Văn bản gốc đã bị xoá.
 
 translation-italic = Nghiêng
 

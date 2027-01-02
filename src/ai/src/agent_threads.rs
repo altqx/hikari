@@ -318,8 +318,22 @@ impl Estimate {
     }
 }
 
+struct RemovedMember {
+    thread: AgentThread,
+    attached: Option<Vec<DocumentId>>,
+    prompt_extras: Option<Vec<Value>>,
+    results: Option<Vec<String>>,
+}
+
+/// A removed thread and the threads it delegated to. It is only in memory, so dropping it loses
+/// them for good.
+pub struct RemovedThread {
+    members: Vec<RemovedMember>,
+}
+
 struct Inner {
     threads: BTreeMap<String, AgentThread>,
+    removed_ids: HashSet<String>,
     groups: Vec<ThreadGroup>,
     runs: HashMap<String, Run>,
     attached: HashMap<String, Vec<DocumentId>>,
@@ -865,6 +879,7 @@ impl AgentThreads {
                 store: store.map(Mutex::new),
                 inner: Mutex::new(Inner {
                     threads,
+                    removed_ids: HashSet::new(),
                     groups,
                     runs: HashMap::new(),
                     attached: HashMap::new(),
@@ -1759,15 +1774,59 @@ impl AgentThreads {
         });
     }
 
-    pub fn remove(&self, id: &str) {
-        let kids: Vec<String> = self.children(id).into_iter().map(|c| c.id).collect();
-        for child in kids {
-            self.remove(&child);
+    /// Removes a thread and the threads it delegated to, from memory and from disk.
+    pub fn remove(&self, id: &str) -> RemovedThread {
+        let mut members = Vec::new();
+        self.remove_family(id, &mut members);
+        RemovedThread { members }
+    }
+
+    /// Puts a removed thread back as it was. Gives false when one of its ids is in use again.
+    pub fn restore(&self, removed: RemovedThread) -> bool {
+        let (threads, cb) = {
+            let mut inner = self.state.inner.lock().expect("threads");
+            let is_used = |member: &RemovedMember| inner.threads.contains_key(&member.thread.id);
+            if removed.members.is_empty() || removed.members.iter().any(is_used) {
+                return false;
+            }
+            let mut threads = Vec::with_capacity(removed.members.len());
+            for member in removed.members {
+                let mut thread = member.thread;
+                let id = thread.id.clone();
+                thread
+                    .group_id
+                    .take_if(|group| !inner.groups.iter().any(|known| known.id == *group));
+                if let Some(attached) = member.attached {
+                    inner.attached.insert(id.clone(), attached);
+                }
+                if let Some(extras) = member.prompt_extras {
+                    inner.prompt_extras.insert(id.clone(), extras);
+                }
+                if let Some(results) = member.results {
+                    inner.results.insert(id.clone(), results);
+                }
+                inner.threads.insert(id, thread.clone());
+                threads.push(thread);
+            }
+            (threads, inner.on_threads_changed.clone())
+        };
+        for thread in &threads {
+            self.save_snapshot(thread);
+        }
+        if let Some(cb) = cb {
+            cb();
+        }
+        true
+    }
+
+    fn remove_family(&self, id: &str, members: &mut Vec<RemovedMember>) {
+        for child in self.children(id) {
+            self.remove_family(&child.id, members);
         }
         self.stop(id);
         let (cancelled_waits, host, model, project, cb_all) = {
             let mut inner = self.state.inner.lock().expect("threads");
-            inner.results.remove(id);
+            let results = inner.results.remove(id);
             inner.approved_workers.retain(|worker| !worker.is_of(id));
             let mut waits = Vec::new();
             if let Some(turn) = inner.worker_turns.remove(id) {
@@ -1790,9 +1849,14 @@ impl AgentThreads {
             let model = self.model_of_thread(&t);
             let project = t.project.clone();
             inner.live.remove(id);
-            inner.attached.remove(id);
             inner.compact_after.remove(id);
-            inner.prompt_extras.remove(id);
+            inner.removed_ids.insert(id.to_owned());
+            members.push(RemovedMember {
+                thread: t,
+                attached: inner.attached.remove(id),
+                prompt_extras: inner.prompt_extras.remove(id),
+                results,
+            });
             (
                 waits,
                 inner.host.clone(),
@@ -2541,7 +2605,7 @@ impl AgentThreads {
             let n = inner.next_id;
             inner.next_id += 1;
             let id = format!("{n:016x}");
-            if !inner.threads.contains_key(&id) {
+            if !inner.threads.contains_key(&id) && !inner.removed_ids.contains(&id) {
                 return id;
             }
         }
@@ -6360,6 +6424,67 @@ mod tests {
         assert!(m4.id > m1.id);
         reopened.clear_queued(&id);
         assert!(reopened.queued_messages(&id).is_empty());
+    }
+
+    #[test]
+    fn a_removed_thread_leaves_no_text_on_disk_and_comes_back_whole() {
+        const SECRET: &str = "maou-no-kekkai";
+        let dir = TempDir::new("remove-restore");
+        let clock = Arc::new(AtomicI64::new(80_000));
+        let repo = ThreadRepository::open(&dir.0);
+        let said = |id: &str| AgentThread {
+            id: id.to_owned(),
+            title: format!("{SECRET} {id}"),
+            items: vec![json!({"kind": "user", "text": SECRET})],
+            history: vec![json!({"author": "user", "parts": [{"text": SECRET}]})],
+            allowed: BTreeSet::from(["commands.run:GLOBAL_UNDO".to_owned()]),
+            pinned: true,
+            updated: 7,
+            ..AgentThread::default()
+        };
+        let child = AgentThread {
+            task: Some(AgentTask {
+                parent: "0000000000000001".to_owned(),
+                id: "t1".to_owned(),
+                ..AgentTask::default()
+            }),
+            ..said("0000000000000002")
+        };
+        for thread in [said("0000000000000001"), child] {
+            assert!(repo.save(&thread));
+        }
+        let threads = AgentThreads::new(deterministic_wiring(Arc::clone(&clock)), Some(repo));
+        let root = "0000000000000001";
+        let group = threads
+            .create_group("Episode 4", "", None, true)
+            .expect("group");
+        assert!(threads.assign_group(root, Some(&group.id)));
+        assert_eq!(threads.search(SECRET, &ThreadFilter::default()).len(), 1);
+        threads.flush_store();
+        let family = |threads: &AgentThreads| (threads.thread(root), threads.children(root));
+        let before = family(&threads);
+        let files_with_secret = || {
+            let files = std::fs::read_dir(&dir.0).unwrap().flatten();
+            files
+                .filter(|file| {
+                    let bytes = std::fs::read(file.path()).unwrap_or_default();
+                    bytes.windows(SECRET.len()).any(|w| w == SECRET.as_bytes())
+                })
+                .count()
+        };
+        assert!(files_with_secret() >= 2);
+
+        let removed = threads.remove(root);
+        assert_eq!(files_with_secret(), 0);
+        let newer = [threads.create(), threads.create()];
+        assert!(!newer.iter().any(|id| id == root));
+
+        assert!(threads.restore(removed));
+        assert_eq!(family(&threads), before);
+        drop(threads);
+        let repo = ThreadRepository::open(&dir.0);
+        let reopened = AgentThreads::new(deterministic_wiring(clock), Some(repo));
+        assert_eq!(family(&reopened), before);
     }
 
     #[test]

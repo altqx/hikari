@@ -32,6 +32,10 @@ tabs-close-tabs-to-the-right = வலப்பக்கத் தாவல்க
 
 tabs-close-all-tabs-78c4326d = எல்லா தாவல்களையும் மூடு
 
+tabs-reopen-closed-tab = மூடிய தாவலை மீண்டும் திற
+
+tabs-closed-file-is-gone = “{ $name }” இப்போது வட்டில் இல்லை, எனவே அதன் தாவலை மீண்டும் திறக்க முடியாது.
+
 tabs-subtitle-comparison = வசன வரிகள் ஒப்பீடு
 
 tabs-compare-by-times = நேரப்படி ஒப்பிடு
@@ -48,25 +52,7 @@ tabs-compare = ஒப்பிடு
 
 tabs-turn-off-comparison = ஒப்பீட்டை முடக்கு
 
-tabs-close-the-tab = தாவலை மூடவா?
-
-tabs-close-all-tabs-6e2e37c9 =
-    { $count ->
-        [one] { $count } தாவலை மூடவா?
-       *[other] எல்லா { $count } தாவல்களையும் மூடவா?
-    }
-
-tabs-you-are-asked-about-unsaved = சேமிக்கப்படாத மாற்றங்களைச் சேமிக்கக் கேட்கப்படும்.
-
-tabs-cancel = ரத்துசெய்
-
-tabs-open-video = வீடியோவைத் திற
-
 tabs-open-with-the-video = வீடியோவுடன் “{ $arg1 }” ஐயும் திறக்கவா?
-
-tabs-it-is-next-to-and = { $arg1 } அருகில் பொருந்தும் பெயருடன் கண்டறியப்பட்டது.
-
-tabs-open-both = இரண்டையும் திற
 
 tabs-video-only = வீடியோ மட்டும்
 

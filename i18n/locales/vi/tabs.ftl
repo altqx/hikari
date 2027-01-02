@@ -32,6 +32,10 @@ tabs-close-tabs-to-the-right = Đóng các thẻ bên phải
 
 tabs-close-all-tabs-78c4326d = Đóng tất cả thẻ
 
+tabs-reopen-closed-tab = Mở lại thẻ đã đóng
+
+tabs-closed-file-is-gone = “{ $name }” không còn trên đĩa nên không thể mở lại thẻ của tệp này.
+
 tabs-subtitle-comparison = So sánh phụ đề
 
 tabs-compare-by-times = So sánh theo thời gian
@@ -48,21 +52,7 @@ tabs-compare = So sánh
 
 tabs-turn-off-comparison = Tắt so sánh
 
-tabs-close-the-tab = Đóng thẻ này?
-
-tabs-close-all-tabs-6e2e37c9 = Đóng tất cả { $count } thẻ?
-
-tabs-you-are-asked-about-unsaved = Bạn sẽ được hỏi lưu nếu có thay đổi chưa lưu.
-
-tabs-cancel = Huỷ
-
-tabs-open-video = Mở video
-
 tabs-open-with-the-video = Mở "{ $arg1 }" cùng với video?
-
-tabs-it-is-next-to-and = Tìm thấy cùng tên ngay cạnh { $arg1 }.
-
-tabs-open-both = Mở cả hai
 
 tabs-video-only = Chỉ mở video
 

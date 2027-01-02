@@ -18,16 +18,14 @@ use hikari_shell::font_checks::{FontFamiliesAnswered, FontFamilyChecksHandle};
 use hikari_shell::{
     ActiveDocumentChanged, DocumentSessionChanged, DocumentSessionEntity, EmptyStateView,
     I18nEntity, LocaleChanged, LocaleDirectionExt as _, SettingsChanged, SettingsEntity,
-    ShowFocusedContextMenu, TypeRole, UiFontStyled as _, WorkspaceEntity, active_theme,
-    colour_to_rgba, panel_padding_px, program_direction,
+    ShowFocusedContextMenu, StyleDrafts, TypeRole, UiFontStyled as _, WorkspaceEntity,
+    active_theme, colour_to_rgba, panel_padding_px, program_direction,
 };
-use hikari_subtitle::StyleValues;
-use hikari_tools::style_manager::{document_styles, set_document_styles};
 use serde_json::json;
 
-use crate::select_lines_dialog::select_lines_with_style;
+use crate::select_lines_panel::select_lines_with_style;
+use crate::style_deletion::{delete_document_styles, duplicate_document_style};
 use crate::style_manager_panel::STYLE_MANAGER_PANEL_NAME;
-use crate::style_manager_window::StyleManagerEditing;
 use crate::style_row::{RowData, RowMarks, StyleRowOptions, document_rows, style_row};
 use crate::style_rows::StyleRows;
 use crate::style_use::StyleUse;
@@ -84,6 +82,7 @@ impl StylesPanelView {
         let preview_text = settings
             .read(cx)
             .text(ids::STYLES_PREVIEW_TEXT, WindowId(0));
+        let drafts = StyleDrafts::global(cx);
         let mut subscriptions = vec![
             cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()),
             cx.subscribe(&settings, |this, entity, event: &SettingsChanged, cx| {
@@ -111,7 +110,7 @@ impl StylesPanelView {
                     }
                 },
             ),
-            cx.observe_global::<StyleManagerEditing>(|_, cx| cx.notify()),
+            cx.observe(&drafts, |_, _, cx| cx.notify()),
             cx.on_focus(&list_focus, window, |this, _window, cx| {
                 if this.chosen_row().is_none()
                     && let Some(first) = this.shown_row_indices().into_iter().next()
@@ -229,22 +228,23 @@ impl StylesPanelView {
         let Some(session_entity) = self.active_session(cx) else {
             return;
         };
-        let Some(current) = document_styles(session_entity.read(cx).session()) else {
+        delete_document_styles(&session_entity, &[row], cx);
+        self.reload(false, cx);
+    }
+
+    pub(crate) fn duplicate_chosen(&mut self, cx: &mut Context<Self>) {
+        let Some((row, session)) = self.chosen_row().zip(self.active_session(cx)) else {
             return;
         };
-        if row >= current.len() {
-            return;
-        }
-        let (kept, origin): (Vec<StyleValues>, Vec<Option<usize>>) = current
-            .into_iter()
-            .enumerate()
-            .filter(|(i, _)| *i != row)
-            .map(|(i, s)| (s, Some(i)))
-            .unzip();
-        let _ = session_entity.update(cx, |ent, cx| {
-            ent.update_session(cx, |s| set_document_styles(s, &kept, &origin, None, None))
-        });
+        let copy = duplicate_document_style(&session, row, cx);
         self.reload(false, cx);
+        if let Some(copy) = copy {
+            self.choose_row(copy, cx);
+            let shown = self.shown_row_indices();
+            if let Some(at) = shown.iter().position(|&row| row == copy) {
+                self.list_rows.reveal(at);
+            }
+        }
     }
 
     pub fn select_lines_with_chosen(&mut self, cx: &mut Context<Self>) {
@@ -419,9 +419,7 @@ impl StylesPanelView {
                 cx.stop_propagation();
             }
             "delete" => {
-                if self.can_change(cx) {
-                    self.remove_chosen(cx);
-                }
+                self.delete_from_list(cx);
                 cx.stop_propagation();
             }
             "home" => {
@@ -698,13 +696,13 @@ impl Render for StylesPanelView {
             } else {
                 "styles-no-matching-styles"
             };
-            return root.child(
-                div()
-                    .id("stylesEmpty")
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .child(EmptyStateView::new(self.t(empty_key, cx)).with_icon("styles")),
-            );
+            let empty = EmptyStateView::new(self.t(empty_key, cx)).with_icon("styles");
+            let empty = if self.available && self.rows.is_empty() {
+                empty.with_button(self.new_style_button(cx))
+            } else {
+                empty
+            };
+            return root.child(div().id("stylesEmpty").flex_1().min_h(px(0.0)).child(empty));
         }
 
         let keyboard_focus = tab_focused(&self.list_focus, window, cx);

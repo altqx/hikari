@@ -32,6 +32,10 @@ tabs-close-tabs-to-the-right = 關閉右側分頁
 
 tabs-close-all-tabs-78c4326d = 關閉所有分頁
 
+tabs-reopen-closed-tab = 重新開啟關閉的分頁
+
+tabs-closed-file-is-gone = 「{ $name }」已不在磁碟上，無法重新開啟它的分頁。
+
 tabs-subtitle-comparison = 字幕比對
 
 tabs-compare-by-times = 依時間比對
@@ -48,21 +52,7 @@ tabs-compare = 比對
 
 tabs-turn-off-comparison = 關閉比對
 
-tabs-close-the-tab = 要關閉此分頁嗎？
-
-tabs-close-all-tabs-6e2e37c9 = 要關閉全部 { $count } 個分頁嗎？
-
-tabs-you-are-asked-about-unsaved = 關閉前會詢問是否儲存尚未儲存的變更。
-
-tabs-cancel = 取消
-
-tabs-open-video = 開啟影片
-
 tabs-open-with-the-video = 要隨影片一同開啟「{ $arg1 }」嗎？
-
-tabs-it-is-next-to-and = 此檔案與 { $arg1 } 位於同一資料夾且檔名相符。
-
-tabs-open-both = 一併開啟
 
 tabs-video-only = 僅開啟影片
 

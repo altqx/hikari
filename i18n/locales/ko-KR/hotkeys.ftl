@@ -198,6 +198,10 @@ hotkeys-19th-tag-button = 태그 버튼 19
 
 hotkeys-20th-tag-button = 태그 버튼 20
 
+hotkeys-tag-button-named = 태그 버튼 { $arg1 }: { $arg2 }
+
+hotkeys-tag-button-not-made = 태그 버튼 { $arg1 }(아직 추가 안 됨)
+
 hotkeys-copy-columns = 열 복사
 
 hotkeys-duplicate-lines = 줄 복제
@@ -927,6 +931,8 @@ hotkeys-resample-subtitles = 자막 해상도 변경…
 
 hotkeys-close-tab = 탭 닫기
 
+hotkeys-reopen-closed-tab = 닫은 탭 다시 열기
+
 hotkeys-go-to-next-frame = 다음 프레임으로 이동
 
 hotkeys-open-audio = 소리 열기…
@@ -975,7 +981,7 @@ hotkeys-bake-all-generated-lines = 생성된 줄 모두 굽기
 
 hotkeys-reroll-all-generated-lines = 생성된 줄 모두 다시 생성
 
-hotkeys-update-generated-line-rules = 생성된 줄의 규칙 업데이트…
+hotkeys-update-generated-line-rules = 생성된 줄의 규칙 업데이트
 
 hotkeys-show-generated-lines = 생성된 줄 표시
 

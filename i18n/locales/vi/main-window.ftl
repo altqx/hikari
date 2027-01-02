@@ -296,7 +296,7 @@ main-window-bake-all = &Cố định tất cả
 
 main-window-reroll-all = Tạo lại &ngẫu nhiên tất cả
 
-main-window-update-rules = Cập nhật &quy tắc…
+main-window-update-rules = Cập nhật &quy tắc
 
 main-window-run-templates = Chạy &mẫu
 
@@ -429,6 +429,12 @@ main-window-the-video-is-and-the = Video có kích thước { $arg1 } còn độ
 main-window-their-aspect-ratios-differ-set = Tỷ lệ khung hình của chúng khác nhau. Đặt độ phân giải bố cục theo video?
 
 main-window-this-is-usually-fine-if = Điều này thường không sao. Nếu bạn chưa định dạng phụ đề và định typeset trên video này, hãy đặt độ phân giải bố cục khớp với video.
+
+main-window-the-ycbcr-matrix-is-now = Ma trận YCbCr hiện là { $arg1 }.
+
+main-window-the-colours-were-converted = Đã chuyển đổi màu và ma trận YCbCr hiện là { $arg1 }.
+
+main-window-the-layout-resolution-is-now = Độ phân giải bố cục hiện là { $arg1 }.
 
 main-window-inserts-a-hard-space-at = Chèn một khoảng trắng cứng ({ $arg1 }) tại con trỏ trong trình chỉnh sửa dòng
 
@@ -802,6 +808,8 @@ main-window-open-subtitles = &Mở phụ đề…
 
 main-window-close-tab = Đóng &thẻ
 
+main-window-reopen-closed-tab = Mở lại thẻ &đã đóng
+
 main-window-save-a-ll = Lư&u tất cả
 
 main-window-save-translation = Lưu &bản dịch…
@@ -973,6 +981,8 @@ main-window-load-the-last-session = Tải phiên gần nhất
 main-window-empties-the-editor-and-starts = Làm trống trình chỉnh sửa và bắt đầu tài liệu mới
 
 main-window-closes-the-current-tab = Đóng thẻ hiện tại
+
+main-window-opens-the-last-closed-tab = Mở lại tệp của thẻ vừa đóng gần nhất
 
 main-window-closes-this-window-s-tabs = Đóng các thẻ và dự án của cửa sổ này
 
@@ -1196,3 +1206,4 @@ main-window-could-not-open-its-window =
     HikariSub không thể mở cửa sổ.
 
     { $error }
+main-window-undo-from-notice = Hoàn tác

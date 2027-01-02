@@ -1,28 +1,36 @@
 # Export as and Collect fonts in Quiet
 
-How Export as and the font collector look in Quiet ([#1205](https://github.com/altqx/hikari/issues/1205)). What they write is [export.md](../export.md)'s and [fonts.md](../fonts.md)'s; this document says how they look, where the report goes and what a run looks like with its window closed. While an export, Collect fonts or a muxing run is going, Discord shows Exporting ([Discord presence settings](discord-presence.md#modes)).
+How Export as and the font collector look in Quiet ([#1205](https://github.com/altqx/hikari/issues/1205)). What they write is [export.md](../export.md)'s and [fonts.md](../fonts.md)'s; this document says how they look, where the report goes and what a run looks like while it is out of sight. While an export, Collect fonts or a muxing run is going, Discord shows Exporting ([Discord presence settings](discord-presence.md#modes)).
 
 The owner chose this design from the mode gate board on 2026-11-17 ("Batch 4 lgtm", Q751–Q755) and its Before export steps from their own board on 2026-11-18 (Q767–Q772); see [Decisions](#decisions). The app doesn't change until the code card lands.
 
 ## Export as
 
-A window, radius 6, 760 wide. The form keeps today's rows in a two-column grid, labels in `muted` on the left: Format, Lines (All, Selected, Shown as a segmented group with counts), Save to (the path in monospace and **Browse…**, quiet), Options (the format's check boxes).
+A panel, beside Find in its side bar the first time it opens ([ADR 0042](../adr/0042-the-document-stays-in-reach.md)). **File › Export as…** and every other way to it open and focus the panel. View › Panels › Export as shows, floats and closes it. It fits a side bar 300 wide without sideways scrolling; only a Lua filter's own settings grid may scroll sideways, inside its step.
 
-**The report** (Q751). After Export, the form stays and the report sits under it in a panel with a 1-unit `line` boundary, radius 6:
+**It follows the active Document.** Format, encoding, Lines, path, options and steps are kept for each Document while it is open, and a reload of the file keeps them too. Switching tabs shows the other Document's export, and the Document's name stands above **Export**. A path that is still the suggested one follows Save as.
 
-- a header row on `raised`: the `notice-warning` glyph and "Saved. 9 lines lost something SRT can't carry." in semibold, and **Copy list** (quiet);
+**The form** has its labels above the fields, in `muted`: Format, Encoding, Lines (All, Selected, Shown as a segmented group with counts), Save to (the path in monospace, with **Browse…**, quiet, beside the label), Options (the format's check boxes) and Before export. srv3's styles are a list: each style has its name and Reset, its four shadow toggles, then Karaoke with the three current-word swatches.
+
+**Exporting.** **Export**, or Ctrl+Enter anywhere in the panel, writes the Document as it is at that moment, also when it first asks. Questions stand above the button, in place of a message box: a file this Document's export didn't write, or that changed since it did, asks **Replace** or **Cancel**; characters the encoding can't hold ask **Write anyway** or **Cancel**. Cancel has the keyboard, and Esc cancels. Esc without a question goes back to the Grid. Exporting again over the same file doesn't ask.
+
+**The report** (Q751). After Export, the form stays ready for the next export and the report opens under it, with **Hide**:
+
+- a panel with a 1-unit `line` boundary, radius 6, with a header on `raised`: the `notice-warning` glyph and "Saved. 9 lines lost features SRT doesn't support." in semibold, and **Copy list** (quiet);
 - one group per [kind](../export.md#the-report) that occurred, headed "Position · 2" in semibold, then one row per Line: its Grid row in `muted` monospace and what was lost;
-- choosing a row selects the Line in the Grid; the chosen row has the `select` fill.
+- choosing a row, by mouse or with ↑ and ↓, selects the Line in the Grid, in the exported Document's tab; the chosen row has the `select` fill;
+- when nothing was lost, one sentence on [`success` at 14 %](visual-language.md#semantic-appearance-tokens) instead;
+- the notes about skipped Lines, steps and other files, then **Show in folder** (quiet).
 
-The footer says "Choose a line to select it in the Grid." in `muted` with **Show the file** (quiet) and **Close** (primary). When nothing was lost, the report is one line on [`success` at 14 %](visual-language.md#semantic-appearance-tokens): "Saved sprite-fright.en.srt · 412 lines · nothing lost".
+When the panel shows another Document or is hidden, a notice says how it went, with **Show in folder**, and **Show report** when Lines lost something. A notice over the panel would only repeat the report and cover **Export**. A problem or a question that comes up out of sight posts a notice with **Open**.
 
-A write that fails shows, under the form, the `notice-warning` glyph in `danger`, the reason ("Couldn't write sprite-fright.en.srt: the folder is read-only."), **Choose another folder…** and **Details**; Export stays.
+A write that fails shows, above the button, the `notice-warning` glyph in `danger`, the reason ("Couldn't write sprite-fright.en.srt: the folder is read-only."), **Choose another folder…** and **Details**, which opens the full path and reason in place; Export stays.
 
 ## Before export
 
 Q767–Q772 ([#1216](https://github.com/altqx/hikari/issues/1216) PM-4). Export as can run steps on a copy of the Document before it writes, as Aegisub's export filters do. The Document never changes.
 
-**The row** (Q767). Under Options, a **Before export** row holds the recipe combo, its **Project** or **Yours** chip, "changed" in `muted` when the steps differ from the saved recipe, and **Add steps** (no recipe) or **Show steps** / **Hide steps** (quiet). The default is **No steps**, and the row then says "Writes the document as it is." in `muted`.
+**The row** (Q767). Under Options, **Before export** has **Add steps** (no recipe) or **Show steps** / **Hide steps** (quiet) beside its label, and under it the recipe's button, its **Project** or **Yours** chip, and "changed" in `muted` when the steps differ from the saved recipe. The default is **No steps**.
 
 **The steps** open under the row in a panel with a 1-unit `line` boundary, radius 6. Its header on `raised` says "Run in this order on a copy; the Document doesn't change." in `muted`, with **Save recipe…** as a quiet split button. The steps are:
 
@@ -34,7 +42,7 @@ Q767–Q772 ([#1216](https://github.com/altqx/hikari/issues/1216) PM-4). Export 
 | Set unknown styles to Default | Aegisub's Fix Styles | None |
 | A Lua export filter | The script's `register_filter` function | The script's config dialog |
 
-**Rows** (Q768). One row per step: a grip, an on box, the name (semibold when on, `muted` when off) and a one-line summary of its settings in `muted`, a **Built-in** or **Lua · script.lua** chip, a settings button and ⋯ (Move up, Move down, Move to top, Reset settings). The settings open inline under the step, one step at a time; the open row has the `select` fill. HikariSub draws a Lua filter's config dialog inline, headed "Settings from sign-fx.lua" in `muted`.
+**Rows** (Q768). One row per step: a grip, an on box, the name (semibold when on, `muted` when off) and a one-line summary of its settings in `muted`, which starts with **Built-in** or **Lua · script.lua**, a settings button and ⋯ (Move up, Move down, Move to top, Reset settings). The settings open inline under the step, one step at a time; the open row has the `select` fill. HikariSub draws a Lua filter's config dialog inline, headed "Settings from sign-fx.lua" in `muted`.
 
 **Order** (Q769). A new list follows Aegisub's priorities: Apply karaoke template and Lua filters by their priority (2000 for templaters), then Transform frame rate (1000), Remove tags (0) and Set unknown styles to Default (−5000). Dragging, Alt+↑/↓ or ⋯ reorders, and the recipe keeps the order.
 
@@ -45,7 +53,7 @@ Q767–Q772 ([#1216](https://github.com/altqx/hikari/issues/1216) PM-4). Export 
 - **Save recipe…** asks for a name and **This project | Yours**, This project by default in a Project; a name clash says so and the button reads **Replace**;
 - a file's Aegisub `Export Filters` line shows as **From this file (Aegisub)**, and the last steps used are written back to it on the next save.
 
-**A missing script** (Q772). A step whose Lua script isn't loaded, or whose Project script isn't trusted, stays in the list with its on box off and "sign-fx.lua isn't loaded · Export skips it" in `warning`. The footer says "1 step won't run: its script isn't loaded." Export stays on.
+**A missing script** (Q772). A step whose Lua script isn't loaded, or whose Project script isn't trusted, stays in the list with its on box off and "sign-fx.lua isn't loaded · Export skips it" in `warning`. A line under the steps says "1 step won't run because its script isn't loaded." Export stays on.
 
 **Running.** The progress line names the step: "Before export · Transform frame rate · step 3 of 3", then the write (Q752). After a clean export, one `muted` line under Q751's success line names the steps that ran: "Ran before export: Apply karaoke template (42 lines made), Sign blur pass, Transform frame rate."
 
@@ -59,7 +67,7 @@ Q754. The window and its command are named **Collect fonts** (today "Font collec
 
 **Link to a folder** works as Copy to a folder (Save to, Browse…, the Replace / Keep existing / Cancel question, the incomplete label), but links each font file into the folder. Its hint is "Links each font file the subtitles use into the folder. The links break if the fonts move or are deleted."; with the MKV option on, a second line says "Fonts from the MKV file are copied: there's no file to link to." Start is **Link fonts**, the incomplete choice **Link it, labelled incomplete**, and the ready line "Ready to link into %1". A font with no file on this computer (an MKV attachment, a font handed over as bytes) is copied, and the summary says so. On Linux and macOS a link is a symlink to the absolute path. On Windows HikariSub tries a symlink (Developer Mode or an administrator), then a hard link (same drive only); if neither works the font isn't written and the folder gets the incomplete label.
 
-**Attach to subtitles** puts each font file into the active tab's `[Fonts]` section, under Aegisub's `_0` name, as one undo step "Attach fonts". Its hint is "Adds each font file the subtitles use to their [Fonts] section, as one step you can undo." Save to, Browse… and "Write beside the subtitles" are disabled. The MKV option is disabled too, with the line "Not with Attach to subtitles: fonts in the MKV file already travel with the video." under it. Start on all tabs is disabled, and subtitles that aren't ASS are refused with "Attachments need ASS subtitles." The ready line is "Ready to attach to %1" with the subtitles' file name. Over the ready bar, each warning of the Attachments window gets a `notice-warning` row in `warning`: a file over 10 MB, attachments that would total over 50 MB, and a font whose licence restricts embedding. Attach still goes on with every file. A font already attached under the same name asks "%n font(s) already attached to “%1”." with Replace / Keep existing / Cancel; Replace stays inside the one undo step. Start is **Attach fonts** and the incomplete choice **Attach it, incomplete**; nothing is labelled. The log says "Attached font “%1”." for each font and ends with "Undo removes them from “%1” in one step." There is no Show folder.
+**Attach to subtitles** puts each font file into the active tab's `[Fonts]` section, under Aegisub's `_0` name, as one undo step "Attach fonts". Its hint is "Adds each font file the subtitles use to their [Fonts] section, as one step you can undo." Save to, Browse… and "Write beside the subtitles" are disabled. The MKV option is disabled too, with the line "Not with Attach to subtitles: fonts in the MKV file already travel with the video." under it. Start on all tabs is disabled, and subtitles that aren't ASS are refused with "Attachments need ASS subtitles." The ready line is "Ready to attach to %1" with the subtitles' file name. Over the ready bar, each warning of the Attachments panel gets a `notice-warning` row in `warning`: a file over 10 MB, attachments that would total over 50 MB, and a font whose licence restricts embedding. Attach still goes on with every file. A font already attached under the same name asks "%n font(s) already attached to “%1”." with Replace / Keep existing / Cancel; Replace stays inside the one undo step. Start is **Attach fonts** and the incomplete choice **Attach it, incomplete**; nothing is labelled. The log says "Attached font “%1”." for each font and ends with "Undo removes them from “%1” in one step." There is no Show folder.
 
 **The list** (Q753) replaces the log. A panel with a 1-unit `line` boundary, radius 6, with a header row on `raised` (Font and style, File, Lines) and one row per font and style:
 
@@ -74,9 +82,9 @@ The family is in semibold, its style after it in `muted`; Lines is how many Line
 
 ## Running
 
-Q752. While an export or a collection runs, its window shows a 2-unit `accent` progress line and what it's doing ("Writing sprite-fright.en.srt · 214 of 412 lines", "Checking · 2 of 4 fonts"; rows arrive as they're found), with **Stop** (quiet) and "Closing the window keeps it going." in `muted`; Export and Start are disabled.
+Q752. While an export or a collection runs, its panel or window shows a 2-unit `accent` progress line and what it's doing ("Writing sprite-fright.en.srt · 214 of 412 lines", "Checking · 2 of 4 fonts"; rows arrive as they're found), with **Stop** (quiet); Export and Start are disabled.
 
-Closing the window leaves a run card at the bottom right of the main window: `panel`, radius 6, 340 wide, with the popup shadow; the mode's glyph and "Exporting" (or "Collecting fonts") in semibold and a hide button; what it's doing in `muted`; the progress line; **Stop** and **Open** (quiet), which reopens the window. The card goes when the run ends; the window's result is there when it's opened.
+Closing the window, hiding the panel or switching to another tab leaves a run card at the bottom right of the main window: `panel`, radius 6, 340 wide, with the popup shadow; the mode's glyph and "Exporting" (or "Collecting fonts") in semibold and a hide button; what it's doing in `muted`; the progress line; **Stop** and **Open** (quiet), which reopens the window, or the Document's tab with the panel. The card goes when the run ends; the result is there when it's opened.
 
 ## Muxing
 
@@ -104,11 +112,11 @@ DS decided Link to a folder on 2026-11-24 as part of [#1215](https://github.com/
 | --- | --- |
 | PS-3 | Link to a folder is the third Action, next to Copy; a font with no file is copied and the summary says so; on Windows a symlink, then a hard link, else the font isn't written |
 
-The coordinator approved Attach to subtitles on 2026-11-25 as the last row of [#1214](https://github.com/altqx/hikari/issues/1214), with the Attachments window's decisions:
+The coordinator approved Attach to subtitles on 2026-11-25 as the last row of [#1214](https://github.com/altqx/hikari/issues/1214), with the Attachments panel's decisions:
 
 | Card | Decision |
 | --- | --- |
-| PF-5 | Attach to subtitles is the last Action; it attaches to the active tab only, as one undo step; same-name fonts ask Replace / Keep existing; the MKV option is disabled with a line saying why; the Attachments window's size and licence warnings show in the review, and Attach still goes on |
+| PF-5 | Attach to subtitles is the last Action; it attaches to the active tab only, as one undo step; same-name fonts ask Replace / Keep existing; the MKV option is disabled with a line saying why; the Attachments panel's size and licence warnings show in the review, and Attach still goes on |
 
 The owner said "yes to all lgtm" to the Before export board on 2026-11-18 ([#1209](https://github.com/altqx/hikari/issues/1209#issuecomment-6957457130)); the step names Remove tags and Set unknown styles to Default were approved with it:
 

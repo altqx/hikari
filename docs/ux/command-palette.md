@@ -97,6 +97,8 @@ A prefix at the start of the field switches what is searched. A space after the 
 
 The description is the command's menu path ("Video › Zoom", "Automation › Line tools"). A command that has no menu row shows its group from the hotkey list instead. A plugin command's `description` is the row's tooltip and accessible description. The menus' rows are made at idle after start without being placed in their menus, and the palette reads the paths from them, so its first open builds no menu ([#1528](https://github.com/altqx/hikari/issues/1528)).
 
+A tag button's command is named after the button, as in "Tag button 4: Soft edge (\blur2)", so typing the name or the tag finds it. Buttons the user hasn't added aren't listed.
+
 Menu-only entries that are lists of things (Open recent's files, the layout entries, the windows) aren't commands here; Quick Open and `view ` reach them.
 
 - **Recently used first.** With nothing typed after `>`, the ten most recently run commands come first, under **Recently used**, then every other command, A to Z, under **All commands**. While typing, a recently used command ranks above an equal match. The list is kept across sessions. **Clear command history**, a command with no key, empties it.
@@ -168,6 +170,8 @@ The PK1 rule changes (Q668). A single list or a single line of text asked for fr
 | Choose the subtitle track (Matroska open) | List chooser, compact window | Quick pick, titled "Choose the subtitle track" |
 | Rename thread (Agent panel's menu) | Modal dialog window | Input box with the name selected. An empty name is a validation error, and the same name closes it without a change, as today |
 | Rename… (node mode bar's menu) | Popup with Rename and Cancel | Input box, the node's name checks as validation |
+| Speaker… (Grid menu, `.hss`) | Compact window | Quick pick, titled "Speaker", with the lines' speaker selected. New speaker… goes on to the input box, where an empty name is a validation error; None uses the Actor |
+| Translation matching… (4549) | Compact window with six buttons | Quick pick of the six moves, under Original and Translation; also a submenu in the Grid's menu |
 | Switch layout from the keyboard | — | `view ` in Quick Open |
 | Go to a Line by number | — (no command today) | `:` in Quick Open |
 
@@ -178,8 +182,12 @@ These stay as they are:
 - **The visual tag picker** stays a popover at the all-tags tool.
 - **Jump to** stays in place in the transport row ([video-controls.md](video-controls.md#jump-to)); `@` reuses its grammar.
 - **Save layout as** and **Split every** stay dialogs, because each asks for two things at once.
+- **Remove tags** is a panel, as its preview follows the selection: see [Remove tags](remove-tags.md).
+- **Attachments** is a panel, as it lists what the document holds now: see [Attachments](attachments.md).
+- **Kanji timer** is a panel, as it follows the lines of the file: see [Kanji timer](kanji-timer.md).
+- **Export as** is a panel, as it follows the active tab: see [Export as](exporting-mode.md#export-as).
 - **Choose styles** stays, because it previews live.
-- Automation macros' own dialogs (Aegisub's `aegisub.dialog`) stay windows, for compatibility.
+- Automation macros' own dialogs (Aegisub's `aegisub.dialog`) stay windows, for compatibility. They don't block the main window: see [A script's dialog](../automation.md#a-scripts-dialog).
 
 ## Full screen
 

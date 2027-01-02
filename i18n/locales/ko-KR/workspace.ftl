@@ -2,6 +2,8 @@ workspace-more-options = 옵션 더 보기
 
 workspace-panels = 패널
 
+workspace-more-panels = 패널 더 보기
+
 workspace-dock = 도킹
 
 workspace-close = 닫기
@@ -176,6 +178,10 @@ workspace-delete-layout = 레이아웃 삭제
 workspace-delete-the-layout = “{ $arg1 }” 레이아웃을 삭제하시겠습니까?
 
 workspace-tabs-that-use-it-keep = 이 레이아웃을 사용하는 탭은 현재 패널 배치를 유지합니다.
+
+workspace-layout-deleted = “{ $arg1 }” 레이아웃을 삭제했습니다
+
+workspace-layout-not-restored = 레이아웃을 복원할 수 없습니다
 
 workspace-move-layout = 레이아웃 이동
 

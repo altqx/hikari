@@ -6,8 +6,8 @@ use futures::channel::oneshot;
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Context, Entity, FocusHandle, Focusable, FontWeight,
     IntoElement, KeyDownEvent, ListAlignment, ListState, MouseButton, MouseDownEvent,
-    ParentElement as _, Pixels, Point, Render, SharedString, Styled as _, Subscription, Task,
-    WeakEntity, Window, accesskit, canvas, div, list, prelude::*, px,
+    ParentElement as _, Pixels, Point, Render, RenderOnce, SharedString, Styled as _, Subscription,
+    Task, WeakEntity, Window, accesskit, canvas, div, list, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_ai::agent_controller::{AgentController, ThreadListItem};
@@ -90,19 +90,32 @@ pub(super) fn kind_label_id(kind: ThreadKind) -> &'static str {
     }
 }
 
-pub(super) fn chip(text: SharedString, tint: Colour) -> impl IntoElement {
-    div()
-        .flex_none()
-        .px(px(4.0))
-        .py(px(1.0))
-        .rounded(px(3.0))
-        .border_1()
-        .border_color(colour_to_rgba(tint))
-        .text_size(px(11.0))
-        .font_features(crate::widgets::tnum())
-        .text_color(colour_to_rgba(tint))
-        .whitespace_nowrap()
-        .child(text)
+#[derive(IntoElement)]
+pub(super) struct Chip {
+    text: SharedString,
+    tint: Colour,
+}
+
+pub(super) fn chip(text: SharedString, tint: Colour) -> Chip {
+    Chip { text, tint }
+}
+
+impl RenderOnce for Chip {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Self { text, tint } = self;
+        div()
+            .flex_none()
+            .px(px(4.0))
+            .py(px(1.0))
+            .rounded(px(3.0))
+            .border_1()
+            .border_color(colour_to_rgba(tint))
+            .type_role(TypeRole::CAPTION, cx)
+            .font_features(crate::widgets::tnum())
+            .text_color(colour_to_rgba(tint))
+            .whitespace_nowrap()
+            .child(text)
+    }
 }
 
 fn state_chip(thread: &ThreadListItem, roles: &Roles, cx: &App) -> Option<AnyElement> {
@@ -133,6 +146,12 @@ enum RailRow {
     },
 }
 
+struct ThreadRename {
+    thread: String,
+    input: Entity<InputState>,
+    _events: Subscription,
+}
+
 pub struct ThreadRailView {
     panel: WeakEntity<AgentPanelView>,
     controller: AgentController,
@@ -145,6 +164,7 @@ pub struct ThreadRailView {
     search_hits: Option<Vec<ThreadSearchHit>>,
     _search_task: Option<Task<()>>,
     rows: Vec<RailRow>,
+    rename: Option<ThreadRename>,
     list: ListState,
     compact_drawer: bool,
     render_count: Cell<usize>,
@@ -183,6 +203,7 @@ impl ThreadRailView {
             search_hits: None,
             _search_task: None,
             rows: Vec::new(),
+            rename: None,
             list: ListState::new(0, ListAlignment::Top, px(RAIL_OVERSCAN_PX)),
             compact_drawer: false,
             render_count: Cell::new(0),
@@ -271,6 +292,74 @@ impl ThreadRailView {
 
     pub(super) fn sync_from_controller(&mut self, cx: &mut Context<Self>) {
         self.refresh_query_or_rows(cx);
+    }
+
+    fn row_of(&self, thread: &str) -> Option<usize> {
+        let is_row =
+            |row: &RailRow| matches!(row, RailRow::Thread { item, .. } if item.id == thread);
+        self.rows.iter().position(is_row)
+    }
+
+    /// Turns the thread's title in the list into a field; `false` when the list doesn't hold it.
+    pub(super) fn begin_rename(
+        &mut self,
+        thread: &str,
+        title: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(row) = self.row_of(thread) else {
+            return false;
+        };
+        self.list.scroll_to_reveal_item(row);
+        let input = cx.new(|cx| InputState::new(window, cx).default_value(title.to_owned()));
+        input.update(cx, |input, cx| {
+            input.select_all(window, cx);
+            input.focus(window, cx);
+        });
+        let events = cx.subscribe_in(&input, window, |rail, input, event, window, cx| {
+            if rail.rename.as_ref().map(|rename| &rename.input) != Some(input) {
+                return;
+            }
+            match event {
+                InputEvent::PressEnter { .. } => rail.finish_rename(window, cx),
+                InputEvent::Blur => {
+                    rail.rename = None;
+                    cx.notify();
+                }
+                InputEvent::Change | InputEvent::Focus => {}
+            }
+        });
+        self.rename = Some(ThreadRename {
+            thread: thread.to_owned(),
+            input,
+            _events: events,
+        });
+        cx.notify();
+        true
+    }
+
+    fn finish_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(rename) = &self.rename else {
+            return;
+        };
+        let name = rename.input.read(cx).value().trim().to_owned();
+        if name.is_empty() {
+            return;
+        }
+        let thread = rename.thread.clone();
+        self.end_rename(window, cx);
+        self.controller.rename(&thread, &name);
+        self.sync_from_controller(cx);
+    }
+
+    fn end_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.rename = None;
+        cx.notify();
+        let panel = self.panel.clone();
+        window.defer(cx, move |window, cx| {
+            let _ = panel.update(cx, |panel, cx| panel.focus_panel(window, cx));
+        });
     }
 
     fn on_query_changed(&mut self, query: String, cx: &mut Context<Self>) {
@@ -607,7 +696,7 @@ impl ThreadRailView {
                 .closes_menu()
                 .into(),
             MenuItem::Separator,
-            MenuItem::literal("delete", tr_cx(cx, "agent-delete-thread-039099ac"))
+            MenuItem::literal("delete", tr_cx(cx, "agent-delete-thread-6dda65d4"))
                 .icon("delete")
                 .danger()
                 .enabled(true)
@@ -647,12 +736,12 @@ impl ThreadRailView {
                 }
                 "rename" => {
                     let _ = panel.update(cx, |panel, cx| {
-                        panel.open_rename_thread_dialog(&id, &title, window, cx);
+                        panel.rename_thread(&id, &title, window, cx);
                     });
                 }
                 "delete" => {
                     let _ = panel.update(cx, |panel, cx| {
-                        panel.open_delete_thread_dialog(&id, &title, window, cx);
+                        panel.delete_thread(&id, &title, window, cx);
                     });
                 }
                 "group:none" => {
@@ -665,7 +754,7 @@ impl ThreadRailView {
                 }
                 "group:create" => {
                     let _ = panel.update(cx, |panel, cx| {
-                        panel.open_create_group_dialog(&id, window, cx);
+                        panel.ask_for_group(&id, window, cx);
                     });
                 }
                 other => {
@@ -833,6 +922,32 @@ impl ThreadRailView {
         let more_bounds = bounds.clone();
         let panel_open = self.panel.clone();
 
+        let renamed = self.rename.as_ref().filter(|it| it.thread == thread.id);
+        let heading = match renamed {
+            Some(rename) => div()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    TextField::new("agentRenameField", &rename.input)
+                        .aria_label(tr_cx(cx, "agent-thread-name"))
+                        .error(rename.input.read(cx).value().trim().is_empty()),
+                )
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation()),
+            None => div()
+                .flex_1()
+                .min_w_0()
+                .font_weight(if thread.unread || highlighted {
+                    FontWeight::BOLD
+                } else {
+                    FontWeight::SEMIBOLD
+                })
+                .type_role(TypeRole::SMALL, cx)
+                .text_ellipsis()
+                .whitespace_nowrap()
+                .child(title.clone()),
+        };
+
         flow_row(cx)
             .id(("agentThreadRow", ix))
             .role(accesskit::Role::ListItem)
@@ -860,6 +975,13 @@ impl ThreadRailView {
             )
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                 let key = &event.keystroke;
+                if this.rename.is_some() {
+                    if key.key == "escape" {
+                        this.end_rename(window, cx);
+                        cx.stop_propagation();
+                    }
+                    return;
+                }
                 if key.key == "menu" || (key.key == "f10" && key.modifiers.shift) {
                     let row = bounds.get();
                     this.open_row_menu(&thread_key, row.origin, Some(row), window, cx);
@@ -896,20 +1018,7 @@ impl ThreadRailView {
                         flow_row(cx)
                             .items_center()
                             .gap(px(4.0))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .font_weight(if thread.unread || highlighted {
-                                        FontWeight::BOLD
-                                    } else {
-                                        FontWeight::SEMIBOLD
-                                    })
-                                    .type_role(TypeRole::SMALL, cx)
-                                    .text_ellipsis()
-                                    .whitespace_nowrap()
-                                    .child(title),
-                            )
+                            .child(heading)
                             .children(kind_badge)
                             .children(state_chip(&thread, &roles, cx)),
                     )
@@ -1035,6 +1144,11 @@ impl ThreadRailView {
 impl Render for ThreadRailView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.render_count.set(self.render_count.get() + 1);
+        if let Some(rename) = &self.rename
+            && self.row_of(&rename.thread).is_none()
+        {
+            self.rename = None;
+        }
         let roles = active_theme(cx).roles;
         let has_project = !self.controller.active_project().is_empty();
         let panel_close = self.panel.clone();

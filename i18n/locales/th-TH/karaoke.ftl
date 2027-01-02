@@ -1,74 +1,20 @@
-karaoke-syllable = พยางค์ { $arg1 }
-
-karaoke-syllables = พยางค์ { $arg1 }
-
-karaoke-unclosed-syllable = พยางค์ที่ไม่ได้ปิด
-
 karaoke-a-karaoke-tag-has-no = แท็กคาราโอเกะไม่มีระยะเวลา หรือบล็อกแท็กไม่ได้ถูกปิด
-
-karaoke-not-read-by-the-audio = ตัวแก้ไขเสียงอ่านไม่ได้
 
 karaoke-no-karaoke-tag-s-duration = ไม่มีแท็กคาราโอเกะใดที่ขึ้นต้นด้วยตัวเลขระยะเวลา (เช่น \k50) ตัวแก้ไขเสียงจึงแบ่งบรรทัดใหม่
 
-karaoke-other-syllables-in-the-audio = พยางค์อื่นในตัวแก้ไขเสียง
-
 karaoke-the-audio-editor-splits-at = ตัวแก้ไขเสียงแบ่งที่แท็ก \k ทุกแท็กและอ่านระยะเวลาต่างออกไป แท็กอย่าง \keep, \kfo50 หรือ \k(50) จึงไม่ตรงกับตอนเล่น
-
-karaoke-syllables-don-t-match-the = พยางค์ไม่ตรงกับบรรทัด
 
 karaoke-the-syllables-last-s-the = พยางค์รวมยาว { $arg1 } วินาที บรรทัดยาว { $arg2 } วินาที
 
-karaoke-zero-length-syllable = พยางค์ความยาวศูนย์
+karaoke-zero-length-syllables = พยางค์ความยาวศูนย์: { $arg1 }
 
-karaoke-syllable-outside-the-line = พยางค์อยู่นอกบรรทัด
+karaoke-syllables-outside-the-line = พยางค์ที่อยู่นอกบรรทัด: { $arg1 }
 
 karaoke-no-karaoke-problems-found = ไม่พบปัญหาคาราโอเกะ
 
-karaoke-karaoke-problems = ปัญหาคาราโอเกะ
-
-karaoke-line-0fc660c8 = บรรทัด
-
-karaoke-check = การตรวจ
-
-karaoke-detail = รายละเอียด
-
-karaoke-line-f27821f9 = บรรทัด { $arg1 }: { $arg2 } { $arg3 }
-
-karaoke-1-more-problem-not-listed = ยังมีอีก 1 ปัญหาที่ไม่ได้แสดง แก้ไขรายการเหล่านี้แล้วตรวจอีกครั้ง
-
-karaoke-more-problems-not-listed-fix =
-    { $count ->
-        [1] ยังมีอีก 1 ปัญหาที่ไม่ได้แสดง แก้ไขรายการเหล่านี้แล้วตรวจอีกครั้ง
-       *[other] ยังมีอีก { $count } ปัญหาที่ไม่ได้แสดง แก้ไขรายการเหล่านี้แล้วตรวจอีกครั้ง
-    }
-
-karaoke-re-check = ตรวจอีกครั้ง
-
-karaoke-close = ปิด
-
 karaoke-kanji-timer = ตัวจัดเวลาคันจิ
 
-karaoke-the-kanji-timing-could-not = ไม่สามารถนำการจัดเวลาคันจิไปใช้ได้
-
-karaoke-the-subtitles-are-read-only = คำบรรยายเป็นแบบอ่านอย่างเดียว
-
-karaoke-apply-the-kanji-timing-of =
-    { $count ->
-        [1] นำการจัดเวลาคันจิของ 1 บรรทัดไปใช้หรือไม่?
-       *[other] นำการจัดเวลาคันจิของ { $count } บรรทัดไปใช้หรือไม่?
-    }
-
-karaoke-they-are-done-but-not = บรรทัดเหล่านี้จัดเวลาเสร็จแล้วแต่ยังไม่ได้เขียนลงในคำบรรยาย
-
-karaoke-apply = นำไปใช้
-
-karaoke-discard = ละทิ้ง
-
-karaoke-cancel = ยกเลิก
-
 karaoke-suggested = แนะนำ
-
-karaoke-done = เสร็จแล้ว
 
 karaoke-applied = นำไปใช้แล้ว
 
@@ -182,6 +128,12 @@ karaoke-backspace = Backspace
 
 karaoke-unlink-1be38c36 = ยกเลิกการเชื่อม
 
+karaoke-page-up = PgUp
+
+karaoke-page-down = PgDn
+
+karaoke-other-lines = บรรทัดอื่น
+
 karaoke-ctrl-enter = Ctrl+Enter
 
 karaoke-accept-line-b292db58 = ยอมรับบรรทัด
@@ -190,6 +142,6 @@ karaoke-ctrl-z = Ctrl+Z
 
 karaoke-undo = เลิกทำ
 
-karaoke-accept-all-suggestions = ยอมรับคำแนะนำทั้งหมด
+karaoke-accept-suggestions = ยอมรับคำแนะนำ { $count } รายการ
 
-karaoke-check-karaoke = ตรวจคาราโอเกะ
+karaoke-lines-timed = จัดเวลาแล้ว { $count } บรรทัด

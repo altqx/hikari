@@ -145,6 +145,8 @@ Shortcuts stay a page in the window (Q648), with today's table: command, key, ar
 - **Source**: All · Built-in · Yours · Plugin · Macro. "Yours" is a key the user set or cleared. It replaces today's "Set".
 - **Conflicts**: a toggle that keeps only keys bound to more than one command where their contexts overlap, plus plugin defaults that were dropped because the key is taken. Each such row says what it clashes with, in `muted`, with a link to the other row.
 
+The custom tag buttons are listed by number, name and tag, as in the command palette. The numbers without a button say "not added yet", and can have a shortcut all the same.
+
 Open settings file on this page opens `hotkeys.toml`.
 
 ## Open settings file

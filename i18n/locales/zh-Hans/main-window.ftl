@@ -283,7 +283,7 @@ main-window-copies-what-makes-the-lines = 复制当前行的特效或运动，�
 main-window-gives-the-selected-lines = 将已选行的特效替换为已复制的特效
 main-window-bake-all = 全部烘焙(&B)
 main-window-reroll-all = 全部重新随机(&R)
-main-window-update-rules = 更新规则(&U)…
+main-window-update-rules = 更新规则(&U)
 
 main-window-run-templates = 运行模板(&T)
 main-window-bakes-every-generated-line = 将所有生成行转为可编辑的普通行，并停止其源行继续生成
@@ -415,6 +415,12 @@ main-window-the-video-is-and-the = 视频分辨率为 { $arg1 }，而字幕的�
 main-window-their-aspect-ratios-differ-set = 两者的宽高比不同。是否将布局分辨率设为视频分辨率？
 
 main-window-this-is-usually-fine-if = 通常无需更改。若尚未排版且打算基于当前视频进行特效排版，请将布局分辨率调整为与视频一致。
+
+main-window-the-ycbcr-matrix-is-now = YCbCr 矩阵现为 { $arg1 }。
+
+main-window-the-colours-were-converted = 颜色已转换，YCbCr 矩阵现为 { $arg1 }。
+
+main-window-the-layout-resolution-is-now = 布局分辨率现为 { $arg1 }。
 
 main-window-inserts-a-hard-space-at = 在行编辑器光标处插入硬空格（{ $arg1 }）
 
@@ -788,6 +794,8 @@ main-window-open-subtitles = 打开字幕(&O)…
 
 main-window-close-tab = 关闭标签页(&C)
 
+main-window-reopen-closed-tab = 重新打开关闭的标签页(&P)
+
 main-window-save-a-ll = 全部保存(&L)
 
 main-window-save-translation = 保存译文(&T)…
@@ -959,6 +967,8 @@ main-window-load-the-last-session = 加载上次会话
 main-window-empties-the-editor-and-starts = 清空编辑器并新建文档
 
 main-window-closes-the-current-tab = 关闭当前标签页
+
+main-window-opens-the-last-closed-tab = 重新打开上次关闭的标签页的文件
 
 main-window-closes-this-window-s-tabs = 关闭此窗口的所有标签页及项目
 
@@ -1183,3 +1193,4 @@ main-window-could-not-open-its-window =
     HikariSub 无法打开窗口。
 
     { $error }
+main-window-undo-from-notice = 撤销

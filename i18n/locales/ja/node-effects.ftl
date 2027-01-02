@@ -18,7 +18,6 @@ node-effects-node = ノード
 
 node-effects-source-lines = ソース行
 
-node-effects-undo = 元に戻す
 
 node-effects-select-the-lines-a-typesetting = タイプセットグラフを実行する行を選択してください。
 

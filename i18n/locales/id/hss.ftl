@@ -388,7 +388,6 @@ hss-gallery-step = Terapkan templat karaoke
 
 hss-generated-remove = Hapus efek
 
-hss-generated-undo = Urungkan
 
 hss-change-line = Ubah baris ini saja
 
@@ -466,9 +465,9 @@ hss-hide-in-the-preview = Sembunyikan di pratinjau
 
 hss-update-rules = Perbarui aturan
 
-hss-update-rules-title = Perbarui tingkat aturan?
+hss-rules-updated = Aturan diperbarui
 
-hss-update-rules-text = Baris hasil generasi mungkin sedikit berubah. Anda dapat mengurungkannya.
+hss-rules-updated-text = Baris hasil generasi mungkin tampak sedikit berbeda.
 
 hss-generated-included = Tidak dipatenkan: baris { $line } berasal dari berkas yang disertakan. Patenkan di berkas tersebut.
 

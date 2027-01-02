@@ -130,7 +130,7 @@ Each thing has one name everywhere: menu bar, context menus, ⋯ menus, the pane
 | Document-level ASS information | Script properties | ASS file properties, ASS subtitle properties, Subtitle properties |
 | Moving chosen times | Shift times (the panel and command); time shift (the concept) | Shift times / run timing postprocessor |
 | Lead-in, lead-out and keyframe snapping | Timing postprocessor | postprocessor (alone) |
-| Matching a translation's lines to the original | Translation matching (window and command name) | Dialogue shifting window |
+| Matching a translation's lines to the original | Translation matching (submenu and command name) | Dialogue shifting window |
 | Applying the audio panel's timing to the line | Apply changes; Apply changes automatically; Go to the next line after applying | Commit, Auto-commit, Next after commit |
 | Taking a panel out of the window | Float | Undock, detach |
 | Removing a panel from view | Close | Hide (for a panel) |

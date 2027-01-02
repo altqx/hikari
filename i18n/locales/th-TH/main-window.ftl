@@ -283,7 +283,7 @@ main-window-copies-what-makes-the-lines = คัดลอกเอฟเฟก�
 main-window-gives-the-selected-lines = แทนที่เอฟเฟกต์ของบรรทัดที่เลือกด้วยเอฟเฟกต์ที่คัดลอกไว้
 main-window-bake-all = &ตรึงทั้งหมด
 main-window-reroll-all = &สุ่มใหม่ทั้งหมด
-main-window-update-rules = &อัปเดตกฎ…
+main-window-update-rules = &อัปเดตกฎ
 
 main-window-run-templates = เรียกใช้&เทมเพลต
 main-window-bakes-every-generated-line = แปลงบรรทัดที่สร้างขึ้นทั้งหมดเป็นบรรทัดปกติที่แก้ไขได้และหยุดการสร้างซ้ำจากต้นทาง
@@ -415,6 +415,12 @@ main-window-the-video-is-and-the = วิดีโอมีขนาด { $arg1 
 main-window-their-aspect-ratios-differ-set = อัตราส่วนภาพต่างกัน ตั้งความละเอียดเค้าโครงเป็นของวิดีโอหรือไม่?
 
 main-window-this-is-usually-fine-if = โดยปกติไม่เป็นปัญหา หากยังไม่ได้จัดรูปแบบคำบรรยายและวางแผนจะไทป์เซ็ตบนวิดีโอนี้ ให้ตั้งความละเอียดเค้าโครงให้ตรงกับวิดีโอ
+
+main-window-the-ycbcr-matrix-is-now = เมทริกซ์ YCbCr เป็น { $arg1 } แล้ว
+
+main-window-the-colours-were-converted = แปลงสีแล้ว และเมทริกซ์ YCbCr เป็น { $arg1 } แล้ว
+
+main-window-the-layout-resolution-is-now = ความละเอียดเค้าโครงเป็น { $arg1 } แล้ว
 
 main-window-inserts-a-hard-space-at = แทรกช่องว่างไม่ตัดบรรทัด ({ $arg1 }) ที่เคอร์เซอร์ในตัวแก้ไขบรรทัด
 
@@ -788,6 +794,8 @@ main-window-open-subtitles = &เปิดคำบรรยาย…
 
 main-window-close-tab = &ปิดแท็บ
 
+main-window-reopen-closed-tab = เปิดแท็บที่ปิดไปอีก&ครั้ง
+
 main-window-save-a-ll = บันทึก&ทั้งหมด
 
 main-window-save-translation = บันทึก&การแปล…
@@ -959,6 +967,8 @@ main-window-load-the-last-session = โหลดเซสชันล่าส�
 main-window-empties-the-editor-and-starts = ล้างตัวแก้ไขและเริ่มเอกสารใหม่
 
 main-window-closes-the-current-tab = ปิดแท็บปัจจุบัน
+
+main-window-opens-the-last-closed-tab = เปิดไฟล์ของแท็บที่ปิดล่าสุดอีกครั้ง
 
 main-window-closes-this-window-s-tabs = ปิดแท็บของหน้าต่างนี้และโปรเจกต์
 
@@ -1183,3 +1193,4 @@ main-window-could-not-open-its-window =
     HikariSub เปิดหน้าต่างไม่ได้
 
     { $error }
+main-window-undo-from-notice = เลิกทำ

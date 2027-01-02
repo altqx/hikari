@@ -275,6 +275,7 @@ pub(super) struct ButtonRowSnapshot {
     pub(super) speech_spectrum: bool,
     pub(super) samples_percent: i32,
     pub(super) effective_volume: i32,
+    pub(super) muted: bool,
     pub(super) speed_percent: i32,
     pub(super) output_device: OutputDeviceLabel,
     pub(super) open_menu: Option<AudioMenu>,
@@ -1011,7 +1012,9 @@ impl AudioButtonRowView {
     fn render_output_button(&self, ink: &buttons::Ink, window: &Window, cx: &App) -> Div {
         let volume = self.snapshot.effective_volume;
         let speed = self.snapshot.speed_percent;
-        let role = if volume > 66 {
+        let role = if self.snapshot.muted {
+            "volume-muted"
+        } else if volume > 66 {
             "volume"
         } else if volume > 20 {
             "volume-low"

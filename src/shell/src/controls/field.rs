@@ -2273,6 +2273,10 @@ impl SpinBox {
         self.parse_text(cx).map(|v| v.clamp(self.min, self.max))
     }
 
+    pub fn set_max(&mut self, max: i64) {
+        self.max = max;
+    }
+
     pub fn set_step(&mut self, step: i64) {
         self.step = step.max(1);
     }

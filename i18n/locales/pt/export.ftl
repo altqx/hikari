@@ -417,8 +417,6 @@ export-formatting-colours-and-positions-are = Formatação, cores e posições n
 
 export-before-export-d72ce99d = Antes de exportar
 
-export-closing-the-window-keeps-it = Fechar esta janela não interrompe a exportação.
-
 export-stop = Parar
 
 export-stopped-nothing-was-written = Interrompida. Nada foi gravado.
@@ -470,9 +468,9 @@ export-line-67acc0fb = Linha { $arg1 }: { $arg2 }
 
 export-export = Exportar
 
-export-show-the-file = Mostrar o arquivo
+export-show-in-folder = Mostrar na pasta
 
-export-close = Fechar
+export-show-the-report = Mostrar relatório
 
 export-couldn-t-export-this-file = { $arg1 } não conseguiu exportar este arquivo: { $arg2 }
 

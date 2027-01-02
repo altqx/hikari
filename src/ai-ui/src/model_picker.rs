@@ -14,14 +14,14 @@ use hikari_ai::model_picker::{ModelCapabilityBadge, ModelPickerItem, ModelPicker
 use hikari_ai::providers::ReasoningEffort;
 use hikari_i18n::FluentArgs;
 use hikari_shell::controls::{
-    BODY_TEXT, ControlColours, HkTooltip as _, ICON, RADIUS, ScrollBar, floating_surface,
-    icon_element, matched_text, rgba, with_opacity,
+    ControlColours, HkTooltip as _, ICON, RADIUS, ScrollBar, floating_surface, icon_element,
+    matched_text, rgba, with_opacity,
 };
 use hikari_shell::{
     I18nHandle, LocaleChanged, LocaleDirectionExt as _, TextMenu, active_theme, menu_is_open,
     program_direction,
 };
-use hikari_theme::Colour;
+use hikari_theme::{Colour, TypeRole, UiFontStyled as _};
 use hikari_workspace::quick_pick::{
     QuickPickItem, QuickPickMatchField, QuickPickModel, QuickPickRow,
 };
@@ -35,8 +35,6 @@ const VISIBLE_ROWS: usize = 12;
 const FIELD: f32 = 28.0;
 const FIELD_INSET: f32 = 14.0;
 const PADDING: f32 = 6.0;
-const SMALL_TEXT: f32 = 12.0;
-const BADGE_TEXT: f32 = 10.0;
 const EFFORT_BAR: f32 = 28.0;
 const TIP_DELAY: Duration = Duration::from_millis(600);
 const BUSY_SWEEP: Duration = Duration::from_millis(900);
@@ -378,7 +376,7 @@ impl ModelPickerView {
         padded(flow_row(cx), PADDING, 0.0, cx)
             .size_full()
             .items_center()
-            .text_size(px(SMALL_TEXT))
+            .type_role(TypeRole::SMALL, cx)
             .text_color(rgba(c.muted))
             .child(div().truncate().child(SharedString::from(label.to_owned())))
             .when(!first, |heading| {
@@ -452,7 +450,7 @@ impl ModelPickerView {
                     .bg(rgba(fill))
                     .border_1()
                     .border_color(rgba(border))
-                    .text_size(px(BADGE_TEXT))
+                    .type_role(TypeRole::TINY, cx)
                     .text_color(rgba(ink))
                     .child(tr_cx(cx, capability_badge_label_id(badge)));
                 row = row.child(pill);
@@ -607,7 +605,7 @@ impl ModelPickerView {
                 .items_center()
                 .rounded(px(RADIUS))
                 .cursor_pointer()
-                .text_size(px(SMALL_TEXT))
+                .type_role(TypeRole::SMALL, cx)
                 .border_1()
                 .border_color(rgba(if active { c.accent } else { c.line }))
                 .bg(rgba(if active { c.select } else { c.panel }))
@@ -638,7 +636,7 @@ impl ModelPickerView {
                     .overflow_hidden()
                     .text_ellipsis()
                     .whitespace_nowrap()
-                    .text_size(px(SMALL_TEXT))
+                    .type_role(TypeRole::SMALL, cx)
                     .text_color(rgba(c.muted))
                     .child(tr_cx(cx, "agent-reasoning-effort")),
             )
@@ -690,7 +688,7 @@ impl Render for ModelPickerView {
                     .py(px(0.0))
                     .h_full()
                     .selection_colors(rgba(c.accent), rgba(c.on_accent))
-                    .text_size(px(BODY_TEXT))
+                    .type_role(TypeRole::BODY, cx)
                     .text_color(rgba(c.text))
                     .aria_label(tr_cx(cx, "agent-model")),
             )
@@ -705,7 +703,7 @@ impl Render for ModelPickerView {
             .flex()
             .flex_col()
             .text_align_for(program_direction(cx))
-            .text_size(px(BODY_TEXT))
+            .type_role(TypeRole::BODY, cx)
             .text_color(rgba(c.text))
             .when(!c.high_contrast, |panel| panel.shadow(vec![drop_shadow()]))
             .capture_key_down(cx.listener(Self::key_down))

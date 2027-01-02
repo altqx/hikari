@@ -13,7 +13,9 @@ use gpui::{
     relative, rems, size,
 };
 use gpui_component::input::{Enter as InputEnter, InputEvent, InputState, TextareaState};
-use hikari_ai::agent_controller::{AgentController, AgentPickerText, AttachedDoc};
+use hikari_ai::agent_controller::{
+    AgentController, AgentPickerText, AttachedDoc, RemovedConversation,
+};
 use hikari_ai::mentions::ContextAttachment;
 use hikari_ai::model_picker::ModelPickerItem;
 use hikari_ai::providers::ReasoningEffort;
@@ -298,8 +300,6 @@ pub struct AgentPanelView {
     side_rail_open: bool,
     inspector_open: bool,
     thread_search: Entity<InputState>,
-    rename_thread_dialog: Option<(Entity<popups::NamePromptDialogView>, DialogWindowHandle)>,
-    create_group_dialog: Option<(Entity<popups::NamePromptDialogView>, DialogWindowHandle)>,
     delete_thread_dialog: Option<(Entity<popups::DeleteThreadDialogView>, DialogWindowHandle)>,
     model_picker: Entity<ModelPickerView>,
     model_picker_refreshes: Cell<usize>,
@@ -495,8 +495,6 @@ impl AgentPanelView {
             side_rail_open: true,
             inspector_open: false,
             thread_search,
-            rename_thread_dialog: None,
-            create_group_dialog: None,
             delete_thread_dialog: None,
             model_picker,
             model_picker_refreshes: Cell::new(0),
@@ -534,8 +532,6 @@ impl AgentPanelView {
     fn has_modal_dialog_open(&self, cx: &App) -> bool {
         dialog_is_open(&self.full_access_dialog, cx)
             || dialog_is_open(&self.delete_thread_dialog, cx)
-            || dialog_is_open(&self.rename_thread_dialog, cx)
-            || dialog_is_open(&self.create_group_dialog, cx)
     }
 
     fn close_all_dialogs(&mut self, cx: &mut App) {
@@ -1006,8 +1002,6 @@ impl AgentPanelView {
 
     fn dismiss_open_modal_dialog(&mut self, cx: &mut App) -> bool {
         let mut closed = reject_dialog(&mut self.full_access_dialog, cx);
-        closed |= reject_dialog(&mut self.rename_thread_dialog, cx);
-        closed |= reject_dialog(&mut self.create_group_dialog, cx);
         closed |= reject_dialog(&mut self.delete_thread_dialog, cx);
         closed
     }
@@ -1034,8 +1028,17 @@ impl AgentPanelView {
         cx.notify();
     }
 
-    pub(super) fn apply_delete_thread(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.controller.remove(id);
+    pub(super) fn apply_delete_thread(
+        &mut self,
+        id: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<RemovedConversation> {
+        let removed = self.controller.remove(id);
+        self.sync_threads(cx);
+        removed
+    }
+
+    pub(super) fn sync_threads(&mut self, cx: &mut Context<Self>) {
         self.thread_rail
             .update(cx, |rail, cx| rail.sync_from_controller(cx));
         cx.notify();
@@ -5301,6 +5304,53 @@ mod tests {
     }
 
     #[gpui::test]
+    fn deleting_a_thread_asks_only_when_a_notice_cannot_offer_undo(cx: &mut TestAppContext) {
+        use hikari_shell::{ShellPreferences, ToastHost};
+
+        let toasts = cx.update(|cx| {
+            hikari_dock::init(cx);
+            ensure_theme_initialized(cx);
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            let toasts = cx.new(|_| ToastHost::new(i18n));
+            cx.set_global(ToastHandle(toasts.clone()));
+            cx.set_global(ShellPreferences::default());
+            toasts
+        });
+        let temp = TempDir::new("agent-delete-undo");
+        let host = Arc::new(TestHost::new(Some("/shows/ep05")));
+        let controller = build_ready_controller(host, temp.0.clone(), cx);
+        let id = controller.new_thread().expect("thread");
+        controller.rename(&id, "Kept");
+        let (panel, dialogs, vcx) = open_panel_with_dialogs(&controller, cx);
+        let delete = |vcx: &mut VisualTestContext| {
+            vcx.update(|window, cx| {
+                panel.update(cx, |p, cx| p.delete_thread(&id, "Kept", window, cx));
+            });
+            settle_dialogs(vcx);
+        };
+
+        delete(vcx);
+        assert_eq!(vcx.read(|cx| dialogs.read(cx).depth()), 0);
+        assert!(controller.threads().iter().all(|t| t.id != id));
+        let undo = toasts.read_with(vcx, |host, _| {
+            let notice = host
+                .toasts_in(hikari_settings::WindowId(0))
+                .last()
+                .expect("a notice");
+            notice.actions[0].action.clone().expect("Undo")
+        });
+        vcx.update(|_, cx| undo(cx));
+        vcx.run_until_parked();
+        assert_eq!(controller.current(), id);
+        assert_eq!(controller.thread().expect("thread").title, "Kept");
+
+        vcx.update(|_, cx| cx.global_mut::<ShellPreferences>().toasts_enabled = false);
+        delete(vcx);
+        assert_eq!(vcx.read(|cx| dialogs.read(cx).depth()), 1);
+        assert!(controller.threads().iter().any(|t| t.id == id));
+    }
+
+    #[gpui::test]
     fn agent_panel_modal_dialogs_open_native_dialog_windows(cx: &mut TestAppContext) {
         cx.update(|cx| {
             hikari_dock::init(cx);
@@ -5365,98 +5415,35 @@ mod tests {
         assert_eq!(vcx.read(|cx| panel.read(cx).current_mode()), "full");
         assert!(controller.full_access_warned());
 
-        vcx.update(|window, cx| {
-            panel.update(cx, |p, cx| {
-                p.open_rename_thread_dialog(&thread_id, "Original title", window, cx);
-                p.open_rename_thread_dialog(&thread_id, "Original title", window, cx);
+        let rename = |vcx: &mut VisualTestContext, typed: &str| {
+            vcx.update(|window, cx| {
+                panel.update(cx, |p, cx| {
+                    if !p.is_threads_list_open() {
+                        p.toggle_threads_list(window, cx);
+                    }
+                    p.rename_thread(&thread_id, "Original title", window, cx);
+                });
             });
-        });
-        settle(vcx);
-        assert_eq!(vcx.read(|cx| dialogs.read(cx).depth()), 1);
-        assert_eq!(
-            vcx.read(|cx| dialogs.read(cx).top_id().map(str::to_owned)),
-            Some("agentRenameThread".to_owned())
-        );
-        vcx.update(|_, cx| {
-            assert!(dialogs.update(cx, |host, cx| host.dismiss_escape(cx)));
-        });
-        settle(vcx);
-        assert_eq!(controller.thread().expect("thread").title, "Original title");
+            settle(vcx);
+            vcx.simulate_keystrokes(typed);
+            settle(vcx);
+            controller.thread().expect("thread").title
+        };
+        assert_eq!(rename(vcx, "x escape"), "Original title");
+        assert_eq!(rename(vcx, "backspace enter"), "Original title");
+        assert_eq!(rename(vcx, "escape"), "Original title");
+        assert_eq!(rename(vcx, "e p 5 enter"), "ep5");
 
-        vcx.update(|window, cx| {
-            panel.update(cx, |p, cx| {
-                p.open_rename_thread_dialog(&thread_id, "Original title", window, cx);
-            });
-        });
-        settle(vcx);
-        let rename_dialog = vcx.read(|cx| {
-            panel
-                .read(cx)
-                .rename_thread_dialog
-                .as_ref()
-                .expect("rename dialog open")
-                .0
-                .clone()
-        });
-        vcx.update(|window, cx| {
-            rename_dialog.update(cx, |d, cx| {
-                d.set_draft("Renamed Episode 5".to_owned(), window, cx);
-                d.commit(cx);
-            });
-        });
-        settle(vcx);
-        assert_eq!(vcx.read(|cx| dialogs.read(cx).depth()), 0);
-        assert_eq!(
-            controller.thread().expect("thread").title,
-            "Renamed Episode 5"
-        );
-
-        vcx.update(|window, cx| {
-            panel.update(cx, |p, cx| {
-                p.open_create_group_dialog(&thread_id, window, cx);
-                p.open_create_group_dialog(&thread_id, window, cx);
-            });
-        });
-        settle(vcx);
-        assert_eq!(vcx.read(|cx| dialogs.read(cx).depth()), 1);
-        assert_eq!(
-            vcx.read(|cx| dialogs.read(cx).top_id().map(str::to_owned)),
-            Some("agentCreateGroup".to_owned())
-        );
-        let group_dialog = vcx.read(|cx| {
-            panel
-                .read(cx)
-                .create_group_dialog
-                .as_ref()
-                .expect("create group dialog open")
-                .0
-                .clone()
-        });
-        let group_window = vcx.read(|cx| dialogs.read(cx).dialog_windows()[0]);
-        let mut in_group_dialog = VisualTestContext::from_window(group_window, vcx);
-        in_group_dialog.run_until_parked();
-        in_group_dialog.update(|window, cx| {
-            group_dialog.update(cx, |d, cx| {
-                d.set_draft("Episode 05".to_owned(), window, cx);
-            });
-        });
-        in_group_dialog.simulate_keystrokes("enter");
-        in_group_dialog.run_until_parked();
         vcx.update(|_, cx| {
-            group_dialog.update(cx, |d, cx| d.commit(cx));
+            panel.update(cx, |p, cx| {
+                p.apply_create_group(&thread_id, "Episode 05", cx)
+            });
         });
-        settle(vcx);
-        assert_eq!(vcx.read(|cx| dialogs.read(cx).depth()), 0);
         let matching_groups: Vec<_> = controller
             .groups()
             .into_iter()
             .filter(|g| g.name == "Episode 05")
             .collect();
-        assert_eq!(
-            matching_groups.len(),
-            1,
-            "Enter or double-commit in NamePromptDialogView must create exactly one group"
-        );
         let group_id = matching_groups[0].id.clone();
         assert_eq!(
             controller

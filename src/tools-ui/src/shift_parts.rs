@@ -1,6 +1,7 @@
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{
     App, Bounds, Context, Entity, Focusable as _, FontWeight, IntoElement, KeyDownEvent, Pixels,
@@ -18,8 +19,9 @@ use hikari_shell::{
     ChooseStylesEvent, ChooseStylesPopover, ClashAction, ClashReviewSpec, ClashRow,
     ContextMenuSpec, DialogButton, DialogButtonRole, DialogSpec, I18nEntity, LiteralMenuItem,
     LocaleChanged, LocaleDirectionExt as _, MenuItem, NoticeSeverity, PANEL_CONTENT_PADDING,
-    WorkspaceHandle, open_clash_review, panel_padding_px, program_direction, record_bounds,
-    remember_tier, remembered_tier, show_context_menu, show_dialog, tr, update_context_menu,
+    ToastAction, ToastButton, ToastHandle, ToastLevel, WorkspaceHandle, open_clash_review,
+    panel_padding_px, program_direction, record_bounds, remember_tier, remembered_tier,
+    show_context_menu, show_dialog, tr, update_context_menu,
 };
 use hikari_subtitle::decode_styles;
 use hikari_theme::UiFontStyled as _;
@@ -246,12 +248,7 @@ impl ShiftPresetBar {
         }
         items.extend([
             MenuItem::Separator,
-            row(
-                "delete",
-                "time-shift-delete-preset-224b8dc3",
-                "delete",
-                editable,
-            ),
+            row("delete", "time-shift-delete-preset", "delete", editable),
         ]);
         items
     }
@@ -292,7 +289,17 @@ impl ShiftPresetBar {
                 let items = self.menu_items(cx);
                 update_context_menu(window, cx, items);
             }
-            "delete" => self.ask_delete(name, window, cx),
+            "delete" => {
+                let (_, tier) = self.current(cx);
+                let undo_shows = cx
+                    .try_global::<ToastHandle>()
+                    .is_some_and(|toasts| toasts.0.read(cx).is_enabled());
+                if undo_shows {
+                    delete_with_undo(&self.state, self.tool, &name, tier, cx);
+                } else {
+                    self.ask_delete(name, tier, window, cx);
+                }
+            }
             _ => {}
         }
     }
@@ -367,11 +374,16 @@ impl ShiftPresetBar {
         );
     }
 
-    fn ask_delete(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
-        let (_, tier) = self.current(cx);
+    fn ask_delete(
+        &mut self,
+        name: String,
+        tier: Tier,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let question = text_with("time-shift-delete-the-preset", name.clone(), cx);
         let (state, tool) = (self.state.clone(), self.tool);
-        let spec = DialogSpec::new("deleteShiftPreset", "time-shift-delete-preset-949189bf")
+        let spec = DialogSpec::new("deleteShiftPreset", "time-shift-delete-preset")
             .message(question)
             .severity(NoticeSeverity::Warning)
             .buttons(vec![
@@ -494,6 +506,34 @@ impl ShiftPresetBar {
             ),
         )
     }
+}
+
+fn delete_with_undo(
+    state: &Entity<ShiftTimesStateEntity>,
+    tool: ShiftTool,
+    name: &str,
+    tier: Tier,
+    cx: &mut App,
+) {
+    let deleted = state.update(cx, |state, cx| {
+        state.change(cx, |state| state.delete_preset(tool, name, Some(tier)))
+    });
+    let Some((deleted, toasts)) = deleted.zip(cx.try_global::<ToastHandle>().map(|h| h.0.clone()))
+    else {
+        return;
+    };
+    let state = state.downgrade();
+    let undo: ToastAction = Arc::new(move |cx: &mut App| {
+        let _ = state.update(cx, |state, cx| {
+            state.change(cx, |state| state.restore_preset(&deleted))
+        });
+    });
+    let undo = ToastButton::new("main-window-undo-from-notice", Some(undo));
+    let title = text("time-shift-delete-preset", cx);
+    let said = text_with("time-shift-deleted-the-preset", name.to_owned(), cx);
+    toasts.update(cx, |toasts, cx| {
+        toasts.push_notice_with_actions(ToastLevel::Success, title, said, vec![undo], cx);
+    });
 }
 
 impl Render for ShiftPresetBar {

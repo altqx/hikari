@@ -463,7 +463,6 @@ hss-gallery-step = கரோக்கி வார்ப்புருக்க
 
 hss-generated-remove = விளைவை அகற்று
 
-hss-generated-undo = செயல்தவிர்
 
 hss-change-line = இந்த வரியை மட்டும் மாற்று
 
@@ -565,9 +564,9 @@ hss-hide-in-the-preview = முன்னோட்டத்தில் மற�
 
 hss-update-rules = விதிகளைப் புதுப்பி
 
-hss-update-rules-title = விதிகளைப் புதுப்பிக்கவா?
+hss-rules-updated = விதிகள் புதுப்பிக்கப்பட்டன
 
-hss-update-rules-text = உருவாக்கப்பட்ட வரிகள் சிறிது மாறலாம். இதை நீங்கள் செயல்தவிர்க்கலாம்.
+hss-rules-updated-text = உருவாக்கப்பட்ட வரிகள் சிறிது வேறுபட்டுத் தோன்றலாம்.
 
 hss-generated-included = நிலைப்படுத்தப்படவில்லை: வரி { $line } சேர்க்கப்பட்ட கோப்பிலிருந்து வருகிறது. அந்தக் கோப்பில் நிலைப்படுத்தவும்.
 

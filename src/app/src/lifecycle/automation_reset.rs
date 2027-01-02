@@ -16,8 +16,8 @@ use hikari_automation_ui::{AutomationRuntime, AutomationRuntimeHandle, PackageSt
 use hikari_settings::UserFolder;
 use hikari_shell::controls::{Button, FooterRole, ScrollBar};
 use hikari_shell::{
-    DialogContent, DialogWindowSpec, I18nHandle, LocaleDirectionExt as _, Modality, hotkey_id_of,
-    hotkey_label, program_direction,
+    DialogContent, DialogWindowSpec, I18nHandle, LocaleDirectionExt as _, Modality, command_label,
+    hotkey_id_of, program_direction,
 };
 use hikari_theme::UiFont;
 
@@ -120,8 +120,8 @@ fn heading(id: &str, cx: &App) -> Div {
 
 fn command_name(symbol: &str, cx: &App) -> SharedString {
     let i18n = cx.try_global::<I18nHandle>().map(|i18n| i18n.0.read(cx));
-    let label = i18n.and_then(|i18n| hotkey_label(hotkey_id_of(symbol)?, i18n.runtime()));
-    label.map_or_else(|| symbol.to_owned().into(), |name| name.into_owned().into())
+    let label = i18n.and_then(|i18n| command_label(hotkey_id_of(symbol)?, i18n.runtime(), cx));
+    label.unwrap_or_else(|| symbol.to_owned()).into()
 }
 
 impl ResetNotice {

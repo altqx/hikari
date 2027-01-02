@@ -50,7 +50,6 @@ matroska-mux-retry = Ponów
 matroska-mux-edit = Edytuj
 matroska-mux-show-log = Pokaż dziennik
 matroska-mux-chapters-empty = Ten plik nie ma rozdziałów
-matroska-mux-add-chapter-here = Dodaj rozdział tutaj
 matroska-mux-edit-chapters = Edytuj rozdziały…
 matroska-mux-tab-output = Wyjście
 matroska-mux-tab-attachments = Załączniki
@@ -64,6 +63,7 @@ matroska-mux-state-done = Gotowe
 matroska-mux-state-done-with-warnings = Gotowe z ostrzeżeniami
 matroska-mux-state-failed = Niepowodzenie
 matroska-mux-state-cancelled = Anulowano
+matroska-mux-state-held = W trakcie edycji
 matroska-mux-chapter-hidden = Ukryty
 matroska-mux-field-name = Nazwa
 matroska-mux-field-language = Język
@@ -143,9 +143,25 @@ matroska-mux-chapter-number = Rozdział { $arg1 }
 matroska-add-chapter = Dodaj rozdział
 matroska-go-to-chapter = Przejdź do rozdziału
 matroska-rename-chapter = Zmień nazwę rozdziału
+matroska-rename-edition = Zmień nazwę edycji
+matroska-edit-chapter-start = Edytuj czas początkowy
+matroska-edit-chapter-end = Edytuj czas końcowy
+matroska-edit-chapter-names = Edytuj nazwy rozdziału
+matroska-chapter-start-to-video = Ustaw początek na czas wideo
 matroska-hide-chapter = Ukryj rozdział
 matroska-show-chapter = Pokaż rozdział
+matroska-change-chapter-settings = Zmień ustawienia rozdziału
+matroska-change-edition-settings = Zmień ustawienia edycji
 matroska-delete-chapter = Usuń rozdział
+matroska-delete-edition = Usuń edycję
+matroska-deleted-chapter = Usunięto rozdział „{ $name }”
+matroska-deleted-edition = Usunięto edycję „{ $name }”
+matroska-deleted-with-chapters =
+    { $count ->
+        [one] Usunięto też { $count } zagnieżdżony rozdział.
+        [few] Usunięto też { $count } zagnieżdżone rozdziały.
+       *[other] Usunięto też { $count } zagnieżdżonych rozdziałów.
+    }
 matroska-chapter-name = Nazwa rozdziału
 matroska-chapter-starts-here-already = W tej klatce zaczyna się już inny rozdział.
 matroska-chapters-not-changed = Nie udało się zmienić rozdziałów
@@ -178,32 +194,27 @@ matroska-chapters-names-help = { "{n}" } to numer rozdziału.
 matroska-chapters-add = Dodaj
 matroska-chapters-not-read = Nie udało się odczytać rozdziałów
 matroska-no-chapters-found = Nie znaleziono rozdziałów
-matroska-chapters-already-here = Importuj rozdziały
-matroska-file-has-chapters =
+matroska-chapters-added =
     { $count ->
-        [one] Ten plik ma już { $count } rozdział.
-        [few] Ten plik ma już { $count } rozdziały.
-       *[other] Ten plik ma już { $count } rozdziałów.
+        [one] Dodano { $count } rozdział
+        [few] Dodano { $count } rozdziały
+       *[other] Dodano { $count } rozdziałów
     }
-matroska-default-edition-has-chapters =
+matroska-chapters-kept =
     { $count ->
-        [one] Domyślna edycja ma już { $count } rozdział. Pozostałe edycje pozostaną bez zmian.
-        [few] Domyślna edycja ma już { $count } rozdziały. Pozostałe edycje pozostaną bez zmian.
-       *[other] Domyślna edycja ma już { $count } rozdziałów. Pozostałe edycje pozostaną bez zmian.
+        [one] Zachowano { $count } istniejący już rozdział.
+        [few] Zachowano { $count } istniejące już rozdziały.
+       *[other] Zachowano { $count } istniejących już rozdziałów.
     }
-matroska-chapters-keep-both = Zachowaj oba
-matroska-chapters-in-another-edition = Rozdziały są zapisane w innej edycji. Otwórz Edytuj rozdziały, aby je zobaczyć.
+matroska-chapters-source-lines =
+    { $count ->
+        [one] W pliku pozostała { $count } linijka źródłowa.
+        [few] W pliku pozostały { $count } linijki źródłowe.
+       *[other] W pliku pozostało { $count } linijek źródłowych.
+    }
+matroska-chapters-in-another-edition = Nowe rozdziały są w innej edycji.
 matroska-chapters-replace = Zastąp
-matroska-chapters-delete-marked-lines =
-    { $count ->
-        [one] Dodano rozdział. Usunąć { $count } linijkę źródłową?
-        [few] Dodano rozdziały. Usunąć { $count } linijki źródłowe?
-       *[other] Dodano rozdziały. Usunąć { $count } linijek źródłowych?
-    }
 matroska-delete-lines = Usuń linijki
-matroska-keep-lines = Zachowaj linijki
-matroska-edit-chapters-title = Edytuj rozdziały
-matroska-edit-chapters-title-of = Edytuj rozdziały · { $name }
 matroska-edition-number = Edycja { $arg1 }
 matroska-edition-default = Domyślna
 matroska-edition-ordered = Uporządkowana
@@ -213,34 +224,25 @@ matroska-chapter-enabled = Włączony
 matroska-add-edition = Dodaj edycję
 matroska-nest-chapter = Zagnieźdź
 matroska-move-chapter-out = Wysuń
-matroska-delete = Usuń
+matroska-move-chapter = Przenieś rozdział
+matroska-move-chapter-up = Przenieś w górę
+matroska-move-chapter-down = Przenieś w dół
+matroska-move-chapter-to-edition = Przenieś do edycji
 matroska-add-language = Dodaj język
 matroska-remove-language = Usuń
 matroska-chapters-renumber = Przenumeruj nazwy…
+matroska-renumber-chapters = Przenumeruj nazwy
 matroska-chapters-shift = Przesuń czasy…
+matroska-shift-chapters = Przesuń czasy
 matroska-chapters-snap = Przyklej do klatek
-matroska-chapters-shift-by = Przesuń o
 matroska-chapters-shift-help = Przesuwa rozdziały we wszystkich edycjach. Użyj wartości ujemnej, aby przesunąć wcześniej.
 matroska-chapters-shift-too-far = Niektóre rozdziały zostałyby przycięte do 0:00 i nałożyłyby się na siebie.
 matroska-chapters-renumber-help = Zmienia nazwy rozdziałów w wybranej edycji. Użyj { "{n}" } jako numeru rozdziału.
-matroska-chapters-apply = Zastosuj
-matroska-chapters-save = Zapisz
-matroska-chapters-discard = Odrzuć
-matroska-chapters-save-changes = Zapisać zmiany w rozdziałach?
-matroska-chapters-delete-edition =
-    { $count ->
-        [one] Usunąć tę edycję razem z { $count } rozdziałem?
-        [few] Usunąć tę edycję razem z { $count } rozdziałami?
-       *[other] Usunąć tę edycję razem z { $count } rozdziałami?
-    }
-matroska-show-chapter-fault = Pokaż
 matroska-chapter-time-not-read = Użyj formatu 0:01:30.090.
 matroska-chapter-language-not-read = Każda nazwa wymaga kodu języka, np. en lub pl.
 matroska-chapter-ends-before-start = Każdy rozdział musi kończyć się po swoim początku.
 matroska-chapter-needs-end = Każdy rozdział w uporządkowanej edycji wymaga czasu końcowego.
 matroska-chapter-two-names = Dwie nazwy mają ten sam język.
-matroska-chapters-file-closed = Ten plik jest zamknięty, więc nie można zapisać jego rozdziałów.
-matroska-chapters-changed-since = Rozdziały pliku zmieniły się na dysku. Nadpisać je Twoimi zmianami?
 
 matroska-mux-preset = Preset
 matroska-mux-preset-this-project = Ten projekt

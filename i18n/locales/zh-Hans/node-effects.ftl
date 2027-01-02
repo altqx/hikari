@@ -18,7 +18,6 @@ node-effects-node = 节点
 
 node-effects-source-lines = 源字幕行
 
-node-effects-undo = 撤销
 
 node-effects-select-the-lines-a-typesetting = 选择要运行特效排版节点图的字幕行。
 

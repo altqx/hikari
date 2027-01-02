@@ -18,7 +18,6 @@ node-effects-node = Nút
 
 node-effects-source-lines = Dòng nguồn
 
-node-effects-undo = Hoàn tác
 
 node-effects-select-the-lines-a-typesetting = Chọn các dòng để chạy đồ thị typeset.
 

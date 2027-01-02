@@ -61,6 +61,29 @@ tracking-the-plane-is-saved-with = Płaszczyzna jest zapisywana w każdej linijc
 
 tracking-frames-3b0f5b9f = { $arg1 } · klatki { $arg2 }–{ $arg3 }
 
+tracking-the-lines-changed = Te linijki zmieniły się po ich wczytaniu.
+
+tracking-the-lines-are-gone = Tych linijek nie ma już w dokumencie.
+
+tracking-the-video-changed = Wideo zmieniło się po wczytaniu tych linijek.
+
+tracking-the-lines-are-in-another-tab = Te linijki są na karcie, która nie jest teraz wyświetlana.
+
+tracking-read-the-lines-again = Wczytaj linijki ponownie
+
+tracking-use-the-selected-lines = Użyj zaznaczonych linijek
+
+tracking-use-the-current-frame = Użyj bieżącej klatki
+
+tracking-the-video-is-on-no-frame = Wideo nie jest na klatce tych linijek.
+
+tracking-applied-to-line-s =
+    { $count ->
+        [one] Zastosowano do { $count } linijki.
+        [few] Zastosowano do { $count } linijek.
+       *[other] Zastosowano do { $count } linijek.
+    }
+
 tracking-apply = Zastosuj
 
 tracking-cancel = Anuluj

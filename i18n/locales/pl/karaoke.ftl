@@ -1,76 +1,20 @@
-karaoke-syllable = Sylaba { $arg1 }
-
-karaoke-syllables = Sylaby { $arg1 }
-
-karaoke-unclosed-syllable = Niezamknięta sylaba
-
 karaoke-a-karaoke-tag-has-no = Tag karaoke nie ma czasu trwania albo ma niezamknięty blok tagów
-
-karaoke-not-read-by-the-audio = Nieodczytywane przez edytor audio
 
 karaoke-no-karaoke-tag-s-duration = Żaden tag karaoke nie zaczyna się od liczbowego czasu trwania (np. \k50), więc edytor audio dzieli linijkę od nowa
 
-karaoke-other-syllables-in-the-audio = Inne sylaby w edytorze audio
-
 karaoke-the-audio-editor-splits-at = Edytor audio dzieli przy każdym tagu \k i inaczej odczytuje jego czas trwania, więc tagi takie jak \keep, \kfo50 czy \k(50) nie będą zgodne z odtwarzaniem
-
-karaoke-syllables-don-t-match-the = Sylaby nie pasują do linijki
 
 karaoke-the-syllables-last-s-the = Sylaby trwają łącznie { $arg1 } s; linijka trwa { $arg2 } s
 
-karaoke-zero-length-syllable = Sylaba o zerowej długości
+karaoke-zero-length-syllables = Sylaby o zerowej długości: { $arg1 }
 
-karaoke-syllable-outside-the-line = Sylaba poza linijką
+karaoke-syllables-outside-the-line = Sylaby poza linijką: { $arg1 }
 
 karaoke-no-karaoke-problems-found = Nie znaleziono problemów z karaoke
 
-karaoke-karaoke-problems = Problemy z karaoke
-
-karaoke-line-0fc660c8 = Linijka
-
-karaoke-check = Sprawdzenie
-
-karaoke-detail = Szczegóły
-
-karaoke-line-f27821f9 = Linijka { $arg1 }: { $arg2 }. { $arg3 }
-
-karaoke-1-more-problem-not-listed = Jeszcze 1 problem poza listą; popraw te i sprawdź ponownie
-
-karaoke-more-problems-not-listed-fix =
-    { $count ->
-        [one] Jeszcze { $count } problem poza listą; popraw te i sprawdź ponownie
-        [few] Jeszcze { $count } problemy poza listą; popraw te i sprawdź ponownie
-       *[other] Jeszcze { $count } problemów poza listą; popraw te i sprawdź ponownie
-    }
-
-karaoke-re-check = Sprawdź ponownie
-
-karaoke-close = Zamknij
-
 karaoke-kanji-timer = Timer kanji
 
-karaoke-the-kanji-timing-could-not = Nie można zastosować timingu kanji.
-
-karaoke-the-subtitles-are-read-only = Napisy są tylko do odczytu.
-
-karaoke-apply-the-kanji-timing-of =
-    { $count ->
-        [one] Zastosować timing kanji dla { $count } linijki?
-        [few] Zastosować timing kanji dla { $count } linijek?
-       *[other] Zastosować timing kanji dla { $count } linijek?
-    }
-
-karaoke-they-are-done-but-not = Te linijki mają już timing, ale nie zostały jeszcze zapisane w napisach.
-
-karaoke-apply = Zastosuj
-
-karaoke-discard = Odrzuć
-
-karaoke-cancel = Anuluj
-
 karaoke-suggested = Sugestia
-
-karaoke-done = Gotowe
 
 karaoke-applied = Zastosowano
 
@@ -184,6 +128,12 @@ karaoke-backspace = Backspace
 
 karaoke-unlink-1be38c36 = rozłącz
 
+karaoke-page-up = PgUp
+
+karaoke-page-down = PgDn
+
+karaoke-other-lines = inne linijki
+
 karaoke-ctrl-enter = Ctrl+Enter
 
 karaoke-accept-line-b292db58 = akceptuj linijkę
@@ -192,6 +142,18 @@ karaoke-ctrl-z = Ctrl+Z
 
 karaoke-undo = cofnij
 
-karaoke-accept-all-suggestions = Akceptuj wszystkie sugestie
+karaoke-accept-suggestions =
+    { $count ->
+        [one] Akceptuj { $count } sugestię
+        [few] Akceptuj { $count } sugestie
+        [many] Akceptuj { $count } sugestii
+       *[other] Akceptuj { $count } sugestii
+    }
 
-karaoke-check-karaoke = Sprawdź karaoke
+karaoke-lines-timed =
+    { $count ->
+        [one] Ustawiono timing { $count } linijki
+        [few] Ustawiono timing { $count } linijek
+        [many] Ustawiono timing { $count } linijek
+       *[other] Ustawiono timing { $count } linijki
+    }
