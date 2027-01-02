@@ -1,22 +1,35 @@
 use std::sync::Arc;
 
 use gpui::{App, Entity, SharedString};
+use hikari_document::ContentId;
 
 use crate::adapters::DocumentSessionEntity;
 use crate::overlays::{ToastAction, ToastButton, ToastLevel};
 use crate::seams_adapters::ToastHandle;
 
+/// Undoes the Document's newest step if it is still `step`, and says whether it did. Text being
+/// typed counts as a newer step.
+pub fn undo_if_newest(
+    session: &Entity<DocumentSessionEntity>,
+    step: ContentId,
+    cx: &mut App,
+) -> bool {
+    session.update(cx, |session, cx| {
+        session.commit_pending_edits(cx);
+        session.commit_draft(cx);
+        session.session().content_id() == step && session.undo(cx)
+    })
+}
+
 /// A notice button that undoes the Document's newest step, and does nothing once another step
 /// followed it.
 pub fn undo_button(session: &Entity<DocumentSessionEntity>, cx: &App) -> ToastButton {
-    let step = session.read(cx).session().history_cursor();
+    let step = session.read(cx).session().content_id();
     let session = session.downgrade();
     let undo: ToastAction = Arc::new(move |cx: &mut App| {
-        let _ = session.update(cx, |session, cx| {
-            if session.session().history_cursor() == step {
-                session.undo(cx);
-            }
-        });
+        if let Some(session) = session.upgrade() {
+            undo_if_newest(&session, step, cx);
+        }
     });
     ToastButton::new("main-window-undo-from-notice", Some(undo))
 }
@@ -72,5 +85,19 @@ mod tests {
         let undo_second = cx.update(|cx| undo_button(&session, cx));
         press(undo_second, cx);
         assert_eq!(steps(cx), start + 1);
+
+        let undo_first = cx.update(|cx| undo_button(&session, cx));
+        session.update(cx, |session, cx| session.undo(cx));
+        retype("third", cx);
+        press(undo_first, cx);
+        assert_eq!(steps(cx), start + 1, "another step took its place");
+
+        let undo_third = cx.update(|cx| undo_button(&session, cx));
+        session.update(cx, |session, cx| {
+            let line = session.document().lines().next().expect("a line").id;
+            session.edit_draft_text(line, "typing".into(), cx);
+        });
+        press(undo_third, cx);
+        assert_eq!(steps(cx), start + 2, "typed text is kept");
     }
 }
