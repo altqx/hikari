@@ -64,11 +64,33 @@ select-lines-set-as-comment = コメントに設定
 
 select-lines-delete = 削除
 
-select-lines-select-in-all-tabs = すべてのタブで選択
+select-lines-all-tabs = すべてのタブ: { $arg1 }
 
-select-lines-close = 閉じる
+select-lines-line-s-match =
+    { $count ->
+        [0] 一致する行はありません
+       *[other] { $count } 行が一致
+    }
 
-select-lines-invalid-regular-expression = 正規表現「{ $arg1 }」が無効です: { $arg2 }
+select-lines-select-line-s = { $count } 行を選択
+
+select-lines-add-line-s = { $count } 行を選択に追加
+
+select-lines-deselect-line-s = { $count } 行の選択を解除
+
+select-lines-keep-line-s-selected = { $count } 行の選択を維持
+
+select-lines-copy-line-s = { $count } 行をコピー
+
+select-lines-cut-line-s = { $count } 行を切り取り
+
+select-lines-move-line-s-to-beginning = { $count } 行を先頭へ移動
+
+select-lines-move-line-s-to-end = { $count } 行を末尾へ移動
+
+select-lines-comment-line-s = { $count } 行をコメントに設定
+
+select-lines-delete-line-s = { $count } 行を削除
 
 select-lines-failed-to-find-match-for = 正規表現の照合に失敗しました: { $arg1 }
 
@@ -77,6 +99,18 @@ select-lines-lines-selected = { $arg1 } 行を選択しました。
 select-lines-lines-added-to-selection = { $arg1 } 行を選択に追加しました。
 
 select-lines-lines-deselected = { $arg1 } 行の選択を解除しました。
+
+select-lines-copied-line-s = { $count } 行をコピーしました。
+
+select-lines-cut-line-s-done = { $count } 行を切り取りました。
+
+select-lines-moved-line-s-to-beginning = { $count } 行を先頭へ移動しました。
+
+select-lines-moved-line-s-to-end = { $count } 行を末尾へ移動しました。
+
+select-lines-commented-line-s = { $count } 行をコメントに設定しました。
+
+select-lines-deleted-line-s = { $count } 行を削除しました。
 
 select-lines-overlapping-lines = 重複する行
 

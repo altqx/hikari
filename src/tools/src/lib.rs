@@ -58,8 +58,8 @@ pub use reading_limits::{
 pub use reference_navigation::{LinkedMatch, Occurrence, seek_occurrences};
 pub use select_lines::{
     SelectAction, SelectField, SelectLinesResult, SelectLinesSettings, SelectMatch, SelectMode,
-    add_recent_selection, select_lines, select_lines_from_options, select_lines_options,
-    styles_pattern,
+    add_recent_selection, preview_select_lines, select_lines, select_lines_from_options,
+    select_lines_options, styles_pattern,
 };
 pub use shift_preview::{ShiftPreview, ShiftPreviewRow, ShiftRuleCounts};
 pub use shift_times::{

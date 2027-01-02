@@ -64,11 +64,33 @@ select-lines-set-as-comment = 設為註解
 
 select-lines-delete = 刪除
 
-select-lines-select-in-all-tabs = 在所有分頁中選取
+select-lines-all-tabs = 所有分頁：{ $arg1 }
 
-select-lines-close = 關閉
+select-lines-line-s-match =
+    { $count ->
+        [0] 沒有符合的列
+       *[other] 符合 { $count } 列
+    }
 
-select-lines-invalid-regular-expression = 正規運算式「{ $arg1 }」無效：{ $arg2 }
+select-lines-select-line-s = 選取 { $count } 列
+
+select-lines-add-line-s = 將 { $count } 列加入選取範圍
+
+select-lines-deselect-line-s = 取消選取 { $count } 列
+
+select-lines-keep-line-s-selected = 保留選取 { $count } 列
+
+select-lines-copy-line-s = 複製 { $count } 列
+
+select-lines-cut-line-s = 剪下 { $count } 列
+
+select-lines-move-line-s-to-beginning = 將 { $count } 列移至開頭
+
+select-lines-move-line-s-to-end = 將 { $count } 列移至結尾
+
+select-lines-comment-line-s = 將 { $count } 列設為註解
+
+select-lines-delete-line-s = 刪除 { $count } 列
 
 select-lines-failed-to-find-match-for = 無法比對正規運算式：{ $arg1 }
 
@@ -77,6 +99,18 @@ select-lines-lines-selected = 已選取 { $arg1 } 列。
 select-lines-lines-added-to-selection = 已將 { $arg1 } 列加入選取範圍。
 
 select-lines-lines-deselected = 已取消選取 { $arg1 } 列。
+
+select-lines-copied-line-s = 已複製 { $count } 列。
+
+select-lines-cut-line-s-done = 已剪下 { $count } 列。
+
+select-lines-moved-line-s-to-beginning = 已將 { $count } 列移至開頭。
+
+select-lines-moved-line-s-to-end = 已將 { $count } 列移至結尾。
+
+select-lines-commented-line-s = 已將 { $count } 列設為註解。
+
+select-lines-deleted-line-s = 已刪除 { $count } 列。
 
 select-lines-overlapping-lines = 重疊的字幕列
 

@@ -7,10 +7,12 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use common::{TestEnv, framed, open_ass_in_workspace, setup_env, temp_dir};
-use gpui::{App, AppContext as _, Context, TestAppContext, VisualTestContext};
+use gpui::{App, AppContext as _, Context, TestAppContext, VisualTestContext, WindowHandle};
 use hikari_document::{LineId, Selection};
 use hikari_settings::{SettingValue, WindowId, ids};
-use hikari_shell::{CommandAvailability, CommandRegistry, SearchHitsGlobal, WorkspaceHandle};
+use hikari_shell::{
+    CommandAvailability, CommandRegistry, SearchHitsGlobal, ToastHandle, WorkspaceHandle,
+};
 use hikari_subtitle::StyleValues;
 use hikari_tools::find_replace::{
     FindAnswer, FindLines, FindReplaceSettings, FindScope, find_replace_options,
@@ -22,7 +24,7 @@ use hikari_tools_ui::{
     Aspect, CopyTarget, EXPORT_COMMAND_ID, FIND_REPLACE_COMMAND_ID, FindReplacePanelView,
     OpenFoundFile, OpenedFound, ProblemsPanelView, RESAMPLE_COMMAND_ID, ResampleDialogView,
     SCRIPT_PROPERTIES_COMMAND_ID, SELECT_LINES_COMMAND_ID, STYLE_MANAGER_COMMAND_ID,
-    ScriptPropertiesDialogView, SelectLinesDialogView, ShownLines, StyleManagerView, StyleStep,
+    ScriptPropertiesDialogView, SelectLinesPanel, ShownLines, StyleManagerView, StyleStep,
     select_lines_with_style,
 };
 use serde_json::{Value, json};
@@ -1012,7 +1014,6 @@ fn every_dialog_command_opens_one_window_and_brings_it_back(cx: &mut TestAppCont
     });
     for command in [
         EXPORT_COMMAND_ID,
-        SELECT_LINES_COMMAND_ID,
         SCRIPT_PROPERTIES_COMMAND_ID,
         RESAMPLE_COMMAND_ID,
         STYLE_MANAGER_COMMAND_ID,
@@ -1025,6 +1026,67 @@ fn every_dialog_command_opens_one_window_and_brings_it_back(cx: &mut TestAppCont
             assert_eq!(cx.windows().len(), before + 1, "{command}");
         }
     }
+}
+
+fn select_lines_panel(env: &TestEnv, cx: &mut TestAppContext) -> WindowHandle<SelectLinesPanel> {
+    let (workspace, settings) = (env.workspace.clone(), env.settings.clone());
+    let i18n = env.i18n.clone();
+    let window = cx.add_window(|window, cx| {
+        SelectLinesPanel::new(WindowId(0), workspace, settings, i18n, window, cx)
+    });
+    window
+        .update(cx, |panel, window, cx| panel.open(window, cx))
+        .expect("the Select lines panel");
+    cx.run_until_parked();
+    window
+}
+
+#[gpui::test]
+fn a_removing_choice_is_undone_from_its_notice_and_never_still_chosen_later(
+    cx: &mut TestAppContext,
+) {
+    let dir = temp_dir("select-lines-undo");
+    let env = cx.update(|cx| setup_env(cx, dir.join("styles")));
+    let sessions = cx.update(|cx| {
+        ["a.ass", "b.ass"].map(|name| {
+            let (id, _) = open_ass_in_workspace(&env.workspace, &dir, name, K_EPISODE, cx);
+            env.workspace.read(cx).session_entity(id).expect("open")
+        })
+    });
+    let lines = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            sessions
+                .each_ref()
+                .map(|s| s.read(cx).document().lines().count())
+        })
+    };
+    let window = select_lines_panel(&env, cx);
+    window
+        .update(cx, |panel, window, cx| {
+            panel.set_find_text("one", window, cx);
+            panel.set_action(SelectAction::Delete, cx);
+            panel.run_in_all_tabs(cx);
+        })
+        .expect("delete in all tabs");
+    assert_eq!(lines(cx), [1, 1]);
+
+    let undo = cx.update(|cx| {
+        let toasts = cx.global::<ToastHandle>().0.read(cx);
+        let notice = toasts.toasts_in(WindowId(0)).last().expect("a notice");
+        notice.actions[0].action.clone().expect("Undo")
+    });
+    cx.update(|cx| undo(cx));
+    assert_eq!(lines(cx), [2, 2]);
+
+    window
+        .update(cx, |panel, window, cx| {
+            panel.open(window, cx);
+            assert_eq!(panel.action(), SelectAction::None);
+        })
+        .expect("open it again");
+    let later = select_lines_panel(&env, cx);
+    let chosen = later.update(cx, |panel, _, _| panel.action());
+    assert_eq!(chosen.expect("a new panel"), SelectAction::None);
 }
 
 #[gpui::test]
@@ -1042,12 +1104,9 @@ fn select_lines_cuts_once_and_only_lines_the_grid_shows(cx: &mut TestAppContext)
             let second = session.read(cx).document().lines().nth(1)?.id;
             Some([second].into())
         }));
-        CommandRegistry::dispatch_global(SELECT_LINES_COMMAND_ID, &Value::Null, None, cx)
-            .expect("open Select lines");
     });
-    cx.run_until_parked();
-    let window = framed::<SelectLinesDialogView>(cx);
-    let mut cx = VisualTestContext::from_window(window.window(), cx);
+    let window = select_lines_panel(&env, cx);
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
     cx.simulate_input("ähre");
     window
         .update(&mut cx, |view, _, cx| {
@@ -1157,13 +1216,10 @@ fn select_in_all_tabs_never_changes_the_reference(cx: &mut TestAppContext) {
             env.workspace
                 .update(cx, |ws, cx| ws.set_tab_reference(reference, cx))
         );
-        CommandRegistry::dispatch_global(SELECT_LINES_COMMAND_ID, &Value::Null, None, cx)
-            .expect("open Select lines");
         (reference, edited)
     });
-    cx.run_until_parked();
-    let window = framed::<SelectLinesDialogView>(cx);
-    let mut cx = VisualTestContext::from_window(window.window(), cx);
+    let window = select_lines_panel(&env, cx);
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
     cx.simulate_input("one");
     let run = |action, cx: &mut VisualTestContext| {
         window

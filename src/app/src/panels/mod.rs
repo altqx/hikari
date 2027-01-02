@@ -86,6 +86,7 @@ const PANEL_ORDER: &[&str] = &[
     ids::POSTPROCESSOR,
     ids::HISTORY,
     ids::SEARCH,
+    ids::SELECT_LINES,
     ids::AUTOMATION,
     ids::SPELLCHECKER,
     ids::LOG,
@@ -944,7 +945,7 @@ fn place_panel(dock: &Entity<DockWorkspace>, name: &str, window: &mut Window, cx
             dock.update(cx, |dock, cx| {
                 let _ = dock.move_panel_to_sidebar(name, edge, window, cx);
             });
-        } else {
+        } else if !joins_find_in_its_side_bar(dock, name, cx) {
             DockWorkspace::dock_in_place(dock, &entry, window, cx);
         }
     }
@@ -955,6 +956,22 @@ fn place_panel(dock: &Entity<DockWorkspace>, name: &str, window: &mut Window, cx
             .clone()
             .update(cx, |host, cx| host.keep_on_screen(cx));
     });
+}
+
+fn joins_find_in_its_side_bar(dock: &Entity<DockWorkspace>, name: &str, cx: &mut App) -> bool {
+    let workspace = dock.read(cx);
+    if name != ids::SELECT_LINES || workspace.is_locked(cx) || workspace.remembers_place(name) {
+        return false;
+    }
+    let mut side_bars = workspace.sidebars().clone();
+    let Some(edge) = side_bars.contains_panel(ids::SEARCH) else {
+        return false;
+    };
+    let panels = &mut side_bars.slot_mut(edge).panels;
+    let find = panels.iter().position(|panel| panel == ids::SEARCH);
+    panels.insert(find.map_or(0, |find| find + 1), name.to_owned());
+    dock.update(cx, |dock, cx| dock.set_sidebars(side_bars, cx));
+    true
 }
 
 fn plugin_side_bar(entry: &DockPanelEntry, bars: &SideBarFrameState) -> Option<SideBarEdge> {

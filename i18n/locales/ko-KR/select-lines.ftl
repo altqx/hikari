@@ -64,11 +64,33 @@ select-lines-set-as-comment = 주석으로 설정
 
 select-lines-delete = 삭제
 
-select-lines-select-in-all-tabs = 모든 탭에서 선택
+select-lines-all-tabs = 모든 탭: { $arg1 }
 
-select-lines-close = 닫기
+select-lines-line-s-match =
+    { $count ->
+        [0] 일치하는 줄 없음
+       *[other] { $count }줄 일치
+    }
 
-select-lines-invalid-regular-expression = 잘못된 정규식 “{ $arg1 }”: { $arg2 }
+select-lines-select-line-s = { $count }줄 선택
+
+select-lines-add-line-s = { $count }줄을 선택에 추가
+
+select-lines-deselect-line-s = { $count }줄 선택 해제
+
+select-lines-keep-line-s-selected = { $count }줄 선택 유지
+
+select-lines-copy-line-s = { $count }줄 복사
+
+select-lines-cut-line-s = { $count }줄 잘라내기
+
+select-lines-move-line-s-to-beginning = { $count }줄을 맨 앞으로 이동
+
+select-lines-move-line-s-to-end = { $count }줄을 맨 끝으로 이동
+
+select-lines-comment-line-s = { $count }줄을 주석으로 설정
+
+select-lines-delete-line-s = { $count }줄 삭제
 
 select-lines-failed-to-find-match-for = 정규식을 일치시키지 못했습니다: { $arg1 }
 
@@ -77,6 +99,18 @@ select-lines-lines-selected = { $arg1 }줄을 선택했습니다.
 select-lines-lines-added-to-selection = { $arg1 }줄을 선택에 추가했습니다.
 
 select-lines-lines-deselected = { $arg1 }줄의 선택을 해제했습니다.
+
+select-lines-copied-line-s = { $count }줄을 복사했습니다.
+
+select-lines-cut-line-s-done = { $count }줄을 잘라냈습니다.
+
+select-lines-moved-line-s-to-beginning = { $count }줄을 맨 앞으로 이동했습니다.
+
+select-lines-moved-line-s-to-end = { $count }줄을 맨 끝으로 이동했습니다.
+
+select-lines-commented-line-s = { $count }줄을 주석으로 설정했습니다.
+
+select-lines-deleted-line-s = { $count }줄을 삭제했습니다.
 
 select-lines-overlapping-lines = 겹치는 줄
 

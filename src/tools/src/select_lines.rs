@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use hikari_ass::clipboard_rows::{clipboard_rows, raw_time_text};
-use hikari_document::{Command, CommandRefusal, DocumentSession};
+use hikari_document::{Command, CommandRefusal, DocumentSession, Selection};
 use hikari_seams::RegexEngine;
 use hikari_subtitle::{DocumentTime, Line, LineId, SharedLine, SubtitleFormat, TimeField};
 
@@ -105,7 +105,12 @@ impl Default for SelectLinesSettings {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SelectLinesResult {
+    /// The Lines the search found, whatever becomes of the selection.
+    pub found: usize,
+    /// The Lines that join or leave the selection.
     pub count: usize,
+    /// The Lines the action takes, or those left selected without one.
+    pub acted: usize,
     pub clipboard: Option<Vec<u8>>,
     pub invalid_expression: Option<(String, String)>,
     pub match_errors: Vec<String>,
@@ -171,6 +176,16 @@ pub fn select_lines_from_options(options: i32) -> SelectLinesSettings {
         comments: options & K_COMMENTS != 0,
         mode,
         action,
+    }
+}
+
+impl SelectAction {
+    pub const fn removes_lines(self) -> bool {
+        matches!(self, Self::Cut | Self::Delete)
+    }
+
+    pub const fn changes_document(self) -> bool {
+        !matches!(self, Self::None | Self::Copy)
     }
 }
 
@@ -291,14 +306,20 @@ fn overlapping_lines(
     out
 }
 
-/// Runs Select Lines on one session. Hidden lines are skipped unless `visible` is `None`.
-pub fn select_lines(
-    session: &mut DocumentSession,
+struct Found {
+    lines: Vec<SharedLine>,
+    selection: Selection,
+    acted: Vec<LineId>,
+    result: SelectLinesResult,
+}
+
+fn find_lines(
+    session: &DocumentSession,
     settings: &SelectLinesSettings,
     regex_engine: &dyn RegexEngine,
     visible: Option<&dyn Fn(LineId) -> bool>,
     fold: Option<&dyn Fn(&str) -> String>,
-) -> Result<SelectLinesResult, CommandRefusal> {
+) -> Found {
     let lower = |s: &str| match fold {
         Some(f) => f(s),
         None => s.to_ascii_lowercase(),
@@ -326,13 +347,15 @@ pub fn select_lines(
         match compile_wx_regex(regex_engine, &find_raw, settings.match_case) {
             Ok(re) => Some(re),
             Err(err) => {
-                session.set_selection(selection);
-                return Ok(SelectLinesResult {
-                    count: 0,
-                    clipboard: None,
-                    invalid_expression: Some((find_raw, err.message)),
-                    match_errors: Vec::new(),
-                });
+                return Found {
+                    selection: session.selection().clone(),
+                    acted: Vec::new(),
+                    result: SelectLinesResult {
+                        invalid_expression: Some((find_raw, err.message)),
+                        ..SelectLinesResult::default()
+                    },
+                    lines,
+                };
             }
         }
     } else {
@@ -395,6 +418,7 @@ pub fn select_lines(
         if found == settings.with
             && ((settings.dialogues && !line.comment) || (settings.comments && line.comment))
         {
+            result.found += 1;
             match settings.mode {
                 SelectMode::Intersect => {
                     if before.contains(&line.id) {
@@ -420,6 +444,48 @@ pub fn select_lines(
     if settings.mode == SelectMode::Intersect {
         result.count = before.len().saturating_sub(selection.selected.len());
     }
+    result.acted = match settings.action {
+        SelectAction::None | SelectAction::Copy | SelectAction::SetAsComment => acted.len(),
+        _ => selection.selected.len(),
+    };
+    Found {
+        lines,
+        selection,
+        acted,
+        result,
+    }
+}
+
+/// What [`select_lines`] would do now, without doing it.
+pub fn preview_select_lines(
+    session: &DocumentSession,
+    settings: &SelectLinesSettings,
+    regex_engine: &dyn RegexEngine,
+    visible: Option<&dyn Fn(LineId) -> bool>,
+    fold: Option<&dyn Fn(&str) -> String>,
+) -> SelectLinesResult {
+    find_lines(session, settings, regex_engine, visible, fold).result
+}
+
+/// Runs Select Lines on one session. Hidden lines are skipped unless `visible` is `None`.
+/// An invalid expression changes nothing.
+pub fn select_lines(
+    session: &mut DocumentSession,
+    settings: &SelectLinesSettings,
+    regex_engine: &dyn RegexEngine,
+    visible: Option<&dyn Fn(LineId) -> bool>,
+    fold: Option<&dyn Fn(&str) -> String>,
+) -> Result<SelectLinesResult, CommandRefusal> {
+    let Found {
+        lines,
+        mut selection,
+        acted,
+        mut result,
+    } = find_lines(session, settings, regex_engine, visible, fold);
+    if result.invalid_expression.is_some() {
+        return Ok(result);
+    }
+    let tl = translation_mode(session);
 
     let action = settings.action;
     if matches!(action, SelectAction::Copy | SelectAction::Cut) {
