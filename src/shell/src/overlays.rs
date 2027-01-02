@@ -694,8 +694,11 @@ impl DialogHost {
         self.stack.iter().position(|d| d.serial == serial)
     }
 
-    fn is_top(&self, serial: u64) -> bool {
-        self.stack.last().is_some_and(|d| d.serial == serial)
+    /// Whether no modal dialog opened after this one.
+    fn takes_keys(&self, serial: u64) -> bool {
+        let blocks = |dialog: &OpenDialog| dialog.facts().modality != Modality::None;
+        self.position(serial)
+            .is_some_and(|index| !self.stack[index + 1..].iter().any(blocks))
     }
 
     /// Closes the top dialog as if `button_id` was pressed; `None` dismisses it.
@@ -756,10 +759,16 @@ impl DialogHost {
 
     /// Enter on the top dialog: its default button, as qt-final's `DialogWindow.enter()`.
     pub fn press_enter(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(top) = self.stack.last() else {
+        let top = self.stack.last().map(|top| top.serial);
+        top.is_some_and(|top| self.press_enter_in(top, cx))
+    }
+
+    fn press_enter_in(&mut self, serial: u64, cx: &mut Context<Self>) -> bool {
+        let Some(index) = self.position(serial) else {
             return false;
         };
-        match &top.body {
+        let dialog = &self.stack[index];
+        match &dialog.body {
             DialogBody::Spec { spec, .. } => {
                 let Some(id) = spec
                     .default_index(cx)
@@ -767,10 +776,10 @@ impl DialogHost {
                 else {
                     return false;
                 };
-                self.choose(Some(&id), cx)
+                self.finish(serial, Outcome::Button(Some(id)), cx)
             }
             DialogBody::View { spec, .. } => {
-                let (Some(action), Some(window)) = (spec.on_enter.clone(), top.window) else {
+                let (Some(action), Some(window)) = (spec.on_enter.clone(), dialog.window) else {
                     return false;
                 };
                 cx.defer(move |cx| {
@@ -787,13 +796,17 @@ impl DialogHost {
     }
 
     pub fn dismiss_escape(&mut self, cx: &mut Context<Self>) -> bool {
-        match self.stack.last() {
-            Some(top) if top.facts().closable => {
-                self.finish(top.serial, Outcome::Reject, cx);
-                true
-            }
-            _ => false,
+        let top = self.stack.last().map(|top| top.serial);
+        top.is_some_and(|top| self.dismiss(top, cx))
+    }
+
+    fn dismiss(&mut self, serial: u64, cx: &mut Context<Self>) -> bool {
+        let index = self.position(serial);
+        let closable = index.is_some_and(|index| self.stack[index].facts().closable);
+        if closable {
+            self.finish(serial, Outcome::Reject, cx);
         }
+        closable
     }
 
     fn title(&self, index: usize, cx: &gpui::App) -> SharedString {
@@ -1002,12 +1015,12 @@ impl DialogHost {
                         return;
                     }
                     let handled = keys.update(cx, |this, cx| {
-                        if !this.is_top(serial) {
+                        if !this.takes_keys(serial) {
                             return false;
                         }
                         match key {
-                            "escape" => this.dismiss_escape(cx),
-                            "enter" => this.press_enter(cx),
+                            "escape" => this.dismiss(serial, cx),
+                            "enter" => this.press_enter_in(serial, cx),
                             _ => false,
                         }
                     });
