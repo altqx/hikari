@@ -81,13 +81,9 @@ translation-turn-on = 开启
 
 translation-not-now = 暂不
 
-translation-turn-off-translation-mode = 是否关闭翻译模式？
+translation-turned-off = 已关闭翻译模式
 
-translation-each-translated-line-keeps-its = 每条已翻译的字幕行将保留译文，并删除其原文。
-
-translation-turn-off = 关闭
-
-translation-keep-it-on = 保持开启
+translation-translated-text-kept = 已翻译的字幕行仅保留译文，原文已删除。
 
 translation-italic = 斜体
 

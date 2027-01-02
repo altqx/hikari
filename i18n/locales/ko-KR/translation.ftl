@@ -81,13 +81,9 @@ translation-turn-on = 켜기
 
 translation-not-now = 나중에
 
-translation-turn-off-translation-mode = 번역 모드를 끄시겠습니까?
+translation-turned-off = 번역 모드를 껐습니다
 
-translation-each-translated-line-keeps-its = 번역된 각 줄에서 번역문은 유지하고 원문은 삭제합니다.
-
-translation-turn-off = 끄기
-
-translation-keep-it-on = 계속 켜 두기
+translation-translated-text-kept = 번역된 줄에는 번역문만 남기고 원문은 삭제했습니다.
 
 translation-italic = 기울임
 

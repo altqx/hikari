@@ -81,13 +81,9 @@ translation-turn-on = Ativar
 
 translation-not-now = Agora não
 
-translation-turn-off-translation-mode = Desativar o modo de tradução?
+translation-turned-off = Modo de tradução desativado
 
-translation-each-translated-line-keeps-its = Mantém a Tradução em cada linha traduzida e exclui o Texto original.
-
-translation-turn-off = Desativar
-
-translation-keep-it-on = Manter ativado
+translation-translated-text-kept = As linhas traduzidas mantêm apenas a Tradução. O Texto original foi excluído.
 
 translation-italic = Itálico
 

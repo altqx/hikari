@@ -80,13 +80,9 @@ translation-turn-on = Включить
 
 translation-not-now = Не сейчас
 
-translation-turn-off-translation-mode = Выключить режим перевода?
+translation-turned-off = Режим перевода выключен
 
-translation-each-translated-line-keeps-its = Оставляет перевод в каждой переведённой строке и удаляет её оригинал.
-
-translation-turn-off = Выключить
-
-translation-keep-it-on = Оставить включённым
+translation-translated-text-kept = В переведённых строках остался только перевод. Их оригинал удалён.
 
 translation-italic = Курсив
 

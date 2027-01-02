@@ -107,8 +107,7 @@ fn turn_off(session: &Entity<DocumentSessionEntity>, cx: &mut App) -> bool {
     done
 }
 
-/// Availability and checked state for `GLOBAL_TRANSLATION_MODE`; the app adds the handler,
-/// which needs the dialog host for the turn-off confirmation.
+/// Availability and checked state for `GLOBAL_TRANSLATION_MODE`; the app adds the handler.
 pub fn register_translation_mode_state(reg: &mut CommandRegistry) {
     reg.set_availability(TRANSLATION_MODE_COMMAND_ID, |cx| {
         if active_session_entity(cx).is_some()

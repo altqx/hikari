@@ -80,13 +80,9 @@ translation-turn-on = Bật
 
 translation-not-now = Để sau
 
-translation-turn-off-translation-mode = Tắt Chế độ dịch?
+translation-turned-off = Đã tắt Chế độ dịch
 
-translation-each-translated-line-keeps-its = Giữ lại Bản dịch trên mỗi dòng đã dịch và xoá Văn bản gốc.
-
-translation-turn-off = Tắt
-
-translation-keep-it-on = Giữ bật
+translation-translated-text-kept = Các dòng đã dịch chỉ giữ lại Bản dịch. Văn bản gốc đã bị xoá.
 
 translation-italic = Nghiêng
 

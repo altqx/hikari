@@ -81,13 +81,9 @@ translation-turn-on = オンにする
 
 translation-not-now = あとで
 
-translation-turn-off-translation-mode = 翻訳モードをオフにしますか？
+translation-turned-off = 翻訳モードをオフにしました
 
-translation-each-translated-line-keeps-its = 翻訳済みの各行では訳文を残し、原文を削除します。
-
-translation-turn-off = オフにする
-
-translation-keep-it-on = オンのままにする
+translation-translated-text-kept = 翻訳済みの行には訳文だけを残し、原文は削除しました。
 
 translation-italic = 斜体
 

@@ -81,13 +81,9 @@ translation-turn-on = 開啟
 
 translation-not-now = 稍後再說
 
-translation-turn-off-translation-mode = 要關閉翻譯模式嗎？
+translation-turned-off = 已關閉翻譯模式
 
-translation-each-translated-line-keeps-its = 每列已翻譯的字幕將保留譯文並刪除原文。
-
-translation-turn-off = 關閉
-
-translation-keep-it-on = 保持開啟
+translation-translated-text-kept = 已翻譯的字幕列僅保留譯文，原文已刪除。
 
 translation-italic = 斜體
 

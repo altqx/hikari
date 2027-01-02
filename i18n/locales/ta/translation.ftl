@@ -81,13 +81,9 @@ translation-turn-on = இயக்கு
 
 translation-not-now = இப்போது வேண்டாம்
 
-translation-turn-off-translation-mode = மொழிபெயர்ப்பு பயன்முறையை முடக்கவா?
+translation-turned-off = மொழிபெயர்ப்பு பயன்முறை முடக்கப்பட்டது
 
-translation-each-translated-line-keeps-its = மொழிபெயர்க்கப்பட்ட ஒவ்வொரு வரியிலும் அதன் மொழிபெயர்த்த உரையை வைத்து, அசல் உரையை நீக்கும்.
-
-translation-turn-off = முடக்கு
-
-translation-keep-it-on = இயக்கத்திலேயே வை
+translation-translated-text-kept = மொழிபெயர்க்கப்பட்ட வரிகளில் மொழிபெயர்த்த உரை மட்டுமே உள்ளது. அவற்றின் அசல் உரை நீக்கப்பட்டது.
 
 translation-italic = சாய்வு
 

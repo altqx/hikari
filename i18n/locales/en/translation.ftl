@@ -81,13 +81,9 @@ translation-turn-on = Turn on
 
 translation-not-now = Not now
 
-translation-turn-off-translation-mode = Turn off Translation mode?
+translation-turned-off = Translation mode turned off
 
-translation-each-translated-line-keeps-its = Keeps the Translated text on each translated line and deletes its Original text.
-
-translation-turn-off = Turn off
-
-translation-keep-it-on = Keep it on
+translation-translated-text-kept = Translated lines keep only their Translated text. Their Original text was deleted.
 
 translation-italic = Italic
 

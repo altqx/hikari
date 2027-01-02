@@ -10,9 +10,8 @@ use hikari_editor::{EDITOR_PANEL_NAME, EditorPanel};
 use hikari_panel_grid::update_grid_original_columns;
 use hikari_settings::WindowId;
 use hikari_shell::{
-    CommandRegistry, DialogButton, DialogButtonRole, DialogSpec, I18nHandle, NoticeSeverity,
-    WorkspaceHandle, active_document_id, active_session_entity, active_shell_window,
-    command_dialog_host,
+    CommandRegistry, I18nHandle, WorkspaceHandle, active_session_entity, active_shell_window,
+    post_undo_notice, tr,
 };
 use hikari_tools_ui::{
     ORIGINAL_PANEL_NAME, OriginalTextPanelView, TIMING_ASSISTANT_COMMAND_ID,
@@ -245,46 +244,14 @@ fn title_line_editor(dock: &Entity<DockWorkspace>, original_shown: bool, cx: &mu
     }
 }
 
-fn confirm_turn_off(window: Option<&Window>, cx: &mut App) -> bool {
-    let Some(dialogs) = command_dialog_host(window, cx) else {
-        return turn_off_translation_mode_now(cx);
+fn turn_off(cx: &mut App) -> bool {
+    let Some(session) = active_session_entity(cx).filter(|_| turn_off_translation_mode_now(cx))
+    else {
+        return false;
     };
-    let (text, detail) = cx
-        .try_global::<I18nHandle>()
-        .map(|h| {
-            let i18n = h.0.read(cx);
-            (
-                i18n.get("translation-turn-off-translation-mode")
-                    .into_owned(),
-                i18n.get("translation-each-translated-line-keeps-its")
-                    .into_owned(),
-            )
-        })
-        .unwrap_or_default();
-    let asked_for = active_document_id(cx);
-    let spec = DialogSpec::new("translatorModeOffConfirm", "translation-translation-mode")
-        .message(text)
-        .detail(detail)
-        .severity(NoticeSeverity::Warning)
-        .buttons(vec![
-            DialogButton {
-                id: "keepOn".into(),
-                label_ftl: "translation-keep-it-on".into(),
-                role: DialogButtonRole::Cancel,
-            },
-            DialogButton {
-                id: "turnOff".into(),
-                label_ftl: "translation-turn-off".into(),
-                role: DialogButtonRole::Danger,
-            },
-        ])
-        .default_button("keepOn")
-        .on_close(move |button, cx| {
-            if button == Some("turnOff") && active_document_id(cx) == asked_for {
-                turn_off_translation_mode_now(cx);
-            }
-        });
-    dialogs.update(cx, |host, cx| host.open(spec, cx));
+    let [title, text] =
+        ["translation-turned-off", "translation-translated-text-kept"].map(|id| tr(cx, id));
+    post_undo_notice(&session, title, text, cx);
     true
 }
 
@@ -300,15 +267,9 @@ pub fn register_assistant_commands(cx: &mut App) {
             });
             Ok(json!({ "panel": TIMING_POSTPROCESSOR_PANEL_NAME }))
         });
-        reg.register_handler(TRANSLATION_MODE_COMMAND_ID, |args, window, cx| {
-            let confirmed = args.get("confirmed").and_then(serde_json::Value::as_bool);
+        reg.register_handler(TRANSLATION_MODE_COMMAND_ID, |_, _, cx| {
             if translation_mode_on(cx) {
-                if confirmed == Some(true) {
-                    let off = turn_off_translation_mode_now(cx);
-                    return Ok(json!({ "on": !off }));
-                }
-                let asked = confirm_turn_off(window.as_deref(), cx);
-                return Ok(json!({ "on": true, "asked": asked }));
+                return Ok(json!({ "on": !turn_off(cx) }));
             }
             Ok(json!({ "on": turn_on_translation_mode(cx) }))
         });

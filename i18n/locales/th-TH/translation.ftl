@@ -81,13 +81,9 @@ translation-turn-on = เปิด
 
 translation-not-now = ไม่ใช่ตอนนี้
 
-translation-turn-off-translation-mode = ปิดโหมดการแปลหรือไม่
+translation-turned-off = ปิดโหมดการแปลแล้ว
 
-translation-each-translated-line-keeps-its = เก็บข้อความแปลไว้ในแต่ละบรรทัดที่แปลแล้ว และลบข้อความต้นฉบับออก
-
-translation-turn-off = ปิด
-
-translation-keep-it-on = เปิดไว้ต่อ
+translation-translated-text-kept = บรรทัดที่แปลแล้วเก็บไว้เฉพาะข้อความแปล ข้อความต้นฉบับถูกลบแล้ว
 
 translation-italic = ตัวเอียง
 

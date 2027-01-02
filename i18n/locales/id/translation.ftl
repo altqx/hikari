@@ -81,13 +81,9 @@ translation-turn-on = Aktifkan
 
 translation-not-now = Nanti saja
 
-translation-turn-off-translation-mode = Nonaktifkan mode terjemahan?
+translation-turned-off = Mode terjemahan dinonaktifkan
 
-translation-each-translated-line-keeps-its = Menyimpan teks Terjemahan di setiap baris yang sudah diterjemahkan dan menghapus Teks aslinya.
-
-translation-turn-off = Nonaktifkan
-
-translation-keep-it-on = Biarkan aktif
+translation-translated-text-kept = Baris yang sudah diterjemahkan hanya menyimpan teks Terjemahan. Teks aslinya dihapus.
 
 translation-italic = Miring
 

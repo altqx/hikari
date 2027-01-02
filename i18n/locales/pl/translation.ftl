@@ -81,13 +81,9 @@ translation-turn-on = Włącz
 
 translation-not-now = Nie teraz
 
-translation-turn-off-translation-mode = Wyłączyć tryb tłumaczenia?
+translation-turned-off = Wyłączono tryb tłumaczenia
 
-translation-each-translated-line-keeps-its = Zachowuje tekst tłumaczenia w każdej przetłumaczonej linijce i usuwa jej tekst oryginalny.
-
-translation-turn-off = Wyłącz
-
-translation-keep-it-on = Pozostaw włączony
+translation-translated-text-kept = W przetłumaczonych linijkach pozostał tylko tekst tłumaczenia. Ich tekst oryginalny usunięto.
 
 translation-italic = Kursywa
 
