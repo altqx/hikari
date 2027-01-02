@@ -26,9 +26,21 @@ attachments-extract-50747070 = Extrair
 
 attachments-could-not-write = Não foi possível gravar { $arg1 }.
 
+attachments-extracted =
+    { $count ->
+        [one] { $count } anexo extraído
+       *[other] { $count } anexos extraídos
+    }
+
+attachments-show-the-folder = Mostrar a pasta
+
 attachments-already-exists-replace-it = "{ $arg1 }" já existe. Substituir?
 
 attachments-replace = Substituir
+
+attachments-replace-all = Substituir todos
+
+attachments-skip = Ignorar
 
 attachments-name = Nome
 

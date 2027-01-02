@@ -26,9 +26,17 @@ attachments-extract-50747070 = 展開
 
 attachments-could-not-write = { $arg1 } を書き込めませんでした。
 
+attachments-extracted = { $count } 件の添付ファイルを展開しました
+
+attachments-show-the-folder = フォルダーを表示
+
 attachments-already-exists-replace-it = 「{ $arg1 }」はすでに存在します。上書きしますか？
 
 attachments-replace = 上書き
+
+attachments-replace-all = すべて上書き
+
+attachments-skip = スキップ
 
 attachments-name = 名前
 

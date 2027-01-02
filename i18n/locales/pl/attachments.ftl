@@ -26,9 +26,22 @@ attachments-extract-50747070 = Wyodrębnij
 
 attachments-could-not-write = Nie udało się zapisać { $arg1 }.
 
+attachments-extracted =
+    { $count ->
+        [one] Wyodrębniono { $count } załącznik
+        [few] Wyodrębniono { $count } załączniki
+       *[other] Wyodrębniono { $count } załączników
+    }
+
+attachments-show-the-folder = Pokaż folder
+
 attachments-already-exists-replace-it = „{ $arg1 }” już istnieje. Zastąpić?
 
 attachments-replace = Zastąp
+
+attachments-replace-all = Zastąp wszystkie
+
+attachments-skip = Pomiń
 
 attachments-name = Nazwa
 

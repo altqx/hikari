@@ -26,9 +26,22 @@ attachments-extract-50747070 = Извлечь
 
 attachments-could-not-write = Не удалось записать { $arg1 }.
 
+attachments-extracted =
+    { $count ->
+        [one] Извлечено { $count } вложение
+        [few] Извлечено { $count } вложения
+       *[other] Извлечено { $count } вложений
+    }
+
+attachments-show-the-folder = Показать папку
+
 attachments-already-exists-replace-it = Файл «{ $arg1 }» уже существует. Заменить его?
 
 attachments-replace = Заменить
+
+attachments-replace-all = Заменить все
+
+attachments-skip = Пропустить
 
 attachments-name = Имя
 

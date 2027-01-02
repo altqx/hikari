@@ -26,9 +26,21 @@ attachments-extract-50747070 = Extract
 
 attachments-could-not-write = Couldn’t write { $arg1 }.
 
+attachments-extracted =
+    { $count ->
+        [one] Extracted { $count } attachment
+       *[other] Extracted { $count } attachments
+    }
+
+attachments-show-the-folder = Show the folder
+
 attachments-already-exists-replace-it = “{ $arg1 }” already exists. Replace it?
 
 attachments-replace = Replace
+
+attachments-replace-all = Replace all
+
+attachments-skip = Skip
 
 attachments-name = Name
 

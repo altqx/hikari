@@ -26,9 +26,17 @@ attachments-extract-50747070 = Ekstrak
 
 attachments-could-not-write = Tidak dapat menulis { $arg1 }.
 
+attachments-extracted = { $count } lampiran diekstrak
+
+attachments-show-the-folder = Tampilkan folder
+
 attachments-already-exists-replace-it = "{ $arg1 }" sudah ada. Timpa?
 
 attachments-replace = Timpa
+
+attachments-replace-all = Timpa semua
+
+attachments-skip = Lewati
 
 attachments-name = Nama
 

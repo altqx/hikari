@@ -26,9 +26,21 @@ attachments-extract-50747070 = பிரித்தெடு
 
 attachments-could-not-write = { $arg1 }-ஐ எழுத முடியவில்லை.
 
+attachments-extracted =
+    { $count ->
+        [one] { $count } இணைப்பு பிரித்தெடுக்கப்பட்டது
+       *[other] { $count } இணைப்புகள் பிரித்தெடுக்கப்பட்டன
+    }
+
+attachments-show-the-folder = கோப்புறையைக் காட்டு
+
 attachments-already-exists-replace-it = “{ $arg1 }” ஏற்கெனவே உள்ளது. அதை மாற்றவா?
 
 attachments-replace = மாற்று
+
+attachments-replace-all = அனைத்தையும் மாற்று
+
+attachments-skip = தவிர்
 
 attachments-name = பெயர்
 

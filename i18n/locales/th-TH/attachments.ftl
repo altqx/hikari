@@ -26,9 +26,17 @@ attachments-extract-50747070 = แยกออก
 
 attachments-could-not-write = เขียน { $arg1 } ไม่ได้
 
+attachments-extracted = แยกไฟล์แนบออกแล้ว { $count } ไฟล์
+
+attachments-show-the-folder = แสดงโฟลเดอร์
+
 attachments-already-exists-replace-it = มี “{ $arg1 }” อยู่แล้ว ต้องการแทนที่หรือไม่
 
 attachments-replace = แทนที่
+
+attachments-replace-all = แทนที่ทั้งหมด
+
+attachments-skip = ข้าม
 
 attachments-name = ชื่อ
 
