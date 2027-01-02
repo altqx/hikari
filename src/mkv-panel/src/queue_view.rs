@@ -104,6 +104,7 @@ fn look_of(state: MuxJobState, roles: &Roles) -> (&'static str, Colour, Option<&
 fn actions_of(job: &MuxJob) -> &'static [MuxQueueAction] {
     use MuxQueueAction::{Cancel, Edit, Retry, ShowInFolder};
     match job.state {
+        _ if job.held => &[Edit],
         MuxJobState::Pending => &[Cancel, Edit],
         MuxJobState::Running => &[Cancel],
         MuxJobState::Done | MuxJobState::DoneWithWarnings => &[ShowInFolder],
@@ -265,6 +266,10 @@ impl MuxQueuePanelView {
         let gap = px(ThemeMetrics::SPACING[1]);
         let (state, colour, glyph) = look_of(job.state, &roles);
         let state = self.t(state, cx);
+        let state = match job.held {
+            true => self.t("matroska-mux-state-held", cx),
+            false => state,
+        };
         let state = match job.progress.filter(|_| job.state == MuxJobState::Running) {
             Some(100) => self.t("matroska-mux-checking", cx),
             Some(percent) => format!("{state} · {percent} %").into(),

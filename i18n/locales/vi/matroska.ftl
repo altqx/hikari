@@ -64,6 +64,7 @@ matroska-mux-state-done = Xong
 matroska-mux-state-done-with-warnings = Xong kèm cảnh báo
 matroska-mux-state-failed = Thất bại
 matroska-mux-state-cancelled = Đã huỷ
+matroska-mux-state-held = Đang sửa
 matroska-mux-chapter-hidden = Ẩn
 matroska-mux-field-name = Tên
 matroska-mux-field-language = Ngôn ngữ

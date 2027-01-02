@@ -64,6 +64,7 @@ matroska-mux-state-done = Selesai
 matroska-mux-state-done-with-warnings = Selesai dengan peringatan
 matroska-mux-state-failed = Gagal
 matroska-mux-state-cancelled = Dibatalkan
+matroska-mux-state-held = Sedang disunting
 matroska-mux-chapter-hidden = Tersembunyi
 matroska-mux-field-name = Nama
 matroska-mux-field-language = Bahasa

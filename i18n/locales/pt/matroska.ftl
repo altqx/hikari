@@ -64,6 +64,7 @@ matroska-mux-state-done = Concluído
 matroska-mux-state-done-with-warnings = Concluído com avisos
 matroska-mux-state-failed = Falhou
 matroska-mux-state-cancelled = Cancelado
+matroska-mux-state-held = Em edição
 matroska-mux-chapter-hidden = Oculto
 matroska-mux-field-name = Nome
 matroska-mux-field-language = Idioma

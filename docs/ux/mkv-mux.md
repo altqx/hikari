@@ -174,11 +174,11 @@ Q923, Q937, with the owner's change that there is no separate mux file:
 Q925, Q928, Q938:
 
 - **The Mux queue** is a side bar panel (panel 22), in the tools side bar after Source control. Its strip tab has a badge with the number of pending and running jobs.
-- **Rows:** the output name, the source in `muted`, a progress bar while running, and the state with its glyph: Pending, Running, Done, Done with warnings (`warning`), Failed (`danger`), Cancelled (`muted`).
-- **Per row:** **Cancel** while pending or running; **Retry** after Failed or Cancelled; **Edit**, which takes the job back into the Mux window and out of the queue; **Show in folder**; **Show log** (mkvmerge's output and the check's report).
+- **Rows:** the output name, the source in `muted`, a progress bar while running, and the state with its glyph: Pending, Running, Done, Done with warnings (`warning`), Failed (`danger`), Cancelled (`muted`), Being edited.
+- **Per row:** **Cancel** while pending or running; **Retry** after Failed or Cancelled; **Edit**, which opens the job in the Mux window. The job stays in its place and waits, with any later one that writes the same file, until **Add to queue** replaces it or the window closes, which leaves it as it was; **Show in folder**; **Show log** (mkvmerge's output and the check's report).
 - **One job at a time** by default. **Settings › Conversion › Muxing › Jobs at once** takes 1–4.
 - **Saved across restarts** in the User folder. A job that was running starts again as Pending.
-- **Header:** **Mux all** and **Mux changed**, the Mux all episodes and Mux changed episodes commands (Q928), then ⋯ with **Clear finished**, which removes every job that ended. A line under it says what the last run queued: "Mux changed episodes: 3 queued · 9 up to date, skipped".
+- **Header:** **Mux all** and **Mux changed**, the Mux all episodes and Mux changed episodes commands (Q928), then ⋯ with **Clear finished**, which removes every job that ended, but not one that is being edited. A line under it says what the last run queued: "Mux changed episodes: 3 queued · 9 up to date, skipped".
   - **Mux all episodes** queues every `.hss` in the Project that has a recipe, its own or included. It skips outputs that are up to date.
   - **Mux changed episodes** queues only the ones whose inputs changed since their output was made. An episode without an output isn't queued.
   - Both read the saved files. A file in the output's place, or in the place of any part of a split one, that HikariSub didn't mux is never replaced. An episode without a video, whose picked tracks or series file are gone, whose effects don't run here, or that makes the same file as another episode, isn't queued; the Log says why. It also names the open episodes with unsaved edits, which weren't muxed. When the Project's file or its preset can't be read, nothing is queued.
