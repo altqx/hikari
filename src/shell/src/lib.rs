@@ -88,6 +88,7 @@ pub mod slow_lines;
 mod status_actions;
 pub mod status_bar;
 pub mod style_drafts;
+pub mod style_popover;
 pub mod style_preview;
 pub mod text_menu;
 pub mod theme_bridge;
@@ -355,6 +356,10 @@ pub use status_bar::{
 };
 pub use style_drafts::{
     StyleDraft, StyleDrafts, StyleDraftsChanged, style_drafts, with_style_drafts,
+};
+pub use style_popover::{
+    StylePopoverClosed, StylePopoverProvider, StylePopoverRequest, build_style_popover,
+    register_style_popover_provider,
 };
 pub use text_menu::{
     TEXT_MENU_ROW, TextMenu, TextMenuAction, TextMenuCapabilities, TextMenuInput, TextMenuRow,

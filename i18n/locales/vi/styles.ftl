@@ -408,6 +408,8 @@ styles-new-style-83e5cf73 = Kiểu chữ mới…
 
 styles-edit-style-478f8bcc = Sửa kiểu chữ…
 
+styles-open-in-style-manager = Mở trong Trình quản lý kiểu chữ
+
 styles-select-lines-with-this-style = Chọn các dòng dùng kiểu chữ này
 
 styles-enter-applies-to-line-and = Enter áp dụng "{ $arg1 }" cho dòng { $arg2 } rồi chuyển sang dòng { $arg3 }.

@@ -409,6 +409,8 @@ styles-new-style-83e5cf73 = 新規スタイル…
 
 styles-edit-style-478f8bcc = スタイルを編集…
 
+styles-open-in-style-manager = スタイルマネージャーで開く
+
 styles-select-lines-with-this-style = このスタイルを使用している行を選択
 
 # The style step's foot line: %1 the highlighted style, %2 the active Line's number, %3 the next Line's

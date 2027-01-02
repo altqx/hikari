@@ -38,6 +38,12 @@ With no Styles in this file, the list says in `muted`: "No styles in this file. 
 
 The edited Style shows on the video before it is applied, in every window that shows the document, at most about 30 times a second. It is only in what the renderer gets: a save, an export and the history never see it. It goes when the change is applied, reverted or discarded, and when another Style, another tab or the closed window ends the edit. "Turn off the edits preview" in Settings turns it off as it does for typing. A number field that holds no number keeps its old value on the video. The text direction of a `.hss` Style shows once it is applied.
 
+## The Line editor's style popover
+
+The pencil beside the Line editor's Style, and the "Edit style" hotkey while that panel has the keyboard, open a popover with the fields changed most often: font, size, primary and border colour, border, shadow, bold, italic and alignment. They are the Style manager's own fields. It names the Style and says how many Lines use it, and its changes show on the video as above.
+
+Enter or a press outside keeps them as one undo step; Esc restores the Style. A change that can't be kept says why and the popover stays. **Open in Style manager** keeps the change and opens the window on that Style. The window opens instead of the popover for a Style from an included file, for a name the file has no Style for, and while the Style manager holds changes that aren't applied.
+
 ## The Styles panel
 
 New style, Edit style and Copy to catalogue open the Style manager, which asks about changes that aren't applied. Duplicate and Delete act in the panel as one undo step with a notice. Delete waits only while that Style has changes that aren't applied in the Style manager, and its tooltip says so. With no Styles in the file the panel offers **New style…**.

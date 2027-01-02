@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui::{App, BorrowAppContext as _, Entity, Global, WeakEntity, Window};
+use gpui::{App, BorrowAppContext as _, Entity, Focusable as _, Global, WeakEntity, Window};
 use hikari_editor_core::{MAX_TAG_BUTTONS, SplitTimeMode};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
@@ -309,16 +309,13 @@ pub fn register_editor_commands(panel: Entity<EditorPanel>, cx: &mut App) {
             });
             Ok(json!(opened))
         });
-        reg.register_handler("EDITBOX_EDIT_STYLE", |_args, window, cx| {
-            let style = {
-                let panel = command_panel(window.as_deref(), cx)?;
-                let p = panel.read(cx);
-                if !p.state().has_line() {
-                    return Err(CommandError::Execution("no active line".to_owned()));
-                }
-                p.state().style().to_owned()
-            };
-            CommandRegistry::dispatch_global("style.edit", &json!({ "style": style }), window, cx)
+        register_panel_action(reg, "EDITBOX_EDIT_STYLE", |p, w, cx| {
+            let in_use = (w.as_deref()).is_some_and(|w| p.focus_handle(cx).contains_focused(w, cx));
+            json!(if in_use {
+                p.request_edit_style(w, cx)
+            } else {
+                p.open_style_manager(w, cx)
+            })
         });
     });
 }

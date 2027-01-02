@@ -34,6 +34,7 @@ impl EditorPanel {
             );
         }
         out.push(self.tag_button_popover.clone().into_any_element());
+        out.extend(self.style_popover.clone().map(AnyView::into_any_element));
         out.extend(self.render_fix_suggestions(cx));
         out
     }

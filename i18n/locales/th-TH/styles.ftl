@@ -453,6 +453,8 @@ styles-new-style-83e5cf73 = สไตล์ใหม่…
 
 styles-edit-style-478f8bcc = แก้ไขสไตล์…
 
+styles-open-in-style-manager = เปิดในตัวจัดการสไตล์
+
 styles-select-lines-with-this-style = เลือกบรรทัดที่ใช้สไตล์นี้
 
 # The style step's foot line: %1 the highlighted style, %2 the active Line's number, %3 the next Line's

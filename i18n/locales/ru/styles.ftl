@@ -489,6 +489,8 @@ styles-new-style-83e5cf73 = Новый стиль…
 
 styles-edit-style-478f8bcc = Редактировать стиль…
 
+styles-open-in-style-manager = Открыть в Менеджере стилей
+
 styles-select-lines-with-this-style = Выделить строки с этим стилем
 
 styles-enter-applies-to-line-and = Enter применит «{ $arg1 }» к строке { $arg2 } и перейдёт к { $arg3 }.

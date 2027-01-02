@@ -408,6 +408,8 @@ styles-new-style-83e5cf73 = Gaya baru…
 
 styles-edit-style-478f8bcc = Sunting gaya…
 
+styles-open-in-style-manager = Buka di Pengelola gaya
+
 styles-select-lines-with-this-style = Pilih baris dengan gaya ini
 
 styles-enter-applies-to-line-and = Enter menerapkan "{ $arg1 }" ke baris { $arg2 } dan lanjut ke { $arg3 }.

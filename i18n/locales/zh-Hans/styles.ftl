@@ -409,6 +409,8 @@ styles-new-style-83e5cf73 = 新建样式…
 
 styles-edit-style-478f8bcc = 编辑样式…
 
+styles-open-in-style-manager = 在样式管理器中打开
+
 styles-select-lines-with-this-style = 选中所有使用此样式的行
 
 # The style step's foot line: %1 the highlighted style, %2 the active Line's number, %3 the next Line's

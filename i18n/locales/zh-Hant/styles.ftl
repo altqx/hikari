@@ -409,6 +409,8 @@ styles-new-style-83e5cf73 = 新增樣式…
 
 styles-edit-style-478f8bcc = 編輯樣式…
 
+styles-open-in-style-manager = 在樣式管理員中開啟
+
 styles-select-lines-with-this-style = 選取使用此樣式的字幕列
 
 # The style step's foot line: %1 the highlighted style, %2 the active Line's number, %3 the next Line's

@@ -453,6 +453,8 @@ styles-new-style-83e5cf73 = 새 스타일…
 
 styles-edit-style-478f8bcc = 스타일 편집…
 
+styles-open-in-style-manager = 스타일 관리에서 열기
+
 styles-select-lines-with-this-style = 이 스타일을 사용하는 줄 선택
 
 # The style step's foot line: %1 the highlighted style, %2 the active Line's number, %3 the next Line's

@@ -462,6 +462,8 @@ styles-new-style-83e5cf73 = புதிய பாணி…
 
 styles-edit-style-478f8bcc = பாணியைத் திருத்து…
 
+styles-open-in-style-manager = பாணி மேலாளரில் திற
+
 styles-select-lines-with-this-style = இந்தப் பாணியுள்ள வரிகளைத் தேர்ந்தெடு
 
 # The style step's foot line: %1 the highlighted style, %2 the active Line's number, %3 the next Line's
