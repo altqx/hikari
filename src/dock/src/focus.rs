@@ -15,6 +15,7 @@ const PANEL_CYCLE_ORDER: &[&str] = &[
     "History",
     "search",
     "SelectLines",
+    "Export",
     "hikari.automation",
     "spellchecker",
     "Log",

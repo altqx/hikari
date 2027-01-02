@@ -12,8 +12,8 @@ src/shell/src/controls/gallery.rs	Control gallery	debug-build-only control galle
 src/ai-ui/src/component_section.rs	Bun {}	product name and version, untranslated in qt-final too
 src/plugins-ui/src/dialogs.rs	pluginDialogButton_{id}	element id of a plugin dialog button, never shown
 src/settings-ui/src/qt_page.rs	HikariSub	application brand name of the built-in icon theme, untranslated as in qt-final AppearancePage.qml
-src/tools-ui/src/export_dialog/srv3_table.rs	YTSubConverter	product name on a style's tag, untranslated as in qt-final ExportDialog.qml
-src/tools-ui/src/export_dialog.rs	en	example language code in the empty Language field, untranslated as in qt-final ExportDialog.qml
+src/tools-ui/src/export_panel/srv3_table.rs	YTSubConverter	product name on a style's tag, untranslated as in qt-final ExportDialog.qml
+src/tools-ui/src/export_panel/layout.rs	en	example language code in the empty Language field, untranslated as in qt-final ExportDialog.qml
 src/tools-ui/src/find_replace_panel/view.rs	Aa	Match case button face, untranslated as in qt-final SearchTool.qml
 src/tools-ui/src/style_manager_window.rs	styleAlpha{}	element id of a transparency field, never shown
 src/tools-ui/src/style_manager_window.rs	styleColour{}	element id of a colour swatch, never shown

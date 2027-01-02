@@ -382,8 +382,6 @@ export-formatting-colours-and-positions-are = 不保留格式、颜色和定位�
 
 export-before-export-d72ce99d = 导出前处理
 
-export-closing-the-window-keeps-it = 关闭此窗口不会中断导出。
-
 export-stop = 停止
 
 export-stopped-nothing-was-written = 已停止，未写入任何内容。
@@ -410,9 +408,9 @@ export-line-67acc0fb = 第 { $arg1 } 行：{ $arg2 }
 
 export-export = 导出
 
-export-show-the-file = 显示文件
+export-show-in-folder = 在文件夹中显示
 
-export-close = 关闭
+export-show-the-report = 显示报告
 
 export-couldn-t-export-this-file = { $arg1 } 无法导出此文件：{ $arg2 }
 

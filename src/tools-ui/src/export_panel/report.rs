@@ -6,15 +6,18 @@ use gpui::{
 };
 use hikari_document::LineId;
 use hikari_i18n::FluentValue;
-use hikari_shell::controls::{Button, ScrollBar};
+use hikari_shell::controls::{Button, ScrollBar, ToolButton, with_tooltip};
 use hikari_shell::{
     LocaleDirectionExt as _, TypeRole, active_theme, colour_to_rgba, program_direction,
 };
 
-use super::{ExportDialogView, export_hint};
+use super::ExportForm;
+use super::before_export::text;
+use super::layout::export_hint;
 use crate::qt_controls::{POPUP_RADIUS, RADIUS, icon, mono_font_family, role_px};
 
 const HEADER_HEIGHT: f32 = 30.0;
+const HEADER_TITLE: f32 = 160.0;
 const HEADING_HEIGHT: f64 = 24.0;
 const LINE_HEIGHT: f64 = 22.0;
 const TALLEST_LIST: f64 = 8.0 * LINE_HEIGHT + 2.0 * HEADING_HEIGHT;
@@ -53,13 +56,6 @@ enum ListRow {
 }
 
 impl ExportReport {
-    pub(super) fn has_more_to_read(&self) -> bool {
-        let notes = [&self.ran_before, &self.skipped, &self.srv3_saved];
-        !self.nothing_lost
-            || !self.also_saved.is_empty()
-            || notes.into_iter().any(|note| !note.is_empty())
-    }
-
     pub fn line(&self, index: usize) -> Option<(LineId, usize)> {
         let mut index = index;
         for group in &self.lost {
@@ -138,7 +134,7 @@ pub(super) struct ReportList {
 }
 
 impl ReportList {
-    pub(super) fn new(cx: &mut Context<ExportDialogView>) -> Self {
+    pub(super) fn new(cx: &mut Context<ExportForm>) -> Self {
         Self {
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
@@ -152,8 +148,8 @@ impl ReportList {
     }
 }
 
-impl ExportDialogView {
-    pub(super) fn report_panel(
+impl ExportForm {
+    pub(super) fn report_section(
         &self,
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
@@ -164,36 +160,56 @@ impl ExportDialogView {
         } else {
             self.lost_panel(window, cx).into_any_element()
         };
+        let select_hint = (!report.lost.is_empty())
+            .then(|| export_hint(text("export-choose-a-line-to-select", cx), cx));
         let notes = [&report.ran_before, &report.skipped, &report.srv3_saved]
             .into_iter()
             .chain(&report.also_saved)
             .filter(|note| !note.is_empty())
             .map(|note| export_hint(note.clone(), cx));
+        let dir = program_direction(cx);
+        let row = || div().flex().flex_row_for(dir).items_center().gap(px(8.0));
+        let hide = ToolButton::new("exportHideReport", "hide", text("export-hide", cx)).on_click(
+            cx.listener(|this, _, window, cx| {
+                this.reported = false;
+                window.focus(&this.panel_focus, cx);
+                cx.notify();
+            }),
+        );
+        let show = Button::new("exportShowFile", text("export-show-in-folder", cx))
+            .flat()
+            .on_click(cx.listener(|this, _, _, cx| cx.reveal_path(&this.shown_file)));
         div()
+            .debug_selector(|| "exportReport".into())
             .flex()
             .flex_col()
             .gap(px(8.0))
-            .w(px(712.0))
+            .child(
+                row()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(text("export-export-report", cx)),
+                    )
+                    .child(hide),
+            )
             .child(main)
+            .children(select_hint)
             .children(notes)
+            .child(row().child(show))
     }
 
     fn nothing_lost_banner(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let theme = active_theme(cx);
         div()
-            .h(px(HEADER_HEIGHT))
-            .px(px(12.0))
-            .flex()
-            .flex_row_for(program_direction(cx))
-            .items_center()
+            .min_h(px(HEADER_HEIGHT))
+            .px(px(8.0))
+            .py(px(4.0))
             .rounded(px(RADIUS))
             .bg(colour_to_rgba(theme.success_fill()))
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .child(self.report.nothing_lost_text.clone()),
-            )
+            .child(self.report.nothing_lost_text.clone())
     }
 
     fn lost_panel(
@@ -285,7 +301,7 @@ impl ExportDialogView {
             ListRow::Heading { group } => {
                 return div()
                     .h(px(HEADING_HEIGHT as f32))
-                    .ps_for(dir, px(12.0))
+                    .ps_for(dir, px(8.0))
                     .pb(px(2.0))
                     .flex()
                     .flex_row_for(dir)
@@ -306,17 +322,17 @@ impl ExportDialogView {
         });
         let chosen = self.report_list.chosen == Some(index);
         let hover = colour_to_rgba(roles.hover());
-        div()
+        let line = div()
             .id(("exportLostRow", index))
             .role(accesskit::Role::ListItem)
             .aria_label(spoken)
             .aria_selected(chosen)
             .h(px(LINE_HEIGHT as f32))
-            .px(px(12.0))
+            .px(px(8.0))
             .flex()
             .flex_row_for(dir)
             .items_center()
-            .gap(px(12.0))
+            .gap(px(8.0))
             .text_size(role_px(TypeRole::SMALL, cx))
             .cursor_pointer()
             .map(|row| match chosen {
@@ -342,8 +358,8 @@ impl ExportDialogView {
                     .min_w_0()
                     .truncate()
                     .child(group.text.clone()),
-            )
-            .into_any_element()
+            );
+        with_tooltip(line, Some(group.text.clone())).into_any_element()
     }
 
     fn choose_loss_row(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -403,12 +419,15 @@ pub(super) fn titled_panel(
         .flex_col()
         .child(
             div()
-                .h(px(HEADER_HEIGHT))
-                .ps_for(dir, px(12.0))
+                .min_h(px(HEADER_HEIGHT))
+                .ps_for(dir, px(8.0))
                 .pe_for(dir, px(4.0))
+                .py(px(4.0))
                 .flex()
                 .flex_row_for(dir)
+                .flex_wrap()
                 .items_center()
+                .justify_end_for(dir)
                 .gap(px(8.0))
                 .rounded_t(px(POPUP_RADIUS - 1.0))
                 .bg(colour_to_rgba(roles.raised()))
@@ -416,8 +435,7 @@ pub(super) fn titled_panel(
                 .child(
                     div()
                         .flex_1()
-                        .min_w_0()
-                        .truncate()
+                        .min_w(px(HEADER_TITLE))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(title.into()),
                 )

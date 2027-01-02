@@ -382,8 +382,6 @@ export-formatting-colours-and-positions-are = 書式、色、位置は保持さ�
 
 export-before-export-d72ce99d = 書き出し前処理
 
-export-closing-the-window-keeps-it = このウィンドウを閉じても書き出しは継続されます。
-
 export-stop = 停止
 
 export-stopped-nothing-was-written = 停止しました。何も書き込まれていません。
@@ -410,9 +408,9 @@ export-line-67acc0fb = { $arg1 } 行目: { $arg2 }
 
 export-export = 書き出し
 
-export-show-the-file = ファイルを表示
+export-show-in-folder = フォルダーで表示
 
-export-close = 閉じる
+export-show-the-report = レポートを表示
 
 export-couldn-t-export-this-file = { $arg1 } はこのファイルを書き出せませんでした: { $arg2 }
 

@@ -8,7 +8,7 @@ use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_shell::controls::CheckBox;
 use serde_json::{Map, Value, json};
 
-use super::{ExportDialogView, ExportFormat, ExportLineScope};
+use super::{ExportForm, ExportFormat, ExportLineScope};
 use crate::hss_export::{AssContents, HssVersion};
 
 const VERSIONS_KEY: &str = "versions";
@@ -136,7 +136,7 @@ impl MarkedLines {
     }
 }
 
-impl ExportDialogView {
+impl ExportForm {
     pub fn versions_visible(&self) -> bool {
         self.is_hss && self.plugin_format.is_none()
     }
@@ -209,18 +209,12 @@ impl ExportDialogView {
             let this = cx.entity().downgrade();
             CheckBox::new(version.name(), label)
                 .checked(chosen.contains(&version))
-                .disabled(self.reported)
+                .wrap()
                 .on_toggle(move |on, _, cx| {
                     let _ = this.update(cx, |this, cx| this.set_version(version, on, cx));
                 })
         });
-        div()
-            .flex_1()
-            .min_w(px(0.0))
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .children(rows)
+        div().flex().flex_col().gap(px(8.0)).children(rows)
     }
 
     pub(super) fn ass_contents_rows(&self, cx: &Context<Self>) -> Vec<CheckBox> {
@@ -241,7 +235,7 @@ impl ExportDialogView {
             let label = crate::with_app_i18n(cx, |i18n| i18n.get(key).into_owned());
             CheckBox::new(key, label)
                 .checked(is_on)
-                .disabled(self.reported)
+                .wrap()
                 .on_toggle(move |on, _, cx| {
                     let _ = this.update(cx, |this, cx| {
                         let mut contents = this.hss_choices.contents;

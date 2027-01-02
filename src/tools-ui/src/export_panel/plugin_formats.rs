@@ -8,8 +8,8 @@ use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_shell::commit_pending_edits;
 
 use super::{
-    ExportConsent, ExportDialogView, ExportLineScope, ExportReport, ExportWriteError, RunsOn,
-    file_names, folder_text, kept_file_text, write_export,
+    ExportConsent, ExportForm, ExportLineScope, ExportReport, ExportWriteError, WrittenFile,
+    file_names, folder_text, kept_file_text, remember_run, write_export,
 };
 
 /// A file format that a plugin writes.
@@ -60,8 +60,8 @@ fn text(key: &str, args: &[(&'static str, String)], cx: &App) -> String {
     crate::with_app_i18n(cx, |i18n| i18n.format(key, &fluent))
 }
 
-impl ExportDialogView {
-    /// Exports through `format`'s plugin, which only it can end: the dialog waits without Stop.
+impl ExportForm {
+    /// Exports through `format`'s plugin, which only it can end: the form waits without Stop.
     pub(super) fn export_with_plugin(
         &mut self,
         format: PluginExportFormat,
@@ -77,7 +77,7 @@ impl ExportDialogView {
                 return;
             }
         };
-        let own = (self.document_id).and_then(|id| self.workspace.read(cx).destination(id));
+        let own = self.workspace.read(cx).destination(self.document_id);
         let refused =
             folder_text(&destination, cx).or_else(|| kept_file_text(&destination, own, cx));
         if let Some(problem) = refused {
@@ -86,12 +86,11 @@ impl ExportDialogView {
             return;
         }
         self.destination = destination.to_string_lossy().into_owned();
-        if destination.exists() && !consent.replace.contains(&destination) {
+        if consent.must_ask_about(&destination) {
             self.ask_to_replace(vec![destination], consent, cx);
             return;
         }
-        let session = self.target_session(cx);
-        let (Some(document), Some(session)) = (self.document_id, session) else {
+        let Some(session) = self.target_session(cx) else {
             self.problem = nothing(cx);
             self.show_problems = false;
             return;
@@ -112,14 +111,14 @@ impl ExportDialogView {
         };
         let request = PluginExport {
             format: format.id,
-            document,
+            document: self.document_id,
             destination: destination.clone(),
             lines,
             frame_rate: self.parsed_fps(),
         };
         let signals = self.show_running(cx);
         let this = cx.entity();
-        cx.default_global::<RunsOn>().0 = Some(this.clone());
+        remember_run(&this, cx);
         let done = move |exported: Result<PluginExported, String>, cx: &mut App| {
             this.update(cx, |this, cx| {
                 let is_this_run = (this.running.as_ref())
@@ -127,6 +126,7 @@ impl ExportDialogView {
                 if is_this_run {
                     this.end_run(cx);
                     this.finish_plugin_export(destination, exported, cx);
+                    this.tell_unless_seen(cx);
                     cx.notify();
                 }
             });
@@ -153,6 +153,7 @@ impl ExportDialogView {
             return;
         }
         self.save_remembered_choice(cx);
+        self.written.add(WrittenFile::now(&destination));
         self.shown_file.clone_from(&destination);
         let mut saved = FluentArgs::new();
         saved.set("arg1", FluentValue::from(file_names(&[&destination])));
@@ -166,8 +167,7 @@ impl ExportDialogView {
             nothing_lost: true,
             ..ExportReport::default()
         };
-        self.reported = true;
-        self.close_when_nothing_to_read(cx);
+        self.show_reported(cx);
     }
 
     pub(super) fn show_write_error(

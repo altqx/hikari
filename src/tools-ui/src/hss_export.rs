@@ -18,7 +18,7 @@ use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{SettingsHandle, WorkspaceHandle};
 use hikari_workspace::nearest_project_root;
 
-pub use crate::export_dialog::refusal_text;
+pub use crate::export_panel::refusal_text;
 
 /// The version that compiled files name as their maker.
 pub struct AppVersion(pub String);

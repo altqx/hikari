@@ -30,7 +30,7 @@ This is HikariSub's specification, on the `main` branch (`0.1.0-beta.7`, the nat
 | Agent panel | The panel in the left side bar in Quiet: folded reads, change rows, ask cards with warning and danger edges, the meter over the composer, a running turn (#1205) | [Agent panel](ux/agent-panel.md) |
 | Karaoke templater | Karaoke Templater 2.1.7 as Aegisub 3.2.2, locked on a template corpus; HikariSub's named improvements (KE1) | [Karaoke templater](karaoke-templater.md) |
 | Export as… | A copy in SRT, WebVTT, YouTube SBV, plain text, MicroDVD, MPL2 or TMPlayer; the open Document is never changed; a per-Line report of what each format drops (EX1) | [Export](export.md) |
-| Export as and Collect fonts | The report under Export as's form, Collect fonts as a list with a status per font, runs that go on as a card with the window closed (#1205) | [Export as and Collect fonts](ux/exporting-mode.md) |
+| Export as and Collect fonts | Export as as a panel that follows the active Document, with its report under the form; Collect fonts as a list with a status per font; runs that go on as a card while out of sight (#1205) | [Export as and Collect fonts](ux/exporting-mode.md) |
 | Home page | Desk: actions, one Continue card, Recent with Files \| Projects; What's New built in, Plugins and AI-off cards (#1205, Q810) | [Home page](ux/home-page.md) |
 | Getting started | Steps on the side; plugin and icon themes, six layouts, an AI step, Discord, a Ready summary (#1205, Q811) | [Getting started](ux/getting-started.md) |
 | Import lyrics… | LRC (plain and word-timed), TTML, and KRC/QRC decoded to text, into the open file as one undo step or into a new file; encoding detection; encrypted files refused (AU23) | [Lyrics import](lyrics-import.md) |

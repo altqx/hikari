@@ -104,6 +104,7 @@ const PANEL_ORDER: &[&str] = &[
     ids::EXPLORER,
     ids::SOURCE_CONTROL,
     ids::PULL_REQUESTS,
+    ids::EXPORT,
     ids::CHAPTERS,
     ids::MUX_QUEUE,
     ids::PLUGINS,

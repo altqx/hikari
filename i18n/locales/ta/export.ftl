@@ -410,8 +410,6 @@ export-formatting-colours-and-positions-are = வடிவமைப்பு, �
 
 export-before-export-d72ce99d = ஏற்றுமதிக்கு முன்
 
-export-closing-the-window-keeps-it = இந்தச் சாளரத்தை மூடினாலும் ஏற்றுமதி நிற்காது.
-
 export-stop = நிறுத்து
 
 export-stopped-nothing-was-written = நிறுத்தப்பட்டது. எதுவும் எழுதப்படவில்லை.
@@ -458,9 +456,9 @@ export-line-67acc0fb = வரி { $arg1 }: { $arg2 }
 
 export-export = ஏற்றுமதி
 
-export-show-the-file = கோப்பைக் காட்டு
+export-show-in-folder = கோப்புறையில் காட்டு
 
-export-close = மூடு
+export-show-the-report = அறிக்கையைக் காட்டு
 
 export-couldn-t-export-this-file = { $arg1 } இந்தக் கோப்பை ஏற்றுமதி செய்ய முடியவில்லை: { $arg2 }
 

@@ -2,18 +2,17 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, Empty, Entity, FontWeight, IntoElement,
+    AnyElement, App, AppContext as _, Bounds, Context, Empty, FontWeight, IntoElement,
     KeyDownEvent, ParentElement as _, Pixels, SharedString, Styled as _, Window, div, prelude::*,
     px,
 };
-use hikari_document::DocumentId;
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_settings::Tier;
 use hikari_shell::controls::{Button, CheckBox, TierChip, ToolButton};
 use hikari_shell::{
-    ContextMenuHost, ContextMenuSpec, I18nHandle, Keymap, KeymapHandle, LiteralMenuItem,
-    LocaleDirectionExt as _, MenuItem, TypeRole, UiFont, active_theme, colour_to_rgba,
-    document_settings_window, measured, program_direction, show_context_menu,
+    ContextMenuSpec, I18nHandle, LiteralMenuItem, LocaleDirectionExt as _, MenuItem, TypeRole,
+    UiFont, active_theme, colour_to_rgba, document_settings_window, measured, program_direction,
+    show_context_menu,
 };
 use hikari_tools::export_steps::{
     AvailableStep, ExportScriptInfo, ExportStep, ExportStepOutcome, ExportStepSettings,
@@ -23,18 +22,19 @@ use hikari_tools::export_steps::{
 };
 use serde_json::{Value, json};
 
+use super::layout::export_hint;
 use super::recipes::RecipePopover;
 use super::step_settings::{
     CLEANUPS, RateFields, ScriptQuestion, flag, is_constant, number, tag_kinds,
 };
-use super::{ExportDialogView, ExportFiltersToSave, export_hint, loaded_scripts};
+use super::{ExportFiltersToSave, ExportForm, loaded_scripts};
 use crate::qt_controls::{icon, role_px};
 use crate::style_catalogues::project_root;
 
-const HEADER_HEIGHT: f32 = 30.0;
+const HEADER_TEXT: f32 = 150.0;
 const POPUP_RADIUS: f32 = 6.0;
-const CHIP_HEIGHT: f32 = 24.0;
 const ICON: f32 = 16.0;
+pub(super) const SETTINGS_INSET: f32 = 8.0;
 
 const NO_STEPS: &str = "none";
 const CHOOSE: &str = "choose";
@@ -298,7 +298,6 @@ impl BeforeExportState {
 
 #[derive(Default)]
 pub(super) struct StepsUi {
-    menu: Option<Entity<ContextMenuHost>>,
     from_file: Vec<ExportStep>,
     recipe_button: Rc<Cell<Bounds<Pixels>>>,
     pub(super) popover: Option<RecipePopover>,
@@ -316,9 +315,11 @@ fn menu_row(id: &'static str, key: &str, icon: &'static str, enabled: bool, cx: 
         .into()
 }
 
-impl ExportDialogView {
-    pub(super) fn load_before_export(&mut self, document: DocumentId, cx: &mut Context<Self>) {
-        self.before_export = BeforeExportState::new(&loaded_scripts(cx).scripts);
+impl ExportForm {
+    /// Reads the scripts, the file's own steps and the saved recipes as they are now.
+    pub(super) fn refresh_steps(&mut self, cx: &mut Context<Self>) {
+        let document = self.document_id;
+        (self.before_export).update_scripts(&loaded_scripts(cx).scripts);
         let recorded = (cx.try_global::<ExportFiltersToSave>())
             .and_then(|saved| saved.0.get(&document))
             .map(|line| export_filter_names_from_line(line));
@@ -328,25 +329,9 @@ impl ExportDialogView {
                 .unwrap_or_default()
         });
         let available = &self.before_export.available;
-        self.steps_ui = StepsUi {
-            menu: self.steps_ui.menu.take(),
-            asked: self.steps_ui.asked,
-            from_file: recipe_from_export_filters(&names, available).steps,
-            ..StepsUi::default()
-        };
+        self.steps_ui.from_file = recipe_from_export_filters(&names, available).steps;
         let project = project_root(document_settings_window(document, cx), cx);
         self.load_recipes(project, cx);
-    }
-
-    fn menu_host(&mut self, cx: &mut Context<Self>) -> Option<Entity<ContextMenuHost>> {
-        if self.steps_ui.menu.is_none() {
-            let i18n = cx.try_global::<I18nHandle>()?.0.clone();
-            let keymap = cx
-                .try_global::<KeymapHandle>()
-                .map_or_else(Keymap::with_defaults, |k| k.0.read(cx).keymap().clone());
-            self.steps_ui.menu = Some(cx.new(|_| ContextMenuHost::new(i18n, keymap)));
-        }
-        self.steps_ui.menu.clone()
     }
 
     fn forget_shown_settings(&mut self) {
@@ -414,6 +399,7 @@ impl ExportDialogView {
     }
 
     fn open_recipe_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.refresh_steps(cx);
         let bounds = self.steps_ui.recipe_button.get();
         let view = cx.entity().downgrade();
         let menu = ContextMenuSpec::new(bounds.bottom_left(), self.recipe_menu(cx))
@@ -521,16 +507,13 @@ impl ExportDialogView {
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         self.update_managed_recipes(window, cx);
-        let menu = self.menu_host(cx);
         let state = &self.before_export;
         let mut column = div()
             .debug_selector(|| "beforeExport".into())
-            .flex_1()
-            .min_w(px(0.0))
             .flex()
             .flex_col()
             .gap(px(6.0))
-            .child(self.recipe_row(cx));
+            .children(self.recipe_rows(cx));
         if !state.steps.is_empty() && state.steps_visible {
             column = column.child(self.steps_panel(window, cx));
         }
@@ -546,17 +529,11 @@ impl ExportDialogView {
             .map(|warning: SharedString| export_hint(warning, cx).text_color(ink))
             .collect();
         let column = column.children(warnings);
-        let popups = div()
-            .absolute()
-            .size_0()
-            .children(self.recipe_popover(cx))
-            .children(menu);
-        column
-            .children(self.failed_steps_panel(window, cx))
-            .child(popups)
+        let popups = div().absolute().size_0().children(self.recipe_popover(cx));
+        column.children(self.failed_steps_panel(cx)).child(popups)
     }
 
-    fn recipe_row(&self, cx: &mut Context<Self>) -> gpui::Div {
+    fn recipe_rows(&self, cx: &mut Context<Self>) -> [gpui::Div; 2] {
         let state = &self.before_export;
         let label = crate::with_app_i18n(cx, |i18n| state.label(i18n));
         let toggle = if state.steps.is_empty() {
@@ -568,39 +545,47 @@ impl ExportDialogView {
         };
         let recipe = Button::new("beforeExportRecipe", label.clone())
             .aria_label(text_1("export-before-export-b309536e", label, cx))
-            .min_width(0.0)
-            .disabled(self.reported)
+            .elide()
             .on_click(cx.listener(|this, _, window, cx| this.open_recipe_menu(window, cx)));
         let tier = state.recipe.as_ref().map(|(_, tier)| *tier);
         let chip = tier
             .filter(|_| self.recipes.has_project())
             .zip(cx.try_global::<I18nHandle>())
             .map(|(tier, i18n)| TierChip::new("beforeExportTier", &i18n.0, tier));
-        div()
-            .flex()
-            .flex_row_for(program_direction(cx))
-            .items_center()
-            .gap(px(8.0))
-            .child(measured(&self.steps_ui.recipe_button, div().child(recipe)))
-            .children(chip)
-            .when(state.is_changed(), |row| {
-                row.child(export_hint(text("export-changed", cx), cx).w_auto())
-            })
-            .child(div().flex_1())
-            .child(
-                Button::new("beforeExportToggle", text(toggle, cx))
-                    .flat()
-                    .disabled(self.reported)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        let state = &mut this.before_export;
-                        if state.steps.is_empty() {
-                            state.add_steps();
-                        } else {
-                            state.steps_visible = !state.steps_visible;
-                        }
-                        cx.notify();
-                    })),
-            )
+        let row = || {
+            div()
+                .flex()
+                .flex_row_for(program_direction(cx))
+                .items_center()
+                .gap(px(8.0))
+        };
+        let toggle = Button::new("beforeExportToggle", text(toggle, cx))
+            .flat()
+            .on_click(cx.listener(|this, _, _, cx| {
+                let state = &mut this.before_export;
+                if state.steps.is_empty() {
+                    this.refresh_steps(cx);
+                    this.before_export.add_steps();
+                } else {
+                    state.steps_visible = !state.steps_visible;
+                }
+                cx.notify();
+            }));
+        let caption = export_hint(text("export-before-export-d72ce99d", cx), cx);
+        [
+            row()
+                .child(caption.flex_1().min_w_0())
+                .child(div().flex_none().child(toggle)),
+            row()
+                .child(measured(
+                    &self.steps_ui.recipe_button,
+                    div().min_w_0().flex().child(recipe),
+                ))
+                .children(chip)
+                .when(state.is_changed(), |row| {
+                    row.child(export_hint(text("export-changed", cx), cx).w_auto())
+                }),
+        ]
     }
 
     fn steps_panel(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
@@ -612,26 +597,26 @@ impl ExportDialogView {
             text("export-save-recipe-cfd621c9", cx),
         )
         .flat()
-        .disabled(self.reported)
         .on_click({
             let bounds = bounds.clone();
             cx.listener(move |this, _, window, cx| this.open_save_recipe(bounds.get(), window, cx))
         });
         let header = div()
-            .h(px(HEADER_HEIGHT))
-            .ps_for(dir, px(12.0))
+            .ps_for(dir, px(8.0))
             .pe_for(dir, px(4.0))
+            .py(px(3.0))
             .flex()
             .flex_row_for(dir)
+            .flex_wrap()
             .items_center()
-            .gap(px(8.0))
+            .justify_end_for(dir)
+            .gap(px(4.0))
             .rounded_t(px(POPUP_RADIUS - 1.0))
             .bg(colour_to_rgba(roles.raised()))
             .child(
                 export_hint(text("export-run-in-this-order-on", cx), cx)
                     .flex_1()
-                    .min_w_0()
-                    .truncate(),
+                    .min_w(px(HEADER_TEXT)),
             )
             .child(measured(&bounds, div().child(save)));
         let rows: Vec<_> = (0..self.before_export.steps.len())
@@ -657,13 +642,23 @@ impl ExportDialogView {
         let (missing, open) = (state.is_missing(step), state.settings_open == Some(index));
         let runs = step.on && !missing;
         let name = state.name_of(step);
+        let script = state.script_of(&step.id);
+        let kind = match lua_step_parts(&step.id) {
+            Some(_) if missing || script.is_empty() => None,
+            Some(_) => Some(text_1("export-lua", script, cx)),
+            None => Some(text("export-built-in", cx)),
+        };
         let summary = crate::with_app_i18n(cx, |i18n| state.summary(step, i18n));
+        let summary = (kind.into_iter().map(String::from))
+            .chain(Some(summary).filter(|summary| !summary.is_empty()))
+            .collect::<Vec<_>>()
+            .join(" · ");
         let ink = |strong: bool| colour_to_rgba(if strong { roles.text() } else { roles.muted() });
         let view = cx.entity().downgrade();
         let on = CheckBox::new("on", "")
             .aria_label(text_1("export-run", name.clone(), cx))
             .checked(runs)
-            .disabled(missing || self.reported)
+            .disabled(missing)
             .on_toggle(move |on, _, cx| {
                 let _ = view.update(cx, |this, cx| {
                     this.before_export.set_on(index, on);
@@ -693,9 +688,7 @@ impl ExportDialogView {
             .flex_none()
             .size(px(ICON))
             .child(icon("vector-drag", ICON, roles.muted()))
-            .when(!self.reported, |grip| {
-                grip.on_drag(DraggedStep(index), |_, _, _, cx| cx.new(|_| Empty))
-            });
+            .on_drag(DraggedStep(index), |_, _, _, cx| cx.new(|_| Empty));
         let names = div()
             .flex_1()
             .min_w_0()
@@ -704,7 +697,6 @@ impl ExportDialogView {
             .text_align_for(dir)
             .child(
                 div()
-                    .truncate()
                     .line_height(font.role_line_height(TypeRole::BODY))
                     .when(runs, |name| name.font_weight(FontWeight::SEMIBOLD))
                     .text_color(ink(runs))
@@ -718,44 +710,22 @@ impl ExportDialogView {
                 };
                 names.child(
                     div()
-                        .truncate()
                         .text_size(small)
                         .line_height(font.role_line_height(TypeRole::SMALL))
                         .text_color(colour_to_rgba(ink))
                         .child(summary),
                 )
             });
-        let script = state.script_of(&step.id);
-        let kind = match lua_step_parts(&step.id) {
-            Some(_) => (!script.is_empty()).then(|| text_1("export-lua", script, cx)),
-            None => Some(text("export-built-in", cx)),
-        };
-        let chip = kind.map(|kind| {
-            div()
-                .flex_none()
-                .h(px(CHIP_HEIGHT))
-                .px(px(8.0))
-                .flex()
-                .items_center()
-                .rounded_full()
-                .border_1()
-                .border_color(colour_to_rgba(roles.line()))
-                .text_size(role_px(TypeRole::CAPTION, cx))
-                .text_color(ink(false))
-                .child(kind)
-        });
         let settings = state.has_settings(&step.id).then(|| {
             let label = text_1("export-settings-for", name.clone(), cx);
             ToolButton::new("settings", "settings", label)
                 .checked(open)
-                .disabled(self.reported)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.toggle_settings(index, window, cx);
                 }))
         });
         let bounds = Rc::<Cell<Bounds<Pixels>>>::default();
         let more = ToolButton::new("more", "menu-more", text_1("export-more-for", name, cx))
-            .disabled(self.reported)
             .on_click({
                 let bounds = bounds.clone();
                 cx.listener(move |this, _, window, cx| {
@@ -773,7 +743,7 @@ impl ExportDialogView {
             .flex()
             .flex_row_for(dir)
             .items_center()
-            .gap(px(8.0))
+            .gap(px(4.0))
             .when(open, |line| line.bg(colour_to_rgba(roles.select())))
             .drag_over::<DraggedStep>(move |line, _, _, _| line.bg(colour_to_rgba(roles.hover())))
             .on_drop(cx.listener(move |this, dragged: &DraggedStep, _, cx| {
@@ -782,9 +752,10 @@ impl ExportDialogView {
             .child(grip)
             .child(on)
             .child(names)
-            .children(chip)
             .children(settings)
-            .child(measured(&bounds, div().child(more)));
+            .child(
+                measured(&bounds, div().child(more)).debug_selector(|| "beforeExportMore".into()),
+            );
         let settings = open
             .then(|| self.step_settings(index, window, cx))
             .flatten();
@@ -793,8 +764,8 @@ impl ExportDialogView {
             .child(line)
             .children(settings.map(|settings| {
                 div()
-                    .ps_for(dir, px(28.0))
-                    .pe_for(dir, px(8.0))
+                    .ps_for(dir, px(SETTINGS_INSET))
+                    .pe_for(dir, px(SETTINGS_INSET))
                     .pb(px(8.0))
                     .child(settings)
             }))

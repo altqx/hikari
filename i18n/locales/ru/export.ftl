@@ -424,8 +424,6 @@ export-formatting-colours-and-positions-are = Оформление, цвета �
 
 export-before-export-d72ce99d = Перед экспортом
 
-export-closing-the-window-keeps-it = Закрытие этого окна не остановит экспорт.
-
 export-stop = Остановить
 
 export-stopped-nothing-was-written = Остановлено. Ничего не записано.
@@ -482,9 +480,9 @@ export-line-67acc0fb = Строка { $arg1 }: { $arg2 }
 
 export-export = Экспортировать
 
-export-show-the-file = Показать файл
+export-show-in-folder = Показать в папке
 
-export-close = Закрыть
+export-show-the-report = Показать отчёт
 
 export-couldn-t-export-this-file = { $arg1 } не смог экспортировать этот файл: { $arg2 }
 

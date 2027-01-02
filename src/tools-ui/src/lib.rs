@@ -3,7 +3,7 @@
 pub mod attachments_window;
 pub mod cloud_styles;
 pub mod dialog_window;
-pub mod export_dialog;
+pub mod export_panel;
 pub mod external_problems;
 mod file_data_form;
 mod file_notice;
@@ -87,15 +87,15 @@ pub(crate) fn refused_edit_key(session: &DocumentSession) -> Option<&'static str
     })
 }
 
-pub use export_dialog::{
-    BeforeExportState, EXPORT_COMMAND_ID, EXPORT_FORMATS, ExportDialogView, ExportFormatMeta,
-    ExportFrameTimes, ExportLineScope, ExportLossGroup, ExportQuestion, ExportQuestionKind,
-    ExportReport, ExportScripts, ExportVideoFps, LoadedExportScripts, PluginExport,
-    PluginExportDone, PluginExportFormat, PluginExported, PluginExports, ScriptSettingsRequest,
-    Srv3ColourSlot, Srv3StyleRowState, Srv3StyleUse, encode_text_for_export,
-    export_filters_to_save, format_meta, format_meta_by_id, format_takes_encoding,
-    format_uses_frames, is_ttml_format, is_valid_language_tag, loss_description_with,
-    loss_kind_label_with, open_export_window,
+pub use export_panel::{
+    BeforeExportState, EXPORT_COMMAND_ID, EXPORT_FORMATS, EXPORT_PANEL_NAME, ExportForm,
+    ExportFormatMeta, ExportFrameTimes, ExportLineScope, ExportLossGroup, ExportPanel,
+    ExportPanelRegistration, ExportQuestion, ExportQuestionKind, ExportReport, ExportScripts,
+    ExportVideoFps, LoadedExportScripts, PluginExport, PluginExportDone, PluginExportFormat,
+    PluginExported, PluginExports, ScriptSettingsRequest, Srv3ColourSlot, Srv3StyleRowState,
+    Srv3StyleUse, encode_text_for_export, export_filters_to_save, format_meta, format_meta_by_id,
+    format_takes_encoding, format_uses_frames, is_ttml_format, is_valid_language_tag,
+    loss_description_with, loss_kind_label_with, open_export_panel,
 };
 pub use external_problems::{
     ExternalProblems, ExternalProblemsChanged, ExternalSet, ExternalSetKey, external_problems,
@@ -472,10 +472,10 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
         let own = (ws.active_document())
             .filter(|_| target.format == ExportFormat::Ass || hss.is_some())
             .and_then(|id| ws.destination(id));
-        if let Some(reason) = export_dialog::kept_file_text(&dest, own, cx) {
+        if let Some(reason) = export_panel::kept_file_text(&dest, own, cx) {
             return Err(CommandError::Execution(reason));
         }
-        let document = export_dialog::document_with_draft(session_entity.read(cx));
+        let document = export_panel::document_with_draft(session_entity.read(cx));
         let options = ExportOptions {
             lines: scope.lines(&session_entity, cx),
             ..Default::default()
@@ -505,7 +505,7 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
         }
         let cancel = AtomicBool::new(false);
         let ctx = ExportStepsContext {
-            timecodes: export_dialog::export_frame_times(cx),
+            timecodes: export_panel::export_frame_times(cx),
             filters: None,
             started: None,
         };
@@ -527,20 +527,20 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
                 ran_steps.push(step.name.clone());
             }
         }
-        export_dialog::keep_step_lines(&mut options.lines, &before, &steps_result.document);
+        export_panel::keep_step_lines(&mut options.lines, &before, &steps_result.document);
         working_doc = steps_result.document;
     }
 
     let exported = export_document(&working_doc, target.format, &options);
     if !exported.refusal.is_empty() {
-        let reason = export_dialog::refusal_text(&exported.refusal, cx);
+        let reason = export_panel::refusal_text(&exported.refusal, cx);
         return Err(CommandError::Execution(reason));
     }
     let mut bytes = exported.bytes;
     if is_ass_of_hss && has_changed_generated_lines(&bytes) {
         bytes = without_source_stamp(&bytes);
     }
-    export_dialog::write_export(&dest, &bytes)
+    export_panel::write_export(&dest, &bytes)
         .map_err(|err| CommandError::Execution(err.text(&dest, cx)))?;
 
     Ok(json!({
@@ -577,6 +577,7 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
             store.register(SelectLinesPanelRegistration);
             store.register(ShiftTimesPanelRegistration);
             store.register(minor_dialogs::RemoveTagsPanelRegistration);
+            store.register(ExportPanelRegistration);
             store.register(TimingPostprocessorPanelRegistration);
             store.register(StyleManagerPanelRegistration);
             store.register(ProblemsPanelRegistration);
@@ -618,10 +619,10 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
             translation_panel::register_translation_mode_state(reg);
             translation_matching::register_translation_matching_commands(reg);
 
-            reg.register_handler(EXPORT_COMMAND_ID, |args, window, cx| {
+            reg.register_handler(EXPORT_COMMAND_ID, |args, _window, cx| {
                 if is_empty_command_args(args) {
-                    open_export_window(window, cx)?;
-                    return Ok(json!({ "dialog": "export" }));
+                    open_export_panel(cx)?;
+                    return Ok(json!({ "panel": EXPORT_PANEL_NAME }));
                 }
                 run_export_command(args, cx)
             });

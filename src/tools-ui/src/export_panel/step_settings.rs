@@ -15,14 +15,14 @@ use hikari_tools::export_steps::{
     TRANSFORM_FRAME_RATE_STEP, lua_step_parts,
 };
 
-use super::before_export::{muted, text, text_1};
-use super::{ExportDialogView, ExportScripts, ScriptSettingsRequest, fps_text, video_fps};
+use super::before_export::{SETTINGS_INSET, muted, text, text_1};
+use super::{ExportForm, ExportScripts, ScriptSettingsRequest, fps_text, video_fps};
 use crate::qt_controls::text_width;
 
 const RATE_WIDTH: f32 = 80.0;
 const ROW_GAP: f32 = 4.0;
 const COLUMN_GAP: f32 = 12.0;
-const COLUMNS: usize = 3;
+const MOST_COLUMNS: usize = 3;
 const PROBLEM_HEIGHT: f32 = 132.0;
 
 const SCOPES: [(&str, &str); 3] = [
@@ -132,7 +132,14 @@ pub(super) struct ScriptQuestion {
     _stop: StopOnDrop,
 }
 
-impl ExportDialogView {
+impl ExportForm {
+    pub(super) fn close_settings(&mut self) {
+        self.before_export.settings_open = None;
+        self.steps_ui.script = None;
+        self.steps_ui.rates = None;
+        self.steps_ui.popover = None;
+    }
+
     pub(super) fn toggle_settings(
         &mut self,
         index: usize,
@@ -279,8 +286,8 @@ impl ExportDialogView {
     ) -> CheckBox {
         let view = cx.entity().downgrade();
         CheckBox::new(key, text(label, cx))
+            .wrap()
             .checked(flag(&step.settings, key))
-            .disabled(self.reported)
             .on_toggle(move |on, _, cx| {
                 let _ = view.update(cx, |this, cx| {
                     this.change_setting(index, key, ExportStepValue::Bool(on), cx);
@@ -307,7 +314,6 @@ impl ExportDialogView {
             + px(ComboBox::TEXT_MARGINS);
         let scope_box = ComboBox::new("scope", scopes, Some(scope))
             .aria_label(blocks.clone())
-            .disabled(self.reported)
             .on_select(move |chosen, _, cx| {
                 let _ = view.update(cx, |this, cx| {
                     let scope = ExportStepValue::Text(SCOPES[chosen].0.to_owned());
@@ -318,20 +324,20 @@ impl ExportDialogView {
         let chosen = tag_kinds(&step.settings);
         let names = TAG_KINDS.map(|key| text(key, cx));
         let box_width = CheckBox::natural_width(&SharedString::default(), window);
-        let widths: [f32; COLUMNS] = std::array::from_fn(|column| {
-            (names.iter().skip(column).step_by(COLUMNS))
-                .map(|name| {
-                    box_width + f32::from(text_width(name, FontWeight::NORMAL, window, cx)).ceil()
-                })
-                .fold(0.0, f32::max)
-        });
+        let widest = names
+            .iter()
+            .map(|name| {
+                box_width + f32::from(text_width(name, FontWeight::NORMAL, window, cx)).ceil()
+            })
+            .fold(1.0, f32::max);
+        let room = self.form_width() - 2.0 * (SETTINGS_INSET + 1.0) + COLUMN_GAP;
+        let columns = ((room / (widest + COLUMN_GAP)) as usize).clamp(1, MOST_COLUMNS);
         let kinds: Vec<_> = (names.into_iter().enumerate())
             .map(|(kind, name)| {
                 let view = cx.entity().downgrade();
                 let chosen = chosen.clone();
                 let kind_box = CheckBox::new(kind, name)
                     .checked(chosen.contains(&kind))
-                    .disabled(self.reported)
                     .on_toggle(move |on, _, cx| {
                         let mut next = chosen.clone();
                         next.retain(|other| *other != kind);
@@ -345,11 +351,7 @@ impl ExportDialogView {
                             this.change_setting(index, "families", kinds, cx);
                         });
                     });
-                div()
-                    .w(px(widths[kind % COLUMNS]))
-                    .flex_none()
-                    .child(kind_box)
-                    .into_any_element()
+                div().flex_1().min_w_0().child(kind_box).into_any_element()
             })
             .collect();
         let mut kinds = kinds.into_iter();
@@ -360,7 +362,7 @@ impl ExportDialogView {
                     .flex()
                     .flex_row_for(dir)
                     .gap(px(COLUMN_GAP))
-                    .children(kinds.by_ref().take(COLUMNS)),
+                    .children(kinds.by_ref().take(columns)),
             );
         }
         let cleanups: Vec<_> = (CLEANUPS.into_iter())
@@ -375,7 +377,7 @@ impl ExportDialogView {
             .child(
                 settings_row(cx)
                     .child(blocks)
-                    .child(div().w(scope_width).child(scope_box)),
+                    .child(div().w(scope_width).max_w_full().child(scope_box)),
             )
             .child(table)
             .children(cleanups)
@@ -395,7 +397,7 @@ impl ExportDialogView {
             div().w(px(RATE_WIDTH)).flex_none().child(
                 TextField::new(id, state)
                     .filter(rate_input)
-                    .disabled(!used || self.reported)
+                    .disabled(!used)
                     .aria_label(text(label, cx)),
             )
         };
@@ -410,7 +412,6 @@ impl ExportDialogView {
             let input = fields.input.clone();
             Button::new("inputFromVideo", text("export-from-video", cx))
                 .icon("fps-from-video")
-                .disabled(self.reported)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     input.update(cx, |field, cx| field.set_value(fps_text(fps), window, cx));
                     this.change_setting(index, "input", ExportStepValue::Float(fps), cx);
@@ -419,8 +420,8 @@ impl ExportDialogView {
         let output = |id: &'static str, label: &str, value: &'static str, on: bool, cx: &App| {
             let view = view.clone();
             CheckBox::radio(id, text(label, cx))
+                .wrap()
                 .checked(on)
-                .disabled(self.reported)
                 .on_toggle(move |on, _, cx| {
                     if on {
                         let _ = view.update(cx, |this, cx| {
@@ -482,7 +483,13 @@ impl ExportDialogView {
                     .overflow_y_scroll()
                     .child(FieldError::new("settingsProblemText", why.clone())),
             ),
-            Some(ScriptSettings::Shown(view)) => column.child(view.clone()),
+            Some(ScriptSettings::Shown(view)) => column.child(
+                div()
+                    .id("scriptSettings")
+                    .w_full()
+                    .overflow_x_scroll()
+                    .child(view.clone()),
+            ),
             None => column,
         }
         .into_any_element()
@@ -493,7 +500,7 @@ fn rate_field(
     step: &ExportStep,
     key: &'static str,
     window: &mut Window,
-    cx: &mut Context<ExportDialogView>,
+    cx: &mut Context<ExportForm>,
 ) -> (Entity<InputState>, Subscription) {
     let shown = fps_text(number(&step.settings, key));
     let field = cx.new(|cx| InputState::new(window, cx).default_value(shown));
