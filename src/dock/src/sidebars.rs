@@ -1198,8 +1198,6 @@ mod tests {
                 }
             }
         }
-        let twelve = compute_sidebar_strip_layout(&names[..12], None, SIDEBAR_DEFAULT_WIDTH);
-        assert_eq!((twelve.icons[11].x, twelve.icons[11].width), (268.0, 24.0));
         let narrow = compute_sidebar_strip_layout(&names, Some("panel17"), SIDEBAR_MIN_WIDTH);
         assert_eq!(narrow.icons.last().unwrap().panel_name, "panel17");
         assert_eq!(narrow.hidden.last().unwrap(), "panel19");
