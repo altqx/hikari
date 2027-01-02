@@ -35,20 +35,24 @@ use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_seams::{EditorField, TextOffsetSpace};
 use hikari_settings::{SettingValue, SettingsStorage as _, WindowId, find_setting, ids};
 use hikari_shell::controls::{
-    Button, CheckBox, ComboBox, FieldAlign, FieldError, Segment, SegmentedButtons, TextField,
+    Button, CheckBox, ComboBox, FieldAlign, FieldError, FooterRole, Segment, SegmentedButtons,
+    TextField, footer_buttons,
 };
 use hikari_shell::{
-    BackgroundRun, CommandRegistry, DocumentSessionEntity, EditorFocusEntity, FileDialogOutcome,
-    FileDialogRole, FileDialogService, FileFilter, I18nEntity, I18nHandle, LocaleChanged,
-    LocaleDirectionExt as _, MessageBoxOutcome, MessageBoxSpec, MessageChoice, MessageChoiceRole,
-    MessageHost, NoticeSeverity, RunCard, SaveFileRequest, SettingsEntity, TypeRole, UiFont,
-    WorkspaceEntity, active_theme, all_files_filter, colour_to_rgba, commit_pending_edits,
-    program_direction, run_line, show_line_in_grid, shown_lines, waiting_hss_lua,
+    BackgroundRun, CommandRegistry, DocumentSessionChanged, DocumentSessionEntity,
+    EditorFocusEntity, FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter,
+    I18nEntity, I18nHandle, LocaleChanged, LocaleDirectionExt as _, MessageBoxOutcome,
+    MessageBoxSpec, MessageChoice, MessageChoiceRole, MessageHost, NoticeSeverity, RunCard,
+    SaveFileRequest, SettingsEntity, TypeRole, UiFont, WorkspaceChanged, WorkspaceEntity,
+    active_theme, all_files_filter, colour_to_rgba, commit_pending_edits, program_direction,
+    run_line, show_line_in_grid, shown_lines, waiting_hss_lua,
 };
 
 use crate::dialog_window::{
-    DialogLayout, DialogWindowSpec, is_dialog_open, open_dialog_view, workspace_and_settings,
+    DialogLayout, DialogWindowSpec, is_dialog_open, open_dialog_of, open_dialog_view,
+    workspace_and_settings,
 };
+use crate::file_notice::post_file_notice;
 use crate::hss_export::{
     AskAboutLua, HssExport, HssNotExported, HssVersion, remember_finished_ass, srv3_options_to_save,
 };
@@ -618,6 +622,7 @@ pub struct ExportDialogView {
 
     srv3_rows: Vec<Srv3StyleRowState>,
     srv3_focus: Vec<srv3_table::Srv3RowFocus>,
+    styles_changed: bool,
     srv3_show_all: bool,
     srv3_colours: Srv3Colours,
     before_export: BeforeExportState,
@@ -632,6 +637,7 @@ pub struct ExportDialogView {
     shown_file: PathBuf,
 
     question: Option<ExportQuestion>,
+    asked_job: Option<Box<ExportJob>>,
     messages: Entity<MessageHost>,
     problem: String,
     show_problems: bool,
@@ -646,7 +652,8 @@ pub struct ExportDialogView {
 
     widgets: Option<ExportWidgets>,
     widget_subs: Vec<Subscription>,
-    _i18n_sub: Subscription,
+    session_sub: Option<Subscription>,
+    _subs: [Subscription; 2],
 }
 
 impl Focusable for ExportDialogView {
@@ -666,7 +673,12 @@ impl ExportDialogView {
             .try_global::<I18nHandle>()
             .map(|h| h.0.clone())
             .unwrap_or_else(|| cx.new(|_| I18nEntity::bundled()));
-        let _i18n_sub = cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify());
+        let i18n_sub = cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify());
+        let workspace_sub = cx.subscribe(&workspace, |this, _, event: &WorkspaceChanged, cx| {
+            if matches!(event, WorkspaceChanged::Closed(id) if this.document_id == Some(*id)) {
+                this.close(cx);
+            }
+        });
         cx.observe_self(|_, cx| cx.defer(refresh_run_card)).detach();
         Self {
             focus_handle: cx.focus_handle().tab_stop(true),
@@ -689,6 +701,7 @@ impl ExportDialogView {
             encoding_index: 0,
             srv3_rows: Vec::new(),
             srv3_focus: Vec::new(),
+            styles_changed: false,
             srv3_show_all: false,
             srv3_colours: Srv3Colours::default(),
             before_export: BeforeExportState::default(),
@@ -702,6 +715,7 @@ impl ExportDialogView {
             hss_choices: HssChoices::default(),
             shown_file: PathBuf::new(),
             question: None,
+            asked_job: None,
             messages: cx.new(|cx| MessageHost::new(i18n, cx)),
             problem: String::new(),
             show_problems: false,
@@ -715,7 +729,8 @@ impl ExportDialogView {
             stopped: false,
             widgets: None,
             widget_subs: Vec::new(),
-            _i18n_sub,
+            session_sub: None,
+            _subs: [i18n_sub, workspace_sub],
         }
     }
 
@@ -862,6 +877,13 @@ impl ExportDialogView {
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_default();
 
+        self.session_sub = Some(cx.subscribe(
+            &session_entity,
+            |this, _, _: &DocumentSessionChanged, cx| {
+                this.styles_changed = true;
+                cx.notify();
+            },
+        ));
         self.document_id = Some(doc_id);
         self.document_key = doc_key.clone();
         self.visible = true;
@@ -955,19 +977,9 @@ impl ExportDialogView {
         self.destination = self.suggested_destination(self.extension());
 
         self.take_shown_lines_while_active(cx);
-        self.srv3_rows = {
-            let session = session_entity.read(cx);
-            srv3_table::rows_of(
-                session.document(),
-                &session.selection().selected,
-                self.shown_lines.as_ref(),
-            )
-        };
-        self.srv3_focus = self
-            .srv3_rows
-            .iter()
-            .map(|row| srv3_table::Srv3RowFocus::new(row, cx))
-            .collect();
+        self.srv3_rows.clear();
+        self.srv3_focus.clear();
+        self.follow_styles(cx);
         cx.notify();
         true
     }
@@ -1088,6 +1100,7 @@ impl ExportDialogView {
     pub fn close(&mut self, cx: &mut Context<Self>) {
         self.visible = false;
         self.question = None;
+        self.asked_job = None;
         self.srv3_colours = Srv3Colours::default();
         cx.notify();
     }
@@ -1290,6 +1303,7 @@ impl ExportDialogView {
 
     pub fn answer_question(&mut self, answer: &str, cx: &mut Context<Self>) {
         let Some(q) = self.question.take() else {
+            self.asked_job = None;
             return;
         };
         let mut consent = q.consent;
@@ -1303,16 +1317,30 @@ impl ExportDialogView {
                 return;
             }
         }
-        self.export_with(consent, cx);
+        match self.asked_job.take() {
+            Some(mut job) => {
+                job.consent = consent;
+                self.start(*job, cx);
+                cx.notify();
+            }
+            None => self.export_with(consent, cx),
+        }
     }
 
     pub fn click_loss_row(&mut self, row_index: usize, cx: &mut Context<Self>) -> bool {
         let Some((line_id, _)) = self.report.line(row_index) else {
             return false;
         };
-        let Some(session_entity) = self.target_session(cx) else {
+        let session = self.target_session(cx);
+        let Some(session_entity) =
+            session.filter(|session| session.read(cx).document().line(line_id).is_some())
+        else {
             return false;
         };
+        if let Some(document) = self.document_id {
+            self.workspace
+                .update(cx, |workspace, cx| workspace.set_active(document, cx));
+        }
         session_entity.update(cx, |doc, cx| {
             let mut selected = BTreeSet::new();
             selected.insert(line_id);
@@ -1344,10 +1372,7 @@ impl ExportDialogView {
     }
 
     fn target_session(&self, cx: &App) -> Option<Entity<DocumentSessionEntity>> {
-        let ws = self.workspace.read(cx);
-        self.document_id
-            .and_then(|id| ws.session_entity(id))
-            .or_else(|| ws.active_session_entity())
+        self.workspace.read(cx).session_entity(self.document_id?)
     }
 
     /// Starts an export of the document as it is now; it runs in the background.
@@ -1395,6 +1420,7 @@ impl ExportDialogView {
         }
         self.stopped = false;
         self.question = None;
+        self.asked_job = None;
         self.problem.clear();
         self.show_problems = false;
         self.write_failed = false;
@@ -1470,6 +1496,7 @@ impl ExportDialogView {
         }
         options.language = self.language_text.as_bytes().to_vec();
         self.take_shown_lines_while_active(cx);
+        self.follow_styles(cx);
         options.lines = match self.line_scope {
             ExportLineScope::Shown => self.shown_lines.clone(),
             scope => scope.lines(&session_entity, cx),
@@ -1558,10 +1585,12 @@ impl ExportDialogView {
                 self.show_problems = false;
             }
             ExportOutcome::Unencodable(characters) => {
-                self.ask_about_characters(job.encoding, &characters, job.consent, cx);
+                self.ask_about_characters(job.encoding, &characters, job.consent.clone(), cx);
+                self.asked_job = Some(Box::new(job));
             }
             ExportOutcome::AskReplace(replaced) => {
-                self.ask_to_replace(replaced, job.consent, cx);
+                self.ask_to_replace(replaced, job.consent.clone(), cx);
+                self.asked_job = Some(Box::new(job));
             }
             ExportOutcome::WriteFailed {
                 file,
@@ -1604,15 +1633,29 @@ impl ExportDialogView {
         self.report = crate::with_app_i18n(cx, |rt| {
             build_export_report(&numbered, written, job.format, srv3_saved, rt)
         });
-        self.reported = true;
         for export in written {
             if let Some(hss) = job.hss.as_ref().filter(|_| export.is_finished_ass) {
                 remember_finished_ass(hss, &export.file, cx);
             }
         }
+        self.reported = true;
         if job.mux {
             self.open_mux_window(&first.file, cx);
+        } else {
+            self.close_when_nothing_to_read(cx);
         }
+    }
+
+    fn close_when_nothing_to_read(&mut self, cx: &mut Context<Self>) {
+        if self.report.has_more_to_read() {
+            return;
+        }
+        cx.default_global::<RunsOn>().0 = None;
+        self.close(cx);
+        let title = crate::with_app_i18n(cx, |i| i.get("export-export-as").into_owned());
+        let text = self.report.nothing_lost_text.clone();
+        let file = self.shown_file.clone();
+        post_file_notice(title, text, "export-show-the-file", file, cx);
     }
 
     fn open_mux_window(&mut self, subtitles: &Path, cx: &mut Context<Self>) {
@@ -2501,6 +2544,14 @@ impl ExportDialogView {
             .child(run_line(Some(progress.unwrap_or_default()), cx))
     }
 
+    fn show_active_document(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let is_other = self.document_id != self.workspace.read(cx).active_document();
+        if (is_other || self.reported) && !self.exporting() && self.question.is_none() {
+            self.open_for_active_document(cx);
+            self.sync_text_widgets(window, cx);
+        }
+    }
+
     fn show_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.visible = true;
         self.widgets = None;
@@ -2523,6 +2574,9 @@ impl Render for ExportDialogView {
         let w = self.widgets(window, cx);
         let destination_box = w.destination.clone();
         let counts = self.count_lines(cx);
+        if self.styles_changed && self.writes(ExportFormat::Srv3) {
+            self.follow_styles(cx);
+        }
         let (all, selected, shown) = counts;
         let version_counts = self.count_versions(counts, cx);
         let labels = [
@@ -2787,42 +2841,39 @@ impl Render for ExportDialogView {
             }
         }
         layout = layout.child(self.messages.read(cx).box_view().clone());
-        if self.reported {
-            layout = layout
-                .button(
-                    Button::new("exportShowFile", t("export-show-the-file", cx))
-                        .flat()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            cx.reveal_path(&this.shown_file);
-                        })),
-                )
-                .button(
-                    Button::new("exportClose", t("export-close", cx))
-                        .primary()
-                        .track_focus(&self.focus_handle)
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.close(cx);
-                            window.remove_window();
-                        })),
-                );
+        let buttons = if self.reported {
+            let show = Button::new("exportShowFile", t("export-show-the-file", cx))
+                .flat()
+                .on_click(cx.listener(|this, _, _, cx| cx.reveal_path(&this.shown_file)));
+            let close = Button::new("exportClose", t("export-close", cx))
+                .primary()
+                .track_focus(&self.focus_handle)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.close(cx);
+                    window.remove_window();
+                }));
+            vec![
+                (FooterRole::Action, show.into_any_element()),
+                (FooterRole::Reject, close.into_any_element()),
+            ]
         } else {
-            layout = layout
-                .button(
-                    Button::new("exportRun", t("export-export", cx))
-                        .primary()
-                        .disabled(!self.run_enabled())
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.run_export(cx);
-                        })),
-                )
-                .button(
-                    Button::new("exportCancel", t("export-cancel", cx)).on_click(cx.listener(
-                        |this, _, window, cx| {
-                            this.close(cx);
-                            window.remove_window();
-                        },
-                    )),
-                );
+            let run = Button::new("exportRun", t("export-export", cx))
+                .primary()
+                .disabled(!self.run_enabled())
+                .on_click(cx.listener(|this, _, _, cx| this.run_export(cx)));
+            let cancel = Button::new("exportCancel", t("export-cancel", cx)).on_click(cx.listener(
+                |this, _, window, cx| {
+                    this.close(cx);
+                    window.remove_window();
+                },
+            ));
+            vec![
+                (FooterRole::Accept, run.into_any_element()),
+                (FooterRole::Reject, cancel.into_any_element()),
+            ]
+        };
+        for button in footer_buttons(buttons) {
+            layout = layout.button(button);
         }
         layout.render(
             t("export-export-as", cx),
@@ -2849,6 +2900,13 @@ pub fn open_export_window(
     cx: &mut App,
 ) -> Result<(), hikari_shell::CommandError> {
     let (workspace, settings) = workspace_and_settings(cx)?;
+    if let Some(open) = open_dialog_of::<ExportDialogView>(DIALOG_ID, cx) {
+        let _ = open.update(cx, |view, window, cx| {
+            view.show_active_document(window, cx);
+            window.activate_window();
+        });
+        return Ok(());
+    }
     let editor_focus = cx
         .try_global::<hikari_shell::EditorFocusHandle>()
         .map(|h| h.0.clone())
@@ -2858,7 +2916,7 @@ pub fn open_export_window(
         id: DIALOG_ID,
         title: title.into(),
         size: gpui::size(px(760.0), px(396.0)),
-        modal: true,
+        modal: false,
         resizable: false,
         flush: false,
         plain_initial_focus: false,

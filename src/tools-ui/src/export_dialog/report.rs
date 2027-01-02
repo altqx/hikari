@@ -53,6 +53,13 @@ enum ListRow {
 }
 
 impl ExportReport {
+    pub(super) fn has_more_to_read(&self) -> bool {
+        let notes = [&self.ran_before, &self.skipped, &self.srv3_saved];
+        !self.nothing_lost
+            || !self.also_saved.is_empty()
+            || notes.into_iter().any(|note| !note.is_empty())
+    }
+
     pub fn line(&self, index: usize) -> Option<(LineId, usize)> {
         let mut index = index;
         for group in &self.lost {

@@ -6,7 +6,7 @@ The owner chose this design from the mode gate board on 2026-11-17 ("Batch 4 lgt
 
 ## Export as
 
-A window, radius 6, 760 wide. The form keeps today's rows in a two-column grid, labels in `muted` on the left: Format, Lines (All, Selected, Shown as a segmented group with counts), Save to (the path in monospace and **Browse…**, quiet), Options (the format's check boxes).
+A window, radius 6, 760 wide. It doesn't block the Document: lines can change while it is open, and its counts and styles follow them. An export takes the Document as it is when **Export** is pressed, also when it first asks whether to replace a file. The window closes with its Document, and Export as in another tab moves it to that tab's Document. The form keeps today's rows in a two-column grid, labels in `muted` on the left: Format, Lines (All, Selected, Shown as a segmented group with counts), Save to (the path in monospace and **Browse…**, quiet), Options (the format's check boxes).
 
 **The report** (Q751). After Export, the form stays and the report sits under it in a panel with a 1-unit `line` boundary, radius 6:
 
@@ -14,7 +14,7 @@ A window, radius 6, 760 wide. The form keeps today's rows in a two-column grid, 
 - one group per [kind](../export.md#the-report) that occurred, headed "Position · 2" in semibold, then one row per Line: its Grid row in `muted` monospace and what was lost;
 - choosing a row selects the Line in the Grid; the chosen row has the `select` fill.
 
-The footer says "Choose a line to select it in the Grid." in `muted` with **Show the file** (quiet) and **Close** (primary). When nothing was lost, the report is one line on [`success` at 14 %](visual-language.md#semantic-appearance-tokens): "Saved sprite-fright.en.srt · 412 lines · nothing lost".
+The footer says "Choose a line to select it in the Grid." in `muted` with **Show the file** (quiet) and **Close** (primary). When nothing was lost and there is nothing else to read, the window closes and a notice says "Saved sprite-fright.en.srt · 412 lines · nothing lost" with **Show the file**. When lines were skipped, steps ran or more files were saved, the window stays, with that sentence on [`success` at 14 %](visual-language.md#semantic-appearance-tokens) above those notes.
 
 A write that fails shows, under the form, the `notice-warning` glyph in `danger`, the reason ("Couldn't write sprite-fright.en.srt: the folder is read-only."), **Choose another folder…** and **Details**; Export stays.
 
