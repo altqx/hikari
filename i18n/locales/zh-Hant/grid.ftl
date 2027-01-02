@@ -44,6 +44,10 @@ grid-copy-columns = 複製欄位
 
 grid-paste-columns = 貼上欄位
 
+grid-select-a-line-first = 請先選取至少一列
+
+grid-the-clipboard-has-no-text = 剪貼簿中沒有可貼上的文字
+
 grid-delete-text = 刪除文字
 
 grid-before = 在之前
@@ -102,7 +106,7 @@ grid-convert-aegisub-folds-to-line = 將 Aegisub 摺疊轉換為字幕列群組
 
 grid-select-lines-visible-on-video = 選取影片目前顯示的字幕列
 
-grid-translation-matching = 譯文對應…
+grid-translation-matching = 譯文對應
 
 grid-delete-line-s = 刪除 { $count } 列
 
@@ -206,9 +210,11 @@ grid-show-notes = 顯示備註
 
 grid-speaker-ask = 說話者…
 
-grid-set-speaker = 設定說話者
+grid-line-speaker = 選取列的說話者
 
-grid-line-speaker = 指定選取列的說話者。留空則沿用角色欄位。
+grid-new-speaker = 新增說話者…
+
+grid-uses-the-actor = 沿用角色欄位
 
 # A subtitle that is shown even with subtitles turned off
 grid-forced = 強制字幕
@@ -346,6 +352,8 @@ grid-seconds = 秒
 grid-unit = 單位
 
 grid-frames-need-a-video = 需要開啟影片。
+
+grid-no-line-is-longer-than-a-piece = 選取的字幕列都沒有超過一個分段的長度。
 
 grid-save-audio-of-selected-lines = 儲存選取列的音訊…
 

@@ -14,6 +14,8 @@ conversion-new-fps = Новый FPS
 
 conversion-every-start-and-end-time = Каждое время начала и окончания × { $arg1 }
 
+conversion-example-line = Строка { $row }: { $before } → { $after }
+
 conversion-change-fps = Изменить FPS
 
 conversion-keep-as-is = Оставить как есть

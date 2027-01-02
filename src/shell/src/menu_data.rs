@@ -619,6 +619,11 @@ pub fn default_menu_bar() -> MenuBarModel {
                             vec![],
                         ),
                         MenuItem::submenu(
+                            "view-panels-remove-tags",
+                            "tags-remove-tags-a50d96fa",
+                            vec![],
+                        ),
+                        MenuItem::submenu(
                             "view-panels-history",
                             "main-window-history-ad218f7e",
                             vec![],

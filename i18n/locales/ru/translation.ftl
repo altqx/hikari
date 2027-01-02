@@ -18,12 +18,6 @@ translation-choose-subtitle-file = Выберите файл субтитров
 
 translation-subtitle-files-ass-srt-sub = Файлы субтитров (*.hss *.ass *.srt *.sub *.txt)
 
-translation-translation-matching-options = Параметры сопоставления перевода
-
-translation-original-the-text = Оригинал: строки с таймингом. Вставленный перевод сопоставляется с ними, после чего строки оригинала удаляются.
-
-translation-translation-the-text = Перевод: вставленные строки, сдвигаемые построчно для выравнивания с оригиналом.
-
 translation-original = Оригинал
 
 translation-add-line = Добавить строку
@@ -39,8 +33,6 @@ translation-joins-the-selected-line-with-15047200 = Объединяет выб�
 translation-deletes-the-selected-line-the-44dab858 = Удаляет выбранную строку и сдвигает строки оригинала вверх.
 
 translation-deletes-the-selected-line-the-9eb70e2e = Удаляет выбранную строку и сдвигает строки перевода вверх.
-
-translation-close = Закрыть
 
 translation-join-lines = Объединить строки
 

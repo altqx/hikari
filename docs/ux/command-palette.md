@@ -168,6 +168,8 @@ The PK1 rule changes (Q668). A single list or a single line of text asked for fr
 | Choose the subtitle track (Matroska open) | List chooser, compact window | Quick pick, titled "Choose the subtitle track" |
 | Rename thread (Agent panel's menu) | Modal dialog window | Input box with the name selected. An empty name is a validation error, and the same name closes it without a change, as today |
 | Rename… (node mode bar's menu) | Popup with Rename and Cancel | Input box, the node's name checks as validation |
+| Speaker… (Grid menu, `.hss`) | Compact window | Quick pick, titled "Speaker", with the lines' speaker selected. New speaker… goes on to the input box, where an empty name is a validation error; None uses the Actor |
+| Translation matching… (4549) | Compact window with six buttons | Quick pick of the six moves, under Original and Translation; also a submenu in the Grid's menu |
 | Switch layout from the keyboard | — | `view ` in Quick Open |
 | Go to a Line by number | — (no command today) | `:` in Quick Open |
 
@@ -178,6 +180,7 @@ These stay as they are:
 - **The visual tag picker** stays a popover at the all-tags tool.
 - **Jump to** stays in place in the transport row ([video-controls.md](video-controls.md#jump-to)); `@` reuses its grammar.
 - **Save layout as** and **Split every** stay dialogs, because each asks for two things at once.
+- **Remove tags** is a panel, as its preview follows the selection: see [Remove tags](remove-tags.md).
 - **Choose styles** stays, because it previews live.
 - Automation macros' own dialogs (Aegisub's `aegisub.dialog`) stay windows, for compatibility.
 

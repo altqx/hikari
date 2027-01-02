@@ -1,27 +1,21 @@
 use std::{
     borrow::Cow,
     path::{Path, PathBuf},
-    rc::Rc,
     sync::Arc,
 };
 
-use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, FontWeight, Global,
-    IntoElement, ParentElement as _, Pixels, Render, SharedString, Styled as _, StyledText,
-    Subscription, Window, div, px,
-};
+use gpui::{App, SharedString};
 use hikari_ass::{SaveOptions, encode_ass};
 use hikari_document::LineId;
 use hikari_hss_session::{HSS_EXTENSION, open_hss_file};
 use hikari_i18n::{FluentArgs, FluentValue};
+use hikari_settings::WindowId;
 pub(crate) use hikari_shell::shown_lines;
 use hikari_shell::{
-    CommandAvailability, CommandError, CommandRegistry, DialogContent, DialogWindowHandle,
-    DialogWindowSpec, FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter, I18nEntity,
-    I18nHandle, LocaleChanged, LocaleDirectionExt as _, LogNoticeRequest, LogSeverity,
-    OpenFileRequest, WorkspaceHandle, active_session_entity, active_theme, colour_to_rgba,
-    controls::{Button, text_width},
-    open_dialog_window, post_notice, program_direction,
+    CommandAvailability, CommandError, CommandRegistry, FileDialogOutcome, FileDialogRole,
+    FileDialogService, FileFilter, LogNoticeRequest, LogSeverity, MenuItem, OpenFileRequest,
+    PickRequest, QuickPickItem, TRANSLATION_MATCHING_SUBMENU, WorkspaceHandle,
+    active_session_entity, pick_from, post_notice, register_submenu_provider, shell_window_of, tr,
 };
 use hikari_subtitle::SubtitleFormat;
 use hikari_text_encoding::read_legacy_text_file;
@@ -29,15 +23,16 @@ use hikari_tools::translation_mode::{TranslationMove, move_translation, paste_tr
 use hikari_workspace::nearest_project_root;
 use serde_json::json;
 
+use crate::minor_dialogs::{NOTHING_CHANGED, run_edit};
 use crate::translation_panel::{
     TranslationModeChange, translation_mode_available, translation_mode_changed,
 };
 
 pub const PASTE_TRANSLATION_COMMAND_ID: &str = "GRID_PASTE_TRANSLATION";
 pub const TRANSLATION_MATCHING_COMMAND_ID: &str = "GRID_TRANSLATION_DIALOG";
-const MOVE_BUTTON_MIN_WIDTH_PX: f32 = 96.0;
-const COLUMN_GAP_PX: f32 = 20.0;
-const BODY_GAP_PX: f32 = 12.0;
+const TITLE: &str = "grid-translation-matching";
+const ORIGINAL: &str = "translation-original";
+const TRANSLATION: &str = "translation-translation";
 
 fn plain_text_target(cx: &App) -> bool {
     active_session_entity(cx)
@@ -124,11 +119,9 @@ pub fn shift_translation(mv: TranslationMove, cx: &mut App) -> bool {
         return false;
     };
     let visible = shown_lines(cx).map(|lines| move |id: LineId| lines.contains(&id));
-    session.update(cx, |doc, cx| {
-        doc.update_session(cx, |s| {
-            let visible = visible.as_ref().map(|v| v as &dyn Fn(LineId) -> bool);
-            move_translation(s, mv, visible).is_ok()
-        })
+    run_edit(TITLE, NOTHING_CHANGED, &session, cx, |session| {
+        let visible = visible.as_ref().map(|v| v as &dyn Fn(LineId) -> bool);
+        move_translation(session, mv, visible)
     })
 }
 
@@ -203,17 +196,9 @@ pub fn register_translation_matching_commands(reg: &mut CommandRegistry) {
         {
             return Ok(json!({ "moved": shift_translation(mv, cx) }));
         }
-        let opened = match window {
-            Some(window) => open_translation_matching_window(window, cx),
-            None => cx.active_window().is_some_and(|active| {
-                active
-                    .update(cx, |_, window, cx| {
-                        open_translation_matching_window(window, cx)
-                    })
-                    .unwrap_or(false)
-            }),
-        };
-        Ok(json!({ "opened": opened }))
+        let window = window.and_then(|w| shell_window_of(w.window_handle().window_id(), cx));
+        pick_move(window, cx);
+        Ok(json!({ "opened": true }))
     });
     reg.set_availability(TRANSLATION_MATCHING_COMMAND_ID, |cx| {
         if can_shift_translation(cx) {
@@ -236,198 +221,86 @@ fn translation_move(mode: u64) -> Option<TranslationMove> {
     })
 }
 
-struct MatchingWindow(DialogWindowHandle);
-
-impl Global for MatchingWindow {}
-
-fn close_matching_window(cx: &mut App) {
-    if let Some(handle) = cx.try_global::<MatchingWindow>().map(|w| w.0.clone()) {
-        handle.reject(cx);
-    }
-}
-
-fn open_translation_matching_window(window: &mut Window, cx: &mut App) -> bool {
-    if let Some(handle) = cx.try_global::<MatchingWindow>().map(|w| w.0.clone())
-        && handle.is_open(cx)
-    {
-        handle.raise(cx);
-        return true;
-    }
-    let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) else {
-        return false;
-    };
-    let view = cx.new(|cx| TranslationMatchingView::new(i18n, cx));
-    let mut spec = DialogWindowSpec::titled(
-        "translationShift",
-        "translation-translation-matching-options",
-    );
-    spec.default_button = Some(view.read(cx).close_focus.clone());
-    spec.on_enter = Some(Rc::new(|_, cx| close_matching_window(cx)));
-    match open_dialog_window(window, cx, view, spec) {
-        Some(handle) => {
-            cx.set_global(MatchingWindow(handle));
-            true
-        }
-        None => false,
-    }
-}
-
-pub struct TranslationMatchingView {
-    close_focus: FocusHandle,
-    i18n: Entity<I18nEntity>,
-    _subs: Vec<Subscription>,
-}
-
-impl TranslationMatchingView {
-    fn new(i18n: Entity<I18nEntity>, cx: &mut Context<Self>) -> Self {
-        Self {
-            close_focus: cx.focus_handle(),
-            _subs: vec![cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify())],
-            i18n,
-        }
-    }
-
-    /// Qt's natural width of the two columns: each one's widest unwrapped hint, though the
-    /// columns then share the space equally.
-    fn columns_width(&self, window: &Window, cx: &App) -> Pixels {
-        let i18n = self.i18n.read(cx);
-        let mut widest = [px(0.0); 2];
-        for (index, (_, _, _, hint)) in MOVES.iter().enumerate() {
-            let text = SharedString::from(i18n.get(hint).into_owned());
-            let width = text_width(&text, FontWeight::NORMAL, window, cx);
-            widest[index % 2] = widest[index % 2].max(width.ceil());
-        }
-        widest[0] + widest[1] + px(COLUMN_GAP_PX)
-    }
-}
-
-const MOVES: [(TranslationMove, &str, &str, &str); 6] = [
+const MOVES: [(u64, &str, &str, &str); 6] = [
     (
-        TranslationMove::AddOriginalLine,
-        "translation-move-2",
+        2,
+        ORIGINAL,
         "translation-add-line",
         "translation-a-blank-line-before-the-11cb1d2d",
     ),
     (
-        TranslationMove::AddTranslationLine,
-        "translation-move-3",
-        "translation-add-line",
-        "translation-a-blank-line-before-the-0cd0ed9a",
-    ),
-    (
-        TranslationMove::JoinOriginal,
-        "translation-move-4",
+        4,
+        ORIGINAL,
         "translation-join-lines",
         "translation-joins-the-selected-line-with-eb842ff7",
     ),
     (
-        TranslationMove::JoinTranslation,
-        "translation-move-1",
-        "translation-join-lines",
-        "translation-joins-the-selected-line-with-15047200",
-    ),
-    (
-        TranslationMove::DeleteOriginalLine,
-        "translation-move-5",
+        5,
+        ORIGINAL,
         "translation-delete-line",
         "translation-deletes-the-selected-line-the-44dab858",
     ),
     (
-        TranslationMove::DeleteTranslationLine,
-        "translation-move-0",
+        3,
+        TRANSLATION,
+        "translation-add-line",
+        "translation-a-blank-line-before-the-0cd0ed9a",
+    ),
+    (
+        1,
+        TRANSLATION,
+        "translation-join-lines",
+        "translation-joins-the-selected-line-with-15047200",
+    ),
+    (
+        0,
+        TRANSLATION,
         "translation-delete-line",
         "translation-deletes-the-selected-line-the-9eb70e2e",
     ),
 ];
 
-fn lead_in_bold(text: String) -> StyledText {
-    let bold = text.find(':').map(|end| (0..end, FontWeight::BOLD.into()));
-    StyledText::new(text).with_highlights(bold)
-}
-
-impl Render for TranslationMatchingView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let roles = active_theme(cx).roles;
-        let dir = program_direction(cx);
-        let width = self.columns_width(window, cx);
-        let i18n = self.i18n.read(cx);
-        let text = |key: &str| i18n.get(key).into_owned();
-        let muted = colour_to_rgba(roles.muted());
-
-        let help = div()
-            .flex()
-            .flex_col()
-            .gap(px(4.0))
-            .p(px(7.0))
-            .bg(colour_to_rgba(roles.raised()))
-            .border_1()
-            .border_color(colour_to_rgba(roles.line()))
-            .child(lead_in_bold(text("translation-original-the-text")))
-            .child(lead_in_bold(text("translation-translation-the-text")));
-
-        let row = || div().flex().flex_row_for(dir).gap(px(COLUMN_GAP_PX));
-        let heading = |key: &str| {
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_color(muted)
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(text(key))
+/// Fills the Grid menu's Translation matching submenu.
+pub(crate) fn register_translation_matching_menu(cx: &mut App) {
+    register_submenu_provider(cx, TRANSLATION_MATCHING_SUBMENU, |cx| {
+        let rows_of = |side: &'static str| {
+            let rows = MOVES.iter().filter(move |(_, of, _, _)| *of == side);
+            let rows = rows.map(|(mv, _, label, hint)| {
+                MenuItem::literal(TRANSLATION_MATCHING_COMMAND_ID, tr(cx, label))
+                    .args(json!({ "move": mv }))
+                    .tooltip(tr(cx, hint))
+                    .without_icon_and_shortcut()
+                    .into()
+            });
+            std::iter::once(MenuItem::heading(side)).chain(rows)
         };
-        let mut grid = div().flex().flex_col().gap(px(12.0)).w(width).child(
-            row()
-                .child(heading("translation-original"))
-                .child(heading("translation-translation")),
-        );
-        for pair in MOVES.chunks(2) {
-            grid = grid.child(row().children(pair.iter().map(|&(mv, id, label, hint)| {
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .items_start()
-                    .gap(px(4.0))
-                    .child(
-                        div().w_full().flex().flex_row_for(dir).child(
-                            Button::new(id, text(label))
-                                .min_width(MOVE_BUTTON_MIN_WIDTH_PX)
-                                .on_click(move |_, _, cx| {
-                                    shift_translation(mv, cx);
-                                }),
-                        ),
-                    )
-                    .child(div().w_full().text_color(muted).child(text(hint)))
-            })));
-        }
-
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(BODY_GAP_PX))
-            .text_align_for(dir)
-            .text_color(colour_to_rgba(roles.text()))
-            .child(help)
-            .child(grid)
-    }
+        rows_of(ORIGINAL)
+            .chain([MenuItem::Separator])
+            .chain(rows_of(TRANSLATION))
+            .collect()
+    });
 }
 
-impl DialogContent for TranslationMatchingView {
-    fn buttons(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let label: SharedString = self
-            .i18n
-            .read(cx)
-            .get("translation-close")
-            .into_owned()
-            .into();
-        vec![
-            Button::new("translation-shift-close", label)
-                .primary()
-                .track_focus(&self.close_focus)
-                .on_click(|_, _, cx| close_matching_window(cx))
-                .into_any_element(),
-        ]
-    }
+fn pick_move(window: Option<WindowId>, cx: &mut App) {
+    let items = MOVES.iter().map(|(mv, side, label, hint)| QuickPickItem {
+        group: Some(tr(cx, side).into()),
+        detail: tr(cx, hint).into(),
+        ..QuickPickItem::new(mv.to_string(), tr(cx, label))
+    });
+    let request = PickRequest {
+        asker: "translationMatching",
+        title: tr(cx, TITLE).into(),
+        items: items.collect(),
+        window,
+        ..PickRequest::default()
+    };
+    let chosen = |id: Option<String>, cx: &mut App| {
+        let mv = id.and_then(|id| id.parse().ok()).and_then(translation_move);
+        if let Some(mv) = mv {
+            shift_translation(mv, cx);
+        }
+    };
+    pick_from(request, chosen, cx);
 }
 
 #[cfg(test)]

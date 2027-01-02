@@ -19,12 +19,6 @@ translation-choose-subtitle-file = 자막 파일 선택
 
 translation-subtitle-files-ass-srt-sub = 자막 파일 (*.hss *.ass *.srt *.sub *.txt)
 
-translation-translation-matching-options = 번역 맞추기 옵션
-
-translation-original-the-text = 원문: 타이밍이 맞춰진 줄입니다. 붙여 넣은 번역문을 여기에 맞춘 뒤 원문 줄은 삭제됩니다.
-
-translation-translation-the-text = 번역문: 붙여 넣은 줄입니다. 원문에 맞춰 한 줄씩 이동합니다.
-
 translation-original = 원문
 
 translation-add-line = 줄 추가
@@ -40,8 +34,6 @@ translation-joins-the-selected-line-with-15047200 = 선택한 줄을 다음 줄�
 translation-deletes-the-selected-line-the-44dab858 = 선택한 줄을 삭제하고 원문 줄을 위로 당깁니다.
 
 translation-deletes-the-selected-line-the-9eb70e2e = 선택한 줄을 삭제하고 번역문 줄을 위로 당깁니다.
-
-translation-close = 닫기
 
 translation-join-lines = 줄 합치기
 

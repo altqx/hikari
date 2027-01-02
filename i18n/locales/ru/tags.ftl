@@ -104,6 +104,23 @@ tags-line-s-change =
        *[other] Изменится { $count } строки
     }
 
+tags-change-line-s =
+    { $count ->
+        [0] Изменить строки
+        [one] Изменить { $count } строку
+        [few] Изменить { $count } строки
+        [many] Изменить { $count } строк
+       *[other] Изменить { $count } строки
+    }
+
+tags-lines-changed =
+    { $count ->
+        [one] Изменена { $count } строка
+        [few] Изменены { $count } строки
+        [many] Изменено { $count } строк
+       *[other] Изменено { $count } строки
+    }
+
 tags-deleted-e9409ff6 =
     { $count ->
         [one] { $count } удалена
@@ -119,7 +136,3 @@ tags-first-shown =
         [many] показаны первые { $count }
        *[other] показаны первые { $count }
     }
-
-tags-remove = Удалить
-
-tags-cancel = Отмена

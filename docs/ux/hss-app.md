@@ -73,7 +73,7 @@ All are today's shared bar under the tabs. The `.hss` takes one place in the str
 - **Where the text came from** is in `muted` beside the panel's title: "AI translated", "AI transcribed" or "Imported". Editing the text removes it.
 - **The source text** is Translation mode's Original text field. There is no second place for it.
 - **The Grid** has two more columns, **Speaker** (after Actor) and **Status** (before CPS). A Line without a speaker shows its Actor there in `muted`; that isn't written to the file and doesn't make the column count as used. Like today's columns they are ticked in the column menu and hidden while empty, so a file that doesn't use them looks as it does today.
-- **Several Lines:** the Grid's context menu has **Line details ›** Speaker…, Status ›, Forced, Sound description. It sets all selected Lines in one undo step. Mixed values show no tick.
+- **Several Lines:** the Grid's context menu has **Line details ›** Speaker…, Status ›, Forced, Sound description. It sets all selected Lines in one undo step. Mixed values show no tick. Speaker… is a quick pick of the file's speakers, with the Lines' own one selected, then **New speaker…**, which asks for a name, and **None**, which uses the Actor.
 - **Filter:** the Grid's ⋯ › **Show only ›** Status and Speaker, several at once. An active one shows as a chip beside the Filter field ("Status: Draft ×").
 
 ## The file's own data (5)

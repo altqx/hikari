@@ -102,6 +102,19 @@ tags-line-s-change =
        *[other] { $count } வரிகள் மாறுகின்றன
     }
 
+tags-change-line-s =
+    { $count ->
+        [0] வரிகளை மாற்று
+        [one] { $count } வரியை மாற்று
+       *[other] { $count } வரிகளை மாற்று
+    }
+
+tags-lines-changed =
+    { $count ->
+        [one] { $count } வரி மாற்றப்பட்டது
+       *[other] { $count } வரிகள் மாற்றப்பட்டன
+    }
+
 tags-deleted-e9409ff6 =
     { $count ->
         [one] { $count } நீக்கப்பட்டது
@@ -113,7 +126,3 @@ tags-first-shown =
         [one] முதல் { $count } காட்டப்படுகிறது
        *[other] முதல் { $count } காட்டப்படுகின்றன
     }
-
-tags-remove = நீக்கு
-
-tags-cancel = ரத்துசெய்

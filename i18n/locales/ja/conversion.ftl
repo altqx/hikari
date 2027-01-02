@@ -14,6 +14,8 @@ conversion-new-fps = 新しい FPS
 
 conversion-every-start-and-end-time = すべての開始時刻・終了時刻 × { $arg1 }
 
+conversion-example-line = { $row } 行目: { $before } → { $after }
+
 conversion-change-fps = FPS を変更
 
 conversion-keep-as-is = そのまま維持

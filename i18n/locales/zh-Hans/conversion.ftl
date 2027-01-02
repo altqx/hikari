@@ -14,6 +14,8 @@ conversion-new-fps = 新帧率
 
 conversion-every-start-and-end-time = 每个开始和结束时间 × { $arg1 }
 
+conversion-example-line = 第 { $row } 行：{ $before } → { $after }
+
 conversion-change-fps = 更改帧率
 
 conversion-keep-as-is = 保持原样

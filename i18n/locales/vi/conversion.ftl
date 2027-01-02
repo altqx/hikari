@@ -14,6 +14,8 @@ conversion-new-fps = FPS mới
 
 conversion-every-start-and-end-time = Mọi thời gian bắt đầu và kết thúc × { $arg1 }
 
+conversion-example-line = Dòng { $row }: { $before } → { $after }
+
 conversion-change-fps = Đổi FPS
 
 conversion-keep-as-is = Giữ nguyên

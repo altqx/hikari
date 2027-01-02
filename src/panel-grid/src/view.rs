@@ -72,7 +72,8 @@ use crate::commands::{RowNotes, active_grid, active_window};
 use crate::comparison_source::{GridComparisonTables, grid_comparison};
 use crate::context_menu::{
     self, GeneratedMenu, GeneratorKind, GridMenuToggles, KEEP_AI_CHANGE, LINE_HISTORY,
-    OPEN_INCLUDE, PASTE_EFFECT, TURN_INTO_NOTE, grid_group_menu, grid_row_menu, open_include_row,
+    OPEN_INCLUDE, PASTE_EFFECT, TRANSLATION_MATCHING, TURN_INTO_NOTE, grid_group_menu,
+    grid_row_menu, open_include_row,
 };
 use crate::folds::{
     GridToggleRequested, GroupCountPill, RowLabels, paint_block_mark, paint_fold_arrow,
@@ -1982,6 +1983,7 @@ impl GridView {
             generated: self.generated_menu(cx),
             is_hss_karaoke: self.is_on_hss_karaoke(cx),
             can_paste_effect: can_run(PASTE_EFFECT),
+            can_match_translation: can_run(TRANSLATION_MATCHING),
         };
         let selected = self.selected_count();
         let mut items = self.slow_line_rows(self.model.selection().active, slow_line_menu, cx);

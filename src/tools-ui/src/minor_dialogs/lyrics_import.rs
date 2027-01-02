@@ -28,11 +28,11 @@ use super::kit::{
     self, DialogBody, Palette, body_column, button, caption_cells, caption_grid, combo,
     field_error, label, menu_heading, mirrored_row, radio, spin_box, tr, tr_args,
 };
+use super::setting_text;
 use super::text_import::{
-    ImportTarget, choose_file, could_not_read, import_target, open_as_new_file, read_capped,
-    target_picker,
+    ImportTarget, choose_file, could_not_read, edit_open_file, import_target, open_as_new_file,
+    read_capped, target_picker,
 };
-use super::{active_session, setting_text};
 
 const DIALOG_ID: &str = "lyricsImport";
 const PREVIEW_ROWS: usize = 3;
@@ -365,13 +365,8 @@ impl LyricsImportDialog {
         if self.target.into_open_file {
             let style = self.target.chosen_style();
             let document = SubtitleDocument::new(lyrics.load.document.clone());
-            let Some((_, entity)) = active_session(self.shell, cx) else {
-                return;
-            };
-            let added = entity.update(cx, |s, cx| {
-                s.update_session(cx, |session| {
-                    add_lyrics_lines(session, &document, style.as_bytes()).is_ok()
-                })
+            let added = edit_open_file("documents-import-lyrics", self.shell, cx, |session| {
+                add_lyrics_lines(session, &document, style.as_bytes())
             });
             if !added {
                 return;
@@ -420,10 +415,7 @@ impl DialogContent for LyricsImportDialog {
                 tr(cx, "documents-choose-another-file"),
                 false,
                 true,
-                move |_, _, cx| {
-                    kit::finish(DIALOG_ID, shell, false, cx);
-                    pick_and_open(shell, cx);
-                },
+                move |_, _, cx| pick_and_open(shell, cx),
             )
             .into_any_element(),
         ]

@@ -44,6 +44,10 @@ grid-copy-columns = 열 복사
 
 grid-paste-columns = 열 붙여 넣기
 
+grid-select-a-line-first = 먼저 줄을 하나 이상 선택하십시오
+
+grid-the-clipboard-has-no-text = 클립보드에 붙여넣을 텍스트가 없습니다
+
 grid-delete-text = 텍스트 삭제
 
 grid-before = 앞에
@@ -106,7 +110,7 @@ grid-convert-aegisub-folds-to-line = Aegisub 접기를 줄 그룹으로 변환
 
 grid-select-lines-visible-on-video = 영상에 보이는 줄 선택
 
-grid-translation-matching = 번역 맞추기…
+grid-translation-matching = 번역 맞추기
 
 grid-delete-line-s =
     { $count ->
@@ -218,9 +222,11 @@ grid-show-notes = 메모 보기
 
 grid-speaker-ask = 화자…
 
-grid-set-speaker = 화자 설정
+grid-line-speaker = 선택한 줄을 말하는 화자
 
-grid-line-speaker = 선택한 줄을 말하는 화자입니다. 비워 두면 배우를 사용합니다.
+grid-new-speaker = 새 화자…
+
+grid-uses-the-actor = 배우를 사용
 
 # A subtitle that is shown even with subtitles turned off
 grid-forced = 강제 자막
@@ -370,6 +376,8 @@ grid-seconds = 초
 grid-unit = 단위
 
 grid-frames-need-a-video = 영상을 먼저 열어야 합니다.
+
+grid-no-line-is-longer-than-a-piece = 선택한 줄 중 한 조각보다 긴 줄이 없습니다.
 
 grid-save-audio-of-selected-lines = 선택한 줄의 소리 저장…
 

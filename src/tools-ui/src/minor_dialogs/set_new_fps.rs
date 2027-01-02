@@ -1,24 +1,107 @@
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable,
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, Global,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, accesskit::Role, div, px,
 };
 use gpui_component::input::{InputEvent, InputState};
+use hikari_ass::ass_time_text;
 use hikari_document::DocumentId;
-use hikari_grid_core::set_new_fps;
+use hikari_grid_core::{set_new_fps, time_at_new_fps};
 use hikari_i18n::FluentValue;
+use hikari_seams::Timecodes;
 use hikari_settings::WindowId;
-use hikari_shell::DialogContent;
+use hikari_shell::{DialogContent, MediaSessionHandle};
 
-use super::active_session;
 use super::kit::{
     self, DialogBody, Palette, body_column, button, caption_cells, caption_grid, editable_combo,
     input_text, label, mirrored_row, tr, tr_args,
 };
+use super::{active_session, with_active_session};
 
 const DIALOG_ID: &str = "setNewFps";
 const PRESETS: [&str; 6] = ["23.976", "24", "25", "29.97", "30", "60"];
+
+#[derive(Clone)]
+struct Rates {
+    old: String,
+    new: String,
+}
+
+impl Global for Rates {}
+
+fn video_rate(cx: &App) -> Option<String> {
+    let media = cx.try_global::<MediaSessionHandle>()?.0.read(cx);
+    let timeline = media.timeline();
+    timeline.video_path()?;
+    let fps = match timeline.timecodes() {
+        Timecodes::Cfr {
+            fps_num, fps_den, ..
+        } => *fps_num as f64 / *fps_den as f64,
+        Timecodes::Vfr {
+            default_frame_ms, ..
+        } => 1000.0 / *default_frame_ms,
+        Timecodes::None => return None,
+    };
+    let text = format!("{fps:.3}");
+    let text = text.trim_end_matches('0').trim_end_matches('.');
+    rate(text).map(|_| text.to_owned())
+}
+
+fn starting_rates(video: Option<String>, last: Option<Rates>) -> Rates {
+    let last = last.unwrap_or(Rates {
+        old: PRESETS[0].to_owned(),
+        new: PRESETS[2].to_owned(),
+    });
+    let Some(video) = video else {
+        return last;
+    };
+    let old = if last.old == video {
+        last.new
+    } else {
+        last.old
+    };
+    Rates { old, new: video }
+}
+
+struct ExampleLine {
+    row: usize,
+    start_ms: i64,
+    end_ms: i64,
+}
+
+fn example_line(shell: WindowId, cx: &App) -> Option<ExampleLine> {
+    with_active_session(shell, cx, |session| {
+        let active = session.selection().active;
+        let lines = || session.document().lines().enumerate();
+        let (index, line) = lines()
+            .find(|(_, line)| Some(line.id) == active)
+            .or_else(|| lines().next())?;
+        Some(ExampleLine {
+            row: index + 1,
+            start_ms: line.start.value.microseconds() / 1000,
+            end_ms: line.end.value.microseconds() / 1000,
+        })
+    })?
+}
+
+impl ExampleLine {
+    fn text(&self, old: f64, new: f64, cx: &App) -> String {
+        let span = |at: &dyn Fn(i64) -> i64| {
+            let [start, end] = [self.start_ms, self.end_ms].map(|ms| ass_time_text(at(ms)));
+            FluentValue::from(format!("{start} – {end}"))
+        };
+        tr_args(
+            cx,
+            "conversion-example-line",
+            &[
+                ("row", FluentValue::from(self.row as i64)),
+                ("before", span(&|ms| ms)),
+                ("after", span(&|ms| time_at_new_fps(ms, old, new))),
+            ],
+        )
+    }
+}
 
 pub(super) fn open(shell: WindowId, cx: &mut App) {
     kit::open_dialog(DIALOG_ID, true, shell, cx, move |window, cx| {
@@ -45,20 +128,22 @@ struct SetNewFpsWindow {
     opened_for: Option<DocumentId>,
     old_fps: Entity<InputState>,
     new_fps: Entity<InputState>,
+    example: Option<ExampleLine>,
     _subs: Vec<Subscription>,
 }
 
 impl SetNewFpsWindow {
     fn new(shell: WindowId, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let digits = |window: &mut Window, cx: &mut Context<Self>, value: &'static str| {
+        let digits = |window: &mut Window, cx: &mut Context<Self>, value: String| {
             cx.new(|cx| {
                 InputState::new(window, cx)
                     .default_value(value)
                     .validate(|text, _| text.chars().all(|c| c.is_ascii_digit() || c == '.'))
             })
         };
-        let old_fps = digits(window, cx, PRESETS[0]);
-        let new_fps = digits(window, cx, PRESETS[2]);
+        let rates = starting_rates(video_rate(cx), cx.try_global::<Rates>().cloned());
+        let old_fps = digits(window, cx, rates.old);
+        let new_fps = digits(window, cx, rates.new);
         let subs = [&old_fps, &new_fps]
             .map(|state| {
                 cx.subscribe(state, |_, _, ev: &InputEvent, cx| {
@@ -76,6 +161,7 @@ impl SetNewFpsWindow {
             opened_for: active_session(shell, cx).map(|(id, _)| id),
             old_fps,
             new_fps,
+            example: example_line(shell, cx),
             _subs: subs,
         }
     }
@@ -99,10 +185,15 @@ impl SetNewFpsWindow {
             kit::finish(DIALOG_ID, self.shell, false, cx);
             return;
         }
-        let done = session.update(cx, |s, cx| {
-            s.update_session(cx, |session| set_new_fps(session, old, new))
-        });
-        if done.is_ok() {
+        let rates = Rates {
+            old: input_text(&self.old_fps, cx),
+            new: input_text(&self.new_fps, cx),
+        };
+        cx.set_global(rates);
+        let title = "conversion-set-new-fps";
+        if kit::run_edit(title, kit::NOTHING_CHANGED, &session, cx, |session| {
+            set_new_fps(session, old, new)
+        }) {
             kit::finish(DIALOG_ID, self.shell, true, cx);
         }
     }
@@ -206,9 +297,12 @@ impl Render for SetNewFpsWindow {
                 &[("arg1", FluentValue::from(format!("{:.3}", o / n)))],
             )
         });
+        let example = self.example.as_ref().zip(old.zip(new));
+        let example = example.map(|(line, (old, new))| line.text(old, new, cx));
+        let effect: Vec<String> = scale.into_iter().chain(example).collect();
         let new_description = match new {
             None => Some(problem_text.clone()),
-            Some(_) => scale.clone().map(SharedString::from),
+            Some(_) => (!effect.is_empty()).then(|| effect.join(". ").into()),
         };
         let new_column = div()
             .min_w_0()
@@ -222,9 +316,11 @@ impl Render for SetNewFpsWindow {
                 &self.new_fps,
             )))
             .when(new.is_none(), |d| d.child(problem("newFpsProblem")))
-            .when_some(scale, |d, text| {
-                d.child(div().text_color(p.muted).child(text))
-            });
+            .children(
+                effect
+                    .into_iter()
+                    .map(|text| div().text_color(p.muted).child(text)),
+            );
         div().track_focus(&self.focus).flex().flex_col().child(
             body_column(cx).child(
                 caption_grid(cx)
@@ -255,6 +351,26 @@ mod tests {
     use super::*;
 
     const LINE: &[u8] = b"[Events]\nDialogue: 0,0:01:00.00,0:01:02.00,Default,,0,0,0,,a\n";
+
+    #[test]
+    fn the_open_video_gives_the_new_rate_and_never_both() {
+        let last = |old: &str, new: &str| {
+            Some(Rates {
+                old: old.into(),
+                new: new.into(),
+            })
+        };
+        for (video, last, old, new) in [
+            (None, None, "23.976", "25"),
+            (None, last("24", "30"), "24", "30"),
+            (Some("29.97"), None, "23.976", "29.97"),
+            (Some("23.976"), None, "25", "23.976"),
+            (Some("25"), last("24", "30"), "24", "25"),
+        ] {
+            let rates = starting_rates(video.map(str::to_owned), last);
+            assert_eq!((rates.old.as_str(), rates.new.as_str()), (old, new));
+        }
+    }
 
     #[gpui::test]
     fn retimes_its_own_windows_document_while_another_window_is_active(cx: &mut TestAppContext) {

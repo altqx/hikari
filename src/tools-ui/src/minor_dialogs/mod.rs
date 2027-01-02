@@ -20,8 +20,10 @@ use hikari_shell::{
 };
 use serde_json::{Value, json};
 
+pub(crate) use kit::{NOTHING_CHANGED, accepted, run_edit};
 pub use lyrics_import::lyrics_problem_text;
 pub use mkv_import::{MediaHelperPath, begin_mkv_import};
+pub use remove_tags::{REMOVE_TAGS_PANEL_NAME, RemoveTagsPanelRegistration};
 pub(crate) use text_import::choose_file;
 
 pub const SPLIT_EVERY_COMMAND_ID: &str = "GRID_SPLIT_EVERY_N";
@@ -78,7 +80,7 @@ fn require_selection(cx: &App) -> CommandAvailability {
     if active_shell(cx).and_then(selected).unwrap_or(false) {
         CommandAvailability::Enabled
     } else {
-        CommandAvailability::Disabled(Some("no-selection"))
+        CommandAvailability::Disabled(Some("grid-select-a-line-first"))
     }
 }
 
@@ -86,7 +88,20 @@ fn require_open_document(cx: &App) -> CommandAvailability {
     if active_shell(cx).is_some_and(|shell| active_session(shell, cx).is_some()) {
         CommandAvailability::Enabled
     } else {
-        CommandAvailability::Disabled(Some("no-open-document"))
+        CommandAvailability::Disabled(Some("main-window-open-a-file-first"))
+    }
+}
+
+fn require_text_to_paste(cx: &App) -> CommandAvailability {
+    let has_text = cx
+        .read_from_clipboard()
+        .and_then(|item| item.text())
+        .is_some_and(|text| !text.trim().is_empty());
+    match require_selection(cx) {
+        CommandAvailability::Enabled if !has_text => {
+            CommandAvailability::Disabled(Some("grid-the-clipboard-has-no-text"))
+        }
+        availability => availability,
     }
 }
 
@@ -119,18 +134,14 @@ pub fn register_minor_dialogs(cx: &mut App) {
         (
             PASTE_COLUMNS_COMMAND_ID,
             columns::open_paste,
-            require_open_document,
+            require_text_to_paste,
         ),
         (
             SET_NEW_FPS_COMMAND_ID,
             set_new_fps::open,
             require_open_document,
         ),
-        (
-            SPLIT_EVERY_COMMAND_ID,
-            split_every::open,
-            require_open_document,
-        ),
+        (SPLIT_EVERY_COMMAND_ID, split_every::open, require_selection),
         (
             LINE_SPEAKER_COMMAND_ID,
             line_speaker::open,
@@ -138,7 +149,7 @@ pub fn register_minor_dialogs(cx: &mut App) {
         ),
         (
             REMOVE_TAGS_COMMAND_ID,
-            remove_tags::open,
+            remove_tags::show,
             require_open_document,
         ),
         (

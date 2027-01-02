@@ -44,6 +44,10 @@ grid-copy-columns = Copy columns
 
 grid-paste-columns = Paste columns
 
+grid-select-a-line-first = Select one or more lines first
+
+grid-the-clipboard-has-no-text = No text on the clipboard to paste
+
 grid-delete-text = Delete text
 
 grid-before = Before
@@ -106,7 +110,7 @@ grid-convert-aegisub-folds-to-line = Convert Aegisub folds to line groups
 
 grid-select-lines-visible-on-video = Select lines visible on video
 
-grid-translation-matching = Translation matching…
+grid-translation-matching = Translation matching
 
 grid-delete-line-s =
     { $count ->
@@ -234,9 +238,11 @@ grid-show-notes = Show notes
 
 grid-speaker-ask = Speaker…
 
-grid-set-speaker = Set speaker
+grid-line-speaker = Who speaks the selected lines
 
-grid-line-speaker = Who speaks the selected lines. Leave it empty to use the actor.
+grid-new-speaker = New speaker…
+
+grid-uses-the-actor = Uses the actor
 
 # A subtitle that is shown even with subtitles turned off
 grid-forced = Forced
@@ -394,6 +400,8 @@ grid-seconds = Seconds
 grid-unit = Unit
 
 grid-frames-need-a-video = Requires an open video.
+
+grid-no-line-is-longer-than-a-piece = No selected line is longer than one piece.
 
 grid-save-audio-of-selected-lines = Save audio of selected lines…
 

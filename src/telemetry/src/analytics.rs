@@ -88,7 +88,7 @@ const PANELS: [(&str, &str); 13] = [
     ("spellchecker", "spellchecker"),
 ];
 
-const DIALOGS: [&str; 42] = [
+const DIALOGS: [&str; 41] = [
     "about",
     "alignToVideo",
     "allTagsEdition",
@@ -126,7 +126,6 @@ const DIALOGS: [&str; 42] = [
     "styleClashes",
     "styleManager",
     "trackColour",
-    "translationShift",
     "unsavedChanges",
     "updateAvailable",
     "videoDetails",

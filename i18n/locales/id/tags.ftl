@@ -98,10 +98,14 @@ tags-no-line-changes-2e08c4d7 = Tidak ada perubahan baris
 
 tags-line-s-change = { $count } baris berubah
 
+tags-change-line-s =
+    { $count ->
+        [0] Ubah baris
+       *[other] Ubah { $count } baris
+    }
+
+tags-lines-changed = { $count } baris diubah
+
 tags-deleted-e9409ff6 = { $count } dihapus
 
 tags-first-shown = { $count } pertama ditampilkan
-
-tags-remove = Hapus
-
-tags-cancel = Batal

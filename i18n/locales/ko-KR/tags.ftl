@@ -102,6 +102,14 @@ tags-line-s-change =
        *[other] { $count }줄 변경
     }
 
+tags-change-line-s =
+    { $count ->
+        [0] 줄 변경
+       *[other] { $count }줄 변경
+    }
+
+tags-lines-changed = { $count }줄 변경됨
+
 tags-deleted-e9409ff6 =
     { $count ->
         [0] 삭제 없음
@@ -109,7 +117,3 @@ tags-deleted-e9409ff6 =
     }
 
 tags-first-shown = 처음 { $count }줄 표시
-
-tags-remove = 제거
-
-tags-cancel = 취소

@@ -21,6 +21,7 @@ const PANEL_SUBMENUS: [(&str, &str); 27] = [
     ("view-panels-reference", ids::REFERENCE),
     ("view-panels-shift-times", ids::TIMING),
     ("view-panels-timing-postprocessor", ids::POSTPROCESSOR),
+    ("view-panels-remove-tags", ids::REMOVE_TAGS),
     ("view-panels-history", ids::HISTORY),
     ("view-panels-find", ids::SEARCH),
     ("view-panels-select-lines", ids::SELECT_LINES),

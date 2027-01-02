@@ -34,7 +34,7 @@ pub use commands::{
     FrameTimes, InsertWhere, JoinKind, SortKey, TextComparator, can_move_lines, delete_lines,
     delete_text, delete_text_keep_tags, duplicate_lines, insert_line, insert_with_frame_times,
     join_lines, make_continuous, move_lines, set_fps_from_video, set_new_fps, set_style,
-    sort_lines, swap_lines,
+    sort_lines, swap_lines, time_at_new_fps,
 };
 pub use doc_ext::style_names;
 pub use filtering::{

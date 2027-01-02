@@ -569,6 +569,7 @@ fn fit_to_video(document: DocumentId, sizes: Sizes, answer: &Answer, cx: &mut Ap
                 options,
                 cx,
             )
+            .is_ok()
     };
     take_step(document, numbers(cx, done, &[video]), change, cx);
 }

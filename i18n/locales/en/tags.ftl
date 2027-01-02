@@ -102,6 +102,19 @@ tags-line-s-change =
        *[other] { $count } lines change
     }
 
+tags-change-line-s =
+    { $count ->
+        [0] Change lines
+        [one] Change { $count } line
+       *[other] Change { $count } lines
+    }
+
+tags-lines-changed =
+    { $count ->
+        [one] { $count } line changed
+       *[other] { $count } lines changed
+    }
+
 tags-deleted-e9409ff6 =
     { $count ->
         [one] { $count } deleted
@@ -113,7 +126,3 @@ tags-first-shown =
         [one] first { $count } shown
        *[other] first { $count } shown
     }
-
-tags-remove = Remove
-
-tags-cancel = Cancel

@@ -103,6 +103,19 @@ tags-line-s-change =
        *[other] { $count } linhas serão alteradas
     }
 
+tags-change-line-s =
+    { $count ->
+        [0] Alterar linhas
+        [one] Alterar { $count } linha
+       *[other] Alterar { $count } linhas
+    }
+
+tags-lines-changed =
+    { $count ->
+        [one] { $count } linha alterada
+       *[other] { $count } linhas alteradas
+    }
+
 tags-deleted-e9409ff6 =
     { $count ->
         [0] 0 excluídas
@@ -116,7 +129,3 @@ tags-first-shown =
         [one] primeira { $count } exibida
        *[other] primeiras { $count } exibidas
     }
-
-tags-remove = Remover
-
-tags-cancel = Cancelar

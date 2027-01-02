@@ -108,7 +108,8 @@ pub use find_replace_panel::{
 };
 pub use hikari_shell::{ShownLines, shown_lines};
 pub use minor_dialogs::{
-    MediaHelperPath, begin_mkv_import, lyrics_problem_text, register_minor_dialogs,
+    MediaHelperPath, REMOVE_TAGS_PANEL_NAME, begin_mkv_import, lyrics_problem_text,
+    register_minor_dialogs,
 };
 pub use problems_panel::{
     ADD_QC_NOTE_COMMAND_ID, CHECK_KARAOKE_COMMAND_ID, CaretQuickFix, EFFECTS_SOURCE,
@@ -154,8 +155,8 @@ pub use timing_postprocessor_panel::{
     TimingPostprocessorPanelRegistration, open_timing_assistant, run_timing_postprocessor,
 };
 pub use translation_matching::{
-    PASTE_TRANSLATION_COMMAND_ID, TRANSLATION_MATCHING_COMMAND_ID, TranslationMatchingView,
-    can_shift_translation, paste_translation_file, shift_translation,
+    PASTE_TRANSLATION_COMMAND_ID, TRANSLATION_MATCHING_COMMAND_ID, can_shift_translation,
+    paste_translation_file, shift_translation,
 };
 pub use translation_panel::{
     ORIGINAL_PANEL_NAME, OriginalTextPanelRegistration, OriginalTextPanelView,
@@ -575,6 +576,7 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
             store.register(FindReplacePanelRegistration);
             store.register(SelectLinesPanelRegistration);
             store.register(ShiftTimesPanelRegistration);
+            store.register(minor_dialogs::RemoveTagsPanelRegistration);
             store.register(TimingPostprocessorPanelRegistration);
             store.register(StyleManagerPanelRegistration);
             store.register(ProblemsPanelRegistration);
@@ -582,6 +584,7 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
         });
     }
 
+    translation_matching::register_translation_matching_menu(cx);
     problems_panel::ensure_qc_notes_panel(cx);
     cx.set_global(CaretFixRows(Rc::new(problems_panel::caret_fix_menu_rows)));
     hikari_shell::register_panel_menu(cx, PROBLEMS_PANEL_NAME, |_| qc_notes_menu_rows());

@@ -17,6 +17,8 @@ Word times become one `\k` syllable per word, plus an empty one for each pause. 
 
 HikariSub never decrypts lyrics. A `.krc` or `.qrc` file as Kugou or QQ Music ship it is recognised by its `krc1` or binary header, or by QQ Music's hex download, and is refused: decode it to text with your own tool first. The code is built from the format descriptions only; no Lyric Importer or LyricDecoder code is used.
 
+**Choose another file…** keeps the window as it is until a file is chosen. An import the open file refuses says why and keeps the window open.
+
 ## Encoding
 
 A byte order mark decides first (UTF-8, UTF-16 LE or UTF-16 BE). Then bytes that are valid UTF-8 are read as UTF-8, and otherwise uchardet guesses among Big5, Shift_JIS and EUC-KR, with GB18030 as the fallback. GB18030 also reads GBK and GB2312. The dialog's **Encoding** list overrides the guess and redraws the preview at once.
