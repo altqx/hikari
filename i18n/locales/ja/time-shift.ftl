@@ -186,9 +186,11 @@ time-shift-you-already-have-a-preset = 個人プリセットに既に「{ $arg1 
 
 time-shift-copy = コピー
 
-time-shift-delete-preset-949189bf = プリセットを削除
+time-shift-delete-preset = プリセットを削除
 
 time-shift-delete-the-preset = プリセット「{ $arg1 }」を削除しますか？
+
+time-shift-deleted-the-preset = プリセット「{ $arg1 }」を削除しました。
 
 time-shift-delete = 削除
 
@@ -215,8 +217,6 @@ time-shift-rename-preset-7b656bc6 = プリセット名を変更…
 time-shift-copy-to-yours = 個人へコピー
 
 time-shift-move-to-yours = 個人へ移動
-
-time-shift-delete-preset-224b8dc3 = プリセットを削除…
 
 time-shift-copy-to-project = プロジェクトへコピー
 

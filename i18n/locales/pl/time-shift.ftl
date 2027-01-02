@@ -236,9 +236,11 @@ time-shift-you-already-have-a-preset = Masz już preset o nazwie „{ $arg1 }”
 
 time-shift-copy = Kopiuj
 
-time-shift-delete-preset-949189bf = Usuń preset
+time-shift-delete-preset = Usuń preset
 
 time-shift-delete-the-preset = Usunąć preset „{ $arg1 }”?
+
+time-shift-deleted-the-preset = Usunięto preset „{ $arg1 }”.
 
 time-shift-delete = Usuń
 
@@ -265,8 +267,6 @@ time-shift-rename-preset-7b656bc6 = Zmień nazwę presetu…
 time-shift-copy-to-yours = Kopiuj do Twoich
 
 time-shift-move-to-yours = Przenieś do Twoich
-
-time-shift-delete-preset-224b8dc3 = Usuń preset…
 
 time-shift-copy-to-project = Kopiuj do projektu
 

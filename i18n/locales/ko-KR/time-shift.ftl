@@ -186,9 +186,11 @@ time-shift-you-already-have-a-preset = “{ $arg1 }” 프리셋이 이미 있�
 
 time-shift-copy = 복사
 
-time-shift-delete-preset-949189bf = 프리셋 삭제
+time-shift-delete-preset = 프리셋 삭제
 
 time-shift-delete-the-preset = “{ $arg1 }” 프리셋을 삭제하시겠습니까?
+
+time-shift-deleted-the-preset = “{ $arg1 }” 프리셋을 삭제했습니다.
 
 time-shift-delete = 삭제
 
@@ -215,8 +217,6 @@ time-shift-rename-preset-7b656bc6 = 프리셋 이름 바꾸기…
 time-shift-copy-to-yours = 내 항목으로 복사
 
 time-shift-move-to-yours = 내 항목으로 이동
-
-time-shift-delete-preset-224b8dc3 = 프리셋 삭제…
 
 time-shift-copy-to-project = 프로젝트로 복사
 

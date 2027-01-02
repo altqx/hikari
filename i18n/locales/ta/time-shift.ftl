@@ -226,9 +226,11 @@ time-shift-you-already-have-a-preset = உங்களிடம் “{ $arg1 }�
 
 time-shift-copy = நகலெடு
 
-time-shift-delete-preset-949189bf = முன்னமைவை நீக்கு
+time-shift-delete-preset = முன்னமைவை நீக்கு
 
 time-shift-delete-the-preset = “{ $arg1 }” முன்னமைவை நீக்கவா?
+
+time-shift-deleted-the-preset = “{ $arg1 }” முன்னமைவு நீக்கப்பட்டது.
 
 time-shift-delete = நீக்கு
 
@@ -255,8 +257,6 @@ time-shift-rename-preset-7b656bc6 = முன்னமைவை மறுபெ�
 time-shift-copy-to-yours = உங்களுடையவற்றுக்கு நகலெடு
 
 time-shift-move-to-yours = உங்களுடையவற்றுக்கு நகர்த்து
-
-time-shift-delete-preset-224b8dc3 = முன்னமைவை நீக்கு…
 
 time-shift-copy-to-project = திட்டப்பணிக்கு நகலெடு
 

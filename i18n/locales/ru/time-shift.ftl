@@ -246,9 +246,11 @@ time-shift-you-already-have-a-preset = У вас уже есть пресет «
 
 time-shift-copy = Копировать
 
-time-shift-delete-preset-949189bf = Удалить пресет
+time-shift-delete-preset = Удалить пресет
 
 time-shift-delete-the-preset = Удалить пресет «{ $arg1 }»?
+
+time-shift-deleted-the-preset = Пресет «{ $arg1 }» удалён.
 
 time-shift-delete = Удалить
 
@@ -275,8 +277,6 @@ time-shift-rename-preset-7b656bc6 = Переименовать пресет…
 time-shift-copy-to-yours = Копировать в личные
 
 time-shift-move-to-yours = Переместить в личные
-
-time-shift-delete-preset-224b8dc3 = Удалить пресет…
 
 time-shift-copy-to-project = Копировать в проект
 

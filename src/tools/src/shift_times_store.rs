@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::shift_times::{ShiftTimesSettings, apply_shift_profile, shift_profile_name};
 use hikari_settings::{
@@ -79,6 +79,18 @@ impl ToolPresets {
     fn is_current(&self, name: &str, tier: Tier) -> bool {
         self.current == name && self.current_tier == tier
     }
+}
+
+/// A preset [`ShiftTimesState::delete_preset`] took out, with what named it.
+#[derive(Clone, Debug)]
+pub struct DeletedPreset {
+    tool: ShiftTool,
+    tier: Tier,
+    root: PathBuf,
+    at: usize,
+    preset: NamedPreset,
+    current_values: Option<NamedPreset>,
+    was_timing_preset: bool,
 }
 
 /// The values and presets one window's Shift times and Timing postprocessor panels share.
@@ -328,20 +340,67 @@ impl ShiftTimesState {
         true
     }
 
-    pub fn delete_preset(&mut self, tool: ShiftTool, name: &str, tier: Option<Tier>) -> bool {
+    /// The deleted preset, for [`Self::restore_preset`]; `None` when nothing was deleted.
+    pub fn delete_preset(
+        &mut self,
+        tool: ShiftTool,
+        name: &str,
+        tier: Option<Tier>,
+    ) -> Option<DeletedPreset> {
+        let values = self.values_of(tool, name);
+        let root = self.project.root().to_owned();
         let presets = self.presets_mut(tool);
-        let Some(at) = presets.tiers.find(name, tier) else {
-            return false;
-        };
-        if presets.tiers.hidden(name, at) || !presets.tiers.remove(at, name) {
-            return false;
+        let tier = presets.tiers.find(name, tier)?;
+        if presets.tiers.hidden(name, tier) {
+            return None;
         }
-        if presets.is_current(name, at) {
+        let list = presets.tiers.of_mut(tier);
+        let at = list.iter().position(|preset| preset.name == name)?;
+        let preset = list.remove(at);
+        let current_values = presets.is_current(name, tier).then_some(values);
+        if current_values.is_some() {
             presets.current.clear();
         }
         let gone = presets.tiers.find(name, None).is_none();
-        if tool == ShiftTool::Postprocessor && gone && self.timing_preset == name {
+        let was_timing_preset =
+            tool == ShiftTool::Postprocessor && gone && self.timing_preset == name;
+        if was_timing_preset {
             self.timing_preset.clear();
+        }
+        Some(DeletedPreset {
+            tool,
+            tier,
+            root,
+            at,
+            preset,
+            current_values,
+            was_timing_preset,
+        })
+    }
+
+    /// Puts a deleted preset back where it was. Does nothing once its name is taken again or its
+    /// Project is no longer the open one, and leaves choices made since then alone.
+    pub fn restore_preset(&mut self, deleted: &DeletedPreset) -> bool {
+        let (tool, tier, name) = (deleted.tool, deleted.tier, deleted.preset.name.as_str());
+        if tier == Tier::Project && deleted.root != self.project.root() {
+            return false;
+        }
+        let same_values = deleted
+            .current_values
+            .as_ref()
+            .is_some_and(|values| *values == self.values_of(tool, name));
+        let presets = self.presets_mut(tool);
+        let list = presets.tiers.of_mut(tier);
+        if list.iter().any(|preset| preset.name == name) {
+            return false;
+        }
+        list.insert(deleted.at.min(list.len()), deleted.preset.clone());
+        if same_values && presets.current.is_empty() {
+            name.clone_into(&mut presets.current);
+            presets.current_tier = tier;
+        }
+        if deleted.was_timing_preset && self.timing_preset.is_empty() {
+            name.clone_into(&mut self.timing_preset);
         }
         true
     }

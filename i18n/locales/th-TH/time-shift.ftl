@@ -186,9 +186,11 @@ time-shift-you-already-have-a-preset = มีพรีเซ็ตส่วน�
 
 time-shift-copy = คัดลอก
 
-time-shift-delete-preset-949189bf = ลบพรีเซ็ต
+time-shift-delete-preset = ลบพรีเซ็ต
 
 time-shift-delete-the-preset = ลบพรีเซ็ต “{ $arg1 }” หรือไม่?
+
+time-shift-deleted-the-preset = ลบพรีเซ็ต “{ $arg1 }” แล้ว
 
 time-shift-delete = ลบ
 
@@ -215,8 +217,6 @@ time-shift-rename-preset-7b656bc6 = เปลี่ยนชื่อพรี�
 time-shift-copy-to-yours = คัดลอกไปยังรายการส่วนตัว
 
 time-shift-move-to-yours = ย้ายไปยังรายการส่วนตัว
-
-time-shift-delete-preset-224b8dc3 = ลบพรีเซ็ต…
 
 time-shift-copy-to-project = คัดลอกไปยังโปรเจกต์
 

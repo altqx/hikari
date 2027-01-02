@@ -186,9 +186,11 @@ time-shift-you-already-have-a-preset = Bạn đã có cấu hình sẵn tên "{ 
 
 time-shift-copy = Sao chép
 
-time-shift-delete-preset-949189bf = Xoá cấu hình sẵn
+time-shift-delete-preset = Xoá cấu hình sẵn
 
 time-shift-delete-the-preset = Xoá cấu hình sẵn "{ $arg1 }"?
+
+time-shift-deleted-the-preset = Đã xoá cấu hình sẵn "{ $arg1 }".
 
 time-shift-delete = Xoá
 
@@ -215,8 +217,6 @@ time-shift-rename-preset-7b656bc6 = Đổi tên cấu hình sẵn…
 time-shift-copy-to-yours = Sao chép vào Của bạn
 
 time-shift-move-to-yours = Chuyển vào Của bạn
-
-time-shift-delete-preset-224b8dc3 = Xoá cấu hình sẵn…
 
 time-shift-copy-to-project = Sao chép vào Dự án
 

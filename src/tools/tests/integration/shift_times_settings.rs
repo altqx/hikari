@@ -128,7 +128,9 @@ fn shift_profiles_become_presets_once() {
     assert_eq!(state.preset(ShiftTool::Postprocessor), "TV");
     assert!(state.rename_preset(ShiftTool::Postprocessor, "TV", "Fansub TV", None));
     assert_eq!(state.timing_preset(), "Fansub TV");
-    assert!(state.delete_preset(ShiftTool::Postprocessor, "Fansub TV", None));
+    state
+        .delete_preset(ShiftTool::Postprocessor, "Fansub TV", None)
+        .expect("the preset is there");
     assert!(state.timing_preset().is_empty());
     assert!(state.preset(ShiftTool::Postprocessor).is_empty());
 }
@@ -161,7 +163,7 @@ fn project_presets_hide_and_trade_places_with_the_users() {
         ]
     );
     assert!(!state.rename_preset(PP, "TV", "Mine", Some(Tier::Mine)));
-    assert!(!state.delete_preset(PP, "TV", Some(Tier::Mine)));
+    assert!(state.delete_preset(PP, "TV", Some(Tier::Mine)).is_none());
     assert!(state.apply_preset(PP, "TV", Some(Tier::Mine)));
     assert_eq!(state.settings().lead_in, 100);
 
@@ -180,6 +182,45 @@ fn project_presets_hide_and_trade_places_with_the_users() {
     let run = state.run_settings(PP);
     assert_eq!((run.lead_in, run.by_frames), (100, false));
     assert!(state.set_project_root(Path::new("")));
+    assert!(names(&state, PP).is_empty());
+}
+
+#[test]
+fn a_deleted_preset_comes_back_in_its_place_without_undoing_later_choices() {
+    const PP: ShiftTool = ShiftTool::Postprocessor;
+    let (project, other) = (TempDir::new("undo-delete"), TempDir::new("undo-other"));
+    let mut state = ShiftTimesState::load(&settings_on(MemoryStorage::default()));
+    assert!(state.set_project_root(project.path()));
+    let save = |state: &mut ShiftTimesState, name, ms| {
+        state.update_settings(|s, _, _| s.lead_in = ms);
+        assert!(state.save_preset(PP, name, Tier::Project));
+    };
+    for (name, ms) in [("First", 100), ("TV", 250), ("Last", 300)] {
+        save(&mut state, name, ms);
+    }
+    assert!(state.apply_preset(PP, "TV", None));
+    state.set_timing_preset("TV");
+    let before = (names(&state, PP), state.preset_updates());
+
+    let deleted = state.delete_preset(PP, "TV", None).expect("deleted");
+    assert!(state.restore_preset(&deleted));
+    assert_eq!((names(&state, PP), state.preset_updates()), before);
+    assert_eq!(state.preset_tier(PP), Tier::Project);
+
+    let deleted = state.delete_preset(PP, "TV", None).expect("deleted");
+    state.update_settings(|s, _, _| s.lead_in = 999);
+    state.set_timing_preset("Last");
+    assert!(state.restore_preset(&deleted));
+    assert!(state.preset(PP).is_empty(), "the values are no longer TV's");
+    assert_eq!(state.timing_preset(), "Last");
+    assert!(state.apply_preset(PP, "TV", None));
+    assert_eq!(state.settings().lead_in, 250);
+
+    let deleted = state.delete_preset(PP, "TV", None).expect("deleted");
+    save(&mut state, "TV", 500);
+    assert!(!state.restore_preset(&deleted), "the newer TV stays");
+    assert!(state.set_project_root(other.path()));
+    assert!(!state.restore_preset(&deleted));
     assert!(names(&state, PP).is_empty());
 }
 

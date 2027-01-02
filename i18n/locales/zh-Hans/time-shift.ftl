@@ -186,9 +186,11 @@ time-shift-you-already-have-a-preset = 个人预设中已有同名预设“{ $ar
 
 time-shift-copy = 复制
 
-time-shift-delete-preset-949189bf = 删除预设
+time-shift-delete-preset = 删除预设
 
 time-shift-delete-the-preset = 确定要删除预设“{ $arg1 }”吗？
+
+time-shift-deleted-the-preset = 已删除预设“{ $arg1 }”。
 
 time-shift-delete = 删除
 
@@ -215,8 +217,6 @@ time-shift-rename-preset-7b656bc6 = 重命名预设…
 time-shift-copy-to-yours = 复制到个人预设
 
 time-shift-move-to-yours = 移动到个人预设
-
-time-shift-delete-preset-224b8dc3 = 删除预设…
 
 time-shift-copy-to-project = 复制到项目预设
 

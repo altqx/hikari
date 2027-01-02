@@ -65,7 +65,7 @@ Each says why and offers one command:
 
 ## Presets
 
-- Each panel has its own presets: a combo box reading "Preset: name" ("Preset: last used" when the values have changed since a preset was applied), and a ⋯ menu with Save as preset…, Rename preset… and Delete preset…. Saving over a name replaces it after saying so.
+- Each panel has its own presets: a combo box reading "Preset: name" ("Preset: last used" when the values have changed since a preset was applied), and a ⋯ menu with Save as preset…, Rename preset… and Delete preset. Saving over a name replaces it after saying so. Delete preset deletes at once, and the notice's Undo puts the preset back in its place and tier, chosen again if its values still are. With “Show notices as toasts” off it asks first, because Ctrl+Z doesn't bring a preset back.
 - The postprocessor's menu also has **Use in the Timing layout**. The preset it marks shows "(Timing default)" and is applied whenever the Timing layout is chosen.
 - Settings: `shiftTimes.presets` and `postprocessor.presets` hold one JSON object `{"name", "values"}` per preset; `shiftTimes.preset`, `postprocessor.preset` and `postprocessor.timingPreset` name the current and Timing presets; `postprocessor.whichLines` and `postprocessor.styles` are the postprocessor's Lines.
 - **Project tier:** while the window has a Project, its `.hikari/presets.toml` holds the Project's presets in the same form, and a Project preset hides the user's preset of the same name ([Project tiers](../project-tiers.md)).

@@ -186,9 +186,11 @@ time-shift-you-already-have-a-preset = 個人設定中已有同名預設集「{ 
 
 time-shift-copy = 複製
 
-time-shift-delete-preset-949189bf = 刪除預設集
+time-shift-delete-preset = 刪除預設集
 
 time-shift-delete-the-preset = 要刪除預設集「{ $arg1 }」嗎？
+
+time-shift-deleted-the-preset = 已刪除預設集「{ $arg1 }」。
 
 time-shift-delete = 刪除
 
@@ -215,8 +217,6 @@ time-shift-rename-preset-7b656bc6 = 重新命名預設集…
 time-shift-copy-to-yours = 複製到個人
 
 time-shift-move-to-yours = 移至個人
-
-time-shift-delete-preset-224b8dc3 = 刪除預設集…
 
 time-shift-copy-to-project = 複製到專案
 
