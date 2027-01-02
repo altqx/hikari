@@ -10,8 +10,6 @@ explorer-move-to-the-trash-fc3ba86b = ゴミ箱に移動…
 
 explorer-move-the-folder-and-everything = 「{ $arg1 }」とその中身をゴミ箱に移動しますか？
 
-explorer-move-to-the-trash-8a417c12 = 「{ $arg1 }」をゴミ箱に移動しますか？
-
 explorer-cancel = キャンセル
 
 explorer-new-subtitle-file-name = 新しい字幕ファイル名
@@ -59,6 +57,8 @@ explorer-is-already-in-this-folder = 「{ $arg1 }」はこのフォルダーに�
 explorer-couldn-t-rename = 「{ $arg1 }」の名前を変更できませんでした。
 
 explorer-couldn-t-move-to-the = 「{ $arg1 }」をゴミ箱に移動できませんでした。
+
+explorer-moved-to-the-trash = 「{ $arg1 }」をシステムのゴミ箱に移動しました。
 
 explorer-couldn-t-create = 「{ $arg1 }」を作成できませんでした。
 

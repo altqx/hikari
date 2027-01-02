@@ -10,8 +10,6 @@ explorer-move-to-the-trash-fc3ba86b = 移至回收站…
 
 explorer-move-the-folder-and-everything = 是否将“{ $arg1 }”及其全部内容移至回收站？
 
-explorer-move-to-the-trash-8a417c12 = 是否将“{ $arg1 }”移至回收站？
-
 explorer-cancel = 取消
 
 explorer-new-subtitle-file-name = 新建字幕文件名
@@ -59,6 +57,8 @@ explorer-is-already-in-this-folder = 此文件夹中已存在“{ $arg1 }”。
 explorer-couldn-t-rename = 无法重命名“{ $arg1 }”。
 
 explorer-couldn-t-move-to-the = 无法将“{ $arg1 }”移至回收站。
+
+explorer-moved-to-the-trash = 已将“{ $arg1 }”移至系统回收站。
 
 explorer-couldn-t-create = 无法创建“{ $arg1 }”。
 

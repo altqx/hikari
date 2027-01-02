@@ -10,8 +10,6 @@ explorer-move-to-the-trash-fc3ba86b = Chuyển vào thùng rác…
 
 explorer-move-the-folder-and-everything = Chuyển "{ $arg1 }" cùng toàn bộ nội dung bên trong vào thùng rác?
 
-explorer-move-to-the-trash-8a417c12 = Chuyển "{ $arg1 }" vào thùng rác?
-
 explorer-cancel = Huỷ
 
 explorer-new-subtitle-file-name = Tên tệp phụ đề mới
@@ -59,6 +57,8 @@ explorer-is-already-in-this-folder = "{ $arg1 }" đã tồn tại trong thư m�
 explorer-couldn-t-rename = Không thể đổi tên "{ $arg1 }".
 
 explorer-couldn-t-move-to-the = Không thể chuyển "{ $arg1 }" vào thùng rác.
+
+explorer-moved-to-the-trash = Đã chuyển "{ $arg1 }" vào thùng rác của hệ thống.
 
 explorer-couldn-t-create = Không thể tạo "{ $arg1 }".
 

@@ -10,8 +10,6 @@ explorer-move-to-the-trash-fc3ba86b = Przenieś do kosza…
 
 explorer-move-the-folder-and-everything = Przenieść „{ $arg1 }” wraz z zawartością do kosza?
 
-explorer-move-to-the-trash-8a417c12 = Przenieść „{ $arg1 }” do kosza?
-
 explorer-cancel = Anuluj
 
 explorer-new-subtitle-file-name = Nazwa nowego pliku napisów
@@ -59,6 +57,8 @@ explorer-is-already-in-this-folder = „{ $arg1 }” już istnieje w tym folderz
 explorer-couldn-t-rename = Nie udało się zmienić nazwy „{ $arg1 }”.
 
 explorer-couldn-t-move-to-the = Nie udało się przenieść „{ $arg1 }” do kosza.
+
+explorer-moved-to-the-trash = Przeniesiono „{ $arg1 }” do kosza systemowego.
 
 explorer-couldn-t-create = Nie udało się utworzyć „{ $arg1 }”.
 
