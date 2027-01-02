@@ -25,7 +25,7 @@ use hikari_dock::{
 use hikari_document::{DocumentId, LineId};
 use hikari_i18n::FluentValue;
 use hikari_settings::WindowId;
-use hikari_shell::controls::{ComboBox, ScrollBar, TextField, ToolButton};
+use hikari_shell::controls::{Button, ComboBox, ScrollBar, TextField, ToolButton};
 use hikari_shell::{
     DocumentSessionChanged, DocumentSessionEntity, I18nEntity, I18nHandle, LocaleChanged,
     LocaleDirectionExt as _, PanelAction, PanelDescriptor, PanelRegistration,
@@ -38,7 +38,7 @@ use serde_json::Value;
 
 use super::active_session;
 use super::kit::{self, Palette, button, label, list_frame, mirrored_row, tr, tr_args};
-use crate::shift_parts::measure_width;
+use crate::shift_parts::{measure_width, rule_line};
 use crate::shift_times_panel::focus_grid;
 use crate::timing_postprocessor_panel::settings_window;
 
@@ -1172,49 +1172,49 @@ impl KanjiTimerPanel {
             })
     }
 
+    fn command(
+        id: &'static str,
+        text: &str,
+        enabled: bool,
+        run: fn(&mut KanjiTimerController) -> bool,
+        cx: &mut Context<Self>,
+    ) -> Button {
+        let run = cx.listener(move |this: &mut Self, _, window, cx| this.act(window, cx, run));
+        button(id, tr(cx, text), false, enabled, run)
+    }
+
+    fn writing_command(
+        id: &'static str,
+        text: &str,
+        primary: bool,
+        enabled: bool,
+        step: fn(&mut KanjiTimer) -> bool,
+        cx: &mut Context<Self>,
+    ) -> Button {
+        let write = cx.listener(move |this: &mut Self, _, window, cx| this.write(window, cx, step));
+        button(id, tr(cx, text), primary, enabled, write)
+    }
+
     fn render_commands(&self, pair: &KanjiPairWindow, cx: &mut Context<Self>) -> Div {
-        let p = Palette::of(cx);
-        let command = |id: &'static str,
-                       text: &str,
-                       enabled: bool,
-                       run: fn(&mut KanjiTimerController) -> bool| {
-            button(
-                id,
-                tr(cx, text),
-                false,
-                enabled,
-                cx.listener(move |this: &mut Self, _, window, cx| this.act(window, cx, run)),
-            )
-        };
-        let writes = |id: &'static str,
-                      text: &str,
-                      primary: bool,
-                      enabled: bool,
-                      step: fn(&mut KanjiTimer) -> bool| {
-            button(
-                id,
-                tr(cx, text),
-                primary,
-                enabled,
-                cx.listener(move |this: &mut Self, _, window, cx| this.write(window, cx, step)),
-            )
-        };
+        let line = Palette::of(cx).line;
         mirrored_row(cx)
             .w_full()
             .flex_wrap()
             .items_center()
             .gap(px(6.0))
-            .child(command(
+            .child(Self::command(
                 "kanjiLink",
                 "karaoke-link-df83109a",
                 true,
                 KanjiTimerController::link,
+                cx,
             ))
-            .child(command(
+            .child(Self::command(
                 "kanjiUnlink",
                 "karaoke-unlink-d1bbe0ec",
                 pair.can_unlink,
                 KanjiTimerController::unlink,
+                cx,
             ))
             .child(
                 div()
@@ -1222,39 +1222,54 @@ impl KanjiTimerPanel {
                     .mx(px(4.0))
                     .w(px(1.0))
                     .h(px(20.0))
-                    .bg(p.line),
+                    .bg(line),
             )
-            .child(writes(
+            .child(Self::writing_command(
                 "kanjiSkipRomaji",
                 "karaoke-skip-romaji-line",
                 false,
                 true,
                 KanjiTimer::skip_romaji,
+                cx,
             ))
-            .child(writes(
+            .child(Self::writing_command(
                 "kanjiSkipKanji",
                 "karaoke-skip-kanji-line",
                 false,
                 true,
                 KanjiTimer::skip_kanji,
+                cx,
             ))
-            .child(div().flex_1())
+    }
+
+    fn footer(&self, pair: &KanjiPairWindow, cx: &mut Context<Self>) -> Div {
+        let dir = program_direction(cx);
+        let buttons = div()
+            .flex()
+            .flex_row_for(dir)
+            .justify_end_for(dir)
+            .gap(px(6.0))
+            .px(panel_padding_px())
+            .py(px(8.0))
             .child(
-                command(
+                Self::command(
                     "kanjiPrevious",
                     "karaoke-previous",
                     pair.can_previous,
                     KanjiTimerController::previous_pair,
+                    cx,
                 )
                 .icon("chevron-left"),
             )
-            .child(writes(
+            .child(Self::writing_command(
                 "kanjiAcceptLine",
                 "karaoke-accept-line-a802b488",
                 true,
                 pair.can_accept,
                 KanjiTimer::accept_line,
-            ))
+                cx,
+            ));
+        div().flex_none().child(rule_line(cx)).child(buttons)
     }
 
     fn render_result(&self, pair: &KanjiPairWindow, cx: &App) -> Div {
@@ -1654,6 +1669,10 @@ impl Render for KanjiTimerPanel {
             .gap(px(GAP))
             .child(self.render_pairs(cx))
             .child(self.accept_suggestions(cx));
+        let footer = self
+            .controller
+            .pair_window()
+            .map(|pair| self.footer(&pair, cx));
         let pair = self.render_pair(window, cx);
         let matching = div()
             .w_full()
@@ -1681,32 +1700,40 @@ impl Render for KanjiTimerPanel {
             .aria_label(tr(cx, TITLE))
             .aria_description(tr(cx, "karaoke-up-and-down-syllables-right"))
             .on_key_down(cx.listener(Self::panel_key))
-            .relative()
             .size_full()
+            .flex()
+            .flex_col()
             .text_color(p.text)
-            .child(measure_width(&self.width, cx))
             .child(
                 div()
-                    .id("kanjiScroll")
-                    .size_full()
-                    .overflow_x_hidden()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(measure_width(&self.width, cx))
                     .child(
                         div()
-                            .w_full()
-                            .min_h_full()
-                            .p(panel_padding_px())
-                            .flex()
-                            .flex_col()
-                            .gap(px(GAP))
-                            .text_align_for(dir)
-                            .child(styles)
-                            .children(notes)
-                            .child(matching),
-                    ),
+                            .id("kanjiScroll")
+                            .size_full()
+                            .overflow_x_hidden()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
+                            .child(
+                                div()
+                                    .w_full()
+                                    .min_h_full()
+                                    .p(panel_padding_px())
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(GAP))
+                                    .text_align_for(dir)
+                                    .child(styles)
+                                    .children(notes)
+                                    .child(matching),
+                            ),
+                    )
+                    .child(ScrollBar::vertical("kanjiScrollBar", &self.scroll).at_edge()),
             )
-            .child(ScrollBar::vertical("kanjiScrollBar", &self.scroll).at_edge())
+            .children(footer)
     }
 }
 
