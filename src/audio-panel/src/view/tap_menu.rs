@@ -81,7 +81,7 @@ impl AudioPanelView {
         &mut self,
         command: &str,
         args: &Value,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         match command {
@@ -96,7 +96,7 @@ impl AudioPanelView {
                 };
                 self.set_speed_percent(percent, cx);
             }
-            CMD_TAP_CALIBRATE => self.open_tap_calibration(window, cx),
+            CMD_TAP_CALIBRATE => self.open_tap_calibration(cx),
             _ => return false,
         }
         true

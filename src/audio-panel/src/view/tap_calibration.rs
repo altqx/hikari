@@ -1,15 +1,22 @@
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    App, Bounds, Context, Entity, FocusHandle, Focusable, FontWeight, IntoElement, KeyDownEvent,
-    PathBuilder, Pixels, Render, Rgba, SharedString, Subscription, TextAlign, TextRun,
-    TitlebarOptions, WeakEntity, Window, WindowBounds, WindowKind, WindowOptions, accesskit,
-    canvas, div, fill, point, prelude::*, px, size,
+    AnyElement, App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, FontWeight,
+    IntoElement, KeyDownEvent, PathBuilder, Pixels, Render, Rgba, SharedString, Subscription,
+    TextAlign, TextRun, WeakEntity, Window, accesskit, canvas, div, fill, point, prelude::*, px,
+    size,
 };
 use hikari_audio_core::{CALIBRATION_BEATS, CALIBRATION_PRACTICE, calibration_beeps};
 use hikari_settings::{SettingValue, ids};
-use hikari_shell::controls::{Button, FooterRole, SpinBox, SpinBoxEvent, add_circle, footer_order};
-use hikari_shell::{I18nEntity, LocaleChanged, take_playback};
+use hikari_shell::controls::{
+    Button, ControlColours, FooterRole, SpinBox, SpinBoxEvent, add_circle, focus_outline,
+    footer_buttons,
+};
+use hikari_shell::{
+    AppDialog, DialogContent, DialogWindowSpec, I18nEntity, LayoutDirection, LocaleChanged,
+    LocaleDirectionExt as _, dialog_window_handle, show_dialog_window, take_playback,
+};
 use hikari_theme::{TypeRole, UiFont, UiFontStyled};
 
 use super::tap::{TapPalette, TapState, render_keycap};
@@ -18,9 +25,8 @@ use super::{AudioPanelView, tr_i18n as tr, tr1_i18n as tr1, tr2_i18n as tr2};
 const MIN_TAP_LATENCY_MS: i32 = -200;
 const MAX_TAP_LATENCY_MS: i32 = 500;
 const CALIBRATION_TICK_INTERVAL: Duration = Duration::from_millis(16);
-const WINDOW_WIDTH: f32 = 480.0;
-const MIN_WINDOW_WIDTH: f32 = 400.0;
-const INITIAL_WINDOW_HEIGHT: f32 = 250.0;
+const DIALOG_ID: &str = "tapCalibration";
+const NATURAL_WIDTH: f32 = 432.0;
 const BEAT_SIZE: f32 = 16.0;
 const BEAT_SPACING: f32 = 6.0;
 const PLOT_TOTAL_WIDTH: f32 = 320.0;
@@ -69,9 +75,10 @@ fn render_keycap_sentence(
     sentence: &str,
     key_label: SharedString,
     pal: &TapPalette,
+    dir: LayoutDirection,
     cx: &App,
 ) -> impl IntoElement {
-    let mut row = div().flex().flex_row().items_center().gap(px(5.0));
+    let mut row = div().flex().flex_row_for(dir).items_center().gap(px(5.0));
     let mut parts = sentence.split(KEYCAP_SENTINEL).peekable();
     while let Some(raw) = parts.next() {
         let trimmed = raw.trim();
@@ -196,100 +203,27 @@ impl AudioPanelView {
         cx.notify();
     }
 
-    pub fn open_tap_calibration(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let current_latency = self.tap_latency_ms();
-        if let Some(handle) = self.tap.calibration_window {
-            if handle
-                .update(cx, |view, win, cx| {
-                    view.reset_for_open(current_latency, win, cx);
-                    win.activate_window();
-                })
-                .is_ok()
-            {
-                self.start_calibration(cx);
-                return;
-            }
-            self.tap.calibration_window = None;
-        }
-        if self.tap.calibration_opening {
+    pub fn open_tap_calibration(&mut self, cx: &mut Context<Self>) {
+        if let Some(open) = dialog_window_handle(DIALOG_ID, cx) {
+            open.raise(cx);
             return;
         }
-        self.tap.calibration_opening = true;
-
-        let opener = window.bounds();
-        let win_size = size(px(WINDOW_WIDTH), px(INITIAL_WINDOW_HEIGHT));
-        let origin = point(
-            opener.origin.x + (opener.size.width - win_size.width) * 0.5,
-            opener.origin.y + (opener.size.height - win_size.height) * 0.5,
+        self.start_calibration(cx);
+        let mut spec = DialogWindowSpec::titled(DIALOG_ID, "audio-calibrate-tap-latency");
+        let closed = cx.weak_entity();
+        spec.on_reject = Some(Rc::new(move |_, cx| {
+            let _ = closed.update(cx, |panel, cx| panel.stop_calibration(cx));
+        }));
+        let (panel, i18n) = (cx.weak_entity(), self.i18n.clone());
+        let latency = self.tap_latency_ms();
+        show_dialog_window(
+            spec,
+            move |window, cx| {
+                let (panel, i18n) = (panel.clone(), i18n.clone());
+                cx.new(|cx| TapCalibrationWindow::new(panel, i18n, latency, window, cx))
+            },
+            cx,
         );
-        let title = tr(&self.i18n, "audio-calibrate-tap-latency", cx);
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::new(origin, win_size))),
-            titlebar: Some(TitlebarOptions {
-                title: Some(title),
-                ..Default::default()
-            }),
-            focus: true,
-            show: true,
-            kind: WindowKind::Dialog,
-            application_modal: true,
-            is_movable: true,
-            is_resizable: true,
-            is_minimizable: false,
-            window_min_size: Some(size(px(MIN_WINDOW_WIDTH), px(120.0))),
-            ..Default::default()
-        };
-
-        let panel_entity = cx.entity();
-        let panel_weak = panel_entity.downgrade();
-        let i18n = self.i18n.clone();
-        let opening = cx.open_window(options, move |win, cx| {
-            let panel_should_close = panel_weak.clone();
-            win.on_window_should_close(cx, move |_win, cx| {
-                let _ = panel_should_close.update(cx, |panel, cx| {
-                    panel.tap.calibration_window = None;
-                    panel.stop_calibration(cx);
-                });
-                true
-            });
-            let target_window_id = win.window_handle().window_id();
-            let panel_closed = panel_weak.clone();
-            let closed_sub = cx.on_window_closed(move |cx, closed_id| {
-                if closed_id == target_window_id {
-                    let _ = panel_closed.update(cx, |panel, cx| {
-                        panel.tap.calibration_window = None;
-                        panel.stop_calibration(cx);
-                    });
-                }
-            });
-            let view = cx.new(|cx| {
-                TapCalibrationWindow::new(panel_entity, i18n, current_latency, closed_sub, win, cx)
-            });
-            let focus = view.read(cx).focus_handle(cx);
-            win.focus(&focus, cx);
-            view
-        });
-
-        cx.spawn(async move |panel, cx| {
-            let opened = opening.await.ok();
-            cx.update(|cx| {
-                if let Some(handle) = opened {
-                    let _ = handle.update(cx, |view, win, cx| {
-                        win.activate_window();
-                        let focus = view.focus_handle(cx);
-                        win.focus(&focus, cx);
-                    });
-                }
-                let _ = panel.update(cx, |panel, cx| {
-                    panel.tap.calibration_opening = false;
-                    if let Some(handle) = opened {
-                        panel.tap.calibration_window = Some(handle);
-                        panel.start_calibration(cx);
-                    }
-                });
-            });
-        })
-        .detach();
     }
 }
 
@@ -312,10 +246,9 @@ impl Focusable for TapCalibrationWindow {
 
 impl TapCalibrationWindow {
     fn new(
-        panel: Entity<AudioPanelView>,
+        panel: WeakEntity<AudioPanelView>,
         i18n: Entity<I18nEntity>,
         initial_latency: i32,
-        closed_sub: Subscription,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -333,46 +266,34 @@ impl TapCalibrationWindow {
             spin.set_aria_label(latency_label, cx);
             spin
         });
-        let panel_obs = cx.observe(&panel, |_this, _panel, cx| cx.notify());
-        let spin_sub = cx.subscribe(&latency, |this, _, _: &SpinBoxEvent, _cx| {
+        let mut subs = vec![cx.subscribe(&latency, |this, _, _: &SpinBoxEvent, _| {
             this.edited = true;
-        });
-        let i18n_sub = cx.subscribe_in(&i18n, window, |this, _, _: &LocaleChanged, win, cx| {
-            let title = tr(&this.i18n, "audio-calibrate-tap-latency", cx);
-            win.set_window_title(&title);
-            let label = tr(&this.i18n, "audio-latency", cx);
-            let formatter = ms_formatter(&this.i18n, cx);
-            this.latency.update(cx, |spin, cx| {
-                spin.set_aria_label(label, cx);
-                spin.set_format(formatter, win, cx);
-            });
-            cx.notify();
-        });
+        })];
+        if let Some(panel) = panel.upgrade() {
+            subs.push(cx.observe(&panel, |_, _, cx| cx.notify()));
+            subs.push(cx.observe_release(&panel, |_, _, cx| close_dialog(cx)));
+        }
+        subs.push(
+            cx.subscribe_in(&i18n, window, |this, _, _: &LocaleChanged, win, cx| {
+                let label = tr(&this.i18n, "audio-latency", cx);
+                let formatter = ms_formatter(&this.i18n, cx);
+                this.latency.update(cx, |spin, cx| {
+                    spin.set_aria_label(label, cx);
+                    spin.set_format(formatter, win, cx);
+                });
+                cx.notify();
+            }),
+        );
         Self {
-            panel: panel.downgrade(),
+            panel,
             i18n,
             latency,
             edited: false,
             last_disabled: None,
             last_synced_latency: None,
-            focus: cx.focus_handle(),
-            _subs: vec![closed_sub, panel_obs, spin_sub, i18n_sub],
+            focus: cx.focus_handle().tab_stop(true),
+            _subs: subs,
         }
-    }
-
-    fn reset_for_open(
-        &mut self,
-        current_latency_ms: i32,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.edited = false;
-        self.last_synced_latency = None;
-        self.latency.update(cx, |spin, cx| {
-            spin.set_value_quiet(i64::from(current_latency_ms), window, cx);
-        });
-        window.focus(&self.focus, cx);
-        cx.notify();
     }
 
     fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -384,7 +305,7 @@ impl TapCalibrationWindow {
         });
     }
 
-    fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn apply(&mut self, cx: &mut Context<Self>) {
         let typed = self
             .latency
             .read(cx)
@@ -396,36 +317,8 @@ impl TapCalibrationWindow {
             panel.stop_calibration(cx);
             panel.set_tap_latency(typed, cx);
         });
-        self.close(window, cx);
-    }
-
-    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let _ = self.panel.update(cx, |panel, cx| {
-            panel.tap.calibration_window = None;
-            panel.stop_calibration(cx);
-        });
-        window.remove_window();
-    }
-
-    fn on_capture_key_down(
-        &mut self,
-        event: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if event.keystroke.modifiers.modified() {
-            return;
-        }
-        match event.keystroke.key.to_ascii_lowercase().as_str() {
-            "escape" => {
-                self.close(window, cx);
-                cx.stop_propagation();
-            }
-            "enter" | "return" => {
-                self.apply(window, cx);
-                cx.stop_propagation();
-            }
-            _ => {}
+        if let Some(open) = dialog_window_handle(DIALOG_ID, cx) {
+            open.accept(cx);
         }
     }
 
@@ -476,6 +369,7 @@ impl Render for TapCalibrationWindow {
             });
         }
 
+        let dir = self.i18n.read(cx).direction();
         let pal = TapPalette::from_app(cx);
         let sentence = tr1(&self.i18n, "audio-press-on-each-beep", KEYCAP_SENTINEL, cx);
         let space_label = tr(&self.i18n, "audio-space", cx);
@@ -501,7 +395,7 @@ impl Render for TapCalibrationWindow {
             .role(accesskit::Role::ProgressIndicator)
             .aria_label(beats_a11y)
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(BEAT_SPACING));
 
@@ -638,143 +532,134 @@ impl Render for TapCalibrationWindow {
         )
         .size_full();
 
-        let again_btn = Button::new(
-            "tap-calibration-again",
-            tr(&self.i18n, "audio-start-again", cx),
-        )
-        .icon("refresh")
-        .no_focus()
-        .on_click(cx.listener(|this, _, window, cx| {
-            this.start(window, cx);
-        }));
-
-        let cancel_btn = Button::new("tap-calibration-cancel", tr(&self.i18n, "audio-cancel", cx))
-            .no_focus()
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.close(window, cx);
-            }))
-            .into_any_element();
-        let apply_btn = Button::new("tap-calibration-apply", tr(&self.i18n, "audio-apply", cx))
-            .primary()
-            .no_focus()
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.apply(window, cx);
-            }))
-            .into_any_element();
-        let mut footer_slots = [Some(cancel_btn), Some(apply_btn)];
-        let roles = [FooterRole::Reject, FooterRole::Accept];
-        let mut footer = div().flex().flex_row().items_center().gap(px(8.0));
-        for idx in footer_order(&roles) {
-            if let Some(btn) = footer_slots[idx].take() {
-                footer = footer.child(btn);
-            }
-        }
-
-        let fit = canvas(
-            move |bounds, window, cx| {
-                let viewport = window.viewport_size();
-                if bounds.size.height > px(0.0)
-                    && (bounds.size.height - viewport.height).abs() >= px(1.0)
-                {
-                    let wanted = size(viewport.width, bounds.size.height);
-                    hikari_dock::resize_on_screen(window, wanted, cx);
-                }
-            },
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .inset_0();
-
-        div()
-            .id("tap-calibration-window")
+        let shows_focus = self.focus.is_focused(window) && window.last_input_was_keyboard();
+        let outline = shows_focus.then(|| focus_outline(0.0, 0.0, &ControlColours::active(cx)));
+        let tap_area = div()
+            .id("tap-calibration-tap-area")
+            .role(accesskit::Role::Group)
+            .aria_label(sentence.replace(KEYCAP_SENTINEL, &space_label))
             .track_focus(&self.focus)
-            .size_full()
-            .bg(pal.panel)
-            .ui_font(cx)
-            .text_color(pal.text)
-            .capture_key_down(cx.listener(Self::on_capture_key_down))
             .on_key_down(cx.listener(Self::on_key_down))
+            .relative()
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
             .child(
                 div()
-                    .relative()
-                    .w_full()
-                    .flex_none()
-                    .p(px(18.0))
                     .flex()
                     .flex_col()
-                    .gap(px(10.0))
-                    .child(fit)
+                    .gap(px(2.0))
+                    .child(render_keycap_sentence(
+                        &sentence,
+                        space_label,
+                        &pal,
+                        dir,
+                        cx,
+                    ))
+                    .child(div().w_full().text_color(pal.text).child(beeps_desc)),
+            )
+            .child(div().flex().flex_row_for(dir).child(beat_row))
+            .children(outline);
+
+        div()
+            .id("tap-calibration")
+            .min_w(px(NATURAL_WIDTH))
+            .ui_font(cx)
+            .text_color(pal.text)
+            .text_align_for(dir)
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .child(tap_area)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
                     .child(
                         div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.0))
-                            .child(render_keycap_sentence(&sentence, space_label, &pal, cx))
-                            .child(div().w_full().text_color(pal.text).child(beeps_desc)),
-                    )
-                    .child(beat_row)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.0))
-                            .child(
-                                div()
-                                    .type_role(TypeRole::NOTE, cx)
-                                    .text_color(pal.muted)
-                                    .child(plot_caption),
-                            )
-                            .child(
-                                div()
-                                    .id("tap-calibration-plot")
-                                    .flex_shrink_0()
-                                    .w(px(PLOT_TOTAL_WIDTH))
-                                    .h(px(PLOT_HEIGHT))
-                                    .child(plot_canvas),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .w_full()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(10.0))
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(pal.text)
-                                    .child(latency_label),
-                            )
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .w(px(92.0))
-                                    .child(self.latency.clone()),
-                            )
-                            .child(
-                                div()
-                                    .id("tap-calibration-result")
-                                    .flex_1()
-                                    .min_w_0()
-                                    .type_role(TypeRole::NOTE, cx)
-                                    .text_color(pal.muted)
-                                    .child(result_text),
-                            ),
+                            .type_role(TypeRole::NOTE, cx)
+                            .text_color(pal.muted)
+                            .child(plot_caption),
                     )
                     .child(
-                        div()
-                            .w_full()
-                            .mt(px(6.0))
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(8.0))
-                            .child(again_btn)
-                            .child(div().flex_1())
-                            .child(footer),
+                        div().flex().flex_row_for(dir).child(
+                            div()
+                                .id("tap-calibration-plot")
+                                .flex_shrink_0()
+                                .w(px(PLOT_TOTAL_WIDTH))
+                                .h(px(PLOT_HEIGHT))
+                                .child(plot_canvas),
+                        ),
                     ),
             )
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_row_for(dir)
+                    .items_center()
+                    .gap(px(10.0))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .font_weight(FontWeight::BOLD)
+                            .child(latency_label),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .w(px(92.0))
+                            .child(self.latency.clone()),
+                    )
+                    .child(
+                        div()
+                            .id("tap-calibration-result")
+                            .flex_1()
+                            .min_w_0()
+                            .type_role(TypeRole::NOTE, cx)
+                            .text_color(pal.muted)
+                            .child(result_text),
+                    ),
+            )
+    }
+}
+
+impl AppDialog for TapCalibrationWindow {
+    fn enter(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.apply(cx);
+    }
+}
+
+impl DialogContent for TapCalibrationWindow {
+    fn leading_actions(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let again = Button::new(
+            "tap-calibration-again",
+            tr(&self.i18n, "audio-start-again", cx),
+        );
+        vec![
+            again
+                .icon("refresh")
+                .on_click(cx.listener(|this, _, window, cx| this.start(window, cx)))
+                .into_any_element(),
+        ]
+    }
+
+    fn buttons(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let apply = Button::new("tap-calibration-apply", tr(&self.i18n, "audio-apply", cx))
+            .primary()
+            .on_click(cx.listener(|this, _, _, cx| this.apply(cx)));
+        let cancel = Button::new("tap-calibration-cancel", tr(&self.i18n, "audio-cancel", cx))
+            .on_click(|_, _, cx| close_dialog(cx));
+        footer_buttons(vec![
+            (FooterRole::Accept, apply.into_any_element()),
+            (FooterRole::Reject, cancel.into_any_element()),
+        ])
+    }
+}
+
+fn close_dialog(cx: &mut App) {
+    if let Some(open) = dialog_window_handle(DIALOG_ID, cx) {
+        open.reject(cx);
     }
 }

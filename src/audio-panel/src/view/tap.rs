@@ -5,7 +5,7 @@ use std::time::Instant;
 use gpui::{
     App, Bounds, ClickEvent, ContentMask, Context, Div, FontWeight, IntoElement, KeyDownEvent,
     KeyUpEvent, PathBuilder, Pixels, Rgba, SharedString, Stateful, Subscription, Task, Window,
-    WindowHandle, canvas, div, point, prelude::*, px, rgba, size,
+    canvas, div, point, prelude::*, px, rgba, size,
 };
 use hikari_a11y::ControlA11yExt as _;
 use hikari_audio_core::{
@@ -19,7 +19,6 @@ use hikari_shell::controls::darker;
 use hikari_shell::{TapTimingOn, active_theme, shown_session};
 use hikari_theme::{Colour, ThemeRole, TypeRole, UiFont, UiFontStyled};
 
-use super::tap_calibration::TapCalibrationWindow;
 use super::{AudioPanelView, PlayedBy, TIMELINE_HEIGHT, karaoke_source, tr1_i18n};
 use crate::buttons;
 
@@ -54,8 +53,6 @@ pub(crate) struct TapUi {
     pub(super) calibration: TapCalibrationController,
     pub(super) calibration_play: Option<u64>,
     pub(super) calibration_tick: Option<Task<()>>,
-    pub(super) calibration_window: Option<WindowHandle<TapCalibrationWindow>>,
-    pub(super) calibration_opening: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
