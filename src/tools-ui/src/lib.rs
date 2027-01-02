@@ -20,7 +20,7 @@ pub mod qt_controls;
 pub mod resample_dialog;
 mod resolution_change;
 pub mod script_properties_dialog;
-pub mod select_lines_dialog;
+pub mod select_lines_panel;
 pub mod shared_problems;
 mod shift_parts;
 pub mod shift_times_panel;
@@ -111,9 +111,9 @@ pub use minor_dialogs::{
     MediaHelperPath, begin_mkv_import, lyrics_problem_text, register_minor_dialogs,
 };
 pub use problems_panel::{
-    ADD_QC_NOTE_COMMAND_ID, CaretQuickFix, EFFECTS_SOURCE, EffectsProblemsSource,
-    PROBLEMS_PANEL_NAME, ProblemEntryKind, ProblemListEntry, ProblemsPanelRegistration,
-    ProblemsPanelView, QC_DELETE_ALL_COMMAND_ID, QC_EXPORT_COMMAND_ID,
+    ADD_QC_NOTE_COMMAND_ID, CHECK_KARAOKE_COMMAND_ID, CaretQuickFix, EFFECTS_SOURCE,
+    EffectsProblemsSource, PROBLEMS_PANEL_NAME, ProblemEntryKind, ProblemListEntry,
+    ProblemsPanelRegistration, ProblemsPanelView, QC_DELETE_ALL_COMMAND_ID, QC_EXPORT_COMMAND_ID,
     QC_IMPORT_CLIPBOARD_COMMAND_ID, QC_IMPORT_COMMAND_ID, QC_MARK_ALL_NOT_DONE_COMMAND_ID,
     READING_SOURCE, ReadingProblemsSettings, ReadingProblemsSource, SHOW_PROBLEMS_COMMAND_ID,
     SeverityCountChip, SourceCountChip, TURN_INTO_NOTE_COMMAND_ID, apply_problem_fix,
@@ -127,9 +127,9 @@ pub use resolution_change::change_resolution_with_notices;
 pub use script_properties_dialog::{
     SCRIPT_PROPERTIES_COMMAND_ID, ScriptPropertiesDialogView, open_script_properties_window,
 };
-pub use select_lines_dialog::{
-    SELECT_LINES_COMMAND_ID, SelectLinesDialogView, open_select_lines_window,
-    select_lines_with_style,
+pub use select_lines_panel::{
+    SELECT_LINES_COMMAND_ID, SELECT_LINES_PANEL_NAME, SelectLinesPanel,
+    SelectLinesPanelRegistration, open_select_lines, select_lines_with_style,
 };
 pub use shared_problems::{SharedProblems, SharedProblemsChanged, shared_problems};
 pub use shift_times_panel::{
@@ -573,6 +573,7 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
     if cx.has_global::<PanelRegistrationStore>() {
         cx.update_global::<PanelRegistrationStore, _>(|store, _| {
             store.register(FindReplacePanelRegistration);
+            store.register(SelectLinesPanelRegistration);
             store.register(ShiftTimesPanelRegistration);
             store.register(TimingPostprocessorPanelRegistration);
             store.register(StyleManagerPanelRegistration);
@@ -627,6 +628,12 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
                 run_find_replace_command(args, cx)
             });
 
+            reg.register_handler(SELECT_LINES_COMMAND_ID, |_args, _window, cx| {
+                open_select_lines(cx)?;
+                Ok(json!({ "panel": SELECT_LINES_PANEL_NAME }))
+            });
+            reg.set_needs(SELECT_LINES_COMMAND_ID, &[Need::ActiveLine]);
+
             reg.register_handler(ADD_QC_NOTE_COMMAND_ID, |args, _window, cx| {
                 let ms = args.get("ms").and_then(Value::as_i64);
                 problems_panel::in_shown_qc_notes_panel(cx, move |panel, window, cx| {
@@ -661,6 +668,13 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
                 );
                 Ok(json!({ "panel": PROBLEMS_PANEL_NAME }))
             });
+            reg.register_handler(CHECK_KARAOKE_COMMAND_ID, |_args, _window, cx| {
+                problems_panel::in_shown_qc_notes_panel(cx, |panel, window, cx| {
+                    panel.show_karaoke_problems(window, cx);
+                });
+                Ok(json!({ "panel": PROBLEMS_PANEL_NAME }))
+            });
+            reg.set_needs(CHECK_KARAOKE_COMMAND_ID, &[Need::Document]);
             reg.register(CommandDescriptor::custom(
                 TURN_INTO_NOTE_COMMAND_ID,
                 HotkeyWindow::Global,
@@ -743,13 +757,7 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
             }
 
             type DialogOpener = fn(Option<&mut gpui::Window>, &mut App) -> Result<(), CommandError>;
-            let dialogs: [(&str, &str, &'static [Need], DialogOpener); 3] = [
-                (
-                    SELECT_LINES_COMMAND_ID,
-                    "select_lines",
-                    &[Need::ActiveLine],
-                    open_select_lines_window,
-                ),
+            let dialogs: [(&str, &str, &'static [Need], DialogOpener); 2] = [
                 (
                     SCRIPT_PROPERTIES_COMMAND_ID,
                     "script_properties",

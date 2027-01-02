@@ -1,44 +1,16 @@
-karaoke-syllable = 音节 { $arg1 }
-
-karaoke-syllables = 音节 { $arg1 }
-
-karaoke-unclosed-syllable = 未闭合的音节
-
 karaoke-a-karaoke-tag-has-no = 卡拉OK 标签缺少时长，或存在未闭合的标签块
-
-karaoke-not-read-by-the-audio = 音频编辑器未能识别
 
 karaoke-no-karaoke-tag-s-duration = 没有任何卡拉OK 标签以数字时长开头（例如 \k50），音频编辑器会重新切分该行
 
-karaoke-other-syllables-in-the-audio = 音频编辑器中的音节切分不一致
-
 karaoke-the-audio-editor-splits-at = 音频编辑器会在每个 \k 标签处切分并以不同方式解析时长，因此 \keep、\kfo50 或 \k(50) 等标签无法与播放同步
-
-karaoke-syllables-don-t-match-the = 音节总时长与字幕行不匹配
 
 karaoke-the-syllables-last-s-the = 音节总计 { $arg1 } 秒，该字幕行为 { $arg2 } 秒
 
-karaoke-zero-length-syllable = 零时长音节
+karaoke-zero-length-syllables = 零时长音节：{ $arg1 }
 
-karaoke-syllable-outside-the-line = 音节超出字幕行时间范围
+karaoke-syllables-outside-the-line = 超出字幕行时间范围的音节：{ $arg1 }
 
 karaoke-no-karaoke-problems-found = 未发现卡拉OK 问题
-
-karaoke-karaoke-problems = 卡拉OK 问题
-
-karaoke-line-0fc660c8 = 字幕行
-
-karaoke-check = 检查项
-
-karaoke-detail = 详情
-
-karaoke-line-f27821f9 = 第 { $arg1 } 行：{ $arg2 }。{ $arg3 }
-
-karaoke-1-more-problem-not-listed = 另有 1 个问题未列出；修复当前问题后请重新检查
-
-karaoke-more-problems-not-listed-fix = 另有 { $count } 个问题未列出；修复当前问题后请重新检查
-
-karaoke-re-check = 重新检查
 
 karaoke-close = 关闭
 
@@ -183,5 +155,3 @@ karaoke-ctrl-z = Ctrl+Z
 karaoke-undo = 撤销
 
 karaoke-accept-all-suggestions = 全部采用建议
-
-karaoke-check-karaoke = 检查卡拉OK

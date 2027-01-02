@@ -58,6 +58,8 @@ time-shift-shift = Geser
 
 time-shift-apply = Terapkan
 
+time-shift-apply-to-line-s = Terapkan ke { $count } baris
+
 time-shift-shift-line-s = Geser { $count } baris
 
 time-shift-no-line-changes = Tidak ada baris yang berubah
@@ -186,9 +188,11 @@ time-shift-you-already-have-a-preset = Anda sudah memiliki prasetel bernama "{ $
 
 time-shift-copy = Salin
 
-time-shift-delete-preset-949189bf = Hapus prasetel
+time-shift-delete-preset = Hapus prasetel
 
 time-shift-delete-the-preset = Hapus prasetel "{ $arg1 }"?
+
+time-shift-deleted-the-preset = Prasetel "{ $arg1 }" dihapus.
 
 time-shift-delete = Hapus
 
@@ -215,8 +219,6 @@ time-shift-rename-preset-7b656bc6 = Ubah nama prasetel…
 time-shift-copy-to-yours = Salin ke pribadi
 
 time-shift-move-to-yours = Pindahkan ke pribadi
-
-time-shift-delete-preset-224b8dc3 = Hapus prasetel…
 
 time-shift-copy-to-project = Salin ke proyek
 

@@ -88,7 +88,7 @@ const PANELS: [(&str, &str); 13] = [
     ("spellchecker", "spellchecker"),
 ];
 
-const DIALOGS: [&str; 44] = [
+const DIALOGS: [&str; 42] = [
     "about",
     "alignToVideo",
     "allTagsEdition",
@@ -107,7 +107,6 @@ const DIALOGS: [&str; 44] = [
     "history",
     "hotkeyCapture",
     "kanjiTimer",
-    "karaokeCheck",
     "extendTracking",
     "findFade",
     "manageLayouts",
@@ -119,7 +118,6 @@ const DIALOGS: [&str; 44] = [
     "saveLayout",
     "scriptInfoOnSave",
     "scriptProperties",
-    "selectLines",
     "setNewFps",
     "settings",
     "settingsImport",

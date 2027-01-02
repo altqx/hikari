@@ -1,50 +1,16 @@
-karaoke-syllable = Слог { $arg1 }
-
-karaoke-syllables = Слоги { $arg1 }
-
-karaoke-unclosed-syllable = Незакрытый слог
-
 karaoke-a-karaoke-tag-has-no = У тега караоке не указана длительность или не закрыт блок тегов
-
-karaoke-not-read-by-the-audio = Не читается аудиоредактором
 
 karaoke-no-karaoke-tag-s-duration = Ни один тег караоке не начинается с числовой длительности (например, \k50), поэтому аудиоредактор разбивает строку заново
 
-karaoke-other-syllables-in-the-audio = Другие слоги в аудиоредакторе
-
 karaoke-the-audio-editor-splits-at = Аудиоредактор разбивает строку по каждому тегу \k и иначе разбирает длительность, поэтому теги вроде \keep, \kfo50 или \k(50) не совпадут с воспроизведением
-
-karaoke-syllables-don-t-match-the = Длительность слогов не совпадает со строкой
 
 karaoke-the-syllables-last-s-the = Сумма слогов — { $arg1 } с; длительность строки — { $arg2 } с
 
-karaoke-zero-length-syllable = Слог нулевой длительности
+karaoke-zero-length-syllables = Слоги нулевой длительности: { $arg1 }
 
-karaoke-syllable-outside-the-line = Слог выходит за пределы строки
+karaoke-syllables-outside-the-line = Слоги за пределами строки: { $arg1 }
 
 karaoke-no-karaoke-problems-found = Проблем караоке не найдено
-
-karaoke-karaoke-problems = Проблемы караоке
-
-karaoke-line-0fc660c8 = Строка
-
-karaoke-check = Проверка
-
-karaoke-detail = Подробности
-
-karaoke-line-f27821f9 = Строка { $arg1 }: { $arg2 }. { $arg3 }
-
-karaoke-1-more-problem-not-listed = Ещё 1 проблема не показана; исправьте эти и проверьте снова
-
-karaoke-more-problems-not-listed-fix =
-    { $count ->
-        [one] Ещё { $count } проблема не показана; исправьте эти и проверьте снова
-        [few] Ещё { $count } проблемы не показаны; исправьте эти и проверьте снова
-        [many] Ещё { $count } проблем не показано; исправьте эти и проверьте снова
-       *[other] Ещё { $count } проблемы не показано; исправьте эти и проверьте снова
-    }
-
-karaoke-re-check = Проверить снова
 
 karaoke-close = Закрыть
 
@@ -195,5 +161,3 @@ karaoke-ctrl-z = Ctrl+Z
 karaoke-undo = отменить
 
 karaoke-accept-all-suggestions = Принять все предложения
-
-karaoke-check-karaoke = Проверить караоке

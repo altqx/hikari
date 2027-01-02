@@ -58,8 +58,8 @@ pub use reading_limits::{
 pub use reference_navigation::{LinkedMatch, Occurrence, seek_occurrences};
 pub use select_lines::{
     SelectAction, SelectField, SelectLinesResult, SelectLinesSettings, SelectMatch, SelectMode,
-    add_recent_selection, select_lines, select_lines_from_options, select_lines_options,
-    styles_pattern,
+    add_recent_selection, preview_select_lines, select_lines, select_lines_from_options,
+    select_lines_options, styles_pattern,
 };
 pub use shift_preview::{ShiftPreview, ShiftPreviewRow, ShiftRuleCounts};
 pub use shift_times::{
@@ -67,7 +67,7 @@ pub use shift_times::{
     ShiftedLine, apply_shift_profile, change_tag_times, plan_shift, shift_profile_name, shift_rule,
     shift_times,
 };
-pub use shift_times_store::{ShiftSettingsSource, ShiftTimesState, ShiftTool};
+pub use shift_times_store::{DeletedPreset, ShiftSettingsSource, ShiftTimesState, ShiftTool};
 pub use subtitle_boundary::{LineFrames, next_boundary_in_line, previous_boundary_in_line};
 pub use timecodes_file::{
     TIMECODES_DENOMINATOR, Timecodes, TimecodesError, TimecodesFormat, TimecodesProblem,

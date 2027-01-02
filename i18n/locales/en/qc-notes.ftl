@@ -28,8 +28,6 @@ qc-notes-export-notes = Export notes…
 
 qc-notes-mark-all-as-not-done = Mark all as not done
 
-qc-notes-delete-all-notes-969363af = Delete all notes…
-
 # disambiguation: A problem's message, then its source
 qc-notes-text-c10c16c0 = { $arg1 } · { $arg2 }
 
@@ -109,17 +107,13 @@ qc-notes-cancel = Cancel
 
 qc-notes-could-not-be-read = Couldn’t read { $arg1 }: { $arg2 }
 
-qc-notes-delete-all-notes-72d7184f = Delete all notes
+qc-notes-delete-all-notes = Delete all notes
 
-qc-notes-delete-all-qc-note-s =
+qc-notes-deleted-qc-note-s =
     { $count ->
-        [one] Delete the { $count } QC note from this file?
-       *[other] Delete all { $count } QC notes from this file?
+        [one] Deleted { $count } QC note.
+       *[other] Deleted { $count } QC notes.
     }
-
-qc-notes-undo-brings-them-back = You can undo this.
-
-qc-notes-delete-all = Delete all
 
 qc-notes-no-quick-fixes = No quick fixes
 

@@ -1,48 +1,16 @@
-karaoke-syllable = 음절 { $arg1 }
-
-karaoke-syllables = 음절 { $arg1 }
-
-karaoke-unclosed-syllable = 닫히지 않은 음절
-
 karaoke-a-karaoke-tag-has-no = 노래방 태그에 길이가 없거나 재정의 블록이 닫히지 않았습니다
-
-karaoke-not-read-by-the-audio = 소리 편집기가 읽지 않음
 
 karaoke-no-karaoke-tag-s-duration = 숫자 길이로 시작하는 노래방 태그(예: \k50)가 없어 소리 편집기가 줄을 다시 분할합니다
 
-karaoke-other-syllables-in-the-audio = 소리 편집기의 다른 음절
-
 karaoke-the-audio-editor-splits-at = 소리 편집기는 모든 \k 태그에서 분할하고 길이를 다르게 해석하므로 \keep, \kfo50, \k(50) 같은 태그는 재생과 일치하지 않습니다
-
-karaoke-syllables-don-t-match-the = 음절이 줄과 맞지 않음
 
 karaoke-the-syllables-last-s-the = 음절 합계는 { $arg1 }초, 줄 길이는 { $arg2 }초입니다
 
-karaoke-zero-length-syllable = 길이가 0인 음절
+karaoke-zero-length-syllables = 길이가 0인 음절: { $arg1 }
 
-karaoke-syllable-outside-the-line = 줄 밖의 음절
+karaoke-syllables-outside-the-line = 줄 밖의 음절: { $arg1 }
 
 karaoke-no-karaoke-problems-found = 노래방 문제가 없습니다
-
-karaoke-karaoke-problems = 노래방 문제
-
-karaoke-line-0fc660c8 = 줄
-
-karaoke-check = 검사
-
-karaoke-detail = 세부 정보
-
-karaoke-line-f27821f9 = { $arg1 }번 줄: { $arg2 }. { $arg3 }
-
-karaoke-1-more-problem-not-listed = 표시되지 않은 문제가 1개 더 있습니다. 이 문제를 고친 뒤 다시 검사하십시오
-
-karaoke-more-problems-not-listed-fix =
-    { $count ->
-        [0] 표시되지 않은 문제가 없습니다
-       *[other] 표시되지 않은 문제가 { $count }개 더 있습니다. 이 문제를 고친 뒤 다시 검사하십시오
-    }
-
-karaoke-re-check = 다시 검사
 
 karaoke-close = 닫기
 
@@ -191,5 +159,3 @@ karaoke-ctrl-z = Ctrl+Z
 karaoke-undo = 실행 취소
 
 karaoke-accept-all-suggestions = 모든 제안 수락
-
-karaoke-check-karaoke = 노래방 검사

@@ -4,8 +4,8 @@ use crate::common::{TestRegexEngine, load, select_rows, texts};
 use hikari_document::DocumentSession;
 use hikari_subtitle::LineId;
 use hikari_tools::{
-    SelectAction, SelectField, SelectLinesSettings, SelectMatch, SelectMode, select_lines,
-    styles_pattern,
+    SelectAction, SelectField, SelectLinesSettings, SelectMatch, SelectMode, preview_select_lines,
+    select_lines, styles_pattern,
 };
 
 const K_HEADER: &str =
@@ -149,7 +149,7 @@ fn regular_expressions_and_an_invalid_one() {
     assert_eq!(invalid.count, 0);
     assert_eq!(expr, "(");
     assert!(!msg.is_empty());
-    assert!(selected_rows(&session).is_empty());
+    assert_eq!(selected_rows(&session), BTreeSet::from([0, 2]));
     assert_eq!(active_row(&session), 2);
 
     select_rows(&mut session, &[0, 2], 2);
@@ -240,4 +240,27 @@ fn copy_with_nothing_selected_clears_the_clipboard() {
     let r = select_lines(&mut session, &s, &TestRegexEngine, None, None).unwrap();
     assert_eq!(r.count, 0);
     assert_eq!(r.clipboard, Some(Vec::new()));
+}
+
+#[test]
+fn the_preview_counts_what_the_action_then_takes() {
+    for (mode, action, lines_left) in [
+        (SelectMode::Select, SelectAction::Delete, 2),
+        (SelectMode::AddToSelection, SelectAction::Delete, 1),
+        (SelectMode::Deselect, SelectAction::Cut, 3),
+        (SelectMode::Intersect, SelectAction::Delete, 3),
+    ] {
+        let mut session = make_session();
+        select_rows(&mut session, &[0, 3], 0);
+        let mut s = find_settings("Default", SelectField::Style);
+        (s.mode, s.action) = (mode, action);
+        let preview = preview_select_lines(&session, &s, &TestRegexEngine, None, None);
+        assert_eq!(preview.found, 2);
+        assert_eq!(session.history_size(), 1, "a preview changes nothing");
+        assert_eq!(selected_rows(&session), BTreeSet::from([0, 3]));
+        let done = select_lines(&mut session, &s, &TestRegexEngine, None, None).unwrap();
+        assert_eq!(done.acted, preview.acted);
+        assert_eq!(texts(&session).len(), lines_left, "{mode:?}");
+        assert_eq!(preview.acted, 4 - lines_left, "{mode:?}");
+    }
 }

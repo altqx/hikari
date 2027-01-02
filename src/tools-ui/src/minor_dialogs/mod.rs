@@ -1,6 +1,5 @@
 mod columns;
 mod kanji_timer;
-mod karaoke_check;
 mod kit;
 mod line_speaker;
 mod lyrics_import;
@@ -28,7 +27,6 @@ pub(crate) use text_import::choose_file;
 pub const SPLIT_EVERY_COMMAND_ID: &str = "GRID_SPLIT_EVERY_N";
 pub const LINE_SPEAKER_COMMAND_ID: &str = "grid.line_speaker";
 pub const REMOVE_TAGS_COMMAND_ID: &str = "GLOBAL_REMOVE_TAGS";
-pub const CHECK_KARAOKE_COMMAND_ID: &str = "GLOBAL_CHECK_KARAOKE";
 pub const KANJI_TIMER_COMMAND_ID: &str = "GLOBAL_KANJI_TIMER";
 pub const IMPORT_TEXT_COMMAND_ID: &str = "GLOBAL_IMPORT_TEXT";
 pub const IMPORT_LYRICS_COMMAND_ID: &str = "GLOBAL_IMPORT_LYRICS";
@@ -112,7 +110,7 @@ pub fn register_minor_dialogs(cx: &mut App) {
         fn(WindowId, &mut App),
         fn(&App) -> CommandAvailability,
     );
-    let openers: [Opener; 8] = [
+    let openers: [Opener; 7] = [
         (
             COPY_COLUMNS_COMMAND_ID,
             columns::open_copy,
@@ -141,11 +139,6 @@ pub fn register_minor_dialogs(cx: &mut App) {
         (
             REMOVE_TAGS_COMMAND_ID,
             remove_tags::open,
-            require_open_document,
-        ),
-        (
-            CHECK_KARAOKE_COMMAND_ID,
-            karaoke_check::open,
             require_open_document,
         ),
         (

@@ -25,6 +25,16 @@ A native version of arch1t3cht's Note Browser 1.3.6, whose notes live in the sub
 - Keys: ↑ ↓ move, Enter goes to the note, Space marks it done, F2 edits, Del deletes, Esc goes back to the Grid.
 - A screen reader reads a note as "3:24, TLC, line 57, …, not done".
 
+## Karaoke problems
+
+In the same list, the **Karaoke** source holds the karaoke check's problems: a tag without a duration, tags the audio editor reads differently, syllables that don't add up to the line, and zero-length syllables or syllables outside the line. Only lines with karaoke tags are checked, and template and generated lines are left out. The list follows each edit once it is committed.
+
+Subtitles › Check karaoke (`GLOBAL_CHECK_KARAOKE`) shows the panel with only this source. Without problems it says "No karaoke problems found".
+
+## Filter chips
+
+Tab reaches every chip, Space turns it on or off, and a screen reader hears whether it is on.
+
 ## Which line a note marks
 
 The line on screen at the note's time; with several, the one that starts latest. With none, the line that starts nearest, less than 15 seconds away, as in Note Browser. Comment lines are skipped. The match is worked out again after every change, so a note stays with its moment.
@@ -41,7 +51,7 @@ Lines with notes carry a flag in the number column, which widens while any line 
 
 ## Import and export
 
-- The ⋯ menu: Import notes file…, Import notes from the clipboard…, Export notes…, Mark all as not done | Delete all notes… (after a question whose button is “Delete all”). A file dropped on the panel is imported, and the empty panel offers Import notes file… and Import from the clipboard (disabled when the clipboard has no notes).
+- The ⋯ menu: Import notes file…, Import notes from the clipboard…, Export notes…, Mark all as not done | Delete all notes (at once; a notice offers Undo). A file dropped on the panel is imported, and the empty panel offers Import notes file… and Import from the clipboard (disabled when the clipboard has no notes).
 - Import reads Note Browser's format (a note starts with `h:mm:ss` or `m:ss`, fractions kept; `[Section]` lines group the notes after them; notes before the first section go into General) and mpvQC files (their category becomes the section). When the file already has notes, a question offers Add (the default, skipping notes with the same time, section and text) or Replace. The result says "Imported N notes.", how many were already there, and how many have no line.
 - Export notes… writes Note Browser's format: Include done notes (off) and Only the chosen section.
 

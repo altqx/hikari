@@ -625,6 +625,11 @@ pub fn default_menu_bar() -> MenuBarModel {
                         ),
                         MenuItem::submenu("view-panels-find", "search-find", vec![]),
                         MenuItem::submenu(
+                            "view-panels-select-lines",
+                            "select-lines-select-lines",
+                            vec![],
+                        ),
+                        MenuItem::submenu(
                             "view-panels-spellchecker",
                             "spelling-spellchecker",
                             vec![],

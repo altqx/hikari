@@ -17,7 +17,8 @@ pub(crate) use hikari_plugins_ui::PANEL_PLUGINS as PLUGINS;
 use hikari_shell::HotkeyWindow;
 pub(crate) use hikari_spelling_ui::SPELLCHECKER_PANEL_NAME as SPELLCHECKER;
 pub(crate) use hikari_tools_ui::{
-    FIND_PANEL_NAME as SEARCH, PROBLEMS_PANEL_NAME as QC_NOTES, SHIFT_TIMES_PANEL_NAME as TIMING,
+    FIND_PANEL_NAME as SEARCH, PROBLEMS_PANEL_NAME as QC_NOTES,
+    SELECT_LINES_PANEL_NAME as SELECT_LINES, SHIFT_TIMES_PANEL_NAME as TIMING,
     STYLE_MANAGER_PANEL_NAME as STYLES,
 };
 pub(crate) use hikari_vcs_panel::{
@@ -34,6 +35,7 @@ pub(crate) fn icon(panel: &str) -> &'static str {
         AGENT => "ai-assistant",
         REVIEW => "review-panel",
         SEARCH => "search",
+        SELECT_LINES => "select-lines",
         TIMING => "timing-assistant",
         POSTPROCESSOR => "timing-postprocessor",
         HISTORY => "history",
@@ -72,12 +74,13 @@ pub(crate) fn side_bar_may_hold(panel: &str) -> bool {
 }
 
 pub(crate) const AI_SIDE_BAR: [&str; 2] = [AGENT, REVIEW];
-pub(crate) const TOOLS_SIDE_BAR: [&str; 11] = [
+pub(crate) const TOOLS_SIDE_BAR: [&str; 12] = [
     EXPLORER,
     SOURCE_CONTROL,
     PULL_REQUESTS,
     MUX_QUEUE,
     SEARCH,
+    SELECT_LINES,
     TIMING,
     POSTPROCESSOR,
     HISTORY,
@@ -86,7 +89,7 @@ pub(crate) const TOOLS_SIDE_BAR: [&str; 11] = [
     PLUGINS,
 ];
 
-pub(crate) const MINIMUM_BODIES: [(&str, f32, f32); 18] = [
+pub(crate) const MINIMUM_BODIES: [(&str, f32, f32); 19] = [
     (GRID, 240.0, 66.0),
     (REFERENCE, 240.0, 66.0),
     (LOG, 440.0, 76.0),
@@ -95,6 +98,7 @@ pub(crate) const MINIMUM_BODIES: [(&str, f32, f32); 18] = [
     (SOURCE_CONTROL, 240.0, 240.0),
     (PULL_REQUESTS, 240.0, 240.0),
     (HISTORY, 220.0, 160.0),
+    (SELECT_LINES, 280.0, 160.0),
     (TIMING, 280.0, 160.0),
     (POSTPROCESSOR, 280.0, 160.0),
     (QC_NOTES, 300.0, 220.0),

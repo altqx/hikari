@@ -16,7 +16,8 @@ use hikari_document::{DocumentId, DocumentSession, LineId, SessionSerial, Subtit
 use hikari_hss::NoteKind;
 use hikari_shell::controls::{
     Button, CONTROL_HEIGHT, CheckBox, ControlColours, EditableComboBox, LinkButton, Segment,
-    SegmentedButtons, TextArea, TextField, label_height, over, rgba, tinted_icon,
+    SegmentedButtons, TextArea, TextField, focus_outline, label_height, over, pressable, rgba,
+    tinted_icon,
 };
 use hikari_shell::status_bar::tabular_figures;
 use hikari_shell::{
@@ -817,23 +818,23 @@ pub(crate) fn toggle_listener<T: 'static>(
     }
 }
 
+pub(crate) type ChipPress = Box<dyn Fn(&(), &mut Window, &mut App)>;
+
 pub(crate) fn filter_chip(
     id: impl Into<ElementId>,
     text: SharedString,
     on: bool,
     c: &ControlColours,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_press: impl Fn(&(), &mut Window, &mut App) + 'static,
 ) -> FilterChip {
     FilterChip {
         id: id.into(),
         text,
         on,
         base: if on { c.select } else { c.raised },
-        on_click: Rc::new(on_click),
+        on_press: Box::new(on_press),
     }
 }
-
-type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 #[derive(IntoElement)]
 pub(crate) struct FilterChip {
@@ -841,7 +842,7 @@ pub(crate) struct FilterChip {
     text: SharedString,
     on: bool,
     base: Colour,
-    on_click: ClickHandler,
+    on_press: ChipPress,
 }
 
 impl RenderOnce for FilterChip {
@@ -850,11 +851,13 @@ impl RenderOnce for FilterChip {
         let dir = hikari_shell::program_direction(cx);
         let hover = over(c.hover, Some(self.base));
         let pressed = over(c.pressed, Some(self.base));
-        let on_click = self.on_click;
-        div()
-            .id(self.id)
+        let on_press = self.on_press;
+        let chip = div()
+            .id(self.id.clone())
             .role(gpui::accesskit::Role::Button)
             .aria_label(self.text.clone())
+            .aria_toggled(self.on.into())
+            .relative()
             .flex()
             .flex_row_for(dir)
             .items_center()
@@ -869,7 +872,6 @@ impl RenderOnce for FilterChip {
             .cursor_pointer()
             .hover(move |s| s.bg(rgba(hover)))
             .active(move |s| s.bg(rgba(pressed)))
-            .on_click(move |event, window, cx| on_click(event, window, cx))
             .child(
                 div()
                     .max_w(px(200.0))
@@ -886,7 +888,17 @@ impl RenderOnce for FilterChip {
                 c.accent,
                 window,
                 cx,
-            ))
+            ));
+        let (chip, ringed) = pressable(
+            &self.id,
+            chip,
+            move |window, cx| on_press(&(), window, cx),
+            window,
+            cx,
+        );
+        chip.when(ringed, |chip| {
+            chip.child(focus_outline(CONTROL_HEIGHT / 2.0, 1.0, &c))
+        })
     }
 }
 

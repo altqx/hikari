@@ -64,11 +64,33 @@ select-lines-set-as-comment = Jadikan komentar
 
 select-lines-delete = Hapus
 
-select-lines-select-in-all-tabs = Pilih di semua tab
+select-lines-all-tabs = Semua tab: { $arg1 }
 
-select-lines-close = Tutup
+select-lines-line-s-match =
+    { $count ->
+        [0] Tidak ada baris yang cocok
+       *[other] { $count } baris cocok
+    }
 
-select-lines-invalid-regular-expression = Ekspresi reguler tidak valid "{ $arg1 }": { $arg2 }
+select-lines-select-line-s = Pilih { $count } baris
+
+select-lines-add-line-s = Tambahkan { $count } baris ke pilihan
+
+select-lines-deselect-line-s = Batalkan pilihan { $count } baris
+
+select-lines-keep-line-s-selected = Pertahankan { $count } baris terpilih
+
+select-lines-copy-line-s = Salin { $count } baris
+
+select-lines-cut-line-s = Potong { $count } baris
+
+select-lines-move-line-s-to-beginning = Pindahkan { $count } baris ke awal
+
+select-lines-move-line-s-to-end = Pindahkan { $count } baris ke akhir
+
+select-lines-comment-line-s = Jadikan { $count } baris komentar
+
+select-lines-delete-line-s = Hapus { $count } baris
 
 select-lines-failed-to-find-match-for = Tidak dapat mencocokkan ekspresi reguler: { $arg1 }
 
@@ -77,6 +99,18 @@ select-lines-lines-selected = { $arg1 } baris terpilih.
 select-lines-lines-added-to-selection = { $arg1 } baris ditambahkan ke pilihan.
 
 select-lines-lines-deselected = { $arg1 } baris dibatalkan pilihannya.
+
+select-lines-copied-line-s = { $count } baris disalin.
+
+select-lines-cut-line-s-done = { $count } baris dipotong.
+
+select-lines-moved-line-s-to-beginning = { $count } baris dipindahkan ke awal.
+
+select-lines-moved-line-s-to-end = { $count } baris dipindahkan ke akhir.
+
+select-lines-commented-line-s = { $count } baris dijadikan komentar.
+
+select-lines-deleted-line-s = { $count } baris dihapus.
 
 select-lines-overlapping-lines = Baris bertumpuk
 

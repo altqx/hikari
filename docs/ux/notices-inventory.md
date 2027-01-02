@@ -39,7 +39,7 @@ ce0c6740e. The PU cards follow the same rule for the popups they move.
 | A24 | ui/FontCatalogWindow.qml info | Info | Enter a name for the new catalog | warning | yes | message box | Manage font catalogs (PU3: gone; New and Rename say an empty name inline in their popovers) |
 | A25 | ui/FontCollectorDialog.qml message | none | Start refusals | warning / error | yes | message box | Collect fonts |
 | A26 | ui/SettingsDialog.qml warningDialog | Warning | The selected %1 for conversion does not exist… | warning | yes | toast | Settings |
-| A27 | ui/SelectLinesDialog.qml result | Select (Close + OK) | %1 lines selected. … | info | yes | toast | Select lines |
+| A27 | tools-ui/select_lines_panel.rs say_done | Select lines | Deleted %1 lines. / %1 lines selected. … | success | no | toast, with Undo when a document changed | Select lines |
 | A28 | ui/SearchTool.qml question, kind 0 | Confirmation / Find and Replace | Could not find… / Replaced %1 times. | info | yes (shared) | toast | Find / Replace all |
 | A29 | same, kind 0 | none | Search path is invalid | error | yes (shared) | message box | Find in files |
 
@@ -133,3 +133,5 @@ notice; NT1 keeps that (a warning toast titled "Font catalogs").
 | Chapters added. Delete the source lines? | The same toast, with Delete lines |
 | Delete the layout “X”? | Toast "Deleted the layout “X”" with Undo, which puts back the same record in the same place. With toasts off the question stays |
 | Reopen with encoding (a dialog with a list) | A quick pick. A tab with unsaved changes still asks: Reopen / Cancel |
+
+Since [ADR 0042](../adr/0042-the-document-stays-in-reach.md), two questions are notices with Undo: **Delete all notes** ("Deleted %1 QC notes.") and the Shift times and Timing postprocessor panels' **Delete preset** ("Deleted the preset “%1”."). Delete preset still asks while notices as toasts are off. An invalid regular expression in Select lines shows under its field instead of as a notice.

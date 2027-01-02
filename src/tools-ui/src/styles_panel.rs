@@ -23,7 +23,7 @@ use hikari_shell::{
 };
 use serde_json::json;
 
-use crate::select_lines_dialog::select_lines_with_style;
+use crate::select_lines_panel::select_lines_with_style;
 use crate::style_deletion::{delete_document_styles, duplicate_document_style};
 use crate::style_manager_panel::STYLE_MANAGER_PANEL_NAME;
 use crate::style_row::{RowData, RowMarks, StyleRowOptions, document_rows, style_row};

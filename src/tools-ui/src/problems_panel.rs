@@ -12,8 +12,8 @@ use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, ClickEvent, Context, Div, ElementId,
     Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Global, InteractiveElement as _,
     IntoElement, KeyDownEvent, ListAlignment, ListState, MouseButton, ParentElement as _, Pixels,
-    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window,
-    canvas, div, list, px, size,
+    Render, RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
+    Task, Window, canvas, div, list, px, size,
 };
 use hikari_ass::MAX_TEXT_IMPORT_SIZE;
 use hikari_dock::{
@@ -30,8 +30,8 @@ use hikari_node_effects::{bypass_passes, bypassed_nodes, graph_name_of, parse_gr
 use hikari_seams::{EditorField, ProblemMarker, TextOffsetSpace};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::controls::{
-    Button, CheckBox, ControlColours, ScrollBar, Tab, TabBar, ToolButton, label_height, over, rgba,
-    with_opacity,
+    Button, CheckBox, ControlColours, ScrollBar, Tab, TabBar, ToolButton, focus_outline,
+    label_height, over, pressable, rgba, with_opacity,
 };
 use hikari_shell::status_bar::tabular_figures;
 use hikari_shell::{
@@ -39,11 +39,11 @@ use hikari_shell::{
     DocumentSessionEntity, EditedCaret, EditorFocusEntity, EmptyStateView, GeneratedLinesChanged,
     GeneratedLinesReady, GeneratedLinesStore, I18nEntity, I18nHandle, LocaleChanged,
     LocaleDirectionExt as _, LogNoticeRequest, LogSeverity, MediaSessionHandle, MenuItem,
-    MessageBoxSpec, MessageChoice, MessageChoiceRole, MessageHost, NoticeSeverity, PanelDescriptor,
-    PanelHost, PanelRegistration, ProblemsEntity, ProblemsHandle, SettingsChanged, SettingsEntity,
+    MessageBoxSpec, MessageChoice, MessageChoiceRole, MessageHost, PanelDescriptor, PanelHost,
+    PanelRegistration, ProblemsEntity, ProblemsHandle, SettingsChanged, SettingsEntity,
     SettingsHandle, WorkspaceChanged, WorkspaceEntity, WorkspaceHandle, active_shell_window,
     active_theme, edited_caret, file_drop_area, panel_padding_px, panel_statuses, post_notice,
-    show_context_menu, show_line_in_grid, show_panel,
+    post_undo_notice, program_direction, show_context_menu, show_line_in_grid, show_panel,
 };
 use hikari_subtitle::{Line, SubtitleFormat};
 use hikari_theme::{Colour, TypeRole, UiFontStyled as _};
@@ -64,15 +64,18 @@ use crate::file_problems::{
     FILE_SOURCE, open_in_text_editor, place_text, rows_view, sentence, severity_of,
 };
 use crate::qc_notes_panel::{
-    QcEditing, QcEditorEvent, QcEditorText, QcModel, QcNoteEditor, QcRow, ReadKey,
+    ChipPress, QcEditing, QcEditorEvent, QcEditorText, QcModel, QcNoteEditor, QcRow, ReadKey,
     choose_notes_file, filter_chip, save_notes_file, toggle_listener,
 };
+use crate::refused_edit_key;
 
 mod file_notes;
+mod karaoke;
 mod made_problems;
 
 use file_notes::kind_id;
 pub(crate) use file_notes::{FileNotes, turn_comment_into_note, turn_into_note_availability};
+use karaoke::{KARAOKE_SOURCE, KaraokeProblemsSource};
 use made_problems::include_repairs;
 
 pub const PROBLEMS_PANEL_NAME: &str = "qc_notes";
@@ -81,6 +84,8 @@ pub const NEXT_QC_NOTE_COMMAND_ID: &str = "GLOBAL_NEXT_QC_NOTE";
 pub const PREVIOUS_QC_NOTE_COMMAND_ID: &str = "GLOBAL_PREVIOUS_QC_NOTE";
 pub const ADD_QC_NOTE_COMMAND_ID: &str = "GLOBAL_ADD_QC_NOTE";
 pub const QUICK_FIX_COMMAND_ID: &str = "GLOBAL_QUICK_FIX";
+/// Shows the Karaoke source's problems alone.
+pub const CHECK_KARAOKE_COMMAND_ID: &str = "GLOBAL_CHECK_KARAOKE";
 /// Shows the Problems page of a `.hss`, or the whole panel for the other formats.
 pub const SHOW_PROBLEMS_COMMAND_ID: &str = "app.hss.show_problems";
 pub const TURN_INTO_NOTE_COMMAND_ID: &str = "qc_notes.turn_into_note";
@@ -102,6 +107,114 @@ pub(super) struct PillChipSpec {
     pub(super) count: Option<SharedString>,
     pub(super) on: bool,
     pub(super) dot: Option<Colour>,
+}
+
+#[derive(IntoElement)]
+pub(super) struct PillChip {
+    spec: PillChipSpec,
+    on_press: ChipPress,
+}
+
+impl PillChip {
+    pub(super) fn new(
+        spec: PillChipSpec,
+        on_press: impl Fn(&(), &mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            spec,
+            on_press: Box::new(on_press),
+        }
+    }
+}
+
+impl RenderOnce for PillChip {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let spec = self.spec;
+        let c = ControlColours::active(cx);
+        let dir = program_direction(cx);
+        let base = if spec.on { c.select } else { c.raised };
+        let hover = over(c.hover, Some(base));
+        let pressed = over(c.pressed, Some(base));
+        let active_border = spec.dot.unwrap_or(c.accent);
+        let border = if spec.on {
+            active_border
+        } else if c.high_contrast {
+            c.line
+        } else {
+            with_opacity(c.line, 0.9)
+        };
+        let hover_border = if spec.on {
+            active_border
+        } else if c.high_contrast {
+            c.text
+        } else {
+            c.field_border_hover()
+        };
+        let a11y_label: SharedString = match &spec.count {
+            Some(count) => format!("{} {count}", spec.label).into(),
+            None => spec.label.clone(),
+        };
+        let count_bg = (!c.high_contrast)
+            .then(|| rgba(with_opacity(c.text, if spec.on { 0.12 } else { 0.08 })));
+        let count_ink = rgba(if spec.on { c.text } else { c.muted });
+        let chip = div()
+            .id(spec.id.clone())
+            .role(Role::Button)
+            .aria_label(a11y_label)
+            .aria_toggled(spec.on.into())
+            .relative()
+            .flex()
+            .flex_row_for(dir)
+            .items_center()
+            .gap(px(5.0))
+            .min_h(px(CHIP_HEIGHT))
+            .py(px(2.0))
+            .px(px(8.0))
+            .rounded_full()
+            .bg(rgba(base))
+            .border_1()
+            .border_color(rgba(border))
+            .cursor_pointer()
+            .hover(move |s| s.bg(rgba(hover)).border_color(rgba(hover_border)))
+            .active(move |s| s.bg(rgba(pressed)))
+            .when_some(spec.dot, |d, dot| {
+                d.child(div().size(px(6.0)).flex_none().rounded_full().bg(rgba(dot)))
+            })
+            .child(
+                div()
+                    .max_w(px(180.0))
+                    .truncate()
+                    .type_role(TypeRole::SMALL, cx)
+                    .when(spec.on, |d| d.font_weight(FontWeight::SEMIBOLD))
+                    .text_color(rgba(c.text))
+                    .child(spec.label),
+            )
+            .when_some(spec.count, |d, count| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .px(px(5.0))
+                        .rounded_full()
+                        .when_some(count_bg, |pill, bg| pill.bg(bg))
+                        .type_role(TypeRole::SMALL, cx)
+                        .font_features(tabular_figures())
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(count_ink)
+                        .child(count),
+                )
+            });
+        let on_press = self.on_press;
+        let (chip, ringed) = pressable(
+            &spec.id,
+            chip,
+            move |window, cx| on_press(&(), window, cx),
+            window,
+            cx,
+        );
+        chip.when(ringed, |chip| {
+            chip.child(focus_outline(CHIP_HEIGHT / 2.0, 1.0, &c))
+        })
+    }
 }
 
 fn fix_menu_row(title: String, source_name: String, fix: usize) -> MenuItem {
@@ -203,10 +316,7 @@ pub fn qc_notes_menu_rows() -> Vec<MenuItem> {
             "qc-notes-mark-all-as-not-done",
         ),
         MenuItem::Separator,
-        MenuItem::command(
-            QC_DELETE_ALL_COMMAND_ID,
-            "qc-notes-delete-all-notes-969363af",
-        ),
+        MenuItem::command(QC_DELETE_ALL_COMMAND_ID, "qc-notes-delete-all-notes"),
     ]
 }
 
@@ -1018,6 +1128,7 @@ pub struct ProblemsPanelView {
     store: Problems,
     reading: ReadingProblemsSource,
     effects: EffectsProblemsSource,
+    karaoke: KaraokeProblemsSource,
     page: Page,
     file: Option<(DocumentId, FileProblems)>,
     severity_filter: Option<ProblemSeverity>,
@@ -1081,6 +1192,7 @@ impl ProblemsPanelView {
         let _i18n_sub = cx.subscribe(&i18n, |this, _, _: &LocaleChanged, cx| {
             this.reading.invalidate_cache();
             this.effects.invalidate_cache();
+            this.karaoke.invalidate_cache();
             this.listed.take();
             this.sync_sources(cx);
         });
@@ -1127,6 +1239,7 @@ impl ProblemsPanelView {
             store,
             reading,
             effects: EffectsProblemsSource::new(),
+            karaoke: KaraokeProblemsSource::default(),
             page: Page::Notes,
             file: None,
             severity_filter: None,
@@ -1192,7 +1305,7 @@ impl ProblemsPanelView {
                 })
             });
         }
-        self.sync_effects(&sessions, cx);
+        self.sync_marked_sources(&sessions, cx);
         self.project_active(cx);
         self.read_file_problems(cx);
         self.refresh_qc(cx);
@@ -1208,13 +1321,18 @@ impl ProblemsPanelView {
             .collect()
     }
 
-    fn sync_effects(&mut self, sessions: &[(DocumentId, Entity<DocumentSessionEntity>)], cx: &App) {
+    fn sync_marked_sources(
+        &mut self,
+        sessions: &[(DocumentId, Entity<DocumentSessionEntity>)],
+        cx: &App,
+    ) {
         let open: Vec<(DocumentId, &DocumentSession)> = sessions
             .iter()
             .map(|(id, session)| (*id, session.read(cx).session()))
             .collect();
-        self.effects
-            .sync_with(&open, &mut self.store, self.i18n.read(cx).runtime());
+        let i18n = self.i18n.read(cx).runtime();
+        self.effects.sync_with(&open, &mut self.store, i18n);
+        self.karaoke.sync_with(&open, &mut self.store, i18n);
     }
 
     fn publish_qc_marks(&self, cx: &mut App) {
@@ -1277,7 +1395,7 @@ impl ProblemsPanelView {
             .collect();
         let i18n = self.i18n.read(cx).runtime();
         self.reading.sync_with(&refs, &mut self.store, i18n);
-        self.sync_effects(&sessions, cx);
+        self.sync_marked_sources(&sessions, cx);
         self.project_active(cx);
     }
 
@@ -1464,6 +1582,25 @@ impl ProblemsPanelView {
         self.list_wants_focus = true;
     }
 
+    /// Shows the karaoke problems alone, or that there are none.
+    pub(crate) fn show_karaoke_problems(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sync_sources_quietly(cx);
+        self.read_file_problems(cx);
+        self.turn_to(Page::Problems, cx);
+        self.severity_filter = None;
+        self.source_filter = Some(KARAOKE_SOURCE.to_owned());
+        self.chosen_key = self.listed(cx).entries.first().map(|it| it.key.clone());
+        self.scroll_to_chosen = true;
+        self.focus_handle.focus(window, cx);
+        self.list_wants_focus = true;
+    }
+
+    fn has_no_karaoke_problems(&self, cx: &App) -> bool {
+        self.source_filter.as_deref() == Some(KARAOKE_SOURCE)
+            && self.active_document(cx).is_some()
+            && self.listed(cx).entries.is_empty()
+    }
+
     fn listed_from(&self, cx: &App) -> ListedFrom {
         ListedFrom {
             page: self.page(),
@@ -1646,6 +1783,17 @@ impl ProblemsPanelView {
                         ..Default::default()
                     },
                 ));
+            });
+        }
+
+        if from.source.as_deref() == Some(KARAOKE_SOURCE)
+            && from.page != Some(Page::Notes)
+            && !sources.iter().any(|chip| chip.id == KARAOKE_SOURCE)
+        {
+            sources.push(SourceCountChip {
+                id: KARAOKE_SOURCE.to_owned(),
+                name: self.i18n.read(cx).get("audio-karaoke").into_owned(),
+                count: 0,
             });
         }
 
@@ -2093,41 +2241,21 @@ impl ProblemsPanelView {
 
     pub(crate) fn delete_all_qc_notes(&mut self, cx: &mut Context<Self>) {
         self.refresh_qc(cx);
-        let spec = MessageBoxSpec {
-            title: self
-                .tr("qc-notes-delete-all-notes-72d7184f", cx)
-                .to_string(),
-            text: self.tr_count("qc-notes-delete-all-qc-note-s", self.qc.total(), cx),
-            detail: Some(self.tr("qc-notes-undo-brings-them-back", cx).to_string()),
-            severity: NoticeSeverity::Warning,
-            choices: vec![
-                MessageChoice::new(
-                    "delete",
-                    self.tr("qc-notes-delete-all", cx).to_string(),
-                    MessageChoiceRole::Destructive,
-                    false,
-                ),
-                MessageChoice::new(
-                    "cancel",
-                    self.tr("qc-notes-cancel", cx).to_string(),
-                    MessageChoiceRole::Reject,
-                    true,
-                ),
-            ],
-            ..Default::default()
+        let Some((_, session)) = self.active_document(cx) else {
+            return;
         };
-        let panel = cx.entity().downgrade();
-        self.qc_messages.update(cx, |host, cx| {
-            host.ask(
-                spec,
-                Some(Box::new(move |outcome, _, cx| {
-                    if outcome.choice_id == "delete" {
-                        let _ = panel.update(cx, |p, cx| p.remove_all_qc_notes(cx));
-                    }
-                })),
-                cx,
-            )
-        });
+        let count = self.qc.total();
+        if !self.remove_all_qc_notes(cx) {
+            if let Some(reason) = refused_edit_key(session.read(cx).session()) {
+                self.say(self.tr(reason, cx), cx);
+            }
+            return;
+        }
+        if count > 0 {
+            let title = self.tr("qc-notes-delete-all-notes", cx);
+            let text = self.tr_count("qc-notes-deleted-qc-note-s", count, cx);
+            post_undo_notice(&session, title, text, cx);
+        }
     }
 
     pub fn mark_all_qc_notes_not_done(&mut self, cx: &mut Context<Self>) -> bool {
@@ -2383,6 +2511,9 @@ impl ProblemsPanelView {
     }
 
     fn is_listed(&self, cx: &App) -> bool {
+        if self.has_no_karaoke_problems(cx) {
+            return false;
+        }
         let has_notes = self.page() != Some(Page::Problems) && self.notes_total() > 0;
         has_notes || self.listed(cx).problems > 0
     }
@@ -2771,90 +2902,9 @@ impl ProblemsPanelView {
             .font_features(tabular_figures())
     }
 
-    pub(super) fn pill_filter_chip(
-        &self,
-        spec: PillChipSpec,
-        c: &ControlColours,
-        cx: &App,
-        on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> impl IntoElement {
-        let dir = self.i18n.read(cx).direction();
-        let base = if spec.on { c.select } else { c.raised };
-        let hover = over(c.hover, Some(base));
-        let pressed = over(c.pressed, Some(base));
-        let active_border = spec.dot.unwrap_or(c.accent);
-        let border = if spec.on {
-            active_border
-        } else if c.high_contrast {
-            c.line
-        } else {
-            with_opacity(c.line, 0.9)
-        };
-        let hover_border = if spec.on {
-            active_border
-        } else if c.high_contrast {
-            c.text
-        } else {
-            c.field_border_hover()
-        };
-        let a11y_label: SharedString = match &spec.count {
-            Some(count) => format!("{} {count}", spec.label).into(),
-            None => spec.label.clone(),
-        };
-        let count_bg = (!c.high_contrast)
-            .then(|| rgba(with_opacity(c.text, if spec.on { 0.12 } else { 0.08 })));
-        let count_ink = rgba(if spec.on { c.text } else { c.muted });
-        div()
-            .id(spec.id)
-            .role(Role::Button)
-            .aria_label(a11y_label)
-            .aria_toggled(spec.on.into())
-            .flex()
-            .flex_row_for(dir)
-            .items_center()
-            .gap(px(5.0))
-            .min_h(px(CHIP_HEIGHT))
-            .py(px(2.0))
-            .px(px(8.0))
-            .rounded_full()
-            .bg(rgba(base))
-            .border_1()
-            .border_color(rgba(border))
-            .cursor_pointer()
-            .hover(move |s| s.bg(rgba(hover)).border_color(rgba(hover_border)))
-            .active(move |s| s.bg(rgba(pressed)))
-            .on_click(on_click)
-            .when_some(spec.dot, |d, dot| {
-                d.child(div().size(px(6.0)).flex_none().rounded_full().bg(rgba(dot)))
-            })
-            .child(
-                div()
-                    .max_w(px(180.0))
-                    .truncate()
-                    .type_role(TypeRole::SMALL, cx)
-                    .when(spec.on, |d| d.font_weight(FontWeight::SEMIBOLD))
-                    .text_color(rgba(c.text))
-                    .child(spec.label),
-            )
-            .when_some(spec.count, |d, count| {
-                d.child(
-                    div()
-                        .flex_none()
-                        .px(px(5.0))
-                        .rounded_full()
-                        .when_some(count_bg, |pill, bg| pill.bg(bg))
-                        .type_role(TypeRole::SMALL, cx)
-                        .font_features(tabular_figures())
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(count_ink)
-                        .child(count),
-                )
-            })
-    }
-
     fn severity_chips(&self, c: &ControlColours, cx: &mut Context<Self>) -> Div {
         let listed = self.listed(cx);
-        let mut row = self.chip_row(cx).child(self.pill_filter_chip(
+        let mut row = self.chip_row(cx).child(PillChip::new(
             PillChipSpec {
                 id: "problemsSeverityAll".into(),
                 label: self.tr("qc-notes-all", cx),
@@ -2862,8 +2912,6 @@ impl ProblemsPanelView {
                 on: self.severity_filter.is_none(),
                 dot: None,
             },
-            c,
-            cx,
             cx.listener(|this, _, _, cx| this.set_severity_filter(None, cx)),
         ));
         for chip in &listed.severities {
@@ -2878,7 +2926,7 @@ impl ProblemsPanelView {
             );
             let on = self.severity_filter.map(severity_id) == Some(chip.id);
             let id = chip.id;
-            row = row.child(self.pill_filter_chip(
+            row = row.child(PillChip::new(
                 PillChipSpec {
                     id: ElementId::from((ElementId::from("problemsSeverity"), id)),
                     label: name,
@@ -2886,8 +2934,6 @@ impl ProblemsPanelView {
                     on,
                     dot: Some(severity_ink(id, c)),
                 },
-                c,
-                cx,
                 cx.listener(move |this, _, _, cx| {
                     this.set_severity_filter((!on).then_some(id), cx)
                 }),
@@ -2896,9 +2942,9 @@ impl ProblemsPanelView {
         row
     }
 
-    fn source_chips(&self, c: &ControlColours, cx: &mut Context<Self>) -> Div {
+    fn source_chips(&self, cx: &mut Context<Self>) -> Div {
         let listed = self.listed(cx);
-        let mut row = self.chip_row(cx).child(self.pill_filter_chip(
+        let mut row = self.chip_row(cx).child(PillChip::new(
             PillChipSpec {
                 id: "problemsSourceAll".into(),
                 label: self.tr("qc-notes-all-sources", cx),
@@ -2906,14 +2952,12 @@ impl ProblemsPanelView {
                 on: self.source_filter.is_none(),
                 dot: None,
             },
-            c,
-            cx,
             cx.listener(|this, _, _, cx| this.set_source_filter(None, cx)),
         ));
         for chip in &listed.sources {
             let on = self.source_filter.as_deref() == Some(chip.id.as_str());
             let id = chip.id.clone();
-            row = row.child(self.pill_filter_chip(
+            row = row.child(PillChip::new(
                 PillChipSpec {
                     id: ElementId::from((ElementId::from("problemsSource"), chip.id.clone())),
                     label: chip.name.clone().into(),
@@ -2921,8 +2965,6 @@ impl ProblemsPanelView {
                     on,
                     dot: None,
                 },
-                c,
-                cx,
                 cx.listener(move |this, _, _, cx| {
                     this.set_source_filter((!on).then_some(id.as_str()), cx)
                 }),
@@ -3349,8 +3391,8 @@ impl ProblemsPanelView {
         div().flex_1().min_h_0().child(empty)
     }
 
-    fn no_problems(&self, cx: &App) -> Div {
-        let empty = EmptyStateView::new(self.tr("qc-notes-no-problems", cx)).with_icon("qc-notes");
+    fn no_problems(&self, text: &str, cx: &App) -> Div {
+        let empty = EmptyStateView::new(self.tr(text, cx)).with_icon("qc-notes");
         div().flex_1().min_h_0().child(empty)
     }
 
@@ -3663,14 +3705,14 @@ impl Render for ProblemsPanelView {
             root = root.child(editor);
         }
 
-        if problem_count > 0 {
+        if problem_count > 0 || self.has_no_karaoke_problems(cx) {
             root = root
                 .child(self.severity_chips(&c, cx))
-                .child(self.source_chips(&c, cx));
+                .child(self.source_chips(cx));
         }
         let has_kinds = page == Some(Page::Notes);
         if has_kinds && total > 0 {
-            root = root.child(self.kind_chips(&c, cx));
+            root = root.child(self.kind_chips(cx));
         }
         let shows_sections = if has_kinds {
             self.note_kind == Some(NoteKind::Qc)
@@ -3718,8 +3760,10 @@ impl Render for ProblemsPanelView {
                             .child(ScrollBar::vertical("qcNotesListBar", &self.list)),
                     ),
             );
+        } else if self.has_no_karaoke_problems(cx) {
+            root = root.child(self.no_problems("karaoke-no-karaoke-problems-found", cx));
         } else if !shows_notes {
-            root = root.child(self.no_problems(cx));
+            root = root.child(self.no_problems("qc-notes-no-problems", cx));
         } else if self.qc_editing != QcEditing::New {
             root = root.child(self.empty_state(has_document, can_keep, editable, cx));
         }
@@ -4252,6 +4296,46 @@ section: Timing
             });
             assert_eq!(written(cx), FILE);
         });
+    }
+
+    #[gpui::test]
+    fn checking_karaoke_lists_only_lines_with_karaoke_tags(cx: &mut TestAppContext) {
+        let file = "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+            Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\i1\\keep}Plain {\\an8}line\n\
+            Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\k50}ka{\\k0}ra\n";
+        let staged = StagedOpen {
+            path: "ep.ass".into(),
+            loaded: hikari_ass::load_ass(file.as_bytes()),
+            file_bytes: file.as_bytes().to_vec(),
+            replaces: None,
+        };
+        let (panel, workspace) = panel_of(staged, cx);
+        let window = cx.add_window(|_, _| Empty);
+        let check = |cx: &mut TestAppContext| {
+            window
+                .update(cx, |_, window, cx| {
+                    panel.update(cx, |panel, cx| {
+                        panel.show_karaoke_problems(window, cx);
+                        let listed = panel.listed(cx);
+                        let rows: Vec<usize> = listed.entries.iter().map(|it| it.row).collect();
+                        (rows, panel.has_no_karaoke_problems(cx))
+                    })
+                })
+                .unwrap()
+        };
+        assert_eq!(check(cx), (vec![2, 2], false));
+
+        cx.update(|cx| {
+            let session = workspace.read(cx).active_session_entity().unwrap();
+            session.update(cx, |session, cx| {
+                let line = session.document().lines().nth(1).unwrap().id;
+                session.edit_draft_text(line, "{\\k50}ka{\\k50}ra".into(), cx);
+                session.commit_draft(cx);
+            });
+        });
+        assert_eq!(check(cx), (Vec::new(), true));
+        panel.update(cx, |panel, cx| panel.drop_stale_filters(cx));
+        assert!(panel.read_with(cx, |panel, cx| panel.has_no_karaoke_problems(cx)));
     }
 
     #[gpui::test]
